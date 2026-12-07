@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   analyzeArgs,
-  aria2Allowed,
   downloadArgs,
   friendlyError,
   humanEta,
@@ -130,13 +129,10 @@ describe('argumentos do yt-dlp', () => {
     expect(a).not.toContain(base.url);
   });
 
-  it('aria2c para links diretos, nunca no YouTube; login do navegador só se escolhido', () => {
-    const a = downloadArgs({ ...base, url: 'https://www.instagram.com/reel/x/', mode: 'video', res: null, aria2c: 'C:\\bin\\aria2c.exe', cookies: 'firefox' });
-    expect(a.join(' ')).toContain('--downloader C:\\bin\\aria2c.exe --downloader dash,m3u8:native --downloader-args aria2c:-x 16 -s 16 -k 1M');
+  it('login do navegador só se escolhido; sem aria2c (com ele, o andamento só chega no fim)', () => {
+    const a = downloadArgs({ ...base, url: 'https://www.instagram.com/reel/x/', mode: 'video', res: null, cookies: 'firefox' });
     expect(a.join(' ')).toContain('--cookies-from-browser firefox');
-    expect(aria2Allowed('Youtube', 'https://www.youtube.com/watch?v=1')).toBe(false);
-    expect(aria2Allowed('', 'https://youtu.be/1')).toBe(false);
-    expect(aria2Allowed('Instagram', 'https://www.instagram.com/reel/x/')).toBe(true);
+    expect(a).not.toContain('--downloader');
     // Valor que não é um navegador conhecido não vira opção.
     expect(downloadArgs({ ...base, mode: 'video', res: null, cookies: 'x' as never })).not.toContain('--cookies-from-browser');
   });

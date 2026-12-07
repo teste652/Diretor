@@ -151,7 +151,7 @@ export async function updateTool(): Promise<void> {
   if (!api) return;
   set({ tool: state.tool ? { ...state.tool, error: null } : state.tool });
   const r = await api.downloadUpdate();
-  if ('error' in r) set({ tool: state.tool ? { ...state.tool, error: r.error } : { installed: false, version: null, busy: null, aria2c: false, error: r.error } });
+  if ('error' in r) set({ tool: state.tool ? { ...state.tool, error: r.error } : { installed: false, version: null, busy: null, error: r.error } });
   else set({ tool: state.tool ? { ...state.tool, version: r.version, error: null, installed: true } : state.tool });
 }
 

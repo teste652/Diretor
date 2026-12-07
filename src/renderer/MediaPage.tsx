@@ -330,7 +330,6 @@ function ToolFooter() {
           : t.installed
             ? `Baixador: yt-dlp ${t.version ?? ''}`.trim()
             : 'O baixador (yt-dlp, gratuito) é preparado no primeiro download.'}
-        {t.aria2c ? ' · aria2c ligado (links diretos com 16 conexões)' : ''}
       </span>
       {t.error && <span className="err">{t.error}</span>}
       {t.installed && (

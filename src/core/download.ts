@@ -119,17 +119,6 @@ export function normalizeUrl(text: string): string | null {
   }
 }
 
-/** Sites onde o aria2c (várias conexões) atrapalha: o YouTube recusa (403) downloads assim. */
-export function aria2Allowed(site: string, url: string): boolean {
-  if (/youtube/i.test(site)) return false;
-  try {
-    const h = new URL(url).hostname;
-    return !/(^|\.)(youtube\.com|youtu\.be|googlevideo\.com)$/i.test(h);
-  } catch {
-    return true;
-  }
-}
-
 /** Opções comuns a toda chamada: nenhuma configuração do computador interfere e a saída vem em UTF-8 (nomes com acento). */
 export function baseArgs(o: { jsRuntime?: string | null }): string[] {
   const args = ['--ignore-config', '--no-colors', '--encoding', 'utf-8', '--no-playlist', '--playlist-items', '1'];
@@ -166,7 +155,6 @@ export type DownloadArgsInput = {
   pathFile: string;
   ffmpeg: string | null;
   jsRuntime?: string | null;
-  aria2c?: string | null;
   cookies?: CookieBrowser | null;
 };
 
@@ -185,10 +173,7 @@ export function downloadArgs(o: DownloadArgsInput): string[] {
   args.push('--newline', '--progress', '--no-mtime', '--windows-filenames');
   // Vários pedaços ao mesmo tempo (DASH/HLS: Instagram, TikTok, Twitter...).
   args.push('--concurrent-fragments', '8');
-  if (o.aria2c) {
-    // aria2c com 16 conexões para links diretos; DASH/HLS continuam no baixador do yt-dlp (com os pedaços em paralelo).
-    args.push('--downloader', o.aria2c, '--downloader', 'dash,m3u8:native', '--downloader-args', 'aria2c:-x 16 -s 16 -k 1M --console-log-level=warn');
-  }
+  // Sem aria2c: com ele, o yt-dlp só avisa o andamento no fim, e a barra ficaria parada o download inteiro.
   if (o.ffmpeg) args.push('--ffmpeg-location', o.ffmpeg);
   // O áudio tem nome próprio: com o mesmo nome do vídeo, o yt-dlp acharia o MP4 já baixado na pasta,
   // converteria esse arquivo para MP3 e apagaria o vídeo da pessoa.

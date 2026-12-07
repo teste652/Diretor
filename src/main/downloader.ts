@@ -10,9 +10,9 @@
 // próprio Diretor rodando como Node (ELECTRON_RUN_AS_NODE), com o modelo de permissões do Node
 // (sem acesso a arquivos nem a programas).
 //
-// Velocidade: vários pedaços ao mesmo tempo (DASH/HLS), aria2c com 16 conexões quando ele está
-// instalado (fora do YouTube, que recusa), e o JSON da análise é reaproveitado no download (o link
-// não é lido duas vezes).
+// Velocidade: vários pedaços ao mesmo tempo (DASH/HLS), e o JSON da análise é reaproveitado no
+// download (o link não é lido duas vezes). O aria2c não é usado: com ele, o yt-dlp só avisa o
+// andamento no fim, e a barra ficaria parada o download inteiro.
 //
 // Variáveis de ambiente (testes):
 // - DIRETOR_YTDLP=<caminho>: usa esse yt-dlp e não baixa nem atualiza nada.
@@ -22,7 +22,6 @@ import { createHash, randomBytes } from 'node:crypto';
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import {
-  aria2Allowed,
   analyzeArgs,
   type CookieBrowser,
   COOKIE_BROWSERS,
@@ -59,7 +58,6 @@ export type ToolStatus = {
   /** Bytes recebidos e total, durante a instalação ou atualização. */
   received?: number;
   total?: number;
-  aria2c: boolean;
   /** O Diretor não sabe baixar o yt-dlp para este sistema (nem há um no PATH). */
   unsupported?: boolean;
 };
@@ -114,7 +112,6 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
   let busy: ToolStatus['busy'] = null;
   let progress: { received: number; total: number } | null = null;
   let toolTask: Promise<{ ok: true } | { error: string }> | null = null;
-  const aria2c = which('aria2c');
 
   // Restos de uma sessão anterior (o Diretor fechou no meio de um download) saem no primeiro uso.
   // (Não na abertura: aqui a pasta de dados ainda pode mudar, nos testes.)
@@ -174,7 +171,7 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
     });
 
   /**
-   * Para o yt-dlp e tudo o que ele abriu (ffmpeg, aria2c). No Windows, o yt-dlp.exe é um pacote que
+   * Para o yt-dlp e tudo o que ele abriu (o ffmpeg, por exemplo). No Windows, o yt-dlp.exe é um pacote que
    * se descompacta numa pasta temporária e abre uma cópia de si, que faz o trabalho: parando primeiro
    * essa cópia (e o que ela abriu), o pacote apaga a pasta temporária antes de sair. Se ele não sair, para tudo.
    */
@@ -245,7 +242,6 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
     version,
     busy,
     ...(progress ? { received: progress.received, total: progress.total } : {}),
-    aria2c: !!aria2c,
     ...(!asset && !ytPath() ? { unsupported: true } : {}),
   });
   const pushStatus = () => send('download:tool', status());
@@ -470,7 +466,6 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
         pathFile,
         ffmpeg: deps.ffmpegPath(),
         jsRuntime: process.execPath,
-        aria2c: aria2c && aria2Allowed(String(o.site ?? ''), o.url) ? aria2c : null,
         cookies: validCookies(o.cookies),
       });
       let proc: ChildProcess;
