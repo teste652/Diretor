@@ -19,9 +19,15 @@ function close(el: HTMLVideoElement): void {
  * Até 3 <video> por mídia (MAX_SLOTS_PER_MEDIA), repartidos entre os pedaços
  * dela por `pickSlot`: o pedaço que continua o anterior sem emenda segue no
  * mesmo elemento. Usado pela prévia e (outra instância) pela exportação.
+ *
+ * `resolve` diz que arquivo abrir para cada mídia: a prévia abre o proxy (cópia
+ * leve) quando há um pronto; a exportação, sempre o original. Com proxy, o quadro
+ * é medido pelo tamanho do original, então o enquadramento é o mesmo do MP4.
  */
 export class VideoPool {
   private byMedia = new Map<string, Slot[]>();
+  /** Tamanho do original das mídias abertas por proxy (null: aberta pelo original). */
+  private sizes = new Map<string, { width: number; height: number } | null>();
   /** Carimbo de uso: cresce a cada elemento entregue. */
   private uses = 0;
   /** Arquivos que o Chromium não conseguiu abrir (caminho → motivo). */
@@ -31,6 +37,7 @@ export class VideoPool {
     private onFrame: () => void,
     private withAudio: boolean,
     private onError?: (path: string, message: string) => void,
+    private resolve: (media: MediaItem) => string = (m) => m.path,
   ) {}
 
   /** Elemento do clipe, escolhido entre os da mídia; `protect` são os clipes cujo elemento não pode ser tomado. */
@@ -42,7 +49,7 @@ export class VideoPool {
     const clipOf = (id: string) => findClip(project, id);
     const pick = pickSlot(states, clip, clipOf, protect);
     let slot: Slot;
-    if (pick.kind === 'new') slots.push((slot = this.open(media.path)));
+    if (pick.kind === 'new') slots.push((slot = this.open(this.resolve(media))));
     else slot = slots[pick.index];
     slot.state.clipId = clip.id;
     slot.state.used = ++this.uses;
@@ -71,7 +78,7 @@ export class VideoPool {
     for (const media of project.media) {
       if (!used.has(media.id)) continue;
       const slots = this.slotsOf(media);
-      if (!slots.length) slots.push(this.open(media.path));
+      if (!slots.length) slots.push(this.open(this.resolve(media)));
     }
   }
 
@@ -87,6 +94,7 @@ export class VideoPool {
       if (!used.has(mediaId)) {
         for (const s of slots) close(s.el);
         this.byMedia.delete(mediaId);
+        this.sizes.delete(mediaId);
         continue;
       }
       for (const s of slots) if (s.state.clipId !== null && !ids.has(s.state.clipId)) s.state.clipId = null;
@@ -100,28 +108,38 @@ export class VideoPool {
   frame(clip: VideoClip): VideoFrame | null {
     const el = this.peek(clip);
     if (!el || el.readyState < 2) return null;
-    return { image: el, width: el.videoWidth, height: el.videoHeight };
+    const size = this.sizes.get(clip.mediaId);
+    return { image: el, width: size?.width ?? el.videoWidth, height: size?.height ?? el.videoHeight };
   }
 
   /** Largura e altura do vídeo da mídia do clipe, de qualquer elemento dela que já leu o arquivo (o pedaço pode ainda não ter elemento). */
   videoSize(clip: VideoClip): { width: number; height: number } | null {
     const el = this.byMedia.get(clip.mediaId)?.find((s) => s.el.readyState >= 1 && s.el.videoWidth > 0 && s.el.videoHeight > 0)?.el;
-    return el ? { width: el.videoWidth, height: el.videoHeight } : null;
+    if (!el) return null;
+    return this.sizes.get(clip.mediaId) ?? { width: el.videoWidth, height: el.videoHeight };
+  }
+
+  /** O arquivo aberto agora para a mídia (o proxy ou o original), ou null se nenhum elemento dela está aberto. */
+  openedPath(mediaId: string): string | null {
+    return this.byMedia.get(mediaId)?.[0]?.path ?? null;
   }
 
   dispose(): void {
     for (const slots of this.byMedia.values()) for (const s of slots) close(s.el);
     this.byMedia.clear();
+    this.sizes.clear();
   }
 
-  /** Elementos da mídia; se o arquivo dela mudou, os antigos fecham e a lista recomeça. */
+  /** Elementos da mídia; se o arquivo dela mudou (outro original, ou proxy no lugar do original), os antigos fecham e a lista recomeça. */
   private slotsOf(media: MediaItem): Slot[] {
+    const path = this.resolve(media);
     let slots = this.byMedia.get(media.id);
-    if (slots?.some((s) => s.path !== media.path)) {
+    if (slots?.some((s) => s.path !== path)) {
       for (const s of slots) close(s.el);
       slots = undefined;
     }
     if (!slots) this.byMedia.set(media.id, (slots = []));
+    this.sizes.set(media.id, path !== media.path && media.width > 0 && media.height > 0 ? { width: media.width, height: media.height } : null);
     return slots;
   }
 

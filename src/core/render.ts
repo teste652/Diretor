@@ -17,6 +17,11 @@ export interface RenderOptions {
   getVideoFrame: (clip: VideoClip) => VideoFrame | null;
   /** Ajuste temporário de posição durante um arraste (só prévia). */
   dragOffset?: { clipId: string; dx: number; dy: number } | null;
+  /**
+   * Pixels do canvas por pixel do projeto (padrão 1). A prévia tocando desenha
+   * em 1/2 ou 1/4 do tamanho, com o mesmo enquadramento.
+   */
+  scale?: number;
 }
 
 /**
@@ -109,7 +114,7 @@ function roundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: nu
   ctx.closePath();
 }
 
-function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout): void {
+function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k = 1): void {
   if (L.opacity <= 0 || L.scale <= 0) return;
   const s = c.style;
   ctx.save();
@@ -127,9 +132,10 @@ function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout): void {
     ctx.fill();
   }
   if (s.shadow) {
+    // A sombra não acompanha a escala do canvas: na prévia reduzida, encolhe junto à mão.
     ctx.shadowColor = 'rgba(0,0,0,0.55)';
-    ctx.shadowBlur = s.fontSize * 0.12;
-    ctx.shadowOffsetY = s.fontSize * 0.04;
+    ctx.shadowBlur = s.fontSize * 0.12 * k;
+    ctx.shadowOffsetY = s.fontSize * 0.04 * k;
   }
   ctx.fillStyle = s.color;
   const x = s.align === 'left' ? -L.width / 2 : s.align === 'right' ? L.width / 2 : 0;
@@ -155,12 +161,13 @@ export function videoRect(p: Project, c: VideoClip, f: { width: number; height: 
 
 /**
  * Desenha o quadro do tempo `t` em `ctx`, cujo tamanho em pixels deve ser o do
- * projeto (a prévia usa CSS para encolher o canvas).
+ * projeto vezes `opts.scale` (a prévia usa CSS para encaixar o canvas na tela).
  */
 export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptions): void {
   const { width: W, height: H } = p.settings;
+  const k = opts.scale ?? 1;
   ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.setTransform(k, 0, 0, k, 0, 0);
   ctx.globalAlpha = 1;
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
@@ -175,7 +182,7 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
       ctx.drawImage(f.image, r.x, r.y, r.w, r.h);
       ctx.restore();
     } else {
-      drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset));
+      drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset), k);
     }
   }
   ctx.restore();

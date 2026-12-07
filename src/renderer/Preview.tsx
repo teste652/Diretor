@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type Clip, type Project, type VideoClip, findClip, projectDuration } from '../core/model';
 import type { Op } from '../core/operations';
+import { type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel } from '../core/previewQuality';
 import { evalClipProp } from '../core/properties';
 import { hitTest, isActiveAt, layoutText, renderFrame, sourceTime, videoRect, visibleClipsAt } from '../core/render';
+import { proxies, useProxies } from './proxies';
 import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompare, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { SEEK_EPSILON, VideoPool, seekExact } from './video';
@@ -11,6 +13,24 @@ import { nextToPrefetch } from './videoSlots';
 export const previewPool: { current: VideoPool | null } = { current: null };
 
 const activeVideos = (p: Project, t: number) => p.clips.filter((c): c is VideoClip => c.kind === 'video' && isActiveAt(c, t));
+
+// Medidor da prévia tocando: quadros novos desenhados por segundo.
+const meter = new FpsMeter();
+/** Nível do modo Automático nesta sessão (desceu para 1/4 uma vez, fica: a máquina não ficou mais rápida). */
+let autoLevel: AutoLevel = 0.5;
+/** Quadros que o vídeo tocando já tinha entregue e descartado na última medida. */
+const dropSeen = new WeakMap<HTMLVideoElement, { total: number; dropped: number }>();
+
+/** Fração dos quadros que o vídeo descartou desde a última medida (o decodificador não deu conta). */
+function droppedRatio(el: HTMLVideoElement | null): number {
+  if (!el || typeof el.getVideoPlaybackQuality !== 'function') return 0;
+  const q = el.getVideoPlaybackQuality();
+  const prev = dropSeen.get(el);
+  dropSeen.set(el, { total: q.totalVideoFrames, dropped: q.droppedVideoFrames });
+  if (!prev) return 0;
+  const total = q.totalVideoFrames - prev.total;
+  return total > 0 ? Math.max(0, Math.min(1, (q.droppedVideoFrames - prev.dropped) / total)) : 0;
+}
 
 // Última sincronização da prévia parada (vídeos posicionados + quadro desenhado).
 let lastSync: Promise<void> = Promise.resolve();
@@ -28,6 +48,11 @@ export function Preview() {
   const s = useSession();
   const pb = usePlayback();
   const comparing = useCompare();
+  const px = useProxies();
+  const quality = px.quality();
+  /** Quadros por segundo da prévia tocando (null: parada ou medindo ainda). */
+  const [liveFps, setLiveFps] = useState<number | null>(null);
+  const [level, setLevel] = useState<AutoLevel>(autoLevel);
   // O projeto que a prévia mostra: a view ou, no "Antes", o projeto gravado.
   const view = shownProject();
   /** "Antes": a prévia mostra o projeto sem o rascunho (a mesma condição de shownProject). */
@@ -53,12 +78,23 @@ export function Preview() {
     const cv = canvasRef.current;
     const pool = previewPool.current;
     if (!cv || !pool) return;
-    const ctx = cv.getContext('2d')!;
     const p = shownProject();
-    renderFrame(ctx, p, playback.get().time, {
+    const { time, playing } = playback.get();
+    // Tocando, desenha em menos pixels (qualidade da prévia); parada, sempre o quadro inteiro.
+    const k = previewScale(proxies.quality(), playing, autoLevel);
+    const cw = Math.max(1, Math.round(p.settings.width * k));
+    const ch = Math.max(1, Math.round(p.settings.height * k));
+    if (cv.width !== cw || cv.height !== ch) {
+      cv.width = cw;
+      cv.height = ch;
+    }
+    const ctx = cv.getContext('2d')!;
+    renderFrame(ctx, p, time, {
       getVideoFrame: (c) => pool.frame(c),
       dragOffset: drag.current ? { clipId: drag.current.clipId, dx: drag.current.dx, dy: drag.current.dy } : null,
+      scale: k,
     });
+    if (playing) meter.frame(performance.now(), Math.round(time * p.settings.fps));
   }, []);
 
   if (!previewPool.current)
@@ -68,7 +104,12 @@ export function Preview() {
           if (!framesGate.current || framesGate.current()) draw();
         }),
       true,
-      (path, msg) => showToast(`Não consegui abrir ${path.split(/[\\/]/).pop()}: ${msg}`, true),
+      (path, msg) => {
+        // Proxy que não abriu: a prévia volta ao original, sem alarde (o vídeo continua editável).
+        if (proxies.isProxyFile(path)) return proxies.markBroken(path);
+        showToast(`Não consegui abrir ${path.split(/[\\/]/).pop()}: ${msg}`, true);
+      },
+      (m) => proxies.pathFor(m),
     );
 
   // Encaixa o canvas (tamanho real do projeto) no palco.
@@ -101,7 +142,7 @@ export function Preview() {
     // Só desenha já se nenhum vídeo precisa buscar quadro: durante a busca o
     // canvas continua mostrando o quadro anterior (sem piscar preto).
     if (settled) draw();
-  }, [view, pb.time, pb.playing, draw]);
+  }, [view, pb.time, pb.playing, draw, px.version()]);
 
   // Reprodução: o vídeo que está tocando é o relógio (títulos e animação
   // acompanham a imagem e o som); sem vídeo ativo, o relógio do sistema.
@@ -111,6 +152,8 @@ export function Preview() {
     let anchor = { wall: performance.now(), t: playback.get().time };
     let epoch = playback.epoch();
     let stopped = false;
+    meter.reset(performance.now());
+    let lastMeasure = performance.now();
     // Toca os vídeos ativos, prepara o pedaço da próxima emenda e pausa o resto.
     const sync = (p: typeof view, t: number, hard: boolean) => {
       const videoTrack = p.tracks.find((tr) => tr.kind === 'video');
@@ -177,6 +220,24 @@ export function Preview() {
       playback.set({ time: t });
       sync(p, t, false);
       if (framesReady(p, t)) draw();
+      // A cada meio segundo: quadros novos desenhados, menos os que o vídeo descartou.
+      if (now - lastMeasure >= 500) {
+        lastMeasure = now;
+        const master = activeVideos(p, t)
+          .map((c) => pool.peek(c))
+          .find((el) => !!el && !el.paused) ?? null;
+        const drawn = meter.fps(now);
+        const target = p.settings.fps;
+        const shown = drawn === null ? null : Math.min(drawn, target) * (1 - droppedRatio(master));
+        setLiveFps(shown);
+        if (proxies.quality() === 'auto') {
+          const next = nextAutoLevel(autoLevel, shown, target, meter.elapsed(now));
+          if (next !== autoLevel) {
+            autoLevel = next;
+            setLevel(next);
+          }
+        }
+      }
       raf.current = requestAnimationFrame(tick);
     };
     framesGate.current = () => framesReady(shownProject(), playback.get().time);
@@ -194,6 +255,7 @@ export function Preview() {
       document.removeEventListener('visibilitychange', onVisibility);
       for (const el of pool.all()) el.pause();
       session.setPlayhead(playback.get().time);
+      setLiveFps(null);
     };
   }, [pb.playing, draw]);
 
@@ -249,10 +311,9 @@ export function Preview() {
   return (
     <div className="panel preview">
       <div className="stage" ref={stageRef}>
+        {/* O tamanho em pixels do canvas é o do projeto vezes a escala da prévia: quem define é o draw(). */}
         <canvas
           ref={canvasRef}
-          width={W}
-          height={H}
           style={{ width: css.w, height: css.h }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -295,17 +356,74 @@ export function Preview() {
         <span className="time" data-testid="timecode">
           {fmtTime(pb.time, fps)} / {fmtTime(total, fps)}
         </span>
-        <span className="hint" title="Número do quadro (a partir de 0), útil para pedir “do quadro 15 ao 45”">
+        <span className="hint frame-no" title="Número do quadro (a partir de 0), útil para pedir “do quadro 15 ao 45”">
           quadro {frameAt(pb.time, fps)}
         </span>
-        <span style={{ flex: 1 }} />
-        <span className="hint">
-          {W}×{H} · {Math.round(fps * 1000) / 1000} fps
-        </span>
-        <span style={{ color: 'var(--muted)' }}>{volume > 0 ? Icon.volume : Icon.mute}</span>
-        <input type="range" min={0} max={1} step={0.01} value={volume} onChange={(e) => setVolume(Number(e.target.value))} />
+        {/* Proxy, qualidade, medidor e volume andam juntos: sem espaço, descem juntos para uma segunda linha. */}
+        <div className="transport-right">
+          <PreviewTools playing={pb.playing} liveFps={liveFps} level={level} quality={quality} />
+          <span style={{ color: 'var(--muted)' }}>{volume > 0 ? Icon.volume : Icon.mute}</span>
+          <input type="range" min={0} max={1} step={0.01} value={volume} onChange={(e) => setVolume(Number(e.target.value))} title="Volume da prévia" />
+        </div>
       </div>
     </div>
+  );
+}
+
+const QUALITY_TEXT: Record<PreviewQuality, string> = { auto: 'Auto', full: 'Cheia', half: '1/2', quarter: '1/4' };
+
+/** Proxy, qualidade da prévia e medidor de quadros por segundo, na barra de baixo da prévia. */
+function PreviewTools({ playing, liveFps, level, quality }: { playing: boolean; liveFps: number | null; level: AutoLevel; quality: PreviewQuality }) {
+  const p = shownProject();
+  const { width: W, height: H, fps } = p.settings;
+  const sum = proxies.summary(p);
+  const on = proxies.enabled();
+  const fpsText = Math.round(fps * 1000) / 1000;
+  let proxyText = 'Original';
+  let proxyTitle = 'A prévia está usando os vídeos originais. Clique para usar as cópias leves (proxies), que tocam mais lisas.';
+  if (on && sum.ready) {
+    proxyText = 'Proxy 540p';
+    proxyTitle = 'A prévia está usando cópias leves (540p) dos vídeos. O vídeo exportado sai sempre do original, na qualidade total. Clique para ver o original.';
+  } else if (on && sum.working) {
+    proxyText = `Proxy ${Math.round((sum.progress ?? 0) * 100)}%`;
+    proxyTitle = 'Preparando as cópias leves (540p) dos vídeos, em segundo plano. Enquanto isso, a prévia usa o original.';
+  }
+  const grade = playing && liveFps !== null ? fpsGrade(liveFps, fps) : 'idle';
+  return (
+    <>
+      {sum.relevant && (
+        <button
+          className={`chip-btn ${on && sum.ready ? 'on' : ''}`}
+          aria-pressed={on}
+          title={proxyTitle}
+          onClick={() => proxies.setEnabled(!on)}
+          data-testid="proxy-toggle"
+        >
+          {proxyText}
+        </button>
+      )}
+      <label
+        className="mini-field"
+        title={`Em quantos pixels a prévia desenha enquanto toca. Automática: começa em 1/2 e desce para 1/4 se a prévia não acompanhar. Parada, a prévia mostra sempre o quadro inteiro. O vídeo exportado não muda. Projeto: ${W}×${H}, ${fpsText} fps.`}
+      >
+        <span>Prévia</span>
+        <select value={quality} onChange={(e) => proxies.setQuality(e.target.value as PreviewQuality)} data-testid="preview-quality">
+          {(['auto', 'full', 'half', 'quarter'] as const).map((q) => (
+            <option key={q} value={q}>
+              {q === 'auto' ? `Auto (${scaleLabel(level)})` : QUALITY_TEXT[q]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <span
+        className={`fps-meter ${grade}`}
+        title={playing ? 'Quadros por segundo que a prévia está mostrando (verde: lisa).' : `O projeto tem ${fpsText} quadros por segundo. Tocando, aqui aparece quantos a prévia consegue mostrar.`}
+        data-testid="preview-fps"
+      >
+        <i />
+        {playing && liveFps !== null ? `${Math.round(liveFps)} fps` : `${Math.round(fps)} fps`}
+      </span>
+    </>
   );
 }
 

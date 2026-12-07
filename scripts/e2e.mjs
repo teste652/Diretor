@@ -1311,6 +1311,177 @@ const jsLine = /JS runtimes: (.*)/.exec(`${jsr.stdout}\n${jsr.stderr}`)?.[1]?.tr
 check('YouTube: o yt-dlp usa o próprio Diretor para rodar JavaScript', /node-\d+/.test(jsLine), jsLine || (jsr.error?.message ?? jsr.stderr.slice(-300)));
 site.close();
 
+// ---------- Prévia leve: proxies e qualidade da prévia ----------
+// Vídeo de celular em pé (1080x1920): pesado para a prévia de um notebook. O Diretor faz em segundo plano uma
+// cópia leve (proxy 540p) e a prévia passa a usá-la, com o mesmo quadro do original; a exportação continua no
+// original. O contador do testsrc2 fica 8x maior (vídeo feito em 136x240 e ampliado), para dar para ler no proxy.
+check('vídeo leve (H.264 até 720p) não ganha proxy', await ev((p) => window.__diretor.proxies.status(p)?.state === 'none', src));
+const tall = join(out, 'celular em pé.mp4');
+const TALL_COUNTER = '784:256:16:16';
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=136x240:rate=30:duration=4,scale=1088:1920:flags=neighbor,crop=1080:1920:0:0', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', tall]);
+const tallPng = (n) => {
+  const png = join(out, `celular-q${n}.png`);
+  if (!existsSync(png)) frameOf(tall, n, png);
+  return png;
+};
+await ev(() => {
+  const s = window.__diretor.session;
+  s.load({ ...s.project, clips: [], media: [] }, null);
+});
+const t7 = Date.now();
+await ev((p) => window.__diretor.importPaths([p]), tall);
+await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+const proxyStarted = await ev((p) => ['queued', 'working'].includes(window.__diretor.proxies.status(p)?.state ?? 'queued'), tall);
+await page.waitForFunction((p) => ['ready', 'failed'].includes(window.__diretor.proxies.status(p)?.state), tall, { timeout: 90_000 });
+const tallSt = await ev((p) => window.__diretor.proxies.status(p), tall);
+const proxyFile = tallSt.proxyPath ?? '';
+const proxyProbe = proxyFile && existsSync(proxyFile) ? spawnSync(FFMPEG, ['-hide_banner', '-i', proxyFile], { encoding: 'utf8' }).stderr : '';
+const countFrames = (file) => {
+  const all = [...spawnSync(FFMPEG, ['-hide_banner', '-i', file, '-map', '0:v:0', '-f', 'null', '-'], { encoding: 'utf8' }).stderr.matchAll(/frame=\s*(\d+)/g)];
+  return all.length ? Number(all.at(-1)[1]) : null;
+};
+const proxyCount = proxyProbe ? countFrames(proxyFile) : null;
+const proxyDir = join(out, 'perfil-electron', 'proxies');
+const proxyLeft = existsSync(proxyDir) ? readdirSync(proxyDir).filter((f) => f.includes('.parte')) : [];
+check(
+  'vídeo pesado (1080x1920): proxy 540p feito em segundo plano, com som e todos os quadros',
+  proxyStarted &&
+    tallSt.state === 'ready' &&
+    samePath(join(proxyFile, '..'), proxyDir) &&
+    /Video: h264.* 540x960/.test(proxyProbe) &&
+    /Audio:/.test(proxyProbe) &&
+    proxyCount === 120 &&
+    proxyLeft.length === 0,
+  `${((Date.now() - t7) / 1000).toFixed(1)}s; ${/Video: .*/.exec(proxyProbe)?.[0] ?? tallSt.error ?? tallSt.state}; ${proxyCount} quadros`,
+);
+// A tela Mídia avisa que o proxy está pronto.
+await page.click('[data-testid=page-midia]');
+const proxyLine = await page.waitForSelector('[data-testid=proxy-ready]', { timeout: 5000 }).then((el) => el.textContent()).catch(() => null);
+await shot('proxy-1-midia');
+check('a Mídia mostra "Proxy 540p pronto" no vídeo pesado', /Proxy 540p pronto/.test(proxyLine ?? ''), String(proxyLine));
+
+// Parada, a prévia abre o proxy, desenha no tamanho inteiro e mostra o mesmo quadro do original.
+await page.click('[data-testid=page-editar]');
+const tallMedia = await ev(() => window.__diretor.session.project.media[0].id);
+const canvasShot = async (name) => {
+  const c = await ev(() => {
+    const cv = document.querySelector('[data-testid=preview-canvas]');
+    return { w: cv.width, h: cv.height, url: cv.toDataURL('image/png') };
+  });
+  const png = join(out, `${name}.png`);
+  writeFileSync(png, Buffer.from(c.url.split(',')[1], 'base64'));
+  return { png, w: c.w, h: c.h };
+};
+const proxyFrames = [];
+for (const f of [2, 5, 44, 89, 117]) {
+  await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
+  await settled();
+  const c = await canvasShot(`proxy-previa-q${f}`);
+  const pv = [f - 1, f, f + 1].map((k) => psnr(c.png, tallPng(k), TALL_COUNTER));
+  proxyFrames.push({ f, png: c.png, ok: best(pv) && c.w === 1080 && c.h === 1920, pv });
+}
+const openedProxy = await ev((id) => window.__diretor.previewPool.current.openedPath(id), tallMedia);
+await shot('proxy-2-previa');
+check(
+  'a prévia parada usa o proxy, no tamanho inteiro, e mostra o mesmo quadro do original',
+  samePath(openedProxy ?? '', proxyFile) && proxyFrames.every((x) => x.ok),
+  proxyFrames.map((x) => `q${x.f} ${x.pv.map((v) => v.toFixed(0)).join('/')}`).join(', '),
+);
+
+// Tocando, a prévia desenha em menos pixels: Automática começa em 1/2 (e pode descer para 1/4 numa máquina
+// lenta); Cheia e 1/4 obedecem. O medidor mostra quantos quadros por segundo a prévia consegue mostrar.
+const playSample = async (q) => {
+  await ev((qq) => window.__diretor.proxies.setQuality(qq), q);
+  await ev(() => window.__diretor.playback.seek(0));
+  await settled();
+  await ev(() => window.__diretor.playback.set({ playing: true }));
+  const measured = await page
+    .waitForFunction(() => /\b(good|ok|bad)\b/.test(document.querySelector('[data-testid=preview-fps]')?.className ?? ''), null, { timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  const r = await ev(() => {
+    const cv = document.querySelector('[data-testid=preview-canvas]');
+    const m = document.querySelector('[data-testid=preview-fps]');
+    return { w: cv.width, h: cv.height, fps: m.textContent, grade: m.className.replace('fps-meter', '').trim(), opt: document.querySelector('[data-testid=preview-quality]').selectedOptions[0]?.textContent };
+  });
+  if (q === 'auto') await shot('proxy-3-tocando');
+  await ev(() => window.__diretor.playback.set({ playing: false }));
+  await settled();
+  const paused = await ev(() => {
+    const cv = document.querySelector('[data-testid=preview-canvas]');
+    return { w: cv.width, h: cv.height };
+  });
+  return { ...r, measured, paused };
+};
+const qAuto = await playSample('auto');
+const qFull = await playSample('full');
+const qQuarter = await playSample('quarter');
+await ev(() => window.__diretor.proxies.setQuality('auto'));
+check(
+  'qualidade da prévia: tocando desenha em 1/2 (Automática), inteira ou 1/4; parada, volta ao quadro inteiro',
+  [540, 270].includes(qAuto.w) &&
+    qAuto.h * 9 === qAuto.w * 16 &&
+    /^Auto \(1\/[24]\)$/.test(qAuto.opt ?? '') &&
+    qFull.w === 1080 &&
+    qQuarter.w === 270 &&
+    qQuarter.h === 480 &&
+    [qAuto, qFull, qQuarter].every((x) => x.paused.w === 1080 && x.paused.h === 1920),
+  JSON.stringify({ auto: [qAuto.w, qAuto.opt], cheia: qFull.w, quarto: qQuarter.w, parada: qAuto.paused.w }),
+);
+check(
+  'o medidor mostra os quadros por segundo da prévia tocando',
+  [qAuto, qFull, qQuarter].every((x) => x.measured && /^\d+ fps$/.test(x.fps ?? '') && Number.parseInt(x.fps, 10) > 0),
+  [qAuto, qFull, qQuarter].map((x) => `${x.fps} (${x.grade})`).join(', '),
+);
+
+// O botão do proxy: desligado, a prévia volta ao original (o mesmo quadro); ligado de novo, ao proxy.
+// As comparações de imagem inteira são entre quadros que passaram pelo mesmo caminho de cor (o do Chromium).
+const chipOn = await page.textContent('[data-testid=proxy-toggle]');
+await page.click('[data-testid=proxy-toggle]');
+const origFrames = [];
+for (const f of [5, 44]) {
+  await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
+  await settled();
+  const c = await canvasShot(`proxy-desligado-q${f}`);
+  const pv = [f - 1, f, f + 1].map((k) => psnr(c.png, tallPng(k), TALL_COUNTER));
+  origFrames.push({ f, png: c.png, ok: best(pv), pv });
+}
+const chipOff = await page.textContent('[data-testid=proxy-toggle]');
+const openedOff = await ev((id) => window.__diretor.previewPool.current.openedPath(id), tallMedia);
+await page.click('[data-testid=proxy-toggle]');
+await settled();
+const openedBack = await ev((id) => window.__diretor.previewPool.current.openedPath(id), tallMedia);
+check(
+  'botão do proxy: desligado, a prévia mostra o original (mesmo quadro); ligado, o proxy de novo',
+  chipOn === 'Proxy 540p' && chipOff === 'Original' && samePath(openedOff ?? '', tall) && samePath(openedBack ?? '', proxyFile) && origFrames.every((x) => x.ok),
+  `${chipOn} → ${chipOff}; ${origFrames.map((x) => `q${x.f} ${x.pv.map((v) => v.toFixed(0)).join('/')}`).join(', ')}`,
+);
+
+// A exportação sai do original, não do proxy: o quadro exportado fica bem mais perto da prévia do original
+// que da prévia com proxy (o proxy perde detalhe).
+const tallOut = join(out, 'celular-exportado.mp4');
+const tallExp = await ev((p) => {
+  const pr = structuredClone(window.__diretor.session.project);
+  pr.clips[0].duration = 0.5;
+  return window.__diretor.exportProject(pr, { outPath: p });
+}, tallOut);
+let expVsOrig = 0;
+let expVsProxy = 0;
+let tallExpCounter = [0, 0, 0];
+if (tallExp.ok) {
+  const png = join(out, 'celular-exportado-q5.png');
+  frameOf(tallOut, 5, png);
+  expVsOrig = psnr(png, origFrames.find((x) => x.f === 5).png);
+  expVsProxy = psnr(png, proxyFrames.find((x) => x.f === 5).png);
+  tallExpCounter = [4, 5, 6].map((k) => psnr(png, tallPng(k), TALL_COUNTER));
+}
+check(
+  'a exportação usa o original, não o proxy',
+  tallExp.ok && best(tallExpCounter) && expVsOrig > 33 && expVsOrig > expVsProxy + 3,
+  tallExp.error ?? `PSNR do exportado: contra a prévia do original ${expVsOrig.toFixed(1)} dB, contra a prévia com proxy ${expVsProxy.toFixed(1)} dB`,
+);
+dropIfOk(tallOut, tallExp.ok);
+
 await page.click('[data-testid=page-editar]');
 await ev((p) => window.__diretor.session.load(p, null), beforeDownloads);
 

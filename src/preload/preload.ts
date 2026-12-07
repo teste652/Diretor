@@ -4,6 +4,7 @@ import type { Effort } from '../shared/aiModels';
 import type { ConfigState, ConnectResult, McpEntry } from '../main/claudeDesktop';
 import type { CookieBrowser, DownloadMode, VideoInfo } from '../core/download';
 import type { DownloadEvent, ToolStatus } from '../main/downloader';
+import type { ProxyStatus } from '../main/proxies';
 
 const api = {
   openMediaDialog: (): Promise<string[]> => ipcRenderer.invoke('media:openDialog'),
@@ -86,6 +87,15 @@ const api = {
     const h = (_e: unknown, s: ToolStatus) => fn(s);
     ipcRenderer.on('download:tool', h);
     return () => ipcRenderer.removeListener('download:tool', h);
+  },
+
+  // ---------- prévia leve ----------
+  /** Pede os proxies destes vídeos (os que faltam entram na fila) e devolve a situação de cada um. */
+  proxyEnsure: (paths: string[]): Promise<ProxyStatus[]> => ipcRenderer.invoke('proxy:ensure', paths),
+  onProxyEvent: (fn: (s: ProxyStatus) => void) => {
+    const h = (_e: unknown, s: ProxyStatus) => fn(s);
+    ipcRenderer.on('proxy:event', h);
+    return () => ipcRenderer.removeListener('proxy:event', h);
   },
 };
 
