@@ -3,8 +3,10 @@ import { createProject, parseProject } from '../core/model';
 import { connectBridge } from './bridgeClient';
 import { ChatPanel } from './ChatPanel';
 import { initProxies, proxies } from './proxies';
+import { initWaves, waves } from './waves';
 import { analyze as analyzeLink, cancel as cancelDownload, downloads, enqueueCurrent, initDownloads, pendingCount, updateSettings as updateDownloadSettings } from './downloads';
 import { cancelExport, exportProject, isExporting } from './exporter';
+import { AudioPage } from './AudioPage';
 import { ExportPage, queueExport } from './ExportPage';
 import { exportQueue, useExportQueue } from './exportQueue';
 import { MediaPage } from './MediaPage';
@@ -66,9 +68,10 @@ export function App() {
   useEffect(() => initDownloads(), []);
   // Prévia leve: pede os proxies dos vídeos do projeto (e de cada vídeo que entrar).
   useEffect(() => initProxies(), []);
-  // Fora da tela de edição, o vídeo não fica tocando escondido.
+  useEffect(() => initWaves(), []);
+  // Fora das telas de edição e de áudio, o vídeo não fica tocando escondido.
   useEffect(() => {
-    if (page !== 'editar' && playback.get().playing) playback.set({ playing: false });
+    if (page !== 'editar' && page !== 'audio' && playback.get().playing) playback.set({ playing: false });
   }, [page]);
 
   // Seleção ou "ajustar" levam ao painel de propriedades.
@@ -107,6 +110,13 @@ export function App() {
       if (digit && e.shiftKey && !mod && !e.altKey) {
         const target = pages.byKey(Number(digit));
         if (target) (e.preventDefault(), pages.set(target));
+        return;
+      }
+      // Na tela Áudio: tocar, desfazer e refazer.
+      if (pages.get() === 'audio') {
+        if (e.code === 'Space') (e.preventDefault(), togglePlay());
+        else if (mod && key === 'z' && !e.shiftKey) (e.preventDefault(), session.undo());
+        else if (mod && (key === 'y' || (e.shiftKey && key === 'z'))) (e.preventDefault(), session.redo());
         return;
       }
       // As teclas de edição só valem na tela de edição (lá estão a prévia e a linha do tempo).
@@ -204,6 +214,7 @@ export function App() {
       <div className={`main on-${page}`}>
         {page === 'midia' && <MediaPage />}
         {page === 'exportar' && <ExportPage />}
+        {page === 'audio' && <AudioPage />}
         <LeftPanel tab={tab} setTab={setTab} />
         <Preview />
         <ChatPanel />
@@ -216,7 +227,7 @@ export function App() {
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {
@@ -237,7 +248,7 @@ function PageTabs() {
           title={`${p.hint} (Shift+${p.key})`}
           onClick={() => pages.set(p.id)}
         >
-          {p.id === 'midia' ? Icon.download : p.id === 'exportar' ? Icon.export : Icon.scissors}
+          {p.id === 'midia' ? Icon.download : p.id === 'exportar' ? Icon.export : p.id === 'audio' ? Icon.wave : Icon.scissors}
           {p.label}
           {p.id === 'midia' && busy > 0 && <span className="page-badge">{busy}</span>}
           {p.id === 'exportar' && exporting && (

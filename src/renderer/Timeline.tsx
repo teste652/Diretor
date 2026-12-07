@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { type Clip, type Project, type Track, newId, projectDuration } from '../core/model';
+import { type Clip, type Project, type Track, type VideoClip, newId, projectDuration } from '../core/model';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
 import { keyframeAt } from '../core/properties';
 import { snapToFrame } from '../core/time';
@@ -22,6 +22,8 @@ import {
 } from './timelineLogic';
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
+import { WaveCanvas } from './Wave';
+import { useWaves } from './waves';
 
 type DragState =
   | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; dt: number }
@@ -414,8 +416,9 @@ export function Timeline() {
                   {clips.map((c) => {
                     const g = geom(c);
                     if (l.kind === 'audio') {
-                      if (c.kind !== 'video' || !view.media.find((m) => m.id === c.mediaId)?.hasAudio) return null;
-                      return <div key={c.id} className="clip audio" style={{ left: g.left, width: g.width, opacity: c.muted ? 0.35 : 1 }} />;
+                      const media = c.kind === 'video' ? view.media.find((m) => m.id === c.mediaId) : undefined;
+                      if (c.kind !== 'video' || !media?.hasAudio) return null;
+                      return <AudioClipWave key={c.id} clip={c} path={media.path} left={g.left} width={g.width} pps={pps} t0={t0} t1={t1} />;
                     }
                     return (
                       <ClipBlock
@@ -619,3 +622,31 @@ function CacheBars({ project, pps, t0, t1 }: { project: Project; pps: number; t0
     </>
   );
 }
+
+/**
+ * Um clipe na faixa Áudio: a forma de onda do trecho do vídeo que ele usa, desenhada só na parte à vista
+ * (num vídeo longo com zoom, o clipe pode ter milhões de pixels). Enquanto ela é preparada, o desenho genérico.
+ */
+const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, pps, t0, t1 }: { clip: VideoClip; path: string; left: number; width: number; pps: number; t0: number; t1: number }) {
+  const w = useWaves();
+  const peaks = w.peaks(path);
+  const a = Math.max(c.start, t0);
+  const b = Math.min(c.start + c.duration, t1);
+  const visW = Math.max(0, (b - a) * pps);
+  const gain = c.muted ? 0.15 : Math.min(1.5, c.volume);
+  const pieces = useMemo(() => (peaks ? [{ peaks, src0: c.in + (a - c.start), src1: c.in + (b - c.start), x: 0, w: visW, gain }] : []), [peaks, c.in, c.start, a, b, visW, gain]);
+  return (
+    <div className={`clip audio ${peaks ? 'has-wave' : ''}`} style={{ left, width, opacity: c.muted ? 0.5 : 1 }} data-testid={peaks ? 'audio-wave' : undefined}>
+      {peaks && visW > 0 && (
+        <div style={{ position: 'absolute', left: (a - c.start) * pps, top: 2 }}>
+          <WaveCanvas
+            width={visW}
+            height={28}
+            color="rgba(169,216,255,0.75)"
+            pieces={pieces}
+          />
+        </div>
+      )}
+    </div>
+  );
+});

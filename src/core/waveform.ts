@@ -1,0 +1,101 @@
+// Forma de onda: picos (mínimo e máximo) do som de cada vídeo, tirados uma vez
+// do áudio decodificado pelo ffmpeg (48 kHz, estéreo, s16) e guardados no cache.
+// A linha do tempo e a tela Áudio desenham a partir deles, sem decodificar nada.
+// Puro: o processo principal alimenta, a interface desenha.
+
+import { SAMPLE_RATE } from './time';
+
+/** Amostras (por canal) em cada par mínimo/máximo: 375 pares por segundo. */
+export const PEAK_FRAMES = 128;
+/** Muda quando o formato dos picos muda: o cache é refeito. */
+export const WAVEFORM_VERSION = 1;
+
+/**
+ * Junta os picos enquanto o ffmpeg entrega o som (pedaços de qualquer tamanho,
+ * s16 little-endian, estéreo intercalado). Cada par é o mínimo e o máximo da
+ * média dos dois canais, de −127 a 127.
+ */
+export class PeakBuilder {
+  private out: number[] = [];
+  private lo = Infinity;
+  private hi = -Infinity;
+  private n = 0;
+  /** Bytes que sobraram de um quadro (4 bytes) partido entre dois pedaços. */
+  private rest = new Uint8Array(0);
+  frames = 0;
+
+  push(chunk: Uint8Array): void {
+    let buf = chunk;
+    if (this.rest.length) {
+      buf = new Uint8Array(this.rest.length + chunk.length);
+      buf.set(this.rest);
+      buf.set(chunk, this.rest.length);
+    }
+    const whole = buf.length - (buf.length % 4);
+    const view = new DataView(buf.buffer, buf.byteOffset, whole);
+    for (let i = 0; i < whole; i += 4) {
+      const v = (view.getInt16(i, true) + view.getInt16(i + 2, true)) / 2;
+      if (v < this.lo) this.lo = v;
+      if (v > this.hi) this.hi = v;
+      if (++this.n === PEAK_FRAMES) this.flush();
+    }
+    this.frames += whole / 4;
+    this.rest = buf.slice(whole);
+  }
+
+  private flush(): void {
+    if (!this.n) return;
+    this.out.push(toI8(this.lo), toI8(this.hi));
+    this.lo = Infinity;
+    this.hi = -Infinity;
+    this.n = 0;
+  }
+
+  /** Os picos: pares [mín, máx] seguidos. */
+  finish(): Int8Array {
+    this.flush();
+    return Int8Array.from(this.out);
+  }
+}
+
+const toI8 = (v: number) => Math.max(-127, Math.min(127, Math.round(v / 256)));
+
+/** Segundos de som cobertos pelos picos. */
+export const peaksDuration = (peaks: Int8Array) => ((peaks.length / 2) * PEAK_FRAMES) / SAMPLE_RATE;
+
+/**
+ * Picos de [t0, t1) (segundos do arquivo) reduzidos a `columns` colunas, cada uma
+ * com mínimo e máximo de −1 a 1. Fora do som (antes do começo ou depois do fim), zero.
+ */
+export function peakColumns(peaks: Int8Array, t0: number, t1: number, columns: number): Float32Array {
+  const out = new Float32Array(Math.max(0, columns) * 2);
+  const pairs = peaks.length / 2;
+  if (columns <= 0 || !(t1 > t0)) return out;
+  const perSec = SAMPLE_RATE / PEAK_FRAMES;
+  const step = ((t1 - t0) * perSec) / columns;
+  for (let c = 0; c < columns; c++) {
+    const a = (t0 * perSec) + c * step;
+    let i0 = Math.floor(a);
+    let i1 = Math.max(i0 + 1, Math.floor(a + step));
+    if (i1 <= 0 || i0 >= pairs) continue;
+    i0 = Math.max(0, i0);
+    i1 = Math.min(pairs, i1);
+    let lo = 127;
+    let hi = -127;
+    for (let i = i0; i < i1; i++) {
+      const l = peaks[i * 2];
+      const h = peaks[i * 2 + 1];
+      if (l < lo) lo = l;
+      if (h > hi) hi = h;
+    }
+    if (hi < lo) continue;
+    out[c * 2] = lo / 127;
+    out[c * 2 + 1] = hi / 127;
+  }
+  return out;
+}
+
+/** Nível do medidor LUFS (de −30 a −6) para a barra: 0 a 1. */
+export function lufsBar(lufs: number): number {
+  return Math.max(0, Math.min(1, (lufs + 30) / 24));
+}

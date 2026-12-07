@@ -1809,6 +1809,91 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
+// ---------- Tela Áudio (Shift+3): forma de onda, medidor LUFS e mixer ----------
+// O projeto do cache: os dois vídeos Full HD com som (330 Hz e 550 Hz), o segundo por cima de 1 s a 3 s.
+const waveReady = await page
+  .waitForFunction(() => document.querySelectorAll('[data-testid=audio-wave]').length >= 2, null, { timeout: 60_000 })
+  .then(() => true)
+  .catch(() => false);
+const waveDir = join(out, 'perfil-electron', 'audio-cache');
+const picos = existsSync(waveDir) ? readdirSync(waveDir).filter((f) => f.endsWith('.picos')) : [];
+// 5 s de som: 5 × 48000 / 128 = 1875 pares (mínimo e máximo), com a folga do AAC no fim (um quadro de 1024 amostras ou dois).
+// (A pasta tem também as formas de onda dos vídeos das partes anteriores do roteiro.)
+const picosOk = picos.filter((f) => Math.abs(readFileSync(join(waveDir, f)).length - 1875 * 2) <= 40).length >= 2;
+await ev(() => document.activeElement?.blur?.());
+await page.keyboard.press('Shift+Digit3');
+const onAudio = await page
+  .waitForSelector('[data-testid=audio-page]', { timeout: 5000 })
+  .then(() => true)
+  .catch(() => false);
+const lufsText = async () => (await page.textContent('[data-testid=lufs-value]').catch(() => '')) ?? '';
+const waitLufs = (re) =>
+  page
+    .waitForFunction((src) => new RegExp(src).test(document.querySelector('[data-testid=lufs-value]')?.textContent ?? ''), re.source, { timeout: 30_000 })
+    .then(() => true)
+    .catch(() => false);
+const lufs0Ok = await waitLufs(/^−\d+,\d LUFS$/);
+const lufs0 = await lufsText();
+// A forma de onda da faixa Voz tem desenho de verdade (pixels acesos no meio da altura).
+const waveInk = await ev(() => {
+  const cv = document.querySelector('[data-testid=voice-wave]');
+  const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+  let lit = 0;
+  for (let i = 3; i < d.length; i += 4) if (d[i] > 0) lit++;
+  return lit / (cv.width * cv.height);
+});
+await shot('audio-1-tela');
+check(
+  'tela Áudio (Shift+3): a forma de onda de cada vídeo fica pronta em segundo plano (na faixa Áudio e na faixa Voz) e o medidor mostra o volume do projeto em LUFS',
+  waveReady && picosOk && onAudio && lufs0Ok && waveInk > 0.02,
+  JSON.stringify({ picos: picos.length, faixaEditar: waveReady, lufs: lufs0, tinta: waveInk.toFixed(3) }),
+);
+
+// O fader da voz em 50% baixa o volume de todos os pedaços (~6 dB a menos no medidor); o M silencia; Ctrl+Z volta.
+const parseLufs = (t) => Number(t.replace('−', '-').replace(',', '.').replace(' LUFS', ''));
+await page.locator('[data-testid=fader-voz]').fill('50');
+await page.locator('[data-testid=fader-voz]').dispatchEvent('pointerup');
+const vols = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').map((c) => c.volume));
+const lufsHalfOk = await page
+  .waitForFunction((before) => {
+    const t = document.querySelector('[data-testid=lufs-value]')?.textContent ?? '';
+    const v = Number(t.replace('−', '-').replace(',', '.').replace(' LUFS', ''));
+    return Number.isFinite(v) && v < before - 4;
+  }, parseLufs(lufs0), { timeout: 30_000 })
+  .then(() => true)
+  .catch(() => false);
+const lufsHalf = await lufsText();
+await page.click('[data-testid=mute-voz]');
+const silentOk = await waitLufs(/^sem som$/);
+await ev(() => document.activeElement?.blur?.());
+await page.keyboard.press('Control+z');
+await page.keyboard.press('Control+z');
+const backOk = await waitLufs(new RegExp(`^${lufs0}$`));
+check(
+  'mixer: o fader da voz em 50% baixa todos os pedaços (o medidor cai ~6 dB), o M silencia (“sem som”) e Ctrl+Z volta',
+  vols.every((v) => v === 0.5) && lufsHalfOk && silentOk && backOk,
+  JSON.stringify({ volumes: vols, antes: lufs0, metade: lufsHalf, voltou: await lufsText() }),
+);
+
+// Espaço toca e para na tela Áudio; clicar na faixa Voz move a agulha.
+await ev(() => window.__diretor.playback.seek(0));
+await page.keyboard.press('Space');
+await page.waitForTimeout(700);
+const playingAudio = await ev(() => ({ playing: window.__diretor.playback.get().playing, t: window.__diretor.playback.get().time }));
+await page.keyboard.press('Space');
+const box = await page.locator('.voice-inner').boundingBox();
+await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.6);
+const clicked = await ev(() => window.__diretor.playback.get().time);
+check(
+  'na tela Áudio, Espaço toca e para, e clicar na faixa Voz leva a agulha ao ponto',
+  playingAudio.playing && playingAudio.t > 0.2 && Math.abs(clicked - 2.5) < 0.3,
+  JSON.stringify({ tocando: playingAudio, clique: clicked.toFixed(2) }),
+);
+await page.click('[data-testid=page-editar]');
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
 // A exportação interrompida do fim precisa de vídeo: volta ao projeto dos cortes.
 await ev((p) => window.__diretor.session.load(p, null), cortesProject);
 dropIfOk(pedacos, pedOk);
