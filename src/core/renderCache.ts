@@ -192,7 +192,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     const base = { k: c.kind, tr: trackIndex.get(c.trackId), s: r6(c.start - a), d: r6(c.duration), props };
     if (c.kind === 'video') {
       const m = media.get(c.mediaId);
-      return { ...base, in: r6(c.in), m: m ? [m.path, r6(m.duration), m.width, m.height, m.hasAudio] : null, vol: c.volume, mute: c.muted };
+      return { ...base, in: r6(c.in), m: m ? [m.path, r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted };
     }
     return { ...base, text: c.text, style: c.style };
   });

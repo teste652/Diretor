@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { type Clip, type Project, type Track, type VideoClip, newId, projectDuration } from '../core/model';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
 import { keyframeAt } from '../core/properties';
+import { clipGain } from '../core/audio/plan';
 import { snapToFrame } from '../core/time';
 import { fmtTime, marks, playback, session, setCompare, useMarks, usePlayback, useSession } from './store';
 import {
@@ -633,7 +634,7 @@ const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, 
   const a = Math.max(c.start, t0);
   const b = Math.min(c.start + c.duration, t1);
   const visW = Math.max(0, (b - a) * pps);
-  const gain = c.muted ? 0.15 : Math.min(1.5, c.volume);
+  const gain = c.muted ? 0.15 : Math.min(1.5, clipGain(session.view, c));
   const pieces = useMemo(() => (peaks ? [{ peaks, src0: c.in + (a - c.start), src1: c.in + (b - c.start), x: 0, w: visW, gain }] : []), [peaks, c.in, c.start, a, b, visW, gain]);
   return (
     <div className={`clip audio ${peaks ? 'has-wave' : ''}`} style={{ left, width, opacity: c.muted ? 0.5 : 1 }} data-testid={peaks ? 'audio-wave' : undefined}>

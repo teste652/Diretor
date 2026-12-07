@@ -22,6 +22,8 @@ export const PROPS: PropDef[] = [
   { name: 'y', label: 'Posição Y', unit: 'px', min: -4000, max: 4000, default: 0, step: 1, kinds: ['video', 'title', 'caption'] },
   { name: 'scale', label: 'Escala', unit: '×', min: 0, max: 10, default: 1, step: 0.01, kinds: ['video', 'title'] },
   { name: 'opacity', label: 'Opacidade', unit: '', min: 0, max: 1, default: 1, step: 0.01, kinds: ['video', 'title', 'caption'] },
+  // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).
+  { name: 'volume', label: 'Volume', unit: 'dB', min: -60, max: 12, default: 0, step: 0.1, kinds: ['video'] },
 ];
 
 export function propDef(name: string): PropDef | undefined {

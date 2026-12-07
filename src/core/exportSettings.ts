@@ -2,6 +2,7 @@
 // personalizado, qualidade (taxa de bits), estimativas de tamanho e tempo, o
 // resumo "Sai assim" e as áreas que a interface de cada rede cobre no celular.
 
+import { compileAudioPlan } from './audio/plan';
 import type { Clip, Project } from './model';
 import type { Op } from './operations';
 import { propDef } from './properties';
@@ -100,9 +101,7 @@ export const AUDIO_BITRATE: Record<ExportQuality, number> = { alta: 192_000, med
 
 /** Projeto tem algum som que vai para o vídeo? (mesma regra da exportação: vídeo com som, sem mudo, faixa visível). */
 export function hasAudio(p: Project): boolean {
-  if (p.tracks.find((t) => t.kind === 'video')?.hidden) return false;
-  const withSound = new Set(p.media.filter((m) => m.hasAudio).map((m) => m.id));
-  return p.clips.some((c) => c.kind === 'video' && !c.muted && c.volume > 0 && withSound.has(c.mediaId));
+  return compileAudioPlan(p).segments.length > 0;
 }
 
 /** Tamanho estimado do arquivo, em bytes (a taxa de bits é a média pedida ao codificador). */

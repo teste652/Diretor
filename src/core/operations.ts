@@ -18,6 +18,10 @@ import {
   defaultTitleStyle,
   findClip,
   findTrack,
+  CROSSFADE_MAX_MS,
+  DEFAULT_AUDIO,
+  GAIN_MAX_DB,
+  GAIN_MIN_DB,
   newId,
   trackForKind,
 } from './model';
@@ -34,8 +38,9 @@ export type ClipChanges = {
   text?: string;
   style?: Partial<TextStyle>;
   preset?: CaptionPreset;
-  volume?: number;
   muted?: boolean;
+  fadeIn?: number;
+  fadeOut?: number;
 };
 
 export type AnimationPreset =
@@ -120,7 +125,9 @@ export type Op =
   | { op: 'cutTextTime'; clipId: string; t0: number; t1: number }
   /** Macro: apaga trechos [início, fim] (segundos da linha do tempo) em todas as faixas; o que vem depois anda para trás. */
   | { op: 'removeRanges'; ranges: TimeRange[] }
-  | { op: 'updateTrack'; trackId: string; set: { hidden?: boolean; locked?: boolean } }
+  | { op: 'updateTrack'; trackId: string; set: { hidden?: boolean; locked?: boolean; gainDb?: number; muted?: boolean } }
+  /** Som do projeto: fader Geral (dB) e o som cruzado nas emendas (ms). */
+  | { op: 'setAudio'; set: { masterDb?: number; crossfadeMs?: number } }
   | { op: 'renameProject'; name: string }
   | { op: 'setCanvas'; width: number; height: number; fps?: number }
   /** Macro: vira pontos de animação editáveis (setKeyframe) ao ser preparada. */
@@ -159,7 +166,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 const CAPTION_PRESET_NAMES: CaptionPreset[] = ['padrao', 'caixa', 'destaque'];
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'text', 'style', 'preset', 'volume', 'muted'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut'];
 const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'style', 'preset'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
@@ -178,6 +185,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   cutTextTime: ['clipId', 't0', 't1'],
   removeRanges: ['ranges'],
   updateTrack: ['trackId', 'set'],
+  setAudio: ['set'],
   renameProject: ['name'],
   setCanvas: ['width', 'height', 'fps'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'group'],
@@ -331,7 +339,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       const s = o.set as Record<string, unknown>;
       for (const k of Object.keys(s)) {
-        if (!CHANGE_KEYS.includes(k)) push('invalid_param', `Campo desconhecido: ${k}.`);
+        if (k === 'volume') push('invalid_param', 'O volume agora é em dB e animável: use {"op":"setProperty","prop":"volume","value":dB} (−60 = sem som, 0 = original, até +12) ou setKeyframe.');
+        else if (!CHANGE_KEYS.includes(k)) push('invalid_param', `Campo desconhecido: ${k}.`);
         else if (s[k] === null) push('invalid_param', `${k} não pode ser null (omita o campo para não mudar).`);
       }
       if (e.length) break;
@@ -347,10 +356,16 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         const inn = ch.in ?? c.in;
         if (!isNum(inn) || inn < 0) push('out_of_range', 'in deve ser um número ≥ 0.');
         else if (m && isNum(dur) && inn + dur > m.duration + 0.05) push('out_of_range', `Trecho além do arquivo (duração ${m.duration.toFixed(2)}s).`);
-        if (ch.volume !== undefined && (!isNum(ch.volume) || ch.volume < 0 || ch.volume > 1)) push('out_of_range', 'volume vai de 0 a 1.');
         if (ch.muted !== undefined && typeof ch.muted !== 'boolean') push('invalid_param', 'muted deve ser true ou false.');
+        for (const k of ['fadeIn', 'fadeOut'] as const) {
+          const v = ch[k];
+          if (v !== undefined && (!isNum(v) || v < 0 || v > 10)) push('out_of_range', `${k} vai de 0 a 10 s.`);
+        }
+        const fi = ch.fadeIn ?? c.fadeIn;
+        const fo = ch.fadeOut ?? c.fadeOut;
+        if (isNum(fi) && isNum(fo) && isNum(dur) && fi + fo > dur + EPS) push('out_of_range', 'fadeIn + fadeOut não cabem no pedaço.');
       } else {
-        if (ch.in !== undefined || ch.volume !== undefined || ch.muted !== undefined) push('invalid_param', 'in, volume e muted só valem para vídeo.');
+        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined) push('invalid_param', 'in, muted, fadeIn e fadeOut só valem para vídeo.');
         if (ch.text !== undefined && (!isStr(ch.text) || ch.text.length > MAX_TEXT)) push('invalid_param', `text deve ser um texto (até ${MAX_TEXT} caracteres).`);
         validateStyle(ch.style, push);
         if (ch.preset !== undefined && (c.kind !== 'caption' || !CAPTION_PRESET_NAMES.includes(ch.preset)))
@@ -526,9 +541,18 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     case 'updateTrack':
       if (!findTrack(p, o.trackId)) push('target_not_found', `Faixa "${String(o.trackId)}" não existe.`);
       else if (!isObj(o.set)) push('invalid_param', 'set deve ser um objeto.');
-      else if (Object.keys(o.set).some((k) => k !== 'hidden' && k !== 'locked')) push('invalid_param', 'set da faixa aceita só hidden e locked.');
-      else if ((o.set.hidden !== undefined && typeof o.set.hidden !== 'boolean') || (o.set.locked !== undefined && typeof o.set.locked !== 'boolean'))
-        push('invalid_param', 'hidden e locked devem ser true ou false.');
+      else if (Object.keys(o.set).some((k) => !['hidden', 'locked', 'gainDb', 'muted'].includes(k))) push('invalid_param', 'set da faixa aceita só hidden, locked, gainDb e muted.');
+      else if (['hidden', 'locked', 'muted'].some((k) => (o.set as Record<string, unknown>)[k] !== undefined && typeof (o.set as Record<string, unknown>)[k] !== 'boolean'))
+        push('invalid_param', 'hidden, locked e muted devem ser true ou false.');
+      else if (o.set.gainDb !== undefined && (!isNum(o.set.gainDb) || o.set.gainDb < GAIN_MIN_DB || o.set.gainDb > GAIN_MAX_DB)) push('out_of_range', 'gainDb vai de −60 a +12.');
+      break;
+    case 'setAudio':
+      if (!isObj(o.set)) push('invalid_param', 'set deve ser um objeto.');
+      else if (Object.keys(o.set).some((k) => k !== 'masterDb' && k !== 'crossfadeMs')) push('invalid_param', 'set do som aceita só masterDb e crossfadeMs.');
+      else {
+        if (o.set.masterDb !== undefined && (!isNum(o.set.masterDb) || o.set.masterDb < GAIN_MIN_DB || o.set.masterDb > GAIN_MAX_DB)) push('out_of_range', 'masterDb vai de −60 a +12.');
+        if (o.set.crossfadeMs !== undefined && (!isNum(o.set.crossfadeMs) || o.set.crossfadeMs < 0 || o.set.crossfadeMs > CROSSFADE_MAX_MS)) push('out_of_range', 'crossfadeMs vai de 0 a 150.');
+      }
       break;
     case 'renameProject':
       if (!isStr(o.name) || !o.name.trim() || o.name.length > 200) push('invalid_param', 'Nome vazio.');
@@ -700,8 +724,9 @@ function applyPrimitive(p: Project, o: Op): void {
           mediaId: m.id,
           in: inn,
           duration: round(s.duration ?? m.duration - inn),
-          volume: 1,
           muted: false,
+          fadeIn: 0,
+          fadeOut: 0,
         } satisfies VideoClip;
       } else if (s.kind === 'title') {
         clip = {
@@ -740,8 +765,9 @@ function applyPrimitive(p: Project, o: Op): void {
       c.duration = newDur;
       if (c.kind === 'video') {
         if (newIn !== undefined) c.in = newIn;
-        if (s.volume !== undefined) c.volume = s.volume;
         if (s.muted !== undefined) c.muted = s.muted;
+        if (s.fadeIn !== undefined) c.fadeIn = round(s.fadeIn);
+        if (s.fadeOut !== undefined) c.fadeOut = round(s.fadeOut);
       } else {
         if (s.text !== undefined) c.text = s.text;
         if (c.kind === 'caption' && s.preset !== undefined) {
@@ -784,6 +810,11 @@ function applyPrimitive(p: Project, o: Op): void {
       piece.props = right;
       // in = c.in + L, sem arredondar: o arquivo continua exatamente onde o original para.
       if (piece.kind === 'video') piece.in += L;
+      // O som entra aos poucos no começo do primeiro pedaço e sai aos poucos no fim do último.
+      if (piece.kind === 'video' && c.kind === 'video') {
+        piece.fadeIn = 0;
+        c.fadeOut = 0;
+      }
       c.duration = L;
       c.props = left;
       p.clips.splice(i + 1, 0, piece);
@@ -866,8 +897,15 @@ function applyPrimitive(p: Project, o: Op): void {
       const t = findTrack(p, o.trackId)!;
       if (o.set.hidden !== undefined) t.hidden = o.set.hidden;
       if (o.set.locked !== undefined) t.locked = o.set.locked;
+      if (o.set.gainDb !== undefined) t.gainDb = Math.round(o.set.gainDb * 10) / 10;
+      if (o.set.muted !== undefined) t.muted = o.set.muted;
       return;
     }
+    case 'setAudio':
+      p.audio = { ...(p.audio ?? DEFAULT_AUDIO) };
+      if (o.set.masterDb !== undefined) p.audio.masterDb = Math.round(o.set.masterDb * 10) / 10;
+      if (o.set.crossfadeMs !== undefined) p.audio.crossfadeMs = Math.round(o.set.crossfadeMs);
+      return;
     case 'renameProject':
       p.name = o.name.trim();
       return;
@@ -962,6 +1000,8 @@ export function describeOp(o: Op): string {
       return `Ajustar duração de "${o.group}"`;
     case 'updateTrack':
       return 'Editar faixa';
+    case 'setAudio':
+      return o.set.crossfadeMs !== undefined ? `Som cruzado nas emendas: ${o.set.crossfadeMs} ms` : 'Volume geral';
     case 'renameProject':
       return 'Renomear projeto';
     case 'setCanvas':

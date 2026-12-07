@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildFfmpegArgs, exactFps, fpsArg, frameCount, parseFfmpegProbe } from '../src/core/export';
-import { audioGraph, audioLanes, audioSegments } from '../src/core/exportAudio';
+import { compileAudioPlan } from '../src/core/audio/plan';
+import { exportWithAudio } from './audioHelpers';
 import { type Project, createProject } from '../src/core/model';
 import { type Op, applyOps } from '../src/core/operations';
 import type { TimeRange } from '../src/core/ripple';
@@ -33,14 +34,7 @@ function probe(path: string) {
 }
 
 async function exportFrames(project: EditorSession['project'], out: string, frame: Buffer) {
-  const { args, script } = buildFfmpegArgs(project, out, `${out}.filtro`);
-  writeFileSync(`${out}.filtro`, script);
-  const proc = spawn(FFMPEG, args);
-  let err = '';
-  proc.stderr.on('data', (d) => (err += d));
-  for (let i = 0; i < frameCount(project); i++) if (!proc.stdin.write(frame)) await new Promise((r) => proc.stdin.once('drain', r));
-  proc.stdin.end();
-  const code = await new Promise((r) => proc.on('close', r));
+  const { code, err } = await exportWithAudio(project, out, frame);
   expect(err).toBe('');
   expect(code).toBe(0);
 }
@@ -65,21 +59,8 @@ describe('exportação', () => {
       { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', in: 1, duration: 2 } },
     ]);
     const out = join(dir, 'out.mp4');
-    const { args, script } = buildFfmpegArgs(s.project, out, `${out}.filtro`);
-    writeFileSync(`${out}.filtro`, script);
-    const n = frameCount(s.project);
-    expect(n).toBe(60);
-    const proc = spawn(FFMPEG, args);
-    let err = '';
-    proc.stderr.on('data', (d) => (err += d));
-    const frame = Buffer.alloc(320 * 180 * 4, 128);
-    for (let i = 0; i < n; i++) {
-      if (!proc.stdin.write(frame)) await new Promise((r) => proc.stdin.once('drain', r));
-    }
-    proc.stdin.end();
-    const code = await new Promise((r) => proc.on('close', r));
-    expect(err).toBe('');
-    expect(code).toBe(0);
+    expect(frameCount(s.project)).toBe(60);
+    await exportFrames(s.project, out, Buffer.alloc(320 * 180 * 4, 128));
     expect(statSync(out).size).toBeGreaterThan(1000);
     const info = probe(out)!;
     expect(info.width).toBe(320);
@@ -191,71 +172,6 @@ describe('exportação', () => {
   }, 30_000);
 });
 
-/** Mídias m1 e m2 com som e m3 sem som (10 s); clipes de vídeo com mudo e volume opcionais. */
-function audioProject(list: { id: string; media?: 'm1' | 'm2' | 'm3'; start: number; duration: number; in: number; muted?: boolean; volume?: number }[]): Project {
-  const media = (id: string, path: string, hasAudio: boolean): Op => ({ op: 'addMedia', media: { id, path, name: path, duration: 10, width: 64, height: 64, hasAudio } });
-  const ops: Op[] = [media('m1', '/v/a.mp4', true), media('m2', '/v/b.mp4', true), media('m3', '/v/mudo.mp4', false)];
-  for (const c of list) {
-    ops.push({ op: 'addClip', clip: { kind: 'video', id: c.id, mediaId: c.media ?? 'm1', start: c.start, duration: c.duration, in: c.in } });
-    if (c.muted !== undefined || c.volume !== undefined) ops.push({ op: 'updateClip', clipId: c.id, set: { ...(c.muted !== undefined ? { muted: c.muted } : {}), ...(c.volume !== undefined ? { volume: c.volume } : {}) } });
-  }
-  const p = applyOps(createProject(), ops).project;
-  p.settings = { width: 64, height: 64, fps: 30 };
-  return p;
-}
-const cmd = (p: Project) => buildFfmpegArgs(p, '/o/x.part', '/o/x.filtro');
-
-describe('som com cortes (montagem)', () => {
-  const one = () => audioProject([{ id: 'v1', start: 0, duration: 4, in: 0 }]);
-  it('dividir sem cortar: um segmento só e os mesmos argumentos', () => {
-    const split = applyOps(one(), [{ op: 'splitClip', clipId: 'v1', at: 1.5 }]).project;
-    expect(audioSegments(split)).toEqual([{ mediaId: 'm1', path: '/v/a.mp4', tl0: 0, src0: 0, n: 192000, volume: 1 }]);
-    expect(cmd(split)).toEqual(cmd(one()));
-  });
-  it('cortar [1; 1,5]: uma entrada, dois trechos e concat', () => {
-    const { args, script } = cmd(applyOps(one(), [{ op: 'removeRanges', ranges: [[1, 1.5]] }]).project);
-    expect(args.filter((a) => a === '-i')).toHaveLength(2);
-    expect(args).toContain('-filter_complex_script');
-    for (const s of ['asplit=2', 'atrim=start_sample=0:end_sample=48000', 'atrim=start_sample=72000:end_sample=192000', 'concat=n=2:v=0:a=1']) expect(script).toContain(s);
-    expect(script).not.toContain('amix');
-  });
-  it('sobreposição vira duas faixas misturadas', () => {
-    const p = audioProject([{ id: 'a', start: 0, duration: 3, in: 0 }, { id: 'b', media: 'm2', start: 2, duration: 2, in: 0 }]);
-    expect(audioLanes(audioSegments(p)).map((l) => l.map((s) => s.mediaId))).toEqual([['m1'], ['m2']]);
-    expect(cmd(p).script).toContain('amix=inputs=2:normalize=0:duration=longest');
-  });
-  it('pedaço que volta no arquivo abre o arquivo de novo', () => {
-    const p = audioProject([{ id: 'a', start: 0, duration: 2, in: 5 }, { id: 'b', start: 2, duration: 2, in: 0 }]);
-    expect(audioGraph(audioSegments(p), 4 * 48000, 1).inputs).toEqual(['/v/a.mp4', '/v/a.mp4']);
-  });
-  it('mídia sem som, pedaço mudo e começo vazio: o som fica no lugar', () => {
-    const p = audioProject([
-      { id: 'semSom', media: 'm3', start: 0, duration: 1, in: 0 },
-      { id: 'fala', start: 1, duration: 2, in: 0 },
-      { id: 'mudo', start: 3, duration: 1, in: 2, muted: true },
-    ]);
-    expect(audioSegments(p).map((s) => s.mediaId)).toEqual(['m1']);
-    expect(cmd(p).script).toContain('anullsrc=r=48000:cl=stereo,atrim=end_sample=48000');
-    const hidden = applyOps(p, [{ op: 'updateTrack', trackId: 'trk_video', set: { hidden: true } }]).project;
-    expect(audioSegments(hidden)).toEqual([]);
-    expect(cmd(hidden).script).not.toContain('[aout]');
-  });
-  it('arquivos demais para a linha de comando do Windows', () => {
-    const ops: Op[] = [];
-    for (let i = 0; i < 300; i++) {
-      ops.push({ op: 'addMedia', media: { id: `m${i}`, path: `C:/videos/${'x'.repeat(110)}${i}.mp4`, name: `${i}.mp4`, duration: 1, width: 64, height: 64, hasAudio: true } });
-      ops.push({ op: 'addClip', clip: { kind: 'video', id: `v${i}`, mediaId: `m${i}`, start: round(i * 0.1), duration: 0.1 } });
-    }
-    expect(() => cmd(applyOps(createProject(), ops).project)).toThrow(/arquivos demais/);
-  });
-  it('cada trecho é recarimbado depois do apad', () => {
-    const p = applyOps(audioProject([{ id: 'v1', start: 0, duration: 4, in: 0, volume: 0.5 }]), [{ op: 'removeRanges', ranges: [[1, 1.5]] }]).project;
-    const { script } = cmd(p);
-    expect(script).toContain('apad=whole_len=48000,asetpts=round(N/SR/TB),volume=0.5[s0]');
-    expect(script).toContain('apad=whole_len=120000,asetpts=round(N/SR/TB),volume=0.5[s1]');
-  });
-});
-
 /** Projeto 64×64 a 30 fps com clipes de vídeo de `path` (com som); cada id de `media` vira uma mídia desse arquivo. */
 function fileProject(path: string, duration: number, list: { id: string; media?: string; start: number; duration?: number; in: number }[]): Project {
   const ids = [...new Set(list.map((c) => c.media ?? 'm'))];
@@ -312,26 +228,6 @@ describe('som com cortes (ffmpeg)', () => {
     ]);
   }, 60_000);
 
-  it('o asetpts arredonda: nenhum quadro de som sai uma amostra adiantado', () => {
-    // O ffmpeg calcula N/SR/TB em double: 3003/48000/(1/48000) dá 3002,9999…, que truncado vira 3002.
-    const g = audioGraph([{ mediaId: 'm', path: 'x.mp4', tl0: 0, src0: 2003, n: 897997, volume: 1 }], 897997, 0);
-    const seg = g.filters.find((f) => f.endsWith('[s0]'))!;
-    const chain = `${seg.replace(/^\[i0_0\]/, '').replace(/\[s0\]$/, '')},ashowinfo`;
-    const r = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=48000:duration=20', '-af', chain, '-f', 'null', '-'], { encoding: 'utf8' });
-    const pts = [...r.stderr.matchAll(/pts:(\d+)/g)].map((m) => Number(m[1]));
-    const sizes = [...r.stderr.matchAll(/nb_samples:(\d+)/g)].map((m) => Number(m[1]));
-    expect(pts.length).toBeGreaterThan(800);
-    expect(sizes).toHaveLength(pts.length);
-    // Cada quadro começa onde o anterior acaba: pts = soma das amostras de antes.
-    const off: string[] = [];
-    let sum = 0;
-    pts.forEach((p, i) => {
-      if (p !== sum) off.push(`quadro ${i}: pts ${p}, esperado ${sum}`);
-      sum += sizes[i];
-    });
-    expect(off).toEqual([]);
-  });
-
   it('300 pedaços: duração certa e som sem buraco', async () => {
     const ranges = Array.from({ length: 299 }, (_, i): TimeRange => [round(0.1 * (i + 1) - 0.02), round(0.1 * (i + 1))]);
     const p = applyOps(fileProject(src, 30, [{ id: 'v', start: 0, in: 0 }]), [{ op: 'removeRanges', ranges }]).project;
@@ -348,7 +244,7 @@ describe('som com cortes (ffmpeg)', () => {
       { id: 'a', media: 'm1', start: 0, duration: 1.5, in: 0 },
       { id: 'b', media: 'm2', start: 1.5, duration: 1.5, in: 1.5 },
     ]);
-    expect(audioSegments(split)).toHaveLength(2);
+    expect(compileAudioPlan(split).segments).toHaveLength(2);
     const x = join(dir, 'inteiro.mp4');
     const y = join(dir, 'dividido.mp4');
     await exportFrames(whole, x, frame);
@@ -379,6 +275,8 @@ describe('som com cortes (ffmpeg)', () => {
       { id: 'a', start: 0, duration: 1, in: 20 },
       { id: 'b', start: 1, duration: 1, in: 5 },
     ]);
+    // Sem som cruzado: cada janela tem só o trecho dela (o cruzado é conferido no teste do mixer).
+    p.audio.crossfadeMs = 0;
     const out = join(dir, 'rampa-fora-da-ordem.mp4');
     await exportFrames(p, out, frame);
     const x = pcm(out);
@@ -403,7 +301,8 @@ describe('som com cortes (ffmpeg)', () => {
     await exportFrames(p, out, frame);
     const s = silences(out);
     expect(s).toHaveLength(1);
-    expect(Math.abs(s[0].start - 1)).toBeLessThanOrEqual(0.02);
+    // O som cruzado da emenda continua até 30 ms depois do corte.
+    expect(Math.abs(s[0].start - 1)).toBeLessThanOrEqual(0.035);
     expect(Math.abs((s[0].end ?? NaN) - 2.5)).toBeLessThanOrEqual(0.02);
   }, 60_000);
 
@@ -416,7 +315,7 @@ describe('som com cortes (ffmpeg)', () => {
     await exportFrames(p, out, frame);
     const [first] = silences(out);
     expect(first).toBeDefined();
-    expect(Math.abs(first.start - 1)).toBeLessThanOrEqual(0.02);
+    expect(Math.abs(first.start - 1)).toBeLessThanOrEqual(0.035);
     expect(first.end ?? probe(out)!.duration).toBeGreaterThanOrEqual(1.95);
   }, 60_000);
 
