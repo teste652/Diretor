@@ -1,0 +1,342 @@
+// Tela "Mídia e Baixar": baixar vídeos da internet (YouTube, TikTok, Instagram...) e ver a mídia do projeto.
+import { useEffect, useRef, useState } from 'react';
+import { COOKIE_BROWSERS, type CookieBrowser, humanSize, qualityOptions } from '../core/download';
+import {
+  addToProject,
+  analyze,
+  cancel,
+  clearAnalysis,
+  clearFinished,
+  type DlItem,
+  enqueueCurrent,
+  initDownloads,
+  isActive,
+  remove,
+  retry,
+  setQuality,
+  statusText,
+  updateSettings,
+  updateTool,
+  useDownloads,
+} from './downloads';
+import { MediaList } from './MediaPanel';
+import { fmtTime } from './store';
+import { Icon } from './ui';
+
+const BROWSER_NAMES: Record<CookieBrowser, string> = { firefox: 'Firefox', chrome: 'Chrome', edge: 'Edge', brave: 'Brave', opera: 'Opera', vivaldi: 'Vivaldi' };
+
+const SITE_NAMES: Record<string, string> = { Youtube: 'YouTube', YoutubeTab: 'YouTube', TikTok: 'TikTok', Instagram: 'Instagram', Twitter: 'X (Twitter)', Facebook: 'Facebook', Vimeo: 'Vimeo', Generic: 'Link direto' };
+const siteName = (s: string) => SITE_NAMES[s] ?? s;
+
+export function MediaPage() {
+  return (
+    <div className="media-page" data-testid="media-page">
+      <section className="panel dl-panel">
+        <div className="scroll dl-scroll">
+          <DownloadForm />
+          <DownloadList />
+          <ToolFooter />
+        </div>
+      </section>
+      <section className="panel media-lib">
+        <div className="lib-head">
+          <h3>Mídia do projeto</h3>
+          <p className="hint">Clique duas vezes num vídeo para pôr no fim da linha do tempo.</p>
+        </div>
+        <div className="scroll">
+          <MediaList />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function DownloadForm() {
+  const d = useDownloads();
+  const [text, setText] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    initDownloads();
+    inputRef.current?.focus();
+  }, []);
+  const a = d.analysis;
+  const info = a?.info ?? null;
+  const tool = d.tool;
+  const busyTool = tool?.busy;
+  const options = info ? qualityOptions(info.resolutions) : [];
+  const video = d.settings.mode === 'video';
+
+  const paste = async () => {
+    const clip = (await window.diretor?.readClipboardText()) ?? '';
+    if (!clip.trim()) return;
+    setText(clip.trim());
+    void analyze(clip);
+  };
+
+  const chooseFolder = async () => {
+    const f = await window.diretor?.downloadChooseFolder(d.settings.dest);
+    if (f) updateSettings({ dest: f });
+  };
+
+  const start = () => {
+    if (enqueueCurrent()) {
+      clearAnalysis();
+      setText('');
+      inputRef.current?.focus();
+    }
+  };
+
+  return (
+    <div className="dl-form">
+      <h2>{Icon.download} Baixar vídeos da internet</h2>
+      <p className="hint">YouTube, TikTok, Instagram (Reels), X/Twitter, Facebook, Vimeo e mais de mil sites. O vídeo chega em MP4, pronto para editar.</p>
+
+      <div className="dl-link">
+        <input
+          ref={inputRef}
+          className="input xl"
+          data-testid="dl-url"
+          placeholder="Cole aqui o link do vídeo (Ctrl+V) e aperte Enter"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && text.trim()) void analyze(text);
+          }}
+          onPaste={(e) => {
+            // Colou um link: já busca, sem precisar apertar Enter.
+            const pasted = e.clipboardData.getData('text').trim();
+            if (pasted && !text.trim()) setTimeout(() => void analyze(pasted), 0);
+          }}
+        />
+        <button className="btn xl" onClick={() => void paste()} title="Colar o link copiado e buscar">
+          Colar
+        </button>
+        <button className="btn xl primary" data-testid="dl-search" disabled={!text.trim() || !!a?.loading} onClick={() => void analyze(text)}>
+          Buscar
+        </button>
+      </div>
+
+      <div className="dl-login">
+        <label htmlFor="dl-cookies">Vídeo que pede login (Instagram, idade):</label>
+        <select
+          id="dl-cookies"
+          className="input"
+          value={d.settings.cookies ?? ''}
+          onChange={(e) => updateSettings({ cookies: (e.target.value || null) as CookieBrowser | null })}
+          title="O baixador usa a conta que já está conectada nesse navegador. Nada é guardado pelo Diretor."
+        >
+          <option value="">Não usar login</option>
+          {COOKIE_BROWSERS.map((b) => (
+            <option key={b} value={b}>
+              Usar o login do {BROWSER_NAMES[b]}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {busyTool && (
+        <div className="dl-note" data-testid="dl-tool-busy">
+          <span className="dots">
+            <i />
+            <i />
+            <i />
+          </span>
+          {busyTool === 'installing' ? 'Preparando o baixador (só na primeira vez)' : 'Atualizando o baixador'}
+          {tool?.total ? ` · ${Math.floor(((tool.received ?? 0) / tool.total) * 100)}% de ${humanSize(tool.total)}` : '…'}
+        </div>
+      )}
+
+      {a?.loading && !busyTool && (
+        <div className="dl-note" data-testid="dl-loading">
+          <span className="dots">
+            <i />
+            <i />
+            <i />
+          </span>
+          Lendo o link…
+        </div>
+      )}
+
+      {a?.error && (
+        <div className="dl-error" data-testid="dl-error">
+          <p>{a.error}</p>
+          {a.update && (
+            <button className="btn" onClick={() => void updateTool()} disabled={!!busyTool}>
+              Atualizar o baixador
+            </button>
+          )}
+        </div>
+      )}
+
+      {info && (
+        <div className="dl-found" data-testid="dl-found">
+          <div className="dl-video">
+            {a?.thumb ? <img src={a.thumb} alt="" /> : <div className="thumb-empty">{Icon.image}</div>}
+            <div className="dl-video-text">
+              <div className="dl-title" data-testid="dl-title">
+                {info.title}
+              </div>
+              <div className="dl-meta">{[info.uploader, info.duration ? fmtTime(info.duration) : null, siteName(info.site)].filter(Boolean).join(' · ')}</div>
+              {info.fromPlaylist && <div className="dl-warn">Esse link é de uma playlist: vou baixar só o primeiro vídeo.</div>}
+              {info.isLive && <div className="dl-warn">É uma transmissão ao vivo: o download só funciona direito depois que ela terminar.</div>}
+            </div>
+          </div>
+
+          <div className="dl-options">
+            <div className="opt">
+              <label>Formato</label>
+              <div className="seg" role="radiogroup">
+                <button className={video ? 'on' : ''} role="radio" aria-checked={video} onClick={() => updateSettings({ mode: 'video' })}>
+                  Vídeo (MP4)
+                </button>
+                <button className={!video ? 'on' : ''} role="radio" aria-checked={!video} data-testid="dl-mode-audio" onClick={() => updateSettings({ mode: 'audio' })}>
+                  Só áudio (MP3)
+                </button>
+              </div>
+            </div>
+            <div className="opt">
+              <label htmlFor="dl-quality">Qualidade do vídeo</label>
+              <select id="dl-quality" className="input lg" disabled={!video} value={d.res ?? ''} onChange={(e) => setQuality(e.target.value ? Number(e.target.value) : null)}>
+                {options.map((o) => (
+                  <option key={o.label} value={o.res ?? ''}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="opt wide">
+              <label>Salvar em</label>
+              <div className="row">
+                <input className="input lg" readOnly value={d.settings.dest} title={d.settings.dest} data-testid="dl-dest" />
+                <button className="btn lg" onClick={() => void chooseFolder()}>
+                  Escolher…
+                </button>
+              </div>
+            </div>
+            {video && (
+              <label className="check wide">
+                <input type="checkbox" checked={d.settings.addToProject} onChange={(e) => updateSettings({ addToProject: e.target.checked })} />
+                Pôr na mídia do projeto quando terminar (num projeto vazio, já entra na linha do tempo)
+              </label>
+            )}
+          </div>
+
+          <div className="row">
+            <button className="btn xl primary dl-go" data-testid="dl-start" disabled={!d.settings.dest} onClick={start}>
+              {Icon.download} Baixar {video ? 'vídeo' : 'áudio'}
+            </button>
+            <button className="btn xl ghost" onClick={() => (clearAnalysis(), setText(''))}>
+              Limpar
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DownloadList() {
+  const d = useDownloads();
+  if (!d.items.length) return null;
+  const finished = d.items.some((it) => !isActive(it) && it.status !== 'queued');
+  return (
+    <div className="dl-list" data-testid="dl-list">
+      <div className="dl-list-head">
+        <h3>Downloads</h3>
+        {finished && (
+          <button className="btn small ghost" onClick={clearFinished}>
+            Limpar a lista
+          </button>
+        )}
+      </div>
+      {d.items.map((it) => (
+        <DownloadRow key={it.id} it={it} />
+      ))}
+    </div>
+  );
+}
+
+function DownloadRow({ it }: { it: DlItem }) {
+  const active = isActive(it);
+  const indeterminate = active && it.fraction === 0 && it.status !== 'processing';
+  return (
+    <div className={`dl-item ${it.status}`} data-testid="dl-item" data-status={it.status}>
+      {it.thumb ? <img src={it.thumb} alt="" /> : <div className="thumb-empty">{it.mode === 'audio' ? Icon.volume : Icon.image}</div>}
+      <div className="dl-item-body">
+        <div className="dl-title">{it.title}</div>
+        <div className="dl-sub">
+          {it.mode === 'audio' ? 'Só áudio (MP3)' : `Vídeo MP4 · ${it.qualityLabel}`}
+          {it.added && <span className="badge soft">Na mídia do projeto</span>}
+        </div>
+        {(active || it.status === 'queued') && (
+          <div className={`progress ${indeterminate ? 'indeterminate' : ''}`}>
+            <div style={{ width: `${Math.round(it.fraction * 100)}%` }} />
+          </div>
+        )}
+        <div className={`dl-status ${it.status === 'error' ? 'err' : ''}`} data-testid="dl-status">
+          {statusText(it)}
+        </div>
+        {it.addNote && <div className="dl-warn">{it.addNote}</div>}
+      </div>
+      <div className="dl-actions">
+        {(active || it.status === 'queued') && (
+          <button className="btn" data-testid="dl-cancel" onClick={() => void cancel(it.id)}>
+            Cancelar
+          </button>
+        )}
+        {it.status === 'done' && it.path && (
+          <>
+            {it.mode === 'video' && !it.added && !it.adding && (
+              <button className="btn primary" onClick={() => void addToProject(it.id)}>
+                Pôr no projeto
+              </button>
+            )}
+            <button className="btn" onClick={() => window.diretor?.showItem(it.path!)}>
+              Mostrar na pasta
+            </button>
+          </>
+        )}
+        {(it.status === 'error' || it.status === 'cancelled') && (
+          <>
+            {it.update && (
+              <button className="btn" onClick={() => void updateTool()}>
+                Atualizar o baixador
+              </button>
+            )}
+            <button className="btn" onClick={() => retry(it.id)}>
+              Tentar de novo
+            </button>
+          </>
+        )}
+        {!active && it.status !== 'queued' && (
+          <button className="btn icon ghost" title="Tirar da lista (o arquivo continua na pasta)" onClick={() => remove(it.id)}>
+            ×
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ToolFooter() {
+  const d = useDownloads();
+  const t = d.tool;
+  if (!t) return null;
+  return (
+    <div className="dl-footer">
+      <span>
+        {t.unsupported
+          ? 'Baixador indisponível neste sistema.'
+          : t.installed
+            ? `Baixador: yt-dlp ${t.version ?? ''}`.trim()
+            : 'O baixador (yt-dlp, gratuito) é preparado no primeiro download.'}
+      </span>
+      {t.error && <span className="err">{t.error}</span>}
+      {t.installed && (
+        <button className="btn small" disabled={!!t.busy || d.items.some(isActive)} onClick={() => void updateTool()} title="Os sites mudam com frequência; o baixador também se atualiza sozinho uma vez por dia.">
+          {t.busy === 'updating' ? 'Atualizando…' : 'Atualizar o baixador'}
+        </button>
+      )}
+    </div>
+  );
+}

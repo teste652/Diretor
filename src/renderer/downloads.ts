@@ -1,0 +1,365 @@
+// Estado da página Mídia e Baixar: o link em análise, a fila de downloads e o baixador (yt-dlp).
+// Fica fora dos componentes: os downloads continuam (e a barra mostra o andamento) em qualquer tela.
+import { useSyncExternalStore } from 'react';
+import { type CookieBrowser, COOKIE_BROWSERS, type DownloadMode, humanEta, humanSize, normalizeUrl, overallFraction, processingLabel, type VideoInfo } from '../core/download';
+import type { DownloadEvent, ToolStatus } from '../main/downloader';
+import { importPaths } from './MediaPanel';
+import { session } from './store';
+
+/** Quantos downloads ao mesmo tempo (os outros esperam na fila). */
+export const MAX_PARALLEL = 3;
+
+export type DlStatus = 'queued' | 'starting' | 'downloading' | 'processing' | 'done' | 'error' | 'cancelled';
+
+export type DlItem = {
+  id: string;
+  url: string;
+  analysisId: string | null;
+  title: string;
+  site: string;
+  thumb: string | null;
+  mode: DownloadMode;
+  res: number | null;
+  qualityLabel: string;
+  dest: string;
+  cookies: CookieBrowser | null;
+  addToProject: boolean;
+  status: DlStatus;
+  fraction: number;
+  part: number;
+  parts: number;
+  downloaded: number | null;
+  total: number | null;
+  speed: number | null;
+  eta: number | null;
+  step: string | null;
+  path: string | null;
+  error: string | null;
+  update: boolean;
+  /** Já está na mídia do projeto. */
+  added: boolean;
+  /** Entrando no projeto agora (logo depois de terminar). */
+  adding: boolean;
+  /** Por que não entrou sozinho no projeto (o botão "Pôr no projeto" aparece). */
+  addNote: string | null;
+};
+
+export type Analysis = {
+  url: string;
+  loading: boolean;
+  info: VideoInfo | null;
+  thumb: string | null;
+  analysisId: string | null;
+  error: string | null;
+  update: boolean;
+};
+
+export type DlSettings = { dest: string; mode: DownloadMode; addToProject: boolean; cookies: CookieBrowser | null };
+
+type State = {
+  items: DlItem[];
+  analysis: Analysis | null;
+  tool: (ToolStatus & { error?: string | null }) | null;
+  settings: DlSettings;
+  /** Qualidade escolhida no seletor (lado menor do vídeo; null = a melhor). */
+  res: number | null;
+};
+
+const SETTINGS_KEY = 'diretor.baixar';
+
+function loadSettings(): DlSettings {
+  const base: DlSettings = { dest: '', mode: 'video', addToProject: true, cookies: null };
+  try {
+    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null');
+    if (!s || typeof s !== 'object') return base;
+    return {
+      dest: typeof s.dest === 'string' ? s.dest : '',
+      mode: s.mode === 'audio' ? 'audio' : 'video',
+      addToProject: s.addToProject !== false,
+      cookies: (COOKIE_BROWSERS as readonly unknown[]).includes(s.cookies) ? s.cookies : null,
+    };
+  } catch {
+    return base;
+  }
+}
+
+let state: State = { items: [], analysis: null, tool: null, settings: loadSettings(), res: null };
+const listeners = new Set<() => void>();
+
+function set(next: Partial<State>) {
+  state = { ...state, ...next };
+  for (const fn of listeners) fn();
+}
+
+function patchItem(id: string, patch: Partial<DlItem>) {
+  set({ items: state.items.map((it) => (it.id === id ? { ...it, ...patch } : it)) });
+}
+
+export const downloads = {
+  get: () => state,
+  subscribe(fn: () => void) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  },
+};
+
+export function useDownloads(): State {
+  return useSyncExternalStore(downloads.subscribe, downloads.get);
+}
+
+export function updateSettings(patch: Partial<DlSettings>) {
+  const settings = { ...state.settings, ...patch };
+  set({ settings });
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    /* sem armazenamento: vale até fechar */
+  }
+}
+
+export function setQuality(res: number | null) {
+  set({ res });
+}
+
+const ACTIVE: DlStatus[] = ['starting', 'downloading', 'processing'];
+export const isActive = (it: DlItem) => ACTIVE.includes(it.status);
+export const activeCount = () => state.items.filter(isActive).length;
+/** Downloads que ainda vão acontecer ou estão acontecendo (para avisar antes de fechar). */
+export const pendingCount = () => state.items.filter((it) => isActive(it) || it.status === 'queued').length;
+
+// ---------- baixador ----------
+let started = false;
+/** Liga os avisos do processo principal e lê o estado do baixador (uma vez). */
+export function initDownloads(): void {
+  const api = window.diretor;
+  if (started || !api) return;
+  started = true;
+  api.onDownloadTool((tool) => set({ tool: { ...tool, error: state.tool?.error ?? null } }));
+  api.onDownloadEvent(({ id, ev }) => onEvent(id, ev));
+  void api.downloadStatus().then(
+    (s) => {
+      const { defaultDir, ...tool } = s;
+      set({ tool: { ...tool, error: null } });
+      if (!state.settings.dest && defaultDir) updateSettings({ dest: defaultDir });
+    },
+    () => undefined,
+  );
+}
+
+export async function updateTool(): Promise<void> {
+  const api = window.diretor;
+  if (!api) return;
+  set({ tool: state.tool ? { ...state.tool, error: null } : state.tool });
+  const r = await api.downloadUpdate();
+  if ('error' in r) set({ tool: state.tool ? { ...state.tool, error: r.error } : { installed: false, version: null, busy: null, error: r.error } });
+  else set({ tool: state.tool ? { ...state.tool, version: r.version, error: null, installed: true } : state.tool });
+}
+
+// ---------- análise ----------
+let analysisSeq = 0;
+
+export async function analyze(text: string): Promise<void> {
+  const api = window.diretor;
+  if (!api) return;
+  const url = normalizeUrl(text);
+  if (!url) {
+    set({ analysis: { url: text.trim(), loading: false, info: null, thumb: null, analysisId: null, error: 'Isso não parece um link. Copie o endereço do vídeo (no app: Compartilhar → Copiar link) e cole aqui.', update: false } });
+    return;
+  }
+  const seq = ++analysisSeq;
+  set({ analysis: { url, loading: true, info: null, thumb: null, analysisId: null, error: null, update: false }, res: null });
+  const r = await api.downloadAnalyze(url, state.settings.cookies);
+  // Um link novo foi colado enquanto este era lido: o resultado antigo não serve mais.
+  if (seq !== analysisSeq) return;
+  if ('error' in r) {
+    set({ analysis: { url, loading: false, info: null, thumb: null, analysisId: null, error: r.error, update: !!r.update } });
+    return;
+  }
+  set({ analysis: { url, loading: false, info: r.info, thumb: r.thumb, analysisId: r.analysisId, error: null, update: false }, res: null });
+}
+
+export function clearAnalysis() {
+  analysisSeq++;
+  set({ analysis: null, res: null });
+}
+
+// ---------- fila ----------
+let idSeq = 0;
+const newId = () => `dl${Date.now().toString(36)}${(++idSeq).toString(36)}`;
+
+/** Põe o vídeo analisado na fila com as opções da tela. */
+export function enqueueCurrent(): string | null {
+  const a = state.analysis;
+  if (!a?.info || a.loading) return null;
+  const { settings } = state;
+  const res = settings.mode === 'video' ? state.res : null;
+  const qualityLabel = settings.mode === 'audio' ? 'MP3' : res ? `${res}p` : 'melhor qualidade';
+  const item: DlItem = {
+    id: newId(),
+    url: a.url,
+    analysisId: a.analysisId,
+    title: a.info.title,
+    site: a.info.site,
+    thumb: a.thumb,
+    mode: settings.mode,
+    res,
+    qualityLabel,
+    dest: settings.dest,
+    cookies: settings.cookies,
+    addToProject: settings.mode === 'video' && settings.addToProject,
+    status: 'queued',
+    fraction: 0,
+    part: 0,
+    parts: 1,
+    downloaded: null,
+    total: null,
+    speed: null,
+    eta: null,
+    step: null,
+    path: null,
+    error: null,
+    update: false,
+    added: false,
+    adding: false,
+    addNote: null,
+  };
+  set({ items: [item, ...state.items] });
+  pump();
+  return item.id;
+}
+
+/** Começa os que estão na fila, até MAX_PARALLEL ao mesmo tempo (o mais antigo primeiro). */
+function pump() {
+  const api = window.diretor;
+  if (!api) return;
+  let free = MAX_PARALLEL - activeCount();
+  const queued = state.items.filter((it) => it.status === 'queued').reverse();
+  for (const it of queued) {
+    if (free <= 0) break;
+    free--;
+    patchItem(it.id, { status: 'starting', error: null });
+    void api
+      .downloadStart({ id: it.id, url: it.url, analysisId: it.analysisId, mode: it.mode, res: it.res, dest: it.dest, cookies: it.cookies, site: it.site })
+      .then(
+        (r) => {
+          if ('error' in r) {
+            patchItem(it.id, { status: 'error', error: r.error });
+            pump();
+          }
+        },
+        (e) => {
+          patchItem(it.id, { status: 'error', error: e instanceof Error ? e.message : String(e) });
+          pump();
+        },
+      );
+  }
+}
+
+function onEvent(id: string, ev: DownloadEvent) {
+  const it = state.items.find((x) => x.id === id);
+  if (!it) return;
+  switch (ev.type) {
+    case 'started':
+      return patchItem(id, { status: 'downloading' });
+    case 'format':
+      return patchItem(id, { parts: ev.parts });
+    case 'progress': {
+      if (ev.status === 'finished') {
+        const part = Math.min(it.part + 1, Math.max(0, it.parts - 1));
+        // Última parte terminada: o que vem agora é juntar e salvar.
+        const last = it.part >= it.parts - 1;
+        return patchItem(id, { part: last ? it.part : part, fraction: last ? 1 : overallFraction({ part, parts: it.parts, downloaded: 0, total: 1 }), speed: null, eta: null });
+      }
+      return patchItem(id, {
+        status: 'downloading',
+        downloaded: ev.downloaded,
+        total: ev.total,
+        speed: ev.speed,
+        eta: ev.eta,
+        fraction: overallFraction({ part: it.part, parts: it.parts, downloaded: ev.downloaded, total: ev.total, fragment: ev.fragment, fragments: ev.fragments }),
+      });
+    }
+    case 'processing':
+      return patchItem(id, { status: 'processing', step: processingLabel(ev.step), fraction: 1 });
+    case 'error':
+      // A mensagem final (em português) vem no "done"; esta é só a linha crua do yt-dlp.
+      return;
+    case 'done': {
+      if (ev.ok) {
+        patchItem(id, { status: 'done', path: ev.path, fraction: 1, speed: null, eta: null, step: null, adding: it.addToProject && it.mode === 'video' });
+        if (it.addToProject) void addToProject(id);
+      } else if (ev.cancelled) patchItem(id, { status: 'cancelled', speed: null, eta: null });
+      else patchItem(id, { status: 'error', error: ev.error ?? 'Não consegui baixar o vídeo.', update: !!ev.update, speed: null, eta: null });
+      pump();
+      return;
+    }
+  }
+}
+
+export async function cancel(id: string): Promise<void> {
+  const it = state.items.find((x) => x.id === id);
+  if (!it) return;
+  if (it.status === 'queued') return patchItem(id, { status: 'cancelled' });
+  if (isActive(it)) await window.diretor?.downloadCancel(id);
+}
+
+/** Baixa de novo (depois de um erro ou de cancelar), com as mesmas opções. */
+export function retry(id: string) {
+  const it = state.items.find((x) => x.id === id);
+  if (!it || isActive(it) || it.status === 'queued') return;
+  patchItem(id, { status: 'queued', error: null, update: false, fraction: 0, part: 0, parts: 1, downloaded: null, total: null, speed: null, eta: null, step: null });
+  pump();
+}
+
+export function remove(id: string) {
+  const it = state.items.find((x) => x.id === id);
+  if (!it || isActive(it)) return;
+  set({ items: state.items.filter((x) => x.id !== id) });
+}
+
+export function clearFinished() {
+  set({ items: state.items.filter((x) => isActive(x) || x.status === 'queued') });
+}
+
+/**
+ * Põe o vídeo baixado na mídia do projeto. Num projeto sem vídeo ele também entra na linha do tempo
+ * (e o projeto pega o formato dele); com vídeo, fica só na mídia, para a pessoa usar quando quiser.
+ */
+export async function addToProject(id: string): Promise<void> {
+  const it = state.items.find((x) => x.id === id);
+  if (!it?.path || it.mode !== 'video') return;
+  if (session.project.media.some((m) => m.path === it.path)) return patchItem(id, { added: true, adding: false, addNote: null });
+  // Com um rascunho do Claude ajustado à mão, mexer no projeto perguntaria se pode descartar os ajustes:
+  // isso não aparece do nada no fim de um download. A pessoa põe no projeto quando quiser.
+  if (session.draftEdits > 0) return patchItem(id, { adding: false, addNote: 'Há um rascunho do Claude com ajustes seus: aceite ou descarte e use "Pôr no projeto".' });
+  patchItem(id, { adding: true });
+  const ok = await importPaths([it.path], { timeline: 'ifEmpty' });
+  patchItem(id, ok ? { added: true, adding: false, addNote: null } : { adding: false, addNote: 'Não consegui pôr no projeto. Tente "Pôr no projeto" de novo.' });
+}
+
+/** O texto da linha de andamento de um download. */
+export function statusText(it: DlItem): string {
+  switch (it.status) {
+    case 'queued':
+      return 'Na fila (começa quando um dos downloads terminar)';
+    case 'starting':
+      return 'Começando…';
+    case 'downloading': {
+      const what = it.parts > 1 ? `${it.part === 0 ? 'Vídeo' : 'Áudio'} (${it.part + 1} de ${it.parts})` : 'Baixando';
+      const pct = `${Math.floor(it.fraction * 100)}%`;
+      const size = it.total ? `${humanSize(it.downloaded)} de ${humanSize(it.total)}` : it.downloaded ? humanSize(it.downloaded) : '';
+      const speed = it.speed ? `${humanSize(it.speed)}/s` : '';
+      const eta = it.eta ? `faltam ${humanEta(it.eta)}` : '';
+      return [what, pct, size, speed, eta].filter(Boolean).join(' · ');
+    }
+    case 'processing':
+      return it.step ?? 'Processando…';
+    case 'done':
+      if (it.adding) return 'Pondo no projeto…';
+      return it.path ? `Pronto · ${it.path}` : 'Pronto';
+    case 'error':
+      return it.error ?? 'Não consegui baixar o vídeo.';
+    case 'cancelled':
+      return 'Cancelado';
+  }
+}
