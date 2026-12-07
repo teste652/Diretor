@@ -31,12 +31,20 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
     if (c.kind === 'video' && c.color) out.color = c.color;
     // Transição na emenda do fim (com o vídeo que começa onde este termina).
     if (c.kind === 'video' && c.transitionOut) out.transitionOut = c.transitionOut;
-  } else {
+  } else if (c.kind === 'title' || c.kind === 'caption') {
     out.text = c.text;
     if (!economy) out.style = c.style;
     else out.fontSize = c.style.fontSize;
     if (c.kind === 'caption') out.preset = c.preset;
+    if (c.kind === 'title' && c.solid) out.solid = c.solid;
+  } else if (c.kind === 'image') out.media = c.mediaId;
+  else if (c.kind === 'shape') {
+    out.shape = c.shape;
+    if (c.solid) out.solid = c.solid;
   }
+  // Tela Motion 3D: camada no espaço 3D e a camada que ela segue.
+  if ('threeD' in c && c.threeD) out.threeD = true;
+  if ('parentId' in c && c.parentId) out.parentId = c.parentId;
   const props: Record<string, unknown> = {};
   for (const d of propsForKind(c.kind)) {
     const ap = c.props[d.name];
@@ -102,10 +110,13 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
       title: p.clips.filter((c) => c.kind === 'title').length,
       caption: p.clips.filter((c) => c.kind === 'caption').length,
       audio: p.clips.filter((c) => c.kind === 'audio').length,
+      image: p.clips.filter((c) => c.kind === 'image').length,
+      shape: p.clips.filter((c) => c.kind === 'shape').length,
+      camera: p.clips.filter((c) => c.kind === 'camera').length,
     };
   }
   if (inc.has('media')) {
-    ctx.media = p.media.map((m) => ({ id: m.id, name: m.name, dur: r3(m.duration), audio: m.hasAudio }));
+    ctx.media = p.media.map((m) => (m.still ? { id: m.id, name: m.name, image: true, w: m.width, h: m.height } : { id: m.id, name: m.name, dur: r3(m.duration), audio: m.hasAudio }));
     if (p.luts?.length) ctx.luts = p.luts.map((l) => ({ id: l.id, name: l.name }));
   }
   if (open) ctx.pendingProposal = open.status === 'stale' ? { id: open.id, status: open.status, redoRequested: open.redoRequested } : { id: open.id, status: open.status };

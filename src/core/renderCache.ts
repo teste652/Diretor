@@ -6,7 +6,7 @@
 //
 // Puro (sem DOM nem disco): a interface e o processo principal só executam.
 
-import type { Clip, MediaItem, Project } from './model';
+import { type Clip, type MediaItem, type Project, is3D } from './model';
 import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, voiceClips } from './audio/plan';
 import { transitionSpans, visualExtent } from './transitions';
 
@@ -84,6 +84,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
   let videos = 0;
   let bigVideo = false;
   let shadows = 0;
+  let layers3d = 0;
   for (const c of clips) {
     if (c.kind === 'video') {
       const m = media.get(c.mediaId);
@@ -95,15 +96,24 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
       if (px > FULL_HD * 1.5) bigVideo = true;
       if (videos > 1) cost += 0.3;
       if (animated(c) || c.props.scale?.value !== 1 || (c.props.opacity?.value ?? 1) < 1) cost += 0.1;
-    } else if (c.kind !== 'audio') {
+    } else if (c.kind === 'title' || c.kind === 'caption') {
       cost += 0.05;
       if (c.style.shadow) {
         cost += 0.15;
         shadows++;
       }
       if (animated(c)) cost += 0.05;
+    } else if (c.kind === 'image' || c.kind === 'shape') {
+      cost += c.kind === 'image' ? 0.08 : 0.03;
+      if (animated(c)) cost += 0.05;
+    }
+    // Espaço 3D: a cena é desenhada pela placa de vídeo à parte e volta como imagem; volume (texto e forma 3D) pesa mais.
+    if (is3D(c)) {
+      layers3d++;
+      if ((c.kind === 'title' || c.kind === 'shape') && (c.solid?.depth ?? 0) > 0) cost += 0.15;
     }
   }
+  if (layers3d) cost += 0.3;
   // Transição com os dois lados no trecho: dois quadros fora da tela e o shader da mistura.
   const ids = new Set(clips.map((c) => c.id));
   const trans = transitionSpans(p).filter((sp) => ids.has(sp.a.id) && ids.has(sp.b.id)).length;
@@ -114,6 +124,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
   if (trans) reasons.push(trans > 1 ? `${trans} transições` : 'transição');
   if (videos > 1) reasons.push(`${videos} vídeos ao mesmo tempo`);
   if (shadows > 2) reasons.push(`${shadows} textos com sombra`);
+  if (layers3d) reasons.push(layers3d > 1 ? `${layers3d} camadas 3D` : 'camada 3D');
   return { cost: r6(cost), reasons };
 }
 
@@ -204,7 +215,23 @@ export function rangeSignature(p: Project, a: number, b: number): string {
         .sort(([x], [y]) => (x < y ? -1 : 1))
         .map(([k, v]) => [k, [r6(v.value), v.keyframes.map((kf) => [r6(kf.t), r6(kf.v), kf.ease])]]),
     );
-    const base = { k: c.kind, tr: trackIndex.get(c.trackId), s: r6(c.start - a), d: r6(c.duration), props };
+    // Tela Motion 3D: o 3D ligado, a camada seguida (com as propriedades dela, que movem esta) e o volume.
+    const par = parentChain(p, c);
+    const base = {
+      k: c.kind,
+      tr: trackIndex.get(c.trackId),
+      s: r6(c.start - a),
+      d: r6(c.duration),
+      props,
+      ...('threeD' in c && c.threeD ? { d3: 1 } : {}),
+      ...(par.length ? { par } : {}),
+    };
+    if (c.kind === 'image') {
+      const m = media.get(c.mediaId);
+      return { ...base, m: m ? [m.path, m.width, m.height] : null };
+    }
+    if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.solid ? { solid: c.solid } : {}) };
+    if (c.kind === 'camera') return base;
     if (c.kind === 'video' || c.kind === 'audio') {
       const m = media.get(c.mediaId);
       // A cor que não é número animável (curvas e look) também muda o trecho; o id de uma LUT importada nunca muda de conteúdo.
@@ -214,7 +241,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       if (tr) Object.assign(col, { tr });
       return { ...base, in: r6(c.in), m: m ? [m.path, r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };
     }
-    return { ...base, text: c.text, style: c.style };
+    return { ...base, text: c.text, style: c.style, ...(c.kind === 'title' && c.solid ? { solid: c.solid } : {}) };
   });
   // Música abaixando: depende da fala um pouco antes e depois do trecho.
   let dk: unknown = null;
@@ -230,6 +257,28 @@ export function rangeSignature(p: Project, a: number, b: number): string {
   }
   const { width, height, fps } = p.settings;
   return JSON.stringify({ v: RENDER_CACHE_VERSION, w: width, h: height, fps: r6(fps), len: r6(b - a), hv: hiddenVideo, clips, ...(dk ? { dk } : {}) });
+}
+
+/** As propriedades das camadas que `c` segue (a corrente toda): mexer na seguida muda esta, mesmo fora do trecho. */
+function parentChain(p: Project, c: Clip): unknown[] {
+  const out: unknown[] = [];
+  const seen = new Set([c.id]);
+  let id = (c as { parentId?: string }).parentId;
+  while (id && !seen.has(id)) {
+    seen.add(id);
+    const par = p.clips.find((x) => x.id === id);
+    if (!par) break;
+    out.push([
+      par.kind,
+      'threeD' in par && par.threeD ? 1 : 0,
+      r6(par.start),
+      Object.entries(par.props)
+        .sort(([x], [y]) => (x < y ? -1 : 1))
+        .map(([k, v]) => [k, r6(v.value), v.keyframes.map((kf) => [r6(kf.t), r6(kf.v), kf.ease])]),
+    ]);
+    id = (par as { parentId?: string }).parentId;
+  }
+  return out;
 }
 
 /** Hash de 64 bits (cyrb53 duas vezes, com sementes diferentes), em hexadecimal: nome de arquivo estável. */

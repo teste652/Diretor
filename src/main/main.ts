@@ -193,7 +193,19 @@ function samePath(a: string, b: string): boolean {
   }
 }
 
-const MIME: Record<string, string> = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' };
+const MIME: Record<string, string> = {
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  // Camadas de imagem (tela Motion 3D e Editar).
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+};
 
 /** Caminho local a partir de media://local/<caminho codificado>. */
 function mediaPathFromUrl(raw: string): string {
@@ -296,9 +308,10 @@ ipcMain.handle('media:openDialog', async () => {
     title: 'Adicionar mídia',
     properties: ['openFile', 'multiSelections'],
     filters: [
-      { name: 'Vídeo ou música', extensions: ['mp4', 'm4v', 'mov', 'webm', 'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'] },
+      { name: 'Vídeo, música ou imagem', extensions: ['mp4', 'm4v', 'mov', 'webm', 'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] },
       { name: 'Vídeo MP4', extensions: ['mp4', 'm4v', 'mov', 'webm'] },
       { name: 'Música', extensions: ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'] },
+      { name: 'Imagem', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] },
     ],
   });
   return r.canceled ? [] : r.filePaths;

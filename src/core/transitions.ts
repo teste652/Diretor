@@ -230,9 +230,10 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
   const out: Layer[] = [];
   const added = new Set<TransitionSpan>();
   for (const tr of p.tracks) {
-    if (tr.hidden || tr.kind === 'audio') continue;
+    // Música e câmera não aparecem na imagem.
+    if (tr.hidden || tr.kind === 'audio' || tr.kind === 'camera') continue;
     for (const c of p.clips) {
-      if (c.trackId !== tr.id || c.kind === 'audio') continue;
+      if (c.trackId !== tr.id || c.kind === 'audio' || c.kind === 'camera') continue;
       if (c.kind === 'video' && spans.length) {
         const s = spanOf(spans, c, t);
         if (s) {

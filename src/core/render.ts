@@ -1,10 +1,11 @@
 // Composição de um quadro. É o MESMO código na prévia e na exportação: o que
 // você vê é o que vai para o MP4 (enquadramento, tempo, legendas e animação).
 
-import type { CaptionClip, Clip, Project, TextStyle, TitleClip, VideoClip, VisualClip } from './model';
+import { type CaptionClip, type Clip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
 import { evalClipProp } from './properties';
 import { hasColor } from './color/grade';
-import { layersAt, type TransitionSpan, videosAt } from './transitions';
+import { type Layer, layersAt, type TransitionSpan, videosAt } from './transitions';
+import { cameraAt, insideQuad, projectedQuad, type Scene3D, sceneAt, worldMatrix } from './scene3d';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -42,6 +43,33 @@ export interface RenderOptions {
    * corte fica seco (cada lado no seu tempo).
    */
   transition?: (span: TransitionSpan, u: number, paint: (ctx: Ctx2D, side: 'a' | 'b') => void, width: number, height: number) => CanvasImageSource | null;
+  /** A imagem (PNG, JPG...) de um clipe de imagem, já carregada. */
+  getImage?: (clip: ImageClip) => VideoFrame | null;
+  /**
+   * Espaço 3D (tela Motion 3D): desenha as camadas 3D da cena, vistas pela câmera, numa imagem transparente de
+   * `width`×`height` pixels do canvas. `source` dá o quadro de um vídeo (com a cor) ou a imagem de um clipe. Sem o
+   * gancho, ou se ele devolver null, as camadas saem planas, como na tela Editar.
+   */
+  scene3d?: (scene: Scene3D, width: number, height: number, source: (clip: VideoClip | ImageClip) => VideoFrame | null, k: number) => CanvasImageSource | null;
+}
+
+/** O que se desenha, do fundo para a frente: as camadas planas, as transições e cada grupo seguido de camadas 3D. */
+export type DrawItem = Layer | { kind: 'scene'; clips: Layer3DClip[] };
+
+/**
+ * As camadas do instante `t` com as 3D seguidas (na ordem de desenho) juntas numa cena só: dentro dela, quem está
+ * mais perto da câmera fica na frente. Uma camada plana entre elas separa as cenas (como no After Effects).
+ */
+export function drawItemsAt(p: Project, t: number): DrawItem[] {
+  const out: DrawItem[] = [];
+  for (const l of layersAt(p, t, isActiveAt)) {
+    if (l.kind === 'clip' && is3D(l.clip)) {
+      const last = out.at(-1);
+      if (last?.kind === 'scene') last.clips.push(l.clip);
+      else out.push({ kind: 'scene', clips: [l.clip] });
+    } else out.push(l);
+  }
+  return out;
 }
 
 /** Tamanho em que a cor é feita: o que o vídeo ocupa no canvas, sem passar do tamanho do próprio vídeo. */
@@ -81,6 +109,109 @@ export function visibleClipsAt(p: Project, t: number): VisualClip[] {
     else out.push(l.span.a, l.span.b);
   }
   return out;
+}
+
+/** Tamanho em que a imagem entra no quadro: o natural, ou encolhida para caber se for maior que o quadro. */
+export function imageFit(p: Project, f: { width: number; height: number }): { w: number; h: number } {
+  const k = Math.min(1, p.settings.width / f.width, p.settings.height / f.height);
+  return { w: f.width * k, h: f.height * k };
+}
+
+/** Tamanho do vídeo encaixado no quadro (sem a escala animável). */
+export function videoFit(p: Project, f: { width: number; height: number }): { w: number; h: number } {
+  const fit = Math.min(p.settings.width / f.width, p.settings.height / f.height);
+  return { w: f.width * fit, h: f.height * fit };
+}
+
+/** Retângulo (pixels do projeto) de uma imagem ou forma plana: centro no meio do quadro mais x e y, vezes o tamanho. */
+function boxRect(p: Project, c: ImageClip | ShapeClip, w: number, h: number, t: number, drag?: RenderOptions['dragOffset']) {
+  const sc = evalClipProp(c, 'scale', t);
+  let cx = p.settings.width / 2 + evalClipProp(c, 'x', t);
+  let cy = p.settings.height / 2 + evalClipProp(c, 'y', t);
+  if (drag && drag.clipId === c.id) (cx += drag.dx), (cy += drag.dy);
+  return { x: cx - (w * sc) / 2, y: cy - (h * sc) / 2, w: w * sc, h: h * sc, opacity: evalClipProp(c, 'opacity', t) };
+}
+
+export function imageRect(p: Project, c: ImageClip, f: { width: number; height: number }, t: number, drag?: RenderOptions['dragOffset']) {
+  const fit = imageFit(p, f);
+  return boxRect(p, c, fit.w, fit.h, t, drag);
+}
+
+export function shapeRect(p: Project, c: ShapeClip, t: number, drag?: RenderOptions['dragOffset']) {
+  return boxRect(p, c, c.shape.width, c.shape.height, t, drag);
+}
+
+/** O contorno da forma, num retângulo (x, y, w, h). */
+export function shapePath(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number): void {
+  ctx.beginPath();
+  if (c.shape.type === 'ellipse') {
+    ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+    return;
+  }
+  const k = w / Math.max(1e-6, c.shape.width);
+  const r = Math.max(0, Math.min(c.shape.radius * k, w / 2, h / 2));
+  if (r <= 0) ctx.rect(x, y, w, h);
+  else roundRect(ctx, x, y, w, h, r);
+}
+
+function drawShape(ctx: Ctx2D, p: Project, c: ShapeClip, t: number, opts: RenderOptions): void {
+  const r = shapeRect(p, c, t, opts.dragOffset);
+  if (r.opacity <= 0 || r.w <= 0 || r.h <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, r.opacity);
+  ctx.fillStyle = c.shape.color;
+  shapePath(ctx, c, r.x, r.y, r.w, r.h);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawImageClip(ctx: Ctx2D, p: Project, c: ImageClip, t: number, opts: RenderOptions): void {
+  const f = opts.getImage?.(c);
+  if (!f || !f.width || !f.height) return;
+  const r = imageRect(p, c, f, t, opts.dragOffset);
+  if (r.opacity <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, r.opacity);
+  ctx.drawImage(f.image, r.x, r.y, r.w, r.h);
+  ctx.restore();
+}
+
+/** Uma camada plana (vídeo, título, legenda, imagem ou forma) no contexto já na escala do projeto. */
+export function drawFlat(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number): void {
+  if (c.kind === 'video') drawVideo(ctx, p, c, t, opts, k);
+  else if (c.kind === 'image') drawImageClip(ctx, p, c, t, opts);
+  else if (c.kind === 'shape') drawShape(ctx, p, c, t, opts);
+  else drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset), k);
+}
+
+/** O quadro de um vídeo (com a cor do clipe, no tamanho em que aparece) ou a imagem de um clipe, para a cena 3D. */
+export function sceneSource(p: Project, t: number, opts: RenderOptions, k: number): (c: VideoClip | ImageClip) => VideoFrame | null {
+  return (c) => {
+    if (c.kind === 'image') return opts.getImage?.(c) ?? null;
+    const f = opts.getVideoFrame(c);
+    if (!f || !f.width || !f.height) return null;
+    if (opts.colorize && hasColor(c, p)) {
+      const fit = videoFit(p, f);
+      const sc = Math.max(0.05, evalClipProp(c, 'scale', t));
+      const sz = colorSize({ w: fit.w * sc, h: fit.h * sc }, f, k);
+      const img = opts.colorize(p, c, f, t, sz.w, sz.h);
+      if (img) return { image: img, width: f.width, height: f.height };
+    }
+    return f;
+  };
+}
+
+/**
+ * Cena 3D (as camadas 3D seguidas) no contexto já na escala do projeto: pelo gancho `scene3d`; sem ele, cada camada
+ * plana, no lugar dela.
+ */
+function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts: RenderOptions, k: number): void {
+  const { width: W, height: H } = p.settings;
+  const cw = Math.max(1, Math.round(W * k));
+  const ch = Math.max(1, Math.round(H * k));
+  const img = opts.scene3d?.(sceneAt(p, t, clips, undefined, opts.dragOffset), cw, ch, sceneSource(p, t, opts, k), k) ?? null;
+  if (img) ctx.drawImage(img, 0, 0, W, H);
+  else for (const c of clips) drawFlat(ctx, p, c, t, opts, k);
 }
 
 export function fontFor(style: TextStyle): string {
@@ -220,25 +351,29 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
     ctx.clip();
   }
   ctx.fillRect(0, 0, W, H);
-  for (const l of layersAt(p, t, isActiveAt)) {
+  // Um lado de transição no 3D: a cena só com ele (o vídeo continua onde a câmera o vê durante a troca).
+  const side = (lc: Ctx2D, c: VideoClip) => (is3D(c) ? drawScene(lc, p, [c], t, opts, k) : drawVideo(lc, p, c, t, opts, k));
+  for (const l of drawItemsAt(p, t)) {
+    if (l.kind === 'scene') {
+      drawScene(ctx, p, l.clips, t, opts, k);
+      continue;
+    }
     if (l.kind === 'transition') {
       const sp = l.span;
       const cw = Math.max(1, Math.round(W * k));
       const ch = Math.max(1, Math.round(H * k));
-      const paint = (lc: Ctx2D, side: 'a' | 'b') => {
+      const paint = (lc: Ctx2D, which: 'a' | 'b') => {
         lc.save();
         lc.setTransform(k, 0, 0, k, 0, 0);
-        drawVideo(lc, p, side === 'a' ? sp.a : sp.b, t, opts, k);
+        side(lc, which === 'a' ? sp.a : sp.b);
         lc.restore();
       };
       const img = opts.transition?.(sp, l.u, paint, cw, ch) ?? null;
       if (img) ctx.drawImage(img, 0, 0, W, H);
-      else drawVideo(ctx, p, t < sp.cut ? sp.a : sp.b, t, opts, k);
+      else side(ctx, t < sp.cut ? sp.a : sp.b);
       continue;
     }
-    const c = l.clip;
-    if (c.kind === 'video') drawVideo(ctx, p, c, t, opts, k);
-    else drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset), k);
+    drawFlat(ctx, p, l.clip, t, opts, k);
   }
   ctx.restore();
 }
@@ -260,14 +395,60 @@ function drawVideo(ctx: Ctx2D, p: Project, c: VideoClip, t: number, opts: Render
   ctx.restore();
 }
 
-/** Clipe visual sob o ponto (pixels do projeto), do topo para o fundo. */
-export function hitTest(ctx: Ctx2D, p: Project, t: number, x: number, y: number, frames: (c: VideoClip) => VideoFrame | null): Clip | null {
+/**
+ * Tamanho do plano de uma camada (pixels do projeto, sem a escala animável): o vídeo encaixado, a imagem, a caixa do
+ * texto ou a forma. null: ainda sem quadro ou imagem.
+ */
+export function planeSize(
+  ctx: Ctx2D,
+  p: Project,
+  c: VisualClip,
+  t: number,
+  frames: (c: VideoClip) => VideoFrame | null,
+  images?: (c: ImageClip) => VideoFrame | null,
+): { w: number; h: number } | null {
+  if (c.kind === 'video') {
+    const f = frames(c);
+    return f && f.width && f.height ? videoFit(p, f) : null;
+  }
+  if (c.kind === 'image') {
+    const f = images?.(c);
+    return f && f.width && f.height ? imageFit(p, f) : null;
+  }
+  if (c.kind === 'shape') return { w: c.shape.width, h: c.shape.height };
+  const L = layoutText(ctx, p, c, t);
+  return { w: L.width + c.style.fontSize * 0.9, h: L.height + c.style.fontSize * 0.4 };
+}
+
+/** Clipe visual sob o ponto (pixels do projeto), do topo para o fundo. Uma camada 3D vale onde a câmera a mostra. */
+export function hitTest(
+  ctx: Ctx2D,
+  p: Project,
+  t: number,
+  x: number,
+  y: number,
+  frames: (c: VideoClip) => VideoFrame | null,
+  images?: (c: ImageClip) => VideoFrame | null,
+): Clip | null {
   const clips = visibleClipsAt(p, t).reverse();
+  const { width: W, height: H } = p.settings;
+  let cam: ReturnType<typeof cameraAt> | undefined;
   for (const c of clips) {
-    if (c.kind === 'video') {
-      const f = frames(c);
+    if (in3D(c)) {
+      const sz = planeSize(ctx, p, c, t, frames, images);
+      if (!sz) continue;
+      cam ??= cameraAt(p, t);
+      const q = projectedQuad(cam, W, H, worldMatrix(p, c as Layer3DClip, t), sz.w, sz.h);
+      if (q && insideQuad(q, x, y)) return c;
+      continue;
+    }
+    if (c.kind === 'video' || c.kind === 'image') {
+      const f = c.kind === 'video' ? frames(c) : images?.(c);
       if (!f) continue;
-      const r = videoRect(p, c, f, t);
+      const r = c.kind === 'video' ? videoRect(p, c, f, t) : imageRect(p, c, f, t);
+      if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return c;
+    } else if (c.kind === 'shape') {
+      const r = shapeRect(p, c, t);
       if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return c;
     } else {
       const L = layoutText(ctx, p, c, t);

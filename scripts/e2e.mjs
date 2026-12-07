@@ -2554,6 +2554,214 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
+// ---------- Motion 3D (Shift+5): imagem, camadas no 3D, câmera, gizmo, keyframes, MP4 e Claude ----------
+// O mesmo quadro parado da tela Cor (vídeo A) e um PNG (testsrc2 320x160) por cima, num projeto 640x360.
+const logoPng = join(out, 'logo 3d.png');
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x160:rate=1', '-frames:v', '1', logoPng]);
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.luts = [];
+  p.settings = { width: 640, height: 360, fps: 30 };
+  d.session.load(p, null);
+  d.playback.seek(0);
+});
+await ev((f) => window.__diretor.importPaths(f), [corA, logoPng]);
+const m3 = await ev(() => {
+  const s = window.__diretor.session;
+  const img = s.project.clips.find((c) => c.kind === 'image');
+  const med = s.project.media.find((m) => m.still);
+  return {
+    v: s.project.clips.find((c) => c.kind === 'video')?.id,
+    img: img?.id,
+    track: s.project.tracks.find((t) => t.id === img?.trackId)?.kind,
+    size: med ? `${med.width}x${med.height}` : null,
+    lanes: [...document.querySelectorAll('.tl-head .name')].map((n) => n.textContent),
+  };
+});
+check('importar um PNG põe a imagem na faixa Gráficos, que aparece na linha do tempo', !!m3.img && m3.track === 'graphics' && m3.size === '320x160' && m3.lanes.includes('Gráficos'), JSON.stringify(m3));
+await ev((ids) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: ids.img, set: { duration: 3 } }, { op: 'setProperty', clipId: ids.img, prop: 'x', value: 120 }]), m3);
+const framePng = async (name, t = 1) => {
+  await ev((x) => window.__diretor.playback.seek(x), t);
+  await settled();
+  await page.waitForTimeout(150);
+  const file = join(out, `${name}.png`);
+  writeFileSync(file, Buffer.from((await ev(() => window.__diretor.colorActions.frame(1))).split(',')[1], 'base64'));
+  return file;
+};
+const flatPng = await framePng('motion plano');
+// Ligar o 3D com a câmera padrão não muda a imagem (cada camada cai nos mesmos pixels da tela Editar).
+await ev((ids) => window.__diretor.session.dispatch([ids.v, ids.img].map((clipId) => ({ op: 'updateClip', clipId, set: { threeD: true } }))), m3);
+const d3Png = await framePng('motion 3d ligado');
+const has3d = await ev(() => window.__diretor.motionActions.available());
+if (has3d) {
+  const db = psnr(flatPng, d3Png);
+  const by = await ev(() => window.__diretor.scene3dPass.last);
+  check('ligar o 3D (câmera padrão) não muda a imagem: o vídeo e o PNG ficam onde estavam', db > 34 && by === 'gl', `${db.toFixed(1)} dB, por ${by}`);
+} else skip('3D sem mudar a imagem', 'sem WebGL neste sistema');
+
+// A tela pelo Shift+5: lista das camadas na agulha, cada uma com o 3D ligado.
+await ev(() => document.activeElement?.blur?.());
+await page.keyboard.press('Shift+Digit5');
+const motionOpen = await page.waitForSelector('[data-testid=motion-page]', { timeout: 5000 }).then(() => true).catch(() => false);
+const motionLayers = await ev(() => window.__diretor.motionActions.layers());
+check('Shift+5 abre a tela Motion 3D com as camadas da agulha e o botão 3D', motionOpen && motionLayers.length === 2 && motionLayers.every((l) => l.threeD), JSON.stringify(motionLayers));
+
+// + Texto: texto 3D com volume (fonte embutida), selecionado e com as propriedades dele.
+await page.click('[data-testid=add-text3d]');
+const t3 = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === s.selection.clipIds[0]);
+  return c && { id: c.id, kind: c.kind, threeD: c.threeD, solid: c.solid, props: !!document.querySelector('[data-testid=motion-props]') };
+});
+check('+ Texto cria um texto 3D com volume (profundidade 40, chanfro 6, brilho) e o seleciona', t3?.kind === 'title' && t3.threeD === true && t3.solid?.depth === 40 && t3.solid?.material === 'brilho' && t3.props, JSON.stringify(t3));
+const textId = t3?.id;
+await ev((id) => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: id, prop: 'y', value: -90 }]), textId);
+await page.waitForTimeout(300);
+
+// Gizmo: arrastar a seta X anda o texto para a direita, num passo só de desfazer.
+const xBefore = await ev((id) => window.__diretor.session.view.clips.find((c) => c.id === id).props.x?.value ?? 0, textId);
+const arrow = await page.locator('[data-testid=gizmo-x] line.hit').boundingBox().catch(() => null);
+if (arrow) {
+  const sx = arrow.x + arrow.width * 0.7;
+  const sy = arrow.y + arrow.height / 2;
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move(sx + 40, sy, { steps: 4 });
+  await page.mouse.move(sx + 80, sy, { steps: 4 });
+  await page.mouse.up();
+}
+const afterGizmo = await ev((id) => ({ x: window.__diretor.session.view.clips.find((c) => c.id === id).props.x?.value ?? 0, label: window.__diretor.session.past.at(-1)?.label }), textId);
+check('arrastar a seta X do gizmo anda o texto para a direita (um passo de desfazer)', !!arrow && afterGizmo.x - xBefore > 40 && afterGizmo.label === 'Mover no 3D', `${xBefore} → ${afterGizmo.x} (${afterGizmo.label})`);
+// O anel gira: para o lado gira no Y.
+const ring = await page.locator('[data-testid=gizmo-ring]').boundingBox().catch(() => null);
+if (ring) {
+  const rx = ring.x + ring.width / 2;
+  const ry = ring.y + ring.height - 1;
+  await page.mouse.move(rx, ry);
+  await page.mouse.down();
+  await page.mouse.move(rx + 30, ry, { steps: 3 });
+  await page.mouse.move(rx + 60, ry, { steps: 3 });
+  await page.mouse.up();
+}
+const rotAfter = await ev((id) => window.__diretor.session.view.clips.find((c) => c.id === id).props.rotY?.value ?? 0, textId);
+check('arrastar o anel amarelo gira o texto no eixo Y', !!ring && Math.abs(rotAfter) >= 10, `giro Y ${rotAfter}°`);
+
+// Losango do Giro: um ponto em X, Y e Z no instante; depois outro, e a suavização Mola em todos.
+await ev(() => window.__diretor.playback.seek(0.2));
+await page.click('[data-testid=kf-rotX-rotY-rotZ]');
+await ev(() => window.__diretor.playback.seek(1.2));
+await ev((id) => window.__diretor.session.dispatch([{ op: 'setKeyframe', clipId: id, prop: 'rotY', t: 1.2, v: 0 }]), textId);
+await page.click('[data-testid=ease-spring]');
+const kfs = await ev((id) => {
+  const c = window.__diretor.session.view.clips.find((x) => x.id === id);
+  return { rotX: c.props.rotX?.keyframes.length, rotY: c.props.rotY?.keyframes.map((k) => `${k.t}:${k.ease}`), rows: document.querySelectorAll('[data-testid=key]').length };
+}, textId);
+check('o losango do Giro põe pontos em X, Y e Z, e Mola vale para os pontos da camada', kfs.rotX === 1 && kfs.rotY?.length === 2 && kfs.rotY.every((k) => k.endsWith('spring')) && kfs.rows >= 4, JSON.stringify(kfs));
+// Delete com um ponto escolhido na lista tira só ele.
+await page.locator('[data-testid=key]').first().click();
+await ev(() => document.activeElement?.blur?.());
+await page.keyboard.press('Delete');
+const afterDel = await ev((id) => {
+  const c = window.__diretor.session.view.clips.find((x) => x.id === id);
+  return { clip: !!c, total: c ? Object.values(c.props).reduce((n, ap) => n + ap.keyframes.length, 0) : -1 };
+}, textId);
+check('Delete na tela Motion 3D tira só o ponto escolhido (a camada fica)', afterDel.clip && afterDel.total === 3, JSON.stringify(afterDel));
+
+// Câmera: + Câmera cobre o projeto; com giro e zoom, a imagem muda. Vistas de fora mostram a cena.
+await page.click('[data-testid=add-camera]');
+const camId = await ev(() => window.__diretor.session.selection.clipIds[0]);
+await ev((id) => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: id, prop: 'rotY', value: 18 }, { op: 'setProperty', clipId: id, prop: 'zoom', value: 120 }]), camId);
+await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), textId);
+await ev((id) => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: id, prop: 'rotX', value: 15 }, { op: 'updateClip', clipId: id, set: { solid: { material: 'metal' } } }]), textId);
+await ev(() => window.__diretor.playback.seek(1.5));
+await settled();
+await page.waitForTimeout(300);
+await shot('motion-1-camera');
+const camPng = await framePng('motion camera', 1.5);
+const camDiff = has3d ? psnr(camPng, d3Png) : 99;
+check('a câmera girada e com zoom muda a imagem (o 3D é visto por ela)', !has3d || camDiff < 25, `${camDiff.toFixed(1)} dB contra a câmera padrão`);
+for (const v of ['top', 'side']) {
+  await page.click(`[data-testid=view-${v}]`);
+  await page.waitForTimeout(400);
+}
+const sideInk = await ev(() => {
+  const c = document.querySelector('[data-testid=motion-canvas]');
+  const g = document.createElement('canvas');
+  g.width = 64;
+  g.height = 36;
+  const x = g.getContext('2d');
+  x.drawImage(c, 0, 0, 64, 36);
+  const d = x.getImageData(0, 0, 64, 36).data;
+  let lit = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 150) lit++;
+  return lit;
+});
+await shot('motion-2-vista-de-lado');
+check('a vista de Lado desenha a cena de fora (chão, camadas e a câmera)', !has3d || sideInk > 10, `${sideInk} pontos claros`);
+await page.click('[data-testid=view-camera]');
+
+// O MP4 sai com o mesmo 3D da prévia (texto com volume, imagem e vídeo vistos pela câmera).
+const m3Out = join(out, 'motion 3d exportado.mp4');
+const m3Exp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), m3Out);
+const m3ExpPng = join(out, 'motion-exportado-q45.png');
+const prevM3 = await framePng('motion previa q45', 45 / 30);
+if (m3Exp?.ok !== false && existsSync(m3Out)) frameOf(m3Out, 45, m3ExpPng);
+const m3Db = existsSync(m3ExpPng) ? psnr(m3ExpPng, prevM3) : 0;
+// O quadro girado tem muita borda fina (o testsrc2 em diagonal): o H.264 perde mais que num quadro reto. Contra a câmera
+// padrão (sem o 3D girado), a diferença tem de ser bem maior que a da compressão.
+const m3VsFlat = existsSync(m3ExpPng) ? psnr(m3ExpPng, d3Png) : 99;
+check('o MP4 sai com o mesmo 3D da prévia', m3Db > 25 && m3VsFlat < m3Db - 8, `${m3Db.toFixed(1)} dB (contra a câmera padrão: ${m3VsFlat.toFixed(1)} dB)`);
+// Tocando, o compositor da placa usa a mesma imagem 3D.
+const m3Both = await ev(() => window.__diretor.compareCompositors(1));
+if (m3Both && has3d) {
+  const glPng = join(out, 'motion-compositor-placa.png');
+  const cpuPng = join(out, 'motion-compositor-canvas.png');
+  writeFileSync(glPng, Buffer.from(m3Both.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(m3Both.cpu.split(',')[1], 'base64'));
+  const db = psnr(glPng, cpuPng);
+  check('tocando, o compositor da placa mostra o mesmo 3D do quadro parado', db > 33, `${db.toFixed(1)} dB`);
+} else skip('compositor da placa com 3D', 'sem WebGL neste sistema');
+
+// O Claude anima e mexe na câmera em rascunho: o texto entra girando (mola) e a câmera aproxima.
+const m3Ctx = await tool('get_context');
+const m3Prop = await tool('propose_edit', {
+  requestId: 'e2e-motion',
+  baseRevision: m3Ctx.revision,
+  title: 'Texto girando e câmera aproximando',
+  steps: [
+    { label: 'Texto gira no eixo Y', ops: [{ op: 'clearKeyframes', clipId: textId }, { op: 'animate', clipId: textId, preset: 'spinIn', duration: 0.8 }] },
+    { label: 'Câmera aproxima', ops: [{ op: 'animate', clipId: camId, preset: 'pushIn' }] },
+  ],
+});
+await page.waitForSelector('[data-testid=discard]', { timeout: 10_000 }).catch(() => null);
+const m3Draft = await ev((id) => {
+  const s = window.__diretor.session;
+  const k = (p) => p.clips.find((c) => c.id === id)?.props.rotY?.keyframes ?? [];
+  return { saved: k(s.project).length, draft: k(s.view).map((x) => `${x.t}:${x.ease}`) };
+}, textId);
+await ev(() => window.__diretor.playback.seek(0.3));
+await settled();
+await page.waitForTimeout(300);
+await shot('motion-3-rascunho-do-claude');
+check('o Claude propõe o texto girando com mola em rascunho (o projeto só muda ao aceitar)', m3Prop.status === 'active' && m3Draft.draft.length === 2 && m3Draft.draft[0].endsWith('spring'), JSON.stringify(m3Draft));
+await page.click('[data-testid=accept]').catch(() => undefined);
+await page.waitForTimeout(300);
+await page.click('[data-testid=accept]').catch(() => undefined);
+const m3Done = await ev((ids) => {
+  const p = window.__diretor.session.project;
+  const t = p.clips.find((c) => c.id === ids.t);
+  const c = p.clips.find((x) => x.id === ids.c);
+  return { spin: t.props.rotY?.keyframes.length, zoom: c.props.zoom?.keyframes.map((k) => Math.round(k.v)) };
+}, { t: textId, c: camId });
+check('aceitar as duas etapas grava o giro do texto e a câmera aproximando', m3Done.spin === 2 && m3Done.zoom?.length === 2 && m3Done.zoom[1] === 150, JSON.stringify(m3Done));
+await page.click('[data-testid=page-editar]');
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
 // A exportação interrompida do fim precisa de vídeo: volta ao projeto dos cortes.
 await ev((p) => window.__diretor.session.load(p, null), cortesProject);
 dropIfOk(pedacos, pedOk);

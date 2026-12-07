@@ -30,13 +30,33 @@ import {
   type ColorCurves,
   type LutItem,
   curveOk,
+  type ImageClip,
+  type ShapeClip,
+  type CameraClip,
+  type Layer3DClip,
+  type ShapeSpec,
+  type Solid3D,
+  DEFAULT_SHAPE,
+  DEFAULT_SOLID,
+  MATERIALS_3D,
+  SHAPE_SIZE_MAX,
+  SHAPE_TYPES,
+  SOLID_BEVEL_MAX,
+  SOLID_DEPTH_MAX,
+  dropBrokenParents,
+  isLayer3DKind,
+  is3D,
+  normalizeShape,
+  normalizeSolid,
+  parentLoops,
+  projectDuration,
 } from './model';
 import { COLOR_PROPS, isColorProp } from './color/grade';
 import { isBuiltinLook, LOOKS } from './color/looks';
 import { latticeOk } from './color/cube';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, sameGroup } from './keyframes';
-import { defaultProps, evalProp, propDef, sortedKeyframes } from './properties';
+import { defaultProps, evalProp, isSpaceProp, propDef, sortedKeyframes } from './properties';
 import { MAX_RANGES, type TimeRange, planRemoveRanges, trimRipple } from './ripple';
 import {
   DIRECTIONS,
@@ -67,6 +87,14 @@ export type ClipChanges = {
   muted?: boolean;
   fadeIn?: number;
   fadeOut?: number;
+  /** Tela Motion 3D: liga ou desliga o 3D da camada (vídeo, título, imagem, forma). */
+  threeD?: boolean;
+  /** Seguir outra camada 3D ou câmera (null solta). */
+  parentId?: string | null;
+  /** Volume do texto ou da forma 3D (null tira: fica plano). */
+  solid?: Partial<Solid3D> | null;
+  /** Forma: tipo, largura, altura, cantos e cor. */
+  shape?: Partial<ShapeSpec>;
 };
 
 export type AnimationPreset =
@@ -80,9 +108,29 @@ export type AnimationPreset =
   | 'slideDownOut'
   | 'popIn'
   | 'popOut'
-  | 'slowZoom';
+  | 'slowZoom'
+  | 'spinIn'
+  | 'flipIn'
+  | 'flyIn'
+  | 'spinOut'
+  | 'flyOut'
+  | 'turntable'
+  | 'pushIn'
+  | 'orbit';
 
-export const ANIMATION_PRESETS: { name: AnimationPreset; label: string; kind: 'in' | 'out' | 'span' }[] = [
+export interface AnimationPresetDef {
+  name: AnimationPreset;
+  label: string;
+  kind: 'in' | 'out' | 'span';
+  /** Só para camada 3D ('3d') ou só para câmera ('camera'). */
+  needs?: '3d' | 'camera';
+  /** Duração padrão (s) de uma entrada ou saída (sem: 0,6). */
+  dur?: number;
+  /** Suavização padrão (sem: desacelerar na entrada, acelerar na saída). */
+  ease?: Easing;
+}
+
+export const ANIMATION_PRESETS: AnimationPresetDef[] = [
   { name: 'fadeIn', label: 'Aparecer', kind: 'in' },
   { name: 'fadeOut', label: 'Desaparecer', kind: 'out' },
   { name: 'slideUpIn', label: 'Subir e aparecer', kind: 'in' },
@@ -94,10 +142,27 @@ export const ANIMATION_PRESETS: { name: AnimationPreset; label: string; kind: 'i
   { name: 'popIn', label: 'Surgir crescendo', kind: 'in' },
   { name: 'popOut', label: 'Sumir encolhendo', kind: 'out' },
   { name: 'slowZoom', label: 'Zoom lento', kind: 'span' },
+  // Tela Motion 3D (camada com o 3D ligado).
+  { name: 'spinIn', label: 'Girar e aparecer (3D)', kind: 'in', needs: '3d', dur: 0.8, ease: 'spring' },
+  { name: 'flipIn', label: 'Virar e aparecer (3D)', kind: 'in', needs: '3d', dur: 0.8, ease: 'spring' },
+  { name: 'flyIn', label: 'Vir de longe (3D)', kind: 'in', needs: '3d', dur: 0.9, ease: 'easeOut' },
+  { name: 'spinOut', label: 'Girar e sumir (3D)', kind: 'out', needs: '3d', dur: 0.6, ease: 'easeIn' },
+  { name: 'flyOut', label: 'Ir para longe (3D)', kind: 'out', needs: '3d', dur: 0.7, ease: 'easeIn' },
+  { name: 'turntable', label: 'Girar sem parar (3D)', kind: 'span', needs: '3d', ease: 'linear' },
+  // Câmera.
+  { name: 'pushIn', label: 'Câmera aproxima', kind: 'span', needs: 'camera', ease: 'easeInOut' },
+  { name: 'orbit', label: 'Câmera gira em volta', kind: 'span', needs: 'camera', ease: 'easeInOut' },
 ];
 
 /** Presets que valem para legendas (a legenda tem posição fixa). */
 export const CAPTION_PRESETS: AnimationPreset[] = ['fadeIn', 'fadeOut'];
+
+/** As animações prontas que este clipe aceita (as do 3D só com o 3D ligado; a câmera só as dela). */
+export function presetsFor(c: Clip): AnimationPresetDef[] {
+  if (c.kind === 'camera') return ANIMATION_PRESETS.filter((p) => p.needs === 'camera');
+  if (c.kind === 'caption') return ANIMATION_PRESETS.filter((p) => CAPTION_PRESETS.includes(p.name));
+  return ANIMATION_PRESETS.filter((p) => !p.needs || (p.needs === '3d' && is3D(c)));
+}
 
 export type NewClipSpec = {
   kind: ClipKind;
@@ -110,6 +175,14 @@ export type NewClipSpec = {
   in?: number;
   style?: Partial<TextStyle>;
   preset?: CaptionPreset;
+  /** Forma (kind "shape"): tipo, tamanho, cantos e cor. */
+  shape?: Partial<ShapeSpec>;
+  /** Já no espaço 3D (vídeo, título, imagem, forma). */
+  threeD?: boolean;
+  /** Segue esta camada 3D ou câmera. */
+  parentId?: string;
+  /** Volume (título e forma 3D). */
+  solid?: Partial<Solid3D>;
 };
 
 export type TrimEdge = 'start' | 'end';
@@ -212,8 +285,12 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 const CAPTION_PRESET_NAMES: CaptionPreset[] = ['padrao', 'caixa', 'destaque'];
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'style', 'preset'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape'];
+/** Campos de updateClip que aceitam null (tirar). */
+const NULLABLE_KEYS = ['parentId', 'solid'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid'];
+const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color'];
+const SOLID_KEYS = ['depth', 'bevel', 'material'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
   addMedia: ['media'],
@@ -277,10 +354,11 @@ export function animateRange(
   c: Clip,
   o: { preset: AnimationPreset; start?: number; duration?: number },
 ): { start: number; duration: number; end: number; kind: 'in' | 'out' | 'span' } {
-  const kind = ANIMATION_PRESETS.find((x) => x.name === o.preset)?.kind ?? 'in';
+  const pr = ANIMATION_PRESETS.find((x) => x.name === o.preset);
+  const kind = pr?.kind ?? 'in';
   const from = o.start ?? 0;
   const room = kind === 'out' && o.start === undefined ? c.duration : c.duration - from;
-  const duration = o.duration ?? (kind === 'span' ? room : Math.min(0.6, room));
+  const duration = o.duration ?? (kind === 'span' ? room : Math.min(pr?.dur ?? 0.6, room));
   const start = o.start ?? (kind === 'out' ? c.duration - duration : 0);
   return { start, duration, end: start + duration, kind };
 }
@@ -298,6 +376,55 @@ function validateStyle(style: unknown, push: (code: OpError['code'], m: string) 
     push('invalid_param', 'style.background deve ser uma cor CSS ou "" (sem caixa).');
   if (s.align !== undefined && !['left', 'center', 'right'].includes(s.align as string)) push('invalid_param', 'style.align: left, center ou right.');
   if (s.shadow !== undefined && typeof s.shadow !== 'boolean') push('invalid_param', 'style.shadow deve ser true ou false.');
+}
+
+function validateShape(v: unknown, push: (code: OpError['code'], m: string) => void): void {
+  if (v === undefined) return;
+  if (!isObj(v)) return push('invalid_param', 'shape deve ser um objeto {type?, width?, height?, radius?, color?}.');
+  for (const k of Object.keys(v)) if (!SHAPE_KEYS.includes(k)) push('invalid_param', `shape.${k} não existe (use ${SHAPE_KEYS.join(', ')}).`);
+  const sh = v as Partial<Record<keyof ShapeSpec, unknown>>;
+  if (sh.type !== undefined && !SHAPE_TYPES.includes(sh.type as ShapeSpec['type'])) push('invalid_param', 'shape.type: rect (retângulo) ou ellipse (círculo/elipse).');
+  for (const k of ['width', 'height'] as const)
+    if (sh[k] !== undefined && (!isNum(sh[k]) || (sh[k] as number) < 1 || (sh[k] as number) > SHAPE_SIZE_MAX)) push('out_of_range', `shape.${k} vai de 1 a ${SHAPE_SIZE_MAX} px.`);
+  if (sh.radius !== undefined && (!isNum(sh.radius) || sh.radius < 0 || sh.radius > SHAPE_SIZE_MAX / 2)) push('out_of_range', 'shape.radius (cantos) vai de 0 a metade do menor lado.');
+  if (sh.color !== undefined && (!isStr(sh.color) || !COLOR_RE.test(sh.color.trim()))) push('invalid_param', 'shape.color deve ser uma cor CSS (ex.: #7cc4ff).');
+}
+
+function validateSolid(v: unknown, push: (code: OpError['code'], m: string) => void): void {
+  if (v === undefined || v === null) return;
+  if (!isObj(v)) return push('invalid_param', 'solid deve ser um objeto {depth?, bevel?, material?} ou null.');
+  for (const k of Object.keys(v)) if (!SOLID_KEYS.includes(k)) push('invalid_param', `solid.${k} não existe (use ${SOLID_KEYS.join(', ')}).`);
+  const so = v as Partial<Record<keyof Solid3D, unknown>>;
+  if (so.depth !== undefined && (!isNum(so.depth) || so.depth < 0 || so.depth > SOLID_DEPTH_MAX)) push('out_of_range', `solid.depth (profundidade) vai de 0 a ${SOLID_DEPTH_MAX} px.`);
+  if (so.bevel !== undefined && (!isNum(so.bevel) || so.bevel < 0 || so.bevel > SOLID_BEVEL_MAX)) push('out_of_range', `solid.bevel (chanfro) vai de 0 a ${SOLID_BEVEL_MAX} px.`);
+  if (so.material !== undefined && !MATERIALS_3D.includes(so.material as Solid3D['material'])) push('invalid_param', `solid.material: ${MATERIALS_3D.join(', ')}.`);
+}
+
+/** threeD, parentId e solid de um clipe novo ou mudado (`c` é o clipe; num clipe novo, o tipo e o id dele). */
+function validate3dFields(
+  p: Project,
+  c: { id?: string; kind: ClipKind },
+  f: { threeD?: unknown; parentId?: unknown; solid?: unknown },
+  push: (code: OpError['code'], m: string) => void,
+): void {
+  if (f.threeD !== undefined) {
+    if (typeof f.threeD !== 'boolean') push('invalid_param', 'threeD deve ser true ou false.');
+    else if (!isLayer3DKind(c.kind)) push('invalid_param', c.kind === 'camera' ? 'A câmera já está sempre no 3D.' : `${c.kind} não vai para o espaço 3D (só vídeo, título, imagem e forma).`);
+  }
+  if (f.parentId !== undefined && f.parentId !== null) {
+    if (!isStr(f.parentId) || !f.parentId) push('invalid_param', 'parentId deve ser o id de uma camada 3D ou câmera (ou null para soltar).');
+    else if (!isLayer3DKind(c.kind) && c.kind !== 'camera') push('invalid_param', `${c.kind} não segue outra camada (só vídeo, título, imagem, forma e câmera).`);
+    else {
+      const par = findClip(p, f.parentId);
+      if (!par) push('target_not_found', `Camada "${f.parentId}" não existe.`);
+      else if (!isLayer3DKind(par.kind) && par.kind !== 'camera') push('invalid_param', `Só dá para seguir uma camada de vídeo, título, imagem, forma ou uma câmera ("${par.id}" é ${par.kind}).`);
+      else if (c.id && (par.id === c.id || parentLoops(p, { id: c.id } as Clip, par.id))) push('invalid_param', 'Essa ligação fecharia uma volta (uma camada seguindo a outra em círculo).');
+    }
+  }
+  if (f.solid !== undefined) {
+    if (c.kind !== 'title' && c.kind !== 'shape') push('invalid_param', 'solid (volume 3D) vale só para título e forma.');
+    else validateSolid(f.solid, push);
+  }
 }
 
 /** Valida uma operação contra o estado atual. Lista vazia = ok. */
@@ -335,15 +462,16 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
   switch (o.op) {
     case 'addMedia': {
       const m = o.media;
-      if (!isObj(m) || !isStr(m.id) || !m.id || !isStr(m.path) || !m.path || !isNum(m.duration) || m.duration <= 0 || !isNum(m.width) || !isNum(m.height))
+      // Uma imagem (still) não tem duração, mas tem tamanho.
+      if (!isObj(m) || !isStr(m.id) || !m.id || !isStr(m.path) || !m.path || !isNum(m.duration) || !isNum(m.width) || !isNum(m.height) || (m.still ? !(m.width > 0 && m.height > 0) : m.duration <= 0))
         push('invalid_param', 'Mídia precisa de id, caminho, duração e tamanho.');
       else if (p.media.some((x) => x.id === m.id)) push('invalid_param', `Mídia "${m.id}" já existe.`);
       break;
     }
     case 'addClip': {
       const c = o.clip as NewClipSpec | undefined;
-      if (!isObj(c) || !['video', 'title', 'caption', 'audio'].includes(c.kind as string)) {
-        push('invalid_param', 'clip.kind deve ser video, audio, title ou caption.');
+      if (!isObj(c) || !['video', 'title', 'caption', 'audio', 'image', 'shape', 'camera'].includes(c.kind as string)) {
+        push('invalid_param', 'clip.kind deve ser video, audio, title, caption, image, shape ou camera.');
         break;
       }
       const extraC = Object.keys(c).filter((k) => !CLIP_SPEC_KEYS.includes(k));
@@ -359,7 +487,17 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       const tr = trackForKind(p, c.kind);
       if (!tr) push('target_not_found', 'Não há faixa para esse tipo de clipe.');
       else if (tr.locked) push('locked', `A faixa "${tr.name}" está travada.`);
-      if (c.kind === 'video' || c.kind === 'audio') {
+      validate3dFields(p, { kind: c.kind }, c, push);
+      if (c.shape !== undefined && c.kind !== 'shape') push('invalid_param', 'shape vale só para kind "shape".');
+      if (c.kind === 'image' || c.kind === 'shape' || c.kind === 'camera') {
+        if (c.text !== undefined || c.style !== undefined || c.preset !== undefined || c.in !== undefined) push('invalid_param', `text, style, preset e in não valem para ${c.kind}.`);
+        if (c.kind === 'image') {
+          const m = p.media.find((x) => x.id === c.mediaId);
+          if (!m) push('target_not_found', `Mídia "${String(c.mediaId)}" não existe.`);
+          else if (!m.still) push('invalid_param', `A mídia "${m.id}" não é uma imagem (vídeo usa kind "video").`);
+        } else if (c.mediaId !== undefined) push('invalid_param', `mediaId não vale para ${c.kind}.`);
+        if (c.kind === 'shape') validateShape(c.shape, push);
+      } else if (c.kind === 'video' || c.kind === 'audio') {
         if (c.text !== undefined || c.style !== undefined || c.preset !== undefined) push('invalid_param', 'text, style e preset não valem para vídeo nem áudio.');
         const m = p.media.find((x) => x.id === c.mediaId);
         if (!m) push('target_not_found', `Mídia "${String(c.mediaId)}" não existe.`);
@@ -393,10 +531,15 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       for (const k of Object.keys(s)) {
         if (k === 'volume') push('invalid_param', 'O volume agora é em dB e animável: use {"op":"setProperty","prop":"volume","value":dB} (−60 = sem som, 0 = original, até +12) ou setKeyframe.');
         else if (!CHANGE_KEYS.includes(k)) push('invalid_param', `Campo desconhecido: ${k}.`);
-        else if (s[k] === null) push('invalid_param', `${k} não pode ser null (omita o campo para não mudar).`);
+        else if (s[k] === null && !NULLABLE_KEYS.includes(k)) push('invalid_param', `${k} não pode ser null (omita o campo para não mudar).`);
       }
       if (e.length) break;
       const ch = o.set;
+      validate3dFields(p, c, ch, push);
+      if (ch.shape !== undefined) {
+        if (c.kind !== 'shape') push('invalid_param', 'shape vale só para forma.');
+        else validateShape(ch.shape, push);
+      }
       if (ch.name !== undefined && (!isStr(ch.name) || ch.name.length > 200)) push('invalid_param', 'name deve ser um texto.');
       const start = ch.start ?? c.start;
       const dur = ch.duration ?? c.duration;
@@ -418,6 +561,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (isNum(fi) && isNum(fo) && isNum(dur) && fi + fo > dur + EPS) push('out_of_range', 'fadeIn + fadeOut não cabem no pedaço.');
       } else {
         if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined) push('invalid_param', 'in, muted, fadeIn e fadeOut só valem para vídeo e áudio.');
+        if ((ch.text !== undefined || ch.style !== undefined) && c.kind !== 'title' && c.kind !== 'caption') push('invalid_param', 'text e style valem só para título e legenda.');
         if (ch.text !== undefined && (!isStr(ch.text) || ch.text.length > MAX_TEXT)) push('invalid_param', `text deve ser um texto (até ${MAX_TEXT} caracteres).`);
         validateStyle(ch.style, push);
         if (ch.preset !== undefined && (c.kind !== 'caption' || !CAPTION_PRESET_NAMES.includes(ch.preset)))
@@ -488,7 +632,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       const c = need(o.clipId);
       if (!c) break;
       if (c.kind === 'video') {
-        push('invalid_param', 'cutTextTime vale só para título, legenda e música.');
+        push('invalid_param', 'cutTextTime vale para título, legenda, música, imagem, forma e câmera (não para vídeo).');
         break;
       }
       if (!isNum(o.t0) || !isNum(o.t1) || o.t0 < -EPS || o.t1 > c.duration + EPS || o.t1 - o.t0 <= EPS) {
@@ -542,6 +686,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           push('invalid_param', `Propriedade "${String(prop)}" não existe para ${c.kind}.`);
           break;
         }
+        if ((o.op === 'setProperty' || o.op === 'setKeyframe') && isSpaceProp(d.name) && c.kind !== 'camera' && !(c as Layer3DClip).threeD)
+          push('invalid_param', `${d.label} só vale com o 3D da camada ligado: mande antes {"op":"updateClip","clipId":"${c.id}","set":{"threeD":true}}.`);
         if (o.op === 'setProperty' || o.op === 'setKeyframe') {
           const val = o.op === 'setProperty' ? o.value : o.v;
           const field = o.op === 'setProperty' ? 'value' : 'v';
@@ -579,6 +725,11 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         }
         if (c.kind === 'caption' && !CAPTION_PRESETS.includes(o.preset)) push('invalid_param', 'Legendas só aceitam fadeIn/fadeOut.');
         if (c.kind === 'audio') push('invalid_param', 'Música não tem animação pronta: use setKeyframe no volume, ou fadeIn/fadeOut no updateClip.');
+        if (c.kind === 'camera' && pr.needs !== 'camera')
+          push('invalid_param', `A câmera aceita ${ANIMATION_PRESETS.filter((x) => x.needs === 'camera').map((x) => x.name).join(', ')}.`);
+        if (pr.needs === 'camera' && c.kind !== 'camera') push('invalid_param', `${o.preset} é da câmera (crie uma com addClip kind "camera").`);
+        if (pr.needs === '3d' && c.kind !== 'camera' && !(c as Layer3DClip).threeD)
+          push('invalid_param', `${o.preset} é uma animação 3D: ligue antes o 3D da camada ({"op":"updateClip","clipId":"${c.id}","set":{"threeD":true}}).`);
         if (o.start !== undefined && (!isNum(o.start) || o.start < -EPS)) push('out_of_range', 'start deve ser um número ≥ 0.');
         if (o.duration !== undefined && (!isNum(o.duration) || o.duration <= 0)) push('out_of_range', 'duration deve ser > 0.');
         if (!e.length) {
@@ -765,7 +916,7 @@ export function clampTrimDelta(p: Project, c: Clip, edge: TrimEdge, delta: numbe
   return out + 0; // sem -0
 }
 
-const ID_PREFIX: Record<ClipKind, string> = { video: 'vid', audio: 'aud', title: 'ttl', caption: 'cap' };
+const ID_PREFIX: Record<ClipKind, string> = { video: 'vid', audio: 'aud', title: 'ttl', caption: 'cap', image: 'img', shape: 'shp', camera: 'cam' };
 
 /** Transforma macros (animate) em operações primitivas e preenche ids. */
 export function expandOp(p: Project, o: Op): Op[] {
@@ -829,8 +980,8 @@ export function expandOp(p: Project, o: Op): Op[] {
   const pr = ANIMATION_PRESETS.find((x) => x.name === o.preset)!;
   const { start, end, kind } = animateRange(c, o);
   const group = o.group ?? (kind === 'in' ? 'entrada' : kind === 'out' ? 'saida' : o.preset);
-  const easeIn: Easing = o.ease ?? 'easeOut';
-  const easeOut: Easing = o.ease ?? 'easeIn';
+  const easeIn: Easing = o.ease ?? pr.ease ?? 'easeOut';
+  const easeOut: Easing = o.ease ?? pr.ease ?? 'easeIn';
   /**
    * Valor-base de cada propriedade, sem o próprio grupo (reaplicar é idempotente).
    * Entrada: o valor onde ela termina; saída: onde ela começa; zoom do clipe
@@ -903,8 +1054,70 @@ export function expandOp(p: Project, o: Op): Op[] {
       kf('scale', start, bs, 'linear');
       kf('scale', end, bs * 1.15, 'linear');
       break;
+    // 3D: girar no eixo Y (como uma porta), virar no X, vir de longe ou ir para longe em Z.
+    case 'spinIn':
+      inOut('rotY', base('rotY') - 90, base('rotY'));
+      inOut('opacity', 0, bo);
+      break;
+    case 'flipIn':
+      inOut('rotX', base('rotX') + 90, base('rotX'));
+      inOut('opacity', 0, bo);
+      break;
+    case 'flyIn':
+      inOut('z', base('z') - 1500, base('z'));
+      inOut('opacity', 0, bo);
+      break;
+    case 'spinOut':
+      inOut('rotY', base('rotY'), base('rotY') + 90);
+      inOut('opacity', bo, 0);
+      break;
+    case 'flyOut':
+      inOut('z', base('z'), base('z') - 1500);
+      inOut('opacity', bo, 0);
+      break;
+    case 'turntable':
+      kf('rotY', start, base('rotY'), easeIn);
+      kf('rotY', end, base('rotY') + 360, 'linear');
+      break;
+    // Câmera: aproximar pela lente e girar em volta do ponto para onde ela olha.
+    case 'pushIn':
+      kf('zoom', start, base('zoom'), easeIn);
+      kf('zoom', end, base('zoom') * 1.25, 'linear');
+      break;
+    case 'orbit':
+      kf('rotY', start, base('rotY') - 20, easeIn);
+      kf('rotY', end, base('rotY') + 20, 'linear');
+      break;
   }
   return ops;
+}
+
+/** Os campos da tela Motion 3D de updateClip (3D, seguir, volume e forma). */
+function apply3dChanges(c: Clip, s: ClipChanges): void {
+  if (s.threeD !== undefined && isLayer3DKind(c.kind)) {
+    const l = c as Layer3DClip;
+    if (s.threeD) l.threeD = true;
+    else delete l.threeD;
+  }
+  if (s.parentId !== undefined && (isLayer3DKind(c.kind) || c.kind === 'camera')) {
+    const l = c as Layer3DClip | CameraClip;
+    if (s.parentId === null) delete l.parentId;
+    else l.parentId = s.parentId;
+  }
+  if (s.solid !== undefined && (c.kind === 'title' || c.kind === 'shape')) {
+    if (s.solid === null) delete c.solid;
+    else c.solid = roundSolid(normalizeSolid({ ...(c.solid ?? DEFAULT_SOLID), ...s.solid })!);
+  }
+  if (s.shape && c.kind === 'shape') c.shape = roundShape(normalizeShape({ ...c.shape, ...s.shape }));
+}
+
+const roundSolid = (v: Solid3D): Solid3D => ({ depth: Math.round(v.depth * 10) / 10, bevel: Math.round(v.bevel * 10) / 10, material: v.material });
+const roundShape = (v: ShapeSpec): ShapeSpec => ({ ...v, width: Math.round(v.width), height: Math.round(v.height), radius: Math.round(v.radius), color: v.color.trim() });
+
+/** Duração padrão de uma camada nova sem duração: imagem e forma 5 s; câmera até o fim do projeto (pelo menos 5 s). */
+function defaultLayerDuration(p: Project, kind: ClipKind, start: number): number {
+  if (kind === 'camera') return Math.max(5, round(projectDuration(p) - start));
+  return 5;
 }
 
 function applyPrimitive(p: Project, o: Op): void {
@@ -924,7 +1137,25 @@ function applyPrimitive(p: Project, o: Op): void {
         props: defaultProps(s.kind),
       };
       let clip: Clip;
-      if (s.kind === 'video' || s.kind === 'audio') {
+      const l3d = { ...(s.threeD ? { threeD: true } : {}), ...(s.parentId ? { parentId: s.parentId } : {}) };
+      const dur = () => round(s.duration ?? defaultLayerDuration(p, s.kind, base.start));
+      if (s.kind === 'image') {
+        const m = p.media.find((x) => x.id === s.mediaId)!;
+        clip = { ...base, kind: 'image', name: s.name ?? m.name, duration: dur(), mediaId: m.id, ...l3d } satisfies ImageClip;
+      } else if (s.kind === 'shape') {
+        clip = {
+          ...base,
+          kind: 'shape',
+          name: s.name ?? '',
+          duration: dur(),
+          shape: roundShape(normalizeShape({ ...DEFAULT_SHAPE, ...(s.shape ?? {}) })),
+          ...l3d,
+          ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
+        } satisfies ShapeClip;
+      } else if (s.kind === 'camera') {
+        const n = p.clips.filter((c) => c.kind === 'camera').length + 1;
+        clip = { ...base, kind: 'camera', name: s.name ?? `Câmera ${n}`, duration: dur(), ...(s.parentId ? { parentId: s.parentId } : {}) } satisfies CameraClip;
+      } else if (s.kind === 'video' || s.kind === 'audio') {
         const m = p.media.find((x) => x.id === s.mediaId)!;
         const inn = round(s.in ?? 0);
         const mc = {
@@ -937,7 +1168,7 @@ function applyPrimitive(p: Project, o: Op): void {
           fadeIn: 0,
           fadeOut: 0,
         };
-        clip = s.kind === 'video' ? ({ ...mc, kind: 'video' } satisfies VideoClip) : ({ ...mc, kind: 'audio' } satisfies AudioClip);
+        clip = s.kind === 'video' ? ({ ...mc, kind: 'video', ...l3d } satisfies VideoClip) : ({ ...mc, kind: 'audio' } satisfies AudioClip);
       } else if (s.kind === 'title') {
         clip = {
           ...base,
@@ -946,6 +1177,8 @@ function applyPrimitive(p: Project, o: Op): void {
           duration: round(s.duration ?? 3),
           text: s.text ?? 'Título',
           style: { ...defaultTitleStyle(), ...(s.style ?? {}) },
+          ...l3d,
+          ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
         } satisfies TitleClip;
       } else {
         const preset = s.preset ?? 'caixa';
@@ -978,7 +1211,7 @@ function applyPrimitive(p: Project, o: Op): void {
         if (s.muted !== undefined) c.muted = s.muted;
         if (s.fadeIn !== undefined) c.fadeIn = round(s.fadeIn);
         if (s.fadeOut !== undefined) c.fadeOut = round(s.fadeOut);
-      } else {
+      } else if (c.kind === 'title' || c.kind === 'caption') {
         if (s.text !== undefined) c.text = s.text;
         if (c.kind === 'caption' && s.preset !== undefined) {
           c.preset = s.preset;
@@ -986,6 +1219,7 @@ function applyPrimitive(p: Project, o: Op): void {
         }
         if (s.style) c.style = { ...c.style, ...s.style };
       }
+      apply3dChanges(c, s);
       return;
     }
     case 'trimClip': {
@@ -1224,6 +1458,8 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
   if (errors.length) throw new OpValidationError(errors);
   // Uma transição só existe numa emenda: a que ficou sem o vídeo do outro lado (mover, aparar sem ripple) sai.
   dropOrphanTransitions(p);
+  // Uma camada que seguia outra que saiu do projeto passa a andar sozinha.
+  dropBrokenParents(p);
   return { project: p, applied };
 }
 
@@ -1246,8 +1482,20 @@ export function describeOp(o: Op): string {
     case 'addMedia':
       return `Importar ${o.media.name}`;
     case 'addClip':
-      return o.clip.kind === 'video' ? 'Adicionar vídeo' : o.clip.kind === 'audio' ? 'Adicionar música' : o.clip.kind === 'title' ? `Adicionar título "${o.clip.text ?? ''}"` : `Adicionar legenda "${o.clip.text ?? ''}"`;
+      return {
+        video: 'Adicionar vídeo',
+        audio: 'Adicionar música',
+        title: `Adicionar ${o.clip.threeD ? 'texto 3D' : 'título'} "${o.clip.text ?? ''}"`,
+        caption: `Adicionar legenda "${o.clip.text ?? ''}"`,
+        image: 'Adicionar imagem',
+        shape: 'Adicionar forma',
+        camera: 'Adicionar câmera',
+      }[o.clip.kind];
     case 'updateClip':
+      if (o.set.threeD !== undefined && Object.keys(o.set).length === 1) return o.set.threeD ? 'Ligar o 3D' : 'Desligar o 3D';
+      if (o.set.parentId !== undefined && Object.keys(o.set).length === 1) return o.set.parentId ? 'Seguir camada' : 'Soltar camada';
+      if (o.set.solid !== undefined) return 'Volume 3D';
+      if (o.set.shape !== undefined) return 'Editar forma';
       return 'Editar clipe';
     case 'trimClip':
       return o.edge === 'start' ? 'Aparar início' : 'Aparar fim';

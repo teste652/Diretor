@@ -10,9 +10,10 @@
 // Parada, a prévia continua no renderFrame (o mesmo caminho da exportação, quadro
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
-import type { CaptionClip, Project, TitleClip, VideoClip } from '../core/model';
-import { drawText, isActiveAt, layoutText, type RenderOptions, videoRect } from '../core/render';
-import { layersAt, type TransitionSpan } from '../core/transitions';
+import { type CaptionClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
+import { drawItemsAt, drawText, imageRect, layoutText, type RenderOptions, sceneSource, shapePath, shapeRect, videoRect } from '../core/render';
+import { sceneAt } from '../core/scene3d';
+import type { TransitionSpan } from '../core/transitions';
 import { compileProgram, GradeProgram, QUAD_VERT } from './colorShader';
 import { TransitionProgram } from './transitionShader';
 
@@ -47,6 +48,9 @@ export function spriteScale(s: number): number {
   return 2 ** (Math.ceil(Math.log2(s) * 4 - 1e-9) / 4);
 }
 
+/** Escala da forma no instante (largura na tela ÷ largura da forma). */
+const evalScale = (shownW: number, w: number) => (w > 0 ? shownW / w : 1);
+
 export class GLCompositor {
   readonly canvas: HTMLCanvasElement;
   private gl: WebGLRenderingContext;
@@ -59,6 +63,9 @@ export class GLCompositor {
   private layers: { fb: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number }[] = [];
   private loc: { rect: WebGLUniformLocation; size: WebGLUniformLocation; alpha: WebGLUniformLocation };
   private videoTex = new WeakMap<object, WebGLTexture>();
+  private imageTex = new WeakMap<object, WebGLTexture>();
+  /** A imagem da cena 3D (refeita a cada quadro). */
+  private sceneTex: WebGLTexture | null = null;
   private sprites = new Map<string, Sprite>();
   private scratch = new OffscreenCanvas(1, 1);
   private measure = new OffscreenCanvas(1, 1).getContext('2d')!;
@@ -154,12 +161,7 @@ export class GLCompositor {
     const tex = this.newTexture();
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
     const sp: Sprite = { tex, w, h, q, ox: bw / 2, oy: bh / 2, used: ++this.stamp };
-    this.sprites.set(key, sp);
-    if (this.sprites.size > MAX_SPRITES) {
-      const old = [...this.sprites.entries()].sort((a, b) => a[1].used - b[1].used)[0];
-      gl.deleteTexture(old[1].tex);
-      this.sprites.delete(old[0]);
-    }
+    this.remember(key, sp);
     return sp;
   }
 
@@ -243,6 +245,114 @@ export class GLCompositor {
     return true;
   }
 
+  /** Imagem (PNG, JPG...): a textura sobe uma vez por arquivo (a imagem não muda). */
+  private drawImageLayer(p: Project, c: ImageClip, t: number, opts: RenderOptions, k: number): void {
+    const gl = this.gl;
+    const f = opts.getImage?.(c);
+    if (!f || !f.width || !f.height) return;
+    const r = imageRect(p, c, f, t, opts.dragOffset);
+    if (r.opacity <= 0) return;
+    let tex = this.imageTex.get(f.image as object);
+    if (!tex) {
+      tex = this.newTexture();
+      try {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, f.image as TexImageSource);
+      } catch {
+        return;
+      }
+      this.imageTex.set(f.image as object, tex);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    this.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity);
+  }
+
+  /** Forma plana: desenhada uma vez numa imagem (como o texto) e só movida depois. */
+  private drawShapeLayer(p: Project, c: ShapeClip, t: number, opts: RenderOptions, k: number): void {
+    const gl = this.gl;
+    const r = shapeRect(p, c, t, opts.dragOffset);
+    if (r.opacity <= 0 || r.w <= 0 || r.h <= 0) return;
+    const sc = evalScale(r.w, c.shape.width);
+    const q = spriteScale(sc * k);
+    const key = JSON.stringify(['shape', c.shape, q]);
+    let sp = this.sprites.get(key);
+    if (sp) sp.used = ++this.stamp;
+    else {
+      // Um pixel de folga em volta para a borda lisa não ser cortada.
+      const pad = 2;
+      const w = Math.max(1, Math.ceil(c.shape.width * q) + pad * 2);
+      const h = Math.max(1, Math.ceil(c.shape.height * q) + pad * 2);
+      if (w > 8192 || h > 8192) return;
+      const cv = this.scratch;
+      cv.width = w;
+      cv.height = h;
+      const g = cv.getContext('2d')!;
+      g.clearRect(0, 0, w, h);
+      g.fillStyle = c.shape.color;
+      shapePath(g, c, pad, pad, c.shape.width * q, c.shape.height * q);
+      g.fill();
+      const tex = this.newTexture();
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+      sp = { tex, w, h, q, ox: pad / q + c.shape.width / 2, oy: pad / q + c.shape.height / 2, used: ++this.stamp };
+      this.remember(key, sp);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, sp.tex);
+    const s = (sc * k) / q;
+    this.quad(r.x * k - (sp.ox - c.shape.width / 2) * sc * k, r.y * k - (sp.oy - c.shape.height / 2) * sc * k, sp.w * s, sp.h * s, r.opacity);
+  }
+
+  private remember(key: string, sp: Sprite): void {
+    this.sprites.set(key, sp);
+    if (this.sprites.size > MAX_SPRITES) {
+      const old = [...this.sprites.entries()].sort((a, b) => a[1].used - b[1].used)[0];
+      this.gl.deleteTexture(old[1].tex);
+      this.sprites.delete(old[0]);
+    }
+  }
+
+  private drawTextLayer(p: Project, c: TitleClip | CaptionClip, t: number, opts: RenderOptions, k: number): void {
+    const gl = this.gl;
+    const L = layoutText(this.measure, p, c, t, opts.dragOffset);
+    if (L.opacity <= 0 || L.scale <= 0) return;
+    const q = spriteScale(L.scale * k);
+    const sp = this.sprite(c, L.lines, q, k);
+    if (!sp) return;
+    gl.bindTexture(gl.TEXTURE_2D, sp.tex);
+    // A imagem foi desenhada na escala q; na tela ela fica na escala do instante (L.scale × k).
+    const s = (L.scale * k) / q;
+    this.quad(L.cx * k - sp.ox * L.scale * k, L.cy * k - sp.oy * L.scale * k, sp.w * s, sp.h * s, L.opacity);
+  }
+
+  /**
+   * Cena 3D: a imagem pronta do passe 3D (o mesmo do canvas comum e da exportação) como textura no quadro inteiro.
+   * Sem o passe, cada camada sai plana. false: a cor ou a placa falharam.
+   */
+  private drawScene(p: Project, clips: Layer3DClip[], t: number, opts: RenderOptions, k: number, width: number, height: number): boolean {
+    const gl = this.gl;
+    const img = opts.scene3d?.(sceneAt(p, t, clips, undefined, opts.dragOffset), width, height, sceneSource(p, t, opts, k), k) ?? null;
+    if (!img) {
+      for (const c of clips) if (!this.drawFlat(p, c, t, opts, k, width, height)) return false;
+      return true;
+    }
+    gl.useProgram(this.prog);
+    gl.bindTexture(gl.TEXTURE_2D, (this.sceneTex ??= this.newTexture()));
+    try {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img as TexImageSource);
+    } catch {
+      return false;
+    }
+    this.quad(0, 0, width, height, 1);
+    return true;
+  }
+
+  /** Uma camada plana. false: a cor não compilou nesta placa. */
+  private drawFlat(p: Project, c: TitleClip | CaptionClip | VideoClip | ImageClip | ShapeClip, t: number, opts: RenderOptions, k: number, width: number, height: number): boolean {
+    if (c.kind === 'video') return this.drawVideo(p, c, t, opts, k, width, height);
+    if (c.kind === 'image') this.drawImageLayer(p, c, t, opts, k);
+    else if (c.kind === 'shape') this.drawShapeLayer(p, c, t, opts, k);
+    else this.drawTextLayer(p, c, t, opts, k);
+    return true;
+  }
+
   /** Os dois lados em quadros fora da tela e a mistura pelo shader das transições (o mesmo do canvas comum). */
   private drawTransition(p: Project, s: TransitionSpan, u: number, t: number, opts: RenderOptions, k: number, width: number, height: number): boolean {
     const gl = this.gl;
@@ -258,7 +368,9 @@ export class GLCompositor {
       gl.viewport(0, 0, width, height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      if (!this.drawVideo(p, c, t, opts, k, width, height)) {
+      // Um lado no 3D entra como a cena só com ele (a câmera continua vendo o vídeo durante a troca).
+      const ok = in3D(c) ? this.drawScene(p, [c], t, opts, k, width, height) : this.drawVideo(p, c, t, opts, k, width, height);
+      if (!ok) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         return false;
       }
@@ -295,27 +407,16 @@ export class GLCompositor {
     gl.uniform2f(this.loc.size, width, height);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    for (const l of layersAt(p, t, isActiveAt)) {
+    for (const l of drawItemsAt(p, t)) {
+      if (l.kind === 'scene') {
+        if (!this.drawScene(p, l.clips, t, opts, k, width, height)) return false;
+        continue;
+      }
       if (l.kind === 'transition') {
         if (!this.drawTransition(p, l.span, l.u, t, opts, k, width, height)) return false;
         continue;
       }
-      const c = l.clip;
-      if (c.kind === 'video') {
-        if (!this.drawVideo(p, c, t, opts, k, width, height)) return false;
-      } else {
-        const L = layoutText(this.measure, p, c, t, opts.dragOffset);
-        if (L.opacity <= 0 || L.scale <= 0) continue;
-        const q = spriteScale(L.scale * k);
-        const sp = this.sprite(c, L.lines, q, k);
-        if (!sp) continue;
-        gl.bindTexture(gl.TEXTURE_2D, sp.tex);
-        // A imagem foi desenhada na escala q; na tela ela fica na escala do instante (L.scale × k).
-        const s = (L.scale * k) / q;
-        const w = sp.w * s;
-        const h = sp.h * s;
-        this.quad(L.cx * k - sp.ox * L.scale * k, L.cy * k - sp.oy * L.scale * k, w, h, L.opacity);
-      }
+      if (!this.drawFlat(p, l.clip, t, opts, k, width, height)) return false;
     }
     return true;
   }
@@ -330,6 +431,7 @@ export class GLCompositor {
     }
     for (const sp of this.sprites.values()) gl.deleteTexture(sp.tex);
     this.sprites.clear();
+    if (this.sceneTex) gl.deleteTexture(this.sceneTex);
     gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 }

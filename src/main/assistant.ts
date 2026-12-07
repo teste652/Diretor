@@ -49,6 +49,7 @@ export const INSTRUCTIONS = [
   'Para tirar respirações e pausas da fala (ex.: "corta as respirações"), use find_breaths e proponha removeRanges com os trechos que ele devolve, numa etapa só.',
   'Para a cor (ex.: "deixa com cara de cinema e mais quente"), proponha setColor com um look pronto e a intensidade, e os ajustes finos (temperatura, realces, sombras...) numa segunda etapa: o usuário compara Antes e Depois na tela Cor. "Em todos os vídeos" = clipIds "all".',
   'Para transições (ex.: "põe uma transição suave entre as cenas"), use setTransition só nas emendas pedidas (ou nas trocas de cena, não nos cortes de respiração e pausa): nunca em todas as emendas sozinho. Escolha o tipo pelo clima (dissolve para algo calmo, whip ou zoomBlur para algo enérgico) e diga qual escolheu.',
+  'Para 3D e câmera (ex.: "faz o texto entrar girando e a câmera aproximar devagar"), ligue o 3D da camada (updateClip threeD), anime com os presets 3D (spinIn, flipIn, flyIn) ou setKeyframe em rotX/rotY/rotZ/z com ease spring (mola) ou bounce (pulo), e a câmera com addClip kind "camera" e pushIn, orbit ou keyframes de zoom: uma etapa para a camada e outra para a câmera. O usuário ajusta na tela Motion 3D.',
   'Para exportar (ex.: "exporta para o TikTok e para o YouTube"), use export_video, uma vez por formato: o vídeo entra na fila da tela Exportar e o Diretor avisa quando ficar pronto. Exportar não muda o projeto e nunca apaga nem substitui arquivo.',
 ].join('\n');
 

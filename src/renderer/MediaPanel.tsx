@@ -2,9 +2,24 @@ import { type MediaItem, type Project, newId, projectDuration } from '../core/mo
 import type { Op } from '../core/operations';
 import { Inspector } from './Inspector';
 import { proxies, useProxies } from './proxies';
-import { fmtTime, session, useSession } from './store';
+import { fmtTime, playback, session, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { mediaUrl } from './video';
+import { imagePool, isImagePath } from './images';
+
+/** Imagem (PNG, JPG...): entra na mídia e como camada na faixa Gráficos, no ponto da agulha, por 5 s. */
+export async function importImage(path: string, at: number, threeD = false): Promise<string | null> {
+  const info = await imagePool.probe(path);
+  const name = path.split(/[\\/]/).pop() ?? path;
+  if ('error' in info) {
+    showToast(`Não consegui abrir ${name}: ${info.error}`, true);
+    return null;
+  }
+  const media: MediaItem = { id: newId('med'), path, name, duration: 0, width: info.width, height: info.height, hasAudio: false, still: true };
+  const id = newId('img');
+  const ok = run([{ op: 'addMedia', media }, { op: 'addClip', clip: { kind: 'image', id, mediaId: media.id, start: at, ...(threeD ? { threeD } : {}) } }], `Importar ${name}`);
+  return ok ? id : null;
+}
 
 /**
  * Importa arquivos (sem copiar nem alterar os originais) e põe cada um no fim da linha do tempo.
@@ -16,6 +31,10 @@ export async function importPaths(paths: string[], opts: { timeline?: 'always' |
   if (!api) return false;
   let all = true;
   for (const path of paths) {
+    if (isImagePath(path)) {
+      if (!(await importImage(path, playback.get().time))) all = false;
+      continue;
+    }
     const info = await api.probeMedia(path);
     if (info && 'error' in info) {
       showToast(String(info.error), true);
@@ -83,10 +102,30 @@ export function MediaList() {
       <button className="btn" style={{ width: '100%', height: 40 }} onClick={async () => importPaths((await window.diretor?.openMediaDialog()) ?? [])}>
         {Icon.plus} Adicionar mídia
       </button>
-      {media.length === 0 && <div className="empty">Importe um MP4, ou uma música (mp3, m4a, wav) para a faixa Música. O arquivo original nunca é alterado.</div>}
+      {media.length === 0 && (
+        <div className="empty">Importe um MP4, uma música (mp3, m4a, wav) para a faixa Música ou uma imagem (PNG, JPG) para a faixa Gráficos. O arquivo original nunca é alterado.</div>
+      )}
       {media.map((m) => {
-        const used = s.project.clips.some((c) => (c.kind === 'video' || c.kind === 'audio') && c.mediaId === m.id);
+        const used = s.project.clips.some((c) => (c.kind === 'video' || c.kind === 'audio' || c.kind === 'image') && c.mediaId === m.id);
         const music = !(m.width > 0);
+        if (m.still)
+          return (
+            <div
+              key={m.id}
+              className={`media-card ${used ? 'used' : ''}`}
+              title="Clique duplo para pôr a imagem no ponto da agulha (faixa Gráficos)"
+              onDoubleClick={() => run([{ op: 'addClip', clip: { kind: 'image', mediaId: m.id, start: playback.get().time } }], `Adicionar ${m.name}`)}
+              data-testid="media-image"
+            >
+              <img src={mediaUrl(m.path)} alt="" />
+              <div className="meta">
+                <span style={{ color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
+                <span>
+                  {m.width}×{m.height}
+                </span>
+              </div>
+            </div>
+          );
         return (
           <div
             key={m.id}

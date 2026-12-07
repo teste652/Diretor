@@ -16,6 +16,8 @@ import type { ColorCurvesPatch, LookSpec, Op } from '../core/operations';
 import { propDef } from '../core/properties';
 import { isActiveAt, renderFrame } from '../core/render';
 import { colorize, colorPass } from './colorPass';
+import { scene3d } from './scene3dPass';
+import { imageGetter } from './images';
 import { onPreviewDrawn, previewPool } from './Preview';
 import { proxies } from './proxies';
 import { drawHistogram, drawVectorscope, drawWaveform, scopeSample } from './scopes';
@@ -212,7 +214,7 @@ function drawProject(cv: HTMLCanvasElement, p: Project, t: number, box: { w: num
     cv.width = w;
     cv.height = h;
   }
-  renderFrame(cv.getContext('2d')!, p, t, { getVideoFrame: (c) => pool.frame(c), scale: k, ...(withColor ? { colorize } : {}) });
+  renderFrame(cv.getContext('2d')!, p, t, { getVideoFrame: (c) => pool.frame(c), getImage: imageGetter(p), scene3d, scale: k, ...(withColor ? { colorize } : {}) });
   return true;
 }
 
@@ -846,7 +848,7 @@ export const colorActions = {
     const cv = document.createElement('canvas');
     cv.width = Math.max(1, Math.round(p.settings.width * k));
     cv.height = Math.max(1, Math.round(p.settings.height * k));
-    renderFrame(cv.getContext('2d')!, p, playback.get().time, { getVideoFrame: (c) => pool.frame(c), scale: k, ...(withColor ? { colorize } : {}) });
+    renderFrame(cv.getContext('2d')!, p, playback.get().time, { getVideoFrame: (c) => pool.frame(c), getImage: imageGetter(p), scene3d, scale: k, ...(withColor ? { colorize } : {}) });
     return cv.toDataURL('image/png');
   },
 };
