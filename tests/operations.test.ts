@@ -416,7 +416,7 @@ describe('dividir, mover e encurtar texto', () => {
     p = run(p, [{ op: 'cutTextTime', clipId: 't1', t0: 1, t1: 2 }]);
     expect([clip(p, 't1').start, clip(p, 't1').duration]).toEqual([0, 2]);
     expect(keyframeGroups(clip(p, 't1')).find((g) => g.group === 'saida')).toMatchObject({ start: 1.4, end: 2 });
-    expect(fails(base(), [{ op: 'cutTextTime', clipId: 'v1', t0: 1, t1: 2 }])).toMatch(/só para título e legenda/);
+    expect(fails(base(), [{ op: 'cutTextTime', clipId: 'v1', t0: 1, t1: 2 }])).toMatch(/só para título, legenda e música/);
     expect(fails(base(), [{ op: 'cutTextTime', clipId: 'c1', t0: 0, t1: 1.19 }])).toMatch(/menos de 0\.04s/);
   });
 });

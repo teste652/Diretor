@@ -3,14 +3,14 @@
 // em foco) e o corte de todas as marcadas de uma vez, num passo só do desfazer.
 
 import { useSyncExternalStore } from 'react';
-import type { AudioMark } from '../core/audio/breaths';
+import type { AudioAnalysis } from '../core/audio/breaths';
 import { type BreathItem, breathItems, cutRanges, defaultCut, savedSeconds } from '../core/audio/breathCuts';
-import { audibleClips } from '../core/audio/plan';
+import { type SpeechMap, duckPaths, voiceClips } from '../core/audio/plan';
 import type { Project } from '../core/model';
 import { MAX_RANGES, type TimeRange } from '../core/ripple';
 import type { Op } from '../core/operations';
 
-type State = 'working' | { marks: AudioMark[] } | { error: string };
+type State = 'working' | AudioAnalysis | { error: string };
 
 const byPath = new Map<string, State>();
 const decisions = new Map<string, 'cut' | 'keep'>();
@@ -25,7 +25,7 @@ const emit = () => {
 
 function pathsOf(p: Project): string[] {
   const media = new Map(p.media.map((m) => [m.id, m.path]));
-  return [...new Set(audibleClips(p).map((c) => media.get(c.mediaId)!))];
+  return [...new Set(voiceClips(p).map((c) => media.get(c.mediaId)!))];
 }
 
 export const breaths = {
@@ -45,22 +45,38 @@ export const breaths = {
     open = false;
     emit();
   },
-  analyze(p: Project): Promise<void> {
+  analyze(p: Project, paths = pathsOf(p)): Promise<void> {
     const api = window.diretor;
     const jobs: Promise<void>[] = [];
-    for (const path of pathsOf(p)) {
+    for (const path of paths) {
       const cur = byPath.get(path);
       if (cur === 'working' || (cur && 'marks' in cur)) continue;
       byPath.set(path, 'working');
       jobs.push(
         (api?.audioAnalyze ? api.audioAnalyze(path) : Promise.resolve({ error: 'só no aplicativo' }))
-          .then((r) => void byPath.set(path, r))
+          .then((r) => void byPath.set(path, 'marks' in r && !Array.isArray(r.speech) ? { ...r, speech: [] } : r))
           .catch((e) => void byPath.set(path, { error: e instanceof Error ? e.message : String(e) }))
           .finally(emit),
       );
     }
-    emit();
+    if (jobs.length) emit();
     return Promise.all(jobs).then(() => undefined);
+  },
+  /**
+   * Fala de cada vídeo, para a música abaixar (prévia). Pede a análise que falta;
+   * enquanto ela não chega, a música toca sem abaixar.
+   */
+  speech(p: Project): SpeechMap {
+    const paths = duckPaths(p);
+    const out: SpeechMap = new Map();
+    if (!paths.length) return out;
+    const missing = paths.filter((x) => !byPath.has(x));
+    if (missing.length) queueMicrotask(() => void this.analyze(p, missing.filter((x) => !byPath.has(x))));
+    for (const x of paths) {
+      const s = byPath.get(x);
+      if (s && typeof s === 'object' && 'speech' in s) out.set(x, s.speech);
+    }
+    return out;
   },
   /** Vídeos ainda sendo analisados. */
   pending: (p: Project) => pathsOf(p).filter((x) => byPath.get(x) === 'working').length,
@@ -69,7 +85,7 @@ export const breaths = {
     return s && typeof s === 'object' && 'error' in s ? [s.error] : [];
   }),
   items(p: Project): BreathItem[] {
-    const marks = new Map<string, AudioMark[]>();
+    const marks = new Map<string, AudioAnalysis['marks']>();
     for (const [path, s] of byPath) if (typeof s === 'object' && 'marks' in s) marks.set(path, s.marks);
     return breathItems(p, marks);
   },

@@ -7,7 +7,7 @@
 
 import { evalProp } from '../properties';
 import { SAMPLE_RATE } from '../time';
-import { type AudioPlan, type PlanSegment, dbToLin } from './plan';
+import { type AudioPlan, type PlanSegment, dbToLin, duckDbAt } from './plan';
 
 /** Lê `n` quadros estéreo s16 intercalados da fonte (o arquivo, ou ele com a Voz recomendada) a partir do quadro `frame` (fora do arquivo: zero). */
 export type PcmReader = (path: string, frame: number, n: number) => Int16Array;
@@ -50,7 +50,8 @@ function envelope(s: PlanSegment, f: number): number {
   return g;
 }
 
-const volumeAt = (s: PlanSegment, f: number) => dbToLin(evalProp(s.volume, (f - s.clipStart) / SAMPLE_RATE, 0));
+/** Volume do pedaço na amostra `f`: o do clipe (animável) mais o quanto a música abaixa ali. */
+const volumeAt = (s: PlanSegment, f: number) => dbToLin(evalProp(s.volume, (f - s.clipStart) / SAMPLE_RATE, 0) + (s.duck ? duckDbAt(s.duck, f) : 0));
 
 /**
  * Mistura [frame0, frame0 + n) da linha do tempo. Devolve os dois canais (−1 a 1).
@@ -65,7 +66,7 @@ export function mixInto(plan: AudioPlan, frame0: number, n: number, read: PcmRea
     const b = Math.min(f1, s.tl0 + s.n + s.post);
     if (b <= a) continue;
     const pcm = read(s.source, s.src0 + (a - s.tl0), b - a);
-    const animated = s.volume.keyframes.length > 0;
+    const animated = s.volume.keyframes.length > 0 || s.duck !== null;
     const fixedVol = animated ? 0 : dbToLin(s.volume.value);
     const simple = !animated && s.edgeIn.len === 0 && s.edgeOut.len === 0 && s.fadeIn === 0 && s.fadeOut === 0;
     if (simple) {

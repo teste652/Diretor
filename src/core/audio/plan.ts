@@ -3,14 +3,38 @@
 // precisa. Puro e sem estado: a prévia e a exportação compilam o mesmo plano e o
 // mesmo mixer (mix.ts) soma as mesmas amostras, então o que se ouve é o que sai.
 
-import { type AnimProp, type Project, type VideoClip, DEFAULT_AUDIO, GAIN_MIN_DB } from '../model';
+import { type AnimProp, type MediaClip, type Project, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MIN_DB, isMediaClip } from '../model';
 import { SAMPLE_RATE } from '../time';
 import { sourceOf, voiceChain } from './voice';
 
 /** Borda sem vizinho (começo ou fim de som ao lado do silêncio): rampa curtinha contra estalo. */
 export const EDGE_FADE_FRAMES = Math.round(0.003 * SAMPLE_RATE);
 
+/**
+ * Música abaixando quando a pessoa fala: trechos de fala na linha do tempo (amostras,
+ * em ordem e sem encostar), quanto abaixa e as rampas. A descida começa antes da fala
+ * (`attack`), e a volta só depois que ela acaba (`release`).
+ */
+export interface DuckEnv {
+  runs: [number, number][];
+  depthDb: number;
+  attack: number;
+  release: number;
+}
+
+/** Rampas do abaixar (s) e o menor silêncio entre falas que deixa a música voltar. */
+export const DUCK_ATTACK = 0.25;
+export const DUCK_RELEASE = 0.5;
+export const DUCK_HOLD = 0.8;
+
+/** Trechos com fala de cada arquivo (segundos do arquivo), da análise. */
+export type SpeechMap = Map<string, [number, number][]>;
+
 export interface PlanSegment {
+  /** Faixa do pedaço (as emendas só valem entre pedaços da mesma faixa). */
+  track: string;
+  /** Abaixar quando há fala (só na música), ou null. */
+  duck: DuckEnv | null;
   /** Arquivo de onde vem o som. */
   path: string;
   /** Cadeia da Voz recomendada aplicada a este som (null: o som original). */
@@ -47,20 +71,87 @@ export interface AudioPlan {
 const fr = (t: number) => Math.round(t * SAMPLE_RATE);
 export const dbToLin = (db: number) => (db <= GAIN_MIN_DB ? 0 : Math.pow(10, db / 20));
 
-/** Pedaços de vídeo que soam: sem mudo, faixa visível e com som, mídia com som. */
-export function audibleClips(p: Project): VideoClip[] {
+/** Pedaços que soam (vídeo e música): sem mudo, faixa visível e com som, mídia com som. */
+export function audibleClips(p: Project): MediaClip[] {
   const media = new Map(p.media.map((m) => [m.id, m]));
-  return p.clips.filter((c): c is VideoClip => {
-    if (c.kind !== 'video' || c.muted || !media.get(c.mediaId)?.hasAudio) return false;
+  return p.clips.filter((c): c is MediaClip => {
+    if (!isMediaClip(c) || c.muted || !media.get(c.mediaId)?.hasAudio) return false;
     const t = p.tracks.find((x) => x.id === c.trackId);
     return !!t && !t.hidden && !t.muted && t.gainDb > GAIN_MIN_DB;
   });
 }
 
+/** Só a voz (o som dos vídeos), que é o que se corta e o que faz a música abaixar. */
+export const voiceClips = (p: Project): MediaClip[] => audibleClips(p).filter((c) => c.kind === 'video');
+
+/** A música do projeto tem algo tocando (e então vale analisar a fala para abaixá-la). */
+export const hasMusic = (p: Project): boolean => audibleClips(p).some((c) => c.kind === 'audio');
+
+/** Arquivos de voz cuja fala precisa ser analisada para abaixar a música (vazio se não há o que abaixar). */
+export function duckPaths(p: Project): string[] {
+  if (!(p.audio ?? DEFAULT_AUDIO).duck?.on || !hasMusic(p)) return [];
+  const media = new Map(p.media.map((m) => [m.id, m.path]));
+  return [...new Set(voiceClips(p).map((c) => media.get(c.mediaId)!))];
+}
+
+/**
+ * Trechos com fala na linha do tempo (amostras): a fala de cada vídeo que soa, no lugar
+ * em que ele está, unida quando o silêncio entre duas falas é curto (a música não sobe e
+ * desce a cada palavra).
+ */
+export function speechOnTimeline(p: Project, speech: SpeechMap): [number, number][] {
+  const media = new Map(p.media.map((m) => [m.id, m.path]));
+  const runs: [number, number][] = [];
+  for (const c of voiceClips(p)) {
+    if (silent(c.props.volume)) continue;
+    const list = speech.get(media.get(c.mediaId)!) ?? [];
+    const lo = c.in;
+    const hi = c.in + c.duration;
+    for (const [s, e] of list) {
+      if (e <= lo || s >= hi) continue;
+      runs.push([fr(c.start + Math.max(s, lo) - c.in), fr(c.start + Math.min(e, hi) - c.in)]);
+    }
+  }
+  runs.sort((a, b) => a[0] - b[0]);
+  const hold = fr(DUCK_HOLD);
+  const out: [number, number][] = [];
+  for (const r of runs) {
+    const last = out.at(-1);
+    if (last && r[0] - last[1] < hold) last[1] = Math.max(last[1], r[1]);
+    else out.push([r[0], r[1]]);
+  }
+  return out;
+}
+
+/** Quanto a música abaixa (dB, 0 a depthDb) na amostra `f`. */
+export function duckDbAt(env: DuckEnv, f: number): number {
+  const R = env.runs;
+  // Primeiro trecho que ainda não acabou + release antes de f.
+  let lo = 0;
+  let hi = R.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (R[mid][1] + env.release <= f) lo = mid + 1;
+    else hi = mid;
+  }
+  let w = 0;
+  for (let k = lo; k < R.length && k <= lo + 1; k++) {
+    const [s, e] = R[k];
+    let u: number;
+    if (f >= s && f < e) u = 1;
+    else if (f < s) u = env.attack > 0 ? 1 - (s - f) / env.attack : 0;
+    else u = env.release > 0 ? 1 - (f - e) / env.release : 0;
+    if (u > w) w = u;
+  }
+  if (w <= 0) return 0;
+  // Curva suave nas rampas.
+  return env.depthDb * ((1 - Math.cos(Math.PI * Math.min(1, w))) / 2);
+}
+
 /** Volume do clipe sem nada (sem pontos e no −60): não entra no plano. */
 const silent = (ap: AnimProp | undefined) => !!ap && ap.keyframes.length === 0 && ap.value <= GAIN_MIN_DB;
 
-export function compileAudioPlan(p: Project): AudioPlan {
+export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
   const audio = p.audio ?? DEFAULT_AUDIO;
   const master = dbToLin(audio.masterDb);
   const media = new Map(p.media.map((m) => [m.id, m]));
@@ -70,6 +161,12 @@ export function compileAudioPlan(p: Project): AudioPlan {
   if (master === 0) return { segments: [], frames };
   const segs: PlanSegment[] = [];
   const voiceFx = voiceChain(audio.voice);
+  const duckCfg = audio.duck ?? DEFAULT_DUCK;
+  let duck: DuckEnv | null = null;
+  if (duckCfg.on && speech?.size && hasMusic(p)) {
+    const runs = speechOnTimeline(p, speech);
+    if (runs.length) duck = { runs, depthDb: duckCfg.depthDb, attack: fr(DUCK_ATTACK), release: fr(DUCK_RELEASE) };
+  }
   for (const c of audibleClips(p)) {
     if (silent(c.props.volume)) continue;
     const m = media.get(c.mediaId)!;
@@ -80,6 +177,8 @@ export function compileAudioPlan(p: Project): AudioPlan {
     // A Voz recomendada vale para o som dos vídeos (a faixa Voz).
     const fx = track.kind === 'video' ? voiceFx : null;
     segs.push({
+      track: track.id,
+      duck: track.kind === 'audio' ? duck : null,
       path: m.path,
       fx,
       source: sourceOf(m.path, fx),
@@ -112,7 +211,7 @@ export function compileAudioPlan(p: Project): AudioPlan {
   const findNext = (s: PlanSegment): PlanSegment | undefined => {
     const e = s.tl0 + s.n;
     for (const k of [e, e - 1, e + 1]) {
-      const hit = startsAt.get(k)?.find((x) => x !== s && !joined.has(x));
+      const hit = startsAt.get(k)?.find((x) => x !== s && x.track === s.track && !joined.has(x));
       if (hit) return hit;
     }
     return undefined;
@@ -146,7 +245,7 @@ export function compileAudioPlan(p: Project): AudioPlan {
 
 
 /** Ganho do desenho da onda: volume do pedaço (sem a animação) × faixa × geral, até 2×; mudo fica baixinho. */
-export function clipGain(p: Project, c: VideoClip): number {
+export function clipGain(p: Project, c: MediaClip): number {
   const t = p.tracks.find((x) => x.id === c.trackId);
   if (t?.muted) return 0.12;
   return Math.min(2, dbToLin(c.props.volume?.value ?? 0) * dbToLin(t?.gainDb ?? 0) * dbToLin((p.audio ?? DEFAULT_AUDIO).masterDb));

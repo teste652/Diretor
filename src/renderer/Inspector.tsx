@@ -30,12 +30,12 @@ export function Inspector() {
   return (
     <div>
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <strong>{c.kind === 'video' ? 'Vídeo' : c.kind === 'title' ? 'Título' : 'Legenda'}</strong>
+        <strong>{c.kind === 'video' ? 'Vídeo' : c.kind === 'audio' ? 'Música' : c.kind === 'title' ? 'Título' : 'Legenda'}</strong>
         {isDraft && <span className="badge">{s.adjustMode ? 'Ajustando rascunho' : 'No rascunho'}</span>}
       </div>
       {isDraft && <p className="hint">Este clipe está no rascunho do Claude: o que você mudar aqui entra no rascunho e só é gravado quando você aceitar.</p>}
 
-      {c.kind !== 'video' && (
+      {(c.kind === 'title' || c.kind === 'caption') && (
         <div className="field" style={{ gridTemplateColumns: '1fr' }}>
           <TextField multiline value={c.text} onCommit={(v) => set({ text: v }, 'Editar texto')} />
         </div>
@@ -45,14 +45,14 @@ export function Inspector() {
         <NumberField value={c.start} min={0} step={1 / 30} digits={3} onCommit={(v) => set({ start: v }, 'Mover clipe')} />
       </div>
       <div className="field">
-        <label>{c.kind === 'video' ? 'Duração (s)' : 'Fim (s)'}</label>
-        {c.kind === 'video' ? (
+        <label>{c.kind === 'video' || c.kind === 'audio' ? 'Duração (s)' : 'Fim (s)'}</label>
+        {c.kind === 'video' || c.kind === 'audio' ? (
           <NumberField value={c.duration} min={0.04} step={1 / 30} digits={3} onCommit={(v) => trim('end', v - c.duration, 'Aparar fim')} />
         ) : (
           <NumberField value={c.start + c.duration} min={c.start + 0.04} step={1 / 30} digits={3} onCommit={(v) => trim('end', v - (c.start + c.duration), 'Editar fim')} />
         )}
       </div>
-      {c.kind === 'video' && (
+      {(c.kind === 'video' || c.kind === 'audio') && (
         <>
           <div className="field">
             <label>Corte inicial</label>
@@ -76,7 +76,7 @@ export function Inspector() {
           </div>
         </>
       )}
-      {c.kind !== 'video' && <StyleSection clip={c} set={set} />}
+      {(c.kind === 'title' || c.kind === 'caption') && <StyleSection clip={c} set={set} />}
 
       <div className="section">
         <h4>Animação · {local.toFixed(2)}s do clipe</h4>
@@ -117,7 +117,7 @@ export function Inspector() {
         })}
         <Groups clip={c} />
         <SelectedKeyframe clip={c} />
-        <PresetPicker clip={c} />
+        {c.kind !== 'audio' && <PresetPicker clip={c} />}
       </div>
     </div>
   );

@@ -12,6 +12,7 @@ import type { Project } from '../core/model';
 import { SAMPLE_RATE } from '../core/time';
 import { mediaUrl } from './video';
 import { waves } from './waves';
+import { breaths } from './breaths';
 
 const BLOCK = SAMPLE_RATE; // 1 s por bloco
 const CHUNK = 4800; // 100 ms por pedaço agendado
@@ -31,6 +32,7 @@ class Engine {
   private blocks = new Map<string, Block>();
   private plan: AudioPlan | null = null;
   private planFor: Project | null = null;
+  private planVersion = -1;
   private run: {
     t0: number;
     startCtx: number;
@@ -74,8 +76,10 @@ class Engine {
   }
 
   private planOf(p: Project): AudioPlan {
-    if (this.planFor !== p || !this.plan) {
-      this.plan = compileAudioPlan(p);
+    // A fala analisada (para a música abaixar) também muda o plano quando chega.
+    if (this.planFor !== p || !this.plan || this.planVersion !== breaths.version()) {
+      this.planVersion = breaths.version();
+      this.plan = compileAudioPlan(p, breaths.speech(p));
       this.planFor = p;
     }
     return this.plan;
@@ -231,8 +235,9 @@ class Engine {
   private pump(): void {
     const r = this.run;
     const ctx = this.ctx;
-    if (!r || !ctx || !this.plan) return;
-    const plan = this.plan;
+    if (!r || !ctx || !this.plan || !this.planFor) return;
+    // Pelo planOf: a fala analisada que chegar faz a música abaixar já nos próximos pedaços.
+    const plan = this.planOf(this.planFor);
     // A Voz recomendada que ficar pronta entra no meio da reprodução.
     this.askFiles(plan);
     // Já tocados saem da lista.

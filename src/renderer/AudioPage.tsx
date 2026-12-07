@@ -3,8 +3,10 @@
 // o mixer. As próximas partes desta etapa (motor de áudio, Voz recomendada,
 // cortar respirações, música) entram nesta mesma tela.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_AUDIO, GAIN_MAX_DB, GAIN_MIN_DB, type Project, projectDuration, type VideoClip } from '../core/model';
-import { clipGain } from '../core/audio/plan';
+import { type AudioClip, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MAX_DB, GAIN_MIN_DB, type Project, projectDuration, type VideoClip } from '../core/model';
+import { clipGain, speechOnTimeline } from '../core/audio/plan';
+import { SAMPLE_RATE } from '../core/time';
+import { importPaths } from './MediaPanel';
 import { DENOISE, type Denoise, type VoiceSettings } from '../core/audio/voice';
 import { audioSources } from '../core/export';
 import { LOUDNESS_TARGET } from '../core/export';
@@ -235,6 +237,8 @@ function MixerPanel({ project }: { project: Project }) {
   const track = project.tracks.find((t) => t.kind === 'video');
   const hasSound = project.clips.some((c) => c.kind === 'video' && project.media.find((m) => m.id === c.mediaId)?.hasAudio);
   const audio = project.audio ?? DEFAULT_AUDIO;
+  const music = project.tracks.find((t) => t.kind === 'audio');
+  const hasMusicClips = project.clips.some((c) => c.kind === 'audio');
   return (
     <section className="panel audio-mixer">
       <h3>Mixer</h3>
@@ -249,16 +253,25 @@ function MixerPanel({ project }: { project: Project }) {
           onMute={() => track && run([{ op: 'updateTrack', trackId: track.id, set: { muted: !track.muted } }], track.muted ? 'Ativar áudio' : 'Silenciar áudio')}
         />
         <Strip
+          name="Música"
+          testId="musica"
+          db={music?.gainDb ?? -12}
+          muted={!!music?.muted}
+          disabled={!music || !hasMusicClips}
+          onDb={(v) => music && run([{ op: 'updateTrack', trackId: music.id, set: { gainDb: v } }], 'Volume da música')}
+          onMute={() => music && run([{ op: 'updateTrack', trackId: music.id, set: { muted: !music.muted } }], music.muted ? 'Ativar música' : 'Silenciar música')}
+        />
+        <Strip
           name="Geral"
           testId="geral"
           db={audio.masterDb}
           muted={audio.masterDb <= GAIN_MIN_DB}
-          disabled={!hasSound}
+          disabled={!hasSound && !hasMusicClips}
           onDb={(v) => run([{ op: 'setAudio', set: { masterDb: v } }], 'Volume geral')}
           onMute={() => run([{ op: 'setAudio', set: { masterDb: audio.masterDb <= GAIN_MIN_DB ? 0 : GAIN_MIN_DB } }], 'Volume geral')}
         />
       </div>
-      <p className="hint">Voz é o som dos vídeos; Geral, o vídeo inteiro. Para um pedaço só, selecione-o na tela Editar e use Volume em Propriedades (dá para animar). A prévia toca exatamente o som que vai para o MP4.</p>
+      <p className="hint">Voz é o som dos vídeos; Música, a faixa de música; Geral, o vídeo inteiro. Para um pedaço só, selecione-o na tela Editar e use Volume em Propriedades (dá para animar). A prévia toca exatamente o som que vai para o MP4.</p>
       <label className="field-row" title="Em cada emenda, o som de antes continua um pouquinho e o de depois começa um pouquinho antes, cruzados: a fala não estala nem para seco.">
         <span>Som cruzado nas emendas</span>
         <select
@@ -276,6 +289,7 @@ function MixerPanel({ project }: { project: Project }) {
         </select>
       </label>
       <VoiceSection project={project} />
+      <MusicSection project={project} />
       <Switch
         on={q.prefs().loudness}
         onChange={(v) => exportQueue.setPrefs({ loudness: v })}
@@ -284,6 +298,45 @@ function MixerPanel({ project }: { project: Project }) {
         testId="audio-loudness-switch"
       />
     </section>
+  );
+}
+
+const DUCK_DEPTHS = [-6, -9, -12, -15, -18, -24];
+
+/** Música: importar e abaixar sozinha quando a pessoa fala (ducking). */
+function MusicSection({ project }: { project: Project }) {
+  const duck = (project.audio ?? DEFAULT_AUDIO).duck ?? DEFAULT_DUCK;
+  const has = project.clips.some((c) => c.kind === 'audio');
+  return (
+    <div className="music-section" data-testid="music-section">
+      <h4>Música</h4>
+      {!has && (
+        <button className="btn" style={{ width: '100%' }} onClick={async () => importPaths((await window.diretor?.openMediaDialog()) ?? [])} data-testid="music-import">
+          {Icon.music} Adicionar música (mp3, m4a, wav)
+        </button>
+      )}
+      <Switch
+        on={duck.on}
+        onChange={(v) => run([{ op: 'setAudio', set: { duck: { on: v } } }], v ? 'Abaixar a música na fala' : 'Música sem abaixar')}
+        label="Abaixar a música quando você fala"
+        note="A música desce um pouco antes de cada fala e volta devagar nas pausas longas. A prévia toca igual ao MP4."
+        testId="duck-switch"
+      />
+      {duck.on && (
+        <label className="field-row" title="Quanto a música abaixa enquanto você fala.">
+          <span>Quanto abaixa</span>
+          <select value={duck.depthDb} onChange={(e) => run([{ op: 'setAudio', set: { duck: { depthDb: Number(e.target.value) } } }], 'Quanto a música abaixa')} data-testid="duck-depth">
+            {[...new Set([...DUCK_DEPTHS, duck.depthDb])]
+              .sort((x, y) => y - x)
+              .map((v) => (
+                <option key={v} value={v}>
+                  {fmtDb(v)}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
+    </div>
   );
 }
 
@@ -310,8 +363,11 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
     };
   }, []);
   const pps = (Math.max(200, box.width - 2) / total) * zoom;
-  // A faixa ocupa a altura que sobra (menos a régua e a barra de rolagem).
-  const laneH = Math.max(80, box.height - 44);
+  // A faixa ocupa a altura que sobra (menos a régua e a barra de rolagem); com música, ela fica embaixo, menor.
+  const hasMusic = project.clips.some((c) => c.kind === 'audio');
+  const fullH = Math.max(80, box.height - 44);
+  const musicH = hasMusic ? Math.max(48, Math.round(fullH * 0.28)) : 0;
+  const laneH = hasMusic ? fullH - musicH - 10 : fullH;
   const inner = total * pps;
   const t0 = box.left / pps;
   const t1 = (box.left + box.width) / pps;
@@ -364,7 +420,9 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
           style={{ width: inner }}
           onPointerDown={(e) => {
             const t = seekAt(e.clientX);
-            const hit = project.clips.find((c) => c.kind === 'video' && t >= c.start && t < c.start + c.duration);
+            const y = e.clientY - (e.currentTarget as HTMLElement).getBoundingClientRect().top;
+            const kind = hasMusic && y > 28 + laneH + 5 ? 'audio' : 'video';
+            const hit = project.clips.find((c) => c.kind === kind && t >= c.start && t < c.start + c.duration);
             session.setSelection({ clipIds: hit ? [hit.id] : [] });
             (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
           }}
@@ -384,10 +442,55 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
             <WaveCanvas width={Math.max(1, box.width)} height={laneH} pieces={pieces} color="rgba(134,190,255,0.9)" testId="voice-wave" />
           </div>
           <BreathMarks project={project} pps={pps} t0={t0} t1={t1} height={laneH} />
+          {hasMusic && <MusicLane project={project} pps={pps} t0={t0} t1={t1} left={box.left} width={box.width} top={28 + laneH + 10} height={musicH} selected={selected} />}
           <div className="voice-playhead" style={{ left: pb.time * pps }} />
         </div>
       </div>
     </div>
+  );
+}
+
+/** A faixa Música, embaixo da Voz: a forma de onda e, sombreado, onde ela abaixa porque há fala. */
+function MusicLane({ project, pps, t0, t1, left, width, top, height, selected }: { project: Project; pps: number; t0: number; t1: number; left: number; width: number; top: number; height: number; selected: string[] }) {
+  const w = useWaves();
+  const b = useBreaths();
+  const clips = project.clips.filter((c): c is AudioClip => c.kind === 'audio' && c.start < t1 && c.start + c.duration > t0);
+  const pieces = useMemo(() => {
+    const out: WavePiece[] = [];
+    for (const c of clips) {
+      const m = project.media.find((x) => x.id === c.mediaId);
+      const peaks = m?.hasAudio ? w.peaks(m.path) : undefined;
+      if (!peaks) continue;
+      const a = Math.max(c.start, t0);
+      const e = Math.min(c.start + c.duration, t1);
+      out.push({ peaks, src0: c.in + (a - c.start), src1: c.in + (e - c.start), x: (a - t0) * pps, w: (e - a) * pps, gain: c.muted ? 0.12 : clipGain(project, c) });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, w.version(), t0, t1, pps]);
+  const duck = (project.audio ?? DEFAULT_AUDIO).duck ?? DEFAULT_DUCK;
+  const runs = useMemo(
+    () => (duck.on ? speechOnTimeline(project, b.speech(project)).map(([s, e]) => [s / SAMPLE_RATE, e / SAMPLE_RATE] as const) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, b.version(), duck.on],
+  );
+  return (
+    <>
+      <span className="music-lane-name" style={{ left: left + 6, top: top + 2 }}>
+        Música
+      </span>
+      {clips.map((c) => (
+        <div key={c.id} className={`voice-clip music ${selected.includes(c.id) ? 'selected' : ''}`} style={{ left: c.start * pps, width: Math.max(2, c.duration * pps), top, height }} title={c.name} />
+      ))}
+      {runs
+        .filter(([s, e]) => e > t0 && s < t1)
+        .map(([s, e]) => (
+          <div key={s} className="duck-zone" style={{ left: s * pps, width: Math.max(2, (e - s) * pps), top, height }} title={`A música abaixa ${fmtDb(duck.depthDb)} aqui (fala)`} data-testid="duck-zone" />
+        ))}
+      <div className="voice-wave" style={{ left, top }}>
+        <WaveCanvas width={Math.max(1, width)} height={height} pieces={pieces} color="rgba(201,182,255,0.85)" testId="music-lane-wave" />
+      </div>
+    </>
   );
 }
 

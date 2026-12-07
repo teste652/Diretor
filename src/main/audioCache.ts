@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import { PeakBuilder, pcmDecodeArgs, WAVEFORM_VERSION } from '../core/waveform';
 import { fxKey, sourceOf } from '../core/audio/voice';
 import { processFx } from './audioFx';
-import { ANALYSIS_VERSION, type AudioMark, BreathAnalyzer } from '../core/audio/breaths';
+import { ANALYSIS_VERSION, type AudioAnalysis, BreathAnalyzer } from '../core/audio/breaths';
 import { createReadStream } from 'node:fs';
 
 export type WaveState = 'queued' | 'working' | 'ready' | 'none' | 'failed';
@@ -42,6 +42,8 @@ export interface AudioCacheApi {
   pcmFile: (path: string, chain?: string | null) => string | null;
   /** Espera o som destes vídeos (e o processado, quando há cadeia) ficar pronto, à frente da fila. Devolve os que falharam, com o motivo. */
   waitReady: (items: { path: string; fx: string | null }[], signal?: AbortSignal) => Promise<{ failed: { path: string; error: string }[]; cancelled?: boolean }>;
+  /** Marcas e trechos de fala do arquivo (analisados uma vez e guardados). */
+  analyze: (path: string) => Promise<import('../core/audio/breaths').AudioAnalysis | { error: string }>;
 }
 
 export function registerAudioCache(deps: Deps): AudioCacheApi {
@@ -391,8 +393,8 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
   });
 
   /** Respirações e pausas de um vídeo (segundos do arquivo), analisadas uma vez e guardadas ao lado do som. */
-  const analyses = new Map<string, Promise<{ marks: AudioMark[] } | { error: string }>>();
-  function analyze(path: string): Promise<{ marks: AudioMark[] } | { error: string }> {
+  const analyses = new Map<string, Promise<AudioAnalysis | { error: string }>>();
+  function analyze(path: string): Promise<AudioAnalysis | { error: string }> {
     const cur = analyses.get(path);
     if (cur) return cur;
     const job = (async () => {
@@ -400,10 +402,11 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
       if (r.failed.length) return { error: r.failed[0].error };
       const st = status.get(path)?.state;
       const key = keys.get(path);
-      if (st === 'none' || !key) return { marks: [] };
+      if (st === 'none' || !key) return { marks: [], speech: [] };
       const file = join(deps.dir(), `${key}.marcas-${ANALYSIS_VERSION}.json`);
       try {
-        return { marks: JSON.parse(readFileSync(file, 'utf8')) as AudioMark[] };
+        const saved = JSON.parse(readFileSync(file, 'utf8')) as AudioAnalysis;
+        if (Array.isArray(saved.marks) && Array.isArray(saved.speech)) return saved;
       } catch {
         /* ainda não analisado */
       }
@@ -419,13 +422,13 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
         rs.on('end', () => resolve());
         rs.on('error', reject);
       });
-      const marks = an.finish();
+      const result = an.finishAll();
       try {
-        writeFileSync(file, JSON.stringify(marks));
+        writeFileSync(file, JSON.stringify(result));
       } catch {
         /* fica só na memória */
       }
-      return { marks };
+      return result;
     })().catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
     analyses.set(path, job);
     void job.then((r) => 'error' in r && analyses.delete(path));
@@ -450,6 +453,7 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
   return {
     pcmFile,
     waitReady,
+    analyze,
     active: () => (stopped ? 0 : (busy ? 1 : 0) + queue.length),
     stopAll: async () => {
       stopped = true;

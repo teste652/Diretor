@@ -11,7 +11,7 @@ const vids = (p: Project) =>
 const span = (p: Project, id: string) => [clip(p, id).start, round(clip(p, id).start + clip(p, id).duration)];
 const cut = (p: Project, ranges: TimeRange[]) => run(p, [{ op: 'removeRanges', ranges }]);
 const shape = (p: Project) =>
-  p.clips.map((c) => [c.trackId, c.kind, c.start, c.duration, c.kind === 'video' ? round(c.in) : c.text]).sort((a, b) => String(a[0]).localeCompare(String(b[0])) || Number(a[2]) - Number(b[2]));
+  p.clips.map((c) => [c.trackId, c.kind, c.start, c.duration, c.kind === 'video' || c.kind === 'audio' ? round(c.in) : c.text]).sort((a, b) => String(a[0]).localeCompare(String(b[0])) || Number(a[2]) - Number(b[2]));
 /** base() + legenda c2 [5,5; 6,5) e título t2 [6,5; 7,5). */
 const withTail = () =>
   run(base(), [

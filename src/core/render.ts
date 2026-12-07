@@ -1,7 +1,7 @@
 // Composição de um quadro. É o MESMO código na prévia e na exportação: o que
 // você vê é o que vai para o MP4 (enquadramento, tempo, legendas e animação).
 
-import type { CaptionClip, Clip, Project, TextStyle, TitleClip, VideoClip } from './model';
+import type { CaptionClip, Clip, Project, TextStyle, TitleClip, VideoClip, VisualClip } from './model';
 import { evalClipProp } from './properties';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -46,11 +46,11 @@ export function sourceTime(c: VideoClip, t: number): number {
   return c.in + (t - c.start);
 }
 
-export function visibleClipsAt(p: Project, t: number): Clip[] {
-  const out: Clip[] = [];
+export function visibleClipsAt(p: Project, t: number): VisualClip[] {
+  const out: VisualClip[] = [];
   for (const tr of p.tracks) {
-    if (tr.hidden) continue;
-    for (const c of p.clips) if (c.trackId === tr.id && isActiveAt(c, t)) out.push(c);
+    if (tr.hidden || tr.kind === 'audio') continue;
+    for (const c of p.clips) if (c.trackId === tr.id && c.kind !== 'audio' && isActiveAt(c, t)) out.push(c);
   }
   return out;
 }

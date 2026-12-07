@@ -1,0 +1,100 @@
+// Faixa Música: o clipe de som, o corte que não pica a música e a música abaixando na fala.
+import { describe, expect, it } from 'vitest';
+import { mixInto, type PcmReader } from '../src/core/audio/mix';
+import { compileAudioPlan, duckDbAt, DUCK_ATTACK, duckPaths, speechOnTimeline, type SpeechMap } from '../src/core/audio/plan';
+import { parseFfmpegProbe } from '../src/core/export';
+import { createProject, parseProject, type Project } from '../src/core/model';
+import { type Op, applyOps, validateOp } from '../src/core/operations';
+
+const SR = 48000;
+/** Voz e música de mentira: valor constante por arquivo (a voz 0, para medir só a música). */
+const flat: PcmReader = (path, frame, n) => {
+  const out = new Int16Array(n * 2);
+  const v = path.startsWith('/m') ? 10000 : 0;
+  for (let i = 0; i < n * 2; i++) out[i] = frame + (i >> 1) < 0 ? 0 : v;
+  return out;
+};
+
+function project(ops: Op[] = []): Project {
+  return applyOps(createProject(), [
+    { op: 'addMedia', media: { id: 'v', path: '/v.mp4', name: 'v', duration: 20, width: 64, height: 64, hasAudio: true } },
+    { op: 'addMedia', media: { id: 'mu', path: '/musica.mp3', name: 'música', duration: 60, width: 0, height: 0, hasAudio: true } },
+    { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'v', start: 0, duration: 10, in: 0 } },
+    { op: 'addClip', clip: { kind: 'audio', id: 'a1', mediaId: 'mu', start: 0, duration: 10, in: 5 } },
+    ...ops,
+  ]).project;
+}
+/** Fala de 2 a 4 s do vídeo. */
+const speech: SpeechMap = new Map([['/v.mp4', [[2, 4]]]]);
+const level = (p: Project, t: number, sp?: SpeechMap) => mixInto(compileAudioPlan(p, sp), Math.round(t * SR), 1, flat, true)[0][0];
+
+describe('faixa Música', () => {
+  it('projeto antigo ganha a faixa Música; clipe de áudio e ducking sobrevivem a salvar e abrir', () => {
+    const old = createProject();
+    old.tracks = old.tracks.filter((t) => t.kind !== 'audio');
+    expect(parseProject(JSON.parse(JSON.stringify(old))).tracks.some((t) => t.kind === 'audio')).toBe(true);
+    const p = project([{ op: 'setAudio', set: { duck: { depthDb: -18 } } }]);
+    const back = parseProject(JSON.parse(JSON.stringify(p)));
+    const a = back.clips.find((c) => c.id === 'a1')!;
+    expect(a.kind).toBe('audio');
+    expect(a.trackId).toBe('trk_music');
+    expect(back.audio.duck).toEqual({ on: true, depthDb: -18 });
+  });
+
+  it('mídia só de som vai como audio, não como vídeo; música não aceita animação pronta', () => {
+    const p = project();
+    expect(validateOp(p, { op: 'addClip', clip: { kind: 'video', mediaId: 'mu' } })[0].message).toMatch(/só tem som/);
+    expect(validateOp(p, { op: 'animate', clipId: 'a1', preset: 'fadeIn' }).length).toBe(1);
+    expect(validateOp(p, { op: 'setAudio', set: { duck: { depthDb: -40 } } }).length).toBe(1);
+  });
+
+  it('apagar um trecho encurta a música sem picá-la (o som continua do mesmo ponto)', () => {
+    const p = applyOps(project(), [{ op: 'removeRanges', ranges: [[3, 5]] }]).project;
+    const music = p.clips.filter((c) => c.kind === 'audio');
+    expect(music.length).toBe(1);
+    expect(music[0]).toMatchObject({ start: 0, duration: 8, in: 5 });
+    expect(p.clips.filter((c) => c.kind === 'video').length).toBe(2);
+  });
+
+  it('a fala do vídeo vira trechos na linha do tempo (com o in e o lugar do pedaço)', () => {
+    const p = applyOps(project(), [{ op: 'updateClip', clipId: 'v1', set: { start: 1, in: 1, duration: 9 } }]).project;
+    expect(speechOnTimeline(p, speech)).toEqual([[2 * SR, 4 * SR]]);
+    expect(duckPaths(p)).toEqual(['/v.mp4']);
+    expect(duckPaths(applyOps(p, [{ op: 'setAudio', set: { duck: { on: false } } }]).project)).toEqual([]);
+  });
+
+  it('a música abaixa na fala, começa a descer antes e volta depois', () => {
+    const p = project();
+    const full = level(p, 1);
+    expect(level(p, 3, speech) / full).toBeCloseTo(10 ** (-12 / 20), 3);
+    expect(level(p, 1, speech)).toBeCloseTo(full, 6);
+    expect(level(p, 8, speech)).toBeCloseTo(full, 6);
+    // Na metade da descida (antes da fala), metade dos dB.
+    const env = compileAudioPlan(p, speech).segments.find((s) => s.duck)!.duck!;
+    expect(duckDbAt(env, Math.round((2 - DUCK_ATTACK / 2) * SR))).toBeCloseTo(-6, 1);
+    // A voz não abaixa.
+    expect(compileAudioPlan(p, speech).segments.find((s) => s.path === '/v.mp4')!.duck).toBeNull();
+  });
+
+  it('mixar em pedaços dá o mesmo que de uma vez com a música abaixando', () => {
+    const plan = compileAudioPlan(project(), speech);
+    const all = mixInto(plan, SR, 4 * SR, flat)[0];
+    const parts: number[] = [];
+    for (let f = SR; f < 5 * SR; f += 4800) parts.push(...mixInto(plan, f, 4800, flat)[0]);
+    expect(Float32Array.from(parts)).toEqual(all);
+  });
+
+  it('emenda só vale na mesma faixa: a música que começa onde a voz acaba não cruza com ela', () => {
+    const p = applyOps(project(), [{ op: 'updateClip', clipId: 'a1', set: { start: 10 } }]).project;
+    const plan = compileAudioPlan(p);
+    expect(plan.segments.every((s) => !s.edgeIn.cross && !s.edgeOut.cross)).toBe(true);
+  });
+
+  it('lê mp3 só de som (com capa) como música', () => {
+    const mp3 = `Input #0, mp3, from 'a.mp3':
+  Duration: 00:03:05.12, start: 0.025057, bitrate: 192 kb/s
+  Stream #0:0: Audio: mp3, 44100 Hz, stereo, fltp, 192 kb/s
+  Stream #0:1: Video: mjpeg (Baseline), yuvj420p(pc, bt470bg/unknown/unknown), 500x500 [SAR 1:1 DAR 1:1], 90k tbr, 90k tbn (attached pic)`;
+    expect(parseFfmpegProbe(mp3)).toEqual({ duration: 185.12, width: 0, height: 0, hasAudio: true });
+  });
+});

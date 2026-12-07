@@ -7,7 +7,7 @@
 import type { Project, VideoClip } from '../model';
 import type { TimeRange } from '../ripple';
 import { type AudioMark, KEEP_AFTER, KEEP_BEFORE, type MarkKind } from './breaths';
-import { audibleClips } from './plan';
+import { voiceClips } from './plan';
 
 export interface BreathItem {
   /** Estável entre análises: o arquivo e o começo do vão nele. */
@@ -35,7 +35,7 @@ export function breathItems(p: Project, marks: Map<string, AudioMark[]>): Breath
   const fps = p.settings.fps;
   const media = new Map(p.media.map((m) => [m.id, m]));
   const out: BreathItem[] = [];
-  for (const c of audibleClips(p) as VideoClip[]) {
+  for (const c of voiceClips(p) as VideoClip[]) {
     const path = media.get(c.mediaId)?.path;
     const list = path ? marks.get(path) : undefined;
     if (!path || !list) continue;

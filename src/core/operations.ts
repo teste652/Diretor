@@ -14,15 +14,18 @@ import {
   type TextStyle,
   type TitleClip,
   type VideoClip,
+  type AudioClip,
   captionStyleForPreset,
   defaultTitleStyle,
   findClip,
   findTrack,
   CROSSFADE_MAX_MS,
   DEFAULT_AUDIO,
+  DEFAULT_DUCK,
   GAIN_MAX_DB,
   GAIN_MIN_DB,
   newId,
+  isMediaClip,
   trackForKind,
 } from './model';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
@@ -128,7 +131,7 @@ export type Op =
   | { op: 'removeRanges'; ranges: TimeRange[] }
   | { op: 'updateTrack'; trackId: string; set: { hidden?: boolean; locked?: boolean; gainDb?: number; muted?: boolean } }
   /** Som do projeto: fader Geral (dB) e o som cruzado nas emendas (ms). */
-  | { op: 'setAudio'; set: { masterDb?: number; crossfadeMs?: number; voice?: Partial<VoiceSettings> } }
+  | { op: 'setAudio'; set: { masterDb?: number; crossfadeMs?: number; voice?: Partial<VoiceSettings>; duck?: { on?: boolean; depthDb?: number } } }
   | { op: 'renameProject'; name: string }
   | { op: 'setCanvas'; width: number; height: number; fps?: number }
   /** Macro: vira pontos de animação editáveis (setKeyframe) ao ser preparada. */
@@ -293,8 +296,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     }
     case 'addClip': {
       const c = o.clip as NewClipSpec | undefined;
-      if (!isObj(c) || !['video', 'title', 'caption'].includes(c.kind as string)) {
-        push('invalid_param', 'clip.kind deve ser video, title ou caption.');
+      if (!isObj(c) || !['video', 'title', 'caption', 'audio'].includes(c.kind as string)) {
+        push('invalid_param', 'clip.kind deve ser video, audio, title ou caption.');
         break;
       }
       const extraC = Object.keys(c).filter((k) => !CLIP_SPEC_KEYS.includes(k));
@@ -310,10 +313,12 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       const tr = trackForKind(p, c.kind);
       if (!tr) push('target_not_found', 'Não há faixa para esse tipo de clipe.');
       else if (tr.locked) push('locked', `A faixa "${tr.name}" está travada.`);
-      if (c.kind === 'video') {
-        if (c.text !== undefined || c.style !== undefined || c.preset !== undefined) push('invalid_param', 'text, style e preset não valem para vídeo.');
+      if (c.kind === 'video' || c.kind === 'audio') {
+        if (c.text !== undefined || c.style !== undefined || c.preset !== undefined) push('invalid_param', 'text, style e preset não valem para vídeo nem áudio.');
         const m = p.media.find((x) => x.id === c.mediaId);
         if (!m) push('target_not_found', `Mídia "${String(c.mediaId)}" não existe.`);
+        else if (c.kind === 'video' && !(m.width > 0)) push('invalid_param', `A mídia "${m.id}" só tem som: use kind "audio" (faixa Música).`);
+        else if (c.kind === 'audio' && !m.hasAudio) push('invalid_param', `A mídia "${m.id}" não tem som.`);
         else {
           const inn = c.in ?? 0;
           if (!isNum(inn) || inn < 0 || inn > m.duration - MIN_DURATION) push('out_of_range', `in deve ficar entre 0 e ${(m.duration - MIN_DURATION).toFixed(2)}s.`);
@@ -323,7 +328,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           }
         }
       } else {
-        if (c.in !== undefined || c.mediaId !== undefined) push('invalid_param', 'in e mediaId só valem para vídeo.');
+        if (c.in !== undefined || c.mediaId !== undefined) push('invalid_param', 'in e mediaId só valem para vídeo e áudio.');
         if (c.text !== undefined && (!isStr(c.text) || c.text.length > MAX_TEXT)) push('invalid_param', `text deve ser um texto (até ${MAX_TEXT} caracteres).`);
         validateStyle(c.style, push);
         if (c.preset !== undefined && (c.kind !== 'caption' || !CAPTION_PRESET_NAMES.includes(c.preset)))
@@ -351,8 +356,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       const dur = ch.duration ?? c.duration;
       if (!isNum(start) || start < 0) push('out_of_range', 'start deve ser um número ≥ 0.');
       if (!isNum(dur) || dur < MIN_DURATION) push('out_of_range', `duration deve ser ≥ ${MIN_DURATION}s.`);
-      if (c.kind === 'video') {
-        if (ch.text !== undefined || ch.style !== undefined || ch.preset !== undefined) push('invalid_param', 'text, style e preset não valem para vídeo.');
+      if (isMediaClip(c)) {
+        if (ch.text !== undefined || ch.style !== undefined || ch.preset !== undefined) push('invalid_param', 'text, style e preset não valem para vídeo nem áudio.');
         const m = p.media.find((x) => x.id === c.mediaId);
         const inn = ch.in ?? c.in;
         if (!isNum(inn) || inn < 0) push('out_of_range', 'in deve ser um número ≥ 0.');
@@ -366,7 +371,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         const fo = ch.fadeOut ?? c.fadeOut;
         if (isNum(fi) && isNum(fo) && isNum(dur) && fi + fo > dur + EPS) push('out_of_range', 'fadeIn + fadeOut não cabem no pedaço.');
       } else {
-        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined) push('invalid_param', 'in, muted, fadeIn e fadeOut só valem para vídeo.');
+        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined) push('invalid_param', 'in, muted, fadeIn e fadeOut só valem para vídeo e áudio.');
         if (ch.text !== undefined && (!isStr(ch.text) || ch.text.length > MAX_TEXT)) push('invalid_param', `text deve ser um texto (até ${MAX_TEXT} caracteres).`);
         validateStyle(ch.style, push);
         if (ch.preset !== undefined && (c.kind !== 'caption' || !CAPTION_PRESET_NAMES.includes(ch.preset)))
@@ -437,7 +442,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       const c = need(o.clipId);
       if (!c) break;
       if (c.kind === 'video') {
-        push('invalid_param', 'cutTextTime vale só para título e legenda.');
+        push('invalid_param', 'cutTextTime vale só para título, legenda e música.');
         break;
       }
       if (!isNum(o.t0) || !isNum(o.t1) || o.t0 < -EPS || o.t1 > c.duration + EPS || o.t1 - o.t0 <= EPS) {
@@ -527,6 +532,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           break;
         }
         if (c.kind === 'caption' && !CAPTION_PRESETS.includes(o.preset)) push('invalid_param', 'Legendas só aceitam fadeIn/fadeOut.');
+        if (c.kind === 'audio') push('invalid_param', 'Música não tem animação pronta: use setKeyframe no volume, ou fadeIn/fadeOut no updateClip.');
         if (o.start !== undefined && (!isNum(o.start) || o.start < -EPS)) push('out_of_range', 'start deve ser um número ≥ 0.');
         if (o.duration !== undefined && (!isNum(o.duration) || o.duration <= 0)) push('out_of_range', 'duration deve ser > 0.');
         if (!e.length) {
@@ -549,11 +555,19 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       break;
     case 'setAudio':
       if (!isObj(o.set)) push('invalid_param', 'set deve ser um objeto.');
-      else if (Object.keys(o.set).some((k) => !['masterDb', 'crossfadeMs', 'voice'].includes(k))) push('invalid_param', 'set do som aceita só masterDb, crossfadeMs e voice.');
+      else if (Object.keys(o.set).some((k) => !['masterDb', 'crossfadeMs', 'voice', 'duck'].includes(k))) push('invalid_param', 'set do som aceita só masterDb, crossfadeMs, voice e duck.');
       else {
         if (o.set.masterDb !== undefined && (!isNum(o.set.masterDb) || o.set.masterDb < GAIN_MIN_DB || o.set.masterDb > GAIN_MAX_DB)) push('out_of_range', 'masterDb vai de −60 a +12.');
         if (o.set.crossfadeMs !== undefined && (!isNum(o.set.crossfadeMs) || o.set.crossfadeMs < 0 || o.set.crossfadeMs > CROSSFADE_MAX_MS)) push('out_of_range', 'crossfadeMs vai de 0 a 150.');
         if (o.set.voice !== undefined) for (const m of voiceErrors(o.set.voice)) push('invalid_param', m);
+        const dk = o.set.duck as Record<string, unknown> | undefined;
+        if (dk !== undefined) {
+          if (!isObj(dk) || Object.keys(dk).some((k) => !['on', 'depthDb'].includes(k))) push('invalid_param', 'duck aceita só on e depthDb.');
+          else {
+            if (dk.on !== undefined && typeof dk.on !== 'boolean') push('invalid_param', 'duck.on deve ser true ou false.');
+            if (dk.depthDb !== undefined && (!isNum(dk.depthDb) || dk.depthDb < -24 || dk.depthDb > -3)) push('out_of_range', 'duck.depthDb vai de −24 a −3 dB.');
+          }
+        }
       }
       break;
     case 'renameProject':
@@ -573,7 +587,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
 /** Quanto cada borda pode andar (segundos), respeitando o arquivo e a duração mínima. */
 export function trimLimits(p: Project, c: Clip, edge: TrimEdge): { min: number; max: number } {
   const room = c.duration - MIN_DURATION;
-  if (c.kind === 'video') {
+  if (isMediaClip(c)) {
     const m = p.media.find((x) => x.id === c.mediaId);
     const mediaDur = m?.duration ?? c.in + c.duration;
     if (edge === 'start') return { min: -c.in, max: room };
@@ -593,14 +607,16 @@ export function clampTrimDelta(p: Project, c: Clip, edge: TrimEdge, delta: numbe
   return out + 0; // sem -0
 }
 
+const ID_PREFIX: Record<ClipKind, string> = { video: 'vid', audio: 'aud', title: 'ttl', caption: 'cap' };
+
 /** Transforma macros (animate) em operações primitivas e preenche ids. */
 export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'addClip' && !o.clip.id) {
-    return [{ ...o, clip: { ...o.clip, id: newId(o.clip.kind === 'video' ? 'vid' : o.clip.kind === 'title' ? 'ttl' : 'cap') } }];
+    return [{ ...o, clip: { ...o.clip, id: newId(ID_PREFIX[o.clip.kind]) } }];
   }
   if (o.op === 'splitClip' && !o.newId) {
     const kind = findClip(p, o.clipId)!.kind;
-    return [{ ...o, newId: newId(kind === 'video' ? 'vid' : kind === 'title' ? 'ttl' : 'cap') }];
+    return [{ ...o, newId: newId(ID_PREFIX[kind]) }];
   }
   if (o.op === 'setKeyframe' && !o.keyframeId) {
     // Edita o ponto que já está nesse instante (do mesmo grupo, se o grupo foi informado).
@@ -716,12 +732,11 @@ function applyPrimitive(p: Project, o: Op): void {
         props: defaultProps(s.kind),
       };
       let clip: Clip;
-      if (s.kind === 'video') {
+      if (s.kind === 'video' || s.kind === 'audio') {
         const m = p.media.find((x) => x.id === s.mediaId)!;
         const inn = round(s.in ?? 0);
-        clip = {
+        const mc = {
           ...base,
-          kind: 'video',
           name: s.name ?? m.name,
           mediaId: m.id,
           in: inn,
@@ -729,7 +744,8 @@ function applyPrimitive(p: Project, o: Op): void {
           muted: false,
           fadeIn: 0,
           fadeOut: 0,
-        } satisfies VideoClip;
+        };
+        clip = s.kind === 'video' ? ({ ...mc, kind: 'video' } satisfies VideoClip) : ({ ...mc, kind: 'audio' } satisfies AudioClip);
       } else if (s.kind === 'title') {
         clip = {
           ...base,
@@ -759,13 +775,13 @@ function applyPrimitive(p: Project, o: Op): void {
       const s = o.set;
       // Tempos no milissegundo (a validação confere os valores recebidos).
       const newDur = s.duration !== undefined ? round(s.duration) : c.duration;
-      const newIn = c.kind === 'video' && s.in !== undefined ? round(s.in) : undefined;
-      const shift = c.kind === 'video' && newIn !== undefined ? -(newIn - c.in) : 0;
+      const newIn = isMediaClip(c) && s.in !== undefined ? round(s.in) : undefined;
+      const shift = isMediaClip(c) && newIn !== undefined ? -(newIn - c.in) : 0;
       remapKeyframes(c, newDur, shift);
       if (s.name !== undefined) c.name = s.name;
       if (s.start !== undefined) c.start = round(s.start);
       c.duration = newDur;
-      if (c.kind === 'video') {
+      if (isMediaClip(c)) {
         if (newIn !== undefined) c.in = newIn;
         if (s.muted !== undefined) c.muted = s.muted;
         if (s.fadeIn !== undefined) c.fadeIn = round(s.fadeIn);
@@ -794,7 +810,7 @@ function applyPrimitive(p: Project, o: Op): void {
       const nd = round(c.duration - d);
       remapKeyframes(c, nd, -d);
       c.duration = nd;
-      if (c.kind === 'video') c.in = round(c.in + d);
+      if (isMediaClip(c)) c.in = round(c.in + d);
       else c.start = round(c.start + d);
       return;
     }
@@ -811,9 +827,9 @@ function applyPrimitive(p: Project, o: Op): void {
       piece.duration = R;
       piece.props = right;
       // in = c.in + L, sem arredondar: o arquivo continua exatamente onde o original para.
-      if (piece.kind === 'video') piece.in += L;
+      if (isMediaClip(piece)) piece.in += L;
       // O som entra aos poucos no começo do primeiro pedaço e sai aos poucos no fim do último.
-      if (piece.kind === 'video' && c.kind === 'video') {
+      if (isMediaClip(piece) && isMediaClip(c)) {
         piece.fadeIn = 0;
         c.fadeOut = 0;
       }
@@ -831,6 +847,11 @@ function applyPrimitive(p: Project, o: Op): void {
       const c = findClip(p, o.clipId)!;
       c.props = cutKeyframes(c, o.t0, o.t1);
       c.duration = round(c.duration - round(o.t1 - o.t0));
+      // Música encurtada: o som continua do mesmo ponto; o fade de saída cabe no que sobrou.
+      if (c.kind === 'audio') {
+        c.fadeIn = Math.min(c.fadeIn, c.duration / 2);
+        c.fadeOut = Math.min(c.fadeOut, c.duration / 2);
+      }
       return;
     }
     case 'removeClip':
@@ -908,6 +929,10 @@ function applyPrimitive(p: Project, o: Op): void {
       if (o.set.masterDb !== undefined) p.audio.masterDb = Math.round(o.set.masterDb * 10) / 10;
       if (o.set.crossfadeMs !== undefined) p.audio.crossfadeMs = Math.round(o.set.crossfadeMs);
       if (o.set.voice) p.audio.voice = { ...(p.audio.voice ?? DEFAULT_VOICE), ...o.set.voice };
+      if (o.set.duck) {
+        const cur = p.audio.duck ?? DEFAULT_DUCK;
+        p.audio.duck = { on: o.set.duck.on ?? cur.on, depthDb: o.set.duck.depthDb !== undefined ? Math.round(o.set.duck.depthDb) : cur.depthDb };
+      }
       return;
     case 'renameProject':
       p.name = o.name.trim();
@@ -976,7 +1001,7 @@ export function describeOp(o: Op): string {
     case 'addMedia':
       return `Importar ${o.media.name}`;
     case 'addClip':
-      return o.clip.kind === 'video' ? 'Adicionar vídeo' : o.clip.kind === 'title' ? `Adicionar título "${o.clip.text ?? ''}"` : `Adicionar legenda "${o.clip.text ?? ''}"`;
+      return o.clip.kind === 'video' ? 'Adicionar vídeo' : o.clip.kind === 'audio' ? 'Adicionar música' : o.clip.kind === 'title' ? `Adicionar título "${o.clip.text ?? ''}"` : `Adicionar legenda "${o.clip.text ?? ''}"`;
     case 'updateClip':
       return 'Editar clipe';
     case 'trimClip':
@@ -1004,7 +1029,7 @@ export function describeOp(o: Op): string {
     case 'updateTrack':
       return 'Editar faixa';
     case 'setAudio':
-      return o.set.voice ? 'Voz recomendada' : o.set.crossfadeMs !== undefined ? `Som cruzado nas emendas: ${o.set.crossfadeMs} ms` : 'Volume geral';
+      return o.set.duck ? (o.set.duck.on === false ? 'Música sem abaixar' : 'Abaixar a música na fala') : o.set.voice ? 'Voz recomendada' : o.set.crossfadeMs !== undefined ? `Som cruzado nas emendas: ${o.set.crossfadeMs} ms` : 'Volume geral';
     case 'renameProject':
       return 'Renomear projeto';
     case 'setCanvas':

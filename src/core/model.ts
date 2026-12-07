@@ -24,8 +24,8 @@ export interface AnimProp {
   keyframes: Keyframe[];
 }
 
-export type ClipKind = 'video' | 'title' | 'caption';
-export type TrackKind = 'video' | 'text' | 'captions';
+export type ClipKind = 'video' | 'title' | 'caption' | 'audio';
+export type TrackKind = 'video' | 'text' | 'captions' | 'audio';
 
 export interface TextStyle {
   fontFamily: string;
@@ -53,8 +53,7 @@ interface ClipBase {
   props: Record<string, AnimProp>;
 }
 
-export interface VideoClip extends ClipBase {
-  kind: 'video';
+interface MediaClipBase extends ClipBase {
   mediaId: string;
   /** Ponto de entrada no arquivo original (s): o "aparar início". */
   in: number;
@@ -64,6 +63,19 @@ export interface VideoClip extends ClipBase {
   fadeIn: number;
   fadeOut: number;
 }
+
+export interface VideoClip extends MediaClipBase {
+  kind: 'video';
+}
+
+/** Som sem imagem (música, locução) numa faixa de áudio. */
+export interface AudioClip extends MediaClipBase {
+  kind: 'audio';
+}
+
+/** Clipe que toca um arquivo (tem `in`, som e volume). */
+export type MediaClip = VideoClip | AudioClip;
+export const isMediaClip = (c: Clip): c is MediaClip => c.kind === 'video' || c.kind === 'audio';
 
 export interface TitleClip extends ClipBase {
   kind: 'title';
@@ -78,7 +90,9 @@ export interface CaptionClip extends ClipBase {
   style: TextStyle;
 }
 
-export type Clip = VideoClip | TitleClip | CaptionClip;
+export type Clip = VideoClip | TitleClip | CaptionClip | AudioClip;
+/** Clipe que aparece na imagem. */
+export type VisualClip = VideoClip | TitleClip | CaptionClip;
 
 export interface MediaItem {
   id: string;
@@ -97,7 +111,7 @@ export interface Track {
   name: string;
   hidden: boolean;
   locked: boolean;
-  /** Volume da faixa no mixer (dB, −60 a +12). */
+  /** Volume da faixa no mixer (dB, −60 a +12). Na faixa de vídeo é a Voz; na de áudio, a Música. */
   gainDb: number;
   /** Som da faixa desligado (a imagem continua). */
   muted: boolean;
@@ -111,9 +125,12 @@ export interface ProjectAudio {
   crossfadeMs: number;
   /** Voz recomendada: limpeza da fala no som dos vídeos (faixa Voz). */
   voice: VoiceSettings;
+  /** Abaixar a música quando a pessoa fala (ducking): ligado e quanto (dB, −24 a −3). */
+  duck: { on: boolean; depthDb: number };
 }
 
-export const DEFAULT_AUDIO: ProjectAudio = { masterDb: 0, crossfadeMs: 60, voice: DEFAULT_VOICE };
+export const DEFAULT_DUCK = { on: true, depthDb: -12 };
+export const DEFAULT_AUDIO: ProjectAudio = { masterDb: 0, crossfadeMs: 60, voice: DEFAULT_VOICE, duck: DEFAULT_DUCK };
 export const GAIN_MIN_DB = -60;
 export const GAIN_MAX_DB = 12;
 export const CROSSFADE_MAX_MS = 150;
@@ -159,9 +176,10 @@ export function createProject(name = 'Sem título'): Project {
       { id: 'trk_video', kind: 'video', name: 'Vídeo', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_text', kind: 'text', name: 'Texto', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_captions', kind: 'captions', name: 'Legendas', hidden: false, locked: false, gainDb: 0, muted: false },
+      { id: 'trk_music', kind: 'audio', name: 'Música', hidden: false, locked: false, gainDb: -12, muted: false },
     ],
     clips: [],
-    audio: { ...DEFAULT_AUDIO, voice: { ...DEFAULT_VOICE } },
+    audio: { ...DEFAULT_AUDIO, voice: { ...DEFAULT_VOICE }, duck: { ...DEFAULT_DUCK } },
   };
 }
 
@@ -180,9 +198,10 @@ export function findTrack(p: Project, id: string): Track | undefined {
 }
 
 export function trackForKind(p: Project, kind: ClipKind): Track | undefined {
-  const tk: TrackKind = kind === 'video' ? 'video' : kind === 'title' ? 'text' : 'captions';
-  return p.tracks.find((t) => t.kind === tk);
+  return p.tracks.find((t) => t.kind === trackKindOf(kind));
 }
+
+export const trackKindOf = (kind: ClipKind): TrackKind => (kind === 'video' ? 'video' : kind === 'title' ? 'text' : kind === 'audio' ? 'audio' : 'captions');
 
 export function defaultTitleStyle(): TextStyle {
   return {
@@ -216,6 +235,7 @@ const PROP_NAMES: Record<ClipKind, string[]> = {
   title: ['x', 'y', 'scale', 'opacity'],
   // Na legenda, y anda a partir da posição normal dela (embaixo).
   caption: ['y', 'opacity'],
+  audio: ['volume'],
 };
 const PROP_DEFAULT: Record<string, number> = { x: 0, y: 0, scale: 1, opacity: 1, volume: 0 };
 const clampDb = (v: number) => Math.min(GAIN_MAX_DB, Math.max(GAIN_MIN_DB, v));
@@ -273,28 +293,28 @@ export function parseProject(json: unknown): Project {
   });
 
   const tracks: Track[] = p.tracks
-    .filter((t: any) => t && typeof t.id === 'string' && ['video', 'text', 'captions'].includes(t.kind))
+    .filter((t: any) => t && typeof t.id === 'string' && ['video', 'text', 'captions', 'audio'].includes(t.kind))
     .map((t: any) => ({
       id: t.id,
       kind: t.kind,
       name: str(t.name, t.kind),
       hidden: t.hidden === true,
       locked: t.locked === true,
-      gainDb: clampDb(num(t.gainDb, 0)),
+      gainDb: clampDb(num(t.gainDb, t.kind === 'audio' ? -12 : 0)),
       muted: t.muted === true,
     }));
   for (const def of createProject().tracks) if (!tracks.some((t) => t.kind === def.kind)) tracks.push(def);
 
   const ids = new Set<string>();
   const clips: Clip[] = p.clips.map((c: any, i: number) => {
-    if (!c || typeof c.id !== 'string' || !['video', 'title', 'caption'].includes(c.kind)) bad(`clipe ${i + 1} sem id ou tipo.`);
+    if (!c || typeof c.id !== 'string' || !['video', 'title', 'caption', 'audio'].includes(c.kind)) bad(`clipe ${i + 1} sem id ou tipo.`);
     if (ids.has(c.id)) bad(`clipe "${c.id}" repetido.`);
     ids.add(c.id);
     const kind = c.kind as ClipKind;
     const start = num(c.start, -1);
     const duration = num(c.duration, 0);
     if (start < 0 || duration <= 0) bad(`clipe "${c.id}" com início ou duração inválidos.`);
-    const tk: TrackKind = kind === 'video' ? 'video' : kind === 'title' ? 'text' : 'captions';
+    const tk = trackKindOf(kind);
     const track = tracks.find((t) => t.id === c.trackId && t.kind === tk) ?? tracks.find((t) => t.kind === tk)!;
     const props: Record<string, AnimProp> = {};
     for (const name of PROP_NAMES[kind]) {
@@ -315,10 +335,11 @@ export function parseProject(json: unknown): Project {
       props[name] = { value: num(ap?.value, fallback), keyframes: sortedKeyframes(keyframes) };
     }
     const base = { id: c.id, trackId: track.id, name: str(c.name, ''), start, duration, props };
-    if (kind === 'video') {
-      if (!media.some((m) => m.id === c.mediaId)) bad(`o vídeo "${c.id}" aponta para uma mídia que não está no projeto.`);
+    if (kind === 'video' || kind === 'audio') {
+      if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);
       const fade = (v: unknown) => Math.min(duration / 2, Math.max(0, num(v, 0)));
-      return { ...base, kind, mediaId: c.mediaId, in: Math.max(0, num(c.in, 0)), muted: c.muted === true, fadeIn: fade(c.fadeIn), fadeOut: fade(c.fadeOut) } satisfies VideoClip;
+      const mc = { ...base, mediaId: c.mediaId as string, in: Math.max(0, num(c.in, 0)), muted: c.muted === true, fadeIn: fade(c.fadeIn), fadeOut: fade(c.fadeOut) };
+      return kind === 'video' ? ({ ...mc, kind } satisfies VideoClip) : ({ ...mc, kind } satisfies AudioClip);
     }
     const text = str(c.text, '');
     if (kind === 'title') return { ...base, kind, text, style: normalizeStyle(c.style, defaultTitleStyle()) } satisfies TitleClip;
@@ -340,6 +361,10 @@ export function parseProject(json: unknown): Project {
       masterDb: clampDb(num(p.audio?.masterDb, DEFAULT_AUDIO.masterDb)),
       crossfadeMs: Math.min(CROSSFADE_MAX_MS, Math.max(0, Math.round(num(p.audio?.crossfadeMs, DEFAULT_AUDIO.crossfadeMs)))),
       voice: normalizeVoice(p.audio?.voice),
+      duck: {
+        on: typeof p.audio?.duck?.on === 'boolean' ? p.audio.duck.on : DEFAULT_DUCK.on,
+        depthDb: Math.min(-3, Math.max(-24, num(p.audio?.duck?.depthDb, DEFAULT_DUCK.depthDb))),
+      },
     },
   };
 }

@@ -634,7 +634,7 @@ export function togglePlay() {
 }
 
 function selectionBox(c: Clip, time: number, canvas: HTMLCanvasElement, k: number) {
-  if (!isActiveAt(c, time)) return null;
+  if (c.kind === 'audio' || !isActiveAt(c, time)) return null;
   const ctx = canvas.getContext('2d')!;
   const p = shownProject();
   const offX = canvas.offsetLeft;

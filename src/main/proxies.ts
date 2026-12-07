@@ -242,7 +242,7 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
     }
     const extras = parseProbeExtras(text);
     const src = { ...info, ...extras };
-    if (!needsProxy(src)) {
+    if (!(info.width > 0) || !needsProxy(src)) {
       send({ path, state: 'none' });
       return;
     }
