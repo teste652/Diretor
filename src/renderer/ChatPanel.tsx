@@ -2,6 +2,7 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { describeOp } from '../core/operations';
 import type { Proposal } from '../core/session';
 import { bridgeStats } from './bridgeClient';
+import { EFFORTS, type Effort, MODELS, type ModelOption, modelLabel } from '../shared/aiModels';
 import { AI_APP, AI_LABEL, type AiKind, chat, type ChatImage, readImage, useChat } from './chat';
 import { useSession } from './store';
 import { COPIED, connectOutcome, type ClaudeStatus, keepOutcome, type Outcome, quitHint, setupMessage, setupView } from './claudeSetupText';
@@ -167,6 +168,7 @@ export function ChatPanel() {
           </button>
         )}
       </div>
+      {cli && <ModelBar key={tab} kind={tab} />}
 
       <div className="assist-scroll" ref={feedRef}>
         {/* O Claude Desktop continua funcionando: fica como alternativa, no alto, sem atrapalhar a conversa. */}
@@ -304,6 +306,102 @@ export function ChatPanel() {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Modelo e raciocínio, sempre à vista no alto do chat, e o modelo que de fato respondeu
+ * (o Claude Code informa em cada resposta). A troca vale a partir da próxima mensagem.
+ */
+function ModelBar({ kind }: { kind: AiKind }) {
+  const ch = useChat();
+  const pref = ch.prefs[kind];
+  // Modelo que pode gastar créditos extras: só depois de a pessoa ler o aviso e confirmar.
+  const [confirming, setConfirming] = useState<ModelOption | null>(null);
+  const models = MODELS[kind];
+  const current = models.find((m) => m.id === pref.model) ?? models[0];
+  const effort = EFFORTS.find((e) => e.id === pref.effort) ?? EFFORTS[1];
+  const defaultIs = kind === 'claude' ? ch.defaultIs.claude : (ch.codexModel ?? undefined);
+  const seen = kind === 'claude' ? ch.seen.claude : undefined;
+  const optionText = (m: ModelOption) => (m.id === 'default' && defaultIs ? `${m.label} (${modelLabel(defaultIs)})` : m.label);
+  const nextMessage = () => {
+    if (chat.running(kind)) showToast('A troca vale a partir da próxima mensagem.');
+  };
+  const pickModel = (id: string) => {
+    const m = models.find((x) => x.id === id);
+    if (!m || m.id === pref.model) return setConfirming(null);
+    if (m.credits) return setConfirming(m);
+    setConfirming(null);
+    chat.setPref(kind, { model: m.id });
+    nextMessage();
+  };
+  return (
+    <div className="model-bar" data-testid="ai-model-bar">
+      <div className="model-row">
+        <label className="model-field">
+          <span>Modelo</span>
+          <select className="input" value={confirming?.id ?? pref.model} onChange={(e) => pickModel(e.target.value)} title={current.hint} data-testid="ai-model">
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {optionText(m)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="model-field">
+          <span>Raciocínio</span>
+          <select
+            className="input"
+            value={pref.effort}
+            onChange={(e) => {
+              chat.setPref(kind, { effort: e.target.value as Effort });
+              nextMessage();
+            }}
+            title={effort.hint}
+            data-testid="ai-effort"
+          >
+            {EFFORTS.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {confirming ? (
+        <div className="model-warn" data-testid="ai-credits-warn">
+          <p>
+            O <b>{confirming.label}</b> é o modelo mais capaz, mas, dependendo do seu plano, cada mensagem gasta <b>créditos extras</b> da conta, e não o limite do plano. Pelo
+            Diretor, o Claude Code não pergunta antes de cobrar.
+          </p>
+          <div className="row">
+            <button
+              className="btn primary small"
+              onClick={() => {
+                chat.setPref(kind, { model: confirming.id });
+                setConfirming(null);
+                nextMessage();
+              }}
+              data-testid="ai-credits-ok"
+            >
+              Usar o {confirming.label}
+            </button>
+            <button className="btn small" onClick={() => setConfirming(null)} data-testid="ai-credits-cancel">
+              Cancelar
+            </button>
+          </div>
+        </div>
+      ) : (
+        <p className={`model-hint ${current.credits ? 'warn' : ''}`} data-testid="ai-model-hint">
+          {seen && (
+            <>
+              Última resposta: <b data-testid="ai-model-seen">{modelLabel(seen)}</b> ·{' '}
+            </>
+          )}
+          {current.credits ? `${current.label}: dependendo do plano, cada mensagem gasta créditos extras.` : current.hint}
+        </p>
+      )}
     </div>
   );
 }

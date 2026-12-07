@@ -4,6 +4,7 @@
 
 import { useSyncExternalStore } from 'react';
 import type { AiEvent, AiImage, AiKind } from '../main/assistant';
+import { cleanPref, type ModelPref } from '../shared/aiModels';
 
 export type { AiKind };
 
@@ -37,12 +38,52 @@ export const AI_APP: Record<AiKind, string> = { claude: 'Claude Code', codex: 'C
 const STORE_KEY = 'diretor.chat';
 const MAX_SAVED = 120;
 
+const PREFS_KEY = 'diretor.ia.modelo';
+
 const state: {
   convos: Record<AiKind, Convo>;
   cli: Record<AiKind, string | null | undefined>;
   platform: string;
+  /** Modelo e raciocínio escolhidos no alto do chat (valem a partir da próxima mensagem). */
+  prefs: Record<AiKind, ModelPref>;
+  /** O modelo que escreveu a última resposta, como o programa informou. */
+  seen: Partial<Record<AiKind, string>>;
+  /** O modelo que o "Padrão" usou da última vez (para mostrar ao lado de "Padrão da conta"). */
+  defaultIs: Partial<Record<AiKind, string>>;
+  /** O `model` da configuração do Codex, se houver. */
+  codexModel: string | null;
   version: number;
-} = { convos: { claude: { entries: [] }, codex: { entries: [] } }, cli: { claude: undefined, codex: undefined }, platform: '', version: 0 };
+} = {
+  convos: { claude: { entries: [] }, codex: { entries: [] } },
+  cli: { claude: undefined, codex: undefined },
+  platform: '',
+  prefs: { claude: cleanPref('claude', null), codex: cleanPref('codex', null) },
+  seen: {},
+  defaultIs: {},
+  codexModel: null,
+  version: 0,
+};
+
+/** Escolha de modelo de cada mensagem em andamento (o "Padrão" só se descobre na resposta). */
+const runPrefs = new Map<string, ModelPref>();
+
+function savePrefs(): void {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ prefs: state.prefs, seen: state.seen, defaultIs: state.defaultIs }));
+  } catch {
+    /* sem armazenamento */
+  }
+}
+try {
+  const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? 'null');
+  for (const k of ['claude', 'codex'] as AiKind[]) {
+    state.prefs[k] = cleanPref(k, saved?.prefs?.[k]);
+    if (typeof saved?.seen?.[k] === 'string') state.seen[k] = saved.seen[k];
+    if (typeof saved?.defaultIs?.[k] === 'string') state.defaultIs[k] = saved.defaultIs[k];
+  }
+} catch {
+  /* começa no padrão */
+}
 
 let seq = 0;
 const owners = new Map<string, AiKind>();
@@ -104,6 +145,15 @@ function onEvent(id: string, ev: AiEvent): void {
     case 'session':
       c.sessionId = ev.id;
       break;
+    case 'model': {
+      // Chega a cada resposta: só redesenha quando muda alguma coisa.
+      const isDefault = runPrefs.get(id)?.model === 'default';
+      if (state.seen[kind] === ev.id && (!isDefault || state.defaultIs[kind] === ev.id)) return;
+      state.seen[kind] = ev.id;
+      if (isDefault) state.defaultIs[kind] = ev.id;
+      savePrefs();
+      break;
+    }
     case 'text':
       push(kind, { role: 'assistant', text: ev.text.trim() });
       break;
@@ -114,6 +164,7 @@ function onEvent(id: string, ev: AiEvent): void {
         c.sessionId = undefined;
         c.last.resumed = false;
         c.runId = undefined;
+        runPrefs.delete(id);
         const { text, images } = c.last;
         void start(kind, text, images, false);
         return;
@@ -122,6 +173,7 @@ function onEvent(id: string, ev: AiEvent): void {
       break;
     case 'done':
       c.runId = undefined;
+      runPrefs.delete(id);
       break;
   }
   changed();
@@ -153,6 +205,7 @@ export const chat = {
       const st = await window.diretor.aiStatus();
       state.cli = { claude: st.claude, codex: st.codex };
       state.platform = st.platform;
+      state.codexModel = typeof st.codexModel === 'string' ? st.codexModel : null;
     } catch {
       state.cli = { claude: null, codex: null };
     }
@@ -178,6 +231,12 @@ export const chat = {
     push(kind, { role: 'info', text });
     changed();
   },
+  /** Troca o modelo ou o raciocínio. Vale a partir da próxima mensagem (a que está em andamento continua como começou). */
+  setPref(kind: AiKind, patch: Partial<ModelPref>): void {
+    state.prefs[kind] = cleanPref(kind, { ...state.prefs[kind], ...patch });
+    savePrefs();
+    changed();
+  },
 };
 
 async function start(kind: AiKind, text: string, images: ChatImage[], firstTry: boolean): Promise<boolean> {
@@ -190,13 +249,24 @@ async function start(kind: AiKind, text: string, images: ChatImage[], firstTry: 
     return false;
   }
   const id = `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const pref = { ...state.prefs[kind] };
   c.runId = id;
   c.last = { text, images, resumed: firstTry && !!c.sessionId };
+  runPrefs.set(id, pref);
   changed();
   try {
-    const r = await api.aiSend({ id, kind, text, sessionId: c.sessionId, images: images.map(({ mime, data }) => ({ mime, data })) });
+    const r = await api.aiSend({
+      id,
+      kind,
+      text,
+      sessionId: c.sessionId,
+      images: images.map(({ mime, data }) => ({ mime, data })),
+      model: pref.model,
+      effort: pref.effort,
+    });
     if (r.error) {
       if (c.runId === id) c.runId = undefined;
+      runPrefs.delete(id);
       if (r.error === 'not_found') {
         state.cli[kind] = null;
         push(kind, { role: 'error', text: `Não encontrei o ${AI_APP[kind]} neste computador. Use o botão Instalar acima.` });
@@ -211,6 +281,7 @@ async function start(kind: AiKind, text: string, images: ChatImage[], firstTry: 
     return true;
   } catch (e) {
     if (c.runId === id) c.runId = undefined;
+    runPrefs.delete(id);
     push(kind, { role: 'error', text: `Não consegui enviar: ${(e as Error).message}` });
     changed();
     return false;

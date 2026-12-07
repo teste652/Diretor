@@ -47,6 +47,21 @@ Limitação conhecida: dois presets na mesma propriedade (ex.: `popOut` e depois
 - MCP Apps num cliente compatível: prévia do trecho, estado da proposta e controles de revisão sincronizados com o editor. Confirmar na documentação oficial o suporte a ferramentas locais, interface interativa e acesso à prévia antes de começar.
 - Depois: legendas automáticas e biblioteca de transições.
 
+## Roteiro do editor completo (dezembro de 2026)
+
+Pedido do usuário em 06/12/2026: transformar o Diretor num editor completo, com foco em motion graphics e 3D, em telas separadas como as páginas do DaVinci Resolve. O roteiro com o que existe, o que falta e o porquê de cada etapa está no documento “Diretor: roteiro para o editor completo” (https://claude.ai/artifact/Czv566tJZv63x9B2W8UTQy). Ordem:
+
+1. Modelo da IA visível no chat (modelo e raciocínio, e o modelo que respondeu). **Feita** (este PR).
+2. Tela de download (yt-dlp), a primeira tela separada. Em andamento em outra conversa.
+3. Prévia leve: proxies 540p, prévia em resolução reduzida, compositor WebGL e cache de render em disco, pensada para um notebook com Core i5-1235U, Iris Xe, 8 GB de RAM e SSD de 256 GB.
+4. Áudio: forma de onda, motor de áudio, Voz recomendada e cortar respirações com sobreposição curta nas emendas (padrão de 60 ms), também pelo Claude. Retoma as entregas 3, 5, 6, 7 e 8 do design de 19/11.
+5. Cor: tela Cor com correção por clipe, rodas, curvas, LUTs e medidores (`docs/pesquisa/bloco-1/cor.md`).
+6. Transições: básicas, premium (shutter, desfoque) e overlays.
+7. 3D e motion graphics sem nodes: camadas 3D, câmera, texto e legendas 3D, curvas (three.js no compositor WebGL).
+8. Tracking e máscaras.
+
+Telas: Mídia e Baixar, Editar, Áudio, Cor, Motion 3D e Exportar, com o mesmo projeto, linha do tempo e chat em todas. O que é rápido continua à mão na tela Editar (o usuário pediu, em novembro, para não ter de trocar de modo).
+
 ## Estado e como retomar
 
 - Fase 1 implementada, revisada a fundo e testada automaticamente no Linux (unitários, MCP real, exportação, e2e no Electron com xvfb) e no Windows pelo GitHub Actions.

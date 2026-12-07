@@ -1,8 +1,22 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { claudeArgs, claudeInput, cliCandidates, codexArgs, codexNative, exitMessage, findCli, launchFor, parseClaudeLine, parseCodexLine, shimTarget, terminalScript } from '../src/main/assistant';
+import {
+  claudeArgs,
+  claudeInput,
+  cliCandidates,
+  codexArgs,
+  codexConfiguredModel,
+  codexNative,
+  exitMessage,
+  findCli,
+  launchFor,
+  parseClaudeLine,
+  parseCodexLine,
+  shimTarget,
+  terminalScript,
+} from '../src/main/assistant';
 
 describe('encontrar o Claude Code e o Codex', () => {
   it('procura primeiro no lugar do instalador oficial e depois no PATH, sem repetir', () => {
@@ -98,6 +112,49 @@ describe('argumentos', () => {
     expect(claudeArgs({ mcpConfigFile: 'x' })).not.toContain('--resume');
   });
 
+  it('Claude Code: modelo sempre (também o padrão), raciocínio só quando escolhido', () => {
+    const a = claudeArgs({ mcpConfigFile: 'x', sessionId: 'abc', model: 'sonnet', effort: 'high' });
+    expect(a[a.indexOf('--model') + 1]).toBe('sonnet');
+    expect(a[a.indexOf('--effort') + 1]).toBe('high');
+    // O modelo vem antes do --resume: a conversa retomada troca de modelo.
+    expect(a.indexOf('--model')).toBeLessThan(a.indexOf('--resume'));
+    const d = claudeArgs({ mcpConfigFile: 'x', model: 'default', effort: 'auto' });
+    expect(d[d.indexOf('--model') + 1]).toBe('default');
+    expect(d).not.toContain('--effort');
+    // Fora da lista não vira argumento (nem um texto que pareça outra opção).
+    const bad = claudeArgs({ mcpConfigFile: 'x', model: '--dangerously-skip-permissions', effort: 'ultracode' as never });
+    expect(bad).not.toContain('--model');
+    expect(bad).not.toContain('--effort');
+    expect(bad).not.toContain('--dangerously-skip-permissions');
+    expect(claudeArgs({ mcpConfigFile: 'x' })).not.toContain('--model');
+  });
+
+  it('Codex: modelo e raciocínio como configuração, que vale também ao retomar', () => {
+    const mcp = { command: 'codex-mcp', args: [] };
+    const a = codexArgs({ mcp, cwd: '/ia', sessionId: 't1', model: 'gpt-6.2-sol', effort: 'xhigh' });
+    const cfg = a.filter((_, i) => a[i - 1] === '-c');
+    expect(cfg).toContain('model="gpt-6.2-sol"');
+    expect(cfg).toContain('model_reasoning_effort="xhigh"');
+    expect(a.indexOf('model="gpt-6.2-sol"')).toBeLessThan(a.indexOf('resume'));
+    // Padrão: o Codex escolhe (nada de model=).
+    const d = codexArgs({ mcp, cwd: '/ia', model: 'default', effort: 'auto' }).filter((x) => /^model(_reasoning_effort)?=/.test(x));
+    expect(d).toEqual([]);
+    expect(codexArgs({ mcp, cwd: '/ia', model: 'opus' }).some((x) => x.startsWith('model='))).toBe(false);
+  });
+
+  it('Codex: o modelo da configuração dele aparece em "Padrão do Codex"', () => {
+    const home = mkdtempSync(join(tmpdir(), 'codex-'));
+    expect(codexConfiguredModel({ CODEX_HOME: home })).toBeNull();
+    writeFileSync(join(home, 'config.toml'), '# meu codex\nmodel = "gpt-6.1-terra"\nmodel_reasoning_effort = "high"\n\n[mcp_servers.x]\nmodel = "outro"\n');
+    expect(codexConfiguredModel({ CODEX_HOME: home })).toBe('gpt-6.1-terra');
+    // Um "model" só dentro de uma [seção] não é o padrão.
+    writeFileSync(join(home, 'config.toml'), '[profiles.rapido]\nmodel = "gpt-6-luna"\n');
+    expect(codexConfiguredModel({ CODEX_HOME: home })).toBeNull();
+    writeFileSync(join(home, 'config.toml'), "model='gpt-6-astra'\r\n");
+    expect(codexConfiguredModel({ CODEX_HOME: home })).toBe('gpt-6-astra');
+    rmSync(home, { recursive: true, force: true });
+  });
+
   it('Claude Code: texto e imagens vão pela entrada', () => {
     const msg = JSON.parse(claudeInput('deixa assim', [{ mime: 'image/png', data: 'AAAA' }]));
     expect(msg).toEqual({
@@ -142,6 +199,19 @@ describe('ler a saída', () => {
     ]);
     expect(parseClaudeLine('{"type":"stream_event"}')).toEqual([]);
     expect(parseClaudeLine('não é json')).toEqual([]);
+  });
+
+  it('Claude Code: informa o modelo que está respondendo (no início e em cada resposta)', () => {
+    expect(parseClaudeLine('{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-5-5"}')).toEqual([
+      { type: 'session', id: 's1' },
+      { type: 'model', id: 'claude-opus-5-5' },
+    ]);
+    expect(parseClaudeLine(JSON.stringify({ type: 'assistant', message: { model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'Oi.' }] } }))).toEqual([
+      { type: 'model', id: 'claude-sonnet-5-5' },
+      { type: 'text', text: 'Oi.' },
+    ]);
+    // Resposta sintética (erro, sem modelo de verdade): nada de modelo.
+    expect(parseClaudeLine(JSON.stringify({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'Oi.' }] } }))).toEqual([{ type: 'text', text: 'Oi.' }]);
   });
 
   it('Claude Code sem login: a mensagem de erro não aparece como resposta, só como erro', () => {
