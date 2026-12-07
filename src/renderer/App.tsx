@@ -10,7 +10,8 @@ import { exportQueue, useExportQueue } from './exportQueue';
 import { MediaPage } from './MediaPage';
 import { LeftPanel, importPaths } from './MediaPanel';
 import { PAGES, pages, usePage } from './pages';
-import { Preview, previewPool, previewSettled, togglePlay } from './Preview';
+import { compareCompositors, Preview, previewPool, previewSettled, previewState, togglePlay } from './Preview';
+import { renderCache } from './renderCache';
 import { marks, playback, session, setCompare, useSession } from './store';
 import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtPlayhead, Timeline } from './Timeline';
 import { isTextEntry, withIn, withOut } from './timelineLogic';
@@ -215,7 +216,7 @@ export function App() {
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {

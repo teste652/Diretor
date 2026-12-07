@@ -1,6 +1,6 @@
-import { frameCount, type LoudnessMeasure } from '../core/export';
+import { frameCount, type LoudnessMeasure, rangeFrameCount } from '../core/export';
 import { fitTransform } from '../core/exportSettings';
-import type { Project, VideoClip } from '../core/model';
+import type { MediaItem, Project, VideoClip } from '../core/model';
 import { isActiveAt, renderFrame, sourceTime } from '../core/render';
 import { VideoPool, preflight, seekExact } from './video';
 
@@ -42,12 +42,25 @@ export type ExportResult = {
  * Exportação em andamento. O botão Cancelar age em qualquer fase: conferência dos
  * vídeos, medida do volume, quadros e finalização. `jobId` só existe depois de escolhido o arquivo.
  */
-let current: { jobId: number | null; scanId: number | null; signal: { cancelled: boolean }; abort: AbortController } | null = null;
+let current: { jobId: number | null; scanId: number | null; signal: { cancelled: boolean }; abort: AbortController; cache: boolean } | null = null;
 let scanSeq = 0;
 
-/** Há um ffmpeg gravando (fechar a janela agora cancelaria a exportação). */
+/** Há um ffmpeg gravando um vídeo (fechar a janela agora cancelaria a exportação). O cache de render não conta. */
 export function isExporting(): boolean {
-  return current?.jobId != null;
+  return current?.jobId != null && !current.cache;
+}
+
+/** O ffmpeg está ocupado com uma exportação ou um trecho do cache de render. */
+export function exporterBusy(): 'export' | 'cache' | null {
+  return current ? (current.cache ? 'cache' : 'export') : null;
+}
+
+/** Trecho do cache de render da prévia: só [start, end), num arquivo da pasta dos proxies. */
+export interface CacheTarget {
+  key: string;
+  range: { start: number; end: number };
+  /** O arquivo que a prévia abre para cada vídeo (o proxy, quando pronto). */
+  resolve: (m: MediaItem) => string;
 }
 
 export async function cancelExport(): Promise<void> {
@@ -67,17 +80,17 @@ export async function cancelExport(): Promise<void> {
  */
 export async function exportProject(
   project: Project,
-  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; signal?: { cancelled: boolean }; output?: ExportOutput } = {},
+  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; signal?: { cancelled: boolean }; output?: ExportOutput; cache?: CacheTarget } = {},
 ): Promise<ExportResult> {
   const api = window.diretor;
   if (!api) return { ok: false, error: 'Exportação disponível apenas no aplicativo.' };
   if (project.clips.length === 0) return { ok: false, error: 'O projeto está vazio.' };
   if (current) return { ok: false, error: 'Já há uma exportação em andamento.' };
   const signal = opts.signal ?? { cancelled: false };
-  const me = { jobId: null as number | null, scanId: null as number | null, signal, abort: new AbortController() };
+  const me = { jobId: null as number | null, scanId: null as number | null, signal, abort: new AbortController(), cache: !!opts.cache };
   current = me;
   const cancelled: ExportResult = { ok: false, cancelled: true };
-  const pool = new VideoPool(() => undefined, false);
+  const pool = new VideoPool(() => undefined, false, undefined, opts.cache?.resolve);
   const out = opts.output;
   const progress = opts.onProgress;
   try {
@@ -122,7 +135,7 @@ async function renderAndEncode(
   project: Project,
   pool: VideoPool,
   me: { jobId: number | null; signal: { cancelled: boolean } },
-  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; output?: ExportOutput },
+  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; output?: ExportOutput; cache?: CacheTarget },
   loudness: LoudnessMeasure | null,
 ): Promise<ExportResult> {
   const api = window.diretor!;
@@ -134,7 +147,8 @@ async function renderAndEncode(
   const outH = out?.height ?? H;
   const fps = out?.fps ?? project.settings.fps;
   const encode = out ? { width: outW, height: outH, fps, videoBitrate: out.videoBitrate, audioBitrate: out.audioBitrate, quickSync: out.quickSync, loudness } : undefined;
-  const started = await api.exportStart(project, opts.outPath, encode);
+  const cache = opts.cache;
+  const started = await api.exportStart(project, opts.outPath, encode, cache ? { key: cache.key, range: cache.range } : undefined);
   if (!started) return cancelled;
   if ('error' in started) return { ok: false, error: started.error };
   const { jobId, outPath, encoder } = started;
@@ -148,7 +162,8 @@ async function renderAndEncode(
   // Outro tamanho: o quadro do projeto é escalado; outra proporção, ele fica no meio com faixas pretas.
   const fit = fitTransform(W, H, outW, outH);
   const fitted = outW !== W || outH !== H;
-  const total = frameCount(project, fps);
+  const total = cache ? rangeFrameCount(cache.range, fps) : frameCount(project, fps);
+  const from = cache?.range.start ?? 0;
   const t0 = performance.now();
   const stop = async (error: string): Promise<ExportResult> => {
     if (signal.cancelled) {
@@ -162,7 +177,7 @@ async function renderAndEncode(
   try {
     for (let f = 0; f < total; f++) {
       if (signal.cancelled) return await stop('Cancelado.');
-      const t = f / fps;
+      const t = from + f / fps;
       const active = project.clips.filter((c): c is VideoClip => c.kind === 'video' && isActiveAt(c, t));
       // Os pedaços do quadro não tomam o elemento um do outro.
       const protect = new Set(active.map((c) => c.id));

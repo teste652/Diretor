@@ -67,7 +67,7 @@ interface Running {
 
 const PART = '.parte.mp4';
 
-export function registerProxies(deps: Deps): { active: () => number; stopAll: () => Promise<void> } {
+export function registerProxies(deps: Deps): { active: () => number; stopAll: () => Promise<void>; evict: () => void } {
   const status = new Map<string, ProxyStatus>();
   /** Chave do original com que cada proxy pronto foi feito (o original mudou: refaz). */
   const keys = new Map<string, string>();
@@ -288,7 +288,7 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
     evict();
   }
 
-  /** Passou do teto: apaga os proxies usados há mais tempo (nunca um deste projeto aberto). */
+  /** Passou do teto: apaga os proxies e os trechos renderizados usados há mais tempo (nunca um proxy deste projeto aberto). */
   function evict(): void {
     const dir = deps.dir();
     const limit = Number(process.env.DIRETOR_PROXY_LIMIT) > 0 ? Number(process.env.DIRETOR_PROXY_LIMIT) : PROXY_LIMIT;
@@ -317,6 +317,7 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
   ipcMain.handle('proxy:ensure', (_e, paths: unknown) => ensure(Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []));
 
   return {
+    evict: () => evict(),
     active: () => (stopped ? 0 : (busy ? 1 : 0) + queue.length),
     stopAll: async () => {
       stopped = true;

@@ -24,8 +24,14 @@ const api = {
   mediaExists: (path: string): Promise<boolean> => ipcRenderer.invoke('media:exists', path),
   openProject: (path?: string): Promise<{ path: string; json: unknown } | { error: string } | null> => ipcRenderer.invoke('project:open', path),
   saveProject: (project: unknown, path?: string): Promise<{ path: string } | { error: string } | null> => ipcRenderer.invoke('project:save', { project, path }),
-  exportStart: (project: unknown, outPath?: string, encode?: EncodeRequest): Promise<{ jobId: number; outPath: string; encoder: 'x264' | 'qsv' } | { error: string } | null> =>
-    ipcRenderer.invoke('export:start', { project, outPath, encode }),
+  exportStart: (
+    project: unknown,
+    outPath?: string,
+    encode?: EncodeRequest,
+    cache?: { key: string; range: { start: number; end: number } },
+  ): Promise<{ jobId: number; outPath: string; encoder: 'x264' | 'qsv' } | { error: string } | null> => ipcRenderer.invoke('export:start', { project, outPath, encode, cache }),
+  /** Cache de render: o arquivo de cada trecho já renderizado (pelas chaves). */
+  renderCacheHas: (keys: string[]): Promise<Record<string, string>> => ipcRenderer.invoke('renderCache:has', keys),
   exportFrame: (jobId: number, frame: Uint8Array): Promise<boolean> => ipcRenderer.invoke('export:frame', jobId, frame),
   exportFinish: (jobId: number, abandon?: boolean): Promise<{ ok: boolean; outPath?: string; error?: string; warning?: string; cancelled?: boolean }> =>
     ipcRenderer.invoke('export:finish', jobId, abandon),
