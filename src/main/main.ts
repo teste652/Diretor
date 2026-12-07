@@ -86,19 +86,19 @@ const audioWaits = new Set<AbortController>();
  * Um vídeo cujo som não pôde ser lido vira erro em pt-BR.
  */
 async function audioFilesFor(project: Project, signal?: AbortSignal): Promise<{ files: Map<string, string> } | { error: string } | { cancelled: true }> {
-  const paths = audioSources(project);
+  const items = audioSources(project);
   const ac = new AbortController();
   audioWaits.add(ac);
   const stop = () => ac.abort();
   signal?.addEventListener('abort', stop, { once: true });
   try {
-    const r = await audioCache.waitReady(paths, ac.signal);
+    const r = await audioCache.waitReady(items, ac.signal);
     if (r.cancelled) return { cancelled: true };
     if (r.failed.length) return { error: `Não consegui ler o som de: ${r.failed.map((f) => `${basename(f.path)} (${f.error})`).join(', ')}.` };
     const files = new Map<string, string>();
-    for (const p of paths) {
-      const f = audioCache.pcmFile(p);
-      if (f) files.set(p, f);
+    for (const it of items) {
+      const f = audioCache.pcmFile(it.path, it.fx);
+      if (f) files.set(it.source, f);
     }
     return { files };
   } finally {
@@ -232,6 +232,7 @@ const pending = new Map<number, { resolve: (v: unknown) => void; timer: NodeJS.T
 
 /** Tempo para o editor responder: sempre abaixo dos ~60 s que o Claude Desktop espera. */
 function bridgeTimeoutMs(method: string, params: unknown): number {
+  if (method === 'find_breaths') return 50_000;
   if (method !== 'get_proposal') return 15_000;
   const wait = Math.min(Math.max(Number((params as { waitSeconds?: unknown })?.waitSeconds) || 0, 0), 45);
   return Math.min(55_000, (wait + 8) * 1000);

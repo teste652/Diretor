@@ -13,6 +13,7 @@ const MAX_WAIT_SECONDS = 45;
 
 /** Tempo limite de cada chamada ao editor: sempre abaixo dos ~60 s que o Claude Desktop espera por uma ferramenta. */
 export function callTimeoutMs(method: string, params: unknown): number {
+  if (method === 'find_breaths') return 55_000;
   if (method !== 'get_proposal') return 20_000;
   const wait = Math.min(Math.max(Number((params as { waitSeconds?: unknown })?.waitSeconds) || 0, 0), MAX_WAIT_SECONDS);
   return Math.min(57_000, (wait + 10) * 1000);
@@ -61,7 +62,7 @@ const OPS_HELP = `Cada op é um objeto JSON. Tempos em segundos. "t" de keyframe
 - {"op":"setProperty","clipId","prop","value"} (só para propriedade sem pontos; com pontos use setKeyframe)
 - {"op":"addClip","clip":{"kind":"title"|"caption","text","start","duration","id"?,"style"?,"preset"?}} (caption preset: padrao caixa destaque)
 - {"op":"updateClip","clipId","set":{"start"?,"duration"?,"in"?,"text"?,"style"?,"preset"?,"muted"?,"fadeIn"?,"fadeOut"?}} (vídeo: fadeIn/fadeOut = segundos do som entrando e saindo aos poucos; volume é a prop "volume", em dB)
-- {"op":"setAudio","set":{"masterDb"?(−60 a +12),"crossfadeMs"?(0-150, som cruzado nas emendas; padrão 60)}}
+- {"op":"setAudio","set":{"masterDb"?(−60 a +12),"crossfadeMs"?(0-150, som cruzado nas emendas; padrão 60),"voice"?{"on"?,"highpass"?,"denoise"?("off"|"leve"|"forte"),"compressor"?,"deesser"?,"presence"?}}} (voice = Voz recomendada, a limpeza da fala: "melhora a voz" → {"voice":{"on":true}})
 style: {"fontFamily"?,"fontSize"?(6-400),"fontWeight"?(100-1000),"color"?,"background"?("" = sem caixa),"align"?,"shadow"?}. Importar mídia e mexer nas faixas (travar, esconder, volume da faixa) são só do usuário.
 - {"op":"removeClip","clipId"}`;
 
@@ -131,6 +132,13 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       quickSync: z.boolean().optional(),
     },
     async (args, extra) => text(await call('export_video', args, extra.signal)),
+  );
+
+  server.tool(
+    'find_breaths',
+    'Acha as respirações e as pausas longas entre as falas do vídeo (análise do som, feita uma vez e guardada). Devolve as contagens, quanto o vídeo encurta e items: "início-fim:tipo:confiança" (r = respiração, p = pausa), já com o trecho exato a apagar em segundos da linha do tempo gravada (deixa um fiozinho de silêncio do lado de cada fala). Para cortar, proponha removeRanges com esses trechos; para a emenda ficar macia, o som cruzado é o crossfadeMs (setAudio, 0 a 150, padrão 60). minConfidence (0-1) e kinds (["breath","pause"]) filtram.',
+    { minConfidence: z.number().min(0).max(1).optional(), kinds: z.array(z.enum(['breath', 'pause'])).optional() },
+    async (args, extra) => text(await call('find_breaths', args, extra.signal)),
   );
 
   server.tool(

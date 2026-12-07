@@ -25,7 +25,8 @@ class Engine {
   private ctx: AudioContext | null = null;
   private monitor: GainNode | null = null;
   private monitorLevel = 0.9;
-  private files = new Map<string, string | null>();
+  /** Arquivo de cada fonte (o som original, ou o da Voz recomendada); `pending`: o processado ainda vem. */
+  private files = new Map<string, { file: string | null; pending: boolean; at: number }>();
   private asking = new Set<string>();
   private blocks = new Map<string, Block>();
   private plan: AudioPlan | null = null;
@@ -45,7 +46,11 @@ class Engine {
   constructor() {
     // Um vídeo ficou pronto: o arquivo dele passa a valer.
     waves.subscribe(() => {
-      for (const [p, f] of this.files) if (f === null && waves.status(p)?.state === 'ready') this.files.delete(p);
+      for (const [src, f] of this.files) if (f.file === null) this.files.delete(src);
+    });
+    // A Voz recomendada de um vídeo ficou pronta: a prévia passa a ler o processado.
+    window.diretor?.onAudioFx?.(() => {
+      for (const [src, f] of this.files) if (f.pending) this.files.delete(src);
     });
   }
 
@@ -76,35 +81,43 @@ class Engine {
     return this.plan;
   }
 
-  /** Pede (uma vez) o arquivo PCM de cada vídeo do plano. */
+  /** Pede o arquivo PCM de cada fonte do plano (de novo, de tempos em tempos, enquanto falta ou o processado não chegou). */
   private askFiles(plan: AudioPlan): void {
     const api = window.diretor;
     if (!api?.audioPcmFile) return;
+    const now = performance.now();
     for (const s of plan.segments) {
-      if (this.files.get(s.path) || this.asking.has(s.path)) continue;
-      if (this.files.has(s.path) && waves.status(s.path)?.state !== 'ready') continue;
-      this.asking.add(s.path);
+      const cur = this.files.get(s.source);
+      if (this.asking.has(s.source)) continue;
+      if (cur && cur.file && !cur.pending) continue;
+      if (cur && now - cur.at < 1500) continue;
+      this.asking.add(s.source);
       void api
-        .audioPcmFile(s.path)
-        .then((f) => this.files.set(s.path, f))
-        .catch(() => this.files.set(s.path, null))
-        .finally(() => this.asking.delete(s.path));
+        .audioPcmFile(s.path, s.fx)
+        .then((r) => this.files.set(s.source, { file: r?.file ?? null, pending: !!r?.pending, at: performance.now() }))
+        .catch(() => this.files.set(s.source, { file: null, pending: false, at: performance.now() }))
+        .finally(() => this.asking.delete(s.source));
     }
+  }
+
+  /** Alguma fonte tocando com o som original enquanto a Voz recomendada é feita? */
+  fxPending(p: Project): boolean {
+    return this.planOf(p).segments.some((s) => !!s.fx && this.files.get(s.source)?.pending !== false);
   }
 
   /** Todo o som do projeto está pronto para o motor? */
   ready(p: Project): boolean {
     const plan = this.planOf(p);
     this.askFiles(plan);
-    return !!this.context() && plan.segments.every((s) => !!this.files.get(s.path));
+    return !!this.context() && plan.segments.every((s) => !!this.files.get(s.source)?.file);
   }
 
-  private blockKey = (path: string, b: number) => `${path}|${b}`;
+  private blockKey = (file: string, b: number) => `${file}|${b}`;
+  private fileOf = (source: string) => this.files.get(source)?.file ?? null;
 
-  private load(path: string, b: number): void {
-    const file = this.files.get(path);
-    const key = this.blockKey(path, b);
-    if (!file || this.blocks.has(key)) return;
+  private load(file: string, b: number): void {
+    const key = this.blockKey(file, b);
+    if (this.blocks.has(key)) return;
     this.blocks.set(key, 'loading');
     const a = b * BLOCK * 4;
     void fetch(mediaUrl(file), { headers: { Range: `bytes=${a}-${a + BLOCK * 4 - 1}` } })
@@ -131,17 +144,21 @@ class Engine {
       if (b <= a) continue;
       const s0 = Math.max(0, s.src0 + (a - s.tl0));
       const s1 = s.src0 + (b - s.tl0);
+      const file = this.fileOf(s.source);
+      if (!file) continue;
       for (let k = Math.floor(s0 / BLOCK); k * BLOCK < s1; k++) {
-        const blk = this.blocks.get(this.blockKey(s.path, k));
-        if (blk === undefined) this.load(s.path, k);
+        const blk = this.blocks.get(this.blockKey(file, k));
+        if (blk === undefined) this.load(file, k);
         if (blk === undefined || blk === 'loading') all = false;
       }
     }
     return all;
   }
 
-  private reader: PcmReader = (path, frame, n) => {
+  private reader: PcmReader = (source, frame, n) => {
     const out = new Int16Array(n * 2);
+    const file = this.fileOf(source);
+    if (!file) return out;
     for (let i = 0; i < n; ) {
       const f = frame + i;
       if (f < 0) {
@@ -151,7 +168,7 @@ class Engine {
       const k = Math.floor(f / BLOCK);
       const off = f - k * BLOCK;
       const len = Math.min(n - i, BLOCK - off);
-      const blk = this.blocks.get(this.blockKey(path, k));
+      const blk = this.blocks.get(this.blockKey(file, k));
       if (blk instanceof Int16Array) {
         const src = blk.subarray(off * 2, Math.min(blk.length, (off + len) * 2));
         out.set(src, i * 2);
@@ -216,6 +233,8 @@ class Engine {
     const ctx = this.ctx;
     if (!r || !ctx || !this.plan) return;
     const plan = this.plan;
+    // A Voz recomendada que ficar pronta entra no meio da reprodução.
+    this.askFiles(plan);
     // Já tocados saem da lista.
     r.sources = r.sources.filter((s) => s.at + CHUNK / SAMPLE_RATE > ctx.currentTime - 0.1);
     this.need(plan, r.nextFrame, BLOCK * 2);

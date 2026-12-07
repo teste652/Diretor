@@ -25,6 +25,7 @@ import {
   newId,
   trackForKind,
 } from './model';
+import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, sameGroup } from './keyframes';
 import { defaultProps, evalProp, propDef, sortedKeyframes } from './properties';
 import { MAX_RANGES, type TimeRange, planRemoveRanges, trimRipple } from './ripple';
@@ -127,7 +128,7 @@ export type Op =
   | { op: 'removeRanges'; ranges: TimeRange[] }
   | { op: 'updateTrack'; trackId: string; set: { hidden?: boolean; locked?: boolean; gainDb?: number; muted?: boolean } }
   /** Som do projeto: fader Geral (dB) e o som cruzado nas emendas (ms). */
-  | { op: 'setAudio'; set: { masterDb?: number; crossfadeMs?: number } }
+  | { op: 'setAudio'; set: { masterDb?: number; crossfadeMs?: number; voice?: Partial<VoiceSettings> } }
   | { op: 'renameProject'; name: string }
   | { op: 'setCanvas'; width: number; height: number; fps?: number }
   /** Macro: vira pontos de animação editáveis (setKeyframe) ao ser preparada. */
@@ -548,10 +549,11 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       break;
     case 'setAudio':
       if (!isObj(o.set)) push('invalid_param', 'set deve ser um objeto.');
-      else if (Object.keys(o.set).some((k) => k !== 'masterDb' && k !== 'crossfadeMs')) push('invalid_param', 'set do som aceita só masterDb e crossfadeMs.');
+      else if (Object.keys(o.set).some((k) => !['masterDb', 'crossfadeMs', 'voice'].includes(k))) push('invalid_param', 'set do som aceita só masterDb, crossfadeMs e voice.');
       else {
         if (o.set.masterDb !== undefined && (!isNum(o.set.masterDb) || o.set.masterDb < GAIN_MIN_DB || o.set.masterDb > GAIN_MAX_DB)) push('out_of_range', 'masterDb vai de −60 a +12.');
         if (o.set.crossfadeMs !== undefined && (!isNum(o.set.crossfadeMs) || o.set.crossfadeMs < 0 || o.set.crossfadeMs > CROSSFADE_MAX_MS)) push('out_of_range', 'crossfadeMs vai de 0 a 150.');
+        if (o.set.voice !== undefined) for (const m of voiceErrors(o.set.voice)) push('invalid_param', m);
       }
       break;
     case 'renameProject':
@@ -905,6 +907,7 @@ function applyPrimitive(p: Project, o: Op): void {
       p.audio = { ...(p.audio ?? DEFAULT_AUDIO) };
       if (o.set.masterDb !== undefined) p.audio.masterDb = Math.round(o.set.masterDb * 10) / 10;
       if (o.set.crossfadeMs !== undefined) p.audio.crossfadeMs = Math.round(o.set.crossfadeMs);
+      if (o.set.voice) p.audio.voice = { ...(p.audio.voice ?? DEFAULT_VOICE), ...o.set.voice };
       return;
     case 'renameProject':
       p.name = o.name.trim();
@@ -1001,7 +1004,7 @@ export function describeOp(o: Op): string {
     case 'updateTrack':
       return 'Editar faixa';
     case 'setAudio':
-      return o.set.crossfadeMs !== undefined ? `Som cruzado nas emendas: ${o.set.crossfadeMs} ms` : 'Volume geral';
+      return o.set.voice ? 'Voz recomendada' : o.set.crossfadeMs !== undefined ? `Som cruzado nas emendas: ${o.set.crossfadeMs} ms` : 'Volume geral';
     case 'renameProject':
       return 'Renomear projeto';
     case 'setCanvas':

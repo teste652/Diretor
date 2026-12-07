@@ -101,7 +101,8 @@ describe('motor de áudio', () => {
     const q = parseProject(raw);
     const c = q.clips[0];
     expect(c.kind === 'video' && c.props.volume.value).toBeCloseTo(-6.02, 2);
-    expect(q.audio).toEqual({ masterDb: 0, crossfadeMs: 60 });
+    expect(q.audio).toMatchObject({ masterDb: 0, crossfadeMs: 60 });
+    expect(q.audio.voice.on).toBe(false);
     expect(q.tracks[0].gainDb).toBe(0);
     expect(dbToLin(-60)).toBe(0);
   });

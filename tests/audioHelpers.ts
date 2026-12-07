@@ -7,6 +7,8 @@ import { audioSources, buildFfmpegArgs, type EncodeOptions, exportAudioFrames, f
 import type { Project } from '../src/core/model';
 import { pcmDecodeArgs } from '../src/core/waveform';
 import { mixToFfmpeg } from '../src/main/audioMix';
+import { processFx } from '../src/main/audioFx';
+import { fxKey } from '../src/core/audio/voice';
 
 export const FFMPEG: string =
   process.env.DIRETOR_FFMPEG ??
@@ -31,11 +33,25 @@ export function pcmFor(path: string): string {
   return out;
 }
 
+/** O PCM de cada fonte do projeto (com a Voz recomendada processada, quando ligada). */
+export async function sourceFiles(p: Project): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  for (const it of audioSources(p)) {
+    const base = pcmFor(it.path);
+    if (!it.fx) files.set(it.source, base);
+    else {
+      const out = `${it.path}-${fxKey(it.fx)}.pcm`;
+      if (!existsSync(out)) await processFx(FFMPEG, base, it.fx, out);
+      files.set(it.source, out);
+    }
+  }
+  return files;
+}
+
 /** Mixa o som do projeto num FLAC (como a exportação). null: sem som. */
 export async function mixFlac(p: Project, out: string, fps = p.settings.fps, range?: { start: number; end: number }): Promise<string | null> {
-  const paths = audioSources(p);
-  if (!paths.length) return null;
-  const files = new Map(paths.map((x) => [x, pcmFor(x)]));
+  if (!audioSources(p).length) return null;
+  const files = await sourceFiles(p);
   const span = exportAudioFrames(p, fps, range);
   const r = await mixToFfmpeg(FFMPEG, compileAudioPlan(p), files, span.frame0, span.frames, ['-c:a', 'flac', '-sample_fmt', 's32', '-y', '-f', 'flac', out]).done;
   if (r.code !== 0) throw new Error(r.stderr);
@@ -44,8 +60,7 @@ export async function mixFlac(p: Project, out: string, fps = p.settings.fps, ran
 
 /** Medida do volume pelo motor de áudio (a primeira passada do −14 LUFS). */
 export async function scanLoudness(p: Project, outArgs: string[]): Promise<string> {
-  const paths = audioSources(p);
-  const files = new Map(paths.map((x) => [x, pcmFor(x)]));
+  const files = await sourceFiles(p);
   const span = exportAudioFrames(p, p.settings.fps);
   const r = await mixToFfmpeg(FFMPEG, compileAudioPlan(p), files, span.frame0, span.frames, outArgs).done;
   return r.stderr;

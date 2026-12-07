@@ -5,6 +5,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_AUDIO, GAIN_MAX_DB, GAIN_MIN_DB, type Project, projectDuration, type VideoClip } from '../core/model';
 import { clipGain } from '../core/audio/plan';
+import { DENOISE, type Denoise, type VoiceSettings } from '../core/audio/voice';
+import { audioSources } from '../core/export';
 import { LOUDNESS_TARGET } from '../core/export';
 import { lufsBar } from '../core/waveform';
 import { exportQueue, useExportQueue } from './exportQueue';
@@ -14,6 +16,8 @@ import { fmtTime, playback, session, usePlayback, useSession } from './store';
 import { Icon, run } from './ui';
 import { WaveCanvas, type WavePiece } from './Wave';
 import { useWaves } from './waves';
+import { breaths, useBreaths } from './breaths';
+import type { BreathItem } from '../core/audio/breathCuts';
 
 type Loudness = { state: 'idle' | 'measuring' } | { state: 'done'; lufs: number | null } | { state: 'error'; message: string };
 
@@ -34,6 +38,7 @@ function useLoudness(p: Project): Loudness {
     }
     let id = 0;
     let alive = true;
+    setSt({ state: 'measuring' });
     const timer = setTimeout(() => {
       id = ++measureSeq;
       setSt({ state: 'measuring' });
@@ -67,11 +72,76 @@ export function AudioPage() {
       <section className="panel audio-main">
         <div className="audio-bar">
           <PlayButton />
+          <VoiceButtons project={view} />
           <span className="spacer" />
           <LoudnessMeter st={loud} />
         </div>
         <VoiceLane project={view} selected={s.selection.clipIds} />
+        <BreathReview project={view} />
       </section>
+    </div>
+  );
+}
+
+/** Andamento da Voz recomendada: quantos vídeos ainda estão sendo processados. */
+function useFxPending(p: Project): number {
+  const [list, setList] = useState<{ source: string; state: string }[]>([]);
+  useEffect(() => {
+    const off = window.diretor?.onAudioFx?.(setList);
+    return () => {
+      off?.();
+    };
+  }, []);
+  const want = new Set(audioSources(p).filter((s) => s.fx).map((s) => s.source));
+  return list.filter((x) => want.has(x.source) && (x.state === 'queued' || x.state === 'working')).length;
+}
+
+const setVoice = (v: Partial<VoiceSettings>, label = 'Voz recomendada') => run([{ op: 'setAudio', set: { voice: v } }], label);
+const DENOISE_LABEL: Record<Denoise, string> = { off: 'Não', leve: 'Leve', forte: 'Forte' };
+
+/** No alto: o botão Voz recomendada (um clique liga a cadeia toda) e o tirar ruído. */
+function VoiceButtons({ project }: { project: Project }) {
+  const v = (project.audio ?? DEFAULT_AUDIO).voice;
+  const pending = useFxPending(project);
+  return (
+    <div className="voice-buttons">
+      <button className={`btn ${v.on ? 'primary' : ''}`} onClick={() => setVoice({ on: !v.on })} title="Liga a limpeza da fala testada: tira graves e ruído, deixa a voz por igual, suaviza o “s” e dá presença. Cada parte pode ser desligada no mixer." data-testid="voice-toggle">
+        {v.on ? '✓ ' : ''}Voz recomendada
+      </button>
+      <label className="voice-denoise" title="Quanto ruído de fundo tirar (ventilador, rua, chiado). Forte pode deixar a voz um pouco metálica.">
+        <span>Tirar ruído:</span>
+        <select value={v.denoise} onChange={(e) => setVoice({ denoise: e.target.value as Denoise }, 'Tirar ruído')} data-testid="voice-denoise">
+          {DENOISE.map((d) => (
+            <option key={d} value={d}>
+              {DENOISE_LABEL[d]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <BreathButton project={project} />
+      {v.on && pending > 0 && (
+        <span className="voice-busy" data-testid="voice-busy" title="Enquanto isso, a prévia toca o som original; a exportação espera ficar pronto.">
+          Preparando a voz…
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** No mixer: a Voz recomendada e cada parte dela. */
+function VoiceSection({ project }: { project: Project }) {
+  const v = (project.audio ?? DEFAULT_AUDIO).voice;
+  const part = (k: 'highpass' | 'compressor' | 'deesser' | 'presence', label: string, note: string) => (
+    <Switch on={v[k]} disabled={!v.on} onChange={(x) => setVoice({ [k]: x })} label={label} note={note} testId={`voice-${k}`} />
+  );
+  return (
+    <div className="voice-section" data-testid="voice-section">
+      <Switch on={v.on} onChange={(x) => setVoice({ on: x })} label="Voz recomendada" note="A limpeza da fala que vai para a prévia e para o MP4." testId="voice-on" />
+      {part('highpass', 'Tirar graves (abaixo de 80 Hz)', 'Ronco, vento e ar-condicionado.')}
+      <Switch on={v.denoise !== 'off'} disabled={!v.on} onChange={(x) => setVoice({ denoise: x ? 'leve' : 'off' }, 'Tirar ruído')} label={`Tirar ruído${v.denoise === 'forte' ? ' (forte)' : v.denoise === 'leve' ? ' (leve)' : ''}`} note="Chiado e barulho de fundo constante." testId="voice-denoise-on" />
+      {part('compressor', 'Compressor (voz por igual)', 'O baixinho sobe e o alto desce.')}
+      {part('deesser', 'Suavizar o “s”', 'Tira o chiado do s e do x.')}
+      {part('presence', 'Presença na voz', 'A voz mais na frente, mais clara.')}
     </div>
   );
 }
@@ -205,6 +275,7 @@ function MixerPanel({ project }: { project: Project }) {
             ))}
         </select>
       </label>
+      <VoiceSection project={project} />
       <Switch
         on={q.prefs().loudness}
         onChange={(v) => exportQueue.setPrefs({ loudness: v })}
@@ -312,6 +383,7 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
           <div className="voice-wave" style={{ left: box.left }}>
             <WaveCanvas width={Math.max(1, box.width)} height={laneH} pieces={pieces} color="rgba(134,190,255,0.9)" testId="voice-wave" />
           </div>
+          <BreathMarks project={project} pps={pps} t0={t0} t1={t1} height={laneH} />
           <div className="voice-playhead" style={{ left: pb.time * pps }} />
         </div>
       </div>
@@ -325,3 +397,215 @@ function tickStepFor(pps: number): number {
   return 3600;
 }
 
+
+const fmtSecs = (s: number) => {
+  const neg = s < 0 ? '−' : '';
+  const a = Math.abs(s);
+  return a >= 60 ? `${neg}${Math.floor(a / 60)}:${String(Math.round(a % 60)).padStart(2, '0')}` : `${neg}${a.toFixed(2).replace('.', ',')} s`;
+};
+const KIND_LABEL = { breath: 'Respiração', pause: 'Pausa' } as const;
+
+/** O botão do alto: abre a revisão (e a análise) das respirações e pausas. */
+function BreathButton({ project }: { project: Project }) {
+  const b = useBreaths();
+  return (
+    <button
+      className={`btn ${b.isOpen() ? 'on' : ''}`}
+      onClick={() => (b.isOpen() ? b.close() : b.open(project))}
+      title="Acha as respirações (azul) e as pausas longas (cinza) na fala; você ouve, escolhe e corta todas de uma vez. A emenda fica com o som cruzado."
+      data-testid="breath-toggle"
+    >
+      Cortar respirações
+    </button>
+  );
+}
+
+/** Marcas na faixa Voz: respiração (azul) e pausa (cinza); listradas quando vão ser cortadas. */
+function BreathMarks({ project, pps, t0, t1, height }: { project: Project; pps: number; t0: number; t1: number; height: number }) {
+  const b = useBreaths();
+  if (!b.isOpen()) return null;
+  const items = b.items(project).filter((it) => it.t1 > t0 && it.t0 < t1);
+  return (
+    <>
+      {items.map((it) => (
+        <div
+          key={it.id}
+          className={`breath-mark ${it.kind} ${b.isCut(it) ? 'cut' : 'keep'} ${b.focus() === it.id ? 'focus' : ''}`}
+          style={{ left: it.cut[0] * pps, width: Math.max(3, (it.cut[1] - it.cut[0]) * pps), height }}
+          title={`${KIND_LABEL[it.kind]} (${Math.round(it.conf * 100)}%): ${b.isCut(it) ? 'vai ser cortada' : 'fica'}`}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            b.setFocus(it.id);
+            playback.seek(Math.max(0, it.t0 - 0.5));
+          }}
+          data-testid="breath-mark"
+        >
+          <span className="breath-tag">{it.kind === 'breath' ? 'resp.' : 'pausa'}</span>
+        </div>
+      ))}
+    </>
+  );
+}
+
+let listenTimer = 0;
+/** Toca de 1,5 s antes a 1 s depois de uma marca. */
+function listen(it: BreathItem): void {
+  clearInterval(listenTimer);
+  playback.seek(Math.max(0, it.t0 - 1.5));
+  playback.set({ playing: true });
+  const end = it.t1 + 1;
+  listenTimer = window.setInterval(() => {
+    const st = playback.get();
+    if (!st.playing || st.time >= end) {
+      clearInterval(listenTimer);
+      if (st.playing) playback.set({ playing: false });
+    }
+  }, 50);
+}
+
+/** A revisão: navegar, ouvir, manter ou cortar cada uma; o resumo; cortar as marcadas. */
+function BreathReview({ project }: { project: Project }) {
+  const b = useBreaths();
+  if (!b.isOpen()) return null;
+  const items = b.items(project);
+  const pending = b.pending(project);
+  const errors = b.errors(project);
+  const idx = Math.max(0, items.findIndex((it) => it.id === b.focus()));
+  const cur = items[idx];
+  const nBreath = items.filter((it) => it.kind === 'breath' && b.isCut(it)).length;
+  const nPause = items.filter((it) => it.kind === 'pause' && b.isCut(it)).length;
+  const { ops, saved } = b.ops(items);
+  const go = (i: number) => {
+    const it = items[Math.max(0, Math.min(items.length - 1, i))];
+    if (!it) return;
+    b.setFocus(it.id);
+    playback.seek(Math.max(0, it.t0 - 0.5));
+  };
+  const crossfade = (project.audio ?? DEFAULT_AUDIO).crossfadeMs;
+  const apply = () => {
+    if (!ops.length) return;
+    if (run(ops, `Cortar ${nBreath} respirações e ${nPause} pausas`)) b.setFocus(null);
+  };
+  return (
+    <div className="breath-review" data-testid="breath-review">
+      <div className="breath-bar">
+        {pending > 0 ? (
+          <span className="hint" data-testid="breath-busy">
+            Procurando respirações e pausas…
+          </span>
+        ) : !items.length ? (
+          <span className="hint">{errors.length ? `Não consegui analisar: ${errors[0]}` : 'Nenhuma respiração nem pausa longa entre as falas.'}</span>
+        ) : (
+          <>
+            <strong data-testid="breath-current">
+              {cur ? `${KIND_LABEL[cur.kind]} ${idx + 1} de ${items.length}` : ''}
+            </strong>
+            <button className="btn ghost icon" onClick={() => go(idx - 1)} title="Anterior" disabled={idx <= 0}>
+              ‹
+            </button>
+            <button className="btn ghost icon" onClick={() => go(idx + 1)} title="Próxima" disabled={idx >= items.length - 1} data-testid="breath-next">
+              ›
+            </button>
+            {cur && (
+              <>
+                <button className="btn" onClick={() => listen(cur)} data-testid="breath-listen">
+                  {Icon.play} Ouvir
+                </button>
+                <button className={`btn ${!b.isCut(cur) ? 'on' : ''}`} onClick={() => b.set(cur, 'keep')} data-testid="breath-keep">
+                  Manter
+                </button>
+                <button className={`btn ${b.isCut(cur) ? 'on' : ''}`} onClick={() => b.set(cur, 'cut')} data-testid="breath-cut">
+                  Cortar
+                </button>
+              </>
+            )}
+            <label className="field-row inline" title="Em cada emenda, o fim da frase e o começo da próxima tocam juntos por este tempo, cruzados: a fala não para seco.">
+              <span>Sobreposição</span>
+              <select value={crossfade} onChange={(e) => run([{ op: 'setAudio', set: { crossfadeMs: Number(e.target.value) } }], 'Sobreposição nas emendas')} data-testid="breath-overlap">
+                {[...new Set([0, 30, 60, 90, 120, 150, crossfade])]
+                  .sort((x, y) => x - y)
+                  .map((v) => (
+                    <option key={v} value={v}>
+                      {v} ms
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </>
+        )}
+      </div>
+      {items.length > 0 && (
+        <div className="breath-summary">
+          <span data-testid="breath-summary">
+            {nBreath} {nBreath === 1 ? 'respiração' : 'respirações'} · {nPause} {nPause === 1 ? 'pausa' : 'pausas'} · vídeo <strong>{fmtSecs(-saved)}</strong>
+          </span>
+          <span className="spacer" />
+          <button className="btn ghost" onClick={() => b.setAll(items, 'keep')}>
+            Manter todas
+          </button>
+          <button className="btn ghost" onClick={() => b.setAll(items, null)}>
+            Voltar às sugeridas
+          </button>
+          <button className="btn primary" disabled={!ops.length} onClick={apply} data-testid="breath-apply">
+            Cortar {nBreath + nPause} marcadas
+          </button>
+        </div>
+      )}
+      {cur && <SeamPreview project={project} item={cur} crossfade={crossfade} />}
+    </div>
+  );
+}
+
+/** Como fica a emenda: antes (com a respiração ou a pausa) e depois (as falas emendadas, com o som cruzado). */
+function SeamPreview({ project, item, crossfade }: { project: Project; item: BreathItem; crossfade: number }) {
+  const w = useWaves();
+  const c = project.clips.find((x) => x.id === item.clipId);
+  const m = c && c.kind === 'video' ? project.media.find((x) => x.id === c.mediaId) : undefined;
+  const peaks = m ? w.peaks(m.path) : undefined;
+  const W = 640;
+  const pad = 0.8;
+  const a = item.t0 - pad;
+  const z = item.t1 + pad;
+  const span = z - a;
+  const pps = W / span;
+  if (!c || c.kind !== 'video' || !peaks) return null;
+  const src = (t: number) => c.in + (t - c.start);
+  const before = [{ peaks, src0: src(a), src1: src(z), x: 0, w: W }];
+  const leftW = (item.cut[0] - a) * pps;
+  const rightW = (z - item.cut[1]) * pps;
+  const after = [
+    { peaks, src0: src(a), src1: src(item.cut[0]), x: 0, w: leftW },
+    { peaks, src0: src(item.cut[1]), src1: src(z), x: leftW, w: rightW },
+  ];
+  const removed = item.cut[1] - item.cut[0];
+  const hl0 = item.b0 ?? item.t0;
+  const hl1 = item.b1 ?? item.t1;
+  return (
+    <div className="seam" data-testid="seam-preview">
+      <h4>Como fica a emenda ({KIND_LABEL[item.kind].toLowerCase()})</h4>
+      <div className="seam-row">
+        <span className="seam-label">Antes</span>
+        <div className="seam-wave" style={{ width: W }}>
+          <WaveCanvas width={W} height={56} pieces={before} color="rgba(134,190,255,0.85)" />
+          <div className={`seam-hl ${item.kind}`} style={{ left: (hl0 - a) * pps, width: Math.max(2, (hl1 - hl0) * pps) }}>
+            <small>
+              {item.kind === 'breath' ? 'respiração' : 'pausa'} ({fmtSecs(hl1 - hl0)})
+            </small>
+          </div>
+        </div>
+      </div>
+      <div className="seam-row">
+        <span className="seam-label">Depois</span>
+        <div className="seam-wave" style={{ width: W }}>
+          <WaveCanvas width={W} height={56} pieces={after} color="rgba(134,190,255,0.85)" />
+          <div className="seam-x" style={{ left: leftW - (crossfade / 2000) * pps, width: Math.max(2, (crossfade / 1000) * pps) }}>
+            <small>× {crossfade} ms</small>
+          </div>
+          <div className="seam-saved" style={{ left: leftW + rightW + 6 }}>
+            {fmtSecs(-removed)}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

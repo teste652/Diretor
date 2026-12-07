@@ -63,9 +63,11 @@ export function hasAudio(p: Project): boolean {
   return compileAudioPlan(p).segments.length > 0;
 }
 
-/** Caminhos dos vídeos cujo som entra na mixagem. */
-export function audioSources(p: Project): string[] {
-  return [...new Set(compileAudioPlan(p).segments.map((s) => s.path))];
+/** O som que entra na mixagem: cada vídeo, com a cadeia da Voz recomendada quando ligada (uma vez por fonte). */
+export function audioSources(p: Project): { source: string; path: string; fx: string | null }[] {
+  const out = new Map<string, { source: string; path: string; fx: string | null }>();
+  for (const s of compileAudioPlan(p).segments) if (!out.has(s.source)) out.set(s.source, { source: s.source, path: s.path, fx: s.fx });
+  return [...out.values()];
 }
 
 const loudnormBase = () => `loudnorm=I=${LOUDNESS_TARGET.I}:TP=${LOUDNESS_TARGET.TP}:LRA=${LOUDNESS_TARGET.LRA}`;
