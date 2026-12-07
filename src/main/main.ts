@@ -10,6 +10,7 @@ import { bridgeFilePath } from '../shared/paths';
 import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, findCli, runAssistant, terminalScript } from './assistant';
 import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
+import { registerDownloader } from './downloader';
 import { type MoveResult, moveIntoPlace } from './replace';
 import { iniciarAtualizacao } from './updater';
 
@@ -36,6 +37,15 @@ function ffmpegPath(): string {
 const FFMPEG_MISSING = app.isPackaged
   ? 'Não encontrei o ffmpeg que vem com o Diretor. Instale o Diretor de novo (às vezes o antivírus apaga o ffmpeg.exe).'
   : 'Não encontrei o ffmpeg. Rode "npm install" de novo ou instale o ffmpeg e coloque no PATH (ou aponte a variável DIRETOR_FFMPEG para o ffmpeg.exe).';
+
+// Página Mídia e Baixar: o yt-dlp usa o mesmo ffmpeg do Diretor para juntar vídeo e áudio.
+const downloader = registerDownloader({
+  ffmpegPath: () => {
+    const p = ffmpegPath();
+    return p === 'ffmpeg' ? null : p;
+  },
+  getWindow: () => win,
+});
 
 function probe(path: string): Promise<ReturnType<typeof parseFfmpegProbe> | { error: string }> {
   return new Promise((resolve) => {
@@ -683,6 +693,7 @@ function createWindow(): void {
   // Fechar ou recarregar com mudanças não salvas: a interface segura (beforeunload) e aqui perguntamos.
   win.webContents.on('will-prevent-unload', (event) => {
     const exporting = jobs.size > 0;
+    const downloading = downloader.active();
     const choice = dialog.showMessageBoxSync(
       win!,
       exporting
@@ -695,15 +706,25 @@ function createWindow(): void {
             message: 'Uma exportação está em andamento.',
             detail: 'Se sair agora, ela será cancelada e o arquivo de destino não será alterado. Mudanças não salvas no projeto, se houver, também serão perdidas.',
           }
-        : {
-            type: 'question',
-            buttons: ['Sair sem salvar', 'Cancelar'],
-            defaultId: 1,
-            cancelId: 1,
-            title: 'Mudanças não salvas',
-            message: 'O projeto tem mudanças que ainda não foram salvas.',
-            detail: 'Se sair agora, elas serão perdidas. Para guardar, cancele e use Salvar (Ctrl+S). Ajustes num rascunho do Claude só ficam no projeto depois de Aceitar.',
-          },
+        : downloading
+          ? {
+              type: 'question',
+              buttons: ['Sair e cancelar os downloads', 'Continuar'],
+              defaultId: 1,
+              cancelId: 1,
+              title: 'Download em andamento',
+              message: downloading === 1 ? 'Um vídeo ainda está sendo baixado.' : `${downloading} vídeos ainda estão sendo baixados.`,
+              detail: 'Se sair agora, os downloads em andamento serão cancelados (o que já terminou fica na pasta). Mudanças não salvas no projeto, se houver, também serão perdidas.',
+            }
+          : {
+              type: 'question',
+              buttons: ['Sair sem salvar', 'Cancelar'],
+              defaultId: 1,
+              cancelId: 1,
+              title: 'Mudanças não salvas',
+              message: 'O projeto tem mudanças que ainda não foram salvas.',
+              detail: 'Se sair agora, elas serão perdidas. Para guardar, cancele e use Salvar (Ctrl+S). Ajustes num rascunho do Claude só ficam no projeto depois de Aceitar.',
+            },
     );
     if (choice === 0) event.preventDefault();
   });
@@ -711,17 +732,20 @@ function createWindow(): void {
     failPending('O editor recarregou. Chame a ferramenta de novo.');
     stopAllAi();
     void abortAllExports();
+    void downloader.stopAll();
   });
   win.webContents.on('render-process-gone', () => {
     failPending('A interface do editor fechou inesperadamente. Abra o editor e tente de novo.');
     stopAllAi();
     void abortAllExports();
+    void downloader.stopAll();
   });
   win.on('closed', () => {
     win = null;
     failPending('O editor foi fechado.');
     stopAllAi();
     void abortAllExports();
+    void downloader.stopAll();
   });
 }
 
@@ -762,10 +786,10 @@ app.on('window-all-closed', () => {
   app.quit();
 });
 
-// Sair no meio de uma exportação: espera o ffmpeg parar e o temporário sumir.
+// Sair no meio de uma exportação ou de um download: espera o ffmpeg (e o yt-dlp) parar e os temporários sumirem.
 app.on('will-quit', (event) => {
   clearAiImages();
-  if (!jobs.size) return;
+  if (!jobs.size && !downloader.active()) return;
   event.preventDefault();
-  void abortAllExports().finally(() => app.quit());
+  void Promise.all([abortAllExports(), downloader.stopAll()]).finally(() => app.quit());
 });

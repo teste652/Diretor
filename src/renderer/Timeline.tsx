@@ -171,16 +171,18 @@ export function Timeline() {
   // cortes, desfazer e rascunhos não tiram a pessoa do ponto onde está.
   const fitFor = useRef<FitKey | null>(null);
   const empty = view.clips.length === 0;
+  // Escondida (em outra tela, como Mídia e Baixar), a linha do tempo não tem largura: o ajuste fica para quando ela aparecer.
+  const shown = area.width > 0;
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el || el.clientWidth === 0) return;
     const next = { loads: s.loads, empty };
     if (shouldFit(fitFor.current, next)) {
       el.scrollLeft = 0;
       setPps(zoomBounds(total, el.clientWidth).fit);
     }
     fitFor.current = next;
-  }, [s.loads, empty, total]);
+  }, [s.loads, empty, total, shown]);
 
   // Limites novos (outra duração ou outra largura): o zoom que ficou fora deles volta para dentro.
   useEffect(() => {

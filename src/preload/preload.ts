@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { AiEvent, AiImage, AiKind } from '../main/assistant';
 import type { ConfigState, ConnectResult, McpEntry } from '../main/claudeDesktop';
+import type { CookieBrowser, DownloadMode, VideoInfo } from '../core/download';
+import type { DownloadEvent, ToolStatus } from '../main/downloader';
 
 const api = {
   openMediaDialog: (): Promise<string[]> => ipcRenderer.invoke('media:openDialog'),
@@ -43,6 +45,39 @@ const api = {
   },
   voiceDictate: (): Promise<{ ok?: boolean; error?: string }> => ipcRenderer.invoke('voice:dictate'),
   bridgeRespond: (id: number, result: unknown) => ipcRenderer.send('bridge:response', { id, result }),
+
+  // ---------- página Mídia e Baixar ----------
+  downloadStatus: (): Promise<ToolStatus & { defaultDir: string }> => ipcRenderer.invoke('download:status'),
+  /** Instala o baixador (na primeira vez) ou procura versão nova dele. */
+  downloadUpdate: (): Promise<{ ok: true; version: string | null; changed?: boolean } | { error: string }> => ipcRenderer.invoke('download:update'),
+  downloadAnalyze: (
+    url: string,
+    cookies: CookieBrowser | null,
+  ): Promise<{ ok: true; info: VideoInfo; analysisId: string | null; thumb: string | null } | { error: string; update?: boolean }> =>
+    ipcRenderer.invoke('download:analyze', { url, cookies }),
+  downloadStart: (o: {
+    id: string;
+    url: string;
+    analysisId: string | null;
+    mode: DownloadMode;
+    res: number | null;
+    dest: string;
+    cookies: CookieBrowser | null;
+    site: string;
+  }): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('download:start', o),
+  downloadCancel: (id: string): Promise<void> => ipcRenderer.invoke('download:cancel', id),
+  downloadChooseFolder: (current?: string): Promise<string | null> => ipcRenderer.invoke('download:chooseFolder', current),
+  readClipboardText: (): Promise<string> => ipcRenderer.invoke('clipboard:readText'),
+  onDownloadEvent: (fn: (msg: { id: string; ev: DownloadEvent }) => void) => {
+    const h = (_e: unknown, msg: { id: string; ev: DownloadEvent }) => fn(msg);
+    ipcRenderer.on('download:event', h);
+    return () => ipcRenderer.removeListener('download:event', h);
+  },
+  onDownloadTool: (fn: (s: ToolStatus) => void) => {
+    const h = (_e: unknown, s: ToolStatus) => fn(s);
+    ipcRenderer.on('download:tool', h);
+    return () => ipcRenderer.removeListener('download:tool', h);
+  },
 };
 
 export type DiretorApi = typeof api;

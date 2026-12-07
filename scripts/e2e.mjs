@@ -7,6 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { basename, join, resolve } from 'node:path';
 
@@ -1088,6 +1089,185 @@ check(
   JSON.stringify({ pedaços: `${before8.length} → ${after8.length}`, semBuraco: noHole, encurtou: shorter, pedaço: middle[2] - middle[1], marcado: marked8 }),
 );
 await page.keyboard.press('Escape');
+
+// ---------- Tela Mídia e Baixar ----------
+// Um servidor local faz o papel do site. O baixador é o yt-dlp de verdade: no CI, o Diretor o baixa do
+// GitHub (com o SHA-256 conferido) na primeira vez, como na casa da pessoa. Com DIRETOR_YTDLP, usa esse.
+const videoBytes = readFileSync(src);
+const site = createServer((req, res) => {
+  const path = decodeURIComponent(new URL(req.url, 'http://local').pathname);
+  if (path === '/video-teste.mp4') {
+    res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(videoBytes.length) });
+    return req.method === 'HEAD' ? res.end() : res.end(videoBytes);
+  }
+  if (path === '/lento.mp4') {
+    // Um download que levaria minutos (32 KB a cada 100 ms): para cancelar no meio.
+    const total = 40 * 1024 * 1024;
+    res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(total) });
+    if (req.method === 'HEAD') return res.end();
+    let sent = 0;
+    const timer = setInterval(() => {
+      if (res.destroyed || sent >= total) return clearInterval(timer);
+      const n = Math.min(32 * 1024, total - sent);
+      sent += n;
+      res.write(Buffer.alloc(n, 7));
+    }, 100);
+    req.on('close', () => clearInterval(timer));
+    return;
+  }
+  res.writeHead(404, { 'content-type': 'text/plain' });
+  res.end('não existe');
+});
+await new Promise((r) => site.listen(0, '127.0.0.1', r));
+const siteUrl = `http://127.0.0.1:${site.address().port}`;
+// Pasta com espaço e acentos, como "Vídeos" e "Área de Trabalho".
+const dlDir = join(out, 'baixados ação');
+mkdirSync(dlDir, { recursive: true });
+const dlItems = () => ev(() => window.__diretor.downloads.get().items);
+const ytRunning = () => {
+  if (process.platform === 'win32') {
+    const r = spawnSync('tasklist', ['/FI', 'IMAGENAME eq yt-dlp.exe', '/NH', '/FO', 'CSV'], { encoding: 'utf8' });
+    return (r.stdout || '').split('\n').filter((l) => /yt-dlp\.exe/i.test(l)).length;
+  }
+  // Só os do Diretor deste teste (a pasta dos pedaços vai na linha de comando deles).
+  const r = spawnSync('pgrep', ['-f', join(out, 'perfil-electron', 'baixando')], { encoding: 'utf8' });
+  return (r.stdout || '').split('\n').filter(Boolean).length;
+};
+const untilMs = async (cond, ms) => {
+  for (const end = Date.now() + ms; Date.now() < end; ) {
+    if (await cond()) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
+};
+const analyzeLink = async (url) => {
+  await page.fill('[data-testid=dl-url]', url);
+  await page.press('[data-testid=dl-url]', 'Enter');
+  // Na primeira vez o baixador é preparado (no CI, baixado do GitHub): pode levar mais.
+  await page.waitForSelector('[data-testid=dl-found], [data-testid=dl-error]', { timeout: 240_000 });
+  return ev(() => ({ title: document.querySelector('[data-testid=dl-title]')?.textContent ?? null, error: document.querySelector('[data-testid=dl-error]')?.textContent ?? null }));
+};
+const waitDone = (n) =>
+  page.waitForFunction(
+    (k) => {
+      const it = window.__diretor.downloads.get().items[0];
+      return window.__diretor.downloads.get().items.length >= k && ['done', 'error', 'cancelled'].includes(it.status) && !it.adding && (it.status !== 'done' || it.mode !== 'video' || !it.addToProject || it.added || it.addNote);
+    },
+    n,
+    { timeout: 180_000 },
+  );
+
+await ev(() => document.activeElement?.blur());
+await page.click('[data-testid=page-midia]');
+const onMedia = await ev(() => ({
+  page: window.__diretor.pages.get(),
+  shown: !!document.querySelector('[data-testid=media-page]'),
+  timeline: getComputedStyle(document.querySelector('.timeline')).display,
+  preview: getComputedStyle(document.querySelector('.preview')).display,
+  chat: getComputedStyle(document.querySelector('.chat-panel')).display,
+}));
+check(
+  'tela Mídia e Baixar: abre pela barra do alto, com o chat, sem a prévia e a linha do tempo',
+  onMedia.page === 'midia' && onMedia.shown && onMedia.timeline === 'none' && onMedia.preview === 'none' && onMedia.chat !== 'none',
+  JSON.stringify(onMedia),
+);
+// Fora da tela de edição, Espaço e Delete não mexem no projeto escondido (há um clipe selecionado).
+await ev(() => {
+  const s = window.__diretor.session;
+  s.setSelection({ clipIds: [s.project.clips.find((c) => c.kind === 'video').id] });
+  document.activeElement?.blur();
+});
+const clipsBeforeKeys = await ev(() => window.__diretor.session.project.clips.length);
+await page.keyboard.press('Space');
+await page.keyboard.press('Delete');
+const afterKeys = await ev(() => ({ n: window.__diretor.session.project.clips.length, playing: window.__diretor.playback.get().playing }));
+await page.keyboard.press('Shift+Digit2');
+const viaShortcut = await ev(() => window.__diretor.pages.get());
+await page.keyboard.press('Shift+Digit1');
+const backShortcut = await ev(() => window.__diretor.pages.get());
+check(
+  'teclas de edição só valem na tela de edição; Shift+1 e Shift+2 trocam de tela',
+  afterKeys.n === clipsBeforeKeys && !afterKeys.playing && viaShortcut === 'editar' && backShortcut === 'midia',
+  JSON.stringify({ clipes: `${clipsBeforeKeys} → ${afterKeys.n}`, tocando: afterKeys.playing, shift2: viaShortcut, shift1: backShortcut }),
+);
+
+// Projeto vazio: o vídeo baixado já entra na linha do tempo, e o projeto pega o formato dele.
+const beforeDownloads = await ev(() => window.__diretor.session.project);
+await ev(() => {
+  const s = window.__diretor.session;
+  s.load({ ...s.project, clips: [], media: [] }, null);
+});
+await ev((d) => window.__diretor.downloadsActions.updateSettings({ dest: d, mode: 'video', addToProject: true, cookies: null }), dlDir);
+const t5 = Date.now();
+const dlFound = await analyzeLink(`${siteUrl}/video-teste.mp4`);
+check('link analisado: o título aparece (o baixador é preparado na primeira vez)', dlFound.title === 'video-teste', `${JSON.stringify(dlFound)} em ${((Date.now() - t5) / 1000).toFixed(1)}s`);
+await shot('baixar-1-analisado');
+await page.click('[data-testid=dl-start]');
+await waitDone(1);
+const got = (await dlItems())[0];
+const gotProbe = got.path && existsSync(got.path) ? spawnSync(FFMPEG, ['-hide_banner', '-i', got.path], { encoding: 'utf8' }).stderr : '';
+const gotDur = /Duration: (\d+):(\d+):([\d.]+)/.exec(gotProbe);
+const gotSeconds = gotDur ? Number(gotDur[1]) * 3600 + Number(gotDur[2]) * 60 + Number(gotDur[3]) : 0;
+const inProject = await ev((p) => {
+  const pr = window.__diretor.session.project;
+  const m = pr.media.find((x) => x.path === p);
+  return { media: !!m, clip: !!m && pr.clips.some((c) => c.kind === 'video' && c.mediaId === m.id && c.start === 0), w: pr.settings.width, h: pr.settings.height };
+}, got.path);
+check(
+  'download de vídeo: MP4 na pasta escolhida (com acentos), inteiro, e já na linha do tempo do projeto vazio',
+  got.status === 'done' && got.path?.startsWith(dlDir) && got.path.endsWith('.mp4') && Math.abs(gotSeconds - 6) < 0.2 && inProject.media && inProject.clip && inProject.w === 1280 && inProject.h === 720,
+  JSON.stringify({ status: got.status, erro: got.error, arquivo: got.path, segundos: gotSeconds, projeto: inProject }),
+);
+await shot('baixar-2-pronto');
+
+// Só áudio do mesmo vídeo, na mesma pasta: vira MP3 e o MP4 baixado antes continua lá.
+await analyzeLink(`${siteUrl}/video-teste.mp4`);
+await page.click('[data-testid=dl-mode-audio]');
+await page.click('[data-testid=dl-start]');
+await waitDone(2);
+const mp3 = (await dlItems())[0];
+const mediaCount = await ev(() => window.__diretor.session.project.media.length);
+check(
+  'só áudio: MP3 na pasta, o vídeo baixado antes continua, e o MP3 não entra como vídeo no projeto',
+  mp3.status === 'done' && mp3.path?.endsWith('.mp3') && existsSync(mp3.path) && existsSync(got.path) && mediaCount === 1,
+  JSON.stringify({ status: mp3.status, erro: mp3.error, arquivo: mp3.path, videoAinda: existsSync(got.path), midias: mediaCount }),
+);
+await ev(() => window.__diretor.downloadsActions.updateSettings({ mode: 'video' }));
+
+// Link que não existe: erro em português, sem travar.
+const dlMissing = await analyzeLink(`${siteUrl}/nao-existe.mp4`);
+check('link que não existe: aviso em português', !!dlMissing.error && /indisponível/.test(dlMissing.error), JSON.stringify(dlMissing));
+
+// Cancelar no meio: o yt-dlp para, os pedaços somem e nada fica na pasta.
+await analyzeLink(`${siteUrl}/lento.mp4`);
+await page.click('[data-testid=dl-start]');
+const dlMoving = await untilMs(async () => {
+  const it = (await dlItems())[0];
+  return it.status === 'downloading' && (it.downloaded ?? 0) > 0;
+}, 60_000);
+const partsDir = join(out, 'perfil-electron', 'baixando');
+const partsDuring = existsSync(partsDir) ? readdirSync(partsDir).filter((f) => f !== 'analises').length : 0;
+await page.click('[data-testid=dl-cancel]');
+await page.waitForFunction(() => window.__diretor.downloads.get().items[0].status === 'cancelled', null, { timeout: 20_000 });
+const ytStopped = await untilMs(async () => ytRunning() === 0, 15_000);
+const partsAfter = existsSync(partsDir) ? readdirSync(partsDir).filter((f) => f !== 'analises').length : 0;
+const leftInDest = readdirSync(dlDir).filter((f) => f.startsWith('lento'));
+check(
+  'cancelar o download: o baixador para e não sobra nada pela metade',
+  dlMoving && partsDuring === 1 && ytStopped && partsAfter === 0 && leftInDest.length === 0,
+  JSON.stringify({ andando: dlMoving, pedaçosDurante: partsDuring, parou: ytStopped, pedaçosDepois: partsAfter, naPasta: leftInDest }),
+);
+await shot('baixar-3-lista');
+
+// O YouTube precisa de JavaScript: o yt-dlp acha o próprio Diretor como Node (com ELECTRON_RUN_AS_NODE).
+const ytBin = process.env.DIRETOR_YTDLP || join(out, 'perfil-electron', 'ferramentas', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+const jsr = spawnSync(ytBin, ['-v', '--ignore-config', '--js-runtimes', `node:${installed ?? electronPath}`], { encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+const jsLine = /JS runtimes: (.*)/.exec(`${jsr.stdout}\n${jsr.stderr}`)?.[1]?.trim() ?? '';
+check('YouTube: o yt-dlp usa o próprio Diretor para rodar JavaScript', /node-\d+/.test(jsLine), jsLine || (jsr.error?.message ?? jsr.stderr.slice(-300)));
+site.close();
+
+await page.click('[data-testid=page-editar]');
+await ev((p) => window.__diretor.session.load(p, null), beforeDownloads);
 
 // A exportação interrompida do fim precisa de vídeo: volta ao projeto dos cortes.
 await ev((p) => window.__diretor.session.load(p, null), cortesProject);

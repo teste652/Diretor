@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createProject, parseProject } from '../core/model';
 import { connectBridge } from './bridgeClient';
 import { ChatPanel } from './ChatPanel';
+import { analyze as analyzeLink, cancel as cancelDownload, downloads, enqueueCurrent, initDownloads, pendingCount, updateSettings as updateDownloadSettings } from './downloads';
 import { cancelExport, exportProject, isExporting } from './exporter';
+import { MediaPage } from './MediaPage';
 import { LeftPanel, importPaths } from './MediaPanel';
+import { PAGES, pages, usePage } from './pages';
 import { Preview, previewSettled, togglePlay } from './Preview';
 import { marks, playback, session, setCompare, useSession } from './store';
 import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtPlayhead, Timeline } from './Timeline';
@@ -53,11 +56,18 @@ type ExportState = { frame: number; total: number; slowAudio?: boolean; done?: s
 
 export function App() {
   const s = useSession();
+  const page = usePage();
   const [tab, setTab] = useState<'media' | 'props'>('media');
   const [exp, setExp] = useState<ExportState>(null);
   const cancel = useRef({ cancelled: false });
 
   useEffect(() => connectBridge(), []);
+  // Os downloads avisam o andamento em qualquer tela (a aba mostra quantos estão baixando).
+  useEffect(() => initDownloads(), []);
+  // Fora da tela de edição, o vídeo não fica tocando escondido.
+  useEffect(() => {
+    if (page !== 'editar' && playback.get().playing) playback.set({ playing: false });
+  }, [page]);
 
   // Seleção ou "ajustar" levam ao painel de propriedades.
   const selKey = s.selection.clipIds.join(',');
@@ -90,6 +100,15 @@ export function App() {
       }
       // Num campo de texto as teclas são do texto; um controle deslizante em foco (zoom, volume) não segura os atalhos.
       if (isTextEntry(el as HTMLInputElement)) return;
+      // Shift+1, Shift+2...: troca de tela (pelo código da tecla, que não muda com o layout do teclado).
+      const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
+      if (digit && e.shiftKey && !mod && !e.altKey) {
+        const target = pages.byKey(Number(digit));
+        if (target) (e.preventDefault(), pages.set(target));
+        return;
+      }
+      // As teclas de edição só valem na tela de edição (lá estão a prévia e a linha do tempo).
+      if (pages.get() !== 'editar') return;
       if (e.code === 'Space') (e.preventDefault(), togglePlay());
       else if (mod && key === 'z' && !e.shiftKey) (e.preventDefault(), session.undo());
       else if (mod && (key === 'y' || (e.shiftKey && key === 'z'))) (e.preventDefault(), session.redo());
@@ -124,7 +143,7 @@ export function App() {
   // Fechar/recarregar com mudanças não salvas ou exportando: o processo principal pergunta antes.
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (!session.dirty && !session.draftEdits && !isExporting()) return;
+      if (!session.dirty && !session.draftEdits && !isExporting() && !pendingCount()) return;
       e.preventDefault();
       e.returnValue = '';
     };
@@ -156,13 +175,14 @@ export function App() {
   };
 
   return (
-    <div className="app">
+    <div className={`app page-${page}`}>
       <div className="titlebar">
         <span className="brand">Diretor</span>
         {version && <span className="version" data-testid="app-version">{version}</span>}
+        <PageTabs />
         <span className="sep" />
         <span style={{ color: 'var(--muted)' }}>{Icon.folder}</span>
-        <div className="nodrag" style={{ width: 240 }}>
+        <div className="nodrag projname-box">
           <TextField value={s.project.name} onCommit={(v) => v.trim() && run([{ op: 'renameProject', name: v }], 'Renomear projeto')} />
         </div>
         <button className="btn ghost" onClick={newProject}>
@@ -183,7 +203,10 @@ export function App() {
         </button>
       </div>
 
-      <div className="main">
+      {/* As telas dividem o mesmo chat (à direita). A de edição fica montada mesmo escondida:
+          prévia, linha do tempo e zoom continuam onde estavam quando a pessoa volta. */}
+      <div className={`main on-${page}`}>
+        {page === 'midia' && <MediaPage />}
         <LeftPanel tab={tab} setTab={setTab} />
         <Preview />
         <ChatPanel />
@@ -246,4 +269,28 @@ export function App() {
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, importPaths, exportProject, cancelExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled };
+window.__diretor = { session, playback, importPaths, exportProject, cancelExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
+
+/** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
+function PageTabs() {
+  const page = usePage();
+  const d = useSyncExternalStore(downloads.subscribe, downloads.get);
+  const busy = d.items.filter((it) => it.status === 'starting' || it.status === 'downloading' || it.status === 'processing' || it.status === 'queued').length;
+  return (
+    <nav className="pages nodrag" aria-label="Telas">
+      {PAGES.map((p) => (
+        <button
+          key={p.id}
+          className={`page-tab ${page === p.id ? 'active' : ''}`}
+          data-testid={`page-${p.id}`}
+          title={`${p.hint} (Shift+${p.key})`}
+          onClick={() => pages.set(p.id)}
+        >
+          {p.id === 'midia' ? Icon.download : Icon.scissors}
+          {p.label}
+          {p.id === 'midia' && busy > 0 && <span className="page-badge">{busy}</span>}
+        </button>
+      ))}
+    </nav>
+  );
+}
