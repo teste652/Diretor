@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { type Clip, type Track, newId, projectDuration } from '../core/model';
+import { type Clip, type Project, type Track, newId, projectDuration } from '../core/model';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
 import { keyframeAt } from '../core/properties';
 import { snapToFrame } from '../core/time';
@@ -20,6 +20,7 @@ import {
   withOut,
   zoomBounds,
 } from './timelineLogic';
+import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
 
 type DragState =
@@ -403,6 +404,7 @@ export function Timeline() {
                   {t % 1 ? '' : fmtTime(t)}
                 </div>
               ))}
+              <CacheBars project={view} pps={pps} t0={t0} t1={t1} />
             </div>
             {LANES.map((l) => {
               const tr = l.kind === 'audio' ? trackOf('video') : trackOf(l.kind);
@@ -579,3 +581,41 @@ const ClipBlock = memo(function ClipBlock(props: {
     </>
   );
 });
+
+/**
+ * Faixas do cache de render, embaixo da régua: verde é trecho já renderizado (a
+ * prévia toca o arquivo pronto, liso); laranja é trecho pesado, com o botão
+ * Renderizar (ou o andamento, que cancela num clique).
+ */
+function CacheBars({ project, pps, t0, t1 }: { project: Project; pps: number; t0: number; t1: number }) {
+  const rc = useRenderCache();
+  const ranges = rc.ranges(project).filter((r) => r.end >= t0 && r.start <= t1);
+  const why = (r: CacheRange) => (r.reasons.length ? ` (${r.reasons.join(', ')})` : '');
+  return (
+    <>
+      {ranges.map((r) => {
+        const left = r.start * pps;
+        const width = Math.max(3, (r.end - r.start) * pps);
+        const title =
+          r.state === 'ready'
+            ? 'Trecho renderizado: tocando, a prévia mostra o arquivo pronto, liso. O vídeo exportado continua saindo do original.'
+            : `Trecho pesado${why(r)}: a prévia pode engasgar aqui. Renderizar prepara o trecho em segundo plano, no SSD.`;
+        return (
+          <div key={r.key} className={`cache-bar ${r.state}`} style={{ left, width }} title={title} data-testid={`cache-${r.state}`}>
+            {r.state !== 'ready' && (
+              <button
+                className="render-chip"
+                title={r.state === 'rendering' ? 'Renderizando o trecho. Clique para cancelar.' : title}
+                data-testid="render-chip"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => (r.state === 'rendering' ? void renderCache.cancel() : void renderCache.render(project, r.key))}
+              >
+                {r.state === 'rendering' ? `Renderizando ${Math.round((r.progress ?? 0) * 100)}%` : <>{Icon.play} Renderizar</>}
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}

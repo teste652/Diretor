@@ -119,7 +119,7 @@ if (installed) delete appEnv.DIRETOR_FFMPEG; // o app instalado tem de usar o ff
 const app = await _electron.launch({
   executablePath: installed ?? electronPath,
   // --no-sandbox só no Linux do contêiner (roda como root); no Windows o sandbox fica ligado.
-  args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu'],
+  args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
   env: appEnv,
 });
 const page = await app.firstWindow();
@@ -1657,6 +1657,157 @@ await ev(() => window.__diretor.exportQueue.clearFinished());
 
 await page.click('[data-testid=page-editar]');
 await ev((p) => window.__diretor.session.load(p, null), beforeDownloads);
+
+// ---------- Cache de render e compositor na placa de vídeo ----------
+// Dois vídeos Full HD, um por cima do outro de 1 s a 3 s (picture-in-picture), com um título. Sem os proxies,
+// o trecho é pesado: fica laranja na régua, com o botão Renderizar.
+const fhdA = join(out, 'cache fundo.mp4');
+const fhdB = join(out, 'cache janela.mp4');
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=30:duration=5', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=5', '-shortest', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', fhdA]);
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'smptebars=size=1920x1080:rate=30:duration=5', '-f', 'lavfi', '-i', 'sine=frequency=550:duration=5', '-shortest', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', fhdB]);
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.settings = { width: 1920, height: 1080, fps: 30 };
+  d.session.load(p, null);
+  d.proxies.setEnabled(false);
+});
+await ev((files) => window.__diretor.importPaths(files), [fhdA, fhdB]);
+await ev(() => {
+  const d = window.__diretor;
+  const [, b] = d.session.project.clips.filter((c) => c.kind === 'video');
+  d.session.dispatch([
+    { op: 'updateClip', clipId: b.id, set: { start: 1, duration: 2 } },
+    { op: 'setProperty', clipId: b.id, prop: 'scale', value: 0.4 },
+    { op: 'setProperty', clipId: b.id, prop: 'x', value: 520 },
+    { op: 'setProperty', clipId: b.id, prop: 'y', value: -260 },
+    { op: 'addClip', clip: { kind: 'title', id: 'ttl_cache', text: 'TRECHO PESADO', start: 0, duration: 5 } },
+  ]);
+  d.session.setSelection({ clipIds: [] });
+  d.playback.seek(1.5);
+});
+await settled();
+const cacheRanges = () => ev(() => window.__diretor.renderCache.ranges(window.__diretor.session.view).map((r) => ({ start: r.start, end: r.end, state: r.state, reasons: r.reasons, key: r.key, path: r.path ?? null })));
+const heavy0 = await cacheRanges();
+const chip0 = await page.textContent('[data-testid=render-chip]').catch(() => null);
+await shot('cache-1-pesado');
+await ev(() => window.__diretor.proxies.setEnabled(true));
+const withProxy = await page
+  .waitForFunction(() => window.__diretor.renderCache.ranges(window.__diretor.session.view).length === 0, null, { timeout: 60_000 })
+  .then(() => true)
+  .catch(() => false);
+await ev(() => window.__diretor.proxies.setEnabled(false));
+check(
+  'trecho pesado: dois vídeos Full HD ao mesmo tempo, sem as cópias leves, ficam laranja com o botão Renderizar (com elas, não pesam)',
+  heavy0.length === 1 && heavy0[0].start === 1 && heavy0[0].end === 3 && heavy0[0].state === 'heavy' && heavy0[0].reasons.includes('2 vídeos ao mesmo tempo') && /Renderizar/.test(chip0 ?? '') && withProxy,
+  JSON.stringify({ trechos: heavy0.map((r) => `${r.start}-${r.end} ${r.state} (${r.reasons.join(', ')})`), botao: chip0, comProxy: withProxy }),
+);
+
+// Renderizar: o trecho vira um MP4 leve (lado maior 960, com o som do trecho) na pasta dos proxies e fica verde.
+const cacheDir = join(out, 'perfil-electron', 'proxies');
+const tRender = Date.now();
+await page.click('[data-testid=render-chip]');
+const rendered = await page
+  .waitForFunction(() => !!document.querySelector('[data-testid=cache-ready]'), null, { timeout: 120_000 })
+  .then(() => true)
+  .catch(() => false);
+const renderSecs = (Date.now() - tRender) / 1000;
+const ready1 = await cacheRanges();
+const cacheFile = ready1[0]?.path ?? '';
+const cacheProbe = probeOf(cacheFile);
+const cacheDur = /Duration: 00:00:(\d+\.\d+)/.exec(cacheProbe)?.[1];
+await shot('cache-2-pronto');
+check(
+  'Renderizar: o trecho vira um MP4 leve na pasta dos proxies (960×540, com som, 2 s) e fica verde na régua',
+  rendered &&
+    ready1[0]?.state === 'ready' &&
+    samePath(join(cacheFile, '..'), cacheDir) &&
+    /render-[0-9a-f]{32}\.mp4$/.test(cacheFile) &&
+    /Video: h264.* 960x540/.test(cacheProbe) &&
+    /Audio: aac/.test(cacheProbe) &&
+    Math.abs(Number(cacheDur) - 2) < 0.1 &&
+    readdirSync(cacheDir).every((f) => !f.includes('.diretor-')),
+  JSON.stringify({ segundos: renderSecs.toFixed(1), arquivo: basename(cacheFile), duracao: cacheDur, video: /Video: [^\n]*/.exec(cacheProbe)?.[0]?.slice(0, 80) }),
+);
+
+// Tocando, a prévia compõe na placa de vídeo, entra no trecho verde (mostra o arquivo pronto) e sai dele de volta.
+await ev(() => window.__diretor.playback.seek(0.4));
+await settled();
+const usesGl = await ev(() => window.__diretor.previewState.usesGl());
+await ev(() => window.__diretor.playback.set({ playing: true }));
+const drawnBy = [];
+for (let i = 0; i < 40 && (await ev(() => window.__diretor.playback.get().playing)); i++) {
+  await page.waitForTimeout(100);
+  const [tt, by] = await ev(() => [window.__diretor.playback.get().time, window.__diretor.previewState.drawnBy]);
+  drawnBy.push(`${tt.toFixed(1)}:${by}`);
+  if (i === 14) await shot('cache-3-tocando');
+}
+await ev(() => window.__diretor.playback.set({ playing: false }));
+await settled();
+const byAt = (cond) => drawnBy.filter((x) => cond(Number(x.split(':')[0]))).map((x) => x.split(':')[1]);
+const live = usesGl ? 'gl' : '2d';
+check(
+  `tocando: a prévia compõe ${usesGl ? 'na placa de vídeo (WebGL)' : 'no canvas comum (sem WebGL aqui)'} e, no trecho verde, mostra o arquivo renderizado`,
+  byAt((t) => t > 1.3 && t < 2.7).filter((b) => b === 'cache').length >= 3 &&
+    byAt((t) => t < 0.9).every((b) => b === live) &&
+    byAt((t) => t > 3.3).length > 0 &&
+    byAt((t) => t > 3.3).every((b) => b === live),
+  drawnBy.join(' '),
+);
+
+// O compositor da placa desenha o mesmo quadro que o canvas comum (o da exportação).
+await ev(() => window.__diretor.playback.seek(1.5));
+await settled();
+const both = await ev(() => window.__diretor.compareCompositors(0.5));
+if (both) {
+  const glPng = join(out, 'compositor-placa.png');
+  const cpuPng = join(out, 'compositor-canvas.png');
+  writeFileSync(glPng, Buffer.from(both.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(both.cpu.split(',')[1], 'base64'));
+  const db = psnr(glPng, cpuPng);
+  check('compositor na placa de vídeo: o mesmo quadro do canvas comum (vídeos, janela e título)', db > 33, `${db.toFixed(1)} dB · ${both.gpu}`);
+} else skip('compositor na placa de vídeo igual ao canvas comum', 'sem WebGL neste sistema');
+
+// Mudou algo do trecho: volta a laranja (e o arquivo antigo não é usado). Desfazer: verde de novo, sem renderizar.
+await ev(() => {
+  const d = window.__diretor;
+  const [, b] = d.session.project.clips.filter((c) => c.kind === 'video');
+  d.session.dispatch([{ op: 'setProperty', clipId: b.id, prop: 'x', value: 400 }]);
+});
+const afterEdit = await cacheRanges();
+await ev(() => document.activeElement?.blur?.());
+await page.keyboard.press('Control+z');
+const afterUndo = await cacheRanges();
+check(
+  'mudar algo do trecho renderizado volta ele a laranja; desfazer volta a verde sem renderizar de novo',
+  afterEdit[0]?.state === 'heavy' && afterEdit[0].key !== ready1[0].key && afterUndo[0]?.state === 'ready' && afterUndo[0].key === ready1[0].key,
+  JSON.stringify({ depois: afterEdit.map((r) => r.state), desfeito: afterUndo.map((r) => r.state) }),
+);
+
+// Cancelar uma renderização no meio (clicando no andamento): nada fica pela metade na pasta.
+await ev(() => {
+  const d = window.__diretor;
+  const [, b] = d.session.project.clips.filter((c) => c.kind === 'video');
+  d.session.dispatch([{ op: 'setProperty', clipId: b.id, prop: 'y', value: 200 }]);
+});
+await page.click('[data-testid=render-chip]');
+const rendering = await page
+  .waitForFunction(() => /Renderizando/.test(document.querySelector('[data-testid=render-chip]')?.textContent ?? ''), null, { timeout: 10_000 })
+  .then(() => true)
+  .catch(() => false);
+await page.waitForTimeout(300);
+await page.click('[data-testid=render-chip]');
+const cancelledClean = await untilMs(
+  async () => (await cacheRanges())[0]?.state === 'heavy' && readdirSync(cacheDir).every((f) => !f.includes('.diretor-')) && readdirSync(cacheDir).filter((f) => f.startsWith('render-')).length === 1,
+  15_000,
+);
+check('cancelar a renderização no meio: o trecho continua laranja e nada fica pela metade na pasta', rendering && cancelledClean, JSON.stringify(readdirSync(cacheDir)));
+await ev(() => window.__diretor.proxies.setEnabled(true));
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
 
 // A exportação interrompida do fim precisa de vídeo: volta ao projeto dos cortes.
 await ev((p) => window.__diretor.session.load(p, null), cortesProject);

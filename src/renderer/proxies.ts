@@ -75,6 +75,11 @@ export const proxies = {
     const st = byPath.get(m.path);
     return enabled && st?.state === 'ready' && st.proxyPath && !broken.has(st.proxyPath) ? st.proxyPath : m.path;
   },
+  /** O proxy pronto, mesmo com a prévia no original (o cache de render parte dele: é mais rápido e sai em tamanho de prévia). */
+  readyPath(m: MediaItem): string {
+    const st = byPath.get(m.path);
+    return st?.state === 'ready' && st.proxyPath && !broken.has(st.proxyPath) ? st.proxyPath : m.path;
+  },
   /** Este arquivo é um proxy? */
   isProxyFile(path: string): boolean {
     for (const st of byPath.values()) if (st.proxyPath === path) return true;

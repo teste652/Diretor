@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type Clip, type Project, type VideoClip, findClip, projectDuration } from '../core/model';
 import type { Op } from '../core/operations';
-import { type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel } from '../core/previewQuality';
+import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
 import { evalClipProp } from '../core/properties';
 import { hitTest, isActiveAt, layoutText, renderFrame, sourceTime, videoRect, visibleClipsAt } from '../core/render';
+import { GLCompositor } from './glCompositor';
 import { proxies, useProxies } from './proxies';
+import { type CacheRange, renderCache } from './renderCache';
 import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompare, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
-import { SEEK_EPSILON, VideoPool, seekExact } from './video';
+import { mediaUrl, SEEK_EPSILON, VideoPool, seekExact } from './video';
 import { nextToPrefetch } from './videoSlots';
 
 export const previewPool: { current: VideoPool | null } = { current: null };
@@ -30,6 +32,79 @@ function droppedRatio(el: HTMLVideoElement | null): number {
   if (!prev) return 0;
   const total = q.totalVideoFrames - prev.total;
   return total > 0 ? Math.max(0, Math.min(1, (q.droppedVideoFrames - prev.dropped) / total)) : 0;
+}
+
+/**
+ * Compositor na placa de vídeo para a prévia tocando (null: sem WebGL, ou desligado). Criado na primeira vez que a
+ * prévia toca. `DIRETOR_GL=0` no armazenamento local desliga (para comparar).
+ */
+let gl: GLCompositor | null | undefined;
+function glCompositor(): GLCompositor | null {
+  if (gl === undefined) {
+    let off = false;
+    try {
+      off = localStorage.getItem('diretor.previa.gl') === 'off';
+    } catch {
+      /* sem armazenamento */
+    }
+    gl = off ? null : GLCompositor.create();
+  }
+  if (gl?.lost) gl = null;
+  return gl;
+}
+
+/** Quem desenhou o último quadro da prévia: o canvas comum, a placa de vídeo ou o trecho renderizado. */
+export const previewState: { drawnBy: '2d' | 'gl' | 'cache'; cacheKey: string | null; gpu: () => string | null; usesGl: () => boolean } = {
+  drawnBy: '2d',
+  cacheKey: null,
+  gpu: () => glCompositor()?.renderer ?? null,
+  usesGl: () => !!glCompositor(),
+};
+
+/** O vídeo de um trecho renderizado (um elemento só; trocar de trecho troca o arquivo). */
+const cachePlayer = {
+  el: null as HTMLVideoElement | null,
+  path: '',
+  open(path: string): HTMLVideoElement {
+    if (!this.el) {
+      this.el = document.createElement('video');
+      this.el.preload = 'auto';
+      this.el.playsInline = true;
+    }
+    if (this.path !== path) {
+      this.path = path;
+      this.el.src = mediaUrl(path);
+    }
+    return this.el;
+  },
+  pause(): void {
+    if (this.el && !this.el.paused) this.el.pause();
+  },
+};
+
+/**
+ * Para o teste de ponta a ponta: o quadro atual composto pelos dois caminhos (placa de vídeo e canvas comum), na
+ * escala `k`, como PNG. null se não há WebGL.
+ */
+export function compareCompositors(k = 0.5): { gl: string; cpu: string; gpu: string } | null {
+  const g = glCompositor();
+  const pool = previewPool.current;
+  if (!g || !pool) return null;
+  const p = shownProject();
+  const t = playback.get().time;
+  const w = Math.max(1, Math.round(p.settings.width * k));
+  const h = Math.max(1, Math.round(p.settings.height * k));
+  const opts = { getVideoFrame: (c: VideoClip) => pool.frame(c), scale: k };
+  const a = document.createElement('canvas');
+  a.width = w;
+  a.height = h;
+  if (!g.render(p, t, w, h, opts)) return null;
+  a.getContext('2d')!.drawImage(g.canvas, 0, 0);
+  const b = document.createElement('canvas');
+  b.width = w;
+  b.height = h;
+  renderFrame(b.getContext('2d')!, p, t, opts);
+  return { gl: a.toDataURL('image/png'), cpu: b.toDataURL('image/png'), gpu: g.renderer };
 }
 
 // Última sincronização da prévia parada (vídeos posicionados + quadro desenhado).
@@ -74,6 +149,9 @@ export function Preview() {
   // buscar ou carregar não faz desenhar enquanto outro vídeo ativo ainda está trocando. Parado: null.
   const framesGate = useRef<(() => boolean) | null>(null);
 
+  /** Tocando dentro de um trecho renderizado: o vídeo dele (o quadro já vem composto). */
+  const cached = useRef<{ el: HTMLVideoElement; range: CacheRange } | null>(null);
+
   const draw = useCallback(() => {
     const cv = canvasRef.current;
     const pool = previewPool.current;
@@ -89,11 +167,29 @@ export function Preview() {
       cv.height = ch;
     }
     const ctx = cv.getContext('2d')!;
-    renderFrame(ctx, p, time, {
-      getVideoFrame: (c) => pool.frame(c),
+    const opts = {
+      getVideoFrame: (c: VideoClip) => pool.frame(c),
       dragOffset: drag.current ? { clipId: drag.current.clipId, dx: drag.current.dx, dy: drag.current.dy } : null,
       scale: k,
-    });
+    };
+    const cache = playing ? cached.current : null;
+    if (cache && cache.el.readyState >= 2) {
+      // Trecho renderizado: o quadro pronto, esticado para o tamanho da prévia.
+      ctx.drawImage(cache.el, 0, 0, cw, ch);
+      previewState.drawnBy = 'cache';
+      previewState.cacheKey = cache.range.key;
+    } else {
+      // Tocando, a placa de vídeo compõe (se houver); parada, o mesmo caminho da exportação, quadro exato.
+      const g = playing ? glCompositor() : null;
+      if (g && g.render(p, time, cw, ch, opts)) {
+        ctx.drawImage(g.canvas, 0, 0);
+        previewState.drawnBy = 'gl';
+      } else {
+        renderFrame(ctx, p, time, opts);
+        previewState.drawnBy = '2d';
+      }
+      previewState.cacheKey = null;
+    }
     if (playing) meter.frame(performance.now(), Math.round(time * p.settings.fps));
   }, []);
 
@@ -185,6 +281,16 @@ export function Preview() {
       }
       return null;
     };
+    /** Deixa os vídeos do instante `at` parados no quadro certo (saída de um trecho renderizado). */
+    const prepareAt = (p: typeof view, at: number) => {
+      const active = activeVideos(p, at);
+      const protect = new Set(active.map((c) => c.id));
+      for (const c of active) {
+        const el = pool.element(c, p, protect);
+        if (!el || el.error || !el.paused || el.seeking) continue;
+        if (Math.abs(el.currentTime - sourceTime(c, at)) > 0.05) el.currentTime = sourceTime(c, at);
+      }
+    };
     // Cada vídeo que aparece (fora de faixa oculta, como no renderFrame) tem quadro (ou erro). Enquanto um
     // elemento busca ou carrega, o canvas fica com o último quadro bom em vez de piscar preto; um vídeo
     // escondido não segura os textos. Sem elemento (mídia fora do projeto), não há o que esperar.
@@ -203,13 +309,50 @@ export function Preview() {
         // O usuário clicou em outro ponto durante a reprodução.
         epoch = playback.epoch();
         anchor = { wall: now, t: playback.get().time };
-        sync(p, anchor.t, true);
+        // Num trecho renderizado, o arquivo dele busca o ponto exato (como ao entrar); fora, os vídeos do projeto.
+        if (renderCache.readyAt(p, anchor.t)) cached.current = null;
+        else sync(p, anchor.t, true);
       }
       let t = anchor.t + (now - anchor.wall) / 1000;
-      const vt = masterTime(p, t);
-      if (vt !== null && Math.abs(vt - t) < 0.5) {
-        t = vt;
-        anchor = { wall: now, t };
+      const cr = renderCache.readyAt(p, t);
+      if (cr?.path) {
+        // Trecho renderizado: o arquivo dele toca (imagem e som) e é o relógio; os vídeos do projeto descansam.
+        const el = cachePlayer.open(cr.path);
+        const entering = cached.current?.range.key !== cr.key;
+        cached.current = { el, range: cr };
+        if (entering) for (const e of pool.all()) if (!e.paused) e.pause();
+        el.volume = Math.max(0, Math.min(1, volumeRef.current));
+        const want = t - cr.start;
+        const off = Math.abs(el.currentTime - want);
+        if ((entering && off > 1 / p.settings.fps) || off > 0.3) el.currentTime = want;
+        if (el.paused) void el.play().catch(() => undefined);
+        if (!el.paused && !el.seeking && el.readyState >= 3) {
+          const ct = cr.start + el.currentTime;
+          if (Math.abs(ct - t) < 0.5) {
+            t = ct;
+            anchor = { wall: now, t };
+          }
+        }
+        // Perto do fim do trecho, os vídeos de depois já esperam no quadro certo.
+        if (cr.end - t < 1) prepareAt(p, cr.end);
+      } else {
+        if (cached.current) {
+          // Saiu do trecho renderizado: volta a compor ao vivo, dos vídeos já posicionados.
+          cachePlayer.pause();
+          cached.current = null;
+          sync(p, t, false);
+        }
+        const vt = masterTime(p, t);
+        if (vt !== null && Math.abs(vt - t) < 0.5) {
+          t = vt;
+          anchor = { wall: now, t };
+        }
+        // O próximo trecho renderizado: o arquivo já aberto no começo, para entrar sem esperar.
+        const nx = renderCache.nextReady(p, t, 1.5);
+        if (nx?.path) {
+          const el = cachePlayer.open(nx.path);
+          if (el.paused && !el.seeking && el.currentTime > 0.05) el.currentTime = 0;
+        }
       }
       const last = Math.max(0, projectDuration(p) - 1 / p.settings.fps);
       if (t >= last) {
@@ -218,14 +361,21 @@ export function Preview() {
         return;
       }
       playback.set({ time: t });
-      sync(p, t, false);
-      if (framesReady(p, t)) draw();
+      const cache = cached.current;
+      if (cache) {
+        if (cache.el.readyState >= 2 && !cache.el.seeking) draw();
+      } else {
+        sync(p, t, false);
+        if (framesReady(p, t)) draw();
+      }
       // A cada meio segundo: quadros novos desenhados, menos os que o vídeo descartou.
       if (now - lastMeasure >= 500) {
         lastMeasure = now;
-        const master = activeVideos(p, t)
-          .map((c) => pool.peek(c))
-          .find((el) => !!el && !el.paused) ?? null;
+        const master = cache
+          ? cache.el
+          : (activeVideos(p, t)
+              .map((c) => pool.peek(c))
+              .find((el) => !!el && !el.paused) ?? null);
         const drawn = meter.fps(now);
         const target = p.settings.fps;
         const shown = drawn === null ? null : Math.min(drawn, target) * (1 - droppedRatio(master));
@@ -237,11 +387,14 @@ export function Preview() {
             setLevel(next);
           }
         }
+        // Não acompanhou mesmo na qualidade mais leve que a pessoa aceita: o trecho fica laranja na régua.
+        const lightest = proxies.quality() !== 'auto' || autoLevel === 0.25;
+        if (!cache && lightest && shown !== null && meter.elapsed(now) >= AUTO_SETTLE_MS && shown < TOO_SLOW * target) renderCache.markSlow(p, t);
       }
       raf.current = requestAnimationFrame(tick);
     };
     framesGate.current = () => framesReady(shownProject(), playback.get().time);
-    sync(shownProject(), anchor.t, true);
+    if (!renderCache.readyAt(shownProject(), anchor.t)) sync(shownProject(), anchor.t, true);
     raf.current = requestAnimationFrame(tick);
     // Janela minimizada: o rAF para, então pausa tudo (o som não passa do ponto de corte).
     const onVisibility = () => {
@@ -254,6 +407,8 @@ export function Preview() {
       cancelAnimationFrame(raf.current);
       document.removeEventListener('visibilitychange', onVisibility);
       for (const el of pool.all()) el.pause();
+      cachePlayer.pause();
+      cached.current = null;
       session.setPlayhead(playback.get().time);
       setLiveFps(null);
     };

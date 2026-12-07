@@ -1,11 +1,13 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, shell } from 'electron';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { constants as osConstants, setPriority } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { buildFfmpegArgs, buildLoudnessScan, type LoudnessMeasure, parseFfmpegProbe, parseLoudness } from '../core/export';
 import { candidateName } from '../core/exportSettings';
+import { isRenderKey, renderFileName } from '../core/renderCache';
 import type { Project } from '../core/model';
 import type { Effort } from '../shared/aiModels';
 import { bridgeFilePath } from '../shared/paths';
@@ -52,10 +54,33 @@ const downloader = registerDownloader({
 });
 
 // Prévia leve: cópias de 540p dos vídeos, feitas em segundo plano, só para a prévia.
+const proxiesDir = () => join(app.getPath('userData'), 'proxies');
 const proxies = registerProxies({
   ffmpegPath,
   getWindow: () => win,
-  dir: () => join(app.getPath('userData'), 'proxies'),
+  dir: proxiesDir,
+});
+
+/**
+ * Trechos já renderizados (cache de render da prévia): devolve o arquivo de cada
+ * chave que existe. Marca o uso, para a limpeza do teto apagar primeiro os esquecidos.
+ */
+ipcMain.handle('renderCache:has', (_e, keys: unknown) => {
+  const out: Record<string, string> = {};
+  if (!Array.isArray(keys)) return out;
+  const now = new Date();
+  for (const key of keys.slice(0, 500)) {
+    if (!isRenderKey(key)) continue;
+    const file = join(proxiesDir(), renderFileName(key));
+    if (!existsSync(file)) continue;
+    try {
+      utimesSync(file, now, now);
+    } catch {
+      /* só serve para a ordem de limpeza */
+    }
+    out[key] = file;
+  }
+  return out;
 });
 
 function probe(path: string): Promise<ReturnType<typeof parseFfmpegProbe> | { error: string }> {
@@ -284,6 +309,8 @@ type ExportJob = {
   stopMove?: AbortController;
   /** Tela Exportar: se o destino aparecer até o fim, grava como "nome (1).mp4" em vez de substituir. */
   noReplace?: boolean;
+  /** Trecho do cache de render da prévia (fechar o Diretor não pergunta por ele). */
+  cache?: boolean;
 };
 const jobs = new Map<number, ExportJob>();
 let jobSeq = 0;
@@ -354,8 +381,23 @@ interface EncodeRequest {
   loudness: LoudnessMeasure | null;
 }
 
-ipcMain.handle('export:start', async (_e, { project, outPath, encode }: { project: Project; outPath?: string; encode?: EncodeRequest }) => {
+/** Cache de render da prévia: um trecho da linha do tempo gravado como MP4 leve, na pasta dos proxies. */
+interface CacheRequest {
+  key: string;
+  range: { start: number; end: number };
+}
+
+ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache }: { project: Project; outPath?: string; encode?: EncodeRequest; cache?: CacheRequest }) => {
   let file = outPath;
+  if (cache) {
+    if (!isRenderKey(cache.key) || !(cache.range?.end > cache.range?.start)) return { error: 'Trecho inválido.' };
+    try {
+      mkdirSync(proxiesDir(), { recursive: true });
+    } catch (e) {
+      return { error: `Não consegui criar a pasta do cache (${e instanceof Error ? e.message : String(e)}).` };
+    }
+    file = join(proxiesDir(), renderFileName(cache.key));
+  }
   if (!file) {
     const r = await dialog.showSaveDialog(win!, { title: 'Exportar MP4', defaultPath: `${project.name || 'video'}.mp4`, filters: [{ name: 'MP4', extensions: ['mp4'] }] });
     if (r.canceled || !r.filePath) return null;
@@ -385,7 +427,7 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode }: { projec
   const encoder = encode?.quickSync && (await detectQsv(ffmpegPath())) ? 'qsv' : 'x264';
   try {
     // Projeto que abre arquivos demais para a linha de comando: o erro já vem em pt-BR.
-    ({ args, script } = buildFfmpegArgs(project, tmpPath, scriptPath, encode ? { ...encode, encoder } : {}));
+    ({ args, script } = buildFfmpegArgs(project, tmpPath, scriptPath, encode ? { ...encode, encoder, ...(cache ? { range: cache.range } : {}) } : {}));
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e));
   }
@@ -400,8 +442,16 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode }: { projec
   } catch (e) {
     return fail(`Não consegui iniciar o ffmpeg: ${e instanceof Error ? e.message : String(e)}`);
   }
+  // O cache de render roda enquanto a pessoa edita: prioridade baixa, como os proxies.
+  if (cache && proc.pid) {
+    try {
+      setPriority(proc.pid, osConstants.priority.PRIORITY_BELOW_NORMAL);
+    } catch {
+      /* sem permissão: segue normal */
+    }
+  }
   // Da tela Exportar (com ajustes de saída): o nome foi escolhido livre e nunca substitui nada.
-  const job: ExportJob = { proc, outPath: file, tmpPath, scriptPath, stderr: '', exited: false, done: Promise.resolve(-1), noReplace: !!encode };
+  const job: ExportJob = { proc, outPath: file, tmpPath, scriptPath, stderr: '', exited: false, done: Promise.resolve(-1), noReplace: !!encode && !cache, cache: !!cache };
   job.done = new Promise<number>((res) => {
     proc.on('close', (code) => {
       job.exited = true;
@@ -482,6 +532,7 @@ ipcMain.handle('export:finish', async (_e, jobId: number, abandon?: boolean) => 
     return { ok: false, cancelled: true };
   }
   jobs.delete(jobId);
+  if (job.cache) proxies.evict();
   const name = basename(job.outPath);
   if ('error' in moved) {
     const where = moved.kept ? ` O vídeo pronto ficou em ${moved.kept} (renomeie para .mp4).` : '';
@@ -814,7 +865,7 @@ function createWindow(): void {
   else void win.loadFile(join(__dirname, '..', 'renderer', 'index.html'));
   // Fechar ou recarregar com mudanças não salvas: a interface segura (beforeunload) e aqui perguntamos.
   win.webContents.on('will-prevent-unload', (event) => {
-    const exporting = jobs.size > 0;
+    const exporting = [...jobs.values()].some((j) => !j.cache);
     const downloading = downloader.active();
     const choice = dialog.showMessageBoxSync(
       win!,

@@ -4,7 +4,8 @@
 import { useSyncExternalStore } from 'react';
 import { blendSpeed, DEFAULT_EXPORT_SETTINGS, type ExportSettings, type Platform } from '../core/exportSettings';
 import type { Project } from '../core/model';
-import { cancelExport, type ExportOutput, type ExportProgress, type ExportResult, exportProject, isExporting } from './exporter';
+import { cancelExport, type ExportOutput, type ExportProgress, type ExportResult, exporterBusy, exportProject, isExporting } from './exporter';
+import { renderCache } from './renderCache';
 import { showToast } from './ui';
 
 export type QueueState = 'waiting' | 'running' | 'done' | 'failed' | 'cancelled';
@@ -173,6 +174,8 @@ async function run(it: QueueItem): Promise<void> {
   update(it.id, { state: 'running', phase: 'checking', frame: 0, total: 1 });
   let r: ExportResult;
   try {
+    // Um trecho do cache de render sendo feito cede a vez: o vídeo da pessoa vem primeiro.
+    if (exporterBusy() === 'cache') await renderCache.cancel();
     r = await exportProject(it.project, {
       outPath: it.outPath,
       output: it.output,

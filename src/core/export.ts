@@ -3,7 +3,7 @@
 // arquivos originais, aparado e posicionado igual à linha do tempo
 // (exportAudio.ts). O grafo de filtros vai num arquivo de script, ao lado da saída.
 
-import { audioGraph, audioSegments } from './exportAudio';
+import { audioGraph, audioSegments, sliceSegments } from './exportAudio';
 import { type Project, projectDuration } from './model';
 import { SAMPLE_RATE } from './time';
 
@@ -16,6 +16,11 @@ export function exportDuration(p: Project): number {
 
 export function frameCount(p: Project, fps = p.settings.fps): number {
   return Math.max(1, Math.round(exportDuration(p) * fps));
+}
+
+/** Quadros de um trecho (cache de render). */
+export function rangeFrameCount(range: { start: number; end: number }, fps: number): number {
+  return Math.max(1, Math.round((range.end - range.start) * fps));
 }
 
 /** Volume no padrão das redes: −14 LUFS integrados e pico real até −1 dBTP. LRA alto: o ajuste fica num ganho só, sem comprimir. */
@@ -41,6 +46,8 @@ export interface EncodeOptions {
   audioBitrate?: number;
   /** Medida da primeira passada: a exportação acerta o volume para −14 LUFS. */
   loudness?: LoudnessMeasure | null;
+  /** Só este trecho da linha do tempo (s), com o som dele: o cache de render da prévia. */
+  range?: { start: number; end: number };
 }
 
 const loudnormBase = () => `loudnorm=I=${LOUDNESS_TARGET.I}:TP=${LOUDNESS_TARGET.TP}:LRA=${LOUDNESS_TARGET.LRA}`;
@@ -61,8 +68,10 @@ export function buildFfmpegArgs(p: Project, outPath: string, scriptPath: string,
   const H = enc.height ?? p.settings.height;
   const fps = enc.fps ?? p.settings.fps;
   const qsv = enc.encoder === 'qsv';
-  const total = frameCount(p, fps) / fps;
-  const audio = audioGraph(audioSegments(p), Math.round(total * SAMPLE_RATE), 1);
+  const range = enc.range;
+  const total = (range ? rangeFrameCount(range, fps) : frameCount(p, fps)) / fps;
+  const segs = range ? sliceSegments(audioSegments(p), Math.round(range.start * SAMPLE_RATE), Math.round(range.start * SAMPLE_RATE) + Math.round(total * SAMPLE_RATE)) : audioSegments(p);
+  const audio = audioGraph(segs, Math.round(total * SAMPLE_RATE), 1);
   const args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', fpsArg(fps), '-i', 'pipe:0'];
   for (const path of audio.inputs) args.push('-i', path);
   args.push('-filter_complex_script', scriptPath, '-map', '[vout]');

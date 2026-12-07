@@ -48,6 +48,21 @@ export function audioSegments(p: Project): AudioSegment[] {
   return out;
 }
 
+/**
+ * Só o som de [from, to) (em amostras), contado a partir de `from`: o cache de
+ * render grava um trecho da linha do tempo com o som daquele trecho.
+ */
+export function sliceSegments(segs: readonly AudioSegment[], from: number, to: number): AudioSegment[] {
+  const out: AudioSegment[] = [];
+  for (const s of segs) {
+    const a = Math.max(s.tl0, from);
+    const b = Math.min(s.tl0 + s.n, to);
+    if (b <= a) continue;
+    out.push({ ...s, tl0: a - from, src0: s.src0 + (a - s.tl0), n: b - a });
+  }
+  return out;
+}
+
 /** Faixas sem sobreposição: cada segmento vai para a primeira faixa cujo último fim é ≤ `tl0`; senão, abre uma faixa. */
 export function audioLanes(segs: AudioSegment[]): AudioSegment[][] {
   const lanes: AudioSegment[][] = [];
