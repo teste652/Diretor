@@ -16,6 +16,7 @@ import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
 import { registerDownloader } from './downloader';
 import { detectQsv } from './encoders';
+import { registerAudioCache } from './audioCache';
 import { registerProxies } from './proxies';
 import { type MoveResult, moveIntoPlace } from './replace';
 import { iniciarAtualizacao } from './updater';
@@ -59,6 +60,16 @@ const proxies = registerProxies({
   ffmpegPath,
   getWindow: () => win,
   dir: proxiesDir,
+});
+
+// Forma de onda de cada vídeo (tela Áudio e faixa Áudio), tirada uma vez em segundo plano.
+const audioCache = registerAudioCache({
+  ffmpegPath: () => {
+    const p = ffmpegPath();
+    return p || null;
+  },
+  getWindow: () => win,
+  dir: () => join(app.getPath('userData'), 'audio-cache'),
 });
 
 /**
@@ -965,7 +976,7 @@ app.on('will-quit', (event) => {
   // Uma medida de volume no meio: o ffmpeg dela não fica rodando sozinho.
   for (const proc of scans.values()) proc.kill();
   scans.clear();
-  if (!jobs.size && !downloader.active() && !proxies.active()) return;
+  if (!jobs.size && !downloader.active() && !proxies.active() && !audioCache.active()) return;
   event.preventDefault();
-  void Promise.all([abortAllExports(), downloader.stopAll(), proxies.stopAll()]).finally(() => app.quit());
+  void Promise.all([abortAllExports(), downloader.stopAll(), proxies.stopAll(), audioCache.stopAll()]).finally(() => app.quit());
 });

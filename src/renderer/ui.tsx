@@ -172,6 +172,7 @@ export const Icon = {
   sliders: I(<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4" />),
   chat: I(<path d="M4 5h16v11H9l-5 4z" />),
   code: I(<path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14" />),
+  wave: I(<path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0" />),
   volume: I(<><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M16.5 8.5a5 5 0 0 1 0 7" /></>),
   mute: I(<><path d="M4 9v6h4l5 4V5L8 9z" /><path d="m17 9 5 6M22 9l-5 6" /></>),
   text: I(<path d="M5 6V4h14v2M12 4v16M9 20h6" />),

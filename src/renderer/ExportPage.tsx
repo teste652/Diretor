@@ -375,7 +375,7 @@ export function ExportPage() {
   );
 }
 
-function Switch(p: { on: boolean; disabled?: boolean; onChange: (v: boolean) => void; label: string; note?: string; testId: string }) {
+export function Switch(p: { on: boolean; disabled?: boolean; onChange: (v: boolean) => void; label: string; note?: string; testId: string }) {
   return (
     <div className={`ex-switch ${p.disabled ? 'disabled' : ''}`}>
       <div className="ex-switch-text">

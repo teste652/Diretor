@@ -5,6 +5,7 @@ import type { ConfigState, ConnectResult, McpEntry } from '../main/claudeDesktop
 import type { CookieBrowser, DownloadMode, VideoInfo } from '../core/download';
 import type { DownloadEvent, ToolStatus } from '../main/downloader';
 import type { ProxyStatus } from '../main/proxies';
+import type { WaveStatus } from '../main/audioCache';
 import type { LoudnessMeasure } from '../core/export';
 
 /** Como codificar (tela Exportar): tamanho, fps, taxas, Quick Sync e a medida do volume. */
@@ -124,6 +125,17 @@ const api = {
     const h = (_e: unknown, s: ProxyStatus) => fn(s);
     ipcRenderer.on('proxy:event', h);
     return () => ipcRenderer.removeListener('proxy:event', h);
+  },
+
+  // ---------- tela Áudio ----------
+  /** Pede a forma de onda destes vídeos (as que faltam entram na fila) e devolve a situação de cada um. */
+  audioEnsure: (paths: string[]): Promise<WaveStatus[]> => ipcRenderer.invoke('audio:ensure', paths),
+  /** Os picos da forma de onda (pares mínimo/máximo, int8), ou null. */
+  audioPeaks: (path: string): Promise<Uint8Array | null> => ipcRenderer.invoke('audio:peaks', path),
+  onAudioEvent: (fn: (s: WaveStatus) => void) => {
+    const h = (_e: unknown, s: WaveStatus) => fn(s);
+    ipcRenderer.on('audio:event', h);
+    return () => ipcRenderer.removeListener('audio:event', h);
   },
 };
 
