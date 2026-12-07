@@ -23,6 +23,8 @@ export interface MoveOptions {
   waitsMs?: number[];
   /** Cancelar: para de tentar (entre tentativas) e não grava com outro nome. */
   signal?: AbortSignal;
+  /** Nunca substituir: se o destino já existe, grava direto como "nome (1).mp4" (tela Exportar). */
+  noReplace?: boolean;
 }
 
 /** Espera `ms`, ou menos se `signal` for abortado. Devolve false se foi abortado. */
@@ -53,8 +55,8 @@ export async function moveIntoPlace(tmp: string, dest: string, opts: MoveOptions
   const exists = opts.exists ?? existsSync;
   const waits = opts.waitsMs ?? RENAME_WAITS_MS;
   const { signal } = opts;
-  let last: unknown;
-  for (let i = 0; ; i++) {
+  let last: unknown = new Error('o arquivo já existe');
+  for (let i = 0; !(opts.noReplace && exists(dest)); i++) {
     if (signal?.aborted) return { cancelled: true };
     try {
       await rename(tmp, dest);

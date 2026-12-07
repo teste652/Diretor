@@ -18,7 +18,8 @@ export interface PropDef {
 
 export const PROPS: PropDef[] = [
   { name: 'x', label: 'Posição X', unit: 'px', min: -4000, max: 4000, default: 0, step: 1, kinds: ['video', 'title'] },
-  { name: 'y', label: 'Posição Y', unit: 'px', min: -4000, max: 4000, default: 0, step: 1, kinds: ['video', 'title'] },
+  // Na legenda, Y anda a partir da posição normal dela (embaixo): negativo sobe.
+  { name: 'y', label: 'Posição Y', unit: 'px', min: -4000, max: 4000, default: 0, step: 1, kinds: ['video', 'title', 'caption'] },
   { name: 'scale', label: 'Escala', unit: '×', min: 0, max: 10, default: 1, step: 0.01, kinds: ['video', 'title'] },
   { name: 'opacity', label: 'Opacidade', unit: '', min: 0, max: 1, default: 1, step: 0.01, kinds: ['video', 'title', 'caption'] },
 ];

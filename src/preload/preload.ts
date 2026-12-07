@@ -5,6 +5,18 @@ import type { ConfigState, ConnectResult, McpEntry } from '../main/claudeDesktop
 import type { CookieBrowser, DownloadMode, VideoInfo } from '../core/download';
 import type { DownloadEvent, ToolStatus } from '../main/downloader';
 import type { ProxyStatus } from '../main/proxies';
+import type { LoudnessMeasure } from '../core/export';
+
+/** Como codificar (tela Exportar): tamanho, fps, taxas, Quick Sync e a medida do volume. */
+export interface EncodeRequest {
+  width: number;
+  height: number;
+  fps: number;
+  videoBitrate: number;
+  audioBitrate: number;
+  quickSync: boolean;
+  loudness: LoudnessMeasure | null;
+}
 
 const api = {
   openMediaDialog: (): Promise<string[]> => ipcRenderer.invoke('media:openDialog'),
@@ -12,11 +24,21 @@ const api = {
   mediaExists: (path: string): Promise<boolean> => ipcRenderer.invoke('media:exists', path),
   openProject: (path?: string): Promise<{ path: string; json: unknown } | { error: string } | null> => ipcRenderer.invoke('project:open', path),
   saveProject: (project: unknown, path?: string): Promise<{ path: string } | { error: string } | null> => ipcRenderer.invoke('project:save', { project, path }),
-  exportStart: (project: unknown, outPath?: string) => ipcRenderer.invoke('export:start', { project, outPath }),
+  exportStart: (project: unknown, outPath?: string, encode?: EncodeRequest): Promise<{ jobId: number; outPath: string; encoder: 'x264' | 'qsv' } | { error: string } | null> =>
+    ipcRenderer.invoke('export:start', { project, outPath, encode }),
   exportFrame: (jobId: number, frame: Uint8Array): Promise<boolean> => ipcRenderer.invoke('export:frame', jobId, frame),
   exportFinish: (jobId: number, abandon?: boolean): Promise<{ ok: boolean; outPath?: string; error?: string; warning?: string; cancelled?: boolean }> =>
     ipcRenderer.invoke('export:finish', jobId, abandon),
   exportCancel: (jobId: number) => ipcRenderer.invoke('export:cancel', jobId),
+  // ---------- tela Exportar ----------
+  exportEncoders: (): Promise<{ qsv: boolean }> => ipcRenderer.invoke('export:encoders'),
+  exportDefaultDir: (): Promise<string> => ipcRenderer.invoke('export:defaultDir'),
+  exportChooseDir: (current?: string): Promise<string | null> => ipcRenderer.invoke('export:chooseDir', current),
+  /** Caminho livre na pasta; `alt` (o formato) entra no nome quando ele já existe. */
+  exportFreePath: (dir: string, name: string, taken: string[], alt?: string): Promise<{ path: string } | { error: string }> => ipcRenderer.invoke('export:freePath', dir, name, taken, alt),
+  exportLoudness: (reqId: number, project: unknown, fps: number): Promise<{ measure: LoudnessMeasure | null } | { error: string } | { cancelled: true }> =>
+    ipcRenderer.invoke('export:loudness', reqId, project, fps),
+  exportLoudnessCancel: (reqId: number): Promise<boolean> => ipcRenderer.invoke('export:loudnessCancel', reqId),
   appInfo: (): Promise<{ version: string; packaged: boolean; ffmpeg: string; mcp: McpEntry; bridgeFile: string; platform: string }> => ipcRenderer.invoke('app:info'),
   /** fresh: conferir agora se o Claude Desktop está aberto, sem usar a resposta dos últimos segundos. */
   claudeStatus: (fresh?: boolean): Promise<{ configs: ConfigState[]; serverFound: boolean; claudeRunning: boolean | null }> =>

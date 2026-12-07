@@ -275,7 +275,7 @@ export function Preview() {
       return;
     }
     session.setSelection({ clipIds: [hit.id] });
-    if (hit.kind === 'caption' || session.view.tracks.find((t) => t.id === hit.trackId)?.locked) return;
+    if (session.view.tracks.find((t) => t.id === hit.trackId)?.locked) return;
     drag.current = { clipId: hit.id, sx: x, sy: y, dx: 0, dy: 0 };
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
   };
@@ -294,12 +294,14 @@ export function Preview() {
     if (!c) return;
     const t = playback.get().time - c.start;
     const ops: Op[] = [];
-    for (const [prop, delta] of [['x', d.dx], ['y', d.dy]] as const) {
+    // A legenda fica sempre centralizada: arrastar só muda a altura dela.
+    for (const [prop, delta] of [['x', c.kind === 'caption' ? 0 : d.dx], ['y', d.dy]] as const) {
       if (!delta) continue;
       const v = Math.round(evalClipProp(c, prop, playback.get().time) + delta);
       if (c.props[prop]?.keyframes.length) ops.push({ op: 'setKeyframe', clipId: c.id, prop, t: Math.min(Math.max(t, 0), c.duration), v });
       else ops.push({ op: 'setProperty', clipId: c.id, prop, value: v });
     }
+    if (!ops.length) return draw();
     run(ops, 'Mover na prévia');
   };
 

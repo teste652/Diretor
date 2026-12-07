@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createProject, parseProject } from '../core/model';
 import { connectBridge } from './bridgeClient';
 import { ChatPanel } from './ChatPanel';
 import { initProxies, proxies } from './proxies';
 import { analyze as analyzeLink, cancel as cancelDownload, downloads, enqueueCurrent, initDownloads, pendingCount, updateSettings as updateDownloadSettings } from './downloads';
 import { cancelExport, exportProject, isExporting } from './exporter';
+import { ExportPage, queueExport } from './ExportPage';
+import { exportQueue, useExportQueue } from './exportQueue';
 import { MediaPage } from './MediaPage';
 import { LeftPanel, importPaths } from './MediaPanel';
 import { PAGES, pages, usePage } from './pages';
@@ -53,14 +55,10 @@ function newProject() {
   playback.seek(0);
 }
 
-type ExportState = { frame: number; total: number; slowAudio?: boolean; done?: string; warning?: string; error?: string } | null;
-
 export function App() {
   const s = useSession();
   const page = usePage();
   const [tab, setTab] = useState<'media' | 'props'>('media');
-  const [exp, setExp] = useState<ExportState>(null);
-  const cancel = useRef({ cancelled: false });
 
   useEffect(() => connectBridge(), []);
   // Os downloads avisam o andamento em qualquer tela (a aba mostra quantos estão baixando).
@@ -146,7 +144,7 @@ export function App() {
   // Fechar/recarregar com mudanças não salvas ou exportando: o processo principal pergunta antes.
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (!session.dirty && !session.draftEdits && !isExporting() && !pendingCount()) return;
+      if (!session.dirty && !session.draftEdits && !isExporting() && !exportQueue.busy() && !pendingCount()) return;
       e.preventDefault();
       e.returnValue = '';
     };
@@ -165,16 +163,10 @@ export function App() {
     window.diretor?.appInfo().then((i) => i.packaged && setVersion(i.version), () => undefined);
   }, []);
 
-  const doExport = async () => {
-    if (s.openProposal?.status === 'active' && !confirm('Há um rascunho pendente. A exportação usa só o que já foi aceito. Continuar?')) return;
-    cancel.current = { cancelled: false };
-    const project = session.project;
-    // Até o motor de áudio novo, o som de muitos pedaços pode levar minutos a mais para ficar pronto.
-    const slowAudio = project.clips.filter((c) => c.kind === 'video').length > 300;
-    setExp({ frame: 0, total: 1, slowAudio });
-    const r = await exportProject(project, { onProgress: (p) => setExp({ ...p, slowAudio }), signal: cancel.current });
-    if (r.cancelled) return setExp(null);
-    setExp((e) => ({ ...(e ?? { frame: 0, total: 1 }), done: r.ok ? r.outPath : undefined, warning: r.ok ? r.warning : undefined, error: r.ok ? undefined : r.error }));
+  // O Exportar do alto leva à tela Exportar (formatos, fila); nela, exporta com os ajustes escolhidos.
+  const doExport = () => {
+    if (pages.get() === 'exportar') window.dispatchEvent(new Event('diretor:export-now'));
+    else pages.set('exportar');
   };
 
   return (
@@ -201,7 +193,7 @@ export function App() {
           {s.dirty || s.draftEdits ? 'não salvo' : s.filePath ? 'salvo' : ''}
         </span>
         <span className="spacer" />
-        <button className="btn primary" onClick={doExport} disabled={!s.project.clips.length}>
+        <button className="btn primary" onClick={doExport} disabled={!s.project.clips.length} data-testid="export-top">
           {Icon.export} Exportar
         </button>
       </div>
@@ -210,6 +202,7 @@ export function App() {
           prévia, linha do tempo e zoom continuam onde estavam quando a pessoa volta. */}
       <div className={`main on-${page}`}>
         {page === 'midia' && <MediaPage />}
+        {page === 'exportar' && <ExportPage />}
         <LeftPanel tab={tab} setTab={setTab} />
         <Preview />
         <ChatPanel />
@@ -217,68 +210,22 @@ export function App() {
 
       <Timeline />
       <ToastHost />
-
-      {exp && (
-        <div className="modal-bg">
-          <div className="modal">
-            <h3 style={{ marginTop: 0 }}>{exp.done ? 'Exportação concluída' : exp.error ? 'Falha na exportação' : 'Exportando MP4…'}</h3>
-            {!exp.done && !exp.error && (
-              <>
-                <div className="progress">
-                  <div style={{ width: `${(exp.frame / exp.total) * 100}%` }} />
-                </div>
-                <p className="hint">
-                  {exp.frame >= exp.total ? 'Finalizando e gravando o MP4…' : `Quadro ${exp.frame} de ${exp.total}.`} Tudo é processado no seu computador.
-                </p>
-                {exp.slowAudio && <p className="hint">Com muitos cortes, o som pode levar alguns minutos a mais para ficar pronto.</p>}
-                <button
-                  className="btn"
-                  onClick={() => {
-                    cancel.current.cancelled = true;
-                    void cancelExport();
-                  }}
-                >
-                  Cancelar
-                </button>
-              </>
-            )}
-            {exp.done && (
-              <>
-                {exp.warning && <p style={{ color: 'var(--warn)', fontSize: 12.5 }}>{exp.warning}</p>}
-                <p className="hint" style={{ wordBreak: 'break-all' }}>{exp.done}</p>
-                <div className="row">
-                  <button className="btn primary" onClick={() => window.diretor?.showItem(exp.done!)}>
-                    Mostrar na pasta
-                  </button>
-                  <button className="btn" onClick={() => setExp(null)}>
-                    Fechar
-                  </button>
-                </div>
-              </>
-            )}
-            {exp.error && (
-              <>
-                <pre style={{ whiteSpace: 'pre-wrap', color: 'var(--danger)', fontSize: 12 }}>{exp.error}</pre>
-                <button className="btn" onClick={() => setExp(null)}>
-                  Fechar
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, importPaths, exportProject, cancelExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {
   const page = usePage();
   const d = useSyncExternalStore(downloads.subscribe, downloads.get);
   const busy = d.items.filter((it) => it.status === 'starting' || it.status === 'downloading' || it.status === 'processing' || it.status === 'queued').length;
+  // Exportando: a aba mostra o andamento do vídeo que está saindo (de qualquer tela).
+  const q = useExportQueue();
+  const run = q.running();
+  const exporting = run ? `${Math.floor((run.frame / Math.max(1, run.total)) * 100)}%` : q.busy() ? '…' : null;
   return (
     <nav className="pages nodrag" aria-label="Telas">
       {PAGES.map((p) => (
@@ -289,9 +236,14 @@ function PageTabs() {
           title={`${p.hint} (Shift+${p.key})`}
           onClick={() => pages.set(p.id)}
         >
-          {p.id === 'midia' ? Icon.download : Icon.scissors}
+          {p.id === 'midia' ? Icon.download : p.id === 'exportar' ? Icon.export : Icon.scissors}
           {p.label}
           {p.id === 'midia' && busy > 0 && <span className="page-badge">{busy}</span>}
+          {p.id === 'exportar' && exporting && (
+            <span className="page-badge" data-testid="export-badge">
+              {exporting}
+            </span>
+          )}
         </button>
       ))}
     </nav>

@@ -18,6 +18,7 @@ const bridgeFile = join(dir, 'bridge.json');
 const session = new EditorSession();
 let close: () => void;
 let client: Client;
+const exportCalls: { m: string; p: unknown }[] = [];
 
 const waitersOf = (s: EditorSession) => (s as unknown as { waiters: unknown[] }).waiters.length;
 async function until(cond: () => boolean, ms = 3000) {
@@ -36,7 +37,10 @@ beforeAll(async () => {
   execSync('node scripts/build-main.mjs', { stdio: 'ignore' });
   session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 't1', text: 'EM MOVIMENTO', duration: 5 } }]);
   session.setSelection({ clipIds: ['t1'] });
-  const b = await startBridge(bridgeFile, (m, p, signal) => handleBridge(session, m, p, signal));
+  // Exportar mora na interface do editor (fila e ffmpeg): aqui só se confere o que chega a ela.
+  const b = await startBridge(bridgeFile, (m, p, signal) =>
+    m === 'export_video' || m === 'export_status' ? Promise.resolve((exportCalls.push({ m, p }), { queued: true })) : handleBridge(session, m, p, signal),
+  );
   close = b.close;
   client = new Client({ name: 'teste', version: '1.0.0' });
   await client.connect(
@@ -52,7 +56,23 @@ afterAll(async () => {
 describe('servidor MCP', () => {
   it('lista as ferramentas', async () => {
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(['cancel_proposal', 'editor_status', 'get_context', 'get_proposal', 'propose_edit']);
+    expect(tools.map((t) => t.name).sort()).toEqual(['cancel_proposal', 'editor_status', 'export_status', 'export_video', 'get_context', 'get_proposal', 'propose_edit']);
+  });
+
+  it('exportar: o pedido chega ao editor como foi feito; formato que não existe nem chega', async () => {
+    expect(await tool('export_video', { format: 'youtube', quality: 'media', name: 'Vídeo do dia' })).toEqual({ queued: true });
+    expect(exportCalls.at(-1)).toEqual({ m: 'export_video', p: { format: 'youtube', quality: 'media', name: 'Vídeo do dia' } });
+    await tool('export_status');
+    expect(exportCalls.at(-1)?.m).toBe('export_status');
+    const n = exportCalls.length;
+    let refused = false;
+    try {
+      refused = !!((await client.callTool({ name: 'export_video', arguments: { format: 'tiktok' } })) as { isError?: boolean }).isError;
+    } catch {
+      refused = true;
+    }
+    expect(refused).toBe(true);
+    expect(exportCalls.length).toBe(n);
   });
 
   it('a ajuda das operações ensina a dividir e a apagar trechos', async () => {

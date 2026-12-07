@@ -1482,6 +1482,179 @@ check(
 );
 dropIfOk(tallOut, tallExp.ok);
 
+// ---------- Tela Exportar: formatos, áreas seguras, fila, volume, Quick Sync e pedido pelo chat ----------
+// O projeto em pé (1080x1920) com 2 s de vídeo e uma legenda na posição normal dela (embaixo, a 90% da altura).
+const probeOf = (file) => (file && existsSync(file) ? spawnSync(FFMPEG, ['-hide_banner', '-i', file], { encoding: 'utf8' }).stderr : '');
+const lufsOf = (file) => {
+  const r = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', file, '-map', '0:a:0', '-af', 'ebur128', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+  const m = /I:\s*(-?[\d.]+) LUFS\s*\n\s*Threshold/.exec(r.slice(r.lastIndexOf('Summary:')));
+  return m ? Number(m[1]) : null;
+};
+const exportDir = join(out, 'Vídeos exportados');
+const exportLeft = () => (existsSync(exportDir) ? readdirSync(exportDir).filter((f) => f.includes('.diretor-')) : []);
+await page.click('[data-testid=page-editar]');
+await ev(() => {
+  const d = window.__diretor;
+  const v = d.session.project.clips.find((c) => c.kind === 'video');
+  d.session.dispatch([
+    { op: 'updateClip', clipId: v.id, set: { duration: 2 } },
+    { op: 'addClip', clip: { kind: 'caption', id: 'cap_exp', text: 'legenda lá embaixo', start: 0, duration: 2 } },
+  ]);
+  d.session.setSelection({ clipIds: [] });
+  d.playback.seek(1);
+});
+// A pasta escolhida na tela fica lembrada; aqui, uma dentro da saída do teste.
+await ev((dir) => window.__diretor.exportQueue.setPrefs({ dir, platform: 'tiktok', quality: 'alta', loudness: true, quickSync: true }), exportDir);
+await ev(() => document.activeElement?.blur?.());
+await page.keyboard.press('Shift+Digit6');
+const onExportPage = await page
+  .waitForSelector('[data-testid=export-page]', { timeout: 5000 })
+  .then(() => true)
+  .catch(() => false);
+const exp0 = await ev(() => ({
+  vertical: document.querySelector('[data-testid=export-preset-vertical]')?.getAttribute('aria-pressed'),
+  summary: document.querySelector('[data-testid=export-summary]')?.textContent ?? '',
+  estimate: document.querySelector('[data-testid=export-estimate]')?.textContent ?? '',
+  covered: document.querySelector('[data-testid=export-covered]')?.textContent ?? '',
+}));
+await shot('exportar-1-tela');
+check(
+  'tela Exportar (Shift+6): começa no formato em pé do projeto, com tempo, tamanho e o resumo do que sai',
+  onExportPage && exp0.vertical === 'true' && /1080×1920/.test(exp0.summary) && /30 fps/.test(exp0.summary) && /AAC 192 kbps/.test(exp0.summary) && /Tempo estimado: ~\d/.test(exp0.estimate) && /Tamanho: ~[\d,]+ (KB|MB)/.test(exp0.estimate),
+  JSON.stringify(exp0),
+);
+// A legenda na posição normal fica embaixo do nome e da descrição do post: o aviso diz qual e o botão sobe.
+await page.click('[data-testid=export-fix-texts]').catch(() => undefined);
+const fixed = await ev(() => ({ y: window.__diretor.session.project.clips.find((c) => c.id === 'cap_exp').props.y?.value, covered: !!document.querySelector('[data-testid=export-covered]') }));
+// O Reels cobre mais embaixo que o TikTok: lá, a mesma legenda ainda fica coberta.
+await page.click('[data-testid=export-platform-reels]');
+const reelsCovered = await page
+  .waitForSelector('[data-testid=export-covered]', { timeout: 3000 })
+  .then(() => true)
+  .catch(() => false);
+await page.click('[data-testid=export-platform-tiktok]');
+await ev(() => window.__diretor.session.undo());
+const undone = await ev(() => ({ y: window.__diretor.session.project.clips.find((c) => c.id === 'cap_exp').props.y?.value, covered: !!document.querySelector('[data-testid=export-covered]') }));
+check(
+  'áreas seguras: a legenda embaixo da interface do TikTok vira aviso, e "Mover para a área livre" sobe ela (Ctrl+Z desfaz)',
+  /legenda lá embaixo/.test(exp0.covered) && /faixa de baixo/.test(exp0.covered) && fixed.y < -200 && !fixed.covered && reelsCovered && undone.y === 0 && undone.covered,
+  JSON.stringify({ aviso: exp0.covered, depois: fixed, reels: reelsCovered, desfeito: undone }),
+);
+// Formato deitado para um projeto em pé: o aviso das faixas pretas e o resumo em 1920×1080.
+await page.click('[data-testid=export-preset-youtube]');
+const ytUi = await ev(() => ({ bars: document.querySelector('[data-testid=export-bars]')?.textContent ?? '', summary: document.querySelector('[data-testid=export-summary]')?.textContent ?? '' }));
+check('formato deitado num projeto em pé: avisa das faixas pretas dos lados', /faixas pretas dos lados/.test(ytUi.bars) && /1920×1080/.test(ytUi.summary), JSON.stringify(ytUi));
+
+// Fila: TikTok e YouTube, um depois do outro, com o mesmo nome (o segundo ganha o formato no nome).
+await page.click('[data-testid=export-preset-vertical]');
+await page.fill('[data-testid=export-name]', 'Vídeo do dia');
+const tQueue = Date.now();
+await page.click('[data-testid=export-go]');
+await page.click('[data-testid=export-preset-youtube]');
+await page.click('[data-testid=export-go]');
+await page.waitForFunction(() => window.__diretor.exportQueue.items().length === 2, null, { timeout: 15_000 });
+const qStart = await ev(() => window.__diretor.exportQueue.items().map((it) => it.state));
+const goLabel = (await page.textContent('[data-testid=export-go]'))?.trim();
+const badge = await page
+  .waitForFunction(() => /^\d+%$/.test(document.querySelector('[data-testid=export-badge]')?.textContent?.trim() ?? '') && document.querySelector('[data-testid=export-badge]').textContent.trim(), null, { timeout: 60_000 })
+  .then((h) => h.jsonValue())
+  .catch(() => null);
+await shot('exportar-2-fila');
+await page.waitForFunction(() => window.__diretor.exportQueue.items().every((it) => !['waiting', 'running'].includes(it.state)), null, { timeout: 240_000 });
+const qEnd = await ev(() => window.__diretor.exportQueue.items().map((it) => ({ state: it.state, out: it.outPath, label: it.label, warning: it.result?.warning ?? null, error: it.result?.error ?? null })));
+await shot('exportar-3-prontos');
+const [tk, yt] = qEnd;
+const tkProbe = probeOf(tk?.out);
+const ytProbe = probeOf(yt?.out);
+const tkLufs = tk?.state === 'done' ? lufsOf(tk.out) : null;
+check(
+  'fila: os dois saem um depois do outro, e o segundo ganha o formato no nome em vez de substituir',
+  qStart.join() === 'running,waiting' &&
+    goLabel === 'Pôr na fila' &&
+    !!badge &&
+    tk?.state === 'done' &&
+    yt?.state === 'done' &&
+    basename(tk.out) === 'Vídeo do dia.mp4' &&
+    basename(yt.out) === 'Vídeo do dia (YouTube).mp4' &&
+    exportLeft().length === 0,
+  `${((Date.now() - tQueue) / 1000).toFixed(1)} s; ${JSON.stringify({ inicio: qStart, botao: goLabel, aba: badge, fim: qEnd.map((x) => `${basename(x.out)}: ${x.state} ${x.error ?? x.warning ?? ''}`) })}`,
+);
+check(
+  'TikTok: 1080x1920, 30 fps, H.264 e som AAC 48 kHz no volume das redes (−14 LUFS)',
+  /Video: h264.* 1080x1920/.test(tkProbe) && /\b30 fps/.test(tkProbe) && /Audio: aac.* 48000 Hz/.test(tkProbe) && tkLufs !== null && Math.abs(tkLufs + 14) <= 1,
+  `${/Video: .*/.exec(tkProbe)?.[0] ?? 'sem vídeo'}; ${/Audio: .*/.exec(tkProbe)?.[0] ?? 'sem som'}; ${tkLufs} LUFS`,
+);
+// YouTube a partir do projeto em pé: o quadro inteiro no meio (607x1080), com faixas pretas dos lados.
+let ytBands = [0, 0];
+if (yt?.state === 'done') {
+  const blackPng = join(out, 'preto-1920x1080.png');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=1920x1080', '-frames:v', '1', blackPng]);
+  const ytPng = join(out, 'youtube-q15.png');
+  frameOf(yt.out, 15, ytPng);
+  ytBands = [psnr(ytPng, blackPng, '600:1080:0:0'), psnr(ytPng, blackPng, '500:1080:710:0')];
+}
+check(
+  'YouTube: 1920x1080 com o vídeo em pé inteiro no meio e faixas pretas dos lados',
+  /Video: h264.* 1920x1080/.test(ytProbe) && ytBands[0] > 40 && ytBands[1] < 25,
+  `${/Video: .*/.exec(ytProbe)?.[0] ?? 'sem vídeo'}; faixa da esquerda ${ytBands[0].toFixed(1)} dB do preto, meio ${ytBands[1].toFixed(1)} dB`,
+);
+for (const it of qEnd) dropIfOk(it.out, it.state === 'done');
+
+// Quick Sync que falha (driver, placa ocupada, ou um computador sem ele, como o do CI): o vídeo sai pelo processador, sozinho.
+const nativeQsv = await ev(() => window.diretor.exportEncoders().then((r) => r.qsv));
+if (!nativeQsv)
+  await app.evaluate(() => {
+    process.env.DIRETOR_FORCE_QSV = '1';
+  });
+const qsvOut = join(exportDir, 'quick sync.mp4');
+const qsvRes = await ev(
+  ({ p, o }) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p, output: o }),
+  { p: qsvOut, o: { width: 540, height: 960, fps: 30, videoBitrate: 2_000_000, audioBitrate: 128_000, quickSync: true, loudness: false } },
+);
+if (!nativeQsv)
+  await app.evaluate(() => {
+    delete process.env.DIRETOR_FORCE_QSV;
+  });
+const qsvProbe = probeOf(qsvOut);
+check(
+  nativeQsv ? 'Quick Sync deste computador: o vídeo sai por ele' : 'Quick Sync que falha: o vídeo sai pelo processador, sozinho, com aviso',
+  nativeQsv
+    ? qsvRes.ok && qsvRes.encoder === 'qsv' && /540x960/.test(qsvProbe)
+    : qsvRes.ok && qsvRes.fellBack === true && qsvRes.encoder === 'x264' && /Quick Sync falhou/.test(qsvRes.warning ?? '') && /Video: h264.* 540x960/.test(qsvProbe) && exportLeft().length === 0,
+  JSON.stringify({ ok: qsvRes.ok, encoder: qsvRes.encoder, fellBack: qsvRes.fellBack, warning: qsvRes.warning, error: qsvRes.error }),
+);
+dropIfOk(qsvOut, qsvRes.ok);
+
+// Pelo chat: "exporta para o TikTok e para o YouTube" põe os dois na mesma fila; cancelar não deixa nada pela metade.
+await ev(() => window.__diretor.exportQueue.clearFinished());
+const repliesBefore = await ev(() => document.querySelectorAll('[data-testid=ai-msg-assistant]').length);
+await page.fill('[data-testid=ai-input]', 'exporta para o TikTok e para o YouTube');
+await page.press('[data-testid=ai-input]', 'Enter');
+const chatQueued = await page
+  .waitForFunction(() => window.__diretor.exportQueue.items().filter((it) => it.by === 'claude').length === 2, null, { timeout: 60_000 })
+  .then(() => true)
+  .catch(() => false);
+const chatItems = await ev(() => window.__diretor.exportQueue.items().map((it) => ({ id: it.id, label: it.label, by: it.by, state: it.state, out: it.outPath })));
+await page.waitForFunction((n) => document.querySelectorAll('[data-testid=ai-msg-assistant]').length > n, repliesBefore, { timeout: 30_000 }).catch(() => undefined);
+const chatReply = await ev(() => [...document.querySelectorAll('[data-testid=ai-msg-assistant]')].at(-1)?.textContent ?? '');
+const chatLog = await ev(() => window.__diretor.session.activity.map((a) => a.text).filter((t) => /fila de exportação/.test(t)));
+await shot('exportar-4-pelo-chat');
+await ev((ids) => ids.forEach((id) => window.__diretor.exportQueue.cancel(id)), chatItems.map((x) => x.id));
+const chatCancelled = await until(async () => (await ev(() => window.__diretor.exportQueue.items().every((it) => it.state === 'cancelled'))) && exportLeft().length === 0);
+check(
+  'pelo chat: "exporta para o TikTok e para o YouTube" põe os dois na fila (e cancelar não deixa arquivo pela metade)',
+  chatQueued &&
+    chatItems.length === 2 &&
+    /· TikTok$/.test(chatItems[0].label) &&
+    /· YouTube$/.test(chatItems[1].label) &&
+    chatItems.every((x) => x.by === 'claude' && !existsSync(x.out)) &&
+    /na fila/.test(chatReply) &&
+    chatLog.some((t) => /Claude pôs um vídeo na fila de exportação/.test(t)) &&
+    chatCancelled,
+  JSON.stringify({ itens: chatItems.map((x) => `${x.label} (${x.state})`), resposta: chatReply, atividade: chatLog.length, cancelados: chatCancelled }),
+);
+await ev(() => window.__diretor.exportQueue.clearFinished());
+
 await page.click('[data-testid=page-editar]');
 await ev((p) => window.__diretor.session.load(p, null), beforeDownloads);
 

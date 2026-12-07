@@ -7,7 +7,7 @@
 // tem um teto (10 GB); passando dele, saem os proxies usados há mais tempo.
 //
 // Codificador: o Quick Sync (h264_qsv, o do processador Intel), se o ffmpeg e o
-// computador tiverem; senão, o x264. Testes: DIRETOR_PROXY_ENCODER=x264 força o x264.
+// computador tiverem (encoders.ts); senão, o x264. Testes: DIRETOR_PROXY_ENCODER=x264 força o x264.
 import { type BrowserWindow, ipcMain } from 'electron';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -27,6 +27,7 @@ import {
   type ProxyEncoder,
   proxySize,
 } from '../core/proxy';
+import { detectQsv } from './encoders';
 
 export type ProxyState = 'none' | 'queued' | 'working' | 'ready' | 'failed';
 
@@ -74,7 +75,6 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
   let running: Running | null = null;
   /** Um proxy sendo feito (da leitura do vídeo até o fim do ffmpeg). */
   let busy = false;
-  let encoder: Promise<ProxyEncoder> | null = null;
   let stopped = false;
 
   const send = (st: ProxyStatus) => {
@@ -110,20 +110,9 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
       p.on('close', () => done(err));
     });
 
-  /** Quick Sync funciona aqui? Testa uma vez, codificando alguns quadros pretos. */
-  const pickEncoder = (ff: string): Promise<ProxyEncoder> =>
-    (encoder ??= new Promise((done) => {
-      if (process.env.DIRETOR_PROXY_ENCODER === 'x264') return done('x264');
-      let p: ChildProcess;
-      try {
-        p = spawn(ff, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=256x256:r=30:d=0.2', '-c:v', 'h264_qsv', '-f', 'null', '-'], { windowsHide: true });
-      } catch {
-        return done('x264');
-      }
-      const timer = setTimeout(() => p.kill('SIGKILL'), 15_000);
-      p.on('error', () => (clearTimeout(timer), done('x264')));
-      p.on('close', (code) => (clearTimeout(timer), done(code === 0 ? 'qsv' : 'x264')));
-    }));
+  /** Quick Sync funciona aqui? (o teste é o mesmo da exportação, feito uma vez). */
+  const pickEncoder = async (ff: string): Promise<ProxyEncoder> =>
+    process.env.DIRETOR_PROXY_ENCODER === 'x264' ? 'x264' : (await detectQsv(ff)) ? 'qsv' : 'x264';
 
   /** Proxy pronto ainda vale? (arquivo no lugar e o original igual ao de quando foi feito). */
   const stillReady = (st: ProxyStatus): boolean => {
