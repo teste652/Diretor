@@ -686,11 +686,12 @@ check(
   JSON.stringify({ texto: c1?.text, imagens: c1?.images, proposta: prop1, resposta: reply1 }),
 );
 // O modelo à vista: "Padrão da conta" vai como --model default, e o painel mostra quem respondeu.
+// Depois da primeira resposta, a opção fica curta ("Padrão (Opus 5.5)") para caber inteira na caixa.
 const seen1 = await ev(() => document.querySelector('[data-testid=ai-model-seen]')?.textContent ?? '');
 const defaultOption1 = await ev(() => document.querySelector('[data-testid=ai-model] option[value=default]')?.textContent ?? '');
 check(
-  'chat: o painel mostra o modelo que respondeu, e o "Padrão da conta" diz qual é',
-  c1?.args[c1.args.indexOf('--model') + 1] === 'default' && !c1?.args.includes('--effort') && seen1 === 'Opus 5.5' && defaultOption1 === 'Padrão da conta (Opus 5.5)',
+  'chat: o painel mostra o modelo que respondeu, e a opção "Padrão" diz qual é, sem cortar',
+  c1?.args[c1.args.indexOf('--model') + 1] === 'default' && !c1?.args.includes('--effort') && seen1 === 'Opus 5.5' && defaultOption1 === 'Padrão (Opus 5.5)',
   JSON.stringify({ modelo: c1?.args[c1.args.indexOf('--model') + 1], visto: seen1, opcao: defaultOption1 }),
 );
 await discardOpen();
