@@ -1,9 +1,9 @@
 // Montagem dos argumentos do ffmpeg. O vídeo chega como quadros RGBA já
-// compostos (pelo mesmo renderFrame da prévia); o áudio vem direto dos
-// arquivos originais, aparado e posicionado igual à linha do tempo
-// (exportAudio.ts). O grafo de filtros vai num arquivo de script, ao lado da saída.
+// compostos (pelo mesmo renderFrame da prévia); o som chega já mixado pelo motor
+// de áudio (src/core/audio, o mesmo da prévia), num FLAC temporário. O grafo de
+// filtros vai num arquivo de script, ao lado da saída.
 
-import { audioGraph, audioSegments, sliceSegments } from './exportAudio';
+import { compileAudioPlan } from './audio/plan';
 import { type Project, projectDuration } from './model';
 import { SAMPLE_RATE } from './time';
 
@@ -48,6 +48,24 @@ export interface EncodeOptions {
   loudness?: LoudnessMeasure | null;
   /** Só este trecho da linha do tempo (s), com o som dele: o cache de render da prévia. */
   range?: { start: number; end: number };
+  /** O som já mixado (FLAC do trecho exportado). Sem ele, o vídeo sai sem som. */
+  audioFile?: string;
+}
+
+/** Amostras de som da exportação (do trecho, se houver), no fps de saída. */
+export function exportAudioFrames(p: Project, fps: number, range?: { start: number; end: number }): { frame0: number; frames: number } {
+  const total = (range ? rangeFrameCount(range, fps) : frameCount(p, fps)) / fps;
+  return { frame0: range ? Math.round(range.start * SAMPLE_RATE) : 0, frames: Math.round(total * SAMPLE_RATE) };
+}
+
+/** O projeto tem som para exportar? */
+export function hasAudio(p: Project): boolean {
+  return compileAudioPlan(p).segments.length > 0;
+}
+
+/** Caminhos dos vídeos cujo som entra na mixagem. */
+export function audioSources(p: Project): string[] {
+  return [...new Set(compileAudioPlan(p).segments.map((s) => s.path))];
 }
 
 const loudnormBase = () => `loudnorm=I=${LOUDNESS_TARGET.I}:TP=${LOUDNESS_TARGET.TP}:LRA=${LOUDNESS_TARGET.LRA}`;
@@ -70,19 +88,14 @@ export function buildFfmpegArgs(p: Project, outPath: string, scriptPath: string,
   const qsv = enc.encoder === 'qsv';
   const range = enc.range;
   const total = (range ? rangeFrameCount(range, fps) : frameCount(p, fps)) / fps;
-  const segs = range ? sliceSegments(audioSegments(p), Math.round(range.start * SAMPLE_RATE), Math.round(range.start * SAMPLE_RATE) + Math.round(total * SAMPLE_RATE)) : audioSegments(p);
-  const audio = audioGraph(segs, Math.round(total * SAMPLE_RATE), 1);
   const args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', fpsArg(fps), '-i', 'pipe:0'];
-  for (const path of audio.inputs) args.push('-i', path);
+  if (enc.audioFile) args.push('-i', enc.audioFile);
   args.push('-filter_complex_script', scriptPath, '-map', '[vout]');
-  const filters = [...audio.filters];
-  if (audio.out) {
-    let out = audio.out;
-    if (enc.loudness) {
-      filters.push(`${audio.out}${loudnormApply(enc.loudness)}[anorm]`);
-      out = '[anorm]';
-    }
-    args.push('-map', out, '-c:a', 'aac', '-b:a', `${Math.round((enc.audioBitrate ?? 192_000) / 1000)}k`);
+  const filters: string[] = [];
+  if (enc.audioFile) {
+    // apad + -t: o som cobre o vídeo inteiro, mesmo se o FLAC sair umas amostras mais curto.
+    filters.push(`[1:a]${enc.loudness ? `${loudnormApply(enc.loudness)},` : ''}apad=whole_len=${Math.round(total * SAMPLE_RATE)}[aout]`);
+    args.push('-map', '[aout]', '-c:a', 'aac', '-b:a', `${Math.round((enc.audioBitrate ?? 192_000) / 1000)}k`);
   }
   const rate = enc.videoBitrate;
   const rateArgs = (b: number) => ['-b:v', String(b), '-maxrate', String(Math.round(b * 1.5)), '-bufsize', String(b * 2)];
@@ -92,10 +105,6 @@ export function buildFfmpegArgs(p: Project, outPath: string, scriptPath: string,
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-movflags', '+faststart', '-t', total.toFixed(3), '-f', 'mp4', outPath,
   );
-  if (args.reduce((sum, a) => sum + a.length + 3, 0) > MAX_ARGS_CHARS)
-    throw new Error(
-      `Este projeto abre arquivos demais de uma vez para exportar (${audio.inputs.length} aberturas). Use menos vídeos diferentes ou menos trechos fora da ordem do arquivo.`,
-    );
   // RGB do canvas → YUV com a matriz BT.709 (a que o Chromium e os players usam
   // para HD) e marcado no arquivo: as cores do MP4 ficam iguais às da prévia.
   // O Quick Sync recebe NV12 (o mesmo 4:2:0, com outro arranjo na memória).
@@ -103,21 +112,9 @@ export function buildFfmpegArgs(p: Project, outPath: string, scriptPath: string,
   return { args, script };
 }
 
-/**
- * Primeira passada do volume: só o som da exportação (o mesmo grafo), medido pelo
- * loudnorm. null quando o projeto não tem som. O script vai em `scriptPath`.
- */
-export function buildLoudnessScan(p: Project, scriptPath: string, fps = p.settings.fps): { args: string[]; script: string } | null {
-  const total = frameCount(p, fps) / fps;
-  const audio = audioGraph(audioSegments(p), Math.round(total * SAMPLE_RATE), 0);
-  if (!audio.out) return null;
-  const args = ['-hide_banner', '-nostdin', '-nostats'];
-  for (const path of audio.inputs) args.push('-i', path);
-  args.push('-filter_complex_script', scriptPath, '-map', '[ln]', '-f', 'null', '-');
-  if (args.reduce((sum, a) => sum + a.length + 3, 0) > MAX_ARGS_CHARS)
-    throw new Error(`Este projeto abre arquivos demais de uma vez para medir o volume (${audio.inputs.length} aberturas).`);
-  const script = [...audio.filters, `${audio.out}${loudnormBase()}:print_format=json[ln]`].join(';\n');
-  return { args, script };
+/** Saída do ffmpeg para a primeira passada do volume (o som chega mixado pela entrada padrão). */
+export function loudnessScanArgs(): string[] {
+  return ['-af', `${loudnormBase()}:print_format=json`, '-f', 'null', '-'];
 }
 
 /** Lê a medida que o loudnorm escreve no fim (JSON no stderr). null: sem medida ou silêncio. */

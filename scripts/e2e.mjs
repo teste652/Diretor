@@ -1849,16 +1849,16 @@ check(
   JSON.stringify({ picos: picos.length, faixaEditar: waveReady, lufs: lufs0, tinta: waveInk.toFixed(3) }),
 );
 
-// O fader da voz em 50% baixa o volume de todos os pedaços (~6 dB a menos no medidor); o M silencia; Ctrl+Z volta.
+// O fader da voz em −6 dB baixa o som da faixa (~6 dB a menos no medidor); o M silencia; Ctrl+Z volta.
 const parseLufs = (t) => Number(t.replace('−', '-').replace(',', '.').replace(' LUFS', ''));
-await page.locator('[data-testid=fader-voz]').fill('50');
+await page.locator('[data-testid=fader-voz]').fill('-6');
 await page.locator('[data-testid=fader-voz]').dispatchEvent('pointerup');
-const vols = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').map((c) => c.volume));
+const trackGain = await ev(() => window.__diretor.session.project.tracks.find((t) => t.kind === 'video').gainDb);
 const lufsHalfOk = await page
   .waitForFunction((before) => {
     const t = document.querySelector('[data-testid=lufs-value]')?.textContent ?? '';
     const v = Number(t.replace('−', '-').replace(',', '.').replace(' LUFS', ''));
-    return Number.isFinite(v) && v < before - 4;
+    return Number.isFinite(v) && v < before - 4 && v > before - 8;
   }, parseLufs(lufs0), { timeout: 30_000 })
   .then(() => true)
   .catch(() => false);
@@ -1870,9 +1870,57 @@ await page.keyboard.press('Control+z');
 await page.keyboard.press('Control+z');
 const backOk = await waitLufs(new RegExp(`^${lufs0}$`));
 check(
-  'mixer: o fader da voz em 50% baixa todos os pedaços (o medidor cai ~6 dB), o M silencia (“sem som”) e Ctrl+Z volta',
-  vols.every((v) => v === 0.5) && lufsHalfOk && silentOk && backOk,
-  JSON.stringify({ volumes: vols, antes: lufs0, metade: lufsHalf, voltou: await lufsText() }),
+  'mixer: o fader da Voz em −6 dB baixa o som da faixa (o medidor cai ~6 dB), o M silencia (“sem som”) e Ctrl+Z volta',
+  trackGain === -6 && lufsHalfOk && silentOk && backOk,
+  JSON.stringify({ faixa: trackGain, antes: lufs0, menos6: lufsHalf, voltou: await lufsText() }),
+);
+
+// Motor de áudio: volume acima de 0 dB (+6 dB no pedaço de baixo) sobe o medidor ~6 dB; o Geral em +6 também.
+const firstVideo = await ev(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video').id);
+await ev((id) => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: id, prop: 'volume', value: 6 }], 'Volume'), firstVideo);
+const lufsUpOk = await page
+  .waitForFunction((before) => {
+    const t = document.querySelector('[data-testid=lufs-value]')?.textContent ?? '';
+    const v = Number(t.replace('−', '-').replace(',', '.').replace(' LUFS', ''));
+    return Number.isFinite(v) && v > before + 2;
+  }, parseLufs(lufs0), { timeout: 30_000 })
+  .then(() => true)
+  .catch(() => false);
+const lufsUp = await lufsText();
+await ev(() => window.__diretor.session.undo());
+const upBack = await waitLufs(new RegExp(`^${lufs0}$`));
+await page.locator('[data-testid=fader-geral]').fill('6');
+await page.locator('[data-testid=fader-geral]').dispatchEvent('pointerup');
+const masterUpOk = await page
+  .waitForFunction((before) => {
+    const t = document.querySelector('[data-testid=lufs-value]')?.textContent ?? '';
+    const v = Number(t.replace('−', '-').replace(',', '.').replace(' LUFS', ''));
+    return Number.isFinite(v) && v > before + 4;
+  }, parseLufs(lufs0), { timeout: 30_000 })
+  .then(() => true)
+  .catch(() => false);
+const lufsMaster = await lufsText();
+await shot('audio-2-mixer-em-db');
+await ev(() => window.__diretor.session.undo());
+const masterBack = await waitLufs(new RegExp(`^${lufs0}$`));
+check(
+  'motor de áudio: volume do pedaço em +6 dB (acima do original) e o Geral em +6 dB sobem o medidor; desfazer volta',
+  lufsUpOk && upBack && masterUpOk && masterBack,
+  JSON.stringify({ antes: lufs0, pedacoMais6: lufsUp, geralMais6: lufsMaster }),
+);
+
+// Tocando, o som sai do motor de áudio (o mesmo mixer da exportação), sem falhas, e o relógio anda com ele.
+await ev(() => window.__diretor.playback.seek(0.5));
+await page.waitForTimeout(300);
+const under0 = await ev(() => window.__diretor.previewState.engine.underruns);
+await ev(() => window.__diretor.playback.set({ playing: true }));
+await page.waitForTimeout(1500);
+const eng = await ev(() => ({ audio: window.__diretor.previewState.audio, t: window.__diretor.playback.get().time, chunks: window.__diretor.previewState.engine.chunks, under: window.__diretor.previewState.engine.underruns }));
+await ev(() => window.__diretor.playback.set({ playing: false }));
+check(
+  'prévia tocando: o som vem do motor de áudio (igual ao MP4), sem pedaço faltando, e a agulha anda junto',
+  eng.audio === 'motor' && eng.t > 1.4 && eng.t < 2.6 && eng.chunks > 10 && eng.under - under0 <= 1,
+  JSON.stringify({ ...eng, under0 }),
 );
 
 // Espaço toca e para na tela Áudio; clicar na faixa Voz move a agulha.
@@ -1916,7 +1964,7 @@ await page.waitForFunction(() => window.__expFrames >= 5);
 const tmpDuring = leftovers().length;
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer());
 const cleaned = await until(async () => leftovers().length === 0 && ffmpegRunning() === 0);
-check('a interface cai no meio da exportação: o ffmpeg para e não sobra arquivo', tmpDuring === 2 && cleaned && !existsSync(crashOut), `temporário durante a exportação: ${tmpDuring}`);
+check('a interface cai no meio da exportação: o ffmpeg para e não sobra arquivo', tmpDuring >= 2 && cleaned && !existsSync(crashOut), `temporário durante a exportação: ${tmpDuring}`);
 writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 
 await app.close();

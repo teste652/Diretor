@@ -3,7 +3,8 @@
 // o mixer. As próximas partes desta etapa (motor de áudio, Voz recomendada,
 // cortar respirações, música) entram nesta mesma tela.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { type Project, projectDuration, type VideoClip } from '../core/model';
+import { DEFAULT_AUDIO, GAIN_MAX_DB, GAIN_MIN_DB, type Project, projectDuration, type VideoClip } from '../core/model';
+import { clipGain } from '../core/audio/plan';
 import { LOUDNESS_TARGET } from '../core/export';
 import { lufsBar } from '../core/waveform';
 import { exportQueue, useExportQueue } from './exportQueue';
@@ -119,62 +120,91 @@ function LoudnessMeter({ st }: { st: Loudness }) {
   );
 }
 
-/** O mixer: por enquanto a faixa da voz (o som dos vídeos) e o volume das redes na exportação. */
+export const fmtDb = (v: number) => (v <= GAIN_MIN_DB ? '−∞ dB' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(Math.abs(v) < 10 && v % 1 ? 1 : 0).replace('.', ',')} dB`);
+
+/** Uma coluna do mixer: fader em dB (−60 a +12) e o M de mudo. O valor só grava ao soltar (um passo só no desfazer). */
+function Strip({ name, db, muted, disabled, onDb, onMute, testId }: { name: string; db: number; muted: boolean; disabled?: boolean; onDb: (v: number) => void; onMute: () => void; testId: string }) {
+  const [drag, setDrag] = useState<number | null>(null);
+  const shown = drag ?? db;
+  const commit = () => {
+    if (drag !== null && drag !== db) onDb(drag);
+    setDrag(null);
+  };
+  return (
+    <div className={`strip ${muted ? 'muted' : ''}`} data-testid={`strip-${testId}`}>
+      <span className="strip-name">{name}</span>
+      <input
+        className="fader"
+        type="range"
+        min={GAIN_MIN_DB}
+        max={GAIN_MAX_DB}
+        step={0.5}
+        value={shown}
+        disabled={disabled}
+        aria-label={`Volume: ${name}`}
+        onChange={(e) => setDrag(Number(e.target.value))}
+        onPointerUp={commit}
+        onKeyUp={commit}
+        onDoubleClick={() => onDb(0)}
+        title="Arraste para mudar o volume (duplo clique volta a 0 dB). Acima de 0 dB, os picos são suavizados."
+        data-testid={`fader-${testId}`}
+      />
+      <span className={`strip-value ${shown > 0 ? 'hot' : ''}`} data-testid={`value-${testId}`}>
+        {fmtDb(shown)}
+      </span>
+      <button className={`mini ${muted ? 'on' : ''}`} title={muted ? 'Ativar o som' : 'Silenciar'} disabled={disabled} onClick={onMute} data-testid={`mute-${testId}`}>
+        M
+      </button>
+    </div>
+  );
+}
+
+/** O mixer: a faixa Voz (o som dos vídeos), o Geral, o som cruzado nas emendas e o volume das redes na exportação. */
 function MixerPanel({ project }: { project: Project }) {
   const q = useExportQueue();
-  const videos = project.clips.filter((c): c is VideoClip => c.kind === 'video');
-  const audible = videos.filter((c) => project.media.find((m) => m.id === c.mediaId)?.hasAudio);
-  const allMuted = audible.length > 0 && audible.every((c) => c.muted);
-  const volumes = [...new Set(audible.map((c) => Math.round(c.volume * 100)))];
-  const vol = volumes.length === 1 ? volumes[0] : null;
-  const [drag, setDrag] = useState<number | null>(null);
-  const shown = drag ?? vol ?? 100;
-  const setAll = (v: number) => {
-    if (!audible.length) return;
-    run(
-      audible.map((c) => ({ op: 'updateClip', clipId: c.id, set: { volume: v / 100 } }) as const),
-      'Volume da voz',
-    );
-  };
+  const track = project.tracks.find((t) => t.kind === 'video');
+  const hasSound = project.clips.some((c) => c.kind === 'video' && project.media.find((m) => m.id === c.mediaId)?.hasAudio);
+  const audio = project.audio ?? DEFAULT_AUDIO;
   return (
     <section className="panel audio-mixer">
       <h3>Mixer</h3>
       <div className="strips">
-        <div className={`strip ${allMuted ? 'muted' : ''}`} data-testid="strip-voz">
-          <span className="strip-name">Voz</span>
-          <input
-            className="fader"
-            type="range"
-            min={0}
-            max={100}
-            step={1}
-            value={shown}
-            disabled={!audible.length}
-            aria-label="Volume da voz"
-            onChange={(e) => setDrag(Number(e.target.value))}
-            onPointerUp={() => {
-              if (drag !== null && drag !== vol) setAll(drag);
-              setDrag(null);
-            }}
-            onKeyUp={() => {
-              if (drag !== null && drag !== vol) setAll(drag);
-              setDrag(null);
-            }}
-            data-testid="fader-voz"
-          />
-          <span className="strip-value">{vol === null && drag === null ? 'vários' : `${shown}%`}</span>
-          <button
-            className={`mini ${allMuted ? 'on' : ''}`}
-            title={allMuted ? 'Ativar o som dos vídeos' : 'Silenciar o som dos vídeos'}
-            disabled={!audible.length}
-            onClick={() => run(audible.map((c) => ({ op: 'updateClip', clipId: c.id, set: { muted: !allMuted } }) as const), allMuted ? 'Ativar áudio' : 'Silenciar áudio')}
-            data-testid="mute-voz"
-          >
-            M
-          </button>
-        </div>
+        <Strip
+          name="Voz"
+          testId="voz"
+          db={track?.gainDb ?? 0}
+          muted={!!track?.muted}
+          disabled={!track || !hasSound}
+          onDb={(v) => track && run([{ op: 'updateTrack', trackId: track.id, set: { gainDb: v } }], 'Volume da voz')}
+          onMute={() => track && run([{ op: 'updateTrack', trackId: track.id, set: { muted: !track.muted } }], track.muted ? 'Ativar áudio' : 'Silenciar áudio')}
+        />
+        <Strip
+          name="Geral"
+          testId="geral"
+          db={audio.masterDb}
+          muted={audio.masterDb <= GAIN_MIN_DB}
+          disabled={!hasSound}
+          onDb={(v) => run([{ op: 'setAudio', set: { masterDb: v } }], 'Volume geral')}
+          onMute={() => run([{ op: 'setAudio', set: { masterDb: audio.masterDb <= GAIN_MIN_DB ? 0 : GAIN_MIN_DB } }], 'Volume geral')}
+        />
       </div>
-      <p className="hint">O som dos vídeos do projeto. O volume vale para todos os pedaços; para um só, selecione o pedaço e use Propriedades na tela Editar.</p>
+      <p className="hint">Voz é o som dos vídeos; Geral, o vídeo inteiro. Para um pedaço só, selecione-o na tela Editar e use Volume em Propriedades (dá para animar). A prévia toca exatamente o som que vai para o MP4.</p>
+      <label className="field-row" title="Em cada emenda, o som de antes continua um pouquinho e o de depois começa um pouquinho antes, cruzados: a fala não estala nem para seco.">
+        <span>Som cruzado nas emendas</span>
+        <select
+          value={audio.crossfadeMs}
+          onChange={(e) => run([{ op: 'setAudio', set: { crossfadeMs: Number(e.target.value) } }], 'Som cruzado nas emendas')}
+          data-testid="crossfade-select"
+        >
+          {[...new Set([0, 10, 30, 60, 90, 120, 150, audio.crossfadeMs])]
+            .sort((x, y) => x - y)
+            .map((v) => (
+              <option key={v} value={v}>
+                {v === 0 ? 'Sem' : `${v} ms`}
+              </option>
+            ))}
+        </select>
+      </label>
       <Switch
         on={q.prefs().loudness}
         onChange={(v) => exportQueue.setPrefs({ loudness: v })}
@@ -231,7 +261,7 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
       if (!peaks) continue;
       const a = Math.max(c.start, t0);
       const b = Math.min(c.start + c.duration, t1);
-      out.push({ peaks, src0: c.in + (a - c.start), src1: c.in + (b - c.start), x: (a - t0) * pps, w: (b - a) * pps, gain: c.muted ? 0.12 : c.volume });
+      out.push({ peaks, src0: c.in + (a - c.start), src1: c.in + (b - c.start), x: (a - t0) * pps, w: (b - a) * pps, gain: c.muted ? 0.12 : clipGain(project, c) });
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -294,3 +324,4 @@ function tickStepFor(pps: number): number {
   for (const s of [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800]) if (s * pps >= 90) return s;
   return 3600;
 }
+

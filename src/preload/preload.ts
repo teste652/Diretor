@@ -132,6 +132,8 @@ const api = {
   audioEnsure: (paths: string[]): Promise<WaveStatus[]> => ipcRenderer.invoke('audio:ensure', paths),
   /** Os picos da forma de onda (pares mínimo/máximo, int8), ou null. */
   audioPeaks: (path: string): Promise<Uint8Array | null> => ipcRenderer.invoke('audio:peaks', path),
+  /** O arquivo do som decodificado (PCM) de um vídeo pronto, que o motor de áudio da prévia lê. */
+  audioPcmFile: (path: string): Promise<string | null> => ipcRenderer.invoke('audio:pcmUrl', path),
   onAudioEvent: (fn: (s: WaveStatus) => void) => {
     const h = (_e: unknown, s: WaveStatus) => fn(s);
     ipcRenderer.on('audio:event', h);

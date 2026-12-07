@@ -1,10 +1,11 @@
 // Tela Exportar: formatos, qualidade, estimativas, áreas seguras e os argumentos do ffmpeg (tamanho, Quick Sync, volume).
+import { exportWithAudio, scanLoudness } from './audioHelpers';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { buildFfmpegArgs, buildLoudnessScan, frameCount, LOUDNESS_TARGET, loudnormApply, parseLoudness, parseFfmpegProbe } from '../src/core/export';
+import { buildFfmpegArgs, frameCount, loudnessScanArgs, LOUDNESS_TARGET, loudnormApply, parseLoudness, parseFfmpegProbe } from '../src/core/export';
 import {
   aspectMismatch,
   blendSpeed,
@@ -244,24 +245,14 @@ describe('volume no padrão das redes (ffmpeg)', () => {
     const before = lufs(src);
     expect(before).toBeLessThan(-25);
 
-    const scanScript = join(dir, 'scan.filtro');
-    const scan = buildLoudnessScan(p, scanScript)!;
-    writeFileSync(scanScript, scan.script);
-    const measured = parseLoudness(spawnSync(FFMPEG, scan.args, { encoding: 'utf8' }).stderr);
+    const measured = parseLoudness(await scanLoudness(p, loudnessScanArgs()));
     expect(measured).not.toBe(null);
     expect(measured!.input_i).toBeCloseTo(before, 0);
 
     const out = join(dir, 'normal.mp4');
-    const { args, script } = buildFfmpegArgs(p, out, `${out}.filtro`, { loudness: measured, videoBitrate: 300_000 });
-    writeFileSync(`${out}.filtro`, script);
-    const proc = spawn(FFMPEG, args);
-    let err = '';
-    proc.stderr.on('data', (d) => (err += d));
-    const frame = Buffer.alloc(64 * 64 * 4, 90);
-    for (let i = 0; i < frameCount(p); i++) if (!proc.stdin.write(frame)) await new Promise((r) => proc.stdin.once('drain', r));
-    proc.stdin.end();
-    expect(await new Promise((r) => proc.on('close', r))).toBe(0);
-    expect(err).toBe('');
+    const r = await exportWithAudio(p, out, Buffer.alloc(64 * 64 * 4, 90), { loudness: measured, videoBitrate: 300_000 });
+    expect(r.code).toBe(0);
+    expect(r.err).toBe('');
     expect(Math.abs(lufs(out) - LOUDNESS_TARGET.I)).toBeLessThan(1);
     // A duração e a taxa de amostragem continuam as da exportação.
     const info = spawnSync(FFMPEG, ['-hide_banner', '-i', out], { encoding: 'utf8' }).stderr;
@@ -270,6 +261,6 @@ describe('volume no padrão das redes (ffmpeg)', () => {
   }, 60_000);
 
   it('projeto sem som: nada a medir', () => {
-    expect(buildLoudnessScan(proj(64, 64), '/o/x.filtro')).toBe(null);
+    expect(hasAudio(proj(64, 64))).toBe(false);
   });
 });

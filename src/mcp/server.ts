@@ -52,7 +52,7 @@ const text = (v: unknown) => ({ content: [{ type: 'text' as const, text: JSON.st
 
 const OPS_HELP = `Cada op é um objeto JSON. Tempos em segundos. "t" de keyframe é relativo ao início do clipe: para o frame N da linha do tempo, t = N/fps − start do clipe. Só os campos listados são aceitos; qualquer outro é recusado (ex.: não existe "end": o fim é start + duration).
 - {"op":"animate","clipId","preset","start"?,"duration"?,"ease"?,"group"?} presets: fadeIn fadeOut slideUpIn slideDownIn slideLeftIn slideRightIn slideUpOut slideDownOut popIn popOut slowZoom. Vira keyframes editáveis.
-- {"op":"setKeyframe","clipId","prop","t","v","ease"?,"group"?,"keyframeId"?} props: x,y (px a partir do centro), scale, opacity(0-1); legenda só tem y (px a partir da posição normal dela, embaixo; negativo sobe) e opacity. ease: linear easeIn easeOut easeInOut hold.
+- {"op":"setKeyframe","clipId","prop","t","v","ease"?,"group"?,"keyframeId"?} props: x,y (px a partir do centro), scale, opacity(0-1), volume (só vídeo, em dB: 0 = original, −60 = sem som, até +12; animável, ex.: abaixar o som num trecho); legenda só tem y (px a partir da posição normal dela, embaixo; negativo sobe) e opacity. ease: linear easeIn easeOut easeInOut hold.
 - {"op":"removeKeyframe","clipId","prop","keyframeId"} | {"op":"clearKeyframes","clipId","prop"?,"group"?}
 - {"op":"retimeGroup","clipId","group","start","duration"} (muda início/duração de um grupo, ex.: "entrada")
 - {"op":"trimClip","clipId","edge":"start"|"end","delta","ripple"?} apara uma borda (delta>0 = para a direita). Entrada fica no começo, saída no fim. Em vídeo, aparar vale como apagar aquele pedaço em todas as faixas (legendas e títulos em cima saem junto e o que vem depois anda junto); ripple:false não mexe em mais nada.
@@ -60,8 +60,9 @@ const OPS_HELP = `Cada op é um objeto JSON. Tempos em segundos. "t" de keyframe
 - {"op":"removeRanges","ranges":[[início,fim],...]} apaga trechos (até 500 por vez, em segundos da linha do tempo atual) em todas as faixas: o que está dentro sai, o que atravessa é cortado, e tudo depois anda para trás (sem buraco); legendas e títulos continuam sincronizados. Mais de 500: várias removeRanges na mesma etapa, começando pelos trechos do FIM do vídeo. Numa proposta com várias etapas, os tempos da linha do tempo de cada etapa (removeRanges, splitClip e o start de addClip ou updateClip) são da linha do tempo como as etapas anteriores a deixam (o get_context mostra o projeto gravado, sem o rascunho aberto); para cortar vários trechos de um pedido, use uma removeRanges só.
 - {"op":"setProperty","clipId","prop","value"} (só para propriedade sem pontos; com pontos use setKeyframe)
 - {"op":"addClip","clip":{"kind":"title"|"caption","text","start","duration","id"?,"style"?,"preset"?}} (caption preset: padrao caixa destaque)
-- {"op":"updateClip","clipId","set":{"start"?,"duration"?,"in"?,"text"?,"style"?,"preset"?,"volume"?(0-1),"muted"?}}
-style: {"fontFamily"?,"fontSize"?(6-400),"fontWeight"?(100-1000),"color"?,"background"?("" = sem caixa),"align"?,"shadow"?}. Importar mídia e travar/esconder faixas são só do usuário.
+- {"op":"updateClip","clipId","set":{"start"?,"duration"?,"in"?,"text"?,"style"?,"preset"?,"muted"?,"fadeIn"?,"fadeOut"?}} (vídeo: fadeIn/fadeOut = segundos do som entrando e saindo aos poucos; volume é a prop "volume", em dB)
+- {"op":"setAudio","set":{"masterDb"?(−60 a +12),"crossfadeMs"?(0-150, som cruzado nas emendas; padrão 60)}}
+style: {"fontFamily"?,"fontSize"?(6-400),"fontWeight"?(100-1000),"color"?,"background"?("" = sem caixa),"align"?,"shadow"?}. Importar mídia e mexer nas faixas (travar, esconder, volume da faixa) são só do usuário.
 - {"op":"removeClip","clipId"}`;
 
 export function createServer(call: typeof callEditor = callEditor): McpServer {

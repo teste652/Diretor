@@ -7,8 +7,14 @@ import { SAMPLE_RATE } from './time';
 
 /** Amostras (por canal) em cada par mínimo/máximo: 375 pares por segundo. */
 export const PEAK_FRAMES = 128;
+/**
+ * Argumentos do ffmpeg que decodificam o som de um vídeo para o cache (PCM s16 48 kHz
+ * estéreo na saída padrão), começando no lugar certo (áudio que começa depois do vídeo).
+ */
+export const pcmDecodeArgs = (path: string) => ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', path, '-map', '0:a:0', '-vn', '-af', 'aresample=48000:async=1:first_pts=0', '-ac', '2', '-f', 's16le', 'pipe:1'];
+
 /** Muda quando o formato dos picos muda: o cache é refeito. */
-export const WAVEFORM_VERSION = 1;
+export const WAVEFORM_VERSION = 2;
 
 /**
  * Junta os picos enquanto o ffmpeg entrega o som (pedaços de qualquer tamanho,

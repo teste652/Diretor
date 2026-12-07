@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type AudioSegment, sliceSegments } from '../src/core/exportAudio';
-import { buildFfmpegArgs } from '../src/core/export';
+import { exportAudioFrames, buildFfmpegArgs } from '../src/core/export';
 import { applyOps } from '../src/core/operations';
 import { HEAVY_COST, heavyRanges, pieceAt, pieces, rangeKey, readyRangeAt, renderSize, costOf } from '../src/core/renderCache';
 import { base, run, videos } from './fixtures';
@@ -79,10 +78,10 @@ describe('cache de render: chave do trecho', () => {
     expect(rangeKey(run(p, [{ op: 'updateClip', clipId: 't1', set: { text: 'OI' } }]), 0, 3)).not.toBe(k);
     // Animação, volume e mudo também.
     expect(rangeKey(run(p, [{ op: 'setKeyframe', clipId: 't1', prop: 'opacity', t: 1, v: 0.5 }]), 0, 3)).not.toBe(k);
-    expect(rangeKey(run(p, [{ op: 'updateClip', clipId: 'v1', set: { volume: 0.5 } }]), 0, 3)).not.toBe(k);
+    expect(rangeKey(run(p, [{ op: 'setProperty', clipId: 'v1', prop: 'volume', value: -6 }]), 0, 3)).not.toBe(k);
     expect(rangeKey(run(p, [{ op: 'updateTrack', trackId: 'trk_text', set: { hidden: true } }]), 0, 3)).not.toBe(k);
     // O segundo vídeo (de 6 s em diante) não aparece em [0, 3): não muda.
-    expect(rangeKey(run(p, [{ op: 'updateClip', clipId: 'v2', set: { volume: 0.2 } }]), 0, 3)).toBe(k);
+    expect(rangeKey(run(p, [{ op: 'setProperty', clipId: 'v2', prop: 'volume', value: -14 }]), 0, 3)).toBe(k);
   });
 
   it('o mesmo conteúdo empurrado para frente tem a mesma chave', () => {
@@ -118,23 +117,15 @@ describe('cache de render: chave do trecho', () => {
 });
 
 describe('cache de render: o som e o ffmpeg de um trecho', () => {
-  const seg = (tl0: number, src0: number, n: number): AudioSegment => ({ mediaId: 'm', path: '/a.mp4', tl0, src0, n, volume: 1 });
-
-  it('corta os segmentos de som no trecho e conta o tempo a partir do começo dele', () => {
-    const out = sliceSegments([seg(0, 100, 1000), seg(1000, 5000, 1000), seg(3000, 0, 500)], 500, 1500);
-    expect(out).toEqual([
-      { ...seg(0, 600, 500) },
-      { ...seg(500, 5000, 500) },
-    ]);
-  });
-
   it('os argumentos do ffmpeg duram só o trecho', () => {
     const p = base();
     const { args, script } = buildFfmpegArgs(p, '/tmp/o.mp4', '/tmp/o.filtro', { width: 640, height: 360, fps: 30, videoBitrate: 4e6, range: { start: 6, end: 8 } });
     expect(args[args.indexOf('-t') + 1]).toBe('2.000');
     expect(args[args.indexOf('-s') + 1]).toBe('640x360');
-    // O som do segundo vídeo começa no lugar certo do arquivo (in 6 s): amostra 6 × 48000, no começo do trecho.
-    expect(script).toMatch(/atrim=start_sample=288000:end_sample=384000/);
-    expect(script).toMatch(/apad=whole_len=96000\[aout\]/);
+    // O som vem mixado do trecho (amostras 6 s a 8 s da linha do tempo).
+    expect(exportAudioFrames(p, 30, { start: 6, end: 8 })).toEqual({ frame0: 288000, frames: 96000 });
+    expect(script).not.toContain('[aout]');
+    const withSound = buildFfmpegArgs(p, '/tmp/o.mp4', '/tmp/o.filtro', { range: { start: 6, end: 8 }, audioFile: '/tmp/o.som' });
+    expect(withSound.script).toMatch(/\[1:a\]apad=whole_len=96000\[aout\]/);
   });
 });

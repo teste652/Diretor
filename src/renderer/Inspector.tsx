@@ -59,13 +59,20 @@ export function Inspector() {
             <NumberField value={c.in} min={0} step={1 / 30} digits={3} title="Ponto de entrada no arquivo original (o clipe fica no lugar e o fim acompanha)" onCommit={(v) => trim('start', v - c.in, 'Aparar início')} />
           </div>
           <div className="field">
-            <label>Volume</label>
+            <label>Som</label>
             <div className="row">
-              <NumberField value={c.volume} min={0} max={1} step={0.05} onCommit={(v) => set({ volume: v }, 'Volume')} />
-              <button className={`btn ${c.muted ? 'on' : ''}`} onClick={() => set({ muted: !c.muted }, 'Mudo')}>
+              <button className={`btn ${c.muted ? 'on' : ''}`} onClick={() => set({ muted: !c.muted }, 'Mudo')} data-testid="clip-mute">
                 Mudo
               </button>
             </div>
+          </div>
+          <div className="field">
+            <label title="O som entra aos poucos no começo do pedaço (segundos)">Som entrando</label>
+            <NumberField value={c.fadeIn} min={0} max={Math.min(10, c.duration - c.fadeOut)} step={0.1} digits={2} onCommit={(v) => set({ fadeIn: v }, 'Som entrando')} />
+          </div>
+          <div className="field">
+            <label title="O som sai aos poucos no fim do pedaço (segundos)">Som saindo</label>
+            <NumberField value={c.fadeOut} min={0} max={Math.min(10, c.duration - c.fadeIn)} step={0.1} digits={2} onCommit={(v) => set({ fadeOut: v }, 'Som saindo')} />
           </div>
         </>
       )}

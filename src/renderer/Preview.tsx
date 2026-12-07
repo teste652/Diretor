@@ -5,6 +5,8 @@ import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type
 import { evalClipProp } from '../core/properties';
 import { hitTest, isActiveAt, layoutText, renderFrame, sourceTime, videoRect, visibleClipsAt } from '../core/render';
 import { GLCompositor } from './glCompositor';
+import { audioEngine } from './audioEngine';
+import { clipGain } from '../core/audio/plan';
 import { proxies, useProxies } from './proxies';
 import { type CacheRange, renderCache } from './renderCache';
 import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompare, usePlayback, useSession } from './store';
@@ -54,7 +56,17 @@ function glCompositor(): GLCompositor | null {
 }
 
 /** Quem desenhou o último quadro da prévia: o canvas comum, a placa de vídeo ou o trecho renderizado. */
-export const previewState: { drawnBy: '2d' | 'gl' | 'cache'; cacheKey: string | null; gpu: () => string | null; usesGl: () => boolean } = {
+export const previewState: {
+  drawnBy: '2d' | 'gl' | 'cache';
+  cacheKey: string | null;
+  gpu: () => string | null;
+  usesGl: () => boolean;
+  /** Quem toca o som: o motor de áudio (igual ao MP4) ou os próprios vídeos (som ainda sendo preparado). */
+  audio: 'motor' | 'videos' | null;
+  engine: typeof audioEngine;
+} = {
+  audio: null,
+  engine: audioEngine,
   drawnBy: '2d',
   cacheKey: null,
   gpu: () => glCompositor()?.renderer ?? null,
@@ -141,6 +153,7 @@ export function Preview() {
   const volumeRef = useRef(0.9);
   const setVolume = (v: number) => {
     volumeRef.current = v;
+    audioEngine.setMonitor(v);
     setVolumeState(v);
   };
   const drag = useRef<{ clipId: string; sx: number; sy: number; dx: number; dy: number } | null>(null);
@@ -228,6 +241,7 @@ export function Preview() {
     if (pb.playing) return;
     for (const el of pool.all()) if (!el.paused) el.pause();
     const t = pb.time;
+    audioEngine.warm(view, t);
     const active = activeVideos(view, t);
     const protect = new Set(active.map((c) => c.id));
     const els = active.map((c) => ({ c, el: pool.element(c, view, protect) })).filter((x): x is { c: VideoClip; el: HTMLVideoElement } => !!x.el);
@@ -250,6 +264,9 @@ export function Preview() {
     let stopped = false;
     meter.reset(performance.now());
     let lastMeasure = performance.now();
+    // O som pelo motor de áudio (o mesmo da exportação) quando todo o som do projeto já foi preparado.
+    let engineOn = audioEngine.start(shownProject(), anchor.t);
+    previewState.audio = engineOn ? 'motor' : 'videos';
     // Toca os vídeos ativos, prepara o pedaço da próxima emenda e pausa o resto.
     const sync = (p: typeof view, t: number, hard: boolean) => {
       const videoTrack = p.tracks.find((tr) => tr.kind === 'video');
@@ -261,11 +278,20 @@ export function Preview() {
         if (!el) continue;
         playing.add(el);
         if (el.error) continue;
-        el.volume = Math.max(0, Math.min(1, volumeRef.current * c.volume));
-        el.muted = c.muted || !!videoTrack?.hidden;
+        if (engineOn) el.muted = true;
+        else {
+          el.volume = Math.max(0, Math.min(1, volumeRef.current * clipGain(p, c)));
+          el.muted = c.muted || !!videoTrack?.hidden || !!videoTrack?.muted;
+        }
         const want = sourceTime(c, t);
-        const off = Math.abs(el.currentTime - want);
+        const diff = want - el.currentTime;
+        const off = Math.abs(diff);
         if ((hard && off > 1e-3) || off > 0.3) el.currentTime = want;
+        // Com o som como relógio, o vídeo acompanha acelerando ou freando um pouquinho (sem pular quadro).
+        else if (engineOn) {
+          const rate = off < 0.03 ? 1 : 1 + Math.max(-0.08, Math.min(0.08, diff));
+          if (Math.abs(el.playbackRate - rate) > 0.005) el.playbackRate = rate;
+        }
         if (el.paused) void el.play().catch(() => undefined);
       }
       const next = nextToPrefetch(p, t, active);
@@ -309,11 +335,20 @@ export function Preview() {
         // O usuário clicou em outro ponto durante a reprodução.
         epoch = playback.epoch();
         anchor = { wall: now, t: playback.get().time };
+        if (engineOn) engineOn = audioEngine.start(p, anchor.t);
         // Num trecho renderizado, o arquivo dele busca o ponto exato (como ao entrar); fora, os vídeos do projeto.
         if (renderCache.readyAt(p, anchor.t)) cached.current = null;
         else sync(p, anchor.t, true);
       }
       let t = anchor.t + (now - anchor.wall) / 1000;
+      if (engineOn) {
+        audioEngine.update(p);
+        const et = audioEngine.time();
+        if (et !== null) {
+          t = et;
+          anchor = { wall: now, t };
+        }
+      }
       const cr = renderCache.readyAt(p, t);
       if (cr?.path) {
         // Trecho renderizado: o arquivo dele toca (imagem e som) e é o relógio; os vídeos do projeto descansam.
@@ -322,11 +357,12 @@ export function Preview() {
         cached.current = { el, range: cr };
         if (entering) for (const e of pool.all()) if (!e.paused) e.pause();
         el.volume = Math.max(0, Math.min(1, volumeRef.current));
+        el.muted = engineOn;
         const want = t - cr.start;
         const off = Math.abs(el.currentTime - want);
         if ((entering && off > 1 / p.settings.fps) || off > 0.3) el.currentTime = want;
         if (el.paused) void el.play().catch(() => undefined);
-        if (!el.paused && !el.seeking && el.readyState >= 3) {
+        if (!engineOn && !el.paused && !el.seeking && el.readyState >= 3) {
           const ct = cr.start + el.currentTime;
           if (Math.abs(ct - t) < 0.5) {
             t = ct;
@@ -342,7 +378,7 @@ export function Preview() {
           cached.current = null;
           sync(p, t, false);
         }
-        const vt = masterTime(p, t);
+        const vt = engineOn ? null : masterTime(p, t);
         if (vt !== null && Math.abs(vt - t) < 0.5) {
           t = vt;
           anchor = { wall: now, t };
@@ -406,7 +442,12 @@ export function Preview() {
       framesGate.current = null;
       cancelAnimationFrame(raf.current);
       document.removeEventListener('visibilitychange', onVisibility);
-      for (const el of pool.all()) el.pause();
+      audioEngine.stop();
+      previewState.audio = null;
+      for (const el of pool.all()) {
+        el.pause();
+        el.playbackRate = 1;
+      }
       cachePlayer.pause();
       cached.current = null;
       session.setPlayhead(playback.get().time);

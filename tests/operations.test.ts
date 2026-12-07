@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type Clip, type Project, createProject, findClip, parseProject } from '../src/core/model';
-import { audioSegments } from '../src/core/exportAudio';
+import { compileAudioPlan } from '../src/core/audio/plan';
 import { type Op, OpValidationError, applyOps, clampTrimDelta } from '../src/core/operations';
 import { isContiguous } from '../src/core/pieces';
 import { evalClipProp, keyframeAt, keyframeGroups, propAtPlayhead } from '../src/core/properties';
@@ -130,7 +130,7 @@ describe('validação estrita', () => {
     expect(fails(p, [{ op: 'updateClip', clipId: 'v1', set: { muted: 'false' } } as unknown as Op])).toMatch(/muted/);
     expect(fails(p, [{ op: 'updateClip', clipId: 'v1', set: { text: 'x' } }])).toMatch(/vídeo/);
     expect(fails(p, [{ op: 'updateClip', clipId: 'c1', set: { preset: 'neon' } } as unknown as Op])).toMatch(/preset/);
-    expect(fails(p, [{ op: 'updateClip', clipId: 'v1', set: { volume: 1.5 } }])).toMatch(/volume/);
+    expect(fails(p, [{ op: 'updateClip', clipId: 'v1', set: { volume: 1.5 } as never }])).toMatch(/dB/);
   });
 
   it('campo com nome errado é recusado em qualquer operação, não ignorado', () => {
@@ -357,7 +357,10 @@ describe('dividir, mover e encurtar texto', () => {
     const p = run(p0, [{ op: 'splitClip', clipId: 'A', at: 5 / 30, newId: 'B' }]);
     expect(isContiguous(clip(p, 'A'), clip(p, 'B'))).toBe(true);
     expect(visibleClipsAt(p, 5 / 30).some((c) => c.kind === 'video')).toBe(true);
-    expect(audioSegments(p)).toHaveLength(1);
+    // Dois pedaços colados no arquivo: o som passa direto pela emenda (sem rampa).
+    const segs = compileAudioPlan(p).segments;
+    expect(segs).toHaveLength(2);
+    expect([segs[0].edgeOut.len, segs[0].post, segs[1].edgeIn.len, segs[1].pre]).toEqual([0, 0, 0, 0]);
     const t = run(videos([]), [{ op: 'addClip', clip: { kind: 'title', id: 'T', text: 'T', start: 10 / 3 } }]);
     expect(clip(t, 'T').start).toBe(3.333);
     const v = run(videos([]), [{ op: 'addClip', clip: { kind: 'video', id: 'V', mediaId: 'm1', in: 1 / 3 } }]);
@@ -382,7 +385,7 @@ describe('dividir, mover e encurtar texto', () => {
     const b = clip(p, 'v1b');
     expect([a.start, a.duration, a.kind === 'video' && a.in]).toEqual([0, 2.5, 0]);
     expect([b.start, b.duration, b.kind === 'video' && b.in]).toEqual([2.5, 3.5, 2.5]);
-    expect(b).toMatchObject({ kind: 'video', trackId: a.trackId, volume: 1, muted: false, name: a.kind === 'video' ? a.name : '' });
+    expect(b).toMatchObject({ kind: 'video', trackId: a.trackId, muted: false, fadeIn: 0, fadeOut: 0, name: a.kind === 'video' ? a.name : '' });
     expect(isContiguous(a, b)).toBe(true);
     expect(p.clips.findIndex((c) => c.id === 'v1b')).toBe(p.clips.findIndex((c) => c.id === 'v1') + 1);
   });

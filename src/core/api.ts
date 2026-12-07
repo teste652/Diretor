@@ -24,7 +24,8 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
     out.media = c.mediaId;
     out.in = r3(c.in);
     if (c.muted) out.muted = true;
-    if (c.volume !== 1) out.volume = c.volume;
+    if (c.fadeIn) out.fadeIn = r3(c.fadeIn);
+    if (c.fadeOut) out.fadeOut = r3(c.fadeOut);
   } else {
     out.text = c.text;
     if (!economy) out.style = c.style;

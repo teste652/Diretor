@@ -57,8 +57,11 @@ export interface VideoClip extends ClipBase {
   mediaId: string;
   /** Ponto de entrada no arquivo original (s): o "aparar início". */
   in: number;
-  volume: number;
+  /** Sem som (o volume em dB fica em props.volume, animável). */
   muted: boolean;
+  /** Som entrando e saindo aos poucos (s), no começo e no fim do pedaço. */
+  fadeIn: number;
+  fadeOut: number;
 }
 
 export interface TitleClip extends ClipBase {
@@ -93,7 +96,24 @@ export interface Track {
   name: string;
   hidden: boolean;
   locked: boolean;
+  /** Volume da faixa no mixer (dB, −60 a +12). */
+  gainDb: number;
+  /** Som da faixa desligado (a imagem continua). */
+  muted: boolean;
 }
+
+/** Som do projeto inteiro (tela Áudio). */
+export interface ProjectAudio {
+  /** Fader Geral (dB, −60 a +12). */
+  masterDb: number;
+  /** Som cruzado nas emendas (ms, 0 a 150): cada lado continua um pouco além do corte. */
+  crossfadeMs: number;
+}
+
+export const DEFAULT_AUDIO: ProjectAudio = { masterDb: 0, crossfadeMs: 60 };
+export const GAIN_MIN_DB = -60;
+export const GAIN_MAX_DB = 12;
+export const CROSSFADE_MAX_MS = 150;
 
 export interface ProjectSettings {
   width: number;
@@ -113,6 +133,7 @@ export interface Project {
   /** Ordem de desenho: do fundo (índice 0) para a frente. */
   tracks: Track[];
   clips: Clip[];
+  audio: ProjectAudio;
 }
 
 let idCounter = 0;
@@ -132,11 +153,12 @@ export function createProject(name = 'Sem título'): Project {
     settings: { width: 1280, height: 720, fps: 30 },
     media: [],
     tracks: [
-      { id: 'trk_video', kind: 'video', name: 'Vídeo', hidden: false, locked: false },
-      { id: 'trk_text', kind: 'text', name: 'Texto', hidden: false, locked: false },
-      { id: 'trk_captions', kind: 'captions', name: 'Legendas', hidden: false, locked: false },
+      { id: 'trk_video', kind: 'video', name: 'Vídeo', hidden: false, locked: false, gainDb: 0, muted: false },
+      { id: 'trk_text', kind: 'text', name: 'Texto', hidden: false, locked: false, gainDb: 0, muted: false },
+      { id: 'trk_captions', kind: 'captions', name: 'Legendas', hidden: false, locked: false, gainDb: 0, muted: false },
     ],
     clips: [],
+    audio: { ...DEFAULT_AUDIO },
   };
 }
 
@@ -187,12 +209,15 @@ export function captionStyleForPreset(preset: CaptionPreset): TextStyle {
 }
 
 const PROP_NAMES: Record<ClipKind, string[]> = {
-  video: ['x', 'y', 'scale', 'opacity'],
+  video: ['x', 'y', 'scale', 'opacity', 'volume'],
   title: ['x', 'y', 'scale', 'opacity'],
   // Na legenda, y anda a partir da posição normal dela (embaixo).
   caption: ['y', 'opacity'],
 };
-const PROP_DEFAULT: Record<string, number> = { x: 0, y: 0, scale: 1, opacity: 1 };
+const PROP_DEFAULT: Record<string, number> = { x: 0, y: 0, scale: 1, opacity: 1, volume: 0 };
+const clampDb = (v: number) => Math.min(GAIN_MAX_DB, Math.max(GAIN_MIN_DB, v));
+/** Volume antigo (0 a 1) em dB. */
+export const linToDb = (v: number) => (v > 0 ? clampDb(20 * Math.log10(v)) : GAIN_MIN_DB);
 
 const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 const str = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallback);
@@ -246,7 +271,15 @@ export function parseProject(json: unknown): Project {
 
   const tracks: Track[] = p.tracks
     .filter((t: any) => t && typeof t.id === 'string' && ['video', 'text', 'captions'].includes(t.kind))
-    .map((t: any) => ({ id: t.id, kind: t.kind, name: str(t.name, t.kind), hidden: t.hidden === true, locked: t.locked === true }));
+    .map((t: any) => ({
+      id: t.id,
+      kind: t.kind,
+      name: str(t.name, t.kind),
+      hidden: t.hidden === true,
+      locked: t.locked === true,
+      gainDb: clampDb(num(t.gainDb, 0)),
+      muted: t.muted === true,
+    }));
   for (const def of createProject().tracks) if (!tracks.some((t) => t.kind === def.kind)) tracks.push(def);
 
   const ids = new Set<string>();
@@ -274,12 +307,15 @@ export function parseProject(json: unknown): Project {
               ...(typeof k.group === 'string' && k.group ? { group: k.group } : {}),
             }))
         : [];
-      props[name] = { value: num(ap?.value, PROP_DEFAULT[name]), keyframes: sortedKeyframes(keyframes) };
+      // Projeto de antes do motor de áudio: o volume era um número de 0 a 1 no clipe.
+      const fallback = name === 'volume' && !ap && typeof c.volume === 'number' ? linToDb(Math.min(1, Math.max(0, c.volume))) : PROP_DEFAULT[name];
+      props[name] = { value: num(ap?.value, fallback), keyframes: sortedKeyframes(keyframes) };
     }
     const base = { id: c.id, trackId: track.id, name: str(c.name, ''), start, duration, props };
     if (kind === 'video') {
       if (!media.some((m) => m.id === c.mediaId)) bad(`o vídeo "${c.id}" aponta para uma mídia que não está no projeto.`);
-      return { ...base, kind, mediaId: c.mediaId, in: Math.max(0, num(c.in, 0)), volume: Math.min(1, Math.max(0, num(c.volume, 1))), muted: c.muted === true } satisfies VideoClip;
+      const fade = (v: unknown) => Math.min(duration / 2, Math.max(0, num(v, 0)));
+      return { ...base, kind, mediaId: c.mediaId, in: Math.max(0, num(c.in, 0)), muted: c.muted === true, fadeIn: fade(c.fadeIn), fadeOut: fade(c.fadeOut) } satisfies VideoClip;
     }
     const text = str(c.text, '');
     if (kind === 'title') return { ...base, kind, text, style: normalizeStyle(c.style, defaultTitleStyle()) } satisfies TitleClip;
@@ -297,5 +333,9 @@ export function parseProject(json: unknown): Project {
     media,
     tracks,
     clips,
+    audio: {
+      masterDb: clampDb(num(p.audio?.masterDb, DEFAULT_AUDIO.masterDb)),
+      crossfadeMs: Math.min(CROSSFADE_MAX_MS, Math.max(0, Math.round(num(p.audio?.crossfadeMs, DEFAULT_AUDIO.crossfadeMs)))),
+    },
   };
 }
