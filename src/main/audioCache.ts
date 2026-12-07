@@ -13,6 +13,8 @@ import { join, resolve } from 'node:path';
 import { PeakBuilder, pcmDecodeArgs, WAVEFORM_VERSION } from '../core/waveform';
 import { fxKey, sourceOf } from '../core/audio/voice';
 import { processFx } from './audioFx';
+import { ANALYSIS_VERSION, type AudioMark, BreathAnalyzer } from '../core/audio/breaths';
+import { createReadStream } from 'node:fs';
 
 export type WaveState = 'queued' | 'working' | 'ready' | 'none' | 'failed';
 
@@ -387,6 +389,49 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
       return null;
     }
   });
+
+  /** Respirações e pausas de um vídeo (segundos do arquivo), analisadas uma vez e guardadas ao lado do som. */
+  const analyses = new Map<string, Promise<{ marks: AudioMark[] } | { error: string }>>();
+  function analyze(path: string): Promise<{ marks: AudioMark[] } | { error: string }> {
+    const cur = analyses.get(path);
+    if (cur) return cur;
+    const job = (async () => {
+      const r = await waitReady([{ path, fx: null }]);
+      if (r.failed.length) return { error: r.failed[0].error };
+      const st = status.get(path)?.state;
+      const key = keys.get(path);
+      if (st === 'none' || !key) return { marks: [] };
+      const file = join(deps.dir(), `${key}.marcas-${ANALYSIS_VERSION}.json`);
+      try {
+        return { marks: JSON.parse(readFileSync(file, 'utf8')) as AudioMark[] };
+      } catch {
+        /* ainda não analisado */
+      }
+      const an = new BreathAnalyzer();
+      await new Promise<void>((resolve, reject) => {
+        const rs = createReadStream(pcmOf(key), { highWaterMark: 192 * 1024 });
+        rs.on('data', (d) => {
+          rs.pause();
+          an.push(d as Buffer);
+          // Solta o processo principal entre os pedaços (a prévia continua lendo o som).
+          setImmediate(() => rs.resume());
+        });
+        rs.on('end', () => resolve());
+        rs.on('error', reject);
+      });
+      const marks = an.finish();
+      try {
+        writeFileSync(file, JSON.stringify(marks));
+      } catch {
+        /* fica só na memória */
+      }
+      return { marks };
+    })().catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+    analyses.set(path, job);
+    void job.then((r) => 'error' in r && analyses.delete(path));
+    return job;
+  }
+  ipcMain.handle('audio:analyze', (_e, path: unknown) => (typeof path === 'string' ? analyze(path) : { error: 'caminho inválido' }));
 
   /**
    * Arquivo que a prévia lê. Com a Voz recomendada ainda sendo feita, devolve o som original

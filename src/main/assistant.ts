@@ -46,6 +46,7 @@ export const INSTRUCTIONS = [
   'Depois de enviar uma proposta, NÃO fique esperando a decisão (não use get_proposal com waitSeconds). Termine com uma ou duas frases dizendo o que propôs. Na próxima mensagem, confira o que foi aceito com get_proposal (sem esperar) ou get_context antes de continuar.',
   'Se uma proposta estiver desatualizada e o usuário pedir para refazer, faça uma nova com replaces=<id da antiga> e um requestId novo.',
   'Se o usuário mandar imagens, use como referência visual (estilo, cores, posição, texto).',
+  'Para tirar respirações e pausas da fala (ex.: "corta as respirações"), use find_breaths e proponha removeRanges com os trechos que ele devolve, numa etapa só.',
   'Para exportar (ex.: "exporta para o TikTok e para o YouTube"), use export_video, uma vez por formato: o vídeo entra na fila da tela Exportar e o Diretor avisa quando ficar pronto. Exportar não muda o projeto e nunca apaga nem substitui arquivo.',
 ].join('\n');
 

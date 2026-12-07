@@ -232,6 +232,7 @@ const pending = new Map<number, { resolve: (v: unknown) => void; timer: NodeJS.T
 
 /** Tempo para o editor responder: sempre abaixo dos ~60 s que o Claude Desktop espera. */
 function bridgeTimeoutMs(method: string, params: unknown): number {
+  if (method === 'find_breaths') return 50_000;
   if (method !== 'get_proposal') return 15_000;
   const wait = Math.min(Math.max(Number((params as { waitSeconds?: unknown })?.waitSeconds) || 0, 0), 45);
   return Math.min(55_000, (wait + 8) * 1000);

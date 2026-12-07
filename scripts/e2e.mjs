@@ -1955,6 +1955,91 @@ check(
   JSON.stringify({ processados: fxFiles.length, antes: lufs0, comVoz: lufsVoice, denoise }),
 );
 
+// Cortar respirações: um vídeo de fala sintética (vogais, respirações e uma pausa longa) num projeto novo.
+const speechWav = join(out, 'fala sintetica.wav');
+{
+  const SR = 48000;
+  let seed = 7;
+  const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 0xffffffff) * 2 - 1;
+  const parts = [];
+  for (let k = 0; k < 3; k++) parts.push(['fala', 1.2], ['silencio', 0.06], ['resp', 0.35], ['silencio', 0.06], ['fala', 1.0], ['silencio', 0.8]);
+  parts.push(['fala', 1.0]);
+  const total = parts.reduce((a, p) => a + p[1], 0);
+  const n = Math.round(total * SR);
+  const pcm = Buffer.alloc(44 + n * 2);
+  let at = 0;
+  let lp = 0;
+  let lp2 = 0;
+  for (const [kind, dur] of parts) {
+    const m = Math.round(dur * SR);
+    for (let i = 0; i < m; i++) {
+      const t = (at + i) / SR;
+      let v = 0.0005 * rnd();
+      if (kind === 'fala') v += 0.25 * (Math.sin(2 * Math.PI * 140 * t) + 0.5 * Math.sin(2 * Math.PI * 280 * t) + 0.3 * Math.sin(2 * Math.PI * 420 * t) + 0.2 * Math.sin(2 * Math.PI * 700 * t)) * Math.min(1, i / 480, (m - i) / 480);
+      if (kind === 'resp') {
+        lp += 0.25 * (rnd() - lp);
+        lp2 += 0.02 * (lp - lp2);
+        v += 0.04 * (lp - lp2) * Math.sin((Math.PI * i) / m);
+      }
+      pcm.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(v * 32767))), 44 + (at + i) * 2);
+    }
+    at += m;
+  }
+  pcm.write('RIFF', 0);
+  pcm.writeUInt32LE(36 + n * 2, 4);
+  pcm.write('WAVEfmt ', 8);
+  pcm.writeUInt32LE(16, 16);
+  pcm.writeUInt16LE(1, 20);
+  pcm.writeUInt16LE(1, 22);
+  pcm.writeUInt32LE(SR, 24);
+  pcm.writeUInt32LE(SR * 2, 28);
+  pcm.writeUInt16LE(2, 32);
+  pcm.writeUInt16LE(16, 34);
+  pcm.write('data', 36);
+  pcm.writeUInt32LE(n * 2, 40);
+  writeFileSync(speechWav, pcm);
+}
+const speechMp4 = join(out, 'fala sintetica.mp4');
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=12', '-i', speechWav, '-shortest', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', speechMp4]);
+const audioProjectBefore = await ev(() => structuredClone(window.__diretor.session.project));
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.settings = { width: 640, height: 360, fps: 30 };
+  d.session.load(p, null);
+});
+await ev((f) => window.__diretor.importPaths([f]), speechMp4);
+const durBefore = await ev(() => Math.max(...window.__diretor.session.project.clips.map((c) => c.start + c.duration)));
+await page.click('[data-testid=breath-toggle]');
+const marksOk = await page
+  .waitForFunction(() => document.querySelectorAll('[data-testid=breath-mark]').length >= 5, null, { timeout: 60_000 })
+  .then(() => true)
+  .catch(() => false);
+const summary0 = (await page.textContent('[data-testid=breath-summary]').catch(() => '')) ?? '';
+await page.click('[data-testid=breath-next]');
+await page.click('[data-testid=breath-keep]');
+const summary1 = (await page.textContent('[data-testid=breath-summary]').catch(() => '')) ?? '';
+await page.click('[data-testid=breath-cut]');
+const seamShown = await page.isVisible('[data-testid=seam-preview]');
+await shot('audio-4-cortar-respiracoes');
+await page.click('[data-testid=breath-apply]');
+const durAfter = await ev(() => Math.max(...window.__diretor.session.project.clips.map((c) => c.start + c.duration)));
+const piecesAfter = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').length);
+// No MP4, as emendas não deixam silêncio de pausa: nenhum trecho de 0,3 s abaixo de −40 dB.
+const breathOut = join(out, 'sem respiracoes.mp4');
+const breathExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), breathOut);
+const breathSil = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', breathOut, '-af', 'silencedetect=n=-40dB:d=0.3', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+check(
+  'cortar respirações: acha as respirações (azul) e as pausas (cinza) na faixa Voz, Manter tira uma da conta, a emenda aparece antes e depois, e cortar as marcadas encurta o vídeo sem deixar pausa no MP4',
+  marksOk && /3 respirações · 3 pausas/.test(summary0) && /3 respirações · 2 pausas/.test(summary1) && seamShown && durBefore - durAfter > 2.5 && piecesAfter === 7 && breathExp.ok && !/silence_start/.test(breathSil),
+  JSON.stringify({ antes: summary0, manter1: summary1, duracao: [durBefore.toFixed(2), durAfter.toFixed(2)], pedacos: piecesAfter }),
+);
+await page.click('[data-testid=breath-toggle]');
+await ev((p) => window.__diretor.session.load(p, null), audioProjectBefore);
+await page.waitForTimeout(300);
+
 // Espaço toca e para na tela Áudio; clicar na faixa Voz move a agulha.
 await ev(() => window.__diretor.playback.seek(0));
 await page.keyboard.press('Space');
