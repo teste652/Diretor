@@ -6,7 +6,7 @@ import { constants as osConstants, setPriority } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { audioSources, buildFfmpegArgs, exportAudioFrames, type LoudnessMeasure, loudnessScanArgs, parseFfmpegProbe, parseLoudness } from '../core/export';
-import { compileAudioPlan } from '../core/audio/plan';
+import { type SpeechMap, compileAudioPlan, duckPaths } from '../core/audio/plan';
 import { mixToFfmpeg, type MixRun } from './audioMix';
 import { candidateName } from '../core/exportSettings';
 import { isRenderKey, renderFileName } from '../core/renderCache';
@@ -85,7 +85,7 @@ const audioWaits = new Set<AbortController>();
  * Espera o PCM de todos os vídeos com som e devolve o mapa caminho → arquivo .pcm.
  * Um vídeo cujo som não pôde ser lido vira erro em pt-BR.
  */
-async function audioFilesFor(project: Project, signal?: AbortSignal): Promise<{ files: Map<string, string> } | { error: string } | { cancelled: true }> {
+async function audioFilesFor(project: Project, signal?: AbortSignal): Promise<{ files: Map<string, string>; speech: SpeechMap } | { error: string } | { cancelled: true }> {
   const items = audioSources(project);
   const ac = new AbortController();
   audioWaits.add(ac);
@@ -100,7 +100,14 @@ async function audioFilesFor(project: Project, signal?: AbortSignal): Promise<{ 
       const f = audioCache.pcmFile(it.path, it.fx);
       if (f) files.set(it.source, f);
     }
-    return { files };
+    // Música que abaixa quando a pessoa fala: a fala de cada vídeo (análise guardada; sem ela, a música não abaixa ali).
+    const speech: SpeechMap = new Map();
+    for (const path of duckPaths(project)) {
+      if (ac.signal.aborted) return { cancelled: true };
+      const a = await audioCache.analyze(path);
+      if ('speech' in a) speech.set(path, a.speech);
+    }
+    return { files, speech };
   } finally {
     audioWaits.delete(ac);
     signal?.removeEventListener('abort', stop);
@@ -108,8 +115,8 @@ async function audioFilesFor(project: Project, signal?: AbortSignal): Promise<{ 
 }
 
 /** Grava o som mixado de [frame0, frame0 + frames) num FLAC (24 bits). */
-async function mixToFlac(project: Project, files: Map<string, string>, frame0: number, frames: number, out: string): Promise<{ ok: true } | { error: string } | { cancelled: true }> {
-  const run = mixToFfmpeg(ffmpegPath(), compileAudioPlan(project), files, frame0, frames, ['-c:a', 'flac', '-sample_fmt', 's32', '-y', '-f', 'flac', out]);
+async function mixToFlac(project: Project, files: Map<string, string>, speech: SpeechMap, frame0: number, frames: number, out: string): Promise<{ ok: true } | { error: string } | { cancelled: true }> {
+  const run = mixToFfmpeg(ffmpegPath(), compileAudioPlan(project, speech), files, frame0, frames, ['-c:a', 'flac', '-sample_fmt', 's32', '-y', '-f', 'flac', out]);
   mixes.add(run);
   const r = await run.done;
   mixes.delete(run);
@@ -288,7 +295,11 @@ ipcMain.handle('media:openDialog', async () => {
   const r = await dialog.showOpenDialog(win!, {
     title: 'Adicionar mídia',
     properties: ['openFile', 'multiSelections'],
-    filters: [{ name: 'Vídeo MP4', extensions: ['mp4', 'm4v', 'mov', 'webm'] }],
+    filters: [
+      { name: 'Vídeo ou música', extensions: ['mp4', 'm4v', 'mov', 'webm', 'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'] },
+      { name: 'Vídeo MP4', extensions: ['mp4', 'm4v', 'mov', 'webm'] },
+      { name: 'Música', extensions: ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'] },
+    ],
   });
   return r.canceled ? [] : r.filePaths;
 });
@@ -500,7 +511,7 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache }: {
     const af = await audioFilesFor(project);
     if ('cancelled' in af) return fail('Cancelado.');
     if ('error' in af) return fail(af.error);
-    const m = await mixToFlac(project, af.files, span.frame0, span.frames, audioPath);
+    const m = await mixToFlac(project, af.files, af.speech, span.frame0, span.frames, audioPath);
     if ('cancelled' in m) return fail('Cancelado.');
     if ('error' in m) return fail(m.error);
     withAudio = true;
@@ -689,7 +700,7 @@ ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fp
     if (cancelled || 'cancelled' in af) return { cancelled: true };
     if ('error' in af) return { error: af.error };
     const span = exportAudioFrames(project, fps);
-    const run = mixToFfmpeg(ffmpegPath(), compileAudioPlan(project), af.files, span.frame0, span.frames, loudnessScanArgs());
+    const run = mixToFfmpeg(ffmpegPath(), compileAudioPlan(project, af.speech), af.files, span.frame0, span.frames, loudnessScanArgs());
     mixes.add(run);
     scans.set(reqId, { cancel: () => ((cancelled = true), run.cancel()) });
     const r = await run.done;

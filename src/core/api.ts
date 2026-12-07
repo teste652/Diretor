@@ -20,7 +20,7 @@ export function byteSize(v: unknown): number {
 /** Representação compacta de um clipe: só o que difere do padrão. */
 export function compactClip(c: Clip, economy: boolean): Record<string, unknown> {
   const out: Record<string, unknown> = { id: c.id, kind: c.kind, start: r3(c.start), dur: r3(c.duration) };
-  if (c.kind === 'video') {
+  if (c.kind === 'video' || c.kind === 'audio') {
     out.media = c.mediaId;
     out.in = r3(c.in);
     if (c.muted) out.muted = true;
@@ -96,6 +96,7 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
       video: p.clips.filter((c) => c.kind === 'video').length,
       title: p.clips.filter((c) => c.kind === 'title').length,
       caption: p.clips.filter((c) => c.kind === 'caption').length,
+      audio: p.clips.filter((c) => c.kind === 'audio').length,
     };
   }
   if (inc.has('media')) ctx.media = p.media.map((m) => ({ id: m.id, name: m.name, dur: r3(m.duration), audio: m.hasAudio }));

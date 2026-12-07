@@ -1,4 +1,4 @@
-import { type MediaItem, newId, projectDuration } from '../core/model';
+import { type MediaItem, type Project, newId, projectDuration } from '../core/model';
 import type { Op } from '../core/operations';
 import { Inspector } from './Inspector';
 import { proxies, useProxies } from './proxies';
@@ -29,6 +29,12 @@ export async function importPaths(paths: string[], opts: { timeline?: 'always' |
     const media: MediaItem = { id: newId('med'), path, name: info.name, duration: info.duration, width: info.width, height: info.height, hasAudio: info.hasAudio };
     const p = session.project;
     const ops: Op[] = [{ op: 'addMedia', media }];
+    if (!(media.width > 0)) {
+      // Só som: entra na faixa Música, depois da última música (ou no começo).
+      ops.push({ op: 'addClip', clip: { kind: 'audio', mediaId: media.id, start: musicEnd(p) } });
+      if (!run(ops, `Importar ${media.name}`)) all = false;
+      continue;
+    }
     const hasVideo = p.clips.some((c) => c.kind === 'video');
     if (opts.timeline === 'ifEmpty' && hasVideo) {
       if (!run(ops, `Importar ${media.name}`)) all = false;
@@ -49,6 +55,8 @@ export async function importPaths(paths: string[], opts: { timeline?: 'always' |
   }
   return all;
 }
+
+const musicEnd = (p: Project) => Math.max(0, ...p.clips.filter((c) => c.kind === 'audio').map((c) => c.start + c.duration));
 
 export function LeftPanel({ tab, setTab }: { tab: 'media' | 'props'; setTab: (t: 'media' | 'props') => void }) {
   return (
@@ -75,20 +83,22 @@ export function MediaList() {
       <button className="btn" style={{ width: '100%', height: 40 }} onClick={async () => importPaths((await window.diretor?.openMediaDialog()) ?? [])}>
         {Icon.plus} Adicionar mídia
       </button>
-      {media.length === 0 && <div className="empty">Importe um MP4. O arquivo original nunca é alterado.</div>}
+      {media.length === 0 && <div className="empty">Importe um MP4, ou uma música (mp3, m4a, wav) para a faixa Música. O arquivo original nunca é alterado.</div>}
       {media.map((m) => {
-        const used = s.project.clips.some((c) => c.kind === 'video' && c.mediaId === m.id);
+        const used = s.project.clips.some((c) => (c.kind === 'video' || c.kind === 'audio') && c.mediaId === m.id);
+        const music = !(m.width > 0);
         return (
           <div
             key={m.id}
             className={`media-card ${used ? 'used' : ''}`}
             title="Clique duplo para adicionar ao fim da linha do tempo"
             onDoubleClick={() => {
-              const end = projectDuration(s.project);
-              run([{ op: 'addClip', clip: { kind: 'video', mediaId: m.id, start: end } }], `Adicionar ${m.name}`);
+              if (music) run([{ op: 'addClip', clip: { kind: 'audio', mediaId: m.id, start: musicEnd(s.project) } }], `Adicionar ${m.name}`);
+              else run([{ op: 'addClip', clip: { kind: 'video', mediaId: m.id, start: projectDuration(s.project) } }], `Adicionar ${m.name}`);
             }}
+            data-testid={music ? 'media-music' : undefined}
           >
-            <video src={`${mediaUrl(m.path)}#t=0.5`} muted preload="metadata" />
+            {music ? <div className="music-thumb">{Icon.music}</div> : <video src={`${mediaUrl(m.path)}#t=0.5`} muted preload="metadata" />}
             <div className="meta">
               <span style={{ color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
               <span>{fmtTime(m.duration)}</span>

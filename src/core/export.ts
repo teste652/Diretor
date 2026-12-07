@@ -179,6 +179,10 @@ export function parseFfmpegProbe(stderr: string): ProbeResult | null {
   const d = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
   const line = /Stream #[^\n]*Video:[^\n]*/.exec(stderr)?.[0];
   const v = line && /(\d{2,5})x(\d{2,5})/.exec(line);
+  const hasAudio = /Stream #[^\n]*Audio:/.test(stderr);
+  // Só som (mp3, m4a, wav…): vai para a faixa Música, sem tamanho. Capa de mp3 ("attached pic") não conta como vídeo.
+  if (d && hasAudio && (!line || /attached pic/.test(line)))
+    return { duration: Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]), width: 0, height: 0, hasAudio: true };
   if (!d || !line || !v) return null;
   let width = Number(v[1]);
   let height = Number(v[2]);
@@ -198,7 +202,7 @@ export function parseFfmpegProbe(stderr: string): ProbeResult | null {
     duration: Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]),
     width,
     height,
-    hasAudio: /Stream #[^\n]*Audio:/.test(stderr),
+    hasAudio,
     ...(fps && fps >= 1 && fps <= 120 ? { fps } : {}),
   };
 }

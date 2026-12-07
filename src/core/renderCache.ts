@@ -7,6 +7,7 @@
 // Puro (sem DOM nem disco): a interface e o processo principal só executam.
 
 import type { Clip, MediaItem, Project } from './model';
+import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, voiceClips } from './audio/plan';
 
 /** Muda quando o jeito de renderizar muda: os arquivos antigos deixam de valer. */
 export const RENDER_CACHE_VERSION = 1;
@@ -88,7 +89,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
       if (px > FULL_HD * 1.5) bigVideo = true;
       if (videos > 1) cost += 0.3;
       if (animated(c) || c.props.scale?.value !== 1 || (c.props.opacity?.value ?? 1) < 1) cost += 0.1;
-    } else {
+    } else if (c.kind !== 'audio') {
       cost += 0.05;
       if (c.style.shadow) {
         cost += 0.15;
@@ -190,14 +191,26 @@ export function rangeSignature(p: Project, a: number, b: number): string {
         .map(([k, v]) => [k, [r6(v.value), v.keyframes.map((kf) => [r6(kf.t), r6(kf.v), kf.ease])]]),
     );
     const base = { k: c.kind, tr: trackIndex.get(c.trackId), s: r6(c.start - a), d: r6(c.duration), props };
-    if (c.kind === 'video') {
+    if (c.kind === 'video' || c.kind === 'audio') {
       const m = media.get(c.mediaId);
       return { ...base, in: r6(c.in), m: m ? [m.path, r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted };
     }
     return { ...base, text: c.text, style: c.style };
   });
+  // Música abaixando: depende da fala um pouco antes e depois do trecho.
+  let dk: unknown = null;
+  const duck = p.audio?.duck;
+  if (duck?.on && clips.some((c) => c.k === 'audio')) {
+    const pad = DUCK_HOLD + DUCK_ATTACK + DUCK_RELEASE;
+    dk = [
+      r6(duck.depthDb),
+      voiceClips(p)
+        .filter((c) => c.start < b + pad && c.start + c.duration > a - pad)
+        .map((c) => [media.get(c.mediaId)?.path, r6(c.start - a), r6(c.in), r6(c.duration)]),
+    ];
+  }
   const { width, height, fps } = p.settings;
-  return JSON.stringify({ v: RENDER_CACHE_VERSION, w: width, h: height, fps: r6(fps), len: r6(b - a), hv: hiddenVideo, clips });
+  return JSON.stringify({ v: RENDER_CACHE_VERSION, w: width, h: height, fps: r6(fps), len: r6(b - a), hv: hiddenVideo, clips, ...(dk ? { dk } : {}) });
 }
 
 /** Hash de 64 bits (cyrb53 duas vezes, com sementes diferentes), em hexadecimal: nome de arquivo estável. */

@@ -122,7 +122,8 @@ const requested = new Set<string>();
 function ensureFor(p: Project): void {
   const api = window.diretor;
   if (!api?.proxyEnsure) return;
-  const missing = [...new Set(p.media.map((m) => m.path))].filter((path) => !requested.has(path));
+  // Só vídeo tem proxy (música não).
+  const missing = [...new Set(p.media.filter((m) => m.width > 0).map((m) => m.path))].filter((path) => !requested.has(path));
   if (!missing.length) return;
   for (const path of missing) requested.add(path);
   api

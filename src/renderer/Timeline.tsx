@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { type Clip, type Project, type Track, type VideoClip, newId, projectDuration } from '../core/model';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type Clip, type Project, type Track, type MediaClip, newId, projectDuration } from '../core/model';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
 import { keyframeAt } from '../core/properties';
 import { clipGain } from '../core/audio/plan';
@@ -33,11 +33,12 @@ type DragState =
   /** Shift+arrastar na régua: marca o trecho entre o ponto de partida (t0) e o ponteiro. */
   | { kind: 'mark'; t0: number };
 
-const LANES: { label: string; kind: Track['kind'] | 'audio' }[] = [
+const LANES: { label: string; kind: Track['kind'] | 'wave' }[] = [
   { label: 'Legendas', kind: 'captions' },
   { label: 'Texto', kind: 'text' },
   { label: 'Vídeo', kind: 'video' },
-  { label: 'Áudio', kind: 'audio' },
+  { label: 'Áudio', kind: 'wave' },
+  { label: 'Música', kind: 'audio' },
 ];
 
 /** Cria no playhead e seleciona o clipe criado (só se a criação deu certo). */
@@ -357,12 +358,12 @@ export function Timeline() {
       <div className="tl-body">
         <div className="tl-heads">
           {LANES.map((l) => {
-            const tr = l.kind === 'audio' ? trackOf('video') : trackOf(l.kind);
+            const tr = l.kind === 'wave' ? trackOf('video') : trackOf(l.kind);
             const videoClips = view.clips.filter((c) => c.kind === 'video');
             const allMuted = videoClips.length > 0 && videoClips.every((c) => c.kind === 'video' && c.muted);
             return (
               <div className="tl-head" key={l.label}>
-                {l.kind === 'audio' ? (
+                {l.kind === 'wave' ? (
                   <button
                     className={`mini ${allMuted ? 'off' : ''}`}
                     title={videoClips.length ? (allMuted ? 'Ativar áudio' : 'Silenciar áudio') : 'Sem vídeos com áudio'}
@@ -376,7 +377,7 @@ export function Timeline() {
                     {tr?.hidden ? Icon.eyeOff : Icon.eye}
                   </button>
                 )}
-                {l.kind !== 'audio' && (
+                {l.kind !== 'wave' && (
                   <button className={`mini ${tr?.locked ? 'off' : ''}`} title="Travar/destravar" onClick={() => tr && run([{ op: 'updateTrack', trackId: tr.id, set: { locked: !tr.locked } }])}>
                     {tr?.locked ? Icon.lock : Icon.unlock}
                   </button>
@@ -410,20 +411,22 @@ export function Timeline() {
               <CacheBars project={view} pps={pps} t0={t0} t1={t1} />
             </div>
             {LANES.map((l) => {
-              const tr = l.kind === 'audio' ? trackOf('video') : trackOf(l.kind);
+              const tr = l.kind === 'wave' ? trackOf('video') : trackOf(l.kind);
               const clips = visibleClips(drawn.clips.filter((c) => c.trackId === tr?.id), t0, t1);
               return (
                 <div className="lane" key={l.label} onPointerDown={(e) => e.target === e.currentTarget && session.setSelection({ clipIds: [] })}>
                   {clips.map((c) => {
                     const g = geom(c);
-                    if (l.kind === 'audio') {
+                    if (l.kind === 'wave') {
                       const media = c.kind === 'video' ? view.media.find((m) => m.id === c.mediaId) : undefined;
                       if (c.kind !== 'video' || !media?.hasAudio) return null;
                       return <AudioClipWave key={c.id} clip={c} path={media.path} left={g.left} width={g.width} pps={pps} t0={t0} t1={t1} />;
                     }
+                    const musicPath = c.kind === 'audio' ? view.media.find((m) => m.id === c.mediaId)?.path : undefined;
                     return (
-                      <ClipBlock
-                        key={c.id}
+                      <Fragment key={c.id}>
+                        {musicPath && c.kind === 'audio' && <AudioClipWave clip={c} path={musicPath} left={g.left} width={g.width} pps={pps} t0={t0} t1={t1} overlay />}
+                        <ClipBlock
                         clip={c}
                         left={g.left}
                         width={g.width}
@@ -435,10 +438,11 @@ export function Timeline() {
                         kfDrag={drag?.kind === 'kf' && drag.clipId === c.id ? drag : null}
                         onDown={onDown}
                         onKfDown={onKfDown}
-                      />
+                        />
+                      </Fragment>
                     );
                   })}
-                  {l.kind !== 'audio' &&
+                  {l.kind !== 'wave' &&
                     draft.range
                       .filter((r) => clips.some((c) => c.id === r.clipId) && !draft.addedClipIds.has(r.clipId))
                       .map((r) => {
@@ -453,11 +457,11 @@ export function Timeline() {
                         );
                       })}
                   {/* Com corte ou empurrão no rascunho, as posições do projeto não valem mais na view. */}
-                  {l.kind !== 'audio' &&
+                  {l.kind !== 'wave' &&
                     !draft.ripple &&
                     visibleClips(s.project.clips.filter((c) => draft.removedClipIds.has(c.id) && c.trackId === tr?.id), t0, t1).map((c) => (
                       <div key={`rm-${c.id}`} className="clip removed" style={{ left: c.start * pps, width: Math.max(4, c.duration * pps) }} title="O rascunho do Claude remove este clipe">
-                        <span className="label">Remoção proposta · {c.kind === 'video' ? c.name : c.text}</span>
+                        <span className="label">Remoção proposta · {c.kind === 'video' || c.kind === 'audio' ? c.name : c.text}</span>
                       </div>
                     ))}
                   {l.kind === 'video' &&
@@ -554,11 +558,11 @@ const ClipBlock = memo(function ClipBlock(props: {
       }
     }
   }
-  const label = c.kind === 'video' ? c.name : c.text;
+  const label = c.kind === 'video' || c.kind === 'audio' ? c.name : c.text;
   return (
     <>
       <div
-        className={`clip ${c.kind} ${props.selected ? 'selected' : ''} ${props.isNewDraft ? 'draft-new' : ''}`}
+        className={`clip ${c.kind === 'audio' ? 'music' : c.kind} ${props.selected ? 'selected' : ''} ${props.isNewDraft ? 'draft-new' : ''}`}
         style={{ left: props.left, width: props.width }}
         onPointerDown={(e) => props.onDown(c.id, 'move', e)}
         data-clip={c.id}
@@ -628,7 +632,7 @@ function CacheBars({ project, pps, t0, t1 }: { project: Project; pps: number; t0
  * Um clipe na faixa Áudio: a forma de onda do trecho do vídeo que ele usa, desenhada só na parte à vista
  * (num vídeo longo com zoom, o clipe pode ter milhões de pixels). Enquanto ela é preparada, o desenho genérico.
  */
-const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, pps, t0, t1 }: { clip: VideoClip; path: string; left: number; width: number; pps: number; t0: number; t1: number }) {
+const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, pps, t0, t1, overlay }: { clip: MediaClip; path: string; left: number; width: number; pps: number; t0: number; t1: number; overlay?: boolean }) {
   const w = useWaves();
   const peaks = w.peaks(path);
   const a = Math.max(c.start, t0);
@@ -637,13 +641,17 @@ const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, 
   const gain = c.muted ? 0.15 : Math.min(1.5, clipGain(session.view, c));
   const pieces = useMemo(() => (peaks ? [{ peaks, src0: c.in + (a - c.start), src1: c.in + (b - c.start), x: 0, w: visW, gain }] : []), [peaks, c.in, c.start, a, b, visW, gain]);
   return (
-    <div className={`clip audio ${peaks ? 'has-wave' : ''}`} style={{ left, width, opacity: c.muted ? 0.5 : 1 }} data-testid={peaks ? 'audio-wave' : undefined}>
+    <div
+      className={overlay ? 'music-wave' : `clip audio ${peaks ? 'has-wave' : ''}`}
+      style={{ left, width, opacity: c.muted ? 0.5 : 1 }}
+      data-testid={peaks ? (overlay ? 'music-wave' : 'audio-wave') : undefined}
+    >
       {peaks && visW > 0 && (
         <div style={{ position: 'absolute', left: (a - c.start) * pps, top: 2 }}>
           <WaveCanvas
             width={visW}
             height={28}
-            color="rgba(169,216,255,0.75)"
+            color={overlay ? 'rgba(201,182,255,0.55)' : 'rgba(169,216,255,0.75)'}
             pieces={pieces}
           />
         </div>

@@ -2037,6 +2037,56 @@ check(
   JSON.stringify({ antes: summary0, manter1: summary1, duracao: [durBefore.toFixed(2), durAfter.toFixed(2)], pedacos: piecesAfter }),
 );
 await page.click('[data-testid=breath-toggle]');
+
+// Faixa Música: importar um mp3 (só som) cai na faixa Música; ela abaixa sozinha na fala, na prévia e no MP4.
+const musicMp3 = join(out, 'musica de fundo.mp3');
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=330:sample_rate=48000:duration=20', '-ac', '2', '-c:a', 'libmp3lame', '-b:a', '192k', musicMp3]);
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  d.session.load(p, null);
+});
+await ev((f) => window.__diretor.importPaths([f]), speechMp4);
+await ev((f) => window.__diretor.importPaths([f]), musicMp3);
+const musicState = await ev(() => {
+  const p = window.__diretor.session.project;
+  const a = p.clips.find((c) => c.kind === 'audio');
+  return { kind: a?.kind, track: p.tracks.find((t) => t.id === a?.trackId)?.kind, start: a?.start, width: p.media.find((m) => m.id === a?.mediaId)?.width, gain: p.tracks.find((t) => t.kind === 'audio')?.gainDb };
+});
+const duckShown = await page
+  .waitForFunction(() => document.querySelectorAll('[data-testid=duck-zone]').length >= 1 && document.querySelector('[data-testid=strip-musica]'), null, { timeout: 60_000 })
+  .then(() => true)
+  .catch(() => false);
+await page.waitForFunction(() => !document.querySelector('.voice-head .hint'), null, { timeout: 30_000 }).catch(() => {});
+await page.waitForTimeout(300);
+await shot('audio-5-musica');
+// Música no volume da voz (0 dB) e a voz quase muda: o que se mede no MP4 é só a música.
+await ev(() => {
+  const d = window.__diretor;
+  const p = d.session.project;
+  const music = p.tracks.find((t) => t.kind === 'audio');
+  const voice = p.tracks.find((t) => t.kind === 'video');
+  d.session.dispatch([
+    { op: 'updateTrack', trackId: music.id, set: { gainDb: 0 } },
+    { op: 'updateTrack', trackId: voice.id, set: { gainDb: -59.5 } },
+  ], 'teste');
+});
+const musicOut = join(out, 'musica abaixando.mp4');
+const musicExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), musicOut);
+const rmsAt = (a, b) => {
+  const e = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', musicOut, '-af', `atrim=start=${a}:end=${b},astats=measure_overall=RMS_level:measure_perchannel=none`, '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+  return Number(/RMS level dB:\s*(-?[\d.]+)/.exec(e)?.[1] ?? NaN);
+};
+// Fala de 0 a 1,2 s; a voz acaba em 12 s e a música segue até 20 s.
+const duckedDb = rmsAt(0.3, 1.0);
+const fullDb = rmsAt(14, 16);
+check(
+  'faixa Música: mp3 importado vai para a faixa Música, a tela Áudio mostra a música e onde ela abaixa, e no MP4 ela fica 12 dB mais baixa durante a fala',
+  musicState.kind === 'audio' && musicState.track === 'audio' && musicState.width === 0 && duckShown && musicExp.ok && Math.abs(fullDb - duckedDb - 12) < 1.5,
+  JSON.stringify({ ...musicState, duckShown, naFala: duckedDb, semFala: fullDb }),
+);
 await ev((p) => window.__diretor.session.load(p, null), audioProjectBefore);
 await page.waitForTimeout(300);
 

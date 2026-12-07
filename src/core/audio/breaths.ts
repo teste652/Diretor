@@ -13,7 +13,7 @@ const SR = 16000;
 const HOP = 160; // 10 ms
 const WIN = 400; // 25 ms
 const NFFT = 512;
-export const ANALYSIS_VERSION = 1;
+export const ANALYSIS_VERSION = 2;
 
 export type MarkKind = 'breath' | 'pause';
 
@@ -169,6 +169,11 @@ export class BreathAnalyzer {
     return classify(this.frames);
   }
 
+  /** Marcas e trechos com fala (segundos do arquivo), para o corte e para abaixar a música. */
+  finishAll(): AudioAnalysis {
+    return { marks: classify(this.frames), speech: speechRuns(this.frames) };
+  }
+
   get seconds(): number {
     return this.frames.length / 100;
   }
@@ -182,9 +187,36 @@ function percentile(values: number[], q: number): number {
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 
-export function classify(fr: Frame[]): AudioMark[] {
+/** Resultado guardado da análise de um arquivo. */
+export interface AudioAnalysis {
+  marks: AudioMark[];
+  /** Trechos com fala [início, fim] em segundos do arquivo, em ordem. */
+  speech: [number, number][];
+}
+
+/** Tempo (s) do quadro de análise `k`. */
+const frameTime = (k: number) => Math.round(((k * HOP + WIN / 2) / SR) * 1000) / 1000;
+
+/** Trechos com fala: quadros de fala juntos, sem os pedacinhos de menos de 60 ms (estalos). */
+export function speechRuns(fr: Frame[]): [number, number][] {
+  if (fr.length < 20) return [];
+  const { isSpeech } = speechMask(fr);
+  const out: [number, number][] = [];
+  for (let i = 0; i < isSpeech.length; ) {
+    if (!isSpeech[i]) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < isSpeech.length && isSpeech[j]) j++;
+    if (j - i >= 6) out.push([frameTime(i), frameTime(j)]);
+    i = j;
+  }
+  return out;
+}
+
+function speechMask(fr: Frame[]) {
   const n = fr.length;
-  if (n < 20) return [];
   // Referências locais, a cada segundo, numa janela de ±5 s.
   const sec = Math.ceil(n / 100);
   const noise = new Float64Array(sec);
@@ -217,6 +249,13 @@ export function classify(fr: Frame[]): AudioMark[] {
     if (i > 0 && j < n && j - i <= 5) for (let k = i; k < j; k++) isSpeech[k] = 1;
     i = j;
   }
+  return { isSpeech, ref };
+}
+
+export function classify(fr: Frame[]): AudioMark[] {
+  const n = fr.length;
+  if (n < 20) return [];
+  const { isSpeech, ref } = speechMask(fr);
   const out: AudioMark[] = [];
   for (let i = 0; i < n; ) {
     if (isSpeech[i]) {
@@ -237,7 +276,7 @@ export function classify(fr: Frame[]): AudioMark[] {
 
 /** Um vão [i, j) em quadros: tem respiração? senão, é pausa se for longo. */
 function gapMark(fr: Frame[], i: number, j: number, ref: (i: number) => { nz: number; sp: number }): AudioMark | null {
-  const t = (k: number) => Math.round(((k * HOP + WIN / 2) / SR) * 1000) / 1000;
+  const t = frameTime;
   // Candidatos a respiração: acima do chão, bem abaixo da fala, sem tom, espectro médio.
   let best: { a: number; b: number; score: number } | null = null;
   for (let k = i; k < j; ) {
