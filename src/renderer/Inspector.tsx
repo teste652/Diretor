@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { colorSummary } from '../core/color/grade';
-import { type CaptionPreset, type Clip, EASINGS, type Easing, findClip } from '../core/model';
-import { ANIMATION_PRESETS, type AnimationPreset, CAPTION_PRESETS, type TrimEdge, clampTrimDelta } from '../core/operations';
+import { type CaptionPreset, type Clip, EASINGS, type Easing, findClip, in3D, isLayer3DKind } from '../core/model';
+import { type AnimationPreset, type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
 import { clipLocalTime, editorPropsForKind, keyframeGroups, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { pages } from './pages';
 import { draftTime, playback, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
@@ -9,7 +9,9 @@ import { ColorField, NumberField, TextField, run } from './ui';
 import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
 
-const EASE_LABEL: Record<Easing, string> = { linear: 'Linear', easeIn: 'Acelerar', easeOut: 'Desacelerar', easeInOut: 'Suave', hold: 'Segurar' };
+const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Música', title: 'Título', caption: 'Legenda', image: 'Imagem', shape: 'Forma', camera: 'Câmera' };
+
+const EASE_LABEL: Record<Easing, string> = { linear: 'Linear', easeIn: 'Acelerar', easeOut: 'Desacelerar', easeInOut: 'Suave', hold: 'Segurar', spring: 'Mola', bounce: 'Pulo' };
 
 export function Inspector() {
   const s = useSession();
@@ -36,7 +38,7 @@ export function Inspector() {
   return (
     <div>
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <strong>{c.kind === 'video' ? 'Vídeo' : c.kind === 'audio' ? 'Música' : c.kind === 'title' ? 'Título' : 'Legenda'}</strong>
+        <strong>{KIND_LABEL[c.kind]}</strong>
         {isDraft && <span className="badge">{s.adjustMode ? 'Ajustando rascunho' : 'No rascunho'}</span>}
       </div>
       {isDraft && <p className="hint">Este clipe está no rascunho do Claude: o que você mudar aqui entra no rascunho e só é gravado quando você aceitar.</p>}
@@ -107,6 +109,45 @@ export function Inspector() {
         </div>
       )}
       {(c.kind === 'title' || c.kind === 'caption') && <StyleSection clip={c} set={set} />}
+      {c.kind === 'shape' && (
+        <>
+          <div className="field">
+            <label>Forma</label>
+            <div className="row">
+              <button className={`btn small ${c.shape.type === 'rect' ? 'on' : ''}`} onClick={() => set({ shape: { type: 'rect' } }, 'Retângulo')}>
+                Retângulo
+              </button>
+              <button className={`btn small ${c.shape.type === 'ellipse' ? 'on' : ''}`} onClick={() => set({ shape: { type: 'ellipse' } }, 'Círculo')}>
+                Círculo
+              </button>
+            </div>
+          </div>
+          <div className="field">
+            <label>Largura × altura</label>
+            <div className="row">
+              <NumberField value={c.shape.width} min={1} max={8000} step={1} digits={0} onCommit={(width) => set({ shape: { width } }, 'Largura da forma')} />
+              <NumberField value={c.shape.height} min={1} max={8000} step={1} digits={0} onCommit={(height) => set({ shape: { height } }, 'Altura da forma')} />
+            </div>
+          </div>
+          <div className="field">
+            <label>Cor</label>
+            <ColorField value={c.shape.color} onCommit={(color) => set({ shape: { color } }, 'Cor da forma')} />
+          </div>
+        </>
+      )}
+      {(isLayer3DKind(c.kind) || c.kind === 'camera') && (
+        <div className="field">
+          <label title="Posição Z, giro, câmera e texto com volume ficam na tela Motion 3D (Shift+5)">3D</label>
+          <div className="row">
+            <span className="hint" data-testid="clip-3d-summary">
+              {c.kind === 'camera' ? 'câmera da cena' : in3D(c) ? 'no espaço 3D' : 'plano'}
+            </span>
+            <button className="btn" onClick={() => pages.set('motion')} data-testid="open-motion">
+              Abrir na tela Motion 3D
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="section">
         <h4>Animação · {local.toFixed(2)}s do clipe</h4>
@@ -147,7 +188,7 @@ export function Inspector() {
         })}
         <Groups clip={c} />
         <SelectedKeyframe clip={c} />
-        {c.kind !== 'audio' && <PresetPicker clip={c} />}
+        {c.kind !== 'audio' && presetsFor(c).length > 0 && <PresetPicker clip={c} />}
       </div>
     </div>
   );
@@ -283,7 +324,7 @@ function SelectedKeyframe({ clip: c }: { clip: Clip }) {
 function PresetPicker({ clip: c }: { clip: Clip }) {
   const [chosen, setPreset] = useState<AnimationPreset>('slideUpIn');
   const [dur, setDur] = useState(0.6);
-  const options = ANIMATION_PRESETS.filter((p) => c.kind !== 'caption' || CAPTION_PRESETS.includes(p.name));
+  const options = presetsFor(c);
   // Legenda só aceita alguns presets: o escolhido precisa estar na lista mostrada.
   const preset = options.some((o) => o.name === chosen) ? chosen : options[0].name;
   return (

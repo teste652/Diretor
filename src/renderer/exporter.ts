@@ -5,6 +5,8 @@ import { renderFrame, videosToShow } from '../core/render';
 import { VideoPool, preflight, seekExact } from './video';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
+import { scene3d } from './scene3dPass';
+import { imageGetter, imagePool } from './images';
 
 export interface ExportProgress {
   frame: number;
@@ -101,6 +103,9 @@ export async function exportProject(
     const bad = await preflight(pool, project, me.abort.signal);
     if (signal.cancelled) return cancelled;
     if (bad.length) return { ok: false, error: `Não consegui abrir estes vídeos:\n${bad.join('\n')}` };
+    const badImages = await imagePool.ready(project, me.abort.signal);
+    if (signal.cancelled) return cancelled;
+    if (badImages.length) return { ok: false, error: `Não consegui abrir estas imagens:\n${badImages.join('\n')}` };
     const fps = out?.fps ?? project.settings.fps;
     // Volume das redes: mede o som antes (primeira passada) e a exportação aplica um ganho só.
     let loudness: LoudnessMeasure | null = null;
@@ -166,6 +171,7 @@ async function renderAndEncode(
   const fitted = outW !== W || outH !== H;
   const total = cache ? rangeFrameCount(cache.range, fps) : frameCount(project, fps);
   const from = cache?.range.start ?? 0;
+  const images = imageGetter(project);
   const t0 = performance.now();
   const stop = async (error: string): Promise<ExportResult> => {
     if (signal.cancelled) {
@@ -189,7 +195,7 @@ async function renderAndEncode(
         if (el) await seekExact(el, src);
       }
       if (pool.failed.size) return await stop(`Um vídeo parou de abrir durante a exportação: ${[...pool.failed.keys()].join(', ')}`);
-      renderFrame(ctx, project, t, { getVideoFrame: (c) => pool.frame(c), colorize, transition, ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}) });
+      renderFrame(ctx, project, t, { getVideoFrame: (c) => pool.frame(c), getImage: images, colorize, transition, scene3d, ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}) });
       const data = ctx.getImageData(0, 0, outW, outH).data;
       const accepted = await api.exportFrame(jobId, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
       // false = o ffmpeg parou (erro, falta de espaço...) ou o usuário cancelou.

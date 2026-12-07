@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { type Clip, type Project, type VideoClip, findClip, projectDuration } from '../core/model';
+import { type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, findClip, in3D, projectDuration } from '../core/model';
 import type { Op } from '../core/operations';
 import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
 import { evalClipProp } from '../core/properties';
-import { hitTest, isActiveAt, layoutText, renderFrame, sourceTime, videoRect, videosToShow } from '../core/render';
+import { hitTest, imageRect, isActiveAt, layoutText, planeSize, renderFrame, shapeRect, sourceTime, videoRect, videosToShow } from '../core/render';
+import { cameraAt, projectedQuad, worldMatrix } from '../core/scene3d';
 import { heldSourceTime, transitionSpans } from '../core/transitions';
 import { GLCompositor } from './glCompositor';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
+import { scene3d } from './scene3dPass';
+import { pages } from './pages';
+import { imageGetter, imagePool } from './images';
 import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
 import { proxies, useProxies } from './proxies';
@@ -109,7 +113,7 @@ export function compareCompositors(k = 0.5): { gl: string; cpu: string; gpu: str
   const t = playback.get().time;
   const w = Math.max(1, Math.round(p.settings.width * k));
   const h = Math.max(1, Math.round(p.settings.height * k));
-  const opts = { getVideoFrame: (c: VideoClip) => pool.frame(c), scale: k, colorize, transition };
+  const opts = { getVideoFrame: (c: VideoClip) => pool.frame(c), getImage: imageGetter(p), scale: k, colorize, transition, scene3d };
   const a = document.createElement('canvas');
   a.width = w;
   a.height = h;
@@ -157,7 +161,8 @@ export function Preview() {
   const { width: W, height: H, fps } = view.settings;
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [css, setCss] = useState({ w: 640, h: 360 });
+  // Tamanho do canvas na tela e do palco (o canvas fica no meio dele).
+  const [css, setCss] = useState({ w: 640, h: 360, sw: 640, sh: 360 });
   const [volume, setVolumeState] = useState(0.9);
   // O volume fica num ref: mexer no controle não reinicia a reprodução.
   const volumeRef = useRef(0.9);
@@ -181,6 +186,8 @@ export function Preview() {
     if (!cv || !pool) return;
     const p = shownProject();
     const { time, playing } = playback.get();
+    // Tocando na tela Motion 3D, quem desenha é a vista dela (a prévia escondida só leva os vídeos).
+    if (playing && pages.get() === 'motion') return;
     // Tocando, desenha em menos pixels (qualidade da prévia); parada, sempre o quadro inteiro.
     const k = previewScale(proxies.quality(), playing, autoLevel);
     const cw = Math.max(1, Math.round(p.settings.width * k));
@@ -192,10 +199,12 @@ export function Preview() {
     const ctx = cv.getContext('2d')!;
     const opts = {
       getVideoFrame: (c: VideoClip) => pool.frame(c),
+      getImage: imageGetter(p),
       dragOffset: drag.current ? { clipId: drag.current.clipId, dx: drag.current.dx, dy: drag.current.dy } : null,
       scale: k,
       colorize,
       transition,
+      scene3d,
     };
     const cache = playing ? cached.current : null;
     if (cache && cache.el.readyState >= 2) {
@@ -240,11 +249,20 @@ export function Preview() {
     const ro = new ResizeObserver(() => {
       const r = el.getBoundingClientRect();
       const k = Math.min((r.width - 16) / W, (r.height - 16) / H);
-      setCss({ w: Math.max(1, W * k), h: Math.max(1, H * k) });
+      setCss({ w: Math.max(1, W * k), h: Math.max(1, H * k), sw: r.width, sh: r.height });
     });
     ro.observe(el);
     return () => ro.disconnect();
   }, [W, H]);
+
+  // Uma imagem (camada de imagem) terminou de carregar: redesenha parado (tocando, o próximo quadro já a pega).
+  useEffect(
+    () =>
+      imagePool.onLoad(() => {
+        if (!playback.get().playing) draw();
+      }),
+    [draw],
+  );
 
   // Parado: posiciona cada vídeo ativo no quadro exato e redesenha.
   useEffect(() => {
@@ -493,7 +511,8 @@ export function Preview() {
     if (before) return;
     const ctx = canvasRef.current!.getContext('2d')!;
     const { x, y } = toProject(e);
-    const hit = hitTest(ctx, shownProject(), playback.get().time, x, y, (c) => previewPool.current!.frame(c));
+    const p = shownProject();
+    const hit = hitTest(ctx, p, playback.get().time, x, y, (c) => previewPool.current!.frame(c), imageGetter(p));
     if (!hit) {
       session.setSelection({ clipIds: [] });
       return;
@@ -532,7 +551,8 @@ export function Preview() {
   const total = projectDuration(view);
   const draft = s.draftInfo;
   const selected = s.selection.clipIds[0] ? findClip(view, s.selection.clipIds[0]) : undefined;
-  const box = selected && canvasRef.current ? selectionBox(selected, pb.time, canvasRef.current, css.w / W) : null;
+  // A caixa sai do tamanho medido (não do canvas na tela, que pode estar no tamanho antigo durante esta renderização).
+  const box = selected && canvasRef.current ? selectionBox(selected, pb.time, canvasRef.current, css.w / W, (css.sw - css.w) / 2, (css.sh - css.h) / 2) : null;
 
   return (
     <div className="panel preview">
@@ -661,18 +681,31 @@ export function togglePlay() {
   playback.set({ playing: !playing && end > 0 });
 }
 
-function selectionBox(c: Clip, time: number, canvas: HTMLCanvasElement, k: number) {
-  if (c.kind === 'audio' || !isActiveAt(c, time)) return null;
+function selectionBox(c: Clip, time: number, canvas: HTMLCanvasElement, k: number, offX: number, offY: number) {
+  if (c.kind === 'audio' || c.kind === 'camera' || !isActiveAt(c, time)) return null;
   const ctx = canvas.getContext('2d')!;
   const p = shownProject();
-  const offX = canvas.offsetLeft;
-  const offY = canvas.offsetTop;
-  if (c.kind === 'video') {
-    const f = previewPool.current?.frame(c) ?? previewPool.current?.videoSize(c);
-    if (!f) return null;
-    const r = videoRect(p, c, f, time);
-    return { left: offX + r.x * k, top: offY + r.y * k, w: r.w * k, h: r.h * k };
+  const frames = (v: VideoClip) => previewPool.current?.frame(v) ?? previewPool.current?.videoSize(v) ?? null;
+  const images = imageGetter(p);
+  const box = (r: { x: number; y: number; w: number; h: number }) => ({ left: offX + r.x * k, top: offY + r.y * k, w: r.w * k, h: r.h * k });
+  if (in3D(c)) {
+    // No 3D, a caixa em volta dos quatro cantos que a câmera mostra.
+    const sz = planeSize(ctx, p, c as Layer3DClip, time, (v) => frames(v) as never, images);
+    const q = sz && projectedQuad(cameraAt(p, time), p.settings.width, p.settings.height, worldMatrix(p, c as Layer3DClip, time), sz.w, sz.h);
+    if (!q) return null;
+    const xs = q.map((v) => v.x);
+    const ys = q.map((v) => v.y);
+    return box({ x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) });
   }
+  if (c.kind === 'video') {
+    const f = frames(c);
+    return f ? box(videoRect(p, c, f, time)) : null;
+  }
+  if (c.kind === 'image') {
+    const f = images(c as ImageClip);
+    return f ? box(imageRect(p, c, f, time)) : null;
+  }
+  if (c.kind === 'shape') return box(shapeRect(p, c, time));
   const L = layoutText(ctx, p, c, time);
   const w = (L.width + c.style.fontSize * 0.9) * L.scale;
   const h = (L.height + c.style.fontSize * 0.4) * L.scale;

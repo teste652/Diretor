@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { type Clip, type Project, type Track, type MediaClip, newId, projectDuration } from '../core/model';
+import { type Clip, type Project, type Track, type MediaClip, clipLabel, in3D, newId, projectDuration } from '../core/model';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
 import { keyframeAt } from '../core/properties';
 import { clipGain } from '../core/audio/plan';
@@ -34,13 +34,25 @@ type DragState =
   /** Shift+arrastar na régua: marca o trecho entre o ponto de partida (t0) e o ponteiro. */
   | { kind: 'mark'; t0: number };
 
-const LANES: { label: string; kind: Track['kind'] | 'wave' }[] = [
+type Lane = { label: string; kind: Track['kind'] | 'wave' };
+const ALL_LANES: Lane[] = [
+  { label: 'Câmera', kind: 'camera' },
   { label: 'Legendas', kind: 'captions' },
   { label: 'Texto', kind: 'text' },
+  { label: 'Gráficos', kind: 'graphics' },
   { label: 'Vídeo', kind: 'video' },
   { label: 'Áudio', kind: 'wave' },
   { label: 'Música', kind: 'audio' },
 ];
+/** Faixas que só aparecem quando têm clipes (quem não usa o Motion 3D não vê linha a mais). */
+const OPTIONAL: Track['kind'][] = ['camera', 'graphics'];
+function lanesFor(p: Project): Lane[] {
+  return ALL_LANES.filter((l) => {
+    if (l.kind === 'wave' || !OPTIONAL.includes(l.kind)) return true;
+    const tr = p.tracks.find((t) => t.kind === l.kind);
+    return !!tr && p.clips.some((c) => c.trackId === tr.id);
+  });
+}
 
 /** Cria no playhead e seleciona o clipe criado (só se a criação deu certo). */
 function addAtPlayhead(kind: 'caption' | 'title') {
@@ -294,6 +306,7 @@ export function Timeline() {
   }, []);
 
   const trackOf = (kind: string) => view.tracks.find((t) => t.kind === kind);
+  const LANES = lanesFor(drawn);
   const selKf = s.selection.keyframe;
   const selectedKfExists = !!selKf && !!view.clips.find((c) => c.id === selKf.clipId)?.props[selKf.prop]?.keyframes.some((k) => k.id === selKf.keyframeId);
 
@@ -477,7 +490,7 @@ export function Timeline() {
                     !draft.ripple &&
                     visibleClips(s.project.clips.filter((c) => draft.removedClipIds.has(c.id) && c.trackId === tr?.id), t0, t1).map((c) => (
                       <div key={`rm-${c.id}`} className="clip removed" style={{ left: c.start * pps, width: Math.max(4, c.duration * pps) }} title="O rascunho do Claude remove este clipe">
-                        <span className="label">Remoção proposta · {c.kind === 'video' || c.kind === 'audio' ? c.name : c.text}</span>
+                        <span className="label">Remoção proposta · {clipLabel(c)}</span>
                       </div>
                     ))}
                   {l.kind === 'video' &&
@@ -625,7 +638,7 @@ const ClipBlock = memo(function ClipBlock(props: {
       }
     }
   }
-  const label = c.kind === 'video' || c.kind === 'audio' ? c.name : c.text;
+  const label = clipLabel(c);
   return (
     <>
       <div
@@ -637,6 +650,7 @@ const ClipBlock = memo(function ClipBlock(props: {
         <div className="handle l" onPointerDown={(e) => props.onDown(c.id, 'trimL', e)} />
         <span className="label">
           {props.isNewDraft ? 'Rascunho da IA · ' : ''}
+          {in3D(c) && <i className="d3">3D</i>}
           {label}
         </span>
         <div className="handle r" onPointerDown={(e) => props.onDown(c.id, 'trimR', e)} />

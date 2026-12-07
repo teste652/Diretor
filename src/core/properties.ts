@@ -14,8 +14,8 @@ export interface PropDef {
   default: number;
   step: number;
   kinds: ClipKind[];
-  /** Grupo de controles: as de cor ficam na tela Cor, não no painel de propriedades da tela Editar. */
-  group?: 'color';
+  /** Grupo de controles: as de cor ficam na tela Cor e as de 3D na tela Motion 3D, não no painel da tela Editar. */
+  group?: 'color' | '3d';
   /** Guardada só quando muda (sem ela, vale o padrão): o clipe não carrega dezenas de zeros. */
   sparse?: boolean;
 }
@@ -39,12 +39,35 @@ const wheel = (key: string, label: string): PropDef[] => [
   color(`wheel${key}Lum`, `${label}: luz`),
 ];
 
+/** Do espaço 3D (tela Motion 3D): só valem com o 3D da camada ligado; a câmera sempre tem. */
+const space = (name: string, label: string, extra: Partial<PropDef> = {}): PropDef => ({
+  name,
+  label,
+  unit: '°',
+  min: -3600,
+  max: 3600,
+  default: 0,
+  step: 1,
+  kinds: ['video', 'title', 'image', 'shape', 'camera'],
+  group: '3d',
+  sparse: true,
+  ...extra,
+});
+
 export const PROPS: PropDef[] = [
-  { name: 'x', label: 'Posição X', unit: 'px', min: -4000, max: 4000, default: 0, step: 1, kinds: ['video', 'title'] },
+  // Na câmera, x e y andam com ela (a imagem anda para o outro lado).
+  { name: 'x', label: 'Posição X', unit: 'px', min: -20000, max: 20000, default: 0, step: 1, kinds: ['video', 'title', 'image', 'shape', 'camera'] },
   // Na legenda, Y anda a partir da posição normal dela (embaixo): negativo sobe.
-  { name: 'y', label: 'Posição Y', unit: 'px', min: -4000, max: 4000, default: 0, step: 1, kinds: ['video', 'title', 'caption'] },
-  { name: 'scale', label: 'Escala', unit: '×', min: 0, max: 10, default: 1, step: 0.01, kinds: ['video', 'title'] },
-  { name: 'opacity', label: 'Opacidade', unit: '', min: 0, max: 1, default: 1, step: 0.01, kinds: ['video', 'title', 'caption'] },
+  { name: 'y', label: 'Posição Y', unit: 'px', min: -20000, max: 20000, default: 0, step: 1, kinds: ['video', 'title', 'caption', 'image', 'shape', 'camera'] },
+  { name: 'scale', label: 'Escala', unit: '×', min: 0, max: 10, default: 1, step: 0.01, kinds: ['video', 'title', 'image', 'shape'] },
+  { name: 'opacity', label: 'Opacidade', unit: '', min: 0, max: 1, default: 1, step: 0.01, kinds: ['video', 'title', 'caption', 'image', 'shape'] },
+  // Espaço 3D: Z positivo vem para perto da câmera (fica maior), negativo vai para longe. Giro em graus.
+  space('z', 'Posição Z', { unit: 'px', min: -20000, max: 20000 }),
+  space('rotX', 'Giro X'),
+  space('rotY', 'Giro Y'),
+  space('rotZ', 'Giro Z'),
+  // Zoom da lente da câmera: 100 = normal, 200 = duas vezes mais perto (sem andar com a câmera).
+  space('zoom', 'Zoom', { unit: '%', min: 10, max: 1000, default: 100, kinds: ['camera'] }),
   // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).
   { name: 'volume', label: 'Volume', unit: 'dB', min: -60, max: 12, default: 0, step: 0.1, kinds: ['video', 'audio'] },
   // Cor (tela Cor). Ver src/core/color/grade.ts para o que cada uma faz.
@@ -69,10 +92,14 @@ export function propsForKind(kind: ClipKind): PropDef[] {
   return PROPS.filter((p) => p.kinds.includes(kind));
 }
 
-/** Propriedades do painel da tela Editar (as de cor ficam na tela Cor). */
+/** Propriedades do painel da tela Editar (as de cor ficam na tela Cor e as de 3D na tela Motion 3D). */
 export function editorPropsForKind(kind: ClipKind): PropDef[] {
-  return propsForKind(kind).filter((p) => p.group !== 'color');
+  return propsForKind(kind).filter((p) => !p.group);
 }
+
+/** Propriedades do espaço 3D (tela Motion 3D). */
+export const SPACE_PROPS = ['z', 'rotX', 'rotY', 'rotZ', 'zoom'];
+export const isSpaceProp = (name: string): boolean => propDef(name)?.group === '3d';
 
 export function defaultProps(kind: ClipKind): Record<string, AnimProp> {
   const out: Record<string, AnimProp> = {};
@@ -93,9 +120,36 @@ export function ease(kind: Easing, u: number): number {
       return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
     case 'hold':
       return 0;
+    case 'spring':
+      return spring(x);
+    case 'bounce':
+      return bounce(x);
     default:
       return x;
   }
+}
+
+/**
+ * Mola: resposta de uma mola amortecida que parte do repouso. Chega no valor do ponto a um quarto do trecho,
+ * passa uns 18% (perto de 38%), volta um pouco e assenta. A frequência foi escolhida para a oscilação cruzar
+ * zero exatamente em x = 1 (tan ω = −ω/a), então o trecho termina no valor do ponto seguinte (sem degrau).
+ */
+const SPRING_A = 4.6;
+const SPRING_W = 8.357152403287863;
+export function spring(x: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  return 1 - Math.exp(-SPRING_A * x) * (Math.cos(SPRING_W * x) + (SPRING_A / SPRING_W) * Math.sin(SPRING_W * x));
+}
+
+/** Pulo: chega e quica três vezes, cada vez mais baixo (o "easeOutBounce" clássico). */
+export function bounce(x: number): number {
+  const n = 7.5625;
+  const d = 2.75;
+  if (x < 1 / d) return n * x * x;
+  if (x < 2 / d) return n * (x -= 1.5 / d) * x + 0.75;
+  if (x < 2.5 / d) return n * (x -= 2.25 / d) * x + 0.9375;
+  return n * (x -= 2.625 / d) * x + 0.984375;
 }
 
 /** Tempo quantizado (µs) para decidir empates sem depender de arredondamento de ponto flutuante. */

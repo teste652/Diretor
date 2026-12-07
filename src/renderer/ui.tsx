@@ -189,4 +189,10 @@ export const Icon = {
   drop: I(<path d="M12 3.5c3 3.6 6 6.9 6 10.3a6 6 0 0 1-12 0c0-3.4 3-6.7 6-10.3z" />),
   // Trecho entre duas marcas, com um X: apagar o trecho marcado.
   cutRange: I(<><path d="M4 4v16M20 4v16" /><path d="m9 9 6 6M15 9l-6 6" /></>),
+  // Tela Motion 3D: o cubo, a câmera, a forma, o vídeo e o elo (seguir outra camada).
+  cube: I(<><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z" /><path d="M4 7.5 12 12l8-4.5M12 12v9" /></>),
+  camera: I(<><rect x="3" y="7" width="12" height="10" rx="2" /><path d="m15 11 6-3v8l-6-3" /></>),
+  shape: I(<><rect x="3.5" y="3.5" width="10" height="10" rx="2" /><circle cx="15" cy="15" r="5.5" /></>),
+  video: I(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m10 9 5 3-5 3z" fill="currentColor" /></>),
+  link: I(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>),
 };

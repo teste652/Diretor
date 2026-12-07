@@ -1,0 +1,1157 @@
+// Tela Motion 3D (Shift+5): camadas no espaço 3D sem nodes, como uma lista.
+//
+// 1. Camadas: as que aparecem na agulha (e as câmeras), cada uma com o botão 3D; uma pode seguir a outra.
+// 2. Vistas: pela câmera (o quadro igual ao da exportação), de frente, de cima e de lado.
+// 3. Gizmo: setas X (vermelho), Y (verde) e Z (azul) para arrastar e o anel amarelo para girar.
+// 4. Propriedades: posição, giro e tamanho com o losango de keyframe; texto e forma com volume; o resto em "Mais".
+// 5. Keyframes: lista e curvas, com suavização pronta (Mola, Suave, Pulo, Linear).
+// 6. O chat (à direita) anima e mexe na câmera pelas mesmas operações, sempre como rascunho.
+//
+// Tudo vira operações (run): desfazer, rascunho do Claude e salvar funcionam como nas outras telas.
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type CameraClip,
+  type Clip,
+  type Easing,
+  type ImageClip,
+  type Layer3DClip,
+  type Material3D,
+  MATERIALS_3D,
+  type Project,
+  type ShapeClip,
+  type TitleClip,
+  type VideoClip,
+  DEFAULT_SOLID,
+  clipLabel,
+  findClip,
+  in3D,
+  isSpatial,
+  newId,
+  parentLoops,
+  projectDuration,
+} from '../core/model';
+import { type AnimationPreset, presetsFor } from '../core/operations';
+import { evalClipProp, keyframeAt, propAtPlayhead, propDef } from '../core/properties';
+import { hitTest, imageRect, isActiveAt, layoutText, planeSize, renderFrame, sceneSource, shapeRect, type VideoFrame, videoRect, visibleClipsAt } from '../core/render';
+import { type Vec3, apply, cameraAt, insideQuad, sceneAt, worldMatrix } from '../core/scene3d';
+import {
+  type EditView,
+  type Gizmo,
+  type Projector,
+  type ViewKind,
+  VIEWS,
+  VIEW_LABEL,
+  axisAmount,
+  gizmoFor,
+  ringRotation,
+  groupKeyState,
+  orthoView,
+  originOf,
+  pixelsPerUnit,
+  projector,
+  screenDragDelta,
+  valueOps,
+  worldToPropDelta,
+} from '../core/motionView';
+import { colorize } from './colorPass';
+import { transition } from './transitionPass';
+import { scene3d, scene3dPass } from './scene3dPass';
+import { imageGetter, imagePool, isImagePath } from './images';
+import { importImage, importPaths } from './MediaPanel';
+import { onPreviewDrawn, previewPool, togglePlay } from './Preview';
+import { fmtTime, playback, session, usePlayback, useSession } from './store';
+import { ColorField, Icon, NumberField, TextField, run, showToast } from './ui';
+
+type Live = { clipId: string; values: Record<string, number> } | null;
+
+/** O projeto com os valores do arraste em andamento (ainda não gravados). */
+function withLive(p: Project, live: Live): Project {
+  if (!live) return p;
+  return {
+    ...p,
+    clips: p.clips.map((c) => {
+      if (c.id !== live.clipId) return c;
+      const props = { ...c.props };
+      for (const [k, v] of Object.entries(live.values)) props[k] = { value: v, keyframes: [] };
+      return { ...c, props } as Clip;
+    }),
+  };
+}
+
+const LAYER_KINDS = new Set(['video', 'title', 'image', 'shape']);
+const TRACK_RANK: Record<string, number> = { text: 0, graphics: 1, video: 2 };
+
+/** As camadas da lista: câmeras primeiro, depois as que aparecem na agulha (de cima para baixo) e a selecionada. */
+export function motionLayers(p: Project, t: number, selectedId?: string): Clip[] {
+  const kindOf = new Map(p.tracks.map((tr) => [tr.id, tr.kind]));
+  const cams = p.clips.filter((c) => c.kind === 'camera' && (isActiveAt(c, t) || c.id === selectedId));
+  const layers = p.clips
+    .filter((c) => LAYER_KINDS.has(c.kind) && (isActiveAt(c, t) || c.id === selectedId))
+    .sort((a, b) => (TRACK_RANK[kindOf.get(a.trackId) ?? ''] ?? 9) - (TRACK_RANK[kindOf.get(b.trackId) ?? ''] ?? 9) || b.start - a.start);
+  return [...cams, ...layers];
+}
+
+const KIND_ICON: Record<string, JSX.Element> = { camera: Icon.camera, title: Icon.text, image: Icon.image, shape: Icon.shape, video: Icon.video };
+
+/** Os quadros dos vídeos (ou só o tamanho, enquanto o quadro não chega) e as imagens. */
+function sources(p: Project) {
+  const pool = previewPool.current;
+  const frames = (v: VideoClip) => (pool?.frame(v) ?? pool?.videoSize(v) ?? null) as VideoFrame | null;
+  return { frames, images: imageGetter(p), pool };
+}
+
+const measureCtx = () => document.createElement('canvas').getContext('2d')!;
+
+/** Os quatro cantos da camada 3D na vista (null: atrás da câmera ou sem tamanho ainda). */
+function quadIn(p: Project, c: Layer3DClip, t: number, proj: Projector): { x: number; y: number; depth: number }[] | null {
+  const { frames, images } = sources(p);
+  const sz = planeSize(measureCtx(), p, c, t, frames, images);
+  if (!sz) return null;
+  const w = worldMatrix(p, c, t);
+  const out = [];
+  for (const [x, y] of [
+    [-sz.w / 2, sz.h / 2],
+    [sz.w / 2, sz.h / 2],
+    [sz.w / 2, -sz.h / 2],
+    [-sz.w / 2, -sz.h / 2],
+  ]) {
+    const s = proj(apply(w, [x, y, 0]));
+    if (!s) return null;
+    out.push(s);
+  }
+  return out;
+}
+
+/** Retângulo (pixels do projeto) de uma camada plana, como a tela Editar mostra. */
+function flatRect(p: Project, c: Clip, t: number): { x: number; y: number; w: number; h: number } | null {
+  const { frames, images } = sources(p);
+  if (c.kind === 'video') {
+    const f = frames(c);
+    return f ? videoRect(p, c, f, t) : null;
+  }
+  if (c.kind === 'image') {
+    const f = images(c);
+    return f ? imageRect(p, c, f, t) : null;
+  }
+  if (c.kind === 'shape') return shapeRect(p, c, t);
+  if (c.kind === 'title' || c.kind === 'caption') {
+    const L = layoutText(measureCtx(), p, c, t);
+    const w = (L.width + c.style.fontSize * 0.9) * L.scale;
+    const h = (L.height + c.style.fontSize * 0.4) * L.scale;
+    return { x: L.cx - w / 2, y: L.cy - h / 2, w, h };
+  }
+  return null;
+}
+
+/** Pontos que a vista de fora enquadra: o quadro, as camadas 3D (com o tamanho) e a câmera. */
+function fitPoints(p: Project, t: number): Vec3[] {
+  const { width: W, height: H } = p.settings;
+  const pts: Vec3[] = [
+    [-W / 2, -H / 2, 0],
+    [W / 2, H / 2, 0],
+  ];
+  for (const c of visibleClipsAt(p, t)) {
+    if (!in3D(c)) continue;
+    const m = worldMatrix(p, c as Layer3DClip, t);
+    const o = apply(m, [0, 0, 0]);
+    const r = Math.hypot(m[0], m[1], m[2]) * 300;
+    pts.push([o[0] - r, o[1] - r, o[2] - r], [o[0] + r, o[1] + r, o[2] + r]);
+  }
+  pts.push(apply(cameraAt(p, t).world, [0, 0, 0]));
+  return pts;
+}
+
+const layers3D = (p: Project, t: number) => visibleClipsAt(p, t).filter((c): c is Layer3DClip => in3D(c));
+
+// ---------- a tela ----------
+
+export function MotionPage() {
+  const s = useSession();
+  const pb = usePlayback();
+  const [live, setLive] = useState<Live>(null);
+  useEffect(() => setLive(null), [s.version]);
+  const view = s.view;
+  const sel = s.selection.clipIds[0] ? findClip(view, s.selection.clipIds[0]) : undefined;
+  const shown = withLive(view, live);
+  const shownSel = sel && (findClip(shown, sel.id) as Clip);
+  return (
+    <div className="motion-page" data-testid="motion-page">
+      <section className="panel motion-side">
+        <LayersPanel project={view} time={pb.time} selected={sel} />
+        {shownSel ? <PropsPanel project={shown} clip={shownSel} time={pb.time} /> : <div className="empty">Escolha uma camada na lista ou clique nela na vista.</div>}
+      </section>
+      <Viewport project={shown} base={view} selected={shownSel} time={pb.time} playing={pb.playing} setLive={setLive} />
+      <KeyframesPanel project={shown} clip={shownSel} time={pb.time} />
+    </div>
+  );
+}
+
+// ---------- 1. camadas ----------
+
+function LayersPanel({ project: p, time: t, selected }: { project: Project; time: number; selected?: Clip }) {
+  const layers = motionLayers(p, t, selected?.id);
+  const select = (id: string) => session.setSelection({ clipIds: [id] });
+  const add = (clip: Record<string, unknown>, label: string) => {
+    const id = newId(clip.kind === 'camera' ? 'cam' : clip.kind === 'shape' ? 'shp' : 'ttl');
+    if (run([{ op: 'addClip', clip: { ...clip, id, start: Math.round(t * 1000) / 1000 } as never }], label)) select(id);
+  };
+  const addImage = async () => {
+    const paths = (await window.diretor?.openMediaDialog()) ?? [];
+    const imgs = paths.filter(isImagePath);
+    if (paths.length > imgs.length) await importPaths(paths.filter((x) => !isImagePath(x)));
+    let last: string | null = null;
+    for (const path of imgs) last = (await importImage(path, playback.get().time, true)) ?? last;
+    if (last) select(last);
+  };
+  return (
+    <div className="motion-layers">
+      <h3 className="motion-h">
+        Camadas <span className="hint">na agulha</span>
+      </h3>
+      {layers.length === 0 && <div className="hint">Nada na agulha. Adicione um texto, uma imagem, uma forma ou uma câmera.</div>}
+      <div className="layer-list" data-testid="motion-layers">
+        {layers.map((c) => {
+          const on = isSpatial(c);
+          const parent = (c as { parentId?: string }).parentId ? findClip(p, (c as { parentId?: string }).parentId!) : undefined;
+          return (
+            <div
+              key={c.id}
+              className={`layer-row ${selected?.id === c.id ? 'sel' : ''} ${isActiveAt(c, t) ? '' : 'away'}`}
+              onClick={() => select(c.id)}
+              data-testid="motion-layer"
+              data-clip={c.id}
+            >
+              <span className="ico">{KIND_ICON[c.kind]}</span>
+              <span className="name">
+                {clipLabel(c)}
+                {parent && (
+                  <small className="follows" title={`Segue ${clipLabel(parent)}`}>
+                    {Icon.link} {clipLabel(parent)}
+                  </small>
+                )}
+              </span>
+              <button
+                className={`chip3d ${on ? 'on' : ''}`}
+                disabled={c.kind === 'camera'}
+                title={c.kind === 'camera' ? 'A câmera está sempre no 3D' : on ? 'Desligar o 3D (a camada volta a ser plana)' : 'Ligar o 3D: posição Z, giro e a câmera passam a valer'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  run([{ op: 'updateClip', clipId: c.id, set: { threeD: !on } }], on ? 'Desligar o 3D' : 'Ligar o 3D');
+                }}
+                data-testid="layer-3d"
+              >
+                3D
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <div className="motion-add">
+        <button className="btn small" onClick={() => add({ kind: 'title', text: 'TEXTO 3D', threeD: true, solid: { ...DEFAULT_SOLID } }, 'Adicionar texto 3D')} data-testid="add-text3d">
+          + Texto
+        </button>
+        <button className="btn small" onClick={() => void addImage()} data-testid="add-image">
+          + Imagem
+        </button>
+        <button className="btn small" onClick={() => add({ kind: 'shape', threeD: true }, 'Adicionar forma')} data-testid="add-shape">
+          + Forma
+        </button>
+        <button
+          className="btn small"
+          onClick={() => {
+            // A primeira câmera cobre o projeto todo; as outras começam na agulha.
+            const first = !p.clips.some((c) => c.kind === 'camera');
+            const id = newId('cam');
+            if (run([{ op: 'addClip', clip: { kind: 'camera', id, start: first ? 0 : Math.round(t * 1000) / 1000, ...(first ? { duration: Math.max(5, projectDuration(p)) } : {}) } }], 'Adicionar câmera')) select(id);
+          }}
+          data-testid="add-camera"
+        >
+          + Câmera
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ---------- 4. propriedades ----------
+
+const AXIS_COLOR = { X: 'ax-x', Y: 'ax-y', Z: 'ax-z' } as const;
+
+function AxisField({ axis, value, onCommit, step = 1, digits = 0, min, max, title }: { axis: 'X' | 'Y' | 'Z'; value: number; onCommit: (v: number) => void; step?: number; digits?: number; min?: number; max?: number; title?: string }) {
+  return (
+    <div className={`axis-field ${AXIS_COLOR[axis]}`} title={title}>
+      <span>{axis}</span>
+      <NumberField value={value} step={step} digits={digits} min={min} max={max} onCommit={onCommit} />
+    </div>
+  );
+}
+
+/** O losango de um grupo: cheio com ponto neste instante em todas, contorno se animado. Clicar põe ou tira. */
+function GroupDiamond({ clip: c, props, time: t, label }: { clip: Clip; props: string[]; time: number; label: string }) {
+  const state = groupKeyState(c, props, t);
+  const local = Math.min(Math.max(t - c.start, 0), c.duration);
+  return (
+    <button
+      className={`kf-btn ${state === 'all' ? 'has' : state === 'animated' ? 'animated' : ''}`}
+      title={state === 'all' ? `Tirar o ponto de ${label} neste tempo` : `Pôr um ponto de ${label} neste tempo (anima a partir daqui)`}
+      onClick={() => {
+        if (state === 'all') {
+          const ops = props.map((prop) => ({ op: 'removeKeyframe' as const, clipId: c.id, prop, keyframeId: keyframeAt(c.props[prop], local)!.id }));
+          run(ops, `Tirar ponto: ${label}`);
+        } else {
+          const ops = props.map((prop) => ({ op: 'setKeyframe' as const, clipId: c.id, prop, t: local, v: propAtPlayhead(c, prop, t).value, keyframeId: keyframeAt(c.props[prop], local)?.id, ease: 'easeInOut' as Easing }));
+          run(ops, `Ponto: ${label}`);
+        }
+      }}
+      data-testid={`kf-${props.join('-')}`}
+    >
+      <span className="dia" />
+    </button>
+  );
+}
+
+const MATERIAL_LABEL: Record<Material3D, string> = { fosco: 'Fosco', brilho: 'Brilho', metal: 'Metal' };
+
+function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: Clip; time: number }) {
+  const [more, setMore] = useState(false);
+  const [preset, setPreset] = useState<AnimationPreset | ''>('');
+  const v = (prop: string) => propAtPlayhead(c, prop, t).value;
+  const put = (values: Record<string, number>, label: string) => run(valueOps(c, values, t), label);
+  const spatial = c.kind === 'camera' || in3D(c);
+  const solidKind = (c.kind === 'title' || c.kind === 'shape') && in3D(c);
+  const solid = (c as TitleClip | ShapeClip).solid;
+  const setSolid = (patch: Record<string, unknown>, label: string) => run([{ op: 'updateClip', clipId: c.id, set: { solid: { ...(solid ?? DEFAULT_SOLID), ...patch } } }], label);
+  const presets = presetsFor(c);
+  // Quem esta camada pode seguir: as outras camadas 3D e as câmeras, sem dar volta.
+  const parents = spatial ? p.clips.filter((o) => o.id !== c.id && isSpatial(o) && !parentLoops(p, c, o.id)) : [];
+  const parentId = (c as { parentId?: string }).parentId ?? '';
+  return (
+    <div className="motion-props" data-testid="motion-props">
+      <h3 className="motion-h">Propriedades · {clipLabel(c)}</h3>
+      {c.kind === 'caption' || c.kind === 'audio' ? (
+        <p className="hint">Legenda e música ficam fora do 3D.</p>
+      ) : (
+        <>
+          {!spatial && (
+            <div className="card flat-note">
+              <span>Camada plana: ligue o 3D para afastar, girar e ser vista pela câmera.</span>
+              <button className="btn small primary" onClick={() => run([{ op: 'updateClip', clipId: c.id, set: { threeD: true } }], 'Ligar o 3D')} data-testid="props-3d-on">
+                Ligar o 3D
+              </button>
+            </div>
+          )}
+          <h4 className="motion-sub">Posição</h4>
+          <div className="axis-row">
+            <AxisField axis="X" value={v('x')} onCommit={(x) => put({ x }, 'Posição X')} />
+            <AxisField axis="Y" value={v('y')} onCommit={(y) => put({ y }, 'Posição Y')} title="Positivo desce, negativo sobe (como na tela Editar)" />
+            {spatial && <AxisField axis="Z" value={v('z')} onCommit={(z) => put({ z }, 'Posição Z')} title="Positivo vem para perto da câmera, negativo vai para longe" />}
+            <GroupDiamond clip={c} props={spatial ? ['x', 'y', 'z'] : ['x', 'y']} time={t} label="posição" />
+          </div>
+          {spatial && (
+            <>
+              <h4 className="motion-sub">Giro</h4>
+              <div className="axis-row">
+                <AxisField axis="X" value={v('rotX')} onCommit={(rotX) => put({ rotX }, 'Giro X')} />
+                <AxisField axis="Y" value={v('rotY')} onCommit={(rotY) => put({ rotY }, 'Giro Y')} />
+                <AxisField axis="Z" value={v('rotZ')} onCommit={(rotZ) => put({ rotZ }, 'Giro Z')} />
+                <GroupDiamond clip={c} props={['rotX', 'rotY', 'rotZ']} time={t} label="giro" />
+              </div>
+            </>
+          )}
+          {c.kind === 'camera' ? (
+            <>
+              <h4 className="motion-sub">Zoom da lente</h4>
+              <div className="axis-row">
+                <div className="unit-field">
+                  <NumberField value={v('zoom')} min={10} max={1000} step={1} digits={0} onCommit={(zoom) => put({ zoom }, 'Zoom')} />
+                  <span>%</span>
+                </div>
+                <span className="grow" />
+                <GroupDiamond clip={c} props={['zoom']} time={t} label="zoom" />
+              </div>
+            </>
+          ) : (
+            <>
+              <h4 className="motion-sub">Tamanho</h4>
+              <div className="axis-row">
+                <div className="unit-field">
+                  <NumberField value={v('scale') * 100} min={0} max={1000} step={1} digits={0} onCommit={(pct) => put({ scale: pct / 100 }, 'Tamanho')} />
+                  <span>%</span>
+                </div>
+                <span className="grow" />
+                <GroupDiamond clip={c} props={['scale']} time={t} label="tamanho" />
+              </div>
+            </>
+          )}
+          {solidKind && (
+            <>
+              <h4 className="motion-sub">{c.kind === 'title' ? 'Texto 3D' : 'Forma 3D'}</h4>
+              <div className="axis-row">
+                <div className="unit-field labeled" title="Espessura do volume (0 = plano)">
+                  <span>Profund.</span>
+                  <NumberField value={solid?.depth ?? 0} min={0} max={1000} step={1} digits={0} onCommit={(depth) => setSolid({ depth }, 'Profundidade')} />
+                </div>
+                <div className="unit-field labeled" title="Borda arredondada do volume">
+                  <span>Chanfro</span>
+                  <NumberField value={solid?.bevel ?? 0} min={0} max={60} step={1} digits={0} onCommit={(bevel) => setSolid({ bevel }, 'Chanfro')} />
+                </div>
+              </div>
+              <div className="axis-row">
+                {MATERIALS_3D.map((m) => (
+                  <button key={m} className={`btn small ${solid && solid.depth > 0 && solid.material === m ? 'on' : ''}`} onClick={() => setSolid({ material: m, depth: solid && solid.depth > 0 ? solid.depth : DEFAULT_SOLID.depth }, MATERIAL_LABEL[m])} data-testid={`material-${m}`}>
+                    {MATERIAL_LABEL[m]}
+                  </button>
+                ))}
+                <span className="grow" />
+                <button className={`btn small ghost ${more ? 'on' : ''}`} onClick={() => setMore(!more)} data-testid="props-more">
+                  Mais {more ? '▾' : '▸'}
+                </button>
+              </div>
+            </>
+          )}
+          {!solidKind && (
+            <div className="axis-row">
+              <span className="grow" />
+              <button className={`btn small ghost ${more ? 'on' : ''}`} onClick={() => setMore(!more)} data-testid="props-more">
+                Mais {more ? '▾' : '▸'}
+              </button>
+            </div>
+          )}
+          {more && (
+            <div className="motion-more" data-testid="props-more-panel">
+              {c.kind !== 'camera' && (
+                <div className="field">
+                  <label>Opacidade</label>
+                  <div className="row">
+                    <NumberField value={Math.round(v('opacity') * 100)} min={0} max={100} step={1} digits={0} onCommit={(o) => put({ opacity: o / 100 }, 'Opacidade')} />
+                    <GroupDiamond clip={c} props={['opacity']} time={t} label="opacidade" />
+                  </div>
+                </div>
+              )}
+              {c.kind === 'title' && (
+                <>
+                  <div className="field" style={{ gridTemplateColumns: '1fr' }}>
+                    <TextField multiline value={c.text} onCommit={(text) => run([{ op: 'updateClip', clipId: c.id, set: { text } }], 'Editar texto')} />
+                  </div>
+                  <div className="field">
+                    <label>Letra</label>
+                    <NumberField value={c.style.fontSize} min={8} max={600} step={1} digits={0} onCommit={(fontSize) => run([{ op: 'updateClip', clipId: c.id, set: { style: { fontSize } } }], 'Tamanho da letra')} />
+                  </div>
+                  <div className="field">
+                    <label>Cor</label>
+                    <ColorField value={c.style.color} onCommit={(color) => run([{ op: 'updateClip', clipId: c.id, set: { style: { color } } }], 'Cor do texto')} />
+                  </div>
+                </>
+              )}
+              {c.kind === 'shape' && <ShapeFields clip={c} />}
+              {spatial && (
+                <div className="field">
+                  <label title="A camada anda e gira junto com a outra (como pendurada nela)">Seguir</label>
+                  <select
+                    className="input"
+                    value={parentId}
+                    onChange={(e) => run([{ op: 'updateClip', clipId: c.id, set: { parentId: e.target.value || null } }], e.target.value ? 'Seguir camada' : 'Soltar camada')}
+                    data-testid="props-parent"
+                  >
+                    <option value="">Nenhuma</option>
+                    {parents.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {clipLabel(o)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {in3D(c) && (
+                <div className="field">
+                  <label>Plano</label>
+                  <button className="btn small ghost" onClick={() => run([{ op: 'updateClip', clipId: c.id, set: { threeD: false } }], 'Desligar o 3D')}>
+                    Desligar o 3D
+                  </button>
+                </div>
+              )}
+              {presets.length > 0 && (
+                <div className="field">
+                  <label>Pronta</label>
+                  <div className="row">
+                    <select className="input" value={preset} onChange={(e) => setPreset(e.target.value as AnimationPreset)} data-testid="props-preset">
+                      <option value="">Escolha…</option>
+                      {presets.map((pr) => (
+                        <option key={pr.name} value={pr.name}>
+                          {pr.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      className="btn small"
+                      disabled={!preset}
+                      onClick={() => {
+                        const pr = presets.find((x) => x.name === preset);
+                        if (pr) run([{ op: 'animate', clipId: c.id, preset: pr.name, ...(pr.kind === 'span' ? {} : { duration: Math.min(pr.dur ?? 0.6, c.duration) }) }], pr.label);
+                      }}
+                      data-testid="props-preset-apply"
+                    >
+                      Aplicar
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ShapeFields({ clip: c }: { clip: ShapeClip }) {
+  const set = (shape: Partial<ShapeClip['shape']>, label: string) => run([{ op: 'updateClip', clipId: c.id, set: { shape } }], label);
+  return (
+    <>
+      <div className="field">
+        <label>Forma</label>
+        <div className="row">
+          <button className={`btn small ${c.shape.type === 'rect' ? 'on' : ''}`} onClick={() => set({ type: 'rect' }, 'Retângulo')}>
+            Retângulo
+          </button>
+          <button className={`btn small ${c.shape.type === 'ellipse' ? 'on' : ''}`} onClick={() => set({ type: 'ellipse' }, 'Círculo')}>
+            Círculo
+          </button>
+        </div>
+      </div>
+      <div className="field">
+        <label>Largura</label>
+        <NumberField value={c.shape.width} min={1} max={8000} step={1} digits={0} onCommit={(width) => set({ width }, 'Largura da forma')} />
+      </div>
+      <div className="field">
+        <label>Altura</label>
+        <NumberField value={c.shape.height} min={1} max={8000} step={1} digits={0} onCommit={(height) => set({ height }, 'Altura da forma')} />
+      </div>
+      {c.shape.type === 'rect' && (
+        <div className="field">
+          <label>Cantos</label>
+          <NumberField value={c.shape.radius} min={0} max={4000} step={1} digits={0} onCommit={(radius) => set({ radius }, 'Cantos da forma')} />
+        </div>
+      )}
+      <div className="field">
+        <label>Cor</label>
+        <ColorField value={c.shape.color} onCommit={(color) => set({ color }, 'Cor da forma')} />
+      </div>
+    </>
+  );
+}
+
+// ---------- 2 e 3. vistas e gizmo ----------
+
+type Drag =
+  | { mode: 'axis'; axis: 'x' | 'y' | 'z'; clipId: string; sx: number; sy: number; g: Gizmo; base: Record<string, number> }
+  | { mode: 'ring'; clipId: string; sx: number; sy: number; ppd: number; base: Record<string, number> }
+  | { mode: 'body'; clipId: string; sx: number; sy: number; ppu: number; flat: boolean; base: Record<string, number> };
+
+function useFit(ref: React.RefObject<HTMLElement>, aspect: number): { w: number; h: number } {
+  const [box, setBox] = useState({ w: 320, h: 180 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect();
+      const h = Math.max(40, Math.min(r.height, r.width / aspect));
+      setBox({ w: Math.floor(h * aspect), h: Math.floor(h) });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [aspect]);
+  return box;
+}
+
+const ORTHO_BG = 0x12151a;
+
+function Viewport({ project: p, base, selected, time: t, playing, setLive }: { project: Project; base: Project; selected?: Clip; time: number; playing: boolean; setLive: (l: Live) => void }) {
+  const { width: W, height: H } = p.settings;
+  const [kind, setKind] = useState<ViewKind>('camera');
+  const [quality, setQuality] = useState<'rapida' | 'completa'>('rapida');
+  const [zoom, setZoom] = useState(1);
+  // O enquadramento das vistas de fora fica parado enquanto se mexe (refaz ao trocar de vista ou em "Enquadrar").
+  const [fitKey, setFitKey] = useState(0);
+  const [ortho, setOrtho] = useState<EditView | null>(null);
+  useEffect(() => {
+    setOrtho(kind === 'camera' ? null : orthoView(kind, base, fitPoints(base, playback.get().time)));
+    setZoom(1);
+  }, [kind, fitKey, W, H]);
+  const holder = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const box = useFit(holder, W / H);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const k = Math.min(1, (box.w * dpr) / W) * (quality === 'rapida' ? 0.5 : 1);
+  const cw = Math.max(1, Math.round(W * k));
+  const ch = Math.max(1, Math.round(H * k));
+  const view: EditView | null = kind === 'camera' ? { kind, camera: cameraAt(p, t) } : ortho && { ...ortho, orthoHeight: ortho.orthoHeight! / zoom };
+  const proj = view ? projector(view, W, H, cw, ch) : null;
+  const [tick, setTick] = useState(0);
+  const [no3d, setNo3d] = useState(false);
+  useEffect(() => onPreviewDrawn(() => setTick((n) => n + 1)), []);
+  useEffect(() => imagePool.onLoad(() => setTick((n) => n + 1)), []);
+  // Tocando: redesenha a cada quadro da tela (os vídeos andam pela prévia escondida).
+  useEffect(() => {
+    if (!playing) return;
+    let id = 0;
+    const loop = () => {
+      setTick((n) => n + 1);
+      id = requestAnimationFrame(loop);
+    };
+    id = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(id);
+  }, [playing]);
+
+  useEffect(() => {
+    const cv = canvas.current;
+    const pool = previewPool.current;
+    if (!cv || !pool || !view) return;
+    if (cv.width !== cw || cv.height !== ch) {
+      cv.width = cw;
+      cv.height = ch;
+    }
+    const ctx = cv.getContext('2d')!;
+    const time = playing ? playback.get().time : t;
+    const opts = { getVideoFrame: (c: VideoClip) => pool.frame(c), getImage: imageGetter(p), scale: k, colorize, transition, scene3d };
+    if (view.kind === 'camera') {
+      renderFrame(ctx, p, time, opts);
+      setNo3d(layers3D(p, time).length > 0 && !scene3dPass.available());
+      return;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#12151a';
+    ctx.fillRect(0, 0, cw, ch);
+    const img = scene3dPass.render(sceneAt(p, time, layers3D(p, time)), cw, ch, sceneSource(p, time, opts, k), k, {
+      camera: view.camera,
+      orthoHeight: view.orthoHeight,
+      grid: true,
+      frame: true,
+      sceneCamera: cameraAt(p, time),
+      background: ORTHO_BG,
+    });
+    if (img) ctx.drawImage(img, 0, 0);
+    setNo3d(!img);
+  });
+  void tick;
+
+  // O gizmo e o contorno da camada escolhida (com o projeto ao vivo).
+  const spatialSel = selected && isSpatial(selected) ? (selected as Layer3DClip | CameraClip) : null;
+  const lookingThrough = kind === 'camera' && selected?.kind === 'camera';
+  const g = proj && view && spatialSel && !lookingThrough && (isActiveAt(spatialSel, t) || spatialSel.kind === 'camera') ? gizmoFor(view, proj, originOf(p, spatialSel, t), 72 * (cw / Math.max(1, box.w))) : null;
+  let outline: string | null = null;
+  if (proj && selected && isActiveAt(selected, t) && selected.kind !== 'camera') {
+    if (in3D(selected)) {
+      const q = quadIn(p, selected as Layer3DClip, t, proj);
+      if (q) outline = q.map((v) => `${v.x},${v.y}`).join(' ');
+    } else if (kind === 'camera') {
+      const r = flatRect(p, selected, t);
+      if (r) outline = [`${r.x * k},${r.y * k}`, `${(r.x + r.w) * k},${r.y * k}`, `${(r.x + r.w) * k},${(r.y + r.h) * k}`, `${r.x * k},${(r.y + r.h) * k}`].join(' ');
+    }
+  }
+
+  const drag = useRef<Drag | null>(null);
+  const toCanvas = (e: React.PointerEvent) => {
+    const r = canvas.current!.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * cw, y: ((e.clientY - r.top) / r.height) * ch };
+  };
+  const baseValues = (c: Clip, props: string[]) => Object.fromEntries(props.map((n) => [n, evalClipProp(c, n, t)]));
+
+  const startGizmo = (e: React.PointerEvent, mode: 'axis' | 'ring', axis?: 'x' | 'y' | 'z') => {
+    if (!spatialSel || !g) return;
+    e.stopPropagation();
+    const c = findClip(base, spatialSel.id)!;
+    const pt = toCanvas(e);
+    drag.current =
+      mode === 'axis'
+        ? { mode, axis: axis!, clipId: c.id, sx: pt.x, sy: pt.y, g, base: baseValues(c, ['x', 'y', 'z']) }
+        : { mode, clipId: c.id, sx: pt.x, sy: pt.y, ppd: (cw / Math.max(1, box.w)) * 1.6, base: baseValues(c, ['rotX', 'rotY']) };
+    (e.target as Element).setPointerCapture(e.pointerId);
+  };
+
+  const onDown = (e: React.PointerEvent) => {
+    if (!proj || !view) return;
+    const pt = toCanvas(e);
+    let hit: Clip | null = null;
+    if (kind === 'camera') {
+      const { frames, images } = sources(base);
+      hit = hitTest(measureCtx(), base, t, pt.x / k, pt.y / k, frames, images);
+    } else {
+      // De fora: a câmera (perto do corpo dela) ou a camada 3D mais perto de quem olha.
+      const cam = cameraAt(base, t);
+      const cb = proj(apply(cam.world, [0, 0, 0]));
+      if (cam.clip && cb && Math.hypot(cb.x - pt.x, cb.y - pt.y) < 18 * (cw / Math.max(1, box.w))) hit = cam.clip;
+      else {
+        let best = Infinity;
+        for (const c of layers3D(base, t)) {
+          const q = quadIn(base, c, t, proj);
+          if (!q || !insideQuad(q, pt.x, pt.y)) continue;
+          const d = q.reduce((a, b) => a + b.depth, 0) / 4;
+          if (d < best) (best = d), (hit = c);
+        }
+      }
+    }
+    if (!hit) {
+      session.setSelection({ clipIds: [] });
+      return;
+    }
+    session.setSelection({ clipIds: [hit.id] });
+    if (base.tracks.find((tr) => tr.id === hit!.trackId)?.locked) return;
+    const flat = !isSpatial(hit);
+    if (flat && kind !== 'camera') return;
+    const ppu = flat ? k : pixelsPerUnit(view, proj, originOf(base, hit as Layer3DClip, t));
+    drag.current = { mode: 'body', clipId: hit.id, sx: pt.x, sy: pt.y, ppu, flat, base: baseValues(hit, flat ? ['x', 'y'] : ['x', 'y', 'z']) };
+    (e.target as Element).setPointerCapture(e.pointerId);
+  };
+
+  const onMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d || !view) return;
+    const pt = toCanvas(e);
+    const dx = pt.x - d.sx;
+    const dy = pt.y - d.sy;
+    const c = findClip(base, d.clipId);
+    if (!c) return;
+    if (d.mode === 'ring') {
+      const r = ringRotation(dx, dy, d.ppd);
+      return setLive({ clipId: c.id, values: { rotY: Math.round(d.base.rotY + r.rotY), rotX: Math.round(d.base.rotX + r.rotX) } });
+    }
+    if (d.mode === 'body' && d.flat) return setLive({ clipId: c.id, values: { x: Math.round(d.base.x + dx / k), y: Math.round(d.base.y + dy / k) } });
+    let world: Vec3;
+    if (d.mode === 'axis') {
+      const tip = d.g.axes[d.axis];
+      if (!tip) return;
+      const a = axisAmount(d.g.o, tip, d.g.length, dx, dy);
+      world = d.axis === 'x' ? [a, 0, 0] : d.axis === 'y' ? [0, a, 0] : [0, 0, a];
+    } else world = screenDragDelta(view, d.ppu, dx, dy);
+    const pd = worldToPropDelta(base, c as Layer3DClip | CameraClip, t, world);
+    setLive({ clipId: c.id, values: { x: Math.round(d.base.x + pd.x), y: Math.round(d.base.y + pd.y), z: Math.round(d.base.z + pd.z) } });
+  };
+
+  const onUp = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return;
+    const c = findClip(base, d.clipId);
+    const cur = c && findClip(p, d.clipId);
+    if (!c || !cur) return setLive(null);
+    const props = Object.keys(d.base);
+    const values: Record<string, number> = {};
+    for (const n of props) {
+      const now = evalClipProp(cur, n, t);
+      if (Math.abs(now - d.base[n]) > 1e-6) values[n] = now;
+    }
+    if (!Object.keys(values).length) return setLive(null);
+    // O sparse "z" só vale com o 3D ligado (a camada plana não tem Z).
+    if (!isSpatial(c)) delete values.z;
+    if (!run(valueOps(c, values, t), d.mode === 'ring' ? 'Girar' : 'Mover no 3D')) setLive(null);
+  };
+
+  const label = (axis: 'x' | 'y' | 'z') => axis.toUpperCase();
+  return (
+    <section className="panel motion-view" data-testid="motion-view">
+      <div className="motion-viewbar">
+        {VIEWS.map((v) => (
+          <button key={v} className={`chip-btn ${kind === v ? 'on' : ''}`} onClick={() => setKind(v)} data-testid={`view-${v}`}>
+            {VIEW_LABEL[v]}
+          </button>
+        ))}
+        {kind !== 'camera' && (
+          <button className="btn small ghost" title="Enquadrar tudo de novo (o quadro, as camadas e a câmera)" onClick={() => setFitKey((n) => n + 1)}>
+            Enquadrar
+          </button>
+        )}
+        <span className="grow" />
+        <label className="quality" title="Rápida desenha a vista em metade dos pixels (a exportação é sempre completa)">
+          Prévia:
+          <select className="input" value={quality} onChange={(e) => setQuality(e.target.value as 'rapida' | 'completa')} data-testid="motion-quality">
+            <option value="rapida">Rápida</option>
+            <option value="completa">Completa</option>
+          </select>
+        </label>
+      </div>
+      <div
+        className="motion-stage"
+        ref={holder}
+        onWheel={(e) => {
+          if (kind === 'camera') return;
+          setZoom((z) => Math.min(20, Math.max(0.1, z * (e.deltaY > 0 ? 1 / 1.15 : 1.15))));
+        }}
+      >
+        <div className="motion-canvas" style={{ width: box.w, height: box.h }}>
+          <canvas ref={canvas} style={{ width: box.w, height: box.h }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} data-testid="motion-canvas" />
+          <svg className="motion-overlay" viewBox={`0 0 ${cw} ${ch}`} width={box.w} height={box.h} onPointerMove={onMove} onPointerUp={onUp}>
+            {outline && <polygon className="sel-outline" points={outline} style={{ strokeWidth: 1.5 * (cw / box.w) }} />}
+            {g && (
+              <g className="gizmo" style={{ strokeWidth: 3 * (cw / box.w) }} data-testid="gizmo">
+                <ellipse className="ring" cx={g.o.x} cy={g.o.y} rx={g.ring.rx} ry={g.ring.ry} onPointerDown={(e) => startGizmo(e, 'ring')} data-testid="gizmo-ring">
+                  <title>Arraste para girar: para os lados gira em Y, para cima e para baixo em X</title>
+                </ellipse>
+                <ellipse className="ring-hit" cx={g.o.x} cy={g.o.y} rx={g.ring.rx} ry={g.ring.ry} onPointerDown={(e) => startGizmo(e, 'ring')} />
+                {(['x', 'y', 'z'] as const).map((a) => {
+                  const tip = g.axes[a];
+                  if (!tip) return null;
+                  const dx = tip.x - g.o.x;
+                  const dy = tip.y - g.o.y;
+                  const len = Math.hypot(dx, dy);
+                  const ux = dx / len;
+                  const uy = dy / len;
+                  const s = 9 * (cw / box.w);
+                  const head = `${tip.x + ux * s},${tip.y + uy * s} ${tip.x - uy * s * 0.6},${tip.y + ux * s * 0.6} ${tip.x + uy * s * 0.6},${tip.y - ux * s * 0.6}`;
+                  return (
+                    <g key={a} className={`axis ax-${a}`} onPointerDown={(e) => startGizmo(e, 'axis', a)} data-testid={`gizmo-${a}`}>
+                      <line className="hit" x1={g.o.x} y1={g.o.y} x2={tip.x} y2={tip.y} />
+                      <line x1={g.o.x} y1={g.o.y} x2={tip.x} y2={tip.y} />
+                      <polygon points={head} />
+                      <text x={tip.x + ux * s * 2.2} y={tip.y + uy * s * 2.2} style={{ fontSize: 13 * (cw / box.w) }}>
+                        {label(a)}
+                      </text>
+                    </g>
+                  );
+                })}
+                <circle cx={g.o.x} cy={g.o.y} r={4 * (cw / box.w)} className="center" />
+              </g>
+            )}
+          </svg>
+          {lookingThrough && <div className="motion-note">Você está olhando pela câmera: mexa nela em Frente, Topo ou Lado, ou pelos campos ao lado.</div>}
+          {no3d && <div className="motion-note warn">Este computador não abriu a placa de vídeo para o 3D: as camadas aparecem planas.</div>}
+        </div>
+      </div>
+      <Transport project={p} time={t} playing={playing} />
+    </section>
+  );
+}
+
+/** Tocar e andar no projeto (a tela não tem a linha do tempo da Editar). */
+function Transport({ project: p, time: t, playing }: { project: Project; time: number; playing: boolean }) {
+  const total = projectDuration(p);
+  return (
+    <div className="motion-transport">
+      <button className="btn ghost icon" title="Tocar ou pausar (Espaço)" onClick={() => togglePlay()} data-testid="motion-play">
+        {playing ? Icon.pause : Icon.play}
+      </button>
+      <input
+        type="range"
+        className="scrub"
+        min={0}
+        max={Math.max(0.01, total)}
+        step={1 / p.settings.fps}
+        value={Math.min(t, total)}
+        onChange={(e) => playback.seek(Number(e.target.value))}
+        aria-label="Agulha"
+      />
+      <span className="time">
+        {fmtTime(t)} / {fmtTime(total)}
+      </span>
+    </div>
+  );
+}
+
+// ---------- 5. keyframes ----------
+
+const EASE_BUTTONS: [Easing, string][] = [
+  ['spring', 'Mola'],
+  ['easeInOut', 'Suave'],
+  ['bounce', 'Pulo'],
+  ['linear', 'Linear'],
+];
+
+type Row = { clip: Clip; prop: string; label: string };
+
+function keyRows(p: Project, c: Clip | undefined, t: number): Row[] {
+  const rows: Row[] = [];
+  const animated = (x: Clip) => Object.entries(x.props).filter(([, ap]) => ap.keyframes.length).map(([prop]) => prop);
+  if (c) for (const prop of animated(c)) rows.push({ clip: c, prop, label: propDef(prop)?.label ?? prop });
+  // A câmera que vale agora também (como no desenho: "Câmera · zoom").
+  const cam = cameraAt(p, t).clip;
+  if (cam && cam.id !== c?.id) for (const prop of animated(cam)) rows.push({ clip: cam, prop, label: `${clipLabel(cam)} · ${(propDef(prop)?.label ?? prop).toLowerCase()}` });
+  return rows;
+}
+
+const ROW_COLORS = ['#7cc4ff', '#ff8a7a', '#8be28b', '#f5c542', '#c79bff', '#5fe0d0', '#ffa94d', '#e6e6e6'];
+
+function KeyframesPanel({ project: p, clip: c, time: t }: { project: Project; clip?: Clip; time: number }) {
+  const s = useSession();
+  const [mode, setMode] = useState<'lista' | 'curvas'>('lista');
+  const rows = keyRows(p, c, t);
+  const range = c ? { t0: c.start, t1: c.start + c.duration } : { t0: 0, t1: Math.max(1, projectDuration(p)) };
+  const selKf = s.selection.keyframe;
+  const selRow = selKf && rows.find((r) => r.clip.id === selKf.clipId && r.prop === selKf.prop);
+  const selK = selRow && selRow.clip.props[selRow.prop]?.keyframes.find((k) => k.id === selKf!.keyframeId);
+  const applyEase = (ease: Easing, label: string) => {
+    if (selRow && selK) return run([{ op: 'setKeyframe', clipId: selRow.clip.id, prop: selRow.prop, keyframeId: selK.id, t: selK.t, v: selK.v, ease }], `Suavização: ${label}`);
+    // Sem ponto escolhido: vale para todos os pontos da camada.
+    if (!c) return;
+    const ops = Object.entries(c.props).flatMap(([prop, ap]) => ap.keyframes.map((k) => ({ op: 'setKeyframe' as const, clipId: c.id, prop, keyframeId: k.id, t: k.t, v: k.v, ease })));
+    if (ops.length) run(ops, `Suavização de todos: ${label}`);
+    else showToast('Esta camada ainda não tem pontos: use o losango ao lado de Posição, Giro ou Tamanho.');
+  };
+  return (
+    <section className="panel motion-keys" data-testid="motion-keys">
+      <div className="motion-keybar">
+        <strong>Keyframes</strong>
+        <button className={`chip-btn ${mode === 'lista' ? 'on' : ''}`} onClick={() => setMode('lista')} data-testid="keys-list">
+          Lista
+        </button>
+        <button className={`chip-btn ${mode === 'curvas' ? 'on' : ''}`} onClick={() => setMode('curvas')} data-testid="keys-curves">
+          Curvas
+        </button>
+        <span className="hint" title={selK ? 'Suavização do ponto escolhido (até o próximo)' : 'Sem ponto escolhido, vale para todos os pontos da camada'}>
+          Suavização{selK ? '' : ' (todos)'}:
+        </span>
+        {EASE_BUTTONS.map(([e, label]) => (
+          <button key={e} className={`chip-btn ${selK?.ease === e ? 'on' : ''}`} onClick={() => applyEase(e, label)} data-testid={`ease-${e}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {rows.length === 0 ? (
+        <div className="empty">{c ? 'Sem animação ainda: clique no losango de Posição, Giro ou Tamanho para pôr o primeiro ponto, ou peça ao Claude no chat.' : 'Escolha uma camada.'}</div>
+      ) : mode === 'lista' ? (
+        <KeyList project={p} rows={rows} range={range} time={t} />
+      ) : (
+        <KeyCurves project={p} rows={rows} range={range} time={t} />
+      )}
+    </section>
+  );
+}
+
+type KDrag = { clipId: string; prop: string; keyframeId: string; t0: number; v0: number; sx: number; sy: number; w: number; h: number; dt: number; dv: number; span: number; moved: boolean };
+
+function timeTicks(t0: number, t1: number): number[] {
+  const span = t1 - t0;
+  const step = span > 30 ? 5 : span > 12 ? 2 : span > 5 ? 1 : 0.5;
+  const out: number[] = [];
+  for (let x = Math.ceil(t0 / step) * step; x <= t1 + 1e-9; x += step) out.push(Math.round(x * 1000) / 1000);
+  return out;
+}
+
+function selectKey(r: Row, id: string, at: number) {
+  session.setSelection({ clipIds: session.selection.clipIds, keyframe: { clipId: r.clip.id, prop: r.prop, keyframeId: id } });
+  playback.seek(at);
+}
+
+function commitKeyDrag(d: KDrag, rows: Row[]) {
+  const r = rows.find((x) => x.clip.id === d.clipId && x.prop === d.prop);
+  const k = r?.clip.props[d.prop]?.keyframes.find((x) => x.id === d.keyframeId);
+  if (!r || !k) return;
+  const def = propDef(d.prop);
+  const t = Math.min(r.clip.duration, Math.max(0, Math.round((d.t0 + d.dt) * 1000) / 1000));
+  const v = Math.min(def?.max ?? Infinity, Math.max(def?.min ?? -Infinity, Math.round((d.v0 + d.dv) * 1000) / 1000));
+  if (Math.abs(t - k.t) < 1e-6 && Math.abs(v - k.v) < 1e-9) return;
+  run([{ op: 'setKeyframe', clipId: d.clipId, prop: d.prop, keyframeId: k.id, t, v, ease: k.ease }], 'Mover ponto');
+  playback.seek(r.clip.start + t);
+}
+
+function KeyList({ project: p, rows, range, time }: { project: Project; rows: Row[]; range: { t0: number; t1: number }; time: number }) {
+  const s = useSession();
+  const [drag, setDrag] = useState<KDrag | null>(null);
+  const span = Math.max(0.01, range.t1 - range.t0);
+  const pct = (at: number) => `${((at - range.t0) / span) * 100}%`;
+  const seek = (e: React.PointerEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    playback.seek(range.t0 + Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * span);
+  };
+  void p;
+  return (
+    <div className="key-list" data-testid="key-list">
+      <div className="key-row ruler-row">
+        <span />
+        <div className="key-track ruler" onPointerDown={seek}>
+          {timeTicks(range.t0, range.t1).map((x) => (
+            <i key={x} style={{ left: pct(x) }}>
+              {fmtTime(x)}
+            </i>
+          ))}
+          <b className="needle" style={{ left: pct(time) }} />
+        </div>
+      </div>
+      {rows.map((r) => {
+        const kfs = r.clip.props[r.prop].keyframes;
+        const at = (k: { id: string; t: number }) => r.clip.start + k.t + (drag && drag.keyframeId === k.id ? drag.dt : 0);
+        const first = Math.min(...kfs.map(at));
+        const last = Math.max(...kfs.map(at));
+        return (
+          <div className="key-row" key={`${r.clip.id}-${r.prop}`}>
+            <span className="key-label">
+              <span className="dia small" /> {r.label}
+            </span>
+            <div className="key-track" onPointerDown={seek}>
+              <i className="span" style={{ left: pct(first), width: `${((last - first) / span) * 100}%` }} />
+              {kfs.map((k) => {
+                const sel = s.selection.keyframe?.keyframeId === k.id;
+                return (
+                  <button
+                    key={k.id}
+                    className={`key ${sel ? 'sel' : ''}`}
+                    style={{ left: pct(at(k)) }}
+                    title={`${fmtTime(r.clip.start + k.t)} · ${Math.round(k.v * 100) / 100}`}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      const track = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+                      selectKey(r, k.id, r.clip.start + k.t);
+                      setDrag({ clipId: r.clip.id, prop: r.prop, keyframeId: k.id, t0: k.t, v0: k.v, sx: e.clientX, sy: e.clientY, w: track.width, h: 1, dt: 0, dv: 0, span, moved: false });
+                      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+                    }}
+                    onPointerMove={(e) => {
+                      if (!drag || drag.keyframeId !== k.id) return;
+                      const dt = ((e.clientX - drag.sx) / drag.w) * drag.span;
+                      setDrag({ ...drag, dt, moved: drag.moved || Math.abs(e.clientX - drag.sx) > 2 });
+                    }}
+                    onPointerUp={() => {
+                      if (drag?.moved) commitKeyDrag(drag, rows);
+                      setDrag(null);
+                    }}
+                    data-testid="key"
+                  />
+                );
+              })}
+              <b className="needle" style={{ left: pct(time) }} />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Curvas: o valor de cada propriedade no tempo (cada uma na sua escala), com os pontos para arrastar. */
+function KeyCurves({ project: p, rows, range, time }: { project: Project; rows: Row[]; range: { t0: number; t1: number }; time: number }) {
+  const s = useSession();
+  const holder = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 600, h: 150 });
+  const [drag, setDrag] = useState<KDrag | null>(null);
+  useLayoutEffect(() => {
+    const el = holder.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect();
+      setSize({ w: Math.max(100, r.width), h: Math.max(60, r.height) });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const span = Math.max(0.01, range.t1 - range.t0);
+  const pad = 14;
+  const X = (at: number) => pad + ((at - range.t0) / span) * (size.w - pad * 2);
+  // A escala de cada linha: do menor ao maior valor dela (os pontos e a curva), com folga.
+  const scales = rows.map((r) => {
+    const c = findClip(p, r.clip.id) ?? r.clip;
+    const vals: number[] = [];
+    for (let i = 0; i <= 60; i++) vals.push(evalClipProp(c, r.prop, range.t0 + (i / 60) * span));
+    for (const k of c.props[r.prop].keyframes) vals.push(k.v);
+    let lo = Math.min(...vals);
+    let hi = Math.max(...vals);
+    if (hi - lo < 1e-6) (lo -= 1), (hi += 1);
+    const m = (hi - lo) * 0.12;
+    return { lo: lo - m, hi: hi + m, c };
+  });
+  const Y = (i: number, v: number) => {
+    const { lo, hi } = scales[i];
+    return size.h - pad - ((v - lo) / (hi - lo)) * (size.h - pad * 2);
+  };
+  const shownValue = (i: number, k: { id: string; t: number; v: number }) => (drag && drag.keyframeId === k.id ? { t: k.t + drag.dt, v: k.v + drag.dv } : { t: k.t, v: k.v });
+  return (
+    <div className="key-curves" ref={holder} data-testid="key-curves">
+      <svg width={size.w} height={size.h}>
+        {timeTicks(range.t0, range.t1).map((x) => (
+          <g key={x}>
+            <line className="grid" x1={X(x)} x2={X(x)} y1={0} y2={size.h} />
+            <text className="tick" x={X(x) + 3} y={11}>
+              {fmtTime(x)}
+            </text>
+          </g>
+        ))}
+        {rows.map((r, i) => {
+          const { c } = scales[i];
+          // Com um ponto sendo arrastado, a curva mostra a posição nova já.
+          const kfs = c.props[r.prop].keyframes.map((k) => ({ ...k, ...shownValue(i, k) }));
+          const tmp = { ...c, props: { ...c.props, [r.prop]: { ...c.props[r.prop], keyframes: [...kfs].sort((a, b) => a.t - b.t) } } } as Clip;
+          const pts: string[] = [];
+          for (let j = 0; j <= 120; j++) {
+            const at = range.t0 + (j / 120) * span;
+            pts.push(`${X(at)},${Y(i, evalClipProp(tmp, r.prop, at))}`);
+          }
+          const color = ROW_COLORS[i % ROW_COLORS.length];
+          return (
+            <g key={`${r.clip.id}-${r.prop}`}>
+              <polyline points={pts.join(' ')} fill="none" stroke={color} strokeWidth={2} />
+              <text x={size.w - pad} y={28 + i * 14} textAnchor="end" fill={color} className="legend">
+                {r.label}
+              </text>
+              {kfs.map((k) => {
+                const sel = s.selection.keyframe?.keyframeId === k.id;
+                const x = X(c.start + k.t);
+                const y = Y(i, k.v);
+                return (
+                  <rect
+                    key={k.id}
+                    className={`ckey ${sel ? 'sel' : ''}`}
+                    x={x - 5}
+                    y={y - 5}
+                    width={10}
+                    height={10}
+                    transform={`rotate(45 ${x} ${y})`}
+                    fill={color}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      const orig = c.props[r.prop].keyframes.find((o) => o.id === k.id)!;
+                      selectKey(r, k.id, c.start + orig.t);
+                      const { lo, hi } = scales[i];
+                      setDrag({ clipId: c.id, prop: r.prop, keyframeId: k.id, t0: orig.t, v0: orig.v, sx: e.clientX, sy: e.clientY, w: size.w - pad * 2, h: (size.h - pad * 2) / (hi - lo), dt: 0, dv: 0, span, moved: false });
+                      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+                    }}
+                    onPointerMove={(e) => {
+                      if (!drag || drag.keyframeId !== k.id) return;
+                      // Shift: só o valor (o tempo fica).
+                      const dt = e.shiftKey ? 0 : ((e.clientX - drag.sx) / drag.w) * drag.span;
+                      const dv = -(e.clientY - drag.sy) / drag.h;
+                      setDrag({ ...drag, dt, dv, moved: drag.moved || Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 2 });
+                    }}
+                    onPointerUp={() => {
+                      if (drag?.moved) commitKeyDrag(drag, rows);
+                      setDrag(null);
+                    }}
+                    data-testid="curve-key"
+                  />
+                );
+              })}
+            </g>
+          );
+        })}
+        <line className="needle" x1={X(time)} x2={X(time)} y1={0} y2={size.h} />
+      </svg>
+    </div>
+  );
+}
+
+// ---------- teclado e ganchos para o teste ----------
+
+/** Delete na tela Motion 3D: o ponto escolhido (só ele) ou a camada. */
+export function motionDelete(): boolean {
+  const sel = session.selection.keyframe;
+  if (sel) {
+    const c = findClip(session.view, sel.clipId);
+    if (c?.props[sel.prop]?.keyframes.some((k) => k.id === sel.keyframeId)) {
+      if (run([{ op: 'removeKeyframe', clipId: c.id, prop: sel.prop, keyframeId: sel.keyframeId }], 'Remover ponto')) session.setSelection({ clipIds: session.selection.clipIds });
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Para o teste de ponta a ponta: o quadro da vista pela câmera e a situação do 3D. */
+export const motionActions = {
+  layers: () => motionLayers(session.view, playback.get().time, session.selection.clipIds[0]).map((c) => ({ id: c.id, kind: c.kind, label: clipLabel(c), threeD: isSpatial(c) })),
+  available: () => scene3dPass.available(),
+  lastPass: () => scene3dPass.last,
+  /** Quantas camadas 3D a agulha tem e onde a câmera está (posição do corpo). */
+  scene: () => {
+    const p = session.view;
+    const t = playback.get().time;
+    const cam = cameraAt(p, t);
+    return { layers: layers3D(p, t).map((c) => c.id), camera: apply(cam.world, [0, 0, 0]), camClip: cam.clip?.id ?? null };
+  },
+};
+
+export type { ImageClip };

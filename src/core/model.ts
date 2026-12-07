@@ -6,8 +6,9 @@ import { PROPS, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
 
-export type Easing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'hold';
-export const EASINGS: Easing[] = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'hold'];
+/** Suavização de um trecho de animação. Mola passa um pouco do ponto e volta; Pulo quica no fim. */
+export type Easing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'hold' | 'spring' | 'bounce';
+export const EASINGS: Easing[] = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'hold', 'spring', 'bounce'];
 
 /** Ponto de animação. `t` é em segundos, relativo ao início do clipe. */
 export interface Keyframe {
@@ -26,8 +27,11 @@ export interface AnimProp {
   keyframes: Keyframe[];
 }
 
-export type ClipKind = 'video' | 'title' | 'caption' | 'audio';
-export type TrackKind = 'video' | 'text' | 'captions' | 'audio';
+export type ClipKind = 'video' | 'title' | 'caption' | 'audio' | 'image' | 'shape' | 'camera';
+/** Faixas: Vídeo, Gráficos (imagens e formas), Texto, Legendas, Câmera (tela Motion 3D) e Música. */
+export type TrackKind = 'video' | 'graphics' | 'text' | 'captions' | 'camera' | 'audio';
+/** Ordem das faixas no projeto (do fundo para a frente; câmera e música não aparecem na imagem). */
+export const TRACK_ORDER: TrackKind[] = ['video', 'graphics', 'text', 'captions', 'camera', 'audio'];
 
 export interface TextStyle {
   fontFamily: string;
@@ -81,7 +85,26 @@ export interface ClipColor {
   look?: { id: string; amount: number };
 }
 
-export interface VideoClip extends MediaClipBase {
+/** Material de um objeto com volume (texto 3D e forma 3D). */
+export type Material3D = 'fosco' | 'brilho' | 'metal';
+export const MATERIALS_3D: Material3D[] = ['fosco', 'brilho', 'metal'];
+
+/** Volume de um texto ou forma 3D: profundidade e chanfro em pixels do projeto (profundidade 0 = plano). */
+export interface Solid3D {
+  depth: number;
+  bevel: number;
+  material: Material3D;
+}
+
+/** Campos da tela Motion 3D numa camada que aparece na imagem (vídeo, título, imagem e forma). */
+export interface Layer3DFields {
+  /** A camada está no espaço 3D: ganha posição Z, giro X/Y/Z e passa a ser vista pela câmera. */
+  threeD?: boolean;
+  /** Segue outra camada 3D (ou uma câmera): a posição, o giro e o tamanho dela somam aos desta. */
+  parentId?: string;
+}
+
+export interface VideoClip extends MediaClipBase, Layer3DFields {
   kind: 'video';
   color?: ClipColor;
   /** Transição na emenda com o vídeo que começa onde este termina (ver transitions.ts). */
@@ -97,10 +120,44 @@ export interface AudioClip extends MediaClipBase {
 export type MediaClip = VideoClip | AudioClip;
 export const isMediaClip = (c: Clip): c is MediaClip => c.kind === 'video' || c.kind === 'audio';
 
-export interface TitleClip extends ClipBase {
+export interface TitleClip extends ClipBase, Layer3DFields {
   kind: 'title';
   text: string;
   style: TextStyle;
+  /** Texto 3D com volume (só vale com o 3D ligado e profundidade acima de 0). */
+  solid?: Solid3D;
+}
+
+/** Imagem (PNG, JPG, WebP) de uma mídia parada, na faixa Gráficos. */
+export interface ImageClip extends ClipBase, Layer3DFields {
+  kind: 'image';
+  mediaId: string;
+}
+
+export type ShapeType = 'rect' | 'ellipse';
+export const SHAPE_TYPES: ShapeType[] = ['rect', 'ellipse'];
+
+/** Forma desenhada pelo editor: retângulo (com cantos arredondados) ou elipse, numa cor. */
+export interface ShapeSpec {
+  type: ShapeType;
+  /** Tamanho em pixels do projeto (o Tamanho animável multiplica). */
+  width: number;
+  height: number;
+  /** Raio dos cantos do retângulo (px). */
+  radius: number;
+  color: string;
+}
+
+export interface ShapeClip extends ClipBase, Layer3DFields {
+  kind: 'shape';
+  shape: ShapeSpec;
+  solid?: Solid3D;
+}
+
+/** Câmera da tela Motion 3D: vê as camadas 3D. Sem câmera, vale a câmera padrão (o quadro igual ao da tela Editar). */
+export interface CameraClip extends ClipBase {
+  kind: 'camera';
+  parentId?: string;
 }
 
 export interface CaptionClip extends ClipBase {
@@ -110,9 +167,28 @@ export interface CaptionClip extends ClipBase {
   style: TextStyle;
 }
 
-export type Clip = VideoClip | TitleClip | CaptionClip | AudioClip;
+export type Clip = VideoClip | TitleClip | CaptionClip | AudioClip | ImageClip | ShapeClip | CameraClip;
 /** Clipe que aparece na imagem. */
-export type VisualClip = VideoClip | TitleClip | CaptionClip;
+export type VisualClip = VideoClip | TitleClip | CaptionClip | ImageClip | ShapeClip;
+/** Clipe que pode ir para o espaço 3D. */
+export type Layer3DClip = VideoClip | TitleClip | ImageClip | ShapeClip;
+export const isLayer3DKind = (k: ClipKind): boolean => k === 'video' || k === 'title' || k === 'image' || k === 'shape';
+/** A camada está no espaço 3D (vista pela câmera). */
+export const is3D = (c: Clip): c is Layer3DClip => isLayer3DKind(c.kind) && (c as Layer3DClip).threeD === true;
+/** Mesma pergunta de is3D, sem estreitar o tipo (para quem testa vários tipos em seguida). */
+export const in3D = (c: Clip): boolean => is3D(c);
+/** Título ou legenda (os clipes com texto e estilo). */
+export const isTextClip = (c: Clip): c is TitleClip | CaptionClip => c.kind === 'title' || c.kind === 'caption';
+const SHAPE_NAME: Record<ShapeType, string> = { rect: 'Retângulo', ellipse: 'Círculo' };
+/** Nome curto do clipe para a interface (linha do tempo, camadas, cartões). */
+export function clipLabel(c: Clip): string {
+  if (c.kind === 'title' || c.kind === 'caption') return c.text;
+  if (c.kind === 'shape') return c.name || SHAPE_NAME[c.shape.type];
+  if (c.kind === 'camera') return c.name || 'Câmera';
+  return c.name;
+}
+/** Clipe que existe no espaço 3D: uma camada 3D ou uma câmera (pode seguir ou ser seguido). */
+export const isSpatial = (c: Clip): c is Layer3DClip | CameraClip => c.kind === 'camera' || is3D(c);
 
 export interface MediaItem {
   id: string;
@@ -123,6 +199,8 @@ export interface MediaItem {
   width: number;
   height: number;
   hasAudio: boolean;
+  /** Imagem parada (PNG, JPG, WebP): vira camada de imagem, sem duração própria. */
+  still?: boolean;
 }
 
 /** LUT 3D importada de um .cube (o arquivo não é preciso depois: a grade fica no projeto). */
@@ -206,8 +284,10 @@ export function createProject(name = 'Sem título'): Project {
     media: [],
     tracks: [
       { id: 'trk_video', kind: 'video', name: 'Vídeo', hidden: false, locked: false, gainDb: 0, muted: false },
+      { id: 'trk_graphics', kind: 'graphics', name: 'Gráficos', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_text', kind: 'text', name: 'Texto', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_captions', kind: 'captions', name: 'Legendas', hidden: false, locked: false, gainDb: 0, muted: false },
+      { id: 'trk_camera', kind: 'camera', name: 'Câmera', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_music', kind: 'audio', name: 'Música', hidden: false, locked: false, gainDb: -12, muted: false },
     ],
     clips: [],
@@ -233,7 +313,8 @@ export function trackForKind(p: Project, kind: ClipKind): Track | undefined {
   return p.tracks.find((t) => t.kind === trackKindOf(kind));
 }
 
-export const trackKindOf = (kind: ClipKind): TrackKind => (kind === 'video' ? 'video' : kind === 'title' ? 'text' : kind === 'audio' ? 'audio' : 'captions');
+const TRACK_OF: Record<ClipKind, TrackKind> = { video: 'video', image: 'graphics', shape: 'graphics', title: 'text', caption: 'captions', camera: 'camera', audio: 'audio' };
+export const trackKindOf = (kind: ClipKind): TrackKind => TRACK_OF[kind];
 
 export function defaultTitleStyle(): TextStyle {
   return {
@@ -268,6 +349,10 @@ const PROP_NAMES: Record<ClipKind, string[]> = {
   // Na legenda, y anda a partir da posição normal dela (embaixo).
   caption: ['y', 'opacity'],
   audio: ['volume'],
+  image: ['x', 'y', 'scale', 'opacity'],
+  shape: ['x', 'y', 'scale', 'opacity'],
+  // Posição, giro e zoom da câmera ficam no registro (sparse): sem eles, a câmera padrão.
+  camera: ['x', 'y'],
 };
 const PROP_DEFAULT: Record<string, number> = { x: 0, y: 0, scale: 1, opacity: 1, volume: 0 };
 const clampDb = (v: number) => Math.min(GAIN_MAX_DB, Math.max(GAIN_MIN_DB, v));
@@ -312,20 +397,24 @@ export function parseProject(json: unknown): Project {
     bad('formato do vídeo (largura, altura ou fps) inválido.');
 
   const media: MediaItem[] = p.media.map((m: any, i: number) => {
-    if (!m || typeof m.id !== 'string' || typeof m.path !== 'string' || !(num(m.duration, 0) > 0)) bad(`mídia ${i + 1} sem id, caminho ou duração.`);
+    const still = m?.still === true;
+    // Uma imagem não tem duração; vídeo e música têm.
+    if (!m || typeof m.id !== 'string' || typeof m.path !== 'string' || (!still && !(num(m.duration, 0) > 0))) bad(`mídia ${i + 1} sem id, caminho ou duração.`);
+    if (still && !(num(m.width, 0) > 0 && num(m.height, 0) > 0)) bad(`a imagem ${i + 1} não tem tamanho.`);
     return {
       id: m.id,
       path: m.path,
       name: str(m.name, m.path.split(/[\\/]/).pop() ?? m.path),
-      duration: m.duration,
+      duration: still ? 0 : m.duration,
       width: num(m.width, 0),
       height: num(m.height, 0),
-      hasAudio: m.hasAudio === true,
+      hasAudio: !still && m.hasAudio === true,
+      ...(still ? { still: true } : {}),
     };
   });
 
   const tracks: Track[] = p.tracks
-    .filter((t: any) => t && typeof t.id === 'string' && ['video', 'text', 'captions', 'audio'].includes(t.kind))
+    .filter((t: any) => t && typeof t.id === 'string' && TRACK_ORDER.includes(t.kind))
     .map((t: any) => ({
       id: t.id,
       kind: t.kind,
@@ -335,11 +424,18 @@ export function parseProject(json: unknown): Project {
       gainDb: clampDb(num(t.gainDb, t.kind === 'audio' ? -12 : 0)),
       muted: t.muted === true,
     }));
-  for (const def of createProject().tracks) if (!tracks.some((t) => t.kind === def.kind)) tracks.push(def);
+  // Faixa que faltava (projeto de antes dela): entra no lugar dela na ordem, não por cima das outras.
+  for (const def of createProject().tracks) {
+    if (tracks.some((t) => t.kind === def.kind)) continue;
+    const rank = TRACK_ORDER.indexOf(def.kind);
+    const after = tracks.findIndex((t) => TRACK_ORDER.indexOf(t.kind) > rank);
+    if (after < 0) tracks.push(def);
+    else tracks.splice(after, 0, def);
+  }
 
   const ids = new Set<string>();
   const clips: Clip[] = p.clips.map((c: any, i: number) => {
-    if (!c || typeof c.id !== 'string' || !['video', 'title', 'caption', 'audio'].includes(c.kind)) bad(`clipe ${i + 1} sem id ou tipo.`);
+    if (!c || typeof c.id !== 'string' || !CLIP_KINDS.includes(c.kind)) bad(`clipe ${i + 1} sem id ou tipo.`);
     if (ids.has(c.id)) bad(`clipe "${c.id}" repetido.`);
     ids.add(c.id);
     const kind = c.kind as ClipKind;
@@ -365,10 +461,22 @@ export function parseProject(json: unknown): Project {
             }))
         : [];
       // Projeto de antes do motor de áudio: o volume era um número de 0 a 1 no clipe.
-      const fallback = name === 'volume' && !ap && typeof c.volume === 'number' ? linToDb(Math.min(1, Math.max(0, c.volume))) : (PROP_DEFAULT[name] ?? 0);
+      const fallback =
+        name === 'volume' && !ap && typeof c.volume === 'number' ? linToDb(Math.min(1, Math.max(0, c.volume))) : (PROP_DEFAULT[name] ?? PROPS.find((d) => d.name === name)?.default ?? 0);
       props[name] = { value: num(ap?.value, fallback), keyframes: sortedKeyframes(keyframes) };
     }
     const base = { id: c.id, trackId: track.id, name: str(c.name, ''), start, duration, props };
+    // Tela Motion 3D: camada no espaço 3D e a camada que ela segue (conferida depois, com todos os clipes lidos).
+    const l3d = isLayer3DKind(kind) ? { ...(c.threeD === true ? { threeD: true } : {}), ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}) } : {};
+    if (kind === 'camera') return { ...base, kind, ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}) } satisfies CameraClip;
+    if (kind === 'image') {
+      if (!media.some((m) => m.id === c.mediaId && m.still)) bad(`a imagem "${c.id}" aponta para uma mídia que não é imagem ou não está no projeto.`);
+      return { ...base, kind, mediaId: c.mediaId as string, ...l3d } satisfies ImageClip;
+    }
+    if (kind === 'shape') {
+      const solid = normalizeSolid(c.solid);
+      return { ...base, kind, shape: normalizeShape(c.shape), ...l3d, ...(solid ? { solid } : {}) } satisfies ShapeClip;
+    }
     if (kind === 'video' || kind === 'audio') {
       if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);
       const fade = (v: unknown) => Math.min(duration / 2, Math.max(0, num(v, 0)));
@@ -376,10 +484,13 @@ export function parseProject(json: unknown): Project {
       if (kind === 'audio') return { ...mc, kind } satisfies AudioClip;
       const color = normalizeColor(c.color);
       const tr = normalizeTransition(c.transitionOut);
-      return { ...mc, kind, ...(color ? { color } : {}), ...(tr ? { transitionOut: tr } : {}) } satisfies VideoClip;
+      return { ...mc, kind, ...(color ? { color } : {}), ...(tr ? { transitionOut: tr } : {}), ...l3d } satisfies VideoClip;
     }
     const text = str(c.text, '');
-    if (kind === 'title') return { ...base, kind, text, style: normalizeStyle(c.style, defaultTitleStyle()) } satisfies TitleClip;
+    if (kind === 'title') {
+      const solid = normalizeSolid(c.solid);
+      return { ...base, kind, text, style: normalizeStyle(c.style, defaultTitleStyle()), ...l3d, ...(solid ? { solid } : {}) } satisfies TitleClip;
+    }
     const preset: CaptionPreset = ['padrao', 'caixa', 'destaque'].includes(c.preset) ? c.preset : 'caixa';
     return { ...base, kind, text, preset, style: normalizeStyle(c.style, captionStyleForPreset(preset)) } satisfies CaptionClip;
   });
@@ -412,7 +523,81 @@ export function parseProject(json: unknown): Project {
   };
   // Uma transição só existe numa emenda: a que ficou sem o vídeo do outro lado sai.
   dropOrphanTransitions(project);
+  // Seguir só vale para uma camada 3D (ou câmera) que existe, sem voltas: o resto solta.
+  dropBrokenParents(project);
   return project;
+}
+
+const CLIP_KINDS: ClipKind[] = ['video', 'title', 'caption', 'audio', 'image', 'shape', 'camera'];
+
+/**
+ * A camada que `c` segue, quando vale agora: as duas no espaço 3D (uma camada 3D ou uma câmera). Com o 3D desligado
+ * numa delas, a ligação fica guardada e volta a valer quando o 3D voltar.
+ */
+export function parentOf(p: Project, c: Clip): (Layer3DClip | CameraClip) | undefined {
+  const id = (c as Layer3DFields).parentId;
+  if (!id || !isSpatial(c)) return undefined;
+  const par = p.clips.find((x) => x.id === id);
+  return par && par.id !== c.id && isSpatial(par) ? par : undefined;
+}
+
+/** Seguir `parentId` a partir de `c` volta para `c`? (ou passa por uma camada que não existe mais) */
+export function parentLoops(p: Project, c: Clip, parentId: string): boolean {
+  const seen = new Set<string>([c.id]);
+  let id: string | undefined = parentId;
+  while (id) {
+    if (seen.has(id)) return true;
+    seen.add(id);
+    const par = p.clips.find((x) => x.id === id);
+    if (!par) return false;
+    id = (par as Layer3DFields).parentId;
+  }
+  return false;
+}
+
+/** Tira o `parentId` que não vale mais (a camada seguida sumiu ou a ligação fecha uma volta). Muda `p`. Devolve quantos saíram. */
+export function dropBrokenParents(p: Project): number {
+  let n = 0;
+  for (const c of p.clips) {
+    const f = c as Layer3DFields;
+    if (!f.parentId) continue;
+    const par = p.clips.find((x) => x.id === f.parentId);
+    if (!par || par.id === c.id || !(par.kind === 'camera' || isLayer3DKind(par.kind)) || parentLoops(p, c, f.parentId)) {
+      delete f.parentId;
+      n++;
+    }
+  }
+  return n;
+}
+
+export const DEFAULT_SOLID: Solid3D = { depth: 40, bevel: 6, material: 'brilho' };
+export const SOLID_DEPTH_MAX = 1000;
+export const SOLID_BEVEL_MAX = 60;
+
+export function normalizeSolid(raw: unknown): Solid3D | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  return {
+    depth: Math.min(SOLID_DEPTH_MAX, Math.max(0, num(r.depth, DEFAULT_SOLID.depth))),
+    bevel: Math.min(SOLID_BEVEL_MAX, Math.max(0, num(r.bevel, DEFAULT_SOLID.bevel))),
+    material: MATERIALS_3D.includes(r.material as Material3D) ? (r.material as Material3D) : DEFAULT_SOLID.material,
+  };
+}
+
+export const DEFAULT_SHAPE: ShapeSpec = { type: 'rect', width: 480, height: 270, radius: 36, color: '#7cc4ff' };
+export const SHAPE_SIZE_MAX = 8000;
+
+export function normalizeShape(raw: unknown): ShapeSpec {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const width = Math.min(SHAPE_SIZE_MAX, Math.max(1, num(r.width, DEFAULT_SHAPE.width)));
+  const height = Math.min(SHAPE_SIZE_MAX, Math.max(1, num(r.height, DEFAULT_SHAPE.height)));
+  return {
+    type: SHAPE_TYPES.includes(r.type as ShapeType) ? (r.type as ShapeType) : DEFAULT_SHAPE.type,
+    width,
+    height,
+    radius: Math.min(Math.min(width, height) / 2, Math.max(0, num(r.radius, DEFAULT_SHAPE.radius))),
+    color: str(r.color, DEFAULT_SHAPE.color) || DEFAULT_SHAPE.color,
+  };
 }
 
 /** Curva válida: 2 a 8 pontos de 0 a 1, com a entrada sempre crescendo. */
