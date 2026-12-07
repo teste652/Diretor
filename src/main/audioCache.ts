@@ -11,6 +11,8 @@ import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, re
 import { constants as osConstants, setPriority } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PeakBuilder, pcmDecodeArgs, WAVEFORM_VERSION } from '../core/waveform';
+import { fxKey, sourceOf } from '../core/audio/voice';
+import { processFx } from './audioFx';
 
 export type WaveState = 'queued' | 'working' | 'ready' | 'none' | 'failed';
 
@@ -34,10 +36,10 @@ const PCM_CAP_BYTES = 10 * 1024 ** 3;
 export interface AudioCacheApi {
   active: () => number;
   stopAll: () => Promise<void>;
-  /** Arquivo PCM pronto de um vídeo (null: ainda não, sem som ou falhou). */
-  pcmFile: (path: string) => string | null;
-  /** Espera o som destes vídeos ficar pronto (passam à frente da fila). Devolve os que falharam, com o motivo. */
-  waitReady: (paths: string[], signal?: AbortSignal) => Promise<{ failed: { path: string; error: string }[]; cancelled?: boolean }>;
+  /** Arquivo PCM pronto de um vídeo, original ou com a cadeia da Voz recomendada (null: ainda não, sem som ou falhou). */
+  pcmFile: (path: string, chain?: string | null) => string | null;
+  /** Espera o som destes vídeos (e o processado, quando há cadeia) ficar pronto, à frente da fila. Devolve os que falharam, com o motivo. */
+  waitReady: (items: { path: string; fx: string | null }[], signal?: AbortSignal) => Promise<{ failed: { path: string; error: string }[]; cancelled?: boolean }>;
 }
 
 export function registerAudioCache(deps: Deps): AudioCacheApi {
@@ -68,6 +70,31 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
   const fileOf = (key: string) => join(deps.dir(), `${key}.picos`);
   const noneOf = (key: string) => join(deps.dir(), `${key}.semsom`);
   const pcmOf = (key: string) => join(deps.dir(), `${key}.pcm`);
+  const fxOf = (key: string, chain: string) => join(deps.dir(), `${key}-${fxKey(chain)}.pcm`);
+  /** Voz recomendada: situação de cada som processado (por fonte "<caminho>#<cadeia>"). */
+  const fxStatus = new Map<string, { path: string; chain: string; state: 'queued' | 'working' | 'ready' | 'failed'; error?: string }>();
+  const fxQueue: string[] = [];
+  const fxNotify = () => {
+    for (const w of [...waiters]) w();
+    const win = deps.getWindow();
+    if (win && !win.isDestroyed()) win.webContents.send('audio:fx', [...fxStatus.entries()].map(([source, s]) => ({ source, path: s.path, state: s.state })));
+  };
+
+  /** Pede o som processado (depois do original ficar pronto). */
+  function ensureFx(path: string, chain: string): void {
+    const source = sourceOf(path, chain);
+    const cur = fxStatus.get(source);
+    const key = keys.get(path);
+    if (cur && (cur.state === 'queued' || cur.state === 'working')) return;
+    if (cur?.state === 'ready' && key && existsSync(fxOf(key, chain))) return;
+    if (key && status.get(path)?.state === 'ready' && existsSync(fxOf(key, chain))) {
+      fxStatus.set(source, { path, chain, state: 'ready' });
+      return;
+    }
+    fxStatus.set(source, { path, chain, state: 'queued' });
+    fxQueue.push(source);
+    pump();
+  }
 
   function ensure(paths: string[]): WaveStatus[] {
     const out: WaveStatus[] = [];
@@ -107,13 +134,72 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
   function pump(): void {
     if (busy || stopped) return;
     const path = queue.shift();
-    if (!path) return;
+    if (!path) {
+      pumpFx();
+      return;
+    }
     busy = true;
     void make(path).finally(() => {
       busy = false;
       running = null;
       pump();
     });
+  }
+
+  /** Primeiro som processado da fila cujo original já está pronto (o que falhou ou não tem som sai da fila). */
+  function pumpFx(): void {
+    for (let i = 0; i < fxQueue.length; i++) {
+      const source = fxQueue[i];
+      const job = fxStatus.get(source);
+      if (!job) {
+        fxQueue.splice(i--, 1);
+        continue;
+      }
+      const base = status.get(job.path)?.state;
+      if (base === 'queued' || base === 'working') continue;
+      fxQueue.splice(i, 1);
+      const key = keys.get(job.path);
+      if (base !== 'ready' || !key) {
+        // Sem som: nada a processar (o mixer não lê este vídeo); falhou: o erro do original vale.
+        fxStatus.set(source, { ...job, state: base === 'none' ? 'ready' : 'failed', error: status.get(job.path)?.error });
+        fxNotify();
+        i = -1;
+        continue;
+      }
+      busy = true;
+      fxStatus.set(source, { ...job, state: 'working' });
+      fxNotify();
+      const out = fxOf(key, job.chain);
+      const part = `${out}.parte`;
+      const ff = deps.ffmpegPath();
+      void (async () => {
+        try {
+          if (!ff) throw new Error('sem o ffmpeg');
+          await processFx(ff, pcmOf(key), job.chain, part, (proc) => {
+            running = { proc, done: new Promise((r) => proc.on('close', r)) };
+            try {
+              if (proc.pid) setPriority(proc.pid, osConstants.priority.PRIORITY_BELOW_NORMAL);
+            } catch {
+              /* prioridade normal */
+            }
+          });
+          renameSync(part, out);
+          fxStatus.set(source, { ...job, state: 'ready' });
+        } catch (e) {
+          rmSync(part, { force: true });
+          if (!stopped) fxStatus.set(source, { ...job, state: 'failed', error: `Voz recomendada: ${e instanceof Error ? e.message : String(e)}` });
+        } finally {
+          busy = false;
+          running = null;
+          if (!stopped) {
+            fxNotify();
+            evict();
+            pump();
+          }
+        }
+      })();
+      return;
+    }
   }
 
   async function make(path: string): Promise<void> {
@@ -213,7 +299,7 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
         .filter((f) => f.endsWith('.pcm'))
         .map((f) => {
           const st = statSync(join(deps.dir(), f));
-          return { f, size: st.size, at: st.mtimeMs, key: f.slice(0, -4) };
+          return { f, size: st.size, at: st.mtimeMs, key: f.slice(0, 24), base: f.length === 28 };
         })
         .sort((a, b) => a.at - b.at);
       let total = files.reduce((s, x) => s + x.size, 0);
@@ -221,7 +307,7 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
         if (total <= PCM_CAP_BYTES) break;
         if (keep.has(x.key)) continue;
         rmSync(join(deps.dir(), x.f), { force: true });
-        rmSync(join(deps.dir(), `${x.key}.picos`), { force: true });
+        if (x.base) rmSync(join(deps.dir(), `${x.key}.picos`), { force: true });
         total -= x.size;
       }
     } catch {
@@ -229,10 +315,11 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
     }
   }
 
-  function pcmFile(path: string): string | null {
+  function pcmFile(path: string, chain?: string | null): string | null {
     const key = keys.get(path);
     if (!key || status.get(path)?.state !== 'ready') return null;
-    const f = pcmOf(key);
+    if (chain && fxStatus.get(sourceOf(path, chain))?.state !== 'ready') return null;
+    const f = chain ? fxOf(key, chain) : pcmOf(key);
     if (!existsSync(f)) return null;
     try {
       const now = new Date();
@@ -243,9 +330,20 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
     return f;
   }
 
-  function waitReady(paths: string[], signal?: AbortSignal): ReturnType<AudioCacheApi['waitReady']> {
-    const want = [...new Set(paths)];
+  function waitReady(items: { path: string; fx: string | null }[], signal?: AbortSignal): ReturnType<AudioCacheApi['waitReady']> {
+    const want = [...new Set(items.map((x) => x.path))];
     ensure(want);
+    const fx = items.filter((x): x is { path: string; fx: string } => !!x.fx);
+    for (const x of fx) ensureFx(x.path, x.fx);
+    // Os processados pedidos agora passam à frente.
+    for (const x of [...fx].reverse()) {
+      const s = sourceOf(x.path, x.fx);
+      const i = fxQueue.indexOf(s);
+      if (i > 0) {
+        fxQueue.splice(i, 1);
+        fxQueue.unshift(s);
+      }
+    }
     // Os pedidos passam à frente na fila.
     for (const p of [...want].reverse()) {
       const i = queue.indexOf(p);
@@ -263,8 +361,12 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
         }
         const sts = want.map((p) => status.get(p));
         if (sts.some((st) => !st || st.state === 'queued' || st.state === 'working')) return;
+        const fsts = fx.map((x) => fxStatus.get(sourceOf(x.path, x.fx)));
+        if (fsts.some((st) => !st || st.state === 'queued' || st.state === 'working')) return;
         waiters.delete(check);
-        resolve({ failed: sts.filter((st) => st!.state === 'failed').map((st) => ({ path: st!.path, error: st!.error ?? 'falhou' })) });
+        const failed = sts.filter((st) => st!.state === 'failed').map((st) => ({ path: st!.path, error: st!.error ?? 'falhou' }));
+        for (const st of fsts) if (st?.state === 'failed' && !failed.some((f) => f.path === st.path)) failed.push({ path: st.path, error: st.error ?? 'falhou' });
+        resolve({ failed });
       };
       waiters.add(check);
       signal?.addEventListener('abort', check, { once: true });
@@ -286,10 +388,18 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
     }
   });
 
-  ipcMain.handle('audio:pcmUrl', (_e, path: unknown) => {
+  /**
+   * Arquivo que a prévia lê. Com a Voz recomendada ainda sendo feita, devolve o som original
+   * com `pending` (a prévia toca assim e pergunta de novo) e põe o processado na fila.
+   */
+  ipcMain.handle('audio:pcmUrl', (_e, path: unknown, chain: unknown) => {
     if (typeof path !== 'string') return null;
-    const f = pcmFile(path);
-    return f;
+    if (typeof chain !== 'string' || !chain) return { file: pcmFile(path), pending: false };
+    ensureFx(path, chain);
+    const done = pcmFile(path, chain);
+    if (done) return { file: done, pending: false };
+    const st = fxStatus.get(sourceOf(path, chain));
+    return { file: pcmFile(path), pending: st?.state !== 'failed' };
   });
 
   return {

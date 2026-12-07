@@ -5,13 +5,18 @@
 
 import { type AnimProp, type Project, type VideoClip, DEFAULT_AUDIO, GAIN_MIN_DB } from '../model';
 import { SAMPLE_RATE } from '../time';
+import { sourceOf, voiceChain } from './voice';
 
 /** Borda sem vizinho (começo ou fim de som ao lado do silêncio): rampa curtinha contra estalo. */
 export const EDGE_FADE_FRAMES = Math.round(0.003 * SAMPLE_RATE);
 
 export interface PlanSegment {
-  /** Arquivo de onde vem o som (o cache de PCM é achado por ele). */
+  /** Arquivo de onde vem o som. */
   path: string;
+  /** Cadeia da Voz recomendada aplicada a este som (null: o som original). */
+  fx: string | null;
+  /** O que o leitor de PCM lê: o caminho, ou o caminho com a cadeia (o som processado). */
+  source: string;
   /** Começo do pedaço na linha do tempo e no arquivo, e o tamanho (amostras). */
   tl0: number;
   src0: number;
@@ -64,6 +69,7 @@ export function compileAudioPlan(p: Project): AudioPlan {
   const frames = fr(end);
   if (master === 0) return { segments: [], frames };
   const segs: PlanSegment[] = [];
+  const voiceFx = voiceChain(audio.voice);
   for (const c of audibleClips(p)) {
     if (silent(c.props.volume)) continue;
     const m = media.get(c.mediaId)!;
@@ -71,8 +77,12 @@ export function compileAudioPlan(p: Project): AudioPlan {
     const tl0 = fr(c.start);
     const n = fr(c.start + c.duration) - tl0;
     if (n <= 0) continue;
+    // A Voz recomendada vale para o som dos vídeos (a faixa Voz).
+    const fx = track.kind === 'video' ? voiceFx : null;
     segs.push({
       path: m.path,
+      fx,
+      source: sourceOf(m.path, fx),
       tl0,
       src0: fr(c.in),
       n,
@@ -113,7 +123,7 @@ export function compileAudioPlan(p: Project): AudioPlan {
     joined.add(nx);
     hasNext.add(s);
     // Continua o mesmo arquivo do ponto exato (dividir sem cortar): sem rampa nenhuma, sai igual a um pedaço só.
-    if (nx.path === s.path && Math.abs(nx.src0 - (s.src0 + s.n)) <= 1) continue;
+    if (nx.source === s.source && Math.abs(nx.src0 - (s.src0 + s.n)) <= 1) continue;
     const total = mediaFrames.get(s.path) ?? Infinity;
     const canCross = half > 0 && s.src0 + s.n + half <= total && nx.src0 - half >= 0;
     if (canCross) {

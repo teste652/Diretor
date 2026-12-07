@@ -61,7 +61,7 @@ const OPS_HELP = `Cada op é um objeto JSON. Tempos em segundos. "t" de keyframe
 - {"op":"setProperty","clipId","prop","value"} (só para propriedade sem pontos; com pontos use setKeyframe)
 - {"op":"addClip","clip":{"kind":"title"|"caption","text","start","duration","id"?,"style"?,"preset"?}} (caption preset: padrao caixa destaque)
 - {"op":"updateClip","clipId","set":{"start"?,"duration"?,"in"?,"text"?,"style"?,"preset"?,"muted"?,"fadeIn"?,"fadeOut"?}} (vídeo: fadeIn/fadeOut = segundos do som entrando e saindo aos poucos; volume é a prop "volume", em dB)
-- {"op":"setAudio","set":{"masterDb"?(−60 a +12),"crossfadeMs"?(0-150, som cruzado nas emendas; padrão 60)}}
+- {"op":"setAudio","set":{"masterDb"?(−60 a +12),"crossfadeMs"?(0-150, som cruzado nas emendas; padrão 60),"voice"?{"on"?,"highpass"?,"denoise"?("off"|"leve"|"forte"),"compressor"?,"deesser"?,"presence"?}}} (voice = Voz recomendada, a limpeza da fala: "melhora a voz" → {"voice":{"on":true}})
 style: {"fontFamily"?,"fontSize"?(6-400),"fontWeight"?(100-1000),"color"?,"background"?("" = sem caixa),"align"?,"shadow"?}. Importar mídia e mexer nas faixas (travar, esconder, volume da faixa) são só do usuário.
 - {"op":"removeClip","clipId"}`;
 

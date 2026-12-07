@@ -5,6 +5,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_AUDIO, GAIN_MAX_DB, GAIN_MIN_DB, type Project, projectDuration, type VideoClip } from '../core/model';
 import { clipGain } from '../core/audio/plan';
+import { DENOISE, type Denoise, type VoiceSettings } from '../core/audio/voice';
+import { audioSources } from '../core/export';
 import { LOUDNESS_TARGET } from '../core/export';
 import { lufsBar } from '../core/waveform';
 import { exportQueue, useExportQueue } from './exportQueue';
@@ -67,11 +69,74 @@ export function AudioPage() {
       <section className="panel audio-main">
         <div className="audio-bar">
           <PlayButton />
+          <VoiceButtons project={view} />
           <span className="spacer" />
           <LoudnessMeter st={loud} />
         </div>
         <VoiceLane project={view} selected={s.selection.clipIds} />
       </section>
+    </div>
+  );
+}
+
+/** Andamento da Voz recomendada: quantos vídeos ainda estão sendo processados. */
+function useFxPending(p: Project): number {
+  const [list, setList] = useState<{ source: string; state: string }[]>([]);
+  useEffect(() => {
+    const off = window.diretor?.onAudioFx?.(setList);
+    return () => {
+      off?.();
+    };
+  }, []);
+  const want = new Set(audioSources(p).filter((s) => s.fx).map((s) => s.source));
+  return list.filter((x) => want.has(x.source) && (x.state === 'queued' || x.state === 'working')).length;
+}
+
+const setVoice = (v: Partial<VoiceSettings>, label = 'Voz recomendada') => run([{ op: 'setAudio', set: { voice: v } }], label);
+const DENOISE_LABEL: Record<Denoise, string> = { off: 'Não', leve: 'Leve', forte: 'Forte' };
+
+/** No alto: o botão Voz recomendada (um clique liga a cadeia toda) e o tirar ruído. */
+function VoiceButtons({ project }: { project: Project }) {
+  const v = (project.audio ?? DEFAULT_AUDIO).voice;
+  const pending = useFxPending(project);
+  return (
+    <div className="voice-buttons">
+      <button className={`btn ${v.on ? 'primary' : ''}`} onClick={() => setVoice({ on: !v.on })} title="Liga a limpeza da fala testada: tira graves e ruído, deixa a voz por igual, suaviza o “s” e dá presença. Cada parte pode ser desligada no mixer." data-testid="voice-toggle">
+        {v.on ? '✓ ' : ''}Voz recomendada
+      </button>
+      <label className="voice-denoise" title="Quanto ruído de fundo tirar (ventilador, rua, chiado). Forte pode deixar a voz um pouco metálica.">
+        <span>Tirar ruído:</span>
+        <select value={v.denoise} onChange={(e) => setVoice({ denoise: e.target.value as Denoise }, 'Tirar ruído')} data-testid="voice-denoise">
+          {DENOISE.map((d) => (
+            <option key={d} value={d}>
+              {DENOISE_LABEL[d]}
+            </option>
+          ))}
+        </select>
+      </label>
+      {v.on && pending > 0 && (
+        <span className="voice-busy" data-testid="voice-busy" title="Enquanto isso, a prévia toca o som original; a exportação espera ficar pronto.">
+          Preparando a voz…
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** No mixer: a Voz recomendada e cada parte dela. */
+function VoiceSection({ project }: { project: Project }) {
+  const v = (project.audio ?? DEFAULT_AUDIO).voice;
+  const part = (k: 'highpass' | 'compressor' | 'deesser' | 'presence', label: string, note: string) => (
+    <Switch on={v[k]} disabled={!v.on} onChange={(x) => setVoice({ [k]: x })} label={label} note={note} testId={`voice-${k}`} />
+  );
+  return (
+    <div className="voice-section" data-testid="voice-section">
+      <Switch on={v.on} onChange={(x) => setVoice({ on: x })} label="Voz recomendada" note="A limpeza da fala que vai para a prévia e para o MP4." testId="voice-on" />
+      {part('highpass', 'Tirar graves (abaixo de 80 Hz)', 'Ronco, vento e ar-condicionado.')}
+      <Switch on={v.denoise !== 'off'} disabled={!v.on} onChange={(x) => setVoice({ denoise: x ? 'leve' : 'off' }, 'Tirar ruído')} label={`Tirar ruído${v.denoise === 'forte' ? ' (forte)' : v.denoise === 'leve' ? ' (leve)' : ''}`} note="Chiado e barulho de fundo constante." testId="voice-denoise-on" />
+      {part('compressor', 'Compressor (voz por igual)', 'O baixinho sobe e o alto desce.')}
+      {part('deesser', 'Suavizar o “s”', 'Tira o chiado do s e do x.')}
+      {part('presence', 'Presença na voz', 'A voz mais na frente, mais clara.')}
     </div>
   );
 }
@@ -205,6 +270,7 @@ function MixerPanel({ project }: { project: Project }) {
             ))}
         </select>
       </label>
+      <VoiceSection project={project} />
       <Switch
         on={q.prefs().loudness}
         onChange={(v) => exportQueue.setPrefs({ loudness: v })}

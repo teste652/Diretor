@@ -1,6 +1,7 @@
 // Modelo de dados do projeto. Tudo aqui é JSON puro: é o que vai para o arquivo
 // .diretor.json, para o histórico de desfazer e (resumido) para o Claude.
 
+import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
 import { sortedKeyframes } from './properties';
 
 export type Easing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'hold';
@@ -108,9 +109,11 @@ export interface ProjectAudio {
   masterDb: number;
   /** Som cruzado nas emendas (ms, 0 a 150): cada lado continua um pouco além do corte. */
   crossfadeMs: number;
+  /** Voz recomendada: limpeza da fala no som dos vídeos (faixa Voz). */
+  voice: VoiceSettings;
 }
 
-export const DEFAULT_AUDIO: ProjectAudio = { masterDb: 0, crossfadeMs: 60 };
+export const DEFAULT_AUDIO: ProjectAudio = { masterDb: 0, crossfadeMs: 60, voice: DEFAULT_VOICE };
 export const GAIN_MIN_DB = -60;
 export const GAIN_MAX_DB = 12;
 export const CROSSFADE_MAX_MS = 150;
@@ -158,7 +161,7 @@ export function createProject(name = 'Sem título'): Project {
       { id: 'trk_captions', kind: 'captions', name: 'Legendas', hidden: false, locked: false, gainDb: 0, muted: false },
     ],
     clips: [],
-    audio: { ...DEFAULT_AUDIO },
+    audio: { ...DEFAULT_AUDIO, voice: { ...DEFAULT_VOICE } },
   };
 }
 
@@ -336,6 +339,7 @@ export function parseProject(json: unknown): Project {
     audio: {
       masterDb: clampDb(num(p.audio?.masterDb, DEFAULT_AUDIO.masterDb)),
       crossfadeMs: Math.min(CROSSFADE_MAX_MS, Math.max(0, Math.round(num(p.audio?.crossfadeMs, DEFAULT_AUDIO.crossfadeMs)))),
+      voice: normalizeVoice(p.audio?.voice),
     },
   };
 }

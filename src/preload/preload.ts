@@ -133,7 +133,13 @@ const api = {
   /** Os picos da forma de onda (pares mínimo/máximo, int8), ou null. */
   audioPeaks: (path: string): Promise<Uint8Array | null> => ipcRenderer.invoke('audio:peaks', path),
   /** O arquivo do som decodificado (PCM) de um vídeo pronto, que o motor de áudio da prévia lê. */
-  audioPcmFile: (path: string): Promise<string | null> => ipcRenderer.invoke('audio:pcmUrl', path),
+  audioPcmFile: (path: string, chain?: string | null): Promise<{ file: string | null; pending: boolean } | null> => ipcRenderer.invoke('audio:pcmUrl', path, chain ?? null),
+  /** Andamento da Voz recomendada (o som processado de cada vídeo). */
+  onAudioFx: (cb: (list: { source: string; path: string; state: string }[]) => void) => {
+    const h = (_e: unknown, list: { source: string; path: string; state: string }[]) => cb(list);
+    ipcRenderer.on('audio:fx', h);
+    return () => ipcRenderer.removeListener('audio:fx', h);
+  },
   onAudioEvent: (fn: (s: WaveStatus) => void) => {
     const h = (_e: unknown, s: WaveStatus) => fn(s);
     ipcRenderer.on('audio:event', h);

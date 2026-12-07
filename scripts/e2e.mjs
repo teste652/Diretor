@@ -1923,6 +1923,38 @@ check(
   JSON.stringify({ ...eng, under0 }),
 );
 
+// Voz recomendada: um clique liga a cadeia; o som de cada vídeo é processado em segundo plano e a prévia passa a tocá-lo.
+await page.click('[data-testid=voice-toggle]');
+const voiceOn = await ev(() => window.__diretor.session.project.audio.voice.on);
+const fxReady = await page
+  .waitForFunction(() => {
+    const d = window.__diretor;
+    d.previewState.engine.ready(d.session.view);
+    return !d.previewState.engine.fxPending(d.session.view);
+  }, null, { timeout: 60_000, polling: 300 })
+  .then(() => true)
+  .catch(() => false);
+const fxFiles = existsSync(waveDir) ? readdirSync(waveDir).filter((f) => /^[0-9a-f]{24}-[0-9a-f]{8}\.pcm$/.test(f)) : [];
+const lufsVoiceOk = await page
+  .waitForFunction((before) => {
+    const t = document.querySelector('[data-testid=lufs-value]')?.textContent ?? '';
+    return /LUFS$/.test(t) && t !== before;
+  }, lufs0, { timeout: 30_000 })
+  .then(() => true)
+  .catch(() => false);
+const lufsVoice = await lufsText();
+await shot('audio-3-voz-recomendada');
+await page.selectOption('[data-testid=voice-denoise]', 'forte');
+const denoise = await ev(() => window.__diretor.session.project.audio.voice.denoise);
+await ev(() => window.__diretor.session.undo());
+await ev(() => window.__diretor.session.undo());
+const voiceOff = await ev(() => !window.__diretor.session.project.audio.voice.on);
+check(
+  'Voz recomendada: um clique liga, o som dos vídeos é processado em segundo plano (arquivo no cache), a prévia e o medidor passam a usá-lo, Tirar ruído troca para Forte e Ctrl+Z desliga',
+  voiceOn && fxReady && fxFiles.length >= 2 && lufsVoiceOk && denoise === 'forte' && voiceOff,
+  JSON.stringify({ processados: fxFiles.length, antes: lufs0, comVoz: lufsVoice, denoise }),
+);
+
 // Espaço toca e para na tela Áudio; clicar na faixa Voz move a agulha.
 await ev(() => window.__diretor.playback.seek(0));
 await page.keyboard.press('Space');
