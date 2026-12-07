@@ -10,9 +10,11 @@
 // Parada, a prévia continua no renderFrame (o mesmo caminho da exportação, quadro
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
-import type { CaptionClip, Project, TitleClip } from '../core/model';
-import { drawText, layoutText, type RenderOptions, videoRect, visibleClipsAt } from '../core/render';
+import type { CaptionClip, Project, TitleClip, VideoClip } from '../core/model';
+import { drawText, isActiveAt, layoutText, type RenderOptions, videoRect } from '../core/render';
+import { layersAt, type TransitionSpan } from '../core/transitions';
 import { compileProgram, GradeProgram, QUAD_VERT } from './colorShader';
+import { TransitionProgram } from './transitionShader';
 
 const FRAG = `
 precision mediump float;
@@ -51,6 +53,10 @@ export class GLCompositor {
   private prog: WebGLProgram;
   /** O programa da cor (tela Cor), criado no primeiro vídeo com cor. null: não compilou nesta placa. */
   private grade: GradeProgram | null | undefined;
+  /** O programa das transições, criado na primeira transição. null: não compilou nesta placa. */
+  private trans: TransitionProgram | null | undefined;
+  /** Dois quadros fora da tela para os lados de uma transição (A e B). */
+  private layers: { fb: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number }[] = [];
   private loc: { rect: WebGLUniformLocation; size: WebGLUniformLocation; alpha: WebGLUniformLocation };
   private videoTex = new WeakMap<object, WebGLTexture>();
   private sprites = new Map<string, Sprite>();
@@ -170,6 +176,105 @@ export class GLCompositor {
     return this.grade;
   }
 
+  private transitionProgram(): TransitionProgram | null {
+    if (this.trans === undefined) {
+      try {
+        this.trans = new TransitionProgram(this.gl);
+      } catch (e) {
+        console.warn('Transições na prévia tocando indisponíveis:', e);
+        this.trans = null;
+      }
+      this.gl.useProgram(this.prog);
+    }
+    return this.trans;
+  }
+
+  /** O quadro fora da tela `i` (0 = A, 1 = B), no tamanho pedido. */
+  private layer(i: number, w: number, h: number): { fb: WebGLFramebuffer; tex: WebGLTexture } | null {
+    const gl = this.gl;
+    let l = this.layers[i];
+    if (l && l.w === w && l.h === h) return l;
+    if (!l) {
+      const fb = gl.createFramebuffer();
+      if (!fb) return null;
+      l = this.layers[i] = { fb, tex: this.newTexture(), w: 0, h: 0 };
+    }
+    gl.bindTexture(gl.TEXTURE_2D, l.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, l.fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, l.tex, 0);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!ok) return null;
+    l.w = w;
+    l.h = h;
+    return l;
+  }
+
+  /** Um vídeo (posição, escala, opacidade e cor) no framebuffer atual. false: a cor não compilou nesta placa. */
+  private drawVideo(p: Project, c: VideoClip, t: number, opts: RenderOptions, k: number, width: number, height: number): boolean {
+    const gl = this.gl;
+    const f = opts.getVideoFrame(c);
+    if (!f || !f.width || !f.height) return true;
+    const r = videoRect(p, c, f, t, opts.dragOffset);
+    if (r.opacity <= 0) return true;
+    const img = f.image as TexImageSource;
+    let tex = this.videoTex.get(img);
+    if (!tex) {
+      tex = this.newTexture();
+      this.videoTex.set(img, tex);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    try {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    } catch {
+      return true;
+    }
+    const u = resolveColor(p, c, t);
+    if (u) {
+      // Vídeo com cor: o mesmo retângulo, pelo shader da cor (as mesmas contas do canvas comum e da exportação).
+      const g = this.gradeProgram();
+      if (!g) return false;
+      g.use(u, [width, height]);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      g.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity);
+      gl.useProgram(this.prog);
+    } else this.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity);
+    return true;
+  }
+
+  /** Os dois lados em quadros fora da tela e a mistura pelo shader das transições (o mesmo do canvas comum). */
+  private drawTransition(p: Project, s: TransitionSpan, u: number, t: number, opts: RenderOptions, k: number, width: number, height: number): boolean {
+    const gl = this.gl;
+    const tp = this.transitionProgram();
+    const la = tp && this.layer(0, width, height);
+    const lb = tp && this.layer(1, width, height);
+    if (!tp || !la || !lb) return false;
+    for (const [l, c] of [
+      [la, s.a],
+      [lb, s.b],
+    ] as const) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, l.fb);
+      gl.viewport(0, 0, width, height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      if (!this.drawVideo(p, c, t, opts, k, width, height)) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        return false;
+      }
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+    tp.use({ type: s.type, progress: u, direction: s.direction, seed: s.seed }, [width, height], true);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, lb.tex);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, la.tex);
+    tp.draw(width, height);
+    gl.useProgram(this.prog);
+    return true;
+  }
+
   /**
    * Compõe o quadro do tempo `t` no canvas da placa, em `width`×`height` (o
    * projeto vezes `opts.scale`). Devolve false se não conseguiu (contexto perdido).
@@ -186,37 +291,18 @@ export class GLCompositor {
       this.canvas.height = height;
     }
     gl.viewport(0, 0, width, height);
+    gl.useProgram(this.prog);
     gl.uniform2f(this.loc.size, width, height);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    for (const c of visibleClipsAt(p, t)) {
+    for (const l of layersAt(p, t, isActiveAt)) {
+      if (l.kind === 'transition') {
+        if (!this.drawTransition(p, l.span, l.u, t, opts, k, width, height)) return false;
+        continue;
+      }
+      const c = l.clip;
       if (c.kind === 'video') {
-        const f = opts.getVideoFrame(c);
-        if (!f || !f.width || !f.height) continue;
-        const r = videoRect(p, c, f, t, opts.dragOffset);
-        if (r.opacity <= 0) continue;
-        const img = f.image as TexImageSource;
-        let tex = this.videoTex.get(img);
-        if (!tex) {
-          tex = this.newTexture();
-          this.videoTex.set(img, tex);
-        }
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        try {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-        } catch {
-          continue;
-        }
-        const u = resolveColor(p, c, t);
-        if (u) {
-          // Vídeo com cor: o mesmo retângulo, pelo shader da cor (as mesmas contas do canvas comum e da exportação).
-          const g = this.gradeProgram();
-          if (!g) return false;
-          g.use(u, [width, height]);
-          gl.bindTexture(gl.TEXTURE_2D, tex);
-          g.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity);
-          gl.useProgram(this.prog);
-        } else this.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity);
+        if (!this.drawVideo(p, c, t, opts, k, width, height)) return false;
       } else {
         const L = layoutText(this.measure, p, c, t, opts.dragOffset);
         if (L.opacity <= 0 || L.scale <= 0) continue;
@@ -237,6 +323,11 @@ export class GLCompositor {
   dispose(): void {
     const gl = this.gl;
     this.grade?.dispose();
+    this.trans?.dispose();
+    for (const l of this.layers) {
+      gl.deleteFramebuffer(l.fb);
+      gl.deleteTexture(l.tex);
+    }
     for (const sp of this.sprites.values()) gl.deleteTexture(sp.tex);
     this.sprites.clear();
     gl.getExtension('WEBGL_lose_context')?.loseContext();

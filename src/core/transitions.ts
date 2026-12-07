@@ -1,0 +1,354 @@
+// Transições entre dois vídeos seguidos. A transição fica guardada na emenda (no
+// vídeo de antes, `transitionOut`), nunca como clipes sobrepostos: a linha do
+// tempo não muda de tamanho, a validação "sem buraco" e o plano de som continuam
+// valendo, e dividir ou apagar trechos leva a transição junto com a emenda.
+//
+// Centrada no corte: metade da duração usa a sobra do vídeo de antes depois do fim
+// dele e metade a sobra do de depois antes do começo dele. Sem sobra (um vídeo
+// importado inteiro), o último ou o primeiro quadro fica parado, com aviso.
+//
+// Puro (sem DOM): a prévia, a exportação, o compositor da placa de vídeo, o cache
+// de render e o plano de som leem as mesmas emendas daqui.
+
+import type { Clip, Project, VideoClip, VisualClip } from './model';
+import { SAME_T } from './time';
+
+export type TransitionType =
+  | 'dissolve'
+  | 'fadeBlack'
+  | 'flashWhite'
+  | 'push'
+  | 'slide'
+  | 'wipe'
+  | 'iris'
+  | 'zoom'
+  | 'whip'
+  | 'blurDissolve'
+  | 'zoomBlur'
+  | 'lightLeak'
+  | 'filmBurn';
+
+/** Para onde a imagem anda (empurrar, deslizar, cortina, chicote): "left" = a imagem nova entra pela direita e anda para a esquerda. */
+export type TransitionDirection = 'left' | 'right' | 'up' | 'down';
+
+export interface Transition {
+  type: TransitionType;
+  /** Duração (s), centrada no corte. */
+  duration: number;
+  direction?: TransitionDirection;
+}
+
+export type TransitionGroup = 'basica' | 'premium' | 'luz';
+
+export interface TransitionDef {
+  id: TransitionType;
+  label: string;
+  group: TransitionGroup;
+  /** Duração padrão (s). */
+  duration: number;
+  /** Aceita direção. */
+  directional: boolean;
+  /** Uma frase sobre o efeito (dica do botão e ajuda do Claude). */
+  hint: string;
+}
+
+export const TRANSITIONS: TransitionDef[] = [
+  { id: 'dissolve', label: 'Dissolver', group: 'basica', duration: 0.8, directional: false, hint: 'uma imagem se mistura na outra' },
+  { id: 'fadeBlack', label: 'Pelo preto', group: 'basica', duration: 1, directional: false, hint: 'escurece até o preto e clareia na cena nova' },
+  { id: 'flashWhite', label: 'Flash branco', group: 'basica', duration: 0.5, directional: false, hint: 'um clarão branco esconde o corte' },
+  { id: 'push', label: 'Empurrar', group: 'basica', duration: 0.6, directional: true, hint: 'a cena nova empurra a antiga para fora' },
+  { id: 'slide', label: 'Deslizar', group: 'basica', duration: 0.6, directional: true, hint: 'a cena nova desliza por cima da antiga' },
+  { id: 'wipe', label: 'Cortina', group: 'basica', duration: 0.7, directional: true, hint: 'uma linha suave atravessa a tela trocando a cena' },
+  { id: 'iris', label: 'Círculo', group: 'basica', duration: 0.7, directional: false, hint: 'a cena nova abre num círculo do meio para fora' },
+  { id: 'zoom', label: 'Zoom', group: 'basica', duration: 0.5, directional: false, hint: 'mergulha na cena antiga e sai da nova' },
+  { id: 'whip', label: 'Chicote', group: 'premium', duration: 0.4, directional: true, hint: 'giro rápido de câmera com rastro de movimento' },
+  { id: 'blurDissolve', label: 'Desfoque cruzado', group: 'premium', duration: 0.8, directional: false, hint: 'a cena antiga desfoca enquanto a nova entra em foco' },
+  { id: 'zoomBlur', label: 'Zoom com desfoque', group: 'premium', duration: 0.5, directional: false, hint: 'zoom rápido com rastro do centro para fora' },
+  { id: 'lightLeak', label: 'Vazamento de luz', group: 'luz', duration: 1.2, directional: false, hint: 'luz quente de filme passa pela tela na troca' },
+  { id: 'filmBurn', label: 'Queima de filme', group: 'luz', duration: 1.2, directional: false, hint: 'a película queima em laranja e branco e revela a cena nova' },
+];
+
+export const TRANSITION_GROUPS: { id: TransitionGroup; label: string }[] = [
+  { id: 'basica', label: 'Básicas' },
+  { id: 'premium', label: 'Premium' },
+  { id: 'luz', label: 'Luz e filme' },
+];
+
+export const DIRECTIONS: { id: TransitionDirection; label: string; arrow: string }[] = [
+  { id: 'left', label: 'para a esquerda', arrow: '←' },
+  { id: 'right', label: 'para a direita', arrow: '→' },
+  { id: 'up', label: 'para cima', arrow: '↑' },
+  { id: 'down', label: 'para baixo', arrow: '↓' },
+];
+
+/** Menor e maior duração (s). */
+export const TRANSITION_MIN = 0.1;
+export const TRANSITION_MAX = 4;
+
+export const transitionDef = (type: string): TransitionDef | undefined => TRANSITIONS.find((d) => d.id === type);
+export const isTransitionType = (v: unknown): v is TransitionType => typeof v === 'string' && TRANSITIONS.some((d) => d.id === v);
+export const isDirection = (v: unknown): v is TransitionDirection => v === 'left' || v === 'right' || v === 'up' || v === 'down';
+
+/** Uma transição na linha do tempo, já resolvida: os dois vídeos, a janela e o que falta de sobra. */
+export interface TransitionSpan {
+  a: VideoClip;
+  b: VideoClip;
+  type: TransitionType;
+  direction: TransitionDirection;
+  /** Onde fica o corte (fim de A = começo de B). */
+  cut: number;
+  /** Duração que vale (a pedida, limitada pelos dois vídeos). */
+  duration: number;
+  /** Janela [t0, t1) em que os dois aparecem. */
+  t0: number;
+  t1: number;
+  /** Quanto da janela (s) o último quadro de A fica parado por falta de sobra no arquivo; o mesmo para o primeiro de B. */
+  holdA: number;
+  holdB: number;
+  /** Semente estável dos efeitos com acaso (vazamento de luz, queima): o mesmo corte desenha sempre igual. */
+  seed: number;
+}
+
+const isVideo = (c: Clip): c is VideoClip => c.kind === 'video';
+
+/** O vídeo que começa onde `a` termina, na mesma faixa (o primeiro na ordem do projeto, se houver mais de um). */
+export function partnerOf(p: Project, a: VideoClip): VideoClip | undefined {
+  const end = a.start + a.duration;
+  let best: VideoClip | undefined;
+  for (const c of p.clips) {
+    if (!isVideo(c) || c.id === a.id || c.trackId !== a.trackId) continue;
+    if (Math.abs(c.start - end) > SAME_T) continue;
+    if (!best) best = c;
+  }
+  return best;
+}
+
+/** O vídeo que termina onde `b` começa e cuja transição de saída cai em `b`. */
+export function incomingOf(p: Project, b: VideoClip): VideoClip | undefined {
+  for (const c of p.clips) if (isVideo(c) && c.id !== b.id && c.transitionOut && partnerOf(p, c)?.id === b.id) return c;
+  return undefined;
+}
+
+/** A maior duração possível na emenda de `a` com `b`: cada lado cede no máximo metade de si (duas transições num pedaço nunca se encostam). */
+export function maxTransitionDuration(a: Clip, b: Clip): number {
+  return Math.max(0, Math.min(TRANSITION_MAX, a.duration, b.duration));
+}
+
+function seedOf(a: VideoClip, b: VideoClip): number {
+  // Pelo conteúdo dos dois lados (não pelo id nem pelo lugar): empurrar a emenda com um corte antes não muda o desenho.
+  const s = `${a.mediaId}|${(a.in + a.duration).toFixed(3)}|${b.mediaId}|${b.in.toFixed(3)}`;
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return ((h >>> 0) % 1000) / 1000;
+}
+
+const spanCache = new WeakMap<Project, TransitionSpan[]>();
+
+/**
+ * Transições do projeto, na ordem dos clipes. Só vale a que tem um vídeo do outro lado do corte, na mesma faixa.
+ * Guardado por projeto (o projeto de uma revisão nunca muda: cada edição faz uma cópia).
+ */
+export function transitionSpans(p: Project): TransitionSpan[] {
+  const hit = spanCache.get(p);
+  if (hit) return hit;
+  const media = new Map(p.media.map((m) => [m.id, m]));
+  const out: TransitionSpan[] = [];
+  for (const a of p.clips) {
+    if (!isVideo(a) || !a.transitionOut) continue;
+    const b = partnerOf(p, a);
+    if (!b) continue;
+    const tr = a.transitionOut;
+    const duration = Math.min(tr.duration, maxTransitionDuration(a, b));
+    if (!(duration >= TRANSITION_MIN - 1e-9)) continue;
+    const cut = b.start;
+    const half = duration / 2;
+    const mA = media.get(a.mediaId);
+    const tailA = mA ? mA.duration - (a.in + a.duration) : Infinity;
+    out.push({
+      a,
+      b,
+      type: tr.type,
+      direction: tr.direction ?? 'left',
+      cut,
+      duration,
+      t0: cut - half,
+      t1: cut + half,
+      holdA: Math.max(0, half - Math.max(0, tailA)),
+      holdB: Math.max(0, half - b.in),
+      seed: seedOf(a, b),
+    });
+  }
+  spanCache.set(p, out);
+  return out;
+}
+
+/** A transição em que o instante `t` cai, com o vídeo `c` num dos lados. */
+export function spanOf(spans: readonly TransitionSpan[], c: Clip, t: number): TransitionSpan | undefined {
+  return spans.find((s) => (s.a.id === c.id || s.b.id === c.id) && t >= s.t0 - 1e-9 && t < s.t1 - 1e-9);
+}
+
+/** Andamento da transição no instante `t` (0 no começo da janela, 1 no fim). */
+export function progressAt(s: TransitionSpan, t: number): number {
+  return Math.min(1, Math.max(0, (t - s.t0) / s.duration));
+}
+
+/** Pedaço da linha do tempo em que o vídeo aparece: o dele mais as metades das transições dos dois lados. */
+export function visualExtent(p: Project, c: Clip): [number, number] {
+  let s = c.start;
+  let e = c.start + c.duration;
+  if (c.kind === 'video') {
+    for (const sp of transitionSpans(p)) {
+      if (sp.a.id === c.id) e = Math.max(e, sp.t1);
+      if (sp.b.id === c.id) s = Math.min(s, sp.t0);
+    }
+  }
+  return [s, e];
+}
+
+/** Margem para não parar exatamente no fim do arquivo (o Chromium não teria quadro ali). */
+const END_MARGIN = 1e-3;
+
+/** Tempo no arquivo do vídeo `c` no instante `t`, preso ao arquivo: fora dele, o primeiro ou o último quadro fica parado. */
+export function heldSourceTime(p: Project, c: VideoClip, t: number): { src: number; hold: boolean } {
+  const raw = c.in + (t - c.start);
+  const m = p.media.find((x) => x.id === c.mediaId);
+  const last = m ? Math.max(0, m.duration - END_MARGIN) : Infinity;
+  if (raw < 0) return { src: 0, hold: true };
+  if (raw > last) return { src: last, hold: true };
+  return { src: raw, hold: false };
+}
+
+/** Uma camada do quadro: um clipe sozinho ou os dois lados de uma transição. */
+export type Layer = { kind: 'clip'; clip: VisualClip } | { kind: 'transition'; span: TransitionSpan; u: number };
+
+/**
+ * O que aparece no instante `t`, do fundo para a frente: os clipes à vista e, numa transição, os dois vídeos dela
+ * como uma camada só, no lugar do que estaria à vista sem ela.
+ */
+export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) => boolean): Layer[] {
+  const spans = transitionSpans(p);
+  const out: Layer[] = [];
+  const added = new Set<TransitionSpan>();
+  for (const tr of p.tracks) {
+    if (tr.hidden || tr.kind === 'audio') continue;
+    for (const c of p.clips) {
+      if (c.trackId !== tr.id || c.kind === 'audio') continue;
+      if (c.kind === 'video' && spans.length) {
+        const s = spanOf(spans, c, t);
+        if (s) {
+          if (!added.has(s)) {
+            added.add(s);
+            out.push({ kind: 'transition', span: s, u: progressAt(s, t) });
+          }
+          continue;
+        }
+      }
+      if (isActive(c, t)) out.push({ kind: 'clip', clip: c });
+    }
+  }
+  return out;
+}
+
+/** Cada vídeo que precisa de quadro no instante `t` e o ponto do arquivo dele (os da transição também). */
+export function videosAt(p: Project, t: number, isActive: (c: Clip, t: number) => boolean): { clip: VideoClip; src: number; hold: boolean }[] {
+  const out: { clip: VideoClip; src: number; hold: boolean }[] = [];
+  for (const l of layersAt(p, t, isActive)) {
+    if (l.kind === 'clip') {
+      if (l.clip.kind === 'video') out.push({ clip: l.clip, ...heldSourceTime(p, l.clip, t) });
+    } else for (const c of [l.span.a, l.span.b]) out.push({ clip: c, ...heldSourceTime(p, c, t) });
+  }
+  return out;
+}
+
+/**
+ * Tira as transições que ficaram sem emenda (o vídeo de depois saiu ou o de antes mudou de lugar). Muda `p`.
+ * Devolve quantas saíram.
+ */
+export function dropOrphanTransitions(p: Project): number {
+  let n = 0;
+  for (const c of p.clips) {
+    if (!isVideo(c) || !c.transitionOut) continue;
+    if (!partnerOf(p, c)) {
+      delete c.transitionOut;
+      n++;
+    }
+  }
+  return n;
+}
+
+/** A emenda mais perto do instante `at` (até 0,25 s): o vídeo de antes dela. */
+export function seamNear(p: Project, at: number, tol = 0.25): VideoClip | undefined {
+  let best: VideoClip | undefined;
+  let bestD = Infinity;
+  for (const c of p.clips) {
+    if (!isVideo(c) || !partnerOf(p, c)) continue;
+    const d = Math.abs(c.start + c.duration - at);
+    if (d <= tol + 1e-9 && d < bestD) {
+      best = c;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/** Texto curto da transição (cartões, linha do tempo e resumo para o Claude). */
+export function transitionLabel(tr: Transition): string {
+  const d = transitionDef(tr.type);
+  const dir = d?.directional ? ` ${DIRECTIONS.find((x) => x.id === (tr.direction ?? 'left'))?.arrow ?? ''}` : '';
+  return `${d?.label ?? tr.type}${dir} ${tr.duration.toFixed(1).replace('.', ',')} s`;
+}
+
+/** Normaliza uma transição lida do disco (ou null se não serve). */
+export function normalizeTransition(raw: unknown): Transition | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (!isTransitionType(r.type)) return null;
+  const d = typeof r.duration === 'number' && Number.isFinite(r.duration) ? r.duration : transitionDef(r.type)!.duration;
+  const out: Transition = { type: r.type, duration: Math.min(TRANSITION_MAX, Math.max(TRANSITION_MIN, Math.round(d * 1000) / 1000)) };
+  if (isDirection(r.direction) && transitionDef(r.type)!.directional) out.direction = r.direction;
+  return out;
+}
+
+/** Ids dos clipes de uma transição (para a seleção e para a dica). */
+export function spanForClip(p: Project, aId: string): TransitionSpan | undefined {
+  return transitionSpans(p).find((s) => s.a.id === aId);
+}
+
+/** O par da emenda depois do vídeo `aId`, com ou sem transição (null se não há vídeo logo depois). */
+export function seamAfter(p: Project, aId: string): { a: VideoClip; b: VideoClip } | null {
+  const a = p.clips.find((c) => c.id === aId);
+  if (!a || a.kind !== 'video') return null;
+  const b = partnerOf(p, a);
+  return b ? { a, b } : null;
+}
+
+const seamCache = new WeakMap<Project, { a: VideoClip; b: VideoClip; at: number }[]>();
+
+/** Emendas entre vídeos seguidos da mesma faixa (onde cabe uma transição), em ordem de tempo. */
+export function videoSeams(p: Project): { a: VideoClip; b: VideoClip; at: number }[] {
+  const hit = seamCache.get(p);
+  if (hit) return hit;
+  const byTrack = new Map<string, VideoClip[]>();
+  for (const c of p.clips) if (isVideo(c)) byTrack.set(c.trackId, [...(byTrack.get(c.trackId) ?? []), c]);
+  const out: { a: VideoClip; b: VideoClip; at: number }[] = [];
+  for (const list of byTrack.values()) {
+    // Por começo: para cada vídeo, o primeiro (na ordem do projeto) que começa onde ele termina.
+    const starts = list.map((c, i) => ({ c, i })).sort((x, y) => x.c.start - y.c.start || x.i - y.i);
+    for (const a of list) {
+      const end = a.start + a.duration;
+      let lo = 0;
+      let hi = starts.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (starts[mid].c.start < end - SAME_T) lo = mid + 1;
+        else hi = mid;
+      }
+      let best: { c: VideoClip; i: number } | undefined;
+      for (let k = lo; k < starts.length && starts[k].c.start <= end + SAME_T; k++) if (starts[k].c.id !== a.id && (!best || starts[k].i < best.i)) best = starts[k];
+      if (best) out.push({ a, b: best.c, at: best.c.start });
+    }
+  }
+  out.sort((x, y) => x.at - y.at);
+  seamCache.set(p, out);
+  return out;
+}

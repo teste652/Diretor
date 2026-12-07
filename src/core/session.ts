@@ -407,6 +407,8 @@ export class EditorSession {
       if (o.op === 'trimClip' && c.kind === 'video' && hasSeamAt(out.seams, o.edge === 'start' ? s : e)) continue;
       if (o.op === 'setKeyframe') s = e = c.start + o.t;
       if (o.op === 'retimeGroup') (s = c.start + o.start), (e = c.start + o.start + o.duration);
+      // A transição muda só a janela dela, em volta do corte.
+      if (o.op === 'setTransition') (s = e - (o.duration ?? 0.5) / 2), (e = e + (o.duration ?? 0.5) / 2);
       mark(id, s, e);
     }
     for (const [clipId, r] of ranges) out.range.push({ clipId, ...r });
@@ -471,7 +473,7 @@ export class EditorSession {
     } catch (e) {
       // Com corte no rascunho, os tempos são os da view: o erro na view é o erro da edição.
       if (d.ripple) throw e;
-      return ops.some((o) => 'clipId' in o && d.clipIds.has(o.clipId));
+      return ops.some((o) => 'clipId' in o && typeof o.clipId === 'string' && d.clipIds.has(o.clipId));
     }
   }
 

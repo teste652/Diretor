@@ -1,9 +1,10 @@
 import { frameCount, type LoudnessMeasure, rangeFrameCount } from '../core/export';
 import { fitTransform } from '../core/exportSettings';
 import type { MediaItem, Project, VideoClip } from '../core/model';
-import { isActiveAt, renderFrame, sourceTime } from '../core/render';
+import { renderFrame, videosToShow } from '../core/render';
 import { VideoPool, preflight, seekExact } from './video';
 import { colorize } from './colorPass';
+import { transition } from './transitionPass';
 
 export interface ExportProgress {
   frame: number;
@@ -179,15 +180,16 @@ async function renderAndEncode(
     for (let f = 0; f < total; f++) {
       if (signal.cancelled) return await stop('Cancelado.');
       const t = from + f / fps;
-      const active = project.clips.filter((c): c is VideoClip => c.kind === 'video' && isActiveAt(c, t));
+      // Os vídeos do quadro (os dois lados de uma transição também), cada um no seu ponto do arquivo.
+      const shown = videosToShow(project, t);
       // Os pedaços do quadro não tomam o elemento um do outro.
-      const protect = new Set(active.map((c) => c.id));
-      for (const c of active) {
-        const el = pool.element(c, project, protect);
-        if (el) await seekExact(el, sourceTime(c, t));
+      const protect = new Set(shown.map((x) => x.clip.id));
+      for (const { clip, src } of shown) {
+        const el = pool.element(clip, project, protect);
+        if (el) await seekExact(el, src);
       }
       if (pool.failed.size) return await stop(`Um vídeo parou de abrir durante a exportação: ${[...pool.failed.keys()].join(', ')}`);
-      renderFrame(ctx, project, t, { getVideoFrame: (c) => pool.frame(c), colorize, ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}) });
+      renderFrame(ctx, project, t, { getVideoFrame: (c) => pool.frame(c), colorize, transition, ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}) });
       const data = ctx.getImageData(0, 0, outW, outH).data;
       const accepted = await api.exportFrame(jobId, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
       // false = o ffmpeg parou (erro, falta de espaço...) ou o usuário cancelou.

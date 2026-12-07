@@ -8,6 +8,7 @@ import { analyze as analyzeLink, cancel as cancelDownload, downloads, enqueueCur
 import { cancelExport, exportProject, isExporting } from './exporter';
 import { AudioPage } from './AudioPage';
 import { ColorPage, colorActions } from './ColorPage';
+import { transitionPass } from './transitionPass';
 import { ExportPage, queueExport } from './ExportPage';
 import { exportQueue, useExportQueue } from './exportQueue';
 import { MediaPage } from './MediaPage';
@@ -15,7 +16,7 @@ import { LeftPanel, importPaths } from './MediaPanel';
 import { PAGES, pages, usePage } from './pages';
 import { compareCompositors, Preview, previewPool, previewSettled, previewState, togglePlay } from './Preview';
 import { renderCache } from './renderCache';
-import { marks, playback, session, setCompare, useSession } from './store';
+import { marks, playback, session, setCompare, useSeamSelection, useSession } from './store';
 import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtPlayhead, Timeline } from './Timeline';
 import { isTextEntry, withIn, withOut } from './timelineLogic';
 import { Icon, TextField, ToastHost, run, showToast } from './ui';
@@ -83,6 +84,11 @@ export function App() {
   useEffect(() => {
     if (s.adjustMode) setTab('props');
   }, [s.adjustMode]);
+  // Uma emenda selecionada (transição) também abre o painel de propriedades.
+  const seam = useSeamSelection();
+  useEffect(() => {
+    if (seam) setTab('props');
+  }, [seam]);
 
   useEffect(() => {
     let dictatePending = false;
@@ -240,7 +246,7 @@ export function App() {
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {

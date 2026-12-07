@@ -5,6 +5,7 @@
 
 import { type AnimProp, type MediaClip, type Project, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MIN_DB, isMediaClip } from '../model';
 import { SAMPLE_RATE } from '../time';
+import { transitionSpans } from '../transitions';
 import { sourceOf, voiceChain } from './voice';
 
 /** Borda sem vizinho (começo ou fim de som ao lado do silêncio): rampa curtinha contra estalo. */
@@ -31,6 +32,8 @@ export const DUCK_HOLD = 0.8;
 export type SpeechMap = Map<string, [number, number][]>;
 
 export interface PlanSegment {
+  /** Clipe de onde veio o pedaço (para achar a transição da emenda). */
+  clipId?: string;
   /** Faixa do pedaço (as emendas só valem entre pedaços da mesma faixa). */
   track: string;
   /** Abaixar quando há fala (só na música), ou null. */
@@ -177,6 +180,7 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
     // A Voz recomendada vale para o som dos vídeos (a faixa Voz).
     const fx = track.kind === 'video' ? voiceFx : null;
     segs.push({
+      clipId: c.id,
       track: track.id,
       duck: track.kind === 'audio' ? duck : null,
       path: m.path,
@@ -216,6 +220,8 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
     }
     return undefined;
   };
+  // Transição de vídeo na emenda: o som cruza com a mesma duração (centrado no corte), até onde o arquivo tem sobra.
+  const spanByA = new Map(transitionSpans(p).map((sp) => [sp.a.id, sp]));
   for (const s of segs) {
     const nx = findNext(s);
     if (!nx) continue;
@@ -224,13 +230,20 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
     // Continua o mesmo arquivo do ponto exato (dividir sem cortar): sem rampa nenhuma, sai igual a um pedaço só.
     if (nx.source === s.source && Math.abs(nx.src0 - (s.src0 + s.n)) <= 1) continue;
     const total = mediaFrames.get(s.path) ?? Infinity;
-    const canCross = half > 0 && s.src0 + s.n + half <= total && nx.src0 - half >= 0;
+    const sp = s.clipId ? spanByA.get(s.clipId) : undefined;
+    const tr = sp && sp.b.id === nx.clipId ? sp : undefined;
+    let h = half;
+    let canCross = half > 0 && s.src0 + s.n + half <= total && nx.src0 - half >= 0;
+    if (tr) {
+      h = Math.min(fr(tr.duration / 2), Math.max(0, total - (s.src0 + s.n)), Math.max(0, nx.src0));
+      canCross = h >= EDGE_FADE_FRAMES;
+    }
     if (canCross) {
-      // Som cruzado: o de antes continua `half` depois do corte e o de depois começa `half` antes.
-      s.post = half;
-      nx.pre = half;
-      s.edgeOut = { len: 2 * half, cross: true };
-      nx.edgeIn = { len: 2 * half, cross: true };
+      // Som cruzado: o de antes continua `h` depois do corte e o de depois começa `h` antes.
+      s.post = h;
+      nx.pre = h;
+      s.edgeOut = { len: 2 * h, cross: true };
+      nx.edgeIn = { len: 2 * h, cross: true };
     } else {
       s.edgeOut = { len: EDGE_FADE_FRAMES, cross: false };
       nx.edgeIn = { len: EDGE_FADE_FRAMES, cross: false };

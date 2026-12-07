@@ -4,6 +4,7 @@
 import type { CaptionClip, Clip, Project, TextStyle, TitleClip, VideoClip, VisualClip } from './model';
 import { evalClipProp } from './properties';
 import { hasColor } from './color/grade';
+import { layersAt, type TransitionSpan, videosAt } from './transitions';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -34,6 +35,13 @@ export interface RenderOptions {
    * gancho, ou se ele devolver null, o vídeo entra como está (o "Antes" da tela Cor).
    */
   colorize?: (p: Project, clip: VideoClip, frame: VideoFrame, t: number, width: number, height: number) => CanvasImageSource | null;
+  /**
+   * Transição (src/core/transitions.ts): recebe a transição, o andamento (0 a 1) e um pintor que desenha um dos
+   * lados (A ou B, com posição, escala, opacidade e cor) num canvas transparente do tamanho do quadro em pixels do
+   * canvas (`width`×`height`); devolve o quadro misturado nesse tamanho. Sem o gancho, ou se ele devolver null, o
+   * corte fica seco (cada lado no seu tempo).
+   */
+  transition?: (span: TransitionSpan, u: number, paint: (ctx: Ctx2D, side: 'a' | 'b') => void, width: number, height: number) => CanvasImageSource | null;
 }
 
 /** Tamanho em que a cor é feita: o que o vídeo ocupa no canvas, sem passar do tamanho do próprio vídeo. */
@@ -59,11 +67,18 @@ export function sourceTime(c: VideoClip, t: number): number {
   return c.in + (t - c.start);
 }
 
+/** Cada vídeo que precisa de quadro no instante `t` (os dois de uma transição também) e o ponto do arquivo dele. */
+export const videosToShow = (p: Project, t: number) => videosAt(p, t, isActiveAt);
+
+/**
+ * Clipes que aparecem no instante `t`, do fundo para a frente. Numa transição, os dois vídeos dela (o de antes e o de
+ * depois do corte), um seguido do outro.
+ */
 export function visibleClipsAt(p: Project, t: number): VisualClip[] {
   const out: VisualClip[] = [];
-  for (const tr of p.tracks) {
-    if (tr.hidden || tr.kind === 'audio') continue;
-    for (const c of p.clips) if (c.trackId === tr.id && c.kind !== 'audio' && isActiveAt(c, t)) out.push(c);
+  for (const l of layersAt(p, t, isActiveAt)) {
+    if (l.kind === 'clip') out.push(l.clip);
+    else out.push(l.span.a, l.span.b);
   }
   return out;
 }
@@ -205,25 +220,43 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
     ctx.clip();
   }
   ctx.fillRect(0, 0, W, H);
-  for (const c of visibleClipsAt(p, t)) {
-    if (c.kind === 'video') {
-      const f = opts.getVideoFrame(c);
-      if (!f || !f.width || !f.height) continue;
-      const r = videoRect(p, c, f, t, opts.dragOffset);
-      if (r.opacity <= 0) continue;
-      let img = f.image;
-      if (opts.colorize && hasColor(c, p)) {
-        const sz = colorSize(r, f, k);
-        img = opts.colorize(p, c, f, t, sz.w, sz.h) ?? img;
-      }
-      ctx.save();
-      ctx.globalAlpha = Math.min(1, r.opacity);
-      ctx.drawImage(img, r.x, r.y, r.w, r.h);
-      ctx.restore();
-    } else {
-      drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset), k);
+  for (const l of layersAt(p, t, isActiveAt)) {
+    if (l.kind === 'transition') {
+      const sp = l.span;
+      const cw = Math.max(1, Math.round(W * k));
+      const ch = Math.max(1, Math.round(H * k));
+      const paint = (lc: Ctx2D, side: 'a' | 'b') => {
+        lc.save();
+        lc.setTransform(k, 0, 0, k, 0, 0);
+        drawVideo(lc, p, side === 'a' ? sp.a : sp.b, t, opts, k);
+        lc.restore();
+      };
+      const img = opts.transition?.(sp, l.u, paint, cw, ch) ?? null;
+      if (img) ctx.drawImage(img, 0, 0, W, H);
+      else drawVideo(ctx, p, t < sp.cut ? sp.a : sp.b, t, opts, k);
+      continue;
     }
+    const c = l.clip;
+    if (c.kind === 'video') drawVideo(ctx, p, c, t, opts, k);
+    else drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset), k);
   }
+  ctx.restore();
+}
+
+/** Um vídeo no quadro (com posição, escala, opacidade e cor), no contexto já na escala do projeto. */
+function drawVideo(ctx: Ctx2D, p: Project, c: VideoClip, t: number, opts: RenderOptions, k: number): void {
+  const f = opts.getVideoFrame(c);
+  if (!f || !f.width || !f.height) return;
+  const r = videoRect(p, c, f, t, opts.dragOffset);
+  if (r.opacity <= 0) return;
+  let img = f.image;
+  if (opts.colorize && hasColor(c, p)) {
+    const sz = colorSize(r, f, k);
+    img = opts.colorize(p, c, f, t, sz.w, sz.h) ?? img;
+  }
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, r.opacity);
+  ctx.drawImage(img, r.x, r.y, r.w, r.h);
   ctx.restore();
 }
 

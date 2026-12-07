@@ -161,3 +161,32 @@ export function fmtTime(t: number, fps?: number): string {
 
 /** Número do quadro (a partir de 0) no tempo `t`. */
 export const frameAt = (t: number, fps: number) => Math.round(Math.max(0, t) * fps);
+
+// Emenda selecionada na linha do tempo (o vídeo de antes do corte): o painel mostra a transição dela. Fica fora da
+// sessão para não desatualizar um rascunho do Claude; clicar num clipe tira a seleção da emenda.
+let seamSel: string | null = null;
+const seamListeners = new Set<() => void>();
+
+export const seamSelection = {
+  get: () => seamSel,
+  set(clipId: string | null) {
+    if (clipId === seamSel) return;
+    seamSel = clipId;
+    for (const fn of seamListeners) fn();
+  },
+  subscribe(fn: () => void) {
+    seamListeners.add(fn);
+    return () => seamListeners.delete(fn);
+  },
+};
+
+export function useSeamSelection(): string | null {
+  return useSyncExternalStore(seamSelection.subscribe, seamSelection.get);
+}
+
+let seamLoads = session.loads;
+session.subscribe(() => {
+  const loaded = session.loads !== seamLoads;
+  seamLoads = session.loads;
+  if (seamSel && (session.selection.clipIds.length || loaded)) seamSelection.set(null);
+});
