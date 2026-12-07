@@ -8,9 +8,10 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, extname, join, resolve } from 'node:path';
+import { type AiKind, type Effort, isEffort, isModel } from '../shared/aiModels';
 import type { McpEntry } from './claudeDesktop';
 
-export type AiKind = 'claude' | 'codex';
+export type { AiKind };
 
 export const AI_NAME: Record<AiKind, string> = { claude: 'Claude', codex: 'Codex' };
 
@@ -25,6 +26,8 @@ export interface CliLaunch {
 
 export type AiEvent =
   | { type: 'session'; id: string }
+  /** O modelo que está respondendo, como o programa informa (ex.: "claude-opus-5-5"). */
+  | { type: 'model'; id: string }
   | { type: 'text'; text: string }
   | { type: 'tool'; name: string }
   | { type: 'error'; message: string; login?: boolean }
@@ -160,8 +163,41 @@ export function findCli(kind: AiKind, env: Env = process.env, platform: NodeJS.P
   return null;
 }
 
+/**
+ * Modelo e raciocínio escolhidos no chat, como argumentos. O modelo vai sempre (também o
+ * "default"): uma conversa retomada continua no modelo em que foi salva se nada for dito.
+ * O raciocínio só vai quando não é o padrão do modelo. Só valores da lista viram argumento.
+ */
+function claudeModelArgs(model?: string, effort?: Effort): string[] {
+  const out: string[] = [];
+  if (isModel('claude', model)) out.push('--model', model);
+  if (isEffort(effort) && effort !== 'auto') out.push('--effort', effort);
+  return out;
+}
+
+/**
+ * O modelo que o próprio Codex usa quando o Diretor não escolhe um: o `model` do topo do
+ * config.toml dele (antes da primeira [seção]). null se não houver (o Codex escolhe sozinho).
+ */
+export function codexConfiguredModel(env: Env = process.env): string | null {
+  const home = env.CODEX_HOME || join(env.USERPROFILE || env.HOME || homedir(), '.codex');
+  let text: string;
+  try {
+    text = readFileSync(join(home, 'config.toml'), 'utf8');
+  } catch {
+    return null;
+  }
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('[')) break;
+    const m = /^model\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(line);
+    if (m) return (m[1] ?? m[2]).trim() || null;
+  }
+  return null;
+}
+
 /** Argumentos do Claude Code: modo não interativo, só o conector do Diretor, sem nenhuma outra ferramenta. */
-export function claudeArgs(o: { mcpConfigFile: string; sessionId?: string }): string[] {
+export function claudeArgs(o: { mcpConfigFile: string; sessionId?: string; model?: string; effort?: Effort }): string[] {
   return [
     '-p',
     '--input-format',
@@ -178,6 +214,7 @@ export function claudeArgs(o: { mcpConfigFile: string; sessionId?: string }): st
     'mcp__diretor',
     '--append-system-prompt',
     INSTRUCTIONS,
+    ...claudeModelArgs(o.model, o.effort),
     ...(o.sessionId ? ['--resume', o.sessionId] : []),
   ];
 }
@@ -193,7 +230,7 @@ export function claudeInput(text: string, images: AiImage[] = []): string {
 const toml = (v: string | string[]) => JSON.stringify(v);
 
 /** Argumentos do Codex: `codex exec` com o conector do Diretor aprovado e sem poder mexer em arquivos. */
-export function codexArgs(o: { mcp: McpEntry; cwd: string; sessionId?: string; imageFiles?: string[] }): string[] {
+export function codexArgs(o: { mcp: McpEntry; cwd: string; sessionId?: string; imageFiles?: string[]; model?: string; effort?: Effort }): string[] {
   const env = Object.entries(o.mcp.env ?? {})
     .map(([k, v]) => `${k}=${toml(v)}`)
     .join(',');
@@ -205,6 +242,9 @@ export function codexArgs(o: { mcp: McpEntry; cwd: string; sessionId?: string; i
     'mcp_servers.diretor.tool_timeout_sec=60',
     'approval_policy="never"',
     `developer_instructions=${toml(INSTRUCTIONS)}`,
+    // Modelo e raciocínio como configuração (-c), que vale também ao retomar a conversa.
+    ...(isModel('codex', o.model) && o.model !== 'default' ? [`model=${toml(o.model)}`] : []),
+    ...(isEffort(o.effort) && o.effort !== 'auto' ? [`model_reasoning_effort=${toml(o.effort)}`] : []),
   ].flatMap((c) => ['-c', c]);
   // Sem terminal e sem abrir imagens do disco: o Codex só mexe no projeto pelo conector do Diretor.
   const tools = ['shell_tool', 'unified_exec', 'view_image'].flatMap((f) => ['--disable', f]);
@@ -224,12 +264,19 @@ export function parseClaudeLine(line: string): AiEvent[] {
   } catch {
     return [];
   }
-  if (m.type === 'system' && m.subtype === 'init' && typeof m.session_id === 'string') return [{ type: 'session', id: m.session_id }];
+  if (m.type === 'system' && m.subtype === 'init' && typeof m.session_id === 'string') {
+    const out: AiEvent[] = [{ type: 'session', id: m.session_id }];
+    if (typeof m.model === 'string' && m.model.trim()) out.push({ type: 'model', id: m.model.trim() });
+    return out;
+  }
   if (m.type === 'assistant') {
     // Erro da API (sem login, limite de uso): o Claude Code manda como se fosse uma resposta, e de novo no "result".
     if (m.error || m.is_api_error_message) return [];
-    const content = ((m.message as { content?: unknown[] })?.content ?? []) as { type: string; text?: string; name?: string }[];
+    const msg = m.message as { content?: unknown[]; model?: unknown } | undefined;
+    const content = (msg?.content ?? []) as { type: string; text?: string; name?: string }[];
     const out: AiEvent[] = [];
+    // Cada resposta diz o modelo que a escreveu: se o Claude Code trocar no meio (troca automática), o painel acompanha.
+    if (typeof msg?.model === 'string' && msg.model.trim() && !msg.model.startsWith('<')) out.push({ type: 'model', id: msg.model.trim() });
     for (const c of content) {
       if (c.type === 'text' && c.text?.trim()) out.push({ type: 'text', text: c.text });
       else if (c.type === 'tool_use' && c.name) out.push({ type: 'tool', name: c.name.replace(/^mcp__diretor__/, '') });
