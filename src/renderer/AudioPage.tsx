@@ -482,14 +482,16 @@ function MusicLane({ project, pps, t0, t1, left, width, top, height, selected }:
       {clips.map((c) => (
         <div key={c.id} className={`voice-clip music ${selected.includes(c.id) ? 'selected' : ''}`} style={{ left: c.start * pps, width: Math.max(2, c.duration * pps), top, height }} title={c.name} />
       ))}
-      {runs
-        .filter(([s, e]) => e > t0 && s < t1)
-        .map(([s, e]) => (
-          <div key={s} className="duck-zone" style={{ left: s * pps, width: Math.max(2, (e - s) * pps), top, height }} title={`A música abaixa ${fmtDb(duck.depthDb)} aqui (fala)`} data-testid="duck-zone" />
-        ))}
       <div className="voice-wave" style={{ left, top }}>
         <WaveCanvas width={Math.max(1, width)} height={height} pieces={pieces} color="rgba(201,182,255,0.85)" testId="music-lane-wave" />
       </div>
+      {runs
+        .filter(([s, e]) => e > t0 && s < t1)
+        .map(([s, e]) => (
+          <div key={s} className="duck-zone" style={{ left: s * pps, width: Math.max(2, (e - s) * pps), top, height }} title={`A música abaixa ${fmtDb(duck.depthDb)} aqui (fala)`} data-testid="duck-zone">
+            <span>{fmtDb(duck.depthDb)}</span>
+          </div>
+        ))}
     </>
   );
 }

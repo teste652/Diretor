@@ -2055,6 +2055,11 @@ const musicState = await ev(() => {
   const a = p.clips.find((c) => c.kind === 'audio');
   return { kind: a?.kind, track: p.tracks.find((t) => t.id === a?.trackId)?.kind, start: a?.start, width: p.media.find((m) => m.id === a?.mediaId)?.width, gain: p.tracks.find((t) => t.kind === 'audio')?.gainDb };
 });
+const duckShown = await page
+  .waitForFunction(() => document.querySelectorAll('[data-testid=duck-zone]').length >= 1 && document.querySelector('[data-testid=strip-musica]'), null, { timeout: 60_000 })
+  .then(() => true)
+  .catch(() => false);
+await shot('audio-5-musica');
 // Música no volume da voz (0 dB) e a voz quase muda: o que se mede no MP4 é só a música.
 await ev(() => {
   const d = window.__diretor;
@@ -2066,11 +2071,6 @@ await ev(() => {
     { op: 'updateTrack', trackId: voice.id, set: { gainDb: -59.5 } },
   ], 'teste');
 });
-const duckShown = await page
-  .waitForFunction(() => document.querySelectorAll('[data-testid=duck-zone]').length >= 1 && document.querySelector('[data-testid=strip-musica]'), null, { timeout: 60_000 })
-  .then(() => true)
-  .catch(() => false);
-await shot('audio-5-musica');
 const musicOut = join(out, 'musica abaixando.mp4');
 const musicExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), musicOut);
 const rmsAt = (a, b) => {
