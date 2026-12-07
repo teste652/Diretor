@@ -4,8 +4,10 @@ import { type CaptionPreset, type Clip, EASINGS, type Easing, findClip } from '.
 import { ANIMATION_PRESETS, type AnimationPreset, CAPTION_PRESETS, type TrimEdge, clampTrimDelta } from '../core/operations';
 import { clipLocalTime, editorPropsForKind, keyframeGroups, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { pages } from './pages';
-import { draftTime, playback, session, useCompare, usePlayback, useSession } from './store';
+import { draftTime, playback, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
 import { ColorField, NumberField, TextField, run } from './ui';
+import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
+import { openSeam, TransitionPanel } from './TransitionPanel';
 
 const EASE_LABEL: Record<Easing, string> = { linear: 'Linear', easeIn: 'Acelerar', easeOut: 'Desacelerar', easeInOut: 'Suave', hold: 'Segurar' };
 
@@ -13,8 +15,10 @@ export function Inspector() {
   const s = useSession();
   const pb = usePlayback();
   useCompare();
+  const seam = useSeamSelection();
   const id = s.selection.clipIds[0];
   const c = id ? findClip(s.view, id) : undefined;
+  if (!c && seam && seamAfter(s.view, seam)) return <TransitionPanel aId={seam} />;
   if (!c) return <div className="empty">Selecione um clipe na linha do tempo ou na prévia para editar texto, tempo, estilo e animação.</div>;
   const isDraft = s.draftInfo.clipIds.has(c.id);
   const set = (changes: Record<string, unknown>, label = 'Editar clipe') => run([{ op: 'updateClip', clipId: c.id, set: changes }], label);
@@ -85,6 +89,19 @@ export function Inspector() {
             <span className="hint" data-testid="clip-color-summary">{colorSummary(c, s.view) || 'sem cor'}</span>
             <button className="btn" onClick={() => pages.set('cor')} data-testid="open-color">
               Abrir na tela Cor
+            </button>
+          </div>
+        </div>
+      )}
+      {c.kind === 'video' && partnerOf(s.view, c) && (
+        <div className="field">
+          <label title="Transição na emenda com o vídeo seguinte (Dissolver, Empurrar, Chicote...)">Transição no fim</label>
+          <div className="row">
+            <span className="hint" data-testid="clip-transition-summary">
+              {c.transitionOut ? transitionLabel(c.transitionOut) : 'corte seco'}
+            </span>
+            <button className="btn" onClick={() => openSeam(c.id)} data-testid="open-transition">
+              {c.transitionOut ? 'Editar' : 'Escolher'}
             </button>
           </div>
         </div>

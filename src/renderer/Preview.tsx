@@ -3,9 +3,11 @@ import { type Clip, type Project, type VideoClip, findClip, projectDuration } fr
 import type { Op } from '../core/operations';
 import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
 import { evalClipProp } from '../core/properties';
-import { hitTest, isActiveAt, layoutText, renderFrame, sourceTime, videoRect, visibleClipsAt } from '../core/render';
+import { hitTest, isActiveAt, layoutText, renderFrame, sourceTime, videoRect, videosToShow } from '../core/render';
+import { heldSourceTime, transitionSpans } from '../core/transitions';
 import { GLCompositor } from './glCompositor';
 import { colorize } from './colorPass';
+import { transition } from './transitionPass';
 import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
 import { proxies, useProxies } from './proxies';
@@ -13,7 +15,7 @@ import { type CacheRange, renderCache } from './renderCache';
 import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompare, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { mediaUrl, SEEK_EPSILON, VideoPool, seekExact } from './video';
-import { nextToPrefetch } from './videoSlots';
+import { nextToPrefetch, PREFETCH_SECONDS } from './videoSlots';
 
 export const previewPool: { current: VideoPool | null } = { current: null };
 
@@ -107,7 +109,7 @@ export function compareCompositors(k = 0.5): { gl: string; cpu: string; gpu: str
   const t = playback.get().time;
   const w = Math.max(1, Math.round(p.settings.width * k));
   const h = Math.max(1, Math.round(p.settings.height * k));
-  const opts = { getVideoFrame: (c: VideoClip) => pool.frame(c), scale: k, colorize };
+  const opts = { getVideoFrame: (c: VideoClip) => pool.frame(c), scale: k, colorize, transition };
   const a = document.createElement('canvas');
   a.width = w;
   a.height = h;
@@ -193,6 +195,7 @@ export function Preview() {
       dragOffset: drag.current ? { clipId: drag.current.clipId, dx: drag.current.dx, dy: drag.current.dy } : null,
       scale: k,
       colorize,
+      transition,
     };
     const cache = playing ? cached.current : null;
     if (cache && cache.el.readyState >= 2) {
@@ -252,11 +255,12 @@ export function Preview() {
     for (const el of pool.all()) if (!el.paused) el.pause();
     const t = pb.time;
     audioEngine.warm(view, t);
-    const active = activeVideos(view, t);
-    const protect = new Set(active.map((c) => c.id));
-    const els = active.map((c) => ({ c, el: pool.element(c, view, protect) })).filter((x): x is { c: VideoClip; el: HTMLVideoElement } => !!x.el);
-    const settled = els.every(({ c, el }) => !!el.error || (el.readyState >= 2 && !el.seeking && Math.abs(el.currentTime - (sourceTime(c, t) + SEEK_EPSILON)) < 1e-3));
-    lastSync = Promise.all(els.map(({ c, el }) => seekExact(el, sourceTime(c, t)))).then(() => {
+    // Os vídeos à vista e, numa transição, os dois lados dela (cada um no seu ponto do arquivo).
+    const shown = videosToShow(view, t);
+    const protect = new Set(shown.map((x) => x.clip.id));
+    const els = shown.map((x) => ({ src: x.src, el: pool.element(x.clip, view, protect) })).filter((x): x is { src: number; el: HTMLVideoElement } => !!x.el);
+    const settled = els.every(({ src, el }) => !!el.error || (el.readyState >= 2 && !el.seeking && Math.abs(el.currentTime - (src + SEEK_EPSILON)) < 1e-3));
+    lastSync = Promise.all(els.map(({ src, el }) => seekExact(el, src))).then(() => {
       if (!playback.get().playing) draw();
     });
     // Só desenha já se nenhum vídeo precisa buscar quadro: durante a busca o
@@ -280,20 +284,30 @@ export function Preview() {
     // Toca os vídeos ativos, prepara o pedaço da próxima emenda e pausa o resto.
     const sync = (p: typeof view, t: number, hard: boolean) => {
       const videoTrack = p.tracks.find((tr) => tr.kind === 'video');
-      const active = activeVideos(p, t);
+      // Os vídeos à vista e os dois lados de uma transição (o de depois começa antes do corte, o de antes continua).
+      const shown = videosToShow(p, t);
+      const active = shown.map((x) => x.clip);
       const protect = new Set(active.map((c) => c.id));
       const playing = new Set<HTMLVideoElement>();
-      for (const c of active) {
+      for (const { clip: c, src, hold } of shown) {
         const el = pool.element(c, p, protect);
         if (!el) continue;
         playing.add(el);
         if (el.error) continue;
+        // Na transição, o lado sem sobra no arquivo fica parado no primeiro ou no último quadro.
+        if (hold) {
+          if (!el.paused) el.pause();
+          if (Math.abs(el.currentTime - src) > 1e-3 && !el.seeking) el.currentTime = src;
+          continue;
+        }
         if (engineOn) el.muted = true;
         else {
+          // Fora do próprio pedaço (o lado de uma transição), o som fica com o motor ou com o vídeo do pedaço.
+          const inside = isActiveAt(c, t);
           el.volume = Math.max(0, Math.min(1, volumeRef.current * clipGain(p, c)));
-          el.muted = c.muted || !!videoTrack?.hidden || !!videoTrack?.muted;
+          el.muted = !inside || c.muted || !!videoTrack?.hidden || !!videoTrack?.muted;
         }
-        const want = sourceTime(c, t);
+        const want = src;
         const diff = want - el.currentTime;
         const off = Math.abs(diff);
         if ((hard && off > 1e-3) || off > 0.3) el.currentTime = want;
@@ -304,8 +318,14 @@ export function Preview() {
         }
         if (el.paused) void el.play().catch(() => undefined);
       }
+      const spans = transitionSpans(p);
       const next = nextToPrefetch(p, t, active);
-      if (next) pool.prefetch(next, p, protect);
+      // O lado de depois de uma transição é buscado no ponto em que ele aparece (antes do corte), logo abaixo.
+      if (next && !spans.some((sp) => sp.b.id === next.id)) pool.prefetch(next, p, protect);
+      for (const sp of spans) {
+        if (sp.t0 <= t || sp.t0 > t + PREFETCH_SECONDS || protect.has(sp.b.id)) continue;
+        pool.prefetch(sp.b, p, protect, heldSourceTime(p, sp.b, sp.t0).src);
+      }
       for (const el of pool.all()) if (!playing.has(el) && !el.paused) el.pause();
     };
     const masterTime = (p: typeof view, t: number): number | null => {
@@ -319,24 +339,22 @@ export function Preview() {
     };
     /** Deixa os vídeos do instante `at` parados no quadro certo (saída de um trecho renderizado). */
     const prepareAt = (p: typeof view, at: number) => {
-      const active = activeVideos(p, at);
-      const protect = new Set(active.map((c) => c.id));
-      for (const c of active) {
+      const shown = videosToShow(p, at);
+      const protect = new Set(shown.map((x) => x.clip.id));
+      for (const { clip: c, src } of shown) {
         const el = pool.element(c, p, protect);
         if (!el || el.error || !el.paused || el.seeking) continue;
-        if (Math.abs(el.currentTime - sourceTime(c, at)) > 0.05) el.currentTime = sourceTime(c, at);
+        if (Math.abs(el.currentTime - src) > 0.05) el.currentTime = src;
       }
     };
     // Cada vídeo que aparece (fora de faixa oculta, como no renderFrame) tem quadro (ou erro). Enquanto um
     // elemento busca ou carrega, o canvas fica com o último quadro bom em vez de piscar preto; um vídeo
     // escondido não segura os textos. Sem elemento (mídia fora do projeto), não há o que esperar.
     const framesReady = (p: typeof view, t: number) =>
-      visibleClipsAt(p, t)
-        .filter((c): c is VideoClip => c.kind === 'video')
-        .every((c) => {
-          const el = pool.peek(c);
-          return !el || !!el.error || (el.readyState >= 2 && !el.seeking);
-        });
+      videosToShow(p, t).every(({ clip: c }) => {
+        const el = pool.peek(c);
+        return !el || !!el.error || (el.readyState >= 2 && !el.seeking);
+      });
     const tick = () => {
       if (stopped) return;
       const p = shownProject();

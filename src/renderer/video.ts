@@ -63,11 +63,14 @@ export class VideoPool {
     return this.byMedia.get(clip.mediaId)?.find((s) => s.state.clipId === clip.id)?.el ?? null;
   }
 
-  /** Prepara o pedaço que vem depois da emenda: atribui e, se o elemento está parado longe do começo do pedaço, posiciona ali (sem tocar). */
-  prefetch(clip: VideoClip, project: Project, protect: ReadonlySet<string>): void {
+  /**
+   * Prepara o pedaço que vem depois da emenda: atribui e, se o elemento está parado longe do começo do pedaço (ou de
+   * `from`, o ponto do arquivo em que ele aparece numa transição), posiciona ali (sem tocar).
+   */
+  prefetch(clip: VideoClip, project: Project, protect: ReadonlySet<string>, from = clip.in): void {
     const el = this.element(clip, project, protect);
     if (!el || el.error || !el.paused) return;
-    const at = clip.in + SEEK_EPSILON;
+    const at = from + SEEK_EPSILON;
     if (Math.abs(el.currentTime - at) > 1e-3) el.currentTime = at;
   }
 

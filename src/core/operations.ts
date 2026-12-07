@@ -38,6 +38,22 @@ import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, sameGroup } from './keyframes';
 import { defaultProps, evalProp, propDef, sortedKeyframes } from './properties';
 import { MAX_RANGES, type TimeRange, planRemoveRanges, trimRipple } from './ripple';
+import {
+  DIRECTIONS,
+  TRANSITION_MAX,
+  TRANSITION_MIN,
+  TRANSITIONS,
+  type TransitionDirection,
+  type TransitionType,
+  dropOrphanTransitions,
+  isDirection,
+  isTransitionType,
+  maxTransitionDuration,
+  partnerOf,
+  seamNear,
+  transitionDef,
+  transitionLabel,
+} from './transitions';
 import { EPS, MIN_DURATION, SAME_T, round } from './time';
 
 export type ClipChanges = {
@@ -155,6 +171,11 @@ export type Op =
   | { op: 'setClipColor'; clipId: string; set?: Record<string, number>; curves?: ColorCurvesPatch | null; look?: LookSpec | null; reset?: boolean }
   /** LUT importada de um .cube (só o usuário importa). */
   | { op: 'addLut'; lut: LutItem }
+  /**
+   * Transição na emenda entre dois vídeos seguidos: `clipId` é o vídeo de antes do corte (ou `at`, o tempo do corte
+   * na linha do tempo). `type` null tira a transição. Sem `duration`, fica a que já havia ou a padrão do tipo.
+   */
+  | { op: 'setTransition'; clipId?: string; at?: number; type: TransitionType | null; duration?: number; direction?: TransitionDirection }
   /** Macro: vira pontos de animação editáveis (setKeyframe) ao ser preparada. */
   | {
       op: 'animate';
@@ -216,6 +237,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setColor: ['clipIds', 'set', 'relative', 'curves', 'look', 'reset'],
   setClipColor: ['clipId', 'set', 'curves', 'look', 'reset'],
   addLut: ['lut'],
+  setTransition: ['clipId', 'at', 'type', 'duration', 'direction'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'group'],
 };
 
@@ -620,6 +642,57 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       else if (p.luts?.some((x) => x.id === l.id) || isBuiltinLook(l.id)) push('invalid_param', `Já existe uma LUT "${l.id}".`);
       break;
     }
+    case 'setTransition': {
+      if ((o.clipId === undefined) === (o.at === undefined)) {
+        push('invalid_param', 'Informe clipId (o vídeo de antes do corte) ou at (o tempo do corte em segundos), um dos dois.');
+        break;
+      }
+      let a: Clip | undefined;
+      if (o.at !== undefined) {
+        if (!isNum(o.at) || o.at < 0) {
+          push('invalid_param', 'at deve ser o tempo do corte (segundos da linha do tempo).');
+          break;
+        }
+        a = seamNear(p, o.at);
+        if (!a) {
+          push('target_not_found', `Não há emenda entre dois vídeos perto de ${o.at.toFixed(2)}s (a emenda fica onde um vídeo termina e o seguinte começa).`);
+          break;
+        }
+        if (trackLocked(p, a)) push('locked', 'A faixa Vídeo está travada.');
+      } else {
+        a = need(o.clipId);
+        if (!a) break;
+        if (a.kind !== 'video') {
+          push('invalid_param', `A transição fica entre dois vídeos ("${o.clipId}" é ${a.kind}).`);
+          break;
+        }
+      }
+      const b = partnerOf(p, a as VideoClip);
+      if (!b) {
+        push('target_not_found', `Não há vídeo logo depois de "${a.id}": a transição fica na emenda entre dois vídeos seguidos.`);
+        break;
+      }
+      if (o.type !== null && !isTransitionType(o.type)) {
+        push('invalid_param', `type: ${TRANSITIONS.map((d) => d.id).join(', ')} (ou null para tirar).`);
+        break;
+      }
+      if (o.type === null) {
+        if (o.duration !== undefined || o.direction !== undefined) push('invalid_param', 'Para tirar a transição (type null), não mande duration nem direction.');
+        break;
+      }
+      const max = maxTransitionDuration(a, b);
+      if (o.duration !== undefined) {
+        if (!isNum(o.duration) || o.duration < TRANSITION_MIN - EPS || o.duration > TRANSITION_MAX + EPS) push('out_of_range', `duration vai de ${TRANSITION_MIN} a ${TRANSITION_MAX} s.`);
+        else if (o.duration > max + EPS)
+          push('out_of_range', `Nesta emenda a transição dura no máximo ${max.toFixed(2)} s (cada vídeo cede no máximo metade dele).`);
+      } else if (max < TRANSITION_MIN - EPS) push('out_of_range', `Os vídeos desta emenda são curtos demais para uma transição (mínimo ${TRANSITION_MIN} s).`);
+      if (o.direction !== undefined) {
+        if (!isDirection(o.direction)) push('invalid_param', `direction: ${DIRECTIONS.map((d) => d.id).join(', ')}.`);
+        else if (!transitionDef(o.type)!.directional)
+          push('invalid_param', `direction só vale para ${TRANSITIONS.filter((d) => d.directional).map((d) => d.id).join(', ')}.`);
+      }
+      break;
+    }
     case 'renameProject':
       if (!isStr(o.name) || !o.name.trim() || o.name.length > 200) push('invalid_param', 'Nome vazio.');
       break;
@@ -711,6 +784,17 @@ export function expandOp(p: Project, o: Op): Op[] {
     return [{ ...o, keyframeId: existing?.id ?? newId('kf') }];
   }
   if (o.op === 'removeRanges') return planRemoveRanges(p, o.ranges);
+  if (o.op === 'setTransition') {
+    const a = (o.clipId !== undefined ? findClip(p, o.clipId) : seamNear(p, o.at!)) as VideoClip;
+    if (o.type === null) return [{ op: 'setTransition', clipId: a.id, type: null }];
+    const b = partnerOf(p, a)!;
+    const def = transitionDef(o.type)!;
+    const cur = a.transitionOut;
+    const duration = round(Math.max(TRANSITION_MIN, Math.min(o.duration ?? cur?.duration ?? def.duration, maxTransitionDuration(a, b))));
+    const prim: Op = { op: 'setTransition', clipId: a.id, type: o.type, duration };
+    if (def.directional) prim.direction = o.direction ?? cur?.direction ?? 'left';
+    return [prim];
+  }
   if (o.op === 'setColor') {
     const ids = o.clipIds === 'all' ? p.clips.filter((c) => c.kind === 'video' && !trackLocked(p, c)).map((c) => c.id) : o.clipIds;
     return ids.map((id) => {
@@ -943,6 +1027,8 @@ function applyPrimitive(p: Project, o: Op): void {
       }
       c.duration = L;
       c.props = left;
+      // A transição fica na emenda do fim: vai com o pedaço da direita.
+      if (c.kind === 'video') delete c.transitionOut;
       p.clips.splice(i + 1, 0, piece);
       return;
     }
@@ -962,9 +1048,20 @@ function applyPrimitive(p: Project, o: Op): void {
       }
       return;
     }
-    case 'removeClip':
+    case 'removeClip': {
+      // O vídeo de depois de uma transição saiu: a transição (guardada no de antes) sai junto, não passa para o próximo.
+      const gone = findClip(p, o.clipId);
+      if (gone?.kind === 'video')
+        for (const c of p.clips) if (c.kind === 'video' && c.transitionOut && partnerOf(p, c)?.id === gone.id) delete c.transitionOut;
       p.clips = p.clips.filter((c) => c.id !== o.clipId);
       return;
+    }
+    case 'setTransition': {
+      const c = findClip(p, o.clipId!) as VideoClip;
+      if (o.type === null) delete c.transitionOut;
+      else c.transitionOut = { type: o.type, duration: o.duration!, ...(o.direction ? { direction: o.direction } : {}) };
+      return;
+    }
     case 'setProperty': {
       const c = findClip(p, o.clipId)!;
       const ap = (c.props[o.prop] ??= { value: propDef(o.prop)!.default, keyframes: [] });
@@ -1125,6 +1222,8 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
     }
   });
   if (errors.length) throw new OpValidationError(errors);
+  // Uma transição só existe numa emenda: a que ficou sem o vídeo do outro lado (mover, aparar sem ripple) sai.
+  dropOrphanTransitions(p);
   return { project: p, applied };
 }
 
@@ -1132,7 +1231,7 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
 export function touchedClipIds(ops: Op[]): string[] {
   const ids = new Set<string>();
   for (const o of ops) {
-    if ('clipId' in o) ids.add(o.clipId);
+    if ('clipId' in o && typeof o.clipId === 'string') ids.add(o.clipId);
     if (o.op === 'addClip' && o.clip.id) ids.add(o.clip.id);
     if (o.op === 'splitClip' && o.newId) ids.add(o.newId);
     if (o.op === 'shiftClips') for (const id of o.clipIds) ids.add(id);
@@ -1187,6 +1286,8 @@ export function describeOp(o: Op): string {
     }
     case 'addLut':
       return `Importar LUT ${o.lut.name}`;
+    case 'setTransition':
+      return o.type === null ? 'Tirar transição' : `Transição ${o.duration !== undefined ? transitionLabel({ type: o.type, duration: o.duration, direction: o.direction }) : (transitionDef(o.type)?.label ?? o.type)}`;
     case 'renameProject':
       return 'Renomear projeto';
     case 'setCanvas':

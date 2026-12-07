@@ -2402,6 +2402,158 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
+// ---------- Transições (tela Editar): na emenda, prévia, placa de vídeo, MP4, sem placa, Delete e Claude ----------
+// Os mesmos quadros parados da tela Cor: A (testsrc) com 0,5 s de sobra no fim, B (barras) com 0,5 s antes, C sem sobra.
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.luts = [];
+  p.settings = { width: 640, height: 360, fps: 30 };
+  d.session.load(p, null);
+});
+await ev((f) => window.__diretor.importPaths(f), [corA, corB]);
+await ev(() => {
+  const s = window.__diretor.session;
+  const [ma, mb] = s.project.media.map((m) => m.id);
+  s.dispatch([
+    ...s.project.clips.map((c) => ({ op: 'removeClip', clipId: c.id })),
+    { op: 'addClip', clip: { kind: 'video', id: 'trA', mediaId: ma, start: 0, in: 0, duration: 2.5 } },
+    { op: 'addClip', clip: { kind: 'video', id: 'trB', mediaId: mb, start: 2.5, in: 0.5, duration: 1.5 } },
+    { op: 'addClip', clip: { kind: 'video', id: 'trC', mediaId: ma, start: 4, in: 0, duration: 2 } },
+  ]);
+  s.setSelection({ clipIds: [] });
+});
+await ev(() => window.__diretor.playback.seek(1));
+await settled();
+// Clicar no "+" da primeira emenda abre o painel; um clique em Dissolver põe a transição.
+await page.locator('[data-testid=seam-add]').first().click();
+const trPanel = await page.waitForSelector('[data-testid=transition-panel]', { timeout: 5000 }).then(() => true).catch(() => false);
+await page.click('[data-testid=tr-dissolve]').catch(() => undefined);
+const trOf = (id) => ev((i) => window.__diretor.session.view.clips.find((c) => c.id === i)?.transitionOut ?? null, id);
+const trDiss = await trOf('trA');
+const trLabel = await ev(() => window.__diretor.session.past.at(-1)?.label);
+check('clicar na emenda abre o painel e Dissolver põe a transição na emenda', trPanel && trDiss?.type === 'dissolve' && trDiss.duration === 0.8 && trLabel === 'Transição Dissolver', `${JSON.stringify(trDiss)} · ${trLabel}`);
+
+// O quadro do meio (no corte) é a média do A e do B, que são imagens paradas.
+const previewSample = () =>
+  ev(() => {
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const t = document.createElement('canvas');
+    t.width = 64;
+    t.height = 36;
+    const g = t.getContext('2d');
+    g.drawImage(c, 0, 0, 64, 36);
+    return Array.from(g.getImageData(0, 0, 64, 36).data);
+  });
+const sampleAt = async (t) => {
+  await ev((x) => window.__diretor.playback.seek(x), t);
+  await settled();
+  await page.waitForTimeout(150);
+  return previewSample();
+};
+const diffMix = (m, a, b, k = 0.5) => {
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i < m.length; i += 4)
+    for (let j = 0; j < 3; j++) {
+      sum += Math.abs(m[i + j] - (a[i + j] * (1 - k) + b[i + j] * k));
+      n++;
+    }
+  return sum / n;
+};
+const onlyA = await sampleAt(1);
+const onlyB = await sampleAt(3.4);
+const midGl = await sampleAt(2.5);
+const trByGl = await ev(() => window.__diretor.transitionPass.last);
+const dMid = diffMix(midGl, onlyA, onlyB);
+const dCut = diffMix(midGl, onlyA, onlyB, 0);
+check('no meio do Dissolver a prévia mostra metade de cada vídeo', dMid < 4 && dCut > 15, `diferença da média ${dMid.toFixed(2)} (do A sozinho: ${dCut.toFixed(1)}); por ${trByGl}`);
+// Sem placa de vídeo, a mesma mistura pelo canvas comum.
+await ev(() => (window.__diretor.transitionPass.forceCpu = true));
+const midCpu = await sampleAt(2.5001);
+const trByCpu = await ev(() => window.__diretor.transitionPass.last);
+await ev(() => (window.__diretor.transitionPass.forceCpu = false));
+check('sem placa de vídeo, a transição sai igual pelo canvas comum', trByCpu === 'cpu' && diffMix(midCpu, onlyA, onlyB) < 4, `${diffMix(midCpu, onlyA, onlyB).toFixed(2)} (${trByCpu})`);
+
+// Tocando, o compositor da placa desenha a mesma transição do quadro parado.
+await ev(() => window.__diretor.playback.seek(2.4));
+await settled();
+const trBoth = await ev(() => window.__diretor.compareCompositors(1));
+if (trBoth) {
+  const glPng = join(out, 'transicao-compositor-placa.png');
+  const cpuPng = join(out, 'transicao-compositor-canvas.png');
+  writeFileSync(glPng, Buffer.from(trBoth.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(trBoth.cpu.split(',')[1], 'base64'));
+  const db = psnr(glPng, cpuPng);
+  check('tocando, o compositor da placa mostra a mesma transição do quadro parado', db > 33, `${db.toFixed(1)} dB`);
+} else skip('compositor da placa com transição', 'sem WebGL neste sistema');
+
+// Chicote para a direita: tipo e direção pelo painel; foto no meio do rastro.
+await page.click('[data-testid=tr-whip]');
+await page.click('[data-testid=tr-dir-right]');
+const trWhip = await trOf('trA');
+check('Chicote com a direção pelo painel (a duração escolhida fica)', trWhip?.type === 'whip' && trWhip.direction === 'right' && trWhip.duration === 0.8, JSON.stringify(trWhip));
+await ev(() => window.__diretor.playback.seek(2.45));
+await settled();
+const prevPng = join(out, 'transicao-previa.png');
+writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+await shot('transicao-1-chicote');
+
+// O MP4 tem a mesma transição da prévia.
+const trOut = join(out, 'transicao exportada.mp4');
+const trExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), trOut);
+const trExpPng = join(out, 'transicao-exportada.png');
+// 2,45 s está entre os quadros 73 (2,4333) e 74 (2,4667): a prévia parada mostra o instante exato, a exportação o quadro. Usa 2,4667 nos dois.
+await ev(() => window.__diretor.playback.seek(74 / 30));
+await settled();
+writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+if (trExp?.ok !== false && existsSync(trOut)) frameOf(trOut, 74, trExpPng);
+const trDb = existsSync(trExpPng) ? psnr(trExpPng, prevPng) : 0;
+const trVsA = existsSync(trExpPng) ? psnr(trExpPng, corStill) : 0;
+check('o MP4 sai com a mesma transição da prévia', trDb > 30 && trVsA < trDb - 6, `${trDb.toFixed(1)} dB (contra o A parado: ${trVsA.toFixed(1)} dB)`);
+
+// Sem sobra (C começa no início do arquivo): o painel avisa quanto tempo o primeiro quadro fica parado.
+await ev(() => window.__diretor.session.dispatch([{ op: 'setTransition', clipId: 'trB', type: 'push' }]));
+await page.locator('[data-testid=transition-bar]').nth(1).click();
+const holdText = await page.textContent('[data-testid=transition-hold]', { timeout: 3000 }).catch(() => '');
+const holdBar = await ev(() => document.querySelectorAll('[data-testid=transition-bar].hold').length);
+await shot('transicao-2-sem-sobra');
+check('sem sobra no arquivo: aviso no painel e a barrinha marcada', /primeiro quadro fica parado por 0,30 s/.test(holdText ?? '') && holdBar === 1, `${holdText} · ${holdBar}`);
+
+// Delete com a emenda selecionada tira a transição; Ctrl+Z devolve.
+await ev(() => document.activeElement?.blur?.());
+await page.keyboard.press('Delete');
+const trAfterDel = await trOf('trB');
+await page.keyboard.press('Control+z');
+const trAfterUndo = await trOf('trB');
+check('Delete tira a transição da emenda selecionada e Ctrl+Z devolve', trAfterDel === null && trAfterUndo?.type === 'push', `${JSON.stringify(trAfterDel)} → ${JSON.stringify(trAfterUndo)}`);
+
+// O Claude propõe uma transição pelo tempo do corte: rascunho tracejado, o projeto não muda até aceitar.
+const trCtx = await tool('get_context');
+const trProp = await tool('propose_edit', {
+  requestId: 'e2e-transicao',
+  baseRevision: trCtx.revision,
+  title: 'Queima de filme na primeira troca',
+  steps: [{ label: 'Queima de filme', ops: [{ op: 'setTransition', at: 2.5, type: 'filmBurn', duration: 1.2 }] }],
+});
+await page.waitForSelector('[data-testid=discard]', { timeout: 10_000 }).catch(() => null);
+const trDraft = await ev(() => {
+  const s = window.__diretor.session;
+  return { saved: s.project.clips.find((c) => c.id === 'trA').transitionOut?.type, draft: s.view.clips.find((c) => c.id === 'trA').transitionOut?.type, dashed: document.querySelectorAll('[data-testid=transition-bar].draft').length };
+});
+await ev(() => window.__diretor.playback.seek(2.35));
+await settled();
+await shot('transicao-3-rascunho-do-claude');
+check('o Claude propõe a transição em rascunho (tracejada) e o projeto só muda ao aceitar', trProp.status === 'active' && trDraft.saved === 'whip' && trDraft.draft === 'filmBurn' && trDraft.dashed === 1, JSON.stringify(trDraft));
+await page.click('[data-testid=accept]').catch(() => undefined);
+const trAccepted = await trOf('trA');
+check('aceitar grava a Queima de filme', trAccepted?.type === 'filmBurn' && trAccepted.duration === 1.2, JSON.stringify(trAccepted));
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
 // A exportação interrompida do fim precisa de vídeo: volta ao projeto dos cortes.
 await ev((p) => window.__diretor.session.load(p, null), cortesProject);
 dropIfOk(pedacos, pedOk);

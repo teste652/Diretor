@@ -4,7 +4,8 @@ import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operat
 import { keyframeAt } from '../core/properties';
 import { clipGain } from '../core/audio/plan';
 import { snapToFrame } from '../core/time';
-import { fmtTime, marks, playback, session, setCompare, useMarks, usePlayback, useSession } from './store';
+import { transitionLabel, transitionSpans, videoSeams } from '../core/transitions';
+import { fmtTime, marks, playback, seamSelection, session, setCompare, useMarks, usePlayback, useSeamSelection, useSession } from './store';
 import {
   type FitKey,
   anchoredScroll,
@@ -65,6 +66,13 @@ export function deleteSelection() {
 
 /** Delete e o botão da lixeira: com um ponto selecionado, remove só o ponto (todas as propriedades naquele instante). */
 export function deleteSelectedKeyframeOrClip() {
+  // Com uma emenda selecionada, o Delete tira a transição dela.
+  const seam = seamSelection.get();
+  if (seam) {
+    const a = session.view.clips.find((c) => c.id === seam);
+    if (a?.kind === 'video' && a.transitionOut) run([{ op: 'setTransition', clipId: seam, type: null }], 'Tirar transição');
+    return;
+  }
   const sel = session.selection.keyframe;
   if (sel) {
     const c = session.view.clips.find((x) => x.id === sel.clipId);
@@ -414,7 +422,15 @@ export function Timeline() {
               const tr = l.kind === 'wave' ? trackOf('video') : trackOf(l.kind);
               const clips = visibleClips(drawn.clips.filter((c) => c.trackId === tr?.id), t0, t1);
               return (
-                <div className="lane" key={l.label} onPointerDown={(e) => e.target === e.currentTarget && session.setSelection({ clipIds: [] })}>
+                <div
+                  className="lane"
+                  key={l.label}
+                  onPointerDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    session.setSelection({ clipIds: [] });
+                    seamSelection.set(null);
+                  }}
+                >
                   {clips.map((c) => {
                     const g = geom(c);
                     if (l.kind === 'wave') {
@@ -482,6 +498,7 @@ export function Timeline() {
                         {fmtRemoved(seam.removed)}
                       </div>
                     ))}
+                  {l.kind === 'video' && <SeamMarks project={drawn} pps={pps} t0={t0} t1={t1} draftIds={draft.clipIds} />}
                 </div>
               );
             })}
@@ -498,6 +515,56 @@ export function Timeline() {
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * As emendas da faixa Vídeo: a transição de cada uma (uma barrinha sobre o corte, do tamanho dela) ou, sem
+ * transição, um "+" pequeno para escolher uma. Clicar seleciona a emenda e o painel mostra a transição.
+ */
+function SeamMarks({ project, pps, t0, t1, draftIds }: { project: Project; pps: number; t0: number; t1: number; draftIds: ReadonlySet<string> }) {
+  const sel = useSeamSelection();
+  const spans = new Map(transitionSpans(project).map((sp) => [sp.a.id, sp]));
+  const pick = (aId: string, e: React.PointerEvent) => {
+    e.stopPropagation();
+    session.setSelection({ clipIds: [] });
+    seamSelection.set(aId);
+  };
+  return (
+    <>
+      {videoSeams(project)
+        .filter((sm) => sm.at >= t0 - 5 && sm.at <= t1 + 5)
+        .map(({ a, at }) => {
+          const sp = spans.get(a.id);
+          if (!sp)
+            return (
+              <div
+                key={`add-${a.id}`}
+                className={`seam-add ${sel === a.id ? 'sel' : ''}`}
+                style={{ left: at * pps }}
+                title="Pôr uma transição nesta emenda"
+                onPointerDown={(e) => pick(a.id, e)}
+                data-testid="seam-add"
+              >
+                +
+              </div>
+            );
+          const hold = sp.holdA > 0.001 || sp.holdB > 0.001;
+          const label = transitionLabel({ type: sp.type, duration: sp.duration, direction: sp.direction });
+          return (
+            <div
+              key={`tr-${a.id}`}
+              className={`tr-bar ${sel === a.id ? 'sel' : ''} ${hold ? 'hold' : ''} ${draftIds.has(a.id) ? 'draft' : ''}`}
+              style={{ left: sp.t0 * pps, width: Math.max(12, sp.duration * pps) }}
+              title={`Transição: ${label}${hold ? '. Falta sobra no vídeo: um quadro fica parado durante parte dela.' : ''} Clique para editar.`}
+              onPointerDown={(e) => pick(a.id, e)}
+              data-testid="transition-bar"
+            >
+              <span>{sp.duration * pps > 70 ? label : ''}</span>
+            </div>
+          );
+        })}
+    </>
   );
 }
 

@@ -4,6 +4,7 @@
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
 import { PROPS, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
+import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
 
 export type Easing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'hold';
 export const EASINGS: Easing[] = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'hold'];
@@ -83,6 +84,8 @@ export interface ClipColor {
 export interface VideoClip extends MediaClipBase {
   kind: 'video';
   color?: ClipColor;
+  /** Transição na emenda com o vídeo que começa onde este termina (ver transitions.ts). */
+  transitionOut?: Transition;
 }
 
 /** Som sem imagem (música, locução) numa faixa de áudio. */
@@ -372,7 +375,8 @@ export function parseProject(json: unknown): Project {
       const mc = { ...base, mediaId: c.mediaId as string, in: Math.max(0, num(c.in, 0)), muted: c.muted === true, fadeIn: fade(c.fadeIn), fadeOut: fade(c.fadeOut) };
       if (kind === 'audio') return { ...mc, kind } satisfies AudioClip;
       const color = normalizeColor(c.color);
-      return { ...mc, kind, ...(color ? { color } : {}) } satisfies VideoClip;
+      const tr = normalizeTransition(c.transitionOut);
+      return { ...mc, kind, ...(color ? { color } : {}), ...(tr ? { transitionOut: tr } : {}) } satisfies VideoClip;
     }
     const text = str(c.text, '');
     if (kind === 'title') return { ...base, kind, text, style: normalizeStyle(c.style, defaultTitleStyle()) } satisfies TitleClip;
@@ -385,7 +389,7 @@ export function parseProject(json: unknown): Project {
         .filter((l: any) => l && typeof l.id === 'string' && l.id && latticeOk(l.size, l.data))
         .map((l: any) => ({ id: l.id, name: str(l.name, 'LUT') || 'LUT', size: l.size, data: l.data }))
     : [];
-  return {
+  const project: Project = {
     schema: 'diretor.project',
     version: 1,
     id: str(p.id, newId('prj')) || newId('prj'),
@@ -406,6 +410,9 @@ export function parseProject(json: unknown): Project {
     },
     ...(luts.length ? { luts } : {}),
   };
+  // Uma transição só existe numa emenda: a que ficou sem o vídeo do outro lado sai.
+  dropOrphanTransitions(project);
+  return project;
 }
 
 /** Curva válida: 2 a 8 pontos de 0 a 1, com a entrada sempre crescendo. */

@@ -222,6 +222,14 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 /* Emenda que um corte do rascunho deixa, com quanto saiu dali. */
 .seam-chip { position: absolute; top: 0; z-index: 4; transform: translateX(-50%); height: 15px; padding: 0 6px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-size: 10px; font-weight: 700; line-height: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
 .seam-chip::after { content: ''; position: absolute; left: 50%; top: 100%; height: 26px; margin-left: -0.75px; border-left: 1.5px dashed var(--accent); }
+/* Emendas da faixa Vídeo: o "+" de pôr transição e a barrinha da transição sobre o corte. */
+.seam-add { position: absolute; top: 31px; z-index: 4; width: 15px; height: 15px; margin-left: -7.5px; border-radius: 50%; background: #1b2a38; border: 1px solid rgba(169,216,255,0.45); color: var(--accent); font-size: 12px; font-weight: 700; line-height: 13px; text-align: center; cursor: pointer; opacity: 0.35; transition: opacity 120ms; }
+.lane:hover .seam-add, .seam-add.sel { opacity: 1; }
+.seam-add.sel { background: var(--accent); color: var(--accent-ink); }
+.tr-bar { position: absolute; top: 33px; z-index: 4; height: 12px; border-radius: 4px; background: linear-gradient(to top right, rgba(124,196,255,0.95) 0 49%, rgba(201,182,255,0.95) 51% 100%); border: 1px solid rgba(11,34,54,0.8); color: var(--accent-ink); font-size: 9px; font-weight: 700; line-height: 10px; white-space: nowrap; overflow: hidden; text-align: center; cursor: pointer; }
+.tr-bar.sel { outline: 2px solid #fff; outline-offset: 1px; }
+.tr-bar.hold { background: linear-gradient(to top right, rgba(124,196,255,0.95) 0 49%, rgba(255,191,120,0.95) 51% 100%); }
+.tr-bar.draft { border: 1.5px dashed var(--accent); background: rgba(124,196,255,0.35); color: #fff; }
 /* Cache de render, embaixo da régua: verde renderizado, laranja pesado (com o botão Renderizar). */
 .cache-bar { position: absolute; bottom: 0; height: 4px; border-radius: 2px; z-index: 2; }
 .cache-bar.ready { background: var(--ok); }
@@ -624,3 +632,12 @@ button.link:hover { text-decoration: underline; }
   .wheel, .wheel .cs-row { width: 100px; }
   .cs-row { grid-template-columns: 70px minmax(40px, 1fr) 34px; }
 }
+
+/* Painel da transição: as miniaturas em grade. */
+.tr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+.tr-pick { display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 6px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text, #e8eef5); font-size: 11.5px; font-weight: 600; cursor: pointer; text-align: center; }
+.tr-pick i { display: block; height: 26px; border-radius: 5px; overflow: hidden; }
+.tr-pick:hover:not(:disabled) { border-color: rgba(169,216,255,0.5); }
+.tr-pick.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.tr-pick:disabled { opacity: 0.45; cursor: default; }
+.hint.warn { color: var(--warn); }

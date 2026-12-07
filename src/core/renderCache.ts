@@ -8,6 +8,7 @@
 
 import type { Clip, MediaItem, Project } from './model';
 import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, voiceClips } from './audio/plan';
+import { transitionSpans, visualExtent } from './transitions';
 
 /** Muda quando o jeito de renderizar muda: os arquivos antigos deixam de valer. */
 export const RENDER_CACHE_VERSION = 1;
@@ -57,12 +58,17 @@ function visibleTracks(p: Project): Set<string> {
   return new Set(p.tracks.filter((t) => !t.hidden).map((t) => t.id));
 }
 
-/** Clipes visíveis que aparecem em algum instante de [a, b). */
+/** Clipes visíveis que aparecem em algum instante de [a, b) (um vídeo de transição aparece também na metade dela fora dele). */
 function clipsIn(p: Project, a: number, b: number, visible = visibleTracks(p)): Clip[] {
   const out: Clip[] = [];
+  const spans = transitionSpans(p).length > 0;
   for (const tr of p.tracks) {
     if (!visible.has(tr.id)) continue;
-    for (const c of p.clips) if (c.trackId === tr.id && c.start < b - EPS && c.start + c.duration > a + EPS) out.push(c);
+    for (const c of p.clips) {
+      if (c.trackId !== tr.id) continue;
+      const [s, e] = spans && c.kind === 'video' ? visualExtent(p, c) : [c.start, c.start + c.duration];
+      if (s < b - EPS && e > a + EPS) out.push(c);
+    }
   }
   return out;
 }
@@ -98,9 +104,14 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
       if (animated(c)) cost += 0.05;
     }
   }
+  // Transição com os dois lados no trecho: dois quadros fora da tela e o shader da mistura.
+  const ids = new Set(clips.map((c) => c.id));
+  const trans = transitionSpans(p).filter((sp) => ids.has(sp.a.id) && ids.has(sp.b.id)).length;
+  cost += 0.3 * trans;
   cost *= p.settings.fps / 30;
   const reasons: string[] = [];
   if (bigVideo) reasons.push('vídeo maior que Full HD sem cópia leve');
+  if (trans) reasons.push(trans > 1 ? `${trans} transições` : 'transição');
   if (videos > 1) reasons.push(`${videos} vídeos ao mesmo tempo`);
   if (shadows > 2) reasons.push(`${shadows} textos com sombra`);
   return { cost: r6(cost), reasons };
@@ -118,6 +129,8 @@ export function pieces(p: Project, decode: DecodeSize, end = projectEnd(p)): Pie
     if (!visible.has(c.trackId)) continue;
     for (const t of [c.start, c.start + c.duration]) if (t > EPS && t < end - EPS) cuts.add(r6(t));
   }
+  // A janela de cada transição é um pedaço à parte (os dois vídeos aparecem só nela).
+  for (const sp of transitionSpans(p)) for (const t of [sp.t0, sp.t1]) if (t > EPS && t < end - EPS) cuts.add(r6(t));
   const sorted = [...cuts].sort((a, b) => a - b);
   const out: Piece[] = [];
   for (let i = 0; i + 1 < sorted.length; i++) {
@@ -183,6 +196,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
   const trackIndex = new Map(p.tracks.map((t, i) => [t.id, i]));
   const hiddenVideo = !!p.tracks.find((t) => t.kind === 'video')?.hidden;
   const visible = visibleTracks(p);
+  const trOut = new Map(transitionSpans(p).map((sp) => [sp.a.id, [sp.type, r6(sp.duration), sp.direction]]));
   // Vídeo de faixa oculta não aparece, mas o som segue as regras da exportação: entra só se a faixa de vídeo está visível.
   const clips = clipsIn(p, a, b, visible).map((c) => {
     const props = Object.fromEntries(
@@ -195,6 +209,9 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       const m = media.get(c.mediaId);
       // A cor que não é número animável (curvas e look) também muda o trecho; o id de uma LUT importada nunca muda de conteúdo.
       const col = c.kind === 'video' && c.color ? { col: c.color } : {};
+      // A transição da emenda do fim (o tipo, a duração que vale e a direção) muda o trecho em volta do corte.
+      const tr = trOut.get(c.id);
+      if (tr) Object.assign(col, { tr });
       return { ...base, in: r6(c.in), m: m ? [m.path, r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };
     }
     return { ...base, text: c.text, style: c.style };

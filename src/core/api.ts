@@ -29,6 +29,8 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
     if (c.fadeOut) out.fadeOut = r3(c.fadeOut);
     // Cor que não é propriedade: o look (pronto ou LUT) e as curvas.
     if (c.kind === 'video' && c.color) out.color = c.color;
+    // Transição na emenda do fim (com o vídeo que começa onde este termina).
+    if (c.kind === 'video' && c.transitionOut) out.transitionOut = c.transitionOut;
   } else {
     out.text = c.text;
     if (!economy) out.style = c.style;
