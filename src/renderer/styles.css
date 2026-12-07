@@ -515,7 +515,7 @@ button.link:hover { text-decoration: underline; }
 .voice-clip.music { background: rgba(185, 160, 255, 0.07); border-color: rgba(185, 160, 255, 0.18); }
 .voice-clip.music.selected { border-color: #c9b6ff; }
 .duck-zone { position: absolute; pointer-events: none; z-index: 1; background: repeating-linear-gradient(135deg, rgba(255, 196, 110, 0.16) 0 6px, transparent 6px 12px); border-top: 2px solid rgba(255, 196, 110, 0.8); }
-.duck-zone span { position: absolute; top: 2px; left: 4px; font-size: 10px; font-weight: 700; color: #ffc46e; white-space: nowrap; }
+.duck-zone span { position: absolute; bottom: 3px; left: 4px; font-size: 10px; font-weight: 700; color: #ffc46e; white-space: nowrap; }
 .music-lane-name { position: absolute; font-size: 11px; font-weight: 600; color: #c9b6ff; z-index: 2; pointer-events: none; }
 .music-section { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
 .music-section h4 { margin: 0 0 8px; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }

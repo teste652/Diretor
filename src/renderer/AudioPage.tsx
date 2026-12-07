@@ -409,7 +409,7 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
     <div className="voice">
       <div className="voice-head">
         <span className="voice-name">Voz</span>
-        {pending > 0 && <span className="hint">Preparando a forma de onda… ({pending === 1 ? '1 vídeo' : `${pending} vídeos`})</span>}
+        {pending > 0 && <span className="hint">Preparando a forma de onda… ({pending === 1 ? '1 arquivo' : `${pending} arquivos`})</span>}
         <span className="spacer" />
         <span className="hint">Zoom</span>
         <input type="range" min={0} max={6} step={0.01} value={Math.log2(zoom)} onChange={(e) => setZoom(2 ** Number(e.target.value))} style={{ width: 120, accentColor: 'var(--accent)' }} data-testid="audio-zoom" />

@@ -2059,6 +2059,8 @@ const duckShown = await page
   .waitForFunction(() => document.querySelectorAll('[data-testid=duck-zone]').length >= 1 && document.querySelector('[data-testid=strip-musica]'), null, { timeout: 60_000 })
   .then(() => true)
   .catch(() => false);
+await page.waitForFunction(() => !document.querySelector('.voice-head .hint'), null, { timeout: 30_000 }).catch(() => {});
+await page.waitForTimeout(300);
 await shot('audio-5-musica');
 // Música no volume da voz (0 dB) e a voz quase muda: o que se mede no MP4 é só a música.
 await ev(() => {
