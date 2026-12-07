@@ -5,6 +5,7 @@ import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type
 import { evalClipProp } from '../core/properties';
 import { hitTest, isActiveAt, layoutText, renderFrame, sourceTime, videoRect, visibleClipsAt } from '../core/render';
 import { GLCompositor } from './glCompositor';
+import { colorize } from './colorPass';
 import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
 import { proxies, useProxies } from './proxies';
@@ -106,7 +107,7 @@ export function compareCompositors(k = 0.5): { gl: string; cpu: string; gpu: str
   const t = playback.get().time;
   const w = Math.max(1, Math.round(p.settings.width * k));
   const h = Math.max(1, Math.round(p.settings.height * k));
-  const opts = { getVideoFrame: (c: VideoClip) => pool.frame(c), scale: k };
+  const opts = { getVideoFrame: (c: VideoClip) => pool.frame(c), scale: k, colorize };
   const a = document.createElement('canvas');
   a.width = w;
   a.height = h;
@@ -117,6 +118,13 @@ export function compareCompositors(k = 0.5): { gl: string; cpu: string; gpu: str
   b.height = h;
   renderFrame(b.getContext('2d')!, p, t, opts);
   return { gl: a.toDataURL('image/png'), cpu: b.toDataURL('image/png'), gpu: g.renderer };
+}
+
+/** Quem quer saber que a prévia desenhou um quadro novo (a tela Cor redesenha o Antes e o Depois). */
+const drawnListeners = new Set<() => void>();
+export function onPreviewDrawn(fn: () => void): () => void {
+  drawnListeners.add(fn);
+  return () => drawnListeners.delete(fn);
 }
 
 // Última sincronização da prévia parada (vídeos posicionados + quadro desenhado).
@@ -184,6 +192,7 @@ export function Preview() {
       getVideoFrame: (c: VideoClip) => pool.frame(c),
       dragOffset: drag.current ? { clipId: drag.current.clipId, dx: drag.current.dx, dy: drag.current.dy } : null,
       scale: k,
+      colorize,
     };
     const cache = playing ? cached.current : null;
     if (cache && cache.el.readyState >= 2) {
@@ -204,6 +213,7 @@ export function Preview() {
       previewState.cacheKey = null;
     }
     if (playing) meter.frame(performance.now(), Math.round(time * p.settings.fps));
+    else for (const fn of drawnListeners) fn();
   }, []);
 
   if (!previewPool.current)

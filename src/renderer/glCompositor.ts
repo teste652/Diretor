@@ -9,20 +9,10 @@
 //
 // Parada, a prévia continua no renderFrame (o mesmo caminho da exportação, quadro
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
+import { resolveColor } from '../core/color/grade';
 import type { CaptionClip, Project, TitleClip } from '../core/model';
 import { drawText, layoutText, type RenderOptions, videoRect, visibleClipsAt } from '../core/render';
-
-const VERT = `
-attribute vec2 a_pos;
-uniform vec4 u_rect; // x, y, largura, altura em pixels do canvas
-uniform vec2 u_size; // tamanho do canvas
-varying vec2 v_uv;
-void main() {
-  vec2 p = u_rect.xy + a_pos * u_rect.zw;
-  vec2 clip = p / u_size * 2.0 - 1.0;
-  gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
-  v_uv = a_pos;
-}`;
+import { compileProgram, GradeProgram, QUAD_VERT } from './colorShader';
 
 const FRAG = `
 precision mediump float;
@@ -59,6 +49,8 @@ export class GLCompositor {
   readonly canvas: HTMLCanvasElement;
   private gl: WebGLRenderingContext;
   private prog: WebGLProgram;
+  /** O programa da cor (tela Cor), criado no primeiro vídeo com cor. null: não compilou nesta placa. */
+  private grade: GradeProgram | null | undefined;
   private loc: { rect: WebGLUniformLocation; size: WebGLUniformLocation; alpha: WebGLUniformLocation };
   private videoTex = new WeakMap<object, WebGLTexture>();
   private sprites = new Map<string, Sprite>();
@@ -84,26 +76,15 @@ export class GLCompositor {
   private constructor(canvas: HTMLCanvasElement, gl: WebGLRenderingContext) {
     this.canvas = canvas;
     this.gl = gl;
-    const sh = (type: number, src: string) => {
-      const s = gl.createShader(type)!;
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? 'shader');
-      return s;
-    };
-    const prog = gl.createProgram()!;
-    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT));
-    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) ?? 'programa');
+    const prog = compileProgram(gl, QUAD_VERT, FRAG);
     this.prog = prog;
     gl.useProgram(prog);
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
-    const aPos = gl.getAttribLocation(prog, 'a_pos');
-    gl.enableVertexAttribArray(aPos);
-    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    // a_pos é a posição 0 em todos os programas (compileProgram).
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.loc = { rect: gl.getUniformLocation(prog, 'u_rect')!, size: gl.getUniformLocation(prog, 'u_size')!, alpha: gl.getUniformLocation(prog, 'u_alpha')! };
     gl.enable(gl.BLEND);
     // Tudo com alfa pré-multiplicado, como o canvas comum compõe.
@@ -176,6 +157,19 @@ export class GLCompositor {
     return sp;
   }
 
+  private gradeProgram(): GradeProgram | null {
+    if (this.grade === undefined) {
+      try {
+        this.grade = new GradeProgram(this.gl);
+      } catch (e) {
+        console.warn('Cor na prévia tocando indisponível:', e);
+        this.grade = null;
+      }
+      this.gl.useProgram(this.prog);
+    }
+    return this.grade;
+  }
+
   /**
    * Compõe o quadro do tempo `t` no canvas da placa, em `width`×`height` (o
    * projeto vezes `opts.scale`). Devolve false se não conseguiu (contexto perdido).
@@ -213,7 +207,16 @@ export class GLCompositor {
         } catch {
           continue;
         }
-        this.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity);
+        const u = resolveColor(p, c, t);
+        if (u) {
+          // Vídeo com cor: o mesmo retângulo, pelo shader da cor (as mesmas contas do canvas comum e da exportação).
+          const g = this.gradeProgram();
+          if (!g) return false;
+          g.use(u, [width, height]);
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          g.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity);
+          gl.useProgram(this.prog);
+        } else this.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity);
       } else {
         const L = layoutText(this.measure, p, c, t, opts.dragOffset);
         if (L.opacity <= 0 || L.scale <= 0) continue;
@@ -233,6 +236,7 @@ export class GLCompositor {
 
   dispose(): void {
     const gl = this.gl;
+    this.grade?.dispose();
     for (const sp of this.sprites.values()) gl.deleteTexture(sp.tex);
     this.sprites.clear();
     gl.getExtension('WEBGL_lose_context')?.loseContext();

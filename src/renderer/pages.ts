@@ -3,13 +3,14 @@
 // (Áudio, Cor, Motion 3D) entram nesta lista com o atalho que já está reservado para elas.
 import { useSyncExternalStore } from 'react';
 
-export type PageId = 'midia' | 'editar' | 'audio' | 'exportar';
+export type PageId = 'midia' | 'editar' | 'audio' | 'cor' | 'exportar';
 
 export const PAGES: { id: PageId; label: string; /** Shift + este número. */ key: number; hint: string }[] = [
   { id: 'midia', label: 'Mídia e Baixar', key: 1, hint: 'Baixar vídeos da internet e ver a mídia do projeto' },
   { id: 'editar', label: 'Editar', key: 2, hint: 'Prévia, linha do tempo e propriedades' },
   { id: 'audio', label: 'Áudio', key: 3, hint: 'Forma de onda da voz, volume do projeto (LUFS) e mixer' },
-  // Reservados: Cor (Shift+4), Motion 3D (Shift+5).
+  { id: 'cor', label: 'Cor', key: 4, hint: 'Cor de cada clipe: looks, básico, rodas, curvas e medidores' },
+  // Reservado: Motion 3D (Shift+5).
   { id: 'exportar', label: 'Exportar', key: 6, hint: 'Formatos para cada rede, fila e como fica no celular' },
 ];
 

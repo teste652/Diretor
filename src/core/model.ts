@@ -2,7 +2,8 @@
 // .diretor.json, para o histórico de desfazer e (resumido) para o Claude.
 
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
-import { sortedKeyframes } from './properties';
+import { PROPS, sortedKeyframes } from './properties';
+import { latticeOk } from './color/cube';
 
 export type Easing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'hold';
 export const EASINGS: Easing[] = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'hold'];
@@ -64,8 +65,24 @@ interface MediaClipBase extends ClipBase {
   fadeOut: number;
 }
 
+/** Ponto de uma curva de cor: [entrada, saída], de 0 a 1. */
+export type CurvePoint = [number, number];
+/** Curvas da tela Cor: a geral e uma por canal (sem a curva, reta). */
+export type ColorCurves = Partial<Record<'master' | 'r' | 'g' | 'b', CurvePoint[]>>;
+
+/**
+ * Cor do clipe que não é número animável: as curvas e o look (pronto ou LUT .cube do projeto).
+ * Os controles numéricos (temperatura, contraste, rodas...) são propriedades em `props`.
+ */
+export interface ClipColor {
+  curves?: ColorCurves;
+  /** Look: id de um look pronto (cinema, quente...) ou de uma LUT do projeto; intensidade de 0 a 100. */
+  look?: { id: string; amount: number };
+}
+
 export interface VideoClip extends MediaClipBase {
   kind: 'video';
+  color?: ClipColor;
 }
 
 /** Som sem imagem (música, locução) numa faixa de áudio. */
@@ -103,6 +120,16 @@ export interface MediaItem {
   width: number;
   height: number;
   hasAudio: boolean;
+}
+
+/** LUT 3D importada de um .cube (o arquivo não é preciso depois: a grade fica no projeto). */
+export interface LutItem {
+  id: string;
+  name: string;
+  /** Pontos por eixo (33). */
+  size: number;
+  /** RGB 8 bits, vermelho mais rápido, em base64. */
+  data: string;
 }
 
 export interface Track {
@@ -154,6 +181,8 @@ export interface Project {
   tracks: Track[];
   clips: Clip[];
   audio: ProjectAudio;
+  /** LUTs importadas (tela Cor). */
+  luts?: LutItem[];
 }
 
 let idCounter = 0;
@@ -317,7 +346,9 @@ export function parseProject(json: unknown): Project {
     const tk = trackKindOf(kind);
     const track = tracks.find((t) => t.id === c.trackId && t.kind === tk) ?? tracks.find((t) => t.kind === tk)!;
     const props: Record<string, AnimProp> = {};
-    for (const name of PROP_NAMES[kind]) {
+    // As de cor só existem quando mudaram (sem elas, vale o padrão).
+    const sparse = PROPS.filter((d) => d.sparse && d.kinds.includes(kind) && c.props?.[d.name] && typeof c.props[d.name] === 'object').map((d) => d.name);
+    for (const name of [...PROP_NAMES[kind], ...sparse]) {
       const ap = c.props?.[name];
       const keyframes: Keyframe[] = Array.isArray(ap?.keyframes)
         ? ap.keyframes
@@ -331,7 +362,7 @@ export function parseProject(json: unknown): Project {
             }))
         : [];
       // Projeto de antes do motor de áudio: o volume era um número de 0 a 1 no clipe.
-      const fallback = name === 'volume' && !ap && typeof c.volume === 'number' ? linToDb(Math.min(1, Math.max(0, c.volume))) : PROP_DEFAULT[name];
+      const fallback = name === 'volume' && !ap && typeof c.volume === 'number' ? linToDb(Math.min(1, Math.max(0, c.volume))) : (PROP_DEFAULT[name] ?? 0);
       props[name] = { value: num(ap?.value, fallback), keyframes: sortedKeyframes(keyframes) };
     }
     const base = { id: c.id, trackId: track.id, name: str(c.name, ''), start, duration, props };
@@ -339,7 +370,9 @@ export function parseProject(json: unknown): Project {
       if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);
       const fade = (v: unknown) => Math.min(duration / 2, Math.max(0, num(v, 0)));
       const mc = { ...base, mediaId: c.mediaId as string, in: Math.max(0, num(c.in, 0)), muted: c.muted === true, fadeIn: fade(c.fadeIn), fadeOut: fade(c.fadeOut) };
-      return kind === 'video' ? ({ ...mc, kind } satisfies VideoClip) : ({ ...mc, kind } satisfies AudioClip);
+      if (kind === 'audio') return { ...mc, kind } satisfies AudioClip;
+      const color = normalizeColor(c.color);
+      return { ...mc, kind, ...(color ? { color } : {}) } satisfies VideoClip;
     }
     const text = str(c.text, '');
     if (kind === 'title') return { ...base, kind, text, style: normalizeStyle(c.style, defaultTitleStyle()) } satisfies TitleClip;
@@ -347,6 +380,11 @@ export function parseProject(json: unknown): Project {
     return { ...base, kind, text, preset, style: normalizeStyle(c.style, captionStyleForPreset(preset)) } satisfies CaptionClip;
   });
 
+  const luts: LutItem[] = Array.isArray(p.luts)
+    ? p.luts
+        .filter((l: any) => l && typeof l.id === 'string' && l.id && latticeOk(l.size, l.data))
+        .map((l: any) => ({ id: l.id, name: str(l.name, 'LUT') || 'LUT', size: l.size, data: l.data }))
+    : [];
   return {
     schema: 'diretor.project',
     version: 1,
@@ -366,5 +404,30 @@ export function parseProject(json: unknown): Project {
         depthDb: Math.min(-3, Math.max(-24, num(p.audio?.duck?.depthDb, DEFAULT_DUCK.depthDb))),
       },
     },
+    ...(luts.length ? { luts } : {}),
   };
+}
+
+/** Curva válida: 2 a 8 pontos de 0 a 1, com a entrada sempre crescendo. */
+export function curveOk(pts: unknown): pts is CurvePoint[] {
+  if (!Array.isArray(pts) || pts.length < 2 || pts.length > 8) return false;
+  let last = -1;
+  for (const pt of pts) {
+    if (!Array.isArray(pt) || pt.length !== 2 || !pt.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1)) return false;
+    if (pt[0] <= last + 1e-4) return false;
+    last = pt[0];
+  }
+  return true;
+}
+
+function normalizeColor(raw: any): ClipColor | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const out: ClipColor = {};
+  if (raw.curves && typeof raw.curves === 'object') {
+    const curves: ColorCurves = {};
+    for (const ch of ['master', 'r', 'g', 'b'] as const) if (curveOk(raw.curves[ch])) curves[ch] = raw.curves[ch].map((pt: CurvePoint) => [pt[0], pt[1]]);
+    if (Object.keys(curves).length) out.curves = curves;
+  }
+  if (raw.look && typeof raw.look.id === 'string' && raw.look.id) out.look = { id: raw.look.id, amount: Math.min(100, Math.max(0, num(raw.look.amount, 100))) };
+  return out.curves || out.look ? out : null;
 }

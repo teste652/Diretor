@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import { colorSummary } from '../core/color/grade';
 import { type CaptionPreset, type Clip, EASINGS, type Easing, findClip } from '../core/model';
 import { ANIMATION_PRESETS, type AnimationPreset, CAPTION_PRESETS, type TrimEdge, clampTrimDelta } from '../core/operations';
-import { clipLocalTime, keyframeGroups, propAtPlayhead, propDef, propsForKind } from '../core/properties';
+import { clipLocalTime, editorPropsForKind, keyframeGroups, propAtPlayhead, propDef, propsForKind } from '../core/properties';
+import { pages } from './pages';
 import { draftTime, playback, session, useCompare, usePlayback, useSession } from './store';
 import { ColorField, NumberField, TextField, run } from './ui';
 
@@ -76,11 +78,22 @@ export function Inspector() {
           </div>
         </>
       )}
+      {c.kind === 'video' && (
+        <div className="field">
+          <label title="Looks, temperatura, rodas e curvas ficam na tela Cor (Shift+4)">Cor</label>
+          <div className="row">
+            <span className="hint" data-testid="clip-color-summary">{colorSummary(c, s.view) || 'sem cor'}</span>
+            <button className="btn" onClick={() => pages.set('cor')} data-testid="open-color">
+              Abrir na tela Cor
+            </button>
+          </div>
+        </div>
+      )}
       {(c.kind === 'title' || c.kind === 'caption') && <StyleSection clip={c} set={set} />}
 
       <div className="section">
         <h4>Animação · {local.toFixed(2)}s do clipe</h4>
-        {propsForKind(c.kind).map((d) => {
+        {editorPropsForKind(c.kind).map((d) => {
           const ap = c.props[d.name];
           // Valor e ponto do mesmo instante (o que a prévia mostra; com dois grupos no mesmo tempo, o último).
           const { value, keyframe: kfHere } = propAtPlayhead(c, d.name, t);

@@ -1740,8 +1740,9 @@ await ev(() => window.__diretor.playback.set({ playing: true }));
 const drawnBy = [];
 for (let i = 0; i < 40 && (await ev(() => window.__diretor.playback.get().playing)); i++) {
   await page.waitForTimeout(100);
-  const [tt, by] = await ev(() => [window.__diretor.playback.get().time, window.__diretor.previewState.drawnBy]);
-  drawnBy.push(`${tt.toFixed(1)}:${by}`);
+  // Só conta o que foi desenhado tocando (no fim do projeto a prévia para e desenha parada).
+  const [tt, by, still] = await ev(() => [window.__diretor.playback.get().time, window.__diretor.previewState.drawnBy, window.__diretor.playback.get().playing]);
+  if (still) drawnBy.push(`${tt.toFixed(1)}:${by}`);
   if (i === 14) await shot('cache-3-tocando');
 }
 await ev(() => window.__diretor.playback.set({ playing: false }));
@@ -2104,6 +2105,298 @@ check(
   playingAudio.playing && playingAudio.t > 0.2 && Math.abs(clicked - 2.5) < 0.3,
   JSON.stringify({ tocando: playingAudio, clique: clicked.toFixed(2) }),
 );
+await page.click('[data-testid=page-editar]');
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
+// ---------- Tela Cor (Shift+4): looks, básico, rodas, curvas, LUT e medidores ----------
+// Projeto novo 640x360: um quadro parado do testsrc2 (3 s) e barras de cor (2 s), com um título por cima.
+// Imagens paradas: o quadro da prévia e o da exportação são o mesmo, sem depender do quadro exato.
+const corStill = join(out, 'cor quadro.png');
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-frames:v', '1', corStill]);
+const corA = join(out, 'cor testsrc.mp4');
+const corB = join(out, 'cor barras.mp4');
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-loop', '1', '-i', corStill, '-t', '3', '-r', '30', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', corA]);
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'smptehdbars=size=640x360:rate=30:duration=2', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', corB]);
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.luts = [];
+  p.settings = { width: 640, height: 360, fps: 30 };
+  d.session.load(p, null);
+});
+await ev((f) => window.__diretor.importPaths(f), [corA, corB]);
+await ev(() => window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', text: 'COR', start: 0, duration: 5, style: { fontSize: 48 } } }]));
+const corClips = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start).map((c) => c.id));
+await ev(() => document.activeElement?.blur?.());
+await page.keyboard.press('Shift+Digit4');
+const onColor = await page
+  .waitForSelector('[data-testid=color-after]', { timeout: 10_000 })
+  .then(() => ev(() => window.__diretor.pages.get() === 'cor'))
+  .catch(() => false);
+check('Shift+4 abre a tela Cor com o Antes e o Depois', onColor && corClips.length === 2);
+await ev(() => window.__diretor.playback.seek(1));
+await settled();
+// Diferença média (0 a 255) entre o Antes e o Depois, numa amostra de 64x36.
+const beforeAfterDiff = () =>
+  ev(() => {
+    const get = (id) => {
+      const c = document.querySelector(`[data-testid=${id}]`);
+      if (!c || !c.width) return null;
+      const t = document.createElement('canvas');
+      t.width = 64;
+      t.height = 36;
+      const g = t.getContext('2d');
+      g.drawImage(c, 0, 0, 64, 36);
+      return g.getImageData(0, 0, 64, 36).data;
+    };
+    const a = get('color-before');
+    const b = get('color-after');
+    if (!a || !b) return -1;
+    let s = 0;
+    for (let i = 0; i < a.length; i += 4) s += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+    return s / (a.length / 4) / 3;
+  });
+// A cor de um clipe, com as chaves em ordem (para comparar dois clipes pelo texto).
+const colorOf = (id) =>
+  ev((i) => {
+    const c = window.__diretor.session.view.clips.find((x) => x.id === i);
+    const sorted = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, sorted(o[k])])) : o);
+    const props = Object.fromEntries(Object.entries(c.props).filter(([k]) => /^(temperature|tint|exposure|contrast|highlights|shadows|saturation|vibrance|wheel)/.test(k)).map(([k, v]) => [k, v.value]));
+    return sorted({ props, color: c.color ?? null });
+  }, id);
+const waitDiff = async (cond) => {
+  let d = -1;
+  for (let i = 0; i < 40; i++) {
+    d = await beforeAfterDiff();
+    if (cond(d)) return d;
+    await page.waitForTimeout(100);
+  }
+  return d;
+};
+const neutralDiff = await waitDiff((d) => d >= 0 && d < 0.5);
+check('sem cor, o Antes e o Depois são o mesmo quadro', neutralDiff >= 0 && neutralDiff < 0.5, `diferença ${neutralDiff.toFixed(2)}`);
+
+// Um clique no look Cinema: vai para o clipe do meio da agulha (o primeiro), com 100%, e o Depois muda.
+await page.click('[data-testid=look-cinema]');
+const afterLook = await colorOf(corClips[0]);
+const lookDiff = await waitDiff((d) => d > 3);
+const lookLabel = await ev(() => window.__diretor.session.past.at(-1)?.label);
+check('clicar no look Cinema põe o look no clipe e o Depois muda', afterLook.color?.look?.id === 'cinema' && afterLook.color.look.amount === 100 && lookDiff > 3 && lookLabel === 'Look Cinema', `${lookLabel}; diferença ${lookDiff.toFixed(1)}`);
+
+// Setas num controle em foco: ajustam o controle (não andam a agulha); cada soltura grava.
+const tBeforeKeys = await ev(() => window.__diretor.playback.get().time);
+await page.focus('[data-testid=color-temperature]');
+for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+await ev(() => document.activeElement?.blur?.());
+const tempNow = (await colorOf(corClips[0])).props.temperature;
+const tAfterKeys = await ev(() => window.__diretor.playback.get().time);
+check('setas na Temperatura em foco: +5, e a agulha fica parada', tempNow === 5 && Math.abs(tAfterKeys - tBeforeKeys) < 1e-6, `temperatura ${tempNow}; agulha ${tBeforeKeys} → ${tAfterKeys}`);
+
+// Mais ajustes (como faria o Claude ou um atalho): básico e rodas.
+await ev((id) => window.__diretor.session.dispatch([{ op: 'setColor', clipIds: [id], set: { temperature: 14, saturation: 22, contrast: 12, shadows: 10, wheelHighsX: -18, wheelHighsY: 12, wheelShadowsX: 16 } }], 'Ajustes do teste'), corClips[0]);
+await waitDiff((d) => d > 3);
+await page.waitForTimeout(300);
+await shot('cor-1-look-cinema');
+
+// Os medidores desenham a imagem do Depois (pixels acesos em cada um).
+const scopeInk = await ev(() =>
+  ['scope-wave', 'scope-vector', 'scope-hist'].map((id) => {
+    const c = document.querySelector(`[data-testid=${id}]`);
+    if (!c || !c.width) return 0;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let lit = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 120) lit++;
+    return lit / (d.length / 4);
+  }),
+);
+check('forma de onda, vetorscópio e histograma desenham o Depois', scopeInk.every((x) => x > 0.01), scopeInk.map((x) => `${(x * 100).toFixed(1)}%`).join(' / '));
+
+// A cor na placa de vídeo (shader) é a mesma do processador (a conta de referência).
+const corGlOn = await ev(() => window.__diretor.colorActions.colorPass.usesGl());
+const corPng = async (name, cpu, withColor = true) => {
+  const r = await ev(
+    ([c, w]) => {
+      const a = window.__diretor.colorActions;
+      a.colorPass.forceCpu = c;
+      const url = a.frame(1, w);
+      const by = a.colorPass.last;
+      a.colorPass.forceCpu = false;
+      return { url, by };
+    },
+    [cpu, withColor],
+  );
+  const png = join(out, name);
+  writeFileSync(png, Buffer.from(r.url.split(',')[1], 'base64'));
+  return { png, by: r.by };
+};
+const corGl = await corPng('cor-placa.png', false);
+const corCpu = await corPng('cor-processador.png', true);
+const corNone = await corPng('cor-sem-cor.png', false, false);
+if (corGlOn) {
+  const db = psnr(corGl.png, corCpu.png);
+  check('a cor na placa de vídeo é a mesma do processador', corGl.by === 'gl' && corCpu.by === 'cpu' && db > 38, `${db.toFixed(1)} dB (${corGl.by} × ${corCpu.by})`);
+  // Num degradê com todas as cores (o quadro do teste tem muita cor chapada), a mesma cor do clipe nas duas contas.
+  const ramp = await ev(() => {
+    const a = window.__diretor.colorActions;
+    const cp = a.colorPass;
+    let U = null;
+    const orig = cp.apply;
+    cp.apply = (u, src, w, h) => ((U = u), orig.call(cp, u, src, w, h));
+    a.frame(0.25);
+    cp.apply = orig;
+    const W = 512;
+    const H = 256;
+    const src = new OffscreenCanvas(W, H);
+    const img = src.getContext('2d').createImageData(W, H);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        img.data.set([x / 2, y, (x * 7 + y * 3) % 256, 255], i);
+      }
+    src.getContext('2d').putImageData(img, 0, 0);
+    const pass = (cpu) => {
+      cp.forceCpu = cpu;
+      const o = cp.apply(U, src, W, H);
+      cp.forceCpu = false;
+      return { d: o.getContext('2d').getImageData(0, 0, W, H).data.slice(), by: cp.last };
+    };
+    const g = pass(false);
+    const c = pass(true);
+    let max = 0;
+    let off = 0;
+    for (let i = 0; i < g.d.length; i += 4)
+      for (let k = 0; k < 3; k++) {
+        const d = Math.abs(g.d[i + k] - c.d[i + k]);
+        if (d) off++;
+        max = Math.max(max, d);
+      }
+    return { by: `${g.by} × ${c.by}`, max, share: off / (W * H * 3) };
+  });
+  check('num degradê com todas as cores, placa e processador diferem no máximo 1 nível', ramp.by === 'gl × cpu' && ramp.max <= 2 && ramp.share < 0.02, `${ramp.by}: máximo ${ramp.max}, ${(ramp.share * 100).toFixed(2)}% dos valores`);
+} else skip('cor na placa de vídeo igual à do processador', 'sem WebGL neste sistema');
+
+// Tocando, o compositor da placa aplica a mesma cor que o canvas comum (o da exportação).
+const corBoth = await ev(() => window.__diretor.compareCompositors(1));
+if (corBoth) {
+  const glPng = join(out, 'cor-compositor-placa.png');
+  const cpuPng = join(out, 'cor-compositor-canvas.png');
+  writeFileSync(glPng, Buffer.from(corBoth.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(corBoth.cpu.split(',')[1], 'base64'));
+  const db = psnr(glPng, cpuPng);
+  const vsNone = psnr(glPng, corNone.png);
+  check('tocando, o compositor da placa mostra a mesma cor do quadro parado', db > 33 && vsNone < db - 8, `${db.toFixed(1)} dB (sem cor: ${vsNone.toFixed(1)} dB)`);
+} else skip('compositor da placa com cor', 'sem WebGL neste sistema');
+
+// Exportar: o MP4 sai com a cor da prévia (e não sem ela).
+const corOut = join(out, 'cor exportada.mp4');
+const corExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), corOut);
+const corExpPng = join(out, 'cor-exportada-q30.png');
+if (corExp?.ok !== false && existsSync(corOut)) frameOf(corOut, 30, corExpPng);
+const expVsColor = existsSync(corExpPng) ? psnr(corExpPng, corCpu.png) : 0;
+const expVsNone = existsSync(corExpPng) ? psnr(corExpPng, corNone.png) : 0;
+check('a exportação sai com a mesma cor da prévia', expVsColor > 30 && expVsNone < expVsColor - 6, `prévia com cor ${expVsColor.toFixed(1)} dB; sem cor ${expVsNone.toFixed(1)} dB`);
+
+// Curvas: arrastar a partir da diagonal põe um ponto e clareia os meios-tons.
+await page.click('[data-testid=toggle-curves]');
+const curveBox = await page.locator('[data-testid=curve-canvas]').boundingBox();
+if (curveBox) {
+  await page.mouse.move(curveBox.x + curveBox.width * 0.3, curveBox.y + curveBox.height * 0.7);
+  await page.mouse.down();
+  await page.mouse.move(curveBox.x + curveBox.width * 0.3, curveBox.y + curveBox.height * 0.6, { steps: 4 });
+  await page.mouse.move(curveBox.x + curveBox.width * 0.3, curveBox.y + curveBox.height * 0.55, { steps: 4 });
+  await page.mouse.up();
+}
+const master = (await colorOf(corClips[0])).color?.curves?.master ?? [];
+check('curva geral: um ponto novo, levantado', master.length === 3 && master[1][1] > master[1][0] + 0.1, JSON.stringify(master));
+await page.waitForTimeout(300);
+await shot('cor-2-curvas');
+await page.click('[data-testid=toggle-curves]');
+
+// Importar um .cube (um negativo 2x2x2): vira um look do projeto, no clipe, em um passo só (Ctrl+Z tira os dois).
+const negCube = ['TITLE "Negativo"', 'LUT_3D_SIZE 2'];
+for (let b = 0; b < 2; b++) for (let g = 0; g < 2; g++) for (let r = 0; r < 2; r++) negCube.push(`${1 - r} ${1 - g} ${1 - b}`);
+const cubeOk = await ev((t) => window.__diretor.colorActions.importCubeText('negativo.cube', t), negCube.join('\n'));
+const cubeState = await ev((id) => {
+  const s = window.__diretor.session;
+  const c = s.project.clips.find((x) => x.id === id);
+  return { luts: (s.project.luts ?? []).map((l) => ({ id: l.id, name: l.name, size: l.size })), look: c.color?.look ?? null, label: s.past.at(-1)?.label };
+}, corClips[0]);
+const lutTile = cubeState.luts[0] ? await page.isVisible(`[data-testid=look-${cubeState.luts[0].id}]`) : false;
+await page.waitForTimeout(400);
+await shot('cor-3-lut-importada');
+check(
+  'importar .cube: a LUT entra no projeto e no clipe, com o quadrinho dela',
+  cubeOk && cubeState.luts.length === 1 && cubeState.luts[0].name === 'Negativo' && cubeState.luts[0].size === 33 && cubeState.look?.id === cubeState.luts[0].id && lutTile && cubeState.label === 'Importar LUT Negativo',
+  JSON.stringify(cubeState),
+);
+await page.keyboard.press('Control+z');
+const cubeUndone = await ev((id) => {
+  const s = window.__diretor.session;
+  return { luts: (s.project.luts ?? []).length, look: s.project.clips.find((x) => x.id === id).color?.look?.id ?? null };
+}, corClips[0]);
+const badCube = await ev(() => window.__diretor.colorActions.importCubeText('ruim.cube', 'LUT_1D_SIZE 2\n0 0 0\n1 1 1'));
+const badToast = await page.textContent('.toast.error').catch(() => '');
+check('Ctrl+Z tira a LUT e volta ao Cinema; .cube 1D é recusado com aviso', cubeUndone.luts === 0 && cubeUndone.look === 'cinema' && badCube === false && /1D|3D/.test(badToast ?? ''), `${JSON.stringify(cubeUndone)} · ${badToast}`);
+
+// Copiar e colar a cor, "Sem cor" e "Pôr este look em todos" (e Ctrl+Z volta).
+await page.click('[data-testid=strip-1]');
+await page.click('[data-testid=color-copy]');
+await page.click('[data-testid=strip-2]');
+await page.click('[data-testid=color-paste]');
+const colA = await colorOf(corClips[0]);
+const colB = await colorOf(corClips[1]);
+const pasted = JSON.stringify(colA) === JSON.stringify(colB);
+await page.click('[data-testid=color-reset]');
+const resetB = await colorOf(corClips[1]);
+await page.click('[data-testid=strip-1]');
+await page.click('[data-testid=color-all]');
+const allB = await colorOf(corClips[1]);
+await ev(() => document.activeElement?.blur?.());
+await page.keyboard.press('Control+z');
+const undoAll = await colorOf(corClips[1]);
+check(
+  'copiar e colar a cor, Sem cor, Pôr em todos e Ctrl+Z',
+  pasted && Object.keys(resetB.props).length === 0 && resetB.color === null && JSON.stringify(allB) === JSON.stringify(colA) && undoAll.color === null,
+  JSON.stringify({ colado: pasted, semCor: resetB, todos: JSON.stringify(allB) === JSON.stringify(colA), desfeito: undoAll.color }),
+);
+
+// O Claude propõe um look para todos: fica em rascunho (o projeto não muda); o Antes mostra o projeto sem o rascunho.
+const corCtx = await tool('get_context');
+const corProp = await tool('propose_edit', {
+  requestId: 'e2e-cor',
+  baseRevision: corCtx.revision,
+  title: 'Look Vintage em todos',
+  summary: 'Vintage a 60% em todos os vídeos e um pouco mais quente.',
+  steps: [{ label: 'Vintage em todos', ops: [{ op: 'setColor', clipIds: 'all', look: { id: 'vintage', amount: 60 }, set: { temperature: 8 }, relative: true }] }],
+});
+await page.waitForSelector('[data-testid=discard]', { timeout: 10_000 }).catch(() => null);
+const corDraft = await ev((ids) => {
+  const s = window.__diretor.session;
+  const look = (p, id) => p.clips.find((c) => c.id === id).color?.look?.id ?? null;
+  return { saved: ids.map((id) => look(s.project, id)), draft: ids.map((id) => look(s.view, id)), caption: document.querySelector('.color-compare')?.textContent ?? '' };
+}, corClips);
+await page.waitForTimeout(500);
+await shot('cor-4-rascunho-do-claude');
+check(
+  'o Claude propõe a cor em rascunho: o projeto não muda e o Antes é o projeto sem o rascunho',
+  corProp.status === 'active' && corDraft.saved[0] === 'cinema' && corDraft.saved[1] === null && corDraft.draft.every((x) => x === 'vintage') && /sem o rascunho/.test(corDraft.caption),
+  JSON.stringify({ ...corDraft, proposta: corProp.status ?? corProp }),
+);
+await page.click('[data-testid=discard]');
+const corDiscarded = await ev((id) => window.__diretor.session.view.clips.find((c) => c.id === id).color?.look?.id ?? null, corClips[0]);
+check('descartar o rascunho volta a cor de antes', corDiscarded === 'cinema', corDiscarded);
+
+// Na tela Editar, o clipe mostra um resumo da cor e um botão que abre a tela Cor.
+await page.click('[data-testid=page-editar]');
+await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), corClips[0]);
+const corSummary = await page.textContent('[data-testid=clip-color-summary]', { timeout: 5000 }).catch(() => '');
+await page.click('[data-testid=open-color]').catch(() => undefined);
+const backToColor = await ev(() => window.__diretor.pages.get());
+check('Editar: resumo da cor do clipe e botão para a tela Cor', /Cinema 100%/.test(corSummary ?? '') && /ajustes/.test(corSummary ?? '') && /curvas/.test(corSummary ?? '') && backToColor === 'cor', `${corSummary} → ${backToColor}`);
 await page.click('[data-testid=page-editar]');
 await ev(() => {
   window.__diretor.session.dirty = false;
