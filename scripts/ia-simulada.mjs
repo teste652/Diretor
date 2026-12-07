@@ -46,16 +46,22 @@ if (codex) {
   images = msg.message.content.filter((c) => c.type === 'image').length;
 }
 const session = resume ?? `sim-${randomUUID()}`;
+// Como o Claude Code de verdade: o apelido do --model vira o nome completo do modelo, informado no início e em cada resposta.
+const MODELOS = { default: 'claude-opus-5-5', opus: 'claude-opus-5-5', fable: 'claude-fable-5-2', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' };
+const model = codex ? undefined : (MODELOS[valueOf('--model') ?? 'default'] ?? valueOf('--model'));
 if (process.env.DIRETOR_IA_LOG) appendFileSync(process.env.DIRETOR_IA_LOG, JSON.stringify({ codex, text, images, resume, args: argv, server }) + '\n');
 
-const say = (t) => (codex ? out({ type: 'item.completed', item: { id: randomUUID(), type: 'agent_message', text: t } }) : out({ type: 'assistant', message: { content: [{ type: 'text', text: t }] }, session_id: session }));
+const say = (t) =>
+  codex
+    ? out({ type: 'item.completed', item: { id: randomUUID(), type: 'agent_message', text: t } })
+    : out({ type: 'assistant', message: { model, content: [{ type: 'text', text: t }] }, session_id: session });
 const finish = (ok, error) => {
   if (codex) out(ok ? { type: 'turn.completed', usage: {} } : { type: 'turn.failed', error: { message: error } });
   else out({ type: 'result', subtype: 'success', is_error: !ok, result: ok ? '' : error, session_id: session });
 };
 
 if (codex) out({ type: 'thread.started', thread_id: session });
-else out({ type: 'system', subtype: 'init', session_id: session, tools: [], mcp_servers: [{ name: 'diretor', status: 'connected' }] });
+else out({ type: 'system', subtype: 'init', session_id: session, model, tools: [], mcp_servers: [{ name: 'diretor', status: 'connected' }] });
 
 if (/erro-login/.test(text)) {
   // Como os programas de verdade: o Claude Code manda o erro também como uma "resposta" sintética,
@@ -74,7 +80,7 @@ if (/demorar/.test(text)) {
 const client = new Client({ name: codex ? 'codex-simulado' : 'claude-simulado', version: '1' });
 await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env: { ...process.env, ...server.env } }));
 const tool = async (name, args = {}) => {
-  if (!codex) out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: randomUUID(), name: `mcp__diretor__${name}`, input: args }] }, session_id: session });
+  if (!codex) out({ type: 'assistant', message: { model, content: [{ type: 'tool_use', id: randomUUID(), name: `mcp__diretor__${name}`, input: args }] }, session_id: session });
   else out({ type: 'item.started', item: { id: randomUUID(), type: 'mcp_tool_call', server: 'diretor', tool: name, status: 'in_progress' } });
   return JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
 };

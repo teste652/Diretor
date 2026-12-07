@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { AiEvent, AiImage, AiKind } from '../main/assistant';
+import type { Effort } from '../shared/aiModels';
 import type { ConfigState, ConnectResult, McpEntry } from '../main/claudeDesktop';
 
 const api = {
@@ -31,9 +32,17 @@ const api = {
     return () => ipcRenderer.removeListener('bridge:cancel', h);
   },
   /** Onde estão o Claude Code e o Codex neste computador (null = não instalado). */
-  aiStatus: (): Promise<{ claude: string | null; codex: string | null; platform: string }> => ipcRenderer.invoke('ai:status'),
-  aiSend: (msg: { id: string; kind: AiKind; text: string; sessionId?: string; images?: AiImage[] }): Promise<{ ok?: boolean; path?: string; error?: string }> =>
-    ipcRenderer.invoke('ai:send', msg),
+  aiStatus: (): Promise<{ claude: string | null; codex: string | null; platform: string; codexModel?: string | null }> => ipcRenderer.invoke('ai:status'),
+  /** model e effort: os da lista do chat (src/shared/aiModels.ts); o resto é ignorado. */
+  aiSend: (msg: {
+    id: string;
+    kind: AiKind;
+    text: string;
+    sessionId?: string;
+    images?: AiImage[];
+    model?: string;
+    effort?: Effort;
+  }): Promise<{ ok?: boolean; path?: string; error?: string }> => ipcRenderer.invoke('ai:send', msg),
   aiStop: (id: string): Promise<void> => ipcRenderer.invoke('ai:stop', id),
   aiTerminal: (kind: AiKind, action: 'install' | 'login'): Promise<{ ok?: boolean; error?: string }> => ipcRenderer.invoke('ai:terminal', { kind, action }),
   onAiEvent: (fn: (msg: { id: string; ev: AiEvent }) => void) => {

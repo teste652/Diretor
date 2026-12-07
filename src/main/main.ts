@@ -6,8 +6,9 @@ import { basename, dirname, extname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { buildFfmpegArgs, parseFfmpegProbe } from '../core/export';
 import type { Project } from '../core/model';
+import type { Effort } from '../shared/aiModels';
 import { bridgeFilePath } from '../shared/paths';
-import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, findCli, runAssistant, terminalScript } from './assistant';
+import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexConfiguredModel, findCli, runAssistant, terminalScript } from './assistant';
 import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
 import { type MoveResult, moveIntoPlace } from './replace';
@@ -545,11 +546,20 @@ function aiDir(): string {
 const aiRuns = new Map<string, { stop: () => void }>();
 const IMAGE_EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
 
-ipcMain.handle('ai:status', () => ({ claude: findCli('claude')?.path ?? null, codex: findCli('codex')?.path ?? null, platform: process.platform }));
+ipcMain.handle('ai:status', () => ({
+  claude: findCli('claude')?.path ?? null,
+  codex: findCli('codex')?.path ?? null,
+  platform: process.platform,
+  // O modelo que o Codex usa quando o Diretor não escolhe (aparece em "Padrão do Codex").
+  codexModel: codexConfiguredModel(),
+}));
 
 ipcMain.handle(
   'ai:send',
-  (e, { id, kind, text, sessionId, images = [] }: { id: string; kind: AiKind; text: string; sessionId?: string; images?: AiImage[] }) => {
+  (
+    e,
+    { id, kind, text, sessionId, images = [], model, effort }: { id: string; kind: AiKind; text: string; sessionId?: string; images?: AiImage[]; model?: string; effort?: Effort },
+  ) => {
     if (kind !== 'claude' && kind !== 'codex') return { error: 'Assistente desconhecido.' };
     if (aiRuns.has(id)) return { error: 'Esta mensagem já está sendo respondida.' };
     const launch = findCli(kind);
@@ -562,7 +572,8 @@ ipcMain.handle(
     if (kind === 'claude') {
       const cfg = join(dir, 'mcp.json');
       writeFileSync(cfg, JSON.stringify({ mcpServers: { diretor: chatMcpEntry('claude') } }, null, 2));
-      args = claudeArgs({ mcpConfigFile: cfg, sessionId });
+      // Modelo e raciocínio: claudeArgs/codexArgs só aceitam valores da lista do chat.
+      args = claudeArgs({ mcpConfigFile: cfg, sessionId, model, effort });
       input = claudeInput(text, imgs);
     } else {
       // O Codex recebe imagens como arquivos: ficam numa pasta temporária até a resposta terminar.
@@ -573,7 +584,7 @@ ipcMain.handle(
         writeFileSync(f, Buffer.from(img.data, 'base64'));
         temp.push(f);
       });
-      args = codexArgs({ mcp: chatMcpEntry('codex'), cwd: dir, sessionId, imageFiles: temp });
+      args = codexArgs({ mcp: chatMcpEntry('codex'), cwd: dir, sessionId, imageFiles: temp, model, effort });
       input = text || 'Veja a imagem.';
     }
     const sender = e.sender;

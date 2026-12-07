@@ -684,6 +684,14 @@ check(
     c1.args.includes('--strict-mcp-config') && c1.args[c1.args.indexOf('--tools') + 1] === '' && samePath(c1.server.command, info.mcp.command),
   JSON.stringify({ texto: c1?.text, imagens: c1?.images, proposta: prop1, resposta: reply1 }),
 );
+// O modelo à vista: "Padrão da conta" vai como --model default, e o painel mostra quem respondeu.
+const seen1 = await ev(() => document.querySelector('[data-testid=ai-model-seen]')?.textContent ?? '');
+const defaultOption1 = await ev(() => document.querySelector('[data-testid=ai-model] option[value=default]')?.textContent ?? '');
+check(
+  'chat: o painel mostra o modelo que respondeu, e o "Padrão da conta" diz qual é',
+  c1?.args[c1.args.indexOf('--model') + 1] === 'default' && !c1?.args.includes('--effort') && seen1 === 'Opus 5.5' && defaultOption1 === 'Padrão da conta (Opus 5.5)',
+  JSON.stringify({ modelo: c1?.args[c1.args.indexOf('--model') + 1], visto: seen1, opcao: defaultOption1 }),
+);
 await discardOpen();
 
 await page.fill('[data-testid=ai-input]', 'agora mais devagar');
@@ -719,9 +727,42 @@ check(
   JSON.stringify(loginBubbles),
 );
 
+// Trocar o modelo e o raciocínio no alto do chat. O Fable pede confirmação (créditos extras) antes de valer.
+await page.selectOption('[data-testid=ai-model]', 'fable');
+const fableWarned = await page
+  .waitForSelector('[data-testid=ai-credits-warn]', { timeout: 5_000 })
+  .then(() => true)
+  .catch(() => false);
+await page.click('[data-testid=ai-credits-cancel]');
+const afterCancel = await page.inputValue('[data-testid=ai-model]');
+check('chat: o Fable avisa dos créditos extras e Cancelar mantém o modelo de antes', fableWarned && afterCancel === 'default', afterCancel);
+await page.selectOption('[data-testid=ai-model]', 'sonnet');
+await page.selectOption('[data-testid=ai-effort]', 'high');
+const callsBefore = iaCalls().length;
+await page.fill('[data-testid=ai-input]', 'faz de novo com outro modelo');
+await page.press('[data-testid=ai-input]', 'Enter');
+const sonnetSeen = await page
+  .waitForFunction(() => /Sonnet 5\.5/.test(document.querySelector('[data-testid=ai-model-seen]')?.textContent ?? ''), null, { timeout: 60_000 })
+  .then(() => true)
+  .catch(() => false);
+await page.waitForFunction(() => !document.querySelector('[data-testid=ai-thinking]'), null, { timeout: 30_000 });
+const cm = iaCalls()[callsBefore];
+const savedPref = await ev(() => JSON.parse(localStorage.getItem('diretor.ia.modelo') ?? 'null')?.prefs?.claude ?? null);
+check(
+  'chat: o modelo e o raciocínio escolhidos vão para o Claude Code (retomando a conversa) e ficam guardados',
+  sonnetSeen && cm?.args[cm.args.indexOf('--model') + 1] === 'sonnet' && cm?.args[cm.args.indexOf('--effort') + 1] === 'high' && cm?.args.includes('--resume') &&
+    savedPref?.model === 'sonnet' && savedPref?.effort === 'high',
+  JSON.stringify({ visto: sonnetSeen, args: cm?.args.filter((a, i) => ['--model', '--effort'].includes(cm.args[i - 1])), guardado: savedPref }),
+);
+await shot('6b-chat-modelo');
+await discardOpen();
+await page.selectOption('[data-testid=ai-model]', 'default');
+await page.selectOption('[data-testid=ai-effort]', 'auto');
+
 // Aba do Codex: a mesma coisa pelo `codex exec`, com o conector aprovado e sem mexer em arquivos.
 await page.click('[data-testid=ai-tab-codex]');
 await page.waitForFunction(() => /pronto/.test(document.querySelector('[data-testid=ai-status]')?.textContent ?? ''), null, { timeout: 15_000 });
+await page.selectOption('[data-testid=ai-effort]', 'low');
 await page.fill('[data-testid=ai-input]', 'faz uma entrada suave no título');
 await page.press('[data-testid=ai-input]', 'Enter');
 await page.waitForSelector('[data-testid=ai-msg-assistant]', { timeout: 60_000 });
@@ -739,11 +780,14 @@ check(
     cx.args[cx.args.indexOf('--sandbox') + 1] === 'read-only' &&
     disabled.includes('shell_tool') &&
     cfgOf('approval_policy') === 'approval_policy="never"' &&
+    cfgOf('model_reasoning_effort') === 'model_reasoning_effort="low"' &&
+    !cfgOf('model') &&
     samePath(cx.server.command, info.mcp.command) &&
     codexLog.includes('Codex enviou uma proposta'),
   JSON.stringify({ proposta: propCx, sandbox: cx?.args[cx.args.indexOf('--sandbox') + 1], desligado: disabled, atividade: codexLog }),
 );
 await discardOpen();
+await page.selectOption('[data-testid=ai-effort]', 'auto');
 await page.click('[data-testid=ai-tab-claude]');
 
 // ---------- Entrega 1: dividir e apagar trecho ----------
