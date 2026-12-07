@@ -27,7 +27,13 @@ import {
   newId,
   isMediaClip,
   trackForKind,
+  type ColorCurves,
+  type LutItem,
+  curveOk,
 } from './model';
+import { COLOR_PROPS, isColorProp } from './color/grade';
+import { isBuiltinLook, LOOKS } from './color/looks';
+import { latticeOk } from './color/cube';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, sameGroup } from './keyframes';
 import { defaultProps, evalProp, propDef, sortedKeyframes } from './properties';
@@ -92,6 +98,11 @@ export type NewClipSpec = {
 
 export type TrimEdge = 'start' | 'end';
 
+/** Curvas a mudar: um canal com pontos troca a curva; com null, volta a ser reta. */
+export type ColorCurvesPatch = { [K in keyof ColorCurves]?: ColorCurves[K] | null };
+/** Look: um pronto (cinema, quente, frio, pb, vintage, vivo, natural) ou o id de uma LUT do projeto; intensidade de 0 a 100. */
+export type LookSpec = { id: string; amount?: number };
+
 export type Op =
   | { op: 'addMedia'; media: MediaItem }
   | { op: 'addClip'; clip: NewClipSpec }
@@ -134,6 +145,16 @@ export type Op =
   | { op: 'setAudio'; set: { masterDb?: number; crossfadeMs?: number; voice?: Partial<VoiceSettings>; duck?: { on?: boolean; depthDb?: number } } }
   | { op: 'renameProject'; name: string }
   | { op: 'setCanvas'; width: number; height: number; fps?: number }
+  /**
+   * Macro da tela Cor: a mesma cor em um ou vários vídeos ("all" = todos). `set` = controles (temperatura,
+   * contraste, rodas...); `relative` soma ao valor atual; `curves` e `look` (null tira); `reset` volta ao
+   * neutro antes. Vira uma setClipColor por vídeo.
+   */
+  | { op: 'setColor'; clipIds: string[] | 'all'; set?: Record<string, number>; relative?: boolean; curves?: ColorCurvesPatch | null; look?: LookSpec | null; reset?: boolean }
+  /** A cor de um vídeo (valores fixos: um controle com pontos de animação passa a valor fixo). */
+  | { op: 'setClipColor'; clipId: string; set?: Record<string, number>; curves?: ColorCurvesPatch | null; look?: LookSpec | null; reset?: boolean }
+  /** LUT importada de um .cube (só o usuário importa). */
+  | { op: 'addLut'; lut: LutItem }
   /** Macro: vira pontos de animação editáveis (setKeyframe) ao ser preparada. */
   | {
       op: 'animate';
@@ -146,7 +167,7 @@ export type Op =
     };
 
 /** Operações que só a interface usa (o Claude não importa arquivos nem trava/esconde faixas). */
-export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'updateTrack'];
+export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'updateTrack', 'addLut'];
 
 export interface OpError {
   index: number;
@@ -192,6 +213,9 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setAudio: ['set'],
   renameProject: ['name'],
   setCanvas: ['width', 'height', 'fps'],
+  setColor: ['clipIds', 'set', 'relative', 'curves', 'look', 'reset'],
+  setClipColor: ['clipId', 'set', 'curves', 'look', 'reset'],
+  addLut: ['lut'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'group'],
 };
 
@@ -570,6 +594,32 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         }
       }
       break;
+    case 'setColor':
+    case 'setClipColor': {
+      if (o.op === 'setColor') {
+        if (o.clipIds === 'all') {
+          const videos = p.clips.filter((c) => c.kind === 'video');
+          if (!videos.length) push('target_not_found', 'O projeto não tem vídeo.');
+          else if (videos.every((c) => trackLocked(p, c))) push('locked', 'A faixa Vídeo está travada.');
+        } else if (!Array.isArray(o.clipIds) || !o.clipIds.length || o.clipIds.some((id) => !isStr(id) || !id)) push('invalid_param', 'clipIds deve ser "all" ou uma lista de ids de vídeos.');
+        else for (const id of o.clipIds) {
+          const c = need(id);
+          if (c && c.kind !== 'video') push('invalid_param', `A cor vale só para vídeo ("${id}" é ${c.kind}).`);
+        }
+        if (o.relative !== undefined && typeof o.relative !== 'boolean') push('invalid_param', 'relative deve ser true ou false.');
+      } else {
+        const c = need(o.clipId);
+        if (c && c.kind !== 'video') push('invalid_param', `A cor vale só para vídeo ("${o.clipId}" é ${c.kind}).`);
+      }
+      validateColorFields(p, o, push, o.op === 'setColor' && o.relative === true);
+      break;
+    }
+    case 'addLut': {
+      const l = o.lut as Partial<LutItem> | undefined;
+      if (!isObj(l) || !isStr(l.id) || !l.id || !isStr(l.name) || !isNum(l.size) || !latticeOk(l.size, l.data)) push('invalid_param', 'LUT precisa de id, nome, tamanho (2 a 64) e a grade em base64.');
+      else if (p.luts?.some((x) => x.id === l.id) || isBuiltinLook(l.id)) push('invalid_param', `Já existe uma LUT "${l.id}".`);
+      break;
+    }
     case 'renameProject':
       if (!isStr(o.name) || !o.name.trim() || o.name.length > 200) push('invalid_param', 'Nome vazio.');
       break;
@@ -582,6 +632,41 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       push('unknown_op', `Operação desconhecida "${name}".`);
   }
   return e;
+}
+
+/** Campos de cor de setColor e setClipColor (controles, curvas, look e reset). */
+function validateColorFields(
+  p: Project,
+  o: { set?: unknown; curves?: unknown; look?: unknown; reset?: unknown },
+  push: (code: OpError['code'], m: string) => void,
+  relative: boolean,
+): void {
+  if (o.reset !== undefined && typeof o.reset !== 'boolean') push('invalid_param', 'reset deve ser true ou false.');
+  if (o.set !== undefined) {
+    if (!isObj(o.set)) push('invalid_param', 'set deve ser um objeto {controle: valor}.');
+    else
+      for (const [k, v] of Object.entries(o.set)) {
+        const d = propDef(k);
+        if (!d || !isColorProp(k)) push('invalid_param', `"${k}" não é um controle de cor (use ${COLOR_PROPS.join(', ')}).`);
+        else if (!isNum(v)) push('invalid_param', `${k} deve ser um número.`);
+        else if (!relative && (v < d.min - EPS || v > d.max + EPS)) push('out_of_range', `${d.label} vai de ${d.min} a ${d.max}.`);
+      }
+  }
+  if (o.curves !== undefined && o.curves !== null) {
+    if (!isObj(o.curves)) push('invalid_param', 'curves deve ser um objeto {master?, r?, g?, b?} ou null.');
+    else
+      for (const [k, v] of Object.entries(o.curves)) {
+        if (!['master', 'r', 'g', 'b'].includes(k)) push('invalid_param', `Curva "${k}" não existe (use master, r, g, b).`);
+        else if (v !== null && !curveOk(v)) push('invalid_param', `Curva ${k}: de 2 a 8 pontos [entrada, saída] de 0 a 1, com a entrada crescendo.`);
+      }
+  }
+  if (o.look !== undefined && o.look !== null) {
+    const l = o.look as Record<string, unknown>;
+    if (!isObj(l) || !isStr(l.id) || Object.keys(l).some((k) => k !== 'id' && k !== 'amount')) push('invalid_param', 'look deve ser {id, amount?} ou null.');
+    else if (!isBuiltinLook(l.id) && !p.luts?.some((x) => x.id === l.id))
+      push('invalid_param', `Look "${l.id}" não existe (prontos: ${LOOKS.map((x) => x.id).join(', ')}; ou o id de uma LUT importada).`);
+    else if (l.amount !== undefined && (!isNum(l.amount) || l.amount < 0 || l.amount > 100)) push('out_of_range', 'look.amount (intensidade) vai de 0 a 100.');
+  }
 }
 
 /** Quanto cada borda pode andar (segundos), respeitando o arquivo e a duração mínima. */
@@ -626,6 +711,29 @@ export function expandOp(p: Project, o: Op): Op[] {
     return [{ ...o, keyframeId: existing?.id ?? newId('kf') }];
   }
   if (o.op === 'removeRanges') return planRemoveRanges(p, o.ranges);
+  if (o.op === 'setColor') {
+    const ids = o.clipIds === 'all' ? p.clips.filter((c) => c.kind === 'video' && !trackLocked(p, c)).map((c) => c.id) : o.clipIds;
+    return ids.map((id) => {
+      const c = findClip(p, id)!;
+      let set = o.set;
+      if (set && o.relative) {
+        // Soma ao valor de agora (no começo do clipe) e fica dentro do limite de cada controle.
+        set = Object.fromEntries(
+          Object.entries(set).map(([k, v]) => {
+            const d = propDef(k)!;
+            const cur = o.reset ? d.default : evalProp(c.props[k], 0, d.default);
+            return [k, Math.min(d.max, Math.max(d.min, round(cur + v)))];
+          }),
+        );
+      }
+      const prim: Op = { op: 'setClipColor', clipId: id };
+      if (o.reset) prim.reset = true;
+      if (set) prim.set = set;
+      if (o.curves !== undefined) prim.curves = o.curves;
+      if (o.look !== undefined) prim.look = o.look;
+      return prim;
+    });
+  }
   if (o.op === 'trimClip') {
     const c = findClip(p, o.clipId)!;
     if (o.ripple === false || c.kind !== 'video') return [{ ...o, ripple: false }];
@@ -934,6 +1042,43 @@ function applyPrimitive(p: Project, o: Op): void {
         p.audio.duck = { on: o.set.duck.on ?? cur.on, depthDb: o.set.duck.depthDb !== undefined ? Math.round(o.set.duck.depthDb) : cur.depthDb };
       }
       return;
+    case 'setClipColor': {
+      const c = findClip(p, o.clipId) as VideoClip;
+      if (o.reset) {
+        for (const name of COLOR_PROPS) delete c.props[name];
+        delete c.color;
+      }
+      if (o.set)
+        for (const [k, v] of Object.entries(o.set)) {
+          const val = Math.round(v * 100) / 100;
+          // Sem mudança (e sem animação), o controle não é guardado: vale o padrão.
+          if (val === propDef(k)!.default) delete c.props[k];
+          else c.props[k] = { value: val, keyframes: [] };
+        }
+      if (o.curves !== undefined) {
+        const cur: ColorCurves = { ...(c.color?.curves ?? {}) };
+        if (o.curves === null) for (const k of Object.keys(cur)) delete cur[k as keyof ColorCurves];
+        else
+          for (const [k, v] of Object.entries(o.curves)) {
+            if (v === null || v === undefined) delete cur[k as keyof ColorCurves];
+            else cur[k as keyof ColorCurves] = v.map((pt) => [round(pt[0]), round(pt[1])] as [number, number]);
+          }
+        c.color = { ...(c.color ?? {}), curves: cur };
+        if (!Object.keys(cur).length) delete c.color.curves;
+      }
+      if (o.look !== undefined) {
+        c.color = { ...(c.color ?? {}) };
+        if (o.look === null) delete c.color.look;
+        else c.color.look = { id: o.look.id, amount: Math.round((o.look.amount ?? 100) * 10) / 10 };
+      }
+      if (c.color && !c.color.curves && !c.color.look) delete c.color;
+      return;
+    }
+    case 'addLut':
+      p.luts = [...(p.luts ?? []), { ...o.lut }];
+      return;
+    case 'setColor':
+      throw new Error('setColor deve ser expandida antes de aplicar');
     case 'renameProject':
       p.name = o.name.trim();
       return;
@@ -991,6 +1136,7 @@ export function touchedClipIds(ops: Op[]): string[] {
     if (o.op === 'addClip' && o.clip.id) ids.add(o.clip.id);
     if (o.op === 'splitClip' && o.newId) ids.add(o.newId);
     if (o.op === 'shiftClips') for (const id of o.clipIds) ids.add(id);
+    if (o.op === 'setColor' && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
   }
   return [...ids];
 }
@@ -1030,6 +1176,17 @@ export function describeOp(o: Op): string {
       return 'Editar faixa';
     case 'setAudio':
       return o.set.duck ? (o.set.duck.on === false ? 'Música sem abaixar' : 'Abaixar a música na fala') : o.set.voice ? 'Voz recomendada' : o.set.crossfadeMs !== undefined ? `Som cruzado nas emendas: ${o.set.crossfadeMs} ms` : 'Volume geral';
+    case 'setColor':
+    case 'setClipColor': {
+      const look = o.look ? LOOKS.find((l) => l.id === o.look!.id) : undefined;
+      const where = o.op === 'setColor' && o.clipIds === 'all' ? ' em todos os vídeos' : o.op === 'setColor' && o.clipIds.length > 1 ? ` em ${o.clipIds.length} vídeos` : '';
+      if (look) return `Look ${look.label} ${Math.round(o.look!.amount ?? 100)}%${where}`;
+      if (o.look) return `Look importado${where}`;
+      if (o.reset && !o.set && o.curves === undefined) return `Tirar a cor${where}`;
+      return `Ajustar cor${where}`;
+    }
+    case 'addLut':
+      return `Importar LUT ${o.lut.name}`;
     case 'renameProject':
       return 'Renomear projeto';
     case 'setCanvas':

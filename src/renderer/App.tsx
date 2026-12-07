@@ -7,6 +7,7 @@ import { initWaves, waves } from './waves';
 import { analyze as analyzeLink, cancel as cancelDownload, downloads, enqueueCurrent, initDownloads, pendingCount, updateSettings as updateDownloadSettings } from './downloads';
 import { cancelExport, exportProject, isExporting } from './exporter';
 import { AudioPage } from './AudioPage';
+import { ColorPage, colorActions } from './ColorPage';
 import { ExportPage, queueExport } from './ExportPage';
 import { exportQueue, useExportQueue } from './exportQueue';
 import { MediaPage } from './MediaPage';
@@ -119,6 +120,17 @@ export function App() {
         else if (mod && (key === 'y' || (e.shiftKey && key === 'z'))) (e.preventDefault(), session.redo());
         return;
       }
+      // Na tela Cor: desfazer, refazer e andar um quadro (o Antes e o Depois acompanham).
+      if (pages.get() === 'cor') {
+        // Com um controle de cor em foco, as setas ajustam o controle (a agulha fica parada).
+        const onColorSlider = (el as HTMLElement | null)?.classList?.contains('cs-range') ?? false;
+        if (onColorSlider && (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) return;
+        if (mod && key === 'z' && !e.shiftKey) (e.preventDefault(), session.undo());
+        else if (mod && (key === 'y' || (e.shiftKey && key === 'z'))) (e.preventDefault(), session.redo());
+        else if (e.key === 'ArrowRight') (e.preventDefault(), playback.seek(playback.get().time + 1 / session.view.settings.fps));
+        else if (e.key === 'ArrowLeft') (e.preventDefault(), playback.seek(playback.get().time - 1 / session.view.settings.fps));
+        return;
+      }
       // As teclas de edição só valem na tela de edição (lá estão a prévia e a linha do tempo).
       if (pages.get() !== 'editar') return;
       if (e.code === 'Space') (e.preventDefault(), togglePlay());
@@ -215,6 +227,7 @@ export function App() {
         {page === 'midia' && <MediaPage />}
         {page === 'exportar' && <ExportPage />}
         {page === 'audio' && <AudioPage />}
+        {page === 'cor' && <ColorPage />}
         <LeftPanel tab={tab} setTab={setTab} />
         <Preview />
         <ChatPanel />
@@ -227,7 +240,7 @@ export function App() {
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {
@@ -248,7 +261,7 @@ function PageTabs() {
           title={`${p.hint} (Shift+${p.key})`}
           onClick={() => pages.set(p.id)}
         >
-          {p.id === 'midia' ? Icon.download : p.id === 'exportar' ? Icon.export : p.id === 'audio' ? Icon.wave : Icon.scissors}
+          {p.id === 'midia' ? Icon.download : p.id === 'exportar' ? Icon.export : p.id === 'audio' ? Icon.wave : p.id === 'cor' ? Icon.drop : Icon.scissors}
           {p.label}
           {p.id === 'midia' && busy > 0 && <span className="page-badge">{busy}</span>}
           {p.id === 'exportar' && exporting && (

@@ -3,6 +3,7 @@
 
 import type { CaptionClip, Clip, Project, TextStyle, TitleClip, VideoClip, VisualClip } from './model';
 import { evalClipProp } from './properties';
+import { hasColor } from './color/grade';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -28,6 +29,18 @@ export interface RenderOptions {
    * nada do projeto passa da borda do quadro dele.
    */
   offset?: { x: number; y: number };
+  /**
+   * Cor (tela Cor): devolve o quadro do vídeo com a cor do clipe, no tamanho pedido (pixels do canvas). Sem o
+   * gancho, ou se ele devolver null, o vídeo entra como está (o "Antes" da tela Cor).
+   */
+  colorize?: (p: Project, clip: VideoClip, frame: VideoFrame, t: number, width: number, height: number) => CanvasImageSource | null;
+}
+
+/** Tamanho em que a cor é feita: o que o vídeo ocupa no canvas, sem passar do tamanho do próprio vídeo. */
+export function colorSize(r: { w: number; h: number }, f: { width: number; height: number }, k: number): { w: number; h: number } {
+  const w = Math.max(1, Math.min(Math.ceil(r.w * k), f.width, 4096));
+  const h = Math.max(1, Math.min(Math.ceil(r.h * k), f.height, 4096));
+  return { w, h };
 }
 
 /**
@@ -198,9 +211,14 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
       if (!f || !f.width || !f.height) continue;
       const r = videoRect(p, c, f, t, opts.dragOffset);
       if (r.opacity <= 0) continue;
+      let img = f.image;
+      if (opts.colorize && hasColor(c, p)) {
+        const sz = colorSize(r, f, k);
+        img = opts.colorize(p, c, f, t, sz.w, sz.h) ?? img;
+      }
       ctx.save();
       ctx.globalAlpha = Math.min(1, r.opacity);
-      ctx.drawImage(f.image, r.x, r.y, r.w, r.h);
+      ctx.drawImage(img, r.x, r.y, r.w, r.h);
       ctx.restore();
     } else {
       drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset), k);

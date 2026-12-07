@@ -14,7 +14,30 @@ export interface PropDef {
   default: number;
   step: number;
   kinds: ClipKind[];
+  /** Grupo de controles: as de cor ficam na tela Cor, não no painel de propriedades da tela Editar. */
+  group?: 'color';
+  /** Guardada só quando muda (sem ela, vale o padrão): o clipe não carrega dezenas de zeros. */
+  sparse?: boolean;
 }
+
+const color = (name: string, label: string, extra: Partial<PropDef> = {}): PropDef => ({
+  name,
+  label,
+  unit: '',
+  min: -100,
+  max: 100,
+  default: 0,
+  step: 1,
+  kinds: ['video'],
+  group: 'color',
+  sparse: true,
+  ...extra,
+});
+const wheel = (key: string, label: string): PropDef[] => [
+  color(`wheel${key}X`, `${label}: cor ↔ (azul +, amarelo −)`),
+  color(`wheel${key}Y`, `${label}: cor ↕ (vermelho +, verde −)`),
+  color(`wheel${key}Lum`, `${label}: luz`),
+];
 
 export const PROPS: PropDef[] = [
   { name: 'x', label: 'Posição X', unit: 'px', min: -4000, max: 4000, default: 0, step: 1, kinds: ['video', 'title'] },
@@ -24,6 +47,18 @@ export const PROPS: PropDef[] = [
   { name: 'opacity', label: 'Opacidade', unit: '', min: 0, max: 1, default: 1, step: 0.01, kinds: ['video', 'title', 'caption'] },
   // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).
   { name: 'volume', label: 'Volume', unit: 'dB', min: -60, max: 12, default: 0, step: 0.1, kinds: ['video', 'audio'] },
+  // Cor (tela Cor). Ver src/core/color/grade.ts para o que cada uma faz.
+  color('temperature', 'Temperatura'),
+  color('tint', 'Tom'),
+  color('exposure', 'Exposição', { unit: 'EV', min: -3, max: 3, step: 0.05 }),
+  color('contrast', 'Contraste'),
+  color('highlights', 'Realces'),
+  color('shadows', 'Sombras'),
+  color('saturation', 'Saturação'),
+  color('vibrance', 'Vibração'),
+  ...wheel('Shadows', 'Roda Sombras'),
+  ...wheel('Mids', 'Roda Meios-tons'),
+  ...wheel('Highs', 'Roda Luzes'),
 ];
 
 export function propDef(name: string): PropDef | undefined {
@@ -34,9 +69,14 @@ export function propsForKind(kind: ClipKind): PropDef[] {
   return PROPS.filter((p) => p.kinds.includes(kind));
 }
 
+/** Propriedades do painel da tela Editar (as de cor ficam na tela Cor). */
+export function editorPropsForKind(kind: ClipKind): PropDef[] {
+  return propsForKind(kind).filter((p) => p.group !== 'color');
+}
+
 export function defaultProps(kind: ClipKind): Record<string, AnimProp> {
   const out: Record<string, AnimProp> = {};
-  for (const d of propsForKind(kind)) out[d.name] = { value: d.default, keyframes: [] };
+  for (const d of propsForKind(kind)) if (!d.sparse) out[d.name] = { value: d.default, keyframes: [] };
   return out;
 }
 

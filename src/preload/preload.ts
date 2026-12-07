@@ -21,6 +21,8 @@ export interface EncodeRequest {
 
 const api = {
   openMediaDialog: (): Promise<string[]> => ipcRenderer.invoke('media:openDialog'),
+  /** Tela Cor: escolher um .cube. */
+  openCube: (): Promise<{ name: string; text: string } | { error: string } | null> => ipcRenderer.invoke('color:openCube'),
   probeMedia: (path: string) => ipcRenderer.invoke('media:probe', path),
   mediaExists: (path: string): Promise<boolean> => ipcRenderer.invoke('media:exists', path),
   openProject: (path?: string): Promise<{ path: string; json: unknown } | { error: string } | null> => ipcRenderer.invoke('project:open', path),

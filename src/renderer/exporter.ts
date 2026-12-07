@@ -3,6 +3,7 @@ import { fitTransform } from '../core/exportSettings';
 import type { MediaItem, Project, VideoClip } from '../core/model';
 import { isActiveAt, renderFrame, sourceTime } from '../core/render';
 import { VideoPool, preflight, seekExact } from './video';
+import { colorize } from './colorPass';
 
 export interface ExportProgress {
   frame: number;
@@ -186,7 +187,7 @@ async function renderAndEncode(
         if (el) await seekExact(el, sourceTime(c, t));
       }
       if (pool.failed.size) return await stop(`Um vídeo parou de abrir durante a exportação: ${[...pool.failed.keys()].join(', ')}`);
-      renderFrame(ctx, project, t, { getVideoFrame: (c) => pool.frame(c), ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}) });
+      renderFrame(ctx, project, t, { getVideoFrame: (c) => pool.frame(c), colorize, ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}) });
       const data = ctx.getImageData(0, 0, outW, outH).data;
       const accepted = await api.exportFrame(jobId, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
       // false = o ffmpeg parou (erro, falta de espaço...) ou o usuário cancelou.

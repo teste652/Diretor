@@ -4,6 +4,7 @@
 import { type Clip, type Project, findClip, projectDuration } from './model';
 import { ANIMATION_PRESETS } from './operations';
 import { propDef, propsForKind } from './properties';
+import { LOOKS } from './color/looks';
 import type { EditorSession, Proposal, ProposeInput } from './session';
 
 export type BridgeMethod = 'status' | 'get_context' | 'propose_edit' | 'get_proposal' | 'cancel_proposal';
@@ -26,6 +27,8 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
     if (c.muted) out.muted = true;
     if (c.fadeIn) out.fadeIn = r3(c.fadeIn);
     if (c.fadeOut) out.fadeOut = r3(c.fadeOut);
+    // Cor que não é propriedade: o look (pronto ou LUT) e as curvas.
+    if (c.kind === 'video' && c.color) out.color = c.color;
   } else {
     out.text = c.text;
     if (!economy) out.style = c.style;
@@ -99,7 +102,10 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
       audio: p.clips.filter((c) => c.kind === 'audio').length,
     };
   }
-  if (inc.has('media')) ctx.media = p.media.map((m) => ({ id: m.id, name: m.name, dur: r3(m.duration), audio: m.hasAudio }));
+  if (inc.has('media')) {
+    ctx.media = p.media.map((m) => ({ id: m.id, name: m.name, dur: r3(m.duration), audio: m.hasAudio }));
+    if (p.luts?.length) ctx.luts = p.luts.map((l) => ({ id: l.id, name: l.name }));
+  }
   if (open) ctx.pendingProposal = open.status === 'stale' ? { id: open.id, status: open.status, redoRequested: open.redoRequested } : { id: open.id, status: open.status };
   // Rascunho que corta: os tempos acima são do projeto gravado, e a agulha é o ponto na tela (no rascunho).
   if (cutDraft)
@@ -214,6 +220,8 @@ export async function handleBridge(s: EditorSession, method: string, params: any
         contextCeilingBytes: s.settings.contextCeilingBytes,
         presets: ANIMATION_PRESETS.map((p) => p.name),
         props: ['x', 'y', 'scale', 'opacity'].map((n) => `${n}(${propDef(n)!.min}..${propDef(n)!.max})`),
+        looks: LOOKS.map((l) => l.id),
+        ...(s.project.luts?.length ? { luts: s.project.luts.map((l) => ({ id: l.id, name: l.name })) } : {}),
       };
     case 'get_context':
       return buildContext(s, params);

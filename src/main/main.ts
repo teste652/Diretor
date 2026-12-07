@@ -304,6 +304,19 @@ ipcMain.handle('media:openDialog', async () => {
   return r.canceled ? [] : r.filePaths;
 });
 
+/** Tela Cor: escolher um .cube (LUT 3D). Devolve o nome e o texto (a conversão é feita na interface). */
+ipcMain.handle('color:openCube', async () => {
+  const r = await dialog.showOpenDialog(win!, { title: 'Importar LUT (.cube)', properties: ['openFile'], filters: [{ name: 'LUT 3D (.cube)', extensions: ['cube'] }] });
+  const file = r.canceled ? null : r.filePaths[0];
+  if (!file) return null;
+  try {
+    if (statSync(file).size > 40 * 1024 * 1024) return { error: 'Esse .cube é grande demais (mais de 40 MB).' };
+    return { name: basename(file).replace(/\.cube$/i, ''), text: readFileSync(file, 'utf8') };
+  } catch (e) {
+    return { error: `Não consegui abrir ${basename(file)}: ${e instanceof Error ? e.message : String(e)}` };
+  }
+});
+
 /** O arquivo ainda está lá? (para dizer "foi movido ou apagado" em vez de "formato não suportado"). */
 ipcMain.handle('media:exists', (_e, path: string) => {
   try {

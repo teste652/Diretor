@@ -35,6 +35,7 @@ import {
 } from '../core/exportSettings';
 import { type CaptionClip, findClip, type Project, type TitleClip } from '../core/model';
 import { layoutText, renderFrame } from '../core/render';
+import { colorize } from './colorPass';
 import { exportQueue, type QueueItem, remainingSeconds, useExportQueue } from './exportQueue';
 import { previewPool, previewSettled } from './Preview';
 import { fmtTime, playback, session, usePlayback, useSession } from './store';
@@ -482,7 +483,7 @@ function PhonePreview({ project, outW, outH, platform }: { project: Project; out
       const ctx = cv.getContext('2d');
       if (!ctx) return;
       const fit = fitTransform(W, H, cw, ch);
-      renderFrame(ctx, project, playback.get().time, { getVideoFrame: (c) => pool.frame(c), scale: fit.scale, offset: { x: fit.x, y: fit.y } });
+      renderFrame(ctx, project, playback.get().time, { getVideoFrame: (c) => pool.frame(c), colorize, scale: fit.scale, offset: { x: fit.x, y: fit.y } });
     };
     draw();
     void previewSettled().then(draw);
