@@ -324,3 +324,38 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
   .dl-item img, .dl-item .thumb-empty { width: 80px; }
   .dl-actions { grid-column: 1 / -1; justify-content: flex-start; max-width: none; }
 }
+
+/* Prévia leve: proxy, qualidade da prévia e medidor de quadros por segundo */
+.preview { container-type: inline-size; }
+.chip-btn { height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; white-space: nowrap; flex: none; }
+.chip-btn:hover { border-color: var(--accent); }
+.chip-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.mini-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; flex: none; }
+.mini-field select { height: 26px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px; padding: 0 4px; }
+.fps-meter { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 54px; flex: none; }
+.fps-meter i { width: 8px; height: 8px; border-radius: 50%; background: var(--panel-3); flex: none; }
+.fps-meter.good { color: var(--ok); }
+.fps-meter.good i { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.fps-meter.ok { color: var(--warn); }
+.fps-meter.ok i { background: var(--warn); }
+.fps-meter.bad { color: var(--danger); }
+.fps-meter.bad i { background: var(--danger); }
+/* A barra da prévia aperta numa janela pequena: primeiro some o rótulo "Prévia" (a dica explica),
+   depois o número do quadro; se ainda não couber, o grupo da direita desce inteiro para outra linha. */
+.transport { flex-wrap: wrap; row-gap: 4px; }
+.transport > .btn { flex: none; }
+.transport .frame-no { white-space: nowrap; margin: 0; }
+.transport-right { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
+@container (max-width: 780px) {
+  .mini-field > span { display: none; }
+  .transport input[type=range] { width: 80px; }
+}
+@container (max-width: 700px) {
+  .transport .frame-no { display: none; }
+  .transport input[type=range] { width: 70px; }
+}
+.proxy-line { display: flex; align-items: center; gap: 6px; padding: 0 10px 8px; font-size: 12px; color: var(--muted); }
+.proxy-line svg { width: 14px; height: 14px; flex: none; }
+.proxy-line.ready { color: var(--ok); font-weight: 650; }
+.proxy-line.working .bar { flex: 1; height: 4px; border-radius: 2px; background: var(--panel-3); overflow: hidden; }
+.proxy-line.working .bar i { display: block; height: 100%; background: var(--accent); transition: width 300ms; }

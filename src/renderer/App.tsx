@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createProject, parseProject } from '../core/model';
 import { connectBridge } from './bridgeClient';
 import { ChatPanel } from './ChatPanel';
+import { initProxies, proxies } from './proxies';
 import { analyze as analyzeLink, cancel as cancelDownload, downloads, enqueueCurrent, initDownloads, pendingCount, updateSettings as updateDownloadSettings } from './downloads';
 import { cancelExport, exportProject, isExporting } from './exporter';
 import { MediaPage } from './MediaPage';
 import { LeftPanel, importPaths } from './MediaPanel';
 import { PAGES, pages, usePage } from './pages';
-import { Preview, previewSettled, togglePlay } from './Preview';
+import { Preview, previewPool, previewSettled, togglePlay } from './Preview';
 import { marks, playback, session, setCompare, useSession } from './store';
 import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtPlayhead, Timeline } from './Timeline';
 import { isTextEntry, withIn, withOut } from './timelineLogic';
@@ -64,6 +65,8 @@ export function App() {
   useEffect(() => connectBridge(), []);
   // Os downloads avisam o andamento em qualquer tela (a aba mostra quantos estão baixando).
   useEffect(() => initDownloads(), []);
+  // Prévia leve: pede os proxies dos vídeos do projeto (e de cada vídeo que entrar).
+  useEffect(() => initProxies(), []);
   // Fora da tela de edição, o vídeo não fica tocando escondido.
   useEffect(() => {
     if (page !== 'editar' && playback.get().playing) playback.set({ playing: false });
@@ -269,7 +272,7 @@ export function App() {
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, importPaths, exportProject, cancelExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, importPaths, exportProject, cancelExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {

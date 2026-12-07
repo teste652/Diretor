@@ -1,6 +1,7 @@
 import { type MediaItem, newId, projectDuration } from '../core/model';
 import type { Op } from '../core/operations';
 import { Inspector } from './Inspector';
+import { proxies, useProxies } from './proxies';
 import { fmtTime, session, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { mediaUrl } from './video';
@@ -67,6 +68,7 @@ export function LeftPanel({ tab, setTab }: { tab: 'media' | 'props'; setTab: (t:
 
 export function MediaList() {
   const s = useSession();
+  useProxies();
   const media = s.project.media;
   return (
     <>
@@ -91,9 +93,45 @@ export function MediaList() {
               <span style={{ color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
               <span>{fmtTime(m.duration)}</span>
             </div>
+            <ProxyLine path={m.path} />
           </div>
         );
       })}
     </>
+  );
+}
+
+/** Situação da cópia leve (proxy) do vídeo: na fila, preparando, pronta ou sem proxy. Vídeo leve: nada. */
+function ProxyLine({ path }: { path: string }) {
+  const st = proxies.status(path);
+  if (!st || st.state === 'none') return null;
+  if (st.state === 'ready')
+    return (
+      <div
+        className="proxy-line ready"
+        title={
+          proxies.enabled()
+            ? 'A prévia usa esta cópia leve. O vídeo exportado sai do original, na qualidade total.'
+            : 'Pronto, mas a prévia está usando o original: clique em "Original", na barra da prévia, para usar o proxy.'
+        }
+        data-testid="proxy-ready"
+      >
+        {Icon.check} Proxy 540p pronto
+      </div>
+    );
+  if (st.state === 'failed')
+    return (
+      <div className="proxy-line failed" title={`A prévia usa o original deste vídeo.${st.error ? ` Motivo: ${st.error}.` : ''}`}>
+        Sem proxy: a prévia usa o original
+      </div>
+    );
+  const pct = st.state === 'working' ? Math.round((st.progress ?? 0) * 100) : null;
+  return (
+    <div className="proxy-line working" title="Cópia leve (540p) só para a prévia, feita em segundo plano." data-testid="proxy-working">
+      <span>{pct === null ? 'Proxy na fila' : `Preparando proxy… ${pct}%`}</span>
+      <span className="bar">
+        <i style={{ width: `${pct ?? 0}%` }} />
+      </span>
+    </div>
   );
 }

@@ -1,0 +1,347 @@
+// Proxies: cópias leves (540p) dos vídeos para a prévia, feitas em segundo plano
+// pelo ffmpeg, uma de cada vez e com prioridade baixa (a edição continua leve
+// enquanto isso). A exportação usa sempre o original.
+//
+// Ficam na pasta de dados do Diretor (proxies/), com nome tirado do caminho, do
+// tamanho e da data do original: se o original mudar, o proxy é refeito. A pasta
+// tem um teto (10 GB); passando dele, saem os proxies usados há mais tempo.
+//
+// Codificador: o Quick Sync (h264_qsv, o do processador Intel), se o ffmpeg e o
+// computador tiverem; senão, o x264. Testes: DIRETOR_PROXY_ENCODER=x264 força o x264.
+import { type BrowserWindow, ipcMain } from 'electron';
+import { type ChildProcess, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { constants as osConstants, setPriority } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parseFfmpegProbe } from '../core/export';
+import {
+  type CacheFile,
+  evictionList,
+  needsProxy,
+  parseProbeExtras,
+  progressFromLine,
+  PROXY_VERSION,
+  proxyArgs,
+  proxyAudio,
+  type ProxyEncoder,
+  proxySize,
+} from '../core/proxy';
+
+export type ProxyState = 'none' | 'queued' | 'working' | 'ready' | 'failed';
+
+/** Situação do proxy de um vídeo. `none`: o vídeo já é leve e não precisa de proxy. */
+export interface ProxyStatus {
+  /** Caminho do original. */
+  path: string;
+  state: ProxyState;
+  /** Andamento, de 0 a 1 (só em `working`). */
+  progress?: number;
+  /** O arquivo do proxy (só em `ready`). */
+  proxyPath?: string;
+  /** Largura e altura do proxy. */
+  width?: number;
+  height?: number;
+  error?: string;
+}
+
+/** Teto da pasta de proxies, em bytes. */
+export const PROXY_LIMIT = 10 * 1024 ** 3;
+
+interface Deps {
+  /** null: sem ffmpeg. */
+  ffmpegPath: () => string | null;
+  getWindow: () => BrowserWindow | null;
+  /** Pasta dos proxies (lida na hora: nos testes, a pasta de dados muda depois de abrir). */
+  dir: () => string;
+}
+
+interface Running {
+  path: string;
+  proc: ChildProcess;
+  part: string;
+  done: Promise<number | null>;
+  cancelled: boolean;
+}
+
+const PART = '.parte.mp4';
+
+export function registerProxies(deps: Deps): { active: () => number; stopAll: () => Promise<void> } {
+  const status = new Map<string, ProxyStatus>();
+  /** Chave do original com que cada proxy pronto foi feito (o original mudou: refaz). */
+  const keys = new Map<string, string>();
+  const queue: string[] = [];
+  let running: Running | null = null;
+  /** Um proxy sendo feito (da leitura do vídeo até o fim do ffmpeg). */
+  let busy = false;
+  let encoder: Promise<ProxyEncoder> | null = null;
+  let stopped = false;
+
+  const send = (st: ProxyStatus) => {
+    status.set(st.path, st);
+    const w = deps.getWindow();
+    if (w && !w.isDestroyed()) w.webContents.send('proxy:event', st);
+  };
+
+  const keyOf = (path: string): string | null => {
+    try {
+      const st = statSync(path);
+      if (!st.isFile()) return null;
+      return createHash('sha1').update(`${PROXY_VERSION}|${resolve(path)}|${st.size}|${Math.round(st.mtimeMs)}`).digest('hex').slice(0, 24);
+    } catch {
+      return null;
+    }
+  };
+  const fileOf = (key: string) => join(deps.dir(), `${key}.mp4`);
+
+  /** O que o `ffmpeg -i` escreve sobre o arquivo (null: sem ffmpeg). */
+  const probe = (ff: string, path: string) =>
+    new Promise<string | null>((done) => {
+      let p: ChildProcess;
+      try {
+        p = spawn(ff, ['-hide_banner', '-i', path], { windowsHide: true });
+      } catch {
+        done(null);
+        return;
+      }
+      let err = '';
+      p.stderr?.on('data', (d) => (err += d));
+      p.on('error', () => done(null));
+      p.on('close', () => done(err));
+    });
+
+  /** Quick Sync funciona aqui? Testa uma vez, codificando alguns quadros pretos. */
+  const pickEncoder = (ff: string): Promise<ProxyEncoder> =>
+    (encoder ??= new Promise((done) => {
+      if (process.env.DIRETOR_PROXY_ENCODER === 'x264') return done('x264');
+      let p: ChildProcess;
+      try {
+        p = spawn(ff, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=256x256:r=30:d=0.2', '-c:v', 'h264_qsv', '-f', 'null', '-'], { windowsHide: true });
+      } catch {
+        return done('x264');
+      }
+      const timer = setTimeout(() => p.kill('SIGKILL'), 15_000);
+      p.on('error', () => (clearTimeout(timer), done('x264')));
+      p.on('close', (code) => (clearTimeout(timer), done(code === 0 ? 'qsv' : 'x264')));
+    }));
+
+  /** Proxy pronto ainda vale? (arquivo no lugar e o original igual ao de quando foi feito). */
+  const stillReady = (st: ProxyStatus): boolean => {
+    if (st.state !== 'ready' || !st.proxyPath) return false;
+    const key = keyOf(st.path);
+    return !!key && keys.get(st.path) === key && existsSync(st.proxyPath);
+  };
+
+  const touch = (file: string) => {
+    try {
+      const now = new Date();
+      utimesSync(file, now, now);
+    } catch {
+      /* só serve para a ordem de limpeza */
+    }
+  };
+
+  function ensure(paths: string[]): ProxyStatus[] {
+    const out: ProxyStatus[] = [];
+    for (const path of paths) {
+      if (typeof path !== 'string' || !path) continue;
+      const cur = status.get(path);
+      if (cur && cur.state !== 'ready' && cur.state !== 'failed') {
+        out.push(cur);
+        continue;
+      }
+      if (cur?.state === 'ready' && stillReady(cur)) {
+        touch(cur.proxyPath!);
+        out.push(cur);
+        continue;
+      }
+      if (cur?.state === 'failed' && keys.get(path) === keyOf(path)) {
+        out.push(cur);
+        continue;
+      }
+      const key = keyOf(path);
+      if (!key) {
+        const st: ProxyStatus = { path, state: 'failed', error: 'arquivo não encontrado' };
+        status.set(path, st);
+        out.push(st);
+        continue;
+      }
+      keys.set(path, key);
+      const file = fileOf(key);
+      if (existsSync(file)) {
+        touch(file);
+        const st: ProxyStatus = { path, state: 'ready', proxyPath: file };
+        status.set(path, st);
+        out.push(st);
+        continue;
+      }
+      const st: ProxyStatus = { path, state: 'queued' };
+      status.set(path, st);
+      queue.push(path);
+      out.push(st);
+    }
+    pump();
+    return out;
+  }
+
+  function pump(): void {
+    if (busy || stopped) return;
+    const path = queue.shift();
+    if (!path) return;
+    busy = true;
+    void make(path).finally(() => {
+      busy = false;
+      running = null;
+      pump();
+    });
+  }
+
+  /** Roda o ffmpeg; devolve o código de saída. */
+  function encode(ff: string, path: string, args: string[], part: string, duration: number): Promise<number | null> {
+    let proc: ChildProcess;
+    try {
+      proc = spawn(ff, args, { windowsHide: true });
+    } catch {
+      return Promise.resolve(null);
+    }
+    try {
+      if (proc.pid) setPriority(proc.pid, osConstants.priority.PRIORITY_BELOW_NORMAL);
+    } catch {
+      /* sem permissão para mudar a prioridade: segue normal */
+    }
+    let last = -1;
+    let buf = '';
+    proc.stdout?.on('data', (d) => {
+      buf += d;
+      let i: number;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        const p = progressFromLine(line, duration);
+        // Um aviso por ponto percentual basta.
+        if (p !== null && Math.floor(p * 100) > last) {
+          last = Math.floor(p * 100);
+          send({ path, state: 'working', progress: p });
+        }
+      }
+    });
+    let err = '';
+    proc.stderr?.on('data', (d) => (err = (err + d).slice(-4000)));
+    const done = new Promise<number | null>((res) => {
+      proc.on('error', () => res(null));
+      proc.on('close', (code) => {
+        if (code !== 0 && err.trim()) console.error(`proxy de ${path}: ${err.trim()}`);
+        res(code);
+      });
+    });
+    running = { path, proc, part, done, cancelled: false };
+    return done;
+  }
+
+  async function make(path: string): Promise<void> {
+    const ff = deps.ffmpegPath();
+    if (!ff) {
+      send({ path, state: 'failed', error: 'sem o ffmpeg' });
+      return;
+    }
+    const text = await probe(ff, path);
+    const info = text ? parseFfmpegProbe(text) : null;
+    if (stopped) return;
+    if (!text || !info) {
+      send({ path, state: 'failed', error: 'não consegui ler o vídeo' });
+      return;
+    }
+    const extras = parseProbeExtras(text);
+    const src = { ...info, ...extras };
+    if (!needsProxy(src)) {
+      send({ path, state: 'none' });
+      return;
+    }
+    const key = keyOf(path);
+    if (!key) {
+      send({ path, state: 'failed', error: 'arquivo não encontrado' });
+      return;
+    }
+    keys.set(path, key);
+    const out = fileOf(key);
+    const part = out.slice(0, -'.mp4'.length) + PART;
+    try {
+      mkdirSync(deps.dir(), { recursive: true });
+    } catch (e) {
+      send({ path, state: 'failed', error: `não consegui criar a pasta dos proxies: ${e instanceof Error ? e.message : String(e)}` });
+      return;
+    }
+    const size = proxySize(info.width, info.height);
+    const audio = proxyAudio(src);
+    const enc = await pickEncoder(ff);
+    if (stopped) return;
+    send({ path, state: 'working', progress: 0 });
+    let code = await encode(ff, path, proxyArgs({ src: path, out: part, ...size, audio, encoder: enc }), part, info.duration);
+    // O Quick Sync falhou neste vídeo: tenta pelo processador.
+    if (code !== 0 && enc === 'qsv' && !running?.cancelled && !stopped) {
+      code = await encode(ff, path, proxyArgs({ src: path, out: part, ...size, audio, encoder: 'x264' }), part, info.duration);
+    }
+    const cancelled = running?.cancelled || stopped;
+    if (code !== 0 || cancelled) {
+      rmSync(part, { force: true });
+      if (cancelled) status.delete(path);
+      else send({ path, state: 'failed', error: 'o ffmpeg não conseguiu fazer a cópia leve' });
+      return;
+    }
+    try {
+      renameSync(part, out);
+    } catch (e) {
+      rmSync(part, { force: true });
+      send({ path, state: 'failed', error: e instanceof Error ? e.message : String(e) });
+      return;
+    }
+    send({ path, state: 'ready', proxyPath: out, ...size });
+    evict();
+  }
+
+  /** Passou do teto: apaga os proxies usados há mais tempo (nunca um deste projeto aberto). */
+  function evict(): void {
+    const dir = deps.dir();
+    const limit = Number(process.env.DIRETOR_PROXY_LIMIT) > 0 ? Number(process.env.DIRETOR_PROXY_LIMIT) : PROXY_LIMIT;
+    let files: CacheFile[];
+    try {
+      files = readdirSync(dir)
+        .filter((n) => n.endsWith('.mp4') && !n.endsWith(PART))
+        .map((name) => {
+          const st = statSync(join(dir, name));
+          return { name, size: st.size, used: st.mtimeMs };
+        });
+    } catch {
+      return;
+    }
+    const keep = new Set<string>();
+    for (const st of status.values()) if (st.state === 'ready' && st.proxyPath) keep.add(st.proxyPath.split(/[\\/]/).pop()!);
+    for (const name of evictionList(files, limit, keep)) {
+      try {
+        rmSync(join(dir, name), { force: true });
+      } catch {
+        /* em uso (Windows): fica para a próxima */
+      }
+    }
+  }
+
+  ipcMain.handle('proxy:ensure', (_e, paths: unknown) => ensure(Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []));
+
+  return {
+    active: () => (stopped ? 0 : (busy ? 1 : 0) + queue.length),
+    stopAll: async () => {
+      stopped = true;
+      queue.length = 0;
+      const r = running;
+      if (!r) return;
+      r.cancelled = true;
+      r.proc.kill();
+      const timeout = new Promise<'timeout'>((res) => setTimeout(() => res('timeout'), 2000));
+      if ((await Promise.race([r.done, timeout])) === 'timeout') {
+        r.proc.kill('SIGKILL');
+        await Promise.race([r.done, new Promise((res) => setTimeout(res, 2000))]);
+      }
+      rmSync(r.part, { force: true });
+    },
+  };
+}

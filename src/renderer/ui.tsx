@@ -183,6 +183,7 @@ export const Icon = {
   newChat: I(<><path d="M4 5h16v11H9l-5 4z" /><path d="M12 8v5M9.5 10.5h5" /></>),
   scissors: I(<><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M8.5 7.8 20 18M8.5 16.2 20 6" /></>),
   download: I(<><path d="M12 4v11M7 10l5 5 5-5" /><path d="M5 19h14" /></>),
+  check: I(<path d="m5 12.5 4.5 4.5L19 7.5" />),
   // Trecho entre duas marcas, com um X: apagar o trecho marcado.
   cutRange: I(<><path d="M4 4v16M20 4v16" /><path d="m9 9 6 6M15 9l-6 6" /></>),
 };

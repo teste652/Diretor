@@ -12,6 +12,7 @@ import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexCon
 import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
 import { registerDownloader } from './downloader';
+import { registerProxies } from './proxies';
 import { type MoveResult, moveIntoPlace } from './replace';
 import { iniciarAtualizacao } from './updater';
 
@@ -46,6 +47,13 @@ const downloader = registerDownloader({
     return p === 'ffmpeg' ? null : p;
   },
   getWindow: () => win,
+});
+
+// Prévia leve: cópias de 540p dos vídeos, feitas em segundo plano, só para a prévia.
+const proxies = registerProxies({
+  ffmpegPath,
+  getWindow: () => win,
+  dir: () => join(app.getPath('userData'), 'proxies'),
 });
 
 function probe(path: string): Promise<ReturnType<typeof parseFfmpegProbe> | { error: string }> {
@@ -797,10 +805,10 @@ app.on('window-all-closed', () => {
   app.quit();
 });
 
-// Sair no meio de uma exportação ou de um download: espera o ffmpeg (e o yt-dlp) parar e os temporários sumirem.
+// Sair no meio de uma exportação, de um download ou de um proxy: espera o ffmpeg (e o yt-dlp) parar e os temporários sumirem.
 app.on('will-quit', (event) => {
   clearAiImages();
-  if (!jobs.size && !downloader.active()) return;
+  if (!jobs.size && !downloader.active() && !proxies.active()) return;
   event.preventDefault();
-  void Promise.all([abortAllExports(), downloader.stopAll()]).finally(() => app.quit());
+  void Promise.all([abortAllExports(), downloader.stopAll(), proxies.stopAll()]).finally(() => app.quit());
 });
