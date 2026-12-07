@@ -324,7 +324,8 @@ function ModelBar({ kind }: { kind: AiKind }) {
   const effort = EFFORTS.find((e) => e.id === pref.effort) ?? EFFORTS[1];
   const defaultIs = kind === 'claude' ? ch.defaultIs.claude : (ch.codexModel ?? undefined);
   const seen = kind === 'claude' ? ch.seen.claude : undefined;
-  const optionText = (m: ModelOption) => (m.id === 'default' && defaultIs ? `${m.label} (${modelLabel(defaultIs)})` : m.label);
+  // Com o modelo do padrão já conhecido, a opção fica curta ("Padrão (Opus 5.5)") para caber inteira na caixa.
+  const optionText = (m: ModelOption) => (m.id === 'default' && defaultIs ? `Padrão (${modelLabel(defaultIs)})` : m.label);
   const nextMessage = () => {
     if (chat.running(kind)) showToast('A troca vale a partir da próxima mensagem.');
   };
