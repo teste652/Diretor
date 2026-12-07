@@ -22,6 +22,12 @@ export interface RenderOptions {
    * em 1/2 ou 1/4 do tamanho, com o mesmo enquadramento.
    */
   scale?: number;
+  /**
+   * Onde o quadro do projeto começa no canvas, em pixels do canvas. Com
+   * deslocamento (exportar em outra proporção), o resto do canvas fica preto e
+   * nada do projeto passa da borda do quadro dele.
+   */
+  offset?: { x: number; y: number };
 }
 
 /**
@@ -96,7 +102,10 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
   const height = lineHeight * lines.length;
   const opacity = evalClipProp(c, 'opacity', t);
   if (c.kind === 'caption') {
-    return { lines, lineHeight, width, height, cx: W / 2, cy: H * 0.9 - height / 2, scale: 1, opacity };
+    // Legenda: centralizada, com a base a 90% da altura; a Posição Y sobe ou desce a partir daí.
+    let cy = H * 0.9 - height / 2 + evalClipProp(c, 'y', t);
+    if (drag && drag.clipId === c.id) cy += drag.dy;
+    return { lines, lineHeight, width, height, cx: W / 2, cy, scale: 1, opacity };
   }
   let cx = W / 2 + evalClipProp(c, 'x', t);
   let cy = H / 2 + evalClipProp(c, 'y', t);
@@ -166,10 +175,22 @@ export function videoRect(p: Project, c: VideoClip, f: { width: number; height: 
 export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptions): void {
   const { width: W, height: H } = p.settings;
   const k = opts.scale ?? 1;
+  const ox = opts.offset?.x ?? 0;
+  const oy = opts.offset?.y ?? 0;
   ctx.save();
-  ctx.setTransform(k, 0, 0, k, 0, 0);
   ctx.globalAlpha = 1;
   ctx.fillStyle = '#000';
+  if (ox || oy) {
+    // Faixas pretas: o canvas inteiro, e depois só o quadro do projeto recebe desenho.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  }
+  ctx.setTransform(k, 0, 0, k, ox, oy);
+  if (ox || oy) {
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    ctx.clip();
+  }
   ctx.fillRect(0, 0, W, H);
   for (const c of visibleClipsAt(p, t)) {
     if (c.kind === 'video') {

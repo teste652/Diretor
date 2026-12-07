@@ -1,14 +1,15 @@
 // As telas do Diretor (como as páginas do DaVinci Resolve): cada etapa do trabalho numa tela própria,
 // todas com o mesmo projeto e o mesmo chat. A barra no alto mostra só as que já existem; as próximas
-// (Áudio, Cor, Motion 3D, Exportar) entram nesta lista com o atalho que já está reservado para elas.
+// (Áudio, Cor, Motion 3D) entram nesta lista com o atalho que já está reservado para elas.
 import { useSyncExternalStore } from 'react';
 
-export type PageId = 'midia' | 'editar';
+export type PageId = 'midia' | 'editar' | 'exportar';
 
 export const PAGES: { id: PageId; label: string; /** Shift + este número. */ key: number; hint: string }[] = [
   { id: 'midia', label: 'Mídia e Baixar', key: 1, hint: 'Baixar vídeos da internet e ver a mídia do projeto' },
   { id: 'editar', label: 'Editar', key: 2, hint: 'Prévia, linha do tempo e propriedades' },
-  // Reservados: Áudio (Shift+3), Cor (Shift+4), Motion 3D (Shift+5), Exportar (Shift+6).
+  // Reservados: Áudio (Shift+3), Cor (Shift+4), Motion 3D (Shift+5).
+  { id: 'exportar', label: 'Exportar', key: 6, hint: 'Formatos para cada rede, fila e como fica no celular' },
 ];
 
 let current: PageId = 'editar';

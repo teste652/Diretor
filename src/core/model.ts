@@ -189,7 +189,8 @@ export function captionStyleForPreset(preset: CaptionPreset): TextStyle {
 const PROP_NAMES: Record<ClipKind, string[]> = {
   video: ['x', 'y', 'scale', 'opacity'],
   title: ['x', 'y', 'scale', 'opacity'],
-  caption: ['opacity'],
+  // Na legenda, y anda a partir da posição normal dela (embaixo).
+  caption: ['y', 'opacity'],
 };
 const PROP_DEFAULT: Record<string, number> = { x: 0, y: 0, scale: 1, opacity: 1 };
 

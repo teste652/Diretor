@@ -4,7 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
-import { buildFfmpegArgs, parseFfmpegProbe } from '../core/export';
+import { buildFfmpegArgs, buildLoudnessScan, type LoudnessMeasure, parseFfmpegProbe, parseLoudness } from '../core/export';
+import { candidateName } from '../core/exportSettings';
 import type { Project } from '../core/model';
 import type { Effort } from '../shared/aiModels';
 import { bridgeFilePath } from '../shared/paths';
@@ -12,6 +13,7 @@ import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexCon
 import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
 import { registerDownloader } from './downloader';
+import { detectQsv } from './encoders';
 import { registerProxies } from './proxies';
 import { type MoveResult, moveIntoPlace } from './replace';
 import { iniciarAtualizacao } from './updater';
@@ -280,6 +282,8 @@ type ExportJob = {
   moving?: Promise<MoveResult>;
   /** Cancelar durante essas tentativas: o destino não muda e o temporário é apagado. */
   stopMove?: AbortController;
+  /** Tela Exportar: se o destino aparecer até o fim, grava como "nome (1).mp4" em vez de substituir. */
+  noReplace?: boolean;
 };
 const jobs = new Map<number, ExportJob>();
 let jobSeq = 0;
@@ -338,7 +342,19 @@ function abortAllExports(): Promise<void> {
   return Promise.all([...jobs].map(([id, job]) => abortExport(id, job))).then(() => undefined);
 }
 
-ipcMain.handle('export:start', async (_e, { project, outPath }: { project: Project; outPath?: string }) => {
+/** Como codificar, vindo da tela Exportar. Sem: o tamanho e o fps do projeto, x264 CRF 18 (como antes). */
+interface EncodeRequest {
+  width: number;
+  height: number;
+  fps: number;
+  videoBitrate: number;
+  audioBitrate: number;
+  /** Usar o Quick Sync se ele funciona neste computador. */
+  quickSync: boolean;
+  loudness: LoudnessMeasure | null;
+}
+
+ipcMain.handle('export:start', async (_e, { project, outPath, encode }: { project: Project; outPath?: string; encode?: EncodeRequest }) => {
   let file = outPath;
   if (!file) {
     const r = await dialog.showSaveDialog(win!, { title: 'Exportar MP4', defaultPath: `${project.name || 'video'}.mp4`, filters: [{ name: 'MP4', extensions: ['mp4'] }] });
@@ -366,9 +382,10 @@ ipcMain.handle('export:start', async (_e, { project, outPath }: { project: Proje
   };
   let args: string[];
   let script: string;
+  const encoder = encode?.quickSync && (await detectQsv(ffmpegPath())) ? 'qsv' : 'x264';
   try {
     // Projeto que abre arquivos demais para a linha de comando: o erro já vem em pt-BR.
-    ({ args, script } = buildFfmpegArgs(project, tmpPath, scriptPath));
+    ({ args, script } = buildFfmpegArgs(project, tmpPath, scriptPath, encode ? { ...encode, encoder } : {}));
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e));
   }
@@ -383,7 +400,8 @@ ipcMain.handle('export:start', async (_e, { project, outPath }: { project: Proje
   } catch (e) {
     return fail(`Não consegui iniciar o ffmpeg: ${e instanceof Error ? e.message : String(e)}`);
   }
-  const job: ExportJob = { proc, outPath: file, tmpPath, scriptPath, stderr: '', exited: false, done: Promise.resolve(-1) };
+  // Da tela Exportar (com ajustes de saída): o nome foi escolhido livre e nunca substitui nada.
+  const job: ExportJob = { proc, outPath: file, tmpPath, scriptPath, stderr: '', exited: false, done: Promise.resolve(-1), noReplace: !!encode };
   job.done = new Promise<number>((res) => {
     proc.on('close', (code) => {
       job.exited = true;
@@ -401,7 +419,7 @@ ipcMain.handle('export:start', async (_e, { project, outPath }: { project: Proje
   });
   proc.stdin.on('error', () => undefined);
   jobs.set(id, job);
-  return { jobId: id, outPath: file };
+  return { jobId: id, outPath: file, encoder };
 });
 
 ipcMain.handle('export:frame', async (_e, jobId: number, frame: Uint8Array) => {
@@ -456,7 +474,7 @@ ipcMain.handle('export:finish', async (_e, jobId: number, abandon?: boolean) => 
   // Destino preso (player, antivírus): tenta de novo e, se continuar, grava como
   // "nome (1).mp4" em vez de perder o vídeo. Cancelar ou fechar nessa hora cancela.
   job.stopMove = new AbortController();
-  const moving = moveIntoPlace(job.tmpPath, job.outPath, { signal: job.stopMove.signal });
+  const moving = moveIntoPlace(job.tmpPath, job.outPath, { signal: job.stopMove.signal, noReplace: job.noReplace });
   job.moving = moving;
   const moved = await moving;
   if ('cancelled' in moved) {
@@ -473,7 +491,9 @@ ipcMain.handle('export:finish', async (_e, jobId: number, abandon?: boolean) => 
     return {
       ok: true,
       outPath: moved.path,
-      warning: `${name} está aberto em outro programa (ou protegido) e não pôde ser substituído. O vídeo foi salvo como ${basename(moved.path)}.`,
+      warning: job.noReplace
+        ? `Apareceu um arquivo ${name} enquanto o vídeo era feito; o Diretor não substitui arquivos e salvou este como ${basename(moved.path)}.`
+        : `${name} está aberto em outro programa (ou protegido) e não pôde ser substituído. O vídeo foi salvo como ${basename(moved.path)}.`,
     };
   }
   return { ok: true, outPath: moved.path };
@@ -482,6 +502,89 @@ ipcMain.handle('export:finish', async (_e, jobId: number, abandon?: boolean) => 
 ipcMain.handle('export:cancel', async (_e, jobId: number) => {
   const job = jobs.get(jobId);
   if (job) await abortExport(jobId, job);
+  return true;
+});
+
+// ---------- tela Exportar ----------
+/** O Quick Sync funciona neste computador? (a tela mostra a opção ligada ou explica por que não). */
+ipcMain.handle('export:encoders', async () => ({ qsv: await detectQsv(ffmpegPath()) }));
+
+/** Pasta padrão dos vídeos exportados: Vídeos\Diretor. */
+ipcMain.handle('export:defaultDir', () => join(app.getPath('videos'), 'Diretor'));
+
+ipcMain.handle('export:chooseDir', async (_e, current?: string) => {
+  const opts = { title: 'Onde salvar os vídeos exportados', defaultPath: typeof current === 'string' && current ? current : app.getPath('videos'), properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'> };
+  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+
+/**
+ * Caminho livre para um vídeo novo: "nome.mp4", ou "nome (2).mp4"... se já existe
+ * um arquivo com esse nome ou outro vídeo da fila vai para ele. Cria a pasta.
+ */
+ipcMain.handle('export:freePath', (_e, dir: string, name: string, taken: string[] = [], alt?: string) => {
+  if (typeof dir !== 'string' || !dir || typeof name !== 'string' || !name) return { error: 'Pasta ou nome vazio.' };
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch (e) {
+    return { error: `Não consegui criar a pasta ${dir}: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  const used = new Set((Array.isArray(taken) ? taken : []).map((t) => resolve(t).toLowerCase()));
+  // Nome já usado: "Vídeo (YouTube).mp4" (o formato diz qual versão é), depois "Vídeo (YouTube 2).mp4"...
+  for (let n = 1; n < 1000; n++) {
+    const path = join(dir, candidateName(name, typeof alt === 'string' ? alt : undefined, n));
+    if (!existsSync(path) && !used.has(resolve(path).toLowerCase())) return { path };
+  }
+  return { error: 'Nomes demais iguais nesta pasta.' };
+});
+
+/**
+ * Primeira passada do volume (−14 LUFS): mede o som que a exportação vai ter.
+ * Cancelável pelo mesmo número do pedido. { measure: null } = sem som para ajustar.
+ */
+const scans = new Map<number, ChildProcessWithoutNullStreams>();
+ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fps: number) => {
+  const scriptPath = join(app.getPath('temp'), `diretor-volume-${process.pid}-${reqId}-${randomBytes(3).toString('hex')}.filtro`);
+  let scan: ReturnType<typeof buildLoudnessScan>;
+  try {
+    scan = buildLoudnessScan(project, scriptPath, fps);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+  if (!scan) return { measure: null };
+  try {
+    writeFileSync(scriptPath, scan.script);
+  } catch (e) {
+    return { error: `Não consegui preparar a medida do volume: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  let proc: ChildProcessWithoutNullStreams;
+  try {
+    proc = spawn(ffmpegPath(), scan.args, { windowsHide: true });
+  } catch (e) {
+    removeQuietly(scriptPath);
+    return { error: `Não consegui iniciar o ffmpeg: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  scans.set(reqId, proc);
+  let err = '';
+  proc.stderr.on('data', (d) => (err = (err + d).slice(-20_000)));
+  proc.stdin.on('error', () => undefined);
+  const code = await new Promise<number>((res) => {
+    proc.on('error', () => res(-1));
+    proc.on('close', (c) => res(c ?? -1));
+  });
+  const cancelled = !scans.has(reqId);
+  scans.delete(reqId);
+  removeQuietly(scriptPath);
+  if (cancelled) return { cancelled: true };
+  if (code !== 0) return { error: `Não consegui medir o volume: ${err.trim().split('\n').slice(-3).join(' ')}` };
+  return { measure: parseLoudness(err) };
+});
+ipcMain.handle('export:loudnessCancel', (_e, reqId: number) => {
+  const proc = scans.get(reqId);
+  if (!proc) return false;
+  scans.delete(reqId);
+  proc.kill();
+  setTimeout(() => proc.exitCode === null && proc.kill('SIGKILL'), 2000);
   return true;
 });
 
@@ -808,6 +911,9 @@ app.on('window-all-closed', () => {
 // Sair no meio de uma exportação, de um download ou de um proxy: espera o ffmpeg (e o yt-dlp) parar e os temporários sumirem.
 app.on('will-quit', (event) => {
   clearAiImages();
+  // Uma medida de volume no meio: o ffmpeg dela não fica rodando sozinho.
+  for (const proc of scans.values()) proc.kill();
+  scans.clear();
   if (!jobs.size && !downloader.active() && !proxies.active()) return;
   event.preventDefault();
   void Promise.all([abortAllExports(), downloader.stopAll(), proxies.stopAll()]).finally(() => app.quit());

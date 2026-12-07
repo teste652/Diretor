@@ -52,7 +52,7 @@ const text = (v: unknown) => ({ content: [{ type: 'text' as const, text: JSON.st
 
 const OPS_HELP = `Cada op é um objeto JSON. Tempos em segundos. "t" de keyframe é relativo ao início do clipe: para o frame N da linha do tempo, t = N/fps − start do clipe. Só os campos listados são aceitos; qualquer outro é recusado (ex.: não existe "end": o fim é start + duration).
 - {"op":"animate","clipId","preset","start"?,"duration"?,"ease"?,"group"?} presets: fadeIn fadeOut slideUpIn slideDownIn slideLeftIn slideRightIn slideUpOut slideDownOut popIn popOut slowZoom. Vira keyframes editáveis.
-- {"op":"setKeyframe","clipId","prop","t","v","ease"?,"group"?,"keyframeId"?} props: x,y (px a partir do centro), scale, opacity(0-1). ease: linear easeIn easeOut easeInOut hold.
+- {"op":"setKeyframe","clipId","prop","t","v","ease"?,"group"?,"keyframeId"?} props: x,y (px a partir do centro), scale, opacity(0-1); legenda só tem y (px a partir da posição normal dela, embaixo; negativo sobe) e opacity. ease: linear easeIn easeOut easeInOut hold.
 - {"op":"removeKeyframe","clipId","prop","keyframeId"} | {"op":"clearKeyframes","clipId","prop"?,"group"?}
 - {"op":"retimeGroup","clipId","group","start","duration"} (muda início/duração de um grupo, ex.: "entrada")
 - {"op":"trimClip","clipId","edge":"start"|"end","delta","ripple"?} apara uma borda (delta>0 = para a direita). Entrada fica no começo, saída no fim. Em vídeo, aparar vale como apagar aquele pedaço em todas as faixas (legendas e títulos em cima saem junto e o que vem depois anda junto); ripple:false não mexe em mais nada.
@@ -113,6 +113,30 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool('editor_status', 'Confere se o editor está aberto; mostra revisão, presets e propriedades animáveis.', {}, async (_args, extra) =>
     text(await call('status', {}, extra.signal)),
+  );
+
+  server.tool(
+    'export_video',
+    'Põe o vídeo na fila de exportação do Diretor (a mesma da tela Exportar). Vai o projeto como está gravado: um rascunho ainda não aceito não entra. format: "vertical" (TikTok, Reels e Shorts, 1080x1920), "youtube" (1920x1080), "youtube4k" (3840x2160) ou "custom" (width, height e fps; o que faltar vem do projeto). Sem format: o que combina com o tamanho do projeto. platform (tiktok, reels, shorts) só dá o nome da versão em pé. quality, loudness (volume das redes, −14 LUFS), quickSync e name (nome do arquivo, sem .mp4): sem eles, valem os da tela Exportar. Nunca sobrescreve: se o nome já existe, o formato entra no nome. A fila roda um vídeo por vez, sozinha, e o Diretor avisa o usuário quando cada um fica pronto. Para vários formatos ("TikTok e YouTube"), chame uma vez por formato.',
+    {
+      format: z.enum(['vertical', 'youtube', 'youtube4k', 'custom']).optional(),
+      platform: z.enum(['tiktok', 'reels', 'shorts']).optional(),
+      quality: z.enum(['alta', 'media', 'leve']).optional(),
+      width: z.number().int().optional(),
+      height: z.number().int().optional(),
+      fps: z.number().optional(),
+      name: z.string().optional(),
+      loudness: z.boolean().optional(),
+      quickSync: z.boolean().optional(),
+    },
+    async (args, extra) => text(await call('export_video', args, extra.signal)),
+  );
+
+  server.tool(
+    'export_status',
+    'Andamento da fila de exportação: cada vídeo com o estado (waiting, running, done, failed, cancelled), a porcentagem, o arquivo e avisos ou erros.',
+    {},
+    async (_args, extra) => text(await call('export_status', {}, extra.signal)),
   );
 
   return server;

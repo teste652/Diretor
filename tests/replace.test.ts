@@ -52,6 +52,17 @@ describe('gravar o MP4 pronto no destino', () => {
     expect([f.has(DEST), f.has(alt1), f.has(at('video (2).mp4')), f.has(TMP)]).toEqual([true, true, true, false]);
   });
 
+  it('tela Exportar (nunca substituir): destino que apareceu no meio vira "nome (1).mp4", sem tocar nele', async () => {
+    const f = fakeFs([TMP, DEST]);
+    const r = await moveIntoPlace(TMP, DEST, { ...f, waitsMs: W, noReplace: true });
+    expect(r).toEqual({ path: at('video (1).mp4'), fallback: true });
+    expect(f.calls).toEqual([at('video (1).mp4')]);
+    expect([f.has(DEST), f.has(at('video (1).mp4')), f.has(TMP)]).toEqual([true, true, false]);
+    // Destino livre: grava no nome escolhido, como sempre.
+    const g = fakeFs([TMP]);
+    expect(await moveIntoPlace(TMP, DEST, { ...g, waitsMs: W, noReplace: true })).toEqual({ path: DEST, fallback: false });
+  });
+
   it('outro erro (não é arquivo preso) não fica tentando de novo', async () => {
     const f = fakeFs([TMP], { error: () => Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' }) });
     const r = await moveIntoPlace(TMP, DEST, { ...f, waitsMs: [5000, 5000] });

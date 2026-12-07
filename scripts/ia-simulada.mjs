@@ -84,9 +84,17 @@ const tool = async (name, args = {}) => {
   else out({ type: 'item.started', item: { id: randomUUID(), type: 'mcp_tool_call', server: 'diretor', tool: name, status: 'in_progress' } });
   return JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
 };
-const ctx = await tool('get_context');
-const clipId = ctx.selection?.[0]?.id;
-if (!clipId) {
+// "exporta para o TikTok e para o YouTube": uma chamada por formato, como o Claude de verdade.
+const exporting = /\bexporta/i.test(text);
+const ctx = exporting ? null : await tool('get_context');
+const clipId = ctx?.selection?.[0]?.id;
+if (exporting) {
+  const a = await tool('export_video', { format: 'vertical', platform: 'tiktok' });
+  const b = await tool('export_video', { format: 'youtube' });
+  const ok = !!(a.queued && b.queued);
+  say(ok ? `Pus os dois na fila: **${a.name}** e **${b.name}**.` : `Não consegui: ${JSON.stringify(a.queued ? b : a)}`);
+  finish(ok, ok ? undefined : 'exportação recusada');
+} else if (!clipId) {
   say('Selecione um clipe para eu animar.');
   finish(true);
 } else {

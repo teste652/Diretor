@@ -1,4 +1,5 @@
-import { frameCount } from '../core/export';
+import { frameCount, type LoudnessMeasure } from '../core/export';
+import { fitTransform } from '../core/exportSettings';
 import type { Project, VideoClip } from '../core/model';
 import { isActiveAt, renderFrame, sourceTime } from '../core/render';
 import { VideoPool, preflight, seekExact } from './video';
@@ -6,15 +7,43 @@ import { VideoPool, preflight, seekExact } from './video';
 export interface ExportProgress {
   frame: number;
   total: number;
+  /** Conferindo os vídeos, medindo o volume, gerando os quadros ou finalizando o MP4. */
+  phase?: 'checking' | 'measuring' | 'frames' | 'finishing';
 }
 
-type ExportResult = { ok: boolean; outPath?: string; error?: string; warning?: string; cancelled?: boolean };
+/** O vídeo que sai (tela Exportar). Sem: o tamanho e o fps do projeto, em qualidade constante, como antes. */
+export interface ExportOutput {
+  width: number;
+  height: number;
+  fps: number;
+  videoBitrate: number;
+  audioBitrate: number;
+  quickSync: boolean;
+  /** Acertar o volume para −14 LUFS. */
+  loudness: boolean;
+}
+
+export type ExportResult = {
+  ok: boolean;
+  outPath?: string;
+  error?: string;
+  warning?: string;
+  cancelled?: boolean;
+  /** Quem codificou: o Quick Sync ou o processador (x264). */
+  encoder?: 'x264' | 'qsv';
+  /** O Quick Sync falhou e o vídeo foi refeito pelo x264. */
+  fellBack?: boolean;
+  /** Quadros e segundos gastos neles (para estimar a próxima exportação). */
+  frames?: number;
+  seconds?: number;
+};
 
 /**
  * Exportação em andamento. O botão Cancelar age em qualquer fase: conferência dos
- * vídeos, quadros e finalização. `jobId` só existe depois de escolhido o arquivo.
+ * vídeos, medida do volume, quadros e finalização. `jobId` só existe depois de escolhido o arquivo.
  */
-let current: { jobId: number | null; signal: { cancelled: boolean }; abort: AbortController } | null = null;
+let current: { jobId: number | null; scanId: number | null; signal: { cancelled: boolean }; abort: AbortController } | null = null;
+let scanSeq = 0;
 
 /** Há um ffmpeg gravando (fechar a janela agora cancelaria a exportação). */
 export function isExporting(): boolean {
@@ -26,84 +55,140 @@ export async function cancelExport(): Promise<void> {
   if (!job) return;
   job.signal.cancelled = true;
   job.abort.abort();
+  if (job.scanId != null) await window.diretor?.exportLoudnessCancel(job.scanId);
   if (job.jobId != null) await window.diretor?.exportCancel(job.jobId);
 }
 
 /**
  * Exporta usando o mesmo renderFrame da prévia. Cada quadro: posiciona os
- * vídeos no tempo exato, compõe no canvas e envia o RGBA para o ffmpeg.
+ * vídeos no tempo exato, compõe no canvas (no tamanho da saída, com faixas pretas
+ * se a proporção for outra) e envia o RGBA para o ffmpeg. Com o Quick Sync, se ele
+ * falhar, refaz uma vez pelo processador.
  */
 export async function exportProject(
   project: Project,
-  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; signal?: { cancelled: boolean } } = {},
+  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; signal?: { cancelled: boolean }; output?: ExportOutput } = {},
 ): Promise<ExportResult> {
   const api = window.diretor;
   if (!api) return { ok: false, error: 'Exportação disponível apenas no aplicativo.' };
   if (project.clips.length === 0) return { ok: false, error: 'O projeto está vazio.' };
   if (current) return { ok: false, error: 'Já há uma exportação em andamento.' };
   const signal = opts.signal ?? { cancelled: false };
-  const me = { jobId: null as number | null, signal, abort: new AbortController() };
+  const me = { jobId: null as number | null, scanId: null as number | null, signal, abort: new AbortController() };
   current = me;
   const cancelled: ExportResult = { ok: false, cancelled: true };
   const pool = new VideoPool(() => undefined, false);
+  const out = opts.output;
+  const progress = opts.onProgress;
   try {
     // Antes de pedir o arquivo de saída: todos os vídeos abrem? (Cancelar aqui não abre a janela de salvar.)
+    progress?.({ frame: 0, total: 1, phase: 'checking' });
     const bad = await preflight(pool, project, me.abort.signal);
     if (signal.cancelled) return cancelled;
     if (bad.length) return { ok: false, error: `Não consegui abrir estes vídeos:\n${bad.join('\n')}` };
-    const started = await api.exportStart(project, opts.outPath);
-    if (!started) return cancelled;
-    if (started.error) return { ok: false, error: started.error };
-    const { jobId, outPath } = started as { jobId: number; outPath: string };
-    me.jobId = jobId;
+    const fps = out?.fps ?? project.settings.fps;
+    // Volume das redes: mede o som antes (primeira passada) e a exportação aplica um ganho só.
+    let loudness: LoudnessMeasure | null = null;
+    let loudWarning: string | undefined;
+    if (out?.loudness) {
+      progress?.({ frame: 0, total: 1, phase: 'measuring' });
+      me.scanId = ++scanSeq;
+      const r = await api.exportLoudness(me.scanId, project, fps);
+      me.scanId = null;
+      if (signal.cancelled || 'cancelled' in r) return cancelled;
+      if ('error' in r) loudWarning = `${r.error} O vídeo saiu com o volume original.`;
+      else loudness = r.measure;
+    }
+    const attempt = (quickSync: boolean) => renderAndEncode(project, pool, me, { ...opts, output: out ? { ...out, quickSync } : undefined }, loudness);
+    let res = await attempt(!!out?.quickSync);
+    // O Quick Sync falhou (driver, placa ocupada): o vídeo sai pelo processador, sem a pessoa ter de fazer nada.
+    if (!res.ok && !res.cancelled && res.encoder === 'qsv' && !signal.cancelled) {
+      const first = res.error;
+      res = await attempt(false);
+      if (res.ok) {
+        res.fellBack = true;
+        res.warning = [res.warning, 'O Quick Sync falhou neste vídeo; ele foi exportado pelo processador (mais devagar).'].filter(Boolean).join(' ');
+      } else if (res.error && first) res.error = `${res.error}\n(Antes, pelo Quick Sync: ${first})`;
+    }
+    if (res.ok && loudWarning) res.warning = [res.warning, loudWarning].filter(Boolean).join(' ');
+    return res;
+  } finally {
+    if (current === me) current = null;
+    pool.dispose();
+  }
+}
+
+async function renderAndEncode(
+  project: Project,
+  pool: VideoPool,
+  me: { jobId: number | null; signal: { cancelled: boolean } },
+  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; output?: ExportOutput },
+  loudness: LoudnessMeasure | null,
+): Promise<ExportResult> {
+  const api = window.diretor!;
+  const signal = me.signal;
+  const cancelled: ExportResult = { ok: false, cancelled: true };
+  const out = opts.output;
+  const { width: W, height: H } = project.settings;
+  const outW = out?.width ?? W;
+  const outH = out?.height ?? H;
+  const fps = out?.fps ?? project.settings.fps;
+  const encode = out ? { width: outW, height: outH, fps, videoBitrate: out.videoBitrate, audioBitrate: out.audioBitrate, quickSync: out.quickSync, loudness } : undefined;
+  const started = await api.exportStart(project, opts.outPath, encode);
+  if (!started) return cancelled;
+  if ('error' in started) return { ok: false, error: started.error };
+  const { jobId, outPath, encoder } = started;
+  me.jobId = jobId;
+  if (signal.cancelled) {
+    await api.exportCancel(jobId);
+    return cancelled;
+  }
+  const canvas = new OffscreenCanvas(outW, outH);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  // Outro tamanho: o quadro do projeto é escalado; outra proporção, ele fica no meio com faixas pretas.
+  const fit = fitTransform(W, H, outW, outH);
+  const fitted = outW !== W || outH !== H;
+  const total = frameCount(project, fps);
+  const t0 = performance.now();
+  const stop = async (error: string): Promise<ExportResult> => {
     if (signal.cancelled) {
       await api.exportCancel(jobId);
       return cancelled;
     }
-    const { width: W, height: H, fps } = project.settings;
-    const canvas = new OffscreenCanvas(W, H);
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-    const total = frameCount(project);
-    const stop = async (error: string): Promise<ExportResult> => {
-      if (signal.cancelled) {
-        await api.exportCancel(jobId);
-        return cancelled;
-      }
-      // Falhou no meio: para o ffmpeg sem gravar nada no destino.
-      const res = await api.exportFinish(jobId, true);
-      return { ok: false, error: res?.error ? `${error}\n${res.error}` : error };
-    };
-    try {
-      for (let f = 0; f < total; f++) {
-        if (signal.cancelled) return await stop('Cancelado.');
-        const t = f / fps;
-        const active = project.clips.filter((c): c is VideoClip => c.kind === 'video' && isActiveAt(c, t));
-        // Os pedaços do quadro não tomam o elemento um do outro.
-        const protect = new Set(active.map((c) => c.id));
-        for (const c of active) {
-          const el = pool.element(c, project, protect);
-          if (el) await seekExact(el, sourceTime(c, t));
-        }
-        if (pool.failed.size) return await stop(`Um vídeo parou de abrir durante a exportação: ${[...pool.failed.keys()].join(', ')}`);
-        renderFrame(ctx, project, t, { getVideoFrame: (c) => pool.frame(c) });
-        const data = ctx.getImageData(0, 0, W, H).data;
-        const accepted = await api.exportFrame(jobId, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-        // false = o ffmpeg parou (erro, falta de espaço...) ou o usuário cancelou.
-        if (!accepted) return await stop('O ffmpeg parou antes do fim da exportação.');
-        opts.onProgress?.({ frame: f + 1, total });
-      }
+    // Falhou no meio: para o ffmpeg sem gravar nada no destino.
+    const res = await api.exportFinish(jobId, true);
+    return { ok: false, encoder, error: res?.error ? `${error}\n${res.error}` : error };
+  };
+  try {
+    for (let f = 0; f < total; f++) {
       if (signal.cancelled) return await stop('Cancelado.');
-      const res = await api.exportFinish(jobId);
-      if (res.ok) return { ok: true, outPath: res.outPath ?? outPath, warning: res.warning };
-      // Cancelar enquanto o ffmpeg finaliza é cancelamento, não "Falha na exportação".
-      if (res.cancelled || signal.cancelled) return cancelled;
-      return { ok: false, error: res.error };
-    } catch (e) {
-      await api.exportCancel(jobId);
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+      const t = f / fps;
+      const active = project.clips.filter((c): c is VideoClip => c.kind === 'video' && isActiveAt(c, t));
+      // Os pedaços do quadro não tomam o elemento um do outro.
+      const protect = new Set(active.map((c) => c.id));
+      for (const c of active) {
+        const el = pool.element(c, project, protect);
+        if (el) await seekExact(el, sourceTime(c, t));
+      }
+      if (pool.failed.size) return await stop(`Um vídeo parou de abrir durante a exportação: ${[...pool.failed.keys()].join(', ')}`);
+      renderFrame(ctx, project, t, { getVideoFrame: (c) => pool.frame(c), ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}) });
+      const data = ctx.getImageData(0, 0, outW, outH).data;
+      const accepted = await api.exportFrame(jobId, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+      // false = o ffmpeg parou (erro, falta de espaço...) ou o usuário cancelou.
+      if (!accepted) return await stop('O ffmpeg parou antes do fim da exportação.');
+      opts.onProgress?.({ frame: f + 1, total, phase: f + 1 >= total ? 'finishing' : 'frames' });
     }
+    const seconds = (performance.now() - t0) / 1000;
+    if (signal.cancelled) return await stop('Cancelado.');
+    const res = await api.exportFinish(jobId);
+    if (res.ok) return { ok: true, outPath: res.outPath ?? outPath, warning: res.warning, encoder, frames: total, seconds };
+    // Cancelar enquanto o ffmpeg finaliza é cancelamento, não "Falha na exportação".
+    if (res.cancelled || signal.cancelled) return cancelled;
+    return { ok: false, encoder, error: res.error };
+  } catch (e) {
+    await api.exportCancel(jobId);
+    return { ok: false, encoder, error: e instanceof Error ? e.message : String(e) };
   } finally {
-    if (current === me) current = null;
-    pool.dispose();
+    me.jobId = null;
   }
 }

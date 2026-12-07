@@ -1,5 +1,6 @@
 import { handleBridge } from '../core/api';
 import { chat } from './chat';
+import { exportFromChat, exportStatusForChat } from './ExportPage';
 import { session } from './store';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
@@ -11,6 +12,8 @@ const LABEL: Record<string, string> = {
   propose_edit: 'enviou uma proposta',
   get_proposal: 'conferiu a proposta',
   cancel_proposal: 'cancelou a proposta',
+  export_video: 'pôs um vídeo na fila de exportação',
+  export_status: 'conferiu a fila de exportação',
 };
 
 /** Atende as chamadas do servidor MCP usando a mesma sessão da interface. */
@@ -25,7 +28,10 @@ export function connectBridge(): () => void {
     inflight.set(id, ctrl);
     let result: unknown;
     try {
-      result = await handleBridge(session, method, params, ctrl.signal);
+      // Exportar mora na interface (fila, quadros, ffmpeg); o resto é da sessão.
+      if (method === 'export_video') result = await exportFromChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null);
+      else if (method === 'export_status') result = exportStatusForChat();
+      else result = await handleBridge(session, method, params, ctrl.signal);
     } catch (e) {
       result = { error: 'internal', message: e instanceof Error ? e.message : String(e) };
     } finally {

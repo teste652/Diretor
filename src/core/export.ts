@@ -14,8 +14,41 @@ export function exportDuration(p: Project): number {
   return projectDuration(p);
 }
 
-export function frameCount(p: Project): number {
-  return Math.max(1, Math.round(exportDuration(p) * p.settings.fps));
+export function frameCount(p: Project, fps = p.settings.fps): number {
+  return Math.max(1, Math.round(exportDuration(p) * fps));
+}
+
+/** Volume no padrão das redes: −14 LUFS integrados e pico real até −1 dBTP. LRA alto: o ajuste fica num ganho só, sem comprimir. */
+export const LOUDNESS_TARGET = { I: -14, TP: -1, LRA: 20 };
+
+/** O que a primeira passada do loudnorm mediu (a segunda usa para aplicar um ganho só). */
+export interface LoudnessMeasure {
+  input_i: number;
+  input_tp: number;
+  input_lra: number;
+  input_thresh: number;
+  target_offset: number;
+}
+
+/** Como codificar. Sem nada: o tamanho e o fps do projeto, x264 em qualidade constante (CRF 18). */
+export interface EncodeOptions {
+  width?: number;
+  height?: number;
+  fps?: number;
+  encoder?: 'x264' | 'qsv';
+  /** Taxa média do vídeo em bits/s (a tela Exportar sempre manda; o tamanho do arquivo fica previsível). */
+  videoBitrate?: number;
+  audioBitrate?: number;
+  /** Medida da primeira passada: a exportação acerta o volume para −14 LUFS. */
+  loudness?: LoudnessMeasure | null;
+}
+
+const loudnormBase = () => `loudnorm=I=${LOUDNESS_TARGET.I}:TP=${LOUDNESS_TARGET.TP}:LRA=${LOUDNESS_TARGET.LRA}`;
+
+/** Segunda passada do loudnorm: aplica a medida (linear = um ganho só, quando o pico permite) e volta a 48 kHz. */
+export function loudnormApply(m: LoudnessMeasure): string {
+  const f = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
+  return `${loudnormBase()}:measured_I=${f(m.input_i)}:measured_TP=${f(m.input_tp)}:measured_LRA=${f(m.input_lra)}:measured_thresh=${f(m.input_thresh)}:offset=${f(m.target_offset)}:linear=true:print_format=none,aresample=${SAMPLE_RATE}`;
 }
 
 /**
@@ -23,16 +56,30 @@ export function frameCount(p: Project): number {
  * `scriptPath` antes de rodar. Lança Error (em pt-BR) quando a linha de comando
  * passaria de MAX_ARGS_CHARS.
  */
-export function buildFfmpegArgs(p: Project, outPath: string, scriptPath: string): { args: string[]; script: string } {
-  const { width: W, height: H, fps } = p.settings;
-  const total = frameCount(p) / fps;
+export function buildFfmpegArgs(p: Project, outPath: string, scriptPath: string, enc: EncodeOptions = {}): { args: string[]; script: string } {
+  const W = enc.width ?? p.settings.width;
+  const H = enc.height ?? p.settings.height;
+  const fps = enc.fps ?? p.settings.fps;
+  const qsv = enc.encoder === 'qsv';
+  const total = frameCount(p, fps) / fps;
   const audio = audioGraph(audioSegments(p), Math.round(total * SAMPLE_RATE), 1);
   const args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', fpsArg(fps), '-i', 'pipe:0'];
   for (const path of audio.inputs) args.push('-i', path);
   args.push('-filter_complex_script', scriptPath, '-map', '[vout]');
-  if (audio.out) args.push('-map', audio.out, '-c:a', 'aac', '-b:a', '192k');
+  const filters = [...audio.filters];
+  if (audio.out) {
+    let out = audio.out;
+    if (enc.loudness) {
+      filters.push(`${audio.out}${loudnormApply(enc.loudness)}[anorm]`);
+      out = '[anorm]';
+    }
+    args.push('-map', out, '-c:a', 'aac', '-b:a', `${Math.round((enc.audioBitrate ?? 192_000) / 1000)}k`);
+  }
+  const rate = enc.videoBitrate;
+  const rateArgs = (b: number) => ['-b:v', String(b), '-maxrate', String(Math.round(b * 1.5)), '-bufsize', String(b * 2)];
+  if (qsv) args.push('-c:v', 'h264_qsv', '-preset', 'medium', '-profile:v', 'high', ...(rate ? rateArgs(rate) : ['-global_quality', '20']));
+  else args.push('-c:v', 'libx264', '-preset', 'veryfast', ...(rate ? rateArgs(rate) : ['-crf', '18']), '-pix_fmt', 'yuv420p');
   args.push(
-    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p',
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-movflags', '+faststart', '-t', total.toFixed(3), '-f', 'mp4', outPath,
   );
@@ -42,8 +89,51 @@ export function buildFfmpegArgs(p: Project, outPath: string, scriptPath: string)
     );
   // RGB do canvas → YUV com a matriz BT.709 (a que o Chromium e os players usam
   // para HD) e marcado no arquivo: as cores do MP4 ficam iguais às da prévia.
-  const script = ['[0:v]scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[vout]', ...audio.filters].join(';\n');
+  // O Quick Sync recebe NV12 (o mesmo 4:2:0, com outro arranjo na memória).
+  const script = [`[0:v]scale=out_color_matrix=bt709:out_range=tv,format=${qsv ? 'nv12' : 'yuv420p'}[vout]`, ...filters].join(';\n');
   return { args, script };
+}
+
+/**
+ * Primeira passada do volume: só o som da exportação (o mesmo grafo), medido pelo
+ * loudnorm. null quando o projeto não tem som. O script vai em `scriptPath`.
+ */
+export function buildLoudnessScan(p: Project, scriptPath: string, fps = p.settings.fps): { args: string[]; script: string } | null {
+  const total = frameCount(p, fps) / fps;
+  const audio = audioGraph(audioSegments(p), Math.round(total * SAMPLE_RATE), 0);
+  if (!audio.out) return null;
+  const args = ['-hide_banner', '-nostdin', '-nostats'];
+  for (const path of audio.inputs) args.push('-i', path);
+  args.push('-filter_complex_script', scriptPath, '-map', '[ln]', '-f', 'null', '-');
+  if (args.reduce((sum, a) => sum + a.length + 3, 0) > MAX_ARGS_CHARS)
+    throw new Error(`Este projeto abre arquivos demais de uma vez para medir o volume (${audio.inputs.length} aberturas).`);
+  const script = [...audio.filters, `${audio.out}${loudnormBase()}:print_format=json[ln]`].join(';\n');
+  return { args, script };
+}
+
+/** Lê a medida que o loudnorm escreve no fim (JSON no stderr). null: sem medida ou silêncio. */
+export function parseLoudness(stderr: string): LoudnessMeasure | null {
+  const start = stderr.lastIndexOf('"input_i"');
+  if (start < 0) return null;
+  const open = stderr.lastIndexOf('{', start);
+  const close = stderr.indexOf('}', start);
+  if (open < 0 || close < 0) return null;
+  let raw: Record<string, string>;
+  try {
+    raw = JSON.parse(stderr.slice(open, close + 1));
+  } catch {
+    return null;
+  }
+  const keys = ['input_i', 'input_tp', 'input_lra', 'input_thresh', 'target_offset'] as const;
+  const m = {} as LoudnessMeasure;
+  for (const k of keys) {
+    const v = Number(raw[k]);
+    if (!Number.isFinite(v)) return null;
+    m[k] = v;
+  }
+  // Silêncio (ou quase): não há o que ajustar.
+  if (m.input_i < -70) return null;
+  return m;
 }
 
 export interface ProbeResult {
