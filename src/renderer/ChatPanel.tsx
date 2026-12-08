@@ -7,6 +7,7 @@ import { AI_APP, AI_LABEL, type AiKind, chat, type ChatImage, readImage, useChat
 import { useSession } from './store';
 import { COPIED, connectOutcome, type ClaudeStatus, keepOutcome, type Outcome, quitHint, setupMessage, setupView } from './claudeSetupText';
 import { Icon, showToast } from './ui';
+import { useVoice, voice } from './voice';
 
 const STEP_LABEL: Record<string, string> = { waiting: 'na fila', draft: 'em rascunho', accepted: 'aceita', discarded: 'descartada', invalid: 'inválida' };
 
@@ -41,14 +42,24 @@ export function ChatPanel() {
     };
   }, []);
 
-  // Ctrl+Shift+D (em qualquer lugar) ou o botão do microfone: cursor na caixa e ditado do Windows.
-  const dictate = async () => {
+  // Ctrl+Shift+D (em qualquer lugar) ou o botão do microfone: grava e transcreve no próprio
+  // Diretor (Whisper local). Um clique grava, outro transcreve para a caixa do chat.
+  const v = useVoice();
+  const speak = () => {
+    boxRef.current?.focus();
+    void voice.toggle(
+      (t) => setText((cur) => (cur ? cur.replace(/\s+$/, '') + ' ' : '') + t),
+      (msg) => showToast(msg, true),
+    );
+  };
+  // O ditado do Windows continua como alternativa, no botão direito do microfone.
+  const dictateWindows = async () => {
     boxRef.current?.focus();
     const r = await window.diretor?.voiceDictate();
     if (!r || r.error) showToast(r?.error ?? 'O ditado por voz só funciona no aplicativo.', true);
   };
   useEffect(() => {
-    const on = () => void dictate();
+    const on = () => speak();
     window.addEventListener('diretor:dictate', on);
     return () => window.removeEventListener('diretor:dictate', on);
   }, []);
@@ -109,21 +120,35 @@ export function ChatPanel() {
     await chat.send(tab, t, images);
   };
 
-  // Uma linha do tempo só: a conversa e o que acontece no editor (propostas, decisões), na ordem.
-  const rows: FeedRow[] = [
-    ...s.activity.slice(-40).map((a) => ({
-      key: `a${a.id}`,
-      time: a.time,
-      node: (
-        <div className={`item ${a.kind === 'note' ? 'note' : ''}`}>{a.text}</div>
-      ),
-    })),
+  // Uma linha do tempo só: a conversa e o que acontece no editor (decisões, avisos), na ordem.
+  // Os passos internos (ferramentas: "leu o projeto", "conferiu o editor"...) poluíam a conversa:
+  // passos seguidos viram UMA linha discreta, com a lista completa no tooltip.
+  const rows: FeedRow[] = [];
+  let toolRun: typeof s.activity = [];
+  const flushTools = () => {
+    if (!toolRun.length) return;
+    const last = toolRun[toolRun.length - 1];
+    const text = toolRun.length > 1 ? `${last.text} · ${toolRun.length} passos` : last.text;
+    rows.push({ key: `t${last.id}`, time: last.time, node: <div className="item tools" title={toolRun.map((a) => a.text).join('\n')}>{text}</div> });
+    toolRun = [];
+  };
+  for (const a of s.activity.slice(-60)) {
+    if (a.kind === 'tool') {
+      toolRun.push(a);
+      continue;
+    }
+    flushTools();
+    rows.push({ key: `a${a.id}`, time: a.time, node: <div className={`item ${a.kind}`}>{a.text}</div> });
+  }
+  flushTools();
+  rows.push(
     ...convo.entries.slice(-80).map((e) => ({
       key: `c${e.id}`,
       time: e.time,
       node: <ChatBubble kind={tab} e={e} />,
     })),
-  ].sort((a, b) => a.time - b.time);
+  );
+  rows.sort((a, b) => a.time - b.time);
 
   const statusText = running
     ? `${AI_LABEL[tab]} está trabalhando…`
@@ -186,9 +211,9 @@ export function ChatPanel() {
           <p
             className="hint"
             style={{ padding: '0 14px' }}
-            title="Ex.: “anima o título entrando de baixo”, “legenda do segundo 2 ao 5 dizendo…”. Tudo vem como rascunho: você aceita, ajusta ou descarta. Ctrl+Shift+D para falar; cole ou arraste imagens."
+            title="Ex.: “anima o título entrando de baixo”, “legenda do segundo 2 ao 5 dizendo…”. Ctrl+Shift+D para falar; cole ou arraste imagens."
           >
-            Peça do seu jeito. Tudo vem como rascunho para você ajustar.
+            {s.settings.autoApply ? 'Peça do seu jeito. A IA aplica na hora e Ctrl+Z desfaz.' : 'Peça do seu jeito. Tudo vem como rascunho para você ajustar.'}
           </p>
         )}
         <div className="feed">
@@ -261,6 +286,15 @@ export function ChatPanel() {
             }
           }}
         />
+        {(v.download || v.phase !== 'idle') && (
+          <p className="hint voice-hint" data-testid="voice-status">
+            {v.download
+              ? `Baixando o modelo de voz (uma vez só): arquivo ${v.download.index} de ${v.download.total}${v.download.totalBytes ? ` · ${Math.floor((v.download.gotBytes / v.download.totalBytes) * 100)}%` : ''}`
+              : v.phase === 'recording'
+                ? 'Gravando… clique no microfone (ou Ctrl+Shift+D) para transcrever.'
+                : 'Transcrevendo…'}
+          </p>
+        )}
         <div className="composer-row">
           <input
             ref={fileRef}
@@ -277,10 +311,42 @@ export function ChatPanel() {
           <button className="btn ghost icon" title="Mandar imagem (ou cole com Ctrl+V, ou arraste para cá)" onClick={() => fileRef.current?.click()} disabled={running} data-testid="ai-attach">
             {Icon.clip}
           </button>
-          <button className="btn ghost icon" title="Falar (Ctrl+Shift+D): abre o ditado por voz do Windows" onClick={() => void dictate()} data-testid="ai-mic">
+          <button
+            className={`btn icon ${v.phase === 'recording' ? 'rec' : 'ghost'}`}
+            title={
+              v.phase === 'recording'
+                ? 'Parar e transcrever (Ctrl+Shift+D)'
+                : 'Falar (Ctrl+Shift+D): grava e transcreve no próprio Diretor, sem sair do computador. Botão direito: ditado do Windows.'
+            }
+            disabled={v.phase === 'transcribing'}
+            onClick={speak}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              void dictateWindows();
+            }}
+            data-testid="ai-mic"
+          >
             {Icon.mic}
           </button>
           {/* Um clique liga ou desliga. Ligado (azul), a IA vê só o essencial e pede licença para ver mais. */}
+          {/* Aplicar direto (pedido do Bruno): a IA não espera aprovação; Ctrl+Z desfaz. */}
+          <button
+            className={`btn ${s.settings.autoApply ? 'on' : ''}`}
+            aria-pressed={s.settings.autoApply}
+            onClick={() => {
+              const on = !s.settings.autoApply;
+              s.updateSettings({ autoApply: on });
+              showToast(on ? 'Aplicar direto ligado: a edição da IA entra na hora e Ctrl+Z desfaz.' : 'Aplicar direto desligado: a edição da IA vira rascunho para você aceitar ou descartar.');
+            }}
+            title={
+              s.settings.autoApply
+                ? 'Ligado: a edição da IA entra na hora e Ctrl+Z desfaz. Clique para voltar ao rascunho com Aceitar/Descartar.'
+                : 'Desligado: a edição da IA vira rascunho para você aceitar ou descartar. Clique para aplicar direto.'
+            }
+            data-testid="auto-apply"
+          >
+            Aplicar direto
+          </button>
           <button
             className={`btn ${s.settings.economy ? 'on' : ''}`}
             aria-pressed={s.settings.economy}

@@ -6,14 +6,19 @@ import type { Marks } from './timelineLogic';
 
 export const session = new EditorSession();
 
-// O modo econômico fica salvo neste computador (vale na próxima vez que abrir). O teto não é mais
-// ajustável na tela: um teto salvo por uma versão antiga (ex.: 1 KB) é ignorado e vale o padrão.
+// O modo econômico e o "aplicar direto" ficam salvos neste computador (valem na próxima vez que
+// abrir). O teto não é mais ajustável na tela: um teto salvo por uma versão antiga (ex.: 1 KB) é
+// ignorado e vale o padrão. Na interface o "aplicar direto" começa ligado: a IA aplica o que
+// entendeu e Ctrl+Z desfaz (desligado, cada edição vira rascunho para aceitar ou descartar).
 const SETTINGS_KEY = 'diretor.settings';
 try {
   const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null');
-  if (saved && typeof saved.economy === 'boolean') session.updateSettings({ economy: saved.economy });
+  session.updateSettings({
+    ...(saved && typeof saved.economy === 'boolean' ? { economy: saved.economy } : {}),
+    autoApply: saved && typeof saved.autoApply === 'boolean' ? saved.autoApply : true,
+  });
 } catch {
-  /* sem armazenamento: usa o padrão (econômico ligado) */
+  session.updateSettings({ autoApply: true });
 }
 let lastSettings = JSON.stringify(session.settings);
 session.subscribe(() => {

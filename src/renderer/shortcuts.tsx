@@ -74,6 +74,11 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
         label: 'Títulos prontos',
         tip: 'Chamada, nome e cargo, contador, etiqueta... Um clique põe na agulha.',
       },
+      {
+        keys: ['Alt+K'],
+        label: 'Área de keyframes',
+        tip: 'Os pontos de animação do clipe escolhido, grandes: tempo, valor e curva. Botão direito num losango também abre.',
+      },
       { keys: ['Ctrl+Z'], label: 'Desfazer' },
       { keys: ['Ctrl+Y'], label: 'Refazer' },
       { keys: ['+', '−'], label: 'Zoom' },

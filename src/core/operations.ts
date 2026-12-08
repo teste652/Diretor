@@ -348,7 +348,7 @@ export type Op =
   /** Som do projeto: fader Geral (dB) e o som cruzado nas emendas (ms). */
   | { op: 'setAudio'; set: { masterDb?: number; crossfadeMs?: number; voice?: Partial<VoiceSettings>; duck?: { on?: boolean; depthDb?: number } } }
   | { op: 'renameProject'; name: string }
-  | { op: 'setCanvas'; width: number; height: number; fps?: number }
+  | { op: 'setCanvas'; width: number; height: number; fps?: number; /** O formato foi escolha da pessoa: o primeiro vídeo importado não o troca. */ chosen?: boolean }
   /**
    * Macro da tela Cor: a mesma cor em um ou vários vídeos ("all" = todos). `set` = controles (temperatura,
    * contraste, rodas...); `relative` soma ao valor atual; `curves` e `look` (null tira); `reset` volta ao
@@ -462,7 +462,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   updateTrack: ['trackId', 'set'],
   setAudio: ['set'],
   renameProject: ['name'],
-  setCanvas: ['width', 'height', 'fps'],
+  setCanvas: ['width', 'height', 'fps', 'chosen'],
   setColor: ['clipIds', 'set', 'relative', 'curves', 'look', 'reset'],
   setClipColor: ['clipId', 'set', 'curves', 'look', 'reset'],
   addLut: ['lut'],
@@ -1244,6 +1244,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (!isNum(o.width) || !isNum(o.height) || o.width < 16 || o.height < 16 || o.width > 3840 || o.height > 3840 || o.width % 2 || o.height % 2)
         push('out_of_range', 'Largura e altura pares, entre 16 e 3840.');
       if (o.fps !== undefined && (!isNum(o.fps) || o.fps < 1 || o.fps > 120)) push('out_of_range', 'fps entre 1 e 120.');
+      if (o.chosen !== undefined && typeof o.chosen !== 'boolean') push('invalid_param', 'chosen: true ou false.');
       break;
     default:
       push('unknown_op', `Operação desconhecida "${name}".`);
@@ -2105,6 +2106,7 @@ function applyPrimitive(p: Project, o: Op): void {
       return;
     case 'setCanvas':
       p.settings = { width: o.width, height: o.height, fps: o.fps ?? p.settings.fps };
+      if (o.chosen) p.formatChosen = true;
       return;
     case 'animate':
       throw new Error('animate deve ser expandida antes de aplicar');

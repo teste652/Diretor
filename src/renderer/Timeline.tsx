@@ -28,6 +28,7 @@ import { Icon, run, showToast } from './ui';
 import { freezeAtPlayhead } from './editActions';
 import { shortcutsCard } from './shortcuts';
 import { TitleGallery, titleGallery } from './TitleGallery';
+import { kfArea } from './KeyframeArea';
 import { WaveCanvas } from './Wave';
 import { useWaves } from './waves';
 
@@ -336,6 +337,27 @@ export function Timeline() {
     playback.seek(c.start + t);
     if (!v.tracks.find((tr) => tr.id === c.trackId)?.locked) setDrag({ kind: 'kf', clipId, t, x0: e.clientX, dt: 0 });
   }, []);
+  // Botão direito num losango: "Editar keyframe" abre a área de keyframes já naquele ponto.
+  const [kfMenu, setKfMenu] = useState<{ x: number; y: number; clipId: string; prop: string; keyframeId: string } | null>(null);
+  const onKfMenu = useCallback((clipId: string, t: number, prop: string, keyframeId: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    session.setSelection({ clipIds: [clipId], keyframe: { clipId, prop, keyframeId } });
+    const c = viewRef.current.clips.find((x) => x.id === clipId);
+    if (c) playback.seek(c.start + t);
+    setKfMenu({ x: e.clientX, y: e.clientY, clipId, prop, keyframeId });
+  }, []);
+  useEffect(() => {
+    if (!kfMenu) return;
+    const close = () => setKfMenu(null);
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [kfMenu]);
 
   const trackOf = (kind: string) => view.tracks.find((t) => t.kind === kind);
   const LANES = lanesFor(drawn);
@@ -516,6 +538,7 @@ export function Timeline() {
                         draftKfs={draft.keyframeIds}
                         selectedKf={selKf?.clipId === c.id ? selKf : undefined}
                         kfDrag={drag?.kind === 'kf' && drag.clipId === c.id ? drag : null}
+                        onKfMenu={onKfMenu}
                         onDown={onDown}
                         onKfDown={onKfDown}
                         />
@@ -578,6 +601,27 @@ export function Timeline() {
           </div>
         </div>
       </div>
+      {kfMenu && (
+        <div className="ctx-menu" style={{ left: kfMenu.x, top: kfMenu.y }} onPointerDown={(e) => e.stopPropagation()} data-testid="kf-menu">
+          <button
+            data-testid="kf-menu-edit"
+            onClick={() => {
+              kfArea.openAt(kfMenu.clipId, kfMenu.prop, kfMenu.keyframeId);
+              setKfMenu(null);
+            }}
+          >
+            Editar keyframe
+          </button>
+          <button
+            onClick={() => {
+              run([{ op: 'removeKeyframe', clipId: kfMenu.clipId, prop: kfMenu.prop, keyframeId: kfMenu.keyframeId }], 'Remover ponto');
+              setKfMenu(null);
+            }}
+          >
+            Remover ponto
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -673,6 +717,7 @@ const ClipBlock = memo(function ClipBlock(props: {
   kfDrag: { t: number; dt: number } | null;
   onDown: (clipId: string, kind: 'move' | 'trimL' | 'trimR', e: React.PointerEvent) => void;
   onKfDown: (clipId: string, t: number, prop: string, keyframeId: string, e: React.PointerEvent) => void;
+  onKfMenu: (clipId: string, t: number, prop: string, keyframeId: string, e: React.MouseEvent) => void;
 }) {
   const { clip: c } = props;
   // Um losango por instante (agrupa propriedades no mesmo tempo).
@@ -720,8 +765,9 @@ const ClipBlock = memo(function ClipBlock(props: {
             key={m.id}
             className={`kf ${m.track ? 'track' : ''} ${m.draft ? 'draft' : ''} ${m.sel ? 'sel' : ''}`}
             style={{ left: props.left + t * props.pps, marginTop: props.top }}
-            title={`${t.toFixed(2)}s`}
+            title={`${t.toFixed(2)}s · botão direito: Editar keyframe`}
             onPointerDown={(e) => props.onKfDown(c.id, m.t, m.prop, m.id, e)}
+            onContextMenu={(e) => props.onKfMenu(c.id, m.t, m.prop, m.id, e)}
           />
         );
       })}

@@ -85,6 +85,14 @@ const api = {
     return () => ipcRenderer.removeListener('ai:event', h);
   },
   voiceDictate: (): Promise<{ ok?: boolean; error?: string }> => ipcRenderer.invoke('voice:dictate'),
+  // Voz dentro do Diretor (Whisper local): configuração, descarga do modelo (uma vez) e andamento.
+  voiceConfig: (): Promise<{ model: string; simulated: string | null }> => ipcRenderer.invoke('voice:config'),
+  voiceEnsureModel: (): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke('voice:ensure'),
+  onVoiceProgress: (fn: (p: { file: string; index: number; total: number; gotBytes: number; totalBytes: number }) => void) => {
+    const h = (_e: unknown, p: { file: string; index: number; total: number; gotBytes: number; totalBytes: number }) => fn(p);
+    ipcRenderer.on('voice:progress', h);
+    return () => ipcRenderer.removeListener('voice:progress', h);
+  },
   bridgeRespond: (id: number, result: unknown) => ipcRenderer.send('bridge:response', { id, result }),
 
   // ---------- página Mídia e Baixar ----------

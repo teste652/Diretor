@@ -22,6 +22,7 @@ import { type CacheRange, renderCache } from './renderCache';
 import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompare, useMaskEdit, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { mediaUrl, SEEK_EPSILON, VideoPool, seekExact } from './video';
+import { EmptyFormatChoices } from './FormatPicker';
 import { nextToPrefetch, PREFETCH_SECONDS } from './videoSlots';
 
 export const previewPool: { current: VideoPool | null } = { current: null };
@@ -753,6 +754,7 @@ export function Preview() {
           </div>
         )}
         {view.clips.length === 0 && <div className="empty" style={{ position: 'absolute' }}>Adicione um MP4 em “Mídia” para começar.</div>}
+        <EmptyFormatChoices />
       </div>
       <div className="transport">
         <button className="btn ghost icon" title="Reproduzir (Espaço)" onClick={() => togglePlay()}>

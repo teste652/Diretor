@@ -114,12 +114,14 @@ const appEnv = Object.fromEntries(Object.entries({ ...process.env, ...profileEnv
 // O chat do painel usa um Claude Code e um Codex de mentira (scripts/ia-simulada.mjs), sem conta nem internet.
 const iaLog = join(out, 'ia-simulada.jsonl');
 const iaFake = resolve('scripts', 'ia-simulada.mjs');
-Object.assign(appEnv, { DIRETOR_BRIDGE_FILE: bridgeFile, DIRETOR_USER_DATA: join(out, 'perfil-electron'), DIRETOR_CLAUDE_CLI: iaFake, DIRETOR_CODEX_CLI: iaFake, DIRETOR_IA_LOG: iaLog });
+const vozSimulada = 'adiciona um título bem grande escrito OLÁ';
+Object.assign(appEnv, { DIRETOR_BRIDGE_FILE: bridgeFile, DIRETOR_USER_DATA: join(out, 'perfil-electron'), DIRETOR_CLAUDE_CLI: iaFake, DIRETOR_CODEX_CLI: iaFake, DIRETOR_IA_LOG: iaLog, DIRETOR_STT_SIMULADO: vozSimulada });
 if (installed) delete appEnv.DIRETOR_FFMPEG; // o app instalado tem de usar o ffmpeg que vem com ele
 const app = await _electron.launch({
   executablePath: installed ?? electronPath,
   // --no-sandbox só no Linux do contêiner (roda como root); no Windows o sandbox fica ligado.
-  args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+  // Microfone de mentira: o botão de voz grava sem pedir permissão nem precisar de microfone de verdade.
+  args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
   env: appEnv,
 });
 const page = await app.firstWindow();
@@ -129,6 +131,12 @@ const ev = (fn, arg) => page.evaluate(fn, arg);
 const shot = (name) => page.screenshot({ path: join(out, `${name}.png`) });
 const settled = () => page.evaluate(() => window.__diretor.previewSettled());
 check('ponte segura com o processo principal (preload em sandbox)', await ev(() => typeof window.diretor?.probeMedia === 'function' && typeof window.require === 'undefined'));
+
+// O "aplicar direto" (padrão novo) aplicaria as propostas na hora: o roteiro testa primeiro o modo
+// rascunho (Aceitar/Descartar), e liga o aplicar direto de novo na seção dos ajustes, no fim.
+await page.waitForSelector('[data-testid=format-empty]', { timeout: 15_000 });
+check('aplicar direto começa ligado e o projeto vazio oferece os formatos prontos', await ev(() => window.__diretor.session.settings.autoApply === true));
+await ev(() => window.__diretor.session.updateSettings({ autoApply: false }));
 
 const info = await ev(() => window.diretor.appInfo());
 // No Windows, maiúsculas e minúsculas no caminho não importam.
@@ -1772,6 +1780,8 @@ if (both) {
 } else skip('compositor na placa de vídeo igual ao canvas comum', 'sem WebGL neste sistema');
 
 // Mudou algo do trecho: volta a laranja (e o arquivo antigo não é usado). Desfazer: verde de novo, sem renderizar.
+// Se a prévia tropeçou tocando (máquina lenta), o tropeço engorda o trecho e muda a chave: esquece antes de medir.
+await ev(() => window.__diretor.renderCache.clearSlow());
 await ev(() => {
   const d = window.__diretor;
   const [, b] = d.session.project.clips.filter((c) => c.kind === 'video');
@@ -3574,6 +3584,135 @@ await ev(() => {
 // A exportação interrompida do fim precisa de vídeo: volta ao projeto dos cortes.
 await ev((p) => window.__diretor.session.load(p, null), cortesProject);
 dropIfOk(pedacos, pedOk);
+
+// ---------- Ajustes: formatos prontos, área de keyframes, aplicar direto e chat limpo ----------
+{
+  // Novo projeto com formato pronto: 9:16 (vídeos curtos). O primeiro vídeo não troca o formato.
+  await page.click('[data-testid=new-project-btn]');
+  await page.click('[data-testid=format-9x16]');
+  const fmt = await ev(() => ({ ...window.__diretor.session.project.settings, chosen: window.__diretor.session.project.formatChosen === true, clips: window.__diretor.session.project.clips.length }));
+  check('Novo projeto: formato 9:16 pronto (1080×1920)', fmt.width === 1080 && fmt.height === 1920 && fmt.chosen && fmt.clips === 0, JSON.stringify(fmt));
+  await ev((p) => window.__diretor.importPaths([p]), src);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  const fmtKept = await ev(() => window.__diretor.session.project.settings);
+  check('o primeiro vídeo não troca o formato escolhido', fmtKept.width === 1080 && fmtKept.height === 1920, JSON.stringify(fmtKept));
+  // "Pelo primeiro vídeo" mantém o jeito antigo: o formato segue o vídeo importado.
+  page.once('dialog', (d) => d.accept());
+  await page.click('[data-testid=new-project-btn]');
+  await page.click('[data-testid=format-auto]');
+  const offer = await page.locator('[data-testid=format-empty]').isVisible();
+  await ev((p) => window.__diretor.importPaths([p]), src);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  const fmtAuto = await ev(() => window.__diretor.session.project.settings);
+  check('“Pelo primeiro vídeo”: a prévia oferece os formatos e o vídeo define o formato', offer && fmtAuto.width === 1280 && fmtAuto.height === 720, JSON.stringify(fmtAuto));
+
+  // Área de keyframes: Alt+K abre e fecha; botão direito num losango abre naquele ponto.
+  const kfIds = await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'kf_e2e', start: 0, duration: 3, text: 'KF' } }]);
+    s.dispatch([
+      { op: 'setKeyframe', clipId: 'kf_e2e', prop: 'y', t: 0, v: -200, ease: 'easeInOut' },
+      { op: 'setKeyframe', clipId: 'kf_e2e', prop: 'y', t: 1, v: 0, ease: 'easeInOut' },
+    ]);
+    s.setSelection({ clipIds: ['kf_e2e'] });
+    return s.project.clips.find((c) => c.id === 'kf_e2e').props.y.keyframes.map((k) => k.id);
+  });
+  await page.keyboard.down('Alt');
+  await page.keyboard.press('KeyK');
+  await page.keyboard.up('Alt');
+  await page.waitForSelector('[data-testid=kf-area]');
+  check('Alt+K abre a área de keyframes com os pontos do clipe', (await page.locator('[data-testid=kf-area-key]').count()) === 2);
+  await page.keyboard.press('Escape');
+  check('Esc fecha a área de keyframes', !(await page.locator('[data-testid=kf-area]').isVisible()));
+  await page.locator('.kf').first().click({ button: 'right' });
+  await page.waitForSelector('[data-testid=kf-menu]');
+  await page.click('[data-testid=kf-menu-edit]');
+  await page.waitForSelector('[data-testid=kf-area-selected]');
+  const selKf = await ev(() => window.__diretor.session.selection.keyframe?.keyframeId ?? null);
+  check('botão direito no losango → Editar keyframe abre a área naquele ponto', kfIds.includes(selKf), String(selKf));
+  const vField = page.locator('[data-testid=kf-area-value]');
+  await vField.fill('-150');
+  await vField.press('Enter');
+  await page.waitForFunction((ids) => {
+    const c = window.__diretor.session.project.clips.find((x) => x.id === 'kf_e2e');
+    return c.props.y.keyframes.some((k) => ids.includes(k.id) && k.v === -150);
+  }, kfIds);
+  check('o campo Valor da área edita o ponto', true);
+  await page.keyboard.press('Escape');
+
+  // Aplicar direto: a proposta do Claude entra no projeto na hora; Ctrl+Z desfaz.
+  await page.click('[data-testid=auto-apply]');
+  const aaCtx = await tool('get_context');
+  const aaProp = await tool('propose_edit', {
+    requestId: 'e2e-aplicar-direto',
+    baseRevision: aaCtx.revision,
+    title: 'Título mais transparente',
+    steps: [{ label: 'Transparência', ops: [{ op: 'setProperty', clipId: 'kf_e2e', prop: 'opacity', value: 0.3 }] }],
+  });
+  const aaState = await ev(() => ({
+    v: window.__diretor.session.project.clips.find((c) => c.id === 'kf_e2e').props.opacity.value,
+    open: !!window.__diretor.session.openProposal,
+    applied: [...document.querySelectorAll('.feed .item.decision')].some((el) => el.textContent.startsWith('Aplicado:')),
+  }));
+  check(
+    'aplicar direto: a proposta entra no projeto na hora, sem Aceitar, e a resposta avisa o Claude',
+    aaProp.steps?.[0]?.status === 'accepted' && /já estão aplicadas/.test(aaProp.next ?? '') && aaState.v === 0.3 && !aaState.open && aaState.applied,
+    JSON.stringify({ next: aaProp.next, aaState }),
+  );
+  await ev(() => window.__diretor.session.undo());
+  check('Ctrl+Z desfaz a edição aplicada', await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'kf_e2e').props.opacity.value === 1));
+
+  // Chat limpo: passos internos seguidos ("leu o projeto"...) viram UMA linha discreta.
+  const cleanBefore = await ev(() => {
+    const s = window.__diretor.session;
+    const before = document.querySelectorAll('.feed .item.tools').length;
+    s.log('tool', 'Claude leu o projeto');
+    s.log('tool', 'Claude conferiu a proposta');
+    s.log('tool', 'Claude leu o projeto');
+    return before;
+  });
+  // O React desenha depois: espera a linha agrupada aparecer.
+  const cleanOk = await page
+    .waitForFunction(() => {
+      const groups = [...document.querySelectorAll('.feed .item.tools')];
+      const last = groups[groups.length - 1];
+      return !!last && /3 passos/.test(last.textContent ?? '') && (last.getAttribute('title') ?? '').split('\n').length >= 3;
+    }, null, { timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  const cleanGrew = await ev((b) => document.querySelectorAll('.feed .item.tools').length - b, cleanBefore);
+  check('passos internos seguidos viram uma linha só, com a lista no tooltip', cleanOk && cleanGrew <= 1, JSON.stringify({ ok: cleanOk, grew: cleanGrew }));
+
+  // Voz: a infraestrutura (onnxruntime pelo protocolo do app) e o fluxo gravar → parar → texto na caixa.
+  const sttBase = await ev(() => window.__diretor.sttInfra());
+  check(
+    'voz: o onnxruntime chega pelo protocolo diretor-asset:// (wasm, módulo e 404 para modelo que falta)',
+    sttBase.wasmBytes > 1_000_000 && sttBase.mjs && sttBase.model404,
+    JSON.stringify(sttBase),
+  );
+  await page.fill('[data-testid=ai-input]', '');
+  await page.click('[data-testid=ai-mic]');
+  const vozGravando = await page
+    .waitForFunction(() => window.__diretor.voice.get().phase === 'recording', null, { timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  const micVermelho = await ev(() => document.querySelector('[data-testid=ai-mic]')?.classList.contains('rec') ?? false);
+  await page.waitForTimeout(400);
+  await page.click('[data-testid=ai-mic]');
+  const vozTexto = await page
+    .waitForFunction((t) => document.querySelector('[data-testid=ai-input]')?.value.includes(t) && window.__diretor.voice.get().phase === 'idle', vozSimulada, { timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  check('voz: um clique grava (botão fica vermelho), outro para e o texto transcrito entra na caixa do chat', vozGravando && micVermelho && vozTexto, JSON.stringify({ vozGravando, micVermelho, vozTexto }));
+  await page.fill('[data-testid=ai-input]', '');
+
+  await page.click('[data-testid=auto-apply]');
+  await shot('ajustes-kf-area');
+  await ev(() => {
+    window.__diretor.session.dirty = false;
+  });
+}
+
 
 writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 await client.close();

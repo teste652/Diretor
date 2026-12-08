@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { createProject, parseProject } from '../core/model';
+import { parseProject } from '../core/model';
 import { connectBridge } from './bridgeClient';
 import { ChatPanel } from './ChatPanel';
 import { initProxies, proxies } from './proxies';
@@ -25,6 +25,10 @@ import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, 
 import { isTextEntry, withIn, withOut } from './timelineLogic';
 import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimToPlayhead, zoomTimeline } from './editActions';
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
+import { NewProjectModal, newProjectModal } from './FormatPicker';
+import { KeyframeArea, kfArea } from './KeyframeArea';
+import { voice } from './voice';
+import { sttInfra } from './stt';
 import { titleGallery } from './TitleGallery';
 import { Icon, TextField, ToastHost, run, showToast } from './ui';
 
@@ -82,7 +86,8 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   }
   // Ctrl+Alt+V: colar só os efeitos (pela posição da tecla: o Alt muda a letra em alguns teclados).
   if (mod && alt) return e.code === 'KeyV' ? (pasteEffects(), true) : false;
-  if (alt) return false;
+  // Alt+K: a área de keyframes do clipe escolhido (como no CapCut; de novo fecha).
+  if (alt) return e.code === 'KeyK' ? (kfArea.toggle(), true) : false;
   // Com Shift, o trecho marcado (antes do Delete comum, que tira o clipe selecionado).
   if (e.key === 'Delete' || e.key === 'Backspace') return e.shiftKey ? deleteMarkedRange() : deleteSelectedKeyframeOrClip(), true;
   if (e.shiftKey && key === 'z') return zoomTimeline('fit'), true;
@@ -107,12 +112,6 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   if (key === 'l') return !playback.get().playing && togglePlay(), true;
   if (key === 'j') return playback.get().playing && playback.set({ playing: false }), nudge(-1), true;
   return false;
-}
-
-function newProject() {
-  if ((session.dirty || session.draftEdits) && !confirm('Descartar as mudanças não salvas?')) return;
-  session.load(createProject(), null);
-  playback.seek(0);
 }
 
 export function App() {
@@ -269,7 +268,7 @@ export function App() {
         <div className="nodrag projname-box">
           <TextField value={s.project.name} onCommit={(v) => v.trim() && run([{ op: 'renameProject', name: v }], 'Renomear projeto')} />
         </div>
-        <button className="btn ghost" onClick={newProject}>
+        <button className="btn ghost" onClick={() => newProjectModal.set(true)} data-testid="new-project-btn">
           Novo
         </button>
         <button className="btn ghost" onClick={() => void openProject()}>
@@ -301,6 +300,8 @@ export function App() {
       </div>
 
       <Timeline />
+      {page === 'editar' && <KeyframeArea />}
+      <NewProjectModal />
       <ShortcutsCard />
       <ToastHost />
     </div>
@@ -308,7 +309,7 @@ export function App() {
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, motionActions, scene3dPass, imagePool, tracking, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, voice, sttInfra, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, motionActions, scene3dPass, imagePool, tracking, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {
