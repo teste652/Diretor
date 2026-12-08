@@ -61,8 +61,8 @@ const dropIfOk = (file, ok) => {
   }
 };
 const frameOf = (file, n, png) => execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', file, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', png]);
-const psnr = (a, b, crop) => {
-  const lavfi = crop ? `[0]crop=${crop}[a];[1]crop=${crop}[b];[a][b]psnr` : 'psnr';
+const psnr = (a, b, crop, scale) => {
+  const lavfi = crop ? `[0]crop=${crop}[a];[1]crop=${crop}[b];[a][b]psnr` : scale ? `[0]scale=${scale}[a];[a][1]psnr` : 'psnr';
   const r = spawnSync(FFMPEG, ['-hide_banner', '-i', a, '-i', b, '-lavfi', lavfi, '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
   const v = /average:([\d.]+|inf)/.exec(r)?.[1];
   return v === 'inf' ? 99 : Number(v);
@@ -3050,6 +3050,161 @@ check('aceitar grava o título andando junto (pontos do grupo Rastreio)', mkAcce
 await ev(() => {
   window.__diretor.session.dirty = false;
 });
+
+// ---------- Atalhos (tela Editar): Ctrl+D, F (congelar), ↑/↓, Ctrl+C/V, Q, Ctrl+Z, Ctrl+A e o cartão "?" ----------
+// O vídeo do contador (testsrc2, 6 s) sozinho num projeto 1280x720: tudo pelo teclado, como no Premiere e no DaVinci.
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.luts = [];
+  p.settings = { width: 1280, height: 720, fps: 30 };
+  d.session.load(p, null);
+  d.pages.set('editar');
+  d.playback.seek(0);
+});
+await ev((f) => window.__diretor.importPaths([f]), src);
+await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+const keyAt = async (key, t) => {
+  if (t !== undefined) await ev((x) => window.__diretor.playback.seek(x), t);
+  await ev(() => document.activeElement?.blur());
+  await page.keyboard.press(key);
+  await page.waitForTimeout(60);
+};
+const vids = () => ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start).map((c) => [c.start, c.duration, c.in, c.freeze === true]));
+await keyAt('Control+d', 2);
+const kd = await vids();
+check('Ctrl+D corta o vídeo na agulha', JSON.stringify(kd) === JSON.stringify([[0, 2, 0, false], [2, 4, 2, false]]), JSON.stringify(kd));
+
+// F no segundo 1: 3 s do quadro 30 entram ali e empurram o resto (o vídeo continua do quadro 30 depois deles).
+await keyAt('f', 1);
+const kf = await vids();
+const kfSel = await ev(() => {
+  const s = window.__diretor.session;
+  const f = s.project.clips.find((c) => c.freeze);
+  return { sel: s.selection.clipIds[0] === f?.id, muted: f?.muted, time: window.__diretor.playback.get().time, striped: !!document.querySelector('.clip.video.freeze') };
+});
+check(
+  'F congela o quadro da agulha por 3 s (sem som), empurra o resto e escolhe o quadro parado',
+  JSON.stringify(kf) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 1, 1, false], [5, 4, 2, false]]) && kfSel.sel && kfSel.muted && kfSel.time === 1 && kfSel.striped,
+  `${JSON.stringify(kf)} · ${JSON.stringify(kfSel)}`,
+);
+await shot('atalhos-1-congelado');
+
+// O quadro parado, na prévia e no MP4, é o quadro 30 do original o tempo todo; depois dele o vídeo segue do 30.
+const freezeMp4 = join(out, 'congelado.mp4');
+const fzFrom = results.length;
+const fzExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), freezeMp4);
+check('exporta o MP4 com o quadro congelado', fzExp.ok, fzExp.error ?? '');
+for (const [f, n] of [[45, 30], [75, 30], [105, 30], [120, 30], [135, 45], [180, 90]]) {
+  await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
+  await settled();
+  const prevPng = join(out, `congelado-previa-q${f}.png`);
+  writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+  const expPng = join(out, `congelado-export-q${f}.png`);
+  frameOf(freezeMp4, f, expPng);
+  const full = psnr(prevPng, expPng);
+  const ex = [n - 1, n, n + 1].map((k) => psnr(expPng, srcPng(k), COUNTER));
+  const pv = [n - 1, n, n + 1].map((k) => psnr(prevPng, srcPng(k), COUNTER));
+  check(`congelado, quadro ${f}: prévia = exportação = quadro ${n} do original`, full > 30 && best(ex) && best(pv), `PSNR ${full.toFixed(1)} dB; contador exp ${ex.map((v) => v.toFixed(0)).join('/')} prévia ${pv.map((v) => v.toFixed(0)).join('/')}`);
+}
+// Tocando, a imagem fica parada no quadro congelado (o elemento de vídeo segura o quadro 30).
+await ev(() => window.__diretor.playback.seek(1.2));
+await settled();
+const playA = await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'));
+await keyAt('Space');
+await page.waitForFunction(() => window.__diretor.playback.get().time > 2.4, null, { timeout: 10_000 }).catch(() => null);
+await page.waitForTimeout(100);
+const { playT, playB, playW, playH } = await ev(() => {
+  const cv = document.querySelector('[data-testid=preview-canvas]');
+  return { playT: window.__diretor.playback.get().time, playB: cv.toDataURL('image/png'), playW: cv.width, playH: cv.height };
+});
+await keyAt('Space');
+const playPngA = join(out, 'congelado-tocando-a.png');
+const playPngB = join(out, 'congelado-tocando-b.png');
+writeFileSync(playPngA, Buffer.from(playA.split(',')[1], 'base64'));
+writeFileSync(playPngB, Buffer.from(playB.split(',')[1], 'base64'));
+// Tocando, a prévia pode estar em resolução menor (Prévia: Auto): o quadro parado é reduzido ao mesmo tamanho. Outro quadro do contador dá ~18 dB.
+const playPsnr = psnr(playPngA, playPngB, null, `${playW}:${playH}`);
+check('tocando o quadro congelado, a imagem não muda', playT > 1.2 && playT < 4 && playPsnr > 35, `${playT.toFixed(2)} s · ${playW}x${playH} · PSNR ${playPsnr.toFixed(1)} dB`);
+const fzRms = (a, b) => {
+  const e = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', freezeMp4, '-af', `atrim=start=${a}:end=${b},astats=measure_overall=RMS_level:measure_perchannel=none`, '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+  const v = /RMS level dB:\s*(\S+)/.exec(e)?.[1];
+  return v === '-inf' ? -200 : Number(v ?? NaN);
+};
+const fzSound = fzRms(0.2, 0.8);
+const fzSilent = fzRms(1.3, 3.7);
+check('no MP4, o quadro congelado fica sem som e o vídeo em volta tem', fzSound > -40 && fzSilent < -60, `antes ${fzSound} dB · congelado ${fzSilent} dB`);
+
+// ↑/↓ pulam de corte em corte; Home volta ao começo.
+await keyAt('Escape', 0);
+const jumps = [];
+for (const k of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp']) {
+  await keyAt(k);
+  jumps.push(await ev(() => window.__diretor.playback.get().time));
+}
+await keyAt('Shift+ArrowRight');
+jumps.push(await ev(() => window.__diretor.playback.get().time));
+await keyAt('Home');
+jumps.push(await ev(() => window.__diretor.playback.get().time));
+check('↓ e ↑ pulam para o próximo e o corte anterior; Shift+→ anda 1 s; Home volta ao começo', JSON.stringify(jumps) === JSON.stringify([1, 4, 5, 4, 5, 0]), JSON.stringify(jumps));
+
+// Ctrl+C numa legenda e Ctrl+V em outro ponto: a cópia entra na agulha, com o mesmo texto, e fica escolhida.
+await ev(() => window.__diretor.playback.seek(0.2));
+await ev(() => window.__diretor.addCaptionAtPlayhead());
+await ev(() => {
+  const s = window.__diretor.session;
+  const cap = s.project.clips.find((c) => c.kind === 'caption');
+  s.dispatch([{ op: 'updateClip', clipId: cap.id, set: { text: 'Copiar e colar', duration: 0.6 } }]);
+  s.setSelection({ clipIds: [cap.id] });
+});
+await keyAt('Control+c');
+await keyAt('Control+v', 6);
+const capPaste = await ev(() => {
+  const s = window.__diretor.session;
+  const caps = s.project.clips.filter((c) => c.kind === 'caption').sort((a, b) => a.start - b.start);
+  return { caps: caps.map((c) => [c.start, c.duration, c.text]), sel: s.selection.clipIds.length === 1 && s.selection.clipIds[0] === caps[1]?.id, ids: new Set(caps.map((c) => c.id)).size };
+});
+const vAfterPaste = await vids();
+check(
+  'Ctrl+C e Ctrl+V colam a legenda na agulha (id novo, escolhida) sem mexer no vídeo',
+  JSON.stringify(capPaste.caps) === JSON.stringify([[0.2, 0.6, 'Copiar e colar'], [6, 0.6, 'Copiar e colar']]) && capPaste.sel && capPaste.ids === 2 && JSON.stringify(vAfterPaste) === JSON.stringify(kf),
+  JSON.stringify(capPaste),
+);
+
+// Q: apaga do começo do clipe até a agulha e fecha o buraco (o resto anda para trás); Ctrl+Z volta.
+await keyAt('Escape', 4.5);
+await keyAt('q');
+const kq = await vids();
+const kqT = await ev(() => window.__diretor.playback.get().time);
+const capQ = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'caption').map((c) => c.start).sort((a, b) => a - b));
+check(
+  'Q apaga até a agulha e puxa o resto (a legenda de depois também); a agulha fica no corte',
+  JSON.stringify(kq) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 0.5, 1.5, false], [4.5, 4, 2, false]]) && kqT === 4 && JSON.stringify(capQ) === JSON.stringify([0.2, 5.5]),
+  `${JSON.stringify(kq)} · agulha ${kqT} · legendas ${JSON.stringify(capQ)}`,
+);
+await keyAt('Control+z');
+const kz = await vids();
+check('Ctrl+Z desfaz o Q', JSON.stringify(kz) === JSON.stringify(kf), JSON.stringify(kz));
+
+// Ctrl+A escolhe tudo; ? abre o cartão dos atalhos e Esc fecha.
+await keyAt('Control+a');
+const kAll = await ev(() => window.__diretor.session.selection.clipIds.length === window.__diretor.session.project.clips.length);
+await keyAt('Shift+Slash');
+const cardOpen = await ev(() => !!document.querySelector('[data-testid=shortcuts-card]') && document.querySelector('[data-testid=shortcuts-card]').textContent.includes('Ctrl+D'));
+await shot('atalhos-2-cartao');
+await page.keyboard.press('Escape');
+await page.waitForTimeout(60);
+const cardClosed = await ev(() => !document.querySelector('[data-testid=shortcuts-card]') && window.__diretor.session.selection.clipIds.length > 0);
+await page.click('[data-testid=shortcuts]');
+const cardByButton = await ev(() => !!document.querySelector('[data-testid=shortcuts-card]'));
+await page.keyboard.press('Escape');
+check('Ctrl+A escolhe tudo; ? e o botão do teclado abrem os atalhos, e Esc fecha só o cartão', kAll && cardOpen && cardClosed && cardByButton, JSON.stringify({ kAll, cardOpen, cardClosed, cardByButton }));
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
 
 // A exportação interrompida do fim precisa de vídeo: volta ao projeto dos cortes.
 await ev((p) => window.__diretor.session.load(p, null), cortesProject);

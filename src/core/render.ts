@@ -93,6 +93,8 @@ export function isActiveAt(c: Clip, t: number): boolean {
 
 /** Tempo no arquivo original para o tempo `t` da linha do tempo. */
 export function sourceTime(c: VideoClip, t: number): number {
+  // Quadro parado: sempre o mesmo quadro.
+  if (c.freeze) return c.in;
   return c.in + (t - c.start);
 }
 

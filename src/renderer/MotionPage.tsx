@@ -339,7 +339,7 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
         <>
           {!spatial && (
             <div className="card flat-note">
-              <span>Camada plana: ligue o 3D para afastar, girar e ser vista pela câmera.</span>
+              <span title="Com o 3D ligado, a camada pode afastar, girar e ser vista pela câmera.">Camada plana</span>
               <button className="btn small primary" onClick={() => run([{ op: 'updateClip', clipId: c.id, set: { threeD: true } }], 'Ligar o 3D')} data-testid="props-3d-on">
                 Ligar o 3D
               </button>
@@ -889,7 +889,7 @@ function KeyframesPanel({ project: p, clip: c, time: t }: { project: Project; cl
         />
       </div>
       {rows.length === 0 ? (
-        <div className="empty">{c ? 'Sem animação ainda: clique no losango de Posição, Giro ou Tamanho para pôr o primeiro ponto, ou peça ao Claude no chat.' : 'Escolha uma camada.'}</div>
+        <div className="empty">{c ? 'Sem animação. Clique num losango ◆ para começar.' : 'Escolha uma camada.'}</div>
       ) : mode === 'lista' ? (
         <KeyList project={p} rows={rows} range={range} time={t} />
       ) : (

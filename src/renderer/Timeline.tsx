@@ -24,6 +24,8 @@ import {
 } from './timelineLogic';
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
+import { freezeAtPlayhead } from './editActions';
+import { shortcutsCard } from './shortcuts';
 import { WaveCanvas } from './Wave';
 import { useWaves } from './waves';
 
@@ -182,6 +184,20 @@ export function Timeline() {
     pendingScroll.current = anchoredScroll(el.scrollLeft, el.clientWidth, pps, next, playback.get().time);
     setPps(next);
   };
+  // +, − e Shift+Z (editActions.zoomTimeline): o mesmo controle, um passo de cada vez (ou caber tudo).
+  const zoomRef = useRef({ zoomTo, pps, zb });
+  zoomRef.current = { zoomTo, pps, zb };
+  useEffect(() => {
+    const onZoom = (e: Event) => {
+      const how = (e as CustomEvent<'in' | 'out' | 'fit'>).detail;
+      const { zoomTo: to, pps: cur, zb: lim } = zoomRef.current;
+      const next = how === 'fit' ? lim.fit : cur * (how === 'in' ? 1.5 : 1 / 1.5);
+      if (how === 'fit' && scrollRef.current) scrollRef.current.scrollLeft = 0;
+      to(Math.min(lim.max, Math.max(lim.min, next)));
+    };
+    window.addEventListener('diretor:zoom', onZoom);
+    return () => window.removeEventListener('diretor:zoom', onZoom);
+  }, []);
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || pendingScroll.current === null) return;
@@ -290,7 +306,14 @@ export function Timeline() {
   viewRef.current = view;
   const onDown = useCallback((clipId: string, kind: 'move' | 'trimL' | 'trimR', e: React.PointerEvent) => {
     e.stopPropagation();
-    session.setSelection({ clipIds: [clipId] });
+    // Ctrl (ou Shift) + clique junta ou tira o clipe da escolha, sem arrastar: para copiar, mover ou apagar vários.
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      const cur = session.selection.clipIds;
+      session.setSelection({ clipIds: cur.includes(clipId) ? cur.filter((x) => x !== clipId) : [...cur, clipId] });
+      return;
+    }
+    // Clicar num clipe que já faz parte de uma escolha de vários arrasta só ele, mas não desfaz a escolha.
+    if (!session.selection.clipIds.includes(clipId) || session.selection.clipIds.length < 2 || kind !== 'move') session.setSelection({ clipIds: [clipId] });
     const v = viewRef.current;
     const c = v.clips.find((x) => x.id === clipId);
     if (c && !v.tracks.find((tr) => tr.id === c.trackId)?.locked) setDrag({ kind, clipId, x0: e.clientX, dt: 0 });
@@ -315,14 +338,22 @@ export function Timeline() {
       <div className="tl-toolbar">
         <button
           className="btn ghost icon"
-          title={s.activeStep ? 'Desfazer ajuste do rascunho (Ctrl+Z). Para desfazer o projeto, aceite ou descarte o rascunho.' : 'Desfazer (Ctrl+Z)'}
+          title={s.activeStep ? 'Desfazer ajuste do rascunho (Ctrl+Z). Para desfazer o projeto, aceite ou descarte o rascunho.' : s.past.length ? `Desfazer: ${s.past[s.past.length - 1].label} (Ctrl+Z)` : 'Desfazer (Ctrl+Z)'}
           disabled={!s.canUndo}
           onClick={() => s.undo()}
+          data-testid="undo"
         >
           {Icon.undo}
         </button>
         <button className="btn ghost icon" title={s.activeStep ? 'Refazer ajuste do rascunho (Ctrl+Y)' : 'Refazer (Ctrl+Y)'} disabled={!s.canRedo} onClick={() => s.redo()}>
           {Icon.redo}
+        </button>
+        <span className="tl-sep" />
+        <button className="btn" title="Cortar na agulha (Ctrl+D)" onClick={splitAtPlayhead} data-testid="split">
+          {Icon.scissors} Cortar
+        </button>
+        <button className="btn" title="Congelar o quadro da agulha por 3 s, para usar de fundo (F)" onClick={freezeAtPlayhead} data-testid="freeze">
+          {Icon.freeze} Congelar
         </button>
         <button
           className="btn ghost icon"
@@ -339,9 +370,6 @@ export function Timeline() {
         >
           {Icon.trash}
         </button>
-        <button className="btn" title="Dividir na agulha (Ctrl+B)" onClick={splitAtPlayhead} data-testid="split">
-          {Icon.scissors} Dividir
-        </button>
         <button
           className="btn"
           title={range ? 'Apagar o trecho marcado em todas as faixas (Shift+Delete)' : 'Marque o trecho na régua (Shift+arrastar, ou I e O) para apagar'}
@@ -351,30 +379,36 @@ export function Timeline() {
         >
           {Icon.cutRange} Apagar trecho
         </button>
-        <button className="btn" onClick={addCaptionAtPlayhead} data-testid="add-caption">
-          {Icon.plus} Adicionar legenda
+        <span className="tl-sep" />
+        <button className="btn" title="Legenda na agulha" onClick={addCaptionAtPlayhead} data-testid="add-caption">
+          {Icon.plus} Legenda
         </button>
-        <button className="btn" onClick={addTitleAtPlayhead}>
+        <button className="btn" title="Título na agulha" onClick={addTitleAtPlayhead} data-testid="add-title">
           {Icon.text} Título
         </button>
         <span style={{ flex: 1 }} />
-        {s.activeStep ? (
-          <span className="hint">Rascunho aberto: Ctrl+Z desfaz só os seus ajustes nele</span>
-        ) : (
-          s.past.length > 0 && <span className="hint">Último: {s.past[s.past.length - 1].label}</span>
+        {s.activeStep && (
+          <span className="hint" title="Ctrl+Z desfaz só os seus ajustes no rascunho. Para desfazer o projeto, aceite ou descarte o rascunho.">
+            Rascunho aberto
+          </span>
         )}
-        <span className="hint">Zoom</span>
-        {/* Logarítmico: cada passo multiplica o zoom pelo mesmo tanto, de caber o projeto inteiro até 400 px/s. */}
-        <input
-          type="range"
-          data-testid="zoom"
-          min={Math.log2(zb.min)}
-          max={Math.log2(zb.max)}
-          step={0.01}
-          value={Math.min(Math.log2(zb.max), Math.max(Math.log2(zb.min), Math.log2(pps)))}
-          onChange={(e) => zoomTo(2 ** Number(e.target.value))}
-          style={{ accentColor: 'var(--accent)', width: 120 }}
-        />
+        <span className="tl-zoom" title="Zoom (+ e −; Shift+Z mostra tudo)">
+          {Icon.zoom}
+          {/* Logarítmico: cada passo multiplica o zoom pelo mesmo tanto, de caber o projeto inteiro até 400 px/s. */}
+          <input
+            type="range"
+            data-testid="zoom"
+            min={Math.log2(zb.min)}
+            max={Math.log2(zb.max)}
+            step={0.01}
+            value={Math.min(Math.log2(zb.max), Math.max(Math.log2(zb.min), Math.log2(pps)))}
+            onChange={(e) => zoomTo(2 ** Number(e.target.value))}
+            style={{ accentColor: 'var(--accent)', width: 120 }}
+          />
+        </span>
+        <button className="btn ghost icon" title="Atalhos (?)" onClick={() => shortcutsCard.toggle()} data-testid="shortcuts">
+          {Icon.keyboard}
+        </button>
       </div>
       <div className="tl-body">
         <div className="tl-heads">
@@ -448,7 +482,8 @@ export function Timeline() {
                     const g = geom(c);
                     if (l.kind === 'wave') {
                       const media = c.kind === 'video' ? view.media.find((m) => m.id === c.mediaId) : undefined;
-                      if (c.kind !== 'video' || !media?.hasAudio) return null;
+                      // O quadro parado não tem som (nem onda).
+                      if (c.kind !== 'video' || c.freeze || !media?.hasAudio) return null;
                       return <AudioClipWave key={c.id} clip={c} path={media.path} left={g.left} width={g.width} pps={pps} t0={t0} t1={t1} />;
                     }
                     const musicPath = c.kind === 'audio' ? view.media.find((m) => m.id === c.mediaId)?.path : undefined;
@@ -645,7 +680,8 @@ const ClipBlock = memo(function ClipBlock(props: {
   return (
     <>
       <div
-        className={`clip ${c.kind === 'audio' ? 'music' : c.kind} ${props.selected ? 'selected' : ''} ${props.isNewDraft ? 'draft-new' : ''}`}
+        className={`clip ${c.kind === 'audio' ? 'music' : c.kind} ${c.kind === 'video' && c.freeze ? 'freeze' : ''} ${props.selected ? 'selected' : ''} ${props.isNewDraft ? 'draft-new' : ''}`}
+        title={c.kind === 'video' && c.freeze ? 'Quadro parado: estique a borda para durar mais' : undefined}
         style={{ left: props.left, width: props.width }}
         onPointerDown={(e) => props.onDown(c.id, 'move', e)}
         data-clip={c.id}
@@ -654,6 +690,7 @@ const ClipBlock = memo(function ClipBlock(props: {
         <span className="label">
           {props.isNewDraft ? 'Rascunho da IA · ' : ''}
           {in3D(c) && <i className="d3">3D</i>}
+          {c.kind === 'video' && c.freeze && <i className="fz">{Icon.freeze}</i>}
           {label}
         </span>
         <div className="handle r" onPointerDown={(e) => props.onDown(c.id, 'trimR', e)} />

@@ -207,7 +207,12 @@ function timeBaseKey(p: Project): string {
   // Pedaços da mesma mídia com o mesmo deslocamento (início menos in) mostram o mesmo momento no mesmo segundo: os que
   // se tocam ou se sobrepõem contam como um trecho só, inclusive uma cópia do mesmo vídeo por cima ou por baixo.
   const vids = p.clips
-    .flatMap((c) => (c.kind === 'video' ? [{ m: c.mediaId, s: ms(c.start), e: ms(c.start) + ms(c.duration), i: ms(c.in) }] : []))
+    // Um quadro parado mostra o mesmo momento o tempo todo: conta como outra "mídia" (a do quadro), sem deslocamento.
+    .flatMap((c) =>
+      c.kind === 'video'
+        ? [c.freeze ? { m: `${c.mediaId}*${ms(c.in)}`, s: ms(c.start), e: ms(c.start) + ms(c.duration), i: ms(c.start) } : { m: c.mediaId, s: ms(c.start), e: ms(c.start) + ms(c.duration), i: ms(c.in) }]
+        : [],
+    )
     .sort((a, b) => (a.m < b.m ? -1 : a.m > b.m ? 1 : a.s - a.i - (b.s - b.i) || a.s - b.s));
   const runs: string[] = [];
   let run: (typeof vids)[number] | undefined;
@@ -233,6 +238,7 @@ const usesTimelineTime = (ops: Op[]) =>
     (o) =>
       o?.op === 'removeRanges' ||
       o?.op === 'splitClip' ||
+      o?.op === 'freezeFrame' ||
       (o?.op === 'addClip' && o.clip?.start !== undefined) ||
       (o?.op === 'updateClip' && o.set?.start !== undefined),
   );
@@ -370,6 +376,10 @@ export class EditorSession {
         out.addedClipIds.add(o.clip.id);
       }
       if (o.op === 'splitClip' && o.newId) out.createdClipIds.add(o.newId);
+      if (o.op === 'insertFreeze') {
+        out.createdClipIds.add(o.newId);
+        out.addedClipIds.add(o.newId);
+      }
       if (o.op === 'setKeyframe' && o.keyframeId) out.keyframeIds.add(o.keyframeId);
       if (o.op === 'removeClip' && !inView.has(o.clipId) && inProject.has(o.clipId)) out.removedClipIds.add(o.clipId);
     }

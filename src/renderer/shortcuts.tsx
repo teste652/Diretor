@@ -1,0 +1,143 @@
+// Atalhos do editor (inspirados no Premiere, no DaVinci Resolve e no CapCut) e o cartão que mostra todos eles
+// (tecla ? ou o botão do teclado na linha do tempo). Cada atalho em duas ou três palavras: sem texto demais.
+
+import { useEffect, useSyncExternalStore } from 'react';
+
+export interface Shortcut {
+  keys: string[];
+  label: string;
+  /** Explicação maior, só ao parar o mouse. */
+  tip?: string;
+}
+
+export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
+  {
+    title: 'Cortar',
+    items: [
+      { keys: ['Ctrl+D'], label: 'Cortar na agulha' },
+      {
+        keys: ['Q'],
+        label: 'Apagar antes',
+        tip: 'Apaga do começo do clipe até a agulha e fecha o buraco.',
+      },
+      {
+        keys: ['W'],
+        label: 'Apagar depois',
+        tip: 'Apaga da agulha até o fim do clipe e fecha o buraco.',
+      },
+      { keys: ['Delete'], label: 'Apagar clipe' },
+      { keys: ['I', 'O'], label: 'Marcar trecho' },
+      { keys: ['Shift+Delete'], label: 'Apagar trecho' },
+    ],
+  },
+  {
+    title: 'Copiar',
+    items: [
+      { keys: ['Ctrl+C'], label: 'Copiar' },
+      { keys: ['Ctrl+X'], label: 'Recortar' },
+      { keys: ['Ctrl+V'], label: 'Colar na agulha' },
+      {
+        keys: ['Ctrl+Alt+V'],
+        label: 'Colar efeitos',
+        tip: 'Cor, máscara, 3D e animações do clipe copiado, sem o texto nem o vídeo.',
+      },
+      { keys: ['Ctrl+A'], label: 'Escolher tudo' },
+      { keys: ['Ctrl+clique'], label: 'Escolher vários' },
+      { keys: ['Esc'], label: 'Soltar' },
+    ],
+  },
+  {
+    title: 'Tocar e andar',
+    items: [
+      { keys: ['Espaço'], label: 'Tocar / pausar' },
+      { keys: ['L', 'K', 'J'], label: 'Tocar, parar, voltar' },
+      { keys: ['←', '→'], label: 'Um quadro' },
+      { keys: ['Shift+←', 'Shift+→'], label: 'Um segundo' },
+      {
+        keys: ['↑', '↓'],
+        label: 'Pular de corte',
+        tip: 'Vai para o corte anterior (↑) ou o seguinte (↓).',
+      },
+      { keys: ['Home', 'End'], label: 'Começo / fim' },
+    ],
+  },
+  {
+    title: 'Mais',
+    items: [
+      {
+        keys: ['F'],
+        label: 'Congelar quadro',
+        tip: '3 s do quadro da agulha, parado e sem som. Estique a borda para durar mais.',
+      },
+      { keys: ['Ctrl+Z'], label: 'Desfazer' },
+      { keys: ['Ctrl+Y'], label: 'Refazer' },
+      { keys: ['+', '−'], label: 'Zoom' },
+      { keys: ['Shift+Z'], label: 'Ver tudo' },
+      { keys: ['Shift+1…6'], label: 'Trocar de tela' },
+      { keys: ['Ctrl+S'], label: 'Salvar' },
+      { keys: ['Ctrl+Shift+D'], label: 'Falar com a IA' },
+    ],
+  },
+];
+
+let open = false;
+const listeners = new Set<() => void>();
+export const shortcutsCard = {
+  get: () => open,
+  set(v: boolean) {
+    if (v === open) return;
+    open = v;
+    for (const fn of listeners) fn();
+  },
+  toggle: () => shortcutsCard.set(!open),
+  subscribe(fn: () => void) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  },
+};
+
+/** O cartão de atalhos: quatro colunas, a tecla e o que ela faz. Esc, clicar fora ou ? fecham. */
+export function ShortcutsCard() {
+  const isOpen = useSyncExternalStore(shortcutsCard.subscribe, shortcutsCard.get);
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
+        shortcutsCard.set(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [isOpen]);
+  if (!isOpen) return null;
+  return (
+    <div className="modal-bg" onPointerDown={(e) => e.target === e.currentTarget && shortcutsCard.set(false)} data-testid="shortcuts-card">
+      <div className="keys-card" role="dialog" aria-label="Atalhos">
+        <div className="keys-head">
+          <strong>Atalhos</strong>
+          <button className="btn ghost icon" title="Fechar (Esc)" onClick={() => shortcutsCard.set(false)}>
+            ✕
+          </button>
+        </div>
+        <div className="keys-grid">
+          {SHORTCUT_GROUPS.map((g) => (
+            <section key={g.title}>
+              <h4>{g.title}</h4>
+              {g.items.map((it) => (
+                <div className="keys-row" key={it.label} title={it.tip}>
+                  <span className="keys">
+                    {it.keys.map((k) => (
+                      <kbd key={k}>{k}</kbd>
+                    ))}
+                  </span>
+                  <span>{it.label}</span>
+                </div>
+              ))}
+            </section>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

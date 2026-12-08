@@ -106,6 +106,7 @@ export const tracking = {
     if (!api?.trackStart) return { error: 'O rastreio só funciona no aplicativo.' };
     const c = findClip(p, clipId);
     if (!c || c.kind !== 'video') return { error: 'Escolha um clipe de vídeo para rastrear.' };
+    if (c.freeze) return { error: 'Um quadro parado não se mexe: não há o que rastrear.' };
     const media = p.media.find((m) => m.id === c.mediaId) as MediaItem | undefined;
     if (!media || media.still) return { error: 'O arquivo deste vídeo não está no projeto.' };
     const at = clampToClip(p, c, t);

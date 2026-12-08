@@ -246,6 +246,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       // A transição da emenda do fim (o tipo, a duração que vale e a direção) muda o trecho em volta do corte.
       const tr = trOut.get(c.id);
       if (tr) Object.assign(col, { tr });
+      // O quadro parado mostra sempre o mesmo quadro (e não tem som).
+      if (c.kind === 'video' && c.freeze) Object.assign(col, { fz: 1 });
       return { ...base, in: r6(c.in), m: m ? [m.path, r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };
     }
     return { ...base, text: c.text, style: c.style, ...(c.kind === 'title' && c.solid ? { solid: c.solid } : {}) };

@@ -1,0 +1,192 @@
+// Ações dos atalhos da linha do tempo (e dos botões que fazem o mesmo): copiar, recortar e colar clipes e pontos,
+// colar efeitos, escolher tudo, aparar até a agulha (Q e W), congelar quadro (F), andar entre os cortes e o zoom.
+// Inspirados no Premiere, no DaVinci Resolve e no CapCut. A tabela do cartão de atalhos fica em shortcuts.ts.
+
+import type { Clip } from '../core/model';
+import { type KeyframeCopy, keyframesAt, snapshotClips } from '../core/clipboard';
+import { isMaskKind } from '../core/mask';
+import type { Op } from '../core/operations';
+import { isSpaceProp, propDef } from '../core/properties';
+import { FREEZE_DEFAULT } from '../core/freeze';
+import { projectDuration } from '../core/model';
+import { snapToFrame } from '../core/time';
+import { marks, playback, seamSelection, session, setCompare } from './store';
+import { clipAtPlayhead, deleteOps, editPoints, nextEdit, prevEdit, trimToPlayheadOp } from './timelineLogic';
+import { run, showToast } from './ui';
+
+/** Área de transferência da linha do tempo (só dentro do Diretor): clipes inteiros ou os valores de um ponto. */
+type Board = { kind: 'clips'; clips: Clip[] } | { kind: 'keyframe'; values: KeyframeCopy } | null;
+let board: Board = null;
+export const timelineClipboard = {
+  get: () => board,
+  clear: () => (board = null),
+};
+
+const view = () => session.view;
+const fps = () => session.view.settings.fps;
+const now = () => snapToFrame(playback.get().time, fps());
+
+/** Ctrl+C: o ponto escolhido (os valores de todas as propriedades naquele instante) ou os clipes escolhidos. */
+export function copySelection(): boolean {
+  const sel = session.selection;
+  const kf = sel.keyframe;
+  if (kf) {
+    const c = view().clips.find((x) => x.id === kf.clipId);
+    const k = c?.props[kf.prop]?.keyframes.find((x) => x.id === kf.keyframeId);
+    if (c && k) {
+      board = { kind: 'keyframe', values: keyframesAt(c, k.t) };
+      showToast('Ponto copiado. Ctrl+V cola na agulha.');
+      return true;
+    }
+  }
+  const clips = snapshotClips(view(), sel.clipIds);
+  if (!clips.length) {
+    showToast('Escolha um clipe (ou um ponto) para copiar.');
+    return false;
+  }
+  board = { kind: 'clips', clips };
+  showToast(clips.length === 1 ? 'Copiado. Ctrl+V cola na agulha.' : `${clips.length} clipes copiados. Ctrl+V cola na agulha.`);
+  return true;
+}
+
+/** Ctrl+X: copia os clipes escolhidos e tira (o vídeo sai sem deixar buraco, como o Delete). */
+export function cutSelection(): void {
+  const ids = session.selection.clipIds;
+  if (!ids.length) return void showToast('Escolha um clipe para recortar.');
+  const clips = snapshotClips(view(), ids);
+  const ops = deleteOps(view(), ids);
+  if (!ops.length || !run(ops, 'Recortar')) return;
+  board = { kind: 'clips', clips };
+  session.setSelection({ clipIds: [] });
+}
+
+/** Ctrl+V: cola na agulha. Clipes: com vídeo, abre espaço (inserir); textos e gráficos ficam por cima. Ponto: no clipe escolhido. */
+export function pasteAtPlayhead(): void {
+  if (!board) return void showToast('Nada copiado ainda: escolha um clipe e aperte Ctrl+C.');
+  setCompare(false);
+  const t = now();
+  if (board.kind === 'keyframe') return pasteKeyframe(board.values, t);
+  const before = new Set(view().clips.map((c) => c.id));
+  if (!run([{ op: 'pasteClips', clips: board.clips, at: t }], board.clips.length === 1 ? 'Colar' : `Colar ${board.clips.length} clipes`)) return;
+  // Os colados ficam escolhidos (prontos para mover, copiar de novo ou apagar). Eles entram no fim da lista de clipes;
+  // o pedaço da direita de um vídeo dividido para abrir espaço entra logo depois do original.
+  const fresh = view()
+    .clips.filter((c) => !before.has(c.id))
+    .map((c) => c.id);
+  session.setSelection({ clipIds: fresh.slice(-board.clips.length) });
+}
+
+/** Os valores do ponto copiado viram pontos no clipe escolhido (ou no de onde ele veio), no instante da agulha. */
+function pasteKeyframe(values: KeyframeCopy, t: number): void {
+  const id = session.selection.clipIds[0] ?? session.selection.keyframe?.clipId;
+  const c = view().clips.find((x) => x.id === id);
+  if (!c) return void showToast('Escolha o clipe onde colar o ponto.');
+  const rel = Math.round((t - c.start) * 1000) / 1000;
+  if (rel < -1e-6 || rel > c.duration + 1e-6) return void showToast('Ponha a agulha em cima do clipe para colar o ponto.');
+  const ops: Op[] = [];
+  for (const [prop, k] of Object.entries(values)) {
+    const d = propDef(prop);
+    if (!d?.kinds.includes(c.kind)) continue;
+    if (isSpaceProp(prop) && c.kind !== 'camera' && !(c as { threeD?: boolean }).threeD) continue;
+    if (d.group === 'mask' && !(isMaskKind(c.kind) && (c as { mask?: unknown }).mask)) continue;
+    ops.push({
+      op: 'setKeyframe',
+      clipId: c.id,
+      prop,
+      t: Math.max(0, Math.min(c.duration, rel)),
+      v: Math.min(d.max, Math.max(d.min, k.v)),
+      ...(k.curve ? { curve: k.curve } : { ease: k.ease }),
+      ...(k.group ? { group: k.group } : {}),
+    });
+  }
+  if (!ops.length) return void showToast('Esse ponto não serve para este clipe.');
+  run(ops, 'Colar ponto');
+}
+
+/** Ctrl+Alt+V: os efeitos do primeiro clipe copiado (animação, máscara, 3D e cor) nos clipes escolhidos. */
+export function pasteEffects(): void {
+  if (board?.kind !== 'clips') return void showToast('Copie antes (Ctrl+C) o clipe com os efeitos.');
+  const from = board.clips[0];
+  const targets = session.selection.clipIds.filter((id) => {
+    const c = view().clips.find((x) => x.id === id);
+    return !!c && c.kind !== 'audio' && c.kind !== 'camera';
+  });
+  if (!targets.length) return void showToast('Escolha onde colar os efeitos.');
+  if (from.kind === 'audio' || from.kind === 'camera') return void showToast('O clipe copiado não tem efeitos para colar.');
+  run(
+    targets.map((clipId): Op => ({ op: 'pasteEffects', clipId, from })),
+    'Colar efeitos',
+  );
+}
+
+/** Ctrl+A: escolhe todos os clipes à vista (faixas visíveis). */
+export function selectAll(): void {
+  const hidden = new Set(
+    view()
+      .tracks.filter((t) => t.hidden)
+      .map((t) => t.id),
+  );
+  seamSelection.set(null);
+  session.setSelection({
+    clipIds: view()
+      .clips.filter((c) => !hidden.has(c.trackId))
+      .map((c) => c.id),
+  });
+}
+
+/** Q (start) e W (end): apaga do começo do clipe até a agulha, ou da agulha até o fim. */
+export function trimToPlayhead(side: 'start' | 'end'): void {
+  setCompare(false);
+  const t = now();
+  const c = clipAtPlayhead(view(), session.selection.clipIds, t);
+  if (!c) return void showToast('Ponha a agulha em cima de um clipe.');
+  const op = trimToPlayheadOp(view(), c, t, side);
+  if (!op) return void showToast('A agulha está na borda do clipe: não há o que apagar.');
+  if (!run([op], side === 'start' ? 'Apagar até a agulha' : 'Apagar depois da agulha')) return;
+  // Q: a agulha vai para onde o clipe passa a começar (o que vinha depois dela).
+  if (side === 'start') playback.seek(c.kind === 'video' ? c.start : t);
+}
+
+/** F e o botão Congelar: 3 s do quadro da agulha, no vídeo escolhido ou no de cima. */
+export function freezeAtPlayhead(): void {
+  setCompare(false);
+  const t = now();
+  const v = view();
+  const c = clipAtPlayhead(v, session.selection.clipIds, t, true) ?? v.clips.find((x) => x.kind === 'video' && Math.abs(x.start + x.duration - t) < 0.5 / fps());
+  if (!c) return void showToast('Ponha a agulha em cima de um vídeo para congelar o quadro.');
+  const before = new Set(v.clips.map((x) => x.id));
+  if (!run([{ op: 'freezeFrame', clipId: c.id, at: t, duration: FREEZE_DEFAULT }], 'Congelar quadro')) return;
+  const f = view().clips.find((x) => !before.has(x.id) && x.kind === 'video' && x.freeze);
+  if (f) {
+    session.setSelection({ clipIds: [f.id] });
+    playback.seek(f.start);
+  }
+}
+
+/** ↑ e ↓: o corte anterior ou o seguinte. */
+export function jumpEdit(dir: -1 | 1): void {
+  const pts = editPoints(view());
+  const t = playback.get().time;
+  const to = dir < 0 ? prevEdit(pts, t, fps()) : nextEdit(pts, t, fps());
+  if (to !== null) playback.seek(Math.min(to, lastFrame()));
+}
+
+/** O último quadro do projeto (o fim exato já é preto). */
+export const lastFrame = () => Math.max(0, projectDuration(view()) - 1 / fps());
+
+/** Anda `s` segundos (no quadro), sem sair do projeto. */
+export function nudge(s: number): void {
+  playback.seek(Math.min(lastFrame(), Math.max(0, snapToFrame(playback.get().time + s, fps()))));
+}
+
+/** Esc: solta a escolha e as marcas I e O. */
+export function clearSelectionAndMarks(): void {
+  marks.set({ in: null, out: null });
+  seamSelection.set(null);
+  if (session.selection.clipIds.length || session.selection.keyframe) session.setSelection({ clipIds: [] });
+}
+
+/** Zoom da linha do tempo pelo teclado (+, − e Shift+Z): a linha do tempo ouve o evento. */
+export function zoomTimeline(how: 'in' | 'out' | 'fit'): void {
+  window.dispatchEvent(new CustomEvent('diretor:zoom', { detail: how }));
+}

@@ -23,7 +23,7 @@ export function Inspector() {
   const id = s.selection.clipIds[0];
   const c = id ? findClip(s.view, id) : undefined;
   if (!c && seam && seamAfter(s.view, seam)) return <TransitionPanel aId={seam} />;
-  if (!c) return <div className="empty">Selecione um clipe na linha do tempo ou na prévia para editar texto, tempo, estilo e animação.</div>;
+  if (!c) return <div className="empty">Escolha um clipe para editar.</div>;
   const isDraft = s.draftInfo.clipIds.has(c.id);
   const set = (changes: Record<string, unknown>, label = 'Editar clipe') => run([{ op: 'updateClip', clipId: c.id, set: changes }], label);
   // Aparar pelo painel: mesmo comportamento das bordas na linha do tempo (limitado ao arquivo).
@@ -41,9 +41,12 @@ export function Inspector() {
     <div>
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <strong>{KIND_LABEL[c.kind]}</strong>
-        {isDraft && <span className="badge">{s.adjustMode ? 'Ajustando rascunho' : 'No rascunho'}</span>}
+        {isDraft && (
+          <span className="badge" title="O que você mudar aqui entra no rascunho e só é gravado quando você aceitar.">
+            {s.adjustMode ? 'Ajustando rascunho' : 'No rascunho'}
+          </span>
+        )}
       </div>
-      {isDraft && <p className="hint">Este clipe está no rascunho do Claude: o que você mudar aqui entra no rascunho e só é gravado quando você aceitar.</p>}
 
       {(c.kind === 'title' || c.kind === 'caption') && (
         <div className="field" style={{ gridTemplateColumns: '1fr' }}>
@@ -62,7 +65,15 @@ export function Inspector() {
           <NumberField value={c.start + c.duration} min={c.start + 0.04} step={1 / 30} digits={3} onCommit={(v) => trim('end', v - (c.start + c.duration), 'Editar fim')} />
         )}
       </div>
-      {(c.kind === 'video' || c.kind === 'audio') && (
+      {c.kind === 'video' && c.freeze && (
+        <div className="field">
+          <label>Quadro</label>
+          <span className="hint" data-testid="clip-freeze" title="O mesmo quadro o tempo todo, sem som. Estique a borda na linha do tempo para durar mais.">
+            Parado
+          </span>
+        </div>
+      )}
+      {(c.kind === 'video' || c.kind === 'audio') && !(c.kind === 'video' && c.freeze) && (
         <>
           <div className="field">
             <label>Corte inicial</label>
@@ -90,9 +101,9 @@ export function Inspector() {
         <div className="field">
           <label title="Looks, temperatura, rodas e curvas ficam na tela Cor (Shift+4)">Cor</label>
           <div className="row">
-            <span className="hint" data-testid="clip-color-summary">{colorSummary(c, s.view) || 'sem cor'}</span>
-            <button className="btn" onClick={() => pages.set('cor')} data-testid="open-color">
-              Abrir na tela Cor
+            <span className="hint sum" data-testid="clip-color-summary" title={colorSummary(c, s.view) || undefined}>{colorSummary(c, s.view) || 'sem cor'}</span>
+            <button className="btn small" title="Abrir na tela Cor (Shift+4)" onClick={() => pages.set('cor')} data-testid="open-color">
+              Abrir
             </button>
           </div>
         </div>
@@ -101,10 +112,10 @@ export function Inspector() {
         <div className="field">
           <label title="Transição na emenda com o vídeo seguinte (Dissolver, Empurrar, Chicote...)">Transição no fim</label>
           <div className="row">
-            <span className="hint" data-testid="clip-transition-summary">
+            <span className="hint sum" data-testid="clip-transition-summary">
               {c.transitionOut ? transitionLabel(c.transitionOut) : 'corte seco'}
             </span>
-            <button className="btn" onClick={() => openSeam(c.id)} data-testid="open-transition">
+            <button className="btn small" onClick={() => openSeam(c.id)} data-testid="open-transition">
               {c.transitionOut ? 'Editar' : 'Escolher'}
             </button>
           </div>
@@ -140,12 +151,12 @@ export function Inspector() {
       {(isLayer3DKind(c.kind) || c.kind === 'camera') && (
         <div className="field">
           <label title="Posição Z, giro, câmera e texto com volume ficam na tela Motion 3D (Shift+5)">3D</label>
-          <div className="row" style={{ flexWrap: 'wrap', minWidth: 0 }}>
-            <span className="hint" data-testid="clip-3d-summary">
+          <div className="row" style={{ minWidth: 0 }}>
+            <span className="hint sum" data-testid="clip-3d-summary">
               {c.kind === 'camera' ? 'câmera da cena' : in3D(c) ? 'no espaço 3D' : 'plano'}
             </span>
-            <button className="btn small" onClick={() => pages.set('motion')} data-testid="open-motion">
-              Abrir no Motion 3D
+            <button className="btn small" title="Abrir no Motion 3D (Shift+5)" onClick={() => pages.set('motion')} data-testid="open-motion">
+              Abrir
             </button>
           </div>
         </div>

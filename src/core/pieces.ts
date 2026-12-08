@@ -13,6 +13,8 @@ export function isContiguous(a: Clip, b: Clip): boolean {
   return (
     a.kind === 'video' &&
     b.kind === 'video' &&
+    !a.freeze &&
+    !b.freeze &&
     a.mediaId === b.mediaId &&
     Math.abs(a.start + a.duration - b.start) <= SAMPLE &&
     Math.abs(a.in + a.duration - b.in) <= SAMPLE
@@ -38,7 +40,8 @@ type FileEntry = { c: VideoClip; order: number; reach: number };
 function fileIndex(clips: Clip[]): (mediaId: string, lo: number, hi: number) => FileEntry[] {
   const byMedia = new Map<string, FileEntry[]>();
   clips.forEach((c, order) => {
-    if (!isVideo(c)) return;
+    // Um quadro parado não mostra um trecho do arquivo (só um quadro, o tempo todo): não entra no índice.
+    if (!isVideo(c) || c.freeze) return;
     const list = byMedia.get(c.mediaId);
     if (list) list.push({ c, order, reach: 0 });
     else byMedia.set(c.mediaId, [{ c, order, reach: 0 }]);
@@ -159,6 +162,11 @@ export function mapPlayhead(from: Project, to: Project, t: number): number {
   const limited = () => Math.min(Math.max(t, 0), projectDuration(to));
   const p = from.clips.find((c): c is VideoClip => isVideo(c) && isActiveAt(c, t));
   if (!p) return limited();
+  // Sob a agulha, um quadro parado: o mesmo quadro parado do outro lado (pelo id), no mesmo ponto dele.
+  if (p.freeze) {
+    const q = to.clips.find((c) => c.id === p.id);
+    return q ? Math.min(q.start + q.duration, Math.max(q.start, q.start + (t - p.start))) : limited();
+  }
   const fromById = new Map(from.clips.map((c) => [c.id, c]));
   const toIds = new Set(to.clips.map((c) => c.id));
   const touching = fileIndex(to.clips);

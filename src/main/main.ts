@@ -957,8 +957,8 @@ ipcMain.handle('voice:dictate', () => {
     );
   }
   voiceShell.stdin.write(
-    // Solta o Ctrl antes (Ctrl+Windows+H não abre o ditado), depois Windows+H.
-    '$z=[System.UIntPtr]::Zero; foreach ($k in 0x11,0xA2,0xA3) { [DiretorVoz.Teclas]::keybd_event($k,0,2,$z) }; [DiretorVoz.Teclas]::keybd_event(0x5B,0,0,$z); [DiretorVoz.Teclas]::keybd_event(0x48,0,0,$z); [DiretorVoz.Teclas]::keybd_event(0x48,0,2,$z); [DiretorVoz.Teclas]::keybd_event(0x5B,0,2,$z)\n',
+    // Solta o Ctrl e o Shift antes (Ctrl+Shift+Windows+H não abre o ditado), depois Windows+H.
+    '$z=[System.UIntPtr]::Zero; foreach ($k in 0x11,0xA2,0xA3,0x10,0xA0,0xA1) { [DiretorVoz.Teclas]::keybd_event($k,0,2,$z) }; [DiretorVoz.Teclas]::keybd_event(0x5B,0,0,$z); [DiretorVoz.Teclas]::keybd_event(0x48,0,0,$z); [DiretorVoz.Teclas]::keybd_event(0x48,0,2,$z); [DiretorVoz.Teclas]::keybd_event(0x5B,0,2,$z)\n',
   );
   return { ok: true };
 });

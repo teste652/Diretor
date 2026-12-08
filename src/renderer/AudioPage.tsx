@@ -241,7 +241,7 @@ function MixerPanel({ project }: { project: Project }) {
   const hasMusicClips = project.clips.some((c) => c.kind === 'audio');
   return (
     <section className="panel audio-mixer">
-      <h3>Mixer</h3>
+      <h3 title="Voz é o som dos vídeos; Música, a faixa de música; Geral, o vídeo inteiro. Para um pedaço só, selecione-o na tela Editar e use Volume em Propriedades (dá para animar). A prévia toca exatamente o som que vai para o MP4.">Mixer</h3>
       <div className="strips">
         <Strip
           name="Voz"
@@ -271,7 +271,6 @@ function MixerPanel({ project }: { project: Project }) {
           onMute={() => run([{ op: 'setAudio', set: { masterDb: audio.masterDb <= GAIN_MIN_DB ? 0 : GAIN_MIN_DB } }], 'Volume geral')}
         />
       </div>
-      <p className="hint">Voz é o som dos vídeos; Música, a faixa de música; Geral, o vídeo inteiro. Para um pedaço só, selecione-o na tela Editar e use Volume em Propriedades (dá para animar). A prévia toca exatamente o som que vai para o MP4.</p>
       <label className="field-row" title="Em cada emenda, o som de antes continua um pouquinho e o de depois começa um pouquinho antes, cruzados: a fala não estala nem para seco.">
         <span>Som cruzado nas emendas</span>
         <select
@@ -379,7 +378,8 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
     if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 40) el.scrollLeft = Math.max(0, x - 40);
   }, [pb.time, pb.playing, pps, zoom]);
 
-  const clips = project.clips.filter((c): c is VideoClip => c.kind === 'video' && c.start < t1 && c.start + c.duration > t0);
+  // O quadro parado não tem som: não entra na onda da Voz.
+  const clips = project.clips.filter((c): c is VideoClip => c.kind === 'video' && !c.freeze && c.start < t1 && c.start + c.duration > t0);
   const pieces = useMemo(() => {
     const out: WavePiece[] = [];
     for (const c of clips) {

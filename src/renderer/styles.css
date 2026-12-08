@@ -197,6 +197,16 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 /* ---------- linha do tempo ---------- */
 .timeline { padding: 8px 10px 10px; }
 .tl-toolbar { display: flex; align-items: center; gap: 6px; padding-bottom: 6px; }
+.tl-sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+.tl-zoom { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+/* Cartão de atalhos: quatro colunas, a tecla e o que ela faz. */
+.keys-card { width: min(1080px, 94vw); max-height: 86vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 18px 22px 22px; }
+.keys-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 16px; }
+.keys-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+.keys-grid h4 { margin: 0 0 8px; font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.keys-row { display: flex; align-items: center; gap: 10px; min-height: 30px; white-space: nowrap; }
+.keys-row .keys { display: inline-flex; gap: 4px; min-width: 92px; }
+kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line); border-bottom-width: 2px; background: var(--panel-2); font: 600 12px var(--font); text-align: center; color: var(--text); }
 .tl-body { position: relative; display: grid; grid-template-columns: 150px 1fr; flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; }
 .tl-heads { display: flex; flex-direction: column; padding-top: 28px; }
 .tl-head { height: 48px; display: flex; align-items: center; gap: 6px; padding: 0 6px; border-bottom: 1px solid rgba(255,255,255,0.03); }
@@ -216,6 +226,10 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .clip.shape { background: linear-gradient(180deg, #4a4a6b, #34344f); color: #ecebff; }
 .clip.camera { background: linear-gradient(180deg, #5c4a2a, #45371f); color: #fff1d6; }
 .clip .d3 { display: inline-block; margin-right: 6px; padding: 0 4px; border-radius: 4px; background: rgba(255,255,255,0.18); font-size: 10.5px; font-weight: 700; }
+/* Quadro parado (congelar): listras finas e o floco de neve antes do nome. */
+.clip.video.freeze { background: repeating-linear-gradient(135deg, #2f4a63 0 8px, #2a4258 8px 16px); color: #e6f4ff; }
+.clip .fz { display: inline-flex; vertical-align: -3px; margin-right: 5px; color: #bfe6ff; }
+.clip .fz svg { width: 14px; height: 14px; }
 .clip.audio { background: #1f2d3a; cursor: default; }
 .clip.audio.has-wave { padding: 0; }
 .clip.audio.has-wave::before { display: none; }
@@ -802,3 +816,5 @@ button.link:hover { text-decoration: underline; }
 .anim-gallery > .hint { margin: 0; font-size: 11.5px; }
 .motion-anims h4 { margin: 4px 0 8px; font-size: 12px; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
 .anim-speed .chip-btn { height: 24px; padding: 0 8px; font-size: 11.5px; }
+/* Resumo ao lado de um botão (Cor, Transição, 3D): numa linha só, cortado com reticências. */
+.hint.sum { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
