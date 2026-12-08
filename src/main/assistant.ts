@@ -7,7 +7,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, extname, join, resolve } from 'node:path';
+import { delimiter, dirname, extname, join, resolve, win32 } from 'node:path';
 import { type AiKind, type Effort, isEffort, isModel } from '../shared/aiModels';
 import type { McpEntry } from './claudeDesktop';
 
@@ -30,7 +30,8 @@ export type AiEvent =
   | { type: 'model'; id: string }
   | { type: 'text'; text: string }
   | { type: 'tool'; name: string }
-  | { type: 'error'; message: string; login?: boolean }
+  /** fix "git": o Claude Code não abriu por falta do Git for Windows (o painel oferece instalar). */
+  | { type: 'error'; message: string; login?: boolean; fix?: 'git' }
   | { type: 'done'; ok: boolean };
 
 export interface AiImage {
@@ -172,6 +173,54 @@ export function findCli(kind: AiKind, env: Env = process.env, platform: NodeJS.P
   }
   return null;
 }
+
+/**
+ * O Claude Code no Windows só abre se achar um terminal para usar: o Git Bash (do Git for
+ * Windows) ou o PowerShell. Sem nenhum dos dois, ele para antes de tudo com "Claude Code on
+ * Windows requires either Git for Windows (for bash) or PowerShell".
+ * Onde o Git for Windows costuma ficar: instalado para todos (64 e 32 bits) ou só para este
+ * usuário (pasta que o Claude Code não procura sozinho).
+ */
+export function gitBashCandidates(env: Env = process.env): string[] {
+  const roots = [env.ProgramFiles, env.ProgramW6432, env['ProgramFiles(x86)']].filter((r): r is string => !!r);
+  const out = roots.map((r) => win32.join(r, 'Git', 'bin', 'bash.exe'));
+  if (env.LOCALAPPDATA) out.push(win32.join(env.LOCALAPPDATA, 'Programs', 'Git', 'bin', 'bash.exe'));
+  return [...new Set(out.map((f) => f.toLowerCase()))].map((k) => out.find((f) => f.toLowerCase() === k)!);
+}
+
+/**
+ * O que o Claude Code recebe a mais no Windows para achar o terminal dele:
+ * - CLAUDE_CODE_GIT_BASH_PATH com o bash.exe do Git for Windows, quando ele está instalado.
+ *   O Diretor guarda o PATH de quando abriu: com o Git instalado depois, o Claude Code não o
+ *   acharia pelo PATH.
+ * - a pasta do PowerShell do Windows no fim do PATH, se faltar: é o que o Claude Code usa
+ *   quando não há Git Bash.
+ * Devolve só o que muda (a chave do PATH com o nome que ela já tem: no Windows, "Path").
+ */
+export function claudeShellEnv(env: Env, platform: NodeJS.Platform = process.platform, exists: (f: string) => boolean = existsSync): Record<string, string> {
+  if (platform !== 'win32') return {};
+  const out: Record<string, string> = {};
+  const set = env.CLAUDE_CODE_GIT_BASH_PATH;
+  if (!set || !exists(set)) {
+    const bash = gitBashCandidates(env).find((f) => exists(f));
+    if (bash) out.CLAUDE_CODE_GIT_BASH_PATH = bash;
+  }
+  const key = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'Path';
+  const path = env[key] ?? '';
+  const ps = win32.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0');
+  const has = path
+    .split(';')
+    .map((d) => d.trim().replace(/[\\/]+$/, '').toLowerCase())
+    .includes(ps.toLowerCase());
+  if (!has) out[key] = path ? `${path.replace(/;+$/, '')};${ps}` : ps;
+  return out;
+}
+
+/** O erro do Claude Code quando não acha nem o Git Bash nem o PowerShell (versões antigas: só "git-bash"). */
+export const NO_SHELL = /requires (?:either )?Git for Windows|requires git-bash/i;
+
+export const NO_SHELL_MESSAGE =
+  'O Claude Code precisa do Git for Windows neste computador para funcionar. Clique em “Instalar o Git”: abre uma janela azul que instala (se o Windows pedir permissão, clique em Sim). Depois mande a mensagem de novo.';
 
 /**
  * Modelo e raciocínio escolhidos no chat, como argumentos. O modelo vai sempre (também o
@@ -366,6 +415,7 @@ export function runAssistant(o: RunOptions): { stop: () => void; child: ChildPro
   const parse = o.kind === 'claude' ? parseClaudeLine : parseCodexLine;
   // Sem ELECTRON_RUN_AS_NODE herdado: ele vale só para quem precisa (o .js do npm e o servidor do Diretor).
   const env: Env = { ...process.env, ...o.launch.env };
+  if (o.kind === 'claude') Object.assign(env, claudeShellEnv(env));
   if (!o.launch.env?.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
   delete env.RUST_BACKTRACE;
   delete env.RUST_LIB_BACKTRACE;
@@ -374,6 +424,8 @@ export function runAssistant(o: RunOptions): { stop: () => void; child: ChildPro
   let stopped = false;
   let stderr = '';
   let buf = '';
+  /** Linhas da saída que não são JSON (avisos que o programa escreve antes de começar). */
+  let plain = '';
   let lastError = '';
   const emit = (ev: AiEvent) => {
     if (finished) return;
@@ -392,6 +444,7 @@ export function runAssistant(o: RunOptions): { stop: () => void; child: ChildPro
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i).trim();
       buf = buf.slice(i + 1);
+      if (line && !line.startsWith('{')) plain = (plain + line + '\n').slice(-4000);
       if (line) for (const ev of parse(line)) emit(ev);
     }
   });
@@ -408,6 +461,10 @@ export function runAssistant(o: RunOptions): { stop: () => void; child: ChildPro
     if (finished) return;
     if (stopped) return emit({ type: 'done', ok: false });
     if (code === 0) return emit({ type: 'done', ok: true });
+    if (o.kind === 'claude' && NO_SHELL.test(stderr + plain + buf)) {
+      emit({ type: 'error', message: NO_SHELL_MESSAGE, fix: 'git' });
+      return emit({ type: 'done', ok: false });
+    }
     const msg = exitMessage(o.kind, code, stderr);
     emit({ type: 'error', message: msg, login: LOGIN.test(stderr) });
     emit({ type: 'done', ok: false });
@@ -427,21 +484,60 @@ export function runAssistant(o: RunOptions): { stop: () => void; child: ChildPro
 }
 
 /**
+ * Função do PowerShell que acha o bash.exe do Git for Windows: os mesmos lugares de
+ * gitBashCandidates, mais o Git do PATH (pasta cmd\git.exe -> bin\bash.exe).
+ */
+export const FIND_GIT_BASH_PS = [
+  'function Find-DiretorGitBash {',
+  '$c = @();',
+  "foreach ($r in @($env:ProgramFiles, $env:ProgramW6432, ${env:ProgramFiles(x86)})) { if ($r) { $c += Join-Path $r 'Git\\bin\\bash.exe' } };",
+  "if ($env:LOCALAPPDATA) { $c += Join-Path $env:LOCALAPPDATA 'Programs\\Git\\bin\\bash.exe' };",
+  '$g = Get-Command git.exe -ErrorAction SilentlyContinue | Select-Object -First 1;',
+  "if ($g) { $c += Join-Path (Split-Path (Split-Path $g.Source)) 'bin\\bash.exe' };",
+  '$c | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1',
+  '}',
+].join(' ');
+
+/** O que a janela do terminal faz: instalar o programa, entrar na conta ou (Claude Code) só instalar o Git. */
+export type TerminalAction = 'install' | 'login' | 'git';
+
+/**
  * Script do PowerShell para instalar e/ou entrar na conta, numa janela que a pessoa vê.
  * Instalar: o instalador oficial (Claude Code) ou o npm (Codex). Entrar: o próprio programa pede o login.
  * O caminho do programa já instalado chega pela variável DIRETOR_CLI, nunca no texto do script
  * (um nome de pasta com aspas não vira comando).
+ * Claude Code: antes de tudo, garante o Git for Windows (instala pelo winget se faltar) e diz ao
+ * Claude Code onde está o bash.exe dele. Sem o Git Bash (ou o PowerShell), ele nem abre.
  */
-export function terminalScript(kind: AiKind, action: 'install' | 'login'): string {
+export function terminalScript(kind: AiKind, action: TerminalAction): string {
   const q = (s: string) => `'${s.replace(/['‘’‚‛]/g, '$&$&')}'`;
   const say = (s: string) => `Write-Host ${q(s)} -ForegroundColor Cyan`;
-  // O Diretor guarda o PATH de quando abriu: relê o atual (Node.js ou Claude Code instalados depois).
+  const warn = (s: string) => `Write-Host ${q(s)} -ForegroundColor Yellow`;
+  // O Diretor guarda o PATH de quando abriu: relê o atual (Node.js, Git ou Claude Code instalados depois).
   const freshPath = "$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')";
   if (kind === 'claude') {
     const installed = "Join-Path $env:USERPROFILE '.local\\bin\\claude.exe'";
-    const signIn = say('Entre na sua conta do Claude (plano Pro ou Max). Quando terminar, feche esta janela e volte ao Diretor.');
-    if (action === 'login') return [freshPath, signIn, `$cli = if ($env:DIRETOR_CLI) { $env:DIRETOR_CLI } else { ${installed} }`, '& $cli'].join('; ');
-    return [freshPath, say('Instalando o Claude Code (instalador oficial da Anthropic)...'), 'irm https://claude.ai/install.ps1 | iex', signIn, `& (${installed})`].join('; ');
+    const signIn = [
+      say('Entre na sua conta do Claude (plano Pro ou Max). Quando terminar, feche esta janela e volte ao Diretor.'),
+      say('Se ele perguntar se você confia na pasta ("trust this folder"), aperte Enter: é a pasta do chat do Diretor.'),
+    ].join('; ');
+    const installGit = [
+      say('O Claude Code precisa do Git for Windows. Instalando o Git (se o Windows pedir permissão, clique em Sim)...'),
+      'if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements; ' + freshPath + '; $bash = Find-DiretorGitBash }',
+    ].join('; ');
+    const noGit = [warn('Não consegui instalar o Git sozinho. Abrindo a página do Git: baixe, instale e clique de novo no Diretor.'), "Start-Process 'https://git-scm.com/downloads/win'"].join('; ');
+    const shell = [
+      FIND_GIT_BASH_PS,
+      '$bash = Find-DiretorGitBash',
+      `if (-not $bash) { ${installGit} }`,
+      `if ($bash) { $env:CLAUDE_CODE_GIT_BASH_PATH = $bash } else { ${noGit} }`,
+      // Sem o Git Bash, o Claude Code usa o PowerShell do Windows: a pasta dele não pode faltar no PATH.
+      "$env:Path += ';' + (Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0')",
+    ];
+    if (action === 'git')
+      return [freshPath, ...shell, `if ($bash) { ${say('Pronto! O Git for Windows está instalado. Feche esta janela e mande a mensagem de novo no Diretor.')} }`].join('; ');
+    if (action === 'login') return [freshPath, ...shell, signIn, `$cli = if ($env:DIRETOR_CLI) { $env:DIRETOR_CLI } else { ${installed} }`, '& $cli'].join('; ');
+    return [freshPath, ...shell, say('Instalando o Claude Code (instalador oficial da Anthropic)...'), 'irm https://claude.ai/install.ps1 | iex', signIn, `& (${installed})`].join('; ');
   }
   const signIn = say('Entre na sua conta do ChatGPT (plano Plus ou maior). Quando terminar, volte ao Diretor.');
   if (action === 'login') return [freshPath, signIn, 'if ($env:DIRETOR_CLI) { & $env:DIRETOR_CLI login } else { codex login }'].join('; ');

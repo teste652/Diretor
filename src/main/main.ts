@@ -13,7 +13,7 @@ import { isRenderKey, renderFileName } from '../core/renderCache';
 import type { Project } from '../core/model';
 import type { Effort } from '../shared/aiModels';
 import { bridgeFilePath } from '../shared/paths';
-import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexConfiguredModel, findCli, runAssistant, terminalScript } from './assistant';
+import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexConfiguredModel, findCli, runAssistant, type TerminalAction, terminalScript } from './assistant';
 import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
 import { registerDownloader } from './downloader';
@@ -915,10 +915,11 @@ function clearAiImages(): void {
   }
 }
 
-/** Abre uma janela do PowerShell (que a pessoa vê) para instalar ou entrar na conta. */
-ipcMain.handle('ai:terminal', (_e, { kind, action }: { kind: AiKind; action: 'install' | 'login' }) => {
+/** Abre uma janela do PowerShell (que a pessoa vê) para instalar ou entrar na conta (ou, para o Claude Code, instalar o Git). */
+ipcMain.handle('ai:terminal', (_e, { kind, action }: { kind: AiKind; action: TerminalAction }) => {
   if (process.platform !== 'win32') return { error: 'Abra um terminal e rode o programa para entrar na conta.' };
-  if ((kind !== 'claude' && kind !== 'codex') || (action !== 'install' && action !== 'login')) return { error: 'Pedido inválido.' };
+  if (kind !== 'claude' && kind !== 'codex') return { error: 'Pedido inválido.' };
+  if (action !== 'install' && action !== 'login' && !(action === 'git' && kind === 'claude')) return { error: 'Pedido inválido.' };
   const cli = findCli(kind);
   // O script vai codificado (sem problema de aspas) e o caminho do programa vai por variável, nunca no texto.
   const encoded = Buffer.from(terminalScript(kind, action), 'utf16le').toString('base64');
@@ -927,6 +928,9 @@ ipcMain.handle('ai:terminal', (_e, { kind, action }: { kind: AiKind; action: 'in
   const p = spawn('cmd.exe', ['/d', '/c', `start "Diretor" powershell.exe -NoProfile -NoExit -ExecutionPolicy Bypass -EncodedCommand ${encoded}`], {
     windowsVerbatimArguments: true,
     windowsHide: true,
+    // A janela abre na pasta do chat (a mesma das conversas), não na pasta instalada do Diretor:
+    // é por ela que o Claude Code pergunta "você confia nesta pasta?".
+    cwd: aiDir(),
     stdio: 'ignore',
     env: { ...process.env, DIRETOR_CLI: cli?.path ?? '' },
   });

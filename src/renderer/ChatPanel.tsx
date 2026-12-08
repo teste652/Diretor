@@ -439,19 +439,20 @@ function ChatBubble({ kind, e }: { kind: AiKind; e: import('./chat').ChatEntry }
   return (
     <div className={`bubble ${e.role}`} data-testid={`ai-msg-${e.role}`}>
       {e.text}
-      {e.login && (
+      {(e.git || e.login) && (
         <div className="row" style={{ marginTop: 6 }}>
           <button
             className="btn small"
             disabled={busy}
+            data-testid={e.git ? 'ai-install-git' : undefined}
             onClick={async () => {
               setBusy(true);
-              const r = await window.diretor?.aiTerminal(kind, 'login');
+              const r = await window.diretor?.aiTerminal(kind, e.git ? 'git' : 'login');
               setBusy(false);
               if (r?.error) showToast(r.error, true);
             }}
           >
-            Entrar na conta
+            {e.git ? 'Instalar o Git' : 'Entrar na conta'}
           </button>
         </div>
       )}

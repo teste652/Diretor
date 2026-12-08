@@ -21,6 +21,8 @@ export interface ChatEntry {
   images?: string[];
   /** O erro parece de conta não conectada: o painel oferece "Entrar na conta". */
   login?: boolean;
+  /** O Claude Code não abriu por falta do Git for Windows: o painel oferece "Instalar o Git". */
+  git?: boolean;
 }
 
 interface Convo {
@@ -169,7 +171,7 @@ function onEvent(id: string, ev: AiEvent): void {
         void start(kind, text, images, false);
         return;
       }
-      push(kind, { role: 'error', text: ev.message, login: ev.login });
+      push(kind, { role: 'error', text: ev.message, login: ev.login, git: ev.fix === 'git' });
       break;
     case 'done':
       c.runId = undefined;
