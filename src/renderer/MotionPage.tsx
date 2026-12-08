@@ -9,6 +9,7 @@
 //
 // Tudo vira operações (run): desfazer, rascunho do Claude e salvar funcionam como nas outras telas.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { FontPicker, fontChange } from './TextTemplates';
 import {
   type CameraClip,
   type Clip,
@@ -437,6 +438,10 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                 <>
                   <div className="field" style={{ gridTemplateColumns: '1fr' }}>
                     <TextField multiline value={c.text} onCommit={(text) => run([{ op: 'updateClip', clipId: c.id, set: { text } }], 'Editar texto')} />
+                  </div>
+                  <div className="field font-field">
+                    <label>Fonte</label>
+                    <FontPicker value={c.style.fontFamily} onPick={(f) => run([{ op: 'updateClip', clipId: c.id, set: { style: fontChange(c.style, f) } }], `Fonte: ${f}`)} />
                   </div>
                   <div className="field">
                     <label>Letra</label>

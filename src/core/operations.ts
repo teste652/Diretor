@@ -53,7 +53,12 @@ import {
   parentLoops,
   projectDuration,
   normalizeClip,
+  CAPTION_PRESET_IDS,
+  STROKE_MAX,
+  textScale,
 } from './model';
+import { captionTemplate, emojiError, emojiFor } from './captions';
+import { canonicalFamily } from './fonts';
 import { FREEZE_DEFAULT, FREEZE_MAX, freezePlacement, freezeTarget, isFrozen } from './freeze';
 import { clipsSpan, freshKeyframeIds, withEffects } from './clipboard';
 import { COLOR_PROPS, isColorProp } from './color/grade';
@@ -104,6 +109,10 @@ export type ClipChanges = {
   shape?: Partial<ShapeSpec>;
   /** Máscara: a forma e o inverter (null tira a máscara e os números dela). */
   mask?: Partial<ClipMask> | null;
+  /** Legenda: as palavras destacadas (posição no texto, a partir de 0); [] tira. */
+  emphasis?: number[];
+  /** Legenda: o emoji em cima ("" tira). */
+  emoji?: string;
 };
 
 export type AnimationPreset =
@@ -272,6 +281,9 @@ export type NewClipSpec = {
   parentId?: string;
   /** Volume (título e forma 3D). */
   solid?: Partial<Solid3D>;
+  /** Legenda: palavras destacadas e o emoji em cima. */
+  emphasis?: number[];
+  emoji?: string;
 };
 
 export type TrimEdge = 'start' | 'end';
@@ -365,6 +377,11 @@ export type Op =
   | { op: 'insertClip'; clip: unknown }
   /** Ctrl+Alt+V: os efeitos (animação, máscara, 3D e, entre vídeos, a cor) de `from` no clipe `clipId`. */
   | { op: 'pasteEffects'; clipId: string; from: unknown }
+  /**
+   * Macro dos modelos de legenda: o mesmo modelo (`preset`) e/ou estilo (`style`, por cima do modelo) em várias
+   * legendas ("all" = todas). Vira uma updateClip por legenda; no modelo Emoji, cada uma ganha o emoji do texto dela.
+   */
+  | { op: 'styleCaptions'; clipIds: string[] | 'all'; preset?: CaptionPreset; style?: Partial<TextStyle> }
   /** Macro: vira pontos de animação editáveis (setKeyframe) ao ser preparada. */
   | {
       op: 'animate';
@@ -398,13 +415,14 @@ const MAX_TEXT = 2000;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isStr = (v: unknown): v is string => typeof v === 'string';
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const CAPTION_PRESET_NAMES: CaptionPreset[] = ['padrao', 'caixa', 'destaque'];
+const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
+const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
-const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask'];
+const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'emphasis', 'emoji'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'emphasis', 'emoji'];
 const MASK_KEYS = ['shape', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color'];
 const SOLID_KEYS = ['depth', 'bevel', 'material'];
@@ -439,6 +457,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   pasteClips: ['clips', 'at'],
   insertClip: ['clip'],
   pasteEffects: ['clipId', 'from'],
+  styleCaptions: ['clipIds', 'preset', 'style'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'group'],
 };
 
@@ -510,6 +529,22 @@ function validateStyle(style: unknown, push: (code: OpError['code'], m: string) 
     push('invalid_param', 'style.background deve ser uma cor CSS ou "" (sem caixa).');
   if (s.align !== undefined && !['left', 'center', 'right'].includes(s.align as string)) push('invalid_param', 'style.align: left, center ou right.');
   if (s.shadow !== undefined && typeof s.shadow !== 'boolean') push('invalid_param', 'style.shadow deve ser true ou false.');
+  if (s.stroke !== undefined && (!isStr(s.stroke) || (s.stroke !== '' && !COLOR_RE.test(s.stroke.trim())))) push('invalid_param', 'style.stroke (contorno) deve ser uma cor CSS ou "" (sem contorno).');
+  if (s.strokeWidth !== undefined && (!isNum(s.strokeWidth) || s.strokeWidth < 0 || s.strokeWidth > STROKE_MAX)) push('out_of_range', `style.strokeWidth (espessura do contorno) vai de 0 a ${STROKE_MAX} px.`);
+  if (s.caps !== undefined && typeof s.caps !== 'boolean') push('invalid_param', 'style.caps (caixa alta) deve ser true ou false.');
+  if (s.accent !== undefined && (!isStr(s.accent) || (s.accent !== '' && !COLOR_RE.test(s.accent.trim())))) push('invalid_param', 'style.accent (cor de destaque) deve ser uma cor CSS ou "".');
+}
+
+/** Palavras destacadas e emoji de uma legenda nova ou mudada. */
+function validateCaptionExtras(kind: ClipKind, f: { emphasis?: unknown; emoji?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+  if (f.emphasis === undefined && f.emoji === undefined) return;
+  if (kind !== 'caption') return push('invalid_param', 'emphasis e emoji valem só para legenda.');
+  if (f.emphasis !== undefined && (!Array.isArray(f.emphasis) || f.emphasis.length > 100 || !f.emphasis.every((i) => Number.isInteger(i) && i >= 0 && i < 500)))
+    push('invalid_param', 'emphasis: lista com a posição das palavras destacadas (0 = a primeira), ex.: [2].');
+  if (f.emoji !== undefined) {
+    const why = emojiError(f.emoji);
+    if (why) push('invalid_param', why);
+  }
 }
 
 function validateShape(v: unknown, push: (code: OpError['code'], m: string) => void): void {
@@ -661,9 +696,9 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (c.in !== undefined || c.mediaId !== undefined) push('invalid_param', 'in e mediaId só valem para vídeo e áudio.');
         if (c.text !== undefined && (!isStr(c.text) || c.text.length > MAX_TEXT)) push('invalid_param', `text deve ser um texto (até ${MAX_TEXT} caracteres).`);
         validateStyle(c.style, push);
-        if (c.preset !== undefined && (c.kind !== 'caption' || !CAPTION_PRESET_NAMES.includes(c.preset)))
-          push('invalid_param', 'preset só vale para legenda: padrao, caixa ou destaque.');
+        if (c.preset !== undefined && (c.kind !== 'caption' || !CAPTION_PRESET_NAMES.includes(c.preset))) push('invalid_param', `preset só vale para legenda: ${PRESET_LIST}.`);
       }
+      validateCaptionExtras(c.kind, c, push);
       break;
     }
     case 'updateClip': {
@@ -711,9 +746,9 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if ((ch.text !== undefined || ch.style !== undefined) && c.kind !== 'title' && c.kind !== 'caption') push('invalid_param', 'text e style valem só para título e legenda.');
         if (ch.text !== undefined && (!isStr(ch.text) || ch.text.length > MAX_TEXT)) push('invalid_param', `text deve ser um texto (até ${MAX_TEXT} caracteres).`);
         validateStyle(ch.style, push);
-        if (ch.preset !== undefined && (c.kind !== 'caption' || !CAPTION_PRESET_NAMES.includes(ch.preset)))
-          push('invalid_param', 'preset só vale para legenda: padrao, caixa ou destaque.');
+        if (ch.preset !== undefined && (c.kind !== 'caption' || !CAPTION_PRESET_NAMES.includes(ch.preset))) push('invalid_param', `preset só vale para legenda: ${PRESET_LIST}.`);
       }
+      validateCaptionExtras(c.kind, ch, push);
       break;
     }
     case 'removeClip':
@@ -1118,6 +1153,23 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('invalid_param', 'Colar efeitos vale para vídeo, título, legenda, imagem e forma.');
       break;
     }
+    case 'styleCaptions': {
+      if (o.clipIds !== 'all' && (!Array.isArray(o.clipIds) || !o.clipIds.length || !o.clipIds.every((id) => isStr(id) && id))) {
+        push('invalid_param', 'clipIds: lista de ids de legendas ou "all" (todas).');
+        break;
+      }
+      if (o.preset === undefined && o.style === undefined) push('invalid_param', 'Mande preset (o modelo) e/ou style.');
+      if (o.preset !== undefined && !CAPTION_PRESET_NAMES.includes(o.preset)) push('invalid_param', `preset: ${PRESET_LIST}.`);
+      validateStyle(o.style, push);
+      if (o.clipIds === 'all') {
+        if (!p.clips.some((c) => c.kind === 'caption' && !trackLocked(p, c))) push('target_not_found', 'O projeto não tem legendas (ou a faixa delas está travada).');
+      } else
+        for (const id of o.clipIds) {
+          const c = need(id);
+          if (c && c.kind !== 'caption') push('invalid_param', `"${id}" não é uma legenda (títulos mudam com updateClip).`);
+        }
+      break;
+    }
     case 'renameProject':
       if (!isStr(o.name) || !o.name.trim() || o.name.length > 200) push('invalid_param', 'Nome vazio.');
       break;
@@ -1268,6 +1320,10 @@ export function expandOp(p: Project, o: Op): Op[] {
       if (o.look !== undefined) prim.look = o.look;
       return prim;
     });
+  }
+  if (o.op === 'styleCaptions') {
+    const ids = o.clipIds === 'all' ? p.clips.filter((c) => c.kind === 'caption' && !trackLocked(p, c)).map((c) => c.id) : o.clipIds;
+    return ids.map((clipId) => ({ op: 'updateClip', clipId, set: { ...(o.preset !== undefined ? { preset: o.preset } : {}), ...(o.style !== undefined ? { style: o.style } : {}) } }));
   }
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target);
   if (o.op === 'setMask') {
@@ -1588,6 +1644,16 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
   }
 }
 
+/** O estilo com as mudanças por cima (o nome da fonte como está na lista; a espessura do contorno arredondada). */
+function withStyle(base: TextStyle, patch: Partial<TextStyle> | undefined): TextStyle {
+  const out: TextStyle = { ...base, ...(patch ?? {}) };
+  out.fontFamily = canonicalFamily(out.fontFamily);
+  // Contorno sem espessura: uma espessura boa para o tamanho da letra.
+  if (out.stroke && out.strokeWidth === undefined) out.strokeWidth = Math.max(2, Math.round(out.fontSize * 0.08));
+  if (out.strokeWidth !== undefined) out.strokeWidth = Math.round(out.strokeWidth * 10) / 10;
+  return out;
+}
+
 const roundSolid = (v: Solid3D): Solid3D => ({ depth: Math.round(v.depth * 10) / 10, bevel: Math.round(v.bevel * 10) / 10, material: v.material });
 const roundShape = (v: ShapeSpec): ShapeSpec => ({ ...v, width: Math.round(v.width), height: Math.round(v.height), radius: Math.round(v.radius), color: v.color.trim() });
 
@@ -1657,20 +1723,24 @@ function applyPrimitive(p: Project, o: Op): void {
           name: s.name ?? 'Título',
           duration: round(s.duration ?? 3),
           text: s.text ?? 'Título',
-          style: { ...defaultTitleStyle(), ...(s.style ?? {}) },
+          style: withStyle(defaultTitleStyle(), s.style),
           ...l3d,
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
         } satisfies TitleClip;
       } else {
         const preset = s.preset ?? 'caixa';
+        const text = s.text ?? 'Nova legenda';
+        const emoji = s.emoji !== undefined ? s.emoji.trim() : preset === 'emoji' ? emojiFor(text) : '';
         clip = {
           ...base,
           kind: 'caption',
           name: s.name ?? 'Legenda',
           duration: round(s.duration ?? 2),
-          text: s.text ?? 'Nova legenda',
+          text,
           preset,
-          style: { ...captionStyleForPreset(preset), ...(s.style ?? {}) },
+          style: withStyle(captionStyleForPreset(preset, textScale(p)), s.style),
+          ...(s.emphasis?.length ? { emphasis: [...new Set(s.emphasis)].sort((a, b) => a - b) } : {}),
+          ...(emoji ? { emoji } : {}),
         } satisfies CaptionClip;
       }
       p.clips.push(clip);
@@ -1695,10 +1765,23 @@ function applyPrimitive(p: Project, o: Op): void {
       } else if (c.kind === 'title' || c.kind === 'caption') {
         if (s.text !== undefined) c.text = s.text;
         if (c.kind === 'caption' && s.preset !== undefined) {
+          // O modelo troca o visual inteiro (a letra cresce junto com o quadro); o emoji é do modelo Emoji.
           c.preset = s.preset;
-          c.style = captionStyleForPreset(s.preset);
+          c.style = captionStyleForPreset(s.preset, textScale(p));
+          if (s.preset === 'emoji' && !c.emoji && s.emoji === undefined) c.emoji = emojiFor(c.text);
+          if (s.preset !== 'emoji' && s.emoji === undefined) delete c.emoji;
         }
-        if (s.style) c.style = { ...c.style, ...s.style };
+        if (s.style) c.style = withStyle(c.style, s.style);
+        if (c.kind === 'caption') {
+          if (s.emphasis !== undefined) {
+            if (s.emphasis.length) c.emphasis = [...new Set(s.emphasis)].sort((a, b) => a - b);
+            else delete c.emphasis;
+          }
+          if (s.emoji !== undefined) {
+            if (s.emoji.trim()) c.emoji = s.emoji.trim();
+            else delete c.emoji;
+          }
+        }
       }
       apply3dChanges(c, s);
       return;
@@ -2001,6 +2084,7 @@ export function touchedClipIds(ops: Op[]): string[] {
     if (o.op === 'insertClip' && isObj(o.clip) && isStr(o.clip.id)) ids.add(o.clip.id);
     if (o.op === 'shiftClips') for (const id of o.clipIds) ids.add(id);
     if (o.op === 'setColor' && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
+    if (o.op === 'styleCaptions' && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
   }
   return [...ids];
 }
@@ -2081,6 +2165,11 @@ export function describeOp(o: Op): string {
       return 'Colar clipe';
     case 'pasteEffects':
       return 'Colar efeitos';
+    case 'styleCaptions': {
+      const tpl = o.preset ? (captionTemplate(o.preset)?.label ?? o.preset) : '';
+      const where = o.clipIds === 'all' ? ' em todas' : o.clipIds.length > 1 ? ` em ${o.clipIds.length} legendas` : '';
+      return tpl ? `Modelo de legenda: ${tpl}${where}` : `Estilo da legenda${where}`;
+    }
     case 'renameProject':
       return 'Renomear projeto';
     case 'setCanvas':

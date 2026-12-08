@@ -3206,6 +3206,187 @@ await ev(() => {
 });
 dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
 
+// ---------- Fontes e modelos de legenda (tela Editar): fontes embutidas, galeria, Em todas, prévia × MP4 e placa ----------
+{
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.luts = [];
+  p.settings = { width: 1280, height: 720, fps: 30 };
+  d.session.load(p, null);
+  d.pages.set('editar');
+  d.playback.seek(0);
+});
+await ev((f) => window.__diretor.importPaths([f]), src);
+await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+const FONT_FAMILIES = ['Inter', 'Montserrat', 'Poppins', 'Bebas Neue', 'Anton', 'Oswald', 'Archivo Black', 'Playfair Display', 'Pacifico', 'Permanent Marker', 'Roboto Mono'];
+const fontInfo = await ev(async (fams) => {
+  await window.__diretor.previewSettled();
+  const c = document.createElement('canvas').getContext('2d');
+  // Com a fonte carregada, o fim da lista (monospace ou serif) não muda a largura; sem ela, muda.
+  const w = (f, tail) => {
+    c.font = `400 80px "${f}", ${tail}`;
+    return Math.round(c.measureText('Ação Hamburg').width);
+  };
+  const widths = fams.map((f) => w(f, 'monospace'));
+  return { n: document.fonts.size, missing: fams.filter((f) => !document.fonts.check(`400 40px "${f}"`) || w(f, 'monospace') !== w(f, 'serif')), widths };
+}, FONT_FAMILIES);
+check(
+  'as 11 fontes embutidas carregam (53 arquivos, com os acentos) e o canvas desenha com cada uma',
+  fontInfo.n >= 53 && !fontInfo.missing.length && new Set(fontInfo.widths).size === FONT_FAMILIES.length,
+  JSON.stringify(fontInfo),
+);
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch([
+    { op: 'addClip', clip: { kind: 'caption', id: 'cap_k1', text: 'Esse truque muda tudo', start: 0, duration: 3 } },
+    { op: 'addClip', clip: { kind: 'caption', id: 'cap_k2', text: 'Fica até o final', start: 3, duration: 3 } },
+  ]);
+  s.setSelection({ clipIds: ['cap_k1'] });
+  window.__diretor.playback.seek(1);
+});
+await page.waitForSelector('[data-testid=caption-gallery]');
+const tiles = await ev(() => [...document.querySelectorAll('[data-testid^=caption-tpl-]')].map((b) => b.dataset.testid.replace('caption-tpl-', '')));
+await page.click('[data-testid=caption-tpl-karaoke]');
+const capStyle = (id) => ev((x) => {
+  const c = window.__diretor.session.project.clips.find((k) => k.id === x);
+  return { preset: c.preset, font: c.style.fontFamily, accent: c.style.accent, caps: c.style.caps, emphasis: c.emphasis ?? null, emoji: c.emoji ?? null, stroke: c.style.stroke };
+}, id);
+const k1 = await capStyle('cap_k1');
+const k2before = await capStyle('cap_k2');
+check(
+  'galeria de modelos de legenda: um clique no Karaokê troca o visual (fonte, contorno, destaque) só da escolhida',
+  JSON.stringify(tiles) === JSON.stringify(['padrao', 'caixa', 'destaque', 'contorno', 'palavra', 'karaoke', 'emoji', 'all']) && k1.preset === 'karaoke' && k1.font === 'Poppins' && k1.caps && !!k1.stroke && k2before.preset === 'caixa',
+  JSON.stringify({ tiles, k1, k2before }),
+);
+await page.click('[data-testid=caption-tpl-all]');
+const allK = [await capStyle('cap_k1'), await capStyle('cap_k2')];
+await keyAt('Control+z');
+const undoneAll = [await capStyle('cap_k1'), await capStyle('cap_k2')];
+await page.click('[data-testid=caption-tpl-all]');
+check(
+  '"Em todas" leva o modelo para todas as legendas num passo só (Ctrl+Z volta só esse passo)',
+  allK.every((c) => c.preset === 'karaoke' && c.font === 'Poppins') && undoneAll[0].preset === 'karaoke' && undoneAll[1].preset === 'caixa',
+  JSON.stringify({ allK, undoneAll }),
+);
+// Palavra destacada: a mais longa já vem destacada; clicar numa palavra junta ela ao destaque.
+await ev(() => {
+  window.__diretor.session.setSelection({ clipIds: ['cap_k2'] });
+  window.__diretor.playback.seek(4);
+});
+await page.click('[data-testid=caption-tpl-palavra]');
+const chipsOn = await ev(() => [...document.querySelectorAll('[data-testid=word-chips] .chip-btn')].map((b) => [b.textContent, b.classList.contains('on')]));
+await page.click('[data-testid=word-0]');
+await settled();
+const k2palavra = await capStyle('cap_k2');
+check(
+  'modelo Palavra: as palavras viram botões, a mais longa vem destacada e um clique destaca outra',
+  JSON.stringify(chipsOn) === JSON.stringify([['FICA', false], ['ATÉ', false], ['O', false], ['FINAL', true]]) && JSON.stringify(k2palavra.emphasis) === JSON.stringify([0, 3]) && k2palavra.accent === '#ffd400',
+  JSON.stringify({ chipsOn, k2palavra }),
+);
+await ev(() => document.querySelector('[data-testid=caption-gallery]')?.scrollIntoView({ block: 'start' }));
+await shot('modelos-1-palavra');
+// Título na fonte escolhida pelo seletor (cada nome escrito na própria fonte), com contorno.
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch([
+    { op: 'addClip', clip: { kind: 'title', id: 'ttl_font', text: 'Texto novo', start: 0, duration: 6, style: { fontSize: 110 } } },
+    { op: 'setProperty', clipId: 'ttl_font', prop: 'y', value: -130 },
+  ]);
+  s.setSelection({ clipIds: ['ttl_font'] });
+});
+await page.click('[data-testid=font-picker]');
+const listFonts = await ev(() => [...document.querySelectorAll('[data-testid=font-list] .font-item')].map((b) => [b.textContent, getComputedStyle(b).fontFamily.replace(/"/g, '')]));
+await shot('modelos-2-fontes');
+await page.click('[data-testid=font-Bebas-Neue]');
+await page.click('[data-testid=style-more]');
+await page.click('[data-testid=text-stroke]');
+await page.click('[data-testid=text-caps]');
+const tf = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'ttl_font').style);
+check(
+  'seletor de fonte: cada nome na própria fonte; escolher a Bebas Neue leva o peso para o que ela tem (400), com contorno e caixa alta',
+  listFonts.length === 11 && listFonts.every(([n, f]) => f.startsWith(n)) && tf.fontFamily === 'Bebas Neue' && tf.fontWeight === 400 && tf.stroke === '#000000' && tf.strokeWidth > 0 && tf.caps === true,
+  JSON.stringify({ listFonts: listFonts.length, tf }),
+);
+// Emoji na segunda legenda (um que combina com o texto, ou ✨).
+await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'cap_k2', set: { preset: 'emoji', emoji: '🔥' } }]));
+// Prévia × MP4: o karaokê (palavra da vez em vários instantes), o emoji e o título na Bebas Neue com contorno.
+const tplMp4 = join(out, 'modelos.mp4');
+const tplFrom = results.length;
+const tplExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), tplMp4);
+check('exporta o MP4 com os modelos de legenda e a fonte embutida', tplExp.ok, tplExp.error ?? '');
+for (const f of [6, 30, 55, 80, 120]) {
+  await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
+  await settled();
+  const prevPng = join(out, `modelos-previa-q${f}.png`);
+  writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+  const expPng = join(out, `modelos-export-q${f}.png`);
+  frameOf(tplMp4, f, expPng);
+  // A faixa de baixo (legenda) e a do título, de perto.
+  const capDb = psnr(prevPng, expPng, '900:200:190:500');
+  const ttlDb = psnr(prevPng, expPng, '900:200:190:120');
+  const word = await ev((tt) => {
+    const c = window.__diretor.session.project.clips.find((k) => k.start <= tt && tt < k.start + k.duration && k.kind === 'caption');
+    return c ? `${c.preset}` : '';
+  }, f / 30);
+  check(`modelos, quadro ${f} (${word}): a legenda e o título da prévia saem iguais no MP4`, capDb > 30 && ttlDb > 30, `legenda ${capDb.toFixed(1)} dB · título ${ttlDb.toFixed(1)} dB`);
+}
+// O karaokê anda: a caixa roxa da palavra da vez sai da primeira palavra e chega na última.
+const boxAt = async (tt) => {
+  await ev((x) => window.__diretor.playback.seek(x), tt);
+  await settled();
+  return ev(() => {
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const t = document.createElement('canvas');
+    t.width = c.width;
+    t.height = c.height;
+    const g = t.getContext('2d');
+    g.drawImage(c, 0, 0);
+    const y0 = Math.round(c.height * 0.78);
+    const d = g.getImageData(0, y0, c.width, Math.round(c.height * 0.14)).data;
+    let n = 0;
+    let sx = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (Math.abs(d[i] - 124) < 22 && Math.abs(d[i + 1] - 58) < 22 && Math.abs(d[i + 2] - 237) < 22) {
+        n++;
+        sx += (i / 4) % c.width;
+      }
+    }
+    return { n, x: n ? Math.round(sx / n) : -1 };
+  });
+};
+const kA = await boxAt(0.2);
+const kB = await boxAt(2.7);
+check('karaokê: a caixa da palavra da vez anda da primeira palavra até a última', kA.n > 400 && kB.n > 400 && kB.x - kA.x > 150, JSON.stringify({ kA, kB }));
+// Tocando, a placa de vídeo desenha a mesma legenda (karaokê e emoji) que o canvas comum.
+for (const tt of [1.6, 4.2]) {
+  await ev((x) => window.__diretor.playback.seek(x), tt);
+  await settled();
+  const gc = await ev(() => window.__diretor.compareCompositors(0.5));
+  if (!gc) {
+    skip('placa de vídeo com os modelos de legenda', 'sem WebGL neste sistema');
+    break;
+  }
+  const glPng = join(out, `modelos-placa-${tt}.png`);
+  const cpuPng = join(out, `modelos-canvas-${tt}.png`);
+  writeFileSync(glPng, Buffer.from(gc.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(gc.cpu.split(',')[1], 'base64'));
+  const db = psnr(glPng, cpuPng);
+  check(`placa de vídeo em ${tt} s: a mesma legenda (${tt < 3 ? 'karaokê' : 'emoji'}) e o mesmo título do canvas comum`, db > 33, `${db.toFixed(1)} dB · ${gc.gpu}`);
+}
+await ev(() => window.__diretor.session.setSelection({ clipIds: ['cap_k1'] }));
+await ev(() => window.__diretor.playback.seek(1.6));
+await settled();
+await ev(() => document.querySelector('[data-testid=caption-gallery]')?.scrollIntoView({ block: 'start' }));
+await shot('modelos-3-karaoke');
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+dropIfOk(tplMp4, results.slice(tplFrom).every((r) => r.ok));
+}
+
 // A exportação interrompida do fim precisa de vídeo: volta ao projeto dos cortes.
 await ev((p) => window.__diretor.session.load(p, null), cortesProject);
 dropIfOk(pedacos, pedOk);

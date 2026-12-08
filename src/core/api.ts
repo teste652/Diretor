@@ -36,8 +36,12 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
   } else if (c.kind === 'title' || c.kind === 'caption') {
     out.text = c.text;
     if (!economy) out.style = c.style;
-    else out.fontSize = c.style.fontSize;
-    if (c.kind === 'caption') out.preset = c.preset;
+    else (out.font = c.style.fontFamily), (out.fontSize = c.style.fontSize);
+    if (c.kind === 'caption') {
+      out.preset = c.preset;
+      if (c.emphasis?.length) out.emphasis = c.emphasis;
+      if (c.emoji) out.emoji = c.emoji;
+    }
     if (c.kind === 'title' && c.solid) out.solid = c.solid;
   } else if (c.kind === 'image') out.media = c.mediaId;
   else if (c.kind === 'shape') {

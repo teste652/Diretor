@@ -29,7 +29,17 @@
   },
   "homepage": "https://github.com/teste652/Diretor#readme",
   "devDependencies": {
+    "@fontsource/anton": "^5.3.1",
+    "@fontsource/archivo-black": "^5.3.1",
+    "@fontsource/bebas-neue": "^5.3.1",
     "@fontsource/inter": "^5.3.1",
+    "@fontsource/montserrat": "^5.3.1",
+    "@fontsource/oswald": "^5.3.1",
+    "@fontsource/pacifico": "^5.3.1",
+    "@fontsource/permanent-marker": "^5.3.1",
+    "@fontsource/playfair-display": "^5.3.1",
+    "@fontsource/poppins": "^5.3.1",
+    "@fontsource/roboto-mono": "^5.3.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^22.20.5",
     "@types/react": "^18.3.31",
@@ -72,6 +82,12 @@
     "asarUnpack": [
       "dist/mcp/**",
       "node_modules/ffmpeg-static/**"
+    ],
+    "extraResources": [
+      {
+        "from": "build/licencas-das-fontes.txt",
+        "to": "licencas-das-fontes.txt"
+      }
     ],
     "npmRebuild": false,
     "afterPack": "scripts/after-pack.cjs",
