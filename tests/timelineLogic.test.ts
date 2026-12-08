@@ -16,8 +16,13 @@ import {
   withIn,
   withOut,
   zoomBounds,
+  editPoints,
+  nextEdit,
+  prevEdit,
+  clipAtPlayhead,
+  trimToPlayheadOp,
 } from '../src/renderer/timelineLogic';
-import { videos } from './fixtures';
+import { base, clip, run, videos } from './fixtures';
 
 /** v1 [0,6), t1 título [0,6), c1 legenda [3,4); e o mesmo projeto com a faixa de vídeo travada. */
 function ctrlB(): { p: Project; locked: Project } {
@@ -152,5 +157,41 @@ describe('deleteOps', () => {
     const after = applyOps(view, deleteOps(view, ['mid'])).project;
     const mid = findClip(view, 'mid')!;
     expect(findClip(after, 'cAfter')!.start).toBe(findClip(view, 'cAfter')!.start - mid.duration);
+  });
+});
+
+describe('atalhos da linha do tempo', () => {
+  it('↑ e ↓ andam entre os cortes (começos e fins das faixas à vista), com meio quadro de folga', () => {
+    const p = run(base(), [{ op: 'updateTrack', trackId: 'trk_captions', set: { hidden: true } }]);
+    const pts = editPoints(p);
+    expect(pts).toEqual([0, 3, 6, 9]);
+    expect(nextEdit(pts, 0, 30)).toBe(3);
+    expect(nextEdit(pts, 3.01, 30)).toBe(6);
+    expect(prevEdit(pts, 6, 30)).toBe(3);
+    expect(prevEdit(pts, 6.01, 30)).toBe(3);
+    expect(prevEdit(pts, 0, 30)).toBeNull();
+    expect(nextEdit(pts, 9, 30)).toBeNull();
+  });
+
+  it('Q e W: o escolhido na agulha (ou o vídeo de cima) perde o começo ou o fim; colado na borda, nada', () => {
+    const p = base();
+    expect(clipAtPlayhead(p, [], 2)?.id).toBe('v1');
+    expect(clipAtPlayhead(p, ['t1'], 2)?.id).toBe('t1');
+    expect(clipAtPlayhead(p, ['t1'], 4)?.id).toBe('v1');
+    expect(clipAtPlayhead(p, ['t1'], 2, true)?.id).toBe('v1');
+    const q = trimToPlayheadOp(p, clip(p, 'v1'), 2, 'start');
+    expect(q).toEqual({ op: 'trimClip', clipId: 'v1', edge: 'start', delta: 2 });
+    const afterQ = run(p, [q!]);
+    // O começo saiu em todas as faixas: o vídeo de depois veio 2 s para trás.
+    expect([clip(afterQ, 'v1').duration, clip(afterQ, 'v2').start]).toEqual([4, 4]);
+    const w = trimToPlayheadOp(p, clip(p, 'v1'), 2, 'end');
+    expect(w).toEqual({ op: 'trimClip', clipId: 'v1', edge: 'end', delta: -4 });
+    expect(clip(run(p, [w!]), 'v2').start).toBe(2);
+    expect(trimToPlayheadOp(p, clip(p, 'v1'), 0.01, 'start')).toBeNull();
+    expect(trimToPlayheadOp(p, clip(p, 'v1'), 5.99, 'end')).toBeNull();
+    // Num texto, só o texto encurta.
+    const tq = trimToPlayheadOp(p, clip(p, 't1'), 1, 'start');
+    const afterT = run(p, [tq!]);
+    expect([clip(afterT, 't1').start, clip(afterT, 't1').duration, clip(afterT, 'v2').start]).toEqual([1, 2, 6]);
   });
 });

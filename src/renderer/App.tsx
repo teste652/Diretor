@@ -23,6 +23,8 @@ import { renderCache } from './renderCache';
 import { marks, playback, session, setCompare, useSeamSelection, useSession } from './store';
 import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtPlayhead, Timeline } from './Timeline';
 import { isTextEntry, withIn, withOut } from './timelineLogic';
+import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimToPlayhead, zoomTimeline } from './editActions';
+import { ShortcutsCard, shortcutsCard } from './shortcuts';
 import { Icon, TextField, ToastHost, run, showToast } from './ui';
 
 export async function saveProject(saveAs = false, path?: string): Promise<string | null> {
@@ -56,6 +58,52 @@ export async function openProject(path?: string): Promise<boolean> {
     showToast(e instanceof Error ? e.message : String(e), true);
     return false;
   }
+}
+
+/**
+ * Atalhos da tela Editar (inspirados no Premiere, no DaVinci Resolve e no CapCut; a lista para a pessoa fica em
+ * shortcuts.tsx). Devolve true quando a tecla foi usada.
+ */
+function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
+  const alt = e.altKey;
+  const fps = session.view.settings.fps;
+  if (e.code === 'Space') return togglePlay(), true;
+  if (mod && !alt) {
+    if (key === 'z') return e.shiftKey ? session.redo() : session.undo(), true;
+    if (key === 'y') return session.redo(), true;
+    // Cortar na agulha: Ctrl+D (como o Bruno usa), Ctrl+B (CapCut) e Ctrl+K (Premiere).
+    if (key === 'd' || key === 'b' || key === 'k') return splitAtPlayhead(), true;
+    if (key === 'c') return copySelection(), true;
+    if (key === 'x') return cutSelection(), true;
+    if (key === 'v') return pasteAtPlayhead(), true;
+    if (key === 'a') return selectAll(), true;
+    return false;
+  }
+  // Ctrl+Alt+V: colar só os efeitos (pela posição da tecla: o Alt muda a letra em alguns teclados).
+  if (mod && alt) return e.code === 'KeyV' ? (pasteEffects(), true) : false;
+  if (alt) return false;
+  // Com Shift, o trecho marcado (antes do Delete comum, que tira o clipe selecionado).
+  if (e.key === 'Delete' || e.key === 'Backspace') return e.shiftKey ? deleteMarkedRange() : deleteSelectedKeyframeOrClip(), true;
+  if (e.shiftKey && key === 'z') return zoomTimeline('fit'), true;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') return nudge((e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 : 1 / fps)), true;
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') return jumpEdit(e.key === 'ArrowUp' ? -1 : 1), true;
+  if (e.key === 'Home') return playback.seek(0), true;
+  if (e.key === 'End') return playback.seek(lastFrame()), true;
+  if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') return zoomTimeline('in'), true;
+  if (e.key === '-' || e.code === 'NumpadSubtract') return zoomTimeline('out'), true;
+  if (e.key === 'Escape') return clearSelectionAndMarks(), true;
+  if (e.shiftKey) return false;
+  // I e O marcam a agulha. No "Antes", primeiro a prévia volta para o "Depois", com a agulha no mesmo ponto do vídeo.
+  if (key === 'i') return setCompare(false), marks.set(withIn(marks.get(), playback.get().time)), true;
+  if (key === 'o') return setCompare(false), marks.set(withOut(marks.get(), playback.get().time)), true;
+  if (key === 'q') return trimToPlayhead('start'), true;
+  if (key === 'w') return trimToPlayhead('end'), true;
+  if (key === 'f') return freezeAtPlayhead(), true;
+  // J, K e L: voltar 1 s, pausar e tocar.
+  if (key === 'k') return playback.get().playing && playback.set({ playing: false }), true;
+  if (key === 'l') return !playback.get().playing && togglePlay(), true;
+  if (key === 'j') return playback.get().playing && playback.set({ playing: false }), nudge(-1), true;
+  return false;
 }
 
 function newProject() {
@@ -107,15 +155,21 @@ export function App() {
         setTimeout(() => void (key === 's' ? saveProject(e.shiftKey) : openProject()), 0);
         return;
       }
-      // Ctrl+D: falar com a IA (vale em qualquer lugar, até com o cursor num campo). O ditado abre
+      // Ctrl+Shift+D: falar com a IA (vale em qualquer lugar, até com o cursor num campo). O ditado abre
       // quando o Ctrl é solto: com ele apertado, o Windows recebe Ctrl+Windows+H, que não abre nada.
-      if (mod && key === 'd' && !e.shiftKey && !e.altKey) {
+      if (mod && e.shiftKey && key === 'd' && !e.altKey) {
         e.preventDefault();
         if (!e.repeat) dictatePending = true;
         return;
       }
       // Num campo de texto as teclas são do texto; um controle deslizante em foco (zoom, volume) não segura os atalhos.
       if (isTextEntry(el as HTMLInputElement)) return;
+      // ? (ou Ctrl+/): o cartão com todos os atalhos, em qualquer tela.
+      if (e.key === '?' || (mod && e.code === 'Slash')) {
+        e.preventDefault();
+        shortcutsCard.toggle();
+        return;
+      }
       // Shift+1, Shift+2...: troca de tela (pelo código da tecla, que não muda com o layout do teclado).
       const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
       if (digit && e.shiftKey && !mod && !e.altKey) {
@@ -155,20 +209,7 @@ export function App() {
       }
       // As teclas de edição só valem na tela de edição (lá estão a prévia e a linha do tempo).
       if (pages.get() !== 'editar') return;
-      if (e.code === 'Space') (e.preventDefault(), togglePlay());
-      else if (mod && key === 'z' && !e.shiftKey) (e.preventDefault(), session.undo());
-      else if (mod && (key === 'y' || (e.shiftKey && key === 'z'))) (e.preventDefault(), session.redo());
-      else if (mod && key === 'b') (e.preventDefault(), splitAtPlayhead());
-      // Com Shift, o trecho marcado (antes do Delete comum, que tira o clipe selecionado).
-      else if (e.shiftKey && (e.key === 'Delete' || e.key === 'Backspace')) deleteMarkedRange();
-      else if (e.key === 'Delete' || e.key === 'Backspace') deleteSelectedKeyframeOrClip();
-      // I e O marcam a agulha. No "Antes", primeiro a prévia volta para o "Depois", com a agulha no mesmo ponto do vídeo.
-      else if (!mod && !e.altKey && key === 'i') (setCompare(false), marks.set(withIn(marks.get(), playback.get().time)));
-      else if (!mod && !e.altKey && key === 'o') (setCompare(false), marks.set(withOut(marks.get(), playback.get().time)));
-      else if (e.key === 'Escape') marks.set({ in: null, out: null });
-      // preventDefault: o controle deslizante em foco não anda junto com a agulha.
-      else if (e.key === 'ArrowRight') (e.preventDefault(), playback.seek(playback.get().time + 1 / session.view.settings.fps));
-      else if (e.key === 'ArrowLeft') (e.preventDefault(), playback.seek(playback.get().time - 1 / session.view.settings.fps));
+      if (editKey(e, key, mod)) e.preventDefault();
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (!dictatePending || (e.key !== 'Control' && e.key !== 'Meta')) return;
@@ -257,6 +298,7 @@ export function App() {
       </div>
 
       <Timeline />
+      <ShortcutsCard />
       <ToastHost />
     </div>
   );

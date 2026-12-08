@@ -169,6 +169,11 @@ export interface VideoClip extends MediaClipBase, Layer3DFields {
   color?: ClipColor;
   /** Transição na emenda com o vídeo que começa onde este termina (ver transitions.ts). */
   transitionOut?: Transition;
+  /**
+   * Quadro parado (congelar): o clipe mostra sempre o quadro `in` do arquivo, sem som. Dá para esticar à vontade
+   * (usar de fundo); a cor, a posição, a máscara e o 3D continuam valendo.
+   */
+  freeze?: boolean;
 }
 
 /** Som sem imagem (música, locução) numa faixa de áudio. */
@@ -498,64 +503,7 @@ export function parseProject(json: unknown): Project {
     if (!c || typeof c.id !== 'string' || !CLIP_KINDS.includes(c.kind)) bad(`clipe ${i + 1} sem id ou tipo.`);
     if (ids.has(c.id)) bad(`clipe "${c.id}" repetido.`);
     ids.add(c.id);
-    const kind = c.kind as ClipKind;
-    const start = num(c.start, -1);
-    const duration = num(c.duration, 0);
-    if (start < 0 || duration <= 0) bad(`clipe "${c.id}" com início ou duração inválidos.`);
-    const tk = trackKindOf(kind);
-    const track = tracks.find((t) => t.id === c.trackId && t.kind === tk) ?? tracks.find((t) => t.kind === tk)!;
-    const props: Record<string, AnimProp> = {};
-    // As de cor só existem quando mudaram (sem elas, vale o padrão).
-    const sparse = PROPS.filter((d) => d.sparse && d.kinds.includes(kind) && c.props?.[d.name] && typeof c.props[d.name] === 'object').map((d) => d.name);
-    for (const name of [...PROP_NAMES[kind], ...sparse]) {
-      const ap = c.props?.[name];
-      const keyframes: Keyframe[] = Array.isArray(ap?.keyframes)
-        ? ap.keyframes
-            .filter((k: any) => k && typeof k.id === 'string' && Number.isFinite(k.t) && Number.isFinite(k.v))
-            .map((k: any) => ({
-              id: k.id,
-              t: k.t,
-              v: k.v,
-              ...(k.ease === 'custom' ? (isCurve(k.curve) ? { ease: 'custom' as const, curve: [...k.curve] as Curve } : { ease: 'easeInOut' as const }) : { ease: EASINGS.includes(k.ease) ? k.ease : 'linear' }),
-              ...(typeof k.group === 'string' && k.group ? { group: k.group } : {}),
-            }))
-        : [];
-      // Projeto de antes do motor de áudio: o volume era um número de 0 a 1 no clipe.
-      const fallback =
-        name === 'volume' && !ap && typeof c.volume === 'number' ? linToDb(Math.min(1, Math.max(0, c.volume))) : (PROP_DEFAULT[name] ?? PROPS.find((d) => d.name === name)?.default ?? 0);
-      props[name] = { value: num(ap?.value, fallback), keyframes: sortedKeyframes(keyframes) };
-    }
-    const base = { id: c.id, trackId: track.id, name: str(c.name, ''), start, duration, props };
-    // Tela Motion 3D: camada no espaço 3D e a camada que ela segue (conferida depois, com todos os clipes lidos). E a máscara.
-    const mask = isLayer3DKind(kind) ? normalizeMask(c.mask) : null;
-    const l3d = isLayer3DKind(kind)
-      ? { ...(c.threeD === true ? { threeD: true } : {}), ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}), ...(mask ? { mask } : {}) }
-      : {};
-    if (kind === 'camera') return { ...base, kind, ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}) } satisfies CameraClip;
-    if (kind === 'image') {
-      if (!media.some((m) => m.id === c.mediaId && m.still)) bad(`a imagem "${c.id}" aponta para uma mídia que não é imagem ou não está no projeto.`);
-      return { ...base, kind, mediaId: c.mediaId as string, ...l3d } satisfies ImageClip;
-    }
-    if (kind === 'shape') {
-      const solid = normalizeSolid(c.solid);
-      return { ...base, kind, shape: normalizeShape(c.shape), ...l3d, ...(solid ? { solid } : {}) } satisfies ShapeClip;
-    }
-    if (kind === 'video' || kind === 'audio') {
-      if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);
-      const fade = (v: unknown) => Math.min(duration / 2, Math.max(0, num(v, 0)));
-      const mc = { ...base, mediaId: c.mediaId as string, in: Math.max(0, num(c.in, 0)), muted: c.muted === true, fadeIn: fade(c.fadeIn), fadeOut: fade(c.fadeOut) };
-      if (kind === 'audio') return { ...mc, kind } satisfies AudioClip;
-      const color = normalizeColor(c.color);
-      const tr = normalizeTransition(c.transitionOut);
-      return { ...mc, kind, ...(color ? { color } : {}), ...(tr ? { transitionOut: tr } : {}), ...l3d } satisfies VideoClip;
-    }
-    const text = str(c.text, '');
-    if (kind === 'title') {
-      const solid = normalizeSolid(c.solid);
-      return { ...base, kind, text, style: normalizeStyle(c.style, defaultTitleStyle()), ...l3d, ...(solid ? { solid } : {}) } satisfies TitleClip;
-    }
-    const preset: CaptionPreset = ['padrao', 'caixa', 'destaque'].includes(c.preset) ? c.preset : 'caixa';
-    return { ...base, kind, text, preset, style: normalizeStyle(c.style, captionStyleForPreset(preset)) } satisfies CaptionClip;
+    return normalizeClip(c, tracks, media, bad);
   });
 
   const luts: LutItem[] = Array.isArray(p.luts)
@@ -589,6 +537,73 @@ export function parseProject(json: unknown): Project {
   // Seguir só vale para uma camada 3D (ou câmera) que existe, sem voltas: o resto solta.
   dropBrokenParents(project);
   return project;
+}
+
+
+/**
+ * Valida e normaliza um clipe lido do disco (ou colado de outro lugar): estrutura quebrada chama `bad` (que lança);
+ * detalhes faltando recebem o padrão. A faixa é a do tipo do clipe (a de `trackId`, se for desse tipo).
+ */
+export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: (m: string) => never): Clip {
+  if (!c || typeof c !== 'object' || typeof c.id !== 'string' || !c.id || !CLIP_KINDS.includes(c.kind)) bad('clipe sem id ou tipo.');
+  const kind = c.kind as ClipKind;
+  const start = num(c.start, -1);
+  const duration = num(c.duration, 0);
+  if (start < 0 || duration <= 0) bad(`clipe "${c.id}" com início ou duração inválidos.`);
+  const tk = trackKindOf(kind);
+  const track = tracks.find((t) => t.id === c.trackId && t.kind === tk) ?? tracks.find((t) => t.kind === tk)!;
+  const props: Record<string, AnimProp> = {};
+  // As de cor só existem quando mudaram (sem elas, vale o padrão).
+  const sparse = PROPS.filter((d) => d.sparse && d.kinds.includes(kind) && c.props?.[d.name] && typeof c.props[d.name] === 'object').map((d) => d.name);
+  for (const name of [...PROP_NAMES[kind], ...sparse]) {
+    const ap = c.props?.[name];
+    const keyframes: Keyframe[] = Array.isArray(ap?.keyframes)
+      ? ap.keyframes
+          .filter((k: any) => k && typeof k.id === 'string' && Number.isFinite(k.t) && Number.isFinite(k.v))
+          .map((k: any) => ({
+            id: k.id,
+            t: k.t,
+            v: k.v,
+            ...(k.ease === 'custom' ? (isCurve(k.curve) ? { ease: 'custom' as const, curve: [...k.curve] as Curve } : { ease: 'easeInOut' as const }) : { ease: EASINGS.includes(k.ease) ? k.ease : 'linear' }),
+            ...(typeof k.group === 'string' && k.group ? { group: k.group } : {}),
+          }))
+      : [];
+    // Projeto de antes do motor de áudio: o volume era um número de 0 a 1 no clipe.
+    const fallback =
+      name === 'volume' && !ap && typeof c.volume === 'number' ? linToDb(Math.min(1, Math.max(0, c.volume))) : (PROP_DEFAULT[name] ?? PROPS.find((d) => d.name === name)?.default ?? 0);
+    props[name] = { value: num(ap?.value, fallback), keyframes: sortedKeyframes(keyframes) };
+  }
+  const base = { id: c.id, trackId: track.id, name: str(c.name, ''), start, duration, props };
+  // Tela Motion 3D: camada no espaço 3D e a camada que ela segue (conferida depois, com todos os clipes lidos). E a máscara.
+  const mask = isLayer3DKind(kind) ? normalizeMask(c.mask) : null;
+  const l3d = isLayer3DKind(kind)
+    ? { ...(c.threeD === true ? { threeD: true } : {}), ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}), ...(mask ? { mask } : {}) }
+    : {};
+  if (kind === 'camera') return { ...base, kind, ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}) } satisfies CameraClip;
+  if (kind === 'image') {
+    if (!media.some((m) => m.id === c.mediaId && m.still)) bad(`a imagem "${c.id}" aponta para uma mídia que não é imagem ou não está no projeto.`);
+    return { ...base, kind, mediaId: c.mediaId as string, ...l3d } satisfies ImageClip;
+  }
+  if (kind === 'shape') {
+    const solid = normalizeSolid(c.solid);
+    return { ...base, kind, shape: normalizeShape(c.shape), ...l3d, ...(solid ? { solid } : {}) } satisfies ShapeClip;
+  }
+  if (kind === 'video' || kind === 'audio') {
+    if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);
+    const fade = (v: unknown) => Math.min(duration / 2, Math.max(0, num(v, 0)));
+    const mc = { ...base, mediaId: c.mediaId as string, in: Math.max(0, num(c.in, 0)), muted: c.muted === true, fadeIn: fade(c.fadeIn), fadeOut: fade(c.fadeOut) };
+    if (kind === 'audio') return { ...mc, kind } satisfies AudioClip;
+    const color = normalizeColor(c.color);
+    const tr = normalizeTransition(c.transitionOut);
+    return { ...mc, kind, ...(color ? { color } : {}), ...(tr ? { transitionOut: tr } : {}), ...(c.freeze === true ? { freeze: true } : {}), ...l3d } satisfies VideoClip;
+  }
+  const text = str(c.text, '');
+  if (kind === 'title') {
+    const solid = normalizeSolid(c.solid);
+    return { ...base, kind, text, style: normalizeStyle(c.style, defaultTitleStyle()), ...l3d, ...(solid ? { solid } : {}) } satisfies TitleClip;
+  }
+  const preset: CaptionPreset = ['padrao', 'caixa', 'destaque'].includes(c.preset) ? c.preset : 'caixa';
+  return { ...base, kind, text, preset, style: normalizeStyle(c.style, captionStyleForPreset(preset)) } satisfies CaptionClip;
 }
 
 const CLIP_KINDS: ClipKind[] = ['video', 'title', 'caption', 'audio', 'image', 'shape', 'camera'];

@@ -289,7 +289,7 @@ export function ExportPage() {
             </div>
             <div className="ex-queue-col">
               <div className="ex-queue-head">
-                <h3 className="ex-h">Fila</h3>
+                <h3 className="ex-h" title="Pode continuar editando ou trocar de tela: a fila segue sozinha e avisa quando cada vídeo ficar pronto.">Fila</h3>
                 {q.items().some((it) => it.state !== 'running' && it.state !== 'waiting') && (
                   <button className="btn ghost small" onClick={() => q.clearFinished()}>
                     Limpar prontos
@@ -297,7 +297,6 @@ export function ExportPage() {
                 )}
               </div>
               <QueueList />
-              <p className="hint">Pode continuar editando ou trocar de tela: a fila segue sozinha e o Diretor avisa quando cada vídeo ficar pronto.</p>
             </div>
           </div>
         </div>
@@ -332,8 +331,8 @@ export function ExportPage() {
             on={prefs.quickSync && qsv !== false}
             disabled={qsv === false}
             onChange={(v) => q.setPrefs({ quickSync: v })}
-            label="Usar o Quick Sync do processador (bem mais rápido)"
-            note={qsv === false ? 'Não funciona neste computador: o vídeo sai pelo processador.' : 'Se falhar, o vídeo sai pelo processador sozinho.'}
+            label="Quick Sync (bem mais rápido)"
+            note={qsv === false ? 'O Quick Sync do processador Intel não funciona neste computador: o vídeo sai pelo processador.' : 'Usa o Quick Sync do processador Intel. Se falhar, o vídeo sai pelo processador sozinho.'}
             testId="export-qsv"
           />
           <Switch
@@ -344,9 +343,8 @@ export function ExportPage() {
             note={audio ? 'Nem baixo nem estourado: o volume dos outros vídeos do feed.' : 'O projeto não tem som.'}
             testId="export-loudness"
           />
-          <div className="ex-estimate" data-testid="export-estimate">
+          <div className="ex-estimate" data-testid="export-estimate" title={q.speed() ? undefined : 'Fica mais certo depois da primeira exportação.'}>
             Tempo estimado: <b>{fmtDuration(seconds)}</b> · Tamanho: <b>~{fmtSize(bytes)}</b>
-            {!q.speed() && <small>Fica mais certo depois da primeira exportação.</small>}
           </div>
           <div className="ex-summary" data-testid="export-summary">
             Sai assim: <b>{fmt.width}×{fmt.height}</b> · {orientation(fmt.width, fmt.height)} · H.264 · <b>{fmtFps(fmt.fps)} fps</b>
@@ -372,7 +370,7 @@ export function ExportPage() {
           <button className="btn primary lg ex-go" onClick={() => void go()} disabled={empty} data-testid="export-go">
             {Icon.export} {busy ? 'Pôr na fila' : 'Exportar'}
           </button>
-          {busy && <p className="hint ex-go-hint">Um vídeo já está saindo: este entra na fila e começa quando ele terminar.</p>}
+          {busy && <p className="hint ex-go-hint">Entra na fila depois do atual.</p>}
         </div>
       </section>
     </div>
@@ -382,9 +380,8 @@ export function ExportPage() {
 export function Switch(p: { on: boolean; disabled?: boolean; onChange: (v: boolean) => void; label: string; note?: string; testId: string }) {
   return (
     <div className={`ex-switch ${p.disabled ? 'disabled' : ''}`}>
-      <div className="ex-switch-text">
+      <div className="ex-switch-text" title={p.note}>
         <span>{p.label}</span>
-        {p.note && <small>{p.note}</small>}
       </div>
       <button className={`switch ${p.on ? 'on' : ''}`} role="switch" aria-checked={p.on} aria-label={p.label} disabled={p.disabled} onClick={() => p.onChange(!p.on)} data-testid={p.testId}>
         <i />
@@ -402,12 +399,12 @@ function CustomFields({ project, prefs }: { project: Project; prefs: ReturnType<
     <div className="ex-custom" data-testid="export-custom">
       <label>
         <span>Largura</span>
-        <input className="input" inputMode="numeric" placeholder={String(project.settings.width)} defaultValue={prefs.width || ''} onBlur={(e) => exportQueue.setPrefs({ width: num(e.target.value) })} data-testid="export-width" />
+        <input className="input" inputMode="numeric" placeholder={String(project.settings.width)} defaultValue={prefs.width || ''} onBlur={(e) => exportQueue.setPrefs({ width: num(e.target.value) })} data-testid="export-width" title="Vazio: o tamanho do projeto. Tamanho ímpar vira par (o H.264 exige)." />
       </label>
       <span className="ex-x">×</span>
       <label>
         <span>Altura</span>
-        <input className="input" inputMode="numeric" placeholder={String(project.settings.height)} defaultValue={prefs.height || ''} onBlur={(e) => exportQueue.setPrefs({ height: num(e.target.value) })} data-testid="export-height" />
+        <input className="input" inputMode="numeric" placeholder={String(project.settings.height)} defaultValue={prefs.height || ''} onBlur={(e) => exportQueue.setPrefs({ height: num(e.target.value) })} data-testid="export-height" title="Vazio: o tamanho do projeto. Tamanho ímpar vira par (o H.264 exige)." />
       </label>
       <label>
         <span>Quadros por segundo</span>
@@ -419,7 +416,6 @@ function CustomFields({ project, prefs }: { project: Project; prefs: ReturnType<
           ))}
         </select>
       </label>
-      <small className="hint">Vazio: o tamanho do projeto. Tamanho ímpar vira par (o H.264 exige).</small>
     </div>
   );
 }
@@ -537,12 +533,11 @@ function PhonePreview({ project, outW, outH, platform }: { project: Project; out
         <>
           <div className="seg ex-platforms" role="radiogroup" aria-label="Rede">
             {(['tiktok', 'reels', 'shorts'] as const).map((p) => (
-              <button key={p} className={platform === p ? 'on' : ''} role="radio" aria-checked={platform === p} onClick={() => exportQueue.setPrefs({ platform: p })} data-testid={`export-platform-${p}`}>
+              <button key={p} className={platform === p ? 'on' : ''} role="radio" aria-checked={platform === p} onClick={() => exportQueue.setPrefs({ platform: p })} data-testid={`export-platform-${p}`} title="Áreas aproximadas: mudam com o app e o aparelho.">
                 {PLATFORM_NAMES[p]}
               </button>
             ))}
           </div>
-          <p className="hint ex-safe-note">Áreas aproximadas: mudam com o app e o aparelho.</p>
         </>
       )}
     </div>
@@ -572,7 +567,7 @@ function QueueList() {
     const t = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(t);
   }, [running]);
-  if (!items.length) return <div className="ex-empty">Nenhum vídeo na fila. Escolha o formato e clique em Exportar.</div>;
+  if (!items.length) return <div className="ex-empty">Nenhum vídeo na fila.</div>;
   return (
     <div className="ex-queue" data-testid="export-queue">
       {items.map((it) => (

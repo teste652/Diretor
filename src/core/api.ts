@@ -31,6 +31,8 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
     if (c.kind === 'video' && c.color) out.color = c.color;
     // Transição na emenda do fim (com o vídeo que começa onde este termina).
     if (c.kind === 'video' && c.transitionOut) out.transitionOut = c.transitionOut;
+    // Quadro parado: mostra sempre o quadro `in`, sem som.
+    if (c.kind === 'video' && c.freeze) out.freeze = true;
   } else if (c.kind === 'title' || c.kind === 'caption') {
     out.text = c.text;
     if (!economy) out.style = c.style;

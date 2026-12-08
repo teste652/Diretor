@@ -217,3 +217,32 @@ export function trimRipple(p: Project, c: VideoClip, edge: TrimEdge, delta: numb
   const clipIds = p.clips.filter((x) => x.id !== c.id && x.start >= at - SAME_T).map((x) => x.id);
   return clipIds.length ? [{ op: 'shiftClips', clipIds, delta: round(Math.abs(delta)) }] : [];
 }
+
+/**
+ * Abre `d` segundos em `at`, em todas as faixas: os vídeos de `split` ("all" = todos) que passam por `at` são
+ * divididos ali, e tudo o que começa a partir de `at` (e a parte da direita dos divididos) anda `d` para a direita.
+ * O que só passa por `at` sem ser dividido (uma legenda, a música) fica onde está. Perto demais da borda de um vídeo
+ * a dividir (menos que o pedaço mínimo), `at` vai para essa borda. Devolve o ponto usado e as primitivas.
+ */
+export function planInsert(p: Project, at: number, d: number, split: 'all' | string[] = 'all'): { at: number; ops: Op[] } {
+  let t = round(Math.max(0, at));
+  const vids = p.clips.filter((c): c is VideoClip => c.kind === 'video' && (split === 'all' || split.includes(c.id)));
+  for (const c of vids) {
+    const [s, e] = bounds(c);
+    if (t <= s + EPS || t >= e - EPS) continue;
+    if (short(t - s)) t = s;
+    else if (short(e - t)) t = e;
+  }
+  const ops: Op[] = [];
+  const moved: string[] = [];
+  for (const c of vids) {
+    const [s, e] = bounds(c);
+    if (t <= s + EPS || t >= e - EPS) continue;
+    const y = newId('vid');
+    ops.push({ op: 'splitClip', clipId: c.id, at: t, newId: y });
+    moved.push(y);
+  }
+  for (const c of p.clips) if (c.start >= t - SAME_T) moved.push(c.id);
+  if (moved.length && d > EPS) ops.push({ op: 'shiftClips', clipIds: moved, delta: round(d) });
+  return { at: t, ops };
+}

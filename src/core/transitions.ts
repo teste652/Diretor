@@ -163,7 +163,8 @@ export function transitionSpans(p: Project): TransitionSpan[] {
     const cut = b.start;
     const half = duration / 2;
     const mA = media.get(a.mediaId);
-    const tailA = mA ? mA.duration - (a.in + a.duration) : Infinity;
+    // Um quadro parado tem sobra sem fim (é o mesmo quadro antes e depois).
+    const tailA = a.freeze ? Infinity : mA ? mA.duration - (a.in + a.duration) : Infinity;
     out.push({
       a,
       b,
@@ -174,7 +175,7 @@ export function transitionSpans(p: Project): TransitionSpan[] {
       t0: cut - half,
       t1: cut + half,
       holdA: Math.max(0, half - Math.max(0, tailA)),
-      holdB: Math.max(0, half - b.in),
+      holdB: b.freeze ? 0 : Math.max(0, half - b.in),
       seed: seedOf(a, b),
     });
   }
@@ -210,9 +211,11 @@ const END_MARGIN = 1e-3;
 
 /** Tempo no arquivo do vídeo `c` no instante `t`, preso ao arquivo: fora dele, o primeiro ou o último quadro fica parado. */
 export function heldSourceTime(p: Project, c: VideoClip, t: number): { src: number; hold: boolean } {
-  const raw = c.in + (t - c.start);
   const m = p.media.find((x) => x.id === c.mediaId);
   const last = m ? Math.max(0, m.duration - END_MARGIN) : Infinity;
+  // Quadro parado: o mesmo quadro o tempo todo (o elemento fica parado nele, como o lado sem sobra de uma transição).
+  if (c.freeze) return { src: Math.min(c.in, last), hold: true };
+  const raw = c.in + (t - c.start);
   if (raw < 0) return { src: 0, hold: true };
   if (raw > last) return { src: last, hold: true };
   return { src: raw, hold: false };

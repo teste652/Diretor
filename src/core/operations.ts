@@ -52,7 +52,10 @@ import {
   normalizeSolid,
   parentLoops,
   projectDuration,
+  normalizeClip,
 } from './model';
+import { FREEZE_DEFAULT, FREEZE_MAX, freezePlacement, freezeTarget, isFrozen } from './freeze';
+import { clipsSpan, freshKeyframeIds, withEffects } from './clipboard';
 import { COLOR_PROPS, isColorProp } from './color/grade';
 import { isBuiltinLook, LOOKS } from './color/looks';
 import { latticeOk } from './color/cube';
@@ -61,7 +64,7 @@ import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { type FollowTarget, followOps, trackStore } from './tracking';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, sameGroup } from './keyframes';
 import { defaultProps, evalProp, isSpaceProp, keyframeGroups, propDef, sortedKeyframes } from './properties';
-import { MAX_RANGES, type TimeRange, planRemoveRanges, trimRipple } from './ripple';
+import { MAX_RANGES, type TimeRange, planInsert, planRemoveRanges, trimRipple } from './ripple';
 import {
   DIRECTIONS,
   TRANSITION_MAX,
@@ -348,6 +351,20 @@ export type Op =
    * pontos de animação comuns (x/y ou maskX/maskY, grupo "rastreio"), que a pessoa pode ajustar um a um.
    */
   | { op: 'followTrack'; trackId: string; clipId: string; target: FollowTarget }
+  /**
+   * Macro do congelar quadro: no vídeo `clipId` (sem ele, o de cima na agulha), em `at` (segundos da linha do tempo),
+   * entra um pedaço parado de `duration` s (padrão 3) com o quadro daquele instante; o vídeo é dividido ali e o que
+   * vem depois anda para a direita em todas as faixas. O pedaço parado mantém a cor, a posição, a máscara e o 3D.
+   */
+  | { op: 'freezeFrame'; clipId?: string; at: number; duration?: number }
+  /** Primitiva do congelar: cópia parada do vídeo `clipId` (o quadro e os valores do instante `t`, relativo a ele), em `start`. */
+  | { op: 'insertFreeze'; clipId: string; t: number; start: number; duration: number; newId: string }
+  /** Macro do Ctrl+V: cola clipes copiados (cópias completas) a partir de `at`; com vídeo entre eles, abre espaço (inserir). */
+  | { op: 'pasteClips'; clips: unknown[]; at: number }
+  /** Primitiva do colar: um clipe completo (com id novo), conferido como ao abrir um projeto. */
+  | { op: 'insertClip'; clip: unknown }
+  /** Ctrl+Alt+V: os efeitos (animação, máscara, 3D e, entre vídeos, a cor) de `from` no clipe `clipId`. */
+  | { op: 'pasteEffects'; clipId: string; from: unknown }
   /** Macro: vira pontos de animação editáveis (setKeyframe) ao ser preparada. */
   | {
       op: 'animate';
@@ -360,7 +377,7 @@ export type Op =
     };
 
 /** Operações que só a interface usa (o Claude não importa arquivos nem trava/esconde faixas). */
-export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'updateTrack', 'addLut'];
+export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'updateTrack', 'addLut', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects'];
 
 export interface OpError {
   index: number;
@@ -417,6 +434,11 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setTransition: ['clipId', 'at', 'type', 'duration', 'direction'],
   setMask: ['clipId', 'shape', 'invert', 'template', 'set', 'remove'],
   followTrack: ['trackId', 'clipId', 'target'],
+  freezeFrame: ['clipId', 'at', 'duration'],
+  insertFreeze: ['clipId', 't', 'start', 'duration', 'newId'],
+  pasteClips: ['clips', 'at'],
+  insertClip: ['clip'],
+  pasteEffects: ['clipId', 'from'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'group'],
 };
 
@@ -675,7 +697,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         const m = p.media.find((x) => x.id === c.mediaId);
         const inn = ch.in ?? c.in;
         if (!isNum(inn) || inn < 0) push('out_of_range', 'in deve ser um número ≥ 0.');
-        else if (m && isNum(dur) && inn + dur > m.duration + 0.05) push('out_of_range', `Trecho além do arquivo (duração ${m.duration.toFixed(2)}s).`);
+        else if (m && isNum(dur) && !isFrozen(c) && inn + dur > m.duration + 0.05) push('out_of_range', `Trecho além do arquivo (duração ${m.duration.toFixed(2)}s).`);
         if (ch.muted !== undefined && typeof ch.muted !== 'boolean') push('invalid_param', 'muted deve ser true ou false.');
         for (const k of ['fadeIn', 'fadeOut'] as const) {
           const v = ch[k];
@@ -1034,6 +1056,68 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (!e.length && !followOps(p, c, tr, o.target).length) push('invalid_param', 'O rastreio não cobre o trecho em que a camada aparece.');
       break;
     }
+    case 'freezeFrame': {
+      if (!isNum(o.at) || o.at < 0) {
+        push('invalid_param', 'at deve ser um número ≥ 0 (segundos da linha do tempo).');
+        break;
+      }
+      if (o.duration !== undefined && (!isNum(o.duration) || o.duration < 0.1 || o.duration > FREEZE_MAX)) push('out_of_range', `duration vai de 0,1 a ${FREEZE_MAX} s.`);
+      if (o.clipId !== undefined) {
+        const c = need(o.clipId);
+        if (c && c.kind !== 'video') push('invalid_param', 'Só vídeo congela (clipId de um vídeo).');
+        else if (c && !freezeTarget(p, o.at, c.id)) push('out_of_range', `O vídeo "${c.id}" não aparece em ${o.at}s (vai de ${c.start} a ${round(c.start + c.duration)}s).`);
+      } else if (!freezeTarget(p, o.at)) push('target_not_found', `Nenhum vídeo aparece em ${o.at}s para congelar.`);
+      else {
+        const c = freezeTarget(p, o.at)!;
+        if (trackLocked(p, c)) push('locked', 'A faixa do vídeo está travada.');
+      }
+      break;
+    }
+    case 'insertFreeze': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (c.kind !== 'video') push('invalid_param', 'insertFreeze vale só para vídeo.');
+      if (!isNum(o.t) || o.t < -EPS || o.t > c.duration + EPS) push('out_of_range', `t (relativo ao clipe) fica entre 0 e ${c.duration.toFixed(3)}s.`);
+      if (!isNum(o.start) || o.start < 0) push('out_of_range', 'start deve ser um número ≥ 0.');
+      if (!isNum(o.duration) || o.duration < MIN_DURATION || o.duration > FREEZE_MAX) push('out_of_range', `duration vai de ${MIN_DURATION} a ${FREEZE_MAX} s.`);
+      if (!isStr(o.newId) || !o.newId.trim()) push('invalid_param', 'newId deve ser um texto.');
+      else if (findClip(p, o.newId)) push('invalid_param', `Já existe um clipe "${o.newId}".`);
+      break;
+    }
+    case 'pasteClips': {
+      if (!Array.isArray(o.clips) || !o.clips.length || o.clips.length > 500) {
+        push('invalid_param', 'clips deve ser uma lista de 1 a 500 clipes copiados.');
+        break;
+      }
+      if (!isNum(o.at) || o.at < 0) push('invalid_param', 'at deve ser um número ≥ 0.');
+      for (const raw of o.clips) {
+        const why = pastedClipError(p, raw);
+        if (why) {
+          push('invalid_param', why);
+          break;
+        }
+      }
+      break;
+    }
+    case 'insertClip': {
+      const why = pastedClipError(p, o.clip);
+      if (why) push('invalid_param', why);
+      else if (findClip(p, (o.clip as { id: string }).id)) push('invalid_param', `Já existe um clipe "${(o.clip as { id: string }).id}".`);
+      else {
+        const tr = trackForKind(p, (o.clip as Clip).kind);
+        if (tr?.locked) push('locked', `A faixa "${tr.name}" está travada.`);
+      }
+      break;
+    }
+    case 'pasteEffects': {
+      const c = need(o.clipId);
+      if (!c) break;
+      const why = pastedClipError(p, o.from);
+      if (why) push('invalid_param', why);
+      else if (c.kind === 'audio' || c.kind === 'camera' || (o.from as Clip).kind === 'audio' || (o.from as Clip).kind === 'camera')
+        push('invalid_param', 'Colar efeitos vale para vídeo, título, legenda, imagem e forma.');
+      break;
+    }
     case 'renameProject':
       if (!isStr(o.name) || !o.name.trim() || o.name.length > 200) push('invalid_param', 'Nome vazio.');
       break;
@@ -1047,6 +1131,25 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
   }
   return e;
 }
+
+/** Um clipe copiado (com todos os campos) que dá para colar neste projeto: o motivo, quando não dá. */
+function pastedClipError(p: Project, raw: unknown): string | null {
+  if (!isObj(raw) || !isStr(raw.id) || !raw.id || !isStr(raw.kind)) return 'Clipe copiado inválido.';
+  try {
+    normalizeClip(raw, p.tracks, p.media, (m) => {
+      throw new Error(m);
+    });
+    return null;
+  } catch (e) {
+    return `Clipe copiado inválido: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+
+/** O clipe copiado, conferido e com os padrões (só depois de pastedClipError dizer que está bom). */
+const pastedClip = (p: Project, raw: unknown): Clip =>
+  normalizeClip(raw, p.tracks, p.media, (m) => {
+    throw new Error(m);
+  });
 
 /** Campos de cor de setColor e setClipColor (controles, curvas, look e reset). */
 function validateColorFields(
@@ -1086,6 +1189,11 @@ function validateColorFields(
 /** Quanto cada borda pode andar (segundos), respeitando o arquivo e a duração mínima. */
 export function trimLimits(p: Project, c: Clip, edge: TrimEdge): { min: number; max: number } {
   const room = c.duration - MIN_DURATION;
+  // Quadro parado: o mesmo quadro o tempo todo, então as bordas não dependem do arquivo (só o começo, do zero).
+  if (isFrozen(c)) {
+    const grow = Math.max(0, FREEZE_MAX - c.duration);
+    return edge === 'start' ? { min: -grow, max: room } : { min: -room, max: grow };
+  }
   if (isMediaClip(c)) {
     const m = p.media.find((x) => x.id === c.mediaId);
     const mediaDur = m?.duration ?? c.in + c.duration;
@@ -1105,6 +1213,8 @@ export function clampTrimDelta(p: Project, c: Clip, edge: TrimEdge, delta: numbe
   const out = r > lim.max ? Math.floor(d * 1000) / 1000 : r < lim.min ? Math.ceil(d * 1000) / 1000 : r;
   return out + 0; // sem -0
 }
+
+const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
 const ID_PREFIX: Record<ClipKind, string> = { video: 'vid', audio: 'aud', title: 'ttl', caption: 'cap', image: 'img', shape: 'shp', camera: 'cam' };
 
@@ -1177,6 +1287,32 @@ export function expandOp(p: Project, o: Op): Op[] {
       const d = propDef(k)!;
       if (c.props[k]?.keyframes.length) ops.push({ op: 'clearKeyframes', clipId: c.id, prop: k });
       ops.push({ op: 'setProperty', clipId: c.id, prop: k, value: Math.min(d.max, Math.max(d.min, Math.round(v * 100) / 100)) });
+    }
+    return ops;
+  }
+  if (o.op === 'freezeFrame') {
+    const c = freezeTarget(p, o.at, o.clipId)!;
+    const pl = freezePlacement(c, round(o.at), p.settings.fps);
+    const d = round(o.duration ?? FREEZE_DEFAULT);
+    const at = round(pl.at);
+    // Primeiro o pedaço parado (cópia do vídeo inteiro, antes de dividir), depois a divisão e o empurrão do resto.
+    const freeze: Op = { op: 'insertFreeze', clipId: c.id, t: round(pl.t), start: at, duration: d, newId: newId('vid') };
+    return [freeze, ...planInsert(p, at, d, pl.edge === 'middle' ? [c.id] : []).ops];
+  }
+  if (o.op === 'pasteClips') {
+    const clips = o.clips.map((raw) => pastedClip(p, raw));
+    const { origin, span } = clipsSpan(clips);
+    let at = round(o.at);
+    const ops: Op[] = [];
+    // Com vídeo entre os colados, abre espaço na agulha (inserir); sem vídeo, os textos e gráficos ficam por cima.
+    if (clips.some((c) => c.kind === 'video')) {
+      const ins = planInsert(p, at, span, 'all');
+      at = ins.at;
+      ops.push(...ins.ops);
+    }
+    for (const c of clips) {
+      const clip = { ...c, id: newId(ID_PREFIX[c.kind]), start: round(at + (c.start - origin)), props: freshKeyframeIds(c.props) };
+      ops.push({ op: 'insertClip', clip });
     }
     return ops;
   }
@@ -1581,6 +1717,8 @@ function applyPrimitive(p: Project, o: Op): void {
       const nd = round(c.duration - d);
       remapKeyframes(c, nd, -d);
       c.duration = nd;
+      // O quadro parado não anda no arquivo: o mesmo quadro continua.
+      if (isFrozen(c)) return;
       if (isMediaClip(c)) c.in = round(c.in + d);
       else c.start = round(c.start + d);
       return;
@@ -1597,8 +1735,8 @@ function applyPrimitive(p: Project, o: Op): void {
       piece.start = round(c.start + L);
       piece.duration = R;
       piece.props = right;
-      // in = c.in + L, sem arredondar: o arquivo continua exatamente onde o original para.
-      if (isMediaClip(piece)) piece.in += L;
+      // in = c.in + L, sem arredondar: o arquivo continua exatamente onde o original para. O quadro parado fica no mesmo quadro.
+      if (isMediaClip(piece) && !isFrozen(piece)) piece.in += L;
       // O som entra aos poucos no começo do primeiro pedaço e sai aos poucos no fim do último.
       if (isMediaClip(piece) && isMediaClip(c)) {
         piece.fadeIn = 0;
@@ -1625,6 +1763,40 @@ function applyPrimitive(p: Project, o: Op): void {
         c.fadeIn = Math.min(c.fadeIn, c.duration / 2);
         c.fadeOut = Math.min(c.fadeOut, c.duration / 2);
       }
+      return;
+    }
+    case 'insertFreeze': {
+      const i = p.clips.findIndex((x) => x.id === o.clipId);
+      const c = p.clips[i] as VideoClip;
+      const f = structuredClone(c);
+      f.id = o.newId;
+      f.start = round(o.start);
+      f.duration = round(o.duration);
+      // O quadro do instante t (um quadro parado de um quadro parado é o mesmo quadro), preso ao arquivo.
+      const m = p.media.find((x) => x.id === c.mediaId);
+      f.in = isFrozen(c) ? c.in : Math.min(c.in + o.t, m ? Math.max(0, m.duration - 1 / p.settings.fps) : Infinity);
+      f.freeze = true;
+      f.muted = true;
+      f.fadeIn = 0;
+      f.fadeOut = 0;
+      // A imagem fica como estava naquele instante: cada propriedade animada vira o valor dela ali.
+      for (const [name, ap] of Object.entries(c.props)) f.props[name] = { value: round4(evalProp(ap, o.t, propDef(name)?.default ?? ap.value)), keyframes: [] };
+      // Depois do fim do vídeo, a transição que ele tinha com o seguinte passa para o quadro parado (que fica no meio).
+      const atEnd = Math.abs(f.start - (c.start + c.duration)) <= SAME_T;
+      if (atEnd && c.transitionOut) delete c.transitionOut;
+      else delete f.transitionOut;
+      p.clips.splice(i + 1, 0, f);
+      return;
+    }
+    case 'insertClip': {
+      const c = pastedClip(p, o.clip);
+      p.clips.push(c);
+      return;
+    }
+    case 'pasteEffects': {
+      const i = p.clips.findIndex((x) => x.id === o.clipId);
+      const next = withEffects(p.clips[i], pastedClip(p, o.from));
+      p.clips[i] = pastedClip(p, next);
       return;
     }
     case 'removeClip': {
@@ -1825,6 +1997,8 @@ export function touchedClipIds(ops: Op[]): string[] {
     if ('clipId' in o && typeof o.clipId === 'string') ids.add(o.clipId);
     if (o.op === 'addClip' && o.clip.id) ids.add(o.clip.id);
     if (o.op === 'splitClip' && o.newId) ids.add(o.newId);
+    if (o.op === 'insertFreeze') ids.add(o.newId);
+    if (o.op === 'insertClip' && isObj(o.clip) && isStr(o.clip.id)) ids.add(o.clip.id);
     if (o.op === 'shiftClips') for (const id of o.clipIds) ids.add(id);
     if (o.op === 'setColor' && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
   }
@@ -1898,6 +2072,15 @@ export function describeOp(o: Op): string {
       if (o.remove) return 'Tirar a máscara';
       if (o.template) return `Máscara: ${MASK_TEMPLATES.find((m) => m.id === o.template)?.label ?? o.template}`;
       return 'Máscara';
+    case 'freezeFrame':
+    case 'insertFreeze':
+      return 'Congelar quadro';
+    case 'pasteClips':
+      return o.clips.length === 1 ? 'Colar clipe' : `Colar ${o.clips.length} clipes`;
+    case 'insertClip':
+      return 'Colar clipe';
+    case 'pasteEffects':
+      return 'Colar efeitos';
     case 'renameProject':
       return 'Renomear projeto';
     case 'setCanvas':

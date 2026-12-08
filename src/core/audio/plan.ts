@@ -78,7 +78,8 @@ export const dbToLin = (db: number) => (db <= GAIN_MIN_DB ? 0 : Math.pow(10, db 
 export function audibleClips(p: Project): MediaClip[] {
   const media = new Map(p.media.map((m) => [m.id, m]));
   return p.clips.filter((c): c is MediaClip => {
-    if (!isMediaClip(c) || c.muted || !media.get(c.mediaId)?.hasAudio) return false;
+    // O quadro parado não tem som.
+    if (!isMediaClip(c) || c.muted || (c.kind === 'video' && c.freeze) || !media.get(c.mediaId)?.hasAudio) return false;
     const t = p.tracks.find((x) => x.id === c.trackId);
     return !!t && !t.hidden && !t.muted && t.gainDb > GAIN_MIN_DB;
   });

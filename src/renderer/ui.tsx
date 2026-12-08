@@ -195,4 +195,12 @@ export const Icon = {
   shape: I(<><rect x="3.5" y="3.5" width="10" height="10" rx="2" /><circle cx="15" cy="15" r="5.5" /></>),
   video: I(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m10 9 5 3-5 3z" fill="currentColor" /></>),
   link: I(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>),
+  // Congelar quadro: o floco de neve.
+  freeze: I(<><path d="M12 2v20M4.2 6.5l15.6 9M4.2 17.5l15.6-9" /><path d="m9.5 3.5 2.5 2 2.5-2M9.5 20.5l2.5-2 2.5 2M3.6 9.6l3.2-.5-1-3.1M20.4 14.4l-3.2.5 1 3.1M3.6 14.4l3.2.5-1 3.1M20.4 9.6l-3.2-.5 1-3.1" /></>),
+  // Atalhos: o teclado.
+  keyboard: I(<><rect x="2.5" y="6" width="19" height="12" rx="2" /><path d="M6 10h0M9.5 10h0M13 10h0M16.5 10h0M6 13.5h0M18 13.5h0M9 14.5h6" strokeWidth="2.2" /></>),
+  // Zoom da linha do tempo: a lupa.
+  zoom: I(<><circle cx="10.5" cy="10.5" r="6" /><path d="m15 15 5.5 5.5" /></>),
+  copy: I(<><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>),
+  paste: I(<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4V3h6v1M9 10h6M9 14h4" /></>),
 };

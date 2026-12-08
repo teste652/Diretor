@@ -144,7 +144,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
             </div>
           )}
           {unsupported3d && <p className="hint">No 3D, a máscara só vale em vídeo e imagem.</p>}
-          {c.kind === 'video' && !threeD && <TrackingBox clip={c as Layer3DClip & { kind: 'video' }} time={t} />}
+          {c.kind === 'video' && !c.freeze && !threeD && <TrackingBox clip={c as Layer3DClip & { kind: 'video' }} time={t} />}
           <h4 style={{ margin: '12px 0 6px', fontSize: 12, color: 'var(--muted)' }}>ANIMAR A MÁSCARA</h4>
           <AnimationGallery clip={c} mask columns={4} />
         </>

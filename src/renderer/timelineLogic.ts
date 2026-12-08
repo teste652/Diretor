@@ -3,8 +3,8 @@
 // régua, os limites e a âncora do zoom e as teclas. Sem DOM e sem o store, para
 // os testes.
 
-import type { Clip, Project } from '../core/model';
-import type { Op } from '../core/operations';
+import type { Clip, Project, VideoClip } from '../core/model';
+import { type Op, clampTrimDelta } from '../core/operations';
 import { EPS, MIN_DURATION, round } from '../core/time';
 
 /** Marcas I e O da régua (s): o trecho que "Apagar trecho" tira. */
@@ -152,4 +152,53 @@ export function isTextEntry(el: { tagName: string; type?: string; isContentEdita
   if (el.isContentEditable) return true;
   if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
   return el.tagName === 'INPUT' && el.type !== 'range';
+}
+
+/** Pontos de corte para ↑ e ↓: o zero e o começo e o fim de cada clipe das faixas à vista, em ordem, sem repetir. */
+export function editPoints(view: Project): number[] {
+  const hidden = new Set(view.tracks.filter((t) => t.hidden).map((t) => t.id));
+  const pts = [0];
+  for (const c of view.clips) if (!hidden.has(c.trackId)) pts.push(round(c.start), round(c.start + c.duration));
+  pts.sort((a, b) => a - b);
+  return pts.filter((t, i) => i === 0 || t - pts[i - 1] > EPS);
+}
+
+/** ↑: o ponto de corte antes da agulha (meio quadro de folga, para não ficar parado onde já está); sem nenhum, null. */
+export function prevEdit(points: number[], t: number, fps: number): number | null {
+  const tol = 0.5 / fps;
+  for (let i = points.length - 1; i >= 0; i--) if (points[i] < t - tol) return points[i];
+  return null;
+}
+
+/** ↓: o ponto de corte depois da agulha; sem nenhum, null. */
+export function nextEdit(points: number[], t: number, fps: number): number | null {
+  const tol = 0.5 / fps;
+  for (const p of points) if (p > t + tol) return p;
+  return null;
+}
+
+/**
+ * O clipe que Q e W aparam e que o F congela na agulha: o escolhido que passa por ela (o primeiro, em faixa
+ * destravada) ou, sem ele, o vídeo de cima nela. Q e W aceitam qualquer tipo de clipe escolhido; o F, só vídeo.
+ */
+export function clipAtPlayhead(view: Project, selection: string[], t: number, videoOnly = false): Clip | undefined {
+  const open = new Set(view.tracks.filter((tr) => !tr.locked && !tr.hidden).map((tr) => tr.id));
+  const covers = (c: Clip) => open.has(c.trackId) && c.start - EPS <= t && t < c.start + c.duration - EPS && (!videoOnly || c.kind === 'video');
+  const chosen = view.clips.find((c) => selection.includes(c.id) && covers(c));
+  if (chosen) return chosen;
+  const vids = view.clips.filter((c): c is VideoClip => c.kind === 'video' && covers(c));
+  return vids[vids.length - 1];
+}
+
+/**
+ * Q (lado "start") apaga do começo do clipe até a agulha; W ("end"), da agulha até o fim. No vídeo, sem deixar
+ * buraco (o resto vem para trás em todas as faixas, como o aparar); num texto, só o texto encurta. A agulha a menos
+ * de um pedaço mínimo da borda não apara nada (null).
+ */
+export function trimToPlayheadOp(view: Project, c: Clip, t: number, side: 'start' | 'end'): Op | null {
+  const want = side === 'start' ? t - c.start : t - (c.start + c.duration);
+  if (Math.abs(want) < MIN_DURATION - EPS) return null;
+  const delta = clampTrimDelta(view, c, side, round(want));
+  if (Math.abs(delta) < EPS || Math.abs(delta - want) > 0.0015) return null;
+  return { op: 'trimClip', clipId: c.id, edge: side, delta };
 }

@@ -41,7 +41,7 @@ export function ChatPanel() {
     };
   }, []);
 
-  // Ctrl+D (em qualquer lugar) ou o botão do microfone: cursor na caixa e ditado do Windows.
+  // Ctrl+Shift+D (em qualquer lugar) ou o botão do microfone: cursor na caixa e ditado do Windows.
   const dictate = async () => {
     boxRef.current?.focus();
     const r = await window.diretor?.voiceDictate();
@@ -183,8 +183,12 @@ export function ChatPanel() {
         )}
         {cli === null && <InstallCard kind={tab} platform={ch.platform} />}
         {cli && convo.entries.length === 0 && (
-          <p className="hint" style={{ padding: '0 14px' }}>
-            Escreva o que quer no vídeo, do seu jeito: “anima o título entrando de baixo”, “legenda do segundo 2 ao 5 dizendo…”. As mudanças aparecem como rascunho para você aceitar ou descartar. Ctrl+D para falar; cole ou arraste imagens.
+          <p
+            className="hint"
+            style={{ padding: '0 14px' }}
+            title="Ex.: “anima o título entrando de baixo”, “legenda do segundo 2 ao 5 dizendo…”. Tudo vem como rascunho: você aceita, ajusta ou descarta. Ctrl+Shift+D para falar; cole ou arraste imagens."
+          >
+            Peça do seu jeito. Tudo vem como rascunho para você ajustar.
           </p>
         )}
         <div className="feed">
@@ -239,7 +243,7 @@ export function ChatPanel() {
           ref={boxRef}
           rows={2}
           data-testid="ai-input"
-          placeholder={running ? `Nota para o ${AI_LABEL[tab]} (ele lê enquanto trabalha)…` : `Peça ao ${AI_LABEL[tab]}…  (Ctrl+D para falar)`}
+          placeholder={running ? `Nota para o ${AI_LABEL[tab]} (ele lê enquanto trabalha)…` : `Peça ao ${AI_LABEL[tab]}…`}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
@@ -273,7 +277,7 @@ export function ChatPanel() {
           <button className="btn ghost icon" title="Mandar imagem (ou cole com Ctrl+V, ou arraste para cá)" onClick={() => fileRef.current?.click()} disabled={running} data-testid="ai-attach">
             {Icon.clip}
           </button>
-          <button className="btn ghost icon" title="Falar (Ctrl+D): abre o ditado por voz do Windows" onClick={() => void dictate()} data-testid="ai-mic">
+          <button className="btn ghost icon" title="Falar (Ctrl+Shift+D): abre o ditado por voz do Windows" onClick={() => void dictate()} data-testid="ai-mic">
             {Icon.mic}
           </button>
           {/* Um clique liga ou desliga. Ligado (azul), a IA vê só o essencial e pede licença para ver mais. */}
@@ -394,14 +398,18 @@ function ModelBar({ kind }: { kind: AiKind }) {
           </div>
         </div>
       ) : (
-        <p className={`model-hint ${current.credits ? 'warn' : ''}`} data-testid="ai-model-hint">
+        // Só o que muda alguma coisa: o modelo que respondeu e o aviso de créditos (a explicação de cada um fica no tooltip).
+        (seen || current.credits) && (
+        <p className={`model-hint ${current.credits ? 'warn' : ''}`} data-testid="ai-model-hint" title={current.credits ? undefined : current.hint}>
           {seen && (
             <>
-              Última resposta: <b data-testid="ai-model-seen">{modelLabel(seen)}</b> ·{' '}
+              Última resposta: <b data-testid="ai-model-seen">{modelLabel(seen)}</b>
+              {current.credits ? ' · ' : ''}
             </>
           )}
-          {current.credits ? `${current.label}: dependendo do plano, cada mensagem gasta créditos extras.` : current.hint}
+          {current.credits ? `${current.label}: dependendo do plano, cada mensagem gasta créditos extras.` : ''}
         </p>
+        )
       )}
     </div>
   );

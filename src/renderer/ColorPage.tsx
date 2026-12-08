@@ -735,7 +735,6 @@ function LooksPanel({ project, clip, onLive, onCommit }: { project: Project; cli
           <span>Importar LUT</span>
         </button>
       </div>
-      <p className="hint">Os looks são arquivos .cube: dá para usar os mesmos do DaVinci e do Premiere.</p>
     </section>
   );
 }
@@ -747,7 +746,7 @@ function StripThumb({ project, clip, n, active }: { project: Project; clip: Vide
   const v = useThumbs();
   const media = project.media.find((m) => m.id === clip.mediaId);
   const path = media ? proxies.pathFor(media) : null;
-  const time = clip.in + clip.duration / 2;
+  const time = clip.freeze ? clip.in : clip.in + clip.duration / 2;
   useEffect(() => {
     const c = cv.current;
     if (!c || !path) return;

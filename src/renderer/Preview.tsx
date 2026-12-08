@@ -366,6 +366,8 @@ export function Preview() {
     };
     const masterTime = (p: typeof view, t: number): number | null => {
       for (const c of activeVideos(p, t)) {
+        // O quadro parado não anda: não serve de relógio.
+        if (c.freeze) continue;
         const el = pool.peek(c);
         // Um pedaço que continua o anterior no mesmo elemento pode estar uns milissegundos antes da
         // emenda: o relógio não volta para o pedaço anterior, que já entregou o elemento.

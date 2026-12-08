@@ -40,8 +40,7 @@ export function MediaPage() {
       </section>
       <section className="panel media-lib">
         <div className="lib-head">
-          <h3>Mídia do projeto</h3>
-          <p className="hint">Clique duas vezes num vídeo para pôr no fim da linha do tempo.</p>
+          <h3 title="Clique duas vezes num vídeo para pôr no fim da linha do tempo.">Mídia do projeto</h3>
         </div>
         <div className="scroll">
           <MediaList />
@@ -89,7 +88,7 @@ function DownloadForm() {
   return (
     <div className="dl-form">
       <h2>{Icon.download} Baixar vídeos da internet</h2>
-      <p className="hint">YouTube, TikTok, Instagram (Reels), X/Twitter, Facebook, Vimeo e mais de mil sites. O vídeo chega em MP4, pronto para editar.</p>
+      <p className="hint" title="YouTube, TikTok, Instagram (Reels), X/Twitter, Facebook, Vimeo e mais de mil sites. O vídeo chega em MP4, pronto para editar.">YouTube, TikTok, Instagram e mais.</p>
 
       <div className="dl-link">
         <input
@@ -329,7 +328,7 @@ function ToolFooter() {
           ? 'Baixador indisponível neste sistema.'
           : t.installed
             ? `Baixador: yt-dlp ${t.version ?? ''}`.trim()
-            : 'O baixador (yt-dlp, gratuito) é preparado no primeiro download.'}
+            : ''}
       </span>
       {t.error && <span className="err">{t.error}</span>}
       {t.installed && (
