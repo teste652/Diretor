@@ -13,6 +13,11 @@
 ; Desinstalar (não ao atualizar): tira o Diretor da configuração do Claude Desktop. Antes,
 ; se o Diretor está nela e o Claude Desktop está aberto, pede para fechá-lo, senão ele pode
 ; gravar de volta a configuração que carregou ao abrir.
+;
+; Atalhos: instalar de novo por cima (com o instalador, não pela atualização automática) põe
+; de volta os atalhos que a pessoa não encontra mais. O da área de trabalho vem do
+; createDesktopShortcut "always" (package.json); o do menu Iniciar, do customInstall abaixo.
+; O padrão do electron-builder só mantém os atalhos que ainda existem.
 
 ; O servidor do Claude foi fechado? (para avisar no fim). Fora das macros: vale no instalador inteiro.
 Var diretorClaudeClosed
@@ -165,6 +170,16 @@ Var diretorClaudeClosed
 
 ; Com os arquivos novos no lugar: se o servidor do Claude foi fechado, avisa para reabrir o Claude.
 !macro customInstall
+  ; Instalar de novo por cima mantém só os atalhos que ainda existem. Sem o do menu Iniciar,
+  ; o Diretor não aparece quando a pessoa procura por ele: cria de novo (como o padrão faz na
+  ; primeira instalação). A atualização automática não mexe nos atalhos.
+  ${ifNot} ${isUpdated}
+  ${andIfNot} ${FileExists} "$newStartMenuLink"
+    CreateShortCut "$newStartMenuLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+    ClearErrors
+    WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
+  ${endIf}
+
   ${if} $diretorClaudeClosed == 1
   ${andIfNot} ${Silent}
     MessageBox MB_OK|MB_ICONINFORMATION "${DIRETOR_MSG_RESTART_CLAUDE}"

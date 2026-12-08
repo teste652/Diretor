@@ -106,6 +106,7 @@
       "perMachine": false,
       "artifactName": "Diretor-Setup.${ext}",
       "shortcutName": "Diretor",
+      "createDesktopShortcut": "always",
       "uninstallDisplayName": "Diretor",
       "differentialPackage": false
     },
