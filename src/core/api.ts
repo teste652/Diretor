@@ -49,7 +49,7 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
   for (const d of propsForKind(c.kind)) {
     const ap = c.props[d.name];
     if (!ap) continue;
-    if (ap.keyframes.length) props[d.name] = { kf: ap.keyframes.map((k) => [k.id, r3(k.t), r3(k.v), k.ease, k.group ?? null]) };
+    if (ap.keyframes.length) props[d.name] = { kf: ap.keyframes.map((k) => [k.id, r3(k.t), r3(k.v), k.ease, k.group ?? null, ...(k.ease === 'custom' && k.curve ? [k.curve.map(r3)] : [])]) };
     else if (!economy || ap.value !== d.default) props[d.name] = r3(ap.value);
   }
   if (Object.keys(props).length) out.props = props;

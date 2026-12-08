@@ -2654,12 +2654,63 @@ await ev(() => window.__diretor.playback.seek(0.2));
 await page.click('[data-testid=kf-rotX-rotY-rotZ]');
 await ev(() => window.__diretor.playback.seek(1.2));
 await ev((id) => window.__diretor.session.dispatch([{ op: 'setKeyframe', clipId: id, prop: 'rotY', t: 1.2, v: 0 }]), textId);
+await page.click('[data-testid=curve-picker]');
 await page.click('[data-testid=ease-spring]');
 const kfs = await ev((id) => {
   const c = window.__diretor.session.view.clips.find((x) => x.id === id);
   return { rotX: c.props.rotX?.keyframes.length, rotY: c.props.rotY?.keyframes.map((k) => `${k.t}:${k.ease}`), rows: document.querySelectorAll('[data-testid=key]').length };
 }, textId);
 check('o losango do Giro põe pontos em X, Y e Z, e Mola vale para os pontos da camada', kfs.rotX === 1 && kfs.rotY?.length === 2 && kfs.rotY.every((k) => k.endsWith('spring')) && kfs.rows >= 4, JSON.stringify(kfs));
+// Curvas: a galeria tem as 12 prontas; arrastar a bolinha do começo no editor grava uma curva própria em
+// todos os pontos da camada (um passo de desfazer), e Ctrl+Z volta para a Mola.
+const tiles = await page.locator('.curve-tile').count();
+const knob = await page.locator('[data-testid=curve-handle-start]').boundingBox().catch(() => null);
+if (knob) {
+  await page.mouse.move(knob.x + knob.width / 2, knob.y + knob.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(knob.x + knob.width / 2 - 20, knob.y - 30, { steps: 4 });
+  await page.mouse.move(knob.x + knob.width / 2 - 40, knob.y - 70, { steps: 4 });
+  await page.mouse.up();
+}
+const custom = await ev((id) => {
+  const c = window.__diretor.session.view.clips.find((x) => x.id === id);
+  return { eases: Object.values(c.props).flatMap((ap) => ap.keyframes.map((k) => k.ease)), curve: c.props.rotY.keyframes[0].curve ?? null, label: window.__diretor.session.past.at(-1)?.label };
+}, textId);
+await ev(() => window.__diretor.session.undo());
+const curveUndone = await ev((id) => window.__diretor.session.view.clips.find((x) => x.id === id).props.rotY.keyframes.map((k) => k.ease), textId);
+check(
+  'curvas: 12 prontas na galeria e a bolinha do começo grava uma curva própria em todos os pontos (Ctrl+Z volta à Mola)',
+  tiles === 12 && custom.eases.every((e) => e === 'custom') && !!custom.curve && custom.curve[1] > 0.4 && custom.label === 'Curva de todos: personalizada' && curveUndone.every((e) => e === 'spring'),
+  `${tiles} curvas · ${JSON.stringify(custom)} · depois de desfazer ${curveUndone}`,
+);
+await page.keyboard.press('Escape');
+// Na vista Curvas, o ponto escolhido mostra as alças do trecho até o seguinte; arrastar muda só a curva dele.
+await page.click('[data-testid=keys-curves]');
+await ev((id) => {
+  const c = window.__diretor.session.view.clips.find((x) => x.id === id);
+  window.__diretor.session.setSelection({ clipIds: [id], keyframe: { clipId: id, prop: 'rotY', keyframeId: c.props.rotY.keyframes[0].id } });
+}, textId);
+await page.waitForTimeout(150);
+const ch = await page.locator('[data-testid=curve-key-handle-end]').boundingBox().catch(() => null);
+if (ch) {
+  await page.mouse.move(ch.x + ch.width / 2, ch.y + ch.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(ch.x + ch.width / 2 - 15, ch.y + ch.height / 2 + 12, { steps: 4 });
+  await page.mouse.move(ch.x + ch.width / 2 - 30, ch.y + ch.height / 2 + 25, { steps: 4 });
+  await page.mouse.up();
+}
+const segCurve = await ev((id) => {
+  const c = window.__diretor.session.view.clips.find((x) => x.id === id);
+  return { rotY: c.props.rotY.keyframes.map((k) => [k.ease, k.curve ?? null]), others: Object.entries(c.props).filter(([n]) => n !== 'rotY').flatMap(([, ap]) => ap.keyframes.map((k) => k.ease)) };
+}, textId);
+await shot('motion-curvas-alcas');
+check(
+  'na vista Curvas, as alças do ponto escolhido mudam só a curva dele',
+  !!ch && segCurve.rotY[0][0] === 'custom' && !!segCurve.rotY[0][1] && segCurve.rotY[1][0] === 'spring' && segCurve.others.every((e) => e === 'spring'),
+  JSON.stringify(segCurve),
+);
+await page.click('[data-testid=keys-list]');
+await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), textId);
 // Delete com um ponto escolhido na lista tira só ele.
 await page.locator('[data-testid=key]').first().click();
 await ev(() => document.activeElement?.blur?.());

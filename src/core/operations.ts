@@ -9,6 +9,8 @@ import {
   type ClipKind,
   type Easing,
   EASINGS,
+  isCurve,
+  type Curve,
   type MediaItem,
   type Project,
   type TextStyle,
@@ -206,6 +208,8 @@ export type Op =
       t: number;
       v: number;
       ease?: Easing;
+      /** Com ease 'custom' (ou sem ease): a curva própria [x1, y1, x2, y2] do trecho até o próximo ponto. */
+      curve?: Curve;
       group?: string;
       /** Se existir, edita esse ponto; senão cria um ponto com esse id. */
       keyframeId?: string;
@@ -298,7 +302,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   updateClip: ['clipId', 'set'],
   removeClip: ['clipId'],
   setProperty: ['clipId', 'prop', 'value'],
-  setKeyframe: ['clipId', 'prop', 't', 'v', 'ease', 'group', 'keyframeId'],
+  setKeyframe: ['clipId', 'prop', 't', 'v', 'ease', 'curve', 'group', 'keyframeId'],
   removeKeyframe: ['clipId', 'prop', 'keyframeId'],
   clearKeyframes: ['clipId', 'prop', 'group'],
   retimeGroup: ['clipId', 'group', 'start', 'duration'],
@@ -705,6 +709,11 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           push('out_of_range', `t (relativo ao clipe) deve ficar entre 0 e ${c.duration.toFixed(3)}s.`);
         if (o.keyframeId !== undefined && (!isStr(o.keyframeId) || !o.keyframeId)) push('invalid_param', 'keyframeId deve ser um texto.');
         checkEase(o.ease);
+        if (o.curve !== undefined) {
+          if (!isCurve(o.curve)) push('invalid_param', 'curve deve ser [x1, y1, x2, y2], com x1 e x2 entre 0 e 1 e y1 e y2 entre −1 e 2.');
+          if (o.ease !== undefined && o.ease !== 'custom') push('invalid_param', "curve só vale com ease 'custom' (ou sem ease).");
+        } else if (o.ease === 'custom' && !(existing?.ease === 'custom' && existing.curve))
+          push('invalid_param', "ease 'custom' precisa de curve [x1, y1, x2, y2].");
         checkGroup(o.group, false);
       }
       if (o.op === 'removeKeyframe' && !c.props[o.prop]?.keyframes.some((k) => k.id === o.keyframeId))
@@ -738,6 +747,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
             push('out_of_range', `A animação precisa caber no clipe (0 a ${c.duration.toFixed(3)}s).`);
         }
         checkEase(o.ease);
+        if (o.ease === 'custom') push('invalid_param', "animate não aceita ease 'custom': use uma curva pronta e depois setKeyframe com curve.");
         checkGroup(o.group, false);
       }
       break;
@@ -1309,14 +1319,24 @@ function applyPrimitive(p: Project, o: Op): void {
       if (existing) {
         existing.t = o.t;
         existing.v = o.v;
-        if (o.ease) existing.ease = o.ease;
+        if (o.curve) {
+          existing.ease = 'custom';
+          existing.curve = [...o.curve] as Curve;
+        } else if (o.ease) existing.ease = o.ease;
+        if (existing.ease !== 'custom') delete existing.curve;
         if (o.group !== undefined) existing.group = o.group;
         // Arrastar um ponto para cima de outro do mesmo grupo junta os dois.
         ap.keyframes = ap.keyframes.filter((k) => k === existing || !(Math.abs(k.t - o.t) < SAME_T && sameGroup(k.group, existing.group)));
       } else {
         // Um ponto por instante em cada grupo: substitui o do mesmo grupo nesse tempo.
         ap.keyframes = ap.keyframes.filter((k) => !(Math.abs(k.t - o.t) < SAME_T && sameGroup(k.group, o.group)));
-        ap.keyframes.push({ id: o.keyframeId!, t: o.t, v: o.v, ease: o.ease ?? 'easeInOut', ...(o.group ? { group: o.group } : {}) });
+        ap.keyframes.push({
+          id: o.keyframeId!,
+          t: o.t,
+          v: o.v,
+          ...(o.curve ? { ease: 'custom' as const, curve: [...o.curve] as Curve } : { ease: o.ease ?? 'easeInOut' }),
+          ...(o.group ? { group: o.group } : {}),
+        });
       }
       ap.keyframes = sortedKeyframes(ap.keyframes);
       return;

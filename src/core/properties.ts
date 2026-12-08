@@ -3,7 +3,7 @@
 // operações, a validação, o painel de propriedades e as ferramentas MCP são
 // genéricos e passam a aceitar a nova propriedade.
 
-import type { AnimProp, Clip, ClipKind, Easing, Keyframe } from './model';
+import type { AnimProp, Clip, ClipKind, Curve, Easing, Keyframe } from './model';
 
 export interface PropDef {
   name: string;
@@ -107,7 +107,11 @@ export function defaultProps(kind: ClipKind): Record<string, AnimProp> {
   return out;
 }
 
-export function ease(kind: Easing, u: number): number {
+/**
+ * Valor da curva no ponto `u` do trecho (0 = o ponto, 1 = o seguinte). A Bézier própria (`custom`) vem em
+ * `curve`; sem ela, `custom` vale como Suave.
+ */
+export function ease(kind: Easing, u: number, curve?: Curve): number {
   const x = Math.min(1, Math.max(0, u));
   switch (kind) {
     case 'linear':
@@ -124,9 +128,87 @@ export function ease(kind: Easing, u: number): number {
       return spring(x);
     case 'bounce':
       return bounce(x);
+    case 'elastic':
+      return elastic(x);
+    case 'strongInOut':
+    case 'backOut':
+    case 'backIn':
+    case 'backInOut':
+      return bezier(CURVE_POINTS[kind]!, x);
+    case 'custom':
+      return curve ? bezier(curve, x) : ease('easeInOut', x);
     default:
       return x;
   }
+}
+
+/**
+ * Os pontos de controle de cada curva que dá para desenhar como Bézier (os da galeria). Nas curvas
+ * de fórmula (Acelerar, Desacelerar, Suave), é a Bézier mais parecida: de onde as alças começam
+ * quando você edita a curva. Mola, Elástico, Pulo e Segurar não têm alças (editar começa do Suave).
+ */
+export const CURVE_POINTS: Partial<Record<Easing, Curve>> = {
+  linear: [0.25, 0.25, 0.75, 0.75],
+  easeIn: [0.32, 0, 0.67, 0],
+  easeOut: [0.33, 1, 0.68, 1],
+  easeInOut: [0.65, 0, 0.35, 1],
+  strongInOut: [0.87, 0, 0.13, 1],
+  backOut: [0.34, 1.56, 0.64, 1],
+  backIn: [0.36, 0, 0.66, -0.56],
+  backInOut: [0.68, -0.6, 0.32, 1.6],
+};
+
+/** As alças de um trecho: a curva própria, a Bézier da curva pronta ou, sem uma, as do Suave. */
+export function handlesOf(k: { ease: Easing; curve?: Curve }): Curve {
+  if (k.ease === 'custom' && k.curve) return [...k.curve] as Curve;
+  return [...(CURVE_POINTS[k.ease] ?? CURVE_POINTS.easeInOut!)] as Curve;
+}
+
+/**
+ * Bézier cúbica de (0, 0) a (1, 1) com os pontos de controle `c`, lida pelo tempo `x` (como o cubic-bezier
+ * do CSS): acha o parâmetro s com x(s) = x por Newton e, se não convergir, por bisseção; devolve y(s).
+ */
+export function bezier(c: Curve, x: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const [x1, y1, x2, y2] = c;
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  const X = (s: number) => ((ax * s + bx) * s + cx) * s;
+  const Y = (s: number) => ((ay * s + by) * s + cy) * s;
+  let s = x;
+  for (let i = 0; i < 8; i++) {
+    const e = X(s) - x;
+    if (Math.abs(e) < 1e-7) return Y(s);
+    const d = (3 * ax * s + 2 * bx) * s + cx;
+    if (Math.abs(d) < 1e-6) break;
+    s -= e / d;
+  }
+  let lo = 0;
+  let hi = 1;
+  s = x;
+  for (let i = 0; i < 50; i++) {
+    const v = X(s);
+    if (Math.abs(v - x) < 1e-7) break;
+    if (v < x) lo = s;
+    else hi = s;
+    s = (lo + hi) / 2;
+  }
+  return Y(s);
+}
+
+/**
+ * Elástico: sai rápido, passa uns 40% do ponto e balança três vezes, cada vez menos. cos(6,5πx) é zero em
+ * x = 1, então o trecho termina exatamente no valor do ponto seguinte.
+ */
+export function elastic(x: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  return 1 - Math.exp(-6 * x) * Math.cos(6.5 * Math.PI * x);
 }
 
 /**
@@ -216,7 +298,7 @@ export function evalProp(p: AnimProp | undefined, t: number, fallback: number): 
   const b = s[j + 1];
   const span = b.t - a.t;
   const u = span <= 0 ? 1 : (t - a.t) / span;
-  return a.v + (b.v - a.v) * ease(a.ease, u);
+  return a.v + (b.v - a.v) * ease(a.ease, u, a.curve);
 }
 
 /**

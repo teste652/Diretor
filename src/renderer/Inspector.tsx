@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { colorSummary } from '../core/color/grade';
-import { type CaptionPreset, type Clip, EASINGS, type Easing, findClip, in3D, isLayer3DKind } from '../core/model';
+import { type CaptionPreset, type Clip, type Curve, type Easing, findClip, in3D, isLayer3DKind } from '../core/model';
 import { type AnimationPreset, type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
 import { clipLocalTime, editorPropsForKind, keyframeGroups, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { pages } from './pages';
@@ -8,10 +8,10 @@ import { draftTime, playback, session, useCompare, usePlayback, useSeamSelection
 import { ColorField, NumberField, TextField, run } from './ui';
 import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
+import { CurvePicker } from './CurvePicker';
 
 const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Música', title: 'Título', caption: 'Legenda', image: 'Imagem', shape: 'Forma', camera: 'Câmera' };
 
-const EASE_LABEL: Record<Easing, string> = { linear: 'Linear', easeIn: 'Acelerar', easeOut: 'Desacelerar', easeInOut: 'Suave', hold: 'Segurar', spring: 'Mola', bounce: 'Pulo' };
 
 export function Inspector() {
   const s = useSession();
@@ -138,12 +138,12 @@ export function Inspector() {
       {(isLayer3DKind(c.kind) || c.kind === 'camera') && (
         <div className="field">
           <label title="Posição Z, giro, câmera e texto com volume ficam na tela Motion 3D (Shift+5)">3D</label>
-          <div className="row">
+          <div className="row" style={{ flexWrap: 'wrap', minWidth: 0 }}>
             <span className="hint" data-testid="clip-3d-summary">
               {c.kind === 'camera' ? 'câmera da cena' : in3D(c) ? 'no espaço 3D' : 'plano'}
             </span>
-            <button className="btn" onClick={() => pages.set('motion')} data-testid="open-motion">
-              Abrir na tela Motion 3D
+            <button className="btn small" onClick={() => pages.set('motion')} data-testid="open-motion">
+              Abrir no Motion 3D
             </button>
           </div>
         </div>
@@ -291,8 +291,8 @@ function SelectedKeyframe({ clip: c }: { clip: Clip }) {
   const k = c.props[sel.prop]?.keyframes.find((x) => x.id === sel.keyframeId);
   if (!k) return null;
   const d = propDef(sel.prop);
-  const upd = (patch: Partial<{ t: number; v: number; ease: Easing }>) =>
-    run([{ op: 'setKeyframe', clipId: c.id, prop: sel.prop, keyframeId: k.id, t: patch.t ?? k.t, v: patch.v ?? k.v, ease: patch.ease ?? k.ease }], 'Editar ponto');
+  const upd = (patch: Partial<{ t: number; v: number; ease: Easing; curve: Curve }>, label = 'Editar ponto') =>
+    run([{ op: 'setKeyframe', clipId: c.id, prop: sel.prop, keyframeId: k.id, t: patch.t ?? k.t, v: patch.v ?? k.v, ...(patch.curve ? { curve: patch.curve } : { ease: patch.ease ?? k.ease }) }], label);
   return (
     <div className="card" style={{ margin: '10px 0' }}>
       <strong>Ponto selecionado</strong> <span className="hint">({propsForKind(c.kind).find((d) => d.name === sel.prop)?.label})</span>
@@ -304,15 +304,15 @@ function SelectedKeyframe({ clip: c }: { clip: Clip }) {
         <label>Valor</label>
         <NumberField value={k.v} min={d?.min} max={d?.max} step={d?.step ?? 0.1} onCommit={(v) => upd({ v })} />
       </div>
-      <div className="field">
-        <label>Suavização</label>
-        <select className="input" value={k.ease} onChange={(e) => upd({ ease: e.target.value as Easing })}>
-          {EASINGS.map((e) => (
-            <option key={e} value={e}>
-              {EASE_LABEL[e]}
-            </option>
-          ))}
-        </select>
+      <div className="field curve-field">
+        <label>Curva</label>
+        <CurvePicker
+          value={k}
+          inline
+          scope="este ponto (até o próximo)"
+          onPick={(ease, label) => upd({ ease }, `Curva: ${label}`)}
+          onCurve={(curve) => upd({ curve }, 'Curva: personalizada')}
+        />
       </div>
       <button className="btn danger" onClick={() => run([{ op: 'removeKeyframe', clipId: c.id, prop: sel.prop, keyframeId: k.id }], 'Remover ponto')}>
         Remover ponto

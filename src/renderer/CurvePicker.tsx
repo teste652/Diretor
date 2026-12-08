@@ -1,0 +1,216 @@
+// Curvas de keyframe: a galeria de curvas prontas (como no CapCut: S, passa e volta, mola...) e o editor
+// da curva própria, com uma alça para o começo e outra para o fim do trecho. Usado na tela Motion 3D (barra
+// dos Keyframes) e no ponto escolhido da tela Editar.
+
+import { useEffect, useRef, useState } from 'react';
+import { CURVE_Y_MAX, CURVE_Y_MIN, type Curve, type Easing } from '../core/model';
+import { ease as easeAt, handlesOf } from '../core/properties';
+
+/** As curvas da galeria, na ordem em que aparecem. */
+export const CURVE_PRESETS: { ease: Easing; label: string; hint: string }[] = [
+  { ease: 'linear', label: 'Linear', hint: 'Mesma velocidade do começo ao fim.' },
+  { ease: 'easeInOut', label: 'Suave (S)', hint: 'Começa devagar, acelera no meio e chega devagar.' },
+  { ease: 'strongInOut', label: 'S forte', hint: 'Um S mais marcado: quase parado nas pontas e rápido no meio.' },
+  { ease: 'easeIn', label: 'Acelerar', hint: 'Sai devagar e chega rápido.' },
+  { ease: 'easeOut', label: 'Desacelerar', hint: 'Sai rápido e chega devagar.' },
+  { ease: 'backOut', label: 'Passa e volta', hint: 'Passa um pouco do ponto e volta para ele.' },
+  { ease: 'backIn', label: 'Recua e vai', hint: 'Recua um pouco antes de ir.' },
+  { ease: 'backInOut', label: 'Recua e passa', hint: 'Recua antes de ir e passa do ponto antes de chegar.' },
+  { ease: 'spring', label: 'Mola', hint: 'Passa do ponto, volta um pouco e assenta.' },
+  { ease: 'elastic', label: 'Elástico', hint: 'Balança algumas vezes em volta do ponto.' },
+  { ease: 'bounce', label: 'Pulo', hint: 'Chega e quica no ponto.' },
+  { ease: 'hold', label: 'Segurar', hint: 'Fica parado e pula para o próximo valor.' },
+];
+
+export const EASE_LABEL: Record<Easing, string> = {
+  ...(Object.fromEntries(CURVE_PRESETS.map((p) => [p.ease, p.label])) as Record<Easing, string>),
+  custom: 'Personalizada',
+};
+
+type EaseValue = { ease: Easing; curve?: Curve };
+
+/** Pontos (x, y) da curva de 0 a 1, com o valor final (o ponto seguinte) no fim. */
+function samples(v: EaseValue, n = 48): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i <= n; i++) {
+    const x = i / n;
+    out.push([x, i === n ? (v.ease === 'hold' ? 0 : 1) : easeAt(v.ease, x, v.curve)]);
+  }
+  out.push([1, 1]);
+  return out;
+}
+
+/** Desenho pequeno da curva (na galeria e no botão). */
+export function CurveIcon({ value, w = 60, h = 38 }: { value: EaseValue; w?: number; h?: number }) {
+  const lo = -0.5;
+  const hi = 1.5;
+  const px = 4;
+  const X = (x: number) => px + x * (w - px * 2);
+  const Y = (y: number) => h - 2 - ((y - lo) / (hi - lo)) * (h - 4);
+  return (
+    <svg className="curve-icon" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden>
+      <line className="base" x1={X(0)} x2={X(1)} y1={Y(0)} y2={Y(0)} />
+      <line className="base" x1={X(0)} x2={X(1)} y1={Y(1)} y2={Y(1)} />
+      <polyline points={samples(value).map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(' ')} />
+      <circle cx={X(0)} cy={Y(0)} r={2} />
+      <circle cx={X(1)} cy={Y(1)} r={2} />
+    </svg>
+  );
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Editor da curva própria: o trecho vai do ponto (embaixo, à esquerda) ao seguinte (em cima, à direita).
+ * A bolinha do começo diz como a animação sai do ponto; a do fim, como chega no seguinte. Acima da linha
+ * de cima passa do ponto; abaixo da de baixo, recua.
+ */
+export function CurveEditor({ value, onCommit }: { value: EaseValue; onCommit: (c: Curve) => void }) {
+  const W = 248;
+  const H = 196;
+  const lo = -0.7;
+  const hi = 1.7;
+  const pad = 18;
+  const X = (x: number) => pad + x * (W - pad * 2);
+  const Y = (y: number) => H - 8 - ((y - lo) / (hi - lo)) * (H - 16);
+  const [live, setLive] = useState<{ which: 0 | 1; c: Curve } | null>(null);
+  const svg = useRef<SVGSVGElement>(null);
+  const c = live?.c ?? handlesOf(value);
+  const shown: EaseValue = live ? { ease: 'custom', curve: live.c } : value;
+  const at = (e: React.PointerEvent): [number, number] => {
+    const r = svg.current!.getBoundingClientRect();
+    const sx = ((e.clientX - r.left) / r.width) * W;
+    const sy = ((e.clientY - r.top) / r.height) * H;
+    const x = Math.min(1, Math.max(0, (sx - pad) / (W - pad * 2)));
+    const y = Math.min(Math.min(hi, CURVE_Y_MAX), Math.max(Math.max(lo, CURVE_Y_MIN), lo + ((H - 8 - sy) / (H - 16)) * (hi - lo)));
+    return [round2(x), round2(y)];
+  };
+  const handle = (which: 0 | 1) => {
+    const hx = which === 0 ? c[0] : c[2];
+    const hy = which === 0 ? c[1] : c[3];
+    return (
+      <g key={which}>
+        <line className="arm" x1={X(which)} y1={Y(which)} x2={X(hx)} y2={Y(hy)} />
+        <circle
+          className={`knob ${live?.which === which ? 'on' : ''}`}
+          cx={X(hx)}
+          cy={Y(hy)}
+          r={8}
+          data-testid={which === 0 ? 'curve-handle-start' : 'curve-handle-end'}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            (e.currentTarget as Element).setPointerCapture(e.pointerId);
+            setLive({ which, c: [...c] as Curve });
+          }}
+          onPointerMove={(e) => {
+            if (!live || live.which !== which) return;
+            const [x, y] = at(e);
+            const n = [...live.c] as Curve;
+            if (which === 0) (n[0] = x), (n[1] = y);
+            else (n[2] = x), (n[3] = y);
+            setLive({ which, c: n });
+          }}
+          onPointerUp={() => {
+            if (live) onCommit(live.c);
+            setLive(null);
+          }}
+        />
+      </g>
+    );
+  };
+  return (
+    <div className="curve-editor">
+      <svg ref={svg} width={W} height={H} viewBox={`0 0 ${W} ${H}`} data-testid="curve-editor">
+        <rect className="box" x={X(0)} y={Y(1)} width={X(1) - X(0)} height={Y(0) - Y(1)} />
+        <text className="lbl" x={X(1)} y={Y(1) - 6} textAnchor="end">
+          fim
+        </text>
+        <text className="lbl" x={X(0)} y={Y(0) + 14}>
+          começo
+        </text>
+        <polyline className="curve" points={samples(shown, 80).map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(' ')} />
+        <circle className="end" cx={X(0)} cy={Y(0)} r={4} />
+        <circle className="end" cx={X(1)} cy={Y(1)} r={4} />
+        {handle(0)}
+        {handle(1)}
+      </svg>
+      <p className="hint">A curva vai do ponto (começo) até o próximo (fim). Arraste as bolinhas amarelas: a da esquerda muda o começo e a da direita a chegada. Acima da linha de cima a animação passa do ponto; abaixo da de baixo, recua.</p>
+    </div>
+  );
+}
+
+/**
+ * Botão com a curva atual que abre a galeria e o editor. `onPick` aplica uma curva pronta e `onCurve` a
+ * curva própria (cada um é um passo de desfazer).
+ */
+export function CurvePicker({
+  value,
+  onPick,
+  onCurve,
+  scope,
+  up = false,
+  inline = false,
+  disabled = false,
+}: {
+  value: EaseValue;
+  onPick: (e: Easing, label: string) => void;
+  onCurve: (c: Curve) => void;
+  /** Para quem vale: "o ponto escolhido" ou "todos os pontos da camada". */
+  scope: string;
+  up?: boolean;
+  /** Abre embaixo do botão, no fluxo do painel (no painel estreito da tela Editar), sem fechar ao clicar fora. */
+  inline?: boolean;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open || inline) return;
+    const down = (e: PointerEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('keydown', key, true);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('keydown', key, true);
+    };
+  }, [open, inline]);
+  return (
+    <div className="curve-picker" ref={box}>
+      <button className={`curve-btn ${open ? 'on' : ''}`} disabled={disabled} onClick={() => setOpen(!open)} data-testid="curve-picker" title="Curvas prontas e editar a curva">
+        <CurveIcon value={value} w={40} h={22} />
+        <span>{EASE_LABEL[value.ease]}</span>
+        <span className="caret">▾</span>
+      </button>
+      {open && (
+        <div className={`curve-pop ${up ? 'up' : ''} ${inline ? 'inline' : ''}`} data-testid="curve-pop">
+          <div className="curve-pop-head">
+            <strong>Curva</strong>
+            <span className="hint">vale para {scope}</span>
+            <button className="btn ghost small" onClick={() => setOpen(false)} aria-label="Fechar">
+              ✕
+            </button>
+          </div>
+          <div className="curve-pop-body">
+            <div className="curve-grid">
+              {CURVE_PRESETS.map((p) => (
+                <button key={p.ease} className={`curve-tile ${value.ease === p.ease ? 'on' : ''}`} title={p.hint} onClick={() => onPick(p.ease, p.label)} data-testid={`ease-${p.ease}`}>
+                  <CurveIcon value={{ ease: p.ease }} />
+                  <span>{p.label}</span>
+                </button>
+              ))}
+            </div>
+            <CurveEditor value={value} onCommit={onCurve} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
