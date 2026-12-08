@@ -1,0 +1,166 @@
+// Rastreio (tracking) no painel da máscara de um vídeo: a máscara marca o objeto, "Rastrear" acha ele em todos os
+// quadros do clipe (em segundo plano, com andamento e cancelar) e a máscara passa a andar junto. Depois, um título,
+// imagem ou forma pode seguir o mesmo objeto, ou um texto novo já nasce seguindo. Tudo vira pontos de animação
+// comuns (grupo "Rastreio"), que dá para ajustar um a um na linha do tempo e no gráfico.
+
+import { type Clip, type Layer3DClip, type VideoClip, findClip, newId } from '../core/model';
+import { followCandidates, objectOnScreen } from '../core/tracking';
+import type { Op } from '../core/operations';
+import { round } from '../core/time';
+import { session } from './store';
+import { type TrackJob, coveredRange, tracking, useTracking } from './tracking';
+import { run, showToast } from './ui';
+
+/** 0:03,4 */
+export function clock(s: number): string {
+  const t = Math.max(0, s);
+  const m = Math.floor(t / 60);
+  const r = t - m * 60;
+  return `${m}:${r < 10 ? '0' : ''}${r.toFixed(1).replace('.', ',')}`;
+}
+
+const layerName = (c: Clip): string => {
+  if (c.kind === 'title') return `Título “${c.text.length > 18 ? `${c.text.slice(0, 18)}…` : c.text}”`;
+  if (c.kind === 'image') return `Imagem${c.name ? ` ${c.name}` : ''}`;
+  if (c.kind === 'shape') return 'Forma';
+  return c.kind;
+};
+
+/** Faz a máscara do vídeo (ou outra camada) seguir o objeto do rastreio pronto. */
+function follow(job: TrackJob, target: string, label: string): boolean {
+  return run([{ op: 'followTrack', trackId: job.id, clipId: job.clipId, target }], label);
+}
+
+/** Um texto novo em cima do objeto, no trecho em que ele foi seguido, já andando junto. */
+function addFollowingText(job: TrackJob): void {
+  const p = session.view;
+  const v = findClip(p, job.clipId);
+  if (!v || v.kind !== 'video' || !job.track) return;
+  const range = coveredRange(v, job.track);
+  if (!range) return;
+  const start = round(range.start);
+  const duration = round(Math.max(0.1, range.end - range.start));
+  // A posição no quadro marcado (ou no começo do trecho, se ele ficou de fora).
+  const anchorT = Math.min(range.end, Math.max(range.start, v.start + (job.track.t0 - v.in)));
+  const pos = objectOnScreen(p, v, job.track, anchorT);
+  if (!pos) return;
+  const W = p.settings.width;
+  const H = p.settings.height;
+  const gap = pos.h / 2 + (60 * H) / 1080;
+  // Em cima do objeto; se não cabe, embaixo.
+  const y = pos.y - gap > H * 0.08 ? pos.y - gap : pos.y + gap;
+  const id = newId('ttl');
+  const ops: Op[] = [
+    { op: 'addClip', clip: { kind: 'title', id, start, duration, text: 'TEXTO' } },
+    { op: 'setProperty', clipId: id, prop: 'x', value: Math.round(pos.x - W / 2) },
+    { op: 'setProperty', clipId: id, prop: 'y', value: Math.round(y - H / 2) },
+    { op: 'followTrack', trackId: job.id, clipId: v.id, target: id },
+  ];
+  if (run(ops, 'Texto seguindo o objeto')) session.setSelection({ clipIds: [id] });
+}
+
+export function TrackingBox({ clip: c, time }: { clip: Layer3DClip & { kind: 'video' }; time: number }) {
+  useTracking();
+  const job = tracking.forClip(c.id);
+  const start = () => {
+    const r = tracking.start(session.view, c.id, time);
+    if ('error' in r) {
+      showToast(r.error, true);
+      return;
+    }
+    // Pronto: a máscara já passa a seguir o objeto (um passo do desfazer).
+    void r.finished.then((j) => {
+      if (j.state !== 'done') return;
+      const v = findClip(session.view, j.clipId);
+      if (v && (v as { mask?: unknown }).mask) follow(j, 'mask', 'Máscara seguindo o objeto');
+    });
+  };
+  const video = c as unknown as VideoClip;
+  return (
+    <div className="track-box" data-testid="track-box">
+      <h4 style={{ margin: '12px 0 6px', fontSize: 12, color: 'var(--muted)' }}>SEGUIR UM OBJETO</h4>
+      {!job || job.state === 'cancelled' ? (
+        <>
+          <button className="btn small primary" onClick={start} data-testid="track-start">
+            Rastrear o objeto
+          </button>
+          <p className="hint">Ponha a máscara no objeto e clique: ela anda junto com ele.</p>
+        </>
+      ) : job.state === 'running' ? (
+        <>
+          <div className="progress" style={{ margin: '6px 0' }} data-testid="track-progress">
+            <div style={{ width: `${Math.round(job.done * 100)}%` }} />
+          </div>
+          <div className="row" style={{ alignItems: 'center', gap: 8 }}>
+            <span className="hint" style={{ margin: 0 }}>
+              Rastreando… {Math.round(job.done * 100)}%
+            </span>
+            <button className="btn small" onClick={() => tracking.cancel(job.id)} data-testid="track-cancel">
+              Cancelar
+            </button>
+          </div>
+        </>
+      ) : job.state === 'error' ? (
+        <>
+          <p className="hint" style={{ color: 'var(--danger, #ff6b6b)' }} data-testid="track-error">
+            {job.message}
+          </p>
+          <button className="btn small" onClick={start} data-testid="track-start">
+            Rastrear de novo
+          </button>
+        </>
+      ) : (
+        <TrackDone job={job} video={video} onRedo={start} />
+      )}
+    </div>
+  );
+}
+
+function TrackDone({ job, video, onRedo }: { job: TrackJob; video: VideoClip; onRedo: () => void }) {
+  const tr = job.track!;
+  const range = coveredRange(video, tr);
+  const toTl = (src: number) => video.start + (src - video.in);
+  const p = session.view;
+  const candidates = followCandidates(p, video);
+  const followers = new Set(
+    p.clips.filter((l) => Object.entries(l.props).some(([k, v]) => (k === 'x' || k === 'y' || k === 'maskX') && !!v?.keyframes.some((kf) => kf.group === 'rastreio'))).map((l) => l.id),
+  );
+  return (
+    <>
+      <p className="hint" data-testid="track-result">
+        {range ? `Seguido de ${clock(range.start)} a ${clock(range.end)}.` : 'O objeto não aparece neste trecho.'}
+        {tr.lostBefore !== undefined ? ` Some antes de ${clock(toTl(tr.lostBefore))}.` : ''}
+        {tr.lostAfter !== undefined ? ` Some depois de ${clock(toTl(tr.lostAfter))}.` : ''}
+      </p>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+        <button className={`btn small ${followers.has(video.id) ? 'on' : ''}`} onClick={() => follow(job, 'mask', 'Máscara seguindo o objeto')} data-testid="track-follow-mask">
+          {followers.has(video.id) ? 'Máscara seguindo' : 'Máscara segue'}
+        </button>
+        <button className="btn small" onClick={() => addFollowingText(job)} data-testid="track-add-text">
+          + Texto que segue
+        </button>
+        <button className="btn small" onClick={onRedo} title="Rastreia de novo a partir da máscara neste quadro" data-testid="track-redo">
+          Rastrear de novo
+        </button>
+      </div>
+      {candidates.length > 0 && (
+        <div className="field" style={{ marginTop: 6 }}>
+          <label>Seguir junto</label>
+          <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+            {candidates.map((l) => (
+              <button
+                key={l.id}
+                className={`btn small ${followers.has(l.id) ? 'on' : ''}`}
+                title="A camada anda junto com o objeto (a partir de onde está agora)"
+                onClick={() => follow(job, l.id, 'Camada seguindo o objeto')}
+                data-testid={`track-follow-${l.id}`}
+              >
+                {layerName(l)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

@@ -56,7 +56,9 @@ import {
 import { COLOR_PROPS, isColorProp } from './color/grade';
 import { isBuiltinLook, LOOKS } from './color/looks';
 import { latticeOk } from './color/cube';
+import { type ClipMask, isMaskKind, isMaskProp, MASK_PROPS, MASK_SHAPES, MASK_TEMPLATES, type MaskProp, type MaskShape } from './mask';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
+import { type FollowTarget, followOps, trackStore } from './tracking';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, sameGroup } from './keyframes';
 import { defaultProps, evalProp, isSpaceProp, keyframeGroups, propDef, sortedKeyframes } from './properties';
 import { MAX_RANGES, type TimeRange, planRemoveRanges, trimRipple } from './ripple';
@@ -97,6 +99,8 @@ export type ClipChanges = {
   solid?: Partial<Solid3D> | null;
   /** Forma: tipo, largura, altura, cantos e cor. */
   shape?: Partial<ShapeSpec>;
+  /** Máscara: a forma e o inverter (null tira a máscara e os números dela). */
+  mask?: Partial<ClipMask> | null;
 };
 
 export type AnimationPreset =
@@ -135,14 +139,22 @@ export type AnimationPreset =
   | 'flyOut'
   | 'turntable'
   | 'pushIn'
-  | 'orbit';
+  | 'orbit'
+  | 'maskRevealRight'
+  | 'maskRevealLeft'
+  | 'maskRevealUp'
+  | 'maskRevealDown'
+  | 'maskOpen'
+  | 'maskWipeRight'
+  | 'maskWipeLeft'
+  | 'maskClose';
 
 export interface AnimationPresetDef {
   name: AnimationPreset;
   label: string;
   kind: 'in' | 'out' | 'span';
-  /** Só para camada 3D ('3d') ou só para câmera ('camera'). */
-  needs?: '3d' | 'camera';
+  /** Só para camada 3D ('3d'), só para câmera ('camera') ou só para camada com máscara ('mask'). */
+  needs?: '3d' | 'camera' | 'mask';
   /** Duração padrão (s) de uma entrada ou saída (sem: 0,6). */
   dur?: number;
   /** Suavização padrão (sem: desacelerar na entrada, acelerar na saída). */
@@ -193,16 +205,47 @@ export const ANIMATION_PRESETS: AnimationPresetDef[] = [
   // Câmera.
   { name: 'pushIn', label: 'Câmera aproxima', kind: 'span', needs: 'camera', ease: 'easeInOut' },
   { name: 'orbit', label: 'Câmera gira em volta', kind: 'span', needs: 'camera', ease: 'easeInOut' },
+  // Máscara (a camada aparece ou some pela máscara; a forma e o lugar dela não mudam no fim).
+  { name: 'maskRevealRight', label: 'Revelar →', kind: 'in', needs: 'mask', dur: 0.8, ease: 'easeInOut', hint: 'A máscara abre da esquerda para a direita.' },
+  { name: 'maskRevealLeft', label: 'Revelar ←', kind: 'in', needs: 'mask', dur: 0.8, ease: 'easeInOut', hint: 'A máscara abre da direita para a esquerda.' },
+  { name: 'maskRevealUp', label: 'Revelar ↑', kind: 'in', needs: 'mask', dur: 0.8, ease: 'easeInOut', hint: 'A máscara abre de baixo para cima.' },
+  { name: 'maskRevealDown', label: 'Revelar ↓', kind: 'in', needs: 'mask', dur: 0.8, ease: 'easeInOut', hint: 'A máscara abre de cima para baixo.' },
+  { name: 'maskOpen', label: 'Abrir do meio', kind: 'in', needs: 'mask', dur: 0.8, ease: 'easeOut', hint: 'A máscara cresce do meio até o tamanho dela.' },
+  { name: 'maskWipeRight', label: 'Esconder →', kind: 'out', needs: 'mask', dur: 0.7, ease: 'easeInOut', hint: 'A máscara fecha andando para a direita.' },
+  { name: 'maskWipeLeft', label: 'Esconder ←', kind: 'out', needs: 'mask', dur: 0.7, ease: 'easeInOut', hint: 'A máscara fecha andando para a esquerda.' },
+  { name: 'maskClose', label: 'Fechar no meio', kind: 'out', needs: 'mask', dur: 0.7, ease: 'easeIn', hint: 'A máscara encolhe até sumir no meio.' },
 ];
 
 /** Presets que valem para legendas (a legenda tem posição fixa). */
 export const CAPTION_PRESETS: AnimationPreset[] = ['fadeIn', 'fadeOut'];
 
-/** As animações prontas que este clipe aceita (as do 3D só com o 3D ligado; a câmera só as dela). */
+/** As animações prontas que este clipe aceita (as do 3D só com o 3D ligado; a câmera só as dela; as da máscara ficam na seção Máscara). */
 export function presetsFor(c: Clip): AnimationPresetDef[] {
   if (c.kind === 'camera') return ANIMATION_PRESETS.filter((p) => p.needs === 'camera');
   if (c.kind === 'caption') return ANIMATION_PRESETS.filter((p) => CAPTION_PRESETS.includes(p.name));
   return ANIMATION_PRESETS.filter((p) => !p.needs || (p.needs === '3d' && is3D(c)));
+}
+
+/** As animações da máscara (só para camada com máscara). */
+export function maskPresetsFor(c: Clip): AnimationPresetDef[] {
+  return (c as { mask?: ClipMask }).mask && isMaskKind(c.kind) ? ANIMATION_PRESETS.filter((p) => p.needs === 'mask') : [];
+}
+
+/** Proporção (largura ÷ altura) do plano de uma camada, para as máscaras prontas (o texto é uma estimativa). */
+export function planeAspect(p: Project, c: Clip): number {
+  if (c.kind === 'video' || c.kind === 'image') {
+    const m = p.media.find((x) => x.id === c.mediaId);
+    if (m && m.width > 0 && m.height > 0) return m.width / m.height;
+    return p.settings.width / p.settings.height;
+  }
+  if (c.kind === 'shape') return c.shape.width / Math.max(1, c.shape.height);
+  if (c.kind === 'title' || c.kind === 'caption') {
+    const lines = c.text.split('\n');
+    const fs = c.style.fontSize;
+    const longest = Math.max(1, ...lines.map((l) => l.length));
+    return (longest * fs * 0.55 + fs * 0.9) / (lines.length * fs * 1.2 + fs * 0.4);
+  }
+  return p.settings.width / p.settings.height;
 }
 
 export type NewClipSpec = {
@@ -218,6 +261,8 @@ export type NewClipSpec = {
   preset?: CaptionPreset;
   /** Forma (kind "shape"): tipo, tamanho, cantos e cor. */
   shape?: Partial<ShapeSpec>;
+  /** Máscara (vídeo, título, imagem, forma). */
+  mask?: Partial<ClipMask>;
   /** Já no espaço 3D (vídeo, título, imagem, forma). */
   threeD?: boolean;
   /** Segue esta camada 3D ou câmera. */
@@ -292,6 +337,17 @@ export type Op =
    * na linha do tempo). `type` null tira a transição. Sem `duration`, fica a que já havia ou a padrão do tipo.
    */
   | { op: 'setTransition'; clipId?: string; at?: number; type: TransitionType | null; duration?: number; direction?: TransitionDirection }
+  /**
+   * Macro da máscara: põe (ou muda) a máscara de um clipe com a forma, o inverter, um modelo pronto (`template`) e
+   * valores fixos (`set`, em % do clipe; um número com pontos de animação passa a valor fixo). `remove` tira.
+   */
+  | { op: 'setMask'; clipId: string; shape?: MaskShape; invert?: boolean; template?: string; set?: Partial<Record<MaskProp, number>>; remove?: boolean }
+  /**
+   * Macro do rastreio: faz `target` seguir o objeto rastreado (`trackId`, de track_object ou do botão Rastrear) no
+   * vídeo `clipId`: "mask" (a máscara do próprio vídeo) ou o id de um título, imagem ou forma que aparece junto. Vira
+   * pontos de animação comuns (x/y ou maskX/maskY, grupo "rastreio"), que a pessoa pode ajustar um a um.
+   */
+  | { op: 'followTrack'; trackId: string; clipId: string; target: FollowTarget }
   /** Macro: vira pontos de animação editáveis (setKeyframe) ao ser preparada. */
   | {
       op: 'animate';
@@ -328,10 +384,11 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 const CAPTION_PRESET_NAMES: CaptionPreset[] = ['padrao', 'caixa', 'destaque'];
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['parentId', 'solid'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid'];
+const NULLABLE_KEYS = ['parentId', 'solid', 'mask'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask'];
+const MASK_KEYS = ['shape', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color'];
 const SOLID_KEYS = ['depth', 'bevel', 'material'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
@@ -358,6 +415,8 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setClipColor: ['clipId', 'set', 'curves', 'look', 'reset'],
   addLut: ['lut'],
   setTransition: ['clipId', 'at', 'type', 'duration', 'direction'],
+  setMask: ['clipId', 'shape', 'invert', 'template', 'set', 'remove'],
+  followTrack: ['trackId', 'clipId', 'target'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'group'],
 };
 
@@ -453,6 +512,17 @@ function validateSolid(v: unknown, push: (code: OpError['code'], m: string) => v
   if (so.material !== undefined && !MATERIALS_3D.includes(so.material as Solid3D['material'])) push('invalid_param', `solid.material: ${MATERIALS_3D.join(', ')}.`);
 }
 
+/** A máscara de um clipe novo ou mudado (null tira). */
+function validateMask(kind: ClipKind, v: unknown, push: (code: OpError['code'], m: string) => void): void {
+  if (v === undefined || v === null) return;
+  if (!isMaskKind(kind)) return push('invalid_param', 'mask (máscara) vale só para vídeo, título, imagem e forma.');
+  if (!isObj(v)) return push('invalid_param', 'mask deve ser um objeto {shape?, invert?} ou null.');
+  for (const k of Object.keys(v)) if (!MASK_KEYS.includes(k)) push('invalid_param', `mask.${k} não existe (use shape e invert; os números são as props maskX, maskY, maskW, maskH, maskRadius e maskFeather).`);
+  const m = v as Record<string, unknown>;
+  if (m.shape !== undefined && !MASK_SHAPES.includes(m.shape as MaskShape)) push('invalid_param', `mask.shape: ${MASK_SHAPES.join(' ou ')}.`);
+  if (m.invert !== undefined && typeof m.invert !== 'boolean') push('invalid_param', 'mask.invert deve ser true ou false.');
+}
+
 /** threeD, parentId e solid de um clipe novo ou mudado (`c` é o clipe; num clipe novo, o tipo e o id dele). */
 function validate3dFields(
   p: Project,
@@ -541,6 +611,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (!tr) push('target_not_found', 'Não há faixa para esse tipo de clipe.');
       else if (tr.locked) push('locked', `A faixa "${tr.name}" está travada.`);
       validate3dFields(p, { kind: c.kind }, c, push);
+      validateMask(c.kind, c.mask, push);
       if (c.shape !== undefined && c.kind !== 'shape') push('invalid_param', 'shape vale só para kind "shape".');
       if (c.kind === 'image' || c.kind === 'shape' || c.kind === 'camera') {
         if (c.text !== undefined || c.style !== undefined || c.preset !== undefined || c.in !== undefined) push('invalid_param', `text, style, preset e in não valem para ${c.kind}.`);
@@ -589,6 +660,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (e.length) break;
       const ch = o.set;
       validate3dFields(p, c, ch, push);
+      validateMask(c.kind, ch.mask, push);
       if (ch.shape !== undefined) {
         if (c.kind !== 'shape') push('invalid_param', 'shape vale só para forma.');
         else validateShape(ch.shape, push);
@@ -786,6 +858,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (c.kind === 'camera' && pr.needs !== 'camera')
           push('invalid_param', `A câmera aceita ${ANIMATION_PRESETS.filter((x) => x.needs === 'camera').map((x) => x.name).join(', ')}.`);
         if (pr.needs === 'camera' && c.kind !== 'camera') push('invalid_param', `${o.preset} é da câmera (crie uma com addClip kind "camera").`);
+        if (pr.needs === 'mask' && !(isMaskKind(c.kind) && (c as Layer3DClip).mask))
+          push('invalid_param', `${o.preset} é uma animação da máscara: ponha antes uma máscara ({"op":"setMask","clipId":"${c.id}","shape":"rect"}).`);
         if (pr.needs === '3d' && c.kind !== 'camera' && !(c as Layer3DClip).threeD)
           push('invalid_param', `${o.preset} é uma animação 3D: ligue antes o 3D da camada ({"op":"updateClip","clipId":"${c.id}","set":{"threeD":true}}).`);
         if (o.start !== undefined && (!isNum(o.start) || o.start < -EPS)) push('out_of_range', 'start deve ser um número ≥ 0.');
@@ -901,6 +975,63 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         else if (!transitionDef(o.type)!.directional)
           push('invalid_param', `direction só vale para ${TRANSITIONS.filter((d) => d.directional).map((d) => d.id).join(', ')}.`);
       }
+      break;
+    }
+    case 'setMask': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (!isMaskKind(c.kind)) {
+        push('invalid_param', 'Máscara vale só para vídeo, título, imagem e forma (a legenda fica sempre inteira).');
+        break;
+      }
+      if (o.remove !== undefined && o.remove !== true) push('invalid_param', 'remove deve ser true (ou omitido).');
+      if (o.remove && (o.shape !== undefined || o.invert !== undefined || o.template !== undefined || o.set !== undefined)) push('invalid_param', 'remove tira a máscara: não mande outros campos junto.');
+      if (o.remove && !(c as { mask?: ClipMask }).mask) push('target_not_found', 'Este clipe não tem máscara.');
+      validateMask(c.kind, { ...(o.shape !== undefined ? { shape: o.shape } : {}), ...(o.invert !== undefined ? { invert: o.invert } : {}) }, push);
+      if (o.template !== undefined && !MASK_TEMPLATES.some((m) => m.id === o.template)) push('invalid_param', `template: ${MASK_TEMPLATES.map((m) => m.id).join(', ')}.`);
+      if (o.set !== undefined) {
+        if (!isObj(o.set)) push('invalid_param', 'set deve ser um objeto {maskX?, maskY?, maskW?, maskH?, maskRadius?, maskFeather?}.');
+        else
+          for (const [k, v] of Object.entries(o.set)) {
+            const d = propDef(k);
+            if (!isMaskProp(k) || !d) push('invalid_param', `set.${k} não existe (use ${MASK_PROPS.join(', ')}).`);
+            else if (!isNum(v)) push('invalid_param', `set.${k} deve ser um número.`);
+            else if (v < d.min - EPS || v > d.max + EPS) push('out_of_range', `${k} vai de ${d.min} a ${d.max}.`);
+          }
+      }
+      break;
+    }
+    case 'followTrack': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (c.kind !== 'video') {
+        push('invalid_param', 'clipId é o vídeo em que o objeto foi rastreado.');
+        break;
+      }
+      const tr = isStr(o.trackId) ? trackStore.get(o.trackId) : undefined;
+      if (!tr) {
+        push('target_not_found', `Rastreio "${String(o.trackId)}" não encontrado: rastreie de novo (track_object).`);
+        break;
+      }
+      if (tr.mediaId !== c.mediaId) {
+        push('invalid_param', 'Este rastreio foi feito em outro vídeo.');
+        break;
+      }
+      if (!isStr(o.target) || !o.target) {
+        push('invalid_param', 'target: "mask" (a máscara do vídeo) ou o id de um título, imagem ou forma.');
+        break;
+      }
+      if (o.target === 'mask') {
+        if (!(c as { mask?: ClipMask }).mask) push('invalid_param', `O vídeo não tem máscara: ponha uma antes ({"op":"setMask","clipId":"${c.id}","template":"circle"}).`);
+        else if (is3D(c)) push('invalid_param', 'Com o 3D ligado, a máscara não segue o objeto (desligue o 3D do vídeo).');
+      } else {
+        const l = findClip(p, o.target);
+        if (!l) push('target_not_found', `Camada ${o.target} não encontrada.`);
+        else if (!(l.kind === 'title' || l.kind === 'image' || l.kind === 'shape')) push('invalid_param', 'Só título, imagem ou forma seguem o objeto (ou "mask").');
+        else if (l.start >= c.start + c.duration - EPS || l.start + l.duration <= c.start + EPS) push('invalid_param', 'A camada não aparece junto com o vídeo.');
+        else if (is3D(l)) push('invalid_param', 'Uma camada 3D não segue o objeto: desligue o 3D dela.');
+      }
+      if (!e.length && !followOps(p, c, tr, o.target).length) push('invalid_param', 'O rastreio não cobre o trecho em que a camada aparece.');
       break;
     }
     case 'renameProject':
@@ -1028,6 +1159,27 @@ export function expandOp(p: Project, o: Op): Op[] {
       return prim;
     });
   }
+  if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target);
+  if (o.op === 'setMask') {
+    const c = findClip(p, o.clipId)!;
+    if (o.remove) return [{ op: 'updateClip', clipId: c.id, set: { mask: null } }];
+    const cur = (c as { mask?: ClipMask }).mask;
+    const tpl = o.template !== undefined ? MASK_TEMPLATES.find((m) => m.id === o.template) : undefined;
+    const shape = o.shape ?? tpl?.shape ?? cur?.shape ?? 'rect';
+    const invert = o.invert ?? (tpl ? tpl.invert === true : cur?.invert === true);
+    const values: Partial<Record<MaskProp, number>> = {};
+    // Um modelo começa da máscara de repouso (o que ele não diz volta ao padrão); sem modelo, só muda o que veio.
+    if (tpl) for (const k of MASK_PROPS) values[k] = propDef(k)!.default;
+    else if (!cur) for (const k of ['maskW', 'maskH'] as const) values[k] = propDef(k)!.default;
+    Object.assign(values, tpl?.values(planeAspect(p, c)) ?? {}, o.set ?? {});
+    const ops: Op[] = [{ op: 'updateClip', clipId: c.id, set: { mask: { shape, invert } } }];
+    for (const [k, v] of Object.entries(values) as [MaskProp, number][]) {
+      const d = propDef(k)!;
+      if (c.props[k]?.keyframes.length) ops.push({ op: 'clearKeyframes', clipId: c.id, prop: k });
+      ops.push({ op: 'setProperty', clipId: c.id, prop: k, value: Math.min(d.max, Math.max(d.min, Math.round(v * 100) / 100)) });
+    }
+    return ops;
+  }
   if (o.op === 'trimClip') {
     const c = findClip(p, o.clipId)!;
     if (o.ripple === false || c.kind !== 'video') return [{ ...o, ripple: false }];
@@ -1038,7 +1190,9 @@ export function expandOp(p: Project, o: Op): Op[] {
   const c = findClip(p, o.clipId)!;
   const pr = ANIMATION_PRESETS.find((x) => x.name === o.preset)!;
   const { start, end, kind } = animateRange(c, o);
-  const group = o.group ?? (kind === 'in' ? 'entrada' : kind === 'out' ? 'saida' : o.preset);
+  // As da máscara têm grupos próprios: abrir a máscara e entrar (aparecer, subir...) podem andar juntos.
+  const maskish = pr.needs === 'mask';
+  const group = o.group ?? (kind === 'in' ? (maskish ? 'mascara-entrada' : 'entrada') : kind === 'out' ? (maskish ? 'mascara-saida' : 'saida') : o.preset);
   const easeIn: Easing = o.ease ?? pr.ease ?? 'easeOut';
   const easeOut: Easing = o.ease ?? pr.ease ?? 'easeIn';
   /**
@@ -1192,6 +1346,44 @@ export function expandOp(p: Project, o: Op): Op[] {
       kf('x', end, bx - W * 0.04, 'linear');
       break;
     // 3D: girar no eixo Y (como uma porta), virar no X, vir de longe ou ir para longe em Z.
+    case 'maskRevealRight':
+    case 'maskRevealLeft':
+    case 'maskRevealUp':
+    case 'maskRevealDown':
+    case 'maskOpen':
+    case 'maskWipeRight':
+    case 'maskWipeLeft':
+    case 'maskClose': {
+      // A máscara abre (ou fecha) a partir do tamanho e do lugar de repouso dela; nas que andam, uma borda fica parada.
+      const mx = base('maskX');
+      const my = base('maskY');
+      const mw = base('maskW');
+      const mh = base('maskH');
+      const horiz = o.preset === 'maskRevealRight' || o.preset === 'maskRevealLeft' || o.preset === 'maskWipeRight' || o.preset === 'maskWipeLeft';
+      const vert = o.preset === 'maskRevealUp' || o.preset === 'maskRevealDown';
+      // Onde fica a borda parada (em % do plano, a partir do centro).
+      const fixed =
+        o.preset === 'maskRevealRight' || o.preset === 'maskWipeLeft'
+          ? mx - mw / 2
+          : o.preset === 'maskRevealLeft' || o.preset === 'maskWipeRight'
+            ? mx + mw / 2
+            : o.preset === 'maskRevealUp'
+              ? my + mh / 2
+              : my - mh / 2;
+      const opening = pr.kind === 'in';
+      const pair = (prop: string, closed: number, open: number) => (opening ? inOut(prop, closed, open) : inOut(prop, open, closed));
+      if (horiz) {
+        pair('maskW', 0, mw);
+        pair('maskX', fixed, mx);
+      } else if (vert) {
+        pair('maskH', 0, mh);
+        pair('maskY', fixed, my);
+      } else {
+        pair('maskW', 0, mw);
+        pair('maskH', 0, mh);
+      }
+      break;
+    }
     case 'spinIn':
       inOut('rotY', base('rotY') - 90, base('rotY'));
       inOut('opacity', 0, bo);
@@ -1246,6 +1438,18 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
     else c.solid = roundSolid(normalizeSolid({ ...(c.solid ?? DEFAULT_SOLID), ...s.solid })!);
   }
   if (s.shape && c.kind === 'shape') c.shape = roundShape(normalizeShape({ ...c.shape, ...s.shape }));
+  if (s.mask !== undefined && isMaskKind(c.kind)) {
+    const l = c as Layer3DClip;
+    if (s.mask === null) {
+      // Sem máscara, os números dela também saem (não ficam pontos de animação órfãos).
+      delete l.mask;
+      for (const k of MASK_PROPS) delete l.props[k];
+    } else {
+      const shape = s.mask.shape ?? l.mask?.shape ?? 'rect';
+      const invert = s.mask.invert ?? l.mask?.invert === true;
+      l.mask = { shape, ...(invert ? { invert: true } : {}) };
+    }
+  }
 }
 
 const roundSolid = (v: Solid3D): Solid3D => ({ depth: Math.round(v.depth * 10) / 10, bevel: Math.round(v.bevel * 10) / 10, material: v.material });
@@ -1274,7 +1478,11 @@ function applyPrimitive(p: Project, o: Op): void {
         props: defaultProps(s.kind),
       };
       let clip: Clip;
-      const l3d = { ...(s.threeD ? { threeD: true } : {}), ...(s.parentId ? { parentId: s.parentId } : {}) };
+      const l3d = {
+        ...(s.threeD ? { threeD: true } : {}),
+        ...(s.parentId ? { parentId: s.parentId } : {}),
+        ...(s.mask && isMaskKind(s.kind) ? { mask: { shape: s.mask.shape ?? 'rect', ...(s.mask.invert ? { invert: true } : {}) } as ClipMask } : {}),
+      };
       const dur = () => round(s.duration ?? defaultLayerDuration(p, s.kind, base.start));
       if (s.kind === 'image') {
         const m = p.media.find((x) => x.id === s.mediaId)!;
@@ -1643,6 +1851,7 @@ export function describeOp(o: Op): string {
       if (o.set.parentId !== undefined && Object.keys(o.set).length === 1) return o.set.parentId ? 'Seguir camada' : 'Soltar camada';
       if (o.set.solid !== undefined) return 'Volume 3D';
       if (o.set.shape !== undefined) return 'Editar forma';
+      if (o.set.mask !== undefined) return o.set.mask === null ? 'Tirar a máscara' : 'Máscara';
       return 'Editar clipe';
     case 'trimClip':
       return o.edge === 'start' ? 'Aparar início' : 'Aparar fim';
@@ -1683,6 +1892,12 @@ export function describeOp(o: Op): string {
       return `Importar LUT ${o.lut.name}`;
     case 'setTransition':
       return o.type === null ? 'Tirar transição' : `Transição ${o.duration !== undefined ? transitionLabel({ type: o.type, duration: o.duration, direction: o.direction }) : (transitionDef(o.type)?.label ?? o.type)}`;
+    case 'followTrack':
+      return o.target === 'mask' ? 'Máscara seguindo o objeto' : 'Camada seguindo o objeto';
+    case 'setMask':
+      if (o.remove) return 'Tirar a máscara';
+      if (o.template) return `Máscara: ${MASK_TEMPLATES.find((m) => m.id === o.template)?.label ?? o.template}`;
+      return 'Máscara';
     case 'renameProject':
       return 'Renomear projeto';
     case 'setCanvas':

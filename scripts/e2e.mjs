@@ -2857,6 +2857,200 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
+// ---------- Máscaras e rastreio (tela Editar): modelos, alças, prévia × MP4, placa de vídeo, rastrear e Claude ----------
+// Um quadrado com desenho (testsrc2 80x80) andando sobre um fundo liso: de (100, 140) a (300, 200) em 3 s, num 640x360.
+const trkVideo = join(out, 'rastreio quadrado.mp4');
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x2a3440:s=640x360:r=30:d=3', '-f', 'lavfi', '-i', 'testsrc2=s=80x80:r=30:d=3', '-filter_complex', "[0][1]overlay=x='100+t*200/3':y='140+t*20'", '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-t', '3', trkVideo]);
+// Um vídeo longo (60 s) para o cancelar pegar o rastreio no meio.
+const trkLong = join(out, 'rastreio longo.mp4');
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x2a3440:s=640x360:r=30:d=60', '-f', 'lavfi', '-i', 'testsrc2=s=80x80:r=30:d=60', '-filter_complex', "[0][1]overlay=x='100+mod(t*40\\,400)':y=140", '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-t', '60', trkLong]);
+// Centro do quadrado no instante t (px do quadro 640x360).
+const sq = (t) => ({ x: 140 + (t * 200) / 3, y: 180 + t * 20 });
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.luts = [];
+  p.settings = { width: 640, height: 360, fps: 30 };
+  d.session.load(p, null);
+});
+await ev((f) => window.__diretor.importPaths(f), [trkVideo, trkLong]);
+await ev(() => {
+  const s = window.__diretor.session;
+  const m = s.project.media.map((x) => x.id);
+  s.dispatch([...s.project.clips.map((c) => ({ op: 'removeClip', clipId: c.id })), { op: 'addClip', clip: { kind: 'video', id: 'mk1', mediaId: m[0], start: 0, in: 0, duration: 3 } }]);
+  s.setSelection({ clipIds: ['mk1'] });
+});
+await ev(() => window.__diretor.playback.seek(1));
+await settled();
+const mkSection = await page.waitForSelector('[data-testid=mask-section]', { timeout: 5000 }).then(() => true).catch(() => false);
+await page.click('[data-testid=mask-tpl-circle]').catch(() => undefined);
+await settled();
+const mkCircle = await ev(() => {
+  const c = window.__diretor.session.view.clips.find((x) => x.id === 'mk1');
+  return { mask: c.mask, w: c.props.maskW?.value, h: c.props.maskH?.value, overlay: !!document.querySelector('[data-testid=mask-overlay] [data-testid=mask-body]'), handles: document.querySelectorAll('[data-testid^=mask-handle-]').length };
+});
+await shot('mascara-1-circulo');
+// Círculo de verdade no quadro 16:9: a altura em % é a largura × 16/9.
+check('o modelo Círculo põe a máscara redonda e as alças aparecem na prévia', mkSection && mkCircle.mask?.shape === 'ellipse' && Math.abs(mkCircle.h - (mkCircle.w * 16) / 9) < 0.6 && mkCircle.overlay && mkCircle.handles === 4, JSON.stringify(mkCircle));
+
+// Arrastar a máscara na prévia move só a máscara (um passo de desfazer); a alça muda o tamanho.
+const mkBody = await page.locator('[data-testid=mask-body]').boundingBox();
+const mkX0 = await ev(() => window.__diretor.session.view.clips.find((x) => x.id === 'mk1').props.maskX?.value ?? 0);
+if (mkBody) {
+  await page.mouse.move(mkBody.x + mkBody.width / 2, mkBody.y + mkBody.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(mkBody.x + mkBody.width / 2 + 30, mkBody.y + mkBody.height / 2, { steps: 5 });
+  await page.mouse.move(mkBody.x + mkBody.width / 2 + 60, mkBody.y + mkBody.height / 2, { steps: 5 });
+  await page.mouse.up();
+}
+const mkMoved = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'mk1');
+  return { x: c.props.maskX.value, cx: c.props.x?.value ?? 0, label: s.past.at(-1)?.label };
+});
+check('arrastar a máscara na prévia move a máscara (o vídeo fica)', !!mkBody && mkMoved.x - mkX0 > 5 && mkMoved.cx === 0 && mkMoved.label === 'Mover a máscara', `${mkX0} → ${JSON.stringify(mkMoved)}`);
+
+// Buraco com borda suave (invertida): a prévia parada e o MP4 saem iguais.
+await ev(() => window.__diretor.session.dispatch([{ op: 'setMask', clipId: 'mk1', template: 'hole' }, { op: 'setMask', clipId: 'mk1', set: { maskW: 40, maskFeather: 30 } }]));
+await ev(() => window.__diretor.playback.seek(45 / 30));
+await settled();
+const mkPrev = join(out, 'mascara-previa.png');
+writeFileSync(mkPrev, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+const mkOut = join(out, 'mascara exportada.mp4');
+const mkExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), mkOut);
+const mkExpPng = join(out, 'mascara-exportada.png');
+if (mkExp?.ok !== false && existsSync(mkOut)) frameOf(mkOut, 45, mkExpPng);
+const mkDb = existsSync(mkExpPng) ? psnr(mkExpPng, mkPrev) : 0;
+const mkInk = await ev(() => {
+  // No meio do buraco fica preto; longe dele, o vídeo.
+  const c = document.querySelector('[data-testid=preview-canvas]');
+  const t = document.createElement('canvas');
+  t.width = 64;
+  t.height = 36;
+  const g = t.getContext('2d');
+  g.drawImage(c, 0, 0, 64, 36);
+  const px = (x, y) => Array.from(g.getImageData(x, y, 1, 1).data.slice(0, 3)).reduce((a, b) => a + b, 0);
+  return { mid: px(32, 18), corner: px(3, 3) };
+});
+check('máscara invertida com borda suave: o MP4 sai igual à prévia', mkDb > 30 && mkInk.mid < 30 && mkInk.corner > 60, `${mkDb.toFixed(1)} dB · ${JSON.stringify(mkInk)}`);
+// Tocando, o compositor da placa recorta igual.
+const mkBoth = await ev(() => window.__diretor.compareCompositors(1));
+if (mkBoth) {
+  const glPng = join(out, 'mascara-compositor-placa.png');
+  const cpuPng = join(out, 'mascara-compositor-canvas.png');
+  writeFileSync(glPng, Buffer.from(mkBoth.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(mkBoth.cpu.split(',')[1], 'base64'));
+  const db = psnr(glPng, cpuPng);
+  check('tocando, o compositor da placa recorta a máscara igual ao quadro parado', db > 33, `${db.toFixed(1)} dB`);
+} else skip('compositor da placa com máscara', 'sem WebGL neste sistema');
+
+// Animação pronta da máscara: Revelar → abre da esquerda para a direita no começo do clipe.
+await page.click('[data-testid=mask-remove]').catch(() => undefined);
+await page.click('[data-testid=mask-tpl-rect]').catch(() => undefined);
+await page.click('[data-testid=anim-maskRevealRight]').catch(() => undefined);
+const mkReveal = await ev(() => {
+  const c = window.__diretor.session.view.clips.find((x) => x.id === 'mk1');
+  return { w: c.props.maskW?.keyframes.map((k) => [k.t, k.v, k.group]), label: window.__diretor.session.past.at(-1)?.label };
+});
+check('a animação Revelar → da galeria da máscara vira pontos editáveis', mkReveal.w?.length === 2 && mkReveal.w[0][1] === 0 && mkReveal.w[0][2] === 'mascara-entrada', JSON.stringify(mkReveal));
+
+// ---- Rastrear: a máscara em volta do quadrado no segundo 1; o botão segue ele pelo clipe todo.
+const pct = (t) => ({ maskX: ((sq(t).x / 640 - 0.5) * 100).toFixed(2), maskY: ((sq(t).y / 360 - 0.5) * 100).toFixed(2) });
+await ev(() => window.__diretor.session.dispatch([{ op: 'setMask', clipId: 'mk1', remove: true }]));
+await ev((v) => window.__diretor.session.dispatch([{ op: 'setMask', clipId: 'mk1', template: 'rect', set: { maskX: v.x, maskY: v.y, maskW: 12.5, maskH: 22.2 } }]), { x: Number(pct(1).maskX), y: Number(pct(1).maskY) });
+await ev(() => window.__diretor.playback.seek(1));
+await settled();
+await page.click('[data-testid=track-start]').catch(() => undefined);
+const trkDone = await untilMs(() => ev(() => !!document.querySelector('[data-testid=track-result]')), 30_000);
+await untilMs(() => ev(() => !!window.__diretor.session.view.clips.find((x) => x.id === 'mk1').props.maskX?.keyframes.length), 3000);
+const trk = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'mk1');
+  const val = (prop, t) => {
+    const ks = c.props[prop].keyframes;
+    if (t <= ks[0].t) return ks[0].v;
+    for (let i = 1; i < ks.length; i++) if (t <= ks[i].t) return ks[i - 1].v + ((ks[i].v - ks[i - 1].v) * (t - ks[i - 1].t)) / (ks[i].t - ks[i - 1].t);
+    return ks.at(-1).v;
+  };
+  return { n: c.props.maskX.keyframes.length, group: c.props.maskX.keyframes[0].group, at: [0, 1, 2, 2.9].map((t) => [val('maskX', t), val('maskY', t)]), label: s.past.at(-1)?.label, text: document.querySelector('[data-testid=track-result]')?.textContent };
+});
+// O quadrado anda em linha reta: poucos pontos, perto do lugar certo (o overlay do ffmpeg põe o quadrado em pixel par: até ~1,7 px de degrau).
+const trkErr = Math.max(...[0, 1, 2, 2.9].map((t, i) => Math.max(Math.abs(trk.at[i][0] - Number(pct(t).maskX)) * 6.4, Math.abs(trk.at[i][1] - Number(pct(t).maskY)) * 3.6)));
+await ev(() => window.__diretor.playback.seek(2.5));
+await settled();
+await shot('rastreio-1-mascara-seguindo');
+check('Rastrear: a máscara segue o quadrado pelo clipe todo, com poucos pontos (grupo Rastreio)', trkDone && trk.n >= 2 && trk.n <= 8 && trk.group === 'rastreio' && trkErr < 2 && trk.label === 'Máscara seguindo o objeto', `erro máximo ${trkErr.toFixed(2)} px · ${trk.n} pontos · ${trk.text}`);
+
+// + Texto que segue: nasce em cima do quadrado e anda junto.
+await page.click('[data-testid=track-add-text]').catch(() => undefined);
+const trkText = await ev(() => {
+  const s = window.__diretor.session;
+  const t = s.view.clips.find((c) => c.kind === 'title');
+  if (!t) return null;
+  const ks = t.props.x?.keyframes ?? [];
+  return { start: t.start, dur: t.duration, x0: ks[0]?.v, x1: ks.at(-1)?.v, t1: ks.at(-1)?.t, y0: t.props.y?.keyframes[0]?.v, sel: s.selection.clipIds[0] === t.id, label: s.past.at(-1)?.label };
+});
+await ev(() => window.__diretor.playback.seek(2));
+await settled();
+await shot('rastreio-2-texto-seguindo');
+// O texto começa sobre o quadrado (x do centro = 140 − 320) e anda 200 px em 3 s, como ele.
+check(
+  '+ Texto que segue: o texto nasce em cima do objeto e anda junto (um passo de desfazer)',
+  !!trkText && Math.abs(trkText.x0 - (140 - 320)) < 2 && Math.abs(trkText.x1 - trkText.x0 - (trkText.t1 * 200) / 3) < 2 && trkText.y0 < sq(0).y - 180 && trkText.sel && trkText.label === 'Texto seguindo o objeto',
+  JSON.stringify(trkText),
+);
+
+// Cancelar no meio: o ffmpeg do rastreio para e nada muda no projeto.
+await ev(() => {
+  const s = window.__diretor.session;
+  const m = s.project.media.map((x) => x.id);
+  s.dispatch([{ op: 'addClip', clip: { kind: 'video', id: 'mk2', mediaId: m[1], start: 3, in: 0, duration: 60 } }, { op: 'setMask', clipId: 'mk2', template: 'rect', set: { maskX: -17.7, maskY: 5.6, maskW: 12.5, maskH: 22.2 } }]);
+  s.setSelection({ clipIds: ['mk2'] });
+});
+await ev(() => window.__diretor.playback.seek(3));
+await settled();
+const revBefore = await ev(() => window.__diretor.session.project.revision);
+await page.click('[data-testid=track-start]').catch(() => undefined);
+const sawProgress = await untilMs(() => ev(() => !!document.querySelector('[data-testid=track-progress]')), 5000);
+await untilMs(() => ev(() => (window.__diretor.tracking.running()[0]?.done ?? 0) > 0.02), 10_000);
+await shot('rastreio-3-andamento');
+await page.click('[data-testid=track-cancel]').catch(() => undefined);
+const trkStopped = await untilMs(async () => ffmpegRunning() === 0, 5000);
+const trkCancel = await ev(() => ({ state: window.__diretor.tracking.forClip('mk2')?.state, rev: window.__diretor.session.project.revision, start: !!document.querySelector('[data-testid=track-start]') }));
+check('rastreio longo: o andamento aparece e Cancelar para o ffmpeg sem mexer no projeto', sawProgress && trkStopped && trkCancel.state === 'cancelled' && trkCancel.rev === revBefore && trkCancel.start, JSON.stringify(trkCancel));
+
+// O Claude rastreia pela região que ele mesmo dá e propõe o título seguindo o quadrado, em rascunho.
+await ev(() => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: 'mk2' }, ...window.__diretor.session.project.clips.filter((c) => c.kind === 'title').map((c) => ({ op: 'removeClip', clipId: c.id })), { op: 'addClip', clip: { kind: 'title', id: 'mkT', text: 'PRODUTO', start: 0, duration: 3 } }, { op: 'setProperty', clipId: 'mkT', prop: 'y', value: -90 }]));
+const cTrack = await tool('track_object', { clipId: 'mk1', time: 1.5, region: { x: (sq(1.5).x / 640) * 100, y: (sq(1.5).y / 360) * 100, w: 12.5, h: 22.2 } });
+const mkCtx = await tool('get_context');
+const mkProp = await tool('propose_edit', {
+  requestId: 'e2e-rastreio',
+  baseRevision: mkCtx.revision,
+  title: 'Título seguindo o produto',
+  steps: [{ label: 'Seguir', ops: [{ op: 'followTrack', trackId: cTrack.trackId, clipId: 'mk1', target: 'mkT' }] }],
+});
+await page.waitForSelector('[data-testid=discard]', { timeout: 10_000 }).catch(() => null);
+const mkDraft = await ev(() => {
+  const s = window.__diretor.session;
+  return { saved: s.project.clips.find((c) => c.id === 'mkT').props.x?.keyframes.length ?? 0, draft: s.view.clips.find((c) => c.id === 'mkT').props.x?.keyframes.length ?? 0 };
+});
+await ev(() => window.__diretor.playback.seek(2.2));
+await settled();
+await shot('rastreio-4-rascunho-do-claude');
+check(
+  'o Claude rastreia (track_object) e propõe o título seguindo o objeto em rascunho',
+  cTrack.state === 'done' && cTrack.followed?.start === 0 && cTrack.followed?.end > 2.9 && cTrack.canFollow?.includes('mkT') && mkProp.status === 'active' && mkDraft.saved === 0 && mkDraft.draft >= 2,
+  `${JSON.stringify({ state: cTrack.state, followed: cTrack.followed, path: cTrack.path?.length })} · ${JSON.stringify(mkDraft)}`,
+);
+await page.click('[data-testid=accept]').catch(() => undefined);
+const mkAccepted = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'mkT').props.x?.keyframes.every((k) => k.group === 'rastreio'));
+check('aceitar grava o título andando junto (pontos do grupo Rastreio)', mkAccepted === true, String(mkAccepted));
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
 // A exportação interrompida do fim precisa de vídeo: volta ao projeto dos cortes.
 await ev((p) => window.__diretor.session.load(p, null), cortesProject);
 dropIfOk(pedacos, pedOk);

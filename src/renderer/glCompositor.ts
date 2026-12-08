@@ -11,7 +11,8 @@
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
-import { drawItemsAt, drawText, imageRect, layoutText, type RenderOptions, sceneSource, shapePath, shapeRect, videoRect } from '../core/render';
+import { drawItemsAt, drawText, imageRect, layoutText, maskImage, planeRect, type RenderOptions, sceneSource, shapePath, shapeRect, videoRect } from '../core/render';
+import { maskAt } from '../core/mask';
 import { sceneAt } from '../core/scene3d';
 import type { TransitionSpan } from '../core/transitions';
 import { compileProgram, GradeProgram, QUAD_VERT } from './colorShader';
@@ -24,6 +25,28 @@ uniform float u_alpha;
 varying vec2 v_uv;
 void main() {
   gl_FragColor = texture2D(u_tex, v_uv) * u_alpha;
+}`;
+
+/**
+ * Máscara: a camada já desenhada num quadro fora da tela (`u_tex`, de ponta-cabeça como todo quadro fora da tela) vezes
+ * a imagem da máscara (`u_mask`, a mesma do canvas comum) esticada sobre o plano da camada (`u_plane`, em pixels do
+ * canvas). Fora do plano, a forma não cobre nada.
+ */
+const MASK_FRAG = `
+precision highp float;
+uniform sampler2D u_tex;
+uniform sampler2D u_mask;
+uniform vec4 u_plane;
+uniform vec2 u_size;
+uniform float u_invert;
+varying vec2 v_uv;
+void main() {
+  vec4 c = texture2D(u_tex, vec2(v_uv.x, 1.0 - v_uv.y));
+  vec2 m = (v_uv * u_size - u_plane.xy) / u_plane.zw;
+  float a = 0.0;
+  if (m.x >= 0.0 && m.x <= 1.0 && m.y >= 0.0 && m.y <= 1.0) a = texture2D(u_mask, m).a;
+  if (u_invert > 0.5) a = 1.0 - a;
+  gl_FragColor = c * a;
 }`;
 
 interface Sprite {
@@ -66,6 +89,12 @@ export class GLCompositor {
   private imageTex = new WeakMap<object, WebGLTexture>();
   /** A imagem da cena 3D (refeita a cada quadro). */
   private sceneTex: WebGLTexture | null = null;
+  /** O programa da máscara, criado na primeira camada com máscara. null: não compilou nesta placa. */
+  private maskProg: { prog: WebGLProgram; loc: Record<string, WebGLUniformLocation | null> } | null | undefined;
+  /** A textura da máscara de cada camada e a chave da imagem que ela tem. */
+  private maskTex = new Map<string, { tex: WebGLTexture; key: string }>();
+  /** Onde a camada atual vai parar: o canvas (null) ou o quadro fora da tela de um lado de transição. */
+  private target: WebGLFramebuffer | null = null;
   private sprites = new Map<string, Sprite>();
   private scratch = new OffscreenCanvas(1, 1);
   private measure = new OffscreenCanvas(1, 1).getContext('2d')!;
@@ -213,8 +242,81 @@ export class GLCompositor {
     return l;
   }
 
-  /** Um vídeo (posição, escala, opacidade e cor) no framebuffer atual. false: a cor não compilou nesta placa. */
+  private maskProgram(): { prog: WebGLProgram; loc: Record<string, WebGLUniformLocation | null> } | null {
+    if (this.maskProg === undefined) {
+      try {
+        const gl = this.gl;
+        const prog = compileProgram(gl, QUAD_VERT, MASK_FRAG);
+        const loc: Record<string, WebGLUniformLocation | null> = {};
+        for (const n of ['u_rect', 'u_size', 'u_tex', 'u_mask', 'u_plane', 'u_invert']) loc[n] = gl.getUniformLocation(prog, n);
+        this.maskProg = { prog, loc };
+      } catch (e) {
+        console.warn('Máscara na prévia tocando indisponível:', e);
+        this.maskProg = null;
+      }
+      this.gl.useProgram(this.prog);
+    }
+    return this.maskProg;
+  }
+
+  /**
+   * Camada com máscara: `draw` desenha a camada num quadro fora da tela e o programa da máscara a põe no destino,
+   * recortada pela mesma imagem de máscara do canvas comum. Sem máscara, só `draw`. false: a placa falhou.
+   */
+  private masked(p: Project, c: VideoClip | TitleClip | ImageClip | ShapeClip, t: number, opts: RenderOptions, k: number, width: number, height: number, draw: () => boolean): boolean {
+    const g = maskAt(c, t);
+    if (!g) return draw();
+    const pr = planeRect(this.measure, p, c, t, opts);
+    if (!pr) return true;
+    const m = maskImage(g, pr.pw, pr.ph, k);
+    const mp = this.maskProgram();
+    const l = this.layer(2, width, height);
+    if (!m || !mp || !l) return false;
+    const gl = this.gl;
+    const outer = this.target;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, l.fb);
+    gl.viewport(0, 0, width, height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.target = l.fb;
+    const ok = draw();
+    this.target = outer;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, outer);
+    gl.viewport(0, 0, width, height);
+    if (!ok) return false;
+    let mt = this.maskTex.get(c.id);
+    if (!mt) {
+      mt = { tex: this.newTexture(), key: '' };
+      this.maskTex.set(c.id, mt);
+    }
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, mt.tex);
+    if (mt.key !== m.key) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, m.image);
+      mt.key = m.key;
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, l.tex);
+    gl.useProgram(mp.prog);
+    gl.uniform2f(mp.loc.u_size, width, height);
+    gl.uniform4f(mp.loc.u_rect, 0, 0, width, height);
+    gl.uniform1i(mp.loc.u_tex, 0);
+    gl.uniform1i(mp.loc.u_mask, 1);
+    gl.uniform4f(mp.loc.u_plane, pr.x * k, pr.y * k, Math.max(1e-6, pr.w * k), Math.max(1e-6, pr.h * k));
+    gl.uniform1f(mp.loc.u_invert, g.invert ? 1 : 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.useProgram(this.prog);
+    gl.uniform2f(this.loc.size, width, height);
+    return true;
+  }
+
+  /** Um vídeo (posição, escala, opacidade, cor e máscara) no framebuffer atual. false: a cor ou a placa falharam. */
   private drawVideo(p: Project, c: VideoClip, t: number, opts: RenderOptions, k: number, width: number, height: number): boolean {
+    return this.masked(p, c, t, opts, k, width, height, () => this.drawVideoBare(p, c, t, opts, k, width, height));
+  }
+
+  /** Um vídeo (posição, escala, opacidade e cor) no framebuffer atual. false: a cor não compilou nesta placa. */
+  private drawVideoBare(p: Project, c: VideoClip, t: number, opts: RenderOptions, k: number, width: number, height: number): boolean {
     const gl = this.gl;
     const f = opts.getVideoFrame(c);
     if (!f || !f.width || !f.height) return true;
@@ -347,10 +449,16 @@ export class GLCompositor {
   /** Uma camada plana. false: a cor não compilou nesta placa. */
   private drawFlat(p: Project, c: TitleClip | CaptionClip | VideoClip | ImageClip | ShapeClip, t: number, opts: RenderOptions, k: number, width: number, height: number): boolean {
     if (c.kind === 'video') return this.drawVideo(p, c, t, opts, k, width, height);
-    if (c.kind === 'image') this.drawImageLayer(p, c, t, opts, k);
-    else if (c.kind === 'shape') this.drawShapeLayer(p, c, t, opts, k);
-    else this.drawTextLayer(p, c, t, opts, k);
-    return true;
+    if (c.kind === 'caption') {
+      this.drawTextLayer(p, c, t, opts, k);
+      return true;
+    }
+    return this.masked(p, c, t, opts, k, width, height, () => {
+      if (c.kind === 'image') this.drawImageLayer(p, c, t, opts, k);
+      else if (c.kind === 'shape') this.drawShapeLayer(p, c, t, opts, k);
+      else this.drawTextLayer(p, c, t, opts, k);
+      return true;
+    });
   }
 
   /** Os dois lados em quadros fora da tela e a mistura pelo shader das transições (o mesmo do canvas comum). */
@@ -360,6 +468,7 @@ export class GLCompositor {
     const la = tp && this.layer(0, width, height);
     const lb = tp && this.layer(1, width, height);
     if (!tp || !la || !lb) return false;
+    const outer = this.target;
     for (const [l, c] of [
       [la, s.a],
       [lb, s.b],
@@ -369,13 +478,15 @@ export class GLCompositor {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       // Um lado no 3D entra como a cena só com ele (a câmera continua vendo o vídeo durante a troca).
+      this.target = l.fb;
       const ok = in3D(c) ? this.drawScene(p, [c], t, opts, k, width, height) : this.drawVideo(p, c, t, opts, k, width, height);
+      this.target = outer;
       if (!ok) {
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, outer);
         return false;
       }
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, outer);
     gl.viewport(0, 0, width, height);
     tp.use({ type: s.type, progress: u, direction: s.direction, seed: s.seed }, [width, height], true);
     gl.activeTexture(gl.TEXTURE1);
@@ -402,6 +513,8 @@ export class GLCompositor {
       this.canvas.width = width;
       this.canvas.height = height;
     }
+    this.target = null;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
     gl.useProgram(this.prog);
     gl.uniform2f(this.loc.size, width, height);
@@ -432,6 +545,9 @@ export class GLCompositor {
     for (const sp of this.sprites.values()) gl.deleteTexture(sp.tex);
     this.sprites.clear();
     if (this.sceneTex) gl.deleteTexture(this.sceneTex);
+    for (const m of this.maskTex.values()) gl.deleteTexture(m.tex);
+    this.maskTex.clear();
+    if (this.maskProg) gl.deleteProgram(this.maskProg.prog);
     gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 }

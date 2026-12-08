@@ -20,6 +20,7 @@ import { registerDownloader } from './downloader';
 import { detectQsv } from './encoders';
 import { registerAudioCache } from './audioCache';
 import { registerProxies } from './proxies';
+import { registerTracker, type TrackRequest } from './tracker';
 import { type MoveResult, moveIntoPlace } from './replace';
 import { iniciarAtualizacao } from './updater';
 
@@ -76,6 +77,18 @@ const audioCache = registerAudioCache({
 function audioCacheDir(): string {
   return join(app.getPath('userData'), 'audio-cache');
 }
+
+// Rastreio de objetos (máscara e camadas seguindo um objeto): tarefa em segundo plano, um quadro por vez.
+const tracker = registerTracker({
+  ffmpegPath: () => ffmpegPath() || null,
+  dir: () => join(app.getPath('userData'), 'tracks'),
+});
+ipcMain.handle('track:start', async (e, id: string, req: TrackRequest) =>
+  tracker.track(String(id), req, (done) => {
+    if (!e.sender.isDestroyed()) e.sender.send('track:progress', { id, done });
+  }),
+);
+ipcMain.handle('track:cancel', (_e, id: string) => tracker.cancel(String(id)));
 
 /** Mixagens em andamento (medir o volume ou preparar o som de uma exportação): fechar a janela para todas. */
 const mixes = new Set<MixRun>();
@@ -251,7 +264,7 @@ const pending = new Map<number, { resolve: (v: unknown) => void; timer: NodeJS.T
 
 /** Tempo para o editor responder: sempre abaixo dos ~60 s que o Claude Desktop espera. */
 function bridgeTimeoutMs(method: string, params: unknown): number {
-  if (method === 'find_breaths') return 50_000;
+  if (method === 'find_breaths' || method === 'track_object') return 50_000;
   if (method !== 'get_proposal') return 15_000;
   const wait = Math.min(Math.max(Number((params as { waitSeconds?: unknown })?.waitSeconds) || 0, 0), 45);
   return Math.min(55_000, (wait + 8) * 1000);
@@ -1072,6 +1085,7 @@ app.on('will-quit', (event) => {
   // Uma medida de volume no meio: o ffmpeg dela não fica rodando sozinho.
   for (const scan of scans.values()) scan.cancel();
   scans.clear();
+  tracker.stopAll();
   if (!jobs.size && !downloader.active() && !proxies.active() && !audioCache.active()) return;
   event.preventDefault();
   void Promise.all([abortAllExports(), downloader.stopAll(), proxies.stopAll(), audioCache.stopAll()]).finally(() => app.quit());

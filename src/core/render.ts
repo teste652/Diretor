@@ -6,6 +6,7 @@ import { evalClipProp } from './properties';
 import { hasColor } from './color/grade';
 import { type Layer, layersAt, type TransitionSpan, videosAt } from './transitions';
 import { cameraAt, insideQuad, projectedQuad, type Scene3D, sceneAt, worldMatrix } from './scene3d';
+import { fillMaskAlpha, type MaskGeom, maskAt, maskImageSize, maskKey } from './mask';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -178,26 +179,184 @@ function drawImageClip(ctx: Ctx2D, p: Project, c: ImageClip, t: number, opts: Re
 
 /** Uma camada plana (vídeo, título, legenda, imagem ou forma) no contexto já na escala do projeto. */
 export function drawFlat(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number): void {
-  if (c.kind === 'video') drawVideo(ctx, p, c, t, opts, k);
+  if (c.kind !== 'caption' && drawMasked(ctx, p, c, t, opts, k, (lc) => drawFlatBare(lc, p, c, t, opts, k))) return;
+  drawFlatBare(ctx, p, c, t, opts, k);
+}
+
+function drawFlatBare(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number): void {
+  if (c.kind === 'video') drawVideoBare(ctx, p, c, t, opts, k);
   else if (c.kind === 'image') drawImageClip(ctx, p, c, t, opts);
   else if (c.kind === 'shape') drawShape(ctx, p, c, t, opts);
   else drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset), k);
 }
 
+// ---------- máscara (src/core/mask.ts) ----------
+
+/**
+ * O plano de uma camada no instante: onde ele fica (pixels do projeto, já com a escala e o arraste) e o tamanho dele
+ * sem a escala (`pw`×`ph`), que é o espaço da máscara. null: ainda sem quadro ou imagem.
+ */
+export function planeRect(
+  ctx: Ctx2D,
+  p: Project,
+  c: VideoClip | TitleClip | ImageClip | ShapeClip,
+  t: number,
+  opts: Pick<RenderOptions, 'getVideoFrame' | 'getImage' | 'dragOffset'>,
+): { x: number; y: number; w: number; h: number; pw: number; ph: number } | null {
+  if (c.kind === 'video' || c.kind === 'image') {
+    const f = c.kind === 'video' ? opts.getVideoFrame(c) : opts.getImage?.(c);
+    if (!f || !f.width || !f.height) return null;
+    const fit = c.kind === 'video' ? videoFit(p, f) : imageFit(p, f);
+    const r = c.kind === 'video' ? videoRect(p, c, f, t, opts.dragOffset) : imageRect(p, c, f, t, opts.dragOffset);
+    return { x: r.x, y: r.y, w: r.w, h: r.h, pw: fit.w, ph: fit.h };
+  }
+  if (c.kind === 'shape') {
+    const r = shapeRect(p, c, t, opts.dragOffset);
+    return { x: r.x, y: r.y, w: r.w, h: r.h, pw: c.shape.width, ph: c.shape.height };
+  }
+  const L = layoutText(ctx, p, c, t, opts.dragOffset);
+  const pw = L.width + c.style.fontSize * 0.9;
+  const ph = L.height + c.style.fontSize * 0.4;
+  return { x: L.cx - (pw * L.scale) / 2, y: L.cy - (ph * L.scale) / 2, w: pw * L.scale, h: ph * L.scale, pw, ph };
+}
+
+const hasOffscreen = () => typeof OffscreenCanvas !== 'undefined';
+
+/** Canvas de rascunho do tamanho pedido (um por tamanho; quem usa desenha e solta na hora). */
+const scratchPool = new Map<string, OffscreenCanvas>();
+function scratch(w: number, h: number, tag = ''): OffscreenCanvas {
+  const key = `${tag}${w}x${h}`;
+  let cv = scratchPool.get(key);
+  if (!cv) {
+    if (scratchPool.size > 8) scratchPool.clear();
+    cv = new OffscreenCanvas(w, h);
+    scratchPool.set(key, cv);
+  }
+  return cv;
+}
+
+/** Imagens de máscara já pintadas (as usadas há mais tempo saem primeiro). */
+const maskImages = new Map<string, OffscreenCanvas>();
+const MAX_MASK_IMAGES = 16;
+
+/**
+ * A imagem da máscara de um plano de `pw`×`ph` pixels do projeto desenhado na escala `k`: branca, com a cobertura da
+ * forma no alfa (sem o inverter). A mesma imagem vai para o canvas comum e para a placa de vídeo. null: sem canvas.
+ */
+export function maskImage(g: MaskGeom, pw: number, ph: number, k: number): { image: OffscreenCanvas; key: string } | null {
+  if (!hasOffscreen() || !(pw > 0) || !(ph > 0)) return null;
+  const { w, h } = maskImageSize(pw, ph, k);
+  const key = maskKey(g, w, h, pw, ph);
+  const hit = maskImages.get(key);
+  if (hit) {
+    maskImages.delete(key);
+    maskImages.set(key, hit);
+    return { image: hit, key };
+  }
+  const cv = new OffscreenCanvas(w, h);
+  const mc = cv.getContext('2d')!;
+  const data = mc.createImageData(w, h);
+  fillMaskAlpha(data.data, w, h, g, pw, ph);
+  mc.putImageData(data, 0, 0);
+  maskImages.set(key, cv);
+  if (maskImages.size > MAX_MASK_IMAGES) maskImages.delete(maskImages.keys().next().value!);
+  return { image: cv, key };
+}
+
+/**
+ * Camada com máscara: desenha a camada (`draw`, no contexto na escala do projeto) num canvas à parte do tamanho do
+ * quadro, recorta pela imagem da máscara esticada sobre o plano dela (dentro: `destination-in`; invertida:
+ * `destination-out`) e põe o resultado em `ctx`. false: a camada não tem máscara (ou não há canvas à parte), e quem
+ * chamou desenha normal.
+ */
+function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number, draw: (lc: Ctx2D) => void): boolean {
+  if (c.kind === 'caption') return false;
+  const g = maskAt(c, t);
+  if (!g || !hasOffscreen()) return false;
+  const pr = planeRect(ctx, p, c, t, opts);
+  if (!pr) return true;
+  const { width: W, height: H } = p.settings;
+  const cw = Math.max(1, Math.round(W * k));
+  const ch = Math.max(1, Math.round(H * k));
+  const layer = scratch(cw, ch, 'mask');
+  const lc = layer.getContext('2d')!;
+  lc.setTransform(1, 0, 0, 1, 0, 0);
+  lc.globalCompositeOperation = 'source-over';
+  lc.globalAlpha = 1;
+  lc.clearRect(0, 0, cw, ch);
+  lc.setTransform(k, 0, 0, k, 0, 0);
+  draw(lc);
+  const m = maskImage(g, pr.pw, pr.ph, k);
+  if (m) {
+    lc.globalCompositeOperation = g.invert ? 'destination-out' : 'destination-in';
+    lc.drawImage(m.image, pr.x, pr.y, pr.w, pr.h);
+    lc.globalCompositeOperation = 'source-over';
+  }
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.drawImage(layer, 0, 0, W, H);
+  ctx.restore();
+  return true;
+}
+
+/** Canvas por camada para a textura recortada do 3D (cada camada da cena sobe a sua para a placa). */
+const maskedSources = new Map<string, OffscreenCanvas>();
+
+/**
+ * A textura de um vídeo ou imagem 3D já recortada pela máscara: a imagem inteira é o plano. Sem máscara (ou sem
+ * canvas), a própria imagem.
+ */
+function maskedSource(c: VideoClip | ImageClip, f: VideoFrame, plane: { w: number; h: number }, t: number): VideoFrame {
+  const g = maskAt(c, t);
+  if (!g || !hasOffscreen()) return f;
+  const iw = Math.max(1, Math.round(sourceWidth(f.image, f.width)));
+  const ih = Math.max(1, Math.round(sourceHeight(f.image, f.height)));
+  let cv = maskedSources.get(c.id);
+  if (!cv || cv.width !== iw || cv.height !== ih) {
+    if (maskedSources.size > 32) maskedSources.clear();
+    cv = new OffscreenCanvas(iw, ih);
+    maskedSources.set(c.id, cv);
+  }
+  const g2 = cv.getContext('2d')!;
+  g2.globalCompositeOperation = 'source-over';
+  g2.clearRect(0, 0, iw, ih);
+  g2.drawImage(f.image, 0, 0, iw, ih);
+  const m = maskImage(g, plane.w, plane.h, Math.min(iw / Math.max(1, plane.w), 2));
+  if (m) {
+    g2.globalCompositeOperation = g.invert ? 'destination-out' : 'destination-in';
+    g2.drawImage(m.image, 0, 0, iw, ih);
+    g2.globalCompositeOperation = 'source-over';
+  }
+  return { image: cv, width: f.width, height: f.height };
+}
+
+/** Largura real da imagem (o canvas da cor pode ser menor que o vídeo). */
+function sourceWidth(img: CanvasImageSource, fallback: number): number {
+  const v = img as { videoWidth?: number; naturalWidth?: number; width?: number | SVGAnimatedLength };
+  return v.videoWidth || v.naturalWidth || (typeof v.width === 'number' ? v.width : 0) || fallback;
+}
+function sourceHeight(img: CanvasImageSource, fallback: number): number {
+  const v = img as { videoHeight?: number; naturalHeight?: number; height?: number | SVGAnimatedLength };
+  return v.videoHeight || v.naturalHeight || (typeof v.height === 'number' ? v.height : 0) || fallback;
+}
+
 /** O quadro de um vídeo (com a cor do clipe, no tamanho em que aparece) ou a imagem de um clipe, para a cena 3D. */
 export function sceneSource(p: Project, t: number, opts: RenderOptions, k: number): (c: VideoClip | ImageClip) => VideoFrame | null {
   return (c) => {
-    if (c.kind === 'image') return opts.getImage?.(c) ?? null;
+    if (c.kind === 'image') {
+      const f = opts.getImage?.(c) ?? null;
+      return f && f.width && f.height ? maskedSource(c, f, imageFit(p, f), t) : f;
+    }
     const f = opts.getVideoFrame(c);
     if (!f || !f.width || !f.height) return null;
+    const fit = videoFit(p, f);
     if (opts.colorize && hasColor(c, p)) {
-      const fit = videoFit(p, f);
       const sc = Math.max(0.05, evalClipProp(c, 'scale', t));
       const sz = colorSize({ w: fit.w * sc, h: fit.h * sc }, f, k);
       const img = opts.colorize(p, c, f, t, sz.w, sz.h);
-      if (img) return { image: img, width: f.width, height: f.height };
+      if (img) return maskedSource(c, { image: img, width: f.width, height: f.height }, fit, t);
     }
-    return f;
+    return maskedSource(c, f, fit, t);
   };
 }
 
@@ -378,8 +537,13 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
   ctx.restore();
 }
 
-/** Um vídeo no quadro (com posição, escala, opacidade e cor), no contexto já na escala do projeto. */
+/** Um vídeo no quadro (com posição, escala, opacidade, cor e máscara), no contexto já na escala do projeto. */
 function drawVideo(ctx: Ctx2D, p: Project, c: VideoClip, t: number, opts: RenderOptions, k: number): void {
+  if (drawMasked(ctx, p, c, t, opts, k, (lc) => drawVideoBare(lc, p, c, t, opts, k))) return;
+  drawVideoBare(ctx, p, c, t, opts, k);
+}
+
+function drawVideoBare(ctx: Ctx2D, p: Project, c: VideoClip, t: number, opts: RenderOptions, k: number): void {
   const f = opts.getVideoFrame(c);
   if (!f || !f.width || !f.height) return;
   const r = videoRect(p, c, f, t, opts.dragOffset);

@@ -56,7 +56,7 @@ afterAll(async () => {
 describe('servidor MCP', () => {
   it('lista as ferramentas', async () => {
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(['cancel_proposal', 'editor_status', 'export_status', 'export_video', 'find_breaths', 'get_context', 'get_proposal', 'propose_edit']);
+    expect(tools.map((t) => t.name).sort()).toEqual(['cancel_proposal', 'editor_status', 'export_status', 'export_video', 'find_breaths', 'get_context', 'get_proposal', 'propose_edit', 'track_object']);
   });
 
   it('exportar: o pedido chega ao editor como foi feito; formato que não existe nem chega', async () => {

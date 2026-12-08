@@ -4,6 +4,10 @@ import { exportFromChat, exportStatusForChat } from './ExportPage';
 import { session } from './store';
 import { breaths } from './breaths';
 import { compactItems, cutRanges, savedSeconds } from '../core/audio/breathCuts';
+import { findClip } from '../core/model';
+import { followCandidates } from '../core/tracking';
+import { playback } from './store';
+import { type TrackJob, coveredRange, tracking } from './tracking';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
 export const bridgeStats = { lastCallAt: 0, lastDesktopCallAt: 0 };
@@ -17,7 +21,55 @@ const LABEL: Record<string, string> = {
   export_video: 'pôs um vídeo na fila de exportação',
   export_status: 'conferiu a fila de exportação',
   find_breaths: 'analisou o áudio',
+  track_object: 'rastreou um objeto do vídeo',
 };
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Rastreio para o Claude: começa (ou acompanha) a tarefa e, pronta, devolve o caminho resumido e como usar. */
+async function trackForChat(params: Record<string, unknown>): Promise<unknown> {
+  let job: TrackJob | undefined;
+  if (typeof params.trackId === 'string') {
+    job = tracking.get(params.trackId);
+    if (!job) return { error: 'not_found', message: `Rastreio ${params.trackId} não encontrado: chame de novo com clipId (e region).` };
+  } else {
+    if (typeof params.clipId !== 'string') return { error: 'invalid_param', message: 'Passe clipId (o vídeo) ou trackId (um rastreio em andamento).' };
+    const reg = params.region as { x?: unknown; y?: unknown; w?: unknown; h?: unknown } | undefined;
+    if (reg !== undefined && ![reg.x, reg.y, reg.w, reg.h].every((v) => typeof v === 'number')) return { error: 'invalid_param', message: 'region: {x, y, w, h} em % do quadro do vídeo.' };
+    const region = reg ? { x: (reg.x as number) / 100, y: (reg.y as number) / 100, w: (reg.w as number) / 100, h: (reg.h as number) / 100 } : undefined;
+    const time = typeof params.time === 'number' ? params.time : playback.get().time;
+    // O rascunho aberto conta: a máscara que o Claude acabou de propor já marca o objeto.
+    const r = tracking.start(session.view, params.clipId, time, region);
+    if ('error' in r) return { error: 'invalid_param', message: r.error };
+    job = r;
+  }
+  const done = await Promise.race([job.finished.then(() => true), new Promise<boolean>((res) => setTimeout(() => res(false), 40_000))]);
+  if (!done || job.state === 'running')
+    return { state: 'pending', trackId: job.id, progress: Math.round(job.done * 100), retryAfterSeconds: 10, message: 'Ainda rastreando; chame de novo com este trackId.' };
+  if (job.state !== 'done' || !job.track) return { error: 'track_failed', trackId: job.id, message: job.message ?? 'O rastreio foi cancelado.' };
+  const p = session.view;
+  const v = findClip(p, job.clipId);
+  if (!v || v.kind !== 'video') return { error: 'not_found', message: 'O vídeo do rastreio saiu do projeto.' };
+  const tr = job.track;
+  const range = coveredRange(v, tr);
+  const toTl = (src: number) => r2(v.start + (src - v.in));
+  // Até 12 pontos do caminho: "tempo:x,y" (tempo da linha do tempo; x e y em % do quadro do vídeo).
+  const step = Math.max(1, Math.ceil(tr.samples.length / 12));
+  const path = tr.samples.filter((_, i) => i % step === 0 || i === tr.samples.length - 1).map((s) => `${toTl(s.t)}:${r2(s.x * 100)},${r2(s.y * 100)}`);
+  return {
+    state: 'done',
+    trackId: job.id,
+    clipId: v.id,
+    hasMask: !!(v as { mask?: unknown }).mask,
+    followed: range ? { start: r2(range.start), end: r2(range.end) } : null,
+    ...(tr.lostBefore !== undefined ? { lostBefore: toTl(tr.lostBefore) } : {}),
+    ...(tr.lostAfter !== undefined ? { lostAfter: toTl(tr.lostAfter) } : {}),
+    region: { x: r2(tr.region.x * 100), y: r2(tr.region.y * 100), w: r2(tr.region.w * 100), h: r2(tr.region.h * 100) },
+    path,
+    canFollow: followCandidates(p, v).map((c) => c.id),
+    hint: `Para a máscara do vídeo seguir: {"op":"followTrack","trackId":"${job.id}","clipId":"${v.id}","target":"mask"}. Para um título, imagem ou forma seguir: target = id dela (ela anda o quanto o objeto anda, a partir de onde está no quadro marcado). Fora do trecho "followed" o objeto não foi achado.`,
+  };
+}
 
 /** Respirações e pausas do projeto gravado, para o Claude propor os cortes (removeRanges). */
 async function findBreathsForChat(params: Record<string, unknown>): Promise<unknown> {
@@ -59,6 +111,7 @@ export function connectBridge(): () => void {
       if (method === 'export_video') result = await exportFromChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null);
       else if (method === 'export_status') result = exportStatusForChat();
       else if (method === 'find_breaths') result = await findBreathsForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
       else result = await handleBridge(session, method, params, ctrl.signal);
     } catch (e) {
       result = { error: 'internal', message: e instanceof Error ? e.message : String(e) };
