@@ -78,7 +78,7 @@ const api = {
     effort?: Effort;
   }): Promise<{ ok?: boolean; path?: string; error?: string }> => ipcRenderer.invoke('ai:send', msg),
   aiStop: (id: string): Promise<void> => ipcRenderer.invoke('ai:stop', id),
-  aiTerminal: (kind: AiKind, action: 'install' | 'login'): Promise<{ ok?: boolean; error?: string }> => ipcRenderer.invoke('ai:terminal', { kind, action }),
+  aiTerminal: (kind: AiKind, action: 'install' | 'login' | 'git'): Promise<{ ok?: boolean; error?: string }> => ipcRenderer.invoke('ai:terminal', { kind, action }),
   onAiEvent: (fn: (msg: { id: string; ev: AiEvent }) => void) => {
     const h = (_e: unknown, msg: { id: string; ev: AiEvent }) => fn(msg);
     ipcRenderer.on('ai:event', h);

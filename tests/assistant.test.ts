@@ -1,19 +1,26 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  type AiEvent,
   claudeArgs,
   claudeInput,
+  claudeShellEnv,
   cliCandidates,
   codexArgs,
   codexConfiguredModel,
   codexNative,
   exitMessage,
+  FIND_GIT_BASH_PS,
   findCli,
+  gitBashCandidates,
   launchFor,
+  NO_SHELL_MESSAGE,
   parseClaudeLine,
   parseCodexLine,
+  runAssistant,
   shimTarget,
   terminalScript,
 } from '../src/main/assistant';
@@ -274,5 +281,134 @@ describe('janela para instalar e entrar', () => {
     expect(s).toMatch(/Get-Command npm/);
     expect(s).toContain('npm install -g @openai/codex');
     expect(s).toContain("Join-Path (npm prefix -g).Trim() 'codex.cmd'");
+  });
+});
+
+describe('Claude Code no Windows: Git Bash ou PowerShell', () => {
+  const winEnv = {
+    ProgramFiles: 'C:\\Program Files',
+    'ProgramFiles(x86)': 'C:\\Program Files (x86)',
+    ProgramW6432: 'C:\\Program Files',
+    LOCALAPPDATA: 'C:\\Users\\Bruno\\AppData\\Local',
+    SystemRoot: 'C:\\WINDOWS',
+    Path: 'C:\\WINDOWS\\system32;C:\\WINDOWS',
+  };
+  const only = (...files: string[]) => (f: string) => files.includes(f);
+
+  it('procura o Git for Windows instalado para todos e só para o usuário, sem repetir', () => {
+    expect(gitBashCandidates(winEnv)).toEqual([
+      'C:\\Program Files\\Git\\bin\\bash.exe',
+      'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
+      'C:\\Users\\Bruno\\AppData\\Local\\Programs\\Git\\bin\\bash.exe',
+    ]);
+  });
+
+  it('aponta o bash.exe do Git e põe a pasta do PowerShell no PATH (com o nome de chave que ele já tem)', () => {
+    const userGit = 'C:\\Users\\Bruno\\AppData\\Local\\Programs\\Git\\bin\\bash.exe';
+    expect(claudeShellEnv(winEnv, 'win32', only(userGit))).toEqual({
+      CLAUDE_CODE_GIT_BASH_PATH: userGit,
+      Path: 'C:\\WINDOWS\\system32;C:\\WINDOWS;C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0',
+    });
+  });
+
+  it('acha as pastas mesmo com os nomes das variáveis em maiúsculas (como o Windows aceita)', () => {
+    const upper = { PROGRAMFILES: 'C:\\Program Files', SYSTEMROOT: 'C:\\WINDOWS', PATH: 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0' };
+    expect(claudeShellEnv(upper, 'win32', only('C:\\Program Files\\Git\\bin\\bash.exe'))).toEqual({
+      CLAUDE_CODE_GIT_BASH_PATH: 'C:\\Program Files\\Git\\bin\\bash.exe',
+    });
+  });
+
+  it('não mexe no que já está certo', () => {
+    const env = { ...winEnv, Path: 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\;C:\\WINDOWS', CLAUDE_CODE_GIT_BASH_PATH: 'D:\\Git\\bin\\bash.exe' };
+    expect(claudeShellEnv(env, 'win32', only('D:\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\bin\\bash.exe'))).toEqual({});
+  });
+
+  it('sem Git instalado, só garante o PowerShell; fora do Windows, nada', () => {
+    expect(claudeShellEnv({ ...winEnv, Path: '' }, 'win32', () => false)).toEqual({ Path: 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0' });
+    expect(claudeShellEnv(winEnv, 'linux', () => true)).toEqual({});
+  });
+
+  it('quando o Claude Code não abre por falta do Git, o chat diz o que fazer e oferece instalar', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'diretor-sem-git-'));
+    try {
+      const fake = join(dir, 'claude.cjs');
+      // A mensagem do Claude Code de verdade, na saída de erro, antes de qualquer JSON.
+      writeFileSync(
+        fake,
+        "process.stderr.write('Claude Code on Windows requires either Git for Windows (for bash) or PowerShell. Install one of:\\n  - Git for Windows: https://git-scm.com/downloads/win\\n'); process.exit(1);",
+      );
+      const events: AiEvent[] = [];
+      await new Promise<void>((done) => {
+        runAssistant({
+          kind: 'claude',
+          launch: { path: fake, command: process.execPath, args: [fake], env: { ELECTRON_RUN_AS_NODE: '1' } },
+          args: [],
+          input: '',
+          cwd: dir,
+          onEvent: (ev) => {
+            events.push(ev);
+            if (ev.type === 'done') done();
+          },
+        });
+      });
+      expect(events).toEqual([{ type: 'error', message: NO_SHELL_MESSAGE, fix: 'git' }, { type: 'done', ok: false }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('a janela do Claude Code garante o Git antes de instalar ou entrar, e diz ao Claude onde está o bash', () => {
+    for (const action of ['install', 'login'] as const) {
+      const s = terminalScript('claude', action);
+      expect(s.indexOf('Find-DiretorGitBash')).toBeLessThan(s.indexOf('Entre na sua conta do Claude'));
+      expect(s).toContain('winget install --id Git.Git -e --source winget');
+      expect(s).toContain('$env:CLAUDE_CODE_GIT_BASH_PATH = $bash');
+      expect(s).toContain("https://git-scm.com/downloads/win");
+      expect(s).toContain('WindowsPowerShell\\v1.0');
+    }
+    // "Instalar o Git" (do chat): só o Git, sem reinstalar o Claude Code nem pedir login.
+    const git = terminalScript('claude', 'git');
+    expect(git).toContain('winget install --id Git.Git');
+    expect(git).not.toContain('install.ps1');
+    expect(git).not.toContain('Entre na sua conta');
+    // O Codex não precisa do Git.
+    expect(terminalScript('codex', 'login')).not.toContain('Git');
+  });
+
+  // No Windows de verdade (o CI tem o Git for Windows instalado): o PowerShell do Windows lê os
+  // scripts sem erro de sintaxe e acha o mesmo bash.exe que o Diretor passa ao Claude Code.
+  const ps = (command: string, env: Record<string, string> = {}) =>
+    spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], {
+      encoding: 'utf8',
+      env: { ...process.env, ...env },
+      timeout: 60_000,
+    });
+
+  it.runIf(process.platform === 'win32')('os scripts da janela não têm erro de sintaxe no PowerShell do Windows', () => {
+    const scripts = [
+      terminalScript('claude', 'install'),
+      terminalScript('claude', 'login'),
+      terminalScript('claude', 'git'),
+      terminalScript('codex', 'install'),
+      terminalScript('codex', 'login'),
+    ];
+    for (const script of scripts) {
+      const r = ps(
+        '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($env:DIRETOR_SCRIPT, [ref]$null, [ref]$e); if ($e.Count) { $e | ForEach-Object { $_.Message }; exit 1 }',
+        { DIRETOR_SCRIPT: script },
+      );
+      expect(r.status, `${r.stdout}${r.stderr}\n${script}`).toBe(0);
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('acha o Git Bash instalado, no PowerShell e no Diretor', () => {
+    const r = ps(`${FIND_GIT_BASH_PS}; Find-DiretorGitBash`);
+    const found = r.stdout.trim();
+    expect(found, r.stderr).toMatch(/\\Git\\bin\\bash\.exe$/i);
+    expect(existsSync(found)).toBe(true);
+    const env = { ...process.env };
+    for (const k of Object.keys(env)) if (k.toLowerCase() === 'claude_code_git_bash_path') delete env[k];
+    const names = Object.keys(env).filter((k) => /^(programfiles|programw6432|localappdata)/i.test(k));
+    expect(claudeShellEnv(env).CLAUDE_CODE_GIT_BASH_PATH?.toLowerCase(), `variáveis: ${names.join(', ')}`).toBe(found.toLowerCase());
   });
 });
