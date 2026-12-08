@@ -311,6 +311,13 @@ describe('Claude Code no Windows: Git Bash ou PowerShell', () => {
     });
   });
 
+  it('acha as pastas mesmo com os nomes das variáveis em maiúsculas (como o Windows aceita)', () => {
+    const upper = { PROGRAMFILES: 'C:\\Program Files', SYSTEMROOT: 'C:\\WINDOWS', PATH: 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0' };
+    expect(claudeShellEnv(upper, 'win32', only('C:\\Program Files\\Git\\bin\\bash.exe'))).toEqual({
+      CLAUDE_CODE_GIT_BASH_PATH: 'C:\\Program Files\\Git\\bin\\bash.exe',
+    });
+  });
+
   it('não mexe no que já está certo', () => {
     const env = { ...winEnv, Path: 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\;C:\\WINDOWS', CLAUDE_CODE_GIT_BASH_PATH: 'D:\\Git\\bin\\bash.exe' };
     expect(claudeShellEnv(env, 'win32', only('D:\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\bin\\bash.exe'))).toEqual({});
@@ -400,7 +407,8 @@ describe('Claude Code no Windows: Git Bash ou PowerShell', () => {
     expect(found, r.stderr).toMatch(/\\Git\\bin\\bash\.exe$/i);
     expect(existsSync(found)).toBe(true);
     const env = { ...process.env };
-    delete env.CLAUDE_CODE_GIT_BASH_PATH;
-    expect(claudeShellEnv(env).CLAUDE_CODE_GIT_BASH_PATH?.toLowerCase()).toBe(found.toLowerCase());
+    for (const k of Object.keys(env)) if (k.toLowerCase() === 'claude_code_git_bash_path') delete env[k];
+    const names = Object.keys(env).filter((k) => /^(programfiles|programw6432|localappdata)/i.test(k));
+    expect(claudeShellEnv(env).CLAUDE_CODE_GIT_BASH_PATH?.toLowerCase(), `variáveis: ${names.join(', ')}`).toBe(found.toLowerCase());
   });
 });

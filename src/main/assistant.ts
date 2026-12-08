@@ -175,6 +175,18 @@ export function findCli(kind: AiKind, env: Env = process.env, platform: NodeJS.P
 }
 
 /**
+ * Uma variável de ambiente sem diferença entre maiúsculas e minúsculas, como no Windows. Uma
+ * cópia do process.env ({ ...process.env }) é um objeto comum: "ProgramFiles" pode estar lá
+ * como "PROGRAMFILES", conforme quem abriu o Diretor.
+ */
+function envGet(env: Env, name: string): string | undefined {
+  if (env[name] !== undefined) return env[name];
+  const lower = name.toLowerCase();
+  const key = Object.keys(env).find((k) => k.toLowerCase() === lower);
+  return key === undefined ? undefined : env[key];
+}
+
+/**
  * O Claude Code no Windows só abre se achar um terminal para usar: o Git Bash (do Git for
  * Windows) ou o PowerShell. Sem nenhum dos dois, ele para antes de tudo com "Claude Code on
  * Windows requires either Git for Windows (for bash) or PowerShell".
@@ -182,9 +194,10 @@ export function findCli(kind: AiKind, env: Env = process.env, platform: NodeJS.P
  * usuário (pasta que o Claude Code não procura sozinho).
  */
 export function gitBashCandidates(env: Env = process.env): string[] {
-  const roots = [env.ProgramFiles, env.ProgramW6432, env['ProgramFiles(x86)']].filter((r): r is string => !!r);
+  const roots = ['ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)'].map((n) => envGet(env, n)).filter((r): r is string => !!r);
   const out = roots.map((r) => win32.join(r, 'Git', 'bin', 'bash.exe'));
-  if (env.LOCALAPPDATA) out.push(win32.join(env.LOCALAPPDATA, 'Programs', 'Git', 'bin', 'bash.exe'));
+  const local = envGet(env, 'LOCALAPPDATA');
+  if (local) out.push(win32.join(local, 'Programs', 'Git', 'bin', 'bash.exe'));
   return [...new Set(out.map((f) => f.toLowerCase()))].map((k) => out.find((f) => f.toLowerCase() === k)!);
 }
 
@@ -200,14 +213,14 @@ export function gitBashCandidates(env: Env = process.env): string[] {
 export function claudeShellEnv(env: Env, platform: NodeJS.Platform = process.platform, exists: (f: string) => boolean = existsSync): Record<string, string> {
   if (platform !== 'win32') return {};
   const out: Record<string, string> = {};
-  const set = env.CLAUDE_CODE_GIT_BASH_PATH;
+  const set = envGet(env, 'CLAUDE_CODE_GIT_BASH_PATH');
   if (!set || !exists(set)) {
     const bash = gitBashCandidates(env).find((f) => exists(f));
     if (bash) out.CLAUDE_CODE_GIT_BASH_PATH = bash;
   }
   const key = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'Path';
   const path = env[key] ?? '';
-  const ps = win32.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0');
+  const ps = win32.join(envGet(env, 'SystemRoot') || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0');
   const has = path
     .split(';')
     .map((d) => d.trim().replace(/[\\/]+$/, '').toLowerCase())
