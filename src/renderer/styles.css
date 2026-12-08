@@ -777,3 +777,17 @@ button.link:hover { text-decoration: underline; }
 .curve-pop.inline .curve-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .curve-pop.inline .curve-tile { min-width: 0; font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
 .curve-pop.inline .curve-tile .curve-icon { width: 100%; max-width: 60px; height: auto; }
+
+/* ---------- galeria de animações prontas (tela Editar e Mais da tela Motion 3D) ---------- */
+.anim-gallery { display: flex; flex-direction: column; gap: 8px; }
+.anim-tabs, .anim-speed { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.anim-speed .hint { margin: 0; font-size: 12px; }
+.anim-grid { display: grid; gap: 6px; }
+.anim-tile { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 0; padding: 4px 4px 5px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); font: inherit; font-size: 10.5px; font-weight: 650; cursor: pointer; transition: transform 380ms cubic-bezier(0.34, 1.8, 0.5, 1), border-color 120ms; }
+.anim-tile:active { transform: scale(0.94); transition: transform 70ms ease-out; }
+.anim-tile:hover { border-color: var(--accent); color: var(--text); }
+.anim-tile canvas { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 5px; }
+.anim-tile span { min-height: 2.3em; line-height: 1.15; text-align: center; overflow-wrap: anywhere; display: flex; align-items: center; justify-content: center; }
+.anim-gallery > .hint { margin: 0; font-size: 11.5px; }
+.motion-anims h4 { margin: 4px 0 8px; font-size: 12px; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+.anim-speed .chip-btn { height: 24px; padding: 0 8px; font-size: 11.5px; }

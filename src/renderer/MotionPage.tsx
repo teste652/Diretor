@@ -34,7 +34,7 @@ import {
   parentLoops,
   projectDuration,
 } from '../core/model';
-import { type AnimationPreset, presetsFor } from '../core/operations';
+import { presetsFor } from '../core/operations';
 import { evalClipProp, handlesOf, keyframeAt, propAtPlayhead, propDef, sortedKeyframes } from '../core/properties';
 import { hitTest, imageRect, isActiveAt, layoutText, planeSize, renderFrame, sceneSource, shapeRect, type VideoFrame, videoRect, visibleClipsAt } from '../core/render';
 import { type Vec3, apply, cameraAt, insideQuad, sceneAt, worldMatrix } from '../core/scene3d';
@@ -66,6 +66,7 @@ import { onPreviewDrawn, previewPool, togglePlay } from './Preview';
 import { fmtTime, playback, session, usePlayback, useSession } from './store';
 import { ColorField, Icon, NumberField, TextField, run, showToast } from './ui';
 import { CurvePicker } from './CurvePicker';
+import { AnimationGallery } from './AnimationGallery';
 
 type Live = { clipId: string; values: Record<string, number> } | null;
 
@@ -319,7 +320,6 @@ const MATERIAL_LABEL: Record<Material3D, string> = { fosco: 'Fosco', brilho: 'Br
 
 function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: Clip; time: number }) {
   const [more, setMore] = useState(false);
-  const [preset, setPreset] = useState<AnimationPreset | ''>('');
   const v = (prop: string) => propAtPlayhead(c, prop, t).value;
   const put = (values: Record<string, number>, label: string) => run(valueOps(c, values, t), label);
   const spatial = c.kind === 'camera' || in3D(c);
@@ -476,29 +476,9 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                 </div>
               )}
               {presets.length > 0 && (
-                <div className="field">
-                  <label>Pronta</label>
-                  <div className="row">
-                    <select className="input" value={preset} onChange={(e) => setPreset(e.target.value as AnimationPreset)} data-testid="props-preset">
-                      <option value="">Escolha…</option>
-                      {presets.map((pr) => (
-                        <option key={pr.name} value={pr.name}>
-                          {pr.label}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      className="btn small"
-                      disabled={!preset}
-                      onClick={() => {
-                        const pr = presets.find((x) => x.name === preset);
-                        if (pr) run([{ op: 'animate', clipId: c.id, preset: pr.name, ...(pr.kind === 'span' ? {} : { duration: Math.min(pr.dur ?? 0.6, c.duration) }) }], pr.label);
-                      }}
-                      data-testid="props-preset-apply"
-                    >
-                      Aplicar
-                    </button>
-                  </div>
+                <div className="motion-anims">
+                  <h4>Animações prontas</h4>
+                  <AnimationGallery clip={c} />
                 </div>
               )}
             </div>

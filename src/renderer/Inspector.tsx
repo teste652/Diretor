@@ -1,14 +1,14 @@
-import { useState } from 'react';
 import { colorSummary } from '../core/color/grade';
 import { type CaptionPreset, type Clip, type Curve, type Easing, findClip, in3D, isLayer3DKind } from '../core/model';
-import { type AnimationPreset, type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
+import { type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
 import { clipLocalTime, editorPropsForKind, keyframeGroups, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { pages } from './pages';
-import { draftTime, playback, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
+import { draftTime, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
 import { ColorField, NumberField, TextField, run } from './ui';
 import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
 import { CurvePicker } from './CurvePicker';
+import { AnimationGallery } from './AnimationGallery';
 
 const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Música', title: 'Título', caption: 'Legenda', image: 'Imagem', shape: 'Forma', camera: 'Câmera' };
 
@@ -322,30 +322,10 @@ function SelectedKeyframe({ clip: c }: { clip: Clip }) {
 }
 
 function PresetPicker({ clip: c }: { clip: Clip }) {
-  const [chosen, setPreset] = useState<AnimationPreset>('slideUpIn');
-  const [dur, setDur] = useState(0.6);
-  const options = presetsFor(c);
-  // Legenda só aceita alguns presets: o escolhido precisa estar na lista mostrada.
-  const preset = options.some((o) => o.name === chosen) ? chosen : options[0].name;
   return (
     <div style={{ marginTop: 12 }}>
-      <h4 style={{ margin: '0 0 6px', fontSize: 12, color: 'var(--muted)' }}>ANIMAÇÃO PRONTA</h4>
-      <div className="row">
-        <select className="input" value={preset} onChange={(e) => setPreset(e.target.value as AnimationPreset)}>
-          {options.map((p) => (
-            <option key={p.name} value={p.name}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-        <div style={{ width: 70 }}>
-          <NumberField value={dur} min={0.05} max={c.duration} step={0.1} onCommit={setDur} />
-        </div>
-        <button className="btn" onClick={() => run([{ op: 'animate', clipId: c.id, preset, duration: Math.min(dur, c.duration) }], 'Animação pronta')}>
-          Aplicar
-        </button>
-      </div>
-      <p className="hint">Vira pontos editáveis. Playhead: {playback.get().time.toFixed(2)}s.</p>
+      <h4 style={{ margin: '0 0 6px', fontSize: 12, color: 'var(--muted)' }}>ANIMAÇÕES PRONTAS</h4>
+      <AnimationGallery clip={c} />
     </div>
   );
 }
