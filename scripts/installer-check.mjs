@@ -52,6 +52,20 @@ async function bystanderAlive(state) {
   }
 }
 
+/** Os atalhos que o instalador cria: na área de trabalho e no menu Iniciar (pastas como o Windows diz, por causa do OneDrive). */
+function shortcuts() {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetFolderPath('Desktop');[Environment]::GetFolderPath('Programs')"], {
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+  const [desktop, programs] = (r.stdout ?? '').split(/\r?\n/).map((s) => s.trim());
+  if (!desktop || !programs) {
+    console.error(`✗ Não consegui saber as pastas da área de trabalho e do menu Iniciar: ${r.stderr || r.error?.message || 'sem resposta'}`);
+    process.exit(2);
+  }
+  return [join(desktop, 'Diretor.lnk'), join(programs, 'Diretor.lnk')];
+}
+
 // Quando o outro Diretor.exe foi fechado, o instalador não usou o PowerShell (fechou pelo nome do
 // programa). Mostra o que o PowerShell de 32 bits, o que o instalador usa, responde aqui.
 function powershellReport() {
@@ -94,6 +108,12 @@ if (mode === 'atualizar') {
   });
   check('servidor do Claude aberto pelo Diretor.exe instalado, respondendo', replied && !exited);
 
+  // Os atalhos da primeira instalação: a pessoa apaga (ou não acha mais) e instala de novo por
+  // cima para eles voltarem.
+  const links = shortcuts();
+  check('a instalação criou os atalhos da área de trabalho e do menu Iniciar', links.every((l) => existsSync(l)), links.join(', '));
+  for (const l of links) rmSync(l, { force: true });
+
   // Uma marca na pasta instalada: se a versão nova entrar no lugar da antiga, ela some.
   const mark = join(installDir, 'resources', 'marca-do-ci.txt');
   writeFileSync(mark, 'some quando a versão nova é instalada');
@@ -104,6 +124,8 @@ if (mode === 'atualizar') {
   for (let i = 0; i < 20 && !exited; i++) await wait(250);
   check('o instalador fechou o servidor do Claude', exited);
   check('a versão nova ficou no lugar da antiga', existsSync(app) && existsSync(server) && !existsSync(mark));
+  const missing = links.filter((l) => !existsSync(l));
+  check('instalar de novo põe de volta os atalhos apagados', !missing.length, missing.length ? `faltam: ${missing.join(', ')}` : '');
   const alive = await bystanderAlive(bystander);
   check(bystanderName, alive);
   if (!alive) powershellReport();
