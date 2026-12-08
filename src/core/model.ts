@@ -2,7 +2,7 @@
 // .diretor.json, para o histórico de desfazer e (resumido) para o Claude.
 
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
-import { PROPS, sortedKeyframes } from './properties';
+import { evalProp, PROPS, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
 import { type ClipMask, normalizeMask } from './mask';
@@ -207,6 +207,41 @@ export interface TitleClip extends ClipBase, Layer3DFields {
   style: TextStyle;
   /** Texto 3D com volume (só vale com o 3D ligado e profundidade acima de 0). */
   solid?: Solid3D;
+  /**
+   * Contador: o `#` do texto vira o número da propriedade animável `count` no instante (10.000, 2,5), então o número
+   * sobe (ou desce) pelos pontos de animação dela. Sem `#`, o número vem antes do texto.
+   */
+  counter?: TitleCounter;
+  /**
+   * Onde fica a Posição X: na borda esquerda (ou direita) do texto, em vez do meio. Mudar o texto cresce para um lado
+   * só (o nome de um "nome e cargo" continua alinhado com a faixa). No 3D, o texto volta a ficar centrado no ponto.
+   */
+  anchor?: TextAnchor;
+}
+
+/** Contador do título: casas depois da vírgula (0 a 3). */
+export interface TitleCounter {
+  decimals: number;
+}
+export const COUNTER_DECIMALS_MAX = 3;
+export type TextAnchor = 'left' | 'right';
+export const TEXT_ANCHORS: TextAnchor[] = ['left', 'right'];
+
+/** Um número como no Brasil: ponto nos milhares e vírgula nas casas (10.000, 1.234,5). Igual em qualquer computador. */
+export function formatCount(v: number, decimals = 0): string {
+  const d = Math.min(COUNTER_DECIMALS_MAX, Math.max(0, Math.round(Number.isFinite(decimals) ? decimals : 0)));
+  const f = 10 ** d;
+  const n = Math.round(Math.abs(Number.isFinite(v) ? v : 0) * f);
+  const int = Math.floor(n / f);
+  const frac = n - int * f;
+  const sign = v < 0 && n > 0 ? '-' : '';
+  return sign + String(int).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (d ? `,${String(frac).padStart(d, '0')}` : '');
+}
+
+/** O texto do contador no instante `local` (segundos do clipe): o `#` vira o número. */
+export function counterText(c: TitleClip, local: number): string {
+  const n = formatCount(evalProp(c.props.count, local, 0), c.counter?.decimals ?? 0);
+  return c.text.includes('#') ? c.text.replaceAll('#', n) : c.text.trim() ? `${n} ${c.text}` : n;
 }
 
 /** Imagem (PNG, JPG, WebP) de uma mídia parada, na faixa Gráficos. */
@@ -267,6 +302,8 @@ export const isTextClip = (c: Clip): c is TitleClip | CaptionClip => c.kind === 
 const SHAPE_NAME: Record<ShapeType, string> = { rect: 'Retângulo', ellipse: 'Círculo' };
 /** Nome curto do clipe para a interface (linha do tempo, camadas, cartões). */
 export function clipLabel(c: Clip): string {
+  // O contador mostra o número em que ele termina.
+  if (c.kind === 'title' && c.counter) return counterText(c, c.duration);
   if (c.kind === 'title' || c.kind === 'caption') return c.text;
   if (c.kind === 'shape') return c.name || SHAPE_NAME[c.shape.type];
   if (c.kind === 'camera') return c.name || 'Câmera';
@@ -652,7 +689,20 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   const text = str(c.text, '');
   if (kind === 'title') {
     const solid = normalizeSolid(c.solid);
-    return { ...base, kind, text, style: normalizeStyle(c.style, defaultTitleStyle()), ...l3d, ...(solid ? { solid } : {}) } satisfies TitleClip;
+    const counter = normalizeCounter(c.counter);
+    // O número do contador só existe com o contador.
+    if (!counter) delete props.count;
+    const anchor = TEXT_ANCHORS.includes(c.anchor) ? (c.anchor as TextAnchor) : null;
+    return {
+      ...base,
+      kind,
+      text,
+      style: normalizeStyle(c.style, defaultTitleStyle()),
+      ...l3d,
+      ...(solid ? { solid } : {}),
+      ...(counter ? { counter } : {}),
+      ...(anchor ? { anchor } : {}),
+    } satisfies TitleClip;
   }
   const preset: CaptionPreset = CAPTION_PRESET_IDS.includes(c.preset) ? c.preset : 'caixa';
   const emphasis = Array.isArray(c.emphasis) ? [...new Set<number>(c.emphasis.filter((i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < 500))].sort((a, b) => a - b) : [];
@@ -708,6 +758,13 @@ export function dropBrokenParents(p: Project): number {
     }
   }
   return n;
+}
+
+/** O contador de um título (casas de 0 a 3); sem ele, null. */
+export function normalizeCounter(raw: unknown): TitleCounter | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const d = (raw as Record<string, unknown>).decimals;
+  return { decimals: Math.min(COUNTER_DECIMALS_MAX, Math.max(0, Math.round(num(d, 0)))) };
 }
 
 export const DEFAULT_SOLID: Solid3D = { depth: 40, bevel: 6, material: 'brilho' };

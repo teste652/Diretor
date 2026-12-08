@@ -69,6 +69,11 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
         label: 'Congelar quadro',
         tip: '3 s do quadro da agulha, parado e sem som. Estique a borda para durar mais.',
       },
+      {
+        keys: ['T'],
+        label: 'Títulos prontos',
+        tip: 'Chamada, nome e cargo, contador, etiqueta... Um clique põe na agulha.',
+      },
       { keys: ['Ctrl+Z'], label: 'Desfazer' },
       { keys: ['Ctrl+Y'], label: 'Refazer' },
       { keys: ['+', '−'], label: 'Zoom' },

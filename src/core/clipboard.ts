@@ -49,7 +49,8 @@ export function withEffects(target: Clip, source: Clip): Clip {
   const shared = (name: string) => name !== 'volume' && !!propDef(name)?.kinds.includes(target.kind) && !!propDef(name)?.kinds.includes(source.kind);
   const colorToo = target.kind === 'video' && source.kind === 'video';
   // O que pode vir: o que os dois tipos têm (a cor só entre vídeos). O do alvo que a origem não tem volta ao padrão.
-  const carries = (name: string) => shared(name) && (propDef(name)!.group !== 'color' || colorToo);
+  // O número do contador é conteúdo (como o texto), não efeito: fica o de cada um.
+  const carries = (name: string) => shared(name) && propDef(name)!.group !== 'counter' && (propDef(name)!.group !== 'color' || colorToo);
   for (const name of Object.keys(out.props)) {
     if (!carries(name)) continue;
     const d = propDef(name)!;

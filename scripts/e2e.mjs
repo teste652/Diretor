@@ -3387,6 +3387,190 @@ await ev(() => {
 dropIfOk(tplMp4, results.slice(tplFrom).every((r) => r.ok));
 }
 
+// ---------- Modelos de título (tela Editar): galeria no botão Título e na tecla T, nome e cargo, contador, Claude ----------
+{
+const ttlBg = join(out, 'fundo dos títulos.mp4');
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x22303f:size=1280x720:rate=30:duration=6', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=6', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', ttlBg]);
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.luts = [];
+  p.settings = { width: 1280, height: 720, fps: 30 };
+  d.session.load(p, null);
+  d.pages.set('editar');
+  d.playback.seek(0);
+});
+await ev((f) => window.__diretor.importPaths([f]), ttlBg);
+await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+// O botão Título abre a galeria; cada quadrinho é desenhado e se mexe.
+await keyAt('Escape', 0.5);
+await page.click('[data-testid=add-title]');
+await page.waitForSelector('[data-testid=title-gallery]');
+await page.waitForTimeout(700);
+const tileSample = () =>
+  ev(() =>
+    [...document.querySelectorAll('[data-testid^=title-tpl-] canvas')].map((c) => {
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] * 3 + d[i + 2] * 7;
+      return sum;
+    }),
+  );
+const tileIds = await ev(() => [...document.querySelectorAll('[data-testid^=title-tpl-]')].map((b) => b.dataset.testid.replace('title-tpl-', '')));
+const sumA = await tileSample();
+await page.waitForTimeout(450);
+const sumB = await tileSample();
+await shot('titulos-1-galeria');
+await keyAt('Escape');
+const closedByEsc = await ev(() => !document.querySelector('[data-testid=title-gallery]'));
+await keyAt('t');
+const openByT = await ev(() => !!document.querySelector('[data-testid=title-gallery]'));
+await keyAt('t');
+const closedByT = await ev(() => !document.querySelector('[data-testid=title-gallery]'));
+check(
+  'galeria de títulos: o botão Título abre Texto e os 6 modelos se mexendo; T abre e fecha, Esc fecha',
+  JSON.stringify(tileIds) === JSON.stringify(['texto', 'chamada', 'nomeCargo', 'contador', 'etiqueta', 'inscrevase', 'faixa']) &&
+    sumA.every((x) => x > 0) &&
+    sumA.filter((x, i) => x !== sumB[i]).length >= 4 &&
+    closedByEsc &&
+    openByT &&
+    closedByT,
+  JSON.stringify({ tileIds, mexeram: sumA.filter((x, i) => x !== sumB[i]).length, closedByEsc, openByT, closedByT }),
+);
+// Um clique em Nome e cargo: as duas camadas na agulha, o nome escolhido; um Ctrl+Z tira tudo e Ctrl+Y volta.
+await keyAt('Escape', 0.5);
+await page.click('[data-testid=add-title]');
+await page.click('[data-testid=title-tpl-nomeCargo]');
+const ncInfo = await ev(() => {
+  const s = window.__diretor.session;
+  const t = s.project.clips.filter((c) => c.kind === 'title');
+  return { titles: t.map((c) => [c.text, c.start, c.anchor ?? null, c.mask?.shape ?? null]), sel: s.selection.clipIds, main: t[0]?.id, open: !!document.querySelector('[data-testid=title-gallery]') };
+});
+await keyAt('Control+z');
+const ncUndone = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'title').length);
+await keyAt('Control+y');
+const ncRedone = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'title').length);
+check(
+  'um clique em Nome e cargo põe o nome e o cargo na agulha (o nome escolhido) e um Ctrl+Z tira tudo',
+  JSON.stringify(ncInfo.titles) === JSON.stringify([['Seu Nome', 0.5, 'left', 'rect'], ['Seu cargo', 0.5, 'left', 'rect']]) &&
+    JSON.stringify(ncInfo.sel) === JSON.stringify([ncInfo.main]) &&
+    !ncInfo.open &&
+    ncUndone === 0 &&
+    ncRedone === 2,
+  JSON.stringify({ ...ncInfo, ncUndone, ncRedone }),
+);
+// O nome cresce para a direita: a borda esquerda da caixa azul fica no lugar quando o texto muda.
+const plateLeft = async () => {
+  await settled();
+  return ev(() => {
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const t = document.createElement('canvas');
+    t.width = c.width;
+    t.height = c.height;
+    const g = t.getContext('2d');
+    g.drawImage(c, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let minX = Infinity;
+    let maxX = -1;
+    for (let i = 0; i < d.length; i += 4) {
+      if (Math.abs(d[i] - 31) < 25 && Math.abs(d[i + 1] - 111) < 25 && Math.abs(d[i + 2] - 235) < 25) {
+        const x = (i / 4) % c.width;
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+      }
+    }
+    return { minX: minX / c.width, maxX: maxX / c.width };
+  });
+};
+await ev((id) => {
+  window.__diretor.session.setSelection({ clipIds: [id] });
+  window.__diretor.playback.seek(2);
+}, ncInfo.main);
+const before = await plateLeft();
+await page.fill('[data-testid=clip-text]', 'Bruno Teste da Silva');
+await ev(() => document.activeElement?.blur());
+const after = await plateLeft();
+check(
+  'nome e cargo: um nome maior cresce para a direita, a caixa continua começando no mesmo lugar',
+  before.minX < 0.15 && Math.abs(after.minX - before.minX) < 0.004 && after.maxX - before.maxX > 0.05,
+  JSON.stringify({ before, after }),
+);
+await page.waitForTimeout(200);
+await shot('titulos-2-nome-e-cargo');
+// Contador: o número sobe na prévia e sai igual no MP4 no meio da contagem; a placa de vídeo desenha o mesmo.
+await keyAt('Escape', 2.5);
+await page.click('[data-testid=add-title]');
+await page.click('[data-testid=title-tpl-contador]');
+const ctId = await ev(() => window.__diretor.session.selection.clipIds[0]);
+await page.fill('[data-testid=counter-to]', '25000');
+await ev(() => document.activeElement?.blur());
+const ctTo = await ev((id) => {
+  const c = window.__diretor.session.project.clips.find((x) => x.id === id);
+  return { kfs: c.props.count.keyframes.map((k) => k.v), counter: c.counter };
+}, ctId);
+check('contador: escolher a Até no painel muda o ponto final do número', JSON.stringify(ctTo.kfs) === JSON.stringify([0, 25000]) && ctTo.counter?.decimals === 0, JSON.stringify(ctTo));
+const ctMp4 = join(out, 'titulos.mp4');
+const ctFrom = results.length;
+const ctExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), ctMp4);
+check('exporta o MP4 com os modelos de título', ctExp.ok, ctExp.error ?? '');
+const numRegion = '760:260:260:200';
+const prevFrames = [];
+for (const f of [84, 99, 114, 150]) {
+  await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
+  await settled();
+  const prevPng = join(out, `titulos-previa-q${f}.png`);
+  writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+  prevFrames.push(prevPng);
+  const expPng = join(out, `titulos-export-q${f}.png`);
+  frameOf(ctMp4, f, expPng);
+  const numDb = psnr(prevPng, expPng, numRegion);
+  const lowDb = psnr(prevPng, expPng, '600:200:40:440');
+  check(`modelos de título, quadro ${f}: o contador e o nome e cargo da prévia saem iguais no MP4`, numDb > 30 && lowDb > 30, `número ${numDb.toFixed(1)} dB · nome e cargo ${lowDb.toFixed(1)} dB`);
+}
+// O número muda de um quadro para o outro enquanto sobe.
+const climbing = psnr(prevFrames[0], prevFrames[1], numRegion);
+check('o número sobe: a prévia muda no meio da contagem', climbing < 40, `${climbing.toFixed(1)} dB entre 2,8 s e 3,3 s`);
+await ev(() => window.__diretor.playback.seek(3.3));
+await settled();
+const gcT = await ev(() => window.__diretor.compareCompositors(0.5));
+if (!gcT) skip('placa de vídeo com o contador', 'sem WebGL neste sistema');
+else {
+  const glPng = join(out, 'titulos-placa.png');
+  const cpuPng = join(out, 'titulos-canvas.png');
+  writeFileSync(glPng, Buffer.from(gcT.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(gcT.cpu.split(',')[1], 'base64'));
+  const db = psnr(glPng, cpuPng);
+  check('placa de vídeo com o contador subindo: o mesmo número, nome e cargo do canvas comum', db > 33, `${db.toFixed(1)} dB · ${gcT.gpu}`);
+}
+await shot('titulos-3-contador');
+dropIfOk(ctMp4, results.slice(ctFrom).every((r) => r.ok));
+// O Claude usa os mesmos modelos, em rascunho: uma etiqueta NOVO e uma chamada, aceitas.
+const ttlCtx = await tool('get_context');
+const ttlProp = await tool('propose_edit', {
+  requestId: 'e2e-titulos',
+  baseRevision: ttlCtx.revision,
+  title: 'Etiqueta e chamada',
+  steps: [{ label: 'Títulos', ops: [{ op: 'addTemplate', template: 'etiqueta', at: 0, text: 'NOVO', id: 'tag_claude' }, { op: 'addTemplate', template: 'chamada', at: 3, text: 'Fique até o fim', accent: '#ffffff' }] }],
+});
+await page.waitForSelector('[data-testid=accept]', { timeout: 10_000 }).catch(() => null);
+const ttlDraft = await ev(() => {
+  const s = window.__diretor.session;
+  return { saved: s.project.clips.filter((c) => c.kind === 'title').length, draft: s.view.clips.filter((c) => c.kind === 'title').map((c) => c.text) };
+});
+await page.click('[data-testid=accept]');
+const ttlAccepted = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'title').map((c) => [c.id, c.text]));
+check(
+  'o Claude põe uma etiqueta e uma chamada pelos mesmos modelos, em rascunho, e aceitar grava as camadas comuns',
+  ttlProp.status === 'active' && ttlDraft.saved === 4 && ttlDraft.draft.includes('NOVO') && ttlDraft.draft.includes('Fique até o fim') && ttlAccepted.some(([id]) => id === 'tag_claude') && ttlAccepted.length === 6,
+  JSON.stringify({ status: ttlProp.status ?? ttlProp, ttlDraft, ttlAccepted }),
+);
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+}
+
 // A exportação interrompida do fim precisa de vídeo: volta ao projeto dos cortes.
 await ev((p) => window.__diretor.session.load(p, null), cortesProject);
 dropIfOk(pedacos, pedOk);

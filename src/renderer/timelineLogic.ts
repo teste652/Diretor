@@ -90,6 +90,22 @@ export function fmtRemoved(sec: number): string {
   return `\u2212${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }
 
+/**
+ * Clipes que se sobrepõem na mesma faixa descem para uma linha de baixo: o nome e o cargo de um título pronto
+ * ficam um embaixo do outro, os dois à vista e clicáveis. Sem sobreposição, tudo fica numa linha só.
+ */
+export function clipRows<T extends { id: string; start: number; duration: number }>(clips: T[]): { rows: Map<string, number>; count: number } {
+  const ends: number[] = [];
+  const rows = new Map<string, number>();
+  for (const c of [...clips].sort((a, b) => a.start - b.start)) {
+    let r = ends.findIndex((e) => e <= c.start + 1e-6);
+    if (r < 0) r = ends.length;
+    ends[r] = c.start + c.duration;
+    rows.set(c.id, r);
+  }
+  return { rows, count: Math.max(1, ends.length) };
+}
+
 /** Só o que aparece na janela [t0, t1] (s): um vídeo longo tem milhares de pedaços, e a linha do tempo desenha só estes. */
 export function visibleClips<T extends { start: number; duration: number }>(clips: T[], t0: number, t1: number): T[] {
   return clips.filter((c) => c.start < t1 && c.start + c.duration > t0);

@@ -250,7 +250,9 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       if (c.kind === 'video' && c.freeze) Object.assign(col, { fz: 1 });
       return { ...base, in: r6(c.in), m: m ? [m.path, r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };
     }
-    return { ...base, text: c.text, style: c.style, ...(c.kind === 'title' && c.solid ? { solid: c.solid } : {}) };
+    // O contador (o número está nas props) e a âncora mudam o desenho do título.
+    const extra = c.kind === 'title' ? { ...(c.solid ? { solid: c.solid } : {}), ...(c.counter ? { ct: c.counter } : {}), ...(c.anchor ? { an: c.anchor } : {}) } : {};
+    return { ...base, text: c.text, style: c.style, ...extra };
   });
   // Música abaixando: depende da fala um pouco antes e depois do trecho.
   let dk: unknown = null;

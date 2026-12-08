@@ -239,6 +239,7 @@ const usesTimelineTime = (ops: Op[]) =>
       o?.op === 'removeRanges' ||
       o?.op === 'splitClip' ||
       o?.op === 'freezeFrame' ||
+      (o?.op === 'addTemplate' && o.at !== undefined) ||
       (o?.op === 'addClip' && o.clip?.start !== undefined) ||
       (o?.op === 'updateClip' && o.set?.start !== undefined),
   );
