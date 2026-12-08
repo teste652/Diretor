@@ -5,6 +5,8 @@ import { draftTime, playback, session, setCompare } from '../src/renderer/store'
 
 describe('Antes/Depois e o inspetor', () => {
   it('no Antes, o tempo da agulha volta para o rascunho', () => {
+    // O "aplicar direto" (padrão da interface) aceitaria o rascunho na hora: este teste é do modo rascunho.
+    session.updateSettings({ autoApply: false });
     session.load(
       applyOps(createProject(), [
         { op: 'addMedia', media: { id: 'm1', path: 'C:/v/a.mp4', name: 'a.mp4', duration: 60, width: 1280, height: 720, hasAudio: true } },

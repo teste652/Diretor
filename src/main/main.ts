@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, shell } from 'electron';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
@@ -23,11 +23,14 @@ import { registerProxies } from './proxies';
 import { registerTracker, type TrackRequest } from './tracker';
 import { type MoveResult, moveIntoPlace } from './replace';
 import { iniciarAtualizacao } from './updater';
+import { VOICE_MODEL, ensureVoiceModel, safeChildPath, voiceModelDir } from './voiceModel';
 
 app.setName('Diretor');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, bypassCSP: true, corsEnabled: true } },
+  // Voz: serve o modelo Whisper (userData/modelos) e o onnxruntime (dist/renderer/ort) para a interface.
+  { scheme: 'diretor-asset', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, bypassCSP: true, corsEnabled: true } },
 ]);
 
 let win: BrowserWindow | null = null;
@@ -257,6 +260,51 @@ function serveMedia(req: Request): Response {
   const body = Readable.toWeb(createReadStream(path)) as ReadableStream;
   return new Response(body, { status: 200, headers: { ...cors, 'content-type': type, 'accept-ranges': 'bytes', 'content-length': String(size) } });
 }
+
+// ---------- voz (modelo Whisper local) ----------
+const ASSET_MIME: Record<string, string> = { '.json': 'application/json', '.onnx': 'application/octet-stream', '.wasm': 'application/wasm', '.mjs': 'text/javascript', '.txt': 'text/plain' };
+
+/** diretor-asset://modelos/... (modelo de voz no userData) e diretor-asset://ort/... (onnxruntime do app). */
+function serveAsset(req: Request): Response {
+  let root: string | null = null;
+  let rel = '';
+  try {
+    const u = new URL(req.url);
+    rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
+    if (u.host === 'modelos') root = voiceModelDir(app.getPath('userData'));
+    // Em desenvolvimento (sem vite build), os arquivos do onnxruntime vêm do node_modules.
+    else if (u.host === 'ort') {
+      const built = join(__dirname, '..', 'renderer', 'ort');
+      root = existsSync(built) ? built : join(app.getAppPath(), 'node_modules', 'onnxruntime-web', 'dist');
+    }
+  } catch {
+    return new Response('bad request', { status: 400 });
+  }
+  if (!root) return new Response('forbidden', { status: 403 });
+  const cors = { 'access-control-allow-origin': '*' };
+  const path = safeChildPath(root, rel);
+  const type = path ? ASSET_MIME[extname(path).toLowerCase()] : undefined;
+  if (!path || !type) return new Response('forbidden', { status: 403, headers: cors });
+  if (!existsSync(path)) return new Response('not found', { status: 404, headers: cors });
+  const size = statSync(path).size;
+  const body = Readable.toWeb(createReadStream(path)) as ReadableStream;
+  return new Response(body, { status: 200, headers: { ...cors, 'content-type': type, 'content-length': String(size) } });
+}
+
+/** Baixa o modelo de voz (uma vez; chamadas juntas esperam a mesma descarga). */
+let voiceEnsure: Promise<{ ok: true } | { ok: false; error: string }> | null = null;
+ipcMain.handle('voice:ensure', () => {
+  if (process.env.DIRETOR_STT_SIMULADO) return { ok: true };
+  voiceEnsure ??= ensureVoiceModel(app.getPath('userData'), (u) => net.fetch(u, { redirect: 'follow' }), (prog) => {
+    if (win && !win.isDestroyed()) win.webContents.send('voice:progress', prog);
+  }).then((r) => {
+    if (!r.ok) voiceEnsure = null; // falhou (sem internet?): o próximo clique tenta de novo
+    return r;
+  });
+  return voiceEnsure;
+});
+
+ipcMain.handle('voice:config', () => ({ model: VOICE_MODEL, simulated: process.env.DIRETOR_STT_SIMULADO || null }));
 
 // ---------- ponte MCP ----------
 let reqSeq = 0;
@@ -1065,6 +1113,7 @@ if (!app.requestSingleInstanceLock()) {
 app.whenReady().then(async () => {
   if (!app.hasSingleInstanceLock()) return;
   protocol.handle('media', serveMedia);
+  protocol.handle('diretor-asset', serveAsset);
   createWindow();
   clearAiImages();
   iniciarAtualizacao(() => win);

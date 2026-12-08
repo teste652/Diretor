@@ -1,0 +1,109 @@
+// "Aplicar direto": cada etapa da IA entra no projeto na hora (Ctrl+Z desfaz), sem Aceitar/Descartar.
+import { describe, expect, it } from 'vitest';
+import { createProject, findClip, PROJECT_FORMATS, parseProject } from '../src/core/model';
+import { applyOps } from '../src/core/operations';
+import { EditorSession } from '../src/core/session';
+
+function fixture(autoApply: boolean): EditorSession {
+  const p = applyOps(createProject(), [
+    { op: 'addMedia', media: { id: 'm1', path: 'C:/v/a.mp4', name: 'a.mp4', duration: 60, width: 1280, height: 720, hasAudio: true } },
+    { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1' } },
+    { op: 'addClip', clip: { kind: 'title', id: 't1', start: 1, duration: 3, text: 'Olá' } },
+  ]).project;
+  const s = new EditorSession(p);
+  s.updateSettings({ autoApply });
+  return s;
+}
+
+describe('aplicar direto', () => {
+  it('cada etapa entra no projeto na hora, com um desfazer por etapa', () => {
+    const s = fixture(true);
+    const r = s.propose({
+      baseRevision: s.project.revision,
+      title: 'Animar',
+      steps: [
+        { label: 'Entrada', ops: [{ op: 'setProperty', clipId: 't1', prop: 'opacity', value: 0.5 }] },
+        { label: 'Posição', ops: [{ op: 'setProperty', clipId: 't1', prop: 'y', value: -100 }] },
+      ],
+    });
+    if (!r.ok) throw new Error(r.message);
+    expect(r.proposal.status).toBe('done');
+    expect(r.proposal.steps.every((st) => st.status === 'accepted')).toBe(true);
+    expect(s.openProposal).toBeUndefined();
+    expect(findClip(s.project, 't1')!.props.opacity.value).toBe(0.5);
+    expect(findClip(s.project, 't1')!.props.y.value).toBe(-100);
+    // Um Ctrl+Z por etapa (sem rascunho aberto, o desfazer é do projeto).
+    expect(s.undo()).toBe(true);
+    expect(findClip(s.project, 't1')!.props.y.value).toBe(0);
+    expect(findClip(s.project, 't1')!.props.opacity.value).toBe(0.5);
+    expect(s.undo()).toBe(true);
+    expect(findClip(s.project, 't1')!.props.opacity.value).toBe(1);
+    // O registro diz "Aplicado", não "Aceito".
+    expect(s.activity.some((a) => a.kind === 'decision' && a.text.startsWith('Aplicado: Entrada'))).toBe(true);
+  });
+
+  it('ligar com um rascunho aberto aplica o rascunho (e as etapas da fila)', () => {
+    const s = fixture(false);
+    const r = s.propose({
+      baseRevision: s.project.revision,
+      title: 'Animar',
+      steps: [
+        { label: 'Entrada', ops: [{ op: 'setProperty', clipId: 't1', prop: 'opacity', value: 0.4 }] },
+        { label: 'Saída', ops: [{ op: 'setProperty', clipId: 't1', prop: 'scale', value: 2 }] },
+      ],
+    });
+    if (!r.ok) throw new Error(r.message);
+    expect(s.activeStep?.label).toBe('Entrada');
+    s.updateSettings({ autoApply: true });
+    expect(s.openProposal).toBeUndefined();
+    expect(findClip(s.project, 't1')!.props.opacity.value).toBe(0.4);
+    expect(findClip(s.project, 't1')!.props.scale.value).toBe(2);
+  });
+
+  it('appendTo numa proposta concluída aplica a etapa nova na hora', () => {
+    const s = fixture(true);
+    const r = s.propose({ baseRevision: s.project.revision, title: 'Animar', steps: [{ label: 'Entrada', ops: [{ op: 'setProperty', clipId: 't1', prop: 'opacity', value: 0.5 }] }] });
+    if (!r.ok) throw new Error(r.message);
+    const more = s.propose({
+      baseRevision: s.project.revision,
+      title: 'Animar',
+      appendTo: r.proposal.id,
+      steps: [{ label: 'Saída', ops: [{ op: 'setProperty', clipId: 't1', prop: 'scale', value: 3 }] }],
+    });
+    if (!more.ok) throw new Error(more.message);
+    expect(more.proposal.status).toBe('done');
+    expect(findClip(s.project, 't1')!.props.scale.value).toBe(3);
+  });
+
+  it('desligado, continua como antes: rascunho espera o Aceitar', () => {
+    const s = fixture(false);
+    const r = s.propose({ baseRevision: s.project.revision, title: 'Animar', steps: [{ label: 'Entrada', ops: [{ op: 'setProperty', clipId: 't1', prop: 'opacity', value: 0.5 }] }] });
+    if (!r.ok) throw new Error(r.message);
+    expect(s.activeStep?.label).toBe('Entrada');
+    expect(findClip(s.project, 't1')!.props.opacity.value).toBe(1);
+    expect(s.acceptStep()).toBe(true);
+    expect(findClip(s.project, 't1')!.props.opacity.value).toBe(0.5);
+  });
+});
+
+describe('formatos prontos', () => {
+  it('createProject com formato marca formatChosen e guarda o tamanho', () => {
+    const f = PROJECT_FORMATS.find((x) => x.id === '9x16')!;
+    const p = createProject('Meu vídeo', f);
+    expect(p.settings).toEqual({ width: 1080, height: 1920, fps: 30 });
+    expect(p.formatChosen).toBe(true);
+    // Sem formato: como sempre foi (o primeiro vídeo define).
+    expect(createProject().formatChosen).toBeUndefined();
+  });
+
+  it('formatChosen sobrevive a salvar e abrir, e setCanvas com chosen o liga', () => {
+    const p = createProject('X', PROJECT_FORMATS[0]);
+    const reread = parseProject(JSON.parse(JSON.stringify(p)));
+    expect(reread.formatChosen).toBe(true);
+    const plain = parseProject(JSON.parse(JSON.stringify(createProject())));
+    expect(plain.formatChosen).toBeUndefined();
+    const chosen = applyOps(plain, [{ op: 'setCanvas', width: 1080, height: 1080, fps: 30, chosen: true }]).project;
+    expect(chosen.formatChosen).toBe(true);
+    expect(chosen.settings.width).toBe(1080);
+  });
+});

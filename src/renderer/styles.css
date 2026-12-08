@@ -129,9 +129,14 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .assist-tabs .tab:disabled { opacity: 0.55; cursor: default; }
 .status { display: flex; align-items: center; gap: 8px; padding: 2px 14px 8px; font-size: 15px; font-weight: 600; }
 .assist-scroll { flex: 1; min-height: 0; overflow: auto; padding-bottom: 4px; }
-.feed { padding: 4px 12px; display: flex; flex-direction: column; gap: 8px; }
-.feed .item { font-size: 12.5px; color: var(--muted); padding: 6px 10px; border-radius: 10px; background: var(--panel-2); }
-.feed .item.note { align-self: flex-end; background: var(--panel-3); color: var(--text); }
+.feed { padding: 4px 12px; display: flex; flex-direction: column; gap: 6px; }
+.feed .item { font-size: 12px; color: var(--muted); padding: 4px 8px; border-radius: 8px; background: var(--panel-2); }
+.feed .item.note { align-self: flex-end; background: var(--panel-3); color: var(--text); padding: 6px 10px; }
+/* Passos internos da IA, numa linha só (a lista completa fica no tooltip). */
+.feed .item.tools { background: transparent; padding: 0 2px; font-size: 11.5px; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feed .item.tools::before { content: '⚙ '; }
+.feed .item.decision { background: transparent; border-left: 2px solid var(--accent); border-radius: 0; padding: 1px 8px; color: var(--text); }
+.feed .item.proposal, .feed .item.info { background: transparent; padding: 1px 2px; font-size: 11.5px; }
 .card { border: 1px solid var(--line); background: var(--panel-2); border-radius: var(--radius); padding: 12px; margin: 8px 12px; }
 .card.draft { border-color: rgba(169, 216, 255, 0.45); box-shadow: 0 0 0 1px rgba(169, 216, 255, 0.12) inset; }
 .card.stale { border-color: rgba(255, 212, 138, 0.5); }
@@ -188,6 +193,9 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .chat-composer { flex-direction: column; align-items: stretch; gap: 6px; }
 .chat-composer textarea { resize: none; min-height: 40px; max-height: 140px; background: transparent; border: 0; outline: none; color: var(--text); font: inherit; padding: 2px 4px; user-select: text; }
 .composer-row { display: flex; gap: 6px; align-items: center; }
+.voice-hint { margin: 0 2px 4px; font-size: 11.5px; }
+.composer .btn.rec { background: #e5484d; border-color: #e5484d; color: #fff; animation: voz-pulso 1.1s ease-in-out infinite; }
+@keyframes voz-pulso { 0%, 100% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.45); } 50% { box-shadow: 0 0 0 5px rgba(229, 72, 77, 0.12); } }
 .composer .btn.stop { background: var(--warn); border-color: var(--warn); color: #2b1d00; }
 .attachments { display: flex; flex-wrap: wrap; gap: 6px; }
 .attachments .thumb { position: relative; }
@@ -285,6 +293,33 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .toast { position: fixed; bottom: 330px; left: 50%; transform: translateX(-50%); background: var(--panel-3); border: 1px solid var(--line); padding: 10px 16px; border-radius: 12px; z-index: 50; }
 .toast.error { border-color: var(--danger); color: var(--danger); }
 .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: grid; place-items: center; z-index: 40; }
+
+/* ---------- menu do botão direito (losango) e área de keyframes ---------- */
+.ctx-menu { position: fixed; z-index: 60; min-width: 170px; padding: 5px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 10px 30px rgba(0,0,0,0.45); display: flex; flex-direction: column; }
+.ctx-menu button { text-align: left; padding: 7px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text); font: 500 13px var(--font); cursor: pointer; }
+.ctx-menu button:hover { background: var(--panel-3); }
+.kf-area { position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: calc(clamp(230px, 32vh, 300px) + 16px); width: min(880px, 92vw); max-height: 44vh; overflow: auto; padding: 10px 14px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 14px 40px rgba(0,0,0,0.45); }
+.kf-area-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.kf-area-head .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kf-area-row { display: grid; grid-template-columns: 110px 1fr; align-items: center; min-height: 34px; border-bottom: 1px solid rgba(255,255,255,0.04); }
+.kf-area-row .key-label { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kf-area .key-track { position: relative; height: 30px; }
+.kf-area .key.big { width: 14px; height: 14px; margin: -7px 0 0 -7px; }
+.kf-area-sel { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.kf-area-sel label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.kf-area-sel label .input { width: 84px; }
+
+/* ---------- formatos prontos (novo projeto) ---------- */
+.fmt-modal { width: min(640px, 94vw); }
+.fmt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 10px; }
+.fmt-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; font: inherit; }
+.fmt-card:hover { border-color: var(--accent); background: var(--panel-3); }
+.fmt-card strong { font-size: 13px; }
+.fmt-box { display: grid; place-items: center; width: 40px; height: 40px; color: var(--muted); }
+.fmt-box i { display: block; border: 1.5px solid var(--accent); border-radius: 3px; background: rgba(169, 216, 255, 0.12); }
+.fmt-empty { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: min(560px, 86%); padding: 16px 18px; border-radius: 16px; border: 1px solid var(--line); background: var(--panel); text-align: center; z-index: 5; }
+.fmt-empty > p { margin: 0 0 10px; font-size: 14.5px; font-weight: 600; }
+.fmt-empty > p.hint { margin: 10px 0 0; font-weight: 400; font-size: 12px; }
 .modal { width: 420px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 20px; }
 .progress { height: 8px; border-radius: 99px; background: var(--panel-3); overflow: hidden; margin: 14px 0; }
 .progress > div { height: 100%; background: var(--accent); }

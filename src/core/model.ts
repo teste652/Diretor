@@ -379,6 +379,8 @@ export interface Project {
   /** Aumenta a cada mudança gravada (manual ou aprovada). */
   revision: number;
   settings: ProjectSettings;
+  /** O formato foi escolhido pela pessoa (ao criar o projeto): o primeiro vídeo importado não o troca. */
+  formatChosen?: boolean;
   media: MediaItem[];
   /** Ordem de desenho: do fundo (índice 0) para a frente. */
   tracks: Track[];
@@ -395,14 +397,23 @@ export function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${idCounter.toString(36)}${rand}`;
 }
 
-export function createProject(name = 'Sem título'): Project {
+/** Formatos prontos da tela de novo projeto (e o padrão, que segue o primeiro vídeo importado). */
+export const PROJECT_FORMATS: { id: string; label: string; hint: string; width: number; height: number }[] = [
+  { id: '16x9', label: 'YouTube', hint: 'Deitado 16:9 (1920×1080): YouTube e telas de computador e TV.', width: 1920, height: 1080 },
+  { id: '9x16', label: 'Vídeo curto', hint: 'Em pé 9:16 (1080×1920): TikTok, Reels e Shorts.', width: 1080, height: 1920 },
+  { id: '1x1', label: 'Quadrado', hint: 'Quadrado 1:1 (1080×1080): feed do Instagram e do LinkedIn.', width: 1080, height: 1080 },
+  { id: '4x5', label: 'Retrato', hint: 'Retrato 4:5 (1080×1350): foto de feed, ocupa mais tela no celular.', width: 1080, height: 1350 },
+];
+
+export function createProject(name = 'Sem título', format?: { width: number; height: number; fps?: number }): Project {
   return {
     schema: 'diretor.project',
     version: 1,
     id: newId('prj'),
     name,
     revision: 0,
-    settings: { width: 1280, height: 720, fps: 30 },
+    settings: format ? { width: format.width, height: format.height, fps: format.fps ?? 30 } : { width: 1280, height: 720, fps: 30 },
+    ...(format ? { formatChosen: true } : {}),
     media: [],
     tracks: [
       { id: 'trk_video', kind: 'video', name: 'Vídeo', hidden: false, locked: false, gainDb: 0, muted: false },
@@ -607,6 +618,7 @@ export function parseProject(json: unknown): Project {
     name: str(p.name, 'Sem título') || 'Sem título',
     revision: Math.max(0, Math.floor(num(p.revision, 0))),
     settings,
+    ...(p.formatChosen === true ? { formatChosen: true } : {}),
     media,
     tracks,
     clips,

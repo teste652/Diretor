@@ -145,6 +145,11 @@ export interface Settings {
   economy: boolean;
   /** Teto (bytes) do contexto que o editor envia por ação. */
   contextCeilingBytes: number;
+  /**
+   * Aplicar direto: cada etapa da IA entra no projeto na hora (Ctrl+Z desfaz), sem o rascunho
+   * de aceitar/descartar. A interface liga por padrão; aqui começa desligado (modo rascunho).
+   */
+  autoApply: boolean;
 }
 
 export type WaitResult = 'changed' | 'timeout' | 'cancelled' | 'superseded';
@@ -256,7 +261,7 @@ export class EditorSession {
   dirty = false;
   activity: ActivityEntry[] = [];
   notes: UserNote[] = [];
-  settings: Settings = { economy: true, contextCeilingBytes: 6000 };
+  settings: Settings = { economy: true, contextCeilingBytes: 6000, autoApply: false };
   /**
    * Pedido do assistente para enviar um contexto maior que o teto. `scope` é o
    * que ele pediu (include/range): a resposta do usuário vale para esse pedido.
@@ -632,6 +637,11 @@ export class EditorSession {
     // (desligado, a IA vê tudo sem pedir licença, então o cartão pendente sai).
     if (this.settings.contextCeilingBytes !== before.contextCeilingBytes || this.settings.economy !== before.economy) this.contextRequest = null;
     this.emit();
+    // Ligou o "aplicar direto" com um rascunho aberto: ele entra no projeto agora (Ctrl+Z desfaz).
+    if (this.settings.autoApply && !before.autoApply) {
+      const p = this.openProposal;
+      if (p?.status === 'active' && this.activeStep) this.acceptStep(p.id, true);
+    }
   }
 
   requestLargerContext(bytes: number, scope = '[]'): void {
@@ -914,6 +924,8 @@ export class EditorSession {
         const firstTarget = touchedClipIds(s.ops).find((id) => findClip(this.view, id));
         if (firstTarget && !this.selection.clipIds.length) this.selection = { clipIds: [firstTarget] };
         this.emit();
+        // Aplicar direto: a etapa entra no projeto na hora, sem esperar o Aceitar (Ctrl+Z desfaz).
+        if (this.settings.autoApply) this.acceptStep(p.id, true);
         return;
       } catch (e) {
         s.status = 'invalid';
@@ -928,7 +940,7 @@ export class EditorSession {
     this.log('proposal', `Proposta concluída: ${p.title}`);
   }
 
-  acceptStep(proposalId?: string): boolean {
+  acceptStep(proposalId?: string, auto = false): boolean {
     const p = proposalId ? this.proposals.find((x) => x.id === proposalId) : this.openProposal;
     if (!p || p.status !== 'active') return false;
     const s = p.steps[p.current];
@@ -943,7 +955,7 @@ export class EditorSession {
     p.expectedRevision = this.project.revision;
     if (s.manualOps.length) p.manualRevision = this.project.revision;
     p.version++;
-    this.log('decision', `Aceito: ${s.label}${s.manualOps.length ? ' (com ajustes manuais)' : ''}`);
+    this.log('decision', auto ? `Aplicado: ${s.label} (Ctrl+Z desfaz)` : `Aceito: ${s.label}${s.manualOps.length ? ' (com ajustes manuais)' : ''}`);
     this.advance(p);
     return true;
   }

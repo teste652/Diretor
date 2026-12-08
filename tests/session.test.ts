@@ -1122,7 +1122,7 @@ describe('etapas de corte seguidas', () => {
     const a = plain.propose({ baseRevision: plain.project.revision, title: 'Cortes', steps: [cutStep('Primeiro', [[2, 3]])] });
     if (!a.ok) throw new Error(a.message);
     expect(plain.acceptStep()).toBe(true);
-    expect(((await handleBridge(plain, 'get_proposal', { proposalId: a.proposal.id })) as { next: string }).next).toBe('Nada pendente.');
+    expect(((await handleBridge(plain, 'get_proposal', { proposalId: a.proposal.id })) as { next: string }).next).toMatch(/^Nada pendente\./);
     const s = fixture();
     const first = s.propose({ baseRevision: s.project.revision, title: 'Cortes', steps: [cutStep('Primeiro', [[2, 3]])] });
     if (!first.ok) throw new Error(first.message);

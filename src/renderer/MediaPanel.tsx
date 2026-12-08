@@ -60,13 +60,18 @@ export async function importPaths(paths: string[], opts: { timeline?: 'always' |
       continue;
     }
     if (!hasVideo) {
-      // Primeiro vídeo: o formato do projeto segue o vídeo (até 1920 de largura).
-      // Vídeo em pé (celular) já chega com largura/altura de tela; o fps segue o do arquivo.
-      const k = Math.min(1, 1920 / media.width, 1920 / media.height);
-      const even = (n: number) => Math.max(16, Math.round((n * k) / 2) * 2);
       // Exato (23.976… e não 23.98): arredondar faria a prévia e a exportação pegarem o quadro anterior.
       const fps = typeof info.fps === 'number' && info.fps >= 1 && info.fps <= 120 ? info.fps : undefined;
-      ops.push({ op: 'setCanvas', width: even(media.width), height: even(media.height), ...(fps ? { fps } : {}) });
+      if (p.formatChosen) {
+        // Formato escolhido ao criar o projeto: fica; só o fps segue o do primeiro vídeo (sem engasgo).
+        if (fps && fps !== p.settings.fps) ops.push({ op: 'setCanvas', width: p.settings.width, height: p.settings.height, fps });
+      } else {
+        // Primeiro vídeo: o formato do projeto segue o vídeo (até 1920 de largura).
+        // Vídeo em pé (celular) já chega com largura/altura de tela; o fps segue o do arquivo.
+        const k = Math.min(1, 1920 / media.width, 1920 / media.height);
+        const even = (n: number) => Math.max(16, Math.round((n * k) / 2) * 2);
+        ops.push({ op: 'setCanvas', width: even(media.width), height: even(media.height), ...(fps ? { fps } : {}) });
+      }
     }
     const videoEnd = Math.max(0, ...p.clips.filter((c) => c.kind === 'video').map((c) => c.start + c.duration));
     ops.push({ op: 'addClip', clip: { kind: 'video', mediaId: media.id, start: hasVideo ? videoEnd : 0 } });

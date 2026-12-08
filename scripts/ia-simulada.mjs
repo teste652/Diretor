@@ -106,7 +106,9 @@ if (exporting) {
     summary: `Pedido: ${text}`,
     steps: [{ label: 'Entrada', ops: [{ op: 'animate', clipId, preset: 'fadeIn', duration: 0.5 }] }],
   });
-  say(p.id ? `Pronto: deixei uma **entrada suave** como rascunho${images ? ` (vi ${images} imagem${images > 1 ? 'ns' : ''})` : ''}.` : `Não consegui: ${JSON.stringify(p)}`);
+  // Com "Aplicar direto" ligado, a etapa já entrou no projeto: a resposta diz isso, como o Claude de verdade diria.
+  const applied = Array.isArray(p.steps) && p.steps.length > 0 && p.steps.every((s) => s.status === 'accepted');
+  say(p.id ? `Pronto: ${applied ? 'apliquei uma **entrada suave** (Ctrl+Z desfaz)' : 'deixei uma **entrada suave** como rascunho'}${images ? ` (vi ${images} imagem${images > 1 ? 'ns' : ''})` : ''}.` : `Não consegui: ${JSON.stringify(p)}`);
   finish(!!p.id, p.id ? undefined : 'proposta recusada');
 }
 await client.close();
