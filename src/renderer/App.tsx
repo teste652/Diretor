@@ -12,6 +12,7 @@ import { MotionPage, motionActions, motionDelete } from './MotionPage';
 import { scene3dPass } from './scene3dPass';
 import { imagePool } from './images';
 import { transitionPass } from './transitionPass';
+import { tracking } from './tracking';
 import { ExportPage, queueExport } from './ExportPage';
 import { exportQueue, useExportQueue } from './exportQueue';
 import { MediaPage } from './MediaPage';
@@ -262,7 +263,7 @@ export function App() {
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, motionActions, scene3dPass, imagePool, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, motionActions, scene3dPass, imagePool, tracking, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {

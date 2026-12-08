@@ -1,7 +1,9 @@
 import { colorSummary } from '../core/color/grade';
 import { type CaptionPreset, type Clip, type Curve, type Easing, findClip, in3D, isLayer3DKind } from '../core/model';
 import { type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
-import { clipLocalTime, editorPropsForKind, keyframeGroups, propAtPlayhead, propDef, propsForKind } from '../core/properties';
+import { clipLocalTime, editorPropsForKind, keyframeGroups, type PropDef, propAtPlayhead, propDef, propsForKind } from '../core/properties';
+import { isMaskKind } from '../core/mask';
+import { MaskSection } from './MaskPanel';
 import { pages } from './pages';
 import { draftTime, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
 import { ColorField, NumberField, TextField, run } from './ui';
@@ -149,47 +151,59 @@ export function Inspector() {
         </div>
       )}
 
+      {isMaskKind(c.kind) && <MaskSection clip={c} time={t} />}
+
       <div className="section">
         <h4>Animação · {local.toFixed(2)}s do clipe</h4>
-        {editorPropsForKind(c.kind).map((d) => {
-          const ap = c.props[d.name];
-          // Valor e ponto do mesmo instante (o que a prévia mostra; com dois grupos no mesmo tempo, o último).
-          const { value, keyframe: kfHere } = propAtPlayhead(c, d.name, t);
-          return (
-            <div className="prop-row" key={d.name}>
-              <label>{d.label}</label>
-              <NumberField
-                value={value}
-                min={d.min}
-                max={d.max}
-                step={d.step}
-                digits={d.step < 1 ? 2 : 0}
-                onCommit={(v) =>
-                  run(
-                    [ap?.keyframes.length ? { op: 'setKeyframe', clipId: c.id, prop: d.name, t: local, v, keyframeId: kfHere?.id } : { op: 'setProperty', clipId: c.id, prop: d.name, value: v }],
-                    d.label,
-                  )
-                }
-              />
-              <button
-                className={`kf-btn ${kfHere ? 'has' : ap?.keyframes.length ? 'animated' : ''}`}
-                title={kfHere ? 'Remover ponto neste tempo' : 'Adicionar ponto neste tempo'}
-                onClick={() =>
-                  run(
-                    [kfHere ? { op: 'removeKeyframe', clipId: c.id, prop: d.name, keyframeId: kfHere.id } : { op: 'setKeyframe', clipId: c.id, prop: d.name, t: local, v: value, ease: 'easeInOut' }],
-                    kfHere ? 'Remover ponto' : 'Adicionar ponto',
-                  )
-                }
-              >
-                <span className="dia" />
-              </button>
-            </div>
-          );
-        })}
+        {editorPropsForKind(c.kind).map((d) => (
+          <PropRow key={d.name} clip={c} def={d} time={t} />
+        ))}
         <Groups clip={c} />
         <SelectedKeyframe clip={c} />
         {c.kind !== 'audio' && presetsFor(c).length > 0 && <PresetPicker clip={c} />}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Uma propriedade animável: o número no instante da agulha (com pontos, edita o ponto dali) e o losango que põe ou
+ * tira um ponto nesse instante.
+ */
+export function PropRow({ clip: c, def: d, time: t, label, testId }: { clip: Clip; def: PropDef; time: number; label?: string; testId?: string }) {
+  const ap = c.props[d.name];
+  const local = clipLocalTime(c, t);
+  // Valor e ponto do mesmo instante (o que a prévia mostra; com dois grupos no mesmo tempo, o último).
+  const { value, keyframe: kfHere } = propAtPlayhead(c, d.name, t);
+  return (
+    <div className="prop-row" data-testid={testId}>
+      <label>{label ?? d.label}</label>
+      <NumberField
+        value={value}
+        min={d.min}
+        max={d.max}
+        step={d.step}
+        digits={d.step < 1 ? 2 : 0}
+        onCommit={(v) =>
+          run(
+            [ap?.keyframes.length ? { op: 'setKeyframe', clipId: c.id, prop: d.name, t: local, v, keyframeId: kfHere?.id } : { op: 'setProperty', clipId: c.id, prop: d.name, value: v }],
+            d.label,
+          )
+        }
+      />
+      <button
+        className={`kf-btn ${kfHere ? 'has' : ap?.keyframes.length ? 'animated' : ''}`}
+        title={kfHere ? 'Remover ponto neste tempo' : 'Adicionar ponto neste tempo'}
+        data-testid={testId ? `${testId}-kf` : undefined}
+        onClick={() =>
+          run(
+            [kfHere ? { op: 'removeKeyframe', clipId: c.id, prop: d.name, keyframeId: kfHere.id } : { op: 'setKeyframe', clipId: c.id, prop: d.name, t: local, v: value, ease: 'easeInOut' }],
+            kfHere ? 'Remover ponto' : 'Adicionar ponto',
+          )
+        }
+      >
+        <span className="dia" />
+      </button>
     </div>
   );
 }
@@ -249,7 +263,7 @@ function toHex(color: string): string {
   return '#' + [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, '0')).join('');
 }
 
-const GROUP_LABEL: Record<string, string> = { entrada: 'Entrada', saida: 'Saída' };
+const GROUP_LABEL: Record<string, string> = { entrada: 'Entrada', saida: 'Saída', 'mascara-entrada': 'Máscara (entrada)', 'mascara-saida': 'Máscara (saída)', rastreio: 'Rastreio' };
 
 function Groups({ clip: c }: { clip: Clip }) {
   const groups = keyframeGroups(c);

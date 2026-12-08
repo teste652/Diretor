@@ -45,6 +45,8 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
   // Tela Motion 3D: camada no espaço 3D e a camada que ela segue.
   if ('threeD' in c && c.threeD) out.threeD = true;
   if ('parentId' in c && c.parentId) out.parentId = c.parentId;
+  // Máscara: a forma e o inverter (posição, tamanho, cantos e borda são as props mask*).
+  if ('mask' in c && c.mask) out.mask = c.mask;
   const props: Record<string, unknown> = {};
   for (const d of propsForKind(c.kind)) {
     const ap = c.props[d.name];

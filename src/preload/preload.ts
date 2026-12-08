@@ -149,6 +149,17 @@ const api = {
     ipcRenderer.on('audio:event', h);
     return () => ipcRenderer.removeListener('audio:event', h);
   },
+
+  // ---------- rastreio (máscara e camadas seguindo um objeto) ----------
+  /** Rastreia uma região do vídeo (no processo principal, um quadro por vez); o andamento chega por onTrackProgress. */
+  trackStart: (id: string, req: import('../main/tracker').TrackRequest): Promise<import('../main/tracker').TrackResult | { error: string } | { cancelled: true }> =>
+    ipcRenderer.invoke('track:start', id, req),
+  trackCancel: (id: string): Promise<boolean> => ipcRenderer.invoke('track:cancel', id),
+  onTrackProgress: (fn: (p: { id: string; done: number }) => void) => {
+    const h = (_e: unknown, p: { id: string; done: number }) => fn(p);
+    ipcRenderer.on('track:progress', h);
+    return () => ipcRenderer.removeListener('track:progress', h);
+  },
 };
 
 export type DiretorApi = typeof api;

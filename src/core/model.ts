@@ -5,6 +5,7 @@ import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice
 import { PROPS, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
+import { type ClipMask, normalizeMask } from './mask';
 
 /**
  * Suavização (curva) de um trecho de animação. Mola passa um pouco do ponto e volta; Pulo quica no fim;
@@ -159,6 +160,8 @@ export interface Layer3DFields {
   threeD?: boolean;
   /** Segue outra camada 3D (ou uma câmera): a posição, o giro e o tamanho dela somam aos desta. */
   parentId?: string;
+  /** Máscara (src/core/mask.ts): a forma e o inverter; os números são as propriedades mask* do clipe. */
+  mask?: ClipMask;
 }
 
 export interface VideoClip extends MediaClipBase, Layer3DFields {
@@ -523,8 +526,11 @@ export function parseProject(json: unknown): Project {
       props[name] = { value: num(ap?.value, fallback), keyframes: sortedKeyframes(keyframes) };
     }
     const base = { id: c.id, trackId: track.id, name: str(c.name, ''), start, duration, props };
-    // Tela Motion 3D: camada no espaço 3D e a camada que ela segue (conferida depois, com todos os clipes lidos).
-    const l3d = isLayer3DKind(kind) ? { ...(c.threeD === true ? { threeD: true } : {}), ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}) } : {};
+    // Tela Motion 3D: camada no espaço 3D e a camada que ela segue (conferida depois, com todos os clipes lidos). E a máscara.
+    const mask = isLayer3DKind(kind) ? normalizeMask(c.mask) : null;
+    const l3d = isLayer3DKind(kind)
+      ? { ...(c.threeD === true ? { threeD: true } : {}), ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}), ...(mask ? { mask } : {}) }
+      : {};
     if (kind === 'camera') return { ...base, kind, ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}) } satisfies CameraClip;
     if (kind === 'image') {
       if (!media.some((m) => m.id === c.mediaId && m.still)) bad(`a imagem "${c.id}" aponta para uma mídia que não é imagem ou não está no projeto.`);

@@ -623,18 +623,21 @@ const ClipBlock = memo(function ClipBlock(props: {
 }) {
   const { clip: c } = props;
   // Um losango por instante (agrupa propriedades no mesmo tempo).
-  const diamonds = new Map<string, { t: number; prop: string; id: string; draft: boolean; sel: boolean }>();
+  // Os pontos do rastreio (muitos, um a cada curva do caminho) viram pontinhos: a linha do tempo fica limpa.
+  const diamonds = new Map<string, { t: number; prop: string; id: string; draft: boolean; sel: boolean; track: boolean }>();
   for (const [prop, ap] of Object.entries(c.props)) {
     for (const k of ap.keyframes) {
       const key = k.t.toFixed(3);
       const m = diamonds.get(key);
       const draft = props.draftKfs.has(k.id);
       const sel = props.selectedKf?.keyframeId === k.id;
+      const track = k.group === 'rastreio';
       // O losango seleciona o ponto que a prévia mostra nesse instante.
-      if (!m) diamonds.set(key, { t: k.t, prop, id: keyframeAt(ap, k.t)?.id ?? k.id, draft, sel });
+      if (!m) diamonds.set(key, { t: k.t, prop, id: keyframeAt(ap, k.t)?.id ?? k.id, draft, sel, track });
       else {
         m.draft ||= draft;
         m.sel ||= sel;
+        m.track &&= track;
       }
     }
   }
@@ -660,7 +663,7 @@ const ClipBlock = memo(function ClipBlock(props: {
         return (
           <div
             key={m.id}
-            className={`kf ${m.draft ? 'draft' : ''} ${m.sel ? 'sel' : ''}`}
+            className={`kf ${m.track ? 'track' : ''} ${m.draft ? 'draft' : ''} ${m.sel ? 'sel' : ''}`}
             style={{ left: props.left + t * props.pps }}
             title={`${t.toFixed(2)}s`}
             onPointerDown={(e) => props.onKfDown(c.id, m.t, m.prop, m.id, e)}

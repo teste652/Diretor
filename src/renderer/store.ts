@@ -190,3 +190,28 @@ session.subscribe(() => {
   seamLoads = session.loads;
   if (seamSel && (session.selection.clipIds.length || loaded)) seamSelection.set(null);
 });
+
+/**
+ * Mexer na máscara pela prévia: o clipe cuja máscara mostra as alças (arrastar dentro dela move a máscara, não o
+ * clipe). Liga ao pôr uma máscara; desliga ao escolher outro clipe.
+ */
+let maskEditId: string | null = null;
+const maskEditListeners = new Set<() => void>();
+export const maskEdit = {
+  get: () => maskEditId,
+  set(clipId: string | null) {
+    if (clipId === maskEditId) return;
+    maskEditId = clipId;
+    for (const fn of maskEditListeners) fn();
+  },
+  subscribe(fn: () => void) {
+    maskEditListeners.add(fn);
+    return () => maskEditListeners.delete(fn);
+  },
+};
+export function useMaskEdit(): string | null {
+  return useSyncExternalStore(maskEdit.subscribe, maskEdit.get);
+}
+session.subscribe(() => {
+  if (maskEditId && session.selection.clipIds[0] !== maskEditId) maskEdit.set(null);
+});

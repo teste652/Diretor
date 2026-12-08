@@ -13,7 +13,7 @@ const MAX_WAIT_SECONDS = 45;
 
 /** Tempo limite de cada chamada ao editor: sempre abaixo dos ~60 s que o Claude Desktop espera por uma ferramenta. */
 export function callTimeoutMs(method: string, params: unknown): number {
-  if (method === 'find_breaths') return 55_000;
+  if (method === 'find_breaths' || method === 'track_object') return 55_000;
   if (method !== 'get_proposal') return 20_000;
   const wait = Math.min(Math.max(Number((params as { waitSeconds?: unknown })?.waitSeconds) || 0, 0), MAX_WAIT_SECONDS);
   return Math.min(57_000, (wait + 10) * 1000);
@@ -67,6 +67,8 @@ const OPS_HELP = `Cada op é um objeto JSON. Tempos em segundos. "t" de keyframe
 - {"op":"setTransition","clipId"|"at","type","duration"?,"direction"?} = transição na emenda entre dois vídeos seguidos: clipId é o vídeo de ANTES do corte (ou at = o tempo do corte, start + duration desse vídeo). Centrada no corte (metade antes, metade depois; a duração do vídeo não muda) e o som cruza junto. type: dissolve (dissolver), fadeBlack (pelo preto), flashWhite (flash branco), push (empurrar), slide (deslizar), wipe (cortina), iris (círculo), zoom; premium: whip (chicote, giro rápido com rastro), blurDissolve (desfoque cruzado), zoomBlur (zoom com desfoque); luz: lightLeak (vazamento de luz), filmBurn (queima de filme); null tira. duration 0.1 a 4 s (padrão do tipo, ~0.4 a 1.2; no máximo o menor dos dois pedaços). direction (push, slide, wipe, whip): left right up down = para onde a imagem anda. Ponha só nas emendas que o usuário pediu: NUNCA em todas sozinho (cortes de respiração e pausa geram dezenas de emendas que devem continuar secas).
 style: {"fontFamily"?,"fontSize"?(6-400),"fontWeight"?(100-1000),"color"?,"background"?("" = sem caixa),"align"?,"shadow"?}. Importar mídia e mexer nas faixas (travar, esconder, volume da faixa) são só do usuário.
 - {"op":"removeClip","clipId"}
+Máscara (vídeo, título, imagem, forma; a legenda não tem): {"op":"setMask","clipId","template"?,"shape"?("rect"|"ellipse"),"invert"?,"set"?{maskX,maskY,maskW,maskH,maskRadius,maskFeather},"remove"?:true} recorta a camada numa forma. Modelos prontos (template): rect (retângulo), rounded (cantos redondos), circle (círculo; já sai redondo no quadro), spot (luz suave, borda bem macia), band (faixa de cinema), left / right (metade), hole (buraco: esconde o meio, ex.: tampar um rosto ou uma placa num vídeo de cima). Props em % do clipe, a partir do centro: maskX maskY (posição), maskW maskH (tamanho; círculo de verdade = maskH = maskW × largura/altura do clipe), maskRadius (cantos, % do lado menor; 50 = pílula), maskFeather (borda suave em px). Todas animam com setKeyframe. invert mostra o de fora. Animações prontas da máscara (animate, precisam da máscara antes): maskRevealRight maskRevealLeft maskRevealUp maskRevealDown (revela de um lado ao outro) maskOpen (abre do meio) maskWipeRight maskWipeLeft (esconde) maskClose (fecha no meio).
+Seguir um objeto do vídeo (rastreio): chame track_object com o vídeo e a região do objeto (ou a máscara que o usuário pôs nele); depois {"op":"followTrack","trackId","clipId":"<vídeo>","target":"mask"|"<id de título, imagem ou forma>"} faz a máscara do vídeo ou a camada andar junto (a partir de onde ela está no quadro marcado). Vira keyframes x/y (ou maskX/maskY) no grupo "rastreio", que o usuário ajusta. Texto que segue um rosto: addClip title + setProperty x/y perto do objeto + followTrack com o id do título, numa etapa só.
 Motion 3D (tela própria, sem nodes): título, imagem, forma e vídeo vão para o espaço 3D com updateClip set {"threeD":true}; aí valem z, rotX, rotY, rotZ e a câmera. Sem câmera, vale a câmera padrão (o quadro igual ao da tela Editar; ligar o 3D não muda a imagem). Uma câmera (addClip kind "camera") é animada pelas props x, y (anda), z (+ afasta), rotX rotY rotZ (gira em volta do ponto para onde olha, como uma órbita) e zoom. Camadas 3D seguidas na ordem das faixas formam uma cena: quem está mais perto da câmera fica na frente. "Seguir" (parentId) faz a camada andar e girar junto com outra. Para "o texto entra girando e a câmera aproxima devagar": etapa 1 animate spinIn no título (ou setKeyframe rotY de −90 a 0 com ease spring), etapa 2 addClip kind camera + animate pushIn ou setKeyframe zoom.`;
 
 export function createServer(call: typeof callEditor = callEditor): McpServer {
@@ -142,6 +144,18 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
     'Acha as respirações e as pausas longas entre as falas do vídeo (análise do som, feita uma vez e guardada). Devolve as contagens, quanto o vídeo encurta e items: "início-fim:tipo:confiança" (r = respiração, p = pausa), já com o trecho exato a apagar em segundos da linha do tempo gravada (deixa um fiozinho de silêncio do lado de cada fala). Para cortar, proponha removeRanges com esses trechos; para a emenda ficar macia, o som cruzado é o crossfadeMs (setAudio, 0 a 150, padrão 60). minConfidence (0-1) e kinds (["breath","pause"]) filtram.',
     { minConfidence: z.number().min(0).max(1).optional(), kinds: z.array(z.enum(['breath', 'pause'])).optional() },
     async (args, extra) => text(await call('find_breaths', args, extra.signal)),
+  );
+
+  server.tool(
+    'track_object',
+    'Rastreia (tracking) um objeto de um clipe de vídeo em todos os quadros do clipe: um rosto, uma placa, um produto. region é o objeto no quadro do instante time (segundos da linha do tempo; sem time, o playhead): centro x, y e tamanho w, h em % do quadro do vídeo (0 a 100). Sem region, usa a máscara do clipe (a que o usuário pôs em volta do objeto, ou a do rascunho aberto). Leva de segundos a alguns minutos (em segundo plano, com o andamento na tela do usuário): se vier state "pending", chame de novo com o trackId que veio. Pronto, devolve trackId, o trecho em que o objeto foi seguido, onde ele se perdeu e o caminho resumido; use {"op":"followTrack"} no propose_edit para a máscara ou uma camada seguir o objeto.',
+    {
+      clipId: z.string().optional(),
+      time: z.number().optional(),
+      region: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).optional(),
+      trackId: z.string().optional(),
+    },
+    async (args, extra) => text(await call('track_object', args, extra.signal)),
   );
 
   server.tool(

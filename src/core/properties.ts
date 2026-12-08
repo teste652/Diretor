@@ -14,8 +14,11 @@ export interface PropDef {
   default: number;
   step: number;
   kinds: ClipKind[];
-  /** Grupo de controles: as de cor ficam na tela Cor e as de 3D na tela Motion 3D, não no painel da tela Editar. */
-  group?: 'color' | '3d';
+  /**
+   * Grupo de controles: as de cor ficam na tela Cor, as de 3D na tela Motion 3D e as da máscara na seção Máscara (não
+   * na lista de Animação da tela Editar).
+   */
+  group?: 'color' | '3d' | 'mask';
   /** Guardada só quando muda (sem ela, vale o padrão): o clipe não carrega dezenas de zeros. */
   sparse?: boolean;
 }
@@ -54,6 +57,21 @@ const space = (name: string, label: string, extra: Partial<PropDef> = {}): PropD
   ...extra,
 });
 
+/** Da máscara (src/core/mask.ts): no espaço do próprio clipe, só valem com `clip.mask`. */
+const mask = (name: string, label: string, extra: Partial<PropDef> = {}): PropDef => ({
+  name,
+  label,
+  unit: '%',
+  min: -200,
+  max: 200,
+  default: 0,
+  step: 0.5,
+  kinds: ['video', 'title', 'image', 'shape'],
+  group: 'mask',
+  sparse: true,
+  ...extra,
+});
+
 export const PROPS: PropDef[] = [
   // Na câmera, x e y andam com ela (a imagem anda para o outro lado).
   { name: 'x', label: 'Posição X', unit: 'px', min: -20000, max: 20000, default: 0, step: 1, kinds: ['video', 'title', 'image', 'shape', 'camera'] },
@@ -68,6 +86,14 @@ export const PROPS: PropDef[] = [
   space('rotZ', 'Giro Z'),
   // Zoom da lente da câmera: 100 = normal, 200 = duas vezes mais perto (sem andar com a câmera).
   space('zoom', 'Zoom', { unit: '%', min: 10, max: 1000, default: 100, kinds: ['camera'] }),
+  // Máscara: centro (a partir do meio da camada) e tamanho em % da camada; cantos em % do lado menor (50 = pílula);
+  // borda suave em px da camada.
+  mask('maskX', 'Máscara X'),
+  mask('maskY', 'Máscara Y'),
+  mask('maskW', 'Largura', { min: 0, max: 400, default: 60 }),
+  mask('maskH', 'Altura', { min: 0, max: 400, default: 60 }),
+  mask('maskRadius', 'Cantos', { min: 0, max: 50, step: 1 }),
+  mask('maskFeather', 'Borda suave', { unit: 'px', min: 0, max: 1000, step: 1 }),
   // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).
   { name: 'volume', label: 'Volume', unit: 'dB', min: -60, max: 12, default: 0, step: 0.1, kinds: ['video', 'audio'] },
   // Cor (tela Cor). Ver src/core/color/grade.ts para o que cada uma faz.
@@ -92,7 +118,7 @@ export function propsForKind(kind: ClipKind): PropDef[] {
   return PROPS.filter((p) => p.kinds.includes(kind));
 }
 
-/** Propriedades do painel da tela Editar (as de cor ficam na tela Cor e as de 3D na tela Motion 3D). */
+/** Propriedades do painel da tela Editar (as de cor ficam na tela Cor, as de 3D na tela Motion 3D e as da máscara na seção dela). */
 export function editorPropsForKind(kind: ClipKind): PropDef[] {
   return propsForKind(kind).filter((p) => !p.group);
 }

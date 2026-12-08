@@ -4,7 +4,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { type Clip, createProject } from '../core/model';
-import { type AnimationPreset, type AnimationPresetDef, type Op, animateRange, applyOps, presetsFor } from '../core/operations';
+import { type AnimationPreset, type AnimationPresetDef, type Op, animateRange, applyOps, maskPresetsFor, presetsFor } from '../core/operations';
+import { maskAt } from '../core/mask';
 import { evalProp, propDef } from '../core/properties';
 import { playback } from './store';
 import { run } from './ui';
@@ -30,7 +31,9 @@ function demoClip(pr: AnimationPresetDef): Clip | null {
       pr.needs === 'camera'
         ? { op: 'addClip', clip: { kind: 'camera', id: 'demo', start: 0, duration: DEMO_DUR } }
         : { op: 'addClip', clip: { kind: 'title', id: 'demo', text: 'Aa', start: 0, duration: DEMO_DUR, ...(pr.needs === '3d' ? { threeD: true } : {}) } };
-    const r = applyOps(p, [clip, { op: 'animate', clipId: 'demo', preset: pr.name }]);
+    // As da máscara: uma máscara do tamanho da camada inteira, que abre ou fecha.
+    const mask: Op[] = pr.needs === 'mask' ? [{ op: 'setMask', clipId: 'demo', shape: 'rect', set: { maskW: 100, maskH: 100 } }] : [];
+    const r = applyOps(p, [clip, ...mask, { op: 'animate', clipId: 'demo', preset: pr.name }]);
     out = r.project.clips.find((c) => c.id === 'demo') ?? null;
   } catch {
     out = null;
@@ -89,6 +92,15 @@ function drawBox(ctx: CanvasRenderingContext2D, w: number, h: number, pr: Animat
   ctx.scale(s * (cam ? 1 : sx), s * (cam ? 1 : sy));
   const bw = w * 0.42;
   const bh = h * 0.42;
+  const m = pr.needs === 'mask' ? maskAt(c, t) : null;
+  if (m) {
+    // Só o pedaço da camada que a máscara mostra (o resto, um contorno apagado).
+    ctx.strokeStyle = 'rgba(124,196,255,0.35)';
+    ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
+    ctx.beginPath();
+    ctx.rect(-bw / 2 + (0.5 + m.cx - m.w / 2) * bw, -bh / 2 + (0.5 + m.cy - m.h / 2) * bh, m.w * bw, m.h * bh);
+    ctx.clip();
+  }
   ctx.fillStyle = '#7cc4ff';
   ctx.beginPath();
   ctx.roundRect(-bw / 2, -bh / 2, bw, bh, 4);
@@ -151,8 +163,8 @@ export function applyPreset(c: Clip, pr: AnimationPresetDef, speed = 1): boolean
   return run([op], `Animação: ${pr.label}`);
 }
 
-export function AnimationGallery({ clip: c, columns = 3 }: { clip: Clip; columns?: number }) {
-  const options = presetsFor(c);
+export function AnimationGallery({ clip: c, columns = 3, mask = false }: { clip: Clip; columns?: number; mask?: boolean }) {
+  const options = mask ? maskPresetsFor(c) : presetsFor(c);
   const tabs = (['in', 'out', 'span'] as Tab[]).filter((t) => options.some((o) => o.kind === t));
   const [tab, setTab] = useState<Tab>('in');
   const [speed, setSpeed] = useState(1);
@@ -162,10 +174,10 @@ export function AnimationGallery({ clip: c, columns = 3 }: { clip: Clip; columns
   usePreviewLoop(canvases, list);
   if (!options.length) return null;
   return (
-    <div className="anim-gallery" data-testid="anim-gallery">
+    <div className="anim-gallery" data-testid={mask ? 'mask-anim-gallery' : 'anim-gallery'}>
       <div className="anim-tabs">
         {tabs.map((t) => (
-          <button key={t} className={`chip-btn ${shownTab === t ? 'on' : ''}`} onClick={() => setTab(t)} data-testid={`anim-tab-${t}`}>
+          <button key={t} className={`chip-btn ${shownTab === t ? 'on' : ''}`} onClick={() => setTab(t)} data-testid={`${mask ? 'mask-' : ''}anim-tab-${t}`}>
             {c.kind === 'camera' ? 'Câmera' : TAB_LABEL[t]}
           </button>
         ))}
@@ -193,14 +205,7 @@ export function AnimationGallery({ clip: c, columns = 3 }: { clip: Clip; columns
           ))}
         </div>
       ) : null}
-      <p className="hint">
-        {shownTab === 'in'
-          ? 'Clique para pôr no começo do clipe.'
-          : shownTab === 'out'
-            ? 'Clique para pôr no fim do clipe.'
-            : 'Pulsar, Flutuar e Ken Burns ficam entre a entrada e a saída; Tremer e Batida começam na agulha.'}{' '}
-        Vira pontos que você ajusta na linha do tempo e nas curvas.
-      </p>
+      {!mask && <p className="hint">{shownTab === 'in' ? 'Entra no começo do clipe.' : shownTab === 'out' ? 'Sai no fim do clipe.' : 'Tremer e Batida começam na agulha.'}</p>}
     </div>
   );
 }

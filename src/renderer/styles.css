@@ -108,6 +108,14 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .sel-box::before, .sel-box::after { content: ''; position: absolute; width: 8px; height: 8px; background: var(--accent); border-radius: 2px; }
 .sel-box::before { left: -5px; top: -5px; }
 .sel-box::after { right: -5px; bottom: -5px; }
+/* Máscara do clipe escolhido: contorno tracejado; mexendo nela, arrasta-se o corpo e as alças dos cantos. */
+.mask-overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.mask-overlay .mask-shape { fill: transparent; stroke: #ffd166; stroke-width: 1.5; stroke-dasharray: 6 4; pointer-events: none; }
+.mask-overlay.editing .mask-shape { fill: rgba(255, 209, 102, 0.06); pointer-events: all; cursor: move; }
+.mask-overlay .mask-handle { fill: #ffd166; stroke: #1a1d22; stroke-width: 1.5; pointer-events: all; }
+.mask-overlay .mask-handle.nw, .mask-overlay .mask-handle.se { cursor: nwse-resize; }
+.mask-overlay .mask-handle.ne, .mask-overlay .mask-handle.sw { cursor: nesw-resize; }
+.mask-tile canvas { aspect-ratio: 16 / 9; }
 .draft-flag { position: absolute; top: 12px; left: 12px; display: flex; align-items: center; gap: 6px; }
 /* Antes/Depois por cima do vídeo: fundo opaco, para o texto não sumir num quadro claro. */
 .draft-flag .btn.on { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--panel-2); }
@@ -253,6 +261,9 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .kf { position: absolute; top: 18px; width: 12px; height: 12px; margin-left: -6px; transform: rotate(45deg); background: #fff; border: 1.5px solid var(--accent-ink); cursor: ew-resize; z-index: 2; }
 .kf.draft { background: transparent; border: 1.5px solid var(--accent); }
 .kf.sel { background: var(--accent); box-shadow: 0 0 0 3px rgba(169,216,255,0.35); }
+.kf.track { top: 21px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; transform: none; border: 0; background: rgba(255, 209, 102, 0.85); }
+.kf.track.sel { background: var(--accent); }
+.kf.track.draft { background: transparent; border: 1px solid #ffd166; }
 .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; z-index: 5; }
 .playhead::before { content: ''; position: absolute; top: 2px; left: -6px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
 
