@@ -1,27 +1,65 @@
-// Contornos das letras do texto 3D. A fonte vem dentro do app (Inter ExtraBold,
-// licença SIL Open Font License 1.1, do pacote @fontsource/inter): o texto 3D sai
-// igual em qualquer computador, com os acentos do português, sem depender das
-// fontes instaladas. O contorno de cada letra vira formas do three.js (com os
-// furos do "o", do "a"...), que o ExtrudeGeometry transforma em volume.
-import { parse, type Font, type PathCommand } from 'opentype.js';
+// Contornos das letras do texto 3D, na mesma fonte embutida do título (src/core/fonts.ts, licença SIL Open Font
+// License 1.1): o texto 3D sai igual em qualquer computador, com os acentos do português, sem depender das fontes
+// instaladas. O contorno de cada letra vira formas do three.js (com os furos do "o", do "a"...), que o
+// ExtrudeGeometry transforma em volume. Uma fonte do sistema (projeto antigo) ou ainda não carregada usa a Inter
+// ExtraBold, que vem dentro do código.
+import { parse, type Font, type Glyph, type PathCommand } from 'opentype.js';
 import { Path, Shape, Vector2 } from 'three';
 import interWoff from '@fontsource/inter/files/inter-latin-800-normal.woff?base64';
+import { fontDef, fontWeight } from '../core/fonts';
+import { fontBytes, fontsVersion } from './fonts';
 
-let font: Font | null | undefined;
+let fallback: Font | null | undefined;
+const parsed = new Map<string, Font | null>();
 
-/** A fonte do texto 3D (lida na primeira vez, sem esperar: ela já está no código). null: não deu para ler. */
-export function font3d(): Font | null {
-  if (font !== undefined) return font;
+/** A fonte de reserva do texto 3D (Inter ExtraBold; lida na primeira vez, sem esperar: ela já está no código). */
+function fallbackFont(): Font | null {
+  if (fallback !== undefined) return fallback;
   try {
     const bin = atob(interWoff);
     const buf = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-    font = parse(buf.buffer);
+    fallback = parse(buf.buffer);
   } catch (e) {
     console.warn('Fonte do texto 3D indisponível:', e);
-    font = null;
+    fallback = null;
   }
-  return font;
+  return fallback;
+}
+
+function parsedFont(family: string, weight: number, subset: 'latin' | 'latin-ext'): Font | null {
+  const key = `${family}|${weight}|${subset}`;
+  if (parsed.has(key)) return parsed.get(key)!;
+  const buf = fontBytes(family, weight, subset);
+  if (!buf) return null; // ainda carregando: não guarda a falta
+  let f: Font | null = null;
+  try {
+    f = parse(buf);
+  } catch (e) {
+    console.warn(`Fonte ${key} do texto 3D ilegível:`, e);
+  }
+  parsed.set(key, f);
+  return f;
+}
+
+/**
+ * As fontes do texto 3D para uma família e peso: a embutida (o pedaço latin e, depois, o latin-ext) ou, sem ela, a
+ * Inter ExtraBold de reserva. Vazio: nem a reserva deu para ler.
+ */
+export function fonts3d(family = 'Inter', weight = 800): Font[] {
+  const d = fontDef(family);
+  if (d) {
+    const w = fontWeight(d.family, weight);
+    const list = [parsedFont(d.family, w, 'latin'), d.latinOnly ? null : parsedFont(d.family, w, 'latin-ext')].filter((f): f is Font => !!f);
+    if (list.length) return list;
+  }
+  const f = fallbackFont();
+  return f ? [f] : [];
+}
+
+/** A fonte de reserva do texto 3D (compatibilidade). */
+export function font3d(): Font | null {
+  return fallbackFont();
 }
 
 type Pt = [number, number];
@@ -102,30 +140,41 @@ export interface TextShapes {
 
 const cache = new Map<string, TextShapes>();
 
+/** A letra na primeira fonte da lista que a tem. null: nenhuma tem. */
+function glyphOf(fonts: Font[], ch: string): { f: Font; g: Glyph } | null {
+  for (const f of fonts) {
+    const g = f.charToGlyph(ch);
+    if (g.index) return { f, g };
+  }
+  return null;
+}
+
 /**
  * As formas de um texto de várias linhas, centrado na origem: cada linha alinhada como na tela Editar (esquerda, meio
- * ou direita) e na altura dela, com o meio do bloco em (0, 0).
+ * ou direita) e na altura dela, com o meio do bloco em (0, 0), na fonte do título (`family`, `weight`).
  */
-export function textShapes(lines: string[], fontSize: number, lineHeight: number, align: 'left' | 'center' | 'right'): TextShapes | null {
-  const f = font3d();
-  if (!f) return null;
-  const key = JSON.stringify([lines, fontSize, lineHeight, align]);
+export function textShapes(lines: string[], fontSize: number, lineHeight: number, align: 'left' | 'center' | 'right', family = 'Inter', weight = 800): TextShapes | null {
+  const fonts = fonts3d(family, weight);
+  if (!fonts.length) return null;
+  const key = JSON.stringify([lines, fontSize, lineHeight, align, family, weight, fontsVersion()]);
   const hit = cache.get(key);
   if (hit) return hit;
-  // Uma letra que a fonte embutida não tem (emoji, outros alfabetos): sem volume, o texto fica plano na fonte do sistema.
-  if (lines.some((line) => [...line].some((ch) => !/\s/.test(ch) && !f.charToGlyph(ch).index))) return null;
-  const k = fontSize / f.unitsPerEm;
+  // Uma letra que a fonte embutida não tem (emoji, outros alfabetos): sem volume, o texto fica plano na fonte da tela.
+  if (lines.some((line) => [...line].some((ch) => !/\s/.test(ch) && !glyphOf(fonts, ch)))) return null;
+  const main = fonts[0];
   // Altura do meio das letras acima da linha de base (o "middle" do canvas 2D).
-  const mid = ((f.ascender + f.descender) / 2) * k;
+  const mid = ((main.ascender + main.descender) / 2) * (fontSize / main.unitsPerEm);
   const glyphRows = lines.map((line) => {
-    const gs = [...line].map((ch) => f.charToGlyph(ch));
+    const gs = [...line].map((ch) => glyphOf(fonts, ch));
     let x = 0;
-    const placed: { g: (typeof gs)[number]; x: number }[] = [];
-    gs.forEach((g, i) => {
-      placed.push({ g, x });
-      x += (g.advanceWidth ?? 0) * k;
+    const placed: { g: Glyph; x: number }[] = [];
+    gs.forEach((fg, i) => {
+      if (!fg) return;
+      const k = fontSize / fg.f.unitsPerEm;
+      placed.push({ g: fg.g, x });
+      x += (fg.g.advanceWidth ?? 0) * k;
       const next = gs[i + 1];
-      if (next) x += f.getKerningValue(g, next) * k;
+      if (next && next.f === fg.f) x += fg.f.getKerningValue(fg.g, next.g) * k;
     });
     return { placed, width: x };
   });
@@ -137,7 +186,6 @@ export function textShapes(lines: string[], fontSize: number, lineHeight: number
     const centerY = height / 2 - lineHeight * (i + 0.5);
     const baseY = centerY - mid;
     for (const { g, x } of row.placed) {
-      if (!g.index) continue; // letra que a fonte não tem
       // getPath com a base em y = 0 (descendo); o contorno vem com y para cima e anda para o lugar da letra.
       for (const s of glyphShapes(g.getPath(0, 0, fontSize).commands)) {
         const moved = new Shape();

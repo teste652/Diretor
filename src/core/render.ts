@@ -7,6 +7,8 @@ import { hasColor } from './color/grade';
 import { type Layer, layersAt, type TransitionSpan, videosAt } from './transitions';
 import { cameraAt, insideQuad, projectedQuad, type Scene3D, sceneAt, worldMatrix } from './scene3d';
 import { fillMaskAlpha, type MaskGeom, maskAt, maskImageSize, maskKey } from './mask';
+import { cssFont } from './fonts';
+import { emphasisOf, karaokeWord } from './captions';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -375,9 +377,16 @@ function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts
   else for (const c of clips) drawFlat(ctx, p, c, t, opts, k);
 }
 
+/** O `font` do canvas para o estilo (a fonte embutida no peso que existe; uma do sistema como veio). */
 export function fontFor(style: TextStyle): string {
-  return `${style.fontWeight} ${style.fontSize}px ${style.fontFamily}`;
+  return cssFont(style);
 }
+
+/** Fontes de emoji de cada sistema (o emoji em cima da legenda). */
+const EMOJI_FONT = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+/** Tamanho do emoji em cima da legenda, em relação à letra, e o espaço que ele ocupa. */
+const EMOJI_SIZE = 1.3;
+const EMOJI_BLOCK = 1.15;
 
 export interface TextLayout {
   lines: string[];
@@ -389,6 +398,15 @@ export interface TextLayout {
   cy: number;
   scale: number;
   opacity: number;
+  /** Largura e altura só das linhas de texto (sem o emoji em cima): a caixa de fundo fica atrás delas. */
+  textWidth?: number;
+  textHeight?: number;
+  /** Karaokê: a palavra da vez (a posição dela no texto, a partir de 0). */
+  active?: number;
+  /** Palavras na cor de destaque (posição no texto). */
+  emphasis?: number[];
+  /** Emoji grande em cima do texto e o tamanho dele (px). */
+  emoji?: { char: string; size: number };
 }
 
 function wrap(ctx: Ctx2D, text: string, maxWidth: number): string[] {
@@ -412,20 +430,38 @@ function wrap(ctx: Ctx2D, text: string, maxWidth: number): string[] {
   return out;
 }
 
+/** O texto como aparece no instante (em CAIXA ALTA, se pedido). */
+export function shownText(c: TitleClip | CaptionClip, _t: number): string {
+  return c.style.caps ? c.text.toLocaleUpperCase('pt-BR') : c.text;
+}
+
 export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t: number, drag?: RenderOptions['dragOffset']): TextLayout {
   const { width: W, height: H } = p.settings;
   ctx.font = fontFor(c.style);
   const maxW = W * (c.kind === 'caption' ? 0.8 : 0.9);
-  const lines = wrap(ctx, c.text, maxW);
+  const lines = wrap(ctx, shownText(c, t), maxW);
   const lineHeight = c.style.fontSize * 1.2;
-  const width = Math.max(1, ...lines.map((l) => ctx.measureText(l).width));
-  const height = lineHeight * lines.length;
+  const textWidth = Math.max(1, ...lines.map((l) => ctx.measureText(l).width));
+  const textHeight = lineHeight * lines.length;
   const opacity = evalClipProp(c, 'opacity', t);
+  const extra: Partial<TextLayout> = {};
+  let width = textWidth;
+  let height = textHeight;
   if (c.kind === 'caption') {
+    const em = emphasisOf(c);
+    if (em.length && c.style.accent) extra.emphasis = em;
+    if (c.preset === 'karaoke') extra.active = karaokeWord(c, t - c.start);
+    if (c.emoji) {
+      const size = c.style.fontSize * EMOJI_SIZE;
+      extra.emoji = { char: c.emoji, size };
+      height += size * EMOJI_BLOCK;
+      width = Math.max(width, size * 1.2);
+    }
+    if (extra.emoji || width !== textWidth) Object.assign(extra, { textWidth, textHeight });
     // Legenda: centralizada, com a base a 90% da altura; a Posição Y sobe ou desce a partir daí.
     let cy = H * 0.9 - height / 2 + evalClipProp(c, 'y', t);
     if (drag && drag.clipId === c.id) cy += drag.dy;
-    return { lines, lineHeight, width, height, cx: W / 2, cy, scale: 1, opacity };
+    return { lines, lineHeight, width, height, cx: W / 2, cy, scale: 1, opacity, ...extra };
   }
   let cx = W / 2 + evalClipProp(c, 'x', t);
   let cy = H / 2 + evalClipProp(c, 'y', t);
@@ -443,6 +479,24 @@ function roundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: nu
   ctx.closePath();
 }
 
+/** Onde cada palavra de cada linha fica (x da esquerda e largura), para colorir uma a uma. */
+function wordBoxes(ctx: Ctx2D, L: TextLayout, align: TextStyle['align']): { line: number; x: number; w: number; text: string; index: number }[] {
+  const out: { line: number; x: number; w: number; text: string; index: number }[] = [];
+  const block = L.textWidth ?? L.width;
+  const space = ctx.measureText(' ').width;
+  let index = 0;
+  L.lines.forEach((line, i) => {
+    const lw = ctx.measureText(line).width;
+    let x = align === 'left' ? -block / 2 : align === 'right' ? block / 2 - lw : -lw / 2;
+    for (const word of line.split(' ').filter(Boolean)) {
+      const w = ctx.measureText(word).width;
+      out.push({ line: i, x, w, text: word, index: index++ });
+      x += w + space;
+    }
+  });
+  return out;
+}
+
 export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k = 1): void {
   if (L.opacity <= 0 || L.scale <= 0) return;
   const s = c.style;
@@ -450,28 +504,85 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   ctx.globalAlpha = Math.min(1, Math.max(0, L.opacity));
   ctx.translate(L.cx, L.cy);
   ctx.scale(L.scale, L.scale);
-  ctx.font = fontFor(s);
   ctx.textBaseline = 'middle';
-  ctx.textAlign = s.align;
   const padX = s.fontSize * 0.45;
   const padY = s.fontSize * 0.2;
+  const tw = L.textWidth ?? L.width;
+  const th = L.textHeight ?? L.height;
+  // O emoji fica em cima, e as linhas logo abaixo dele.
+  const top = -L.height / 2 + (L.height - th);
+  if (L.emoji) {
+    ctx.font = `${L.emoji.size}px ${EMOJI_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = s.color;
+    ctx.fillText(L.emoji.char, 0, -L.height / 2 + (L.emoji.size * EMOJI_BLOCK) / 2);
+  }
+  ctx.font = fontFor(s);
   if (s.background) {
     ctx.fillStyle = s.background;
-    roundRect(ctx, -L.width / 2 - padX, -L.height / 2 - padY, L.width + padX * 2, L.height + padY * 2, s.fontSize * 0.3);
+    roundRect(ctx, -tw / 2 - padX, top - padY, tw + padX * 2, th + padY * 2, s.fontSize * 0.3);
     ctx.fill();
   }
-  if (s.shadow) {
+  const lineY = (i: number) => top + L.lineHeight * (i + 0.5);
+  const stroke = s.stroke && (s.strokeWidth ?? 0) > 0 ? s.stroke : '';
+  const shadow = () => {
     // A sombra não acompanha a escala do canvas: na prévia reduzida, encolhe junto à mão.
     ctx.shadowColor = 'rgba(0,0,0,0.55)';
     ctx.shadowBlur = s.fontSize * 0.12 * k;
     ctx.shadowOffsetY = s.fontSize * 0.04 * k;
+  };
+  const noShadow = () => {
+    ctx.shadowColor = 'rgba(0,0,0,0)';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+  };
+  const perWord = L.active !== undefined || !!L.emphasis?.length;
+  if (perWord) {
+    // Karaokê e palavra destacada: cada palavra no lugar dela, com a cor (ou a caixa) da vez.
+    const words = wordBoxes(ctx, L, s.align);
+    const accent = s.accent || '#ffd400';
+    if (L.active !== undefined && L.active >= 0) {
+      const b = words.find((w) => w.index === L.active);
+      if (b) {
+        const px = s.fontSize * 0.18;
+        const h = s.fontSize * 1.18;
+        ctx.fillStyle = accent;
+        roundRect(ctx, b.x - px, lineY(b.line) - h / 2, b.w + px * 2, h, s.fontSize * 0.22);
+        ctx.fill();
+      }
+    }
+    ctx.textAlign = 'left';
+    const em = new Set(L.emphasis ?? []);
+    if (stroke) {
+      if (s.shadow) shadow();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = (s.strokeWidth ?? 0) * 2;
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+      for (const w of words) ctx.strokeText(w.text, w.x, lineY(w.line));
+      noShadow();
+    } else if (s.shadow) shadow();
+    for (const w of words) {
+      ctx.fillStyle = em.has(w.index) && w.index !== L.active ? accent : s.color;
+      ctx.fillText(w.text, w.x, lineY(w.line));
+    }
+    ctx.restore();
+    return;
   }
+  ctx.textAlign = s.align;
+  const x = s.align === 'left' ? -tw / 2 : s.align === 'right' ? tw / 2 : 0;
+  if (stroke) {
+    // Contorno por baixo (metade dele fica escondida pela letra); a sombra vai no contorno, não duas vezes.
+    if (s.shadow) shadow();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = (s.strokeWidth ?? 0) * 2;
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+    L.lines.forEach((line, i) => ctx.strokeText(line, x, lineY(i)));
+    noShadow();
+  } else if (s.shadow) shadow();
   ctx.fillStyle = s.color;
-  const x = s.align === 'left' ? -L.width / 2 : s.align === 'right' ? L.width / 2 : 0;
-  L.lines.forEach((line, i) => {
-    const y = -L.height / 2 + L.lineHeight * (i + 0.5);
-    ctx.fillText(line, x, y);
-  });
+  L.lines.forEach((line, i) => ctx.fillText(line, x, lineY(i)));
   ctx.restore();
 }
 

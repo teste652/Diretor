@@ -18,6 +18,7 @@ import type { ImageClip, Layer3DClip, Material3D, ShapeClip, TitleClip, VideoCli
 import { drawText, imageFit, layoutText, type VideoFrame, videoFit } from '../core/render';
 import { type Camera3D, project, type Scene3D, apply } from '../core/scene3d';
 import { textShapes } from './fonts3d';
+import { fontsVersion } from './fonts';
 
 /** Escala da imagem de um texto: arredondada para cima em degraus de 2^(1/4) (a mesma regra do compositor). */
 function spriteScale(s: number): number {
@@ -195,13 +196,13 @@ class Scene3DPass {
   private titleSprite(e: Entry, c: TitleClip, scene: Scene3D, q: number, k: number): THREE.Mesh | null {
     const L = layoutText(this.measure, sceneProject(scene), c, scene.time);
     const s = c.style;
-    const margin = s.fontSize * 0.45 + s.fontSize * 0.6;
+    const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + (s.stroke ? (s.strokeWidth ?? 0) : 0);
     const bw = L.width + margin * 2;
     const bh = L.height + margin * 2;
     const w = Math.max(1, Math.ceil(bw * q));
     const h = Math.max(1, Math.ceil(bh * q));
     if (w > 8192 || h > 8192) return null;
-    const key = JSON.stringify(['t', c.text, s, q, k, scene.width]);
+    const key = JSON.stringify(['t', L.lines, s, q, k, scene.width, fontsVersion()]);
     if (e.key === key && e.mesh) {
       e.mesh.scale.set(w / q, h / q, 1);
       return e.mesh;
@@ -294,9 +295,9 @@ class Scene3DPass {
     const solid = c.solid && c.solid.depth > 0 ? c.solid : null;
     if (solid) {
       const L = layoutText(this.measure, sceneProject(scene), c, scene.time);
-      const key = JSON.stringify(['x', L.lines, c.style.fontSize, c.style.align, c.style.color, solid]);
+      const key = JSON.stringify(['x', L.lines, c.style.fontSize, c.style.align, c.style.color, c.style.fontFamily, c.style.fontWeight, solid, fontsVersion()]);
       if (e.mesh && e.key === key) return e.mesh;
-      const ts = textShapes(L.lines, c.style.fontSize, L.lineHeight, c.style.align);
+      const ts = textShapes(L.lines, c.style.fontSize, L.lineHeight, c.style.align, c.style.fontFamily, c.style.fontWeight);
       if (ts) return this.extrude(e, key, ts.shapes, solid.depth, solid.bevel, c.style.color, solid.material, c.style.fontSize * 0.05);
     }
     // Escala da imagem do texto: o tamanho em que ele aparece na tela (com a distância da câmera), sem borrar.

@@ -11,7 +11,8 @@
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
-import { drawItemsAt, drawText, imageRect, layoutText, maskImage, planeRect, type RenderOptions, sceneSource, shapePath, shapeRect, videoRect } from '../core/render';
+import { drawItemsAt, drawText, imageRect, layoutText, maskImage, planeRect, type RenderOptions, sceneSource, shapePath, shapeRect, type TextLayout, videoRect } from '../core/render';
+import { fontsVersion } from './fonts';
 import { maskAt } from '../core/mask';
 import { sceneAt } from '../core/scene3d';
 import type { TransitionSpan } from '../core/transitions';
@@ -69,6 +70,18 @@ const MAX_SPRITES = 48;
 export function spriteScale(s: number): number {
   if (!(s > 0)) return 0;
   return 2 ** (Math.ceil(Math.log2(s) * 4 - 1e-9) / 4);
+}
+
+/** Tamanho da imagem do texto em pixels do projeto: caixa, contorno e sombra cabem com folga (a sombra desce e espalha até ~0,5 da fonte). */
+function spriteBox(c: TitleClip | CaptionClip, L: TextLayout): { bw: number; bh: number } {
+  const s = c.style;
+  const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + (s.stroke ? (s.strokeWidth ?? 0) : 0);
+  return { bw: L.width + margin * 2, bh: L.height + margin * 2 };
+}
+
+/** A parte fracionária de v, em quartos (0, 0,25, 0,5 ou 0,75). */
+function quarterFrac(v: number): number {
+  return (Math.round((v - Math.floor(v)) * 4) % 4) / 4;
 }
 
 /** Escala da forma no instante (largura na tela ÷ largura da forma). */
@@ -158,26 +171,22 @@ export class GLCompositor {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
-  /** A imagem do texto, desenhada pelo mesmo drawText do canvas comum, na escala `q`. */
-  private sprite(c: TitleClip | CaptionClip, lines: string[], q: number, k: number): Sprite | null {
+  /**
+   * A imagem do texto, desenhada pelo mesmo drawText do canvas comum, na escala `q`. A chave tem o que muda o desenho
+   * (as linhas, o estilo, a palavra da vez do karaokê, o destaque, o emoji e a versão das fontes).
+   */
+  private sprite(c: TitleClip | CaptionClip, L: TextLayout, q: number, k: number, fx = 0, fy = 0): Sprite | null {
     const s = c.style;
-    const key = JSON.stringify([c.text, s, q, k]);
+    const key = JSON.stringify([L.lines, s, q, k, L.active ?? null, L.emphasis ?? null, L.emoji ?? null, L.width, L.height, fx, fy, fontsVersion()]);
     const hit = this.sprites.get(key);
     if (hit) {
       hit.used = ++this.stamp;
       return hit;
     }
-    const ctx = this.measure;
-    ctx.font = `${s.fontWeight} ${s.fontSize}px ${s.fontFamily}`;
-    const lineHeight = s.fontSize * 1.2;
-    const width = Math.max(1, ...lines.map((l) => ctx.measureText(l).width));
-    const height = lineHeight * lines.length;
-    // Caixa e sombra cabem com folga: a sombra desce e espalha até ~0,5 da fonte.
-    const margin = s.fontSize * 0.45 + s.fontSize * 0.6;
-    const bw = width + margin * 2;
-    const bh = height + margin * 2;
-    const w = Math.max(1, Math.ceil(bw * q));
-    const h = Math.max(1, Math.ceil(bh * q));
+    const { bw, bh } = spriteBox(c, L);
+    // Um pixel a mais: o texto anda até um pixel dentro da imagem para cair no mesmo meio-pixel da tela.
+    const w = Math.max(1, Math.ceil(bw * q) + 1);
+    const h = Math.max(1, Math.ceil(bh * q) + 1);
     if (w > 8192 || h > 8192) return null;
     const cv = this.scratch;
     cv.width = w;
@@ -185,11 +194,13 @@ export class GLCompositor {
     const g = cv.getContext('2d')!;
     g.clearRect(0, 0, w, h);
     g.setTransform(q, 0, 0, q, 0, 0);
-    drawText(g, c, { lines, lineHeight, width, height, cx: bw / 2, cy: bh / 2, scale: 1, opacity: 1 }, k);
+    const ox = bw / 2 + fx / q;
+    const oy = bh / 2 + fy / q;
+    drawText(g, c, { ...L, cx: ox, cy: oy, scale: 1, opacity: 1 }, k);
     const gl = this.gl;
     const tex = this.newTexture();
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
-    const sp: Sprite = { tex, w, h, q, ox: bw / 2, oy: bh / 2, used: ++this.stamp };
+    const sp: Sprite = { tex, w, h, q, ox, oy, used: ++this.stamp };
     this.remember(key, sp);
     return sp;
   }
@@ -416,11 +427,21 @@ export class GLCompositor {
     const L = layoutText(this.measure, p, c, t, opts.dragOffset);
     if (L.opacity <= 0 || L.scale <= 0) return;
     const q = spriteScale(L.scale * k);
-    const sp = this.sprite(c, L.lines, q, k);
+    const s = (L.scale * k) / q;
+    // Sem esticar (o comum), a imagem cai em pixels inteiros da tela e o texto vai desenhado dentro dela no mesmo
+    // meio-pixel em que o canvas comum o desenharia: nada de borrar a letra nem de pular um pixel (em quartos de pixel,
+    // para o texto que anda não refazer a imagem a cada quadro).
+    let fx = 0;
+    let fy = 0;
+    if (Math.abs(s - 1) < 1e-6) {
+      const { bw, bh } = spriteBox(c, L);
+      fx = quarterFrac(L.cx * k - (bw / 2) * q);
+      fy = quarterFrac(L.cy * k - (bh / 2) * q);
+    }
+    const sp = this.sprite(c, L, q, k, fx, fy);
     if (!sp) return;
     gl.bindTexture(gl.TEXTURE_2D, sp.tex);
     // A imagem foi desenhada na escala q; na tela ela fica na escala do instante (L.scale × k).
-    const s = (L.scale * k) / q;
     this.quad(L.cx * k - sp.ox * L.scale * k, L.cy * k - sp.oy * L.scale * k, sp.w * s, sp.h * s, L.opacity);
   }
 

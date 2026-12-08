@@ -1,5 +1,8 @@
 import { colorSummary } from '../core/color/grade';
-import { type CaptionPreset, type Clip, type Curve, type Easing, findClip, in3D, isLayer3DKind } from '../core/model';
+import { useState } from 'react';
+import { type Clip, type Curve, type Easing, findClip, in3D, isLayer3DKind, type TextStyle } from '../core/model';
+import { fontWeight } from '../core/fonts';
+import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordChips } from './TextTemplates';
 import { type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
 import { clipLocalTime, editorPropsForKind, keyframeGroups, type PropDef, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { isMaskKind } from '../core/mask';
@@ -220,49 +223,87 @@ export function PropRow({ clip: c, def: d, time: t, label, testId }: { clip: Cli
 }
 
 function StyleSection({ clip: c, set }: { clip: Extract<Clip, { kind: 'title' | 'caption' }>; set: (ch: Record<string, unknown>, l?: string) => void }) {
+  const [more, setMore] = useState(false);
+  const st = c.style;
+  const style = (patch: Partial<TextStyle>, label: string) => set({ style: patch }, label);
+  const accentOn = c.kind === 'caption' && (c.preset === 'palavra' || c.preset === 'karaoke' || !!c.emphasis?.length);
   return (
     <div className="section">
       <h4>Estilo</h4>
-      {c.kind === 'caption' && (
-        <div className="field">
-          <label>Modelo</label>
-          <select className="input" value={c.preset} onChange={(e) => set({ preset: e.target.value as CaptionPreset }, 'Estilo da legenda')}>
-            <option value="padrao">Padrão (sombra)</option>
-            <option value="caixa">Caixa escura</option>
-            <option value="destaque">Destaque azul</option>
-          </select>
+      {c.kind === 'caption' && <CaptionGallery clip={c} />}
+      {c.kind === 'caption' && c.preset === 'palavra' && (
+        <div className="field" style={{ gridTemplateColumns: '1fr' }}>
+          <WordChips clip={c} />
         </div>
       )}
-      <div className="field">
-        <label>Tamanho</label>
-        <NumberField value={c.style.fontSize} min={6} max={400} step={1} digits={0} onCommit={(v) => set({ style: { fontSize: v } }, 'Tamanho do texto')} />
+      {c.kind === 'caption' && c.preset === 'emoji' && (
+        <div className="field" style={{ gridTemplateColumns: '1fr' }}>
+          <EmojiChoices clip={c} />
+        </div>
+      )}
+      <div className="field font-field">
+        <label>Fonte</label>
+        <FontPicker value={st.fontFamily} onPick={(f) => style(fontChange(st, f), `Fonte: ${f}`)} />
       </div>
       <div className="field">
-        <label>Peso</label>
-        <select className="input" value={c.style.fontWeight} onChange={(e) => set({ style: { fontWeight: Number(e.target.value) } }, 'Peso do texto')}>
-          {[400, 600, 700, 800, 900].map((w) => (
-            <option key={w} value={w}>
-              {w}
-            </option>
-          ))}
-        </select>
+        <label>Tamanho</label>
+        <div className="row">
+          <NumberField value={st.fontSize} min={6} max={400} step={1} digits={0} onCommit={(v) => style({ fontSize: v }, 'Tamanho do texto')} />
+          <select className="input" title="Peso" value={fontWeight(st.fontFamily, st.fontWeight)} onChange={(e) => style({ fontWeight: Number(e.target.value) }, 'Peso do texto')} data-testid="font-weight">
+            {weightsFor(st.fontFamily).map((w) => (
+              <option key={w} value={w}>
+                {w}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
       <div className="field">
         <label>Cor</label>
-        <ColorField value={toHex(c.style.color)} onCommit={(v) => set({ style: { color: v } }, 'Cor do texto')} />
-      </div>
-      <div className="field">
-        <label>Fundo</label>
         <div className="row">
-          <ColorField value={toHex(c.style.background || '#000000')} onCommit={(v) => set({ style: { background: v } }, 'Fundo do texto')} />
-          <button className={`btn ${c.style.background ? 'on' : ''}`} onClick={() => set({ style: { background: c.style.background ? '' : 'rgba(0,0,0,0.55)' } }, 'Fundo do texto')}>
-            {c.style.background ? 'Com' : 'Sem'}
+          <ColorField value={toHex(st.color)} onCommit={(v) => style({ color: v }, 'Cor do texto')} />
+          <button className={`btn ${st.caps ? 'on' : ''}`} title="CAIXA ALTA" onClick={() => style({ caps: !st.caps }, 'Caixa alta')} data-testid="text-caps">
+            AA
           </button>
-          <button className={`btn ${c.style.shadow ? 'on' : ''}`} onClick={() => set({ style: { shadow: !c.style.shadow } }, 'Sombra')}>
-            Sombra
+          <button className="btn ghost small" onClick={() => setMore(!more)} data-testid="style-more">
+            {more ? 'Menos' : 'Mais'}
           </button>
         </div>
       </div>
+      {accentOn && (
+        <div className="field">
+          <label>Destaque</label>
+          <ColorField value={toHex(st.accent || '#ffd400')} title="Cor da palavra destacada" onCommit={(v) => style({ accent: v }, 'Cor de destaque')} />
+        </div>
+      )}
+      {more && (
+        <>
+          <div className="field">
+            <label>Fundo</label>
+            <div className="row">
+              <ColorField value={toHex(st.background || '#000000')} onCommit={(v) => style({ background: v }, 'Fundo do texto')} />
+              <button className={`btn ${st.background ? 'on' : ''}`} onClick={() => style({ background: st.background ? '' : 'rgba(0,0,0,0.55)' }, 'Fundo do texto')}>
+                {st.background ? 'Com' : 'Sem'}
+              </button>
+              <button className={`btn ${st.shadow ? 'on' : ''}`} onClick={() => style({ shadow: !st.shadow }, 'Sombra')}>
+                Sombra
+              </button>
+            </div>
+          </div>
+          <div className="field">
+            <label>Contorno</label>
+            <div className="row">
+              <ColorField value={toHex(st.stroke || '#000000')} onCommit={(v) => style({ stroke: v }, 'Contorno')} />
+              <button className={`btn ${st.stroke ? 'on' : ''}`} onClick={() => style(st.stroke ? { stroke: '' } : { stroke: '#000000', strokeWidth: Math.max(2, Math.round(st.fontSize * 0.08)) }, 'Contorno')} data-testid="text-stroke">
+                {st.stroke ? 'Com' : 'Sem'}
+              </button>
+              {!!st.stroke && (
+                <NumberField value={st.strokeWidth ?? 0} min={0} max={40} step={0.5} digits={1} title="Espessura do contorno" onCommit={(v) => style({ strokeWidth: v }, 'Espessura do contorno')} />
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

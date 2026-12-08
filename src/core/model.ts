@@ -6,6 +6,7 @@ import { PROPS, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
 import { type ClipMask, normalizeMask } from './mask';
+import { canonicalFamily, DEFAULT_FONT } from './fonts';
 
 /**
  * Suavização (curva) de um trecho de animação. Mola passa um pouco do ponto e volta; Pulo quica no fim;
@@ -92,6 +93,7 @@ export type TrackKind = 'video' | 'graphics' | 'text' | 'captions' | 'camera' | 
 export const TRACK_ORDER: TrackKind[] = ['video', 'graphics', 'text', 'captions', 'camera', 'audio'];
 
 export interface TextStyle {
+  /** Uma fonte embutida (src/core/fonts.ts: Inter, Montserrat, Bebas Neue...) ou, num projeto antigo, a do sistema. */
   fontFamily: string;
   fontSize: number;
   fontWeight: number;
@@ -100,9 +102,23 @@ export interface TextStyle {
   background: string;
   align: 'left' | 'center' | 'right';
   shadow: boolean;
+  /** Contorno em volta das letras (cor; vazio ou sem = sem contorno). */
+  stroke?: string;
+  /** Espessura do contorno (px do projeto). */
+  strokeWidth?: number;
+  /** CAIXA ALTA (o texto continua guardado como foi escrito). */
+  caps?: boolean;
+  /** Cor de destaque: as palavras destacadas e, no karaokê, a caixa da palavra da vez. */
+  accent?: string;
 }
 
-export type CaptionPreset = 'padrao' | 'caixa' | 'destaque';
+/**
+ * Modelos de legenda (src/core/captions.ts): sombra, caixa escura, destaque azul, contorno, palavra destacada,
+ * karaokê (a palavra da vez acende) e emoji (um emoji grande em cima).
+ */
+export type CaptionPreset = 'padrao' | 'caixa' | 'destaque' | 'contorno' | 'palavra' | 'karaoke' | 'emoji';
+export const CAPTION_PRESET_IDS: CaptionPreset[] = ['padrao', 'caixa', 'destaque', 'contorno', 'palavra', 'karaoke', 'emoji'];
+export const STROKE_MAX = 40;
 
 interface ClipBase {
   id: string;
@@ -230,6 +246,10 @@ export interface CaptionClip extends ClipBase {
   text: string;
   preset: CaptionPreset;
   style: TextStyle;
+  /** Palavras destacadas (posição de cada uma no texto, a partir de 0), na cor de destaque. */
+  emphasis?: number[];
+  /** Emoji grande em cima da legenda. */
+  emoji?: string;
 }
 
 export type Clip = VideoClip | TitleClip | CaptionClip | AudioClip | ImageClip | ShapeClip | CameraClip;
@@ -383,7 +403,7 @@ export const trackKindOf = (kind: ClipKind): TrackKind => TRACK_OF[kind];
 
 export function defaultTitleStyle(): TextStyle {
   return {
-    fontFamily: 'Segoe UI, Inter, Arial, sans-serif',
+    fontFamily: DEFAULT_FONT,
     fontSize: 72,
     fontWeight: 800,
     color: '#ffffff',
@@ -393,9 +413,13 @@ export function defaultTitleStyle(): TextStyle {
   };
 }
 
-export function captionStyleForPreset(preset: CaptionPreset): TextStyle {
+/**
+ * O estilo de um modelo de legenda. `k` aumenta a letra e o contorno junto com o quadro (1 num projeto de 720 px no
+ * lado menor; 1,5 num de 1080).
+ */
+export function captionStyleForPreset(preset: CaptionPreset, k = 1): TextStyle {
   const base: TextStyle = {
-    fontFamily: 'Segoe UI, Inter, Arial, sans-serif',
+    fontFamily: DEFAULT_FONT,
     fontSize: 34,
     fontWeight: 600,
     color: '#ffffff',
@@ -403,10 +427,28 @@ export function captionStyleForPreset(preset: CaptionPreset): TextStyle {
     align: 'center',
     shadow: false,
   };
-  if (preset === 'padrao') return { ...base, background: '', shadow: true };
-  if (preset === 'destaque') return { ...base, color: '#0b1d2b', background: '#bfe3ff', fontWeight: 700 };
-  return base;
+  const bold: TextStyle = { ...base, fontFamily: 'Montserrat', fontSize: 38, fontWeight: 800, background: '', stroke: '#000000', strokeWidth: 4, caps: true };
+  const st: TextStyle =
+    preset === 'padrao'
+      ? { ...base, background: '', shadow: true }
+      : preset === 'destaque'
+        ? { ...base, color: '#0b1d2b', background: '#bfe3ff', fontWeight: 700 }
+        : preset === 'contorno'
+          ? { ...bold, fontWeight: 900, shadow: true }
+          : preset === 'palavra'
+            ? { ...bold, accent: '#ffd400' }
+            : preset === 'karaoke'
+              ? { ...bold, fontFamily: 'Poppins', strokeWidth: 3, accent: '#7c3aed' }
+              : preset === 'emoji'
+                ? { ...bold, fontSize: 36, strokeWidth: 3 }
+                : base;
+  if (k === 1) return st;
+  const r = (v: number) => Math.round(v * k * 10) / 10;
+  return { ...st, fontSize: Math.min(400, r(st.fontSize)), ...(st.strokeWidth ? { strokeWidth: Math.min(STROKE_MAX, r(st.strokeWidth)) } : {}) };
 }
+
+/** Quanto a letra de um modelo cresce neste projeto (o lado menor do quadro ÷ 720). */
+export const textScale = (p: Project): number => Math.max(0.25, Math.min(6, Math.min(p.settings.width, p.settings.height) / 720));
 
 const PROP_NAMES: Record<ClipKind, string[]> = {
   video: ['x', 'y', 'scale', 'opacity', 'volume'],
@@ -430,8 +472,11 @@ const str = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallb
 function normalizeStyle(raw: unknown, base: TextStyle): TextStyle {
   const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof TextStyle, unknown>>;
   const align = s.align === 'left' || s.align === 'right' || s.align === 'center' ? s.align : base.align;
-  return {
-    fontFamily: str(s.fontFamily, base.fontFamily) || base.fontFamily,
+  // Os campos novos (contorno, caixa alta, destaque) só existem quando usados: um projeto antigo fica igual. Desligado
+  // à mão, o campo fica guardado vazio (o modelo da legenda não o traz de volta ao abrir).
+  const has = (k: keyof TextStyle) => Object.prototype.hasOwnProperty.call(s, k) && s[k] !== undefined;
+  const out: TextStyle = {
+    fontFamily: canonicalFamily(str(s.fontFamily, base.fontFamily) || base.fontFamily),
     fontSize: Math.min(400, Math.max(6, num(s.fontSize, base.fontSize))),
     fontWeight: Math.min(1000, Math.max(100, num(s.fontWeight, base.fontWeight))),
     color: str(s.color, base.color) || base.color,
@@ -439,6 +484,13 @@ function normalizeStyle(raw: unknown, base: TextStyle): TextStyle {
     align,
     shadow: typeof s.shadow === 'boolean' ? s.shadow : base.shadow,
   };
+  if (has('stroke') || base.stroke !== undefined) {
+    out.stroke = has('stroke') ? str(s.stroke, '') : (base.stroke ?? '');
+    out.strokeWidth = Math.min(STROKE_MAX, Math.max(0, num(s.strokeWidth, base.strokeWidth ?? 4)));
+  }
+  if (has('caps') || base.caps !== undefined) out.caps = typeof s.caps === 'boolean' ? s.caps : base.caps === true;
+  if (has('accent') || base.accent !== undefined) out.accent = has('accent') ? str(s.accent, '') : (base.accent ?? '');
+  return out;
 }
 
 /**
@@ -602,8 +654,18 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     const solid = normalizeSolid(c.solid);
     return { ...base, kind, text, style: normalizeStyle(c.style, defaultTitleStyle()), ...l3d, ...(solid ? { solid } : {}) } satisfies TitleClip;
   }
-  const preset: CaptionPreset = ['padrao', 'caixa', 'destaque'].includes(c.preset) ? c.preset : 'caixa';
-  return { ...base, kind, text, preset, style: normalizeStyle(c.style, captionStyleForPreset(preset)) } satisfies CaptionClip;
+  const preset: CaptionPreset = CAPTION_PRESET_IDS.includes(c.preset) ? c.preset : 'caixa';
+  const emphasis = Array.isArray(c.emphasis) ? [...new Set<number>(c.emphasis.filter((i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < 500))].sort((a, b) => a - b) : [];
+  const emoji = typeof c.emoji === 'string' && c.emoji.trim() ? c.emoji.trim().slice(0, 16) : '';
+  return {
+    ...base,
+    kind,
+    text,
+    preset,
+    style: normalizeStyle(c.style, captionStyleForPreset(preset)),
+    ...(emphasis.length ? { emphasis } : {}),
+    ...(emoji ? { emoji } : {}),
+  } satisfies CaptionClip;
 }
 
 const CLIP_KINDS: ClipKind[] = ['video', 'title', 'caption', 'audio', 'image', 'shape', 'camera'];

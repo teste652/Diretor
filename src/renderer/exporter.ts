@@ -7,6 +7,7 @@ import { colorize } from './colorPass';
 import { transition } from './transitionPass';
 import { scene3d } from './scene3dPass';
 import { imageGetter, imagePool } from './images';
+import { fontsReady } from './fonts';
 
 export interface ExportProgress {
   frame: number;
@@ -104,6 +105,9 @@ export async function exportProject(
     if (signal.cancelled) return cancelled;
     if (bad.length) return { ok: false, error: `Não consegui abrir estes vídeos:\n${bad.join('\n')}` };
     const badImages = await imagePool.ready(project, me.abort.signal);
+    if (signal.cancelled) return cancelled;
+    // As fontes embutidas prontas antes do primeiro quadro (o MP4 nunca sai com a fonte de reserva).
+    await fontsReady();
     if (signal.cancelled) return cancelled;
     if (badImages.length) return { ok: false, error: `Não consegui abrir estas imagens:\n${badImages.join('\n')}` };
     const fps = out?.fps ?? project.settings.fps;

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { fontsReady, onFontsLoaded } from './fonts';
 import { type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, findClip, in3D, projectDuration } from '../core/model';
 import type { Op } from '../core/operations';
 import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
@@ -157,6 +158,7 @@ const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()
 
 /** Resolve quando a prévia mostra o quadro do playhead atual (usado pelo teste de ponta a ponta). */
 export async function previewSettled(): Promise<void> {
+  await fontsReady();
   await nextFrame();
   await nextFrame();
   await lastSync;
@@ -272,6 +274,15 @@ export function Preview() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [W, H]);
+
+  // As fontes embutidas ficaram prontas: o quadro parado desenhado antes (com a fonte de reserva) é refeito.
+  useEffect(
+    () =>
+      onFontsLoaded(() => {
+        if (!playback.get().playing) draw();
+      }),
+    [draw],
+  );
 
   // Uma imagem (camada de imagem) terminou de carregar: redesenha parado (tocando, o próximo quadro já a pega).
   useEffect(
