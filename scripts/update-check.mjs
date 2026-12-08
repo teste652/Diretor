@@ -67,6 +67,7 @@ check('app instalado sabe onde procurar versões (app-update.yml)', appUpdateTex
 const novo = latest.replace(/^version: .*$/m, 'version: 99.0.0');
 let consultas = 0;
 let baixou = false;
+let mapas = 0;
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   if (path === '/latest.yml') {
@@ -77,7 +78,8 @@ const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': statSync(setup).size });
     createReadStream(setup).pipe(res).on('finish', () => (baixou = true));
   } else if (path === '/Diretor-Setup.exe.blockmap' && existsSync(`${setup}.blockmap`)) {
-    // O app compara com o cache e baixa só a diferença; sem cache (como aqui), baixa inteiro.
+    // O app compara o mapa novo com o do instalador em cache e baixa só a diferença.
+    mapas++;
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': statSync(`${setup}.blockmap`).size });
     createReadStream(`${setup}.blockmap`).pipe(res);
   } else {
@@ -107,7 +109,11 @@ let saiu = false;
 proc.on('exit', () => (saiu = true));
 
 check('procura a versão nova ao abrir', await until(() => consultas >= 1, 60_000), `${consultas} consulta(s)`);
-check('baixa o instalador novo', await until(() => baixou, 120_000));
+// O instalador que o NSIS deixou em cache tem os mesmos bytes da "versão nova" deste teste,
+// então o caminho diferencial baixa 0 KB ("To download: 0 KB" no registro); sem o mapa ou sem
+// cache, ele cai sozinho para o download inteiro (baixou).
+const baixouNova = await until(() => baixou || (mapas > 0 && /To download:/.test(readLog())), 120_000);
+check('baixa a versão nova (inteira, ou só a diferença pelo mapa de blocos)', baixouNova, baixou ? 'instalador inteiro' : `pelo mapa de blocos (${mapas} consulta(s) ao mapa)`);
 check('confere e deixa a versão nova pronta', await until(() => readLog().includes('Versão 99.0.0 baixada'), 60_000));
 check('fecha para instalar', await until(() => saiu, 60_000));
 check('o instalador troca os arquivos', await until(() => !existsSync(marca) && existsSync(app), 180_000));
