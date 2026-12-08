@@ -99,6 +99,7 @@ jobs:
           name: Diretor-Setup
           path: |
             release/Diretor-Setup.exe
+            release/Diretor-Setup.exe.blockmap
             release/latest.yml
           if-no-files-found: error
           retention-days: 1
@@ -156,13 +157,13 @@ jobs:
           3. Abra o Claude Desktop de novo. O conector "diretor" aparece nele.
 
           **Atualizar**
-          O Diretor se atualiza sozinho: ao abrir (e a cada quatro horas) ele procura versão nova, baixa e pergunta se pode reiniciar. Se escolher "Depois", ela é instalada quando você fechar o Diretor. Se o Claude Desktop estava conectado, depois feche ele por completo e abra de novo.
+          O Diretor se atualiza sozinho: ao abrir (e a cada quatro horas) ele procura versão nova, baixa só o que mudou (a porcentagem aparece ao lado do nome; a primeira atualização baixa inteira) e pergunta se pode reiniciar. Se escolher "Depois", ela é instalada quando você fechar o Diretor. Se o Claude Desktop estava conectado, depois feche ele por completo e abra de novo.
 
           Para atualizar à mão (ou se a sua versão é de antes da atualização automática): salve o projeto, feche o Diretor, baixe de novo por este mesmo link e instale por cima. Seus projetos continuam onde você salvou.
           EOF
           if ! gh release view "$TAG" > /dev/null 2>&1; then
             # O latest.yml (que anuncia a versão nova aos apps instalados) só depois do instalador.
-            gh release create "$TAG" "instalador/$NOME" --target "$GITHUB_SHA" --title "$TITLE" --notes-file notas.md --prerelease
+            gh release create "$TAG" "instalador/$NOME" "instalador/$NOME.blockmap" --target "$GITHUB_SHA" --title "$TITLE" --notes-file notas.md --prerelease
             gh release upload "$TAG" instalador/latest.yml
           else
             # Sobe com outro nome e só então troca: o link não fica sem arquivo durante o upload,
@@ -176,6 +177,8 @@ jobs:
             [ -n "$NOVO" ] || { echo "::error::O upload terminou, mas o arquivo novo não aparece na versão de teste. O link continua com a versão anterior."; exit 1; }
             for id in $(asset_ids "$NOME"); do gh api -X DELETE "repos/$GH_REPO/releases/assets/$id"; done
             gh api -X PATCH "repos/$GH_REPO/releases/assets/$NOVO" -f name="$NOME" > /dev/null
+            # O mapa de blocos do instalador novo: os apps instalados baixam só o que mudou.
+            gh release upload "$TAG" "instalador/$NOME.blockmap" --clobber
             # Só com o instalador novo no lugar os apps instalados ficam sabendo da versão nova.
             gh release upload "$TAG" instalador/latest.yml --clobber
             gh release edit "$TAG" --title "$TITLE" --notes-file notas.md --prerelease

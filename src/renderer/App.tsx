@@ -247,8 +247,11 @@ export function App() {
 
   // Versão instalada, para dizer qual versão de teste está aberta.
   const [version, setVersion] = useState<string | null>(null);
+  // Versão nova baixando: a porcentagem aparece ao lado do nome (some quando termina).
+  const [updPct, setUpdPct] = useState<{ percent: number; totalMB: number } | null>(null);
   useEffect(() => {
     window.diretor?.appInfo().then((i) => i.packaged && setVersion(i.version), () => undefined);
+    return window.diretor?.onUpdateProgress?.(setUpdPct);
   }, []);
 
   // O Exportar do alto leva à tela Exportar (formatos, fila); nela, exporta com os ajustes escolhidos.
@@ -262,6 +265,11 @@ export function App() {
       <div className="titlebar">
         <span className="brand">Diretor</span>
         {version && <span className="version" data-testid="app-version">{version}</span>}
+        {updPct && (
+          <span className="version" data-testid="update-progress" title={`Baixando a versão nova do Diretor (${updPct.totalMB} MB no total). Quando terminar, ele pergunta se pode reiniciar; dá para continuar editando normalmente.`}>
+            {`versão nova… ${updPct.percent}%`}
+          </span>
+        )}
         <PageTabs />
         <span className="sep" />
         <span style={{ color: 'var(--muted)' }}>{Icon.folder}</span>

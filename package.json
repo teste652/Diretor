@@ -109,7 +109,7 @@
       "shortcutName": "Diretor",
       "createDesktopShortcut": "always",
       "uninstallDisplayName": "Diretor",
-      "differentialPackage": false
+      "differentialPackage": true
     },
     "linux": {
       "target": [

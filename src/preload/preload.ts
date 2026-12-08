@@ -93,6 +93,14 @@ const api = {
     ipcRenderer.on('voice:progress', h);
     return () => ipcRenderer.removeListener('voice:progress', h);
   },
+  /** Andamento do download da versão nova do Diretor (null quando termina). */
+  onUpdateProgress: (fn: (p: { percent: number; totalMB: number } | null) => void) => {
+    const h = (_e: unknown, p: { percent: number; totalMB: number } | null) => fn(p);
+    ipcRenderer.on('update:progress', h);
+    return () => {
+      ipcRenderer.removeListener('update:progress', h);
+    };
+  },
   bridgeRespond: (id: number, result: unknown) => ipcRenderer.send('bridge:response', { id, result }),
 
   // ---------- página Mídia e Baixar ----------
