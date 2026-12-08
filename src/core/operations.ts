@@ -58,7 +58,7 @@ import { isBuiltinLook, LOOKS } from './color/looks';
 import { latticeOk } from './color/cube';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, sameGroup } from './keyframes';
-import { defaultProps, evalProp, isSpaceProp, propDef, sortedKeyframes } from './properties';
+import { defaultProps, evalProp, isSpaceProp, keyframeGroups, propDef, sortedKeyframes } from './properties';
 import { MAX_RANGES, type TimeRange, planRemoveRanges, trimRipple } from './ripple';
 import {
   DIRECTIONS,
@@ -111,6 +111,23 @@ export type AnimationPreset =
   | 'popIn'
   | 'popOut'
   | 'slowZoom'
+  | 'enterLeft'
+  | 'enterRight'
+  | 'dropIn'
+  | 'riseIn'
+  | 'zoomIn'
+  | 'springIn'
+  | 'exitLeft'
+  | 'exitRight'
+  | 'dropOut'
+  | 'zoomOut'
+  | 'crossRight'
+  | 'crossLeft'
+  | 'pulse'
+  | 'float'
+  | 'shake'
+  | 'punch'
+  | 'kenBurns'
   | 'spinIn'
   | 'flipIn'
   | 'flyIn'
@@ -130,6 +147,10 @@ export interface AnimationPresetDef {
   dur?: number;
   /** Suavização padrão (sem: desacelerar na entrada, acelerar na saída). */
   ease?: Easing;
+  /** O que ela faz, numa frase (dica na galeria). */
+  hint?: string;
+  /** "O tempo todo" que fica entre a entrada e a saída do clipe (não briga com elas). */
+  between?: boolean;
 }
 
 export const ANIMATION_PRESETS: AnimationPresetDef[] = [
@@ -144,6 +165,24 @@ export const ANIMATION_PRESETS: AnimationPresetDef[] = [
   { name: 'popIn', label: 'Surgir crescendo', kind: 'in' },
   { name: 'popOut', label: 'Sumir encolhendo', kind: 'out' },
   { name: 'slowZoom', label: 'Zoom lento', kind: 'span' },
+  // Galeria de animações prontas: entram e saem pelas bordas do quadro, saltam, quicam, atravessam...
+  { name: 'enterLeft', label: 'Vir da esquerda', kind: 'in', dur: 0.7, ease: 'easeOut', hint: 'Entra de fora do quadro, pela esquerda.' },
+  { name: 'enterRight', label: 'Vir da direita', kind: 'in', dur: 0.7, ease: 'easeOut', hint: 'Entra de fora do quadro, pela direita.' },
+  { name: 'dropIn', label: 'Cair e quicar', kind: 'in', dur: 0.9, ease: 'bounce', hint: 'Cai do alto e quica no lugar.' },
+  { name: 'riseIn', label: 'Subir de baixo', kind: 'in', dur: 0.7, ease: 'backOut', hint: 'Sobe de fora do quadro, passa um pouco e volta.' },
+  { name: 'zoomIn', label: 'Chegar de perto', kind: 'in', dur: 0.6, ease: 'easeOut', hint: 'Começa grande e transparente e encaixa no lugar.' },
+  { name: 'springIn', label: 'Saltar', kind: 'in', dur: 0.8, ease: 'spring', hint: 'Cresce de pequeno com efeito de mola.' },
+  { name: 'exitLeft', label: 'Sair pela esquerda', kind: 'out', dur: 0.6, ease: 'backIn', hint: 'Recua um pouco e sai do quadro pela esquerda.' },
+  { name: 'exitRight', label: 'Sair pela direita', kind: 'out', dur: 0.6, ease: 'backIn', hint: 'Recua um pouco e sai do quadro pela direita.' },
+  { name: 'dropOut', label: 'Cair para fora', kind: 'out', dur: 0.6, ease: 'easeIn', hint: 'Cai e sai por baixo do quadro.' },
+  { name: 'zoomOut', label: 'Crescer e sumir', kind: 'out', dur: 0.5, ease: 'easeIn', hint: 'Cresce e some, como se viesse para a câmera.' },
+  { name: 'crossRight', label: 'Atravessar →', kind: 'span', ease: 'linear', hint: 'Entra pela esquerda e sai pela direita, no trecho todo.' },
+  { name: 'crossLeft', label: 'Atravessar ←', kind: 'span', ease: 'linear', hint: 'Entra pela direita e sai pela esquerda, no trecho todo.' },
+  { name: 'pulse', label: 'Pulsar', kind: 'span', ease: 'easeInOut', between: true, hint: 'Cresce e volta, sem parar, entre a entrada e a saída.' },
+  { name: 'float', label: 'Flutuar', kind: 'span', ease: 'easeInOut', between: true, hint: 'Sobe e desce devagar, entre a entrada e a saída.' },
+  { name: 'shake', label: 'Tremer', kind: 'span', dur: 0.5, ease: 'easeInOut', hint: 'Treme para os lados por meio segundo.' },
+  { name: 'punch', label: 'Batida', kind: 'span', dur: 0.35, ease: 'easeOut', hint: 'Cresce rápido e volta, bom para marcar uma batida.' },
+  { name: 'kenBurns', label: 'Ken Burns', kind: 'span', ease: 'easeInOut', between: true, hint: 'Aproxima devagar e anda um pouco para o lado (bom em fotos).' },
   // Tela Motion 3D (camada com o 3D ligado).
   { name: 'spinIn', label: 'Girar e aparecer (3D)', kind: 'in', needs: '3d', dur: 0.8, ease: 'spring' },
   { name: 'flipIn', label: 'Virar e aparecer (3D)', kind: 'in', needs: '3d', dur: 0.8, ease: 'spring' },
@@ -360,10 +399,20 @@ export function animateRange(
 ): { start: number; duration: number; end: number; kind: 'in' | 'out' | 'span' } {
   const pr = ANIMATION_PRESETS.find((x) => x.name === o.preset);
   const kind = pr?.kind ?? 'in';
-  const from = o.start ?? 0;
-  const room = kind === 'out' && o.start === undefined ? c.duration : c.duration - from;
-  const duration = o.duration ?? (kind === 'span' ? room : Math.min(pr?.dur ?? 0.6, room));
-  const start = o.start ?? (kind === 'out' ? c.duration - duration : 0);
+  // "O tempo todo" entre a entrada e a saída: começa onde a entrada termina e acaba onde a saída começa.
+  let lo = 0;
+  let hi = c.duration;
+  if (pr?.between && o.start === undefined && o.duration === undefined) {
+    for (const g of keyframeGroups(c)) {
+      if (g.group === 'entrada') lo = Math.max(lo, g.end);
+      if (g.group === 'saida') hi = Math.min(hi, g.start);
+    }
+    if (hi - lo < 0.2) (lo = 0), (hi = c.duration);
+  }
+  const from = o.start ?? lo;
+  const room = kind === 'out' && o.start === undefined ? c.duration : hi - from;
+  const duration = o.duration ?? (kind === 'span' ? (pr?.dur ? Math.min(pr.dur, room) : room) : Math.min(pr?.dur ?? 0.6, room));
+  const start = o.start ?? (kind === 'out' ? c.duration - duration : lo);
   return { start, duration, end: start + duration, kind };
 }
 
@@ -1017,6 +1066,18 @@ export function expandOp(p: Project, o: Op): Op[] {
     kf(prop, start, from, ez);
     kf(prop, end, to, 'linear');
   };
+  const W = p.settings.width;
+  const H = p.settings.height;
+  /**
+   * Um ciclo passa pelos valores de `peaks` (o último volta ao repouso) e se repete no trecho, começando e
+   * terminando em `rest`: no máximo 60 ciclos (num clipe longo, cada ciclo fica mais lento).
+   */
+  const wave = (prop: string, rest: number, peaks: number[], period: number, ez: Easing) => {
+    const span = end - start;
+    const cycles = Math.max(1, Math.min(60, Math.round(span / period)));
+    const n = cycles * peaks.length;
+    for (let j = 0; j <= n; j++) kf(prop, start + (span * j) / n, j === 0 || j === n ? rest : peaks[(j - 1) % peaks.length], j === n ? 'linear' : ez);
+  };
   const by = base('y');
   const bx = base('x');
   const bs = base('scale');
@@ -1063,6 +1124,72 @@ export function expandOp(p: Project, o: Op): Op[] {
     case 'slowZoom':
       kf('scale', start, bs, 'linear');
       kf('scale', end, bs * 1.15, 'linear');
+      break;
+    // Pelas bordas: o deslocamento de um quadro inteiro tira do quadro qualquer camada que caiba nele.
+    case 'enterLeft':
+      inOut('x', bx - W, bx);
+      break;
+    case 'enterRight':
+      inOut('x', bx + W, bx);
+      break;
+    case 'dropIn':
+      inOut('y', by - H, by);
+      break;
+    case 'riseIn':
+      inOut('y', by + H, by);
+      break;
+    case 'zoomIn':
+      inOut('scale', bs * 1.8, bs);
+      inOut('opacity', 0, bo);
+      break;
+    case 'springIn':
+      inOut('scale', bs * 0.3, bs);
+      // A opacidade não pode passar de 1 com a mola: aparece reta no primeiro terço.
+      kf('opacity', start, 0, 'linear');
+      kf('opacity', start + (end - start) * 0.35, bo, 'linear');
+      break;
+    case 'exitLeft':
+      inOut('x', bx, bx - W);
+      break;
+    case 'exitRight':
+      inOut('x', bx, bx + W);
+      break;
+    case 'dropOut':
+      inOut('y', by, by + H);
+      break;
+    case 'zoomOut':
+      inOut('scale', bs, bs * 1.6);
+      inOut('opacity', bo, 0);
+      break;
+    case 'crossRight':
+      kf('x', start, bx - W, easeIn);
+      kf('x', end, bx + W, 'linear');
+      break;
+    case 'crossLeft':
+      kf('x', start, bx + W, easeIn);
+      kf('x', end, bx - W, 'linear');
+      break;
+    case 'pulse':
+      wave('scale', bs, [bs * 1.07, bs], 0.8, easeIn);
+      break;
+    case 'float':
+      wave('y', by, [by - 10, by, by + 10, by], 2, easeIn);
+      break;
+    case 'shake': {
+      const amp = [0, -14, 12, -10, 8, -6, 4, -2, 0];
+      amp.forEach((d, i) => kf('x', start + ((end - start) * i) / (amp.length - 1), bx + d, i === amp.length - 1 ? 'linear' : easeIn));
+      break;
+    }
+    case 'punch':
+      kf('scale', start, bs, 'easeOut');
+      kf('scale', start + (end - start) * 0.35, bs * 1.18, 'easeInOut');
+      kf('scale', end, bs, 'linear');
+      break;
+    case 'kenBurns':
+      kf('scale', start, bs, easeIn);
+      kf('scale', end, bs * 1.2, 'linear');
+      kf('x', start, bx, easeIn);
+      kf('x', end, bx - W * 0.04, 'linear');
       break;
     // 3D: girar no eixo Y (como uma porta), virar no X, vir de longe ou ir para longe em Z.
     case 'spinIn':

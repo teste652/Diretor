@@ -2721,6 +2721,50 @@ const afterDel = await ev((id) => {
 }, textId);
 check('Delete na tela Motion 3D tira só o ponto escolhido (a camada fica)', afterDel.clip && afterDel.total === 3, JSON.stringify(afterDel));
 
+// Animações prontas: na tela Editar, a galeria mostra cada uma se mexendo e um clique aplica (Vir da esquerda
+// começa um quadro inteiro à esquerda e termina no lugar); Ctrl+Z desfaz num passo.
+await ev(() => window.__diretor.pages.set('editar'));
+await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), textId);
+await page.click('.tabs >> text=Propriedades').catch(() => undefined);
+await page.waitForSelector('[data-testid=anim-enterLeft]', { timeout: 10_000 }).catch(() => undefined);
+await page.waitForTimeout(400);
+const galleryInfo = await ev(() => {
+  const tiles = document.querySelectorAll('[data-testid=anim-gallery] .anim-tile');
+  let moving = 0;
+  for (const cv of document.querySelectorAll('[data-testid=anim-gallery] canvas')) {
+    const x = cv.getContext('2d');
+    const d = x.getImageData(0, 0, cv.width, cv.height).data;
+    let lit = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 150) lit++;
+    if (lit > 20) moving++;
+  }
+  return { tiles: tiles.length, drawn: moving };
+});
+const xNow = await ev((id) => window.__diretor.session.view.clips.find((c) => c.id === id).props.x.value, textId);
+await page.click('[data-testid=anim-enterLeft]').catch(() => undefined);
+const entered = await ev((id) => {
+  const d = window.__diretor;
+  const c = d.session.view.clips.find((x) => x.id === id);
+  return { W: d.session.view.settings.width, kf: c.props.x.keyframes.map((k) => [k.t, k.v, k.group]), label: d.session.past.at(-1)?.label };
+}, textId);
+await shot('animacoes-galeria-editar');
+await ev(() => window.__diretor.session.undo());
+const enteredUndone = await ev((id) => window.__diretor.session.view.clips.find((c) => c.id === id).props.x.keyframes.length, textId);
+check(
+  'animações prontas: a galeria desenha cada uma e Vir da esquerda entra de fora do quadro (Ctrl+Z desfaz)',
+  galleryInfo.tiles >= 6 &&
+    galleryInfo.drawn >= Math.min(4, galleryInfo.tiles) &&
+    entered.kf.length === 2 &&
+    Math.abs(entered.kf[0][1] - (xNow - entered.W)) < 1 &&
+    Math.abs(entered.kf[1][1] - xNow) < 1 &&
+    entered.kf[0][2] === 'entrada' &&
+    entered.label === 'Animação: Vir da esquerda' &&
+    enteredUndone === 0,
+  `${JSON.stringify(galleryInfo)} · ${JSON.stringify(entered)} · depois de desfazer ${enteredUndone}`,
+);
+await ev(() => window.__diretor.pages.set('motion'));
+await page.waitForTimeout(300);
+
 // Câmera: + Câmera cobre o projeto; com giro e zoom, a imagem muda. Vistas de fora mostram a cena.
 await page.click('[data-testid=add-camera]');
 const camId = await ev(() => window.__diretor.session.selection.clipIds[0]);
