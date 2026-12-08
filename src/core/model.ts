@@ -6,9 +6,64 @@ import { PROPS, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
 
-/** Suavização de um trecho de animação. Mola passa um pouco do ponto e volta; Pulo quica no fim. */
-export type Easing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'hold' | 'spring' | 'bounce';
-export const EASINGS: Easing[] = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'hold', 'spring', 'bounce'];
+/**
+ * Suavização (curva) de um trecho de animação. Mola passa um pouco do ponto e volta; Pulo quica no fim;
+ * Elástico balança mais vezes; backOut passa e volta (uma vez), backIn recua antes de ir, backInOut faz os
+ * dois; strongInOut é um S mais forte; custom é uma curva de Bézier própria (`Keyframe.curve`).
+ */
+export type Easing =
+  | 'linear'
+  | 'easeIn'
+  | 'easeOut'
+  | 'easeInOut'
+  | 'hold'
+  | 'spring'
+  | 'bounce'
+  | 'strongInOut'
+  | 'backOut'
+  | 'backIn'
+  | 'backInOut'
+  | 'elastic'
+  | 'custom';
+export const EASINGS: Easing[] = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'hold', 'spring', 'bounce', 'strongInOut', 'backOut', 'backIn', 'backInOut', 'elastic', 'custom'];
+
+/**
+ * Curva própria de um trecho, como o cubic-bezier do CSS: os dois pontos de controle (x1, y1) e (x2, y2) do
+ * quadrado que vai de (0, 0) (o ponto) a (1, 1) (o ponto seguinte). x fica entre 0 e 1 (o tempo só anda para
+ * frente); y vai de −1 a 2 (passar do ponto ou recuar antes dele).
+ */
+export type Curve = [number, number, number, number];
+export const CURVE_Y_MIN = -1;
+export const CURVE_Y_MAX = 2;
+
+/** A curva é válida? (quatro números, x entre 0 e 1, y entre −1 e 2) */
+export function isCurve(c: unknown): c is Curve {
+  return (
+    Array.isArray(c) &&
+    c.length === 4 &&
+    c.every((n) => typeof n === 'number' && Number.isFinite(n)) &&
+    c[0] >= 0 &&
+    c[0] <= 1 &&
+    c[2] >= 0 &&
+    c[2] <= 1 &&
+    c[1] >= CURVE_Y_MIN &&
+    c[1] <= CURVE_Y_MAX &&
+    c[3] >= CURVE_Y_MIN &&
+    c[3] <= CURVE_Y_MAX
+  );
+}
+
+/** A suavização de um ponto para copiar para outro (com a curva própria, quando houver). */
+export function easeOf(k: { ease: Easing; curve?: Curve } | undefined): { ease: Easing; curve?: Curve } {
+  if (!k) return { ease: 'linear' };
+  return k.ease === 'custom' && k.curve ? { ease: 'custom', curve: [...k.curve] as Curve } : { ease: k.ease };
+}
+
+/** O ponto `k` com a suavização (e a curva, se houver) de `from`. */
+export function withEase(k: Keyframe, from: { ease: Easing; curve?: Curve } | undefined): Keyframe {
+  const { curve: _drop, ...rest } = k;
+  return { ...rest, ...easeOf(from) };
+}
 
 /** Ponto de animação. `t` é em segundos, relativo ao início do clipe. */
 export interface Keyframe {
@@ -17,6 +72,8 @@ export interface Keyframe {
   v: number;
   /** Suavização do trecho que vai deste ponto até o próximo. */
   ease: Easing;
+  /** Só com `ease: 'custom'`: a curva própria do trecho. */
+  curve?: Curve;
   /** Agrupa pontos de uma mesma animação (ex.: "entrada", "saida"). */
   group?: string;
 }
@@ -456,7 +513,7 @@ export function parseProject(json: unknown): Project {
               id: k.id,
               t: k.t,
               v: k.v,
-              ease: EASINGS.includes(k.ease) ? k.ease : 'linear',
+              ...(k.ease === 'custom' ? (isCurve(k.curve) ? { ease: 'custom' as const, curve: [...k.curve] as Curve } : { ease: 'easeInOut' as const }) : { ease: EASINGS.includes(k.ease) ? k.ease : 'linear' }),
               ...(typeof k.group === 'string' && k.group ? { group: k.group } : {}),
             }))
         : [];

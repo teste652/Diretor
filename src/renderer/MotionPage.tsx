@@ -12,7 +12,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   type CameraClip,
   type Clip,
+  type Curve,
+  CURVE_Y_MAX,
+  CURVE_Y_MIN,
   type Easing,
+  type Keyframe,
   type ImageClip,
   type Layer3DClip,
   type Material3D,
@@ -31,7 +35,7 @@ import {
   projectDuration,
 } from '../core/model';
 import { type AnimationPreset, presetsFor } from '../core/operations';
-import { evalClipProp, keyframeAt, propAtPlayhead, propDef } from '../core/properties';
+import { evalClipProp, handlesOf, keyframeAt, propAtPlayhead, propDef, sortedKeyframes } from '../core/properties';
 import { hitTest, imageRect, isActiveAt, layoutText, planeSize, renderFrame, sceneSource, shapeRect, type VideoFrame, videoRect, visibleClipsAt } from '../core/render';
 import { type Vec3, apply, cameraAt, insideQuad, sceneAt, worldMatrix } from '../core/scene3d';
 import {
@@ -61,6 +65,7 @@ import { importImage, importPaths } from './MediaPanel';
 import { onPreviewDrawn, previewPool, togglePlay } from './Preview';
 import { fmtTime, playback, session, usePlayback, useSession } from './store';
 import { ColorField, Icon, NumberField, TextField, run, showToast } from './ui';
+import { CurvePicker } from './CurvePicker';
 
 type Live = { clipId: string; values: Record<string, number> } | null;
 
@@ -849,13 +854,6 @@ function Transport({ project: p, time: t, playing }: { project: Project; time: n
 
 // ---------- 5. keyframes ----------
 
-const EASE_BUTTONS: [Easing, string][] = [
-  ['spring', 'Mola'],
-  ['easeInOut', 'Suave'],
-  ['bounce', 'Pulo'],
-  ['linear', 'Linear'],
-];
-
 type Row = { clip: Clip; prop: string; label: string };
 
 function keyRows(p: Project, c: Clip | undefined, t: number): Row[] {
@@ -878,14 +876,16 @@ function KeyframesPanel({ project: p, clip: c, time: t }: { project: Project; cl
   const selKf = s.selection.keyframe;
   const selRow = selKf && rows.find((r) => r.clip.id === selKf.clipId && r.prop === selKf.prop);
   const selK = selRow && selRow.clip.props[selRow.prop]?.keyframes.find((k) => k.id === selKf!.keyframeId);
-  const applyEase = (ease: Easing, label: string) => {
-    if (selRow && selK) return run([{ op: 'setKeyframe', clipId: selRow.clip.id, prop: selRow.prop, keyframeId: selK.id, t: selK.t, v: selK.v, ease }], `Suavização: ${label}`);
-    // Sem ponto escolhido: vale para todos os pontos da camada.
+  // A curva vale para o ponto escolhido ou, sem ponto escolhido, para todos os pontos da camada.
+  const applyEase = (change: { ease: Easing } | { curve: Curve }, label: string) => {
+    if (selRow && selK) return run([{ op: 'setKeyframe', clipId: selRow.clip.id, prop: selRow.prop, keyframeId: selK.id, t: selK.t, v: selK.v, ...change }], `Curva: ${label}`);
     if (!c) return;
-    const ops = Object.entries(c.props).flatMap(([prop, ap]) => ap.keyframes.map((k) => ({ op: 'setKeyframe' as const, clipId: c.id, prop, keyframeId: k.id, t: k.t, v: k.v, ease })));
-    if (ops.length) run(ops, `Suavização de todos: ${label}`);
+    const ops = Object.entries(c.props).flatMap(([prop, ap]) => ap.keyframes.map((k) => ({ op: 'setKeyframe' as const, clipId: c.id, prop, keyframeId: k.id, t: k.t, v: k.v, ...change })));
+    if (ops.length) run(ops, `Curva de todos: ${label}`);
     else showToast('Esta camada ainda não tem pontos: use o losango ao lado de Posição, Giro ou Tamanho.');
   };
+  const firstK = c && Object.values(c.props).flatMap((ap) => ap.keyframes)[0];
+  const shownEase = selK ?? firstK ?? { ease: 'easeInOut' as Easing };
   return (
     <section className="panel motion-keys" data-testid="motion-keys">
       <div className="motion-keybar">
@@ -896,14 +896,17 @@ function KeyframesPanel({ project: p, clip: c, time: t }: { project: Project; cl
         <button className={`chip-btn ${mode === 'curvas' ? 'on' : ''}`} onClick={() => setMode('curvas')} data-testid="keys-curves">
           Curvas
         </button>
-        <span className="hint" title={selK ? 'Suavização do ponto escolhido (até o próximo)' : 'Sem ponto escolhido, vale para todos os pontos da camada'}>
-          Suavização{selK ? '' : ' (todos)'}:
+        <span className="hint" title={selK ? 'Curva do ponto escolhido (até o próximo)' : 'Sem ponto escolhido, vale para todos os pontos da camada'}>
+          Curva{selK ? '' : ' (todos)'}:
         </span>
-        {EASE_BUTTONS.map(([e, label]) => (
-          <button key={e} className={`chip-btn ${selK?.ease === e ? 'on' : ''}`} onClick={() => applyEase(e, label)} data-testid={`ease-${e}`}>
-            {label}
-          </button>
-        ))}
+        <CurvePicker
+          value={shownEase}
+          up
+          disabled={!c && !selK}
+          scope={selK ? 'o ponto escolhido (até o próximo)' : 'todos os pontos da camada'}
+          onPick={(ease, label) => applyEase({ ease }, label)}
+          onCurve={(curve) => applyEase({ curve }, 'personalizada')}
+        />
       </div>
       {rows.length === 0 ? (
         <div className="empty">{c ? 'Sem animação ainda: clique no losango de Posição, Giro ou Tamanho para pôr o primeiro ponto, ou peça ao Claude no chat.' : 'Escolha uma camada.'}</div>
@@ -1021,6 +1024,9 @@ function KeyCurves({ project: p, rows, range, time }: { project: Project; rows: 
   const holder = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 600, h: 150 });
   const [drag, setDrag] = useState<KDrag | null>(null);
+  // Alça da curva do ponto escolhido sendo arrastada (a curva do trecho muda ao vivo).
+  const [hdrag, setHdrag] = useState<{ which: 0 | 1; keyframeId: string; c: Curve } | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
   useLayoutEffect(() => {
     const el = holder.current;
     if (!el) return;
@@ -1040,6 +1046,18 @@ function KeyCurves({ project: p, rows, range, time }: { project: Project; rows: 
     const vals: number[] = [];
     for (let i = 0; i <= 60; i++) vals.push(evalClipProp(c, r.prop, range.t0 + (i / 60) * span));
     for (const k of c.props[r.prop].keyframes) vals.push(k.v);
+    // As alças do ponto escolhido também cabem no gráfico (as gravadas: durante o arrasto a escala fica parada).
+    const sel = s.selection.keyframe;
+    if (sel && sel.clipId === c.id && sel.prop === r.prop) {
+      const sorted = sortedKeyframes(c.props[r.prop].keyframes);
+      const j = sorted.findIndex((k) => k.id === sel.keyframeId);
+      const k = sorted[j];
+      const kn = sorted[j + 1];
+      if (k && kn && k.ease !== 'hold') {
+        const h = handlesOf(k);
+        vals.push(k.v + h[1] * (kn.v - k.v), k.v + h[3] * (kn.v - k.v));
+      }
+    }
     let lo = Math.min(...vals);
     let hi = Math.max(...vals);
     if (hi - lo < 1e-6) (lo -= 1), (hi += 1);
@@ -1051,9 +1069,71 @@ function KeyCurves({ project: p, rows, range, time }: { project: Project; rows: 
     return size.h - pad - ((v - lo) / (hi - lo)) * (size.h - pad * 2);
   };
   const shownValue = (i: number, k: { id: string; t: number; v: number }) => (drag && drag.keyframeId === k.id ? { t: k.t + drag.dt, v: k.v + drag.dv } : { t: k.t, v: k.v });
+  // As duas alças da curva do ponto escolhido até o seguinte: a do começo sai do ponto, a da chegada
+  // sai do seguinte. Num trecho sem mudança de valor não há o que desenhar (a curva fica no painel Curva).
+  const curveHandles = (i: number, r: Row, c: Clip, kfs: Keyframe[], color: string) => {
+    const sel = s.selection.keyframe;
+    if (drag || !sel || sel.clipId !== c.id || sel.prop !== r.prop) return null;
+    const sorted = [...kfs].sort((a, b) => a.t - b.t);
+    const j = sorted.findIndex((k) => k.id === sel.keyframeId);
+    const k = sorted[j];
+    const kn = sorted[j + 1];
+    if (!k || !kn || kn.t - k.t < 1e-6 || Math.abs(kn.v - k.v) < 1e-9 || k.ease === 'hold') return null;
+    const dt = kn.t - k.t;
+    const dv = kn.v - k.v;
+    const h = hdrag?.keyframeId === k.id ? hdrag.c : handlesOf(k);
+    const P = (x: number, y: number) => [X(c.start + k.t + x * dt), Y(i, k.v + y * dv)];
+    const [ax, ay] = P(0, 0);
+    const [bx, by] = P(1, 1);
+    const [h1x, h1y] = P(h[0], h[1]);
+    const [h2x, h2y] = P(h[2], h[3]);
+    const knob = (which: 0 | 1, x: number, y: number) => (
+      <circle
+        className="chandle"
+        cx={x}
+        cy={y}
+        r={6}
+        stroke={color}
+        data-testid={which === 0 ? 'curve-key-handle-start' : 'curve-key-handle-end'}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          (e.currentTarget as Element).setPointerCapture(e.pointerId);
+          setHdrag({ which, keyframeId: k.id, c: [...h] as Curve });
+        }}
+        onPointerMove={(e) => {
+          if (!hdrag || hdrag.which !== which || !svgRef.current) return;
+          const rect = svgRef.current.getBoundingClientRect();
+          const { lo, hi } = scales[i];
+          const at = range.t0 + ((e.clientX - rect.left - pad) / (size.w - pad * 2)) * span;
+          const v = lo + ((size.h - pad - (e.clientY - rect.top)) / (size.h - pad * 2)) * (hi - lo);
+          const nx = Math.round(Math.min(1, Math.max(0, (at - c.start - k.t) / dt)) * 100) / 100;
+          const ny = Math.round(Math.min(CURVE_Y_MAX, Math.max(CURVE_Y_MIN, (v - k.v) / dv)) * 100) / 100;
+          const n = [...hdrag.c] as Curve;
+          if (which === 0) (n[0] = nx), (n[1] = ny);
+          else (n[2] = nx), (n[3] = ny);
+          setHdrag({ ...hdrag, c: n });
+        }}
+        onPointerUp={() => {
+          if (hdrag) {
+            const orig = c.props[r.prop].keyframes.find((o) => o.id === k.id);
+            if (orig) run([{ op: 'setKeyframe', clipId: c.id, prop: r.prop, keyframeId: k.id, t: orig.t, v: orig.v, curve: hdrag.c }], 'Curva: personalizada');
+          }
+          setHdrag(null);
+        }}
+      />
+    );
+    return (
+      <g className="curve-handles">
+        <line className="carm" x1={ax} y1={ay} x2={h1x} y2={h1y} stroke={color} />
+        <line className="carm" x1={bx} y1={by} x2={h2x} y2={h2y} stroke={color} />
+        {knob(0, h1x, h1y)}
+        {knob(1, h2x, h2y)}
+      </g>
+    );
+  };
   return (
     <div className="key-curves" ref={holder} data-testid="key-curves">
-      <svg width={size.w} height={size.h}>
+      <svg width={size.w} height={size.h} ref={svgRef}>
         {timeTicks(range.t0, range.t1).map((x) => (
           <g key={x}>
             <line className="grid" x1={X(x)} x2={X(x)} y1={0} y2={size.h} />
@@ -1065,7 +1145,7 @@ function KeyCurves({ project: p, rows, range, time }: { project: Project; rows: 
         {rows.map((r, i) => {
           const { c } = scales[i];
           // Com um ponto sendo arrastado, a curva mostra a posição nova já.
-          const kfs = c.props[r.prop].keyframes.map((k) => ({ ...k, ...shownValue(i, k) }));
+          const kfs = c.props[r.prop].keyframes.map((k) => ({ ...k, ...shownValue(i, k), ...(hdrag?.keyframeId === k.id ? { ease: 'custom' as const, curve: hdrag.c } : {}) }));
           const tmp = { ...c, props: { ...c.props, [r.prop]: { ...c.props[r.prop], keyframes: [...kfs].sort((a, b) => a.t - b.t) } } } as Clip;
           const pts: string[] = [];
           for (let j = 0; j <= 120; j++) {
@@ -1116,6 +1196,7 @@ function KeyCurves({ project: p, rows, range, time }: { project: Project; rows: 
                   />
                 );
               })}
+              {curveHandles(i, r, c, kfs, color)}
             </g>
           );
         })}

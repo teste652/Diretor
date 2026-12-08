@@ -6,8 +6,11 @@
 //
 // Puro (sem DOM nem disco): a interface e o processo principal só executam.
 
-import { type Clip, type MediaItem, type Project, is3D } from './model';
+import { type Clip, type Keyframe, type MediaItem, type Project, is3D } from './model';
 import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, voiceClips } from './audio/plan';
+
+/** A suavização na chave: a curva própria entra com os números (as outras ficam como eram, sem invalidar o cache). */
+const easeKey = (kf: Keyframe): string => (kf.ease === 'custom' && kf.curve ? `custom:${kf.curve.map(r6).join(',')}` : kf.ease);
 import { transitionSpans, visualExtent } from './transitions';
 
 /** Muda quando o jeito de renderizar muda: os arquivos antigos deixam de valer. */
@@ -213,7 +216,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     const props = Object.fromEntries(
       Object.entries(c.props)
         .sort(([x], [y]) => (x < y ? -1 : 1))
-        .map(([k, v]) => [k, [r6(v.value), v.keyframes.map((kf) => [r6(kf.t), r6(kf.v), kf.ease])]]),
+        .map(([k, v]) => [k, [r6(v.value), v.keyframes.map((kf) => [r6(kf.t), r6(kf.v), easeKey(kf)])]]),
     );
     // Tela Motion 3D: o 3D ligado, a camada seguida (com as propriedades dela, que movem esta) e o volume.
     const par = parentChain(p, c);
@@ -274,7 +277,7 @@ function parentChain(p: Project, c: Clip): unknown[] {
       r6(par.start),
       Object.entries(par.props)
         .sort(([x], [y]) => (x < y ? -1 : 1))
-        .map(([k, v]) => [k, r6(v.value), v.keyframes.map((kf) => [r6(kf.t), r6(kf.v), kf.ease])]),
+        .map(([k, v]) => [k, r6(v.value), v.keyframes.map((kf) => [r6(kf.t), r6(kf.v), easeKey(kf)])]),
     ]);
     id = (par as { parentId?: string }).parentId;
   }

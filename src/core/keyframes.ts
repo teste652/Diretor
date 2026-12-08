@@ -1,6 +1,6 @@
 // Keyframes de um clipe: remapear, limitar, repartir (dividir) e cortar (apagar trecho).
 
-import type { AnimProp, Clip, Keyframe } from './model';
+import { easeOf, withEase, type AnimProp, type Clip, type Keyframe } from './model';
 import { evalProp, keyframeGroups, sortedKeyframes } from './properties';
 import { EPS, SAME_T, round } from './time';
 
@@ -89,10 +89,10 @@ export function partitionKeyframes(c: Clip, at: number): { left: Record<string, 
       const tB = Math.max(at, ...border.map((k) => k.t));
       const vL = evalProp(ap, tA - 1e-9, ap.value);
       const vR = evalProp(ap, tB, ap.value);
-      const E = s.filter((k) => k.t <= tB + EPS).at(-1)?.ease ?? 'linear';
+      const E = s.filter((k) => k.t <= tB + EPS).at(-1);
       for (const k of border) {
         L.push({ ...k, t: at, v: vL });
-        R.push({ ...k, t: 0, v: vR, ease: E });
+        R.push(withEase({ ...k, t: 0, v: vR }, E));
       }
     } else {
       // Um ponto só existe quando a emenda cairia numa curva diferente da original.
@@ -101,9 +101,9 @@ export function partitionKeyframes(c: Clip, at: number): { left: Record<string, 
       const vL = evalProp(ap, at - 1e-9, ap.value);
       const vR = evalProp(ap, at, ap.value);
       if (rq && ((!lp && Math.abs(rq.v - ap.value) > EPS) || (lp && Math.abs(lp.v - rq.v) > EPS && lp.ease !== 'hold')))
-        L.push({ id: rq.id, t: at, v: vL, ease: rq.ease, ...group });
+        L.push({ id: rq.id, t: at, v: vL, ...easeOf(rq), ...group });
       if (lp && ((!rq && Math.abs(lp.v - ap.value) > EPS) || (rq && Math.abs(lp.v - rq.v) > EPS)))
-        R.push({ id: lp.id, t: 0, v: vR, ease: lp.ease, ...group });
+        R.push({ id: lp.id, t: 0, v: vR, ...easeOf(lp), ...group });
     }
     for (const k of rights) R.push({ ...k, t: round(k.t - at) });
     left[name].keyframes = sortedKeyframes(L);
@@ -158,7 +158,7 @@ export function cutKeyframes(c: Clip, t0: number, t1: number): Record<string, An
     const tR = Math.max(t1, ...W.map((k) => k.t));
     const vL = f(tA - 1e-9);
     const vR = f(tR);
-    const E = s.filter((k) => k.t <= tR + EPS).at(-1)?.ease ?? 'linear';
+    const E = s.filter((k) => k.t <= tR + EPS).at(-1);
     const vals = [...(p ? [p.v] : []), ...W.map((k) => k.v), ...(q ? [q.v] : [])];
     const flat = vals.length > 0 && Math.max(...vals) - Math.min(...vals) <= EPS;
     const taken = new Set<string>(s.map((k) => k.id));
@@ -173,12 +173,12 @@ export function cutKeyframes(c: Clip, t0: number, t1: number): Record<string, An
     const idR = () => (W.length >= 2 ? W.at(-1)!.id : novoId(`${name}@${ms}>`));
     const junction: Keyframe[] = [];
     if (flat) {
-      if (!p && !q && Math.abs(vL - ap.value) > EPS) junction.push({ id: idL(), t: t0, v: vL, ease: E });
+      if (!p && !q && Math.abs(vL - ap.value) > EPS) junction.push({ id: idL(), t: t0, v: vL, ...easeOf(E) });
     } else if (Math.abs(vL - vR) <= EPS) {
-      junction.push({ id: idL(), t: t0, v: vL, ease: E });
+      junction.push({ id: idL(), t: t0, v: vL, ...easeOf(E) });
     } else {
       junction.push({ id: idL(), t: t0, v: vL, ease: 'linear' });
-      junction.push({ id: idR(), t: t0, v: vR, ease: E });
+      junction.push({ id: idR(), t: t0, v: vR, ...easeOf(E) });
     }
     out[name].keyframes = sortedKeyframes([...kept, ...junction, ...moved]);
   }

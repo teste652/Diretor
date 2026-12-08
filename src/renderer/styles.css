@@ -734,3 +734,46 @@ button.link:hover { text-decoration: underline; }
 .key-curves .ckey { cursor: grab; stroke: #0f1216; stroke-width: 1.5; }
 .key-curves .ckey.sel { stroke: #fff; stroke-width: 2; }
 .key-curves .needle { stroke: #fff; stroke-width: 1.5; }
+
+/* ---------- curvas de keyframe: galeria e editor (tela Motion 3D e ponto escolhido da tela Editar) ---------- */
+.curve-picker { position: relative; }
+.curve-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 9px 0 4px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; white-space: nowrap; }
+.curve-btn:hover, .curve-btn.on { border-color: var(--accent); }
+.curve-btn:disabled { opacity: 0.5; cursor: default; }
+.curve-btn .caret { color: var(--muted); font-size: 10px; }
+.curve-icon { display: block; flex: none; }
+.curve-icon polyline { fill: none; stroke: var(--accent-strong); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.curve-icon .base { stroke: rgba(255, 255, 255, 0.14); stroke-dasharray: 2 2; }
+.curve-icon circle { fill: var(--accent); }
+.curve-pop { position: absolute; left: 0; top: calc(100% + 6px); z-index: 40; width: 584px; padding: 10px 12px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); }
+.curve-pop.up { top: auto; bottom: calc(100% + 6px); }
+.curve-pop.inline { position: static; width: auto; margin-top: 8px; box-shadow: none; padding: 8px; }
+.curve-pop-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.curve-pop-head .hint { margin: 0; flex: 1; font-size: 12px; }
+.curve-pop-body { display: flex; gap: 12px; align-items: flex-start; }
+.curve-pop.inline .curve-pop-body { flex-direction: column; }
+.curve-grid { display: grid; grid-template-columns: repeat(4, 68px); gap: 6px; }
+.curve-pop.inline .curve-grid { grid-template-columns: repeat(3, 1fr); width: 100%; }
+.curve-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 2px 4px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font: inherit; font-size: 10.5px; font-weight: 650; cursor: pointer; white-space: nowrap; transition: transform 380ms cubic-bezier(0.34, 1.8, 0.5, 1), border-color 120ms; }
+.curve-tile:active { transform: scale(0.94); transition: transform 70ms ease-out; }
+.curve-tile:hover { border-color: var(--accent); color: var(--text); }
+.curve-tile.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.curve-editor { width: 248px; flex: none; }
+.curve-pop.inline .curve-editor { width: 100%; }
+.curve-editor svg { display: block; width: 100%; height: auto; background: #121519; border-radius: 8px; touch-action: none; }
+.curve-editor .box { fill: rgba(255, 255, 255, 0.03); stroke: rgba(255, 255, 255, 0.16); stroke-dasharray: 3 3; }
+.curve-editor .lbl { fill: var(--muted); font-size: 10px; }
+.curve-editor .curve { fill: none; stroke: var(--accent-strong); stroke-width: 2.5; stroke-linejoin: round; }
+.curve-editor .end { fill: var(--text); }
+.curve-editor .arm { stroke: #f5c542; stroke-width: 1.5; }
+.curve-editor .knob { fill: #f5c542; stroke: #121519; stroke-width: 2; cursor: grab; }
+.curve-editor .knob.on { fill: #fff; cursor: grabbing; }
+.curve-editor .hint { margin: 6px 0 0; font-size: 11.5px; line-height: 1.35; }
+.key-curves .carm { stroke-width: 1.2; stroke-dasharray: 3 2; opacity: 0.85; }
+.key-curves .chandle { fill: #121519; stroke-width: 2; cursor: grab; }
+.field.curve-field .curve-picker { display: contents; }
+.field.curve-field .curve-btn { justify-self: start; }
+.field.curve-field .curve-pop.inline { grid-column: 1 / -1; margin-top: 0; }
+.curve-pop.inline .curve-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.curve-pop.inline .curve-tile { min-width: 0; font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
+.curve-pop.inline .curve-tile .curve-icon { width: 100%; max-width: 60px; height: auto; }
