@@ -42,13 +42,27 @@ export function iniciarAtualizacao(janela: () => BrowserWindow | null): void {
   if (url) autoUpdater.setFeedURL({ provider: 'generic', url });
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
-  // O instalador fica sempre no mesmo endereço, trocado a cada versão: não há o arquivo da
-  // versão anterior para baixar só a diferença. Baixa o instalador inteiro.
-  autoUpdater.disableDifferentialDownload = true;
+  // Baixa só o que mudou: o electron-updater guarda em cache o instalador anterior e o mapa de
+  // blocos dele, então, mesmo com o instalador sempre no mesmo endereço, as atualizações depois
+  // da primeira comparam com o cache e baixam só os blocos diferentes (o CI publica o
+  // Diretor-Setup.exe.blockmap junto). Sem cache ou sem o mapa, ele baixa inteiro sozinho.
 
   let perguntada: string | null = null;
   autoUpdater.on('error', (e) => registrar('erro', 'Falha ao procurar ou baixar a versão nova:', e));
+  // Andamento do download na interface (ao lado do nome) e, de longe em longe, no registro.
+  let faixaRegistrada = -1;
+  autoUpdater.on('download-progress', (p) => {
+    const pct = Math.floor(p.percent);
+    const faixa = Math.floor(pct / 25);
+    if (faixa > faixaRegistrada) {
+      faixaRegistrada = faixa;
+      registrar('info', `Baixando a versão nova: ${pct}% (${Math.round(p.transferred / 1e6)} de ${Math.round(p.total / 1e6)} MB).`);
+    }
+    janela()?.webContents.send('update:progress', { percent: pct, totalMB: Math.round(p.total / 1e6) });
+  });
   autoUpdater.on('update-downloaded', (info) => {
+    faixaRegistrada = -1;
+    janela()?.webContents.send('update:progress', null);
     registrar('info', `Versão ${info.version} baixada e pronta para instalar.`);
     if (perguntada === info.version) return;
     perguntada = info.version;

@@ -54,6 +54,7 @@ const latest = existsSync(latestPath) ? readFileSync(latestPath, 'utf8') : '';
 const field = (name) => latest.match(new RegExp(`^${name}: ['"]?([^'"\\r\\n]+)`, 'm'))?.[1];
 const sha512 = createHash('sha512').update(readFileSync(setup)).digest('base64');
 check('latest.yml gerado junto com o instalador', !!latest);
+check('mapa de blocos gerado junto (a atualização baixa só o que mudou)', existsSync(`${setup}.blockmap`));
 check('latest.yml: versão deste build', !process.env.VERSAO || field('version') === process.env.VERSAO, `${field('version')} (esperado ${process.env.VERSAO})`);
 check('latest.yml: aponta para o Diretor-Setup.exe', field('path') === 'Diretor-Setup.exe', field('path'));
 check('latest.yml: sha512 confere com o instalador', field('sha512') === sha512);
@@ -75,6 +76,10 @@ const server = createServer((req, res) => {
   } else if (path === '/Diretor-Setup.exe') {
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': statSync(setup).size });
     createReadStream(setup).pipe(res).on('finish', () => (baixou = true));
+  } else if (path === '/Diretor-Setup.exe.blockmap' && existsSync(`${setup}.blockmap`)) {
+    // O app compara com o cache e baixa só a diferença; sem cache (como aqui), baixa inteiro.
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': statSync(`${setup}.blockmap`).size });
+    createReadStream(`${setup}.blockmap`).pipe(res);
   } else {
     res.writeHead(404);
     res.end();
