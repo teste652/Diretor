@@ -1,7 +1,7 @@
 // Composição de um quadro. É o MESMO código na prévia e na exportação: o que
 // você vê é o que vai para o MP4 (enquadramento, tempo, legendas e animação).
 
-import { type CaptionClip, type Clip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
+import { type CaptionClip, type Clip, counterText, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
 import { evalClipProp } from './properties';
 import { hasColor } from './color/grade';
 import { type Layer, layersAt, type TransitionSpan, videosAt } from './transitions';
@@ -430,9 +430,10 @@ function wrap(ctx: Ctx2D, text: string, maxWidth: number): string[] {
   return out;
 }
 
-/** O texto como aparece no instante (em CAIXA ALTA, se pedido). */
-export function shownText(c: TitleClip | CaptionClip, _t: number): string {
-  return c.style.caps ? c.text.toLocaleUpperCase('pt-BR') : c.text;
+/** O texto como aparece no instante `t` da linha do tempo (o número do contador nesse instante; em CAIXA ALTA, se pedido). */
+export function shownText(c: TitleClip | CaptionClip, t: number): string {
+  const text = c.kind === 'title' && c.counter ? counterText(c, t - c.start) : c.text;
+  return c.style.caps ? text.toLocaleUpperCase('pt-BR') : text;
 }
 
 export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t: number, drag?: RenderOptions['dragOffset']): TextLayout {
@@ -463,7 +464,9 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
     if (drag && drag.clipId === c.id) cy += drag.dy;
     return { lines, lineHeight, width, height, cx: W / 2, cy, scale: 1, opacity, ...extra };
   }
-  let cx = W / 2 + evalClipProp(c, 'x', t);
+  // Com a âncora, a Posição X é a borda do texto (ele cresce para um lado só).
+  const anchor = c.kind === 'title' && c.anchor ? (c.anchor === 'left' ? width / 2 : -width / 2) : 0;
+  let cx = W / 2 + evalClipProp(c, 'x', t) + anchor;
   let cy = H / 2 + evalClipProp(c, 'y', t);
   if (drag && drag.clipId === c.id) (cx += drag.dx), (cy += drag.dy);
   return { lines, lineHeight, width, height, cx, cy, scale: evalClipProp(c, 'scale', t), opacity };

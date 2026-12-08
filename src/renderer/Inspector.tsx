@@ -53,7 +53,7 @@ export function Inspector() {
 
       {(c.kind === 'title' || c.kind === 'caption') && (
         <div className="field" style={{ gridTemplateColumns: '1fr' }}>
-          <TextField multiline value={c.text} onCommit={(v) => set({ text: v }, 'Editar texto')} />
+          <TextField multiline value={c.text} onCommit={(v) => set({ text: v }, 'Editar texto')} testId="clip-text" />
         </div>
       )}
       <div className="field">
@@ -124,6 +124,7 @@ export function Inspector() {
           </div>
         </div>
       )}
+      {c.kind === 'title' && c.counter && <CounterSection clip={c} />}
       {(c.kind === 'title' || c.kind === 'caption') && <StyleSection clip={c} set={set} />}
       {c.kind === 'shape' && (
         <>
@@ -304,6 +305,56 @@ function StyleSection({ clip: c, set }: { clip: Extract<Clip, { kind: 'title' | 
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * Contador: de onde o número sai e até onde vai (o primeiro e o último ponto do número; sem pontos, o número fixo) e
+ * as casas depois da vírgula. Os pontos continuam na linha do tempo para mudar o tempo e a curva.
+ */
+function CounterSection({ clip: c }: { clip: Extract<Clip, { kind: 'title' }> }) {
+  const ap = c.props.count;
+  const kfs = ap?.keyframes ?? [];
+  const first = kfs[0];
+  const last = kfs.length > 1 ? kfs[kfs.length - 1] : undefined;
+  const decimals = c.counter?.decimals ?? 0;
+  const step = decimals ? 1 / 10 ** decimals : 1;
+  const edit = (k: (typeof kfs)[number], v: number, label: string) => run([{ op: 'setKeyframe', clipId: c.id, prop: 'count', t: k.t, v, keyframeId: k.id }], label);
+  return (
+    <div className="section">
+      <h4 title="O # do texto vira o número. Os pontos do número ficam na linha do tempo.">Contador</h4>
+      <div className="field">
+        <label>{last ? 'De · até' : 'Número'}</label>
+        <div className="row counter-row">
+          {first && last ? (
+            <>
+              <NumberField value={first.v} min={-1e9} max={1e9} step={step} digits={decimals} onCommit={(v) => edit(first, v, 'Contador: de')} testId="counter-from" />
+              <NumberField value={last.v} min={-1e9} max={1e9} step={step} digits={decimals} onCommit={(v) => edit(last, v, 'Contador: até')} testId="counter-to" />
+            </>
+          ) : (
+            <NumberField
+              value={first?.v ?? ap?.value ?? 0}
+              min={-1e9}
+              max={1e9}
+              step={step}
+              digits={decimals}
+              onCommit={(v) => run([first ? { op: 'setKeyframe', clipId: c.id, prop: 'count', t: first.t, v, keyframeId: first.id } : { op: 'setProperty', clipId: c.id, prop: 'count', value: v }], 'Contador')}
+              testId="counter-to"
+            />
+          )}
+        </div>
+      </div>
+      <div className="field">
+        <label>Decimais</label>
+        <select className="input" title="Casas depois da vírgula" value={decimals} onChange={(e) => run([{ op: 'updateClip', clipId: c.id, set: { counter: { decimals: Number(e.target.value) } } }], 'Contador: casas')} data-testid="counter-decimals">
+          {[0, 1, 2].map((d) => (
+            <option key={d} value={d}>
+              {d ? `0,${'0'.repeat(d)}` : 'Nenhum'}
+            </option>
+          ))}
+        </select>
+      </div>
     </div>
   );
 }

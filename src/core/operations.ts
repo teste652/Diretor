@@ -56,7 +56,12 @@ import {
   CAPTION_PRESET_IDS,
   STROKE_MAX,
   textScale,
+  COUNTER_DECIMALS_MAX,
+  normalizeCounter,
+  TEXT_ANCHORS,
+  type TextAnchor,
 } from './model';
+import { type AddTemplateSpec, TEMPLATE_MAX_DURATION, TEMPLATE_MIN_DURATION, TITLE_TEMPLATE_IDS, templateIds, templateOps, titleTemplate } from './titles';
 import { captionTemplate, emojiError, emojiFor } from './captions';
 import { canonicalFamily } from './fonts';
 import { FREEZE_DEFAULT, FREEZE_MAX, freezePlacement, freezeTarget, isFrozen } from './freeze';
@@ -113,6 +118,10 @@ export type ClipChanges = {
   emphasis?: number[];
   /** Legenda: o emoji em cima ("" tira). */
   emoji?: string;
+  /** Título: o contador (o # do texto vira o número da prop `count`); null tira o contador e o número. */
+  counter?: { decimals?: number } | null;
+  /** Título: a Posição X é a borda esquerda ou direita do texto (null: o meio). */
+  anchor?: TextAnchor | null;
 };
 
 export type AnimationPreset =
@@ -284,6 +293,9 @@ export type NewClipSpec = {
   /** Legenda: palavras destacadas e o emoji em cima. */
   emphasis?: number[];
   emoji?: string;
+  /** Título: contador (o # do texto vira o número da prop `count`) e a âncora da Posição X. */
+  counter?: { decimals?: number };
+  anchor?: TextAnchor;
 };
 
 export type TrimEdge = 'start' | 'end';
@@ -382,6 +394,11 @@ export type Op =
    * legendas ("all" = todas). Vira uma updateClip por legenda; no modelo Emoji, cada uma ganha o emoji do texto dela.
    */
   | { op: 'styleCaptions'; clipIds: string[] | 'all'; preset?: CaptionPreset; style?: Partial<TextStyle> }
+  /**
+   * Macro dos modelos de título (src/core/titles.ts): chamada grande, nome e cargo, contador, etiqueta, inscreva-se e
+   * faixa em `at`, como camadas comuns (títulos, forma, máscara e pontos de animação), num passo só de desfazer.
+   */
+  | ({ op: 'addTemplate' } & AddTemplateSpec)
   /** Macro: vira pontos de animação editáveis (setKeyframe) ao ser preparada. */
   | {
       op: 'animate';
@@ -419,10 +436,10 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'emphasis', 'emoji'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'emphasis', 'emoji', 'counter', 'anchor'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['parentId', 'solid', 'mask'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'emphasis', 'emoji'];
+const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'counter', 'anchor'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'emphasis', 'emoji', 'counter', 'anchor'];
 const MASK_KEYS = ['shape', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color'];
 const SOLID_KEYS = ['depth', 'bevel', 'material'];
@@ -458,6 +475,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   insertClip: ['clip'],
   pasteEffects: ['clipId', 'from'],
   styleCaptions: ['clipIds', 'preset', 'style'],
+  addTemplate: ['template', 'at', 'id', 'text', 'text2', 'from', 'to', 'decimals', 'accent', 'duration'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'group'],
 };
 
@@ -545,6 +563,19 @@ function validateCaptionExtras(kind: ClipKind, f: { emphasis?: unknown; emoji?: 
     const why = emojiError(f.emoji);
     if (why) push('invalid_param', why);
   }
+}
+
+/** Contador e âncora de um título novo ou mudado (null tira). */
+function validateTitleExtras(kind: ClipKind, f: { counter?: unknown; anchor?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+  if (f.counter === undefined && f.anchor === undefined) return;
+  if (kind !== 'title') return push('invalid_param', 'counter e anchor valem só para título.');
+  if (f.counter !== undefined && f.counter !== null) {
+    const c = f.counter as Record<string, unknown>;
+    if (!isObj(c) || Object.keys(c).some((k) => k !== 'decimals')) push('invalid_param', 'counter deve ser {decimals?} (casas depois da vírgula) ou null.');
+    else if (c.decimals !== undefined && (!Number.isInteger(c.decimals) || (c.decimals as number) < 0 || (c.decimals as number) > COUNTER_DECIMALS_MAX))
+      push('out_of_range', `counter.decimals vai de 0 a ${COUNTER_DECIMALS_MAX}.`);
+  }
+  if (f.anchor !== undefined && f.anchor !== null && !TEXT_ANCHORS.includes(f.anchor as TextAnchor)) push('invalid_param', 'anchor: left (a Posição X é a borda esquerda do texto), right ou null (o meio).');
 }
 
 function validateShape(v: unknown, push: (code: OpError['code'], m: string) => void): void {
@@ -699,6 +730,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (c.preset !== undefined && (c.kind !== 'caption' || !CAPTION_PRESET_NAMES.includes(c.preset))) push('invalid_param', `preset só vale para legenda: ${PRESET_LIST}.`);
       }
       validateCaptionExtras(c.kind, c, push);
+      validateTitleExtras(c.kind, c, push);
       break;
     }
     case 'updateClip': {
@@ -749,6 +781,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (ch.preset !== undefined && (c.kind !== 'caption' || !CAPTION_PRESET_NAMES.includes(ch.preset))) push('invalid_param', `preset só vale para legenda: ${PRESET_LIST}.`);
       }
       validateCaptionExtras(c.kind, ch, push);
+      validateTitleExtras(c.kind, ch, push);
       break;
     }
     case 'removeClip':
@@ -868,6 +901,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           push('invalid_param', `Propriedade "${String(prop)}" não existe para ${c.kind}.`);
           break;
         }
+        if ((o.op === 'setProperty' || o.op === 'setKeyframe') && d.group === 'counter' && !(c as TitleClip).counter)
+          push('invalid_param', `${d.label} só vale num título com contador: mande antes {"op":"updateClip","clipId":"${c.id}","set":{"counter":{}}} (o # do texto vira o número).`);
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && isSpaceProp(d.name) && c.kind !== 'camera' && !(c as Layer3DClip).threeD)
           push('invalid_param', `${d.label} só vale com o 3D da camada ligado: mande antes {"op":"updateClip","clipId":"${c.id}","set":{"threeD":true}}.`);
         if (o.op === 'setProperty' || o.op === 'setKeyframe') {
@@ -1170,6 +1205,38 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         }
       break;
     }
+    case 'addTemplate': {
+      const def = isStr(o.template) ? titleTemplate(o.template) : undefined;
+      if (!def) {
+        push('invalid_param', `template: ${TITLE_TEMPLATE_IDS.join(', ')}.`);
+        break;
+      }
+      if (o.at !== undefined && (!isNum(o.at) || o.at < 0)) push('out_of_range', 'at deve ser um número ≥ 0 (segundos da linha do tempo).');
+      if (o.duration !== undefined && (!isNum(o.duration) || o.duration < TEMPLATE_MIN_DURATION || o.duration > TEMPLATE_MAX_DURATION))
+        push('out_of_range', `duration vai de ${TEMPLATE_MIN_DURATION} a ${TEMPLATE_MAX_DURATION} s.`);
+      if (o.text !== undefined && (!isStr(o.text) || !o.text.trim() || o.text.length > MAX_TEXT)) push('invalid_param', `text deve ser um texto (de 1 a ${MAX_TEXT} caracteres).`);
+      if (o.text2 !== undefined) {
+        if (def.text2 === undefined) push('invalid_param', `text2 vale só para ${TITLE_TEMPLATE_IDS.filter((id) => titleTemplate(id)!.text2 !== undefined).join(' e ')}.`);
+        else if (!isStr(o.text2) || o.text2.length > MAX_TEXT) push('invalid_param', 'text2 deve ser um texto ("" tira a segunda linha).');
+      }
+      for (const k of ['from', 'to', 'decimals'] as const) if (o[k] !== undefined && !def.counter) push('invalid_param', `${k} vale só para o contador.`);
+      for (const k of ['from', 'to'] as const) if (o[k] !== undefined && (!isNum(o[k]) || Math.abs(o[k]!) > 1e9)) push('out_of_range', `${k} deve ser um número (até 1 bilhão).`);
+      if (o.decimals !== undefined && (!Number.isInteger(o.decimals) || o.decimals < 0 || o.decimals > COUNTER_DECIMALS_MAX)) push('out_of_range', `decimals vai de 0 a ${COUNTER_DECIMALS_MAX}.`);
+      if (o.accent !== undefined && (!isStr(o.accent) || !COLOR_RE.test(o.accent.trim()))) push('invalid_param', 'accent deve ser uma cor CSS (ex.: #ffd400).');
+      if (o.id !== undefined) {
+        if (!isStr(o.id) || !o.id.trim() || o.id.length > 100) push('invalid_param', 'id deve ser um texto.');
+        else for (const id of Object.values(templateIds(o.id))) if (findClip(p, id)) push('invalid_param', `Já existe um clipe "${id}".`);
+      }
+      if (e.length) break;
+      // O resto (faixa travada, animação que não cabe) é conferido pelas próprias operações do modelo.
+      try {
+        applyOps(p, templateOps(p, o));
+      } catch (x) {
+        if (x instanceof OpValidationError) for (const er of x.errors) push(er.code, er.message);
+        else push('invalid_param', x instanceof Error ? x.message : String(x));
+      }
+      break;
+    }
     case 'renameProject':
       if (!isStr(o.name) || !o.name.trim() || o.name.length > 200) push('invalid_param', 'Nome vazio.');
       break;
@@ -1325,6 +1392,8 @@ export function expandOp(p: Project, o: Op): Op[] {
     const ids = o.clipIds === 'all' ? p.clips.filter((c) => c.kind === 'caption' && !trackLocked(p, c)).map((c) => c.id) : o.clipIds;
     return ids.map((clipId) => ({ op: 'updateClip', clipId, set: { ...(o.preset !== undefined ? { preset: o.preset } : {}), ...(o.style !== undefined ? { style: o.style } : {}) } }));
   }
+  // Modelo de título: as operações do modelo já aplicadas (ids, máscara e pontos prontos), num passo só.
+  if (o.op === 'addTemplate') return applyOps(p, templateOps(p, o)).applied;
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target);
   if (o.op === 'setMask') {
     const c = findClip(p, o.clipId)!;
@@ -1726,6 +1795,8 @@ function applyPrimitive(p: Project, o: Op): void {
           style: withStyle(defaultTitleStyle(), s.style),
           ...l3d,
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
+          ...(s.counter ? { counter: normalizeCounter(s.counter)! } : {}),
+          ...(s.anchor ? { anchor: s.anchor } : {}),
         } satisfies TitleClip;
       } else {
         const preset = s.preset ?? 'caixa';
@@ -1772,6 +1843,15 @@ function applyPrimitive(p: Project, o: Op): void {
           if (s.preset !== 'emoji' && s.emoji === undefined) delete c.emoji;
         }
         if (s.style) c.style = withStyle(c.style, s.style);
+        if (c.kind === 'title') {
+          if (s.counter === null) {
+            // Sem contador, o número também sai (não fica um ponto de animação órfão).
+            delete c.counter;
+            delete c.props.count;
+          } else if (s.counter) c.counter = normalizeCounter({ ...(c.counter ?? {}), ...s.counter })!;
+          if (s.anchor === null) delete c.anchor;
+          else if (s.anchor) c.anchor = s.anchor;
+        }
         if (c.kind === 'caption') {
           if (s.emphasis !== undefined) {
             if (s.emphasis.length) c.emphasis = [...new Set(s.emphasis)].sort((a, b) => a - b);
@@ -2170,6 +2250,8 @@ export function describeOp(o: Op): string {
       const where = o.clipIds === 'all' ? ' em todas' : o.clipIds.length > 1 ? ` em ${o.clipIds.length} legendas` : '';
       return tpl ? `Modelo de legenda: ${tpl}${where}` : `Estilo da legenda${where}`;
     }
+    case 'addTemplate':
+      return `Título pronto: ${titleTemplate(o.template)?.label ?? o.template}`;
     case 'renameProject':
       return 'Renomear projeto';
     case 'setCanvas':

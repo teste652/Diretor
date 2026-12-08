@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type Clip, type Project, type Track, type MediaClip, clipLabel, in3D, newId, projectDuration } from '../core/model';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
 import { keyframeAt } from '../core/properties';
@@ -18,6 +18,7 @@ import {
   splitTargets,
   tickStep,
   visibleClips,
+  clipRows,
   withIn,
   withOut,
   zoomBounds,
@@ -26,6 +27,7 @@ import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
 import { freezeAtPlayhead } from './editActions';
 import { shortcutsCard } from './shortcuts';
+import { TitleGallery, titleGallery } from './TitleGallery';
 import { WaveCanvas } from './Wave';
 import { useWaves } from './waves';
 
@@ -48,6 +50,9 @@ const ALL_LANES: Lane[] = [
 ];
 /** Faixas que só aparecem quando têm clipes (quem não usa o Motion 3D não vê linha a mais). */
 const OPTIONAL: Track['kind'][] = ['camera', 'graphics'];
+/** Faixas onde clipes sobrepostos descem para uma linha de baixo (ver clipRows), e a altura de cada linha a mais. */
+const STACKED: Lane['kind'][] = ['camera', 'captions', 'text', 'graphics'];
+const ROW_H = 42;
 function lanesFor(p: Project): Lane[] {
   return ALL_LANES.filter((l) => {
     if (l.kind === 'wave' || !OPTIONAL.includes(l.kind)) return true;
@@ -142,6 +147,10 @@ export function Timeline() {
   const view = s.view;
   const fps = view.settings.fps;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const titleBtn = useRef<HTMLButtonElement>(null);
+  const titlesOpen = useSyncExternalStore(titleGallery.subscribe, titleGallery.get);
+  // Saindo da tela Editar, a galeria fecha.
+  useEffect(() => () => titleGallery.set(false), []);
   const [pps, setPps] = useState(80); // pixels por segundo
   const [drag, setDrag] = useState<DragState | null>(null);
   /** Rolagem e largura da área da linha do tempo (px): só o que está perto dela é desenhado. */
@@ -330,6 +339,10 @@ export function Timeline() {
 
   const trackOf = (kind: string) => view.tracks.find((t) => t.kind === kind);
   const LANES = lanesFor(drawn);
+  const laneRows = new Map<string, ReturnType<typeof clipRows>>();
+  for (const l of LANES) if (STACKED.includes(l.kind)) laneRows.set(l.label, clipRows(drawn.clips.filter((c) => c.trackId === trackOf(l.kind)?.id)));
+  const laneH = (l: Lane) => 48 + ((laneRows.get(l.label)?.count ?? 1) - 1) * ROW_H;
+  const rowTop = (l: Lane, clipId: string) => (laneRows.get(l.label)?.rows.get(clipId) ?? 0) * ROW_H;
   const selKf = s.selection.keyframe;
   const selectedKfExists = !!selKf && !!view.clips.find((c) => c.id === selKf.clipId)?.props[selKf.prop]?.keyframes.some((k) => k.id === selKf.keyframeId);
 
@@ -383,9 +396,10 @@ export function Timeline() {
         <button className="btn" title="Legenda na agulha" onClick={addCaptionAtPlayhead} data-testid="add-caption">
           {Icon.plus} Legenda
         </button>
-        <button className="btn" title="Título na agulha" onClick={addTitleAtPlayhead} data-testid="add-title">
+        <button ref={titleBtn} className={`btn ${titlesOpen ? 'on' : ''}`} title="Títulos prontos (T)" onClick={() => titleGallery.toggle()} data-testid="add-title">
           {Icon.text} Título
         </button>
+        <TitleGallery anchor={titleBtn} onText={addTitleAtPlayhead} />
         <span style={{ flex: 1 }} />
         {s.activeStep && (
           <span className="hint" title="Ctrl+Z desfaz só os seus ajustes no rascunho. Para desfazer o projeto, aceite ou descarte o rascunho.">
@@ -417,7 +431,7 @@ export function Timeline() {
             const videoClips = view.clips.filter((c) => c.kind === 'video');
             const allMuted = videoClips.length > 0 && videoClips.every((c) => c.kind === 'video' && c.muted);
             return (
-              <div className="tl-head" key={l.label}>
+              <div className="tl-head" key={l.label} style={{ height: laneH(l) }}>
                 {l.kind === 'wave' ? (
                   <button
                     className={`mini ${allMuted ? 'off' : ''}`}
@@ -472,6 +486,7 @@ export function Timeline() {
                 <div
                   className="lane"
                   key={l.label}
+                  style={{ height: laneH(l) }}
                   onPointerDown={(e) => {
                     if (e.target !== e.currentTarget) return;
                     session.setSelection({ clipIds: [] });
@@ -494,6 +509,7 @@ export function Timeline() {
                         clip={c}
                         left={g.left}
                         width={g.width}
+                        top={rowTop(l, c.id)}
                         pps={pps}
                         selected={s.selection.clipIds.includes(c.id)}
                         isNewDraft={draft.addedClipIds.has(c.id)}
@@ -515,7 +531,7 @@ export function Timeline() {
                         const left = Math.max(g.left, r.start * pps - 8);
                         const right = Math.min(g.left + g.width, Math.max(r.end * pps + 8, left + 60));
                         return (
-                          <div key={`dz-${r.clipId}`} className="draft-zone" style={{ left, width: Math.max(40, right - left) }} title="Trecho que o rascunho do Claude muda">
+                          <div key={`dz-${r.clipId}`} className="draft-zone" style={{ left, width: Math.max(40, right - left), marginTop: rowTop(l, r.clipId) }} title="Trecho que o rascunho do Claude muda">
                             <span className="tag">Rascunho da IA</span>
                           </div>
                         );
@@ -646,6 +662,8 @@ const ClipBlock = memo(function ClipBlock(props: {
   clip: Clip;
   left: number;
   width: number;
+  /** Deslocamento da linha (clipes sobrepostos na mesma faixa), em px. */
+  top: number;
   pps: number;
   selected: boolean;
   isNewDraft: boolean;
@@ -682,7 +700,7 @@ const ClipBlock = memo(function ClipBlock(props: {
       <div
         className={`clip ${c.kind === 'audio' ? 'music' : c.kind} ${c.kind === 'video' && c.freeze ? 'freeze' : ''} ${props.selected ? 'selected' : ''} ${props.isNewDraft ? 'draft-new' : ''}`}
         title={c.kind === 'video' && c.freeze ? 'Quadro parado: estique a borda para durar mais' : undefined}
-        style={{ left: props.left, width: props.width }}
+        style={{ left: props.left, width: props.width, marginTop: props.top }}
         onPointerDown={(e) => props.onDown(c.id, 'move', e)}
         data-clip={c.id}
       >
@@ -701,7 +719,7 @@ const ClipBlock = memo(function ClipBlock(props: {
           <div
             key={m.id}
             className={`kf ${m.track ? 'track' : ''} ${m.draft ? 'draft' : ''} ${m.sel ? 'sel' : ''}`}
-            style={{ left: props.left + t * props.pps }}
+            style={{ left: props.left + t * props.pps, marginTop: props.top }}
             title={`${t.toFixed(2)}s`}
             onPointerDown={(e) => props.onKfDown(c.id, m.t, m.prop, m.id, e)}
           />

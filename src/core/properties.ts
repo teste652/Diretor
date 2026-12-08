@@ -15,10 +15,10 @@ export interface PropDef {
   step: number;
   kinds: ClipKind[];
   /**
-   * Grupo de controles: as de cor ficam na tela Cor, as de 3D na tela Motion 3D e as da máscara na seção Máscara (não
-   * na lista de Animação da tela Editar).
+   * Grupo de controles: as de cor ficam na tela Cor, as de 3D na tela Motion 3D, as da máscara na seção Máscara e o
+   * número do contador na seção Contador (não na lista de Animação da tela Editar).
    */
-  group?: 'color' | '3d' | 'mask';
+  group?: 'color' | '3d' | 'mask' | 'counter';
   /** Guardada só quando muda (sem ela, vale o padrão): o clipe não carrega dezenas de zeros. */
   sparse?: boolean;
 }
@@ -94,6 +94,8 @@ export const PROPS: PropDef[] = [
   mask('maskH', 'Altura', { min: 0, max: 400, default: 60 }),
   mask('maskRadius', 'Cantos', { min: 0, max: 50, step: 1 }),
   mask('maskFeather', 'Borda suave', { unit: 'px', min: 0, max: 1000, step: 1 }),
+  // Contador (título com `counter`): o número que entra no lugar do # do texto.
+  { name: 'count', label: 'Número', unit: '', min: -1e9, max: 1e9, default: 0, step: 1, kinds: ['title'], group: 'counter', sparse: true },
   // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).
   { name: 'volume', label: 'Volume', unit: 'dB', min: -60, max: 12, default: 0, step: 0.1, kinds: ['video', 'audio'] },
   // Cor (tela Cor). Ver src/core/color/grade.ts para o que cada uma faz.

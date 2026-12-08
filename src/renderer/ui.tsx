@@ -8,7 +8,7 @@ import { session } from './store';
  * entrou no campo: clicar em outro clipe enquanto digita não grava o número no
  * clipe errado nem o limita pelos valores do outro clipe.
  */
-export function NumberField(props: { value: number; onCommit: (v: number) => void; step?: number; min?: number; max?: number; digits?: number; disabled?: boolean; title?: string }) {
+export function NumberField(props: { value: number; onCommit: (v: number) => void; step?: number; min?: number; max?: number; digits?: number; disabled?: boolean; title?: string; testId?: string }) {
   const digits = props.digits ?? 2;
   const fmt = (v: number) => (Number.isFinite(v) ? String(Math.round(v * 10 ** digits) / 10 ** digits) : '');
   const [text, setText] = useState(fmt(props.value));
@@ -34,6 +34,7 @@ export function NumberField(props: { value: number; onCommit: (v: number) => voi
       className="input"
       type="number"
       title={props.title}
+      data-testid={props.testId}
       step={props.step ?? 0.1}
       min={props.min}
       max={props.max}
@@ -59,7 +60,7 @@ export function NumberField(props: { value: number; onCommit: (v: number) => voi
   );
 }
 
-export function TextField(props: { value: string; onCommit: (v: string) => void; multiline?: boolean; placeholder?: string }) {
+export function TextField(props: { value: string; onCommit: (v: string) => void; multiline?: boolean; placeholder?: string; testId?: string }) {
   const [text, setText] = useState(props.value);
   const [focus, setFocus] = useState(false);
   const edit = useRef<{ onCommit: (v: string) => void; value: string; cancelled: boolean } | null>(null);
@@ -70,6 +71,7 @@ export function TextField(props: { value: string; onCommit: (v: string) => void;
     className: 'input',
     value: text,
     placeholder: props.placeholder,
+    'data-testid': props.testId,
     onFocus: () => {
       edit.current = { onCommit: props.onCommit, value: props.value, cancelled: false };
       setFocus(true);

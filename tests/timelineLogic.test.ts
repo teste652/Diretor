@@ -21,6 +21,7 @@ import {
   prevEdit,
   clipAtPlayhead,
   trimToPlayheadOp,
+  clipRows,
 } from '../src/renderer/timelineLogic';
 import { base, clip, run, videos } from './fixtures';
 
@@ -193,5 +194,20 @@ describe('atalhos da linha do tempo', () => {
     const tq = trimToPlayheadOp(p, clip(p, 't1'), 1, 'start');
     const afterT = run(p, [tq!]);
     expect([clip(afterT, 't1').start, clip(afterT, 't1').duration, clip(afterT, 'v2').start]).toEqual([1, 2, 6]);
+  });
+});
+
+describe('linhas de clipes sobrepostos na mesma faixa', () => {
+  it('sem sobreposição fica tudo numa linha; o que se sobrepõe desce e volta a subir quando há espaço', () => {
+    expect(clipRows([{ id: 'a', start: 0, duration: 2 }, { id: 'b', start: 2, duration: 1 }])).toEqual({ rows: new Map([['a', 0], ['b', 0]]), count: 1 });
+    const r = clipRows([
+      { id: 'cargo', start: 0.5, duration: 4 },
+      { id: 'nome', start: 0.5, duration: 4 },
+      { id: 'tarde', start: 1, duration: 1 },
+      { id: 'depois', start: 4.5, duration: 1 },
+    ]);
+    expect([...r.rows]).toEqual([['cargo', 0], ['nome', 1], ['tarde', 2], ['depois', 0]]);
+    expect(r.count).toBe(3);
+    expect(clipRows([]).count).toBe(1);
   });
 });

@@ -25,6 +25,7 @@ import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, 
 import { isTextEntry, withIn, withOut } from './timelineLogic';
 import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimToPlayhead, zoomTimeline } from './editActions';
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
+import { titleGallery } from './TitleGallery';
 import { Icon, TextField, ToastHost, run, showToast } from './ui';
 
 export async function saveProject(saveAs = false, path?: string): Promise<string | null> {
@@ -99,6 +100,8 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   if (key === 'q') return trimToPlayhead('start'), true;
   if (key === 'w') return trimToPlayhead('end'), true;
   if (key === 'f') return freezeAtPlayhead(), true;
+  // T: a galeria de títulos prontos (de novo fecha).
+  if (key === 't') return titleGallery.toggle(), true;
   // J, K e L: voltar 1 s, pausar e tocar.
   if (key === 'k') return playback.get().playing && playback.set({ playing: false }), true;
   if (key === 'l') return !playback.get().playing && togglePlay(), true;

@@ -272,10 +272,11 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .mark-in::before, .mark-out::before { content: ''; position: absolute; top: 0; width: 6px; height: 12px; border: 1.5px solid var(--warn); }
 .mark-in::before { left: -1.5px; border-right: 0; }
 .mark-out::before { right: 0; border-left: 0; }
-.kf { position: absolute; top: 18px; width: 12px; height: 12px; margin-left: -6px; transform: rotate(45deg); background: #fff; border: 1.5px solid var(--accent-ink); cursor: ew-resize; z-index: 2; }
+/* Os pontos ficam na borda de baixo do clipe: o nome do clipe continua legível. */
+.kf { position: absolute; top: 35px; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); background: #fff; border: 1.5px solid var(--accent-ink); cursor: ew-resize; z-index: 2; }
 .kf.draft { background: transparent; border: 1.5px solid var(--accent); }
 .kf.sel { background: var(--accent); box-shadow: 0 0 0 3px rgba(169,216,255,0.35); }
-.kf.track { top: 21px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; transform: none; border: 0; background: rgba(255, 209, 102, 0.85); }
+.kf.track { top: 37px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; transform: none; border: 0; background: rgba(255, 209, 102, 0.85); }
 .kf.track.sel { background: var(--accent); }
 .kf.track.draft { background: transparent; border: 1px solid #ffd166; }
 .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; z-index: 5; }
@@ -839,3 +840,10 @@ button.link:hover { text-decoration: underline; }
 .emoji-btn { height: 28px; border-radius: 7px; border: 1px solid transparent; background: var(--panel-2); font-size: 16px; cursor: pointer; padding: 0; }
 .emoji-btn:hover { border-color: var(--line); }
 .emoji-btn.on { border-color: var(--accent); background: var(--accent-soft); }
+
+/* Galeria de títulos prontos (botão Título da linha do tempo e tecla T): quadrinhos que se mexem, um clique põe na agulha. */
+.title-pop { position: fixed; z-index: 60; width: 664px; max-width: calc(100vw - 16px); padding: 8px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); }
+.title-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.title-grid .anim-tile span { min-height: 1.6em; font-size: 11.5px; }
+/* Contador (título com número): os dois números largos e as casas estreitas. */
+.counter-row .input { flex: 1 1 0; min-width: 0; }
