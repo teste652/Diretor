@@ -8,6 +8,11 @@ export type Transcribe = (audio: Float32Array) => Promise<string>;
 
 const ORT_BASE = 'diretor-asset://ort/';
 
+// O ONNX Runtime pode descartar WebGPU e continuar com WASM na mesma sessão.
+// Se a primeira sessão rejeitar, o Transformers.js 4.3.2 propaga a rejeição às
+// tentativas seguintes. Mantenha as saídas na CPU para funcionar em ambos os casos.
+const STT_SESSION = { device: 'wasm' as const, session_options: { executionProviders: ['webgpu', 'wasm'] } };
+
 let sttPromise: Promise<{ run: Transcribe; device: string }> | null = null;
 
 export function loadStt(model: string): Promise<{ run: Transcribe; device: string }> {
@@ -19,28 +24,9 @@ export function loadStt(model: string): Promise<{ run: Transcribe; device: strin
 }
 
 async function load(model: string): Promise<{ run: Transcribe; device: string }> {
-  const { env, pipeline } = await import('@huggingface/transformers');
-  env.allowRemoteModels = false;
-  env.allowLocalModels = true;
-  env.localModelPath = 'diretor-asset://modelos/';
-  env.useBrowserCache = false; // o "cache" é o disco (userData/modelos), servido pelo protocolo
-  const wasm = (env.backends as { onnx?: { wasm?: Record<string, unknown> } }).onnx?.wasm;
-  if (wasm) {
-    // Os mesmos arquivos que o transformers.js escolheria no CDN, servidos de dentro do app.
-    wasm.wasmPaths = { mjs: `${ORT_BASE}ort-wasm-simd-threaded.asyncify.mjs`, wasm: `${ORT_BASE}ort-wasm-simd-threaded.asyncify.wasm` };
-    // Um thread: em file:// não há SharedArrayBuffer, e threads criariam workers de outro esquema.
-    wasm.numThreads = 1;
-    wasm.proxy = false;
-  }
-  const make = (device: 'webgpu' | 'wasm') => pipeline('automatic-speech-recognition', model, { dtype: 'q8', device });
-  let asr: Awaited<ReturnType<typeof make>>;
-  let device = 'webgpu';
-  try {
-    asr = await make('webgpu');
-  } catch {
-    device = 'wasm';
-    asr = await make('wasm');
-  }
+  const { env, pipeline } = await sttRuntime();
+  const asr = await pipeline('automatic-speech-recognition', model, { ...STT_SESSION, dtype: 'q8' });
+  const device = env.backends.onnx.webgpu?.device ? 'webgpu' : 'wasm';
   const run: Transcribe = async (audio) => {
     const out = await asr(audio, { language: 'portuguese', task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 });
     const text = Array.isArray(out) ? out.map((o) => o.text ?? '').join(' ') : ((out as { text?: string }).text ?? '');
@@ -49,11 +35,46 @@ async function load(model: string): Promise<{ run: Transcribe; device: string }>
   return { run, device };
 }
 
+/** A mesma configuração para a voz e para o teste do motor real, antes da primeira sessão. */
+async function sttRuntime() {
+  const transformers = await import('@huggingface/transformers');
+  const { env } = transformers;
+  env.allowRemoteModels = false;
+  env.allowLocalModels = true;
+  env.localModelPath = 'diretor-asset://modelos/';
+  env.useBrowserCache = false; // o "cache" é o disco (userData/modelos), servido pelo protocolo
+  // O cache WASM é independente do cache de modelos no transformers v4. Ele troca
+  // o .mjs local por blob:file://, bloqueado pelo script-src 'self' do Diretor.
+  // Os arquivos já vêm no app: importe direto pelo protocolo, sem criar um blob.
+  env.useWasmCache = false;
+  const wasm = (env.backends as { onnx?: { wasm?: Record<string, unknown> } }).onnx?.wasm;
+  if (wasm) {
+    // Os mesmos arquivos que o transformers.js escolheria no CDN, servidos de dentro do app.
+    wasm.wasmPaths = { mjs: `${ORT_BASE}ort-wasm-simd-threaded.asyncify.mjs`, wasm: `${ORT_BASE}ort-wasm-simd-threaded.asyncify.wasm` };
+    // Um thread: em file:// não há SharedArrayBuffer, e threads criariam workers de outro esquema.
+    wasm.numThreads = 1;
+    wasm.proxy = false;
+  }
+  return transformers;
+}
+
 /** Para o teste de ponta a ponta: o onnxruntime chega pelo protocolo (fetch + import de módulo). */
-export async function sttInfra(): Promise<{ wasmBytes: number; mjs: boolean; model404: boolean }> {
+export async function sttInfra(): Promise<{ wasmBytes: number; mjs: boolean; model404: boolean; inference: boolean }> {
   const wasmRes = await fetch(`${ORT_BASE}ort-wasm-simd-threaded.asyncify.wasm`);
   const wasmBytes = wasmRes.ok ? (await wasmRes.arrayBuffer()).byteLength : 0;
   const m = await import(/* @vite-ignore */ `${ORT_BASE}ort-wasm-simd-threaded.asyncify.mjs`).catch(() => null);
   const missing = await fetch('diretor-asset://modelos/nao-existe/config.json');
-  return { wasmBytes, mjs: !!m && typeof (m as { default?: unknown }).default === 'function', model404: missing.status === 404 };
+  // Modelo Identity de poucos bytes criado pelo roteiro no perfil temporário. Passar pelo
+  // AutoModel é essencial: só importar o .mjs não exercita o cache WASM do transformers.
+  const { AutoModel, Tensor } = await sttRuntime();
+  const model = await AutoModel.from_pretrained('diretor-test-stt', { ...STT_SESSION, dtype: 'fp32' });
+  let inference = false;
+  try {
+    const result = await model({ input_ids: new Tensor('int64', [7n, 11n], [1, 2]) });
+    const values = result.last_hidden_state.data;
+    inference = values.length === 2 && values[0] === 7n && values[1] === 11n;
+  } finally {
+    await model.dispose();
+  }
+  return { wasmBytes, mjs: !!m && typeof (m as { default?: unknown }).default === 'function', model404: missing.status === 404, inference };
 }

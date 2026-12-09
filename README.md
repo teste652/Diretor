@@ -1,5 +1,7 @@
 # Diretor
 
+[Histórico de alterações](CHANGELOG.md) · [Correção da voz e notas para continuar no cloud](docs/correcoes/2026-12-08-voz.md)
+
 Editor de vídeo para Windows com foco em motion graphics, feito para editar à mão **e** colaborar com a IA na mesma linha do tempo. Você conversa com o Claude (ou o Codex) no próprio painel do Diretor, por texto, voz ou imagem, e pede em linguagem natural (com detalhes, “do frame 15 ao 45”, ou sem detalhes, “faz do melhor jeito”) e vê cada etapa entrar direto no projeto, na prévia e na linha do tempo. Ficou ruim? Ctrl+Z desfaz e você pede de novo. Se preferir aprovar antes, desligue “Aplicar direto” no chat: cada etapa vira **rascunho editável** para aceitar, ajustar ou descartar.
 
 ![Rascunho da IA na linha do tempo](docs/capturas/1-rascunho-entrada.png)
@@ -134,6 +136,7 @@ As operações são as mesmas que a interface usa (`src/core/operations.ts`): `a
 ```bash
 npm test            # 573 testes: unitários + MCP real (cliente MCP → servidor stdio → ponte → editor) + exportação com ffmpeg
 npm run typecheck
+npm run test:stt    # inicia e executa o motor local da voz, sem baixar o Whisper e sem rede externa
 npm run test:e2e    # abre o app Electron e roda o roteiro da especificação (no Linux sem tela: xvfb-run -a node scripts/e2e.mjs)
 ```
 
