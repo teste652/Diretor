@@ -134,6 +134,15 @@ const shot = (name) => page.screenshot({ path: join(out, `${name}.png`) });
 const settled = () => page.evaluate(() => window.__diretor.previewSettled());
 check('ponte segura com o processo principal (preload em sandbox)', await ev(() => typeof window.diretor?.probeMedia === 'function' && typeof window.require === 'undefined'));
 
+// Inicia o motor real logo no começo: só importar o carregador não detecta falhas
+// de cache/CSP, e as exportações do roteiro completo podem demorar neste computador.
+const sttBase = await ev(() => window.__diretor.sttInfra());
+check(
+  'voz: o onnxruntime chega pelo protocolo e executa uma sessão real pelo transformers (sem baixar o Whisper)',
+  sttBase.wasmBytes > 1_000_000 && sttBase.mjs && sttBase.model404 && sttBase.inference,
+  JSON.stringify(sttBase),
+);
+
 // O "aplicar direto" (padrão novo) aplicaria as propostas na hora: o roteiro testa primeiro o modo
 // rascunho (Aceitar/Descartar), e liga o aplicar direto de novo na seção dos ajustes, no fim.
 await page.waitForSelector('[data-testid=format-empty]', { timeout: 15_000 });
@@ -3685,13 +3694,7 @@ dropIfOk(pedacos, pedOk);
   const cleanGrew = await ev((b) => document.querySelectorAll('.feed .item.tools').length - b, cleanBefore);
   check('passos internos seguidos viram uma linha só, com a lista no tooltip', cleanOk && cleanGrew <= 1, JSON.stringify({ ok: cleanOk, grew: cleanGrew }));
 
-  // Voz: a infraestrutura (onnxruntime pelo protocolo do app) e o fluxo gravar → parar → texto na caixa.
-  const sttBase = await ev(() => window.__diretor.sttInfra());
-  check(
-    'voz: o onnxruntime chega pelo protocolo e executa uma sessão real pelo transformers (sem baixar o Whisper)',
-    sttBase.wasmBytes > 1_000_000 && sttBase.mjs && sttBase.model404 && sttBase.inference,
-    JSON.stringify(sttBase),
-  );
+  // Voz: fluxo gravar → parar → texto na caixa; o motor real foi testado no começo.
   await page.fill('[data-testid=ai-input]', '');
   await page.click('[data-testid=ai-mic]');
   const vozGravando = await page
