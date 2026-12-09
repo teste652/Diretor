@@ -13,6 +13,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:e2e": "npm run build && node scripts/e2e.mjs",
+    "test:stt": "npm run build && node scripts/stt-check.mjs",
     "mcp:config": "node scripts/print-mcp-config.mjs",
     "dist": "npm run build && electron-builder --publish never"
   },

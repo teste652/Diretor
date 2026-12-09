@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { basename, join, resolve } from 'node:path';
+import { writeSttFixture } from './stt-fixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { _electron } = require('playwright-core');
@@ -116,6 +117,7 @@ const iaLog = join(out, 'ia-simulada.jsonl');
 const iaFake = resolve('scripts', 'ia-simulada.mjs');
 const vozSimulada = 'adiciona um título bem grande escrito OLÁ';
 Object.assign(appEnv, { DIRETOR_BRIDGE_FILE: bridgeFile, DIRETOR_USER_DATA: join(out, 'perfil-electron'), DIRETOR_CLAUDE_CLI: iaFake, DIRETOR_CODEX_CLI: iaFake, DIRETOR_IA_LOG: iaLog, DIRETOR_STT_SIMULADO: vozSimulada });
+writeSttFixture(appEnv.DIRETOR_USER_DATA);
 if (installed) delete appEnv.DIRETOR_FFMPEG; // o app instalado tem de usar o ffmpeg que vem com ele
 const app = await _electron.launch({
   executablePath: installed ?? electronPath,
@@ -3686,8 +3688,8 @@ dropIfOk(pedacos, pedOk);
   // Voz: a infraestrutura (onnxruntime pelo protocolo do app) e o fluxo gravar → parar → texto na caixa.
   const sttBase = await ev(() => window.__diretor.sttInfra());
   check(
-    'voz: o onnxruntime chega pelo protocolo diretor-asset:// (wasm, módulo e 404 para modelo que falta)',
-    sttBase.wasmBytes > 1_000_000 && sttBase.mjs && sttBase.model404,
+    'voz: o onnxruntime chega pelo protocolo e executa uma sessão real pelo transformers (sem baixar o Whisper)',
+    sttBase.wasmBytes > 1_000_000 && sttBase.mjs && sttBase.model404 && sttBase.inference,
     JSON.stringify(sttBase),
   );
   await page.fill('[data-testid=ai-input]', '');
