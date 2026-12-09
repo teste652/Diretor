@@ -17,6 +17,20 @@ const valueOf = (flag) => {
 };
 const out = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
 
+// Comandos de descoberta de uma versão do Codex sem a flag antiga view_image.
+if (argv[0] === '--version') {
+  console.log('codex-cli 0.142.0');
+  process.exit(0);
+}
+if (argv[0] === 'features' && argv[1] === 'list') {
+  console.log('shell_tool stable true\nunified_exec stable false');
+  process.exit(0);
+}
+if (argv[0] === 'debug' && argv[1] === 'models') {
+  out({ models: [{ slug: 'gpt-6.2-sol', visibility: 'list', priority: 0 }] });
+  process.exit(0);
+}
+
 let input = '';
 process.stdin.setEncoding('utf8');
 for await (const chunk of process.stdin) input += chunk;
@@ -32,7 +46,7 @@ if (codex) {
       .filter((_, i) => argv[i - 1] === '-c')
       .map((c) => [c.slice(0, c.indexOf('=')), c.slice(c.indexOf('=') + 1)]),
   );
-  const env = Object.fromEntries([...(cfg['mcp_servers.diretor.env'] ?? '').matchAll(/(\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+  const env = Object.fromEntries([...(cfg['mcp_servers.diretor.env'] ?? '').matchAll(/(\w+)=("(?:[^"\\]|\\.)*")/g)].map((m) => [m[1], JSON.parse(m[2])]));
   server = { command: JSON.parse(cfg['mcp_servers.diretor.command']), args: JSON.parse(cfg['mcp_servers.diretor.args']), env };
   const r = argv.indexOf('resume');
   resume = r >= 0 ? argv[r + 1] : undefined;

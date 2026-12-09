@@ -381,6 +381,8 @@ export interface Project {
   settings: ProjectSettings;
   /** O formato foi escolhido pela pessoa (ao criar o projeto): o primeiro vídeo importado não o troca. */
   formatChosen?: boolean;
+  /** A taxa de quadros foi escolhida na linha do tempo. */
+  fpsChosen?: boolean;
   media: MediaItem[];
   /** Ordem de desenho: do fundo (índice 0) para a frente. */
   tracks: Track[];
@@ -619,6 +621,7 @@ export function parseProject(json: unknown): Project {
     revision: Math.max(0, Math.floor(num(p.revision, 0))),
     settings,
     ...(p.formatChosen === true ? { formatChosen: true } : {}),
+    ...(p.fpsChosen === true && (settings.fps === 30 || settings.fps === 60) ? { fpsChosen: true } : {}),
     media,
     tracks,
     clips,

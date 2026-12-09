@@ -3,6 +3,7 @@ import { type Clip, type Project, type Track, type MediaClip, clipLabel, in3D, n
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
 import { keyframeAt } from '../core/properties';
 import { clipGain } from '../core/audio/plan';
+import { fmtFps } from '../core/exportSettings';
 import { snapToFrame } from '../core/time';
 import { transitionLabel, transitionSpans, videoSeams } from '../core/transitions';
 import { fmtTime, marks, playback, seamSelection, session, setCompare, useMarks, usePlayback, useSeamSelection, useSession } from './store';
@@ -428,6 +429,21 @@ export function Timeline() {
             Rascunho aberto
           </span>
         )}
+        <select
+          className="input tl-fps"
+          aria-label="FPS da linha do tempo"
+          title="Quadros por segundo da linha do tempo"
+          data-testid="timeline-fps"
+          value={s.project.fpsChosen ? s.project.settings.fps : ''}
+          onChange={(e) => {
+            const rate = Number(e.currentTarget.value);
+            if (rate === 30 || rate === 60) run([{ op: 'setTimelineFps', fps: rate }]);
+          }}
+        >
+          {!s.project.fpsChosen && <option value="" disabled>Auto · {fmtFps(s.project.settings.fps)} FPS</option>}
+          <option value="30">30 FPS</option>
+          <option value="60">60 FPS</option>
+        </select>
         <span className="tl-zoom" title="Zoom (+ e −; Shift+Z mostra tudo)">
           {Icon.zoom}
           {/* Logarítmico: cada passo multiplica o zoom pelo mesmo tanto, de caber o projeto inteiro até 400 px/s. */}

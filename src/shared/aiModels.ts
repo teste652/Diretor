@@ -47,6 +47,15 @@ export const CODEX_MODELS: ModelOption[] = [
 
 export const MODELS: Record<AiKind, ModelOption[]> = { claude: CLAUDE_MODELS, codex: CODEX_MODELS };
 
+export function isCodexModelId(id: unknown): id is string {
+  return typeof id === 'string' && id !== 'default' && /^[a-z0-9][a-z0-9._-]{0,79}$/i.test(id);
+}
+
+export function codexOptions(catalog: string[] | null): ModelOption[] {
+  if (!catalog) return CODEX_MODELS;
+  return [CODEX_MODELS[0], ...catalog.map((id) => ({ id, label: id, hint: 'Modelo disponível no seu Codex.' }))];
+}
+
 /** `auto` não manda nada: vale o padrão do modelo. */
 export type Effort = 'low' | 'auto' | 'high' | 'xhigh';
 
@@ -73,9 +82,10 @@ export function isEffort(e: unknown): e is Effort {
 }
 
 /** Preferência guardada (ou vinda da tela) com tudo conferido: o que não for da lista vira o padrão. */
-export function cleanPref(kind: AiKind, p: unknown): ModelPref {
+export function cleanPref(kind: AiKind, p: unknown, options = MODELS[kind]): ModelPref {
   const o = (p ?? {}) as Partial<ModelPref>;
-  return { model: isModel(kind, o.model) ? o.model : DEFAULT_PREF.model, effort: isEffort(o.effort) ? o.effort : DEFAULT_PREF.effort };
+  const model = options.find((m) => m.id === o.model)?.id ?? DEFAULT_PREF.model;
+  return { model, effort: isEffort(o.effort) ? o.effort : DEFAULT_PREF.effort };
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

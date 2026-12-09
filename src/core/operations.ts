@@ -349,6 +349,7 @@ export type Op =
   | { op: 'setAudio'; set: { masterDb?: number; crossfadeMs?: number; voice?: Partial<VoiceSettings>; duck?: { on?: boolean; depthDb?: number } } }
   | { op: 'renameProject'; name: string }
   | { op: 'setCanvas'; width: number; height: number; fps?: number; /** O formato foi escolha da pessoa: o primeiro vídeo importado não o troca. */ chosen?: boolean }
+  | { op: 'setTimelineFps'; fps: 30 | 60 }
   /**
    * Macro da tela Cor: a mesma cor em um ou vários vídeos ("all" = todos). `set` = controles (temperatura,
    * contraste, rodas...); `relative` soma ao valor atual; `curves` e `look` (null tira); `reset` volta ao
@@ -411,7 +412,7 @@ export type Op =
     };
 
 /** Operações que só a interface usa (o Claude não importa arquivos nem trava/esconde faixas). */
-export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'updateTrack', 'addLut', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects'];
+export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'updateTrack', 'addLut', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps'];
 
 export interface OpError {
   index: number;
@@ -463,6 +464,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setAudio: ['set'],
   renameProject: ['name'],
   setCanvas: ['width', 'height', 'fps', 'chosen'],
+  setTimelineFps: ['fps'],
   setColor: ['clipIds', 'set', 'relative', 'curves', 'look', 'reset'],
   setClipColor: ['clipId', 'set', 'curves', 'look', 'reset'],
   addLut: ['lut'],
@@ -1245,6 +1247,9 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('out_of_range', 'Largura e altura pares, entre 16 e 3840.');
       if (o.fps !== undefined && (!isNum(o.fps) || o.fps < 1 || o.fps > 120)) push('out_of_range', 'fps entre 1 e 120.');
       if (o.chosen !== undefined && typeof o.chosen !== 'boolean') push('invalid_param', 'chosen: true ou false.');
+      break;
+    case 'setTimelineFps':
+      if (o.fps !== 30 && o.fps !== 60) push('out_of_range', 'Escolha 30 ou 60 FPS.');
       break;
     default:
       push('unknown_op', `Operação desconhecida "${name}".`);
@@ -2105,8 +2110,12 @@ function applyPrimitive(p: Project, o: Op): void {
       p.name = o.name.trim();
       return;
     case 'setCanvas':
-      p.settings = { width: o.width, height: o.height, fps: o.fps ?? p.settings.fps };
+      p.settings = { width: o.width, height: o.height, fps: p.fpsChosen ? p.settings.fps : o.fps ?? p.settings.fps };
       if (o.chosen) p.formatChosen = true;
+      return;
+    case 'setTimelineFps':
+      p.settings.fps = o.fps;
+      p.fpsChosen = true;
       return;
     case 'animate':
       throw new Error('animate deve ser expandida antes de aplicar');
@@ -2258,6 +2267,8 @@ export function describeOp(o: Op): string {
       return 'Renomear projeto';
     case 'setCanvas':
       return `Formato ${o.width}×${o.height}`;
+    case 'setTimelineFps':
+      return `${o.fps} FPS na linha do tempo`;
     case 'animate':
       return `Animação ${ANIMATION_PRESETS.find((p) => p.name === o.preset)?.label ?? o.preset}`;
     default:
