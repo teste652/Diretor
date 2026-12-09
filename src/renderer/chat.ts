@@ -4,7 +4,7 @@
 
 import { useSyncExternalStore } from 'react';
 import type { AiEvent, AiImage, AiKind } from '../main/assistant';
-import { cleanPref, type ModelPref } from '../shared/aiModels';
+import { cleanPref, codexOptions, isCodexModelId, type ModelPref } from '../shared/aiModels';
 
 export type { AiKind };
 
@@ -23,6 +23,8 @@ export interface ChatEntry {
   login?: boolean;
   /** O Claude Code não abriu por falta do Git for Windows: o painel oferece "Instalar o Git". */
   git?: boolean;
+  /** O Codex pode ser atualizado pelo painel quando um modelo é recusado. */
+  updateCodex?: boolean;
 }
 
 interface Convo {
@@ -54,6 +56,7 @@ const state: {
   defaultIs: Partial<Record<AiKind, string>>;
   /** O `model` da configuração do Codex, se houver. */
   codexModel: string | null;
+  codexModels: string[] | null;
   version: number;
 } = {
   convos: { claude: { entries: [] }, codex: { entries: [] } },
@@ -63,6 +66,7 @@ const state: {
   seen: {},
   defaultIs: {},
   codexModel: null,
+  codexModels: null,
   version: 0,
 };
 
@@ -80,6 +84,9 @@ try {
   const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? 'null');
   for (const k of ['claude', 'codex'] as AiKind[]) {
     state.prefs[k] = cleanPref(k, saved?.prefs?.[k]);
+    // O catálogo será checado ao conectar. Preserve aqui IDs de modelos que não
+    // aparecem na lista de opções usadas pelos executáveis antigos.
+    if (k === 'codex' && isCodexModelId(saved?.prefs?.[k]?.model)) state.prefs[k].model = saved.prefs[k].model;
     if (typeof saved?.seen?.[k] === 'string') state.seen[k] = saved.seen[k];
     if (typeof saved?.defaultIs?.[k] === 'string') state.defaultIs[k] = saved.defaultIs[k];
   }
@@ -171,7 +178,7 @@ function onEvent(id: string, ev: AiEvent): void {
         void start(kind, text, images, false);
         return;
       }
-      push(kind, { role: 'error', text: ev.message, login: ev.login, git: ev.fix === 'git' });
+      push(kind, { role: 'error', text: ev.message, login: ev.login, git: ev.fix === 'git', updateCodex: ev.fix === 'update_codex' });
       break;
     case 'done':
       c.runId = undefined;
@@ -208,6 +215,13 @@ export const chat = {
       state.cli = { claude: st.claude, codex: st.codex };
       state.platform = st.platform;
       state.codexModel = typeof st.codexModel === 'string' ? st.codexModel : null;
+      state.codexModels = st.codexModels ?? null;
+      const selected = state.prefs.codex.model;
+      if (state.codexModels && selected !== 'default' && !state.codexModels.includes(selected)) {
+        state.prefs.codex.model = 'default';
+        savePrefs();
+        push('codex', { role: 'info', text: `O modelo ${selected} não está disponível nesta conta. O chat passou a usar o padrão do Codex.` });
+      }
     } catch {
       state.cli = { claude: null, codex: null };
     }
@@ -235,7 +249,7 @@ export const chat = {
   },
   /** Troca o modelo ou o raciocínio. Vale a partir da próxima mensagem (a que está em andamento continua como começou). */
   setPref(kind: AiKind, patch: Partial<ModelPref>): void {
-    state.prefs[kind] = cleanPref(kind, { ...state.prefs[kind], ...patch });
+    state.prefs[kind] = cleanPref(kind, { ...state.prefs[kind], ...patch }, kind === 'codex' ? codexOptions(state.codexModels) : undefined);
     savePrefs();
     changed();
   },

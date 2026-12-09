@@ -19,6 +19,7 @@ import {
   launchFor,
   NO_SHELL_MESSAGE,
   parseClaudeLine,
+  parseCodexCatalog,
   parseCodexLine,
   runAssistant,
   shimTarget,
@@ -162,6 +163,25 @@ describe('argumentos', () => {
     rmSync(home, { recursive: true, force: true });
   });
 
+  it('Codex: o catálogo da conta evita reenviar um modelo indisponível', () => {
+    const models = parseCodexCatalog(JSON.stringify({ models: [
+      { slug: 'gpt-5.4', visibility: 'list', priority: 2 },
+      { slug: 'interno', visibility: 'hide', priority: 0 },
+      { slug: '--model', visibility: 'list', priority: 0 },
+      { slug: 'gpt-5.5', visibility: 'list', priority: 0 },
+    ] }));
+    expect(models).toEqual(['gpt-5.5', 'gpt-5.4']);
+    const opts = { mcp: { command: 'diretor-mcp', args: [] }, cwd: '/ia', runtime: { models, imageToolFlag: false } };
+    const fallback = codexArgs({ ...opts, model: 'gpt-6-luna', configuredModel: 'gpt-6.1-sol' });
+    expect(fallback).toContain('model="gpt-5.5"');
+    expect(fallback).not.toContain('view_image');
+    expect(fallback).not.toContain('--sandbox');
+    expect(fallback).toContain('default_permissions="diretor-chat"');
+    expect(fallback).toContain('permissions.diretor-chat.filesystem={":minimal"="read"}');
+    expect(codexArgs({ ...opts, model: 'gpt-5.4' })).toContain('model="gpt-5.4"');
+    expect(codexArgs({ ...opts, model: 'default', configuredModel: 'gpt-5.4' })).toContain('model="gpt-5.4"');
+  });
+
   it('Claude Code: texto e imagens vão pela entrada', () => {
     const msg = JSON.parse(claudeInput('deixa assim', [{ mime: 'image/png', data: 'AAAA' }]));
     expect(msg).toEqual({
@@ -190,6 +210,12 @@ describe('argumentos', () => {
 });
 
 describe('ler a saída', () => {
+  it('Codex: modelo recusado oferece a atualização sem tratar como falha de login', () => {
+    const message = JSON.stringify({ error: { code: 'model_not_found', subreason: 'model_not_in_accessible_catalog' } });
+    const events = parseCodexLine(JSON.stringify({ type: 'turn.failed', error: { message } }));
+    expect(events).toEqual([expect.objectContaining({ type: 'error', fix: 'update_codex' }), { type: 'done', ok: false }]);
+    expect(terminalScript('codex', 'update')).toContain('npm.cmd install -g @openai/codex@latest');
+  });
   it('Claude Code: sessão, texto, ferramenta e fim', () => {
     expect(parseClaudeLine('{"type":"system","subtype":"init","session_id":"s1"}')).toEqual([{ type: 'session', id: 's1' }]);
     expect(
@@ -391,6 +417,7 @@ describe('Claude Code no Windows: Git Bash ou PowerShell', () => {
       terminalScript('claude', 'git'),
       terminalScript('codex', 'install'),
       terminalScript('codex', 'login'),
+      terminalScript('codex', 'update'),
     ];
     for (const script of scripts) {
       const r = ps(

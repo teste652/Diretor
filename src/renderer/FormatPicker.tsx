@@ -106,7 +106,7 @@ export function EmptyFormatChoices() {
       <p>Para onde vai este vídeo?</p>
       <FormatChoices
         onPick={(f) => {
-          if (f) run([{ op: 'setCanvas', width: f.width, height: f.height, fps: 30, chosen: true }], `Formato ${f.label}`);
+          if (f) run([{ op: 'setCanvas', width: f.width, height: f.height, chosen: true }], `Formato ${f.label}`);
           else hiddenFor.set(session.loads);
         }}
       />

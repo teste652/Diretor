@@ -107,3 +107,29 @@ describe('formatos prontos', () => {
     expect(chosen.settings.width).toBe(1080);
   });
 });
+
+describe('FPS da linha do tempo', () => {
+  it('salva a taxa manual e deixa a resolução acompanhar o primeiro vídeo', () => {
+    const s = new EditorSession(createProject());
+    // Mesmo 30 FPS já sendo o valor inicial, uma escolha manual impede a troca na importação.
+    expect(s.dispatch([{ op: 'setTimelineFps', fps: 30 }]).ok).toBe(true);
+    const saved = parseProject(JSON.parse(JSON.stringify(s.project)));
+    const video = { op: 'setCanvas', width: 1080, height: 1920, fps: 60 } as const;
+    const imported = applyOps(saved, [video]).project;
+    expect(imported.settings).toEqual({ width: 1080, height: 1920, fps: 30 });
+    expect(s.undo()).toBe(true);
+    expect(applyOps(s.project, [video]).project.settings.fps).toBe(60);
+  });
+
+  it('troca a taxa sem modificar os tempos salvos dos clipes e keyframes', () => {
+    const s = fixture(false);
+    expect(s.dispatch([{ op: 'setKeyframe', clipId: 't1', prop: 'y', t: 1.25, v: -100 }]).ok).toBe(true);
+    const clips = s.project.clips;
+    expect(s.dispatch([{ op: 'setTimelineFps', fps: 60 }]).ok).toBe(true);
+    expect(s.project.settings).toEqual({ width: 1280, height: 720, fps: 60 });
+    expect(s.project.clips).toEqual(clips);
+    expect(s.undo()).toBe(true);
+    expect(s.project.settings.fps).toBe(30);
+    expect(s.project.clips).toEqual(clips);
+  });
+});

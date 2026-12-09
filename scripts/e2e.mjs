@@ -798,14 +798,17 @@ check(
   'chat: o Codex recebe o conector do Diretor aprovado, sem terminal, e deixa a edição como rascunho',
   cx &&
     propCx === 'Codex: entrada suave' &&
-    cx.args[cx.args.indexOf('--sandbox') + 1] === 'read-only' &&
-    disabled.includes('shell_tool') &&
+    !cx.args.includes('--sandbox') &&
+    disabled.includes('shell_tool') && !disabled.includes('view_image') &&
+    cfgOf('default_permissions') === 'default_permissions="diretor-chat"' &&
+    cfgOf('permissions.diretor-chat.filesystem') === 'permissions.diretor-chat.filesystem={":minimal"="read"}' &&
     cfgOf('approval_policy') === 'approval_policy="never"' &&
     cfgOf('model_reasoning_effort') === 'model_reasoning_effort="low"' &&
-    !cfgOf('model') &&
+    cfgOf('model') === 'model="gpt-6.2-sol"' &&
     samePath(cx.server.command, info.mcp.command) &&
+    !!cx.server.env.DIRETOR_BRIDGE_FILE && samePath(cx.server.env.DIRETOR_BRIDGE_FILE, info.bridgeFile) &&
     codexLog.includes('Codex enviou uma proposta'),
-  JSON.stringify({ proposta: propCx, sandbox: cx?.args[cx.args.indexOf('--sandbox') + 1], desligado: disabled, atividade: codexLog }),
+  JSON.stringify({ proposta: propCx, permissoes: cfgOf('default_permissions'), desligado: disabled, atividade: codexLog }),
 );
 await discardOpen();
 await page.selectOption('[data-testid=ai-effort]', 'auto');
@@ -3603,10 +3606,22 @@ dropIfOk(pedacos, pedOk);
   await page.click('[data-testid=format-9x16]');
   const fmt = await ev(() => ({ ...window.__diretor.session.project.settings, chosen: window.__diretor.session.project.formatChosen === true, clips: window.__diretor.session.project.clips.length }));
   check('Novo projeto: formato 9:16 pronto (1080×1920)', fmt.width === 1080 && fmt.height === 1920 && fmt.chosen && fmt.clips === 0, JSON.stringify(fmt));
+  await page.selectOption('[data-testid=timeline-fps]', '60');
   await ev((p) => window.__diretor.importPaths([p]), src);
   await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
   const fmtKept = await ev(() => window.__diretor.session.project.settings);
-  check('o primeiro vídeo não troca o formato escolhido', fmtKept.width === 1080 && fmtKept.height === 1920, JSON.stringify(fmtKept));
+  check('o primeiro vídeo não troca o formato nem os 60 FPS escolhidos', fmtKept.width === 1080 && fmtKept.height === 1920 && fmtKept.fps === 60, JSON.stringify(fmtKept));
+  const clipTimes = () => ev(() => window.__diretor.session.project.clips.map((c) => [c.start, c.duration]));
+  const beforeFpsChange = await clipTimes();
+  await ev(() => { document.activeElement?.blur(); window.__diretor.playback.seek(0); });
+  await page.keyboard.press('ArrowRight');
+  const at60 = await ev(() => window.__diretor.playback.get().time);
+  await page.selectOption('[data-testid=timeline-fps]', '30');
+  const afterFpsChange = await clipTimes();
+  await ev(() => { document.activeElement?.blur(); window.__diretor.playback.seek(0); });
+  await page.keyboard.press('ArrowRight');
+  const at30 = await ev(() => window.__diretor.playback.get().time);
+  check('FPS da linha do tempo: o passo de um quadro muda e os clipes ficam no mesmo lugar', Math.abs(at60 - 1 / 60) < 1e-6 && Math.abs(at30 - 1 / 30) < 1e-6 && JSON.stringify(beforeFpsChange) === JSON.stringify(afterFpsChange), JSON.stringify({ at60, at30 }));
   // "Pelo primeiro vídeo" mantém o jeito antigo: o formato segue o vídeo importado.
   page.once('dialog', (d) => d.accept());
   await page.click('[data-testid=new-project-btn]');

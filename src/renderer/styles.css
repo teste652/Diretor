@@ -206,6 +206,7 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .timeline { padding: 8px 10px 10px; }
 .tl-toolbar { display: flex; align-items: center; gap: 6px; padding-bottom: 6px; }
 .tl-sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
+.tl-fps { flex: none; width: auto; }
 .tl-zoom { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 /* Cartão de atalhos: quatro colunas, a tecla e o que ela faz. */
 .keys-card { width: min(1080px, 94vw); max-height: 86vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 18px 22px 22px; }

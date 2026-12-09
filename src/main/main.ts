@@ -13,7 +13,7 @@ import { isRenderKey, renderFileName } from '../core/renderCache';
 import type { Project } from '../core/model';
 import type { Effort } from '../shared/aiModels';
 import { bridgeFilePath } from '../shared/paths';
-import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexConfiguredModel, findCli, runAssistant, type TerminalAction, terminalScript } from './assistant';
+import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexConfiguredModel, codexDefaultModel, codexRuntime, findChatCodex, findCli, runAssistant, type TerminalAction, terminalScript } from './assistant';
 import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
 import { registerDownloader } from './downloader';
@@ -820,7 +820,7 @@ function mcpEntry(): McpEntry {
 /** O mesmo servidor, marcado com quem o usa no chat do painel (o editor mostra o nome certo e sabe quem fez cada proposta). */
 function chatMcpEntry(kind: AiKind): McpEntry {
   const e = mcpEntry();
-  return { ...e, env: { ...e.env, DIRETOR_CLIENT: kind } };
+  return { ...e, env: { ...e.env, DIRETOR_CLIENT: kind, DIRETOR_BRIDGE_FILE: bridgeFilePath() } };
 }
 
 /**
@@ -886,25 +886,49 @@ function aiDir(): string {
 const aiRuns = new Map<string, { stop: () => void }>();
 const IMAGE_EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
 
-ipcMain.handle('ai:status', () => ({
-  claude: findCli('claude')?.path ?? null,
-  codex: findCli('codex')?.path ?? null,
-  platform: process.platform,
-  // O modelo que o Codex usa quando o Diretor não escolhe (aparece em "Padrão do Codex").
-  codexModel: codexConfiguredModel(),
-}));
+ipcMain.handle('ai:status', async () => {
+  const dir = aiDir();
+  const codex = await findChatCodex(dir);
+  const runtime = codex ? await codexRuntime(codex, dir) : undefined;
+  return {
+    claude: findCli('claude')?.path ?? null,
+    codex: codex?.path ?? null,
+    platform: process.platform,
+    codexModel: codexDefaultModel(runtime, codexConfiguredModel()),
+    codexModels: runtime?.models ?? null,
+  };
+});
 
 ipcMain.handle(
   'ai:send',
-  (
+  async (
     e,
     { id, kind, text, sessionId, images = [], model, effort }: { id: string; kind: AiKind; text: string; sessionId?: string; images?: AiImage[]; model?: string; effort?: Effort },
   ) => {
     if (kind !== 'claude' && kind !== 'codex') return { error: 'Assistente desconhecido.' };
     if (aiRuns.has(id)) return { error: 'Esta mensagem já está sendo respondida.' };
-    const launch = findCli(kind);
-    if (!launch) return { error: 'not_found' };
     const dir = aiDir();
+    let launch: ReturnType<typeof findCli> = null;
+    let runtime: Awaited<ReturnType<typeof codexRuntime>> | undefined;
+    if (kind === 'codex') {
+      // A descoberta do CLI pode demorar. Reserve o id para que Parar também
+      // funcione antes de existir um processo respondendo a esta mensagem.
+      let stopped = false;
+      aiRuns.set(id, { stop: () => { stopped = true; } });
+      try {
+        launch = await findChatCodex(dir);
+        if (launch && !stopped) runtime = await codexRuntime(launch, dir);
+      } finally {
+        aiRuns.delete(id);
+      }
+      if (stopped || e.sender.isDestroyed()) {
+        if (!e.sender.isDestroyed()) e.sender.send('ai:event', { id, ev: { type: 'done', ok: false } });
+        return { ok: true, path: launch?.path };
+      }
+    } else {
+      launch = findCli(kind);
+    }
+    if (!launch) return { error: 'not_found' };
     const imgs = images.filter((i) => IMAGE_EXT[i.mime] && typeof i.data === 'string').slice(0, 8);
     const temp: string[] = [];
     let args: string[];
@@ -924,7 +948,7 @@ ipcMain.handle(
         writeFileSync(f, Buffer.from(img.data, 'base64'));
         temp.push(f);
       });
-      args = codexArgs({ mcp: chatMcpEntry('codex'), cwd: dir, sessionId, imageFiles: temp, model, effort });
+      args = codexArgs({ mcp: chatMcpEntry('codex'), cwd: dir, sessionId, imageFiles: temp, model, effort, runtime, configuredModel: codexConfiguredModel() });
       input = text || 'Veja a imagem.';
     }
     const sender = e.sender;
@@ -964,11 +988,11 @@ function clearAiImages(): void {
 }
 
 /** Abre uma janela do PowerShell (que a pessoa vê) para instalar ou entrar na conta (ou, para o Claude Code, instalar o Git). */
-ipcMain.handle('ai:terminal', (_e, { kind, action }: { kind: AiKind; action: TerminalAction }) => {
+ipcMain.handle('ai:terminal', async (_e, { kind, action }: { kind: AiKind; action: TerminalAction }) => {
   if (process.platform !== 'win32') return { error: 'Abra um terminal e rode o programa para entrar na conta.' };
   if (kind !== 'claude' && kind !== 'codex') return { error: 'Pedido inválido.' };
-  if (action !== 'install' && action !== 'login' && !(action === 'git' && kind === 'claude')) return { error: 'Pedido inválido.' };
-  const cli = findCli(kind);
+  if (action !== 'install' && action !== 'login' && !(action === 'git' && kind === 'claude') && !(action === 'update' && kind === 'codex')) return { error: 'Pedido inválido.' };
+  const cli = kind === 'codex' && action === 'login' ? await findChatCodex(aiDir()) : findCli(kind);
   // O script vai codificado (sem problema de aspas) e o caminho do programa vai por variável, nunca no texto.
   const encoded = Buffer.from(terminalScript(kind, action), 'utf16le').toString('base64');
   // "start" do cmd abre uma janela de console de verdade, com teclado, que fica aberta (-NoExit)

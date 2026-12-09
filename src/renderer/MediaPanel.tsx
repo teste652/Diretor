@@ -61,9 +61,9 @@ export async function importPaths(paths: string[], opts: { timeline?: 'always' |
     }
     if (!hasVideo) {
       // Exato (23.976… e não 23.98): arredondar faria a prévia e a exportação pegarem o quadro anterior.
-      const fps = typeof info.fps === 'number' && info.fps >= 1 && info.fps <= 120 ? info.fps : undefined;
+      const fps = !p.fpsChosen && typeof info.fps === 'number' && info.fps >= 1 && info.fps <= 120 ? info.fps : undefined;
       if (p.formatChosen) {
-        // Formato escolhido ao criar o projeto: fica; só o fps segue o do primeiro vídeo (sem engasgo).
+        // Com formato escolhido, só a taxa automática segue o primeiro vídeo.
         if (fps && fps !== p.settings.fps) ops.push({ op: 'setCanvas', width: p.settings.width, height: p.settings.height, fps });
       } else {
         // Primeiro vídeo: o formato do projeto segue o vídeo (até 1920 de largura).

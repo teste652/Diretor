@@ -2,7 +2,7 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { describeOp } from '../core/operations';
 import type { Proposal } from '../core/session';
 import { bridgeStats } from './bridgeClient';
-import { EFFORTS, type Effort, MODELS, type ModelOption, modelLabel } from '../shared/aiModels';
+import { codexOptions, EFFORTS, type Effort, MODELS, type ModelOption, modelLabel } from '../shared/aiModels';
 import { AI_APP, AI_LABEL, type AiKind, chat, type ChatImage, readImage, useChat } from './chat';
 import { useSession } from './store';
 import { COPIED, connectOutcome, type ClaudeStatus, keepOutcome, type Outcome, quitHint, setupMessage, setupView } from './claudeSetupText';
@@ -389,7 +389,7 @@ function ModelBar({ kind }: { kind: AiKind }) {
   const pref = ch.prefs[kind];
   // Modelo que pode gastar créditos extras: só depois de a pessoa ler o aviso e confirmar.
   const [confirming, setConfirming] = useState<ModelOption | null>(null);
-  const models = MODELS[kind];
+  const models = kind === 'codex' ? codexOptions(ch.codexModels) : MODELS[kind];
   const current = models.find((m) => m.id === pref.model) ?? models[0];
   const effort = EFFORTS.find((e) => e.id === pref.effort) ?? EFFORTS[1];
   const defaultIs = kind === 'claude' ? ch.defaultIs.claude : (ch.codexModel ?? undefined);
@@ -412,7 +412,7 @@ function ModelBar({ kind }: { kind: AiKind }) {
       <div className="model-row">
         <label className="model-field">
           <span>Modelo</span>
-          <select className="input" value={confirming?.id ?? pref.model} onChange={(e) => pickModel(e.target.value)} title={current.hint} data-testid="ai-model">
+          <select className="input" value={confirming?.id ?? current.id} onChange={(e) => pickModel(e.target.value)} title={current.hint} data-testid="ai-model">
             {models.map((m) => (
               <option key={m.id} value={m.id}>
                 {optionText(m)}
@@ -505,20 +505,20 @@ function ChatBubble({ kind, e }: { kind: AiKind; e: import('./chat').ChatEntry }
   return (
     <div className={`bubble ${e.role}`} data-testid={`ai-msg-${e.role}`}>
       {e.text}
-      {(e.git || e.login) && (
+      {(e.git || e.login || (e.updateCodex && chat.get().platform === 'win32')) && (
         <div className="row" style={{ marginTop: 6 }}>
           <button
             className="btn small"
             disabled={busy}
-            data-testid={e.git ? 'ai-install-git' : undefined}
+            data-testid={e.git ? 'ai-install-git' : e.updateCodex ? 'ai-update-codex' : undefined}
             onClick={async () => {
               setBusy(true);
-              const r = await window.diretor?.aiTerminal(kind, e.git ? 'git' : 'login');
+              const r = await window.diretor?.aiTerminal(kind, e.git ? 'git' : e.updateCodex ? 'update' : 'login');
               setBusy(false);
               if (r?.error) showToast(r.error, true);
             }}
           >
-            {e.git ? 'Instalar o Git' : 'Entrar na conta'}
+            {e.git ? 'Instalar o Git' : e.updateCodex ? 'Atualizar Codex' : 'Entrar na conta'}
           </button>
         </div>
       )}

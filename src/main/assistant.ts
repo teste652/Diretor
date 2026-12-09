@@ -4,11 +4,11 @@
 // uma vez no modo não interativo, retomando a mesma conversa, e com um único
 // conector: o servidor MCP do próprio Diretor. As edições chegam como rascunho.
 
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, extname, join, resolve, win32 } from 'node:path';
-import { type AiKind, type Effort, isEffort, isModel } from '../shared/aiModels';
+import { type AiKind, type Effort, isCodexModelId, isEffort, isModel } from '../shared/aiModels';
 import type { McpEntry } from './claudeDesktop';
 
 export type { AiKind };
@@ -31,7 +31,7 @@ export type AiEvent =
   | { type: 'text'; text: string }
   | { type: 'tool'; name: string }
   /** fix "git": o Claude Code não abriu por falta do Git for Windows (o painel oferece instalar). */
-  | { type: 'error'; message: string; login?: boolean; fix?: 'git' }
+  | { type: 'error'; message: string; login?: boolean; fix?: 'git' | 'update_codex' }
   | { type: 'done'; ok: boolean };
 
 export interface AiImage {
@@ -175,6 +175,41 @@ export function findCli(kind: AiKind, env: Env = process.env, platform: NodeJS.P
   return null;
 }
 
+let desktopCodexCache: { expires: number; launch: Promise<CliLaunch | null> } | null = null;
+
+/** O Codex da Microsoft Store traz um CLI, mas normalmente não o põe no PATH do Windows. */
+function desktopCodex(): Promise<CliLaunch | null> {
+  if (desktopCodexCache && Date.now() < desktopCodexCache.expires) return desktopCodexCache.launch;
+  const launch = new Promise<CliLaunch | null>((done) => {
+    const powershell = win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const query = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-AppxPackage -Name OpenAI.Codex | Select-Object -ExpandProperty InstallLocation";
+    execFile(powershell, ['-NoProfile', '-NonInteractive', '-Command', query], { windowsHide: true, timeout: 4_000 }, (err, stdout) => {
+      if (err) return done(null);
+      for (const location of stdout.trim().split(/\r?\n/)) {
+        if (!win32.isAbsolute(location)) continue;
+        const exe = win32.join(location, 'app', 'resources', 'codex.exe');
+        if (existsSync(exe)) return done(launchFor(exe));
+      }
+      done(null);
+    });
+  });
+  desktopCodexCache = { expires: Date.now() + 60_000, launch };
+  return launch;
+}
+
+/** Usa a instalação atualizada do Codex Desktop quando o CLI independente é mais antigo. */
+export async function findChatCodex(cwd: string): Promise<CliLaunch | null> {
+  const standalone = findCli('codex');
+  if (process.platform !== 'win32' || process.env[OVERRIDE.codex]) return standalone;
+  const desktop = await desktopCodex();
+  if (!desktop || !standalone || desktop.command.toLowerCase() === standalone.command.toLowerCase()) return desktop ?? standalone;
+  const [storeVersion, cliVersion] = await Promise.all([
+    codexRuntime(desktop, cwd).then((rt) => rt.version),
+    codexRuntime(standalone, cwd).then((rt) => rt.version),
+  ]);
+  return (storeVersion ?? 0) > (cliVersion ?? 0) ? desktop : standalone;
+}
+
 /**
  * Uma variável de ambiente sem diferença entre maiúsculas e minúsculas, como no Windows. Uma
  * cópia do process.env ({ ...process.env }) é um objeto comum: "ProgramFiles" pode estar lá
@@ -302,11 +337,82 @@ export function claudeInput(text: string, images: AiImage[] = []): string {
 /** Valor em TOML para o `-c chave=valor` do Codex (o JSON de textos e listas também é TOML válido). */
 const toml = (v: string | string[]) => JSON.stringify(v);
 
+export interface CodexRuntime {
+  /** `null` quando a versão do CLI não fornece o catálogo. */
+  models: string[] | null;
+  /** Este executável permite desligar o leitor de imagens com uma flag. */
+  imageToolFlag: boolean;
+  /** Versão numérica para preferir o CLI mais recente entre as instalações. */
+  version?: number;
+}
+
+export function parseCodexCatalog(stdout: string): string[] | null {
+  try {
+    const { models } = JSON.parse(stdout) as { models?: unknown };
+    if (!Array.isArray(models)) return null;
+    const available = models
+      .filter((m): m is { slug: string; priority?: number } => m?.visibility === 'list' && isCodexModelId(m.slug))
+      .sort((a, b) => (a.priority ?? Infinity) - (b.priority ?? Infinity));
+    return available.length ? [...new Set(available.map((m) => m.slug))] : null;
+  } catch {
+    return null;
+  }
+}
+
+function inspectCodex(launch: CliLaunch, cwd: string, args: string[]): Promise<string | null> {
+  return new Promise((resolve) => {
+    const env = { ...process.env, ...launch.env };
+    if (!launch.env?.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
+    const cmd = execFile(launch.command, [...launch.args, ...args], { cwd, env, windowsHide: true, timeout: 5_000, maxBuffer: 4_000_000 }, (err, stdout) => {
+      resolve(err ? null : stdout);
+    });
+    cmd.stdin?.end();
+  });
+}
+
+const codexRuntimeCache = new Map<string, { expires: number; result: Promise<CodexRuntime> }>();
+
+/** Descobre a versão efetiva e o catálogo da conta sem bloquear o processo do editor. */
+export function codexRuntime(launch: CliLaunch, cwd: string): Promise<CodexRuntime> {
+  const cli = JSON.stringify([launch.command, launch.args, cwd]);
+  const cached = codexRuntimeCache.get(cli);
+  if (cached && Date.now() < cached.expires) return cached.result;
+  const result = Promise.all([
+    inspectCodex(launch, cwd, ['features', 'list']),
+    inspectCodex(launch, cwd, ['debug', 'models']),
+    inspectCodex(launch, cwd, ['--version']),
+  ]).then(([features, catalog, rawVersion]) => {
+    const parts = /^codex-cli (\d+)\.(\d+)\.(\d+)/m.exec(rawVersion ?? '');
+    const version = parts ? Number(parts[1]) * 1_000_000 + Number(parts[2]) * 1_000 + Number(parts[3]) : 0;
+    // A flag sumiu em 0.142 e existe novamente em versões novas. O catálogo de
+    // flags é a fonte principal. Se falhar, a partir de 0.142 o perfil é seguro.
+    const imageToolFlag = features && /^shell_tool\s+/m.test(features) ? /^view_image\s+/m.test(features) : version < 142_000;
+    return { models: catalog === null ? null : parseCodexCatalog(catalog), imageToolFlag, version };
+  });
+  for (const [key, value] of codexRuntimeCache) if (Date.now() >= value.expires) codexRuntimeCache.delete(key);
+  codexRuntimeCache.set(cli, { expires: Date.now() + 60_000, result });
+  return result;
+}
+
+export function codexDefaultModel(runtime: CodexRuntime | undefined, configured: string | null): string | null {
+  const models = runtime?.models;
+  return models ? (configured && models.includes(configured) ? configured : models[0]) : configured;
+}
+
 /** Argumentos do Codex: `codex exec` com o conector do Diretor aprovado e sem poder mexer em arquivos. */
-export function codexArgs(o: { mcp: McpEntry; cwd: string; sessionId?: string; imageFiles?: string[]; model?: string; effort?: Effort }): string[] {
+export function codexArgs(o: {
+  mcp: McpEntry; cwd: string; sessionId?: string; imageFiles?: string[]; model?: string; effort?: Effort;
+  runtime?: CodexRuntime; configuredModel?: string | null;
+}): string[] {
   const env = Object.entries(o.mcp.env ?? {})
     .map(([k, v]) => `${k}=${toml(v)}`)
     .join(',');
+  const imageToolFlag = o.runtime?.imageToolFlag ?? true;
+  const models = o.runtime?.models;
+  const requested = o.model && o.model !== 'default' ? o.model : undefined;
+  const model = models
+    ? (requested && models.includes(requested) ? requested : codexDefaultModel(o.runtime, o.configuredModel ?? null))
+    : (isModel('codex', requested) ? requested : undefined);
   const cfg = [
     `mcp_servers.diretor.command=${toml(o.mcp.command)}`,
     `mcp_servers.diretor.args=${toml(o.mcp.args)}`,
@@ -314,20 +420,33 @@ export function codexArgs(o: { mcp: McpEntry; cwd: string; sessionId?: string; i
     'mcp_servers.diretor.default_tools_approval_mode="approve"',
     'mcp_servers.diretor.tool_timeout_sec=60',
     'approval_policy="never"',
+    'project_doc_max_bytes=0',
     `developer_instructions=${toml(INSTRUCTIONS)}`,
     // Modelo e raciocínio como configuração (-c), que vale também ao retomar a conversa.
-    ...(isModel('codex', o.model) && o.model !== 'default' ? [`model=${toml(o.model)}`] : []),
+    ...(model ? [`model=${toml(model)}`] : []),
     ...(isEffort(o.effort) && o.effort !== 'auto' ? [`model_reasoning_effort=${toml(o.effort)}`] : []),
+    // Quando não há flag para view_image, o perfil impede que a ferramenta leia
+    // imagens do usuário. Os anexos explícitos, passados por -i, continuam válidos.
+    ...(!imageToolFlag ? ['default_permissions="diretor-chat"', 'permissions.diretor-chat.filesystem={":minimal"="read"}'] : []),
   ].flatMap((c) => ['-c', c]);
-  // Sem terminal e sem abrir imagens do disco: o Codex só mexe no projeto pelo conector do Diretor.
-  const tools = ['shell_tool', 'unified_exec', 'view_image'].flatMap((f) => ['--disable', f]);
-  const base = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only', '--cd', o.cwd, ...tools, ...cfg];
+  const tools = ['shell_tool', 'unified_exec', ...(imageToolFlag ? ['view_image'] : [])].flatMap((f) => ['--disable', f]);
+  // --sandbox tem precedência sobre o perfil. Use-o apenas quando a flag protege as imagens.
+  const sandbox = imageToolFlag ? ['--sandbox', 'read-only'] : [];
+  const base = ['exec', '--json', '--skip-git-repo-check', ...sandbox, '--cd', o.cwd, ...tools, ...cfg];
   // O texto vem pela entrada ("-"). As imagens ficam depois dele: "-i" aceita vários arquivos e engoliria o "-".
   const images = (o.imageFiles ?? []).flatMap((f) => ['-i', f]);
   return o.sessionId ? [...base, 'resume', o.sessionId, '-', ...images] : [...base, '-', ...images];
 }
 
 const LOGIN = /log ?in|sign ?in|log ?out|api key|auth|unauthori[sz]ed|401|credential|subscription|refresh token|access token/i;
+const CODEX_MODEL_REJECTED = /\bmodel_not_(?:found|in_accessible_catalog)\b/i;
+
+function codexError(message: string): AiEvent {
+  if (CODEX_MODEL_REJECTED.test(message)) {
+    return { type: 'error', message: 'O servidor recusou o modelo escolhido pelo Codex. Escolha outro modelo disponível ou atualize o Codex e reenvie a mensagem.', fix: 'update_codex' };
+  }
+  return { type: 'error', message, login: LOGIN.test(message) };
+}
 
 /** Uma linha de saída do Claude Code (stream-json) vira eventos para o chat. */
 export function parseClaudeLine(line: string): AiEvent[] {
@@ -390,7 +509,7 @@ export function parseCodexLine(line: string): AiEvent[] {
     case 'turn.failed': {
       const msg = (m.error as { message?: string })?.message ?? 'O Codex não conseguiu responder.';
       return [
-        { type: 'error', message: msg, login: LOGIN.test(msg) },
+        codexError(msg),
         { type: 'done', ok: false },
       ];
     }
@@ -398,7 +517,7 @@ export function parseCodexLine(line: string): AiEvent[] {
       const msg = String(m.message ?? '');
       // "Reconnecting... 2/5": o Codex tenta de novo sozinho.
       if (/^Reconnecting/i.test(msg)) return [];
-      return [{ type: 'error', message: msg, login: LOGIN.test(msg) }];
+      return [codexError(msg)];
     }
     default:
       return [];
@@ -513,7 +632,7 @@ export const FIND_GIT_BASH_PS = [
 ].join(' ');
 
 /** O que a janela do terminal faz: instalar o programa, entrar na conta ou (Claude Code) só instalar o Git. */
-export type TerminalAction = 'install' | 'login' | 'git';
+export type TerminalAction = 'install' | 'login' | 'git' | 'update';
 
 /**
  * Script do PowerShell para instalar e/ou entrar na conta, numa janela que a pessoa vê.
@@ -560,6 +679,15 @@ export function terminalScript(kind: AiKind, action: TerminalAction): string {
     "Start-Process 'https://nodejs.org/pt'",
     'return',
   ].join('; ');
+  if (action === 'update') {
+    return [
+      freshPath,
+      `if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) { ${noNode} }`,
+      say('Atualizando o Codex...'),
+      'npm.cmd install -g @openai/codex@latest',
+      `if ($LASTEXITCODE -ne 0) { ${warn('Não consegui atualizar o Codex. Confira o erro acima e tente de novo.')} } else { ${say('Codex atualizado. Volte ao Diretor e envie novamente a mensagem.')} }`,
+    ].join('; ');
+  }
   return [
     freshPath,
     `if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { ${noNode} }`,
