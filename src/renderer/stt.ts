@@ -8,6 +8,11 @@ export type Transcribe = (audio: Float32Array) => Promise<string>;
 
 const ORT_BASE = 'diretor-asset://ort/';
 
+// O ONNX Runtime pode descartar WebGPU e continuar com WASM na mesma sessão.
+// Se a primeira sessão rejeitar, o Transformers.js 4.3.2 propaga a rejeição às
+// tentativas seguintes. Mantenha as saídas na CPU para funcionar em ambos os casos.
+const STT_SESSION = { device: 'wasm' as const, session_options: { executionProviders: ['webgpu', 'wasm'] } };
+
 let sttPromise: Promise<{ run: Transcribe; device: string }> | null = null;
 
 export function loadStt(model: string): Promise<{ run: Transcribe; device: string }> {
@@ -19,16 +24,9 @@ export function loadStt(model: string): Promise<{ run: Transcribe; device: strin
 }
 
 async function load(model: string): Promise<{ run: Transcribe; device: string }> {
-  const { pipeline } = await sttRuntime();
-  const make = (device: 'webgpu' | 'wasm') => pipeline('automatic-speech-recognition', model, { dtype: 'q8', device });
-  let asr: Awaited<ReturnType<typeof make>>;
-  let device = 'webgpu';
-  try {
-    asr = await make('webgpu');
-  } catch {
-    device = 'wasm';
-    asr = await make('wasm');
-  }
+  const { env, pipeline } = await sttRuntime();
+  const asr = await pipeline('automatic-speech-recognition', model, { ...STT_SESSION, dtype: 'q8' });
+  const device = env.backends.onnx.webgpu?.device ? 'webgpu' : 'wasm';
   const run: Transcribe = async (audio) => {
     const out = await asr(audio, { language: 'portuguese', task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 });
     const text = Array.isArray(out) ? out.map((o) => o.text ?? '').join(' ') : ((out as { text?: string }).text ?? '');
@@ -69,7 +67,7 @@ export async function sttInfra(): Promise<{ wasmBytes: number; mjs: boolean; mod
   // Modelo Identity de poucos bytes criado pelo roteiro no perfil temporário. Passar pelo
   // AutoModel é essencial: só importar o .mjs não exercita o cache WASM do transformers.
   const { AutoModel, Tensor } = await sttRuntime();
-  const model = await AutoModel.from_pretrained('diretor-test-stt', { dtype: 'fp32', device: 'wasm' });
+  const model = await AutoModel.from_pretrained('diretor-test-stt', { ...STT_SESSION, dtype: 'fp32' });
   let inference = false;
   try {
     const result = await model({ input_ids: new Tensor('int64', [7n, 11n], [1, 2]) });
