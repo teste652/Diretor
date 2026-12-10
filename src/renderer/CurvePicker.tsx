@@ -3,8 +3,9 @@
 // dos Keyframes) e no ponto escolhido da tela Editar.
 
 import { useEffect, useRef, useState } from 'react';
-import { CURVE_Y_MAX, CURVE_Y_MIN, type Curve, type Easing } from '../core/model';
-import { ease as easeAt, handlesOf } from '../core/properties';
+import { CURVE_Y_MAX, CURVE_Y_MIN, type Clip, type Curve, type Easing } from '../core/model';
+import { ease as easeAt, handlesOf, keyframeSegment } from '../core/properties';
+import { run } from './ui';
 
 /** As curvas da galeria, na ordem em que aparecem. */
 export const CURVE_PRESETS: { ease: Easing; label: string; hint: string }[] = [
@@ -61,7 +62,7 @@ export function CurveIcon({ value, w = 60, h = 38 }: { value: EaseValue; w?: num
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
- * Editor da curva própria: o trecho vai do ponto (embaixo, à esquerda) ao seguinte (em cima, à direita).
+ * Editor da curva própria: o trecho vai do começo (embaixo, à esquerda) à chegada (em cima, à direita).
  * A bolinha do começo diz como a animação sai do ponto; a do fim, como chega no seguinte. Acima da linha
  * de cima passa do ponto; abaixo da de baixo, recua.
  */
@@ -134,7 +135,7 @@ export function CurveEditor({ value, onCommit }: { value: EaseValue; onCommit: (
         {handle(0)}
         {handle(1)}
       </svg>
-      <p className="hint">A curva vai do ponto (começo) até o próximo (fim). Arraste as bolinhas amarelas: a da esquerda muda o começo e a da direita a chegada. Acima da linha de cima a animação passa do ponto; abaixo da de baixo, recua.</p>
+      <p className="hint">Arraste as bolinhas amarelas para ajustar o trecho. A da esquerda muda o começo e a da direita muda a chegada. Acima da linha de cima a animação passa do ponto. Abaixo da linha de baixo, recua.</p>
     </div>
   );
 }
@@ -184,7 +185,7 @@ export function CurvePicker({
   }, [open, inline]);
   return (
     <div className="curve-picker" ref={box}>
-      <button className={`curve-btn ${open ? 'on' : ''}`} disabled={disabled} onClick={() => setOpen(!open)} data-testid="curve-picker" title="Curvas prontas e editar a curva">
+      <button className={`curve-btn ${open ? 'on' : ''}`} disabled={disabled} onClick={() => setOpen(!open)} data-testid="curve-picker" title={`Curva para ${scope}`}>
         <CurveIcon value={value} w={40} h={22} />
         <span>{EASE_LABEL[value.ease]}</span>
         <span className="caret">▾</span>
@@ -212,5 +213,25 @@ export function CurvePicker({
         </div>
       )}
     </div>
+  );
+}
+
+/** Edita a curva do trecho que o ponto selecionado inicia ou encerra. */
+export function SegmentCurvePicker({ clip, prop, keyframeId, up, inline }: { clip: Clip; prop: string; keyframeId: string; up?: boolean; inline?: boolean }) {
+  const segment = keyframeSegment(clip.props[prop]?.keyframes ?? [], keyframeId);
+  if (!segment) return <span className="hint">Sem trecho de animação.</span>;
+  const { from, direction } = segment;
+  const update = (change: { ease: Easing } | { curve: Curve }, label: string) =>
+    run([{ op: 'setKeyframe', clipId: clip.id, prop, keyframeId: from.id, t: from.t, v: from.v, ...change }], `Curva: ${label}`);
+  return (
+    <CurvePicker
+      key={`${segment.from.id}:${segment.to.id}`}
+      value={from}
+      up={up}
+      inline={inline}
+      scope={direction === 'incoming' ? 'o trecho desde o ponto anterior' : 'o trecho até o próximo ponto'}
+      onPick={(ease, label) => update({ ease }, label)}
+      onCurve={(curve) => update({ curve }, 'personalizada')}
+    />
   );
 }

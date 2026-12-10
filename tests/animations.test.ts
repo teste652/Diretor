@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { type Clip } from '../src/core/model';
+import { type Clip, type Curve } from '../src/core/model';
 import { ANIMATION_PRESETS, presetsFor } from '../src/core/operations';
-import { evalProp } from '../src/core/properties';
+import { bezier, evalProp } from '../src/core/properties';
 import { base, clip, fails, run } from './fixtures';
 
 const at = (c: Clip, prop: string, t: number) => evalProp(c.props[prop], t, prop === 'scale' || prop === 'opacity' ? 1 : 0);
@@ -108,6 +108,39 @@ describe('animações prontas da galeria', () => {
     expect(ANIMATION_PRESETS.filter((x) => !x.needs).every((x) => !!x.label)).toBe(true);
     expect(fails(p, [{ op: 'animate', clipId: 'c1', preset: 'enterLeft' }])).toContain('Legendas');
     expect(fails(p, [{ op: 'animate', clipId: 't1', preset: 'zigzag' as never }])).toContain('crossRight');
+  });
+
+  it('uma curva pedida prevalece no começo de cada trecho da animação pronta', () => {
+    const p = base();
+    const mild = clip(run(p, [{ op: 'animate', clipId: 't1', preset: 'enterLeft', duration: 1, ease: 'easeInOut' }]), 't1');
+    expect(mild.props.x.keyframes.map((k) => k.ease)).toEqual(['easeInOut', 'linear']);
+    expect(at(mild, 'x', 0.25)).toBeLessThan(-p.settings.width * 0.75);
+    expect(at(mild, 'x', 0.75)).toBeGreaterThan(-p.settings.width * 0.25);
+
+    const punch = (easing: 'hold' | undefined) => clip(run(p, [{ op: 'animate', clipId: 't1', preset: 'punch', ease: easing }]), 't1');
+    expect(punch(undefined).props.scale.keyframes.map((k) => k.ease)).toEqual(['easeOut', 'easeInOut', 'linear']);
+    const held = punch('hold');
+    expect(held.props.scale.keyframes.map((k) => k.ease)).toEqual(['hold', 'hold', 'linear']);
+    expect(at(held, 'scale', 0.1)).toBe(1);
+    expect(at(held, 'scale', 0.2)).toBeCloseTo(1.18);
+  });
+
+  it('uma Bézier pedida vira curva editável e preserva o grupo vizinho que começa no mesmo instante', () => {
+    const curve: Curve = [0.6, 0, 0.4, 1];
+    const p = run(base(), [
+      { op: 'animate', clipId: 't1', preset: 'exitRight', start: 1, duration: 1, ease: 'easeIn' },
+      { op: 'animate', clipId: 't1', preset: 'enterLeft', duration: 1, curve },
+    ]);
+    const c = clip(p, 't1');
+    expect(c.props.x.keyframes.filter((k) => k.group === 'entrada')).toEqual([
+      expect.objectContaining({ t: 0, ease: 'custom', curve }),
+      expect.objectContaining({ t: 1, ease: 'linear' }),
+    ]);
+    expect(c.props.x.keyframes.find((k) => k.group === 'saida' && k.t === 1)?.ease).toBe('easeIn');
+    near(at(c, 'x', 0.25), p.settings.width * (bezier(curve, 0.25) - 1));
+    near(at(c, 'x', 1), 0);
+    expect(fails(base(), [{ op: 'animate', clipId: 't1', preset: 'enterLeft', curve: [-1, 0, 0.4, 1] }])).toContain('x1 e x2 entre 0 e 1');
+    expect(fails(base(), [{ op: 'animate', clipId: 't1', preset: 'enterLeft', curve, ease: 'linear' }])).toContain("ease 'custom'");
   });
 });
 

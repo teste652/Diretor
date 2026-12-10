@@ -305,6 +305,23 @@ function isTimeSorted(kfs: Keyframe[]): boolean {
   return true;
 }
 
+/** Usa o trecho de saída quando o ponto o inicia, ou o de chegada no fim. */
+export function keyframeSegment(kfs: Keyframe[], id: string): { from: Keyframe; to: Keyframe; direction: 'incoming' | 'outgoing' } | undefined {
+  const ordered = isTimeSorted(kfs) ? kfs : sortedKeyframes(kfs);
+  const index = ordered.findIndex((k) => k.id === id);
+  if (index < 0) return undefined;
+  const time = ordered[index].t;
+  // No mesmo instante, a chegada termina no primeiro ponto e a saída começa no último.
+  let first = index;
+  let last = index;
+  while (first > 0 && ordered[first - 1].t === time) first--;
+  while (last + 1 < ordered.length && ordered[last + 1].t === time) last++;
+  if (last + 1 < ordered.length && (index === last || first === 0))
+    return { from: ordered[last], to: ordered[last + 1], direction: 'outgoing' };
+  if (first > 0) return { from: ordered[first - 1], to: ordered[first], direction: 'incoming' };
+  return undefined;
+}
+
 /**
  * Valor da propriedade no tempo `t` (segundos relativos ao início do clipe).
  * Num instante com mais de um ponto, vale o último da ordem canônica a partir

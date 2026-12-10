@@ -1,6 +1,6 @@
 import { colorSummary } from '../core/color/grade';
 import { useState } from 'react';
-import { type Clip, type Curve, type Easing, findClip, in3D, isLayer3DKind, type TextStyle } from '../core/model';
+import { type Clip, findClip, in3D, isLayer3DKind, type TextStyle } from '../core/model';
 import { fontWeight } from '../core/fonts';
 import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordChips } from './TextTemplates';
 import { type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
@@ -12,7 +12,7 @@ import { draftTime, session, useCompare, usePlayback, useSeamSelection, useSessi
 import { ColorField, NumberField, TextField, run } from './ui';
 import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
-import { CurvePicker } from './CurvePicker';
+import { SegmentCurvePicker } from './CurvePicker';
 import { AnimationGallery } from './AnimationGallery';
 
 const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Música', title: 'Título', caption: 'Legenda', image: 'Imagem', shape: 'Forma', camera: 'Câmera' };
@@ -408,10 +408,10 @@ function SelectedKeyframe({ clip: c }: { clip: Clip }) {
   const k = c.props[sel.prop]?.keyframes.find((x) => x.id === sel.keyframeId);
   if (!k) return null;
   const d = propDef(sel.prop);
-  const upd = (patch: Partial<{ t: number; v: number; ease: Easing; curve: Curve }>, label = 'Editar ponto') =>
-    run([{ op: 'setKeyframe', clipId: c.id, prop: sel.prop, keyframeId: k.id, t: patch.t ?? k.t, v: patch.v ?? k.v, ...(patch.curve ? { curve: patch.curve } : { ease: patch.ease ?? k.ease }) }], label);
+  const upd = (patch: Partial<{ t: number; v: number }>) =>
+    run([{ op: 'setKeyframe', clipId: c.id, prop: sel.prop, keyframeId: k.id, t: patch.t ?? k.t, v: patch.v ?? k.v }], 'Editar ponto');
   return (
-    <div className="card" style={{ margin: '10px 0' }}>
+    <div className="card" style={{ margin: '10px 0' }} data-testid="inspector-keyframe">
       <strong>Ponto selecionado</strong> <span className="hint">({propsForKind(c.kind).find((d) => d.name === sel.prop)?.label})</span>
       <div className="field">
         <label>Tempo (s)</label>
@@ -423,13 +423,7 @@ function SelectedKeyframe({ clip: c }: { clip: Clip }) {
       </div>
       <div className="field curve-field">
         <label>Curva</label>
-        <CurvePicker
-          value={k}
-          inline
-          scope="este ponto (até o próximo)"
-          onPick={(ease, label) => upd({ ease }, `Curva: ${label}`)}
-          onCurve={(curve) => upd({ curve }, 'Curva: personalizada')}
-        />
+        <SegmentCurvePicker clip={c} prop={sel.prop} keyframeId={k.id} inline />
       </div>
       <button className="btn danger" onClick={() => run([{ op: 'removeKeyframe', clipId: c.id, prop: sel.prop, keyframeId: k.id }], 'Remover ponto')}>
         Remover ponto

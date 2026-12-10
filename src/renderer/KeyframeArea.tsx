@@ -6,7 +6,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { type Clip, findClip } from '../core/model';
 import { propDef } from '../core/properties';
-import { CurvePicker } from './CurvePicker';
+import { SegmentCurvePicker } from './CurvePicker';
 import { fmtTime, playback, session, usePlayback, useSession } from './store';
 import { Icon, NumberField, run } from './ui';
 
@@ -69,9 +69,11 @@ export function KeyframeArea() {
         <div className="empty">Este clipe ainda não tem pontos: use o losango ◆ ao lado de uma propriedade (em Propriedades) ou uma animação pronta.</div>
       ) : (
         <>
-          {rows.map(([prop, ap]) => (
-            <Row key={prop} clip={c} prop={prop} kfs={ap.keyframes} time={pb.time} drag={drag} setDrag={setDrag} />
-          ))}
+          <div className="kf-area-rows">
+            {rows.map(([prop, ap]) => (
+              <Row key={prop} clip={c} prop={prop} kfs={ap.keyframes} time={pb.time} drag={drag} setDrag={setDrag} />
+            ))}
+          </div>
           <SelectedPoint clip={c} />
         </>
       )}
@@ -162,13 +164,7 @@ function SelectedPoint({ clip: c }: { clip: Clip }) {
       <label>
         Valor <NumberField value={k.v} min={d?.min} max={d?.max} step={d?.step ?? 0.1} onCommit={(v) => upd({ v })} testId="kf-area-value" />
       </label>
-      <CurvePicker
-        value={k}
-        up
-        scope="este ponto (até o próximo)"
-        onPick={(ease, label) => run([{ op: 'setKeyframe', clipId: c.id, prop: sel.prop, keyframeId: k.id, t: k.t, v: k.v, ease }], `Curva: ${label}`)}
-        onCurve={(curve) => run([{ op: 'setKeyframe', clipId: c.id, prop: sel.prop, keyframeId: k.id, t: k.t, v: k.v, curve }], 'Curva: personalizada')}
-      />
+      <SegmentCurvePicker clip={c} prop={sel.prop} keyframeId={k.id} up />
       <button
         className="btn ghost icon"
         title="Remover este ponto (Delete)"

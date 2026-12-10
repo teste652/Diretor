@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- O painel mostra a curva do trecho que a animação usa. Selecionar o último keyframe mostra e permite editar a curva de chegada em Propriedades, na área de keyframes e na tela Motion 3D.
+- Os pedidos de animação por IA podem substituir a curva de uma animação pronta, inclusive com uma curva de Bézier própria. O editor grava a curva nos keyframes que controlam cada trecho.
+
+## 0.1.84 — Chat do Codex e FPS da linha do tempo
+
 - Corrigido o envio de texto na aba Codex em versões que rejeitam a opção `view_image`. O Diretor usa a instalação mais recente encontrada e consulta o catálogo de modelos do Codex local. Se a seleção anterior não estiver no catálogo atual, o painel volta ao padrão.
 - Adicionado o seletor de **30 ou 60 FPS** ao lado do zoom da linha do tempo. A taxa escolhida fica salva no projeto e continua valendo quando um vídeo é importado.
 
