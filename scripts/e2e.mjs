@@ -2708,11 +2708,11 @@ check(
   `${tiles} curvas · ${JSON.stringify(custom)} · depois de desfazer ${curveUndone}`,
 );
 await page.keyboard.press('Escape');
-// Na vista Curvas, o ponto escolhido mostra as alças do trecho até o seguinte; arrastar muda só a curva dele.
+// Na vista Curvas, o ponto final mostra e edita as alças do trecho de chegada.
 await page.click('[data-testid=keys-curves]');
 await ev((id) => {
   const c = window.__diretor.session.view.clips.find((x) => x.id === id);
-  window.__diretor.session.setSelection({ clipIds: [id], keyframe: { clipId: id, prop: 'rotY', keyframeId: c.props.rotY.keyframes[0].id } });
+  window.__diretor.session.setSelection({ clipIds: [id], keyframe: { clipId: id, prop: 'rotY', keyframeId: c.props.rotY.keyframes[1].id } });
 }, textId);
 await page.waitForTimeout(150);
 const ch = await page.locator('[data-testid=curve-key-handle-end]').boundingBox().catch(() => null);
@@ -2729,7 +2729,7 @@ const segCurve = await ev((id) => {
 }, textId);
 await shot('motion-curvas-alcas');
 check(
-  'na vista Curvas, as alças do ponto escolhido mudam só a curva dele',
+  'na vista Curvas, as alças do ponto final mudam só a curva de chegada',
   !!ch && segCurve.rotY[0][0] === 'custom' && !!segCurve.rotY[0][1] && segCurve.rotY[1][0] === 'spring' && segCurve.others.every((e) => e === 'spring'),
   JSON.stringify(segCurve),
 );
@@ -3638,7 +3638,7 @@ dropIfOk(pedacos, pedOk);
     s.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'kf_e2e', start: 0, duration: 3, text: 'KF' } }]);
     s.dispatch([
       { op: 'setKeyframe', clipId: 'kf_e2e', prop: 'y', t: 0, v: -200, ease: 'easeInOut' },
-      { op: 'setKeyframe', clipId: 'kf_e2e', prop: 'y', t: 1, v: 0, ease: 'easeInOut' },
+      { op: 'setKeyframe', clipId: 'kf_e2e', prop: 'y', t: 1, v: 0, ease: 'linear' },
     ]);
     s.setSelection({ clipIds: ['kf_e2e'] });
     return s.project.clips.find((c) => c.id === 'kf_e2e').props.y.keyframes.map((k) => k.id);
@@ -3650,12 +3650,24 @@ dropIfOk(pedacos, pedOk);
   check('Alt+K abre a área de keyframes com os pontos do clipe', (await page.locator('[data-testid=kf-area-key]').count()) === 2);
   await page.keyboard.press('Escape');
   check('Esc fecha a área de keyframes', !(await page.locator('[data-testid=kf-area]').isVisible()));
-  await page.locator('.kf').first().click({ button: 'right' });
+  await page.locator('.kf').last().click({ button: 'right' });
   await page.waitForSelector('[data-testid=kf-menu]');
   await page.click('[data-testid=kf-menu-edit]');
   await page.waitForSelector('[data-testid=kf-area-selected]');
   const selKf = await ev(() => window.__diretor.session.selection.keyframe?.keyframeId ?? null);
-  check('botão direito no losango → Editar keyframe abre a área naquele ponto', kfIds.includes(selKf), String(selKf));
+  check('botão direito no losango → Editar keyframe abre a área no último ponto', selKf === kfIds[1], String(selKf));
+  const inspectorCurve = page.getByTestId('inspector-keyframe').getByTestId('curve-picker');
+  const areaCurve = page.getByTestId('kf-area-selected').getByTestId('curve-picker');
+  const shownAtEnd = await Promise.all([inspectorCurve.textContent(), areaCurve.textContent()]);
+  await areaCurve.click();
+  await page.getByTestId('kf-area').getByTestId('ease-easeOut').click();
+  const afterCurveEdit = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'kf_e2e').props.y.keyframes.map((k) => [k.id, k.t, k.v, k.ease]));
+  check(
+    'o ponto final mostra Suave (S) nos dois painéis e edita a curva de chegada do trecho',
+    shownAtEnd.every((s) => s?.includes('Suave (S)')) && JSON.stringify(afterCurveEdit) === JSON.stringify([[kfIds[0], 0, -200, 'easeOut'], [kfIds[1], 1, 0, 'linear']]),
+    JSON.stringify({ shownAtEnd, afterCurveEdit }),
+  );
+  await areaCurve.click();
   const vField = page.locator('[data-testid=kf-area-value]');
   await vField.fill('-150');
   await vField.press('Enter');

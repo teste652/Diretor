@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { compactClip } from '../src/core/api';
 import { type Easing, EASINGS, parseProject } from '../src/core/model';
-import { CURVE_POINTS, bezier, ease, elastic, evalProp, handlesOf } from '../src/core/properties';
+import { CURVE_POINTS, bezier, ease, elastic, evalProp, handlesOf, keyframeSegment } from '../src/core/properties';
 import { rangeSignature } from '../src/core/renderCache';
 import { base, clip, fails, run } from './fixtures';
 
@@ -9,6 +9,29 @@ const near = (a: number, b: number, tol = 1e-6) => expect(Math.abs(a - b)).toBeL
 const sample = (f: (x: number) => number, n = 200) => Array.from({ length: n + 1 }, (_, i) => f(i / n));
 
 describe('curvas de keyframe', () => {
+  it('mostra no último ponto a curva que o movimento realmente usa', () => {
+    const p = run(base(), [
+      { op: 'setKeyframe', clipId: 't1', prop: 'x', t: 0, v: 0, ease: 'easeInOut', keyframeId: 'from' },
+      { op: 'setKeyframe', clipId: 't1', prop: 'x', t: 2, v: 100, ease: 'linear', keyframeId: 'to' },
+    ]);
+    const ap = clip(p, 't1').props.x;
+    const arrival = keyframeSegment(ap.keyframes, 'to');
+    expect(arrival).toMatchObject({ from: { id: 'from', ease: 'easeInOut' }, to: { id: 'to' }, direction: 'incoming' });
+    expect(evalProp(ap, 0.5, 0)).toBeLessThan(25);
+    expect(keyframeSegment([ap.keyframes[1]], 'to')).toBeUndefined();
+  });
+
+  it('distingue a chegada e a saída de dois grupos no mesmo instante', () => {
+    const keys = [
+      { id: 'a0', t: 0, v: 0, ease: 'easeInOut', group: 'entrada' },
+      { id: 'a1', t: 1, v: 10, ease: 'linear', group: 'entrada' },
+      { id: 'b0', t: 1, v: 20, ease: 'bounce', group: 'saida' },
+      { id: 'b1', t: 2, v: 30, ease: 'linear', group: 'saida' },
+    ] as const;
+    expect(keyframeSegment([...keys], 'a1')).toMatchObject({ from: { id: 'a0' }, to: { id: 'a1' }, direction: 'incoming' });
+    expect(keyframeSegment([...keys], 'b0')).toMatchObject({ from: { id: 'b0' }, to: { id: 'b1' }, direction: 'outgoing' });
+  });
+
   it('a Bézier é a do cubic-bezier do CSS', () => {
     // "ease" do CSS em 50% do tempo dá ~80,2% do caminho.
     near(bezier([0.25, 0.1, 0.25, 1], 0.5), 0.8024, 1e-3);

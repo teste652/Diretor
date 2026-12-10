@@ -408,6 +408,7 @@ export type Op =
       start?: number;
       duration?: number;
       ease?: Easing;
+      curve?: Curve;
       group?: string;
     };
 
@@ -478,7 +479,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   pasteEffects: ['clipId', 'from'],
   styleCaptions: ['clipIds', 'preset', 'style'],
   addTemplate: ['template', 'at', 'id', 'text', 'text2', 'from', 'to', 'decimals', 'accent', 'duration'],
-  animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'group'],
+  animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'curve', 'group'],
 };
 
 function err(index: number, op: string, code: OpError['code'], message: string): OpError {
@@ -669,8 +670,12 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     if (g === undefined && !required) return;
     if (!isStr(g) || !g.trim() || g.length > 40) push('invalid_param', 'group deve ser um nome (texto não vazio, até 40 caracteres).');
   };
-  const checkEase = (ez: unknown) => {
+  const checkEase = (ez: unknown, curve: unknown, keepCustom = false) => {
     if (ez !== undefined && !EASINGS.includes(ez as Easing)) push('invalid_param', `ease: ${EASINGS.join(', ')}.`);
+    if (curve !== undefined) {
+      if (!isCurve(curve)) push('invalid_param', 'curve deve ser [x1, y1, x2, y2], com x1 e x2 entre 0 e 1 e y1 e y2 entre −1 e 2.');
+      if (ez !== undefined && ez !== 'custom') push('invalid_param', "curve só vale com ease 'custom' (ou sem ease).");
+    } else if (ez === 'custom' && !keepCustom) push('invalid_param', "ease 'custom' precisa de curve [x1, y1, x2, y2].");
   };
   switch (o.op) {
     case 'addMedia': {
@@ -923,12 +928,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (!isNum(o.t) || (!unchangedT && (o.t < -EPS || o.t > c.duration + EPS)))
           push('out_of_range', `t (relativo ao clipe) deve ficar entre 0 e ${c.duration.toFixed(3)}s.`);
         if (o.keyframeId !== undefined && (!isStr(o.keyframeId) || !o.keyframeId)) push('invalid_param', 'keyframeId deve ser um texto.');
-        checkEase(o.ease);
-        if (o.curve !== undefined) {
-          if (!isCurve(o.curve)) push('invalid_param', 'curve deve ser [x1, y1, x2, y2], com x1 e x2 entre 0 e 1 e y1 e y2 entre −1 e 2.');
-          if (o.ease !== undefined && o.ease !== 'custom') push('invalid_param', "curve só vale com ease 'custom' (ou sem ease).");
-        } else if (o.ease === 'custom' && !(existing?.ease === 'custom' && existing.curve))
-          push('invalid_param', "ease 'custom' precisa de curve [x1, y1, x2, y2].");
+        checkEase(o.ease, o.curve, existing?.ease === 'custom' && !!existing.curve);
         checkGroup(o.group, false);
       }
       if (o.op === 'removeKeyframe' && !c.props[o.prop]?.keyframes.some((k) => k.id === o.keyframeId))
@@ -963,8 +963,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           if (r.duration <= 0 || r.start < -EPS || r.end > c.duration + EPS)
             push('out_of_range', `A animação precisa caber no clipe (0 a ${c.duration.toFixed(3)}s).`);
         }
-        checkEase(o.ease);
-        if (o.ease === 'custom') push('invalid_param', "animate não aceita ease 'custom': use uma curva pronta e depois setKeyframe com curve.");
+        checkEase(o.ease, o.curve);
         checkGroup(o.group, false);
       }
       break;
@@ -1460,8 +1459,8 @@ export function expandOp(p: Project, o: Op): Op[] {
   // As da máscara têm grupos próprios: abrir a máscara e entrar (aparecer, subir...) podem andar juntos.
   const maskish = pr.needs === 'mask';
   const group = o.group ?? (kind === 'in' ? (maskish ? 'mascara-entrada' : 'entrada') : kind === 'out' ? (maskish ? 'mascara-saida' : 'saida') : o.preset);
-  const easeIn: Easing = o.ease ?? pr.ease ?? 'easeOut';
-  const easeOut: Easing = o.ease ?? pr.ease ?? 'easeIn';
+  const easeIn: Easing = pr.ease ?? 'easeOut';
+  const easeOut: Easing = pr.ease ?? 'easeIn';
   /**
    * Valor-base de cada propriedade, sem o próprio grupo (reaplicar é idempotente).
    * Entrada: o valor onde ela termina; saída: onde ela começa; zoom do clipe
@@ -1684,6 +1683,20 @@ export function expandOp(p: Project, o: Op): Op[] {
       kf('rotY', start, base('rotY') - 20, easeIn);
       kf('rotY', end, base('rotY') + 20, 'linear');
       break;
+  }
+  if (o.ease !== undefined || o.curve) {
+    // Cada propriedade gera pontos em ordem de tempo. A curva pertence aos trechos
+    // internos do preset, por isso o último ponto de cada propriedade fica como veio.
+    const seenProps = new Set<string>();
+    for (let i = ops.length - 1; i >= 0; i--) {
+      const op = ops[i];
+      if (op.op !== 'setKeyframe') continue;
+      if (seenProps.has(op.prop)) {
+        op.ease = o.curve ? 'custom' : o.ease;
+        if (o.curve) op.curve = [...o.curve];
+      }
+      seenProps.add(op.prop);
+    }
   }
   return ops;
 }
