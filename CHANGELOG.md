@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- A IA do chat agora busca fotos na internet sozinha: peça "põe uma foto de barbearia escura no segundo 3" e ela procura em bancos de imagens gratuitos, baixa para Imagens/Diretor, importa na Mídia e propõe a imagem na linha do tempo. Sem configurar nada, a busca usa o Openverse (imagens de licença aberta, já filtradas para uso comercial e modificação; a IA repassa o crédito quando a licença pede). Com uma chave gratuita do Pexels, colada na nova seção "Fotos para a IA" da tela Mídia e Baixar, as fotos vêm do Pexels (uso livre, sem crédito obrigatório). A chave fica salva só neste computador.
 - **Ctrl+(−)** e **Ctrl+(+)** agora dão zoom na linha do tempo, como − e + sozinhos. Antes, o Electron dava zoom na página inteira, encolhendo o editor (a prévia parecia crescer) e guardando esse estado. **Ctrl+0** volta a tela ao tamanho normal, e abrir o Diretor também desfaz um encolhimento que tenha ficado de antes.
 - Arraste uma caixa na área vazia da linha do tempo ou use Ctrl/Shift + clique para selecionar vários clipes. Delete e a lixeira apagam os clipes selecionados numa edição que pode ser desfeita.
 - Uma linha acompanha o mouse sobre a timeline. Clique na régua, em um clipe ou em uma área vazia para levar a agulha e a prévia até aquela posição.

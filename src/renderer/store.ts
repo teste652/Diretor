@@ -15,6 +15,7 @@ try {
   const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null');
   session.updateSettings({
     ...(saved && typeof saved.economy === 'boolean' ? { economy: saved.economy } : {}),
+    ...(saved && typeof saved.pexelsKey === 'string' ? { pexelsKey: saved.pexelsKey } : {}),
     autoApply: saved && typeof saved.autoApply === 'boolean' ? saved.autoApply : true,
   });
 } catch {
