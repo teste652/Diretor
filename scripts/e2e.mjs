@@ -208,6 +208,62 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     }, project);
   }
 }
+{
+  const original = await ev(() => window.__diretor.session.project);
+  const preview = page.getByTestId('preview-panel');
+  try {
+    await ev(() => {
+      const { session, playback } = window.__diretor;
+      session.dispatch([
+        { op: 'addClip', clip: { kind: 'title', id: 'previa-cheia', text: 'Prévia em tela cheia', start: 0, duration: 30 } },
+        { op: 'setKeyframe', clipId: 'previa-cheia', prop: 'x', t: 12, v: 0 },
+      ], 'Preparar prévia');
+      const keyframeId = session.project.clips.find((clip) => clip.id === 'previa-cheia').props.x.keyframes[0].id;
+      session.setSelection({ clipIds: ['previa-cheia'], keyframe: { clipId: 'previa-cheia', prop: 'x', keyframeId } });
+      playback.seek(12);
+    });
+    await page.locator('.timeline .kf.sel').waitFor();
+    const geometry = await ev(() => {
+      const clip = document.querySelector('[data-clip="previa-cheia"]');
+      const a = clip.getBoundingClientRect();
+      const b = document.querySelector('.timeline .kf.sel').getBoundingClientRect();
+      return { offset: Math.abs((a.top + a.bottom - b.top - b.bottom) / 2), family: getComputedStyle(clip.querySelector('.label')).fontFamily };
+    });
+    check('o keyframe fica no centro da altura do clipe e a timeline usa Montserrat', geometry.offset < 1 && geometry.family.startsWith('Montserrat'), JSON.stringify(geometry));
+
+    await page.getByTestId('preview-fullscreen-enter').click();
+    await page.waitForFunction(() => document.fullscreenElement?.matches('[data-testid=preview-panel]'));
+    const getTime = () => ev(() => window.__diretor.playback.get().time);
+    await page.getByTestId('preview-fullscreen-forward').click();
+    const forwarded = await getTime();
+    await page.getByTestId('preview-fullscreen-back').click();
+    const rewound = await getTime();
+    await page.getByTestId('preview-fullscreen-seek').click({ position: { x: 7, y: 6 } });
+    const scrubbed = await getTime();
+    await page.getByTestId('preview-fullscreen-play').click();
+    await page.waitForFunction(() => window.__diretor.playback.get().playing);
+    await page.getByTestId('preview-fullscreen-play').click();
+    await page.waitForFunction(() => !window.__diretor.playback.get().playing);
+    await page.keyboard.press('s');
+    await page.waitForFunction(() => !document.fullscreenElement);
+    const editorTime = await getTime();
+    await page.keyboard.press('f');
+    await page.waitForFunction(() => document.fullscreenElement?.matches('[data-testid=preview-panel]'));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.fullscreenElement);
+    check('prévia em tela cheia funciona pelo botão e F, com barra, saltos de 10 s e saídas por S e Esc',
+      forwarded === 22 && rewound === 12 && scrubbed < 2 && editorTime < 3 &&
+      (await preview.isVisible()) && (await page.locator('.timeline').isVisible()),
+      JSON.stringify({ forwarded, rewound, scrubbed, editorTime }));
+  } finally {
+    await ev(async (project) => {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      window.__diretor.session.load(project, null);
+      window.__diretor.playback.set({ playing: false });
+      window.__diretor.playback.seek(0);
+    }, original);
+  }
+}
 await ev(() => window.__diretor.session.updateSettings({ autoApply: false }));
 
 const info = await ev(() => window.diretor.appInfo());
@@ -276,7 +332,7 @@ if (claudeDirs.length) {
     (await filePreview.evaluate((el) => el.videoWidth)) === 1280 &&
       (await ev(() => window.__diretor.session.project.clips.length)) === 0,
   );
-  await media.getByRole('button', { name: 'Adicionar à linha do tempo' }).click();
+  await media.getByTestId('media-add-to-timeline').click();
   await filePreview.waitFor({ state: 'detached' });
 }
 await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
@@ -3244,7 +3300,7 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
-// ---------- Atalhos (tela Editar): Ctrl+D, F (congelar), ↑/↓, Ctrl+C/V, Q, Ctrl+Z, Ctrl+A e o cartão "?" ----------
+// ---------- Atalhos (tela Editar): Ctrl+D, Shift+F (congelar), ↑/↓, Ctrl+C/V, Q, Ctrl+Z, Ctrl+A e o cartão "?" ----------
 // O vídeo do contador (testsrc2, 6 s) sozinho num projeto 1280x720: tudo pelo teclado, como no Premiere e no DaVinci.
 await ev(() => {
   const d = window.__diretor;
@@ -3270,8 +3326,8 @@ await keyAt('Control+d', 2);
 const kd = await vids();
 check('Ctrl+D corta o vídeo na agulha', JSON.stringify(kd) === JSON.stringify([[0, 2, 0, false], [2, 4, 2, false]]), JSON.stringify(kd));
 
-// F no segundo 1: 3 s do quadro 30 entram ali e empurram o resto (o vídeo continua do quadro 30 depois deles).
-await keyAt('f', 1);
+// Shift+F no segundo 1: 3 s do quadro 30 entram ali e empurram o resto (o vídeo continua do quadro 30 depois deles).
+await keyAt('Shift+f', 1);
 const kf = await vids();
 const kfSel = await ev(() => {
   const s = window.__diretor.session;
@@ -3279,7 +3335,7 @@ const kfSel = await ev(() => {
   return { sel: s.selection.clipIds[0] === f?.id, muted: f?.muted, time: window.__diretor.playback.get().time, striped: !!document.querySelector('.clip.video.freeze') };
 });
 check(
-  'F congela o quadro da agulha por 3 s (sem som), empurra o resto e escolhe o quadro parado',
+  'Shift+F congela o quadro da agulha por 3 s (sem som), empurra o resto e escolhe o quadro parado',
   JSON.stringify(kf) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 1, 1, false], [5, 4, 2, false]]) && kfSel.sel && kfSel.muted && kfSel.time === 1 && kfSel.striped,
   `${JSON.stringify(kf)} · ${JSON.stringify(kfSel)}`,
 );

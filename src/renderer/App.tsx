@@ -19,6 +19,7 @@ import { MediaPage } from './MediaPage';
 import { LeftPanel, importPaths } from './MediaPanel';
 import { PAGES, pages, usePage } from './pages';
 import { compareCompositors, Preview, previewPool, previewSettled, previewState, togglePlay } from './Preview';
+import { isPreviewFullscreen } from './FullscreenPreview';
 import { renderCache } from './renderCache';
 import { marks, playback, session, setCompare, useSeamSelection, useSession } from './store';
 import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtPlayhead, Timeline } from './Timeline';
@@ -92,6 +93,7 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   // Com Shift, o trecho marcado (antes do Delete comum, que tira o clipe selecionado).
   if (e.key === 'Delete' || e.key === 'Backspace') return e.shiftKey ? deleteMarkedRange() : deleteSelectedKeyframeOrClip(), true;
   if (e.shiftKey && key === 'z') return zoomTimeline('fit'), true;
+  if (e.shiftKey && key === 'f') return freezeAtPlayhead(), true;
   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') return nudge((e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 : 1 / fps)), true;
   if (e.key === 'ArrowUp' || e.key === 'ArrowDown') return jumpEdit(e.key === 'ArrowUp' ? -1 : 1), true;
   if (e.key === 'Home') return playback.seek(0), true;
@@ -105,7 +107,6 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   if (key === 'o') return setCompare(false), marks.set(withOut(marks.get(), playback.get().time)), true;
   if (key === 'q') return trimToPlayhead('start'), true;
   if (key === 'w') return trimToPlayhead('end'), true;
-  if (key === 'f') return freezeAtPlayhead(), true;
   // T: a galeria de títulos prontos (de novo fecha).
   if (key === 't') return titleGallery.toggle(), true;
   // J, K e L: voltar 1 s, pausar e tocar.
@@ -165,7 +166,7 @@ export function App() {
   useEffect(() => {
     let dictatePending = false;
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || isPreviewFullscreen()) return;
       const el = e.target as HTMLElement;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();

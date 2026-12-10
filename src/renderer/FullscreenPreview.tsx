@@ -1,0 +1,129 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { pages } from './pages';
+import { fmtTime } from './store';
+import { isTextEntry } from './timelineLogic';
+import { Icon, showToast } from './ui';
+import './fullscreen-preview.css';
+
+const JUMP_SECONDS = 10;
+
+export function isPreviewFullscreen(): boolean {
+  return document.fullscreenElement?.matches('.preview') ?? false;
+}
+
+export function usePreviewFullscreen(togglePlayback: () => void, jump: (delta: number) => void) {
+  const panel = useRef<HTMLDivElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const pending = useRef(false);
+  const [fullscreen, setFullscreen] = useState(false);
+
+  const enter = useCallback(async () => {
+    const target = panel.current;
+    if (!target || pending.current || document.fullscreenElement) return;
+    previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    pending.current = true;
+    try {
+      await target.requestFullscreen();
+    } catch {
+      showToast('Não consegui abrir a prévia em tela cheia.', true);
+    } finally {
+      pending.current = false;
+    }
+  }, []);
+
+  const exit = useCallback(() => {
+    if (document.fullscreenElement === panel.current) void document.exitFullscreen().catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    let wasFullscreen = false;
+    const onChange = () => {
+      const active = document.fullscreenElement === panel.current;
+      setFullscreen(active);
+      if (active) panel.current?.focus({ preventScroll: true });
+      else if (wasFullscreen) {
+        const focus = previousFocus.current;
+        previousFocus.current = null;
+        requestAnimationFrame(() => focus?.focus({ preventScroll: true }));
+      }
+      wasFullscreen = active;
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const key = e.key.toLowerCase();
+      if (!isPreviewFullscreen()) {
+        if (key !== 'f' || e.repeat || pages.get() !== 'editar' || isTextEntry(e.target as HTMLElement | null)) return;
+        e.preventDefault();
+        void enter();
+        return;
+      }
+      if (key === 'escape' || key === 's') exit();
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') jump(e.key === 'ArrowLeft' ? -JUMP_SECONDS : JUMP_SECONDS);
+      else if (e.code === 'Space' && !(e.target instanceof HTMLElement && e.target.closest('button, input'))) togglePlayback();
+      else return;
+      // Em tela cheia, Escape sai da prévia antes de chegar ao vídeo de Mídia.
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [enter, exit, jump, togglePlayback]);
+
+  return { panel, fullscreen, enter, exit };
+}
+
+export function FullscreenButton({ source, exit, onClick }: { source?: boolean; exit?: boolean; onClick: () => void }) {
+  const label = exit ? 'Sair da tela cheia (Esc ou S)' : 'Tela cheia (F)';
+  return (
+    <button type="button" className="btn ghost icon fullscreen-button" title={label} aria-label={label}
+      aria-keyshortcuts={exit ? 'Escape S' : 'F'}
+      data-testid={exit ? 'preview-fullscreen-exit' : source ? 'source-fullscreen-enter' : 'preview-fullscreen-enter'}
+      onClick={onClick}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={exit ? 'M9 3v6H3m18 0h-6V3m0 18v-6h6M3 15h6v6' : 'M9 3H3v6m12-6h6v6m0 6v6h-6m-6 0H3v-6'} />
+      </svg>
+    </button>
+  );
+}
+
+interface FullscreenTransportProps {
+  time: number;
+  duration: number;
+  end: number;
+  fps: number;
+  playing: boolean;
+  seek: (time: number) => void;
+  togglePlayback: () => void;
+  jump: (delta: number) => void;
+  exit: () => void;
+}
+
+export function FullscreenTransport({ time, duration, end, fps, playing, seek, togglePlayback, jump, exit }: FullscreenTransportProps) {
+  const playLabel = playing ? 'Pausar (Espaço)' : 'Reproduzir (Espaço)';
+  return (
+    <div className="fullscreen-transport" aria-label="Controles da prévia em tela cheia">
+      {duration > 0 && (
+        <>
+          <input type="range" min={0} max={end} step="any" value={Math.min(end, time)}
+            aria-label="Posição da reprodução" aria-valuetext={fmtTime(time, fps)} data-testid="preview-fullscreen-seek"
+            onChange={(e) => seek(e.currentTarget.valueAsNumber)} />
+          <div className="fullscreen-playback">
+            <button type="button" className="btn ghost fullscreen-skip" title="Voltar 10 segundos (←)"
+              aria-label="Voltar 10 segundos" data-testid="preview-fullscreen-back" onClick={() => jump(-JUMP_SECONDS)}>−10 s</button>
+            <button type="button" className="btn ghost icon" title={playLabel} aria-label={playLabel}
+              data-testid="preview-fullscreen-play" onClick={togglePlayback}>{playing ? Icon.pause : Icon.play}</button>
+            <button type="button" className="btn ghost fullscreen-skip" title="Avançar 10 segundos (→)"
+              aria-label="Avançar 10 segundos" data-testid="preview-fullscreen-forward" onClick={() => jump(JUMP_SECONDS)}>+10 s</button>
+            <span className="time" aria-label="Tempo atual e duração">{fmtTime(time, fps)} / {fmtTime(duration, fps)}</span>
+          </div>
+        </>
+      )}
+      <FullscreenButton exit onClick={exit} />
+    </div>
+  );
+}

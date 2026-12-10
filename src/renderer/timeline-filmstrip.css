@@ -1,0 +1,29 @@
+.timeline-filmstrip {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.66;
+}
+
+.timeline-filmstrip img {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  object-fit: cover;
+  border-right: 1px solid rgb(12 33 31 / 45%);
+}
+
+.timeline-filmstrip:has(> img)::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: linear-gradient(90deg, rgb(19 46 43 / 96%), rgb(19 46 43 / 78%) 110px, rgb(19 46 43 / 16%) 250px);
+}
+
+.clip.video:has(> .timeline-filmstrip) > .label {
+  position: relative;
+  text-shadow: 0 1px 3px #121717;
+}
+
+.clip.video:has(> .timeline-filmstrip) > .handle { z-index: 1; }
