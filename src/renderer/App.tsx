@@ -132,6 +132,17 @@ export function App() {
   // Prévia leve: pede os proxies dos vídeos do projeto (e de cada vídeo que entrar).
   useEffect(() => initProxies(), []);
   useEffect(() => initWaves(), []);
+  // Ctrl+(+) e Ctrl+(−) também dão zoom na linha do tempo, como + e − sozinhos. O processo principal
+  // intercepta essas teclas (senão o menu padrão do Electron daria zoom na página inteira) e avisa aqui;
+  // o Ctrl+0, que volta a página ao tamanho normal, ele resolve sozinho.
+  useEffect(
+    () =>
+      window.diretor?.onZoomKey((dir) => {
+        if (pages.get() !== 'editar' || isTextEntry(document.activeElement as HTMLInputElement | null)) return;
+        zoomTimeline(dir);
+      }),
+    [],
+  );
   // Fora das telas de edição e de áudio, o vídeo não fica tocando escondido.
   useEffect(() => {
     if (page !== 'editar' && page !== 'audio' && page !== 'motion' && playback.get().playing) playback.set({ playing: false });

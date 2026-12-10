@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Ctrl+(−)** e **Ctrl+(+)** agora dão zoom na linha do tempo, como − e + sozinhos. Antes, o Electron dava zoom na página inteira, encolhendo o editor (a prévia parecia crescer) e guardando esse estado. **Ctrl+0** volta a tela ao tamanho normal, e abrir o Diretor também desfaz um encolhimento que tenha ficado de antes.
 - Arraste uma caixa na área vazia da linha do tempo ou use Ctrl/Shift + clique para selecionar vários clipes. Delete e a lixeira apagam os clipes selecionados numa edição que pode ser desfeita.
 - Uma linha acompanha o mouse sobre a timeline. Clique na régua, em um clipe ou em uma área vazia para levar a agulha e a prévia até aquela posição.
 - Vídeos importados pela biblioteca ficam em Mídia. Clique na miniatura para assistir à fonte e use **Adicionar à linha do tempo** para colocar o vídeo no fim da faixa de vídeo.

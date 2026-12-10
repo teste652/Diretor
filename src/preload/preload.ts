@@ -51,6 +51,14 @@ const api = {
   appInfo: (): Promise<{ version: string; packaged: boolean; ffmpeg: string; mcp: McpEntry; bridgeFile: string; platform: string }> => ipcRenderer.invoke('app:info'),
   /** Encaixa o Diretor à esquerda no monitor atual, se a área útil couber na janela mínima. */
   dockWindowLeft: (): Promise<boolean> => ipcRenderer.invoke('window:dockLeft'),
+  /** Ctrl+(+) e Ctrl+(−): o processo principal intercepta (senão o menu padrão do Electron daria zoom na página inteira) e avisa aqui. */
+  onZoomKey: (fn: (dir: 'in' | 'out') => void) => {
+    const h = (_e: unknown, dir: 'in' | 'out') => fn(dir);
+    ipcRenderer.on('window:zoomKey', h);
+    return () => {
+      ipcRenderer.removeListener('window:zoomKey', h);
+    };
+  },
   /** fresh: conferir agora se o Claude Desktop está aberto, sem usar a resposta dos últimos segundos. */
   claudeStatus: (fresh?: boolean): Promise<{ configs: ConfigState[]; serverFound: boolean; claudeRunning: boolean | null }> =>
     ipcRenderer.invoke('claude:status', fresh === true),
