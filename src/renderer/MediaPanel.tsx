@@ -94,7 +94,17 @@ async function addVideo(media: MediaItem) {
   const current = session.project;
   if (session.loads !== opened || !current.media.some((item) => item.id === media.id)) return;
   const { start, ops } = videoAppend(current, media, info?.fps);
-  if (!run(ops, `Adicionar ${media.name}`)) return;
+  if (run(ops, `Adicionar ${media.name}`)) showAddedClip(start);
+}
+
+function addImage(media: MediaItem) {
+  const start = playback.get().time;
+  if (run([{ op: 'addClip', clip: { kind: 'image', mediaId: media.id, start } }], `Adicionar ${media.name}`)) {
+    showAddedClip(start);
+  }
+}
+
+function showAddedClip(start: number) {
   sourcePreview.close();
   if (playback.get().playing) playback.set({ playing: false });
   setCompare(false);
@@ -132,26 +142,7 @@ export function MediaList() {
       )}
       {media.map((m) => {
         const used = s.project.clips.some((c) => (c.kind === 'video' || c.kind === 'audio' || c.kind === 'image') && c.mediaId === m.id);
-        const music = !(m.width > 0);
-        if (m.still)
-          return (
-            <div
-              key={m.id}
-              className={`media-card ${used ? 'used' : ''}`}
-              title="Clique duplo para pôr a imagem no ponto da agulha (faixa Gráficos)"
-              onDoubleClick={() => run([{ op: 'addClip', clip: { kind: 'image', mediaId: m.id, start: playback.get().time } }], `Adicionar ${m.name}`)}
-              data-testid="media-image"
-            >
-              <img src={mediaUrl(m.path)} alt="" />
-              <div className="meta">
-                <span style={{ color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
-                <span>
-                  {m.width}×{m.height}
-                </span>
-              </div>
-            </div>
-          );
-        if (!music) return <VideoMediaCard key={m.id} media={m} used={used} />;
+        if (m.still || m.width > 0) return <VisualMediaCard key={m.id} media={m} used={used} />;
         return (
           <div
             key={m.id}
@@ -173,14 +164,15 @@ export function MediaList() {
   );
 }
 
-function VideoMediaCard({ media, used }: { media: MediaItem; used: boolean }) {
+function VisualMediaCard({ media, used }: { media: MediaItem; used: boolean }) {
   const [adding, setAdding] = useState(false);
-  const selected = useSourcePreview()?.id === media.id;
+  const previewing = useSourcePreview()?.id === media.id;
+  const src = mediaUrl(media.path);
   const keepSpaceOnButton = (e: React.KeyboardEvent) => {
     if (e.code === 'Space') e.stopPropagation();
   };
   return (
-    <div className={`media-card media-video ${used ? 'used' : ''}`} data-testid="media-video">
+    <div className={`media-card media-visual ${used ? 'used' : ''}`} data-testid={media.still ? 'media-image' : 'media-video'}>
       <button
         type="button"
         className="media-preview-button"
@@ -188,33 +180,38 @@ function VideoMediaCard({ media, used }: { media: MediaItem; used: boolean }) {
         onKeyDown={keepSpaceOnButton}
         title={`Ver prévia de ${media.name}`}
         aria-label={`Pré-visualizar ${media.name}`}
-        aria-pressed={selected}
+        aria-pressed={previewing}
       >
-        <video src={`${mediaUrl(media.path)}#t=0.5`} muted preload="metadata" />
+        {media.still ? <img src={src} alt="" /> : <video src={`${src}#t=0.5`} muted preload="metadata" />}
         <span className="meta">
-          <span className="media-video-name">{media.name}</span>
-          <span>{fmtTime(media.duration)}</span>
+          <span className="media-visual-name">{media.name}</span>
+          <span>{media.still ? `${media.width}×${media.height}` : fmtTime(media.duration)}</span>
         </span>
       </button>
-      <div className="media-video-actions">
-        <button
-          type="button"
-          className="btn small"
-          disabled={adding}
-          onClick={async () => {
-            setAdding(true);
-            try {
-              await addVideo(media);
-            } finally {
-              setAdding(false);
-            }
-          }}
-          onKeyDown={keepSpaceOnButton}
-        >
-          {Icon.plus} Adicionar à linha do tempo
-        </button>
-      </div>
-      <ProxyLine path={media.path} />
+      <button
+        type="button"
+        className="btn icon media-add-button"
+        title={media.still ? 'Adicionar no ponto da agulha' : 'Adicionar após o último vídeo'}
+        aria-label={`Adicionar ${media.name} à linha do tempo`}
+        data-testid="media-add-to-timeline"
+        disabled={adding}
+        onClick={async () => {
+          if (media.still) {
+            addImage(media);
+            return;
+          }
+          setAdding(true);
+          try {
+            await addVideo(media);
+          } finally {
+            setAdding(false);
+          }
+        }}
+        onKeyDown={keepSpaceOnButton}
+      >
+        {Icon.plus}
+      </button>
+      {!media.still && <ProxyLine path={media.path} />}
     </div>
   );
 }

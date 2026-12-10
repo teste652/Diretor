@@ -1,5 +1,5 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { type Clip, type Project, type Track, type MediaClip, clipLabel, in3D, newId, projectDuration } from '../core/model';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { type Clip, type Project, type Track, type MediaClip, type MediaItem, clipLabel, in3D, newId, projectDuration } from '../core/model';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
 import { keyframeAt } from '../core/properties';
 import { clipGain } from '../core/audio/plan';
@@ -33,6 +33,8 @@ import { kfArea } from './KeyframeArea';
 import { WaveCanvas } from './Wave';
 import { useWaves } from './waves';
 import { useTimelinePointer } from './TimelinePointer';
+import { TimelineFilmstrip } from './TimelineFilmstrip';
+import './timeline-appearance.css';
 
 type DragState = (
   | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; dt: number }
@@ -392,7 +394,10 @@ export function Timeline() {
   const rowTop = (l: Lane, clipId: string) => (laneRows.get(l.label)?.rows.get(clipId) ?? 0) * ROW_H;
   const selKf = s.selection.keyframe;
   const selectedKfExists = !!selKf && !!view.clips.find((c) => c.id === selKf.clipId)?.props[selKf.prop]?.keyframes.some((k) => k.id === selKf.keyframeId);
-  const selectedCount = s.selection.clipIds.length;
+  const selectedIds = new Set(s.selection.clipIds);
+  const selectedCount = selectedIds.size;
+  const selectedTracks = new Set(view.clips.filter((clip) => selectedIds.has(clip.id)).map((clip) => clip.trackId));
+  const timelineGridStyle = { width, '--timeline-grid-step': `${step * pps}px` } as CSSProperties;
 
   return (
     <div className="panel timeline">
@@ -413,7 +418,7 @@ export function Timeline() {
         <button className="btn" title="Cortar na agulha (Ctrl+D)" onClick={splitAtPlayhead} data-testid="split">
           {Icon.scissors} Cortar
         </button>
-        <button className="btn" title="Congelar o quadro da agulha por 3 s, para usar de fundo (F)" onClick={freezeAtPlayhead} data-testid="freeze">
+        <button className="btn" title="Congelar o quadro da agulha por 3 s (Shift+F)" onClick={freezeAtPlayhead} data-testid="freeze">
           {Icon.freeze} Congelar
         </button>
         <button
@@ -495,7 +500,7 @@ export function Timeline() {
             const videoClips = view.clips.filter((c) => c.kind === 'video');
             const allMuted = videoClips.length > 0 && videoClips.every((c) => c.kind === 'video' && c.muted);
             return (
-              <div className="tl-head" key={l.label} style={{ height: laneH(l) }}>
+              <div className={`tl-head${l.kind !== 'wave' && tr && selectedTracks.has(tr.id) ? ' has-selection' : ''}`} key={l.label} style={{ height: laneH(l) }}>
                 {l.kind === 'wave' ? (
                   <button
                     className={`mini ${allMuted ? 'off' : ''}`}
@@ -521,7 +526,7 @@ export function Timeline() {
           })}
         </div>
         <div className="tl-scroll" ref={scrollRef} onScroll={pointer.updateGuide}>
-          <div className="tl-inner" style={{ width }} {...pointer.gridProps}>
+          <div className="tl-inner" style={timelineGridStyle} {...pointer.gridProps}>
             <div
               className="ruler"
               title="Clique para mover a agulha. Shift+arrastar marca um trecho para apagar (ou use I e O)."
@@ -549,7 +554,7 @@ export function Timeline() {
               const clips = visibleClips(drawn.clips.filter((c) => c.trackId === tr?.id), t0, t1);
               return (
                 <div
-                  className="lane"
+                  className={`lane${l.kind !== 'wave' && tr && selectedTracks.has(tr.id) ? ' has-selection' : ''}`}
                   key={l.label}
                   style={{ height: laneH(l) }}
                   title="Clique para mover a agulha ou arraste a área vazia para selecionar vários clipes."
@@ -563,6 +568,7 @@ export function Timeline() {
                       return <AudioClipWave key={c.id} clip={c} path={media.path} left={g.left} width={g.width} pps={pps} t0={t0} t1={t1} />;
                     }
                     const musicPath = c.kind === 'audio' ? view.media.find((m) => m.id === c.mediaId)?.path : undefined;
+                    const videoMedia = c.kind === 'video' ? view.media.find((m) => m.id === c.mediaId) : undefined;
                     return (
                       <Fragment key={c.id}>
                         {musicPath && c.kind === 'audio' && <AudioClipWave clip={c} path={musicPath} left={g.left} width={g.width} pps={pps} t0={t0} t1={t1} overlay />}
@@ -572,7 +578,10 @@ export function Timeline() {
                         width={g.width}
                         top={rowTop(l, c.id)}
                         pps={pps}
-                        selected={s.selection.clipIds.includes(c.id)}
+                        videoMedia={videoMedia}
+                        viewportLeft={videoMedia ? area.left : 0}
+                        viewportWidth={videoMedia ? area.width : 0}
+                        selected={selectedIds.has(c.id)}
                         isNewDraft={draft.addedClipIds.has(c.id)}
                         draftKfs={draft.keyframeIds}
                         selectedKf={selKf?.clipId === c.id ? selKf : undefined}
@@ -750,6 +759,9 @@ const ClipBlock = memo(function ClipBlock(props: {
   /** Deslocamento da linha (clipes sobrepostos na mesma faixa), em px. */
   top: number;
   pps: number;
+  videoMedia?: MediaItem;
+  viewportLeft: number;
+  viewportWidth: number;
   selected: boolean;
   isNewDraft: boolean;
   draftKfs: ReadonlySet<string>;
@@ -781,6 +793,7 @@ const ClipBlock = memo(function ClipBlock(props: {
     }
   }
   const label = clipLabel(c);
+  const inset = props.width > 12 ? 2 : 0;
   return (
     <>
       <div
@@ -788,10 +801,17 @@ const ClipBlock = memo(function ClipBlock(props: {
         title={c.kind === 'video' && c.freeze
           ? 'Quadro parado. Estique a borda para durar mais. Ctrl ou Shift + clique seleciona vários clipes.'
           : 'Ctrl ou Shift + clique seleciona vários clipes.'}
-        style={{ left: props.left, width: props.width, marginTop: props.top }}
+        style={{ left: props.left + inset, width: props.width - 2 * inset, marginTop: props.top }}
         onPointerDown={(e) => props.onDown(c.id, 'move', e)}
         data-clip={c.id}
+        data-animated={diamonds.size > 0 || undefined}
       >
+        {c.kind === 'video' && props.videoMedia && (
+          <TimelineFilmstrip
+            clip={c} media={props.videoMedia} left={props.left} width={props.width}
+            pps={props.pps} viewportLeft={props.viewportLeft} viewportWidth={props.viewportWidth}
+          />
+        )}
         <div className="handle l" onPointerDown={(e) => props.onDown(c.id, 'trimL', e)} />
         <span className="label">
           {props.isNewDraft ? 'Rascunho da IA · ' : ''}

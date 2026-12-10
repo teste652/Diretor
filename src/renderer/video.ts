@@ -217,16 +217,16 @@ function once(el: HTMLVideoElement, evs: string[], timeoutMs: number, abort?: Ab
 export const SEEK_EPSILON = 1e-4;
 
 /** Posiciona o vídeo no quadro do tempo `time` e espera o quadro estar pronto. */
-export async function seekExact(el: HTMLVideoElement, time: number): Promise<void> {
-  if (el.error) return;
-  if (el.readyState < 1) await once(el, ['loadedmetadata'], 10_000);
-  if (el.error || el.readyState < 1) return;
+export async function seekExact(el: HTMLVideoElement, time: number, abort?: AbortSignal): Promise<void> {
+  if (el.error || abort?.aborted) return;
+  if (el.readyState < 1) await once(el, ['loadedmetadata'], 10_000, abort);
+  if (el.error || el.readyState < 1 || abort?.aborted) return;
   const target = Math.min(Math.max(0, time + SEEK_EPSILON), Math.max(0, (el.duration || time) - 0.001));
   if (Math.abs(el.currentTime - target) < 1e-5 && el.readyState >= 2 && !el.seeking) return;
-  const p = once(el, ['seeked'], 10_000);
+  const p = once(el, ['seeked'], 10_000, abort);
   el.currentTime = target;
   await p;
-  if (!el.error && el.readyState < 2) await once(el, ['canplay', 'loadeddata'], 5_000);
+  if (!el.error && el.readyState < 2 && !abort?.aborted) await once(el, ['canplay', 'loadeddata'], 5_000, abort);
 }
 
 /** Abre os arquivos do projeto antes de exportar (uma vez por mídia); devolve os que falharam. Para na hora se `abort` disparar. */

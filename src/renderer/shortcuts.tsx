@@ -53,6 +53,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       { keys: ['L', 'K', 'J'], label: 'Tocar, parar, voltar' },
       { keys: ['←', '→'], label: 'Um quadro' },
       { keys: ['Shift+←', 'Shift+→'], label: 'Um segundo' },
+      { keys: ['F'], label: 'Prévia em tela cheia', tip: 'Em tela cheia, as setas pulam 10 segundos. Esc ou S sai da tela cheia.' },
       {
         keys: ['↑', '↓'],
         label: 'Pular de corte',
@@ -65,7 +66,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
     title: 'Mais',
     items: [
       {
-        keys: ['F'],
+        keys: ['Shift+F'],
         label: 'Congelar quadro',
         tip: '3 s do quadro da agulha, parado e sem som. Estique a borda para durar mais.',
       },

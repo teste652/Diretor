@@ -9,6 +9,7 @@ import { type MaskProp, maskAt } from '../core/mask';
 import { propDef } from '../core/properties';
 import { cameraAt, projectedQuad, worldMatrix } from '../core/scene3d';
 import { heldSourceTime, transitionSpans } from '../core/transitions';
+import { snapToFrame } from '../core/time';
 import { GLCompositor } from './glCompositor';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
@@ -23,8 +24,9 @@ import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompa
 import { Icon, run, showToast } from './ui';
 import { mediaUrl, SEEK_EPSILON, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
-import { SourceVideoPreview, toggleSourceVideo } from './SourceVideoPreview';
-import { useSourcePreview } from './sourcePreview';
+import { type SourcePlayback, seekSourceVideo, SourceVideoPreview, toggleSourceVideo } from './SourceVideoPreview';
+import { sourcePreview, useSourcePreview } from './sourcePreview';
+import { FullscreenButton, FullscreenTransport, usePreviewFullscreen } from './FullscreenPreview';
 import { nextToPrefetch, PREFETCH_SECONDS } from './videoSlots';
 
 export const previewPool: { current: VideoPool | null } = { current: null };
@@ -168,10 +170,23 @@ export async function previewSettled(): Promise<void> {
   await nextFrame();
 }
 
+function seekFullscreen(time: number): void {
+  if (sourcePreview.get()) return seekSourceVideo(time);
+  const p = shownProject();
+  playback.seek(Math.min(Math.max(0, projectDuration(p) - 1 / p.settings.fps), Math.max(0, snapToFrame(time, p.settings.fps))));
+}
+
+function jumpFullscreen(delta: number): void {
+  if (sourcePreview.get()) return seekSourceVideo(delta, true);
+  seekFullscreen(playback.get().time + delta);
+}
+
 export function Preview() {
   const s = useSession();
   const pb = usePlayback();
   const source = useSourcePreview();
+  const [sourcePlayback, setSourcePlayback] = useState<SourcePlayback | null>(null);
+  const { panel, fullscreen, enter, exit } = usePreviewFullscreen(togglePlay, jumpFullscreen);
   const comparing = useCompare();
   const px = useProxies();
   const quality = px.quality();
@@ -663,6 +678,7 @@ export function Preview() {
   };
 
   const total = projectDuration(view);
+  const currentSource = source && sourcePlayback?.mediaId === source.id ? sourcePlayback : null;
   const draft = s.draftInfo;
   const selected = s.selection.clipIds[0] ? findClip(view, s.selection.clipIds[0]) : undefined;
   // A caixa sai do tamanho medido (não do canvas na tela, que pode estar no tamanho antigo durante esta renderização).
@@ -671,7 +687,7 @@ export function Preview() {
   const editMask = !!mb && editingMask === mb.clipId;
 
   return (
-    <div className="panel preview">
+    <div className="panel preview" ref={panel} tabIndex={-1} data-testid="preview-panel" data-fullscreen={fullscreen}>
       <div className={`stage ${source ? 'showing-source' : ''}`} ref={stageRef}>
         {/* O tamanho em pixels do canvas é o do projeto vezes a escala da prévia: quem define é o draw(). */}
         <canvas
@@ -758,9 +774,11 @@ export function Preview() {
         )}
         {view.clips.length === 0 && <div className="empty" style={{ position: 'absolute' }}>Adicione um MP4 em “Mídia” para começar.</div>}
         <EmptyFormatChoices />
-        {source && <SourceVideoPreview key={source.id} media={source} />}
+        {source && (
+          <SourceVideoPreview key={source.id} media={source} fullscreen={fullscreen} enterFullscreen={enter} onPlaybackChange={setSourcePlayback} />
+        )}
       </div>
-      <div className="transport" hidden={!!source}>
+      <div className="transport" hidden={!!source || fullscreen}>
         <button className="btn ghost icon" title="Reproduzir (Espaço)" onClick={() => togglePlay()}>
           {pb.playing ? Icon.pause : Icon.play}
         </button>
@@ -770,6 +788,7 @@ export function Preview() {
         <button className="btn ghost icon" title="Fim" onClick={() => playback.seek(Math.max(0, total - 1 / fps))}>
           {Icon.end}
         </button>
+        <FullscreenButton onClick={enter} />
         <span className="time" data-testid="timecode">
           {fmtTime(pb.time, fps)} / {fmtTime(total, fps)}
         </span>
@@ -783,6 +802,19 @@ export function Preview() {
           <input type="range" min={0} max={1} step={0.01} value={volume} onChange={(e) => setVolume(Number(e.target.value))} title="Volume da prévia" />
         </div>
       </div>
+      {fullscreen && (
+        <FullscreenTransport
+          time={source ? currentSource?.time ?? 0 : pb.time}
+          duration={source ? currentSource?.duration ?? 0 : total}
+          end={source ? currentSource?.duration ?? 0 : Math.max(0, total - 1 / fps)}
+          fps={fps}
+          playing={source ? currentSource?.playing ?? false : pb.playing}
+          seek={seekFullscreen}
+          togglePlayback={togglePlay}
+          jump={jumpFullscreen}
+          exit={exit}
+        />
+      )}
     </div>
   );
 }

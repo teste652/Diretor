@@ -281,13 +281,6 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .mark-in::before, .mark-out::before { content: ''; position: absolute; top: 0; width: 6px; height: 12px; border: 1.5px solid var(--warn); }
 .mark-in::before { left: -1.5px; border-right: 0; }
 .mark-out::before { right: 0; border-left: 0; }
-/* Os pontos ficam na borda de baixo do clipe: o nome do clipe continua legível. */
-.kf { position: absolute; top: 35px; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); background: #fff; border: 1.5px solid var(--accent-ink); cursor: ew-resize; z-index: 2; }
-.kf.draft { background: transparent; border: 1.5px solid var(--accent); }
-.kf.sel { background: var(--accent); box-shadow: 0 0 0 3px rgba(169,216,255,0.35); }
-.kf.track { top: 37px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; transform: none; border: 0; background: rgba(255, 209, 102, 0.85); }
-.kf.track.sel { background: var(--accent); }
-.kf.track.draft { background: transparent; border: 1px solid #ffd166; }
 .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; z-index: 5; }
 .playhead::before { content: ''; position: absolute; top: 2px; left: -6px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
 
