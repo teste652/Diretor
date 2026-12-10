@@ -258,6 +258,7 @@ if (claudeDirs.length) {
 
 // 1. Importar e aparar (as mesmas operações de arrastar as bordas do clipe)
 {
+  await page.getByRole('button', { name: 'Mídia', exact: true }).click();
   await app.evaluate(({ dialog }, file) => {
     const open = dialog.showOpenDialog;
     dialog.showOpenDialog = async () => {
