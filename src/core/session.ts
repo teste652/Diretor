@@ -732,7 +732,7 @@ export class EditorSession {
         };
     }
     if (input.appendTo) {
-      const r = this.appendSteps(input, requestId);
+      const r = this.appendSteps(input, input.appendTo, requestId);
       if (r.ok) this.requestLog.set(requestId, { proposalId: r.proposal.id, fingerprint });
       return r;
     }
@@ -818,13 +818,10 @@ export class EditorSession {
     return { ok: true, targets: [...targets], bases };
   }
 
-  /**
-   * Acrescenta etapas a uma proposta: o Claude pode mandar a primeira etapa
-   * assim que ela fica pronta e as seguintes depois.
-   */
-  private appendSteps(input: ProposeInput, requestId: string): ProposeResult {
-    const p = this.proposals.find((x) => x.id === input.appendTo);
-    if (!p) return { ok: false, code: 'bad_request', message: `Proposta "${input.appendTo}" não encontrada.` };
+  /** Base para simular ou conferir privadamente etapas que serão acrescentadas à proposta. */
+  proposalAppendBase(appendTo: string, baseRevision: number): { ok: true; proposal: Proposal; project: Project } | Extract<ProposeResult, { ok: false }> {
+    const p = this.proposals.find((x) => x.id === appendTo);
+    if (!p) return { ok: false, code: 'bad_request', message: `Proposta "${appendTo}" não encontrada.` };
     if (p.status !== 'active' && p.status !== 'done') {
       // Mesma orientação do get_proposal: nunca refazer por conta própria.
       const message =
@@ -838,7 +835,7 @@ export class EditorSession {
       return { ok: false, code: 'proposal_closed', message, details: { status: p.status, redoRequested: p.redoRequested } };
     }
     // Uma etapa aceita com ajustes seus mudou o projeto de um jeito que o Claude não viu.
-    if (p.manualRevision !== undefined && input.baseRevision < p.manualRevision) {
+    if (p.manualRevision !== undefined && baseRevision < p.manualRevision) {
       return {
         ok: false,
         code: 'stale_revision',
@@ -847,11 +844,11 @@ export class EditorSession {
       };
     }
     // Só as decisões desta proposta podem ter mudado a revisão desde então.
-    if (input.baseRevision !== this.project.revision && p.expectedRevision !== this.project.revision) {
+    if (baseRevision !== this.project.revision && p.expectedRevision !== this.project.revision) {
       return {
         ok: false,
         code: 'stale_revision',
-        message: `A revisão do projeto agora é ${this.project.revision} (você usou ${input.baseRevision}). Leia o contexto de novo.`,
+        message: `A revisão do projeto agora é ${this.project.revision} (você usou ${baseRevision}). Leia o contexto de novo.`,
         details: { revision: this.project.revision },
       };
     }
@@ -873,16 +870,27 @@ export class EditorSession {
       return { ok: false, code: 'proposal_pending', message: WAIT_FOR_DECISION, details: { proposalId: p.id } };
     }
     // Base da simulação: projeto + rascunho atual + etapas ainda na fila.
-    let base = this.view;
+    let project = this.view;
     for (const s of p.steps) {
       if (s.status !== 'waiting') continue;
       try {
-        base = applyOps(base, s.requested).project;
+        project = applyOps(project, s.requested).project;
       } catch {
         /* a etapa da fila será marcada inválida quando chegar a vez dela */
       }
     }
-    const simulated = this.simulateSteps(base, input.steps, p.steps.length);
+    return { ok: true, proposal: p, project };
+  }
+
+  /**
+   * Acrescenta etapas a uma proposta: o Claude pode mandar a primeira etapa
+   * assim que ela fica pronta e as seguintes depois.
+   */
+  private appendSteps(input: ProposeInput, appendTo: string, requestId: string): ProposeResult {
+    const base = this.proposalAppendBase(appendTo, input.baseRevision);
+    if (!base.ok) return base;
+    const p = base.proposal;
+    const simulated = this.simulateSteps(base.project, input.steps, p.steps.length);
     if (!simulated.ok) return simulated;
     for (const id of simulated.targets) if (!p.targets.includes(id)) p.targets.push(id);
     const firstNew = p.steps.length;

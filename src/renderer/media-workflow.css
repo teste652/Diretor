@@ -1,0 +1,54 @@
+.media-card.media-video,
+.media-card.media-video:active {
+  cursor: default;
+  transform: none;
+}
+.media-card .media-preview-button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.media-card .media-preview-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+.media-card .media-preview-button[aria-pressed="true"] {
+  background: var(--accent-soft);
+}
+.media-card .media-preview-button .meta { gap: 8px; }
+.media-video-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.media-video-actions { padding: 0 8px 8px; }
+.media-video-actions .btn { width: 100%; white-space: normal; }
+
+.stage.showing-source > :not(.source-preview) { visibility: hidden; }
+.preview .transport[hidden] { display: none; }
+.source-preview {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  background: #0b0c0e;
+}
+.source-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.source-preview-header > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-preview-header .btn { flex: none; }
+.source-preview > video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }

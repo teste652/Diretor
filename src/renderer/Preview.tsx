@@ -23,6 +23,8 @@ import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompa
 import { Icon, run, showToast } from './ui';
 import { mediaUrl, SEEK_EPSILON, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
+import { SourceVideoPreview, toggleSourceVideo } from './SourceVideoPreview';
+import { useSourcePreview } from './sourcePreview';
 import { nextToPrefetch, PREFETCH_SECONDS } from './videoSlots';
 
 export const previewPool: { current: VideoPool | null } = { current: null };
@@ -169,6 +171,7 @@ export async function previewSettled(): Promise<void> {
 export function Preview() {
   const s = useSession();
   const pb = usePlayback();
+  const source = useSourcePreview();
   const comparing = useCompare();
   const px = useProxies();
   const quality = px.quality();
@@ -669,7 +672,7 @@ export function Preview() {
 
   return (
     <div className="panel preview">
-      <div className="stage" ref={stageRef}>
+      <div className={`stage ${source ? 'showing-source' : ''}`} ref={stageRef}>
         {/* O tamanho em pixels do canvas é o do projeto vezes a escala da prévia: quem define é o draw(). */}
         <canvas
           ref={canvasRef}
@@ -755,8 +758,9 @@ export function Preview() {
         )}
         {view.clips.length === 0 && <div className="empty" style={{ position: 'absolute' }}>Adicione um MP4 em “Mídia” para começar.</div>}
         <EmptyFormatChoices />
+        {source && <SourceVideoPreview key={source.id} media={source} />}
       </div>
-      <div className="transport">
+      <div className="transport" hidden={!!source}>
         <button className="btn ghost icon" title="Reproduzir (Espaço)" onClick={() => togglePlay()}>
           {pb.playing ? Icon.pause : Icon.play}
         </button>
@@ -841,6 +845,7 @@ function PreviewTools({ playing, liveFps, level, quality }: { playing: boolean; 
 }
 
 export function togglePlay() {
+  if (toggleSourceVideo()) return;
   const { playing, time } = playback.get();
   const p = shownProject();
   const end = projectDuration(p);

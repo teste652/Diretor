@@ -1,11 +1,15 @@
-import { type MediaItem, type Project, newId, projectDuration } from '../core/model';
+import { useState } from 'react';
+import { type MediaItem, type Project, newId } from '../core/model';
 import type { Op } from '../core/operations';
 import { Inspector } from './Inspector';
+import { pages } from './pages';
 import { proxies, useProxies } from './proxies';
-import { fmtTime, playback, session, useSession } from './store';
+import { sourcePreview, useSourcePreview } from './sourcePreview';
+import { fmtTime, playback, session, setCompare, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { mediaUrl } from './video';
 import { imagePool, isImagePath } from './images';
+import './media-workflow.css';
 
 /** Imagem (PNG, JPG...): entra na mídia e como camada na faixa Gráficos, no ponto da agulha, por 5 s. */
 export async function importImage(path: string, at: number, threeD = false): Promise<string | null> {
@@ -22,11 +26,10 @@ export async function importImage(path: string, at: number, threeD = false): Pro
 }
 
 /**
- * Importa arquivos (sem copiar nem alterar os originais) e põe cada um no fim da linha do tempo.
- * Com `timeline: 'ifEmpty'` (vídeos baixados), só vai para a linha do tempo se ela ainda não tem vídeo;
- * senão fica só na mídia do projeto. Devolve se todos entraram.
+ * Importa arquivos sem copiar os originais. `timeline` controla quando o vídeo também vira clipe,
+ * incluindo o modo de biblioteca e o modo para baixar o primeiro vídeo de um projeto.
  */
-export async function importPaths(paths: string[], opts: { timeline?: 'always' | 'ifEmpty' } = {}): Promise<boolean> {
+export async function importPaths(paths: string[], opts: { timeline?: 'always' | 'ifEmpty' | 'never' } = {}): Promise<boolean> {
   const api = window.diretor;
   if (!api) return false;
   let all = true;
@@ -54,33 +57,50 @@ export async function importPaths(paths: string[], opts: { timeline?: 'always' |
       if (!run(ops, `Importar ${media.name}`)) all = false;
       continue;
     }
-    const hasVideo = p.clips.some((c) => c.kind === 'video');
-    if (opts.timeline === 'ifEmpty' && hasVideo) {
-      if (!run(ops, `Importar ${media.name}`)) all = false;
-      continue;
+    if (opts.timeline !== 'never' && (opts.timeline !== 'ifEmpty' || !p.clips.some((clip) => clip.kind === 'video'))) {
+      ops.push(...videoAppend(p, media, info.fps).ops);
     }
-    if (!hasVideo) {
-      // Exato (23.976… e não 23.98): arredondar faria a prévia e a exportação pegarem o quadro anterior.
-      const fps = !p.fpsChosen && typeof info.fps === 'number' && info.fps >= 1 && info.fps <= 120 ? info.fps : undefined;
-      if (p.formatChosen) {
-        // Com formato escolhido, só a taxa automática segue o primeiro vídeo.
-        if (fps && fps !== p.settings.fps) ops.push({ op: 'setCanvas', width: p.settings.width, height: p.settings.height, fps });
-      } else {
-        // Primeiro vídeo: o formato do projeto segue o vídeo (até 1920 de largura).
-        // Vídeo em pé (celular) já chega com largura/altura de tela; o fps segue o do arquivo.
-        const k = Math.min(1, 1920 / media.width, 1920 / media.height);
-        const even = (n: number) => Math.max(16, Math.round((n * k) / 2) * 2);
-        ops.push({ op: 'setCanvas', width: even(media.width), height: even(media.height), ...(fps ? { fps } : {}) });
-      }
-    }
-    const videoEnd = Math.max(0, ...p.clips.filter((c) => c.kind === 'video').map((c) => c.start + c.duration));
-    ops.push({ op: 'addClip', clip: { kind: 'video', mediaId: media.id, start: hasVideo ? videoEnd : 0 } });
     if (!run(ops, `Importar ${media.name}`)) all = false;
   }
   return all;
 }
 
 const musicEnd = (p: Project) => Math.max(0, ...p.clips.filter((c) => c.kind === 'audio').map((c) => c.start + c.duration));
+
+function videoAppend(p: Project, media: MediaItem, sourceFps: unknown): { start: number; ops: Op[] } {
+  const videos = p.clips.filter((clip) => clip.kind === 'video');
+  const start = Math.max(0, ...videos.map((clip) => clip.start + clip.duration));
+  const ops: Op[] = [];
+  if (!videos.length) {
+    // O valor exato (23.976… e não 23.98) mantém prévia e exportação no mesmo quadro.
+    const fps = !p.fpsChosen && typeof sourceFps === 'number' && sourceFps >= 1 && sourceFps <= 120 ? sourceFps : undefined;
+    if (p.formatChosen) {
+      if (fps && fps !== p.settings.fps) ops.push({ op: 'setCanvas', width: p.settings.width, height: p.settings.height, fps });
+    } else {
+      const scale = Math.min(1, 1920 / media.width, 1920 / media.height);
+      const even = (size: number) => Math.max(16, Math.round((size * scale) / 2) * 2);
+      ops.push({ op: 'setCanvas', width: even(media.width), height: even(media.height), ...(fps ? { fps } : {}) });
+    }
+  }
+  ops.push({ op: 'addClip', clip: { kind: 'video', mediaId: media.id, start } });
+  return { start, ops };
+}
+
+async function addVideo(media: MediaItem) {
+  const opened = session.loads;
+  const p = session.project;
+  const needsFps = !p.fpsChosen && !p.clips.some((clip) => clip.kind === 'video');
+  const info = needsFps ? await window.diretor?.probeMedia(media.path).catch(() => null) : null;
+  const current = session.project;
+  if (session.loads !== opened || !current.media.some((item) => item.id === media.id)) return;
+  const { start, ops } = videoAppend(current, media, info?.fps);
+  if (!run(ops, `Adicionar ${media.name}`)) return;
+  sourcePreview.close();
+  if (playback.get().playing) playback.set({ playing: false });
+  setCompare(false);
+  playback.seek(start);
+  pages.set('editar');
+}
 
 export function LeftPanel({ tab, setTab }: { tab: 'media' | 'props'; setTab: (t: 'media' | 'props') => void }) {
   return (
@@ -104,7 +124,7 @@ export function MediaList() {
   const media = s.project.media;
   return (
     <>
-      <button className="btn" style={{ width: '100%', height: 40 }} onClick={async () => importPaths((await window.diretor?.openMediaDialog()) ?? [])}>
+      <button className="btn" style={{ width: '100%', height: 40 }} onClick={async () => importPaths((await window.diretor?.openMediaDialog()) ?? [], { timeline: 'never' })}>
         {Icon.plus} Adicionar mídia
       </button>
       {media.length === 0 && (
@@ -131,18 +151,16 @@ export function MediaList() {
               </div>
             </div>
           );
+        if (!music) return <VideoMediaCard key={m.id} media={m} used={used} />;
         return (
           <div
             key={m.id}
             className={`media-card ${used ? 'used' : ''}`}
             title="Clique duplo para adicionar ao fim da linha do tempo"
-            onDoubleClick={() => {
-              if (music) run([{ op: 'addClip', clip: { kind: 'audio', mediaId: m.id, start: musicEnd(s.project) } }], `Adicionar ${m.name}`);
-              else run([{ op: 'addClip', clip: { kind: 'video', mediaId: m.id, start: projectDuration(s.project) } }], `Adicionar ${m.name}`);
-            }}
-            data-testid={music ? 'media-music' : undefined}
+            onDoubleClick={() => run([{ op: 'addClip', clip: { kind: 'audio', mediaId: m.id, start: musicEnd(s.project) } }], `Adicionar ${m.name}`)}
+            data-testid="media-music"
           >
-            {music ? <div className="music-thumb">{Icon.music}</div> : <video src={`${mediaUrl(m.path)}#t=0.5`} muted preload="metadata" />}
+            <div className="music-thumb">{Icon.music}</div>
             <div className="meta">
               <span style={{ color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
               <span>{fmtTime(m.duration)}</span>
@@ -152,6 +170,52 @@ export function MediaList() {
         );
       })}
     </>
+  );
+}
+
+function VideoMediaCard({ media, used }: { media: MediaItem; used: boolean }) {
+  const [adding, setAdding] = useState(false);
+  const selected = useSourcePreview()?.id === media.id;
+  const keepSpaceOnButton = (e: React.KeyboardEvent) => {
+    if (e.code === 'Space') e.stopPropagation();
+  };
+  return (
+    <div className={`media-card media-video ${used ? 'used' : ''}`} data-testid="media-video">
+      <button
+        type="button"
+        className="media-preview-button"
+        onClick={() => sourcePreview.open(media)}
+        onKeyDown={keepSpaceOnButton}
+        title={`Ver prévia de ${media.name}`}
+        aria-label={`Pré-visualizar ${media.name}`}
+        aria-pressed={selected}
+      >
+        <video src={`${mediaUrl(media.path)}#t=0.5`} muted preload="metadata" />
+        <span className="meta">
+          <span className="media-video-name">{media.name}</span>
+          <span>{fmtTime(media.duration)}</span>
+        </span>
+      </button>
+      <div className="media-video-actions">
+        <button
+          type="button"
+          className="btn small"
+          disabled={adding}
+          onClick={async () => {
+            setAdding(true);
+            try {
+              await addVideo(media);
+            } finally {
+              setAdding(false);
+            }
+          }}
+          onKeyDown={keepSpaceOnButton}
+        >
+          {Icon.plus} Adicionar à linha do tempo
+        </button>
+      </div>
+      <ProxyLine path={media.path} />
+    </div>
   );
 }
 

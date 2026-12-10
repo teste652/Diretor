@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- Arraste uma caixa na área vazia da linha do tempo ou use Ctrl/Shift + clique para selecionar vários clipes. Delete e a lixeira apagam os clipes selecionados numa edição que pode ser desfeita.
+- Uma linha acompanha o mouse sobre a timeline. Clique na régua, em um clipe ou em uma área vazia para levar a agulha e a prévia até aquela posição.
+- Vídeos importados pela biblioteca ficam em Mídia. Clique na miniatura para assistir à fonte e use **Adicionar à linha do tempo** para colocar o vídeo no fim da faixa de vídeo.
+- Para pedidos visuais, Claude e Codex usam imagens internas de referência e de verificação para conferir a composição em até três momentos antes de propor os ajustes editáveis.
+- Quando você indica um vídeo em Mídia como inspiração, Claude e Codex podem consultar até quatro quadros por vez, inclusive de um vídeo que esteja apenas na biblioteca.
 - O botão ao lado dos controles da janela encaixa o Diretor à esquerda. Na janela estreita, o layout mantém a prévia visível e permite alternar entre o chat e Mídia/Propriedades.
 - Arraste as divisórias ao lado da prévia para ajustar a largura. Um clique duplo restaura as larguras padrão.
 - Os formatos de projeto e exportação, incluindo YouTube, continuam acessíveis em uma janela estreita. As opções que não cabem na prévia ou no modal ficam em uma área rolável.

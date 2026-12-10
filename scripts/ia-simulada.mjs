@@ -113,12 +113,16 @@ if (exporting) {
   finish(true);
 } else {
   const who = codex ? 'Codex' : 'Claude';
+  const ops = [{ op: 'animate', clipId, preset: 'fadeIn', duration: 0.5 }];
+  const time = ctx.selection[0].start;
+  await tool('create_visual_reference', { frames: [{ time, layers: [] }] });
+  await tool('preview_visual_edit', { baseRevision: ctx.revision, times: [time], ops });
   const p = await tool('propose_edit', {
     requestId: randomUUID(),
     baseRevision: ctx.revision,
     title: `${who}: entrada suave`,
     summary: `Pedido: ${text}`,
-    steps: [{ label: 'Entrada', ops: [{ op: 'animate', clipId, preset: 'fadeIn', duration: 0.5 }] }],
+    steps: [{ label: 'Entrada', ops }],
   });
   // Com "Aplicar direto" ligado, a etapa já entrou no projeto: a resposta diz isso, como o Claude de verdade diria.
   const applied = Array.isArray(p.steps) && p.steps.length > 0 && p.steps.every((s) => s.status === 'accepted');

@@ -32,13 +32,16 @@ import { TitleGallery, titleGallery } from './TitleGallery';
 import { kfArea } from './KeyframeArea';
 import { WaveCanvas } from './Wave';
 import { useWaves } from './waves';
+import { useTimelinePointer } from './TimelinePointer';
 
-type DragState =
+type DragState = (
   | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; dt: number }
   | { kind: 'kf'; clipId: string; t: number; x0: number; dt: number }
+  | { kind: 'seek'; x0: number }
   | { kind: 'scrub' }
   /** Shift+arrastar na régua: marca o trecho entre o ponto de partida (t0) e o ponteiro. */
-  | { kind: 'mark'; t0: number };
+  | { kind: 'mark'; t0: number }
+) & { pointerId: number };
 
 type Lane = { label: string; kind: Track['kind'] | 'wave' };
 const ALL_LANES: Lane[] = [
@@ -81,8 +84,9 @@ export function addTitleAtPlayhead() {
 
 /** Delete: um pedaço de vídeo sai sem deixar buraco (e as legendas vêm junto); ver deleteOps. */
 export function deleteSelection() {
-  const ops = deleteOps(session.view, session.selection.clipIds);
-  if (ops.length) run(ops, 'Remover clipe');
+  const ids = session.selection.clipIds;
+  const ops = deleteOps(session.view, ids);
+  if (ops.length) run(ops, ids.length === 1 ? 'Remover clipe' : `Remover ${ids.length} clipes`);
 }
 
 /** Delete e o botão da lixeira: com um ponto selecionado, remove só o ponto (todas as propriedades naquele instante). */
@@ -246,40 +250,56 @@ export function Timeline() {
     const r = scrollRef.current!.getBoundingClientRect();
     return Math.max(0, (clientX - r.left + scrollRef.current!.scrollLeft) / pps);
   };
+  const pointer = useTimelinePointer((clientX) => playback.seek(snap(timeAt(clientX))));
 
   useEffect(() => {
     if (!drag) return;
     const move = (e: PointerEvent) => {
+      if (e.pointerId !== drag.pointerId || drag.kind === 'seek') return;
       if (drag.kind === 'scrub') return playback.seek(snap(timeAt(e.clientX)));
       if (drag.kind === 'mark') {
         // Para qualquer lado: a entrada é a menor das duas pontas.
         const t = snap(timeAt(e.clientX));
         return marks.set(withOut(withIn(marks.get(), Math.min(drag.t0, t)), Math.max(drag.t0, t)));
       }
-      setDrag({ ...drag, dt: snap((e.clientX - drag.x0) / pps) });
+      const dx = e.clientX - drag.x0;
+      setDrag({ ...drag, dt: drag.kind === 'move' && Math.abs(dx) < 4 ? 0 : snap(dx / pps) });
     };
-    const up = () => {
+    const up = (e: PointerEvent) => {
+      if (e.pointerId !== drag.pointerId) return;
       setDrag(null);
-      if (drag.kind === 'scrub' || drag.kind === 'mark' || !drag.dt) return;
+      if (drag.kind === 'scrub' || drag.kind === 'mark') return;
+      const dx = e.clientX - drag.x0;
+      if ((drag.kind === 'move' || drag.kind === 'seek') && Math.abs(dx) < 4) {
+        return playback.seek(snap(timeAt(e.clientX)));
+      }
+      if (drag.kind === 'seek') return;
+      const dt = snap(dx / pps);
+      if (!dt) return;
       const c = view.clips.find((x) => x.id === drag.clipId);
       if (!c) return;
-      if (drag.kind === 'move') run([{ op: 'updateClip', clipId: c.id, set: { start: round(Math.max(0, c.start + drag.dt)) } }], 'Mover clipe');
+      if (drag.kind === 'move') run([{ op: 'updateClip', clipId: c.id, set: { start: round(Math.max(0, c.start + dt)) } }], 'Mover clipe');
       if (drag.kind === 'trimL' || drag.kind === 'trimR') {
         // Limitado ao arquivo e à duração mínima. Entrada fica no começo, saída no
         // fim, e o resto da animação acompanha o conteúdo (ver trimClip).
         const edge = drag.kind === 'trimL' ? 'start' : 'end';
-        const d = clampTrimDelta(view, c, edge, drag.dt);
+        const d = clampTrimDelta(view, c, edge, dt);
         if (Math.abs(d) > 1e-6) run([{ op: 'trimClip', clipId: c.id, edge, delta: d }], edge === 'start' ? 'Aparar início' : 'Aparar fim');
       }
-      if (drag.kind === 'kf') moveKeyframesAt(c, drag.t, drag.dt);
+      if (drag.kind === 'kf') moveKeyframesAt(c, drag.t, dt);
+    };
+    const cancel = (e: PointerEvent) => {
+      if (e.pointerId === drag.pointerId) setDrag(null);
     };
     window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up, { once: true });
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
     return () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
     };
-  }, [drag, pps, view]);
+  }, [drag, fps, pps, view]);
 
   // A janela desenhada (s): a área visível e mais 300 px de cada lado, para a rolagem não mostrar buraco.
   const t0 = (area.left - 300) / pps;
@@ -317,6 +337,7 @@ export function Timeline() {
   viewRef.current = view;
   const onDown = useCallback((clipId: string, kind: 'move' | 'trimL' | 'trimR', e: React.PointerEvent) => {
     e.stopPropagation();
+    if (e.button !== 0 || !e.isPrimary) return;
     // Ctrl (ou Shift) + clique junta ou tira o clipe da escolha, sem arrastar: para copiar, mover ou apagar vários.
     if (e.ctrlKey || e.metaKey || e.shiftKey) {
       const cur = session.selection.clipIds;
@@ -327,16 +348,19 @@ export function Timeline() {
     if (!session.selection.clipIds.includes(clipId) || session.selection.clipIds.length < 2 || kind !== 'move') session.setSelection({ clipIds: [clipId] });
     const v = viewRef.current;
     const c = v.clips.find((x) => x.id === clipId);
-    if (c && !v.tracks.find((tr) => tr.id === c.trackId)?.locked) setDrag({ kind, clipId, x0: e.clientX, dt: 0 });
+    if (!c) return;
+    if (!v.tracks.find((tr) => tr.id === c.trackId)?.locked) setDrag({ kind, clipId, x0: e.clientX, dt: 0, pointerId: e.pointerId });
+    else if (kind === 'move') setDrag({ kind: 'seek', x0: e.clientX, pointerId: e.pointerId });
   }, []);
   const onKfDown = useCallback((clipId: string, t: number, prop: string, keyframeId: string, e: React.PointerEvent) => {
     e.stopPropagation();
+    if (e.button !== 0 || !e.isPrimary) return;
     session.setSelection({ clipIds: [clipId], keyframe: { clipId, prop, keyframeId } });
     const v = viewRef.current;
     const c = v.clips.find((x) => x.id === clipId);
     if (!c) return;
     playback.seek(c.start + t);
-    if (!v.tracks.find((tr) => tr.id === c.trackId)?.locked) setDrag({ kind: 'kf', clipId, t, x0: e.clientX, dt: 0 });
+    if (!v.tracks.find((tr) => tr.id === c.trackId)?.locked) setDrag({ kind: 'kf', clipId, t, x0: e.clientX, dt: 0, pointerId: e.pointerId });
   }, []);
   // Botão direito num losango: "Editar keyframe" abre a área de keyframes já naquele ponto.
   const [kfMenu, setKfMenu] = useState<{ x: number; y: number; clipId: string; prop: string; keyframeId: string } | null>(null);
@@ -368,6 +392,7 @@ export function Timeline() {
   const rowTop = (l: Lane, clipId: string) => (laneRows.get(l.label)?.rows.get(clipId) ?? 0) * ROW_H;
   const selKf = s.selection.keyframe;
   const selectedKfExists = !!selKf && !!view.clips.find((c) => c.id === selKf.clipId)?.props[selKf.prop]?.keyframes.some((k) => k.id === selKf.keyframeId);
+  const selectedCount = s.selection.clipIds.length;
 
   return (
     <div className="panel timeline">
@@ -392,19 +417,20 @@ export function Timeline() {
           {Icon.freeze} Congelar
         </button>
         <button
-          className="btn ghost icon"
+          className={`btn ghost${selectedCount > 1 ? ' tl-delete-selection' : ' icon'}`}
           title={
             selectedKfExists
               ? 'Remover ponto selecionado (Delete)'
-              : deleteOps(view, s.selection.clipIds).some((o) => o.op === 'removeRanges')
-                ? 'Apagar o pedaço selecionado sem deixar buraco (Delete)'
+              : selectedCount > 1
+                ? `Apagar ${selectedCount} clipes selecionados (Delete)`
                 : 'Remover clipe selecionado (Delete)'
           }
-          disabled={!s.selection.clipIds.length}
+          aria-label={selectedKfExists ? 'Remover ponto selecionado' : selectedCount > 1 ? `Apagar ${selectedCount} clipes` : 'Remover clipe selecionado'}
+          disabled={!selectedCount}
           onClick={deleteSelectedKeyframeOrClip}
           data-testid="trash"
         >
-          {Icon.trash}
+          {Icon.trash}{selectedCount > 1 && <span data-testid="timeline-selection-count">{selectedCount}</span>}
         </button>
         <button
           className="btn"
@@ -494,20 +520,21 @@ export function Timeline() {
             );
           })}
         </div>
-        <div className="tl-scroll" ref={scrollRef}>
-          <div className="tl-inner" style={{ width }}>
+        <div className="tl-scroll" ref={scrollRef} onScroll={pointer.updateGuide}>
+          <div className="tl-inner" style={{ width }} {...pointer.gridProps}>
             <div
               className="ruler"
               title="Clique para mover a agulha. Shift+arrastar marca um trecho para apagar (ou use I e O)."
               onPointerDown={(e) => {
+                if (!e.isPrimary || e.button !== 0) return;
                 const t = snap(timeAt(e.clientX));
                 // Shift+arrastar marca o trecho (as duas marcas no quadro); sem Shift, arrasta a agulha.
                 if (e.shiftKey) {
                   marks.set(withOut(withIn(marks.get(), t), t));
-                  return setDrag({ kind: 'mark', t0: t });
+                  return setDrag({ kind: 'mark', t0: t, pointerId: e.pointerId });
                 }
                 playback.seek(t);
-                setDrag({ kind: 'scrub' });
+                setDrag({ kind: 'scrub', pointerId: e.pointerId });
               }}
             >
               {ticks.map((t) => (
@@ -525,11 +552,7 @@ export function Timeline() {
                   className="lane"
                   key={l.label}
                   style={{ height: laneH(l) }}
-                  onPointerDown={(e) => {
-                    if (e.target !== e.currentTarget) return;
-                    session.setSelection({ clipIds: [] });
-                    seamSelection.set(null);
-                  }}
+                  title="Clique para mover a agulha ou arraste a área vazia para selecionar vários clipes."
                 >
                   {clips.map((c) => {
                     const g = geom(c);
@@ -613,6 +636,8 @@ export function Timeline() {
                 {mk.out !== null && <div className="mark-out" style={{ left: mk.out * pps }} />}
               </>
             )}
+            <div ref={pointer.guide} className="tl-guide" data-testid="timeline-hover-guide" aria-hidden="true" hidden />
+            <div ref={pointer.marquee} className="tl-marquee" data-testid="timeline-marquee" aria-hidden="true" hidden />
             <Playhead pps={pps} scrollRef={scrollRef} follow={!drag} />
           </div>
         </div>
@@ -760,7 +785,9 @@ const ClipBlock = memo(function ClipBlock(props: {
     <>
       <div
         className={`clip ${c.kind === 'audio' ? 'music' : c.kind} ${c.kind === 'video' && c.freeze ? 'freeze' : ''} ${props.selected ? 'selected' : ''} ${props.isNewDraft ? 'draft-new' : ''}`}
-        title={c.kind === 'video' && c.freeze ? 'Quadro parado: estique a borda para durar mais' : undefined}
+        title={c.kind === 'video' && c.freeze
+          ? 'Quadro parado. Estique a borda para durar mais. Ctrl ou Shift + clique seleciona vários clipes.'
+          : 'Ctrl ou Shift + clique seleciona vários clipes.'}
         style={{ left: props.left, width: props.width, marginTop: props.top }}
         onPointerDown={(e) => props.onDown(c.id, 'move', e)}
         data-clip={c.id}

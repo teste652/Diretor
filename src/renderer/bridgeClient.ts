@@ -8,6 +8,9 @@ import { findClip } from '../core/model';
 import { followCandidates } from '../core/tracking';
 import { playback } from './store';
 import { type TrackJob, coveredRange, tracking } from './tracking';
+import { referenceVideoInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
+import { inspectReferenceVideo } from './mediaReference';
+import { makeVisualReference, previewVisualEdit } from './visualReference';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
 export const bridgeStats = { lastCallAt: 0, lastDesktopCallAt: 0 };
@@ -22,6 +25,9 @@ const LABEL: Record<string, string> = {
   export_status: 'conferiu a fila de exportação',
   find_breaths: 'analisou o áudio',
   track_object: 'rastreou um objeto do vídeo',
+  create_visual_reference: 'montou a referência visual',
+  preview_visual_edit: 'conferiu a composição da edição',
+  inspect_reference_video: 'conferiu quadros do vídeo de referência',
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -95,6 +101,30 @@ async function findBreathsForChat(params: Record<string, unknown>): Promise<unkn
   };
 }
 
+async function renderVisualForChat(method: 'create_visual_reference' | 'preview_visual_edit' | 'inspect_reference_video', params: unknown, signal: AbortSignal) {
+  if (method === 'inspect_reference_video') {
+    const input = referenceVideoInput.safeParse(params);
+    if (!input.success) return { error: 'invalid_param', message: input.error.message };
+    return inspectReferenceVideo(session.project, session.selection.clipIds, input.data, signal);
+  }
+  if (method === 'create_visual_reference') {
+    const input = visualReferenceInput.safeParse(params);
+    if (!input.success) return { error: 'invalid_param', message: input.error.message };
+    return makeVisualReference(session.project, input.data.frames, signal);
+  }
+  const input = visualPreviewInput.safeParse(params);
+  if (!input.success) return { error: 'invalid_param', message: input.error.message };
+  const { appendTo, baseRevision } = input.data;
+  if (appendTo) {
+    const base = session.proposalAppendBase(appendTo, baseRevision);
+    if (!base.ok) return { error: base.code, message: base.message, details: base.details };
+    return previewVisualEdit(base.project, input.data, signal);
+  }
+  if (baseRevision !== session.project.revision)
+    return { error: 'stale_revision', message: 'O projeto mudou. Leia get_context e confira a edição na revisão atual.' };
+  return previewVisualEdit(session.project, input.data, signal);
+}
+
 /** Atende as chamadas do servidor MCP usando a mesma sessão da interface. */
 export function connectBridge(): () => void {
   const api = window.diretor;
@@ -112,6 +142,8 @@ export function connectBridge(): () => void {
       else if (method === 'export_status') result = exportStatusForChat();
       else if (method === 'find_breaths') result = await findBreathsForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'create_visual_reference' || method === 'preview_visual_edit' || method === 'inspect_reference_video')
+        result = await renderVisualForChat(method, params, ctrl.signal);
       else result = await handleBridge(session, method, params, ctrl.signal);
     } catch (e) {
       result = { error: 'internal', message: e instanceof Error ? e.message : String(e) };

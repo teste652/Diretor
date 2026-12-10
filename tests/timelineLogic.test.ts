@@ -153,6 +153,14 @@ describe('deleteOps', () => {
       { op: 'removeRanges', ranges: [[20, 25]] },
     ]);
   });
+  it('apaga mais de 500 trechos selecionados em uma edição, preservando o clipe fora da seleção', () => {
+    const selected = Array.from({ length: 501 }, (_, i): [string, number, number, number] => [`v${i}`, i * 2, 1, 0]);
+    const view = videos([...selected, ['kept', 1002, 1, 0]]);
+    const ops = deleteOps(view, selected.map(([id]) => id));
+    expect(ops).toHaveLength(2);
+    const after = applyOps(view, ops).project;
+    expect(vids(after)).toEqual([['kept', 501, 1, 0]]);
+  });
   it('o corte do pedaço leva a legenda de depois para trás pelo tamanho do pedaço', () => {
     const view = pieces();
     const after = applyOps(view, deleteOps(view, ['mid'])).project;

@@ -5,6 +5,7 @@
 
 import type { Clip, Project, VideoClip } from '../core/model';
 import { type Op, clampTrimDelta } from '../core/operations';
+import { MAX_RANGES, normalizeRanges, type TimeRange } from '../core/ripple';
 import { EPS, MIN_DURATION, round } from '../core/time';
 
 /** Marcas I e O da régua (s): o trecho que "Apagar trecho" tira. */
@@ -57,23 +58,32 @@ export function lockedSplitTrack(view: Project, selection: string[], t: number):
 
 /**
  * O que o Delete faz com os clipes selecionados. Legendas e títulos saem com removeClip, primeiro. Um vídeo sai
- * com o trecho dele (uma removeRanges só para todos), e o buraco fecha levando as legendas junto; mas um vídeo que
+ * com o trecho dele, e o buraco fecha levando as legendas junto; mas um vídeo que
  * outro vídeo não selecionado cobre, por cima ou por baixo, sai com removeClip: o corte valeria para o outro também.
  */
 export function deleteOps(view: Project, selection: string[]): Op[] {
-  const sel = view.clips.filter((c) => selection.includes(c.id));
+  const selected = new Set(selection);
+  const sel = view.clips.filter((c) => selected.has(c.id));
+  const otherVideos = view.clips.filter((c) => c.kind === 'video' && !selected.has(c.id));
   const ops: Op[] = sel.filter((c) => c.kind !== 'video').map((c): Op => ({ op: 'removeClip', clipId: c.id }));
-  const ranges: [number, number][] = [];
+  const ranges: TimeRange[] = [];
   for (const c of sel) {
     if (c.kind !== 'video') continue;
     const end = round(c.start + c.duration);
-    const covered = view.clips.some(
-      (o) => o.kind === 'video' && o.id !== c.id && !selection.includes(o.id) && o.start < end - EPS && round(o.start + o.duration) > c.start + EPS,
-    );
+    const covered = otherVideos.some((o) => o.start < end - EPS && round(o.start + o.duration) > c.start + EPS);
     if (covered) ops.push({ op: 'removeClip', clipId: c.id });
     else ranges.push([c.start, end]);
   }
-  if (ranges.length) ops.push({ op: 'removeRanges', ranges });
+  if (ranges.length <= MAX_RANGES) {
+    if (ranges.length) ops.push({ op: 'removeRanges', ranges });
+    return ops;
+  }
+
+  // Aplica do fim ao começo na mesma edição: os trechos seguintes ainda usam os tempos do projeto original.
+  const combined = normalizeRanges(view, ranges);
+  for (let end = combined.length; end > 0; end -= MAX_RANGES) {
+    ops.push({ op: 'removeRanges', ranges: combined.slice(Math.max(0, end - MAX_RANGES), end) });
+  }
   return ops;
 }
 
