@@ -1264,6 +1264,34 @@ check(
   JSON.stringify({ marcou: markShown, limpou: markCleared, antes: { t: timeBefore, zoom: zoomBefore }, depois: afterArrow }),
 );
 
+// Ctrl com − e + dá zoom na linha do tempo, não na página (o menu padrão do Electron encolhia o editor
+// inteiro e guardava esse zoom); Ctrl+0 volta a página ao tamanho normal. As teclas vão por
+// sendInputEvent: o teclado do Playwright entra direto na página e não passa pelo before-input-event,
+// que é onde a interceptação (e o menu) vive.
+const pageZoom = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor());
+const ctrlKey = (kc) =>
+  app.evaluate(({ BrowserWindow }, k) => {
+    const wc = BrowserWindow.getAllWindows()[0].webContents;
+    wc.sendInputEvent({ type: 'keyDown', keyCode: k, modifiers: ['control'] });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: k, modifiers: ['control'] });
+  }, kc);
+await ev(() => document.activeElement?.blur());
+const ppsCtrl0 = await zoomPps();
+await ctrlKey('-');
+const outSeen = await until(async () => Math.abs((await zoomPps()) - ppsCtrl0 / 1.5) < 0.5);
+const ctrlOut = { pps: await zoomPps(), page: await pageZoom() };
+await ctrlKey('=');
+const inSeen = await until(async () => Math.abs((await zoomPps()) - ppsCtrl0) < 0.5);
+const ctrlIn = { pps: await zoomPps(), page: await pageZoom() };
+await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomLevel(-2));
+await ctrlKey('0');
+const resetSeen = await until(async () => Math.abs((await pageZoom()) - 1) < 0.001);
+check(
+  'Ctrl com − e + dá zoom na linha do tempo (a página fica quieta) e Ctrl+0 volta a página ao normal',
+  outSeen && inSeen && resetSeen && Math.abs(ctrlOut.page - 1) < 0.001 && Math.abs(ctrlIn.page - 1) < 0.001,
+  JSON.stringify({ antes: ppsCtrl0, comMenos: ctrlOut, comMais: ctrlIn, paginaVoltou: resetSeen }),
+);
+
 // Delete num pedaço do meio tira o pedaço sem deixar buraco; com um trecho marcado, Delete só avisa (quem apaga o trecho é o Shift+Delete).
 await ev(() => document.activeElement?.blur());
 const pieceList = () =>

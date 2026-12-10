@@ -13,6 +13,7 @@ import { isRenderKey, renderFileName } from '../core/renderCache';
 import type { Project } from '../core/model';
 import type { Effort } from '../shared/aiModels';
 import { bridgeFilePath } from '../shared/paths';
+import { zoomKeyAction } from '../shared/zoomKeys';
 import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexConfiguredModel, codexDefaultModel, codexRuntime, findChatCodex, findCli, runAssistant, type TerminalAction, terminalScript } from './assistant';
 import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
@@ -1085,6 +1086,20 @@ function createWindow(): void {
   const dev = process.env.DIRETOR_DEV_URL;
   if (dev) void win.loadURL(dev);
   else void win.loadFile(join(__dirname, '..', 'renderer', 'index.html'));
+  // Ctrl (ou Cmd) com + e −: zoom da linha do tempo, nunca da página. Sem esta interceptação, o menu
+  // padrão do Electron dá zoom na página inteira (e o Chromium guarda esse zoom): a interface encolhe,
+  // a prévia parece crescer e Ctrl+(+) "não volta". Ctrl+0 volta a página ao tamanho normal na hora.
+  win.webContents.on('before-input-event', (event, input) => {
+    const action = zoomKeyAction(input);
+    if (!action || !win || win.isDestroyed()) return;
+    event.preventDefault();
+    if (action === 'reset') win.webContents.setZoomLevel(0);
+    else win.webContents.send('window:zoomKey', action);
+  });
+  // Um zoom de página que ficou guardado (de antes desta correção) volta ao normal ao abrir.
+  win.webContents.on('did-finish-load', () => {
+    if (win && !win.isDestroyed() && win.webContents.getZoomLevel() !== 0) win.webContents.setZoomLevel(0);
+  });
   // Fechar ou recarregar com mudanças não salvas: a interface segura (beforeunload) e aqui perguntamos.
   win.webContents.on('will-prevent-unload', (event) => {
     const exporting = [...jobs.values()].some((j) => !j.cache);
