@@ -4,6 +4,12 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- O botão ao lado dos controles da janela encaixa o Diretor à esquerda. Na janela estreita, o layout mantém a prévia visível e permite alternar entre o chat e Mídia/Propriedades.
+- Arraste as divisórias ao lado da prévia para ajustar a largura. Um clique duplo restaura as larguras padrão.
+- Os formatos de projeto e exportação, incluindo YouTube, continuam acessíveis em uma janela estreita. As opções que não cabem na prévia ou no modal ficam em uma área rolável.
+
+## 0.1.86 — Curvas de animação
+
 - O painel mostra a curva do trecho que a animação usa. Selecionar o último keyframe mostra e permite editar a curva de chegada em Propriedades, na área de keyframes e na tela Motion 3D.
 - Os pedidos de animação por IA podem substituir a curva de uma animação pronta, inclusive com uma curva de Bézier própria. O editor grava a curva nos keyframes que controlam cada trecho.
 

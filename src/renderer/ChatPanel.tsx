@@ -161,6 +161,7 @@ export function ChatPanel() {
   return (
     <div
       className={`panel chat-panel ${dragging ? 'dragging' : ''}`}
+      id="editor-chat"
       data-testid="chat-panel"
       onDragOver={(e) => {
         if (![...e.dataTransfer.types].includes('Files')) return;

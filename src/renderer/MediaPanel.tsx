@@ -84,7 +84,7 @@ const musicEnd = (p: Project) => Math.max(0, ...p.clips.filter((c) => c.kind ===
 
 export function LeftPanel({ tab, setTab }: { tab: 'media' | 'props'; setTab: (t: 'media' | 'props') => void }) {
   return (
-    <div className="panel">
+    <div className="panel editor-library" id="editor-library">
       <div className="tabs">
         <button className={`tab ${tab === 'media' ? 'active' : ''}`} onClick={() => setTab('media')}>
           Mídia

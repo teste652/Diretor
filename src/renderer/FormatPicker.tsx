@@ -2,7 +2,7 @@
 // vídeo curto 9:16, quadrado, retrato) e a tela já vem no formato certo. "Pelo primeiro vídeo"
 // mantém o jeito antigo: o formato segue o primeiro vídeo importado.
 
-import { useEffect, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { PROJECT_FORMATS, createProject } from '../core/model';
 import { pages } from './pages';
 import { playback, session, useSession } from './store';
@@ -57,16 +57,12 @@ export function FormatChoices({ onPick }: { onPick: (f: (typeof PROJECT_FORMATS)
 /** Janela do botão Novo: escolhe o formato e começa um projeto novo. */
 export function NewProjectModal() {
   const isOpen = useSyncExternalStore(newProjectModal.subscribe, newProjectModal.get);
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopImmediatePropagation();
-        newProjectModal.set(false);
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    if (!isOpen || !el) return;
+    el.showModal();
+    return () => el.close();
   }, [isOpen]);
   if (!isOpen) return null;
   const create = (f: (typeof PROJECT_FORMATS)[number] | null) => {
@@ -77,17 +73,28 @@ export function NewProjectModal() {
     pages.set('editar');
   };
   return (
-    <div className="modal-bg" onPointerDown={(e) => e.target === e.currentTarget && newProjectModal.set(false)} data-testid="new-project">
-      <div className="keys-card fmt-modal" role="dialog" aria-label="Novo projeto">
-        <div className="keys-head">
-          <strong>Novo projeto · para onde vai o vídeo?</strong>
-          <button className="btn ghost icon" title="Fechar (Esc)" onClick={() => newProjectModal.set(false)}>
-            ✕
-          </button>
-        </div>
+    <dialog
+      ref={dialog}
+      className="fmt-modal"
+      aria-labelledby="new-project-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        newProjectModal.set(false);
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.target === e.currentTarget && newProjectModal.set(false)}
+      data-testid="new-project"
+    >
+      <div className="fmt-modal-head">
+        <strong id="new-project-title">Novo projeto · para onde vai o vídeo?</strong>
+        <button className="btn ghost icon" title="Fechar (Esc)" aria-label="Fechar" onClick={() => newProjectModal.set(false)}>
+          ✕
+        </button>
+      </div>
+      <div className="fmt-modal-body">
         <FormatChoices onPick={create} />
       </div>
-    </div>
+    </dialog>
   );
 }
 

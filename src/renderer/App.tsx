@@ -26,6 +26,7 @@ import { isTextEntry, withIn, withOut } from './timelineLogic';
 import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimToPlayhead, zoomTimeline } from './editActions';
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
 import { NewProjectModal, newProjectModal } from './FormatPicker';
+import { PreviewDivider, useEditorPanels, type CompactPanel } from './EditorPanels';
 import { KeyframeArea, kfArea } from './KeyframeArea';
 import { voice } from './voice';
 import { sttInfra } from './stt';
@@ -118,7 +119,13 @@ export function App() {
   const s = useSession();
   const page = usePage();
   const [tab, setTab] = useState<'media' | 'props'>('media');
+  const [compactEditorPanel, setCompactEditorPanel] = useState<CompactPanel>('chat');
+  const [compactOtherChat, setCompactOtherChat] = useState(false);
+  const editing = page === 'editar';
+  const compactPanel = editing ? compactEditorPanel : compactOtherChat ? 'chat' : null;
+  const editorPanels = useEditorPanels(compactPanel);
 
+  useEffect(() => setCompactOtherChat(false), [page]);
   useEffect(() => connectBridge(), []);
   // Os downloads avisam o andamento em qualquer tela (a aba mostra quantos estão baixando).
   useEffect(() => initDownloads(), []);
@@ -147,6 +154,7 @@ export function App() {
   useEffect(() => {
     let dictatePending = false;
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const el = e.target as HTMLElement;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
@@ -259,51 +267,93 @@ export function App() {
     if (pages.get() === 'exportar') window.dispatchEvent(new Event('diretor:export-now'));
     else pages.set('exportar');
   };
+  const dockLeft = async () => {
+    try {
+      if (await window.diretor?.dockWindowLeft()) return;
+      showToast('A tela não tem espaço para encaixar o Diretor à esquerda.', true);
+    } catch {
+      showToast('O Diretor não conseguiu mover a janela.', true);
+    }
+  };
 
   return (
     <div className={`app page-${page}`}>
       <div className="titlebar">
-        <span className="brand">Diretor</span>
-        {version && <span className="version" data-testid="app-version">{version}</span>}
-        {updPct && (
-          <span className="version" data-testid="update-progress" title={`Baixando a versão nova do Diretor (${updPct.totalMB} MB no total). Quando terminar, ele pergunta se pode reiniciar; dá para continuar editando normalmente.`}>
-            {`versão nova… ${updPct.percent}%`}
-          </span>
-        )}
-        <PageTabs />
-        <span className="sep" />
-        <span style={{ color: 'var(--muted)' }}>{Icon.folder}</span>
-        <div className="nodrag projname-box">
-          <TextField value={s.project.name} onCommit={(v) => v.trim() && run([{ op: 'renameProject', name: v }], 'Renomear projeto')} />
+        <div className="titlebar-brand">
+          <span className="brand">Diretor</span>
+          {version && <span className="version" data-testid="app-version">{version}</span>}
+          {updPct && (
+            <span className="version" data-testid="update-progress" title={`Baixando a versão nova do Diretor (${updPct.totalMB} MB no total). Quando terminar, ele pergunta se pode reiniciar; dá para continuar editando normalmente.`}>
+              {`versão nova… ${updPct.percent}%`}
+            </span>
+          )}
         </div>
-        <button className="btn ghost" onClick={() => newProjectModal.set(true)} data-testid="new-project-btn">
-          Novo
-        </button>
-        <button className="btn ghost" onClick={() => void openProject()}>
-          Abrir
-        </button>
-        <button className="btn ghost" onClick={() => void saveProject()}>
-          Salvar
-        </button>
-        <span className="dirty" title={s.draftEdits ? 'Seus ajustes no rascunho do Claude só entram no projeto quando você aceitar o rascunho.' : undefined}>
-          {s.dirty || s.draftEdits ? 'não salvo' : s.filePath ? 'salvo' : ''}
-        </span>
-        <span className="spacer" />
-        <button className="btn primary" onClick={doExport} disabled={!s.project.clips.length} data-testid="export-top">
-          {Icon.export} Exportar
+        <PageTabs />
+        <div className="titlebar-project">
+          <div className="nodrag projname-box">
+            <TextField value={s.project.name} onCommit={(v) => v.trim() && run([{ op: 'renameProject', name: v }], 'Renomear projeto')} />
+          </div>
+          <button className="btn ghost" onClick={() => newProjectModal.set(true)} data-testid="new-project-btn">Novo</button>
+          <button className="btn ghost" onClick={() => void openProject()}>Abrir</button>
+          <button className="btn ghost" onClick={() => void saveProject()}>Salvar</button>
+          <span className="dirty" title={s.draftEdits ? 'Seus ajustes no rascunho do Claude só entram no projeto quando você aceitar o rascunho.' : undefined}>
+            {s.dirty || s.draftEdits ? 'não salvo' : s.filePath ? 'salvo' : ''}
+          </span>
+          <span className="spacer" />
+          <button className="btn primary" onClick={doExport} disabled={!s.project.clips.length} data-testid="export-top">
+            {Icon.export} Exportar
+          </button>
+        </div>
+        <button
+          type="button"
+          className="btn ghost icon dock-left"
+          title="Encaixar o Diretor à esquerda"
+          aria-label="Encaixar o Diretor à esquerda"
+          data-testid="dock-window-left"
+          onClick={() => void dockLeft()}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M11 4v16" />
+            <path d="M5 7h3v10H5z" fill="currentColor" stroke="none" />
+          </svg>
         </button>
       </div>
 
       {/* As telas dividem o mesmo chat (à direita). A de edição fica montada mesmo escondida:
           prévia, linha do tempo e zoom continuam onde estavam quando a pessoa volta. */}
-      <div className={`main on-${page}`}>
+      <div
+        className={`main on-${page}${editorPanels.compact ? ' is-compact' : ''}`}
+        data-compact-panel={compactPanel ?? 'none'}
+        ref={editorPanels.ref}
+        style={editorPanels.style}
+      >
+        <div className="compact-controls">
+          {editing && (
+            <button type="button" className="btn small" aria-pressed={compactPanel === 'library'}
+              aria-controls="editor-library" data-testid="compact-library"
+              onClick={() => setCompactEditorPanel(compactPanel === 'library' ? null : 'library')}>
+              {Icon.folder} Mídia e propriedades
+            </button>
+          )}
+          <button type="button" className="btn small" aria-pressed={compactPanel === 'chat'}
+            aria-controls="editor-chat" data-testid="compact-chat"
+            onClick={() => {
+              if (editing) setCompactEditorPanel(compactPanel === 'chat' ? null : 'chat');
+              else setCompactOtherChat(!compactOtherChat);
+            }}>
+            {Icon.chat} Chat
+          </button>
+        </div>
         {page === 'midia' && <MediaPage />}
         {page === 'exportar' && <ExportPage />}
         {page === 'audio' && <AudioPage />}
         {page === 'cor' && <ColorPage />}
         {page === 'motion' && <MotionPage />}
         <LeftPanel tab={tab} setTab={setTab} />
+        <PreviewDivider {...editorPanels.propsFor('left')} />
         <Preview />
+        <PreviewDivider {...editorPanels.propsFor('right')} />
         <ChatPanel />
       </div>
 
