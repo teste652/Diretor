@@ -20,7 +20,7 @@ import {
   useDownloads,
 } from './downloads';
 import { MediaList } from './MediaPanel';
-import { fmtTime } from './store';
+import { fmtTime, useSession } from './store';
 import { Icon } from './ui';
 
 const BROWSER_NAMES: Record<CookieBrowser, string> = { firefox: 'Firefox', chrome: 'Chrome', edge: 'Edge', brave: 'Brave', opera: 'Opera', vivaldi: 'Vivaldi' };
@@ -35,6 +35,7 @@ export function MediaPage() {
         <div className="scroll dl-scroll">
           <DownloadForm />
           <DownloadList />
+          <PhotoKeySection />
           <ToolFooter />
         </div>
       </section>
@@ -313,6 +314,49 @@ function DownloadRow({ it }: { it: DlItem }) {
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Fotos para a IA: o chat busca fotos gratuitas sozinho (Openverse, sem chave). Com uma chave
+ * gratuita do Pexels colada aqui, a busca usa o Pexels (fotos de banco, melhores para vídeo).
+ * A chave fica salva só neste computador.
+ */
+function PhotoKeySection() {
+  const s = useSession();
+  const [show, setShow] = useState(false);
+  const key = s.settings.pexelsKey;
+  return (
+    <div className="dl-form" data-testid="photo-key">
+      <h2>{Icon.spark} Fotos para a IA</h2>
+      <p className="hint">
+        Peça no chat (ex.: “põe uma foto de barbearia escura”) e a IA busca em bancos de imagens gratuitos, baixa e importa na Mídia. Sem chave, ela usa o
+        Openverse (imagens de licença aberta). Com uma chave gratuita do Pexels, as fotos vêm do Pexels (uso livre, sem crédito obrigatório).
+      </p>
+      <div className="dl-link">
+        <input
+          className="input"
+          type={show ? 'text' : 'password'}
+          placeholder="Chave de API do Pexels (opcional)"
+          value={key}
+          onChange={(e) => s.updateSettings({ pexelsKey: e.target.value.trim() })}
+          data-testid="pexels-key"
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <button className="btn" onClick={() => setShow(!show)} title={show ? 'Esconder a chave' : 'Mostrar a chave'}>
+          {show ? Icon.eyeOff : Icon.eye}
+        </button>
+        <button
+          className="btn"
+          title="Abre pexels.com/api no navegador: entre (ou crie uma conta gratuita) e copie a sua chave (API key)."
+          onClick={() => void window.diretor?.openUrl('https://www.pexels.com/api/')}
+        >
+          Pegar a chave
+        </button>
+      </div>
+      <p className="hint">{key ? 'Chave guardada neste computador. A busca da IA usa o Pexels.' : 'Sem chave: a busca da IA usa o Openverse.'}</p>
     </div>
   );
 }

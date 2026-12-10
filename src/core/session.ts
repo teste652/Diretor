@@ -150,6 +150,8 @@ export interface Settings {
    * de aceitar/descartar. A interface liga por padrão; aqui começa desligado (modo rascunho).
    */
   autoApply: boolean;
+  /** Chave de API do Pexels (opcional): a IA busca fotos melhores. Vazia: a busca usa o Openverse, sem chave. */
+  pexelsKey: string;
 }
 
 export type WaitResult = 'changed' | 'timeout' | 'cancelled' | 'superseded';
@@ -261,7 +263,7 @@ export class EditorSession {
   dirty = false;
   activity: ActivityEntry[] = [];
   notes: UserNote[] = [];
-  settings: Settings = { economy: true, contextCeilingBytes: 6000, autoApply: false };
+  settings: Settings = { economy: true, contextCeilingBytes: 6000, autoApply: false, pexelsKey: '' };
   /**
    * Pedido do assistente para enviar um contexto maior que o teto. `scope` é o
    * que ele pediu (include/range): a resposta do usuário vale para esse pedido.

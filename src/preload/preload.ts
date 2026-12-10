@@ -65,6 +65,7 @@ const api = {
   connectClaude: (): Promise<{ results?: ConnectResult[]; error?: string; claudeRunning?: boolean | null }> => ipcRenderer.invoke('claude:connect'),
   copyClaudeConfig: (): Promise<boolean> => ipcRenderer.invoke('claude:copyConfig'),
   showItem: (p: string) => ipcRenderer.invoke('shell:showItem', p),
+  openUrl: (url: string) => ipcRenderer.invoke('shell:openUrl', url),
   onBridgeRequest: (fn: (req: { id: number; method: string; params: unknown; client?: 'claude' | 'codex' }) => void) => {
     const h = (_e: unknown, req: { id: number; method: string; params: unknown; client?: 'claude' | 'codex' }) => fn(req);
     ipcRenderer.on('bridge:request', h);
@@ -135,6 +136,16 @@ const api = {
   downloadCancel: (id: string): Promise<void> => ipcRenderer.invoke('download:cancel', id),
   downloadChooseFolder: (current?: string): Promise<string | null> => ipcRenderer.invoke('download:chooseFolder', current),
   readClipboardText: (): Promise<string> => ipcRenderer.invoke('clipboard:readText'),
+
+  // ---------- fotos da internet (chat da IA) ----------
+  photosSearch: (o: {
+    query: string;
+    orientation?: 'horizontal' | 'vertical' | 'quadrada';
+    perPage?: number;
+    pexelsKey?: string;
+  }): Promise<import('../main/photos').PhotoSearchResult | { error: string }> => ipcRenderer.invoke('photos:search', o),
+  photosDownload: (photoId: string): Promise<{ path: string; name: string; photo: Record<string, unknown> } | { error: string }> =>
+    ipcRenderer.invoke('photos:download', photoId),
   onDownloadEvent: (fn: (msg: { id: string; ev: DownloadEvent }) => void) => {
     const h = (_e: unknown, msg: { id: string; ev: DownloadEvent }) => fn(msg);
     ipcRenderer.on('download:event', h);

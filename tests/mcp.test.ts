@@ -19,6 +19,7 @@ const session = new EditorSession();
 let close: () => void;
 let client: Client;
 const exportCalls: { m: string; p: unknown }[] = [];
+const photoCalls: { m: string; p: unknown }[] = [];
 
 const waitersOf = (s: EditorSession) => (s as unknown as { waiters: unknown[] }).waiters.length;
 async function until(cond: () => boolean, ms = 3000) {
@@ -42,6 +43,11 @@ beforeAll(async () => {
     if (m === 'export_video' || m === 'export_status') {
       exportCalls.push({ m, p });
       return { queued: true };
+    }
+    // Fotos da internet moram na interface (busca por IPC e importação): aqui só a forma do repasse.
+    if (m === 'search_photos' || m === 'add_photo') {
+      photoCalls.push({ m, p });
+      return m === 'search_photos' ? { provider: 'openverse', photos: [] } : { mediaId: 'med_x', name: 'foto.jpg' };
     }
     // O Electron testa o PNG real. Aqui o servidor recebe a forma da resposta do renderer.
     if (m === 'create_visual_reference' || m === 'preview_visual_edit') return { times: [0], png: 'cG5n' };
@@ -69,8 +75,8 @@ describe('servidor MCP', () => {
   it('lista as ferramentas', async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
-      'cancel_proposal', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
-      'find_breaths', 'get_context', 'get_proposal', 'inspect_reference_video', 'preview_visual_edit', 'propose_edit', 'track_object',
+      'add_photo', 'cancel_proposal', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
+      'find_breaths', 'get_context', 'get_proposal', 'inspect_reference_video', 'preview_visual_edit', 'propose_edit', 'search_photos', 'track_object',
     ]);
   });
 
@@ -123,6 +129,23 @@ describe('servidor MCP', () => {
     }
     expect(refused).toBe(true);
     expect(exportCalls.length).toBe(n);
+  });
+
+  it('fotos: a busca e o download chegam ao editor como foram pedidos', async () => {
+    expect(await tool('search_photos', { query: 'barbearia escura', orientation: 'vertical', perPage: 5 })).toEqual({ provider: 'openverse', photos: [] });
+    expect(photoCalls.at(-1)).toEqual({ m: 'search_photos', p: { query: 'barbearia escura', orientation: 'vertical', perPage: 5 } });
+    expect(await tool('add_photo', { photoId: 'openverse:abc' })).toEqual({ mediaId: 'med_x', name: 'foto.jpg' });
+    expect(photoCalls.at(-1)).toEqual({ m: 'add_photo', p: { photoId: 'openverse:abc' } });
+    // Sem photoId, o pedido nem chega ao editor.
+    const n = photoCalls.length;
+    let refused = false;
+    try {
+      refused = !!((await client.callTool({ name: 'add_photo', arguments: {} })) as { isError?: boolean }).isError;
+    } catch {
+      refused = true;
+    }
+    expect(refused).toBe(true);
+    expect(photoCalls.length).toBe(n);
   });
 
   it('a ajuda das operações ensina a dividir e a apagar trechos', async () => {

@@ -18,6 +18,7 @@ import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexCon
 import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
 import { registerDownloader } from './downloader';
+import { registerPhotos } from './photos';
 import { detectQsv } from './encoders';
 import { registerAudioCache } from './audioCache';
 import { registerProxies } from './proxies';
@@ -60,6 +61,9 @@ const downloader = registerDownloader({
   },
   getWindow: () => win,
 });
+
+// Fotos da internet para o chat da IA (busca e download por id).
+registerPhotos();
 
 // Prévia leve: cópias de 540p dos vídeos, feitas em segundo plano, só para a prévia.
 const proxiesDir = () => join(app.getPath('userData'), 'proxies');
@@ -314,6 +318,8 @@ const pending = new Map<number, { resolve: (v: unknown) => void; timer: NodeJS.T
 /** Tempo para o editor responder: sempre abaixo dos ~60 s que o Claude Desktop espera. */
 function bridgeTimeoutMs(method: string, params: unknown): number {
   if (method === 'find_breaths' || method === 'track_object') return 50_000;
+  // Busca e download na internet: pode passar dos 15 s numa conexão lenta.
+  if (method === 'search_photos' || method === 'add_photo') return 50_000;
   if (method !== 'get_proposal') return 15_000;
   const wait = Math.min(Math.max(Number((params as { waitSeconds?: unknown })?.waitSeconds) || 0, 0), 45);
   return Math.min(55_000, (wait + 8) * 1000);
@@ -875,6 +881,10 @@ ipcMain.handle('app:info', () => ({
 }));
 
 ipcMain.handle('shell:showItem', (_e, p: string) => shell.showItemInFolder(p));
+// Abre uma página no navegador da pessoa (só https, e nunca um caminho de arquivo).
+ipcMain.handle('shell:openUrl', (_e, url: string) => {
+  if (typeof url === 'string' && /^https:\/\//i.test(url)) void shell.openExternal(url);
+});
 
 // ---------- chat com a IA (Claude Code e Codex instalados no computador) ----------
 /** Pasta de trabalho da IA: vazia de propósito (nenhum projeto ou CLAUDE.md de outro lugar entra na conversa). */

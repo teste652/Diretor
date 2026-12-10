@@ -9,6 +9,8 @@ import { followCandidates } from '../core/tracking';
 import { playback } from './store';
 import { type TrackJob, coveredRange, tracking } from './tracking';
 import { referenceVideoInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
+import { type MediaItem, newId } from '../core/model';
+import { imagePool } from './images';
 import { inspectReferenceVideo } from './mediaReference';
 import { makeVisualReference, previewVisualEdit } from './visualReference';
 
@@ -28,6 +30,8 @@ const LABEL: Record<string, string> = {
   create_visual_reference: 'montou a referência visual',
   preview_visual_edit: 'conferiu a composição da edição',
   inspect_reference_video: 'conferiu quadros do vídeo de referência',
+  search_photos: 'buscou fotos na internet',
+  add_photo: 'baixou uma foto para a Mídia',
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -101,6 +105,69 @@ async function findBreathsForChat(params: Record<string, unknown>): Promise<unkn
   };
 }
 
+/** Busca fotos nos bancos de imagens gratuitos (Pexels com a chave; senão, Openverse). */
+async function searchPhotosForChat(params: Record<string, unknown>): Promise<unknown> {
+  const api = window.diretor;
+  if (!api?.photosSearch) return { error: 'unavailable', message: 'Esta versão do Diretor não busca fotos.' };
+  const query = typeof params.query === 'string' ? params.query.trim() : '';
+  if (!query) return { error: 'invalid_param', message: 'Passe query: o que procurar (ex.: "barbearia escura").' };
+  const orientation = (['horizontal', 'vertical', 'quadrada'] as const).find((v) => v === params.orientation);
+  const r = await api.photosSearch({
+    query,
+    ...(orientation ? { orientation } : {}),
+    ...(typeof params.perPage === 'number' ? { perPage: params.perPage } : {}),
+    pexelsKey: session.settings.pexelsKey,
+  });
+  if ('error' in r) return r;
+  if (!r.photos.length)
+    return {
+      provider: r.provider,
+      photos: [],
+      hint: 'Nada encontrado. Tente outras palavras (em inglês costuma achar mais: "dark barbershop" em vez de "barbearia escura").',
+    };
+  return {
+    provider: r.provider,
+    photos: r.photos,
+    hint: 'Escolha pela descrição e pela proporção (w×h) e baixe com add_photo (photoId). Se a foto tiver "credit", diga o crédito ao usuário.',
+  };
+}
+
+/** Baixa a foto escolhida e a importa na Mídia (sem pôr na linha do tempo: isso é do propose_edit). */
+async function addPhotoForChat(params: Record<string, unknown>): Promise<unknown> {
+  const api = window.diretor;
+  if (!api?.photosDownload) return { error: 'unavailable', message: 'Esta versão do Diretor não baixa fotos.' };
+  if (typeof params.photoId !== 'string' || !params.photoId) return { error: 'invalid_param', message: 'Passe photoId: um id da resposta do search_photos.' };
+  // Rascunho aberto com ajustes do usuário: importar agora o descartaria sem aviso.
+  if (session.draftEdits)
+    return { error: 'draft_pending', message: 'O usuário ajustou à mão o rascunho aberto. Espere a decisão dele (aceitar ou descartar) antes de importar a foto.' };
+  const r = await api.photosDownload(params.photoId);
+  if ('error' in r) return r;
+  // A mesma foto de novo: reaproveita a mídia já importada, sem duplicar.
+  const existing = session.project.media.find((m) => m.path === r.path);
+  if (existing)
+    return {
+      mediaId: existing.id,
+      name: existing.name,
+      w: existing.width,
+      h: existing.height,
+      photo: r.photo,
+      hint: 'Esta foto já estava na Mídia. Para pôr na linha do tempo: {"op":"addClip","clip":{"kind":"image","mediaId":"' + existing.id + '","start":<segundos>}}.',
+    };
+  const info = await imagePool.probe(r.path);
+  if ('error' in info) return { error: 'bad_image', message: `A foto baixada não abriu (${info.error}). Escolha outra foto.` };
+  const media: MediaItem = { id: newId('med'), path: r.path, name: r.name, duration: 0, width: info.width, height: info.height, hasAudio: false, still: true };
+  const ok = session.dispatch([{ op: 'addMedia', media }], `Foto da internet: ${r.name}`);
+  if (!ok.ok) return { error: 'import_failed', message: ok.message || 'Não consegui importar a foto.' };
+  return {
+    mediaId: media.id,
+    name: media.name,
+    w: media.width,
+    h: media.height,
+    photo: r.photo,
+    hint: 'Foto na Mídia (o usuário desfaz com Ctrl+Z). Para pôr na linha do tempo: {"op":"addClip","clip":{"kind":"image","mediaId":"' + media.id + '","start":<segundos>,"duration":<segundos>}}.',
+  };
+}
+
 async function renderVisualForChat(method: 'create_visual_reference' | 'preview_visual_edit' | 'inspect_reference_video', params: unknown, signal: AbortSignal) {
   if (method === 'inspect_reference_video') {
     const input = referenceVideoInput.safeParse(params);
@@ -141,6 +208,8 @@ export function connectBridge(): () => void {
       if (method === 'export_video') result = await exportFromChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null);
       else if (method === 'export_status') result = exportStatusForChat();
       else if (method === 'find_breaths') result = await findBreathsForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'search_photos') result = await searchPhotosForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'add_photo') result = await addPhotoForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'create_visual_reference' || method === 'preview_visual_edit' || method === 'inspect_reference_video')
         result = await renderVisualForChat(method, params, ctrl.signal);
