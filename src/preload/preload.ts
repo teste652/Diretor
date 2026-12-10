@@ -49,6 +49,8 @@ const api = {
     ipcRenderer.invoke('export:loudness', reqId, project, fps),
   exportLoudnessCancel: (reqId: number): Promise<boolean> => ipcRenderer.invoke('export:loudnessCancel', reqId),
   appInfo: (): Promise<{ version: string; packaged: boolean; ffmpeg: string; mcp: McpEntry; bridgeFile: string; platform: string }> => ipcRenderer.invoke('app:info'),
+  /** Encaixa o Diretor à esquerda no monitor atual, se a área útil couber na janela mínima. */
+  dockWindowLeft: (): Promise<boolean> => ipcRenderer.invoke('window:dockLeft'),
   /** fresh: conferir agora se o Claude Desktop está aberto, sem usar a resposta dos últimos segundos. */
   claudeStatus: (fresh?: boolean): Promise<{ configs: ConfigState[]; serverFound: boolean; claudeRunning: boolean | null }> =>
     ipcRenderer.invoke('claude:status', fresh === true),

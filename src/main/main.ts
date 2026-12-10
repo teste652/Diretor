@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, screen, shell } from 'electron';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
@@ -1040,12 +1040,38 @@ ipcMain.handle('voice:dictate', () => {
 });
 
 // ---------- janela ----------
+const WINDOW_MIN_WIDTH = 760;
+const WINDOW_MIN_HEIGHT = 560;
+
+/** Encaixa somente o Diretor, sem mudar a janela que estiver ao lado. */
+ipcMain.handle('window:dockLeft', (event) => {
+  const window = win;
+  if (!window || event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame) return false;
+  // Confira o monitor antes de desmaximizar, pois a janela restaurada pode voltar para outro.
+  const { workArea } = screen.getDisplayMatching(window.getBounds());
+  if (workArea.width < WINDOW_MIN_WIDTH || workArea.height < WINDOW_MIN_HEIGHT) return false;
+  const bounds = { ...workArea, width: Math.max(WINDOW_MIN_WIDTH, Math.floor(workArea.width / 2)) };
+  const dock = () => {
+    if (window.isDestroyed()) return;
+    if (window.isMaximized()) window.unmaximize();
+    window.setBounds(bounds);
+  };
+  if (window.isFullScreen()) {
+    // No macOS, só podemos reposicionar a janela depois de ela sair da tela cheia.
+    window.once('leave-full-screen', dock);
+    window.setFullScreen(false);
+  } else {
+    dock();
+  }
+  return true;
+});
+
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1480,
     height: 920,
-    minWidth: 1100,
-    minHeight: 700,
+    minWidth: WINDOW_MIN_WIDTH,
+    minHeight: WINDOW_MIN_HEIGHT,
     backgroundColor: '#16181c',
     title: 'Diretor',
     titleBarStyle: 'hidden',

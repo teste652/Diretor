@@ -147,6 +147,28 @@ check(
 // rascunho (Aceitar/Descartar), e liga o aplicar direto de novo na seção dos ajustes, no fim.
 await page.waitForSelector('[data-testid=format-empty]', { timeout: 15_000 });
 check('aplicar direto começa ligado e o projeto vazio oferece os formatos prontos', await ev(() => window.__diretor.session.settings.autoApply === true));
+{
+  const viewport = page.viewportSize();
+  try {
+    await page.setViewportSize({ width: 760, height: 560 });
+    const divider = page.getByTestId('preview-divider-right');
+    await divider.waitFor();
+    const stage = page.locator('.preview .stage');
+    const before = (await stage.boundingBox()).width;
+    await divider.press('Shift+ArrowRight');
+    const after = (await stage.boundingBox()).width;
+    check('janela estreita: redimensionar a divisória amplia a prévia', after > before, JSON.stringify({ before, after }));
+    await divider.dblclick();
+    await page.getByTestId('new-project-btn').click();
+    const picker = page.getByRole('dialog', { name: /Novo projeto/ });
+    await picker.getByTestId('format-16x9').click({ trial: true });
+    await picker.getByTestId('format-auto').click({ trial: true });
+    await page.keyboard.press('Escape');
+    await picker.waitFor({ state: 'hidden' });
+  } finally {
+    if (viewport) await page.setViewportSize(viewport);
+  }
+}
 await ev(() => window.__diretor.session.updateSettings({ autoApply: false }));
 
 const info = await ev(() => window.diretor.appInfo());

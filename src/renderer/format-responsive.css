@@ -1,0 +1,60 @@
+/* O seletor da prévia cabe dentro do quadro. O modal fica acima do editor e
+ * mantém o botão de fechar à vista enquanto os cartões rolam. */
+.fmt-modal {
+  width: min(640px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--text);
+}
+.fmt-modal[open] { display: flex; flex-direction: column; }
+.fmt-modal::backdrop { background: rgba(0, 0, 0, 0.5); }
+.fmt-modal-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px 4px; font-size: 16px; }
+.fmt-modal-head button { flex: none; }
+.fmt-modal-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 16px 16px; }
+.fmt-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 106px), 1fr)); }
+.fmt-card { min-width: 0; overflow-wrap: anywhere; text-align: center; }
+.fmt-empty {
+  width: min(560px, calc(100% - 16px));
+  max-width: none;
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@container (max-width: 560px) {
+  .fmt-empty { padding: 8px; }
+  .fmt-empty .fmt-grid { gap: 6px; }
+  .fmt-empty .fmt-card { gap: 2px; padding: 5px 4px; }
+  .fmt-empty .fmt-box { height: 36px; }
+}
+
+.export-main { container: export-formats / inline-size; }
+.export-page .ex-format-text { overflow-wrap: anywhere; }
+.export-page .ex-queue-col { min-width: 0; }
+.export-page .ex-item-actions { flex-wrap: wrap; }
+.export-page .ex-phone-col { max-width: 100%; }
+
+@container export-formats (max-width: 490px) {
+  .export-scroll { padding: 12px; }
+  .ex-formats { gap: 8px; }
+  .ex-formats .ex-format { gap: 8px; padding: 10px; }
+  .ex-bottom { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+
+@container export-formats (max-width: 310px) {
+  .ex-formats { grid-template-columns: minmax(0, 1fr); }
+}
+
+.media-page .dl-link .input { min-width: 0; }
+.media-page .dl-login { flex-wrap: wrap; }
+.media-page .dl-login select { max-width: 100%; }
+
+@media (max-width: 980px) {
+  .media-page .dl-scroll { padding: 12px; }
+  .media-page .dl-link .btn { flex: none; padding-inline: 10px; }
+  .media-page .dl-link .input { padding-inline: 8px; }
+}
