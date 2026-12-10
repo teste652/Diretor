@@ -169,6 +169,45 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     if (viewport) await page.setViewportSize(viewport);
   }
 }
+{
+  const project = await ev(() => window.__diretor.session.project);
+  try {
+    await ev(() => window.__diretor.session.dispatch([
+      { op: 'addClip', clip: { kind: 'caption', id: 'caixa_legenda', text: 'Legenda', start: 1, duration: 2 } },
+      { op: 'addClip', clip: { kind: 'title', id: 'caixa_titulo', text: 'Título', start: 1, duration: 2 } },
+      { op: 'addClip', clip: { kind: 'caption', id: 'caixa_preservada', text: 'Preservar', start: 4, duration: 1 } },
+    ], 'Preparar seleção'));
+    const caption = page.locator('[data-clip=caixa_legenda]');
+    const title = page.locator('[data-clip=caixa_titulo]');
+    await caption.waitFor();
+    await title.waitFor();
+    const [a, b, ruler] = await Promise.all([caption.boundingBox(), title.boundingBox(), page.locator('.ruler').boundingBox()]);
+    const x = a.x + a.width / 2;
+    await page.mouse.move(x, ruler.y + 10);
+    await page.getByTestId('timeline-hover-guide').waitFor();
+    const hoverTime = await ev(() => window.__diretor.playback.get().time);
+    await page.mouse.click(x, ruler.y + 10);
+    const clickTime = await ev(() => window.__diretor.playback.get().time);
+    check('a guia acompanha o mouse e só o clique move a agulha', hoverTime === 0 && Math.abs(clickTime - 2) < 0.04);
+
+    await page.mouse.move(a.x - 12, a.y + 2);
+    await page.mouse.down();
+    await page.mouse.move(x, b.y + 20, { steps: 8 });
+    await page.getByTestId('timeline-marquee').waitFor();
+    await page.mouse.up();
+    check('a caixa de seleção junta clipes de faixas diferentes', (await page.getByTestId('timeline-selection-count').textContent()) === '2');
+    await page.keyboard.press('Delete');
+    check('Delete apaga a seleção inteira e preserva a legenda fora da caixa', await ev(() => {
+      const s = window.__diretor.session;
+      return s.project.clips.length === 1 && s.project.clips[0].id === 'caixa_preservada' && s.past.at(-1)?.label === 'Remover 2 clipes';
+    }));
+  } finally {
+    await ev((original) => {
+      window.__diretor.session.load(original, null);
+      window.__diretor.playback.seek(0);
+    }, project);
+  }
+}
 await ev(() => window.__diretor.session.updateSettings({ autoApply: false }));
 
 const info = await ev(() => window.diretor.appInfo());
@@ -218,7 +257,27 @@ if (claudeDirs.length) {
 } else skip('botão Conectar grava a configuração do Claude Desktop', 'sem pasta do Claude Desktop simulada neste sistema');
 
 // 1. Importar e aparar (as mesmas operações de arrastar as bordas do clipe)
-await ev((p) => window.__diretor.importPaths([p]), src);
+{
+  await app.evaluate(({ dialog }, file) => {
+    const open = dialog.showOpenDialog;
+    dialog.showOpenDialog = async () => {
+      dialog.showOpenDialog = open;
+      return { canceled: false, filePaths: [file] };
+    };
+  }, src);
+  await page.getByRole('button', { name: 'Adicionar mídia', exact: true }).click();
+  const media = page.getByTestId('media-video');
+  await media.getByRole('button', { name: /Pré-visualizar/ }).click();
+  const filePreview = page.getByTestId('source-preview-video');
+  await page.waitForFunction(() => document.querySelector('[data-testid=source-preview-video]')?.readyState >= 2);
+  check(
+    'vídeo importado pode ser visto na prévia antes de entrar na linha do tempo',
+    (await filePreview.evaluate((el) => el.videoWidth)) === 1280 &&
+      (await ev(() => window.__diretor.session.project.clips.length)) === 0,
+  );
+  await media.getByRole('button', { name: 'Adicionar à linha do tempo' }).click();
+  await filePreview.waitFor({ state: 'detached' });
+}
 await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
 const vid = await ev(() => window.__diretor.session.project.clips[0].id);
 await ev((id) => {
@@ -257,6 +316,55 @@ await client.connect(new StdioClientTransport({ command: claudeEntry.command, ar
 const tool = async (name, args = {}) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
 const ctx = await tool('get_context');
 check('Claude lê a seleção (modo econômico)', ctx.selection?.[0]?.id === 'ttl_e2e', `${JSON.stringify(ctx).length} bytes`);
+const visualTime = 1;
+const callVisual = async (name, args) => (await client.callTool({ name, arguments: args })).content.find((part) => part.type === 'image');
+const color = '#ff0080';
+const reference = await callVisual('create_visual_reference', {
+  frames: [{ time: visualTime, layers: [{ kind: 'rect', x: 75, y: 18, width: 20, height: 15, color }] }],
+});
+const [canvasWidth, canvasHeight] = ctx.size;
+const referenceOps = [
+  { op: 'addClip', clip: { kind: 'shape', id: 'shape-reference-e2e', start: 0, duration: 3,
+    shape: { type: 'rect', width: canvasWidth * 0.2, height: canvasHeight * 0.15, color } } },
+  { op: 'setProperty', clipId: 'shape-reference-e2e', prop: 'x', value: canvasWidth * 0.25 },
+  { op: 'setProperty', clipId: 'shape-reference-e2e', prop: 'y', value: -canvasHeight * 0.32 },
+];
+const candidate = await callVisual('preview_visual_edit', { baseRevision: ctx.revision, times: [visualTime], ops: referenceOps });
+const pixelFromSheet = (part) => ev(async (png) => {
+  if (!png) return [];
+  const img = new Image();
+  img.src = `data:image/png;base64,${png}`;
+  await img.decode();
+  const cv = document.createElement('canvas');
+  cv.width = img.width;
+  cv.height = img.height;
+  const cx = cv.getContext('2d');
+  cx.drawImage(img, 0, 0);
+  // Folha de um quadro: moldura de 8 px e 24 px reservados ao rótulo de tempo.
+  return Array.from(cx.getImageData(Math.round(8 + (img.width - 16) * 0.75), Math.round(32 + (img.height - 40) * 0.18), 1, 1).data);
+}, part?.data);
+const colorsMatch = JSON.stringify(await pixelFromSheet(reference)) === '[255,0,128,255]' &&
+  JSON.stringify(await pixelFromSheet(candidate)) === '[255,0,128,255]';
+check('MCP cria e confere a referência visual em PNG sem aplicar a edição', colorsMatch &&
+  await ev((rev) => window.__diretor.session.project.revision === rev &&
+    !window.__diretor.session.project.clips.some((clip) => clip.id === 'shape-reference-e2e'), ctx.revision));
+const visualDraft = await tool('propose_edit', {
+  requestId: 'e2e-visual-draft', baseRevision: ctx.revision, title: 'Título e grafismo',
+  steps: [
+    { label: 'Grafismo', ops: referenceOps },
+    { label: 'Título', ops: [{ op: 'addClip', clip: { kind: 'title', id: 'title-reference-e2e', text: 'REFERÊNCIA', start: 0, duration: 3 } }] },
+  ],
+});
+const appendPreview = await callVisual('preview_visual_edit', {
+  baseRevision: ctx.revision, times: [0.5], appendTo: visualDraft.id,
+  ops: [
+    { op: 'animate', clipId: 'shape-reference-e2e', preset: 'fadeIn', duration: 0.8 },
+    { op: 'animate', clipId: 'title-reference-e2e', preset: 'slideUpIn', duration: 0.8 },
+  ],
+});
+check('MCP confere uma etapa nova sobre o rascunho e as etapas pendentes', appendPreview?.mimeType === 'image/png' &&
+  await ev((rev) => window.__diretor.session.project.revision === rev, ctx.revision));
+await tool('cancel_proposal', { proposalId: visualDraft.id });
 const proposal = {
   requestId: 'e2e-1',
   baseRevision: ctx.revision,

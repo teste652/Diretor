@@ -1,0 +1,26 @@
+.tl-guide,
+.tl-marquee {
+  position: absolute;
+  pointer-events: none;
+}
+
+.tl-guide {
+  inset: 0 auto 0 0;
+  width: 1px;
+  border-left: 1px solid var(--accent);
+  opacity: 0.65;
+  z-index: 4;
+}
+
+.tl-toolbar .tl-delete-selection {
+  padding-inline: 6px;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-marquee {
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 3px;
+  z-index: 4;
+}

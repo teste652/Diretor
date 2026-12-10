@@ -40,7 +40,7 @@ export function MediaPage() {
       </section>
       <section className="panel media-lib">
         <div className="lib-head">
-          <h3 title="Clique duas vezes num vídeo para pôr no fim da linha do tempo.">Mídia do projeto</h3>
+          <h3>Mídia do projeto</h3>
         </div>
         <div className="scroll">
           <MediaList />

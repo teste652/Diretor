@@ -38,9 +38,16 @@ beforeAll(async () => {
   session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 't1', text: 'EM MOVIMENTO', duration: 5 } }]);
   session.setSelection({ clipIds: ['t1'] });
   // Exportar mora na interface do editor (fila e ffmpeg): aqui só se confere o que chega a ela.
-  const b = await startBridge(bridgeFile, (m, p, signal) =>
-    m === 'export_video' || m === 'export_status' ? Promise.resolve((exportCalls.push({ m, p }), { queued: true })) : handleBridge(session, m, p, signal),
-  );
+  const b = await startBridge(bridgeFile, async (m, p, signal) => {
+    if (m === 'export_video' || m === 'export_status') {
+      exportCalls.push({ m, p });
+      return { queued: true };
+    }
+    // O Electron testa o PNG real. Aqui o servidor recebe a forma da resposta do renderer.
+    if (m === 'create_visual_reference' || m === 'preview_visual_edit') return { times: [0], png: 'cG5n' };
+    if (m === 'propose_edit' && (p as { requestId?: string }).requestId === 'visual-check') return { forwarded: true };
+    return handleBridge(session, m, p, signal);
+  });
   close = b.close;
   client = new Client({ name: 'teste', version: '1.0.0' });
   await client.connect(
@@ -56,7 +63,37 @@ afterAll(async () => {
 describe('servidor MCP', () => {
   it('lista as ferramentas', async () => {
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(['cancel_proposal', 'editor_status', 'export_status', 'export_video', 'find_breaths', 'get_context', 'get_proposal', 'propose_edit', 'track_object']);
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      'cancel_proposal', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
+      'find_breaths', 'get_context', 'get_proposal', 'preview_visual_edit', 'propose_edit', 'track_object',
+    ]);
+  });
+
+  it('exige que o chat confira as mesmas operações visuais antes de enviar a proposta', async () => {
+    const chat = new Client({ name: 'chat-de-teste', version: '1' });
+    await chat.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: ['dist/mcp/server.cjs'],
+      env: { ...process.env, DIRETOR_BRIDGE_FILE: bridgeFile, DIRETOR_CLIENT: 'codex' } as Record<string, string>,
+    }));
+    const send = (name: string, args: Record<string, unknown>) => chat.callTool({ name, arguments: args }) as Promise<{ content: { type: string; text: string }[] }>;
+    const body = async (name: string, args: Record<string, unknown>) => JSON.parse((await send(name, args)).content[0].text);
+    const revision = session.project.revision;
+    const ops = [{ op: 'animate', clipId: 't1', preset: 'slideUpIn' }];
+    const preview = { baseRevision: revision, times: [0], ops };
+    const proposal = { requestId: 'visual-check', baseRevision: revision, title: 'Entrada', steps: [{ label: 'Entrada', ops }] };
+    try {
+      expect(await body('preview_visual_edit', preview)).toMatchObject({ error: 'visual_reference_required' });
+      expect(await body('propose_edit', proposal)).toMatchObject({ error: 'visual_preview_required' });
+      expect((await send('create_visual_reference', { frames: [{ time: 0, layers: [] }] })).content.at(-1)?.type).toBe('image');
+      expect((await send('preview_visual_edit', preview)).content.at(-1)?.type).toBe('image');
+      const modified = { ...proposal, steps: [{ label: 'Entrada', ops: [{ ...ops[0], preset: 'fadeIn' }] }] };
+      expect(await body('propose_edit', modified)).toMatchObject({ error: 'visual_preview_required' });
+      expect(await body('propose_edit', { ...proposal, appendTo: 'outro-rascunho' })).toMatchObject({ error: 'visual_preview_required' });
+      expect(await body('propose_edit', proposal)).toEqual({ forwarded: true });
+    } finally {
+      await chat.close();
+    }
   });
 
   it('exportar: o pedido chega ao editor como foi feito; formato que não existe nem chega', async () => {

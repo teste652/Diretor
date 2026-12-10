@@ -8,6 +8,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { bridgeFilePath } from '../shared/paths';
+import { changesComposition, VISUAL_REFERENCE_INSTRUCTIONS, type VisualSheet, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
 
 /** Espera máxima de get_proposal (o editor também limita). */
 const MAX_WAIT_SECONDS = 45;
@@ -52,6 +53,27 @@ export async function callEditor(method: string, params: unknown = {}, signal?: 
 
 const text = (v: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(v) }] });
 
+function visualSheet(result: unknown) {
+  const sheet = result as Partial<VisualSheet> | null;
+  if (typeof sheet?.png !== 'string' || !Array.isArray(sheet.times)) return text(result);
+  return {
+    content: [
+      ...text({
+        times: sheet.times,
+        ...(sheet.mediaPlaceholders ? { note: 'Cartões neutros representam arquivos importados. Eles mostram a área, sem os pixels do original.' } : {}),
+      }).content,
+      { type: 'image' as const, mimeType: 'image/png', data: sheet.png },
+    ],
+  };
+}
+
+const operationKey = (revision: number, ops: Record<string, unknown>[], appendTo?: string) =>
+  JSON.stringify([revision, ops, appendTo], (_key, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+      : value,
+  );
+
 const OPS_HELP = `Cada op é um objeto JSON. Tempos em segundos. "t" de keyframe é relativo ao início do clipe: para o frame N da linha do tempo, t = N/fps − start do clipe. Só os campos listados são aceitos; qualquer outro é recusado (ex.: não existe "end": o fim é start + duration).
 - {"op":"animate","clipId","preset","start"?,"duration"?,"ease"?,"curve"?,"group"?} presets: entradas fadeIn slideUpIn slideDownIn slideLeftIn slideRightIn popIn enterLeft enterRight (de fora do quadro, pela borda) dropIn (cai do alto e quica) riseIn (sobe de baixo e passa um pouco) zoomIn (chega de perto) springIn (salta com mola); saídas fadeOut slideUpOut slideDownOut popOut exitLeft exitRight (sai pela borda, recuando antes) dropOut zoomOut (cresce e some); o tempo todo slowZoom crossRight crossLeft (atravessa o quadro de um lado ao outro no trecho) pulse (pulsa) float (flutua) kenBurns (aproxima e anda; pulse, float e kenBurns ficam entre a entrada e a saída) shake (treme 0,5 s) punch (batida de 0,35 s; os dois começam em start); só camada com o 3D ligado: spinIn (entra girando no eixo Y, mola) flipIn (vira no X) flyIn (vem de longe em Z) spinOut flyOut turntable (gira 360° no Y no trecho); só câmera: pushIn (a lente aproxima 25% no trecho) orbit (gira 40° em volta do ponto para onde olha). Vira keyframes editáveis. Se o usuário pedir uma curva, passe ease para substituir a do preset em cada trecho gerado. Ex.: entrar da esquerda em S é preset "enterLeft" com ease "easeInOut". use ease "custom" e curve [x1,y1,x2,y2] para uma Bézier própria.
 - {"op":"setKeyframe","clipId","prop","t","v","ease"?,"curve"?,"group"?,"keyframeId"?} props: x,y (px a partir do centro), scale, opacity(0-1), volume (só vídeo e música, em dB: 0 = original, −60 = sem som, até +12; animável, ex.: abaixar o som num trecho); legenda só tem y (px a partir da posição normal dela, embaixo; negativo sobe) e opacity. Com o 3D ligado (e na câmera): z (px; + vem para perto da câmera, − vai para longe), rotX rotY rotZ (graus; Y gira como uma porta), e na câmera zoom (%, 100 = normal, 200 = 2× mais perto; a câmera não tem scale nem opacity). ease (a curva do trecho até o próximo ponto): linear easeIn (acelerar) easeOut (desacelerar) easeInOut (S suave) strongInOut (S forte) backOut (passa do ponto e volta) backIn (recua e vai) backInOut (recua e passa) spring (mola: passa um pouco, volta e assenta) elastic (elástico: balança algumas vezes) bounce (pulo: quica no fim) hold (fica parado e pula) custom (curva própria: mande "curve":[x1,y1,x2,y2] como o cubic-bezier do CSS, x de 0 a 1, y de −1 a 2). Nos props do projeto, cada ponto vem como kf [id, t, v, ease, grupo] e, com custom, a curva no fim.
@@ -76,7 +98,12 @@ Seguir um objeto do vídeo (rastreio): chame track_object com o vídeo e a regi�
 Motion 3D (tela própria, sem nodes): título, imagem, forma e vídeo vão para o espaço 3D com updateClip set {"threeD":true}; aí valem z, rotX, rotY, rotZ e a câmera. Sem câmera, vale a câmera padrão (o quadro igual ao da tela Editar; ligar o 3D não muda a imagem). Uma câmera (addClip kind "camera") é animada pelas props x, y (anda), z (+ afasta), rotX rotY rotZ (gira em volta do ponto para onde olha, como uma órbita) e zoom. Camadas 3D seguidas na ordem das faixas formam uma cena: quem está mais perto da câmera fica na frente. "Seguir" (parentId) faz a camada andar e girar junto com outra. Para "o texto entra girando e a câmera aproxima devagar": etapa 1 animate spinIn no título (ou setKeyframe rotY de −90 a 0 com ease spring), etapa 2 addClip kind camera + animate pushIn ou setKeyframe zoom.`;
 
 export function createServer(call: typeof callEditor = callEditor): McpServer {
-  const server = new McpServer({ name: 'diretor', version: '0.1.0' });
+  const server = new McpServer({ name: 'diretor', version: '0.1.0' }, { instructions: VISUAL_REFERENCE_INSTRUCTIONS });
+  // O chat abre um servidor novo por mensagem. Clientes MCP externos podem
+  // usar a composição visual, mantendo compatibilidade com edições existentes.
+  const enforceVisual = process.env.DIRETOR_CLIENT === 'claude' || process.env.DIRETOR_CLIENT === 'codex';
+  let referenceTimes: number[] | null = null;
+  let verifiedOperations: string | null = null;
 
   server.tool(
     'get_context',
@@ -88,6 +115,37 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       allowLarger: z.boolean().optional(),
     },
     async (args, extra) => text(await call('get_context', args, extra.signal)),
+  );
+
+  server.tool(
+    'create_visual_reference',
+    'Desenha uma imagem de referência interna antes de criar ou mudar uma composição ou animação. Envie 1 a 3 quadros no tempo absoluto da linha do tempo; as camadas são desenhadas na ordem, de baixo para cima. x, y em % do quadro (50,50 é o centro); width em % da largura, height e size do texto em % da altura. Para rect e ellipse, x e y indicam o centro. Para texto, x segue align (center por padrão). radius é a porcentagem do lado menor. Use cores hexadecimais, ângulos em graus e fundo da cor desejada (preto por padrão). Retorna uma folha PNG só para orientar a edição, sem mudar o projeto. Compare com preview_visual_edit antes de aplicar.',
+    visualReferenceInput.shape,
+    async (args, extra) => {
+      const response = visualSheet(await call('create_visual_reference', args, extra.signal));
+      if (response.content.some(({ type }) => type === 'image')) {
+        referenceTimes = args.frames.map(({ time }) => time);
+        verifiedOperations = null;
+      }
+      return response;
+    },
+  );
+
+  server.tool(
+    'preview_visual_edit',
+    'Antes de propor uma edição visual, testa as operações de propose_edit em cópia privada do projeto na revisão indicada. Para acrescentar etapas a uma proposta, passe aqui o mesmo appendTo. Use os mesmos tempos de create_visual_reference e veja se as poses, posições, tamanhos e cores coincidem. Mídias importadas aparecem como cartões de proporções reais. Ajuste as operações se necessário, depois envie as conferidas em propose_edit. Não muda a revisão, a seleção, a agulha nem a prévia da pessoa.',
+    visualPreviewInput.shape,
+    async (args, extra) => {
+      const reference = referenceTimes;
+      if (enforceVisual && changesComposition(args.ops) && JSON.stringify(args.times) !== JSON.stringify(reference)) {
+        return text({ error: 'visual_reference_required', message: 'Crie a referência visual primeiro e reutilize os mesmos tempos no preview_visual_edit.' });
+      }
+      const response = visualSheet(await call('preview_visual_edit', args, extra.signal));
+      if (reference === referenceTimes && response.content.some(({ type }) => type === 'image')) {
+        verifiedOperations = operationKey(args.baseRevision, args.ops, args.appendTo);
+      }
+      return response;
+    },
   );
 
   server.tool(
@@ -104,7 +162,13 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       replaces: z.string().optional(),
       appendTo: z.string().optional(),
     },
-    async (args, extra) => text(await call('propose_edit', args, extra.signal)),
+    async (args, extra) => {
+      const ops = args.steps.flatMap((step) => step.ops);
+      if (enforceVisual && changesComposition(ops) && verifiedOperations !== operationKey(args.baseRevision, ops, args.appendTo)) {
+        return text({ error: 'visual_preview_required', message: 'Crie a referência visual e confira estas mesmas operações, na mesma ordem, revisão e appendTo, com preview_visual_edit antes de propor.' });
+      }
+      return text(await call('propose_edit', args, extra.signal));
+    },
   );
 
   server.tool(

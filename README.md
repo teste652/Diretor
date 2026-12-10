@@ -56,6 +56,7 @@ O painel da direita é um chat. Escreva o pedido (“anima o título entrando de
 - **Aplicar direto** (botão abaixo da caixa; ligado por padrão e lembrado entre sessões): ligado, cada etapa da IA entra no projeto na hora e Ctrl+Z desfaz (uma entrada de histórico por etapa). Desligado, cada etapa aparece antes como **rascunho** na prévia e na linha do tempo, para aceitar, ajustar ou descartar.
 - **Voz:** clique no microfone (ou Ctrl+Shift+D) para gravar; outro clique para, transcreve **dentro do próprio Diretor** (Whisper local: o áudio nunca sai do computador) e põe o texto na caixa. Na primeira vez, o modelo de voz é baixado (uns 250 MB, uma vez só; o andamento aparece acima da caixa). Sem placa de vídeo compatível, ele roda no processador, mais devagar. Botão direito no microfone: o ditado do Windows (o antigo), se você preferir.
 - **Imagem:** cole (Ctrl+V), arraste para o painel ou use o clipe. A imagem vai junto com a mensagem como referência (estilo, cores, texto).
+- **Referência visual interna:** em pedidos de títulos, gráficos e animações, a IA esboça a composição em até três quadros e usa os mesmos tempos para conferir os ajustes antes de aplicá-los. As imagens servem de referência interna. A linha do tempo recebe camadas e keyframes editáveis.
 - **Parar** interrompe a resposta. **Nova conversa** começa do zero (a IA esquece o que foi dito; o projeto fica igual). A conversa continua quando você abre o Diretor de novo.
 - Enquanto a IA trabalha, o que você escrever vira uma nota que ela lê na próxima consulta ao editor.
 
@@ -102,6 +103,8 @@ Como funciona: o Claude Desktop inicia `server.cjs`; ele conversa com o editor a
 | Ferramenta | O que faz |
 |---|---|
 | `get_context` | Lê revisão, seleção (clipes compactos, com keyframes) e playhead. Mínimo por padrão; `knownRevision` reaproveita o que o Claude já tem. |
+| `create_visual_reference` | Desenha uma imagem de referência com as posições, cores e textos planejados pela IA em até três tempos. |
+| `preview_visual_edit` | Renderiza os ajustes propostos em uma cópia do projeto. Substitui as mídias importadas por cartões de proporções equivalentes para conferir o enquadramento. |
 | `propose_edit` | Envia uma proposta em **etapas** (ex.: “Entrada”, “Saída”). Cada etapa vira rascunho, uma por vez. `requestId` torna a chamada idempotente. |
 | `get_proposal` | Mostra o que você decidiu (aceitou, ajustou, descartou) e as notas que você escreveu no painel. Pode esperar até 45 s por uma decisão (abaixo do limite de ~60 s do Claude Desktop). Se você parar o Claude no meio da espera, o editor desiste na hora e a sua nota fica para a próxima chamada. |
 | `cancel_proposal` | Cancela uma proposta pendente. |
