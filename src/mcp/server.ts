@@ -8,7 +8,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { bridgeFilePath } from '../shared/paths';
-import { changesComposition, VISUAL_REFERENCE_INSTRUCTIONS, type VisualSheet, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
+import { changesComposition, referenceVideoInput, type ReferenceVideoSheet, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
 
 /** Espera máxima de get_proposal (o editor também limita). */
 const MAX_WAIT_SECONDS = 45;
@@ -54,12 +54,13 @@ export async function callEditor(method: string, params: unknown = {}, signal?: 
 const text = (v: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(v) }] });
 
 function visualSheet(result: unknown) {
-  const sheet = result as Partial<VisualSheet> | null;
+  const sheet = result as Partial<ReferenceVideoSheet> | null;
   if (typeof sheet?.png !== 'string' || !Array.isArray(sheet.times)) return text(result);
   return {
     content: [
       ...text({
         times: sheet.times,
+        ...(sheet.media ? { media: sheet.media } : {}),
         ...(sheet.mediaPlaceholders ? { note: 'Cartões neutros representam arquivos importados. Eles mostram a área, sem os pixels do original.' } : {}),
       }).content,
       { type: 'image' as const, mimeType: 'image/png', data: sheet.png },
@@ -98,7 +99,7 @@ Seguir um objeto do vídeo (rastreio): chame track_object com o vídeo e a regi�
 Motion 3D (tela própria, sem nodes): título, imagem, forma e vídeo vão para o espaço 3D com updateClip set {"threeD":true}; aí valem z, rotX, rotY, rotZ e a câmera. Sem câmera, vale a câmera padrão (o quadro igual ao da tela Editar; ligar o 3D não muda a imagem). Uma câmera (addClip kind "camera") é animada pelas props x, y (anda), z (+ afasta), rotX rotY rotZ (gira em volta do ponto para onde olha, como uma órbita) e zoom. Camadas 3D seguidas na ordem das faixas formam uma cena: quem está mais perto da câmera fica na frente. "Seguir" (parentId) faz a camada andar e girar junto com outra. Para "o texto entra girando e a câmera aproxima devagar": etapa 1 animate spinIn no título (ou setKeyframe rotY de −90 a 0 com ease spring), etapa 2 addClip kind camera + animate pushIn ou setKeyframe zoom.`;
 
 export function createServer(call: typeof callEditor = callEditor): McpServer {
-  const server = new McpServer({ name: 'diretor', version: '0.1.0' }, { instructions: VISUAL_REFERENCE_INSTRUCTIONS });
+  const server = new McpServer({ name: 'diretor', version: '0.1.0' }, { instructions: `${VISUAL_REFERENCE_INSTRUCTIONS}\n${VIDEO_REFERENCE_INSTRUCTIONS}` });
   // O chat abre um servidor novo por mensagem. Clientes MCP externos podem
   // usar a composição visual, mantendo compatibilidade com edições existentes.
   const enforceVisual = process.env.DIRETOR_CLIENT === 'claude' || process.env.DIRETOR_CLIENT === 'codex';
@@ -115,6 +116,13 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       allowLarger: z.boolean().optional(),
     },
     async (args, extra) => text(await call('get_context', args, extra.signal)),
+  );
+
+  server.tool(
+    'inspect_reference_video',
+    'Apenas quando o usuário pedir para ver um vídeo de Mídia como referência. Encontre pelo nome, ID da mídia ou ID do clipe. Sem video, use o vídeo selecionado. Retorna um PNG interno de até quatro quadros do arquivo (sem áudio). times em segundos da fonte. Omita para escolher quadros espalhados pelo vídeo. Não muda a linha do tempo nem a prévia.',
+    referenceVideoInput.shape,
+    async (args, extra) => visualSheet(await call('inspect_reference_video', args, extra.signal)),
   );
 
   server.tool(

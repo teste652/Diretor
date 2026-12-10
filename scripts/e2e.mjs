@@ -316,6 +316,16 @@ await client.connect(new StdioClientTransport({ command: claudeEntry.command, ar
 const tool = async (name, args = {}) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
 const ctx = await tool('get_context');
 check('Claude lê a seleção (modo econômico)', ctx.selection?.[0]?.id === 'ttl_e2e', `${JSON.stringify(ctx).length} bytes`);
+const inspiration = await client.callTool({
+  name: 'inspect_reference_video',
+  arguments: { video: basename(src), times: [0.5, 2] },
+});
+const inspirationInfo = JSON.parse(inspiration.content[0].text);
+check('IA encontra na Mídia o vídeo pedido e recebe os quadros nos tempos indicados',
+  inspirationInfo.media?.name === basename(src) &&
+  inspirationInfo.times?.join(',') === '0.5,2' &&
+  inspiration.content.some((part) => part.type === 'image' && part.mimeType === 'image/png' && part.data.startsWith('iVBOR')),
+  JSON.stringify(inspirationInfo));
 const visualTime = 1;
 const callVisual = async (name, args) => (await client.callTool({ name, arguments: args })).content.find((part) => part.type === 'image');
 const color = '#ff0080';

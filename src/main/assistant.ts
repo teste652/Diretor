@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, extname, join, resolve, win32 } from 'node:path';
 import { type AiKind, type Effort, isCodexModelId, isEffort, isModel } from '../shared/aiModels';
-import { VISUAL_REFERENCE_INSTRUCTIONS } from '../shared/visualReference';
+import { VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS } from '../shared/visualReference';
 import type { McpEntry } from './claudeDesktop';
 
 export type { AiKind };
@@ -50,6 +50,7 @@ export const INSTRUCTIONS = [
   'Se uma proposta estiver desatualizada e o usuário pedir para refazer, faça uma nova com replaces=<id da antiga> e um requestId novo.',
   'Se o usuário mandar imagens, use como referência visual (estilo, cores, posição, texto).',
   VISUAL_REFERENCE_INSTRUCTIONS,
+  VIDEO_REFERENCE_INSTRUCTIONS,
   'Para tirar respirações e pausas da fala (ex.: "corta as respirações"), use find_breaths e proponha removeRanges com os trechos que ele devolve, numa etapa só.',
   'Para a cor (ex.: "deixa com cara de cinema e mais quente"), proponha setColor com um look pronto e a intensidade, e os ajustes finos (temperatura, realces, sombras...) numa segunda etapa: o usuário compara Antes e Depois na tela Cor. "Em todos os vídeos" = clipIds "all".',
   'Para transições (ex.: "põe uma transição suave entre as cenas"), use setTransition só nas emendas pedidas (ou nas trocas de cena, não nos cortes de respiração e pausa): nunca em todas as emendas sozinho. Escolha o tipo pelo clima (dissolve para algo calmo, whip ou zoomBlur para algo enérgico) e diga qual escolheu.',

@@ -45,6 +45,11 @@ beforeAll(async () => {
     }
     // O Electron testa o PNG real. Aqui o servidor recebe a forma da resposta do renderer.
     if (m === 'create_visual_reference' || m === 'preview_visual_edit') return { times: [0], png: 'cG5n' };
+    if (m === 'inspect_reference_video') return {
+      times: [0.5],
+      media: { id: 'm1', name: (p as { video: string }).video, duration: 3 },
+      png: 'cG5n',
+    };
     if (m === 'propose_edit' && (p as { requestId?: string }).requestId === 'visual-check') return { forwarded: true };
     return handleBridge(session, m, p, signal);
   });
@@ -65,7 +70,15 @@ describe('servidor MCP', () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'cancel_proposal', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
-      'find_breaths', 'get_context', 'get_proposal', 'preview_visual_edit', 'propose_edit', 'track_object',
+      'find_breaths', 'get_context', 'get_proposal', 'inspect_reference_video', 'preview_visual_edit', 'propose_edit', 'track_object',
+    ]);
+  });
+
+  it('entrega os quadros do vídeo indicado com os tempos e dados da biblioteca', async () => {
+    const result = await client.callTool({ name: 'inspect_reference_video', arguments: { video: 'Vídeo de inspiração', times: [0.5] } });
+    expect(result.content).toEqual([
+      { type: 'text', text: JSON.stringify({ times: [0.5], media: { id: 'm1', name: 'Vídeo de inspiração', duration: 3 } }) },
+      { type: 'image', mimeType: 'image/png', data: 'cG5n' },
     ]);
   });
 
