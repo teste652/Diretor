@@ -36,26 +36,22 @@
   object-fit: contain;
 }
 
+/* Embaixo do vídeo: a barra de tempo e, sob ela, o mesmo player da prévia (o tempo à esquerda,
+   tocar/pausar no meio com −10 s e +10 s, e sair da tela cheia à direita). */
 .fullscreen-transport {
   flex: none;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 12px;
-  padding: 0 clamp(12px, 2vw, 32px) 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px clamp(12px, 2vw, 32px) 10px;
   background: #101317;
 }
 
 .fullscreen-transport > input[type=range] {
-  grid-column: 1 / -1;
   width: 100%;
   height: 18px;
   margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
 }
-.fullscreen-playback { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.fullscreen-playback .btn { flex: none; }
-.fullscreen-playback .time { margin-inline-start: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.fullscreen-skip { min-width: 52px; font-variant-numeric: tabular-nums; }
-.fullscreen-transport > .fullscreen-button { grid-column: 2; }
+.fullscreen-transport > .transport { padding: 0; }

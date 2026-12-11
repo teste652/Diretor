@@ -26,7 +26,7 @@ import { mediaUrl, SEEK_EPSILON, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
 import { type SourcePlayback, seekSourceVideo, shuttleSourceVideo, SourceVideoPreview, toggleSourceVideo } from './SourceVideoPreview';
 import { sourcePreview, useSourcePreview } from './sourcePreview';
-import { FullscreenButton, FullscreenTransport, JUMP_SECONDS, usePreviewFullscreen } from './FullscreenPreview';
+import { FullscreenButton, FullscreenTransport, PlayerButtons, usePreviewFullscreen } from './FullscreenPreview';
 import { nextToPrefetch, PREFETCH_SECONDS } from './videoSlots';
 import { speedOf, toTimeline } from '../core/speed';
 import { elementRate, nextShuttleRate, shuttleLabel } from './shuttle';
@@ -994,23 +994,13 @@ export function Preview() {
           </span>
         </div>
         {/* Os botões de tocar ficam no meio, como num player: início, −10 s, tocar/pausar, +10 s, fim. */}
-        <div className="transport-center">
-          <button className="btn ghost icon" title="Início" aria-label="Ir para o início" onClick={() => playback.seek(0)}>
-            {Icon.start}
-          </button>
-          <button className="btn ghost icon" title="Voltar 10 segundos" aria-label="Voltar 10 segundos" data-testid="preview-back-10" onClick={() => jumpFullscreen(-JUMP_SECONDS)}>
-            {Icon.back10}
-          </button>
-          <button className="btn icon transport-play" title={pb.playing ? 'Pausar (Espaço)' : 'Reproduzir (Espaço)'} aria-label={pb.playing ? 'Pausar' : 'Reproduzir'} data-testid="preview-play" onClick={() => togglePlay()}>
-            {pb.playing ? Icon.pause : Icon.play}
-          </button>
-          <button className="btn ghost icon" title="Avançar 10 segundos" aria-label="Avançar 10 segundos" data-testid="preview-forward-10" onClick={() => jumpFullscreen(JUMP_SECONDS)}>
-            {Icon.fwd10}
-          </button>
-          <button className="btn ghost icon" title="Fim" aria-label="Ir para o fim" onClick={() => playback.seek(Math.max(0, total - 1 / fps))}>
-            {Icon.end}
-          </button>
-        </div>
+        <PlayerButtons
+          playing={pb.playing}
+          togglePlayback={togglePlay}
+          jump={jumpFullscreen}
+          toStart={() => playback.seek(0)}
+          toEnd={() => playback.seek(Math.max(0, total - 1 / fps))}
+        />
         {/* Proxy, qualidade, medidor e volume andam juntos: sem espaço, descem juntos para uma segunda linha. */}
         <div className="transport-right">
           <FullscreenButton onClick={enter} />

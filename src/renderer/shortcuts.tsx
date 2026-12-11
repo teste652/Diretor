@@ -59,7 +59,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       },
       { keys: ['←', '→'], label: 'Um quadro' },
       { keys: ['Shift+←', 'Shift+→'], label: 'Um segundo' },
-      { keys: ['F'], label: 'Prévia em tela cheia', tip: 'Em tela cheia, as setas pulam 10 segundos. Esc ou S sai da tela cheia.' },
+      { keys: ['F'], label: 'Prévia em tela cheia', tip: 'Em tela cheia, as setas pulam 10 segundos e o tocar/pausar fica no meio da barra. Esc ou S sai da tela cheia.' },
       {
         keys: ['↑', '↓'],
         label: 'Pular de corte',
