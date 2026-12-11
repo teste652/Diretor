@@ -109,6 +109,9 @@ const api = {
   // Voz dentro do Diretor (Whisper local): configuração, descarga do modelo (uma vez) e andamento.
   voiceConfig: (): Promise<{ model: string; simulated: string | null }> => ipcRenderer.invoke('voice:config'),
   voiceEnsureModel: (): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke('voice:ensure'),
+  /** Legendar pela fala: `duration` s do som do arquivo a partir de `from`, em 16 kHz mono. */
+  captionsAudio: (path: string, from: number, duration: number): Promise<{ ok: true; pcm: Float32Array } | { ok: false; error: string }> =>
+    ipcRenderer.invoke('captions:audio', path, from, duration),
   onVoiceProgress: (fn: (p: { file: string; index: number; total: number; gotBytes: number; totalBytes: number }) => void) => {
     const h = (_e: unknown, p: { file: string; index: number; total: number; gotBytes: number; totalBytes: number }) => fn(p);
     ipcRenderer.on('voice:progress', h);
