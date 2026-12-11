@@ -1,7 +1,9 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { type Clip, type Project, type Track, type MediaClip, type MediaItem, clipLabel, in3D, newId, projectDuration } from '../core/model';
+import { splitCaptionText } from '../core/captions';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
-import { keyframeAt } from '../core/properties';
+import { keyframeAt, propDef } from '../core/properties';
+import { isActiveAt } from '../core/render';
 import { clipGain } from '../core/audio/plan';
 import { fmtFps } from '../core/exportSettings';
 import { snapToFrame } from '../core/time';
@@ -23,10 +25,13 @@ import {
   withIn,
   withOut,
   zoomBounds,
+  magnetEdges,
+  magnetMove,
+  videoGaps,
 } from './timelineLogic';
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
-import { freezeAtPlayhead } from './editActions';
+import { copySelection, cutSelection, freezeAtPlayhead, pasteAtPlayhead, pasteEffects, timelineClipboard } from './editActions';
 import { shortcutsCard } from './shortcuts';
 import { TitleGallery, titleGallery } from './TitleGallery';
 import { kfArea } from './KeyframeArea';
@@ -133,7 +138,19 @@ export function splitAtPlayhead(): void {
     const locked = lockedSplitTrack(view, session.selection.clipIds, t);
     return showToast(locked ? `A faixa "${locked}" está travada. Destrave a faixa para dividir.` : 'Para dividir, coloque a agulha no meio de um clipe (longe das bordas).');
   }
-  run(ids.map((clipId): Op => ({ op: 'splitClip', clipId, at: t })), 'Dividir');
+  // Uma legenda dividida também parte o texto: cada pedaço fica com as palavras do seu tempo.
+  const ops: Op[] = ids.flatMap((clipId): Op[] => {
+    const c = view.clips.find((x) => x.id === clipId);
+    const parts = c?.kind === 'caption' ? splitCaptionText(c, t - c.start) : null;
+    if (!c || !parts) return [{ op: 'splitClip', clipId, at: t }];
+    const pieceId = newId('cap');
+    return [
+      { op: 'splitClip', clipId, at: t, newId: pieceId },
+      { op: 'updateClip', clipId, set: { text: parts[0] } },
+      { op: 'updateClip', clipId: pieceId, set: { text: parts[1] } },
+    ];
+  });
+  run(ops, 'Dividir');
 }
 
 /**
@@ -256,6 +273,12 @@ export function Timeline() {
     return Math.max(0, (clientX - r.left + scrollRef.current!.scrollLeft) / pps);
   };
   const pointer = useTimelinePointer((clientX) => playback.seek(snap(timeAt(clientX))));
+  // Ímã: ao mover, o clipe encaixa a uns 8 px de outro clipe, da agulha ou do zero (Alt solta o ímã).
+  const magnet = (clipId: string, dt: number, free: boolean) => {
+    const c = view.clips.find((x) => x.id === clipId);
+    if (!c || free) return dt;
+    return magnetMove(c.start, c.duration, dt, magnetEdges(view, clipId, playback.get().time), 8 / pps).dt;
+  };
 
   useEffect(() => {
     if (!drag) return;
@@ -268,7 +291,7 @@ export function Timeline() {
         return marks.set(withOut(withIn(marks.get(), Math.min(drag.t0, t)), Math.max(drag.t0, t)));
       }
       const dx = e.clientX - drag.x0;
-      setDrag({ ...drag, dt: drag.kind === 'move' && Math.abs(dx) < 4 ? 0 : snap(dx / pps) });
+      setDrag({ ...drag, dt: drag.kind === 'move' ? (Math.abs(dx) < 4 ? 0 : magnet(drag.clipId, snap(dx / pps), e.altKey)) : snap(dx / pps) });
     };
     const up = (e: PointerEvent) => {
       if (e.pointerId !== drag.pointerId) return;
@@ -279,7 +302,7 @@ export function Timeline() {
         return playback.seek(snap(timeAt(e.clientX)));
       }
       if (drag.kind === 'seek') return;
-      const dt = snap(dx / pps);
+      const dt = drag.kind === 'move' ? magnet(drag.clipId, snap(dx / pps), e.altKey) : snap(dx / pps);
       if (!dt) return;
       const c = view.clips.find((x) => x.id === drag.clipId);
       if (!c) return;
@@ -377,6 +400,25 @@ export function Timeline() {
     if (c) playback.seek(c.start + t);
     setKfMenu({ x: e.clientX, y: e.clientY, clipId, prop, keyframeId });
   }, []);
+  // Botão direito num clipe: as ações dele num lugar que todo mundo procura (com o atalho ao lado, para aprender).
+  const [clipMenu, setClipMenu] = useState<{ x: number; y: number; clipId: string } | null>(null);
+  const onClipMenu = useCallback((clipId: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!session.selection.clipIds.includes(clipId)) session.setSelection({ clipIds: [clipId] });
+    setClipMenu({ x: e.clientX, y: e.clientY, clipId });
+  }, []);
+  useEffect(() => {
+    if (!clipMenu) return;
+    const close = () => setClipMenu(null);
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [clipMenu]);
   useEffect(() => {
     if (!kfMenu) return;
     const close = () => setKfMenu(null);
@@ -395,6 +437,11 @@ export function Timeline() {
   for (const l of LANES) if (STACKED.includes(l.kind)) laneRows.set(l.label, clipRows(drawn.clips.filter((c) => c.trackId === trackOf(l.kind)?.id)));
   const laneH = (l: Lane) => 48 + ((laneRows.get(l.label)?.count ?? 1) - 1) * ROW_H;
   const rowTop = (l: Lane, clipId: string) => (laneRows.get(l.label)?.rows.get(clipId) ?? 0) * ROW_H;
+  const gaps = useMemo(() => (drag ? [] : videoGaps(view)), [view, drag]);
+  const aiFlash = useMemo(() => {
+    const a = s.lastAiChange;
+    return a && Date.now() - a.at < 4000 ? { ids: new Set(a.clipIds), at: a.at } : null;
+  }, [s.lastAiChange]);
   const selKf = s.selection.keyframe;
   const selectedKfExists = !!selKf && !!view.clips.find((c) => c.id === selKf.clipId)?.props[selKf.prop]?.keyframes.some((k) => k.id === selKf.keyframeId);
   const selectedIds = new Set(s.selection.clipIds);
@@ -562,6 +609,18 @@ export function Timeline() {
                   style={{ height: laneH(l) }}
                   title="Clique para mover a agulha ou arraste a área vazia para selecionar vários clipes."
                 >
+                  {l.kind === 'video' &&
+                    gaps.map(([a, b]) => (
+                      <button
+                        key={`gap-${a}`}
+                        className="gap-mark"
+                        style={{ left: a * pps, width: Math.max(6, (b - a) * pps) }}
+                        title={`Buraco de ${(b - a).toFixed(2).replace('.', ',')} s: fica preto no vídeo. Clique para fechar (o que vem depois anda para trás).`}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => run([{ op: 'removeRanges', ranges: [[a, b]] }], 'Fechar buraco')}
+                        data-testid="gap-mark"
+                      />
+                    ))}
                   {clips.map((c) => {
                     const g = geom(c);
                     if (l.kind === 'wave') {
@@ -590,6 +649,8 @@ export function Timeline() {
                         selectedKf={selKf?.clipId === c.id ? selKf : undefined}
                         kfDrag={drag?.kind === 'kf' && drag.clipId === c.id ? drag : null}
                         onKfMenu={onKfMenu}
+                        onClipMenu={onClipMenu}
+                        aiFlash={aiFlash && aiFlash.ids.has(c.id) ? aiFlash.at : undefined}
                         onDown={onDown}
                         onKfDown={onKfDown}
                         />
@@ -654,6 +715,7 @@ export function Timeline() {
           </div>
         </div>
       </div>
+      {clipMenu && <ClipMenu menu={clipMenu} close={() => setClipMenu(null)} />}
       {kfMenu && (
         <div className="ctx-menu" style={{ left: kfMenu.x, top: kfMenu.y }} onPointerDown={(e) => e.stopPropagation()} data-testid="kf-menu">
           <button
@@ -774,11 +836,14 @@ const ClipBlock = memo(function ClipBlock(props: {
   onDown: (clipId: string, kind: 'move' | 'trimL' | 'trimR', e: React.PointerEvent) => void;
   onKfDown: (clipId: string, t: number, prop: string, keyframeId: string, e: React.PointerEvent) => void;
   onKfMenu: (clipId: string, t: number, prop: string, keyframeId: string, e: React.MouseEvent) => void;
+  onClipMenu: (clipId: string, e: React.MouseEvent) => void;
+  /** Quando a IA mexeu neste clipe agora há pouco (aplicado direto): ele pisca uma vez. */
+  aiFlash?: number;
 }) {
   const { clip: c } = props;
   // Um losango por instante (agrupa propriedades no mesmo tempo).
   // Os pontos do rastreio (muitos, um a cada curva do caminho) viram pontinhos: a linha do tempo fica limpa.
-  const diamonds = new Map<string, { t: number; prop: string; id: string; draft: boolean; sel: boolean; track: boolean }>();
+  const diamonds = new Map<string, { t: number; prop: string; id: string; draft: boolean; sel: boolean; track: boolean; names: string[]; groups: string[] }>();
   for (const [prop, ap] of Object.entries(c.props)) {
     for (const k of ap.keyframes) {
       const key = k.t.toFixed(3);
@@ -787,11 +852,15 @@ const ClipBlock = memo(function ClipBlock(props: {
       const sel = props.selectedKf?.keyframeId === k.id;
       const track = k.group === 'rastreio';
       // O losango seleciona o ponto que a prévia mostra nesse instante.
-      if (!m) diamonds.set(key, { t: k.t, prop, id: keyframeAt(ap, k.t)?.id ?? k.id, draft, sel, track });
+      const name = propDef(prop)?.label ?? prop;
+      const group = k.group ? (KF_GROUP_LABEL[k.group] ?? k.group) : '';
+      if (!m) diamonds.set(key, { t: k.t, prop, id: keyframeAt(ap, k.t)?.id ?? k.id, draft, sel, track, names: [name], groups: group ? [group] : [] });
       else {
         m.draft ||= draft;
         m.sel ||= sel;
         m.track &&= track;
+        if (!m.names.includes(name)) m.names.push(name);
+        if (group && !m.groups.includes(group)) m.groups.push(group);
       }
     }
   }
@@ -806,6 +875,7 @@ const ClipBlock = memo(function ClipBlock(props: {
           : 'Ctrl ou Shift + clique seleciona vários clipes.'}
         style={{ left: props.left + inset, width: props.width - 2 * inset, marginTop: props.top }}
         onPointerDown={(e) => props.onDown(c.id, 'move', e)}
+        onContextMenu={(e) => props.onClipMenu(c.id, e)}
         data-clip={c.id}
         data-animated={diamonds.size > 0 || undefined}
       >
@@ -815,6 +885,7 @@ const ClipBlock = memo(function ClipBlock(props: {
             pps={props.pps} viewportLeft={props.viewportLeft} viewportWidth={props.viewportWidth}
           />
         )}
+        {props.aiFlash !== undefined && <i key={props.aiFlash} className="ai-flash" title="A IA mexeu aqui agora (Ctrl+Z desfaz)" />}
         <div className="handle l" onPointerDown={(e) => props.onDown(c.id, 'trimL', e)} />
         <span className="label">
           {props.isNewDraft ? 'Rascunho da IA · ' : ''}
@@ -823,6 +894,7 @@ const ClipBlock = memo(function ClipBlock(props: {
           {label}
         </span>
         <div className="handle r" onPointerDown={(e) => props.onDown(c.id, 'trimR', e)} />
+        {(c.kind === 'audio' || (c.kind === 'video' && !c.freeze)) && props.width >= 48 && <FadeHandles clip={c} pps={props.pps} selected={props.selected} />}
       </div>
       {[...diamonds.values()].map((m) => {
         const t = props.kfDrag && Math.abs(props.kfDrag.t - m.t) < 1e-3 ? m.t + props.kfDrag.dt : m.t;
@@ -831,7 +903,7 @@ const ClipBlock = memo(function ClipBlock(props: {
             key={m.id}
             className={`kf ${m.track ? 'track' : ''} ${m.draft ? 'draft' : ''} ${m.sel ? 'sel' : ''}`}
             style={{ left: props.left + t * props.pps, marginTop: props.top }}
-            title={`${t.toFixed(2)}s · botão direito: Editar keyframe`}
+            title={`${m.groups.length ? `${m.groups.join(', ')} · ` : ''}${m.names.join(', ')} · ${fmtTime(props.clip.start + t)} · arraste para mudar o tempo; botão direito: Editar keyframe`}
             onPointerDown={(e) => props.onKfDown(c.id, m.t, m.prop, m.id, e)}
             onContextMenu={(e) => props.onKfMenu(c.id, m.t, m.prop, m.id, e)}
           />
@@ -910,3 +982,108 @@ const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, 
     </div>
   );
 });
+
+const KF_GROUP_LABEL: Record<string, string> = { entrada: 'Entrada', saida: 'Saída', 'mascara-entrada': 'Máscara (entrada)', 'mascara-saida': 'Máscara (saída)', rastreio: 'Rastreio' };
+
+/** O menu do botão direito num clipe. Cada item mostra o atalho: o menu também ensina o teclado. */
+function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: string }; close: () => void }) {
+  const c = session.view.clips.find((x) => x.id === menu.clipId);
+  if (!c) return null;
+  const board = timelineClipboard.get();
+  const canEffects = board?.kind === 'clips' && c.kind !== 'audio' && c.kind !== 'camera';
+  const item = (label: string, keys: string, fn: () => void, testId: string, disabled = false) => (
+    <button
+      disabled={disabled}
+      data-testid={testId}
+      onClick={() => {
+        close();
+        fn();
+      }}
+    >
+      <span>{label}</span>
+      <kbd>{keys}</kbd>
+    </button>
+  );
+  const atPlayhead = isActiveAt(c, playback.get().time);
+  // Não passa da borda da janela.
+  const x = Math.min(menu.x, window.innerWidth - 240);
+  const y = Math.min(menu.y, window.innerHeight - 300);
+  return (
+    <div className="ctx-menu clip-menu" style={{ left: x, top: y }} onPointerDown={(e) => e.stopPropagation()} data-testid="clip-menu">
+      {item('Copiar', 'Ctrl+C', () => void copySelection(), 'clip-menu-copy')}
+      {item('Recortar', 'Ctrl+X', cutSelection, 'clip-menu-cut')}
+      {item('Colar na agulha', 'Ctrl+V', pasteAtPlayhead, 'clip-menu-paste', !board)}
+      {item('Colar efeitos', 'Ctrl+Alt+V', pasteEffects, 'clip-menu-effects', !canEffects)}
+      <hr />
+      {item('Cortar na agulha', 'Ctrl+D', splitAtPlayhead, 'clip-menu-split', !atPlayhead)}
+      {c.kind === 'video' && item('Congelar quadro', 'Shift+F', freezeAtPlayhead, 'clip-menu-freeze', !atPlayhead)}
+      {Object.values(c.props).some((ap) => ap.keyframes.length) && item('Ver os pontos de animação', 'Alt+K', () => kfArea.set(true), 'clip-menu-keys')}
+      <hr />
+      {item('Apagar', 'Delete', deleteSelectedKeyframeOrClip, 'clip-menu-delete')}
+    </div>
+  );
+}
+
+/**
+ * O som entrando e saindo (fadeIn e fadeOut), direto no clipe: a rampa clara mostra quanto dura, e com o clipe
+ * escolhido as bolinhas no alto arrastam (como em qualquer editor). Grava ao soltar, um passo de desfazer.
+ */
+function FadeHandles({ clip: c, pps, selected }: { clip: Extract<Clip, { kind: 'video' | 'audio' }>; pps: number; selected: boolean }) {
+  const [live, setLive] = useState<{ side: 'in' | 'out'; v: number } | null>(null);
+  const drag = useRef<{ side: 'in' | 'out'; x0: number; v0: number } | null>(null);
+  const fi = live?.side === 'in' ? live.v : c.fadeIn;
+  const fo = live?.side === 'out' ? live.v : c.fadeOut;
+  const maxOf = (side: 'in' | 'out') => Math.max(0, Math.min(10, c.duration - (side === 'in' ? c.fadeOut : c.fadeIn)));
+  const down = (side: 'in' | 'out') => (e: React.PointerEvent) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    if (session.view.tracks.find((tr) => tr.id === c.trackId)?.locked) return void showToast('A faixa está travada.');
+    drag.current = { side, x0: e.clientX, v0: side === 'in' ? c.fadeIn : c.fadeOut };
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  };
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = (e.clientX - d.x0) / pps;
+    const v = Math.round(Math.min(maxOf(d.side), Math.max(0, d.v0 + (d.side === 'in' ? dx : -dx))) * 20) / 20;
+    setLive({ side: d.side, v });
+  };
+  const up = () => {
+    const d = drag.current;
+    drag.current = null;
+    const v = live?.v;
+    setLive(null);
+    if (!d || v === undefined || Math.abs(v - d.v0) < 1e-6) return;
+    run([{ op: 'updateClip', clipId: c.id, set: d.side === 'in' ? { fadeIn: v } : { fadeOut: v } }], d.side === 'in' ? 'Som entrando' : 'Som saindo');
+  };
+  const sec = (v: number) => `${v.toFixed(2).replace('.', ',')} s`;
+  return (
+    <>
+      {fi > 0 && <i className="fade-ramp in" style={{ width: fi * pps }} />}
+      {fo > 0 && <i className="fade-ramp out" style={{ width: fo * pps }} />}
+      {selected && (
+        <>
+          <button
+            className="fade-knob in"
+            style={{ left: Math.max(9, fi * pps) }}
+            title={`Som entrando: ${sec(fi)}. Arraste para a direita para o som entrar aos poucos.`}
+            onPointerDown={down('in')}
+            onPointerMove={move}
+            onPointerUp={up}
+            data-testid="fade-in-knob"
+          />
+          <button
+            className="fade-knob out"
+            style={{ right: Math.max(9, fo * pps) }}
+            title={`Som saindo: ${sec(fo)}. Arraste para a esquerda para o som sair aos poucos.`}
+            onPointerDown={down('out')}
+            onPointerMove={move}
+            onPointerUp={up}
+            data-testid="fade-out-knob"
+          />
+        </>
+      )}
+      {live && <span className="fade-tip">{sec(live.v)}</span>}
+    </>
+  );
+}

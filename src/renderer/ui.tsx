@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Op } from '../core/operations';
 import { session } from './store';
+import { tipOnce } from './tips';
 
 /**
  * Campo numérico que só grava ao confirmar (Enter/sair do campo): uma entrada
@@ -119,25 +120,25 @@ export function ColorField(props: { value: string; onCommit: (v: string) => void
 }
 
 // ---------- avisos ----------
-type Toast = { text: string; error?: boolean } | null;
+type Toast = { text: string; error?: boolean; tip?: boolean } | null;
 let toast: Toast = null;
 const toastListeners = new Set<() => void>();
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
-export function showToast(text: string, error = false) {
-  toast = { text, error };
+export function showToast(text: string, error = false, opts: { ms?: number; tip?: boolean } = {}) {
+  toast = { text, error, tip: opts.tip };
   toastListeners.forEach((f) => f());
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toast = null;
     toastListeners.forEach((f) => f());
-  }, 3500);
+  }, opts.ms ?? 3500);
 }
 export function ToastHost() {
   const t = useSyncExternalStore(
     (f) => (toastListeners.add(f), () => toastListeners.delete(f)),
     () => toast,
   );
-  return t ? <div className={`toast ${t.error ? 'error' : ''}`}>{t.text}</div> : null;
+  return t ? <div className={`toast ${t.error ? 'error' : ''} ${t.tip ? 'tip' : ''}`}>{t.text}</div> : null;
 }
 
 /**
@@ -149,6 +150,7 @@ export function run(ops: Op[], label?: string): boolean {
     confirm('Esta mudança vai direto para o projeto e o rascunho do Claude fica desatualizado: os seus ajustes nele serão perdidos. Para guardá-los, cancele e aceite o rascunho antes. Continuar?'),
   );
   if (!r.ok && r.message) showToast(r.message, true);
+  if (r.ok && ops.some((o) => o.op === 'setKeyframe')) tipOnce('primeiro-ponto', 'Você criou um ponto de animação (◆): agora o valor muda com o tempo. Mexer no número com a agulha em outro lugar cria outro ponto. Alt+K mostra todos.');
   return r.ok;
 }
 

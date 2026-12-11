@@ -117,6 +117,8 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   return false;
 }
 
+const MEDIA_DROP = /\.(mp4|m4v|mov|webm|mp3|m4a|aac|wav|flac|ogg|opus|png|jpe?g|webp|gif|bmp)$/i;
+
 export function App() {
   const s = useSession();
   const page = usePage();
@@ -149,6 +151,31 @@ export function App() {
   useEffect(() => {
     if (page !== 'editar' && page !== 'audio' && page !== 'motion' && playback.get().playing) playback.set({ playing: false });
   }, [page]);
+
+  // Arrastar arquivos do Explorer para a janela (fora do chat, que tem o seu): importa e põe na linha do tempo.
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e) || e.defaultPrevented) return;
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = 'copy';
+    };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e) || e.defaultPrevented) return;
+      e.preventDefault();
+      const api = window.diretor;
+      const paths = [...(e.dataTransfer?.files ?? [])].map((f) => api?.pathForFile(f) ?? '').filter((p) => MEDIA_DROP.test(p));
+      if (!paths.length) return showToast('Arraste um vídeo, uma música ou uma imagem.', true);
+      if (pages.get() !== 'editar' && pages.get() !== 'midia') pages.set('editar');
+      void importPaths(paths, { timeline: 'always' }).then((ok) => ok && showToast(paths.length > 1 ? `${paths.length} arquivos importados.` : 'Importado.'));
+    };
+    window.addEventListener('dragover', over);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('drop', drop);
+    };
+  }, []);
 
   // Seleção ou "ajustar" levam ao painel de propriedades.
   const selKey = s.selection.clipIds.join(',');

@@ -3696,6 +3696,110 @@ await ev(() => {
 });
 dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
 
+// ---------- Revisão de usabilidade: menu do botão direito, buracos, legenda dividida, transição em todas, fades, ímã ----------
+{
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.playback.seek(0);
+  });
+  await ev((f) => window.__diretor.importPaths([f]), src);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  const vidId = await ev(() => window.__diretor.session.project.clips[0].id);
+  // Botão direito no clipe: o menu com as ações e os atalhos; Cortar na agulha divide.
+  await ev(() => window.__diretor.playback.seek(2));
+  await page.click(`[data-clip="${vidId}"]`, { button: 'right' });
+  const menuOk = await page.waitForSelector('[data-testid=clip-menu]', { timeout: 3_000 }).then(() => true).catch(() => false);
+  const menuText = await ev(() => document.querySelector('[data-testid=clip-menu]')?.textContent ?? '');
+  await page.click('[data-testid=clip-menu-split]');
+  await page.waitForTimeout(80);
+  const pieces = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').length);
+  check('botão direito num clipe abre as ações com os atalhos, e Cortar na agulha divide', menuOk && /Ctrl\+Alt\+V/.test(menuText) && pieces === 2, JSON.stringify({ menuOk, pieces }));
+
+  // Transição em todas as emendas: escolher Dissolver numa e pôr em todas (uma emenda aqui, então três pedaços antes).
+  await ev(() => window.__diretor.playback.seek(4));
+  await page.keyboard.press('Control+d');
+  await page.waitForTimeout(60);
+  const seams = await ev(() => {
+    const vs = window.__diretor.session.project.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start);
+    return vs.map((c) => c.id);
+  });
+  await ev((a) => window.__diretor.session.dispatch([{ op: 'setTransition', clipId: a, type: 'dissolve', duration: 0.4 }], 'Transição'), seams[0]);
+  await ev((a) => {
+    window.__diretor.session.setSelection({ clipIds: [a] });
+  }, seams[0]);
+  await page.click('[data-testid=open-transition]');
+  await page.click('[data-testid=tr-all]');
+  await page.waitForTimeout(80);
+  const withTr = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video' && c.transitionOut?.type === 'dissolve').length);
+  check('Pôr em todas as emendas leva a transição para todas', withTr === 2, `com transição: ${withTr}`);
+  await ev(() => window.__diretor.session.undo());
+  await ev(() => window.__diretor.session.undo());
+
+  // Buraco na faixa Vídeo: aparece em vermelho e um clique fecha (o resto anda para trás).
+  await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { start: 4.5 } }], 'Mover'), seams[2]);
+  const gapShown = await page.waitForSelector('[data-testid=gap-mark]', { timeout: 3_000 }).then(() => true).catch(() => false);
+  await page.click('[data-testid=gap-mark]');
+  await page.waitForTimeout(80);
+  const afterGap = await ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id)?.start, seams[2]);
+  const gapGone = await ev(() => !document.querySelector('[data-testid=gap-mark]'));
+  check('buraco na faixa Vídeo aparece e um clique fecha', gapShown && Math.abs(afterGap - 4) < 0.002 && gapGone, JSON.stringify({ gapShown, afterGap, gapGone }));
+
+  // Som entrando arrastando a bolinha do clipe escolhido.
+  await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), seams[0]);
+  await page.waitForTimeout(60);
+  const knob = await page.locator(`[data-clip="${seams[0]}"] [data-testid=fade-in-knob]`).boundingBox();
+  const blk = await page.locator(`[data-clip="${seams[0]}"]`).boundingBox();
+  const pps0 = blk.width / 2;
+  await page.mouse.move(knob.x + knob.width / 2, knob.y + knob.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(knob.x + knob.width / 2 + pps0 * 0.5, knob.y + knob.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  const fadeIn = await ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id)?.fadeIn, seams[0]);
+  check('arrastar a bolinha do clipe põe o som entrando', fadeIn > 0.2 && fadeIn < 0.8, `fadeIn ${fadeIn}`);
+
+  // Legenda dividida com Ctrl+D parte o texto.
+  await ev(() => {
+    const d = window.__diretor;
+    d.session.dispatch([{ op: 'addClip', clip: { kind: 'caption', id: 'cap_div', text: 'um dois tres quatro', start: 0, duration: 4 } }], 'Legenda');
+    d.session.setSelection({ clipIds: ['cap_div'] });
+    d.playback.seek(2);
+  });
+  await ev(() => document.activeElement?.blur());
+  await page.keyboard.press('Control+d');
+  await page.waitForTimeout(60);
+  const capTexts = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'caption').sort((a, b) => a.start - b.start).map((c) => c.text));
+  check('Ctrl+D numa legenda parte também o texto', JSON.stringify(capTexts) === JSON.stringify(['um dois', 'tres quatro']), JSON.stringify(capTexts));
+
+  // Exportar só o trecho marcado: a chave aparece com as marcas e a duração estimada vira a do trecho.
+  await ev(() => {
+    window.__diretor.session.setSelection({ clipIds: [] });
+    window.__diretor.playback.seek(1);
+  });
+  await page.keyboard.press('i');
+  await ev(() => window.__diretor.playback.seek(3));
+  await page.keyboard.press('o');
+  await ev(() => window.__diretor.pages.set('exportar'));
+  await page.waitForSelector('[data-testid=export-range]');
+  await page.click('[data-testid=export-range]');
+  await page.waitForTimeout(80);
+  const summary = await ev(() => document.querySelector('[data-testid=export-summary]')?.textContent ?? '');
+  check('exportar só o trecho marcado: a duração passa a ser a do trecho', /0:02/.test(summary), summary);
+  await page.click('[data-testid=export-range]');
+  await ev(() => window.__diretor.pages.set('editar'));
+  await page.keyboard.press('Escape');
+  await ev(() => {
+    window.__diretor.session.dirty = false;
+  });
+}
+
 // ---------- Fontes e modelos de legenda (tela Editar): fontes embutidas, galeria, Em todas, prévia × MP4 e placa ----------
 {
 await ev(() => {

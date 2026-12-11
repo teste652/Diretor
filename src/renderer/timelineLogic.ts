@@ -228,3 +228,43 @@ export function trimToPlayheadOp(view: Project, c: Clip, t: number, side: 'start
   if (Math.abs(delta) < EPS || Math.abs(delta - want) > 0.0015) return null;
   return { op: 'trimClip', clipId: c.id, edge: side, delta };
 }
+
+/**
+ * Ímã ao arrastar um clipe: se o começo ou o fim dele chega a menos de `tol` segundos de uma borda (outro clipe, a
+ * agulha, o zero), o deslocamento encaixa nela. Devolve o deslocamento final e a borda usada (para a linha guia).
+ */
+export function magnetMove(start: number, duration: number, dt: number, edges: readonly number[], tol: number): { dt: number; at: number | null } {
+  let best: { dt: number; at: number; d: number } | null = null;
+  for (const e of edges) {
+    for (const ref of [start + dt, start + duration + dt]) {
+      const d = Math.abs(e - ref);
+      if (d <= tol && (!best || d < best.d)) best = { dt: dt + (e - ref), at: e, d };
+    }
+  }
+  if (!best || start + best.dt < -1e-9) return { dt, at: null };
+  return { dt: Math.round(best.dt * 1000) / 1000, at: best.at };
+}
+
+/** As bordas que o ímã usa para um clipe: as dos outros clipes, a agulha e o zero. */
+export function magnetEdges(p: { clips: readonly { id: string; start: number; duration: number }[] }, clipId: string, playhead: number): number[] {
+  const out = [0, playhead];
+  for (const c of p.clips) if (c.id !== clipId) out.push(c.start, c.start + c.duration);
+  return out;
+}
+
+/**
+ * Os buracos da faixa Vídeo: trechos sem nenhum vídeo entre dois vídeos (ficam pretos no MP4). Ignora sobras menores
+ * que meio quadro (arredondamento).
+ */
+export function videoGaps(p: { clips: readonly { kind: string; trackId: string; start: number; duration: number }[]; tracks: readonly { id: string; kind: string }[]; settings: { fps: number } }): [number, number][] {
+  const track = p.tracks.find((t) => t.kind === 'video')?.id;
+  const vids = p.clips.filter((c) => c.kind === 'video' && c.trackId === track).sort((a, b) => a.start - b.start);
+  const min = 0.5 / Math.max(1, p.settings.fps);
+  const out: [number, number][] = [];
+  let end = -Infinity;
+  for (const v of vids) {
+    if (end > -Infinity && v.start - end > min) out.push([Math.round(end * 1000) / 1000, Math.round(v.start * 1000) / 1000]);
+    end = Math.max(end, v.start + v.duration);
+  }
+  return out;
+}
