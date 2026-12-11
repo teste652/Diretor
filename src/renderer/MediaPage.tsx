@@ -1,6 +1,6 @@
 // Tela "Mídia e Baixar": baixar vídeos da internet (YouTube, TikTok, Instagram...) e ver a mídia do projeto.
 import { useEffect, useRef, useState } from 'react';
-import { COOKIE_BROWSERS, type CookieBrowser, humanSize, qualityOptions } from '../core/download';
+import { choiceKey, choiceLabel, COOKIE_BROWSERS, type CookieBrowser, humanEta, humanSize, qualityOptions, retryOptions, sameChoice } from '../core/download';
 import {
   addToProject,
   analyze,
@@ -14,7 +14,9 @@ import {
   remove,
   retry,
   setQuality,
+  stalledFor,
   statusText,
+  switchQuality,
   updateSettings,
   updateTool,
   useDownloads,
@@ -235,8 +237,21 @@ function DownloadForm() {
   );
 }
 
+/** A hora atual, renovada a cada `everyMs` (0: parada). Para mostrar há quanto tempo um download não anda. */
+function useNow(everyMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!everyMs) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), everyMs);
+    return () => clearInterval(t);
+  }, [everyMs]);
+  return now;
+}
+
 function DownloadList() {
   const d = useDownloads();
+  const now = useNow(d.items.some(isActive) ? 5000 : 0);
   if (!d.items.length) return null;
   const finished = d.items.some((it) => !isActive(it) && it.status !== 'queued');
   return (
@@ -250,17 +265,29 @@ function DownloadList() {
         )}
       </div>
       {d.items.map((it) => (
-        <DownloadRow key={it.id} it={it} />
+        <DownloadRow key={it.id} it={it} now={now} />
       ))}
     </div>
   );
 }
 
-function DownloadRow({ it }: { it: DlItem }) {
+function DownloadRow({ it, now }: { it: DlItem; now: number }) {
   const active = isActive(it);
   const indeterminate = active && it.fraction === 0 && it.status !== 'processing';
+  const stalled = active ? stalledFor(it, now) : 0;
+  // Depois de um erro, de cancelar ou de "Trocar qualidade": baixar de novo no mesmo item, na qualidade escolhida aqui.
+  const canRetry = it.status === 'error' || it.status === 'cancelled';
+  const current = { mode: it.mode, res: it.res };
+  const options = canRetry ? retryOptions(it.resolutions, current) : [];
+  const [pick, setPick] = useState<string | null>(null);
+  const chosen = options.find((o) => o.key === (pick ?? choiceKey(current))) ?? null;
+  const changed = !!chosen && !sameChoice(chosen, current);
+  const again = () => {
+    retry(it.id, chosen ?? undefined);
+    setPick(null);
+  };
   return (
-    <div className={`dl-item ${it.status}`} data-testid="dl-item" data-status={it.status}>
+    <div className={`dl-item ${it.status}${stalled ? ' stalled' : ''}`} data-testid="dl-item" data-status={it.status} data-stalled={stalled ? 'true' : undefined}>
       {it.thumb ? <img src={it.thumb} alt="" /> : <div className="thumb-empty">{it.mode === 'audio' ? Icon.volume : Icon.image}</div>}
       <div className="dl-item-body">
         <div className="dl-title">{it.title}</div>
@@ -276,13 +303,40 @@ function DownloadRow({ it }: { it: DlItem }) {
         <div className={`dl-status ${it.status === 'error' ? 'err' : ''}`} data-testid="dl-status">
           {statusText(it)}
         </div>
+        {stalled > 0 && (
+          <div className="dl-warn" data-testid="dl-stalled">
+            Parado há {humanEta(stalled)}: o site parou de mandar o vídeo (acontece mais nas qualidades altas). Espere um pouco ou clique em “Trocar qualidade”.
+          </div>
+        )}
         {it.addNote && <div className="dl-warn">{it.addNote}</div>}
+        {canRetry && (
+          <div className="dl-retry">
+            <label htmlFor={`dl-retry-${it.id}`}>Baixar de novo em</label>
+            <select id={`dl-retry-${it.id}`} className="input" data-testid="dl-retry-choice" value={chosen?.key ?? ''} onChange={(e) => setPick(e.target.value)}>
+              {options.map((o) => (
+                <option key={o.key} value={o.key}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
       <div className="dl-actions">
         {(active || it.status === 'queued') && (
-          <button className="btn" data-testid="dl-cancel" onClick={() => void cancel(it.id)}>
-            Cancelar
-          </button>
+          <>
+            <button
+              className={`btn ${stalled ? 'primary' : ''}`}
+              data-testid="dl-switch"
+              title="Para este download e deixa escolher outra qualidade (ou só o áudio), sem colar o link de novo"
+              onClick={() => void switchQuality(it.id)}
+            >
+              {it.mode === 'audio' ? 'Trocar formato' : 'Trocar qualidade'}
+            </button>
+            <button className="btn" data-testid="dl-cancel" onClick={() => void cancel(it.id)}>
+              Cancelar
+            </button>
+          </>
         )}
         {it.status === 'done' && it.path && (
           <>
@@ -303,8 +357,8 @@ function DownloadRow({ it }: { it: DlItem }) {
                 Atualizar o baixador
               </button>
             )}
-            <button className="btn" onClick={() => retry(it.id)}>
-              Tentar de novo
+            <button className={`btn ${changed ? 'primary' : ''}`} data-testid="dl-retry" onClick={again}>
+              {!changed || !chosen ? 'Tentar de novo' : chosen.mode === 'audio' ? 'Baixar só o áudio' : `Baixar em ${choiceLabel(chosen)}`}
             </button>
           </>
         )}

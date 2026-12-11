@@ -4,7 +4,17 @@ import { connectBridge } from './bridgeClient';
 import { ChatPanel } from './ChatPanel';
 import { initProxies, proxies } from './proxies';
 import { initWaves, waves } from './waves';
-import { analyze as analyzeLink, cancel as cancelDownload, downloads, enqueueCurrent, initDownloads, pendingCount, updateSettings as updateDownloadSettings } from './downloads';
+import {
+  analyze as analyzeLink,
+  cancel as cancelDownload,
+  downloads,
+  enqueueCurrent,
+  initDownloads,
+  pendingCount,
+  retry as retryDownload,
+  switchQuality,
+  updateSettings as updateDownloadSettings,
+} from './downloads';
 import { cancelExport, exportProject, isExporting } from './exporter';
 import { AudioPage } from './AudioPage';
 import { ColorPage, colorActions } from './ColorPage';
@@ -410,7 +420,7 @@ export function App() {
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, saveFrameImage, voice, autoCaptions, sttInfra, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, motionActions, scene3dPass, imagePool, tracking, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, saveFrameImage, voice, autoCaptions, sttInfra, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, motionActions, scene3dPass, imagePool, tracking, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {

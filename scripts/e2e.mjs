@@ -1640,9 +1640,17 @@ await page.keyboard.press('Escape');
 // Um servidor local faz o papel do site. O baixador é o yt-dlp de verdade: no CI, o Diretor o baixa do
 // GitHub (com o SHA-256 conferido) na primeira vez, como na casa da pessoa. Com DIRETOR_YTDLP, usa esse.
 const videoBytes = readFileSync(src);
+// Com trocaParada, o /troca.mp4 manda um pedaço e para de mandar (sem fechar), como um site que trava no meio.
+let trocaParada = false;
 const site = createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://local').pathname);
-  if (path === '/video-teste.mp4') {
+  if (path === '/troca.mp4' && trocaParada) {
+    res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(videoBytes.length) });
+    if (req.method === 'HEAD') return res.end();
+    res.write(videoBytes.subarray(0, Math.min(64 * 1024, videoBytes.length - 1)));
+    return;
+  }
+  if (path === '/video-teste.mp4' || path === '/troca.mp4') {
     res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(videoBytes.length) });
     return req.method === 'HEAD' ? res.end() : res.end(videoBytes);
   }
@@ -1802,6 +1810,67 @@ check(
   'cancelar o download: o baixador para e não sobra nada pela metade',
   dlMoving && partsDuring === 1 && ytStopped && partsAfter === 0 && leftInDest.length === 0,
   JSON.stringify({ andando: dlMoving, pedaçosDurante: partsDuring, parou: ytStopped, pedaçosDepois: partsAfter, naPasta: leftInDest }),
+);
+
+// Download que trava no meio (o site manda um pedaço e para, como o YouTube às vezes faz nas qualidades
+// altas): a lista avisa que parou, "Trocar qualidade" para o download e o mesmo item baixa em outra
+// qualidade (aqui, só o áudio), sem apagar o item nem colar o link de novo.
+await analyzeLink(`${siteUrl}/troca.mp4`);
+trocaParada = true;
+await page.click('[data-testid=dl-start]');
+const trocaAndou = await untilMs(async () => {
+  const it = (await dlItems())[0];
+  return it.status === 'downloading' && (it.downloaded ?? 0) > 0;
+}, 60_000);
+const trocaId = (await dlItems())[0].id;
+const trocaCount = (await dlItems()).length;
+// O relógio da tela anda 1 minuto (sem esperar 45 s de verdade): sem bytes novos, a lista avisa que parou.
+await ev(() => {
+  const real = Date.now;
+  window.__relogioReal = real;
+  Date.now = () => real() + 60_000;
+});
+const stallNote = await page
+  .waitForSelector('[data-testid=dl-stalled]', { timeout: 15_000 })
+  .then((el) => el.textContent())
+  .catch(() => null);
+const switchPrimary = await ev(() => document.querySelector('[data-testid=dl-switch]')?.classList.contains('primary') ?? false);
+await shot('baixar-4-parado');
+await ev(() => {
+  Date.now = window.__relogioReal;
+});
+await page.click('[data-testid=dl-switch]');
+await page.waitForFunction(() => window.__diretor.downloads.get().items[0].status === 'cancelled', null, { timeout: 20_000 });
+const trocaParou = await untilMs(async () => ytRunning() === 0, 15_000);
+trocaParada = false;
+const trocaRow = page.locator('[data-testid=dl-item]').first();
+const trocaStatus = await trocaRow.locator('[data-testid=dl-status]').textContent();
+const trocaChoices = await trocaRow.locator('[data-testid=dl-retry-choice] option').allTextContents();
+await trocaRow.locator('[data-testid=dl-retry-choice]').selectOption('audio');
+const trocaLabel = await trocaRow.locator('[data-testid=dl-retry]').textContent();
+await shot('baixar-5-trocar-qualidade');
+await trocaRow.locator('[data-testid=dl-retry]').click();
+await waitDone(trocaCount);
+const troca = (await dlItems())[0];
+const trocaMedia = await ev(() => window.__diretor.session.project.media.length);
+check(
+  'download travado: avisa que parou, "Trocar qualidade" para o download e o mesmo item baixa em outra qualidade (só o áudio) sem colar o link de novo',
+  trocaAndou &&
+    /Parado há/.test(stallNote ?? '') &&
+    switchPrimary &&
+    trocaParou &&
+    /trocar a qualidade/.test(trocaStatus ?? '') &&
+    trocaChoices.includes('Só áudio (MP3)') &&
+    trocaLabel === 'Baixar só o áudio' &&
+    troca.id === trocaId &&
+    (await dlItems()).length === trocaCount &&
+    troca.status === 'done' &&
+    troca.mode === 'audio' &&
+    troca.qualityLabel === 'MP3' &&
+    !!troca.path?.endsWith('.mp3') &&
+    existsSync(troca.path) &&
+    trocaMedia === mediaCount,
+  JSON.stringify({ andou: trocaAndou, aviso: stallNote, botãoEmDestaque: switchPrimary, parou: trocaParou, linha: trocaStatus, opções: trocaChoices, botão: trocaLabel, mesmoItem: troca.id === trocaId, status: troca.status, erro: troca.error, arquivo: troca.path }),
 );
 await shot('baixar-3-lista');
 

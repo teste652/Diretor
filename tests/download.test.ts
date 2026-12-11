@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   analyzeArgs,
+  choiceKey,
+  choiceLabel,
   downloadArgs,
   friendlyError,
   humanEta,
@@ -12,7 +14,13 @@ import {
   parseVersion,
   processingLabel,
   qualityOptions,
+  retryOptions,
+  sameChoice,
   sha256For,
+  STALL_AFTER_S,
+  STALL_BEFORE_DATA_S,
+  STALLED_ERROR,
+  stalledSeconds,
   suggestsUpdate,
   videoSort,
   ytDlpAsset,
@@ -129,6 +137,20 @@ describe('argumentos do yt-dlp', () => {
     expect(a).not.toContain(base.url);
   });
 
+  it('site que para de mandar o vídeo: não pula o pedaço que não vem (o download ficaria parado por horas e o vídeo sairia com buracos)', () => {
+    for (const mode of ['video', 'audio'] as const) {
+      const a = downloadArgs({ ...base, mode, res: 2160 });
+      const at = (flag: string) => a[a.indexOf(flag) + 1];
+      expect(at('--socket-timeout')).toBe('15');
+      expect(a).toContain('--abort-on-unavailable-fragments');
+      // As tentativas continuam as do yt-dlp (10): num arquivo grande, elas valem para o arquivo inteiro.
+      expect(a).not.toContain('--retries');
+      expect(a).not.toContain('--skip-unavailable-fragments');
+      // As opções vêm antes do link: depois de "--", seriam lidas como links.
+      expect(a.indexOf('--abort-on-unavailable-fragments')).toBeLessThan(a.indexOf('--'));
+    }
+  });
+
   it('login do navegador só se escolhido; sem aria2c (com ele, o andamento só chega no fim)', () => {
     const a = downloadArgs({ ...base, url: 'https://www.instagram.com/reel/x/', mode: 'video', res: null, cookies: 'firefox' });
     expect(a.join(' ')).toContain('--cookies-from-browser firefox');
@@ -193,6 +215,25 @@ describe('erros em português', () => {
     expect(friendlyError('ERROR: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>')).toMatch(/internet/);
   });
 
+  it('download que travou no meio: manda trocar a qualidade (não culpa a internet nem diz que o vídeo sumiu)', () => {
+    // O yt-dlp escreve "ERROR: " e, depois de um \r, a mensagem (saída real da versão 2026.12.06).
+    expect(friendlyError('[download] Got error: timed out. Retrying (4/4)...\nERROR: \r[download] Got error: timed out. Giving up after 4 retries')).toBe(STALLED_ERROR);
+    expect(friendlyError('ERROR: fragment 6 not found, unable to continue')).toBe(STALLED_ERROR);
+    expect(friendlyError('ERROR: \r[download] Got error: HTTP Error 503: Service Unavailable. Giving up after 10 retries')).toBe(STALLED_ERROR);
+    expect(STALLED_ERROR).toMatch(/outra qualidade/);
+    // Recusado no meio do download (YouTube, nas qualidades altas): outra qualidade, e o botão de atualizar.
+    const refused = friendlyError('ERROR: \r[download] Got error: HTTP Error 403: Forbidden. Giving up after 4 retries\nERROR: write to closed file');
+    expect(refused).toMatch(/403/);
+    expect(refused).toMatch(/outra qualidade/);
+    expect(suggestsUpdate(refused)).toBe(true);
+    expect(friendlyError('ERROR: unable to download video data: HTTP Error 403: Forbidden')).toMatch(/outra qualidade/);
+    // Ao ler o link (antes de baixar), continua sendo a internet ou o site.
+    expect(friendlyError('ERROR: [youtube] abc: Unable to download webpage: The read operation timed out')).toMatch(/internet/);
+    expect(friendlyError('ERROR: [generic] x: Unable to download webpage: HTTP Error 403: Forbidden')).not.toMatch(/qualidade/);
+    // Disco cheio no meio do download continua sendo disco cheio.
+    expect(friendlyError('ERROR: \r[download] Got error: [Errno 28] No space left on device')).toMatch(/disco está cheio/);
+  });
+
   it('erro de leitura do site sugere atualizar o baixador; o resto mostra a mensagem original', () => {
     const e = friendlyError('WARNING: algo\nERROR: [youtube] abc: Unable to extract player response; please report this issue');
     expect(suggestsUpdate(e)).toBe(true);
@@ -227,5 +268,43 @@ describe('instalação do baixador', () => {
     expect(parseVersion('2026.12.06\n')).toBe('2026.12.06');
     expect(parseVersion('2026.12.06.233012')).toBe('2026.12.06.233012');
     expect(parseVersion('erro')).toBeNull();
+  });
+});
+
+describe('baixar de novo em outra qualidade', () => {
+  it('as opções são as qualidades do vídeo e o MP3, e a escolha atual está entre elas', () => {
+    const o = retryOptions([2160, 1080, 720], { mode: 'video', res: 2160 });
+    expect(o.map((x) => x.label)).toEqual(['Vídeo · Melhor disponível (2160p)', 'Vídeo · 2160p (4K)', 'Vídeo · 1080p (Full HD)', 'Vídeo · 720p (HD)', 'Só áudio (MP3)']);
+    expect(o.map((x) => x.key)).toEqual(['video:melhor', 'video:2160', 'video:1080', 'video:720', 'audio']);
+    expect(o.at(-1)).toMatchObject({ mode: 'audio', res: null });
+    // Link direto sem lista de qualidades: melhor disponível e MP3.
+    expect(retryOptions([], { mode: 'video', res: null }).map((x) => x.key)).toEqual(['video:melhor', 'audio']);
+    // Uma qualidade que não veio na lista (não deveria acontecer) não some do seletor.
+    expect(retryOptions([720], { mode: 'video', res: 1080 }).map((x) => x.key)).toContain('video:1080');
+  });
+
+  it('nome e comparação das escolhas', () => {
+    expect(choiceLabel({ mode: 'video', res: 1080 })).toBe('1080p');
+    expect(choiceLabel({ mode: 'video', res: null })).toBe('melhor qualidade');
+    expect(choiceLabel({ mode: 'audio', res: 720 })).toBe('MP3');
+    expect(choiceKey({ mode: 'audio', res: 720 })).toBe('audio');
+    expect(sameChoice({ mode: 'video', res: 1080 }, { mode: 'video', res: 1080 })).toBe(true);
+    expect(sameChoice({ mode: 'video', res: 1080 }, { mode: 'video', res: 720 })).toBe(false);
+    expect(sameChoice({ mode: 'audio', res: null }, { mode: 'audio', res: 1080 })).toBe(true);
+  });
+
+  it('download parado: avisa depois de 45 s sem bytes novos (90 s enquanto o link ainda é lido)', () => {
+    const t0 = 1_000_000;
+    const at = (s: number) => t0 + s * 1000;
+    expect(STALL_AFTER_S).toBe(45);
+    expect(STALL_BEFORE_DATA_S).toBe(90);
+    expect(stalledSeconds({ downloading: true, movedAt: t0, hasData: true }, at(44))).toBe(0);
+    expect(stalledSeconds({ downloading: true, movedAt: t0, hasData: true }, at(45))).toBe(45);
+    expect(stalledSeconds({ downloading: true, movedAt: t0, hasData: false }, at(60))).toBe(0);
+    expect(stalledSeconds({ downloading: true, movedAt: t0, hasData: false }, at(95))).toBe(95);
+    // Fora do download (juntando, pronto, erro) nunca está "parado".
+    expect(stalledSeconds({ downloading: false, movedAt: t0, hasData: true }, at(600))).toBe(0);
+    // Relógio da tela atrasado em relação ao último andamento.
+    expect(stalledSeconds({ downloading: true, movedAt: t0, hasData: true }, at(-5))).toBe(0);
   });
 });
