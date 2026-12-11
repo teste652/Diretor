@@ -2,6 +2,7 @@
 // estimativa de tempo e tamanho, a fila e como o vídeo fica no celular, com as áreas
 // que a interface de cada rede cobre.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { saveFrameAndTell } from './frameImage';
 import { exportDuration, frameCount } from '../core/export';
 import {
   aspectMismatch,
@@ -371,6 +372,15 @@ export function ExportPage() {
             {Icon.export} {busy ? 'Pôr na fila' : 'Exportar'}
           </button>
           {busy && <p className="hint ex-go-hint">Entra na fila depois do atual.</p>}
+          <button
+            className="btn ghost ex-still"
+            onClick={() => void saveFrameAndTell()}
+            disabled={empty}
+            title="O quadro onde está a agulha, em PNG ou JPG e no tamanho do projeto. Bom para a capa (thumbnail) do vídeo."
+            data-testid="export-still"
+          >
+            {Icon.snapshot} Salvar quadro como imagem
+          </button>
         </div>
       </section>
     </div>
@@ -440,8 +450,12 @@ function coveredTexts(project: Project, outW: number, outH: number, platform: Pl
     const t = c.start + Math.min(c.duration / 2, 1.5);
     const L = layoutText(ctx, project, c as TitleClip | CaptionClip, t);
     if (L.opacity <= 0.05 || L.scale <= 0) continue;
-    const hw = (L.width * L.scale) / 2;
-    const hh = (L.height * L.scale) / 2;
+    // Texto girado: a caixa em volta dele inteiro.
+    const a = ((L.turn ?? 0) * Math.PI) / 180;
+    const w2 = (L.width * L.scale) / 2;
+    const h2 = (L.height * L.scale) / 2;
+    const hw = w2 * Math.abs(Math.cos(a)) + h2 * Math.abs(Math.sin(a));
+    const hh = w2 * Math.abs(Math.sin(a)) + h2 * Math.abs(Math.cos(a));
     const box: Box = {
       x0: (fit.x + (L.cx - hw) * fit.scale) / outW,
       y0: (fit.y + (L.cy - hh) * fit.scale) / outH,

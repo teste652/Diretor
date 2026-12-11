@@ -27,6 +27,9 @@ const api = {
   mediaExists: (path: string): Promise<boolean> => ipcRenderer.invoke('media:exists', path),
   openProject: (path?: string): Promise<{ path: string; json: unknown } | { error: string } | null> => ipcRenderer.invoke('project:open', path),
   saveProject: (project: unknown, path?: string): Promise<{ path: string } | { error: string } | null> => ipcRenderer.invoke('project:save', { project, path }),
+  /** Onde salvar o quadro como imagem (PNG ou JPG). null: cancelou. */
+  frameChoosePath: (name: string): Promise<string | null> => ipcRenderer.invoke('frame:choosePath', name),
+  frameWrite: (path: string, png: Uint8Array): Promise<{ path: string } | { error: string }> => ipcRenderer.invoke('frame:write', path, png),
   exportStart: (
     project: unknown,
     outPath?: string,

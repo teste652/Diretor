@@ -180,6 +180,7 @@ export const Icon = {
   text: I(<path d="M5 6V4h14v2M12 4v16M9 20h6" />),
   caption: I(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 13h4M13 13h4M7 16h10" /></>),
   image: I(<><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="2" /><path d="m21 16-5-5-9 9" /></>),
+  snapshot: I(<><path d="M4 8.5h3.2L9 6h6l1.8 2.5H20v10.5H4z" /><circle cx="12" cy="13.5" r="3.3" /></>),
   mic: I(<><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>),
   music: I(<><path d="M9 18V6l11-2v12" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="17.5" cy="16" r="2.5" /></>),
   clip: I(<path d="m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7" />),

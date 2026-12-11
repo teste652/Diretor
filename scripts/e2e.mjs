@@ -3300,6 +3300,122 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
+// ---------- Alças na prévia (tela Editar): tamanho pelos cantos, giro pela bolinha, Giro nas Propriedades e salvar quadro ----------
+// O vídeo do contador num projeto 1280x720 com um título no meio, escolhido.
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.luts = [];
+  p.settings = { width: 1280, height: 720, fps: 30 };
+  d.session.load(p, null);
+  d.pages.set('editar');
+});
+await ev((f) => window.__diretor.importPaths([f]), src);
+await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'alc', text: 'CAPA DO VÍDEO', start: 0, duration: 4 } }]);
+  s.setSelection({ clipIds: ['alc'] });
+  window.__diretor.playback.seek(1);
+});
+await settled();
+const alcOf = () => ev(() => {
+  const s = window.__diretor.session;
+  const c = s.project.clips.find((x) => x.id === 'alc');
+  return { scale: c.props.scale?.value, rot: c.props.rotZ?.value ?? 0, label: s.past.at(-1)?.label };
+});
+const alcBox = () => page.locator('[data-testid=sel-box]').boundingBox();
+const alcHandles = await ev(() => ({ corners: document.querySelectorAll('[data-testid^=sel-handle-]').length, turn: !!document.querySelector('[data-testid=sel-turn]'), field: !!document.querySelector('[data-testid=prop-turn]') }));
+await shot('alcas-1-titulo');
+check('o título escolhido tem as 4 alças de tamanho, a de giro e o campo Giro nas Propriedades', alcHandles.corners === 4 && alcHandles.turn && alcHandles.field, JSON.stringify(alcHandles));
+
+// O canto de baixo à direita, puxado para fora até 1,5× a distância do meio: o título fica 1,5× maior, num passo de desfazer.
+{
+  const b = await alcBox();
+  const h = await page.locator('[data-testid=sel-handle-se]').boundingBox();
+  const c = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  const s0 = { x: h.x + h.width / 2, y: h.y + h.height / 2 };
+  await page.mouse.move(s0.x, s0.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(c.x + (s0.x - c.x) * (1 + 0.05 * i), c.y + (s0.y - c.y) * (1 + 0.05 * i));
+  const shown = await ev(() => document.querySelector('[data-testid=transform-readout]')?.textContent ?? null);
+  await page.mouse.up();
+  const a = await alcOf();
+  check('arrastar o canto aumenta o título (1,5×, mostrando 150%)', Math.abs(a.scale - 1.5) < 0.03 && a.label === 'Tamanho na prévia' && shown === '150%', `${JSON.stringify(a)} · ${shown}`);
+}
+
+// A bolinha de cima, girada 20° em volta do meio com Shift: fica em 15° (de 15 em 15), num passo de desfazer.
+{
+  const b = await alcBox();
+  const h = await page.locator('[data-testid=sel-turn]').boundingBox();
+  const c = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  const s0 = { x: h.x + h.width / 2, y: h.y + h.height / 2 };
+  const r = Math.hypot(s0.x - c.x, s0.y - c.y);
+  const a0 = Math.atan2(s0.y - c.y, s0.x - c.x);
+  await page.mouse.move(s0.x, s0.y);
+  await page.mouse.down();
+  await page.keyboard.down('Shift');
+  for (let i = 1; i <= 10; i++) await page.mouse.move(c.x + r * Math.cos(a0 + (i / 10) * (Math.PI / 9)), c.y + r * Math.sin(a0 + (i / 10) * (Math.PI / 9)));
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await settled();
+  await shot('alcas-2-girado');
+  const a = await alcOf();
+  const field = await ev(() => document.querySelector('[data-testid=prop-turn] input')?.value ?? null);
+  check('girar pela bolinha gira o título (Shift: 15°) e o campo Giro mostra o mesmo', a.rot === 15 && a.label === 'Girar na prévia' && Number(field) === 15, `${JSON.stringify(a)} · campo ${field}`);
+  // Clicar no meio do título girado escolhe ele de novo.
+  await ev(() => window.__diretor.session.setSelection({ clipIds: [] }));
+  await page.mouse.click(c.x, c.y);
+  const picked = await ev(() => window.__diretor.session.selection.clipIds[0] ?? null);
+  check('clicar no título girado escolhe ele', picked === 'alc', String(picked));
+}
+
+// Tocando, a placa de vídeo desenha o título girado igual ao quadro parado.
+{
+  const cmp = await ev(() => window.__diretor.compareCompositors(0.5));
+  if (cmp) {
+    const gA = join(out, 'alcas-placa.png');
+    const gB = join(out, 'alcas-canvas.png');
+    writeFileSync(gA, Buffer.from(cmp.gl.split(',')[1], 'base64'));
+    writeFileSync(gB, Buffer.from(cmp.cpu.split(',')[1], 'base64'));
+    const db = psnr(gA, gB);
+    check('tocando, a placa de vídeo gira o título igual ao quadro parado', db > 30, `${db.toFixed(1)} dB`);
+  } else skip('placa de vídeo com o título girado', 'sem WebGL neste sistema');
+}
+
+// Salvar quadro como imagem: o PNG no tamanho do projeto é o quadro da prévia parada; em .jpg sai JPG.
+{
+  // A prévia com o vídeo original (sem a cópia leve), como a imagem salva.
+  const proxyWas = await ev(() => window.__diretor.proxies.enabled());
+  await ev(() => window.__diretor.proxies.setEnabled(false));
+  await settled();
+  const prev = join(out, 'alcas-previa.png');
+  writeFileSync(prev, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+  const png = join(out, 'capa salva.png');
+  const r1 = await ev((p) => window.__diretor.saveFrameImage({ path: p }), png);
+  const head = existsSync(png) ? readFileSync(png).subarray(0, 24) : Buffer.alloc(24);
+  const size = head.toString('latin1', 1, 4) === 'PNG' ? [head.readUInt32BE(16), head.readUInt32BE(20)] : null;
+  const db = size ? psnr(png, prev) : 0;
+  check('salvar quadro grava o PNG do quadro da prévia, em 1280×720', !!r1?.path && size?.[0] === 1280 && size?.[1] === 720 && db > 35, `${JSON.stringify(r1)} · ${JSON.stringify(size)} · ${db.toFixed(1)} dB`);
+  const jpg = join(out, 'capa salva.jpg');
+  const r2 = await ev((p) => window.__diretor.saveFrameImage({ path: p }), jpg);
+  const jh = existsSync(jpg) ? readFileSync(jpg) : Buffer.alloc(2);
+  check('salvar quadro em .jpg grava um JPG', !!r2?.path && jh[0] === 0xff && jh[1] === 0xd8, JSON.stringify(r2));
+  check('o botão de salvar quadro está na barra da prévia', await ev(() => !!document.querySelector('[data-testid=save-frame]:not([disabled])')));
+  await ev((on) => window.__diretor.proxies.setEnabled(on), proxyWas);
+}
+
+// Dois cliques na bolinha tiram o giro; num canto, o tamanho volta a 1×.
+await page.locator('[data-testid=sel-turn]').dblclick();
+await page.locator('[data-testid=sel-handle-nw]').dblclick();
+const alcReset = await alcOf();
+check('dois cliques nas alças tiram o giro e voltam ao tamanho original', alcReset.rot === 0 && alcReset.scale === 1, JSON.stringify(alcReset));
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
 // ---------- Atalhos (tela Editar): Ctrl+D, Shift+F (congelar), ↑/↓, Ctrl+C/V, Q, Ctrl+Z, Ctrl+A e o cartão "?" ----------
 // O vídeo do contador (testsrc2, 6 s) sozinho num projeto 1280x720: tudo pelo teclado, como no Premiere e no DaVinci.
 await ev(() => {
