@@ -4,7 +4,6 @@ import { splitCaptionText } from '../core/captions';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
 import { keyframeAt, propDef } from '../core/properties';
 import { isActiveAt } from '../core/render';
-import { clipGain } from '../core/audio/plan';
 import { fmtFps } from '../core/exportSettings';
 import { snapToFrame } from '../core/time';
 import { transitionLabel, transitionSpans, videoSeams } from '../core/transitions';
@@ -35,7 +34,7 @@ import { copySelection, cutSelection, freezeAtPlayhead, pasteAtPlayhead, pasteEf
 import { shortcutsCard } from './shortcuts';
 import { TitleGallery, titleGallery } from './TitleGallery';
 import { kfArea } from './KeyframeArea';
-import { WaveCanvas } from './Wave';
+import { clipWaveGain, WaveCanvas } from './Wave';
 import { useWaves } from './waves';
 import { useTimelinePointer } from './TimelinePointer';
 import { createEdgeScroller } from './edgeScroll';
@@ -1025,6 +1024,13 @@ function CacheBars({ project, pps, t0, t1 }: { project: Project; pps: number; t0
   );
 }
 
+const subscribeSession = (fn: () => void) => session.subscribe(fn);
+/** O que do mixer muda a altura da onda de um clipe (a faixa dele e o Geral). */
+const waveMixKey = (p: Project, trackId: string) => {
+  const t = p.tracks.find((x) => x.id === trackId);
+  return `${t?.gainDb ?? 0}|${t?.muted ? 1 : 0}|${p.audio?.masterDb ?? 0}`;
+};
+
 /**
  * Um clipe na faixa Áudio: a forma de onda do trecho do vídeo que ele usa, desenhada só na parte à vista
  * (num vídeo longo com zoom, o clipe pode ter milhões de pixels). Enquanto ela é preparada, o desenho genérico.
@@ -1035,9 +1041,14 @@ const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, 
   const a = Math.max(c.start, t0);
   const b = Math.min(c.start + c.duration, t1);
   const visW = Math.max(0, (b - a) * pps);
-  const gain = c.muted ? 0.15 : Math.min(1.5, clipGain(session.view, c));
+  // A onda sobe e desce com o volume do pedaço (e os pontos dele) e encolhe com o mixer abaixado (que não muda o clipe).
+  const mix = useSyncExternalStore(subscribeSession, () => waveMixKey(session.view, c.trackId));
   const sp = speedOf(c);
-  const pieces = useMemo(() => (peaks ? [{ peaks, src0: c.in + (a - c.start) * sp, src1: c.in + (b - c.start) * sp, x: 0, w: visW, gain }] : []), [peaks, c.in, c.start, a, b, visW, gain, sp]);
+  const pieces = useMemo(
+    () => (peaks ? [{ peaks, src0: c.in + (a - c.start) * sp, src1: c.in + (b - c.start) * sp, x: 0, w: visW, gainAt: clipWaveGain(session.view, c, a, b) }] : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [peaks, c, a, b, visW, sp, mix],
+  );
   return (
     <div
       className={overlay ? 'music-wave' : `clip audio ${peaks ? 'has-wave' : ''}`}

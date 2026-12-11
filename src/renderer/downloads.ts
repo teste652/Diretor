@@ -1,7 +1,20 @@
 // Estado da página Mídia e Baixar: o link em análise, a fila de downloads e o baixador (yt-dlp).
 // Fica fora dos componentes: os downloads continuam (e a barra mostra o andamento) em qualquer tela.
 import { useSyncExternalStore } from 'react';
-import { type CookieBrowser, COOKIE_BROWSERS, type DownloadMode, humanEta, humanSize, normalizeUrl, overallFraction, processingLabel, type VideoInfo } from '../core/download';
+import {
+  choiceLabel,
+  type CookieBrowser,
+  COOKIE_BROWSERS,
+  type DownloadChoice,
+  type DownloadMode,
+  humanEta,
+  humanSize,
+  normalizeUrl,
+  overallFraction,
+  processingLabel,
+  stalledSeconds,
+  type VideoInfo,
+} from '../core/download';
 import type { DownloadEvent, ToolStatus } from '../main/downloader';
 import { importPaths } from './MediaPanel';
 import { session } from './store';
@@ -21,6 +34,8 @@ export type DlItem = {
   mode: DownloadMode;
   res: number | null;
   qualityLabel: string;
+  /** As resoluções que o vídeo tem (da análise): as opções para baixar de novo em outra qualidade. */
+  resolutions: number[];
   dest: string;
   cookies: CookieBrowser | null;
   addToProject: boolean;
@@ -33,6 +48,10 @@ export type DlItem = {
   speed: number | null;
   eta: number | null;
   step: string | null;
+  /** Quando o download andou pela última vez (bytes novos, outra parte, outra etapa): para ver se travou. */
+  movedAt: number;
+  /** Parado pelo botão "Trocar qualidade": a lista pede a qualidade nova. */
+  switching: boolean;
   path: string | null;
   error: string | null;
   update: boolean;
@@ -193,7 +212,7 @@ export function enqueueCurrent(): string | null {
   if (!a?.info || a.loading) return null;
   const { settings } = state;
   const res = settings.mode === 'video' ? state.res : null;
-  const qualityLabel = settings.mode === 'audio' ? 'MP3' : res ? `${res}p` : 'melhor qualidade';
+  const qualityLabel = choiceLabel({ mode: settings.mode, res });
   const item: DlItem = {
     id: newId(),
     url: a.url,
@@ -204,6 +223,7 @@ export function enqueueCurrent(): string | null {
     mode: settings.mode,
     res,
     qualityLabel,
+    resolutions: a.info.resolutions,
     dest: settings.dest,
     cookies: settings.cookies,
     addToProject: settings.mode === 'video' && settings.addToProject,
@@ -216,6 +236,8 @@ export function enqueueCurrent(): string | null {
     speed: null,
     eta: null,
     step: null,
+    movedAt: Date.now(),
+    switching: false,
     path: null,
     error: null,
     update: false,
@@ -237,7 +259,7 @@ function pump() {
   for (const it of queued) {
     if (free <= 0) break;
     free--;
-    patchItem(it.id, { status: 'starting', error: null });
+    patchItem(it.id, { status: 'starting', error: null, movedAt: Date.now() });
     void api
       .downloadStart({ id: it.id, url: it.url, analysisId: it.analysisId, mode: it.mode, res: it.res, dest: it.dest, cookies: it.cookies, site: it.site })
       .then(
@@ -260,27 +282,31 @@ function onEvent(id: string, ev: DownloadEvent) {
   if (!it) return;
   switch (ev.type) {
     case 'started':
-      return patchItem(id, { status: 'downloading' });
+      return patchItem(id, { status: 'downloading', movedAt: Date.now() });
     case 'format':
-      return patchItem(id, { parts: ev.parts });
+      return patchItem(id, { parts: ev.parts, movedAt: Date.now() });
     case 'progress': {
       if (ev.status === 'finished') {
         const part = Math.min(it.part + 1, Math.max(0, it.parts - 1));
         // Última parte terminada: o que vem agora é juntar e salvar.
         const last = it.part >= it.parts - 1;
-        return patchItem(id, { part: last ? it.part : part, fraction: last ? 1 : overallFraction({ part, parts: it.parts, downloaded: 0, total: 1 }), speed: null, eta: null });
+        return patchItem(id, { part: last ? it.part : part, fraction: last ? 1 : overallFraction({ part, parts: it.parts, downloaded: 0, total: 1 }), speed: null, eta: null, movedAt: Date.now() });
       }
+      const fraction = overallFraction({ part: it.part, parts: it.parts, downloaded: ev.downloaded, total: ev.total, fragment: ev.fragment, fragments: ev.fragments });
+      // O yt-dlp continua mandando a mesma linha enquanto espera um site parado: só bytes novos contam como andar.
+      const moved = (ev.downloaded ?? 0) > (it.downloaded ?? 0) || fraction > it.fraction;
       return patchItem(id, {
         status: 'downloading',
         downloaded: ev.downloaded,
         total: ev.total,
         speed: ev.speed,
         eta: ev.eta,
-        fraction: overallFraction({ part: it.part, parts: it.parts, downloaded: ev.downloaded, total: ev.total, fragment: ev.fragment, fragments: ev.fragments }),
+        fraction,
+        ...(moved ? { movedAt: Date.now() } : {}),
       });
     }
     case 'processing':
-      return patchItem(id, { status: 'processing', step: processingLabel(ev.step), fraction: 1 });
+      return patchItem(id, { status: 'processing', step: processingLabel(ev.step), fraction: 1, movedAt: Date.now() });
     case 'error':
       // A mensagem final (em português) vem no "done"; esta é só a linha crua do yt-dlp.
       return;
@@ -303,11 +329,56 @@ export async function cancel(id: string): Promise<void> {
   if (isActive(it)) await window.diretor?.downloadCancel(id);
 }
 
-/** Baixa de novo (depois de um erro ou de cancelar), com as mesmas opções. */
-export function retry(id: string) {
+/**
+ * "Trocar qualidade" num download em andamento (ou travado): para o download (os pedaços somem) e o
+ * item fica na lista pedindo a qualidade nova, sem precisar colar o link de novo.
+ */
+export async function switchQuality(id: string): Promise<void> {
   const it = state.items.find((x) => x.id === id);
-  if (!it || isActive(it) || it.status === 'queued') return;
-  patchItem(id, { status: 'queued', error: null, update: false, fraction: 0, part: 0, parts: 1, downloaded: null, total: null, speed: null, eta: null, step: null });
+  if (!it || !(isActive(it) || it.status === 'queued')) return;
+  patchItem(id, { switching: true });
+  await cancel(id);
+}
+
+/** Há quantos segundos um download em andamento está parado (0 se está andando). */
+export function stalledFor(it: DlItem, now = Date.now()): number {
+  // "Começando" não conta: o baixador pode estar se atualizando (uma vez por dia), e a tela mostra isso.
+  return stalledSeconds({ downloading: it.status === 'downloading', movedAt: it.movedAt, hasData: (it.downloaded ?? 0) > 0 }, now);
+}
+
+/**
+ * Baixa de novo (depois de um erro, de cancelar ou de trocar a qualidade), no mesmo item da lista. Com
+ * `choice`, em outra qualidade (ou só o áudio). O link é lido de novo: se o erro veio de endereços que o
+ * site parou de aceitar, a nova leitura traz endereços novos.
+ */
+export function retry(id: string, choice?: DownloadChoice) {
+  const it = state.items.find((x) => x.id === id);
+  if (!it || (it.status !== 'error' && it.status !== 'cancelled')) return;
+  const mode = choice?.mode ?? it.mode;
+  const res = mode === 'video' ? (choice ? choice.res : it.res) : null;
+  // Do MP3 para o vídeo, vale a opção da tela de pôr na mídia do projeto.
+  const addToProject = mode === 'video' && (it.mode === 'video' ? it.addToProject : state.settings.addToProject);
+  patchItem(id, {
+    mode,
+    res,
+    qualityLabel: choiceLabel({ mode, res }),
+    addToProject,
+    analysisId: null,
+    status: 'queued',
+    switching: false,
+    error: null,
+    update: false,
+    fraction: 0,
+    part: 0,
+    parts: 1,
+    downloaded: null,
+    total: null,
+    speed: null,
+    eta: null,
+    step: null,
+    addNote: null,
+    movedAt: Date.now(),
+  });
   pump();
 }
 
@@ -360,6 +431,6 @@ export function statusText(it: DlItem): string {
     case 'error':
       return it.error ?? 'Não consegui baixar o vídeo.';
     case 'cancelled':
-      return 'Cancelado';
+      return it.switching ? 'Parado para trocar a qualidade: escolha a nova e clique em baixar de novo.' : 'Cancelado';
   }
 }

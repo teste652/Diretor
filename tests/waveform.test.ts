@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { lufsBar, PEAK_FRAMES, PeakBuilder, peakColumns, peaksDuration } from '../src/core/waveform';
+import { MUTED_WAVE_GAIN, waveGain } from '../src/core/audio/plan';
+import type { MediaClip } from '../src/core/model';
+import { clip, run, videos } from './fixtures';
 
 /** `frames` quadros estéreo s16le com o mesmo valor nos dois canais. */
 function pcm(values: number[]): Uint8Array {
@@ -58,5 +61,64 @@ describe('forma de onda', () => {
     expect(lufsBar(-6)).toBe(1);
     expect(lufsBar(-18)).toBeCloseTo(0.5);
     expect(lufsBar(-80)).toBe(0);
+  });
+});
+
+describe('altura da onda com o volume', () => {
+  const p0 = videos([['v1', 0, 4, 0]]);
+  const v = (p = p0) => clip(p, 'v1') as MediaClip;
+
+  it('a 0 dB a onda fica inteira; baixar a linha do volume encolhe em amplitude (−6 dB = metade, −20 dB = um décimo, no fundo some)', () => {
+    expect(waveGain(p0, v())(1)).toBeCloseTo(1);
+    const at = (db: number) => {
+      const p = run(p0, [{ op: 'setProperty', clipId: 'v1', prop: 'volume', value: db }]);
+      return waveGain(p, v(p))(1);
+    };
+    expect(at(-6)).toBeCloseTo(0.501, 2);
+    expect(at(-20)).toBeCloseTo(0.1, 3);
+    expect(at(-60)).toBe(0);
+    // Acima de 0 dB a onda cresce (o desenho corta na borda da faixa).
+    expect(at(6)).toBeCloseTo(1.995, 2);
+  });
+
+  it('com pontos, a altura segue a linha ao longo do tempo', () => {
+    const p = run(p0, [
+      { op: 'setKeyframe', clipId: 'v1', prop: 'volume', t: 1, v: 0, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'v1', prop: 'volume', t: 3, v: -20, ease: 'linear' },
+    ]);
+    const g = waveGain(p, v(p));
+    expect(g(0)).toBeCloseTo(1);
+    expect(g(1)).toBeCloseTo(1);
+    expect(g(2)).toBeCloseTo(Math.pow(10, -10 / 20));
+    expect(g(3)).toBeCloseTo(0.1);
+    expect(g(4)).toBeCloseTo(0.1);
+  });
+
+  it('o volume do arraste (ainda não gravado) vale no lugar do gravado', () => {
+    expect(waveGain(p0, v(), { value: -6, keyframes: [] })(2)).toBeCloseTo(0.501, 2);
+  });
+
+  it('o mixer abaixado encolhe a onda; aumentado não a estoura (a linha continua mudando a altura)', () => {
+    const down = run(p0, [{ op: 'updateTrack', trackId: 'trk_video', set: { gainDb: -6 } }]);
+    expect(waveGain(down, v(down))(1)).toBeCloseTo(0.501, 2);
+    const master = run(p0, [{ op: 'setAudio', set: { masterDb: -20 } }]);
+    expect(waveGain(master, v(master))(1)).toBeCloseTo(0.1, 3);
+    // Voz +12 e Geral +12 (como na tela da pessoa): a onda fica no tamanho de 0 dB, e baixar a linha 6 dB ainda a deixa na metade.
+    const hot = run(p0, [
+      { op: 'updateTrack', trackId: 'trk_video', set: { gainDb: 12 } },
+      { op: 'setAudio', set: { masterDb: 12 } },
+    ]);
+    expect(waveGain(hot, v(hot))(1)).toBeCloseTo(1);
+    const hotLow = run(hot, [{ op: 'setProperty', clipId: 'v1', prop: 'volume', value: -6 }]);
+    expect(waveGain(hotLow, v(hotLow))(1)).toBeCloseTo(0.501, 2);
+  });
+
+  it('no mudo (pedaço, faixa ou Geral) a onda fica baixinha, sem sumir', () => {
+    const muted = run(p0, [{ op: 'updateClip', clipId: 'v1', set: { muted: true } }]);
+    expect(waveGain(muted, v(muted))(1)).toBe(MUTED_WAVE_GAIN);
+    const trackMuted = run(p0, [{ op: 'updateTrack', trackId: 'trk_video', set: { muted: true } }]);
+    expect(waveGain(trackMuted, v(trackMuted))(1)).toBe(MUTED_WAVE_GAIN);
+    const masterOff = run(p0, [{ op: 'setAudio', set: { masterDb: -60 } }]);
+    expect(waveGain(masterOff, v(masterOff))(1)).toBe(MUTED_WAVE_GAIN);
   });
 });
