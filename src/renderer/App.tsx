@@ -150,7 +150,7 @@ export function App() {
   );
   // Fora das telas de edição e de áudio, o vídeo não fica tocando escondido.
   useEffect(() => {
-    if (page !== 'editar' && page !== 'audio' && page !== 'motion' && playback.get().playing) playback.set({ playing: false });
+    if (page !== 'editar' && page !== 'audio' && page !== 'motion' && page !== 'cor' && playback.get().playing) playback.set({ playing: false });
   }, [page]);
 
   // Arrastar arquivos do Explorer para a janela (fora do chat, que tem o seu): importa e põe na linha do tempo.
@@ -240,7 +240,8 @@ export function App() {
         // Com um controle de cor em foco, as setas ajustam o controle (a agulha fica parada).
         const onColorSlider = (el as HTMLElement | null)?.classList?.contains('cs-range') ?? false;
         if (onColorSlider && (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) return;
-        if (mod && key === 'z' && !e.shiftKey) (e.preventDefault(), session.undo());
+        if (e.code === 'Space' && !isTextEntry(el as HTMLInputElement)) (e.preventDefault(), togglePlay());
+        else if (mod && key === 'z' && !e.shiftKey) (e.preventDefault(), session.undo());
         else if (mod && (key === 'y' || (e.shiftKey && key === 'z'))) (e.preventDefault(), session.redo());
         else if (e.key === 'ArrowRight') (e.preventDefault(), playback.seek(playback.get().time + 1 / session.view.settings.fps));
         else if (e.key === 'ArrowLeft') (e.preventDefault(), playback.seek(playback.get().time - 1 / session.view.settings.fps));
