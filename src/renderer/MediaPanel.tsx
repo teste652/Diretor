@@ -122,6 +122,40 @@ function addImage(media: MediaItem) {
   }
 }
 
+/**
+ * Tira o arquivo da Mídia do projeto e da linha do tempo. O arquivo no computador não é apagado,
+ * e Ctrl+Z traz tudo de volta.
+ */
+export function removeMediaFromProject(media: MediaItem): boolean {
+  const p = session.project;
+  const n = p.clips.filter((c) => 'mediaId' in c && c.mediaId === media.id).length;
+  if (n > 0 && !confirm(`Tirar “${media.name}” do projeto?\n\n${n === 1 ? 'O clipe dele na linha do tempo também sai.' : `Os ${n} clipes dele na linha do tempo também saem.`} O arquivo continua no seu computador, e Ctrl+Z desfaz.`)) return false;
+  if (sourcePreview.get()?.id === media.id) sourcePreview.close();
+  const ok = run([{ op: 'removeMedia', mediaId: media.id }], `Tirar ${media.name} da mídia`);
+  if (ok) showToast(`“${media.name}” saiu do projeto. O arquivo continua no computador (Ctrl+Z desfaz).`);
+  return ok;
+}
+
+/** Lixeira no cartão da mídia: tira do projeto, não do computador. */
+function RemoveMediaButton({ media }: { media: MediaItem }) {
+  return (
+    <button
+      type="button"
+      className="btn icon media-remove-button"
+      title="Tirar do projeto (da Mídia e da linha do tempo). O arquivo continua no computador."
+      aria-label={`Tirar ${media.name} do projeto`}
+      data-testid="media-remove"
+      onClick={(e) => {
+        e.stopPropagation();
+        removeMediaFromProject(media);
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      {Icon.trash}
+    </button>
+  );
+}
+
 function showAddedClip(start: number) {
   sourcePreview.close();
   if (playback.get().playing) playback.set({ playing: false });
@@ -173,7 +207,7 @@ export function MediaList() {
         return (
           <div
             key={m.id}
-            className={`media-card ${used ? 'used' : ''}`}
+            className={`media-card media-music ${used ? 'used' : ''}`}
             title="Clique duplo para adicionar ao fim da linha do tempo"
             onDoubleClick={() => run([{ op: 'addClip', clip: { kind: 'audio', mediaId: m.id, start: musicEnd(s.project) } }], `Adicionar ${m.name}`)}
             data-testid="media-music"
@@ -184,6 +218,7 @@ export function MediaList() {
               <span>{fmtTime(m.duration)}</span>
             </div>
             <ProxyLine path={m.path} />
+            <RemoveMediaButton media={m} />
           </div>
         );
       })}
@@ -238,6 +273,7 @@ function VisualMediaCard({ media, used }: { media: MediaItem; used: boolean }) {
       >
         {Icon.plus}
       </button>
+      <RemoveMediaButton media={media} />
       {!media.still && <ProxyLine path={media.path} />}
     </div>
   );

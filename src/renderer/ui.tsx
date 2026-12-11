@@ -165,6 +165,9 @@ export const Icon = {
   pause: I(<><rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" /><rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" /></>),
   start: I(<><path d="M18 5v14L8 12z" fill="currentColor" /><path d="M6 5v14" /></>),
   end: I(<><path d="M6 5v14l10-7z" fill="currentColor" /><path d="M18 5v14" /></>),
+  // Voltar e avançar 10 segundos: a seta em volta do número.
+  back10: I(<><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 3.5v4h4" /><text x="12" y="15.6" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="currentColor" stroke="none">10</text></>, 22),
+  fwd10: I(<><path d="M20 12a8 8 0 1 1-2.4-5.7" /><path d="M20 3.5v4h-4" /><text x="12" y="15.6" textAnchor="middle" fontSize="8.5" fontWeight="700" fill="currentColor" stroke="none">10</text></>, 22),
   undo: I(<><path d="M9 14 4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></>),
   redo: I(<><path d="m15 14 5-5-5-5" /><path d="M20 9H10a6 6 0 0 0 0 12h3" /></>),
   trash: I(<><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></>),

@@ -320,6 +320,8 @@ export type Op =
   /** Com `set.speed` num vídeo, o que vem depois anda junto e as legendas de dentro acompanham (ripple: false não mexe). */
   | { op: 'updateClip'; clipId: string; set: ClipChanges; ripple?: boolean }
   | { op: 'removeClip'; clipId: string }
+  /** Tira um arquivo da Mídia do projeto e os clipes que usam ele (o arquivo no computador continua lá). */
+  | { op: 'removeMedia'; mediaId: string }
   | { op: 'setProperty'; clipId: string; prop: string; value: number }
   | {
       op: 'setKeyframe';
@@ -423,7 +425,7 @@ export type Op =
     };
 
 /** Operações que só a interface usa (o Claude não importa arquivos nem trava/esconde faixas). */
-export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'updateTrack', 'addLut', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps'];
+export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'addLut', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps'];
 
 export interface OpError {
   index: number;
@@ -465,6 +467,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addClip: ['clip'],
   updateClip: ['clipId', 'set', 'ripple'],
   removeClip: ['clipId'],
+  removeMedia: ['mediaId'],
   setProperty: ['clipId', 'prop', 'value'],
   setKeyframe: ['clipId', 'prop', 't', 'v', 'ease', 'curve', 'group', 'keyframeId'],
   removeKeyframe: ['clipId', 'prop', 'keyframeId'],
@@ -825,6 +828,16 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     case 'removeClip':
       need(o.clipId);
       break;
+    case 'removeMedia': {
+      if (!isStr(o.mediaId) || !p.media.some((m) => m.id === o.mediaId)) {
+        push('target_not_found', `Mídia "${String(o.mediaId)}" não encontrada.`);
+        break;
+      }
+      const users = p.clips.filter((c) => 'mediaId' in c && c.mediaId === o.mediaId);
+      const locked = users.find((c) => trackLocked(p, c));
+      if (locked) push('locked', `A faixa "${findTrack(p, locked.trackId)?.name ?? ''}" está travada e tem um clipe deste arquivo. Destrave a faixa para tirar a mídia.`);
+      break;
+    }
     case 'trimClip': {
       const c = need(o.clipId);
       if (!c) break;
@@ -2062,6 +2075,12 @@ function applyPrimitive(p: Project, o: Op): void {
       p.clips = p.clips.filter((c) => c.id !== o.clipId);
       return;
     }
+    case 'removeMedia': {
+      // Cada clipe do arquivo sai como num removeClip (com a transição que dependia dele); depois, o arquivo sai da lista.
+      for (const c of p.clips.filter((x) => 'mediaId' in x && x.mediaId === o.mediaId)) applyPrimitive(p, { op: 'removeClip', clipId: c.id });
+      p.media = p.media.filter((m) => m.id !== o.mediaId);
+      return;
+    }
     case 'setTransition': {
       const c = findClip(p, o.clipId!) as VideoClip;
       if (o.type === null) delete c.transitionOut;
@@ -2301,6 +2320,8 @@ export function describeOp(o: Op): string {
       return o.ranges.length === 1 ? 'Apagar trecho' : `Apagar ${o.ranges.length} trechos`;
     case 'removeClip':
       return 'Remover clipe';
+    case 'removeMedia':
+      return 'Tirar da mídia';
     case 'setProperty':
       return `Definir ${propDef(o.prop)?.label ?? o.prop}`;
     case 'setKeyframe':
