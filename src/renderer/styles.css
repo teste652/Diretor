@@ -273,7 +273,6 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .clip.audio::before { content: ''; position: absolute; inset: 9px 8px; background: repeating-linear-gradient(90deg, rgba(169,216,255,0.55) 0 2px, transparent 2px 5px); mask: linear-gradient(180deg, transparent, #000 30%, #000 70%, transparent); }
 .clip.music { background: linear-gradient(180deg, #3d2f5c, #2a2142); color: #e9e0ff; }
 .music-wave { position: absolute; top: 7px; height: 34px; pointer-events: none; z-index: 1; overflow: hidden; border-radius: 9px; }
-.caption-wave { position: absolute; top: 7px; height: 34px; pointer-events: none; z-index: 0; overflow: hidden; }
 .clip.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(169,216,255,0.25); }
 .clip.draft-new { border: 1.5px dashed var(--accent); background: rgba(59, 95, 128, 0.55); }
 .clip .handle { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
