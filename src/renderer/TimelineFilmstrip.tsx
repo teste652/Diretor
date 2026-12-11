@@ -5,6 +5,7 @@ import { proxies } from './proxies';
 import { playback } from './store';
 import { mediaUrl, seekExact } from './video';
 import './timeline-filmstrip.css';
+import { speedOf } from '../core/speed';
 
 const MIN_CLIP_WIDTH = 48;
 const TILE_WIDTH = 64;
@@ -189,19 +190,21 @@ export const TimelineFilmstrip = memo(function TimelineFilmstrip({ clip, media, 
   const last = Math.min(Math.ceil(width / tileWidth), Math.ceil((viewportLeft + viewportWidth - left) / tileWidth));
   const showStrip = width >= MIN_CLIP_WIDTH;
   const { in: sourceIn, duration, freeze } = clip;
+  // Com velocidade, cada segundo da tela mostra `speed` segundos do arquivo.
+  const sp = speedOf(clip);
   const samples = useMemo(() => {
     if (!visible || !showStrip || viewportWidth <= 0 || first >= last) return [];
     const tiles: (Sample & { x: number; width: number })[] = [];
     for (let index = first; index < last; index++) {
       const x = index * tileWidth;
       const size = Math.min(tileWidth, width - x);
-      const t = sourceIn + (x + size / 2) / pps;
+      const t = sourceIn + ((x + size / 2) / pps) * sp;
       // A grade de 1/8 s mantém a miniatura reaproveitável após alterações pequenas no zoom.
-      const time = freeze ? sourceIn : Math.max(sourceIn, Math.min(sourceIn + duration - 0.001, Math.round(t * 8) / 8));
+      const time = freeze ? sourceIn : Math.max(sourceIn, Math.min(sourceIn + duration * sp - 0.001, Math.round(t * 8) / 8));
       tiles.push({ key: `${path}\0${time.toFixed(3)}`, time, x, width: size });
     }
     return tiles;
-  }, [first, last, path, pps, freeze, sourceIn, duration, showStrip, tileWidth, viewportWidth, width, visible]);
+  }, [first, last, path, pps, freeze, sourceIn, duration, sp, showStrip, tileWidth, viewportWidth, width, visible]);
 
   useEffect(() => {
     const el = strip.current;

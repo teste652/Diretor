@@ -313,7 +313,9 @@ ipcMain.handle('voice:ensure', () => {
 ipcMain.handle('voice:config', () => ({ model: VOICE_MODEL, simulated: process.env.DIRETOR_STT_SIMULADO || null }));
 
 // Legendar pela fala: o som de um pedaço de mídia em 16 kHz mono, para o Whisper da interface.
-ipcMain.handle('captions:audio', (_e, path: unknown, from: unknown, duration: unknown) => extractSpeechPcm(ffmpegPath(), FFMPEG_MISSING, path, from, duration));
+ipcMain.handle('captions:audio', (_e, path: unknown, from: unknown, duration: unknown, speed: unknown) =>
+  extractSpeechPcm(ffmpegPath(), FFMPEG_MISSING, path, from, duration, speed),
+);
 
 // ---------- ponte MCP ----------
 let reqSeq = 0;

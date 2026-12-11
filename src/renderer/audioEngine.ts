@@ -96,9 +96,12 @@ class Engine {
       if (cur && cur.file && !cur.pending) continue;
       if (cur && now - cur.at < 1500) continue;
       this.asking.add(s.source);
+      // Com velocidade, o som original não serve enquanto o esticado é feito (as amostras não batem): sem arquivo, o
+      // motor espera e a prévia toca o som dos próprios vídeos, que o Chromium estica sem mudar o tom.
+      const stretched = s.speed !== 1;
       void api
         .audioPcmFile(s.path, s.fx)
-        .then((r) => this.files.set(s.source, { file: r?.file ?? null, pending: !!r?.pending, at: performance.now() }))
+        .then((r) => this.files.set(s.source, { file: r?.pending && stretched ? null : (r?.file ?? null), pending: !!r?.pending, at: performance.now() }))
         .catch(() => this.files.set(s.source, { file: null, pending: false, at: performance.now() }))
         .finally(() => this.asking.delete(s.source));
     }

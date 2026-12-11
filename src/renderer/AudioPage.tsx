@@ -22,6 +22,7 @@ import { WaveCanvas, type WavePiece } from './Wave';
 import { useWaves } from './waves';
 import { breaths, useBreaths } from './breaths';
 import type { BreathItem } from '../core/audio/breathCuts';
+import { toSource } from '../core/speed';
 
 type Loudness = { state: 'idle' | 'measuring' } | { state: 'done'; lufs: number | null } | { state: 'error'; message: string };
 
@@ -391,7 +392,7 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
       if (!peaks) continue;
       const a = Math.max(c.start, t0);
       const b = Math.min(c.start + c.duration, t1);
-      out.push({ peaks, src0: c.in + (a - c.start), src1: c.in + (b - c.start), x: (a - t0) * pps, w: (b - a) * pps, gain: c.muted ? 0.12 : clipGain(project, c) });
+      out.push({ peaks, src0: toSource(c, a), src1: toSource(c, b), x: (a - t0) * pps, w: (b - a) * pps, gain: c.muted ? 0.12 : clipGain(project, c) });
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -600,7 +601,7 @@ function MusicLane({ project, pps, t0, t1, left, width, top, height, selected }:
       if (!peaks) continue;
       const a = Math.max(c.start, t0);
       const e = Math.min(c.start + c.duration, t1);
-      out.push({ peaks, src0: c.in + (a - c.start), src1: c.in + (e - c.start), x: (a - t0) * pps, w: (e - a) * pps, gain: c.muted ? 0.12 : clipGain(project, c) });
+      out.push({ peaks, src0: toSource(c, a), src1: toSource(c, e), x: (a - t0) * pps, w: (e - a) * pps, gain: c.muted ? 0.12 : clipGain(project, c) });
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -811,7 +812,7 @@ function SeamPreview({ project, item, crossfade }: { project: Project; item: Bre
   const span = z - a;
   const pps = W / span;
   if (!c || c.kind !== 'video' || !peaks) return null;
-  const src = (t: number) => c.in + (t - c.start);
+  const src = (t: number) => toSource(c, t);
   const before = [{ peaks, src0: src(a), src1: src(z), x: 0, w: W }];
   const leftW = (item.cut[0] - a) * pps;
   const rightW = (z - item.cut[1]) * pps;

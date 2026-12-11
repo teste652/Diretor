@@ -42,6 +42,7 @@ import { TimelineFilmstrip } from './TimelineFilmstrip';
 import { autoCaptions, useAutoCaptions } from './autoCaptions';
 import { useVoice } from './voice';
 import './timeline-appearance.css';
+import { speedLabel, speedOf } from '../core/speed';
 import './auto-captions.css';
 
 type DragState = (
@@ -944,6 +945,11 @@ const ClipBlock = memo(function ClipBlock(props: {
           {props.isNewDraft ? 'Rascunho da IA · ' : ''}
           {in3D(c) && <i className="d3">3D</i>}
           {c.kind === 'video' && c.freeze && <i className="fz">{Icon.freeze}</i>}
+          {speedOf(c) !== 1 && (
+            <i className="d3 sp" title={speedOf(c) < 1 ? 'Câmera lenta' : 'Acelerado'} data-testid="clip-speed-tag">
+              {speedLabel(speedOf(c))}
+            </i>
+          )}
           {label}
         </span>
         <div className="handle r" onPointerDown={(e) => props.onDown(c.id, 'trimR', e)} />
@@ -1015,7 +1021,8 @@ const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, 
   const b = Math.min(c.start + c.duration, t1);
   const visW = Math.max(0, (b - a) * pps);
   const gain = c.muted ? 0.15 : Math.min(1.5, clipGain(session.view, c));
-  const pieces = useMemo(() => (peaks ? [{ peaks, src0: c.in + (a - c.start), src1: c.in + (b - c.start), x: 0, w: visW, gain }] : []), [peaks, c.in, c.start, a, b, visW, gain]);
+  const sp = speedOf(c);
+  const pieces = useMemo(() => (peaks ? [{ peaks, src0: c.in + (a - c.start) * sp, src1: c.in + (b - c.start) * sp, x: 0, w: visW, gain }] : []), [peaks, c.in, c.start, a, b, visW, gain, sp]);
   return (
     <div
       className={ghost ? 'caption-wave' : overlay ? 'music-wave' : `clip audio ${peaks ? 'has-wave' : ''}`}

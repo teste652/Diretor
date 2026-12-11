@@ -7,6 +7,7 @@ import { audibleClips } from './audio/plan';
 import { captionWords, wordWeights } from './captions';
 import { type CaptionClip, type MediaClip, type Project, type TextStyle, projectDuration } from './model';
 import type { Op } from './operations';
+import { speedOf, toSource } from './speed';
 import { MIN_DURATION, round, snapToFrame } from './time';
 
 /** Taxa que o Whisper lê (mono). */
@@ -19,13 +20,21 @@ export const WINDOW_MAX_S = 28;
 /** Mais longo que isso não se legenda de uma vez (memória: 16 kHz × 4 bytes por amostra). */
 export const MAX_RANGE_S = 60 * 60;
 
-/** Um pedaço de mídia que soa na linha do tempo: `duration` segundos do arquivo a partir de `in`, tocando em `start`. */
+/**
+ * Um pedaço de mídia que soa na linha do tempo: tocando em `start` por `duration` segundos, a partir de `in` no
+ * arquivo. Com `speed` (clipe acelerado ou em câmera lenta), o arquivo anda `speed` segundos a cada segundo da linha do
+ * tempo: o pedaço gasta `duration × speed` segundos do arquivo.
+ */
 export interface SpeechSpan {
   path: string;
   start: number;
   in: number;
   duration: number;
+  speed?: number;
 }
+
+/** Segundos do arquivo que o pedaço gasta. */
+const sourceDuration = (s: SpeechSpan): number => s.duration * (s.speed ?? 1);
 
 /**
  * O som que vira legenda no trecho [t0, t1] da linha do tempo: a voz (o som dos vídeos, como no "Cortar
@@ -43,18 +52,24 @@ export function speechSpans(p: Project, t0: number, t1: number): { spans: Speech
     const b = Math.min(t1, c.start + c.duration);
     const path = media.get(c.mediaId);
     if (!path || b - a < 0.05) continue;
-    spans.push({ path, start: round(a), in: round(c.in + (a - c.start)), duration: round(b - a) });
+    const speed = speedOf(c);
+    spans.push({ path, start: round(a), in: round(toSource(c, a)), duration: round(b - a), ...(speed !== 1 ? { speed } : {}) });
   }
   spans.sort((x, y) => x.start - y.start);
   return { spans, fromMusic: fromMusic && spans.length > 0 };
 }
 
-/** Um trecho de um arquivo lido de uma vez pelo ffmpeg, e os pedaços da linha do tempo que saem dele. */
+/**
+ * Um trecho de um arquivo lido de uma vez pelo ffmpeg (`duration` segundos do arquivo a partir de `from`), e os pedaços
+ * da linha do tempo que saem dele. Com `speed`, o ffmpeg já entrega o som esticado como ele toca (sem mudar o tom), e o
+ * bloco é de um pedaço só.
+ */
 export interface AudioBlock {
   path: string;
   from: number;
   duration: number;
   spans: SpeechSpan[];
+  speed?: number;
 }
 
 /**
@@ -69,6 +84,11 @@ export function audioBlocks(spans: SpeechSpan[], gap = 20): AudioBlock[] {
     const sorted = [...list].sort((a, b) => a.in - b.in);
     let cur: AudioBlock | null = null;
     for (const s of sorted) {
+      // Pedaço com velocidade: uma leitura só dele, já na velocidade da linha do tempo.
+      if (s.speed !== undefined && s.speed !== 1) {
+        out.push({ path, from: s.in, duration: round(sourceDuration(s)), spans: [s], speed: s.speed });
+        continue;
+      }
       const end = s.in + s.duration;
       if (cur && s.in - (cur.from + cur.duration) <= gap) {
         cur.duration = round(Math.max(cur.from + cur.duration, end) - cur.from);
@@ -83,7 +103,7 @@ export function audioBlocks(spans: SpeechSpan[], gap = 20): AudioBlock[] {
 }
 
 /** Assinatura dos pedaços (para saber se o vídeo mudou enquanto a fala era transcrita). */
-export const spansKey = (spans: SpeechSpan[]): string => spans.map((s) => `${s.path}@${s.start}+${s.in}/${s.duration}`).join('|');
+export const spansKey = (spans: SpeechSpan[]): string => spans.map((s) => `${s.path}@${s.start}+${s.in}/${s.duration}${s.speed ? `x${s.speed}` : ''}`).join('|');
 
 /** Volume (RMS) de cada quadro de 20 ms. */
 export function frameLevels(audio: Float32Array): Float32Array {

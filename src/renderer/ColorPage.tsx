@@ -24,6 +24,7 @@ import { drawHistogram, drawVectorscope, drawWaveform, scopeSample } from './sco
 import { playback, session, usePlayback, useSession } from './store';
 import { thumbFor, useThumbs } from './thumbs';
 import { Icon, run, showToast } from './ui';
+import { toSource } from '../core/speed';
 
 // ---------- o clipe e a mudança ao vivo ----------
 
@@ -758,7 +759,7 @@ function StripThumb({ project, clip, n, active }: { project: Project; clip: Vide
   const v = useThumbs();
   const media = project.media.find((m) => m.id === clip.mediaId);
   const path = media ? proxies.pathFor(media) : null;
-  const time = clip.freeze ? clip.in : clip.in + clip.duration / 2;
+  const time = toSource(clip, clip.start + clip.duration / 2);
   useEffect(() => {
     const c = cv.current;
     if (!c || !path) return;

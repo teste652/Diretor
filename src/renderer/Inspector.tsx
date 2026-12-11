@@ -14,6 +14,7 @@ import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
 import { SegmentCurvePicker } from './CurvePicker';
 import { AnimationGallery } from './AnimationGallery';
+import { normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedLabel, speedOf } from '../core/speed';
 import { tipOnce } from './tips';
 
 const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Música', title: 'Título', caption: 'Legenda', image: 'Imagem', shape: 'Forma', camera: 'Câmera' };
@@ -100,8 +101,16 @@ export function Inspector() {
         <>
           <div className="field">
             <label>Corte inicial</label>
-            <NumberField value={c.in} min={0} step={1 / 30} digits={3} title="Ponto de entrada no arquivo original (o clipe fica no lugar e o fim acompanha)" onCommit={(v) => trim('start', v - c.in, 'Aparar início')} />
+            <NumberField
+              value={c.in}
+              min={0}
+              step={1 / 30}
+              digits={3}
+              title="Ponto de entrada no arquivo original (o clipe fica no lugar e o fim acompanha)"
+              onCommit={(v) => trim('start', (v - c.in) / speedOf(c), 'Aparar início')}
+            />
           </div>
+          <SpeedField clip={c} />
           <div className="field">
             <label>Som</label>
             <div className="row">
@@ -221,6 +230,58 @@ export function Inspector() {
         <SelectedKeyframe clip={c} />
       </div>
     </div>
+  );
+}
+
+/**
+ * Velocidade do vídeo ou da música (câmera lenta e acelerado): os atalhos mais usados e o número livre. O clipe
+ * continua mostrando o mesmo trecho do arquivo, então a duração muda junto; num vídeo, o que vem depois anda junto e
+ * as legendas de dentro dele acompanham a fala. O som acompanha sem mudar o tom; fora de 0,5× a 2× ele fica estranho,
+ * e o painel avisa.
+ */
+function SpeedField({ clip: c }: { clip: Extract<Clip, { kind: 'video' | 'audio' }> }) {
+  const sp = speedOf(c);
+  const media = session.view.media.find((m) => m.id === c.mediaId);
+  const audible = !!media?.hasAudio && !c.muted;
+  const setSpeed = (v: number) => {
+    const next = normalizeSpeed(v);
+    if (Math.abs(next - sp) < 1e-9) return;
+    run([{ op: 'updateClip', clipId: c.id, set: { speed: next } }], `Velocidade ${speedLabel(next)}`);
+  };
+  const what = c.kind === 'video' ? 'O vídeo' : 'A música';
+  return (
+    <>
+      <div className="field">
+        <label
+          title={`${what} toca mais devagar (câmera lenta) ou mais rápido. A duração muda junto${c.kind === 'video' ? ' e o que vem depois anda junto' : ''}. O som acompanha sem mudar o tom.`}
+        >
+          Velocidade
+        </label>
+        <div className="row speed-row">
+          <NumberField value={sp} min={SPEED_MIN} max={SPEED_MAX} step={0.05} digits={2} title={`De ${speedLabel(SPEED_MIN)} a ${speedLabel(SPEED_MAX)}`} onCommit={setSpeed} testId="clip-speed" />
+          <span className="hint speed-unit">×</span>
+        </div>
+      </div>
+      <div className="speed-presets" role="group" aria-label="Velocidades prontas">
+        {SPEED_PRESETS.map((v) => (
+          <button
+            key={v}
+            className={`chip-btn ${Math.abs(sp - v) < 1e-9 ? 'on' : ''}`}
+            aria-pressed={Math.abs(sp - v) < 1e-9}
+            title={v < 1 ? 'Câmera lenta' : v > 1 ? 'Acelerado' : 'Velocidade normal'}
+            onClick={() => setSpeed(v)}
+            data-testid={`clip-speed-${String(v).replace('.', '_')}`}
+          >
+            {speedLabel(v)}
+          </button>
+        ))}
+      </div>
+      {audible && soundOdd(sp) && (
+        <p className="hint warn speed-warn" data-testid="clip-speed-warn">
+          Em {speedLabel(sp)} o som fica estranho ({sp < 1 ? 'arrastado, com eco' : 'picotado'}). Se não precisar dele, ligue o Mudo.
+        </p>
+      )}
+    </>
   );
 }
 

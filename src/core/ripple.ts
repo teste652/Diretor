@@ -246,3 +246,29 @@ export function planInsert(p: Project, at: number, d: number, split: 'all' | str
   if (moved.length && d > EPS) ops.push({ op: 'shiftClips', clipIds: moved, delta: round(d) });
   return { at: t, ops };
 }
+
+/**
+ * Velocidade nova num vídeo: ele passa de `c.duration` para `newDur` mostrando o mesmo trecho do arquivo. O que
+ * começa a partir do fim antigo anda junto, em todas as faixas (como aparar o fim), e as legendas que estavam
+ * inteiras dentro do vídeo acompanham a fala: início e duração na mesma proporção. Títulos, imagens e música por
+ * cima do vídeo ficam onde estão.
+ */
+export function speedRipple(p: Project, c: VideoClip, newDur: number): Op[] {
+  const end = c.start + c.duration;
+  const ratio = c.duration > 0 ? newDur / c.duration : 1;
+  const ops: Op[] = [];
+  const retimed = new Set<string>();
+  for (const x of p.clips) {
+    if (x.kind !== 'caption' || x.start < c.start - SAME_T || x.start + x.duration > end + SAME_T) continue;
+    retimed.add(x.id);
+    const start = round(c.start + (x.start - c.start) * ratio);
+    const duration = Math.max(MIN_DURATION, round(x.duration * ratio));
+    if (Math.abs(start - x.start) > EPS || Math.abs(duration - x.duration) > EPS) ops.push({ op: 'updateClip', clipId: x.id, set: { start, duration } });
+  }
+  const delta = round(newDur - c.duration);
+  if (Math.abs(delta) > EPS) {
+    const clipIds = p.clips.filter((x) => x.id !== c.id && !retimed.has(x.id) && x.start >= end - SAME_T).map((x) => x.id);
+    if (clipIds.length) ops.push({ op: 'shiftClips', clipIds, delta });
+  }
+  return ops;
+}

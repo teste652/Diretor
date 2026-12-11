@@ -12,6 +12,7 @@
 
 import type { Clip, Project, VideoClip, VisualClip } from './model';
 import { SAME_T } from './time';
+import { sourceEnd, speedOf, toSource } from './speed';
 
 export type TransitionType =
   | 'dissolve'
@@ -136,7 +137,7 @@ export function maxTransitionDuration(a: Clip, b: Clip): number {
 
 function seedOf(a: VideoClip, b: VideoClip): number {
   // Pelo conteúdo dos dois lados (não pelo id nem pelo lugar): empurrar a emenda com um corte antes não muda o desenho.
-  const s = `${a.mediaId}|${(a.in + a.duration).toFixed(3)}|${b.mediaId}|${b.in.toFixed(3)}`;
+  const s = `${a.mediaId}|${sourceEnd(a).toFixed(3)}|${b.mediaId}|${b.in.toFixed(3)}`;
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
   return ((h >>> 0) % 1000) / 1000;
@@ -163,8 +164,9 @@ export function transitionSpans(p: Project): TransitionSpan[] {
     const cut = b.start;
     const half = duration / 2;
     const mA = media.get(a.mediaId);
-    // Um quadro parado tem sobra sem fim (é o mesmo quadro antes e depois).
-    const tailA = a.freeze ? Infinity : mA ? mA.duration - (a.in + a.duration) : Infinity;
+    // Um quadro parado tem sobra sem fim (é o mesmo quadro antes e depois). A sobra conta no tempo da linha do tempo:
+    // com velocidade, um segundo do arquivo dura 1/speed na tela.
+    const tailA = a.freeze ? Infinity : mA ? (mA.duration - sourceEnd(a)) / speedOf(a) : Infinity;
     out.push({
       a,
       b,
@@ -175,7 +177,7 @@ export function transitionSpans(p: Project): TransitionSpan[] {
       t0: cut - half,
       t1: cut + half,
       holdA: Math.max(0, half - Math.max(0, tailA)),
-      holdB: b.freeze ? 0 : Math.max(0, half - b.in),
+      holdB: b.freeze ? 0 : Math.max(0, half - b.in / speedOf(b)),
       seed: seedOf(a, b),
     });
   }
@@ -215,7 +217,7 @@ export function heldSourceTime(p: Project, c: VideoClip, t: number): { src: numb
   const last = m ? Math.max(0, m.duration - END_MARGIN) : Infinity;
   // Quadro parado: o mesmo quadro o tempo todo (o elemento fica parado nele, como o lado sem sobra de uma transição).
   if (c.freeze) return { src: Math.min(c.in, last), hold: true };
-  const raw = c.in + (t - c.start);
+  const raw = toSource(c, t);
   if (raw < 0) return { src: 0, hold: true };
   if (raw > last) return { src: last, hold: true };
   return { src: raw, hold: false };

@@ -24,10 +24,12 @@ import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompa
 import { Icon, run, showToast } from './ui';
 import { mediaUrl, SEEK_EPSILON, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
-import { type SourcePlayback, seekSourceVideo, SourceVideoPreview, toggleSourceVideo } from './SourceVideoPreview';
+import { type SourcePlayback, seekSourceVideo, shuttleSourceVideo, SourceVideoPreview, toggleSourceVideo } from './SourceVideoPreview';
 import { sourcePreview, useSourcePreview } from './sourcePreview';
 import { FullscreenButton, FullscreenTransport, usePreviewFullscreen } from './FullscreenPreview';
 import { nextToPrefetch, PREFETCH_SECONDS } from './videoSlots';
+import { speedOf, toTimeline } from '../core/speed';
+import { elementRate, nextShuttleRate, shuttleLabel } from './shuttle';
 import { saveFrameAndTell } from './frameImage';
 
 export const previewPool: { current: VideoPool | null } = { current: null };
@@ -190,7 +192,7 @@ export function Preview() {
   const pb = usePlayback();
   const source = useSourcePreview();
   const [sourcePlayback, setSourcePlayback] = useState<SourcePlayback | null>(null);
-  const { panel, fullscreen, enter, exit } = usePreviewFullscreen(togglePlay, jumpFullscreen);
+  const { panel, fullscreen, enter, exit } = usePreviewFullscreen(togglePlay, jumpFullscreen, shuttle);
   const comparing = useCompare();
   const px = useProxies();
   const quality = px.quality();
@@ -346,17 +348,21 @@ export function Preview() {
 
   // Reprodução: o vídeo que está tocando é o relógio (títulos e animação
   // acompanham a imagem e o som); sem vídeo ativo, o relógio do sistema.
+  // Com J e L, a prévia toca mais rápido (rate 2, 4, 8) ou ao contrário (rate negativo): só a conferida muda.
   useEffect(() => {
     if (!pb.playing) return;
     const pool = previewPool.current!;
+    const rate = pb.rate;
+    const reverse = rate < 0;
     let anchor = { wall: performance.now(), t: playback.get().time };
     let epoch = playback.epoch();
     let stopped = false;
     meter.reset(performance.now());
     let lastMeasure = performance.now();
-    // O som pelo motor de áudio (o mesmo da exportação) quando todo o som do projeto já foi preparado.
-    let engineOn = audioEngine.start(shownProject(), anchor.t);
-    previewState.audio = engineOn ? 'motor' : 'videos';
+    // O som pelo motor de áudio (o mesmo da exportação) quando todo o som do projeto já foi preparado. Mais rápido, o
+    // som vem dos próprios vídeos (o Chromium acelera sem mudar o tom); ao contrário, a prévia fica muda.
+    let engineOn = rate === 1 && audioEngine.start(shownProject(), anchor.t);
+    previewState.audio = engineOn ? 'motor' : reverse ? null : 'videos';
     // Toca os vídeos ativos, prepara o pedaço da próxima emenda e pausa o resto.
     const sync = (p: typeof view, t: number, hard: boolean) => {
       const videoTrack = p.tracks.find((tr) => tr.kind === 'video');
@@ -370,10 +376,13 @@ export function Preview() {
         if (!el) continue;
         playing.add(el);
         if (el.error) continue;
-        // Na transição, o lado sem sobra no arquivo fica parado no primeiro ou no último quadro.
-        if (hold) {
+        // Na transição, o lado sem sobra no arquivo fica parado no primeiro ou no último quadro. Ao contrário, o
+        // vídeo não toca para trás: cada quadro é buscado (mudo), como a agulha arrastada.
+        if (hold || reverse) {
           if (!el.paused) el.pause();
-          if (Math.abs(el.currentTime - src) > 1e-3 && !el.seeking) el.currentTime = src;
+          el.muted = true;
+          const near = reverse ? (0.5 / p.settings.fps) * speedOf(c) : 1e-3;
+          if (Math.abs(el.currentTime - src) > near && !el.seeking) el.currentTime = src;
           continue;
         }
         if (engineOn) el.muted = true;
@@ -383,15 +392,18 @@ export function Preview() {
           el.volume = Math.max(0, Math.min(1, volumeRef.current * clipGain(p, c)));
           el.muted = !inside || c.muted || !!videoTrack?.hidden || !!videoTrack?.muted;
         }
+        // O arquivo anda `speed` segundos por segundo da linha do tempo (velocidade do clipe), vezes a da prévia.
+        const base = elementRate(speedOf(c), rate);
         const want = src;
         const diff = want - el.currentTime;
         const off = Math.abs(diff);
-        if ((hard && off > 1e-3) || off > 0.3) el.currentTime = want;
+        const k = Math.max(1, base);
+        if ((hard && off > 1e-3) || off > 0.3 * k) el.currentTime = want;
         // Com o som como relógio, o vídeo acompanha acelerando ou freando um pouquinho (sem pular quadro).
         else if (engineOn) {
-          const rate = off < 0.03 ? 1 : 1 + Math.max(-0.08, Math.min(0.08, diff));
-          if (Math.abs(el.playbackRate - rate) > 0.005) el.playbackRate = rate;
-        }
+          const r = off < 0.03 * k ? base : base * (1 + Math.max(-0.08, Math.min(0.08, diff / k)));
+          if (Math.abs(el.playbackRate - r) > 0.005 * base) el.playbackRate = r;
+        } else if (Math.abs(el.playbackRate - base) > 1e-3) el.playbackRate = base;
         if (el.paused) void el.play().catch(() => undefined);
       }
       const spans = transitionSpans(p);
@@ -411,7 +423,7 @@ export function Preview() {
         const el = pool.peek(c);
         // Um pedaço que continua o anterior no mesmo elemento pode estar uns milissegundos antes da
         // emenda: o relógio não volta para o pedaço anterior, que já entregou o elemento.
-        if (el && !el.paused && !el.seeking && el.readyState >= 3) return Math.max(c.start, c.start + (el.currentTime - c.in));
+        if (el && !el.paused && !el.seeking && el.readyState >= 3) return Math.max(c.start, toTimeline(c, el.currentTime));
       }
       return null;
     };
@@ -446,7 +458,7 @@ export function Preview() {
         if (renderCache.readyAt(p, anchor.t)) cached.current = null;
         else sync(p, anchor.t, true);
       }
-      let t = anchor.t + (now - anchor.wall) / 1000;
+      let t = anchor.t + (rate * (now - anchor.wall)) / 1000;
       if (engineOn) {
         audioEngine.update(p);
         const et = audioEngine.time();
@@ -455,7 +467,8 @@ export function Preview() {
           anchor = { wall: now, t };
         }
       }
-      const cr = renderCache.readyAt(p, t);
+      // Ao contrário, sem trecho renderizado (o arquivo dele também não toca para trás): os quadros são compostos ao vivo.
+      const cr = reverse ? null : renderCache.readyAt(p, t);
       if (cr?.path) {
         // Trecho renderizado: o arquivo dele toca (imagem e som) e é o relógio; os vídeos do projeto descansam.
         const el = cachePlayer.open(cr.path);
@@ -464,6 +477,7 @@ export function Preview() {
         if (entering) for (const e of pool.all()) if (!e.paused) e.pause();
         el.volume = Math.max(0, Math.min(1, volumeRef.current));
         el.muted = engineOn;
+        if (Math.abs(el.playbackRate - rate) > 1e-3) el.playbackRate = rate;
         const want = t - cr.start;
         const off = Math.abs(el.currentTime - want);
         if ((entering && off > 1 / p.settings.fps) || off > 0.3) el.currentTime = want;
@@ -484,7 +498,7 @@ export function Preview() {
           cached.current = null;
           sync(p, t, false);
         }
-        const vt = engineOn ? null : masterTime(p, t);
+        const vt = engineOn || reverse ? null : masterTime(p, t);
         if (vt !== null && Math.abs(vt - t) < 0.5) {
           t = vt;
           anchor = { wall: now, t };
@@ -500,6 +514,11 @@ export function Preview() {
       if (t >= last) {
         playback.set({ playing: false });
         playback.seek(last); // para no último quadro (não num quadro preto depois do fim)
+        return;
+      }
+      if (reverse && t <= 0) {
+        playback.set({ playing: false });
+        playback.seek(0);
         return;
       }
       playback.set({ time: t });
@@ -522,7 +541,9 @@ export function Preview() {
         const target = p.settings.fps;
         const shown = drawn === null ? null : Math.min(drawn, target) * (1 - droppedRatio(master));
         setLiveFps(shown);
-        if (proxies.quality() === 'auto') {
+        // Acelerada ou ao contrário, a prévia não serve de medida: a qualidade automática e o laranja da régua só
+        // valem tocando em 1×.
+        if (rate === 1 && proxies.quality() === 'auto') {
           const next = nextAutoLevel(autoLevel, shown, target, meter.elapsed(now));
           if (next !== autoLevel) {
             autoLevel = next;
@@ -531,7 +552,7 @@ export function Preview() {
         }
         // Não acompanhou mesmo na qualidade mais leve que a pessoa aceita: o trecho fica laranja na régua.
         const lightest = proxies.quality() !== 'auto' || autoLevel === 0.25;
-        if (!cache && lightest && shown !== null && meter.elapsed(now) >= AUTO_SETTLE_MS && shown < TOO_SLOW * target) renderCache.markSlow(p, t);
+        if (rate === 1 && !cache && lightest && shown !== null && meter.elapsed(now) >= AUTO_SETTLE_MS && shown < TOO_SLOW * target) renderCache.markSlow(p, t);
       }
       raf.current = requestAnimationFrame(tick);
     };
@@ -555,11 +576,12 @@ export function Preview() {
         el.playbackRate = 1;
       }
       cachePlayer.pause();
+      if (cachePlayer.el) cachePlayer.el.playbackRate = 1;
       cached.current = null;
       session.setPlayhead(playback.get().time);
       setLiveFps(null);
     };
-  }, [pb.playing, draw]);
+  }, [pb.playing, pb.rate, draw]);
 
   const toProject = (e: { clientX: number; clientY: number }) => {
     const r = canvasRef.current!.getBoundingClientRect();
@@ -968,6 +990,15 @@ export function Preview() {
         <span className="time" data-testid="timecode">
           {fmtTime(pb.time, fps)} / {fmtTime(total, fps)}
         </span>
+        {pb.playing && pb.rate !== 1 && (
+          <span
+            className="badge shuttle-rate"
+            title="Velocidade da prévia (só para conferir; o vídeo exportado não muda). L acelera, J toca ao contrário, K ou Espaço param."
+            data-testid="shuttle-rate"
+          >
+            {shuttleLabel(pb.rate)}
+          </span>
+        )}
         <span className="hint frame-no" title="Número do quadro (a partir de 0), útil para pedir “do quadro 15 ao 45”">
           quadro {frameAt(pb.time, fps)}
         </span>
@@ -985,6 +1016,7 @@ export function Preview() {
           end={source ? currentSource?.duration ?? 0 : Math.max(0, total - 1 / fps)}
           fps={fps}
           playing={source ? currentSource?.playing ?? false : pb.playing}
+          rate={source || !pb.playing ? 1 : pb.rate}
           seek={seekFullscreen}
           togglePlayback={togglePlay}
           jump={jumpFullscreen}
@@ -1069,6 +1101,27 @@ function PreviewTools({ playing, liveFps, level, quality }: { playing: boolean; 
       </span>
     </>
   );
+}
+
+/**
+ * J (`dir` −1) e L (`dir` 1), como no Premiere: L toca e, de novo, dobra a velocidade da prévia (2×, 4×, 8×); J toca
+ * ao contrário e dobra para trás. K (`dir` 0) para e volta a 1×. Só a conferida muda: o projeto não.
+ */
+export function shuttle(dir: 1 | -1 | 0): void {
+  if (shuttleSourceVideo(dir)) return;
+  const { playing, rate, time } = playback.get();
+  if (dir === 0) {
+    if (playing) playback.set({ playing: false });
+    return;
+  }
+  const p = shownProject();
+  const end = projectDuration(p);
+  if (end <= 0) return;
+  const next = nextShuttleRate(playing, rate, dir);
+  if (next > 0 && !playing && time >= end - 1.5 / p.settings.fps) playback.seek(0);
+  // No começo não há para onde voltar.
+  if (next < 0 && time <= 1e-6) return;
+  playback.set({ playing: true, rate: next });
 }
 
 export function togglePlay() {

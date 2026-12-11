@@ -6,6 +6,7 @@ import { type Op, OpValidationError, USER_ONLY_OPS, applyOps, describeOp, touche
 import { type Project, createProject, findClip } from './model';
 import { type Seam, draftSeams } from './pieces';
 import { SAME_T } from './time';
+import { speedOf } from './speed';
 
 export type Source = 'user' | 'ai';
 
@@ -217,7 +218,14 @@ function timeBaseKey(p: Project): string {
     // Um quadro parado mostra o mesmo momento o tempo todo: conta como outra "mídia" (a do quadro), sem deslocamento.
     .flatMap((c) =>
       c.kind === 'video'
-        ? [c.freeze ? { m: `${c.mediaId}*${ms(c.in)}`, s: ms(c.start), e: ms(c.start) + ms(c.duration), i: ms(c.start) } : { m: c.mediaId, s: ms(c.start), e: ms(c.start) + ms(c.duration), i: ms(c.in) }]
+        ? [
+            c.freeze
+              ? { m: `${c.mediaId}*${ms(c.in)}`, s: ms(c.start), e: ms(c.start) + ms(c.duration), i: ms(c.start) }
+              : // Com velocidade, outra "mídia" (o mesmo segundo da tela mostra outro momento) e o deslocamento em segundos da tela.
+                speedOf(c) !== 1
+                ? { m: `${c.mediaId}x${speedOf(c)}`, s: ms(c.start), e: ms(c.start) + ms(c.duration), i: ms(c.in / speedOf(c)) }
+                : { m: c.mediaId, s: ms(c.start), e: ms(c.start) + ms(c.duration), i: ms(c.in) },
+          ]
         : [],
     )
     .sort((a, b) => (a.m < b.m ? -1 : a.m > b.m ? 1 : a.s - a.i - (b.s - b.i) || a.s - b.s));

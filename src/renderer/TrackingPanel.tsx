@@ -10,6 +10,7 @@ import { round } from '../core/time';
 import { session } from './store';
 import { type TrackJob, coveredRange, tracking, useTracking } from './tracking';
 import { run, showToast } from './ui';
+import { toTimeline } from '../core/speed';
 
 /** 0:03,4 */
 export function clock(s: number): string {
@@ -41,7 +42,7 @@ function addFollowingText(job: TrackJob): void {
   const start = round(range.start);
   const duration = round(Math.max(0.1, range.end - range.start));
   // A posição no quadro marcado (ou no começo do trecho, se ele ficou de fora).
-  const anchorT = Math.min(range.end, Math.max(range.start, v.start + (job.track.t0 - v.in)));
+  const anchorT = Math.min(range.end, Math.max(range.start, toTimeline(v, job.track.t0)));
   const pos = objectOnScreen(p, v, job.track, anchorT);
   if (!pos) return;
   const W = p.settings.width;
@@ -119,7 +120,7 @@ export function TrackingBox({ clip: c, time }: { clip: Layer3DClip & { kind: 'vi
 function TrackDone({ job, video, onRedo }: { job: TrackJob; video: VideoClip; onRedo: () => void }) {
   const tr = job.track!;
   const range = coveredRange(video, tr);
-  const toTl = (src: number) => video.start + (src - video.in);
+  const toTl = (src: number) => toTimeline(video, src);
   const p = session.view;
   const candidates = followCandidates(p, video);
   const followers = new Set(

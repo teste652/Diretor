@@ -248,6 +248,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       if (tr) Object.assign(col, { tr });
       // O quadro parado mostra sempre o mesmo quadro (e não tem som).
       if (c.kind === 'video' && c.freeze) Object.assign(col, { fz: 1 });
+      // A velocidade muda que quadro (e que som) aparece em cada instante do trecho.
+      if (c.speed && c.speed !== 1) Object.assign(col, { sp: c.speed });
       return { ...base, in: r6(c.in), m: m ? [m.path, r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };
     }
     // O contador (o número está nas props) e a âncora mudam o desenho do título.
@@ -263,7 +265,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       r6(duck.depthDb),
       voiceClips(p)
         .filter((c) => c.start < b + pad && c.start + c.duration > a - pad)
-        .map((c) => [media.get(c.mediaId)?.path, r6(c.start - a), r6(c.in), r6(c.duration)]),
+        .map((c) => [media.get(c.mediaId)?.path, r6(c.start - a), r6(c.in), r6(c.duration), c.speed ?? 1]),
     ];
   }
   const { width, height, fps } = p.settings;

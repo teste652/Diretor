@@ -4,6 +4,7 @@
 import { type Clip, type Project, type VideoClip, projectDuration } from './model';
 import { ACTIVE_EPS, isActiveAt } from './render';
 import { EPS, SAME_T, SAMPLE, round } from './time';
+import { sourceEnd, speedOf, toTimeline } from './speed';
 
 /**
  * `b` continua `a` sem emenda: os dois são vídeo da mesma mídia e encostam na
@@ -16,8 +17,9 @@ export function isContiguous(a: Clip, b: Clip): boolean {
     !a.freeze &&
     !b.freeze &&
     a.mediaId === b.mediaId &&
+    Math.abs(speedOf(a) - speedOf(b)) < 1e-9 &&
     Math.abs(a.start + a.duration - b.start) <= SAMPLE &&
-    Math.abs(a.in + a.duration - b.in) <= SAMPLE
+    Math.abs(sourceEnd(a) - b.in) <= SAMPLE
   );
 }
 
@@ -50,7 +52,7 @@ function fileIndex(clips: Clip[]): (mediaId: string, lo: number, hi: number) => 
     list.sort((x, y) => x.c.in - y.c.in);
     // reach: o maior fim no arquivo até ali. Quando fica abaixo de lo, nenhum vídeo daí para trás encosta.
     let reach = -Infinity;
-    for (const e of list) e.reach = reach = Math.max(reach, e.c.in + e.c.duration);
+    for (const e of list) e.reach = reach = Math.max(reach, sourceEnd(e.c));
   }
   return (mediaId, lo, hi) => {
     const list = byMedia.get(mediaId) ?? [];
@@ -63,7 +65,7 @@ function fileIndex(clips: Clip[]): (mediaId: string, lo: number, hi: number) => 
       else b = mid;
     }
     const out: FileEntry[] = [];
-    for (let i = a - 1; i >= 0 && list[i].reach + SAMPLE >= lo; i--) if (list[i].c.in + list[i].c.duration + SAMPLE >= lo) out.push(list[i]);
+    for (let i = a - 1; i >= 0 && list[i].reach + SAMPLE >= lo; i--) if (sourceEnd(list[i].c) + SAMPLE >= lo) out.push(list[i]);
     return out;
   };
 }
@@ -80,7 +82,7 @@ function seamPairs(p: Project): { a: VideoClip; b: VideoClip; key: string }[] {
     const a = vids[i - 1];
     const b = vids[i];
     if (Math.abs(a.start + a.duration - b.start) > SAME_T || isContiguous(a, b)) continue;
-    out.push({ a, b, key: `${a.mediaId}|${(a.in + a.duration).toFixed(4)}|${b.mediaId}|${b.in.toFixed(4)}` });
+    out.push({ a, b, key: `${a.mediaId}|${sourceEnd(a).toFixed(4)}|${b.mediaId}|${b.in.toFixed(4)}` });
   }
   return out;
 }
@@ -100,7 +102,7 @@ function projectPosition(p: Project): (c: VideoClip, src: number) => number | nu
       for (const e of showing(c.mediaId, src, src)) if (!first || e.order < first.order) first = e;
       q = first?.c;
     }
-    return q ? q.start + (src - q.in) : null;
+    return q ? toTimeline(q, src) : null;
   };
 }
 
@@ -116,7 +118,7 @@ export function draftSeams(project: Project, view: Project): Seam[] {
   const out: Seam[] = [];
   for (const { a, b, key } of seamPairs(view)) {
     if (known.has(key)) continue;
-    const end = position(a, a.in + a.duration);
+    const end = position(a, sourceEnd(a));
     const start = position(b, b.in);
     if (end === null || start === null) continue;
     const removed = round(start - end);
@@ -178,7 +180,7 @@ export function mapPlayhead(from: Project, to: Project, t: number): number {
     const f = fromById.get(q.id);
     if (!f) return true;
     if (toIds.has(v.id)) return false;
-    return !(isVideo(f) && f.mediaId === v.mediaId && overlap(f.in, f.in + f.duration, v.in, v.in + v.duration) > SAMPLE);
+    return !(isVideo(f) && f.mediaId === v.mediaId && overlap(f.in, sourceEnd(f), v.in, sourceEnd(v)) > SAMPLE);
   };
   type Hit = { u: number; image: number; same: boolean; start: number };
   // No mesmo instante u: mesmo id primeiro, depois a imagem mais perto de u, depois o que começa antes.
@@ -199,15 +201,15 @@ export function mapPlayhead(from: Project, to: Project, t: number): number {
    */
   const search = (v: VideoClip, uLo: number, uHi: number, mode: 'exact' | 'latest' | 'earliest', best?: Hit): Hit | undefined => {
     const latest = mode !== 'earliest';
-    const lo = v.in + (uLo - v.start);
-    const hi = v.in + (uHi - v.start);
+    const lo = v.in + (uLo - v.start) * speedOf(v);
+    const hi = v.in + (uHi - v.start) * speedOf(v);
     for (const { c: q } of touching(v.mediaId, lo, hi)) {
       if (!admitted(q, v)) continue;
-      const qEnd = q.in + q.duration;
+      const qEnd = sourceEnd(q);
       const shows = mode === 'exact' ? q.in - ACTIVE_EPS <= lo && lo < qEnd - ACTIVE_EPS : q.id === v.id || overlap(q.in, qEnd, lo, hi) > SAMPLE;
       if (!shows) continue;
       const src = latest ? Math.max(lo, Math.min(qEnd, hi)) : Math.min(hi, Math.max(q.in, lo));
-      const hit = { u: v.start + (src - v.in), image: q.start + (src - q.in), same: q.id === v.id, start: q.start };
+      const hit = { u: toTimeline(v, src), image: toTimeline(q, src), same: q.id === v.id, start: q.start };
       if (!best || beats(hit, best, latest)) best = hit;
     }
     return best;

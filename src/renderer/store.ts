@@ -42,9 +42,10 @@ export function useSession(): EditorSession {
 }
 
 // Relógio de reprodução separado da sessão: muda a cada quadro sem
-// re-renderizar a interface inteira.
-type ClockState = { time: number; playing: boolean };
-let clock: ClockState = { time: 0, playing: false };
+// re-renderizar a interface inteira. `rate` é a velocidade da prévia tocando (J e L: 2×, 4×, 8× e ao contrário;
+// só a conferida muda, o projeto não). Parada, volta a 1×.
+type ClockState = { time: number; playing: boolean; rate: number };
+let clock: ClockState = { time: 0, playing: false, rate: 1 };
 const clockListeners = new Set<() => void>();
 /** Aumenta a cada salto do usuário (a reprodução usa para reposicionar o relógio). */
 let seekEpoch = 0;
@@ -54,6 +55,7 @@ export const playback = {
   epoch: () => seekEpoch,
   set(next: Partial<ClockState>) {
     clock = { ...clock, ...next };
+    if (!clock.playing && clock.rate !== 1) clock = { ...clock, rate: 1 };
     for (const fn of clockListeners) fn();
   },
   subscribe(fn: () => void) {

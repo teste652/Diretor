@@ -3,12 +3,18 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { normalizeSpeed, tempoFilter } from '../core/speed';
 
 /** Um pedaço não passa disso (o mesmo teto do trecho que se legenda de uma vez). */
 export const SPEECH_MAX_S = 60 * 60;
 
-/** Argumentos do ffmpeg: `duration` s a partir de `from`, só o som, mono, 16 kHz, float de 32 bits na saída padrão. */
-export function speechPcmArgs(path: string, from: number, duration: number): string[] {
+/**
+ * Argumentos do ffmpeg: `duration` s do arquivo a partir de `from`, só o som, mono, 16 kHz, float de 32 bits na saída
+ * padrão. Com `speed` ≠ 1 (clipe acelerado ou em câmera lenta), o som sai esticado como toca na linha do tempo, sem
+ * mudar o tom (o mesmo atempo da prévia e da exportação), para o Whisper ouvir a fala como ela soa.
+ */
+export function speechPcmArgs(path: string, from: number, duration: number, speed = 1): string[] {
+  const tempo = tempoFilter(speed);
   return [
     '-hide_banner',
     '-loglevel',
@@ -23,6 +29,7 @@ export function speechPcmArgs(path: string, from: number, duration: number): str
     '-vn',
     '-sn',
     '-dn',
+    ...(tempo ? ['-af', tempo] : []),
     '-ac',
     '1',
     '-ar',
@@ -42,7 +49,7 @@ export function toFloat32(buf: Buffer): Float32Array {
 
 export type SpeechPcm = { ok: true; pcm: Float32Array } | { ok: false; error: string };
 
-export function extractSpeechPcm(ffmpeg: string, missing: string, path: unknown, from: unknown, duration: unknown): Promise<SpeechPcm> {
+export function extractSpeechPcm(ffmpeg: string, missing: string, path: unknown, from: unknown, duration: unknown, speed?: unknown): Promise<SpeechPcm> {
   if (typeof path !== 'string' || !path || !existsSync(path)) return Promise.resolve({ ok: false, error: `Não achei o arquivo ${String(path)}.` });
   const a = Number(from);
   const d = Number(duration);
@@ -54,7 +61,7 @@ export function extractSpeechPcm(ffmpeg: string, missing: string, path: unknown,
     };
     let proc: ReturnType<typeof spawn>;
     try {
-      proc = spawn(ffmpeg, speechPcmArgs(path, a, d), { windowsHide: true });
+      proc = spawn(ffmpeg, speechPcmArgs(path, a, d, typeof speed === 'number' ? normalizeSpeed(speed) : 1), { windowsHide: true });
     } catch {
       return finish({ ok: false, error: missing });
     }

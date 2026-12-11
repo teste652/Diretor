@@ -14,6 +14,7 @@ import { type Clip, type MediaItem, type Project, type VideoClip, findClip, newI
 import { evalProp, propDef } from './properties';
 import type { Op } from './operations';
 import { round } from './time';
+import { sourceEnd, speedOf, toSource, toTimeline } from './speed';
 
 /** Um quadro em tons de cinza (um byte por pixel). */
 export interface Gray {
@@ -420,7 +421,7 @@ export function followOps(p: Project, video: VideoClip, tr: TrackData, target: F
   if (!media) return [];
   const fps = p.settings.fps;
   const srcStart = video.in;
-  const srcEnd = video.in + video.duration;
+  const srcEnd = sourceEnd(video);
   const from = Math.max(srcStart, tr.samples[0]?.t ?? srcStart);
   const to = Math.min(srcEnd, tr.samples.at(-1)?.t ?? srcStart);
   if (!(to > from)) return [];
@@ -433,14 +434,16 @@ export function followOps(p: Project, video: VideoClip, tr: TrackData, target: F
   const fitK = Math.min(p.settings.width / media.width, p.settings.height / media.height);
   // Um ponto por quadro do projeto no trecho, depois reduzido.
   const pts: { t: number; x: number; y: number }[] = [];
-  const n = Math.max(1, Math.ceil((to - from) * fps));
-  const anchorTimeline = video.start + (anchorSrc - video.in);
+  // Um ponto por quadro do projeto: com velocidade, um quadro da tela anda `speed` quadros do arquivo.
+  const sp = speedOf(video);
+  const n = Math.max(1, Math.ceil(((to - from) * fps) / sp));
+  const anchorTimeline = toTimeline(video, anchorSrc);
   const base = isMask
     ? { x: valAt(video, 'maskX', anchorTimeline - video.start), y: valAt(video, 'maskY', anchorTimeline - video.start) }
     : { x: valAt(layer, 'x', anchorTimeline - layer.start), y: valAt(layer, 'y', anchorTimeline - layer.start) };
   // Onde o ponto do objeto aparece no quadro do projeto (com a posição e a escala do vídeo naquele instante).
   const onScreen = (src: number, q: { x: number; y: number }) => {
-    const tl = video.start + (src - video.in);
+    const tl = toTimeline(video, src);
     const local = tl - video.start;
     const sc = valAt(video, 'scale', local);
     return {
@@ -450,10 +453,10 @@ export function followOps(p: Project, video: VideoClip, tr: TrackData, target: F
   };
   const a0 = onScreen(anchorSrc, anchor);
   for (let i = 0; i <= n; i++) {
-    const src = Math.min(to, from + i / fps);
+    const src = Math.min(to, from + (i / fps) * sp);
     const q = trackAt(tr, src);
     if (!q) continue;
-    const tl = video.start + (src - video.in);
+    const tl = toTimeline(video, src);
     if (isMask) pts.push({ t: tl - video.start, x: base.x + (q.x - anchor.x) * 100, y: base.y + (q.y - anchor.y) * 100 });
     else {
       if (tl < layer.start - 1e-6 || tl > layer.start + layer.duration + 1e-6) continue;
@@ -492,7 +495,7 @@ export function followOps(p: Project, video: VideoClip, tr: TrackData, target: F
 export function objectOnScreen(p: Project, video: VideoClip, tr: TrackData, t: number): { x: number; y: number; w: number; h: number } | null {
   const media = p.media.find((m) => m.id === video.mediaId) as MediaItem | undefined;
   if (!media) return null;
-  const q = trackAt(tr, video.in + (t - video.start));
+  const q = trackAt(tr, toSource(video, t));
   if (!q) return null;
   const local = t - video.start;
   const k = Math.min(p.settings.width / media.width, p.settings.height / media.height) * valAt(video, 'scale', local);
