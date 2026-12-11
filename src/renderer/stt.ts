@@ -5,6 +5,19 @@
 // Tenta a placa de vídeo (WebGPU) e, sem ela, cai para o processador (mais lento, funciona igual).
 
 export type Transcribe = (audio: Float32Array) => Promise<string>;
+/** Uma frase com os tempos (segundos desde o começo do áudio). O fim falta quando a fala é cortada no meio. */
+export interface SttSegment {
+  start: number | null;
+  end: number | null;
+  text: string;
+}
+/** Até 30 s de áudio → as frases com os tempos (Legendar pela fala). */
+export type TranscribeSegments = (audio: Float32Array) => Promise<SttSegment[]>;
+export interface Stt {
+  run: Transcribe;
+  segments: TranscribeSegments;
+  device: string;
+}
 
 const ORT_BASE = 'diretor-asset://ort/';
 
@@ -13,9 +26,9 @@ const ORT_BASE = 'diretor-asset://ort/';
 // tentativas seguintes. Mantenha as saídas na CPU para funcionar em ambos os casos.
 const STT_SESSION = { device: 'wasm' as const, session_options: { executionProviders: ['webgpu', 'wasm'] } };
 
-let sttPromise: Promise<{ run: Transcribe; device: string }> | null = null;
+let sttPromise: Promise<Stt> | null = null;
 
-export function loadStt(model: string): Promise<{ run: Transcribe; device: string }> {
+export function loadStt(model: string): Promise<Stt> {
   if (!sttPromise) {
     sttPromise = load(model);
     sttPromise.catch(() => (sttPromise = null));
@@ -23,16 +36,32 @@ export function loadStt(model: string): Promise<{ run: Transcribe; device: strin
   return sttPromise;
 }
 
-async function load(model: string): Promise<{ run: Transcribe; device: string }> {
+async function load(model: string): Promise<Stt> {
   const { env, pipeline } = await sttRuntime();
   const asr = await pipeline('automatic-speech-recognition', model, { ...STT_SESSION, dtype: 'q8' });
   const device = env.backends.onnx.webgpu?.device ? 'webgpu' : 'wasm';
-  const run: Transcribe = async (audio) => {
-    const out = await asr(audio, { language: 'portuguese', task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 });
-    const text = Array.isArray(out) ? out.map((o) => o.text ?? '').join(' ') : ((out as { text?: string }).text ?? '');
-    return text.trim();
+  // Uma transcrição por vez na mesma sessão (o microfone do chat e as legendas podem pedir juntos).
+  let line: Promise<unknown> = Promise.resolve();
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = line.then(fn, fn);
+    line = next.catch(() => undefined);
+    return next;
   };
-  return { run, device };
+  const run: Transcribe = (audio) =>
+    serial(async () => {
+      const out = await asr(audio, { language: 'portuguese', task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 });
+      const text = Array.isArray(out) ? out.map((o) => o.text ?? '').join(' ') : ((out as { text?: string }).text ?? '');
+      return text.trim();
+    });
+  // Frases com tempo (os marcadores de tempo do próprio Whisper). Sem chunk_length_s: quem chama manda até 30 s.
+  const segments: TranscribeSegments = (audio) =>
+    serial(async () => {
+      const out = await asr(audio, { language: 'portuguese', task: 'transcribe', return_timestamps: true });
+      const one = (Array.isArray(out) ? out[0] : out) as { text?: string; chunks?: { timestamp?: [number | null, number | null]; text?: string }[] };
+      if (!one.chunks?.length) return one.text?.trim() ? [{ start: 0, end: null, text: one.text }] : [];
+      return one.chunks.map((c) => ({ start: c.timestamp?.[0] ?? null, end: c.timestamp?.[1] ?? null, text: c.text ?? '' }));
+    });
+  return { run, segments, device };
 }
 
 /** A mesma configuração para a voz e para o teste do motor real, antes da primeira sessão. */

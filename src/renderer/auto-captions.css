@@ -1,0 +1,34 @@
+/* Legendar pela fala: trabalhando, o botão fica aceso e a barra do andamento corre por trás do texto. */
+.tl-toolbar .btn.auto-captions { position: relative; overflow: hidden; font-variant-numeric: tabular-nums; }
+.tl-toolbar .btn.auto-captions.busy { min-width: 168px; justify-content: flex-start; }
+.tl-toolbar .btn.auto-captions.busy::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--auto-captions-progress, 0%);
+  background: var(--accent-soft);
+  transition: width 240ms ease-out;
+  pointer-events: none;
+}
+/* Sem número (preparando, lendo o som): uma faixa clara passa devagar, para mostrar que está andando. */
+.tl-toolbar .btn.auto-captions.busy.indeterminate::before {
+  width: 40%;
+  animation: auto-captions-sweep 1.4s ease-in-out infinite;
+}
+.tl-toolbar .btn.auto-captions > * { position: relative; }
+@keyframes auto-captions-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(260%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl-toolbar .btn.auto-captions.busy.indeterminate::before { animation: none; width: 100%; opacity: 0.5; }
+}
+
+/* Janela média: a barra de ferramentas cabe numa linha só se este botão for só o ícone (o texto fica na dica). */
+.tl-toolbar .btn.auto-captions .ac-short { display: none; }
+@media (min-width: 1001px) and (max-width: 1279px) {
+  .tl-toolbar .btn.auto-captions .ac-label { display: none; }
+  .tl-toolbar .btn.auto-captions:not(.busy) { width: 32px; padding: 0; }
+  .tl-toolbar .btn.auto-captions.busy { min-width: 0; padding: 0 10px; }
+  .tl-toolbar .btn.auto-captions.busy .ac-short { display: inline; }
+}
