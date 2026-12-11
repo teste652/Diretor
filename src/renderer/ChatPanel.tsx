@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
+import { analyzeRequest, type Brief, type BriefContext, composeBriefedPrompt, DEFAULT_STYLE, type StyleRule } from '../core/briefing';
 import { describeOp } from '../core/operations';
 import type { Proposal } from '../core/session';
 import { bridgeStats } from './bridgeClient';
@@ -30,6 +31,9 @@ export function ChatPanel() {
   // Com um trecho marcado na linha do tempo, o que a pessoa escreve vale só para ele (dá para desligar).
   const [scoped, setScoped] = useState(true);
   const sbs = useStoryboards();
+  // Pedido de criar um vídeo com lacunas: o resumo aparece antes de ir para a IA.
+  const [pending, setPending] = useState<{ text: string; images: ChatImage[]; brief: Brief; kind: AiKind } | null>(null);
+  const [briefOn, setBriefOn] = useState(briefingEnabled);
   const [, force] = useState(0);
   const feedRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
@@ -122,11 +126,27 @@ export function ChatPanel() {
       showToast(`Instale o ${AI_APP[tab]} primeiro (botão acima).`, true);
       return;
     }
+    // Pedido preso a um trecho marcado: é um ajuste pontual, não um vídeo novo (não passa pelo resumo).
+    const sc = scoped && t ? scopedMessage(t) : null;
+    if (briefOn && t && !sc) {
+      const brief = analyzeRequest(t, briefContext(s));
+      if (brief.needed) {
+        setPending({ text: t, images, brief, kind: tab });
+        setText('');
+        setImages([]);
+        return;
+      }
+    }
     setText('');
     setImages([]);
-    const sc = scoped && t ? scopedMessage(t) : null;
     if (sc) await chat.send(tab, sc.text, images, sc.shown);
     else await chat.send(tab, t, images);
+  };
+  const sendPending = async (finalText: string) => {
+    if (!pending) return;
+    const { kind, images: imgs } = pending;
+    setPending(null);
+    await chat.send(kind, finalText, imgs);
   };
 
   // Uma linha do tempo só: a conversa e o que acontece no editor (decisões, avisos), na ordem.
@@ -277,6 +297,21 @@ export function ChatPanel() {
           </div>
         )}
 
+        {pending && !running && (
+          <BriefCard
+            key={pending.text}
+            text={pending.text}
+            brief={pending.brief}
+            onSend={(t) => void sendPending(t)}
+            onBack={() => {
+              setText(pending.text);
+              setImages(pending.images);
+              setPending(null);
+              boxRef.current?.focus();
+            }}
+          />
+        )}
+
         <StoryboardCard kind={tab} />
 
         {p && <ProposalCard key={p.id} p={p} />}
@@ -397,6 +432,25 @@ export function ChatPanel() {
           >
             Modo econômico
           </button>
+          {/* Completar pedido: pedidos de criar um vídeo com lacunas passam por um resumo antes da IA. */}
+          <button
+            className={`btn ${briefOn ? 'on' : ''}`}
+            aria-pressed={briefOn}
+            onClick={() => {
+              const on = !briefOn;
+              setBriefOn(on);
+              setBriefingEnabled(on);
+              showToast(on ? 'Completar pedido ligado: pedidos de criar um vídeo mostram um resumo para você conferir antes da IA começar.' : 'Completar pedido desligado: tudo vai direto para a IA, do jeito que você escreveu.');
+            }}
+            title={
+              briefOn
+                ? 'Ligado: ao pedir um vídeo novo, o Diretor completa o que faltou (formato, duração, textos, fotos ou só vídeo...) e mostra o resumo antes de enviar. Clique para desligar.'
+                : 'Desligado: tudo vai direto para a IA. Clique para o Diretor completar pedidos de vídeo novo antes de enviar.'
+            }
+            data-testid="brief-toggle"
+          >
+            Completar pedido
+          </button>
           {/* Roteiro antes de montar: num vídeo novo, a IA mostra o plano em quadros para aprovar antes de editar. */}
           <button
             className={`btn ${sbs.on ? 'on' : ''}`}
@@ -426,6 +480,149 @@ export function ChatPanel() {
             </button>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+const BRIEF_KEY = 'diretor.chat.completar';
+function briefingEnabled(): boolean {
+  try {
+    return localStorage.getItem(BRIEF_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+function setBriefingEnabled(on: boolean): void {
+  try {
+    localStorage.setItem(BRIEF_KEY, on ? 'on' : 'off');
+  } catch {
+    /* sem armazenamento */
+  }
+}
+
+/** O que o resumo precisa saber do projeto (formato, Mídia e linha do tempo). */
+function briefContext(s: ReturnType<typeof useSession>): BriefContext {
+  const p = s.project;
+  return {
+    width: p.settings.width,
+    height: p.settings.height,
+    formatChosen: !!p.formatChosen,
+    clipCount: p.clips.length,
+    media: p.media.map((m) => ({ name: m.name, duration: m.duration, width: m.width, height: m.height, still: m.still, hasAudio: m.hasAudio })),
+    style: loadStyle(),
+  };
+}
+
+/** "Meu estilo": preferências que entram em todo resumo. Começa com edição dinâmica e motion com máscaras. */
+const STYLE_KEY = 'diretor.chat.estilo';
+function loadStyle(): StyleRule[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STYLE_KEY) ?? 'null');
+    if (Array.isArray(saved)) return saved.filter((r) => r && typeof r.id === 'string' && typeof r.label === 'string' && typeof r.value === 'string');
+  } catch {
+    /* usa o padrão */
+  }
+  return DEFAULT_STYLE;
+}
+function saveStyle(rules: StyleRule[]): void {
+  try {
+    localStorage.setItem(STYLE_KEY, JSON.stringify(rules));
+  } catch {
+    /* sem armazenamento */
+  }
+}
+
+const SOURCE_LABEL: Record<string, string> = { pedido: 'do seu pedido', projeto: 'do projeto', midia: 'da Mídia', padrao: 'suposição', resposta: 'sua resposta', estilo: 'meu estilo' };
+
+/**
+ * Resumo antes de enviar: o que o Diretor deduziu, as perguntas essenciais (no máximo 3, com
+ * a opção recomendada já marcada) e cada item editável. Enviar manda o pedido + o resumo.
+ */
+function BriefCard({ text, brief, onSend, onBack }: { text: string; brief: Brief; onSend: (t: string) => void; onBack: () => void }) {
+  const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(brief.questions.map((q) => [q.id, q.options[q.recommended].value])));
+  const [other, setOther] = useState<Record<string, boolean>>({});
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  return (
+    <div className="card brief-card" data-testid="brief-card">
+      <span className="badge">Completar pedido</span>
+      <h3>Antes de enviar, confira o que a IA vai fazer</h3>
+      <p className="hint">O que faltou no pedido eu completei, e os itens “meu estilo” entram em todo vídeo novo. Ajuste o que quiser: a IA segue este resumo à risca.</p>
+      {brief.questions.map((q) => (
+        <div key={q.id} className="brief-q" data-testid={`brief-q-${q.id}`}>
+          <b>{q.question}</b>
+          <span className="hint">{q.why}</span>
+          <div className="brief-options">
+            {q.options.map((o, i) => (
+              <button
+                key={o.label}
+                className={`chip-btn ${!other[q.id] && answers[q.id] === o.value ? 'on' : ''}`}
+                title={o.value}
+                onClick={() => {
+                  setOther((c) => ({ ...c, [q.id]: false }));
+                  setAnswers((c) => ({ ...c, [q.id]: o.value }));
+                }}
+              >
+                {o.label}
+                {i === q.recommended ? ' ★' : ''}
+              </button>
+            ))}
+            <button
+              className={`chip-btn ${other[q.id] ? 'on' : ''}`}
+              onClick={() => {
+                setOther((c) => ({ ...c, [q.id]: true }));
+                setAnswers((c) => ({ ...c, [q.id]: '' }));
+              }}
+            >
+              Outra…
+            </button>
+          </div>
+          {other[q.id] && (
+            <input
+              className="input"
+              autoFocus
+              placeholder="Escreva do seu jeito"
+              value={answers[q.id] ?? ''}
+              onChange={(e) => setAnswers((c) => ({ ...c, [q.id]: e.target.value }))}
+            />
+          )}
+        </div>
+      ))}
+      <div className="brief-items">
+        {brief.items.map((it) => (
+          <label key={it.id} className="brief-item" data-testid={`brief-item-${it.id}`}>
+            <span>
+              {it.label} <i className={`brief-src ${it.source}`}>{SOURCE_LABEL[it.source]}</i>
+            </span>
+            <textarea className="input" rows={1} value={edits[it.id] ?? it.value} onChange={(e) => setEdits((c) => ({ ...c, [it.id]: e.target.value }))} title="Apague o texto para tirar este item do resumo" />
+          </label>
+        ))}
+      </div>
+      {brief.items.some((it) => it.source === 'estilo' && edits[it.id] !== undefined && edits[it.id] !== it.value) && (
+        <button
+          className="btn small"
+          style={{ alignSelf: 'flex-start' }}
+          title="Os itens marcados “meu estilo” entram assim em todo vídeo novo que você pedir (apague o texto de um para desligar)"
+          onClick={() => {
+            const current = loadStyle();
+            saveStyle(current.map((r) => ({ ...r, value: edits[`estilo-${r.id}`] ?? r.value })));
+            showToast('Meu estilo guardado: vale para os próximos vídeos que você pedir.');
+          }}
+          data-testid="brief-save-style"
+        >
+          Guardar como meu estilo
+        </button>
+      )}
+      <div className="row">
+        <button className="btn primary" onClick={() => onSend(composeBriefedPrompt(text, brief, answers, edits))} data-testid="brief-send">
+          Enviar com este resumo
+        </button>
+        <button className="btn" onClick={() => onSend(text)} title="Manda só o que você escreveu, sem o resumo" data-testid="brief-raw">
+          Enviar como escrevi
+        </button>
+        <button className="btn ghost" onClick={onBack} title="Volta o pedido para a caixa de texto" data-testid="brief-back">
+          Voltar e editar
+        </button>
       </div>
     </div>
   );
