@@ -62,7 +62,8 @@ async function timelineAudio(spans: SpeechSpan[], t0: number, t1: number, alive:
   const api = window.diretor!;
   const buf = new Float32Array(Math.ceil((t1 - t0) * STT_RATE));
   for (const block of audioBlocks(spans)) {
-    const got = await api.captionsAudio(block.path, block.from, block.duration);
+    // Com velocidade, o som já vem esticado como toca na linha do tempo (o pedaço começa no começo do bloco).
+    const got = await api.captionsAudio(block.path, block.from, block.duration, block.speed);
     if (!alive()) return null;
     if (!got.ok) throw new Error(got.error);
     for (const s of block.spans) {

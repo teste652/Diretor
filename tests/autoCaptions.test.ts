@@ -18,7 +18,7 @@ import {
   splitPhrase,
   windowPhrases,
 } from '../src/core/autoCaptions';
-import { type CaptionClip, type Project, createProject } from '../src/core/model';
+import { type CaptionClip, type Project, type VideoClip, createProject } from '../src/core/model';
 import { applyOps } from '../src/core/operations';
 import { base, run, videos } from './fixtures';
 
@@ -68,6 +68,27 @@ describe('de onde vem a fala', () => {
       ['a', 0, 4.5, 2],
       ['a', 60, 1, 1],
       ['b', 5, 1, 1],
+    ]);
+  });
+
+  it('clipe com velocidade: o pedaço do arquivo segue a velocidade e vira uma leitura só, já esticada', () => {
+    // a: 0 a 4 s na tela, a 2× a partir de 2 s do arquivo (gasta 8 s do arquivo); b: 4 a 7 s, normal.
+    const p = videos([
+      ['a', 0, 4, 2],
+      ['b', 4, 3, 10, 'm2'],
+    ]);
+    (p.clips.find((c) => c.id === 'a') as VideoClip).speed = 2;
+    const { spans } = speechSpans(p, 1, 6);
+    expect(spans).toEqual([
+      { path: '/v/a.mp4', start: 1, in: 4, duration: 3, speed: 2 },
+      { path: '/v/b.mp4', start: 4, in: 10, duration: 2 },
+    ]);
+    // O pedaço a 2× não se junta a outro do mesmo arquivo: o ffmpeg lê 6 s do arquivo e entrega 3 s esticados.
+    const blocks = audioBlocks([...spans, { path: '/v/a.mp4', start: 6, in: 11, duration: 1 }]);
+    expect(blocks.map((b) => [b.path, b.from, b.duration, b.spans.length, b.speed])).toEqual([
+      ['/v/a.mp4', 4, 6, 1, 2],
+      ['/v/a.mp4', 11, 1, 1, undefined],
+      ['/v/b.mp4', 10, 2, 1, undefined],
     ]);
   });
 
@@ -278,6 +299,11 @@ describe('som para o Whisper (processo principal)', () => {
     const a = speechPcmArgs('C:/v/vídeo.mp4', 2.5, 3);
     expect(a.slice(a.indexOf('-ss'), a.indexOf('-ss') + 6)).toEqual(['-ss', '2.500', '-t', '3.000', '-i', 'C:/v/vídeo.mp4']);
     expect(a).toEqual(expect.arrayContaining(['-vn', '-ac', '1', '-ar', '16000', '-f', 'f32le', 'pipe:1']));
+    expect(a).not.toContain('-af');
+    // Com velocidade, o som sai esticado sem mudar o tom (o mesmo atempo da prévia e da exportação).
+    const b = speechPcmArgs('C:/v/vídeo.mp4', 2.5, 6, 2);
+    expect(b[b.indexOf('-af') + 1]).toBe('atempo=2');
+    expect(speechPcmArgs('x', 0, 1, 0.25)[speechPcmArgs('x', 0, 1, 0.25).indexOf('-af') + 1]).toBe('atempo=0.5,atempo=0.5');
   });
 
   it('bytes desalinhados viram amostras certas', async () => {
@@ -320,5 +346,16 @@ describe('som de um vídeo de verdade (ffmpeg)', () => {
     expect(w).toHaveLength(1);
     expect(w[0][0]).toBeCloseTo(0.75, 0);
     expect(w[0][1]).toBeCloseTo(3.25, 0);
+    // A 2×: os mesmos 4 s do arquivo viram 2 s, e o tom (de 1 s a 3 s do pedaço) fica entre 0,5 s e 1,5 s.
+    const fast = await extractSpeechPcm(FFMPEG, 'sem ffmpeg', file, 1, 4, 2);
+    if (!fast.ok) throw new Error(fast.error);
+    expect(fast.pcm.length).toBeGreaterThan(2 * STT_RATE - 800);
+    expect(fast.pcm.length).toBeLessThan(2 * STT_RATE + 800);
+    const wf = speechWindows(frameLevels(fast.pcm));
+    expect(wf).toHaveLength(1);
+    expect(wf[0][0]).toBeGreaterThan(0.2);
+    expect(wf[0][0]).toBeLessThan(0.6);
+    expect(wf[0][1]).toBeGreaterThan(1.4);
+    expect(wf[0][1]).toBeLessThan(1.8);
   }, 30_000);
 });
