@@ -985,3 +985,17 @@ button.link:hover { text-decoration: underline; }
 .volume-line .dot { fill: #1b1e23; stroke: #f5c04a; stroke-width: 2; pointer-events: all; cursor: grab; }
 .volume-line .dot:hover, .volume-line .dot.active { fill: #f5c04a; }
 .volume-line .tip { fill: #f5c04a; font-size: 11px; font-weight: 600; pointer-events: none; paint-order: stroke; stroke: rgba(0, 0, 0, 0.6); stroke-width: 3px; }
+
+/* Completar pedido: resumo antes de a IA criar um vídeo. */
+.brief-card { margin: 8px 12px; display: flex; flex-direction: column; gap: 10px; border-color: rgba(169, 216, 255, 0.45); }
+.brief-card h3 { margin: 0; }
+.brief-card .hint { margin: 0; }
+.brief-q { display: flex; flex-direction: column; gap: 4px; }
+.brief-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.brief-options .chip-btn { white-space: normal; height: auto; min-height: 26px; padding: 4px 10px; text-align: left; }
+.brief-items { display: flex; flex-direction: column; gap: 6px; }
+.brief-item { display: flex; flex-direction: column; gap: 2px; font-size: 12px; font-weight: 650; }
+.brief-item textarea { resize: vertical; min-height: 30px; font-size: 12px; font-weight: 400; field-sizing: content; }
+.brief-src { font-style: normal; font-weight: 500; color: var(--muted); margin-left: 4px; }
+.brief-src.padrao { color: #ffd48a; }
+.brief-card .row { flex-wrap: wrap; gap: 6px; }

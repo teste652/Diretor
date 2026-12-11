@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
+import { analyzeRequest, type Brief, type BriefContext, composeBriefedPrompt } from '../core/briefing';
 import { describeOp } from '../core/operations';
 import type { Proposal } from '../core/session';
 import { bridgeStats } from './bridgeClient';
@@ -25,6 +26,9 @@ export function ChatPanel() {
   const [dragging, setDragging] = useState(false);
   // Imagens ainda sendo lidas: Enviar espera, para a imagem não ficar para a próxima mensagem.
   const [loadingImages, setLoadingImages] = useState(0);
+  // Pedido de criar um vídeo com lacunas: o resumo aparece antes de ir para a IA.
+  const [pending, setPending] = useState<{ text: string; images: ChatImage[]; brief: Brief; kind: AiKind } | null>(null);
+  const [briefOn, setBriefOn] = useState(briefingEnabled);
   const [, force] = useState(0);
   const feedRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
@@ -117,9 +121,24 @@ export function ChatPanel() {
       showToast(`Instale o ${AI_APP[tab]} primeiro (botão acima).`, true);
       return;
     }
+    if (briefOn && t) {
+      const brief = analyzeRequest(t, briefContext(s));
+      if (brief.needed) {
+        setPending({ text: t, images, brief, kind: tab });
+        setText('');
+        setImages([]);
+        return;
+      }
+    }
     setText('');
     setImages([]);
     await chat.send(tab, t, images);
+  };
+  const sendPending = async (finalText: string) => {
+    if (!pending) return;
+    const { kind, images: imgs } = pending;
+    setPending(null);
+    await chat.send(kind, finalText, imgs);
   };
 
   // Uma linha do tempo só: a conversa e o que acontece no editor (decisões, avisos), na ordem.
@@ -267,6 +286,21 @@ export function ChatPanel() {
           </div>
         )}
 
+        {pending && !running && (
+          <BriefCard
+            key={pending.text}
+            text={pending.text}
+            brief={pending.brief}
+            onSend={(t) => void sendPending(t)}
+            onBack={() => {
+              setText(pending.text);
+              setImages(pending.images);
+              setPending(null);
+              boxRef.current?.focus();
+            }}
+          />
+        )}
+
         {p && <ProposalCard key={p.id} p={p} />}
 
       </div>
@@ -384,6 +418,25 @@ export function ChatPanel() {
           >
             Modo econômico
           </button>
+          {/* Completar pedido: pedidos de criar um vídeo com lacunas passam por um resumo antes da IA. */}
+          <button
+            className={`btn ${briefOn ? 'on' : ''}`}
+            aria-pressed={briefOn}
+            onClick={() => {
+              const on = !briefOn;
+              setBriefOn(on);
+              setBriefingEnabled(on);
+              showToast(on ? 'Completar pedido ligado: pedidos de criar um vídeo mostram um resumo para você conferir antes da IA começar.' : 'Completar pedido desligado: tudo vai direto para a IA, do jeito que você escreveu.');
+            }}
+            title={
+              briefOn
+                ? 'Ligado: ao pedir um vídeo novo, o Diretor completa o que faltou (formato, duração, textos, fotos ou só vídeo...) e mostra o resumo antes de enviar. Clique para desligar.'
+                : 'Desligado: tudo vai direto para a IA. Clique para o Diretor completar pedidos de vídeo novo antes de enviar.'
+            }
+            data-testid="brief-toggle"
+          >
+            Completar pedido
+          </button>
           <span style={{ flex: 1 }} />
           {running ? (
             <button className="btn icon stop" title="Parar" onClick={() => chat.stop(tab)} data-testid="ai-stop">
@@ -395,6 +448,114 @@ export function ChatPanel() {
             </button>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+const BRIEF_KEY = 'diretor.chat.completar';
+function briefingEnabled(): boolean {
+  try {
+    return localStorage.getItem(BRIEF_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+function setBriefingEnabled(on: boolean): void {
+  try {
+    localStorage.setItem(BRIEF_KEY, on ? 'on' : 'off');
+  } catch {
+    /* sem armazenamento */
+  }
+}
+
+/** O que o resumo precisa saber do projeto (formato, Mídia e linha do tempo). */
+function briefContext(s: ReturnType<typeof useSession>): BriefContext {
+  const p = s.project;
+  return {
+    width: p.settings.width,
+    height: p.settings.height,
+    formatChosen: !!p.formatChosen,
+    clipCount: p.clips.length,
+    media: p.media.map((m) => ({ name: m.name, duration: m.duration, width: m.width, height: m.height, still: m.still, hasAudio: m.hasAudio })),
+  };
+}
+
+const SOURCE_LABEL: Record<string, string> = { pedido: 'do seu pedido', projeto: 'do projeto', midia: 'da Mídia', padrao: 'suposição', resposta: 'sua resposta' };
+
+/**
+ * Resumo antes de enviar: o que o Diretor deduziu, as perguntas essenciais (no máximo 3, com
+ * a opção recomendada já marcada) e cada item editável. Enviar manda o pedido + o resumo.
+ */
+function BriefCard({ text, brief, onSend, onBack }: { text: string; brief: Brief; onSend: (t: string) => void; onBack: () => void }) {
+  const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(brief.questions.map((q) => [q.id, q.options[q.recommended].value])));
+  const [other, setOther] = useState<Record<string, boolean>>({});
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  return (
+    <div className="card brief-card" data-testid="brief-card">
+      <span className="badge">Completar pedido</span>
+      <h3>Antes de enviar, confira o que a IA vai fazer</h3>
+      <p className="hint">O que faltou no pedido eu completei. Ajuste o que quiser: a IA segue este resumo à risca.</p>
+      {brief.questions.map((q) => (
+        <div key={q.id} className="brief-q" data-testid={`brief-q-${q.id}`}>
+          <b>{q.question}</b>
+          <span className="hint">{q.why}</span>
+          <div className="brief-options">
+            {q.options.map((o, i) => (
+              <button
+                key={o.label}
+                className={`chip-btn ${!other[q.id] && answers[q.id] === o.value ? 'on' : ''}`}
+                title={o.value}
+                onClick={() => {
+                  setOther((c) => ({ ...c, [q.id]: false }));
+                  setAnswers((c) => ({ ...c, [q.id]: o.value }));
+                }}
+              >
+                {o.label}
+                {i === q.recommended ? ' ★' : ''}
+              </button>
+            ))}
+            <button
+              className={`chip-btn ${other[q.id] ? 'on' : ''}`}
+              onClick={() => {
+                setOther((c) => ({ ...c, [q.id]: true }));
+                setAnswers((c) => ({ ...c, [q.id]: '' }));
+              }}
+            >
+              Outra…
+            </button>
+          </div>
+          {other[q.id] && (
+            <input
+              className="input"
+              autoFocus
+              placeholder="Escreva do seu jeito"
+              value={answers[q.id] ?? ''}
+              onChange={(e) => setAnswers((c) => ({ ...c, [q.id]: e.target.value }))}
+            />
+          )}
+        </div>
+      ))}
+      <div className="brief-items">
+        {brief.items.map((it) => (
+          <label key={it.id} className="brief-item" data-testid={`brief-item-${it.id}`}>
+            <span>
+              {it.label} <i className={`brief-src ${it.source}`}>{SOURCE_LABEL[it.source]}</i>
+            </span>
+            <textarea className="input" rows={1} value={edits[it.id] ?? it.value} onChange={(e) => setEdits((c) => ({ ...c, [it.id]: e.target.value }))} title="Apague o texto para tirar este item do resumo" />
+          </label>
+        ))}
+      </div>
+      <div className="row">
+        <button className="btn primary" onClick={() => onSend(composeBriefedPrompt(text, brief, answers, edits))} data-testid="brief-send">
+          Enviar com este resumo
+        </button>
+        <button className="btn" onClick={() => onSend(text)} title="Manda só o que você escreveu, sem o resumo" data-testid="brief-raw">
+          Enviar como escrevi
+        </button>
+        <button className="btn ghost" onClick={onBack} title="Volta o pedido para a caixa de texto" data-testid="brief-back">
+          Voltar e editar
+        </button>
       </div>
     </div>
   );

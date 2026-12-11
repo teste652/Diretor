@@ -1063,6 +1063,33 @@ await discardOpen();
 await page.selectOption('[data-testid=ai-model]', 'default');
 await page.selectOption('[data-testid=ai-effort]', 'auto');
 
+// Completar pedido: um pedido de criar vídeo com lacunas mostra o resumo antes de ir para a IA.
+// "imagens cinematográficas" com "só use vídeo" vira pergunta; a resposta vai junto com o pedido.
+const callsBrief = iaCalls().length;
+await page.fill('[data-testid=ai-input]', 'cria um vídeo de 15 segundos com bastante legendas e imagens cinematográficas, só use vídeo');
+await page.press('[data-testid=ai-input]', 'Enter');
+const briefShown = await page
+  .waitForSelector('[data-testid=brief-card]', { timeout: 10_000 })
+  .then(() => true)
+  .catch(() => false);
+const briefQs = await ev(() => [...document.querySelectorAll('[data-testid^=brief-q-]')].map((e) => e.getAttribute('data-testid')));
+const heldBack = iaCalls().length === callsBrief;
+await shot('6c-chat-completar-pedido');
+if (briefShown) {
+  await page.click('[data-testid=brief-q-midia] .chip-btn >> nth=1');
+  await page.click('[data-testid=brief-send]');
+}
+for (let i = 0; i < 120 && iaCalls().length === callsBrief; i++) await new Promise((r) => setTimeout(r, 500));
+await page.waitForFunction(() => !document.querySelector('[data-testid=ai-thinking]'), null, { timeout: 60_000 }).catch(() => {});
+const cb = iaCalls()[callsBrief];
+check(
+  'chat: pedido vago de criar vídeo mostra o resumo, pergunta o que é ambíguo e só envia depois, com as respostas',
+  briefShown && heldBack && briefQs.includes('brief-q-midia') && briefQs.includes('brief-q-textos') &&
+    /Resumo do pedido/.test(cb?.text ?? '') && /nenhuma foto baixada/.test(cb?.text ?? '') && /15 s exatos/.test(cb?.text ?? ''),
+  JSON.stringify({ mostrou: briefShown, segurou: heldBack, perguntas: briefQs, texto: cb?.text?.slice(-400) }),
+);
+await discardOpen();
+
 // Aba do Codex: a mesma coisa pelo `codex exec`, com o conector aprovado e sem mexer em arquivos.
 await page.click('[data-testid=ai-tab-codex]');
 await page.waitForFunction(() => /pronto/.test(document.querySelector('[data-testid=ai-status]')?.textContent ?? ''), null, { timeout: 15_000 });
