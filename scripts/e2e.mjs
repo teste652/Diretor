@@ -250,6 +250,19 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     const forwarded = await getTime();
     await page.getByTestId('preview-fullscreen-back').click();
     const rewound = await getTime();
+    // As setas do teclado pulam 10 s em tela cheia; o player é o mesmo da prévia, com tocar/pausar no meio.
+    await page.keyboard.press('ArrowRight');
+    const arrowForward = await getTime();
+    await page.keyboard.press('ArrowLeft');
+    const arrowBack = await getTime();
+    const playCentered = await ev(() => {
+      const r = document.querySelector('[data-testid=preview-fullscreen-play]').getBoundingClientRect();
+      return Math.abs(r.x + r.width / 2 - window.innerWidth / 2) < 4;
+    });
+    await page.getByTestId('preview-fullscreen-end').click();
+    const atEnd = await getTime();
+    await page.getByTestId('preview-fullscreen-start').click();
+    const atStart = await getTime();
     await page.getByTestId('preview-fullscreen-seek').click({ position: { x: 7, y: 6 } });
     const scrubbed = await getTime();
     await page.getByTestId('preview-fullscreen-play').click();
@@ -259,14 +272,23 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     await page.keyboard.press('s');
     await page.waitForFunction(() => !document.fullscreenElement);
     const editorTime = await getTime();
+    // Fora da tela cheia, as setas voltam a andar um quadro.
+    await ev(() => window.__diretor.playback.seek(2));
+    await page.keyboard.press('ArrowRight');
+    const frameStep = (await getTime()) - 2;
     await page.keyboard.press('f');
     await page.waitForFunction(() => document.fullscreenElement?.matches('[data-testid=preview-panel]'));
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.fullscreenElement);
+    const fps = await ev(() => window.__diretor.session.view.settings.fps);
     check('prévia em tela cheia funciona pelo botão e F, com barra, saltos de 10 s e saídas por S e Esc',
       forwarded === 22 && rewound === 12 && scrubbed < 2 && editorTime < 3 &&
       (await preview.isVisible()) && (await page.locator('.timeline').isVisible()),
       JSON.stringify({ forwarded, rewound, scrubbed, editorTime }));
+    check('tela cheia: setas pulam 10 s, tocar/pausar no meio com início e fim, e fora dela a seta anda um quadro',
+      arrowForward === 22 && arrowBack === 12 && playCentered && Math.abs(atEnd - (30 - 1 / fps)) < 1e-6 && atStart === 0 &&
+      Math.abs(frameStep - 1 / fps) < 1e-6,
+      JSON.stringify({ arrowForward, arrowBack, playCentered, atEnd, atStart, frameStep }));
   } finally {
     await ev(async (project) => {
       if (document.fullscreenElement) await document.exitFullscreen();
