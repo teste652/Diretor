@@ -213,6 +213,11 @@ const api = {
     ipcRenderer.on('track:progress', h);
     return () => ipcRenderer.removeListener('track:progress', h);
   },
+
+  // ---------- vídeo de referência (receita para a IA) ----------
+  /** Mede o vídeo inteiro (ritmo dos cortes, transições, movimento, cor, batida) no processo principal. */
+  referenceAnalyze: (req: import('../main/referenceAnalyzer').ReferenceRequest): Promise<import('../core/referenceAnalysis').ReferenceAnalysis | { error: string }> =>
+    ipcRenderer.invoke('reference:analyze', req),
 };
 
 export type DiretorApi = typeof api;

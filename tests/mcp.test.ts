@@ -56,6 +56,8 @@ beforeAll(async () => {
       media: { id: 'm1', name: (p as { video: string }).video, duration: 3 },
       png: 'cG5n',
     };
+    if (m === 'analyze_reference_video') return { media: { id: 'm1', name: 'ref.mp4', duration: 9 }, analysis: { recipe: ['Ritmo rápido'] }, times: [1], png: 'cG5n' };
+    if (m === 'review_edit') return { ok: false, issues: [{ kind: 'parado' }], echo: p, times: [4], png: 'cG5n' };
     if (m === 'propose_edit' && (p as { requestId?: string }).requestId === 'visual-check') return { forwarded: true };
     return handleBridge(session, m, p, signal);
   });
@@ -75,9 +77,20 @@ describe('servidor MCP', () => {
   it('lista as ferramentas', async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
-      'add_photo', 'cancel_proposal', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
-      'find_breaths', 'get_context', 'get_proposal', 'inspect_reference_video', 'preview_visual_edit', 'propose_edit', 'search_photos', 'track_object',
+      'add_photo', 'analyze_reference_video', 'cancel_proposal', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
+      'find_breaths', 'get_context', 'get_proposal', 'inspect_reference_video', 'preview_visual_edit', 'propose_edit', 'review_edit', 'search_photos', 'track_object',
     ]);
+  });
+
+  it('entrega a receita do vídeo de referência e a autoavaliação com a imagem à parte', async () => {
+    const ref = await client.callTool({ name: 'analyze_reference_video', arguments: { video: 'ref' } });
+    expect(ref.content).toEqual([
+      { type: 'text', text: JSON.stringify({ media: { id: 'm1', name: 'ref.mp4', duration: 9 }, analysis: { recipe: ['Ritmo rápido'] }, times: [1] }) },
+      { type: 'image', mimeType: 'image/png', data: 'cG5n' },
+    ]);
+    const review = (await client.callTool({ name: 'review_edit', arguments: { proposalId: 'prp_1', reference: 'ref', maxStillSeconds: 4 } })) as { content: { type: string; text?: string }[] };
+    expect(JSON.parse(review.content[0].text!)).toEqual({ ok: false, issues: [{ kind: 'parado' }], echo: { proposalId: 'prp_1', reference: 'ref', maxStillSeconds: 4 }, times: [4] });
+    expect(review.content[1].type).toBe('image');
   });
 
   it('entrega os quadros do vídeo indicado com os tempos e dados da biblioteca', async () => {
