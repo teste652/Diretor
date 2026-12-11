@@ -136,6 +136,9 @@ export function analyzeArgs(o: { url: string; jsRuntime?: string | null; cookies
   return [...baseArgs(o), ...cookieArgs(o.cookies), '-J', '--', o.url];
 }
 
+/** Quanto o yt-dlp espera um site que não manda nada antes de tentar de novo (o padrão dele é 20 s). */
+export const SOCKET_TIMEOUT_S = 15;
+
 /** Marcas que o Diretor pede ao yt-dlp para escrever (uma por linha), para acompanhar o download. */
 export const MARK = { progress: 'DIRETOR_PROGRESSO', format: 'DIRETOR_FORMATO', processing: 'DIRETOR_PROCESSANDO' } as const;
 
@@ -173,6 +176,13 @@ export function downloadArgs(o: DownloadArgsInput): string[] {
   args.push('--newline', '--progress', '--no-mtime', '--windows-filenames');
   // Vários pedaços ao mesmo tempo (DASH/HLS: Instagram, TikTok, Twitter...).
   args.push('--concurrent-fragments', '8');
+  // Site que para de mandar o vídeo no meio (acontece mais nas qualidades altas do YouTube): o yt-dlp
+  // tenta cada pedaço 11 vezes, esperando 20 s em cada, e por padrão PULA o pedaço e vai para o próximo,
+  // que trava igual. A barra fica parada de vários minutos a horas e o vídeo, se terminar, sai com
+  // buracos. Sem pular, o download dá erro (em poucos minutos, num servidor de teste que para de
+  // responder) e a lista oferece outra qualidade; a tela já avisa antes, depois de 45 s parado.
+  // As tentativas continuam as 10 do yt-dlp: num arquivo grande, elas valem para o arquivo inteiro.
+  args.push('--socket-timeout', String(SOCKET_TIMEOUT_S), '--abort-on-unavailable-fragments');
   // Sem aria2c: com ele, o yt-dlp só avisa o andamento no fim, e a barra ficaria parada o download inteiro.
   if (o.ffmpeg) args.push('--ffmpeg-location', o.ffmpeg);
   // O áudio tem nome próprio: com o mesmo nome do vídeo, o yt-dlp acharia o MP4 já baixado na pasta,
@@ -278,7 +288,11 @@ export function overallFraction(o: { part: number; parts: number; downloaded: nu
   return Math.min(1, (Math.min(o.part, parts - 1) + inPart) / parts);
 }
 
-export const UPDATE_HINT = 'Os sites mudam com frequência: clique em "Atualizar o baixador" e tente de novo.';
+const UPDATE_BUTTON = '"Atualizar o baixador"';
+export const UPDATE_HINT = `Os sites mudam com frequência: clique em ${UPDATE_BUTTON} e tente de novo.`;
+
+/** O site parou de mandar o vídeo no meio do download (o yt-dlp desistiu depois de tentar de novo). */
+export const STALLED_ERROR = 'O site parou de mandar o vídeo no meio do download (acontece mais nas qualidades altas). Escolha outra qualidade e tente de novo.';
 
 /**
  * Erro do yt-dlp em português, com o que fazer. `raw` é a saída de erro inteira (ou a última linha ERROR).
@@ -303,6 +317,12 @@ export function friendlyError(raw: string): string {
   if (/members.only|join this channel/.test(low)) return 'Vídeo só para membros do canal.';
   if (/is_live|live event will begin|premieres in|this live event/.test(low)) return 'É uma transmissão ao vivo que ainda não terminou. Tente quando ela acabar.';
   if (/not available in your country|geo.?restrict|blocked it in your country/.test(low)) return 'Esse vídeo está bloqueado no seu país.';
+  // No meio do download (o link já tinha sido lido): o site parou de mandar ou recusou o vídeo nessa
+  // qualidade. Antes de "indisponível": "fragment 6 not found" é um pedaço que não veio, não o vídeo.
+  const midDownload = /\[download\]|unable to download video data|fragment \d+ not found/.test(low) && !/no space left|errno 28|disk full|permission denied|errno 13|access is denied/.test(low);
+  if (midDownload && /http error 403|forbidden/.test(low))
+    return `O site recusou o vídeo nessa qualidade (erro 403). Escolha outra qualidade e tente de novo; se não resolver, clique em ${UPDATE_BUTTON}.`;
+  if (midDownload && /timed out|giving up after|unable to continue|did not get any data blocks|connection (reset|aborted)|incomplete read|http error 5\d\d/.test(low)) return STALLED_ERROR;
   if (/video unavailable|has been removed|no longer available|does not exist|http error 404|not found/.test(low))
     return 'Vídeo indisponível: foi removido, o link está errado ou ele não existe mais.';
   if (/requested format is not available/.test(low)) return 'A qualidade escolhida não está disponível para esse vídeo. Escolha "Melhor disponível" e tente de novo.';
@@ -322,7 +342,41 @@ export function friendlyError(raw: string): string {
 
 /** Se o erro pode sumir atualizando o baixador (o botão aparece junto da mensagem). */
 export function suggestsUpdate(message: string): boolean {
-  return message.includes(UPDATE_HINT);
+  return message.includes(UPDATE_BUTTON);
+}
+
+/** Uma escolha para baixar (ou baixar de novo): vídeo numa qualidade, ou só o áudio. */
+export type DownloadChoice = { mode: DownloadMode; /** Lado menor do vídeo; null = a melhor que houver. */ res: number | null };
+
+/** O que a lista mostra ao lado de "Vídeo MP4". */
+export function choiceLabel(c: DownloadChoice): string {
+  return c.mode === 'audio' ? 'MP3' : c.res ? `${c.res}p` : 'melhor qualidade';
+}
+
+export const choiceKey = (c: DownloadChoice): string => (c.mode === 'audio' ? 'audio' : `video:${c.res ?? 'melhor'}`);
+
+export const sameChoice = (a: DownloadChoice, b: DownloadChoice): boolean => choiceKey(a) === choiceKey(b);
+
+/**
+ * As opções para baixar de novo um item da lista (depois de um erro, de cancelar ou de travar): as
+ * qualidades que o vídeo tem e o MP3. A escolha atual sempre está entre elas.
+ */
+export function retryOptions(resolutions: number[], current: DownloadChoice): Array<DownloadChoice & { key: string; label: string }> {
+  const video = qualityOptions(resolutions).map((o) => ({ mode: 'video' as const, res: o.res, label: `Vídeo · ${o.label}` }));
+  if (current.mode === 'video' && current.res && !video.some((o) => o.res === current.res)) video.push({ mode: 'video', res: current.res, label: `Vídeo · ${resolutionLabel(current.res)}` });
+  return [...video, { mode: 'audio' as const, res: null, label: 'Só áudio (MP3)' }].map((o) => ({ ...o, key: choiceKey(o) }));
+}
+
+/** Sem andamento por este tempo, o download aparece como parado (o yt-dlp já tentou de novo algumas vezes). */
+export const STALL_AFTER_S = 45;
+/** Antes do primeiro byte (o yt-dlp ainda lê o link, o que no YouTube pode demorar), espera mais. */
+export const STALL_BEFORE_DATA_S = 90;
+
+/** Há quantos segundos o download está parado, ou 0 se ele está andando (ou ainda é cedo para dizer). */
+export function stalledSeconds(o: { downloading: boolean; movedAt: number; hasData: boolean }, now: number): number {
+  if (!o.downloading) return 0;
+  const s = Math.floor((now - o.movedAt) / 1000);
+  return s >= (o.hasData ? STALL_AFTER_S : STALL_BEFORE_DATA_S) ? s : 0;
 }
 
 /** Nome do executável oficial do yt-dlp para este sistema (o que o Diretor baixa do GitHub). */

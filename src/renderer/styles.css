@@ -416,12 +416,14 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .dl-item { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px; margin-top: 10px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); }
 .dl-item img, .dl-item .thumb-empty { width: 112px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: #000; }
 .dl-item.done { border-color: rgba(126, 226, 168, 0.35); }
-.dl-item.error { border-color: rgba(255, 212, 138, 0.45); }
+.dl-item.error, .dl-item.stalled { border-color: rgba(255, 212, 138, 0.45); }
 .dl-item .dl-title { font-size: 13.5px; }
 .dl-sub { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; margin-top: 2px; }
 .dl-item .progress { margin: 8px 0 5px; }
 .dl-status { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; user-select: text; }
 .dl-status.err { color: var(--warn); }
+.dl-retry { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; color: var(--muted); font-size: 12.5px; }
+.dl-retry select { width: auto; max-width: 100%; }
 .dl-item.done .dl-status { color: var(--ok); }
 .dl-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; max-width: 320px; }
 .progress.indeterminate > div { width: 35% !important; animation: dl-indet 1.2s ease-in-out infinite; }
