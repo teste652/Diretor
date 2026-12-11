@@ -8,7 +8,7 @@ export const PAGES: { id: PageId; label: string; /** Shift + este número. */ ke
   { id: 'midia', label: 'Mídia e Baixar', key: 1, hint: 'Baixar vídeos da internet e ver a mídia do projeto' },
   { id: 'editar', label: 'Editar', key: 2, hint: 'Prévia, linha do tempo e propriedades' },
   { id: 'audio', label: 'Áudio', key: 3, hint: 'Forma de onda da voz, volume do projeto (LUFS) e mixer' },
-  { id: 'cor', label: 'Cor', key: 4, hint: 'Cor de cada clipe: looks, básico, rodas, curvas e medidores' },
+  { id: 'cor', label: 'Cor', key: 4, hint: 'Cor de cada clipe: filtros, básico, rodas, curvas e medidores' },
   { id: 'motion', label: 'Motion 3D', key: 5, hint: 'Camadas no espaço 3D, câmera, giro, texto com volume e keyframes' },
   { id: 'exportar', label: 'Exportar', key: 6, hint: 'Formatos para cada rede, fila e como fica no celular' },
 ];

@@ -268,7 +268,7 @@ describe('cor: projeto e operações', () => {
   });
 
   it('descreve em português e muda a chave do cache de render', () => {
-    expect(describeOp({ op: 'setColor', clipIds: ['v1'], look: { id: 'cinema', amount: 70 } })).toBe('Look Cinema 70%');
+    expect(describeOp({ op: 'setColor', clipIds: ['v1'], look: { id: 'cinema', amount: 70 } })).toBe('Filtro Cinema 70%');
     expect(describeOp({ op: 'setColor', clipIds: 'all', set: { temperature: 5 } })).toBe('Ajustar cor em todos os vídeos');
     const a = project();
     const b = project([{ op: 'setColor', clipIds: ['v1'], look: { id: 'cinema', amount: 70 } }]);

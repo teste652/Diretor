@@ -1376,7 +1376,7 @@ function validateColorFields(
     const l = o.look as Record<string, unknown>;
     if (!isObj(l) || !isStr(l.id) || Object.keys(l).some((k) => k !== 'id' && k !== 'amount')) push('invalid_param', 'look deve ser {id, amount?} ou null.');
     else if (!isBuiltinLook(l.id) && !p.luts?.some((x) => x.id === l.id))
-      push('invalid_param', `Look "${l.id}" não existe (prontos: ${LOOKS.map((x) => x.id).join(', ')}; ou o id de uma LUT importada).`);
+      push('invalid_param', `Filtro (look) "${l.id}" não existe (prontos: ${LOOKS.map((x) => x.id).join(', ')}; ou o id de uma LUT importada).`);
     else if (l.amount !== undefined && (!isNum(l.amount) || l.amount < 0 || l.amount > 100)) push('out_of_range', 'look.amount (intensidade) vai de 0 a 100.');
   }
 }
@@ -2400,8 +2400,8 @@ export function describeOp(o: Op): string {
     case 'setClipColor': {
       const look = o.look ? LOOKS.find((l) => l.id === o.look!.id) : undefined;
       const where = o.op === 'setColor' && o.clipIds === 'all' ? ' em todos os vídeos' : o.op === 'setColor' && o.clipIds.length > 1 ? ` em ${o.clipIds.length} vídeos` : '';
-      if (look) return `Look ${look.label} ${Math.round(o.look!.amount ?? 100)}%${where}`;
-      if (o.look) return `Look importado${where}`;
+      if (look) return `Filtro ${look.label} ${Math.round(o.look!.amount ?? 100)}%${where}`;
+      if (o.look) return `LUT importada${where}`;
       if (o.reset && !o.set && o.curves === undefined) return `Tirar a cor${where}`;
       return `Ajustar cor${where}`;
     }

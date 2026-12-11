@@ -37,7 +37,7 @@ export function parseCube(text: string): CubeLut {
       title = line.slice(5).trim().replace(/^"|"$/g, '');
       continue;
     }
-    if (head === 'LUT_1D_SIZE') throw new CubeError('Este .cube é uma LUT 1D (só curvas). O Diretor usa LUTs 3D, as dos looks do DaVinci e do Premiere.');
+    if (head === 'LUT_1D_SIZE') throw new CubeError('Este .cube é uma LUT 1D (só curvas). O Diretor usa LUTs 3D, como as do DaVinci e do Premiere.');
     if (head === 'LUT_3D_SIZE') {
       size = Number(line.split(/\s+/)[1]);
       if (!Number.isInteger(size) || size < 2 || size > MAX_CUBE_SIZE) throw new CubeError(`Tamanho de LUT não suportado (${line.split(/\s+/)[1]}). Use de 2 a ${MAX_CUBE_SIZE} pontos.`);

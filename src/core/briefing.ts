@@ -358,7 +358,7 @@ export function analyzeRequest(text: string, ctx: BriefContext): Brief {
   // Cor.
   if (/\b(contraste|saturac|satura)/.test(t))
     add('cor', 'Cor', 'Em todos os vídeos: contraste +15 e saturação +12, sem estourar os realces nem deixar a pele laranja.', 'pedido');
-  else if (MENTIONS_COLOR.test(t)) add('cor', 'Cor', 'Look de cinema em intensidade média em todos os vídeos.', 'pedido');
+  else if (MENTIONS_COLOR.test(t)) add('cor', 'Cor', 'Filtro Cinema em intensidade média em todos os vídeos.', 'pedido');
 
   // Música (a IA não baixa música).
   if (MENTIONS_MUSIC.test(t)) add('musica', 'Música', 'Usar a música da Mídia, se houver (a IA não baixa música). Cortes no ritmo dela.', 'pedido');
