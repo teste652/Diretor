@@ -213,6 +213,12 @@ export function Preview() {
     setVolumeState(v);
   };
   const drag = useRef<{ clipId: string; sx: number; sy: number; dx: number; dy: number } | null>(null);
+  /** Texto sendo editado direto na prévia (clique duplo num título ou legenda). */
+  const [textEdit, setTextEdit] = useState<string | null>(null);
+  // O editor fecha se o clipe sair da seleção (outro clique, Delete, Ctrl+Z...).
+  useEffect(() => {
+    if (textEdit && s.selection.clipIds[0] !== textEdit) setTextEdit(null);
+  }, [textEdit, s.selection.clipIds]);
   const raf = useRef(0);
   // Na reprodução, o mesmo teste do tick (cada vídeo ativo tem quadro): um elemento que termina de
   // buscar ou carregar não faz desenhar enquanto outro vídeo ativo ainda está trocando. Parado: null.
@@ -573,7 +579,7 @@ export function Preview() {
     };
   }, [pb.playing, pb.rate, draw]);
 
-  const toProject = (e: React.PointerEvent) => {
+  const toProject = (e: { clientX: number; clientY: number }) => {
     const r = canvasRef.current!.getBoundingClientRect();
     return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
   };
@@ -593,6 +599,20 @@ export function Preview() {
     if (session.view.tracks.find((t) => t.id === hit.trackId)?.locked) return;
     drag.current = { clipId: hit.id, sx: x, sy: y, dx: 0, dy: 0 };
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  /** Clique duplo num título ou legenda: edita o texto ali mesmo, na caixa da prévia. */
+  const onDoubleClick = (e: React.MouseEvent) => {
+    if (before) return;
+    const ctx = canvasRef.current!.getContext('2d')!;
+    const { x, y } = toProject(e);
+    const p = shownProject();
+    const hit = hitTest(ctx, p, playback.get().time, x, y, (c) => previewPool.current!.frame(c), imageGetter(p));
+    if (!hit || (hit.kind !== 'title' && hit.kind !== 'caption')) return;
+    if (session.view.tracks.find((t) => t.id === hit.trackId)?.locked) return;
+    drag.current = null;
+    playback.set({ playing: false });
+    session.setSelection({ clipIds: [hit.id] });
+    setTextEdit(hit.id);
   };
   const onPointerMove = (e: React.PointerEvent) => {
     if (!drag.current) return;
@@ -718,6 +738,7 @@ export function Preview() {
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          onDoubleClick={onDoubleClick}
           data-testid="preview-canvas"
         />
         {box && (
@@ -725,6 +746,9 @@ export function Preview() {
             className={`sel-box ${draft.clipIds.has(selected!.id) ? 'draft' : ''}`}
             style={{ left: box.left, top: box.top, width: box.w, height: box.h }}
           />
+        )}
+        {textEdit && box && selected?.id === textEdit && (selected.kind === 'title' || selected.kind === 'caption') && (
+          <PreviewTextEdit key={selected.id} clipId={selected.id} text={selected.text} box={box} onClose={() => setTextEdit(null)} />
         )}
         {mb && (
           <svg className={`mask-overlay ${editMask ? 'editing' : ''}`} width={css.sw} height={css.sh} data-testid="mask-overlay">
@@ -998,4 +1022,38 @@ function maskBox(sel: Clip, time: number, canvas: HTMLCanvasElement, k: number, 
     r: g.radius * Math.min(mw, mh) * k,
     plane: { w: pr.w, h: pr.h },
   };
+}
+
+/** Edita o texto de um título ou legenda ali mesmo, por cima da prévia. Enter aplica, Shift+Enter quebra a linha, Esc cancela. */
+function PreviewTextEdit({ clipId, text, box, onClose }: { clipId: string; text: string; box: { left: number; top: number; w: number; h: number }; onClose: () => void }) {
+  const [value, setValue] = useState(text);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const done = useRef(false);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  const finish = (commit: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    onClose();
+    if (commit && value !== text) run([{ op: 'updateClip', clipId, set: { text: value } }], 'Editar texto');
+  };
+  return (
+    <textarea
+      ref={ref}
+      className="input text-edit"
+      data-testid="preview-text-edit"
+      title="Enter aplica o texto; Shift+Enter quebra a linha; Esc cancela"
+      style={{ left: box.left, top: box.top, width: Math.max(box.w, 180), height: Math.max(box.h, 46) }}
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.shiftKey) (e.preventDefault(), finish(true));
+        if (e.key === 'Escape') finish(false);
+      }}
+      onBlur={() => finish(true)}
+    />
+  );
 }
