@@ -5,7 +5,7 @@ import { isTextEntry } from './timelineLogic';
 import { Icon, showToast } from './ui';
 import './fullscreen-preview.css';
 
-const JUMP_SECONDS = 10;
+export const JUMP_SECONDS = 10;
 
 export function isPreviewFullscreen(): boolean {
   return document.fullscreenElement?.matches('.preview') ?? false;

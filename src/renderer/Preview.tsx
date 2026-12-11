@@ -26,7 +26,7 @@ import { mediaUrl, SEEK_EPSILON, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
 import { type SourcePlayback, seekSourceVideo, shuttleSourceVideo, SourceVideoPreview, toggleSourceVideo } from './SourceVideoPreview';
 import { sourcePreview, useSourcePreview } from './sourcePreview';
-import { FullscreenButton, FullscreenTransport, usePreviewFullscreen } from './FullscreenPreview';
+import { FullscreenButton, FullscreenTransport, JUMP_SECONDS, usePreviewFullscreen } from './FullscreenPreview';
 import { nextToPrefetch, PREFETCH_SECONDS } from './videoSlots';
 import { speedOf, toTimeline } from '../core/speed';
 import { elementRate, nextShuttleRate, shuttleLabel } from './shuttle';
@@ -975,35 +975,46 @@ export function Preview() {
           <SourceVideoPreview key={source.id} media={source} fullscreen={fullscreen} enterFullscreen={enter} onPlaybackChange={setSourcePlayback} />
         )}
       </div>
-      <div className="transport" hidden={!!source || fullscreen}>
-        <button className="btn ghost icon" title="Reproduzir (Espaço)" onClick={() => togglePlay()}>
-          {pb.playing ? Icon.pause : Icon.play}
-        </button>
-        <button className="btn ghost icon" title="Início" onClick={() => playback.seek(0)}>
-          {Icon.start}
-        </button>
-        <button className="btn ghost icon" title="Fim" onClick={() => playback.seek(Math.max(0, total - 1 / fps))}>
-          {Icon.end}
-        </button>
-        <FullscreenButton onClick={enter} />
-        <SaveFrameButton disabled={view.clips.length === 0} />
-        <span className="time" data-testid="timecode">
-          {fmtTime(pb.time, fps)} / {fmtTime(total, fps)}
-        </span>
-        {pb.playing && pb.rate !== 1 && (
-          <span
-            className="badge shuttle-rate"
-            title="Velocidade da prévia (só para conferir; o vídeo exportado não muda). L acelera, J toca ao contrário, K ou Espaço param."
-            data-testid="shuttle-rate"
-          >
-            {shuttleLabel(pb.rate)}
+      <div className="transport transport-centered" hidden={!!source || fullscreen}>
+        <div className="transport-left">
+          <span className="time" data-testid="timecode">
+            {fmtTime(pb.time, fps)} / {fmtTime(total, fps)}
           </span>
-        )}
-        <span className="hint frame-no" title="Número do quadro (a partir de 0), útil para pedir “do quadro 15 ao 45”">
-          quadro {frameAt(pb.time, fps)}
-        </span>
+          {pb.playing && pb.rate !== 1 && (
+            <span
+              className="badge shuttle-rate"
+              title="Velocidade da prévia (só para conferir; o vídeo exportado não muda). L acelera, J toca ao contrário, K ou Espaço param."
+              data-testid="shuttle-rate"
+            >
+              {shuttleLabel(pb.rate)}
+            </span>
+          )}
+          <span className="hint frame-no" title="Número do quadro (a partir de 0), útil para pedir “do quadro 15 ao 45”">
+            quadro {frameAt(pb.time, fps)}
+          </span>
+        </div>
+        {/* Os botões de tocar ficam no meio, como num player: início, −10 s, tocar/pausar, +10 s, fim. */}
+        <div className="transport-center">
+          <button className="btn ghost icon" title="Início" aria-label="Ir para o início" onClick={() => playback.seek(0)}>
+            {Icon.start}
+          </button>
+          <button className="btn ghost icon" title="Voltar 10 segundos" aria-label="Voltar 10 segundos" data-testid="preview-back-10" onClick={() => jumpFullscreen(-JUMP_SECONDS)}>
+            {Icon.back10}
+          </button>
+          <button className="btn icon transport-play" title={pb.playing ? 'Pausar (Espaço)' : 'Reproduzir (Espaço)'} aria-label={pb.playing ? 'Pausar' : 'Reproduzir'} data-testid="preview-play" onClick={() => togglePlay()}>
+            {pb.playing ? Icon.pause : Icon.play}
+          </button>
+          <button className="btn ghost icon" title="Avançar 10 segundos" aria-label="Avançar 10 segundos" data-testid="preview-forward-10" onClick={() => jumpFullscreen(JUMP_SECONDS)}>
+            {Icon.fwd10}
+          </button>
+          <button className="btn ghost icon" title="Fim" aria-label="Ir para o fim" onClick={() => playback.seek(Math.max(0, total - 1 / fps))}>
+            {Icon.end}
+          </button>
+        </div>
         {/* Proxy, qualidade, medidor e volume andam juntos: sem espaço, descem juntos para uma segunda linha. */}
         <div className="transport-right">
+          <FullscreenButton onClick={enter} />
+          <SaveFrameButton disabled={view.clips.length === 0} />
           <PreviewTools playing={pb.playing} liveFps={liveFps} level={level} quality={quality} />
           <span style={{ color: 'var(--muted)' }}>{volume > 0 ? Icon.volume : Icon.mute}</span>
           <input type="range" min={0} max={1} step={0.01} value={volume} onChange={(e) => setVolume(Number(e.target.value))} title="Volume da prévia" />
