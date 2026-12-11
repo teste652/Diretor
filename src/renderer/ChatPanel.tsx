@@ -1,5 +1,6 @@
-import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
-import { analyzeRequest, type Brief, type BriefContext, composeBriefedPrompt, DEFAULT_STYLE, type StyleRule } from '../core/briefing';
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { analyzeRequest, type BriefContext, composeBriefedPrompt } from '../core/briefing';
+import { allStyles, parseLibrary, removeStyle, rulesFor, saveStyle, type StyleLibrary, toggleStyle } from '../core/styleLibrary';
 import { describeOp } from '../core/operations';
 import type { Proposal } from '../core/session';
 import { bridgeStats } from './bridgeClient';
@@ -27,7 +28,7 @@ export function ChatPanel() {
   // Imagens ainda sendo lidas: Enviar espera, para a imagem não ficar para a próxima mensagem.
   const [loadingImages, setLoadingImages] = useState(0);
   // Pedido de criar um vídeo com lacunas: o resumo aparece antes de ir para a IA.
-  const [pending, setPending] = useState<{ text: string; images: ChatImage[]; brief: Brief; kind: AiKind } | null>(null);
+  const [pending, setPending] = useState<{ text: string; images: ChatImage[]; ctx: BriefContext; kind: AiKind } | null>(null);
   const [briefOn, setBriefOn] = useState(briefingEnabled);
   const [, force] = useState(0);
   const feedRef = useRef<HTMLDivElement>(null);
@@ -122,9 +123,9 @@ export function ChatPanel() {
       return;
     }
     if (briefOn && t) {
-      const brief = analyzeRequest(t, briefContext(s));
-      if (brief.needed) {
-        setPending({ text: t, images, brief, kind: tab });
+      const ctx = briefContext(s);
+      if (analyzeRequest(t, { ...ctx, style: rulesFor(loadLibrary()) }).needed) {
+        setPending({ text: t, images, ctx, kind: tab });
         setText('');
         setImages([]);
         return;
@@ -290,7 +291,7 @@ export function ChatPanel() {
           <BriefCard
             key={pending.text}
             text={pending.text}
-            brief={pending.brief}
+            ctx={pending.ctx}
             onSend={(t) => void sendPending(t)}
             onBack={() => {
               setText(pending.text);
@@ -478,36 +479,41 @@ function briefContext(s: ReturnType<typeof useSession>): BriefContext {
     formatChosen: !!p.formatChosen,
     clipCount: p.clips.length,
     media: p.media.map((m) => ({ name: m.name, duration: m.duration, width: m.width, height: m.height, still: m.still, hasAudio: m.hasAudio })),
-    style: loadStyle(),
   };
 }
 
-/** "Meu estilo": preferências que entram em todo resumo. Começa com edição dinâmica e motion com máscaras. */
-const STYLE_KEY = 'diretor.chat.estilo';
-function loadStyle(): StyleRule[] {
+/** Biblioteca de estilos (Dinâmico, Showreel, Logo com máscara e os da pessoa), guardada no computador. */
+const STYLE_KEY = 'diretor.chat.estilos';
+const LEGACY_STYLE_KEY = 'diretor.chat.estilo';
+function loadLibrary(): StyleLibrary {
   try {
-    const saved = JSON.parse(localStorage.getItem(STYLE_KEY) ?? 'null');
-    if (Array.isArray(saved)) return saved.filter((r) => r && typeof r.id === 'string' && typeof r.label === 'string' && typeof r.value === 'string');
+    return parseLibrary(JSON.parse(localStorage.getItem(STYLE_KEY) ?? 'null'), JSON.parse(localStorage.getItem(LEGACY_STYLE_KEY) ?? 'null'));
   } catch {
-    /* usa o padrão */
+    return parseLibrary(null);
   }
-  return DEFAULT_STYLE;
 }
-function saveStyle(rules: StyleRule[]): void {
+function storeLibrary(lib: StyleLibrary): void {
   try {
-    localStorage.setItem(STYLE_KEY, JSON.stringify(rules));
+    localStorage.setItem(STYLE_KEY, JSON.stringify(lib));
   } catch {
     /* sem armazenamento */
   }
 }
 
-const SOURCE_LABEL: Record<string, string> = { pedido: 'do seu pedido', projeto: 'do projeto', midia: 'da Mídia', padrao: 'suposição', resposta: 'sua resposta', estilo: 'meu estilo' };
+const SOURCE_LABEL: Record<string, string> = { pedido: 'do seu pedido', projeto: 'do projeto', midia: 'da Mídia', padrao: 'suposição', resposta: 'sua resposta', estilo: 'estilo' };
 
 /**
  * Resumo antes de enviar: o que o Diretor deduziu, as perguntas essenciais (no máximo 3, com
  * a opção recomendada já marcada) e cada item editável. Enviar manda o pedido + o resumo.
  */
-function BriefCard({ text, brief, onSend, onBack }: { text: string; brief: Brief; onSend: (t: string) => void; onBack: () => void }) {
+function BriefCard({ text, ctx, onSend, onBack }: { text: string; ctx: BriefContext; onSend: (t: string) => void; onBack: () => void }) {
+  const [lib, setLib] = useState(loadLibrary);
+  const brief = useMemo(() => analyzeRequest(text, { ...ctx, style: rulesFor(lib) }), [text, ctx, lib]);
+  const [naming, setNaming] = useState<string | null>(null);
+  const changeLib = (next: StyleLibrary) => {
+    setLib(next);
+    storeLibrary(next);
+  };
   const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(brief.questions.map((q) => [q.id, q.options[q.recommended].value])));
   const [other, setOther] = useState<Record<string, boolean>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
@@ -515,7 +521,36 @@ function BriefCard({ text, brief, onSend, onBack }: { text: string; brief: Brief
     <div className="card brief-card" data-testid="brief-card">
       <span className="badge">Completar pedido</span>
       <h3>Antes de enviar, confira o que a IA vai fazer</h3>
-      <p className="hint">O que faltou no pedido eu completei, e os itens “meu estilo” entram em todo vídeo novo. Ajuste o que quiser: a IA segue este resumo à risca.</p>
+      <p className="hint">O que faltou no pedido eu completei. Os estilos ligados entram em todo vídeo novo. Ajuste o que quiser: a IA segue este resumo à risca.</p>
+      <div className="brief-q" data-testid="brief-styles">
+        <b>Estilos</b>
+        <div className="brief-options">
+          {allStyles(lib).map((st) => (
+            <span key={st.id} className="brief-style">
+              <button
+                className={`chip-btn ${lib.selected.includes(st.id) ? 'on' : ''}`}
+                aria-pressed={lib.selected.includes(st.id)}
+                title={st.hint || st.rules.map((r) => r.label).join(', ')}
+                onClick={() => changeLib(toggleStyle(lib, st.id))}
+                data-testid={`brief-style-${st.id}`}
+              >
+                {st.name}
+              </button>
+              {!st.builtIn && (
+                <button
+                  className="brief-style-x"
+                  title={`Apagar o estilo “${st.name}”`}
+                  onClick={() => {
+                    if (confirm(`Apagar o estilo “${st.name}”?`)) changeLib(removeStyle(lib, st.id));
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      </div>
       {brief.questions.map((q) => (
         <div key={q.id} className="brief-q" data-testid={`brief-q-${q.id}`}>
           <b>{q.question}</b>
@@ -566,21 +601,40 @@ function BriefCard({ text, brief, onSend, onBack }: { text: string; brief: Brief
           </label>
         ))}
       </div>
-      {brief.items.some((it) => it.source === 'estilo' && edits[it.id] !== undefined && edits[it.id] !== it.value) && (
-        <button
-          className="btn small"
-          style={{ alignSelf: 'flex-start' }}
-          title="Os itens marcados “meu estilo” entram assim em todo vídeo novo que você pedir (apague o texto de um para desligar)"
-          onClick={() => {
-            const current = loadStyle();
-            saveStyle(current.map((r) => ({ ...r, value: edits[`estilo-${r.id}`] ?? r.value })));
-            showToast('Meu estilo guardado: vale para os próximos vídeos que você pedir.');
-          }}
-          data-testid="brief-save-style"
-        >
-          Guardar como meu estilo
-        </button>
-      )}
+      {brief.items.some((it) => it.source === 'estilo') &&
+        (naming === null ? (
+          <button
+            className="btn small"
+            style={{ alignSelf: 'flex-start' }}
+            title="Guarda os itens de estilo deste resumo (com o que você mudou) como um estilo seu, para ligar com um clique nos próximos vídeos"
+            onClick={() => setNaming('')}
+            data-testid="brief-save-style"
+          >
+            Salvar como estilo…
+          </button>
+        ) : (
+          <div className="row brief-name">
+            <input className="input" autoFocus placeholder="Nome do estilo (ex.: Meu showreel)" value={naming} onChange={(e) => setNaming(e.target.value)} data-testid="brief-style-name" />
+            <button
+              className="btn small primary"
+              disabled={!naming.trim()}
+              onClick={() => {
+                const rules = brief.items.filter((it) => it.source === 'estilo').map((it) => ({ id: it.id, label: it.label, value: edits[it.id] ?? it.value }));
+                const next = saveStyle(lib, naming, rules, lib.selected);
+                changeLib(next);
+                setEdits((c) => Object.fromEntries(Object.entries(c).filter(([k]) => !k.startsWith('estilo-'))));
+                setNaming(null);
+                showToast(`Estilo “${naming.trim()}” guardado e ligado. Ele aparece nos próximos resumos.`);
+              }}
+              data-testid="brief-style-ok"
+            >
+              Guardar
+            </button>
+            <button className="btn small ghost" onClick={() => setNaming(null)}>
+              Cancelar
+            </button>
+          </div>
+        ))}
       <div className="row">
         <button className="btn primary" onClick={() => onSend(composeBriefedPrompt(text, brief, answers, edits))} data-testid="brief-send">
           Enviar com este resumo
