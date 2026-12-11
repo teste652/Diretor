@@ -72,9 +72,9 @@ import { latticeOk } from './color/cube';
 import { type ClipMask, isMaskKind, isMaskProp, MASK_PROPS, MASK_SHAPES, MASK_TEMPLATES, type MaskProp, type MaskShape } from './mask';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { type FollowTarget, followOps, trackStore } from './tracking';
-import { cutKeyframes, partitionKeyframes, remapKeyframes, sameGroup } from './keyframes';
+import { cutKeyframes, partitionKeyframes, remapKeyframes, retimeKeyframes, sameGroup } from './keyframes';
 import { defaultProps, evalProp, isSpaceProp, keyframeGroups, propDef, sortedKeyframes } from './properties';
-import { MAX_RANGES, type TimeRange, planInsert, planRemoveRanges, trimRipple } from './ripple';
+import { MAX_RANGES, type TimeRange, planInsert, planRemoveRanges, speedRipple, trimRipple } from './ripple';
 import {
   DIRECTIONS,
   TRANSITION_MAX,
@@ -92,6 +92,7 @@ import {
   transitionLabel,
 } from './transitions';
 import { EPS, MIN_DURATION, SAME_T, round } from './time';
+import { normalizeSpeed, sourceEnd, SPEED_MAX, SPEED_MIN, speedLabel, speedOf, toSource } from './speed';
 
 export type ClipChanges = {
   name?: string;
@@ -104,6 +105,12 @@ export type ClipChanges = {
   muted?: boolean;
   fadeIn?: number;
   fadeOut?: number;
+  /**
+   * Vídeo e música: velocidade (0,1 a 10; 0,5 = câmera lenta, 2 = duas vezes mais rápido). Sem `duration`, o clipe
+   * mostra o mesmo trecho do arquivo e a duração muda junto; num vídeo, o que vem depois anda junto e as legendas de
+   * dentro dele acompanham a fala.
+   */
+  speed?: number;
   /** Tela Motion 3D: liga ou desliga o 3D da camada (vídeo, título, imagem, forma). */
   threeD?: boolean;
   /** Seguir outra camada 3D ou câmera (null solta). */
@@ -278,6 +285,8 @@ export type NewClipSpec = {
   text?: string;
   mediaId?: string;
   in?: number;
+  /** Vídeo e música: velocidade (0,1 a 10). Sem `duration`, o clipe vai até o fim do arquivo nessa velocidade. */
+  speed?: number;
   style?: Partial<TextStyle>;
   preset?: CaptionPreset;
   /** Forma (kind "shape"): tipo, tamanho, cantos e cor. */
@@ -308,7 +317,8 @@ export type LookSpec = { id: string; amount?: number };
 export type Op =
   | { op: 'addMedia'; media: MediaItem }
   | { op: 'addClip'; clip: NewClipSpec }
-  | { op: 'updateClip'; clipId: string; set: ClipChanges }
+  /** Com `set.speed` num vídeo, o que vem depois anda junto e as legendas de dentro acompanham (ripple: false não mexe). */
+  | { op: 'updateClip'; clipId: string; set: ClipChanges; ripple?: boolean }
   | { op: 'removeClip'; clipId: string }
   | { op: 'setProperty'; clipId: string; prop: string; value: number }
   | {
@@ -434,14 +444,18 @@ const MAX_TEXT = 2000;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isStr = (v: unknown): v is string => typeof v === 'string';
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const speedOk = (v: unknown): v is number => isNum(v) && v >= SPEED_MIN - 1e-9 && v <= SPEED_MAX + 1e-9;
+const SPEED_RANGE_TEXT = `speed vai de ${SPEED_MIN} a ${SPEED_MAX} (0.5 = câmera lenta, 1 = normal, 2 = duas vezes mais rápido).`;
+/** Duração do clipe na velocidade `sp` mostrando o mesmo trecho do arquivo. */
+const speedDuration = (c: Clip, sp: number): number => round((c.duration * speedOf(c)) / sp);
 const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'emphasis', 'emoji', 'counter', 'anchor'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'emphasis', 'emoji', 'counter', 'anchor'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'counter', 'anchor'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'emphasis', 'emoji', 'counter', 'anchor'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'emphasis', 'emoji', 'counter', 'anchor'];
 const MASK_KEYS = ['shape', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color'];
 const SOLID_KEYS = ['depth', 'bevel', 'material'];
@@ -449,7 +463,7 @@ const SOLID_KEYS = ['depth', 'bevel', 'material'];
 const OP_KEYS: Record<Op['op'], string[]> = {
   addMedia: ['media'],
   addClip: ['clip'],
-  updateClip: ['clipId', 'set'],
+  updateClip: ['clipId', 'set', 'ripple'],
   removeClip: ['clipId'],
   setProperty: ['clipId', 'prop', 'value'],
   setKeyframe: ['clipId', 'prop', 't', 'v', 'ease', 'curve', 'group', 'keyframeId'],
@@ -709,7 +723,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateMask(c.kind, c.mask, push);
       if (c.shape !== undefined && c.kind !== 'shape') push('invalid_param', 'shape vale só para kind "shape".');
       if (c.kind === 'image' || c.kind === 'shape' || c.kind === 'camera') {
-        if (c.text !== undefined || c.style !== undefined || c.preset !== undefined || c.in !== undefined) push('invalid_param', `text, style, preset e in não valem para ${c.kind}.`);
+        if (c.text !== undefined || c.style !== undefined || c.preset !== undefined || c.in !== undefined || c.speed !== undefined)
+          push('invalid_param', `text, style, preset, in e speed não valem para ${c.kind}.`);
         if (c.kind === 'image') {
           const m = p.media.find((x) => x.id === c.mediaId);
           if (!m) push('target_not_found', `Mídia "${String(c.mediaId)}" não existe.`);
@@ -724,14 +739,16 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         else if (c.kind === 'audio' && !m.hasAudio) push('invalid_param', `A mídia "${m.id}" não tem som.`);
         else {
           const inn = c.in ?? 0;
-          if (!isNum(inn) || inn < 0 || inn > m.duration - MIN_DURATION) push('out_of_range', `in deve ficar entre 0 e ${(m.duration - MIN_DURATION).toFixed(2)}s.`);
+          const sp = c.speed ?? 1;
+          if (c.speed !== undefined && !speedOk(c.speed)) push('out_of_range', SPEED_RANGE_TEXT);
+          else if (!isNum(inn) || inn < 0 || inn > m.duration - MIN_DURATION) push('out_of_range', `in deve ficar entre 0 e ${(m.duration - MIN_DURATION).toFixed(2)}s.`);
           else {
-            const dur = c.duration ?? m.duration - inn;
-            if (inn + dur > m.duration + 0.05) push('out_of_range', `Trecho além do arquivo (duração ${m.duration.toFixed(2)}s).`);
+            const dur = c.duration ?? (m.duration - inn) / sp;
+            if (inn + dur * sp > m.duration + 0.05) push('out_of_range', `Trecho além do arquivo (duração ${m.duration.toFixed(2)}s${sp !== 1 ? `; em ${speedLabel(sp)} cabem ${((m.duration - inn) / sp).toFixed(2)}s a partir de in` : ''}).`);
           }
         }
       } else {
-        if (c.in !== undefined || c.mediaId !== undefined) push('invalid_param', 'in e mediaId só valem para vídeo e áudio.');
+        if (c.in !== undefined || c.mediaId !== undefined || c.speed !== undefined) push('invalid_param', 'in, speed e mediaId só valem para vídeo e áudio.');
         if (c.text !== undefined && (!isStr(c.text) || c.text.length > MAX_TEXT)) push('invalid_param', `text deve ser um texto (até ${MAX_TEXT} caracteres).`);
         validateStyle(c.style, push);
         if (c.preset !== undefined && (c.kind !== 'caption' || !CAPTION_PRESET_NAMES.includes(c.preset))) push('invalid_param', `preset só vale para legenda: ${PRESET_LIST}.`);
@@ -763,25 +780,34 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       if (ch.name !== undefined && (!isStr(ch.name) || ch.name.length > 200)) push('invalid_param', 'name deve ser um texto.');
       const start = ch.start ?? c.start;
-      const dur = ch.duration ?? c.duration;
+      // Velocidade sem duração: o mesmo trecho do arquivo, então a duração muda junto.
+      const sp = ch.speed !== undefined && isNum(ch.speed) ? normalizeSpeed(ch.speed) : speedOf(c);
+      const dur = ch.duration ?? (ch.speed !== undefined ? speedDuration(c, sp) : c.duration);
       if (!isNum(start) || start < 0) push('out_of_range', 'start deve ser um número ≥ 0.');
       if (!isNum(dur) || dur < MIN_DURATION) push('out_of_range', `duration deve ser ≥ ${MIN_DURATION}s.`);
       if (isMediaClip(c)) {
         if (ch.text !== undefined || ch.style !== undefined || ch.preset !== undefined) push('invalid_param', 'text, style e preset não valem para vídeo nem áudio.');
         const m = p.media.find((x) => x.id === c.mediaId);
         const inn = ch.in ?? c.in;
+        if (ch.speed !== undefined) {
+          if (isFrozen(c)) push('invalid_param', 'O quadro parado não tem velocidade (é sempre o mesmo quadro).');
+          else if (!speedOk(ch.speed)) push('out_of_range', SPEED_RANGE_TEXT);
+        }
         if (!isNum(inn) || inn < 0) push('out_of_range', 'in deve ser um número ≥ 0.');
-        else if (m && isNum(dur) && !isFrozen(c) && inn + dur > m.duration + 0.05) push('out_of_range', `Trecho além do arquivo (duração ${m.duration.toFixed(2)}s).`);
+        else if (m && isNum(dur) && !isFrozen(c) && inn + dur * sp > m.duration + 0.05)
+          push('out_of_range', `Trecho além do arquivo (duração ${m.duration.toFixed(2)}s${sp !== 1 ? `; em ${speedLabel(sp)} cabem ${Math.max(0, (m.duration - inn) / sp).toFixed(2)}s a partir de in` : ''}).`);
         if (ch.muted !== undefined && typeof ch.muted !== 'boolean') push('invalid_param', 'muted deve ser true ou false.');
         for (const k of ['fadeIn', 'fadeOut'] as const) {
           const v = ch[k];
           if (v !== undefined && (!isNum(v) || v < 0 || v > 10)) push('out_of_range', `${k} vai de 0 a 10 s.`);
         }
-        const fi = ch.fadeIn ?? c.fadeIn;
-        const fo = ch.fadeOut ?? c.fadeOut;
+        // Velocidade sem fades: os de agora encolhem junto se não couberem (a aplicação ajusta).
+        const fi = ch.fadeIn ?? (ch.speed !== undefined ? 0 : c.fadeIn);
+        const fo = ch.fadeOut ?? (ch.speed !== undefined ? 0 : c.fadeOut);
         if (isNum(fi) && isNum(fo) && isNum(dur) && fi + fo > dur + EPS) push('out_of_range', 'fadeIn + fadeOut não cabem no pedaço.');
       } else {
-        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined) push('invalid_param', 'in, muted, fadeIn e fadeOut só valem para vídeo e áudio.');
+        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined || ch.speed !== undefined)
+          push('invalid_param', 'in, speed, muted, fadeIn e fadeOut só valem para vídeo e áudio.');
         if ((ch.text !== undefined || ch.style !== undefined) && c.kind !== 'title' && c.kind !== 'caption') push('invalid_param', 'text e style valem só para título e legenda.');
         if (ch.text !== undefined && (!isStr(ch.text) || ch.text.length > MAX_TEXT)) push('invalid_param', `text deve ser um texto (até ${MAX_TEXT} caracteres).`);
         validateStyle(ch.style, push);
@@ -789,6 +815,11 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       validateCaptionExtras(c.kind, ch, push);
       validateTitleExtras(c.kind, ch, push);
+      if (o.ripple !== undefined && typeof o.ripple !== 'boolean') push('invalid_param', 'ripple deve ser true ou false.');
+      if (!e.length) {
+        const locked = lockedTrackError(p, speedRippleOps(p, o));
+        if (locked) push('locked', locked);
+      }
       break;
     }
     case 'removeClip':
@@ -1320,9 +1351,11 @@ export function trimLimits(p: Project, c: Clip, edge: TrimEdge): { min: number; 
   }
   if (isMediaClip(c)) {
     const m = p.media.find((x) => x.id === c.mediaId);
-    const mediaDur = m?.duration ?? c.in + c.duration;
-    if (edge === 'start') return { min: -c.in, max: room };
-    return { min: -room, max: Math.max(0, mediaDur - (c.in + c.duration)) };
+    // As bordas andam na linha do tempo; com velocidade, um segundo da tela gasta `speed` segundos do arquivo.
+    const sp = speedOf(c);
+    const mediaDur = m?.duration ?? sourceEnd(c);
+    if (edge === 'start') return { min: -c.in / sp, max: room };
+    return { min: -room, max: Math.max(0, (mediaDur - sourceEnd(c)) / sp) };
   }
   if (edge === 'start') return { min: -c.start, max: room };
   return { min: -room, max: 3600 };
@@ -1339,6 +1372,19 @@ export function clampTrimDelta(p: Project, c: Clip, edge: TrimEdge, delta: numbe
 }
 
 const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
+
+/**
+ * O ripple de mudar a velocidade de um vídeo (só a velocidade, sem início nem duração na mesma mudança): o que começa
+ * depois do fim dele anda junto e as legendas de dentro dele acompanham. Vazio para música, quadro parado ou com
+ * `ripple: false`.
+ */
+function speedRippleOps(p: Project, o: Extract<Op, { op: 'updateClip' }>): Op[] {
+  const s = o.set;
+  if (o.ripple === false || s.speed === undefined || s.start !== undefined || s.duration !== undefined || !isNum(s.speed)) return [];
+  const c = findClip(p, o.clipId);
+  if (c?.kind !== 'video' || isFrozen(c)) return [];
+  return speedRipple(p, c, Math.max(MIN_DURATION, speedDuration(c, normalizeSpeed(s.speed))));
+}
 
 const ID_PREFIX: Record<ClipKind, string> = { video: 'vid', audio: 'aud', title: 'ttl', caption: 'cap', image: 'img', shape: 'shp', camera: 'cam' };
 
@@ -1445,6 +1491,10 @@ export function expandOp(p: Project, o: Op): Op[] {
       ops.push({ op: 'insertClip', clip });
     }
     return ops;
+  }
+  if (o.op === 'updateClip' && o.set.speed !== undefined && o.ripple !== false) {
+    // Velocidade num vídeo: o que vem depois anda junto (como aparar) e as legendas de dentro acompanham a fala.
+    return [{ ...o, ripple: false }, ...speedRippleOps(p, o)];
   }
   if (o.op === 'trimClip') {
     const c = findClip(p, o.clipId)!;
@@ -1793,15 +1843,17 @@ function applyPrimitive(p: Project, o: Op): void {
       } else if (s.kind === 'video' || s.kind === 'audio') {
         const m = p.media.find((x) => x.id === s.mediaId)!;
         const inn = round(s.in ?? 0);
+        const sp = normalizeSpeed(s.speed ?? 1);
         const mc = {
           ...base,
           name: s.name ?? m.name,
           mediaId: m.id,
           in: inn,
-          duration: round(s.duration ?? m.duration - inn),
+          duration: round(s.duration ?? (m.duration - inn) / sp),
           muted: false,
           fadeIn: 0,
           fadeOut: 0,
+          ...(sp !== 1 ? { speed: sp } : {}),
         };
         clip = s.kind === 'video' ? ({ ...mc, kind: 'video', ...l3d } satisfies VideoClip) : ({ ...mc, kind: 'audio' } satisfies AudioClip);
       } else if (s.kind === 'title') {
@@ -1839,10 +1891,27 @@ function applyPrimitive(p: Project, o: Op): void {
     case 'updateClip': {
       const c = findClip(p, o.clipId)!;
       const s = o.set;
+      // Velocidade: o clipe continua mostrando o mesmo trecho do arquivo, então a duração e os pontos de animação
+      // acompanham; os fades que não cabem mais encolhem junto.
+      if (isMediaClip(c) && s.speed !== undefined) {
+        const sp = normalizeSpeed(s.speed);
+        const ratio = speedOf(c) / sp;
+        const scaled = Math.max(MIN_DURATION, round(c.duration * ratio));
+        retimeKeyframes(c, scaled, ratio);
+        c.duration = scaled;
+        if (sp === 1) delete c.speed;
+        else c.speed = sp;
+        const fades = c.fadeIn + c.fadeOut;
+        if (fades > scaled) {
+          c.fadeIn = round((c.fadeIn * scaled) / fades);
+          c.fadeOut = round((c.fadeOut * scaled) / fades);
+        }
+      }
       // Tempos no milissegundo (a validação confere os valores recebidos).
       const newDur = s.duration !== undefined ? round(s.duration) : c.duration;
       const newIn = isMediaClip(c) && s.in !== undefined ? round(s.in) : undefined;
-      const shift = isMediaClip(c) && newIn !== undefined ? -(newIn - c.in) : 0;
+      // O conteúdo anda na tela 1/speed segundos para cada segundo do arquivo.
+      const shift = isMediaClip(c) && newIn !== undefined ? -(newIn - c.in) / speedOf(c) : 0;
       remapKeyframes(c, newDur, shift);
       if (s.name !== undefined) c.name = s.name;
       if (s.start !== undefined) c.start = round(s.start);
@@ -1901,7 +1970,8 @@ function applyPrimitive(p: Project, o: Op): void {
       c.duration = nd;
       // O quadro parado não anda no arquivo: o mesmo quadro continua.
       if (isFrozen(c)) return;
-      if (isMediaClip(c)) c.in = round(c.in + d);
+      // Com velocidade, cada segundo da tela é `speed` segundos do arquivo.
+      if (isMediaClip(c)) c.in = Math.max(0, round(c.in + d * speedOf(c)));
       else c.start = round(c.start + d);
       return;
     }
@@ -1917,8 +1987,9 @@ function applyPrimitive(p: Project, o: Op): void {
       piece.start = round(c.start + L);
       piece.duration = R;
       piece.props = right;
-      // in = c.in + L, sem arredondar: o arquivo continua exatamente onde o original para. O quadro parado fica no mesmo quadro.
-      if (isMediaClip(piece) && !isFrozen(piece)) piece.in += L;
+      // in = c.in + L × velocidade, sem arredondar: o arquivo continua exatamente onde o original para. O quadro parado
+      // fica no mesmo quadro.
+      if (isMediaClip(piece) && !isFrozen(piece)) piece.in += L * speedOf(piece);
       // O som entra aos poucos no começo do primeiro pedaço e sai aos poucos no fim do último.
       if (isMediaClip(piece) && isMediaClip(c)) {
         piece.fadeIn = 0;
@@ -1956,8 +2027,10 @@ function applyPrimitive(p: Project, o: Op): void {
       f.duration = round(o.duration);
       // O quadro do instante t (um quadro parado de um quadro parado é o mesmo quadro), preso ao arquivo.
       const m = p.media.find((x) => x.id === c.mediaId);
-      f.in = isFrozen(c) ? c.in : Math.min(c.in + o.t, m ? Math.max(0, m.duration - 1 / p.settings.fps) : Infinity);
+      f.in = isFrozen(c) ? c.in : Math.min(toSource(c, c.start + o.t), m ? Math.max(0, m.duration - 1 / p.settings.fps) : Infinity);
       f.freeze = true;
+      // O quadro parado não anda no arquivo: sem velocidade.
+      delete f.speed;
       f.muted = true;
       f.fadeIn = 0;
       f.fadeOut = 0;
@@ -2214,6 +2287,7 @@ export function describeOp(o: Op): string {
       if (o.set.solid !== undefined) return 'Volume 3D';
       if (o.set.shape !== undefined) return 'Editar forma';
       if (o.set.mask !== undefined) return o.set.mask === null ? 'Tirar a máscara' : 'Máscara';
+      if (o.set.speed !== undefined && isNum(o.set.speed)) return `Velocidade ${speedLabel(normalizeSpeed(o.set.speed))}`;
       return 'Editar clipe';
     case 'trimClip':
       return o.edge === 'start' ? 'Aparar início' : 'Aparar fim';

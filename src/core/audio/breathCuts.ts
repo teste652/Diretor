@@ -8,6 +8,7 @@ import type { Project, VideoClip } from '../model';
 import type { TimeRange } from '../ripple';
 import { type AudioMark, KEEP_AFTER, KEEP_BEFORE, type MarkKind } from './breaths';
 import { voiceClips } from './plan';
+import { sourceEnd, toTimeline } from '../speed';
 
 export interface BreathItem {
   /** Estável entre análises: o arquivo e o começo do vão nele. */
@@ -39,9 +40,10 @@ export function breathItems(p: Project, marks: Map<string, AudioMark[]>): Breath
     const path = media.get(c.mediaId)?.path;
     const list = path ? marks.get(path) : undefined;
     if (!path || !list) continue;
-    const tl = (s: number) => c.start + (s - c.in);
+    const tl = (s: number) => toTimeline(c, s);
+    const end = sourceEnd(c);
     for (const m of list) {
-      if (m.s < c.in - 1e-6 || m.e > c.in + c.duration + 1e-6) continue;
+      if (m.s < c.in - 1e-6 || m.e > end + 1e-6) continue;
       const a = Math.ceil((tl(m.s + KEEP_AFTER) - 1e-6) * fps) / fps;
       const b = Math.floor((tl(m.e - KEEP_BEFORE) + 1e-6) * fps) / fps;
       if (b - a < 2 / fps - 1e-6) continue;

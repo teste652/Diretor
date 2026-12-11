@@ -4,6 +4,8 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Velocidade do clipe:** câmera lenta e acelerado em Propriedades, com atalhos de 0,25× a 4× e qualquer valor de 0,1× a 10×. A duração muda junto, o que vem depois anda junto e as legendas de dentro do vídeo acompanham a fala. A prévia, a exportação, a onda do som, as miniaturas, o rastreio e os cortes usam a mesma conta. O som acompanha sem mudar o tom da voz, e o painel avisa quando ele fica estranho (abaixo de 0,5× ou acima de 2×). A IA também muda a velocidade pelo chat.
+- **J, K e L como no Premiere:** L de novo acelera a prévia (2×, 4×, 8×), J toca ao contrário e K para. A velocidade aparece na barra da prévia e funciona também em tela cheia. O projeto e a exportação não mudam.
 - A timeline usa Montserrat, cores por tipo de clipe, miniaturas nos vídeos e contorno mais nítido na seleção. Os keyframes ficam no centro da altura dos clipes animados.
 - O botão **+** na miniatura de cada imagem ou vídeo adiciona a mídia à timeline em um clique. O clique na miniatura abre a prévia da mídia.
 - O botão de tela cheia na prévia e a tecla **F** ampliam a reprodução. Use a barra de tempo, os botões de salto de 10 segundos ou as setas. **Esc** ou **S** volta ao editor. O atalho para congelar um quadro agora é **Shift+F**.

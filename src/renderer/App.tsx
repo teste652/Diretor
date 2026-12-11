@@ -18,7 +18,7 @@ import { exportQueue, useExportQueue } from './exportQueue';
 import { MediaPage } from './MediaPage';
 import { LeftPanel, importPaths } from './MediaPanel';
 import { PAGES, pages, usePage } from './pages';
-import { compareCompositors, Preview, previewPool, previewSettled, previewState, togglePlay } from './Preview';
+import { compareCompositors, Preview, previewPool, previewSettled, previewState, shuttle, togglePlay } from './Preview';
 import { isPreviewFullscreen } from './FullscreenPreview';
 import { renderCache } from './renderCache';
 import { marks, playback, session, setCompare, useSeamSelection, useSession } from './store';
@@ -109,10 +109,11 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   if (key === 'w') return trimToPlayhead('end'), true;
   // T: a galeria de títulos prontos (de novo fecha).
   if (key === 't') return titleGallery.toggle(), true;
-  // J, K e L: voltar 1 s, pausar e tocar.
-  if (key === 'k') return playback.get().playing && playback.set({ playing: false }), true;
-  if (key === 'l') return !playback.get().playing && togglePlay(), true;
-  if (key === 'j') return playback.get().playing && playback.set({ playing: false }), nudge(-1), true;
+  // J, K e L (como no Premiere e no Resolve): L toca e, de novo, acelera a prévia (2×, 4×, 8×); J toca ao contrário
+  // (de novo, mais rápido para trás); K para. Pela posição da tecla, como o Alt+K.
+  if (e.code === 'KeyK') return shuttle(0), true;
+  if (e.code === 'KeyL') return shuttle(1), true;
+  if (e.code === 'KeyJ') return shuttle(-1), true;
   return false;
 }
 

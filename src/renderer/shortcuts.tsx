@@ -50,7 +50,11 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
     title: 'Tocar e andar',
     items: [
       { keys: ['Espaço'], label: 'Tocar / pausar' },
-      { keys: ['L', 'K', 'J'], label: 'Tocar, parar, voltar' },
+      {
+        keys: ['L', 'K', 'J'],
+        label: 'Tocar, parar, ao contrário',
+        tip: 'L de novo acelera a prévia (2×, 4×, 8×) e J de novo volta mais rápido. Só a conferida muda: o vídeo exportado fica igual. K ou Espaço param.',
+      },
       { keys: ['←', '→'], label: 'Um quadro' },
       { keys: ['Shift+←', 'Shift+→'], label: 'Um segundo' },
       { keys: ['F'], label: 'Prévia em tela cheia', tip: 'Em tela cheia, as setas pulam 10 segundos. Esc ou S sai da tela cheia.' },

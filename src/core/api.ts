@@ -27,6 +27,8 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
     if (c.muted) out.muted = true;
     if (c.fadeIn) out.fadeIn = r3(c.fadeIn);
     if (c.fadeOut) out.fadeOut = r3(c.fadeOut);
+    // Velocidade (sem o campo, 1×): o clipe mostra dur × speed segundos do arquivo a partir de in.
+    if (c.speed && c.speed !== 1) out.speed = c.speed;
     // Cor que não é propriedade: o look (pronto ou LUT) e as curvas.
     if (c.kind === 'video' && c.color) out.color = c.color;
     // Transição na emenda do fim (com o vídeo que começa onde este termina).

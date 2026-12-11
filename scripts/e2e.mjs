@@ -3455,6 +3455,131 @@ await ev(() => {
 });
 dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
 
+// ---------- Velocidade do clipe (câmera lenta e acelerado) e J/K/L acelerando a prévia ----------
+// O vídeo do contador sozinho: 2× pelo painel mostra o quadro 2n do original no quadro n, na prévia e no MP4, com som
+// (esticado sem mudar o tom); 0,5× alonga; J, K e L tocam a conferida mais rápido e ao contrário.
+{
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.playback.seek(0);
+  });
+  await ev((f) => window.__diretor.importPaths([f]), src);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  const spFrom = results.length;
+  const vid = () => ev(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video'));
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.setSelection({ clipIds: [s.project.clips.find((c) => c.kind === 'video').id] });
+  });
+  await page.waitForSelector('[data-testid=clip-speed-2]', { timeout: 5000 });
+  await page.click('[data-testid=clip-speed-2]');
+  await page.waitForFunction(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video')?.speed === 2);
+  const v2 = await vid();
+  const tag = await ev(() => document.querySelector('[data-testid=clip-speed-tag]')?.textContent ?? '');
+  const field = await ev(() => document.querySelector('[data-testid=clip-speed]')?.value ?? '');
+  check('Velocidade 2× pelo painel: o vídeo de 6 s vira 3 s e a linha do tempo mostra "2×"', v2.duration === 3 && v2.in === 0 && tag === '2×' && field === '2', JSON.stringify({ dur: v2.duration, tag, field }));
+  await shot('velocidade-1-painel-2x');
+  // Prévia parada = quadro 2n do original.
+  for (const [f, n] of [[15, 30], [45, 90], [75, 150]]) {
+    await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
+    await settled();
+    const prevPng = join(out, `velocidade-previa-q${f}.png`);
+    writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+    const pv = [n - 1, n, n + 1].map((k) => psnr(prevPng, srcPng(k), COUNTER));
+    check(`2×, prévia no quadro ${f} = quadro ${n} do original`, best(pv), pv.map((v) => v.toFixed(0)).join('/'));
+  }
+  const speedMp4 = join(out, 'velocidade-2x.mp4');
+  const spExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), speedMp4);
+  check('exporta o MP4 a 2×', spExp.ok, spExp.error ?? '');
+  if (spExp.ok) {
+    const probe = spawnSync(FFMPEG, ['-hide_banner', '-i', speedMp4], { encoding: 'utf8' }).stderr;
+    const dur = /Duration: (\d+):(\d+):([\d.]+)/.exec(probe);
+    const secs = dur ? Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]) : NaN;
+    for (const [f, n] of [[15, 30], [45, 90], [75, 150]]) {
+      const expPng = join(out, `velocidade-export-q${f}.png`);
+      frameOf(speedMp4, f, expPng);
+      const ex = [n - 1, n, n + 1].map((k) => psnr(expPng, srcPng(k), COUNTER));
+      check(`2×, MP4 no quadro ${f} = quadro ${n} do original`, best(ex), ex.map((v) => v.toFixed(0)).join('/'));
+    }
+    // O som acompanha (3 s, com o seno de 330 Hz: o tom não muda, então a frequência dominante continua a mesma).
+    const rms = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', speedMp4, '-af', 'atrim=start=0.3:end=2.7,astats=measure_overall=RMS_level:measure_perchannel=none', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+    const level = Number(/RMS level dB:\s*(\S+)/.exec(rms)?.[1] ?? NaN);
+    const pcm = spawnSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-i', speedMp4, '-af', 'atrim=start=0.5:end=2.5', '-ac', '1', '-ar', '48000', '-f', 's16le', '-'], { maxBuffer: 64 * 1024 * 1024 }).stdout;
+    const samples = new Int16Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 2));
+    let crossings = 0;
+    for (let i = 1; i < samples.length; i++) if ((samples[i - 1] < 0) !== (samples[i] < 0)) crossings++;
+    const hz = crossings / 2 / (samples.length / 48000);
+    check('2×, o MP4 tem 3 s e o som acompanha sem mudar o tom (330 Hz)', Math.abs(secs - 3) < 0.1 && level > -40 && Math.abs(hz - 330) < 25, `${secs.toFixed(2)} s · ${level} dB · ${hz.toFixed(0)} Hz`);
+  }
+  dropIfOk(speedMp4, results.slice(spFrom).every((r) => r.ok));
+  // Tocando a 2×, a prévia anda o vídeo dobrado (o tempo da linha do tempo continua o do projeto).
+  await ev(() => window.__diretor.playback.seek(0));
+  await settled();
+  await keyAt('Space');
+  await page.waitForFunction(() => window.__diretor.playback.get().time > 1.2, null, { timeout: 10_000 }).catch(() => null);
+  await keyAt('Space');
+  await settled();
+  const playT = await ev(() => window.__diretor.playback.get().time);
+  const playPng = join(out, 'velocidade-tocando.png');
+  writeFileSync(playPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+  const nPlay = Math.round(playT * 30) * 2;
+  const pp = [nPlay - 1, nPlay, nPlay + 1].map((k) => psnr(playPng, srcPng(Math.min(179, k)), COUNTER));
+  check('2×, depois de tocar e parar, a prévia mostra o quadro 2n do original', playT > 1.2 && playT < 3 && best(pp), `${playT.toFixed(2)} s · ${pp.map((v) => v.toFixed(0)).join('/')}`);
+  // 0,5×: o mesmo trecho em 12 s; o quadro 60 mostra o 30 do original.
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.setSelection({ clipIds: [s.project.clips.find((c) => c.kind === 'video').id] });
+  });
+  await page.click('[data-testid=clip-speed-0_5]');
+  await page.waitForFunction(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video')?.speed === 0.5);
+  const vHalf = await vid();
+  await ev(() => window.__diretor.playback.seek(2));
+  await settled();
+  const halfPng = join(out, 'velocidade-meio-q60.png');
+  writeFileSync(halfPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+  const ph = [29, 30, 31].map((k) => psnr(halfPng, srcPng(k), COUNTER));
+  check('0,5× (câmera lenta): o vídeo vira 12 s e o quadro 60 mostra o 30 do original', vHalf.duration === 12 && best(ph), `${vHalf.duration} s · ${ph.map((v) => v.toFixed(0)).join('/')}`);
+  await shot('velocidade-2-camera-lenta');
+  // J, K e L: L toca, L de novo dobra (o "2×" aparece na barra), J toca ao contrário, K para e volta a 1×.
+  await keyAt('Escape', 4);
+  await settled();
+  await keyAt('l');
+  const l1 = await ev(() => window.__diretor.playback.get());
+  await keyAt('l');
+  await page.waitForTimeout(150);
+  const l2 = await ev(() => ({ ...window.__diretor.playback.get(), badge: document.querySelector('[data-testid=shuttle-rate]')?.textContent ?? '' }));
+  const tA = await ev(() => window.__diretor.playback.get().time);
+  await page.waitForTimeout(500);
+  const tB = await ev(() => window.__diretor.playback.get().time);
+  await shot('velocidade-3-previa-2x');
+  await keyAt('k');
+  const k1 = await ev(() => window.__diretor.playback.get());
+  await keyAt('j');
+  await page.waitForTimeout(150);
+  const j1 = await ev(() => ({ ...window.__diretor.playback.get(), badge: document.querySelector('[data-testid=shuttle-rate]')?.textContent ?? '' }));
+  const jA = await ev(() => window.__diretor.playback.get().time);
+  await page.waitForTimeout(500);
+  const jB = await ev(() => window.__diretor.playback.get().time);
+  await keyAt('k');
+  const k2 = await ev(() => window.__diretor.playback.get());
+  check(
+    'L toca, L de novo acelera para 2× (aparece na barra), K para e volta a 1×',
+    l1.playing && l1.rate === 1 && l2.playing && l2.rate === 2 && l2.badge === '2×' && tB - tA > 0.6 && !k1.playing && k1.rate === 1,
+    JSON.stringify({ l1: l1.rate, l2: l2.rate, badge: l2.badge, andou: +(tB - tA).toFixed(2), k1 }),
+  );
+  check('J toca ao contrário (a agulha volta) e K para', j1.playing && j1.rate === -1 && j1.badge === '◀ 1×' && jB < jA && !k2.playing, JSON.stringify({ rate: j1.rate, badge: j1.badge, voltou: +(jA - jB).toFixed(2) }));
+  await ev(() => {
+    window.__diretor.session.dirty = false;
+  });
+}
+
 // ---------- Fontes e modelos de legenda (tela Editar): fontes embutidas, galeria, Em todas, prévia × MP4 e placa ----------
 {
 await ev(() => {

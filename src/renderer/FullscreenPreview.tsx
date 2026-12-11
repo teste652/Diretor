@@ -11,7 +11,7 @@ export function isPreviewFullscreen(): boolean {
   return document.fullscreenElement?.matches('.preview') ?? false;
 }
 
-export function usePreviewFullscreen(togglePlayback: () => void, jump: (delta: number) => void) {
+export function usePreviewFullscreen(togglePlayback: () => void, jump: (delta: number) => void, shuttle?: (dir: 1 | -1 | 0) => void) {
   const panel = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const pending = useRef(false);
@@ -65,6 +65,8 @@ export function usePreviewFullscreen(togglePlayback: () => void, jump: (delta: n
       if (key === 'escape' || key === 's') exit();
       else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') jump(e.key === 'ArrowLeft' ? -JUMP_SECONDS : JUMP_SECONDS);
       else if (e.code === 'Space' && !(e.target instanceof HTMLElement && e.target.closest('button, input'))) togglePlayback();
+      // J, K e L também em tela cheia: ao contrário, parar e acelerar.
+      else if (shuttle && (e.code === 'KeyJ' || e.code === 'KeyK' || e.code === 'KeyL')) shuttle(e.code === 'KeyL' ? 1 : e.code === 'KeyJ' ? -1 : 0);
       else return;
       // Em tela cheia, Escape sai da prévia antes de chegar ao vídeo de Mídia.
       e.preventDefault();
@@ -72,7 +74,7 @@ export function usePreviewFullscreen(togglePlayback: () => void, jump: (delta: n
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [enter, exit, jump, togglePlayback]);
+  }, [enter, exit, jump, togglePlayback, shuttle]);
 
   return { panel, fullscreen, enter, exit };
 }
@@ -97,13 +99,15 @@ interface FullscreenTransportProps {
   end: number;
   fps: number;
   playing: boolean;
+  /** Velocidade da prévia tocando (J e L); 1 = normal. */
+  rate?: number;
   seek: (time: number) => void;
   togglePlayback: () => void;
   jump: (delta: number) => void;
   exit: () => void;
 }
 
-export function FullscreenTransport({ time, duration, end, fps, playing, seek, togglePlayback, jump, exit }: FullscreenTransportProps) {
+export function FullscreenTransport({ time, duration, end, fps, playing, rate = 1, seek, togglePlayback, jump, exit }: FullscreenTransportProps) {
   const playLabel = playing ? 'Pausar (Espaço)' : 'Reproduzir (Espaço)';
   return (
     <div className="fullscreen-transport" aria-label="Controles da prévia em tela cheia">
@@ -120,6 +124,12 @@ export function FullscreenTransport({ time, duration, end, fps, playing, seek, t
             <button type="button" className="btn ghost fullscreen-skip" title="Avançar 10 segundos (→)"
               aria-label="Avançar 10 segundos" data-testid="preview-fullscreen-forward" onClick={() => jump(JUMP_SECONDS)}>+10 s</button>
             <span className="time" aria-label="Tempo atual e duração">{fmtTime(time, fps)} / {fmtTime(duration, fps)}</span>
+            {playing && rate !== 1 && (
+              <span className="badge shuttle-rate" title="Velocidade da prévia (L acelera, J toca ao contrário, K para)" data-testid="preview-fullscreen-rate">
+                {rate < 0 ? '◀ ' : ''}
+                {Math.abs(rate)}×
+              </span>
+            )}
           </div>
         </>
       )}

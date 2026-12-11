@@ -5,6 +5,7 @@
 // som de teste e descontado, para a fala continuar em cima da boca.
 
 import { type ChildProcess, spawn } from 'node:child_process';
+import { splitTempo } from '../core/speed';
 
 const SR = 48000;
 
@@ -67,15 +68,21 @@ export function fxLatency(ff: string, chain: string): Promise<number> {
   return p;
 }
 
-/** Argumentos que processam o PCM `input` com a cadeia, descontando o atraso. */
+/**
+ * Argumentos que processam o PCM `input` com a cadeia, descontando o atraso. A velocidade (os atempo do fim da cadeia)
+ * entra depois do desconto: o atraso é medido só na parte da Voz recomendada, e o som esticado começa no mesmo ponto.
+ */
 export function fxArgs(input: string, chain: string, latency: number): string[] {
-  const af = latency > 0 ? `apad=pad_len=${latency},${chain},atrim=start_sample=${latency}` : chain;
+  const { base, tempo } = splitTempo(chain);
+  const voice = base ? (latency > 0 ? `apad=pad_len=${latency},${base},atrim=start_sample=${latency}` : base) : null;
+  const af = [voice, tempo].filter(Boolean).join(',');
   return ['-hide_banner', '-nostdin', '-loglevel', 'error', '-f', 's16le', '-ar', '48000', '-ac', '2', '-i', input, '-af', af, '-f', 's16le', '-y'];
 }
 
 /** Processa e grava em `out` (o chamador cuida do nome temporário). `onProc` recebe o processo (para cancelar). */
 export async function processFx(ff: string, input: string, chain: string, out: string, onProc?: (p: ChildProcess) => void): Promise<void> {
-  const latency = await fxLatency(ff, chain);
+  const { base } = splitTempo(chain);
+  const latency = base ? await fxLatency(ff, base) : 0;
   await new Promise<void>((resolve, reject) => {
     const p = spawn(ff, [...fxArgs(input, chain, latency), out], { windowsHide: true });
     onProc?.(p);

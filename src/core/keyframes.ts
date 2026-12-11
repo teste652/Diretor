@@ -36,6 +36,34 @@ export function remapKeyframes(c: Clip, newDur: number, contentShift: number, on
   }
 }
 
+/**
+ * Velocidade nova do clipe: o conteúdo andou `ratio` vezes (2× → 1× dá ratio 2; o clipe ficou com `newDur`). Os
+ * pontos acompanham o conteúdo (o tempo vezes `ratio`), como o volume de um trecho ou o caminho do rastreio. As
+ * animações de entrada e de saída (grupos presos ao começo ou ao fim) mantêm a duração delas na tela: a entrada fica
+ * no começo, a saída anda com o fim. Um grupo do clipe inteiro estica junto.
+ */
+export function retimeKeyframes(c: Clip, newDur: number, ratio: number): void {
+  const D = c.duration;
+  if (Math.abs(ratio - 1) < EPS && Math.abs(newDur - D) < EPS) return;
+  const groups = new Map(keyframeGroups(c).map((g) => [g.group, g]));
+  const snap = (t: number) => (Math.abs(t) < SAME_T ? 0 : Math.abs(t - newDur) < SAME_T ? newDur : round(t));
+  for (const ap of Object.values(c.props)) {
+    if (!ap.keyframes.length) continue;
+    const mapped = ap.keyframes.map((k) => {
+      const g = k.group && k.group !== 'rastreio' ? groups.get(k.group) : undefined;
+      const atStart = !!g && g.start <= SAME_T;
+      const atEnd = !!g && g.end >= D - SAME_T;
+      let t: number;
+      if (atStart && atEnd) t = D > SAME_T ? (k.t / D) * newDur : k.t;
+      else if (atEnd) t = k.t + (newDur - D);
+      else if (atStart) t = k.t;
+      else t = k.t * ratio;
+      return { ...k, t: snap(t) };
+    });
+    ap.keyframes = clampKeyframes(mapped, newDur, ap.value);
+  }
+}
+
 export function clampKeyframes(kfs: Keyframe[], dur: number, value: number): Keyframe[] {
   const sorted = sortedKeyframes(kfs);
   const inside: Keyframe[] = [];

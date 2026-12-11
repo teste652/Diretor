@@ -428,6 +428,14 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .transport { flex-wrap: wrap; row-gap: 4px; }
 .transport > .btn { flex: none; }
 .transport .frame-no { white-space: nowrap; margin: 0; }
+/* Velocidade do clipe (painel): o número e os atalhos 0,25× a 4×. */
+.speed-row .input { width: 76px; }
+.speed-row .speed-unit { margin: 0; }
+.speed-presets { display: flex; flex-wrap: wrap; gap: 5px; margin: -2px 0 8px 104px; }
+.speed-presets .chip-btn { height: 24px; padding: 0 8px; font-variant-numeric: tabular-nums; }
+.speed-warn { margin: -2px 0 8px 104px; }
+/* Velocidade da prévia (J e L): 2×, ◀ 1×... */
+.shuttle-rate { flex: none; font-variant-numeric: tabular-nums; }
 .transport-right { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
 @container (max-width: 780px) {
   .mini-field > span { display: none; }

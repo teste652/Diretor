@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { type MediaItem, type Project, type VideoClip, findClip } from '../core/model';
 import { maskAt } from '../core/mask';
 import { type TrackData, trackStore } from '../core/tracking';
+import { sourceEnd, toSource, toTimeline } from '../core/speed';
 
 export type TrackState = 'running' | 'done' | 'error' | 'cancelled';
 
@@ -114,9 +115,9 @@ export const tracking = {
     if (!r) return { error: region ? 'A região está fora do vídeo.' : 'Ponha a máscara em volta do objeto (num quadro em que ele aparece) para rastrear.' };
     const fps = p.settings.fps;
     // No quadro exato do arquivo (o mesmo que a prévia mostra).
-    const t0 = r4(Math.round((c.in + (at - c.start)) * fps) / fps);
+    const t0 = r4(Math.round(toSource(c, at) * fps) / fps);
     const from = r4(c.in);
-    const to = r4(c.in + c.duration);
+    const to = r4(sourceEnd(c));
     const key = JSON.stringify([media.path, t0, from, to, r.x, r.y, r.w, r.h, fps]);
     const same = [...jobs.values()].find((j) => j.key === key && j.clipId === clipId && (j.state === 'running' || j.state === 'done'));
     if (same) {
@@ -168,8 +169,8 @@ export const tracking = {
 export function coveredRange(c: VideoClip, tr: TrackData): { start: number; end: number } | null {
   const s = tr.samples;
   if (!s.length) return null;
-  const a = Math.max(c.start, c.start + (s[0].t - c.in));
-  const b = Math.min(c.start + c.duration, c.start + (s[s.length - 1].t - c.in));
+  const a = Math.max(c.start, toTimeline(c, s[0].t));
+  const b = Math.min(c.start + c.duration, toTimeline(c, s[s.length - 1].t));
   return b > a ? { start: a, end: b } : null;
 }
 

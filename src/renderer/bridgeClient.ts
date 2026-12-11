@@ -13,6 +13,7 @@ import { type MediaItem, newId } from '../core/model';
 import { imagePool } from './images';
 import { inspectReferenceVideo } from './mediaReference';
 import { makeVisualReference, previewVisualEdit } from './visualReference';
+import { toTimeline } from '../core/speed';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
 export const bridgeStats = { lastCallAt: 0, lastDesktopCallAt: 0 };
@@ -62,7 +63,7 @@ async function trackForChat(params: Record<string, unknown>): Promise<unknown> {
   if (!v || v.kind !== 'video') return { error: 'not_found', message: 'O vídeo do rastreio saiu do projeto.' };
   const tr = job.track;
   const range = coveredRange(v, tr);
-  const toTl = (src: number) => r2(v.start + (src - v.in));
+  const toTl = (src: number) => r2(toTimeline(v, src));
   // Até 12 pontos do caminho: "tempo:x,y" (tempo da linha do tempo; x e y em % do quadro do vídeo).
   const step = Math.max(1, Math.ceil(tr.samples.length / 12));
   const path = tr.samples.filter((_, i) => i % step === 0 || i === tr.samples.length - 1).map((s) => `${toTl(s.t)}:${r2(s.x * 100)},${r2(s.y * 100)}`);

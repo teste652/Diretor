@@ -9,6 +9,7 @@ import { cameraAt, insideQuad, projectedQuad, type Scene3D, sceneAt, worldMatrix
 import { fillMaskAlpha, type MaskGeom, maskAt, maskImageSize, maskKey } from './mask';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
+import { toSource } from './speed';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -95,9 +96,8 @@ export function isActiveAt(c: Clip, t: number): boolean {
 
 /** Tempo no arquivo original para o tempo `t` da linha do tempo. */
 export function sourceTime(c: VideoClip, t: number): number {
-  // Quadro parado: sempre o mesmo quadro.
-  if (c.freeze) return c.in;
-  return c.in + (t - c.start);
+  // Quadro parado: sempre o mesmo quadro. Com velocidade, o arquivo anda `speed` segundos por segundo.
+  return toSource(c, t);
 }
 
 /** Cada vídeo que precisa de quadro no instante `t` (os dois de uma transição também) e o ponto do arquivo dele. */

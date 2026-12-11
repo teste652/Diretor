@@ -11,8 +11,30 @@ const rememberVideo = (video: HTMLVideoElement | null) => { sourceVideo = video;
 
 export function toggleSourceVideo(): boolean {
   if (!sourceVideo) return !!sourcePreview.get();
-  if (sourceVideo.paused) void sourceVideo.play().catch(() => showToast('Não consegui reproduzir esta mídia.', true));
-  else sourceVideo.pause();
+  if (sourceVideo.paused) {
+    sourceVideo.playbackRate = 1;
+    void sourceVideo.play().catch(() => showToast('Não consegui reproduzir esta mídia.', true));
+  } else sourceVideo.pause();
+  return true;
+}
+
+/**
+ * J e L no vídeo da Mídia aberto na prévia: L toca e, de novo, dobra a velocidade (até 8×); J volta 1 s (o vídeo do
+ * navegador não toca para trás); K pausa. Devolve false sem vídeo da Mídia aberto.
+ */
+export function shuttleSourceVideo(dir: 1 | -1 | 0): boolean {
+  if (!sourceVideo) return !!sourcePreview.get();
+  if (dir === 0) {
+    sourceVideo.pause();
+    sourceVideo.playbackRate = 1;
+  } else if (dir < 0) {
+    sourceVideo.pause();
+    sourceVideo.playbackRate = 1;
+    seekSourceVideo(-1, true);
+  } else if (sourceVideo.paused) {
+    sourceVideo.playbackRate = 1;
+    void sourceVideo.play().catch(() => showToast('Não consegui reproduzir esta mídia.', true));
+  } else sourceVideo.playbackRate = Math.min(8, sourceVideo.playbackRate * 2);
   return true;
 }
 

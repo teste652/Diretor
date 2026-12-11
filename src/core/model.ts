@@ -7,6 +7,7 @@ import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
 import { type ClipMask, normalizeMask } from './mask';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
+import { normalizeSpeed } from './speed';
 
 /**
  * Suavização (curva) de um trecho de animação. Mola passa um pouco do ponto e volta; Pulo quica no fim;
@@ -142,6 +143,11 @@ interface MediaClipBase extends ClipBase {
   /** Som entrando e saindo aos poucos (s), no começo e no fim do pedaço. */
   fadeIn: number;
   fadeOut: number;
+  /**
+   * Velocidade (src/core/speed.ts): 0,5 = câmera lenta, 2 = duas vezes mais rápido. Sem o campo, 1×. O clipe mostra
+   * `duration × speed` segundos do arquivo, a partir de `in`; o som acompanha sem mudar o tom.
+   */
+  speed?: number;
 }
 
 /** Ponto de uma curva de cor: [entrada, saída], de 0 a 1. */
@@ -695,7 +701,17 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   if (kind === 'video' || kind === 'audio') {
     if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);
     const fade = (v: unknown) => Math.min(duration / 2, Math.max(0, num(v, 0)));
-    const mc = { ...base, mediaId: c.mediaId as string, in: Math.max(0, num(c.in, 0)), muted: c.muted === true, fadeIn: fade(c.fadeIn), fadeOut: fade(c.fadeOut) };
+    // Velocidade só fora de 1× (um projeto antigo fica igual); o quadro parado não anda no arquivo.
+    const speed = c.freeze === true && kind === 'video' ? 1 : normalizeSpeed(c.speed ?? 1);
+    const mc = {
+      ...base,
+      mediaId: c.mediaId as string,
+      in: Math.max(0, num(c.in, 0)),
+      muted: c.muted === true,
+      fadeIn: fade(c.fadeIn),
+      fadeOut: fade(c.fadeOut),
+      ...(speed !== 1 ? { speed } : {}),
+    };
     if (kind === 'audio') return { ...mc, kind } satisfies AudioClip;
     const color = normalizeColor(c.color);
     const tr = normalizeTransition(c.transitionOut);

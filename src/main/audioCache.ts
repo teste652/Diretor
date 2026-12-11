@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path';
 import { PeakBuilder, pcmDecodeArgs, WAVEFORM_VERSION } from '../core/waveform';
 import { fxKey, sourceOf } from '../core/audio/voice';
 import { processFx } from './audioFx';
+import { splitTempo } from '../core/speed';
 import { ANALYSIS_VERSION, type AudioAnalysis, BreathAnalyzer } from '../core/audio/breaths';
 import { createReadStream } from 'node:fs';
 
@@ -191,7 +192,8 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
           fxStatus.set(source, { ...job, state: 'ready' });
         } catch (e) {
           rmSync(part, { force: true });
-          if (!stopped) fxStatus.set(source, { ...job, state: 'failed', error: `Voz recomendada: ${e instanceof Error ? e.message : String(e)}` });
+          const what = splitTempo(job.chain).base ? 'Voz recomendada' : 'Som na velocidade do clipe';
+          if (!stopped) fxStatus.set(source, { ...job, state: 'failed', error: `${what}: ${e instanceof Error ? e.message : String(e)}` });
         } finally {
           busy = false;
           running = null;

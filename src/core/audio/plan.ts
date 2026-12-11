@@ -7,6 +7,7 @@ import { type AnimProp, type MediaClip, type Project, DEFAULT_AUDIO, DEFAULT_DUC
 import { SAMPLE_RATE } from '../time';
 import { transitionSpans } from '../transitions';
 import { sourceOf, voiceChain } from './voice';
+import { sourceEnd, speedOf, tempoFilter, toTimeline } from '../speed';
 
 /** Borda sem vizinho (começo ou fim de som ao lado do silêncio): rampa curtinha contra estalo. */
 export const EDGE_FADE_FRAMES = Math.round(0.003 * SAMPLE_RATE);
@@ -40,8 +41,13 @@ export interface PlanSegment {
   duck: DuckEnv | null;
   /** Arquivo de onde vem o som. */
   path: string;
-  /** Cadeia da Voz recomendada aplicada a este som (null: o som original). */
+  /**
+   * Cadeia do ffmpeg aplicada a este som (null: o som original): a Voz recomendada e, com velocidade, o atempo no fim
+   * (o som esticado sem mudar o tom, feito uma vez em segundo plano).
+   */
   fx: string | null;
+  /** Velocidade do clipe (1 = normal). Com outra, `src0` conta amostras do som já esticado (o arquivo de `source`). */
+  speed: number;
   /** O que o leitor de PCM lê: o caminho, ou o caminho com a cadeia (o som processado). */
   source: string;
   /** Começo do pedaço na linha do tempo e no arquivo, e o tamanho (amostras). */
@@ -110,10 +116,10 @@ export function speechOnTimeline(p: Project, speech: SpeechMap): [number, number
     if (silent(c.props.volume)) continue;
     const list = speech.get(media.get(c.mediaId)!) ?? [];
     const lo = c.in;
-    const hi = c.in + c.duration;
+    const hi = sourceEnd(c);
     for (const [s, e] of list) {
       if (e <= lo || s >= hi) continue;
-      runs.push([fr(c.start + Math.max(s, lo) - c.in), fr(c.start + Math.min(e, hi) - c.in)]);
+      runs.push([fr(toTimeline(c, Math.max(s, lo))), fr(toTimeline(c, Math.min(e, hi)))]);
     }
   }
   runs.sort((a, b) => a[0] - b[0]);
@@ -178,17 +184,20 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
     const tl0 = fr(c.start);
     const n = fr(c.start + c.duration) - tl0;
     if (n <= 0) continue;
-    // A Voz recomendada vale para o som dos vídeos (a faixa Voz).
-    const fx = track.kind === 'video' ? voiceFx : null;
+    // A Voz recomendada vale para o som dos vídeos (a faixa Voz). Com velocidade, o som esticado vem depois dela: as
+    // amostras do arquivo processado andam junto com a linha do tempo (uma por uma), começando em in / speed.
+    const speed = speedOf(c);
+    const fx = [track.kind === 'video' ? voiceFx : null, tempoFilter(speed)].filter(Boolean).join(',') || null;
     segs.push({
       clipId: c.id,
       track: track.id,
       duck: track.kind === 'audio' ? duck : null,
       path: m.path,
       fx,
+      speed,
       source: sourceOf(m.path, fx),
       tl0,
-      src0: fr(c.in),
+      src0: fr(c.in / speed),
       n,
       pre: 0,
       post: 0,
@@ -230,7 +239,8 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
     hasNext.add(s);
     // Continua o mesmo arquivo do ponto exato (dividir sem cortar): sem rampa nenhuma, sai igual a um pedaço só.
     if (nx.source === s.source && Math.abs(nx.src0 - (s.src0 + s.n)) <= 1) continue;
-    const total = mediaFrames.get(s.path) ?? Infinity;
+    // O som esticado tem o tamanho do arquivo dividido pela velocidade.
+    const total = (mediaFrames.get(s.path) ?? Infinity) / s.speed;
     const sp = s.clipId ? spanByA.get(s.clipId) : undefined;
     const tr = sp && sp.b.id === nx.clipId ? sp : undefined;
     let h = half;
