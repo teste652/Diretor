@@ -11,6 +11,7 @@ import { delimiter, dirname, extname, join, resolve, win32 } from 'node:path';
 import { type AiKind, type Effort, isCodexModelId, isEffort, isModel } from '../shared/aiModels';
 import { MOTION_DESIGN_INSTRUCTIONS, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS } from '../shared/visualReference';
 import type { McpEntry } from './claudeDesktop';
+import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
 
 export type { AiKind };
 
@@ -64,6 +65,7 @@ export const INSTRUCTIONS = [
   'Para títulos prontos (ex.: "põe o meu nome e cargo", "um contador de 0 a 10 mil inscritos", "uma chamada grande escrito ATENÇÃO", "uma etiqueta NOVO no canto", "um botão de inscreva-se"), use addTemplate com o modelo (nomeCargo, contador, chamada, etiqueta, inscrevase, faixa) na agulha ou no tempo pedido, com os textos pedidos, numa etapa só: vira camadas comuns que o usuário ajusta à mão, os mesmos modelos da galeria do botão Título.',
   'Quando o usuário pedir uma foto ou imagem que o projeto não tem (ex.: "põe uma foto de barbearia escura no segundo 3"), use search_photos com uma descrição boa (em inglês costuma achar mais) e a orientação que combina com o projeto, escolha a melhor pela descrição e pela proporção, baixe com add_photo e ponha na linha do tempo com addClip kind "image" no tempo pedido (sem tempo, na agulha). Diga qual foto escolheu (autor e banco de imagens) e, se a resposta trouxer "credit", passe o crédito ao usuário. Se a busca falhar por chave ou limite, diga que dá para colar uma chave gratuita do Pexels na tela "Mídia e Baixar".',
   'Para exportar (ex.: "exporta para o TikTok e para o YouTube"), use export_video, uma vez por formato: o vídeo entra na fila da tela Exportar e o Diretor avisa quando ficar pronto. Exportar não muda o projeto e nunca apaga nem substitui arquivo.',
+  STORYBOARD_INSTRUCTIONS,
 ].join('\n');
 
 /** Variável que aponta um programa específico (testes, ou uma instalação fora do lugar comum). */

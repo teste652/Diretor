@@ -14,6 +14,7 @@ import { imagePool } from './images';
 import { inspectReferenceVideo } from './mediaReference';
 import { makeVisualReference, previewVisualEdit } from './visualReference';
 import { toTimeline } from '../core/speed';
+import { storyboards } from './storyboards';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
 export const bridgeStats = { lastCallAt: 0, lastDesktopCallAt: 0 };
@@ -33,6 +34,7 @@ const LABEL: Record<string, string> = {
   inspect_reference_video: 'conferiu quadros do vídeo de referência',
   search_photos: 'buscou fotos na internet',
   add_photo: 'baixou uma foto para a Mídia',
+  propose_storyboard: 'mostrou o roteiro em quadros',
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -211,6 +213,7 @@ export function connectBridge(): () => void {
       else if (method === 'find_breaths') result = await findBreathsForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'search_photos') result = await searchPhotosForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'add_photo') result = await addPhotoForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'propose_storyboard') result = storyboards.propose((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'create_visual_reference' || method === 'preview_visual_edit' || method === 'inspect_reference_video')
         result = await renderVisualForChat(method, params, ctrl.signal);

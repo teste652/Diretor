@@ -10,6 +10,8 @@ import type { ProposalStep } from '../core/session';
 import { COPIED, connectOutcome, type ClaudeStatus, keepOutcome, type Outcome, quitHint, setupMessage, setupView } from './claudeSetupText';
 import { Icon, showToast } from './ui';
 import { useVoice, voice } from './voice';
+import { scopedMessage, SegmentBar, StoryboardCard } from './StoryboardCard';
+import { storyboards, useStoryboards } from './storyboards';
 
 const STEP_LABEL: Record<string, string> = { waiting: 'na fila', draft: 'em rascunho', accepted: 'aceita', discarded: 'descartada', invalid: 'inválida' };
 
@@ -25,6 +27,9 @@ export function ChatPanel() {
   const [dragging, setDragging] = useState(false);
   // Imagens ainda sendo lidas: Enviar espera, para a imagem não ficar para a próxima mensagem.
   const [loadingImages, setLoadingImages] = useState(0);
+  // Com um trecho marcado na linha do tempo, o que a pessoa escreve vale só para ele (dá para desligar).
+  const [scoped, setScoped] = useState(true);
+  const sbs = useStoryboards();
   const [, force] = useState(0);
   const feedRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
@@ -75,7 +80,7 @@ export function ChatPanel() {
   const req = s.contextRequest;
   useEffect(() => {
     feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight });
-  }, [lastActivity, lastEntry, running, tab, p?.id, p?.current, p?.status, req?.status]);
+  }, [lastActivity, lastEntry, running, tab, p?.id, p?.current, p?.status, req?.status, sbs.version]);
 
   const connected = Date.now() - bridgeStats.lastDesktopCallAt < 180_000;
 
@@ -119,7 +124,9 @@ export function ChatPanel() {
     }
     setText('');
     setImages([]);
-    await chat.send(tab, t, images);
+    const sc = scoped && t ? scopedMessage(t) : null;
+    if (sc) await chat.send(tab, sc.text, images, sc.shown);
+    else await chat.send(tab, t, images);
   };
 
   // Uma linha do tempo só: a conversa e o que acontece no editor (decisões, avisos), na ordem.
@@ -190,7 +197,10 @@ export function ChatPanel() {
       <div className="status">
         <span data-testid="ai-status">{statusText}</span>
         {convo.entries.length > 0 && (
-          <button className="btn ghost small" style={{ marginLeft: 'auto' }} onClick={() => chat.reset(tab)} title="Começa uma conversa nova e apaga a antiga do computador (o projeto continua igual)" data-testid="ai-new">
+          <button className="btn ghost small" style={{ marginLeft: 'auto' }} onClick={() => {
+              chat.reset(tab);
+              storyboards.clear(tab);
+            }} title="Começa uma conversa nova e apaga a antiga do computador (o projeto continua igual)" data-testid="ai-new">
             {Icon.newChat} Nova conversa
           </button>
         )}
@@ -267,11 +277,14 @@ export function ChatPanel() {
           </div>
         )}
 
+        <StoryboardCard kind={tab} />
+
         {p && <ProposalCard key={p.id} p={p} />}
 
       </div>
 
       <div className="composer chat-composer">
+        <SegmentBar kind={tab} scoped={scoped} onScoped={setScoped} disabled={running} />
         {images.length > 0 && (
           <div className="attachments" data-testid="ai-attachments">
             {images.map((img, i) => (
@@ -383,6 +396,24 @@ export function ChatPanel() {
             data-testid="eco-toggle"
           >
             Modo econômico
+          </button>
+          {/* Roteiro antes de montar: num vídeo novo, a IA mostra o plano em quadros para aprovar antes de editar. */}
+          <button
+            className={`btn ${sbs.on ? 'on' : ''}`}
+            aria-pressed={sbs.on}
+            onClick={() => {
+              const on = !sbs.on;
+              storyboards.setOn(on);
+              showToast(on ? 'Roteiro antes ligado: num vídeo novo, a IA mostra o plano em quadros para você ajustar e aprovar antes de montar.' : 'Roteiro antes desligado: a IA monta o vídeo novo direto.');
+            }}
+            title={
+              sbs.on
+                ? 'Ligado: ao pedir um vídeo novo, a IA mostra o roteiro em quadros (o que entra em cada trecho) para você ajustar e aprovar antes de montar. Clique para desligar.'
+                : 'Desligado: a IA monta o vídeo novo direto. Clique para ver o roteiro em quadros antes.'
+            }
+            data-testid="sb-toggle"
+          >
+            Roteiro antes
           </button>
           <span style={{ flex: 1 }} />
           {running ? (

@@ -235,10 +235,11 @@ export const chat = {
     }
     changed();
   },
-  async send(kind: AiKind, text: string, images: ChatImage[] = []): Promise<boolean> {
+  /** `shown`: o que aparece na conversa no lugar do texto inteiro (ex.: o roteiro aprovado vira uma linha). */
+  async send(kind: AiKind, text: string, images: ChatImage[] = [], shown?: string): Promise<boolean> {
     const t = text.trim();
     if ((!t && !images.length) || state.convos[kind].runId) return false;
-    push(kind, { role: 'user', text: t, images: images.map((i) => i.url) });
+    push(kind, { role: 'user', text: shown?.trim() || t, images: images.map((i) => i.url) });
     return start(kind, t, images, true);
   },
   stop(kind: AiKind): void {
