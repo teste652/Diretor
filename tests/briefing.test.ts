@@ -1,0 +1,128 @@
+// Briefing antes da IA editar: pedidos vagos de criar um vídeo viram um resumo completo.
+import { describe, expect, it } from 'vitest';
+import { analyzeRequest, BRIEF_HEADER, DEFAULT_STYLE, type BriefContext, composeBriefedPrompt, durationFromText, isCreationRequest, MAX_QUESTIONS, nameScore } from '../src/core/briefing';
+import { INSTRUCTIONS } from '../src/main/assistant';
+
+/** O pedido do Bruno que motivou o briefing. */
+const BRUNO =
+  'use o video editor showreel que está em midia para me criar um parecido de 15 segundos, o video tem que seguir toda a receita do editor showreel, as animações as cores e imagens proprias para edição de video, não pegue icones apenas imagens relacionadas a edição como computador, também pode enfeitar com algumas imagens cinematográficas, só use video ok, faça uma correção de contraste e saturação para ficar profissional o video tem que ter bastante legendas e efeitos mostrando a edição profissional antes de terminar compare com o da midia e veja se eles estão realmente parecidos';
+
+const ctx = (over: Partial<BriefContext> = {}): BriefContext => ({
+  width: 1080,
+  height: 1920,
+  formatChosen: true,
+  clipCount: 0,
+  media: [
+    { name: 'Video-Editor-Showreel.mp4', duration: 31.2, width: 1080, height: 1920, hasAudio: true },
+    { name: 'praia.mp4', duration: 12, width: 1920, height: 1080, hasAudio: false },
+  ],
+  ...over,
+});
+
+describe('quando o cartão aparece', () => {
+  it('edições pontuais seguem direto', () => {
+    for (const t of ['anima o título entrando suave, igual à imagem', 'agora mais devagar', 'exporta para o TikTok e para o YouTube', 'faz uma entrada suave no título', 'corta as respirações']) {
+      expect(isCreationRequest(t), t).toBe(false);
+      expect(analyzeRequest(t, ctx()).needed, t).toBe(false);
+    }
+  });
+  it('pedido de criar um vídeo inteiro passa pelo resumo', () => {
+    expect(isCreationRequest('cria um vídeo de 15 segundos sobre café')).toBe(true);
+    expect(isCreationRequest('faça uma vinheta para o meu canal')).toBe(true);
+    expect(analyzeRequest('cria um vídeo sobre café', ctx()).needed).toBe(true);
+  });
+});
+
+describe('o pedido do Bruno', () => {
+  const brief = analyzeRequest(BRUNO, ctx());
+  const item = (id: string) => brief.items.find((i) => i.id === id);
+  const question = (id: string) => brief.questions.find((q) => q.id === id);
+
+  it('acha a referência na Mídia pelo nome', () => {
+    expect(nameScore(BRUNO, 'Video-Editor-Showreel.mp4')).toBe(1);
+    expect(item('referencia')?.value).toContain('Video-Editor-Showreel.mp4');
+    expect(item('referencia')?.source).toBe('midia');
+  });
+  it('lê a duração, a cor, o tema, o que evitar e a conferência', () => {
+    expect(item('duracao')?.value).toBe('15 s exatos.');
+    expect(item('cor')?.value).toMatch(/contraste.*saturação/);
+    expect(item('tema')?.value).toMatch(/edição/);
+    expect(item('evitar')?.value).toBe('icones');
+    expect(item('conferir')?.value).toContain('Video-Editor-Showreel.mp4');
+    expect(item('formato')?.value).toMatch(/9:16/);
+  });
+  it('"imagens cinematográficas" com "só use vídeo" vira pergunta', () => {
+    const q = question('midia');
+    expect(q).toBeDefined();
+    expect(q!.options.map((o) => o.label)).toEqual(expect.arrayContaining(['Só os vídeos da Mídia']));
+    expect(item('midia')).toBeUndefined();
+  });
+  it('"bastante legendas" sem texto escrito vira pergunta, com quantidade em número', () => {
+    const q = question('textos');
+    expect(q).toBeDefined();
+    expect(q!.options[q!.recommended].value).toMatch(/\d+ a \d+ textos/);
+    expect(item('efeitos')?.value).toMatch(/Muitos efeitos/);
+  });
+  it('no máximo 3 perguntas', () => {
+    expect(brief.questions.length).toBeLessThanOrEqual(MAX_QUESTIONS);
+    expect(brief.needed).toBe(true);
+  });
+  it('o texto enviado leva o pedido e o resumo com as respostas', () => {
+    const out = composeBriefedPrompt(BRUNO, brief, { midia: 'Só clipes de vídeo da Mídia: nenhuma foto baixada nem imagem parada.' }, { musica: '' });
+    expect(out.startsWith(BRUNO)).toBe(true);
+    expect(out).toContain(BRIEF_HEADER);
+    expect(out).toContain('nenhuma foto baixada');
+    expect(out).not.toContain('**Música:**');
+    // Sem resposta, vale a opção recomendada.
+    expect(out).toContain(question('textos')!.options[0].value);
+  });
+});
+
+describe('lacunas de formato e referência', () => {
+  it('projeto sem formato e sem mídia: pergunta o formato', () => {
+    const b = analyzeRequest('cria um vídeo sobre café', ctx({ formatChosen: false, media: [] }));
+    expect(b.questions.map((q) => q.id)).toContain('formato');
+  });
+  it('referência com outro formato do projeto escolhido: pergunta', () => {
+    const b = analyzeRequest(BRUNO, ctx({ width: 1920, height: 1080 }));
+    expect(b.questions.map((q) => q.id)).toContain('formato');
+  });
+  it('pede para ser parecido com um vídeo da Mídia sem dizer qual: pergunta qual', () => {
+    const b = analyzeRequest('cria um vídeo parecido com o que está na mídia', ctx());
+    const q = b.questions.find((x) => x.id === 'referencia');
+    expect(q?.options.map((o) => o.label)).toContain('Video-Editor-Showreel.mp4');
+  });
+  it('texto já escrito não vira pergunta', () => {
+    const b = analyzeRequest('cria um vídeo com a legenda "Edite como profissional"', ctx());
+    expect(b.questions.find((q) => q.id === 'textos')).toBeUndefined();
+  });
+  it('duração em vários jeitos', () => {
+    expect(durationFromText('um vídeo de 30s')).toBe(30);
+    expect(durationFromText('um vídeo de 1 minuto')).toBe(60);
+    expect(durationFromText('sem tempo')).toBeNull();
+  });
+});
+
+describe('meu estilo', () => {
+  it('o estilo padrão (edição dinâmica e motion com máscaras) entra em todo resumo de criação', () => {
+    const b = analyzeRequest(BRUNO, ctx({ style: DEFAULT_STYLE }));
+    const ritmo = b.items.find((i) => i.id === 'estilo-ritmo');
+    expect(ritmo?.source).toBe('estilo');
+    expect(ritmo?.value).toMatch(/3 a 5 s/);
+    expect(b.items.find((i) => i.id === 'estilo-motion')?.value).toMatch(/máscara/);
+    const out = composeBriefedPrompt(BRUNO, b, {});
+    expect(out).toContain('**Ritmo (edição dinâmica):**');
+    // O estilo vem logo depois da receita, antes do tema.
+    expect(out.indexOf('Ritmo (edição dinâmica)')).toBeLessThan(out.indexOf('Tema das imagens'));
+  });
+  it('item de estilo vazio fica de fora; edição pontual não recebe estilo', () => {
+    expect(analyzeRequest(BRUNO, ctx({ style: [{ id: 'ritmo', label: 'Ritmo', value: ' ' }] })).items.some((i) => i.source === 'estilo')).toBe(false);
+    expect(analyzeRequest('anima o título', ctx({ style: DEFAULT_STYLE })).items).toEqual([]);
+  });
+});
+
+describe('a IA segue o resumo', () => {
+  it('as instruções do chat explicam o resumo confirmado', () => {
+    expect(INSTRUCTIONS).toContain(BRIEF_HEADER);
+  });
+});
