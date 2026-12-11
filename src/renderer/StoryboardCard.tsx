@@ -51,11 +51,18 @@ const liveCache = new Map<string, string | 'erro'>();
 const liveQueue: { key: string; project: Project; t: number }[] = [];
 const liveListeners = new Set<() => void>();
 let liveBusy = false;
+let lastQueued = 0;
+/** Os quadros esperam o projeto parar de mudar e a prévia parar de tocar: não disputam a máquina com a edição. */
+const LIVE_QUIET_MS = 1500;
 async function pumpLive(): Promise<void> {
   if (liveBusy) return;
   liveBusy = true;
   try {
     while (liveQueue.length) {
+      if (playback.get().playing || Date.now() - lastQueued < LIVE_QUIET_MS || document.hidden) {
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
       const job = liveQueue.shift()!;
       if (liveCache.has(job.key)) continue;
       try {
@@ -86,6 +93,7 @@ function liveThumb(project: Project, t: number): string | null {
   const prefix = `${project.id}#${project.revision}@`;
   for (let i = liveQueue.length - 1; i >= 0; i--) if (!liveQueue[i].key.startsWith(prefix)) liveQueue.splice(i, 1);
   if (!liveQueue.some((q) => q.key === key)) {
+    lastQueued = Date.now();
     liveQueue.push({ key, project, t });
     void pumpLive();
   }
@@ -328,7 +336,8 @@ function ApprovedBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
   const [collapsed, setCollapsed] = useState(false);
   const owner = sb.owner ?? kind;
   const building = chat.running(owner);
-  const live = !building && s.project.clips.length > 0;
+  // O vídeo de verdade nos quadros só no projeto em que o roteiro foi feito.
+  const live = !building && s.project.clips.length > 0 && (!sb.projectId || sb.projectId === s.project.id);
   const open = range ? (sceneForRange(sb, range.start, range.end)?.id ?? null) : null;
   return (
     <div className="card sb-card approved" data-testid="storyboard-approved">

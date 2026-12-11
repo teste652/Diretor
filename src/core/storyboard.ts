@@ -47,6 +47,8 @@ export interface Storyboard {
   summary?: string;
   /** Quem propôs pelo chat do painel (sem: Claude Desktop). */
   owner?: 'claude' | 'codex';
+  /** O projeto em que a IA propôs (os quadros do vídeo montado só valem nele). */
+  projectId?: string;
   width: number;
   height: number;
   scenes: StoryScene[];

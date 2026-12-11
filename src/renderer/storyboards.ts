@@ -88,6 +88,7 @@ export const storyboards = {
       title,
       ...(typeof params.summary === 'string' && params.summary.trim() ? { summary: params.summary.trim().slice(0, 600) } : {}),
       ...(client ? { owner: client } : {}),
+      projectId: p.id,
       width: p.settings.width,
       height: p.settings.height,
       scenes: r.scenes,
