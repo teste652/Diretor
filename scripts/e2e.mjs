@@ -2754,12 +2754,12 @@ const waitDiff = async (cond) => {
 const neutralDiff = await waitDiff((d) => d >= 0 && d < 0.5);
 check('sem cor, o Antes e o Depois são o mesmo quadro', neutralDiff >= 0 && neutralDiff < 0.5, `diferença ${neutralDiff.toFixed(2)}`);
 
-// Um clique no look Cinema: vai para o clipe do meio da agulha (o primeiro), com 100%, e o Depois muda.
+// Um clique no filtro Cinema: vai para o clipe do meio da agulha (o primeiro), com 100%, e o Depois muda.
 await page.click('[data-testid=look-cinema]');
 const afterLook = await colorOf(corClips[0]);
 const lookDiff = await waitDiff((d) => d > 3);
 const lookLabel = await ev(() => window.__diretor.session.past.at(-1)?.label);
-check('clicar no look Cinema põe o look no clipe e o Depois muda', afterLook.color?.look?.id === 'cinema' && afterLook.color.look.amount === 100 && lookDiff > 3 && lookLabel === 'Look Cinema', `${lookLabel}; diferença ${lookDiff.toFixed(1)}`);
+check('clicar no filtro Cinema põe o filtro no clipe e o Depois muda', afterLook.color?.look?.id === 'cinema' && afterLook.color.look.amount === 100 && lookDiff > 3 && lookLabel === 'Filtro Cinema', `${lookLabel}; diferença ${lookDiff.toFixed(1)}`);
 
 // Setas num controle em foco: ajustam o controle (não andam a agulha); cada soltura grava.
 const tBeforeKeys = await ev(() => window.__diretor.playback.get().time);
@@ -2916,7 +2916,7 @@ const badCube = await ev(() => window.__diretor.colorActions.importCubeText('rui
 const badToast = await page.textContent('.toast.error').catch(() => '');
 check('Ctrl+Z tira a LUT e volta ao Cinema; .cube 1D é recusado com aviso', cubeUndone.luts === 0 && cubeUndone.look === 'cinema' && badCube === false && /1D|3D/.test(badToast ?? ''), `${JSON.stringify(cubeUndone)} · ${badToast}`);
 
-// Copiar e colar a cor, "Sem cor" e "Pôr este look em todos" (e Ctrl+Z volta).
+// Copiar e colar a cor, "Sem cor" e "Pôr esta configuração em todos" (e Ctrl+Z volta).
 await page.click('[data-testid=strip-1]');
 await page.click('[data-testid=color-copy]');
 await page.click('[data-testid=strip-2]');
