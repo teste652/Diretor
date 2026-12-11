@@ -30,6 +30,7 @@ import { NewProjectModal, newProjectModal } from './FormatPicker';
 import { PreviewDivider, useEditorPanels, type CompactPanel } from './EditorPanels';
 import { KeyframeArea, kfArea } from './KeyframeArea';
 import { voice } from './voice';
+import { autoCaptions } from './autoCaptions';
 import { sttInfra } from './stt';
 import { titleGallery } from './TitleGallery';
 import { Icon, TextField, ToastHost, run, showToast } from './ui';
@@ -406,7 +407,7 @@ export function App() {
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, voice, sttInfra, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, motionActions, scene3dPass, imagePool, tracking, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, voice, autoCaptions, sttInfra, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, motionActions, scene3dPass, imagePool, tracking, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {

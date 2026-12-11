@@ -5,7 +5,7 @@
 // Com DIRETOR_STT_SIMULADO definido (testes), a transcrição devolve esse texto, sem modelo.
 
 import { useSyncExternalStore } from 'react';
-import { loadStt } from './stt';
+import { type Stt, loadStt } from './stt';
 
 export type VoicePhase = 'idle' | 'recording' | 'transcribing';
 
@@ -31,11 +31,18 @@ let rec: MediaRecorder | null = null;
 let chunks: Blob[] = [];
 let stopTimer: ReturnType<typeof setTimeout> | undefined;
 /** O modelo pronto (ou o texto simulado), preparado em paralelo com a gravação. */
-let ready: Promise<{ run: (audio: Float32Array) => Promise<string> } | { simulated: string }> | null = null;
+let ready: Promise<Stt | { simulated: string }> | null = null;
 let wired = false;
 
-/** Pré-carrega o modelo: baixa o que falta (com andamento) e abre o pipeline. */
-function prepare(): Promise<{ run: (audio: Float32Array) => Promise<string> } | { simulated: string }> {
+/**
+ * Pré-carrega o modelo: baixa o que falta (com andamento) e abre o pipeline. O mesmo para o microfone do chat e
+ * para o Legendar pela fala (src/renderer/autoCaptions.ts): um download e uma sessão só.
+ */
+export function prepareStt(): Promise<Stt | { simulated: string }> {
+  return prepare();
+}
+
+function prepare(): Promise<Stt | { simulated: string }> {
   if (ready) return ready;
   const api = window.diretor;
   if (!api) return Promise.reject(new Error('A voz só funciona no aplicativo Diretor.'));
@@ -55,7 +62,7 @@ function prepare(): Promise<{ run: (audio: Float32Array) => Promise<string> } | 
     const stt = await loadStt(cfg.model);
     state.device = stt.device;
     changed();
-    return { run: stt.run };
+    return stt;
   })();
   ready.catch(() => (ready = null));
   return ready;
