@@ -34,7 +34,10 @@ import { WaveCanvas } from './Wave';
 import { useWaves } from './waves';
 import { useTimelinePointer } from './TimelinePointer';
 import { TimelineFilmstrip } from './TimelineFilmstrip';
+import { autoCaptions, useAutoCaptions } from './autoCaptions';
+import { useVoice } from './voice';
 import './timeline-appearance.css';
+import './auto-captions.css';
 
 type DragState = (
   | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; dt: number }
@@ -82,6 +85,47 @@ export function addCaptionAtPlayhead() {
 
 export function addTitleAtPlayhead() {
   addAtPlayhead('title');
+}
+
+/**
+ * Legendar pela fala: transcreve o som (o projeto ou o trecho marcado) e cria as legendas. Trabalhando, o próprio
+ * botão mostra o andamento (com a barra por trás do texto) e um clique cancela.
+ */
+function AutoCaptionButton({ marked }: { marked: boolean }) {
+  const a = useAutoCaptions();
+  const v = useVoice();
+  const busy = a.phase !== 'idle';
+  const dl = v.download;
+  let label = 'Legendar pela fala';
+  let pct: number | null = null;
+  if (a.phase === 'model') {
+    pct = dl?.totalBytes ? Math.floor(((dl.index - 1 + dl.gotBytes / dl.totalBytes) / dl.total) * 100) : null;
+    label = dl ? `Baixando a voz${pct !== null ? ` ${pct}%` : '…'}` : 'Preparando a voz…';
+  } else if (a.phase === 'audio') label = 'Lendo o som…';
+  else if (a.phase === 'listening') {
+    // Antes da primeira parte ficar pronta não há número honesto: a faixa clara corre enquanto ouve.
+    pct = a.done && a.total ? Math.floor((a.done / a.total) * 100) : null;
+    label = pct === null ? 'Ouvindo a fala…' : `Legendando ${pct}%`;
+  }
+  const title = busy
+    ? `${label} Clique para cancelar.`
+    : `Ouve a fala ${marked ? 'do trecho marcado' : 'do vídeo'} e cria as legendas com os tempos certos (as que já estavam ${marked ? 'no trecho' : 'no projeto'} dão lugar às novas). Roda no computador, nada é enviado; na primeira vez baixa o modelo de voz (uns 250 MB).`;
+  return (
+    <button
+      className={`btn auto-captions${busy ? ' on busy' : ''}${busy && pct === null ? ' indeterminate' : ''}`}
+      title={title}
+      aria-label={busy ? `${label}. Cancelar` : 'Legendar pela fala'}
+      onClick={() => autoCaptions.toggle()}
+      data-testid="auto-captions"
+      data-phase={a.phase}
+      style={pct !== null ? ({ '--auto-captions-progress': `${pct}%` } as CSSProperties) : undefined}
+    >
+      {busy ? Icon.stop : Icon.mic}
+      <span className="ac-label">{label}</span>
+      {/* Na janela média (entre 1001 e 1279 px), só o ícone e o número: a barra de ferramentas não ganha outra linha. */}
+      {busy && <span className="ac-short">{pct !== null ? `${pct}%` : '…'}</span>}
+    </button>
+  );
 }
 
 /** Delete: um pedaço de vídeo sai sem deixar buraco (e as legendas vêm junto); ver deleteOps. */
@@ -450,6 +494,7 @@ export function Timeline() {
         <button className="btn" title="Legenda na agulha" onClick={addCaptionAtPlayhead} data-testid="add-caption">
           {Icon.plus} Legenda
         </button>
+        <AutoCaptionButton marked={!!range} />
         <button ref={titleBtn} className={`btn ${titlesOpen ? 'on' : ''}`} title="Títulos prontos (T)" onClick={() => titleGallery.toggle()} data-testid="add-title">
           {Icon.text} Título
         </button>

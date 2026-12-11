@@ -3971,6 +3971,130 @@ dropIfOk(pedacos, pedOk);
 }
 
 
+// ---------- Legendar pela fala: o som do vídeo vira a faixa de legendas ----------
+// O Whisper é o simulado (cada trecho com som vira o texto da voz simulada); o resto é o caminho de verdade:
+// o ffmpeg tira o som em 16 kHz, as janelas pulam o silêncio, e as legendas entram num passo só do desfazer.
+{
+  // 9 s com som de 0,5 a 3 s e de 6 a 8,5 s; mudo no meio (ali não pode nascer legenda).
+  const falaSrc = join(out, 'fala de teste ação.mp4');
+  execFileSync(FFMPEG, [
+    '-y', '-loglevel', 'error',
+    '-f', 'lavfi', '-i', 'color=c=0x2a3b4c:s=640x360:r=30:d=9',
+    '-f', 'lavfi', '-i', "sine=frequency=300:sample_rate=48000:duration=9,volume=enable='lt(t,0.5)+between(t,3,6)+gte(t,8.5)':volume=0",
+    '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', falaSrc,
+  ]);
+  await ev(async (file) => {
+    const d = window.__diretor;
+    const s = d.session;
+    window.__antesDaFala = { project: s.project, path: s.filePath };
+    const info = await window.diretor.probeMedia(file);
+    s.load({ ...s.project, clips: [], media: [], tracks: s.project.tracks.map((t) => ({ ...t, hidden: false, locked: false, muted: false, gainDb: 0 })) }, null);
+    s.dispatch([
+      { op: 'addMedia', media: { id: 'med_fala', path: file, name: info.name, duration: info.duration, width: info.width, height: info.height, hasAudio: info.hasAudio } },
+      { op: 'addClip', clip: { kind: 'video', id: 'vid_fala', mediaId: 'med_fala', start: 0 } },
+      { op: 'addClip', clip: { kind: 'caption', id: 'cap_velha', text: 'legenda velha', start: 1, duration: 2, preset: 'karaoke' } },
+    ], 'Preparar a fala');
+    d.pages.set('editar');
+    d.playback.seek(0);
+  }, falaSrc);
+  const capsNow = () =>
+    ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'caption').sort((a, b) => a.start - b.start).map((c) => ({ id: c.id, start: c.start, end: Math.round((c.start + c.duration) * 1000) / 1000, text: c.text, preset: c.preset })));
+  const idle = () => page.waitForFunction(() => document.querySelector('[data-testid=auto-captions]')?.dataset.phase === 'idle' && window.__diretor.autoCaptions.get().phase === 'idle', null, { timeout: 30_000 }).then(() => true).catch(() => false);
+
+  // Já há uma legenda: pergunta antes de trocar.
+  let asked = '';
+  page.once('dialog', (dl) => {
+    asked = dl.message();
+    void dl.accept();
+  });
+  await page.click('[data-testid=auto-captions]');
+  // Trabalhando, o próprio botão mostra o andamento (e um clique nele cancelaria).
+  const andamento = await page
+    .waitForFunction(() => /Legendando \d+%/.test(document.querySelector('[data-testid=auto-captions]')?.textContent ?? ''), null, { timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (andamento) await shot('legendar-pela-fala-andamento');
+  const fim1 = await idle();
+  const caps = await capsNow();
+  const words = vozSimulada.split(' ');
+  const firstHalf = caps.filter((c) => c.end <= 4);
+  const secondHalf = caps.filter((c) => c.start >= 5);
+  const ordered = caps.every((c, i) => c.end > c.start && (i === 0 || c.start >= caps[i - 1].end - 1e-6));
+  const onFrame = caps.every((c) => Math.abs(c.start * 30 - Math.round(c.start * 30)) < 0.05);
+  const textOk = (list) => list.map((c) => c.text).join(' ') === words.join(' ');
+  check(
+    'Legendar pela fala: pergunta antes de trocar, cria as legendas nos trechos com som (nada no silêncio), no quadro, sem sobrepor e com o modelo da legenda que existia',
+    fim1 &&
+      andamento &&
+      /Já há 1 legenda no projeto/.test(asked) &&
+      !caps.some((c) => c.id === 'cap_velha') &&
+      firstHalf.length >= 2 &&
+      secondHalf.length >= 2 &&
+      firstHalf.length + secondHalf.length === caps.length &&
+      firstHalf[0].start >= 0.2 &&
+      textOk(firstHalf) &&
+      textOk(secondHalf) &&
+      ordered &&
+      onFrame &&
+      caps.every((c) => c.preset === 'karaoke' && c.text.length <= 38),
+    `${JSON.stringify(caps)} · pergunta: ${asked}`,
+  );
+  await shot('legendar-pela-fala');
+
+  // Um Ctrl+Z volta tudo: as novas saem e a velha volta.
+  const undone = await ev(() => {
+    window.__diretor.session.undo();
+    return window.__diretor.session.project.clips.filter((c) => c.kind === 'caption').map((c) => c.id);
+  });
+  check('Legendar pela fala é um passo só do desfazer', undone.length === 1 && undone[0] === 'cap_velha', JSON.stringify(undone));
+  await ev(() => window.__diretor.session.redo());
+
+  // Com um trecho marcado (I e O), só ele é legendado: as legendas de antes dele ficam como estavam.
+  await ev(() => {
+    document.activeElement?.blur?.();
+    window.__diretor.playback.seek(5);
+  });
+  await page.keyboard.press('i');
+  await ev(() => window.__diretor.playback.seek(9));
+  await page.keyboard.press('o');
+  const marcado = await ev(() => /trecho marcado/.test(document.querySelector('[data-testid=auto-captions]')?.title ?? ''));
+  let asked2 = '';
+  page.once('dialog', (dl) => {
+    asked2 = dl.message();
+    void dl.accept();
+  });
+  await page.click('[data-testid=auto-captions]');
+  const fim2 = await idle();
+  const caps2 = await capsNow();
+  const keptFirst = caps2.filter((c) => c.end <= 4).map((c) => c.id);
+  const newSecond = caps2.filter((c) => c.start >= 5);
+  check(
+    'Legendar pela fala com trecho marcado: troca só as legendas do trecho',
+    fim2 && marcado && /no trecho marcado/.test(asked2) && JSON.stringify(keptFirst) === JSON.stringify(firstHalf.map((c) => c.id)) && newSecond.length === secondHalf.length && newSecond.every((c) => !secondHalf.some((o) => o.id === c.id)),
+    JSON.stringify({ marcado, asked2, keptFirst, newSecond: newSecond.map((c) => c.id) }),
+  );
+  await page.keyboard.press('Escape');
+
+  // Vídeo mudo: avisa e não cria nada.
+  const semSom = await ev(async () => {
+    const d = window.__diretor;
+    const s = d.session;
+    s.dispatch([{ op: 'updateClip', clipId: 'vid_fala', set: { muted: true } }], 'Mudo');
+    const n = s.project.clips.length;
+    d.autoCaptions.toggle();
+    await new Promise((ok) => setTimeout(ok, 300));
+    return { same: s.project.clips.length === n, toast: document.querySelector('.toast')?.textContent ?? '' };
+  });
+  check('Legendar pela fala sem som: avisa e não mexe no projeto', semSom.same && /Não há som para legendar/.test(semSom.toast), JSON.stringify(semSom));
+
+  // Volta o projeto de antes (o último teste exporta ele).
+  await ev(() => {
+    const { project, path } = window.__antesDaFala;
+    window.__diretor.session.load(project, path);
+    window.__diretor.session.dirty = false;
+  });
+}
+
 writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 await client.close();
 // O projeto da Entrega 1 não foi salvo: marca como sem mudanças para o aviso de "mudanças não salvas" não segurar o fechamento.

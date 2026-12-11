@@ -26,6 +26,7 @@ import { registerTracker, type TrackRequest } from './tracker';
 import { type MoveResult, moveIntoPlace } from './replace';
 import { iniciarAtualizacao } from './updater';
 import { VOICE_MODEL, ensureVoiceModel, safeChildPath, voiceModelDir } from './voiceModel';
+import { extractSpeechPcm } from './speechAudio';
 
 app.setName('Diretor');
 
@@ -310,6 +311,9 @@ ipcMain.handle('voice:ensure', () => {
 });
 
 ipcMain.handle('voice:config', () => ({ model: VOICE_MODEL, simulated: process.env.DIRETOR_STT_SIMULADO || null }));
+
+// Legendar pela fala: o som de um pedaço de mídia em 16 kHz mono, para o Whisper da interface.
+ipcMain.handle('captions:audio', (_e, path: unknown, from: unknown, duration: unknown) => extractSpeechPcm(ffmpegPath(), FFMPEG_MISSING, path, from, duration));
 
 // ---------- ponte MCP ----------
 let reqSeq = 0;
