@@ -7,7 +7,7 @@
 import type { NewClipSpec, Op } from './operations';
 import { type Project, type TextStyle, newId, STROKE_MAX, textScale } from './model';
 
-export type TitleTemplateId = 'chamada' | 'nomeCargo' | 'contador' | 'etiqueta' | 'inscrevase' | 'faixa';
+export type TitleTemplateId = 'chamada' | 'nomeCargo' | 'contador' | 'etiqueta' | 'inscrevase' | 'faixa' | 'palavras' | 'letreiro';
 
 export interface TitleTemplateDef {
   id: TitleTemplateId;
@@ -31,6 +31,8 @@ export const TITLE_TEMPLATES: TitleTemplateDef[] = [
   { id: 'etiqueta', label: 'Etiqueta', hint: 'Etiqueta pequena no canto de cima.', text: 'NOVO', accent: '#ff3b5c', duration: 3 },
   { id: 'inscrevase', label: 'Inscreva-se', hint: 'Botão vermelho que salta e dá uma batida.', text: 'INSCREVA-SE', accent: '#ff0033', duration: 3 },
   { id: 'faixa', label: 'Faixa', hint: 'Faixa de ponta a ponta com o texto, abrindo da esquerda.', text: 'FIQUE ATÉ O FIM', accent: '#e11d48', duration: 4 },
+  { id: 'palavras', label: 'Palavra por palavra', hint: 'Tipografia cinética: uma palavra de cada vez, grande, no ritmo (cortes secos com batida).', text: 'ISSO VAI MUDAR TUDO', accent: '#ffd400', duration: 2.4 },
+  { id: 'letreiro', label: 'Letreiro', hint: 'Fileiras de texto correndo em sentidos opostos, sem parar (vertical: colunas nas laterais).', text: 'EDITA • ANIMA • POSTA', text2: 'CRIA • CORTA • BRILHA', accent: '#ffffff', duration: 4 },
 ];
 export const TITLE_TEMPLATE_IDS = TITLE_TEMPLATES.map((t) => t.id);
 export const titleTemplate = (id: string): TitleTemplateDef | undefined => TITLE_TEMPLATES.find((t) => t.id === id);
@@ -58,10 +60,25 @@ export type AddTemplateSpec = {
   /** A cor do modelo. */
   accent?: string;
   duration?: number;
+  /** Letreiro: colunas nas laterais (correndo para cima e para baixo) em vez de fileiras. */
+  vertical?: boolean;
 };
 
 /** Os ids das camadas de um modelo com a camada principal `id`. */
 export const templateIds = (id: string) => ({ main: id, second: `${id}_2`, bar: `${id}_bar` });
+/** Palavra por palavra: as palavras depois da primeira são `${id}_w1`, `${id}_w2`... (a primeira é o id). */
+export const wordId = (id: string, i: number) => (i === 0 ? id : `${id}_w${i}`);
+/** Quanto cada palavra fica na tela no palavra por palavra (sem duração pedida). */
+export const WORD_BEAT = 0.4;
+
+/** A frase repetida com separador até passar de `chars` letras (o letreiro corre sem mostrar o fim do texto). */
+export function repeatPhrase(text: string, chars: number): string {
+  const unit = text.trim();
+  const sep = /[•✦·|]\s*$/.test(unit) ? ' ' : ' • ';
+  let out = unit;
+  while (out.length < chars && out.length < 900) out += sep + unit;
+  return out;
+}
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
 /** Posições com uma casa: as caixas do nome e do cargo começam no mesmo x, sem o arredondamento separar as duas. */
@@ -175,6 +192,55 @@ export function templateOps(p: Project, s: AddTemplateSpec): Op[] {
       ops.push({ op: 'setMask', clipId: ids.bar, shape: 'rect', set: { maskW: 100, maskH: 100 } });
       anim(ids.bar, 'maskRevealRight', 0, 0.6);
       anim(ids.bar, 'maskWipeRight', undefined, 0.5);
+      break;
+    }
+    case 'palavras': {
+      // Uma palavra de cada vez, cortes secos: cada uma entra com um salto, dá uma batida e dá lugar à próxima.
+      // As palavras alternam o branco e a cor de destaque, em letra de chamada.
+      const words = text.split(/\s+/).filter(Boolean).slice(0, 40);
+      const n = Math.max(1, words.length);
+      const beat = s.duration !== undefined ? dur / n : WORD_BEAT;
+      const size = fs(Math.min(170, 900 / Math.max(3, Math.max(...words.map((w) => w.length)))));
+      words.forEach((w, i) => {
+        const id = wordId(ids.main, i);
+        const t0 = Math.round((at + beat * i) * 1000) / 1000;
+        const last = i === n - 1;
+        // A última fica um pouco mais (o fim da frase respira).
+        const len = Math.round((last ? Math.max(beat, Math.min(beat * 2, 1)) : beat) * 1000) / 1000;
+        ops.push({
+          op: 'addClip',
+          clip: { kind: 'title', id, name: def.label, text: w, start: t0, duration: len, style: { ...base, fontFamily: 'Anton', fontWeight: 400, fontSize: size, color: i % 2 ? accent : '#ffffff', caps: true, shadow: true } },
+        });
+        anim(id, i % 3 === 2 ? 'zoomIn' : 'popIn', 0, Math.min(0.18, len / 2));
+        anim(id, 'punch', Math.min(0.18, len / 2), Math.min(0.3, len / 2));
+      });
+      break;
+    }
+    case 'letreiro': {
+      // Fileiras (ou colunas) de texto contornado correndo sem parar, uma para cada lado: fundo de vídeo dinâmico.
+      const vertical = s.vertical === true;
+      const span = vertical ? H : W;
+      const size = fs(vertical ? 80 : 64);
+      const chars = Math.ceil((span * 3) / (size * 0.5));
+      const rows = text2 ? [text, text2] : [text, text];
+      const stroke = { ...base, fontFamily: 'Anton', fontWeight: 400, fontSize: size, color: '#00000000', stroke: accent, strokeWidth: Math.max(1, r1(1.5 * k)), wrap: false, letterSpacing: r1(size * 0.04) };
+      const filled = { ...stroke, color: accent, stroke: '', strokeWidth: 0 };
+      const all = [ids.main, ids.second, `${ids.main}_3`];
+      const lanes = vertical ? [-1, 1] : [-1, 0, 1];
+      lanes.forEach((lane, i) => {
+        const id = all[i];
+        const phrase = repeatPhrase(rows[i % 2], chars);
+        ops.push({ op: 'addClip', clip: { kind: 'title', id, name: def.label, text: phrase, start: at, duration: dur, style: i === 1 && !vertical ? filled : stroke } });
+        if (vertical) {
+          ops.push({ op: 'setProperty', clipId: id, prop: 'rotZ', value: lane * 90 });
+          ops.push({ op: 'setProperty', clipId: id, prop: 'x', value: px(lane * (W / 2 - size * 0.75)) });
+          ops.push({ op: 'setProperty', clipId: id, prop: 'opacity', value: 0.45 });
+          anim(id, i % 2 ? 'driftDown' : 'driftUp', 0, dur);
+        } else {
+          ops.push({ op: 'setProperty', clipId: id, prop: 'y', value: px(lane * size * 1.25) });
+          anim(id, i % 2 ? 'driftRight' : 'driftLeft', 0, dur);
+        }
+      });
       break;
     }
   }

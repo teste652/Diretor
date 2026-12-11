@@ -49,6 +49,8 @@ let clock: ClockState = { time: 0, playing: false, rate: 1 };
 const clockListeners = new Set<() => void>();
 /** Aumenta a cada salto do usuário (a reprodução usa para reposicionar o relógio). */
 let seekEpoch = 0;
+/** Tocando só um trecho (conferir um rascunho da IA): para sozinha aqui. */
+let rangeEnd: number | null = null;
 
 export const playback = {
   get: () => clock,
@@ -56,6 +58,13 @@ export const playback = {
   set(next: Partial<ClockState>) {
     clock = { ...clock, ...next };
     if (!clock.playing && clock.rate !== 1) clock = { ...clock, rate: 1 };
+    if (rangeEnd !== null && (!clock.playing || clock.rate < 0)) rangeEnd = null;
+    else if (rangeEnd !== null && clock.time >= rangeEnd) {
+      clock = { ...clock, playing: false, rate: 1, time: rangeEnd };
+      rangeEnd = null;
+      seekEpoch++;
+      session.setPlayhead(clock.time);
+    }
     for (const fn of clockListeners) fn();
   },
   subscribe(fn: () => void) {
@@ -65,9 +74,18 @@ export const playback = {
   /** Posiciona o playhead (e informa a sessão, para o contexto do Claude). */
   seek(t: number) {
     const time = Math.max(0, Number.isFinite(t) ? t : 0);
+    rangeEnd = null;
     seekEpoch++;
     playback.set({ time });
     if (!clock.playing) session.setPlayhead(time);
+  },
+  /** Toca de `start` até `end` e para no fim (o mesmo Play/Pausa interrompe). */
+  playRange(start: number, end: number) {
+    playback.set({ playing: false });
+    playback.seek(start);
+    if (!(end > start)) return;
+    rangeEnd = end;
+    playback.set({ playing: true, rate: 1 });
   },
 };
 

@@ -178,15 +178,55 @@ export function shapePath(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: num
   else roundRect(ctx, x, y, w, h, r);
 }
 
+/** Folga (px da forma) que o desfoque e o contorno passam da borda: a imagem pronta da forma precisa caber isso. */
+export function shapeBleed(c: ShapeClip): number {
+  return (c.shape.blur ?? 0) * 2.5 + (c.shape.stroke ? (c.shape.strokeWidth ?? 0) / 2 : 0);
+}
+
+/**
+ * Pinta a forma em (x, y, w, h): cor sólida ou degradê, contorno e desfoque. `k` é a escala do canvas que as
+ * transformações não alcançam (o desfoque do filtro é em pixels do canvas).
+ */
+export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, k = 1): void {
+  const sh = c.shape;
+  const sc = w / Math.max(1e-6, sh.width);
+  const blur = (sh.blur ?? 0) * sc * k;
+  if (blur > 0.01) ctx.filter = `blur(${Math.round(blur * 100) / 100}px)`;
+  shapePath(ctx, c, x, y, w, h);
+  if (!sh.hollow) {
+    if (sh.color2) {
+      const cx = x + w / 2;
+      const cy = y + h / 2;
+      let g: CanvasGradient;
+      if (sh.radial) g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) / 2);
+      else {
+        const a = ((sh.angle ?? 90) * Math.PI) / 180;
+        const dx = Math.cos(a);
+        const dy = Math.sin(a);
+        const half = Math.abs((w / 2) * dx) + Math.abs((h / 2) * dy);
+        g = ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
+      }
+      g.addColorStop(0, sh.color);
+      g.addColorStop(1, sh.color2);
+      ctx.fillStyle = g;
+    } else ctx.fillStyle = sh.color;
+    ctx.fill();
+  }
+  if (sh.stroke && (sh.strokeWidth ?? 0) > 0) {
+    ctx.strokeStyle = sh.stroke;
+    ctx.lineWidth = (sh.strokeWidth ?? 0) * sc;
+    ctx.stroke();
+  }
+  if (blur > 0.01) ctx.filter = 'none';
+}
+
 function drawShape(ctx: Ctx2D, p: Project, c: ShapeClip, t: number, opts: RenderOptions): void {
   const r = shapeRect(p, c, t, opts.dragOffset);
   if (r.opacity <= 0 || r.w <= 0 || r.h <= 0) return;
   ctx.save();
   turnAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
   ctx.globalAlpha = Math.min(1, r.opacity);
-  ctx.fillStyle = c.shape.color;
-  shapePath(ctx, c, r.x, r.y, r.w, r.h);
-  ctx.fill();
+  paintShape(ctx, c, r.x, r.y, r.w, r.h, opts.scale ?? 1);
   ctx.restore();
 }
 
@@ -407,6 +447,12 @@ export function fontFor(style: TextStyle): string {
   return cssFont(style);
 }
 
+/** A fonte e o espaço entre letras do estilo no contexto (medir e desenhar usam os dois). */
+export function setTextFont(ctx: Ctx2D, style: TextStyle, k = 1): void {
+  ctx.font = fontFor(style);
+  (ctx as { letterSpacing?: string }).letterSpacing = style.letterSpacing ? `${Math.round(style.letterSpacing * k * 100) / 100}px` : '0px';
+}
+
 /** Fontes de emoji de cada sistema (o emoji em cima da legenda). */
 const EMOJI_FONT = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
 /** Tamanho do emoji em cima da legenda, em relação à letra, e o espaço que ele ocupa. */
@@ -465,10 +511,11 @@ export function shownText(c: TitleClip | CaptionClip, t: number): string {
 
 export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t: number, drag?: RenderOptions['dragOffset']): TextLayout {
   const { width: W, height: H } = p.settings;
-  ctx.font = fontFor(c.style);
+  setTextFont(ctx, c.style);
   const maxW = W * (c.kind === 'caption' ? 0.8 : 0.9);
-  const lines = wrap(ctx, shownText(c, t), maxW);
-  const lineHeight = c.style.fontSize * 1.2;
+  // Linha só (letreiro): quebra apenas onde o texto tem Enter.
+  const lines = c.style.wrap === false && c.kind === 'title' ? shownText(c, t).split('\n') : wrap(ctx, shownText(c, t), maxW);
+  const lineHeight = c.style.fontSize * (c.style.lineHeight ?? 1.2);
   const textWidth = Math.max(1, ...lines.map((l) => ctx.measureText(l).width));
   const textHeight = lineHeight * lines.length;
   const opacity = evalClipProp(c, 'opacity', t);
@@ -497,7 +544,9 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
   let cy = H / 2 + evalClipProp(c, 'y', t);
   if (drag && drag.clipId === c.id) (cx += drag.dx), (cy += drag.dy);
   const turn = flatTurn(c, t);
-  return { lines, lineHeight, width, height, cx, cy, scale: evalClipProp(c, 'scale', t), opacity, ...(turn ? { turn } : {}) };
+  // Título de duas cores: as palavras escolhidas na cor de destaque.
+  if (c.kind === 'title' && c.emphasis?.length) extra.emphasis = c.emphasis;
+  return { lines, lineHeight, width, height, cx, cy, scale: evalClipProp(c, 'scale', t), opacity, ...(turn ? { turn } : {}), ...extra };
 }
 
 function roundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number): void {
@@ -550,7 +599,7 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
     ctx.fillStyle = s.color;
     ctx.fillText(L.emoji.char, 0, -L.height / 2 + (L.emoji.size * EMOJI_BLOCK) / 2);
   }
-  ctx.font = fontFor(s);
+  setTextFont(ctx, s);
   if (s.background) {
     ctx.fillStyle = s.background;
     roundRect(ctx, -tw / 2 - padX, top - padY, tw + padX * 2, th + padY * 2, s.fontSize * 0.3);
@@ -572,6 +621,20 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
     ctx.shadowOffsetX = 0;
     ctx.shadowOffsetY = 0;
   };
+  // Brilho (neon): uma sombra da cor pedida, sem deslocamento, no lugar da sombra comum.
+  const glow = () => {
+    ctx.shadowColor = s.glow!;
+    ctx.shadowBlur = s.fontSize * 0.35 * k;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+  };
+  const lit = (draw: () => void) => {
+    if (!s.glow) return draw();
+    glow();
+    draw();
+    draw();
+    noShadow();
+  };
   const perWord = L.active !== undefined || !!L.emphasis?.length;
   if (perWord) {
     // Karaokê e palavra destacada: cada palavra no lugar dela, com a cor (ou a caixa) da vez.
@@ -590,7 +653,8 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
     ctx.textAlign = 'left';
     const em = new Set(L.emphasis ?? []);
     if (stroke) {
-      if (s.shadow) shadow();
+      if (s.glow) glow();
+      else if (s.shadow) shadow();
       ctx.strokeStyle = stroke;
       ctx.lineWidth = (s.strokeWidth ?? 0) * 2;
       ctx.lineJoin = 'round';
@@ -598,10 +662,12 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
       for (const w of words) ctx.strokeText(w.text, w.x, lineY(w.line));
       noShadow();
     } else if (s.shadow) shadow();
-    for (const w of words) {
-      ctx.fillStyle = em.has(w.index) && w.index !== L.active ? accent : s.color;
-      ctx.fillText(w.text, w.x, lineY(w.line));
-    }
+    lit(() => {
+      for (const w of words) {
+        ctx.fillStyle = em.has(w.index) && w.index !== L.active ? accent : s.color;
+        ctx.fillText(w.text, w.x, lineY(w.line));
+      }
+    });
     ctx.restore();
     return;
   }
@@ -609,7 +675,8 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   const x = s.align === 'left' ? -tw / 2 : s.align === 'right' ? tw / 2 : 0;
   if (stroke) {
     // Contorno por baixo (metade dele fica escondida pela letra); a sombra vai no contorno, não duas vezes.
-    if (s.shadow) shadow();
+    if (s.glow) glow();
+    else if (s.shadow) shadow();
     ctx.strokeStyle = stroke;
     ctx.lineWidth = (s.strokeWidth ?? 0) * 2;
     ctx.lineJoin = 'round';
@@ -618,7 +685,7 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
     noShadow();
   } else if (s.shadow) shadow();
   ctx.fillStyle = s.color;
-  L.lines.forEach((line, i) => ctx.fillText(line, x, lineY(i)));
+  lit(() => L.lines.forEach((line, i) => ctx.fillText(line, x, lineY(i))));
   ctx.restore();
 }
 

@@ -136,7 +136,9 @@ describe('modelos de legenda', () => {
   it('validação: modelo, palavras, emoji e contorno', () => {
     const p = base();
     expect(fails(p, [{ op: 'updateClip', clipId: 'c1', set: { preset: 'neon' as never } }])).toMatch(/karaoke/);
-    expect(fails(p, [{ op: 'updateClip', clipId: 't1', set: { emphasis: [0] } }])).toMatch(/só para legenda/);
+    // Título aceita palavras destacadas (duas cores), mas emoji continua só da legenda.
+    expect(run(p, [{ op: 'updateClip', clipId: 't1', set: { emphasis: [0] } }]).clips.find((c) => c.id === 't1')).toMatchObject({ emphasis: [0] });
+    expect(fails(p, [{ op: 'updateClip', clipId: 't1', set: { emoji: '🔥' } }])).toMatch(/só para legenda/);
     expect(fails(p, [{ op: 'updateClip', clipId: 'c1', set: { emoji: 'fogo' } }])).toMatch(/próprio emoji/);
     expect(fails(p, [{ op: 'updateClip', clipId: 'c1', set: { emphasis: [-1] } }])).toMatch(/emphasis/);
     expect(fails(p, [{ op: 'updateClip', clipId: 't1', set: { style: { stroke: 'nada de cor!' } } }])).toMatch(/contorno/);

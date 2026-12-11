@@ -93,6 +93,8 @@ const FOCUS: Record<TileId, [number, number, number]> = {
   etiqueta: [2.4, -0.5, -0.5],
   inscrevase: [1.8, 0, 0.3],
   faixa: [1.5, 0, 0.28],
+  palavras: [1.2, 0, 0],
+  letreiro: [1, 0, 0],
 };
 
 /** A escala e o deslocamento do desenho para o quadrinho de `w` px mostrar o foco dele (sem sair do quadro). */

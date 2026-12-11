@@ -31,13 +31,13 @@ export const visualReferenceInput = z.object({
   frames: z.array(z.object({
     time,
     background: color.optional(),
-    layers: z.array(z.union([shape, title])).max(24),
-  })).min(1).max(3),
+    layers: z.array(z.union([shape, title])).max(60),
+  })).min(1).max(4),
 });
 
 export const visualPreviewInput = z.object({
   baseRevision: z.number().int().min(0),
-  times: z.array(time).min(1).max(3),
+  times: z.array(time).min(1).max(4),
   ops: z.array(z.record(z.unknown())).min(1),
   appendTo: z.string().min(1).optional(),
 });
@@ -86,3 +86,17 @@ export const VISUAL_REFERENCE_INSTRUCTIONS =
 
 export const VIDEO_REFERENCE_INSTRUCTIONS =
   'Use inspect_reference_video quando a pessoa pedir explicitamente para você ver ou usar como inspiração um vídeo da biblioteca Mídia. Informe o nome que ela indicou (ou o ID do vídeo ou clipe); se ela pedir “este vídeo” sem nome, use o vídeo selecionado. Em caso de nomes ambíguos, peça para escolher um dos resultados antes de abrir. Se indicar um trecho, use times em segundos do arquivo de origem; caso contrário, use a amostra automática. Os quadros são internos: use composição, cores, enquadramento e poses observadas para orientar create_visual_reference. Consulte tempos mais próximos se precisar conferir o movimento. Não abra outros vídeos por conta própria e não mostre nem insira as capturas no projeto.';
+
+/**
+ * Como montar um vídeo animado com cara de profissional: o que diferencia um "título que aparece" de motion design.
+ * Vale para o chat do editor e para o Claude Desktop (instruções do servidor MCP).
+ */
+export const MOTION_DESIGN_INSTRUCTIONS =
+  'Quando o pedido for um vídeo animado, abertura, anúncio, vinheta, "motion", "profissional", "tipografia cinética" ou parecido (ou vier uma imagem de design para animar), trabalhe como motion designer, não como um editor apressado: um título com fade sozinho não é o resultado. ' +
+  'Receita: (1) Planeje para você mesmo 3 a 6 batidas de 0,4 a 1,5 s, dizendo o que entra, o que se mexe e o que sai em cada uma. ' +
+  '(2) Monte em camadas: fundo com profundidade (forma do tamanho do quadro com degradê color/color2, ou cor escura com 2 luzes: elipses grandes com blur 150-250 e opacity 0,4-0,6, com float); elementos de apoio (letreiro de texto vazado correndo com addTemplate "letreiro", formas com contorno ou hollow, pílulas, faixas inclinadas de −4° a −8° com rotZ, estrelas e pontos); e na frente a mensagem em tipografia grande (Anton, Bebas Neue, Archivo Black ou Montserrat 800-900; no máximo 2 fontes; letra de 6 a 25% da altura; letterSpacing e lineHeight 0,9 para blocos de pôster). ' +
+  '(3) Paleta curta e contrastada: um fundo escuro, uma cor de texto e 1 ou 2 destaques fortes; palavras-chave em outra cor com emphasis + style.accent, glow para neon. ' +
+  '(4) Nada parado: entradas escalonadas (0,1 a 0,25 s entre camadas) com curvas fortes (backOut, strongInOut, spring), punch nas palavras de impacto, blink ou shake em alerta, letreiros correndo (driftUp/driftDown nas colunas, driftLeft/driftRight nas fileiras, sentidos opostos), pulse/float nos enfeites e saída (popOut, exitLeft, maskWipe...) antes do fim. Para frase falada ou "palavra por palavra", use addTemplate "palavras" (cortes secos no ritmo). ' +
+  '(5) Use quantas camadas precisar (20 a 80 operações é normal numa abertura de 5 s) em etapas com nome (Fundo, Apoio, Título, Detalhes, Saída): mande a primeira logo e as outras com appendTo. ' +
+  '(6) Confira nos quadros de referência e de verificação: nada encavalado (acentos de letra grande ocupam espaço acima da linha), tudo dentro de 5% das bordas, texto legível no celular. ' +
+  'Com uma imagem de design do usuário, reproduza a composição dela camada por camada (posições, tamanhos, cores, fontes, inclinações) e só depois anime, sem simplificar.';

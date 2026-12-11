@@ -163,6 +163,8 @@ const I = (d: ReactNode, size = 18) => (
 export const Icon = {
   play: I(<path d="M7 4.5v15l12-7.5z" fill="currentColor" />),
   pause: I(<><rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" /><rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" /></>),
+  back10: I(<><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3" /><path d="M4 3.5v3.7h3.7" /><text x="12" y="15.2" textAnchor="middle" fontSize="8" fontWeight="700" fill="currentColor" stroke="none">10</text></>),
+  forward10: I(<><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" /><path d="M20 3.5v3.7h-3.7" /><text x="12" y="15.2" textAnchor="middle" fontSize="8" fontWeight="700" fill="currentColor" stroke="none">10</text></>),
   start: I(<><path d="M18 5v14L8 12z" fill="currentColor" /><path d="M6 5v14" /></>),
   end: I(<><path d="M6 5v14l10-7z" fill="currentColor" /><path d="M18 5v14" /></>),
   undo: I(<><path d="M9 14 4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></>),

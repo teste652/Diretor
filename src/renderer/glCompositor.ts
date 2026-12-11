@@ -11,7 +11,7 @@
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
-import { drawItemsAt, drawText, imageRect, layoutText, maskImage, planeRect, type RenderOptions, sceneSource, shapePath, shapeRect, type TextLayout, videoRect } from '../core/render';
+import { drawItemsAt, drawText, imageRect, layoutText, maskImage, planeRect, type RenderOptions, sceneSource, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
 import { maskAt } from '../core/mask';
@@ -415,8 +415,8 @@ export class GLCompositor {
     let sp = this.sprites.get(key);
     if (sp) sp.used = ++this.stamp;
     else {
-      // Um pixel de folga em volta para a borda lisa não ser cortada.
-      const pad = 2;
+      // Um pixel de folga em volta para a borda lisa não ser cortada (e o que o desfoque e o contorno passam dela).
+      const pad = 2 + Math.ceil(shapeBleed(c) * q);
       const w = Math.max(1, Math.ceil(c.shape.width * q) + pad * 2);
       const h = Math.max(1, Math.ceil(c.shape.height * q) + pad * 2);
       if (w > 8192 || h > 8192) return;
@@ -425,9 +425,7 @@ export class GLCompositor {
       cv.height = h;
       const g = cv.getContext('2d')!;
       g.clearRect(0, 0, w, h);
-      g.fillStyle = c.shape.color;
-      shapePath(g, c, pad, pad, c.shape.width * q, c.shape.height * q);
-      g.fill();
+      paintShape(g, c, pad, pad, c.shape.width * q, c.shape.height * q);
       const tex = this.newTexture();
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
       sp = { tex, w, h, q, ox: pad / q + c.shape.width / 2, oy: pad / q + c.shape.height / 2, used: ++this.stamp };

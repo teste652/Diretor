@@ -73,3 +73,24 @@
 /* Entrada e saída na prévia da mídia: só um pedaço vai para a linha do tempo. */
 .source-marks { order: 3; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: center; padding: 6px 8px; }
 .source-preview > video, .source-preview > .source-preview-image, .source-preview > .empty { order: 2; }
+
+/* Tirar a mídia do projeto: a lixeira no canto de baixo do cartão, discreta até passar o mouse. */
+.media-card { position: relative; }
+.media-card .btn.media-remove-button {
+  position: absolute;
+  right: 8px;
+  bottom: 30px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: #f4f6fc;
+  background: rgb(16 21 34 / 72%);
+  border-color: rgb(220 231 255 / 30%);
+  opacity: 0.55;
+  transition: opacity 120ms;
+}
+.media-card:not(.media-visual) .btn.media-remove-button { bottom: auto; top: 13px; }
+.media-card:hover .btn.media-remove-button,
+.media-card .btn.media-remove-button:focus-visible { opacity: 1; }
+.media-card .btn.media-remove-button:hover { color: var(--danger); border-color: var(--danger); background: rgb(16 21 34 / 94%); }
+.media-card .btn.media-remove-button svg { width: 16px; height: 16px; }

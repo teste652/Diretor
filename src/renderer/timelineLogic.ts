@@ -268,3 +268,55 @@ export function videoGaps(p: { clips: readonly { kind: string; trackId: string; 
   }
   return out;
 }
+
+/** Clipes da linha do tempo que usam a mídia (vídeo, música ou imagem). */
+export function clipsUsingMedia(view: Project, mediaId: string): Clip[] {
+  return view.clips.filter((c) => (c.kind === 'video' || c.kind === 'audio' || c.kind === 'image') && c.mediaId === mediaId);
+}
+
+/**
+ * Tirar a mídia do projeto: os clipes dela saem como no Delete (o vídeo sem deixar buraco) e a mídia sai da lista.
+ * O arquivo no computador não é tocado. Tudo num passo só de desfazer.
+ */
+export function removeMediaOps(view: Project, mediaId: string): Op[] {
+  const ids = clipsUsingMedia(view, mediaId).map((c) => c.id);
+  return [...deleteOps(view, ids), { op: 'removeMedia', mediaId }];
+}
+
+/**
+ * Rolagem sozinha ao arrastar perto da borda da linha do tempo (px por quadro; negativo = para a esquerda).
+ * Começa a `zone` px da borda e acelera até `max` quando o mouse chega na borda ou sai da área.
+ */
+export function edgeScrollStep(clientX: number, left: number, right: number, zone = 56, max = 28): number {
+  if (right - left < zone * 3) zone = Math.max(8, (right - left) / 3);
+  const k = (d: number) => Math.min(1, Math.max(0, (zone - d) / zone));
+  if (clientX < left + zone) return -Math.max(2, Math.round(max * k(clientX - left) ** 1.5));
+  if (clientX > right - zone) return Math.max(2, Math.round(max * k(right - clientX) ** 1.5));
+  return 0;
+}
+
+/** O que o rascunho da IA mexe, para conferir na prévia: só o que a função lê do DraftInfo da sessão. */
+export interface DraftSpanInfo {
+  clipIds: Set<string>;
+  range: { clipId: string; start: number; end: number }[];
+  seams: { at: number }[];
+}
+
+/**
+ * O trecho para tocar na prévia ao clicar num rascunho da IA (s): de um pouco antes da primeira mudança até um
+ * pouco depois da última, com pelo menos 2 s. Com `clipId`, só o que o rascunho muda naquele clipe. null: nada a ver.
+ */
+export function draftPlaySpan(view: Project, info: DraftSpanInfo, clipId?: string): [number, number] | null {
+  const end = Math.max(0, ...view.clips.map((c) => c.start + c.duration));
+  const spans: [number, number][] = info.range.filter((r) => !clipId || r.clipId === clipId).map((r) => [r.start, r.end]);
+  if (!clipId) for (const s of info.seams) spans.push([s.at, s.at]);
+  if (!spans.length)
+    for (const c of view.clips) if ((clipId ? c.id === clipId : info.clipIds.has(c.id)) && c.kind !== 'camera') spans.push([c.start, c.start + c.duration]);
+  if (!spans.length || end <= 0) return null;
+  let a = Math.min(...spans.map((s) => s[0]));
+  let b = Math.max(...spans.map((s) => s[1]));
+  a = Math.max(0, a - 0.5);
+  b = Math.min(end, Math.max(b + 0.5, a + 2));
+  if (b - a < 0.1) a = Math.max(0, b - 2);
+  return [round(a), round(b)];
+}

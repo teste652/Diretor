@@ -1,4 +1,5 @@
 import { useRef, type PointerEvent } from 'react';
+import { createEdgeScroller } from './edgeScroll';
 import { seamSelection, session } from './store';
 import './timeline-pointer.css';
 
@@ -29,6 +30,26 @@ export function useTimelinePointer(seek: (clientX: number) => void) {
   const marquee = useRef<HTMLDivElement>(null);
   const gesture = useRef<Marquee | null>(null);
   const mouseX = useRef<number | null>(null);
+  const lastY = useRef(0);
+
+  /** Desenha a caixa da seleção do ponto de partida até o mouse (no conteúdo, já com a rolagem). */
+  const drawMarquee = (clientX: number, clientY: number): boolean => {
+    const start = gesture.current;
+    if (!start || !marquee.current || !inner.current) return false;
+    const point = contentPoint(inner.current, clientX, clientY);
+    if (!start.moved && Math.hypot(point.x - start.origin.x, point.y - start.origin.y) < 4) return false;
+    start.moved = true;
+    const box = rectangle(start.origin, point);
+    const style = marquee.current.style;
+    style.left = `${box.left}px`;
+    style.top = `${box.top}px`;
+    style.width = `${box.right - box.left}px`;
+    style.height = `${box.bottom - box.top}px`;
+    marquee.current.hidden = false;
+    return true;
+  };
+  // Arrastando até a borda, a linha do tempo rola sozinha e a caixa cresce junto.
+  const edge = useRef(createEdgeScroller(() => inner.current?.parentElement ?? null, (x) => drawMarquee(x, lastY.current)));
 
   const updateGuide = () => {
     const el = guide.current;
@@ -59,16 +80,8 @@ export function useTimelinePointer(seek: (clientX: number) => void) {
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const start = gesture.current;
     if (start?.pointerId === e.pointerId && marquee.current) {
-      const point = contentPoint(e.currentTarget, e.clientX, e.clientY);
-      if (!start.moved && Math.hypot(point.x - start.origin.x, point.y - start.origin.y) < 4) return;
-      start.moved = true;
-      const box = rectangle(start.origin, point);
-      const style = marquee.current.style;
-      style.left = `${box.left}px`;
-      style.top = `${box.top}px`;
-      style.width = `${box.right - box.left}px`;
-      style.height = `${box.bottom - box.top}px`;
-      marquee.current.hidden = false;
+      lastY.current = e.clientY;
+      if (drawMarquee(e.clientX, e.clientY)) edge.current.update(e.clientX);
       return;
     }
     if (e.pointerType === 'touch' || e.buttons) return;
@@ -79,6 +92,7 @@ export function useTimelinePointer(seek: (clientX: number) => void) {
   const cancelMarquee = (e: PointerEvent<HTMLDivElement>) => {
     if (gesture.current?.pointerId !== e.pointerId) return;
     gesture.current = null;
+    edge.current.stop();
     if (marquee.current) marquee.current.hidden = true;
   };
 

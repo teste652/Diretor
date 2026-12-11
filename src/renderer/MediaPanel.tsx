@@ -9,6 +9,7 @@ import { fmtTime, playback, session, setCompare, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { mediaUrl } from './video';
 import { imagePool, isImagePath } from './images';
+import { clipsUsingMedia, removeMediaOps } from './timelineLogic';
 import './media-workflow.css';
 
 /** Imagem (PNG, JPG...): entra na mídia e como camada na faixa Gráficos, no ponto da agulha, por 5 s. */
@@ -184,10 +185,41 @@ export function MediaList() {
               <span>{fmtTime(m.duration)}</span>
             </div>
             <ProxyLine path={m.path} />
+            <RemoveMediaButton media={m} />
           </div>
         );
       })}
     </>
+  );
+}
+
+/** Tira a mídia do projeto (da lista Mídia e da linha do tempo). O arquivo no computador continua onde está. */
+export function removeMediaFromProject(media: MediaItem): boolean {
+  const n = clipsUsingMedia(session.view, media.id).length;
+  const where = n === 0 ? '' : n === 1 ? ' e o clipe dela sai da linha do tempo' : ` e os ${n} clipes dela saem da linha do tempo`;
+  if (!confirm(`Tirar “${media.name}” do projeto? Ela sai da Mídia${where}. O arquivo no seu computador não é apagado (Ctrl+Z desfaz).`)) return false;
+  if (sourcePreview.get()?.id === media.id) sourcePreview.close();
+  const ok = run(removeMediaOps(session.view, media.id), `Tirar ${media.name} do projeto`);
+  if (ok) showToast(`“${media.name}” saiu do projeto. O arquivo continua no computador.`);
+  return ok;
+}
+
+function RemoveMediaButton({ media }: { media: MediaItem }) {
+  return (
+    <button
+      type="button"
+      className="btn icon media-remove-button"
+      title="Tirar do projeto (sai da Mídia e da linha do tempo; o arquivo continua no computador)"
+      aria-label={`Tirar ${media.name} do projeto`}
+      data-testid="media-remove"
+      onClick={(e) => {
+        e.stopPropagation();
+        removeMediaFromProject(media);
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      {Icon.trash}
+    </button>
   );
 }
 
@@ -238,6 +270,7 @@ function VisualMediaCard({ media, used }: { media: MediaItem; used: boolean }) {
       >
         {Icon.plus}
       </button>
+      <RemoveMediaButton media={media} />
       {!media.still && <ProxyLine path={media.path} />}
     </div>
   );

@@ -182,6 +182,9 @@ function seekFullscreen(time: number): void {
   playback.seek(Math.min(Math.max(0, projectDuration(p) - 1 / p.settings.fps), Math.max(0, snapToFrame(time, p.settings.fps))));
 }
 
+/** Os botões −10 s e +10 s (da barra e da tela cheia). */
+const JUMP_SECONDS = 10;
+
 function jumpFullscreen(delta: number): void {
   if (sourcePreview.get()) return seekSourceVideo(delta, true);
   seekFullscreen(playback.get().time + delta);
@@ -976,34 +979,45 @@ export function Preview() {
         )}
       </div>
       <div className="transport" hidden={!!source || fullscreen}>
-        <button className="btn ghost icon" title="Reproduzir (Espaço)" onClick={() => togglePlay()}>
-          {pb.playing ? Icon.pause : Icon.play}
-        </button>
-        <button className="btn ghost icon" title="Início" onClick={() => playback.seek(0)}>
-          {Icon.start}
-        </button>
-        <button className="btn ghost icon" title="Fim" onClick={() => playback.seek(Math.max(0, total - 1 / fps))}>
-          {Icon.end}
-        </button>
-        <FullscreenButton onClick={enter} />
-        <SaveFrameButton disabled={view.clips.length === 0} />
-        <span className="time" data-testid="timecode">
-          {fmtTime(pb.time, fps)} / {fmtTime(total, fps)}
-        </span>
-        {pb.playing && pb.rate !== 1 && (
-          <span
-            className="badge shuttle-rate"
-            title="Velocidade da prévia (só para conferir; o vídeo exportado não muda). L acelera, J toca ao contrário, K ou Espaço param."
-            data-testid="shuttle-rate"
-          >
-            {shuttleLabel(pb.rate)}
+        {/* Esquerda: tempo e quadro. Meio: os controles de tocar, com o Play no centro. Direita: as ferramentas. */}
+        <div className="transport-left">
+          <span className="time" data-testid="timecode">
+            {fmtTime(pb.time, fps)} / {fmtTime(total, fps)}
           </span>
-        )}
-        <span className="hint frame-no" title="Número do quadro (a partir de 0), útil para pedir “do quadro 15 ao 45”">
-          quadro {frameAt(pb.time, fps)}
-        </span>
+          <span className="hint frame-no" title="Número do quadro (a partir de 0), útil para pedir “do quadro 15 ao 45”">
+            quadro {frameAt(pb.time, fps)}
+          </span>
+          {pb.playing && pb.rate !== 1 && (
+            <span
+              className="badge shuttle-rate"
+              title="Velocidade da prévia (só para conferir; o vídeo exportado não muda). L acelera, J toca ao contrário, K ou Espaço param."
+              data-testid="shuttle-rate"
+            >
+              {shuttleLabel(pb.rate)}
+            </span>
+          )}
+        </div>
+        <div className="transport-center">
+          <button className="btn ghost icon" title="Início (Home)" onClick={() => playback.seek(0)}>
+            {Icon.start}
+          </button>
+          <button className="btn ghost icon" title="Voltar 10 segundos" aria-label="Voltar 10 segundos" onClick={() => jumpFullscreen(-JUMP_SECONDS)} data-testid="preview-back-10">
+            {Icon.back10}
+          </button>
+          <button className="btn icon transport-play" title="Reproduzir (Espaço)" aria-label={pb.playing ? 'Pausar' : 'Reproduzir'} onClick={() => togglePlay()} data-testid="preview-play">
+            {pb.playing ? Icon.pause : Icon.play}
+          </button>
+          <button className="btn ghost icon" title="Avançar 10 segundos" aria-label="Avançar 10 segundos" onClick={() => jumpFullscreen(JUMP_SECONDS)} data-testid="preview-forward-10">
+            {Icon.forward10}
+          </button>
+          <button className="btn ghost icon" title="Fim (End)" onClick={() => playback.seek(Math.max(0, total - 1 / fps))}>
+            {Icon.end}
+          </button>
+        </div>
         {/* Proxy, qualidade, medidor e volume andam juntos: sem espaço, descem juntos para uma segunda linha. */}
         <div className="transport-right">
+          <FullscreenButton onClick={enter} />
+          <SaveFrameButton disabled={view.clips.length === 0} />
           <PreviewTools playing={pb.playing} liveFps={liveFps} level={level} quality={quality} />
           <span style={{ color: 'var(--muted)' }}>{volume > 0 ? Icon.volume : Icon.mute}</span>
           <input type="range" min={0} max={1} step={0.01} value={volume} onChange={(e) => setVolume(Number(e.target.value))} title="Volume da prévia" />

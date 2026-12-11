@@ -30,6 +30,8 @@ import {
   videoGaps,
 } from './timelineLogic';
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
+import { createEdgeScroller } from './edgeScroll';
+import { previewDraft } from './draftPreview';
 import { Icon, run, showToast } from './ui';
 import { copySelection, cutSelection, freezeAtPlayhead, pasteAtPlayhead, pasteEffects, timelineClipboard } from './editActions';
 import { shortcutsCard } from './shortcuts';
@@ -327,8 +329,14 @@ export function Timeline() {
 
   useEffect(() => {
     if (!drag) return;
-    const move = (e: PointerEvent) => {
+    // Marcando um trecho (ou arrastando a agulha) até a borda, a linha do tempo rola sozinha para aquele lado.
+    const edge = createEdgeScroller(
+      () => scrollRef.current,
+      (clientX) => move({ clientX, pointerId: drag.pointerId, altKey: false } as PointerEvent, true),
+    );
+    const move = (e: PointerEvent, fromEdge = false) => {
       if (e.pointerId !== drag.pointerId || drag.kind === 'seek') return;
+      if ((drag.kind === 'scrub' || drag.kind === 'mark') && !fromEdge) edge.update(e.clientX);
       if (drag.kind === 'scrub') return playback.seek(snap(timeAt(e.clientX)));
       if (drag.kind === 'mark') {
         // Para qualquer lado: a entrada é a menor das duas pontas.
@@ -340,6 +348,7 @@ export function Timeline() {
     };
     const up = (e: PointerEvent) => {
       if (e.pointerId !== drag.pointerId) return;
+      edge.stop();
       setDrag(null);
       if (drag.kind === 'scrub' || drag.kind === 'mark') return;
       const dx = e.clientX - drag.x0;
@@ -364,11 +373,13 @@ export function Timeline() {
     const cancel = (e: PointerEvent) => {
       if (e.pointerId === drag.pointerId) setDrag(null);
     };
-    window.addEventListener('pointermove', move);
+    const onMove = (e: PointerEvent) => move(e);
+    window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', cancel);
     return () => {
-      window.removeEventListener('pointermove', move);
+      edge.stop();
+      window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', cancel);
     };
@@ -720,8 +731,20 @@ export function Timeline() {
                         const left = Math.max(g.left, r.start * pps - 8);
                         const right = Math.min(g.left + g.width, Math.max(r.end * pps + 8, left + 60));
                         return (
-                          <div key={`dz-${r.clipId}`} className="draft-zone" style={{ left, width: Math.max(40, right - left), marginTop: rowTop(l, r.clipId) }} title="Trecho que o rascunho do Claude muda">
-                            <span className="tag">Rascunho da IA</span>
+                          <div key={`dz-${r.clipId}`} className="draft-zone" style={{ left, width: Math.max(40, right - left), marginTop: rowTop(l, r.clipId) }} title="Trecho que o rascunho da IA muda">
+                            <button
+                              type="button"
+                              className="tag"
+                              title="Ver na prévia o que a IA sugeriu aqui"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                previewDraft(r.clipId);
+                              }}
+                              data-testid="draft-zone-play"
+                            >
+                              ▶ Rascunho da IA
+                            </button>
                           </div>
                         );
                       })}
