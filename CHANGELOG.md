@@ -20,6 +20,9 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Animar** (as animações prontas) subiu para logo abaixo do estilo no painel. **Seguir objeto** aparece no painel do vídeo.
   - **Chat:** pedidos de exemplo na conversa vazia, conforme o que está escolhido, e o que a IA acaba de mudar pisca na linha do tempo.
   - **Dicas de primeira vez** (uma vez só): o primeiro ponto de animação, a tela Motion 3D e a Voz recomendada. O painel vazio lembra T, F, ? e o botão direito.
+  - **Tela Cor toca:** Espaço ou o botão ▶ do Depois toca o clipe escolhido em loop, para julgar a cor em movimento.
+  - **Linha do volume na tela Áudio:** com um pedaço escolhido, a linha amarela por cima da onda mostra o volume. Arraste para subir ou descer; clique duplo põe um ponto (com dois pontos, o volume muda com o tempo); clique duplo num ponto o apaga.
+  - **Faixa Legendas com a onda da fala** bem clarinha atrás, para acertar o tempo de cada legenda pela voz.
 - **Nova conversa** no chat agora apaga a conversa antiga de verdade: some do painel e também do computador (a transcrição que o Claude Code ou o Codex guardavam). No Codex, só os arquivos daquela conversa saem; as conversas de outros lugares ficam.
 - A aba do Codex no chat não mostra mais "Reserva".
 - A legenda nova (botão Legenda) aparece no meio da tela, como o título. Arraste para outro lugar se quiser.

@@ -246,6 +246,7 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .clip.audio::before { content: ''; position: absolute; inset: 9px 8px; background: repeating-linear-gradient(90deg, rgba(169,216,255,0.55) 0 2px, transparent 2px 5px); mask: linear-gradient(180deg, transparent, #000 30%, #000 70%, transparent); }
 .clip.music { background: linear-gradient(180deg, #3d2f5c, #2a2142); color: #e9e0ff; }
 .music-wave { position: absolute; top: 7px; height: 34px; pointer-events: none; z-index: 1; overflow: hidden; border-radius: 9px; }
+.caption-wave { position: absolute; top: 7px; height: 34px; pointer-events: none; z-index: 0; overflow: hidden; }
 .clip.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(169,216,255,0.25); }
 .clip.draft-new { border: 1.5px dashed var(--accent); background: rgba(59, 95, 128, 0.55); }
 .clip .handle { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
@@ -929,3 +930,14 @@ button.link:hover { text-decoration: underline; }
 /* Buraco na faixa Vídeo (fica preto no MP4): um clique fecha. */
 .gap-mark { position: absolute; top: 7px; height: 34px; padding: 0; border: 1.5px dashed var(--danger, #ff6b6b); border-radius: 8px; background: repeating-linear-gradient(135deg, rgba(255, 107, 107, 0.14) 0 6px, transparent 6px 12px); cursor: pointer; z-index: 1; }
 .gap-mark:hover { background: rgba(255, 107, 107, 0.28); }
+
+.color-compare figcaption .color-play { width: 24px; height: 24px; min-width: 24px; padding: 0; }
+.color-compare figcaption .color-play svg { width: 14px; height: 14px; }
+
+/* Linha do volume na tela Áudio: em cima = mais alto; os pontos mudam o volume com o tempo. */
+.volume-line { position: absolute; overflow: visible; z-index: 3; pointer-events: none; }
+.volume-line .line { fill: none; stroke: #f5c04a; stroke-width: 1.6; pointer-events: none; }
+.volume-line .hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: ns-resize; }
+.volume-line .dot { fill: #1b1e23; stroke: #f5c04a; stroke-width: 2; pointer-events: all; cursor: grab; }
+.volume-line .dot:hover, .volume-line .dot.active { fill: #f5c04a; }
+.volume-line .tip { fill: #f5c04a; font-size: 11px; font-weight: 600; pointer-events: none; paint-order: stroke; stroke: rgba(0, 0, 0, 0.6); stroke-width: 3px; }

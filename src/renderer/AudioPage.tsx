@@ -3,7 +3,9 @@
 // o mixer. As próximas partes desta etapa (motor de áudio, Voz recomendada,
 // cortar respirações, música) entram nesta mesma tela.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { type AudioClip, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MAX_DB, GAIN_MIN_DB, type Project, projectDuration, type VideoClip } from '../core/model';
+import { type AnimProp, type AudioClip, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MAX_DB, GAIN_MIN_DB, newId, type Project, projectDuration, type VideoClip } from '../core/model';
+import { evalProp, propDef, sortedKeyframes } from '../core/properties';
+import type { Op } from '../core/operations';
 import { clipGain, speechOnTimeline } from '../core/audio/plan';
 import { SAMPLE_RATE } from '../core/time';
 import { importPaths } from './MediaPanel';
@@ -15,7 +17,7 @@ import { exportQueue, useExportQueue } from './exportQueue';
 import { Switch } from './ExportPage';
 import { togglePlay } from './Preview';
 import { fmtTime, playback, session, usePlayback, useSession } from './store';
-import { Icon, run } from './ui';
+import { Icon, run, showToast } from './ui';
 import { WaveCanvas, type WavePiece } from './Wave';
 import { useWaves } from './waves';
 import { breaths, useBreaths } from './breaths';
@@ -187,7 +189,8 @@ function LoudnessMeter({ st }: { st: Loudness }) {
         <i className="lufs-target" style={{ left: `${lufsBar(target) * 100}%` }} />
         {lufs !== null && <i className="lufs-needle" style={{ left: `${lufsBar(lufs) * 100}%` }} />}
       </span>
-      {verdict && <small className="lufs-verdict">{verdict}</small>}
+      {/* A linha fica sempre (vazia enquanto mede): a faixa Voz embaixo não pula a cada edição. */}
+      <small className="lufs-verdict">{verdict || '\u00a0'}</small>
     </div>
   );
 }
@@ -394,6 +397,8 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, w.version(), t0, t1, pps]);
   const pending = w.pending(project);
+  // A linha do volume aparece no pedaço selecionado (voz, ou música quando a faixa dela está à vista).
+  const volClip = selected.length === 1 ? project.clips.find((c): c is VideoClip | AudioClip => c.id === selected[0] && ((c.kind === 'video' && !c.freeze) || (c.kind === 'audio' && hasMusic))) : undefined;
   const step = tickStepFor(pps);
   const ticks: number[] = [];
   for (let t = Math.floor(t0 / step) * step; t <= t1; t += step) if (t >= 0) ticks.push(Math.round(t * 1000) / 1000);
@@ -411,6 +416,13 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
         <span className="voice-name">Voz</span>
         {pending > 0 && <span className="hint">Preparando a forma de onda… ({pending === 1 ? '1 arquivo' : `${pending} arquivos`})</span>}
         <span className="spacer" />
+        {volClip ? (
+          <span className="hint" data-testid="volume-hint">
+            Linha amarela = volume: arraste. Clique duplo põe um ponto.
+          </span>
+        ) : (
+          <span className="hint">Clique num pedaço para ver a linha do volume.</span>
+        )}
         <span className="hint">Zoom</span>
         <input type="range" min={0} max={6} step={0.01} value={Math.log2(zoom)} onChange={(e) => setZoom(2 ** Number(e.target.value))} style={{ width: 120, accentColor: 'var(--accent)' }} data-testid="audio-zoom" />
       </div>
@@ -443,10 +455,135 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
           </div>
           <BreathMarks project={project} pps={pps} t0={t0} t1={t1} height={laneH} />
           {hasMusic && <MusicLane project={project} pps={pps} t0={t0} t1={t1} left={box.left} width={box.width} top={28 + laneH + 10} height={musicH} selected={selected} />}
+          {volClip && (
+            <VolumeLine key={volClip.id} clip={volClip} pps={pps} t0={t0} t1={t1} top={volClip.kind === 'audio' ? 28 + laneH + 10 : 28} height={volClip.kind === 'audio' ? musicH : laneH} />
+          )}
           <div className="voice-playhead" style={{ left: pb.time * pps }} />
         </div>
       </div>
     </div>
+  );
+}
+
+type VolLive = { mode: 'line'; delta: number; x: number } | { mode: 'kf'; id: string; t: number; v: number };
+
+const VOL = propDef('volume')!;
+const clampDb = (v: number) => Math.min(VOL.max, Math.max(VOL.min, Math.round(v * 2) / 2));
+const fmtVol = (v: number) => (v <= VOL.min ? 'sem som' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1).replace('.', ',')} dB`);
+
+/** O volume que a linha mostra durante um arraste (antes de virar operação). */
+function liveVolume(ap: AnimProp, live: VolLive | null): AnimProp {
+  if (!live) return ap;
+  if (live.mode === 'line') return { value: clampDb(ap.value + live.delta), keyframes: ap.keyframes.map((k) => ({ ...k, v: clampDb(k.v + live.delta) })) };
+  return { value: ap.value, keyframes: sortedKeyframes(ap.keyframes.map((k) => (k.id === live.id ? { ...k, t: live.t, v: live.v } : k))) };
+}
+
+/**
+ * A linha do volume do pedaço selecionado, por cima da onda (em cima = mais alto, até +12 dB; embaixo =
+ * sem som). Arrastar a linha sobe ou desce o volume do pedaço todo; clique duplo nela põe um ponto, e
+ * com dois pontos o volume muda com o tempo. Arrastar um ponto o move; clique duplo num ponto o apaga.
+ */
+function VolumeLine({ clip: c, pps, t0, t1, top, height }: { clip: VideoClip | AudioClip; pps: number; t0: number; t1: number; top: number; height: number }) {
+  const [live, setLive] = useState<VolLive | null>(null);
+  const drag = useRef<{ mode: 'line' | 'kf'; id?: string; x0: number; y0: number; t0: number; v0: number; px: number } | null>(null);
+  const ap: AnimProp = c.props.volume ?? { value: VOL.default, keyframes: [] };
+  const shown = liveVolume(ap, live);
+  const a = Math.max(c.start, t0);
+  const b = Math.min(c.start + c.duration, t1);
+  if (b <= a || height < 20) return null;
+  const range = VOL.max - VOL.min;
+  const yOf = (v: number) => ((VOL.max - v) / range) * height;
+  const left = a * pps;
+  const width = (b - a) * pps;
+  const xOf = (local: number) => (c.start + local - a) * pps;
+  // A curva amostrada a cada 3 px (mostra a suavização entre os pontos).
+  let d = '';
+  for (let x = 0; x <= width + 2.9; x += 3) {
+    const xx = Math.min(x, width);
+    d += `${d ? 'L' : 'M'}${xx.toFixed(1)},${yOf(evalProp(shown, a + xx / pps - c.start, VOL.default)).toFixed(1)}`;
+  }
+  const locked = () => {
+    const tr = session.view.tracks.find((x) => x.id === c.trackId);
+    if (tr?.locked) showToast('A faixa está travada.');
+    return !!tr?.locked;
+  };
+  const down = (mode: 'line' | 'kf', id?: string) => (e: React.PointerEvent) => {
+    e.stopPropagation();
+    if (e.button !== 0 || locked()) return;
+    const k = id ? ap.keyframes.find((x) => x.id === id) : undefined;
+    const px = e.clientX - ((e.currentTarget as Element).closest('svg') as SVGSVGElement).getBoundingClientRect().left;
+    drag.current = { mode, id, x0: e.clientX, y0: e.clientY, t0: k?.t ?? 0, v0: k?.v ?? 0, px };
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  };
+  const move = (e: React.PointerEvent) => {
+    const g = drag.current;
+    if (!g) return;
+    const dv = -((e.clientY - g.y0) / height) * range;
+    if (g.mode === 'line') setLive({ mode: 'line', delta: Math.round(dv * 2) / 2, x: g.px });
+    else {
+      const t = Math.round(Math.min(c.duration, Math.max(0, g.t0 + (e.clientX - g.x0) / pps)) * 100) / 100;
+      setLive({ mode: 'kf', id: g.id!, t, v: clampDb(g.v0 + dv) });
+    }
+  };
+  const up = () => {
+    const g = drag.current;
+    drag.current = null;
+    const l = live;
+    setLive(null);
+    if (!g || !l) return;
+    if (l.mode === 'line') {
+      if (Math.abs(l.delta) < 0.25) return;
+      const ops: Op[] = ap.keyframes.length
+        ? ap.keyframes.map((k) => ({ op: 'setKeyframe', clipId: c.id, prop: 'volume', t: k.t, v: clampDb(k.v + l.delta), keyframeId: k.id }))
+        : [{ op: 'setProperty', clipId: c.id, prop: 'volume', value: clampDb(ap.value + l.delta) }];
+      run(ops, 'Volume');
+    } else {
+      const k = ap.keyframes.find((x) => x.id === l.id);
+      if (!k || (Math.abs(k.t - l.t) < 1e-6 && Math.abs(k.v - l.v) < 1e-6)) return;
+      run([{ op: 'setKeyframe', clipId: c.id, prop: 'volume', t: l.t, v: l.v, keyframeId: l.id }], 'Ponto do volume');
+    }
+  };
+  const addPoint = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (locked()) return;
+    const x = e.clientX - (e.currentTarget.closest('svg') as SVGSVGElement).getBoundingClientRect().left;
+    const local = Math.round(Math.min(c.duration, Math.max(0, a + x / pps - c.start)) * 100) / 100;
+    run([{ op: 'setKeyframe', clipId: c.id, prop: 'volume', t: local, v: clampDb(evalProp(ap, local, VOL.default)), ease: 'linear', keyframeId: newId('kf') }], 'Ponto do volume');
+  };
+  const tip = live ? (live.mode === 'kf' ? { x: xOf(live.t), v: live.v } : { x: live.x, v: evalProp(shown, a + live.x / pps - c.start, VOL.default) }) : null;
+  return (
+    <svg className="volume-line" style={{ left, top, width, height }} width={width} height={height} data-testid="volume-line">
+      <path d={d} className="hit" onPointerDown={down('line')} onPointerMove={move} onPointerUp={up} onDoubleClick={addPoint} data-testid="volume-path">
+        <title>{`Volume: ${fmtVol(evalProp(ap, 0, VOL.default))}. Arraste para subir ou descer; clique duplo põe um ponto.`}</title>
+      </path>
+      <path d={d} className="line" />
+      {shown.keyframes
+        .filter((k) => c.start + k.t >= a - 0.001 && c.start + k.t <= b + 0.001)
+        .map((k) => (
+          <circle
+            key={k.id}
+            cx={xOf(k.t)}
+            cy={yOf(k.v)}
+            r={5}
+            className={`dot ${live?.mode === 'kf' && live.id === k.id ? 'active' : ''}`}
+            onPointerDown={down('kf', k.id)}
+            onPointerMove={move}
+            onPointerUp={up}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              if (!locked()) run([{ op: 'removeKeyframe', clipId: c.id, prop: 'volume', keyframeId: k.id }], 'Apagar ponto do volume');
+            }}
+            data-testid="volume-dot"
+          >
+            <title>{`${fmtVol(k.v)} em ${fmtTime(k.t)} do pedaço. Arraste para mudar; clique duplo apaga.`}</title>
+          </circle>
+        ))}
+      {tip && (
+        <text x={tip.x} y={Math.max(14, yOf(tip.v) - 9)} className="tip" textAnchor="middle">
+          {fmtVol(tip.v)}
+        </text>
+      )}
+    </svg>
   );
 }
 

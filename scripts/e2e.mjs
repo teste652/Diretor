@@ -2479,6 +2479,34 @@ check(
   playingAudio.playing && playingAudio.t > 0.2 && Math.abs(clicked - 2.5) < 0.3,
   JSON.stringify({ tocando: playingAudio, clique: clicked.toFixed(2) }),
 );
+
+// O clique selecionou o pedaço: a linha amarela do volume aparece por cima da onda. Arrastar a linha
+// para baixo abaixa o volume do pedaço todo; clique duplo nela põe um ponto.
+await page.waitForSelector('[data-testid=volume-line]', { timeout: 3000 });
+const volClipId = await ev(() => window.__diretor.session.selection.clipIds[0]);
+const volOf = (id) => ev((cid) => {
+  const c = window.__diretor.session.project.clips.find((x) => x.id === cid);
+  return { value: c.props.volume?.value ?? 0, kfs: c.props.volume?.keyframes.length ?? 0 };
+}, id);
+const vol0 = await volOf(volClipId);
+const vbox = await page.locator('[data-testid=volume-line]').boundingBox();
+const lineY = (v) => vbox.y + ((12 - v) / 72) * vbox.height;
+await page.mouse.move(vbox.x + vbox.width * 0.3, lineY(vol0.value));
+await page.mouse.down();
+await page.mouse.move(vbox.x + vbox.width * 0.3, lineY(vol0.value) + vbox.height / 12, { steps: 4 });
+await page.mouse.up();
+const vol1 = await volOf(volClipId);
+// O medidor de volume em cima pode mudar de altura depois da edição: mede a linha de novo.
+const vbox2 = await page.locator('[data-testid=volume-line]').boundingBox();
+await page.mouse.dblclick(vbox2.x + vbox2.width * 0.5, vbox2.y + ((12 - vol1.value) / 72) * vbox2.height);
+const vol2 = await volOf(volClipId);
+check(
+  'tela Áudio: arrastar a linha do volume para baixo abaixa o pedaço (−6 dB) e clique duplo nela põe um ponto de volume',
+  Math.abs(vol1.value - Math.max(-60, vol0.value - 6)) < 0.6 && vol1.kfs === 0 && vol2.kfs === 1,
+  JSON.stringify({ antes: vol0, arrastado: vol1, comPonto: vol2 }),
+);
+await ev((p) => window.__diretor.session.load(p, null), audioProjectBefore);
+await page.waitForTimeout(200);
 await page.click('[data-testid=page-editar]');
 await ev(() => {
   window.__diretor.session.dirty = false;
@@ -2512,6 +2540,27 @@ const onColor = await page
   .then(() => ev(() => window.__diretor.pages.get() === 'cor'))
   .catch(() => false);
 check('Shift+4 abre a tela Cor com o Antes e o Depois', onColor && corClips.length === 2);
+// O botão ▶ do Depois toca o clipe escolhido em loop (a cor se julga em movimento); Espaço pausa.
+await ev(() => window.__diretor.playback.seek(0.5));
+await page.click('[data-testid=color-play]');
+await page.waitForTimeout(300);
+const corPlay1 = await ev(() => window.__diretor.playback.get());
+const corLoop = await ev(() => {
+  const t = window.__diretor.playback.get().time;
+  const c = window.__diretor.session.project.clips.find((x) => x.kind === 'video' && t >= x.start && t < x.start + x.duration);
+  return c ? { start: c.start, end: c.start + c.duration } : null;
+});
+if (corLoop) await ev((e) => window.__diretor.playback.seek(e - 0.06), corLoop.end);
+await page.waitForTimeout(700);
+const corPlay2 = await ev(() => window.__diretor.playback.get());
+await page.keyboard.press('Space');
+await page.waitForTimeout(150);
+const corPaused = !(await ev(() => window.__diretor.playback.get().playing));
+check(
+  'tela Cor: o botão ▶ toca o clipe escolhido em loop (passou do fim, volta ao começo dele) e Espaço pausa',
+  corPlay1.playing && !!corLoop && corPlay2.playing && corPlay2.time >= corLoop.start && corPlay2.time < corLoop.start + 1 && corPaused,
+  JSON.stringify({ tocando: corPlay1.playing, clipe: corLoop, depoisDoFim: corPlay2.time.toFixed(2), pausou: corPaused }),
+);
 await ev(() => window.__diretor.playback.seek(1));
 await settled();
 // Diferença média (0 a 255) entre o Antes e o Depois, numa amostra de 64x36.
@@ -3661,6 +3710,9 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   await page.waitForTimeout(60);
   const capTexts = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'caption').sort((a, b) => a.start - b.start).map((c) => c.text));
   check('Ctrl+D numa legenda parte também o texto', JSON.stringify(capTexts) === JSON.stringify(['um dois', 'tres quatro']), JSON.stringify(capTexts));
+  // Na faixa Legendas, a onda da fala aparece bem clarinha atrás (para acertar o tempo pela voz).
+  const capWave = await page.waitForSelector('.caption-wave canvas', { timeout: 10_000 }).then(() => true).catch(() => false);
+  check('a faixa Legendas mostra a onda da fala bem clarinha atrás', capWave);
 
   // Exportar só o trecho marcado: a chave aparece com as marcas e a duração estimada vira a do trecho.
   await ev(() => {
