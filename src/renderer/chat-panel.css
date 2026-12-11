@@ -1,0 +1,176 @@
+/* Chat da IA no painel lateral: cabeçalho compacto, guia das etapas com o próximo passo,
+   cartões com o botão principal preso embaixo e as opções num menu. Pensado para o painel
+   estreito (a partir de 260 px de largura e pouca altura). */
+
+.chat-panel { container: chat / inline-size; }
+
+/* ---------- cabeçalho: abas mais baixas e o status numa linha só ---------- */
+.chat-panel .assist-tabs { padding: 6px 8px 4px; gap: 4px; }
+.chat-panel .assist-tabs .tab { height: 30px; font-size: 13.5px; }
+.chat-panel .status { padding: 0 10px 4px 12px; min-height: 26px; font-size: 13px; gap: 6px; flex-wrap: nowrap; }
+.chat-panel .status > span { min-width: 0; }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.status-dot.ok { background: var(--ok); }
+.status-dot.busy { background: var(--accent); animation: chat-dot 1.2s ease-in-out infinite; }
+.status-dot.off { background: var(--warn); }
+@keyframes chat-dot { 50% { opacity: 0.3; } }
+.status-model { color: var(--muted); font-weight: 500; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.status-model b { color: var(--text); font-weight: 600; }
+.chat-panel .status .btn.small { flex: none; }
+
+/* Modelo e raciocínio: uma linha, com o nome dentro da caixa. */
+.chat-panel .model-bar { padding: 0 8px 6px; gap: 4px; }
+.chat-panel .model-row { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 6px; }
+.chat-panel .model-field { flex-direction: row; align-items: center; gap: 0; height: 32px; padding-left: 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.chat-panel .model-field:focus-within { border-color: var(--accent); }
+.chat-panel .model-field > span { flex: none; font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.chat-panel .model-field select { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 6px; border: 0; background: transparent; outline: none; font-size: 13px; font-weight: 600; cursor: pointer; text-overflow: ellipsis; }
+.chat-panel .model-field select option { background: var(--panel-2); color: var(--text); font-weight: 500; }
+.chat-panel .model-hint { font-size: 12px; }
+
+/* ---------- guia: as etapas e o que fazer agora ---------- */
+.flow-guide { display: flex; flex-direction: column; gap: 6px; margin: 0 8px 4px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); animation: chat-guide-in 240ms ease-out; }
+.flow-guide.you { border-color: var(--accent); background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--panel-2); }
+.flow-guide.done { border-color: rgba(126, 226, 168, 0.55); }
+@keyframes chat-guide-in { from { opacity: 0; transform: translateY(-4px); } }
+
+.flow-steps { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; gap: 4px; }
+.flow-steps li { display: flex; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.flow-steps li:last-child { flex: 0 1 auto; }
+.flow-steps li:not(:last-child)::after { content: ''; flex: 1 1 auto; min-width: 4px; height: 2px; margin-left: 2px; border-radius: 2px; background: var(--line); }
+.flow-steps li.done:not(:last-child)::after { background: var(--accent); opacity: 0.55; }
+.flow-dot { display: grid; place-items: center; flex: none; width: 17px; height: 17px; border-radius: 50%; border: 1.5px solid var(--line); font-size: 10.5px; font-weight: 700; }
+.flow-dot svg { width: 11px; height: 11px; stroke-width: 3.2; }
+.flow-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flow-steps li.done { color: var(--text); }
+.flow-steps li.done .flow-dot { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.flow-steps li.current { color: var(--accent); font-weight: 750; }
+.flow-steps li.current .flow-label { overflow: visible; }
+.flow-steps li.current .flow-dot { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.flow-guide.done .flow-steps li .flow-dot { background: var(--ok); border-color: var(--ok); color: #0d2a1a; }
+@container chat (max-width: 330px) {
+  .flow-steps li:not(.current) .flow-label { display: none; }
+}
+/* Painel estreito: "Nova conversa" vira só o ícone e o modelo que respondeu sai da linha do status. */
+@container chat (max-width: 400px) {
+  .ai-new-label { display: none; }
+}
+@container chat (max-width: 340px) {
+  .status-model { display: none; }
+  /* Sem espaço para o nome dentro da caixa: fica no tooltip (e para o leitor de tela). */
+  .chat-panel .model-field > span { display: none; }
+  .chat-panel .model-field { padding-left: 4px; }
+}
+/* Ajuste de um quadro do roteiro: os botões descem de linha em vez de vazar para o lado. */
+.chat-panel .sb-edit .row { flex-wrap: wrap; }
+
+.flow-now { display: flex; align-items: center; gap: 9px; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.flow-now:disabled { cursor: default; }
+.flow-icon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--panel-3); color: var(--accent); }
+.flow-icon svg { width: 15px; height: 15px; stroke-width: 2.4; }
+.flow-guide.you .flow-icon { background: var(--accent); color: var(--accent-ink); }
+.flow-guide.you .flow-icon svg { animation: chat-nudge 1.4s ease-in-out infinite; }
+.flow-guide.done .flow-icon { background: var(--ok); color: #0d2a1a; }
+@keyframes chat-nudge { 0%, 100% { transform: translateX(-1px); } 50% { transform: translateX(3px); } }
+.flow-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; animation: chat-spin 0.8s linear infinite; }
+@keyframes chat-spin { to { transform: rotate(360deg); } }
+.flow-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.flow-text b { font-size: 13px; color: var(--text); }
+.flow-guide.you .flow-text b { color: var(--accent); }
+.flow-text > span { font-size: 11.5px; line-height: 1.35; color: var(--muted); }
+.flow-go { flex: none; padding: 3px 10px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11.5px; font-weight: 700; white-space: nowrap; animation: chat-guide-in 200ms ease-out; }
+.flow-now:hover .flow-go { background: #c2e4ff; }
+
+/* ---------- cartões: o botão principal fica preso embaixo enquanto o cartão está na tela ---------- */
+.chat-panel .assist-scroll > .card { margin: 8px 10px; }
+.chat-panel .card-actions {
+  position: sticky; bottom: -1px; z-index: 2;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+  margin: 6px -12px -12px; padding: 8px 10px 10px;
+  border-top: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--panel-2); box-shadow: 0 -10px 14px -10px rgba(0, 0, 0, 0.6);
+}
+.card-actions .next-action { flex: 1 1 auto; height: 34px; font-size: 13.5px; }
+.card-actions .btn.ghost { color: var(--muted); }
+.card-actions .btn.ghost:hover { color: var(--text); }
+.brief-back { margin-left: auto; color: var(--muted); }
+.brief-back svg { width: 13px; height: 13px; }
+.chat-panel .btn.primary.next-action { box-shadow: 0 0 0 3px rgba(169, 216, 255, 0.22); }
+.chat-panel .btn.primary.next-action svg { width: 16px; height: 16px; }
+.chat-panel .decision { box-shadow: 0 -10px 14px -10px rgba(0, 0, 0, 0.6); }
+
+/* ---------- Completar pedido: o pedido no alto, seções curtas, itens como texto ---------- */
+.chat-panel .brief-card { gap: 12px; }
+.brief-count { margin: 0 0 0 auto !important; font-size: 11.5px; white-space: nowrap; }
+.brief-request {
+  margin: 0; padding: 6px 10px; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0;
+  background: var(--panel); color: var(--text); font-size: 12.5px; line-height: 1.4; user-select: text;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.brief-section { display: flex; flex-direction: column; gap: 8px; }
+.brief-section h4 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.brief-section > .hint { margin: -4px 0 0; font-size: 11.5px; }
+.chat-panel .brief-q { gap: 3px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.brief-q > b { font-size: 12.5px; }
+.brief-q > .hint { font-size: 11.5px; }
+.chat-panel .brief-items { gap: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.chat-panel .brief-item { gap: 2px; padding: 7px 9px; background: var(--panel); font-weight: 400; }
+.chat-panel .brief-item + .brief-item { border-top: 1px solid var(--line); }
+.brief-item-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px; font-size: 12px; }
+.brief-item-head b { font-weight: 650; }
+.chat-panel .brief-src { margin-left: 0; font-size: 11px; }
+.brief-src.resposta { color: var(--ok); }
+.brief-value { display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; line-height: 1.4; text-align: left; cursor: text; }
+.brief-value > span { flex: 1; min-width: 0; }
+.brief-value svg { flex: none; margin-top: 2px; opacity: 0.35; }
+.brief-value:hover { color: var(--text); }
+.brief-value:hover svg { opacity: 0.9; }
+.brief-item.off .brief-item-head b { color: var(--muted); text-decoration: line-through; }
+.brief-item.off .brief-value > span { font-style: italic; opacity: 0.75; }
+.chat-panel .brief-item textarea { min-height: 30px; }
+
+/* ---------- Roteiro: lista dos trechos embaixo dos quadros (dá para ler sem abrir cada um) ---------- */
+.sb-list { list-style: none; margin: 2px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.sb-list button { display: flex; align-items: baseline; gap: 6px; width: 100%; min-width: 0; padding: 3px 6px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.sb-list button:hover { background: var(--panel-3); }
+.sb-list-time { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sb-list b { flex: none; max-width: 55%; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-list-text { min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-list-warn { color: var(--warn); }
+
+/* ---------- caixa de texto: uma linha de botões e as opções num menu ---------- */
+.chat-panel .chat-composer { position: relative; margin: 0 8px 8px; padding: 6px 6px 6px 8px; gap: 4px; }
+.chat-panel .chat-composer textarea { min-height: 38px; max-height: 160px; field-sizing: content; }
+/* Com um cartão esperando você, a caixa fica com uma linha (cresce ao escrever): sobra espaço para o cartão. */
+.chat-panel .chat-composer.waiting textarea { min-height: 22px; }
+.chat-options { display: inline-flex; }
+.chat-panel .chat-options-btn { gap: 5px; color: var(--muted); }
+.chat-panel .chat-options-btn:hover, .chat-panel .chat-options-btn.on { color: var(--text); background: var(--panel-3); border-color: transparent; }
+.chat-options-btn svg { width: 15px; height: 15px; }
+.chat-options-count { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 10.5px; font-weight: 700; }
+.chat-options-menu {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 20;
+  display: flex; flex-direction: column; gap: 2px; padding: 6px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5); animation: chat-menu-in 140ms ease-out;
+}
+@keyframes chat-menu-in { from { opacity: 0; transform: translateY(6px); } }
+.chat-opt { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.chat-opt:hover { background: var(--panel-3); }
+.chat-opt-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+.chat-opt-text b { font-size: 13px; }
+.chat-opt-text span { font-size: 11.5px; line-height: 1.35; color: var(--muted); }
+.chat-opt .switch { width: 34px; height: 20px; cursor: inherit; }
+.chat-opt .switch i { width: 12px; height: 12px; }
+.chat-opt .switch.on i { transform: translateX(14px); }
+
+@media (max-height: 700px) {
+  .chat-panel .assist-tabs { padding-block: 5px; }
+  .chat-panel .assist-tabs .tab { height: 28px; }
+  .chat-panel .model-bar { padding-bottom: 6px; }
+  .flow-guide { padding-block: 6px; gap: 5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-guide, .flow-guide.you .flow-icon svg, .chat-options-menu, .status-dot.busy, .flow-spin { animation: none; }
+}

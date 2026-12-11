@@ -215,4 +215,7 @@ export const Icon = {
   zoom: I(<><circle cx="10.5" cy="10.5" r="6" /><path d="m15 15 5.5 5.5" /></>),
   copy: I(<><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>),
   paste: I(<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4V3h6v1M9 10h6M9 14h4" /></>),
+  // Chat: "é a sua vez" (seta para o cartão) e editar um item do resumo (lápis).
+  next: I(<path d="M5 12h13M13 6l6 6-6 6" />),
+  pencil: I(<><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="m13.5 6.5 4 4" /></>, 14),
 };
