@@ -6,6 +6,22 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 - **Velocidade do clipe:** câmera lenta e acelerado em Propriedades, com atalhos de 0,25× a 4× e qualquer valor de 0,1× a 10×. A duração muda junto, o que vem depois anda junto e as legendas de dentro do vídeo acompanham a fala. A prévia, a exportação, a onda do som, as miniaturas, o rastreio e os cortes usam a mesma conta. O som acompanha sem mudar o tom da voz, e o painel avisa quando ele fica estranho (abaixo de 0,5× ou acima de 2×). A IA também muda a velocidade pelo chat.
 - **J, K e L como no Premiere:** L de novo acelera a prévia (2×, 4×, 8×), J toca ao contrário e K para. A velocidade aparece na barra da prévia e funciona também em tela cheia. O projeto e a exportação não mudam.
+- **Revisão de usabilidade.** Muitos ajustes para o Diretor ficar mais fácil de descobrir e de usar:
+  - **Motion 3D:** clicar numa camada, num campo ou na vista pausa o vídeo (editar tocando mudava o número debaixo do dedo). A lista de camadas tem **Na agulha** e **Todas** (com Todas, ela para de trocar enquanto toca). A barrinha de tempo mostra onde a camada escolhida começa e termina e os pontos de animação dela (clique num para ir até ele). Botão **↺** para zerar posição, giro, tamanho e zoom. Clicar numa camada plana nas vistas Frente, Topo e Lado explica que ela só aparece na vista Câmera.
+  - **Botão direito num clipe** abre as ações dele (copiar, recortar, colar, colar efeitos, cortar, congelar, ver os pontos, apagar), cada uma com o atalho ao lado.
+  - **Losangos da linha do tempo** dizem o que animam (ex.: "Entrada · Posição Y · 0:01,2").
+  - **Som entrando e saindo direto no clipe:** com o clipe de vídeo ou música escolhido, arraste as bolinhas do alto; a rampa mostra quanto dura.
+  - **Ímã ao mover clipes:** o clipe encaixa em outro clipe, na agulha ou no zero (segure Alt para soltar o ímã). **Buracos** na faixa Vídeo aparecem em vermelho e fecham com um clique.
+  - **Ctrl+D numa legenda** parte também o texto: cada pedaço fica com as palavras do seu tempo.
+  - **Transição em todas as emendas** com um botão no painel da transição.
+  - **Exportar só o trecho marcado** (I e O na tela Editar) pela chave nova da tela Exportar.
+  - **Prévia da mídia com Entrada e Saída** (botões ou I e O): só aquele pedaço vai para a linha do tempo.
+  - **Arraste arquivos do Explorer** para a janela: eles entram na mídia e na linha do tempo.
+  - **Fontes:** busca no seletor e as fontes instaladas no computador. **Alinhar** texto à esquerda, no centro ou à direita.
+  - **Mídia:** busca pelo nome quando há muitos arquivos.
+  - **Animar** (as animações prontas) subiu para logo abaixo do estilo no painel. **Seguir objeto** aparece no painel do vídeo.
+  - **Chat:** pedidos de exemplo na conversa vazia, conforme o que está escolhido, e o que a IA acaba de mudar pisca na linha do tempo.
+  - **Dicas de primeira vez** (uma vez só): o primeiro ponto de animação, a tela Motion 3D e a Voz recomendada. O painel vazio lembra T, F, ? e o botão direito.
 - **Nova conversa** no chat agora apaga a conversa antiga de verdade: some do painel e também do computador (a transcrição que o Claude Code ou o Codex guardavam). No Codex, só os arquivos daquela conversa saem; as conversas de outros lugares ficam.
 - A aba do Codex no chat não mostra mais "Reserva".
 - A legenda nova (botão Legenda) aparece no meio da tela, como o título. Arraste para outro lugar se quiser.

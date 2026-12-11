@@ -216,6 +216,24 @@ export function ChatPanel() {
             {s.settings.autoApply ? 'Peça do seu jeito. A IA aplica na hora e Ctrl+Z desfaz.' : 'Peça do seu jeito. Tudo vem como rascunho para você ajustar.'}
           </p>
         )}
+        {cli && convo.entries.length === 0 && (
+          <div className="ai-suggestions" data-testid="ai-suggestions">
+            <span className="hint">Por exemplo:</span>
+            {suggestionsFor(s.view.clips.find((c) => c.id === s.selection.clipIds[0])?.kind, s.view.clips.length > 0).map((t) => (
+              <button
+                key={t}
+                className="chip-btn ai-suggestion"
+                title="Põe o pedido na caixa (você pode mudar antes de enviar)"
+                onClick={() => {
+                  setText(t);
+                  boxRef.current?.focus();
+                }}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="feed">
           {rows.map((r) => (
             <Fragment key={r.key}>{r.node}</Fragment>
@@ -794,4 +812,14 @@ function ClaudeSetup() {
       </div>
     </div>
   );
+}
+
+/** Pedidos de exemplo para a caixa vazia, pelo que está escolhido: ensinam o que a IA sabe fazer. */
+export function suggestionsFor(kind: string | undefined, hasClips: boolean): string[] {
+  if (kind === 'title' || kind === 'caption')
+    return ['Faz esse texto subir suave no começo e sumir no fim', 'Deixa esse texto amarelo com contorno preto', 'Põe esse texto em 3D girando devagar'];
+  if (kind === 'video') return ['Deixa esse vídeo com cor de cinema', 'Dá um zoom lento nesse vídeo', 'Congela o último quadro por 2 segundos'];
+  if (kind === 'image' || kind === 'shape') return ['Faz isso entrar pela esquerda', 'Deixa isso pulsando devagar', 'Gira isso em 3D como um cartão'];
+  if (hasClips) return ['Tira o trecho de 0:10 a 0:15', 'Põe Dissolver em todas as emendas', 'Exporta para o TikTok e para o YouTube'];
+  return ['Busca fotos de praia e põe na mídia', 'Põe um título "Bem-vindo" no começo'];
 }

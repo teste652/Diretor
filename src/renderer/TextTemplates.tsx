@@ -8,7 +8,7 @@ import { CAPTION_TEMPLATES, captionWords, EMOJI_CHOICES, emphasisOf } from '../c
 import { FONTS, fontDef, fontWeight } from '../core/fonts';
 import { renderFrame } from '../core/render';
 import { fontsVersion, onFontsLoaded } from './fonts';
-import { run } from './ui';
+import { run, showToast } from './ui';
 
 /** Muda quando as fontes terminam de carregar (para a interface redesenhar os nomes e as prévias). */
 function useFontsVersion(): number {
@@ -16,32 +16,101 @@ function useFontsVersion(): number {
 }
 
 /** Seletor de fonte: o nome de cada fonte escrito nela mesma. Abre embaixo do botão, no fluxo do painel. */
+/** As famílias instaladas no computador (Local Font Access do Chromium), pedidas uma vez; null: indisponível. */
+let systemFamilies: Promise<string[] | null> | null = null;
+function loadSystemFamilies(): Promise<string[] | null> {
+  const q = (window as unknown as { queryLocalFonts?: () => Promise<{ family: string }[]> }).queryLocalFonts;
+  if (!q) return Promise.resolve(null);
+  systemFamilies ??= q()
+    .then((list) => {
+      const builtIn = new Set(FONTS.map((f) => f.family.toLowerCase()));
+      return [...new Set(list.map((f) => f.family))].filter((f) => !builtIn.has(f.toLowerCase())).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    })
+    .catch(() => {
+      systemFamilies = null;
+      return null;
+    });
+  return systemFamilies;
+}
+
+const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/**
+ * Seletor de fonte: o nome de cada fonte escrito nela mesma, com busca. As embutidas vêm primeiro (saem iguais em
+ * qualquer computador); embaixo, as fontes instaladas neste computador.
+ */
 export function FontPicker({ value, onPick }: { value: string; onPick: (family: string) => void }) {
   useFontsVersion();
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [system, setSystem] = useState<string[] | null | 'loading'>(null);
   const cur = fontDef(value);
+  const match = (name: string) => !query.trim() || fold(name).includes(fold(query.trim()));
+  const pick = (family: string) => {
+    setOpen(false);
+    setQuery('');
+    if ((cur?.family ?? value) !== family) onPick(family);
+  };
+  const builtIn = FONTS.filter((f) => match(f.family));
+  const sys = Array.isArray(system) ? system.filter(match) : [];
   return (
     <div className="font-picker">
       <button className={`font-btn ${open ? 'on' : ''}`} onClick={() => setOpen(!open)} title="Fonte" data-testid="font-picker">
-        <span style={{ fontFamily: cur ? `"${cur.family}"` : value }}>{cur?.family ?? 'Sistema'}</span>
+        <span style={{ fontFamily: cur ? `"${cur.family}"` : value }}>{cur?.family ?? value ?? 'Sistema'}</span>
         <span className="caret">▾</span>
       </button>
       {open && (
         <div className="font-list" data-testid="font-list">
-          {FONTS.map((f) => (
+          <input
+            className="input font-search"
+            placeholder="Buscar fonte…"
+            value={query}
+            autoFocus
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setOpen(false);
+              if (e.key === 'Enter') {
+                const first = builtIn[0]?.family ?? sys[0];
+                if (first) pick(first);
+              }
+            }}
+            data-testid="font-search"
+          />
+          {builtIn.map((f) => (
             <button
               key={f.family}
               className={`font-item ${cur?.family === f.family ? 'on' : ''}`}
               style={{ fontFamily: `"${f.family}"`, fontWeight: fontWeight(f.family, 700) }}
-              onClick={() => {
-                setOpen(false);
-                if (cur?.family !== f.family) onPick(f.family);
-              }}
+              onClick={() => pick(f.family)}
               data-testid={`font-${f.family.replace(/\s+/g, '-')}`}
             >
               {f.family}
             </button>
           ))}
+          {system === null && (
+            <button
+              className="btn ghost small font-more"
+              title="As fontes instaladas no Windows. Elas saem certas no vídeo exportado deste computador; em outro computador, só se a fonte estiver instalada lá."
+              onClick={() => {
+                setSystem('loading');
+                void loadSystemFamilies().then((list) => {
+                  setSystem(list ?? []);
+                  if (!list) showToast('Não consegui ler as fontes deste computador.', true);
+                });
+              }}
+              data-testid="font-system"
+            >
+              + Fontes do computador
+            </button>
+          )}
+          {system === 'loading' && <span className="hint font-more">Lendo as fontes…</span>}
+          {Array.isArray(system) && sys.length > 0 && <span className="hint font-group">Do computador</span>}
+          {sys.slice(0, 300).map((family) => (
+            <button key={family} className={`font-item ${value === family ? 'on' : ''}`} style={{ fontFamily: `"${family}"` }} onClick={() => pick(family)}>
+              {family}
+            </button>
+          ))}
+          {!builtIn.length && !sys.length && <span className="hint font-more">Nenhuma fonte com esse nome.</span>}
         </div>
       )}
     </div>
