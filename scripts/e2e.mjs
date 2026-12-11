@@ -1085,7 +1085,7 @@ const cb = iaCalls()[callsBrief];
 check(
   'chat: pedido vago de criar vídeo mostra o resumo, pergunta o que é ambíguo e só envia depois, com as respostas',
   briefShown && heldBack && briefQs.includes('brief-q-midia') && briefQs.includes('brief-q-textos') &&
-    /Resumo do pedido/.test(cb?.text ?? '') && /nenhuma foto baixada/.test(cb?.text ?? '') && /15 s exatos/.test(cb?.text ?? ''),
+    /Resumo do pedido/.test(cb?.text ?? '') && /nenhuma foto baixada/.test(cb?.text ?? '') && /15 s exatos/.test(cb?.text ?? '') && /edição dinâmica/.test(cb?.text ?? ''),
   JSON.stringify({ mostrou: briefShown, segurou: heldBack, perguntas: briefQs, texto: cb?.text?.slice(-400) }),
 );
 await discardOpen();

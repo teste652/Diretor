@@ -1,6 +1,6 @@
 // Briefing antes da IA editar: pedidos vagos de criar um vídeo viram um resumo completo.
 import { describe, expect, it } from 'vitest';
-import { analyzeRequest, BRIEF_HEADER, type BriefContext, composeBriefedPrompt, durationFromText, isCreationRequest, MAX_QUESTIONS, nameScore } from '../src/core/briefing';
+import { analyzeRequest, BRIEF_HEADER, DEFAULT_STYLE, type BriefContext, composeBriefedPrompt, durationFromText, isCreationRequest, MAX_QUESTIONS, nameScore } from '../src/core/briefing';
 import { INSTRUCTIONS } from '../src/main/assistant';
 
 /** O pedido do Bruno que motivou o briefing. */
@@ -61,7 +61,7 @@ describe('o pedido do Bruno', () => {
     const q = question('textos');
     expect(q).toBeDefined();
     expect(q!.options[q!.recommended].value).toMatch(/\d+ a \d+ textos/);
-    expect(item('efeitos')?.value).toMatch(/a cada batida/);
+    expect(item('efeitos')?.value).toMatch(/Muitos efeitos/);
   });
   it('no máximo 3 perguntas', () => {
     expect(brief.questions.length).toBeLessThanOrEqual(MAX_QUESTIONS);
@@ -100,6 +100,24 @@ describe('lacunas de formato e referência', () => {
     expect(durationFromText('um vídeo de 30s')).toBe(30);
     expect(durationFromText('um vídeo de 1 minuto')).toBe(60);
     expect(durationFromText('sem tempo')).toBeNull();
+  });
+});
+
+describe('meu estilo', () => {
+  it('o estilo padrão (edição dinâmica e motion com máscaras) entra em todo resumo de criação', () => {
+    const b = analyzeRequest(BRUNO, ctx({ style: DEFAULT_STYLE }));
+    const ritmo = b.items.find((i) => i.id === 'estilo-ritmo');
+    expect(ritmo?.source).toBe('estilo');
+    expect(ritmo?.value).toMatch(/3 a 5 s/);
+    expect(b.items.find((i) => i.id === 'estilo-motion')?.value).toMatch(/máscara/);
+    const out = composeBriefedPrompt(BRUNO, b, {});
+    expect(out).toContain('**Ritmo (edição dinâmica):**');
+    // O estilo vem logo depois da receita, antes do tema.
+    expect(out.indexOf('Ritmo (edição dinâmica)')).toBeLessThan(out.indexOf('Tema das imagens'));
+  });
+  it('item de estilo vazio fica de fora; edição pontual não recebe estilo', () => {
+    expect(analyzeRequest(BRUNO, ctx({ style: [{ id: 'ritmo', label: 'Ritmo', value: ' ' }] })).items.some((i) => i.source === 'estilo')).toBe(false);
+    expect(analyzeRequest('anima o título', ctx({ style: DEFAULT_STYLE })).items).toEqual([]);
   });
 });
 

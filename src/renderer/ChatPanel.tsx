@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
-import { analyzeRequest, type Brief, type BriefContext, composeBriefedPrompt } from '../core/briefing';
+import { analyzeRequest, type Brief, type BriefContext, composeBriefedPrompt, DEFAULT_STYLE, type StyleRule } from '../core/briefing';
 import { describeOp } from '../core/operations';
 import type { Proposal } from '../core/session';
 import { bridgeStats } from './bridgeClient';
@@ -478,10 +478,30 @@ function briefContext(s: ReturnType<typeof useSession>): BriefContext {
     formatChosen: !!p.formatChosen,
     clipCount: p.clips.length,
     media: p.media.map((m) => ({ name: m.name, duration: m.duration, width: m.width, height: m.height, still: m.still, hasAudio: m.hasAudio })),
+    style: loadStyle(),
   };
 }
 
-const SOURCE_LABEL: Record<string, string> = { pedido: 'do seu pedido', projeto: 'do projeto', midia: 'da Mídia', padrao: 'suposição', resposta: 'sua resposta' };
+/** "Meu estilo": preferências que entram em todo resumo. Começa com edição dinâmica e motion com máscaras. */
+const STYLE_KEY = 'diretor.chat.estilo';
+function loadStyle(): StyleRule[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STYLE_KEY) ?? 'null');
+    if (Array.isArray(saved)) return saved.filter((r) => r && typeof r.id === 'string' && typeof r.label === 'string' && typeof r.value === 'string');
+  } catch {
+    /* usa o padrão */
+  }
+  return DEFAULT_STYLE;
+}
+function saveStyle(rules: StyleRule[]): void {
+  try {
+    localStorage.setItem(STYLE_KEY, JSON.stringify(rules));
+  } catch {
+    /* sem armazenamento */
+  }
+}
+
+const SOURCE_LABEL: Record<string, string> = { pedido: 'do seu pedido', projeto: 'do projeto', midia: 'da Mídia', padrao: 'suposição', resposta: 'sua resposta', estilo: 'meu estilo' };
 
 /**
  * Resumo antes de enviar: o que o Diretor deduziu, as perguntas essenciais (no máximo 3, com
@@ -495,7 +515,7 @@ function BriefCard({ text, brief, onSend, onBack }: { text: string; brief: Brief
     <div className="card brief-card" data-testid="brief-card">
       <span className="badge">Completar pedido</span>
       <h3>Antes de enviar, confira o que a IA vai fazer</h3>
-      <p className="hint">O que faltou no pedido eu completei. Ajuste o que quiser: a IA segue este resumo à risca.</p>
+      <p className="hint">O que faltou no pedido eu completei, e os itens “meu estilo” entram em todo vídeo novo. Ajuste o que quiser: a IA segue este resumo à risca.</p>
       {brief.questions.map((q) => (
         <div key={q.id} className="brief-q" data-testid={`brief-q-${q.id}`}>
           <b>{q.question}</b>
@@ -546,6 +566,21 @@ function BriefCard({ text, brief, onSend, onBack }: { text: string; brief: Brief
           </label>
         ))}
       </div>
+      {brief.items.some((it) => it.source === 'estilo' && edits[it.id] !== undefined && edits[it.id] !== it.value) && (
+        <button
+          className="btn small"
+          style={{ alignSelf: 'flex-start' }}
+          title="Os itens marcados “meu estilo” entram assim em todo vídeo novo que você pedir (apague o texto de um para desligar)"
+          onClick={() => {
+            const current = loadStyle();
+            saveStyle(current.map((r) => ({ ...r, value: edits[`estilo-${r.id}`] ?? r.value })));
+            showToast('Meu estilo guardado: vale para os próximos vídeos que você pedir.');
+          }}
+          data-testid="brief-save-style"
+        >
+          Guardar como meu estilo
+        </button>
+      )}
       <div className="row">
         <button className="btn primary" onClick={() => onSend(composeBriefedPrompt(text, brief, answers, edits))} data-testid="brief-send">
           Enviar com este resumo

@@ -998,4 +998,5 @@ button.link:hover { text-decoration: underline; }
 .brief-item textarea { resize: vertical; min-height: 30px; font-size: 12px; font-weight: 400; field-sizing: content; }
 .brief-src { font-style: normal; font-weight: 500; color: var(--muted); margin-left: 4px; }
 .brief-src.padrao { color: #ffd48a; }
+.brief-src.estilo { color: var(--accent); }
 .brief-card .row { flex-wrap: wrap; gap: 6px; }

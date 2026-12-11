@@ -23,9 +23,34 @@ export interface BriefContext {
   media: BriefMedia[];
   /** Quantos clipes a linha do tempo já tem. */
   clipCount: number;
+  /** "Meu estilo": preferências fixas da pessoa, que entram em todo resumo (vazio: nenhuma). */
+  style?: StyleRule[];
 }
 
-export type BriefSource = 'pedido' | 'projeto' | 'midia' | 'padrao' | 'resposta';
+/** Uma preferência fixa de edição ("Ritmo: algo muda a cada 3 a 5 s"). */
+export interface StyleRule {
+  id: string;
+  label: string;
+  value: string;
+}
+
+/** O estilo padrão do Bruno: edição dinâmica e motion graphics com máscaras. A pessoa edita no cartão. */
+export const DEFAULT_STYLE: StyleRule[] = [
+  {
+    id: 'ritmo',
+    label: 'Ritmo (edição dinâmica)',
+    value:
+      'Algo diferente acontece na tela a cada 3 a 5 s, alternando o tipo: texto entrando, corte de cena, transição, zoom ou mudança de enquadramento, efeito de motion e mudança no som (entrada ou batida da música, corte no áudio). Nunca dois momentos seguidos do mesmo tipo e nenhum trecho parado por mais de 5 s.',
+  },
+  {
+    id: 'motion',
+    label: 'Motion graphics',
+    value:
+      'Usar máscaras de fundo para revelar e transicionar: formas do tamanho do quadro que abrem com setMask e as animações maskRevealRight/Left/Up/Down, maskOpen e maskWipe, círculos que crescem do centro, faixas inclinadas que atravessam e texto que aparece de dentro de uma forma. Se houver logo na Mídia, abrir ou fechar com uma animação do logo (forma revela, logo entra com escala e brilho, sai com máscara).',
+  },
+];
+
+export type BriefSource = 'pedido' | 'projeto' | 'midia' | 'padrao' | 'resposta' | 'estilo';
 
 export interface BriefItem {
   id: string;
@@ -261,9 +286,12 @@ export function analyzeRequest(text: string, ctx: BriefContext): Brief {
   add(
     'estilo',
     'Estilo',
-    `Receita de motion design: ${Math.max(3, Math.round(seconds / 1.5))} a ${Math.max(6, Math.round(seconds))} batidas de 1 a 1,5 s, em camadas (fundo, apoio, título, detalhes, saída), paleta curta e contrastada, nada parado.`,
+    'Receita de motion design: camadas (fundo, apoio, título, detalhes, saída), paleta curta e contrastada, entradas escalonadas com curvas fortes, nada parado.',
     'padrao',
   );
+
+  // Meu estilo: as preferências fixas da pessoa valem em todo vídeo criado.
+  for (const r of ctx.style ?? []) if (r.value.trim()) add(`estilo-${r.id}`, r.label, r.value.trim(), 'estilo');
 
   // Tema e o que evitar.
   const theme = themeFromText(text);
@@ -321,7 +349,7 @@ export function analyzeRequest(text: string, ctx: BriefContext): Brief {
       'efeitos',
       'Efeitos',
       MANY.test(t)
-        ? 'Uma animação ou efeito a cada batida (~1 s): entradas escalonadas, punch nas palavras de impacto, transições nas trocas de cena e saída antes do fim.'
+        ? 'Muitos efeitos: entradas escalonadas, punch nas palavras de impacto, transições nas trocas de cena e saída antes do fim.'
         : 'Entrada e saída animadas em cada camada e transições nas trocas de cena.',
       'pedido',
     );
@@ -360,7 +388,7 @@ export const BRIEF_HEADER = 'Resumo do pedido (confirmado pelo usuário no Diret
 export function composeBriefedPrompt(text: string, brief: Brief, answers: Record<string, string>, edits: Record<string, string> = {}): string {
   const lines: string[] = [];
   const answered = brief.questions.map((q) => ({ id: q.id, label: q.label, value: answers[q.id] ?? q.options[q.recommended].value }));
-  const order = ['referencia', 'formato', 'duracao', 'estilo', 'tema', 'evitar', 'midia', 'textos', 'efeitos', 'cor', 'musica', 'conferir'];
+  const order = ['referencia', 'formato', 'duracao', 'estilo', ...brief.items.filter((i) => i.source === 'estilo').map((i) => i.id), 'tema', 'evitar', 'midia', 'textos', 'efeitos', 'cor', 'musica', 'conferir'];
   const all = [...brief.items.map((i) => ({ id: i.id, label: i.label, value: i.value })), ...answered];
   all.sort((a, b) => (order.indexOf(a.id) + 1 || 99) - (order.indexOf(b.id) + 1 || 99));
   for (const it of all) {
@@ -371,4 +399,4 @@ export function composeBriefedPrompt(text: string, brief: Brief, answers: Record
 }
 
 export const BRIEF_INSTRUCTIONS =
-  `Quando a mensagem trouxer "${BRIEF_HEADER}", o usuário já respondeu as dúvidas e conferiu cada item: siga o resumo à risca, sem perguntar de novo e sem trocar o que ele diz (formato, duração, se pode usar fotos, textos, quantidade de efeitos, cor). Se algum item for impossível, faça o mais próximo e diga numa frase o que mudou.`;
+  `Quando a mensagem trouxer "${BRIEF_HEADER}", o usuário já respondeu as dúvidas e conferiu cada item (os de ritmo e motion graphics são o estilo fixo dele): siga o resumo à risca, inclusive o ritmo pedido em todo o vídeo, sem perguntar de novo e sem trocar o que ele diz (formato, duração, se pode usar fotos, textos, quantidade de efeitos, cor). Se algum item for impossível, faça o mais próximo e diga numa frase o que mudou.`;
