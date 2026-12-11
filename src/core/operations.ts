@@ -331,12 +331,12 @@ export type LookSpec = { id: string; amount?: number };
 
 export type Op =
   | { op: 'addMedia'; media: MediaItem }
-  /** Tira a mídia da lista do projeto (o arquivo no computador não é tocado). Os clipes que usam a mídia saem antes. */
-  | { op: 'removeMedia'; mediaId: string }
   | { op: 'addClip'; clip: NewClipSpec }
   /** Com `set.speed` num vídeo, o que vem depois anda junto e as legendas de dentro acompanham (ripple: false não mexe). */
   | { op: 'updateClip'; clipId: string; set: ClipChanges; ripple?: boolean }
   | { op: 'removeClip'; clipId: string }
+  /** Tira um arquivo da Mídia do projeto e os clipes que usam ele (o arquivo no computador continua lá). */
+  | { op: 'removeMedia'; mediaId: string }
   | { op: 'setProperty'; clipId: string; prop: string; value: number }
   | {
       op: 'setKeyframe';
@@ -479,10 +479,10 @@ const SOLID_KEYS = ['depth', 'bevel', 'material'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
   addMedia: ['media'],
-  removeMedia: ['mediaId'],
   addClip: ['clip'],
   updateClip: ['clipId', 'set', 'ripple'],
   removeClip: ['clipId'],
+  removeMedia: ['mediaId'],
   setProperty: ['clipId', 'prop', 'value'],
   setKeyframe: ['clipId', 'prop', 't', 'v', 'ease', 'curve', 'group', 'keyframeId'],
   removeKeyframe: ['clipId', 'prop', 'keyframeId'],
@@ -854,6 +854,16 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     case 'removeClip':
       need(o.clipId);
       break;
+    case 'removeMedia': {
+      if (!isStr(o.mediaId) || !p.media.some((m) => m.id === o.mediaId)) {
+        push('target_not_found', `Mídia "${String(o.mediaId)}" não encontrada.`);
+        break;
+      }
+      const users = p.clips.filter((c) => 'mediaId' in c && c.mediaId === o.mediaId);
+      const locked = users.find((c) => trackLocked(p, c));
+      if (locked) push('locked', `A faixa "${findTrack(p, locked.trackId)?.name ?? ''}" está travada e tem um clipe deste arquivo. Destrave a faixa para tirar a mídia.`);
+      break;
+    }
     case 'trimClip': {
       const c = need(o.clipId);
       if (!c) break;
@@ -1073,11 +1083,6 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateColorFields(p, o, push, o.op === 'setColor' && o.relative === true);
       break;
     }
-    case 'removeMedia':
-      if (!isStr(o.mediaId) || !p.media.some((m) => m.id === o.mediaId)) push('target_not_found', `Mídia "${String(o.mediaId)}" não existe.`);
-      else if (p.clips.some((c) => (c.kind === 'video' || c.kind === 'audio' || c.kind === 'image') && c.mediaId === o.mediaId))
-        push('invalid_param', 'A mídia ainda está na linha do tempo: tire os clipes dela antes.');
-      break;
     case 'addLut': {
       const l = o.lut as Partial<LutItem> | undefined;
       if (!isObj(l) || !isStr(l.id) || !l.id || !isStr(l.name) || !isNum(l.size) || !latticeOk(l.size, l.data)) push('invalid_param', 'LUT precisa de id, nome, tamanho (2 a 64) e a grade em base64.');
@@ -2130,6 +2135,12 @@ function applyPrimitive(p: Project, o: Op): void {
       p.clips = p.clips.filter((c) => c.id !== o.clipId);
       return;
     }
+    case 'removeMedia': {
+      // Cada clipe do arquivo sai como num removeClip (com a transição que dependia dele); depois, o arquivo sai da lista.
+      for (const c of p.clips.filter((x) => 'mediaId' in x && x.mediaId === o.mediaId)) applyPrimitive(p, { op: 'removeClip', clipId: c.id });
+      p.media = p.media.filter((m) => m.id !== o.mediaId);
+      return;
+    }
     case 'setTransition': {
       const c = findClip(p, o.clipId!) as VideoClip;
       if (o.type === null) delete c.transitionOut;
@@ -2258,9 +2269,6 @@ function applyPrimitive(p: Project, o: Op): void {
     case 'addLut':
       p.luts = [...(p.luts ?? []), { ...o.lut }];
       return;
-    case 'removeMedia':
-      p.media = p.media.filter((m) => m.id !== o.mediaId);
-      return;
     case 'setColor':
       throw new Error('setColor deve ser expandida antes de aplicar');
     case 'renameProject':
@@ -2372,6 +2380,8 @@ export function describeOp(o: Op): string {
       return o.ranges.length === 1 ? 'Apagar trecho' : `Apagar ${o.ranges.length} trechos`;
     case 'removeClip':
       return 'Remover clipe';
+    case 'removeMedia':
+      return 'Tirar da mídia';
     case 'setProperty':
       return `Definir ${propDef(o.prop)?.label ?? o.prop}`;
     case 'setKeyframe':
@@ -2397,8 +2407,6 @@ export function describeOp(o: Op): string {
     }
     case 'addLut':
       return `Importar LUT ${o.lut.name}`;
-    case 'removeMedia':
-      return 'Tirar mídia do projeto';
     case 'setTransition':
       return o.type === null ? 'Tirar transição' : `Transição ${o.duration !== undefined ? transitionLabel({ type: o.type, duration: o.duration, direction: o.direction }) : (transitionDef(o.type)?.label ?? o.type)}`;
     case 'followTrack':

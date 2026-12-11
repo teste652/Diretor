@@ -4,8 +4,9 @@ import type { Proposal } from '../core/session';
 import { bridgeStats } from './bridgeClient';
 import { codexOptions, EFFORTS, type Effort, MODELS, type ModelOption, modelLabel } from '../shared/aiModels';
 import { AI_APP, AI_LABEL, type AiKind, chat, type ChatImage, readImage, useChat } from './chat';
-import { useSession } from './store';
-import { previewDraft } from './draftPreview';
+import { playback, session, useSession } from './store';
+import { stepFocus } from '../core/stepFocus';
+import type { ProposalStep } from '../core/session';
 import { COPIED, connectOutcome, type ClaudeStatus, keepOutcome, type Outcome, quitHint, setupMessage, setupView } from './claudeSetupText';
 import { Icon, showToast } from './ui';
 import { useVoice, voice } from './voice';
@@ -628,6 +629,27 @@ function InstallCard({ kind, platform }: { kind: AiKind; platform: string }) {
   );
 }
 
+/** 1:05 ou 0:07: onde a etapa começa, ao lado dela. */
+function fmtStepTime(t: number): string {
+  const sec = Math.floor(t);
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
+
+/**
+ * Clicar numa etapa da proposta leva a prévia ao trecho dela (um pouco antes, para ver a mudança chegando)
+ * e escolhe os clipes que ela mexe na linha do tempo. A etapa em rascunho já aparece aplicada na prévia.
+ */
+export function showStep(st: ProposalStep): void {
+  const view = session.view;
+  const where = stepFocus(st.ops.length ? st.ops : st.requested, view, session.project);
+  if (!where) return;
+  const fps = view.settings.fps;
+  const lead = where.end - where.start > 1 ? 0 : Math.min(0.5, where.start);
+  playback.set({ playing: false });
+  playback.seek(Math.round((where.start - lead) * fps) / fps);
+  if (where.clipIds.length) session.setSelection({ clipIds: where.clipIds });
+}
+
 function ProposalCard({ p }: { p: Proposal }) {
   const s = useSession();
   const step = p.steps[p.current];
@@ -660,21 +682,29 @@ function ProposalCard({ p }: { p: Proposal }) {
       {p.summary && <p>{p.summary}</p>}
       {stale && <p style={{ color: 'var(--warn)' }}>{p.staleReason}</p>}
       <div className="steps">
-        {p.steps.map((st, i) => (
-          <div
-            key={st.id}
-            className={`step ${st.status === 'draft' && !stale ? 'draft clickable' : ''}`}
-            title={st.status === 'draft' && !stale ? `Clique para ver na prévia: ${st.requested.map(describeOp).join(' · ')}` : st.requested.map(describeOp).join(' · ')}
-            onClick={st.status === 'draft' && !stale ? () => previewDraft() : undefined}
-            data-testid={st.status === 'draft' && !stale ? 'proposal-step-preview' : undefined}
-          >
-            <span>
-              {i + 1}. {st.label}
-              {st.manualOps.length > 0 && ' (ajustada)'}
-            </span>
-            <span className="st">{STEP_LABEL[st.status]}</span>
-          </div>
-        ))}
+        {p.steps.map((st, i) => {
+          const where = st.status === 'discarded' || st.status === 'invalid' ? null : stepFocus(st.ops.length ? st.ops : st.requested, s.view, s.project);
+          return (
+            <button
+              type="button"
+              key={st.id}
+              className={`step ${st.status === 'draft' && !stale ? 'draft' : ''} ${where ? 'focusable' : ''}`}
+              title={`${st.requested.map(describeOp).join(' · ')}${where ? '\nClique para ver este trecho na prévia.' : ''}`}
+              disabled={!where}
+              onClick={() => showStep(st)}
+              data-testid="proposal-step"
+            >
+              <span>
+                {i + 1}. {st.label}
+                {st.manualOps.length > 0 && ' (ajustada)'}
+              </span>
+              <span className="st">
+                {where && <span className="step-time">{fmtStepTime(where.start)}</span>}
+                {STEP_LABEL[st.status]}
+              </span>
+            </button>
+          );
+        })}
       </div>
       {stale ? (
         <div className="row">
@@ -689,9 +719,6 @@ function ProposalCard({ p }: { p: Proposal }) {
       ) : (
         step?.status === 'draft' && (
           <div className="decision">
-            <button className="btn lg draft-watch" onClick={() => previewDraft()} title="Leva a agulha até o que a IA mudou e toca esse trecho" data-testid="proposal-preview">
-              {Icon.play} Ver na prévia
-            </button>
             <button className="btn primary lg" disabled={locked} onClick={() => s.acceptStep(p.id)} data-testid="accept">
               Aceitar
             </button>

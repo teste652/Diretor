@@ -168,6 +168,15 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .step { display: flex; justify-content: space-between; font-size: 12.5px; padding: 4px 8px; border-radius: 8px; }
 .step.draft { background: var(--accent-soft); color: var(--accent); }
 .step .st { color: var(--muted); font-size: 11.5px; }
+/* Cada etapa é clicável: leva a prévia ao trecho dela. */
+button.step { width: 100%; border: none; background: transparent; color: inherit; font: inherit; font-size: 12.5px; text-align: left; align-items: center; gap: 8px; }
+button.step.draft { background: var(--accent-soft); color: var(--accent); }
+button.step.focusable { cursor: pointer; }
+button.step.focusable:hover { background: var(--panel-3); }
+button.step.draft.focusable:hover { filter: brightness(1.15); background: var(--accent-soft); }
+button.step:disabled { cursor: default; }
+.step .st { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.step .step-time { font-variant-numeric: tabular-nums; opacity: 0.85; }
 .decision { display: flex; flex-wrap: wrap; gap: 8px; position: sticky; bottom: -1px; background: var(--panel-2); padding: 8px 0 2px; margin-top: 4px; z-index: 1; }
 .decision .btn.lg { padding: 0 14px; }
 .composer { display: flex; gap: 6px; align-items: center; margin: 10px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-2); }
@@ -273,8 +282,7 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .clip.selected .handle { background: rgba(169,216,255,0.35); }
 .clip .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .draft-zone { position: absolute; top: 7px; height: 34px; border: 1.5px dashed var(--accent); border-radius: 9px; background: rgba(169,216,255,0.10); pointer-events: none; }
-.draft-zone .tag { position: absolute; top: -9px; right: 6px; font-size: 10px; line-height: 14px; padding: 0 6px; border: 0; border-radius: 7px; background: var(--accent); color: #0b1d2b; font-weight: 700; white-space: nowrap; pointer-events: auto; cursor: pointer; font-family: inherit; }
-.draft-zone .tag:hover { filter: brightness(1.12); box-shadow: 0 0 0 2px rgba(169,216,255,0.35); }
+.draft-zone .tag { position: absolute; top: -9px; right: 6px; font-size: 10px; line-height: 14px; padding: 0 6px; border-radius: 7px; background: var(--accent); color: #0b1d2b; font-weight: 700; white-space: nowrap; }
 .clip.removed { background: repeating-linear-gradient(135deg, rgba(255,120,120,0.16) 0 6px, transparent 6px 12px); border: 1.5px dashed var(--danger); color: var(--danger); pointer-events: none; }
 /* Emenda que um corte do rascunho deixa, com quanto saiu dali. */
 .seam-chip { position: absolute; top: 0; z-index: 4; transform: translateX(-50%); height: 15px; padding: 0 6px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-size: 10px; font-weight: 700; line-height: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
@@ -464,6 +472,14 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 /* Velocidade da prévia (J e L): 2×, ◀ 1×... */
 .shuttle-rate { flex: none; font-variant-numeric: tabular-nums; }
 .transport-right { display: flex; align-items: center; gap: 8px; margin-left: auto; flex: none; }
+/* Player: os botões de tocar no meio (com −10 s e +10 s), o tempo à esquerda e as ferramentas à direita. */
+.transport.transport-centered { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 8px; }
+.transport-left { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
+.transport-left .time { min-width: 0; white-space: nowrap; }
+.transport-center { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.transport-centered .transport-right { justify-self: end; margin-left: 0; min-width: 0; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
+.btn.icon.transport-play { width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); border: none; display: grid; place-items: center; }
+.transport-play:hover { filter: brightness(1.1); }
 @container (max-width: 780px) {
   .mini-field > span { display: none; }
   .transport input[type=range] { width: 80px; }
@@ -969,42 +985,3 @@ button.link:hover { text-decoration: underline; }
 .volume-line .dot { fill: #1b1e23; stroke: #f5c04a; stroke-width: 2; pointer-events: all; cursor: grab; }
 .volume-line .dot:hover, .volume-line .dot.active { fill: #f5c04a; }
 .volume-line .tip { fill: #f5c04a; font-size: 11px; font-weight: 600; pointer-events: none; paint-order: stroke; stroke: rgba(0, 0, 0, 0.6); stroke-width: 3px; }
-
-/* ---------- barra da prévia: Play no meio, com −10 s e +10 s dos lados ---------- */
-.preview .transport {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  grid-template-areas: "left center right";
-  align-items: center;
-  column-gap: 10px;
-  row-gap: 4px;
-}
-.preview .transport[hidden] { display: none; }
-.transport-left { grid-area: left; display: flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; }
-.transport-left .time { min-width: 0; white-space: nowrap; }
-.transport-center { grid-area: center; display: flex; align-items: center; gap: 4px; }
-.preview .transport-right { grid-area: right; justify-self: end; margin-left: 0; flex: initial; min-width: 0; }
-.transport-play.btn {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink, #0b1d2b);
-}
-.transport-play.btn:hover { filter: brightness(1.08); }
-.transport-play svg { width: 20px; height: 20px; }
-/* Sem espaço: tempo e controles na primeira linha (o Play continua no meio) e as ferramentas embaixo. */
-@container (max-width: 900px) {
-  .preview .transport { grid-template-areas: "left center ." "right right right"; }
-  .preview .transport-right { justify-self: center; }
-}
-@container (max-width: 520px) {
-  .preview .transport { grid-template-columns: 1fr; grid-template-areas: "center" "left" "right"; justify-items: center; }
-  .transport-center { justify-self: center; }
-}
-/* Etapa em rascunho: clicar leva a prévia até ela. */
-.card .steps .step.clickable { cursor: pointer; }
-.card .steps .step.clickable:hover { background: rgba(169,216,255,0.12); }
-.decision .draft-watch { width: 100%; justify-content: center; }
-.decision .draft-watch svg { width: 15px; height: 15px; }

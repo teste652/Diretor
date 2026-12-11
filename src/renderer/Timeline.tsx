@@ -30,8 +30,6 @@ import {
   videoGaps,
 } from './timelineLogic';
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
-import { createEdgeScroller } from './edgeScroll';
-import { previewDraft } from './draftPreview';
 import { Icon, run, showToast } from './ui';
 import { copySelection, cutSelection, freezeAtPlayhead, pasteAtPlayhead, pasteEffects, timelineClipboard } from './editActions';
 import { shortcutsCard } from './shortcuts';
@@ -40,6 +38,7 @@ import { kfArea } from './KeyframeArea';
 import { WaveCanvas } from './Wave';
 import { useWaves } from './waves';
 import { useTimelinePointer } from './TimelinePointer';
+import { createEdgeScroller } from './edgeScroll';
 import { TimelineFilmstrip } from './TimelineFilmstrip';
 import { autoCaptions, useAutoCaptions } from './autoCaptions';
 import { useVoice } from './voice';
@@ -319,6 +318,8 @@ export function Timeline() {
     const r = scrollRef.current!.getBoundingClientRect();
     return Math.max(0, (clientX - r.left + scrollRef.current!.scrollLeft) / pps);
   };
+  /** Posição x no conteúdo da linha do tempo (soma a rolagem): o arrasto continua certo quando ela rola. */
+  const contentX = (clientX: number) => clientX + (scrollRef.current?.scrollLeft ?? 0);
   const pointer = useTimelinePointer((clientX) => playback.seek(snap(timeAt(clientX))));
   // Ímã: ao mover, o clipe encaixa a uns 8 px de outro clipe, da agulha ou do zero (Alt solta o ímã).
   const magnet = (clipId: string, dt: number, free: boolean) => {
@@ -327,31 +328,43 @@ export function Timeline() {
     return magnetMove(c.start, c.duration, dt, magnetEdges(view, clipId, playback.get().time), 8 / pps).dt;
   };
 
+  // Arrastando até a borda, a linha do tempo rola sozinha; o arrasto se refaz com o último ponto do ponteiro.
+  const dragPtr = useRef<{ clientX: number; altKey: boolean } | null>(null);
+  const dragMove = useRef<((clientX: number, altKey: boolean) => void) | null>(null);
+  const edgeScroller = useRef(createEdgeScroller(
+    () => scrollRef.current,
+    () => dragPtr.current && dragMove.current?.(dragPtr.current.clientX, dragPtr.current.altKey),
+  )).current;
   useEffect(() => {
-    if (!drag) return;
-    // Marcando um trecho (ou arrastando a agulha) até a borda, a linha do tempo rola sozinha para aquele lado.
-    const edge = createEdgeScroller(
-      () => scrollRef.current,
-      (clientX) => move({ clientX, pointerId: drag.pointerId, altKey: false } as PointerEvent, true),
-    );
-    const move = (e: PointerEvent, fromEdge = false) => {
-      if (e.pointerId !== drag.pointerId || drag.kind === 'seek') return;
-      if ((drag.kind === 'scrub' || drag.kind === 'mark') && !fromEdge) edge.update(e.clientX);
-      if (drag.kind === 'scrub') return playback.seek(snap(timeAt(e.clientX)));
+    if (!drag) {
+      edgeScroller.stop();
+      dragPtr.current = null;
+      return;
+    }
+    const apply = (clientX: number, altKey: boolean) => {
+      if (drag.kind === 'seek') return;
+      if (drag.kind === 'scrub') return playback.seek(snap(timeAt(clientX)));
       if (drag.kind === 'mark') {
         // Para qualquer lado: a entrada é a menor das duas pontas.
-        const t = snap(timeAt(e.clientX));
+        const t = snap(timeAt(clientX));
         return marks.set(withOut(withIn(marks.get(), Math.min(drag.t0, t)), Math.max(drag.t0, t)));
       }
-      const dx = e.clientX - drag.x0;
-      setDrag({ ...drag, dt: drag.kind === 'move' ? (Math.abs(dx) < 4 ? 0 : magnet(drag.clipId, snap(dx / pps), e.altKey)) : snap(dx / pps) });
+      const dx = contentX(clientX) - drag.x0;
+      const dt = drag.kind === 'move' ? (Math.abs(dx) < 4 ? 0 : magnet(drag.clipId, snap(dx / pps), altKey)) : snap(dx / pps);
+      if (dt !== drag.dt) setDrag({ ...drag, dt });
+    };
+    dragMove.current = apply;
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== drag.pointerId) return;
+      dragPtr.current = { clientX: e.clientX, altKey: e.altKey };
+      apply(e.clientX, e.altKey);
+      if (drag.kind !== 'seek') edgeScroller.update(e.clientX);
     };
     const up = (e: PointerEvent) => {
       if (e.pointerId !== drag.pointerId) return;
-      edge.stop();
       setDrag(null);
       if (drag.kind === 'scrub' || drag.kind === 'mark') return;
-      const dx = e.clientX - drag.x0;
+      const dx = contentX(e.clientX) - drag.x0;
       if ((drag.kind === 'move' || drag.kind === 'seek') && Math.abs(dx) < 4) {
         return playback.seek(snap(timeAt(e.clientX)));
       }
@@ -373,13 +386,11 @@ export function Timeline() {
     const cancel = (e: PointerEvent) => {
       if (e.pointerId === drag.pointerId) setDrag(null);
     };
-    const onMove = (e: PointerEvent) => move(e);
-    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', cancel);
     return () => {
-      edge.stop();
-      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', cancel);
     };
@@ -433,8 +444,8 @@ export function Timeline() {
     const v = viewRef.current;
     const c = v.clips.find((x) => x.id === clipId);
     if (!c) return;
-    if (!v.tracks.find((tr) => tr.id === c.trackId)?.locked) setDrag({ kind, clipId, x0: e.clientX, dt: 0, pointerId: e.pointerId });
-    else if (kind === 'move') setDrag({ kind: 'seek', x0: e.clientX, pointerId: e.pointerId });
+    if (!v.tracks.find((tr) => tr.id === c.trackId)?.locked) setDrag({ kind, clipId, x0: e.clientX + (scrollRef.current?.scrollLeft ?? 0), dt: 0, pointerId: e.pointerId });
+    else if (kind === 'move') setDrag({ kind: 'seek', x0: e.clientX + (scrollRef.current?.scrollLeft ?? 0), pointerId: e.pointerId });
   }, []);
   const onKfDown = useCallback((clipId: string, t: number, prop: string, keyframeId: string, e: React.PointerEvent) => {
     e.stopPropagation();
@@ -444,7 +455,7 @@ export function Timeline() {
     const c = v.clips.find((x) => x.id === clipId);
     if (!c) return;
     playback.seek(c.start + t);
-    if (!v.tracks.find((tr) => tr.id === c.trackId)?.locked) setDrag({ kind: 'kf', clipId, t, x0: e.clientX, dt: 0, pointerId: e.pointerId });
+    if (!v.tracks.find((tr) => tr.id === c.trackId)?.locked) setDrag({ kind: 'kf', clipId, t, x0: e.clientX + (scrollRef.current?.scrollLeft ?? 0), dt: 0, pointerId: e.pointerId });
   }, []);
   // Botão direito num losango: "Editar keyframe" abre a área de keyframes já naquele ponto.
   const [kfMenu, setKfMenu] = useState<{ x: number; y: number; clipId: string; prop: string; keyframeId: string } | null>(null);
@@ -731,20 +742,8 @@ export function Timeline() {
                         const left = Math.max(g.left, r.start * pps - 8);
                         const right = Math.min(g.left + g.width, Math.max(r.end * pps + 8, left + 60));
                         return (
-                          <div key={`dz-${r.clipId}`} className="draft-zone" style={{ left, width: Math.max(40, right - left), marginTop: rowTop(l, r.clipId) }} title="Trecho que o rascunho da IA muda">
-                            <button
-                              type="button"
-                              className="tag"
-                              title="Ver na prévia o que a IA sugeriu aqui"
-                              onPointerDown={(e) => e.stopPropagation()}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                previewDraft(r.clipId);
-                              }}
-                              data-testid="draft-zone-play"
-                            >
-                              ▶ Rascunho da IA
-                            </button>
+                          <div key={`dz-${r.clipId}`} className="draft-zone" style={{ left, width: Math.max(40, right - left), marginTop: rowTop(l, r.clipId) }} title="Trecho que o rascunho do Claude muda">
+                            <span className="tag">Rascunho da IA</span>
                           </div>
                         );
                       })}
