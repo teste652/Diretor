@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { type AnimProp, type AudioClip, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MAX_DB, GAIN_MIN_DB, newId, type Project, projectDuration, type VideoClip } from '../core/model';
 import { evalProp, propDef, sortedKeyframes } from '../core/properties';
 import type { Op } from '../core/operations';
-import { clipGain, speechOnTimeline } from '../core/audio/plan';
+import { speechOnTimeline } from '../core/audio/plan';
 import { SAMPLE_RATE } from '../core/time';
 import { importPaths } from './MediaPanel';
 import { DENOISE, type Denoise, type VoiceSettings } from '../core/audio/voice';
@@ -18,7 +18,7 @@ import { Switch } from './ExportPage';
 import { togglePlay } from './Preview';
 import { fmtTime, playback, session, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
-import { WaveCanvas, type WavePiece } from './Wave';
+import { clipWaveGain, WaveCanvas, type WavePiece } from './Wave';
 import { useWaves } from './waves';
 import { breaths, useBreaths } from './breaths';
 import type { BreathItem } from '../core/audio/breathCuts';
@@ -354,6 +354,8 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
   const scrollRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ width: 800, left: 0, height: 300 });
   const [zoom, setZoom] = useState(1);
+  // O volume do pedaço enquanto a linha amarela é arrastada: a onda encolhe junto, antes de soltar.
+  const [liveVol, setLiveVol] = useState<LiveVolume | null>(null);
   useEffect(() => {
     const el = scrollRef.current!;
     const ro = new ResizeObserver(() => setBox((b) => ({ ...b, width: el.clientWidth, height: el.clientHeight })));
@@ -392,11 +394,12 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
       if (!peaks) continue;
       const a = Math.max(c.start, t0);
       const b = Math.min(c.start + c.duration, t1);
-      out.push({ peaks, src0: toSource(c, a), src1: toSource(c, b), x: (a - t0) * pps, w: (b - a) * pps, gain: c.muted ? 0.12 : clipGain(project, c) });
+      const vol = liveVol?.clipId === c.id ? liveVol.volume : undefined;
+      out.push({ peaks, src0: toSource(c, a), src1: toSource(c, b), x: (a - t0) * pps, w: (b - a) * pps, gainAt: clipWaveGain(project, c, a, b, vol) });
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, w.version(), t0, t1, pps]);
+  }, [project, w.version(), t0, t1, pps, liveVol]);
   const pending = w.pending(project);
   // A linha do volume aparece no pedaço selecionado (voz, ou música quando a faixa dela está à vista).
   const volClip = selected.length === 1 ? project.clips.find((c): c is VideoClip | AudioClip => c.id === selected[0] && ((c.kind === 'video' && !c.freeze) || (c.kind === 'audio' && hasMusic))) : undefined;
@@ -455,9 +458,18 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
             <WaveCanvas width={Math.max(1, box.width)} height={laneH} pieces={pieces} color="rgba(134,190,255,0.9)" testId="voice-wave" />
           </div>
           <BreathMarks project={project} pps={pps} t0={t0} t1={t1} height={laneH} />
-          {hasMusic && <MusicLane project={project} pps={pps} t0={t0} t1={t1} left={box.left} width={box.width} top={28 + laneH + 10} height={musicH} selected={selected} />}
+          {hasMusic && <MusicLane project={project} pps={pps} t0={t0} t1={t1} left={box.left} width={box.width} top={28 + laneH + 10} height={musicH} selected={selected} liveVol={liveVol} />}
           {volClip && (
-            <VolumeLine key={volClip.id} clip={volClip} pps={pps} t0={t0} t1={t1} top={volClip.kind === 'audio' ? 28 + laneH + 10 : 28} height={volClip.kind === 'audio' ? musicH : laneH} />
+            <VolumeLine
+              key={volClip.id}
+              clip={volClip}
+              pps={pps}
+              t0={t0}
+              t1={t1}
+              top={volClip.kind === 'audio' ? 28 + laneH + 10 : 28}
+              height={volClip.kind === 'audio' ? musicH : laneH}
+              onLive={setLiveVol}
+            />
           )}
           <div className="voice-playhead" style={{ left: pb.time * pps }} />
         </div>
@@ -467,6 +479,8 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
 }
 
 type VolLive = { mode: 'line'; delta: number; x: number } | { mode: 'kf'; id: string; t: number; v: number };
+/** O volume de um pedaço durante o arraste da linha, para a onda acompanhar. */
+type LiveVolume = { clipId: string; volume: AnimProp };
 
 const VOL = propDef('volume')!;
 const clampDb = (v: number) => Math.min(VOL.max, Math.max(VOL.min, Math.round(v * 2) / 2));
@@ -484,11 +498,17 @@ function liveVolume(ap: AnimProp, live: VolLive | null): AnimProp {
  * sem som). Arrastar a linha sobe ou desce o volume do pedaço todo; clique duplo nela põe um ponto, e
  * com dois pontos o volume muda com o tempo. Arrastar um ponto o move; clique duplo num ponto o apaga.
  */
-function VolumeLine({ clip: c, pps, t0, t1, top, height }: { clip: VideoClip | AudioClip; pps: number; t0: number; t1: number; top: number; height: number }) {
-  const [live, setLive] = useState<VolLive | null>(null);
+function VolumeLine({ clip: c, pps, t0, t1, top, height, onLive }: { clip: VideoClip | AudioClip; pps: number; t0: number; t1: number; top: number; height: number; onLive?: (v: LiveVolume | null) => void }) {
+  const [live, setLiveState] = useState<VolLive | null>(null);
   const drag = useRef<{ mode: 'line' | 'kf'; id?: string; x0: number; y0: number; t0: number; v0: number; px: number } | null>(null);
   const ap: AnimProp = c.props.volume ?? { value: VOL.default, keyframes: [] };
   const shown = liveVolume(ap, live);
+  // A onda acompanha a linha durante o arraste (e volta ao volume gravado ao soltar ou ao trocar de pedaço).
+  const setLive = (l: VolLive | null) => {
+    setLiveState(l);
+    onLive?.(l ? { clipId: c.id, volume: liveVolume(ap, l) } : null);
+  };
+  useEffect(() => () => onLive?.(null), [onLive]);
   const a = Math.max(c.start, t0);
   const b = Math.min(c.start + c.duration, t1);
   if (b <= a || height < 20) return null;
@@ -519,6 +539,8 @@ function VolumeLine({ clip: c, pps, t0, t1, top, height }: { clip: VideoClip | A
   const move = (e: React.PointerEvent) => {
     const g = drag.current;
     if (!g) return;
+    // Mexer no volume não leva a agulha junto (a faixa embaixo move a agulha com o botão apertado).
+    e.stopPropagation();
     const dv = -((e.clientY - g.y0) / height) * range;
     if (g.mode === 'line') setLive({ mode: 'line', delta: Math.round(dv * 2) / 2, x: g.px });
     else {
@@ -589,7 +611,7 @@ function VolumeLine({ clip: c, pps, t0, t1, top, height }: { clip: VideoClip | A
 }
 
 /** A faixa Música, embaixo da Voz: a forma de onda e, sombreado, onde ela abaixa porque há fala. */
-function MusicLane({ project, pps, t0, t1, left, width, top, height, selected }: { project: Project; pps: number; t0: number; t1: number; left: number; width: number; top: number; height: number; selected: string[] }) {
+function MusicLane({ project, pps, t0, t1, left, width, top, height, selected, liveVol }: { project: Project; pps: number; t0: number; t1: number; left: number; width: number; top: number; height: number; selected: string[]; liveVol: LiveVolume | null }) {
   const w = useWaves();
   const b = useBreaths();
   const clips = project.clips.filter((c): c is AudioClip => c.kind === 'audio' && c.start < t1 && c.start + c.duration > t0);
@@ -601,11 +623,12 @@ function MusicLane({ project, pps, t0, t1, left, width, top, height, selected }:
       if (!peaks) continue;
       const a = Math.max(c.start, t0);
       const e = Math.min(c.start + c.duration, t1);
-      out.push({ peaks, src0: toSource(c, a), src1: toSource(c, e), x: (a - t0) * pps, w: (e - a) * pps, gain: c.muted ? 0.12 : clipGain(project, c) });
+      const vol = liveVol?.clipId === c.id ? liveVol.volume : undefined;
+      out.push({ peaks, src0: toSource(c, a), src1: toSource(c, e), x: (a - t0) * pps, w: (e - a) * pps, gainAt: clipWaveGain(project, c, a, e, vol) });
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, w.version(), t0, t1, pps]);
+  }, [project, w.version(), t0, t1, pps, liveVol]);
   const duck = (project.audio ?? DEFAULT_AUDIO).duck ?? DEFAULT_DUCK;
   const runs = useMemo(
     () => (duck.on ? speechOnTimeline(project, b.speech(project)).map(([s, e]) => [s / SAMPLE_RATE, e / SAMPLE_RATE] as const) : []),

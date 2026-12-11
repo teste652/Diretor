@@ -6,6 +6,7 @@
 import { type AnimProp, type MediaClip, type Project, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MIN_DB, isMediaClip } from '../model';
 import { SAMPLE_RATE } from '../time';
 import { transitionSpans } from '../transitions';
+import { evalProp } from '../properties';
 import { sourceOf, voiceChain } from './voice';
 import { sourceEnd, speedOf, tempoFilter, toTimeline } from '../speed';
 
@@ -268,9 +269,31 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
 }
 
 
-/** Ganho do desenho da onda: volume do pedaço (sem a animação) × faixa × geral, até 2×; mudo fica baixinho. */
+/** Ganho do pedaço para o som da prévia sem o motor: volume do pedaço (sem a animação) × faixa × geral, até 2×. */
 export function clipGain(p: Project, c: MediaClip): number {
   const t = p.tracks.find((x) => x.id === c.trackId);
   if (t?.muted) return 0.12;
   return Math.min(2, dbToLin(c.props.volume?.value ?? 0) * dbToLin(t?.gainDb ?? 0) * dbToLin((p.audio ?? DEFAULT_AUDIO).masterDb));
+}
+
+/** Pedaço ou faixa no mudo: a onda fica baixinha (dá para ver onde há fala), não some. */
+export const MUTED_WAVE_GAIN = 0.12;
+
+/**
+ * Altura da onda de um pedaço em cada instante (`local`: segundos desde o começo dele na linha do tempo), como
+ * multiplicador da onda a 0 dB: a linha amarela do volume, com os pontos, em amplitude (−6 dB = metade da altura,
+ * −20 dB = um décimo, no fundo some). O mixer (Voz ou Música, e o Geral) também encolhe a onda quando abaixa;
+ * aumentar acima de 0 dB no mixer não a deixa maior, senão ela estoura a faixa inteira e baixar a linha não
+ * mudaria nada à vista. `volume` troca o volume do pedaço (a linha enquanto é arrastada).
+ */
+export function waveGain(p: Project, c: MediaClip, volume: AnimProp | undefined = c.props.volume): (local: number) => number {
+  const t = p.tracks.find((x) => x.id === c.trackId);
+  const mixDb = (t?.gainDb ?? 0) + (p.audio ?? DEFAULT_AUDIO).masterDb;
+  if (c.muted || t?.muted || (t?.gainDb ?? 0) <= GAIN_MIN_DB || (p.audio ?? DEFAULT_AUDIO).masterDb <= GAIN_MIN_DB) return () => MUTED_WAVE_GAIN;
+  const mix = Math.min(1, Math.pow(10, mixDb / 20));
+  if (!volume?.keyframes.length) {
+    const g = mix * dbToLin(volume?.value ?? 0);
+    return () => g;
+  }
+  return (local) => mix * dbToLin(evalProp(volume, local, 0));
 }
