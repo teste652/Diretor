@@ -338,5 +338,6 @@ export const STORYBOARD_INSTRUCTIONS = [
   'Quando a mensagem começar com "Roteiro aprovado", monte seguindo os trechos à risca (ordem, tempos, textos, mídias), uma etapa por trecho ou grupo de trechos, com o nome do trecho na etapa. Quando começar com "Refaça o roteiro", mande outro propose_storyboard com as mudanças pedidas.',
   'Quando a mensagem começar com "Ajuste por trecho", mexa só dentro do intervalo indicado (os clipes do trecho vêm listados), siga a receita do pedido e faça uma proposta só. Não mexa no que vem antes nem depois.',
   'Se o pedido vier com o resumo conferido pelo usuário (Completar pedido), o roteiro continua vindo antes da montagem: faça o roteiro seguindo o resumo à risca (formato, duração, ritmo, textos, mídias), sem perguntar de novo.',
+  'Com vídeo de referência, rode analyze_reference_video antes do roteiro e use os números da receita nos trechos (duração dos planos, transições, cor). Depois de montar o roteiro aprovado, confira o vídeo com review_edit como de costume, sem mudar a ordem nem os textos que o usuário aprovou.',
   'Edições pontuais (animar um título, cortar respirações, exportar, mudar a cor) não precisam de roteiro.',
 ].join('\n');

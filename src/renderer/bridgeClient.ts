@@ -11,8 +11,12 @@ import { type TrackJob, coveredRange, tracking } from './tracking';
 import { referenceVideoInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
 import { type MediaItem, newId } from '../core/model';
 import { imagePool } from './images';
-import { inspectReferenceVideo } from './mediaReference';
-import { makeVisualReference, previewVisualEdit } from './visualReference';
+import { findReferenceVideo, inspectReferenceVideo } from './mediaReference';
+import { makeVisualReference, previewVisualEdit, renderProjectSheet } from './visualReference';
+import { compactAnalysis, keyframeTimes, type ReferenceAnalysis } from '../core/referenceAnalysis';
+import { reviewEdit, type ReferenceTarget } from '../core/editReview';
+import { applyOps } from '../core/operations';
+import type { Project } from '../core/model';
 import { toTimeline } from '../core/speed';
 import { storyboards } from './storyboards';
 
@@ -32,6 +36,8 @@ const LABEL: Record<string, string> = {
   create_visual_reference: 'montou a referência visual',
   preview_visual_edit: 'conferiu a composição da edição',
   inspect_reference_video: 'conferiu quadros do vídeo de referência',
+  analyze_reference_video: 'analisou o vídeo de referência (ritmo, transições, cor e batida)',
+  review_edit: 'conferiu o ritmo e o resultado da edição',
   search_photos: 'buscou fotos na internet',
   add_photo: 'baixou uma foto para a Mídia',
   propose_storyboard: 'mostrou o roteiro em quadros',
@@ -171,6 +177,92 @@ async function addPhotoForChat(params: Record<string, unknown>): Promise<unknown
   };
 }
 
+/** Receitas já medidas nesta sessão, por mídia. */
+const referenceRecipes = new Map<string, { name: string; analysis: ReferenceAnalysis }>();
+
+type ReferenceResult = { media: { id: string; name: string; duration: number }; analysis: ReferenceAnalysis } | { error: string; message: string; matches?: unknown } | { state: 'pending'; retryAfterSeconds: number; message: string };
+
+/** Mede o vídeo inteiro no processo principal (guardado em disco: da segunda vez é na hora). */
+async function measureReference(video: string | undefined): Promise<ReferenceResult> {
+  const api = window.diretor;
+  if (!api?.referenceAnalyze) return { error: 'unavailable', message: 'Esta versão do Diretor não analisa vídeos de referência.' };
+  const media = findReferenceVideo(session.project, session.selection.clipIds, video?.trim());
+  if ('error' in media) return media;
+  const cached = referenceRecipes.get(media.id);
+  if (cached) return { media: { id: media.id, name: media.name, duration: media.duration }, analysis: cached.analysis };
+  const job = api.referenceAnalyze({ path: media.path, width: media.width, height: media.height, duration: media.duration, hasAudio: media.hasAudio });
+  // Vídeo longo na primeira vez: a análise continua e a IA pergunta de novo.
+  const r = await Promise.race([job, new Promise<null>((res) => setTimeout(() => res(null), 40_000))]);
+  if (!r) return { state: 'pending', retryAfterSeconds: 10, message: 'Ainda medindo o vídeo; chame de novo em alguns segundos.' };
+  if ('error' in r) return { error: 'analysis_failed', message: `${media.name}: ${r.error}` };
+  referenceRecipes.set(media.id, { name: media.name, analysis: r });
+  return { media: { id: media.id, name: media.name, duration: media.duration }, analysis: r };
+}
+
+/** Receita do vídeo de referência + um quadro de cada parte dele. */
+async function analyzeReferenceForChat(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  const r = await measureReference(typeof params.video === 'string' ? params.video : undefined);
+  if (!('analysis' in r)) return r;
+  const out = {
+    media: r.media,
+    analysis: compactAnalysis(r.analysis),
+    hint:
+      'Siga a receita no vídeo novo: mesma duração média de plano (corte a cada pacing.avgShot s), as mesmas transições na mesma proporção, movimento parecido, a paleta e o setColor de colorSuggestion como ponto de partida. Os quadros abaixo mostram fontes, posições de texto e enquadramento de cada parte. Ao terminar, confira com review_edit (reference = este vídeo).',
+  };
+  const sheet = await inspectReferenceVideo(session.project, session.selection.clipIds, { video: r.media.id, times: keyframeTimes(r.analysis) }, signal);
+  return 'png' in sheet ? { ...out, times: sheet.times, png: sheet.png } : out;
+}
+
+function targetOf(name: string, a: ReferenceAnalysis): ReferenceTarget {
+  const passages = a.passages.length;
+  return {
+    name,
+    avgShot: a.shots.length > 1 ? a.pacing.avgShot : 0,
+    changeEvery: a.pacing.changeEvery,
+    transitionShare: passages ? a.passages.filter((p) => p.type !== 'corte').length / passages : 0,
+    colorSuggestion: a.colorSuggestion,
+  };
+}
+
+/** O projeto como vai ficar: gravado + rascunho + etapas que ainda esperam na fila da proposta. */
+function projectForReview(proposalId: string | undefined): Project | { error: string; message: string } {
+  const p = proposalId ? session.proposals.find((x) => x.id === proposalId) : session.openProposal;
+  if (proposalId && !p) return { error: 'not_found', message: `Proposta "${proposalId}" não encontrada.` };
+  if (!p || p.status !== 'active') return session.project;
+  let project = session.view;
+  for (const s of p.steps) {
+    if (s.status !== 'waiting') continue;
+    try {
+      project = applyOps(project, s.requested).project;
+    } catch {
+      /* a etapa inválida aparece quando chegar a vez dela */
+    }
+  }
+  return project;
+}
+
+/** Autoavaliação: momentos, trechos parados, comparação com a referência e os quadros dos trechos ruins. */
+async function reviewForChat(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  const project = projectForReview(typeof params.proposalId === 'string' ? params.proposalId : undefined);
+  if ('error' in project) return project;
+  let reference: ReferenceTarget | undefined;
+  const wanted = typeof params.reference === 'string' && params.reference.trim() ? params.reference : null;
+  if (wanted) {
+    const r = await measureReference(wanted);
+    if (!('analysis' in r)) return r;
+    reference = targetOf(r.media.name, r.analysis);
+  }
+  const maxStill = typeof params.maxStillSeconds === 'number' && params.maxStillSeconds >= 1 ? Math.min(params.maxStillSeconds, 30) : 5;
+  const result = reviewEdit(project, { maxStill, reference });
+  const hint = result.ok
+    ? 'Nada parado nem fora da receita. Confira os quadros abaixo (texto legível, nada encavalado nem cortado na borda) e, se estiverem bons, termine dizendo ao usuário o que conferiu.'
+    : 'Corrija cada problema agora, sem perguntar: acrescente etapas à mesma proposta com appendTo (os tempos são da linha do tempo com o rascunho), conferindo com preview_visual_edit. Depois chame review_edit de novo. Pare quando ok=true ou depois de 3 rodadas, e diga ao usuário em uma frase o que corrigiu.';
+  const out = { ...result, ...(reference ? { reference: reference.name } : {}), hint };
+  if (!result.checkTimes.length) return out;
+  const sheet = await renderProjectSheet(project, result.checkTimes, signal);
+  return { ...out, times: sheet.times, png: sheet.png, mediaPlaceholders: sheet.mediaPlaceholders };
+}
+
 async function renderVisualForChat(method: 'create_visual_reference' | 'preview_visual_edit' | 'inspect_reference_video', params: unknown, signal: AbortSignal) {
   if (method === 'inspect_reference_video') {
     const input = referenceVideoInput.safeParse(params);
@@ -215,6 +307,8 @@ export function connectBridge(): () => void {
       else if (method === 'add_photo') result = await addPhotoForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'propose_storyboard') result = storyboards.propose((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'analyze_reference_video') result = await analyzeReferenceForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
+      else if (method === 'review_edit') result = await reviewForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
       else if (method === 'create_visual_reference' || method === 'preview_visual_edit' || method === 'inspect_reference_video')
         result = await renderVisualForChat(method, params, ctrl.signal);
       else result = await handleBridge(session, method, params, ctrl.signal);

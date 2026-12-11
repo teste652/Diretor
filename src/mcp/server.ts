@@ -17,6 +17,8 @@ const MAX_WAIT_SECONDS = 45;
 /** Tempo limite de cada chamada ao editor: sempre abaixo dos ~60 s que o Claude Desktop espera por uma ferramenta. */
 export function callTimeoutMs(method: string, params: unknown): number {
   if (method === 'find_breaths' || method === 'track_object') return 55_000;
+  // Medir o vídeo de referência inteiro (o ffmpeg lê tudo) e montar os quadros da conferência.
+  if (method === 'analyze_reference_video' || method === 'review_edit') return 55_000;
   // Busca e download na internet: pode passar dos 20 s numa conexão lenta.
   if (method === 'search_photos' || method === 'add_photo') return 55_000;
   if (method !== 'get_proposal') return 20_000;
@@ -69,6 +71,14 @@ function visualSheet(result: unknown) {
       { type: 'image' as const, mimeType: 'image/png', data: sheet.png },
     ],
   };
+}
+
+/** JSON com tudo menos o PNG, e o PNG como imagem (quando veio). */
+function withImage(result: unknown) {
+  const r = result as { png?: unknown } | null;
+  if (!r || typeof r.png !== 'string') return text(result);
+  const { png, ...rest } = r as { png: string } & Record<string, unknown>;
+  return { content: [...text(rest).content, { type: 'image' as const, mimeType: 'image/png', data: png }] };
 }
 
 const operationKey = (revision: number, ops: Record<string, unknown>[], appendTo?: string) =>
@@ -127,6 +137,24 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
     'Apenas quando o usuário pedir para ver um vídeo de Mídia como referência. Encontre pelo nome, ID da mídia ou ID do clipe. Sem video, use o vídeo selecionado. Retorna um PNG interno de até quatro quadros do arquivo (sem áudio). times em segundos da fonte. Omita para escolher quadros espalhados pelo vídeo. Não muda a linha do tempo nem a prévia.',
     referenceVideoInput.shape,
     async (args, extra) => visualSheet(await call('inspect_reference_video', args, extra.signal)),
+  );
+
+  server.tool(
+    'analyze_reference_video',
+    'Mede um vídeo da Mídia inteiro e devolve a RECEITA dele com números: ritmo (duração média e mediana dos planos, cortes por minuto), cada passagem (corte seco, dissolver, pelo preto, flash), quanto a imagem se mexe, paleta, cara da cor (com um setColor de ponto de partida) e, com som, a batida (BPM) e quantos cortes caem nela. Vem junto um quadro do meio de algumas partes (fontes, textos, enquadramento). Use quando o usuário pedir um vídeo "parecido", "no estilo" ou "com a receita" de um vídeo da Mídia, ou quando o resumo do pedido trouxer uma Referência; encontre pelo nome, ID da mídia ou do clipe (sem video, o selecionado). Se vier state "pending", chame de novo. Não muda o projeto.',
+    { video: z.string().trim().min(1).max(512).optional() },
+    async (args, extra) => withImage(await call('analyze_reference_video', args, extra.signal)),
+  );
+
+  server.tool(
+    'review_edit',
+    'Autoavaliação: confere o vídeo montado ANTES de dizer ao usuário que terminou. Lê o projeto com o rascunho (e as etapas da proposta que ainda esperam), lista os momentos em que algo muda (corte, transição, texto, forma, zoom, movimento, cor, som), acha trechos parados (nada muda por mais de maxStillSeconds, padrão 5: a regra de algo novo a cada 3 a 5 s), momentos seguidos do mesmo tipo e, com reference (nome do vídeo de referência da Mídia, o mesmo do analyze_reference_video), o que ficou longe da receita: ritmo dos cortes, transições e cor. Cada problema traz o trecho, os clipes e como consertar; vem junto a imagem dos quadros desses trechos. Corrija com appendTo na mesma proposta e chame de novo até ok=true (no máximo 3 rodadas).',
+    {
+      proposalId: z.string().optional(),
+      reference: z.string().trim().min(1).max(512).optional(),
+      maxStillSeconds: z.number().min(1).max(30).optional(),
+    },
+    async (args, extra) => withImage(await call('review_edit', args, extra.signal)),
   );
 
   server.tool(
