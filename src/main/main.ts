@@ -22,6 +22,7 @@ import { registerPhotos } from './photos';
 import { detectQsv } from './encoders';
 import { registerAudioCache } from './audioCache';
 import { registerProxies } from './proxies';
+import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAnalyzer';
 import { registerTracker, type TrackRequest } from './tracker';
 import { type MoveResult, moveIntoPlace } from './replace';
 import { iniciarAtualizacao } from './updater';
@@ -98,6 +99,13 @@ ipcMain.handle('track:start', async (e, id: string, req: TrackRequest) =>
   }),
 );
 ipcMain.handle('track:cancel', (_e, id: string) => tracker.cancel(String(id)));
+
+// Vídeo de referência: o ritmo, as transições, a cor e a batida viram uma receita para a IA.
+const referenceAnalyzer = registerReferenceAnalyzer({
+  ffmpegPath: () => ffmpegPath() || null,
+  dir: () => join(app.getPath('userData'), 'referencias'),
+});
+ipcMain.handle('reference:analyze', (_e, req: ReferenceRequest) => referenceAnalyzer.analyze(req));
 
 /** Mixagens em andamento (medir o volume ou preparar o som de uma exportação): fechar a janela para todas. */
 const mixes = new Set<MixRun>();

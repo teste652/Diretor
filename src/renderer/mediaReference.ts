@@ -31,7 +31,7 @@ function ambiguous(matches: MediaItem[]): ReferenceError {
   };
 }
 
-function findReferenceVideo(project: Project, selectedClipIds: string[], query?: string): MediaItem | ReferenceError {
+export function findReferenceVideo(project: Project, selectedClipIds: string[], query?: string): MediaItem | ReferenceError {
   const videos = project.media.filter((media) => !media.still && media.width > 0 && media.height > 0);
   const mediaOfClip = (clipId: string) => {
     const clip = project.clips.find((entry) => entry.id === clipId);

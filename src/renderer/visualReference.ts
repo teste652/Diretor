@@ -102,6 +102,24 @@ function mediaPlaceholders(project: Project) {
   };
 }
 
+/** Quadros de um projeto já montado (com placeholders no lugar das mídias), para a autoavaliação. */
+export async function renderProjectSheet(project: Project, times: number[], signal: AbortSignal): Promise<VisualSheet> {
+  await fontsReady();
+  signal.throwIfAborted();
+  const getFrame = mediaPlaceholders(project);
+  const sheet = makeSheet(project, times, (canvas, index) => {
+    renderFrame(canvas.getContext('2d')!, project, times[index], {
+      getVideoFrame: getFrame,
+      getImage: getFrame,
+      colorize,
+      scene3d,
+      transition,
+      scale: FRAME_SIDE / Math.max(project.settings.width, project.settings.height),
+    });
+  });
+  return { ...sheet, mediaPlaceholders: project.clips.some((clip) => clip.kind === 'video' || clip.kind === 'image') };
+}
+
 /** Simula as operações na cópia e usa a mesma composição que a exportação. */
 export async function previewVisualEdit(project: Project, input: VisualPreviewInput, signal: AbortSignal) {
   const ops = input.ops as Op[];

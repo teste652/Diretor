@@ -469,6 +469,23 @@ check('IA encontra na Mídia o vídeo pedido e recebe os quadros nos tempos indi
   inspirationInfo.times?.join(',') === '0.5,2' &&
   inspiration.content.some((part) => part.type === 'image' && part.mimeType === 'image/png' && part.data.startsWith('iVBOR')),
   JSON.stringify(inspirationInfo));
+// Receita do vídeo de referência: o processo principal mede o arquivo inteiro com o ffmpeg do app.
+let recipeCall = await client.callTool({ name: 'analyze_reference_video', arguments: { video: basename(src) } });
+for (let i = 0; i < 6 && JSON.parse(recipeCall.content[0].text).state === 'pending'; i++)
+  recipeCall = await client.callTool({ name: 'analyze_reference_video', arguments: { video: basename(src) } });
+const recipe = JSON.parse(recipeCall.content[0].text);
+check('IA mede o vídeo de referência e recebe a receita (ritmo, movimento, cor) com quadros de cada parte',
+  recipe.media?.name === basename(src) && recipe.analysis?.analyzed > 5 && recipe.analysis?.recipe?.length >= 3 &&
+  recipe.analysis?.palette?.length >= 2 && recipe.analysis?.motion?.level !== 'parada' &&
+  recipeCall.content.some((part) => part.type === 'image' && part.data.startsWith('iVBOR')),
+  JSON.stringify(recipe.analysis?.recipe));
+// Autoavaliação do projeto gravado: lista os momentos e devolve os quadros dos trechos para conferir.
+const reviewCall = await client.callTool({ name: 'review_edit', arguments: { reference: basename(src) } });
+const review = JSON.parse(reviewCall.content[0].text);
+check('IA confere o ritmo da edição (autoavaliação) e recebe os quadros dos trechos',
+  typeof review.score === 'number' && Array.isArray(review.issues) && review.checkTimes?.length >= 1 && review.reference === basename(src) &&
+  reviewCall.content.some((part) => part.type === 'image' && part.data.startsWith('iVBOR')),
+  JSON.stringify({ score: review.score, issues: review.issues?.map((i) => i.kind), timeline: review.timeline }));
 const visualTime = 1;
 const callVisual = async (name, args) => (await client.callTool({ name, arguments: args })).content.find((part) => part.type === 'image');
 const color = '#ff0080';
