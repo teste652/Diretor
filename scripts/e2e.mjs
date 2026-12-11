@@ -3654,7 +3654,8 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   const playT = await ev(() => window.__diretor.playback.get().time);
   const playPng = join(out, 'velocidade-tocando.png');
   writeFileSync(playPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
-  const nPlay = Math.round(playT * 30) * 2;
+  // Parada fora da borda de um quadro, a prévia mostra o quadro do arquivo que começa antes do tempo (2 × t), como o seekExact.
+  const nPlay = Math.floor((playT * 2 + 1e-4) * 30);
   const pp = [nPlay - 1, nPlay, nPlay + 1].map((k) => psnr(playPng, srcPng(Math.min(179, k)), COUNTER));
   check('2×, depois de tocar e parar, a prévia mostra o quadro 2n do original', playT > 1.2 && playT < 3 && best(pp), `${playT.toFixed(2)} s · ${pp.map((v) => v.toFixed(0)).join('/')}`);
   // 0,5×: o mesmo trecho em 12 s; o quadro 60 mostra o 30 do original.
