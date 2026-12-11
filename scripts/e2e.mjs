@@ -4109,9 +4109,10 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   await page.waitForTimeout(60);
   const capTexts = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'caption').sort((a, b) => a.start - b.start).map((c) => c.text));
   check('Ctrl+D numa legenda parte também o texto', JSON.stringify(capTexts) === JSON.stringify(['um dois', 'tres quatro']), JSON.stringify(capTexts));
-  // Na faixa Legendas, a onda da fala aparece bem clarinha atrás (para acertar o tempo pela voz).
-  const capWave = await page.waitForSelector('.caption-wave canvas', { timeout: 10_000 }).then(() => true).catch(() => false);
-  check('a faixa Legendas mostra a onda da fala bem clarinha atrás', capWave);
+  // O som aparece só na faixa Áudio: a faixa Legendas não repete a onda atrás das legendas.
+  const audioWave = await page.waitForSelector('.lane[data-lane=wave] [data-testid=audio-wave] canvas', { timeout: 10_000 }).then(() => true).catch(() => false);
+  const capLaneCanvas = await ev(() => document.querySelectorAll('.lane[data-lane=captions] canvas').length);
+  check('o som aparece só na faixa Áudio, sem a onda repetida na faixa Legendas', audioWave && capLaneCanvas === 0, `onda no Áudio ${audioWave}, desenhos na faixa Legendas ${capLaneCanvas}`);
 
   // Exportar só o trecho marcado: a chave aparece com as marcas e a duração estimada vira a do trecho.
   await ev(() => {

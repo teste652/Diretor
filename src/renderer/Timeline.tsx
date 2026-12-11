@@ -673,17 +673,10 @@ export function Timeline() {
                 <div
                   className={`lane${l.kind !== 'wave' && tr && selectedTracks.has(tr.id) ? ' has-selection' : ''}`}
                   key={l.label}
+                  data-lane={l.kind}
                   style={{ height: laneH(l) }}
                   title="Clique para mover a agulha ou arraste a área vazia para selecionar vários clipes."
                 >
-                  {/* Na faixa Legendas, a onda da fala bem clarinha atrás: acertar o tempo da legenda pelo desenho da voz. */}
-                  {l.kind === 'captions' &&
-                    visibleClips(drawn.clips.filter((c) => c.kind === 'video' && !c.freeze), t0, t1).map((c) => {
-                      const media = c.kind === 'video' ? view.media.find((m) => m.id === c.mediaId) : undefined;
-                      if (c.kind !== 'video' || !media?.hasAudio) return null;
-                      const g = geom(c);
-                      return <AudioClipWave key={`cw-${c.id}`} clip={c} path={media.path} left={g.left} width={g.width} pps={pps} t0={t0} t1={t1} ghost />;
-                    })}
                   {l.kind === 'video' &&
                     gaps.map(([a, b]) => (
                       <button
@@ -1042,7 +1035,7 @@ const waveMixKey = (p: Project, trackId: string) => {
  * Um clipe na faixa Áudio: a forma de onda do trecho do vídeo que ele usa, desenhada só na parte à vista
  * (num vídeo longo com zoom, o clipe pode ter milhões de pixels). Enquanto ela é preparada, o desenho genérico.
  */
-const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, pps, t0, t1, overlay, ghost }: { clip: MediaClip; path: string; left: number; width: number; pps: number; t0: number; t1: number; overlay?: boolean; ghost?: boolean }) {
+const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, pps, t0, t1, overlay }: { clip: MediaClip; path: string; left: number; width: number; pps: number; t0: number; t1: number; overlay?: boolean }) {
   const w = useWaves();
   const peaks = w.peaks(path);
   const a = Math.max(c.start, t0);
@@ -1058,16 +1051,16 @@ const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, 
   );
   return (
     <div
-      className={ghost ? 'caption-wave' : overlay ? 'music-wave' : `clip audio ${peaks ? 'has-wave' : ''}`}
+      className={overlay ? 'music-wave' : `clip audio ${peaks ? 'has-wave' : ''}`}
       style={{ left, width, opacity: c.muted ? 0.5 : 1 }}
-      data-testid={peaks && !ghost ? (overlay ? 'music-wave' : 'audio-wave') : undefined}
+      data-testid={peaks ? (overlay ? 'music-wave' : 'audio-wave') : undefined}
     >
       {peaks && visW > 0 && (
         <div style={{ position: 'absolute', left: (a - c.start) * pps, top: 2 }}>
           <WaveCanvas
             width={visW}
             height={28}
-            color={ghost ? 'rgba(169,216,255,0.2)' : overlay ? 'rgba(201,182,255,0.55)' : 'rgba(169,216,255,0.75)'}
+            color={overlay ? 'rgba(201,182,255,0.55)' : 'rgba(169,216,255,0.75)'}
             pieces={pieces}
           />
         </div>
