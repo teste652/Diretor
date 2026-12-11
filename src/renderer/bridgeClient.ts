@@ -18,6 +18,7 @@ import { reviewEdit, type ReferenceTarget } from '../core/editReview';
 import { applyOps } from '../core/operations';
 import type { Project } from '../core/model';
 import { toTimeline } from '../core/speed';
+import { storyboards } from './storyboards';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
 export const bridgeStats = { lastCallAt: 0, lastDesktopCallAt: 0 };
@@ -39,6 +40,7 @@ const LABEL: Record<string, string> = {
   review_edit: 'conferiu o ritmo e o resultado da edição',
   search_photos: 'buscou fotos na internet',
   add_photo: 'baixou uma foto para a Mídia',
+  propose_storyboard: 'mostrou o roteiro em quadros',
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -303,6 +305,7 @@ export function connectBridge(): () => void {
       else if (method === 'find_breaths') result = await findBreathsForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'search_photos') result = await searchPhotosForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'add_photo') result = await addPhotoForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'propose_storyboard') result = storyboards.propose((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'analyze_reference_video') result = await analyzeReferenceForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
       else if (method === 'review_edit') result = await reviewForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);

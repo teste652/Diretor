@@ -1,0 +1,345 @@
+// Roteiro em quadros e ajuste por trecho.
+//
+// Roteiro: antes de montar um vídeo novo, a IA mostra o plano como uma linha do tempo de
+// quadros (0 a 3 s logo com máscara, 3 a 6 s corte com texto...). A pessoa ajusta ali (texto,
+// duração, ordem, tirar ou pôr um trecho) e aprova; só então a IA monta. Corrigir no plano é
+// muito mais barato que corrigir o vídeo pronto, e a pessoa vê o que a IA entendeu antes.
+//
+// Ajuste por trecho: com um pedaço marcado na linha do tempo (ou um trecho do roteiro), a pessoa
+// pede "mais energia aqui" e a IA mexe só ali. Cada pedido rápido vira uma receita concreta
+// (cortes de 1 a 2 s, batida, entrada com mola...), porque "mais energia" sozinho é vago demais
+// e cada vez sairia de um jeito.
+
+import { type Project } from './model';
+
+/** Ritmo de um trecho: guia o corte e a animação. */
+export type SceneEnergy = 'calma' | 'media' | 'alta';
+export const SCENE_ENERGIES: SceneEnergy[] = ['calma', 'media', 'alta'];
+export const ENERGY_LABEL: Record<SceneEnergy, string> = { calma: 'calma', media: 'média', alta: 'alta' };
+
+export interface StoryScene {
+  id: string;
+  /** Início e fim no vídeo pronto (s). */
+  start: number;
+  end: number;
+  /** Nome curto do trecho, ex.: "Logo com máscara". */
+  title: string;
+  /** O que acontece na tela, em linguagem simples. */
+  what: string;
+  /** Texto que aparece na tela ("" = nenhum). */
+  text?: string;
+  /** Nome (ou id) da mídia usada: a miniatura vem dela. */
+  media?: string;
+  /** Instante do arquivo da mídia para a miniatura (s). */
+  mediaTime?: number;
+  /** Movimento, efeito ou transição (ex.: "máscara revela da esquerda", "whip na saída"). */
+  motion?: string;
+  energy?: SceneEnergy;
+  /** Cor de fundo do quadro desenhado quando não há mídia (hex). */
+  color?: string;
+}
+
+export type StoryboardStatus = 'pending' | 'approved' | 'discarded';
+
+export interface Storyboard {
+  id: string;
+  title: string;
+  summary?: string;
+  /** Quem propôs pelo chat do painel (sem: Claude Desktop). */
+  owner?: 'claude' | 'codex';
+  /** O projeto em que a IA propôs (os quadros do vídeo montado só valem nele). */
+  projectId?: string;
+  width: number;
+  height: number;
+  scenes: StoryScene[];
+  status: StoryboardStatus;
+  createdAt: number;
+  /** Quando a pessoa aprovou (o vídeo montado a partir dele). */
+  approvedAt?: number;
+}
+
+/** Trecho com mais tempo que isto sem nada mudando fica marcado: a regra dos 3 a 5 s da edição dinâmica. */
+export const LONG_SCENE = 5;
+export const MAX_SCENES = 40;
+const MIN_SCENE = 0.2;
+const MAX_TOTAL = 3600;
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const HEX = /^#[0-9a-f]{3,8}$/i;
+
+let seq = 0;
+export const sceneId = (): string => `cena_${Date.now().toString(36)}${(++seq).toString(36)}`;
+
+/** 0:03, 1:05 (com décimo quando não é inteiro: 0:02,5). */
+export function fmtClock(t: number): string {
+  const v = Math.max(0, r2(t));
+  const m = Math.floor(v / 60);
+  const s = v - m * 60;
+  const whole = Math.floor(s);
+  const tenth = Math.round((s - whole) * 10);
+  return `${m}:${String(whole).padStart(2, '0')}${tenth && tenth < 10 ? `,${tenth}` : ''}`;
+}
+
+/** 3 s, 2,5 s. */
+export const fmtSeconds = (t: number): string => `${String(r2(t)).replace('.', ',')} s`;
+
+/**
+ * Lê o roteiro como a IA mandou e devolve trechos em ordem, sem buraco nem sobreposição.
+ * Aceita duração (duration) no lugar do fim. Erros viram mensagem para a IA corrigir.
+ */
+export function normalizeScenes(input: unknown): { scenes: StoryScene[] } | { error: string } {
+  if (!Array.isArray(input) || !input.length) return { error: 'Mande scenes: a lista de trechos, em ordem (pelo menos um).' };
+  if (input.length > MAX_SCENES) return { error: `No máximo ${MAX_SCENES} trechos por roteiro.` };
+  const raw = input.map((s, i) => {
+    const o = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>;
+    const start = typeof o.start === 'number' && Number.isFinite(o.start) ? o.start : undefined;
+    const end = typeof o.end === 'number' && Number.isFinite(o.end) ? o.end : undefined;
+    const duration = typeof o.duration === 'number' && Number.isFinite(o.duration) ? o.duration : undefined;
+    return { i, o, start, end, duration };
+  });
+  const scenes: StoryScene[] = [];
+  let cursor = 0;
+  for (const { i, o, start, end, duration } of raw) {
+    const title = str(o.title, 80);
+    const what = str(o.what ?? o.description, 600);
+    if (!title && !what) return { error: `Trecho ${i + 1}: falta title (nome curto) ou what (o que acontece).` };
+    // Sem início, emenda no anterior; com início, ele vale (um buraco é emendado no anterior).
+    const s = start ?? cursor;
+    const len = end !== undefined ? end - s : (duration ?? NaN);
+    if (!Number.isFinite(len) || len < MIN_SCENE) return { error: `Trecho ${i + 1}: mande end (fim em segundos, maior que o início) ou duration.` };
+    const energy = SCENE_ENERGIES.find((e) => e === o.energy || (o.energy === 'média' && e === 'media'));
+    const media = str(o.media, 200);
+    const text = str(o.text, 300);
+    const motion = str(o.motion, 200);
+    const color = typeof o.color === 'string' && HEX.test(o.color) ? o.color : undefined;
+    scenes.push({
+      id: typeof o.id === 'string' && o.id ? o.id.slice(0, 60) : sceneId(),
+      start: s,
+      end: s + len,
+      title: title || what.split(/[.,;]/)[0].slice(0, 40),
+      what,
+      ...(text ? { text } : {}),
+      ...(media ? { media } : {}),
+      ...(typeof o.mediaTime === 'number' && o.mediaTime >= 0 ? { mediaTime: r2(o.mediaTime) } : {}),
+      ...(motion ? { motion } : {}),
+      ...(energy ? { energy } : {}),
+      ...(color ? { color } : {}),
+    });
+    cursor = s + len;
+  }
+  scenes.sort((a, b) => a.start - b.start);
+  return { scenes: retime(scenes) };
+}
+
+/**
+ * Trechos colados um no outro, a partir do 0, mantendo a duração de cada um. É o que a pessoa
+ * vê e o que a IA monta: mudar a duração de um empurra os seguintes, como na linha do tempo.
+ */
+export function retime(scenes: StoryScene[]): StoryScene[] {
+  let t = 0;
+  const out: StoryScene[] = [];
+  for (const sc of scenes) {
+    const len = Math.max(MIN_SCENE, r2(sc.end - sc.start));
+    if (t + len > MAX_TOTAL) break;
+    out.push({ ...sc, start: r2(t), end: r2(t + len) });
+    t += len;
+  }
+  return out;
+}
+
+export const storyDuration = (scenes: StoryScene[]): number => (scenes.length ? scenes[scenes.length - 1].end : 0);
+
+/** Muda a duração de um trecho (os seguintes andam junto). */
+export function setSceneDuration(scenes: StoryScene[], id: string, seconds: number): StoryScene[] {
+  const len = Math.max(MIN_SCENE, Math.min(600, Number.isFinite(seconds) ? seconds : MIN_SCENE));
+  return retime(scenes.map((s) => (s.id === id ? { ...s, end: s.start + len } : s)));
+}
+
+/** Troca um trecho de lugar com o vizinho (dir −1 = para a esquerda). */
+export function moveScene(scenes: StoryScene[], id: string, dir: -1 | 1): StoryScene[] {
+  const i = scenes.findIndex((s) => s.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= scenes.length) return scenes;
+  const next = [...scenes];
+  [next[i], next[j]] = [next[j], next[i]];
+  return retime(next);
+}
+
+export function removeScene(scenes: StoryScene[], id: string): StoryScene[] {
+  return retime(scenes.filter((s) => s.id !== id));
+}
+
+/** Trecho novo depois de `afterId` (sem ele, no fim), com 3 s. */
+export function addScene(scenes: StoryScene[], afterId?: string): { scenes: StoryScene[]; id: string } {
+  const id = sceneId();
+  const fresh: StoryScene = { id, start: 0, end: 3, title: 'Trecho novo', what: '' };
+  const i = afterId ? scenes.findIndex((s) => s.id === afterId) : -1;
+  const next = i >= 0 ? [...scenes.slice(0, i + 1), fresh, ...scenes.slice(i + 1)] : [...scenes, fresh];
+  return { scenes: retime(next), id };
+}
+
+export function updateScene(scenes: StoryScene[], id: string, patch: Partial<Omit<StoryScene, 'id' | 'start' | 'end'>>): StoryScene[] {
+  return scenes.map((s) => (s.id === id ? { ...s, ...patch } : s));
+}
+
+/** Avisos que ajudam a pessoa a decidir: trecho parado demais, vídeo maior que o pedido. */
+export function sceneWarnings(scenes: StoryScene[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const s of scenes) {
+    const len = s.end - s.start;
+    if (len > LONG_SCENE && !s.motion) out[s.id] = `${fmtSeconds(len)} sem nada mudando: na edição dinâmica, algo muda a cada 3 a 5 s.`;
+  }
+  return out;
+}
+
+/** A mídia de um trecho, pelo id ou pelo nome (com ou sem extensão, sem diferença de maiúsculas). */
+export function sceneMedia(p: Pick<Project, 'media'>, ref: string | undefined) {
+  if (!ref) return undefined;
+  const norm = (s: string) => s.toLowerCase().replace(/\.[a-z0-9]{2,4}$/, '').trim();
+  const want = norm(ref);
+  return p.media.find((m) => m.id === ref) ?? p.media.find((m) => norm(m.name) === want) ?? p.media.find((m) => norm(m.name).includes(want) || want.includes(norm(m.name)));
+}
+
+/** Uma linha por trecho, para a IA e para copiar. */
+export function sceneLine(s: StoryScene, i: number): string {
+  const bits = [`${i + 1}. ${fmtClock(s.start)}–${fmtClock(s.end)} (${fmtSeconds(s.end - s.start)}) · ${s.title}`];
+  if (s.what) bits.push(`o que acontece: ${s.what}`);
+  if (s.text) bits.push(`texto na tela: "${s.text}"`);
+  if (s.media) bits.push(`mídia: ${s.media}${s.mediaTime !== undefined ? ` (a partir de ${fmtSeconds(s.mediaTime)})` : ''}`);
+  if (s.motion) bits.push(`movimento/efeito: ${s.motion}`);
+  if (s.energy) bits.push(`ritmo: ${ENERGY_LABEL[s.energy]}`);
+  if (s.color) bits.push(`cor: ${s.color}`);
+  return bits.join(' · ');
+}
+
+/** O que vai para a IA quando a pessoa aprova: o roteiro inteiro, já com os ajustes dela. */
+export function approvedPrompt(sb: Pick<Storyboard, 'id' | 'title' | 'scenes'>, note = ''): string {
+  const lines = [
+    `Roteiro aprovado (${sb.id}): "${sb.title}", ${fmtSeconds(storyDuration(sb.scenes))}, ${sb.scenes.length} trechos. Monte agora, seguindo à risca a ordem, os tempos, os textos e as mídias abaixo (eu já ajustei o que quis). Não mostre outro roteiro: faça uma etapa por trecho (ou por grupo de trechos seguidos), com o nome do trecho na etapa.`,
+    ...sb.scenes.map(sceneLine),
+  ];
+  if (note.trim()) lines.push(`Observação: ${note.trim()}`);
+  return lines.join('\n');
+}
+
+/** Pedido de um roteiro diferente, com o que a pessoa quer mudar. */
+export function redoPrompt(sb: Pick<Storyboard, 'id' | 'scenes'>, note: string): string {
+  return [
+    `Refaça o roteiro (${sb.id}) com propose_storyboard antes de montar${note.trim() ? `: ${note.trim()}` : '.'}`,
+    'O roteiro atual, com os meus ajustes:',
+    ...sb.scenes.map(sceneLine),
+  ].join('\n');
+}
+
+// ---------- ajuste por trecho ----------
+
+export interface SegmentIntent {
+  id: string;
+  label: string;
+  /** A receita concreta: o que "mais energia" quer dizer em cortes, animação e transição. */
+  recipe: string;
+}
+
+export const SEGMENT_INTENTS: SegmentIntent[] = [
+  {
+    id: 'energia',
+    label: 'Mais energia',
+    recipe:
+      'mais energia: cortes mais curtos (1 a 2 s por plano; divida os longos com splitClip e mude o enquadramento com scale/x), uma batida (punch ou shake) nos cortes, textos entrando com springIn ou popIn, um zoom leve (slowZoom ou kenBurns) no que ficar parado e, se houver emenda de cena dentro do trecho, whip ou zoomBlur nela',
+  },
+  {
+    id: 'calma',
+    label: 'Mais calmo',
+    recipe:
+      'mais calmo: planos mais longos (3 a 5 s), entradas e saídas com fadeIn/fadeOut e curvas easeInOut, sem shake nem punch, dissolve nas emendas de cena e menos texto ao mesmo tempo na tela',
+  },
+  {
+    id: 'parado',
+    label: 'Tirar o parado',
+    recipe:
+      'nada pode ficar mais de 3 s sem mudar: onde algo fica parado, acrescente movimento (kenBurns, driftLeft/driftRight, slowZoom), um texto curto animado ou um corte, sem mudar a duração do trecho',
+  },
+  {
+    id: 'texto',
+    label: 'Mais texto',
+    recipe:
+      'acrescente títulos curtos (até 4 palavras) que reforçam o que se vê ou se ouve, com entrada e saída animadas, em fonte grossa (Bebas Neue, Anton ou Montserrat 800), sem cobrir rostos nem a legenda',
+  },
+  {
+    id: 'impacto',
+    label: 'Mais impacto',
+    recipe:
+      'mais impacto visual: um motion graphic de destaque (forma com máscara revelando, brilho/glow no texto ou um letreiro), contraste um pouco maior no vídeo (setColor contrast +10 relativo) e uma batida no momento principal',
+  },
+];
+
+export interface SegmentClip {
+  id: string;
+  kind: string;
+  label: string;
+  start: number;
+  end: number;
+}
+
+/** Os clipes que encostam no trecho, para a IA mirar sem ler o projeto inteiro. */
+export function clipsInRange(p: Pick<Project, 'clips'>, start: number, end: number): SegmentClip[] {
+  return p.clips
+    .filter((c) => c.start < end - 1e-3 && c.start + c.duration > start + 1e-3)
+    .sort((a, b) => a.start - b.start)
+    .slice(0, 30)
+    .map((c) => ({
+      id: c.id,
+      kind: c.kind,
+      label: ('text' in c && typeof c.text === 'string' && c.text ? c.text : c.name).slice(0, 40),
+      start: r2(c.start),
+      end: r2(c.start + c.duration),
+    }));
+}
+
+const KIND_PT: Record<string, string> = { video: 'vídeo', title: 'título', caption: 'legenda', audio: 'música', image: 'imagem', shape: 'forma', camera: 'câmera' };
+
+/**
+ * Pedido de ajuste num trecho só: o intervalo, os clipes que estão nele, o trecho do roteiro
+ * (se houver) e o que a pessoa quer. A IA deve mexer só ali.
+ */
+export function segmentPrompt(opts: { start: number; end: number; ask: string; clips: SegmentClip[]; scene?: StoryScene }): string {
+  const { start, end, clips, scene } = opts;
+  const lines = [
+    `Ajuste por trecho: mexa só de ${fmtSeconds(r2(start))} a ${fmtSeconds(r2(end))} da linha do tempo (${fmtClock(start)}–${fmtClock(end)}). O que vem antes e depois fica como está; se cortar dentro do trecho, o que vem depois só anda para a esquerda.`,
+    `Pedido: ${opts.ask.trim()}`,
+  ];
+  if (scene) lines.push(`Este trecho no roteiro: ${sceneLine(scene, 0).replace(/^1\. /, '')}`);
+  if (clips.length) lines.push(`Clipes no trecho: ${clips.map((c) => `${c.id} (${KIND_PT[c.kind] ?? c.kind} "${c.label}", ${c.start}–${c.end} s)`).join('; ')}`);
+  lines.push('Leia get_context com include ["timeline"] e range desse trecho antes, e faça numa proposta só.');
+  return lines.join('\n');
+}
+
+/** O texto curto que aparece no chat no lugar do pedido inteiro. */
+export const segmentDisplay = (start: number, end: number, ask: string): string => `${ask.trim()} · só no trecho ${fmtClock(start)}–${fmtClock(end)}`;
+
+/** O trecho do roteiro aprovado que mais coincide com o intervalo. */
+export function sceneForRange(sb: Pick<Storyboard, 'scenes'> | null | undefined, start: number, end: number): StoryScene | undefined {
+  if (!sb) return undefined;
+  let best: StoryScene | undefined;
+  let bestOverlap = 0;
+  for (const s of sb.scenes) {
+    const ov = Math.min(end, s.end) - Math.max(start, s.start);
+    if (ov > bestOverlap + 1e-6) {
+      best = s;
+      bestOverlap = ov;
+    }
+  }
+  // O pedaço tem de ser quase todo desse trecho e pegar pelo menos metade dele.
+  return best && bestOverlap >= (end - start) * 0.6 && bestOverlap >= (best.end - best.start) * 0.5 ? best : undefined;
+}
+
+/** Instruções para a IA (chat do painel e Claude Desktop). */
+export const STORYBOARD_INSTRUCTIONS = [
+  'Roteiro em quadros: antes de MONTAR UM VÍDEO NOVO ou refazer um vídeo inteiro (showreel, vinheta, anúncio, "faz um vídeo..."), chame propose_storyboard com o plano em trechos de 1 a 5 s (title curto, what = o que acontece, text = o que vai escrito, media = nome do arquivo da Mídia usado, mediaTime, motion = movimento/efeito/transição, energy) e PARE: termine com uma frase pedindo para conferir o roteiro. Não use propose_edit antes da aprovação. Se a resposta do propose_storyboard disser status "skipped", monte direto.',
+  'Quando a mensagem começar com "Roteiro aprovado", monte seguindo os trechos à risca (ordem, tempos, textos, mídias), uma etapa por trecho ou grupo de trechos, com o nome do trecho na etapa. Quando começar com "Refaça o roteiro", mande outro propose_storyboard com as mudanças pedidas.',
+  'Quando a mensagem começar com "Ajuste por trecho", mexa só dentro do intervalo indicado (os clipes do trecho vêm listados), siga a receita do pedido e faça uma proposta só. Não mexa no que vem antes nem depois.',
+  'Se o pedido vier com o resumo conferido pelo usuário (Completar pedido), o roteiro continua vindo antes da montagem: faça o roteiro seguindo o resumo à risca (formato, duração, ritmo, textos, mídias), sem perguntar de novo.',
+  'Com vídeo de referência, rode analyze_reference_video antes do roteiro e use os números da receita nos trechos (duração dos planos, transições, cor). Depois de montar o roteiro aprovado, confira o vídeo com review_edit como de costume, sem mudar a ordem nem os textos que o usuário aprovou.',
+  'Edições pontuais (animar um título, cortar respirações, exportar, mudar a cor) não precisam de roteiro.',
+].join('\n');

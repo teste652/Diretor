@@ -8,6 +8,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { bridgeFilePath } from '../shared/paths';
+import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
 import { changesComposition, referenceVideoInput, type ReferenceVideoSheet, MOTION_DESIGN_INSTRUCTIONS, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
 
 /** Espera máxima de get_proposal (o editor também limita). */
@@ -112,7 +113,7 @@ Seguir um objeto do vídeo (rastreio): chame track_object com o vídeo e a regi�
 Motion 3D (tela própria, sem nodes): título, imagem, forma e vídeo vão para o espaço 3D com updateClip set {"threeD":true}; aí valem z, rotX, rotY, rotZ e a câmera. Sem câmera, vale a câmera padrão (o quadro igual ao da tela Editar; ligar o 3D não muda a imagem). Uma câmera (addClip kind "camera") é animada pelas props x, y (anda), z (+ afasta), rotX rotY rotZ (gira em volta do ponto para onde olha, como uma órbita) e zoom. Camadas 3D seguidas na ordem das faixas formam uma cena: quem está mais perto da câmera fica na frente. "Seguir" (parentId) faz a camada andar e girar junto com outra. Para "o texto entra girando e a câmera aproxima devagar": etapa 1 animate spinIn no título (ou setKeyframe rotY de −90 a 0 com ease spring), etapa 2 addClip kind camera + animate pushIn ou setKeyframe zoom.`;
 
 export function createServer(call: typeof callEditor = callEditor): McpServer {
-  const server = new McpServer({ name: 'diretor', version: '0.1.0' }, { instructions: `${VISUAL_REFERENCE_INSTRUCTIONS}\n${VIDEO_REFERENCE_INSTRUCTIONS}\n${MOTION_DESIGN_INSTRUCTIONS}` });
+  const server = new McpServer({ name: 'diretor', version: '0.1.0' }, { instructions: `${VISUAL_REFERENCE_INSTRUCTIONS}\n${VIDEO_REFERENCE_INSTRUCTIONS}\n${MOTION_DESIGN_INSTRUCTIONS}\n${STORYBOARD_INSTRUCTIONS}` });
   // O chat abre um servidor novo por mensagem. Clientes MCP externos podem
   // usar a composição visual, mantendo compatibilidade com edições existentes.
   const enforceVisual = process.env.DIRETOR_CLIENT === 'claude' || process.env.DIRETOR_CLIENT === 'codex';
@@ -208,6 +209,34 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       }
       return text(await call('propose_edit', args, extra.signal));
     },
+  );
+
+  server.tool(
+    'propose_storyboard',
+    'Mostra ao usuário o ROTEIRO EM QUADROS de um vídeo novo antes de montar: uma linha do tempo de trechos com miniatura (da mídia indicada, ou um quadro desenhado com o texto), tempo e descrição. Ele ajusta (texto, duração, ordem, tirar ou pôr trechos) e aprova; a aprovação chega como mensagem "Roteiro aprovado" com o roteiro final. Não muda o projeto. Trechos de 1 a 5 s, em ordem, colados (start do primeiro 0). Depois de chamar, NÃO edite: termine a resposta. Se vier status "skipped", monte direto.',
+    {
+      title: z.string().min(1).describe('Nome do vídeo, ex.: "Showreel 15 s".'),
+      summary: z.string().optional().describe('Uma ou duas frases com a ideia geral (estilo, ritmo, música).'),
+      scenes: z
+        .array(
+          z.object({
+            start: z.number().optional().describe('Início em segundos (sem: emenda no anterior).'),
+            end: z.number().optional().describe('Fim em segundos (ou mande duration).'),
+            duration: z.number().optional(),
+            title: z.string().describe('Nome curto do trecho, ex.: "Logo com máscara".'),
+            what: z.string().describe('O que acontece na tela, em linguagem simples.'),
+            text: z.string().optional().describe('O texto que aparece escrito (sem: nenhum).'),
+            media: z.string().optional().describe('Nome (ou id) do arquivo da Mídia usado no trecho: a miniatura vem dele.'),
+            mediaTime: z.number().optional().describe('Segundo do arquivo para a miniatura (e por onde o trecho começa).'),
+            motion: z.string().optional().describe('Movimento, efeito ou transição, ex.: "máscara revela da esquerda; whip na saída".'),
+            energy: z.enum(['calma', 'media', 'alta']).optional(),
+            color: z.string().optional().describe('Cor de fundo (hex) do quadro desenhado quando não há mídia.'),
+          }),
+        )
+        .min(1)
+        .max(40),
+    },
+    async (args, extra) => text(await call('propose_storyboard', args, extra.signal)),
   );
 
   server.tool(

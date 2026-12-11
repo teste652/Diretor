@@ -108,6 +108,35 @@ if (exporting) {
   const ok = !!(a.queued && b.queued);
   say(ok ? `Pus os dois na fila: **${a.name}** e **${b.name}**.` : `Não consegui: ${JSON.stringify(a.queued ? b : a)}`);
   finish(ok, ok ? undefined : 'exportação recusada');
+} else if (/roteiro-teste/.test(text)) {
+  // Vídeo novo com o "Roteiro antes" ligado: mostra o plano em quadros e para, sem editar.
+  const media = await tool('get_context', { include: ['media'] });
+  const video = media?.media?.find?.((m) => !m.image)?.name;
+  const r = await tool('propose_storyboard', {
+    title: 'Showreel de teste',
+    summary: 'Algo diferente a cada 3 s.',
+    scenes: [
+      { start: 0, end: 3, title: 'Logo com máscara', what: 'O logo aparece revelado da esquerda', motion: 'maskRevealRight', energy: 'alta' },
+      { duration: 3, title: 'Corte com texto', what: 'Corte para o vídeo com texto em cima', text: 'CRIATIVIDADE', ...(video ? { media: video, mediaTime: 1 } : {}) },
+      { duration: 4, title: 'Fecho', what: 'Chamada final', text: 'VEM COM A GENTE' },
+    ],
+  });
+  say(r.status === 'shown' ? 'Montei o **roteiro em quadros**: confira e aprove para eu montar.' : `Roteiro: ${JSON.stringify(r)}`);
+  finish(!r.error, r.error);
+} else if (/^Roteiro aprovado/.test(text)) {
+  // Monta seguindo o roteiro: um título com o primeiro texto, no tempo do trecho dele.
+  const m = text.split('\n').map((l) => l.match(/^\d+\. (\d+):(\d+)(?:,(\d))?–\d+:\d+(?:,\d)? \(([\d,]+) s\).*texto na tela: "([^"]+)"/)).find(Boolean);
+  const start = m ? Number(m[1]) * 60 + Number(m[2]) + Number(m[3] ?? 0) / 10 : 0;
+  const duration = m ? Number(m[4].replace(',', '.')) : 2;
+  const ops = [{ op: 'addClip', clip: { kind: 'title', id: 'ttl_roteiro', text: m ? m[5] : 'ROTEIRO', start, duration } }];
+  await tool('create_visual_reference', { frames: [{ time: start + 0.1, layers: [] }] });
+  await tool('preview_visual_edit', { baseRevision: ctx.revision, times: [start + 0.1], ops });
+  const p = await tool('propose_edit', { requestId: randomUUID(), baseRevision: ctx.revision, title: 'Showreel de teste', steps: [{ label: 'Corte com texto', ops }] });
+  say(p.id ? 'Montei seguindo o roteiro.' : `Não consegui: ${JSON.stringify(p)}`);
+  finish(!!p.id, p.id ? undefined : 'proposta recusada');
+} else if (/^Ajuste por trecho/.test(text)) {
+  say('Ajustei só esse trecho.');
+  finish(true);
 } else if (!clipId) {
   say('Selecione um clipe para eu animar.');
   finish(true);

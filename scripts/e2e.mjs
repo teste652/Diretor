@@ -1183,6 +1183,88 @@ check(
 const tabLabels = await ev(() => [...document.querySelectorAll('.assist-tabs .tab')].map((b) => b.textContent.trim()));
 check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify(tabLabels) === JSON.stringify(['Claude', 'Codex']), JSON.stringify(tabLabels));
 
+// Roteiro em quadros: num vídeo novo, a IA mostra o plano em quadros e para. A pessoa ajusta
+// (duração e texto de um trecho) e aprova; a IA recebe o roteiro final e monta seguindo ele.
+// Depois, clicar num trecho do roteiro marca o pedaço e "Mais energia" pede o ajuste só ali.
+{
+  await discardOpen();
+  const replies = () => ev(() => document.querySelectorAll('[data-testid=ai-msg-assistant]').length);
+  const waitReply = async (n) => {
+    await page.waitForFunction((k) => document.querySelectorAll('[data-testid=ai-msg-assistant]').length > k, n, { timeout: 60_000 }).catch(() => undefined);
+    await page.waitForFunction(() => !document.querySelector('[data-testid=ai-thinking]'), null, { timeout: 30_000 });
+  };
+  const before = iaCalls().length;
+  await page.fill('[data-testid=ai-input]', 'faz um showreel dinâmico roteiro-teste');
+  await page.press('[data-testid=ai-input]', 'Enter');
+  // Vídeo novo: o Completar pedido pode mostrar o resumo antes; enviado com o resumo, a IA ainda mostra o roteiro.
+  const briefFirst = await page
+    .waitForSelector('[data-testid=brief-card]', { timeout: 3_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (briefFirst) await page.click('[data-testid=brief-send]');
+  const shown = await page
+    .waitForSelector('[data-testid=storyboard-card]', { timeout: 60_000 })
+    .then(() => true)
+    .catch(() => false);
+  await page.waitForFunction(() => !document.querySelector('[data-testid=ai-thinking]'), null, { timeout: 30_000 });
+  const frames = await page.locator('[data-testid=storyboard-card] [data-testid=sb-frame]').count();
+  const noEdit = await ev(() => !window.__diretor.session.openProposal);
+  check('roteiro: a IA mostra o plano em quadros e não edita antes da aprovação', shown && frames === 3 && noEdit && iaCalls().length === before + 1, JSON.stringify({ shown, frames, noEdit, briefFirst }));
+  await page.locator('[data-testid=storyboard-card] [data-testid=sb-frame]').nth(2).click();
+  await page.fill('[data-testid=sb-duration]', '2');
+  await page.fill('[data-testid=sb-text]', 'NOVO TEXTO');
+  const total = await page.textContent('[data-testid=sb-total]');
+  await page.locator('[data-testid=storyboard-card] [data-testid=sb-strip]').scrollIntoViewIfNeeded();
+  await shot('roteiro-1-em-quadros');
+  check('roteiro: mudar a duração de um trecho atualiza o total', /8 s · 3 trechos/.test(total ?? ''), total);
+  const r1 = await replies();
+  await page.click('[data-testid=sb-approve]');
+  await waitReply(r1);
+  const ap = iaCalls()[before + 1];
+  const userLine = await ev(() => [...document.querySelectorAll('[data-testid=ai-msg-user]')].map((e) => e.textContent).pop());
+  const built = await ev(() => {
+    const s = window.__diretor.session;
+    return s.view.clips.find((c) => c.id === 'ttl_roteiro')?.text ?? s.project.clips.find((c) => c.id === 'ttl_roteiro')?.text ?? null;
+  });
+  check(
+    'roteiro: Aprovar manda o roteiro final (com os ajustes) e a IA monta seguindo ele',
+    !!ap && /^Roteiro aprovado/.test(ap.text) && ap.text.includes('0:06–0:08 (2 s) · Fecho') && ap.text.includes('"NOVO TEXTO"') && /^Roteiro aprovado: Showreel de teste/.test(userLine ?? '') && built === 'CRIATIVIDADE',
+    JSON.stringify({ texto: ap?.text?.slice(0, 200), bolha: userLine, titulo: built }),
+  );
+  await page.waitForSelector('[data-testid=storyboard-approved]', { timeout: 10_000 });
+  await page.locator('[data-testid=storyboard-approved] [data-testid=sb-frame]').nth(1).click();
+  const bar = await page
+    .waitForSelector('[data-testid=segment-bar]', { timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  const barText = bar ? await page.textContent('[data-testid=segment-bar]') : '';
+  await shot('roteiro-2-ajuste-por-trecho');
+  check('ajuste por trecho: clicar num trecho do roteiro marca o pedaço e mostra os pedidos rápidos', bar && /Trecho 0:03–0:0[56]/.test(barText ?? '') && /Corte com texto/.test(barText ?? ''), barText);
+  const n2 = iaCalls().length;
+  const r2 = await replies();
+  await page.click('[data-testid=segment-energia]');
+  await waitReply(r2);
+  const seg = iaCalls()[n2];
+  check(
+    'ajuste por trecho: "Mais energia" pede só aquele pedaço, com a receita concreta e o trecho do roteiro',
+    !!seg && /^Ajuste por trecho: mexa só de 3 s a [\d,]+ s/.test(seg.text) && /cortes mais curtos/.test(seg.text) && /Este trecho no roteiro: .*Corte com texto/.test(seg.text),
+    seg?.text?.slice(0, 300),
+  );
+  const n3 = iaCalls().length;
+  const r3 = await replies();
+  await page.fill('[data-testid=ai-input]', 'põe uma batida aqui');
+  await page.press('[data-testid=ai-input]', 'Enter');
+  await waitReply(r3);
+  const typed = iaCalls()[n3];
+  check('ajuste por trecho: o que a pessoa escreve com o trecho marcado vale só para ele', !!typed && /^Ajuste por trecho/.test(typed.text) && /Pedido: põe uma batida aqui/.test(typed.text), typed?.text?.slice(0, 160));
+  await page.click('[data-testid=segment-clear]');
+  await page.click('[data-testid=sb-toggle]');
+  const off = await ev(() => localStorage.getItem('diretor.chat.roteiro-antes'));
+  await page.click('[data-testid=sb-toggle]');
+  check('Roteiro antes liga e desliga e fica guardado', off === 'off' && (await ev(() => localStorage.getItem('diretor.chat.roteiro-antes'))) === 'on', String(off));
+  await discardOpen();
+}
+
 // ---------- Entrega 1: dividir e apagar trecho ----------
 const freshProject = (name) =>
   ev((n) => {

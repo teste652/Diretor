@@ -78,7 +78,7 @@ describe('servidor MCP', () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'add_photo', 'analyze_reference_video', 'cancel_proposal', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
-      'find_breaths', 'get_context', 'get_proposal', 'inspect_reference_video', 'preview_visual_edit', 'propose_edit', 'review_edit', 'search_photos', 'track_object',
+      'find_breaths', 'get_context', 'get_proposal', 'inspect_reference_video', 'preview_visual_edit', 'propose_edit', 'propose_storyboard', 'review_edit', 'search_photos', 'track_object',
     ]);
   });
 
