@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { analyzeRequest, type BriefContext, composeBriefedPrompt } from '../core/briefing';
+import { analyzeRequest, type BriefContext, composeBriefedPrompt, isCreationRequest } from '../core/briefing';
+import { appliedSince, type Flow, type FlowView, flowSteps, flowView, scrollForCard } from '../core/chatFlow';
 import { allStyles, parseLibrary, removeStyle, rulesFor, saveStyle, type StyleLibrary, toggleStyle } from '../core/styleLibrary';
 import { describeOp } from '../core/operations';
 import type { Proposal } from '../core/session';
@@ -83,9 +84,106 @@ export function ChatPanel() {
   const lastEntry = convo.entries[convo.entries.length - 1]?.id ?? 0;
   const p = s.openProposal;
   const req = s.contextRequest;
+
+  // Pedido de vídeo novo em andamento (por conversa): guia as etapas e diz o que fazer agora.
+  const [flows, setFlows] = useState<Partial<Record<AiKind, Flow>>>({});
+  const flow = flows[tab] ?? null;
+  const startFlow = (kind: AiKind, brief: boolean, at = Date.now()) =>
+    setFlows((f) => ({ ...f, [kind]: { steps: flowSteps({ brief, storyboard: storyboards.get().on, autoApply: session.settings.autoApply }), startedAt: at } }));
+  const endFlow = (kind: AiKind) =>
+    setFlows((f) => {
+      const next = { ...f };
+      delete next[kind];
+      return next;
+    });
+  const sb = storyboards.forTab(tab);
+  const sbState = sb && sb.status !== 'discarded' && (sb.status === 'pending' || (flow && sb.createdAt >= flow.startedAt)) ? sb.status : null;
+  const briefWaiting = !!pending && !running && pending.kind === tab;
+  const step = p?.steps[p.current];
+  const guide: FlowView | null = flowView({
+    flow,
+    briefPending: briefWaiting,
+    running,
+    storyboard: sbState,
+    proposal: p ? (p.status === 'stale' ? 'stale' : step?.status === 'draft' ? 'draft' : null) : null,
+    proposalStep: p ? { current: Math.min(p.current + 1, p.steps.length), total: p.steps.length } : undefined,
+    contextRequest: req?.status === 'pending',
+    applied: flow ? appliedSince(s.activity, sbState === 'approved' && sb?.approvedAt ? sb.approvedAt : flow.startedAt) : 0,
+    ai: AI_LABEL[tab],
+  });
+  // Roteiro que chegou sem pedido de vídeo novo registrado (ex.: Completar pedido desligado): vira um.
   useEffect(() => {
-    feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight });
-  }, [lastActivity, lastEntry, running, tab, p?.id, p?.current, p?.status, req?.status, sbs.version]);
+    if (sb?.status === 'pending' && !flow) startFlow(tab, false, sb.createdAt);
+  }, [sb?.id, sb?.status, flow, tab]);
+  // Roteiro descartado (sem pedir outro): o pedido acabou. Vídeo montado: a barra some sozinha depois de um tempo.
+  useEffect(() => {
+    if (flow && !running && sb?.status === 'discarded' && sb.createdAt >= flow.startedAt) endFlow(tab);
+  }, [sb?.status, running, flow, tab]);
+  useEffect(() => {
+    if (guide?.turn !== 'done') return;
+    const t = setTimeout(() => endFlow(tab), 15_000);
+    return () => clearTimeout(t);
+  }, [guide?.turn, tab]);
+
+  // Rolagem automática. Quando aparece algo que pede uma ação sua (resumo, roteiro, rascunho,
+  // licença), o chat desce (ou sobe) com animação até ele e o destaca. Sem nada pendente, segue
+  // a conversa, a não ser que você tenha subido para ler uma mensagem antiga.
+  const targetKey = guide?.target
+    ? guide.target === 'brief'
+      ? `brief:${pending?.text}`
+      : guide.target === 'storyboard'
+        ? `sb:${sb?.id}`
+        : guide.target === 'proposal'
+          ? `p:${p?.id}:${p?.current}:${p?.status}`
+          : 'ctx'
+    : null;
+  const lastTarget = useRef<string | null>(null);
+  const atBottom = useRef(true);
+  // Onde está o cartão que pede a sua ação: na tela, acima ou abaixo (o guia mostra "Ver ↑/↓" quando saiu da tela).
+  const [targetAt, setTargetAt] = useState<'in' | 'above' | 'below'>('in');
+  const measureTarget = () => {
+    const box = feedRef.current;
+    const el = guide?.target ? box?.querySelector<HTMLElement>(`[data-flow-target="${guide.target}"]`) : null;
+    if (!box || !el) return setTargetAt('in');
+    const b = box.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    setTargetAt(r.bottom < b.top + 48 ? 'above' : r.top > b.bottom - 48 ? 'below' : 'in');
+  };
+  const measuring = useRef(0);
+  const goToTarget = (animate: boolean) => {
+    const box = feedRef.current;
+    const t = guide?.target;
+    if (!box || !t) return;
+    const el = box.querySelector<HTMLElement>(`[data-flow-target="${t}"]`);
+    if (!el) return;
+    const b = box.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const top = scrollForCard({ top: r.top - b.top + box.scrollTop, bottom: r.bottom - b.top + box.scrollTop }, { scrollTop: box.scrollTop, height: box.clientHeight, reserved: 0 });
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    box.scrollTo({ top, behavior: calm ? 'auto' : 'smooth' });
+    setTargetAt('in');
+    if (animate && !calm) highlight(el);
+  };
+  useEffect(() => {
+    measureTarget();
+  }, [targetKey, tab]);
+  useEffect(() => {
+    const box = feedRef.current;
+    if (!box) return;
+    if (targetKey && targetKey !== lastTarget.current) {
+      lastTarget.current = targetKey;
+      // Espera o cartão terminar de aparecer (altura certa) antes de rolar.
+      setTimeout(() => goToTarget(true), 60);
+      return;
+    }
+    const left = !!lastTarget.current && !targetKey;
+    lastTarget.current = targetKey;
+    if (targetKey) return; // um cartão esperando você: a tela não sai dele com mensagens novas
+    if (left || atBottom.current) {
+      atBottom.current = true;
+      box.scrollTo({ top: box.scrollHeight, behavior: left ? 'smooth' : 'auto' });
+    }
+  }, [targetKey, lastActivity, lastEntry, running, tab, sbs.version]);
 
   const connected = Date.now() - bridgeStats.lastDesktopCallAt < 180_000;
 
@@ -133,6 +231,7 @@ export function ChatPanel() {
       const ctx = briefContext(s);
       if (analyzeRequest(t, { ...ctx, style: rulesFor(loadLibrary()) }).needed) {
         setPending({ text: t, images, ctx, kind: tab });
+        startFlow(tab, true);
         setText('');
         setImages([]);
         return;
@@ -140,14 +239,22 @@ export function ChatPanel() {
     }
     setText('');
     setImages([]);
+    atBottom.current = true;
+    // Vídeo novo sem o resumo: as etapas começam no roteiro (ou na montagem). Um pedido depois do
+    // vídeo pronto encerra as etapas; no meio delas (ex.: respondendo a uma pergunta da IA), continuam.
+    if (!sc && t && isCreationRequest(t) && (!flow || guide?.turn === 'done')) startFlow(tab, false);
+    else if (flow && guide?.turn === 'done') endFlow(tab);
     if (sc) await chat.send(tab, sc.text, images, sc.shown);
     else await chat.send(tab, t, images);
   };
   const sendPending = async (finalText: string) => {
     if (!pending) return;
-    const { kind, images: imgs } = pending;
+    const { kind, images: imgs, text: asked } = pending;
     setPending(null);
-    await chat.send(kind, finalText, imgs);
+    atBottom.current = true;
+    // Na conversa aparece o que você escreveu e uma linha sobre o resumo (a IA recebe tudo).
+    const items = (finalText.match(/^- \*\*/gm) ?? []).length;
+    await chat.send(kind, finalText, imgs, finalText === asked ? undefined : `${asked}\n\n✓ **Com o resumo do pedido** (${items} itens que você conferiu)`);
   };
 
   // Uma linha do tempo só: a conversa e o que acontece no editor (decisões, avisos), na ordem.
@@ -180,6 +287,7 @@ export function ChatPanel() {
   );
   rows.sort((a, b) => a.time - b.time);
 
+  const seenModel = tab === 'claude' ? ch.seen.claude : undefined;
   const statusText = running
     ? `${AI_LABEL[tab]} está trabalhando…`
     : cli
@@ -216,19 +324,39 @@ export function ChatPanel() {
         ))}
       </div>
       <div className="status">
+        <i className={`status-dot ${running ? 'busy' : cli ? 'ok' : cli === null ? 'off' : ''}`} aria-hidden />
         <span data-testid="ai-status">{statusText}</span>
+        {seenModel && (
+          <span className="status-model" title="Modelo que deu a última resposta" data-testid="ai-model-hint">
+            · <b data-testid="ai-model-seen">{modelLabel(seenModel)}</b>
+          </span>
+        )}
         {convo.entries.length > 0 && (
           <button className="btn ghost small" style={{ marginLeft: 'auto' }} onClick={() => {
               chat.reset(tab);
               storyboards.clear(tab);
+              endFlow(tab);
             }} title="Começa uma conversa nova e apaga a antiga do computador (o projeto continua igual)" data-testid="ai-new">
-            {Icon.newChat} Nova conversa
+            {Icon.newChat} <span className="ai-new-label">Nova conversa</span>
           </button>
         )}
       </div>
       {cli && <ModelBar key={tab} kind={tab} />}
+      {guide && <FlowGuide v={guide} at={targetAt} onGo={() => goToTarget(true)} />}
 
-      <div className="assist-scroll" ref={feedRef}>
+      <div
+        className="assist-scroll"
+        ref={feedRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+          if (guide?.target && !measuring.current)
+            measuring.current = requestAnimationFrame(() => {
+              measuring.current = 0;
+              measureTarget();
+            });
+        }}
+      >
         {/* O Claude Desktop continua funcionando: fica como alternativa, no alto, sem atrapalhar a conversa. */}
         {tab === 'claude' && (
           <div className="desktop-alt">
@@ -240,7 +368,7 @@ export function ChatPanel() {
           </div>
         )}
         {cli === null && <InstallCard kind={tab} platform={ch.platform} />}
-        {cli && convo.entries.length === 0 && (
+        {cli && convo.entries.length === 0 && !briefWaiting && (
           <p
             className="hint"
             style={{ padding: '0 14px' }}
@@ -249,7 +377,7 @@ export function ChatPanel() {
             {s.settings.autoApply ? 'Peça do seu jeito. A IA aplica na hora e Ctrl+Z desfaz.' : 'Peça do seu jeito. Tudo vem como rascunho para você ajustar.'}
           </p>
         )}
-        {cli && convo.entries.length === 0 && (
+        {cli && convo.entries.length === 0 && !briefWaiting && (
           <div className="ai-suggestions" data-testid="ai-suggestions">
             <span className="hint">Por exemplo:</span>
             {suggestionsFor(s.view.clips.find((c) => c.id === s.selection.clipIds[0])?.kind, s.view.clips.length > 0).map((t) => (
@@ -283,12 +411,12 @@ export function ChatPanel() {
         </div>
 
         {req?.status === 'pending' && (
-          <div className="card stale">
+          <div className="card stale" data-flow-target="context">
             <span className="badge warn">Modo econômico</span>
             <h3>A IA quer ver mais do projeto</h3>
             <p>Para este pedido ela precisa de mais do que o modo econômico deixa. Só vão dados do projeto (texto e números); nenhuma imagem ou trecho de vídeo é enviado.</p>
-            <div className="row">
-              <button className="btn primary" onClick={() => s.answerContextRequest(true)}>
+            <div className="row card-actions">
+              <button className="btn primary next-action" onClick={() => s.answerContextRequest(true)}>
                 Autorizar uma vez
               </button>
               <button className="btn" onClick={() => s.answerContextRequest(false)}>
@@ -298,7 +426,7 @@ export function ChatPanel() {
           </div>
         )}
 
-        {pending && !running && (
+        {briefWaiting && pending && (
           <BriefCard
             key={pending.text}
             text={pending.text}
@@ -308,6 +436,7 @@ export function ChatPanel() {
               setText(pending.text);
               setImages(pending.images);
               setPending(null);
+              endFlow(pending.kind);
               boxRef.current?.focus();
             }}
           />
@@ -319,7 +448,7 @@ export function ChatPanel() {
 
       </div>
 
-      <div className="composer chat-composer">
+      <div className={`composer chat-composer ${guide?.turn === 'you' && guide.target ? 'waiting' : ''}`}>
         <SegmentBar kind={tab} scoped={scoped} onScoped={setScoped} disabled={running} />
         {images.length > 0 && (
           <div className="attachments" data-testid="ai-attachments">
@@ -397,79 +526,14 @@ export function ChatPanel() {
           >
             {Icon.mic}
           </button>
-          {/* Um clique liga ou desliga. Ligado (azul), a IA vê só o essencial e pede licença para ver mais. */}
-          {/* Aplicar direto (pedido do Bruno): a IA não espera aprovação; Ctrl+Z desfaz. */}
-          <button
-            className={`btn ${s.settings.autoApply ? 'on' : ''}`}
-            aria-pressed={s.settings.autoApply}
-            onClick={() => {
-              const on = !s.settings.autoApply;
-              s.updateSettings({ autoApply: on });
-              showToast(on ? 'Aplicar direto ligado: a edição da IA entra na hora e Ctrl+Z desfaz.' : 'Aplicar direto desligado: a edição da IA vira rascunho para você aceitar ou descartar.');
-            }}
-            title={
-              s.settings.autoApply
-                ? 'Ligado: a edição da IA entra na hora e Ctrl+Z desfaz. Clique para voltar ao rascunho com Aceitar/Descartar.'
-                : 'Desligado: a edição da IA vira rascunho para você aceitar ou descartar. Clique para aplicar direto.'
-            }
-            data-testid="auto-apply"
-          >
-            Aplicar direto
-          </button>
-          <button
-            className={`btn ${s.settings.economy ? 'on' : ''}`}
-            aria-pressed={s.settings.economy}
-            onClick={() => {
-              const on = !s.settings.economy;
-              s.updateSettings({ economy: on });
-              showToast(on ? 'Modo econômico ligado: a IA vê só o essencial e pede licença para ver mais.' : 'Modo econômico desligado: a IA vê o projeto todo sem pedir licença, gastando mais do seu plano.');
-            }}
-            title={
-              s.settings.economy
-                ? 'Ligado: a IA vê só o essencial e pede licença para ver mais. Clique para desligar.'
-                : 'Desligado: a IA vê o projeto todo sem pedir licença, gastando mais do seu plano. Clique para ligar.'
-            }
-            data-testid="eco-toggle"
-          >
-            Modo econômico
-          </button>
-          {/* Completar pedido: pedidos de criar um vídeo com lacunas passam por um resumo antes da IA. */}
-          <button
-            className={`btn ${briefOn ? 'on' : ''}`}
-            aria-pressed={briefOn}
-            onClick={() => {
-              const on = !briefOn;
+          {/* Opções do chat num menu só: no painel estreito, os quatro botões ocupavam duas ou três linhas. */}
+          <ChatOptions
+            briefOn={briefOn}
+            onBrief={(on) => {
               setBriefOn(on);
               setBriefingEnabled(on);
-              showToast(on ? 'Completar pedido ligado: pedidos de criar um vídeo mostram um resumo para você conferir antes da IA começar.' : 'Completar pedido desligado: tudo vai direto para a IA, do jeito que você escreveu.');
             }}
-            title={
-              briefOn
-                ? 'Ligado: ao pedir um vídeo novo, o Diretor completa o que faltou (formato, duração, textos, fotos ou só vídeo...) e mostra o resumo antes de enviar. Clique para desligar.'
-                : 'Desligado: tudo vai direto para a IA. Clique para o Diretor completar pedidos de vídeo novo antes de enviar.'
-            }
-            data-testid="brief-toggle"
-          >
-            Completar pedido
-          </button>
-          {/* Roteiro antes de montar: num vídeo novo, a IA mostra o plano em quadros para aprovar antes de editar. */}
-          <button
-            className={`btn ${sbs.on ? 'on' : ''}`}
-            aria-pressed={sbs.on}
-            onClick={() => {
-              const on = !sbs.on;
-              storyboards.setOn(on);
-              showToast(on ? 'Roteiro antes ligado: num vídeo novo, a IA mostra o plano em quadros para você ajustar e aprovar antes de montar.' : 'Roteiro antes desligado: a IA monta o vídeo novo direto.');
-            }}
-            title={
-              sbs.on
-                ? 'Ligado: ao pedir um vídeo novo, a IA mostra o roteiro em quadros (o que entra em cada trecho) para você ajustar e aprovar antes de montar. Clique para desligar.'
-                : 'Desligado: a IA monta o vídeo novo direto. Clique para ver o roteiro em quadros antes.'
-            }
-            data-testid="sb-toggle"
-          >
-            Roteiro antes
-          </button>
+          />
           <span style={{ flex: 1 }} />
           {running ? (
             <button className="btn icon stop" title="Parar" onClick={() => chat.stop(tab)} data-testid="ai-stop">
@@ -500,6 +564,144 @@ function setBriefingEnabled(on: boolean): void {
   } catch {
     /* sem armazenamento */
   }
+}
+
+/**
+ * As opções do chat num menu que abre para cima, cada uma dizendo o que faz. Antes eram quatro
+ * botões soltos ao lado do Enviar, que no painel estreito ocupavam duas ou três linhas.
+ */
+function ChatOptions({ briefOn, onBrief }: { briefOn: boolean; onBrief: (on: boolean) => void }) {
+  const s = useSession();
+  const sbs = useStoryboards();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('pointerdown', away, true);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('pointerdown', away, true);
+      window.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  const opts = [
+    {
+      id: 'brief-toggle',
+      name: 'Completar pedido',
+      on: briefOn,
+      set: onBrief,
+      what: 'Num vídeo novo, mostra um resumo com o que faltou no pedido (formato, duração, textos...) para você conferir antes de enviar.',
+    },
+    {
+      id: 'sb-toggle',
+      name: 'Roteiro antes',
+      on: sbs.on,
+      set: (on: boolean) => storyboards.setOn(on),
+      what: 'Num vídeo novo, a IA mostra o plano em quadros para você ajustar e aprovar antes de montar.',
+    },
+    {
+      id: 'auto-apply',
+      name: 'Aplicar direto',
+      on: s.settings.autoApply,
+      set: (on: boolean) => s.updateSettings({ autoApply: on }),
+      what: 'A edição da IA entra na hora e Ctrl+Z desfaz. Desligado, ela vira rascunho para você aceitar ou descartar.',
+    },
+    {
+      id: 'eco-toggle',
+      name: 'Modo econômico',
+      on: s.settings.economy,
+      set: (on: boolean) => s.updateSettings({ economy: on }),
+      what: 'A IA vê só o essencial do projeto e pede licença para ver mais. Gasta menos do seu plano.',
+    },
+  ];
+  const onCount = opts.filter((o) => o.on).length;
+  return (
+    <span className="chat-options" ref={ref}>
+      <button
+        className={`btn ghost chat-options-btn ${open ? 'on' : ''}`}
+        aria-expanded={open}
+        aria-haspopup="true"
+        onClick={() => setOpen((v) => !v)}
+        title={`Opções do chat. Ligadas: ${opts.filter((o) => o.on).map((o) => o.name).join(', ') || 'nenhuma'}.`}
+        data-testid="chat-options"
+      >
+        {Icon.sliders} Opções <span className="chat-options-count">{onCount}</span>
+      </button>
+      {open && (
+        <div className="chat-options-menu" role="group" aria-label="Opções do chat" data-testid="chat-options-menu">
+          {opts.map((o) => (
+            <button key={o.id} className={`chat-opt ${o.on ? 'on' : ''}`} aria-pressed={o.on} onClick={() => o.set(!o.on)} data-testid={o.id}>
+              <span className="chat-opt-text">
+                <b>{o.name}</b>
+                <span>{o.what}</span>
+              </span>
+              <span className={`switch ${o.on ? 'on' : ''}`} aria-hidden>
+                <i />
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+}
+
+/**
+ * O guia do chat, fixo acima da conversa: as etapas do vídeo novo (Resumo, Roteiro, Montagem,
+ * Revisão) e, em destaque, o que fazer agora. Clicar leva até o cartão onde está o botão.
+ */
+function FlowGuide({ v, at, onGo }: { v: FlowView; at: 'in' | 'above' | 'below'; onGo: () => void }) {
+  return (
+    <div className={`flow-guide ${v.turn}`} data-testid="flow-guide" data-turn={v.turn}>
+      {v.steps && (
+        <ol className="flow-steps" data-testid="flow-steps">
+          {v.steps.map((st, i) => (
+            <li key={st.id} className={st.state} aria-current={st.state === 'current' ? 'step' : undefined} data-step={st.id}>
+              <span className="flow-dot">{st.state === 'done' ? Icon.check : i + 1}</span>
+              <span className="flow-label">{st.label}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      <button type="button" className="flow-now" onClick={onGo} disabled={!v.target} title={v.target ? 'Mostrar onde clicar' : undefined} data-testid="flow-now">
+        <span className="flow-icon" aria-hidden>
+          {v.turn === 'ai' ? <span className="flow-spin" /> : v.turn === 'done' ? Icon.check : Icon.next}
+        </span>
+        <span className="flow-text" role="status" aria-live="polite">
+          <b>{v.title}</b>
+          <span>{v.detail}</span>
+        </span>
+        {v.target && at !== 'in' && (
+          <span className="flow-go" data-testid="flow-go">
+            Ver {at === 'above' ? '↑' : '↓'}
+          </span>
+        )}
+      </button>
+    </div>
+  );
+}
+
+/** Quando o chat leva você ao próximo passo: o cartão sobe e brilha, e o botão principal pulsa. */
+function highlight(card: HTMLElement): void {
+  if (typeof card.animate !== 'function') return;
+  card.animate(
+    [
+      { transform: 'translateY(16px)', boxShadow: '0 0 0 0 rgba(169, 216, 255, 0)' },
+      { transform: 'translateY(0)', boxShadow: '0 0 0 3px rgba(169, 216, 255, 0.6)', offset: 0.35 },
+      { transform: 'translateY(0)', boxShadow: '0 0 0 0 rgba(169, 216, 255, 0)' },
+    ],
+    { duration: 1400, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+  );
+  card.querySelector<HTMLElement>('.next-action')?.animate(
+    [{ boxShadow: '0 0 0 0 rgba(169, 216, 255, 0.75)' }, { boxShadow: '0 0 0 10px rgba(169, 216, 255, 0)' }],
+    { duration: 1000, delay: 500, iterations: 3, easing: 'ease-out' },
+  );
 }
 
 /** O que o resumo precisa saber do projeto (formato, Mídia e linha do tempo). */
@@ -537,6 +739,8 @@ const SOURCE_LABEL: Record<string, string> = { pedido: 'do seu pedido', projeto:
 /**
  * Resumo antes de enviar: o que o Diretor deduziu, as perguntas essenciais (no máximo 3, com
  * a opção recomendada já marcada) e cada item editável. Enviar manda o pedido + o resumo.
+ * Para ler fácil no painel estreito: o pedido no alto, seções curtas, os itens como texto
+ * (clique para editar) e os botões presos embaixo enquanto o cartão está na tela.
  */
 function BriefCard({ text, ctx, onSend, onBack }: { text: string; ctx: BriefContext; onSend: (t: string) => void; onBack: () => void }) {
   const [lib, setLib] = useState(loadLibrary);
@@ -549,13 +753,66 @@ function BriefCard({ text, ctx, onSend, onBack }: { text: string; ctx: BriefCont
   const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(brief.questions.map((q) => [q.id, q.options[q.recommended].value])));
   const [other, setOther] = useState<Record<string, boolean>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
+  const [editing, setEditing] = useState<string | null>(null);
   return (
-    <div className="card brief-card" data-testid="brief-card">
-      <span className="badge">Completar pedido</span>
-      <h3>Antes de enviar, confira o que a IA vai fazer</h3>
-      <p className="hint">O que faltou no pedido eu completei. Os estilos ligados entram em todo vídeo novo. Ajuste o que quiser: a IA segue este resumo à risca.</p>
-      <div className="brief-q" data-testid="brief-styles">
-        <b>Estilos</b>
+    <div className="card brief-card" data-testid="brief-card" data-flow-target="brief">
+      <div className="row">
+        <span className="badge">Completar pedido</span>
+        <button className="btn small ghost brief-back" onClick={onBack} title="Volta o pedido para a caixa de texto, para você reescrever" data-testid="brief-back">
+          {Icon.pencil} Voltar e editar
+        </button>
+      </div>
+      <h3>Confira antes de enviar</h3>
+      <blockquote className="brief-request" title={text}>
+        {text}
+      </blockquote>
+      {brief.questions.length > 0 && (
+        <section className="brief-section">
+          <h4>Responda {brief.questions.length === 1 ? 'esta pergunta' : `estas ${brief.questions.length} perguntas`}</h4>
+          {brief.questions.map((q) => (
+            <div key={q.id} className="brief-q" data-testid={`brief-q-${q.id}`}>
+              <b>{q.question}</b>
+              <span className="hint">{q.why}</span>
+              <div className="brief-options">
+                {q.options.map((o, i) => (
+                  <button
+                    key={o.label}
+                    className={`chip-btn ${!other[q.id] && answers[q.id] === o.value ? 'on' : ''}`}
+                    title={`${o.value}${i === q.recommended ? '\n★ Recomendado' : ''}`}
+                    onClick={() => {
+                      setOther((c) => ({ ...c, [q.id]: false }));
+                      setAnswers((c) => ({ ...c, [q.id]: o.value }));
+                    }}
+                  >
+                    {o.label}
+                    {i === q.recommended ? ' ★' : ''}
+                  </button>
+                ))}
+                <button
+                  className={`chip-btn ${other[q.id] ? 'on' : ''}`}
+                  onClick={() => {
+                    setOther((c) => ({ ...c, [q.id]: true }));
+                    setAnswers((c) => ({ ...c, [q.id]: '' }));
+                  }}
+                >
+                  Outra…
+                </button>
+              </div>
+              {other[q.id] && (
+                <input
+                  className="input"
+                  autoFocus
+                  placeholder="Escreva do seu jeito"
+                  value={answers[q.id] ?? ''}
+                  onChange={(e) => setAnswers((c) => ({ ...c, [q.id]: e.target.value }))}
+                />
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+      <section className="brief-section" data-testid="brief-styles">
+        <h4>Estilos</h4>
         <div className="brief-options">
           {allStyles(lib).map((st) => (
             <span key={st.id} className="brief-style">
@@ -582,61 +839,51 @@ function BriefCard({ text, ctx, onSend, onBack }: { text: string; ctx: BriefCont
             </span>
           ))}
         </div>
-      </div>
-      {brief.questions.map((q) => (
-        <div key={q.id} className="brief-q" data-testid={`brief-q-${q.id}`}>
-          <b>{q.question}</b>
-          <span className="hint">{q.why}</span>
-          <div className="brief-options">
-            {q.options.map((o, i) => (
-              <button
-                key={o.label}
-                className={`chip-btn ${!other[q.id] && answers[q.id] === o.value ? 'on' : ''}`}
-                title={o.value}
-                onClick={() => {
-                  setOther((c) => ({ ...c, [q.id]: false }));
-                  setAnswers((c) => ({ ...c, [q.id]: o.value }));
-                }}
-              >
-                {o.label}
-                {i === q.recommended ? ' ★' : ''}
-              </button>
-            ))}
-            <button
-              className={`chip-btn ${other[q.id] ? 'on' : ''}`}
-              onClick={() => {
-                setOther((c) => ({ ...c, [q.id]: true }));
-                setAnswers((c) => ({ ...c, [q.id]: '' }));
-              }}
-            >
-              Outra…
-            </button>
-          </div>
-          {other[q.id] && (
-            <input
-              className="input"
-              autoFocus
-              placeholder="Escreva do seu jeito"
-              value={answers[q.id] ?? ''}
-              onChange={(e) => setAnswers((c) => ({ ...c, [q.id]: e.target.value }))}
-            />
-          )}
+      </section>
+      <section className="brief-section">
+        <h4>O que a IA vai fazer</h4>
+        <p className="hint">Completei o que faltou no pedido. Clique num item para mudar; apague o texto para tirar.</p>
+        <div className="brief-items">
+          {brief.items.map((it) => {
+            const value = edits[it.id] ?? it.value;
+            const changed = it.id in edits && edits[it.id] !== it.value;
+            return (
+              <div key={it.id} className={`brief-item ${!value.trim() ? 'off' : ''}`} data-testid={`brief-item-${it.id}`}>
+                <span className="brief-item-head">
+                  <b>{it.label}</b>
+                  <i className={`brief-src ${changed ? 'resposta' : it.source}`}>{changed ? 'editado' : SOURCE_LABEL[it.source]}</i>
+                </span>
+                {editing === it.id ? (
+                  <textarea
+                    className="input"
+                    rows={1}
+                    autoFocus
+                    value={value}
+                    onChange={(e) => setEdits((c) => ({ ...c, [it.id]: e.target.value }))}
+                    onBlur={() => setEditing(null)}
+                    onKeyDown={(e) => {
+                      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Escape') {
+                        e.preventDefault();
+                        setEditing(null);
+                      }
+                    }}
+                    title="Apague o texto para tirar este item do resumo"
+                  />
+                ) : (
+                  <button type="button" className="brief-value" onClick={() => setEditing(it.id)} title="Clique para mudar">
+                    <span>{value.trim() || 'Fora do resumo (clique para escrever de novo)'}</span>
+                    {Icon.pencil}
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
-      ))}
-      <div className="brief-items">
-        {brief.items.map((it) => (
-          <label key={it.id} className="brief-item" data-testid={`brief-item-${it.id}`}>
-            <span>
-              {it.label} <i className={`brief-src ${it.source}`}>{SOURCE_LABEL[it.source]}</i>
-            </span>
-            <textarea className="input" rows={1} value={edits[it.id] ?? it.value} onChange={(e) => setEdits((c) => ({ ...c, [it.id]: e.target.value }))} title="Apague o texto para tirar este item do resumo" />
-          </label>
-        ))}
-      </div>
+      </section>
       {brief.items.some((it) => it.source === 'estilo') &&
         (naming === null ? (
           <button
-            className="btn small"
+            className="btn small ghost"
             style={{ alignSelf: 'flex-start' }}
             title="Guarda os itens de estilo deste resumo (com o que você mudou) como um estilo seu, para ligar com um clique nos próximos vídeos"
             onClick={() => setNaming('')}
@@ -667,15 +914,12 @@ function BriefCard({ text, ctx, onSend, onBack }: { text: string; ctx: BriefCont
             </button>
           </div>
         ))}
-      <div className="row">
-        <button className="btn primary" onClick={() => onSend(composeBriefedPrompt(text, brief, answers, edits))} data-testid="brief-send">
-          Enviar com este resumo
+      <div className="card-actions">
+        <button className="btn primary next-action" onClick={() => onSend(composeBriefedPrompt(text, brief, answers, edits))} data-testid="brief-send">
+          Enviar com este resumo {Icon.send}
         </button>
-        <button className="btn" onClick={() => onSend(text)} title="Manda só o que você escreveu, sem o resumo" data-testid="brief-raw">
+        <button className="btn small ghost" onClick={() => onSend(text)} title="Manda só o que você escreveu, sem o resumo" data-testid="brief-raw">
           Enviar como escrevi
-        </button>
-        <button className="btn ghost" onClick={onBack} title="Volta o pedido para a caixa de texto" data-testid="brief-back">
-          Voltar e editar
         </button>
       </div>
     </div>
@@ -695,7 +939,6 @@ function ModelBar({ kind }: { kind: AiKind }) {
   const current = models.find((m) => m.id === pref.model) ?? models[0];
   const effort = EFFORTS.find((e) => e.id === pref.effort) ?? EFFORTS[1];
   const defaultIs = kind === 'claude' ? ch.defaultIs.claude : (ch.codexModel ?? undefined);
-  const seen = kind === 'claude' ? ch.seen.claude : undefined;
   // Com o modelo do padrão já conhecido, a opção fica curta ("Padrão (Opus 5.5)") para caber inteira na caixa.
   const optionText = (m: ModelOption) => (m.id === 'default' && defaultIs ? `Padrão (${modelLabel(defaultIs)})` : m.label);
   const nextMessage = () => {
@@ -709,12 +952,13 @@ function ModelBar({ kind }: { kind: AiKind }) {
     chat.setPref(kind, { model: m.id });
     nextMessage();
   };
+  // Uma linha só: o nome de cada caixa fica dentro dela, à esquerda (antes ocupava uma linha própria).
   return (
     <div className="model-bar" data-testid="ai-model-bar">
       <div className="model-row">
         <label className="model-field">
           <span>Modelo</span>
-          <select className="input" value={confirming?.id ?? current.id} onChange={(e) => pickModel(e.target.value)} title={current.hint} data-testid="ai-model">
+          <select value={confirming?.id ?? current.id} onChange={(e) => pickModel(e.target.value)} title={`Modelo: ${current.hint}`} aria-label="Modelo" data-testid="ai-model">
             {models.map((m) => (
               <option key={m.id} value={m.id}>
                 {optionText(m)}
@@ -725,13 +969,13 @@ function ModelBar({ kind }: { kind: AiKind }) {
         <label className="model-field">
           <span>Raciocínio</span>
           <select
-            className="input"
             value={pref.effort}
             onChange={(e) => {
               chat.setPref(kind, { effort: e.target.value as Effort });
               nextMessage();
             }}
-            title={effort.hint}
+            title={`Raciocínio: ${effort.hint}`}
+            aria-label="Raciocínio"
             data-testid="ai-effort"
           >
             {EFFORTS.map((x) => (
@@ -766,17 +1010,11 @@ function ModelBar({ kind }: { kind: AiKind }) {
           </div>
         </div>
       ) : (
-        // Só o que muda alguma coisa: o modelo que respondeu e o aviso de créditos (a explicação de cada um fica no tooltip).
-        (seen || current.credits) && (
-        <p className={`model-hint ${current.credits ? 'warn' : ''}`} data-testid="ai-model-hint" title={current.credits ? undefined : current.hint}>
-          {seen && (
-            <>
-              Última resposta: <b data-testid="ai-model-seen">{modelLabel(seen)}</b>
-              {current.credits ? ' · ' : ''}
-            </>
-          )}
-          {current.credits ? `${current.label}: dependendo do plano, cada mensagem gasta créditos extras.` : ''}
-        </p>
+        // O modelo que respondeu fica na linha do status; aqui só o aviso de créditos, quando vale.
+        current.credits && (
+          <p className="model-hint warn" data-testid="ai-model-credits">
+            {current.label}: dependendo do plano, cada mensagem gasta créditos extras.
+          </p>
         )
       )}
     </div>
@@ -952,7 +1190,7 @@ function ProposalCard({ p }: { p: Proposal }) {
     return () => clearTimeout(t);
   }, [p.id, step?.id, p.status]);
   return (
-    <div className={`card ${stale ? 'stale' : 'draft'}`} data-testid="proposal-card">
+    <div className={`card ${stale ? 'stale' : 'draft'}`} data-testid="proposal-card" data-flow-target="proposal">
       <div className="row">
         <span style={{ color: 'var(--accent)' }}>{Icon.spark}</span>
         {stale ? <span className="badge warn">Desatualizado</span> : <span className="badge">Rascunho</span>}
@@ -989,8 +1227,8 @@ function ProposalCard({ p }: { p: Proposal }) {
         })}
       </div>
       {stale ? (
-        <div className="row">
-          <button className="btn primary" disabled={p.redoRequested || locked} onClick={() => void redo()}>
+        <div className="row decision">
+          <button className="btn primary next-action" disabled={p.redoRequested || locked} onClick={() => void redo()}>
             {p.redoRequested ? 'Pedido registrado' : 'Refazer com contexto atual'}
           </button>
           <button className="btn" disabled={locked} onClick={() => s.discardStep(p.id)}>
@@ -1001,7 +1239,7 @@ function ProposalCard({ p }: { p: Proposal }) {
       ) : (
         step?.status === 'draft' && (
           <div className="decision">
-            <button className="btn primary lg" disabled={locked} onClick={() => s.acceptStep(p.id)} data-testid="accept">
+            <button className="btn primary lg next-action" disabled={locked} onClick={() => s.acceptStep(p.id)} data-testid="accept">
               Aceitar
             </button>
             <button

@@ -979,7 +979,24 @@ const kfAfter = await ev(() => {
 check('lixeira com ponto selecionado remove só o ponto', kfAfter >= 0 && kfAfter < kfBefore, `pontos: ${kfBefore} → ${kfAfter}`);
 await ev(() => window.__diretor.session.undo());
 
+// As opções do chat (Completar pedido, Roteiro antes, Aplicar direto, Modo econômico) ficam
+// num menu, no botão Opções ao lado do microfone: abre, liga ou desliga e fecha.
+const openChatOptions = async () => {
+  if (!(await page.$('[data-testid=chat-options-menu]'))) await page.click('[data-testid=chat-options]');
+  await page.waitForSelector('[data-testid=chat-options-menu]');
+};
+const closeChatOptions = async () => {
+  if (await page.$('[data-testid=chat-options-menu]')) await page.click('[data-testid=chat-options]');
+  await page.waitForSelector('[data-testid=chat-options-menu]', { state: 'detached' });
+};
+const chatOption = async (id) => {
+  await openChatOptions();
+  await page.click(`[data-testid=${id}]`);
+  await closeChatOptions();
+};
+
 // Modo econômico: um clique desliga e outro liga de novo, sem painel e sem números em KB no chat.
+await openChatOptions();
 const ecoState = () => ev(() => ({ on: window.__diretor.session.settings.economy, pressed: document.querySelector('[data-testid=eco-toggle]').getAttribute('aria-pressed') }));
 const eco0 = await ecoState();
 await page.click('[data-testid=eco-toggle]');
@@ -987,12 +1004,40 @@ const eco1 = await ecoState();
 await shot('5-modo-economico');
 await page.click('[data-testid=eco-toggle]');
 const eco2 = await ecoState();
+await closeChatOptions();
 const kbNoChat = await ev(() => /\d\s*KB\b/i.test(document.querySelector('[data-testid=chat-panel]').innerText));
 check(
   'modo econômico liga e desliga com um clique, sem números em KB no chat',
   eco0.on === true && eco0.pressed === 'true' && eco1.on === false && eco1.pressed === 'false' && eco2.on === true && !kbNoChat,
   JSON.stringify({ eco0, eco1, eco2, kbNoChat }),
 );
+
+// Chat guiado: o cartão que pede uma ação aparece na área da conversa (o chat rola até ele com
+// animação), com o botão principal à vista, e o guia acima da conversa diz o próximo passo.
+const guided = (card, button) =>
+  page
+    .waitForFunction(
+      ([c, b]) => {
+        const box = document.querySelector('.assist-scroll')?.getBoundingClientRect();
+        const el = document.querySelector(`[data-testid=${c}]`)?.getBoundingClientRect();
+        const btn = document.querySelector(`[data-testid=${b}]`)?.getBoundingClientRect();
+        if (!box || !el || !btn) return false;
+        // Rolou até o cartão: o começo dele no alto da conversa (cartão maior que a área) ou ele inteiro à vista.
+        const atTop = Math.abs(el.top - box.top - 8) < 24;
+        const whole = el.top >= box.top - 1 && el.bottom <= box.bottom + 1;
+        return (atTop || whole) && btn.top >= box.top && btn.bottom <= box.bottom + 1;
+      },
+      [card, button],
+      { timeout: 5_000 },
+    )
+    // Espera a animação (o cartão subindo e brilhando) para a captura sair limpa.
+    .then(() => page.waitForTimeout(900).then(() => true))
+    .catch(() => false);
+const guideNow = () =>
+  ev(() => ({
+    texto: document.querySelector('[data-testid=flow-guide]')?.textContent ?? '',
+    etapas: [...document.querySelectorAll('[data-testid=flow-steps] li')].map((li) => `${li.dataset.step}:${li.className}`).join(' '),
+  }));
 
 // Chat dentro do Diretor: a mensagem vai para o Claude Code (aqui, o simulado), que usa o
 // servidor do Diretor e deixa a edição como rascunho. Com imagem, e retomando a mesma conversa.
@@ -1113,7 +1158,14 @@ const briefShown = await page
   .catch(() => false);
 const briefQs = await ev(() => [...document.querySelectorAll('[data-testid^=brief-q-]')].map((e) => e.getAttribute('data-testid')));
 const heldBack = iaCalls().length === callsBrief;
+const briefInView = briefShown && (await guided('brief-card', 'brief-send'));
+const briefGuide = await guideNow();
 await shot('6c-chat-completar-pedido');
+check(
+  'chat guiado: o resumo aparece sozinho na conversa, com "Enviar com este resumo" à vista, e o guia diz o próximo passo nas etapas',
+  briefInView && /Confira o resumo do pedido/.test(briefGuide.texto) && /^resumo:current roteiro:todo montagem:todo/.test(briefGuide.etapas),
+  JSON.stringify(briefGuide),
+);
 if (briefShown) {
   await page.click('[data-testid=brief-q-midia] .chip-btn >> nth=1');
   // Biblioteca de estilos: liga o Showreel junto com os que já vêm ligados.
@@ -1232,6 +1284,13 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
   const frames = await page.locator('[data-testid=storyboard-card] [data-testid=sb-frame]').count();
   const noEdit = await ev(() => !window.__diretor.session.openProposal);
   check('roteiro: a IA mostra o plano em quadros e não edita antes da aprovação', shown && frames === 3 && noEdit && iaCalls().length === before + 1, JSON.stringify({ shown, frames, noEdit, briefFirst }));
+  const sbInView = shown && (await guided('storyboard-card', 'sb-approve'));
+  const sbGuide = await guideNow();
+  check(
+    'chat guiado: o roteiro aparece sozinho na conversa, com "Aprovar e montar" à vista, e o guia marca a etapa Roteiro',
+    sbInView && /Aprove o roteiro/.test(sbGuide.texto) && /roteiro:current montagem:todo/.test(sbGuide.etapas) && !/roteiro:done/.test(sbGuide.etapas),
+    JSON.stringify(sbGuide),
+  );
   await page.locator('[data-testid=storyboard-card] [data-testid=sb-frame]').nth(2).click();
   await page.fill('[data-testid=sb-duration]', '2');
   await page.fill('[data-testid=sb-text]', 'NOVO TEXTO');
@@ -1280,9 +1339,9 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
   const typed = iaCalls()[n3];
   check('ajuste por trecho: o que a pessoa escreve com o trecho marcado vale só para ele', !!typed && /^Ajuste por trecho/.test(typed.text) && /Pedido: põe uma batida aqui/.test(typed.text), typed?.text?.slice(0, 160));
   await page.click('[data-testid=segment-clear]');
-  await page.click('[data-testid=sb-toggle]');
+  await chatOption('sb-toggle');
   const off = await ev(() => localStorage.getItem('diretor.chat.roteiro-antes'));
-  await page.click('[data-testid=sb-toggle]');
+  await chatOption('sb-toggle');
   check('Roteiro antes liga e desliga e fica guardado', off === 'off' && (await ev(() => localStorage.getItem('diretor.chat.roteiro-antes'))) === 'on', String(off));
   await discardOpen();
 }
@@ -4676,7 +4735,7 @@ dropIfOk(pedacos, pedOk);
   await page.keyboard.press('Escape');
 
   // Aplicar direto: a proposta do Claude entra no projeto na hora; Ctrl+Z desfaz.
-  await page.click('[data-testid=auto-apply]');
+  await chatOption('auto-apply');
   const aaCtx = await tool('get_context');
   const aaProp = await tool('propose_edit', {
     requestId: 'e2e-aplicar-direto',
@@ -4735,7 +4794,7 @@ dropIfOk(pedacos, pedOk);
   check('voz: um clique grava (botão fica vermelho), outro para e o texto transcrito entra na caixa do chat', vozGravando && micVermelho && vozTexto, JSON.stringify({ vozGravando, micVermelho, vozTexto }));
   await page.fill('[data-testid=ai-input]', '');
 
-  await page.click('[data-testid=auto-apply]');
+  await chatOption('auto-apply');
   await shot('ajustes-kf-area');
   await ev(() => {
     window.__diretor.session.dirty = false;

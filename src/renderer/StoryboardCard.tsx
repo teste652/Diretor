@@ -179,7 +179,8 @@ function Strip({ sb, scenes, live, open, onOpen, warnings }: { sb: Storyboard; s
 
 function PendingBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
   const [scenes, setScenes] = useState(sb.scenes);
-  const [open, setOpen] = useState<string | null>(sb.scenes[0]?.id ?? null);
+  // Fechado no começo: o cartão cabe na tela com os quadros e o botão de aprovar; clicar num quadro abre o ajuste.
+  const [open, setOpen] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const warnings = sceneWarnings(scenes);
   const owner = sb.owner;
@@ -219,7 +220,7 @@ function PendingBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
   const sel = scenes.find((s) => s.id === open);
   const selIndex = scenes.findIndex((s) => s.id === open);
   return (
-    <div className="card sb-card" data-testid="storyboard-card">
+    <div className="card sb-card" data-testid="storyboard-card" data-flow-target="storyboard">
       <div className="row">
         <span style={{ color: 'var(--accent)' }}>{Icon.video}</span>
         <span className="badge">Roteiro</span>
@@ -229,8 +230,22 @@ function PendingBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
       </div>
       <h3>{sb.title}</h3>
       {sb.summary && <p>{sb.summary}</p>}
-      <p className="hint">Confira antes da IA montar: clique num quadro para mudar o texto, a duração ou a ordem. Corrigir aqui é bem mais rápido que no vídeo pronto.</p>
+      <p className="hint">Confira antes da IA montar. Clique num quadro para mudar o texto, a duração ou a ordem: corrigir aqui é bem mais rápido que no vídeo pronto.</p>
       <Strip sb={sb} scenes={scenes} live={false} open={open} onOpen={(sc) => setOpen(sc.id === open ? null : sc.id)} warnings={warnings} />
+      {!sel && (
+        <ol className="sb-list" data-testid="sb-list">
+          {scenes.map((sc) => (
+            <li key={sc.id}>
+              <button type="button" onClick={() => setOpen(sc.id)} title="Clique para ajustar este trecho">
+                <span className="sb-list-time">{fmtClock(sc.start)}</span>
+                <b>{sc.title}</b>
+                {sc.text && <span className="sb-list-text">“{sc.text}”</span>}
+                {warnings[sc.id] && <span className="sb-list-warn">⚠</span>}
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
       {sel && (
         <div className="sb-edit" data-testid="sb-edit">
           <div className="row">
@@ -315,14 +330,14 @@ function PendingBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
         </div>
       )}
       <input className="input" placeholder="Observação para a IA (opcional)" value={note} onChange={(e) => setNote(e.target.value)} data-testid="sb-note" />
-      <div className="row" style={{ marginTop: 8, flexWrap: 'wrap' }}>
-        <button className="btn primary" onClick={() => void approve()} disabled={busy} data-testid="sb-approve">
-          Aprovar e montar
+      <div className="card-actions">
+        <button className="btn primary next-action" onClick={() => void approve()} disabled={busy} data-testid="sb-approve">
+          Aprovar e montar {Icon.next}
         </button>
-        <button className="btn" onClick={() => void redo()} disabled={busy} title="Pede outro roteiro à IA, com os seus ajustes e a observação" data-testid="sb-redo">
+        <button className="btn small ghost" onClick={() => void redo()} disabled={busy} title="Pede outro roteiro à IA, com os seus ajustes e a observação" data-testid="sb-redo">
           Pedir outro roteiro
         </button>
-        <button className="btn ghost" onClick={() => storyboards.update(sb.id, { status: 'discarded' })} data-testid="sb-discard">
+        <button className="btn small ghost" onClick={() => storyboards.update(sb.id, { status: 'discarded' })} title="Tira o roteiro (a IA não monta)" data-testid="sb-discard">
           Descartar
         </button>
       </div>
