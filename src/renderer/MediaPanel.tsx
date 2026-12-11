@@ -97,6 +97,24 @@ async function addVideo(media: MediaItem) {
   if (run(ops, `Adicionar ${media.name}`)) showAddedClip(start);
 }
 
+/** Só um pedaço do arquivo (marcado na prévia da mídia com Entrada e Saída) no fim da faixa Vídeo. */
+export async function addVideoPart(media: MediaItem, from: number, to: number): Promise<boolean> {
+  const opened = session.loads;
+  const p = session.project;
+  const needsFps = !p.fpsChosen && !p.clips.some((clip) => clip.kind === 'video');
+  const info = needsFps ? await window.diretor?.probeMedia(media.path).catch(() => null) : null;
+  const current = session.project;
+  if (session.loads !== opened || !current.media.some((item) => item.id === media.id)) return false;
+  const { start, ops } = videoAppend(current, media, info?.fps);
+  const inn = Math.round(Math.max(0, Math.min(from, to)) * 1000) / 1000;
+  const duration = Math.round((Math.min(media.duration, Math.max(from, to)) - inn) * 1000) / 1000;
+  const last = ops[ops.length - 1];
+  if (last.op === 'addClip') last.clip = { ...last.clip, in: inn, duration } as typeof last.clip;
+  if (!run(ops, `Adicionar trecho de ${media.name}`)) return false;
+  showAddedClip(start);
+  return true;
+}
+
 function addImage(media: MediaItem) {
   const start = playback.get().time;
   if (run([{ op: 'addClip', clip: { kind: 'image', mediaId: media.id, start } }], `Adicionar ${media.name}`)) {
@@ -131,13 +149,22 @@ export function LeftPanel({ tab, setTab }: { tab: 'media' | 'props'; setTab: (t:
 export function MediaList() {
   const s = useSession();
   useProxies();
-  const media = s.project.media;
+  const all = s.project.media;
+  // Com muita mídia, uma busca pelo nome (sem diferença de acento e maiúscula).
+  const [query, setQuery] = useState('');
+  const fold = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const q = fold(query.trim());
+  const media = q ? all.filter((m) => fold(m.name).includes(q)) : all;
   return (
     <>
       <button className="btn" style={{ width: '100%', height: 40 }} onClick={async () => importPaths((await window.diretor?.openMediaDialog()) ?? [], { timeline: 'never' })}>
         {Icon.plus} Adicionar mídia
       </button>
-      {media.length === 0 && (
+      {all.length > 6 && (
+        <input className="input media-search" placeholder={`Buscar entre ${all.length} arquivos…`} value={query} onChange={(e) => setQuery(e.target.value)} data-testid="media-search" />
+      )}
+      {all.length > 0 && media.length === 0 && <div className="empty">Nenhum arquivo com “{query}” no nome.</div>}
+      {all.length === 0 && (
         <div className="empty">Importe um MP4, uma música (mp3, m4a, wav) para a faixa Música ou uma imagem (PNG, JPG) para a faixa Gráficos. O arquivo original nunca é alterado.</div>
       )}
       {media.map((m) => {

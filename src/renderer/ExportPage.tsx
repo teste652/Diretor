@@ -41,7 +41,9 @@ import { scene3d } from './scene3dPass';
 import { imageGetter } from './images';
 import { exportQueue, type QueueItem, remainingSeconds, useExportQueue } from './exportQueue';
 import { previewPool, previewSettled } from './Preview';
-import { fmtTime, playback, session, usePlayback, useSession } from './store';
+import { fmtTime, playback, session, useMarks, usePlayback, useSession } from './store';
+import { markedRange } from './timelineLogic';
+import { projectRange } from '../core/exportRange';
 import { Icon, run, showToast } from './ui';
 
 /** Nome do formato na fila: "TikTok", "YouTube", "1080×1080". */
@@ -211,11 +213,16 @@ export function ExportPage() {
   const [qsv, setQsv] = useState<boolean | null>(null);
   useEffect(() => void getQsv().then(setQsv), []);
 
+  // Trecho marcado com I e O na tela Editar: dá para exportar só ele (para mandar um pedaço para aprovar).
+  const range = markedRange(useMarks());
+  const [onlyRange, setOnlyRange] = useState(false);
+  const useRange = onlyRange && !!range;
+  const toExport = useMemo(() => (useRange && range ? projectRange(project, range[0], range[1]) : project), [project, useRange, range?.[0], range?.[1]]);
   const settings: ExportSettings = { ...prefs, preset };
   const fmt = outputFormat(project, settings);
-  const audio = hasAudio(project);
-  const duration = exportDuration(project);
-  const frames = frameCount(project, fmt.fps);
+  const audio = hasAudio(toExport);
+  const duration = exportDuration(toExport);
+  const frames = frameCount(toExport, fmt.fps);
   const loud = prefs.loudness && audio;
   const seconds = estimateSeconds(frames, fmt.width, fmt.height, q.speed() ?? DEFAULT_SPEED, loud);
   const bytes = estimateBytes(duration, fmt.width, fmt.height, fmt.fps, prefs.quality, audio);
@@ -240,7 +247,13 @@ export function ExportPage() {
   const go = async () => {
     if (empty) return showToast('O projeto está vazio: importe um vídeo antes de exportar.', true);
     if (session.openProposal?.status === 'active' && !confirm('Há um rascunho pendente. A exportação usa só o que já foi aceito. Continuar?')) return;
-    const r = await queueExport({ project: session.project, settings, platform: prefs.platform, name, dir });
+    const r = await queueExport({
+      project: useRange && range ? projectRange(session.project, range[0], range[1]) : session.project,
+      settings,
+      platform: prefs.platform,
+      name: useRange ? `${name} (trecho)` : name,
+      dir,
+    });
     if ('error' in r) return showToast(r.error, true);
     if (r.renamed) showToast(`Já existe um vídeo com esse nome: este vai como ${r.item.outPath.split(/[\\/]/).pop()}.`);
   };
@@ -327,6 +340,14 @@ export function ExportPage() {
               </button>
             ))}
           </div>
+          <Switch
+            on={useRange}
+            disabled={!range}
+            onChange={setOnlyRange}
+            label={range ? `Só o trecho marcado (${fmtTime(range[0])} a ${fmtTime(range[1])})` : 'Só um trecho'}
+            note={range ? 'Bom para mandar um pedaço para aprovar. O projeto não muda.' : 'Marque o trecho na tela Editar (I e O, ou Shift+arrastar na régua) para exportar só ele.'}
+            testId="export-range"
+          />
           <Switch
             on={prefs.quickSync && qsv !== false}
             disabled={qsv === false}

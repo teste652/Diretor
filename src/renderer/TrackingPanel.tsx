@@ -161,6 +161,11 @@ function TrackDone({ job, video, onRedo }: { job: TrackJob; video: VideoClip; on
           </div>
         </div>
       )}
+      {[...followers].some((id) => id !== video.id) && (
+        <p className="hint" data-testid="track-mask-note">
+          A máscara foi só para marcar o objeto? Tire a máscara (botão acima): o que segue continua seguindo.
+        </p>
+      )}
     </>
   );
 }

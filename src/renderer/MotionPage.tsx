@@ -68,6 +68,7 @@ import { fmtTime, playback, session, usePlayback, useSession } from './store';
 import { ColorField, Icon, NumberField, TextField, run, showToast } from './ui';
 import { CurvePicker, SegmentCurvePicker } from './CurvePicker';
 import { AnimationGallery } from './AnimationGallery';
+import { tipOnce } from './tips';
 
 type Live = { clipId: string; values: Record<string, number> } | null;
 
@@ -88,12 +89,16 @@ function withLive(p: Project, live: Live): Project {
 const LAYER_KINDS = new Set(['video', 'title', 'image', 'shape']);
 const TRACK_RANK: Record<string, number> = { text: 0, graphics: 1, video: 2 };
 
-/** As camadas da lista: câmeras primeiro, depois as que aparecem na agulha (de cima para baixo) e a selecionada. */
-export function motionLayers(p: Project, t: number, selectedId?: string): Clip[] {
+/**
+ * As camadas da lista: câmeras primeiro, depois as que aparecem na agulha (de cima para baixo) e a selecionada. Com
+ * `all`, todas as do projeto (a lista para de trocar enquanto toca).
+ */
+export function motionLayers(p: Project, t: number, selectedId?: string, all = false): Clip[] {
   const kindOf = new Map(p.tracks.map((tr) => [tr.id, tr.kind]));
-  const cams = p.clips.filter((c) => c.kind === 'camera' && (isActiveAt(c, t) || c.id === selectedId));
+  const shown = (c: Clip) => all || isActiveAt(c, t) || c.id === selectedId;
+  const cams = p.clips.filter((c) => c.kind === 'camera' && shown(c));
   const layers = p.clips
-    .filter((c) => LAYER_KINDS.has(c.kind) && (isActiveAt(c, t) || c.id === selectedId))
+    .filter((c) => LAYER_KINDS.has(c.kind) && shown(c))
     .sort((a, b) => (TRACK_RANK[kindOf.get(a.trackId) ?? ''] ?? 9) - (TRACK_RANK[kindOf.get(b.trackId) ?? ''] ?? 9) || b.start - a.start);
   return [...cams, ...layers];
 }
@@ -170,6 +175,25 @@ function fitPoints(p: Project, t: number): Vec3[] {
 
 const layers3D = (p: Project, t: number) => visibleClipsAt(p, t).filter((c): c is Layer3DClip => in3D(c));
 
+/**
+ * Editar tocando quase nunca é o que a pessoa quer (o número muda debaixo do dedo): clicar numa camada, num campo ou
+ * na vista pausa primeiro, e a agulha fica onde estava.
+ */
+export function pauseToEdit(): void {
+  if (!playback.get().playing) return;
+  playback.set({ playing: false });
+  session.setPlayhead(playback.get().time);
+}
+
+const ALL_KEY = 'diretor.motion.todas';
+function loadShowAll(): boolean {
+  try {
+    return localStorage.getItem(ALL_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 // ---------- a tela ----------
 
 export function MotionPage() {
@@ -177,14 +201,17 @@ export function MotionPage() {
   const pb = usePlayback();
   const [live, setLive] = useState<Live>(null);
   useEffect(() => setLive(null), [s.version]);
+  useEffect(() => {
+    tipOnce('motion', 'Motion 3D: o play só mostra a animação que já existe. Para mexer, pause, leve a agulha até o momento e clique na camada.');
+  }, []);
   const view = s.view;
   const sel = s.selection.clipIds[0] ? findClip(view, s.selection.clipIds[0]) : undefined;
   const shown = withLive(view, live);
   const shownSel = sel && (findClip(shown, sel.id) as Clip);
   return (
     <div className="motion-page" data-testid="motion-page">
-      <section className="panel motion-side">
-        <LayersPanel project={view} time={pb.time} selected={sel} />
+      <section className="panel motion-side" onPointerDownCapture={pauseToEdit} onFocusCapture={pauseToEdit}>
+        <LayersPanel project={view} time={pb.time} selected={sel} playing={pb.playing} />
         {shownSel ? <PropsPanel project={shown} clip={shownSel} time={pb.time} /> : <div className="empty">Escolha uma camada na lista ou clique nela na vista.</div>}
       </section>
       <Viewport project={shown} base={view} selected={shownSel} time={pb.time} playing={pb.playing} setLive={setLive} />
@@ -195,9 +222,23 @@ export function MotionPage() {
 
 // ---------- 1. camadas ----------
 
-function LayersPanel({ project: p, time: t, selected }: { project: Project; time: number; selected?: Clip }) {
-  const layers = motionLayers(p, t, selected?.id);
-  const select = (id: string) => session.setSelection({ clipIds: [id] });
+function LayersPanel({ project: p, time: t, selected, playing }: { project: Project; time: number; selected?: Clip; playing: boolean }) {
+  const [all, setAll] = useState(loadShowAll);
+  const layers = motionLayers(p, t, selected?.id, all);
+  const setShowAll = (v: boolean) => {
+    setAll(v);
+    try {
+      localStorage.setItem(ALL_KEY, v ? '1' : '0');
+    } catch {
+      // só a preferência
+    }
+  };
+  const select = (id: string) => {
+    session.setSelection({ clipIds: [id] });
+    // Com a lista de todas, escolher uma camada fora da agulha leva a agulha até ela (para ver e mexer).
+    const c = findClip(p, id);
+    if (c && c.kind !== 'camera' && !isActiveAt(c, playback.get().time)) playback.seek(c.start);
+  };
   const add = (clip: Record<string, unknown>, label: string) => {
     const id = newId(clip.kind === 'camera' ? 'cam' : clip.kind === 'shape' ? 'shp' : 'ttl');
     if (run([{ op: 'addClip', clip: { ...clip, id, start: Math.round(t * 1000) / 1000 } as never }], label)) select(id);
@@ -213,9 +254,19 @@ function LayersPanel({ project: p, time: t, selected }: { project: Project; time
   return (
     <div className="motion-layers">
       <h3 className="motion-h">
-        Camadas <span className="hint">na agulha</span>
+        Camadas
+        <span className="grow" />
+        <span className="seg-mini" role="radiogroup" aria-label="Quais camadas mostrar">
+          <button className={`chip-btn ${all ? '' : 'on'}`} title="Só as camadas que aparecem no tempo da agulha" onClick={() => setShowAll(false)} data-testid="layers-here">
+            Na agulha
+          </button>
+          <button className={`chip-btn ${all ? 'on' : ''}`} title="Todas as camadas do projeto: a lista não troca enquanto toca" onClick={() => setShowAll(true)} data-testid="layers-all">
+            Todas
+          </button>
+        </span>
       </h3>
-      {layers.length === 0 && <div className="hint">Nada na agulha. Adicione um texto, uma imagem, uma forma ou uma câmera.</div>}
+      {playing && !all && <div className="hint motion-playing-hint">Tocando: a lista segue a agulha. Clique em algo para pausar e editar.</div>}
+      {layers.length === 0 && <div className="hint">{all ? 'O projeto ainda não tem camadas.' : 'Nada na agulha.'} Adicione um texto, uma imagem, uma forma ou uma câmera.</div>}
       <div className="layer-list" data-testid="motion-layers">
         {layers.map((c) => {
           const on = isSpatial(c);
@@ -319,6 +370,23 @@ function GroupDiamond({ clip: c, props, time: t, label }: { clip: Clip; props: s
 
 const MATERIAL_LABEL: Record<Material3D, string> = { fosco: 'Fosco', brilho: 'Brilho', metal: 'Metal' };
 
+/** Volta um grupo ao valor normal (no instante da agulha, se ele é animado). Só aparece quando há o que zerar. */
+function ResetButton({ clip: c, values, time: t, label }: { clip: Clip; values: Record<string, number>; time: number; label: string }) {
+  const changed = Object.entries(values).some(([prop, def]) => Math.abs(propAtPlayhead(c, prop, t).value - def) > 1e-6);
+  if (!changed) return <span className="reset-slot" />;
+  const animated = Object.keys(values).some((prop) => c.props[prop]?.keyframes.length);
+  return (
+    <button
+      className="btn ghost icon reset-btn"
+      title={animated ? `Zerar ${label} neste ponto da agulha (a animação continua)` : `Zerar ${label}`}
+      onClick={() => run(valueOps(c, values, t), `Zerar ${label}`)}
+      data-testid={`reset-${Object.keys(values).join('-')}`}
+    >
+      ↺
+    </button>
+  );
+}
+
 function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: Clip; time: number }) {
   const [more, setMore] = useState(false);
   const v = (prop: string) => propAtPlayhead(c, prop, t).value;
@@ -351,6 +419,7 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
             <AxisField axis="X" value={v('x')} onCommit={(x) => put({ x }, 'Posição X')} />
             <AxisField axis="Y" value={v('y')} onCommit={(y) => put({ y }, 'Posição Y')} title="Positivo desce, negativo sobe (como na tela Editar)" />
             {spatial && <AxisField axis="Z" value={v('z')} onCommit={(z) => put({ z }, 'Posição Z')} title="Positivo vem para perto da câmera, negativo vai para longe" />}
+            <ResetButton clip={c} values={spatial ? { x: 0, y: 0, z: 0 } : { x: 0, y: 0 }} time={t} label="a posição" />
             <GroupDiamond clip={c} props={spatial ? ['x', 'y', 'z'] : ['x', 'y']} time={t} label="posição" />
           </div>
           {spatial && (
@@ -360,6 +429,7 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                 <AxisField axis="X" value={v('rotX')} onCommit={(rotX) => put({ rotX }, 'Giro X')} />
                 <AxisField axis="Y" value={v('rotY')} onCommit={(rotY) => put({ rotY }, 'Giro Y')} />
                 <AxisField axis="Z" value={v('rotZ')} onCommit={(rotZ) => put({ rotZ }, 'Giro Z')} />
+                <ResetButton clip={c} values={{ rotX: 0, rotY: 0, rotZ: 0 }} time={t} label="o giro" />
                 <GroupDiamond clip={c} props={['rotX', 'rotY', 'rotZ']} time={t} label="giro" />
               </div>
             </>
@@ -373,6 +443,7 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                   <span>%</span>
                 </div>
                 <span className="grow" />
+                <ResetButton clip={c} values={{ zoom: 100 }} time={t} label="o zoom" />
                 <GroupDiamond clip={c} props={['zoom']} time={t} label="zoom" />
               </div>
             </>
@@ -385,6 +456,7 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                   <span>%</span>
                 </div>
                 <span className="grow" />
+                <ResetButton clip={c} values={{ scale: 1 }} time={t} label="o tamanho" />
                 <GroupDiamond clip={c} props={['scale']} time={t} label="tamanho" />
               </div>
             </>
@@ -628,6 +700,7 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
   // O gizmo e o contorno da camada escolhida (com o projeto ao vivo).
   const spatialSel = selected && isSpatial(selected) ? (selected as Layer3DClip | CameraClip) : null;
   const lookingThrough = kind === 'camera' && selected?.kind === 'camera';
+  const flatAway = kind !== 'camera' && !!selected && selected.kind !== 'camera' && selected.kind !== 'audio' && !isSpatial(selected);
   const g = proj && view && spatialSel && !lookingThrough && (isActiveAt(spatialSel, t) || spatialSel.kind === 'camera') ? gizmoFor(view, proj, originOf(p, spatialSel, t), 72 * (cw / Math.max(1, box.w))) : null;
   let outline: string | null = null;
   if (proj && selected && isActiveAt(selected, t) && selected.kind !== 'camera') {
@@ -763,6 +836,7 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
       <div
         className="motion-stage"
         ref={holder}
+        onPointerDownCapture={pauseToEdit}
         onWheel={(e) => {
           if (kind === 'camera') return;
           setZoom((z) => Math.min(20, Math.max(0.1, z * (e.deltaY > 0 ? 1 / 1.15 : 1.15))));
@@ -803,33 +877,63 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
               </g>
             )}
           </svg>
+          {flatAway && (
+            <div className="motion-note" data-testid="motion-flat-note">
+              {clipLabel(selected!)} é uma camada plana: ela só aparece na vista Câmera. Ligue o 3D dela (no painel ao lado) para vê-la no espaço.
+            </div>
+          )}
           {lookingThrough && <div className="motion-note">Você está olhando pela câmera: mexa nela em Frente, Topo ou Lado, ou pelos campos ao lado.</div>}
           {no3d && <div className="motion-note warn">Este computador não abriu a placa de vídeo para o 3D: as camadas aparecem planas.</div>}
         </div>
       </div>
-      <Transport project={p} time={t} playing={playing} />
+      <Transport project={p} time={t} playing={playing} selected={selected} />
     </section>
   );
 }
 
-/** Tocar e andar no projeto (a tela não tem a linha do tempo da Editar). */
-function Transport({ project: p, time: t, playing }: { project: Project; time: number; playing: boolean }) {
+/**
+ * Tocar e andar no projeto (a tela não tem a linha do tempo da Editar). Embaixo da barrinha, onde a camada escolhida
+ * começa e termina e os pontos de animação dela (clicar num leva a agulha até ele).
+ */
+function Transport({ project: p, time: t, playing, selected }: { project: Project; time: number; playing: boolean; selected?: Clip }) {
   const total = projectDuration(p);
+  const span = Math.max(0.01, total);
+  const pct = (x: number) => `${(Math.min(Math.max(x, 0), span) / span) * 100}%`;
+  const keyTimes = selected ? [...new Set(Object.values(selected.props).flatMap((ap) => ap.keyframes.map((k) => Math.round((selected.start + k.t) * 1000) / 1000)))] : [];
   return (
     <div className="motion-transport">
       <button className="btn ghost icon" title="Tocar ou pausar (Espaço)" onClick={() => togglePlay()} data-testid="motion-play">
         {playing ? Icon.pause : Icon.play}
       </button>
-      <input
-        type="range"
-        className="scrub"
-        min={0}
-        max={Math.max(0.01, total)}
-        step={1 / p.settings.fps}
-        value={Math.min(t, total)}
-        onChange={(e) => playback.seek(Number(e.target.value))}
-        aria-label="Agulha"
-      />
+      <div className="scrub-wrap">
+        <input
+          type="range"
+          className="scrub"
+          min={0}
+          max={span}
+          step={1 / p.settings.fps}
+          value={Math.min(t, total)}
+          onChange={(e) => playback.seek(Number(e.target.value))}
+          aria-label="Agulha"
+        />
+        {selected && selected.kind !== 'audio' && (
+          <div className="scrub-marks" data-testid="motion-scrub-marks">
+            <i className="clip-span" style={{ left: pct(selected.start), width: `${(Math.min(selected.duration, span - selected.start) / span) * 100}%` }} title={`${clipLabel(selected)}: ${fmtTime(selected.start)} a ${fmtTime(selected.start + selected.duration)}`} />
+            {keyTimes.map((at) => (
+              <button
+                key={at}
+                className="scrub-key"
+                style={{ left: pct(at) }}
+                title={`Ponto de animação em ${fmtTime(at)}: clique para ir até ele`}
+                onClick={() => {
+                  pauseToEdit();
+                  playback.seek(at);
+                }}
+              />
+            ))}
+          </div>
+        )}
+      </div>
       <span className="time">
         {fmtTime(t)} / {fmtTime(total)}
       </span>
@@ -870,7 +974,7 @@ function KeyframesPanel({ project: p, clip: c, time: t }: { project: Project; cl
   };
   const firstK = c && Object.values(c.props).flatMap((ap) => ap.keyframes)[0];
   return (
-    <section className="panel motion-keys" data-testid="motion-keys">
+    <section className="panel motion-keys" data-testid="motion-keys" onPointerDownCapture={pauseToEdit} onFocusCapture={pauseToEdit}>
       <div className="motion-keybar">
         <strong>Keyframes</strong>
         <button className={`chip-btn ${mode === 'lista' ? 'on' : ''}`} onClick={() => setMode('lista')} data-testid="keys-list">
@@ -896,7 +1000,11 @@ function KeyframesPanel({ project: p, clip: c, time: t }: { project: Project; cl
         )}
       </div>
       {rows.length === 0 ? (
-        <div className="empty">{c ? 'Sem animação. Clique num losango ◆ para começar.' : 'Escolha uma camada.'}</div>
+        <div className="empty">
+          {c
+            ? 'Sem animação. Clique num losango ◆ ao lado de Posição, Giro ou Tamanho, ou use uma animação pronta em "Mais".'
+            : 'Escolha uma camada. Se ela não está na lista, ela está em outro tempo: use "Todas", no alto da lista de camadas.'}
+        </div>
       ) : mode === 'lista' ? (
         <KeyList project={p} rows={rows} range={range} time={t} />
       ) : (
