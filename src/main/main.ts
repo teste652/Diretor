@@ -14,7 +14,7 @@ import type { Project } from '../core/model';
 import type { Effort } from '../shared/aiModels';
 import { bridgeFilePath } from '../shared/paths';
 import { zoomKeyAction } from '../shared/zoomKeys';
-import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexConfiguredModel, codexDefaultModel, codexRuntime, findChatCodex, findCli, runAssistant, type TerminalAction, terminalScript } from './assistant';
+import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexConfiguredModel, codexDefaultModel, codexRuntime, findChatCodex, findCli, forgetChatSessions, runAssistant, type TerminalAction, terminalScript } from './assistant';
 import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
 import { registerDownloader } from './downloader';
@@ -983,6 +983,22 @@ ipcMain.handle(
 
 ipcMain.handle('ai:stop', (_e, id: string) => {
   aiRuns.get(id)?.stop();
+});
+
+/** Ids de conversa dos dois programas: UUIDs (nada de "/" ou "..", que mudariam o caminho). */
+const AI_SESSION_ID = /^[0-9a-zA-Z-]{8,64}$/;
+
+/** "Nova conversa": apaga do computador as transcrições que o Claude Code ou o Codex guardaram da conversa antiga. */
+ipcMain.handle('ai:forget', (_e, { kind, sessionIds }: { kind: AiKind; sessionIds?: string[] }) => {
+  if (kind !== 'claude' && kind !== 'codex') return;
+  const ids = (Array.isArray(sessionIds) ? sessionIds : []).filter((s) => typeof s === 'string' && AI_SESSION_ID.test(s));
+  const dir = aiDir();
+  // Logo depois de Parar, o programa pode ainda estar fechando (Windows segura o arquivo): tenta de novo.
+  if (!forgetChatSessions(kind, ids, dir)) {
+    setTimeout(() => {
+      if (!forgetChatSessions(kind, ids, dir)) setTimeout(() => forgetChatSessions(kind, ids, dir), 8_000);
+    }, 2_000);
+  }
 });
 
 function stopAllAi(): void {
