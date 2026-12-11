@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, net, protocol, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, protocol, screen, shell } from 'electron';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
@@ -755,6 +755,51 @@ ipcMain.handle('export:cancel', async (_e, jobId: number) => {
 // ---------- tela Exportar ----------
 /** O Quick Sync funciona neste computador? (a tela mostra a opção ligada ou explica por que não). */
 ipcMain.handle('export:encoders', async () => ({ qsv: await detectQsv(ffmpegPath()) }));
+
+// ---------- salvar quadro como imagem (a capa do vídeo) ----------
+/** A pasta do último quadro salvo nesta sessão (o próximo abre nela). */
+let lastFrameDir: string | null = null;
+
+ipcMain.handle('frame:choosePath', async (_e, name: unknown) => {
+  const file = typeof name === 'string' && name ? basename(name) : 'quadro.png';
+  const opts = {
+    title: 'Salvar quadro como imagem',
+    defaultPath: join(lastFrameDir ?? app.getPath('pictures'), file),
+    filters: [
+      { name: 'Imagem PNG', extensions: ['png'] },
+      { name: 'Imagem JPG', extensions: ['jpg', 'jpeg'] },
+    ],
+  };
+  const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+  if (r.canceled || !r.filePath) return null;
+  // Sem extensão (ou outra): PNG, que é o que a imagem já é.
+  const ext = extname(r.filePath).toLowerCase();
+  return ['.png', '.jpg', '.jpeg'].includes(ext) ? r.filePath : `${r.filePath}.png`;
+});
+
+/** Grava o PNG do quadro; num .jpg, converte (qualidade 92). Grava num temporário e troca, como o projeto. */
+ipcMain.handle('frame:write', async (_e, file: unknown, png: unknown) => {
+  if (typeof file !== 'string' || !(png instanceof Uint8Array)) return { error: 'Pedido inválido.' };
+  const ext = extname(file).toLowerCase();
+  if (!['.png', '.jpg', '.jpeg'].includes(ext)) return { error: 'O quadro só sai em PNG ou JPG.' };
+  let data: Buffer = Buffer.from(png);
+  if (ext !== '.png') {
+    const img = nativeImage.createFromBuffer(data);
+    if (img.isEmpty()) return { error: 'Não consegui converter o quadro para JPG.' };
+    data = img.toJPEG(92);
+  }
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(tmp, data);
+    renameSync(tmp, file);
+    lastFrameDir = dirname(file);
+    return { path: file };
+  } catch (e) {
+    removeQuietly(tmp);
+    return { error: `Não consegui salvar em ${file}: ${e instanceof Error ? e.message : String(e)}` };
+  }
+});
 
 /** Pasta padrão dos vídeos exportados: Vídeos\Diretor. */
 ipcMain.handle('export:defaultDir', () => join(app.getPath('videos'), 'Diretor'));

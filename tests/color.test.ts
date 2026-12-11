@@ -182,7 +182,7 @@ describe('cor: .cube', () => {
 describe('cor: projeto e operações', () => {
   it('as propriedades de cor não entram em clipes novos nem no painel da tela Editar', () => {
     expect(Object.keys(defaultProps('video'))).toEqual(['x', 'y', 'scale', 'opacity', 'volume']);
-    expect(editorPropsForKind('video').map((d) => d.name)).toEqual(['x', 'y', 'scale', 'opacity', 'volume']);
+    expect(editorPropsForKind('video').map((d) => d.name)).toEqual(['x', 'y', 'scale', 'rotZ', 'opacity', 'volume']);
     expect(COLOR_PROPS).toContain('temperature');
     expect(COLOR_PROPS).toContain('wheelHighsLum');
     expect(hasColor(vid(project()))).toBe(false);

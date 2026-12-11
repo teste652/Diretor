@@ -2,7 +2,7 @@
 // você vê é o que vai para o MP4 (enquadramento, tempo, legendas e animação).
 
 import { type CaptionClip, type Clip, counterText, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
-import { evalClipProp } from './properties';
+import { evalClipProp, flatTurn } from './properties';
 import { hasColor } from './color/grade';
 import { type Layer, layersAt, type TransitionSpan, videosAt } from './transitions';
 import { cameraAt, insideQuad, projectedQuad, type Scene3D, sceneAt, worldMatrix } from './scene3d';
@@ -137,6 +137,25 @@ function boxRect(p: Project, c: ImageClip | ShapeClip, w: number, h: number, t: 
   return { x: cx - (w * sc) / 2, y: cy - (h * sc) / 2, w: w * sc, h: h * sc, opacity: evalClipProp(c, 'opacity', t) };
 }
 
+const DEG = Math.PI / 180;
+
+/** Gira o contexto em volta do ponto (cx, cy), em graus no sentido horário (o giro da camada plana na tela). */
+export function turnAbout(ctx: Ctx2D, cx: number, cy: number, deg: number): void {
+  if (!deg) return;
+  ctx.translate(cx, cy);
+  ctx.rotate(deg * DEG);
+  ctx.translate(-cx, -cy);
+}
+
+/** O ponto (x, y) visto de dentro de uma camada girada `deg` graus em volta de (cx, cy): desfaz o giro. */
+export function unturn(x: number, y: number, cx: number, cy: number, deg: number): { x: number; y: number } {
+  if (!deg) return { x, y };
+  const a = -deg * DEG;
+  const dx = x - cx;
+  const dy = y - cy;
+  return { x: cx + dx * Math.cos(a) - dy * Math.sin(a), y: cy + dx * Math.sin(a) + dy * Math.cos(a) };
+}
+
 export function imageRect(p: Project, c: ImageClip, f: { width: number; height: number }, t: number, drag?: RenderOptions['dragOffset']) {
   const fit = imageFit(p, f);
   return boxRect(p, c, fit.w, fit.h, t, drag);
@@ -163,6 +182,7 @@ function drawShape(ctx: Ctx2D, p: Project, c: ShapeClip, t: number, opts: Render
   const r = shapeRect(p, c, t, opts.dragOffset);
   if (r.opacity <= 0 || r.w <= 0 || r.h <= 0) return;
   ctx.save();
+  turnAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
   ctx.globalAlpha = Math.min(1, r.opacity);
   ctx.fillStyle = c.shape.color;
   shapePath(ctx, c, r.x, r.y, r.w, r.h);
@@ -176,6 +196,7 @@ function drawImageClip(ctx: Ctx2D, p: Project, c: ImageClip, t: number, opts: Re
   const r = imageRect(p, c, f, t, opts.dragOffset);
   if (r.opacity <= 0) return;
   ctx.save();
+  turnAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
   ctx.globalAlpha = Math.min(1, r.opacity);
   ctx.drawImage(f.image, r.x, r.y, r.w, r.h);
   ctx.restore();
@@ -292,8 +313,12 @@ function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Rend
   draw(lc);
   const m = maskImage(g, pr.pw, pr.ph, k);
   if (m) {
+    // A máscara gira junto com a camada (ela fica no espaço do próprio clipe).
+    lc.save();
+    turnAbout(lc, pr.x + pr.w / 2, pr.y + pr.h / 2, flatTurn(c, t));
     lc.globalCompositeOperation = g.invert ? 'destination-out' : 'destination-in';
     lc.drawImage(m.image, pr.x, pr.y, pr.w, pr.h);
+    lc.restore();
     lc.globalCompositeOperation = 'source-over';
   }
   ctx.save();
@@ -398,6 +423,8 @@ export interface TextLayout {
   cy: number;
   scale: number;
   opacity: number;
+  /** Giro na tela em volta do centro (graus, sentido horário). Sem: não gira (a legenda nunca gira). */
+  turn?: number;
   /** Largura e altura só das linhas de texto (sem o emoji em cima): a caixa de fundo fica atrás delas. */
   textWidth?: number;
   textHeight?: number;
@@ -469,7 +496,8 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
   let cx = W / 2 + evalClipProp(c, 'x', t) + anchor;
   let cy = H / 2 + evalClipProp(c, 'y', t);
   if (drag && drag.clipId === c.id) (cx += drag.dx), (cy += drag.dy);
-  return { lines, lineHeight, width, height, cx, cy, scale: evalClipProp(c, 'scale', t), opacity };
+  const turn = flatTurn(c, t);
+  return { lines, lineHeight, width, height, cx, cy, scale: evalClipProp(c, 'scale', t), opacity, ...(turn ? { turn } : {}) };
 }
 
 function roundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number): void {
@@ -506,6 +534,8 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   ctx.save();
   ctx.globalAlpha = Math.min(1, Math.max(0, L.opacity));
   ctx.translate(L.cx, L.cy);
+  const turn = (L.turn ?? 0) * DEG;
+  if (turn) ctx.rotate(turn);
   ctx.scale(L.scale, L.scale);
   ctx.textBaseline = 'middle';
   const padX = s.fontSize * 0.45;
@@ -530,13 +560,16 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   const stroke = s.stroke && (s.strokeWidth ?? 0) > 0 ? s.stroke : '';
   const shadow = () => {
     // A sombra não acompanha a escala do canvas: na prévia reduzida, encolhe junto à mão.
+    // No texto girado, a sombra gira junto (como na prévia tocando e no 3D, onde ela vem pronta na imagem do texto).
     ctx.shadowColor = 'rgba(0,0,0,0.55)';
     ctx.shadowBlur = s.fontSize * 0.12 * k;
-    ctx.shadowOffsetY = s.fontSize * 0.04 * k;
+    ctx.shadowOffsetX = -Math.sin(turn) * s.fontSize * 0.04 * k;
+    ctx.shadowOffsetY = Math.cos(turn) * s.fontSize * 0.04 * k;
   };
   const noShadow = () => {
     ctx.shadowColor = 'rgba(0,0,0,0)';
     ctx.shadowBlur = 0;
+    ctx.shadowOffsetX = 0;
     ctx.shadowOffsetY = 0;
   };
   const perWord = L.active !== undefined || !!L.emphasis?.length;
@@ -670,6 +703,7 @@ function drawVideoBare(ctx: Ctx2D, p: Project, c: VideoClip, t: number, opts: Re
     img = opts.colorize(p, c, f, t, sz.w, sz.h) ?? img;
   }
   ctx.save();
+  turnAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
   ctx.globalAlpha = Math.min(1, r.opacity);
   ctx.drawImage(img, r.x, r.y, r.w, r.h);
   ctx.restore();
@@ -722,19 +756,22 @@ export function hitTest(
       if (q && insideQuad(q, x, y)) return c;
       continue;
     }
+    // Camada girada: o ponto entra no espaço dela (sem o giro) e o teste é o do retângulo de sempre.
+    const inside = (r: { x: number; y: number; w: number; h: number }) => {
+      const q = unturn(x, y, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
+      return q.x >= r.x && q.x <= r.x + r.w && q.y >= r.y && q.y <= r.y + r.h;
+    };
     if (c.kind === 'video' || c.kind === 'image') {
       const f = c.kind === 'video' ? frames(c) : images?.(c);
       if (!f) continue;
-      const r = c.kind === 'video' ? videoRect(p, c, f, t) : imageRect(p, c, f, t);
-      if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return c;
+      if (inside(c.kind === 'video' ? videoRect(p, c, f, t) : imageRect(p, c, f, t))) return c;
     } else if (c.kind === 'shape') {
-      const r = shapeRect(p, c, t);
-      if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return c;
+      if (inside(shapeRect(p, c, t))) return c;
     } else {
       const L = layoutText(ctx, p, c, t);
       const hw = (L.width / 2 + c.style.fontSize * 0.45) * L.scale;
       const hh = (L.height / 2 + c.style.fontSize * 0.2) * L.scale;
-      if (Math.abs(x - L.cx) <= hw && Math.abs(y - L.cy) <= hh) return c;
+      if (inside({ x: L.cx - hw, y: L.cy - hh, w: hw * 2, h: hh * 2 })) return c;
     }
   }
   return null;

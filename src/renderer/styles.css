@@ -110,6 +110,24 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .sel-box::before, .sel-box::after { content: ''; position: absolute; width: 8px; height: 8px; background: var(--accent); border-radius: 2px; }
 .sel-box::before { left: -5px; top: -5px; }
 .sel-box::after { right: -5px; bottom: -5px; }
+/* Alças da camada plana escolhida: os cantos mudam o tamanho e a bolinha de cima gira (como a máscara, mas na cor da seleção). */
+.sel-box.with-handles::before, .sel-box.with-handles::after { display: none; }
+.sel-handle, .sel-turn { position: absolute; background: var(--accent); border: 1.5px solid #1a1d22; pointer-events: auto; touch-action: none; }
+.sel-handle { width: 10px; height: 10px; border-radius: 3px; }
+/* Área de pegar maior que o desenho. */
+.sel-handle::before, .sel-turn::before { content: ''; position: absolute; inset: -6px; }
+.sel-handle.nw { left: -6px; top: -6px; }
+.sel-handle.ne { right: -6px; top: -6px; }
+.sel-handle.sw { left: -6px; bottom: -6px; }
+.sel-handle.se { right: -6px; bottom: -6px; }
+.sel-turn { left: 50%; top: -30px; width: 13px; height: 13px; margin-left: -6.5px; border-radius: 50%; cursor: grab; }
+.sel-turn:active { cursor: grabbing; }
+/* A haste que liga a bolinha à caixa. */
+.sel-turn::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1.5px; height: 16px; margin-left: -0.75px; background: var(--accent); pointer-events: none; }
+/* Camada colada no alto da prévia: a bolinha desce para baixo da caixa (não some cortada). */
+.sel-turn.below { top: auto; bottom: -30px; }
+.sel-turn.below::after { top: auto; bottom: 100%; }
+.transform-readout { position: absolute; transform: translate(14px, 14px); padding: 2px 7px; border-radius: 6px; background: rgba(11, 12, 14, 0.88); color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap; z-index: 5; }
 /* Máscara do clipe escolhido: contorno tracejado; mexendo nela, arrasta-se o corpo e as alças dos cantos. */
 .mask-overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .mask-overlay .mask-shape { fill: transparent; stroke: #ffd166; stroke-width: 1.5; stroke-dasharray: 6 4; pointer-events: none; }
@@ -555,6 +573,7 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .ex-summary b { color: var(--text); }
 .ex-go { width: 100%; flex: none; }
 .ex-go-hint { text-align: center; margin: 8px 0 0; }
+.ex-still { width: 100%; margin-top: 8px; justify-content: center; }
 .ex-fix { flex: none; }
 .ex-by { color: var(--muted); font-weight: 400; }
 button.link { border: 0; padding: 0; background: none; color: var(--accent); cursor: pointer; font: inherit; }

@@ -3,7 +3,7 @@ import { fontsReady, onFontsLoaded } from './fonts';
 import { type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, findClip, in3D, projectDuration } from '../core/model';
 import type { Op } from '../core/operations';
 import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
-import { evalClipProp } from '../core/properties';
+import { evalClipProp, flatTurn } from '../core/properties';
 import { hitTest, imageRect, isActiveAt, layoutText, planeRect, planeSize, renderFrame, shapeRect, sourceTime, videoRect, videosToShow } from '../core/render';
 import { type MaskProp, maskAt } from '../core/mask';
 import { propDef } from '../core/properties';
@@ -30,13 +30,17 @@ import { FullscreenButton, FullscreenTransport, usePreviewFullscreen } from './F
 import { nextToPrefetch, PREFETCH_SECONDS } from './videoSlots';
 import { speedOf, toTimeline } from '../core/speed';
 import { elementRate, nextShuttleRate, shuttleLabel } from './shuttle';
+import { saveFrameAndTell } from './frameImage';
 
 export const previewPool: { current: VideoPool | null } = { current: null };
 
-/** Máscara sendo arrastada na prévia: os números novos valem na imagem até soltar (aí viram uma edição só). */
-let liveMask: { clipId: string; values: Partial<Record<MaskProp, number>> } | null = null;
-function withLiveMask(p: Project): Project {
-  const live = liveMask;
+/**
+ * Máscara, tamanho ou giro sendo arrastados na prévia: os números novos valem na imagem até soltar (aí viram uma
+ * edição só).
+ */
+let liveEdit: { clipId: string; values: Partial<Record<MaskProp | 'scale' | 'rotZ', number>> } | null = null;
+function withLiveEdit(p: Project): Project {
+  const live = liveEdit;
   if (!live) return p;
   return {
     ...p,
@@ -231,7 +235,7 @@ export function Preview() {
     const cv = canvasRef.current;
     const pool = previewPool.current;
     if (!cv || !pool) return;
-    const p = withLiveMask(shownProject());
+    const p = withLiveEdit(shownProject());
     const { time, playing } = playback.get();
     // Tocando na tela Motion 3D, quem desenha é a vista dela (a prévia escondida só leva os vídeos).
     if (playing && pages.get() === 'motion') return;
@@ -650,6 +654,8 @@ export function Preview() {
     sy: number;
     from: Record<'maskX' | 'maskY' | 'maskW' | 'maskH', number>;
     plane: { w: number; h: number };
+    /** Giro da camada (graus): o arraste entra no espaço dela, onde a máscara fica. */
+    turn: number;
   } | null>(null);
   const onMaskDown = (e: React.PointerEvent, mode: 'move' | 'nw' | 'ne' | 'sw' | 'se', mb: NonNullable<ReturnType<typeof maskBox>>) => {
     e.stopPropagation();
@@ -665,6 +671,7 @@ export function Preview() {
       sy: at.y,
       from: { maskX: ev('maskX'), maskY: ev('maskY'), maskW: ev('maskW'), maskH: ev('maskH') },
       plane: { w: mb.plane.w, h: mb.plane.h },
+      turn: mb.turn,
     };
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
   };
@@ -672,8 +679,12 @@ export function Preview() {
     const d = maskDrag.current;
     if (!d) return;
     const { x, y } = toProject(e);
-    const dx = ((x - d.sx) / Math.max(1e-6, d.plane.w)) * 100;
-    const dy = ((y - d.sy) / Math.max(1e-6, d.plane.h)) * 100;
+    // Na camada girada, o arraste na tela vira o arraste dentro dela (sem o giro).
+    const a = (-d.turn * Math.PI) / 180;
+    const mx = (x - d.sx) * Math.cos(a) - (y - d.sy) * Math.sin(a);
+    const my = (x - d.sx) * Math.sin(a) + (y - d.sy) * Math.cos(a);
+    const dx = (mx / Math.max(1e-6, d.plane.w)) * 100;
+    const dy = (my / Math.max(1e-6, d.plane.h)) * 100;
     const f = d.from;
     const lim = (k: MaskProp, v: number) => {
       const def = propDef(k)!;
@@ -693,30 +704,128 @@ export function Preview() {
       else b = Math.max(t + 1, b + dy);
       v = { maskX: lim('maskX', (l + r) / 2), maskY: lim('maskY', (t + b) / 2), maskW: lim('maskW', r - l), maskH: lim('maskH', b - t) };
     }
-    liveMask = { clipId: d.clipId, values: v };
+    liveEdit = { clipId: d.clipId, values: v };
     draw();
     setMaskTick((n) => n + 1);
   };
   const onMaskUp = () => {
     const d = maskDrag.current;
     maskDrag.current = null;
-    const live = liveMask;
-    liveMask = null;
+    const live = liveEdit;
+    liveEdit = null;
     const c = d && findClip(session.view, d.clipId);
     if (!d || !c || !live) {
       draw();
       return setMaskTick((n) => n + 1);
     }
+    commitValues(c, live.values, d.mode === 'move' ? 'Mover a máscara' : 'Tamanho da máscara');
+    setMaskTick((n) => n + 1);
+  };
+
+  /**
+   * Os números de um arraste na prévia viram uma edição só, no instante da agulha: com pontos de animação, o ponto
+   * dali (novo ou o que já estava); sem, o valor fixo.
+   */
+  const commitValues = (c: Clip, values: Partial<Record<string, number>>, label: string) => {
     const now = playback.get().time;
     const t = Math.min(Math.max(now - c.start, 0), c.duration);
     const ops: Op[] = [];
-    for (const [k, v] of Object.entries(live.values) as [MaskProp, number][]) {
-      if (Math.abs(v - evalClipProp(c, k, now)) < 1e-6) continue;
+    for (const [k, v] of Object.entries(values)) {
+      if (v === undefined || Math.abs(v - evalClipProp(c, k, now)) < 1e-6) continue;
       if (c.props[k]?.keyframes.length) ops.push({ op: 'setKeyframe', clipId: c.id, prop: k, t, v });
       else ops.push({ op: 'setProperty', clipId: c.id, prop: k, value: v });
     }
-    if (!ops.length || !run(ops, d.mode === 'move' ? 'Mover a máscara' : 'Tamanho da máscara')) draw();
-    setMaskTick((n) => n + 1);
+    if (!ops.length || !run(ops, label)) draw();
+  };
+
+  // ---------- alças da camada na prévia: tamanho (os cantos) e giro (a alça redonda) ----------
+  const [, setTransformTick] = useState(0);
+  const transformDrag = useRef<{
+    clipId: string;
+    mode: 'scale' | 'turn';
+    /** O meio da camada e onde o arraste começou (pixels do projeto). */
+    cx: number;
+    cy: number;
+    sx: number;
+    sy: number;
+    /** A escala ou o giro no começo do arraste. */
+    from: number;
+    /** Giro: o ângulo do ponteiro no último movimento e quanto ele já girou (passa de uma volta). */
+    lastAngle: number;
+    turned: number;
+    /** O número ao lado do ponteiro (pixels do palco). */
+    readout: { x: number; y: number; text: string } | null;
+  } | null>(null);
+  const pointerAngle = (x: number, y: number, cx: number, cy: number) => (Math.atan2(y - cy, x - cx) * 180) / Math.PI;
+  const onTransformDown = (e: React.PointerEvent, mode: 'scale' | 'turn', b: SelBox) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (e.button !== 0) return;
+    const c = findClip(session.view, b.clipId);
+    if (!c || session.view.tracks.find((tr) => tr.id === c.trackId)?.locked) return;
+    const kk = css.w / W;
+    const cx = (b.left + b.w / 2 - (css.sw - css.w) / 2) / kk;
+    const cy = (b.top + b.h / 2 - (css.sh - css.h) / 2) / kk;
+    const at = toProject(e);
+    const from = mode === 'scale' ? evalClipProp(c, 'scale', playback.get().time) : flatTurn(c, playback.get().time);
+    transformDrag.current = { clipId: c.id, mode, cx, cy, sx: at.x, sy: at.y, from, lastAngle: pointerAngle(at.x, at.y, cx, cy), turned: 0, readout: null };
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  };
+  const onTransformMove = (e: React.PointerEvent) => {
+    const d = transformDrag.current;
+    if (!d) return;
+    const { x, y } = toProject(e);
+    let v: number;
+    let text: string;
+    if (d.mode === 'scale') {
+      // Pelo canto, a camada cresce e encolhe em volta do meio (a distância do ponteiro ao meio manda).
+      const r0 = Math.max(1, Math.hypot(d.sx - d.cx, d.sy - d.cy));
+      v = (d.from * Math.hypot(x - d.cx, y - d.cy)) / r0;
+      // Ímã no tamanho original (Alt solta o ímã).
+      if (!e.altKey && Math.abs(v - 1) < 0.02) v = 1;
+      v = Math.round(Math.min(10, Math.max(0.01, v)) * 1000) / 1000;
+      text = `${Math.round(v * 100)}%`;
+    } else {
+      const a = pointerAngle(x, y, d.cx, d.cy);
+      let step = a - d.lastAngle;
+      if (step > 180) step -= 360;
+      else if (step < -180) step += 360;
+      d.turned += step;
+      d.lastAngle = a;
+      v = d.from + d.turned;
+      // Shift: de 15 em 15°. Sem Shift, um ímã leve no reto (0°, 90°, 180°...).
+      if (e.shiftKey) v = Math.round(v / 15) * 15;
+      else if (!e.altKey && Math.abs(v - Math.round(v / 90) * 90) < 3) v = Math.round(v / 90) * 90;
+      v = Math.round(Math.min(3600, Math.max(-3600, v)) * 10) / 10;
+      text = `${v.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}°`;
+    }
+    liveEdit = { clipId: d.clipId, values: d.mode === 'scale' ? { scale: v } : { rotZ: v } };
+    const st = stageRef.current?.getBoundingClientRect();
+    d.readout = st ? { x: e.clientX - st.left, y: e.clientY - st.top, text } : null;
+    draw();
+    setTransformTick((n) => n + 1);
+  };
+  const onTransformUp = () => {
+    const d = transformDrag.current;
+    transformDrag.current = null;
+    const live = liveEdit;
+    liveEdit = null;
+    const c = d && findClip(session.view, d.clipId);
+    if (d && c && live) commitValues(c, live.values, d.mode === 'scale' ? 'Tamanho na prévia' : 'Girar na prévia');
+    else draw();
+    setTransformTick((n) => n + 1);
+  };
+  const onTransformCancel = () => {
+    transformDrag.current = null;
+    liveEdit = null;
+    draw();
+    setTransformTick((n) => n + 1);
+  };
+  /** Dois cliques numa alça: o canto volta ao tamanho original e a redonda tira o giro. */
+  const resetTransform = (b: SelBox, mode: 'scale' | 'turn') => {
+    const c = findClip(session.view, b.clipId);
+    if (!c || session.view.tracks.find((tr) => tr.id === c.trackId)?.locked) return;
+    commitValues(c, mode === 'scale' ? { scale: 1 } : { rotZ: 0 }, mode === 'scale' ? 'Tamanho original' : 'Tirar o giro');
   };
 
   const total = projectDuration(view);
@@ -724,9 +833,14 @@ export function Preview() {
   const draft = s.draftInfo;
   const selected = s.selection.clipIds[0] ? findClip(view, s.selection.clipIds[0]) : undefined;
   // A caixa sai do tamanho medido (não do canvas na tela, que pode estar no tamanho antigo durante esta renderização).
-  const box = selected && canvasRef.current ? selectionBox(selected, pb.time, canvasRef.current, css.w / W, (css.sw - css.w) / 2, (css.sh - css.h) / 2) : null;
+  // Com o arraste de uma alça, a caixa acompanha os números novos.
+  const box = selected && canvasRef.current ? selectionBox(withLiveEdit(view), selected.id, pb.time, canvasRef.current, css.w / W, (css.sw - css.w) / 2, (css.sh - css.h) / 2) : null;
   const mb = selected && canvasRef.current && !before && !pb.playing ? maskBox(selected, pb.time, canvasRef.current, css.w / W, (css.sw - css.w) / 2, (css.sh - css.h) / 2) : null;
   const editMask = !!mb && editingMask === mb.clipId;
+  // As alças: camada plana parada, fora do "Antes", sem a máscara nem o texto em edição por cima e com a faixa destravada.
+  const handles =
+    !!box?.handles && !before && !pb.playing && !editMask && !textEdit && !s.view.tracks.find((tr) => tr.id === selected?.trackId)?.locked;
+  const readout = transformDrag.current?.readout ?? null;
 
   return (
     <div className="panel preview" ref={panel} tabIndex={-1} data-testid="preview-panel" data-fullscreen={fullscreen}>
@@ -743,15 +857,51 @@ export function Preview() {
         />
         {box && (
           <div
-            className={`sel-box ${draft.clipIds.has(selected!.id) ? 'draft' : ''}`}
-            style={{ left: box.left, top: box.top, width: box.w, height: box.h }}
-          />
+            className={`sel-box ${draft.clipIds.has(selected!.id) ? 'draft' : ''} ${handles ? 'with-handles' : ''}`}
+            style={{ left: box.left, top: box.top, width: box.w, height: box.h, transform: box.turn ? `rotate(${box.turn}deg)` : undefined }}
+            data-testid="sel-box"
+          >
+            {handles && (
+              <>
+                {CORNERS.map((corner) => (
+                  <span
+                    key={corner}
+                    className={`sel-handle ${corner}`}
+                    style={{ cursor: resizeCursor(corner, box.turn) }}
+                    title="Arraste para mudar o tamanho · dois cliques: tamanho original"
+                    onPointerDown={(e) => onTransformDown(e, 'scale', box)}
+                    onPointerMove={onTransformMove}
+                    onPointerUp={onTransformUp}
+                    onPointerCancel={onTransformCancel}
+                    onDoubleClick={() => resetTransform(box, 'scale')}
+                    data-testid={`sel-handle-${corner}`}
+                  />
+                ))}
+                <span
+                  className={`sel-turn ${box.top < 34 ? 'below' : ''}`}
+                  title="Arraste para girar (Shift: de 15 em 15°) · dois cliques: sem giro"
+                  onPointerDown={(e) => onTransformDown(e, 'turn', box)}
+                  onPointerMove={onTransformMove}
+                  onPointerUp={onTransformUp}
+                  onPointerCancel={onTransformCancel}
+                  onDoubleClick={() => resetTransform(box, 'turn')}
+                  data-testid="sel-turn"
+                />
+              </>
+            )}
+          </div>
+        )}
+        {readout && (
+          <div className="transform-readout" style={{ left: readout.x, top: readout.y }} data-testid="transform-readout">
+            {readout.text}
+          </div>
         )}
         {textEdit && box && selected?.id === textEdit && (selected.kind === 'title' || selected.kind === 'caption') && (
           <PreviewTextEdit key={selected.id} clipId={selected.id} text={selected.text} box={box} onClose={() => setTextEdit(null)} />
         )}
         {mb && (
           <svg className={`mask-overlay ${editMask ? 'editing' : ''}`} width={css.sw} height={css.sh} data-testid="mask-overlay">
+            <g transform={mb.turn ? `rotate(${mb.turn} ${mb.pivot.x} ${mb.pivot.y})` : undefined}>
             {mb.shape === 'ellipse' ? (
               <ellipse
                 className="mask-shape"
@@ -801,6 +951,7 @@ export function Preview() {
                   data-testid={`mask-handle-${mode}`}
                 />
               ))}
+            </g>
           </svg>
         )}
         {s.activeStep && (
@@ -835,6 +986,7 @@ export function Preview() {
           {Icon.end}
         </button>
         <FullscreenButton onClick={enter} />
+        <SaveFrameButton disabled={view.clips.length === 0} />
         <span className="time" data-testid="timecode">
           {fmtTime(pb.time, fps)} / {fmtTime(total, fps)}
         </span>
@@ -872,6 +1024,25 @@ export function Preview() {
         />
       )}
     </div>
+  );
+}
+
+/** Salvar o quadro da agulha como imagem (PNG ou JPG), na qualidade da exportação: a capa do vídeo. */
+function SaveFrameButton({ disabled }: { disabled: boolean }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className="btn ghost icon"
+      title="Salvar este quadro como imagem (PNG ou JPG), na qualidade da exportação. Bom para a capa do vídeo."
+      disabled={disabled || busy}
+      onClick={() => {
+        setBusy(true);
+        void saveFrameAndTell().finally(() => setBusy(false));
+      }}
+      data-testid="save-frame"
+    >
+      {Icon.snapshot}
+    </button>
   );
 }
 
@@ -962,13 +1133,37 @@ export function togglePlay() {
   playback.set({ playing: !playing && end > 0 });
 }
 
-function selectionBox(c: Clip, time: number, canvas: HTMLCanvasElement, k: number, offX: number, offY: number) {
-  if (c.kind === 'audio' || c.kind === 'camera' || !isActiveAt(c, time)) return null;
+/** A caixa da camada escolhida na prévia (pixels da tela), sem o giro, e o giro dela (graus) em volta do meio. */
+type SelBox = { clipId: string; left: number; top: number; w: number; h: number; turn: number; handles: boolean };
+
+const CORNERS = ['nw', 'ne', 'sw', 'se'] as const;
+/** Direção de cada canto a partir do meio (graus, sentido horário a partir da direita). */
+const CORNER_ANGLE: Record<(typeof CORNERS)[number], number> = { se: 45, sw: 135, nw: 225, ne: 315 };
+/** A seta do mouse num canto, já com o giro da camada. */
+function resizeCursor(corner: (typeof CORNERS)[number], turn: number): string {
+  const a = (((CORNER_ANGLE[corner] + turn) % 180) + 180) % 180;
+  return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][Math.round(a / 45) % 4];
+}
+
+/**
+ * A caixa em volta da camada escolhida. Camada plana: o retângulo dela sem o giro (a tela gira a caixa) e as alças de
+ * tamanho e giro. No 3D: a caixa em volta do que a câmera mostra, sem alças (o gizmo fica na tela Motion 3D).
+ */
+function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasElement, k: number, offX: number, offY: number): SelBox | null {
+  const c = findClip(p, id);
+  if (!c || c.kind === 'audio' || c.kind === 'camera' || !isActiveAt(c, time)) return null;
   const ctx = canvas.getContext('2d')!;
-  const p = shownProject();
   const frames = (v: VideoClip) => previewPool.current?.frame(v) ?? previewPool.current?.videoSize(v) ?? null;
   const images = imageGetter(p);
-  const box = (r: { x: number; y: number; w: number; h: number }) => ({ left: offX + r.x * k, top: offY + r.y * k, w: r.w * k, h: r.h * k });
+  const box = (r: { x: number; y: number; w: number; h: number }, turn = 0, handles = false): SelBox => ({
+    clipId: c.id,
+    left: offX + r.x * k,
+    top: offY + r.y * k,
+    w: r.w * k,
+    h: r.h * k,
+    turn,
+    handles,
+  });
   if (in3D(c)) {
     // No 3D, a caixa em volta dos quatro cantos que a câmera mostra.
     const sz = planeSize(ctx, p, c as Layer3DClip, time, (v) => frames(v) as never, images);
@@ -978,19 +1173,21 @@ function selectionBox(c: Clip, time: number, canvas: HTMLCanvasElement, k: numbe
     const ys = q.map((v) => v.y);
     return box({ x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) });
   }
+  const turn = flatTurn(c, time);
   if (c.kind === 'video') {
     const f = frames(c);
-    return f ? box(videoRect(p, c, f, time)) : null;
+    return f ? box(videoRect(p, c, f, time), turn, true) : null;
   }
   if (c.kind === 'image') {
     const f = images(c as ImageClip);
-    return f ? box(imageRect(p, c, f, time)) : null;
+    return f ? box(imageRect(p, c, f, time), turn, true) : null;
   }
-  if (c.kind === 'shape') return box(shapeRect(p, c, time));
+  if (c.kind === 'shape') return box(shapeRect(p, c, time), turn, true);
   const L = layoutText(ctx, p, c, time);
   const w = (L.width + c.style.fontSize * 0.9) * L.scale;
   const h = (L.height + c.style.fontSize * 0.4) * L.scale;
-  return { left: offX + (L.cx - w / 2) * k, top: offY + (L.cy - h / 2) * k, w: w * k, h: h * k };
+  // A legenda fica no lugar dela, sem tamanho nem giro: só a caixa.
+  return box({ x: L.cx - w / 2, y: L.cy - h / 2, w, h }, L.turn ?? 0, c.kind === 'title');
 }
 
 /**
@@ -999,7 +1196,7 @@ function selectionBox(c: Clip, time: number, canvas: HTMLCanvasElement, k: numbe
  * do tempo do clipe.
  */
 function maskBox(sel: Clip, time: number, canvas: HTMLCanvasElement, k: number, offX: number, offY: number) {
-  const p = withLiveMask(shownProject());
+  const p = withLiveEdit(shownProject());
   const c = findClip(p, sel.id);
   if (!c || !(c as { mask?: unknown }).mask || in3D(c) || !isActiveAt(c, time)) return null;
   if (c.kind !== 'video' && c.kind !== 'title' && c.kind !== 'image' && c.kind !== 'shape') return null;
@@ -1021,6 +1218,9 @@ function maskBox(sel: Clip, time: number, canvas: HTMLCanvasElement, k: number, 
     h: mh * k,
     r: g.radius * Math.min(mw, mh) * k,
     plane: { w: pr.w, h: pr.h },
+    // A camada girada: a máscara gira junto, em volta do meio do plano (pixels da tela).
+    turn: flatTurn(c, time),
+    pivot: { x: offX + (pr.x + pr.w / 2) * k, y: offY + (pr.y + pr.h / 2) * k },
   };
 }
 

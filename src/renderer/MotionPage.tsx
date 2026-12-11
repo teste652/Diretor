@@ -36,7 +36,7 @@ import {
   projectDuration,
 } from '../core/model';
 import { presetsFor } from '../core/operations';
-import { evalClipProp, handlesOf, keyframeAt, keyframeSegment, propAtPlayhead, propDef, sortedKeyframes } from '../core/properties';
+import { evalClipProp, flatTurn, handlesOf, keyframeAt, keyframeSegment, propAtPlayhead, propDef, sortedKeyframes } from '../core/properties';
 import { hitTest, imageRect, isActiveAt, layoutText, planeSize, renderFrame, sceneSource, shapeRect, type VideoFrame, videoRect, visibleClipsAt } from '../core/render';
 import { type Vec3, apply, cameraAt, insideQuad, sceneAt, worldMatrix } from '../core/scene3d';
 import {
@@ -408,7 +408,7 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
         <>
           {!spatial && (
             <div className="card flat-note">
-              <span title="Com o 3D ligado, a camada pode afastar, girar e ser vista pela câmera.">Camada plana</span>
+              <span title="Com o 3D ligado, a camada pode afastar, girar em X e Y (como uma porta) e ser vista pela câmera.">Camada plana</span>
               <button className="btn small primary" onClick={() => run([{ op: 'updateClip', clipId: c.id, set: { threeD: true } }], 'Ligar o 3D')} data-testid="props-3d-on">
                 Ligar o 3D
               </button>
@@ -422,18 +422,15 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
             <ResetButton clip={c} values={spatial ? { x: 0, y: 0, z: 0 } : { x: 0, y: 0 }} time={t} label="a posição" />
             <GroupDiamond clip={c} props={spatial ? ['x', 'y', 'z'] : ['x', 'y']} time={t} label="posição" />
           </div>
-          {spatial && (
-            <>
-              <h4 className="motion-sub">Giro</h4>
-              <div className="axis-row">
-                <AxisField axis="X" value={v('rotX')} onCommit={(rotX) => put({ rotX }, 'Giro X')} />
-                <AxisField axis="Y" value={v('rotY')} onCommit={(rotY) => put({ rotY }, 'Giro Y')} />
-                <AxisField axis="Z" value={v('rotZ')} onCommit={(rotZ) => put({ rotZ }, 'Giro Z')} />
-                <ResetButton clip={c} values={{ rotX: 0, rotY: 0, rotZ: 0 }} time={t} label="o giro" />
-                <GroupDiamond clip={c} props={['rotX', 'rotY', 'rotZ']} time={t} label="giro" />
-              </div>
-            </>
-          )}
+          <h4 className="motion-sub">Giro</h4>
+          <div className="axis-row">
+            {spatial && <AxisField axis="X" value={v('rotX')} onCommit={(rotX) => put({ rotX }, 'Giro X')} />}
+            {spatial && <AxisField axis="Y" value={v('rotY')} onCommit={(rotY) => put({ rotY }, 'Giro Y')} />}
+            {/* O Z é o giro na tela: a camada plana também tem (o mesmo "Giro" da tela Editar). */}
+            <AxisField axis="Z" value={v('rotZ')} onCommit={(rotZ) => put({ rotZ }, spatial ? 'Giro Z' : 'Giro')} title={spatial ? undefined : 'Giro na tela, no sentido horário. Os giros X e Y pedem o 3D ligado.'} />
+            <ResetButton clip={c} values={spatial ? { rotX: 0, rotY: 0, rotZ: 0 } : { rotZ: 0 }} time={t} label="o giro" />
+            <GroupDiamond clip={c} props={spatial ? ['rotX', 'rotY', 'rotZ'] : ['rotZ']} time={t} label="giro" />
+          </div>
           {c.kind === 'camera' ? (
             <>
               <h4 className="motion-sub">Zoom da lente</h4>
@@ -709,7 +706,14 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
       if (q) outline = q.map((v) => `${v.x},${v.y}`).join(' ');
     } else if (kind === 'camera') {
       const r = flatRect(p, selected, t);
-      if (r) outline = [`${r.x * k},${r.y * k}`, `${(r.x + r.w) * k},${r.y * k}`, `${(r.x + r.w) * k},${(r.y + r.h) * k}`, `${r.x * k},${(r.y + r.h) * k}`].join(' ');
+      // A camada plana girada (Giro da tela Editar): o contorno gira junto, em volta do meio dela.
+      const turn = (flatTurn(selected, t) * Math.PI) / 180;
+      const corner = (x: number, y: number) => {
+        const dx = x - (r!.x + r!.w / 2);
+        const dy = y - (r!.y + r!.h / 2);
+        return `${(r!.x + r!.w / 2 + dx * Math.cos(turn) - dy * Math.sin(turn)) * k},${(r!.y + r!.h / 2 + dx * Math.sin(turn) + dy * Math.cos(turn)) * k}`;
+      };
+      if (r) outline = [corner(r.x, r.y), corner(r.x + r.w, r.y), corner(r.x + r.w, r.y + r.h), corner(r.x, r.y + r.h)].join(' ');
     }
   }
 
