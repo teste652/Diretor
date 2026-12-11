@@ -12,11 +12,12 @@
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
 import { drawItemsAt, drawText, imageRect, layoutText, maskImage, planeRect, type RenderOptions, sceneSource, shapePath, shapeRect, type TextLayout, videoRect } from '../core/render';
+import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
 import { maskAt } from '../core/mask';
 import { sceneAt } from '../core/scene3d';
 import type { TransitionSpan } from '../core/transitions';
-import { compileProgram, GradeProgram, QUAD_VERT } from './colorShader';
+import { compileProgram, GradeProgram, QUAD_VERT, type Turn } from './colorShader';
 import { TransitionProgram } from './transitionShader';
 
 const FRAG = `
@@ -40,10 +41,19 @@ uniform sampler2D u_mask;
 uniform vec4 u_plane;
 uniform vec2 u_size;
 uniform float u_invert;
+uniform float u_plane_turn; // a camada plana girada: a máscara gira junto, em volta do meio do plano (radianos)
 varying vec2 v_uv;
 void main() {
   vec4 c = texture2D(u_tex, vec2(v_uv.x, 1.0 - v_uv.y));
-  vec2 m = (v_uv * u_size - u_plane.xy) / u_plane.zw;
+  vec2 px = v_uv * u_size;
+  if (u_plane_turn != 0.0) {
+    vec2 mid = u_plane.xy + u_plane.zw * 0.5;
+    vec2 d = px - mid;
+    float co = cos(u_plane_turn);
+    float si = sin(u_plane_turn);
+    px = mid + vec2(co * d.x + si * d.y, -si * d.x + co * d.y);
+  }
+  vec2 m = (px - u_plane.xy) / u_plane.zw;
   float a = 0.0;
   if (m.x >= 0.0 && m.x <= 1.0 && m.y >= 0.0 && m.y <= 1.0) a = texture2D(u_mask, m).a;
   if (u_invert > 0.5) a = 1.0 - a;
@@ -84,6 +94,11 @@ function quarterFrac(v: number): number {
   return (Math.round((v - Math.floor(v)) * 4) % 4) / 4;
 }
 
+/** O giro de uma camada plana em volta do meio do retângulo dela (pixels do projeto), em pixels do canvas. */
+function turnOf(r: { x: number; y: number; w: number; h: number }, deg: number, k: number): Turn | undefined {
+  return deg ? { x: (r.x + r.w / 2) * k, y: (r.y + r.h / 2) * k, a: (deg * Math.PI) / 180 } : undefined;
+}
+
 /** Escala da forma no instante (largura na tela ÷ largura da forma). */
 const evalScale = (shownW: number, w: number) => (w > 0 ? shownW / w : 1);
 
@@ -97,7 +112,7 @@ export class GLCompositor {
   private trans: TransitionProgram | null | undefined;
   /** Dois quadros fora da tela para os lados de uma transição (A e B). */
   private layers: { fb: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number }[] = [];
-  private loc: { rect: WebGLUniformLocation; size: WebGLUniformLocation; alpha: WebGLUniformLocation };
+  private loc: { rect: WebGLUniformLocation; size: WebGLUniformLocation; alpha: WebGLUniformLocation; turn: WebGLUniformLocation };
   private videoTex = new WeakMap<object, WebGLTexture>();
   private imageTex = new WeakMap<object, WebGLTexture>();
   /** A imagem da cena 3D (refeita a cada quadro). */
@@ -140,7 +155,12 @@ export class GLCompositor {
     // a_pos é a posição 0 em todos os programas (compileProgram).
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    this.loc = { rect: gl.getUniformLocation(prog, 'u_rect')!, size: gl.getUniformLocation(prog, 'u_size')!, alpha: gl.getUniformLocation(prog, 'u_alpha')! };
+    this.loc = {
+      rect: gl.getUniformLocation(prog, 'u_rect')!,
+      size: gl.getUniformLocation(prog, 'u_size')!,
+      alpha: gl.getUniformLocation(prog, 'u_alpha')!,
+      turn: gl.getUniformLocation(prog, 'u_turn')!,
+    };
     gl.enable(gl.BLEND);
     // Tudo com alfa pré-multiplicado, como o canvas comum compõe.
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -164,9 +184,11 @@ export class GLCompositor {
     return tex;
   }
 
-  private quad(x: number, y: number, w: number, h: number, alpha: number): void {
+  /** Um retângulo com a textura atual; `turn` gira em volta do ponto (a camada plana girada). */
+  private quad(x: number, y: number, w: number, h: number, alpha: number, turn?: Turn): void {
     const gl = this.gl;
     gl.uniform4f(this.loc.rect, x, y, w, h);
+    gl.uniform3f(this.loc.turn, turn?.x ?? 0, turn?.y ?? 0, turn?.a ?? 0);
     gl.uniform1f(this.loc.alpha, Math.min(1, Math.max(0, alpha)));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
@@ -196,7 +218,8 @@ export class GLCompositor {
     g.setTransform(q, 0, 0, q, 0, 0);
     const ox = bw / 2 + fx / q;
     const oy = bh / 2 + fy / q;
-    drawText(g, c, { ...L, cx: ox, cy: oy, scale: 1, opacity: 1 }, k);
+    // A imagem sai sem giro: quem gira é o retângulo na placa.
+    drawText(g, c, { ...L, cx: ox, cy: oy, scale: 1, opacity: 1, turn: 0 }, k);
     const gl = this.gl;
     const tex = this.newTexture();
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
@@ -259,7 +282,7 @@ export class GLCompositor {
         const gl = this.gl;
         const prog = compileProgram(gl, QUAD_VERT, MASK_FRAG);
         const loc: Record<string, WebGLUniformLocation | null> = {};
-        for (const n of ['u_rect', 'u_size', 'u_tex', 'u_mask', 'u_plane', 'u_invert']) loc[n] = gl.getUniformLocation(prog, n);
+        for (const n of ['u_rect', 'u_size', 'u_tex', 'u_mask', 'u_plane', 'u_invert', 'u_plane_turn']) loc[n] = gl.getUniformLocation(prog, n);
         this.maskProg = { prog, loc };
       } catch (e) {
         console.warn('Máscara na prévia tocando indisponível:', e);
@@ -315,6 +338,7 @@ export class GLCompositor {
     gl.uniform1i(mp.loc.u_mask, 1);
     gl.uniform4f(mp.loc.u_plane, pr.x * k, pr.y * k, Math.max(1e-6, pr.w * k), Math.max(1e-6, pr.h * k));
     gl.uniform1f(mp.loc.u_invert, g.invert ? 1 : 0);
+    gl.uniform1f(mp.loc.u_plane_turn, (flatTurn(c, t) * Math.PI) / 180);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.useProgram(this.prog);
     gl.uniform2f(this.loc.size, width, height);
@@ -345,6 +369,7 @@ export class GLCompositor {
     } catch {
       return true;
     }
+    const turn = turnOf(r, flatTurn(c, t), k);
     const u = resolveColor(p, c, t);
     if (u) {
       // Vídeo com cor: o mesmo retângulo, pelo shader da cor (as mesmas contas do canvas comum e da exportação).
@@ -352,9 +377,9 @@ export class GLCompositor {
       if (!g) return false;
       g.use(u, [width, height]);
       gl.bindTexture(gl.TEXTURE_2D, tex);
-      g.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity);
+      g.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity, turn);
       gl.useProgram(this.prog);
-    } else this.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity);
+    } else this.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity, turn);
     return true;
   }
 
@@ -376,7 +401,7 @@ export class GLCompositor {
       this.imageTex.set(f.image as object, tex);
     }
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    this.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity);
+    this.quad(r.x * k, r.y * k, r.w * k, r.h * k, r.opacity, turnOf(r, flatTurn(c, t), k));
   }
 
   /** Forma plana: desenhada uma vez numa imagem (como o texto) e só movida depois. */
@@ -410,7 +435,7 @@ export class GLCompositor {
     }
     gl.bindTexture(gl.TEXTURE_2D, sp.tex);
     const s = (sc * k) / q;
-    this.quad(r.x * k - (sp.ox - c.shape.width / 2) * sc * k, r.y * k - (sp.oy - c.shape.height / 2) * sc * k, sp.w * s, sp.h * s, r.opacity);
+    this.quad(r.x * k - (sp.ox - c.shape.width / 2) * sc * k, r.y * k - (sp.oy - c.shape.height / 2) * sc * k, sp.w * s, sp.h * s, r.opacity, turnOf(r, flatTurn(c, t), k));
   }
 
   private remember(key: string, sp: Sprite): void {
@@ -442,7 +467,8 @@ export class GLCompositor {
     if (!sp) return;
     gl.bindTexture(gl.TEXTURE_2D, sp.tex);
     // A imagem foi desenhada na escala q; na tela ela fica na escala do instante (L.scale × k).
-    this.quad(L.cx * k - sp.ox * L.scale * k, L.cy * k - sp.oy * L.scale * k, sp.w * s, sp.h * s, L.opacity);
+    const turn = L.turn ? { x: L.cx * k, y: L.cy * k, a: (L.turn * Math.PI) / 180 } : undefined;
+    this.quad(L.cx * k - sp.ox * L.scale * k, L.cy * k - sp.oy * L.scale * k, sp.w * s, sp.h * s, L.opacity, turn);
   }
 
   /**

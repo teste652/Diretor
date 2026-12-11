@@ -33,6 +33,7 @@ import { voice } from './voice';
 import { autoCaptions } from './autoCaptions';
 import { sttInfra } from './stt';
 import { titleGallery } from './TitleGallery';
+import { saveFrameImage } from './frameImage';
 import { Icon, TextField, ToastHost, run, showToast } from './ui';
 
 export async function saveProject(saveAs = false, path?: string): Promise<string | null> {
@@ -407,7 +408,7 @@ export function App() {
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, voice, autoCaptions, sttInfra, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, motionActions, scene3dPass, imagePool, tracking, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, saveFrameImage, voice, autoCaptions, sttInfra, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, motionActions, scene3dPass, imagePool, tracking, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {

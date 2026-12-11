@@ -214,7 +214,8 @@ export function Inspector() {
       <div className="section">
         <h4 title="Cada losango ◆ põe um ponto no tempo da agulha. Com dois pontos ou mais, o valor muda de um para o outro.">Animação à mão · {local.toFixed(2)}s do clipe</h4>
         {editorPropsForKind(c.kind).map((d) => (
-          <PropRow key={d.name} clip={c} def={d} time={t} />
+          // O Giro Z é o "Giro" da tela (o mesmo da alça redonda na prévia; no 3D, o Giro Z da tela Motion 3D).
+          <PropRow key={d.name} clip={c} def={d} time={t} {...(d.name === 'rotZ' ? { label: 'Giro', testId: 'prop-turn' } : {})} />
         ))}
         <Groups clip={c} />
         <SelectedKeyframe clip={c} />

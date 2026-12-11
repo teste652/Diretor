@@ -13,7 +13,7 @@
   background: #000;
 }
 
-.preview:fullscreen .stage > :is(.sel-box, .text-edit, .mask-overlay, .draft-flag, .empty, .fmt-empty),
+.preview:fullscreen .stage > :is(.sel-box, .text-edit, .mask-overlay, .draft-flag, .empty, .fmt-empty, .transform-readout),
 .preview:fullscreen .source-preview-header {
   display: none;
 }

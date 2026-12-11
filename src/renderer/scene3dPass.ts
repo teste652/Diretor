@@ -213,7 +213,8 @@ class Scene3DPass {
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, w, h);
     g.setTransform(q, 0, 0, q, 0, 0);
-    drawText(g, c, { ...L, cx: bw / 2, cy: bh / 2, scale: 1, opacity: 1 }, k);
+    // No 3D o giro vem da matriz da camada: a imagem do texto sai sem giro.
+    drawText(g, c, { ...L, cx: bw / 2, cy: bh / 2, scale: 1, opacity: 1, turn: 0 }, k);
     // A imagem é um canvas guardado: troca a chave antes de subir (o plano é refeito com a textura nova).
     e.key = '';
     return this.texturedPlane(e, key, cv, w / q, h / q);

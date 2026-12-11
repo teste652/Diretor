@@ -4,14 +4,28 @@
 // tela Cor), sempre com os números de `uniformsFromValues`.
 import { type ColorUniforms, type CompiledCurve, CONTRAST_PIVOT } from '../core/color/grade';
 
-/** O vértice do compositor: um retângulo em pixels do canvas. */
+/** Giro de um retângulo em volta de um ponto (pixels do canvas), em radianos no sentido horário. */
+export interface Turn {
+  x: number;
+  y: number;
+  a: number;
+}
+
+/** O vértice do compositor: um retângulo em pixels do canvas (girado em volta de um ponto, na camada plana girada). */
 export const QUAD_VERT = `
 attribute vec2 a_pos;
 uniform vec4 u_rect; // x, y, largura, altura em pixels do canvas
 uniform vec2 u_size; // tamanho do canvas
+uniform vec3 u_turn; // giro da camada plana: o ponto (pixels do canvas) e o ângulo (radianos, horário); 0 = sem giro
 varying vec2 v_uv;
 void main() {
   vec2 p = u_rect.xy + a_pos * u_rect.zw;
+  if (u_turn.z != 0.0) {
+    vec2 d = p - u_turn.xy;
+    float c = cos(u_turn.z);
+    float s = sin(u_turn.z);
+    p = u_turn.xy + vec2(c * d.x - s * d.y, s * d.x + c * d.y);
+  }
   vec2 clip = p / u_size * 2.0 - 1.0;
   gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
   v_uv = a_pos;
@@ -168,7 +182,7 @@ export class GradeProgram {
 
   constructor(private gl: WebGLRenderingContext) {
     this.prog = compileProgram(gl, QUAD_VERT, GRADE_FRAG);
-    for (const n of ['u_rect', 'u_size', 'u_alpha', 'u_tex', 'u_wb', 'u_ck', 'u_hs', 'u_lift', 'u_gexp', 'u_gain', 'u_sv', 'u_cn', 'u_cvM', 'u_cvR', 'u_cvG', 'u_cvB', 'u_lut', 'u_lutN', 'u_lutA'])
+    for (const n of ['u_rect', 'u_size', 'u_turn', 'u_alpha', 'u_tex', 'u_wb', 'u_ck', 'u_hs', 'u_lift', 'u_gexp', 'u_gain', 'u_sv', 'u_cn', 'u_cvM', 'u_cvR', 'u_cvG', 'u_cvB', 'u_lut', 'u_lutN', 'u_lutA'])
       this.loc[n] = gl.getUniformLocation(this.prog, n);
     // Uma textura vazia na unidade da LUT quando não há look (o sampler sempre aponta para algo válido).
     this.blank = this.texture(new Uint8Array([0, 0, 0, 255]), 1, 1);
@@ -231,9 +245,11 @@ export class GradeProgram {
     gl.uniform1f(L.u_lutA, u.lut ? u.lutAmount : 0);
   }
 
-  quad(x: number, y: number, w: number, h: number, alpha: number): void {
+  /** O retângulo com a cor; `turn` gira em volta do ponto (pixels do canvas, radianos no sentido horário). */
+  quad(x: number, y: number, w: number, h: number, alpha: number, turn?: Turn): void {
     const gl = this.gl;
     gl.uniform4f(this.loc.u_rect, x, y, w, h);
+    gl.uniform3f(this.loc.u_turn, turn?.x ?? 0, turn?.y ?? 0, turn?.a ?? 0);
     gl.uniform1f(this.loc.u_alpha, Math.min(1, Math.max(0, alpha)));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }

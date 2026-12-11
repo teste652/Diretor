@@ -83,7 +83,9 @@ export const PROPS: PropDef[] = [
   space('z', 'Posição Z', { unit: 'px', min: -20000, max: 20000 }),
   space('rotX', 'Giro X'),
   space('rotY', 'Giro Y'),
-  space('rotZ', 'Giro Z'),
+  // O Giro Z é o giro na tela: vale também na camada plana (o "Giro" da tela Editar e a alça redonda da prévia).
+  // Positivo gira no sentido horário, no plano e no 3D (ligar o 3D não muda a imagem).
+  space('rotZ', 'Giro Z', { group: undefined }),
   // Zoom da lente da câmera: 100 = normal, 200 = duas vezes mais perto (sem andar com a câmera).
   space('zoom', 'Zoom', { unit: '%', min: 10, max: 1000, default: 100, kinds: ['camera'] }),
   // Máscara: centro (a partir do meio da camada) e tamanho em % da camada; cantos em % do lado menor (50 = pílula);
@@ -120,9 +122,22 @@ export function propsForKind(kind: ClipKind): PropDef[] {
   return PROPS.filter((p) => p.kinds.includes(kind));
 }
 
-/** Propriedades do painel da tela Editar (as de cor ficam na tela Cor, as de 3D na tela Motion 3D e as da máscara na seção dela). */
+/**
+ * Propriedades do painel da tela Editar (as de cor ficam na tela Cor, as de 3D na tela Motion 3D e as da máscara na
+ * seção dela). O giro na tela (Giro Z) entra logo depois da Escala: os dois mexem na camada como as alças da prévia.
+ */
 export function editorPropsForKind(kind: ClipKind): PropDef[] {
-  return propsForKind(kind).filter((p) => !p.group);
+  const list = propsForKind(kind).filter((p) => !p.group);
+  const turn = list.findIndex((p) => p.name === 'rotZ');
+  const scale = list.findIndex((p) => p.name === 'scale');
+  if (turn >= 0 && scale >= 0 && turn !== scale + 1) list.splice(scale + 1, 0, ...list.splice(turn, 1));
+  return list;
+}
+
+/** Giro de uma camada plana na tela (graus, positivo no sentido horário). A legenda e o som não giram. */
+export function flatTurn(clip: Clip, timelineT: number): number {
+  if (!propDef('rotZ')!.kinds.includes(clip.kind)) return 0;
+  return evalClipProp(clip, 'rotZ', timelineT);
 }
 
 /** Propriedades do espaço 3D (tela Motion 3D). */
