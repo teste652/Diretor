@@ -1000,3 +1000,8 @@ button.link:hover { text-decoration: underline; }
 .brief-src.padrao { color: #ffd48a; }
 .brief-src.estilo { color: var(--accent); }
 .brief-card .row { flex-wrap: wrap; gap: 6px; }
+.brief-style { display: inline-flex; align-items: center; }
+.brief-style-x { border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0 4px; font-size: 14px; }
+.brief-style-x:hover { color: var(--text); }
+.brief-name { gap: 6px; align-items: center; }
+.brief-name .input { flex: 1; min-width: 140px; }
