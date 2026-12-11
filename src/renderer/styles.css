@@ -285,7 +285,8 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; z-index: 5; }
 .playhead::before { content: ''; position: absolute; top: 2px; left: -6px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
 
-.toast { position: fixed; bottom: 330px; left: 50%; transform: translateX(-50%); background: var(--panel-3); border: 1px solid var(--line); padding: 10px 16px; border-radius: 12px; z-index: 50; }
+.toast { position: fixed; bottom: 330px; left: 50%; transform: translateX(-50%); background: var(--panel-3); border: 1px solid var(--line); padding: 10px 16px; border-radius: 12px; z-index: 50; pointer-events: none; max-width: min(560px, 90vw); }
+.toast.tip { border-color: var(--accent); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); line-height: 1.4; }
 .toast.error { border-color: var(--danger); color: var(--danger); }
 .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: grid; place-items: center; z-index: 40; }
 
@@ -293,6 +294,11 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .ctx-menu { position: fixed; z-index: 60; min-width: 170px; padding: 5px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 10px 30px rgba(0,0,0,0.45); display: flex; flex-direction: column; }
 .ctx-menu button { text-align: left; padding: 7px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text); font: 500 13px var(--font); cursor: pointer; }
 .ctx-menu button:hover { background: var(--panel-3); }
+.ctx-menu button:disabled { opacity: 0.45; cursor: default; background: transparent; }
+.ctx-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
+.clip-menu { min-width: 220px; }
+.clip-menu button { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.clip-menu kbd { font: 600 10.5px var(--font); color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
 .kf-area { position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: calc(clamp(230px, 32vh, 300px) + 16px); width: min(880px, 92vw); padding: 10px 14px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 14px 40px rgba(0,0,0,0.45); }
 .kf-area-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
 .kf-area-head .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -766,7 +772,19 @@ button.link:hover { text-decoration: underline; }
 .motion-note { position: absolute; left: 10px; bottom: 10px; right: 10px; padding: 7px 10px; border-radius: 8px; background: rgba(15, 18, 22, 0.82); color: var(--muted); font-size: 12px; pointer-events: none; }
 .motion-note.warn { color: var(--warn); }
 .motion-transport { display: flex; align-items: center; gap: 10px; }
-.motion-transport .scrub { flex: 1; accent-color: var(--accent); }
+.motion-transport .scrub-wrap { flex: 1; position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.motion-transport .scrub { width: 100%; accent-color: var(--accent); margin: 0; }
+.motion-transport .scrub-marks { position: relative; height: 10px; margin: 0 8px; }
+.motion-transport .scrub-marks .clip-span { position: absolute; top: 3px; height: 4px; border-radius: 2px; background: var(--accent-soft); border: 1px solid var(--accent); box-sizing: border-box; }
+.motion-transport .scrub-key { position: absolute; top: 0; width: 9px; height: 9px; padding: 0; margin-left: -4.5px; transform: rotate(45deg); background: var(--accent); border: 1px solid var(--bg, #111); border-radius: 1px; cursor: pointer; }
+.motion-transport .scrub-key:hover { transform: rotate(45deg) scale(1.3); }
+.motion-h .grow { flex: 1; }
+.motion-h .seg-mini { display: inline-flex; gap: 4px; }
+.motion-h .seg-mini .chip-btn { font-size: 11px; padding: 2px 8px; }
+.motion-playing-hint { margin: 0 0 6px; font-size: 11.5px; }
+.reset-btn { width: 24px; height: 24px; min-width: 24px; padding: 0; font-size: 14px; color: var(--muted); }
+.reset-btn:hover { color: var(--text, #fff); }
+.reset-slot { display: inline-block; width: 24px; }
 .motion-transport .time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .motion-keys { grid-area: keys; padding: 10px 12px; gap: 6px; min-height: 0; min-width: 0; }
 .motion-keybar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -863,6 +881,10 @@ button.link:hover { text-decoration: underline; }
 .field.font-field .font-list { grid-column: 1 / -1; }
 .font-item:hover { background: var(--panel-3); }
 .font-item.on { border-color: var(--accent); background: var(--accent-soft); }
+.font-list { max-height: 360px; overflow-y: auto; }
+.font-list .font-search { grid-column: 1 / -1; height: 30px; }
+.font-list .font-more, .font-list .font-group { grid-column: 1 / -1; }
+.font-list .font-group { margin: 6px 2px 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
 .tpl-gallery { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 4px; }
 .tpl-gallery .anim-grid { width: 100%; }
 .anim-tile.on { border-color: var(--accent); color: var(--accent); }
@@ -878,3 +900,32 @@ button.link:hover { text-decoration: underline; }
 .title-grid .anim-tile span { min-height: 1.6em; font-size: 11.5px; }
 /* Contador (título com número): os dois números largos e as casas estreitas. */
 .counter-row .input { flex: 1 1 0; min-width: 0; }
+
+/* Painel vazio: algumas dicas de descoberta. */
+.inspector-empty p { margin: 0 0 10px; }
+.tips-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 7px; text-align: left; font-size: 12px; }
+.tips-list kbd { font: 600 10.5px var(--font); color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; margin-right: 4px; }
+
+/* Som entrando e saindo no próprio clipe (rampa + bolinha para arrastar). */
+.clip .fade-ramp { position: absolute; top: 0; bottom: 0; pointer-events: none; background: rgba(0, 0, 0, 0.32); }
+.clip .fade-ramp.in { left: 0; clip-path: polygon(0 0, 0 100%, 100% 0); }
+.clip .fade-ramp.out { right: 0; clip-path: polygon(0 0, 100% 100%, 100% 0); }
+.clip .fade-knob { position: absolute; top: 1px; width: 10px; height: 10px; margin: 0 -5px; padding: 0; border-radius: 50%; border: 1.5px solid #fff; background: var(--accent); cursor: ew-resize; z-index: 2; }
+.clip .fade-knob:hover { transform: scale(1.25); }
+.clip .fade-tip { position: absolute; top: 1px; left: 50%; transform: translateX(-50%); font-size: 10.5px; padding: 0 5px; border-radius: 5px; background: rgba(0, 0, 0, 0.6); color: #fff; pointer-events: none; z-index: 3; }
+
+/* O que a IA acabou de mudar (aplicado direto) pisca uma vez na linha do tempo. */
+.clip .ai-flash { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); animation: ai-flash 2.4s ease-out forwards; }
+@keyframes ai-flash { 0%, 35% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Pedidos de exemplo no chat vazio. */
+.ai-suggestions { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 14px 10px; align-items: center; }
+.ai-suggestions .hint { width: 100%; margin: 0; }
+.ai-suggestion { height: auto; min-height: 26px; padding: 4px 10px; white-space: normal; text-align: left; line-height: 1.3; flex: 0 1 auto; }
+.ai-suggestion:hover { border-color: var(--accent); color: var(--accent); }
+
+.media-search { width: 100%; margin: 8px 0 2px; height: 32px; }
+
+/* Buraco na faixa Vídeo (fica preto no MP4): um clique fecha. */
+.gap-mark { position: absolute; top: 7px; height: 34px; padding: 0; border: 1.5px dashed var(--danger, #ff6b6b); border-radius: 8px; background: repeating-linear-gradient(135deg, rgba(255, 107, 107, 0.14) 0 6px, transparent 6px 12px); cursor: pointer; z-index: 1; }
+.gap-mark:hover { background: rgba(255, 107, 107, 0.28); }

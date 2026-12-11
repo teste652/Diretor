@@ -2,9 +2,10 @@
 // direção, ver os avisos de sobra e tirar. Tudo pela operação setTransition, então
 // desfazer, rascunho do Claude e salvar funcionam igual às outras edições.
 import type { CSSProperties } from 'react';
-import { DIRECTIONS, maxTransitionDuration, seamAfter, spanForClip, TRANSITION_GROUPS, TRANSITION_MIN, TRANSITIONS, type TransitionType, transitionDef } from '../core/transitions';
+import { DIRECTIONS, maxTransitionDuration, seamAfter, spanForClip, TRANSITION_GROUPS, TRANSITION_MIN, TRANSITIONS, type TransitionType, transitionDef, videoSeams } from '../core/transitions';
+import type { Op } from '../core/operations';
 import { fmtTime, playback, seamSelection, session, useSession } from './store';
-import { NumberField, run } from './ui';
+import { NumberField, run, showToast } from './ui';
 
 const A = '#3b6e9c';
 const B = '#d0904e';
@@ -40,6 +41,7 @@ export function TransitionPanel({ aId }: { aId: string }) {
     run([{ op: 'setTransition', clipId: a.id, ...patch }], label);
   const cut = b.start;
   const hold = span ? Math.max(span.holdA, span.holdB) : 0;
+  const seamCount = videoSeams(view).length;
   return (
     <div data-testid="transition-panel">
       <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -122,6 +124,29 @@ export function TransitionPanel({ aId }: { aId: string }) {
             >
               Tirar transição
             </button>
+            {seamCount > 1 && (
+              <button
+                className="btn"
+                title="A mesma transição, com a mesma duração e direção, em todas as emendas dos vídeos (onde couber). Ctrl+Z desfaz tudo de uma vez."
+                onClick={() => {
+                  const ops: Op[] = [];
+                  let short = 0;
+                  for (const sm of videoSeams(view)) {
+                    const m = maxTransitionDuration(sm.a, sm.b);
+                    if (m < TRANSITION_MIN) {
+                      short++;
+                      continue;
+                    }
+                    ops.push({ op: 'setTransition', clipId: sm.a.id, type: tr.type, duration: Math.min(span?.duration ?? tr.duration, m), ...(tr.direction ? { direction: tr.direction } : {}) });
+                  }
+                  if (ops.length && run(ops, `${def.label} em todas as emendas`))
+                    showToast(`${def.label} em ${ops.length} emenda${ops.length > 1 ? 's' : ''}${short ? ` (${short} curta${short > 1 ? 's' : ''} demais ficou sem)` : ''}. Ctrl+Z desfaz.`);
+                }}
+                data-testid="tr-all"
+              >
+                Pôr em todas as emendas
+              </button>
+            )}
           </div>
         </div>
       ) : (

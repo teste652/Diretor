@@ -150,3 +150,16 @@ export function emojiError(v: unknown): string | null {
   if (/[a-z0-9]/i.test(v)) return 'emoji: mande o próprio emoji (ex.: "🔥"), não o nome dele.';
   return null;
 }
+
+/**
+ * Dividir uma legenda no instante `local` (Ctrl+D): o texto se parte na palavra cujo começo (no tempo do karaokê)
+ * fica mais perto do corte, com pelo menos uma palavra de cada lado. null: uma palavra só, não dá para partir.
+ */
+export function splitCaptionText(c: Pick<CaptionClip, 'text' | 'duration'>, local: number): [string, string] | null {
+  const words = captionWords(c.text);
+  if (words.length < 2) return null;
+  const times = karaokeTimes(c);
+  let best = 1;
+  for (let i = 1; i < words.length; i++) if (Math.abs(times[i] - local) < Math.abs(times[best] - local)) best = i;
+  return [words.slice(0, best).join(' '), words.slice(best).join(' ')];
+}

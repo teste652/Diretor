@@ -8,12 +8,13 @@ import { clipLocalTime, editorPropsForKind, keyframeGroups, type PropDef, propAt
 import { isMaskKind } from '../core/mask';
 import { MaskSection } from './MaskPanel';
 import { pages } from './pages';
-import { draftTime, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
-import { ColorField, NumberField, TextField, run } from './ui';
+import { draftTime, maskEdit, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
+import { ColorField, NumberField, TextField, run, showToast } from './ui';
 import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
 import { SegmentCurvePicker } from './CurvePicker';
 import { AnimationGallery } from './AnimationGallery';
+import { tipOnce } from './tips';
 
 const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Música', title: 'Título', caption: 'Legenda', image: 'Imagem', shape: 'Forma', camera: 'Câmera' };
 
@@ -26,7 +27,26 @@ export function Inspector() {
   const id = s.selection.clipIds[0];
   const c = id ? findClip(s.view, id) : undefined;
   if (!c && seam && seamAfter(s.view, seam)) return <TransitionPanel aId={seam} />;
-  if (!c) return <div className="empty">Escolha um clipe para editar.</div>;
+  if (!c)
+    return (
+      <div className="empty inspector-empty" data-testid="inspector-empty">
+        <p>Escolha um clipe para editar.</p>
+        <ul className="hint tips-list">
+          <li>
+            <kbd>T</kbd> abre os títulos prontos (nome e cargo, contador, chamada...)
+          </li>
+          <li>Botão direito num clipe mostra o que dá para fazer com ele</li>
+          <li>
+            <kbd>F</kbd> mostra a prévia em tela cheia
+          </li>
+          <li>
+            <kbd>?</kbd> mostra todos os atalhos
+          </li>
+        </ul>
+      </div>
+    );
+  if (c.kind === 'video' && s.view.media.find((m) => m.id === c.mediaId)?.hasAudio)
+    queueMicrotask(() => tipOnce('voz', 'Dica: na tela Áudio (Shift+3), a Voz recomendada limpa a voz num clique, e dá para cortar as respirações e pausas.'));
   const isDraft = s.draftInfo.clipIds.has(c.id);
   const set = (changes: Record<string, unknown>, label = 'Editar clipe') => run([{ op: 'updateClip', clipId: c.id, set: changes }], label);
   // Aparar pelo painel: mesmo comportamento das bordas na linha do tempo (limitado ao arquivo).
@@ -111,6 +131,27 @@ export function Inspector() {
           </div>
         </div>
       )}
+      {c.kind === 'video' && !c.freeze && !in3D(c) && (
+        <div className="field">
+          <label title="Um texto, uma imagem ou uma forma que anda junto com algo do vídeo (um produto, uma pessoa)">Seguir objeto</label>
+          <div className="row">
+            <span className="hint sum">{c.mask ? 'pela máscara, abaixo' : 'texto que anda junto'}</span>
+            <button
+              className="btn small"
+              title="Põe um quadro na prévia: arraste-o para cima do objeto e clique em Rastrear o objeto"
+              onClick={() => {
+                if (!c.mask && !run([{ op: 'setMask', clipId: c.id, template: 'rect' }], 'Máscara para seguir um objeto')) return;
+                maskEdit.set(c.id);
+                showToast('Arraste o quadro da prévia para cima do objeto e clique em “Rastrear o objeto”.', false, { ms: 7000, tip: true });
+                setTimeout(() => document.querySelector('[data-testid=track-box]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
+              }}
+              data-testid="open-follow"
+            >
+              {c.mask ? 'Ver' : 'Começar'}
+            </button>
+          </div>
+        </div>
+      )}
       {c.kind === 'video' && partnerOf(s.view, c) && (
         <div className="field">
           <label title="Transição na emenda com o vídeo seguinte (Dissolver, Empurrar, Chicote...)">Transição no fim</label>
@@ -166,16 +207,17 @@ export function Inspector() {
         </div>
       )}
 
+      {c.kind !== 'audio' && presetsFor(c).length > 0 && <PresetPicker clip={c} />}
+
       {isMaskKind(c.kind) && <MaskSection clip={c} time={t} />}
 
       <div className="section">
-        <h4>Animação · {local.toFixed(2)}s do clipe</h4>
+        <h4 title="Cada losango ◆ põe um ponto no tempo da agulha. Com dois pontos ou mais, o valor muda de um para o outro.">Animação à mão · {local.toFixed(2)}s do clipe</h4>
         {editorPropsForKind(c.kind).map((d) => (
           <PropRow key={d.name} clip={c} def={d} time={t} />
         ))}
         <Groups clip={c} />
         <SelectedKeyframe clip={c} />
-        {c.kind !== 'audio' && presetsFor(c).length > 0 && <PresetPicker clip={c} />}
       </div>
     </div>
   );
@@ -269,6 +311,22 @@ function StyleSection({ clip: c, set }: { clip: Extract<Clip, { kind: 'title' | 
           <button className="btn ghost small" onClick={() => setMore(!more)} data-testid="style-more">
             {more ? 'Menos' : 'Mais'}
           </button>
+        </div>
+      </div>
+      <div className="field">
+        <label title="Faz diferença com o texto em mais de uma linha">Alinhar</label>
+        <div className="row">
+          {(
+            [
+              ['left', 'à esquerda', 'Esq.'],
+              ['center', 'no centro', 'Centro'],
+              ['right', 'à direita', 'Dir.'],
+            ] as const
+          ).map(([a, label, ico]) => (
+            <button key={a} className={`btn small ${(st.align ?? 'center') === a ? 'on' : ''}`} title={`Alinhar ${label}`} onClick={() => style({ align: a }, `Alinhar ${label}`)} data-testid={`text-align-${a}`}>
+              {ico}
+            </button>
+          ))}
         </div>
       </div>
       {accentOn && (
@@ -434,8 +492,8 @@ function SelectedKeyframe({ clip: c }: { clip: Clip }) {
 
 function PresetPicker({ clip: c }: { clip: Clip }) {
   return (
-    <div style={{ marginTop: 12 }}>
-      <h4 style={{ margin: '0 0 6px', fontSize: 12, color: 'var(--muted)' }}>ANIMAÇÕES PRONTAS</h4>
+    <div className="section" data-testid="inspector-presets">
+      <h4 title="Um clique anima (entrada, saída ou o tempo todo). Depois dá para ajustar o tempo em Animação à mão.">Animar</h4>
       <AnimationGallery clip={c} />
     </div>
   );
