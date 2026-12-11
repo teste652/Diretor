@@ -90,10 +90,14 @@ export function TextField(props: { value: string; onCommit: (v: string) => void;
         if (edit.current) edit.current.cancelled = true;
         (e.target as HTMLElement).blur();
       }
-      if (e.key === 'Enter' && !props.multiline) (e.target as HTMLElement).blur();
+      // Enter aplica o texto também na caixa de várias linhas (Shift+Enter quebra a linha).
+      if (e.key === 'Enter' && (!props.multiline || !e.shiftKey)) {
+        e.preventDefault();
+        (e.target as HTMLElement).blur();
+      }
     },
   };
-  return props.multiline ? <textarea {...common} /> : <input {...common} />;
+  return props.multiline ? <textarea {...common} title="Enter aplica o texto; Shift+Enter quebra a linha" /> : <input {...common} />;
 }
 
 /** Cor: mostra ao arrastar no seletor, mas grava uma vez só, quando o seletor fecha. */

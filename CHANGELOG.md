@@ -20,6 +20,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Animar** (as animações prontas) subiu para logo abaixo do estilo no painel. **Seguir objeto** aparece no painel do vídeo.
   - **Chat:** pedidos de exemplo na conversa vazia, conforme o que está escolhido, e o que a IA acaba de mudar pisca na linha do tempo.
   - **Dicas de primeira vez** (uma vez só): o primeiro ponto de animação, a tela Motion 3D e a Voz recomendada. O painel vazio lembra T, F, ? e o botão direito.
+- **Nova conversa** no chat agora apaga a conversa antiga de verdade: some do painel e também do computador (a transcrição que o Claude Code ou o Codex guardavam). No Codex, só os arquivos daquela conversa saem; as conversas de outros lugares ficam.
+- A aba do Codex no chat não mostra mais "Reserva".
+- A legenda nova (botão Legenda) aparece no meio da tela, como o título. Arraste para outro lugar se quiser.
+- Clique duplo num título ou numa legenda da prévia edita o texto ali mesmo. **Enter** aplica, **Shift+Enter** quebra a linha e **Esc** cancela. No campo de texto de Propriedades, Enter também aplica na hora em vez de pular linha.
 - A timeline usa Montserrat, cores por tipo de clipe, miniaturas nos vídeos e contorno mais nítido na seleção. Os keyframes ficam no centro da altura dos clipes animados.
 - O botão **+** na miniatura de cada imagem ou vídeo adiciona a mídia à timeline em um clique. O clique na miniatura abre a prévia da mídia.
 - O botão de tela cheia na prévia e a tecla **F** ampliam a reprodução. Use a barra de tempo, os botões de salto de 10 segundos ou as setas. **Esc** ou **S** volta ao editor. O atalho para congelar um quadro agora é **Shift+F**.

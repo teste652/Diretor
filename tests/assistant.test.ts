@@ -8,7 +8,10 @@ import {
   claudeArgs,
   claudeInput,
   claudeShellEnv,
+  claudeChatDir,
   cliCandidates,
+  codexRolloutFiles,
+  forgetChatSessions,
   codexArgs,
   codexConfiguredModel,
   codexNative,
@@ -437,5 +440,69 @@ describe('Claude Code no Windows: Git Bash ou PowerShell', () => {
     for (const k of Object.keys(env)) if (k.toLowerCase() === 'claude_code_git_bash_path') delete env[k];
     const names = Object.keys(env).filter((k) => /^(programfiles|programw6432|localappdata)/i.test(k));
     expect(claudeShellEnv(env).CLAUDE_CODE_GIT_BASH_PATH?.toLowerCase(), `variáveis: ${names.join(', ')}`).toBe(found.toLowerCase());
+  });
+});
+
+describe('apagar a conversa antiga ("Nova conversa")', () => {
+  it('a pasta de transcrições do Claude Code vem do caminho do chat, com tudo que não é letra ou número virando "-"', () => {
+    expect(claudeChatDir('C:\\Users\\Ana Lu\\AppData\\Roaming\\Diretor\\ia', { USERPROFILE: 'C:\\Users\\Ana Lu' })).toBe(
+      join('C:\\Users\\Ana Lu', '.claude', 'projects', 'C--Users-Ana-Lu-AppData-Roaming-Diretor-ia'),
+    );
+    expect(claudeChatDir('/casa/.config/Diretor/ia', { HOME: '/casa' })).toBe(join('/casa', '.claude', 'projects', '-casa--config-Diretor-ia'));
+    expect(claudeChatDir('/casa/ia', { HOME: '/casa', CLAUDE_CONFIG_DIR: '/outro/claude' })).toBe(join('/outro/claude', 'projects', '-casa-ia'));
+  });
+
+  it('acha os rollouts do Codex pelas pastas de data, só os das conversas pedidas', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'diretor-codex-'));
+    try {
+      const day = join(dir, 'sessions', '2026', '12', '10');
+      mkdirSync(day, { recursive: true });
+      const mine = join(day, 'rollout-2026-12-10T21-00-00-11111111-2222-3333-4444-555555555555.jsonl');
+      const other = join(day, 'rollout-2026-12-10T22-00-00-99999999-8888-7777-6666-555555555555.jsonl');
+      writeFileSync(mine, '{}');
+      writeFileSync(other, '{}');
+      expect(codexRolloutFiles(join(dir, 'sessions'), ['11111111-2222-3333-4444-555555555555'])).toEqual([mine]);
+      expect(codexRolloutFiles(join(dir, 'sessions'), [])).toEqual([]);
+      expect(codexRolloutFiles(join(dir, 'nao-existe'), ['11111111-2222-3333-4444-555555555555'])).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('Claude: apaga a pasta inteira de transcrições do chat, sem tocar nas de outras pastas', () => {
+    const config = mkdtempSync(join(tmpdir(), 'diretor-claude-'));
+    try {
+      const cwd = '/dados/Diretor/ia';
+      const chatDir = join(config, 'projects', '-dados-Diretor-ia');
+      const otherDir = join(config, 'projects', '-casa-meu-projeto');
+      mkdirSync(chatDir, { recursive: true });
+      mkdirSync(otherDir, { recursive: true });
+      writeFileSync(join(chatDir, 'a.jsonl'), '{}');
+      writeFileSync(join(otherDir, 'b.jsonl'), '{}');
+      expect(forgetChatSessions('claude', [], cwd, { CLAUDE_CONFIG_DIR: config })).toBe(true);
+      expect(existsSync(chatDir)).toBe(false);
+      expect(existsSync(join(otherDir, 'b.jsonl'))).toBe(true);
+      // Sem nada para apagar (conversa que nunca respondeu): continua dando certo.
+      expect(forgetChatSessions('claude', [], cwd, { CLAUDE_CONFIG_DIR: config })).toBe(true);
+    } finally {
+      rmSync(config, { recursive: true, force: true });
+    }
+  });
+
+  it('Codex: apaga só os rollouts da conversa, pelos ids', () => {
+    const home = mkdtempSync(join(tmpdir(), 'diretor-codex-home-'));
+    try {
+      const day = join(home, 'sessions', '2026', '12', '10');
+      mkdirSync(day, { recursive: true });
+      const mine = join(day, 'rollout-2026-12-10T21-00-00-11111111-2222-3333-4444-555555555555.jsonl');
+      const other = join(day, 'rollout-2026-12-10T22-00-00-99999999-8888-7777-6666-555555555555.jsonl');
+      writeFileSync(mine, '{}');
+      writeFileSync(other, '{}');
+      expect(forgetChatSessions('codex', ['11111111-2222-3333-4444-555555555555'], '/qualquer', { CODEX_HOME: home })).toBe(true);
+      expect(existsSync(mine)).toBe(false);
+      expect(existsSync(other)).toBe(true);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

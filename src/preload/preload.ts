@@ -97,6 +97,8 @@ const api = {
     effort?: Effort;
   }): Promise<{ ok?: boolean; path?: string; error?: string }> => ipcRenderer.invoke('ai:send', msg),
   aiStop: (id: string): Promise<void> => ipcRenderer.invoke('ai:stop', id),
+  /** "Nova conversa": apaga do computador as transcrições da conversa antiga (Claude Code ou Codex). */
+  aiForget: (o: { kind: AiKind; sessionIds: string[] }): Promise<void> => ipcRenderer.invoke('ai:forget', o),
   aiTerminal: (kind: AiKind, action: TerminalAction): Promise<{ ok?: boolean; error?: string }> => ipcRenderer.invoke('ai:terminal', { kind, action }),
   onAiEvent: (fn: (msg: { id: string; ev: AiEvent }) => void) => {
     const h = (_e: unknown, msg: { id: string; ev: AiEvent }) => fn(msg);

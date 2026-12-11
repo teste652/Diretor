@@ -116,7 +116,19 @@ const appEnv = Object.fromEntries(Object.entries({ ...process.env, ...profileEnv
 const iaLog = join(out, 'ia-simulada.jsonl');
 const iaFake = resolve('scripts', 'ia-simulada.mjs');
 const vozSimulada = 'adiciona um título bem grande escrito OLÁ';
-Object.assign(appEnv, { DIRETOR_BRIDGE_FILE: bridgeFile, DIRETOR_USER_DATA: join(out, 'perfil-electron'), DIRETOR_CLAUDE_CLI: iaFake, DIRETOR_CODEX_CLI: iaFake, DIRETOR_IA_LOG: iaLog, DIRETOR_STT_SIMULADO: vozSimulada });
+// As pastas onde o Claude Code e o Codex guardam as conversas: aqui, de mentira ("Nova conversa" apaga nelas).
+const claudeConfigDir = join(profile, 'claude-code');
+const codexHome = join(profile, 'codex');
+Object.assign(appEnv, {
+  DIRETOR_BRIDGE_FILE: bridgeFile,
+  DIRETOR_USER_DATA: join(out, 'perfil-electron'),
+  DIRETOR_CLAUDE_CLI: iaFake,
+  DIRETOR_CODEX_CLI: iaFake,
+  DIRETOR_IA_LOG: iaLog,
+  DIRETOR_STT_SIMULADO: vozSimulada,
+  CLAUDE_CONFIG_DIR: claudeConfigDir,
+  CODEX_HOME: codexHome,
+});
 writeSttFixture(appEnv.DIRETOR_USER_DATA);
 if (installed) delete appEnv.DIRETOR_FFMPEG; // o app instalado tem de usar o ffmpeg que vem com ele
 const app = await _electron.launch({
@@ -357,6 +369,12 @@ check(
 // Legenda manual e título
 await ev(() => window.__diretor.playback.seek(0.5));
 await page.click('[data-testid=add-caption]');
+const capCentered = await ev(() => {
+  const p = window.__diretor.session.project;
+  const cap = p.clips.find((c) => c.kind === 'caption');
+  return { y: cap.props.y?.value, h: p.settings.height };
+});
+check('a legenda nova nasce no meio da tela', capCentered.y === -Math.round(capCentered.h * 0.4), JSON.stringify(capCentered));
 await ev(() => {
   const s = window.__diretor.session;
   const cap = s.project.clips.find((c) => c.kind === 'caption');
@@ -365,6 +383,74 @@ await ev(() => {
   s.setSelection({ clipIds: ['ttl_e2e'] });
 });
 check('legenda manual e título', await ev(() => window.__diretor.session.project.clips.length === 3));
+
+// Propriedades: Enter aplica o texto na hora (não pula linha); Shift+Enter quebra a linha.
+const ttlText = () => ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'ttl_e2e').text);
+await page.fill('[data-testid=clip-text]', 'TEXTO NOVO');
+await page.press('[data-testid=clip-text]', 'Enter');
+const enterApplied = await ev(() => ({
+  text: window.__diretor.session.project.clips.find((c) => c.id === 'ttl_e2e').text,
+  focused: document.activeElement?.getAttribute('data-testid') === 'clip-text',
+  label: window.__diretor.session.past.at(-1)?.label,
+}));
+await page.focus('[data-testid=clip-text]');
+await page.press('[data-testid=clip-text]', 'End');
+await page.press('[data-testid=clip-text]', 'Shift+Enter');
+await page.keyboard.type('2');
+const shiftEnter = await ev(() => ({ value: document.querySelector('[data-testid=clip-text]').value, focused: document.activeElement?.getAttribute('data-testid') === 'clip-text' }));
+await page.press('[data-testid=clip-text]', 'Escape');
+await ev(() => window.__diretor.session.undo());
+const ttlRestored = await ttlText();
+check(
+  'Propriedades: Enter aplica o texto na hora e Shift+Enter quebra a linha',
+  enterApplied.text === 'TEXTO NOVO' && !enterApplied.focused && enterApplied.label === 'Editar texto' && shiftEnter.value === 'TEXTO NOVO\n2' && shiftEnter.focused && ttlRestored === 'EM MOVIMENTO',
+  JSON.stringify({ enterApplied, shiftEnter, ttlRestored }),
+);
+
+// Clique duplo no texto da prévia: edita ali mesmo. Enter aplica; Esc cancela.
+await ev(() => window.__diretor.playback.seek(3.8));
+await settled();
+const inlineCanvas = await page.locator('[data-testid=preview-canvas]').boundingBox();
+const inlineAt = { x: inlineCanvas.x + inlineCanvas.width / 2, y: inlineCanvas.y + inlineCanvas.height / 2 };
+await page.mouse.dblclick(inlineAt.x, inlineAt.y);
+const inlineOpen = await page
+  .waitForSelector('[data-testid=preview-text-edit]', { timeout: 3000 })
+  .then(() => true)
+  .catch(() => false);
+const inlineValue = inlineOpen ? await page.inputValue('[data-testid=preview-text-edit]') : null;
+await shot('3b-texto-na-previa');
+if (inlineOpen) {
+  await page.fill('[data-testid=preview-text-edit]', 'NA PRÉVIA');
+  await page.press('[data-testid=preview-text-edit]', 'Enter');
+}
+const inlineApplied = await ev(() => ({
+  text: window.__diretor.session.project.clips.find((c) => c.id === 'ttl_e2e').text,
+  open: !!document.querySelector('[data-testid=preview-text-edit]'),
+  sel: window.__diretor.session.selection.clipIds.join(),
+  label: window.__diretor.session.past.at(-1)?.label,
+}));
+await page.mouse.dblclick(inlineAt.x, inlineAt.y);
+const inlineReopened = await page
+  .waitForSelector('[data-testid=preview-text-edit]', { timeout: 3000 })
+  .then(() => true)
+  .catch(() => false);
+if (inlineReopened) {
+  await page.fill('[data-testid=preview-text-edit]', 'NÃO VALE');
+  await page.press('[data-testid=preview-text-edit]', 'Escape');
+}
+const inlineCancelled = await ev(() => ({ text: window.__diretor.session.project.clips.find((c) => c.id === 'ttl_e2e').text, open: !!document.querySelector('[data-testid=preview-text-edit]') }));
+await ev(() => window.__diretor.session.undo());
+const inlineRestored = await ttlText();
+check(
+  'clique duplo no título da prévia: edita ali mesmo, Enter aplica e Esc cancela',
+  inlineOpen && inlineValue === 'EM MOVIMENTO' && inlineApplied.text === 'NA PRÉVIA' && !inlineApplied.open && inlineApplied.sel === 'ttl_e2e' && inlineApplied.label === 'Editar texto' &&
+    inlineReopened && inlineCancelled.text === 'NA PRÉVIA' && !inlineCancelled.open && inlineRestored === 'EM MOVIMENTO',
+  JSON.stringify({ inlineOpen, inlineValue, inlineApplied, inlineReopened, inlineCancelled, inlineRestored }),
+);
+await ev(() => {
+  window.__diretor.session.setSelection({ clipIds: ['ttl_e2e'] });
+  window.__diretor.playback.seek(0.5);
+});
 
 // 2. Claude Desktop (simulado por um cliente MCP real) propõe a animação. Ele inicia o servidor
 // exatamente como o botão Conectar gravou (o executável do Diretor rodando como Node).
@@ -1009,7 +1095,46 @@ check(
 );
 await discardOpen();
 await page.selectOption('[data-testid=ai-effort]', 'auto');
+
+// Nova conversa: a antiga é apagada de verdade, também do computador. Codex: só os arquivos desta
+// conversa (a pasta dele tem conversas de outros lugares). Claude Code: a pasta das conversas do chat.
+const waitGone = async (files) => {
+  for (let i = 0; i < 50 && files.some((f) => existsSync(f)); i++) await page.waitForTimeout(100);
+  return files.every((f) => !existsSync(f));
+};
+const savedChat = (k) => ev((kk) => JSON.parse(localStorage.getItem('diretor.chat') ?? 'null')?.[kk] ?? null, k);
+const cxIds = (await savedChat('codex'))?.sessionIds ?? [];
+const cxDay = join(codexHome, 'sessions', '2026', '12', '10');
+mkdirSync(cxDay, { recursive: true });
+const cxMine = cxIds.map((id) => join(cxDay, `rollout-2026-12-10T21-00-00-${id}.jsonl`));
+const cxOther = join(cxDay, 'rollout-2026-12-10T22-00-00-0b5e0c3a-0000-4000-8000-outra0conversa.jsonl');
+for (const f of [...cxMine, cxOther]) writeFileSync(f, '{}\n');
+await page.click('[data-testid=ai-new]');
+const cxGone = await waitGone(cxMine);
+const cxAfter = await savedChat('codex');
+check(
+  'Nova conversa (Codex): apaga a conversa do painel e o arquivo dela no computador, sem tocar nas outras',
+  cxIds.length > 0 && cxGone && existsSync(cxOther) && cxAfter?.entries?.length === 0 && !cxAfter?.sessionId && !(await page.$('[data-testid=ai-new]')),
+  JSON.stringify({ ids: cxIds, apagou: cxGone, outra: existsSync(cxOther), depois: cxAfter }),
+);
 await page.click('[data-testid=ai-tab-claude]');
+const clIds = (await savedChat('claude'))?.sessionIds ?? [];
+const clDir = join(claudeConfigDir, 'projects', join(appEnv.DIRETOR_USER_DATA, 'ia').replace(/[^a-zA-Z0-9]/g, '-'));
+const clOtherDir = join(claudeConfigDir, 'projects', '-outro-projeto');
+mkdirSync(clDir, { recursive: true });
+mkdirSync(clOtherDir, { recursive: true });
+for (const id of clIds) writeFileSync(join(clDir, `${id}.jsonl`), '{}\n');
+writeFileSync(join(clOtherDir, 'outra.jsonl'), '{}\n');
+await page.click('[data-testid=ai-new]');
+const clGone = await waitGone([clDir]);
+const clAfter = await savedChat('claude');
+check(
+  'Nova conversa (Claude): apaga a conversa do painel e as transcrições do chat no computador, sem tocar nas de outras pastas',
+  clIds.length > 0 && clGone && existsSync(join(clOtherDir, 'outra.jsonl')) && clAfter?.entries?.length === 0 && !clAfter?.sessionId,
+  JSON.stringify({ ids: clIds, apagou: clGone, depois: clAfter }),
+);
+const tabLabels = await ev(() => [...document.querySelectorAll('.assist-tabs .tab')].map((b) => b.textContent.trim()));
+check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify(tabLabels) === JSON.stringify(['Claude', 'Codex']), JSON.stringify(tabLabels));
 
 // ---------- Entrega 1: dividir e apagar trecho ----------
 const freshProject = (name) =>

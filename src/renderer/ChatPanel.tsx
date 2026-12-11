@@ -182,14 +182,13 @@ export function ChatPanel() {
         {(['claude', 'codex'] as AiKind[]).map((k) => (
           <button key={k} className={`tab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)} data-testid={`ai-tab-${k}`}>
             {k === 'claude' ? Icon.chat : Icon.code} {AI_LABEL[k]}
-            {k === 'codex' && <span className="tab-sub"> · Reserva</span>}
           </button>
         ))}
       </div>
       <div className="status">
         <span data-testid="ai-status">{statusText}</span>
         {convo.entries.length > 0 && (
-          <button className="btn ghost small" style={{ marginLeft: 'auto' }} onClick={() => chat.reset(tab)} title="Começa uma conversa nova (a IA esquece o que foi dito; o projeto continua igual)" data-testid="ai-new">
+          <button className="btn ghost small" style={{ marginLeft: 'auto' }} onClick={() => chat.reset(tab)} title="Começa uma conversa nova e apaga a antiga do computador (o projeto continua igual)" data-testid="ai-new">
             {Icon.newChat} Nova conversa
           </button>
         )}

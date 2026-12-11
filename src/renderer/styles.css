@@ -104,6 +104,8 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; border-radius: 12px; background: #0b0c0e; overflow: hidden; }
 .stage canvas { display: block; border-radius: 6px; }
 .sel-box { position: absolute; border: 1.5px solid var(--accent); border-radius: 4px; pointer-events: none; }
+/* Editor de texto por cima da prévia (clique duplo num título ou legenda). */
+textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize: none; font-size: 15px; line-height: 1.35; border-color: var(--accent); background: rgba(27, 30, 35, 0.92); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35); }
 .sel-box.draft { border-style: dashed; }
 .sel-box::before, .sel-box::after { content: ''; position: absolute; width: 8px; height: 8px; background: var(--accent); border-radius: 2px; }
 .sel-box::before { left: -5px; top: -5px; }
@@ -156,7 +158,6 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .composer input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; padding: 0 6px; }
 .btn.small { height: 26px; padding: 0 9px; font-size: 12px; gap: 5px; }
 .assist-tabs .tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-.assist-tabs .tab .tab-sub { font-weight: 500; font-size: 12px; opacity: 0.75; margin-left: -4px; }
 .status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-panel.dragging { outline: 2px dashed var(--accent); outline-offset: -4px; }
 .bubble { font-size: 13px; line-height: 1.45; padding: 8px 11px; border-radius: 12px; max-width: 92%; user-select: text; overflow-wrap: anywhere; }
