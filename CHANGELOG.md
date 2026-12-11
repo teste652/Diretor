@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **IA com motion design de verdade.** Ferramentas novas para a IA (e para quem edita): texto numa linha só (letreiros), espaço entre letras, altura da linha, brilho neon, título de duas cores (palavras destacadas), formas com degradê, contorno, vazadas e desfoque (luzes suaves no fundo). Animações novas: **Correr** ←→↑↓ (letreiro sem parar), **Atravessar** ↑↓ e **Piscar**. Modelos novos na galeria do Título: **Palavra por palavra** (tipografia cinética) e **Letreiro** (fileiras ou colunas de texto correndo em sentidos opostos). A IA recebeu uma receita de motion design (camadas, paleta, ritmo, entradas escalonadas) e a referência visual aceita até 4 quadros e 60 camadas.
 - **Player da prévia com os botões no meio:** tocar/pausar fica no centro, maior, com **voltar 10 s** e **avançar 10 s** dos lados (e início e fim nas pontas). O tempo fica à esquerda e as ferramentas da prévia à direita.
 - **A linha do tempo rola sozinha** quando você arrasta até a borda: na seleção com o mouse, no trecho marcado (Shift+arrastar na régua), ao mover um clipe ou ao puxar a borda dele. Quanto mais perto da borda, mais rápido.
 - **Clicar numa etapa da proposta da IA** (no modo rascunho, com Aceitar/Descartar) leva a prévia até o trecho dela e escolhe os clipes que ela mexe. Cada etapa mostra onde começa (ex.: 0:40).

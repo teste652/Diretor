@@ -111,6 +111,14 @@ export interface TextStyle {
   caps?: boolean;
   /** Cor de destaque: as palavras destacadas e, no karaokê, a caixa da palavra da vez. */
   accent?: string;
+  /** false: o texto fica numa linha só, mesmo maior que o quadro (letreiro, fileira de texto correndo). */
+  wrap?: boolean;
+  /** Espaço entre as letras (px do projeto; negativo aperta). */
+  letterSpacing?: number;
+  /** Altura da linha em relação à letra (padrão 1,2; 0,85 = linhas coladas, como em pôster). */
+  lineHeight?: number;
+  /** Brilho (neon) em volta das letras, nesta cor; vazio ou sem = sem brilho. */
+  glow?: string;
 }
 
 /**
@@ -223,6 +231,8 @@ export interface TitleClip extends ClipBase, Layer3DFields {
    * só (o nome de um "nome e cargo" continua alinhado com a faixa). No 3D, o texto volta a ficar centrado no ponto.
    */
   anchor?: TextAnchor;
+  /** Palavras na cor de destaque (style.accent), pela posição no texto (0 = a primeira): título de duas cores. */
+  emphasis?: number[];
 }
 
 /** Contador do título: casas depois da vírgula (0 a 3). */
@@ -268,6 +278,19 @@ export interface ShapeSpec {
   /** Raio dos cantos do retângulo (px). */
   radius: number;
   color: string;
+  /** Degradê: a segunda cor (sem: cor sólida). */
+  color2?: string;
+  /** Direção do degradê em graus (0 = da esquerda para a direita, 90 = de cima para baixo). */
+  angle?: number;
+  /** Degradê "radial": do meio para fora (color no meio, color2 na borda). */
+  radial?: boolean;
+  /** Só o contorno (cor e espessura em px): um anel, uma moldura. Sem cor de dentro quando hollow. */
+  stroke?: string;
+  strokeWidth?: number;
+  /** true: sem preenchimento (fica só o contorno). */
+  hollow?: boolean;
+  /** Desfoque (px do projeto): bolas de luz suaves no fundo, brilhos. */
+  blur?: number;
 }
 
 export interface ShapeClip extends ClipBase, Layer3DFields {
@@ -525,6 +548,9 @@ export const linToDb = (v: number) => (v > 0 ? clampDb(20 * Math.log10(v)) : GAI
 const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 const str = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallback);
 
+const titleEmphasis = (v: unknown): number[] =>
+  Array.isArray(v) ? [...new Set<number>(v.filter((i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < 500))].sort((a, b) => a - b) : [];
+
 function normalizeStyle(raw: unknown, base: TextStyle): TextStyle {
   const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof TextStyle, unknown>>;
   const align = s.align === 'left' || s.align === 'right' || s.align === 'center' ? s.align : base.align;
@@ -546,6 +572,11 @@ function normalizeStyle(raw: unknown, base: TextStyle): TextStyle {
   }
   if (has('caps') || base.caps !== undefined) out.caps = typeof s.caps === 'boolean' ? s.caps : base.caps === true;
   if (has('accent') || base.accent !== undefined) out.accent = has('accent') ? str(s.accent, '') : (base.accent ?? '');
+  // Tipografia de motion (linha só, espaço entre letras, altura da linha e brilho): só quando usados.
+  if (s.wrap === false) out.wrap = false;
+  if (has('letterSpacing')) out.letterSpacing = Math.min(200, Math.max(-50, num(s.letterSpacing, 0)));
+  if (has('lineHeight')) out.lineHeight = Math.min(3, Math.max(0.6, num(s.lineHeight, 1.2)));
+  if (has('glow')) out.glow = str(s.glow, '');
   return out;
 }
 
@@ -732,6 +763,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...l3d,
       ...(solid ? { solid } : {}),
       ...(counter ? { counter } : {}),
+      ...(titleEmphasis(c.emphasis).length ? { emphasis: titleEmphasis(c.emphasis) } : {}),
       ...(anchor ? { anchor } : {}),
     } satisfies TitleClip;
   }
@@ -825,6 +857,12 @@ export function normalizeShape(raw: unknown): ShapeSpec {
     height,
     radius: Math.min(Math.min(width, height) / 2, Math.max(0, num(r.radius, DEFAULT_SHAPE.radius))),
     color: str(r.color, DEFAULT_SHAPE.color) || DEFAULT_SHAPE.color,
+    // Degradê, contorno e desfoque: só quando usados (uma forma antiga fica igual). "" tira.
+    ...(str(r.color2, '') ? { color2: str(r.color2, ''), angle: Math.max(-360, Math.min(360, num(r.angle, 90))) } : {}),
+    ...(str(r.color2, '') && r.radial === true ? { radial: true } : {}),
+    ...(str(r.stroke, '') && num(r.strokeWidth, 8) > 0 ? { stroke: str(r.stroke, ''), strokeWidth: Math.min(200, num(r.strokeWidth, 8)) } : {}),
+    ...(r.hollow === true ? { hollow: true } : {}),
+    ...(num(r.blur, 0) > 0 ? { blur: Math.min(400, num(r.blur, 0)) } : {}),
   };
 }
 

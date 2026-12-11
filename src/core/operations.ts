@@ -155,6 +155,13 @@ export type AnimationPreset =
   | 'zoomOut'
   | 'crossRight'
   | 'crossLeft'
+  | 'crossUp'
+  | 'crossDown'
+  | 'driftLeft'
+  | 'driftRight'
+  | 'driftUp'
+  | 'driftDown'
+  | 'blink'
   | 'pulse'
   | 'float'
   | 'shake'
@@ -218,6 +225,14 @@ export const ANIMATION_PRESETS: AnimationPresetDef[] = [
   { name: 'zoomOut', label: 'Crescer e sumir', kind: 'out', dur: 0.5, ease: 'easeIn', hint: 'Cresce e some, como se viesse para a câmera.' },
   { name: 'crossRight', label: 'Atravessar →', kind: 'span', ease: 'linear', hint: 'Entra pela esquerda e sai pela direita, no trecho todo.' },
   { name: 'crossLeft', label: 'Atravessar ←', kind: 'span', ease: 'linear', hint: 'Entra pela direita e sai pela esquerda, no trecho todo.' },
+  { name: 'crossUp', label: 'Atravessar ↑', kind: 'span', ease: 'linear', hint: 'Entra por baixo e sai por cima, no trecho todo.' },
+  { name: 'crossDown', label: 'Atravessar ↓', kind: 'span', ease: 'linear', hint: 'Entra por cima e sai por baixo, no trecho todo.' },
+  // Letreiro: a camada anda devagar e sem parar no trecho todo (fileiras de texto correndo, faixas, fundos).
+  { name: 'driftLeft', label: 'Correr ←', kind: 'span', ease: 'linear', hint: 'Anda devagar para a esquerda, sem parar (letreiro).' },
+  { name: 'driftRight', label: 'Correr →', kind: 'span', ease: 'linear', hint: 'Anda devagar para a direita, sem parar (letreiro).' },
+  { name: 'driftUp', label: 'Correr ↑', kind: 'span', ease: 'linear', hint: 'Sobe devagar, sem parar (coluna de texto correndo).' },
+  { name: 'driftDown', label: 'Correr ↓', kind: 'span', ease: 'linear', hint: 'Desce devagar, sem parar (coluna de texto correndo).' },
+  { name: 'blink', label: 'Piscar', kind: 'span', dur: 0.8, ease: 'hold', hint: 'Pisca (some e volta) rápido, como um alerta.' },
   { name: 'pulse', label: 'Pulsar', kind: 'span', ease: 'easeInOut', between: true, hint: 'Cresce e volta, sem parar, entre a entrada e a saída.' },
   { name: 'float', label: 'Flutuar', kind: 'span', ease: 'easeInOut', between: true, hint: 'Sobe e desce devagar, entre a entrada e a saída.' },
   { name: 'shake', label: 'Tremer', kind: 'span', dur: 0.5, ease: 'easeInOut', hint: 'Treme para os lados por meio segundo.' },
@@ -453,13 +468,13 @@ const speedDuration = (c: Clip, sp: number): number => round((c.duration * speed
 const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
-const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent'];
+const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
 const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'emphasis', 'emoji', 'counter', 'anchor'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'counter', 'anchor'];
 const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'emphasis', 'emoji', 'counter', 'anchor'];
 const MASK_KEYS = ['shape', 'invert'];
-const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color'];
+const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur'];
 const SOLID_KEYS = ['depth', 'bevel', 'material'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
@@ -495,7 +510,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   insertClip: ['clip'],
   pasteEffects: ['clipId', 'from'],
   styleCaptions: ['clipIds', 'preset', 'style'],
-  addTemplate: ['template', 'at', 'id', 'text', 'text2', 'from', 'to', 'decimals', 'accent', 'duration'],
+  addTemplate: ['template', 'at', 'id', 'text', 'text2', 'from', 'to', 'decimals', 'accent', 'duration', 'vertical'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'curve', 'group'],
 };
 
@@ -571,12 +586,17 @@ function validateStyle(style: unknown, push: (code: OpError['code'], m: string) 
   if (s.strokeWidth !== undefined && (!isNum(s.strokeWidth) || s.strokeWidth < 0 || s.strokeWidth > STROKE_MAX)) push('out_of_range', `style.strokeWidth (espessura do contorno) vai de 0 a ${STROKE_MAX} px.`);
   if (s.caps !== undefined && typeof s.caps !== 'boolean') push('invalid_param', 'style.caps (caixa alta) deve ser true ou false.');
   if (s.accent !== undefined && (!isStr(s.accent) || (s.accent !== '' && !COLOR_RE.test(s.accent.trim())))) push('invalid_param', 'style.accent (cor de destaque) deve ser uma cor CSS ou "".');
+  if (s.wrap !== undefined && typeof s.wrap !== 'boolean') push('invalid_param', 'style.wrap deve ser true ou false (false = uma linha só).');
+  if (s.letterSpacing !== undefined && (!isNum(s.letterSpacing) || s.letterSpacing < -50 || s.letterSpacing > 200)) push('out_of_range', 'style.letterSpacing vai de −50 a 200 px.');
+  if (s.lineHeight !== undefined && (!isNum(s.lineHeight) || s.lineHeight < 0.6 || s.lineHeight > 3)) push('out_of_range', 'style.lineHeight vai de 0,6 a 3.');
+  if (s.glow !== undefined && (!isStr(s.glow) || (s.glow !== '' && !COLOR_RE.test(s.glow.trim())))) push('invalid_param', 'style.glow (brilho) deve ser uma cor CSS ou "".');
 }
 
 /** Palavras destacadas e emoji de uma legenda nova ou mudada. */
 function validateCaptionExtras(kind: ClipKind, f: { emphasis?: unknown; emoji?: unknown }, push: (code: OpError['code'], m: string) => void): void {
   if (f.emphasis === undefined && f.emoji === undefined) return;
-  if (kind !== 'caption') return push('invalid_param', 'emphasis e emoji valem só para legenda.');
+  if (kind === 'title' && f.emoji !== undefined) return push('invalid_param', 'emoji vale só para legenda.');
+  if (kind !== 'caption' && kind !== 'title') return push('invalid_param', 'emphasis vale para legenda e título; emoji, só para legenda.');
   if (f.emphasis !== undefined && (!Array.isArray(f.emphasis) || f.emphasis.length > 100 || !f.emphasis.every((i) => Number.isInteger(i) && i >= 0 && i < 500)))
     push('invalid_param', 'emphasis: lista com a posição das palavras destacadas (0 = a primeira), ex.: [2].');
   if (f.emoji !== undefined) {
@@ -608,6 +628,12 @@ function validateShape(v: unknown, push: (code: OpError['code'], m: string) => v
     if (sh[k] !== undefined && (!isNum(sh[k]) || (sh[k] as number) < 1 || (sh[k] as number) > SHAPE_SIZE_MAX)) push('out_of_range', `shape.${k} vai de 1 a ${SHAPE_SIZE_MAX} px.`);
   if (sh.radius !== undefined && (!isNum(sh.radius) || sh.radius < 0 || sh.radius > SHAPE_SIZE_MAX / 2)) push('out_of_range', 'shape.radius (cantos) vai de 0 a metade do menor lado.');
   if (sh.color !== undefined && (!isStr(sh.color) || !COLOR_RE.test(sh.color.trim()))) push('invalid_param', 'shape.color deve ser uma cor CSS (ex.: #7cc4ff).');
+  for (const k of ['color2', 'stroke'] as const)
+    if (sh[k] !== undefined && (!isStr(sh[k]) || (sh[k] !== '' && !COLOR_RE.test((sh[k] as string).trim())))) push('invalid_param', `shape.${k} deve ser uma cor CSS ou "" (tira).`);
+  if (sh.angle !== undefined && (!isNum(sh.angle) || sh.angle < -360 || sh.angle > 360)) push('out_of_range', 'shape.angle (direção do degradê) vai de −360 a 360 graus.');
+  if (sh.strokeWidth !== undefined && (!isNum(sh.strokeWidth) || sh.strokeWidth < 0 || sh.strokeWidth > 200)) push('out_of_range', 'shape.strokeWidth (contorno) vai de 0 a 200 px.');
+  if (sh.blur !== undefined && (!isNum(sh.blur) || sh.blur < 0 || sh.blur > 400)) push('out_of_range', 'shape.blur (desfoque) vai de 0 a 400 px.');
+  for (const k of ['radial', 'hollow'] as const) if (sh[k] !== undefined && typeof sh[k] !== 'boolean') push('invalid_param', `shape.${k} deve ser true ou false.`);
 }
 
 function validateSolid(v: unknown, push: (code: OpError['code'], m: string) => void): void {
@@ -1005,7 +1031,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (!e.length) {
           const r = animateRange(c, o);
           if (r.duration <= 0 || r.start < -EPS || r.end > c.duration + EPS)
-            push('out_of_range', `A animação precisa caber no clipe (0 a ${c.duration.toFixed(3)}s).`);
+            push('out_of_range', `A animação precisa caber no clipe (0 a ${c.duration.toFixed(3)}s, contados do início do clipe: start é relativo ao clipe).`);
         }
         checkEase(o.ease, o.curve);
         checkGroup(o.group, false);
@@ -1268,6 +1294,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       for (const k of ['from', 'to'] as const) if (o[k] !== undefined && (!isNum(o[k]) || Math.abs(o[k]!) > 1e9)) push('out_of_range', `${k} deve ser um número (até 1 bilhão).`);
       if (o.decimals !== undefined && (!Number.isInteger(o.decimals) || o.decimals < 0 || o.decimals > COUNTER_DECIMALS_MAX)) push('out_of_range', `decimals vai de 0 a ${COUNTER_DECIMALS_MAX}.`);
       if (o.accent !== undefined && (!isStr(o.accent) || !COLOR_RE.test(o.accent.trim()))) push('invalid_param', 'accent deve ser uma cor CSS (ex.: #ffd400).');
+      if (o.vertical !== undefined && (typeof o.vertical !== 'boolean' || def.id !== 'letreiro')) push('invalid_param', 'vertical (true ou false) vale só para o letreiro.');
       if (o.id !== undefined) {
         if (!isStr(o.id) || !o.id.trim() || o.id.length > 100) push('invalid_param', 'id deve ser um texto.');
         else for (const id of Object.values(templateIds(o.id))) if (findClip(p, id)) push('invalid_param', `Já existe um clipe "${id}".`);
@@ -1652,6 +1679,34 @@ export function expandOp(p: Project, o: Op): Op[] {
       kf('x', start, bx + W, easeIn);
       kf('x', end, bx - W, 'linear');
       break;
+    case 'crossUp':
+      kf('y', start, by + H, easeIn);
+      kf('y', end, by - H, 'linear');
+      break;
+    case 'crossDown':
+      kf('y', start, by - H, easeIn);
+      kf('y', end, by + H, 'linear');
+      break;
+    // Letreiro: uns 120 px por segundo a partir de onde a camada está (o texto longo continua cobrindo o quadro).
+    case 'driftLeft':
+    case 'driftRight':
+    case 'driftUp':
+    case 'driftDown': {
+      const dist = Math.min(4000, 120 * (end - start));
+      const horiz = o.preset === 'driftLeft' || o.preset === 'driftRight';
+      const sign = o.preset === 'driftLeft' || o.preset === 'driftUp' ? -1 : 1;
+      const prop = horiz ? 'x' : 'y';
+      const b0 = horiz ? bx : by;
+      kf(prop, start, b0 - (sign * dist) / 2, 'linear');
+      kf(prop, end, b0 + (sign * dist) / 2, 'linear');
+      break;
+    }
+    case 'blink': {
+      // Some e volta a cada 0,1 s (no máximo 60 piscadas), e termina visível.
+      const n = Math.max(2, Math.min(120, Math.round((end - start) / 0.1)));
+      for (let j = 0; j <= n; j++) kf('opacity', start + ((end - start) * j) / n, j === n || j % 2 === 0 ? bo : 0, j === n ? 'linear' : 'hold');
+      break;
+    }
     case 'pulse':
       wave('scale', bs, [bs * 1.07, bs], 0.8, easeIn);
       break;
@@ -1881,6 +1936,7 @@ function applyPrimitive(p: Project, o: Op): void {
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
           ...(s.counter ? { counter: normalizeCounter(s.counter)! } : {}),
           ...(s.anchor ? { anchor: s.anchor } : {}),
+          ...(s.emphasis?.length ? { emphasis: [...new Set(s.emphasis)].sort((a, b) => a - b) } : {}),
         } satisfies TitleClip;
       } else {
         const preset = s.preset ?? 'caixa';
@@ -1952,6 +2008,10 @@ function applyPrimitive(p: Project, o: Op): void {
           } else if (s.counter) c.counter = normalizeCounter({ ...(c.counter ?? {}), ...s.counter })!;
           if (s.anchor === null) delete c.anchor;
           else if (s.anchor) c.anchor = s.anchor;
+          if (s.emphasis !== undefined) {
+            if (s.emphasis.length) c.emphasis = [...new Set(s.emphasis)].sort((a, b) => a - b);
+            else delete c.emphasis;
+          }
         }
         if (c.kind === 'caption') {
           if (s.emphasis !== undefined) {

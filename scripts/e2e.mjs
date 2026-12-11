@@ -4202,8 +4202,8 @@ const openByT = await ev(() => !!document.querySelector('[data-testid=title-gall
 await keyAt('t');
 const closedByT = await ev(() => !document.querySelector('[data-testid=title-gallery]'));
 check(
-  'galeria de títulos: o botão Título abre Texto e os 6 modelos se mexendo; T abre e fecha, Esc fecha',
-  JSON.stringify(tileIds) === JSON.stringify(['texto', 'chamada', 'nomeCargo', 'contador', 'etiqueta', 'inscrevase', 'faixa']) &&
+  'galeria de títulos: o botão Título abre Texto e os 8 modelos se mexendo; T abre e fecha, Esc fecha',
+  JSON.stringify(tileIds) === JSON.stringify(['texto', 'chamada', 'nomeCargo', 'contador', 'etiqueta', 'inscrevase', 'faixa', 'palavras', 'letreiro']) &&
     sumA.every((x) => x > 0) &&
     sumA.filter((x, i) => x !== sumB[i]).length >= 4 &&
     closedByEsc &&
