@@ -93,6 +93,49 @@ export function FullscreenButton({ source, exit, onClick }: { source?: boolean; 
   );
 }
 
+interface PlayerButtonsProps {
+  playing: boolean;
+  togglePlayback: () => void;
+  jump: (delta: number) => void;
+  toStart: () => void;
+  toEnd: () => void;
+  /** Em tela cheia: as dicas lembram das setas (lá elas pulam 10 s). */
+  fullscreen?: boolean;
+}
+
+/**
+ * Os botões de tocar no meio da barra, como num player: início, −10 s, tocar/pausar, +10 s e fim.
+ * Os mesmos na barra da prévia e em tela cheia.
+ */
+export function PlayerButtons({ playing, togglePlayback, jump, toStart, toEnd, fullscreen }: PlayerButtonsProps) {
+  const playLabel = playing ? 'Pausar' : 'Reproduzir';
+  const arrow = (key: string) => (fullscreen ? ` (${key})` : '');
+  return (
+    <div className="transport-center">
+      <button type="button" className="btn ghost icon" title="Início" aria-label="Ir para o início"
+        data-testid={fullscreen ? 'preview-fullscreen-start' : 'preview-start'} onClick={toStart}>
+        {Icon.start}
+      </button>
+      <button type="button" className="btn ghost icon" title={`Voltar 10 segundos${arrow('←')}`} aria-label="Voltar 10 segundos"
+        data-testid={fullscreen ? 'preview-fullscreen-back' : 'preview-back-10'} onClick={() => jump(-JUMP_SECONDS)}>
+        {Icon.back10}
+      </button>
+      <button type="button" className="btn icon transport-play" title={`${playLabel} (Espaço)`} aria-label={playLabel}
+        data-testid={fullscreen ? 'preview-fullscreen-play' : 'preview-play'} onClick={() => togglePlayback()}>
+        {playing ? Icon.pause : Icon.play}
+      </button>
+      <button type="button" className="btn ghost icon" title={`Avançar 10 segundos${arrow('→')}`} aria-label="Avançar 10 segundos"
+        data-testid={fullscreen ? 'preview-fullscreen-forward' : 'preview-forward-10'} onClick={() => jump(JUMP_SECONDS)}>
+        {Icon.fwd10}
+      </button>
+      <button type="button" className="btn ghost icon" title="Fim" aria-label="Ir para o fim"
+        data-testid={fullscreen ? 'preview-fullscreen-end' : 'preview-end'} onClick={toEnd}>
+        {Icon.end}
+      </button>
+    </div>
+  );
+}
+
 interface FullscreenTransportProps {
   time: number;
   duration: number;
@@ -107,33 +150,38 @@ interface FullscreenTransportProps {
   exit: () => void;
 }
 
+/** A barra da tela cheia: a barra de tempo em cima e, embaixo, o mesmo player da prévia (botões no meio). */
 export function FullscreenTransport({ time, duration, end, fps, playing, rate = 1, seek, togglePlayback, jump, exit }: FullscreenTransportProps) {
-  const playLabel = playing ? 'Pausar (Espaço)' : 'Reproduzir (Espaço)';
   return (
     <div className="fullscreen-transport" aria-label="Controles da prévia em tela cheia">
       {duration > 0 && (
-        <>
-          <input type="range" min={0} max={end} step="any" value={Math.min(end, time)}
-            aria-label="Posição da reprodução" aria-valuetext={fmtTime(time, fps)} data-testid="preview-fullscreen-seek"
-            onChange={(e) => seek(e.currentTarget.valueAsNumber)} />
-          <div className="fullscreen-playback">
-            <button type="button" className="btn ghost fullscreen-skip" title="Voltar 10 segundos (←)"
-              aria-label="Voltar 10 segundos" data-testid="preview-fullscreen-back" onClick={() => jump(-JUMP_SECONDS)}>−10 s</button>
-            <button type="button" className="btn ghost icon" title={playLabel} aria-label={playLabel}
-              data-testid="preview-fullscreen-play" onClick={togglePlayback}>{playing ? Icon.pause : Icon.play}</button>
-            <button type="button" className="btn ghost fullscreen-skip" title="Avançar 10 segundos (→)"
-              aria-label="Avançar 10 segundos" data-testid="preview-fullscreen-forward" onClick={() => jump(JUMP_SECONDS)}>+10 s</button>
-            <span className="time" aria-label="Tempo atual e duração">{fmtTime(time, fps)} / {fmtTime(duration, fps)}</span>
-            {playing && rate !== 1 && (
-              <span className="badge shuttle-rate" title="Velocidade da prévia (L acelera, J toca ao contrário, K para)" data-testid="preview-fullscreen-rate">
-                {rate < 0 ? '◀ ' : ''}
-                {Math.abs(rate)}×
-              </span>
-            )}
-          </div>
-        </>
+        <input type="range" min={0} max={end} step="any" value={Math.min(end, time)}
+          aria-label="Posição da reprodução" aria-valuetext={fmtTime(time, fps)} data-testid="preview-fullscreen-seek"
+          onChange={(e) => seek(e.currentTarget.valueAsNumber)} />
       )}
-      <FullscreenButton exit onClick={exit} />
+      <div className="transport transport-centered">
+        <div className="transport-left">
+          {duration > 0 && (
+            <span className="time" aria-label="Tempo atual e duração" data-testid="preview-fullscreen-time">
+              {fmtTime(time, fps)} / {fmtTime(duration, fps)}
+            </span>
+          )}
+          {playing && rate !== 1 && (
+            <span className="badge shuttle-rate" title="Velocidade da prévia (L acelera, J toca ao contrário, K para)" data-testid="preview-fullscreen-rate">
+              {rate < 0 ? '◀ ' : ''}
+              {Math.abs(rate)}×
+            </span>
+          )}
+        </div>
+        {duration > 0 ? (
+          <PlayerButtons fullscreen playing={playing} togglePlayback={togglePlayback} jump={jump} toStart={() => seek(0)} toEnd={() => seek(end)} />
+        ) : (
+          <span />
+        )}
+        <div className="transport-right">
+          <FullscreenButton exit onClick={exit} />
+        </div>
+      </div>
     </div>
   );
 }
