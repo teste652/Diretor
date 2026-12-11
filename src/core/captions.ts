@@ -36,7 +36,7 @@ const bare = (w: string) =>
     .replace(/[^a-z0-9]/g, '');
 
 /** Pesos do karaokê: o tempo de cada palavra cresce com o tamanho dela (uma palavra longa leva mais para falar). */
-function wordWeights(words: string[]): number[] {
+export function wordWeights(words: string[]): number[] {
   return words.map((w) => Math.max(2, bare(w).length) + 1);
 }
 
