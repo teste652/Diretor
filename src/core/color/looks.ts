@@ -58,7 +58,7 @@ export const LOOKS: LookRecipe[] = [
   {
     id: 'natural',
     label: 'Natural',
-    hint: 'Correção leve: um pouco mais de vida sem parecer filtro.',
+    hint: 'Correção leve: um pouco mais de vida, sem exagero.',
     values: { contrast: 6, vibrance: 10, highlights: -10, shadows: 8 },
   },
 ];

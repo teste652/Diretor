@@ -131,7 +131,7 @@ export function Inspector() {
       )}
       {c.kind === 'video' && (
         <div className="field">
-          <label title="Looks, temperatura, rodas e curvas ficam na tela Cor (Shift+4)">Cor</label>
+          <label title="Filtros, temperatura, rodas e curvas ficam na tela Cor (Shift+4)">Cor</label>
           <div className="row">
             <span className="hint sum" data-testid="clip-color-summary" title={colorSummary(c, s.view) || undefined}>{colorSummary(c, s.view) || 'sem cor'}</span>
             <button className="btn small" title="Abrir na tela Cor (Shift+4)" onClick={() => pages.set('cor')} data-testid="open-color">

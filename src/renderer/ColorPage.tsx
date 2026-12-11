@@ -679,7 +679,7 @@ function LookTile({ project, clip, look, label, active, amount, t, tick, onPick 
     g.drawImage(off, (off.width - TW) / 2, (off.height - TH) / 2, TW, TH, 0, 0, TW, TH);
   }, [project, clip, look, amount, active, t, tick]);
   return (
-    <button className={`look-tile ${active ? 'on' : ''}`} onClick={onPick} title={active ? 'Clique de novo para tirar o look' : LOOKS.find((l) => l.id === look)?.hint ?? 'LUT importada'} data-testid={`look-${look}`}>
+    <button className={`look-tile ${active ? 'on' : ''}`} onClick={onPick} title={active ? 'Clique de novo para tirar o filtro' : LOOKS.find((l) => l.id === look)?.hint ?? 'LUT importada'} data-testid={`look-${look}`}>
       <canvas ref={cv} />
       <span>
         {label}
@@ -700,8 +700,8 @@ function LooksPanel({ project, clip, onLive, onCommit }: { project: Project; cli
   const tiles = [...LOOKS.map((l) => ({ id: l.id, label: l.label })), ...(project.luts ?? []).map((l) => ({ id: l.id, label: l.name }))];
   return (
     <section className="panel color-looks">
-      <h3>Looks</h3>
-      <label className="cs-row look-amount" title="Quanto do look vai para a imagem">
+      <h3>Filtros</h3>
+      <label className="cs-row look-amount" title="Quanto do filtro vai para a imagem">
         <span className="cs-label">Intensidade</span>
         <input
           type="range"
@@ -717,11 +717,11 @@ function LooksPanel({ project, clip, onLive, onCommit }: { project: Project; cli
             if (look) onLive({ id: look.id, amount: v });
           }}
           onPointerUp={() => {
-            if (look && amt !== null) onCommit({ id: look.id, amount: amt }, 'Intensidade do look');
+            if (look && amt !== null) onCommit({ id: look.id, amount: amt }, 'Intensidade do filtro');
             setAmt(null);
           }}
           onKeyUp={() => {
-            if (look && amt !== null) onCommit({ id: look.id, amount: amt }, 'Intensidade do look');
+            if (look && amt !== null) onCommit({ id: look.id, amount: amt }, 'Intensidade do filtro');
             setAmt(null);
           }}
           data-testid="look-amount"
@@ -740,7 +740,7 @@ function LooksPanel({ project, clip, onLive, onCommit }: { project: Project; cli
             amount={amount}
             t={t}
             tick={tick}
-            onPick={() => (look?.id === l.id ? onCommit(null, 'Tirar o look') : onCommit({ id: l.id, amount: look ? amount : 100 }, `Look ${l.label}`))}
+            onPick={() => (look?.id === l.id ? onCommit(null, 'Tirar o filtro') : onCommit({ id: l.id, amount: look ? amount : 100 }, `Filtro ${l.label}`))}
           />
         ))}
         <button className="look-tile import" onClick={() => void importCube(clip)} title="Importar um arquivo .cube (LUT 3D), como os do DaVinci e do Premiere" data-testid="look-import">
@@ -829,14 +829,14 @@ function ClipStrip({ project, clip }: { project: Project; clip: VideoClip }) {
       <button
         className="btn outline-accent"
         disabled={videos.length < 2}
-        title="A cor deste clipe (look, básico, rodas e curvas) em todos os vídeos do projeto"
+        title="A cor deste clipe (filtro, básico, rodas e curvas) em todos os vídeos do projeto"
         onClick={() => {
           const sp = colorSpec(clip, t);
-          run([{ op: 'setColor', clipIds: 'all', reset: true, set: sp.set, curves: sp.curves, look: sp.look }], 'Pôr esta cor em todos');
+          run([{ op: 'setColor', clipIds: 'all', reset: true, set: sp.set, curves: sp.curves, look: sp.look }], 'Pôr esta configuração em todos');
         }}
         data-testid="color-all"
       >
-        Pôr este look em todos
+        Pôr esta configuração em todos
       </button>
       <button className="btn ghost" disabled={!hasColor(clip, project)} title="Volta este clipe para a cor original" onClick={() => run([{ op: 'setClipColor', clipId: clip.id, reset: true }], 'Tirar a cor')} data-testid="color-reset">
         {Icon.undo} Sem cor
