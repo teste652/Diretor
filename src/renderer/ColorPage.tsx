@@ -18,7 +18,7 @@ import { isActiveAt, renderFrame } from '../core/render';
 import { colorize, colorPass } from './colorPass';
 import { scene3d } from './scene3dPass';
 import { imageGetter } from './images';
-import { onPreviewDrawn, previewPool } from './Preview';
+import { onPreviewDrawn, previewPool, togglePlay } from './Preview';
 import { proxies } from './proxies';
 import { drawHistogram, drawVectorscope, drawWaveform, scopeSample } from './scopes';
 import { playback, session, usePlayback, useSession } from './store';
@@ -175,7 +175,7 @@ function ColorPageInner() {
   return (
     <div className="color-page" data-testid="color-page">
       <LooksPanel project={shown} clip={shownClip} onLive={(l) => setLive({ look: l })} onCommit={(l, label) => commit({ look: l }, label)} />
-      <CompareView project={shown} clip={shownClip} time={pb.time} />
+      <CompareView project={shown} clip={shownClip} time={pb.time} playing={pb.playing} />
       <section className="panel color-controls">
         <BasicPanel clip={shownClip} time={pb.time} onLive={(set) => setLive({ set })} onCommit={(set, label) => commit({ set }, label)} />
         <WheelsOrCurves clip={shownClip} time={pb.time} onLive={setLive} onCommit={commit} />
@@ -219,7 +219,7 @@ function drawProject(cv: HTMLCanvasElement, p: Project, t: number, box: { w: num
   return true;
 }
 
-function CompareView({ project, clip, time }: { project: Project; clip: VideoClip; time: number }) {
+function CompareView({ project, clip, time, playing }: { project: Project; clip: VideoClip; time: number; playing: boolean }) {
   const s = useSession();
   const { width: W, height: H } = project.settings;
   const holder = useRef<HTMLDivElement>(null);
@@ -240,6 +240,13 @@ function CompareView({ project, clip, time }: { project: Project; clip: VideoCli
   useEffect(() => {
     if (!isActiveAt(clip, playback.get().time)) playback.seek(t);
   }, [clip.id]);
+  // Tocando, a cor se julga em movimento: o clipe escolhido toca em loop (passou do fim, volta ao começo dele).
+  useEffect(() => {
+    if (!playing) return;
+    const end = clip.start + clip.duration - 1 / project.settings.fps;
+    if (time < clip.start - 1e-3 || time >= end) playback.seek(clip.start);
+  }, [playing, time, clip.id]);
+  const scopeTick = useRef(0);
 
   useEffect(() => {
     const a = after.current;
@@ -247,6 +254,8 @@ function CompareView({ project, clip, time }: { project: Project; clip: VideoCli
     if (!a || !b) return;
     const ok = drawProject(a, project, t, one, true) && drawProject(b, draft ? session.project : project, t, one, !!draft);
     if (!ok) return;
+    // Tocando, os medidores andam a uns 10 quadros por segundo (o Antes e o Depois, em todos os quadros).
+    if (playing && scopeTick.current++ % 6) return;
     const img = scopeSample(a, a.width, a.height);
     if (!img) return;
     if (wave.current) drawWaveform(wave.current, img);
@@ -268,6 +277,9 @@ function CompareView({ project, clip, time }: { project: Project; clip: VideoCli
           <canvas ref={after} style={{ width: one.w, height: one.h }} data-testid="color-after" />
           <figcaption>
             Depois {draft && <span className="badge">rascunho</span>}
+            <button className="btn ghost icon color-play" title={playing ? 'Pausar (Espaço)' : 'Tocar este clipe em loop (Espaço)'} onClick={(e) => (togglePlay(), e.currentTarget.blur())} data-testid="color-play">
+              {playing ? Icon.pause : Icon.play}
+            </button>
           </figcaption>
         </figure>
       </div>
