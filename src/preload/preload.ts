@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AiEvent, AiImage, AiKind, TerminalAction } from '../main/assistant';
 import type { Effort } from '../shared/aiModels';
 import type { ConfigState, ConnectResult, McpEntry } from '../main/claudeDesktop';
@@ -21,6 +21,14 @@ export interface EncodeRequest {
 
 const api = {
   openMediaDialog: (): Promise<string[]> => ipcRenderer.invoke('media:openDialog'),
+  /** O caminho de um arquivo arrastado do Explorer ('' se não for um arquivo do disco). */
+  pathForFile: (file: File): string => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch {
+      return '';
+    }
+  },
   /** Tela Cor: escolher um .cube. */
   openCube: (): Promise<{ name: string; text: string } | { error: string } | null> => ipcRenderer.invoke('color:openCube'),
   probeMedia: (path: string) => ipcRenderer.invoke('media:probe', path),

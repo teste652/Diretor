@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type CaptionClip, type Project, type TitleClip, createProject, parseProject } from '../src/core/model';
 import { applyOps, describeOp } from '../src/core/operations';
 import { compactClip } from '../src/core/api';
-import { autoEmphasis, emojiFor, emphasisOf, karaokeTimes, karaokeWord } from '../src/core/captions';
+import { autoEmphasis, emojiFor, emphasisOf, karaokeTimes, karaokeWord, splitCaptionText } from '../src/core/captions';
 import { canonicalFamily, cssFont, FONTS, fontWeight } from '../src/core/fonts';
 import { layoutText, renderFrame } from '../src/core/render';
 import { base, clip, fails, run } from './fixtures';
@@ -212,5 +212,30 @@ describe('desenho das legendas', () => {
     const f = fakeCtx();
     renderFrame(f.ctx, withEmoji, 0.5, { getVideoFrame: () => null });
     expect(f.calls.find((c) => c.name === 'fillText')?.args[0]).toBe('🔥');
+  });
+});
+
+describe('dividir legenda (Ctrl+D)', () => {
+  it('parte o texto na palavra mais perto do corte, com uma palavra de cada lado no mínimo', () => {
+    expect(splitCaptionText({ text: 'um dois tres quatro', duration: 4 }, 2)).toEqual(['um dois', 'tres quatro']);
+    expect(splitCaptionText({ text: 'um dois tres quatro', duration: 4 }, 0.01)).toEqual(['um', 'dois tres quatro']);
+    expect(splitCaptionText({ text: 'um dois tres quatro', duration: 4 }, 3.99)).toEqual(['um dois tres', 'quatro']);
+  });
+  it('uma palavra só não se parte', () => {
+    expect(splitCaptionText({ text: 'oi', duration: 2 }, 1)).toBeNull();
+  });
+});
+
+describe('dividir legenda: as operações do Ctrl+D', () => {
+  it('splitClip com newId e o texto de cada pedaço, num passo só', () => {
+    const p0 = applyOps(createProject(), [{ op: 'addClip', clip: { kind: 'caption', id: 'c1', text: 'um dois tres quatro', start: 0, duration: 4 } }]).project;
+    const parts = splitCaptionText({ text: 'um dois tres quatro', duration: 4 }, 2)!;
+    const p = applyOps(p0, [
+      { op: 'splitClip', clipId: 'c1', at: 2, newId: 'c2' },
+      { op: 'updateClip', clipId: 'c1', set: { text: parts[0] } },
+      { op: 'updateClip', clipId: 'c2', set: { text: parts[1] } },
+    ]).project;
+    const texts = p.clips.filter((c): c is CaptionClip => c.kind === 'caption').sort((a, b) => a.start - b.start).map((c) => [c.start, c.duration, c.text]);
+    expect(texts).toEqual([[0, 2, 'um dois'], [2, 2, 'tres quatro']]);
   });
 });

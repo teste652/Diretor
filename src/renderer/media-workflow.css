@@ -53,7 +53,7 @@
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
   background: #0b0c0e;
 }
@@ -69,3 +69,7 @@
 .source-preview-header > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .source-preview-header .btn { flex: none; }
 .source-preview > video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+
+/* Entrada e saída na prévia da mídia: só um pedaço vai para a linha do tempo. */
+.source-marks { order: 3; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: center; padding: 6px 8px; }
+.source-preview > video, .source-preview > .source-preview-image, .source-preview > .empty { order: 2; }

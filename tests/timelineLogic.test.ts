@@ -22,6 +22,9 @@ import {
   clipAtPlayhead,
   trimToPlayheadOp,
   clipRows,
+  magnetEdges,
+  magnetMove,
+  videoGaps,
 } from '../src/renderer/timelineLogic';
 import { base, clip, run, videos } from './fixtures';
 
@@ -217,5 +220,34 @@ describe('linhas de clipes sobrepostos na mesma faixa', () => {
     expect([...r.rows]).toEqual([['cargo', 0], ['nome', 1], ['tarde', 2], ['depois', 0]]);
     expect(r.count).toBe(3);
     expect(clipRows([]).count).toBe(1);
+  });
+});
+
+describe('ímã ao arrastar um clipe', () => {
+  it('encaixa o começo ou o fim na borda mais perto dentro da tolerância', () => {
+    // Clipe [2, 4) indo 0,95 s para a direita: o fim (4,95) encaixa no começo de outro em 5.
+    expect(magnetMove(2, 2, 0.95, [0, 5, 9], 0.1)).toEqual({ dt: 1, at: 5 });
+    // O começo (2 − 1,97 = 0,03) encaixa no zero.
+    expect(magnetMove(2, 2, -1.97, [0, 5], 0.1)).toEqual({ dt: -2, at: 0 });
+  });
+  it('longe de tudo, fica como está', () => {
+    expect(magnetMove(2, 2, 0.5, [0, 5], 0.1)).toEqual({ dt: 0.5, at: null });
+  });
+  it('as bordas são as dos outros clipes, a agulha e o zero', () => {
+    expect(magnetEdges({ clips: [{ id: 'a', start: 1, duration: 2 }, { id: 'b', start: 4, duration: 1 }] }, 'a', 7).sort((x, y) => x - y)).toEqual([0, 4, 5, 7]);
+  });
+});
+
+describe('buracos na faixa Vídeo', () => {
+  const p = (clips: { start: number; duration: number }[]) => ({
+    tracks: [{ id: 'v', kind: 'video' }],
+    settings: { fps: 30 },
+    clips: clips.map((c) => ({ ...c, kind: 'video', trackId: 'v' })),
+  });
+  it('acha o vão entre dois vídeos e ignora a sobra de arredondamento', () => {
+    expect(videoGaps(p([{ start: 0, duration: 2 }, { start: 2.5, duration: 1 }, { start: 3.51, duration: 1 }]))).toEqual([[2, 2.5]]);
+  });
+  it('vídeos encostados ou sobrepostos não têm buraco', () => {
+    expect(videoGaps(p([{ start: 0, duration: 3 }, { start: 1, duration: 1 }, { start: 3, duration: 1 }]))).toEqual([]);
   });
 });

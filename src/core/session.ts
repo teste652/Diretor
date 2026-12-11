@@ -271,6 +271,8 @@ export class EditorSession {
   contextRequest: { bytes: number; revision: number; scope: string; ceiling: number; status: 'pending' | 'granted' | 'denied' } | null = null;
   /** Aviso curto para a interface (ex.: por que Ctrl+Z não mexeu no projeto). */
   hint: { text: string; at: number } | null = null;
+  /** Os clipes que a última etapa aplicada direto pela IA mexeu (a linha do tempo pisca neles). */
+  lastAiChange: { clipIds: string[]; at: number } | null = null;
   /** Aumenta a cada mudança de estado (para a interface re-renderizar). */
   version = 0;
   /** Aumenta a cada projeto carregado (abrir ou novo): a interface limpa o que valia só no anterior. */
@@ -965,6 +967,7 @@ export class EditorSession {
     p.expectedRevision = this.project.revision;
     if (s.manualOps.length) p.manualRevision = this.project.revision;
     p.version++;
+    if (auto) this.lastAiChange = { clipIds: touchedClipIds(s.ops), at: Date.now() };
     this.log('decision', auto ? `Aplicado: ${s.label} (Ctrl+Z desfaz)` : `Aceito: ${s.label}${s.manualOps.length ? ' (com ajustes manuais)' : ''}`);
     this.advance(p);
     return true;
@@ -1036,3 +1039,4 @@ export class EditorSession {
     });
   }
 }
+
