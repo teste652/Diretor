@@ -2640,13 +2640,41 @@ const volOf = (id) => ev((cid) => {
   return { value: c.props.volume?.value ?? 0, kfs: c.props.volume?.keyframes.length ?? 0 };
 }, id);
 const vol0 = await volOf(volClipId);
+// Quanto da onda está aceso embaixo da linha (só no pedaço escolhido): a altura da onda acompanha o volume.
+const laneInk = () =>
+  ev(() => {
+    const cv = document.querySelector('[data-testid=voice-wave]');
+    const r = cv.getBoundingClientRect();
+    const l = document.querySelector('[data-testid=volume-line]').getBoundingClientRect();
+    const k = cv.width / r.width;
+    const x0 = Math.max(0, Math.round((l.left - r.left) * k));
+    const x1 = Math.min(cv.width, Math.round((l.right - r.left) * k));
+    if (x1 <= x0) return 0;
+    const d = cv.getContext('2d').getImageData(x0, 0, x1 - x0, cv.height).data;
+    let lit = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 0) lit++;
+    return lit / ((x1 - x0) * cv.height);
+  });
+const ink0 = await laneInk();
 const vbox = await page.locator('[data-testid=volume-line]').boundingBox();
 const lineY = (v) => vbox.y + ((12 - v) / 72) * vbox.height;
+const needle0 = await ev(() => window.__diretor.playback.get().time);
 await page.mouse.move(vbox.x + vbox.width * 0.3, lineY(vol0.value));
 await page.mouse.down();
 await page.mouse.move(vbox.x + vbox.width * 0.3, lineY(vol0.value) + vbox.height / 12, { steps: 4 });
+await page.waitForTimeout(100);
+// Ainda com o botão apertado: a onda já encolheu (antes de gravar), e a agulha não andou junto.
+const inkDrag = await laneInk();
+const needleDrag = await ev(() => window.__diretor.playback.get().time);
 await page.mouse.up();
+await page.waitForTimeout(100);
+const inkUp = await laneInk();
 const vol1 = await volOf(volClipId);
+check(
+  'tela Áudio: ao arrastar a linha do volume para baixo, a onda do pedaço encolhe junto (−6 dB ≈ metade da altura), já durante o arraste, e a agulha fica onde estava',
+  ink0 > 0.02 && inkDrag < ink0 * 0.8 && inkUp < ink0 * 0.8 && Math.abs(needleDrag - needle0) < 0.01,
+  JSON.stringify({ antes: ink0.toFixed(3), arrastando: inkDrag.toFixed(3), solto: inkUp.toFixed(3), agulha: [needle0, needleDrag] }),
+);
 // O medidor de volume em cima pode mudar de altura depois da edição: mede a linha de novo.
 const vbox2 = await page.locator('[data-testid=volume-line]').boundingBox();
 await page.mouse.dblclick(vbox2.x + vbox2.width * 0.5, vbox2.y + ((12 - vol1.value) / 72) * vbox2.height);

@@ -1,6 +1,8 @@
 // Desenho da forma de onda num canvas (faixa Áudio da tela Editar e tela Áudio).
 import { useLayoutEffect, useRef } from 'react';
 import { peakColumns } from '../core/waveform';
+import { waveGain } from '../core/audio/plan';
+import type { AnimProp, MediaClip, Project } from '../core/model';
 
 export interface WavePiece {
   /** Picos do vídeo (ver core/waveform). */
@@ -13,6 +15,22 @@ export interface WavePiece {
   w: number;
   /** Ganho do desenho (o volume do clipe: mudo fica baixinho). */
   gain?: number;
+  /**
+   * Ganho que muda ao longo do pedaço (a linha do volume com pontos), de `u` = 0 (começo do pedaço desenhado) a 1
+   * (fim). Quando há, vale no lugar de `gain`.
+   */
+  gainAt?: (u: number) => number;
+}
+
+/**
+ * `gainAt` de um pedaço desenhado de `a` a `b` (segundos da linha do tempo): a onda sobe e desce com a linha
+ * do volume (e os pontos dela). `volume` troca o volume do pedaço (a linha enquanto é arrastada).
+ */
+export function clipWaveGain(p: Project, c: MediaClip, a: number, b: number, volume?: AnimProp): (u: number) => number {
+  const g = waveGain(p, c, volume ?? c.props.volume);
+  const l0 = a - c.start;
+  const span = b - a;
+  return (u) => g(l0 + u * span);
 }
 
 const peakMax = new WeakMap<Int8Array, number>();
@@ -52,9 +70,10 @@ export function WaveCanvas({ width, height, pieces, color, testId }: { width: nu
       const x0 = Math.round(p.x * dpr);
       const cols = Math.max(0, Math.round(p.w * dpr));
       if (!cols) continue;
-      const g = (p.gain ?? 1) * norm;
+      const g0 = (p.gain ?? 1) * norm;
       const c = peakColumns(p.peaks, p.src0, p.src1, cols);
       for (let i = 0; i < cols; i++) {
+        const g = p.gainAt ? p.gainAt((i + 0.5) / cols) * norm : g0;
         const lo = c[i * 2] * g;
         const hi = c[i * 2 + 1] * g;
         // Mesmo no silêncio, um fio de 1 px mostra onde há som.
