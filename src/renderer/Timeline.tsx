@@ -76,7 +76,10 @@ function addAtPlayhead(kind: 'caption' | 'title') {
   const t = playback.get().time;
   const id = newId(kind === 'caption' ? 'cap' : 'ttl');
   const clip = kind === 'caption' ? { kind, id, start: round(t), duration: 2, text: 'Nova legenda' } : { kind, id, start: round(t), duration: 3, text: 'EM MOVIMENTO' };
-  if (run([{ op: 'addClip', clip }], kind === 'caption' ? 'Adicionar legenda' : 'Adicionar título')) session.setSelection({ clipIds: [id] });
+  const ops: Op[] = [{ op: 'addClip', clip }];
+  // A legenda nova nasce no meio da tela (a posição normal dela é embaixo; o Y negativo sobe). Arraste para devolver.
+  if (kind === 'caption') ops.push({ op: 'setProperty', clipId: id, prop: 'y', value: -Math.round(session.view.settings.height * 0.4) });
+  if (run(ops, kind === 'caption' ? 'Adicionar legenda' : 'Adicionar título')) session.setSelection({ clipIds: [id] });
 }
 
 export function addCaptionAtPlayhead() {

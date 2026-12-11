@@ -30,6 +30,8 @@ export interface ChatEntry {
 interface Convo {
   entries: ChatEntry[];
   sessionId?: string;
+  /** Todos os ids que esta conversa já teve: "Nova conversa" apaga cada transcrição do computador. */
+  sessionIds?: string[];
   /** Mensagem sendo respondida agora. */
   runId?: string;
   /** Para tentar de novo numa conversa nova se a antiga sumiu do computador. */
@@ -109,7 +111,11 @@ function save(): void {
     const out: Record<string, unknown> = {};
     for (const k of ['claude', 'codex'] as AiKind[]) {
       const c = state.convos[k];
-      out[k] = { sessionId: c.sessionId, entries: c.entries.slice(-MAX_SAVED).map(({ images, ...e }) => ({ ...e, ...(images?.length ? { imageCount: images.length } : {}) })) };
+      out[k] = {
+        sessionId: c.sessionId,
+        sessionIds: c.sessionIds,
+        entries: c.entries.slice(-MAX_SAVED).map(({ images, ...e }) => ({ ...e, ...(images?.length ? { imageCount: images.length } : {}) })),
+      };
     }
     localStorage.setItem(STORE_KEY, JSON.stringify(out));
   } catch {
@@ -123,6 +129,7 @@ try {
     if (!c || !Array.isArray(c.entries)) continue;
     state.convos[k] = {
       sessionId: typeof c.sessionId === 'string' ? c.sessionId : undefined,
+      sessionIds: Array.isArray(c.sessionIds) ? c.sessionIds.filter((s: unknown) => typeof s === 'string') : undefined,
       entries: c.entries
         .filter((e: ChatEntry) => e && typeof e.text === 'string')
         // A contagem vira texto uma vez só (sem o campo, ela não se repete a cada abertura).
@@ -153,6 +160,7 @@ function onEvent(id: string, ev: AiEvent): void {
   switch (ev.type) {
     case 'session':
       c.sessionId = ev.id;
+      if (!c.sessionIds?.includes(ev.id)) c.sessionIds = [...(c.sessionIds ?? []), ev.id];
       break;
     case 'model': {
       // Chega a cada resposta: só redesenha quando muda alguma coisa.
@@ -237,9 +245,12 @@ export const chat = {
     const id = state.convos[kind].runId;
     if (id) void window.diretor?.aiStop(id);
   },
-  /** Nova conversa: a IA esquece o que foi dito (o projeto continua o mesmo). */
+  /** Nova conversa: a antiga é apagada de verdade, também do computador (o projeto continua o mesmo). */
   reset(kind: AiKind): void {
     chat.stop(kind);
+    const c = state.convos[kind];
+    const ids = [...new Set([...(c.sessionIds ?? []), ...(c.sessionId ? [c.sessionId] : [])])];
+    void window.diretor?.aiForget({ kind, sessionIds: ids });
     state.convos[kind] = { entries: [] };
     changed();
   },

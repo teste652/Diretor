@@ -5,6 +5,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 ## Ainda não publicado
 
 - **Legendar pela fala:** o botão novo na linha do tempo, ao lado de **+ Legenda**, ouve o som do vídeo com o mesmo Whisper do microfone do chat (no computador, nada é enviado) e cria a faixa de legendas com os tempos certos, em frases curtas que cabem bem no celular. Cada legenda fica comum: clique numa para corrigir o texto ou arraste as bordas. Com um trecho marcado (I e O), só ele é legendado. As legendas que já estavam no trecho dão lugar às novas (o Diretor pergunta antes) e as novas herdam o modelo, o estilo e a altura delas. Tudo entra num passo só: Ctrl+Z desfaz. Trabalhando, o botão mostra o andamento e um clique cancela. Na primeira vez ele baixa o modelo de voz (uns 250 MB, uma vez só).
+- **Nova conversa** no chat agora apaga a conversa antiga de verdade: some do painel e também do computador (a transcrição que o Claude Code ou o Codex guardavam). No Codex, só os arquivos daquela conversa saem; as conversas de outros lugares ficam.
+- A aba do Codex no chat não mostra mais "Reserva".
+- A legenda nova (botão Legenda) aparece no meio da tela, como o título. Arraste para outro lugar se quiser.
+- Clique duplo num título ou numa legenda da prévia edita o texto ali mesmo. **Enter** aplica, **Shift+Enter** quebra a linha e **Esc** cancela. No campo de texto de Propriedades, Enter também aplica na hora em vez de pular linha.
 - A timeline usa Montserrat, cores por tipo de clipe, miniaturas nos vídeos e contorno mais nítido na seleção. Os keyframes ficam no centro da altura dos clipes animados.
 - O botão **+** na miniatura de cada imagem ou vídeo adiciona a mídia à timeline em um clique. O clique na miniatura abre a prévia da mídia.
 - O botão de tela cheia na prévia e a tecla **F** ampliam a reprodução. Use a barra de tempo, os botões de salto de 10 segundos ou as setas. **Esc** ou **S** volta ao editor. O atalho para congelar um quadro agora é **Shift+F**.

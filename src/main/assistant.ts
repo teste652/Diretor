@@ -5,7 +5,7 @@
 // conector: o servidor MCP do próprio Diretor. As edições chegam como rascunho.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, extname, join, resolve, win32 } from 'node:path';
 import { type AiKind, type Effort, isCodexModelId, isEffort, isModel } from '../shared/aiModels';
@@ -307,6 +307,62 @@ export function codexConfiguredModel(env: Env = process.env): string | null {
     if (m) return (m[1] ?? m[2]).trim() || null;
   }
   return null;
+}
+
+/** Onde o Claude Code guarda as transcrições das conversas de uma pasta (tudo que não é letra ou número no caminho vira "-"). */
+export function claudeChatDir(cwd: string, env: Env = process.env): string {
+  const config = env.CLAUDE_CONFIG_DIR || join(env.USERPROFILE || env.HOME || homedir(), '.claude');
+  return join(config, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+}
+
+/** Onde o Codex guarda as transcrições (rollouts), em pastas por ano/mês/dia. */
+export function codexSessionsDir(env: Env = process.env): string {
+  const home = env.CODEX_HOME || join(env.USERPROFILE || env.HOME || homedir(), '.codex');
+  return join(home, 'sessions');
+}
+
+/** Os arquivos "rollout-<data>-<id>.jsonl" destas conversas, procurados nas pastas de data. */
+export function codexRolloutFiles(dir: string, ids: string[]): string[] {
+  const tails = ids.map((id) => `-${id.toLowerCase()}.jsonl`);
+  const out: string[] = [];
+  if (!tails.length) return out;
+  const walk = (d: string, depth: number): void => {
+    let entries;
+    try {
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const f = join(d, e.name);
+      if (e.isDirectory()) {
+        if (depth < 4) walk(f, depth + 1);
+      } else if (tails.some((t) => e.name.toLowerCase().endsWith(t))) out.push(f);
+    }
+  };
+  walk(dir, 0);
+  return out;
+}
+
+/**
+ * "Nova conversa": apaga do computador o que o programa guardou da conversa antiga.
+ * Claude Code: todas as transcrições da pasta do chat (projects/...), que só o chat do Diretor usa.
+ * Codex: só os rollouts com os ids desta conversa (a pasta dele tem conversas de outros lugares).
+ * Devolve false quando algo não pôde ser apagado (ex.: arquivo ainda aberto no Windows).
+ */
+export function forgetChatSessions(kind: AiKind, ids: string[], cwd: string, env: Env = process.env): boolean {
+  let ok = true;
+  const zap = (path: string): void => {
+    try {
+      rmSync(path, { recursive: true, force: true });
+    } catch {
+      /* confere abaixo */
+    }
+    if (existsSync(path)) ok = false;
+  };
+  if (kind === 'claude') zap(claudeChatDir(cwd, env));
+  else for (const f of codexRolloutFiles(codexSessionsDir(env), ids)) zap(f);
+  return ok;
 }
 
 /** Argumentos do Claude Code: modo não interativo, só o conector do Diretor, sem nenhuma outra ferramenta. */
