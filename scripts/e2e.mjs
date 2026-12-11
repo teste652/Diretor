@@ -1077,6 +1077,9 @@ const heldBack = iaCalls().length === callsBrief;
 await shot('6c-chat-completar-pedido');
 if (briefShown) {
   await page.click('[data-testid=brief-q-midia] .chip-btn >> nth=1');
+  // Biblioteca de estilos: liga o Showreel junto com os que já vêm ligados.
+  await page.click('[data-testid=brief-style-showreel]');
+  await page.waitForSelector('[data-testid=brief-item-estilo-showreel-ritmo]', { timeout: 5_000 }).catch(() => {});
   await page.click('[data-testid=brief-send]');
 }
 for (let i = 0; i < 120 && iaCalls().length === callsBrief; i++) await new Promise((r) => setTimeout(r, 500));
@@ -1085,7 +1088,7 @@ const cb = iaCalls()[callsBrief];
 check(
   'chat: pedido vago de criar vídeo mostra o resumo, pergunta o que é ambíguo e só envia depois, com as respostas',
   briefShown && heldBack && briefQs.includes('brief-q-midia') && briefQs.includes('brief-q-textos') &&
-    /Resumo do pedido/.test(cb?.text ?? '') && /nenhuma foto baixada/.test(cb?.text ?? '') && /15 s exatos/.test(cb?.text ?? '') && /edição dinâmica/.test(cb?.text ?? ''),
+    /Resumo do pedido/.test(cb?.text ?? '') && /nenhuma foto baixada/.test(cb?.text ?? '') && /15 s exatos/.test(cb?.text ?? '') && /edição dinâmica/.test(cb?.text ?? '') && /Ritmo \(showreel\)/.test(cb?.text ?? ''),
   JSON.stringify({ mostrou: briefShown, segurou: heldBack, perguntas: briefQs, texto: cb?.text?.slice(-400) }),
 );
 await discardOpen();
