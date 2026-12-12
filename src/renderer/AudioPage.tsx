@@ -23,6 +23,9 @@ import { useWaves } from './waves';
 import { breaths, useBreaths } from './breaths';
 import type { BreathItem } from '../core/audio/breathCuts';
 import { toSource } from '../core/speed';
+import { clampVolume, fmtVolume } from '../core/audio/clipVolume';
+import { ClipVolumeSlider } from './ClipVolume';
+import { liveVolume, type LiveVolume, useAnyLiveVolume, useLiveVolume } from './liveVolume';
 
 type Loudness = { state: 'idle' | 'measuring' } | { state: 'done'; lufs: number | null } | { state: 'error'; message: string };
 
@@ -73,7 +76,7 @@ export function AudioPage() {
   const loud = useLoudness(view);
   return (
     <div className="audio-page" data-testid="audio-page">
-      <MixerPanel project={view} />
+      <MixerPanel project={view} selected={s.selection.clipIds} />
       <section className="panel audio-main">
         <div className="audio-bar">
           <PlayButton />
@@ -236,7 +239,7 @@ function Strip({ name, db, muted, disabled, onDb, onMute, testId }: { name: stri
 }
 
 /** O mixer: a faixa Voz (o som dos vídeos), o Geral, o som cruzado nas emendas e o volume das redes na exportação. */
-function MixerPanel({ project }: { project: Project }) {
+function MixerPanel({ project, selected }: { project: Project; selected: string[] }) {
   const q = useExportQueue();
   const track = project.tracks.find((t) => t.kind === 'video');
   const hasSound = project.clips.some((c) => c.kind === 'video' && project.media.find((m) => m.id === c.mediaId)?.hasAudio);
@@ -245,7 +248,7 @@ function MixerPanel({ project }: { project: Project }) {
   const hasMusicClips = project.clips.some((c) => c.kind === 'audio');
   return (
     <section className="panel audio-mixer">
-      <h3 title="Voz é o som dos vídeos; Música, a faixa de música; Geral, o vídeo inteiro. Para um pedaço só, selecione-o na tela Editar e use Volume em Propriedades (dá para animar). A prévia toca exatamente o som que vai para o MP4.">Mixer</h3>
+      <h3 title="Voz é o som de todos os vídeos; Música, a faixa de música; Geral, o vídeo inteiro. Para um pedaço só, clique nele (aparece o Volume do pedaço, aqui embaixo, e a linha amarela) ou use Volume em Propriedades, na tela Editar. A prévia toca exatamente o som que vai para o MP4.">Mixer</h3>
       <div className="strips">
         <Strip
           name="Voz"
@@ -275,6 +278,7 @@ function MixerPanel({ project }: { project: Project }) {
           onMute={() => run([{ op: 'setAudio', set: { masterDb: audio.masterDb <= GAIN_MIN_DB ? 0 : GAIN_MIN_DB } }], 'Volume geral')}
         />
       </div>
+      <PieceVolume project={project} selected={selected} />
       <label className="field-row" title="Em cada emenda, o som de antes continua um pouquinho e o de depois começa um pouquinho antes, cruzados: a fala não estala nem para seco.">
         <span>Som cruzado nas emendas</span>
         <select
@@ -301,6 +305,34 @@ function MixerPanel({ project }: { project: Project }) {
         testId="audio-loudness-switch"
       />
     </section>
+  );
+}
+
+/** O pedaço escolhido na faixa Voz ou Música (um só), que tem a linha amarela e o Volume do pedaço. */
+function pieceOf(project: Project, selected: string[]): VideoClip | AudioClip | undefined {
+  if (selected.length !== 1) return undefined;
+  return project.clips.find((c): c is VideoClip | AudioClip => c.id === selected[0] && ((c.kind === 'video' && !c.freeze) || c.kind === 'audio'));
+}
+
+/**
+ * Junto do mixer: a barrinha de Volume só do pedaço escolhido (a mesma de Propriedades, na tela Editar). Ela e a
+ * linha amarela são o mesmo volume: arrastar uma move a outra, o número e a onda ao vivo. Com pontos, a barrinha
+ * mostra (e muda) o valor no tempo da agulha. O fader Voz, acima, vale para todos os vídeos e não muda com a linha.
+ */
+function PieceVolume({ project, selected }: { project: Project; selected: string[] }) {
+  const pb = usePlayback();
+  const c = pieceOf(project, selected);
+  if (!c) return null;
+  const pts = c.props.volume?.keyframes.length ?? 0;
+  return (
+    <div className="clip-volume-block" data-testid="piece-volume-block">
+      <h4 title="Só este pedaço. É o mesmo volume da linha amarela e do Volume em Propriedades (tela Editar).">Volume do pedaço</h4>
+      <p className="clip-volume-name" title={c.name}>
+        {c.kind === 'audio' ? 'Música' : 'Vídeo'}: {c.name}
+        {pts > 0 ? ` · ${pts} ${pts === 1 ? 'ponto' : 'pontos'} (valor no tempo da agulha)` : ''}
+      </p>
+      <ClipVolumeSlider clip={c} time={pb.time} testId="piece-volume" />
+    </div>
   );
 }
 
@@ -354,8 +386,8 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
   const scrollRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ width: 800, left: 0, height: 300 });
   const [zoom, setZoom] = useState(1);
-  // O volume do pedaço enquanto a linha amarela é arrastada: a onda encolhe junto, antes de soltar.
-  const [liveVol, setLiveVol] = useState<LiveVolume | null>(null);
+  // O volume do pedaço enquanto a linha amarela ou a barrinha é arrastada: a onda encolhe junto, antes de soltar.
+  const liveVol = useAnyLiveVolume();
   useEffect(() => {
     const el = scrollRef.current!;
     const ro = new ResizeObserver(() => setBox((b) => ({ ...b, width: el.clientWidth, height: el.clientHeight })));
@@ -402,7 +434,7 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
   }, [project, w.version(), t0, t1, pps, liveVol]);
   const pending = w.pending(project);
   // A linha do volume aparece no pedaço selecionado (voz, ou música quando a faixa dela está à vista).
-  const volClip = selected.length === 1 ? project.clips.find((c): c is VideoClip | AudioClip => c.id === selected[0] && ((c.kind === 'video' && !c.freeze) || (c.kind === 'audio' && hasMusic))) : undefined;
+  const volClip = pieceOf(project, selected);
   const step = tickStepFor(pps);
   const ticks: number[] = [];
   for (let t = Math.floor(t0 / step) * step; t <= t1; t += step) if (t >= 0) ticks.push(Math.round(t * 1000) / 1000);
@@ -468,7 +500,6 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
               t1={t1}
               top={volClip.kind === 'audio' ? 28 + laneH + 10 : 28}
               height={volClip.kind === 'audio' ? musicH : laneH}
-              onLive={setLiveVol}
             />
           )}
           <div className="voice-playhead" style={{ left: pb.time * pps }} />
@@ -479,15 +510,13 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
 }
 
 type VolLive = { mode: 'line'; delta: number; x: number } | { mode: 'kf'; id: string; t: number; v: number };
-/** O volume de um pedaço durante o arraste da linha, para a onda acompanhar. */
-type LiveVolume = { clipId: string; volume: AnimProp };
 
 const VOL = propDef('volume')!;
-const clampDb = (v: number) => Math.min(VOL.max, Math.max(VOL.min, Math.round(v * 2) / 2));
-const fmtVol = (v: number) => (v <= VOL.min ? 'sem som' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1).replace('.', ',')} dB`);
+const clampDb = clampVolume;
+const fmtVol = fmtVolume;
 
 /** O volume que a linha mostra durante um arraste (antes de virar operação). */
-function liveVolume(ap: AnimProp, live: VolLive | null): AnimProp {
+function lineVolume(ap: AnimProp, live: VolLive | null): AnimProp {
   if (!live) return ap;
   if (live.mode === 'line') return { value: clampDb(ap.value + live.delta), keyframes: ap.keyframes.map((k) => ({ ...k, v: clampDb(k.v + live.delta) })) };
   return { value: ap.value, keyframes: sortedKeyframes(ap.keyframes.map((k) => (k.id === live.id ? { ...k, t: live.t, v: live.v } : k))) };
@@ -498,17 +527,20 @@ function liveVolume(ap: AnimProp, live: VolLive | null): AnimProp {
  * sem som). Arrastar a linha sobe ou desce o volume do pedaço todo; clique duplo nela põe um ponto, e
  * com dois pontos o volume muda com o tempo. Arrastar um ponto o move; clique duplo num ponto o apaga.
  */
-function VolumeLine({ clip: c, pps, t0, t1, top, height, onLive }: { clip: VideoClip | AudioClip; pps: number; t0: number; t1: number; top: number; height: number; onLive?: (v: LiveVolume | null) => void }) {
+function VolumeLine({ clip: c, pps, t0, t1, top, height }: { clip: VideoClip | AudioClip; pps: number; t0: number; t1: number; top: number; height: number }) {
   const [live, setLiveState] = useState<VolLive | null>(null);
   const drag = useRef<{ mode: 'line' | 'kf'; id?: string; x0: number; y0: number; t0: number; v0: number; px: number } | null>(null);
   const ap: AnimProp = c.props.volume ?? { value: VOL.default, keyframes: [] };
-  const shown = liveVolume(ap, live);
-  // A onda acompanha a linha durante o arraste (e volta ao volume gravado ao soltar ou ao trocar de pedaço).
+  // A barrinha do Volume do pedaço sendo arrastada: a linha acompanha.
+  const fromSlider = useLiveVolume(c.id);
+  const shown = live ? lineVolume(ap, live) : fromSlider?.from === 'slider' ? fromSlider.volume : ap;
+  // A onda e a barrinha acompanham a linha durante o arraste (e voltam ao volume gravado ao soltar ou ao trocar de pedaço).
   const setLive = (l: VolLive | null) => {
     setLiveState(l);
-    onLive?.(l ? { clipId: c.id, volume: liveVolume(ap, l) } : null);
+    if (l) liveVolume.set({ clipId: c.id, volume: lineVolume(ap, l), from: 'line' });
+    else liveVolume.clear(c.id, 'line');
   };
-  useEffect(() => () => onLive?.(null), [onLive]);
+  useEffect(() => () => liveVolume.clear(c.id, 'line'), [c.id]);
   const a = Math.max(c.start, t0);
   const b = Math.min(c.start + c.duration, t1);
   if (b <= a || height < 20) return null;

@@ -2812,9 +2812,167 @@ check(
   Math.abs(vol1.value - Math.max(-60, vol0.value - 6)) < 0.6 && vol1.kfs === 0 && vol2.kfs === 1,
   JSON.stringify({ antes: vol0, arrastado: vol1, comPonto: vol2 }),
 );
+
+// Volume do pedaço, junto do mixer: a barrinha e a linha amarela são o mesmo volume. Arrastar a linha move a
+// barrinha e o número ao vivo (o fader Voz, de todos os vídeos, fica parado); mexer na barrinha move a linha e
+// encolhe a onda ao vivo, e só grava ao soltar.
+await ev((p) => window.__diretor.session.load(p, null), audioProjectBefore);
+await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), volClipId);
+const pieceBlock = await page
+  .waitForSelector('[data-testid=piece-volume-block]', { timeout: 3000 })
+  .then(() => true)
+  .catch(() => false);
+await page.waitForSelector('[data-testid=volume-line]', { timeout: 3000 });
+const pieceVal = () => page.textContent('[data-testid=piece-volume-value]').catch(() => '');
+const pieceRange = () => ev(() => Number(document.querySelector('[data-testid=piece-volume-range]')?.value));
+const voiceTrackDb = () => ev(() => window.__diretor.session.project.tracks.find((t) => t.kind === 'video').gainDb ?? 0);
+const voiceFader0 = await page.textContent('[data-testid=value-voz]');
+const pv0 = await pieceVal();
+const vb3 = await page.locator('[data-testid=volume-line]').boundingBox();
+const ly3 = vb3.y + ((12 - (await volOf(volClipId)).value) / 72) * vb3.height;
+await page.mouse.move(vb3.x + vb3.width * 0.4, ly3);
+await page.mouse.down();
+await page.mouse.move(vb3.x + vb3.width * 0.4, ly3 + vb3.height / 6, { steps: 4 });
+await page.waitForTimeout(120);
+const pvDrag = await pieceVal();
+const prDrag = await pieceRange();
+const faderDrag = await page.textContent('[data-testid=value-voz]');
+await shot('volume-2-audio-linha-e-barrinha');
+await page.mouse.up();
+await page.waitForTimeout(120);
+const pvUp = await pieceVal();
+const afterLine = await volOf(volClipId);
+check(
+  'tela Áudio: com um pedaço escolhido, o Volume do pedaço fica junto do mixer; arrastar a linha amarela move a barrinha e o número ao vivo, e o fader Voz fica parado',
+  pieceBlock && pv0 === '0,0 dB' && pvDrag === '−12,0 dB' && prDrag === -12 && pvUp === '−12,0 dB' && Math.abs(afterLine.value + 12) < 0.01 && faderDrag === voiceFader0 && (await voiceTrackDb()) === 0,
+  JSON.stringify({ bloco: pieceBlock, antes: pv0, arrastando: [pvDrag, prDrag], solto: pvUp, gravado: afterLine, voz: [voiceFader0, faderDrag] }),
+);
+const lineTopY = () =>
+  ev(() => {
+    const d = document.querySelector('[data-testid=volume-path]')?.getAttribute('d') ?? '';
+    return Number(/^M[\d.]+,([\d.]+)/.exec(d)?.[1] ?? NaN);
+  });
+const inkB0 = await laneInk();
+await page.locator('[data-testid=piece-volume-range]').fill('-30');
+await page.waitForTimeout(120);
+const inkB1 = await laneInk();
+const lineB1 = await lineTopY();
+const storedB1 = await volOf(volClipId);
+await page.locator('[data-testid=piece-volume-range]').dispatchEvent('pointerup');
+await page.waitForTimeout(120);
+const storedB2 = await volOf(volClipId);
+const lineB2 = await lineTopY();
+await ev(() => document.activeElement?.blur?.());
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(120);
+const undoB = await volOf(volClipId);
+check(
+  'tela Áudio: mexer na barrinha do Volume do pedaço move a linha amarela e encolhe a onda já durante o arraste; ao soltar grava (−30 dB) e Ctrl+Z volta num passo só',
+  // A medida pega também o outro vídeo, que fica por cima de 1 s a 3 s com o volume cheio: a onda não some toda.
+  inkB1 < inkB0 * 0.85 &&
+    Math.abs(lineB1 - (42 / 72) * vb3.height) < 2 &&
+    Math.abs(lineB2 - lineB1) < 0.5 &&
+    Math.abs(storedB1.value + 12) < 0.01 &&
+    Math.abs(storedB2.value + 30) < 0.01 &&
+    storedB2.kfs === 0 &&
+    Math.abs(undoB.value + 12) < 0.01,
+  JSON.stringify({ onda: [inkB0.toFixed(3), inkB1.toFixed(3)], linha: [lineB1, lineB2, ((42 / 72) * vb3.height).toFixed(1)], gravado: [storedB1.value, storedB2.value, undoB.value] }),
+);
 await ev((p) => window.__diretor.session.load(p, null), audioProjectBefore);
 await page.waitForTimeout(200);
 await page.click('[data-testid=page-editar]');
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
+// ---------- Volume do pedaço em Propriedades (tela Editar) ----------
+// A barrinha de Volume na parte Som: arrastar encolhe a onda da faixa Áudio na hora; soltar grava (um passo no
+// Ctrl+Z). O ◆ põe pontos e, com pontos, a barrinha mostra e muda o valor no tempo da agulha. O Volume saiu
+// da Animação à mão (não repete).
+const edClip = await ev((id) => {
+  const d = window.__diretor;
+  const c = d.session.project.clips.find((x) => x.id === id);
+  d.session.setSelection({ clipIds: [id] });
+  d.playback.seek(c.start + 0.2);
+  return { start: c.start, duration: c.duration };
+}, volClipId);
+const edOk = await page
+  .waitForSelector('[data-testid=clip-volume-range]', { timeout: 5000 })
+  .then(() => true)
+  .catch(() => false);
+await page.waitForTimeout(200);
+const edWaveInk = () =>
+  ev((id) => {
+    const cv = document.querySelector(`[data-testid=audio-wave][data-wave-clip="${id}"] canvas`);
+    if (!cv) return -1;
+    const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+    let lit = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 0) lit++;
+    return lit / (cv.width * cv.height);
+  }, volClipId);
+const edVal = () => page.textContent('[data-testid=clip-volume-value]').catch(() => '');
+const noVolumeInAnim = await ev(() => ![...document.querySelectorAll('.prop-row label')].some((l) => l.textContent === 'Volume'));
+const edInk0 = await edWaveInk();
+const edVal0 = await edVal();
+await page.locator('[data-testid=clip-volume-range]').fill('-20');
+await page.waitForTimeout(150);
+const edInkLive = await edWaveInk();
+const edValLive = await edVal();
+const edStoredLive = await volOf(volClipId);
+await page.locator('[data-testid=clip-volume-range]').dispatchEvent('pointerup');
+await page.waitForTimeout(150);
+const edStored = await volOf(volClipId);
+const edInkUp = await edWaveInk();
+await ev(() => document.activeElement?.blur?.());
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(150);
+const edUndo = await volOf(volClipId);
+check(
+  'Propriedades (tela Editar): a barrinha de Volume do pedaço encolhe a onda da faixa Áudio já durante o arraste, grava ao soltar (−20 dB) e Ctrl+Z volta num passo só; o Volume saiu da Animação à mão',
+  edOk && noVolumeInAnim && edVal0 === '0,0 dB' && edValLive === '−20,0 dB' && edStoredLive.value === 0 && edInk0 > 0.05 && edInkLive >= 0 && edInkLive < edInk0 * 0.5 && Math.abs(edStored.value + 20) < 0.01 && edInkUp < edInk0 * 0.5 && edUndo.value === 0,
+  JSON.stringify({ barrinha: edOk, foraDaAnimacao: noVolumeInAnim, valores: [edVal0, edValLive], onda: [edInk0.toFixed(3), edInkLive.toFixed(3), edInkUp.toFixed(3)], gravado: [edStoredLive.value, edStored.value, edUndo.value] }),
+);
+// Pontos: o ◆ no começo (0 dB) e a barrinha em −24 dB perto do fim criam dois pontos; no meio, a barrinha mostra
+// −12 dB (linha reta entre eles) e mexer nela cria um ponto ali. Clique duplo volta o ponto a 0 dB.
+const kfEnd = Math.round((edClip.duration - 0.5) * 100) / 100;
+await ev((t) => window.__diretor.playback.seek(t), edClip.start);
+await page.waitForTimeout(100);
+await page.click('[data-testid=clip-volume-kf]');
+await ev((t) => window.__diretor.playback.seek(t), edClip.start + kfEnd);
+await page.waitForTimeout(100);
+await page.locator('[data-testid=clip-volume-range]').fill('-24');
+await page.locator('[data-testid=clip-volume-range]').dispatchEvent('pointerup');
+await page.waitForTimeout(100);
+const kfTwo = await volOf(volClipId);
+await ev((t) => window.__diretor.playback.seek(t), edClip.start + kfEnd / 2);
+await page.waitForTimeout(150);
+const midVal = await edVal();
+const midHas = await ev(() => document.querySelector('[data-testid=clip-volume-kf]')?.classList.contains('has'));
+await page.locator('[data-testid=clip-volume-range]').fill('-30');
+await page.locator('[data-testid=clip-volume-range]').dispatchEvent('pointerup');
+await page.waitForTimeout(100);
+const kfThree = await ev((id) => window.__diretor.session.project.clips.find((x) => x.id === id).props.volume.keyframes.map((k) => [k.t, k.v]), volClipId);
+await shot('volume-1-propriedades-com-pontos');
+await page.dblclick('[data-testid=clip-volume-range]');
+await page.waitForTimeout(150);
+const midAfterDbl = await ev(
+  ({ id, t }) => window.__diretor.session.project.clips.find((x) => x.id === id).props.volume.keyframes.find((k) => Math.abs(k.t - t) < 0.01)?.v,
+  { id: volClipId, t: kfEnd / 2 },
+);
+check(
+  'Propriedades: o ◆ do Volume põe pontos; com pontos, a barrinha mostra o valor no tempo da agulha (−12 dB no meio) e cria um ponto ali; clique duplo volta a 0 dB',
+  kfTwo.kfs === 2 &&
+    midVal === '−12,0 dB' &&
+    midHas === false &&
+    kfThree.length === 3 &&
+    Math.abs(kfThree[1][1] + 30) < 0.01 &&
+    Math.abs(kfThree[2][1] + 24) < 0.01 &&
+    midAfterDbl === 0 &&
+    (await edVal()) === '0,0 dB',
+  JSON.stringify({ dois: kfTwo, meio: midVal, pontoNoMeio: midHas, tres: kfThree, duplo: midAfterDbl }),
+);
+await ev((p) => window.__diretor.session.load(p, null), audioProjectBefore);
+await page.waitForTimeout(200);
 await ev(() => {
   window.__diretor.session.dirty = false;
 });

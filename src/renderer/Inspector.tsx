@@ -16,6 +16,7 @@ import { SegmentCurvePicker } from './CurvePicker';
 import { AnimationGallery } from './AnimationGallery';
 import { normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedLabel, speedOf } from '../core/speed';
 import { tipOnce } from './tips';
+import { ClipVolumeSlider } from './ClipVolume';
 
 const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Música', title: 'Título', caption: 'Legenda', image: 'Imagem', shape: 'Forma', camera: 'Câmera' };
 
@@ -60,6 +61,8 @@ export function Inspector() {
   // No "Antes" de um rascunho que corta, a agulha está no projeto gravado; o clipe é o do rascunho.
   const t = draftTime(pb.time);
   const local = clipLocalTime(c, t);
+  // O volume tem a barrinha dele em Som (acima); na música, sobra só o que tiver pontos.
+  const animProps = editorPropsForKind(c.kind);
 
   return (
     <div>
@@ -118,6 +121,10 @@ export function Inspector() {
                 Mudo
               </button>
             </div>
+          </div>
+          <div className="field">
+            <label title="O volume só deste pedaço (o mesmo da linha amarela da tela Áudio). Com pontos ◆, ele muda com o tempo.">Volume</label>
+            <ClipVolumeSlider clip={c} time={t} />
           </div>
           <div className="field">
             <label title="O som entra aos poucos no começo do pedaço (segundos)">Som entrando</label>
@@ -220,15 +227,17 @@ export function Inspector() {
 
       {isMaskKind(c.kind) && <MaskSection clip={c} time={t} />}
 
-      <div className="section">
-        <h4 title="Cada losango ◆ põe um ponto no tempo da agulha. Com dois pontos ou mais, o valor muda de um para o outro.">Animação à mão · {local.toFixed(2)}s do clipe</h4>
-        {editorPropsForKind(c.kind).map((d) => (
-          // O Giro Z é o "Giro" da tela (o mesmo da alça redonda na prévia; no 3D, o Giro Z da tela Motion 3D).
-          <PropRow key={d.name} clip={c} def={d} time={t} {...(d.name === 'rotZ' ? { label: 'Giro', testId: 'prop-turn' } : {})} />
-        ))}
-        <Groups clip={c} />
-        <SelectedKeyframe clip={c} />
-      </div>
+      {(animProps.length > 0 || keyframeGroups(c).length > 0 || s.selection.keyframe?.clipId === c.id) && (
+        <div className="section">
+          <h4 title="Cada losango ◆ põe um ponto no tempo da agulha. Com dois pontos ou mais, o valor muda de um para o outro.">Animação à mão · {local.toFixed(2)}s do clipe</h4>
+          {animProps.map((d) => (
+            // O Giro Z é o "Giro" da tela (o mesmo da alça redonda na prévia; no 3D, o Giro Z da tela Motion 3D).
+            <PropRow key={d.name} clip={c} def={d} time={t} {...(d.name === 'rotZ' ? { label: 'Giro', testId: 'prop-turn' } : {})} />
+          ))}
+          <Groups clip={c} />
+          <SelectedKeyframe clip={c} />
+        </div>
+      )}
     </div>
   );
 }
