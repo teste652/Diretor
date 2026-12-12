@@ -1,0 +1,22 @@
+/* A barrinha de Volume do pedaço (Propriedades e tela Áudio): a barrinha, o valor em dB e o ◆. */
+.clip-volume { display: grid; grid-template-columns: minmax(56px, 1fr) 58px 30px; align-items: center; gap: 6px; min-width: 0; }
+.clip-volume-range {
+  -webkit-appearance: none; appearance: none; width: 100%; min-width: 0; height: 4px; border-radius: 2px; outline: none; cursor: pointer; margin: 0;
+  /* A parte cheia vai até o valor; o risquinho marca o 0 dB (o som como foi gravado). O centro da bolinha anda de
+     7 px a (largura − 7 px): as duas marcas seguem a mesma conta. */
+  --zero: calc(7px + (100% - 14px) * 0.83333);
+  --at: calc(7px + (100% - 14px) * var(--fill, 0.83333));
+  background:
+    linear-gradient(90deg, transparent calc(var(--zero) - 1px), rgba(232, 237, 243, 0.55) 0, rgba(232, 237, 243, 0.55) calc(var(--zero) + 1px), transparent 0),
+    linear-gradient(90deg, var(--accent-strong) var(--at), var(--panel-3) 0);
+}
+.clip-volume-range::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #e6f3ff; border: 2px solid var(--accent-strong); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5); }
+.clip-volume-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--accent-soft); }
+.clip-volume.animated .clip-volume-range::-webkit-slider-thumb { border-color: var(--warn); }
+.clip-volume-value { text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.clip-volume-value.hot { color: #f5a524; }
+
+/* Tela Áudio: o bloco "Volume do pedaço", junto do mixer. */
+.clip-volume-block { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.clip-volume-block h4 { margin: 0 0 4px; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.clip-volume-block .clip-volume-name { margin: 0 0 8px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
