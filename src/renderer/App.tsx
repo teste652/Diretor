@@ -37,7 +37,7 @@ import { isTextEntry, withIn, withOut } from './timelineLogic';
 import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimToPlayhead, zoomTimeline } from './editActions';
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
 import { NewProjectModal, newProjectModal } from './FormatPicker';
-import { PreviewDivider, useEditorPanels, type CompactPanel } from './EditorPanels';
+import { PreviewDivider, TimelineDivider, useEditorPanels, type CompactPanel } from './EditorPanels';
 import { KeyframeArea, kfArea } from './KeyframeArea';
 import { voice } from './voice';
 import { autoCaptions } from './autoCaptions';
@@ -410,6 +410,8 @@ export function App() {
         <ChatPanel />
       </div>
 
+      {/* A divisória entre a área de cima e a linha do tempo (arrastar muda a altura da linha do tempo). */}
+      {editing && <TimelineDivider />}
       <Timeline />
       {page === 'editar' && <KeyframeArea />}
       <NewProjectModal />
