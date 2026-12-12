@@ -36,6 +36,7 @@ import { shortcutsCard } from './shortcuts';
 import { TitleGallery, titleGallery } from './TitleGallery';
 import { kfArea } from './KeyframeArea';
 import { clipWaveGain, WaveCanvas } from './Wave';
+import { useLiveVolume } from './liveVolume';
 import { useWaves } from './waves';
 import { useTimelinePointer } from './TimelinePointer';
 import { createEdgeScroller } from './edgeScroll';
@@ -1050,17 +1051,20 @@ const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, 
   const visW = Math.max(0, (b - a) * pps);
   // A onda sobe e desce com o volume do pedaço (e os pontos dele) e encolhe com o mixer abaixado (que não muda o clipe).
   const mix = useSyncExternalStore(subscribeSession, () => waveMixKey(session.view, c.trackId));
+  // Com a barrinha de Volume (ou a linha amarela) sendo arrastada, a onda encolhe ou cresce junto, antes de soltar.
+  const live = useLiveVolume(c.id);
   const sp = speedOf(c);
   const pieces = useMemo(
-    () => (peaks ? [{ peaks, src0: c.in + (a - c.start) * sp, src1: c.in + (b - c.start) * sp, x: 0, w: visW, gainAt: clipWaveGain(session.view, c, a, b) }] : []),
+    () => (peaks ? [{ peaks, src0: c.in + (a - c.start) * sp, src1: c.in + (b - c.start) * sp, x: 0, w: visW, gainAt: clipWaveGain(session.view, c, a, b, live?.volume) }] : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [peaks, c, a, b, visW, sp, mix],
+    [peaks, c, a, b, visW, sp, mix, live],
   );
   return (
     <div
       className={overlay ? 'music-wave' : `clip audio ${peaks ? 'has-wave' : ''}`}
       style={{ left, width, opacity: c.muted ? 0.5 : 1 }}
       data-testid={peaks ? (overlay ? 'music-wave' : 'audio-wave') : undefined}
+      data-wave-clip={c.id}
     >
       {peaks && visW > 0 && (
         <div style={{ position: 'absolute', left: (a - c.start) * pps, top: 2 }}>
