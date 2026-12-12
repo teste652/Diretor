@@ -54,12 +54,31 @@ function saveRegistry(r: Registry): void {
   writeAtomic(regFile(), JSON.stringify(r, null, 1));
 }
 
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * Troca o arquivo pelo temporário. No Windows, o antivírus ou o OneDrive (que costuma sincronizar a pasta
+ * Documentos) às vezes seguram o arquivo por um instante: tenta de novo algumas vezes antes de desistir.
+ */
+function replaceWith(tmp: string, file: string): void {
+  for (let i = 0; ; i++) {
+    try {
+      renameSync(tmp, file);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (i >= 4 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw e;
+      pause(40 * (i + 1));
+    }
+  }
+}
+
 /** Grava num arquivo temporário e troca: uma falha no meio nunca estraga o arquivo anterior. */
 export function writeAtomic(file: string, text: string): void {
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     writeFileSync(tmp, text, 'utf8');
-    renameSync(tmp, file);
+    replaceWith(tmp, file);
   } catch (e) {
     try {
       rmSync(tmp, { force: true });

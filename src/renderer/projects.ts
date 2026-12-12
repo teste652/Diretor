@@ -44,12 +44,15 @@ export const samePath = (a: string | null | undefined, b: string | null | undefi
 const DEBOUNCE_MS = 700;
 /** ...mas nunca mais que isto com mudanças esperando (edição sem parar também é gravada). */
 const MAX_WAIT_MS = 4000;
+/** Depois de uma gravação que falhou: tenta de novo logo (um arquivo preso por um instante) e depois com calma. */
+const RETRY_FIRST_MS = 2000;
 const RETRY_MS = 10_000;
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let pendingSince = 0;
 let scheduledFor: Project | null = null;
 let errorShown: string | null = null;
+let failures = 0;
 // As gravações (e o que depende delas: abrir outro, renomear, duplicar) vão uma de cada vez.
 let chain: Promise<unknown> = Promise.resolve();
 
@@ -98,12 +101,22 @@ async function writeCurrent(): Promise<boolean> {
     r = { error: e instanceof Error ? e.message : String(e) };
   }
   if ('error' in r) {
-    set({ saving: false, saveError: r.error });
-    if (errorShown !== r.error) showToast(`${r.error} O Diretor tenta de novo sozinho.`, true, { ms: 6000 });
-    errorShown = r.error;
-    if (session.dirty) schedule(RETRY_MS);
+    failures++;
+    // Uma falha só (o arquivo preso por um instante) não vira aviso: o Diretor tenta de novo em 2 s.
+    set({ saving: false, saveError: failures > 1 ? r.error : null });
+    if (failures > 1 && errorShown !== r.error) {
+      showToast(`${r.error} O Diretor tenta de novo sozinho.`, true, { ms: 6000 });
+      errorShown = r.error;
+    }
+    if (session.dirty || !session.filePath) {
+      clearTimeout(timer);
+      // Só uma mudança nova no projeto antecipa a próxima tentativa.
+      scheduledFor = session.project;
+      timer = setTimeout(() => void flush(), failures > 1 ? RETRY_MS : RETRY_FIRST_MS);
+    }
     return false;
   }
+  failures = 0;
   errorShown = null;
   // Outro projeto foi carregado no meio da gravação: este não é mais o da sessão.
   if (session.loads === loads) session.markSaved(r.path, project);
