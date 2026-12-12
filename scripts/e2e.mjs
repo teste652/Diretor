@@ -222,8 +222,16 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     await page.mouse.move(x, y + dy, { steps: 6 });
     await page.mouse.up();
   };
+  // A janela acabou de voltar do tamanho estreito do teste anterior: no Windows ela demora um pouco para
+  // chegar ao tamanho pedido. Espera chegar e a tela assentar antes de medir.
+  const settle = async () => {
+    const vp = page.viewportSize();
+    if (vp) await page.waitForFunction(({ w, h }) => window.innerWidth === w && window.innerHeight === h, { w: vp.width, h: vp.height }, { timeout: 10_000 }).catch(() => undefined);
+    await ev(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(ok, 50)))));
+  };
   const viewport = page.viewportSize();
   try {
+    await settle();
     const g0 = await geo();
     check(
       'tamanho das áreas: a divisória fica no vão entre a prévia e a linha do tempo, e a linha do tempo começa um pouco menor que antes',
@@ -331,6 +339,7 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     await page.waitForFunction(() => !!window.__diretor);
     await divider.waitFor();
     await page.waitForFunction((h) => Number(document.querySelector('[data-testid=timeline-divider]')?.getAttribute('aria-valuenow')) === h, gBefore.tl, { timeout: 5_000 }).catch(() => undefined);
+    await settle();
     const gAfter = await geo();
     check(
       'ao abrir de novo, a linha do tempo e os painéis voltam do tamanho que estavam',
@@ -349,6 +358,7 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     // Modo compacto (janela estreita): a divisória continua no vão e respeita os limites.
     await page.setViewportSize({ width: 900, height: 640 });
     await page.waitForFunction(() => document.querySelector('.main')?.classList.contains('is-compact'));
+    await settle();
     await dragBy(divider, 2000);
     const c0 = await geo();
     await divider.focus();
