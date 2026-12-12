@@ -2,7 +2,7 @@
 // foto escolhida para a pasta Imagens/Diretor. A IA nunca passa um endereço: ela busca,
 // recebe ids, e o download usa só o endereço que veio do próprio banco de imagens.
 
-import { app, ipcMain, net } from 'electron';
+import { app, ipcMain, nativeImage, net } from 'electron';
 import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -18,12 +18,17 @@ import {
   type StockPhoto,
 } from '../core/stockPhotos';
 
-/** Fotos das últimas buscas, para o download por id (sem URL vinda da IA). */
+/** Fotos das últimas buscas, para a miniatura e o download por id. */
 const recent = new Map<string, StockPhoto>();
 const REMEMBER = 300;
 
 /** Tamanho máximo de uma foto baixada (o original do Pexels pode ser grande). */
 const MAX_PHOTO_BYTES = 80 * 1024 * 1024;
+const MAX_PHOTO_PREVIEWS = 4;
+const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
+const MAX_PREVIEW_EDGE = 384;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const JPEG_SIGNATURE = Buffer.from([0xff, 0xd8, 0xff]);
 
 function remember(photos: StockPhoto[]): void {
   for (const p of photos) {
@@ -67,14 +72,69 @@ export interface PhotoSearchResult {
   photos: Record<string, unknown>[];
 }
 
+type StockPhotoPreview =
+  | { photoId: string; preview: { mimeType: 'image/png'; data: string } }
+  | { photoId: string; error: string };
+
+export interface PhotoInspectResult {
+  photos: StockPhotoPreview[];
+}
+
+async function inspectPhoto(photoId: string): Promise<StockPhotoPreview> {
+  const photo = recent.get(photoId);
+  if (!photo) return { photoId, error: 'ID fora das últimas buscas. Busque a foto de novo.' };
+  if (!photo.thumbnailUrl) return { photoId, error: 'O banco não forneceu uma miniatura para esta foto.' };
+
+  const cancel = new AbortController();
+  const timeout = AbortSignal.timeout(12_000);
+  try {
+    const res = await net.fetch(photo.thumbnailUrl, {
+      headers: { Accept: 'image/png, image/jpeg' },
+      signal: AbortSignal.any([cancel.signal, timeout]),
+      redirect: 'error',
+      credentials: 'omit',
+    });
+    if (!res.ok || !res.body) return { photoId, error: `Miniatura indisponível (HTTP ${res.status}).` };
+    if (Number(res.headers.get('content-length')) > MAX_PREVIEW_BYTES) return { photoId, error: 'A miniatura é grande demais.' };
+
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_PREVIEW_BYTES) return { photoId, error: 'A miniatura é grande demais.' };
+      chunks.push(value);
+    }
+    const buffer = Buffer.concat(chunks, bytes);
+    const isPng = buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE);
+    const isJpeg = buffer.subarray(0, JPEG_SIGNATURE.length).equals(JPEG_SIGNATURE);
+    if (!isPng && !isJpeg) return { photoId, error: 'O banco não entregou uma miniatura em PNG ou JPEG.' };
+    const image = nativeImage.createFromBuffer(buffer);
+    if (image.isEmpty()) return { photoId, error: 'Não consegui ler a miniatura.' };
+    const { width, height } = image.getSize();
+    const scale = MAX_PREVIEW_EDGE / Math.max(width, height);
+    const small = scale < 1
+      ? image.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) })
+      : image;
+    return { photoId, preview: { mimeType: 'image/png', data: small.toPNG().toString('base64') } };
+  } catch {
+    return { photoId, error: timeout.aborted ? 'A miniatura demorou demais.' : 'Não consegui obter a miniatura.' };
+  } finally {
+    cancel.abort();
+  }
+}
+
 export function registerPhotos(): void {
   ipcMain.handle(
     'photos:search',
-    async (_e, o: { query?: unknown; orientation?: unknown; perPage?: unknown; pexelsKey?: unknown }): Promise<PhotoSearchResult | { error: string }> => {
+    async (_e, o: { query?: unknown; orientation?: unknown; perPage?: unknown; pexelsKey?: unknown; category?: unknown }): Promise<PhotoSearchResult | { error: string }> => {
       const query = typeof o?.query === 'string' ? o.query.trim() : '';
       if (!query) return { error: 'Diga o que procurar (ex.: "barbearia escura").' };
       const orientation = (['horizontal', 'vertical', 'quadrada'] as const).find((v) => v === o?.orientation) as PhotoOrientation | undefined;
       const perPage = typeof o?.perPage === 'number' ? o.perPage : undefined;
+      const category = o?.category === 'photograph' ? o.category : undefined;
       const key = typeof o?.pexelsKey === 'string' ? o.pexelsKey.trim() : '';
       // Com a chave do Pexels, ele vem primeiro (fotos de banco, melhores para vídeo).
       // Sem chave (ou se o Pexels falhar), o Openverse responde sem chave nenhuma.
@@ -87,12 +147,19 @@ export function registerPhotos(): void {
         // Chave recusada: o erro orienta a conferir; outros erros caem para o Openverse.
         if (r.error.includes('chave')) return r;
       }
-      const r = await searchProvider(openverseRequest(query, { orientation, perPage }, app.getVersion()), 'openverse');
+      const r = await searchProvider(openverseRequest(query, { orientation, perPage, category }, app.getVersion()), 'openverse');
       if ('error' in r) return r;
       remember(r);
       return { provider: 'openverse', total: r.length, photos: r.map(compactPhoto) };
     },
   );
+
+  ipcMain.handle('photos:inspect', async (_e, photoIds: unknown): Promise<PhotoInspectResult | { error: string }> => {
+    if (!Array.isArray(photoIds) || photoIds.length === 0 || photoIds.length > MAX_PHOTO_PREVIEWS || !photoIds.every((id) => typeof id === 'string')) {
+      return { error: `Informe de 1 a ${MAX_PHOTO_PREVIEWS} IDs de foto.` };
+    }
+    return { photos: await Promise.all(photoIds.map(inspectPhoto)) };
+  });
 
   ipcMain.handle('photos:download', async (_e, photoId: unknown): Promise<{ path: string; name: string; photo: Record<string, unknown> } | { error: string }> => {
     const photo = typeof photoId === 'string' ? recent.get(photoId) : undefined;

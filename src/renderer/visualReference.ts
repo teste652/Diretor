@@ -7,13 +7,18 @@ import { colorize } from './colorPass';
 import { fontsReady } from './fonts';
 import { scene3d } from './scene3dPass';
 import { transition } from './transitionPass';
+import { createVisualMediaReader } from './visualMedia';
 
 const FRAME_SIDE = 384;
 const GUTTER = 8;
 const LABEL_HEIGHT = 24;
 
 /** Monta uma folha com os quadros e seus tempos, sem desenhar na prévia ou gravar arquivos. */
-function makeSheet(project: Project, times: number[], draw: (frame: HTMLCanvasElement, index: number) => void): VisualSheet {
+async function makeSheet(
+  project: Project,
+  times: number[],
+  draw: (frame: HTMLCanvasElement, time: number, index: number) => void | Promise<void>,
+): Promise<VisualSheet> {
   const { width, height } = project.settings;
   const scale = FRAME_SIDE / Math.max(width, height);
   const frame = document.createElement('canvas');
@@ -31,13 +36,13 @@ function makeSheet(project: Project, times: number[], draw: (frame: HTMLCanvasEl
   ctx.fillRect(0, 0, sheet.width, sheet.height);
   ctx.fillStyle = '#e8edf3';
   ctx.font = '13px sans-serif';
-  times.forEach((time, index) => {
-    draw(frame, index);
+  for (const [index, time] of times.entries()) {
+    await draw(frame, time, index);
     const x = GUTTER + (vertical ? 0 : index * cellWidth);
     const y = GUTTER + (vertical ? index * cellHeight : 0);
     ctx.fillText(`${Number(time.toFixed(3))} s`, x + 4, y + 15);
     ctx.drawImage(frame, x, y + LABEL_HEIGHT);
-  });
+  }
   return { times, png: sheet.toDataURL('image/png').slice('data:image/png;base64,'.length) };
 }
 
@@ -45,7 +50,7 @@ function makeSheet(project: Project, times: number[], draw: (frame: HTMLCanvasEl
 export async function makeVisualReference(project: Project, frames: VisualReferenceFrame[], signal: AbortSignal): Promise<VisualSheet> {
   await fontsReady();
   signal.throwIfAborted();
-  return makeSheet(project, frames.map(({ time }) => time), (canvas, index) => {
+  return makeSheet(project, frames.map(({ time }) => time), (canvas, _time, index) => {
     const { width, height } = canvas;
     const { background, layers } = frames[index];
     const ctx = canvas.getContext('2d')!;
@@ -102,22 +107,42 @@ function mediaPlaceholders(project: Project) {
   };
 }
 
-/** Quadros de um projeto já montado (com placeholders no lugar das mídias), para a autoavaliação. */
-export async function renderProjectSheet(project: Project, times: number[], signal: AbortSignal): Promise<VisualSheet> {
+/** Composição interna com pixels reais somente das mídias indicadas. */
+export async function renderProjectSheet(
+  project: Project,
+  times: number[],
+  signal: AbortSignal,
+  mediaIds?: readonly string[],
+): Promise<VisualSheet> {
   await fontsReady();
   signal.throwIfAborted();
-  const getFrame = mediaPlaceholders(project);
-  const sheet = makeSheet(project, times, (canvas, index) => {
-    renderFrame(canvas.getContext('2d')!, project, times[index], {
-      getVideoFrame: getFrame,
-      getImage: getFrame,
-      colorize,
-      scene3d,
-      transition,
-      scale: FRAME_SIDE / Math.max(project.settings.width, project.settings.height),
+  const placeholder = mediaPlaceholders(project);
+  const reader = mediaIds?.length ? createVisualMediaReader(project, mediaIds, FRAME_SIDE, signal) : null;
+  const scale = FRAME_SIDE / Math.max(project.settings.width, project.settings.height);
+  let hasPlaceholder = false;
+  try {
+    const sheet = await makeSheet(project, times, async (canvas, time) => {
+      const samples = await reader?.framesAt(time);
+      signal.throwIfAborted();
+      const getFrame = (clip: VideoClip | ImageClip) => {
+        const frame = clip.kind === 'video' ? samples?.videoClips.get(clip.id) : samples?.images.get(clip.mediaId);
+        if (frame) {
+          reader?.markUsed(clip.mediaId);
+          return frame;
+        }
+        hasPlaceholder = true;
+        return placeholder(clip);
+      };
+      renderFrame(canvas.getContext('2d')!, project, time, { getVideoFrame: getFrame, getImage: getFrame, colorize, scene3d, transition, scale });
     });
-  });
-  return { ...sheet, mediaPlaceholders: project.clips.some((clip) => clip.kind === 'video' || clip.kind === 'image') };
+    return {
+      ...sheet,
+      mediaPlaceholders: reader ? hasPlaceholder : project.clips.some((clip) => clip.kind === 'video' || clip.kind === 'image'),
+      ...reader?.summary(),
+    };
+  } finally {
+    reader?.close();
+  }
 }
 
 /** Simula as operações na cópia e usa a mesma composição que a exportação. */
@@ -132,18 +157,5 @@ export async function previewVisualEdit(project: Project, input: VisualPreviewIn
     if (error instanceof OpValidationError) return { error: 'invalid_ops', message: error.message, details: error.errors };
     throw error;
   }
-  await fontsReady();
-  signal.throwIfAborted();
-  const getFrame = mediaPlaceholders(candidate);
-  const sheet = makeSheet(candidate, input.times, (canvas, index) => {
-    renderFrame(canvas.getContext('2d')!, candidate, input.times[index], {
-      getVideoFrame: getFrame,
-      getImage: getFrame,
-      colorize,
-      scene3d,
-      transition,
-      scale: FRAME_SIDE / Math.max(candidate.settings.width, candidate.settings.height),
-    });
-  });
-  return { ...sheet, mediaPlaceholders: candidate.clips.some((clip) => clip.kind === 'video' || clip.kind === 'image') };
+  return renderProjectSheet(candidate, input.times, signal, input.mediaIds);
 }

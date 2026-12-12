@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 const time = z.number().finite().min(0);
+const mediaIds = z.array(z.string().trim().min(1).max(256)).min(1).max(4);
+const times = z.array(time).min(1).max(4);
 const color = z.string().regex(/^#[\da-f]{6}([\da-f]{2})?$/i);
 const position = z.number().finite().min(-200).max(300);
 const dimension = z.number().finite().min(0.1).max(300);
@@ -37,9 +39,18 @@ export const visualReferenceInput = z.object({
 
 export const visualPreviewInput = z.object({
   baseRevision: z.number().int().min(0),
-  times: z.array(time).min(1).max(4),
+  times,
   ops: z.array(z.record(z.unknown())).min(1),
   appendTo: z.string().min(1).optional(),
+  mediaIds: mediaIds.optional().describe('IDs de até quatro mídias autorizadas pelo pedido para aparecer com seus pixels reais.'),
+});
+
+export const reviewEditInput = z.object({
+  proposalId: z.string().optional(),
+  reference: z.string().trim().min(1).max(512).optional(),
+  maxStillSeconds: z.number().min(1).max(30).optional(),
+  times: times.optional().describe('Momentos específicos da edição para conferir na folha de quadros.'),
+  mediaIds: visualPreviewInput.shape.mediaIds,
 });
 
 export const referenceVideoInput = z.object({
@@ -56,6 +67,8 @@ export interface VisualSheet {
   /** Base64 de um PNG produzido em memória, sem arquivo nem anexo no chat do editor. */
   png: string;
   mediaPlaceholders?: boolean;
+  mediaUsed?: string[];
+  mediaErrors?: { id: string; message: string }[];
 }
 
 export interface ReferenceVideoSheet extends VisualSheet {
@@ -82,7 +95,11 @@ export function changesComposition(ops: Record<string, unknown>[]): boolean {
 }
 
 export const VISUAL_REFERENCE_INSTRUCTIONS =
-  'Antes de criar ou alterar títulos, gráficos, composições, animações ou outros ajustes visuais, faça uma imagem de referência interna com create_visual_reference. Para movimento, esboce as poses no começo, durante e no fim do trecho, com os segundos corretos; no fim de um clipe, confira o último quadro ativo. Planeje primeiro aparência, posições, tamanhos, alinhamento e cores. Depois traduza a imagem em operações editáveis do Diretor. Confira as operações com preview_visual_edit nos mesmos tempos, na revisão atual e com o mesmo appendTo caso continue um rascunho. Compare as duas imagens, corrija o que divergir e só depois envie para propose_edit as mesmas operações conferidas, na mesma ordem. Nos quadros de verificação, mídia importada é representada por áreas neutras: use-as para conferir proporções, posições e recortes. Essas imagens são internas; não as mostre nem as adicione ao projeto. Não faça referência para pedidos de áudio, corte, exclusão, navegação ou exportação.';
+  'Antes de criar ou alterar títulos, gráficos, composições ou animações, esboce a aparência com create_visual_reference. Para movimento, desenhe o começo, a transição e o fim com os segundos certos. No fim de um clipe, use o último quadro ativo. Planeje posições, tamanhos, alinhamento e cores. Traduza o esboço em operações editáveis do Diretor. Use preview_visual_edit nos mesmos tempos, na revisão atual e com o mesmo appendTo do rascunho. Compare os quadros, corrija as diferenças e envie ao propose_edit as operações conferidas, na mesma ordem. ' +
+  'Se a aparência depender de uma foto ou vídeo que a pessoa pediu para usar, inclua o ID dessa mídia em mediaIds no preview_visual_edit e no review_edit. Inclua também IDs de imagens que você escolheu e importou para o pedido. Os demais arquivos aparecem como cartões neutros. Confira mediaUsed e mediaErrors. Se a mídia esperada não aparecer, confira se o clipe está ativo no tempo escolhido ou resolva a falha de leitura antes de confirmar o resultado. Use inspect_image_media para verificar a transparência de um recorte sobre preto e branco. As imagens de verificação são internas. Use-as para edição visual, sem mostrá-las ou adicioná-las ao projeto.';
+
+export const IMAGE_SELECTION_INSTRUCTIONS =
+  'Reaproveite a mídia indicada no projeto quando ela corresponder ao pedido. Para achar outra, busque em search_photos com descrição específica da aparência e orientação. Use category "photograph" para foto realista e examine até quatro candidatas com inspect_stock_photos antes de escolher e baixar com add_photo. Veja se assunto, enquadramento, materiais e estilo correspondem. Se precisar de um recorte, depois de importar confira o canal alfa com inspect_image_media. Um fundo quadriculado incorporado à imagem ou um corte que perde parte do objeto exige outra candidata ou uma máscara que preserve o objeto. Não confirme o resultado pelo título ou pelo nome do arquivo. Informe o crédito devolvido pelo banco quando usar a foto.';
 
 export const VIDEO_REFERENCE_INSTRUCTIONS =
   'Quando a pessoa pedir um vídeo parecido, no estilo ou com a receita de um vídeo da Mídia (ou o resumo do pedido trouxer uma Referência), comece por analyze_reference_video: ele mede o vídeo inteiro e devolve a receita com números (duração dos planos, transições, movimento, paleta, cor e batida). Siga esses números no vídeo novo, em vez de adivinhar pelo olho: corte a cada pacing.avgShot s (variando entre o mais curto e o mais longo), as mesmas transições na mesma proporção, cortes na batida se a receita disser, e o setColor da receita como ponto de partida. ' +
@@ -93,12 +110,7 @@ export const VIDEO_REFERENCE_INSTRUCTIONS =
  * Vale para o chat do editor e para o Claude Desktop (instruções do servidor MCP).
  */
 export const MOTION_DESIGN_INSTRUCTIONS =
-  'Quando o pedido for um vídeo animado, abertura, anúncio, vinheta, "motion", "profissional", "tipografia cinética" ou parecido (ou vier uma imagem de design para animar), trabalhe como motion designer, não como um editor apressado: um título com fade sozinho não é o resultado. ' +
-  'Receita: (1) Planeje para você mesmo 3 a 6 batidas de 0,4 a 1,5 s, dizendo o que entra, o que se mexe e o que sai em cada uma. ' +
-  '(2) Monte em camadas: fundo com profundidade (forma do tamanho do quadro com degradê color/color2, ou cor escura com 2 luzes: elipses grandes com blur 150-250 e opacity 0,4-0,6, com float); elementos de apoio (letreiro de texto vazado correndo com addTemplate "letreiro", formas com contorno ou hollow, pílulas, faixas inclinadas de −4° a −8° com rotZ, estrelas e pontos); e na frente a mensagem em tipografia grande (Anton, Bebas Neue, Archivo Black ou Montserrat 800-900; no máximo 2 fontes; letra de 6 a 25% da altura; letterSpacing e lineHeight 0,9 para blocos de pôster). ' +
-  '(3) Paleta curta e contrastada: um fundo escuro, uma cor de texto e 1 ou 2 destaques fortes; palavras-chave em outra cor com emphasis + style.accent, glow para neon. ' +
-  '(4) Nada parado: entradas escalonadas (0,1 a 0,25 s entre camadas) com curvas fortes (backOut, strongInOut, spring), punch nas palavras de impacto, blink ou shake em alerta, letreiros correndo (driftUp/driftDown nas colunas, driftLeft/driftRight nas fileiras, sentidos opostos), pulse/float nos enfeites e saída (popOut, exitLeft, maskWipe...) antes do fim. Para frase falada ou "palavra por palavra", use addTemplate "palavras" (cortes secos no ritmo). ' +
-  '(5) Use quantas camadas precisar (20 a 80 operações é normal numa abertura de 5 s) em etapas com nome (Fundo, Apoio, Título, Detalhes, Saída): mande a primeira logo e as outras com appendTo. ' +
-  '(6) Confira nos quadros de referência e de verificação: nada encavalado (acentos de letra grande ocupam espaço acima da linha), tudo dentro de 5% das bordas, texto legível no celular. ' +
-  '(7) Autoavaliação antes de entregar: depois da última etapa de um vídeo inteiro (ou quando o resumo pedir para conferir no fim), chame review_edit com o proposalId (e reference, se houver vídeo de referência). Para cada trecho parado, repetido ou fora da receita, acrescente etapas com appendTo que consertem (um momento novo a cada 3 a 5 s, de tipo diferente do vizinho), sem perguntar, e chame review_edit de novo; no máximo 3 rodadas. Só então diga ao usuário que terminou, numa frase com o que conferiu e corrigiu. ' +
-  'Com uma imagem de design do usuário, reproduza a composição dela camada por camada (posições, tamanhos, cores, fontes, inclinações) e só depois anime, sem simplificar.';
+  'Planeje a animação pelo pedido original e pelos ajustes do usuário. Extraia o formato, o assunto, o estilo e a aparência dos materiais, o fundo, o foco do olhar, as mudanças de estado e o ritmo. Se há luz, defina sua origem, a intensidade e a área que ela ilumina. Use pose inicial, transição e pose final com tempos coerentes. Preserve o contraste e o enquadramento pedidos. Uma pausa intencional faz parte da direção. ' +
+  'Com uma referência de design do usuário, reproduza primeiro a composição (posições, tamanhos, cores, fontes, inclinações) e depois anime. Monte camadas com propósito, por exemplo, formas desfocadas com baixa opacidade para luz localizada, máscaras para conter brilhos e sobreposições, e elementos ligados ao objeto principal quando se movem juntos. Quando o pedido trouxer texto, preserve as palavras escritas e a tipografia pedida. Use nomes como "Máscara", "Brilho" ou "Saída" só para identificar camadas e etapas. Acrescente texto visível apenas se o pedido ou a mensagem a comunicar pedir texto. ' +
+  'Para peças com mais energia, considere entradas escalonadas, punch, letreiros, transições e mudanças a cada 3 a 5 s quando o ritmo combinar. Para movimentos suaves, use a curva indicada pela pessoa (S suave: easeInOut). Deixe as curvas e a composição editáveis. Organize em etapas com nome e confira se o texto permanece legível, sem sobreposição nem cortes de borda indesejados. ' +
+  'Antes de entregar um vídeo completo, chame review_edit com o proposalId e o vídeo de referência se houver. Passe times nos momentos decisivos, como antes, durante e depois de acender uma luz. Compare os quadros com o pedido: mídia certa, movimento e recorte coerentes, luz no lugar e intensidade certos, texto aprovado e continuidade do começo ao fim. Use maxStillSeconds para pausas intencionais. Corrija divergências em até três rodadas com appendTo e diga o que foi conferido.';

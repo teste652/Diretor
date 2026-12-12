@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, extname, join, resolve, win32 } from 'node:path';
 import { type AiKind, type Effort, isCodexModelId, isEffort, isModel } from '../shared/aiModels';
 import { BRIEF_INSTRUCTIONS } from '../core/briefing';
-import { MOTION_DESIGN_INSTRUCTIONS, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS } from '../shared/visualReference';
+import { IMAGE_SELECTION_INSTRUCTIONS, MOTION_DESIGN_INSTRUCTIONS, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS } from '../shared/visualReference';
 import type { McpEntry } from './claudeDesktop';
 import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
 
@@ -52,6 +52,7 @@ export const INSTRUCTIONS = [
   'Se uma proposta estiver desatualizada e o usuário pedir para refazer, faça uma nova com replaces=<id da antiga> e um requestId novo.',
   'Se o usuário mandar imagens, use como referência visual (estilo, cores, posição, texto).',
   VISUAL_REFERENCE_INSTRUCTIONS,
+  IMAGE_SELECTION_INSTRUCTIONS,
   VIDEO_REFERENCE_INSTRUCTIONS,
   MOTION_DESIGN_INSTRUCTIONS,
   BRIEF_INSTRUCTIONS,
@@ -65,7 +66,7 @@ export const INSTRUCTIONS = [
   'Para congelar um quadro (ex.: "congela a imagem no segundo 5 por 3 segundos e põe o título por cima"), use freezeFrame no instante pedido (o quadro parado vira um pedaço do vídeo, e o que vem depois anda para a direita) e, se pedirem texto, addClip do título em cima do pedaço parado, numa etapa só.',
   'Para legendas com estilo (ex.: "deixa as legendas no estilo karaokê", "destaca a palavra principal", "põe um emoji em cada legenda"), use styleCaptions com o modelo (contorno, palavra, karaoke, emoji...) em "all" ou nas pedidas, numa etapa só; para destacar palavras certas, updateClip com emphasis; para um emoji certo, updateClip com emoji. Para fontes, use só as embutidas (Montserrat, Bebas Neue, Anton, Poppins...): o usuário vê o nome de cada uma no seletor de fonte.',
   'Para títulos prontos (ex.: "põe o meu nome e cargo", "um contador de 0 a 10 mil inscritos", "uma chamada grande escrito ATENÇÃO", "uma etiqueta NOVO no canto", "um botão de inscreva-se"), use addTemplate com o modelo (nomeCargo, contador, chamada, etiqueta, inscrevase, faixa) na agulha ou no tempo pedido, com os textos pedidos, numa etapa só: vira camadas comuns que o usuário ajusta à mão, os mesmos modelos da galeria do botão Título.',
-  'Quando o usuário pedir uma foto ou imagem que o projeto não tem (ex.: "põe uma foto de barbearia escura no segundo 3"), use search_photos com uma descrição boa (em inglês costuma achar mais) e a orientação que combina com o projeto, escolha a melhor pela descrição e pela proporção, baixe com add_photo e ponha na linha do tempo com addClip kind "image" no tempo pedido (sem tempo, na agulha). Diga qual foto escolheu (autor e banco de imagens) e, se a resposta trouxer "credit", passe o crédito ao usuário. Se a busca falhar por chave ou limite, diga que dá para colar uma chave gratuita do Pexels na tela "Mídia e Baixar".',
+  'Depois de escolher e importar uma foto, ponha-a na linha do tempo com addClip kind "image" no tempo pedido (sem tempo, na agulha). Se a busca falhar por chave ou limite, informe a opção de configurar o Pexels em "Mídia e Baixar".',
   'Para exportar (ex.: "exporta para o TikTok e para o YouTube"), use export_video, uma vez por formato: o vídeo entra na fila da tela Exportar e o Diretor avisa quando ficar pronto. Exportar não muda o projeto e nunca apaga nem substitui arquivo.',
   STORYBOARD_INSTRUCTIONS,
 ].join('\n');

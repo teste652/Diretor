@@ -8,10 +8,11 @@ import { findClip } from '../core/model';
 import { followCandidates } from '../core/tracking';
 import { playback } from './store';
 import { type TrackJob, coveredRange, tracking } from './tracking';
-import { referenceVideoInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
+import { referenceVideoInput, reviewEditInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
 import { type MediaItem, newId } from '../core/model';
 import { imagePool } from './images';
 import { findReferenceVideo, inspectReferenceVideo } from './mediaReference';
+import { inspectImageMedia } from './imageInspection';
 import { makeVisualReference, previewVisualEdit, renderProjectSheet } from './visualReference';
 import { compactAnalysis, keyframeTimes, type ReferenceAnalysis } from '../core/referenceAnalysis';
 import { reviewEdit, type ReferenceTarget } from '../core/editReview';
@@ -41,6 +42,8 @@ const LABEL: Record<string, string> = {
   analyze_reference_video: 'analisou o vídeo de referência (ritmo, transições, cor e batida)',
   review_edit: 'conferiu o ritmo e o resultado da edição',
   search_photos: 'buscou fotos na internet',
+  inspect_stock_photos: 'comparou candidatas da busca de fotos',
+  inspect_image_media: 'conferiu a transparência de uma imagem da Mídia',
   add_photo: 'baixou uma foto para a Mídia',
   propose_storyboard: 'mostrou o roteiro em quadros',
 };
@@ -126,6 +129,7 @@ async function searchPhotosForChat(params: Record<string, unknown>): Promise<unk
   const r = await api.photosSearch({
     query,
     ...(orientation ? { orientation } : {}),
+    ...(params.category === 'photograph' ? { category: params.category } : {}),
     ...(typeof params.perPage === 'number' ? { perPage: params.perPage } : {}),
     pexelsKey: session.settings.pexelsKey,
   });
@@ -139,8 +143,28 @@ async function searchPhotosForChat(params: Record<string, unknown>): Promise<unk
   return {
     provider: r.provider,
     photos: r.photos,
-    hint: 'Escolha pela descrição e pela proporção (w×h) e baixe com add_photo (photoId). Se a foto tiver "credit", diga o crédito ao usuário.',
+    hint: 'Compare as candidatas em inspect_stock_photos pelo photoId. Importe a escolhida com add_photo e informe o crédito se houver.',
   };
+}
+
+async function inspectStockPhotosForChat(params: Record<string, unknown>): Promise<unknown> {
+  const inspect = window.diretor?.inspectStockPhotos;
+  if (!inspect) return { error: 'unavailable', message: 'Esta versão do Diretor não mostra miniaturas da busca.' };
+  const ids: unknown = params.photoIds;
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 4 || ids.some((id) => typeof id !== 'string' || !id || id.length > 256))
+    return { error: 'invalid_param', message: 'Passe de um a quatro IDs de search_photos em photoIds.' };
+  return inspect(ids);
+}
+
+async function inspectImageForChat(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  if (typeof params.mediaId !== 'string' || !params.mediaId || params.mediaId.length > 256)
+    return { error: 'invalid_param', message: 'Passe um mediaId da Mídia de get_context.' };
+  try {
+    return await inspectImageMedia(session.project, params.mediaId, signal);
+  } catch (err) {
+    if (signal.aborted) throw err;
+    return { error: 'inspection_failed', message: err instanceof Error ? err.message : 'Não consegui ler a imagem.' };
+  }
 }
 
 /** Baixa a foto escolhida e a importa na Mídia (sem pôr na linha do tempo: isso é do propose_edit). */
@@ -244,25 +268,26 @@ function projectForReview(proposalId: string | undefined): Project | { error: st
 }
 
 /** Autoavaliação: momentos, trechos parados, comparação com a referência e os quadros dos trechos ruins. */
-async function reviewForChat(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
-  const project = projectForReview(typeof params.proposalId === 'string' ? params.proposalId : undefined);
+async function reviewForChat(params: unknown, signal: AbortSignal): Promise<unknown> {
+  const input = reviewEditInput.safeParse(params ?? {});
+  if (!input.success) return { error: 'invalid_param', message: input.error.message };
+  const { proposalId, reference: wanted, maxStillSeconds, times, mediaIds } = input.data;
+  const project = projectForReview(proposalId);
   if ('error' in project) return project;
   let reference: ReferenceTarget | undefined;
-  const wanted = typeof params.reference === 'string' && params.reference.trim() ? params.reference : null;
   if (wanted) {
     const r = await measureReference(wanted);
     if (!('analysis' in r)) return r;
     reference = targetOf(r.media.name, r.analysis);
   }
-  const maxStill = typeof params.maxStillSeconds === 'number' && params.maxStillSeconds >= 1 ? Math.min(params.maxStillSeconds, 30) : 5;
-  const result = reviewEdit(project, { maxStill, reference });
+  const result = reviewEdit(project, { maxStill: maxStillSeconds ?? 5, reference });
   const hint = result.ok
-    ? 'Nada parado nem fora da receita. Confira os quadros abaixo (texto legível, nada encavalado nem cortado na borda) e, se estiverem bons, termine dizendo ao usuário o que conferiu.'
-    : 'Corrija cada problema agora, sem perguntar: acrescente etapas à mesma proposta com appendTo (os tempos são da linha do tempo com o rascunho), conferindo com preview_visual_edit. Depois chame review_edit de novo. Pare quando ok=true ou depois de 3 rodadas, e diga ao usuário em uma frase o que corrigiu.';
+    ? 'A análise de ritmo passou. Compare os quadros com o pedido e confira mídia, luz, enquadramento e legibilidade antes de concluir.'
+    : 'Compare os sinais de ritmo e os quadros com o que foi pedido. Corrija as divergências com appendTo e preview_visual_edit. Preserve as pausas e transições intencionais. Confira de novo, em até 3 rodadas.';
   const out = { ...result, ...(reference ? { reference: reference.name } : {}), hint };
-  if (!result.checkTimes.length) return out;
-  const sheet = await renderProjectSheet(project, result.checkTimes, signal);
-  return { ...out, times: sheet.times, png: sheet.png, mediaPlaceholders: sheet.mediaPlaceholders };
+  const checkTimes = times ?? result.checkTimes;
+  if (!checkTimes.length) return out;
+  return { ...out, ...await renderProjectSheet(project, checkTimes, signal, mediaIds) };
 }
 
 async function renderVisualForChat(method: 'create_visual_reference' | 'preview_visual_edit' | 'inspect_reference_video', params: unknown, signal: AbortSignal) {
@@ -309,11 +334,13 @@ export function connectBridge(): () => void {
       else if (method === 'export_status') result = exportStatusForChat();
       else if (method === 'find_breaths') result = await findBreathsForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'search_photos') result = await searchPhotosForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'inspect_stock_photos') result = await inspectStockPhotosForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'inspect_image_media') result = await inspectImageForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
       else if (method === 'add_photo') result = await addPhotoForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'propose_storyboard') result = storyboards.propose((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'analyze_reference_video') result = await analyzeReferenceForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
-      else if (method === 'review_edit') result = await reviewForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
+      else if (method === 'review_edit') result = await reviewForChat(params, ctrl.signal);
       else if (method === 'create_visual_reference' || method === 'preview_visual_edit' || method === 'inspect_reference_video')
         result = await renderVisualForChat(method, params, ctrl.signal);
       else result = await handleBridge(session, method, params, ctrl.signal);

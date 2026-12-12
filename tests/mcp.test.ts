@@ -49,8 +49,27 @@ beforeAll(async () => {
       photoCalls.push({ m, p });
       return m === 'search_photos' ? { provider: 'openverse', photos: [] } : { mediaId: 'med_x', name: 'foto.jpg' };
     }
+    if (m === 'inspect_stock_photos') {
+      photoCalls.push({ m, p });
+      return { photos: [
+        { photoId: 'openverse:abc', preview: { mimeType: 'image/png', data: 'cG5n' } },
+        { photoId: 'openverse:stale', error: 'A miniatura não está disponível.' },
+      ] };
+    }
+    if (m === 'inspect_image_media') return {
+      media: { id: (p as { mediaId: string }).mediaId, name: 'TV.png', width: 600, height: 400 },
+      transparency: { kind: 'checkerboard', alphaCoverage: 0, checkerboardEdges: 4 },
+      png: 'cG5n',
+    };
     // O Electron testa o PNG real. Aqui o servidor recebe a forma da resposta do renderer.
-    if (m === 'create_visual_reference' || m === 'preview_visual_edit') return { times: [0], png: 'cG5n' };
+    if (m === 'create_visual_reference') return { times: [0], png: 'cG5n' };
+    if (m === 'preview_visual_edit') {
+      const { mediaIds } = p as { mediaIds?: string[] };
+      return {
+        times: [0], png: 'cG5n',
+        ...(mediaIds?.includes('missing') ? { mediaErrors: [{ id: 'missing', message: 'Arquivo não encontrado' }] } : {}),
+      };
+    }
     if (m === 'inspect_reference_video') return {
       times: [0.5],
       media: { id: 'm1', name: (p as { video: string }).video, duration: 3 },
@@ -78,7 +97,8 @@ describe('servidor MCP', () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'add_photo', 'analyze_reference_video', 'cancel_proposal', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
-      'find_breaths', 'get_context', 'get_proposal', 'inspect_reference_video', 'preview_visual_edit', 'propose_edit', 'propose_storyboard', 'review_edit', 'search_photos', 'track_object',
+      'find_breaths', 'get_context', 'get_proposal', 'inspect_image_media', 'inspect_reference_video', 'inspect_stock_photos',
+      'preview_visual_edit', 'propose_edit', 'propose_storyboard', 'review_edit', 'search_photos', 'track_object',
     ]);
   });
 
@@ -88,8 +108,9 @@ describe('servidor MCP', () => {
       { type: 'text', text: JSON.stringify({ media: { id: 'm1', name: 'ref.mp4', duration: 9 }, analysis: { recipe: ['Ritmo rápido'] }, times: [1] }) },
       { type: 'image', mimeType: 'image/png', data: 'cG5n' },
     ]);
-    const review = (await client.callTool({ name: 'review_edit', arguments: { proposalId: 'prp_1', reference: 'ref', maxStillSeconds: 4 } })) as { content: { type: string; text?: string }[] };
-    expect(JSON.parse(review.content[0].text!)).toEqual({ ok: false, issues: [{ kind: 'parado' }], echo: { proposalId: 'prp_1', reference: 'ref', maxStillSeconds: 4 }, times: [4] });
+    const args = { proposalId: 'prp_1', reference: 'ref', maxStillSeconds: 4, times: [1, 4], mediaIds: ['med_x'] };
+    const review = (await client.callTool({ name: 'review_edit', arguments: args })) as { content: { type: string; text?: string }[] };
+    expect(JSON.parse(review.content[0].text!)).toEqual({ ok: false, issues: [{ kind: 'parado' }], echo: args, times: [4] });
     expect(review.content[1].type).toBe('image');
   });
 
@@ -118,6 +139,8 @@ describe('servidor MCP', () => {
       expect(await body('preview_visual_edit', preview)).toMatchObject({ error: 'visual_reference_required' });
       expect(await body('propose_edit', proposal)).toMatchObject({ error: 'visual_preview_required' });
       expect((await send('create_visual_reference', { frames: [{ time: 0, layers: [] }] })).content.at(-1)?.type).toBe('image');
+      expect(await body('preview_visual_edit', { ...preview, mediaIds: ['missing'] })).toMatchObject({ mediaErrors: [{ id: 'missing' }] });
+      expect(await body('propose_edit', proposal)).toMatchObject({ error: 'visual_preview_required' });
       expect((await send('preview_visual_edit', preview)).content.at(-1)?.type).toBe('image');
       const modified = { ...proposal, steps: [{ label: 'Entrada', ops: [{ ...ops[0], preset: 'fadeIn' }] }] };
       expect(await body('propose_edit', modified)).toMatchObject({ error: 'visual_preview_required' });
@@ -145,8 +168,9 @@ describe('servidor MCP', () => {
   });
 
   it('fotos: a busca e o download chegam ao editor como foram pedidos', async () => {
-    expect(await tool('search_photos', { query: 'barbearia escura', orientation: 'vertical', perPage: 5 })).toEqual({ provider: 'openverse', photos: [] });
-    expect(photoCalls.at(-1)).toEqual({ m: 'search_photos', p: { query: 'barbearia escura', orientation: 'vertical', perPage: 5 } });
+    const search = { query: 'barbearia escura', orientation: 'vertical', category: 'photograph', perPage: 5 };
+    expect(await tool('search_photos', search)).toEqual({ provider: 'openverse', photos: [] });
+    expect(photoCalls.at(-1)).toEqual({ m: 'search_photos', p: search });
     expect(await tool('add_photo', { photoId: 'openverse:abc' })).toEqual({ mediaId: 'med_x', name: 'foto.jpg' });
     expect(photoCalls.at(-1)).toEqual({ m: 'add_photo', p: { photoId: 'openverse:abc' } });
     // Sem photoId, o pedido nem chega ao editor.
@@ -159,6 +183,25 @@ describe('servidor MCP', () => {
     }
     expect(refused).toBe(true);
     expect(photoCalls.length).toBe(n);
+  });
+
+  it('envia as miniaturas com seus IDs e separa o recorte inspecionado dos dados de transparência', async () => {
+    const photoIds = ['openverse:abc', 'openverse:stale'];
+    const stock = await client.callTool({ name: 'inspect_stock_photos', arguments: { photoIds } });
+    expect(photoCalls.at(-1)).toEqual({ m: 'inspect_stock_photos', p: { photoIds } });
+    expect(stock.content).toEqual([
+      { type: 'text', text: JSON.stringify({ photoId: 'openverse:abc' }) },
+      { type: 'image', mimeType: 'image/png', data: 'cG5n' },
+      { type: 'text', text: JSON.stringify({ photoId: 'openverse:stale', error: 'A miniatura não está disponível.' }) },
+    ]);
+    const inspection = await client.callTool({ name: 'inspect_image_media', arguments: { mediaId: 'med_x' } });
+    expect(inspection.content).toEqual([
+      { type: 'text', text: JSON.stringify({
+        media: { id: 'med_x', name: 'TV.png', width: 600, height: 400 },
+        transparency: { kind: 'checkerboard', alphaCoverage: 0, checkerboardEdges: 4 },
+      }) },
+      { type: 'image', mimeType: 'image/png', data: 'cG5n' },
+    ]);
   });
 
   it('a ajuda das operações ensina a dividir e a apagar trechos', async () => {

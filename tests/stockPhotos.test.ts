@@ -40,6 +40,13 @@ describe('busca de fotos (consultas)', () => {
     expect(r.headers.Authorization).toBeUndefined();
     expect(r.headers['User-Agent']).toContain('Diretor/1.2.3');
   });
+
+  it('filtra fotografias quando a busca pede, mantendo o filtro de licenças', () => {
+    const query = new URL(openverseRequest('crt television', { category: 'photograph' }).url).searchParams;
+    expect(query.get('category')).toBe('photograph');
+    expect(query.get('license_type')).toBe('commercial,modification');
+    expect(new URL(openverseRequest('crt television').url).searchParams.has('category')).toBe(false);
+  });
 });
 
 describe('busca de fotos (respostas)', () => {
@@ -86,6 +93,36 @@ describe('busca de fotos (respostas)', () => {
     expect(photos[0].id).toBe('openverse:abc-123');
     expect(photos[0].license).toBe('BY 2.0');
     expect(photos[0].attribution).toContain('CC BY 2.0');
+  });
+
+  it('usa miniaturas sem recorte do CDN do Pexels quando o domínio e o ID conferem', () => {
+    const original = 'https://images.pexels.com/photos/7/televisao.jpg';
+    const medium = `${original}?h=350`;
+    const small = `${original}?h=130`;
+    const thumbnails = [
+      { medium, small },
+      { medium: 'https://images.pexels.com.example.org/photos/7/a.jpg', small },
+      { medium: 'https://images.pexels.com/photos/42/outro.jpg', small: 'http://images.pexels.com/photos/7/a.jpg' },
+      { medium: 'https://user:pass@images.pexels.com/photos/7/a.jpg', small: 'http://localhost/arquivo.jpg' },
+    ];
+    const photos = parsePexels({ photos: thumbnails.map((src) => ({ id: 7, src: { original, ...src } })) });
+    expect(photos.map((photo) => photo.thumbnailUrl)).toEqual([medium, small, undefined, undefined]);
+  });
+
+  it('usa o endpoint de miniaturas do Openverse e mantém a categoria informada', () => {
+    const id = '7992f788-c8f6-459c-8186-b87edfb6bebe';
+    const url = 'https://example.org/foto.png';
+    const [photo, invalid] = parseOpenverse({
+      results: [
+        { id, url, category: 'illustration', thumbnail: 'https://example.org/miniatura.png' },
+        { id: '../arquivo', url, category: 'outra' },
+      ],
+    });
+    expect(photo.thumbnailUrl).toBe(`https://api.openverse.org/v1/images/${id}/thumb/`);
+    expect(photo.downloadUrl).toBe(url);
+    expect(compactPhoto(photo).category).toBe('illustration');
+    expect(invalid.thumbnailUrl).toBeUndefined();
+    expect(compactPhoto(invalid).category).toBeUndefined();
   });
 
   it('o resumo para a IA não leva endereços (o download vai pelo id)', () => {

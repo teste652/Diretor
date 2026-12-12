@@ -9,7 +9,11 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { bridgeFilePath } from '../shared/paths';
 import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
-import { changesComposition, referenceVideoInput, type ReferenceVideoSheet, MOTION_DESIGN_INSTRUCTIONS, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
+import {
+  changesComposition, IMAGE_SELECTION_INSTRUCTIONS, MOTION_DESIGN_INSTRUCTIONS, referenceVideoInput,
+  type ReferenceVideoSheet, reviewEditInput, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS,
+  visualPreviewInput, visualReferenceInput,
+} from '../shared/visualReference';
 
 /** Espera máxima de get_proposal (o editor também limita). */
 const MAX_WAIT_SECONDS = 45;
@@ -20,7 +24,8 @@ export function callTimeoutMs(method: string, params: unknown): number {
   // Medir o vídeo de referência inteiro (o ffmpeg lê tudo) e montar os quadros da conferência.
   if (method === 'analyze_reference_video' || method === 'review_edit') return 55_000;
   // Busca e download na internet: pode passar dos 20 s numa conexão lenta.
-  if (method === 'search_photos' || method === 'add_photo') return 55_000;
+  if (method === 'search_photos' || method === 'inspect_stock_photos' || method === 'add_photo') return 55_000;
+  if (method === 'preview_visual_edit') return 45_000;
   if (method !== 'get_proposal') return 20_000;
   const wait = Math.min(Math.max(Number((params as { waitSeconds?: unknown })?.waitSeconds) || 0, 0), MAX_WAIT_SECONDS);
   return Math.min(57_000, (wait + 10) * 1000);
@@ -66,6 +71,8 @@ function visualSheet(result: unknown) {
       ...text({
         times: sheet.times,
         ...(sheet.media ? { media: sheet.media } : {}),
+        ...(sheet.mediaUsed ? { mediaUsed: sheet.mediaUsed } : {}),
+        ...(sheet.mediaErrors ? { mediaErrors: sheet.mediaErrors } : {}),
         ...(sheet.mediaPlaceholders ? { note: 'Cartões neutros representam arquivos importados. Eles mostram a área, sem os pixels do original.' } : {}),
       }).content,
       { type: 'image' as const, mimeType: 'image/png', data: sheet.png },
@@ -79,6 +86,17 @@ function withImage(result: unknown) {
   if (!r || typeof r.png !== 'string') return text(result);
   const { png, ...rest } = r as { png: string } & Record<string, unknown>;
   return { content: [...text(rest).content, { type: 'image' as const, mimeType: 'image/png', data: png }] };
+}
+
+function withPhotoPreviews(result: unknown) {
+  const photos = (result as { photos?: { photoId: string; preview?: { mimeType: 'image/png'; data: string }; error?: string }[] } | null)?.photos;
+  if (!Array.isArray(photos)) return text(result);
+  return {
+    content: photos.flatMap(({ photoId, preview, error }) => [
+      ...text({ photoId, ...(error ? { error } : {}) }).content,
+      ...(preview ? [{ type: 'image' as const, ...preview }] : []),
+    ]),
+  };
 }
 
 const operationKey = (revision: number, ops: Record<string, unknown>[], appendTo?: string) =>
@@ -113,7 +131,7 @@ Seguir um objeto do vídeo (rastreio): chame track_object com o vídeo e a regi�
 Motion 3D (tela própria, sem nodes): título, imagem, forma e vídeo vão para o espaço 3D com updateClip set {"threeD":true}; aí valem z, rotX, rotY, rotZ e a câmera. Sem câmera, vale a câmera padrão (o quadro igual ao da tela Editar; ligar o 3D não muda a imagem). Uma câmera (addClip kind "camera") é animada pelas props x, y (anda), z (+ afasta), rotX rotY rotZ (gira em volta do ponto para onde olha, como uma órbita) e zoom. Camadas 3D seguidas na ordem das faixas formam uma cena: quem está mais perto da câmera fica na frente. "Seguir" (parentId) faz a camada andar e girar junto com outra. Para "o texto entra girando e a câmera aproxima devagar": etapa 1 animate spinIn no título (ou setKeyframe rotY de −90 a 0 com ease spring), etapa 2 addClip kind camera + animate pushIn ou setKeyframe zoom.`;
 
 export function createServer(call: typeof callEditor = callEditor): McpServer {
-  const server = new McpServer({ name: 'diretor', version: '0.1.0' }, { instructions: `${VISUAL_REFERENCE_INSTRUCTIONS}\n${VIDEO_REFERENCE_INSTRUCTIONS}\n${MOTION_DESIGN_INSTRUCTIONS}\n${STORYBOARD_INSTRUCTIONS}` });
+  const server = new McpServer({ name: 'diretor', version: '0.1.0' }, { instructions: `${VISUAL_REFERENCE_INSTRUCTIONS}\n${IMAGE_SELECTION_INSTRUCTIONS}\n${VIDEO_REFERENCE_INSTRUCTIONS}\n${MOTION_DESIGN_INSTRUCTIONS}\n${STORYBOARD_INSTRUCTIONS}` });
   // O chat abre um servidor novo por mensagem. Clientes MCP externos podem
   // usar a composição visual, mantendo compatibilidade com edições existentes.
   const enforceVisual = process.env.DIRETOR_CLIENT === 'claude' || process.env.DIRETOR_CLIENT === 'codex';
@@ -148,12 +166,8 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'review_edit',
-    'Autoavaliação: confere o vídeo montado ANTES de dizer ao usuário que terminou. Lê o projeto com o rascunho (e as etapas da proposta que ainda esperam), lista os momentos em que algo muda (corte, transição, texto, forma, zoom, movimento, cor, som), acha trechos parados (nada muda por mais de maxStillSeconds, padrão 5: a regra de algo novo a cada 3 a 5 s), momentos seguidos do mesmo tipo e, com reference (nome do vídeo de referência da Mídia, o mesmo do analyze_reference_video), o que ficou longe da receita: ritmo dos cortes, transições e cor. Cada problema traz o trecho, os clipes e como consertar; vem junto a imagem dos quadros desses trechos. Corrija com appendTo na mesma proposta e chame de novo até ok=true (no máximo 3 rodadas).',
-    {
-      proposalId: z.string().optional(),
-      reference: z.string().trim().min(1).max(512).optional(),
-      maxStillSeconds: z.number().min(1).max(30).optional(),
-    },
+    'Confere o resultado com rascunho e etapas pendentes. Mede ritmo, pausas (maxStillSeconds, padrão 5) e, com reference, proximidade ao vídeo de referência. Inspecione também a composição pelos quadros. Passe times para momentos específicos da linha do tempo, ou use os tempos sugeridos pela análise. Informe mediaIds para ver os pixels das mídias indicadas no pedido. As demais ficam como cartões neutros. Corrija divergências com appendTo e chame de novo, em até 3 rodadas.',
+    reviewEditInput.shape,
     async (args, extra) => withImage(await call('review_edit', args, extra.signal)),
   );
 
@@ -173,16 +187,19 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'preview_visual_edit',
-    'Antes de propor uma edição visual, testa as operações de propose_edit em cópia privada do projeto na revisão indicada. Para acrescentar etapas a uma proposta, passe aqui o mesmo appendTo. Use os mesmos tempos de create_visual_reference e veja se as poses, posições, tamanhos e cores coincidem. Mídias importadas aparecem como cartões de proporções reais. Ajuste as operações se necessário, depois envie as conferidas em propose_edit. Não muda a revisão, a seleção, a agulha nem a prévia da pessoa.',
+    'Testa as operações de propose_edit em cópia do projeto. Use a revisão atual, os mesmos tempos de create_visual_reference e o mesmo appendTo do rascunho. Passe mediaIds das mídias autorizadas pelo pedido para ver seus pixels. As demais aparecem como cartões de proporções reais. Use mediaUsed e mediaErrors para verificar a mídia renderizada. Compare composição e poses, ajuste as operações e só então envie as conferidas ao propose_edit. A revisão, a seleção, a agulha e a prévia da pessoa ficam intactas.',
     visualPreviewInput.shape,
     async (args, extra) => {
       const reference = referenceTimes;
       if (enforceVisual && changesComposition(args.ops) && JSON.stringify(args.times) !== JSON.stringify(reference)) {
         return text({ error: 'visual_reference_required', message: 'Crie a referência visual primeiro e reutilize os mesmos tempos no preview_visual_edit.' });
       }
-      const response = visualSheet(await call('preview_visual_edit', args, extra.signal));
-      if (reference === referenceTimes && response.content.some(({ type }) => type === 'image')) {
-        verifiedOperations = operationKey(args.baseRevision, args.ops, args.appendTo);
+      const sheet = await call('preview_visual_edit', args, extra.signal);
+      const response = visualSheet(sheet);
+      if (reference === referenceTimes) {
+        verifiedOperations = response.content.some(({ type }) => type === 'image') && !(sheet as Partial<ReferenceVideoSheet> | null)?.mediaErrors?.length
+          ? operationKey(args.baseRevision, args.ops, args.appendTo)
+          : null;
       }
       return response;
     },
@@ -256,13 +273,28 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'search_photos',
-    'Busca fotos gratuitas e de uso livre na internet por descrição (em português ou inglês), quando o usuário pede uma imagem que não está na Mídia. Com a chave do Pexels colada na tela "Mídia e Baixar", busca no Pexels (uso livre, sem crédito); sem chave, no Openverse (licenças abertas que permitem uso comercial e modificação). Responde uma lista com photoId, descrição, tamanho, autor e licença: escolha pela descrição e pela proporção (um projeto em pé combina com orientation "vertical") e baixe com add_photo. Se vier "credit", diga o crédito ao usuário ao usar a foto. Não mostra as imagens: para conferir o resultado no quadro, use a prévia da edição como sempre.',
+    'Busca imagens por descrição quando faltam na Mídia. Usa Pexels se configurado ou Openverse com licenças que permitem uso comercial e modificação. O resultado traz photoId, descrição, tamanho, autor e licença. Use category "photograph" para buscar fotografia e inspect_stock_photos para examinar candidatas antes de importar com add_photo. Se vier credit, informe o crédito ao usar a foto.',
     {
       query: z.string().min(1).describe('O que procurar, ex.: "barbearia escura" ou "dark barbershop" (inglês costuma achar mais).'),
       orientation: z.enum(['horizontal', 'vertical', 'quadrada']).optional(),
+      category: z.literal('photograph').optional().describe('Filtra por fotografia na busca do Openverse.'),
       perPage: z.number().int().min(1).max(30).optional().describe('Quantos resultados (padrão 10).'),
     },
     async (args, extra) => text(await call('search_photos', args, extra.signal)),
+  );
+
+  server.tool(
+    'inspect_stock_photos',
+    'Mostra à IA miniaturas de até quatro candidatas de search_photos, com o photoId antes de cada imagem. Use para distinguir a aparência real, o assunto e o enquadramento. O Diretor só importa para a Mídia quando você chamar add_photo.',
+    { photoIds: z.array(z.string().min(1).max(256)).min(1).max(4) },
+    async (args, extra) => withPhotoPreviews(await call('inspect_stock_photos', args, extra.signal)),
+  );
+
+  server.tool(
+    'inspect_image_media',
+    'Confere uma imagem já importada e indicada no pedido pelo mediaId de get_context (include media). Mostra lado a lado sobre preto e branco e informa se há transparência, fundo opaco ou sinais de tabuleiro quadriculado incorporado. Use antes de compor um recorte. A verificação não modifica o arquivo.',
+    { mediaId: z.string().min(1).max(256) },
+    async (args, extra) => withImage(await call('inspect_image_media', args, extra.signal)),
   );
 
   server.tool(

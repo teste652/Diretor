@@ -7,6 +7,9 @@
 // Aqui só a lógica pura (testável); quem fala com a internet é o processo principal.
 
 export type PhotoProvider = 'pexels' | 'openverse';
+type PhotoCategory = 'photograph' | 'illustration' | 'digitized_artwork';
+const PHOTO_CATEGORIES: readonly PhotoCategory[] = ['photograph', 'illustration', 'digitized_artwork'];
+const OPENVERSE_IMAGES = 'https://api.openverse.org/v1/images/';
 
 /** Orientação pedida pela IA, nas palavras do chat (em português). */
 export type PhotoOrientation = 'horizontal' | 'vertical' | 'quadrada';
@@ -25,6 +28,8 @@ export interface StockPhoto {
   attribution?: string;
   pageUrl: string;
   downloadUrl: string;
+  thumbnailUrl?: string;
+  category?: PhotoCategory;
 }
 
 export interface PhotoRequest {
@@ -42,6 +47,7 @@ const clampPerPage = (n: unknown): number => Math.min(Math.max(Math.round(num(n)
 export interface SearchOptions {
   orientation?: PhotoOrientation;
   perPage?: number;
+  category?: 'photograph';
 }
 
 /** Consulta do Pexels: https://www.pexels.com/api/documentation/ */
@@ -54,6 +60,17 @@ export function pexelsRequest(query: string, key: string, o: SearchOptions = {})
   return { url: u.toString(), headers: { Authorization: key } };
 }
 
+function pexelsThumbnail(value: unknown, id: unknown): string | undefined {
+  const url = URL.parse(str(value));
+  if (
+    url?.origin === 'https://images.pexels.com' &&
+    !url.username &&
+    !url.password &&
+    /^\/photos\/\d+\/[^/]+$/.test(url.pathname) &&
+    url.pathname.startsWith(`/photos/${id}/`)
+  ) return url.href;
+}
+
 export function parsePexels(json: unknown): StockPhoto[] {
   const photos = (json as { photos?: unknown })?.photos;
   if (!Array.isArray(photos)) return [];
@@ -62,6 +79,8 @@ export function parsePexels(json: unknown): StockPhoto[] {
     const src = p.src as Record<string, unknown> | undefined;
     const downloadUrl = str(src?.original);
     if (!p.id || !downloadUrl) continue;
+    // As versões medium e small mantêm a composição inteira.
+    const thumbnailUrl = pexelsThumbnail(src?.medium, p.id) ?? pexelsThumbnail(src?.small, p.id);
     out.push({
       id: `pexels:${p.id}`,
       provider: 'pexels',
@@ -72,6 +91,7 @@ export function parsePexels(json: unknown): StockPhoto[] {
       license: 'Pexels (uso livre, sem crédito obrigatório)',
       pageUrl: str(p.url),
       downloadUrl,
+      thumbnailUrl,
     });
   }
   return out;
@@ -79,12 +99,13 @@ export function parsePexels(json: unknown): StockPhoto[] {
 
 /** Consulta do Openverse (sem chave): https://api.openverse.org/v1/#tag/images */
 export function openverseRequest(query: string, o: SearchOptions = {}, appVersion = '0.0.0'): PhotoRequest {
-  const u = new URL('https://api.openverse.org/v1/images/');
+  const u = new URL(OPENVERSE_IMAGES);
   u.searchParams.set('q', query);
   u.searchParams.set('page_size', String(clampPerPage(o.perPage)));
   // Só licenças que permitem usar num vídeo (comercial) e editar (modificação).
   u.searchParams.set('license_type', 'commercial,modification');
   u.searchParams.set('mature', 'false');
+  if (o.category) u.searchParams.set('category', o.category);
   if (o.orientation) u.searchParams.set('aspect_ratio', { horizontal: 'wide', vertical: 'tall', quadrada: 'square' }[o.orientation]);
   // O Openverse pede um User-Agent que diga quem chama (sem nada da pessoa).
   return { url: u.toString(), headers: { 'User-Agent': `Diretor/${appVersion} (editor de video; https://github.com/teste652/Diretor)` } };
@@ -97,6 +118,13 @@ export function parseOpenverse(json: unknown): StockPhoto[] {
   for (const p of results as Record<string, unknown>[]) {
     const downloadUrl = str(p.url);
     if (!p.id || !downloadUrl) continue;
+    const id = str(p.id);
+    // O endpoint oficial serve a miniatura pelo UUID, mesmo quando o arquivo
+    // original e o campo thumbnail apontam para outro domínio.
+    const thumbnailUrl = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
+      ? `${OPENVERSE_IMAGES}${id}/thumb/`
+      : undefined;
+    const category = PHOTO_CATEGORIES.find((v) => v === p.category);
     const license = [str(p.license).toUpperCase(), str(p.license_version)].filter(Boolean).join(' ');
     const attribution = str(p.attribution);
     out.push({
@@ -110,6 +138,8 @@ export function parseOpenverse(json: unknown): StockPhoto[] {
       ...(attribution ? { attribution } : {}),
       pageUrl: str(p.foreign_landing_url),
       downloadUrl,
+      thumbnailUrl,
+      category,
     });
   }
   return out;
@@ -124,6 +154,7 @@ export function compactPhoto(p: StockPhoto): Record<string, unknown> {
     h: p.height,
     by: p.author || '(sem autor)',
     license: p.license,
+    ...(p.category ? { category: p.category } : {}),
     ...(p.attribution ? { credit: p.attribution } : {}),
   };
 }
