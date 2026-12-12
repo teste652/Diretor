@@ -105,3 +105,14 @@ export function modelLabel(id: string): string {
   if (m) return cap(m[1]);
   return id.trim();
 }
+
+/**
+ * Nome curto do modelo escolhido, para o botão Modelo do chat. O padrão mostra o modelo que ele
+ * é de fato, quando já se sabe ("Opus 5.5"), e uma família escolhida ("Sonnet") ganha a versão
+ * de quem respondeu por último, se for a mesma ("Sonnet 5.5").
+ */
+export function chosenModelLabel(m: ModelOption, defaultIs?: string, seen?: string): string {
+  if (m.id === 'default') return defaultIs ? modelLabel(defaultIs) : 'Padrão';
+  const answered = seen ? modelLabel(seen) : '';
+  return answered.toLowerCase().startsWith(`${m.label.toLowerCase()} `) ? answered : m.label;
+}

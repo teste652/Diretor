@@ -1,32 +1,19 @@
-/* Chat da IA no painel lateral: cabeçalho compacto, guia das etapas com o próximo passo,
-   cartões com o botão principal preso embaixo e as opções num menu. Pensado para o painel
+/* Chat da IA no painel lateral: cabeçalho só com as abas, guia das etapas com o próximo passo,
+   cartões com o botão principal preso embaixo e Pedido e Modelo em menus ao lado do microfone. Pensado para o painel
    estreito (a partir de 260 px de largura e pouca altura). */
 
 .chat-panel { container: chat / inline-size; }
 
-/* ---------- cabeçalho: abas mais baixas e o status numa linha só ---------- */
-.chat-panel .assist-tabs { padding: 6px 8px 4px; gap: 4px; }
+/* ---------- cabeçalho: só as abas, com o ícone de Nova conversa no canto ---------- */
+.chat-panel .assist-tabs { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; padding: 6px 8px 4px; gap: 4px; }
 .chat-panel .assist-tabs .tab { height: 30px; font-size: 13.5px; }
-.chat-panel .status { padding: 0 10px 4px 12px; min-height: 26px; font-size: 13px; gap: 6px; flex-wrap: nowrap; }
-.chat-panel .status > span { min-width: 0; }
-.status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
-.status-dot.ok { background: var(--ok); }
-.status-dot.busy { background: var(--accent); animation: chat-dot 1.2s ease-in-out infinite; }
-.status-dot.off { background: var(--warn); }
-@keyframes chat-dot { 50% { opacity: 0.3; } }
-.status-model { color: var(--muted); font-weight: 500; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
-.status-model b { color: var(--text); font-weight: 600; }
-.chat-panel .status .btn.small { flex: none; }
-
-/* Modelo e raciocínio: uma linha, com o nome dentro da caixa. */
-.chat-panel .model-bar { padding: 0 8px 6px; gap: 4px; }
-.chat-panel .model-row { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 6px; }
-.chat-panel .model-field { flex-direction: row; align-items: center; gap: 0; height: 32px; padding-left: 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
-.chat-panel .model-field:focus-within { border-color: var(--accent); }
-.chat-panel .model-field > span { flex: none; font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
-.chat-panel .model-field select { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 6px; border: 0; background: transparent; outline: none; font-size: 13px; font-weight: 600; cursor: pointer; text-overflow: ellipsis; }
-.chat-panel .model-field select option { background: var(--panel-2); color: var(--text); font-weight: 500; }
-.chat-panel .model-hint { font-size: 12px; }
+.chat-panel .assist-tabs .ai-new { width: 30px; height: 30px; color: var(--muted); }
+.chat-panel .assist-tabs .ai-new:hover:not(:disabled) { color: var(--text); }
+.chat-panel .assist-tabs .ai-new:disabled { opacity: 0.4; cursor: default; background: transparent; }
+.chat-panel .assist-tabs .ai-new svg { width: 17px; height: 17px; }
+/* A IA trabalhando: o aviso fica na própria conversa, ao lado dos pontinhos. */
+.chat-panel .bubble.thinking { display: inline-flex; align-items: center; gap: 8px; }
+.thinking-text { font-size: 12px; color: var(--muted); }
 
 /* ---------- guia: as etapas e o que fazer agora ---------- */
 .flow-guide { display: flex; flex-direction: column; gap: 6px; margin: 0 8px 4px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); animation: chat-guide-in 240ms ease-out; }
@@ -50,16 +37,6 @@
 .flow-guide.done .flow-steps li .flow-dot { background: var(--ok); border-color: var(--ok); color: #0d2a1a; }
 @container chat (max-width: 330px) {
   .flow-steps li:not(.current) .flow-label { display: none; }
-}
-/* Painel estreito: "Nova conversa" vira só o ícone e o modelo que respondeu sai da linha do status. */
-@container chat (max-width: 400px) {
-  .ai-new-label { display: none; }
-}
-@container chat (max-width: 340px) {
-  .status-model { display: none; }
-  /* Sem espaço para o nome dentro da caixa: fica no tooltip (e para o leitor de tela). */
-  .chat-panel .model-field > span { display: none; }
-  .chat-panel .model-field { padding-left: 4px; }
 }
 /* Ajuste de um quadro do roteiro: os botões descem de linha em vez de vazar para o lado. */
 .chat-panel .sb-edit .row { flex-wrap: wrap; }
@@ -138,19 +115,29 @@
 .sb-list-text { min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-list-warn { color: var(--warn); }
 
-/* ---------- caixa de texto: uma linha de botões e as opções num menu ---------- */
+/* ---------- caixa de texto: uma linha de botões, com Pedido e Modelo em menus ---------- */
 .chat-panel .chat-composer { position: relative; margin: 0 8px 8px; padding: 6px 6px 6px 8px; gap: 4px; }
 .chat-panel .chat-composer textarea { min-height: 38px; max-height: 160px; field-sizing: content; }
 /* Com um cartão esperando você, a caixa fica com uma linha (cresce ao escrever): sobra espaço para o cartão. */
 .chat-panel .chat-composer.waiting textarea { min-height: 22px; }
-.chat-options { display: inline-flex; }
-.chat-panel .chat-options-btn { gap: 5px; color: var(--muted); }
+/* Uma linha só: o botão Modelo encolhe (com reticências) antes de qualquer botão descer de linha. */
+.chat-panel .chat-composer .composer-row { flex-wrap: nowrap; gap: 4px; }
+.chat-options { display: inline-flex; flex: none; min-width: 0; }
+.chat-options.model-menu-wrap { flex: 0 1 auto; }
+.chat-panel .chat-options-btn { gap: 5px; color: var(--muted); padding: 0 7px; }
 .chat-panel .chat-options-btn:hover, .chat-panel .chat-options-btn.on { color: var(--text); background: var(--panel-3); border-color: transparent; }
-.chat-options-btn svg { width: 15px; height: 15px; }
+.chat-options-btn svg { width: 15px; height: 15px; flex: none; }
+.chat-options-label { font-weight: 600; }
+.chat-panel .model-btn { min-width: 0; max-width: 100%; gap: 0; color: var(--text); }
+/* Sem espaço, o raciocínio encolhe antes do nome do modelo. */
+.model-btn-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.model-btn-effort { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; color: var(--muted); }
+.chat-panel .model-btn .menu-caret { width: 12px; height: 12px; margin-left: 4px; color: var(--muted); }
+.chat-panel .model-btn.warn .model-btn-name { color: var(--warn); }
 .chat-options-count { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 10.5px; font-weight: 700; }
 .chat-options-menu {
   position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 20;
-  display: flex; flex-direction: column; gap: 2px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px; padding: 6px; overflow-y: auto; overscroll-behavior: contain;
   border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5); animation: chat-menu-in 140ms ease-out;
 }
@@ -163,14 +150,52 @@
 .chat-opt .switch { width: 34px; height: 20px; cursor: inherit; }
 .chat-opt .switch i { width: 12px; height: 12px; }
 .chat-opt .switch.on i { transform: translateX(14px); }
+.chat-menu-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 4px 8px 2px; font-size: 11px; color: var(--muted); }
+.chat-menu-head > b { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.chat-menu-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.chat-menu-head > span b { color: var(--text); font-weight: 650; }
+.chat-menu-head:not(:first-child) { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+
+/* Menu do Modelo: a lista dos modelos (o escolhido com ✓) e os quatro níveis de raciocínio. */
+.model-list { display: flex; flex-direction: column; gap: 1px; }
+.chat-panel .model-opt { padding: 6px 8px; }
+.model-opt.on { background: var(--accent-soft); }
+.model-opt.on:hover { background: var(--accent-soft); filter: brightness(1.1); }
+.model-opt.on .chat-opt-text b { color: var(--accent); }
+.model-opt-now { font-style: normal; font-weight: 500; color: var(--muted); }
+.model-opt-credits { font-style: normal; font-weight: 600; font-size: 11.5px; color: var(--warn); }
+.model-opt-check { display: grid; place-items: center; flex: none; width: 18px; color: var(--accent); }
+.model-opt-check svg { width: 16px; height: 16px; stroke-width: 2.6; }
+.effort-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 2px 4px 0; }
+.effort-opt { height: 30px; padding: 0 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.effort-opt:hover { background: var(--panel-3); }
+.effort-opt.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.effort-hint { margin: 2px 8px 2px; font-size: 11.5px; line-height: 1.35; color: var(--muted); }
+.model-menu .model-warn { margin: 2px; }
+
+/* Painel estreito: os botões encurtam (o nome completo fica na dica). */
+@container chat (max-width: 400px) {
+  .chat-options-btn > svg:first-child { display: none; }
+}
+@container chat (max-width: 330px) {
+  .model-btn-effort { display: none; }
+  .effort-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* A frase de cada modelo em uma linha (inteira na dica). */
+  .model-opt .chat-opt-text > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+@container chat (max-width: 290px) {
+  .chat-options-btn > svg:first-child { display: block; }
+  .chat-options-label { display: none; }
+  .chat-panel .model-btn { padding: 0 6px; }
+  .chat-panel .model-btn .menu-caret { display: none; }
+}
 
 @media (max-height: 700px) {
   .chat-panel .assist-tabs { padding-block: 5px; }
   .chat-panel .assist-tabs .tab { height: 28px; }
-  .chat-panel .model-bar { padding-bottom: 6px; }
   .flow-guide { padding-block: 6px; gap: 5px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .flow-guide, .flow-guide.you .flow-icon svg, .chat-options-menu, .status-dot.busy, .flow-spin { animation: none; }
+  .flow-guide, .flow-guide.you .flow-icon svg, .chat-options-menu, .flow-spin { animation: none; }
 }

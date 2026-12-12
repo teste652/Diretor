@@ -147,7 +147,6 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .assist-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px; }
 .assist-tabs .tab { height: 38px; font-size: 14px; }
 .assist-tabs .tab:disabled { opacity: 0.55; cursor: default; }
-.status { display: flex; align-items: center; gap: 8px; padding: 2px 14px 8px; font-size: 15px; font-weight: 600; }
 .assist-scroll { flex: 1; min-height: 0; overflow: auto; padding-bottom: 4px; }
 .feed { padding: 4px 12px; display: flex; flex-direction: column; gap: 6px; }
 .feed .item { font-size: 12px; color: var(--muted); padding: 4px 8px; border-radius: 8px; background: var(--panel-2); }
@@ -185,7 +184,6 @@ button.step:disabled { cursor: default; }
 .composer input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; padding: 0 6px; }
 .btn.small { height: 26px; padding: 0 9px; font-size: 12px; gap: 5px; }
 .assist-tabs .tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-.status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-panel.dragging { outline: 2px dashed var(--accent); outline-offset: -4px; }
 .bubble { font-size: 13px; line-height: 1.45; padding: 8px 11px; border-radius: 12px; max-width: 92%; user-select: text; overflow-wrap: anywhere; }
 .bubble p { margin: 0 0 6px; }
@@ -204,15 +202,7 @@ button.step:disabled { cursor: default; }
 .dots i:nth-child(2) { animation-delay: 0.2s; }
 .dots i:nth-child(3) { animation-delay: 0.4s; }
 @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
-/* Modelo e raciocínio da IA: sempre à vista, com letra grande o bastante para ler de longe. */
-.model-bar { padding: 0 12px 10px; display: flex; flex-direction: column; gap: 6px; }
-.model-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 8px; }
-.model-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.model-field > span { font-size: 12.5px; font-weight: 600; color: var(--muted); }
-.model-field select.input { height: 34px; font-size: 14px; cursor: pointer; }
-.model-hint { margin: 0; font-size: 12.5px; color: var(--muted); }
-.model-hint b { color: var(--text); font-weight: 650; }
-.model-hint.warn { color: var(--warn); }
+/* Aviso de créditos extras, dentro do menu do Modelo no chat. */
 .model-warn { border: 1px solid var(--warn); border-radius: var(--radius-sm); background: rgba(255, 212, 138, 0.08); padding: 8px 10px; font-size: 12.5px; }
 .model-warn p { margin: 0 0 8px; }
 .desktop-alt { padding: 0 12px 6px; display: flex; flex-wrap: wrap; align-items: center; }
