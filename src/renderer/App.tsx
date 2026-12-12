@@ -38,7 +38,7 @@ import { ShortcutsCard, shortcutsCard } from './shortcuts';
 import { NewProjectModal } from './FormatPicker';
 import { createNew, flush as flushProjects, initProjects, openProject, projects, refresh as refreshProjects, saveCopy, saveNow, showProjects, updateThumb, useProjects } from './projects';
 import { ProjectsButton, ProjectsPage, SaveState } from './ProjectsPage';
-import { PreviewDivider, useEditorPanels, type CompactPanel } from './EditorPanels';
+import { PreviewDivider, TimelineDivider, useEditorPanels, type CompactPanel } from './EditorPanels';
 import { KeyframeArea, kfArea } from './KeyframeArea';
 import { voice } from './voice';
 import { autoCaptions } from './autoCaptions';
@@ -399,6 +399,8 @@ export function App() {
         <ChatPanel />
       </div>
 
+      {/* A divisória entre a área de cima e a linha do tempo (arrastar muda a altura da linha do tempo). */}
+      {editing && <TimelineDivider />}
       <Timeline />
       {page === 'editar' && <KeyframeArea />}
       <ShortcutsCard />

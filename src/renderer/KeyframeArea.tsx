@@ -3,10 +3,12 @@
 // (clicar escolhe o ponto e leva a agulha; arrastar muda o tempo) e, embaixo, o ponto escolhido
 // com Tempo, Valor, Curva e a lixeira. Esc fecha.
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { type Clip, findClip } from '../core/model';
 import { propDef } from '../core/properties';
+import { areaSizes, clampSize, keyframesLimits } from './areaSizes';
 import { SegmentCurvePicker } from './CurvePicker';
+import { keyStep, useDrag } from './EditorPanels';
 import { fmtTime, playback, session, usePlayback, useSession } from './store';
 import { Icon, NumberField, run } from './ui';
 
@@ -38,6 +40,9 @@ export function KeyframeArea() {
   const s = useSession();
   const pb = usePlayback();
   const [drag, setDrag] = useState<Drag | null>(null);
+  // Altura escolhida arrastando a borda de cima (guardada); sem ela, a janela tem a altura dos pontos.
+  const chosen = useSyncExternalStore(areaSizes.subscribe, () => areaSizes.get().keyframes);
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -53,7 +58,8 @@ export function KeyframeArea() {
   const c = s.selection.clipIds.length ? findClip(s.view, s.selection.clipIds[0]) : undefined;
   const rows = c ? Object.entries(c.props).filter(([, ap]) => ap.keyframes.length) : [];
   return (
-    <div className="kf-area" data-testid="kf-area">
+    <div className={`kf-area${chosen ? ' sized' : ''}`} data-testid="kf-area" ref={box} style={chosen ? { height: chosen } : undefined}>
+      <KeyframesGrip box={box} />
       <div className="kf-area-head">
         <strong>Keyframes</strong>
         {c && <span className="hint">{labelOf(c)}</span>}
@@ -78,6 +84,42 @@ export function KeyframeArea() {
         </>
       )}
     </div>
+  );
+}
+
+/** A borda de cima da janela: arrastar muda a altura (com limites); clique duplo volta ao tamanho dos pontos. */
+function KeyframesGrip({ box }: { box: RefObject<HTMLDivElement> }) {
+  const limits = () => {
+    const r = box.current?.getBoundingClientRect();
+    const top = document.querySelector('.titlebar')?.getBoundingClientRect().bottom ?? 52;
+    return { ...keyframesLimits(r?.bottom ?? window.innerHeight, top), now: Math.round(r?.height ?? 0) };
+  };
+  const setHeight = (value: number) => {
+    const { min, max } = limits();
+    areaSizes.set({ keyframes: clampSize(value, min, max) });
+  };
+  // Começa da altura de agora (a do conteúdo, se a pessoa ainda não escolheu uma).
+  const drag = useDrag('y', () => limits().now, (start, dy) => setHeight(start - dy));
+  return (
+    <div
+      className="kf-area-grip"
+      data-testid="kf-area-grip"
+      role="separator"
+      tabIndex={0}
+      aria-label="Altura da janela de keyframes"
+      aria-orientation="horizontal"
+      title="Arraste para mudar a altura. Clique duas vezes para voltar ao padrão."
+      {...drag}
+      onDoubleClick={() => areaSizes.set({ keyframes: undefined })}
+      onKeyDown={(e) => {
+        const { min, max, now } = limits();
+        const next = keyStep(e, now, min, max, 'ArrowUp', 'ArrowDown');
+        if (next === null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setHeight(next);
+      }}
+    />
   );
 }
 
