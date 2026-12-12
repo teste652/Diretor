@@ -202,6 +202,27 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     const clickTime = await ev(() => window.__diretor.playback.get().time);
     check('a guia acompanha o mouse e só o clique move a agulha', hoverTime === 0 && Math.abs(clickTime - 2) < 0.04);
 
+    // Um clique só, em qualquer ponto de um clipe, leva a agulha: inclusive nas bordas de aparar (que ocupam boa parte
+    // de uma legenda curta). Com a mão tremendo 2 px, continua sendo clique: o clipe não é aparado.
+    {
+      const clipJson = () => ev(() => JSON.stringify(window.__diretor.session.project.clips.find((c) => c.id === 'caixa_legenda')));
+      const before = await clipJson();
+      const edges = [];
+      for (const [side, x0] of [['esquerda', a.x + 3], ['direita', a.x + a.width - 3]]) {
+        await page.mouse.click(x0 + 2, ruler.y + 10);
+        const expected = await ev(() => window.__diretor.playback.get().time);
+        await ev(() => window.__diretor.playback.seek(0));
+        await page.mouse.move(x0, a.y + a.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x0 + 2, a.y + a.height / 2);
+        await page.mouse.up();
+        const got = await ev(() => window.__diretor.playback.get().time);
+        edges.push({ side, expected, got, ok: expected > 0 && Math.abs(got - expected) < 1e-6 });
+      }
+      const same = (await clipJson()) === before;
+      check('um clique na borda de um clipe leva a agulha na hora, sem aparar o clipe', edges.every((e) => e.ok) && same, JSON.stringify({ edges, same }));
+    }
+
     await page.mouse.move(a.x - 12, a.y + 2);
     await page.mouse.down();
     await page.mouse.move(x, b.y + 20, { steps: 8 });
@@ -4239,6 +4260,20 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   const knob = await page.locator(`[data-clip="${seams[0]}"] [data-testid=fade-in-knob]`).boundingBox();
   const blk = await page.locator(`[data-clip="${seams[0]}"]`).boundingBox();
   const pps0 = blk.width / 2;
+  // Um clique na bolinha, sem arrastar, leva a agulha para lá (como no resto do clipe) e não mexe no som.
+  {
+    const kx = knob.x + knob.width / 2;
+    const rul = await page.locator('.ruler').boundingBox();
+    await page.mouse.click(kx, rul.y + 10);
+    const expected = await ev(() => window.__diretor.playback.get().time);
+    await ev(() => window.__diretor.playback.seek(0));
+    await page.mouse.click(kx, knob.y + knob.height / 2);
+    await page.waitForTimeout(60);
+    const got = await ev(() => window.__diretor.playback.get().time);
+    const still = await ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id)?.fadeIn, seams[0]);
+    check('um clique na bolinha do som leva a agulha, sem mudar o som entrando', expected > 0 && Math.abs(got - expected) < 0.04 && still === 0, JSON.stringify({ expected, got, fadeIn: still }));
+    await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), seams[0]);
+  }
   await page.mouse.move(knob.x + knob.width / 2, knob.y + knob.height / 2);
   await page.mouse.down();
   await page.mouse.move(knob.x + knob.width / 2 + pps0 * 0.5, knob.y + knob.height / 2, { steps: 5 });

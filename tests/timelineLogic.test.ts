@@ -16,6 +16,8 @@ import {
   withIn,
   withOut,
   zoomBounds,
+  CLICK_SLOP_PX,
+  pastClickSlop,
   editPoints,
   nextEdit,
   prevEdit,
@@ -249,5 +251,19 @@ describe('buracos na faixa Vídeo', () => {
   });
   it('vídeos encostados ou sobrepostos não têm buraco', () => {
     expect(videoGaps(p([{ start: 0, duration: 3 }, { start: 1, duration: 1 }, { start: 3, duration: 1 }]))).toEqual([]);
+  });
+});
+
+describe('folga do clique na linha do tempo', () => {
+  it('apertar e soltar com a mão tremendo um pouco ainda é clique (leva a agulha, não apara nem move)', () => {
+    for (const dx of [0, 1, -2, 3, -3.9]) expect(pastClickSlop(false, dx)).toBe(false);
+  });
+  it('passando da folga, vira arraste para qualquer lado', () => {
+    expect(pastClickSlop(false, CLICK_SLOP_PX)).toBe(true);
+    expect(pastClickSlop(false, -CLICK_SLOP_PX - 1)).toBe(true);
+  });
+  it('depois de virar arraste, voltar para perto do começo continua arraste (dá para aparar um quadro só)', () => {
+    expect(pastClickSlop(true, 1)).toBe(true);
+    expect(pastClickSlop(true, 0)).toBe(true);
   });
 });

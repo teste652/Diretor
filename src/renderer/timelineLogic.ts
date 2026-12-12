@@ -230,6 +230,17 @@ export function trimToPlayheadOp(view: Project, c: Clip, t: number, side: 'start
 }
 
 /**
+ * Folga do clique na linha do tempo, em pixels: até o ponteiro andar isso, apertar e soltar num clipe (inclusive nas
+ * bordas de aparar, no losango ou na alça do som) é um clique, que leva a agulha, e não um arraste.
+ */
+export const CLICK_SLOP_PX = 4;
+
+/** Se o arraste já começou: uma vez que passou da folga, continua arraste mesmo que o ponteiro volte para perto. */
+export function pastClickSlop(moved: boolean, dxPx: number): boolean {
+  return moved || Math.abs(dxPx) >= CLICK_SLOP_PX;
+}
+
+/**
  * Ímã ao arrastar um clipe: se o começo ou o fim dele chega a menos de `tol` segundos de uma borda (outro clipe, a
  * agulha, o zero), o deslocamento encaixa nela. Devolve o deslocamento final e a borda usada (para a linha guia).
  */
