@@ -379,6 +379,12 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     });
     await page.reload();
     await page.waitForFunction(() => !!window.__diretor);
+    // O Diretor abre na tela Projetos: volta para o mesmo projeto pelo cartão dele (salvo sozinho).
+    await page
+      .locator('[data-testid=project-card]')
+      .filter({ has: page.locator('.ph-name', { hasText: /^Projeto 1$/ }) })
+      .click();
+    await page.getByTestId('projects-home').waitFor({ state: 'hidden' });
     await divider.waitFor();
     await page.waitForFunction((h) => Number(document.querySelector('[data-testid=timeline-divider]')?.getAttribute('aria-valuenow')) === h, gBefore.tl, { timeout: 5_000 }).catch(() => undefined);
     await settle();
