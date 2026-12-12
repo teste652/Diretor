@@ -167,6 +167,7 @@ No Linux (nesta entrega) e no Windows pelo GitHub Actions (`.github/workflows/ci
    - **Chave do Pexels (opcional):** na tela **Mídia e Baixar**, na seção **Fotos para a IA**, clique em **Pegar a chave** (abre pexels.com/api no navegador; crie a conta gratuita e copie a chave) e cole no campo. Peça outra foto: ela deve vir do Pexels (a IA diz de onde veio). O olhinho mostra e esconde a chave; feche e abra o Diretor: a chave continua.
    - Peça uma foto num projeto em pé: a IA deve buscar fotos em pé (confira a proporção da que chegou).
    - Me diga se as fotos que chegam combinam com o que você pediu (em inglês a busca costuma achar mais).
+37. **Tamanho das áreas (tela Editar):** arraste a divisória entre o vídeo e a linha do tempo para baixo: o vídeo cresce, e a linha do tempo para quando sobra só a barra de ferramentas com 2 faixas. Arraste para cima: ela para em 60% da janela (ou antes, para a imagem do vídeo não ficar com menos de 240 px). Mexa também nas divisórias da esquerda e da direita, feche e abra o Diretor: tudo volta do mesmo tamanho. Clique duas vezes em cada divisória: só ela volta ao padrão. Com um clipe animado escolhido, aperte **Alt+K**: a janela de keyframes fica logo acima da linha do tempo; arraste a borda de cima dela para mudar a altura e clique duas vezes para voltar. Me diga se o tamanho padrão da linha do tempo ficou bom na sua tela.
 
 ## Pontos de atenção que não deu para conferir aqui
 
