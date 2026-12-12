@@ -11,7 +11,7 @@ import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, voiceClips } from './audio/plan';
 
 /** A suavização na chave: a curva própria entra com os números (as outras ficam como eram, sem invalidar o cache). */
 const easeKey = (kf: Keyframe): string => (kf.ease === 'custom' && kf.curve ? `custom:${kf.curve.map(r6).join(',')}` : kf.ease);
-import { transitionSpans, visualExtent } from './transitions';
+import { type TransitionSpan, transitionSpans, visualExtent } from './transitions';
 
 /** Muda quando o jeito de renderizar muda: os arquivos antigos deixam de valer. */
 export const RENDER_CACHE_VERSION = 1;
@@ -57,22 +57,63 @@ function animated(c: Clip): boolean {
   return Object.values(c.props).some((p) => p.keyframes.length > 0);
 }
 
-function visibleTracks(p: Project): Set<string> {
-  return new Set(p.tracks.filter((t) => !t.hidden).map((t) => t.id));
+/**
+ * O que os pedaços e as chaves usam do projeto, montado uma vez por projeto (os projetos não mudam depois de criados:
+ * cada edição gera um novo). Antes, cada pedaço refazia isso, e cada chave percorria faixas × clipes: com centenas de
+ * legendas, a linha do tempo levava dezenas de milissegundos a cada mudança só para achar os trechos pesados.
+ */
+interface ProjectIndex {
+  visible: Set<string>;
+  media: Map<string, MediaItem>;
+  trackIndex: Map<string, number>;
+  hiddenVideo: boolean;
+  spans: TransitionSpan[];
+  trOut: Map<string, unknown[]>;
+  /** Clipes das faixas visíveis na ordem da chave (faixa por faixa, e na ordem do projeto), com onde aparecem. */
+  order: { c: Clip; s: number; e: number }[];
+  /** Partes da chave de cada clipe que não dependem do trecho (feitas na primeira vez que o clipe aparece numa chave). */
+  sig: Map<string, { props: Record<string, unknown>; par: unknown[] }>;
+}
+
+const indexes = new WeakMap<Project, ProjectIndex>();
+
+function indexOf(p: Project): ProjectIndex {
+  const hit = indexes.get(p);
+  if (hit) return hit;
+  const visible = new Set(p.tracks.filter((t) => !t.hidden).map((t) => t.id));
+  const spans = transitionSpans(p);
+  const byTrack = new Map<string, Clip[]>();
+  for (const c of p.clips) {
+    const list = byTrack.get(c.trackId);
+    if (list) list.push(c);
+    else byTrack.set(c.trackId, [c]);
+  }
+  const order: ProjectIndex['order'] = [];
+  for (const tr of p.tracks) {
+    if (!visible.has(tr.id)) continue;
+    for (const c of byTrack.get(tr.id) ?? []) {
+      const [s, e] = spans.length > 0 && c.kind === 'video' ? visualExtent(p, c) : [c.start, c.start + c.duration];
+      order.push({ c, s, e });
+    }
+  }
+  const ix: ProjectIndex = {
+    visible,
+    media: new Map(p.media.map((m) => [m.id, m])),
+    trackIndex: new Map(p.tracks.map((t, i) => [t.id, i])),
+    hiddenVideo: !!p.tracks.find((t) => t.kind === 'video')?.hidden,
+    spans,
+    trOut: new Map(spans.map((sp) => [sp.a.id, [sp.type, r6(sp.duration), sp.direction]])),
+    order,
+    sig: new Map(),
+  };
+  indexes.set(p, ix);
+  return ix;
 }
 
 /** Clipes visíveis que aparecem em algum instante de [a, b) (um vídeo de transição aparece também na metade dela fora dele). */
-function clipsIn(p: Project, a: number, b: number, visible = visibleTracks(p)): Clip[] {
+function clipsIn(ix: ProjectIndex, a: number, b: number): Clip[] {
   const out: Clip[] = [];
-  const spans = transitionSpans(p).length > 0;
-  for (const tr of p.tracks) {
-    if (!visible.has(tr.id)) continue;
-    for (const c of p.clips) {
-      if (c.trackId !== tr.id) continue;
-      const [s, e] = spans && c.kind === 'video' ? visualExtent(p, c) : [c.start, c.start + c.duration];
-      if (s < b - EPS && e > a + EPS) out.push(c);
-    }
-  }
+  for (const o of ix.order) if (o.s < b - EPS && o.e > a + EPS) out.push(o.c);
   return out;
 }
 
@@ -82,7 +123,8 @@ function clipsIn(p: Project, a: number, b: number, visible = visibleTracks(p)): 
  * mesmo tempo, e texto com sombra (o desfoque da sombra é refeito a cada quadro).
  */
 export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: number; reasons: string[] } {
-  const media = new Map(p.media.map((m) => [m.id, m]));
+  const ix = indexOf(p);
+  const media = ix.media;
   let cost = 0;
   let videos = 0;
   let bigVideo = false;
@@ -121,7 +163,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
   if (layers3d) cost += 0.3;
   // Transição com os dois lados no trecho: dois quadros fora da tela e o shader da mistura.
   const ids = new Set(clips.map((c) => c.id));
-  const trans = transitionSpans(p).filter((sp) => ids.has(sp.a.id) && ids.has(sp.b.id)).length;
+  const trans = ix.spans.filter((sp) => ids.has(sp.a.id) && ids.has(sp.b.id)).length;
   cost += 0.3 * trans;
   cost *= p.settings.fps / 30;
   const reasons: string[] = [];
@@ -135,34 +177,45 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
 
 /**
  * Pedaços da linha do tempo em que os clipes à vista não mudam, cortados em no
- * máximo PIECE_SECONDS. Cada um com custo e chave.
+ * máximo PIECE_SECONDS. Cada um com custo e chave. A chave é feita só quando alguém
+ * a lê (a régua só precisa das dos trechos pesados).
  */
 export function pieces(p: Project, decode: DecodeSize, end = projectEnd(p)): Piece[] {
   if (end <= EPS) return [];
-  const visible = visibleTracks(p);
+  const ix = indexOf(p);
+  const visible = ix.visible;
   const cuts = new Set<number>([0, r6(end)]);
   for (const c of p.clips) {
     if (!visible.has(c.trackId)) continue;
     for (const t of [c.start, c.start + c.duration]) if (t > EPS && t < end - EPS) cuts.add(r6(t));
   }
   // A janela de cada transição é um pedaço à parte (os dois vídeos aparecem só nela).
-  for (const sp of transitionSpans(p)) for (const t of [sp.t0, sp.t1]) if (t > EPS && t < end - EPS) cuts.add(r6(t));
+  for (const sp of ix.spans) for (const t of [sp.t0, sp.t1]) if (t > EPS && t < end - EPS) cuts.add(r6(t));
   const sorted = [...cuts].sort((a, b) => a - b);
   const out: Piece[] = [];
   for (let i = 0; i + 1 < sorted.length; i++) {
     const a = sorted[i];
     const b = sorted[i + 1];
     if (b - a < EPS) continue;
-    const clips = clipsIn(p, a, b, visible);
+    const clips = clipsIn(ix, a, b);
     const { cost, reasons } = costOf(p, clips, decode);
     const n = Math.max(1, Math.ceil((b - a) / PIECE_SECONDS - EPS));
     for (let k = 0; k < n; k++) {
       const s = r6(a + ((b - a) * k) / n);
       const e = r6(a + ((b - a) * (k + 1)) / n);
-      out.push({ start: s, end: e, cost, reasons, key: rangeKey(p, s, e) });
+      out.push(lazyKey({ start: s, end: e, cost, reasons }, p));
     }
   }
   return out;
+}
+
+/** Um pedaço com a chave feita na primeira leitura (e guardada). */
+function lazyKey(pc: Omit<Piece, 'key'>, p: Project): Piece {
+  let key: string | undefined;
+  return Object.defineProperty(pc, 'key', {
+    enumerable: true,
+    get: () => (key ??= rangeKey(p, pc.start, pc.end)),
+  }) as Piece;
 }
 
 function projectEnd(p: Project): number {
@@ -177,7 +230,8 @@ export function heavyRanges(p: Project, decode: DecodeSize, slow: ReadonlySet<st
   const out: HeavyRange[] = [];
   let cur: HeavyRange | null = null;
   for (const pc of pieces(p, decode)) {
-    const measured = slow.has(pc.key);
+    // Sem tropeço medido, a chave de um pedaço leve nem é feita.
+    const measured = slow.size > 0 && slow.has(pc.key);
     if (pc.cost <= HEAVY_COST && !measured) {
       cur = null;
       continue;
@@ -208,20 +262,24 @@ export function pieceAt(list: readonly Piece[], t: number): Piece | undefined {
  * (empurrar o trecho com um corte antes dele não obriga a renderizar de novo).
  */
 export function rangeSignature(p: Project, a: number, b: number): string {
-  const media = new Map(p.media.map((m) => [m.id, m]));
-  const trackIndex = new Map(p.tracks.map((t, i) => [t.id, i]));
-  const hiddenVideo = !!p.tracks.find((t) => t.kind === 'video')?.hidden;
-  const visible = visibleTracks(p);
-  const trOut = new Map(transitionSpans(p).map((sp) => [sp.a.id, [sp.type, r6(sp.duration), sp.direction]]));
+  const ix = indexOf(p);
+  const { media, trackIndex, hiddenVideo, trOut } = ix;
   // Vídeo de faixa oculta não aparece, mas o som segue as regras da exportação: entra só se a faixa de vídeo está visível.
-  const clips = clipsIn(p, a, b, visible).map((c) => {
-    const props = Object.fromEntries(
-      Object.entries(c.props)
-        .sort(([x], [y]) => (x < y ? -1 : 1))
-        .map(([k, v]) => [k, [r6(v.value), v.keyframes.map((kf) => [r6(kf.t), r6(kf.v), easeKey(kf)])]]),
-    );
-    // Tela Motion 3D: o 3D ligado, a camada seguida (com as propriedades dela, que movem esta) e o volume.
-    const par = parentChain(p, c);
+  const clips = clipsIn(ix, a, b).map((c) => {
+    let fixed = ix.sig.get(c.id);
+    if (!fixed) {
+      fixed = {
+        props: Object.fromEntries(
+          Object.entries(c.props)
+            .sort(([x], [y]) => (x < y ? -1 : 1))
+            .map(([k, v]) => [k, [r6(v.value), v.keyframes.map((kf) => [r6(kf.t), r6(kf.v), easeKey(kf)])]]),
+        ),
+        // Tela Motion 3D: o 3D ligado, a camada seguida (com as propriedades dela, que movem esta) e o volume.
+        par: parentChain(p, c),
+      };
+      ix.sig.set(c.id, fixed);
+    }
+    const { props, par } = fixed;
     const base = {
       k: c.kind,
       tr: trackIndex.get(c.trackId),
