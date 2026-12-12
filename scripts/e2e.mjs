@@ -9,7 +9,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { writeSttFixture } from './stt-fixture.mjs';
 
 const require = createRequire(import.meta.url);
@@ -126,6 +126,8 @@ Object.assign(appEnv, {
   DIRETOR_CODEX_CLI: iaFake,
   DIRETOR_IA_LOG: iaLog,
   DIRETOR_STT_SIMULADO: vozSimulada,
+  // Os projetos se salvam sozinhos: aqui, numa pasta do teste (no app de verdade, Documentos/Diretor/Projetos).
+  DIRETOR_PROJECTS_DIR: join(out, 'projetos'),
   CLAUDE_CONFIG_DIR: claudeConfigDir,
   CODEX_HOME: codexHome,
 });
@@ -155,6 +157,41 @@ check(
   JSON.stringify(sttBase),
 );
 
+// ---------- Tela Projetos: a primeira ao abrir o Diretor ----------
+// O Claude fala com o editor pela ponte (o mesmo caminho do servidor MCP): sem projeto aberto, a resposta pede para abrir um.
+const projectsDir = appEnv.DIRETOR_PROJECTS_DIR;
+const bridgeCall = async (method, params = {}) => {
+  for (let i = 0; i < 100 && !existsSync(bridgeFile); i++) await new Promise((r) => setTimeout(r, 100));
+  const info = JSON.parse(readFileSync(bridgeFile, 'utf8'));
+  const res = await fetch(`http://127.0.0.1:${info.port}/rpc`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${info.token}` },
+    body: JSON.stringify({ method, params }),
+  });
+  return (await res.json()).result;
+};
+await page.waitForSelector('[data-testid=projects-home]', { timeout: 15_000 });
+await page.waitForSelector('[data-testid=projects-empty]', { timeout: 10_000 });
+const homeStart = await ev(() => ({ open: window.__diretor.projects.isOpen(), editorInert: document.querySelector('.app')?.hasAttribute('inert') }));
+await shot('projetos-0-vazia');
+const noProject = await bridgeCall('get_context');
+const noProjectStatus = await bridgeCall('status');
+check(
+  'ao abrir, aparece a tela Projetos (vazia) e o Claude sem projeto aberto recebe "abra um projeto"',
+  !homeStart.open && homeStart.editorInert && noProject?.error === 'no_project' && /abrir um projeto/.test(noProject.message ?? '') && noProjectStatus?.editor === 'aberto' && noProjectStatus?.project === null,
+  JSON.stringify({ homeStart, noProject, noProjectStatus }),
+);
+await page.getByTestId('projects-new').click();
+await page.getByRole('dialog', { name: /Novo projeto/ }).getByTestId('format-auto').click();
+await page.waitForFunction(() => window.__diretor.projects.isOpen() && !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
+const firstFile = await ev(() => window.__diretor.session.filePath);
+const firstState = await page.getByTestId('save-state').getAttribute('data-state');
+check(
+  'Novo projeto: abre o editor e o arquivo nasce sozinho na pasta dos projetos (“salvo”)',
+  resolve(dirname(firstFile)) === resolve(projectsDir) && basename(firstFile) === 'Projeto 1.diretor.json' && existsSync(firstFile) && firstState === 'saved' && !(await page.locator('[data-testid=projects-home]').count()),
+  JSON.stringify({ firstFile, firstState }),
+);
+
 // O "aplicar direto" (padrão novo) aplicaria as propostas na hora: o roteiro testa primeiro o modo
 // rascunho (Aceitar/Descartar), e liga o aplicar direto de novo na seção dos ajustes, no fim.
 await page.waitForSelector('[data-testid=format-empty]', { timeout: 15_000 });
@@ -171,12 +208,17 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     const after = (await stage.boundingBox()).width;
     check('janela estreita: redimensionar a divisória amplia a prévia', after > before, JSON.stringify({ before, after }));
     await divider.dblclick();
-    await page.getByTestId('new-project-btn').click();
+    // Janela estreita: o botão Projetos leva à lista e o Novo projeto abre os formatos; Esc e Voltar devolvem o projeto.
+    await page.getByTestId('projects-btn').click();
+    await page.getByTestId('projects-home').waitFor();
+    await page.getByTestId('projects-new').click();
     const picker = page.getByRole('dialog', { name: /Novo projeto/ });
     await picker.getByTestId('format-16x9').click({ trial: true });
     await picker.getByTestId('format-auto').click({ trial: true });
     await page.keyboard.press('Escape');
     await picker.waitFor({ state: 'hidden' });
+    await page.getByTestId('projects-back').click();
+    await page.getByTestId('projects-home').waitFor({ state: 'hidden' });
   } finally {
     if (viewport) await page.setViewportSize(viewport);
   }
@@ -337,6 +379,12 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     });
     await page.reload();
     await page.waitForFunction(() => !!window.__diretor);
+    // O Diretor abre na tela Projetos: volta para o mesmo projeto pelo cartão dele (salvo sozinho).
+    await page
+      .locator('[data-testid=project-card]')
+      .filter({ has: page.locator('.ph-name', { hasText: /^Projeto 1$/ }) })
+      .click();
+    await page.getByTestId('projects-home').waitFor({ state: 'hidden' });
     await divider.waitFor();
     await page.waitForFunction((h) => Number(document.querySelector('[data-testid=timeline-divider]')?.getAttribute('aria-valuenow')) === h, gBefore.tl, { timeout: 5_000 }).catch(() => undefined);
     await settle();
@@ -883,9 +931,10 @@ const undoOk = await ev(() => {
 });
 check('desfaz e refaz a entrada separadamente', undoOk);
 
-// Salvar e reabrir (a revisão só cresce, para o Claude nunca confundir projetos)
-const projFile = join(out, 'projeto.diretor.json');
-const savedPath = await ev((p) => window.__diretor.saveProject(false, p), projFile);
+// Salva sozinho e reabre igual (a revisão só cresce, para o Claude nunca confundir projetos)
+await page.waitForFunction(() => !window.__diretor.session.dirty && !!window.__diretor.session.filePath && !window.__diretor.projects.get().saving, null, { timeout: 10_000 });
+const projFile = await ev(() => window.__diretor.session.filePath);
+const savedPath = projFile;
 const snap = () =>
   ev(() => {
     const s = window.__diretor.session;
@@ -896,7 +945,21 @@ const snap = () =>
 const before = await snap();
 const reopened = await ev((p) => window.__diretor.openProject(p), projFile);
 const after = await snap();
-check('salva e reabre igual', !!savedPath && reopened && !before.dirty && before.json === after.json && after.rev > before.rev && !after.dirty, `revisão ${before.rev} → ${after.rev}`);
+check('salva sozinho e reabre igual', !!savedPath && reopened && !before.dirty && before.json === after.json && after.rev > before.rev && !after.dirty, `revisão ${before.rev} → ${after.rev}`);
+// Salvar uma cópia: grava em outro lugar com o nome do arquivo, entra na lista, e o editor continua no projeto de antes.
+{
+  const copyFile = join(out, 'cópia do roteiro.diretor.json');
+  const copied = await ev((p) => window.__diretor.saveCopy(p), copyFile);
+  const after = await ev(() => ({ path: window.__diretor.session.filePath, clips: window.__diretor.session.project.clips.length }));
+  await page.waitForFunction((p) => window.__diretor.projects.get().items.some((i) => i.path === p), copyFile, { timeout: 5000 }).catch(() => undefined);
+  const listed = await ev((p) => window.__diretor.projects.get().items.some((i) => i.path === p && i.name === 'cópia do roteiro'), copyFile);
+  const json = existsSync(copyFile) ? JSON.parse(readFileSync(copyFile, 'utf8')) : null;
+  check(
+    'Salvar uma cópia: arquivo novo com o nome escolhido, na lista, e o editor continua no projeto',
+    copied === copyFile && json?.name === 'cópia do roteiro' && json?.clips?.length === after.clips && after.path === projFile && listed,
+    JSON.stringify({ copied, name: json?.name, path: after.path, listed }),
+  );
+}
 
 // Exportar
 const mp4 = join(out, 'exportado.mp4');
@@ -1810,10 +1873,10 @@ await page.keyboard.press('Control+B');
 const tcSplit = await page.textContent('[data-testid=timecode]');
 const splitAt2 = await ev(() => window.__diretor.session.view.clips.some((c) => c.kind === 'video' && Math.abs(c.start - 2) <= 0.001 && Math.abs(c.in - 2.5) <= 0.001));
 check('Ctrl+B no "Antes" volta para "Depois" e divide no mesmo ponto do vídeo', /\/ 0:05\.00/.test(tcSplit) && splitAt2, `${tcSplit}; pedaço em 2 s com in 2,5: ${splitAt2}`);
-// Essa divisão é um ajuste seu no rascunho: o Ctrl+S não a salva, então o título diz "não salvo" e explica,
+// Essa divisão é um ajuste seu no rascunho: o salvar sozinho não a grava, então o alto diz "rascunho não salvo" e explica,
 // e Descartar pergunta antes de jogá-la fora (recusando, o rascunho continua aberto).
 const savedHint = await ev(() => {
-  const el = document.querySelector('span.dirty');
+  const el = document.querySelector('[data-testid=save-state]');
   return { text: el?.textContent ?? '', title: el?.getAttribute('title') ?? '' };
 });
 let discardMsg = '';
@@ -1827,7 +1890,7 @@ page.off('dialog', onDiscardDialog);
 const keptOpen = await ev(() => !!window.__diretor.session.openProposal);
 check(
   'ajuste seu no rascunho avisa e Descartar pergunta',
-  savedHint.text === 'não salvo' && /quando você aceitar o rascunho/.test(savedHint.title) && /ajuste/.test(discardMsg) && keptOpen,
+  savedHint.text === 'rascunho não salvo' && /quando você aceitar o rascunho/.test(savedHint.title) && /ajuste/.test(discardMsg) && keptOpen,
   JSON.stringify({ ...savedHint, pergunta: discardMsg, aberto: keptOpen }),
 );
 await discardOpen();
@@ -5171,9 +5234,14 @@ dropIfOk(pedacos, pedOk);
 
 // ---------- Ajustes: formatos prontos, área de keyframes, aplicar direto e chat limpo ----------
 {
-  // Novo projeto com formato pronto: 9:16 (vídeos curtos). O primeiro vídeo não troca o formato.
-  await page.click('[data-testid=new-project-btn]');
-  await page.click('[data-testid=format-9x16]');
+  // Novo projeto com formato pronto: 9:16 (vídeos curtos), pela tela Projetos. O primeiro vídeo não troca o formato.
+  const newProjectVia = async (format) => {
+    await page.click('[data-testid=projects-btn]');
+    await page.click('[data-testid=projects-new]');
+    await page.click(`[data-testid=format-${format}]`);
+    await page.waitForFunction(() => !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
+  };
+  await newProjectVia('9x16');
   const fmt = await ev(() => ({ ...window.__diretor.session.project.settings, chosen: window.__diretor.session.project.formatChosen === true, clips: window.__diretor.session.project.clips.length }));
   check('Novo projeto: formato 9:16 pronto (1080×1920)', fmt.width === 1080 && fmt.height === 1920 && fmt.chosen && fmt.clips === 0, JSON.stringify(fmt));
   await page.selectOption('[data-testid=timeline-fps]', '60');
@@ -5193,9 +5261,8 @@ dropIfOk(pedacos, pedOk);
   const at30 = await ev(() => window.__diretor.playback.get().time);
   check('FPS da linha do tempo: o passo de um quadro muda e os clipes ficam no mesmo lugar', Math.abs(at60 - 1 / 60) < 1e-6 && Math.abs(at30 - 1 / 30) < 1e-6 && JSON.stringify(beforeFpsChange) === JSON.stringify(afterFpsChange), JSON.stringify({ at60, at30 }));
   // "Pelo primeiro vídeo" mantém o jeito antigo: o formato segue o vídeo importado.
-  page.once('dialog', (d) => d.accept());
-  await page.click('[data-testid=new-project-btn]');
-  await page.click('[data-testid=format-auto]');
+  // As mudanças do projeto de antes já estão salvas: trocar de projeto não pergunta nada.
+  await newProjectVia('auto');
   const offer = await page.locator('[data-testid=format-empty]').isVisible();
   await ev((p) => window.__diretor.importPaths([p]), src);
   await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
@@ -5440,6 +5507,110 @@ dropIfOk(pedacos, pedOk);
   });
 }
 
+// ---------- Tela Projetos: lista com miniatura, busca, abrir, renomear, duplicar e tirar da lista ----------
+{
+  const keep = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath }));
+  // Projetos postos direto na pasta (como quem copia arquivos para lá): entram sozinhos na lista, e a busca aparece.
+  for (let i = 1; i <= 7; i++)
+    writeFileSync(join(projectsDir, `Lote ${i}.diretor.json`), JSON.stringify({ ...keep.project, name: `Lote ${i}`, settings: { ...keep.project.settings, width: 1080, height: 1920 } }));
+  const cardFor = (path) => page.evaluateHandle((p) => [...document.querySelectorAll('[data-testid=project-card]')].find((e) => e.dataset.path === p) ?? null, path);
+  const cardNamed = (name) => page.locator('[data-testid=project-card]').filter({ has: page.locator('.ph-name', { hasText: new RegExp(`^${name.replace(/[()]/g, '\\$&')}$`) }) });
+  const names = () => ev(() => [...document.querySelectorAll('[data-testid=project-card] .ph-name')].map((e) => e.textContent));
+  await page.click('[data-testid=projects-btn]');
+  await page.getByTestId('projects-home').waitFor();
+  // Ao voltar para a lista, o que faltava é gravado (um projeto sem arquivo ganha o dele).
+  await page.waitForFunction(() => !!window.__diretor.session.filePath && !window.__diretor.session.dirty && !window.__diretor.projects.get().saving, null, { timeout: 10_000 });
+  keep.path = await ev(() => window.__diretor.session.filePath);
+  // A miniatura do projeto aberto (um quadro do vídeo) aparece no cartão dele.
+  const thumbOk = await page
+    .waitForFunction(() => {
+      const img = document.querySelector('[data-testid=project-card].current img.ph-thumb-img');
+      return !!img && img.complete && img.naturalWidth > 0;
+    }, null, { timeout: 20_000 })
+    .then(() => true)
+    .catch(() => false);
+  const cur = await page.locator('[data-testid=project-card].current').evaluate((el) => ({
+    badge: el.querySelector('.ph-badge')?.textContent,
+    sub: el.querySelector('.ph-sub')?.textContent,
+    dur: el.querySelector('.ph-dur')?.textContent,
+    img: el.querySelector('img.ph-thumb-img')?.naturalWidth ?? 0,
+  }));
+  const home = await ev(() => ({ n: document.querySelectorAll('[data-testid=project-card]').length, search: !!document.querySelector('[data-testid=projects-search]'), first: document.querySelector('[data-testid=project-card] .ph-name')?.textContent }));
+  await shot('projetos-1-lista');
+  check(
+    'tela Projetos: o projeto aberto com miniatura, formato, duração e "editado há"; mais recentes primeiro e busca com a lista grande',
+    thumbOk && cur.badge === 'aberto' && /^\d+:\d+ · editado (agora|há \d+ min)$/.test(cur.sub ?? '') && /^\d+:\d\d$/.test(cur.dur ?? '') && home.n >= 9 && home.search && /^Lote \d$/.test(home.first ?? ''),
+    JSON.stringify({ thumbOk, cur, home }),
+  );
+  await page.fill('[data-testid=projects-search]', 'lote 3');
+  const found = await names();
+  await page.fill('[data-testid=projects-search]', 'ação');
+  const none = await page.getByTestId('projects-no-match').isVisible();
+  await page.fill('[data-testid=projects-search]', '');
+  check('busca pelo nome, sem diferença de maiúsculas', found.length === 1 && found[0] === 'Lote 3' && none, JSON.stringify({ found, none }));
+
+  // Clicar num cartão abre o projeto na tela Editar.
+  await cardNamed('Lote 2').click();
+  await page.waitForFunction(() => !window.__diretor.projects.isHome() && window.__diretor.session.project.name === 'Lote 2', null, { timeout: 10_000 });
+  const lote2 = await ev(() => ({ path: window.__diretor.session.filePath, page: window.__diretor.pages.get(), w: window.__diretor.session.project.settings.width }));
+  check('clicar num cartão abre o projeto na tela Editar', /Lote 2\.diretor\.json$/.test(lote2.path ?? '') && lote2.page === 'editar' && lote2.w === 1080, JSON.stringify(lote2));
+
+  // Renomear um projeto fechado (botão direito) e o aberto (botão ⋯): o arquivo muda de nome junto.
+  await page.click('[data-testid=projects-btn]');
+  await page.getByTestId('projects-home').waitFor();
+  await cardNamed('Lote 5').click({ button: 'right' });
+  const menuItems = await page.locator('[data-testid=project-menu] button').allTextContents();
+  await page.click('[data-testid=project-menu-rename]');
+  await page.fill('[data-testid=project-rename-input]', 'Viagem à praia');
+  await page.press('[data-testid=project-rename-input]', 'Enter');
+  await cardNamed('Viagem à praia').waitFor({ timeout: 5000 });
+  const lote2Card = cardNamed('Lote 2');
+  await lote2Card.hover();
+  await lote2Card.getByTestId('project-more').click();
+  await page.click('[data-testid=project-menu-rename]');
+  await page.fill('[data-testid=project-rename-input]', 'Lote dois');
+  await page.press('[data-testid=project-rename-input]', 'Enter');
+  await cardNamed('Lote dois').waitFor({ timeout: 5000 });
+  const renamed = await ev(() => ({ name: window.__diretor.session.project.name, path: window.__diretor.session.filePath, undo: window.__diretor.session.past.at(-1)?.label }));
+  check(
+    'renomear pelo cartão (fechado e aberto): o arquivo muda de nome junto e o antigo some',
+    menuItems.join('|') === 'Abrir|Renomear|Duplicar|Mostrar na pasta|Tirar da lista' &&
+      existsSync(join(projectsDir, 'Viagem à praia.diretor.json')) && !existsSync(join(projectsDir, 'Lote 5.diretor.json')) &&
+      renamed.name === 'Lote dois' && /Lote dois\.diretor\.json$/.test(renamed.path ?? '') && !existsSync(join(projectsDir, 'Lote 2.diretor.json')) && renamed.undo === 'Renomear projeto',
+    JSON.stringify({ menuItems, renamed }),
+  );
+
+  // Duplicar e tirar da lista (o arquivo continua na pasta e não volta sozinho).
+  await cardNamed('Viagem à praia').click({ button: 'right' });
+  await page.click('[data-testid=project-menu-duplicate]');
+  await cardNamed('Viagem à praia (cópia)').waitFor({ timeout: 5000 }).catch(() => undefined);
+  const copyFile = join(projectsDir, 'Viagem à praia (cópia).diretor.json');
+  const dupOk = existsSync(copyFile) && JSON.parse(readFileSync(copyFile, 'utf8')).name === 'Viagem à praia (cópia)';
+  await cardNamed('Viagem à praia (cópia)').click({ button: 'right' });
+  await page.click('[data-testid=project-menu-remove]');
+  await page.waitForFunction(() => ![...document.querySelectorAll('[data-testid=project-card] .ph-name')].some((e) => e.textContent === 'Viagem à praia (cópia)'), null, { timeout: 5000 }).catch(() => undefined);
+  await ev(() => window.__diretor.refreshProjects());
+  const afterRemove = await names();
+  check(
+    'Duplicar cria a cópia na pasta; Tirar da lista não apaga o arquivo',
+    dupOk && existsSync(copyFile) && !afterRemove.includes('Viagem à praia (cópia)') && afterRemove.includes('Viagem à praia'),
+    JSON.stringify({ dupOk, afterRemove }),
+  );
+
+  // Esc volta ao projeto aberto; e o projeto do começo volta pelo cartão dele (o último teste exporta ele).
+  await page.keyboard.press('Escape');
+  const escBack = await page.getByTestId('projects-home').waitFor({ state: 'hidden', timeout: 3000 }).then(() => true).catch(() => false);
+  await page.click('[data-testid=projects-btn]');
+  await page.getByTestId('projects-home').waitFor();
+  await (await cardFor(keep.path)).click();
+  await page.waitForFunction((p) => !window.__diretor.projects.isHome() && window.__diretor.session.filePath === p, keep.path, { timeout: 10_000 });
+  const back = await ev(() => window.__diretor.session.project.clips.length);
+  check('Esc volta para o projeto aberto, e o cartão de outro projeto troca para ele', escBack && back === keep.project.clips.length, JSON.stringify({ escBack, back }));
+  await ev(() => {
+    window.__diretor.session.dirty = false;
+  });
+}
+
 writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 await client.close();
 // O projeto da Entrega 1 não foi salvo: marca como sem mudanças para o aviso de "mudanças não salvas" não segurar o fechamento.
@@ -5462,6 +5633,37 @@ check('a interface cai no meio da exportação: o ffmpeg para e não sobra arqui
 writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 
 await app.close();
+
+// ---------- Abrir o Diretor de novo: a lista continua, e fechar logo depois de mudar não perde nada ----------
+{
+  const app2 = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: appEnv,
+  });
+  const page2 = await app2.firstWindow();
+  await page2.setViewportSize({ width: 1480, height: 920 }).catch(() => undefined);
+  await page2.waitForFunction(() => !!window.__diretor);
+  await page2.waitForSelector('[data-testid=project-card]', { timeout: 15_000 });
+  const listed = await page2.evaluate(() => window.__diretor.projects.get().items.map((i) => i.name));
+  await page2.screenshot({ path: join(out, 'projetos-2-ao-abrir-de-novo.png') });
+  await page2.locator('[data-testid=project-card]').filter({ has: page2.locator('.ph-name', { hasText: /^Viagem à praia$/ }) }).click();
+  await page2.waitForFunction(() => !window.__diretor.projects.isHome() && window.__diretor.session.project.name === 'Viagem à praia', null, { timeout: 10_000 });
+  const file = await page2.evaluate(() => window.__diretor.session.filePath);
+  const dirtyBeforeClose = await page2.evaluate(() => {
+    window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'fechou_logo', text: 'Fechei logo', start: 0, duration: 1 } }], 'Título');
+    return window.__diretor.session.dirty;
+  });
+  await app2.close();
+  const saved = file && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+  check(
+    'abrir de novo mostra a lista; fechar logo depois de mudar grava a mudança antes de sair',
+    listed.includes('Viagem à praia') && listed.includes('Lote dois') && !listed.includes('Viagem à praia (cópia)') && dirtyBeforeClose && !!saved?.clips?.some((c) => c.id === 'fechou_logo'),
+    JSON.stringify({ listed: listed.length, dirtyBeforeClose, file }),
+  );
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} verificações passaram.${skipped.length ? ` ${skipped.length} pulada(s) neste sistema: ${skipped.join('; ')}.` : ''}`);
 process.exit(failed.length ? 1 : 0);
