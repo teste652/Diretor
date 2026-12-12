@@ -17,6 +17,8 @@ import {
   withOut,
   zoomBounds,
   CLICK_SLOP_PX,
+  groupMoveDelta,
+  groupMoveOps,
   pastClickSlop,
   editPoints,
   nextEdit,
@@ -265,5 +267,36 @@ describe('folga do clique na linha do tempo', () => {
   it('depois de virar arraste, voltar para perto do começo continua arraste (dá para aparar um quadro só)', () => {
     expect(pastClickSlop(true, 1)).toBe(true);
     expect(pastClickSlop(true, 0)).toBe(true);
+  });
+});
+
+describe('mover vários clipes juntos', () => {
+  const clips = [
+    { id: 'a', start: 1, duration: 2 },
+    { id: 'b', start: 4, duration: 1 },
+    { id: 'c', start: 8, duration: 2 },
+  ];
+  const all = new Set(['a', 'b', 'c']);
+  it('o grupo inteiro anda o mesmo tanto', () => {
+    expect(groupMoveDelta({ clips }, all, 2.5, 0, 0.1, false)).toBe(2.5);
+    expect(groupMoveOps({ clips }, all, 2.5)).toEqual([
+      { op: 'updateClip', clipId: 'a', set: { start: 3.5 } },
+      { op: 'updateClip', clipId: 'b', set: { start: 6.5 } },
+      { op: 'updateClip', clipId: 'c', set: { start: 10.5 } },
+    ]);
+  });
+  it('para no 0 s sem mudar a distância entre os clipes', () => {
+    const dt = groupMoveDelta({ clips }, all, -5, 0, 0.1, true);
+    expect(dt).toBe(-1);
+    expect(groupMoveOps({ clips }, all, dt).map((o) => (o as { set: { start: number } }).set.start)).toEqual([0, 3, 7]);
+  });
+  it('o ímã encaixa as pontas do grupo, não os clipes de dentro', () => {
+    // Só a e b andam; o fim de b (5) chega perto do começo de c (8) com +2,95 e encaixa em +3.
+    expect(groupMoveDelta({ clips }, new Set(['a', 'b']), 2.95, 0, 0.1, false)).toBe(3);
+    // O começo de b encostaria no fim de a (3), mas a anda junto: não encaixa ali.
+    expect(groupMoveDelta({ clips }, new Set(['a', 'b']), -1.05, 20, 0.01, false)).toBe(-1);
+  });
+  it('com Alt (sem ímã) o grupo anda livre', () => {
+    expect(groupMoveDelta({ clips }, new Set(['a', 'b']), 2.95, 0, 0.1, true)).toBe(2.95);
   });
 });

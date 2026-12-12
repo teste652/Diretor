@@ -4420,6 +4420,44 @@ await page.click('[data-testid=shortcuts]');
 const cardByButton = await ev(() => !!document.querySelector('[data-testid=shortcuts-card]'));
 await page.keyboard.press('Escape');
 check('Ctrl+A escolhe tudo; ? e o botão do teclado abrem os atalhos, e Esc fecha só o cartão', kAll && cardOpen && cardClosed && cardByButton, JSON.stringify({ kAll, cardOpen, cardClosed, cardByButton }));
+
+// Ctrl+A e arrastar um clipe: tudo anda junto, sem mudar a distância entre os clipes (e a prévia do arraste mostra
+// todos andando). A faixa travada fica no lugar, com aviso. Um Ctrl+Z volta tudo.
+{
+  const starts = () => ev(() => Object.fromEntries(window.__diretor.session.project.clips.map((c) => [c.id, c.start])));
+  const capTrack = await ev(() => window.__diretor.session.project.tracks.find((t) => t.kind === 'captions').id);
+  await ev((id) => window.__diretor.session.dispatch([{ op: 'updateTrack', trackId: id, set: { locked: true } }], 'Travar'), capTrack);
+  const before = await starts();
+  await keyAt('Control+a', 0);
+  const chosen = await ev(() => window.__diretor.session.selection.clipIds.length);
+  const ids = await ev(() => {
+    const p = window.__diretor.session.project;
+    const vids = p.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start);
+    return { first: vids[0].id, last: vids.at(-1).id };
+  });
+  const box = await page.locator(`[data-clip="${ids.first}"]`).boundingBox();
+  const lastX0 = (await page.locator(`[data-clip="${ids.last}"]`).boundingBox())?.x;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2, { steps: 6 });
+  const lastX1 = (await page.locator(`[data-clip="${ids.last}"]`).boundingBox())?.x;
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  const movedOthers = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind !== 'caption').length);
+  const allDts = await ev((b) => window.__diretor.session.project.clips.filter((c) => c.kind !== 'caption').map((c) => Math.round((c.start - b[c.id]) * 1000) / 1000), before);
+  const capsStill = await ev((b) => window.__diretor.session.project.clips.filter((c) => c.kind === 'caption').every((c) => c.start === b[c.id]), before);
+  const label = await ev(() => window.__diretor.session.past.at(-1)?.label);
+  const stillChosen = await ev(() => window.__diretor.session.selection.clipIds.length);
+  await keyAt('Control+z');
+  const undone = JSON.stringify(await starts()) === JSON.stringify(before);
+  await ev((id) => window.__diretor.session.dispatch([{ op: 'updateTrack', trackId: id, set: { locked: false } }], 'Destravar'), capTrack);
+  const dt = allDts[0];
+  check(
+    'Ctrl+A e arrastar um clipe move tudo junto (a faixa travada fica), com um Ctrl+Z só',
+    dt > 0 && allDts.every((x) => x === dt) && movedOthers >= 2 && capsStill && lastX1 > lastX0 + 40 && label === `Mover ${movedOthers} clipes` && stillChosen === chosen && undone,
+    JSON.stringify({ allDts, capsStill, lastX0, lastX1, label, chosen, stillChosen, undone }),
+  );
+}
 await ev(() => {
   window.__diretor.session.dirty = false;
 });

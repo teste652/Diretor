@@ -24,8 +24,8 @@ import {
   withIn,
   withOut,
   zoomBounds,
-  magnetEdges,
-  magnetMove,
+  groupMoveDelta,
+  groupMoveOps,
   pastClickSlop,
   videoGaps,
 } from './timelineLogic';
@@ -49,7 +49,8 @@ import './auto-captions.css';
 
 type DragState = (
   /** `moved`: o ponteiro já passou da folga do clique (CLICK_SLOP_PX); antes disso, soltar é um clique que move a agulha. */
-  | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; dt: number; moved: boolean }
+  /** `group`: os clipes que andam juntos ao mover (o clicado e, numa escolha de vários, os outros fora de faixa travada). */
+  | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; dt: number; moved: boolean; group: readonly string[] }
   | { kind: 'kf'; clipId: string; t: number; x0: number; dt: number; moved: boolean }
   | { kind: 'seek'; x0: number }
   | { kind: 'scrub' }
@@ -323,12 +324,10 @@ export function Timeline() {
   /** Posição x no conteúdo da linha do tempo (soma a rolagem): o arrasto continua certo quando ela rola. */
   const contentX = (clientX: number) => clientX + (scrollRef.current?.scrollLeft ?? 0);
   const pointer = useTimelinePointer((clientX) => playback.seek(snap(timeAt(clientX))));
-  // Ímã: ao mover, o clipe encaixa a uns 8 px de outro clipe, da agulha ou do zero (Alt solta o ímã).
-  const magnet = (clipId: string, dt: number, free: boolean) => {
-    const c = view.clips.find((x) => x.id === clipId);
-    if (!c || free) return dt;
-    return magnetMove(c.start, c.duration, dt, magnetEdges(view, clipId, playback.get().time), 8 / pps).dt;
-  };
+  // Ímã: ao mover, o clipe (ou as pontas do grupo) encaixa a uns 8 px de outro clipe, da agulha ou do zero (Alt solta
+  // o ímã). O grupo para no 0 s sem mudar a distância entre os clipes.
+  const magnet = (group: readonly string[], dt: number, free: boolean) =>
+    groupMoveDelta(view, new Set(group), dt, playback.get().time, 8 / pps, free);
 
   // Arrastando até a borda, a linha do tempo rola sozinha; o arrasto se refaz com o último ponto do ponteiro.
   const dragPtr = useRef<{ clientX: number; altKey: boolean } | null>(null);
@@ -354,7 +353,7 @@ export function Timeline() {
       const dx = contentX(clientX) - drag.x0;
       // Até passar da folga do clique nada anda: um clique com a mão tremendo um pouco não apara nem move.
       const moved = pastClickSlop(drag.moved, dx);
-      const dt = !moved ? 0 : drag.kind === 'move' ? magnet(drag.clipId, snap(dx / pps), altKey) : snap(dx / pps);
+      const dt = !moved ? 0 : drag.kind === 'move' ? magnet(drag.group, snap(dx / pps), altKey) : snap(dx / pps);
       if (dt !== drag.dt || moved !== drag.moved) setDrag({ ...drag, dt, moved });
     };
     dragMove.current = apply;
@@ -372,13 +371,23 @@ export function Timeline() {
       // Um clique (sem arrastar) em qualquer ponto de um clipe, inclusive nas bordas de aparar, leva a agulha para lá.
       // No losango, a agulha já foi para o tempo do ponto ao apertar.
       const moved = pastClickSlop(drag.kind !== 'seek' && drag.moved, dx);
-      if (!moved) return drag.kind === 'kf' ? undefined : playback.seek(snap(timeAt(e.clientX)));
+      if (!moved) {
+        if (drag.kind === 'kf') return;
+        // Um clique (sem arrastar) num clipe de uma escolha de vários fica só com ele, como nos outros editores.
+        if (drag.kind === 'move' && session.selection.clipIds.length > 1) session.setSelection({ clipIds: [drag.clipId] });
+        return playback.seek(snap(timeAt(e.clientX)));
+      }
       if (drag.kind === 'seek') return;
-      const dt = drag.kind === 'move' ? magnet(drag.clipId, snap(dx / pps), e.altKey) : snap(dx / pps);
+      const dt = drag.kind === 'move' ? magnet(drag.group, snap(dx / pps), e.altKey) : snap(dx / pps);
       if (!dt) return;
       const c = view.clips.find((x) => x.id === drag.clipId);
       if (!c) return;
-      if (drag.kind === 'move') run([{ op: 'updateClip', clipId: c.id, set: { start: round(Math.max(0, c.start + dt)) } }], 'Mover clipe');
+      if (drag.kind === 'move') {
+        const ops = groupMoveOps(view, new Set(drag.group), dt);
+        if (!run(ops, ops.length > 1 ? `Mover ${ops.length} clipes` : 'Mover clipe')) return;
+        const left = session.selection.clipIds.length - drag.group.length;
+        if (drag.group.length > 1 && left > 0) showToast(left === 1 ? 'Um clipe está numa faixa travada e ficou no lugar.' : `${left} clipes estão em faixas travadas e ficaram no lugar.`);
+      }
       if (drag.kind === 'trimL' || drag.kind === 'trimR') {
         // Limitado ao arquivo e à duração mínima. Entrada fica no começo, saída no
         // fim, e o resto da animação acompanha o conteúdo (ver trimClip).
@@ -425,10 +434,12 @@ export function Timeline() {
       return view;
     }
   }, [view, trimId, trimEdge, trimDelta]);
-  // Mover um clipe: só ele anda.
+  // Mover: o clipe arrastado (e, numa escolha de vários, os outros) anda junto com o ponteiro.
   const moved = drag?.kind === 'move' ? drag : null;
+  const movingGroup = moved?.group;
+  const moving = useMemo(() => new Set(movingGroup ?? []), [movingGroup]);
   const geom = (c: Clip) => {
-    const start = moved?.clipId === c.id ? Math.max(0, c.start + moved.dt) : c.start;
+    const start = moved && moving.has(c.id) ? Math.max(0, c.start + moved.dt) : c.start;
     return { left: start * pps, width: Math.max(4, c.duration * pps) };
   };
 
@@ -444,14 +455,20 @@ export function Timeline() {
       session.setSelection({ clipIds: cur.includes(clipId) ? cur.filter((x) => x !== clipId) : [...cur, clipId] });
       return;
     }
-    // Clicar num clipe que já faz parte de uma escolha de vários arrasta só ele, mas não desfaz a escolha.
-    if (!session.selection.clipIds.includes(clipId) || session.selection.clipIds.length < 2 || kind !== 'move') session.setSelection({ clipIds: [clipId] });
+    // Arrastar um clipe que faz parte de uma escolha de vários (Ctrl+A, a caixa de seleção, Ctrl+clique) leva todos
+    // juntos; os de faixa travada ficam no lugar.
+    const sel = session.selection.clipIds;
+    const inGroup = kind === 'move' && sel.length > 1 && sel.includes(clipId);
+    if (!inGroup) session.setSelection({ clipIds: [clipId] });
     const v = viewRef.current;
     const c = v.clips.find((x) => x.id === clipId);
     if (!c) return;
     const x0 = e.clientX + (scrollRef.current?.scrollLeft ?? 0);
+    const locked = new Set(v.tracks.filter((tr) => tr.locked).map((tr) => tr.id));
+    const chosen = new Set(sel);
+    const group = inGroup ? v.clips.filter((x) => chosen.has(x.id) && !locked.has(x.trackId)).map((x) => x.id) : [clipId];
     // Numa faixa travada o clipe não sai do lugar, mas o clique (até na borda) ainda leva a agulha.
-    if (!v.tracks.find((tr) => tr.id === c.trackId)?.locked) setDrag({ kind, clipId, x0, dt: 0, moved: false, pointerId: e.pointerId });
+    if (!locked.has(c.trackId)) setDrag({ kind, clipId, x0, dt: 0, moved: false, group, pointerId: e.pointerId });
     else setDrag({ kind: 'seek', x0, pointerId: e.pointerId });
   }, []);
   const onKfDown = useCallback((clipId: string, t: number, prop: string, keyframeId: string, e: React.PointerEvent) => {
