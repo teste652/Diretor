@@ -2868,7 +2868,8 @@ await page.waitForTimeout(120);
 const undoB = await volOf(volClipId);
 check(
   'tela Áudio: mexer na barrinha do Volume do pedaço move a linha amarela e encolhe a onda já durante o arraste; ao soltar grava (−30 dB) e Ctrl+Z volta num passo só',
-  inkB1 < inkB0 * 0.6 &&
+  // A medida pega também o outro vídeo, que fica por cima de 1 s a 3 s com o volume cheio: a onda não some toda.
+  inkB1 < inkB0 * 0.85 &&
     Math.abs(lineB1 - (42 / 72) * vb3.height) < 2 &&
     Math.abs(lineB2 - lineB1) < 0.5 &&
     Math.abs(storedB1.value + 12) < 0.01 &&
