@@ -163,6 +163,7 @@ const ONLY_VIDEO = /\b(so|somente|apenas)\s+(use\s+|usar\s+|com\s+|de\s+)?videos
 const NO_PHOTOS = /\b(sem|nao use|nao usar|nao quero)\s+(fotos?|imagens?)\b/;
 
 const MENTIONS_TEXT = /\b(legendas?|textos?|titulos?|frases?|letreiros?|palavras?|tipografia)\b/;
+const NO_ONSCREEN_TEXT = /\b(?:sem|nada del?|nenhum[ao]?)\s+(?:qualquer\s+)?(?:legendas?|textos?|titulos?|frases?|letreiros?|palavras?)\b/;
 const HAS_GIVEN_TEXT = /["“”'‘’«»]|\b(dizendo|escrito|escrevendo|com o texto|com a frase|com as frases|com os textos)\b/;
 const MANY = /\b(bastante|bastantes|muit[oa]s?|vari[oa]s|cheio|cheia|monte de|varios)\b/;
 
@@ -282,11 +283,11 @@ export function analyzeRequest(text: string, ctx: BriefContext): Brief {
   else add('duracao', 'Duração', '15 s.', 'padrao');
   const seconds = dur ?? (ref.pick ? Math.min(ref.pick.duration, 60) : 15);
 
-  // Estilo: a receita de motion design (PR do motion) vale para todo vídeo criado.
+  // A receita de motion design é uma opção para o que o pedido deixou em aberto.
   add(
     'estilo',
     'Estilo',
-    'Receita de motion design: camadas (fundo, apoio, título, detalhes, saída), paleta curta e contrastada, entradas escalonadas com curvas fortes, nada parado.',
+    'Siga o clima, o foco visual e o movimento do pedido. Use camadas e transições quando ajudarem, respeitando as pausas intencionais.',
     'padrao',
   );
 
@@ -312,21 +313,22 @@ export function analyzeRequest(text: string, ctx: BriefContext): Brief {
       options: [
         {
           label: 'Fotos com movimento + vídeos da Mídia',
-          value: 'Pode baixar fotos (search_photos) e deixar cada uma em movimento (zoom ou deslize lento, nunca parada), junto com os vídeos da Mídia.',
+          value: 'Pode baixar fotos e animá-las quando combinar com a cena, junto com os vídeos da Mídia.',
         },
         { label: 'Só os vídeos da Mídia', value: 'Só clipes de vídeo da Mídia: nenhuma foto baixada nem imagem parada.' },
-        { label: 'Fotos só como fundo decorativo', value: 'Vídeos da Mídia no centro; fotos baixadas só como fundo desfocado ou moldura, sempre em movimento.' },
+        { label: 'Fotos só como fundo decorativo', value: 'Vídeos da Mídia no centro. Fotos baixadas só como fundo desfocado ou moldura.' },
       ],
       recommended: 0,
     });
   else if (onlyVideo) add('midia', 'Imagens e vídeos', 'Só clipes de vídeo da Mídia: nenhuma foto baixada.', 'pedido');
-  else if (wantsImages) add('midia', 'Imagens e vídeos', 'Pode baixar fotos (search_photos), sempre em movimento (zoom ou deslize lento).', 'pedido');
+  else if (wantsImages) add('midia', 'Imagens e vídeos', 'Use ou busque imagens que correspondam ao assunto, estilo e enquadramento pedidos.', 'pedido');
   else if (videosInLibrary)
     add('midia', 'Imagens e vídeos', `Usar os vídeos da Mídia (${videosInLibrary}); fotos só se faltar imagem.`, 'padrao');
 
   // Textos e legendas: sem o texto escrito, a IA inventa. Pergunta o que vai escrito.
   const textCount = MANY.test(t) ? `${Math.max(4, Math.round(seconds / 1.8))} a ${Math.max(6, Math.round(seconds / 1.4))} textos curtos (um a cada 1,5 a 2 s)` : '2 ou 3 textos curtos';
-  if (MENTIONS_TEXT.test(t) && !HAS_GIVEN_TEXT.test(text)) {
+  if (NO_ONSCREEN_TEXT.test(t)) add('textos', 'Textos', 'Sem letreiros, títulos ou legendas visíveis que o pedido excluiu.', 'pedido');
+  else if (MENTIONS_TEXT.test(t) && !HAS_GIVEN_TEXT.test(text)) {
     const speech = ctx.media.some((m) => m.hasAudio && !m.still);
     ask({
       id: 'textos',
@@ -340,8 +342,7 @@ export function analyzeRequest(text: string, ctx: BriefContext): Brief {
       ],
       recommended: 0,
     });
-  } else if (MENTIONS_TEXT.test(t)) add('textos', 'Textos', `${textCount}, com os textos que você escreveu.`, 'pedido');
-  else add('textos', 'Textos', '2 ou 3 textos curtos escritos pela IA, em tipografia grande.', 'padrao');
+  } else if (MENTIONS_TEXT.test(t)) add('textos', 'Textos', 'Use as palavras e a quantidade do pedido.', 'pedido');
 
   // Efeitos: "bastante" vira um número.
   if (MENTIONS_FX.test(t))
@@ -349,16 +350,15 @@ export function analyzeRequest(text: string, ctx: BriefContext): Brief {
       'efeitos',
       'Efeitos',
       MANY.test(t)
-        ? 'Muitos efeitos: entradas escalonadas, punch nas palavras de impacto, transições nas trocas de cena e saída antes do fim.'
-        : 'Entrada e saída animadas em cada camada e transições nas trocas de cena.',
+        ? 'Muitos efeitos, com intensidade e ritmo coerentes com o pedido.'
+        : 'Reproduza os efeitos indicados no pedido com a área e a intensidade especificadas.',
       'pedido',
     );
-  else add('efeitos', 'Efeitos', 'Entrada e saída animadas em cada camada e transições nas trocas de cena.', 'padrao');
 
   // Cor.
   if (/\b(contraste|saturac|satura)/.test(t))
-    add('cor', 'Cor', 'Em todos os vídeos: contraste +15 e saturação +12, sem estourar os realces nem deixar a pele laranja.', 'pedido');
-  else if (MENTIONS_COLOR.test(t)) add('cor', 'Cor', 'Filtro Cinema em intensidade média em todos os vídeos.', 'pedido');
+    add('cor', 'Cor', 'Ajuste contraste e saturação segundo o pedido e confira os realces nos quadros.', 'pedido');
+  else if (MENTIONS_COLOR.test(t)) add('cor', 'Cor', 'Preserve o clima e as cores pedidos.', 'pedido');
 
   // Música (a IA não baixa música).
   if (MENTIONS_MUSIC.test(t)) add('musica', 'Música', 'Usar a música da Mídia, se houver (a IA não baixa música). Cortes no ritmo dela.', 'pedido');
@@ -399,4 +399,4 @@ export function composeBriefedPrompt(text: string, brief: Brief, answers: Record
 }
 
 export const BRIEF_INSTRUCTIONS =
-  `Quando a mensagem trouxer "${BRIEF_HEADER}", o usuário já respondeu as dúvidas e conferiu cada item (os de ritmo e motion graphics são o estilo fixo dele): siga o resumo à risca, inclusive o ritmo pedido em todo o vídeo, sem perguntar de novo e sem trocar o que ele diz (formato, duração, se pode usar fotos, textos, quantidade de efeitos, cor). Se algum item for impossível, faça o mais próximo e diga numa frase o que mudou.`;
+  `Quando a mensagem trouxer "${BRIEF_HEADER}", use as escolhas e os ajustes confirmados junto ao pedido original. Preserve os detalhes explícitos do pedido (como cor do fundo, origem da luz, suavidade e palavras exatas). Use as sugestões gerais de estilo para preencher detalhes que ficaram em aberto. Se algum item for impossível, faça o mais próximo e diga numa frase o que mudou.`;

@@ -785,6 +785,27 @@ const referenceOps = [
   { op: 'setProperty', clipId: 'shape-reference-e2e', prop: 'y', value: -canvasHeight * 0.32 },
 ];
 const candidate = await callVisual('preview_visual_edit', { baseRevision: ctx.revision, times: [visualTime], ops: referenceOps });
+const scopedTimes = [0.5, 2];
+const scopedPreviewArgs = { baseRevision: ctx.revision, times: scopedTimes, ops: referenceOps };
+const mediaIds = [inspirationInfo.media.id];
+const [neutral, scoped, scopedReview] = await Promise.all([
+  client.callTool({ name: 'preview_visual_edit', arguments: scopedPreviewArgs }),
+  client.callTool({ name: 'preview_visual_edit', arguments: { ...scopedPreviewArgs, mediaIds } }),
+  client.callTool({ name: 'review_edit', arguments: { times: scopedTimes, mediaIds } }),
+]);
+const neutralSheet = neutral.content.find((part) => part.type === 'image');
+const showsVideo = (response) => {
+  const meta = JSON.parse(response.content[0].text);
+  const frame = response.content.find((part) => part.type === 'image');
+  return meta.times?.join(',') === '0.5,2' && meta.mediaUsed?.join() === mediaIds[0] &&
+    !meta.mediaErrors?.length && frame?.data.startsWith('iVBOR') && frame.data !== neutralSheet?.data;
+};
+const afterScopedPreview = await tool('get_context');
+check('MCP confere a mídia indicada em tempos específicos e mantém a sessão do editor',
+  !!neutralSheet && showsVideo(scoped) && showsVideo(scopedReview) &&
+  afterScopedPreview.revision === ctx.revision && afterScopedPreview.playhead === ctx.playhead &&
+  afterScopedPreview.selection[0]?.id === ctx.selection[0]?.id,
+  scoped.content[0].text);
 const pixelFromSheet = (part) => ev(async (png) => {
   if (!png) return [];
   const img = new Image();

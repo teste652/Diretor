@@ -96,6 +96,16 @@ describe('lacunas de formato e referência', () => {
     const b = analyzeRequest('cria um vídeo com a legenda "Edite como profissional"', ctx());
     expect(b.questions.find((q) => q.id === 'textos')).toBeUndefined();
   });
+  it('preserva uma cena de luz sem impor letreiros, brilho geral ou ritmo de anúncio', () => {
+    const pedido = 'Crie um vídeo de 10 s de uma TV de tubo em fundo preto. A tela acende e ilumina só a área próxima. Use brilho fraco e S suave.';
+    const b = analyzeRequest(pedido, ctx({ style: DEFAULT_STYLE }));
+    expect(b.items.some((item) => item.id === 'textos' || item.id === 'efeitos')).toBe(false);
+    expect(b.items.find((item) => item.id === 'estilo')?.value).toContain('pausas intencionais');
+    expect(composeBriefedPrompt(pedido, b, {})).toMatch(/^Crie um vídeo de 10 s.*S suave\./);
+    const semTextos = analyzeRequest(`${pedido} Sem texto na tela.`, ctx());
+    expect(semTextos.questions.some((q) => q.id === 'textos')).toBe(false);
+    expect(semTextos.items.find((item) => item.id === 'textos')?.source).toBe('pedido');
+  });
   it('duração em vários jeitos', () => {
     expect(durationFromText('um vídeo de 30s')).toBe(30);
     expect(durationFromText('um vídeo de 1 minuto')).toBe(60);

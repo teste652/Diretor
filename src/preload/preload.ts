@@ -170,7 +170,10 @@ const api = {
     orientation?: 'horizontal' | 'vertical' | 'quadrada';
     perPage?: number;
     pexelsKey?: string;
+    category?: 'photograph';
   }): Promise<import('../main/photos').PhotoSearchResult | { error: string }> => ipcRenderer.invoke('photos:search', o),
+  inspectStockPhotos: (photoIds: string[]): Promise<import('../main/photos').PhotoInspectResult | { error: string }> =>
+    ipcRenderer.invoke('photos:inspect', photoIds),
   photosDownload: (photoId: string): Promise<{ path: string; name: string; photo: Record<string, unknown> } | { error: string }> =>
     ipcRenderer.invoke('photos:download', photoId),
   onDownloadEvent: (fn: (msg: { id: string; ev: DownloadEvent }) => void) => {
