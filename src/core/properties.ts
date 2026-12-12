@@ -123,11 +123,12 @@ export function propsForKind(kind: ClipKind): PropDef[] {
 }
 
 /**
- * Propriedades do painel da tela Editar (as de cor ficam na tela Cor, as de 3D na tela Motion 3D e as da máscara na
- * seção dela). O giro na tela (Giro Z) entra logo depois da Escala: os dois mexem na camada como as alças da prévia.
+ * Propriedades da Animação à mão da tela Editar (as de cor ficam na tela Cor, as de 3D na tela Motion 3D e as da
+ * máscara na seção dela; o Volume tem a barrinha dele na parte Som). O giro na tela (Giro Z) entra logo depois da
+ * Escala: os dois mexem na camada como as alças da prévia.
  */
 export function editorPropsForKind(kind: ClipKind): PropDef[] {
-  const list = propsForKind(kind).filter((p) => !p.group);
+  const list = propsForKind(kind).filter((p) => !p.group && p.name !== 'volume');
   const turn = list.findIndex((p) => p.name === 'rotZ');
   const scale = list.findIndex((p) => p.name === 'scale');
   if (turn >= 0 && scale >= 0 && turn !== scale + 1) list.splice(scale + 1, 0, ...list.splice(turn, 1));
