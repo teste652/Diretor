@@ -181,6 +181,200 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     if (viewport) await page.setViewportSize(viewport);
   }
 }
+// Tamanho das áreas (tela Editar): a divisória entre a área de cima e a linha do tempo, com mínimo e
+// máximo; setas e clique duplo; os tamanhos ficam guardados (voltam ao abrir de novo); a janela de
+// keyframes (Alt+K) acompanha a altura nova e tem a borda de cima para arrastar; o modo compacto também.
+{
+  const divider = page.getByTestId('timeline-divider');
+  await divider.waitFor();
+  const geo = () =>
+    ev(() => {
+      const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+      const tl = box('.app > .timeline');
+      const main = box('.app > .main');
+      const div = box('[data-testid=timeline-divider]');
+      const el = document.querySelector('[data-testid=timeline-divider]');
+      const attr = (sel, a) => Number(document.querySelector(sel)?.getAttribute(a));
+      return {
+        tl: Math.round(tl.height),
+        tlTop: Math.round(tl.top),
+        mainBottom: Math.round(main.bottom),
+        stage: Math.round(box('.main > .preview .stage').height),
+        divTop: Math.round(div.top),
+        divBottom: Math.round(div.bottom),
+        now: Number(el.getAttribute('aria-valuenow')),
+        min: Number(el.getAttribute('aria-valuemin')),
+        max: Number(el.getAttribute('aria-valuemax')),
+        bodyBottom: box('.timeline .tl-body').bottom,
+        lanes: [...document.querySelectorAll('.timeline .lane')].slice(0, 2).map((l) => l.getBoundingClientRect().bottom),
+        win: window.innerHeight,
+        left: attr('[data-testid=preview-divider-left]', 'aria-valuenow'),
+        right: attr('[data-testid=preview-divider-right]', 'aria-valuenow'),
+        saved: JSON.parse(localStorage.getItem('diretor.areas') ?? '{}'),
+      };
+    });
+  const dragBy = async (locator, dy) => {
+    const b = await locator.boundingBox();
+    const x = b.x + b.width / 2;
+    const y = b.y + b.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + dy, { steps: 6 });
+    await page.mouse.up();
+  };
+  // A janela acabou de voltar do tamanho estreito do teste anterior: no Windows ela demora um pouco para
+  // chegar ao tamanho pedido. Espera chegar e a tela assentar antes de medir.
+  const settle = async () => {
+    const vp = page.viewportSize();
+    if (vp) await page.waitForFunction(({ w, h }) => window.innerWidth === w && window.innerHeight === h, { w: vp.width, h: vp.height }, { timeout: 10_000 }).catch(() => undefined);
+    await ev(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(ok, 50)))));
+  };
+  const viewport = page.viewportSize();
+  try {
+    await settle();
+    const g0 = await geo();
+    check(
+      'tamanho das áreas: a divisória fica no vão entre a prévia e a linha do tempo, e a linha do tempo começa um pouco menor que antes',
+      g0.divTop >= g0.mainBottom - 1 && g0.divBottom <= g0.tlTop + 1 && g0.tl === g0.now && g0.tl < Math.min(0.32 * g0.win, 300) && g0.tl >= g0.min,
+      JSON.stringify(g0),
+    );
+    await dragBy(divider, -100);
+    const g1 = await geo();
+    check(
+      'arrastar a divisória para cima aumenta a linha do tempo e diminui a prévia (e o tamanho fica guardado)',
+      Math.abs(g1.tl - g0.tl - 100) <= 2 && g1.stage < g0.stage && g1.saved.timeline === g1.tl,
+      JSON.stringify({ antes: g0.tl, depois: g1.tl, previa: [g0.stage, g1.stage], guardado: g1.saved }),
+    );
+    await dragBy(divider, -2000);
+    const gMax = await geo();
+    check(
+      'no máximo, a linha do tempo não passa de 60% da janela e a imagem do vídeo fica com pelo menos 240 px',
+      gMax.tl === gMax.max && gMax.tl <= 0.6 * gMax.win + 1 && gMax.stage >= 239,
+      JSON.stringify({ tl: gMax.tl, max: gMax.max, janela: gMax.win, previa: gMax.stage }),
+    );
+    await dragBy(divider, 2000);
+    const gMin = await geo();
+    check(
+      'no mínimo, a linha do tempo ainda mostra a barra de ferramentas e 2 faixas inteiras',
+      gMin.tl === gMin.min && gMin.lanes.length === 2 && gMin.lanes.every((b) => b <= gMin.bodyBottom + 0.5),
+      JSON.stringify({ tl: gMin.tl, min: gMin.min, faixas: gMin.lanes, fim: gMin.bodyBottom }),
+    );
+    const focusAfterDrag = await ev(() => document.activeElement?.getAttribute('data-testid') ?? null);
+    const timeBefore = await ev(() => window.__diretor.playback.get().time);
+    await divider.focus();
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Shift+ArrowUp');
+    const gKey = await geo();
+    check(
+      'com a divisória em foco (Tab), as setas mudam a altura; arrastar com o mouse não prende as setas na divisória',
+      gKey.tl === gMin.tl + 50 && focusAfterDrag !== 'timeline-divider' && (await ev(() => window.__diretor.playback.get().time)) === timeBefore,
+      JSON.stringify({ min: gMin.tl, depois: gKey.tl, foco: focusAfterDrag }),
+    );
+
+    // A janela de keyframes fica logo acima da linha do tempo, na altura nova, e a borda de cima muda a altura dela.
+    await page.keyboard.down('Alt');
+    await page.keyboard.press('KeyK');
+    await page.keyboard.up('Alt');
+    const grip = page.getByTestId('kf-area-grip');
+    await grip.waitFor();
+    const kfGeo = () =>
+      ev(() => {
+        const area = document.querySelector('[data-testid=kf-area]');
+        const k = area.getBoundingClientRect();
+        return {
+          gap: Math.round(document.querySelector('.app > .timeline').getBoundingClientRect().top - k.bottom),
+          h: Math.round(k.height),
+          top: k.top,
+          bar: document.querySelector('.titlebar').getBoundingClientRect().bottom,
+          sized: area.classList.contains('sized'),
+          saved: JSON.parse(localStorage.getItem('diretor.areas') ?? '{}').keyframes ?? null,
+        };
+      });
+    const k0 = await kfGeo();
+    await divider.focus();
+    await page.keyboard.press('Shift+ArrowUp');
+    const k1 = await kfGeo();
+    check(
+      'a janela de keyframes (Alt+K) fica logo acima da linha do tempo e acompanha a altura nova dela',
+      k0.gap >= 0 && k0.gap <= 10 && k1.gap === k0.gap && Math.round(k0.top - k1.top) === 40,
+      JSON.stringify({ k0, k1 }),
+    );
+    await dragBy(grip, -160);
+    const k2 = await kfGeo();
+    await dragBy(grip, -3000);
+    const k3 = await kfGeo();
+    await dragBy(grip, 3000);
+    const k4 = await kfGeo();
+    check(
+      'arrastar a borda de cima da janela de keyframes muda a altura dela, sem passar da barra do alto nem sumir',
+      k2.sized && k2.h > k0.h && k2.saved === k2.h && k2.gap === k0.gap && k3.top >= k3.bar + 7 && k3.top <= k3.bar + 12 && k4.h === 150,
+      JSON.stringify({ k0, k2, k3, k4 }),
+    );
+    await grip.dblclick();
+    const k5 = await kfGeo();
+    check('clique duplo na borda volta a janela de keyframes ao tamanho normal', !k5.sized && k5.h === k0.h && k5.saved === null, JSON.stringify(k5));
+    await page.keyboard.press('Escape');
+    await page.getByTestId('kf-area').waitFor({ state: 'hidden' });
+
+    // As divisórias da esquerda e da direita também ficam guardadas, e o clique duplo volta só a que foi clicada.
+    await page.getByTestId('preview-divider-left').focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.getByTestId('preview-divider-right').focus();
+    await page.keyboard.press('Shift+ArrowLeft');
+    const gSides = await geo();
+    await page.getByTestId('preview-divider-right').dblclick();
+    const gRight = await geo();
+    check(
+      'larguras dos painéis guardadas; o clique duplo numa divisória volta só aquela ao padrão',
+      gSides.saved.wide?.left === gSides.left && gSides.saved.wide?.right === gSides.right && gSides.left === g0.left + 40 && gRight.right === g0.right && gRight.left === gSides.left,
+      JSON.stringify({ antes: [g0.left, g0.right], mexido: [gSides.left, gSides.right], depois: [gRight.left, gRight.right], guardado: gRight.saved }),
+    );
+
+    // Ao abrir de novo (aqui, recarregando a janela), as áreas voltam do tamanho que estavam.
+    const gBefore = await geo();
+    await ev(() => {
+      window.__diretor.session.dirty = false;
+    });
+    await page.reload();
+    await page.waitForFunction(() => !!window.__diretor);
+    await divider.waitFor();
+    await page.waitForFunction((h) => Number(document.querySelector('[data-testid=timeline-divider]')?.getAttribute('aria-valuenow')) === h, gBefore.tl, { timeout: 5_000 }).catch(() => undefined);
+    await settle();
+    const gAfter = await geo();
+    check(
+      'ao abrir de novo, a linha do tempo e os painéis voltam do tamanho que estavam',
+      gAfter.tl === gBefore.tl && gAfter.left === gBefore.left && gAfter.right === gBefore.right,
+      JSON.stringify({ antes: [gBefore.tl, gBefore.left, gBefore.right], depois: [gAfter.tl, gAfter.left, gAfter.right] }),
+    );
+    await page.getByTestId('preview-divider-left').dblclick();
+    await divider.dblclick();
+    const gReset = await geo();
+    check(
+      'clique duplo na divisória volta a linha do tempo ao padrão (e nada mais fica guardado)',
+      gReset.tl === g0.tl && gReset.left === g0.left && JSON.stringify(gReset.saved) === '{}',
+      JSON.stringify({ padrao: g0.tl, agora: gReset.tl, guardado: gReset.saved }),
+    );
+
+    // Modo compacto (janela estreita): a divisória continua no vão e respeita os limites.
+    await page.setViewportSize({ width: 900, height: 640 });
+    await page.waitForFunction(() => document.querySelector('.main')?.classList.contains('is-compact'));
+    await settle();
+    await dragBy(divider, 2000);
+    const c0 = await geo();
+    await divider.focus();
+    await page.keyboard.press('Shift+ArrowUp');
+    const c1 = await geo();
+    check(
+      'janela estreita: a divisória da linha do tempo continua funcionando, com a barra de ferramentas e 2 faixas no mínimo',
+      c0.divTop >= c0.mainBottom - 1 && c0.divBottom <= c0.tlTop + 1 && c0.tl === c0.min && c0.lanes.every((b) => b <= c0.bodyBottom + 0.5) && c1.tl === Math.min(c0.min + 40, c1.max),
+      JSON.stringify({ c0, c1: c1.tl }),
+    );
+    await divider.dblclick();
+  } finally {
+    if (viewport) await page.setViewportSize(viewport);
+    await ev(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
+  }
+}
 {
   const project = await ev(() => window.__diretor.session.project);
   try {
