@@ -109,7 +109,6 @@
 }
 .chat-panel .composer-row { flex-wrap: wrap; }
 .chat-panel .composer-row > button { flex-shrink: 0; }
-.chat-panel .status { flex-wrap: wrap; }
 
 @container (max-width: 340px) {
   .transport { gap: 4px; padding-inline: 0; }
@@ -145,7 +144,5 @@
 @media (max-height: 700px) {
   .chat-panel .assist-tabs { padding-block: 6px; }
   .chat-panel .assist-tabs .tab { height: 30px; }
-  .chat-panel .status { padding-bottom: 4px; }
-  .chat-panel .model-bar { padding-bottom: 5px; }
   .chat-panel .chat-composer { margin: 6px; padding: 6px; }
 }

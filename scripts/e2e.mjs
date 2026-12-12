@@ -1257,8 +1257,8 @@ const kfAfter = await ev(() => {
 check('lixeira com ponto selecionado remove só o ponto', kfAfter >= 0 && kfAfter < kfBefore, `pontos: ${kfBefore} → ${kfAfter}`);
 await ev(() => window.__diretor.session.undo());
 
-// As opções do chat (Completar pedido, Roteiro antes, Aplicar direto, Modo econômico) ficam
-// num menu, no botão Opções ao lado do microfone: abre, liga ou desliga e fecha.
+// As chaves do pedido (Aplicar direto, Modo econômico, Completar pedido, Roteiro antes) ficam
+// num menu, no botão Pedido ao lado do microfone: abre, liga ou desliga e fecha.
 const openChatOptions = async () => {
   if (!(await page.$('[data-testid=chat-options-menu]'))) await page.click('[data-testid=chat-options]');
   await page.waitForSelector('[data-testid=chat-options-menu]');
@@ -1272,9 +1272,44 @@ const chatOption = async (id) => {
   await page.click(`[data-testid=${id}]`);
   await closeChatOptions();
 };
+// Modelo e raciocínio: o botão Modelo, ao lado do Pedido, abre um menu; escolher já vale e fecha o menu.
+const openModelMenu = async () => {
+  if (!(await page.$('[data-testid=ai-model-menu]'))) await page.click('[data-testid=ai-model-btn]');
+  await page.waitForSelector('[data-testid=ai-model-menu]');
+};
+const modelMenuClosed = () =>
+  page
+    .waitForSelector('[data-testid=ai-model-menu]', { state: 'detached', timeout: 3_000 })
+    .then(() => true)
+    .catch(() => false);
+const pickModel = async (id) => {
+  await openModelMenu();
+  await page.click(`[data-testid="ai-model-opt-${id}"]`);
+  return modelMenuClosed();
+};
+const pickEffort = async (id) => {
+  await openModelMenu();
+  await page.click(`[data-testid=ai-effort-${id}]`);
+  return modelMenuClosed();
+};
+const modelBtn = async () => ((await page.textContent('[data-testid=ai-model-btn]')) ?? '').trim();
+const modelPref = (k) => ev((kk) => JSON.parse(localStorage.getItem('diretor.ia.modelo') ?? 'null')?.prefs?.[kk] ?? { model: 'default', effort: 'auto' }, k);
+// Sem a linha "Claude pronto": o painel diz numa marca se achou o programa (ready), se está trabalhando (busy)...
+const aiReady = () => page.waitForFunction(() => document.querySelector('[data-testid=chat-panel]')?.dataset.ai === 'ready', null, { timeout: 15_000 });
 
 // Modo econômico: um clique desliga e outro liga de novo, sem painel e sem números em KB no chat.
 await openChatOptions();
+const pedido = await ev(() => ({
+  botao: document.querySelector('[data-testid=chat-options]')?.textContent.trim(),
+  chaves: [...document.querySelectorAll('[data-testid=chat-options-menu] .chat-opt b')].map((b) => b.textContent),
+  frases: [...document.querySelectorAll('[data-testid=chat-options-menu] .chat-opt-text > span')].filter((e) => e.textContent.length > 30).length,
+  ligadas: document.querySelectorAll('[data-testid=chat-options-menu] .chat-opt[aria-pressed=true]').length,
+}));
+check(
+  'Pedido (antigo Opções): as 4 chaves na ordem, cada uma com a frase do que faz, e o botão conta as ligadas',
+  JSON.stringify(pedido.chaves) === JSON.stringify(['Aplicar direto', 'Modo econômico', 'Completar pedido', 'Roteiro antes']) && pedido.frases === 4 && pedido.botao === `Pedido${pedido.ligadas}`,
+  JSON.stringify(pedido),
+);
 const ecoState = () => ev(() => ({ on: window.__diretor.session.settings.economy, pressed: document.querySelector('[data-testid=eco-toggle]').getAttribute('aria-pressed') }));
 const eco0 = await ecoState();
 await page.click('[data-testid=eco-toggle]');
@@ -1330,7 +1365,27 @@ const discardOpen = async () => {
 };
 await discardOpen();
 await ev(() => window.__diretor.session.setSelection({ clipIds: ['ttl_e2e'] }));
-await page.waitForFunction(() => /pronto/.test(document.querySelector('[data-testid=ai-status]')?.textContent ?? ''), null, { timeout: 15_000 });
+await aiReady();
+// Chat mais limpo: sem a linha "Claude pronto" e sem a barra de modelo no alto. "Nova conversa" é um ícone
+// no canto das abas, e Pedido e Modelo ficam na barra da caixa de texto, ao lado do microfone.
+const cleanChat = await ev(() => {
+  const panel = document.querySelector('[data-testid=chat-panel]');
+  const tabs = panel.querySelector('.assist-tabs');
+  const fresh = tabs.querySelector('[data-testid=ai-new]');
+  const row = panel.querySelector('.chat-composer .composer-row');
+  const wanted = ['ai-attach', 'ai-mic', 'chat-options', 'ai-model-btn', 'ai-send'];
+  return {
+    semStatus: !panel.querySelector('[data-testid=ai-status], [data-testid=ai-model-bar]') && [...panel.querySelectorAll('select')].every((el) => el.closest('.assist-scroll')) && !/Claude pronto/.test(panel.innerText),
+    novaNasAbas: !!fresh && fresh.textContent.trim() === '' && fresh.title.startsWith('Nova conversa'),
+    barra: [...row.querySelectorAll('[data-testid]')].map((e) => e.dataset.testid).filter((t) => wanted.includes(t)),
+    linhas: new Set(wanted.map((t) => Math.round(row.querySelector(`[data-testid=${t}]`)?.getBoundingClientRect().top ?? -1))).size,
+  };
+});
+check(
+  'chat mais limpo: sem "Claude pronto" nem barra de modelo no alto, Nova conversa como ícone nas abas, e Pedido e Modelo ao lado do microfone, numa linha só',
+  cleanChat.semStatus && cleanChat.novaNasAbas && JSON.stringify(cleanChat.barra) === JSON.stringify(['ai-attach', 'ai-mic', 'chat-options', 'ai-model-btn', 'ai-send']) && cleanChat.linhas === 1,
+  JSON.stringify(cleanChat),
+);
 const png = join(out, 'referencia.png');
 frameOf(src, 10, png);
 await page.setInputFiles('.chat-composer input[type=file]', png);
@@ -1349,15 +1404,27 @@ check(
     c1.args.includes('--strict-mcp-config') && c1.args[c1.args.indexOf('--tools') + 1] === '' && samePath(c1.server.command, info.mcp.command),
   JSON.stringify({ texto: c1?.text, imagens: c1?.images, proposta: prop1, resposta: reply1 }),
 );
-// O modelo à vista: "Padrão da conta" vai como --model default, e o painel mostra quem respondeu.
-// Depois da primeira resposta, a opção fica curta ("Padrão (Opus 5.5)") para caber inteira na caixa.
-const seen1 = await ev(() => document.querySelector('[data-testid=ai-model-seen]')?.textContent ?? '');
-const defaultOption1 = await ev(() => document.querySelector('[data-testid=ai-model] option[value=default]')?.textContent ?? '');
+// O modelo à vista: "Padrão da conta" vai como --model default. Depois da primeira resposta, o botão Modelo
+// diz qual modelo é o padrão e o raciocínio ("Opus 5.5 · Normal"), e o menu mostra quem respondeu por último.
+const btn1 = await modelBtn();
+await openModelMenu();
+const seen1 = await ev(() => document.querySelector('[data-testid=ai-model-menu] [data-testid=ai-model-seen]')?.textContent ?? '');
+const defaultOption1 = await ev(() => document.querySelector('[data-testid=ai-model-opt-default] b')?.textContent ?? '');
+const efforts1 = await ev(() => [...document.querySelectorAll('[data-testid=ai-model-menu] [data-testid^=ai-effort-]')].map((b) => `${b.textContent}${b.getAttribute('aria-checked') === 'true' ? '*' : ''}`));
+await page.waitForTimeout(250); // o menu termina de aparecer (animação curta) antes da captura
+await shot('chat-limpo-2-modelo');
+await page.click('[data-testid=ai-model-btn]');
+const toggled1 = await modelMenuClosed();
 check(
-  'chat: o painel mostra o modelo que respondeu, e a opção "Padrão" diz qual é, sem cortar',
-  c1?.args[c1.args.indexOf('--model') + 1] === 'default' && !c1?.args.includes('--effort') && seen1 === 'Opus 5.5' && defaultOption1 === 'Padrão (Opus 5.5)',
-  JSON.stringify({ modelo: c1?.args[c1.args.indexOf('--model') + 1], visto: seen1, opcao: defaultOption1 }),
+  'chat: o botão Modelo diz o modelo de fato e o raciocínio, e o menu mostra quem respondeu, o padrão e os 4 níveis',
+  c1?.args[c1.args.indexOf('--model') + 1] === 'default' && !c1?.args.includes('--effort') && btn1 === 'Opus 5.5 · Normal' && seen1 === 'Opus 5.5' &&
+    defaultOption1 === 'Padrão da conta · Opus 5.5' && JSON.stringify(efforts1) === JSON.stringify(['Rápido', 'Normal*', 'Profundo', 'Máximo']) && toggled1,
+  JSON.stringify({ modelo: c1?.args[c1.args.indexOf('--model') + 1], botao: btn1, visto: seen1, opcao: defaultOption1, niveis: efforts1, fechou: toggled1 }),
 );
+await openChatOptions();
+await page.waitForTimeout(250);
+await shot('chat-limpo-1-pedido');
+await closeChatOptions();
 await discardOpen();
 
 await page.fill('[data-testid=ai-input]', 'agora mais devagar');
@@ -1372,12 +1439,23 @@ await page.fill('[data-testid=ai-input]', 'pode demorar');
 await page.press('[data-testid=ai-input]', 'Enter');
 await page.waitForSelector('[data-testid=ai-stop]', { timeout: 10_000 });
 await page.waitForFunction(() => /Trabalhando nisso/.test(document.querySelector('[data-testid=chat-panel]')?.textContent ?? ''), null, { timeout: 30_000 });
+// Sem a linha de status, o aviso de que a IA está trabalhando fica na própria conversa.
+const busyNote = await ev(() => ({
+  aviso: document.querySelector('.assist-scroll [data-testid=ai-thinking]')?.textContent ?? '',
+  marca: document.querySelector('[data-testid=chat-panel]')?.dataset.ai,
+  enviar: !!document.querySelector('[data-testid=ai-send]'),
+}));
+await shot('chat-limpo-4-trabalhando');
 await page.click('[data-testid=ai-stop]');
 const stopped = await page
   .waitForSelector('[data-testid=ai-send]', { timeout: 15_000 })
   .then(() => true)
   .catch(() => false);
-check('chat: o botão Parar encerra a resposta', stopped);
+check(
+  'chat: trabalhando, o aviso "Claude está trabalhando…" fica na conversa e o Parar no lugar do Enviar, que encerra a resposta',
+  stopped && /Claude está trabalhando/.test(busyNote.aviso) && busyNote.marca === 'busy' && !busyNote.enviar,
+  JSON.stringify(busyNote),
+);
 
 // Sem login: o erro aparece com o botão para entrar na conta.
 await page.fill('[data-testid=ai-input]', 'erro-login');
@@ -1393,37 +1471,48 @@ check(
   JSON.stringify(loginBubbles),
 );
 
-// Trocar o modelo e o raciocínio no alto do chat. O Fable pede confirmação (créditos extras) antes de valer.
-await page.selectOption('[data-testid=ai-model]', 'fable');
+// Trocar o modelo e o raciocínio pelo botão Modelo. O Fable mostra o aviso dos créditos extras dentro do
+// menu, que só fecha em "Usar o Fable" ou Cancelar; os outros valem e fecham o menu na hora.
+await openModelMenu();
+await page.click('[data-testid=ai-model-opt-fable]');
 const fableWarned = await page
-  .waitForSelector('[data-testid=ai-credits-warn]', { timeout: 5_000 })
+  .waitForSelector('[data-testid=ai-model-menu] [data-testid=ai-credits-warn]', { timeout: 5_000 })
   .then(() => true)
   .catch(() => false);
+const fableWaits = !!(await page.$('[data-testid=ai-model-menu]')) && (await modelPref('claude')).model === 'default';
+await shot('chat-limpo-3-aviso-do-fable');
 await page.click('[data-testid=ai-credits-cancel]');
-const afterCancel = await page.inputValue('[data-testid=ai-model]');
-check('chat: o Fable avisa dos créditos extras e Cancelar mantém o modelo de antes', fableWarned && afterCancel === 'default', afterCancel);
-await page.selectOption('[data-testid=ai-model]', 'sonnet');
-await page.selectOption('[data-testid=ai-effort]', 'high');
+const cancelClosed = await modelMenuClosed();
+const afterCancel = (await modelPref('claude')).model;
+check(
+  'chat: o Fable avisa dos créditos extras dentro do menu, que espera a resposta, e Cancelar fecha mantendo o modelo de antes',
+  fableWarned && fableWaits && cancelClosed && afterCancel === 'default',
+  JSON.stringify({ avisou: fableWarned, esperou: fableWaits, fechou: cancelClosed, modelo: afterCancel }),
+);
+const sonnetClosed = await pickModel('sonnet');
+const highClosed = await pickEffort('high');
+const btnPicked = await modelBtn();
 const callsBefore = iaCalls().length;
 await page.fill('[data-testid=ai-input]', 'faz de novo com outro modelo');
 await page.press('[data-testid=ai-input]', 'Enter');
 const sonnetSeen = await page
-  .waitForFunction(() => /Sonnet 5\.5/.test(document.querySelector('[data-testid=ai-model-seen]')?.textContent ?? ''), null, { timeout: 60_000 })
+  .waitForFunction(() => /^Sonnet 5\.5 · Profundo$/.test(document.querySelector('[data-testid=ai-model-btn]')?.textContent.trim() ?? ''), null, { timeout: 60_000 })
   .then(() => true)
   .catch(() => false);
 await page.waitForFunction(() => !document.querySelector('[data-testid=ai-thinking]'), null, { timeout: 30_000 });
 const cm = iaCalls()[callsBefore];
 const savedPref = await ev(() => JSON.parse(localStorage.getItem('diretor.ia.modelo') ?? 'null')?.prefs?.claude ?? null);
 check(
-  'chat: o modelo e o raciocínio escolhidos vão para o Claude Code (retomando a conversa) e ficam guardados',
-  sonnetSeen && cm?.args[cm.args.indexOf('--model') + 1] === 'sonnet' && cm?.args[cm.args.indexOf('--effort') + 1] === 'high' && cm?.args.includes('--resume') &&
+  'chat: escolher o modelo e o raciocínio fecha o menu na hora; eles vão para o Claude Code (retomando a conversa), ficam guardados, e o botão diz a versão que respondeu',
+  sonnetClosed && highClosed && btnPicked === 'Sonnet · Profundo' && sonnetSeen &&
+    cm?.args[cm.args.indexOf('--model') + 1] === 'sonnet' && cm?.args[cm.args.indexOf('--effort') + 1] === 'high' && cm?.args.includes('--resume') &&
     savedPref?.model === 'sonnet' && savedPref?.effort === 'high',
-  JSON.stringify({ visto: sonnetSeen, args: cm?.args.filter((a, i) => ['--model', '--effort'].includes(cm.args[i - 1])), guardado: savedPref }),
+  JSON.stringify({ fechou: [sonnetClosed, highClosed], botao: btnPicked, visto: sonnetSeen, args: cm?.args.filter((a, i) => ['--model', '--effort'].includes(cm.args[i - 1])), guardado: savedPref }),
 );
 await shot('6b-chat-modelo');
 await discardOpen();
-await page.selectOption('[data-testid=ai-model]', 'default');
-await page.selectOption('[data-testid=ai-effort]', 'auto');
+await pickModel('default');
+await pickEffort('auto');
 
 // Completar pedido: um pedido de criar vídeo com lacunas mostra o resumo antes de ir para a IA.
 // "imagens cinematográficas" com "só use vídeo" vira pergunta; a resposta vai junto com o pedido.
@@ -1464,8 +1553,8 @@ await discardOpen();
 
 // Aba do Codex: a mesma coisa pelo `codex exec`, com o conector aprovado e sem mexer em arquivos.
 await page.click('[data-testid=ai-tab-codex]');
-await page.waitForFunction(() => /pronto/.test(document.querySelector('[data-testid=ai-status]')?.textContent ?? ''), null, { timeout: 15_000 });
-await page.selectOption('[data-testid=ai-effort]', 'low');
+await aiReady();
+await pickEffort('low');
 await page.fill('[data-testid=ai-input]', 'faz uma entrada suave no título');
 await page.press('[data-testid=ai-input]', 'Enter');
 await page.waitForSelector('[data-testid=ai-msg-assistant]', { timeout: 60_000 });
@@ -1493,7 +1582,7 @@ check(
   JSON.stringify({ proposta: propCx, permissoes: cfgOf('default_permissions'), desligado: disabled, atividade: codexLog }),
 );
 await discardOpen();
-await page.selectOption('[data-testid=ai-effort]', 'auto');
+await pickEffort('auto');
 
 // Nova conversa: a antiga é apagada de verdade, também do computador. Codex: só os arquivos desta
 // conversa (a pasta dele tem conversas de outros lugares). Claude Code: a pasta das conversas do chat.
@@ -1513,7 +1602,7 @@ const cxGone = await waitGone(cxMine);
 const cxAfter = await savedChat('codex');
 check(
   'Nova conversa (Codex): apaga a conversa do painel e o arquivo dela no computador, sem tocar nas outras',
-  cxIds.length > 0 && cxGone && existsSync(cxOther) && cxAfter?.entries?.length === 0 && !cxAfter?.sessionId && !(await page.$('[data-testid=ai-new]')),
+  cxIds.length > 0 && cxGone && existsSync(cxOther) && cxAfter?.entries?.length === 0 && !cxAfter?.sessionId && (await page.isDisabled('[data-testid=ai-new]')),
   JSON.stringify({ ids: cxIds, apagou: cxGone, outra: existsSync(cxOther), depois: cxAfter }),
 );
 await page.click('[data-testid=ai-tab-claude]');

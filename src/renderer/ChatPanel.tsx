@@ -1,11 +1,11 @@
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { analyzeRequest, type BriefContext, composeBriefedPrompt, isCreationRequest } from '../core/briefing';
 import { appliedSince, type Flow, type FlowView, flowSteps, flowView, scrollForCard } from '../core/chatFlow';
 import { allStyles, parseLibrary, removeStyle, rulesFor, saveStyle, type StyleLibrary, toggleStyle } from '../core/styleLibrary';
 import { describeOp } from '../core/operations';
 import type { Proposal } from '../core/session';
 import { bridgeStats } from './bridgeClient';
-import { codexOptions, EFFORTS, type Effort, MODELS, type ModelOption, modelLabel } from '../shared/aiModels';
+import { chosenModelLabel, codexOptions, EFFORTS, type Effort, MODELS, type ModelOption, modelLabel } from '../shared/aiModels';
 import { AI_APP, AI_LABEL, type AiKind, chat, type ChatImage, readImage, useChat } from './chat';
 import { playback, session, useSession } from './store';
 import { stepFocus } from '../core/stepFocus';
@@ -288,19 +288,14 @@ export function ChatPanel() {
   rows.sort((a, b) => a.time - b.time);
 
   const seenModel = tab === 'claude' ? ch.seen.claude : undefined;
-  const statusText = running
-    ? `${AI_LABEL[tab]} está trabalhando…`
-    : cli
-      ? `${AI_LABEL[tab]} pronto`
-      : cli === null
-        ? `${AI_APP[tab]} não encontrado`
-        : 'Procurando…';
 
   return (
     <div
       className={`panel chat-panel ${dragging ? 'dragging' : ''}`}
       id="editor-chat"
       data-testid="chat-panel"
+      // Sem a linha de status: trabalhando, o aviso aparece na conversa; sem o programa, o cartão de instalar.
+      data-ai={running ? 'busy' : cli ? 'ready' : cli === null ? 'missing' : 'searching'}
       onDragOver={(e) => {
         if (![...e.dataTransfer.types].includes('Files')) return;
         e.preventDefault();
@@ -322,26 +317,22 @@ export function ChatPanel() {
             {k === 'claude' ? Icon.chat : Icon.code} {AI_LABEL[k]}
           </button>
         ))}
+        {/* Nova conversa: só o ícone, no canto das abas (a dica diz o que faz). */}
+        <button
+          className="btn ghost icon ai-new"
+          disabled={convo.entries.length === 0}
+          onClick={() => {
+            chat.reset(tab);
+            storyboards.clear(tab);
+            endFlow(tab);
+          }}
+          title={convo.entries.length ? 'Nova conversa: começa do zero e apaga a antiga do computador (o projeto continua igual)' : 'Nova conversa (esta já está vazia)'}
+          aria-label="Nova conversa"
+          data-testid="ai-new"
+        >
+          {Icon.newChat}
+        </button>
       </div>
-      <div className="status">
-        <i className={`status-dot ${running ? 'busy' : cli ? 'ok' : cli === null ? 'off' : ''}`} aria-hidden />
-        <span data-testid="ai-status">{statusText}</span>
-        {seenModel && (
-          <span className="status-model" title="Modelo que deu a última resposta" data-testid="ai-model-hint">
-            · <b data-testid="ai-model-seen">{modelLabel(seenModel)}</b>
-          </span>
-        )}
-        {convo.entries.length > 0 && (
-          <button className="btn ghost small" style={{ marginLeft: 'auto' }} onClick={() => {
-              chat.reset(tab);
-              storyboards.clear(tab);
-              endFlow(tab);
-            }} title="Começa uma conversa nova e apaga a antiga do computador (o projeto continua igual)" data-testid="ai-new">
-            {Icon.newChat} <span className="ai-new-label">Nova conversa</span>
-          </button>
-        )}
-      </div>
-      {cli && <ModelBar key={tab} kind={tab} />}
       {guide && <FlowGuide v={guide} at={targetAt} onGo={() => goToTarget(true)} />}
 
       <div
@@ -368,6 +359,11 @@ export function ChatPanel() {
           </div>
         )}
         {cli === null && <InstallCard kind={tab} platform={ch.platform} />}
+        {cli === undefined && (
+          <p className="hint" style={{ padding: '0 14px' }} data-testid="ai-searching">
+            Procurando o {AI_APP[tab]} neste computador…
+          </p>
+        )}
         {cli && convo.entries.length === 0 && !briefWaiting && (
           <p
             className="hint"
@@ -400,12 +396,13 @@ export function ChatPanel() {
             <Fragment key={r.key}>{r.node}</Fragment>
           ))}
           {running && (
-            <div className="bubble assistant thinking" data-testid="ai-thinking">
-              <span className="dots">
+            <div className="bubble assistant thinking" data-testid="ai-thinking" role="status">
+              <span className="dots" aria-hidden>
                 <i />
                 <i />
                 <i />
               </span>
+              <span className="thinking-text">{AI_LABEL[tab]} está trabalhando…</span>
             </div>
           )}
         </div>
@@ -526,14 +523,16 @@ export function ChatPanel() {
           >
             {Icon.mic}
           </button>
-          {/* Opções do chat num menu só: no painel estreito, os quatro botões ocupavam duas ou três linhas. */}
-          <ChatOptions
+          {/* Pedido (como a IA trata o que você pede) e Modelo (modelo e raciocínio): dois menus, no lugar
+              da barra de modelo no alto e do antigo botão Opções. */}
+          <PedidoMenu
             briefOn={briefOn}
             onBrief={(on) => {
               setBriefOn(on);
               setBriefingEnabled(on);
             }}
           />
+          {cli && <ModelMenu key={tab} kind={tab} seen={seenModel} />}
           <span style={{ flex: 1 }} />
           {running ? (
             <button className="btn icon stop" title="Parar" onClick={() => chat.stop(tab)} data-testid="ai-stop">
@@ -567,14 +566,26 @@ function setBriefingEnabled(on: boolean): void {
 }
 
 /**
- * As opções do chat num menu que abre para cima, cada uma dizendo o que faz. Antes eram quatro
- * botões soltos ao lado do Enviar, que no painel estreito ocupavam duas ou três linhas.
+ * Um menu que abre para cima, a partir de um botão da barra da caixa de texto: fecha com Esc ou
+ * com um clique fora dele (inclusive no outro menu). Nunca passa do alto do painel do chat: com
+ * pouco espaço, ele rola por dentro.
  */
-function ChatOptions({ briefOn, onBrief }: { briefOn: boolean; onBrief: (on: boolean) => void }) {
-  const s = useSession();
-  const sbs = useStoryboards();
+function usePopup() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!open || !menu) return;
+    const fit = () => {
+      const panel = menu.closest('.chat-panel')?.getBoundingClientRect();
+      const base = (menu.offsetParent as HTMLElement | null)?.getBoundingClientRect();
+      if (panel && base) menu.style.maxHeight = `${Math.max(140, Math.floor(base.top - panel.top - 12))}px`;
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  });
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {
@@ -590,21 +601,18 @@ function ChatOptions({ briefOn, onBrief }: { briefOn: boolean; onBrief: (on: boo
       window.removeEventListener('keydown', esc);
     };
   }, [open]);
+  return { open, setOpen, ref, menuRef };
+}
+
+/**
+ * Pedido: como a IA trata o que você pede, num menu que abre para cima, cada chave dizendo o que
+ * faz e o botão contando quantas estão ligadas. Antes era o botão "Opções".
+ */
+function PedidoMenu({ briefOn, onBrief }: { briefOn: boolean; onBrief: (on: boolean) => void }) {
+  const s = useSession();
+  const sbs = useStoryboards();
+  const { open, setOpen, ref, menuRef } = usePopup();
   const opts = [
-    {
-      id: 'brief-toggle',
-      name: 'Completar pedido',
-      on: briefOn,
-      set: onBrief,
-      what: 'Num vídeo novo, mostra um resumo com o que faltou no pedido (formato, duração, textos...) para você conferir antes de enviar.',
-    },
-    {
-      id: 'sb-toggle',
-      name: 'Roteiro antes',
-      on: sbs.on,
-      set: (on: boolean) => storyboards.setOn(on),
-      what: 'Num vídeo novo, a IA mostra o plano em quadros para você ajustar e aprovar antes de montar.',
-    },
     {
       id: 'auto-apply',
       name: 'Aplicar direto',
@@ -619,6 +627,20 @@ function ChatOptions({ briefOn, onBrief }: { briefOn: boolean; onBrief: (on: boo
       set: (on: boolean) => s.updateSettings({ economy: on }),
       what: 'A IA vê só o essencial do projeto e pede licença para ver mais. Gasta menos do seu plano.',
     },
+    {
+      id: 'brief-toggle',
+      name: 'Completar pedido',
+      on: briefOn,
+      set: onBrief,
+      what: 'Num vídeo novo, mostra um resumo com o que faltou no pedido (formato, duração, textos...) para você conferir antes de enviar.',
+    },
+    {
+      id: 'sb-toggle',
+      name: 'Roteiro antes',
+      on: sbs.on,
+      set: (on: boolean) => storyboards.setOn(on),
+      what: 'Num vídeo novo, a IA mostra o plano em quadros para você ajustar e aprovar antes de montar.',
+    },
   ];
   const onCount = opts.filter((o) => o.on).length;
   return (
@@ -628,13 +650,23 @@ function ChatOptions({ briefOn, onBrief }: { briefOn: boolean; onBrief: (on: boo
         aria-expanded={open}
         aria-haspopup="true"
         onClick={() => setOpen((v) => !v)}
-        title={`Opções do chat. Ligadas: ${opts.filter((o) => o.on).map((o) => o.name).join(', ') || 'nenhuma'}.`}
+        title={`Pedido: como a IA trata o que você pede. Ligadas: ${opts.filter((o) => o.on).map((o) => o.name).join(', ') || 'nenhuma'}.`}
         data-testid="chat-options"
       >
-        {Icon.sliders} Opções <span className="chat-options-count">{onCount}</span>
+        {Icon.sliders}
+        <span className="chat-options-label">Pedido</span>
+        <span className="chat-options-count" aria-label={`${onCount} de ${opts.length} ligadas`}>
+          {onCount}
+        </span>
       </button>
       {open && (
-        <div className="chat-options-menu" role="group" aria-label="Opções do chat" data-testid="chat-options-menu">
+        <div className="chat-options-menu" ref={menuRef} role="group" aria-label="Pedido" data-testid="chat-options-menu">
+          <div className="chat-menu-head">
+            <b>Pedido</b>
+            <span>
+              {onCount} de {opts.length} ligadas
+            </span>
+          </div>
           {opts.map((o) => (
             <button key={o.id} className={`chat-opt ${o.on ? 'on' : ''}`} aria-pressed={o.on} onClick={() => o.set(!o.on)} data-testid={o.id}>
               <span className="chat-opt-text">
@@ -926,98 +958,160 @@ function BriefCard({ text, ctx, onSend, onBack }: { text: string; ctx: BriefCont
   );
 }
 
+/** Setinha do botão Modelo: o menu abre para cima. */
+const CARET = (
+  <svg className="menu-caret" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="m6 15 6-6 6 6" />
+  </svg>
+);
+
 /**
- * Modelo e raciocínio, sempre à vista no alto do chat, e o modelo que de fato respondeu
- * (o Claude Code informa em cada resposta). A troca vale a partir da próxima mensagem.
+ * Modelo: mostra o modelo e o raciocínio da próxima mensagem (ex.: "Opus 5.5 · Normal") e abre um
+ * menu com os dois. Escolher qualquer um já vale e fecha o menu. Um modelo que pode gastar
+ * créditos extras (o Fable) mostra o aviso dentro do menu, que só fecha em "Usar o …" ou Cancelar.
+ * O modelo que respondeu por último fica no menu e na dica do botão.
  */
-function ModelBar({ kind }: { kind: AiKind }) {
+function ModelMenu({ kind, seen }: { kind: AiKind; seen?: string }) {
   const ch = useChat();
   const pref = ch.prefs[kind];
-  // Modelo que pode gastar créditos extras: só depois de a pessoa ler o aviso e confirmar.
+  const { open, setOpen, ref, menuRef } = usePopup();
   const [confirming, setConfirming] = useState<ModelOption | null>(null);
+  useEffect(() => {
+    if (!open) setConfirming(null);
+  }, [open]);
   const models = kind === 'codex' ? codexOptions(ch.codexModels) : MODELS[kind];
   const current = models.find((m) => m.id === pref.model) ?? models[0];
   const effort = EFFORTS.find((e) => e.id === pref.effort) ?? EFFORTS[1];
   const defaultIs = kind === 'claude' ? ch.defaultIs.claude : (ch.codexModel ?? undefined);
-  // Com o modelo do padrão já conhecido, a opção fica curta ("Padrão (Opus 5.5)") para caber inteira na caixa.
-  const optionText = (m: ModelOption) => (m.id === 'default' && defaultIs ? `Padrão (${modelLabel(defaultIs)})` : m.label);
-  const nextMessage = () => {
-    if (chat.running(kind)) showToast('A troca vale a partir da próxima mensagem.');
+  const name = chosenModelLabel(current, defaultIs, seen);
+  const answered = seen ? modelLabel(seen) : '';
+  // A troca vale a partir da próxima mensagem: com a IA trabalhando, avisa.
+  const close = (changed: boolean) => {
+    setOpen(false);
+    if (changed && chat.running(kind)) showToast('A troca vale a partir da próxima mensagem.');
   };
-  const pickModel = (id: string) => {
-    const m = models.find((x) => x.id === id);
-    if (!m || m.id === pref.model) return setConfirming(null);
+  const pickModel = (m: ModelOption) => {
+    if (m.id === pref.model) return close(false);
     if (m.credits) return setConfirming(m);
-    setConfirming(null);
     chat.setPref(kind, { model: m.id });
-    nextMessage();
+    close(true);
   };
-  // Uma linha só: o nome de cada caixa fica dentro dela, à esquerda (antes ocupava uma linha própria).
+  const pickEffort = (id: Effort) => {
+    if (id !== pref.effort) chat.setPref(kind, { effort: id });
+    close(id !== pref.effort);
+  };
+  const tip = [
+    `Modelo e raciocínio da próxima mensagem: ${current.id === 'default' ? `${current.label}${defaultIs ? ` (${modelLabel(defaultIs)})` : ''}` : current.label}, raciocínio ${effort.label}.`,
+    answered && `Última resposta: ${answered}.`,
+    current.credits && 'Dependendo do plano, cada mensagem gasta créditos extras.',
+  ]
+    .filter(Boolean)
+    .join(' ');
   return (
-    <div className="model-bar" data-testid="ai-model-bar">
-      <div className="model-row">
-        <label className="model-field">
-          <span>Modelo</span>
-          <select value={confirming?.id ?? current.id} onChange={(e) => pickModel(e.target.value)} title={`Modelo: ${current.hint}`} aria-label="Modelo" data-testid="ai-model">
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {optionText(m)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="model-field">
-          <span>Raciocínio</span>
-          <select
-            value={pref.effort}
-            onChange={(e) => {
-              chat.setPref(kind, { effort: e.target.value as Effort });
-              nextMessage();
-            }}
-            title={`Raciocínio: ${effort.hint}`}
-            aria-label="Raciocínio"
-            data-testid="ai-effort"
-          >
-            {EFFORTS.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {confirming ? (
-        <div className="model-warn" data-testid="ai-credits-warn">
-          <p>
-            O <b>{confirming.label}</b> é o modelo mais capaz, mas, dependendo do seu plano, cada mensagem gasta <b>créditos extras</b> da conta, e não o limite do plano. Pelo
-            Diretor, o Claude Code não pergunta antes de cobrar.
-          </p>
-          <div className="row">
-            <button
-              className="btn primary small"
-              onClick={() => {
-                chat.setPref(kind, { model: confirming.id });
-                setConfirming(null);
-                nextMessage();
-              }}
-              data-testid="ai-credits-ok"
-            >
-              Usar o {confirming.label}
-            </button>
-            <button className="btn small" onClick={() => setConfirming(null)} data-testid="ai-credits-cancel">
-              Cancelar
-            </button>
-          </div>
+    <span className="chat-options model-menu-wrap" ref={ref}>
+      <button
+        className={`btn ghost chat-options-btn model-btn ${open ? 'on' : ''} ${current.credits ? 'warn' : ''}`}
+        aria-expanded={open}
+        aria-haspopup="true"
+        onClick={() => setOpen((v) => !v)}
+        title={tip}
+        aria-label={`Modelo: ${name}, raciocínio ${effort.label}`}
+        data-testid="ai-model-btn"
+      >
+        <span className="model-btn-name" data-testid="ai-model-name">
+          {name}
+        </span>
+        <span className="model-btn-effort"> · {effort.label}</span>
+        {CARET}
+      </button>
+      {open && (
+        <div className="chat-options-menu model-menu" ref={menuRef} role="group" aria-label="Modelo e raciocínio" data-testid="ai-model-menu">
+          {confirming ? (
+            <div className="model-warn" data-testid="ai-credits-warn">
+              <p>
+                O <b>{confirming.label}</b> é o modelo mais capaz, mas, dependendo do seu plano, cada mensagem gasta <b>créditos extras</b> da conta, e não o limite do plano.
+                Pelo Diretor, o Claude Code não pergunta antes de cobrar.
+              </p>
+              <div className="row">
+                <button
+                  className="btn primary small"
+                  onClick={() => {
+                    chat.setPref(kind, { model: confirming.id });
+                    close(true);
+                  }}
+                  data-testid="ai-credits-ok"
+                >
+                  Usar o {confirming.label}
+                </button>
+                <button className="btn small" onClick={() => close(false)} data-testid="ai-credits-cancel">
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="chat-menu-head">
+                <b>Modelo</b>
+                {answered && (
+                  <span title="Modelo que deu a última resposta" data-testid="ai-model-hint">
+                    Última resposta: <b data-testid="ai-model-seen">{answered}</b>
+                  </span>
+                )}
+              </div>
+              <div className="model-list" role="radiogroup" aria-label="Modelo">
+                {models.map((m) => {
+                  const on = m.id === current.id;
+                  // Os modelos do Codex têm todos a mesma frase: só o padrão explica.
+                  const hint = kind === 'claude' || m.id === 'default' ? m.hint : '';
+                  return (
+                    <button
+                      key={m.id}
+                      role="radio"
+                      aria-checked={on}
+                      className={`chat-opt model-opt ${on ? 'on' : ''}`}
+                      onClick={() => pickModel(m)}
+                      title={m.hint}
+                      data-testid={`ai-model-opt-${m.id}`}
+                    >
+                      <span className="chat-opt-text">
+                        <b>
+                          {m.label}
+                          {m.id === 'default' && defaultIs && <i className="model-opt-now"> · {modelLabel(defaultIs)}</i>}
+                          {m.credits && <i className="model-opt-credits"> · créditos extras</i>}
+                        </b>
+                        {hint && <span>{hint}</span>}
+                      </span>
+                      <span className="model-opt-check" aria-hidden>
+                        {on && Icon.check}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="chat-menu-head">
+                <b>Raciocínio</b>
+              </div>
+              <div className="effort-row" role="radiogroup" aria-label="Raciocínio">
+                {EFFORTS.map((x) => (
+                  <button
+                    key={x.id}
+                    role="radio"
+                    aria-checked={x.id === effort.id}
+                    className={`effort-opt ${x.id === effort.id ? 'on' : ''}`}
+                    onClick={() => pickEffort(x.id)}
+                    title={x.hint}
+                    data-testid={`ai-effort-${x.id}`}
+                  >
+                    {x.label}
+                  </button>
+                ))}
+              </div>
+              <p className="effort-hint">{effort.hint}</p>
+            </>
+          )}
         </div>
-      ) : (
-        // O modelo que respondeu fica na linha do status; aqui só o aviso de créditos, quando vale.
-        current.credits && (
-          <p className="model-hint warn" data-testid="ai-model-credits">
-            {current.label}: dependendo do plano, cada mensagem gasta créditos extras.
-          </p>
-        )
       )}
-    </div>
+    </span>
   );
 }
 

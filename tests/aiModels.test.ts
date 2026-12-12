@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLAUDE_MODELS, CODEX_MODELS, cleanPref, EFFORTS, isModel, modelLabel } from '../src/shared/aiModels';
+import { chosenModelLabel, CLAUDE_MODELS, CODEX_MODELS, cleanPref, codexOptions, EFFORTS, isModel, modelLabel } from '../src/shared/aiModels';
 
 describe('modelos da IA no chat', () => {
   it('nome curto do modelo que respondeu', () => {
@@ -26,5 +26,17 @@ describe('modelos da IA no chat', () => {
     expect(cleanPref('claude', { model: 'haiku', effort: 'low' })).toEqual({ model: 'haiku', effort: 'low' });
     expect(cleanPref('claude', { model: 'gpt-6.2-sol', effort: 'max' })).toEqual({ model: 'default', effort: 'auto' });
     expect(cleanPref('codex', null)).toEqual({ model: 'default', effort: 'auto' });
+  });
+
+  it('o botão Modelo mostra o modelo de fato, curto', () => {
+    const [padrao, fable, opus, sonnet] = CLAUDE_MODELS;
+    expect(chosenModelLabel(padrao)).toBe('Padrão');
+    expect(chosenModelLabel(padrao, 'claude-opus-5-5')).toBe('Opus 5.5');
+    expect(chosenModelLabel(sonnet, 'claude-opus-5-5', 'claude-sonnet-5-5')).toBe('Sonnet 5.5');
+    // Trocou de modelo e ainda não mandou mensagem: fica o nome da família, sem a versão do anterior.
+    expect(chosenModelLabel(opus, undefined, 'claude-sonnet-5-5')).toBe('Opus');
+    expect(chosenModelLabel(fable, undefined, 'claude-fable-5-2')).toBe('Fable 5.2');
+    expect(chosenModelLabel(codexOptions(null)[0], 'gpt-6.2-sol')).toBe('gpt-6.2-sol');
+    expect(chosenModelLabel(CODEX_MODELS[1], undefined, 'claude-opus-5-5')).toBe('gpt-6.2-sol');
   });
 });
