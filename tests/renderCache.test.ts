@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { exportAudioFrames, buildFfmpegArgs } from '../src/core/export';
-import { applyOps } from '../src/core/operations';
+import { createProject } from '../src/core/model';
+import { type Op, applyOps } from '../src/core/operations';
 import { HEAVY_COST, heavyRanges, pieceAt, pieces, rangeKey, readyRangeAt, renderSize, costOf } from '../src/core/renderCache';
 import { base, run, videos } from './fixtures';
 
@@ -106,6 +107,35 @@ describe('cache de render: chave do trecho', () => {
     expect(readyRangeAt(ready, 5.999)).toBe(ready[1]);
     expect(readyRangeAt(ready, 6)).toBeUndefined();
     expect(readyRangeAt(ready, 3)).toBeUndefined();
+  });
+
+  it('as chaves não mudam de uma versão para outra (os trechos já renderizados continuam valendo)', () => {
+    // Valores da versão de antes da linha do tempo mais rápida: mudar a chave sem querer joga fora o que a pessoa renderizou.
+    const p = base();
+    const q = run(p, [{ op: 'setTransition', clipId: 'v1', type: 'dissolve', duration: 1 }]);
+    expect([rangeKey(p, 0, 3), rangeKey(p, 2, 9), rangeKey(q, 5, 7)]).toEqual([
+      'c8a991bb1555bcbf92e60593ef22891f',
+      'b2021554e8b2d42b07a38c9fd0e2a01c',
+      '667d194f5bf909492f5f9205c8171a50',
+    ]);
+  });
+
+  it('com muitas legendas, a chave de cada pedaço só é feita quando alguém lê, e continua certa', () => {
+    // 1 vídeo de 10 min cortado em 150 pedaços, 600 legendas e 40 títulos animados: a régua refaz isso a cada mudança.
+    const ops: Op[] = [{ op: 'addMedia', media: { id: 'm', path: '/v/a.mp4', name: 'a.mp4', duration: 600, width: 1920, height: 1080, hasAudio: true } }];
+    for (let i = 0; i < 150; i++) ops.push({ op: 'addClip', clip: { kind: 'video', id: `v${i}`, mediaId: 'm', start: i * 4, duration: 4, in: i * 4 } });
+    for (let i = 0; i < 600; i++) ops.push({ op: 'addClip', clip: { kind: 'caption', id: `c${i}`, text: `Legenda ${i}`, start: i, duration: 0.8 } });
+    for (let i = 0; i < 40; i++) ops.push({ op: 'addClip', clip: { kind: 'title', id: `t${i}`, text: 'Título', start: i * 15, duration: 2 } }, { op: 'setKeyframe', clipId: `t${i}`, prop: 'x', t: 1, v: 0 });
+    const p = applyOps(createProject(), ops).project;
+    const list = pieces(p, fullHd);
+    expect(list.length).toBeGreaterThan(1000);
+    expect(heavyRanges(p, fullHd)).toEqual([]);
+    // A chave lida depois é a mesma do trecho, e um tropeço medido num pedaço leve ainda o marca.
+    const pc = list[500];
+    expect(pc.key).toBe(rangeKey(p, pc.start, pc.end));
+    const marked = heavyRanges(p, fullHd, new Set([pc.key]));
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toMatchObject({ start: pc.start, end: pc.end, pieces: [pc.key], reasons: ['a prévia não acompanhou aqui'] });
   });
 
   it('tamanho do vídeo renderizado: lado maior até 960, par', () => {

@@ -230,6 +230,17 @@ export function trimToPlayheadOp(view: Project, c: Clip, t: number, side: 'start
 }
 
 /**
+ * Folga do clique na linha do tempo, em pixels: até o ponteiro andar isso, apertar e soltar num clipe (inclusive nas
+ * bordas de aparar, no losango ou na alça do som) é um clique, que leva a agulha, e não um arraste.
+ */
+export const CLICK_SLOP_PX = 4;
+
+/** Se o arraste já começou: uma vez que passou da folga, continua arraste mesmo que o ponteiro volte para perto. */
+export function pastClickSlop(moved: boolean, dxPx: number): boolean {
+  return moved || Math.abs(dxPx) >= CLICK_SLOP_PX;
+}
+
+/**
  * Ímã ao arrastar um clipe: se o começo ou o fim dele chega a menos de `tol` segundos de uma borda (outro clipe, a
  * agulha, o zero), o deslocamento encaixa nela. Devolve o deslocamento final e a borda usada (para a linha guia).
  */
@@ -245,11 +256,42 @@ export function magnetMove(start: number, duration: number, dt: number, edges: r
   return { dt: Math.round(best.dt * 1000) / 1000, at: best.at };
 }
 
-/** As bordas que o ímã usa para um clipe: as dos outros clipes, a agulha e o zero. */
-export function magnetEdges(p: { clips: readonly { id: string; start: number; duration: number }[] }, clipId: string, playhead: number): number[] {
+/** As bordas que o ímã usa para um clipe (ou um grupo andando junto): as dos outros clipes, a agulha e o zero. */
+export function magnetEdges(p: { clips: readonly { id: string; start: number; duration: number }[] }, moving: string | ReadonlySet<string>, playhead: number): number[] {
   const out = [0, playhead];
-  for (const c of p.clips) if (c.id !== clipId) out.push(c.start, c.start + c.duration);
+  const skip = typeof moving === 'string' ? (id: string) => id === moving : (id: string) => moving.has(id);
+  for (const c of p.clips) if (!skip(c.id)) out.push(c.start, c.start + c.duration);
   return out;
+}
+
+/**
+ * Mover vários clipes juntos (Ctrl+A, ou a caixa de seleção, e arrastar um deles): o deslocamento que vale para o
+ * grupo inteiro. O ímã olha as pontas do grupo (o começo do primeiro e o fim do último), e o grupo para no 0 s sem
+ * mudar a distância entre os clipes. Com um clipe só, é o mover de sempre.
+ */
+export function groupMoveDelta(
+  p: { clips: readonly { id: string; start: number; duration: number }[] },
+  ids: ReadonlySet<string>,
+  dt: number,
+  playhead: number,
+  tol: number,
+  free: boolean,
+): number {
+  let start = Infinity;
+  let end = -Infinity;
+  for (const c of p.clips) {
+    if (!ids.has(c.id)) continue;
+    start = Math.min(start, c.start);
+    end = Math.max(end, c.start + c.duration);
+  }
+  if (!Number.isFinite(start)) return dt;
+  const d = free ? dt : magnetMove(start, end - start, dt, magnetEdges(p, ids, playhead), tol).dt;
+  return Math.max(-start, d);
+}
+
+/** As operações de mover o grupo: cada clipe anda o mesmo tanto (um passo só no Ctrl+Z). */
+export function groupMoveOps(p: { clips: readonly { id: string; start: number }[] }, ids: ReadonlySet<string>, dt: number): Op[] {
+  return p.clips.filter((c) => ids.has(c.id)).map((c) => ({ op: 'updateClip', clipId: c.id, set: { start: round(Math.max(0, c.start + dt)) } }) as Op);
 }
 
 /**
