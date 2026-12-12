@@ -707,9 +707,13 @@ export class EditorSession {
     this.wakeAll();
   }
 
-  markSaved(filePath: string): void {
+  /**
+   * O arquivo foi gravado. Com `saved` (o projeto que foi gravado), uma mudança feita durante a gravação
+   * continua marcada como não salva (o salvar sozinho grava de novo logo depois).
+   */
+  markSaved(filePath: string, saved?: Project): void {
     this.filePath = filePath;
-    this.dirty = false;
+    if (!saved || saved === this.project) this.dirty = false;
     this.emit();
   }
 

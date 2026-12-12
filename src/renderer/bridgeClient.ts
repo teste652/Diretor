@@ -19,6 +19,8 @@ import { applyOps } from '../core/operations';
 import type { Project } from '../core/model';
 import { toTimeline } from '../core/speed';
 import { storyboards } from './storyboards';
+import { projects } from './projects';
+import { noProject } from '../core/projectList';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
 export const bridgeStats = { lastCallAt: 0, lastDesktopCallAt: 0 };
@@ -299,8 +301,11 @@ export function connectBridge(): () => void {
     inflight.set(id, ctrl);
     let result: unknown;
     try {
+      // Sem projeto aberto (o Diretor está na tela Projetos logo depois de abrir): nada quebra, a resposta
+      // diz o que fazer. O status responde, para o Claude saber que o editor está lá.
+      if (!projects.isOpen()) result = noProject(method);
       // Exportar mora na interface (fila, quadros, ffmpeg); o resto é da sessão.
-      if (method === 'export_video') result = await exportFromChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null);
+      else if (method === 'export_video') result = await exportFromChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null);
       else if (method === 'export_status') result = exportStatusForChat();
       else if (method === 'find_breaths') result = await findBreathsForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'search_photos') result = await searchPhotosForChat((params ?? {}) as Record<string, unknown>);

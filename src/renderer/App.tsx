@@ -1,5 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import { parseProject } from '../core/model';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { connectBridge } from './bridgeClient';
 import { ChatPanel } from './ChatPanel';
 import { initProxies, proxies } from './proxies';
@@ -36,7 +35,9 @@ import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, 
 import { isTextEntry, withIn, withOut } from './timelineLogic';
 import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimToPlayhead, zoomTimeline } from './editActions';
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
-import { NewProjectModal, newProjectModal } from './FormatPicker';
+import { NewProjectModal } from './FormatPicker';
+import { createNew, flush as flushProjects, initProjects, openProject, projects, refresh as refreshProjects, saveCopy, saveNow, showProjects, updateThumb, useProjects } from './projects';
+import { ProjectsButton, ProjectsPage, SaveState } from './ProjectsPage';
 import { PreviewDivider, useEditorPanels, type CompactPanel } from './EditorPanels';
 import { KeyframeArea, kfArea } from './KeyframeArea';
 import { voice } from './voice';
@@ -45,39 +46,6 @@ import { sttInfra } from './stt';
 import { titleGallery } from './TitleGallery';
 import { saveFrameImage } from './frameImage';
 import { Icon, TextField, ToastHost, run, showToast } from './ui';
-
-export async function saveProject(saveAs = false, path?: string): Promise<string | null> {
-  const api = window.diretor;
-  if (!api) return null;
-  const r = await api.saveProject(session.project, path ?? (saveAs ? undefined : (session.filePath ?? undefined)));
-  if (!r) return null;
-  if ('error' in r) {
-    showToast(r.error, true);
-    return null;
-  }
-  session.markSaved(r.path);
-  showToast(session.draftEdits > 0 ? 'Projeto salvo. Seus ajustes no rascunho do Claude só entram no projeto quando você aceitar o rascunho.' : 'Projeto salvo.');
-  return r.path;
-}
-
-export async function openProject(path?: string): Promise<boolean> {
-  if ((session.dirty || session.draftEdits) && !confirm('O projeto atual tem mudanças não salvas. Abrir outro e descartar essas mudanças?')) return false;
-  const r = await window.diretor?.openProject(path);
-  if (!r) return false;
-  if ('error' in r) {
-    showToast(r.error, true);
-    return false;
-  }
-  try {
-    session.load(parseProject(r.json), r.path);
-    playback.set({ playing: false });
-    playback.seek(0);
-    return true;
-  } catch (e) {
-    showToast(e instanceof Error ? e.message : String(e), true);
-    return false;
-  }
-}
 
 /**
  * Atalhos da tela Editar (inspirados no Premiere, no DaVinci Resolve e no CapCut; a lista para a pessoa fica em
@@ -140,9 +108,17 @@ export function App() {
   const editing = page === 'editar';
   const compactPanel = editing ? compactEditorPanel : compactOtherChat ? 'chat' : null;
   const editorPanels = useEditorPanels(compactPanel);
+  const home = useProjects().home;
+  const appRef = useRef<HTMLDivElement>(null);
+  // Com a tela Projetos à vista, o editor (montado embaixo dela) não recebe foco nem cliques.
+  useEffect(() => {
+    appRef.current?.toggleAttribute('inert', home);
+  }, [home]);
 
   useEffect(() => setCompactOtherChat(false), [page]);
   useEffect(() => connectBridge(), []);
+  // Tela Projetos e o salvar sozinho.
+  useEffect(() => initProjects(), []);
   // Os downloads avisam o andamento em qualquer tela (a aba mostra quantos estão baixando).
   useEffect(() => initDownloads(), []);
   // Prévia leve: pede os proxies dos vídeos do projeto (e de cada vídeo que entrar).
@@ -176,10 +152,20 @@ export function App() {
       if (!hasFiles(e) || e.defaultPrevented) return;
       e.preventDefault();
       const api = window.diretor;
-      const paths = [...(e.dataTransfer?.files ?? [])].map((f) => api?.pathForFile(f) ?? '').filter((p) => MEDIA_DROP.test(p));
-      if (!paths.length) return showToast('Arraste um vídeo, uma música ou uma imagem.', true);
-      if (pages.get() !== 'editar' && pages.get() !== 'midia') pages.set('editar');
-      void importPaths(paths, { timeline: 'always' }).then((ok) => ok && showToast(paths.length > 1 ? `${paths.length} arquivos importados.` : 'Importado.'));
+      const all = [...(e.dataTransfer?.files ?? [])].map((f) => api?.pathForFile(f) ?? '');
+      // Um projeto (.diretor.json) arrastado abre, como o Abrir arquivo.
+      const proj = all.find((p) => /\.json$/i.test(p));
+      if (proj) return void openProject(proj);
+      const paths = all.filter((p) => MEDIA_DROP.test(p));
+      if (!paths.length) return showToast('Arraste um vídeo, uma música, uma imagem ou um projeto do Diretor.', true);
+      void (async () => {
+        // Na tela Projetos, os arquivos arrastados começam um projeto novo (o formato segue o primeiro vídeo).
+        if (projects.isHome() || !projects.isOpen()) {
+          if (!(await createNew(null))) return;
+        } else if (pages.get() !== 'editar' && pages.get() !== 'midia') pages.set('editar');
+        const ok = await importPaths(paths, { timeline: 'always' });
+        if (ok) showToast(paths.length > 1 ? `${paths.length} arquivos importados.` : 'Importado.');
+      })();
     };
     window.addEventListener('dragover', over);
     window.addEventListener('drop', drop);
@@ -211,12 +197,16 @@ export function App() {
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       // Salvar e abrir valem até dentro de um campo: o campo é confirmado antes (blur).
-      if (mod && (key === 's' || key === 'o')) {
+      // Ctrl+S grava agora (o projeto já se salva sozinho), Ctrl+Shift+S salva uma cópia e Ctrl+O abre um arquivo.
+      if (mod && !e.altKey && (key === 's' || key === 'o')) {
         e.preventDefault();
+        if (key === 's' && projects.isHome()) return;
         if (el instanceof HTMLElement && el !== document.body) el.blur();
-        setTimeout(() => void (key === 's' ? saveProject(e.shiftKey) : openProject()), 0);
+        setTimeout(() => void (key === 's' ? (e.shiftKey ? saveCopy() : saveNow()) : openProject()), 0);
         return;
       }
+      // Na tela Projetos, as teclas são dela (Enter abre o cartão, Esc volta para o projeto aberto).
+      if (projects.isHome()) return;
       // Ctrl+Shift+D: falar com a IA (vale em qualquer lugar, até com o cursor num campo). O ditado abre
       // quando o Ctrl é solto: com ele apertado, o Windows recebe Ctrl+Windows+H, que não abre nada.
       if (mod && e.shiftKey && key === 'd' && !e.altKey) {
@@ -290,10 +280,12 @@ export function App() {
     };
   }, []);
 
-  // Fechar/recarregar com mudanças não salvas ou exportando: o processo principal pergunta antes.
+  // Fechar/recarregar com algo que se perderia (ajustes num rascunho do Claude, uma gravação que falhou) ou
+  // exportando: o processo principal pergunta antes. Antes disso, ele já pediu para gravar o que faltava.
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (!session.dirty && !session.draftEdits && !isExporting() && !exportQueue.busy() && !pendingCount()) return;
+      const unsaved = projects.isOpen() && session.dirty;
+      if (!unsaved && !session.draftEdits && !isExporting() && !exportQueue.busy() && !pendingCount()) return;
       e.preventDefault();
       e.returnValue = '';
     };
@@ -330,7 +322,8 @@ export function App() {
   };
 
   return (
-    <div className={`app page-${page}`}>
+    <>
+    <div className={`app page-${page}`} ref={appRef}>
       <div className="titlebar">
         <div className="titlebar-brand">
           <span className="brand">Diretor</span>
@@ -343,15 +336,11 @@ export function App() {
         </div>
         <PageTabs />
         <div className="titlebar-project">
+          <ProjectsButton />
           <div className="nodrag projname-box">
-            <TextField value={s.project.name} onCommit={(v) => v.trim() && run([{ op: 'renameProject', name: v }], 'Renomear projeto')} />
+            <TextField value={s.project.name} testId="project-name" onCommit={(v) => v.trim() && run([{ op: 'renameProject', name: v }], 'Renomear projeto')} />
           </div>
-          <button className="btn ghost" onClick={() => newProjectModal.set(true)} data-testid="new-project-btn">Novo</button>
-          <button className="btn ghost" onClick={() => void openProject()}>Abrir</button>
-          <button className="btn ghost" onClick={() => void saveProject()}>Salvar</button>
-          <span className="dirty" title={s.draftEdits ? 'Seus ajustes no rascunho do Claude só entram no projeto quando você aceitar o rascunho.' : undefined}>
-            {s.dirty || s.draftEdits ? 'não salvo' : s.filePath ? 'salvo' : ''}
-          </span>
+          <SaveState />
           <span className="spacer" />
           <button className="btn primary" onClick={doExport} disabled={!s.project.clips.length} data-testid="export-top">
             {Icon.export} Exportar
@@ -412,15 +401,18 @@ export function App() {
 
       <Timeline />
       {page === 'editar' && <KeyframeArea />}
-      <NewProjectModal />
       <ShortcutsCard />
-      <ToastHost />
     </div>
+    {home && <ProjectsPage version={version} />}
+    {/* Fora do editor (que fica sem foco atrás da tela Projetos): a janela de formatos e os avisos valem nas duas. */}
+    <NewProjectModal />
+    <ToastHost />
+    </>
   );
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, saveFrameImage, voice, autoCaptions, sttInfra, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveProject, openProject, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, motionActions, scene3dPass, imagePool, tracking, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, saveFrameImage, voice, autoCaptions, sttInfra, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, motionActions, scene3dPass, imagePool, tracking, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {

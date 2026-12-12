@@ -7,6 +7,7 @@ import type { DownloadEvent, ToolStatus } from '../main/downloader';
 import type { ProxyStatus } from '../main/proxies';
 import type { WaveStatus } from '../main/audioCache';
 import type { LoudnessMeasure } from '../core/export';
+import type { ProjectCard } from '../core/projectList';
 
 /** Como codificar (tela Exportar): tamanho, fps, taxas, Quick Sync e a medida do volume. */
 export interface EncodeRequest {
@@ -34,7 +35,17 @@ const api = {
   probeMedia: (path: string) => ipcRenderer.invoke('media:probe', path),
   mediaExists: (path: string): Promise<boolean> => ipcRenderer.invoke('media:exists', path),
   openProject: (path?: string): Promise<{ path: string; json: unknown } | { error: string } | null> => ipcRenderer.invoke('project:open', path),
+  /** Salvar uma cópia (pergunta onde, sem `path`): a cópia leva o nome do arquivo e entra na tela Projetos. */
   saveProject: (project: unknown, path?: string): Promise<{ path: string } | { error: string } | null> => ipcRenderer.invoke('project:save', { project, path }),
+  // ---------- tela Projetos (os projetos se salvam sozinhos em Documentos/Diretor/Projetos) ----------
+  projectsList: (): Promise<{ dir: string; items: ProjectCard[]; error?: string }> => ipcRenderer.invoke('projects:list'),
+  /** Salvar sozinho: sem `path`, o projeto nasce na pasta dos projetos; devolve onde ficou. */
+  projectsSave: (project: unknown, path?: string | null): Promise<{ path: string } | { error: string }> => ipcRenderer.invoke('projects:save', { project, path }),
+  projectsRename: (path: string, name: string): Promise<{ path: string } | { error: string }> => ipcRenderer.invoke('projects:rename', path, name),
+  projectsDuplicate: (path: string): Promise<{ path: string } | { error: string }> => ipcRenderer.invoke('projects:duplicate', path),
+  /** Tirar da lista (o arquivo continua no disco). */
+  projectsRemove: (path: string): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('projects:remove', path),
+  projectsThumb: (path: string, jpeg: Uint8Array): Promise<boolean> => ipcRenderer.invoke('projects:thumb', path, jpeg),
   /** Onde salvar o quadro como imagem (PNG ou JPG). null: cancelou. */
   frameChoosePath: (name: string): Promise<string | null> => ipcRenderer.invoke('frame:choosePath', name),
   frameWrite: (path: string, png: Uint8Array): Promise<{ path: string } | { error: string }> => ipcRenderer.invoke('frame:write', path, png),

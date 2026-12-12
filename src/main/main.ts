@@ -26,6 +26,7 @@ import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAna
 import { registerTracker, type TrackRequest } from './tracker';
 import { type MoveResult, moveIntoPlace } from './replace';
 import { iniciarAtualizacao } from './updater';
+import { registerProject, registerProjects, writeProjectFile } from './projects';
 import { VOICE_MODEL, ensureVoiceModel, safeChildPath, voiceModelDir } from './voiceModel';
 import { extractSpeechPcm } from './speechAudio';
 
@@ -66,6 +67,8 @@ const downloader = registerDownloader({
 
 // Fotos da internet para o chat da IA (busca e download por id).
 registerPhotos();
+// Tela Projetos: lista, miniaturas e o salvar sozinho.
+registerProjects(ipcMain);
 
 // Prévia leve: cópias de 540p dos vídeos, feitas em segundo plano, só para a prévia.
 const proxiesDir = () => join(app.getPath('userData'), 'proxies');
@@ -435,37 +438,45 @@ ipcMain.handle('project:open', async (_e, path?: string) => {
     file = r.filePaths[0];
   }
   try {
-    return { path: file, json: JSON.parse(readFileSync(file, 'utf8')) };
+    const json: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    // Aberto de qualquer pasta: passa a aparecer na tela Projetos.
+    try {
+      registerProject(file, json);
+    } catch {
+      /* a lista é só um atalho: abrir continua valendo */
+    }
+    return { path: file, json };
   } catch (e) {
     return { error: `Não consegui abrir ${basename(file)}: ${e instanceof Error ? e.message : String(e)}` };
   }
 });
 
+/** Salvar uma cópia (o projeto aberto se salva sozinho): a cópia leva o nome do arquivo escolhido e entra na lista. */
 ipcMain.handle('project:save', async (_e, { path, project }: { path?: string; project: Project }) => {
   let file = path;
   if (!file) {
     const r = await dialog.showSaveDialog(win!, {
-      title: 'Salvar projeto',
-      defaultPath: `${project.name || 'projeto'}.diretor.json`,
+      title: 'Salvar uma cópia do projeto',
+      defaultPath: join(app.getPath('documents'), `${(project.name || 'projeto').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'projeto'} (cópia).diretor.json`),
       filters: [{ name: 'Projeto Diretor', extensions: ['json'] }],
     });
     if (r.canceled || !r.filePath) return null;
     file = r.filePath;
   }
-  // Grava num arquivo temporário e troca: uma falha no meio nunca estraga o projeto anterior.
-  const tmp = `${file}.${process.pid}.tmp`;
+  if (!/\.json$/i.test(file)) file = `${file}.diretor.json`;
+  const name = basename(file).replace(/\.diretor\.json$|\.json$/i, '').trim() || project.name;
+  const copy = { ...project, name };
   try {
-    writeFileSync(tmp, JSON.stringify(project, null, 2), 'utf8');
-    renameSync(tmp, file);
-    return { path: file };
+    writeProjectFile(file, copy);
   } catch (e) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-      /* nada a limpar */
-    }
     return { error: `Não consegui salvar em ${file}: ${e instanceof Error ? e.message : String(e)}` };
   }
+  try {
+    registerProject(file, copy);
+  } catch {
+    /* a cópia foi gravada; só não entrou na lista */
+  }
+  return { path: file };
 });
 
 // ---------- exportação ----------
@@ -1185,7 +1196,21 @@ function createWindow(): void {
   win.webContents.on('did-finish-load', () => {
     if (win && !win.isDestroyed() && win.webContents.getZoomLevel() !== 0) win.webContents.setZoomLevel(0);
   });
-  // Fechar ou recarregar com mudanças não salvas: a interface segura (beforeunload) e aqui perguntamos.
+  // Fechar: antes, a interface grava o que ainda não foi salvo sozinho (os projetos se salvam sozinhos e
+  // nada se perde ao fechar). Com a interface travada ou caída, fecha depois de alguns segundos mesmo assim.
+  let flushedForClose = false;
+  win.on('close', (event) => {
+    const w = win;
+    if (flushedForClose || !w || w.isDestroyed() || w.webContents.isCrashed() || w.webContents.isLoading()) return;
+    event.preventDefault();
+    const flush = w.webContents.executeJavaScript('window.__diretorFlush ? window.__diretorFlush() : true', true).catch(() => false);
+    void Promise.race([flush, new Promise((ok) => setTimeout(ok, 6000))]).then(() => {
+      if (w.isDestroyed()) return;
+      flushedForClose = true;
+      w.close();
+    });
+  });
+  // Fechar ou recarregar com algo que se perderia: a interface segura (beforeunload) e aqui perguntamos.
   win.webContents.on('will-prevent-unload', (event) => {
     const exporting = [...jobs.values()].some((j) => !j.cache);
     const downloading = downloader.active();
@@ -1199,7 +1224,7 @@ function createWindow(): void {
             cancelId: 1,
             title: 'Exportação em andamento',
             message: 'Uma exportação está em andamento.',
-            detail: 'Se sair agora, ela será cancelada e o arquivo de destino não será alterado. Mudanças não salvas no projeto, se houver, também serão perdidas.',
+            detail: 'Se sair agora, ela será cancelada e o arquivo de destino não será alterado. Ajustes num rascunho do Claude que ainda não foram aceitos, se houver, também se perdem (o resto do projeto já está salvo).',
           }
         : downloading
           ? {
@@ -1209,19 +1234,22 @@ function createWindow(): void {
               cancelId: 1,
               title: 'Download em andamento',
               message: downloading === 1 ? 'Um vídeo ainda está sendo baixado.' : `${downloading} vídeos ainda estão sendo baixados.`,
-              detail: 'Se sair agora, os downloads em andamento serão cancelados (o que já terminou fica na pasta). Mudanças não salvas no projeto, se houver, também serão perdidas.',
+              detail: 'Se sair agora, os downloads em andamento serão cancelados (o que já terminou fica na pasta). Ajustes num rascunho do Claude que ainda não foram aceitos, se houver, também se perdem (o resto do projeto já está salvo).',
             }
           : {
               type: 'question',
-              buttons: ['Sair sem salvar', 'Cancelar'],
+              buttons: ['Sair sem guardar', 'Cancelar'],
               defaultId: 1,
               cancelId: 1,
-              title: 'Mudanças não salvas',
-              message: 'O projeto tem mudanças que ainda não foram salvas.',
-              detail: 'Se sair agora, elas serão perdidas. Para guardar, cancele e use Salvar (Ctrl+S). Ajustes num rascunho do Claude só ficam no projeto depois de Aceitar.',
+              title: 'Mudanças que se perderiam',
+              message: 'Algumas mudanças ainda não estão no projeto.',
+              detail:
+                'Ajustes seus num rascunho do Claude só entram no projeto depois de Aceitar. Se o Diretor não conseguiu salvar o projeto (o aviso aparece no alto, ao lado do nome), as últimas mudanças também se perdem. Para guardar, cancele e aceite o rascunho (ou confira o aviso).',
             },
     );
     if (choice === 0) event.preventDefault();
+    // Ficou aberto: na próxima vez que fechar, a interface salva de novo antes.
+    else flushedForClose = false;
   });
   win.webContents.on('did-start-loading', () => {
     failPending('O editor recarregou. Chame a ferramenta de novo.');

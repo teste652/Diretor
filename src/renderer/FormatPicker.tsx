@@ -3,9 +3,9 @@
 // mantém o jeito antigo: o formato segue o primeiro vídeo importado.
 
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { PROJECT_FORMATS, createProject } from '../core/model';
-import { pages } from './pages';
-import { playback, session, useSession } from './store';
+import { PROJECT_FORMATS } from '../core/model';
+import { createNew } from './projects';
+import { session, useSession } from './store';
 import { Icon, run } from './ui';
 
 // A janela "Novo projeto" (botão Novo).
@@ -65,12 +65,10 @@ export function NewProjectModal() {
     return () => el.close();
   }, [isOpen]);
   if (!isOpen) return null;
+  // O projeto novo nasce salvo em Documentos/Diretor/Projetos (o de agora é gravado antes).
   const create = (f: (typeof PROJECT_FORMATS)[number] | null) => {
-    if ((session.dirty || session.draftEdits) && !confirm('Descartar as mudanças não salvas?')) return;
-    session.load(createProject('Sem título', f ?? undefined), null);
-    playback.seek(0);
     newProjectModal.set(false);
-    pages.set('editar');
+    void createNew(f);
   };
   return (
     <dialog
