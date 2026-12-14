@@ -1,0 +1,180 @@
+// Medição da voz, parte 2: transcreve as mesmas frases com o motor de hoje (transformers.js no
+// Electron, Whisper small q8, processador com 1 thread) e com o whisper.cpp (servidor local, modelo
+// carregado uma vez), e compara erros por palavra (WER) e tempo de espera por frase.
+import { spawn, execFileSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, writeFileSync, appendFileSync, createWriteStream } from 'node:fs';
+import { createRequire } from 'node:module';
+import { cpus, tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { wer, normalizeWords } from './wer.mjs';
+
+const require = createRequire(import.meta.url);
+const DIR = process.env.VOZ_DIR || join(process.env.RUNNER_TEMP || tmpdir(), 'voz');
+const bench = JSON.parse(readFileSync(join(DIR, 'bench.json'), 'utf8'));
+const THREADS = Math.min(8, cpus().length);
+const only = (process.env.VOZ_ONLY || '').split(',').filter(Boolean);
+const results = [];
+
+try {
+  console.log('processador:', execFileSync('powershell', ['-NoProfile', '-Command', '(Get-CimInstance Win32_Processor).Name'], { encoding: 'utf8' }).trim(), `| ${cpus().length} núcleos lógicos`);
+} catch {
+  console.log('processador:', cpus()[0]?.model, `| ${cpus().length} núcleos lógicos`);
+}
+
+function summarize(name, rows, loadMs, longRow) {
+  const errs = rows.reduce((s, r) => s + r.errors, 0);
+  const words = rows.reduce((s, r) => s + r.words, 0);
+  const ms = rows.map((r) => r.ms).sort((a, b) => a - b);
+  const audio = rows.reduce((s, r) => s + r.dur, 0);
+  const sum = { name, wer: (100 * errs) / words, meanMs: ms.reduce((s, x) => s + x, 0) / ms.length, p90Ms: ms[Math.floor(ms.length * 0.9)], rtf: ms.reduce((s, x) => s + x, 0) / 1000 / audio, loadMs, long: longRow ?? null, rows };
+  results.push(sum);
+  console.log(`\n=== ${name}: WER ${sum.wer.toFixed(1)}% | espera média ${(sum.meanMs / 1000).toFixed(2)} s (p90 ${(sum.p90Ms / 1000).toFixed(2)} s) | ${(1 / sum.rtf).toFixed(1)}x tempo real | carga ${(loadMs / 1000).toFixed(1)} s${longRow ? ` | longo ${longRow.dur.toFixed(0)} s → ${(longRow.ms / 1000).toFixed(1)} s, WER ${((100 * longRow.errors) / longRow.words).toFixed(1)}%` : ''}`);
+  for (const r of rows.slice(0, 5)) console.log(`  [${r.name}] ${(r.ms / 1000).toFixed(2)} s\n    certo: ${r.ref}\n    saiu:  ${r.text}`);
+  writeFileSync(join(DIR, 'results.json'), JSON.stringify(results, null, 2));
+}
+
+function score(clip, text, ms) {
+  const ref = normalizeWords(clip.ref);
+  const { errors } = wer(ref, normalizeWords(text));
+  return { name: clip.name, dur: clip.dur, ref: clip.ref, text, ms, errors, words: ref.length };
+}
+
+const wavBytes = (clip) => readFileSync(clip.wav);
+/** Amostras float32 do WAV 16 kHz mono 16 bits que o prepare.mjs gerou. */
+function pcm(clip) {
+  const b = wavBytes(clip);
+  let off = 12;
+  while (off < b.length - 8 && b.toString('ascii', off, off + 4) !== 'data') off += 8 + b.readUInt32LE(off + 4);
+  const n = Math.floor(b.readUInt32LE(off + 4) / 2);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = b.readInt16LE(off + 8 + i * 2) / 32768;
+  return out;
+}
+
+// ---------- whisper.cpp: servidor local, modelo carregado uma vez ----------
+async function cppModel(modelFile, configs) {
+  const port = 18000 + Math.floor(Math.random() * 2000);
+  const log = createWriteStream(join(DIR, `server-${modelFile}.log`));
+  const t0 = performance.now();
+  const proc = spawn(bench.server, ['-m', bench.models[modelFile], '-t', String(THREADS), '-l', 'pt', '--host', '127.0.0.1', '--port', String(port)], { cwd: dirname(bench.server), windowsHide: true });
+  let stderr = '';
+  proc.stderr.on('data', (d) => ((stderr += d), log.write(d)));
+  proc.stdout.on('data', (d) => log.write(d));
+  const base = `http://127.0.0.1:${port}`;
+  for (;;) {
+    if (proc.exitCode !== null) throw new Error(`whisper-server saiu (${proc.exitCode}): ${stderr.slice(-2000)}`);
+    try {
+      if ((await fetch(base)).ok) break;
+    } catch {
+      /* ainda subindo */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const loadMs = performance.now() - t0;
+  console.log(`\nwhisper-server ${modelFile} pronto em ${(loadMs / 1000).toFixed(1)} s`);
+  console.log(stderr.split('\n').filter((l) => /system_info|backend|CPU|AVX|flash|load time|model size/i.test(l)).slice(0, 12).join('\n'));
+  const ask = async (clip, extra) => {
+    const fd = new FormData();
+    fd.append('file', new Blob([wavBytes(clip)], { type: 'audio/wav' }), 'a.wav');
+    fd.append('response_format', 'json');
+    fd.append('language', 'pt');
+    fd.append('temperature', '0.0');
+    fd.append('temperature_inc', '0.2');
+    for (const [k, v] of Object.entries(extra)) fd.append(k, String(v));
+    const t = performance.now();
+    const res = await fetch(`${base}/inference`, { method: 'POST', body: fd });
+    const body = await res.text();
+    const ms = performance.now() - t;
+    if (!res.ok) throw new Error(`inference ${res.status}: ${body.slice(0, 300)}`);
+    return { text: (JSON.parse(body).text ?? '').replace(/\s+/g, ' ').trim(), ms };
+  };
+  try {
+    for (const cfg of configs) {
+      if (only.length && !only.some((o) => cfg.name.includes(o))) continue;
+      await ask(bench.clips[0], cfg.params(bench.clips[0])); // aquece
+      const rows = [];
+      for (const clip of bench.clips) {
+        const { text, ms } = await ask(clip, cfg.params(clip));
+        rows.push(score(clip, text, ms));
+      }
+      let longRow = null;
+      if (cfg.long) {
+        const { text, ms } = await ask(bench.long, cfg.params(bench.long));
+        longRow = score(bench.long, text, ms);
+      }
+      summarize(cfg.name, rows, loadMs, longRow);
+    }
+  } finally {
+    proc.kill();
+    log.end();
+  }
+}
+
+// O contexto do áudio do Whisper: 1500 posições = 30 s. Menos posições = menos conta no codificador.
+const audioCtx = (clip) => Math.min(1500, Math.ceil((clip.dur + 1.5) * 50));
+
+if (!only.length || only.some((o) => 'cpp-small'.includes(o) || o === 'cpp')) {
+  await cppModel('ggml-small-q8_0.bin', [{ name: 'whisper.cpp small q8_0, greedy', params: () => ({ beam_size: 1 }), long: true }]);
+}
+await cppModel('ggml-large-v3-turbo-q5_0.bin', [
+  { name: 'whisper.cpp turbo q5_0, greedy', params: () => ({ beam_size: 1 }), long: true },
+  { name: 'whisper.cpp turbo q5_0, beam 5', params: () => ({ beam_size: 5 }) },
+  { name: 'whisper.cpp turbo q5_0, greedy, audio_ctx curto', params: (c) => ({ beam_size: 1, audio_ctx: audioCtx(c) }) },
+]);
+await cppModel('ggml-large-v3-turbo-q8_0.bin', [{ name: 'whisper.cpp turbo q8_0, greedy', params: () => ({ beam_size: 1 }) }]);
+
+// ---------- o motor de hoje: transformers.js no Electron (sem GPU, como cai no processador) ----------
+if (!only.length || only.includes('atual')) {
+  const { _electron } = require('playwright-core');
+  const userData = mkdtempSync(join(tmpdir(), 'diretor-voz-bench-'));
+  cpSync(bench.onnxRoot, join(userData, 'modelos'), { recursive: true });
+  const env = { ...process.env, DIRETOR_USER_DATA: userData, DIRETOR_BRIDGE_FILE: join(userData, 'bridge.json'), DIRETOR_SEM_ATUALIZAR: '1' };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ executablePath: require('electron'), args: [resolve('dist/main/main.cjs'), '--disable-gpu'], env });
+  try {
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => !!window.__diretor);
+    await page.route(/^https?:\/\//, (route) => route.abort());
+    page.on('console', (m) => m.type() === 'error' && console.error('[app]', m.text()));
+    const loadMs = await page.evaluate(async () => {
+      const t = performance.now();
+      window.__vozBench = await window.__diretor.loadStt('onnx-community/whisper-small');
+      return performance.now() - t;
+    });
+    const run = (clip) =>
+      page.evaluate(async (b64) => {
+        const bin = atob(b64);
+        const u8 = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        const audio = new Float32Array(u8.buffer);
+        const t = performance.now();
+        const text = await window.__vozBench.run(audio);
+        return { text, ms: performance.now() - t, device: window.__vozBench.device };
+      }, Buffer.from(pcm(clip).buffer).toString('base64'));
+    const warm = await run(bench.clips[0]);
+    console.log(`\nmotor atual pronto em ${(loadMs / 1000).toFixed(1)} s (device=${warm.device})`);
+    const rows = [];
+    for (const clip of bench.clips) {
+      const { text, ms } = await run(clip);
+      rows.push(score(clip, text, ms));
+    }
+    const l = await run(bench.long);
+    summarize('Diretor hoje: transformers.js small q8 (WASM, 1 thread)', rows, loadMs, score(bench.long, l.text, l.ms));
+  } finally {
+    await app.close();
+  }
+}
+
+// ---------- quadro final ----------
+const lines = [
+  `| Motor | Erros (WER) | Espera média por frase | p90 | Velocidade | Carga | Ditado de ~1 min |`,
+  `|---|---|---|---|---|---|---|`,
+  ...results.map(
+    (r) =>
+      `| ${r.name} | ${r.wer.toFixed(1)}% | ${(r.meanMs / 1000).toFixed(2)} s | ${(r.p90Ms / 1000).toFixed(2)} s | ${(1 / r.rtf).toFixed(1)}x | ${(r.loadMs / 1000).toFixed(1)} s | ${r.long ? `${(r.long.ms / 1000).toFixed(1)} s, WER ${((100 * r.long.errors) / r.long.words).toFixed(1)}%` : '-'} |`,
+  ),
+];
+const audio = bench.clips.reduce((s, c) => s + c.dur, 0);
+const head = `Medição da voz: ${bench.clips.length} frases do FLEURS pt-BR (${audio.toFixed(0)} s, ${(audio / bench.clips.length).toFixed(1)} s em média), whisper.cpp ${bench.whisperTag}, ${THREADS} threads.\n\n`;
+console.log(`\n${head}${lines.join('\n')}`);
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${head}${lines.join('\n')}\n`);
