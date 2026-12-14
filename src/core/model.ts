@@ -460,7 +460,26 @@ export interface Project {
   audio: ProjectAudio;
   /** LUTs importadas (tela Cor). */
   luts?: LutItem[];
+  /** O que cada etapa da IA criou ou mudou (aba Camadas): fica gravado no projeto, para achar e ajustar depois. */
+  aiSteps?: AiStepRecord[];
 }
+
+/** Uma etapa da IA que entrou no projeto (aplicada direto ou aceita) e os clipes que ela criou ou mudou. */
+export interface AiStepRecord {
+  id: string;
+  /** A proposta da etapa: as etapas de um mesmo pedido ficam juntas. */
+  proposalId: string;
+  /** O título do pedido (ex.: "Televisão ligando"). */
+  title: string;
+  /** O nome da etapa (ex.: "Chiado na tela"). */
+  label: string;
+  /** Quando entrou (ms desde 1970). */
+  at: number;
+  clipIds: string[];
+}
+
+/** Quantas etapas da IA o projeto guarda (as mais antigas saem). */
+export const AI_STEPS_MAX = 200;
 
 let idCounter = 0;
 export function newId(prefix: string): string {
@@ -714,6 +733,8 @@ export function parseProject(json: unknown): Project {
     },
     ...(luts.length ? { luts } : {}),
   };
+  const aiSteps = normalizeAiSteps(p.aiSteps, ids);
+  if (aiSteps.length) project.aiSteps = aiSteps;
   // Uma transição só existe numa emenda: a que ficou sem o vídeo do outro lado sai.
   dropOrphanTransitions(project);
   // Seguir só vale para uma camada 3D (ou câmera) que existe, sem voltas: o resto solta.
@@ -721,6 +742,19 @@ export function parseProject(json: unknown): Project {
   return project;
 }
 
+
+/** As etapas da IA gravadas no projeto: só as que ainda têm algum clipe do projeto. */
+function normalizeAiSteps(raw: unknown, clipIds: Set<string>): AiStepRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AiStepRecord[] = [];
+  for (const r of raw as any[]) {
+    if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id || !Array.isArray(r.clipIds)) continue;
+    const ids = [...new Set((r.clipIds as unknown[]).filter((id): id is string => typeof id === 'string' && clipIds.has(id)))];
+    if (!ids.length) continue;
+    out.push({ id: r.id, proposalId: str(r.proposalId, ''), title: str(r.title, ''), label: str(r.label, '') || 'Etapa da IA', at: num(r.at, 0), clipIds: ids });
+  }
+  return out.slice(-AI_STEPS_MAX);
+}
 
 /**
  * Valida e normaliza um clipe lido do disco (ou colado de outro lugar): estrutura quebrada chama `bad` (que lança);

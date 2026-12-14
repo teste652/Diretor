@@ -5472,6 +5472,137 @@ await ev(() => {
 await ev((p) => window.__diretor.session.load(p, null), cortesProject);
 dropIfOk(pedacos, pedOk);
 
+// ---------- Aba Camadas (tela Editar): o que a IA fez, por etapa, com atalhos; zoom pela pinça do touchpad ----------
+{
+  await ev(() => window.__diretor.pages.set('editar'));
+  const tabBefore = await ev(() => document.querySelector('#editor-library .tabs .tab.active')?.dataset.testid ?? null);
+  const layerGroupsNow = () =>
+    ev(() => [...document.querySelectorAll('[data-testid=layer-group]')].map((g) => ({ kind: g.dataset.kind, label: g.querySelector('.layer-group-label').textContent, ids: [...g.querySelectorAll('[data-testid=layer-row]')].map((r) => r.dataset.clipId) })));
+  // O Claude põe uma camada com máscara (em rascunho): a aba mostra o rascunho; aceitar grava a etapa no projeto.
+  const lyCtx = await tool('get_context');
+  const lyProp = await tool('propose_edit', {
+    requestId: 'e2e-camadas',
+    baseRevision: lyCtx.revision,
+    title: 'Tela com chiado',
+    steps: [
+      {
+        label: 'Chiado na tela',
+        ops: [
+          { op: 'addClip', clip: { kind: 'shape', id: 'ly_chiado', start: 0.5, duration: 2, shape: { type: 'rect', width: 400, height: 300, radius: 0, color: '#777777' } } },
+          { op: 'setMask', clipId: 'ly_chiado', template: 'rounded' },
+        ],
+      },
+    ],
+  });
+  await page.waitForSelector('[data-testid=accept]', { timeout: 10_000 }).catch(() => null);
+  await page.click('[data-testid=tab-layers]');
+  const lyDraft = await layerGroupsNow();
+  await page.click('[data-testid=accept]');
+  await page.click('[data-testid=tab-layers]');
+  const lyAfter = await layerGroupsNow();
+  const lyRec = await ev(() => window.__diretor.session.project.aiSteps?.map((r) => [r.label, r.title, r.clipIds]));
+  check(
+    'aba Camadas: o rascunho da IA aparece no alto e, aceito, vira a etapa “Chiado na tela” gravada no projeto, acima das outras camadas',
+    lyProp.status === 'active' && lyDraft[0]?.kind === 'draft' && lyDraft[0].ids.includes('ly_chiado') &&
+      lyAfter[0]?.kind === 'ai' && lyAfter[0].label === 'Chiado na tela' && lyAfter[0].ids.join() === 'ly_chiado' && lyAfter.at(-1)?.kind === 'rest' && !lyAfter.at(-1).ids.includes('ly_chiado') &&
+      JSON.stringify(lyRec?.at(-1)) === JSON.stringify(['Chiado na tela', 'Tela com chiado', ['ly_chiado']]),
+    JSON.stringify({ status: lyProp.status ?? lyProp, lyDraft, lyAfter, lyRec }),
+  );
+  // Clicar numa camada escolhe ela e leva a agulha até onde aparece, sem sair da aba.
+  const otherId = lyAfter.at(-1)?.ids[0];
+  await ev(() => window.__diretor.playback.seek(5));
+  await page.locator(`[data-testid=layer-row][data-clip-id="${otherId}"]`).click();
+  await page.locator('[data-testid=layer-row][data-clip-id=ly_chiado]').click();
+  // A troca de aba sai num render depois do clique: espera dois quadros antes de olhar (no Windows do CI chegou a atrasar).
+  await nextFrame();
+  await nextFrame();
+  const lyPick = await ev(() => ({ sel: window.__diretor.session.selection.clipIds.join(), t: window.__diretor.playback.get().time, onLayers: !!document.querySelector('[data-testid=layers-panel]') }));
+  // Escolher pela linha do tempo continua abrindo Propriedades, mesmo o clipe escolhido antes pela lista.
+  await page.locator(`.timeline [data-clip="${otherId}"]`).first().click();
+  await page.waitForSelector('#editor-library [data-testid=tab-props].active', { timeout: 3000 }).catch(() => null);
+  const lyTimelineTab = await ev(() => document.querySelector('#editor-library .tabs .tab.active')?.dataset.testid);
+  const lyTimelineSel = await ev(() => window.__diretor.session.selection.clipIds.join());
+  await page.click('[data-testid=tab-layers]');
+  check(
+    'clicar na camada escolhe ela e leva a agulha até onde ela aparece, sem sair da aba Camadas (e um clique na linha do tempo ainda abre Propriedades)',
+    lyPick.sel === 'ly_chiado' && lyPick.t >= 0.5 && lyPick.t < 2.5 && lyPick.onLayers && lyTimelineTab === 'tab-props',
+    JSON.stringify({ ...lyPick, lyTimelineTab, lyTimelineSel }),
+  );
+  // O atalho Máscara abre Propriedades na seção Máscara, com as alças na prévia.
+  await page.locator('[data-testid=layer-row][data-clip-id=ly_chiado] [data-testid=layer-mask]').click();
+  await page.waitForSelector('#editor-library [data-testid=mask-section]');
+  await page.waitForTimeout(600);
+  const lyMask = await ev(() => {
+    const sec = document.querySelector('#editor-library [data-testid=mask-section]').getBoundingClientRect();
+    const box = document.querySelector('#editor-library .scroll').getBoundingClientRect();
+    return { sel: window.__diretor.session.selection.clipIds.join(), top: Math.round(sec.top - box.top), handles: document.querySelector('[data-testid=mask-edit]')?.getAttribute('aria-pressed') };
+  });
+  await shot('camadas-1-atalho-mascara');
+  check('atalho Máscara: abre Propriedades rolado até a Máscara e liga as alças na prévia', lyMask.sel === 'ly_chiado' && lyMask.top > -8 && lyMask.top < 80 && lyMask.handles === 'true', JSON.stringify(lyMask));
+
+  // Zoom da linha do tempo pela pinça do touchpad (o Chromium entrega como roda com Ctrl) e por Ctrl + roda do mouse.
+  const zoomNow = async () => 2 ** Number(await page.getByTestId('zoom').inputValue());
+  // Começa no zoom de caber tudo (Shift+Z). Com o projeto inteiro menor que a área, não há o que rolar e o começo
+  // fica parado na borda; com caber tudo, já dá para rolar e o tempo debaixo do cursor tem de ficar no lugar.
+  await ev(() => window.dispatchEvent(new CustomEvent('diretor:zoom', { detail: 'fit' })));
+  await page.waitForTimeout(200);
+  const tlBox = await page.locator('.tl-scroll').boundingBox();
+  const zx = Math.round(tlBox.x + tlBox.width * 0.3);
+  // O mais alto possível dentro da linha do tempo (a régua): numa tela pequena (a do CI no Windows é 1024×768), a
+  // janela real pode ser menor que a área da página, e a pinça simulada fora dela é recusada.
+  const zy = Math.round(tlBox.y + 12);
+  const timeUnder = () =>
+    ev(
+      ({ x }) => {
+        const el = document.querySelector('.tl-scroll');
+        return (x - el.getBoundingClientRect().left + el.scrollLeft) / 2 ** Number(document.querySelector('[data-testid=zoom]').value);
+      },
+      { x: zx },
+    );
+  const cdp = await page.context().newCDPSession(page);
+  const p0 = await zoomNow();
+  const t0 = await timeUnder();
+  let pinched = true;
+  try {
+    await cdp.send('Input.synthesizePinchGesture', { x: zx, y: zy, scaleFactor: 1.6, relativeSpeed: 600, gestureSourceType: 'mouse' });
+  } catch (e) {
+    pinched = false;
+    skip('pinça do touchpad na linha do tempo', `o Chromium daqui não simula a pinça (${e.message})`);
+  }
+  if (pinched) {
+    await page.waitForTimeout(400);
+    const p1 = await zoomNow();
+    const t1 = await timeUnder();
+    await cdp.send('Input.synthesizePinchGesture', { x: zx, y: zy, scaleFactor: 0.6, relativeSpeed: 600, gestureSourceType: 'mouse' });
+    await page.waitForTimeout(400);
+    const p2 = await zoomNow();
+    check(
+      'pinça no touchpad: abrir os dedos aproxima a linha do tempo (o tempo debaixo do cursor fica parado) e fechar afasta',
+      p1 > p0 * 1.3 && Math.abs(t1 - t0) < 0.15 && p2 < p1 / 1.3,
+      JSON.stringify({ p0, p1, p2, t0, t1 }),
+    );
+  }
+  await page.mouse.move(zx, zy);
+  const w0 = await zoomNow();
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up('Control');
+  await page.waitForTimeout(300);
+  const w1 = await zoomNow();
+  await page.mouse.wheel(0, 100);
+  await page.waitForTimeout(200);
+  const w2 = await zoomNow();
+  const pageZoom = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomLevel());
+  check('Ctrl + roda do mouse: um passo aproxima 1,5× (sem Ctrl, a roda não dá zoom) e a página nunca ganha zoom', Math.abs(w1 / w0 - 1.5) < 0.03 && w2 === w1 && pageZoom === 0, JSON.stringify({ w0, w1, w2, pageZoom }));
+
+  // Volta como estava: sem a etapa, com o zoom e a aba de antes.
+  await ev(() => window.__diretor.session.undo());
+  // O projeto tinha acabado de abrir, com o zoom de caber tudo (Shift+Z).
+  await ev(() => window.dispatchEvent(new CustomEvent('diretor:zoom', { detail: 'fit' })));
+  if (tabBefore) await page.click(`[data-testid=${tabBefore}]`);
+  await ev(() => window.__diretor.session.setSelection({ clipIds: [] }));
+}
+
 // ---------- Ajustes: formatos prontos, área de keyframes, aplicar direto e chat limpo ----------
 {
   // Novo projeto com formato pronto: 9:16 (vídeos curtos), pela tela Projetos. O primeiro vídeo não troca o formato.
