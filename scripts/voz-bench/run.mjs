@@ -130,7 +130,7 @@ if (has('ggml-large-v3-turbo-q8_0.bin')) {
 }
 
 // ---------- Parakeet (NVIDIA) pelo parakeet-cli do whisper.cpp: um processo por frase (carrega o modelo a cada vez) ----------
-if (bench.parakeet?.models?.length && (!only.length || only.includes('parakeet'))) {
+if (bench.parakeet?.models?.length && (!only.length || only.includes('parakeet') || only.includes('sonda'))) {
   const { cli } = bench.parakeet;
   const runP = (model, clip, extra = []) =>
     new Promise((ok, fail) => {
@@ -154,11 +154,18 @@ if (bench.parakeet?.models?.length && (!only.length || only.includes('parakeet')
     });
   // Sonda: a saída crua e as opções de legenda/tempo (para o Legendar pela fala).
   const probeModel = bench.parakeet.models[0].model;
-  for (const extra of [[], ['-ojf', '-of', join(DIR, 'pk')], ['-oj', '-of', join(DIR, 'pk2')], ['-osrt', '-of', join(DIR, 'pk3')], ['-ml', '1'], ['-l', 'pt'], ['-ng']]) {
+  const probes = [
+    [bench.clips[0], ['-ps']],
+    [bench.long, ['-ps']],
+    [bench.clips[1], ['-ps', '-otxt', '-of', join(DIR, 'pk')]],
+    // Vários arquivos numa chamada só (o Legendar pela fala manda várias janelas).
+    [bench.clips[2], ['-ps', bench.clips[3].wav, bench.clips[4].wav]],
+  ];
+  for (const [clip, extra] of probes) {
     try {
-      const r = await runP(probeModel, bench.clips[0], extra);
-      console.log(`\n--- sonda parakeet ${extra.join(' ') || '(nada)'}: ${(r.ms / 1000).toFixed(2)} s\nSTDOUT:\n${r.out.slice(0, 1500)}\nSTDERR (fim):\n${r.err.split('\n').slice(-25).join('\n')}`);
-      for (const f of ['pk.json', 'pk2.json', 'pk3.srt']) {
+      const r = await runP(probeModel, clip, extra);
+      console.log(`\n--- sonda parakeet ${extra.join(' ') || '(nada)'}: ${(r.ms / 1000).toFixed(2)} s\nSTDOUT:\n${r.out.slice(0, 5000)}\nSTDERR (fim):\n${r.err.split('\n').slice(-25).join('\n')}`);
+      for (const f of ['pk.txt']) {
         try {
           console.log(`arquivo ${f}:\n${readFileSync(join(DIR, f), 'utf8').slice(0, 2500)}`);
         } catch {
@@ -169,7 +176,7 @@ if (bench.parakeet?.models?.length && (!only.length || only.includes('parakeet')
       console.log(`--- sonda parakeet ${extra.join(' ')}: falhou: ${e.message.slice(0, 600)}`);
     }
   }
-  for (const { model, id } of bench.parakeet.models) {
+  for (const { model, id } of only.includes('sonda') ? [] : bench.parakeet.models) {
     try {
       await runP(model, bench.clips[0]);
       const rows = [];
