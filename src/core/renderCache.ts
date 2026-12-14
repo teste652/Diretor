@@ -156,10 +156,10 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
     if ('mask' in c && c.mask) cost += 0.1 + (Object.entries(c.props).some(([k, v]) => k.startsWith('mask') && v.keyframes.length) ? 0.1 : 0);
     // Recorte por outra camada: a outra é desenhada num quadro à parte (no recorte por luz, lida pixel a pixel).
     if ('matte' in c && c.matte) cost += c.matte.mode === 'luma' ? 0.3 : 0.15;
-    // Espaço 3D: a cena é desenhada pela placa de vídeo à parte e volta como imagem; volume (texto e forma 3D) pesa mais.
+    // Espaço 3D: a cena é desenhada pela placa de vídeo à parte e volta como imagem; volume (texto, forma e imagem 3D) pesa mais.
     if (is3D(c)) {
       layers3d++;
-      if ((c.kind === 'title' || c.kind === 'shape') && (c.solid?.depth ?? 0) > 0) cost += 0.15;
+      if ((c.kind === 'title' || c.kind === 'shape' || c.kind === 'image') && (c.solid?.depth ?? 0) > 0) cost += 0.15;
     }
   }
   if (layers3d) cost += 0.3;
@@ -297,7 +297,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     };
     if (c.kind === 'image') {
       const m = media.get(c.mediaId);
-      return { ...base, m: m ? [m.path, m.width, m.height] : null };
+      return { ...base, m: m ? [m.path, m.width, m.height] : null, ...(c.solid ? { solid: c.solid } : {}) };
     }
     if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.solid ? { solid: c.solid } : {}) };
     if (c.kind === 'camera') return base;
