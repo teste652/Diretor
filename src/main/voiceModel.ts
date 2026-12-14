@@ -5,7 +5,7 @@
 
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
-import { dirname, join, normalize, resolve, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
 /** De onde vem o modelo: o repositório oficial do ggml (whisper.cpp) no Hugging Face. */
@@ -21,18 +21,6 @@ export function voiceModelFiles(): string[] {
 
 export function voiceModelUrl(file: string): string {
   return `https://huggingface.co/${VOICE_MODEL}/resolve/main/${file}`;
-}
-
-/**
- * Caminho seguro dentro de uma raiz: nega "..", caminho absoluto e barra invertida.
- * Devolve null quando o pedido sai da raiz.
- */
-export function safeChildPath(root: string, rel: string): string | null {
-  if (!rel || rel.includes('\\') || rel.includes('\0')) return null;
-  const full = resolve(root, normalize(rel));
-  const base = resolve(root);
-  if (full !== base && !full.startsWith(base + sep)) return null;
-  return full;
 }
 
 export interface VoiceProgress {

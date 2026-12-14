@@ -1,7 +1,7 @@
 // Modelo de voz (Parakeet v3 no whisper.cpp): o arquivo, o caminho seguro e o download que continua de onde parou e confere o SHA-256.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import {
@@ -11,7 +11,6 @@ import {
   type VoiceProgress,
   ensureVoiceModel,
   removeOldVoiceModels,
-  safeChildPath,
   voiceModelDir,
   voiceModelFiles,
   voiceModelRoot,
@@ -36,17 +35,6 @@ describe('Modelo de voz: arquivo e caminhos', () => {
     expect(voiceModelUrl(VOICE_MODEL_FILE)).toBe('https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q8_0.bin');
     expect(VOICE_MODEL_CHECK).toEqual({ bytes: 668757119, sha256: '4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e' });
     expect(voiceModelRoot('/dados')).toBe(join('/dados', 'modelos', ...VOICE_MODEL.split('/')));
-  });
-
-  it('caminho seguro: fica dentro da raiz; "..", absoluto, barra invertida e vazio são negados', () => {
-    const root = resolve('/srv/modelos');
-    expect(safeChildPath(root, 'a/b.json')).toBe(join(root, 'a', 'b.json'));
-    expect(safeChildPath(root, '../fora.txt')).toBe(null);
-    expect(safeChildPath(root, 'a/../../fora.txt')).toBe(null);
-    expect(safeChildPath(root, '/etc/passwd')).toBe(null);
-    expect(safeChildPath(root, 'a\\b')).toBe(null);
-    expect(safeChildPath(root, '')).toBe(null);
-    expect(safeChildPath(root, 'a\0b')).toBe(null);
   });
 
   it('o modelo antigo (transformers.js) sai; o novo fica', () => {
