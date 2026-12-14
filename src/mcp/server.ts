@@ -7,6 +7,7 @@ import { FONT_NAMES } from '../core/fonts';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
+import { callTimeoutMs, MAX_WAIT_SECONDS } from '../shared/bridgeTimeouts';
 import { bridgeFilePath } from '../shared/paths';
 import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
 import {
@@ -14,24 +15,6 @@ import {
   type ReferenceVideoSheet, renderDraftInput, reviewEditInput, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS,
   visualPreviewInput, visualReferenceInput,
 } from '../shared/visualReference';
-
-/** Espera máxima de get_proposal (o editor também limita). */
-const MAX_WAIT_SECONDS = 45;
-
-/** Tempo limite de cada chamada ao editor: sempre abaixo dos ~60 s que o Claude Desktop espera por uma ferramenta. */
-export function callTimeoutMs(method: string, params: unknown): number {
-  if (method === 'find_breaths' || method === 'track_object') return 55_000;
-  // Medir o vídeo de referência inteiro (o ffmpeg lê tudo) e montar os quadros da conferência.
-  if (method === 'analyze_reference_video' || method === 'review_edit') return 55_000;
-  // Renderizar o rascunho quadro a quadro: o editor responde em até ~40 s (pronto ou "pending" com o andamento).
-  if (method === 'render_draft') return 55_000;
-  // Busca e download na internet: pode passar dos 20 s numa conexão lenta.
-  if (method === 'search_photos' || method === 'inspect_stock_photos' || method === 'add_photo') return 55_000;
-  if (method === 'preview_visual_edit') return 45_000;
-  if (method !== 'get_proposal') return 20_000;
-  const wait = Math.min(Math.max(Number((params as { waitSeconds?: unknown })?.waitSeconds) || 0, 0), MAX_WAIT_SECONDS);
-  return Math.min(57_000, (wait + 10) * 1000);
-}
 
 /**
  * Repassa a chamada ao editor. `signal` é o cancelamento do Claude Desktop (botão
