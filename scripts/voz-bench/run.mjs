@@ -120,7 +120,6 @@ const has = (f) => !!bench.models[f];
 if (has('ggml-small-q8_0.bin')) {
   await cppModel('ggml-small-q8_0.bin', [
     { name: 'whisper.cpp small q8_0, greedy', params: () => ({ beam_size: 1 }), long: true },
-    { name: 'whisper.cpp small q8_0, beam 5', params: () => ({ beam_size: 5 }) },
   ]);
 }
 if (has('ggml-large-v3-turbo-q5_0.bin')) {
@@ -131,17 +130,9 @@ if (has('ggml-large-v3-turbo-q8_0.bin')) {
 }
 
 // ---------- Parakeet (NVIDIA) pelo parakeet-cli do whisper.cpp: um processo por frase (carrega o modelo a cada vez) ----------
-if (bench.parakeet && (!only.length || only.includes('parakeet'))) {
-  const { cli, model, id } = bench.parakeet;
-  let help = '';
-  try {
-    help = execFileSync(cli, ['--help'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (e) {
-    help = `${e.stdout ?? ''}${e.stderr ?? ''}`;
-  }
-  const flag = (f) => new RegExp(`(^|\\s)${f}[\\s,]`, 'm').test(help);
-  const extra = [...(flag('-nt') ? ['-nt'] : []), ...(flag('-np') ? ['-np'] : [])];
-  const runP = (clip) =>
+if (bench.parakeet?.models?.length && (!only.length || only.includes('parakeet'))) {
+  const { cli } = bench.parakeet;
+  const runP = (model, clip, extra = []) =>
     new Promise((ok, fail) => {
       const t = performance.now();
       const p = spawn(cli, ['-m', model, '-f', clip.wav, '-t', String(THREADS), ...extra], { cwd: dirname(cli), windowsHide: true });
@@ -158,21 +149,39 @@ if (bench.parakeet && (!only.length || only.includes('parakeet'))) {
           .map((l) => l.replace(/^\s*\[[^\]]*-->[^\]]*\]\s*/, '').trim())
           .filter(Boolean)
           .join(' ');
-        ok({ text, ms, err });
+        ok({ text, ms, out, err });
       });
     });
-  try {
-    const warm = await runP(bench.clips[0]);
-    console.log(`\nparakeet (${id}) args extras: ${extra.join(' ') || '-'}\n${warm.err.split('\n').filter((l) => /load|time|backend|lang|model/i.test(l)).slice(0, 15).join('\n')}`);
-    const rows = [];
-    for (const clip of bench.clips) {
-      const { text, ms } = await runP(clip);
-      rows.push(score(clip, text, ms));
+  // Sonda: a saída crua e as opções de legenda/tempo (para o Legendar pela fala).
+  const probeModel = bench.parakeet.models[0].model;
+  for (const extra of [[], ['-ojf', '-of', join(DIR, 'pk')], ['-oj', '-of', join(DIR, 'pk2')], ['-osrt', '-of', join(DIR, 'pk3')], ['-ml', '1'], ['-l', 'pt'], ['-ng']]) {
+    try {
+      const r = await runP(probeModel, bench.clips[0], extra);
+      console.log(`\n--- sonda parakeet ${extra.join(' ') || '(nada)'}: ${(r.ms / 1000).toFixed(2)} s\nSTDOUT:\n${r.out.slice(0, 1500)}\nSTDERR (fim):\n${r.err.split('\n').slice(-25).join('\n')}`);
+      for (const f of ['pk.json', 'pk2.json', 'pk3.srt']) {
+        try {
+          console.log(`arquivo ${f}:\n${readFileSync(join(DIR, f), 'utf8').slice(0, 2500)}`);
+        } catch {
+          /* não gerou */
+        }
+      }
+    } catch (e) {
+      console.log(`--- sonda parakeet ${extra.join(' ')}: falhou: ${e.message.slice(0, 600)}`);
     }
-    const l = await runP(bench.long);
-    summarize(`Parakeet v3 (${id.split('/').pop()}), parakeet-cli, carrega a cada frase`, rows, 0, score(bench.long, l.text, l.ms));
-  } catch (e) {
-    console.log('parakeet falhou:', e.message);
+  }
+  for (const { model, id } of bench.parakeet.models) {
+    try {
+      await runP(model, bench.clips[0]);
+      const rows = [];
+      for (const clip of bench.clips) {
+        const { text, ms } = await runP(model, clip);
+        rows.push(score(clip, text, ms));
+      }
+      const l = await runP(model, bench.long);
+      summarize(`Parakeet v3 (${id.split('/').pop()}), parakeet-cli, carrega a cada frase`, rows, 0, score(bench.long, l.text, l.ms));
+    } catch (e) {
+      console.log('parakeet falhou:', e.message);
+    }
   }
 }
 
@@ -219,6 +228,8 @@ if (!only.length || only.includes('atual')) {
 }
 
 // ---------- quadro final ----------
+console.log('\nerros por frase (erros/palavras) em cada motor:');
+for (const [i, c] of bench.clips.entries()) console.log(`  ${c.name} ${c.dur.toFixed(1)} s: ${results.map((r) => (r.rows[i] ? `${r.rows[i].errors}/${r.rows[i].words}` : '-')).join(' | ')}`);
 const lines = [
   `| Motor | Erros (WER) | Espera média por frase | p90 | Velocidade | Carga | Ditado de ~1 min |`,
   `|---|---|---|---|---|---|---|`,

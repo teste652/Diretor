@@ -25,6 +25,8 @@ jobs:
       DIRETOR_SEM_ATUALIZAR: '1'
       VOZ_CLIPS: ${{ github.event.inputs.clips || '24' }}
       VOZ_GGML: ggml-small-q8_0.bin
+      VOZ_PARAKEET: q8_0,q4_k,q4_0
+      VOZ_ATUAL_CLIPS: '24'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

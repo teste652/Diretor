@@ -1,7 +1,7 @@
 // Medição da voz, parte 1 (roda no CI do Windows, que tem internet): baixa frases faladas em
 // português do Brasil com o texto certo (FLEURS pt_br, parte de teste), o whisper.cpp do Windows
 // e os modelos que vamos comparar. Tudo vai para VOZ_DIR (padrão: <temp>/voz).
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -82,11 +82,9 @@ const models = Object.fromEntries(ggml.map((f) => [f, join(DIR, 'models', f)]));
 const pcli = findFile(binDir, 'parakeet-cli.exe');
 let parakeet = null;
 if (pcli) {
-  try {
-    console.log('--- parakeet-cli --help ---');
-    console.log(execFileSync(pcli, ['--help'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).slice(0, 4000));
-  } catch (e) {
-    console.log(String(e.stdout ?? '').slice(0, 4000), String(e.stderr ?? '').slice(0, 4000));
+  for (const h of ['-h', '--help']) {
+    const r = spawnSync(pcli, [h], { encoding: 'utf8' });
+    console.log(`--- parakeet-cli ${h} (saiu ${r.status}) ---\n${(r.stdout ?? '').slice(0, 6000)}\n${(r.stderr ?? '').slice(0, 6000)}`);
   }
   const found = [];
   for (const q of ['parakeet ggml', 'parakeet gguf', 'parakeet-tdt-0.6b-v3']) {
@@ -101,10 +99,16 @@ if (pcli) {
     const files = (Array.isArray(tree) ? tree : []).filter((f) => /\.(bin|gguf)$/i.test(f.path));
     if (!files.length) continue;
     console.log(`${id}: ${files.map((f) => `${f.path} (${(f.size / 1e6).toFixed(0)} MB)`).join(', ')}`);
-    const pick = files.find((f) => /q8_0/i.test(f.path)) ?? files.find((f) => /q5/i.test(f.path)) ?? files.find((f) => /f16/i.test(f.path)) ?? files[0];
-    if (!/v3/i.test(id) && !/v3/i.test(pick.path)) continue;
-    const dest = await download(`${HF}/${id}/resolve/main/${pick.path}`, join(DIR, 'models', 'parakeet', pick.path.split('/').pop()));
-    parakeet = { cli: pcli, model: dest, id: `${id}/${pick.path}` };
+    if (!/v3/i.test(id) && !files.some((f) => /v3/i.test(f.path))) continue;
+    const quants = (process.env.VOZ_PARAKEET || 'q8_0').split(',');
+    parakeet = { cli: pcli, models: [] };
+    for (const q of quants) {
+      const f = files.find((x) => x.path.toLowerCase().includes(`-${q.toLowerCase()}.`));
+      if (!f) continue;
+      const dest = await download(`${HF}/${id}/resolve/main/${f.path}`, join(DIR, 'models', 'parakeet', f.path.split('/').pop()));
+      console.log(`${f.path}: sha256 ${await sha256(dest)} (${statSync(dest).size} bytes)`);
+      parakeet.models.push({ model: dest, id: `${id}/${f.path}` });
+    }
     break;
   }
   console.log('parakeet escolhido:', parakeet?.id ?? 'nenhum');
