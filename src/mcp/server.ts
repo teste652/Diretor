@@ -11,7 +11,7 @@ import { bridgeFilePath } from '../shared/paths';
 import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
 import {
   changesComposition, IMAGE_SELECTION_INSTRUCTIONS, MOTION_DESIGN_INSTRUCTIONS, referenceVideoInput,
-  type ReferenceVideoSheet, reviewEditInput, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS,
+  type ReferenceVideoSheet, renderDraftInput, reviewEditInput, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS,
   visualPreviewInput, visualReferenceInput,
 } from '../shared/visualReference';
 
@@ -23,6 +23,8 @@ export function callTimeoutMs(method: string, params: unknown): number {
   if (method === 'find_breaths' || method === 'track_object') return 55_000;
   // Medir o vídeo de referência inteiro (o ffmpeg lê tudo) e montar os quadros da conferência.
   if (method === 'analyze_reference_video' || method === 'review_edit') return 55_000;
+  // Renderizar o rascunho quadro a quadro: o editor responde em até ~40 s (pronto ou "pending" com o andamento).
+  if (method === 'render_draft') return 55_000;
   // Busca e download na internet: pode passar dos 20 s numa conexão lenta.
   if (method === 'search_photos' || method === 'inspect_stock_photos' || method === 'add_photo') return 55_000;
   if (method === 'preview_visual_edit') return 45_000;
@@ -73,9 +75,28 @@ function visualSheet(result: unknown) {
         ...(sheet.media ? { media: sheet.media } : {}),
         ...(sheet.mediaUsed ? { mediaUsed: sheet.mediaUsed } : {}),
         ...(sheet.mediaErrors ? { mediaErrors: sheet.mediaErrors } : {}),
-        ...(sheet.mediaPlaceholders ? { note: 'Cartões neutros representam arquivos importados. Eles mostram a área, sem os pixels do original.' } : {}),
+        ...(sheet.mediaPlaceholders ? { note: 'Os cartões "não abriu" marcam mídias que falharam ao carregar (veja mediaErrors); o resto do quadro tem os pixels reais.' } : {}),
       }).content,
       { type: 'image' as const, mimeType: 'image/png', data: sheet.png },
+    ],
+  };
+}
+
+/** Render de rascunho: o JSON, a folha do vídeo inteiro e, com avisos, os quadros de antes e depois de cada um. */
+function draftSheets(result: unknown) {
+  const r = result as { png?: unknown; pairsPng?: unknown; pairs?: unknown } | null;
+  if (!r || typeof r.png !== 'string') return text(result);
+  const { png, pairsPng, ...rest } = r as { png: string; pairsPng?: string } & Record<string, unknown>;
+  return {
+    content: [
+      ...text(rest).content,
+      { type: 'image' as const, mimeType: 'image/png', data: png },
+      ...(typeof pairsPng === 'string'
+        ? [
+            ...text({ image: 'Quadros de antes e depois dos avisos', pairs: rest.pairs }).content,
+            { type: 'image' as const, mimeType: 'image/png', data: pairsPng },
+          ]
+        : []),
     ],
   };
 }
@@ -166,9 +187,16 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'review_edit',
-    'Confere o resultado com rascunho e etapas pendentes. Mede ritmo, pausas (maxStillSeconds, padrão 5) e, com reference, proximidade ao vídeo de referência. Inspecione também a composição pelos quadros. Passe times para momentos específicos da linha do tempo, ou use os tempos sugeridos pela análise. Informe mediaIds para ver os pixels das mídias indicadas no pedido. As demais ficam como cartões neutros. Corrija divergências com appendTo e chame de novo, em até 3 rodadas.',
+    'Confere o resultado com rascunho e etapas pendentes. Mede ritmo, pausas (maxStillSeconds, padrão 5) e, com reference, proximidade ao vídeo de referência. Sem cortes, entende a cena como um plano só (singleShot) e cobra movimento dentro dela, não cortes. Inspecione também a composição pelos quadros, com todas as fotos e vídeos nos pixels reais. Passe times para momentos específicos da linha do tempo, ou use os tempos sugeridos pela análise. mediaIds cobra as mídias indicadas no pedido (as que não aparecerem vêm em mediaErrors). Corrija divergências com appendTo e chame de novo, em até 3 rodadas. Depois, confira a continuidade com render_draft.',
     reviewEditInput.shape,
     async (args, extra) => withImage(await call('review_edit', args, extra.signal)),
+  );
+
+  server.tool(
+    'render_draft',
+    'Renderiza o vídeo como vai ficar (gravado + rascunho + etapas que ainda esperam) quadro a quadro em baixa resolução, com o mesmo compositor da exportação, e confere a continuidade: troca (uma imagem ou vídeo dá lugar a outro parecido no mesmo lugar e parte do quadro muda de aparência, como um objeto que muda de modelo), salto (mudança de repente sem corte, camada entrando ou animação que explique), piscada (algo some por um ou dois quadros) e buraco (nenhuma camada na tela). Devolve a folha com miniaturas do vídeo inteiro e, para cada aviso, os quadros de antes e depois com a área marcada. Use antes de dizer que terminou ou de pedir o aceite. Pode levar mais que uma chamada: se vier state "pending", chame de novo com o checkId. start e end conferem só um trecho; fps muda a densidade (padrão: o do projeto, até 900 quadros). Não muda o projeto nem a prévia.',
+    renderDraftInput.shape,
+    async (args, extra) => draftSheets(await call('render_draft', args, extra.signal)),
   );
 
   server.tool(
@@ -187,7 +215,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'preview_visual_edit',
-    'Testa as operações de propose_edit em cópia do projeto. Use a revisão atual, os mesmos tempos de create_visual_reference e o mesmo appendTo do rascunho. Passe mediaIds das mídias autorizadas pelo pedido para ver seus pixels. As demais aparecem como cartões de proporções reais. Use mediaUsed e mediaErrors para verificar a mídia renderizada. Compare composição e poses, ajuste as operações e só então envie as conferidas ao propose_edit. A revisão, a seleção, a agulha e a prévia da pessoa ficam intactas.',
+    'Testa as operações de propose_edit em cópia do projeto. Use a revisão atual, os mesmos tempos de create_visual_reference e o mesmo appendTo do rascunho. Todas as fotos e vídeos aparecem com os pixels reais; passe em mediaIds as mídias que o pedido exige ver, e confira mediaUsed e mediaErrors. Compare composição e poses, ajuste as operações e só então envie as conferidas ao propose_edit. A revisão, a seleção, a agulha e a prévia da pessoa ficam intactas.',
     visualPreviewInput.shape,
     async (args, extra) => {
       const reference = referenceTimes;
@@ -197,7 +225,8 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       const sheet = await call('preview_visual_edit', args, extra.signal);
       const response = visualSheet(sheet);
       if (reference === referenceTimes) {
-        verifiedOperations = response.content.some(({ type }) => type === 'image') && !(sheet as Partial<ReferenceVideoSheet> | null)?.mediaErrors?.length
+        const wanted = new Set(args.mediaIds ?? []);
+        verifiedOperations = response.content.some(({ type }) => type === 'image') && !(sheet as Partial<ReferenceVideoSheet> | null)?.mediaErrors?.some(({ id }) => wanted.has(id))
           ? operationKey(args.baseRevision, args.ops, args.appendTo)
           : null;
       }
