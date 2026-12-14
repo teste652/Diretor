@@ -1,4 +1,4 @@
-// Legendar pela fala: o som de um pedaço de mídia em 16 kHz mono (como o Whisper lê), tirado pelo ffmpeg
+// Legendar pela fala: o som de um pedaço de mídia em 16 kHz mono (como o motor de voz lê), tirado pelo ffmpeg
 // direto do arquivo original. Nada sai do computador: a transcrição roda na própria interface.
 
 import { spawn } from 'node:child_process';
@@ -11,7 +11,7 @@ export const SPEECH_MAX_S = 60 * 60;
 /**
  * Argumentos do ffmpeg: `duration` s do arquivo a partir de `from`, só o som, mono, 16 kHz, float de 32 bits na saída
  * padrão. Com `speed` ≠ 1 (clipe acelerado ou em câmera lenta), o som sai esticado como toca na linha do tempo, sem
- * mudar o tom (o mesmo atempo da prévia e da exportação), para o Whisper ouvir a fala como ela soa.
+ * mudar o tom (o mesmo atempo da prévia e da exportação), para o motor de voz ouvir a fala como ela soa.
  */
 export function speechPcmArgs(path: string, from: number, duration: number, speed = 1): string[] {
   const tempo = tempoFilter(speed);
