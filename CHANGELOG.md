@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Logo girando em 3D com volume de verdade.** Na tela Motion 3D, uma imagem com o 3D ligado ganha **Volume da imagem**: com **Profundidade** acima de 0, a parte visível da imagem vira uma peça com espessura, recortada no formato dela. Um logo em PNG transparente gira como um objeto de acrílico, com a lateral, os furos das letras (o miolo do "O") e, de costas, a imagem espelhada; antes ele ficava fino como um cartão e sumia quando ficava de lado. Uma foto sem transparência vira um bloco.
+  - **Lateral:** em Auto, a lateral pega a cor da beirada da imagem, um pouco mais escura, com a luz do estúdio desenhando o volume. Dá para escolher uma cor (dourado, por exemplo) e o material: **Fosco**, **Brilho** ou **Metal**. O texto 3D e a forma 3D também ganharam a cor da lateral.
+  - De frente, a imagem continua exatamente igual à plana; virando de lado, a frente escurece um pouco, como um objeto de verdade. A prévia parada, a prévia tocando e o MP4 saem do mesmo desenho.
+  - **Pela IA:** o Claude pode dar volume a uma imagem (`solid` na imagem, com a profundidade, o material e a cor da lateral) e fazer ela girar sem parar.
+
 - **A IA confere o vídeo quadro a quadro antes de entregar.** Para não acontecer de novo o que houve com a televisão (de um quadro para o outro ela mudava de modelo), a IA agora renderiza o vídeo inteiro como vai ficar, em baixa resolução e com o mesmo compositor da exportação, e compara cada quadro com o vizinho antes de dizer que terminou. Ela recebe uma folha com miniaturas do vídeo todo e, para cada problema, os quadros de antes e depois com a área marcada em vermelho:
   - **Troca no mesmo lugar:** uma imagem dá lugar a outra parecida e parte do quadro muda de aparência (a TV gerada em duas imagens separadas). A orientação para a IA é usar uma imagem só para o objeto e fazer a mudança (acender, piscar, texto) com camadas por cima.
   - **Piscada:** algo some por um ou dois quadros e volta (um buraco de um quadro entre dois clipes seguidos). **Buraco:** um trecho no meio sem nenhuma camada, que fica preto. **Salto:** a imagem muda de repente sem corte, camada entrando ou animação que explique.
