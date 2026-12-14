@@ -5,16 +5,40 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { buildFfmpegArgs, frameCount, loudnessScanArgs, LOUDNESS_TARGET, loudnormApply, parseLoudness, parseFfmpegProbe } from '../src/core/export';
+import {
+  audioOnlyArgs,
+  BIG_BOOST_DB,
+  buildFfmpegArgs,
+  COMFORT_LUFS,
+  frameCount,
+  type LoudnessMeasure,
+  loudnessScanArgs,
+  LOUDNESS_TARGET,
+  loudnessToApply,
+  loudnessVerdict,
+  loudnormApply,
+  parseLoudness,
+  parseFfmpegProbe,
+  volumeChangeDb,
+  volumeTarget,
+  volumeWarning,
+} from '../src/core/export';
+import { compileAudioPlan } from '../src/core/audio/plan';
+import { audioSources, exportAudioFrames } from '../src/core/export';
+import { mixToFfmpeg } from '../src/main/audioMix';
+import { sourceFiles } from './audioHelpers';
 import {
   aspectMismatch,
   blendSpeed,
   candidateName,
   coveredBy,
   DEFAULT_EXPORT_SETTINGS,
+  estimateAudioBytes,
+  estimateAudioSeconds,
   estimateBytes,
   estimateSeconds,
   type ExportSettings,
+  fileExtension,
   fitTransform,
   fmtDuration,
   fmtFps,
@@ -110,6 +134,8 @@ describe('formatos da exportação', () => {
     expect(fmtFps(30000 / 1001)).toBe('29,97');
     expect(fmtFps(24000 / 1001)).toBe('23,976');
     expect(safeFileName('Vídeo do dia.mp4')).toBe('Vídeo do dia');
+    expect(safeFileName('Trilha.MP3')).toBe('Trilha');
+    expect(safeFileName('Voz.wav')).toBe('Voz');
     expect(safeFileName('a/b:c*?"<>|d. ')).toBe('a b c d');
     expect(safeFileName('   ')).toBe('Vídeo');
     expect(safeFileName('CON')).toBe('CON (vídeo)');
@@ -190,8 +216,95 @@ describe('formatos da exportação', () => {
     expect(candidateName('Vídeo do dia', 'YouTube', 2)).toBe('Vídeo do dia (YouTube).mp4');
     expect(candidateName('Vídeo do dia', 'YouTube', 3)).toBe('Vídeo do dia (YouTube 2).mp4');
     expect(candidateName('Vídeo do dia', undefined, 2)).toBe('Vídeo do dia (2).mp4');
+    // Só o vídeo: "sem som" no nome; Só o áudio: a extensão do som, numerado como no Windows.
+    expect(candidateName('Vídeo do dia', 'TikTok sem som', 2)).toBe('Vídeo do dia (TikTok sem som).mp4');
+    expect(candidateName('Vídeo do dia', undefined, 1, 'mp3')).toBe('Vídeo do dia.mp3');
+    expect(candidateName('Vídeo do dia', undefined, 3, 'wav')).toBe('Vídeo do dia (3).wav');
+    // Extensão estranha não passa.
+    expect(candidateName('x', undefined, 1, 'exe')).toBe('x.mp4');
     expect(candidateName('Vídeo', '1080×1080', 2)).toBe('Vídeo (1080×1080).mp4');
     expect(candidateName('Vídeo', 'a/b:c', 2)).toBe('Vídeo (a b c).mp4');
+  });
+});
+
+describe('o que exportar: vídeo e áudio, só o vídeo ou só o áudio', () => {
+  it('começa em Vídeo e áudio, com o volume Confortável', () => {
+    expect(DEFAULT_EXPORT_SETTINGS.content).toBe('both');
+    expect(DEFAULT_EXPORT_SETTINGS.audioFormat).toBe('mp3');
+    expect(DEFAULT_EXPORT_SETTINGS.volume).toBe('confortavel');
+  });
+  it('extensão do arquivo', () => {
+    expect(fileExtension('both', 'mp3')).toBe('mp4');
+    expect(fileExtension('video', 'wav')).toBe('mp4');
+    expect(fileExtension('audio', 'mp3')).toBe('mp3');
+    expect(fileExtension('audio', 'wav')).toBe('wav');
+  });
+  it('tamanho e tempo do Só o áudio', () => {
+    // 60 s de MP3 Alta (320 kbps): 2,4 MB.
+    expect(estimateAudioBytes(60, 'mp3', 'alta') / 1e6).toBeCloseTo(2.4, 1);
+    expect(estimateAudioBytes(60, 'mp3', 'leve')).toBeLessThan(estimateAudioBytes(60, 'mp3', 'media'));
+    // WAV 48 kHz 16 bits estéreo: 192 kB por segundo, a qualidade não muda nada.
+    expect(estimateAudioBytes(10, 'wav', 'alta')).toBe(44 + 1_920_000);
+    expect(estimateAudioBytes(10, 'wav', 'leve')).toBe(estimateAudioBytes(10, 'wav', 'alta'));
+    // Bem mais rápido que o vídeo; medir o volume é uma passada a mais.
+    expect(estimateAudioSeconds(60, false)).toBe(2);
+    expect(estimateAudioSeconds(60, true)).toBe(4);
+  });
+  it('ffmpeg do Só o áudio: MP3 na taxa pedida ou WAV 16 bits, com o volume quando há medida', () => {
+    const mp3 = audioOnlyArgs('/o/x.part', 'mp3', 320_000, null).join(' ');
+    expect(mp3).toContain('-c:a libmp3lame -b:a 320k -ar 48000 -f mp3 /o/x.part');
+    expect(mp3).not.toContain('loudnorm');
+    const m: LoudnessMeasure = { input_i: -10, input_tp: -0.5, input_lra: 3, input_thresh: -20, target_offset: 0, target: COMFORT_LUFS };
+    const wav = audioOnlyArgs('/o/y.part', 'wav', 320_000, m).join(' ');
+    expect(wav).toContain('-af loudnorm=I=-23:TP=-1:LRA=20:measured_I=-10.00');
+    expect(wav).toContain('-c:a pcm_s16le -ar 48000 -f wav /o/y.part');
+  });
+});
+
+describe('volume ao exportar: Original, Confortável (só abaixa) e Redes', () => {
+  const measure = (input_i: number): LoudnessMeasure => ({ input_i, input_tp: input_i + 12, input_lra: 4, input_thresh: input_i - 10, target_offset: 0 });
+  it('alvo de cada um', () => {
+    expect(volumeTarget('original')).toBe(null);
+    expect(volumeTarget('confortavel')).toBe(-23);
+    expect(volumeTarget('redes')).toBe(LOUDNESS_TARGET.I);
+  });
+  it('Confortável é um teto: som alto abaixa até −23, som baixo (com chiado) sai como está', () => {
+    expect(loudnessToApply('confortavel', measure(-14))).toMatchObject({ input_i: -14, target: -23 });
+    expect(volumeChangeDb('confortavel', measure(-14))).toBe(-9);
+    // O caso do chiado: −34 LUFS. No Confortável nada sobe.
+    expect(loudnessToApply('confortavel', measure(-34))).toBe(null);
+    expect(volumeChangeDb('confortavel', measure(-34))).toBe(0);
+    expect(volumeWarning('confortavel', measure(-34))).toBeUndefined();
+  });
+  it('Redes sobe ou abaixa até −14; subir muito avisa que o chiado sobe junto', () => {
+    expect(loudnessToApply('redes', measure(-34))).toMatchObject({ target: -14 });
+    expect(volumeChangeDb('redes', measure(-34))).toBe(20);
+    expect(volumeWarning('redes', measure(-34))).toMatch(/subiu 20 dB.*chiado.*Confortável/);
+    expect(volumeWarning('redes', measure(-34), true)).toMatch(/Se o áudio ficou alto/);
+    expect(volumeWarning('redes', measure(-14 - BIG_BOOST_DB + 1))).toBeUndefined();
+    expect(volumeWarning('redes', measure(-8))).toBeUndefined();
+  });
+  it('Original e sem medida: nada muda', () => {
+    expect(loudnessToApply('original', measure(-10))).toBe(null);
+    expect(loudnessToApply('redes', null)).toBe(null);
+    expect(volumeChangeDb('original', measure(-40))).toBe(0);
+  });
+  it('a medida guarda o alvo, e o loudnorm aplica o alvo dela', () => {
+    const json = `{\n"input_i" : "-20.00",\n"input_tp" : "-8.00",\n"input_lra" : "3.00",\n"input_thresh" : "-30.00",\n"target_offset" : "0.10"\n}`;
+    expect(parseLoudness(json, -23)?.target).toBe(-23);
+    expect(parseLoudness(json)?.target).toBeUndefined();
+    expect(loudnessScanArgs(-23).join(' ')).toContain('loudnorm=I=-23:TP=-1:LRA=20:print_format=json');
+    expect(loudnessScanArgs().join(' ')).toContain('loudnorm=I=-14:');
+    // Alvo fora do intervalo vira o das redes.
+    expect(loudnessScanArgs(+3).join(' ')).toContain('loudnorm=I=-14:');
+  });
+  it('o que o medidor da tela Áudio diz', () => {
+    expect(loudnessVerdict(-16, 'confortavel')).toBe('7 dB acima do confortável: abaixa ao exportar');
+    expect(loudnessVerdict(-30, 'confortavel')).toBe('confortável: sai como está');
+    expect(loudnessVerdict(-14.4, 'redes')).toBe('no volume das redes');
+    expect(loudnessVerdict(-20, 'redes')).toBe('6 dB abaixo das redes');
+    expect(loudnessVerdict(-20, 'original')).toBe('sai como está');
+    expect(loudnessVerdict(null, 'redes')).toBe('');
   });
 });
 
@@ -258,6 +371,31 @@ describe('volume no padrão das redes (ffmpeg)', () => {
     const info = spawnSync(FFMPEG, ['-hide_banner', '-i', out], { encoding: 'utf8' }).stderr;
     expect(parseFfmpegProbe(info)!.duration).toBeCloseTo(3, 1);
     expect(info).toMatch(/Audio: aac[^\n]*48000 Hz/);
+  }, 60_000);
+
+  it('Só o áudio de verdade: MP3 e WAV sem imagem; o Confortável abaixa o som alto para −23 LUFS', async () => {
+    // Som alto: o seno padrão (−18 dB) mais 12 dB, 3 s (bem acima de −23 LUFS).
+    const src = join(dir, 'alto.mp4');
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x64:rate=30:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3,volume=12dB', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', src]);
+    const p = applyOps(proj(64, 64), [
+      { op: 'addMedia', media: { id: 'm1', path: src, name: 'alto.mp4', duration: 3, width: 64, height: 64, hasAudio: true } },
+      { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', in: 0, duration: 3 } },
+    ]).project;
+    expect(lufs(src)).toBeGreaterThan(-16);
+    const measured = loudnessToApply('confortavel', parseLoudness(await scanLoudness(p, loudnessScanArgs(COMFORT_LUFS)), COMFORT_LUFS));
+    expect(measured?.target).toBe(COMFORT_LUFS);
+    const files = await sourceFiles(p);
+    const span = exportAudioFrames(p, p.settings.fps);
+    expect(audioSources(p).length).toBe(1);
+    for (const [format, out] of [['mp3', join(dir, 'som.mp3')], ['wav', join(dir, 'som.wav')]] as const) {
+      const r = await mixToFfmpeg(FFMPEG, compileAudioPlan(p), files, span.frame0, span.frames, audioOnlyArgs(out, format, 320_000, measured)).done;
+      expect(r.code).toBe(0);
+      const info = spawnSync(FFMPEG, ['-hide_banner', '-i', out], { encoding: 'utf8' }).stderr;
+      expect(info).not.toMatch(/Video:/);
+      expect(info).toMatch(format === 'mp3' ? /Audio: mp3[^\n]*48000 Hz, stereo[^\n]*320 kb\/s/ : /Audio: pcm_s16le[^\n]*48000 Hz, (stereo|2 channels)/);
+      expect(parseFfmpegProbe(info)!.duration).toBeCloseTo(3, 1);
+      expect(Math.abs(lufs(out) - COMFORT_LUFS)).toBeLessThan(1);
+    }
   }, 60_000);
 
   it('projeto sem som: nada a medir', () => {

@@ -3,6 +3,7 @@
 // resumo "Sai assim" e as áreas que a interface de cada rede cobre no celular.
 
 import { compileAudioPlan } from './audio/plan';
+import type { AudioFormat, VolumeMode } from './export';
 import type { Clip, Project } from './model';
 import type { Op } from './operations';
 import { propDef } from './properties';
@@ -11,8 +12,15 @@ export type ExportPreset = 'vertical' | 'youtube' | 'youtube4k' | 'custom';
 export type ExportQuality = 'alta' | 'media' | 'leve';
 /** Rede do formato em pé: muda só as áreas seguras mostradas e o nome na fila. */
 export type Platform = 'tiktok' | 'reels' | 'shorts';
+/** O que sai no arquivo: o vídeo com o som (padrão), só a imagem (MP4 sem som) ou só o som (MP3 ou WAV). */
+export type ExportContent = 'both' | 'video' | 'audio';
+export const EXPORT_CONTENTS = ['both', 'video', 'audio'] as const;
 
 export interface ExportSettings {
+  /** Vídeo e áudio, só o vídeo ou só o áudio. */
+  content: ExportContent;
+  /** Arquivo do Só o áudio. */
+  audioFormat: AudioFormat;
   preset: ExportPreset;
   /** Tamanho do Personalizado (nos outros formatos, vem do formato). 0 = o do projeto. */
   width: number;
@@ -22,11 +30,21 @@ export interface ExportSettings {
   quality: ExportQuality;
   /** Codificar pelo Quick Sync do processador Intel, quando ele funciona neste computador. */
   quickSync: boolean;
-  /** Volume no padrão das redes: −14 LUFS integrados, pico real até −1 dBTP. */
-  loudness: boolean;
+  /** Volume: como está, Confortável (teto de −23 LUFS, só abaixa) ou o das redes (−14 LUFS). */
+  volume: VolumeMode;
 }
 
-export const DEFAULT_EXPORT_SETTINGS: ExportSettings = { preset: 'vertical', width: 0, height: 0, fps: 0, quality: 'alta', quickSync: true, loudness: true };
+export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
+  content: 'both',
+  audioFormat: 'mp3',
+  preset: 'vertical',
+  width: 0,
+  height: 0,
+  fps: 0,
+  quality: 'alta',
+  quickSync: true,
+  volume: 'confortavel',
+};
 
 export const PRESETS: Record<Exclude<ExportPreset, 'custom'>, { label: string; width: number; height: number }> = {
   vertical: { label: 'TikTok, Reels e Shorts', width: 1080, height: 1920 },
@@ -99,6 +117,28 @@ export function videoBitrate(width: number, height: number, fps: number, q: Expo
 
 export const AUDIO_BITRATE: Record<ExportQuality, number> = { alta: 192_000, media: 192_000, leve: 128_000 };
 
+/** Só o áudio em MP3: Alta 320 kbps (o máximo do MP3), Média 192, Leve 128. */
+export const MP3_BITRATE: Record<ExportQuality, number> = { alta: 320_000, media: 192_000, leve: 128_000 };
+/** WAV: 48 kHz, 16 bits, estéreo (sem perda; a qualidade não muda nada). */
+export const WAV_BYTES_PER_SECOND = 48_000 * 2 * 2;
+
+/** Extensão do arquivo que sai. */
+export function fileExtension(content: ExportContent, audioFormat: AudioFormat): 'mp4' | 'mp3' | 'wav' {
+  return content === 'audio' ? audioFormat : 'mp4';
+}
+
+/** Tamanho estimado do Só o áudio, em bytes. */
+export function estimateAudioBytes(duration: number, format: AudioFormat, q: ExportQuality): number {
+  if (format === 'wav') return Math.round(44 + duration * WAV_BYTES_PER_SECOND);
+  return Math.round((MP3_BITRATE[q] / 8) * duration + 2_000);
+}
+
+/** Tempo estimado do Só o áudio: misturar e gravar o som leva bem menos que o tempo do vídeo (de novo para medir o volume). */
+export function estimateAudioSeconds(duration: number, measure: boolean): number {
+  const pass = 1 + duration / 60;
+  return pass * (measure ? 2 : 1);
+}
+
 /** Projeto tem algum som que vai para o vídeo? (mesma regra da exportação: vídeo com som, sem mudo, faixa visível). */
 export function hasAudio(p: Project): boolean {
   return compileAudioPlan(p).segments.length > 0;
@@ -155,7 +195,7 @@ export function fmtFps(fps: number): string {
 /** Nome de arquivo válido no Windows (sem \ / : * ? " < > | e sem ponto ou espaço no fim). */
 export function safeFileName(name: string): string {
   const clean = name
-    .replace(/\.mp4$/i, '')
+    .replace(/\.(mp4|mp3|wav)$/i, '')
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -239,11 +279,12 @@ export function shiftYOps(c: Clip, dy: number): Op[] {
 /**
  * Nome do arquivo na tentativa `n` (1, 2, 3...) quando o anterior já existe:
  * "Vídeo.mp4", depois "Vídeo (YouTube).mp4", "Vídeo (YouTube 2).mp4"... Sem
- * formato: "Vídeo (2).mp4", como no Windows.
+ * formato: "Vídeo (2).mp4", como no Windows. `ext`: mp4, ou mp3 e wav no Só o áudio.
  */
-export function candidateName(base: string, alt: string | undefined, n: number): string {
+export function candidateName(base: string, alt: string | undefined, n: number, ext = 'mp4'): string {
   const tag = alt ? safeFileName(alt) : '';
-  if (n <= 1) return `${base}.mp4`;
-  if (!tag) return `${base} (${n}).mp4`;
-  return n === 2 ? `${base} (${tag}).mp4` : `${base} (${tag} ${n - 1}).mp4`;
+  const e = /^(mp4|mp3|wav)$/.test(ext) ? ext : 'mp4';
+  if (n <= 1) return `${base}.${e}`;
+  if (!tag) return `${base} (${n}).${e}`;
+  return n === 2 ? `${base} (${tag}).${e}` : `${base} (${tag} ${n - 1}).${e}`;
 }
