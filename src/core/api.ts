@@ -55,6 +55,7 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
     out.media = c.mediaId;
     // Encaixe no quadro (sem o campo: original).
     if (c.fit) out.fit = c.fit;
+    if (c.solid) out.solid = c.solid;
   } else if (c.kind === 'shape') {
     out.shape = c.shape;
     if (c.solid) out.solid = c.solid;

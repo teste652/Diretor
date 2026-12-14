@@ -173,15 +173,21 @@ export interface ClipColor {
   look?: { id: string; amount: number };
 }
 
-/** Material de um objeto com volume (texto 3D e forma 3D). */
+/** Material de um objeto com volume (texto, forma e imagem 3D). */
 export type Material3D = 'fosco' | 'brilho' | 'metal';
 export const MATERIALS_3D: Material3D[] = ['fosco', 'brilho', 'metal'];
 
-/** Volume de um texto ou forma 3D: profundidade e chanfro em pixels do projeto (profundidade 0 = plano). */
+/**
+ * Volume de um texto, forma ou imagem 3D: profundidade e chanfro em pixels do projeto (profundidade 0 = plano). Na
+ * imagem, o volume segue o contorno da parte visível (um logo em PNG transparente vira uma peça recortada) e o chanfro
+ * não vale.
+ */
 export interface Solid3D {
   depth: number;
   bevel: number;
   material: Material3D;
+  /** Cor da lateral. Sem ela: a cor da frente mais escura (texto e forma) ou a cor da beirada da imagem. */
+  side?: string;
 }
 
 /** Campos da tela Motion 3D numa camada que aparece na imagem (vídeo, título, imagem e forma). */
@@ -279,6 +285,8 @@ export interface ImageClip extends ClipBase, Layer3DFields {
   mediaId: string;
   /** Encaixe no quadro (sem o campo: Original, o de antes desta opção). */
   fit?: ImageFit;
+  /** Imagem 3D com volume (só vale com o 3D ligado e profundidade acima de 0). */
+  solid?: Solid3D;
 }
 
 /** Diferença tolerada entre a proporção da imagem e a do quadro para ela entrar preenchendo (3%: corta quase nada). */
@@ -758,7 +766,8 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     if (!media.some((m) => m.id === c.mediaId && m.still)) bad(`a imagem "${c.id}" aponta para uma mídia que não é imagem ou não está no projeto.`);
     // Original é o padrão (o campo só existe com Preencher ou Ajustar).
     const fit = c.fit === 'fill' || c.fit === 'fit' ? (c.fit as ImageFit) : null;
-    return { ...base, kind, mediaId: c.mediaId as string, ...l3d, ...(fit ? { fit } : {}) } satisfies ImageClip;
+    const solid = normalizeSolid(c.solid);
+    return { ...base, kind, mediaId: c.mediaId as string, ...l3d, ...(fit ? { fit } : {}), ...(solid ? { solid } : {}) } satisfies ImageClip;
   }
   if (kind === 'shape') {
     const solid = normalizeSolid(c.solid);
@@ -884,6 +893,8 @@ export function normalizeSolid(raw: unknown): Solid3D | null {
     depth: Math.min(SOLID_DEPTH_MAX, Math.max(0, num(r.depth, DEFAULT_SOLID.depth))),
     bevel: Math.min(SOLID_BEVEL_MAX, Math.max(0, num(r.bevel, DEFAULT_SOLID.bevel))),
     material: MATERIALS_3D.includes(r.material as Material3D) ? (r.material as Material3D) : DEFAULT_SOLID.material,
+    // Cor da lateral só quando escolhida ("" volta para a automática).
+    ...(str(r.side, '').trim() ? { side: str(r.side, '').trim() } : {}),
   };
 }
 
