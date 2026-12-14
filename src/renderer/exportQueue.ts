@@ -72,7 +72,7 @@ function loadPrefs(): ExportPrefs {
       if (['mp3', 'wav'].includes(saved.audioFormat)) base.audioFormat = saved.audioFormat;
       if (typeof saved.dir === 'string') base.dir = saved.dir;
       if (['tiktok', 'reels', 'shorts'].includes(saved.platform)) base.platform = saved.platform;
-      for (const k of ['width', 'height', 'fps'] as const) if (Number.isFinite(saved[k]) && saved[k] >= 0) base[k] = saved[k];
+      for (const k of ['width', 'height'] as const) if (Number.isFinite(saved[k]) && saved[k] >= 0) base[k] = saved[k];
     }
   } catch {
     /* ajustes corrompidos: os padrões */

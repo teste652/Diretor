@@ -508,7 +508,10 @@ export interface Project {
   settings: ProjectSettings;
   /** O formato foi escolhido pela pessoa (ao criar o projeto): o primeiro vídeo importado não o troca. */
   formatChosen?: boolean;
-  /** A taxa de quadros foi escolhida na linha do tempo. */
+  /**
+   * O FPS foi escolhido pela pessoa (ao criar o projeto, na linha do tempo ou na tela Exportar): fica
+   * travado, e importar vídeo ou a IA não o trocam. Sem ele (projeto antigo, "Auto"), o FPS segue o primeiro vídeo.
+   */
   fpsChosen?: boolean;
   media: MediaItem[];
   /** Ordem de desenho: do fundo (índice 0) para a frente. */
@@ -553,15 +556,23 @@ export const PROJECT_FORMATS: { id: string; label: string; hint: string; width: 
   { id: '4x5', label: 'Retrato', hint: 'Retrato 4:5 (1080×1350): foto de feed, ocupa mais tela no celular.', width: 1080, height: 1350 },
 ];
 
-export function createProject(name = 'Sem título', format?: { width: number; height: number; fps?: number }): Project {
+/** Os FPS que a pessoa escolhe para o projeto (Novo projeto, linha do tempo e Exportar). */
+export const PROJECT_FPS = [30, 60] as const;
+export type ProjectFps = (typeof PROJECT_FPS)[number];
+export const isProjectFps = (v: unknown): v is ProjectFps => v === 30 || v === 60;
+
+/** `fps` (30 ou 60): o FPS escolhido ao criar, travado até o fim (fpsChosen). Sem ele: 30, seguindo o primeiro vídeo. */
+export function createProject(name = 'Sem título', format?: { width: number; height: number; fps?: number }, fps?: ProjectFps): Project {
+  const size = format ? { width: format.width, height: format.height } : { width: 1280, height: 720 };
   return {
     schema: 'diretor.project',
     version: 1,
     id: newId('prj'),
     name,
     revision: 0,
-    settings: format ? { width: format.width, height: format.height, fps: format.fps ?? 30 } : { width: 1280, height: 720, fps: 30 },
+    settings: { ...size, fps: fps ?? format?.fps ?? 30 },
     ...(format ? { formatChosen: true } : {}),
+    ...(fps ? { fpsChosen: true } : {}),
     media: [],
     tracks: [
       { id: 'trk_video', kind: 'video', name: 'Vídeo', hidden: false, locked: false, gainDb: 0, muted: false },

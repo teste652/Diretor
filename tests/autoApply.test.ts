@@ -121,6 +121,37 @@ describe('FPS da linha do tempo', () => {
     expect(applyOps(s.project, [video]).project.settings.fps).toBe(60);
   });
 
+  it('projeto novo nasce com o FPS escolhido e travado: sobrevive a salvar e abrir, e o primeiro vídeo não o troca', () => {
+    const p = createProject('Sessenta', PROJECT_FORMATS[1], 60);
+    expect(p.settings).toEqual({ width: 1080, height: 1920, fps: 60 });
+    expect(p.fpsChosen).toBe(true);
+    // "Pelo primeiro vídeo": o tamanho fica livre, o FPS não.
+    const auto = createProject('Livre', undefined, 30);
+    expect(auto.formatChosen).toBeUndefined();
+    expect(auto.fpsChosen).toBe(true);
+    const reread = parseProject(JSON.parse(JSON.stringify(p)));
+    expect(reread.fpsChosen).toBe(true);
+    // O que a importação manda quando o primeiro vídeo é de 29,97 (ou 120) fps.
+    const imported = applyOps(reread, [{ op: 'setCanvas', width: 1080, height: 1920, fps: 30000 / 1001 }]).project;
+    expect(imported.settings.fps).toBe(60);
+    expect(applyOps(auto, [{ op: 'setCanvas', width: 1920, height: 1080, fps: 120 }]).project.settings).toEqual({ width: 1920, height: 1080, fps: 30 });
+  });
+
+  it('a IA não troca o FPS do projeto (nem num projeto antigo em Auto), mas pode mudar o tamanho', () => {
+    for (const chosen of [true, false]) {
+      const s = fixture(true);
+      if (chosen) expect(s.dispatch([{ op: 'setTimelineFps', fps: 60 }]).ok).toBe(true);
+      const fps = s.project.settings.fps;
+      const r = s.propose({ baseRevision: s.project.revision, title: 'Formato', steps: [{ label: 'Formato', ops: [{ op: 'setCanvas', width: 1080, height: 1920, fps: 24 }] }] });
+      expect(r.ok).toBe(false);
+      expect(!r.ok && r.message).toMatch(/FPS do projeto/);
+      expect(s.project.settings.fps).toBe(fps);
+      const ok = s.propose({ baseRevision: s.project.revision, title: 'Formato', steps: [{ label: 'Formato', ops: [{ op: 'setCanvas', width: 1080, height: 1920 }] }] });
+      expect(ok.ok).toBe(true);
+      expect(s.project.settings).toEqual({ width: 1080, height: 1920, fps });
+    }
+  });
+
   it('troca a taxa sem modificar os tempos salvos dos clipes e keyframes', () => {
     const s = fixture(false);
     expect(s.dispatch([{ op: 'setKeyframe', clipId: 't1', prop: 'y', t: 1.25, v: -100 }]).ok).toBe(true);

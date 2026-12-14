@@ -84,12 +84,17 @@ describe('formatos da exportação', () => {
     expect(presetFor(proj(1080, 1080))).toBe('custom');
   });
 
-  it('tamanho e fps de saída: formato pronto até 60 fps; personalizado par, com o do projeto quando vazio', () => {
+  it('tamanho e fps de saída: sempre o fps do projeto (até 60) em todo formato; personalizado par, com o do projeto quando vazio', () => {
     expect(outputFormat(proj(720, 1280, 29.97), settings({ preset: 'vertical' }))).toEqual({ width: 1080, height: 1920, fps: 29.97 });
     expect(outputFormat(proj(1080, 1920, 120), settings({ preset: 'vertical' }))).toEqual({ width: 1080, height: 1920, fps: 60 });
     expect(outputFormat(proj(1920, 1080, 25), settings({ preset: 'youtube4k' }))).toEqual({ width: 3840, height: 2160, fps: 25 });
-    expect(outputFormat(proj(1000, 1001, 24), settings({ preset: 'custom', width: 0, height: 0, fps: 0 }))).toEqual({ width: 1000, height: 1002, fps: 24 });
-    expect(outputFormat(proj(1080, 1080), settings({ preset: 'custom', width: 721, height: 9999, fps: 60 }))).toEqual({ width: 722, height: 7680, fps: 60 });
+    expect(outputFormat(proj(1000, 1001, 24), settings({ preset: 'custom', width: 0, height: 0 }))).toEqual({ width: 1000, height: 1002, fps: 24 });
+    expect(outputFormat(proj(1080, 1080, 60), settings({ preset: 'custom', width: 721, height: 9999 }))).toEqual({ width: 722, height: 7680, fps: 60 });
+    // Nenhum formato sai em outro fps: o 60 do projeto vale para todos, e o 120 de um projeto antigo vira 60 em todos.
+    for (const preset of ['vertical', 'youtube', 'youtube4k', 'custom'] as const) {
+      expect(outputFormat(proj(1080, 1920, 60), settings({ preset })).fps).toBe(60);
+      expect(outputFormat(proj(1080, 1920, 120), settings({ preset })).fps).toBe(60);
+    }
   });
 
   it('proporção diferente: o quadro inteiro no meio, com faixas pretas', () => {

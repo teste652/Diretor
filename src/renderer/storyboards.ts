@@ -1,7 +1,7 @@
 // Roteiros em quadros que a IA mostrou no chat (o último de cada conversa) e a escolha
 // "Roteiro antes de montar". Ficam no computador, como a conversa.
 import { useSyncExternalStore } from 'react';
-import { applyOps, OpValidationError, USER_ONLY_OPS, type Op } from '../core/operations';
+import { aiFpsChange, applyOps, OpValidationError, USER_ONLY_OPS, type Op } from '../core/operations';
 import { MAX_SHOTS, normalizeScenes, type PreviewStep, previewSig, type Storyboard, type StoryScene, sceneWarnings, storyDuration } from '../core/storyboard';
 import { session } from './store';
 
@@ -76,6 +76,8 @@ function readSteps(params: Record<string, unknown>): { steps: PreviewStep[]; bas
     if (!ops.length) return { error: 'invalid_param', message: `Etapa ${i + 1} sem ops.` };
     const blocked = ops.find((op) => USER_ONLY_OPS.includes(op?.op as Op['op']));
     if (blocked) return { error: 'invalid_ops', message: `Etapa ${i + 1}: "${String(blocked.op)}" é só da interface. Peça ao usuário para fazer isso no editor.` };
+    const fps = aiFpsChange(ops, session.project);
+    if (fps) return { error: 'invalid_ops', message: `Etapa ${i + 1}: ${fps}` };
     try {
       sim = applyOps(sim, ops as unknown as Op[]).project;
     } catch (e) {

@@ -1,9 +1,11 @@
 // Formatos prontos ao criar um projeto: a pessoa escolhe para que rede é o vídeo (YouTube 16:9,
 // vídeo curto 9:16, quadrado, retrato) e a tela já vem no formato certo. "Pelo primeiro vídeo"
-// mantém o jeito antigo: o formato segue o primeiro vídeo importado.
+// mantém o jeito antigo: o tamanho segue o primeiro vídeo importado. O FPS (30 ou 60) é escolhido aqui
+// também, já marcado com o último usado, e fica travado até a exportação.
 
-import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { PROJECT_FORMATS } from '../core/model';
+import { type RefObject, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { PROJECT_FORMATS, PROJECT_FPS, type ProjectFps } from '../core/model';
+import { defaultFps, rememberFps } from './projectFps';
 import { createNew } from './projects';
 import { session, useSession } from './store';
 import { Icon, run } from './ui';
@@ -45,7 +47,7 @@ export function FormatChoices({ onPick }: { onPick: (f: (typeof PROJECT_FORMATS)
           <span className="hint">{f.id.replace('x', ':')}</span>
         </button>
       ))}
-      <button key="auto" className="fmt-card" title="O formato segue o primeiro vídeo que você importar (tamanho e quadros por segundo)." onClick={() => onPick(null)} data-testid="format-auto">
+      <button key="auto" className="fmt-card" title="O tamanho segue o primeiro vídeo que você importar." onClick={() => onPick(null)} data-testid="format-auto">
         <span className="fmt-box">{Icon.video}</span>
         <strong>Pelo primeiro vídeo</strong>
         <span className="hint">como vier</span>
@@ -65,10 +67,17 @@ export function NewProjectModal() {
     return () => el.close();
   }, [isOpen]);
   if (!isOpen) return null;
+  return <NewProjectDialog dialog={dialog} />;
+}
+
+/** O conteúdo da janela: o FPS (o último usado já vem marcado) e os formatos; clicar num formato cria o projeto. */
+function NewProjectDialog({ dialog }: { dialog: RefObject<HTMLDialogElement> }) {
+  const [fps, setFps] = useState<ProjectFps>(defaultFps);
   // O projeto novo nasce salvo em Documentos/Diretor/Projetos (o de agora é gravado antes).
   const create = (f: (typeof PROJECT_FORMATS)[number] | null) => {
+    rememberFps(fps);
     newProjectModal.set(false);
-    void createNew(f);
+    void createNew(f, fps);
   };
   return (
     <dialog
@@ -90,6 +99,17 @@ export function NewProjectModal() {
         </button>
       </div>
       <div className="fmt-modal-body">
+        <div className="fmt-fps" title="O vídeo sai neste FPS. Ele não muda sozinho: só você troca, na linha do tempo ou na tela Exportar.">
+          <span>Quadros por segundo</span>
+          <div className="seg" role="radiogroup" aria-label="Quadros por segundo">
+            {PROJECT_FPS.map((f) => (
+              <button key={f} className={fps === f ? 'on' : ''} role="radio" aria-checked={fps === f} onClick={() => setFps(f)} data-testid={`new-fps-${f}`}>
+                {f} FPS
+              </button>
+            ))}
+          </div>
+          <span className="hint">{fps === 60 ? 'Movimento mais liso' : 'O padrão das redes'}</span>
+        </div>
         <FormatChoices onPick={create} />
       </div>
     </dialog>
