@@ -1,5 +1,5 @@
-import { frameCount, type LoudnessMeasure, rangeFrameCount } from '../core/export';
-import { fitTransform } from '../core/exportSettings';
+import { type AudioFormat, frameCount, type LoudnessMeasure, loudnessToApply, rangeFrameCount, volumeTarget, type VolumeMode, volumeWarning } from '../core/export';
+import { type ExportContent, fitTransform } from '../core/exportSettings';
 import type { MediaItem, Project, VideoClip } from '../core/model';
 import { renderFrame, videosToShow } from '../core/render';
 import { VideoPool, preflight, seekExact } from './video';
@@ -12,8 +12,8 @@ import { fontsReady } from './fonts';
 export interface ExportProgress {
   frame: number;
   total: number;
-  /** Conferindo os vídeos, medindo o volume, gerando os quadros ou finalizando o MP4. */
-  phase?: 'checking' | 'measuring' | 'frames' | 'finishing';
+  /** Conferindo os vídeos, medindo o volume, gerando os quadros, finalizando o MP4 ou gravando o som (Só o áudio). */
+  phase?: 'checking' | 'measuring' | 'frames' | 'finishing' | 'audio';
 }
 
 /** O vídeo que sai (tela Exportar). Sem: o tamanho e o fps do projeto, em qualidade constante, como antes. */
@@ -24,8 +24,11 @@ export interface ExportOutput {
   videoBitrate: number;
   audioBitrate: number;
   quickSync: boolean;
-  /** Acertar o volume para −14 LUFS. */
-  loudness: boolean;
+  /** Volume: como está, Confortável (teto de −23 LUFS, só abaixa) ou o das redes (−14 LUFS). */
+  volume: VolumeMode;
+  /** Vídeo e áudio (padrão), só o vídeo (MP4 sem som) ou só o áudio (MP3 ou WAV). */
+  content?: ExportContent;
+  audioFormat?: AudioFormat;
 }
 
 export type ExportResult = {
@@ -98,30 +101,46 @@ export async function exportProject(
   const pool = new VideoPool(() => undefined, false, undefined, opts.cache?.resolve);
   const out = opts.output;
   const progress = opts.onProgress;
+  // Só o áudio: sem quadros (nem vídeos para abrir no Chromium, imagens ou fontes); o som sai direto no processo principal.
+  const audioOnly = out?.content === 'audio' && !opts.cache;
   try {
-    // Antes de pedir o arquivo de saída: todos os vídeos abrem? (Cancelar aqui não abre a janela de salvar.)
-    progress?.({ frame: 0, total: 1, phase: 'checking' });
-    const bad = await preflight(pool, project, me.abort.signal);
-    if (signal.cancelled) return cancelled;
-    if (bad.length) return { ok: false, error: `Não consegui abrir estes vídeos:\n${bad.join('\n')}` };
-    const badImages = await imagePool.ready(project, me.abort.signal);
-    if (signal.cancelled) return cancelled;
-    // As fontes embutidas prontas antes do primeiro quadro (o MP4 nunca sai com a fonte de reserva).
-    await fontsReady();
-    if (signal.cancelled) return cancelled;
-    if (badImages.length) return { ok: false, error: `Não consegui abrir estas imagens:\n${badImages.join('\n')}` };
+    if (!audioOnly) {
+      // Antes de pedir o arquivo de saída: todos os vídeos abrem? (Cancelar aqui não abre a janela de salvar.)
+      progress?.({ frame: 0, total: 1, phase: 'checking' });
+      const bad = await preflight(pool, project, me.abort.signal);
+      if (signal.cancelled) return cancelled;
+      if (bad.length) return { ok: false, error: `Não consegui abrir estes vídeos:\n${bad.join('\n')}` };
+      const badImages = await imagePool.ready(project, me.abort.signal);
+      if (signal.cancelled) return cancelled;
+      // As fontes embutidas prontas antes do primeiro quadro (o MP4 nunca sai com a fonte de reserva).
+      await fontsReady();
+      if (signal.cancelled) return cancelled;
+      if (badImages.length) return { ok: false, error: `Não consegui abrir estas imagens:\n${badImages.join('\n')}` };
+    }
     const fps = out?.fps ?? project.settings.fps;
-    // Volume das redes: mede o som antes (primeira passada) e a exportação aplica um ganho só.
+    // Volume (Confortável ou das redes): mede o som antes (primeira passada) e a exportação aplica um ganho só.
+    // Só o vídeo sai sem som: nada a medir.
+    const mode: VolumeMode = out && out.content !== 'video' ? out.volume : 'original';
+    const target = volumeTarget(mode);
     let loudness: LoudnessMeasure | null = null;
     let loudWarning: string | undefined;
-    if (out?.loudness) {
+    if (target !== null) {
       progress?.({ frame: 0, total: 1, phase: 'measuring' });
       me.scanId = ++scanSeq;
-      const r = await api.exportLoudness(me.scanId, project, fps);
+      const r = await api.exportLoudness(me.scanId, project, fps, target);
       me.scanId = null;
       if (signal.cancelled || 'cancelled' in r) return cancelled;
-      if ('error' in r) loudWarning = `${r.error} O vídeo saiu com o volume original.`;
-      else loudness = r.measure;
+      if ('error' in r) loudWarning = `${r.error} ${audioOnly ? 'O áudio' : 'O vídeo'} saiu com o volume original.`;
+      else {
+        // Confortável é um teto: som já abaixo dele sai como está (o chiado de fundo não sobe).
+        loudness = loudnessToApply(mode, r.measure);
+        loudWarning = volumeWarning(mode, r.measure, audioOnly);
+      }
+    }
+    if (audioOnly) {
+      const res = await encodeAudioOnly(project, me, opts, loudness);
+      if (res.ok && loudWarning) res.warning = [res.warning, loudWarning].filter(Boolean).join(' ');
+      return res;
     }
     const attempt = (quickSync: boolean) => renderAndEncode(project, pool, me, { ...opts, output: out ? { ...out, quickSync } : undefined }, loudness);
     let res = await attempt(!!out?.quickSync);
@@ -142,6 +161,50 @@ export async function exportProject(
   }
 }
 
+/**
+ * Só o áudio: o processo principal mistura o som (o mesmo motor da prévia) e o ffmpeg
+ * grava o MP3 ou o WAV; aqui só se espera o fim (ou se cancela).
+ */
+async function encodeAudioOnly(
+  project: Project,
+  me: { jobId: number | null; signal: { cancelled: boolean } },
+  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; output?: ExportOutput },
+  loudness: LoudnessMeasure | null,
+): Promise<ExportResult> {
+  const api = window.diretor!;
+  const signal = me.signal;
+  const cancelled: ExportResult = { ok: false, cancelled: true };
+  const out = opts.output!;
+  opts.onProgress?.({ frame: 0, total: 1, phase: 'audio' });
+  const started = await api.exportStart(project, opts.outPath, {
+    width: out.width,
+    height: out.height,
+    fps: out.fps,
+    videoBitrate: 0,
+    audioBitrate: out.audioBitrate,
+    quickSync: false,
+    loudness,
+    content: 'audio',
+    audioFormat: out.audioFormat ?? 'mp3',
+  });
+  if (!started) return cancelled;
+  if ('error' in started) return { ok: false, error: started.error };
+  const { jobId, outPath } = started;
+  me.jobId = jobId;
+  try {
+    if (signal.cancelled) {
+      await api.exportCancel(jobId);
+      return cancelled;
+    }
+    const res = await api.exportFinish(jobId);
+    if (res.ok) return { ok: true, outPath: res.outPath ?? outPath, warning: res.warning };
+    if (res.cancelled || signal.cancelled) return cancelled;
+    return { ok: false, error: res.error };
+  } finally {
+    me.jobId = null;
+  }
+}
+
 async function renderAndEncode(
   project: Project,
   pool: VideoPool,
@@ -157,7 +220,9 @@ async function renderAndEncode(
   const outW = out?.width ?? W;
   const outH = out?.height ?? H;
   const fps = out?.fps ?? project.settings.fps;
-  const encode = out ? { width: outW, height: outH, fps, videoBitrate: out.videoBitrate, audioBitrate: out.audioBitrate, quickSync: out.quickSync, loudness } : undefined;
+  const encode = out
+    ? { width: outW, height: outH, fps, videoBitrate: out.videoBitrate, audioBitrate: out.audioBitrate, quickSync: out.quickSync, loudness, content: out.content === 'video' ? ('video' as const) : ('both' as const) }
+    : undefined;
   const cache = opts.cache;
   const started = await api.exportStart(project, opts.outPath, encode, cache ? { key: cache.key, range: cache.range } : undefined);
   if (!started) return cancelled;

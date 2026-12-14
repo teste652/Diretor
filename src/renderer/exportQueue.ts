@@ -2,6 +2,7 @@
 // continua editando ou troca de tela. Cada item guarda uma cópia do projeto de quando
 // entrou na fila (mexer depois não muda o vídeo que já estava esperando).
 import { useSyncExternalStore } from 'react';
+import { VOLUME_MODES } from '../core/export';
 import { blendSpeed, DEFAULT_EXPORT_SETTINGS, type ExportSettings, type Platform } from '../core/exportSettings';
 import type { Project } from '../core/model';
 import { cancelExport, type ExportOutput, type ExportProgress, type ExportResult, exporterBusy, exportProject, isExporting } from './exporter';
@@ -48,7 +49,10 @@ const write = (key: string, value: string) => {
   }
 };
 
-/** Ajustes da tela, lembrados neste computador (o formato escolhido não: ele vem do projeto). */
+/**
+ * Ajustes da tela, lembrados neste computador. O formato escolhido não (ele vem do projeto), nem
+ * o "O que exportar": ele volta a Vídeo e áudio ao abrir o Diretor, para um MP3 esquecido não virar o vídeo do dia seguinte.
+ */
 export interface ExportPrefs extends ExportSettings {
   /** Pasta dos vídeos ("" = a padrão, Vídeos\Diretor). */
   dir: string;
@@ -62,7 +66,10 @@ function loadPrefs(): ExportPrefs {
     if (saved && typeof saved === 'object') {
       if (['alta', 'media', 'leve'].includes(saved.quality)) base.quality = saved.quality;
       if (typeof saved.quickSync === 'boolean') base.quickSync = saved.quickSync;
-      if (typeof saved.loudness === 'boolean') base.loudness = saved.loudness;
+      if (VOLUME_MODES.includes(saved.volume)) base.volume = saved.volume;
+      // Antes era só ligado ou desligado (ligado era −14 LUFS e o padrão): desligado continua como está; ligado vira o Confortável.
+      else if (saved.loudness === false) base.volume = 'original';
+      if (['mp3', 'wav'].includes(saved.audioFormat)) base.audioFormat = saved.audioFormat;
       if (typeof saved.dir === 'string') base.dir = saved.dir;
       if (['tiktok', 'reels', 'shorts'].includes(saved.platform)) base.platform = saved.platform;
       for (const k of ['width', 'height', 'fps'] as const) if (Number.isFinite(saved[k]) && saved[k] >= 0) base[k] = saved[k];
@@ -95,8 +102,8 @@ export const exportQueue = {
   prefs: (): ExportPrefs => prefs,
   setPrefs(next: Partial<ExportPrefs>): void {
     prefs = { ...prefs, ...next };
-    // O formato não fica guardado (cada projeto abre no formato dele); o resto sim.
-    const { preset: _preset, ...keep } = prefs;
+    // O formato e o "O que exportar" não ficam guardados (cada projeto abre no formato dele); o resto sim.
+    const { preset: _preset, content: _content, ...keep } = prefs;
     write(SETTINGS_KEY, JSON.stringify(keep));
     emit();
   },
