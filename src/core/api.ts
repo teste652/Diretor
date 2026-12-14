@@ -6,6 +6,7 @@ import { ANIMATION_PRESETS } from './operations';
 import { propDef, propsForKind } from './properties';
 import { LOOKS } from './color/looks';
 import type { EditorSession, Proposal, ProposeInput } from './session';
+import { coverageWarnings } from './coverage';
 
 export type BridgeMethod = 'status' | 'get_context' | 'propose_edit' | 'get_proposal' | 'cancel_proposal';
 
@@ -35,6 +36,8 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
     if (c.kind === 'video' && c.transitionOut) out.transitionOut = c.transitionOut;
     // Quadro parado: mostra sempre o quadro `in`, sem som.
     if (c.kind === 'video' && c.freeze) out.freeze = true;
+    // Na frente das imagens (sem isto, a faixa Vídeo fica por baixo da Gráficos).
+    if (c.kind === 'video' && c.front) out.front = true;
   } else if (c.kind === 'title' || c.kind === 'caption') {
     out.text = c.text;
     if (!economy) out.style = c.style;
@@ -50,6 +53,8 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
     if (c.kind === 'title' && c.anchor) out.anchor = c.anchor;
   } else if (c.kind === 'image') {
     out.media = c.mediaId;
+    // Encaixe no quadro (sem o campo: original).
+    if (c.fit) out.fit = c.fit;
     if (c.solid) out.solid = c.solid;
   } else if (c.kind === 'shape') {
     out.shape = c.shape;
@@ -113,6 +118,9 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
   };
   if (s.selection.keyframe) ctx.selectedKeyframe = s.selection.keyframe;
   if (notes) ctx.userNotes = notes;
+  // Vídeo escondido atrás de imagens e faixa preta na borda: o que a IA precisa saber antes de mexer.
+  const warnings = coverageWarnings(p);
+  if (warnings.length) ctx.warnings = warnings;
   const inc = new Set(params.include ?? []);
   if (inc.has('timeline')) {
     const rg = params.range;

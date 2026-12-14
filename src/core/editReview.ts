@@ -11,6 +11,7 @@
 import { propScale } from './frameCheck';
 import { type Clip, type Project, type VideoClip } from './model';
 import { propDef } from './properties';
+import { type CoverageOptions, coverageIssues } from './coverage';
 
 export type MomentKind = 'corte' | 'transicao' | 'texto' | 'grafico' | 'zoom' | 'motion' | 'som' | 'cor';
 
@@ -19,7 +20,8 @@ export interface Moment {
   kinds: MomentKind[];
 }
 
-export type IssueKind = 'parado' | 'repetido' | 'ritmo' | 'transicoes' | 'cor' | 'vazio';
+/** `coberto` (vídeo escondido atrás de imagens) e `borda` (faixa preta na borda) vêm de src/core/coverage.ts. */
+export type IssueKind = 'parado' | 'repetido' | 'ritmo' | 'transicoes' | 'cor' | 'vazio' | 'coberto' | 'borda';
 
 export interface ReviewIssue {
   kind: IssueKind;
@@ -48,6 +50,8 @@ export interface ReviewOptions {
   /** Maior trecho sem nada mudando (s). Padrão 5 (a regra de 3 a 5 s). */
   maxStill?: number;
   reference?: ReferenceTarget;
+  /** Confere também vídeo coberto e borda preta (src/core/coverage.ts), com esta transparência das imagens. */
+  coverage?: CoverageOptions;
   /**
    * A cena é um plano só, de propósito (sem cortes): o ritmo vem do movimento dentro dela. Sem o campo, vale quando
    * não há cortes e algo se move continuamente na maior parte do vídeo. Com true, a comparação de cortes com a
@@ -342,11 +346,14 @@ export function reviewEdit(p: Project, opts: ReviewOptions = {}): ReviewResult {
       });
   }
 
+  // Vídeo escondido atrás de imagens e faixa preta na borda (a cobertura do quadro).
+  if (opts.coverage) issues.push(...coverageIssues(p, opts.coverage));
+
   // Quadros para conferir: o meio dos piores trechos; sem problema, quatro tempos espalhados.
   const spots = issues.filter((x) => x.start !== undefined && x.end !== undefined).map((x) => r2((x.start! + x.end!) / 2));
   const checkTimes = [...new Set(spots.length ? spots : [0.15, 0.4, 0.65, 0.9].map((k) => r2(k * duration)))].slice(0, 4).sort((a, b) => a - b);
 
-  const penalty = issues.reduce((a, x) => a + (x.kind === 'parado' ? 15 : x.kind === 'repetido' ? 6 : 10), 0);
+  const penalty = issues.reduce((a, x) => a + (x.kind === 'parado' || x.kind === 'coberto' ? 15 : x.kind === 'repetido' || x.kind === 'borda' ? 6 : 10), 0);
   return {
     ok: issues.length === 0,
     score: Math.max(0, 100 - penalty),
