@@ -293,7 +293,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     };
     if (c.kind === 'image') {
       const m = media.get(c.mediaId);
-      return { ...base, m: m ? [m.path, m.width, m.height] : null, ...(c.solid ? { solid: c.solid } : {}) };
+      // O encaixe (Preencher, Ajustar) muda o tamanho da imagem no quadro.
+      return { ...base, m: m ? [m.path, m.width, m.height] : null, ...(c.fit ? { fit: c.fit } : {}), ...(c.solid ? { solid: c.solid } : {}) };
     }
     if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.solid ? { solid: c.solid } : {}) };
     if (c.kind === 'camera') return base;
@@ -306,6 +307,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       if (tr) Object.assign(col, { tr });
       // O quadro parado mostra sempre o mesmo quadro (e não tem som).
       if (c.kind === 'video' && c.freeze) Object.assign(col, { fz: 1 });
+      // Na frente das imagens: muda a ordem de desenho.
+      if (c.kind === 'video' && c.front) Object.assign(col, { fr: 1 });
       // A velocidade muda que quadro (e que som) aparece em cada instante do trecho.
       if (c.speed && c.speed !== 1) Object.assign(col, { sp: c.speed });
       return { ...base, in: r6(c.in), m: m ? [m.path, r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };

@@ -33,6 +33,9 @@ import {
   type LutItem,
   curveOk,
   type ImageClip,
+  type ImageFit,
+  IMAGE_FITS,
+  defaultImageFit,
   type ShapeClip,
   type CameraClip,
   type Layer3DClip,
@@ -129,6 +132,10 @@ export type ClipChanges = {
   counter?: { decimals?: number } | null;
   /** Título: a Posição X é a borda esquerda ou direita do texto (null: o meio). */
   anchor?: TextAnchor | null;
+  /** Imagem: encaixe no quadro (Preencher, Ajustar ou Original). */
+  fit?: ImageFit;
+  /** Vídeo: na frente das imagens e formas (false volta para trás delas). */
+  front?: boolean;
 };
 
 export type AnimationPreset =
@@ -320,6 +327,10 @@ export type NewClipSpec = {
   /** Título: contador (o # do texto vira o número da prop `count`) e a âncora da Posição X. */
   counter?: { decimals?: number };
   anchor?: TextAnchor;
+  /** Imagem: encaixe no quadro. Sem ele, Preencher quando a proporção bate com a do quadro; senão, Original. */
+  fit?: ImageFit;
+  /** Vídeo: na frente das imagens e formas. */
+  front?: boolean;
 };
 
 export type TrimEdge = 'start' | 'end';
@@ -469,10 +480,10 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'emphasis', 'emoji', 'counter', 'anchor'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'counter', 'anchor'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'emphasis', 'emoji', 'counter', 'anchor'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front'];
 const MASK_KEYS = ['shape', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur'];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side'];
@@ -659,6 +670,18 @@ function validateMask(kind: ClipKind, v: unknown, push: (code: OpError['code'], 
 }
 
 /** threeD, parentId e solid de um clipe novo ou mudado (`c` é o clipe; num clipe novo, o tipo e o id dele). */
+/** O encaixe da imagem (fit) e o vídeo na frente das imagens (front). */
+function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+  if (f.fit !== undefined) {
+    if (kind !== 'image') push('invalid_param', 'fit vale só para imagem.');
+    else if (!IMAGE_FITS.includes(f.fit as ImageFit)) push('invalid_param', `fit: ${IMAGE_FITS.join(', ')} (fill = preenche o quadro todo, fit = inteira dentro do quadro, original = no tamanho do arquivo).`);
+  }
+  if (f.front !== undefined) {
+    if (kind !== 'video') push('invalid_param', 'front vale só para vídeo (o vídeo na frente das imagens e formas).');
+    else if (typeof f.front !== 'boolean') push('invalid_param', 'front deve ser true ou false.');
+  }
+}
+
 function validate3dFields(
   p: Project,
   c: { id?: string; kind: ClipKind },
@@ -785,6 +808,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       validateCaptionExtras(c.kind, c, push);
       validateTitleExtras(c.kind, c, push);
+      validateLayerOrder(c.kind, c, push);
       break;
     }
     case 'updateClip': {
@@ -845,6 +869,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       validateCaptionExtras(c.kind, ch, push);
       validateTitleExtras(c.kind, ch, push);
+      validateLayerOrder(c.kind, ch, push);
       if (o.ripple !== undefined && typeof o.ripple !== 'boolean') push('invalid_param', 'ripple deve ser true ou false.');
       if (!e.length) {
         const locked = lockedTrackError(p, speedRippleOps(p, o));
@@ -1897,6 +1922,8 @@ function applyPrimitive(p: Project, o: Op): void {
       const dur = () => round(s.duration ?? defaultLayerDuration(p, s.kind, base.start));
       if (s.kind === 'image') {
         const m = p.media.find((x) => x.id === s.mediaId)!;
+        // Sem encaixe pedido: Preencher quando a proporção bate com a do quadro (sem borda preta); senão, Original.
+        const fit = s.fit ?? defaultImageFit(p, m);
         clip = {
           ...base,
           kind: 'image',
@@ -1904,6 +1931,7 @@ function applyPrimitive(p: Project, o: Op): void {
           duration: dur(),
           mediaId: m.id,
           ...l3d,
+          ...(fit !== 'original' ? { fit } : {}),
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
         } satisfies ImageClip;
       } else if (s.kind === 'shape') {
@@ -1934,7 +1962,7 @@ function applyPrimitive(p: Project, o: Op): void {
           fadeOut: 0,
           ...(sp !== 1 ? { speed: sp } : {}),
         };
-        clip = s.kind === 'video' ? ({ ...mc, kind: 'video', ...l3d } satisfies VideoClip) : ({ ...mc, kind: 'audio' } satisfies AudioClip);
+        clip = s.kind === 'video' ? ({ ...mc, kind: 'video', ...l3d, ...(s.front ? { front: true } : {}) } satisfies VideoClip) : ({ ...mc, kind: 'audio' } satisfies AudioClip);
       } else if (s.kind === 'title') {
         clip = {
           ...base,
@@ -1996,6 +2024,14 @@ function applyPrimitive(p: Project, o: Op): void {
       if (s.name !== undefined) c.name = s.name;
       if (s.start !== undefined) c.start = round(s.start);
       c.duration = newDur;
+      if (c.kind === 'image' && s.fit !== undefined) {
+        if (s.fit === 'original') delete c.fit;
+        else c.fit = s.fit;
+      }
+      if (c.kind === 'video' && s.front !== undefined) {
+        if (s.front) c.front = true;
+        else delete c.front;
+      }
       if (isMediaClip(c)) {
         if (newIn !== undefined) c.in = newIn;
         if (s.muted !== undefined) c.muted = s.muted;

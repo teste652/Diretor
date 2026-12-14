@@ -190,3 +190,19 @@
   background: var(--timeline-selection);
   clip-path: polygon(0 0, 100% 0, 100% 57%, 50% 100%, 0 57%);
 }
+
+/* Vídeo coberto: o trecho em que imagens ou formas da faixa Gráficos escondem o vídeo inteiro fica listrado em âmbar. */
+.timeline .clip .covered-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-top: 2px solid #f0b44c;
+  background: repeating-linear-gradient(135deg, #f0b44c55 0 5px, transparent 5px 11px);
+}
+
+.timeline .clip .d3.cov {
+  background: #f0b44c;
+  color: #2a1d05;
+}

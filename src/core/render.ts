@@ -1,7 +1,7 @@
 // Composição de um quadro. É o MESMO código na prévia e na exportação: o que
 // você vê é o que vai para o MP4 (enquadramento, tempo, legendas e animação).
 
-import { type CaptionClip, type Clip, counterText, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
+import { type CaptionClip, type Clip, counterText, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
 import { evalClipProp, flatTurn } from './properties';
 import { hasColor } from './color/grade';
 import { type Layer, layersAt, type TransitionSpan, videosAt } from './transitions';
@@ -116,9 +116,14 @@ export function visibleClipsAt(p: Project, t: number): VisualClip[] {
   return out;
 }
 
-/** Tamanho em que a imagem entra no quadro: o natural, ou encolhida para caber se for maior que o quadro. */
-export function imageFit(p: Project, f: { width: number; height: number }): { w: number; h: number } {
-  const k = Math.min(1, p.settings.width / f.width, p.settings.height / f.height);
+/**
+ * Tamanho em que a imagem entra no quadro (sem a escala animável), pelo encaixe dela: Preencher cobre o quadro todo
+ * (o que sobra fica fora), Ajustar fica inteira dentro dele (ampliando se for pequena) e Original fica no tamanho do
+ * arquivo, só encolhendo se for maior que o quadro (o padrão de sempre).
+ */
+export function imageFit(p: Project, f: { width: number; height: number }, fit: ImageFit = 'original'): { w: number; h: number } {
+  const { width: W, height: H } = p.settings;
+  const k = fit === 'fill' ? Math.max(W / f.width, H / f.height) : fit === 'fit' ? Math.min(W / f.width, H / f.height) : Math.min(1, W / f.width, H / f.height);
   return { w: f.width * k, h: f.height * k };
 }
 
@@ -157,7 +162,7 @@ export function unturn(x: number, y: number, cx: number, cy: number, deg: number
 }
 
 export function imageRect(p: Project, c: ImageClip, f: { width: number; height: number }, t: number, drag?: RenderOptions['dragOffset']) {
-  const fit = imageFit(p, f);
+  const fit = imageFit(p, f, c.fit);
   return boxRect(p, c, fit.w, fit.h, t, drag);
 }
 
@@ -271,7 +276,7 @@ export function planeRect(
   if (c.kind === 'video' || c.kind === 'image') {
     const f = c.kind === 'video' ? opts.getVideoFrame(c) : opts.getImage?.(c);
     if (!f || !f.width || !f.height) return null;
-    const fit = c.kind === 'video' ? videoFit(p, f) : imageFit(p, f);
+    const fit = c.kind === 'video' ? videoFit(p, f) : imageFit(p, f, c.fit);
     const r = c.kind === 'video' ? videoRect(p, c, f, t, opts.dragOffset) : imageRect(p, c, f, t, opts.dragOffset);
     return { x: r.x, y: r.y, w: r.w, h: r.h, pw: fit.w, ph: fit.h };
   }
@@ -414,7 +419,7 @@ export function sceneSource(p: Project, t: number, opts: RenderOptions, k: numbe
   return (c) => {
     if (c.kind === 'image') {
       const f = opts.getImage?.(c) ?? null;
-      return f && f.width && f.height ? maskedSource(c, f, imageFit(p, f), t) : f;
+      return f && f.width && f.height ? maskedSource(c, f, imageFit(p, f, c.fit), t) : f;
     }
     const f = opts.getVideoFrame(c);
     if (!f || !f.width || !f.height) return null;
@@ -794,7 +799,7 @@ export function planeSize(
   }
   if (c.kind === 'image') {
     const f = images?.(c);
-    return f && f.width && f.height ? imageFit(p, f) : null;
+    return f && f.width && f.height ? imageFit(p, f, c.fit) : null;
   }
   if (c.kind === 'shape') return { w: c.shape.width, h: c.shape.height };
   const L = layoutText(ctx, p, c, t);

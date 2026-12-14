@@ -428,7 +428,7 @@ class Scene3DPass {
     if (c.kind === 'video' || c.kind === 'image') {
       const f = source(c);
       if (!f || !f.width || !f.height) return null;
-      const fit = c.kind === 'video' ? videoFit(sceneProject(scene), f) : imageFit(sceneProject(scene), f);
+      const fit = c.kind === 'video' ? videoFit(sceneProject(scene), f) : imageFit(sceneProject(scene), f, c.fit);
       const front = this.texturedPlane(e, `${c.kind}`, f.image as TexImageSource, fit.w, fit.h);
       // Imagem com volume: a lateral e o verso; a frente só de um lado (de costas aparece o verso, atrás da espessura).
       const solid = c.kind === 'image' && c.solid && c.solid.depth > 0 ? c.solid : null;

@@ -5748,6 +5748,117 @@ dropIfOk(pedacos, pedOk);
   });
 }
 
+// ---------- Vídeo coberto e encaixe da imagem: aviso no clipe, Na frente, Preencher e o que a IA vê ----------
+{
+  const antes = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath }));
+  // Um vídeo azul liso e uma imagem vermelha de 512x288: a proporção do quadro 640x360, só que um pouco menor (no tamanho original sobra uma moldura preta; uma figura pequena no meio do preto não conta como borda).
+  const blueMp4 = join(out, 'coberto azul.mp4');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x1030e0:s=640x360:r=30:d=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', blueMp4]);
+  const redJpg = join(out, 'fundo vermelho.jpg');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0xe01010:s=512x288', '-frames:v', '1', '-q:v', '2', redJpg]);
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 640, height: 360, fps: 30 };
+    d.session.load(p, null);
+    d.playback.seek(0);
+  });
+  await ev((f) => window.__diretor.importPaths(f), [blueMp4, redJpg]);
+  const ids = await ev(() => {
+    const s = window.__diretor.session;
+    const v = s.project.clips.find((c) => c.kind === 'video');
+    const img = s.project.clips.find((c) => c.kind === 'image');
+    // A imagem fica do tamanho do vídeo (3 s), por cima dele.
+    if (img) s.dispatch([{ op: 'updateClip', clipId: img.id, set: { duration: 3 } }]);
+    return { v: v?.id, img: img?.id, fit: img?.fit, size: `${s.project.settings.width}x${s.project.settings.height}` };
+  });
+  // A cor de um ponto da prévia parada (x, y em fração do quadro).
+  const rgbAt = (fx, fy) =>
+    ev(([x, y]) => {
+      const cv = document.querySelector('[data-testid=preview-canvas]');
+      const o = document.createElement('canvas');
+      o.width = cv.width;
+      o.height = cv.height;
+      const g = o.getContext('2d');
+      g.drawImage(cv, 0, 0);
+      const d = g.getImageData(Math.floor(cv.width * x), Math.floor(cv.height * y), 1, 1).data;
+      return [d[0], d[1], d[2]];
+    }, [fx, fy]);
+  const isRed = ([r, g, b]) => r > 170 && g < 80 && b < 80;
+  const isBlue = ([r, g, b]) => b > 150 && r < 90;
+  const isBlack = ([r, g, b]) => r < 30 && g < 30 && b < 30;
+  await ev(() => window.__diretor.playback.seek(1));
+  await settled();
+  const tagShown = await page
+    .waitForSelector(`[data-clip="${ids.v}"] [data-testid=clip-covered-tag]`, { timeout: 8000 })
+    .then(() => true)
+    .catch(() => false);
+  const zones = await page.locator(`[data-clip="${ids.v}"] [data-testid=covered-zone]`).count();
+  const coveredPx = await rgbAt(0.5, 0.5);
+  const ctxCovered = await tool('get_context');
+  const warnV = (ctxCovered.warnings ?? []).find((w) => w.kind === 'videoCoberto');
+  await page.locator(`[data-clip="${ids.v}"]`).scrollIntoViewIfNeeded().catch(() => undefined);
+  await shot('video-coberto-1-aviso-no-clipe');
+  check(
+    'imagem nova com a proporção do quadro entra preenchendo; a de tela cheia esconde o vídeo e o clipe avisa "coberto" (e a IA também)',
+    ids.fit === 'fill' && tagShown && zones >= 1 && isRed(coveredPx) && warnV?.clipId === ids.v && warnV?.by?.includes(ids.img) && /"front":true/.test(warnV?.fix ?? ''),
+    JSON.stringify({ ids, tagShown, zones, coveredPx, warnV: warnV && { clipId: warnV.clipId, by: warnV.by } }),
+  );
+
+  // Escolher o vídeo: Propriedades avisa e "Na frente" põe o vídeo por cima das imagens (um passo de desfazer).
+  await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), ids.v);
+  const warnShown = await page.waitForSelector('[data-testid=video-covered-warn]', { timeout: 5000 }).then(() => true).catch(() => false);
+  await page.click('[data-testid=video-order-front]');
+  await settled();
+  const front = await ev((id) => ({ front: window.__diretor.session.project.clips.find((c) => c.id === id)?.front, label: window.__diretor.session.past.at(-1)?.label }), ids.v);
+  const frontPx = await rgbAt(0.5, 0.5);
+  const tagGone = await page
+    .waitForSelector(`[data-clip="${ids.v}"] [data-testid=clip-covered-tag]`, { state: 'detached', timeout: 8000 })
+    .then(() => true)
+    .catch(() => false);
+  await shot('video-coberto-2-na-frente');
+  check(
+    'Propriedades do vídeo avisa que ele está coberto; "Na frente" desenha o vídeo por cima da imagem e o aviso some',
+    warnShown && front.front === true && front.label === 'Vídeo na frente das imagens' && isBlue(frontPx) && tagGone,
+    JSON.stringify({ warnShown, front, frontPx, tagGone }),
+  );
+
+  // Encaixe da imagem: sem o vídeo, Original deixa a imagem pequena com borda preta (a IA é avisada); Preencher cobre o quadro.
+  await ev((id) => {
+    const s = window.__diretor.session;
+    s.dispatch([{ op: 'updateTrack', trackId: s.project.tracks.find((t) => t.kind === 'video').id, set: { hidden: true } }], 'Esconder vídeo');
+    s.setSelection({ clipIds: [id] });
+  }, ids.img);
+  await page.waitForSelector('[data-testid=image-fit-original]', { timeout: 5000 });
+  await page.click('[data-testid=image-fit-original]');
+  await settled();
+  const small = await ev((id) => ({ fit: window.__diretor.session.project.clips.find((c) => c.id === id)?.fit ?? 'original', warn: !!document.querySelector('[data-testid=image-fit-warn]') }), ids.img);
+  const smallCorner = await rgbAt(0.03, 0.03);
+  const smallMiddle = await rgbAt(0.5, 0.5);
+  const ctxBorder = await tool('get_context');
+  const warnB = (ctxBorder.warnings ?? []).find((w) => w.kind === 'bordaPreta');
+  await shot('video-coberto-3-imagem-original');
+  await page.click('[data-testid=image-fit-fill]');
+  await settled();
+  const fillCorner = await rgbAt(0.03, 0.03);
+  const ctxFilled = await tool('get_context');
+  check(
+    'Encaixe Original deixa borda preta (Propriedades e a IA avisam); Preencher cobre o quadro todo',
+    small.fit === 'original' && small.warn && isBlack(smallCorner) && isRed(smallMiddle) && warnB?.edges?.length === 4 && /"fit":"fill"/.test(warnB?.fix ?? '') &&
+      isRed(fillCorner) && !(ctxFilled.warnings ?? []).some((w) => w.kind === 'bordaPreta'),
+    JSON.stringify({ small, smallCorner, smallMiddle, warnB: warnB && { edges: warnB.edges, clipIds: warnB.clipIds }, fillCorner, after: ctxFilled.warnings }),
+  );
+
+  // Volta o projeto de antes (o último teste exporta ele).
+  await ev(({ project, path }) => {
+    window.__diretor.session.load(project, path);
+    window.__diretor.session.dirty = false;
+  }, antes);
+}
+
 // ---------- Tela Projetos: lista com miniatura, busca, abrir, renomear, duplicar e tirar da lista ----------
 {
   const keep = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath }));
