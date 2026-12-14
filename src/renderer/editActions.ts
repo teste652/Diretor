@@ -190,3 +190,20 @@ export function clearSelectionAndMarks(): void {
 export function zoomTimeline(how: 'in' | 'out' | 'fit'): void {
   window.dispatchEvent(new CustomEvent('diretor:zoom', { detail: how }));
 }
+
+/**
+ * Põe o vídeo na frente das imagens e formas (ou de volta atrás delas): o clicado e, se ele está entre os escolhidos,
+ * os outros vídeos escolhidos também. Um passo de desfazer.
+ */
+export function setVideosFront(clipId: string, front: boolean): boolean {
+  const ids = session.selection.clipIds.includes(clipId) ? session.selection.clipIds : [clipId];
+  const ops: Op[] = [];
+  for (const id of ids) {
+    const c = view().clips.find((x) => x.id === id);
+    if (c?.kind === 'video' && !!c.front !== front) ops.push({ op: 'updateClip', clipId: id, set: { front } });
+  }
+  if (!ops.length) return false;
+  const ok = run(ops, front ? 'Vídeo na frente das imagens' : 'Vídeo atrás das imagens');
+  if (ok && front) showToast('O vídeo agora fica na frente das imagens e formas (os títulos e as legendas continuam por cima).');
+  return ok;
+}
