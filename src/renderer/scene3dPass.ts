@@ -5,6 +5,9 @@
 // imagem transparente do tamanho do quadro, que entra na ordem das camadas.
 //
 // - vídeo e imagem: um plano com o quadro (já com a cor do clipe) como textura;
+// - imagem com volume: o mesmo plano na frente, a imagem espelhada atrás e, entre
+//   os dois, a lateral no contorno da parte visível (src/core/alphaOutline.ts),
+//   com a cor da beirada (ou a escolhida) e luz: um logo vira uma peça recortada;
 // - título plano: o mesmo desenho do canvas comum (drawText) como textura;
 // - texto 3D e forma 3D: o contorno com volume (ExtrudeGeometry), com material
 //   fosco, brilho ou metal e uma luz de estúdio (RoomEnvironment);
@@ -14,7 +17,8 @@
 // Editar: ligar o 3D não muda a imagem.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { ImageClip, Layer3DClip, Material3D, ShapeClip, TitleClip, VideoClip } from '../core/model';
+import { bleedColors, type Loop, sideWalls, traceAlpha } from '../core/alphaOutline';
+import type { ImageClip, Layer3DClip, Material3D, ShapeClip, Solid3D, TitleClip, VideoClip } from '../core/model';
 import { drawText, imageFit, layoutText, type VideoFrame, videoFit } from '../core/render';
 import { type Camera3D, project, type Scene3D, apply } from '../core/scene3d';
 import { textShapes } from './fonts3d';
@@ -40,9 +44,29 @@ export interface View3D {
   background?: number;
 }
 
+/** O contorno da parte visível de uma imagem e a cor da beirada espalhada (a textura da lateral). */
+interface Outline {
+  id: number;
+  loops: Loop[];
+  side: OffscreenCanvas;
+  /** Impressão digital do alfa lido (imagem recortada pela máscara: refaz só quando muda). */
+  hash: number;
+}
+
+/** O volume de uma imagem 3D: a lateral e a imagem espelhada atrás. */
+interface Body {
+  key: string;
+  walls: THREE.Mesh;
+  back: THREE.Mesh;
+  sideTex: THREE.Texture | null;
+  outline: Outline;
+}
+
 interface Entry {
   group: THREE.Group;
   mesh: THREE.Mesh | null;
+  /** Imagem com volume: a lateral e o verso. */
+  body: Body | null;
   /** O que a geometria representa: mudou, refaz. */
   key: string;
   tex: THREE.Texture | null;
@@ -54,6 +78,53 @@ interface Entry {
 }
 
 const MAX_ENTRIES = 48;
+
+/** Lado maior da imagem lida para achar o contorno: a do arquivo (uma vez só) e a recortada pela máscara (a cada mudança). */
+const OUTLINE_SIZE = 768;
+const OUTLINE_SIZE_MASKED = 256;
+/** Contornos já lidos, por arquivo de imagem. */
+const outlines = new Map<string, Outline>();
+let outlineSeq = 0;
+
+/** Lê o alfa e as cores da imagem num tamanho pequeno e acha o contorno (null: não deu para ler). */
+function readOutline(image: TexImageSource | OffscreenCanvas, w: number, h: number, maxSide: number, reuse?: Outline | null): Outline | null {
+  const k = Math.min(1, maxSide / Math.max(w, h));
+  const tw = Math.max(1, Math.round(w * k));
+  const th = Math.max(1, Math.round(h * k));
+  try {
+    const cv = new OffscreenCanvas(tw, th);
+    const g = cv.getContext('2d', { willReadFrequently: true })!;
+    g.drawImage(image as CanvasImageSource, 0, 0, tw, th);
+    const data = g.getImageData(0, 0, tw, th);
+    const alpha = new Uint8Array(tw * th);
+    let hash = 2166136261 ^ tw ^ (th << 16);
+    for (let i = 0; i < alpha.length; i++) {
+      alpha[i] = data.data[i * 4 + 3];
+      hash = Math.imul(hash ^ alpha[i], 16777619);
+    }
+    if (reuse && reuse.hash === hash && reuse.side.width === tw && reuse.side.height === th) return reuse;
+    const loops = traceAlpha(alpha, tw, th);
+    bleedColors(data.data, tw, th);
+    g.putImageData(data, 0, 0);
+    return { id: ++outlineSeq, loops, side: cv, hash };
+  } catch (e) {
+    console.warn('Contorno da imagem 3D não saiu:', e);
+    return null;
+  }
+}
+
+/** O quanto a camada encara a câmera (1 = de frente ou de costas, 0 = de lado), pelo eixo Z das duas matrizes. */
+function facing(world: number[], camWorld: number[]): number {
+  const n = Math.hypot(world[8], world[9], world[10]) || 1;
+  const c = Math.hypot(camWorld[8], camWorld[9], camWorld[10]) || 1;
+  return Math.min(1, Math.abs((world[8] * camWorld[8] + world[9] * camWorld[9] + world[10] * camWorld[10]) / (n * c)));
+}
+
+/** A frente e o verso da imagem com volume escurecem um pouco quando ela vira de lado (de frente, a cor exata). */
+const FACE_SHADE = 0.3;
+
+/** Quanto a lateral automática escurece a cor da frente (ou da beirada da imagem). */
+const sideShade = (m: Material3D) => (m === 'metal' ? 0.8 : 0.62);
 
 const MATERIAL: Record<Material3D, { roughness: number; metalness: number; clearcoat?: number }> = {
   fosco: { roughness: 0.85, metalness: 0 },
@@ -136,7 +207,80 @@ class Scene3DPass {
       if (e.mesh.geometry !== this.plane) e.mesh.geometry.dispose();
       for (const m of [e.mesh.material].flat()) m.dispose();
     }
+    this.setBody(e, null);
     e.tex?.dispose();
+  }
+
+  /** Troca o volume da imagem (null tira), liberando o antigo. */
+  private setBody(e: Entry, b: Body | null): void {
+    const old = e.body;
+    if (old === b) return;
+    if (old) {
+      e.group.remove(old.walls, old.back);
+      old.walls.geometry.dispose();
+      for (const m of [old.walls.material, old.back.material].flat()) m.dispose();
+      old.sideTex?.dispose();
+    }
+    e.body = b;
+    if (b) e.group.add(b.walls, b.back);
+  }
+
+  /** O contorno da imagem: o do arquivo é lido uma vez; o recortado pela máscara, de novo só quando o recorte muda. */
+  private outlineFor(e: Entry, image: TexImageSource | OffscreenCanvas): Outline | null {
+    const { w, h } = sourceSize(image);
+    if (!w || !h) return null;
+    if (typeof HTMLImageElement !== 'undefined' && image instanceof HTMLImageElement) {
+      const key = `${image.src}|${w}x${h}`;
+      let o = outlines.get(key);
+      if (!o) {
+        const read = readOutline(image, w, h, OUTLINE_SIZE);
+        if (!read) return null;
+        o = read;
+        if (outlines.size >= 24) outlines.delete(outlines.keys().next().value!);
+        outlines.set(key, o);
+      }
+      return o;
+    }
+    return readOutline(image, w, h, OUTLINE_SIZE_MASKED, e.body?.outline);
+  }
+
+  /** O volume de uma imagem 3D de `fit.w`×`fit.h` px (null: a imagem não tem parte visível). */
+  private imageBody(e: Entry, image: TexImageSource | OffscreenCanvas, fit: { w: number; h: number }, solid: Solid3D): Body | null {
+    const outline = this.outlineFor(e, image);
+    if (!outline || !outline.loops.length) return null;
+    const key = JSON.stringify([outline.id, fit.w, fit.h, solid.depth, solid.material, solid.side ?? '']);
+    let b = e.body;
+    if (!b || b.key !== key) {
+      const m = sideWalls(outline.loops, fit.w, fit.h, solid.depth);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(m.position, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(m.uv, 2));
+      let sideTex: THREE.Texture | null = null;
+      if (!solid.side) {
+        sideTex = new THREE.Texture(outline.side as never);
+        sideTex.colorSpace = THREE.SRGBColorSpace;
+        sideTex.generateMipmaps = false;
+        sideTex.minFilter = THREE.LinearFilter;
+        sideTex.magFilter = THREE.LinearFilter;
+        sideTex.needsUpdate = true;
+      }
+      // A lateral: a cor escolhida, ou a da beirada da imagem um pouco mais escura (como a do texto 3D).
+      const mat = solid.side ? this.lit(new THREE.Color(solid.side), solid.material) : this.lit(new THREE.Color(1, 1, 1).multiplyScalar(sideShade(solid.material)), solid.material, sideTex);
+      const walls = new THREE.Mesh(geo, mat);
+      const back = new THREE.Mesh(this.plane, new THREE.MeshBasicMaterial({ map: e.tex, side: THREE.BackSide, transparent: true }));
+      b = { key, walls, back, sideTex, outline };
+      this.setBody(e, b);
+    }
+    // O verso é a mesma imagem (a textura pode ter sido trocada por outra de outro tamanho), atrás da espessura.
+    const backMat = b.back.material as THREE.MeshBasicMaterial;
+    if (backMat.map !== e.tex) {
+      backMat.map = e.tex;
+      backMat.needsUpdate = true;
+    }
+    b.back.scale.set(fit.w, fit.h, 1);
+    b.back.position.z = -solid.depth;
+    return b;
   }
 
   private entry(id: string): Entry {
@@ -145,7 +289,7 @@ class Scene3DPass {
       const group = new THREE.Group();
       group.matrixAutoUpdate = false;
       this.scene.add(group);
-      e = { group, mesh: null, key: '', tex: null, sprite: null, used: 0 };
+      e = { group, mesh: null, body: null, key: '', tex: null, sprite: null, used: 0 };
       this.entries.set(id, e);
     }
     e.used = ++this.stamp;
@@ -220,19 +364,24 @@ class Scene3DPass {
     return this.texturedPlane(e, key, cv, w / q, h / q);
   }
 
-  private solidMaterials(color: string, material: Material3D): THREE.Material[] {
+  /** Material com luz (fosco, brilho ou metal) na cor `c`, com a textura `map` (multiplicada pela cor). */
+  private lit(c: THREE.Color, material: Material3D, map: THREE.Texture | null = null): THREE.Material {
     const m = MATERIAL[material];
-    const make = (c: THREE.Color) =>
-      m.clearcoat
-        ? new THREE.MeshPhysicalMaterial({ color: c, roughness: m.roughness, metalness: m.metalness, clearcoat: m.clearcoat, clearcoatRoughness: 0.12 })
-        : new THREE.MeshStandardMaterial({ color: c, roughness: m.roughness, metalness: m.metalness });
-    const face = new THREE.Color(color);
-    // As laterais um pouco mais escuras: o volume aparece mesmo com a luz de frente.
-    const side = face.clone().multiplyScalar(material === 'metal' ? 0.8 : 0.62);
-    return [make(face), make(side)];
+    return m.clearcoat
+      ? new THREE.MeshPhysicalMaterial({ color: c, map, roughness: m.roughness, metalness: m.metalness, clearcoat: m.clearcoat, clearcoatRoughness: 0.12 })
+      : new THREE.MeshStandardMaterial({ color: c, map, roughness: m.roughness, metalness: m.metalness });
   }
 
-  private extrude(e: Entry, key: string, shapes: THREE.Shape[], depth: number, bevel: number, color: string, material: Material3D, maxBevel: number): THREE.Mesh {
+  /** [frente, lateral] de um texto ou forma com volume: a lateral na cor escolhida ou na da frente, mais escura. */
+  private solidMaterials(color: string, material: Material3D, sideColor?: string): THREE.Material[] {
+    const face = new THREE.Color(color);
+    // As laterais um pouco mais escuras: o volume aparece mesmo com a luz de frente.
+    const side = sideColor ? new THREE.Color(sideColor) : face.clone().multiplyScalar(sideShade(material));
+    return [this.lit(face, material), this.lit(side, material)];
+  }
+
+  private extrude(e: Entry, key: string, shapes: THREE.Shape[], solid: Solid3D, color: string, maxBevel: number): THREE.Mesh {
+    const { depth, bevel, material } = solid;
     if (e.mesh && e.key === key) return e.mesh;
     const b = Math.max(0, Math.min(bevel, maxBevel));
     const geo = new THREE.ExtrudeGeometry(shapes, {
@@ -246,7 +395,7 @@ class Scene3DPass {
     });
     // A frente fica no plano da camada (onde o texto plano estaria) e o volume vai para trás.
     geo.translate(0, 0, -(Math.max(0.01, depth - b * 2) + b));
-    const mesh = new THREE.Mesh(geo, this.solidMaterials(color, material));
+    const mesh = new THREE.Mesh(geo, this.solidMaterials(color, material, solid.side));
     this.setMesh(e, mesh, key);
     return mesh;
   }
@@ -280,12 +429,23 @@ class Scene3DPass {
       const f = source(c);
       if (!f || !f.width || !f.height) return null;
       const fit = c.kind === 'video' ? videoFit(sceneProject(scene), f) : imageFit(sceneProject(scene), f);
-      return this.texturedPlane(e, `${c.kind}`, f.image as TexImageSource, fit.w, fit.h);
+      const front = this.texturedPlane(e, `${c.kind}`, f.image as TexImageSource, fit.w, fit.h);
+      // Imagem com volume: a lateral e o verso; a frente só de um lado (de costas aparece o verso, atrás da espessura).
+      const solid = c.kind === 'image' && c.solid && c.solid.depth > 0 ? c.solid : null;
+      this.setBody(e, solid ? this.imageBody(e, f.image as TexImageSource, fit, solid) : null);
+      const mat = front.material as THREE.MeshBasicMaterial;
+      const side = e.body ? THREE.FrontSide : THREE.DoubleSide;
+      if (mat.side !== side) {
+        mat.side = side;
+        mat.needsUpdate = true;
+      }
+      if (!e.body) mat.color.setScalar(1);
+      return front;
     }
     if (c.kind === 'shape') {
       const solid = c.solid && c.solid.depth > 0 ? c.solid : null;
       const key = JSON.stringify(['s', c.shape, solid]);
-      if (solid) return this.extrude(e, key, [this.shapeOutline(c)], solid.depth, solid.bevel, c.shape.color, solid.material, Math.min(c.shape.width, c.shape.height) / 4);
+      if (solid) return this.extrude(e, key, [this.shapeOutline(c)], solid, c.shape.color, Math.min(c.shape.width, c.shape.height) / 4);
       if (e.mesh && e.key === key) return e.mesh;
       const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(c.shape.color), side: THREE.DoubleSide, transparent: true });
       const mesh = new THREE.Mesh(new THREE.ShapeGeometry(this.shapeOutline(c), 32), mat);
@@ -299,7 +459,7 @@ class Scene3DPass {
       const key = JSON.stringify(['x', L.lines, c.style.fontSize, c.style.align, c.style.color, c.style.fontFamily, c.style.fontWeight, solid, fontsVersion()]);
       if (e.mesh && e.key === key) return e.mesh;
       const ts = textShapes(L.lines, c.style.fontSize, L.lineHeight, c.style.align, c.style.fontFamily, c.style.fontWeight);
-      if (ts) return this.extrude(e, key, ts.shapes, solid.depth, solid.bevel, c.style.color, solid.material, c.style.fontSize * 0.05);
+      if (ts) return this.extrude(e, key, ts.shapes, solid, c.style.color, c.style.fontSize * 0.05);
     }
     // Escala da imagem do texto: o tamanho em que ele aparece na tela (com a distância da câmera), sem borrar.
     const sx = Math.hypot(world[0], world[1], world[2]);
@@ -385,6 +545,7 @@ class Scene3DPass {
     try {
       r.setSize(width, height, false);
       const shown = new Set<string>();
+      const cam = view?.camera ?? scene.camera;
       scene.nodes.forEach((n, i) => {
         if (n.opacity <= 0) return;
         const mesh = this.meshFor(n.clip, scene, source, k, n.world);
@@ -394,8 +555,15 @@ class Scene3DPass {
         e.group.matrix.fromArray(n.world);
         e.group.matrixWorldNeedsUpdate = true;
         e.group.visible = true;
-        mesh.userData.order = i;
-        for (const m of [mesh.material].flat()) {
+        const meshes = e.body ? [mesh, e.body.walls, e.body.back] : [mesh];
+        if (e.body) {
+          // Virando de lado, a frente e o verso escurecem um pouco (de frente, ficam exatamente como a imagem plana).
+          const shade = 1 - FACE_SHADE * (1 - facing(n.world, cam.world));
+          (mesh.material as THREE.MeshBasicMaterial).color.setScalar(shade);
+          (e.body.back.material as THREE.MeshBasicMaterial).color.setScalar(shade);
+        }
+        for (const part of meshes) part.userData.order = i;
+        for (const m of meshes.flatMap((part) => [part.material].flat())) {
           m.opacity = n.opacity;
           const basic = m instanceof THREE.MeshBasicMaterial;
           // Plano com textura ou forma plana: transparente (bordas do texto, opacidade); volume: só com opacidade.
@@ -410,8 +578,7 @@ class Scene3DPass {
       for (const [id, e] of this.entries) if (!shown.has(id)) e.group.visible = false;
       this.setGuides(scene, view);
       this.scene.background = view?.background !== undefined ? new THREE.Color(view.background) : null;
-      const cam = this.setCamera(view?.camera ?? scene.camera, scene.width / scene.height, view?.orthoHeight);
-      r.render(this.scene, cam);
+      r.render(this.scene, this.setCamera(cam, scene.width / scene.height, view?.orthoHeight));
       this.last = 'gl';
       // Limpa as camadas que não aparecem há mais tempo.
       if (this.entries.size > MAX_ENTRIES) {

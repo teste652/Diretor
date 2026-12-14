@@ -188,7 +188,8 @@ describe('operações da tela Motion 3D', () => {
     expect(fails(scene(), [{ op: 'addClip', clip: { kind: 'image', mediaId: 'm1' } }])).toMatch(/não é uma imagem/);
     expect(fails(scene(), [{ op: 'addClip', clip: { kind: 'caption', text: 'x', threeD: true } }])).toMatch(/não vai para o espaço 3D/);
     expect(fails(scene(), [{ op: 'updateClip', clipId: 't1', set: { solid: { depth: 5000 } } }])).toMatch(/solid.depth/);
-    expect(fails(scene(), [{ op: 'updateClip', clipId: 'v1', set: { solid: { depth: 5 } } }])).toMatch(/só para título e forma/);
+    expect(fails(scene(), [{ op: 'updateClip', clipId: 'v1', set: { solid: { depth: 5 } } }])).toMatch(/só para título, forma e imagem/);
+    expect(fails(scene(), [{ op: 'updateClip', clipId: 't1', set: { solid: { side: 'não é cor!' } } }])).toMatch(/solid.side/);
     expect(fails(scene(), [{ op: 'updateClip', clipId: 's1', set: { shape: { type: 'star' as never } } }])).toMatch(/shape.type/);
     // Volta: t1 segue s1 e s1 seguiria t1.
     const linked = run(scene(), [{ op: 'updateClip', clipId: 't1', set: { parentId: 's1' } }]);
@@ -198,6 +199,26 @@ describe('operações da tela Motion 3D', () => {
     const cam = run(scene(), [{ op: 'addClip', clip: { kind: 'camera', id: 'cam' } }]);
     expect(fails(cam, [{ op: 'animate', clipId: 'cam', preset: 'fadeIn' }])).toMatch(/A câmera aceita/);
     expect(fails(cam, [{ op: 'updateClip', clipId: 'cam', set: { threeD: true } }])).toMatch(/sempre no 3D/);
+  });
+
+  it('imagem com volume (logo girando em 3D): entra, muda a lateral, volta a plana e é vista pela IA', () => {
+    const p = run(scene(), [
+      { op: 'addClip', clip: { kind: 'image', id: 'i1', mediaId: 'im', threeD: true, solid: { depth: 30, material: 'fosco' } } },
+      { op: 'animate', clipId: 'i1', preset: 'turntable' },
+    ]);
+    const img = clip(p, 'i1') as ImageClip;
+    expect(img.solid).toEqual({ depth: 30, bevel: 6, material: 'fosco' });
+    expect(img.props.rotY.keyframes.length).toBeGreaterThanOrEqual(2);
+    expect(compactClip(img, true)).toMatchObject({ threeD: true, solid: { depth: 30, material: 'fosco' } });
+    // Lateral numa cor escolhida e de volta para a automática ("" tira).
+    const gold = run(p, [{ op: 'updateClip', clipId: 'i1', set: { solid: { side: '#d4a017' } } }]);
+    expect((clip(gold, 'i1') as ImageClip).solid).toEqual({ depth: 30, bevel: 6, material: 'fosco', side: '#d4a017' });
+    expect(rangeSignature(gold, 0, 4)).not.toBe(rangeSignature(p, 0, 4));
+    const auto = run(gold, [{ op: 'updateClip', clipId: 'i1', set: { solid: { side: '' } } }]);
+    expect((clip(auto, 'i1') as ImageClip).solid).toEqual({ depth: 30, bevel: 6, material: 'fosco' });
+    // Salvar e abrir guarda o volume e a cor da lateral; null deixa a imagem plana.
+    expect(parseProject(JSON.parse(JSON.stringify(gold))).clips).toEqual(gold.clips);
+    expect((clip(run(p, [{ op: 'updateClip', clipId: 'i1', set: { solid: null } }]), 'i1') as ImageClip).solid).toBeUndefined();
   });
 
   it('girar e aparecer com mola, câmera aproximando e girando', () => {

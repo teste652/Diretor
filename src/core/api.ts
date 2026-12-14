@@ -48,8 +48,10 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
     // Contador (o # do texto vira a prop count) e a âncora da Posição X.
     if (c.kind === 'title' && c.counter) out.counter = c.counter;
     if (c.kind === 'title' && c.anchor) out.anchor = c.anchor;
-  } else if (c.kind === 'image') out.media = c.mediaId;
-  else if (c.kind === 'shape') {
+  } else if (c.kind === 'image') {
+    out.media = c.mediaId;
+    if (c.solid) out.solid = c.solid;
+  } else if (c.kind === 'shape') {
     out.shape = c.shape;
     if (c.solid) out.solid = c.solid;
   }
