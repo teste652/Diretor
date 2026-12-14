@@ -66,6 +66,8 @@ export async function busyReason(): Promise<string | null> {
   if (projects.get().saveError) return 'O projeto não conseguiu salvar';
   // Texto escrito e ainda não enviado ou aplicado (a mensagem do chat, um texto sendo editado, um nome novo).
   if ([...document.querySelectorAll<HTMLTextAreaElement>('[data-testid=ai-input]')].some((t) => t.value.trim())) return 'Há uma mensagem escrita no chat';
+  // Um menu aberto ou uma confirmação (como Excluir projeto): a pessoa está no meio de uma escolha.
+  if (document.querySelector('dialog[open], .ctx-menu')) return 'Um menu ou uma confirmação está aberto';
   const a = document.activeElement;
   if ((a instanceof HTMLTextAreaElement && a.value.trim()) || (a instanceof HTMLInputElement && a.dataset.testid === 'project-rename-input')) return 'Você está escrevendo um texto';
   try {

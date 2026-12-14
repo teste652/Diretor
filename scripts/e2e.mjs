@@ -6573,7 +6573,7 @@ dropIfOk(pedacos, pedOk);
   }, antes);
 }
 
-// ---------- Tela Projetos: lista com miniatura, busca, abrir, renomear, duplicar e tirar da lista ----------
+// ---------- Tela Projetos: lista com miniatura, busca, abrir, renomear, duplicar, tirar da lista e excluir ----------
 {
   const keep = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath }));
   // Projetos postos direto na pasta (como quem copia arquivos para lá): entram sozinhos na lista, e a busca aparece.
@@ -6640,7 +6640,7 @@ dropIfOk(pedacos, pedOk);
   const renamed = await ev(() => ({ name: window.__diretor.session.project.name, path: window.__diretor.session.filePath, undo: window.__diretor.session.past.at(-1)?.label }));
   check(
     'renomear pelo cartão (fechado e aberto): o arquivo muda de nome junto e o antigo some',
-    menuItems.join('|') === 'Abrir|Renomear|Duplicar|Mostrar na pasta|Tirar da lista' &&
+    menuItems.join('|') === 'Abrir|Renomear|Duplicar|Mostrar na pasta|Tirar da lista|Excluir projeto' &&
       existsSync(join(projectsDir, 'Viagem à praia.diretor.json')) && !existsSync(join(projectsDir, 'Lote 5.diretor.json')) &&
       renamed.name === 'Lote dois' && /Lote dois\.diretor\.json$/.test(renamed.path ?? '') && !existsSync(join(projectsDir, 'Lote 2.diretor.json')) && renamed.undo === 'Renomear projeto',
     JSON.stringify({ menuItems, renamed }),
@@ -6672,6 +6672,65 @@ dropIfOk(pedacos, pedOk);
   await page.waitForFunction((p) => !window.__diretor.projects.isHome() && window.__diretor.session.filePath === p, keep.path, { timeout: 10_000 });
   const back = await ev(() => window.__diretor.session.project.clips.length);
   check('Esc volta para o projeto aberto, e o cartão de outro projeto troca para ele', escBack && back === keep.project.clips.length, JSON.stringify({ escBack, back }));
+
+  // Excluir projeto (⋯, botão direito ou Delete): pede confirmação e manda o arquivo para a Lixeira.
+  // O aberto é fechado antes: o salvar sozinho não cria o arquivo de novo.
+  const lote3 = join(projectsDir, 'Lote 3.diretor.json');
+  const lote4 = join(projectsDir, 'Lote 4.diretor.json');
+  await page.click('[data-testid=projects-btn]');
+  await page.getByTestId('projects-home').waitFor();
+  const lote3Card = cardNamed('Lote 3');
+  await lote3Card.hover();
+  await lote3Card.getByTestId('project-more').click();
+  await page.getByTestId('project-menu-delete').waitFor();
+  await shot('projetos-3-excluir-no-menu');
+  await page.click('[data-testid=project-menu-delete]');
+  const dlg = page.getByRole('dialog', { name: /Excluir “Lote 3”\?/ });
+  await dlg.waitFor({ timeout: 3000 });
+  const cancelFocused = await ev(() => document.activeElement?.dataset?.testid === 'project-delete-cancel');
+  await shot('projetos-4-excluir-confirmar');
+  await page.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'hidden', timeout: 3000 });
+  const stillHome = await page.getByTestId('projects-home').isVisible();
+  const kept = existsSync(lote3) && (await cardNamed('Lote 3').count()) === 1;
+  // Delete no cartão em foco abre a mesma confirmação; Excluir manda para a Lixeira.
+  await cardNamed('Lote 3').focus();
+  await page.keyboard.press('Delete');
+  await dlg.waitFor({ timeout: 3000 });
+  await dlg.getByTestId('project-delete-ok').click();
+  await page.waitForFunction(() => ![...document.querySelectorAll('[data-testid=project-card] .ph-name')].some((e) => e.textContent === 'Lote 3'), null, { timeout: 8000 }).catch(() => undefined);
+  const gone3 = !existsSync(lote3) && !(await names()).includes('Lote 3');
+  check(
+    'Excluir projeto: no menu do ⋯, pede confirmação (Cancelar em foco; Esc não apaga), e o Delete do cartão manda o arquivo para a Lixeira',
+    cancelFocused && stillHome && kept && gone3,
+    JSON.stringify({ cancelFocused, stillHome, kept, gone3 }),
+  );
+  // O projeto aberto, com uma mudança ainda não gravada: fecha, vai para a Lixeira e não volta.
+  await cardNamed('Lote 4').click();
+  await page.waitForFunction(() => !window.__diretor.projects.isHome() && window.__diretor.session.project.name === 'Lote 4', null, { timeout: 10_000 });
+  await page.click('[data-testid=projects-btn]');
+  await page.getByTestId('projects-home').waitFor();
+  await ev(() => window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'antes_de_excluir', text: 'Some', start: 0, duration: 1 } }], 'Título'));
+  await cardNamed('Lote 4').click({ button: 'right' });
+  await page.click('[data-testid=project-menu-delete]');
+  const dlg4 = page.getByRole('dialog', { name: /Excluir “Lote 4”\?/ });
+  await dlg4.waitFor({ timeout: 3000 });
+  const openWarn = (await dlg4.textContent())?.includes('aberto') ?? false;
+  await dlg4.getByTestId('project-delete-ok').click();
+  await page.waitForFunction(() => ![...document.querySelectorAll('[data-testid=project-card] .ph-name')].some((e) => e.textContent === 'Lote 4'), null, { timeout: 8000 }).catch(() => undefined);
+  // Passa da espera do salvar sozinho: o arquivo não pode voltar.
+  await page.waitForTimeout(1500);
+  await ev(() => window.__diretor.refreshProjects());
+  const after4 = await ev(() => ({ open: window.__diretor.projects.isOpen(), back: !!document.querySelector('[data-testid=projects-back]') }));
+  const gone4 = !existsSync(lote4) && !(await names()).includes('Lote 4');
+  check(
+    'Excluir o projeto aberto: avisa que ele será fechado, fecha sem gravar de novo e o arquivo não volta',
+    openWarn && gone4 && !after4.open && !after4.back,
+    JSON.stringify({ openWarn, gone4, after4 }),
+  );
+  // De volta ao projeto do começo (o último teste exporta ele).
+  await (await cardFor(keep.path)).click();
+  await page.waitForFunction((p) => !window.__diretor.projects.isHome() && window.__diretor.session.filePath === p, keep.path, { timeout: 10_000 });
   await ev(() => {
     window.__diretor.session.dirty = false;
   });
@@ -6724,7 +6783,7 @@ await app.close();
   const saved = file && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
   check(
     'abrir de novo mostra a lista; fechar logo depois de mudar grava a mudança antes de sair',
-    listed.includes('Viagem à praia') && listed.includes('Lote dois') && !listed.includes('Viagem à praia (cópia)') && dirtyBeforeClose && !!saved?.clips?.some((c) => c.id === 'fechou_logo'),
+    listed.includes('Viagem à praia') && listed.includes('Lote dois') && !listed.includes('Viagem à praia (cópia)') && !listed.includes('Lote 3') && !listed.includes('Lote 4') && dirtyBeforeClose && !!saved?.clips?.some((c) => c.id === 'fechou_logo'),
     JSON.stringify({ listed: listed.length, dirtyBeforeClose, file }),
   );
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
