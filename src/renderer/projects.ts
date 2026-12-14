@@ -5,7 +5,7 @@
 //   se salva no próprio arquivo. Ao fechar o app, o que falta é gravado antes (veja main.ts).
 
 import { useSyncExternalStore } from 'react';
-import { type PROJECT_FORMATS, createProject, parseProject, projectDuration, type Project } from '../core/model';
+import { type PROJECT_FORMATS, type ProjectFps, createProject, parseProject, projectDuration, type Project } from '../core/model';
 import { type ProjectCard, nextProjectName, thumbTime } from '../core/projectList';
 import { renderStill } from './frameImage';
 import { pages } from './pages';
@@ -228,11 +228,11 @@ export async function openProject(path?: string): Promise<boolean> {
   return true;
 }
 
-/** Projeto novo (da janela de formatos): o arquivo nasce na hora, em Documentos/Diretor/Projetos. */
-export async function createNew(format: (typeof PROJECT_FORMATS)[number] | null): Promise<boolean> {
+/** Projeto novo (da janela de formatos): o arquivo nasce na hora, em Documentos/Diretor/Projetos, com o FPS travado. */
+export async function createNew(format: (typeof PROJECT_FORMATS)[number] | null, fps: ProjectFps): Promise<boolean> {
   if (!(await leaveCurrent('Criar um projeto novo'))) return false;
   if (!state.loaded) await refresh();
-  session.load(createProject(nextProjectName(state.items.map((i) => i.name)), format ?? undefined), null);
+  session.load(createProject(nextProjectName(state.items.map((i) => i.name)), format ?? undefined, fps), null);
   playback.set({ playing: false });
   playback.seek(0);
   enterEditor('editar');

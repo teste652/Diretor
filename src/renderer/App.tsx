@@ -38,6 +38,7 @@ import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, 
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
 import { NewProjectModal } from './FormatPicker';
 import { createNew, flush as flushProjects, initProjects, openProject, projects, refresh as refreshProjects, saveCopy, saveNow, showProjects, updateThumb, useProjects } from './projects';
+import { defaultFps } from './projectFps';
 import { ProjectsButton, ProjectsPage, SaveState } from './ProjectsPage';
 import { PreviewDivider, TimelineDivider, useEditorPanels, type CompactPanel } from './EditorPanels';
 import { KeyframeArea, kfArea } from './KeyframeArea';
@@ -160,9 +161,9 @@ export function App() {
       const paths = all.filter((p) => MEDIA_DROP.test(p));
       if (!paths.length) return showToast('Arraste um vídeo, uma música, uma imagem ou um projeto do Diretor.', true);
       void (async () => {
-        // Na tela Projetos, os arquivos arrastados começam um projeto novo (o formato segue o primeiro vídeo).
+        // Na tela Projetos, os arquivos arrastados começam um projeto novo (o tamanho segue o primeiro vídeo; o FPS é o último escolhido).
         if (projects.isHome() || !projects.isOpen()) {
-          if (!(await createNew(null))) return;
+          if (!(await createNew(null, defaultFps()))) return;
         } else if (pages.get() !== 'editar' && pages.get() !== 'midia') pages.set('editar');
         const ok = await importPaths(paths, { timeline: 'always' });
         if (ok) showToast(paths.length > 1 ? `${paths.length} arquivos importados.` : 'Importado.');

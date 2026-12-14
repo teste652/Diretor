@@ -9,7 +9,6 @@ import {
   AUDIO_BITRATE,
   type Box,
   coveredBy,
-  CUSTOM_FPS,
   DEFAULT_SPEED,
   estimateAudioBytes,
   estimateAudioSeconds,
@@ -34,13 +33,14 @@ import {
   PLATFORM_NAMES,
   PRESETS,
   presetFor,
+  outputFps,
   SAFE_ZONES,
   safeFileName,
   safeShift,
   shiftYOps,
   videoBitrate,
 } from '../core/exportSettings';
-import { type CaptionClip, findClip, type Project, type TitleClip } from '../core/model';
+import { type CaptionClip, findClip, PROJECT_FPS, type Project, type TitleClip } from '../core/model';
 import { layoutText, renderFrame } from '../core/render';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
@@ -52,6 +52,7 @@ import { fmtTime, playback, session, useMarks, usePlayback, useSession } from '.
 import { markedRange } from './timelineLogic';
 import { projectRange } from '../core/exportRange';
 import { Icon, run, showToast } from './ui';
+import { chooseProjectFps } from './projectFps';
 
 /** Nome do formato na fila: "TikTok", "YouTube", "1080×1080". */
 function formatName(preset: ExportPreset, platform: Platform, w: number, h: number): string {
@@ -195,8 +196,11 @@ export async function exportFromChat(params: Record<string, unknown>, by: 'claud
   if (audioFormat === null) return invalid(`audioFormat: ${AUDIO_FORMATS.join(', ')}.`);
   if (volume === null) return invalid(`volume: ${VOLUME_MODES.join(', ')}.`);
   if (content === 'audio' && !hasAudio(p)) return { error: 'no_audio', message: 'O projeto não tem som: não há áudio para exportar.' };
+  // O FPS é o do projeto, escolhido pela pessoa: a exportação nunca sai em outro.
+  if (params.fps !== undefined)
+    return invalid(`O vídeo sai sempre no FPS do projeto (${fmtFps(outputFps(p))}). Só a pessoa troca, na linha do tempo ou na tela Exportar.`);
   const preset = format ?? presetFor(p);
-  const size = { width: 0, height: 0, fps: 0 };
+  const size = { width: 0, height: 0 };
   if (preset === 'custom') {
     for (const k of ['width', 'height'] as const) {
       const v = params[k];
@@ -204,11 +208,8 @@ export async function exportFromChat(params: Record<string, unknown>, by: 'claud
       if (typeof v !== 'number' || !Number.isFinite(v) || v < MIN_SIDE || v > MAX_SIDE) return invalid(`${k} vai de ${MIN_SIDE} a ${MAX_SIDE}.`);
       size[k] = Math.round(v);
     }
-    const f = params.fps;
-    if (f !== undefined && (typeof f !== 'number' || !(f >= 1 && f <= 120))) return invalid('fps vai de 1 a 120.');
-    if (typeof f === 'number') size.fps = f;
-  } else if (params.width !== undefined || params.height !== undefined || params.fps !== undefined) {
-    return invalid('width, height e fps só valem com format "custom".');
+  } else if (params.width !== undefined || params.height !== undefined) {
+    return invalid('width e height só valem com format "custom".');
   }
   for (const k of ['loudness', 'quickSync'] as const) if (params[k] !== undefined && typeof params[k] !== 'boolean') return invalid(`${k} deve ser true ou false.`);
   if (params.name !== undefined && (typeof params.name !== 'string' || !params.name.trim())) return invalid('name deve ser um texto (sem extensão).');
@@ -354,11 +355,12 @@ export function ExportPage() {
     if (d) q.setPrefs({ dir: d });
   };
 
+  const fpsText = `${fmtFps(outputFps(project))} fps`;
   const cards: { id: ExportPreset; title: string; sub: string; shape: 'tall' | 'wide' | 'wide4k' | 'square' }[] = [
-    { id: 'vertical', title: PRESETS.vertical.label, sub: `1080×1920 · em pé · ${fmtFps(Math.min(project.settings.fps, 60))} fps`, shape: 'tall' },
-    { id: 'youtube', title: PRESETS.youtube.label, sub: `1920×1080 · deitado · ${fmtFps(Math.min(project.settings.fps, 60))} fps`, shape: 'wide' },
-    { id: 'youtube4k', title: PRESETS.youtube4k.label, sub: '3840×2160 · deitado', shape: 'wide4k' },
-    { id: 'custom', title: 'Personalizado', sub: 'Tamanho, fps e qualidade à mão', shape: 'square' },
+    { id: 'vertical', title: PRESETS.vertical.label, sub: `1080×1920 · em pé · ${fpsText}`, shape: 'tall' },
+    { id: 'youtube', title: PRESETS.youtube.label, sub: `1920×1080 · deitado · ${fpsText}`, shape: 'wide' },
+    { id: 'youtube4k', title: PRESETS.youtube4k.label, sub: `3840×2160 · deitado · ${fpsText}`, shape: 'wide4k' },
+    { id: 'custom', title: 'Personalizado', sub: `Tamanho à mão · ${fpsText}`, shape: 'square' },
   ];
 
   return (
@@ -410,6 +412,7 @@ export function ExportPage() {
                 ))}
               </div>
               {preset === 'custom' && <CustomFields project={project} prefs={prefs} />}
+              <FpsChoice project={project} />
             </>
           )}
           <div className={`ex-bottom ${audioOnly ? 'solo' : ''}`}>
@@ -590,16 +593,34 @@ function CustomFields({ project, prefs }: { project: Project; prefs: ReturnType<
         <span>Altura</span>
         <input className="input" inputMode="numeric" placeholder={String(project.settings.height)} defaultValue={prefs.height || ''} onBlur={(e) => exportQueue.setPrefs({ height: num(e.target.value) })} data-testid="export-height" title="Vazio: o tamanho do projeto. Tamanho ímpar vira par (o H.264 exige)." />
       </label>
-      <label>
-        <span>Quadros por segundo</span>
-        <select className="input" value={prefs.fps} onChange={(e) => exportQueue.setPrefs({ fps: Number(e.target.value) })} data-testid="export-fps">
-          {CUSTOM_FPS.map((f) => (
-            <option key={f} value={f}>
-              {f === 0 ? `Do projeto (${fmtFps(project.settings.fps)})` : f}
-            </option>
-          ))}
-        </select>
-      </label>
+    </div>
+  );
+}
+
+/**
+ * O FPS do projeto, em destaque antes de exportar: o vídeo sai nele em qualquer formato. Trocar aqui troca o
+ * projeto todo (o mesmo seletor da linha do tempo; Ctrl+Z desfaz). Projeto antigo em "Auto" mostra o FPS que
+ * veio do primeiro vídeo até a pessoa escolher.
+ */
+function FpsChoice({ project }: { project: Project }) {
+  const chosen = project.fpsChosen ? project.settings.fps : null;
+  const out = outputFps(project);
+  const note = chosen
+    ? 'Do projeto: não muda sozinho.'
+    : `Auto: ${fmtFps(out)} fps, do primeiro vídeo. Escolha para travar.`;
+  return (
+    <div className="ex-fps" data-testid="export-fps" title="O mesmo FPS da linha do tempo. Trocar aqui troca o projeto todo; Ctrl+Z desfaz.">
+      <h3 className="ex-h">Quadros por segundo</h3>
+      <div className="seg" role="radiogroup" aria-label="Quadros por segundo do projeto">
+        {PROJECT_FPS.map((f) => (
+          <button key={f} className={chosen === f ? 'on' : ''} role="radio" aria-checked={chosen === f} onClick={() => chooseProjectFps(f)} data-testid={`export-fps-${f}`}>
+            {f} FPS
+          </button>
+        ))}
+      </div>
+      <span className={`hint ${chosen ? '' : 'ex-fps-auto'}`} data-testid="export-fps-note">
+        {note}
+      </span>
     </div>
   );
 }
