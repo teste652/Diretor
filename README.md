@@ -43,7 +43,7 @@ npm start
 
 O `npm install` baixa o ffmpeg para Windows x64. Em Windows ARM (ou se a rede bloquear o download) a instalação continua sem ele: instale o ffmpeg, deixe-o no PATH ou aponte a variável `DIRETOR_FFMPEG` para o `ffmpeg.exe`. O editor avisa se não encontrar o ffmpeg.
 
-Para gerar o instalador no seu computador: `npm run dist` (no Windows; sai em `release\Diretor-Setup.exe`). O ícone fica em `build/`. Para redesenhá-lo a partir de `build/icon.svg`: `npx playwright-core install chromium` (uma vez) e `node scripts/make-icon.mjs`.
+Para gerar o instalador no seu computador: `npm run dist` (no Windows; sai em `release\Diretor-Setup.exe`). O ícone (uma claquete) fica em `build/`. Para redesenhá-lo a partir de `build/icon.svg` (e de `build/icon-pequeno.svg`, a versão mais grossa usada de 16 a 32 px): `npx playwright-core install chromium` (uma vez) e `node scripts/make-icon.mjs`.
 
 ## Conversar com a IA dentro do Diretor
 
