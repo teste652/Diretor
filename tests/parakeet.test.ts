@@ -61,13 +61,13 @@ describe('Parakeet: formatos', () => {
     ]);
   });
 
-  it('pausa de meio segundo e frase longa (6 s) também separam, sempre entre palavras', () => {
+  it('pausa de meio segundo e frase longa (10 s) também separam, sempre entre palavras', () => {
     const w = (t0: number, t1: number, text: string) => ({ t0, t1, wordStart: true, text: `▁${text}` });
     expect(phrasesFromTokens([w(0, 0.3, 'um'), w(0.4, 0.6, 'dois'), w(1.2, 1.4, 'três')]).map((p) => p.text)).toEqual(['um dois', 'três']);
-    const long = Array.from({ length: 20 }, (_, i) => w(i * 0.4, i * 0.4 + 0.3, `p${i}`));
+    const long = Array.from({ length: 30 }, (_, i) => w(i * 0.4, i * 0.4 + 0.3, `p${i}`));
     const split = phrasesFromTokens(long);
     expect(split.length).toBe(2);
-    expect(split.every((p) => (p.end ?? 0) - (p.start ?? 0) <= 6)).toBe(true);
+    expect(split.every((p) => (p.end ?? 0) - (p.start ?? 0) <= 10)).toBe(true);
     expect(split.map((p) => p.text).join(' ')).toBe(long.map((t) => t.text.slice(1)).join(' '));
   });
 });

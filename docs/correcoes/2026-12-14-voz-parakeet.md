@@ -20,10 +20,14 @@ Rodada anterior (mesma máquina): Whisper large-v3-turbo q5_0 5,5% em 29 s por f
 
 Leitura: com ~560 palavras, diferenças de 1 ponto de WER entre os motores são ruído. O que separa é o tempo. O q8_0 ficou com o melhor resultado na fala longa, que é o caso do ditado; por isso foi escolhido no lugar do q4_k, mais rápido. O Parakeet não preenche o áudio até 30 s como o Whisper, então frases curtas saem proporcionalmente mais rápido.
 
+### O app de verdade no Windows (mesma medição, rodada do PR)
+
+A parte "Diretor (app)" do workflow abre o Electron com o motor que o instalador leva e mede do clique ao texto: **WER 6,4% em 2,0 s por frase** e a fala de 77 s em 13,3 s (WER 6,6%), numa EPYC 9V45 de 4 vCPU. Na mesma rodada, o Whisper small no whisper.cpp ficou em 6,7% e 2,7 s. Legendar pela fala: 28 s de áudio viraram frases com tempo em 4,0 s.
+
 ## Como funciona agora
 
 - `src/main/parakeet.ts`: grava o PCM 16 kHz num WAV temporário dentro da pasta do modelo e chama `parakeet-cli.exe -m <modelo> -t <threads> [-ps] -f <wav>` com `cwd` na pasta do modelo, com nomes ASCII relativos (o argv do Windows passa por ANSI e quebraria em pastas com acento, como `Configurações do João`). Uma transcrição por vez. Threads: até 4 núcleos lógicos usa todos; acima disso, metade (entre 4 e 8).
-- Legendar pela fala usa `-ps`, que imprime no stderr cada token com `t0`/`t1` (centésimos de segundo). `phrasesFromTokens` junta os tokens em palavras (`▁`/`word_start`) e quebra a frase em pontuação final, pausa de 0,5 s ou 6 s de fala.
+- Legendar pela fala usa `-ps`, que imprime no stderr cada token com `t0`/`t1` (centésimos de segundo). `phrasesFromTokens` junta os tokens em palavras (`▁`/`word_start`) e quebra a frase em pontuação final, pausa de 0,5 s ou 10 s de fala corrida.
 - `src/main/voiceModel.ts`: baixa `ggml-org/parakeet-GGUF/ggml-parakeet-tdt-0.6b-v3-q8_0.bin` (668.757.119 bytes) do Hugging Face para `userData/modelos`, continua um download interrompido (HTTP Range, arquivo `.part`) e confere tamanho e SHA-256. Depois apaga o modelo antigo (`modelos/onnx-community`).
 - `scripts/fetch-whisper.mjs` (`npm run fetch:whisper`, chamado no `npm run dist` e no CI): baixa o `whisper-bin-x64.zip` da tag `b5907` do whisper.cpp, confere o SHA-256 e copia para `vendor/whisper` só o `parakeet-cli.exe` e as DLLs que ele importa (lidas do PE por `scripts/pe-imports.mjs`), mais as DLLs do Visual C++ (`vcruntime140`, `msvcp140`, `vcomp140`). O instalador leva essa pasta em `resources/whisper` e `build/licencas-da-voz.txt`; `scripts/after-pack.cjs` falha se faltar algo.
 - A janela não carrega mais ONNX nem WebAssembly: saíram o `@huggingface/transformers`, o protocolo `diretor-asset://` e o `'wasm-unsafe-eval'` da CSP.

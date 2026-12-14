@@ -90,12 +90,15 @@ export function parseTokens(stderr: string): SpeechToken[] {
 const SENTENCE_END = /[.!?…]$/;
 /** Pausa (s) entre palavras que separa duas frases. */
 const PAUSE_S = 0.5;
-/** Uma frase não passa disso (s): o Legendar pela fala ainda divide em legendas curtas. */
-const MAX_PHRASE_S = 6;
+/**
+ * Uma frase não passa disso (s), para fala corrida sem pausa. O Legendar pela fala divide cada frase em legendas
+ * curtas, de preferência na vírgula; um teto baixo (6 s) cortava a frase no meio e deixava uma palavra sozinha.
+ */
+const MAX_PHRASE_S = 10;
 
 /**
  * Peças → frases com tempo: uma palavra começa no "▁"; pontuação gruda na palavra de antes. A frase acaba
- * no ponto final, numa pausa de meio segundo ou aos 6 s (na palavra, nunca no meio dela).
+ * no ponto final, numa pausa de meio segundo ou aos 10 s (na palavra, nunca no meio dela).
  */
 export function phrasesFromTokens(tokens: SpeechToken[]): SpeechSegment[] {
   const words: { start: number; end: number; text: string }[] = [];
