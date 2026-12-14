@@ -29,7 +29,10 @@ function summarize(name, rows, loadMs, longRow) {
   const sum = { name, wer: (100 * errs) / words, meanMs: ms.reduce((s, x) => s + x, 0) / ms.length, p90Ms: ms[Math.floor(ms.length * 0.9)], rtf: ms.reduce((s, x) => s + x, 0) / 1000 / audio, loadMs, long: longRow ?? null, rows };
   results.push(sum);
   console.log(`\n=== ${name}: WER ${sum.wer.toFixed(1)}% | espera média ${(sum.meanMs / 1000).toFixed(2)} s (p90 ${(sum.p90Ms / 1000).toFixed(2)} s) | ${(1 / sum.rtf).toFixed(1)}x tempo real | carga ${(loadMs / 1000).toFixed(1)} s${longRow ? ` | longo ${longRow.dur.toFixed(0)} s → ${(longRow.ms / 1000).toFixed(1)} s, WER ${((100 * longRow.errors) / longRow.words).toFixed(1)}%` : ''}`);
-  for (const r of rows.slice(0, 5)) console.log(`  [${r.name}] ${(r.ms / 1000).toFixed(2)} s\n    certo: ${r.ref}\n    saiu:  ${r.text}`);
+  for (const r of rows.slice(0, 3)) console.log(`  [${r.name}] ${(r.ms / 1000).toFixed(2)} s\n    certo: ${r.ref}\n    saiu:  ${r.text}`);
+  console.log('  -- as 3 piores --');
+  for (const r of [...rows].sort((a, b) => b.errors / b.words - a.errors / a.words).slice(0, 3)) console.log(`  [${r.name}] ${r.errors}/${r.words} erros\n    certo: ${r.ref}\n    saiu:  ${r.text}`);
+  if (longRow) console.log(`  -- longo --\n    saiu: ${longRow.text.slice(0, 1500)}`);
   writeFileSync(join(DIR, 'results.json'), JSON.stringify(results, null, 2));
 }
 
@@ -113,15 +116,65 @@ async function cppModel(modelFile, configs) {
 // O contexto do áudio do Whisper: 1500 posições = 30 s. Menos posições = menos conta no codificador.
 const audioCtx = (clip) => Math.min(1500, Math.ceil((clip.dur + 1.5) * 50));
 
-if (!only.length || only.some((o) => 'cpp-small'.includes(o) || o === 'cpp')) {
-  await cppModel('ggml-small-q8_0.bin', [{ name: 'whisper.cpp small q8_0, greedy', params: () => ({ beam_size: 1 }), long: true }]);
+const has = (f) => !!bench.models[f];
+if (has('ggml-small-q8_0.bin')) {
+  await cppModel('ggml-small-q8_0.bin', [
+    { name: 'whisper.cpp small q8_0, greedy', params: () => ({ beam_size: 1 }), long: true },
+    { name: 'whisper.cpp small q8_0, beam 5', params: () => ({ beam_size: 5 }) },
+  ]);
 }
-await cppModel('ggml-large-v3-turbo-q5_0.bin', [
-  { name: 'whisper.cpp turbo q5_0, greedy', params: () => ({ beam_size: 1 }), long: true },
-  { name: 'whisper.cpp turbo q5_0, beam 5', params: () => ({ beam_size: 5 }) },
-  { name: 'whisper.cpp turbo q5_0, greedy, audio_ctx curto', params: (c) => ({ beam_size: 1, audio_ctx: audioCtx(c) }) },
-]);
-await cppModel('ggml-large-v3-turbo-q8_0.bin', [{ name: 'whisper.cpp turbo q8_0, greedy', params: () => ({ beam_size: 1 }) }]);
+if (has('ggml-large-v3-turbo-q5_0.bin')) {
+  await cppModel('ggml-large-v3-turbo-q5_0.bin', [{ name: 'whisper.cpp turbo q5_0, greedy', params: () => ({ beam_size: 1 }), long: true }]);
+}
+if (has('ggml-large-v3-turbo-q8_0.bin')) {
+  await cppModel('ggml-large-v3-turbo-q8_0.bin', [{ name: 'whisper.cpp turbo q8_0, greedy', params: () => ({ beam_size: 1 }) }]);
+}
+
+// ---------- Parakeet (NVIDIA) pelo parakeet-cli do whisper.cpp: um processo por frase (carrega o modelo a cada vez) ----------
+if (bench.parakeet && (!only.length || only.includes('parakeet'))) {
+  const { cli, model, id } = bench.parakeet;
+  let help = '';
+  try {
+    help = execFileSync(cli, ['--help'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    help = `${e.stdout ?? ''}${e.stderr ?? ''}`;
+  }
+  const flag = (f) => new RegExp(`(^|\\s)${f}[\\s,]`, 'm').test(help);
+  const extra = [...(flag('-nt') ? ['-nt'] : []), ...(flag('-np') ? ['-np'] : [])];
+  const runP = (clip) =>
+    new Promise((ok, fail) => {
+      const t = performance.now();
+      const p = spawn(cli, ['-m', model, '-f', clip.wav, '-t', String(THREADS), ...extra], { cwd: dirname(cli), windowsHide: true });
+      let out = '';
+      let err = '';
+      p.stdout.on('data', (d) => (out += d));
+      p.stderr.on('data', (d) => (err += d));
+      p.on('error', fail);
+      p.on('exit', (code) => {
+        const ms = performance.now() - t;
+        if (code !== 0) return fail(new Error(`parakeet-cli saiu ${code}: ${err.slice(-1500)}`));
+        const text = out
+          .split(/\r?\n/)
+          .map((l) => l.replace(/^\s*\[[^\]]*-->[^\]]*\]\s*/, '').trim())
+          .filter(Boolean)
+          .join(' ');
+        ok({ text, ms, err });
+      });
+    });
+  try {
+    const warm = await runP(bench.clips[0]);
+    console.log(`\nparakeet (${id}) args extras: ${extra.join(' ') || '-'}\n${warm.err.split('\n').filter((l) => /load|time|backend|lang|model/i.test(l)).slice(0, 15).join('\n')}`);
+    const rows = [];
+    for (const clip of bench.clips) {
+      const { text, ms } = await runP(clip);
+      rows.push(score(clip, text, ms));
+    }
+    const l = await runP(bench.long);
+    summarize(`Parakeet v3 (${id.split('/').pop()}), parakeet-cli, carrega a cada frase`, rows, 0, score(bench.long, l.text, l.ms));
+  } catch (e) {
+    console.log('parakeet falhou:', e.message);
+  }
+}
 
 // ---------- o motor de hoje: transformers.js no Electron (sem GPU, como cai no processador) ----------
 if (!only.length || only.includes('atual')) {
@@ -154,12 +207,12 @@ if (!only.length || only.includes('atual')) {
     const warm = await run(bench.clips[0]);
     console.log(`\nmotor atual pronto em ${(loadMs / 1000).toFixed(1)} s (device=${warm.device})`);
     const rows = [];
-    for (const clip of bench.clips) {
+    for (const clip of bench.clips.slice(0, Number(process.env.VOZ_ATUAL_CLIPS || 8))) {
       const { text, ms } = await run(clip);
       rows.push(score(clip, text, ms));
+      console.log(`  atual [${clip.name}] ${(ms / 1000).toFixed(1)} s`);
     }
-    const l = await run(bench.long);
-    summarize('Diretor hoje: transformers.js small q8 (WASM, 1 thread)', rows, loadMs, score(bench.long, l.text, l.ms));
+    summarize(`Diretor hoje: transformers.js small q8 (WASM, 1 thread), ${rows.length} frases`, rows, loadMs);
   } finally {
     await app.close();
   }

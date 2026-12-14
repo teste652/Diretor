@@ -24,6 +24,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       DIRETOR_SEM_ATUALIZAR: '1'
       VOZ_CLIPS: ${{ github.event.inputs.clips || '24' }}
+      VOZ_GGML: ggml-small-q8_0.bin
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

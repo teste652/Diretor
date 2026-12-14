@@ -74,8 +74,41 @@ if (!server) throw new Error('whisper-server.exe não veio no zip');
 console.log('arquivos do zip:', readdirSync(dirname(server)).join(', '));
 
 // ---------- modelos ----------
-const ggml = ['ggml-small-q8_0.bin', 'ggml-large-v3-turbo-q5_0.bin', 'ggml-large-v3-turbo-q8_0.bin'];
+const ggml = (process.env.VOZ_GGML || 'ggml-small-q8_0.bin').split(',').filter(Boolean);
 for (const f of ggml) await download(`${HF}/ggerganov/whisper.cpp/resolve/main/${f}`, join(DIR, 'models', f));
+const models = Object.fromEntries(ggml.map((f) => [f, join(DIR, 'models', f)]));
+
+// Parakeet (NVIDIA, 25 línguas europeias) no próprio whisper.cpp: o parakeet-cli.exe veio no zip.
+const pcli = findFile(binDir, 'parakeet-cli.exe');
+let parakeet = null;
+if (pcli) {
+  try {
+    console.log('--- parakeet-cli --help ---');
+    console.log(execFileSync(pcli, ['--help'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).slice(0, 4000));
+  } catch (e) {
+    console.log(String(e.stdout ?? '').slice(0, 4000), String(e.stderr ?? '').slice(0, 4000));
+  }
+  const found = [];
+  for (const q of ['parakeet ggml', 'parakeet gguf', 'parakeet-tdt-0.6b-v3']) {
+    const list = await (await fetch(`${HF}/api/models?search=${encodeURIComponent(q)}&limit=100`)).json().catch(() => []);
+    for (const m of Array.isArray(list) ? list : []) if (!found.includes(m.id)) found.push(m.id);
+  }
+  console.log('modelos parakeet no HF:', found.join(', '));
+  // Prefere o do próprio ggml-org/ggerganov, v3 (multilíngue).
+  const rank = (id) => (/^(ggml-org|ggerganov)\//i.test(id) ? 0 : 2) + (/v3/i.test(id) ? 0 : 1);
+  for (const id of found.filter((x) => /parakeet/i.test(x)).sort((a, b) => rank(a) - rank(b))) {
+    const tree = await (await fetch(`${HF}/api/models/${id}/tree/main`)).json().catch(() => []);
+    const files = (Array.isArray(tree) ? tree : []).filter((f) => /\.(bin|gguf)$/i.test(f.path));
+    if (!files.length) continue;
+    console.log(`${id}: ${files.map((f) => `${f.path} (${(f.size / 1e6).toFixed(0)} MB)`).join(', ')}`);
+    const pick = files.find((f) => /q8_0/i.test(f.path)) ?? files.find((f) => /q5/i.test(f.path)) ?? files.find((f) => /f16/i.test(f.path)) ?? files[0];
+    if (!/v3/i.test(id) && !/v3/i.test(pick.path)) continue;
+    const dest = await download(`${HF}/${id}/resolve/main/${pick.path}`, join(DIR, 'models', 'parakeet', pick.path.split('/').pop()));
+    parakeet = { cli: pcli, model: dest, id: `${id}/${pick.path}` };
+    break;
+  }
+  console.log('parakeet escolhido:', parakeet?.id ?? 'nenhum');
+}
 // O modelo de hoje (transformers.js): os mesmos arquivos de src/main/voiceModel.ts.
 const onnxFiles = ['config.json', 'generation_config.json', 'preprocessor_config.json', 'tokenizer.json', 'tokenizer_config.json', 'onnx/encoder_model_quantized.onnx', 'onnx/decoder_model_merged_quantized.onnx'];
 for (const f of onnxFiles) await download(`${HF}/onnx-community/whisper-small/resolve/main/${f}`, join(DIR, 'onnx', 'onnx-community', 'whisper-small', ...f.split('/')));
@@ -133,4 +166,4 @@ const long = { name: 'longo-6-frases', wav: longWav, ref: longParts.map((c) => c
 
 const total = clips.reduce((s, c) => s + c.dur, 0);
 console.log(`frases: ${clips.length}, ${total.toFixed(0)} s no total; ditado longo: ${long.dur.toFixed(1)} s`);
-writeFileSync(join(DIR, 'bench.json'), JSON.stringify({ whisperTag: rel.tag_name, server, models: Object.fromEntries(ggml.map((f) => [f, join(DIR, 'models', f)])), onnxRoot: join(DIR, 'onnx'), clips, long }, null, 2));
+writeFileSync(join(DIR, 'bench.json'), JSON.stringify({ whisperTag: rel.tag_name, server, models, parakeet, onnxRoot: join(DIR, 'onnx'), clips, long }, null, 2));
