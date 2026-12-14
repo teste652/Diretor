@@ -5531,11 +5531,11 @@ dropIfOk(pedacos, pedOk);
 // ---------- Vídeo coberto e encaixe da imagem: aviso no clipe, Na frente, Preencher e o que a IA vê ----------
 {
   const antes = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath }));
-  // Um vídeo azul liso e uma imagem vermelha de 320x180: a proporção do quadro 640x360, só que menor.
+  // Um vídeo azul liso e uma imagem vermelha de 512x288: a proporção do quadro 640x360, só que um pouco menor (no tamanho original sobra uma moldura preta; uma figura pequena no meio do preto não conta como borda).
   const blueMp4 = join(out, 'coberto azul.mp4');
   execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x1030e0:s=640x360:r=30:d=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', blueMp4]);
   const redJpg = join(out, 'fundo vermelho.jpg');
-  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0xe01010:s=320x180', '-frames:v', '1', '-q:v', '2', redJpg]);
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0xe01010:s=512x288', '-frames:v', '1', '-q:v', '2', redJpg]);
   await ev(() => {
     const d = window.__diretor;
     const p = structuredClone(d.session.project);
@@ -5580,6 +5580,7 @@ dropIfOk(pedacos, pedOk);
   const coveredPx = await rgbAt(0.5, 0.5);
   const ctxCovered = await tool('get_context');
   const warnV = (ctxCovered.warnings ?? []).find((w) => w.kind === 'videoCoberto');
+  await page.locator(`[data-clip="${ids.v}"]`).scrollIntoViewIfNeeded().catch(() => undefined);
   await shot('video-coberto-1-aviso-no-clipe');
   check(
     'imagem nova com a proporção do quadro entra preenchendo; a de tela cheia esconde o vídeo e o clipe avisa "coberto" (e a IA também)',

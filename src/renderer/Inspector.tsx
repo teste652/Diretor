@@ -154,7 +154,7 @@ export function Inspector() {
       {c.kind === 'video' && !c.freeze && !in3D(c) && (
         <div className="field">
           <label title="Um texto, uma imagem ou uma forma que anda junto com algo do vídeo (um produto, uma pessoa)">Seguir objeto</label>
-          <div className="row">
+          <div className="row wrap">
             <span className="hint sum">{c.mask ? 'pela máscara, abaixo' : 'texto que anda junto'}</span>
             <button
               className="btn small"
@@ -262,7 +262,7 @@ function ImageFitField({ clip: c, project: p }: { clip: ImageClip; project: Proj
     <>
       <div className="field">
         <label title="Como a imagem entra no quadro">Encaixe</label>
-        <div className="row" role="group" aria-label="Encaixe da imagem">
+        <div className="row wrap" role="group" aria-label="Encaixe da imagem">
           {IMAGE_FITS.map((f) => (
             <button
               key={f}
@@ -304,7 +304,7 @@ function VideoOrder({ clip: c, project }: { clip: VideoClip; project: Project })
         <label title="Na faixa Vídeo, o vídeo fica atrás das imagens e formas da faixa Gráficos. Na frente, ele passa por cima delas (os títulos e as legendas continuam por cima de tudo).">
           Ordem
         </label>
-        <div className="row" role="group" aria-label="Ordem do vídeo">
+        <div className="row wrap" role="group" aria-label="Ordem do vídeo">
           <button className={`btn small ${!c.front ? 'on' : ''}`} aria-pressed={!c.front} onClick={() => setVideosFront(c.id, false)} data-testid="video-order-back">
             Atrás das imagens
           </button>
