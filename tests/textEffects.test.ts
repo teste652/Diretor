@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BACKGROUNDS, backgroundDuration, shapeMoves } from '../src/core/backgrounds';
-import { createProject, findClip, parseProject, type Project } from '../src/core/model';
+import { type Clip, createProject, findClip, parseProject, type Project } from '../src/core/model';
 import { applyOps, describeOp, type Op } from '../src/core/operations';
 import { isActiveAt } from '../src/core/render';
 import { costOf, rangeKey } from '../src/core/renderCache';
@@ -250,10 +250,10 @@ describe('fundos prontos (addBackground)', () => {
     p = run(p, [{ op: 'updateClip', clipId: 's', set: { shape: { pattern: { type: 'dots', color: '#ffffff80', size: 60 } } } }]);
     p = run(p, [{ op: 'updateClip', clipId: 's', set: { shape: { pattern: { moveY: -40 } } } }]);
     expect(clip(p, 's')).toMatchObject({ shape: { pattern: { type: 'dots', color: '#ffffff80', size: 60, moveY: -40 } } });
-    expect(shapeMoves((clip(p, 's') as { shape: never }).shape)).toBe(true);
+    expect(shapeMoves((clip(p, 's') as Extract<Clip, { kind: 'shape' }>).shape)).toBe(true);
     p = run(p, [{ op: 'updateClip', clipId: 's', set: { shape: { pattern: null } } }]);
     expect((clip(p, 's') as { shape: { pattern?: unknown } }).shape.pattern).toBeUndefined();
-    expect(fails(p, [{ op: 'updateClip', clipId: 's', set: { shape: { pattern: { type: 'hex', color: '#fff' } } } }])).toMatch(/grid/);
+    expect(fails(p, [{ op: 'updateClip', clipId: 's', set: { shape: { pattern: { type: 'hex', color: '#fff' } } } } as unknown as Op])).toMatch(/grid/);
   });
 
   it('o cache da prévia percebe o efeito e avisa que vidro e vazado pesam', () => {
