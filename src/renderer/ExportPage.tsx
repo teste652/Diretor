@@ -3,7 +3,7 @@
 // que a interface de cada rede cobre.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { saveFrameAndTell } from './frameImage';
-import { exportDuration, frameCount } from '../core/export';
+import { AUDIO_FORMATS, type AudioFormat, COMFORT_LUFS, exportDuration, frameCount, LOUDNESS_TARGET, VOLUME_MODES, type VolumeMode } from '../core/export';
 import {
   aspectMismatch,
   AUDIO_BITRATE,
@@ -11,10 +11,15 @@ import {
   coveredBy,
   CUSTOM_FPS,
   DEFAULT_SPEED,
+  estimateAudioBytes,
+  estimateAudioSeconds,
   estimateBytes,
   estimateSeconds,
+  EXPORT_CONTENTS,
+  type ExportContent,
   type ExportPreset,
   type ExportSettings,
+  fileExtension,
   fitTransform,
   fmtDuration,
   fmtFps,
@@ -22,6 +27,7 @@ import {
   hasAudio,
   MAX_SIDE,
   MIN_SIDE,
+  MP3_BITRATE,
   orientation,
   outputFormat,
   type Platform,
@@ -53,6 +59,29 @@ function formatName(preset: ExportPreset, platform: Platform, w: number, h: numb
   if (preset === 'custom') return `${w}×${h}`;
   return PRESETS[preset].label;
 }
+
+/** "O que exportar": o vídeo com o som, só a imagem ou só o som. */
+const CONTENT_CHOICES: { id: ExportContent; label: string; tip: string; icon: keyof typeof Icon }[] = [
+  { id: 'both', label: 'Vídeo e áudio', tip: 'O vídeo com o som, como na prévia (MP4).', icon: 'video' },
+  { id: 'video', label: 'Só o vídeo', tip: 'Só a imagem, sem som (MP4). Bom para pôr outra trilha depois, em outro programa.', icon: 'mute' },
+  { id: 'audio', label: 'Só o áudio', tip: 'Só o som do projeto (fala, música e efeitos, como na mixagem), em MP3 ou WAV.', icon: 'music' },
+];
+
+/** Volume do som que sai (também na tela Áudio). */
+export const VOLUME_CHOICES: Record<VolumeMode, { label: string; note: string }> = {
+  original: { label: 'Original', note: 'O som sai como está no projeto, sem mexer no volume.' },
+  confortavel: {
+    label: 'Confortável',
+    note: `Abaixa o que passar de −${Math.abs(COMFORT_LUFS)} LUFS e nunca aumenta: bom de ouvir no fone, e o chiado de fundo não sobe.`,
+  },
+  redes: {
+    label: 'Redes',
+    note: `−${Math.abs(LOUDNESS_TARGET.I)} LUFS, o volume dos vídeos do TikTok, Reels e YouTube. Som baixo sobe, e um chiado de fundo sobe junto.`,
+  },
+};
+
+/** "Áudio MP3", "Áudio WAV". */
+const audioFormatName = (f: AudioFormat) => `Áudio ${f.toUpperCase()}`;
 
 /** Pasta escolhida, curta: "Vídeos › Diretor". */
 function shortDir(dir: string): string {
@@ -92,30 +121,51 @@ async function addToQueue(opts: {
   if (!api) return { error: 'Exportação disponível apenas no aplicativo.' };
   const p = opts.project;
   if (!p.clips.length) return { error: 'O projeto está vazio.' };
-  const fmt = outputFormat(p, opts.settings);
+  const s = opts.settings;
+  const content = s.content;
   const audio = hasAudio(p);
-  const q = opts.settings.quality;
+  if (content === 'audio' && !audio) return { error: 'O projeto não tem som: não há áudio para exportar.' };
+  // Som no arquivo (Só o vídeo sai sem) e se ele vai ser medido para acertar o volume.
+  const sound = content !== 'video' && audio;
+  const measure = sound && s.volume !== 'original';
+  const fmt = outputFormat(p, s);
+  const q = s.quality;
   const folder = opts.dir || exportQueue.prefs().dir || (await getDefaultDir());
-  if (!folder) return { error: 'Escolha a pasta onde salvar o vídeo.' };
+  if (!folder) return { error: `Escolha a pasta onde salvar ${content === 'audio' ? 'o áudio' : 'o vídeo'}.` };
   const base = safeFileName(opts.name || p.name);
-  const format = formatName(opts.settings.preset, opts.platform, fmt.width, fmt.height);
-  const free = await api.exportFreePath(folder, base, exportQueue.takenPaths(), format);
+  const ext = fileExtension(content, s.audioFormat);
+  const format = content === 'audio' ? audioFormatName(s.audioFormat) : formatName(s.preset, opts.platform, fmt.width, fmt.height);
+  // Nome repetido: "Vídeo (TikTok sem som).mp4" no Só o vídeo; no Só o áudio, "Vídeo (2).mp3", como no Windows.
+  const tag = content === 'audio' ? undefined : content === 'video' ? `${format} sem som` : format;
+  const free = await api.exportFreePath(folder, base, exportQueue.takenPaths(), tag, ext);
   if ('error' in free) return { error: free.error };
-  const qsv = opts.settings.quickSync && (await getQsv());
+  const qsv = content !== 'audio' && s.quickSync && (await getQsv());
   const frames = frameCount(p, fmt.fps);
+  const duration = exportDuration(p);
   const item = exportQueue.add({
-    label: `${base} · ${format}`,
+    label: `${base} · ${format}${content === 'video' ? ' · sem som' : ''}`,
     outPath: free.path,
     project: structuredClone(p),
-    output: { ...fmt, videoBitrate: videoBitrate(fmt.width, fmt.height, fmt.fps, q), audioBitrate: AUDIO_BITRATE[q], quickSync: qsv, loudness: opts.settings.loudness && audio },
-    estimate: {
-      seconds: estimateSeconds(frames, fmt.width, fmt.height, exportQueue.speed() ?? DEFAULT_SPEED, opts.settings.loudness && audio),
-      bytes: estimateBytes(exportDuration(p), fmt.width, fmt.height, fmt.fps, q, audio),
+    output: {
+      ...fmt,
+      videoBitrate: videoBitrate(fmt.width, fmt.height, fmt.fps, q),
+      audioBitrate: content === 'audio' ? MP3_BITRATE[q] : AUDIO_BITRATE[q],
+      quickSync: qsv,
+      volume: sound ? s.volume : 'original',
+      content,
+      audioFormat: s.audioFormat,
     },
+    estimate:
+      content === 'audio'
+        ? { seconds: estimateAudioSeconds(duration, measure), bytes: estimateAudioBytes(duration, s.audioFormat, q) }
+        : {
+            seconds: estimateSeconds(frames, fmt.width, fmt.height, exportQueue.speed() ?? DEFAULT_SPEED, measure),
+            bytes: estimateBytes(duration, fmt.width, fmt.height, fmt.fps, q, sound),
+          },
     by: opts.by ?? null,
   });
   const fileName = free.path.split(/[\\/]/).pop() ?? '';
-  return { item, renamed: fileName !== `${base}.mp4` };
+  return { item, renamed: fileName !== `${base}.${ext}` };
 }
 
 const FORMATS = ['vertical', 'youtube', 'youtube4k', 'custom'] as const;
@@ -125,6 +175,7 @@ const QUALITIES = ['alta', 'media', 'leve'] as const;
 /**
  * Pedido da IA no chat (ferramenta export_video): entra na mesma fila, com os ajustes
  * da tela, mudando só o que ela pediu. Nunca sobrescreve (o formato entra no nome).
+ * O "O que exportar" não vem da tela: sem `content`, sai o vídeo com o som.
  */
 export async function exportFromChat(params: Record<string, unknown>, by: 'claude' | 'codex' | null): Promise<unknown> {
   const invalid = (message: string) => ({ error: 'invalid_param', message });
@@ -134,9 +185,16 @@ export async function exportFromChat(params: Record<string, unknown>, by: 'claud
   const format = oneOf(params.format, FORMATS);
   const platform = oneOf(params.platform, PLATFORMS);
   const quality = oneOf(params.quality, QUALITIES);
+  const content = oneOf(params.content, EXPORT_CONTENTS);
+  const audioFormat = oneOf(params.audioFormat, AUDIO_FORMATS);
+  const volume = oneOf(params.volume, VOLUME_MODES);
   if (format === null) return invalid(`format: ${FORMATS.join(', ')}.`);
   if (platform === null) return invalid(`platform: ${PLATFORMS.join(', ')}.`);
   if (quality === null) return invalid(`quality: ${QUALITIES.join(', ')}.`);
+  if (content === null) return invalid(`content: ${EXPORT_CONTENTS.join(', ')}.`);
+  if (audioFormat === null) return invalid(`audioFormat: ${AUDIO_FORMATS.join(', ')}.`);
+  if (volume === null) return invalid(`volume: ${VOLUME_MODES.join(', ')}.`);
+  if (content === 'audio' && !hasAudio(p)) return { error: 'no_audio', message: 'O projeto não tem som: não há áudio para exportar.' };
   const preset = format ?? presetFor(p);
   const size = { width: 0, height: 0, fps: 0 };
   if (preset === 'custom') {
@@ -153,25 +211,37 @@ export async function exportFromChat(params: Record<string, unknown>, by: 'claud
     return invalid('width, height e fps só valem com format "custom".');
   }
   for (const k of ['loudness', 'quickSync'] as const) if (params[k] !== undefined && typeof params[k] !== 'boolean') return invalid(`${k} deve ser true ou false.`);
-  if (params.name !== undefined && (typeof params.name !== 'string' || !params.name.trim())) return invalid('name deve ser um texto (sem .mp4).');
+  if (params.name !== undefined && (typeof params.name !== 'string' || !params.name.trim())) return invalid('name deve ser um texto (sem extensão).');
   const prefs = exportQueue.prefs();
+  // loudness (antigo): true = o volume das redes; false = como está.
+  const legacy = typeof params.loudness === 'boolean' ? (params.loudness ? 'redes' : 'original') : undefined;
   const settings: ExportSettings = {
+    content: content ?? 'both',
+    audioFormat: audioFormat ?? prefs.audioFormat,
     preset,
     ...size,
     quality: quality ?? prefs.quality,
     quickSync: (params.quickSync as boolean | undefined) ?? prefs.quickSync,
-    loudness: (params.loudness as boolean | undefined) ?? prefs.loudness,
+    volume: volume ?? legacy ?? prefs.volume,
   };
   const r = await queueExport({ project: p, settings, platform: platform ?? prefs.platform, name: (params.name as string | undefined) ?? p.name, by });
   if ('error' in r) return { error: 'export_failed', message: r.error };
   const it = r.item;
   const ahead = exportQueue.items().filter((x) => x.id !== it.id && (x.state === 'running' || x.state === 'waiting')).length;
+  const o = it.output;
+  const output =
+    o.content === 'audio'
+      ? o.audioFormat === 'wav'
+        ? 'WAV 48 kHz, 16 bits, estéreo'
+        : `MP3 ${o.audioBitrate / 1000} kbps, 48 kHz, estéreo`
+      : `${o.width}x${o.height}, ${fmtFps(o.fps)} fps${o.content === 'video' ? ', sem som' : ''}`;
   return {
     queued: true,
     name: it.label,
     file: it.outPath,
     renamed: r.renamed || undefined,
-    output: `${it.output.width}x${it.output.height}, ${fmtFps(it.output.fps)} fps`,
+    output,
+    volume: o.content === 'video' ? undefined : o.volume,
     videosAhead: ahead,
     estimate: fmtDuration(it.estimate.seconds),
     size: `~${fmtSize(it.estimate.bytes)}`,
@@ -220,19 +290,30 @@ export function ExportPage() {
   const useRange = onlyRange && !!range;
   const toExport = useMemo(() => (useRange && range ? projectRange(project, range[0], range[1]) : project), [project, useRange, range?.[0], range?.[1]]);
   const settings: ExportSettings = { ...prefs, preset };
+  const content = prefs.content;
+  const audioOnly = content === 'audio';
   const fmt = outputFormat(project, settings);
   const audio = hasAudio(toExport);
+  // Som no arquivo (Só o vídeo sai sem) e se ele vai ser medido para acertar o volume.
+  const sound = content !== 'video' && audio;
+  const measure = sound && prefs.volume !== 'original';
+  // Só o áudio num projeto sem som: não há o que exportar.
+  const noSound = audioOnly && !audio;
+  const ext = fileExtension(content, prefs.audioFormat);
   const duration = exportDuration(toExport);
   const frames = frameCount(toExport, fmt.fps);
-  const loud = prefs.loudness && audio;
-  const seconds = estimateSeconds(frames, fmt.width, fmt.height, q.speed() ?? DEFAULT_SPEED, loud);
-  const bytes = estimateBytes(duration, fmt.width, fmt.height, fmt.fps, prefs.quality, audio);
-  const mismatch = aspectMismatch(W, H, fmt.width, fmt.height);
+  const seconds = audioOnly ? estimateAudioSeconds(duration, measure) : estimateSeconds(frames, fmt.width, fmt.height, q.speed() ?? DEFAULT_SPEED, measure);
+  const bytes = audioOnly ? estimateAudioBytes(duration, prefs.audioFormat, prefs.quality) : estimateBytes(duration, fmt.width, fmt.height, fmt.fps, prefs.quality, sound);
+  const mismatch = !audioOnly && aspectMismatch(W, H, fmt.width, fmt.height);
   const empty = project.clips.length === 0;
   const busy = q.busy();
   const tall = fmt.height > fmt.width;
   const net = PLATFORM_NAMES[prefs.platform];
-  const covered = useMemo(() => (tall ? coveredTexts(project, fmt.width, fmt.height, prefs.platform) : []), [project, fmt.width, fmt.height, prefs.platform, tall]);
+  const covered = useMemo(
+    () => (tall && !audioOnly ? coveredTexts(project, fmt.width, fmt.height, prefs.platform) : []),
+    [project, fmt.width, fmt.height, prefs.platform, tall, audioOnly],
+  );
+  const wav = audioOnly && prefs.audioFormat === 'wav';
   const fixable = covered.filter((w) => w.shiftPx !== null);
   // Um clique leva os textos da faixa de cima ou de baixo para logo fora dela (Ctrl+Z desfaz).
   const fixTexts = () => {
@@ -247,6 +328,7 @@ export function ExportPage() {
 
   const go = async () => {
     if (empty) return showToast('O projeto está vazio: importe um vídeo antes de exportar.', true);
+    if (noSound) return showToast('O projeto não tem som: não há áudio para exportar.', true);
     if (session.openProposal?.status === 'active' && !confirm('Há um rascunho pendente. A exportação usa só o que já foi aceito. Continuar?')) return;
     const r = await queueExport({
       project: useRange && range ? projectRange(session.project, range[0], range[1]) : session.project,
@@ -283,24 +365,60 @@ export function ExportPage() {
     <div className="export-page" data-testid="export-page">
       <section className="panel export-main">
         <div className="scroll export-scroll">
-          <h3 className="ex-h">Formato</h3>
-          <div className="ex-formats">
-            {cards.map((c) => (
-              <button key={c.id} className={`ex-format ${preset === c.id ? 'on' : ''}`} onClick={() => setPreset(c.id)} data-testid={`export-preset-${c.id}`} aria-pressed={preset === c.id}>
-                <span className={`ex-shape ${c.shape}`} />
-                <span className="ex-format-text">
-                  <b>{c.title}</b>
-                  <small>{c.sub}</small>
-                </span>
+          <h3 className="ex-h">O que exportar</h3>
+          <div className="seg ex-content" role="radiogroup" aria-label="O que exportar">
+            {CONTENT_CHOICES.map((c) => (
+              <button key={c.id} className={content === c.id ? 'on' : ''} role="radio" aria-checked={content === c.id} onClick={() => q.setPrefs({ content: c.id })} title={c.tip} data-testid={`export-content-${c.id}`}>
+                {Icon[c.icon]}
+                <span>{c.label}</span>
               </button>
             ))}
           </div>
-          {preset === 'custom' && <CustomFields project={project} prefs={prefs} />}
-          <div className="ex-bottom">
-            <div className={`ex-phone-col ${tall ? '' : 'wide'}`}>
-              <h3 className="ex-h">{tall ? 'Como fica no celular' : 'Como fica'}</h3>
-              <PhonePreview project={project} outW={fmt.width} outH={fmt.height} platform={prefs.platform} />
-            </div>
+          {audioOnly ? (
+            <>
+              <h3 className="ex-h">Formato do áudio</h3>
+              <div className="ex-formats">
+                {AUDIO_FORMATS.map((f) => (
+                  <button
+                    key={f}
+                    className={`ex-format ${prefs.audioFormat === f ? 'on' : ''}`}
+                    onClick={() => q.setPrefs({ audioFormat: f })}
+                    data-testid={`export-audio-${f}`}
+                    aria-pressed={prefs.audioFormat === f}
+                  >
+                    <span className="ex-audio-ico">{f === 'mp3' ? Icon.music : Icon.wave}</span>
+                    <span className="ex-format-text">
+                      <b>{f.toUpperCase()}</b>
+                      <small>{f === 'mp3' ? `Toca em qualquer lugar · ${MP3_BITRATE[prefs.quality] / 1000} kbps` : 'Sem perda · para outro editor ou estúdio'}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <h3 className="ex-h">Formato</h3>
+              <div className="ex-formats">
+                {cards.map((c) => (
+                  <button key={c.id} className={`ex-format ${preset === c.id ? 'on' : ''}`} onClick={() => setPreset(c.id)} data-testid={`export-preset-${c.id}`} aria-pressed={preset === c.id}>
+                    <span className={`ex-shape ${c.shape}`} />
+                    <span className="ex-format-text">
+                      <b>{c.title}</b>
+                      <small>{c.sub}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {preset === 'custom' && <CustomFields project={project} prefs={prefs} />}
+            </>
+          )}
+          <div className={`ex-bottom ${audioOnly ? 'solo' : ''}`}>
+            {!audioOnly && (
+              <div className={`ex-phone-col ${tall ? '' : 'wide'}`}>
+                <h3 className="ex-h">{tall ? 'Como fica no celular' : 'Como fica'}</h3>
+                <PhonePreview project={project} outW={fmt.width} outH={fmt.height} platform={prefs.platform} />
+              </div>
+            )}
             <div className="ex-queue-col">
               <div className="ex-queue-head">
                 <h3 className="ex-h" title="Pode continuar editando ou trocar de tela: a fila segue sozinha e avisa quando cada vídeo ficar pronto.">Fila</h3>
@@ -324,7 +442,7 @@ export function ExportPage() {
           </label>
           <div className="ex-name">
             <input id="ex-name" className="input" value={name} onChange={(e) => setName(e.target.value)} data-testid="export-name" spellCheck={false} />
-            <span>.mp4</span>
+            <span data-testid="export-ext">.{ext}</span>
           </div>
           <label className="ex-label">Pasta</label>
           <div className="ex-dir" title={dir}>
@@ -334,9 +452,17 @@ export function ExportPage() {
             </button>
           </div>
           <label className="ex-label">Qualidade</label>
-          <div className="seg ex-quality" role="radiogroup" aria-label="Qualidade">
+          <div className="seg ex-quality" role="radiogroup" aria-label="Qualidade" title={wav ? 'O WAV sai sem perda: a qualidade não muda nada.' : undefined}>
             {(['alta', 'media', 'leve'] as const).map((k) => (
-              <button key={k} className={prefs.quality === k ? 'on' : ''} role="radio" aria-checked={prefs.quality === k} onClick={() => q.setPrefs({ quality: k })} data-testid={`export-quality-${k}`}>
+              <button
+                key={k}
+                className={prefs.quality === k ? 'on' : ''}
+                role="radio"
+                aria-checked={prefs.quality === k}
+                disabled={wav}
+                onClick={() => q.setPrefs({ quality: k })}
+                data-testid={`export-quality-${k}`}
+              >
                 {k === 'alta' ? 'Alta' : k === 'media' ? 'Média' : 'Leve'}
               </button>
             ))}
@@ -349,29 +475,56 @@ export function ExportPage() {
             note={range ? 'Bom para mandar um pedaço para aprovar. O projeto não muda.' : 'Marque o trecho na tela Editar (I e O, ou Shift+arrastar na régua) para exportar só ele.'}
             testId="export-range"
           />
-          <Switch
-            on={prefs.quickSync && qsv !== false}
-            disabled={qsv === false}
-            onChange={(v) => q.setPrefs({ quickSync: v })}
-            label="Quick Sync (bem mais rápido)"
-            note={qsv === false ? 'O Quick Sync do processador Intel não funciona neste computador: o vídeo sai pelo processador.' : 'Usa o Quick Sync do processador Intel. Se falhar, o vídeo sai pelo processador sozinho.'}
-            testId="export-qsv"
-          />
-          <Switch
-            on={prefs.loudness && audio}
-            disabled={!audio}
-            onChange={(v) => q.setPrefs({ loudness: v })}
-            label="Volume no padrão das redes (−14 LUFS)"
-            note={audio ? 'Nem baixo nem estourado: o volume dos outros vídeos do feed.' : 'O projeto não tem som.'}
-            testId="export-loudness"
-          />
+          {!audioOnly && (
+            <Switch
+              on={prefs.quickSync && qsv !== false}
+              disabled={qsv === false}
+              onChange={(v) => q.setPrefs({ quickSync: v })}
+              label="Quick Sync (bem mais rápido)"
+              note={qsv === false ? 'O Quick Sync do processador Intel não funciona neste computador: o vídeo sai pelo processador.' : 'Usa o Quick Sync do processador Intel. Se falhar, o vídeo sai pelo processador sozinho.'}
+              testId="export-qsv"
+            />
+          )}
+          <label className="ex-label">Volume do som</label>
+          <div className="seg ex-volume" role="radiogroup" aria-label="Volume do som">
+            {VOLUME_MODES.map((v) => (
+              <button
+                key={v}
+                className={prefs.volume === v ? 'on' : ''}
+                role="radio"
+                aria-checked={prefs.volume === v}
+                disabled={!sound}
+                onClick={() => q.setPrefs({ volume: v })}
+                title={VOLUME_CHOICES[v].note}
+                data-testid={`export-volume-${v}`}
+              >
+                {VOLUME_CHOICES[v].label}
+              </button>
+            ))}
+          </div>
+          <p className="hint ex-volume-note" data-testid="export-volume-note">
+            {sound ? VOLUME_CHOICES[prefs.volume].note : content === 'video' ? 'Só o vídeo: o arquivo sai sem som.' : 'O projeto não tem som.'}
+          </p>
           <div className="ex-estimate" data-testid="export-estimate" title={q.speed() ? undefined : 'Fica mais certo depois da primeira exportação.'}>
             Tempo estimado: <b>{fmtDuration(seconds)}</b> · Tamanho: <b>~{fmtSize(bytes)}</b>
           </div>
           <div className="ex-summary" data-testid="export-summary">
-            Sai assim: <b>{fmt.width}×{fmt.height}</b> · {orientation(fmt.width, fmt.height)} · H.264 · <b>{fmtFps(fmt.fps)} fps</b>
-            {audio ? ` · som AAC ${AUDIO_BITRATE[prefs.quality] / 1000} kbps` : ' · sem som'} · duração <b>{fmtTime(duration)}</b>
+            {audioOnly ? (
+              <>
+                Sai assim: <b>{prefs.audioFormat.toUpperCase()}</b> · {wav ? '16 bits' : <b>{MP3_BITRATE[prefs.quality] / 1000} kbps</b>} · estéreo · 48 kHz · só o som · duração <b>{fmtTime(duration)}</b>
+              </>
+            ) : (
+              <>
+                Sai assim: <b>{fmt.width}×{fmt.height}</b> · {orientation(fmt.width, fmt.height)} · H.264 · <b>{fmtFps(fmt.fps)} fps</b>
+                {sound ? ` · som AAC ${AUDIO_BITRATE[prefs.quality] / 1000} kbps` : ' · sem som'} · duração <b>{fmtTime(duration)}</b>
+              </>
+            )}
           </div>
+          {noSound && (
+            <div className="ex-warn" data-testid="export-no-sound">
+              O projeto não tem som: não há áudio para exportar. Escolha Vídeo e áudio ou Só o vídeo.
+            </div>
+          )}
           {mismatch && (
             <div className="ex-warn" data-testid="export-bars">
               O projeto é {orientation(W, H)} ({W}×{H}): neste formato ele fica inteiro no meio, com faixas pretas {fmt.height / fmt.width > H / W ? 'em cima e embaixo' : 'dos lados'}.
@@ -389,7 +542,7 @@ export function ExportPage() {
           )}
         </div>
         <div className="ex-foot">
-          <button className="btn primary lg ex-go" onClick={() => void go()} disabled={empty} data-testid="export-go">
+          <button className="btn primary lg ex-go" onClick={() => void go()} disabled={empty || noSound} data-testid="export-go">
             {Icon.export} {busy ? 'Pôr na fila' : 'Exportar'}
           </button>
           {busy && <p className="hint ex-go-hint">Entra na fila depois do atual.</p>}
@@ -602,7 +755,7 @@ function QueueList() {
     const t = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(t);
   }, [running]);
-  if (!items.length) return <div className="ex-empty">Nenhum vídeo na fila.</div>;
+  if (!items.length) return <div className="ex-empty">Nada na fila ainda.</div>;
   return (
     <div className="ex-queue" data-testid="export-queue">
       {items.map((it) => (
@@ -619,6 +772,7 @@ function QueueRow({ it }: { it: QueueItem }) {
   else if (it.state === 'running') {
     if (it.phase === 'checking') status = 'conferindo os vídeos';
     else if (it.phase === 'measuring') status = 'medindo o volume';
+    else if (it.phase === 'audio') status = 'gravando o som';
     else if (it.phase === 'finishing') status = 'finalizando o MP4';
     else {
       const left = remainingSeconds(it);

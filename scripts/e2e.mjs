@@ -29,10 +29,11 @@ function findFfmpeg() {
 const FFMPEG = findFfmpeg();
 
 // Nunca fica preso: se algo travar (no CI, por exemplo), falha com mensagem.
+// O roteiro inteiro leva ~8 min no CI do Windows e mais numa máquina lenta; o teto só pega travamento.
 setTimeout(() => {
-  console.error('✗ Tempo esgotado: o roteiro ficou preso por mais de 10 minutos.');
+  console.error('✗ Tempo esgotado: o roteiro ficou preso por mais de 15 minutos.');
   process.exit(2);
-}, 10 * 60_000).unref();
+}, 15 * 60_000).unref();
 
 const out = resolve('.test-output');
 // Uma execução interrompida pode ter deixado um arquivo imutável (veja holdFile): solta antes de limpar.
@@ -772,15 +773,16 @@ check('IA confere o ritmo da edição (autoavaliação) e recebe os quadros dos 
   reviewCall.content.some((part) => part.type === 'image' && part.data.startsWith('iVBOR')),
   JSON.stringify({ score: review.score, issues: review.issues?.map((i) => i.kind), timeline: review.timeline }));
 // Render de rascunho de um projeto com vídeo: posiciona o vídeo quadro a quadro em elementos próprios (a prévia não anda).
+// Só o primeiro segundo: cada quadro de vídeo custa um seek (~0,15 s), e o roteiro inteiro tem um teto de tempo.
 const playheadBeforeDraft = await ev(() => window.__diretor.playback.get().time);
-let videoDraftCall = await client.callTool({ name: 'render_draft', arguments: {} });
+let videoDraftCall = await client.callTool({ name: 'render_draft', arguments: { end: 1 } });
 for (let i = 0; i < 8 && JSON.parse(videoDraftCall.content[0].text).state === 'pending'; i++)
   videoDraftCall = await client.callTool({ name: 'render_draft', arguments: { checkId: JSON.parse(videoDraftCall.content[0].text).checkId } });
 const videoDraft = JSON.parse(videoDraftCall.content[0].text);
 const videoDraftSheet = videoDraftCall.content.find((part) => part.type === 'image');
 if (videoDraftSheet) writeFileSync(join(out, 'quadro-a-quadro-0-video.png'), Buffer.from(videoDraftSheet.data, 'base64'));
 check('IA renderiza o projeto com vídeo quadro a quadro, sem mexer na prévia nem no projeto',
-  videoDraft.state === 'done' && videoDraft.fps === 30 && videoDraft.frames >= 90 && videoDraft.sheetTimes?.length >= 8 &&
+  videoDraft.state === 'done' && videoDraft.fps === 30 && videoDraft.frames === 30 && videoDraft.range?.end === 1 && videoDraft.sheetTimes?.length >= 8 &&
     videoDraftSheet?.data.startsWith('iVBOR') && (await ev(() => window.__diretor.playback.get().time)) === playheadBeforeDraft &&
     videoDraft.revision === ctx.revision,
   JSON.stringify({ state: videoDraft.state, frames: videoDraft.frames, seconds: videoDraft.seconds, issues: videoDraft.issues?.map((i) => `${i.kind}@${i.t}`), error: videoDraft.message }));
@@ -2557,7 +2559,7 @@ await ev(() => {
   d.playback.seek(1);
 });
 // A pasta escolhida na tela fica lembrada; aqui, uma dentro da saída do teste.
-await ev((dir) => window.__diretor.exportQueue.setPrefs({ dir, platform: 'tiktok', quality: 'alta', loudness: true, quickSync: true }), exportDir);
+await ev((dir) => window.__diretor.exportQueue.setPrefs({ dir, platform: 'tiktok', quality: 'alta', volume: 'redes', quickSync: true, content: 'both', audioFormat: 'mp3' }), exportDir);
 await ev(() => document.activeElement?.blur?.());
 await page.keyboard.press('Shift+Digit6');
 const onExportPage = await page
@@ -2653,6 +2655,85 @@ check(
 );
 for (const it of qEnd) dropIfOk(it.out, it.state === 'done');
 
+// "O que exportar": Só o áudio (MP3 no volume Confortável e WAV como está) e Só o vídeo (MP4 sem som), pela tela.
+await ev(() => window.__diretor.exportQueue.clearFinished());
+const exportUi = () =>
+  ev(() => ({
+    ext: document.querySelector('[data-testid=export-ext]')?.textContent ?? '',
+    summary: document.querySelector('[data-testid=export-summary]')?.textContent ?? '',
+    note: document.querySelector('[data-testid=export-volume-note]')?.textContent ?? '',
+    mp3: !!document.querySelector('[data-testid=export-audio-mp3]'),
+    phone: !!document.querySelector('[data-testid=export-phone]'),
+    qsv: !!document.querySelector('[data-testid=export-qsv]'),
+    volumeOff: document.querySelector('[data-testid=export-volume-confortavel]')?.hasAttribute('disabled') ?? null,
+  }));
+await page.click('[data-testid=export-content-audio]');
+await page.click('[data-testid=export-audio-mp3]');
+await page.click('[data-testid=export-volume-confortavel]');
+const audioUi = await exportUi();
+await shot('exportar-5-so-audio');
+await page.click('[data-testid=export-go]');
+await page.click('[data-testid=export-audio-wav]');
+await page.click('[data-testid=export-volume-original]');
+const wavUi = await exportUi();
+await page.click('[data-testid=export-go]');
+await page.click('[data-testid=export-content-video]');
+await page.click('[data-testid=export-preset-vertical]');
+const videoUi = await exportUi();
+await page.click('[data-testid=export-go]');
+await page.waitForFunction(() => window.__diretor.exportQueue.items().length === 3, null, { timeout: 15_000 });
+await page.waitForFunction(() => window.__diretor.exportQueue.items().every((it) => !['waiting', 'running'].includes(it.state)), null, { timeout: 240_000 });
+const soEnd = await ev(() => window.__diretor.exportQueue.items().map((it) => ({ state: it.state, out: it.outPath, label: it.label, error: it.result?.error ?? null, warning: it.result?.warning ?? null })));
+await shot('exportar-6-so-audio-e-so-video');
+// Volta ao padrão para o resto do roteiro.
+await page.click('[data-testid=export-content-both]');
+await ev(() => window.__diretor.exportQueue.setPrefs({ volume: 'redes', audioFormat: 'mp3' }));
+const [mp3It, wavIt, mutedIt] = soEnd;
+const mp3Probe = probeOf(mp3It?.out);
+const wavProbe = probeOf(wavIt?.out);
+const mutedProbe = probeOf(mutedIt?.out);
+const mp3Lufs = mp3It?.state === 'done' ? lufsOf(mp3It.out) : null;
+const wavLufs = wavIt?.state === 'done' ? lufsOf(wavIt.out) : null;
+check(
+  'Só o áudio na tela: troca os formatos de vídeo por MP3 e WAV, some a prévia do celular e o Quick Sync, e o nome vira .mp3/.wav',
+  audioUi.ext === '.mp3' && audioUi.mp3 && !audioUi.phone && !audioUi.qsv && /MP3 · 320 kbps/.test(audioUi.summary) && /nunca aumenta/.test(audioUi.note) && wavUi.ext === '.wav' && /WAV · 16 bits/.test(wavUi.summary),
+  JSON.stringify({ audioUi, wavUi }),
+);
+check(
+  'Só o áudio: o MP3 (320 kbps) e o WAV saem sem imagem, com a duração do projeto',
+  mp3It?.state === 'done' &&
+    wavIt?.state === 'done' &&
+    basename(mp3It.out) === 'Vídeo do dia.mp3' &&
+    basename(wavIt.out) === 'Vídeo do dia.wav' &&
+    /Audio: mp3.* 48000 Hz.*320 kb\/s/.test(mp3Probe) &&
+    !/Video:/.test(mp3Probe) &&
+    /Audio: pcm_s16le.* 48000 Hz/.test(wavProbe) &&
+    !/Video:/.test(wavProbe) &&
+    /Duration: 00:00:0(1\.9|2\.0)/.test(mp3Probe) &&
+    /· Áudio MP3$/.test(mp3It.label) &&
+    exportLeft().length === 0,
+  JSON.stringify(soEnd.map((x) => `${basename(x.out)}: ${x.state} ${x.error ?? x.warning ?? ''}`).concat([/Audio: .*/.exec(mp3Probe)?.[0] ?? 'mp3 sem som', /Audio: .*/.exec(wavProbe)?.[0] ?? 'wav sem som'])),
+);
+// Confortável é um teto: o som acima de −23 LUFS abaixa até ele; abaixo, sai como está (o WAV, no Original, é a referência).
+const comfortOk = mp3Lufs !== null && wavLufs !== null && (wavLufs > -22 ? Math.abs(mp3Lufs + 23) <= 1 : Math.abs(mp3Lufs - wavLufs) <= 1);
+check('volume Confortável: abaixa o som alto até −23 LUFS e nunca aumenta', comfortOk, `MP3 Confortável ${mp3Lufs} LUFS; WAV Original ${wavLufs} LUFS`);
+check(
+  'Só o vídeo: MP4 sem a faixa de som, e o volume fica desligado na tela',
+  mutedIt?.state === 'done' &&
+    /^Vídeo do dia( \(TikTok sem som\))?\.mp4$/.test(basename(mutedIt.out)) &&
+    /Video: h264.* 1080x1920/.test(mutedProbe) &&
+    !/Audio:/.test(mutedProbe) &&
+    /· TikTok · sem som$/.test(mutedIt.label) &&
+    videoUi.ext === '.mp4' &&
+    videoUi.phone &&
+    videoUi.volumeOff === true &&
+    /sai sem som/.test(videoUi.note) &&
+    /sem som/.test(videoUi.summary),
+  JSON.stringify({ arquivo: mutedIt && `${basename(mutedIt.out)}: ${mutedIt.state} ${mutedIt.error ?? ''}`, video: /Video: .*/.exec(mutedProbe)?.[0] ?? 'sem vídeo', som: /Audio: .*/.exec(mutedProbe)?.[0] ?? 'sem som', ui: videoUi }),
+);
+for (const it of soEnd) dropIfOk(it.out, it.state === 'done');
+await ev(() => window.__diretor.exportQueue.clearFinished());
+
 // Quick Sync que falha (driver, placa ocupada, ou um computador sem ele, como o do CI): o vídeo sai pelo processador, sozinho.
 const nativeQsv = await ev(() => window.diretor.exportEncoders().then((r) => r.qsv));
 if (!nativeQsv)
@@ -2662,7 +2743,7 @@ if (!nativeQsv)
 const qsvOut = join(exportDir, 'quick sync.mp4');
 const qsvRes = await ev(
   ({ p, o }) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p, output: o }),
-  { p: qsvOut, o: { width: 540, height: 960, fps: 30, videoBitrate: 2_000_000, audioBitrate: 128_000, quickSync: true, loudness: false } },
+  { p: qsvOut, o: { width: 540, height: 960, fps: 30, videoBitrate: 2_000_000, audioBitrate: 128_000, quickSync: true, volume: 'original' } },
 );
 if (!nativeQsv)
   await app.evaluate(() => {
