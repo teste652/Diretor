@@ -201,25 +201,64 @@ session.subscribe(() => {
 
 /**
  * Mexer na máscara pela prévia: o clipe cuja máscara mostra as alças (arrastar dentro dela move a máscara, não o
- * clipe). Liga ao pôr uma máscara; desliga ao escolher outro clipe.
+ * clipe) e qual das máscaras dele está escolhida (`index`, 0 = a 1ª; a camada pode ter várias). Liga ao pôr uma
+ * máscara; desliga ao escolher outro clipe.
  */
 let maskEditId: string | null = null;
+let maskIndex = 0;
+/** Desenhando uma máscara por pontos na prévia: o clipe, qual máscara (a de `index`, nova ou refeita) e o modo dela. */
+let maskDrawState: { clipId: string; index: number; mode?: 'add' | 'subtract' | 'intersect' } | null = null;
 const maskEditListeners = new Set<() => void>();
+const maskEditChanged = () => {
+  for (const fn of maskEditListeners) fn();
+};
 export const maskEdit = {
   get: () => maskEditId,
-  set(clipId: string | null) {
-    if (clipId === maskEditId) return;
+  /** A máscara escolhida do clipe (0 = a 1ª). */
+  index: () => maskIndex,
+  set(clipId: string | null, index?: number) {
+    const i = clipId === null ? 0 : (index ?? (clipId === maskEditId ? maskIndex : 0));
+    if (clipId === maskEditId && i === maskIndex) return;
     maskEditId = clipId;
-    for (const fn of maskEditListeners) fn();
+    maskIndex = i;
+    maskEditChanged();
+  },
+  /** Escolhe outra máscara do mesmo clipe (sem ligar as alças). */
+  setIndex(index: number) {
+    if (index === maskIndex) return;
+    maskIndex = index;
+    maskEditChanged();
   },
   subscribe(fn: () => void) {
     maskEditListeners.add(fn);
     return () => maskEditListeners.delete(fn);
   },
 };
+export const maskDraw = {
+  get: () => maskDrawState,
+  set(v: { clipId: string; index: number; mode?: 'add' | 'subtract' | 'intersect' } | null) {
+    if (v === maskDrawState || (v && maskDrawState && v.clipId === maskDrawState.clipId && v.index === maskDrawState.index && v.mode === maskDrawState.mode)) return;
+    maskDrawState = v;
+    maskEditChanged();
+  },
+};
 export function useMaskEdit(): string | null {
   return useSyncExternalStore(maskEdit.subscribe, maskEdit.get);
 }
+export function useMaskIndex(): number {
+  return useSyncExternalStore(maskEdit.subscribe, maskEdit.index);
+}
+export function useMaskDraw(): { clipId: string; index: number; mode?: 'add' | 'subtract' | 'intersect' } | null {
+  return useSyncExternalStore(maskEdit.subscribe, maskDraw.get);
+}
 session.subscribe(() => {
-  if (maskEditId && session.selection.clipIds[0] !== maskEditId) maskEdit.set(null);
+  const sel = session.selection.clipIds[0];
+  if (maskEditId && sel !== maskEditId) maskEdit.set(null);
+  if (maskDrawState && sel !== maskDrawState.clipId) maskDraw.set(null);
+  // A máscara escolhida saiu (desfazer, tirar): volta para a última que sobrou.
+  if (maskEditId && maskIndex > 0) {
+    const c = session.view.clips.find((x) => x.id === maskEditId) as { mask?: { more?: unknown[] } } | undefined;
+    const n = c?.mask ? 1 + (c.mask.more?.length ?? 0) : 0;
+    if (maskIndex >= n) maskEdit.setIndex(Math.max(0, n - 1));
+  }
 });

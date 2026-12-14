@@ -6,7 +6,7 @@ import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordC
 import { type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
 import { clipLocalTime, editorPropsForKind, keyframeGroups, type PropDef, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { isMaskKind } from '../core/mask';
-import { MaskSection } from './MaskPanel';
+import { MaskSection, MatteSection } from './MaskPanel';
 import { pages } from './pages';
 import { draftTime, maskEdit, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
 import { ColorField, NumberField, TextField, run, showToast } from './ui';
@@ -226,6 +226,7 @@ export function Inspector() {
       {c.kind !== 'audio' && presetsFor(c).length > 0 && <PresetPicker clip={c} />}
 
       {isMaskKind(c.kind) && <MaskSection clip={c} time={t} />}
+      {isMaskKind(c.kind) && <MatteSection clip={c} />}
 
       {(animProps.length > 0 || keyframeGroups(c).length > 0 || s.selection.keyframe?.clipId === c.id) && (
         <div className="section">

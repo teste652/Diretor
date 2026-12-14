@@ -1,19 +1,39 @@
-// Seção Máscara do painel da tela Editar: a galeria de máscaras prontas (cada uma desenhada como fica), e, com a
-// máscara posta, a forma, o inverter, os números com o losango (animáveis), as animações da máscara e o rastreio.
-// Na prévia, a máscara do clipe escolhido aparece com alças para arrastar (Preview.tsx).
+// Seção Máscara do painel da tela Editar: a galeria de máscaras prontas (cada uma desenhada como fica) e o desenho
+// por pontos; com a máscara posta, a lista das máscaras da camada (até 4, cada uma somando, subtraindo ou cruzando
+// com as de cima), a forma, o inverter, os números com o losango (animáveis), as animações da máscara e o rastreio.
+// Na prévia, as máscaras do clipe escolhido aparecem com alças e pontos para arrastar (MaskOverlay.tsx), também numa
+// camada 3D. E a seção do recorte por outra camada (track matte).
 
 import { useEffect, useRef } from 'react';
-import { type Clip, type Layer3DClip, in3D } from '../core/model';
-import { type ClipMask, MASK_PROPS, MASK_TEMPLATES, type MaskGeom, type MaskTemplate, maskCoverage } from '../core/mask';
-import { planeAspect } from '../core/operations';
+import { type Clip, clipLabel, type Layer3DClip, in3D } from '../core/model';
+import {
+  type ClipMask,
+  type ClipMatte,
+  isMaskKind,
+  MASK_KEYS,
+  MASK_MODE_LABEL,
+  MASK_MODES,
+  MASK_TEMPLATES,
+  type MaskGeom,
+  type MaskKey,
+  type MaskMode,
+  type MaskShape,
+  type MaskTemplate,
+  maskCount,
+  maskCoverage,
+  maskItems,
+  maskPropsOf,
+  MATTE_MODE_LABEL,
+  MATTE_MODES,
+  MAX_MASKS,
+} from '../core/mask';
+import { type Op, planeAspect } from '../core/operations';
 import { propDef } from '../core/properties';
 import { AnimationGallery } from './AnimationGallery';
 import { PropRow } from './Inspector';
-import { maskEdit, session, useMaskEdit } from './store';
+import { maskDraw, maskEdit, playback, session, useMaskDraw, useMaskEdit, useMaskIndex } from './store';
 import { run } from './ui';
 import { TrackingBox } from './TrackingPanel';
-
-const LABEL: Record<string, string> = { maskX: 'Posição X', maskY: 'Posição Y', maskW: 'Largura', maskH: 'Altura', maskRadius: 'Cantos', maskFeather: 'Borda suave' };
 
 /** Desenha a máscara pronta num quadrinho: a camada (um degradê) recortada pela forma, e o resto escuro. */
 function drawTemplate(cv: HTMLCanvasElement, tpl: MaskTemplate, aspect: number): void {
@@ -79,16 +99,38 @@ function TemplateTile({ tpl, aspect, onPick }: { tpl: MaskTemplate; aspect: numb
   );
 }
 
+const SHAPE_LABEL: Record<MaskShape, string> = { rect: 'Retângulo', ellipse: 'Círculo', path: 'Pontos' };
+const KEY_LABEL: Record<MaskKey, string> = { X: 'Posição X', Y: 'Posição Y', W: 'Largura', H: 'Altura', Radius: 'Cantos', Feather: 'Borda suave' };
+
+/** Começa a desenhar a máscara `index` por pontos na prévia (a agulha precisa estar em cima do clipe). */
+function startDrawing(c: Clip, t: number, index: number, mode?: MaskMode): void {
+  if (t < c.start || t >= c.start + c.duration) {
+    playback.seek(Math.min(c.start + c.duration - 1 / 30, Math.max(c.start, t)));
+  }
+  maskEdit.set(c.id, Math.min(index, Math.max(0, maskCount(c) - 1)));
+  maskDraw.set({ clipId: c.id, index, ...(mode ? { mode } : {}) });
+}
+
 export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) {
   const mask = (c as { mask?: ClipMask }).mask;
+  const items = maskItems(mask);
   const aspect = Math.min(4, Math.max(0.25, planeAspect(session.view, c)));
   const editing = useMaskEdit() === c.id;
+  const drawing = useMaskDraw();
+  const drawingHere = drawing?.clipId === c.id ? drawing : null;
+  const sel = Math.min(useMaskIndex(), Math.max(0, items.length - 1));
+  const it = items[sel];
   const threeD = in3D(c);
   const pick = (tpl: MaskTemplate) => {
     // Recém-posta, a máscara já mostra as alças na prévia.
-    if (run([{ op: 'setMask', clipId: c.id, template: tpl.id }], `Máscara: ${tpl.label}`) && !threeD) maskEdit.set(c.id);
+    if (run([{ op: 'setMask', clipId: c.id, template: tpl.id }], `Máscara: ${tpl.label}`)) maskEdit.set(c.id, 0);
   };
-  const unsupported3d = threeD && (c.kind === 'title' || c.kind === 'shape');
+  const setThis = (o: Partial<Extract<Op, { op: 'setMask' }>>, label: string) => run([{ op: 'setMask', clipId: c.id, index: sel, ...o }], label);
+  const add = (shape: MaskShape) => {
+    const index = items.length;
+    if (shape === 'path') return startDrawing(c, t, index, 'add');
+    if (run([{ op: 'setMask', clipId: c.id, index, shape, mode: 'add' }], `Máscara ${index + 1}`)) maskEdit.set(c.id, index);
+  };
   return (
     <div className="section" data-testid="mask-section">
       <h4>Máscara</h4>
@@ -99,56 +141,250 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
               <TemplateTile key={tpl.id} tpl={tpl} aspect={aspect} onPick={() => pick(tpl)} />
             ))}
           </div>
-          <p className="hint">Clique numa forma para recortar o clipe.</p>
+          <div className="row" style={{ marginTop: 6 }}>
+            <button
+              className={`btn small ${drawingHere ? 'on' : ''}`}
+              title="Clique nos cantos da forma na prévia, um por um (Shift+clique: ponto em curva). Bom para a tela de uma TV, uma janela, um objeto torto."
+              onClick={() => (drawingHere ? maskDraw.set(null) : startDrawing(c, t, 0))}
+              data-testid="mask-draw-new"
+            >
+              {drawingHere ? 'Desenhando… (Esc cancela)' : 'Desenhar por pontos'}
+            </button>
+          </div>
+          <p className="hint">Clique numa forma pronta, ou desenhe a sua ponto por ponto na prévia.</p>
         </>
       ) : (
         <>
-          <div className="field">
-            <label>Forma</label>
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              <button className={`btn small ${mask.shape === 'rect' ? 'on' : ''}`} onClick={() => run([{ op: 'setMask', clipId: c.id, shape: 'rect' }], 'Máscara: retângulo')} data-testid="mask-rect">
-                Retângulo
-              </button>
-              <button className={`btn small ${mask.shape === 'ellipse' ? 'on' : ''}`} onClick={() => run([{ op: 'setMask', clipId: c.id, shape: 'ellipse' }], 'Máscara: círculo')} data-testid="mask-ellipse">
-                Círculo
-              </button>
-              <button
-                className={`btn small ${mask.invert ? 'on' : ''}`}
-                aria-pressed={!!mask.invert}
-                title="Mostra o que fica fora da forma e esconde o de dentro"
-                onClick={() => run([{ op: 'setMask', clipId: c.id, invert: !mask.invert }], mask.invert ? 'Máscara normal' : 'Inverter a máscara')}
-                data-testid="mask-invert"
-              >
-                Inverter
-              </button>
-              <button className="btn small danger" onClick={() => run([{ op: 'setMask', clipId: c.id, remove: true }], 'Tirar a máscara')} data-testid="mask-remove">
-                Tirar
-              </button>
-            </div>
-          </div>
-          {MASK_PROPS.filter((k) => k !== 'maskRadius' || mask.shape === 'rect').map((k) => (
-            <PropRow key={k} clip={c} def={propDef(k)!} time={t} label={LABEL[k]} testId={`mask-prop-${k}`} />
-          ))}
-          {!threeD && (
+          {items.length > 1 || items.length < MAX_MASKS ? (
             <div className="field">
-              <label>Na prévia</label>
-              <button
-                className={`btn small ${editing ? 'on' : ''}`}
-                aria-pressed={editing}
-                title="Liga as alças da máscara na prévia: arrastar dentro dela move a máscara (e não o clipe)"
-                onClick={() => maskEdit.set(editing ? null : c.id)}
-                data-testid="mask-edit"
-              >
-                {editing ? 'Mexendo na máscara' : 'Mexer na máscara'}
-              </button>
+              <label title="Uma camada pode ter até 4 máscaras: cada uma soma, subtrai ou cruza com as de cima">Máscaras</label>
+              <div className="mask-list" data-testid="mask-list">
+                {items.map((m, i) => (
+                  <button
+                    key={i}
+                    className={`btn small ${i === sel ? 'on' : ''}`}
+                    aria-pressed={i === sel}
+                    title={i === 0 ? 'A 1ª máscara (a base)' : `${MASK_MODE_LABEL[m.mode ?? 'add']} com as de cima`}
+                    onClick={() => (editing ? maskEdit.set(c.id, i) : maskEdit.setIndex(i))}
+                    data-testid={`mask-item-${i}`}
+                  >
+                    {i + 1} · {SHAPE_LABEL[m.shape]}
+                    {i > 0 && <small> {MASK_MODE_LABEL[m.mode ?? 'add'].toLowerCase()}</small>}
+                  </button>
+                ))}
+                {items.length < MAX_MASKS && (
+                  <>
+                    <button className="btn small" title="Mais uma máscara: um retângulo que soma com as de cima" onClick={() => add('rect')} data-testid="mask-add-rect">
+                      + Retângulo
+                    </button>
+                    <button className="btn small" title="Mais uma máscara: um círculo que soma com as de cima" onClick={() => add('ellipse')} data-testid="mask-add-ellipse">
+                      + Círculo
+                    </button>
+                    <button className="btn small" title="Mais uma máscara desenhada ponto por ponto na prévia" onClick={() => add('path')} data-testid="mask-add-path">
+                      + Pontos
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
+          ) : null}
+          {it && (
+            <>
+              <div className="field">
+                <label>Forma</label>
+                <div className="row" style={{ flexWrap: 'wrap' }}>
+                  <button className={`btn small ${it.shape === 'rect' ? 'on' : ''}`} onClick={() => setThis({ shape: 'rect' }, 'Máscara: retângulo')} data-testid="mask-rect">
+                    Retângulo
+                  </button>
+                  <button className={`btn small ${it.shape === 'ellipse' ? 'on' : ''}`} onClick={() => setThis({ shape: 'ellipse' }, 'Máscara: círculo')} data-testid="mask-ellipse">
+                    Círculo
+                  </button>
+                  <button
+                    className={`btn small ${it.shape === 'path' ? 'on' : ''}`}
+                    title="Vira uma máscara por pontos (a forma de agora vira os pontos): arraste cada ponto na prévia"
+                    onClick={() => {
+                      if (it.shape !== 'path' && setThis({ shape: 'path' }, 'Máscara por pontos')) maskEdit.set(c.id, sel);
+                    }}
+                    data-testid="mask-path"
+                  >
+                    Pontos
+                  </button>
+                  <button
+                    className={`btn small ${it.invert ? 'on' : ''}`}
+                    aria-pressed={!!it.invert}
+                    title="Mostra o que fica fora da forma e esconde o de dentro"
+                    onClick={() => setThis({ invert: !it.invert }, it.invert ? 'Máscara normal' : 'Inverter a máscara')}
+                    data-testid="mask-invert"
+                  >
+                    Inverter
+                  </button>
+                  <button
+                    className="btn small danger"
+                    title={items.length > 1 ? `Tira a máscara ${sel + 1} (as outras ficam)` : 'Tira a máscara'}
+                    onClick={() => run([items.length > 1 ? { op: 'setMask', clipId: c.id, index: sel, remove: true } : { op: 'setMask', clipId: c.id, remove: true }], 'Tirar a máscara')}
+                    data-testid="mask-remove"
+                  >
+                    Tirar
+                  </button>
+                </div>
+              </div>
+              {sel > 0 && (
+                <div className="field">
+                  <label title="Como esta máscara entra nas de cima">Com as de cima</label>
+                  <div className="row">
+                    {MASK_MODES.map((m) => (
+                      <button
+                        key={m}
+                        className={`btn small ${(it.mode ?? 'add') === m ? 'on' : ''}`}
+                        title={m === 'add' ? 'Mostra também o que esta forma cobre' : m === 'subtract' ? 'Esconde o que esta forma cobre (um furo)' : 'Mostra só onde esta forma e as de cima cobrem'}
+                        onClick={() => setThis({ mode: m }, `Máscara ${sel + 1}: ${MASK_MODE_LABEL[m].toLowerCase()}`)}
+                        data-testid={`mask-mode-${m}`}
+                      >
+                        {MASK_MODE_LABEL[m]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {it.shape === 'path' && (
+                <div className="field">
+                  <label>Pontos</label>
+                  <div className="row" style={{ flexWrap: 'wrap' }}>
+                    <button
+                      className={`btn small ${drawingHere?.index === sel ? 'on' : ''}`}
+                      title="Apaga os pontos desta máscara e desenha de novo na prévia"
+                      onClick={() => (drawingHere ? maskDraw.set(null) : startDrawing(c, t, sel))}
+                      data-testid="mask-redraw"
+                    >
+                      {drawingHere?.index === sel ? 'Desenhando… (Esc cancela)' : 'Desenhar de novo'}
+                    </button>
+                    <span className="hint">{it.points?.length ?? 0} pontos</span>
+                  </div>
+                </div>
+              )}
+              {maskPropsOf(sel)
+                .filter((name, j) => MASK_KEYS[j] !== 'Radius' || it.shape !== 'ellipse')
+                .map((name, j) => {
+                  const key = MASK_KEYS[maskPropsOf(sel).indexOf(name)];
+                  return <PropRow key={name} clip={c} def={propDef(name)!} time={t} label={key === 'Radius' && it.shape === 'path' ? 'Cantos (arredonda)' : KEY_LABEL[key]} testId={`mask-prop-${name}`} />;
+                })}
+              <div className="field">
+                <label>Na prévia</label>
+                <button
+                  className={`btn small ${editing ? 'on' : ''}`}
+                  aria-pressed={editing}
+                  title={
+                    it.shape === 'path'
+                      ? 'Liga os pontos na prévia: arraste um ponto; dois cliques no ponto: curva ou canto; botão direito: apagar; dois cliques na linha: ponto novo; arrastar dentro move a máscara'
+                      : 'Liga as alças da máscara na prévia: arrastar dentro dela move a máscara (e não o clipe)'
+                  }
+                  onClick={() => maskEdit.set(editing ? null : c.id, sel)}
+                  data-testid="mask-edit"
+                >
+                  {editing ? 'Mexendo na máscara' : 'Mexer na máscara'}
+                </button>
+              </div>
+              {editing && it.shape === 'path' && (
+                <p className="hint" data-testid="mask-points-hint">
+                  Arraste os pontos na prévia. Dois cliques num ponto: curva ou canto. Botão direito: apaga. Dois cliques na linha: ponto novo.
+                </p>
+              )}
+            </>
           )}
-          {unsupported3d && <p className="hint">No 3D, a máscara só vale em vídeo e imagem.</p>}
-          {c.kind === 'video' && !c.freeze && !threeD && <TrackingBox clip={c as Layer3DClip & { kind: 'video' }} time={t} />}
-          <h4 style={{ margin: '12px 0 6px', fontSize: 12, color: 'var(--muted)' }}>ANIMAR A MÁSCARA</h4>
-          <AnimationGallery clip={c} mask columns={4} />
+          {sel === 0 && c.kind === 'video' && !c.freeze && !threeD && <TrackingBox clip={c as Layer3DClip & { kind: 'video' }} time={t} />}
+          {sel === 0 && (
+            <>
+              <h4 style={{ margin: '12px 0 6px', fontSize: 12, color: 'var(--muted)' }}>ANIMAR A MÁSCARA</h4>
+              <AnimationGallery clip={c} mask columns={4} />
+            </>
+          )}
         </>
       )}
     </div>
   );
 }
+
+/**
+ * Recorte por outra camada (track matte): esta camada aparece só onde a outra tem imagem (Alfa) ou é clara (Luz). A
+ * outra some da imagem e vira o molde. Numa camada que é molde de outra, diz de quem e leva até ela.
+ */
+export function MatteSection({ clip: c }: { clip: Clip }) {
+  const view = session.view;
+  const matte = (c as { matte?: ClipMatte }).matte;
+  const users = view.clips.filter((x) => (x as { matte?: ClipMatte }).matte?.clipId === c.id);
+  if (users.length) {
+    return (
+      <div className="section" data-testid="matte-section">
+        <h4>Recorte por outra camada</h4>
+        <p className="hint" data-testid="matte-source-note">
+          Esta camada é o molde de {users.map((u) => `“${clipLabel(u) || u.id}”`).join(', ')}: ela não aparece sozinha, só recorta. Mexa nela (posição, máscara, 3D) para mudar o
+          recorte.
+        </p>
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          {users.map((u) => (
+            <button key={u.id} className="btn small" onClick={() => session.setSelection({ clipIds: [u.id] })} data-testid={`matte-goto-${u.id}`}>
+              Ver “{(clipLabel(u) || u.id).slice(0, 24)}”
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  const candidates = view.clips.filter((x) => x.id !== c.id && isMaskKind(x.kind) && !(x as { matte?: ClipMatte }).matte);
+  const set = (o: Partial<Extract<Op, { op: 'setMatte' }>>, label: string) => run([{ op: 'setMatte', clipId: c.id, ...o }], label);
+  return (
+    <div className="section" data-testid="matte-section">
+      <h4 title="Como o Track Matte do After Effects: esta camada aparece só dentro da outra">Recorte por outra camada</h4>
+      <div className="field">
+        <label title="A camada que serve de molde (ela some da imagem)">Molde</label>
+        <select
+          className="input"
+          value={matte?.clipId ?? ''}
+          onChange={(e) => (e.target.value ? set({ source: e.target.value }, 'Recorte por outra camada') : set({ remove: true }, 'Tirar o recorte'))}
+          data-testid="matte-source"
+        >
+          <option value="">Nenhum</option>
+          {candidates.map((x) => (
+            <option key={x.id} value={x.id}>
+              {KIND_LABEL[x.kind] ?? x.kind}: {(clipLabel(x) || x.id).slice(0, 40)}
+            </option>
+          ))}
+        </select>
+      </div>
+      {matte && (
+        <div className="field">
+          <label>Mostrar</label>
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            {MATTE_MODES.map((m) => (
+              <button
+                key={m}
+                className={`btn small ${matte.mode === m ? 'on' : ''}`}
+                title={m === 'alpha' ? 'Onde o molde tem imagem (o formato dele)' : 'Onde o molde é claro (branco mostra, preto esconde)'}
+                onClick={() => set({ mode: m }, `Recorte por ${MATTE_MODE_LABEL[m].toLowerCase()}`)}
+                data-testid={`matte-mode-${m}`}
+              >
+                {MATTE_MODE_LABEL[m]}
+              </button>
+            ))}
+            <button
+              className={`btn small ${matte.invert ? 'on' : ''}`}
+              aria-pressed={!!matte.invert}
+              title="Mostra o contrário: onde o molde não cobre"
+              onClick={() => set({ invert: !matte.invert }, matte.invert ? 'Recorte normal' : 'Inverter o recorte')}
+              data-testid="matte-invert"
+            >
+              Inverter
+            </button>
+          </div>
+        </div>
+      )}
+      <p className="hint">
+        {matte
+          ? 'A camada molde some da imagem e só recorta esta. Para mudar o formato, escolha o molde e mexa nele (uma máscara por pontos nele, por exemplo).'
+          : 'Escolha uma camada para esta aparecer só dentro dela (ex.: um vídeo só dentro da tela de uma TV desenhada por pontos numa forma).'}
+      </p>
+    </div>
+  );
+}
+
+const KIND_LABEL: Partial<Record<Clip['kind'], string>> = { video: 'Vídeo', title: 'Título', image: 'Imagem', shape: 'Forma' };

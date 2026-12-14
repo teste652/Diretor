@@ -5,7 +5,9 @@ import type { Op } from '../core/operations';
 import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
 import { evalClipProp, flatTurn } from '../core/properties';
 import { hitTest, imageRect, isActiveAt, layoutText, planeRect, planeSize, renderFrame, shapeRect, sourceTime, videoRect, videosToShow } from '../core/render';
-import { type MaskProp, maskAt } from '../core/mask';
+import { type ClipMask, isMaskKind, maskCount } from '../core/mask';
+import { layerPlaneMap } from '../core/maskView';
+import { type MaskLive, MaskOverlay } from './MaskOverlay';
 import { propDef } from '../core/properties';
 import { cameraAt, projectedQuad, worldMatrix } from '../core/scene3d';
 import { heldSourceTime, transitionSpans } from '../core/transitions';
@@ -20,7 +22,7 @@ import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
 import { proxies, useProxies } from './proxies';
 import { type CacheRange, renderCache } from './renderCache';
-import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompare, useMaskEdit, usePlayback, useSession } from './store';
+import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompare, useMaskDraw, useMaskEdit, useMaskIndex, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { mediaUrl, SEEK_EPSILON, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
@@ -38,7 +40,7 @@ export const previewPool: { current: VideoPool | null } = { current: null };
  * Máscara, tamanho ou giro sendo arrastados na prévia: os números novos valem na imagem até soltar (aí viram uma
  * edição só).
  */
-let liveEdit: { clipId: string; values: Partial<Record<MaskProp | 'scale' | 'rotZ', number>> } | null = null;
+let liveEdit: { clipId: string; values?: Partial<Record<string, number>>; mask?: ClipMask } | null = null;
 function withLiveEdit(p: Project): Project {
   const live = liveEdit;
   if (!live) return p;
@@ -47,8 +49,8 @@ function withLiveEdit(p: Project): Project {
     clips: p.clips.map((c) => {
       if (c.id !== live.clipId) return c;
       const props = { ...c.props };
-      for (const [k, v] of Object.entries(live.values)) props[k] = { value: v, keyframes: [] };
-      return { ...c, props } as Clip;
+      for (const [k, v] of Object.entries(live.values ?? {})) if (v !== undefined) props[k] = { value: v, keyframes: [] };
+      return { ...c, props, ...(live.mask ? { mask: live.mask } : {}) } as Clip;
     }),
   };
 }
@@ -644,81 +646,14 @@ export function Preview() {
     run(ops, 'Mover na prévia');
   };
 
-  // ---------- máscara na prévia ----------
+  // ---------- máscara na prévia (MaskOverlay.tsx) ----------
   const editingMask = useMaskEdit();
+  const maskIndex = useMaskIndex();
+  const drawingMask = useMaskDraw();
   const [, setMaskTick] = useState(0);
-  const maskDrag = useRef<{
-    clipId: string;
-    mode: 'move' | 'nw' | 'ne' | 'sw' | 'se';
-    sx: number;
-    sy: number;
-    from: Record<'maskX' | 'maskY' | 'maskW' | 'maskH', number>;
-    plane: { w: number; h: number };
-    /** Giro da camada (graus): o arraste entra no espaço dela, onde a máscara fica. */
-    turn: number;
-  } | null>(null);
-  const onMaskDown = (e: React.PointerEvent, mode: 'move' | 'nw' | 'ne' | 'sw' | 'se', mb: NonNullable<ReturnType<typeof maskBox>>) => {
-    e.stopPropagation();
-    e.preventDefault();
-    const c = findClip(session.view, mb.clipId);
-    if (!c || session.view.tracks.find((tr) => tr.id === c.trackId)?.locked) return;
-    const ev = (k: MaskProp) => evalClipProp(c, k, playback.get().time);
-    const at = toProject(e);
-    maskDrag.current = {
-      clipId: c.id,
-      mode,
-      sx: at.x,
-      sy: at.y,
-      from: { maskX: ev('maskX'), maskY: ev('maskY'), maskW: ev('maskW'), maskH: ev('maskH') },
-      plane: { w: mb.plane.w, h: mb.plane.h },
-      turn: mb.turn,
-    };
-    (e.currentTarget as Element).setPointerCapture(e.pointerId);
-  };
-  const onMaskMove = (e: React.PointerEvent) => {
-    const d = maskDrag.current;
-    if (!d) return;
-    const { x, y } = toProject(e);
-    // Na camada girada, o arraste na tela vira o arraste dentro dela (sem o giro).
-    const a = (-d.turn * Math.PI) / 180;
-    const mx = (x - d.sx) * Math.cos(a) - (y - d.sy) * Math.sin(a);
-    const my = (x - d.sx) * Math.sin(a) + (y - d.sy) * Math.cos(a);
-    const dx = (mx / Math.max(1e-6, d.plane.w)) * 100;
-    const dy = (my / Math.max(1e-6, d.plane.h)) * 100;
-    const f = d.from;
-    const lim = (k: MaskProp, v: number) => {
-      const def = propDef(k)!;
-      return Math.round(Math.min(def.max, Math.max(def.min, v)) * 10) / 10;
-    };
-    let v: Partial<Record<MaskProp, number>>;
-    if (d.mode === 'move') v = { maskX: lim('maskX', f.maskX + dx), maskY: lim('maskY', f.maskY + dy) };
-    else {
-      // O canto oposto fica parado.
-      let l = f.maskX - f.maskW / 2;
-      let r = f.maskX + f.maskW / 2;
-      let t = f.maskY - f.maskH / 2;
-      let b = f.maskY + f.maskH / 2;
-      if (d.mode === 'nw' || d.mode === 'sw') l = Math.min(r - 1, l + dx);
-      else r = Math.max(l + 1, r + dx);
-      if (d.mode === 'nw' || d.mode === 'ne') t = Math.min(b - 1, t + dy);
-      else b = Math.max(t + 1, b + dy);
-      v = { maskX: lim('maskX', (l + r) / 2), maskY: lim('maskY', (t + b) / 2), maskW: lim('maskW', r - l), maskH: lim('maskH', b - t) };
-    }
-    liveEdit = { clipId: d.clipId, values: v };
+  const setMaskLive = (l: MaskLive) => {
+    liveEdit = l;
     draw();
-    setMaskTick((n) => n + 1);
-  };
-  const onMaskUp = () => {
-    const d = maskDrag.current;
-    maskDrag.current = null;
-    const live = liveEdit;
-    liveEdit = null;
-    const c = d && findClip(session.view, d.clipId);
-    if (!d || !c || !live) {
-      draw();
-      return setMaskTick((n) => n + 1);
-    }
-    commitValues(c, live.values, d.mode === 'move' ? 'Mover a máscara' : 'Tamanho da máscara');
     setMaskTick((n) => n + 1);
   };
 
@@ -811,7 +746,7 @@ export function Preview() {
     const live = liveEdit;
     liveEdit = null;
     const c = d && findClip(session.view, d.clipId);
-    if (d && c && live) commitValues(c, live.values, d.mode === 'scale' ? 'Tamanho na prévia' : 'Girar na prévia');
+    if (d && c && live?.values) commitValues(c, live.values, d.mode === 'scale' ? 'Tamanho na prévia' : 'Girar na prévia');
     else draw();
     setTransformTick((n) => n + 1);
   };
@@ -835,8 +770,14 @@ export function Preview() {
   // A caixa sai do tamanho medido (não do canvas na tela, que pode estar no tamanho antigo durante esta renderização).
   // Com o arraste de uma alça, a caixa acompanha os números novos.
   const box = selected && canvasRef.current ? selectionBox(withLiveEdit(view), selected.id, pb.time, canvasRef.current, css.w / W, (css.sw - css.w) / 2, (css.sh - css.h) / 2) : null;
-  const mb = selected && canvasRef.current && !before && !pb.playing ? maskBox(selected, pb.time, canvasRef.current, css.w / W, (css.sw - css.w) / 2, (css.sh - css.h) / 2) : null;
-  const editMask = !!mb && editingMask === mb.clipId;
+  // As máscaras do clipe escolhido (e o desenho de uma por pontos): parado, fora do "Antes", no tempo do clipe.
+  const maskClip = selected && canvasRef.current && !before && !pb.playing ? findClip(withLiveEdit(shownProject()), selected.id) : undefined;
+  const maskDrawing = drawingMask && maskClip && drawingMask.clipId === maskClip.id ? drawingMask : null;
+  const maskMap =
+    maskClip && isMaskKind(maskClip.kind) && isActiveAt(maskClip, pb.time) && (maskCount(maskClip) > 0 || maskDrawing)
+      ? layerPlaneMap(canvasRef.current!.getContext('2d')!, withLiveEdit(shownProject()), maskClip, pb.time, (v: VideoClip) => (previewPool.current?.frame(v) ?? previewPool.current?.videoSize(v) ?? null) as never, imageGetter(shownProject()))
+      : null;
+  const editMask = !!maskMap && (editingMask === maskClip!.id || !!maskDrawing);
   // As alças: camada plana parada, fora do "Antes", sem a máscara nem o texto em edição por cima e com a faixa destravada.
   const handles =
     !!box?.handles && !before && !pb.playing && !editMask && !textEdit && !s.view.tracks.find((tr) => tr.id === selected?.trackId)?.locked;
@@ -899,60 +840,29 @@ export function Preview() {
         {textEdit && box && selected?.id === textEdit && (selected.kind === 'title' || selected.kind === 'caption') && (
           <PreviewTextEdit key={selected.id} clipId={selected.id} text={selected.text} box={box} onClose={() => setTextEdit(null)} />
         )}
-        {mb && (
-          <svg className={`mask-overlay ${editMask ? 'editing' : ''}`} width={css.sw} height={css.sh} data-testid="mask-overlay">
-            <g transform={mb.turn ? `rotate(${mb.turn} ${mb.pivot.x} ${mb.pivot.y})` : undefined}>
-            {mb.shape === 'ellipse' ? (
-              <ellipse
-                className="mask-shape"
-                cx={mb.x + mb.w / 2}
-                cy={mb.y + mb.h / 2}
-                rx={Math.max(0.5, mb.w / 2)}
-                ry={Math.max(0.5, mb.h / 2)}
-                onPointerDown={editMask ? (e) => onMaskDown(e, 'move', mb) : undefined}
-                onPointerMove={onMaskMove}
-                onPointerUp={onMaskUp}
-                data-testid="mask-body"
-              />
-            ) : (
-              <rect
-                className="mask-shape"
-                x={mb.x}
-                y={mb.y}
-                width={Math.max(1, mb.w)}
-                height={Math.max(1, mb.h)}
-                rx={mb.r}
-                onPointerDown={editMask ? (e) => onMaskDown(e, 'move', mb) : undefined}
-                onPointerMove={onMaskMove}
-                onPointerUp={onMaskUp}
-                data-testid="mask-body"
-              />
-            )}
-            {editMask &&
-              (
-                [
-                  ['nw', mb.x, mb.y],
-                  ['ne', mb.x + mb.w, mb.y],
-                  ['sw', mb.x, mb.y + mb.h],
-                  ['se', mb.x + mb.w, mb.y + mb.h],
-                ] as const
-              ).map(([mode, hx, hy]) => (
-                <rect
-                  key={mode}
-                  className={`mask-handle ${mode}`}
-                  x={hx - 6}
-                  y={hy - 6}
-                  width={12}
-                  height={12}
-                  rx={3}
-                  onPointerDown={(e) => onMaskDown(e, mode, mb)}
-                  onPointerMove={onMaskMove}
-                  onPointerUp={onMaskUp}
-                  data-testid={`mask-handle-${mode}`}
-                />
-              ))}
-            </g>
-          </svg>
+        {maskMap && maskClip && (
+          <MaskOverlay
+            project={withLiveEdit(shownProject())}
+            clip={maskClip}
+            time={pb.time}
+            map={maskMap}
+            k={css.w / W}
+            offX={(css.sw - css.w) / 2}
+            offY={(css.sh - css.h) / 2}
+            width={css.sw}
+            height={css.sh}
+            editing={editingMask === maskClip.id || !!maskDrawing}
+            index={Math.min(maskIndex, Math.max(0, maskCount(maskClip) - 1))}
+            drawing={maskDrawing}
+            locked={!!s.view.tracks.find((tr) => tr.id === maskClip.trackId)?.locked}
+            setLive={setMaskLive}
+            commitValues={(c, values, label) => {
+              // O clipe sem os números ao vivo: só o que mudou de verdade vira edição.
+              const saved = findClip(session.view, c.id);
+              if (saved) commitValues(saved, values, label);
+              else draw();
+            }}
+          />
         )}
         {s.activeStep && (
           <div className="draft-flag">
@@ -1189,40 +1099,6 @@ function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasEl
   const h = (L.height + c.style.fontSize * 0.4) * L.scale;
   // A legenda fica no lugar dela, sem tamanho nem giro: só a caixa.
   return box({ x: L.cx - w / 2, y: L.cy - h / 2, w, h }, L.turn ?? 0, c.kind === 'title');
-}
-
-/**
- * A máscara do clipe escolhido na prévia (pixels da tela): o retângulo da forma, o raio dos cantos e o plano da
- * camada (pixels do projeto, com a escala), para converter o arraste em % do clipe. null: sem máscara, no 3D ou fora
- * do tempo do clipe.
- */
-function maskBox(sel: Clip, time: number, canvas: HTMLCanvasElement, k: number, offX: number, offY: number) {
-  const p = withLiveEdit(shownProject());
-  const c = findClip(p, sel.id);
-  if (!c || !(c as { mask?: unknown }).mask || in3D(c) || !isActiveAt(c, time)) return null;
-  if (c.kind !== 'video' && c.kind !== 'title' && c.kind !== 'image' && c.kind !== 'shape') return null;
-  const g = maskAt(c, time);
-  if (!g) return null;
-  const frames = (v: VideoClip) => previewPool.current?.frame(v) ?? previewPool.current?.videoSize(v) ?? null;
-  const pr = planeRect(canvas.getContext('2d')!, p, c, time, { getVideoFrame: frames as never, getImage: imageGetter(p) });
-  if (!pr) return null;
-  const mw = g.w * pr.w;
-  const mh = g.h * pr.h;
-  const mx = pr.x + (0.5 + g.cx) * pr.w - mw / 2;
-  const my = pr.y + (0.5 + g.cy) * pr.h - mh / 2;
-  return {
-    clipId: c.id,
-    shape: g.shape,
-    x: offX + mx * k,
-    y: offY + my * k,
-    w: mw * k,
-    h: mh * k,
-    r: g.radius * Math.min(mw, mh) * k,
-    plane: { w: pr.w, h: pr.h },
-    // A camada girada: a máscara gira junto, em volta do meio do plano (pixels da tela).
-    turn: flatTurn(c, time),
-    pivot: { x: offX + (pr.x + pr.w / 2) * k, y: offY + (pr.y + pr.h / 2) * k },
-  };
 }
 
 /** Edita o texto de um título ou legenda ali mesmo, por cima da prévia. Enter aplica, Shift+Enter quebra a linha, Esc cancela. */

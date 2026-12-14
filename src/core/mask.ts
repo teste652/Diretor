@@ -27,7 +27,7 @@ export const MASK_SHAPES: MaskShape[] = ['rect', 'ellipse', 'path'];
 /** Como uma máscara (da 2ª em diante) entra no que as de antes deixaram: soma, tira ou fica só onde as duas cobrem. */
 export type MaskMode = 'add' | 'subtract' | 'intersect';
 export const MASK_MODES: MaskMode[] = ['add', 'subtract', 'intersect'];
-export const MASK_MODE_LABEL: Record<MaskMode, string> = { add: 'Somar', subtract: 'Tirar', intersect: 'Cruzar' };
+export const MASK_MODE_LABEL: Record<MaskMode, string> = { add: 'Somar', subtract: 'Subtrair', intersect: 'Cruzar' };
 
 /** Máscaras por camada (a 1ª e mais três). */
 export const MAX_MASKS = 4;
