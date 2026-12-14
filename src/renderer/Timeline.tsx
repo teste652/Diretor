@@ -125,7 +125,7 @@ function AutoCaptionButton({ marked }: { marked: boolean }) {
   }
   const title = busy
     ? `${label} Clique para cancelar.`
-    : `Ouve a fala ${marked ? 'do trecho marcado' : 'do vídeo'} e cria as legendas com os tempos certos (as que já estavam ${marked ? 'no trecho' : 'no projeto'} dão lugar às novas). Roda no computador, nada é enviado; na primeira vez baixa o modelo de voz (uns 250 MB).`;
+    : `Ouve a fala ${marked ? 'do trecho marcado' : 'do vídeo'} e cria as legendas com os tempos certos (as que já estavam ${marked ? 'no trecho' : 'no projeto'} dão lugar às novas). Roda no computador, nada é enviado; na primeira vez baixa o modelo de voz (uns 670 MB).`;
   return (
     <button
       className={`btn auto-captions${busy ? ' on busy' : ''}${busy && pct === null ? ' indeterminate' : ''}`}

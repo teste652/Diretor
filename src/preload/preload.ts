@@ -125,9 +125,18 @@ const api = {
     return () => ipcRenderer.removeListener('ai:event', h);
   },
   voiceDictate: (): Promise<{ ok?: boolean; error?: string }> => ipcRenderer.invoke('voice:dictate'),
-  // Voz dentro do Diretor (Whisper local): configuração, descarga do modelo (uma vez) e andamento.
+  // Voz dentro do Diretor (Parakeet no whisper.cpp, local): configuração, descarga do modelo (uma vez) e andamento.
   voiceConfig: (): Promise<{ model: string; simulated: string | null }> => ipcRenderer.invoke('voice:config'),
   voiceEnsureModel: (): Promise<{ ok: true } | { ok: false; error: string }> => ipcRenderer.invoke('voice:ensure'),
+  /** Confere o motor de voz e deixa o modelo na memória do sistema: pronto antes de a pessoa parar de falar. */
+  voiceStart: (): Promise<{ ok: true; device: string } | { ok: false; error: string }> => ipcRenderer.invoke('voice:start'),
+  /** Áudio mono 16 kHz → texto. */
+  voiceTranscribe: (pcm: Float32Array): Promise<{ ok: true; text: string } | { ok: false; error: string }> => ipcRenderer.invoke('voice:transcribe', pcm),
+  /** Testes: o motor de voz que veio com o app abre e responde? */
+  voiceSelfTest: (): Promise<{ ok: boolean; installed: boolean; error?: string; [k: string]: unknown }> => ipcRenderer.invoke('voice:selftest'),
+  /** Áudio mono 16 kHz → frases com os tempos (Legendar pela fala). */
+  voiceSegments: (pcm: Float32Array): Promise<{ ok: true; segments: { start: number | null; end: number | null; text: string }[] } | { ok: false; error: string }> =>
+    ipcRenderer.invoke('voice:segments', pcm),
   /** Legendar pela fala: `duration` s do som do arquivo a partir de `from`, em 16 kHz mono (com `speed`, esticado sem mudar o tom). */
   captionsAudio: (path: string, from: number, duration: number, speed?: number): Promise<{ ok: true; pcm: Float32Array } | { ok: false; error: string }> =>
     ipcRenderer.invoke('captions:audio', path, from, duration, speed),

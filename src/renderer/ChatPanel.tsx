@@ -56,7 +56,7 @@ export function ChatPanel() {
   }, []);
 
   // Ctrl+Shift+D (em qualquer lugar) ou o botão do microfone: grava e transcreve no próprio
-  // Diretor (Whisper local). Um clique grava, outro transcreve para a caixa do chat.
+  // Diretor (Parakeet local). Um clique grava, outro transcreve para a caixa do chat.
   const v = useVoice();
   const speak = () => {
     boxRef.current?.focus();
@@ -484,7 +484,7 @@ export function ChatPanel() {
         {(v.download || v.phase !== 'idle') && (
           <p className="hint voice-hint" data-testid="voice-status">
             {v.download
-              ? `Baixando o modelo de voz (uma vez só): arquivo ${v.download.index} de ${v.download.total}${v.download.totalBytes ? ` · ${Math.floor((v.download.gotBytes / v.download.totalBytes) * 100)}%` : ''}`
+              ? `Baixando o modelo de voz (uma vez só)${v.download.totalBytes ? `: ${Math.floor((v.download.gotBytes / v.download.totalBytes) * 100)}% de ${Math.round(v.download.totalBytes / 1e6)} MB` : '…'}`
               : v.phase === 'recording'
                 ? 'Gravando… clique no microfone (ou Ctrl+Shift+D) para transcrever.'
                 : 'Transcrevendo…'}

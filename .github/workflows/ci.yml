@@ -36,9 +36,45 @@ jobs:
           node-version: 22 # o Electron 45 pede 22.12 ou mais novo
           cache: npm
       - run: npm ci
+      # O motor da voz (parakeet-cli do whisper.cpp para Windows, versão fixa) vai em vendor/whisper e daí para o instalador.
+      - run: npm run fetch:whisper
+      # O menor modelo Parakeet (356 MB, guardado no cache do Actions) para o teste abrir o motor e transcrever de verdade.
+      # Se o Hugging Face estiver fora do ar, o teste só confere que o programa e as DLLs carregam.
+      - name: Modelo de voz para os testes
+        id: modelo-voz
+        uses: actions/cache@v4
+        with:
+          path: ~/.diretor-ci/ggml-parakeet-tdt-0.6b-v3-q4_0.bin
+          key: parakeet-tdt-0.6b-v3-q4_0
+      - name: Baixar o modelo de voz para os testes
+        if: steps.modelo-voz.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$HOME/.diretor-ci" | Out-Null
+          Invoke-WebRequest -Uri https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q4_0.bin -OutFile "$HOME/.diretor-ci/ggml-parakeet-tdt-0.6b-v3-q4_0.bin"
+      - name: Usar o modelo nos testes da voz
+        shell: pwsh
+        run: |
+          $m = "$HOME/.diretor-ci/ggml-parakeet-tdt-0.6b-v3-q4_0.bin"
+          if (Test-Path $m) { "DIRETOR_VOICE_TEST_MODEL=$((Resolve-Path $m).Path)" >> $env:GITHUB_ENV } else { Write-Host '::warning::Sem o modelo: o teste da voz só confere que o motor carrega.' }
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:e2e
+      # O motor e o modelo numa pasta com acento (como C:\Users\João\...): o parakeet-cli do Windows
+      # lê caminhos pela página de código antiga, então o Diretor passa só nomes simples a ele.
+      - name: Voz numa pasta com acento
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'Configurações do João'
+          New-Item -ItemType Directory -Force "$dir/motor", "$dir/modelo" | Out-Null
+          Copy-Item vendor/whisper/* "$dir/motor"
+          $env:DIRETOR_WHISPER_DIR = "$dir/motor"
+          if ($env:DIRETOR_VOICE_TEST_MODEL) {
+            Copy-Item $env:DIRETOR_VOICE_TEST_MODEL "$dir/modelo/"
+            $env:DIRETOR_VOICE_TEST_MODEL = Join-Path "$dir/modelo" (Split-Path $env:DIRETOR_VOICE_TEST_MODEL -Leaf)
+          }
+          node scripts/stt-check.mjs
       # Artefatos com prazo curto: o plano gratuito tem pouco espaço para eles em repositório privado.
       - name: Guardar capturas e o MP4 exportado
         if: always()

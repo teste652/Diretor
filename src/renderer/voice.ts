@@ -1,11 +1,11 @@
-// Falar com a IA: grava o microfone e transcreve dentro do próprio Diretor (Whisper local),
-// sem o ditado do Windows. Um clique no microfone (ou Ctrl+Shift+D) grava; outro clique para,
-// transcreve e o texto entra na caixa do chat. Na primeira vez, o modelo de voz é baixado
-// (uns 250 MB, uma vez só); o áudio nunca sai do computador.
+// Falar com a IA: grava o microfone e transcreve dentro do próprio Diretor (Parakeet no whisper.cpp, local),
+// sem o ditado do Windows. Um clique no microfone (ou Ctrl+Shift+D) grava; outro clique para, transcreve e o
+// texto entra na caixa do chat. Na primeira vez, o modelo de voz é baixado (uns 670 MB, uma vez só); o áudio
+// nunca sai do computador.
 // Com DIRETOR_STT_SIMULADO definido (testes), a transcrição devolve esse texto, sem modelo.
 
 import { useSyncExternalStore } from 'react';
-import { type Stt, loadStt } from './stt';
+import { type Stt, loadStt, warmStt } from './stt';
 
 export type VoicePhase = 'idle' | 'recording' | 'transcribing';
 
@@ -14,7 +14,7 @@ export interface VoiceState {
   startedAt: number;
   /** Descarga do modelo em andamento (uma vez só). */
   download: { index: number; total: number; gotBytes: number; totalBytes: number } | null;
-  /** O que roda a transcrição, quando já carregou: "webgpu" (placa de vídeo) ou "wasm" (processador). */
+  /** O que roda a transcrição, quando já carregou: "cpu" (processador). */
   device: string | null;
   error: string | null;
 }
@@ -59,7 +59,7 @@ function prepare(): Promise<Stt | { simulated: string }> {
     const got = await api.voiceEnsureModel();
     state.download = null;
     if (!got.ok) throw new Error(got.error);
-    const stt = await loadStt(cfg.model);
+    const stt = await loadStt();
     state.device = stt.device;
     changed();
     return stt;
@@ -68,7 +68,7 @@ function prepare(): Promise<Stt | { simulated: string }> {
   return ready;
 }
 
-/** Áudio gravado → mono 16 kHz, como o Whisper lê. */
+/** Áudio gravado → mono 16 kHz, como o modelo de voz lê. */
 export async function toPcm16k(blob: Blob, decode?: (buf: ArrayBuffer) => Promise<AudioBuffer>): Promise<Float32Array> {
   const buf = await blob.arrayBuffer();
   let decoded: AudioBuffer;
@@ -101,8 +101,10 @@ async function start(): Promise<void> {
     state.phase = 'recording';
     state.startedAt = Date.now();
     changed();
-    // O modelo carrega enquanto a pessoa fala (na primeira vez, baixa com andamento).
-    prepare().catch(() => undefined);
+    // O modelo fica pronto enquanto a pessoa fala (na primeira vez, baixa com andamento).
+    prepare()
+      .then((s) => 'simulated' in s || warmStt())
+      .catch(() => undefined);
     // Ninguém dita por mais de 2 minutos: para sozinho (e transcreve o que tem).
     stopTimer = setTimeout(() => void stop(), 120_000);
   } catch (e) {
