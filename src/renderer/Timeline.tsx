@@ -43,6 +43,7 @@ import { createEdgeScroller } from './edgeScroll';
 import { TimelineFilmstrip } from './TimelineFilmstrip';
 import { autoCaptions, useAutoCaptions } from './autoCaptions';
 import { useVoice } from './voice';
+import { cursorAnchoredScroll, usePinchZoom } from './pinchZoom';
 import './timeline-appearance.css';
 import { speedLabel, speedOf } from '../core/speed';
 import './auto-captions.css';
@@ -284,6 +285,18 @@ export function Timeline() {
     window.addEventListener('diretor:zoom', onZoom);
     return () => window.removeEventListener('diretor:zoom', onZoom);
   }, []);
+  // Pinça no touchpad (ou Ctrl + roda do mouse) em cima da linha do tempo: o tempo debaixo do cursor fica parado.
+  const panelRef = useRef<HTMLDivElement>(null);
+  usePinchZoom(panelRef, (factor, clientX) => {
+    const el = scrollRef.current;
+    const { pps: cur, zb: lim } = zoomRef.current;
+    if (!el) return;
+    const next = Math.min(lim.max, Math.max(lim.min, cur * factor));
+    if (next === cur) return;
+    const x = Math.min(el.clientWidth, Math.max(0, clientX - el.getBoundingClientRect().left));
+    pendingScroll.current = cursorAnchoredScroll(el.scrollLeft, x, cur, next);
+    setPps(next);
+  });
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || pendingScroll.current === null) return;
@@ -541,7 +554,7 @@ export function Timeline() {
   const timelineGridStyle = { width, '--timeline-grid-step': `${step * pps}px` } as CSSProperties;
 
   return (
-    <div className="panel timeline">
+    <div className="panel timeline" ref={panelRef}>
       <div className="tl-toolbar">
         <button
           className="btn ghost icon"
@@ -617,7 +630,7 @@ export function Timeline() {
           <option value="30">30 FPS</option>
           <option value="60">60 FPS</option>
         </select>
-        <span className="tl-zoom" title="Zoom (+ e −; Shift+Z mostra tudo)">
+        <span className="tl-zoom" title="Zoom (+ e −, Ctrl + roda do mouse ou pinça no touchpad; Shift+Z mostra tudo)">
           {Icon.zoom}
           {/* Logarítmico: cada passo multiplica o zoom pelo mesmo tanto, de caber o projeto inteiro até 400 px/s. */}
           <input

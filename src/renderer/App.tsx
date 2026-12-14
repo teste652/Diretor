@@ -25,7 +25,8 @@ import { tracking } from './tracking';
 import { ExportPage, queueExport } from './ExportPage';
 import { exportQueue, useExportQueue } from './exportQueue';
 import { MediaPage } from './MediaPage';
-import { LeftPanel, importPaths } from './MediaPanel';
+import { LeftPanel, type LeftTab, importPaths } from './MediaPanel';
+import { layersPick } from './LayersPanel';
 import { PAGES, pages, usePage } from './pages';
 import { compareCompositors, Preview, previewPool, previewSettled, previewState, shuttle, togglePlay } from './Preview';
 import { isPreviewFullscreen } from './FullscreenPreview';
@@ -102,7 +103,7 @@ const MEDIA_DROP = /\.(mp4|m4v|mov|webm|mp3|m4a|aac|wav|flac|ogg|opus|png|jpe?g|
 export function App() {
   const s = useSession();
   const page = usePage();
-  const [tab, setTab] = useState<'media' | 'props'>('media');
+  const [tab, setTab] = useState<LeftTab>('media');
   const [compactEditorPanel, setCompactEditorPanel] = useState<CompactPanel>('chat');
   const [compactOtherChat, setCompactOtherChat] = useState(false);
   const editing = page === 'editar';
@@ -175,10 +176,11 @@ export function App() {
     };
   }, []);
 
-  // Seleção ou "ajustar" levam ao painel de propriedades.
+  // Seleção ou "ajustar" levam ao painel de propriedades (escolher na aba Camadas fica nela).
   const selKey = s.selection.clipIds.join(',');
   useEffect(() => {
-    if (selKey) setTab('props');
+    const fromLayers = layersPick.take();
+    if (selKey && selKey !== fromLayers) setTab('props');
   }, [selKey]);
   useEffect(() => {
     if (s.adjustMode) setTab('props');
