@@ -28,8 +28,8 @@ function findFfmpeg() {
 }
 const FFMPEG = findFfmpeg();
 
-// Nunca fica preso: se algo travar (no CI, por exemplo), falha com mensagem. O roteiro inteiro leva uns 8 minutos
-// no Windows do CI, e uma máquina mais lenta chega a 1,4× isso: 15 minutos dão folga sem esconder um travamento.
+// Nunca fica preso: se algo travar (no CI, por exemplo), falha com mensagem.
+// O roteiro inteiro leva ~8 min no CI do Windows e mais numa máquina lenta; o teto só pega travamento.
 setTimeout(() => {
   console.error('✗ Tempo esgotado: o roteiro ficou preso por mais de 15 minutos.');
   process.exit(2);
@@ -773,15 +773,16 @@ check('IA confere o ritmo da edição (autoavaliação) e recebe os quadros dos 
   reviewCall.content.some((part) => part.type === 'image' && part.data.startsWith('iVBOR')),
   JSON.stringify({ score: review.score, issues: review.issues?.map((i) => i.kind), timeline: review.timeline }));
 // Render de rascunho de um projeto com vídeo: posiciona o vídeo quadro a quadro em elementos próprios (a prévia não anda).
+// Só o primeiro segundo: cada quadro de vídeo custa um seek (~0,15 s), e o roteiro inteiro tem um teto de tempo.
 const playheadBeforeDraft = await ev(() => window.__diretor.playback.get().time);
-let videoDraftCall = await client.callTool({ name: 'render_draft', arguments: {} });
+let videoDraftCall = await client.callTool({ name: 'render_draft', arguments: { end: 1 } });
 for (let i = 0; i < 8 && JSON.parse(videoDraftCall.content[0].text).state === 'pending'; i++)
   videoDraftCall = await client.callTool({ name: 'render_draft', arguments: { checkId: JSON.parse(videoDraftCall.content[0].text).checkId } });
 const videoDraft = JSON.parse(videoDraftCall.content[0].text);
 const videoDraftSheet = videoDraftCall.content.find((part) => part.type === 'image');
 if (videoDraftSheet) writeFileSync(join(out, 'quadro-a-quadro-0-video.png'), Buffer.from(videoDraftSheet.data, 'base64'));
 check('IA renderiza o projeto com vídeo quadro a quadro, sem mexer na prévia nem no projeto',
-  videoDraft.state === 'done' && videoDraft.fps === 30 && videoDraft.frames >= 90 && videoDraft.sheetTimes?.length >= 8 &&
+  videoDraft.state === 'done' && videoDraft.fps === 30 && videoDraft.frames === 30 && videoDraft.range?.end === 1 && videoDraft.sheetTimes?.length >= 8 &&
     videoDraftSheet?.data.startsWith('iVBOR') && (await ev(() => window.__diretor.playback.get().time)) === playheadBeforeDraft &&
     videoDraft.revision === ctx.revision,
   JSON.stringify({ state: videoDraft.state, frames: videoDraft.frames, seconds: videoDraft.seconds, issues: videoDraft.issues?.map((i) => `${i.kind}@${i.t}`), error: videoDraft.message }));
