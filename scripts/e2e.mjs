@@ -5514,15 +5514,20 @@ dropIfOk(pedacos, pedOk);
   await ev(() => window.__diretor.playback.seek(5));
   await page.locator(`[data-testid=layer-row][data-clip-id="${otherId}"]`).click();
   await page.locator('[data-testid=layer-row][data-clip-id=ly_chiado]').click();
+  // A troca de aba sai num render depois do clique: espera dois quadros antes de olhar (no Windows do CI chegou a atrasar).
+  await nextFrame();
+  await nextFrame();
   const lyPick = await ev(() => ({ sel: window.__diretor.session.selection.clipIds.join(), t: window.__diretor.playback.get().time, onLayers: !!document.querySelector('[data-testid=layers-panel]') }));
   // Escolher pela linha do tempo continua abrindo Propriedades, mesmo o clipe escolhido antes pela lista.
   await page.locator(`.timeline [data-clip="${otherId}"]`).first().click();
+  await page.waitForSelector('#editor-library [data-testid=tab-props].active', { timeout: 3000 }).catch(() => null);
   const lyTimelineTab = await ev(() => document.querySelector('#editor-library .tabs .tab.active')?.dataset.testid);
+  const lyTimelineSel = await ev(() => window.__diretor.session.selection.clipIds.join());
   await page.click('[data-testid=tab-layers]');
   check(
     'clicar na camada escolhe ela e leva a agulha até onde ela aparece, sem sair da aba Camadas (e um clique na linha do tempo ainda abre Propriedades)',
     lyPick.sel === 'ly_chiado' && lyPick.t >= 0.5 && lyPick.t < 2.5 && lyPick.onLayers && lyTimelineTab === 'tab-props',
-    JSON.stringify({ ...lyPick, lyTimelineTab }),
+    JSON.stringify({ ...lyPick, lyTimelineTab, lyTimelineSel }),
   );
   // O atalho Máscara abre Propriedades na seção Máscara, com as alças na prévia.
   await page.locator('[data-testid=layer-row][data-clip-id=ly_chiado] [data-testid=layer-mask]').click();
