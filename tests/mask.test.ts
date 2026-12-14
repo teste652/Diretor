@@ -1,6 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { type Clip, parseProject } from '../src/core/model';
-import { fillMaskAlpha, type MaskGeom, maskAlpha, maskAt, maskCoverage, maskDistance, maskImageSize, MASK_TEMPLATES } from '../src/core/mask';
+import {
+  type ClipMask,
+  fillMaskAlpha,
+  lumaToAlpha,
+  type MaskGeom,
+  maskAlpha,
+  maskAt,
+  maskCount,
+  maskCoverage,
+  maskDistance,
+  maskImageSize,
+  masksAt,
+  maskSetAlpha,
+  MASK_TEMPLATES,
+  matteSources,
+  pointsForShape,
+} from '../src/core/mask';
+import { drawItemsAt, visibleClipsAt } from '../src/core/render';
 import { maskPresetsFor, presetsFor } from '../src/core/operations';
 import { evalProp, propDef } from '../src/core/properties';
 import { rangeKey } from '../src/core/renderCache';
@@ -169,5 +186,262 @@ describe('máscara: operações', () => {
         expect(g.h).toBeGreaterThan(0);
       }
     }
+  });
+});
+
+describe('máscara por pontos e várias máscaras', () => {
+  const area = (data: Uint8ClampedArray, cut = false) => {
+    let sum = 0;
+    for (let i = 3; i < data.length; i += 4) sum += (cut ? 255 - data[i] : data[i]) / 255;
+    return sum;
+  };
+  const pathGeom = (points: MaskGeom['points'], g: Partial<MaskGeom> = {}): MaskGeom => geom({ shape: 'path', w: 1, h: 1, points, ...g });
+
+  it('um quadrilátero cobre a área dele (dentro 1, fora 0)', () => {
+    // Plano 200×100, caixa = o plano inteiro: os pontos em % do plano, a partir do meio.
+    const g = pathGeom([
+      { x: -25, y: -25 },
+      { x: 25, y: -25 },
+      { x: 25, y: 25 },
+      { x: -25, y: 25 },
+    ]);
+    expect(maskCoverage(g, 100, 50, 200, 100)).toBe(1);
+    expect(maskCoverage(g, 10, 50, 200, 100)).toBe(0);
+    expect(maskDistance(g, 100, 50, 200, 100)).toBeCloseTo(-25, 5);
+    const data = new Uint8ClampedArray(200 * 100 * 4);
+    fillMaskAlpha(data, 200, 100, g, 200, 100);
+    // 100 × 50 = 5000 pixels.
+    expect(Math.abs(area(data) - 5000)).toBeLessThan(40);
+    // Um trapézio (a tela de uma TV vista de lado): a área é a média das bases vezes a altura.
+    const tv = pathGeom([
+      { x: -40, y: -30 },
+      { x: 30, y: -20 },
+      { x: 30, y: 20 },
+      { x: -40, y: 30 },
+    ]);
+    fillMaskAlpha(data, 200, 100, tv, 200, 100);
+    // Bases 60 e 40 (px), altura 140 px.
+    expect(Math.abs(area(data) - ((60 + 40) / 2) * 140)).toBeLessThan(60);
+  });
+
+  it('pontos em curva fazem um círculo; cantos arredondados tiram os cantos', () => {
+    const data = new Uint8ClampedArray(200 * 200 * 4);
+    const circle = pathGeom(pointsForShape('ellipse').map((p) => ({ ...p, x: p.x * 0.8, y: p.y * 0.8 })));
+    fillMaskAlpha(data, 200, 200, circle, 200, 200);
+    // Raio de 80 px: π × 80² ≈ 20106.
+    expect(Math.abs(area(data) - Math.PI * 80 * 80) / (Math.PI * 80 * 80)).toBeLessThan(0.02);
+    const square = pathGeom(pointsForShape('rect'), { w: 0.5, h: 0.5 });
+    const round = { ...square, radius: 0.5 };
+    // Cantos de 50%: o quadrado vira um círculo (o canto sai, o meio fica).
+    expect(maskCoverage(square, 52, 52, 200, 200)).toBe(1);
+    expect(maskCoverage(round, 52, 52, 200, 200)).toBe(0);
+    expect(maskCoverage(round, 100, 100, 200, 200)).toBe(1);
+    fillMaskAlpha(data, 200, 200, round, 200, 200);
+    expect(Math.abs(area(data) - Math.PI * 50 * 50) / (Math.PI * 50 * 50)).toBeLessThan(0.03);
+  });
+
+  it('a borda suave da forma por pontos é a mesma rampa do retângulo', () => {
+    const rect = geom({ w: 0.5, h: 0.5, feather: 20 });
+    const path = pathGeom(pointsForShape('rect'), { w: 0.5, h: 0.5, feather: 20 });
+    const a = new Uint8ClampedArray(200 * 100 * 4);
+    const b = new Uint8ClampedArray(200 * 100 * 4);
+    fillMaskAlpha(a, 200, 100, rect, 200, 100);
+    fillMaskAlpha(b, 200, 100, path, 200, 100);
+    let worst = 0;
+    for (let i = 3; i < a.length; i += 4) worst = Math.max(worst, Math.abs(a[i] - b[i]));
+    // Só os cantos mudam um pouco (o retângulo arredonda a rampa por dentro do canto).
+    expect(worst).toBeLessThan(40);
+    expect(Math.abs(area(a) - area(b))).toBeLessThan(30);
+  });
+
+  it('somar, tirar e cruzar combinam as máscaras na ordem', () => {
+    const left = geom({ cx: -0.15, w: 0.4, h: 0.4 });
+    const right = geom({ cx: 0.15, w: 0.4, h: 0.4 });
+    const data = new Uint8ClampedArray(100 * 100 * 4);
+    const at = (x: number, y: number) => data[(y * 100 + x) * 4 + 3];
+    // Pontos: só a esquerda (x 20), as duas (x 50), só a direita (x 80).
+    fillMaskAlpha(data, 100, 100, { items: [left, { ...right, mode: 'add' }], cut: false }, 100, 100);
+    expect([at(20, 50), at(50, 50), at(80, 50), at(50, 5)]).toEqual([255, 255, 255, 0]);
+    fillMaskAlpha(data, 100, 100, { items: [left, { ...right, mode: 'subtract' }], cut: false }, 100, 100);
+    expect([at(20, 50), at(50, 50), at(80, 50)]).toEqual([255, 0, 0]);
+    fillMaskAlpha(data, 100, 100, { items: [left, { ...right, mode: 'intersect' }], cut: false }, 100, 100);
+    expect([at(20, 50), at(50, 50), at(80, 50)]).toEqual([0, 255, 0]);
+    // A 1ª invertida: fora de tudo aparece, então a imagem guarda o que esconde.
+    const set = { items: [{ ...left, invert: true }, { ...right, mode: 'subtract' as const }], cut: true };
+    fillMaskAlpha(data, 100, 100, set, 100, 100);
+    expect(255 - at(5, 5)).toBe(255);
+    expect(255 - at(20, 50)).toBe(0);
+    expect(255 - at(80, 50)).toBe(0);
+    expect(maskSetAlpha(set, 5.5, 5.5, 100, 100)).toBe(1);
+    expect(maskSetAlpha(set, 80.5, 50.5, 100, 100)).toBe(0);
+  });
+});
+
+describe('máscara por pontos e várias máscaras: operações', () => {
+  const tv = [
+    [-30, -20],
+    [32, -24],
+    [30, 22],
+    [-28, 20],
+  ] as [number, number][];
+
+  it('setMask com points põe a máscara por pontos na caixa do plano inteiro', () => {
+    const p = run(base(), [{ op: 'setMask', clipId: 'v1', points: tv }]);
+    const c = clip(p, 'v1') as Clip & { mask?: ClipMask };
+    expect(c.mask).toEqual({ shape: 'path', points: tv.map(([x, y]) => ({ x, y })) });
+    expect(maskAt(c, 0)).toMatchObject({ shape: 'path', cx: 0, cy: 0, w: 1, h: 1 });
+    // Ida e volta pelo arquivo.
+    expect(clip(parseProject(JSON.parse(JSON.stringify(p))), 'v1')).toEqual(c);
+    // Mudar só um ponto: a caixa (que pode estar animada pelo rastreio) fica.
+    const p2 = run(run(p, [{ op: 'setMask', clipId: 'v1', set: { maskX: 10 } }]), [{ op: 'setMask', clipId: 'v1', points: [...tv.slice(0, 3), [-28, 21, true]] }]);
+    const c2 = clip(p2, 'v1') as Clip & { mask?: ClipMask };
+    expect(maskAt(c2, 0)!.cx).toBeCloseTo(0.1, 5);
+    expect(c2.mask?.points?.[3]).toEqual({ x: -28, y: 21, smooth: true });
+  });
+
+  it('virar retângulo em pontos mantém a forma', () => {
+    const p = run(base(), [{ op: 'setMask', clipId: 'v1', template: 'rounded' }]);
+    const before = maskAt(clip(p, 'v1'), 0)!;
+    const p2 = run(p, [{ op: 'setMask', clipId: 'v1', shape: 'path' }]);
+    const after = maskAt(clip(p2, 'v1'), 0)!;
+    expect(after.shape).toBe('path');
+    expect(after.points).toHaveLength(4);
+    const a = new Uint8ClampedArray(128 * 72 * 4);
+    const b = new Uint8ClampedArray(128 * 72 * 4);
+    fillMaskAlpha(a, 128, 72, before, 1280, 720);
+    fillMaskAlpha(b, 128, 72, after, 1280, 720);
+    let diff = 0;
+    for (let i = 3; i < a.length; i += 4) diff += Math.abs(a[i] - b[i]) / 255;
+    expect(diff).toBeLessThan(40);
+  });
+
+  it('várias máscaras: index põe uma nova com o modo; os números de cada uma são dela', () => {
+    let p = run(base(), [
+      { op: 'setMask', clipId: 'v1', template: 'rect' },
+      { op: 'setMask', clipId: 'v1', index: 1, shape: 'ellipse', mode: 'subtract', set: { maskW: 20, maskH: 20, maskX: 10 } },
+      { op: 'setKeyframe', clipId: 'v1', prop: 'mask2X', t: 0, v: -10 },
+      { op: 'setKeyframe', clipId: 'v1', prop: 'mask2X', t: 2, v: 10 },
+      { op: 'setMask', clipId: 'v1', index: 2, points: tv, mode: 'add' },
+    ]);
+    let c = clip(p, 'v1') as Clip & { mask?: ClipMask };
+    expect(maskCount(c)).toBe(3);
+    expect(c.mask?.more?.map((m) => [m.shape, m.mode])).toEqual([
+      ['ellipse', 'subtract'],
+      ['path', 'add'],
+    ]);
+    const set = masksAt(c, 1)!;
+    expect(set.items.map((g) => [g.shape, g.w])).toEqual([
+      ['rect', 0.6],
+      ['ellipse', 0.2],
+      ['path', 1],
+    ]);
+    expect(set.items[1].cx).toBeCloseTo(0, 5);
+    // Tirar a do meio: a 3ª vira a 2ª, com os números dela; os da 3ª saem.
+    p = run(p, [{ op: 'setMask', clipId: 'v1', index: 1, remove: true }]);
+    c = clip(p, 'v1') as Clip & { mask?: ClipMask };
+    expect(maskCount(c)).toBe(2);
+    expect(maskAt(c, 0, 1)).toMatchObject({ shape: 'path', w: 1, mode: 'add' });
+    expect(c.props.mask2X?.keyframes ?? []).toEqual([]);
+    expect(Object.keys(c.props).filter((k) => k.startsWith('mask3'))).toEqual([]);
+    // Tirar a 1ª: a outra vira a base (sem modo).
+    p = run(p, [{ op: 'setMask', clipId: 'v1', index: 0, remove: true }]);
+    c = clip(p, 'v1') as Clip & { mask?: ClipMask };
+    expect(c.mask).toEqual({ shape: 'path', points: tv.map(([x, y]) => ({ x, y })) });
+    expect(maskAt(c, 0)!.w).toBe(1);
+    // Sem index, remove tira todas.
+    p = run(p, [{ op: 'setMask', clipId: 'v1', index: 1, shape: 'rect' }, { op: 'setMask', clipId: 'v1', remove: true }]);
+    c = clip(p, 'v1');
+    expect((c as { mask?: unknown }).mask).toBeUndefined();
+    expect(Object.keys(c.props).filter((k) => k.startsWith('mask'))).toEqual([]);
+  });
+
+  it('tirar uma máscara do meio leva os pontos de animação das seguintes junto', () => {
+    const p = run(base(), [
+      { op: 'setMask', clipId: 'v1', shape: 'rect' },
+      { op: 'setMask', clipId: 'v1', index: 1, shape: 'rect', mode: 'subtract' },
+      { op: 'setMask', clipId: 'v1', index: 2, shape: 'ellipse', mode: 'add' },
+      { op: 'setKeyframe', clipId: 'v1', prop: 'mask3W', t: 0, v: 0, group: 'abrir' },
+      { op: 'setKeyframe', clipId: 'v1', prop: 'mask3W', t: 1, v: 50, ease: 'custom', curve: [0.2, 0, 0.2, 1], group: 'abrir' },
+      { op: 'setMask', clipId: 'v1', index: 1, remove: true },
+    ]);
+    const c = clip(p, 'v1');
+    expect(c.props.mask2W.keyframes.map((k) => [k.t, k.v, k.group, k.ease, k.curve])).toEqual([
+      [0, 0, 'abrir', 'easeInOut', undefined],
+      [1, 50, 'abrir', 'custom', [0.2, 0, 0.2, 1]],
+    ]);
+    expect(maskAt(c, 0.5, 1)!.shape).toBe('ellipse');
+  });
+
+  it('recusa o que não vale nas máscaras novas', () => {
+    expect(fails(base(), [{ op: 'setMask', clipId: 'v1', index: 1, shape: 'rect' }])).toMatch(/1ª máscara/);
+    const one = run(base(), [{ op: 'setMask', clipId: 'v1', shape: 'rect' }]);
+    expect(fails(one, [{ op: 'setMask', clipId: 'v1', index: 3, shape: 'rect' }])).toMatch(/index 1 põe uma nova/);
+    expect(fails(one, [{ op: 'setMask', clipId: 'v1', index: 4, shape: 'rect' }])).toMatch(/index vai de 0 a 3/);
+    expect(fails(one, [{ op: 'setMask', clipId: 'v1', mode: 'subtract' }])).toMatch(/2ª máscara em diante/);
+    expect(fails(one, [{ op: 'setMask', clipId: 'v1', index: 1, mode: 'xor' as never }])).toMatch(/mode: add, subtract, intersect/);
+    expect(fails(one, [{ op: 'setMask', clipId: 'v1', points: [[0, 0], [10, 0]] }])).toMatch(/de 3 a 100 pontos/);
+    expect(fails(one, [{ op: 'setMask', clipId: 'v1', shape: 'rect', points: tv }])).toMatch(/points só vale/);
+    expect(fails(one, [{ op: 'setMask', clipId: 'v1', points: [[0, 0], [10, 0], { x: 5, y: 'a' } as never] }])).toMatch(/points\[2\]/);
+    expect(fails(one, [{ op: 'updateClip', clipId: 'v1', set: { mask: { shape: 'path' } } }])).toMatch(/precisa de points/);
+    expect(fails(one, [{ op: 'setProperty', clipId: 'v1', prop: 'mask2X', value: 5 }])).toMatch(/2ª máscara/);
+    expect(fails(one, [{ op: 'setMask', clipId: 'v1', remove: true, index: 2 }])).toMatch(/tem 1 máscara/);
+    expect(fails(one, [{ op: 'setMask', clipId: 'v1', set: { mask2X: 5 } as never }])).toMatch(/set.mask2X não existe/);
+  });
+
+  it('a chave do trecho renderizado muda com os pontos e com as outras máscaras', () => {
+    const p1 = run(base(), [{ op: 'setMask', clipId: 'v1', points: tv }]);
+    const p2 = run(p1, [{ op: 'setMask', clipId: 'v1', points: [...tv.slice(0, 3), [-28, 30]] }]);
+    const p3 = run(p2, [{ op: 'setMask', clipId: 'v1', index: 1, shape: 'ellipse', mode: 'subtract' }]);
+    expect(new Set([p1, p2, p3].map((p) => rangeKey(p, 0, 2))).size).toBe(3);
+  });
+});
+
+describe('recorte por outra camada (track matte)', () => {
+  const withShape = () =>
+    run(base(), [{ op: 'addClip', clip: { kind: 'shape', id: 's1', start: 0, duration: 3, shape: { type: 'rect', width: 400, height: 300, color: '#fff' } } }]);
+
+  it('setMatte liga, muda e tira; o molde some da imagem', () => {
+    let p = run(withShape(), [{ op: 'setMatte', clipId: 'v1', source: 's1' }]);
+    expect((clip(p, 'v1') as { matte?: unknown }).matte).toEqual({ clipId: 's1', mode: 'alpha' });
+    expect(matteSources(p).has('s1')).toBe(true);
+    // O molde não é desenhado sozinho nem escolhido com um clique na prévia.
+    const items = drawItemsAt(p, 1).map((l) => (l.kind === 'clip' ? l.clip.id : l.kind));
+    expect(items).not.toContain('s1');
+    expect(items).toContain('v1');
+    expect(visibleClipsAt(p, 1).map((c) => c.id)).not.toContain('s1');
+    p = run(p, [{ op: 'setMatte', clipId: 'v1', mode: 'luma', invert: true }]);
+    expect((clip(p, 'v1') as { matte?: unknown }).matte).toEqual({ clipId: 's1', mode: 'luma', invert: true });
+    expect(clip(parseProject(JSON.parse(JSON.stringify(p))), 'v1')).toEqual(clip(p, 'v1'));
+    expect(rangeKey(p, 0, 2)).not.toBe(rangeKey(withShape(), 0, 2));
+    p = run(p, [{ op: 'setMatte', clipId: 'v1', remove: true }]);
+    expect((clip(p, 'v1') as { matte?: unknown }).matte).toBeUndefined();
+    expect(drawItemsAt(p, 1).some((l) => l.kind === 'clip' && l.clip.id === 's1')).toBe(true);
+  });
+
+  it('apagar o molde tira o recorte; molde de molde e recortar a si mesma não valem', () => {
+    const p = run(withShape(), [{ op: 'setMatte', clipId: 'v1', source: 's1' }]);
+    const gone = run(p, [{ op: 'removeClip', clipId: 's1' }]);
+    expect((clip(gone, 'v1') as { matte?: unknown }).matte).toBeUndefined();
+    expect(fails(p, [{ op: 'setMatte', clipId: 'v1', source: 'v1' }])).toMatch(/a si mesma/);
+    expect(fails(p, [{ op: 'setMatte', clipId: 's1', source: 't1' }])).toMatch(/já é o molde/);
+    expect(fails(p, [{ op: 'setMatte', clipId: 't1', source: 'v1' }])).toMatch(/já é recortada/);
+    expect(fails(p, [{ op: 'setMatte', clipId: 't1', source: 'c1' }])).toMatch(/Só vídeo, título, imagem ou forma/);
+    expect(fails(p, [{ op: 'setMatte', clipId: 'c1', source: 's1' }])).toMatch(/vale só para vídeo/);
+    expect(fails(p, [{ op: 'setMatte', clipId: 't1', source: 'nada' }])).toMatch(/não existe/);
+    expect(fails(withShape(), [{ op: 'setMatte', clipId: 'v1' }])).toMatch(/source é o id/);
+    expect(fails(withShape(), [{ op: 'setMatte', clipId: 'v1', remove: true }])).toMatch(/não tem recorte/);
+    // Um arquivo com molde de molde abre sem a ligação que não vale.
+    const raw = JSON.parse(JSON.stringify(p));
+    raw.clips.find((c: { id: string }) => c.id === 's1').matte = { clipId: 't1', mode: 'alpha' };
+    const back = parseProject(raw);
+    expect((clip(back, 's1') as { matte?: unknown }).matte).toBeUndefined();
+    expect((clip(back, 'v1') as { matte?: unknown }).matte).toEqual({ clipId: 's1', mode: 'alpha' });
+  });
+
+  it('o recorte por luz vira alfa pela luminância', () => {
+    const d = new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 128, 255, 0, 0, 255]);
+    lumaToAlpha(d);
+    expect([d[3], d[7], d[11], d[15]]).toEqual([255, 0, 128, 54]);
+    expect(d[4]).toBe(255);
   });
 });

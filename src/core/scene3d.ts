@@ -186,6 +186,11 @@ export interface Node3D {
   clip: Layer3DClip;
   world: Mat4;
   opacity: number;
+  /**
+   * Recorte por outra camada (src/core/mask.ts): a imagem do quadro inteiro, do tamanho da cena desenhada, com o
+   * molde no alfa (a luz já virou alfa). `invert`: mostra onde o molde não cobre.
+   */
+  matte?: { image: CanvasImageSource; invert: boolean };
 }
 
 export interface Scene3D {

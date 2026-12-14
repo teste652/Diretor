@@ -154,6 +154,8 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
     }
     // Máscara: a camada passa por um quadro à parte (e a imagem da máscara é refeita a cada quadro quando anda).
     if ('mask' in c && c.mask) cost += 0.1 + (Object.entries(c.props).some(([k, v]) => k.startsWith('mask') && v.keyframes.length) ? 0.1 : 0);
+    // Recorte por outra camada: a outra é desenhada num quadro à parte (no recorte por luz, lida pixel a pixel).
+    if ('matte' in c && c.matte) cost += c.matte.mode === 'luma' ? 0.3 : 0.15;
     // Espaço 3D: a cena é desenhada pela placa de vídeo à parte e volta como imagem; volume (texto e forma 3D) pesa mais.
     if (is3D(c)) {
       layers3d++;
@@ -290,6 +292,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       ...(par.length ? { par } : {}),
       // A máscara: a forma e o inverter (os números dela já estão nas props).
       ...('mask' in c && c.mask ? { mk: c.mask } : {}),
+      // O recorte por outra camada (a outra entra no trecho como uma camada comum).
+      ...('matte' in c && c.matte ? { mt: c.matte } : {}),
     };
     if (c.kind === 'image') {
       const m = media.get(c.mediaId);

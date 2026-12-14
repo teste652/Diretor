@@ -4,7 +4,7 @@
 
 import type { Clip } from '../core/model';
 import { type KeyframeCopy, keyframesAt, snapshotClips } from '../core/clipboard';
-import { isMaskKind } from '../core/mask';
+import { isMaskKind, maskCount, maskIndexOfProp } from '../core/mask';
 import type { Op } from '../core/operations';
 import { isSpaceProp, propDef } from '../core/properties';
 import { FREEZE_DEFAULT } from '../core/freeze';
@@ -88,7 +88,7 @@ function pasteKeyframe(values: KeyframeCopy, t: number): void {
     const d = propDef(prop);
     if (!d?.kinds.includes(c.kind)) continue;
     if (isSpaceProp(prop) && c.kind !== 'camera' && !(c as { threeD?: boolean }).threeD) continue;
-    if (d.group === 'mask' && !(isMaskKind(c.kind) && (c as { mask?: unknown }).mask)) continue;
+    if (d.group === 'mask' && !(isMaskKind(c.kind) && maskIndexOfProp(prop) < maskCount(c))) continue;
     ops.push({
       op: 'setKeyframe',
       clipId: c.id,

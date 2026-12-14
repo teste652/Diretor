@@ -1,12 +1,12 @@
 // Composição de um quadro. É o MESMO código na prévia e na exportação: o que
 // você vê é o que vai para o MP4 (enquadramento, tempo, legendas e animação).
 
-import { type CaptionClip, type Clip, counterText, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
+import { type CaptionClip, type Clip, counterText, findClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
 import { evalClipProp, flatTurn } from './properties';
 import { hasColor } from './color/grade';
 import { type Layer, layersAt, type TransitionSpan, videosAt } from './transitions';
 import { cameraAt, insideQuad, projectedQuad, type Scene3D, sceneAt, worldMatrix } from './scene3d';
-import { fillMaskAlpha, type MaskGeom, maskAt, maskImageSize, maskKey } from './mask';
+import { type ClipMatte, fillMaskAlpha, isMaskKind, lumaToAlpha, type MaskGeom, type MaskSet, masksAt, maskImageSize, maskKey, matteSources } from './mask';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
@@ -66,7 +66,10 @@ export type DrawItem = Layer | { kind: 'scene'; clips: Layer3DClip[] };
  */
 export function drawItemsAt(p: Project, t: number): DrawItem[] {
   const out: DrawItem[] = [];
+  // A camada que serve de recorte para outra não aparece sozinha (como no After Effects).
+  const mattes = matteSources(p);
   for (const l of layersAt(p, t, isActiveAt)) {
+    if (l.kind === 'clip' && mattes.has(l.clip.id)) continue;
     if (l.kind === 'clip' && is3D(l.clip)) {
       const last = out.at(-1);
       if (last?.kind === 'scene') last.clips.push(l.clip);
@@ -109,8 +112,11 @@ export const videosToShow = (p: Project, t: number) => videosAt(p, t, isActiveAt
  */
 export function visibleClipsAt(p: Project, t: number): VisualClip[] {
   const out: VisualClip[] = [];
+  const mattes = matteSources(p);
   for (const l of layersAt(p, t, isActiveAt)) {
-    if (l.kind === 'clip') out.push(l.clip);
+    if (l.kind === 'clip') {
+      if (!mattes.has(l.clip.id)) out.push(l.clip);
+    }
     else out.push(l.span.a, l.span.b);
   }
   return out;
@@ -244,7 +250,12 @@ function drawImageClip(ctx: Ctx2D, p: Project, c: ImageClip, t: number, opts: Re
 
 /** Uma camada plana (vídeo, título, legenda, imagem ou forma) no contexto já na escala do projeto. */
 export function drawFlat(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number): void {
-  if (c.kind !== 'caption' && drawMasked(ctx, p, c, t, opts, k, (lc) => drawFlatBare(lc, p, c, t, opts, k))) return;
+  drawLayer(ctx, p, c, t, opts, k, true);
+}
+
+/** Uma camada plana com as máscaras dela e, com `withMatte`, o recorte por outra camada. */
+function drawLayer(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number, withMatte: boolean): void {
+  if (c.kind !== 'caption' && drawMasked(ctx, p, c, t, opts, k, (lc) => drawFlatBare(lc, p, c, t, opts, k), withMatte)) return;
   drawFlatBare(ctx, p, c, t, opts, k);
 }
 
@@ -306,9 +317,11 @@ const MAX_MASK_IMAGES = 16;
 
 /**
  * A imagem da máscara de um plano de `pw`×`ph` pixels do projeto desenhado na escala `k`: branca, com a cobertura da
- * forma no alfa (sem o inverter). A mesma imagem vai para o canvas comum e para a placa de vídeo. null: sem canvas.
+ * forma no alfa (sem o inverter) ou, com várias máscaras, o conjunto já combinado (`MaskSet.cut` diz se ela guarda o
+ * que mostra ou o que esconde). A mesma imagem vai para o canvas comum, para a placa de vídeo e para o 3D. null: sem
+ * canvas.
  */
-export function maskImage(g: MaskGeom, pw: number, ph: number, k: number): { image: OffscreenCanvas; key: string } | null {
+export function maskImage(g: MaskGeom | MaskSet, pw: number, ph: number, k: number): { image: OffscreenCanvas; key: string } | null {
   if (!hasOffscreen() || !(pw > 0) || !(ph > 0)) return null;
   const { w, h } = maskImageSize(pw, ph, k);
   const key = maskKey(g, w, h, pw, ph);
@@ -328,18 +341,78 @@ export function maskImage(g: MaskGeom, pw: number, ph: number, k: number): { ima
   return { image: cv, key };
 }
 
+/** O recorte da camada por outra, quando vale (a outra existe e pode recortar). */
+export function matteOf(p: Project, c: Clip): (ClipMatte & { source: VisualClip }) | null {
+  const m = (c as { matte?: ClipMatte }).matte;
+  if (!m || !isMaskKind(c.kind)) return null;
+  const src = findClip(p, m.clipId);
+  if (!src || src.id === c.id || !isMaskKind(src.kind)) return null;
+  return { ...m, source: src as VisualClip };
+}
+
+/** Canvas do recorte de cada camada (várias camadas 3D da mesma cena podem ter o seu ao mesmo tempo). */
+const matteCanvases = new Map<string, OffscreenCanvas>();
+
 /**
- * Camada com máscara: desenha a camada (`draw`, no contexto na escala do projeto) num canvas à parte do tamanho do
- * quadro, recorta pela imagem da máscara esticada sobre o plano dela (dentro: `destination-in`; invertida:
- * `destination-out`) e põe o resultado em `ctx`. false: a camada não tem máscara (ou não há canvas à parte), e quem
- * chamou desenha normal.
+ * A imagem do quadro inteiro (`cw`×`ch` pixels do canvas) com o molde que recorta `c`: a outra camada desenhada como
+ * apareceria (posição, escala, giro, máscaras, 3D pela câmera) e, no recorte por luz, a luz dela virada alfa. O
+ * inverter fica para quem desenha. null: sem recorte (ou sem canvas).
  */
-function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number, draw: (lc: Ctx2D) => void): boolean {
+export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, k: number): { image: OffscreenCanvas; invert: boolean } | null {
+  const m = matteOf(p, c);
+  if (!m || !hasOffscreen()) return null;
+  const { width: W, height: H } = p.settings;
+  const cw = Math.max(1, Math.round(W * k));
+  const ch = Math.max(1, Math.round(H * k));
+  let cv = matteCanvases.get(c.id);
+  if (!cv || cv.width !== cw || cv.height !== ch) {
+    if (matteCanvases.size > 16) matteCanvases.clear();
+    cv = new OffscreenCanvas(cw, ch);
+    matteCanvases.set(c.id, cv);
+  }
+  const mc = cv.getContext('2d', { willReadFrequently: m.mode === 'luma' })!;
+  mc.setTransform(1, 0, 0, 1, 0, 0);
+  mc.globalCompositeOperation = 'source-over';
+  mc.globalAlpha = 1;
+  mc.clearRect(0, 0, cw, ch);
+  const src = m.source;
+  if (isActiveAt(src, t)) {
+    if (in3D(src)) {
+      const img = opts.scene3d?.(sceneAt(p, t, [src as Layer3DClip], undefined, opts.dragOffset), cw, ch, sceneSource(p, t, opts, k), k) ?? null;
+      if (img) mc.drawImage(img, 0, 0, cw, ch);
+      else {
+        mc.setTransform(k, 0, 0, k, 0, 0);
+        drawLayer(mc, p, src, t, opts, k, false);
+      }
+    } else {
+      mc.setTransform(k, 0, 0, k, 0, 0);
+      drawLayer(mc, p, src, t, opts, k, false);
+    }
+    if (m.mode === 'luma') {
+      mc.setTransform(1, 0, 0, 1, 0, 0);
+      const d = mc.getImageData(0, 0, cw, ch);
+      lumaToAlpha(d.data);
+      mc.putImageData(d, 0, 0);
+    }
+  }
+  return { image: cv, invert: m.invert === true };
+}
+
+/**
+ * Camada com máscara e/ou recorte por outra: desenha a camada (`draw`, no contexto na escala do projeto) num canvas à
+ * parte do tamanho do quadro, recorta pela imagem das máscaras esticada sobre o plano dela (o que mostra:
+ * `destination-in`; o que esconde: `destination-out`), depois pelo molde da outra camada, e põe o resultado em `ctx`.
+ * false: a camada não tem máscara nem recorte (ou não há canvas à parte), e quem chamou desenha normal.
+ */
+function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number, draw: (lc: Ctx2D) => void, withMatte = true): boolean {
   if (c.kind === 'caption') return false;
-  const g = maskAt(c, t);
-  if (!g || !hasOffscreen()) return false;
-  const pr = planeRect(ctx, p, c, t, opts);
-  if (!pr) return true;
+  const set = masksAt(c, t);
+  const hasMatte = withMatte && !!matteOf(p, c);
+  if ((!set && !hasMatte) || !hasOffscreen()) return false;
+  const pr = set ? planeRect(ctx, p, c, t, opts) : null;
+  if (set && !pr) return true;
+  // O molde primeiro: desenhar a outra camada usa os mesmos canvas de rascunho que esta vai usar.
+  const matte = hasMatte ? matteImage(p, c, t, opts, k) : null;
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
@@ -351,13 +424,21 @@ function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Rend
   lc.clearRect(0, 0, cw, ch);
   lc.setTransform(k, 0, 0, k, 0, 0);
   draw(lc);
-  const m = maskImage(g, pr.pw, pr.ph, k);
-  if (m) {
+  const m = set && pr ? maskImage(set, pr.pw, pr.ph, k) : null;
+  if (m && pr && set) {
     // A máscara gira junto com a camada (ela fica no espaço do próprio clipe).
     lc.save();
     turnAbout(lc, pr.x + pr.w / 2, pr.y + pr.h / 2, flatTurn(c, t));
-    lc.globalCompositeOperation = g.invert ? 'destination-out' : 'destination-in';
+    lc.globalCompositeOperation = set.cut ? 'destination-out' : 'destination-in';
     lc.drawImage(m.image, pr.x, pr.y, pr.w, pr.h);
+    lc.restore();
+    lc.globalCompositeOperation = 'source-over';
+  }
+  if (matte) {
+    lc.save();
+    lc.setTransform(1, 0, 0, 1, 0, 0);
+    lc.globalCompositeOperation = matte.invert ? 'destination-out' : 'destination-in';
+    lc.drawImage(matte.image, 0, 0, cw, ch);
     lc.restore();
     lc.globalCompositeOperation = 'source-over';
   }
@@ -376,7 +457,7 @@ const maskedSources = new Map<string, OffscreenCanvas>();
  * canvas), a própria imagem.
  */
 function maskedSource(c: VideoClip | ImageClip, f: VideoFrame, plane: { w: number; h: number }, t: number): VideoFrame {
-  const g = maskAt(c, t);
+  const g = masksAt(c, t);
   if (!g || !hasOffscreen()) return f;
   const iw = Math.max(1, Math.round(sourceWidth(f.image, f.width)));
   const ih = Math.max(1, Math.round(sourceHeight(f.image, f.height)));
@@ -392,7 +473,7 @@ function maskedSource(c: VideoClip | ImageClip, f: VideoFrame, plane: { w: numbe
   g2.drawImage(f.image, 0, 0, iw, ih);
   const m = maskImage(g, plane.w, plane.h, Math.min(iw / Math.max(1, plane.w), 2));
   if (m) {
-    g2.globalCompositeOperation = g.invert ? 'destination-out' : 'destination-in';
+    g2.globalCompositeOperation = g.cut ? 'destination-out' : 'destination-in';
     g2.drawImage(m.image, 0, 0, iw, ih);
     g2.globalCompositeOperation = 'source-over';
   }
@@ -433,11 +514,26 @@ export function sceneSource(p: Project, t: number, opts: RenderOptions, k: numbe
  * Cena 3D (as camadas 3D seguidas) no contexto já na escala do projeto: pelo gancho `scene3d`; sem ele, cada camada
  * plana, no lugar dela.
  */
+/**
+ * A cena das camadas 3D `clips` no instante, com o molde de cada camada recortada por outra (do tamanho da imagem da
+ * cena, `k` pixels do canvas por pixel do projeto).
+ */
+export function sceneWithMattes(p: Project, t: number, clips: Layer3DClip[], opts: RenderOptions, k: number): Scene3D {
+  const scene = sceneAt(p, t, clips, undefined, opts.dragOffset);
+  if (!opts.scene3d) return scene;
+  for (const n of scene.nodes) {
+    if (!matteOf(p, n.clip)) continue;
+    const m = matteImage(p, n.clip, t, opts, k);
+    if (m) n.matte = m;
+  }
+  return scene;
+}
+
 function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts: RenderOptions, k: number): void {
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
-  const img = opts.scene3d?.(sceneAt(p, t, clips, undefined, opts.dragOffset), cw, ch, sceneSource(p, t, opts, k), k) ?? null;
+  const img = opts.scene3d?.(sceneWithMattes(p, t, clips, opts, k), cw, ch, sceneSource(p, t, opts, k), k) ?? null;
   if (img) ctx.drawImage(img, 0, 0, W, H);
   else for (const c of clips) drawFlat(ctx, p, c, t, opts, k);
 }
