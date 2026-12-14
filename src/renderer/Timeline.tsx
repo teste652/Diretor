@@ -34,6 +34,7 @@ import { Icon, run, showToast } from './ui';
 import { copySelection, cutSelection, freezeAtPlayhead, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard } from './editActions';
 import { shortcutsCard } from './shortcuts';
 import { TitleGallery, titleGallery } from './TitleGallery';
+import { BackgroundGallery, backgroundGallery } from './BackgroundGallery';
 import { kfArea } from './KeyframeArea';
 import { clipWaveGain, WaveCanvas } from './Wave';
 import { useLiveVolume } from './liveVolume';
@@ -229,8 +230,16 @@ export function Timeline() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const titleBtn = useRef<HTMLButtonElement>(null);
   const titlesOpen = useSyncExternalStore(titleGallery.subscribe, titleGallery.get);
-  // Saindo da tela Editar, a galeria fecha.
-  useEffect(() => () => titleGallery.set(false), []);
+  const bgBtn = useRef<HTMLButtonElement>(null);
+  const bgOpen = useSyncExternalStore(backgroundGallery.subscribe, backgroundGallery.get);
+  // Saindo da tela Editar, as galerias fecham.
+  useEffect(
+    () => () => {
+      titleGallery.set(false);
+      backgroundGallery.set(false);
+    },
+    [],
+  );
   const [pps, setPps] = useState(80); // pixels por segundo
   const [drag, setDrag] = useState<DragState | null>(null);
   /** Rolagem e largura da área da linha do tempo (px): só o que está perto dela é desenhado. */
@@ -612,6 +621,10 @@ export function Timeline() {
           {Icon.text} Título
         </button>
         <TitleGallery anchor={titleBtn} onText={addTitleAtPlayhead} />
+        <button ref={bgBtn} className={`btn ${bgOpen ? 'on' : ''}`} title="Fundos prontos: cores, degradês, grids e fundos que se mexem" onClick={() => backgroundGallery.toggle()} data-testid="add-background">
+          {Icon.grid} Fundo
+        </button>
+        <BackgroundGallery anchor={bgBtn} />
         <span style={{ flex: 1 }} />
         {s.activeStep && (
           <span className="hint" title="Ctrl+Z desfaz só os seus ajustes no rascunho. Para desfazer o projeto, aceite ou descarte o rascunho.">

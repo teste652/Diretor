@@ -63,7 +63,32 @@ import {
   normalizeCounter,
   TEXT_ANCHORS,
   type TextAnchor,
+  canBeBehind,
+  PATTERN_TYPES,
+  PATTERN_SIZE_MAX,
+  PATTERN_SIZE_MIN,
+  PATTERN_MOVE_MAX,
+  SPIN_MAX,
+  LIGHTS_MAX,
+  type ShapePattern,
 } from './model';
+import { type AddBackgroundSpec, BACKGROUND_IDS, backgroundDef, backgroundOps } from './backgrounds';
+import {
+  FX_AMOUNT_MAX,
+  FX_AMOUNT_MIN,
+  FX_COLORS_MAX,
+  FX_DURATION_MAX,
+  FX_DURATION_MIN,
+  TEXT_FX_SLOTS,
+  type TextFx,
+  type TextFxPick,
+  type TextFxSlot,
+  mergeTextFx,
+  effectsFor,
+  slotOf,
+  splitTextFx,
+  textEffect,
+} from './textFx';
 import { type AddTemplateSpec, TEMPLATE_MAX_DURATION, TEMPLATE_MIN_DURATION, TITLE_TEMPLATE_IDS, templateIds, templateOps, titleTemplate } from './titles';
 import { captionTemplate, emojiError, emojiFor } from './captions';
 import { canonicalFamily } from './fonts';
@@ -120,8 +145,12 @@ export type ClipChanges = {
   parentId?: string | null;
   /** Volume do texto, da forma ou da imagem 3D (null tira: fica plano). */
   solid?: Partial<Solid3D> | null;
-  /** Forma: tipo, largura, altura, cantos e cor. */
-  shape?: Partial<ShapeSpec>;
+  /** Forma: tipo, largura, altura, cantos, cor e (fundo) degradê, quadriculado e luzes; pattern/lights null tiram. */
+  shape?: ShapeChanges;
+  /** Imagem e forma: fundo (fica atrás de tudo, inclusive do vídeo). */
+  behind?: boolean;
+  /** Título e legenda: efeitos de texto por lugar (in, loop, out, look); null num lugar tira, null no todo tira tudo. */
+  textFx?: TextFxPatch | null;
   /** Máscara: a forma e o inverter (null tira a máscara e os números dela). */
   mask?: Partial<ClipMask> | null;
   /** Legenda: as palavras destacadas (posição no texto, a partir de 0); [] tira. */
@@ -137,6 +166,14 @@ export type ClipChanges = {
   /** Vídeo: na frente das imagens e formas (false volta para trás delas). */
   front?: boolean;
 };
+
+/** Mudança na forma: o quadriculado e as luzes mudam só o que vier (null tira). */
+export type ShapeChanges = Omit<Partial<ShapeSpec>, 'pattern' | 'lights'> & {
+  pattern?: Partial<ShapePattern> | null;
+  lights?: { colors?: string[]; speed?: number } | null;
+};
+/** Mudança nos efeitos de texto: uma escolha por lugar (null tira aquele lugar). */
+export type TextFxPatch = Partial<Record<TextFxSlot, Partial<TextFxPick> | null>>;
 
 export type AnimationPreset =
   | 'fadeIn'
@@ -327,6 +364,10 @@ export type NewClipSpec = {
   /** Título: contador (o # do texto vira o número da prop `count`) e a âncora da Posição X. */
   counter?: { decimals?: number };
   anchor?: TextAnchor;
+  /** Imagem e forma: fundo (atrás de tudo, inclusive do vídeo). */
+  behind?: boolean;
+  /** Título e legenda: efeitos de texto (src/core/textFx.ts). */
+  textFx?: TextFx;
   /** Imagem: encaixe no quadro. Sem ele, Preencher quando a proporção bate com a do quadro; senão, Original. */
   fit?: ImageFit;
   /** Vídeo: na frente das imagens e formas. */
@@ -438,6 +479,17 @@ export type Op =
    * faixa em `at`, como camadas comuns (títulos, forma, máscara e pontos de animação), num passo só de desfazer.
    */
   | ({ op: 'addTemplate' } & AddTemplateSpec)
+  /**
+   * Macro dos fundos prontos (src/core/backgrounds.ts): uma forma do tamanho do quadro, atrás do vídeo (cor, degradê,
+   * grid, pontos, xadrez, listras, aurora, grade retrô...), num passo só.
+   */
+  | ({ op: 'addBackground' } & AddBackgroundSpec)
+  /**
+   * Macro dos efeitos de texto (src/core/textFx.ts): põe o efeito no lugar dele (entrada, o tempo todo, saída ou
+   * estilo) de um título ou legenda. `effect` null tira o efeito do lugar `slot` (sem slot: tira todos). Vira uma
+   * updateClip com textFx.
+   */
+  | { op: 'textEffect'; clipId: string; effect: string | null; slot?: TextFxSlot; duration?: number; amount?: number; colors?: string[] }
   /** Macro: vira pontos de animação editáveis (setKeyframe) ao ser preparada. */
   | {
       op: 'animate';
@@ -480,12 +532,14 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'behind', 'textFx'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'counter', 'anchor'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front'];
+const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'counter', 'anchor', 'textFx'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'behind', 'textFx'];
 const MASK_KEYS = ['shape', 'invert'];
-const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur'];
+const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights'];
+const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
+const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors'];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
@@ -522,6 +576,8 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   pasteEffects: ['clipId', 'from'],
   styleCaptions: ['clipIds', 'preset', 'style'],
   addTemplate: ['template', 'at', 'id', 'text', 'text2', 'from', 'to', 'decimals', 'accent', 'duration', 'vertical'],
+  addBackground: ['background', 'at', 'duration', 'id', 'colors'],
+  textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'curve', 'group'],
 };
 
@@ -629,7 +685,7 @@ function validateTitleExtras(kind: ClipKind, f: { counter?: unknown; anchor?: un
   if (f.anchor !== undefined && f.anchor !== null && !TEXT_ANCHORS.includes(f.anchor as TextAnchor)) push('invalid_param', 'anchor: left (a Posição X é a borda esquerda do texto), right ou null (o meio).');
 }
 
-function validateShape(v: unknown, push: (code: OpError['code'], m: string) => void): void {
+function validateShape(v: unknown, push: (code: OpError['code'], m: string) => void, cur?: ShapeSpec): void {
   if (v === undefined) return;
   if (!isObj(v)) return push('invalid_param', 'shape deve ser um objeto {type?, width?, height?, radius?, color?}.');
   for (const k of Object.keys(v)) if (!SHAPE_KEYS.includes(k)) push('invalid_param', `shape.${k} não existe (use ${SHAPE_KEYS.join(', ')}).`);
@@ -645,6 +701,84 @@ function validateShape(v: unknown, push: (code: OpError['code'], m: string) => v
   if (sh.strokeWidth !== undefined && (!isNum(sh.strokeWidth) || sh.strokeWidth < 0 || sh.strokeWidth > 200)) push('out_of_range', 'shape.strokeWidth (contorno) vai de 0 a 200 px.');
   if (sh.blur !== undefined && (!isNum(sh.blur) || sh.blur < 0 || sh.blur > 400)) push('out_of_range', 'shape.blur (desfoque) vai de 0 a 400 px.');
   for (const k of ['radial', 'hollow'] as const) if (sh[k] !== undefined && typeof sh[k] !== 'boolean') push('invalid_param', `shape.${k} deve ser true ou false.`);
+  if (sh.color3 !== undefined && (!isStr(sh.color3) || (sh.color3 !== '' && !COLOR_RE.test(sh.color3.trim())))) push('invalid_param', 'shape.color3 (a cor do meio do degradê) deve ser uma cor CSS ou "" (tira).');
+  if (sh.spin !== undefined && (!isNum(sh.spin) || Math.abs(sh.spin) > SPIN_MAX)) push('out_of_range', `shape.spin (degradê girando, graus por segundo) vai de −${SPIN_MAX} a ${SPIN_MAX}.`);
+  validatePattern(sh.pattern, push, !!cur?.pattern);
+  if (sh.lights !== undefined && sh.lights !== null) {
+    const l = sh.lights as Record<string, unknown>;
+    if (!isObj(l) || Object.keys(l).some((k) => k !== 'colors' && k !== 'speed')) push('invalid_param', 'shape.lights deve ser {colors:[cores], speed?} ou null (tira).');
+    else {
+      if (l.colors !== undefined || !cur?.lights) {
+        if (!Array.isArray(l.colors) || !l.colors.length || l.colors.length > LIGHTS_MAX || !l.colors.every((c) => isStr(c) && COLOR_RE.test(c.trim())))
+          push('invalid_param', `shape.lights.colors: de 1 a ${LIGHTS_MAX} cores CSS (as luzes que passeiam no fundo).`);
+      }
+      if (l.speed !== undefined && (!isNum(l.speed) || l.speed < 0 || l.speed > 5)) push('out_of_range', 'shape.lights.speed vai de 0 (paradas) a 5 (1 = normal).');
+    }
+  }
+}
+
+/** O quadriculado de uma forma nova ou mudada (null tira). `has`: a forma já tem um (a mudança pode vir sem tipo e cor). */
+function validatePattern(v: unknown, push: (code: OpError['code'], m: string) => void, has: boolean): void {
+  if (v === undefined || v === null) return;
+  if (!isObj(v)) return push('invalid_param', 'shape.pattern deve ser um objeto {type, color, size?, width?, moveX?, moveY?, fade?} ou null (tira).');
+  for (const k of Object.keys(v)) if (!PATTERN_KEYS.includes(k)) push('invalid_param', `shape.pattern.${k} não existe (use ${PATTERN_KEYS.join(', ')}).`);
+  const pt = v as Partial<Record<keyof ShapePattern, unknown>>;
+  if (pt.type === undefined ? !has : !PATTERN_TYPES.includes(pt.type as ShapePattern['type'])) push('invalid_param', `shape.pattern.type: ${PATTERN_TYPES.join(', ')}.`);
+  if (pt.color === undefined ? !has : !isStr(pt.color) || !COLOR_RE.test(pt.color.trim())) push('invalid_param', 'shape.pattern.color deve ser uma cor CSS (ex.: "#ffffff40" para linhas brancas transparentes).');
+  if (pt.size !== undefined && (!isNum(pt.size) || pt.size < PATTERN_SIZE_MIN || pt.size > PATTERN_SIZE_MAX)) push('out_of_range', `shape.pattern.size (tamanho da casa) vai de ${PATTERN_SIZE_MIN} a ${PATTERN_SIZE_MAX} px.`);
+  if (pt.width !== undefined && (!isNum(pt.width) || pt.width < 0.5 || pt.width > 400)) push('out_of_range', 'shape.pattern.width (espessura da linha, tamanho do ponto) vai de 0,5 a 400 px.');
+  for (const k of ['moveX', 'moveY'] as const)
+    if (pt[k] !== undefined && (!isNum(pt[k]) || Math.abs(pt[k] as number) > PATTERN_MOVE_MAX)) push('out_of_range', `shape.pattern.${k} (movimento, px por segundo) vai de −${PATTERN_MOVE_MAX} a ${PATTERN_MOVE_MAX}.`);
+  if (pt.fade !== undefined && (!isNum(pt.fade) || pt.fade < 0 || pt.fade > 1)) push('out_of_range', 'shape.pattern.fade (sumir nas bordas) vai de 0 a 1.');
+}
+
+/** Fundo (atrás do vídeo): só imagem e forma. */
+function validateBehind(kind: ClipKind, v: unknown, push: (code: OpError['code'], m: string) => void): void {
+  if (v === undefined) return;
+  if (typeof v !== 'boolean') return push('invalid_param', 'behind deve ser true ou false.');
+  if (!canBeBehind(kind)) push('invalid_param', 'behind (fundo atrás do vídeo) vale só para imagem e forma.');
+}
+
+/** Uma escolha de efeito de texto num lugar (`partial`: numa mudança, o efeito pode vir sem nome se o lugar já tem um). */
+function validateFxPick(slot: TextFxSlot, v: unknown, push: (code: OpError['code'], m: string) => void, has: boolean): void {
+  if (!isObj(v)) return push('invalid_param', `textFx.${slot} deve ser {effect, duration?, amount?, colors?} ou null (tira).`);
+  for (const k of Object.keys(v)) if (!FX_PICK_KEYS.includes(k)) push('invalid_param', `textFx.${slot}.${k} não existe (use ${FX_PICK_KEYS.join(', ')}).`);
+  const f = v as Partial<Record<keyof TextFxPick, unknown>>;
+  if (f.effect === undefined) {
+    if (!has) push('invalid_param', `textFx.${slot}.effect: o nome do efeito (${textEffectList(slot)}).`);
+  } else if (!isStr(f.effect) || textEffect(f.effect)?.slot !== slot) {
+    const other = isStr(f.effect) ? slotOf(f.effect) : undefined;
+    push('invalid_param', other ? `O efeito "${String(f.effect)}" é de ${other}, não de ${slot}.` : `textFx.${slot}.effect: ${textEffectList(slot)}.`);
+  }
+  validateFxNumbers(slot, f, push, `textFx.${slot}.`);
+}
+
+/** Duração, intensidade e cores de um efeito de texto (`prefix` para a mensagem). */
+function validateFxNumbers(slot: TextFxSlot | undefined, f: { duration?: unknown; amount?: unknown; colors?: unknown }, push: (code: OpError['code'], m: string) => void, prefix = ''): void {
+  if (f.duration !== undefined) {
+    if (slot && slot !== 'in' && slot !== 'out') push('invalid_param', `${prefix}duration vale só para entrada e saída.`);
+    else if (!isNum(f.duration) || f.duration < FX_DURATION_MIN || f.duration > FX_DURATION_MAX) push('out_of_range', `${prefix}duration vai de ${FX_DURATION_MIN} a ${FX_DURATION_MAX} s.`);
+  }
+  if (f.amount !== undefined && (!isNum(f.amount) || f.amount < FX_AMOUNT_MIN || f.amount > FX_AMOUNT_MAX)) push('out_of_range', `${prefix}amount (intensidade) vai de ${FX_AMOUNT_MIN} a ${FX_AMOUNT_MAX} (1 = normal).`);
+  if (f.colors !== undefined && (!Array.isArray(f.colors) || !f.colors.length || f.colors.length > FX_COLORS_MAX || !f.colors.every((c) => isStr(c) && COLOR_RE.test(c.trim()))))
+    push('invalid_param', `${prefix}colors: de 1 a ${FX_COLORS_MAX} cores CSS.`);
+}
+
+const textEffectList = (slot: TextFxSlot) => effectsFor(slot).map((d) => d.id).join(', ');
+
+/** Os efeitos de texto de um clipe novo ou mudado (`cur`: os de agora, para uma mudança parcial). */
+function validateTextFx(kind: ClipKind, v: unknown, push: (code: OpError['code'], m: string) => void, cur?: TextFx): void {
+  if (v === undefined || v === null) return;
+  if (kind !== 'title' && kind !== 'caption') return push('invalid_param', 'textFx (efeitos de texto) vale só para título e legenda.');
+  if (!isObj(v)) return push('invalid_param', 'textFx deve ser {in?, loop?, out?, look?} ou null (tira todos).');
+  for (const k of Object.keys(v)) {
+    if (!TEXT_FX_SLOTS.includes(k as TextFxSlot)) {
+      push('invalid_param', `textFx.${k} não existe (lugares: in = entrada, loop = o tempo todo, out = saída, look = estilo).`);
+      continue;
+    }
+    const pick = (v as Record<string, unknown>)[k];
+    if (pick !== null) validateFxPick(k as TextFxSlot, pick, push, !!cur?.[k as TextFxSlot]);
+  }
 }
 
 function validateSolid(v: unknown, push: (code: OpError['code'], m: string) => void): void {
@@ -774,6 +908,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       else if (tr.locked) push('locked', `A faixa "${tr.name}" está travada.`);
       validate3dFields(p, { kind: c.kind }, c, push);
       validateMask(c.kind, c.mask, push);
+      validateBehind(c.kind, c.behind, push);
+      validateTextFx(c.kind, c.textFx, push);
       if (c.shape !== undefined && c.kind !== 'shape') push('invalid_param', 'shape vale só para kind "shape".');
       if (c.kind === 'image' || c.kind === 'shape' || c.kind === 'camera') {
         if (c.text !== undefined || c.style !== undefined || c.preset !== undefined || c.in !== undefined || c.speed !== undefined)
@@ -828,9 +964,11 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       const ch = o.set;
       validate3dFields(p, c, ch, push);
       validateMask(c.kind, ch.mask, push);
+      validateBehind(c.kind, ch.behind, push);
+      validateTextFx(c.kind, ch.textFx, push, (c as { textFx?: TextFx }).textFx);
       if (ch.shape !== undefined) {
         if (c.kind !== 'shape') push('invalid_param', 'shape vale só para forma.');
-        else validateShape(ch.shape, push);
+        else validateShape(ch.shape, push, c.shape);
       }
       if (ch.name !== undefined && (!isStr(ch.name) || ch.name.length > 200)) push('invalid_param', 'name deve ser um texto.');
       const start = ch.start ?? c.start;
@@ -1335,6 +1473,50 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       break;
     }
+    case 'addBackground': {
+      const def = isStr(o.background) ? backgroundDef(o.background) : undefined;
+      if (!def) {
+        push('invalid_param', `background: ${BACKGROUND_IDS.join(', ')}.`);
+        break;
+      }
+      if (o.at !== undefined && (!isNum(o.at) || o.at < 0)) push('out_of_range', 'at deve ser um número ≥ 0 (segundos da linha do tempo).');
+      if (o.duration !== undefined && (!isNum(o.duration) || o.duration < MIN_DURATION || o.duration > 36000)) push('out_of_range', `duration vai de ${MIN_DURATION} s a 10 horas.`);
+      if (o.colors !== undefined && (!Array.isArray(o.colors) || !o.colors.length || o.colors.length > def.colors.length || !o.colors.every((c) => isStr(c) && COLOR_RE.test(c.trim()))))
+        push('invalid_param', `colors: até ${def.colors.length} cores CSS, na ordem ${def.colorLabels.join(', ')}.`);
+      if (o.id !== undefined) {
+        if (!isStr(o.id) || !o.id.trim() || o.id.length > 100) push('invalid_param', 'id deve ser um texto.');
+        else if (findClip(p, o.id)) push('invalid_param', `Já existe um clipe "${o.id}".`);
+      }
+      if (e.length) break;
+      try {
+        applyOps(p, backgroundOps(p, o));
+      } catch (x) {
+        if (x instanceof OpValidationError) for (const er of x.errors) push(er.code, er.message);
+        else push('invalid_param', x instanceof Error ? x.message : String(x));
+      }
+      break;
+    }
+    case 'textEffect': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (c.kind !== 'title' && c.kind !== 'caption') {
+        push('invalid_param', 'Efeitos de texto valem só para título e legenda.');
+        break;
+      }
+      if (o.slot !== undefined && !TEXT_FX_SLOTS.includes(o.slot)) push('invalid_param', 'slot: in (entrada), loop (o tempo todo), out (saída) ou look (estilo).');
+      if (o.effect === null) {
+        if (o.duration !== undefined || o.amount !== undefined || o.colors !== undefined) push('invalid_param', 'Para tirar (effect null), mande só o slot (sem slot: tira todos).');
+        break;
+      }
+      const slot = isStr(o.effect) ? slotOf(o.effect) : undefined;
+      if (!slot) {
+        push('invalid_param', `effect: entradas ${textEffectList('in')}; o tempo todo ${textEffectList('loop')}; saídas ${textEffectList('out')}; estilos ${textEffectList('look')}; ou null (tira).`);
+        break;
+      }
+      if (o.slot !== undefined && o.slot !== slot) push('invalid_param', `O efeito "${o.effect}" é de ${slot}, não de ${o.slot}.`);
+      validateFxNumbers(slot, o, push);
+      break;
+    }
     case 'renameProject':
       if (!isStr(o.name) || !o.name.trim() || o.name.length > 200) push('invalid_param', 'Nome vazio.');
       break;
@@ -1511,6 +1693,16 @@ export function expandOp(p: Project, o: Op): Op[] {
   }
   // Modelo de título: as operações do modelo já aplicadas (ids, máscara e pontos prontos), num passo só.
   if (o.op === 'addTemplate') return applyOps(p, templateOps(p, o)).applied;
+  if (o.op === 'addBackground') return applyOps(p, backgroundOps(p, o)).applied;
+  if (o.op === 'textEffect') {
+    if (o.effect === null) return [{ op: 'updateClip', clipId: o.clipId, set: { textFx: o.slot ? { [o.slot]: null } : null } }];
+    const slot = slotOf(o.effect)!;
+    const pick: Partial<TextFxPick> = { effect: o.effect as TextFxPick['effect'] };
+    if (o.duration !== undefined) pick.duration = o.duration;
+    if (o.amount !== undefined) pick.amount = o.amount;
+    if (o.colors !== undefined) pick.colors = o.colors.map((c) => c.trim());
+    return [{ op: 'updateClip', clipId: o.clipId, set: { textFx: { [slot]: pick } } }];
+  }
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target);
   if (o.op === 'setMask') {
     const c = findClip(p, o.clipId)!;
@@ -1861,7 +2053,17 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
     if (s.solid === null) delete c.solid;
     else c.solid = roundSolid(normalizeSolid({ ...(c.solid ?? DEFAULT_SOLID), ...s.solid })!);
   }
-  if (s.shape && c.kind === 'shape') c.shape = roundShape(normalizeShape({ ...c.shape, ...s.shape }));
+  if (s.shape && c.kind === 'shape') {
+    // O quadriculado e as luzes mudam só o que veio (null tira).
+    const next: Record<string, unknown> = { ...c.shape, ...s.shape };
+    if (s.shape.pattern !== undefined) next.pattern = s.shape.pattern === null ? undefined : { ...(c.shape.pattern ?? {}), ...s.shape.pattern };
+    if (s.shape.lights !== undefined) next.lights = s.shape.lights === null ? undefined : { ...(c.shape.lights ?? { speed: 1 }), ...s.shape.lights };
+    c.shape = roundShape(normalizeShape(next));
+  }
+  if (s.behind !== undefined && (c.kind === 'image' || c.kind === 'shape')) {
+    if (s.behind) c.behind = true;
+    else delete c.behind;
+  }
   if (s.mask !== undefined && isMaskKind(c.kind)) {
     const l = c as Layer3DClip;
     if (s.mask === null) {
@@ -1933,6 +2135,7 @@ function applyPrimitive(p: Project, o: Op): void {
           ...l3d,
           ...(fit !== 'original' ? { fit } : {}),
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
+          ...(s.behind ? { behind: true } : {}),
         } satisfies ImageClip;
       } else if (s.kind === 'shape') {
         clip = {
@@ -1943,6 +2146,7 @@ function applyPrimitive(p: Project, o: Op): void {
           shape: roundShape(normalizeShape({ ...DEFAULT_SHAPE, ...(s.shape ?? {}) })),
           ...l3d,
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
+          ...(s.behind ? { behind: true } : {}),
         } satisfies ShapeClip;
       } else if (s.kind === 'camera') {
         const n = p.clips.filter((c) => c.kind === 'camera').length + 1;
@@ -1976,6 +2180,7 @@ function applyPrimitive(p: Project, o: Op): void {
           ...(s.counter ? { counter: normalizeCounter(s.counter)! } : {}),
           ...(s.anchor ? { anchor: s.anchor } : {}),
           ...(s.emphasis?.length ? { emphasis: [...new Set(s.emphasis)].sort((a, b) => a - b) } : {}),
+          ...(s.textFx && mergeTextFx(undefined, s.textFx) ? { textFx: mergeTextFx(undefined, s.textFx)! } : {}),
         } satisfies TitleClip;
       } else {
         const preset = s.preset ?? 'caixa';
@@ -1991,6 +2196,7 @@ function applyPrimitive(p: Project, o: Op): void {
           style: withStyle(captionStyleForPreset(preset, textScale(p)), s.style),
           ...(s.emphasis?.length ? { emphasis: [...new Set(s.emphasis)].sort((a, b) => a - b) } : {}),
           ...(emoji ? { emoji } : {}),
+          ...(s.textFx && mergeTextFx(undefined, s.textFx) ? { textFx: mergeTextFx(undefined, s.textFx)! } : {}),
         } satisfies CaptionClip;
       }
       p.clips.push(clip);
@@ -2070,6 +2276,11 @@ function applyPrimitive(p: Project, o: Op): void {
             else delete c.emoji;
           }
         }
+        if (s.textFx !== undefined) {
+          const fx = s.textFx === null ? null : mergeTextFx(c.textFx, s.textFx);
+          if (fx) c.textFx = fx;
+          else delete c.textFx;
+        }
       }
       apply3dChanges(c, s);
       return;
@@ -2117,6 +2328,14 @@ function applyPrimitive(p: Project, o: Op): void {
       }
       c.duration = L;
       c.props = left;
+      // Efeitos de texto: a entrada fica no primeiro pedaço e a saída no último.
+      if ((c.kind === 'title' || c.kind === 'caption') && (piece.kind === 'title' || piece.kind === 'caption') && c.textFx) {
+        const fx = splitTextFx(c.textFx);
+        if (fx.left) c.textFx = fx.left;
+        else delete c.textFx;
+        if (fx.right) piece.textFx = fx.right;
+        else delete piece.textFx;
+      }
       // A transição fica na emenda do fim: vai com o pedaço da direita.
       if (c.kind === 'video') delete c.transitionOut;
       p.clips.splice(i + 1, 0, piece);
@@ -2411,6 +2630,8 @@ export function describeOp(o: Op): string {
       if (o.set.threeD !== undefined && Object.keys(o.set).length === 1) return o.set.threeD ? 'Ligar o 3D' : 'Desligar o 3D';
       if (o.set.parentId !== undefined && Object.keys(o.set).length === 1) return o.set.parentId ? 'Seguir camada' : 'Soltar camada';
       if (o.set.solid !== undefined) return 'Volume 3D';
+      if (o.set.textFx !== undefined) return o.set.textFx === null ? 'Tirar os efeitos de texto' : 'Efeito de texto';
+      if (o.set.behind !== undefined && Object.keys(o.set).length === 1) return o.set.behind ? 'Mandar para trás do vídeo' : 'Trazer para a frente do vídeo';
       if (o.set.shape !== undefined) return 'Editar forma';
       if (o.set.mask !== undefined) return o.set.mask === null ? 'Tirar a máscara' : 'Máscara';
       if (o.set.speed !== undefined && isNum(o.set.speed)) return `Velocidade ${speedLabel(normalizeSpeed(o.set.speed))}`;
@@ -2478,6 +2699,10 @@ export function describeOp(o: Op): string {
     }
     case 'addTemplate':
       return `Título pronto: ${titleTemplate(o.template)?.label ?? o.template}`;
+    case 'addBackground':
+      return `Fundo: ${backgroundDef(o.background)?.label ?? o.background}`;
+    case 'textEffect':
+      return o.effect === null ? 'Tirar efeito de texto' : `Efeito de texto: ${textEffect(o.effect)?.label ?? o.effect}`;
     case 'renameProject':
       return 'Renomear projeto';
     case 'setCanvas':

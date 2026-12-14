@@ -86,11 +86,11 @@ export interface ReferenceVideoSheet extends VisualSheet {
 }
 
 const visualOperations = new Set([
-  'addTemplate', 'animate', 'followTrack', 'retimeGroup', 'setCanvas', 'setClipColor',
-  'setColor', 'setMask', 'setTransition', 'styleCaptions',
+  'addBackground', 'addTemplate', 'animate', 'followTrack', 'retimeGroup', 'setCanvas', 'setClipColor',
+  'setColor', 'setMask', 'setTransition', 'styleCaptions', 'textEffect',
 ]);
 const visualClipChanges = new Set([
-  'anchor', 'counter', 'emoji', 'emphasis', 'mask', 'parentId', 'preset', 'shape', 'solid', 'style', 'text', 'threeD',
+  'anchor', 'behind', 'counter', 'emoji', 'emphasis', 'mask', 'parentId', 'preset', 'shape', 'solid', 'style', 'text', 'textFx', 'threeD',
 ]);
 
 /** Distingue criação e composição visual de operações como corte, áudio ou exclusão. */

@@ -8,6 +8,7 @@ import { dropOrphanTransitions, normalizeTransition, type Transition } from './t
 import { type ClipMask, normalizeMask } from './mask';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { normalizeSpeed } from './speed';
+import { normalizeTextFx, type TextFx } from './textFx';
 
 /**
  * Suavização (curva) de um trecho de animação. Mola passa um pouco do ponto e volta; Pulo quica no fim;
@@ -244,6 +245,8 @@ export interface TitleClip extends ClipBase, Layer3DFields {
   anchor?: TextAnchor;
   /** Palavras na cor de destaque (style.accent), pela posição no texto (0 = a primeira): título de duas cores. */
   emphasis?: number[];
+  /** Efeitos de texto (src/core/textFx.ts): entrada, o tempo todo, saída e estilo. */
+  textFx?: TextFx;
 }
 
 /** Contador do título: casas depois da vírgula (0 a 3). */
@@ -283,6 +286,8 @@ export const IMAGE_FIT_LABEL: Record<ImageFit, string> = { fill: 'Preencher', fi
 export interface ImageClip extends ClipBase, Layer3DFields {
   kind: 'image';
   mediaId: string;
+  /** Fundo: fica atrás de tudo, inclusive do vídeo. */
+  behind?: boolean;
   /** Encaixe no quadro (sem o campo: Original, o de antes desta opção). */
   fit?: ImageFit;
   /** Imagem 3D com volume (só vale com o 3D ligado e profundidade acima de 0). */
@@ -332,13 +337,61 @@ export interface ShapeSpec {
   hollow?: boolean;
   /** Desfoque (px do projeto): bolas de luz suaves no fundo, brilhos. */
   blur?: number;
+  /** Degradê de três cores: a do meio (entre color e color2). */
+  color3?: string;
+  /** Degradê girando sem parar (graus por segundo): fundo animado. */
+  spin?: number;
+  /** Quadriculado por cima da cor: grid, pontos, xadrez, listras... (src/core/backgrounds.ts). */
+  pattern?: ShapePattern;
+  /** Luzes suaves de cor passeando dentro da forma (fundo aurora), na velocidade `speed` (1 = normal). */
+  lights?: { colors: string[]; speed: number };
 }
+
+/** Tipos de quadriculado: grade, linhas (de TV), pontos, cruzes, xadrez, listras na diagonal e grade retrô (chão em perspectiva). */
+export type PatternType = 'grid' | 'lines' | 'dots' | 'cross' | 'checker' | 'diagonal' | 'perspective';
+export const PATTERN_TYPES: PatternType[] = ['grid', 'lines', 'dots', 'cross', 'checker', 'diagonal', 'perspective'];
+export const PATTERN_LABEL: Record<PatternType, string> = {
+  grid: 'Grid',
+  lines: 'Linhas',
+  dots: 'Pontos',
+  cross: 'Cruzes',
+  checker: 'Xadrez',
+  diagonal: 'Listras',
+  perspective: 'Grade retrô',
+};
+
+/** O quadriculado de uma forma: a cor, o tamanho de cada casa, a espessura da linha e o movimento. */
+export interface ShapePattern {
+  type: PatternType;
+  color: string;
+  /** Tamanho de cada casa (px da forma). */
+  size: number;
+  /** Espessura da linha, tamanho do ponto ou largura da listra (px da forma). */
+  width: number;
+  /** O desenho anda sem parar (px por segundo). */
+  moveX?: number;
+  moveY?: number;
+  /** Some perto das bordas (0 a 1): grid com vinheta. */
+  fade?: number;
+}
+export const PATTERN_SIZE_MIN = 2;
+export const PATTERN_SIZE_MAX = 2000;
+export const PATTERN_MOVE_MAX = 3000;
+export const SPIN_MAX = 720;
+export const LIGHTS_MAX = 4;
 
 export interface ShapeClip extends ClipBase, Layer3DFields {
   kind: 'shape';
   shape: ShapeSpec;
   solid?: Solid3D;
+  /** Fundo: fica atrás de tudo, inclusive do vídeo (os fundos prontos do botão Fundo). */
+  behind?: boolean;
 }
+
+/** Imagem ou forma que pode ir para trás do vídeo (fundo). */
+export const canBeBehind = (k: ClipKind): boolean => k === 'image' || k === 'shape';
+/** A camada é um fundo (atrás de tudo). */
+export const isBehind = (c: Clip): boolean => (c.kind === 'image' || c.kind === 'shape') && c.behind === true;
 
 /** Câmera da tela Motion 3D: vê as camadas 3D. Sem câmera, vale a câmera padrão (o quadro igual ao da tela Editar). */
 export interface CameraClip extends ClipBase {
@@ -355,6 +408,8 @@ export interface CaptionClip extends ClipBase {
   emphasis?: number[];
   /** Emoji grande em cima da legenda. */
   emoji?: string;
+  /** Efeitos de texto (src/core/textFx.ts): entrada, o tempo todo, saída e estilo. */
+  textFx?: TextFx;
 }
 
 export type Clip = VideoClip | TitleClip | CaptionClip | AudioClip | ImageClip | ShapeClip | CameraClip;
@@ -801,11 +856,11 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     // Original é o padrão (o campo só existe com Preencher ou Ajustar).
     const fit = c.fit === 'fill' || c.fit === 'fit' ? (c.fit as ImageFit) : null;
     const solid = normalizeSolid(c.solid);
-    return { ...base, kind, mediaId: c.mediaId as string, ...l3d, ...(fit ? { fit } : {}), ...(solid ? { solid } : {}) } satisfies ImageClip;
+    return { ...base, kind, mediaId: c.mediaId as string, ...l3d, ...(fit ? { fit } : {}), ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}) } satisfies ImageClip;
   }
   if (kind === 'shape') {
     const solid = normalizeSolid(c.solid);
-    return { ...base, kind, shape: normalizeShape(c.shape), ...l3d, ...(solid ? { solid } : {}) } satisfies ShapeClip;
+    return { ...base, kind, shape: normalizeShape(c.shape), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}) } satisfies ShapeClip;
   }
   if (kind === 'video' || kind === 'audio') {
     if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);
@@ -835,6 +890,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     } satisfies VideoClip;
   }
   const text = str(c.text, '');
+  const textFx = normalizeTextFx(c.textFx);
   if (kind === 'title') {
     const solid = normalizeSolid(c.solid);
     const counter = normalizeCounter(c.counter);
@@ -851,6 +907,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(counter ? { counter } : {}),
       ...(titleEmphasis(c.emphasis).length ? { emphasis: titleEmphasis(c.emphasis) } : {}),
       ...(anchor ? { anchor } : {}),
+      ...(textFx ? { textFx } : {}),
     } satisfies TitleClip;
   }
   const preset: CaptionPreset = CAPTION_PRESET_IDS.includes(c.preset) ? c.preset : 'caixa';
@@ -864,6 +921,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     style: normalizeStyle(c.style, captionStyleForPreset(preset)),
     ...(emphasis.length ? { emphasis } : {}),
     ...(emoji ? { emoji } : {}),
+    ...(textFx ? { textFx } : {}),
   } satisfies CaptionClip;
 }
 
@@ -951,7 +1009,41 @@ export function normalizeShape(raw: unknown): ShapeSpec {
     ...(str(r.stroke, '') && num(r.strokeWidth, 8) > 0 ? { stroke: str(r.stroke, ''), strokeWidth: Math.min(200, num(r.strokeWidth, 8)) } : {}),
     ...(r.hollow === true ? { hollow: true } : {}),
     ...(num(r.blur, 0) > 0 ? { blur: Math.min(400, num(r.blur, 0)) } : {}),
+    // Fundos (src/core/backgrounds.ts): degradê de três cores e girando, quadriculado e luzes. Só quando usados.
+    ...(str(r.color2, '') && str(r.color3, '') ? { color3: str(r.color3, '') } : {}),
+    ...(str(r.color2, '') && num(r.spin, 0) !== 0 ? { spin: Math.max(-SPIN_MAX, Math.min(SPIN_MAX, num(r.spin, 0))) } : {}),
+    ...(normalizePattern(r.pattern) ? { pattern: normalizePattern(r.pattern)! } : {}),
+    ...(normalizeLights(r.lights) ? { lights: normalizeLights(r.lights)! } : {}),
   };
+}
+
+/** O quadriculado lido do disco (ou pedido): tipo e cor válidos; o resto recebe o padrão e fica nos limites. */
+export function normalizePattern(raw: unknown): ShapePattern | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (!PATTERN_TYPES.includes(r.type as PatternType)) return null;
+  const color = str(r.color, '');
+  if (!color) return null;
+  const clampMove = (v: unknown) => Math.max(-PATTERN_MOVE_MAX, Math.min(PATTERN_MOVE_MAX, num(v, 0)));
+  const fade = Math.max(0, Math.min(1, num(r.fade, 0)));
+  return {
+    type: r.type as PatternType,
+    color,
+    size: Math.max(PATTERN_SIZE_MIN, Math.min(PATTERN_SIZE_MAX, num(r.size, 80))),
+    width: Math.max(0.5, Math.min(400, num(r.width, 2))),
+    ...(clampMove(r.moveX) ? { moveX: clampMove(r.moveX) } : {}),
+    ...(clampMove(r.moveY) ? { moveY: clampMove(r.moveY) } : {}),
+    ...(fade > 0 ? { fade } : {}),
+  };
+}
+
+/** As luzes de aurora lidas do disco: de 1 a 4 cores e a velocidade (0 a 5). */
+export function normalizeLights(raw: unknown): { colors: string[]; speed: number } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const colors = Array.isArray(r.colors) ? r.colors.filter((c): c is string => typeof c === 'string' && !!c.trim()).slice(0, LIGHTS_MAX) : [];
+  if (!colors.length) return null;
+  return { colors, speed: Math.max(0, Math.min(5, num(r.speed, 1))) };
 }
 
 /** Curva válida: 2 a 8 pontos de 0 a 1, com a entrada sempre crescendo. */

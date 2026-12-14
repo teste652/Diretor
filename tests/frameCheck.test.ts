@@ -195,3 +195,26 @@ describe('conferência quadro a quadro: continuidade', () => {
     expect(r.issues).toEqual([]);
   });
 });
+
+describe('conferência quadro a quadro: efeitos de texto', () => {
+  const withText: Paint = (x, y) => (x >= 20 && x < 44 && y >= 2 && y < 8 ? [255, 255, 255] : tv(1)(x, y));
+  const blinkAt3 = (t: number) => (Math.abs(t - 3) < 1e-6 ? tv(1) : withText);
+
+  it('o texto piscando de um efeito (neon piscando, glitch) não vira aviso de piscada', () => {
+    const p = build([
+      { op: 'addClip', clip: { kind: 'image', id: 'bg', mediaId: 'tv1', start: 0, duration: 10 } },
+      { op: 'addClip', clip: { kind: 'title', id: 't1', text: 'TV', start: 0, duration: 10 } },
+      { op: 'textEffect', clipId: 't1', effect: 'flicker' },
+    ]);
+    expect(checkFrames(p, samples(10, blinkAt3), dt).issues).toEqual([]);
+  });
+
+  it('fora da entrada e da saída, o mesmo piscar continua sendo aviso', () => {
+    const p = build([
+      { op: 'addClip', clip: { kind: 'image', id: 'bg', mediaId: 'tv1', start: 0, duration: 10 } },
+      { op: 'addClip', clip: { kind: 'title', id: 't1', text: 'TV', start: 0, duration: 10 } },
+      { op: 'textEffect', clipId: 't1', effect: 'decode' },
+    ]);
+    expect(checkFrames(p, samples(10, blinkAt3), dt).issues.map((i) => i.kind)).toEqual(['piscada']);
+  });
+});

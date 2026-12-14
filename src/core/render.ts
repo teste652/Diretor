@@ -10,6 +10,9 @@ import { fillMaskAlpha, type MaskGeom, maskAt, maskImageSize, maskKey } from './
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
+import { type TextFxFrame, textFxFrame } from './textFx';
+import { drawTextFx } from './textFxRender';
+import { paintLights, paintPattern } from './backgrounds';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -189,10 +192,11 @@ export function shapeBleed(c: ShapeClip): number {
 }
 
 /**
- * Pinta a forma em (x, y, w, h): cor sólida ou degradê, contorno e desfoque. `k` é a escala do canvas que as
- * transformações não alcançam (o desfoque do filtro é em pixels do canvas).
+ * Pinta a forma em (x, y, w, h): cor sólida ou degradê, luzes, quadriculado, contorno e desfoque. `k` é a escala do
+ * canvas que as transformações não alcançam (o desfoque do filtro é em pixels do canvas); `local` é o tempo do clipe
+ * (o degradê girando, as luzes e o quadriculado andando).
  */
-export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, k = 1): void {
+export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, k = 1, local = 0): void {
   const sh = c.shape;
   const sc = w / Math.max(1e-6, sh.width);
   const blur = (sh.blur ?? 0) * sc * k;
@@ -205,17 +209,27 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
       let g: CanvasGradient;
       if (sh.radial) g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) / 2);
       else {
-        const a = ((sh.angle ?? 90) * Math.PI) / 180;
+        const a = (((sh.angle ?? 90) + (sh.spin ?? 0) * local) * Math.PI) / 180;
         const dx = Math.cos(a);
         const dy = Math.sin(a);
         const half = Math.abs((w / 2) * dx) + Math.abs((h / 2) * dy);
         g = ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
       }
       g.addColorStop(0, sh.color);
+      if (sh.color3) g.addColorStop(0.5, sh.color3);
       g.addColorStop(1, sh.color2);
       ctx.fillStyle = g;
     } else ctx.fillStyle = sh.color;
     ctx.fill();
+    if (sh.lights || sh.pattern) {
+      // Fundo: as luzes e o quadriculado por cima da cor, só dentro da forma.
+      ctx.save();
+      ctx.clip();
+      if (sh.lights) paintLights(ctx, sh, x, y, w, h, local);
+      if (sh.pattern) paintPattern(ctx, sh.pattern, x, y, w, h, sc, local);
+      ctx.restore();
+      shapePath(ctx, c, x, y, w, h);
+    }
   }
   if (sh.stroke && (sh.strokeWidth ?? 0) > 0) {
     ctx.strokeStyle = sh.stroke;
@@ -231,7 +245,7 @@ function drawShape(ctx: Ctx2D, p: Project, c: ShapeClip, t: number, opts: Render
   ctx.save();
   turnAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
   ctx.globalAlpha = Math.min(1, r.opacity);
-  paintShape(ctx, c, r.x, r.y, r.w, r.h, opts.scale ?? 1);
+  paintShape(ctx, c, r.x, r.y, r.w, r.h, opts.scale ?? 1, t - c.start);
   ctx.restore();
 }
 
@@ -485,6 +499,10 @@ export interface TextLayout {
   emphasis?: number[];
   /** Emoji grande em cima do texto e o tamanho dele (px). */
   emoji?: { char: string; size: number };
+  /** Efeitos de texto (src/core/textFx.ts) neste instante: sem, o texto sai pelo caminho comum. */
+  fx?: TextFxFrame;
+  /** Tamanho do quadro do projeto (o vazado cobre o quadro inteiro). */
+  frame?: { w: number; h: number };
 }
 
 function wrap(ctx: Ctx2D, text: string, maxWidth: number): string[] {
@@ -525,6 +543,11 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
   const textHeight = lineHeight * lines.length;
   const opacity = evalClipProp(c, 'opacity', t);
   const extra: Partial<TextLayout> = {};
+  if (c.textFx) {
+    const chars = Array.from(lines.join('')).filter((ch) => !/\s/.test(ch)).length;
+    const fx = textFxFrame(c, t - c.start, chars, c.style.fontSize);
+    if (fx) Object.assign(extra, { fx, frame: { w: W, h: H } });
+  }
   let width = textWidth;
   let height = textHeight;
   if (c.kind === 'caption') {
@@ -587,6 +610,8 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   const s = c.style;
   ctx.save();
   ctx.globalAlpha = Math.min(1, Math.max(0, L.opacity));
+  // O vazado cobre o quadro inteiro: guarda a transformação do quadro antes de ir para o meio do texto.
+  const base = L.fx ? ctx.getTransform() : null;
   ctx.translate(L.cx, L.cy);
   const turn = (L.turn ?? 0) * DEG;
   if (turn) ctx.rotate(turn);
@@ -640,6 +665,12 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
     draw();
     noShadow();
   };
+  if (L.fx) {
+    // Efeitos de texto: cada letra no lugar do instante (textFxRender.ts).
+    drawTextFx(ctx, c, L, k, { top, tw, th, lineY, shadow, noShadow, glow, base, ...(L.frame ? { frame: L.frame } : {}) });
+    ctx.restore();
+    return;
+  }
   const perWord = L.active !== undefined || !!L.emphasis?.length;
   if (perWord) {
     // Karaokê e palavra destacada: cada palavra no lugar dela, com a cor (ou a caixa) da vez.
