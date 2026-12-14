@@ -85,6 +85,7 @@ input, textarea, select, button { font: inherit; color: inherit; }
 .input:focus { outline: none; border-color: var(--accent); }
 textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .row { display: flex; gap: 6px; align-items: center; }
+.row.wrap { flex-wrap: wrap; row-gap: 5px; }
 .section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .section h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
 .prop-row { display: grid; grid-template-columns: 84px 1fr 30px; gap: 6px; align-items: center; margin: 6px 0; }
@@ -803,6 +804,8 @@ button.link:hover { text-decoration: underline; }
 .unit-field > span { color: var(--muted); font-size: 12px; }
 .unit-field.labeled { flex: 1; width: auto; padding: 0 0 0 8px; }
 .unit-field.labeled > span { white-space: nowrap; font-size: 11px; }
+.solid-side-label { color: var(--muted); font-size: 11px; min-width: 46px; }
+.solid-side .input[type='color'] { width: 44px; height: 28px; padding: 2px; flex: none; }
 .flat-note { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--muted); padding: 10px; border-radius: 10px; border: 1px dashed var(--line); }
 .flat-note .btn { align-self: flex-start; }
 .motion-more { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }

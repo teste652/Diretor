@@ -4,6 +4,7 @@ import { type Clip, createProject, findClip, parseProject, type Project } from '
 import { applyOps, describeOp, type Op } from '../src/core/operations';
 import { isActiveAt } from '../src/core/render';
 import { costOf, rangeKey } from '../src/core/renderCache';
+import { coverageReport } from '../src/core/coverage';
 import { layersAt } from '../src/core/transitions';
 import {
   effectsFor,
@@ -242,6 +243,21 @@ describe('fundos prontos (addBackground)', () => {
     const q = run(p, [{ op: 'updateClip', clipId: 'bg', set: { behind: false } }]);
     const order2 = layersAt(q, 1, isActiveAt).map((l) => (l.kind === 'clip' ? l.clip.id : 'tr'));
     expect(order2.indexOf('bg')).toBeGreaterThan(order2.indexOf('v1'));
+  });
+
+  it('o fundo atrás não conta como "vídeo coberto" e preenche as bordas do quadro', () => {
+    const p = run(createProject('x', { width: 1920, height: 1080 }), [
+      { op: 'addMedia', media: { id: 'm1', path: '/v/a.mp4', name: 'a.mp4', duration: 20, width: 1280, height: 720, hasAudio: true } },
+      { op: 'addClip', clip: { kind: 'video', id: 'v', mediaId: 'm1', start: 0, duration: 4 } },
+      { op: 'setProperty', clipId: 'v', prop: 'scale', value: 0.5 },
+      { op: 'addBackground', background: 'grid-azul', id: 'bg' },
+    ]);
+    const r = coverageReport(p, { alpha: () => 'opaque' });
+    expect(r.covered).toEqual([]);
+    expect(r.borders).toEqual([]);
+    // A mesma forma na frente do vídeo tampa ele.
+    const q = run(p, [{ op: 'updateClip', clipId: 'bg', set: { behind: false } }]);
+    expect(coverageReport(q, { alpha: () => 'opaque' }).covered.map((c) => c.clipId)).toEqual(['v']);
   });
 
   it('o quadriculado: liga com tipo e cor, muda só o que vier e null tira', () => {

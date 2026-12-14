@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { type Clip, type Project, type Track, type MediaClip, type MediaItem, clipLabel, in3D, newId, projectDuration } from '../core/model';
 import { splitCaptionText } from '../core/captions';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
@@ -31,7 +31,7 @@ import {
 } from './timelineLogic';
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
-import { copySelection, cutSelection, freezeAtPlayhead, pasteAtPlayhead, pasteEffects, timelineClipboard } from './editActions';
+import { copySelection, cutSelection, freezeAtPlayhead, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard } from './editActions';
 import { shortcutsCard } from './shortcuts';
 import { TitleGallery, titleGallery } from './TitleGallery';
 import { BackgroundGallery, backgroundGallery } from './BackgroundGallery';
@@ -46,6 +46,8 @@ import { autoCaptions, useAutoCaptions } from './autoCaptions';
 import { useVoice } from './voice';
 import './timeline-appearance.css';
 import { speedLabel, speedOf } from '../core/speed';
+import { COVERED_WHOLE, type CoveredVideo, coverageReport, noticeableCovered } from '../core/coverage';
+import { imagePool } from './images';
 import './auto-captions.css';
 
 type DragState = (
@@ -245,6 +247,7 @@ export function Timeline() {
   const width = total * pps + 200;
   const zb = zoomBounds(total, area.width);
   const draft = s.draftInfo;
+  const coverage = useCoverage(view);
 
   // A rolagem é lida uma vez por quadro; a largura, quando a área muda de tamanho.
   const readArea = useCallback(() => {
@@ -750,6 +753,7 @@ export function Timeline() {
                         viewportLeft={videoMedia ? area.left : 0}
                         viewportWidth={videoMedia ? area.width : 0}
                         selected={selectedIds.has(c.id)}
+                        covered={coverage.get(c.id)}
                         isNewDraft={draft.addedClipIds.has(c.id)}
                         draftKfs={draft.keyframeIds}
                         selectedKf={selKf?.clipId === c.id ? selKf : undefined}
@@ -931,6 +935,8 @@ const ClipBlock = memo(function ClipBlock(props: {
   top: number;
   pps: number;
   videoMedia?: MediaItem;
+  /** Vídeo escondido atrás de imagens ou formas (trechos, quanto e por quem): a faixa listrada no clipe. */
+  covered?: CoveredVideo & { names: string };
   viewportLeft: number;
   viewportWidth: number;
   selected: boolean;
@@ -992,11 +998,17 @@ const ClipBlock = memo(function ClipBlock(props: {
           />
         )}
         {props.aiFlash !== undefined && <i key={props.aiFlash} className="ai-flash" title="A IA mexeu aqui agora (Ctrl+Z desfaz)" />}
+        {props.covered && <CoveredZones clip={c} covered={props.covered} pps={props.pps} />}
         <div className="handle l" onPointerDown={(e) => props.onDown(c.id, 'trimL', e)} />
         <span className="label">
           {props.isNewDraft ? 'Rascunho da IA · ' : ''}
           {in3D(c) && <i className="d3">3D</i>}
           {c.kind === 'video' && c.freeze && <i className="fz">{Icon.freeze}</i>}
+          {props.covered && props.covered.fraction >= COVERED_WHOLE && (
+            <i className="d3 cov" title={coveredTitle(props.covered)} data-testid="clip-covered-tag">
+              coberto
+            </i>
+          )}
           {speedOf(c) !== 1 && (
             <i className="d3 sp" title={speedOf(c) < 1 ? 'Câmera lenta' : 'Acelerado'} data-testid="clip-speed-tag">
               {speedLabel(speedOf(c))}
@@ -1110,6 +1122,60 @@ const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, 
   );
 });
 
+/** O que a dica do vídeo coberto diz: por quem e como resolver. */
+function coveredTitle(cv: { names: string }): string {
+  return `Este vídeo fica escondido atrás de ${cv.names} (a faixa Gráficos é desenhada por cima da faixa Vídeo). Botão direito: “Trazer para a frente das imagens”.`;
+}
+
+/** Os trechos em que o vídeo fica inteiro escondido, listrados por cima do clipe. */
+function CoveredZones({ clip: c, covered, pps }: { clip: Clip; covered: CoveredVideo & { names: string }; pps: number }) {
+  return (
+    <>
+      {covered.ranges.map(([a, b]) => {
+        const s0 = Math.max(a, c.start);
+        const s1 = Math.min(b, c.start + c.duration);
+        if (s1 <= s0) return null;
+        return (
+          <i
+            key={`${a}-${b}`}
+            className="covered-zone"
+            style={{ left: (s0 - c.start) * pps, width: Math.max(3, (s1 - s0) * pps) }}
+            title={coveredTitle(covered)}
+            data-testid="covered-zone"
+          />
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * Os vídeos escondidos atrás de imagens ou formas (src/core/coverage.ts), por id, com os nomes de quem cobre. Refaz a
+ * conta quando o projeto muda e quando uma imagem termina de carregar (a transparência dela passa a ser conhecida).
+ */
+function useCoverage(view: Project): Map<string, CoveredVideo & { names: string }> {
+  // A conta (uns 15 ms num projeto de 10 min com centenas de clipes) roda depois de a edição aparecer na tela.
+  const p = useDeferredValue(view);
+  const [loaded, setLoaded] = useState(0);
+  useEffect(() => {
+    const off = imagePool.onLoad(() => setLoaded((n) => n + 1));
+    return () => void off();
+  }, []);
+  return useMemo(() => {
+    const out = new Map<string, CoveredVideo & { names: string }>();
+    try {
+      for (const cv of noticeableCovered(coverageReport(p))) {
+        const names = cv.by.map((id) => p.clips.find((c) => c.id === id)).filter(Boolean).map((c) => `“${clipLabel(c!)}”`);
+        out.set(cv.clipId, { ...cv, names: names.join(', ') || 'imagens e formas' });
+      }
+    } catch {
+      /* a conta nunca derruba a linha do tempo */
+    }
+    return out;
+    // `loaded` refaz a conta quando uma imagem carrega.
+  }, [p, loaded]);
+}
+
 const KF_GROUP_LABEL: Record<string, string> = { entrada: 'Entrada', saida: 'Saída', 'mascara-entrada': 'Máscara (entrada)', 'mascara-saida': 'Máscara (saída)', rastreio: 'Rastreio' };
 
 /** O menu do botão direito num clipe. Cada item mostra o atalho: o menu também ensina o teclado. */
@@ -1128,7 +1194,7 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
       }}
     >
       <span>{label}</span>
-      <kbd>{keys}</kbd>
+      {keys && <kbd>{keys}</kbd>}
     </button>
   );
   const atPlayhead = isActiveAt(c, playback.get().time);
@@ -1144,6 +1210,13 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
       <hr />
       {item('Cortar na agulha', 'Ctrl+D', splitAtPlayhead, 'clip-menu-split', !atPlayhead)}
       {c.kind === 'video' && item('Congelar quadro', 'Shift+F', freezeAtPlayhead, 'clip-menu-freeze', !atPlayhead)}
+      {c.kind === 'video' &&
+        item(
+          c.front ? 'Mandar para trás das imagens' : 'Trazer para a frente das imagens',
+          '',
+          () => setVideosFront(c.id, !c.front),
+          'clip-menu-front',
+        )}
       {Object.values(c.props).some((ap) => ap.keyframes.length) && item('Ver os pontos de animação', 'Alt+K', () => kfArea.set(true), 'clip-menu-keys')}
       <hr />
       {item('Apagar', 'Delete', deleteSelectedKeyframeOrClip, 'clip-menu-delete')}

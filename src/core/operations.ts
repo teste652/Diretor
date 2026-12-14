@@ -33,6 +33,9 @@ import {
   type LutItem,
   curveOk,
   type ImageClip,
+  type ImageFit,
+  IMAGE_FITS,
+  defaultImageFit,
   type ShapeClip,
   type CameraClip,
   type Layer3DClip,
@@ -140,7 +143,7 @@ export type ClipChanges = {
   threeD?: boolean;
   /** Seguir outra camada 3D ou câmera (null solta). */
   parentId?: string | null;
-  /** Volume do texto ou da forma 3D (null tira: fica plano). */
+  /** Volume do texto, da forma ou da imagem 3D (null tira: fica plano). */
   solid?: Partial<Solid3D> | null;
   /** Forma: tipo, largura, altura, cantos, cor e (fundo) degradê, quadriculado e luzes; pattern/lights null tiram. */
   shape?: ShapeChanges;
@@ -158,6 +161,10 @@ export type ClipChanges = {
   counter?: { decimals?: number } | null;
   /** Título: a Posição X é a borda esquerda ou direita do texto (null: o meio). */
   anchor?: TextAnchor | null;
+  /** Imagem: encaixe no quadro (Preencher, Ajustar ou Original). */
+  fit?: ImageFit;
+  /** Vídeo: na frente das imagens e formas (false volta para trás delas). */
+  front?: boolean;
 };
 
 /** Mudança na forma: o quadriculado e as luzes mudam só o que vier (null tira). */
@@ -349,7 +356,7 @@ export type NewClipSpec = {
   threeD?: boolean;
   /** Segue esta camada 3D ou câmera. */
   parentId?: string;
-  /** Volume (título e forma 3D). */
+  /** Volume (título, forma e imagem 3D). */
   solid?: Partial<Solid3D>;
   /** Legenda: palavras destacadas e o emoji em cima. */
   emphasis?: number[];
@@ -361,6 +368,10 @@ export type NewClipSpec = {
   behind?: boolean;
   /** Título e legenda: efeitos de texto (src/core/textFx.ts). */
   textFx?: TextFx;
+  /** Imagem: encaixe no quadro. Sem ele, Preencher quando a proporção bate com a do quadro; senão, Original. */
+  fit?: ImageFit;
+  /** Vídeo: na frente das imagens e formas. */
+  front?: boolean;
 };
 
 export type TrimEdge = 'start' | 'end';
@@ -521,15 +532,15 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'emphasis', 'emoji', 'counter', 'anchor', 'behind', 'textFx'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'behind', 'textFx'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'counter', 'anchor', 'textFx'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'emphasis', 'emoji', 'counter', 'anchor', 'behind', 'textFx'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'behind', 'textFx'];
 const MASK_KEYS = ['shape', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors'];
-const SOLID_KEYS = ['depth', 'bevel', 'material'];
+const SOLID_KEYS = ['depth', 'bevel', 'material', 'side'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
   addMedia: ['media'],
@@ -772,12 +783,13 @@ function validateTextFx(kind: ClipKind, v: unknown, push: (code: OpError['code']
 
 function validateSolid(v: unknown, push: (code: OpError['code'], m: string) => void): void {
   if (v === undefined || v === null) return;
-  if (!isObj(v)) return push('invalid_param', 'solid deve ser um objeto {depth?, bevel?, material?} ou null.');
+  if (!isObj(v)) return push('invalid_param', 'solid deve ser um objeto {depth?, bevel?, material?, side?} ou null.');
   for (const k of Object.keys(v)) if (!SOLID_KEYS.includes(k)) push('invalid_param', `solid.${k} não existe (use ${SOLID_KEYS.join(', ')}).`);
   const so = v as Partial<Record<keyof Solid3D, unknown>>;
   if (so.depth !== undefined && (!isNum(so.depth) || so.depth < 0 || so.depth > SOLID_DEPTH_MAX)) push('out_of_range', `solid.depth (profundidade) vai de 0 a ${SOLID_DEPTH_MAX} px.`);
   if (so.bevel !== undefined && (!isNum(so.bevel) || so.bevel < 0 || so.bevel > SOLID_BEVEL_MAX)) push('out_of_range', `solid.bevel (chanfro) vai de 0 a ${SOLID_BEVEL_MAX} px.`);
   if (so.material !== undefined && !MATERIALS_3D.includes(so.material as Solid3D['material'])) push('invalid_param', `solid.material: ${MATERIALS_3D.join(', ')}.`);
+  if (so.side !== undefined && (!isStr(so.side) || (so.side !== '' && !COLOR_RE.test(so.side.trim())))) push('invalid_param', 'solid.side (cor da lateral) deve ser uma cor CSS ou "" (automática).');
 }
 
 /** A máscara de um clipe novo ou mudado (null tira). */
@@ -792,6 +804,18 @@ function validateMask(kind: ClipKind, v: unknown, push: (code: OpError['code'], 
 }
 
 /** threeD, parentId e solid de um clipe novo ou mudado (`c` é o clipe; num clipe novo, o tipo e o id dele). */
+/** O encaixe da imagem (fit) e o vídeo na frente das imagens (front). */
+function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+  if (f.fit !== undefined) {
+    if (kind !== 'image') push('invalid_param', 'fit vale só para imagem.');
+    else if (!IMAGE_FITS.includes(f.fit as ImageFit)) push('invalid_param', `fit: ${IMAGE_FITS.join(', ')} (fill = preenche o quadro todo, fit = inteira dentro do quadro, original = no tamanho do arquivo).`);
+  }
+  if (f.front !== undefined) {
+    if (kind !== 'video') push('invalid_param', 'front vale só para vídeo (o vídeo na frente das imagens e formas).');
+    else if (typeof f.front !== 'boolean') push('invalid_param', 'front deve ser true ou false.');
+  }
+}
+
 function validate3dFields(
   p: Project,
   c: { id?: string; kind: ClipKind },
@@ -813,7 +837,7 @@ function validate3dFields(
     }
   }
   if (f.solid !== undefined) {
-    if (c.kind !== 'title' && c.kind !== 'shape') push('invalid_param', 'solid (volume 3D) vale só para título e forma.');
+    if (!isSolidKind(c.kind)) push('invalid_param', 'solid (volume 3D) vale só para título, forma e imagem.');
     else validateSolid(f.solid, push);
   }
 }
@@ -920,6 +944,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       validateCaptionExtras(c.kind, c, push);
       validateTitleExtras(c.kind, c, push);
+      validateLayerOrder(c.kind, c, push);
       break;
     }
     case 'updateClip': {
@@ -982,6 +1007,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       validateCaptionExtras(c.kind, ch, push);
       validateTitleExtras(c.kind, ch, push);
+      validateLayerOrder(c.kind, ch, push);
       if (o.ripple !== undefined && typeof o.ripple !== 'boolean') push('invalid_param', 'ripple deve ser true ou false.');
       if (!e.length) {
         const locked = lockedTrackError(p, speedRippleOps(p, o));
@@ -2023,7 +2049,7 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
     if (s.parentId === null) delete l.parentId;
     else l.parentId = s.parentId;
   }
-  if (s.solid !== undefined && (c.kind === 'title' || c.kind === 'shape')) {
+  if (s.solid !== undefined && (c.kind === 'title' || c.kind === 'shape' || c.kind === 'image')) {
     if (s.solid === null) delete c.solid;
     else c.solid = roundSolid(normalizeSolid({ ...(c.solid ?? DEFAULT_SOLID), ...s.solid })!);
   }
@@ -2062,7 +2088,9 @@ function withStyle(base: TextStyle, patch: Partial<TextStyle> | undefined): Text
   return out;
 }
 
-const roundSolid = (v: Solid3D): Solid3D => ({ depth: Math.round(v.depth * 10) / 10, bevel: Math.round(v.bevel * 10) / 10, material: v.material });
+const roundSolid = (v: Solid3D): Solid3D => ({ depth: Math.round(v.depth * 10) / 10, bevel: Math.round(v.bevel * 10) / 10, material: v.material, ...(v.side ? { side: v.side } : {}) });
+/** Os tipos de clipe que ganham volume 3D. */
+const isSolidKind = (k: ClipKind) => k === 'title' || k === 'shape' || k === 'image';
 const roundShape = (v: ShapeSpec): ShapeSpec => ({ ...v, width: Math.round(v.width), height: Math.round(v.height), radius: Math.round(v.radius), color: v.color.trim() });
 
 /** Duração padrão de uma camada nova sem duração: imagem e forma 5 s; câmera até o fim do projeto (pelo menos 5 s). */
@@ -2096,7 +2124,19 @@ function applyPrimitive(p: Project, o: Op): void {
       const dur = () => round(s.duration ?? defaultLayerDuration(p, s.kind, base.start));
       if (s.kind === 'image') {
         const m = p.media.find((x) => x.id === s.mediaId)!;
-        clip = { ...base, kind: 'image', name: s.name ?? m.name, duration: dur(), mediaId: m.id, ...l3d, ...(s.behind ? { behind: true } : {}) } satisfies ImageClip;
+        // Sem encaixe pedido: Preencher quando a proporção bate com a do quadro (sem borda preta); senão, Original.
+        const fit = s.fit ?? defaultImageFit(p, m);
+        clip = {
+          ...base,
+          kind: 'image',
+          name: s.name ?? m.name,
+          duration: dur(),
+          mediaId: m.id,
+          ...l3d,
+          ...(fit !== 'original' ? { fit } : {}),
+          ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
+          ...(s.behind ? { behind: true } : {}),
+        } satisfies ImageClip;
       } else if (s.kind === 'shape') {
         clip = {
           ...base,
@@ -2126,7 +2166,7 @@ function applyPrimitive(p: Project, o: Op): void {
           fadeOut: 0,
           ...(sp !== 1 ? { speed: sp } : {}),
         };
-        clip = s.kind === 'video' ? ({ ...mc, kind: 'video', ...l3d } satisfies VideoClip) : ({ ...mc, kind: 'audio' } satisfies AudioClip);
+        clip = s.kind === 'video' ? ({ ...mc, kind: 'video', ...l3d, ...(s.front ? { front: true } : {}) } satisfies VideoClip) : ({ ...mc, kind: 'audio' } satisfies AudioClip);
       } else if (s.kind === 'title') {
         clip = {
           ...base,
@@ -2190,6 +2230,14 @@ function applyPrimitive(p: Project, o: Op): void {
       if (s.name !== undefined) c.name = s.name;
       if (s.start !== undefined) c.start = round(s.start);
       c.duration = newDur;
+      if (c.kind === 'image' && s.fit !== undefined) {
+        if (s.fit === 'original') delete c.fit;
+        else c.fit = s.fit;
+      }
+      if (c.kind === 'video' && s.front !== undefined) {
+        if (s.front) c.front = true;
+        else delete c.front;
+      }
       if (isMediaClip(c)) {
         if (newIn !== undefined) c.in = newIn;
         if (s.muted !== undefined) c.muted = s.muted;

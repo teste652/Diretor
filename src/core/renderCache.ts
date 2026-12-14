@@ -164,10 +164,10 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
     }
     // Máscara: a camada passa por um quadro à parte (e a imagem da máscara é refeita a cada quadro quando anda).
     if ('mask' in c && c.mask) cost += 0.1 + (Object.entries(c.props).some(([k, v]) => k.startsWith('mask') && v.keyframes.length) ? 0.1 : 0);
-    // Espaço 3D: a cena é desenhada pela placa de vídeo à parte e volta como imagem; volume (texto e forma 3D) pesa mais.
+    // Espaço 3D: a cena é desenhada pela placa de vídeo à parte e volta como imagem; volume (texto, forma e imagem 3D) pesa mais.
     if (is3D(c)) {
       layers3d++;
-      if ((c.kind === 'title' || c.kind === 'shape') && (c.solid?.depth ?? 0) > 0) cost += 0.15;
+      if ((c.kind === 'title' || c.kind === 'shape' || c.kind === 'image') && (c.solid?.depth ?? 0) > 0) cost += 0.15;
     }
   }
   if (layers3d) cost += 0.3;
@@ -308,7 +308,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     };
     if (c.kind === 'image') {
       const m = media.get(c.mediaId);
-      return { ...base, m: m ? [m.path, m.width, m.height] : null };
+      // O encaixe (Preencher, Ajustar) muda o tamanho da imagem no quadro.
+      return { ...base, m: m ? [m.path, m.width, m.height] : null, ...(c.fit ? { fit: c.fit } : {}), ...(c.solid ? { solid: c.solid } : {}) };
     }
     if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.solid ? { solid: c.solid } : {}) };
     if (c.kind === 'camera') return base;
@@ -321,6 +322,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       if (tr) Object.assign(col, { tr });
       // O quadro parado mostra sempre o mesmo quadro (e não tem som).
       if (c.kind === 'video' && c.freeze) Object.assign(col, { fz: 1 });
+      // Na frente das imagens: muda a ordem de desenho.
+      if (c.kind === 'video' && c.front) Object.assign(col, { fr: 1 });
       // A velocidade muda que quadro (e que som) aparece em cada instante do trecho.
       if (c.speed && c.speed !== 1) Object.assign(col, { sp: c.speed });
       return { ...base, in: r6(c.in), m: m ? [m.path, r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };

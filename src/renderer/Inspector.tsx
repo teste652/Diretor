@@ -1,6 +1,27 @@
 import { colorSummary } from '../core/color/grade';
-import { useState } from 'react';
-import { type Clip, findClip, in3D, isLayer3DKind, PATTERN_LABEL, PATTERN_SIZE_MAX, PATTERN_SIZE_MIN, PATTERN_TYPES, type PatternType, type TextStyle } from '../core/model';
+import { useDeferredValue, useState } from 'react';
+import {
+  type Clip,
+  clipLabel,
+  findClip,
+  IMAGE_FIT_LABEL,
+  IMAGE_FITS,
+  type ImageClip,
+  type ImageFit,
+  in3D,
+  isLayer3DKind,
+  PATTERN_LABEL,
+  PATTERN_SIZE_MAX,
+  PATTERN_SIZE_MIN,
+  PATTERN_TYPES,
+  type PatternType,
+  type Project,
+  sameAspect,
+  type TextStyle,
+  type VideoClip,
+} from '../core/model';
+import { COVERED_WHOLE, coverageReport, noticeableCovered } from '../core/coverage';
+import { setVideosFront } from './editActions';
 import { fontWeight } from '../core/fonts';
 import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordChips } from './TextTemplates';
 import { type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
@@ -148,10 +169,12 @@ export function Inspector() {
           </div>
         </div>
       )}
+      {c.kind === 'video' && <VideoOrder clip={c} project={s.view} />}
+      {c.kind === 'image' && <ImageFitField clip={c} project={s.view} />}
       {c.kind === 'video' && !c.freeze && !in3D(c) && (
         <div className="field">
           <label title="Um texto, uma imagem ou uma forma que anda junto com algo do vídeo (um produto, uma pessoa)">Seguir objeto</label>
-          <div className="row">
+          <div className="row wrap">
             <span className="hint sum">{c.mask ? 'pela máscara, abaixo' : 'texto que anda junto'}</span>
             <button
               className="btn small"
@@ -242,6 +265,88 @@ export function Inspector() {
         </div>
       )}
     </div>
+  );
+}
+
+const FIT_HINT: Record<ImageFit, string> = {
+  fill: 'Cobre o quadro todo, sem borda preta (o que sobra da imagem fica fora do quadro).',
+  fit: 'A imagem inteira dentro do quadro, ampliada se for pequena (pode sobrar faixa nos lados).',
+  original: 'No tamanho do arquivo (só encolhe se for maior que o quadro): bom para logos e recortes.',
+};
+
+/** Encaixe da imagem no quadro: Preencher, Ajustar ou Original. */
+function ImageFitField({ clip: c, project: p }: { clip: ImageClip; project: Project }) {
+  const fit = c.fit ?? 'original';
+  const m = p.media.find((x) => x.id === c.mediaId);
+  // Menor que o quadro no tamanho original: sobra borda preta (e aparece mais quando a câmera anda).
+  const small = fit === 'original' && !!m && (m.width < p.settings.width - 1 || m.height < p.settings.height - 1);
+  return (
+    <>
+      <div className="field">
+        <label title="Como a imagem entra no quadro">Encaixe</label>
+        <div className="row wrap" role="group" aria-label="Encaixe da imagem">
+          {IMAGE_FITS.map((f) => (
+            <button
+              key={f}
+              className={`btn small ${fit === f ? 'on' : ''}`}
+              aria-pressed={fit === f}
+              title={FIT_HINT[f]}
+              onClick={() => fit !== f && run([{ op: 'updateClip', clipId: c.id, set: { fit: f } }], `Imagem: ${IMAGE_FIT_LABEL[f]}`)}
+              data-testid={`image-fit-${f}`}
+            >
+              {IMAGE_FIT_LABEL[f]}
+            </button>
+          ))}
+        </div>
+      </div>
+      {small && m && (
+        <p className="hint warn" data-testid="image-fit-warn">
+          A imagem ({m.width}×{m.height}) é menor que o quadro ({p.settings.width}×{p.settings.height}): sobra borda preta em volta.
+          {sameAspect(p, m) ? ' Preencher cobre o quadro todo.' : ' Preencher cobre o quadro todo, cortando um pouco das bordas da imagem.'}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Ordem do vídeo: atrás das imagens e formas (o padrão) ou na frente delas, e o aviso quando ele fica escondido. */
+function VideoOrder({ clip: c, project }: { clip: VideoClip; project: Project }) {
+  // A conta da cobertura roda depois de a edição aparecer (o resultado fica guardado por projeto).
+  const p = useDeferredValue(project);
+  let cover: { fraction: number; names: string } | null = null;
+  try {
+    const cv = noticeableCovered(coverageReport(p)).find((x) => x.clipId === c.id);
+    if (cv) cover = { fraction: cv.fraction, names: cv.by.map((id) => p.clips.find((x) => x.id === id)).filter(Boolean).map((x) => `“${clipLabel(x!)}”`).join(', ') || 'imagens e formas' };
+  } catch {
+    /* sem aviso */
+  }
+  return (
+    <>
+      <div className="field">
+        <label title="Na faixa Vídeo, o vídeo fica atrás das imagens e formas da faixa Gráficos. Na frente, ele passa por cima delas (os títulos e as legendas continuam por cima de tudo).">
+          Ordem
+        </label>
+        <div className="row wrap" role="group" aria-label="Ordem do vídeo">
+          <button className={`btn small ${!c.front ? 'on' : ''}`} aria-pressed={!c.front} onClick={() => setVideosFront(c.id, false)} data-testid="video-order-back">
+            Atrás das imagens
+          </button>
+          <button className={`btn small ${c.front ? 'on' : ''}`} aria-pressed={!!c.front} onClick={() => setVideosFront(c.id, true)} data-testid="video-order-front">
+            Na frente
+          </button>
+        </div>
+      </div>
+      {in3D(c) && (
+        <p className="hint" data-testid="video-order-3d">
+          No 3D, entre camadas 3D seguidas, quem está mais perto da câmera fica na frente (Posição Z, na tela Motion 3D).
+        </p>
+      )}
+      {cover && (
+        <p className="hint warn" data-testid="video-covered-warn">
+          {cover.fraction >= COVERED_WHOLE ? 'Este vídeo não aparece: ele fica' : 'Em parte do tempo, este vídeo fica'} escondido atrás de {cover.names}.
+          {cover.fraction >= COVERED_WHOLE ? ' Use “Na frente” (com uma máscara, se ele deve aparecer só numa área), ou deixe a imagem com um buraco transparente.' : ''}
+        </p>
+      )}
+    </>
   );
 }
 
