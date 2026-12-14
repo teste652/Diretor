@@ -10,7 +10,6 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
-import { writeSttFixture } from './stt-fixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { _electron } = require('playwright-core');
@@ -131,7 +130,6 @@ Object.assign(appEnv, {
   CLAUDE_CONFIG_DIR: claudeConfigDir,
   CODEX_HOME: codexHome,
 });
-writeSttFixture(appEnv.DIRETOR_USER_DATA);
 if (installed) delete appEnv.DIRETOR_FFMPEG; // o app instalado tem de usar o ffmpeg que vem com ele
 const app = await _electron.launch({
   executablePath: installed ?? electronPath,
@@ -148,12 +146,13 @@ const shot = (name) => page.screenshot({ path: join(out, `${name}.png`) });
 const settled = () => page.evaluate(() => window.__diretor.previewSettled());
 check('ponte segura com o processo principal (preload em sandbox)', await ev(() => typeof window.diretor?.probeMedia === 'function' && typeof window.require === 'undefined'));
 
-// Inicia o motor real logo no começo: só importar o carregador não detecta falhas
-// de cache/CSP, e as exportações do roteiro completo podem demorar neste computador.
-const sttBase = await ev(() => window.__diretor.sttInfra());
+// O motor de voz real (parakeet-cli do whisper.cpp) logo no começo: as exportações do roteiro completo podem demorar.
+// Com DIRETOR_VOICE_TEST_MODEL (o CI baixa um modelo Parakeet), ele abre o modelo e transcreve de verdade.
+// No Linux do contêiner o motor não vem (o Diretor é para Windows): o teste só vale no Windows.
+const sttBase = await ev(() => window.diretor.voiceSelfTest());
 check(
-  'voz: o onnxruntime chega pelo protocolo e executa uma sessão real pelo transformers (sem baixar o Whisper)',
-  sttBase.wasmBytes > 1_000_000 && sttBase.mjs && sttBase.model404 && sttBase.inference,
+  `voz: o motor que vem com o Diretor ${sttBase.help ? 'carrega (programa e DLLs)' : 'abre o modelo e transcreve'}`,
+  sttBase.ok || (process.platform !== 'win32' && !sttBase.installed),
   JSON.stringify(sttBase),
 );
 

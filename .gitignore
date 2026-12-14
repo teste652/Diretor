@@ -4,6 +4,8 @@ out/
 *.log
 .test-output/
 release/
+# O motor da voz (whisper.cpp) baixado por npm run fetch:whisper
+vendor/
 
 # Nunca versionar segredos nem arquivos locais com dados da máquina
 .env

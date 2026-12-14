@@ -1,8 +1,9 @@
-// Medição da voz, parte 2: transcreve as mesmas frases com o motor de hoje (transformers.js no
-// Electron, Whisper small q8, processador com 1 thread) e com o whisper.cpp (servidor local, modelo
-// carregado uma vez), e compara erros por palavra (WER) e tempo de espera por frase.
+// Medição da voz, parte 2: transcreve as mesmas frases com o whisper.cpp (Whisper pelo servidor local, com
+// o modelo carregado uma vez), com o Parakeet (parakeet-cli) e com o próprio Diretor (o app de verdade, do
+// clique ao texto), e compara erros por palavra (WER) e tempo de espera por frase.
+// Resultado de dez/2026 (com o motor antigo, transformers.js no navegador): docs/correcoes/2026-12-14-voz-parakeet.md.
 import { spawn, execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, writeFileSync, appendFileSync, createWriteStream } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, appendFileSync, createWriteStream } from 'node:fs';
 import { createRequire } from 'node:module';
 import { cpus, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -152,9 +153,9 @@ if (bench.parakeet?.models?.length && (!only.length || only.includes('parakeet')
         ok({ text, ms, out, err });
       });
     });
-  // Sonda: a saída crua e as opções de legenda/tempo (para o Legendar pela fala).
+  // Sonda (VOZ_ONLY=sonda): a saída crua e as opções de legenda/tempo (para o Legendar pela fala).
   const probeModel = bench.parakeet.models[0].model;
-  const probes = [
+  const probes = !only.includes('sonda') ? [] : [
     [bench.clips[0], ['-ps']],
     [bench.long, ['-ps']],
     [bench.clips[1], ['-ps', '-otxt', '-of', join(DIR, 'pk')]],
@@ -176,7 +177,7 @@ if (bench.parakeet?.models?.length && (!only.length || only.includes('parakeet')
       console.log(`--- sonda parakeet ${extra.join(' ')}: falhou: ${e.message.slice(0, 600)}`);
     }
   }
-  for (const { model, id } of only.includes('sonda') ? [] : bench.parakeet.models) {
+  for (const { model, id } of only.includes('sonda') || (only.length && !only.includes('parakeet')) ? [] : bench.parakeet.models) {
     try {
       await runP(model, bench.clips[0]);
       const rows = [];
@@ -192,22 +193,25 @@ if (bench.parakeet?.models?.length && (!only.length || only.includes('parakeet')
   }
 }
 
-// ---------- o motor de hoje: transformers.js no Electron (sem GPU, como cai no processador) ----------
-if (!only.length || only.includes('atual')) {
+// ---------- o Diretor de verdade: o app (Electron) com o motor que ele leva, do clique à resposta ----------
+// Precisa de vendor/whisper (npm run fetch:whisper) e de um modelo Parakeet q8_0 baixado pelo prepare.mjs.
+const appModel = bench.parakeet?.models?.find((m) => /q8_0/.test(m.model));
+if (appModel && (!only.length || only.includes('app'))) {
   const { _electron } = require('playwright-core');
   const userData = mkdtempSync(join(tmpdir(), 'diretor-voz-bench-'));
-  cpSync(bench.onnxRoot, join(userData, 'modelos'), { recursive: true });
+  const modelDir = join(userData, 'modelos', 'ggml-org', 'parakeet-GGUF');
+  mkdirSync(modelDir, { recursive: true });
+  cpSync(appModel.model, join(modelDir, 'ggml-parakeet-tdt-0.6b-v3-q8_0.bin'));
   const env = { ...process.env, DIRETOR_USER_DATA: userData, DIRETOR_BRIDGE_FILE: join(userData, 'bridge.json'), DIRETOR_SEM_ATUALIZAR: '1' };
   delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ executablePath: require('electron'), args: [resolve('dist/main/main.cjs'), '--disable-gpu'], env });
   try {
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.__diretor);
-    await page.route(/^https?:\/\//, (route) => route.abort());
     page.on('console', (m) => m.type() === 'error' && console.error('[app]', m.text()));
     const loadMs = await page.evaluate(async () => {
       const t = performance.now();
-      window.__vozBench = await window.__diretor.loadStt('onnx-community/whisper-small');
+      window.__vozBench = await window.__diretor.loadStt();
       return performance.now() - t;
     });
     const run = (clip) =>
@@ -218,17 +222,27 @@ if (!only.length || only.includes('atual')) {
         const audio = new Float32Array(u8.buffer);
         const t = performance.now();
         const text = await window.__vozBench.run(audio);
-        return { text, ms: performance.now() - t, device: window.__vozBench.device };
+        return { text, ms: performance.now() - t };
       }, Buffer.from(pcm(clip).buffer).toString('base64'));
-    const warm = await run(bench.clips[0]);
-    console.log(`\nmotor atual pronto em ${(loadMs / 1000).toFixed(1)} s (device=${warm.device})`);
+    await run(bench.clips[0]);
     const rows = [];
-    for (const clip of bench.clips.slice(0, Number(process.env.VOZ_ATUAL_CLIPS || 8))) {
+    for (const clip of bench.clips) {
       const { text, ms } = await run(clip);
       rows.push(score(clip, text, ms));
-      console.log(`  atual [${clip.name}] ${(ms / 1000).toFixed(1)} s`);
     }
-    summarize(`Diretor hoje: transformers.js small q8 (WASM, 1 thread), ${rows.length} frases`, rows, loadMs);
+    const l = await run(bench.long);
+    summarize('Diretor (app): Parakeet v3 q8_0, do clique ao texto', rows, loadMs, score(bench.long, l.text, l.ms));
+    // As legendas: frases com tempo de um trecho de 28 s.
+    const seg = await page.evaluate(async (b64) => {
+      const bin = atob(b64);
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const t = performance.now();
+      const s = await window.__vozBench.segments(new Float32Array(u8.buffer).subarray(0, 28 * 16000));
+      return { s, ms: performance.now() - t };
+    }, Buffer.from(pcm(bench.long).buffer).toString('base64'));
+    console.log(`\nLegendar pela fala (28 s): ${seg.s.length} frases em ${(seg.ms / 1000).toFixed(1)} s`);
+    for (const x of seg.s) console.log(`  ${x.start?.toFixed(2)} → ${x.end?.toFixed(2)}  ${x.text}`);
   } finally {
     await app.close();
   }

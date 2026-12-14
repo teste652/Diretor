@@ -113,9 +113,6 @@ if (pcli) {
   }
   console.log('parakeet escolhido:', parakeet?.id ?? 'nenhum');
 }
-// O modelo de hoje (transformers.js): os mesmos arquivos de src/main/voiceModel.ts.
-const onnxFiles = ['config.json', 'generation_config.json', 'preprocessor_config.json', 'tokenizer.json', 'tokenizer_config.json', 'onnx/encoder_model_quantized.onnx', 'onnx/decoder_model_merged_quantized.onnx'];
-for (const f of onnxFiles) await download(`${HF}/onnx-community/whisper-small/resolve/main/${f}`, join(DIR, 'onnx', 'onnx-community', 'whisper-small', ...f.split('/')));
 
 // ---------- frases em português (FLEURS pt_br, teste) ----------
 const raw = join(DIR, 'fleurs');
@@ -170,4 +167,4 @@ const long = { name: 'longo-6-frases', wav: longWav, ref: longParts.map((c) => c
 
 const total = clips.reduce((s, c) => s + c.dur, 0);
 console.log(`frases: ${clips.length}, ${total.toFixed(0)} s no total; ditado longo: ${long.dur.toFixed(1)} s`);
-writeFileSync(join(DIR, 'bench.json'), JSON.stringify({ whisperTag: rel.tag_name, server, models, parakeet, onnxRoot: join(DIR, 'onnx'), clips, long }, null, 2));
+writeFileSync(join(DIR, 'bench.json'), JSON.stringify({ whisperTag: rel.tag_name, server, models, parakeet, clips, long }, null, 2));

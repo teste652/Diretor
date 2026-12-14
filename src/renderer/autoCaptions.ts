@@ -1,4 +1,4 @@
-// Legendar pela fala: o botão da linha do tempo transcreve o som do vídeo com o mesmo Whisper do microfone
+// Legendar pela fala: o botão da linha do tempo transcreve o som do vídeo com o mesmo motor (Parakeet) do microfone
 // do chat (local, nada sai do computador) e cria a faixa de legendas com os tempos certos, num passo só do
 // desfazer. Cada legenda fica comum, para corrigir o texto ou o tempo uma a uma.
 // O trecho é o marcado (I e O) ou o projeto inteiro; as legendas que já estavam nele dão lugar às novas.
@@ -126,7 +126,7 @@ async function start(): Promise<void> {
       const piece = audio.subarray(Math.round(a * STT_RATE), Math.round(b * STT_RATE));
       const raw = 'simulated' in stt ? await simulatedSegments(stt.simulated, b - a) : await stt.segments(piece);
       if (!alive()) return;
-      // O Whisper inventa frases onde não há som nenhum: essas saem.
+      // Modelos de voz inventam frases onde não há som nenhum: essas saem.
       for (const p of windowPhrases(raw, a, b - a)) if (!silentBetween(levels, thr, p.start, p.end)) phrases.push({ ...p, start: p.start + t0, end: p.end + t0 });
       set({ done: state.done + 1 });
     }

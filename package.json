@@ -14,8 +14,9 @@
     "test": "vitest run",
     "test:e2e": "npm run build && node scripts/e2e.mjs",
     "test:stt": "npm run build && node scripts/stt-check.mjs",
+    "fetch:whisper": "node scripts/fetch-whisper.mjs",
     "mcp:config": "node scripts/print-mcp-config.mjs",
-    "dist": "npm run build && electron-builder --publish never"
+    "dist": "npm run build && node scripts/fetch-whisper.mjs && electron-builder --publish never"
   },
   "engines": {
     "node": ">=22.12"
@@ -41,7 +42,6 @@
     "@fontsource/playfair-display": "^5.3.1",
     "@fontsource/poppins": "^5.3.1",
     "@fontsource/roboto-mono": "^5.3.1",
-    "@huggingface/transformers": "^4.3.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^22.20.5",
     "@types/react": "^18.3.31",
@@ -89,6 +89,14 @@
       {
         "from": "build/licencas-das-fontes.txt",
         "to": "licencas-das-fontes.txt"
+      },
+      {
+        "from": "vendor/whisper",
+        "to": "whisper"
+      },
+      {
+        "from": "build/licencas-da-voz.txt",
+        "to": "licencas-da-voz.txt"
       }
     ],
     "npmRebuild": false,
