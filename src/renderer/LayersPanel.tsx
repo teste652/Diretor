@@ -1,6 +1,6 @@
 // Aba Camadas, no painel da esquerda da tela Editar: o que a IA criou ou mudou, por etapa (o rascunho aberto e as
 // etapas gravadas no projeto), e as outras camadas, na ordem da linha do tempo. Clicar numa camada a escolhe e leva a
-// agulha até onde ela aparece, sem sair da lista; os atalhos (Máscara, ◆ pontos, 3D) abrem direto o lugar de editar.
+// agulha até onde ela aparece, sem sair da lista; os atalhos (Máscara, Recorte, ◆ pontos, 3D) abrem direto o lugar de editar.
 
 import { useMemo, useState } from 'react';
 import { type Clip, clipLabel, findClip } from '../core/model';
@@ -96,6 +96,11 @@ export function LayersPanel({ openProps }: { openProps: () => void }) {
     maskEdit.set(c.id);
     reveal('mask-section');
   };
+  const openMatte = (c: Clip) => {
+    pick([c.id]);
+    openProps();
+    reveal('matte-section');
+  };
   const openKeys = (c: Clip) => {
     pick([c.id]);
     kfArea.set(true);
@@ -135,6 +140,7 @@ export function LayersPanel({ openProps }: { openProps: () => void }) {
               onPick={() => pick([c.id])}
               onEdit={() => edit(c)}
               onMask={() => openMask(c)}
+              onMatte={() => openMatte(c)}
               onKeys={() => openKeys(c)}
               on3D={() => open3D(c)}
             />
@@ -147,7 +153,7 @@ export function LayersPanel({ openProps }: { openProps: () => void }) {
 
 function matches(c: Clip, q: string): boolean {
   const f = layerFeatures(c);
-  const words = [clipLabel(c), KIND_WORD[c.kind], f.mask ? 'mascara' : '', f.threeD ? '3d' : '', f.keyframes ? 'animacao pontos keyframe' : ''];
+  const words = [clipLabel(c), KIND_WORD[c.kind], f.mask ? 'mascara' : '', f.matte ? 'recorte' : '', f.threeD ? '3d' : '', f.keyframes ? 'animacao pontos keyframe' : ''];
   return fold(words.join(' ')).includes(q);
 }
 
@@ -175,6 +181,7 @@ function LayerRow(props: {
   onPick: () => void;
   onEdit: () => void;
   onMask: () => void;
+  onMatte: () => void;
   onKeys: () => void;
   on3D: () => void;
 }) {
@@ -205,11 +212,16 @@ function LayerRow(props: {
       </span>
       <span className="layer-name">{name}</span>
       <span className="layer-time">{fmtStart(c.start)}</span>
-      {(f.mask || f.keyframes > 0 || f.threeD || selected) && (
+      {(f.mask || f.matte || f.keyframes > 0 || f.threeD || selected) && (
       <span className="layer-chips">
         {f.mask && (
           <button type="button" className="layer-chip mask" title="Abrir a máscara desta camada" onClick={chip(props.onMask)} data-testid="layer-mask">
             Máscara
+          </button>
+        )}
+        {f.matte && (
+          <button type="button" className="layer-chip mask" title="Abrir o recorte por outra camada" onClick={chip(props.onMatte)} data-testid="layer-matte">
+            Recorte
           </button>
         )}
         {f.keyframes > 0 && (

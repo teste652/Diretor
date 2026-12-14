@@ -82,18 +82,20 @@ export function layerGroups(p: Project, draft?: { clipIds: Iterable<string>; lab
   return out;
 }
 
-/** O que o clipe tem e que a aba Camadas mostra como atalho (máscara, pontos de animação, 3D). */
+/** O que o clipe tem e que a aba Camadas mostra como atalho (máscara, recorte, pontos de animação, 3D). */
 export interface LayerFeatures {
   mask: boolean;
+  /** Recorte por outra camada (track matte). */
+  matte: boolean;
   keyframes: number;
   threeD: boolean;
 }
 
 export function layerFeatures(c: Clip): LayerFeatures {
-  const any = c as Clip & { mask?: unknown; masks?: unknown };
+  const any = c as Clip & { mask?: unknown; masks?: unknown; matte?: unknown };
   const mask = Array.isArray(any.masks) ? any.masks.length > 0 : !!any.mask;
   const keyframes = Object.values(c.props).reduce((n, ap) => n + ap.keyframes.length, 0);
-  return { mask, keyframes, threeD: c.kind === 'camera' || is3D(c) };
+  return { mask, matte: !!any.matte, keyframes, threeD: c.kind === 'camera' || is3D(c) };
 }
 
 /**

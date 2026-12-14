@@ -116,8 +116,10 @@ describe('grupos da aba Camadas', () => {
       { op: 'setKeyframe', clipId: 't1', prop: 'opacity', t: 1, v: 1 },
       { op: 'updateClip', clipId: 'v2', set: { threeD: true } },
     ]).project;
-    expect(layerFeatures(clip(p, 'v1'))).toEqual({ mask: true, keyframes: 0, threeD: false });
-    expect(layerFeatures(clip(p, 't1'))).toEqual({ mask: false, keyframes: 2, threeD: false });
+    expect(layerFeatures(clip(p, 'v1'))).toEqual({ mask: true, matte: false, keyframes: 0, threeD: false });
+    expect(layerFeatures(clip(p, 't1'))).toEqual({ mask: false, matte: false, keyframes: 2, threeD: false });
+    // Recorte por outra camada (o campo matte do clipe).
+    expect(layerFeatures({ ...clip(p, 'v1'), matte: { clipId: 't1' } } as never).matte).toBe(true);
     expect(layerFeatures(clip(p, 'v2')).threeD).toBe(true);
     expect(layerFeatures(clip(p, 'c1')).mask).toBe(false);
   });
