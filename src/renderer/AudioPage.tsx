@@ -2,7 +2,7 @@
 // tempo inteira, o volume do projeto medido em LUFS (o Confortável é até −23; o das redes, −14) e
 // o mixer. As próximas partes desta etapa (motor de áudio, Voz recomendada,
 // cortar respirações, música) entram nesta mesma tela.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type AnimProp, type AudioClip, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MAX_DB, GAIN_MIN_DB, newId, type Project, projectDuration, type VideoClip } from '../core/model';
 import { evalProp, propDef, sortedKeyframes } from '../core/properties';
 import type { Op } from '../core/operations';
@@ -26,6 +26,7 @@ import { toSource } from '../core/speed';
 import { clampVolume, fmtVolume } from '../core/audio/clipVolume';
 import { ClipVolumeSlider } from './ClipVolume';
 import { liveVolume, type LiveVolume, useAnyLiveVolume, useLiveVolume } from './liveVolume';
+import { cursorAnchoredScroll, usePinchZoom } from './pinchZoom';
 
 type Loudness = { state: 'idle' | 'measuring' } | { state: 'done'; lufs: number | null } | { state: 'error'; message: string };
 
@@ -411,6 +412,26 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
     };
   }, []);
   const pps = (Math.max(200, box.width - 2) / total) * zoom;
+  // Pinça no touchpad (ou Ctrl + roda do mouse): o tempo debaixo do cursor fica parado.
+  const pinch = useRef({ zoom, pps });
+  pinch.current = { zoom, pps };
+  const zoomScroll = useRef<number | null>(null);
+  usePinchZoom(scrollRef, (factor, clientX) => {
+    const el = scrollRef.current;
+    const cur = pinch.current;
+    if (!el) return;
+    const next = Math.min(64, Math.max(1, cur.zoom * factor));
+    if (next === cur.zoom) return;
+    const x = Math.min(el.clientWidth, Math.max(0, clientX - el.getBoundingClientRect().left));
+    zoomScroll.current = cursorAnchoredScroll(el.scrollLeft, x, cur.pps, (cur.pps * next) / cur.zoom);
+    setZoom(next);
+  });
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || zoomScroll.current === null) return;
+    el.scrollLeft = zoomScroll.current;
+    zoomScroll.current = null;
+  }, [zoom]);
   // A faixa ocupa a altura que sobra (menos a régua e a barra de rolagem); com música, ela fica embaixo, menor.
   const hasMusic = project.clips.some((c) => c.kind === 'audio');
   const fullH = Math.max(80, box.height - 44);
@@ -471,7 +492,7 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
           <span className="hint">Clique num pedaço para ver a linha do volume.</span>
         )}
         <span className="hint">Zoom</span>
-        <input type="range" min={0} max={6} step={0.01} value={Math.log2(zoom)} onChange={(e) => setZoom(2 ** Number(e.target.value))} style={{ width: 120, accentColor: 'var(--accent)' }} data-testid="audio-zoom" />
+        <input type="range" min={0} max={6} step={0.01} value={Math.log2(zoom)} onChange={(e) => setZoom(2 ** Number(e.target.value))} style={{ width: 120, accentColor: 'var(--accent)' }} title="Zoom (Ctrl + roda do mouse ou pinça no touchpad também)" data-testid="audio-zoom" />
       </div>
       <div className="voice-scroll" ref={scrollRef}>
         <div

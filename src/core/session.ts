@@ -7,6 +7,7 @@ import { type Project, createProject, findClip } from './model';
 import { type Seam, draftSeams } from './pieces';
 import { SAME_T } from './time';
 import { speedOf } from './speed';
+import { recordAiStep } from './layers';
 
 export type Source = 'user' | 'ai';
 
@@ -506,12 +507,15 @@ export class EditorSession {
     }
   }
 
-  private commit(ops: Op[], label: string, source: Source, meta: { proposalId?: string; stepId?: string } = {}): void {
+  private commit(ops: Op[], label: string, source: Source, meta: { proposalId?: string; stepId?: string; aiStep?: { title: string; label: string } } = {}): void {
     const before = this.project;
     const { project } = applyOps(before, ops);
     project.revision = before.revision + 1;
+    // Etapa da IA: o projeto guarda o que ela criou ou mudou (aba Camadas). Ctrl+Z tira junto, porque volta o projeto.
+    const { aiStep, ...where } = meta;
+    if (aiStep && where.stepId) recordAiStep(project, { id: where.stepId, proposalId: where.proposalId ?? '', title: aiStep.title, label: aiStep.label, at: Date.now() }, ops);
     this.project = project;
-    this.past.push({ id: sid('h'), label, source, before, after: project, ...meta });
+    this.past.push({ id: sid('h'), label, source, before, after: project, ...where });
     if (this.past.length > 200) this.past.shift();
     this.future = [];
     this.dirty = true;
@@ -971,7 +975,7 @@ export class EditorSession {
     const s = p.steps[p.current];
     if (!s || s.status !== 'draft') return false;
     try {
-      this.commit([...s.ops, ...s.manualOps], `Claude: ${s.label}`, 'ai', { proposalId: p.id, stepId: s.id });
+      this.commit([...s.ops, ...s.manualOps], `Claude: ${s.label}`, 'ai', { proposalId: p.id, stepId: s.id, aiStep: { title: p.title, label: s.label } });
     } catch (e) {
       this.markStale(p, `O rascunho não se aplica mais: ${e instanceof Error ? e.message : e}`);
       return false;

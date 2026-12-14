@@ -5,6 +5,7 @@ import { applyOps, describeOp, type Op } from '../src/core/operations';
 import { isActiveAt } from '../src/core/render';
 import { costOf, rangeKey } from '../src/core/renderCache';
 import { coverageReport } from '../src/core/coverage';
+import { layerGroups } from '../src/core/layers';
 import { layersAt } from '../src/core/transitions';
 import {
   effectsFor,
@@ -258,6 +259,13 @@ describe('fundos prontos (addBackground)', () => {
     // A mesma forma na frente do vídeo tampa ele.
     const q = run(p, [{ op: 'updateClip', clipId: 'bg', set: { behind: false } }]);
     expect(coverageReport(q, { alpha: () => 'opaque' }).covered.map((c) => c.clipId)).toEqual(['v']);
+  });
+
+  it('na aba Camadas, o fundo aparece embaixo do vídeo (como é desenhado), não na faixa de gráficos', () => {
+    const p = run(base(), [{ op: 'addBackground', background: 'cor-preto', id: 'bg' }]);
+    const ids = layerGroups(p).flatMap((g) => g.clipIds);
+    expect(ids.indexOf('bg')).toBeGreaterThan(ids.indexOf('v2'));
+    expect(ids.indexOf('t1')).toBeLessThan(ids.indexOf('v1'));
   });
 
   it('o quadriculado: liga com tipo e cor, muda só o que vier e null tira', () => {

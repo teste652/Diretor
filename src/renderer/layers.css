@@ -1,0 +1,48 @@
+/* Aba Camadas (LayersPanel.tsx): grupos por etapa da IA e as camadas, cada uma com os atalhos dela. */
+
+.layers { display: flex; flex-direction: column; gap: 10px; }
+.layers-hint { margin: 0; }
+.layers-search { width: 100%; }
+
+.layer-group { display: flex; flex-direction: column; gap: 2px; }
+.layer-group-head {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0;
+  padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; cursor: pointer;
+  color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; letter-spacing: 0.02em; text-align: left;
+}
+.layer-group-head:hover { background: var(--panel-2); color: var(--text); }
+.layer-group.ai .layer-group-head, .layer-group.draft .layer-group-head { color: var(--accent); }
+.layer-group-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layer-ai { display: inline-flex; flex: none; }
+.layer-ai svg { width: 14px; height: 14px; }
+
+.layer-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  padding: 7px 8px; border: 1px solid transparent; border-radius: 9px; cursor: pointer; background: var(--panel-2);
+}
+.layer-row:hover { background: var(--panel-3); }
+.layer-row.selected { border-color: var(--accent); background: var(--accent-soft); }
+.layer-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.layer-icon { display: inline-flex; flex: none; color: var(--muted); }
+.layer-icon svg { width: 16px; height: 16px; }
+/* O nome encolhe até ~90 px; menos que isso, os atalhos descem para a linha de baixo. */
+.layer-name { flex: 1 1 90px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 13px; }
+.layer-time { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.layer-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin-left: auto; }
+.layer-chip {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text);
+  font: inherit; font-size: 11.5px; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.layer-chip:hover { border-color: var(--accent); color: var(--accent); }
+.layer-chip.mask { border-color: rgba(169, 216, 255, 0.5); color: var(--accent); }
+.layer-chip.edit { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.layer-chip.edit:hover { color: var(--accent-ink); filter: brightness(1.08); }
+.layer-chip svg { width: 12px; height: 12px; }
+
+/* A seção aberta por um atalho (ex.: a Máscara em Propriedades) pisca a borda, para o olho achar. */
+@keyframes layer-flash { 0%, 60% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 2px transparent; } }
+.layer-flash { animation: layer-flash 1.5s ease-out; border-radius: 10px; scroll-margin-top: 6px; }
+
+/* Três abas no painel estreito: cada uma do tamanho do nome (Propriedades é a mais longa). */
+.editor-library .tabs .tab { flex: 1 1 auto; min-width: 0; padding: 0 8px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
