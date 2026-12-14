@@ -90,6 +90,61 @@ describe('autoavaliação da edição', () => {
     expect(r.issues[0].message).toMatch(/a cada 4 s.*vinheta\.mp4.*1,5 s/);
   });
 
+  it('plano único com movimento contínuo (câmera e fumaça andando) não pede cortes', () => {
+    const p = applyOps(createProject(), [
+      { op: 'addMedia', media: { id: 'tv', path: '/i/tv.png', name: 'tv.png', duration: 0, width: 1920, height: 1080, hasAudio: false, still: true } },
+      { op: 'addMedia', media: { id: 'fumaca', path: '/i/f.png', name: 'fumaca.png', duration: 0, width: 1920, height: 1080, hasAudio: false, still: true } },
+      { op: 'addClip', clip: { kind: 'image', id: 'i1', mediaId: 'tv', start: 0, duration: 15 } },
+      { op: 'addClip', clip: { kind: 'image', id: 'i2', mediaId: 'fumaca', start: 0, duration: 15 } },
+      { op: 'setKeyframe', clipId: 'i2', prop: 'x', t: 0, v: -200 },
+      { op: 'setKeyframe', clipId: 'i2', prop: 'x', t: 15, v: 200 },
+      { op: 'addClip', clip: { kind: 'title', id: 't1', text: 'TELEVISÃO', start: 9, duration: 6 } },
+    ]).project;
+    const r = reviewEdit(p);
+    expect(r.singleShot).toBe(true);
+    expect(r.motionShare).toBe(1);
+    expect(r.issues).toEqual([]);
+    expect(r.ok).toBe(true);
+  });
+
+  it('plano único parado: pede movimento dentro da cena, nunca corte ou transição', () => {
+    const p = applyOps(createProject(), [
+      { op: 'addMedia', media: { id: 'tv', path: '/i/tv.png', name: 'tv.png', duration: 0, width: 1920, height: 1080, hasAudio: false, still: true } },
+      { op: 'addClip', clip: { kind: 'image', id: 'i1', mediaId: 'tv', start: 0, duration: 15 } },
+      // Um deslize imperceptível (10 px em 15 s) não conta como movimento.
+      { op: 'setKeyframe', clipId: 'i1', prop: 'x', t: 0, v: 0 },
+      { op: 'setKeyframe', clipId: 'i1', prop: 'x', t: 15, v: 10 },
+    ]).project;
+    const auto = reviewEdit(p);
+    expect(auto.singleShot).toBe(false);
+    expect(auto.issues[0]).toMatchObject({ kind: 'parado', start: 0, end: 15 });
+    const r = reviewEdit(p, { singleShot: true });
+    expect(r.singleShot).toBe(true);
+    const [still] = r.issues;
+    expect(still).toMatchObject({ kind: 'parado', start: 0, end: 15 });
+    expect(still.fix).toMatch(/plano só/);
+    expect(still.fix).toMatch(/pushIn/);
+    expect(still.fix).not.toMatch(/splitClip|removeRanges|transição numa emenda/);
+  });
+
+  it('o movimento cobre só parte do trecho: o resto parado continua aparecendo', () => {
+    const p = build([
+      { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', start: 0, duration: 16 } },
+      { op: 'setKeyframe', clipId: 'v1', prop: 'scale', t: 0, v: 1 },
+      { op: 'setKeyframe', clipId: 'v1', prop: 'scale', t: 4, v: 1.3 },
+    ]);
+    const r = reviewEdit(p);
+    expect(r.motionShare).toBe(0.25);
+    expect(r.issues.map((i) => [i.kind, i.start, i.end])).toEqual([['parado', 4, 16]]);
+  });
+
+  it('plano único de propósito não é comparado em cortes com a referência', () => {
+    const p = build([{ op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', start: 0, duration: 4 } }]);
+    const ref = { name: 'ref.mp4', avgShot: 1, transitionShare: 0.6 };
+    expect(reviewEdit(p, { reference: ref }).issues.map((i) => i.kind)).toContain('ritmo');
+    expect(reviewEdit(p, { reference: ref, singleShot: true }).issues.map((i) => i.kind)).not.toContain('ritmo');
+  });
+
   it('linha do tempo vazia', () => {
     expect(reviewEdit(createProject()).issues[0].kind).toBe('vazio');
   });
