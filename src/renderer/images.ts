@@ -59,6 +59,13 @@ class ImagePool {
     return s.ready ? { image: s.img, width: s.img.naturalWidth, height: s.img.naturalHeight } : null;
   }
 
+  /** Espera a imagem da mídia carregar (pede o arquivo na primeira vez). null: pronta; senão, o motivo da falha. */
+  async whenReady(m: MediaItem): Promise<string | null> {
+    const s = this.slot(m.path);
+    await s.done;
+    return s.ready ? null : (s.error ?? 'não abriu');
+  }
+
   /** Lê um arquivo e devolve o tamanho (para importar). */
   async probe(path: string): Promise<{ width: number; height: number } | { error: string }> {
     const s = this.slot(path);
