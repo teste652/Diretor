@@ -12,6 +12,7 @@ import { candidateName } from '../core/exportSettings';
 import { isRenderKey, renderFileName } from '../core/renderCache';
 import type { Project } from '../core/model';
 import type { Effort } from '../shared/aiModels';
+import { editorTimeoutMs } from '../shared/bridgeTimeouts';
 import { bridgeFilePath } from '../shared/paths';
 import { zoomKeyAction } from '../shared/zoomKeys';
 import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexConfiguredModel, codexDefaultModel, codexRuntime, findChatCodex, findCli, forgetChatSessions, runAssistant, type TerminalAction, terminalScript } from './assistant';
@@ -333,15 +334,6 @@ let reqSeq = 0;
 const pending = new Map<number, { resolve: (v: unknown) => void; timer: NodeJS.Timeout }>();
 
 /** Tempo para o editor responder: sempre abaixo dos ~60 s que o Claude Desktop espera. */
-function bridgeTimeoutMs(method: string, params: unknown): number {
-  if (method === 'find_breaths' || method === 'track_object') return 50_000;
-  // Busca e download na internet: pode passar dos 15 s numa conexão lenta.
-  if (method === 'search_photos' || method === 'add_photo') return 50_000;
-  if (method !== 'get_proposal') return 15_000;
-  const wait = Math.min(Math.max(Number((params as { waitSeconds?: unknown })?.waitSeconds) || 0, 0), 45);
-  return Math.min(55_000, (wait + 8) * 1000);
-}
-
 function askRenderer(method: string, params: unknown, signal?: AbortSignal, client?: string): Promise<unknown> {
   if (!win || win.isDestroyed()) return Promise.resolve({ error: 'editor_closed', message: 'O editor não está aberto.' });
   if (signal?.aborted) return Promise.resolve({ error: 'cancelled' });
@@ -357,7 +349,7 @@ function askRenderer(method: string, params: unknown, signal?: AbortSignal, clie
       resolve(result);
     };
     const onAbort = () => giveUp({ error: 'cancelled' });
-    const timer = setTimeout(() => giveUp({ error: 'timeout', message: 'O editor não respondeu a tempo.' }), bridgeTimeoutMs(method, params));
+    const timer = setTimeout(() => giveUp({ error: 'timeout', message: 'O editor não respondeu a tempo.' }), editorTimeoutMs(method, params));
     pending.set(id, {
       resolve: (v) => {
         signal?.removeEventListener('abort', onAbort);
