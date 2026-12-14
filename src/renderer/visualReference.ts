@@ -82,9 +82,8 @@ export async function makeVisualReference(project: Project, frames: VisualRefere
   });
 }
 
-/** Mantém o enquadramento e a máscara, sem abrir ou enviar pixels do arquivo original. */
+/** Cartão no lugar de uma mídia que não abriu a tempo: mantém o enquadramento e a máscara, e a falha vem em mediaErrors. */
 function mediaPlaceholders(project: Project) {
-  const palette = ['#353e4a', '#483e49', '#344742', '#474234'];
   const byMedia = new Map<string, VideoFrame>();
   return (clip: VideoClip | ImageClip): VideoFrame | null => {
     const existing = byMedia.get(clip.mediaId);
@@ -95,39 +94,42 @@ function mediaPlaceholders(project: Project) {
     canvas.width = 160;
     canvas.height = 90;
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = palette[byMedia.size % palette.length];
+    ctx.fillStyle = '#5a3a3a';
     ctx.fillRect(0, 0, 160, 90);
-    ctx.fillStyle = '#d0d9e4';
+    ctx.fillStyle = '#f0d9d9';
     ctx.font = '13px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(source.still ? 'Imagem' : 'Vídeo', 80, 50);
+    ctx.fillText(source.still ? 'Imagem não abriu' : 'Vídeo não abriu', 80, 50);
     const image = { image: canvas, width: source.width, height: source.height };
     byMedia.set(clip.mediaId, image);
     return image;
   };
 }
 
-/** Composição interna com pixels reais somente das mídias indicadas. */
+/**
+ * Composição interna com os pixels reais de todas as mídias que aparecem nos quadros (a mesma da exportação).
+ * `expected`: mídias que o pedido exige ver; se faltarem nos quadros, vêm em mediaErrors.
+ */
 export async function renderProjectSheet(
   project: Project,
   times: number[],
   signal: AbortSignal,
-  mediaIds?: readonly string[],
+  expected: readonly string[] = [],
 ): Promise<VisualSheet> {
   await fontsReady();
   signal.throwIfAborted();
   const placeholder = mediaPlaceholders(project);
-  const reader = mediaIds?.length ? createVisualMediaReader(project, mediaIds, FRAME_SIDE, signal) : null;
+  const reader = createVisualMediaReader(project, expected, FRAME_SIDE, signal);
   const scale = FRAME_SIDE / Math.max(project.settings.width, project.settings.height);
   let hasPlaceholder = false;
   try {
     const sheet = await makeSheet(project, times, async (canvas, time) => {
-      const samples = await reader?.framesAt(time);
+      const samples = await reader.framesAt(time);
       signal.throwIfAborted();
       const getFrame = (clip: VideoClip | ImageClip) => {
-        const frame = clip.kind === 'video' ? samples?.videoClips.get(clip.id) : samples?.images.get(clip.mediaId);
+        const frame = clip.kind === 'video' ? samples.videoClips.get(clip.id) : samples.images.get(clip.mediaId);
         if (frame) {
-          reader?.markUsed(clip.mediaId);
+          reader.markUsed(clip.mediaId);
           return frame;
         }
         hasPlaceholder = true;
@@ -135,13 +137,9 @@ export async function renderProjectSheet(
       };
       renderFrame(canvas.getContext('2d')!, project, time, { getVideoFrame: getFrame, getImage: getFrame, colorize, scene3d, transition, scale });
     });
-    return {
-      ...sheet,
-      mediaPlaceholders: reader ? hasPlaceholder : project.clips.some((clip) => clip.kind === 'video' || clip.kind === 'image'),
-      ...reader?.summary(),
-    };
+    return { ...sheet, ...(hasPlaceholder ? { mediaPlaceholders: true } : {}), ...reader.summary() };
   } finally {
-    reader?.close();
+    reader.close();
   }
 }
 

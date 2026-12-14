@@ -370,6 +370,19 @@ function GroupDiamond({ clip: c, props, time: t, label }: { clip: Clip; props: s
 
 const MATERIAL_LABEL: Record<Material3D, string> = { fosco: 'Fosco', brilho: 'Brilho', metal: 'Metal' };
 
+let hexCtx: CanvasRenderingContext2D | null = null;
+/** Qualquer cor CSS ("gold", rgb(...)) como #rrggbb, para o seletor de cor. */
+function cssHex(color: string): string {
+  hexCtx ??= document.createElement('canvas').getContext('2d');
+  if (!hexCtx) return '#888888';
+  hexCtx.fillStyle = '#888888';
+  hexCtx.fillStyle = color;
+  const v = String(hexCtx.fillStyle);
+  if (/^#[0-9a-f]{6}$/i.test(v)) return v;
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(v);
+  return m ? '#' + [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, '0')).join('') : '#888888';
+}
+
 /** Volta um grupo ao valor normal (no instante da agulha, se ele é animado). Só aparece quando há o que zerar. */
 function ResetButton({ clip: c, values, time: t, label }: { clip: Clip; values: Record<string, number>; time: number; label: string }) {
   const changed = Object.entries(values).some(([prop, def]) => Math.abs(propAtPlayhead(c, prop, t).value - def) > 1e-6);
@@ -392,8 +405,8 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
   const v = (prop: string) => propAtPlayhead(c, prop, t).value;
   const put = (values: Record<string, number>, label: string) => run(valueOps(c, values, t), label);
   const spatial = c.kind === 'camera' || in3D(c);
-  const solidKind = (c.kind === 'title' || c.kind === 'shape') && in3D(c);
-  const solid = (c as TitleClip | ShapeClip).solid;
+  const solidKind = (c.kind === 'title' || c.kind === 'shape' || c.kind === 'image') && in3D(c);
+  const solid = (c as TitleClip | ShapeClip | ImageClip).solid;
   const setSolid = (patch: Record<string, unknown>, label: string) => run([{ op: 'updateClip', clipId: c.id, set: { solid: { ...(solid ?? DEFAULT_SOLID), ...patch } } }], label);
   const presets = presetsFor(c);
   // Quem esta camada pode seguir: as outras camadas 3D e as câmeras, sem dar volta.
@@ -460,16 +473,33 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
           )}
           {solidKind && (
             <>
-              <h4 className="motion-sub">{c.kind === 'title' ? 'Texto 3D' : 'Forma 3D'}</h4>
+              <h4 className="motion-sub">{c.kind === 'title' ? 'Texto 3D' : c.kind === 'shape' ? 'Forma 3D' : 'Volume da imagem'}</h4>
               <div className="axis-row">
-                <div className="unit-field labeled" title="Espessura do volume (0 = plano)">
+                <div className="unit-field labeled" title={c.kind === 'image' ? 'Espessura da imagem: o contorno da parte visível (um logo em PNG transparente) ganha lateral. 0 = plana' : 'Espessura do volume (0 = plano)'}>
                   <span>Profund.</span>
-                  <NumberField value={solid?.depth ?? 0} min={0} max={1000} step={1} digits={0} onCommit={(depth) => setSolid({ depth }, 'Profundidade')} />
+                  <NumberField value={solid?.depth ?? 0} min={0} max={1000} step={1} digits={0} onCommit={(depth) => setSolid({ depth }, 'Profundidade')} testId="solid-depth" />
                 </div>
-                <div className="unit-field labeled" title="Borda arredondada do volume">
-                  <span>Chanfro</span>
-                  <NumberField value={solid?.bevel ?? 0} min={0} max={60} step={1} digits={0} onCommit={(bevel) => setSolid({ bevel }, 'Chanfro')} />
-                </div>
+                {c.kind !== 'image' && (
+                  <div className="unit-field labeled" title="Borda arredondada do volume">
+                    <span>Chanfro</span>
+                    <NumberField value={solid?.bevel ?? 0} min={0} max={60} step={1} digits={0} onCommit={(bevel) => setSolid({ bevel }, 'Chanfro')} />
+                  </div>
+                )}
+              </div>
+              <div className="axis-row solid-side" title={c.kind === 'image' ? 'Cor da lateral. Auto: a cor da beirada da imagem, um pouco mais escura' : 'Cor da lateral. Auto: a cor da frente, um pouco mais escura'}>
+                <span className="solid-side-label">Lateral</span>
+                <button
+                  className={`btn small ${solid && solid.depth > 0 && !solid.side ? 'on' : ''}`}
+                  onClick={() => setSolid({ side: '', depth: solid && solid.depth > 0 ? solid.depth : DEFAULT_SOLID.depth }, 'Lateral automática')}
+                  data-testid="solid-side-auto"
+                >
+                  Auto
+                </button>
+                <ColorField
+                  value={cssHex(solid?.side ?? (c.kind === 'title' ? c.style.color : c.kind === 'shape' ? c.shape.color : '#9aa3ad'))}
+                  title="Escolher a cor da lateral"
+                  onCommit={(side) => setSolid({ side, depth: solid && solid.depth > 0 ? solid.depth : DEFAULT_SOLID.depth }, 'Cor da lateral')}
+                />
               </div>
               <div className="axis-row">
                 {MATERIALS_3D.map((m) => (

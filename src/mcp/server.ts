@@ -7,29 +7,14 @@ import { FONT_NAMES } from '../core/fonts';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
+import { callTimeoutMs, MAX_WAIT_SECONDS } from '../shared/bridgeTimeouts';
 import { bridgeFilePath } from '../shared/paths';
 import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
 import {
   changesComposition, IMAGE_SELECTION_INSTRUCTIONS, MOTION_DESIGN_INSTRUCTIONS, referenceVideoInput,
-  type ReferenceVideoSheet, reviewEditInput, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS,
+  type ReferenceVideoSheet, renderDraftInput, reviewEditInput, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS,
   visualPreviewInput, visualReferenceInput,
 } from '../shared/visualReference';
-
-/** Espera máxima de get_proposal (o editor também limita). */
-const MAX_WAIT_SECONDS = 45;
-
-/** Tempo limite de cada chamada ao editor: sempre abaixo dos ~60 s que o Claude Desktop espera por uma ferramenta. */
-export function callTimeoutMs(method: string, params: unknown): number {
-  if (method === 'find_breaths' || method === 'track_object') return 55_000;
-  // Medir o vídeo de referência inteiro (o ffmpeg lê tudo) e montar os quadros da conferência.
-  if (method === 'analyze_reference_video' || method === 'review_edit') return 55_000;
-  // Busca e download na internet: pode passar dos 20 s numa conexão lenta.
-  if (method === 'search_photos' || method === 'inspect_stock_photos' || method === 'add_photo') return 55_000;
-  if (method === 'preview_visual_edit') return 45_000;
-  if (method !== 'get_proposal') return 20_000;
-  const wait = Math.min(Math.max(Number((params as { waitSeconds?: unknown })?.waitSeconds) || 0, 0), MAX_WAIT_SECONDS);
-  return Math.min(57_000, (wait + 10) * 1000);
-}
 
 /**
  * Repassa a chamada ao editor. `signal` é o cancelamento do Claude Desktop (botão
@@ -73,9 +58,28 @@ function visualSheet(result: unknown) {
         ...(sheet.media ? { media: sheet.media } : {}),
         ...(sheet.mediaUsed ? { mediaUsed: sheet.mediaUsed } : {}),
         ...(sheet.mediaErrors ? { mediaErrors: sheet.mediaErrors } : {}),
-        ...(sheet.mediaPlaceholders ? { note: 'Cartões neutros representam arquivos importados. Eles mostram a área, sem os pixels do original.' } : {}),
+        ...(sheet.mediaPlaceholders ? { note: 'Os cartões "não abriu" marcam mídias que falharam ao carregar (veja mediaErrors); o resto do quadro tem os pixels reais.' } : {}),
       }).content,
       { type: 'image' as const, mimeType: 'image/png', data: sheet.png },
+    ],
+  };
+}
+
+/** Render de rascunho: o JSON, a folha do vídeo inteiro e, com avisos, os quadros de antes e depois de cada um. */
+function draftSheets(result: unknown) {
+  const r = result as { png?: unknown; pairsPng?: unknown; pairs?: unknown } | null;
+  if (!r || typeof r.png !== 'string') return text(result);
+  const { png, pairsPng, ...rest } = r as { png: string; pairsPng?: string } & Record<string, unknown>;
+  return {
+    content: [
+      ...text(rest).content,
+      { type: 'image' as const, mimeType: 'image/png', data: png },
+      ...(typeof pairsPng === 'string'
+        ? [
+            ...text({ image: 'Quadros de antes e depois dos avisos', pairs: rest.pairs }).content,
+            { type: 'image' as const, mimeType: 'image/png', data: pairsPng },
+          ]
+        : []),
     ],
   };
 }
@@ -116,7 +120,7 @@ const OPS_HELP = `Cada op é um objeto JSON. Tempos em segundos. "t" de keyframe
 - {"op":"freezeFrame","at","clipId"?,"duration"?} congela o quadro: em "at" (segundos da linha do tempo) entra um pedaço do vídeo parado naquele quadro, com duration s (padrão 3, até 600), sem som; o vídeo é dividido ali e o que vem depois anda para a direita em todas as faixas (como inserir). Sem clipId, o vídeo de cima na agulha. O pedaço parado (freeze:true no clipe) mantém a cor, a posição, a máscara e o 3D e pode ser esticado (trimClip) para servir de fundo de um título. "at" no começo ou no fim do vídeo congela o primeiro ou o último quadro.
 - {"op":"removeRanges","ranges":[[início,fim],...]} apaga trechos (até 500 por vez, em segundos da linha do tempo atual) em todas as faixas: o que está dentro sai, o que atravessa é cortado, e tudo depois anda para trás (sem buraco); legendas e títulos continuam sincronizados. Mais de 500: várias removeRanges na mesma etapa, começando pelos trechos do FIM do vídeo. Numa proposta com várias etapas, os tempos da linha do tempo de cada etapa (removeRanges, splitClip e o start de addClip ou updateClip) são da linha do tempo como as etapas anteriores a deixam (o get_context mostra o projeto gravado, sem o rascunho aberto); para cortar vários trechos de um pedido, use uma removeRanges só.
 - {"op":"setProperty","clipId","prop","value"} (só para propriedade sem pontos; com pontos use setKeyframe)
-- {"op":"addClip","clip":{"kind":"title"|"caption","text","start","duration","id"?,"style"?,"preset"?,"emphasis"?,"emoji"?,"counter"?,"anchor"?}} (legenda: preset = o modelo, ver abaixo; título e legenda: "emphasis":[posições das palavras, 0 = a primeira] pinta essas palavras na cor style.accent = título de duas cores, ex.: "● NOVO MÉTODO" com emphasis [1]; título: "counter":{"decimals"?(0-3)} faz o # do texto virar o número da prop "count", animável com setKeyframe, no formato do Brasil (10.000; 2,5); "anchor":"left"|"right" faz a Posição X ser a borda esquerda ou direita do texto, que cresce para um lado só) | {"op":"addClip","clip":{"kind":"audio","mediaId","start"?,"in"?,"duration"?,"speed"?}} (música de uma mídia já importada, na faixa Música; os clipes "audio" são a música) | {"op":"addClip","clip":{"kind":"image","mediaId","start"?,"duration"?(padrão 5),"threeD"?}} (imagem já importada, faixa Gráficos) | {"op":"addClip","clip":{"kind":"shape","start"?,"duration"?,"shape"?{"type":"rect"|"ellipse","width","height","radius"?,"color","color2"?,"angle"?,"radial"?,"stroke"?,"strokeWidth"?,"hollow"?,"blur"?},"threeD"?,"solid"?}} (forma, faixa Gráficos; color2 = degradê de color até color2, angle = direção em graus (0 →, 90 ↓), radial:true = do meio para fora; stroke + strokeWidth (px) = contorno, hollow:true = só o contorno (anel, moldura, pílula vazada); blur (px, até 400) = desfoque: uma elipse grande com blur 150-250 e opacity 0,5 vira uma luz suave de fundo; degradê, contorno e desfoque valem na forma plana, não no 3D) | {"op":"addClip","clip":{"kind":"camera","start"?,"duration"?,"name"?}} (câmera da faixa Câmera; start padrão 0 e duração padrão até o fim do projeto). Título, imagem, forma e vídeo aceitam também "threeD":true, "parentId" e (título e forma) "solid":{"depth"(0-1000 px; 0 = plano),"bevel"?(0-60),"material"?("fosco"|"brilho"|"metal")} = texto ou forma com volume.
+- {"op":"addClip","clip":{"kind":"title"|"caption","text","start","duration","id"?,"style"?,"preset"?,"emphasis"?,"emoji"?,"counter"?,"anchor"?}} (legenda: preset = o modelo, ver abaixo; título e legenda: "emphasis":[posições das palavras, 0 = a primeira] pinta essas palavras na cor style.accent = título de duas cores, ex.: "● NOVO MÉTODO" com emphasis [1]; título: "counter":{"decimals"?(0-3)} faz o # do texto virar o número da prop "count", animável com setKeyframe, no formato do Brasil (10.000; 2,5); "anchor":"left"|"right" faz a Posição X ser a borda esquerda ou direita do texto, que cresce para um lado só) | {"op":"addClip","clip":{"kind":"audio","mediaId","start"?,"in"?,"duration"?,"speed"?}} (música de uma mídia já importada, na faixa Música; os clipes "audio" são a música) | {"op":"addClip","clip":{"kind":"image","mediaId","start"?,"duration"?(padrão 5),"threeD"?,"solid"?}} (imagem já importada, faixa Gráficos) | {"op":"addClip","clip":{"kind":"shape","start"?,"duration"?,"shape"?{"type":"rect"|"ellipse","width","height","radius"?,"color","color2"?,"angle"?,"radial"?,"stroke"?,"strokeWidth"?,"hollow"?,"blur"?},"threeD"?,"solid"?}} (forma, faixa Gráficos; color2 = degradê de color até color2, angle = direção em graus (0 →, 90 ↓), radial:true = do meio para fora; stroke + strokeWidth (px) = contorno, hollow:true = só o contorno (anel, moldura, pílula vazada); blur (px, até 400) = desfoque: uma elipse grande com blur 150-250 e opacity 0,5 vira uma luz suave de fundo; degradê, contorno e desfoque valem na forma plana, não no 3D) | {"op":"addClip","clip":{"kind":"camera","start"?,"duration"?,"name"?}} (câmera da faixa Câmera; start padrão 0 e duração padrão até o fim do projeto). Título, imagem, forma e vídeo aceitam também "threeD":true, "parentId" e (título, forma e imagem) "solid":{"depth"(0-1000 px; 0 = plano),"bevel"?(0-60; não vale na imagem),"material"?("fosco"|"brilho"|"metal"),"side"?(cor da lateral; "" ou sem = automática)} = texto, forma ou imagem com volume. Imagem com solid: o contorno da parte visível (logo em PNG transparente) vira uma peça com espessura, com a lateral na cor da beirada; girando em Y (ex.: animate "turntable") ela não some de lado como um cartão. Use depth 20-60 num logo de 300-800 px; uma foto sem transparência vira um bloco.
 - {"op":"updateClip","clipId","set":{"start"?,"duration"?,"in"?,"speed"?,"text"?,"style"?,"preset"?,"muted"?,"fadeIn"?,"fadeOut"?,"threeD"?,"parentId"?,"solid"?,"shape"?,"name"?,"emphasis"?,"emoji"?,"counter"?,"anchor"?},"ripple"?} (legenda: emphasis [] e emoji "" tiram; título: counter null e anchor null tiram) (threeD liga o espaço 3D da camada; parentId = id de outra camada 3D ou câmera que ela segue, null solta; solid null tira o volume) (vídeo e música: fadeIn/fadeOut = segundos do som entrando e saindo aos poucos; volume é a prop "volume", em dB) (vídeo e música: speed = velocidade, de 0.1 a 10: 0.5 = câmera lenta, 2 = duas vezes mais rápido, 1 = normal; o clipe continua mostrando o mesmo trecho do arquivo, então a duração vira duration × velocidade antiga ÷ speed; num vídeo, o que vem depois anda junto em todas as faixas e as legendas que estavam dentro dele acompanham a fala; ripple:false não mexe em mais nada. O som acompanha sem mudar o tom, mas fica estranho abaixo de 0.5 e acima de 2. "in" e o "speed" do clipe no projeto: o clipe mostra dur × speed segundos do arquivo a partir de in. Para acelerar só um trecho, divida antes com splitClip.)
 - {"op":"setAudio","set":{"masterDb"?(−60 a +12),"crossfadeMs"?(0-150, som cruzado nas emendas; padrão 60),"voice"?{"on"?,"highpass"?,"denoise"?("off"|"leve"|"forte"),"compressor"?,"deesser"?,"presence"?}}} (voice = Voz recomendada, a limpeza da fala: "melhora a voz" → {"voice":{"on":true}}); "duck"?{"on"?,"depthDb"?(−24 a −3; padrão −12)} = a música abaixa sozinha quando a pessoa fala (ligado por padrão). removeRanges encurta a música sem cortá-la (ela continua tocando sem pulos)
 - {"op":"setColor","clipIds":["id",...]|"all","set"?{controle:valor},"relative"?,"look"?{"id","amount"?(0-100, padrão 100)}|null,"curves"?{"master"?,"r"?,"g"?,"b"?}|null,"reset"?} = a cor dos vídeos (tela Cor). Controles (−100 a 100, 0 = neutro): temperature (+ quente, − frio), tint (+ magenta, − verde), contrast, highlights (realces; − recupera céu estourado), shadows (+ clareia o escuro), saturation (−100 = preto e branco), vibrance (realça as cores fracas, protege a pele), exposure (EV, −3 a +3). Rodas: wheelShadowsX/Y/Lum, wheelMidsX/Y/Lum, wheelHighsX/Y/Lum (sombras, meios-tons, luzes; X + azul / − amarelo, Y + vermelho / − verde, como no vetorscópio; Lum clareia ou escurece aquela faixa; ex.: sombras azul-petróleo = wheelShadowsX 25, wheelShadowsY −20; luzes alaranjadas = wheelHighsX −20, wheelHighsY 15). relative:true soma ao valor atual ("um pouco mais quente" = {"temperature":10} com relative). Filtros prontos no campo look: cinema quente frio pb vintage vivo natural (ou o id de uma LUT importada); para o usuário, chame de filtro, não de look. curves: 2 a 8 pontos [entrada, saída] de 0 a 1 por canal (null = reta). reset:true volta ao neutro antes. Cada controle também anima com setKeyframe (ex.: preto e branco virando colorido). Para "cara de cinema e mais quente": filtro cinema a 70 e temperature +12. "Pôr em todos": clipIds "all".
@@ -166,9 +170,16 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'review_edit',
-    'Confere o resultado com rascunho e etapas pendentes. Mede ritmo, pausas (maxStillSeconds, padrão 5) e, com reference, proximidade ao vídeo de referência. Inspecione também a composição pelos quadros. Passe times para momentos específicos da linha do tempo, ou use os tempos sugeridos pela análise. Informe mediaIds para ver os pixels das mídias indicadas no pedido. As demais ficam como cartões neutros. Corrija divergências com appendTo e chame de novo, em até 3 rodadas.',
+    'Confere o resultado com rascunho e etapas pendentes. Mede ritmo, pausas (maxStillSeconds, padrão 5) e, com reference, proximidade ao vídeo de referência. Sem cortes, entende a cena como um plano só (singleShot) e cobra movimento dentro dela, não cortes. Inspecione também a composição pelos quadros, com todas as fotos e vídeos nos pixels reais. Passe times para momentos específicos da linha do tempo, ou use os tempos sugeridos pela análise. mediaIds cobra as mídias indicadas no pedido (as que não aparecerem vêm em mediaErrors). Corrija divergências com appendTo e chame de novo, em até 3 rodadas. Depois, confira a continuidade com render_draft.',
     reviewEditInput.shape,
     async (args, extra) => withImage(await call('review_edit', args, extra.signal)),
+  );
+
+  server.tool(
+    'render_draft',
+    'Renderiza o vídeo como vai ficar (gravado + rascunho + etapas que ainda esperam) quadro a quadro em baixa resolução, com o mesmo compositor da exportação, e confere a continuidade: troca (uma imagem ou vídeo dá lugar a outro parecido no mesmo lugar e parte do quadro muda de aparência, como um objeto que muda de modelo), salto (mudança de repente sem corte, camada entrando ou animação que explique), piscada (algo some por um ou dois quadros) e buraco (nenhuma camada na tela). Devolve a folha com miniaturas do vídeo inteiro e, para cada aviso, os quadros de antes e depois com a área marcada. Use antes de dizer que terminou ou de pedir o aceite. Pode levar mais que uma chamada: se vier state "pending", chame de novo com o checkId. start e end conferem só um trecho; fps muda a densidade (padrão: o do projeto, até 900 quadros). Não muda o projeto nem a prévia.',
+    renderDraftInput.shape,
+    async (args, extra) => draftSheets(await call('render_draft', args, extra.signal)),
   );
 
   server.tool(
@@ -187,7 +198,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'preview_visual_edit',
-    'Testa as operações de propose_edit em cópia do projeto. Use a revisão atual, os mesmos tempos de create_visual_reference e o mesmo appendTo do rascunho. Passe mediaIds das mídias autorizadas pelo pedido para ver seus pixels. As demais aparecem como cartões de proporções reais. Use mediaUsed e mediaErrors para verificar a mídia renderizada. Compare composição e poses, ajuste as operações e só então envie as conferidas ao propose_edit. A revisão, a seleção, a agulha e a prévia da pessoa ficam intactas.',
+    'Testa as operações de propose_edit em cópia do projeto. Use a revisão atual, os mesmos tempos de create_visual_reference e o mesmo appendTo do rascunho. Todas as fotos e vídeos aparecem com os pixels reais; passe em mediaIds as mídias que o pedido exige ver, e confira mediaUsed e mediaErrors. Compare composição e poses, ajuste as operações e só então envie as conferidas ao propose_edit. A revisão, a seleção, a agulha e a prévia da pessoa ficam intactas.',
     visualPreviewInput.shape,
     async (args, extra) => {
       const reference = referenceTimes;
@@ -197,7 +208,8 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       const sheet = await call('preview_visual_edit', args, extra.signal);
       const response = visualSheet(sheet);
       if (reference === referenceTimes) {
-        verifiedOperations = response.content.some(({ type }) => type === 'image') && !(sheet as Partial<ReferenceVideoSheet> | null)?.mediaErrors?.length
+        const wanted = new Set(args.mediaIds ?? []);
+        verifiedOperations = response.content.some(({ type }) => type === 'image') && !(sheet as Partial<ReferenceVideoSheet> | null)?.mediaErrors?.some(({ id }) => wanted.has(id))
           ? operationKey(args.baseRevision, args.ops, args.appendTo)
           : null;
       }
@@ -310,7 +322,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'export_video',
-    'Põe o vídeo na fila de exportação do Diretor (a mesma da tela Exportar). Vai o projeto como está gravado: um rascunho ainda não aceito não entra. format: "vertical" (TikTok, Reels e Shorts, 1080x1920), "youtube" (1920x1080), "youtube4k" (3840x2160) ou "custom" (width, height e fps; o que faltar vem do projeto). Sem format: o que combina com o tamanho do projeto. platform (tiktok, reels, shorts) só dá o nome da versão em pé. quality, loudness (volume das redes, −14 LUFS), quickSync e name (nome do arquivo, sem .mp4): sem eles, valem os da tela Exportar. Nunca sobrescreve: se o nome já existe, o formato entra no nome. A fila roda um vídeo por vez, sozinha, e o Diretor avisa o usuário quando cada um fica pronto. Para vários formatos ("TikTok e YouTube"), chame uma vez por formato.',
+    'Põe o vídeo na fila de exportação do Diretor (a mesma da tela Exportar). Vai o projeto como está gravado: um rascunho ainda não aceito não entra. content: "both" (padrão: vídeo com som, MP4), "video" (só a imagem, MP4 sem som) ou "audio" (só o som, sem imagem: audioFormat "mp3" ou "wav"; format, platform, width, height, fps e quickSync não contam). format: "vertical" (TikTok, Reels e Shorts, 1080x1920), "youtube" (1920x1080), "youtube4k" (3840x2160) ou "custom" (width, height e fps; o que faltar vem do projeto). Sem format: o que combina com o tamanho do projeto. platform (tiktok, reels, shorts) só dá o nome da versão em pé. volume: "confortavel" (teto de −23 LUFS: só abaixa, nunca aumenta, então o chiado não sobe), "redes" (−14 LUFS, sobe ou abaixa) ou "original" (como está). quality, volume, audioFormat, quickSync e name (nome do arquivo, sem extensão): sem eles, valem os da tela Exportar. Nunca sobrescreve: se o nome já existe, o formato entra no nome. A fila roda um arquivo por vez, sozinha, e o Diretor avisa o usuário quando cada um fica pronto. Para vários formatos ("TikTok e YouTube"), chame uma vez por formato.',
     {
       format: z.enum(['vertical', 'youtube', 'youtube4k', 'custom']).optional(),
       platform: z.enum(['tiktok', 'reels', 'shorts']).optional(),
@@ -319,6 +331,10 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       height: z.number().int().optional(),
       fps: z.number().optional(),
       name: z.string().optional(),
+      content: z.enum(['both', 'video', 'audio']).optional(),
+      audioFormat: z.enum(['mp3', 'wav']).optional(),
+      volume: z.enum(['original', 'confortavel', 'redes']).optional(),
+      /** Antigo: true = volume "redes", false = "original". */
       loudness: z.boolean().optional(),
       quickSync: z.boolean().optional(),
     },

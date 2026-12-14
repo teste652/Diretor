@@ -28,10 +28,11 @@ function findFfmpeg() {
 const FFMPEG = findFfmpeg();
 
 // Nunca fica preso: se algo travar (no CI, por exemplo), falha com mensagem.
+// O roteiro inteiro leva ~8 min no CI do Windows e mais numa máquina lenta; o teto só pega travamento.
 setTimeout(() => {
-  console.error('✗ Tempo esgotado: o roteiro ficou preso por mais de 10 minutos.');
+  console.error('✗ Tempo esgotado: o roteiro ficou preso por mais de 15 minutos.');
   process.exit(2);
-}, 10 * 60_000).unref();
+}, 15 * 60_000).unref();
 
 const out = resolve('.test-output');
 // Uma execução interrompida pode ter deixado um arquivo imutável (veja holdFile): solta antes de limpar.
@@ -770,6 +771,20 @@ check('IA confere o ritmo da edição (autoavaliação) e recebe os quadros dos 
   typeof review.score === 'number' && Array.isArray(review.issues) && review.checkTimes?.length >= 1 && review.reference === basename(src) &&
   reviewCall.content.some((part) => part.type === 'image' && part.data.startsWith('iVBOR')),
   JSON.stringify({ score: review.score, issues: review.issues?.map((i) => i.kind), timeline: review.timeline }));
+// Render de rascunho de um projeto com vídeo: posiciona o vídeo quadro a quadro em elementos próprios (a prévia não anda).
+// Só o primeiro segundo: cada quadro de vídeo custa um seek (~0,15 s), e o roteiro inteiro tem um teto de tempo.
+const playheadBeforeDraft = await ev(() => window.__diretor.playback.get().time);
+let videoDraftCall = await client.callTool({ name: 'render_draft', arguments: { end: 1 } });
+for (let i = 0; i < 8 && JSON.parse(videoDraftCall.content[0].text).state === 'pending'; i++)
+  videoDraftCall = await client.callTool({ name: 'render_draft', arguments: { checkId: JSON.parse(videoDraftCall.content[0].text).checkId } });
+const videoDraft = JSON.parse(videoDraftCall.content[0].text);
+const videoDraftSheet = videoDraftCall.content.find((part) => part.type === 'image');
+if (videoDraftSheet) writeFileSync(join(out, 'quadro-a-quadro-0-video.png'), Buffer.from(videoDraftSheet.data, 'base64'));
+check('IA renderiza o projeto com vídeo quadro a quadro, sem mexer na prévia nem no projeto',
+  videoDraft.state === 'done' && videoDraft.fps === 30 && videoDraft.frames === 30 && videoDraft.range?.end === 1 && videoDraft.sheetTimes?.length >= 8 &&
+    videoDraftSheet?.data.startsWith('iVBOR') && (await ev(() => window.__diretor.playback.get().time)) === playheadBeforeDraft &&
+    videoDraft.revision === ctx.revision,
+  JSON.stringify({ state: videoDraft.state, frames: videoDraft.frames, seconds: videoDraft.seconds, issues: videoDraft.issues?.map((i) => `${i.kind}@${i.t}`), error: videoDraft.message }));
 const visualTime = 1;
 const callVisual = async (name, args) => (await client.callTool({ name, arguments: args })).content.find((part) => part.type === 'image');
 const color = '#ff0080';
@@ -793,15 +808,16 @@ const [neutral, scoped, scopedReview] = await Promise.all([
   client.callTool({ name: 'review_edit', arguments: { times: scopedTimes, mediaIds } }),
 ]);
 const neutralSheet = neutral.content.find((part) => part.type === 'image');
+// Todas as mídias entram com os pixels reais (sem cartões), pedidas ou não; a indicada em mediaIds é cobrada.
 const showsVideo = (response) => {
   const meta = JSON.parse(response.content[0].text);
   const frame = response.content.find((part) => part.type === 'image');
-  return meta.times?.join(',') === '0.5,2' && meta.mediaUsed?.join() === mediaIds[0] &&
-    !meta.mediaErrors?.length && frame?.data.startsWith('iVBOR') && frame.data !== neutralSheet?.data;
+  return meta.times?.join(',') === '0.5,2' && meta.mediaUsed?.includes(mediaIds[0]) &&
+    !meta.mediaErrors?.length && !meta.note && frame?.data.startsWith('iVBOR');
 };
 const afterScopedPreview = await tool('get_context');
-check('MCP confere a mídia indicada em tempos específicos e mantém a sessão do editor',
-  !!neutralSheet && showsVideo(scoped) && showsVideo(scopedReview) &&
+check('MCP mostra todas as mídias com os pixels reais (sem cartões) em tempos específicos e mantém a sessão do editor',
+  !!neutralSheet && showsVideo(neutral) && showsVideo(scoped) && showsVideo(scopedReview) &&
   afterScopedPreview.revision === ctx.revision && afterScopedPreview.playhead === ctx.playhead &&
   afterScopedPreview.selection[0]?.id === ctx.selection[0]?.id,
   scoped.content[0].text);
@@ -2542,7 +2558,7 @@ await ev(() => {
   d.playback.seek(1);
 });
 // A pasta escolhida na tela fica lembrada; aqui, uma dentro da saída do teste.
-await ev((dir) => window.__diretor.exportQueue.setPrefs({ dir, platform: 'tiktok', quality: 'alta', loudness: true, quickSync: true }), exportDir);
+await ev((dir) => window.__diretor.exportQueue.setPrefs({ dir, platform: 'tiktok', quality: 'alta', volume: 'redes', quickSync: true, content: 'both', audioFormat: 'mp3' }), exportDir);
 await ev(() => document.activeElement?.blur?.());
 await page.keyboard.press('Shift+Digit6');
 const onExportPage = await page
@@ -2638,6 +2654,85 @@ check(
 );
 for (const it of qEnd) dropIfOk(it.out, it.state === 'done');
 
+// "O que exportar": Só o áudio (MP3 no volume Confortável e WAV como está) e Só o vídeo (MP4 sem som), pela tela.
+await ev(() => window.__diretor.exportQueue.clearFinished());
+const exportUi = () =>
+  ev(() => ({
+    ext: document.querySelector('[data-testid=export-ext]')?.textContent ?? '',
+    summary: document.querySelector('[data-testid=export-summary]')?.textContent ?? '',
+    note: document.querySelector('[data-testid=export-volume-note]')?.textContent ?? '',
+    mp3: !!document.querySelector('[data-testid=export-audio-mp3]'),
+    phone: !!document.querySelector('[data-testid=export-phone]'),
+    qsv: !!document.querySelector('[data-testid=export-qsv]'),
+    volumeOff: document.querySelector('[data-testid=export-volume-confortavel]')?.hasAttribute('disabled') ?? null,
+  }));
+await page.click('[data-testid=export-content-audio]');
+await page.click('[data-testid=export-audio-mp3]');
+await page.click('[data-testid=export-volume-confortavel]');
+const audioUi = await exportUi();
+await shot('exportar-5-so-audio');
+await page.click('[data-testid=export-go]');
+await page.click('[data-testid=export-audio-wav]');
+await page.click('[data-testid=export-volume-original]');
+const wavUi = await exportUi();
+await page.click('[data-testid=export-go]');
+await page.click('[data-testid=export-content-video]');
+await page.click('[data-testid=export-preset-vertical]');
+const videoUi = await exportUi();
+await page.click('[data-testid=export-go]');
+await page.waitForFunction(() => window.__diretor.exportQueue.items().length === 3, null, { timeout: 15_000 });
+await page.waitForFunction(() => window.__diretor.exportQueue.items().every((it) => !['waiting', 'running'].includes(it.state)), null, { timeout: 240_000 });
+const soEnd = await ev(() => window.__diretor.exportQueue.items().map((it) => ({ state: it.state, out: it.outPath, label: it.label, error: it.result?.error ?? null, warning: it.result?.warning ?? null })));
+await shot('exportar-6-so-audio-e-so-video');
+// Volta ao padrão para o resto do roteiro.
+await page.click('[data-testid=export-content-both]');
+await ev(() => window.__diretor.exportQueue.setPrefs({ volume: 'redes', audioFormat: 'mp3' }));
+const [mp3It, wavIt, mutedIt] = soEnd;
+const mp3Probe = probeOf(mp3It?.out);
+const wavProbe = probeOf(wavIt?.out);
+const mutedProbe = probeOf(mutedIt?.out);
+const mp3Lufs = mp3It?.state === 'done' ? lufsOf(mp3It.out) : null;
+const wavLufs = wavIt?.state === 'done' ? lufsOf(wavIt.out) : null;
+check(
+  'Só o áudio na tela: troca os formatos de vídeo por MP3 e WAV, some a prévia do celular e o Quick Sync, e o nome vira .mp3/.wav',
+  audioUi.ext === '.mp3' && audioUi.mp3 && !audioUi.phone && !audioUi.qsv && /MP3 · 320 kbps/.test(audioUi.summary) && /nunca aumenta/.test(audioUi.note) && wavUi.ext === '.wav' && /WAV · 16 bits/.test(wavUi.summary),
+  JSON.stringify({ audioUi, wavUi }),
+);
+check(
+  'Só o áudio: o MP3 (320 kbps) e o WAV saem sem imagem, com a duração do projeto',
+  mp3It?.state === 'done' &&
+    wavIt?.state === 'done' &&
+    basename(mp3It.out) === 'Vídeo do dia.mp3' &&
+    basename(wavIt.out) === 'Vídeo do dia.wav' &&
+    /Audio: mp3.* 48000 Hz.*320 kb\/s/.test(mp3Probe) &&
+    !/Video:/.test(mp3Probe) &&
+    /Audio: pcm_s16le.* 48000 Hz/.test(wavProbe) &&
+    !/Video:/.test(wavProbe) &&
+    /Duration: 00:00:0(1\.9|2\.0)/.test(mp3Probe) &&
+    /· Áudio MP3$/.test(mp3It.label) &&
+    exportLeft().length === 0,
+  JSON.stringify(soEnd.map((x) => `${basename(x.out)}: ${x.state} ${x.error ?? x.warning ?? ''}`).concat([/Audio: .*/.exec(mp3Probe)?.[0] ?? 'mp3 sem som', /Audio: .*/.exec(wavProbe)?.[0] ?? 'wav sem som'])),
+);
+// Confortável é um teto: o som acima de −23 LUFS abaixa até ele; abaixo, sai como está (o WAV, no Original, é a referência).
+const comfortOk = mp3Lufs !== null && wavLufs !== null && (wavLufs > -22 ? Math.abs(mp3Lufs + 23) <= 1 : Math.abs(mp3Lufs - wavLufs) <= 1);
+check('volume Confortável: abaixa o som alto até −23 LUFS e nunca aumenta', comfortOk, `MP3 Confortável ${mp3Lufs} LUFS; WAV Original ${wavLufs} LUFS`);
+check(
+  'Só o vídeo: MP4 sem a faixa de som, e o volume fica desligado na tela',
+  mutedIt?.state === 'done' &&
+    /^Vídeo do dia( \(TikTok sem som\))?\.mp4$/.test(basename(mutedIt.out)) &&
+    /Video: h264.* 1080x1920/.test(mutedProbe) &&
+    !/Audio:/.test(mutedProbe) &&
+    /· TikTok · sem som$/.test(mutedIt.label) &&
+    videoUi.ext === '.mp4' &&
+    videoUi.phone &&
+    videoUi.volumeOff === true &&
+    /sai sem som/.test(videoUi.note) &&
+    /sem som/.test(videoUi.summary),
+  JSON.stringify({ arquivo: mutedIt && `${basename(mutedIt.out)}: ${mutedIt.state} ${mutedIt.error ?? ''}`, video: /Video: .*/.exec(mutedProbe)?.[0] ?? 'sem vídeo', som: /Audio: .*/.exec(mutedProbe)?.[0] ?? 'sem som', ui: videoUi }),
+);
+for (const it of soEnd) dropIfOk(it.out, it.state === 'done');
+await ev(() => window.__diretor.exportQueue.clearFinished());
+
 // Quick Sync que falha (driver, placa ocupada, ou um computador sem ele, como o do CI): o vídeo sai pelo processador, sozinho.
 const nativeQsv = await ev(() => window.diretor.exportEncoders().then((r) => r.qsv));
 if (!nativeQsv)
@@ -2647,7 +2742,7 @@ if (!nativeQsv)
 const qsvOut = join(exportDir, 'quick sync.mp4');
 const qsvRes = await ev(
   ({ p, o }) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p, output: o }),
-  { p: qsvOut, o: { width: 540, height: 960, fps: 30, videoBitrate: 2_000_000, audioBitrate: 128_000, quickSync: true, loudness: false } },
+  { p: qsvOut, o: { width: 540, height: 960, fps: 30, videoBitrate: 2_000_000, audioBitrate: 128_000, quickSync: true, volume: 'original' } },
 );
 if (!nativeQsv)
   await app.evaluate(() => {
@@ -3829,6 +3924,109 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
+// ---------- A IA confere o vídeo quadro a quadro (render de rascunho) ----------
+// O caso da Televisão: duas imagens da "mesma" TV geradas separadas (a moldura e a tela mudam), uma depois da outra,
+// e dois títulos seguidos com um buraco de um quadro. Antes de pedir o aceite, o render_draft renderiza o rascunho
+// inteiro (com a etapa que ainda espera) e aponta a troca e a piscada; com uma imagem só e camadas por cima, passa.
+const tvOff = join(out, 'tv desligada.png');
+const tvOn = join(out, 'tv ligada.png');
+const tvRoom = 'drawbox=x=0:y=270:w=640:h=90:color=0x5a4632:t=fill,drawbox=x=40:y=40:w=90:h=120:color=0x6e5a3c:t=fill';
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x3c3228:s=640x360', '-vf',
+  `${tvRoom},drawbox=x=240:y=90:w=160:h=150:color=0x7a5028:t=fill,drawbox=x=262:y=112:w=116:h=106:color=0x141414:t=fill`, '-frames:v', '1', tvOff]);
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x3c3228:s=640x360', '-vf',
+  `${tvRoom},drawbox=x=218:y=72:w=204:h=186:color=0xc8c8d2:t=fill,drawbox=x=250:y=100:w=140:h=130:color=0xe6e6e6:t=fill`, '-frames:v', '1', tvOn]);
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.settings = { width: 640, height: 360, fps: 30 };
+  d.session.load(p, null);
+  d.playback.seek(0);
+});
+await ev((f) => window.__diretor.importPaths(f), [tvOff, tvOn]);
+const tvIds = await ev(() => {
+  const s = window.__diretor.session;
+  const media = s.project.media.filter((m) => m.still);
+  const off = media.find((m) => m.name.includes('desligada'));
+  const on = media.find((m) => m.name.includes('ligada') && !m.name.includes('desligada'));
+  // Começa só com a TV desligada de 0 a 4 s (o que já estava gravado).
+  const keep = s.project.clips.find((c) => c.kind === 'image' && c.mediaId === off?.id);
+  s.dispatch([
+    ...s.project.clips.filter((c) => c !== keep).map((c) => ({ op: 'removeClip', clipId: c.id })),
+    { op: 'updateClip', clipId: keep.id, set: { start: 0, duration: 4 } },
+  ]);
+  return { off: off?.id, on: on?.id, base: keep?.id };
+});
+const renderDraft = async (args) => {
+  let r = await client.callTool({ name: 'render_draft', arguments: args });
+  let meta = JSON.parse(r.content[0].text);
+  for (let i = 0; i < 8 && meta.state === 'pending'; i++) {
+    r = await client.callTool({ name: 'render_draft', arguments: { checkId: meta.checkId } });
+    meta = JSON.parse(r.content[0].text);
+  }
+  return { meta, images: r.content.filter((part) => part.type === 'image') };
+};
+const tvCtx = await tool('get_context');
+const tvBad = await tool('propose_edit', {
+  requestId: 'e2e-tv-quadro-a-quadro',
+  baseRevision: tvCtx.revision,
+  title: 'TV ligando',
+  steps: [
+    { label: 'TV ligada', ops: [
+      { op: 'updateClip', clipId: tvIds.base, set: { duration: 2 } },
+      { op: 'addClip', clip: { kind: 'image', id: 'tv-ligada-e2e', mediaId: tvIds.on, start: 2, duration: 2 } },
+    ] },
+    { label: 'Texto', ops: [
+      { op: 'addClip', clip: { kind: 'title', id: 'tv-texto-1', text: 'TELEVISÃO', start: 0, duration: 1.4 } },
+      { op: 'addClip', clip: { kind: 'title', id: 'tv-texto-2', text: 'TELEVISÃO', start: 1.4 + 1 / 30, duration: 4 - 1.4 - 1 / 30 } },
+    ] },
+  ],
+});
+const tvRevision = await ev(() => window.__diretor.session.project.revision);
+const tvCheckBad = await renderDraft({ proposalId: tvBad.id });
+const tvKinds = (meta) => (meta.issues ?? []).map((i) => `${i.kind}@${i.t}`).join(' ');
+const tvTroca = tvCheckBad.meta.issues?.find((i) => i.kind === 'troca');
+const tvPiscada = tvCheckBad.meta.issues?.find((i) => i.kind === 'piscada');
+const tvUntouched = await ev((rev) => {
+  const s = window.__diretor.session;
+  return s.project.revision === rev && s.openProposal?.status === 'active' && !s.project.clips.some((c) => c.id === 'tv-ligada-e2e');
+}, tvRevision);
+check('IA renderiza o rascunho inteiro quadro a quadro (com a etapa que ainda espera) e acha a TV trocando de modelo e a piscada do texto',
+  tvCheckBad.meta.state === 'done' && tvCheckBad.meta.frames === 120 && tvCheckBad.meta.fps === 30 && tvCheckBad.meta.ok === false &&
+    tvTroca?.t === 2 && tvTroca.clipIds?.includes(tvIds.base) && tvTroca.clipIds?.includes('tv-ligada-e2e') && !!tvTroca.box &&
+    Math.abs((tvPiscada?.t ?? -1) - 1.4) < 0.02 && tvCheckBad.images.length === 2 && tvCheckBad.images.every((i) => i.data.startsWith('iVBOR')) && tvUntouched,
+  JSON.stringify({ state: tvCheckBad.meta.state, frames: tvCheckBad.meta.frames, issues: tvKinds(tvCheckBad.meta), error: tvCheckBad.meta.message, seconds: tvCheckBad.meta.seconds }));
+if (tvCheckBad.images[0]) writeFileSync(join(out, 'quadro-a-quadro-1-folha.png'), Buffer.from(tvCheckBad.images[0].data, 'base64'));
+if (tvCheckBad.images[1]) writeFileSync(join(out, 'quadro-a-quadro-2-avisos.png'), Buffer.from(tvCheckBad.images[1].data, 'base64'));
+// O mesmo estado de novo: reaproveita a conferência pronta, sem renderizar outra vez.
+const tvCheckAgain = await renderDraft({ proposalId: tvBad.id });
+check('a mesma conferência pedida de novo volta na hora, com o mesmo checkId', tvCheckAgain.meta.checkId === tvCheckBad.meta.checkId && tvCheckAgain.meta.state === 'done', tvCheckAgain.meta.checkId);
+// O conserto: uma imagem só para a TV e a tela acesa como uma forma por cima; os títulos emendados.
+await tool('cancel_proposal', { proposalId: tvBad.id });
+const tvGood = await tool('propose_edit', {
+  requestId: 'e2e-tv-quadro-a-quadro-2',
+  baseRevision: tvCtx.revision,
+  title: 'TV ligando (mesma TV)',
+  steps: [
+    { label: 'Tela acesa', ops: [
+      { op: 'addClip', clip: { kind: 'shape', id: 'tv-tela-e2e', start: 2, duration: 2, shape: { type: 'rect', width: 116, height: 106, color: '#e6e6e6' } } },
+    ] },
+    { label: 'Texto', ops: [
+      { op: 'addClip', clip: { kind: 'title', id: 'tv-texto-1', text: 'TELEVISÃO', start: 0, duration: 1.4 } },
+      { op: 'addClip', clip: { kind: 'title', id: 'tv-texto-2', text: 'TELEVISÃO', start: 1.4, duration: 2.6 } },
+    ] },
+  ],
+});
+const tvCheckGood = await renderDraft({ proposalId: tvGood.id });
+check('com a mesma TV do começo ao fim e o texto emendado, a conferência quadro a quadro passa',
+  tvCheckGood.meta.state === 'done' && tvCheckGood.meta.ok === true && tvCheckGood.meta.issues?.length === 0 && tvCheckGood.images.length === 1,
+  JSON.stringify({ issues: tvKinds(tvCheckGood.meta), error: tvCheckGood.meta.message }));
+await tool('cancel_proposal', { proposalId: tvGood.id });
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
 // ---------- Motion 3D (Shift+5): imagem, camadas no 3D, câmera, gizmo, keyframes, MP4 e Claude ----------
 // O mesmo quadro parado da tela Cor (vídeo A) e um PNG (testsrc2 320x160) por cima, num projeto 640x360.
 const logoPng = join(out, 'logo 3d.png');
@@ -3875,6 +4073,26 @@ if (has3d) {
   const db = psnr(flatPng, d3Png);
   const by = await ev(() => window.__diretor.scene3dPass.last);
   check('ligar o 3D (câmera padrão) não muda a imagem: o vídeo e o PNG ficam onde estavam', db > 34 && by === 'gl', `${db.toFixed(1)} dB, por ${by}`);
+  // Volume da imagem: de frente ela fica igual; virada quase de lado, aparece a lateral (não some como um cartão).
+  const vol = (ops) => ev((o) => window.__diretor.session.dispatch(o), ops);
+  await vol([{ op: 'updateClip', clipId: m3.img, set: { solid: { depth: 40 } } }]);
+  const volFront = await framePng('motion imagem com volume de frente');
+  await vol([{ op: 'setProperty', clipId: m3.img, prop: 'rotY', value: 80 }]);
+  const volSide = await framePng('motion imagem com volume de lado');
+  await vol([{ op: 'updateClip', clipId: m3.img, set: { solid: null } }]);
+  const flatSide = await framePng('motion imagem plana de lado');
+  for (let i = 0; i < 3; i++) await ev(() => window.__diretor.session.undo());
+  const volBack = await ev((id) => {
+    const c = window.__diretor.session.project.clips.find((x) => x.id === id);
+    return { solid: c.solid ?? null, rotY: c.props.rotY?.value ?? 0 };
+  }, m3.img);
+  const dbFront = psnr(volFront, d3Png);
+  const dbSide = psnr(volSide, flatSide);
+  check(
+    'imagem com volume: de frente fica igual à plana; virada de lado mostra a lateral (Ctrl+Z desfaz)',
+    dbFront > 34 && dbSide < 32 && volBack.solid === null && volBack.rotY === 0,
+    `de frente ${dbFront.toFixed(1)} dB · de lado contra a plana ${dbSide.toFixed(1)} dB · ${JSON.stringify(volBack)}`,
+  );
 } else skip('3D sem mudar a imagem', 'sem WebGL neste sistema');
 
 // A tela pelo Shift+5: lista das camadas na agulha, cada uma com o 3D ligado.
@@ -4046,6 +4264,8 @@ const camId = await ev(() => window.__diretor.session.selection.clipIds[0]);
 await ev((id) => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: id, prop: 'rotY', value: 18 }, { op: 'setProperty', clipId: id, prop: 'zoom', value: 120 }]), camId);
 await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), textId);
 await ev((id) => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: id, prop: 'rotX', value: 15 }, { op: 'updateClip', clipId: id, set: { solid: { material: 'metal' } } }]), textId);
+// O PNG ganha volume também: o MP4 e o compositor da placa (abaixo) conferem a imagem 3D com lateral.
+await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { solid: { depth: 30 } } }]), m3.img);
 await ev(() => window.__diretor.playback.seek(1.5));
 await settled();
 await page.waitForTimeout(300);

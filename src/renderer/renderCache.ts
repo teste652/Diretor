@@ -150,7 +150,7 @@ export const renderCache = {
     try {
       const res = await exportProject(p, {
         signal,
-        output: { ...size, fps: p.settings.fps, videoBitrate: RENDER_BITRATE, audioBitrate: 160_000, quickSync: true, loudness: false },
+        output: { ...size, fps: p.settings.fps, videoBitrate: RENDER_BITRATE, audioBitrate: 160_000, quickSync: true, volume: 'original' },
         cache: { key, range: { start: r.start, end: r.end }, resolve: (m) => proxies.readyPath(m) },
         onProgress: (pr) => {
           if (!job || pr.phase !== 'frames') return;

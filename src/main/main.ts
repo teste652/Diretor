@@ -5,13 +5,14 @@ import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileS
 import { constants as osConstants, setPriority } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
-import { audioSources, buildFfmpegArgs, exportAudioFrames, type LoudnessMeasure, loudnessScanArgs, parseFfmpegProbe, parseLoudness } from '../core/export';
+import { audioOnlyArgs, audioSources, buildFfmpegArgs, exportAudioFrames, type LoudnessMeasure, loudnessScanArgs, parseFfmpegProbe, parseLoudness, safeTarget } from '../core/export';
 import { type SpeechMap, compileAudioPlan, duckPaths } from '../core/audio/plan';
 import { mixToFfmpeg, type MixRun } from './audioMix';
 import { candidateName } from '../core/exportSettings';
 import { isRenderKey, renderFileName } from '../core/renderCache';
 import type { Project } from '../core/model';
 import type { Effort } from '../shared/aiModels';
+import { editorTimeoutMs } from '../shared/bridgeTimeouts';
 import { bridgeFilePath } from '../shared/paths';
 import { zoomKeyAction } from '../shared/zoomKeys';
 import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexConfiguredModel, codexDefaultModel, codexRuntime, findChatCodex, findCli, forgetChatSessions, runAssistant, type TerminalAction, terminalScript } from './assistant';
@@ -387,15 +388,6 @@ let reqSeq = 0;
 const pending = new Map<number, { resolve: (v: unknown) => void; timer: NodeJS.Timeout }>();
 
 /** Tempo para o editor responder: sempre abaixo dos ~60 s que o Claude Desktop espera. */
-function bridgeTimeoutMs(method: string, params: unknown): number {
-  if (method === 'find_breaths' || method === 'track_object') return 50_000;
-  // Busca e download na internet: pode passar dos 15 s numa conexão lenta.
-  if (method === 'search_photos' || method === 'add_photo') return 50_000;
-  if (method !== 'get_proposal') return 15_000;
-  const wait = Math.min(Math.max(Number((params as { waitSeconds?: unknown })?.waitSeconds) || 0, 0), 45);
-  return Math.min(55_000, (wait + 8) * 1000);
-}
-
 function askRenderer(method: string, params: unknown, signal?: AbortSignal, client?: string): Promise<unknown> {
   if (!win || win.isDestroyed()) return Promise.resolve({ error: 'editor_closed', message: 'O editor não está aberto.' });
   if (signal?.aborted) return Promise.resolve({ error: 'cancelled' });
@@ -411,7 +403,7 @@ function askRenderer(method: string, params: unknown, signal?: AbortSignal, clie
       resolve(result);
     };
     const onAbort = () => giveUp({ error: 'cancelled' });
-    const timer = setTimeout(() => giveUp({ error: 'timeout', message: 'O editor não respondeu a tempo.' }), bridgeTimeoutMs(method, params));
+    const timer = setTimeout(() => giveUp({ error: 'timeout', message: 'O editor não respondeu a tempo.' }), editorTimeoutMs(method, params));
     pending.set(id, {
       resolve: (v) => {
         signal?.removeEventListener('abort', onAbort);
@@ -557,6 +549,10 @@ type ExportJob = {
   cache?: boolean;
   /** O som mixado (FLAC temporário ao lado). */
   audioPath?: string;
+  /** Só o áudio: o próprio mixer escreve o som no ffmpeg e fecha a entrada quando acaba. */
+  audioOnly?: boolean;
+  /** Para o mixer junto com o ffmpeg (Só o áudio). */
+  stop?: () => void;
 };
 const jobs = new Map<number, ExportJob>();
 let jobSeq = 0;
@@ -588,6 +584,7 @@ const within = (p: Promise<unknown>, ms: number) => Promise.race([p.then(() => t
  */
 async function stopFfmpeg(job: ExportJob): Promise<void> {
   if (job.exited) return;
+  job.stop?.();
   job.proc.stdin.destroy();
   job.proc.kill();
   if (await within(job.done, 2000)) return;
@@ -631,6 +628,9 @@ interface EncodeRequest {
   /** Usar o Quick Sync se ele funciona neste computador. */
   quickSync: boolean;
   loudness: LoudnessMeasure | null;
+  /** Vídeo e áudio (padrão), só o vídeo (sem som) ou só o áudio (MP3 ou WAV, sem quadros). */
+  content?: 'both' | 'video' | 'audio';
+  audioFormat?: 'mp3' | 'wav';
 }
 
 /** Cache de render da prévia: um trecho da linha do tempo gravado como MP4 leve, na pasta dos proxies. */
@@ -641,6 +641,8 @@ interface CacheRequest {
 
 ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache }: { project: Project; outPath?: string; encode?: EncodeRequest; cache?: CacheRequest }) => {
   let file = outPath;
+  const content = cache ? 'both' : (encode?.content ?? 'both');
+  const audioFormat = encode?.audioFormat === 'wav' ? 'wav' : 'mp3';
   if (cache) {
     if (!isRenderKey(cache.key) || !(cache.range?.end > cache.range?.start)) return { error: 'Trecho inválido.' };
     try {
@@ -651,7 +653,8 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache }: {
     file = join(proxiesDir(), renderFileName(cache.key));
   }
   if (!file) {
-    const r = await dialog.showSaveDialog(win!, { title: 'Exportar MP4', defaultPath: `${project.name || 'video'}.mp4`, filters: [{ name: 'MP4', extensions: ['mp4'] }] });
+    const ext = content === 'audio' ? audioFormat : 'mp4';
+    const r = await dialog.showSaveDialog(win!, { title: `Exportar ${ext.toUpperCase()}`, defaultPath: `${project.name || 'video'}.${ext}`, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
     if (r.canceled || !r.filePath) return null;
     file = r.filePath;
   }
@@ -679,8 +682,32 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache }: {
   // O som: o motor de áudio mistura tudo (o mesmo que a prévia toca) num FLAC ao lado.
   const fpsOut = encode?.fps ?? project.settings.fps;
   const span = exportAudioFrames(project, fpsOut, cache?.range);
+  // Só o áudio: o mixer manda o som direto ao ffmpeg, que grava o MP3 ou o WAV (sem quadros).
+  if (content === 'audio') {
+    if (!audioSources(project).length) return fail('O projeto não tem som para exportar.');
+    const af = await audioFilesFor(project);
+    if ('cancelled' in af) return fail('Cancelado.');
+    if ('error' in af) return fail(af.error);
+    const loud = encode?.loudness ?? null;
+    let mix: MixRun;
+    try {
+      mix = mixToFfmpeg(ffmpegPath(), compileAudioPlan(project, af.speech), af.files, span.frame0, span.frames, audioOnlyArgs(tmpPath, audioFormat, encode?.audioBitrate ?? 320_000, loud));
+    } catch (e) {
+      return fail(`Não consegui iniciar o ffmpeg: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    const job: ExportJob = { proc: mix.proc, outPath: file, tmpPath, scriptPath, stderr: '', exited: false, done: Promise.resolve(-1), noReplace: !!encode, audioPath, audioOnly: true, stop: mix.cancel };
+    job.done = mix.done.then((r) => {
+      job.exited = true;
+      // Sem nenhuma mensagem e código −1: o ffmpeg nem abriu.
+      job.stderr = r.code === -1 && !r.stderr.trim() ? FFMPEG_MISSING : r.stderr;
+      return r.code;
+    });
+    jobs.set(id, job);
+    return { jobId: id, outPath: file, encoder: 'x264' as const };
+  }
   let withAudio = false;
-  if (audioSources(project).length) {
+  // Só o vídeo: sem mixar nada, o MP4 sai sem a faixa de som.
+  if (content !== 'video' && audioSources(project).length) {
     const af = await audioFilesFor(project);
     if ('cancelled' in af) return fail('Cancelado.');
     if ('error' in af) return fail(af.error);
@@ -768,7 +795,8 @@ ipcMain.handle('export:finish', async (_e, jobId: number, abandon?: boolean) => 
   const job = jobs.get(jobId);
   if (!job) return { ok: false, error: 'Exportação não encontrada.' };
   if (abandon) await stopFfmpeg(job);
-  else {
+  else if (!job.audioOnly) {
+    // Só o áudio: quem fecha a entrada é o mixer, quando o som acaba.
     try {
       job.proc.stdin.end();
     } catch {
@@ -803,8 +831,9 @@ ipcMain.handle('export:finish', async (_e, jobId: number, abandon?: boolean) => 
   jobs.delete(jobId);
   if (job.cache) proxies.evict();
   const name = basename(job.outPath);
+  const what = job.audioOnly ? 'O áudio' : 'O vídeo';
   if ('error' in moved) {
-    const where = moved.kept ? ` O vídeo pronto ficou em ${moved.kept} (renomeie para .mp4).` : '';
+    const where = moved.kept ? ` ${what} pronto ficou em ${moved.kept} (renomeie para ${extname(job.outPath) || '.mp4'}).` : '';
     return { ok: false, error: `Não consegui gravar ${name}: ${moved.error}.${where}` };
   }
   if (moved.fallback) {
@@ -812,8 +841,8 @@ ipcMain.handle('export:finish', async (_e, jobId: number, abandon?: boolean) => 
       ok: true,
       outPath: moved.path,
       warning: job.noReplace
-        ? `Apareceu um arquivo ${name} enquanto o vídeo era feito; o Diretor não substitui arquivos e salvou este como ${basename(moved.path)}.`
-        : `${name} está aberto em outro programa (ou protegido) e não pôde ser substituído. O vídeo foi salvo como ${basename(moved.path)}.`,
+        ? `Apareceu um arquivo ${name} enquanto ${what.toLowerCase()} era feito; o Diretor não substitui arquivos e salvou este como ${basename(moved.path)}.`
+        : `${name} está aberto em outro programa (ou protegido) e não pôde ser substituído. ${what} foi salvo como ${basename(moved.path)}.`,
     };
   }
   return { ok: true, outPath: moved.path };
@@ -886,8 +915,9 @@ ipcMain.handle('export:chooseDir', async (_e, current?: string) => {
 /**
  * Caminho livre para um vídeo novo: "nome.mp4", ou "nome (2).mp4"... se já existe
  * um arquivo com esse nome ou outro vídeo da fila vai para ele. Cria a pasta.
+ * `ext`: mp4, ou mp3 e wav no Só o áudio.
  */
-ipcMain.handle('export:freePath', (_e, dir: string, name: string, taken: string[] = [], alt?: string) => {
+ipcMain.handle('export:freePath', (_e, dir: string, name: string, taken: string[] = [], alt?: string, ext?: string) => {
   if (typeof dir !== 'string' || !dir || typeof name !== 'string' || !name) return { error: 'Pasta ou nome vazio.' };
   try {
     mkdirSync(dir, { recursive: true });
@@ -897,18 +927,19 @@ ipcMain.handle('export:freePath', (_e, dir: string, name: string, taken: string[
   const used = new Set((Array.isArray(taken) ? taken : []).map((t) => resolve(t).toLowerCase()));
   // Nome já usado: "Vídeo (YouTube).mp4" (o formato diz qual versão é), depois "Vídeo (YouTube 2).mp4"...
   for (let n = 1; n < 1000; n++) {
-    const path = join(dir, candidateName(name, typeof alt === 'string' ? alt : undefined, n));
+    const path = join(dir, candidateName(name, typeof alt === 'string' ? alt : undefined, n, typeof ext === 'string' ? ext : 'mp4'));
     if (!existsSync(path) && !used.has(resolve(path).toLowerCase())) return { path };
   }
   return { error: 'Nomes demais iguais nesta pasta.' };
 });
 
 /**
- * Primeira passada do volume (−14 LUFS): mede o som que a exportação vai ter.
- * Cancelável pelo mesmo número do pedido. { measure: null } = sem som para ajustar.
+ * Primeira passada do volume (−14 LUFS das redes ou −23 do Confortável): mede o som que a
+ * exportação vai ter. Cancelável pelo mesmo número do pedido. { measure: null } = sem som para ajustar.
  */
 const scans = new Map<number, { cancel: () => void }>();
-ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fps: number) => {
+ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fps: number, target?: number) => {
+  const goal = safeTarget(target);
   if (!audioSources(project).length) return { measure: null };
   let cancelled = false;
   const ac = new AbortController();
@@ -918,14 +949,14 @@ ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fp
     if (cancelled || 'cancelled' in af) return { cancelled: true };
     if ('error' in af) return { error: af.error };
     const span = exportAudioFrames(project, fps);
-    const run = mixToFfmpeg(ffmpegPath(), compileAudioPlan(project, af.speech), af.files, span.frame0, span.frames, loudnessScanArgs());
+    const run = mixToFfmpeg(ffmpegPath(), compileAudioPlan(project, af.speech), af.files, span.frame0, span.frames, loudnessScanArgs(goal));
     mixes.add(run);
     scans.set(reqId, { cancel: () => ((cancelled = true), run.cancel()) });
     const r = await run.done;
     mixes.delete(run);
     if (cancelled || r.code === -2) return { cancelled: true };
     if (r.code !== 0) return { error: `Não consegui medir o volume: ${r.stderr.trim().split('\n').slice(-3).join(' ')}` };
-    return { measure: parseLoudness(r.stderr) };
+    return { measure: parseLoudness(r.stderr, goal) };
   } finally {
     scans.delete(reqId);
   }

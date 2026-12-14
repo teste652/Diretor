@@ -18,6 +18,9 @@ export interface EncodeRequest {
   audioBitrate: number;
   quickSync: boolean;
   loudness: LoudnessMeasure | null;
+  /** Vídeo e áudio (padrão), só o vídeo (sem som) ou só o áudio (MP3 ou WAV, sem quadros). */
+  content?: 'both' | 'video' | 'audio';
+  audioFormat?: 'mp3' | 'wav';
 }
 
 const api = {
@@ -65,10 +68,12 @@ const api = {
   exportEncoders: (): Promise<{ qsv: boolean }> => ipcRenderer.invoke('export:encoders'),
   exportDefaultDir: (): Promise<string> => ipcRenderer.invoke('export:defaultDir'),
   exportChooseDir: (current?: string): Promise<string | null> => ipcRenderer.invoke('export:chooseDir', current),
-  /** Caminho livre na pasta; `alt` (o formato) entra no nome quando ele já existe. */
-  exportFreePath: (dir: string, name: string, taken: string[], alt?: string): Promise<{ path: string } | { error: string }> => ipcRenderer.invoke('export:freePath', dir, name, taken, alt),
-  exportLoudness: (reqId: number, project: unknown, fps: number): Promise<{ measure: LoudnessMeasure | null } | { error: string } | { cancelled: true }> =>
-    ipcRenderer.invoke('export:loudness', reqId, project, fps),
+  /** Caminho livre na pasta; `alt` (o formato) entra no nome quando ele já existe; `ext`: mp4, mp3 ou wav. */
+  exportFreePath: (dir: string, name: string, taken: string[], alt?: string, ext?: string): Promise<{ path: string } | { error: string }> =>
+    ipcRenderer.invoke('export:freePath', dir, name, taken, alt, ext),
+  /** Mede o volume da exportação para o alvo (LUFS; sem ele, −14). */
+  exportLoudness: (reqId: number, project: unknown, fps: number, target?: number): Promise<{ measure: LoudnessMeasure | null } | { error: string } | { cancelled: true }> =>
+    ipcRenderer.invoke('export:loudness', reqId, project, fps, target),
   exportLoudnessCancel: (reqId: number): Promise<boolean> => ipcRenderer.invoke('export:loudnessCancel', reqId),
   appInfo: (): Promise<{ version: string; packaged: boolean; ffmpeg: string; mcp: McpEntry; bridgeFile: string; platform: string }> => ipcRenderer.invoke('app:info'),
   /** Encaixa o Diretor à esquerda no monitor atual, se a área útil couber na janela mínima. */
