@@ -28,11 +28,13 @@ function findFfmpeg() {
 }
 const FFMPEG = findFfmpeg();
 
-// Nunca fica preso: se algo travar (no CI, por exemplo), falha com mensagem.
+// Nunca fica preso: se algo travar (no CI, por exemplo), falha com mensagem. O roteiro leva uns 6 a 7 min numa
+// máquina do CI rápida, mas algumas máquinas do Windows são ~1,6× mais lentas e passavam dos 10 min sem travar
+// nada: 15 min cobre as lentas e ainda pega um travamento de verdade (o job tem 45 min para as duas rodadas).
 setTimeout(() => {
-  console.error('✗ Tempo esgotado: o roteiro ficou preso por mais de 10 minutos.');
+  console.error('✗ Tempo esgotado: o roteiro ficou preso por mais de 15 minutos.');
   process.exit(2);
-}, 10 * 60_000).unref();
+}, 15 * 60_000).unref();
 
 const out = resolve('.test-output');
 // Uma execução interrompida pode ter deixado um arquivo imutável (veja holdFile): solta antes de limpar.
