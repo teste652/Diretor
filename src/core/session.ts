@@ -2,7 +2,7 @@
 // propostas do Claude em rascunho. É a única porta de entrada para mudar o
 // projeto, tanto pela interface quanto pelo MCP.
 
-import { type Op, OpValidationError, USER_ONLY_OPS, applyOps, describeOp, touchedClipIds } from './operations';
+import { type Op, OpValidationError, USER_ONLY_OPS, aiFpsChange, applyOps, describeOp, touchedClipIds } from './operations';
 import { type Project, createProject, findClip } from './model';
 import { type Seam, draftSeams } from './pieces';
 import { SAME_T } from './time';
@@ -751,6 +751,8 @@ export class EditorSession {
           message: `Etapa ${i + 1}: "${blocked.op}" é só da interface (importar mídia, travar ou esconder faixas). Peça ao usuário para fazer isso no editor.`,
           details: { step: i + 1 },
         };
+      const fps = aiFpsChange(st.ops, this.project);
+      if (fps) return { ok: false, code: 'invalid_ops', message: `Etapa ${i + 1}: ${fps}`, details: { step: i + 1 } };
     }
     if (input.appendTo) {
       const r = this.appendSteps(input, input.appendTo, requestId);

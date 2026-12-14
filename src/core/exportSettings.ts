@@ -22,11 +22,9 @@ export interface ExportSettings {
   /** Arquivo do Só o áudio. */
   audioFormat: AudioFormat;
   preset: ExportPreset;
-  /** Tamanho do Personalizado (nos outros formatos, vem do formato). 0 = o do projeto. */
+  /** Tamanho do Personalizado (nos outros formatos, vem do formato). 0 = o do projeto. O FPS é sempre o do projeto. */
   width: number;
   height: number;
-  /** fps do Personalizado. 0 = o do projeto. */
-  fps: number;
   quality: ExportQuality;
   /** Codificar pelo Quick Sync do processador Intel, quando ele funciona neste computador. */
   quickSync: boolean;
@@ -40,7 +38,6 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   preset: 'vertical',
   width: 0,
   height: 0,
-  fps: 0,
   quality: 'alta',
   quickSync: true,
   volume: 'confortavel',
@@ -54,10 +51,10 @@ export const PRESETS: Record<Exclude<ExportPreset, 'custom'>, { label: string; w
 
 export const PLATFORM_NAMES: Record<Platform, string> = { tiktok: 'TikTok', reels: 'Reels', shorts: 'Shorts' };
 
-/** fps que o Personalizado oferece (0 = o do projeto). */
-export const CUSTOM_FPS = [0, 24, 25, 30, 50, 60] as const;
-
-/** As redes aceitam até 60 fps: acima disso (celular em 120 fps), o vídeo sai em 60. */
+/**
+ * As redes aceitam até 60 fps: acima disso (projeto antigo em "Auto" que pegou os 120 fps do celular), o
+ * vídeo sai em 60. Projeto novo já nasce em 30 ou 60.
+ */
 export const MAX_FPS = 60;
 /** Lado máximo do Personalizado (8K). */
 export const MAX_SIDE = 7680;
@@ -75,18 +72,21 @@ export function presetFor(p: Project): ExportPreset {
   return 'custom';
 }
 
+/** O FPS do vídeo que sai: sempre o do projeto (o mesmo da linha do tempo), em todos os formatos. */
+export const outputFps = (p: Project): number => Math.min(p.settings.fps, MAX_FPS);
+
 /** Tamanho e fps do vídeo que sai. Tamanho sempre par (o H.264 em 4:2:0 exige). */
 export function outputFormat(p: Project, s: ExportSettings): { width: number; height: number; fps: number } {
-  const pf = p.settings.fps;
+  const fps = outputFps(p);
   if (s.preset === 'custom') {
     return {
       width: even(s.width > 0 ? s.width : p.settings.width),
       height: even(s.height > 0 ? s.height : p.settings.height),
-      fps: s.fps > 0 ? Math.min(s.fps, 120) : pf,
+      fps,
     };
   }
   const pr = PRESETS[s.preset];
-  return { width: pr.width, height: pr.height, fps: Math.min(pf, MAX_FPS) };
+  return { width: pr.width, height: pr.height, fps };
 }
 
 /**

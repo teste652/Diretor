@@ -58,3 +58,9 @@
   .media-page .dl-link .btn { flex: none; padding-inline: 10px; }
   .media-page .dl-link .input { padding-inline: 8px; }
 }
+
+/* Novo projeto: o FPS antes dos formatos (clicar num formato já cria o projeto). */
+.fmt-fps { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.fmt-fps > span:first-child { font-weight: 650; font-size: 13.5px; }
+.fmt-fps .seg { flex: none; width: 200px; }
+.fmt-fps .hint { font-size: 12px; }

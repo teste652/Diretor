@@ -4,6 +4,12 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **O vídeo sai no FPS que você escolheu, do começo ao fim.** O FPS (30 ou 60) agora é do projeto e não muda sozinho.
+  - **Novo projeto:** antes de escolher o formato, **Quadros por segundo: 30 FPS / 60 FPS**, já marcado com o último que você usou (quem edita em 60 não precisa lembrar de trocar). Arrastar arquivos para a tela Projetos também cria o projeto nesse FPS.
+  - **Linha do tempo:** o seletor ao lado do zoom continua trocando o FPS do projeto, e a troca vira o padrão dos próximos projetos.
+  - **Tela Exportar:** o FPS aparece em destaque abaixo dos formatos, com 30/60 para trocar ali mesmo (troca o projeto todo; Ctrl+Z desfaz). Todos os formatos, inclusive o Personalizado, saem nele: o Personalizado não tem mais um FPS próprio que ficava lembrado de outra vez.
+  - **Nada troca por você:** importar um vídeo de 24, 29,97 ou 120 fps não muda o FPS escolhido, e a IA não muda o FPS do projeto nem exporta em outro.
+  - **Projetos antigos** em “Auto” (o FPS do primeiro vídeo) continuam como estavam; a tela Exportar mostra “Auto: 29,97 fps” e basta escolher 30 ou 60 para travar.
 - **Prints de cada momento antes de a IA montar.** Num vídeo novo, a IA não mostra mais só um roteiro de quadrinhos com a sua foto crua: ela manda junto a edição inteira, o Diretor monta numa cópia (o projeto não muda) e mostra um **print de verdade de cada momento**, com a mesma imagem do MP4 exportado. No pedido da TV, por exemplo: a TV escura, a TV ligando e a TV ligada com a palavra.
   - **Conferir:** os prints aparecem um embaixo do outro no chat, com o nome e o tempo. Clique num print para ver grande (**←** e **→** passam de um momento para outro, **Esc** fecha).
   - **Pedir ajuste num momento:** embaixo de cada print há a caixa **“Não é isso? Escreva o ajuste deste momento”**. Com um ajuste escrito, o botão vira **Refazer o print com o ajuste**: a IA recebe só os momentos que você marcou, refaz e mostra os prints de novo.

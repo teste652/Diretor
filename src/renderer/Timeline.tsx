@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { type Clip, type Project, type Track, type MediaClip, type MediaItem, clipLabel, in3D, newId, projectDuration } from '../core/model';
+import { type Clip, type Project, type Track, type MediaClip, type MediaItem, clipLabel, in3D, isProjectFps, newId, projectDuration } from '../core/model';
 import { splitCaptionText } from '../core/captions';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
 import { keyframeAt, propDef } from '../core/properties';
@@ -31,6 +31,7 @@ import {
 } from './timelineLogic';
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
+import { chooseProjectFps } from './projectFps';
 import { copySelection, cutSelection, freezeAtPlayhead, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard } from './editActions';
 import { shortcutsCard } from './shortcuts';
 import { TitleGallery, titleGallery } from './TitleGallery';
@@ -633,13 +634,13 @@ export function Timeline() {
         )}
         <select
           className="input tl-fps"
-          aria-label="FPS da linha do tempo"
-          title="Quadros por segundo da linha do tempo"
+          aria-label="FPS do projeto"
+          title="FPS do projeto: a prévia, a IA e a exportação usam este. Escolhido, não muda sozinho."
           data-testid="timeline-fps"
           value={s.project.fpsChosen ? s.project.settings.fps : ''}
           onChange={(e) => {
             const rate = Number(e.currentTarget.value);
-            if (rate === 30 || rate === 60) run([{ op: 'setTimelineFps', fps: rate }]);
+            if (isProjectFps(rate)) chooseProjectFps(rate);
           }}
         >
           {!s.project.fpsChosen && <option value="" disabled>Auto · {fmtFps(s.project.settings.fps)} FPS</option>}

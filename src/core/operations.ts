@@ -561,6 +561,18 @@ export type Op =
 /** Operações que só a interface usa (o Claude não importa arquivos nem trava/esconde faixas). */
 export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'addLut', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps'];
 
+/**
+ * O FPS do projeto é só da pessoa: a IA não o troca (nem num projeto antigo em "Auto"). Devolve a mensagem
+ * de recusa quando alguma op da IA mudaria o FPS, ou null.
+ */
+export function aiFpsChange(ops: unknown[], p: Project): string | null {
+  const bad = ops.find((o) => {
+    const op = o as { op?: unknown; fps?: unknown } | null;
+    return op?.op === 'setCanvas' && op.fps !== undefined && op.fps !== p.settings.fps;
+  });
+  return bad ? `O FPS do projeto (${p.settings.fps}) é escolha do usuário: a IA não muda. Mande setCanvas só com width e height.` : null;
+}
+
 export interface OpError {
   index: number;
   op: string;

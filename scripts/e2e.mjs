@@ -2748,6 +2748,38 @@ await page.click('[data-testid=export-preset-youtube]');
 const ytUi = await ev(() => ({ bars: document.querySelector('[data-testid=export-bars]')?.textContent ?? '', summary: document.querySelector('[data-testid=export-summary]')?.textContent ?? '' }));
 check('formato deitado num projeto em pé: avisa das faixas pretas dos lados', /faixas pretas dos lados/.test(ytUi.bars) && /1920×1080/.test(ytUi.summary), JSON.stringify(ytUi));
 
+// FPS na tela Exportar: o do projeto, em destaque e o mesmo em todo formato. Trocar aqui trava o projeto
+// todo (a linha do tempo junto) e Ctrl+Z desfaz.
+{
+  const fpsUi = () =>
+    ev(() => ({
+      on: [30, 60].filter((f) => document.querySelector(`[data-testid=export-fps-${f}]`)?.getAttribute('aria-checked') === 'true'),
+      note: document.querySelector('[data-testid=export-fps-note]')?.textContent ?? '',
+      summary: document.querySelector('[data-testid=export-summary]')?.textContent ?? '',
+      cards: [...document.querySelectorAll('[data-testid^=export-preset-] small')].map((e) => e.textContent),
+      project: { fps: window.__diretor.session.project.settings.fps, chosen: window.__diretor.session.project.fpsChosen === true },
+      tl: document.querySelector('[data-testid=timeline-fps]')?.value ?? null,
+    }));
+  const before = await fpsUi();
+  await page.click('[data-testid=export-fps-60]');
+  const at60 = await fpsUi();
+  await shot('fps-2-exportar-60');
+  await page.click('[data-testid=export-preset-custom]');
+  await page.waitForSelector('[data-testid=export-custom]');
+  const custom = { ...(await fpsUi()), select: !!(await page.$('[data-testid=export-custom] select')) };
+  await page.click('[data-testid=export-preset-youtube]');
+  await ev(() => window.__diretor.session.undo());
+  const undone = await fpsUi();
+  check(
+    'tela Exportar: o FPS do projeto em destaque; 60 ali troca o projeto (e a linha do tempo), todo formato e o Personalizado saem em 60, e Ctrl+Z volta',
+    before.on.join() === '30' && before.project.chosen && /não muda sozinho/.test(before.note) && /30 fps/.test(before.summary) &&
+      at60.on.join() === '60' && at60.project.fps === 60 && at60.project.chosen && at60.tl === '60' && /60 fps/.test(at60.summary) && at60.cards.length === 4 && at60.cards.every((c) => /60 fps/.test(c)) &&
+      /60 fps/.test(custom.summary) && !custom.select &&
+      JSON.stringify(undone.project) === JSON.stringify(before.project) && undone.on.join() === '30',
+    JSON.stringify({ before, at60, custom: custom.summary, select: custom.select, undone }),
+  );
+}
+
 // Fila: TikTok e YouTube, um depois do outro, com o mesmo nome (o segundo ganha o formato no nome).
 await page.click('[data-testid=export-preset-vertical]');
 await page.fill('[data-testid=export-name]', 'Vídeo do dia');
@@ -6117,15 +6149,21 @@ dropIfOk(pedacos, pedOk);
 // ---------- Ajustes: formatos prontos, área de keyframes, aplicar direto e chat limpo ----------
 {
   // Novo projeto com formato pronto: 9:16 (vídeos curtos), pela tela Projetos. O primeiro vídeo não troca o formato.
-  const newProjectVia = async (format) => {
+  // Antes de escolher o formato, o FPS (o último usado já vem marcado). Devolve o FPS que veio marcado.
+  const newProjectVia = async (format, fps) => {
     await page.click('[data-testid=projects-btn]');
     await page.click('[data-testid=projects-new]');
+    await page.waitForSelector('[data-testid=new-fps-30]');
+    const marked = await ev(() => [30, 60].find((f) => document.querySelector(`[data-testid=new-fps-${f}]`)?.getAttribute('aria-checked') === 'true') ?? null);
+    if (fps) await page.click(`[data-testid=new-fps-${fps}]`);
+    if (fps === 60) await shot('fps-1-novo-projeto');
     await page.click(`[data-testid=format-${format}]`);
     await page.waitForFunction(() => !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
+    return marked;
   };
-  await newProjectVia('9x16');
-  const fmt = await ev(() => ({ ...window.__diretor.session.project.settings, chosen: window.__diretor.session.project.formatChosen === true, clips: window.__diretor.session.project.clips.length }));
-  check('Novo projeto: formato 9:16 pronto (1080×1920)', fmt.width === 1080 && fmt.height === 1920 && fmt.chosen && fmt.clips === 0, JSON.stringify(fmt));
+  await newProjectVia('9x16', 60);
+  const fmt = await ev(() => ({ ...window.__diretor.session.project.settings, chosen: window.__diretor.session.project.formatChosen === true, fpsChosen: window.__diretor.session.project.fpsChosen === true, clips: window.__diretor.session.project.clips.length, tl: document.querySelector('[data-testid=timeline-fps]')?.value }));
+  check('Novo projeto: formato 9:16 pronto (1080×1920) e os 60 FPS escolhidos na janela, travados e na linha do tempo', fmt.width === 1080 && fmt.height === 1920 && fmt.chosen && fmt.fps === 60 && fmt.fpsChosen && fmt.tl === '60' && fmt.clips === 0, JSON.stringify(fmt));
   await page.selectOption('[data-testid=timeline-fps]', '60');
   await ev((p) => window.__diretor.importPaths([p]), src);
   await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
@@ -6144,12 +6182,17 @@ dropIfOk(pedacos, pedOk);
   check('FPS da linha do tempo: o passo de um quadro muda e os clipes ficam no mesmo lugar', Math.abs(at60 - 1 / 60) < 1e-6 && Math.abs(at30 - 1 / 30) < 1e-6 && JSON.stringify(beforeFpsChange) === JSON.stringify(afterFpsChange), JSON.stringify({ at60, at30 }));
   // "Pelo primeiro vídeo" mantém o jeito antigo: o formato segue o vídeo importado.
   // As mudanças do projeto de antes já estão salvas: trocar de projeto não pergunta nada.
-  await newProjectVia('auto');
+  // O último FPS escolhido (os 30 da linha do tempo, logo acima) vem marcado no Novo projeto.
+  const markedFps = await newProjectVia('auto');
   const offer = await page.locator('[data-testid=format-empty]').isVisible();
   await ev((p) => window.__diretor.importPaths([p]), src);
   await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
-  const fmtAuto = await ev(() => window.__diretor.session.project.settings);
-  check('“Pelo primeiro vídeo”: a prévia oferece os formatos e o vídeo define o formato', offer && fmtAuto.width === 1280 && fmtAuto.height === 720, JSON.stringify(fmtAuto));
+  const fmtAuto = await ev(() => ({ ...window.__diretor.session.project.settings, fpsChosen: window.__diretor.session.project.fpsChosen === true }));
+  check(
+    '“Pelo primeiro vídeo”: a prévia oferece os formatos, o vídeo define o tamanho e o FPS é o último escolhido (vem marcado)',
+    offer && fmtAuto.width === 1280 && fmtAuto.height === 720 && markedFps === 30 && fmtAuto.fps === 30 && fmtAuto.fpsChosen,
+    JSON.stringify({ ...fmtAuto, markedFps }),
+  );
 
   // Área de keyframes: Alt+K abre e fecha; botão direito num losango abre naquele ponto.
   const kfIds = await ev(() => {
