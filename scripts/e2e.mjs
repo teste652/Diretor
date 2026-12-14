@@ -2177,6 +2177,21 @@ const headInView = () =>
     return h.left >= box.left && h.left <= box.right;
   });
 await setZoom('min');
+await nextFrame();
+// Afastado além do caber tudo, as faixas e a régua continuam até a borda da área (antes paravam no meio e o resto ficava escuro).
+const filled = await ev(() => {
+  const box = document.querySelector('.tl-scroll');
+  const right = Math.round(box.getBoundingClientRect().left + box.clientWidth);
+  const ruler = Math.round(document.querySelector('.tl-scroll .ruler').getBoundingClientRect().right);
+  const lanes = [...document.querySelectorAll('.tl-scroll .lane')].map((l) => Math.round(l.getBoundingClientRect().right));
+  const lastTick = Math.round(Math.max(...[...document.querySelectorAll('.tl-scroll .ruler .tick')].map((t) => t.getBoundingClientRect().left)));
+  return { right, ruler, lanes, lastTick };
+});
+check(
+  'afastado, faixas e régua vão até o fim da área',
+  filled.ruler >= filled.right && filled.lanes.every((x) => x >= filled.right) && filled.lastTick <= filled.ruler,
+  JSON.stringify(filled),
+);
 await ev(() => window.__diretor.playback.seek(20));
 await nextFrame();
 await setZoom('max');

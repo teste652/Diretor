@@ -260,7 +260,8 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .tl-head .mini.off { color: var(--warn); }
 .tl-scroll { position: relative; overflow-x: auto; overflow-y: hidden; }
 .tl-inner { position: relative; height: 100%; }
-.ruler { position: relative; height: 28px; border-bottom: 1px solid var(--line); cursor: pointer; }
+/* overflow-x: clip: o rótulo do último traço não passa da borda (nem cria rolagem à toa). */
+.ruler { position: relative; height: 28px; border-bottom: 1px solid var(--line); cursor: pointer; overflow-x: clip; }
 .ruler .tick { position: absolute; top: 0; height: 100%; border-left: 1px solid var(--line); font-size: 11px; color: var(--muted); padding-left: 4px; }
 .lane { position: relative; height: 48px; border-bottom: 1px solid rgba(255,255,255,0.03); }
 .clip { position: absolute; top: 7px; height: 34px; border-radius: 9px; border: 1.5px solid transparent; overflow: hidden; display: flex; align-items: center; padding: 0 12px; font-weight: 600; font-size: 12.5px; cursor: grab; }

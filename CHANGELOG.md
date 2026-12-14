@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **A linha do tempo vai até o fim da área em qualquer zoom.** Afastando o zoom (ou com a janela mais larga), as faixas e a régua paravam no meio e o resto ficava escuro, com um “0:07” solto na régua. Agora elas continuam até a borda, com os traços do tempo, e clicar ou arrastar ali funciona como no resto da linha do tempo.
 - **O vídeo sai no FPS que você escolheu, do começo ao fim.** O FPS (30 ou 60) agora é do projeto e não muda sozinho.
   - **Novo projeto:** antes de escolher o formato, **Quadros por segundo: 30 FPS / 60 FPS**, já marcado com o último que você usou (quem edita em 60 não precisa lembrar de trocar). Arrastar arquivos para a tela Projetos também cria o projeto nesse FPS.
   - **Linha do tempo:** o seletor ao lado do zoom continua trocando o FPS do projeto, e a troca vira o padrão dos próximos projetos.
