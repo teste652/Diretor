@@ -26,6 +26,25 @@ export function rangeFrameCount(range: { start: number; end: number }, fps: numb
 /** Volume no padrão das redes: −14 LUFS integrados e pico real até −1 dBTP. LRA alto: o ajuste fica num ganho só, sem comprimir. */
 export const LOUDNESS_TARGET = { I: -14, TP: -1, LRA: 20 };
 
+/**
+ * Teto do volume Confortável: −23 LUFS (o da TV, EBU R128), bom de ouvir no fone.
+ * Ele só abaixa o som que passa disso; um som mais baixo sai como está.
+ */
+export const COMFORT_LUFS = -23;
+
+/**
+ * Como o volume sai na exportação: `original` (como está no projeto), `confortavel`
+ * (teto de −23 LUFS: só abaixa, nunca aumenta, então o chiado de fundo não sobe) ou
+ * `redes` (−14 LUFS, o volume do TikTok, Reels e YouTube: sobe ou abaixa).
+ */
+export type VolumeMode = 'original' | 'confortavel' | 'redes';
+export const VOLUME_MODES = ['original', 'confortavel', 'redes'] as const;
+
+/** Volume alvo (LUFS) de cada modo; null: o som sai como está, sem medir. */
+export function volumeTarget(mode: VolumeMode): number | null {
+  return mode === 'redes' ? LOUDNESS_TARGET.I : mode === 'confortavel' ? COMFORT_LUFS : null;
+}
+
 /** O que a primeira passada do loudnorm mediu (a segunda usa para aplicar um ganho só). */
 export interface LoudnessMeasure {
   input_i: number;
@@ -33,6 +52,48 @@ export interface LoudnessMeasure {
   input_lra: number;
   input_thresh: number;
   target_offset: number;
+  /** O alvo (LUFS) da medida; sem ele, o das redes (−14). */
+  target?: number;
+}
+
+/** Quanto o volume muda ao exportar, em dB (positivo: sobe). 0 quando nada muda. */
+export function volumeChangeDb(mode: VolumeMode, m: LoudnessMeasure | null): number {
+  const target = volumeTarget(mode);
+  if (target === null || !m) return 0;
+  const gain = target - m.input_i;
+  // Confortável é um teto: só abaixa.
+  return mode === 'confortavel' ? Math.min(0, gain) : gain;
+}
+
+/** A medida a aplicar na exportação, ou null quando o som sai como está (Confortável com o som já abaixo do teto). */
+export function loudnessToApply(mode: VolumeMode, m: LoudnessMeasure | null): LoudnessMeasure | null {
+  const target = volumeTarget(mode);
+  if (target === null || !m) return null;
+  if (mode === 'confortavel' && m.input_i <= target) return null;
+  return { ...m, target };
+}
+
+/** O que acontece com o volume ao exportar, para o medidor da tela Áudio (`lufs`: o volume médio medido). */
+export function loudnessVerdict(lufs: number | null, mode: VolumeMode): string {
+  if (lufs === null) return '';
+  if (mode === 'original') return 'sai como está';
+  if (mode === 'confortavel') {
+    const off = lufs - COMFORT_LUFS;
+    return off > 1 ? `${off.toFixed(0)} dB acima do confortável: abaixa ao exportar` : 'confortável: sai como está';
+  }
+  const off = lufs - LOUDNESS_TARGET.I;
+  return Math.abs(off) <= 1 ? 'no volume das redes' : off < 0 ? `${Math.abs(off).toFixed(0)} dB abaixo das redes` : `${off.toFixed(0)} dB acima das redes`;
+}
+
+/** A partir de quanto aumento (dB) o aviso aparece: o chiado de fundo sobe junto com a voz. */
+export const BIG_BOOST_DB = 12;
+
+/** Aviso para a fila: o som estava baixo e subiu muito (o chiado sobe junto). */
+export function volumeWarning(mode: VolumeMode, m: LoudnessMeasure | null, audioOnly = false): string | undefined {
+  const gain = volumeChangeDb(mode, m);
+  if (!m || gain < BIG_BOOST_DB) return undefined;
+  const lufs = (n: number) => `${n < 0 ? '−' : ''}${Math.abs(Math.round(n))} LUFS`;
+  return `O som estava baixo (${lufs(m.input_i)}) e subiu ${Math.round(gain)} dB para o volume das redes: um chiado de fundo sobe junto. Se ${audioOnly ? 'o áudio' : 'o vídeo'} ficou alto ou com chiado, exporte de novo com o volume Confortável.`;
 }
 
 /** Como codificar. Sem nada: o tamanho e o fps do projeto, x264 em qualidade constante (CRF 18). */
@@ -48,7 +109,7 @@ export interface EncodeOptions {
   loudness?: LoudnessMeasure | null;
   /** Só este trecho da linha do tempo (s), com o som dele: o cache de render da prévia. */
   range?: { start: number; end: number };
-  /** O som já mixado (FLAC do trecho exportado). Sem ele, o vídeo sai sem som. */
+  /** O som já mixado (FLAC do trecho exportado). Sem ele, o vídeo sai sem som (como em Só o vídeo). */
   audioFile?: string;
 }
 
@@ -70,12 +131,33 @@ export function audioSources(p: Project): { source: string; path: string; fx: st
   return [...out.values()];
 }
 
-const loudnormBase = () => `loudnorm=I=${LOUDNESS_TARGET.I}:TP=${LOUDNESS_TARGET.TP}:LRA=${LOUDNESS_TARGET.LRA}`;
+const loudnormBase = (target: number = LOUDNESS_TARGET.I) => `loudnorm=I=${target}:TP=${LOUDNESS_TARGET.TP}:LRA=${LOUDNESS_TARGET.LRA}`;
+
+/** Alvo aceito na medida (o que vier de fora do intervalo vira o das redes). */
+export function safeTarget(target: unknown): number {
+  return typeof target === 'number' && Number.isFinite(target) && target >= -40 && target <= -5 ? target : LOUDNESS_TARGET.I;
+}
 
 /** Segunda passada do loudnorm: aplica a medida (linear = um ganho só, quando o pico permite) e volta a 48 kHz. */
 export function loudnormApply(m: LoudnessMeasure): string {
   const f = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
-  return `${loudnormBase()}:measured_I=${f(m.input_i)}:measured_TP=${f(m.input_tp)}:measured_LRA=${f(m.input_lra)}:measured_thresh=${f(m.input_thresh)}:offset=${f(m.target_offset)}:linear=true:print_format=none,aresample=${SAMPLE_RATE}`;
+  return `${loudnormBase(safeTarget(m.target))}:measured_I=${f(m.input_i)}:measured_TP=${f(m.input_tp)}:measured_LRA=${f(m.input_lra)}:measured_thresh=${f(m.input_thresh)}:offset=${f(m.target_offset)}:linear=true:print_format=none,aresample=${SAMPLE_RATE}`;
+}
+
+/** Formato do arquivo em Só o áudio: MP3 (toca em qualquer lugar) ou WAV (sem perda, 16 bits). */
+export type AudioFormat = 'mp3' | 'wav';
+export const AUDIO_FORMATS = ['mp3', 'wav'] as const;
+
+/**
+ * Só o áudio: o que o ffmpeg faz com o som mixado (que chega pela entrada padrão,
+ * f32le 48 kHz estéreo): o volume, se for ajustar, e o arquivo MP3 ou WAV.
+ */
+export function audioOnlyArgs(outPath: string, format: AudioFormat, bitrate: number, loudness: LoudnessMeasure | null): string[] {
+  const args = ['-loglevel', 'error', '-y'];
+  if (loudness) args.push('-af', loudnormApply(loudness));
+  if (format === 'wav') args.push('-c:a', 'pcm_s16le', '-ar', String(SAMPLE_RATE), '-f', 'wav', outPath);
+  else args.push('-c:a', 'libmp3lame', '-b:a', `${Math.round(bitrate / 1000)}k`, '-ar', String(SAMPLE_RATE), '-f', 'mp3', outPath);
+  return args;
 }
 
 /**
@@ -115,12 +197,12 @@ export function buildFfmpegArgs(p: Project, outPath: string, scriptPath: string,
 }
 
 /** Saída do ffmpeg para a primeira passada do volume (o som chega mixado pela entrada padrão). */
-export function loudnessScanArgs(): string[] {
-  return ['-af', `${loudnormBase()}:print_format=json`, '-f', 'null', '-'];
+export function loudnessScanArgs(target: number = LOUDNESS_TARGET.I): string[] {
+  return ['-af', `${loudnormBase(safeTarget(target))}:print_format=json`, '-f', 'null', '-'];
 }
 
-/** Lê a medida que o loudnorm escreve no fim (JSON no stderr). null: sem medida ou silêncio. */
-export function parseLoudness(stderr: string): LoudnessMeasure | null {
+/** Lê a medida que o loudnorm escreve no fim (JSON no stderr). null: sem medida ou silêncio. `target`: o alvo da medida. */
+export function parseLoudness(stderr: string, target?: number): LoudnessMeasure | null {
   const start = stderr.lastIndexOf('"input_i"');
   if (start < 0) return null;
   const open = stderr.lastIndexOf('{', start);
@@ -141,6 +223,7 @@ export function parseLoudness(stderr: string): LoudnessMeasure | null {
   }
   // Silêncio (ou quase): não há o que ajustar.
   if (m.input_i < -70) return null;
+  if (target !== undefined) m.target = safeTarget(target);
   return m;
 }
 

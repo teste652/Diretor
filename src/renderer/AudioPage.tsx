@@ -1,5 +1,5 @@
 // Tela "Áudio" (Shift+3): a forma de onda da voz (o som dos vídeos) na linha do
-// tempo inteira, o volume do projeto medido em LUFS (o padrão das redes é −14) e
+// tempo inteira, o volume do projeto medido em LUFS (o Confortável é até −23; o das redes, −14) e
 // o mixer. As próximas partes desta etapa (motor de áudio, Voz recomendada,
 // cortar respirações, música) entram nesta mesma tela.
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -11,10 +11,10 @@ import { SAMPLE_RATE } from '../core/time';
 import { importPaths } from './MediaPanel';
 import { DENOISE, type Denoise, type VoiceSettings } from '../core/audio/voice';
 import { audioSources } from '../core/export';
-import { LOUDNESS_TARGET } from '../core/export';
+import { COMFORT_LUFS, LOUDNESS_TARGET, loudnessVerdict, VOLUME_MODES, type VolumeMode } from '../core/export';
 import { lufsBar } from '../core/waveform';
 import { exportQueue, useExportQueue } from './exportQueue';
-import { Switch } from './ExportPage';
+import { Switch, VOLUME_CHOICES } from './ExportPage';
 import { togglePlay } from './Preview';
 import { fmtTime, playback, session, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
@@ -74,6 +74,7 @@ export function AudioPage() {
   const s = useSession();
   const view = s.view;
   const loud = useLoudness(view);
+  const volume = useExportQueue().prefs().volume;
   return (
     <div className="audio-page" data-testid="audio-page">
       <MixerPanel project={view} selected={s.selection.clipIds} />
@@ -82,7 +83,7 @@ export function AudioPage() {
           <PlayButton />
           <VoiceButtons project={view} />
           <span className="spacer" />
-          <LoudnessMeter st={loud} />
+          <LoudnessMeter st={loud} mode={volume} />
         </div>
         <VoiceLane project={view} selected={s.selection.clipIds} />
         <BreathReview project={view} />
@@ -169,28 +170,26 @@ function PlayButton() {
   );
 }
 
-function LoudnessMeter({ st }: { st: Loudness }) {
-  const target = LOUDNESS_TARGET.I;
+function LoudnessMeter({ st, mode }: { st: Loudness; mode: VolumeMode }) {
+  const target = mode === 'confortavel' ? COMFORT_LUFS : mode === 'redes' ? LOUDNESS_TARGET.I : null;
   let text = 'medindo…';
   let lufs: number | null = null;
   if (st.state === 'done') {
     lufs = st.lufs;
     text = lufs === null ? 'sem som' : fmtLufs(lufs);
   } else if (st.state === 'error') text = 'não medido';
-  const off = lufs === null ? null : lufs - target;
-  const verdict =
-    off === null ? '' : Math.abs(off) <= 1 ? 'no volume das redes' : off < 0 ? `${Math.abs(off).toFixed(0)} dB abaixo das redes` : `${off.toFixed(0)} dB acima das redes`;
+  const verdict = loudnessVerdict(lufs, mode);
   return (
     <div
       className={`lufs ${st.state === 'measuring' ? 'busy' : ''}`}
-      title={`Volume médio do vídeo inteiro (LUFS), medido no som que vai para a exportação. As redes tocam por volta de ${target} LUFS; a opção "Volume das redes", ligada, acerta isso ao exportar.${st.state === 'error' ? ` (${st.message})` : ''}`}
+      title={`Volume médio do vídeo inteiro (LUFS), medido no som que vai para a exportação. Confortável: até ${COMFORT_LUFS} LUFS (só abaixa). Redes: ${LOUDNESS_TARGET.I} LUFS. A escolha fica em "Volume ao exportar", no mixer.${st.state === 'error' ? ` (${st.message})` : ''}`}
       data-testid="lufs-meter"
     >
       <span className="lufs-text" data-testid="lufs-value">
         {text}
       </span>
       <span className="lufs-track">
-        <i className="lufs-target" style={{ left: `${lufsBar(target) * 100}%` }} />
+        {target !== null && <i className="lufs-target" style={{ left: `${lufsBar(target) * 100}%` }} />}
         {lufs !== null && <i className="lufs-needle" style={{ left: `${lufsBar(lufs) * 100}%` }} />}
       </span>
       {/* A linha fica sempre (vazia enquanto mede): a faixa Voz embaixo não pula a cada edição. */}
@@ -238,7 +237,7 @@ function Strip({ name, db, muted, disabled, onDb, onMute, testId }: { name: stri
   );
 }
 
-/** O mixer: a faixa Voz (o som dos vídeos), o Geral, o som cruzado nas emendas e o volume das redes na exportação. */
+/** O mixer: a faixa Voz (o som dos vídeos), o Geral, o som cruzado nas emendas e o volume na exportação. */
 function MixerPanel({ project, selected }: { project: Project; selected: string[] }) {
   const q = useExportQueue();
   const track = project.tracks.find((t) => t.kind === 'video');
@@ -297,13 +296,25 @@ function MixerPanel({ project, selected }: { project: Project; selected: string[
       </label>
       <VoiceSection project={project} />
       <MusicSection project={project} />
-      <Switch
-        on={q.prefs().loudness}
-        onChange={(v) => exportQueue.setPrefs({ loudness: v })}
-        label={`Volume das redes (−${Math.abs(LOUDNESS_TARGET.I)} LUFS)`}
-        note="Ao exportar, o volume do vídeo fica como o das redes (o medidor no alto mostra quanto falta)."
-        testId="audio-loudness-switch"
-      />
+      <div className="audio-volume">
+        <span className="audio-volume-label">Volume ao exportar</span>
+        <div className="seg" role="radiogroup" aria-label="Volume ao exportar">
+          {VOLUME_MODES.map((v) => (
+            <button
+              key={v}
+              className={q.prefs().volume === v ? 'on' : ''}
+              role="radio"
+              aria-checked={q.prefs().volume === v}
+              onClick={() => exportQueue.setPrefs({ volume: v })}
+              title={VOLUME_CHOICES[v].note}
+              data-testid={`audio-volume-${v}`}
+            >
+              {VOLUME_CHOICES[v].label}
+            </button>
+          ))}
+        </div>
+        <small className="hint">{VOLUME_CHOICES[q.prefs().volume].note} O medidor no alto mostra o que acontece.</small>
+      </div>
     </section>
   );
 }
