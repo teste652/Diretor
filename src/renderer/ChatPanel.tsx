@@ -105,6 +105,7 @@ export function ChatPanel() {
     briefPending: briefWaiting,
     running,
     storyboard: sbState,
+    ...(sbState === 'pending' && sb?.preview ? { storyboardShots: true } : {}),
     proposal: p ? (p.status === 'stale' ? 'stale' : step?.status === 'draft' ? 'draft' : null) : null,
     proposalStep: p ? { current: Math.min(p.current + 1, p.steps.length), total: p.steps.length } : undefined,
     contextRequest: req?.status === 'pending',

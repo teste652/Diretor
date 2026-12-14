@@ -3,14 +3,20 @@ import { applyOps } from '../src/core/operations';
 import { createProject } from '../src/core/model';
 import {
   addScene,
+  adjustPrompt,
+  appliedPrompt,
   approvedPrompt,
   clipsInRange,
   fmtClock,
+  momentTime,
   moveScene,
   normalizeScenes,
+  previewFresh,
+  previewSig,
   removeScene,
   sceneForRange,
   sceneMedia,
+  scenesToAdjust,
   sceneWarnings,
   SEGMENT_INTENTS,
   segmentDisplay,
@@ -18,6 +24,7 @@ import {
   setSceneDuration,
   storyDuration,
   type StoryScene,
+  updateScene,
 } from '../src/core/storyboard';
 import { session } from '../src/renderer/store';
 import { storyboards } from '../src/renderer/storyboards';
@@ -178,5 +185,107 @@ describe('propose_storyboard no editor', () => {
     storyboards.propose({ title: 'Desktop', scenes: showreel }, null);
     expect(storyboards.forTab('claude')?.title).toBe('Desktop');
     expect(storyboards.forTab('claude')?.owner).toBeUndefined();
+  });
+});
+
+// O pedido da TV do Bruno: TV escura, ligando, ligada com a palavra. A IA manda o roteiro com as etapas da edição e o
+// instante de cada print; a pessoa confere os prints antes de a IA montar.
+const tv = [
+  { start: 0, end: 1.5, title: 'TV escura', what: 'A TV aparece desligada', at: 0.5 },
+  { duration: 1, title: 'TV ligando', what: 'A tela acende do centro', at: 1.9 },
+  { duration: 2.5, title: 'TV ligada', what: 'A tela acesa com a palavra', text: 'AO VIVO', at: 4 },
+];
+const tvSteps = [
+  { label: 'TV escura', ops: [{ op: 'addClip', clip: { kind: 'shape', id: 'tv_corpo', start: 0, duration: 5, shape: { type: 'rect', width: 120, height: 80, color: '#202020' } } }] },
+  { label: 'TV ligada', ops: [{ op: 'addClip', clip: { kind: 'title', id: 'tv_palavra', text: 'AO VIVO', start: 2.5, duration: 2.5 } }] },
+];
+
+describe('prints dos momentos', () => {
+  it('o instante do print fica dentro do trecho e anda junto quando a duração muda', () => {
+    let sc = scenesOf(tv);
+    expect(sc.map((s) => s.at)).toEqual([0.5, 1.9, 4]);
+    expect(sc.map(momentTime)).toEqual([0.5, 1.9, 4]);
+    // Fora do trecho, o print vem do meio.
+    expect(scenesOf([{ start: 0, end: 2, title: 'A', what: '', at: 5 }])[0].at).toBeUndefined();
+    expect(momentTime({ start: 0, end: 2 })).toBe(1);
+    sc = setSceneDuration(sc, sc[0].id, 3);
+    expect(sc.map((s) => s.at)).toEqual([0.5, 3.4, 5.5]);
+    // Trecho encurtado além do instante: o print volta para o meio.
+    sc = setSceneDuration(sc, sc[2].id, 1);
+    expect(sc[2].at).toBeUndefined();
+    expect(momentTime(sc[2])).toBe(4.5);
+  });
+
+  it('os prints valem enquanto a pessoa só pede ajuste ou renomeia; mudou tempo ou conteúdo, são do plano anterior', () => {
+    const sc = scenesOf(tv);
+    const sb = { preview: { baseRevision: 0, steps: [], sig: previewSig(sc) } };
+    expect(previewFresh(sb, sc)).toBe(true);
+    expect(previewFresh(sb, updateScene(sc, sc[1].id, { note: 'a luz mais forte', title: 'Ligando' }))).toBe(true);
+    expect(previewFresh(sb, updateScene(sc, sc[2].id, { text: 'NO AR' }))).toBe(false);
+    expect(previewFresh(sb, setSceneDuration(sc, sc[0].id, 2))).toBe(false);
+    expect(previewFresh({ preview: { ...sb.preview, failed: 'mídia não abriu' } }, sc)).toBe(false);
+    expect(previewFresh({}, sc)).toBe(false);
+  });
+
+  it('pedido de ajuste: só os momentos marcados, com o print de cada um', () => {
+    let sc = scenesOf(tv);
+    sc = updateScene(sc, sc[1].id, { note: 'a luz mais forte' });
+    sc = updateScene(sc, sc[2].id, { note: '  ' });
+    expect(scenesToAdjust(sc).map((s) => s.title)).toEqual(['TV ligando']);
+    const text = adjustPrompt({ id: 'rot_tv', scenes: sc }, 'mais rápido');
+    expect(text).toMatch(/^Ajuste os prints do roteiro \(rot_tv\) e mostre de novo com propose_storyboard, com steps/);
+    expect(text).toContain('2. 0:01,9 · TV ligando: a luz mais forte');
+    expect(text).not.toContain('3. 0:04 · TV ligada:');
+    expect(text).toContain('Observação: mais rápido');
+    expect(text).toContain('AJUSTE PEDIDO: a luz mais forte');
+  });
+
+  it('aprovado sem mudança: a IA só confere o que o Diretor montou, sem montar de novo', () => {
+    const text = appliedPrompt({ id: 'rot_tv', title: 'TV ligando', scenes: scenesOf(tv) }, 'prop_1');
+    expect(text).toMatch(/^Prints aprovados \(rot_tv\): "TV ligando", 5 s, 3 trechos/);
+    expect(text).toContain('render_draft');
+    expect(text).toContain('appendTo="prop_1"');
+    // Não pode começar como "Roteiro aprovado": essa mensagem manda a IA montar.
+    expect(text).not.toMatch(/^Roteiro aprovado/);
+  });
+
+  it('propose_storyboard com etapas: confere as operações e guarda a prévia, sem mudar o projeto', () => {
+    session.load(createProject(), null);
+    storyboards.clear();
+    storyboards.setOn(true);
+    const rev = session.project.revision;
+    const r = storyboards.propose({ title: 'TV ligando', scenes: tv, baseRevision: rev, steps: tvSteps }, 'claude') as Record<string, unknown>;
+    expect(r).toMatchObject({ status: 'shown', scenes: 3, prints: 3 });
+    expect(String(r.next)).toMatch(/print/);
+    const sb = storyboards.forTab('claude')!;
+    expect(sb.preview).toMatchObject({ baseRevision: rev, sig: previewSig(sb.scenes) });
+    expect(sb.preview!.steps.map((st) => st.label)).toEqual(['TV escura', 'TV ligada']);
+    expect(session.project.clips).toHaveLength(0);
+    expect(session.project.revision).toBe(rev);
+    // Os prints ficam à parte, por trecho.
+    storyboards.setShots(sb.id, { [sb.scenes[0].id]: 'data:image/jpeg;base64,AAAA' });
+    expect(storyboards.shot(sb.id, sb.scenes[0].id)).toMatch(/^data:image\/jpeg/);
+    expect(storyboards.shot(sb.id, sb.scenes[1].id)).toBeUndefined();
+    expect(storyboards.hasShots(sb.id)).toBe(true);
+  });
+
+  it('etapas com erro, revisão velha ou sem baseRevision voltam para a IA corrigir', () => {
+    session.load(createProject(), null);
+    const rev = session.project.revision;
+    expect(storyboards.propose({ title: 'TV', scenes: tv, steps: tvSteps }, 'claude')).toMatchObject({ error: 'invalid_param' });
+    expect(storyboards.propose({ title: 'TV', scenes: tv, baseRevision: rev + 5, steps: tvSteps }, 'claude')).toMatchObject({ error: 'stale_revision' });
+    expect(storyboards.propose({ title: 'TV', scenes: tv, baseRevision: rev, steps: [{ label: 'X', ops: [{ op: 'removeClip', clipId: 'nao_existe' }] }] }, 'claude')).toMatchObject({ error: 'invalid_ops' });
+    expect(storyboards.propose({ title: 'TV', scenes: tv, baseRevision: rev, steps: [{ label: 'X', ops: [{ op: 'addMedia', media: {} }] }] }, 'claude')).toMatchObject({ error: 'invalid_ops' });
+    expect(storyboards.propose({ title: 'TV', scenes: tv, baseRevision: rev, steps: [{ label: 'X', ops: [] }] }, 'claude')).toMatchObject({ error: 'invalid_param' });
+  });
+
+  it('com o "Roteiro antes" desligado, as etapas entram direto como proposta', () => {
+    session.load(createProject(), null);
+    storyboards.setOn(false);
+    const r = storyboards.propose({ title: 'TV ligando', scenes: tv, baseRevision: session.project.revision, steps: tvSteps }, 'codex') as Record<string, unknown>;
+    storyboards.setOn(true);
+    expect(r).toMatchObject({ status: 'applied' });
+    expect(typeof r.proposalId).toBe('string');
+    expect(session.proposals.find((p) => p.id === r.proposalId)?.steps.map((st) => st.label)).toEqual(['TV escura', 'TV ligada']);
   });
 });

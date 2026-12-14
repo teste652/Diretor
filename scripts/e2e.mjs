@@ -1749,6 +1749,155 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
   await discardOpen();
 }
 
+// Prints dos momentos: o pedido da TV do Bruno (escura, ligando, ligada com a palavra). A IA manda o roteiro com as
+// etapas da edição; o Diretor monta numa cópia e mostra um print real de cada momento. A pessoa pede ajuste num print,
+// a IA refaz, e "Aprovar e montar" aplica na hora exatamente o que ela viu.
+{
+  await discardOpen();
+  await ev(() => {
+    const s = window.__diretor.session;
+    window.__antesDosPrints = { project: structuredClone(s.project), dirty: s.dirty };
+    s.dirty = false;
+    const p = structuredClone(s.project);
+    p.clips = [];
+    p.name = 'TV ligando';
+    p.tracks = p.tracks.map((t) => ({ ...t, hidden: false, locked: false }));
+    s.load(p, null);
+  });
+  const replies = () => ev(() => document.querySelectorAll('[data-testid=ai-msg-assistant]').length);
+  const waitReply = async (n) => {
+    await page.waitForFunction((k) => document.querySelectorAll('[data-testid=ai-msg-assistant]').length > k, n, { timeout: 60_000 }).catch(() => undefined);
+    await page.waitForFunction(() => !document.querySelector('[data-testid=ai-thinking]'), null, { timeout: 30_000 });
+  };
+  const shotsReady = (boardOther) =>
+    page
+      .waitForFunction(
+        (other) => {
+          const card = document.querySelector('[data-testid=storyboard-card]');
+          const imgs = card ? [...card.querySelectorAll('[data-testid=sb-shot] img')] : [];
+          return imgs.length === 3 && imgs.every((i) => i.complete && i.naturalWidth > 0) && (!other || imgs[1].src !== other);
+        },
+        boardOther,
+        { timeout: 40_000 },
+      )
+      .then(() => true)
+      .catch(() => false);
+  // Brilho de um ponto de cada print (x e y em fração do quadro).
+  const luma = (fx, fy) =>
+    ev(
+      ([x0, y0]) =>
+        [...document.querySelectorAll('[data-testid=storyboard-card] [data-testid=sb-shot] img')].map((img) => {
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          const g = c.getContext('2d');
+          g.drawImage(img, 0, 0);
+          const d = g.getImageData(Math.round(c.width * x0), Math.round(c.height * y0), 1, 1).data;
+          return Math.round(0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2]);
+        }),
+      [fx, fy],
+    );
+  const before = iaCalls().length;
+  const r0 = await replies();
+  await page.fill('[data-testid=ai-input]', 'faz uma TV escura que liga e mostra AO VIVO prints-teste');
+  await page.press('[data-testid=ai-input]', 'Enter');
+  const briefFirst = await page
+    .waitForSelector('[data-testid=brief-card]', { timeout: 3_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (briefFirst) await page.click('[data-testid=brief-send]');
+  await waitReply(r0);
+  const ready = await shotsReady(null);
+  const first = await ev(() => ({
+    srcs: [...document.querySelectorAll('[data-testid=storyboard-card] [data-testid=sb-shot] img')].map((i) => i.src),
+    open: !!window.__diretor.session.openProposal,
+    clips: window.__diretor.session.project.clips.length,
+    reply: [...document.querySelectorAll('[data-testid=ai-msg-assistant]')].map((e) => e.textContent).pop(),
+  }));
+  const l0 = await luma(0.5, 0.45);
+  check(
+    'prints: a IA mostra um print real de cada momento (TV escura, ligando com a linha de luz, ligada) antes de montar, sem mexer no projeto, e recebe a folha',
+    ready && first.srcs.length === 3 && first.srcs.every((src) => src.startsWith('data:image/jpeg')) && new Set(first.srcs).size === 3 &&
+      l0[0] < 40 && l0[1] > 120 && l0[2] > 50 && !first.open && first.clips === 0 && iaCalls().length === before + 1 && /3 prints, 1 folha/.test(first.reply ?? ''),
+    JSON.stringify({ ready, n: first.srcs.length, luma: l0, open: first.open, clips: first.clips, reply: first.reply, briefFirst }),
+  );
+  const printsGuide = await guideNow();
+  check('prints: o guia do chat pede para conferir os prints', /Confira os prints de cada momento/.test(printsGuide.texto), JSON.stringify(printsGuide));
+  // A captura: o primeiro print inteiro no alto da conversa (o botão de aprovar fica preso embaixo).
+  await page.evaluate(() => document.querySelector('[data-testid=sb-moments]').scrollIntoView({ block: 'start' }));
+  await page.waitForTimeout(300);
+  await shot('prints-1-momentos');
+  // O print grande, por cima de tudo; ← → passam de um momento para outro.
+  await page.locator('[data-testid=sb-shot]').nth(0).click();
+  const zoomOpen = await page
+    .waitForSelector('[data-testid=sb-zoom] img', { timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(250);
+  await shot('prints-2-print-grande');
+  const zoomCaption = zoomOpen ? await page.textContent('[data-testid=sb-zoom] figcaption') : '';
+  await page.keyboard.press('Escape');
+  const zoomClosed = await page
+    .waitForSelector('[data-testid=sb-zoom]', { state: 'detached', timeout: 3_000 })
+    .then(() => true)
+    .catch(() => false);
+  check('prints: clicar num print abre grande, → vai para o próximo e Esc fecha', zoomOpen && /2\. TV ligando/.test(zoomCaption ?? '') && zoomClosed, zoomCaption);
+  // Ajuste num print só: o botão principal vira "Refazer o print com o ajuste" e a IA recebe só aquele momento.
+  const lineAbove = (await luma(0.5, 0.43))[1];
+  await page.locator('[data-testid=sb-moment-note]').nth(1).fill('a luz mais forte, quase branca');
+  const adjustLabel = await page.textContent('[data-testid=sb-adjust]').catch(() => '');
+  await page.evaluate(() => document.querySelectorAll('[data-testid=sb-moment]')[1].scrollIntoView({ block: 'start' }));
+  await page.waitForTimeout(300);
+  await shot('prints-3-pedir-ajuste');
+  const n1 = iaCalls().length;
+  const r1 = await replies();
+  await page.click('[data-testid=sb-adjust]');
+  await waitReply(r1);
+  const adj = iaCalls()[n1];
+  const again = await shotsReady(first.srcs[1]);
+  const lineAboveAfter = (await luma(0.5, 0.43))[1];
+  check(
+    'prints: o ajuste escrito embaixo de um print vai para a IA só com aquele momento, e ela mostra os prints de novo (a luz mais forte)',
+    /Refazer o print com o ajuste/.test(adjustLabel ?? '') && !!adj && /^Ajuste os prints/.test(adj.text) && adj.text.includes('2. 0:01,7 · TV ligando: a luz mais forte, quase branca') &&
+      !/^\d\. .*TV escura: /m.test(adj.text) && again && lineAboveAfter > lineAbove + 40,
+    JSON.stringify({ botao: adjustLabel, texto: adj?.text?.slice(0, 220), again, antes: lineAbove, depois: lineAboveAfter }),
+  );
+  // Aprovar sem mudar nada: o Diretor monta na hora as etapas dos prints; a IA só confere.
+  const n2 = iaCalls().length;
+  const r2 = await replies();
+  await page.click('[data-testid=sb-approve]');
+  await waitReply(r2);
+  const ap = iaCalls()[n2];
+  const built = await ev(() => {
+    const s = window.__diretor.session;
+    const p = s.proposals.at(-1);
+    const labels = p?.steps.map((st) => st.label);
+    while (s.openProposal && s.acceptStep()) {
+      /* rascunho: aceita as etapas, como a pessoa faria */
+    }
+    return { labels, ids: s.project.clips.map((c) => c.id), line: s.project.clips.find((c) => c.id === 'tv_linha')?.shape?.height };
+  });
+  check(
+    'prints: Aprovar e montar aplica na hora as etapas que a pessoa viu (com o ajuste), e a IA só confere, sem montar de novo',
+    !!ap && /^Prints aprovados \(rot_/.test(ap.text) && /render_draft/.test(ap.text) && JSON.stringify(built.labels) === JSON.stringify(['TV escura', 'TV ligando', 'TV ligada']) &&
+      ['tv_corpo', 'tv_tela', 'tv_linha', 'tv_tela_acesa', 'tv_palavra'].every((id) => built.ids.includes(id)) && built.line > 10,
+    JSON.stringify({ texto: ap?.text?.slice(0, 160), built }),
+  );
+  await page.waitForSelector('[data-testid=storyboard-approved]', { timeout: 10_000 });
+  await ev(() => window.__diretor.playback.seek(3.8));
+  await page.waitForTimeout(400);
+  await shot('prints-4-video-montado');
+  await ev(() => {
+    const s = window.__diretor.session;
+    const { project, dirty } = window.__antesDosPrints;
+    s.dirty = false;
+    s.load(project, null);
+    s.dirty = dirty;
+    delete window.__antesDosPrints;
+  });
+}
+
 // ---------- Entrega 1: dividir e apagar trecho ----------
 const freshProject = (name) =>
   ev((n) => {

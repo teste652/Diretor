@@ -27,6 +27,8 @@ export interface FlowState {
   running: boolean;
   /** O roteiro desta conversa feito depois do início do pedido. */
   storyboard: 'pending' | 'approved' | null;
+  /** O roteiro veio com os prints de cada momento. */
+  storyboardShots?: boolean;
   /** A proposta aberta: em rascunho (Aceitar/Descartar) ou desatualizada. */
   proposal: 'draft' | 'stale' | null;
   /** Etapa da proposta aberta (contando de 1). */
@@ -79,8 +81,8 @@ export function flowView(s: FlowState): FlowView | null {
   } else if (s.storyboard === 'pending') {
     at = 'roteiro';
     turn = 'you';
-    title = 'Aprove o roteiro';
-    detail = 'Confira os quadros e clique em “Aprovar e montar”.';
+    title = s.storyboardShots ? 'Confira os prints de cada momento' : 'Aprove o roteiro';
+    detail = s.storyboardShots ? 'É assim que você imagina? Clique em “Aprovar e montar”, ou escreva o ajuste embaixo do print.' : 'Confira os quadros e clique em “Aprovar e montar”.';
     target = 'storyboard';
   } else if (s.proposal === 'draft') {
     at = 'revisao';

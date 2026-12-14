@@ -37,6 +37,31 @@ export interface StoryScene {
   energy?: SceneEnergy;
   /** Cor de fundo do quadro desenhado quando não há mídia (hex). */
   color?: string;
+  /** O instante (s, no vídeo pronto) que melhor mostra o trecho: é dele o print. Sem: o meio do trecho. */
+  at?: number;
+  /** O ajuste que a pessoa pediu neste momento, ao conferir o print ("a luz mais forte"). */
+  note?: string;
+}
+
+/** Uma etapa da edição que a IA mandou junto com o roteiro (a mesma forma das etapas do propose_edit). */
+export interface PreviewStep {
+  label: string;
+  summary?: string;
+  ops: Record<string, unknown>[];
+}
+
+/**
+ * Prints dos momentos: a IA manda, junto com o roteiro, as etapas da edição inteira. O Diretor monta numa cópia do
+ * projeto e tira um print real de cada trecho (a mesma composição da exportação); a pessoa confere antes de montar.
+ */
+export interface StoryPreview {
+  /** Revisão do projeto em que as etapas foram escritas. */
+  baseRevision: number;
+  steps: PreviewStep[];
+  /** Os trechos como estavam quando os prints foram feitos: mudou algo, os prints são do plano anterior. */
+  sig: string;
+  /** Por que os prints não saíram (operação que não vale mais, mídia que não abriu). */
+  failed?: string;
 }
 
 export type StoryboardStatus = 'pending' | 'approved' | 'discarded';
@@ -56,7 +81,12 @@ export interface Storyboard {
   createdAt: number;
   /** Quando a pessoa aprovou (o vídeo montado a partir dele). */
   approvedAt?: number;
+  /** As etapas da edição para os prints dos momentos (sem: só o roteiro). */
+  preview?: StoryPreview;
 }
+
+/** Prints por roteiro: mais que isso, os trechos seguintes ficam com a miniatura comum. */
+export const MAX_SHOTS = 12;
 
 /** Trecho com mais tempo que isto sem nada mudando fica marcado: a regra dos 3 a 5 s da edição dinâmica. */
 export const LONG_SCENE = 5;
@@ -113,6 +143,8 @@ export function normalizeScenes(input: unknown): { scenes: StoryScene[] } | { er
     const text = str(o.text, 300);
     const motion = str(o.motion, 200);
     const color = typeof o.color === 'string' && HEX.test(o.color) ? o.color : undefined;
+    // O instante do print vale só dentro do trecho (como a IA mandou, em segundos do vídeo pronto).
+    const at = typeof o.at === 'number' && Number.isFinite(o.at) && o.at >= s && o.at < s + len ? r2(o.at) : undefined;
     scenes.push({
       id: typeof o.id === 'string' && o.id ? o.id.slice(0, 60) : sceneId(),
       start: s,
@@ -125,6 +157,7 @@ export function normalizeScenes(input: unknown): { scenes: StoryScene[] } | { er
       ...(motion ? { motion } : {}),
       ...(energy ? { energy } : {}),
       ...(color ? { color } : {}),
+      ...(at !== undefined ? { at } : {}),
     });
     cursor = s + len;
   }
@@ -142,7 +175,10 @@ export function retime(scenes: StoryScene[]): StoryScene[] {
   for (const sc of scenes) {
     const len = Math.max(MIN_SCENE, r2(sc.end - sc.start));
     if (t + len > MAX_TOTAL) break;
-    out.push({ ...sc, start: r2(t), end: r2(t + len) });
+    // O instante do print anda junto com o trecho (e sai se o trecho ficou curto demais para ele).
+    const { at, ...rest } = sc;
+    const off = at !== undefined ? at - sc.start : undefined;
+    out.push({ ...rest, start: r2(t), end: r2(t + len), ...(off !== undefined && off >= 0 && off < len ? { at: r2(t + off) } : {}) });
     t += len;
   }
   return out;
@@ -210,8 +246,26 @@ export function sceneLine(s: StoryScene, i: number): string {
   if (s.motion) bits.push(`movimento/efeito: ${s.motion}`);
   if (s.energy) bits.push(`ritmo: ${ENERGY_LABEL[s.energy]}`);
   if (s.color) bits.push(`cor: ${s.color}`);
+  if (s.note?.trim()) bits.push(`AJUSTE PEDIDO: ${s.note.trim()}`);
   return bits.join(' · ');
 }
+
+/** O instante do print de um trecho: o que a IA escolheu ou o meio, sempre antes do fim. */
+export function momentTime(s: Pick<StoryScene, 'start' | 'end' | 'at'>): number {
+  const t = s.at !== undefined && s.at >= s.start && s.at < s.end ? s.at : (s.start + s.end) / 2;
+  return r2(Math.max(s.start, Math.min(t, s.end - 0.04)));
+}
+
+/** Assinatura do que muda o vídeo em cada trecho (o nome e o pedido de ajuste não mudam). */
+export function previewSig(scenes: StoryScene[]): string {
+  return JSON.stringify(scenes.map((s) => [s.id, s.start, s.end, s.what, s.text ?? '', s.media ?? '', s.mediaTime ?? '', s.motion ?? '', s.energy ?? '', s.color ?? '', s.at ?? '']));
+}
+
+/** Os prints ainda mostram o roteiro como está (a pessoa não mudou tempo, ordem nem conteúdo de um trecho). */
+export const previewFresh = (sb: Pick<Storyboard, 'preview'>, scenes: StoryScene[]): boolean => !!sb.preview && !sb.preview.failed && sb.preview.sig === previewSig(scenes);
+
+/** Os trechos em que a pessoa pediu ajuste no print. */
+export const scenesToAdjust = (scenes: StoryScene[]): StoryScene[] => scenes.filter((s) => s.note?.trim());
 
 /** O que vai para a IA quando a pessoa aprova: o roteiro inteiro, já com os ajustes dela. */
 export function approvedPrompt(sb: Pick<Storyboard, 'id' | 'title' | 'scenes'>, note = ''): string {
@@ -230,6 +284,30 @@ export function redoPrompt(sb: Pick<Storyboard, 'id' | 'scenes'>, note: string):
     'O roteiro atual, com os meus ajustes:',
     ...sb.scenes.map(sceneLine),
   ].join('\n');
+}
+
+/**
+ * A pessoa aprovou os prints sem mudar nada: o Diretor já montou as etapas que a IA mandou com o roteiro. A IA só
+ * confere a continuidade (o que os prints não mostram) e corrige o que divergir, sem refazer.
+ */
+export function appliedPrompt(sb: Pick<Storyboard, 'id' | 'title' | 'scenes'>, proposalId: string, note = ''): string {
+  const lines = [
+    `Prints aprovados (${sb.id}): "${sb.title}", ${fmtSeconds(storyDuration(sb.scenes))}, ${sb.scenes.length} trechos. O usuário conferiu o print de cada momento e o Diretor já montou exatamente as etapas que você mandou com o roteiro (proposta ${proposalId}). Não monte de novo nem mude o que ele aprovou: confira a continuidade com render_draft e corrija só o que divergir, com appendTo="${proposalId}". Termine com uma frase curta.`,
+  ];
+  if (note.trim()) lines.push(`Observação: ${note.trim()}`);
+  return lines.join('\n');
+}
+
+/** A pessoa pediu ajuste em um ou mais prints: a IA refaz o roteiro com prints, mudando só esses momentos. */
+export function adjustPrompt(sb: Pick<Storyboard, 'id' | 'scenes'>, note = ''): string {
+  const asks = sb.scenes.map((s, i) => ({ s, i })).filter(({ s }) => s.note?.trim());
+  const lines = [
+    `Ajuste os prints do roteiro (${sb.id}) e mostre de novo com propose_storyboard, com steps e at como antes. Mude só o que eu pedi nestes momentos; o resto ficou como eu queria:`,
+    ...asks.map(({ s, i }) => `${i + 1}. ${fmtClock(momentTime(s))} · ${s.title}: ${s.note!.trim()}`),
+  ];
+  if (note.trim()) lines.push(`Observação: ${note.trim()}`);
+  lines.push('O roteiro atual, com os meus ajustes:', ...sb.scenes.map(sceneLine));
+  return lines.join('\n');
 }
 
 // ---------- ajuste por trecho ----------
@@ -337,6 +415,7 @@ export function sceneForRange(sb: Pick<Storyboard, 'scenes'> | null | undefined,
 /** Instruções para a IA (chat do painel e Claude Desktop). */
 export const STORYBOARD_INSTRUCTIONS = [
   'Roteiro em quadros: antes de MONTAR UM VÍDEO NOVO ou refazer um vídeo inteiro (showreel, vinheta, anúncio, "faz um vídeo..."), chame propose_storyboard com o plano em trechos de 1 a 5 s (title curto, what = o que acontece, text = o que vai escrito, media = nome do arquivo da Mídia usado, mediaTime, motion = movimento/efeito/transição, energy) e PARE: termine com uma frase pedindo para conferir o roteiro. Não use propose_edit antes da aprovação. Se a resposta do propose_storyboard disser status "skipped", monte direto.',
+  'Prints dos momentos: o usuário confere o vídeo por prints reais antes da montagem. Divida o roteiro nos momentos que mudam o que se vê (ex.: TV escura, TV ligando, TV ligada com a palavra) e mande junto baseRevision e steps (as etapas da edição completa, como no propose_edit, com as mesmas operações que você aplicaria); em cada trecho, at = o instante que melhor mostra o momento (numa mudança, como uma TV ligando, o meio da mudança). O Diretor monta numa cópia, tira um print de cada trecho com a mesma composição da exportação, mostra ao usuário e devolve a folha para você: confira se cada print bate com o pedido e, se não bater, mande o roteiro de novo antes de terminar. Os prints já valem como o preview_visual_edit dessas etapas: não confira as mesmas etapas antes. Sem steps, o usuário só vê miniaturas da mídia crua; mande steps sempre que o pedido for sobre a aparência (motion, texto, luz, troca de estado). Quando a mensagem começar com "Prints aprovados", o Diretor já montou as suas etapas: não monte de novo; só confira com render_draft e corrija com appendTo. Quando começar com "Ajuste os prints", mande outro propose_storyboard com steps, mudando só os momentos pedidos.',
   'Quando a mensagem começar com "Roteiro aprovado", monte seguindo os trechos à risca (ordem, tempos, textos, mídias), uma etapa por trecho ou grupo de trechos, com o nome do trecho na etapa. Quando começar com "Refaça o roteiro", mande outro propose_storyboard com as mudanças pedidas.',
   'Quando a mensagem começar com "Ajuste por trecho", mexa só dentro do intervalo indicado (os clipes do trecho vêm listados), siga a receita do pedido e faça uma proposta só. Não mexa no que vem antes nem depois.',
   'Se o pedido vier com o resumo conferido pelo usuário (Completar pedido), o roteiro continua vindo antes da montagem: faça o roteiro seguindo o resumo à risca (formato, duração, ritmo, textos, mídias), sem perguntar de novo.',

@@ -20,7 +20,7 @@ import { reviewEdit, type ReferenceTarget } from '../core/editReview';
 import { applyOps } from '../core/operations';
 import type { Project } from '../core/model';
 import { toTimeline } from '../core/speed';
-import { storyboards } from './storyboards';
+import { proposeStoryboardForChat } from './storyboardShots';
 import { projects } from './projects';
 import { noProject } from '../core/projectList';
 
@@ -394,7 +394,7 @@ export function connectBridge(): () => void {
       else if (method === 'inspect_stock_photos') result = await inspectStockPhotosForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'inspect_image_media') result = await inspectImageForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
       else if (method === 'add_photo') result = await addPhotoForChat((params ?? {}) as Record<string, unknown>);
-      else if (method === 'propose_storyboard') result = storyboards.propose((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null);
+      else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'analyze_reference_video') result = await analyzeReferenceForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
       else if (method === 'review_edit') result = await reviewForChat(params, ctrl.signal);
@@ -414,6 +414,9 @@ export function connectBridge(): () => void {
     // Quem fez cada proposta: o "Refazer" pede a ele, e só a ele.
     const pid = (result as { id?: unknown } | null)?.id;
     if (method === 'propose_edit' && client && typeof pid === 'string') chat.markProposal(pid, client);
+    // Roteiro com etapas e o "Roteiro antes" desligado: as etapas já viraram proposta.
+    const applied = (result as { proposalId?: unknown } | null)?.proposalId;
+    if (method === 'propose_storyboard' && client && typeof applied === 'string') chat.markProposal(applied, client);
     session.log('tool', `${client === 'codex' ? 'Codex' : 'Claude'} ${LABEL[method] ?? method}`);
     api.bridgeRespond(id, result);
   });
