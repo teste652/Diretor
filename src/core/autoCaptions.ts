@@ -1,7 +1,7 @@
 // Legendar pela fala: a parte pura (sem modelo e sem tela). De onde vem a fala na linha do tempo, onde
-// cortar o áudio em janelas de até 28 s para o Whisper (sempre numa pausa), a limpeza do que ele escreve
+// cortar o áudio em janelas de até 28 s para o motor de voz (sempre numa pausa), a limpeza do que ele escreve
 // e a divisão em legendas curtas com os tempos certos, prontas para editar uma a uma.
-// A transcrição em si (o Whisper local) fica em src/renderer/autoCaptions.ts.
+// A transcrição em si (o Parakeet local, no processo principal) é pedida em src/renderer/autoCaptions.ts.
 
 import { audibleClips } from './audio/plan';
 import { captionWords, wordWeights } from './captions';
