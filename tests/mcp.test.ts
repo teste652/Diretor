@@ -67,7 +67,8 @@ beforeAll(async () => {
       const { mediaIds } = p as { mediaIds?: string[] };
       return {
         times: [0], png: 'cG5n',
-        ...(mediaIds?.includes('missing') ? { mediaErrors: [{ id: 'missing', message: 'Arquivo não encontrado' }] } : {}),
+        // Todas as mídias entram com os pixels reais: uma que não abriu e ninguém pediu não trava a proposta.
+        mediaErrors: [{ id: 'outra', message: 'Arquivo não encontrado' }, ...(mediaIds?.includes('missing') ? [{ id: 'missing', message: 'Arquivo não encontrado' }] : [])],
       };
     }
     if (m === 'inspect_reference_video') return {
@@ -77,6 +78,11 @@ beforeAll(async () => {
     };
     if (m === 'analyze_reference_video') return { media: { id: 'm1', name: 'ref.mp4', duration: 9 }, analysis: { recipe: ['Ritmo rápido'] }, times: [1], png: 'cG5n' };
     if (m === 'review_edit') return { ok: false, issues: [{ kind: 'parado' }], echo: p, times: [4], png: 'cG5n' };
+    if (m === 'render_draft') {
+      const { checkId } = p as { checkId?: string };
+      if (!checkId) return { state: 'pending', checkId: 'chk_1', progress: 40, retryAfterSeconds: 5 };
+      return { state: 'done', checkId, ok: false, issues: [{ n: 1, kind: 'troca', t: 5 }], pairs: [1], png: 'c2hlZXQ=', pairsPng: 'cGFpcnM=' };
+    }
     if (m === 'propose_edit' && (p as { requestId?: string }).requestId === 'visual-check') return { forwarded: true };
     return handleBridge(session, m, p, signal);
   });
@@ -98,7 +104,7 @@ describe('servidor MCP', () => {
     expect(tools.map((t) => t.name).sort()).toEqual([
       'add_photo', 'analyze_reference_video', 'cancel_proposal', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
       'find_breaths', 'get_context', 'get_proposal', 'inspect_image_media', 'inspect_reference_video', 'inspect_stock_photos',
-      'preview_visual_edit', 'propose_edit', 'propose_storyboard', 'review_edit', 'search_photos', 'track_object',
+      'preview_visual_edit', 'propose_edit', 'propose_storyboard', 'render_draft', 'review_edit', 'search_photos', 'track_object',
     ]);
   });
 
@@ -112,6 +118,17 @@ describe('servidor MCP', () => {
     const review = (await client.callTool({ name: 'review_edit', arguments: args })) as { content: { type: string; text?: string }[] };
     expect(JSON.parse(review.content[0].text!)).toEqual({ ok: false, issues: [{ kind: 'parado' }], echo: args, times: [4] });
     expect(review.content[1].type).toBe('image');
+  });
+
+  it('render de rascunho: "pending" com o checkId, depois o JSON, a folha do vídeo inteiro e os quadros dos avisos', async () => {
+    expect(await tool('render_draft', { proposalId: 'prp_1' })).toEqual({ state: 'pending', checkId: 'chk_1', progress: 40, retryAfterSeconds: 5 });
+    const done = await client.callTool({ name: 'render_draft', arguments: { checkId: 'chk_1' } });
+    expect(done.content).toEqual([
+      { type: 'text', text: JSON.stringify({ state: 'done', checkId: 'chk_1', ok: false, issues: [{ n: 1, kind: 'troca', t: 5 }], pairs: [1] }) },
+      { type: 'image', mimeType: 'image/png', data: 'c2hlZXQ=' },
+      { type: 'text', text: JSON.stringify({ image: 'Quadros de antes e depois dos avisos', pairs: [1] }) },
+      { type: 'image', mimeType: 'image/png', data: 'cGFpcnM=' },
+    ]);
   });
 
   it('entrega os quadros do vídeo indicado com os tempos e dados da biblioteca', async () => {
@@ -139,7 +156,7 @@ describe('servidor MCP', () => {
       expect(await body('preview_visual_edit', preview)).toMatchObject({ error: 'visual_reference_required' });
       expect(await body('propose_edit', proposal)).toMatchObject({ error: 'visual_preview_required' });
       expect((await send('create_visual_reference', { frames: [{ time: 0, layers: [] }] })).content.at(-1)?.type).toBe('image');
-      expect(await body('preview_visual_edit', { ...preview, mediaIds: ['missing'] })).toMatchObject({ mediaErrors: [{ id: 'missing' }] });
+      expect(await body('preview_visual_edit', { ...preview, mediaIds: ['missing'] })).toMatchObject({ mediaErrors: expect.arrayContaining([expect.objectContaining({ id: 'missing' })]) });
       expect(await body('propose_edit', proposal)).toMatchObject({ error: 'visual_preview_required' });
       expect((await send('preview_visual_edit', preview)).content.at(-1)?.type).toBe('image');
       const modified = { ...proposal, steps: [{ label: 'Entrada', ops: [{ ...ops[0], preset: 'fadeIn' }] }] };

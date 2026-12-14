@@ -8,7 +8,8 @@ import { findClip } from '../core/model';
 import { followCandidates } from '../core/tracking';
 import { playback } from './store';
 import { type TrackJob, coveredRange, tracking } from './tracking';
-import { referenceVideoInput, reviewEditInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
+import { referenceVideoInput, renderDraftInput, reviewEditInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
+import { draftJob, draftPlan, projectKey, startDraftCheck } from './draftRender';
 import { type MediaItem, newId } from '../core/model';
 import { imagePool } from './images';
 import { findReferenceVideo, inspectReferenceVideo } from './mediaReference';
@@ -41,6 +42,7 @@ const LABEL: Record<string, string> = {
   inspect_reference_video: 'conferiu quadros do vídeo de referência',
   analyze_reference_video: 'analisou o vídeo de referência (ritmo, transições, cor e batida)',
   review_edit: 'conferiu o ritmo e o resultado da edição',
+  render_draft: 'conferiu o vídeo quadro a quadro',
   search_photos: 'buscou fotos na internet',
   inspect_stock_photos: 'comparou candidatas da busca de fotos',
   inspect_image_media: 'conferiu a transparência de uma imagem da Mídia',
@@ -271,7 +273,7 @@ function projectForReview(proposalId: string | undefined): Project | { error: st
 async function reviewForChat(params: unknown, signal: AbortSignal): Promise<unknown> {
   const input = reviewEditInput.safeParse(params ?? {});
   if (!input.success) return { error: 'invalid_param', message: input.error.message };
-  const { proposalId, reference: wanted, maxStillSeconds, times, mediaIds } = input.data;
+  const { proposalId, reference: wanted, maxStillSeconds, times, mediaIds, singleShot } = input.data;
   const project = projectForReview(proposalId);
   if ('error' in project) return project;
   let reference: ReferenceTarget | undefined;
@@ -282,14 +284,67 @@ async function reviewForChat(params: unknown, signal: AbortSignal): Promise<unkn
   }
   // A transparência das imagens decide se um vídeo fica coberto e se sobra borda preta: espera elas carregarem.
   await imagePool.ready(project, signal);
-  const result = reviewEdit(project, { maxStill: maxStillSeconds ?? 5, reference, coverage: {} });
+  const result = reviewEdit(project, { maxStill: maxStillSeconds ?? 5, reference, coverage: {}, ...(singleShot !== undefined ? { singleShot } : {}) });
   const hint = result.ok
-    ? 'A análise de ritmo passou. Compare os quadros com o pedido e confira mídia, luz, enquadramento e legibilidade antes de concluir.'
-    : 'Compare os sinais de ritmo e os quadros com o que foi pedido. Corrija as divergências com appendTo e preview_visual_edit. Preserve as pausas e transições intencionais. Confira de novo, em até 3 rodadas.';
+    ? 'A análise de ritmo passou. Compare os quadros com o pedido e confira mídia, luz, enquadramento e legibilidade. Depois, confira a continuidade quadro a quadro com render_draft antes de concluir.'
+    : 'Compare os sinais de ritmo e os quadros com o que foi pedido. Corrija as divergências com appendTo e preview_visual_edit. Preserve as pausas e transições intencionais (num plano único, o ritmo vem do movimento, não de cortes). Confira de novo, em até 3 rodadas, e por fim rode render_draft.';
   const out = { ...result, ...(reference ? { reference: reference.name } : {}), hint };
   const checkTimes = times ?? result.checkTimes;
   if (!checkTimes.length) return out;
   return { ...out, ...await renderProjectSheet(project, checkTimes, signal, mediaIds) };
+}
+
+/** Espera até `ms`, ou menos se quem chamou desistir. */
+function waitFor(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+/** Render de rascunho: o vídeo como vai ficar, quadro a quadro, com a conferência de continuidade. */
+async function renderDraftForChat(params: unknown, signal: AbortSignal): Promise<unknown> {
+  const input = renderDraftInput.safeParse(params ?? {});
+  if (!input.success) return { error: 'invalid_param', message: input.error.message };
+  const { proposalId, checkId, fps, start, end } = input.data;
+  let job = checkId ? draftJob(checkId) : undefined;
+  if (checkId && !job) return { error: 'not_found', message: `Conferência ${checkId} não encontrada: chame render_draft de novo sem checkId.` };
+  if (!job) {
+    const project = projectForReview(proposalId);
+    if ('error' in project) return project;
+    const plan = draftPlan(project, { fps, start, end });
+    if ('error' in plan) return { error: 'invalid_param', message: plan.error };
+    const open = proposalId ?? (session.openProposal?.status === 'active' ? session.openProposal.id : undefined);
+    job = startDraftCheck(project, { revision: session.project.revision, ...(open ? { proposalId: open } : {}) }, plan);
+  }
+  const current = job;
+  await Promise.race([current.finished, waitFor(40_000, signal)]);
+  if (current.state === 'running')
+    return {
+      state: 'pending',
+      checkId: current.id,
+      progress: Math.round((current.done / Math.max(1, current.total)) * 100),
+      frames: current.total,
+      retryAfterSeconds: 5,
+      message: 'Ainda renderizando o rascunho quadro a quadro: chame render_draft de novo com este checkId.',
+    };
+  if (current.state !== 'done' || !current.result) return { error: 'check_failed', checkId: current.id, message: current.error ?? 'A conferência não terminou.' };
+  const now = projectForReview(current.proposalId);
+  const stale = 'error' in now || projectKey(now, current) !== current.key;
+  const r = current.result;
+  const hint = r.ok
+    ? `Nenhuma troca, salto, piscada ou buraco nos ${r.frames} quadros. Olhe a folha do vídeo inteiro mesmo assim: o objeto principal tem de ser o mesmo do começo ao fim (forma, cor, modelo e texto), sem nada cortado nem saindo do lugar. Se estiver certo, conclua e diga o que conferiu.`
+    : 'Olhe a folha do vídeo inteiro (primeira imagem) e os quadros de cada aviso (segunda imagem, área em vermelho). Corrija o que não for de propósito com appendTo (ou numa proposta nova), sem mudar o que o usuário aprovou, e rode render_draft de novo, em até 3 rodadas. Uma troca de cena de propósito pode ficar: diga o que conferiu.';
+  return {
+    ...r,
+    ...(stale ? { stale: true, staleNote: 'O projeto mudou depois desta conferência: chame render_draft de novo (sem checkId) para conferir o estado atual.' } : {}),
+    hint,
+  };
 }
 
 async function renderVisualForChat(method: 'create_visual_reference' | 'preview_visual_edit' | 'inspect_reference_video', params: unknown, signal: AbortSignal) {
@@ -343,6 +398,7 @@ export function connectBridge(): () => void {
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'analyze_reference_video') result = await analyzeReferenceForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
       else if (method === 'review_edit') result = await reviewForChat(params, ctrl.signal);
+      else if (method === 'render_draft') result = await renderDraftForChat(params, ctrl.signal);
       else if (method === 'create_visual_reference' || method === 'preview_visual_edit' || method === 'inspect_reference_video')
         result = await renderVisualForChat(method, params, ctrl.signal);
       else result = await handleBridge(session, method, params, ctrl.signal);

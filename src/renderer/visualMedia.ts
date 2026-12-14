@@ -1,10 +1,13 @@
-import type { MediaItem, Project } from '../core/model';
+import type { ImageClip, MediaItem, Project } from '../core/model';
 import { type VideoFrame, videosToShow, visibleClipsAt } from '../core/render';
-import { withInspectionImage } from './imageInspection';
+import { imagePool } from './images';
 import { mediaUrl, SEEK_EPSILON, seekExact } from './video';
 
-const DECODE_TIMEOUT_MS = 12_000;
-const MAX_VIDEO_FRAMES_PER_TIME = 16;
+/** Cada leitura (uma imagem ou um quadro de vídeo) tem este tempo. */
+const STEP_TIMEOUT_MS = 8_000;
+/** A folha inteira: passou disso, o que faltar vira cartão (e entra em mediaErrors), sem estourar o tempo da ferramenta. */
+const BUDGET_MS = 30_000;
+const MAX_VIDEO_FRAMES_PER_TIME = 24;
 
 function compactFrame(source: CanvasImageSource, width: number, height: number, maxSide: number): VideoFrame {
   const scale = Math.min(1, maxSide / Math.max(width, height));
@@ -30,20 +33,46 @@ async function captureVideo(video: HTMLVideoElement, time: number, maxSide: numb
   return compactFrame(video, video.videoWidth, video.videoHeight, maxSide);
 }
 
-/** Abre somente mídias selecionadas por ID, em elementos que não participam da reprodução. */
-export function createVisualMediaReader(project: Project, mediaIds: readonly string[], maxSide: number, signal: AbortSignal) {
-  const selected = new Map<string, MediaItem>();
+/** A imagem da mídia, do mesmo depósito da prévia e da exportação (decodificada uma vez só). */
+async function loadImage(project: Project, clip: ImageClip, signal: AbortSignal): Promise<VideoFrame> {
+  const ready = imagePool.frame(clip, project);
+  if (ready) return ready;
+  const media = project.media.find(({ id }) => id === clip.mediaId)!;
+  let stop = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  try {
+    const error = await Promise.race([imagePool.whenReady(media), aborted]);
+    if (error) throw new Error(`Não consegui abrir a imagem (${error}).`);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+  const frame = imagePool.frame(clip, project);
+  if (!frame) throw new Error('Não consegui abrir a imagem.');
+  return frame;
+}
+
+/**
+ * Lê os pixels reais de TODAS as mídias que aparecem nos quadros pedidos (fotos e vídeos), para a IA ver a composição
+ * inteira. Os vídeos abrem em elementos próprios, que não participam da reprodução: a prévia da pessoa não anda.
+ * `expected` são as mídias que o pedido exige: se não aparecerem, entram em mediaErrors.
+ */
+export function createVisualMediaReader(project: Project, expected: readonly string[], maxSide: number, signal: AbortSignal) {
+  const visual = new Map<string, MediaItem>();
+  for (const media of project.media) if (media.width > 0 && media.height > 0) visual.set(media.id, media);
   const errors = new Map<string, string>();
   const used = new Set<string>();
   const images = new Map<string, VideoFrame>();
   const videos = new Map<string, HTMLVideoElement>();
-  const decodeSignal = AbortSignal.any([signal, AbortSignal.timeout(DECODE_TIMEOUT_MS)]);
+  const budget = AbortSignal.timeout(BUDGET_MS);
+  const expectedIds = new Set(expected);
 
-  for (const id of new Set(mediaIds)) {
+  for (const id of expectedIds) {
     const media = project.media.find((item) => item.id === id);
     if (!media) errors.set(id, 'A mídia não existe no projeto.');
-    else if (media.width <= 0 || media.height <= 0) errors.set(id, 'A mídia não contém imagem de vídeo ou foto.');
-    else selected.set(id, media);
+    else if (!visual.has(id)) errors.set(id, 'A mídia não contém imagem de vídeo ou foto.');
   }
 
   function videoOf(media: MediaItem): HTMLVideoElement {
@@ -58,11 +87,16 @@ export function createVisualMediaReader(project: Project, mediaIds: readonly str
     return video;
   }
 
+  /** Cada leitura tem o seu tempo; o orçamento da folha vale para todas. */
+  const stepSignal = () => AbortSignal.any([signal, budget, AbortSignal.timeout(STEP_TIMEOUT_MS)]);
+
   function recordError(id: string, error: unknown) {
     signal.throwIfAborted();
-    const message = decodeSignal.aborted
-      ? 'A mídia demorou demais para carregar ou buscar um quadro.'
-      : error instanceof Error ? error.message : 'Não consegui carregar um quadro da mídia.';
+    const message = budget.aborted
+      ? 'A conferência passou do tempo antes de ler esta mídia: ela aparece como cartão.'
+      : error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')
+        ? 'A mídia demorou demais para carregar ou buscar um quadro.'
+        : error instanceof Error ? error.message : 'Não consegui carregar um quadro da mídia.';
     errors.set(id, message);
   }
 
@@ -71,27 +105,22 @@ export function createVisualMediaReader(project: Project, mediaIds: readonly str
       signal.throwIfAborted();
       const videoClips = new Map<string, VideoFrame>();
       const byTime = new Map<string, Map<number, VideoFrame>>();
-      const imageIds = new Set<string>();
 
       for (const clip of visibleClipsAt(project, time)) {
-        if (clip.kind === 'image' && selected.get(clip.mediaId)?.still) imageIds.add(clip.mediaId);
-      }
-      for (const id of imageIds) {
-        if (images.has(id) || errors.has(id)) continue;
+        if (clip.kind !== 'image' || images.has(clip.mediaId) || errors.has(clip.mediaId)) continue;
+        if (!visual.get(clip.mediaId)?.still) continue;
         try {
-          const frame = await withInspectionImage(selected.get(id)!, decodeSignal, (image) =>
-            compactFrame(image, image.naturalWidth, image.naturalHeight, maxSide),
-          );
-          images.set(id, frame);
+          if (budget.aborted) throw budget.reason;
+          images.set(clip.mediaId, await loadImage(project, clip, stepSignal()));
         } catch (error) {
-          recordError(id, error);
+          recordError(clip.mediaId, error);
         }
       }
 
       let decodedFrames = 0;
       for (const { clip, src } of videosToShow(project, time)) {
-        const media = selected.get(clip.mediaId);
-        if (!media || media.still) continue;
+        const media = visual.get(clip.mediaId);
+        if (!media || media.still || errors.has(media.id)) continue;
         const frames = byTime.get(media.id) ?? new Map<number, VideoFrame>();
         byTime.set(media.id, frames);
         let frame = frames.get(src);
@@ -101,8 +130,8 @@ export function createVisualMediaReader(project: Project, mediaIds: readonly str
             continue;
           }
           try {
-            decodeSignal.throwIfAborted();
-            frame = await captureVideo(videoOf(media), src, maxSide, decodeSignal);
+            if (budget.aborted) throw budget.reason;
+            frame = await captureVideo(videoOf(media), src, maxSide, stepSignal());
             frames.set(src, frame);
             decodedFrames++;
           } catch (error) {
@@ -116,7 +145,7 @@ export function createVisualMediaReader(project: Project, mediaIds: readonly str
     },
     markUsed(id: string) { used.add(id); },
     summary() {
-      for (const id of selected.keys()) {
+      for (const id of expectedIds) {
         if (!used.has(id) && !errors.has(id)) errors.set(id, 'A mídia não aparece nos quadros solicitados.');
       }
       return {
