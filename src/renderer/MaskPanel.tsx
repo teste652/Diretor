@@ -231,7 +231,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
               {sel > 0 && (
                 <div className="field">
                   <label title="Como esta máscara entra nas de cima">Com as de cima</label>
-                  <div className="row">
+                  <div className="row" style={{ flexWrap: 'wrap' }}>
                     {MASK_MODES.map((m) => (
                       <button
                         key={m}

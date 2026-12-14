@@ -225,6 +225,8 @@ export function MaskOverlay(props: Props) {
     if (!drawing) return;
     // Enquanto desenha, Enter, Esc e Backspace são do desenho (não apagam o clipe nem tocam o vídeo).
     const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
       if (e.key === 'Enter') finish();
       else if (e.key === 'Escape') {
         maskDraw.set(null);
