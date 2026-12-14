@@ -28,15 +28,14 @@ import { registerTracker, type TrackRequest } from './tracker';
 import { type MoveResult, moveIntoPlace } from './replace';
 import { iniciarAtualizacao } from './updater';
 import { registerProject, registerProjects, writeProjectFile } from './projects';
-import { VOICE_MODEL, ensureVoiceModel, safeChildPath, voiceModelDir } from './voiceModel';
+import { VOICE_MODEL_FILE, ensureVoiceModel, removeOldVoiceModels, voiceModelRoot } from './voiceModel';
+import { ParakeetEngine, parakeetExe } from './parakeet';
 import { extractSpeechPcm } from './speechAudio';
 
 app.setName('Diretor');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, bypassCSP: true, corsEnabled: true } },
-  // Voz: serve o modelo Whisper (userData/modelos) e o onnxruntime (dist/renderer/ort) para a interface.
-  { scheme: 'diretor-asset', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, bypassCSP: true, corsEnabled: true } },
 ]);
 
 let win: BrowserWindow | null = null;
@@ -279,52 +278,107 @@ function serveMedia(req: Request): Response {
   return new Response(body, { status: 200, headers: { ...cors, 'content-type': type, 'accept-ranges': 'bytes', 'content-length': String(size) } });
 }
 
-// ---------- voz (modelo Whisper local) ----------
-const ASSET_MIME: Record<string, string> = { '.json': 'application/json', '.onnx': 'application/octet-stream', '.wasm': 'application/wasm', '.mjs': 'text/javascript', '.txt': 'text/plain' };
-
-/** diretor-asset://modelos/... (modelo de voz no userData) e diretor-asset://ort/... (onnxruntime do app). */
-function serveAsset(req: Request): Response {
-  let root: string | null = null;
-  let rel = '';
-  try {
-    const u = new URL(req.url);
-    rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
-    if (u.host === 'modelos') root = voiceModelDir(app.getPath('userData'));
-    // Em desenvolvimento (sem vite build), os arquivos do onnxruntime vêm do node_modules.
-    else if (u.host === 'ort') {
-      const built = join(__dirname, '..', 'renderer', 'ort');
-      root = existsSync(built) ? built : join(app.getAppPath(), 'node_modules', 'onnxruntime-web', 'dist');
-    }
-  } catch {
-    return new Response('bad request', { status: 400 });
-  }
-  if (!root) return new Response('forbidden', { status: 403 });
-  const cors = { 'access-control-allow-origin': '*' };
-  const path = safeChildPath(root, rel);
-  const type = path ? ASSET_MIME[extname(path).toLowerCase()] : undefined;
-  if (!path || !type) return new Response('forbidden', { status: 403, headers: cors });
-  if (!existsSync(path)) return new Response('not found', { status: 404, headers: cors });
-  const size = statSync(path).size;
-  const body = Readable.toWeb(createReadStream(path)) as ReadableStream;
-  return new Response(body, { status: 200, headers: { ...cors, 'content-type': type, 'content-length': String(size) } });
+// ---------- voz (Parakeet no whisper.cpp, local) ----------
+/** O motor: em resources/whisper no app instalado; em desenvolvimento, vendor/whisper (npm run fetch:whisper). */
+function voiceBinDir(): string {
+  if (process.env.DIRETOR_WHISPER_DIR) return process.env.DIRETOR_WHISPER_DIR;
+  return app.isPackaged ? join(process.resourcesPath, 'whisper') : join(__dirname, '..', '..', 'vendor', 'whisper');
 }
+let voiceEngineInstance: ParakeetEngine | null = null;
+function voiceEngine(): ParakeetEngine {
+  voiceEngineInstance ??= new ParakeetEngine({ binDir: voiceBinDir(), modelDir: voiceModelRoot(app.getPath('userData')), modelFile: VOICE_MODEL_FILE });
+  return voiceEngineInstance;
+}
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Baixa o modelo de voz (uma vez; chamadas juntas esperam a mesma descarga). */
 let voiceEnsure: Promise<{ ok: true } | { ok: false; error: string }> | null = null;
 ipcMain.handle('voice:ensure', () => {
   if (process.env.DIRETOR_STT_SIMULADO) return { ok: true };
-  voiceEnsure ??= ensureVoiceModel(app.getPath('userData'), (u) => net.fetch(u, { redirect: 'follow' }), (prog) => {
+  // Sem o motor, nem baixa os 670 MB do modelo.
+  if (!voiceEngine().installed()) return { ok: false, error: 'O motor de voz não veio com este Diretor. Reinstale o Diretor pelo link de sempre.' };
+  const userData = app.getPath('userData');
+  voiceEnsure ??= ensureVoiceModel(userData, (u, init) => net.fetch(u, { redirect: 'follow', ...init }), (prog) => {
     if (win && !win.isDestroyed()) win.webContents.send('voice:progress', prog);
   }).then((r) => {
-    if (!r.ok) voiceEnsure = null; // falhou (sem internet?): o próximo clique tenta de novo
+    if (!r.ok) voiceEnsure = null; // falhou (sem internet?): o próximo clique continua de onde parou
+    else {
+      try {
+        removeOldVoiceModels(userData);
+      } catch {
+        /* o modelo antigo fica; não atrapalha */
+      }
+    }
     return r;
   });
   return voiceEnsure;
 });
 
-ipcMain.handle('voice:config', () => ({ model: VOICE_MODEL, simulated: process.env.DIRETOR_STT_SIMULADO || null }));
+ipcMain.handle('voice:config', () => ({ model: VOICE_MODEL_FILE, simulated: process.env.DIRETOR_STT_SIMULADO || null }));
 
-// Legendar pela fala: o som de um pedaço de mídia em 16 kHz mono, para o Whisper da interface.
+/** Confere o motor e o modelo e deixa o modelo na memória do sistema: chamado ao começar a gravar. */
+ipcMain.handle('voice:start', async () => {
+  try {
+    await voiceEngine().start();
+    return { ok: true, device: 'cpu' };
+  } catch (e) {
+    return { ok: false, error: errorText(e) };
+  }
+});
+
+ipcMain.handle('voice:transcribe', async (_e, pcm: unknown) => {
+  if (!(pcm instanceof Float32Array)) return { ok: false, error: 'Áudio inválido.' };
+  try {
+    return { ok: true, text: await voiceEngine().transcribe(pcm) };
+  } catch (e) {
+    return { ok: false, error: errorText(e) };
+  }
+});
+
+ipcMain.handle('voice:segments', async (_e, pcm: unknown) => {
+  if (!(pcm instanceof Float32Array)) return { ok: false, error: 'Áudio inválido.' };
+  try {
+    return { ok: true, segments: await voiceEngine().segments(pcm) };
+  } catch (e) {
+    return { ok: false, error: errorText(e) };
+  }
+});
+
+/**
+ * Para os testes (npm run test:stt e o roteiro de ponta a ponta): o motor que veio com o app abre e responde?
+ * Com DIRETOR_VOICE_TEST_MODEL (um modelo Parakeet), transcreve 2 s de áudio de verdade; sem ele, só confere
+ * que o programa e as DLLs carregam (parakeet-cli -h).
+ */
+ipcMain.handle('voice:selftest', async () => {
+  const binDir = voiceBinDir();
+  const exe = parakeetExe(binDir);
+  if (!existsSync(exe)) return { ok: false, installed: false, error: `sem ${exe}` };
+  const testModel = process.env.DIRETOR_VOICE_TEST_MODEL;
+  if (!testModel) {
+    return await new Promise((done) => {
+      let outText = '';
+      const p = spawn(exe, ['-h'], { windowsHide: true });
+      p.stdout.on('data', (d) => (outText += d));
+      p.stderr.on('data', (d) => (outText += d));
+      p.on('error', (e) => done({ ok: false, installed: true, error: e.message }));
+      p.on('close', (code) => done({ ok: code === 0 && /usage/i.test(outText), installed: true, help: true, code, out: outText.slice(-600) }));
+    });
+  }
+  const engine = new ParakeetEngine({ binDir, modelDir: dirname(testModel), modelFile: basename(testModel) });
+  try {
+    // 2 s de uma vogal sintética: o importante é o caminho todo responder (programa, DLLs, modelo e a leitura das peças com tempo).
+    const pcm = new Float32Array(32000).map((_, i) => 0.2 * Math.sin((2 * Math.PI * 140 * i) / 16000) + 0.1 * Math.sin((2 * Math.PI * 700 * i) / 16000));
+    const t0 = Date.now();
+    const text = await engine.transcribe(pcm);
+    const ms = Date.now() - t0;
+    const segments = await engine.segments(pcm);
+    return { ok: true, installed: true, ms, text, segments };
+  } catch (e) {
+    return { ok: false, installed: true, error: errorText(e) };
+  }
+});
+
+// Legendar pela fala: o som de um pedaço de mídia em 16 kHz mono, para o motor de voz (voice:segments).
 ipcMain.handle('captions:audio', (_e, path: unknown, from: unknown, duration: unknown, speed: unknown) =>
   extractSpeechPcm(ffmpegPath(), FFMPEG_MISSING, path, from, duration, speed),
 );
@@ -1322,7 +1376,6 @@ if (!app.requestSingleInstanceLock()) {
 app.whenReady().then(async () => {
   if (!app.hasSingleInstanceLock()) return;
   protocol.handle('media', serveMedia);
-  protocol.handle('diretor-asset', serveAsset);
   createWindow();
   clearAiImages();
   iniciarAtualizacao(() => win);
@@ -1338,6 +1391,7 @@ app.on('window-all-closed', () => {
   closeBridge?.();
   stopAllAi();
   voiceShell?.kill();
+  voiceEngineInstance?.stop();
   app.quit();
 });
 

@@ -1,0 +1,50 @@
+# Medição da voz: compara motores de transcrição (Whisper e Parakeet no whisper.cpp, e o próprio Diretor)
+# em frases faladas em português do Brasil (FLEURS), no Windows. Só roda quando os scripts da medição mudam
+# ou quando alguém pede (Actions > Voz (medição) > Run workflow). Não faz parte do CI dos PRs.
+name: Voz (medição)
+
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['scripts/voz-bench/**', '.github/workflows/voz-bench.yml']
+  workflow_dispatch:
+    inputs:
+      clips:
+        description: Quantas frases medir
+        default: '24'
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DIRETOR_SEM_ATUALIZAR: '1'
+      VOZ_CLIPS: ${{ github.event.inputs.clips || '24' }}
+      VOZ_GGML: ggml-small-q8_0.bin
+      VOZ_PARAKEET: q8_0
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run fetch:whisper
+      - run: node scripts/voz-bench/prepare.mjs
+      - run: node scripts/voz-bench/run.mjs
+      - name: Guardar os resultados
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v6
+        with:
+          name: voz-bench
+          path: |
+            ${{ runner.temp }}/voz/results.json
+            ${{ runner.temp }}/voz/*.log
+          if-no-files-found: ignore
+          retention-days: 2
