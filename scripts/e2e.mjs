@@ -28,11 +28,13 @@ function findFfmpeg() {
 }
 const FFMPEG = findFfmpeg();
 
-// Nunca fica preso: se algo travar (no CI, por exemplo), falha com mensagem.
+// Nunca fica preso: se algo travar (no CI, por exemplo), falha com mensagem. O roteiro inteiro já leva de 8 a 10 min
+// nas máquinas Windows do CI (varia de uma para outra): 15 min deixa folga e, como ele roda duas vezes (cópia de
+// desenvolvimento e app instalado), um travamento ainda aparece com esta mensagem antes dos 45 min do job.
 setTimeout(() => {
-  console.error('✗ Tempo esgotado: o roteiro ficou preso por mais de 10 minutos.');
+  console.error('✗ Tempo esgotado: o roteiro ficou preso por mais de 15 minutos.');
   process.exit(2);
-}, 10 * 60_000).unref();
+}, 15 * 60_000).unref();
 
 const out = resolve('.test-output');
 // Uma execução interrompida pode ter deixado um arquivo imutável (veja holdFile): solta antes de limpar.
@@ -5441,7 +5443,9 @@ dropIfOk(pedacos, pedOk);
   await page.waitForTimeout(200);
   const tlBox = await page.locator('.tl-scroll').boundingBox();
   const zx = Math.round(tlBox.x + tlBox.width * 0.3);
-  const zy = Math.round(tlBox.y + 40);
+  // O mais alto possível dentro da linha do tempo (a régua): numa tela pequena (a do CI no Windows é 1024×768), a
+  // janela real pode ser menor que a área da página, e a pinça simulada fora dela é recusada.
+  const zy = Math.round(tlBox.y + 12);
   const timeUnder = () =>
     ev(
       ({ x }) => {
