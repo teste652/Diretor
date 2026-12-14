@@ -5,7 +5,7 @@ import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice
 import { evalProp, PROPS, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
-import { type ClipMask, normalizeMask } from './mask';
+import { type ClipMask, type ClipMatte, isMaskKind, normalizeMask, normalizeMatte } from './mask';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { normalizeSpeed } from './speed';
 import { normalizeTextFx, type TextFx } from './textFx';
@@ -197,8 +197,10 @@ export interface Layer3DFields {
   threeD?: boolean;
   /** Segue outra camada 3D (ou uma câmera): a posição, o giro e o tamanho dela somam aos desta. */
   parentId?: string;
-  /** Máscara (src/core/mask.ts): a forma e o inverter; os números são as propriedades mask* do clipe. */
+  /** Máscaras (src/core/mask.ts): a forma, os pontos e o inverter; os números são as propriedades mask* do clipe. */
   mask?: ClipMask;
+  /** Recorte por outra camada (track matte): a outra some da imagem e vira o molde desta. */
+  matte?: ClipMatte;
 }
 
 export interface VideoClip extends MediaClipBase, Layer3DFields {
@@ -794,6 +796,7 @@ export function parseProject(json: unknown): Project {
   dropOrphanTransitions(project);
   // Seguir só vale para uma camada 3D (ou câmera) que existe, sem voltas: o resto solta.
   dropBrokenParents(project);
+  dropBrokenMattes(project);
   return project;
 }
 
@@ -847,8 +850,14 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   const base = { id: c.id, trackId: track.id, name: str(c.name, ''), start, duration, props };
   // Tela Motion 3D: camada no espaço 3D e a camada que ela segue (conferida depois, com todos os clipes lidos). E a máscara.
   const mask = isLayer3DKind(kind) ? normalizeMask(c.mask) : null;
+  const matte = isLayer3DKind(kind) ? normalizeMatte(c.matte) : null;
   const l3d = isLayer3DKind(kind)
-    ? { ...(c.threeD === true ? { threeD: true } : {}), ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}), ...(mask ? { mask } : {}) }
+    ? {
+        ...(c.threeD === true ? { threeD: true } : {}),
+        ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}),
+        ...(mask ? { mask } : {}),
+        ...(matte ? { matte } : {}),
+      }
     : {};
   if (kind === 'camera') return { ...base, kind, ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}) } satisfies CameraClip;
   if (kind === 'image') {
@@ -961,6 +970,33 @@ export function dropBrokenParents(p: Project): number {
     const par = p.clips.find((x) => x.id === f.parentId);
     if (!par || par.id === c.id || !(par.kind === 'camera' || isLayer3DKind(par.kind)) || parentLoops(p, c, f.parentId)) {
       delete f.parentId;
+      n++;
+    }
+  }
+  return n;
+}
+
+/**
+ * Tira o recorte por outra camada que não vale mais: o molde saiu do projeto, é a própria camada, não pode recortar,
+ * ou também tem recorte (molde de molde não vale: o mais antigo fica). Muda `p`. Devolve quantos saíram.
+ */
+export function dropBrokenMattes(p: Project): number {
+  let n = 0;
+  for (const c of p.clips) {
+    const f = c as Layer3DFields;
+    if (!f.matte) continue;
+    const src = p.clips.find((x) => x.id === f.matte!.clipId);
+    if (!src || src.id === c.id || !isMaskKind(src.kind) || !isMaskKind(c.kind)) {
+      delete f.matte;
+      n++;
+    }
+  }
+  // Um molde não tem recorte: quem é molde de alguém perde o próprio.
+  const sources = new Set(p.clips.map((c) => (c as Layer3DFields).matte?.clipId).filter(Boolean));
+  for (const c of p.clips) {
+    const f = c as Layer3DFields;
+    if (f.matte && sources.has(c.id)) {
+      delete f.matte;
       n++;
     }
   }

@@ -4451,6 +4451,124 @@ const mkReveal = await ev(() => {
 });
 check('a animação Revelar → da galeria da máscara vira pontos editáveis', mkReveal.w?.length === 2 && mkReveal.w[0][1] === 0 && mkReveal.w[0][2] === 'mascara-entrada', JSON.stringify(mkReveal));
 
+// Máscara por pontos: Desenhar por pontos e 4 cliques na prévia (como nos cantos da tela de uma TV); clicar no primeiro fecha.
+await page.click('[data-testid=mask-remove]').catch(() => undefined);
+await ev(() => window.__diretor.playback.seek(1));
+await settled();
+await page.click('[data-testid=mask-draw-new]').catch(() => undefined);
+const mpCanvas = await page.locator('[data-testid=preview-canvas]').boundingBox();
+const mpAt = (fx, fy) => [mpCanvas.x + mpCanvas.width * fx, mpCanvas.y + mpCanvas.height * fy];
+const mpClicks = [[0.3, 0.3], [0.75, 0.25], [0.7, 0.7], [0.25, 0.75]];
+const mpCatcher = await page.waitForSelector('[data-testid=mask-draw]', { timeout: 3000 }).then(() => true).catch(() => false);
+for (const [fx, fy] of [...mpClicks, mpClicks[0]]) {
+  const [x, y] = mpAt(fx, fy);
+  await page.mouse.click(x, y);
+  await page.waitForTimeout(60);
+}
+await settled();
+const mpInk = () =>
+  ev(() => {
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const t = document.createElement('canvas');
+    t.width = 64;
+    t.height = 36;
+    const g = t.getContext('2d');
+    g.drawImage(c, 0, 0, 64, 36);
+    const px = (x, y) => Array.from(g.getImageData(x, y, 1, 1).data.slice(0, 3)).reduce((a, b) => a + b, 0);
+    return { mid: px(32, 18), corner: px(3, 3), right: px(61, 18) };
+  });
+const mpDrawn = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'mk1');
+  return { mask: c.mask, label: s.past.at(-1)?.label, handles: document.querySelectorAll('[data-testid^=mask-point-]').length, drawing: !!document.querySelector('[data-testid=mask-draw]') };
+});
+const mpInk1 = await mpInk();
+await shot('mascara-2-por-pontos');
+// Os pontos ficam em % do quadro a partir do centro: onde o clique caiu.
+const mpErr = mpDrawn.mask?.points?.length === 4 ? Math.max(...mpDrawn.mask.points.map((q, i) => Math.max(Math.abs(q.x - (mpClicks[i][0] - 0.5) * 100), Math.abs(q.y - (mpClicks[i][1] - 0.5) * 100)))) : 99;
+check(
+  'Desenhar por pontos: 4 cliques na prévia viram a máscara (fora dela fica preto) e os pontos ganham alças',
+  mpCatcher && mpDrawn.mask?.shape === 'path' && mpErr < 1.5 && mpDrawn.label === 'Máscara por pontos' && mpDrawn.handles === 4 && !mpDrawn.drawing && mpInk1.mid > 60 && mpInk1.corner < 20 && mpInk1.right < 20,
+  `erro ${mpErr.toFixed(2)} · ${JSON.stringify({ ...mpDrawn, mpInk1 })}`,
+);
+// Arrastar um ponto mexe só nele (um passo de desfazer).
+const mpPoint = await page.locator('[data-testid=mask-point-1]').boundingBox();
+if (mpPoint) {
+  await page.mouse.move(mpPoint.x + mpPoint.width / 2, mpPoint.y + mpPoint.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(mpPoint.x + mpPoint.width / 2 + 20, mpPoint.y + mpPoint.height / 2 + 10, { steps: 4 });
+  await page.mouse.move(mpPoint.x + mpPoint.width / 2 + 40, mpPoint.y + mpPoint.height / 2 + 20, { steps: 4 });
+  await page.mouse.up();
+}
+const mpDragged = await ev(() => {
+  const s = window.__diretor.session;
+  const pts = s.view.clips.find((x) => x.id === 'mk1').mask?.points ?? [];
+  return { p0: pts[0], p1: pts[1], label: s.past.at(-1)?.label };
+});
+check('arrastar um ponto da máscara na prévia mexe só nele', !!mpPoint && mpDragged.p1?.x > 28 && mpDragged.p0?.x === -20 && mpDragged.label === 'Mover ponto da máscara', JSON.stringify(mpDragged));
+// + Círculo subtraindo: um furo no meio da forma, igual na placa de vídeo.
+await page.click('[data-testid=mask-add-ellipse]').catch(() => undefined);
+await page.click('[data-testid=mask-mode-subtract]').catch(() => undefined);
+await settled();
+const mpTwo = await ev(() => ({ more: window.__diretor.session.view.clips.find((x) => x.id === 'mk1').mask?.more, chips: document.querySelectorAll('[data-testid^=mask-item-]').length }));
+const mpInk2 = await mpInk();
+const mpBoth = await ev(() => window.__diretor.compareCompositors(1));
+let mpDb = 99;
+if (mpBoth) {
+  const glPng = join(out, 'mascaras-compositor-placa.png');
+  const cpuPng = join(out, 'mascaras-compositor-canvas.png');
+  writeFileSync(glPng, Buffer.from(mpBoth.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(mpBoth.cpu.split(',')[1], 'base64'));
+  mpDb = psnr(glPng, cpuPng);
+}
+await shot('mascara-3-furo-subtraindo');
+check(
+  'segunda máscara: + Círculo com Subtrair faz um furo no meio da forma (a placa de vídeo recorta igual)',
+  mpTwo.more?.[0]?.shape === 'ellipse' && mpTwo.more[0].mode === 'subtract' && mpTwo.chips === 2 && mpInk2.mid < 20 && mpDb > 33,
+  `${mpDb.toFixed(1)} dB · ${JSON.stringify({ ...mpTwo, mpInk2 })}`,
+);
+// Recorte por outra camada: uma forma redonda por cima vira o molde (some) e o vídeo só aparece dentro dela.
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch([{ op: 'setMask', clipId: 'mk1', remove: true }, { op: 'addClip', clip: { kind: 'shape', id: 'mk-molde', start: 0, duration: 3, shape: { type: 'ellipse', width: 200, height: 200, color: '#ffffff' } } }]);
+  s.setSelection({ clipIds: ['mk1'] });
+});
+await settled();
+await page.selectOption('[data-testid=matte-source]', 'mk-molde', { timeout: 5000 }).catch(() => undefined);
+await settled();
+const mtSet = await ev(() => {
+  const s = window.__diretor.session;
+  return { matte: s.view.clips.find((x) => x.id === 'mk1').matte, label: s.past.at(-1)?.label };
+});
+const mtInk = await mpInk();
+const mtBoth = await ev(() => window.__diretor.compareCompositors(1));
+let mtDb = 99;
+if (mtBoth) {
+  const glPng = join(out, 'recorte-compositor-placa.png');
+  const cpuPng = join(out, 'recorte-compositor-canvas.png');
+  writeFileSync(glPng, Buffer.from(mtBoth.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(mtBoth.cpu.split(',')[1], 'base64'));
+  mtDb = psnr(glPng, cpuPng);
+}
+await shot('mascara-4-recorte-por-outra-camada');
+// No meio, o vídeo (e não o branco da forma); fora do círculo, preto.
+check(
+  'Recorte por outra camada: a forma vira o molde, some, e o vídeo só aparece dentro dela (igual na placa de vídeo)',
+  mtSet.matte?.clipId === 'mk-molde' && mtSet.matte.mode === 'alpha' && mtSet.label === 'Recorte por outra camada' && mtInk.mid > 60 && mtInk.mid < 600 && mtInk.corner < 20 && mtDb > 33,
+  `${mtDb.toFixed(1)} dB · ${JSON.stringify({ ...mtSet, mtInk })}`,
+);
+await page.click('[data-testid=matte-invert]').catch(() => undefined);
+await settled();
+const mtInv = await mpInk();
+await ev(() => window.__diretor.session.setSelection({ clipIds: ['mk-molde'] }));
+const mtNote = await page.locator('[data-testid=matte-source-note]').textContent({ timeout: 3000 }).catch(() => '');
+check('Inverter mostra o de fora do molde, e o painel do molde diz de quem ele é molde', mtInv.mid < 20 && mtInv.corner > 60 && /molde/.test(mtNote ?? ''), JSON.stringify({ mtInv, mtNote }));
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch([{ op: 'removeClip', clipId: 'mk-molde' }]);
+  s.setSelection({ clipIds: ['mk1'] });
+});
+
 // ---- Rastrear: a máscara em volta do quadrado no segundo 1; o botão segue ele pelo clipe todo.
 const pct = (t) => ({ maskX: ((sq(t).x / 640 - 0.5) * 100).toFixed(2), maskY: ((sq(t).y / 360 - 0.5) * 100).toFixed(2) });
 await ev(() => window.__diretor.session.dispatch([{ op: 'setMask', clipId: 'mk1', remove: true }]));

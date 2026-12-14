@@ -48,6 +48,7 @@ import {
   SHAPE_TYPES,
   SOLID_BEVEL_MAX,
   SOLID_DEPTH_MAX,
+  dropBrokenMattes,
   dropBrokenParents,
   isLayer3DKind,
   is3D,
@@ -97,7 +98,39 @@ import { clipsSpan, freshKeyframeIds, withEffects } from './clipboard';
 import { COLOR_PROPS, isColorProp } from './color/grade';
 import { isBuiltinLook, LOOKS } from './color/looks';
 import { latticeOk } from './color/cube';
-import { type ClipMask, isMaskKind, isMaskProp, MASK_PROPS, MASK_SHAPES, MASK_TEMPLATES, type MaskProp, type MaskShape } from './mask';
+import {
+  type ClipMask,
+  type ClipMatte,
+  fromMaskItems,
+  genericMaskProp,
+  isMaskKind,
+  isMaskProp,
+  MASK_KEYS,
+  MASK_MODES,
+  MASK_PROPS,
+  MASK_SHAPES,
+  MASK_TEMPLATES,
+  type MaskItem,
+  maskCount,
+  maskIndexOfProp,
+  maskItems,
+  type MaskMode,
+  type MaskPoint,
+  type MaskProp,
+  maskPropName,
+  maskPropsOf,
+  type MaskShape,
+  matteSources,
+  MATTE_MODES,
+  type MatteMode,
+  MAX_MASK_POINTS,
+  MAX_MASKS,
+  MIN_MASK_POINTS,
+  normalizeMask,
+  normalizeMatte,
+  pointsForShape,
+  readMaskPoint,
+} from './mask';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { type FollowTarget, followOps, trackStore } from './tracking';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, retimeKeyframes, sameGroup } from './keyframes';
@@ -151,8 +184,10 @@ export type ClipChanges = {
   behind?: boolean;
   /** Título e legenda: efeitos de texto por lugar (in, loop, out, look); null num lugar tira, null no todo tira tudo. */
   textFx?: TextFxPatch | null;
-  /** Máscara: a forma e o inverter (null tira a máscara e os números dela). */
+  /** Máscaras: a forma, os pontos, o inverter e as outras (`more`); null tira as máscaras e os números delas. */
   mask?: Partial<ClipMask> | null;
+  /** Recorte por outra camada (null tira). */
+  matte?: ClipMatte | null;
   /** Legenda: as palavras destacadas (posição no texto, a partir de 0); [] tira. */
   emphasis?: number[];
   /** Legenda: o emoji em cima ("" tira). */
@@ -352,6 +387,8 @@ export type NewClipSpec = {
   shape?: Partial<ShapeSpec>;
   /** Máscara (vídeo, título, imagem, forma). */
   mask?: Partial<ClipMask>;
+  /** Recorte por outra camada (vídeo, título, imagem, forma). */
+  matte?: ClipMatte;
   /** Já no espaço 3D (vídeo, título, imagem, forma). */
   threeD?: boolean;
   /** Segue esta camada 3D ou câmera. */
@@ -448,7 +485,26 @@ export type Op =
    * Macro da máscara: põe (ou muda) a máscara de um clipe com a forma, o inverter, um modelo pronto (`template`) e
    * valores fixos (`set`, em % do clipe; um número com pontos de animação passa a valor fixo). `remove` tira.
    */
-  | { op: 'setMask'; clipId: string; shape?: MaskShape; invert?: boolean; template?: string; set?: Partial<Record<MaskProp, number>>; remove?: boolean }
+  | {
+      op: 'setMask';
+      clipId: string;
+      /** Qual máscara (0 = a 1ª; o número de máscaras que o clipe tem = uma nova). Sem: a 1ª. */
+      index?: number;
+      shape?: MaskShape;
+      invert?: boolean;
+      /** Da 2ª máscara em diante: soma, tira ou cruza com as de antes. */
+      mode?: MaskMode;
+      /** Máscara por pontos: os pontos em % da caixa, a partir do meio ({x, y, smooth?} ou [x, y]). */
+      points?: (MaskPoint | [number, number] | [number, number, boolean])[];
+      template?: string;
+      set?: Partial<Record<MaskProp, number>>;
+      remove?: boolean;
+    }
+  /**
+   * Macro do recorte por outra camada (track matte): `source` vira o molde do clipe (e some da imagem). `mode` alpha
+   * (onde a outra tem imagem) ou luma (onde ela é clara); `invert` mostra o contrário; `remove` tira.
+   */
+  | { op: 'setMatte'; clipId: string; source?: string; mode?: MatteMode; invert?: boolean; remove?: boolean }
   /**
    * Macro do rastreio: faz `target` seguir o objeto rastreado (`trackId`, de track_object ou do botão Rastrear) no
    * vídeo `clipId`: "mask" (a máscara do próprio vídeo) ou o id de um título, imagem ou forma que aparece junto. Vira
@@ -532,11 +588,13 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'behind', 'textFx'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'behind', 'textFx'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'counter', 'anchor', 'textFx'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'behind', 'textFx'];
-const MASK_KEYS = ['shape', 'invert'];
+const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'behind', 'textFx'];
+const MASK_FIELDS = ['shape', 'invert', 'points', 'more'];
+const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode'];
+const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors'];
@@ -567,7 +625,8 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setClipColor: ['clipId', 'set', 'curves', 'look', 'reset'],
   addLut: ['lut'],
   setTransition: ['clipId', 'at', 'type', 'duration', 'direction'],
-  setMask: ['clipId', 'shape', 'invert', 'template', 'set', 'remove'],
+  setMask: ['clipId', 'index', 'shape', 'invert', 'mode', 'points', 'template', 'set', 'remove'],
+  setMatte: ['clipId', 'source', 'mode', 'invert', 'remove'],
   followTrack: ['trackId', 'clipId', 'target'],
   freezeFrame: ['clipId', 'at', 'duration'],
   insertFreeze: ['clipId', 't', 'start', 'duration', 'newId'],
@@ -792,15 +851,82 @@ function validateSolid(v: unknown, push: (code: OpError['code'], m: string) => v
   if (so.side !== undefined && (!isStr(so.side) || (so.side !== '' && !COLOR_RE.test(so.side.trim())))) push('invalid_param', 'solid.side (cor da lateral) deve ser uma cor CSS ou "" (automática).');
 }
 
-/** A máscara de um clipe novo ou mudado (null tira). */
-function validateMask(kind: ClipKind, v: unknown, push: (code: OpError['code'], m: string) => void): void {
+/** Os pontos de uma máscara por pontos. */
+function validatePoints(v: unknown, where: string, push: (code: OpError['code'], m: string) => void): void {
+  if (!Array.isArray(v)) return push('invalid_param', `${where} deve ser uma lista de pontos [{"x","y","smooth"?}] (ou [x, y]), em % da caixa a partir do meio.`);
+  if (v.length < MIN_MASK_POINTS || v.length > MAX_MASK_POINTS) return push('invalid_param', `${where}: de ${MIN_MASK_POINTS} a ${MAX_MASK_POINTS} pontos.`);
+  v.forEach((pt, i) => {
+    if (!readMaskPoint(pt)) push('invalid_param', `${where}[${i}] deve ser {"x": número, "y": número, "smooth"?: true} ou [x, y].`);
+    else if (isObj(pt)) {
+      const extra = Object.keys(pt).filter((k) => !['x', 'y', 'smooth'].includes(k));
+      if (extra.length) push('invalid_param', `${where}[${i}].${extra[0]} não existe (use x, y e smooth).`);
+      if (pt.smooth !== undefined && typeof pt.smooth !== 'boolean') push('invalid_param', `${where}[${i}].smooth deve ser true ou false.`);
+    }
+  });
+}
+
+/**
+ * Uma máscara (a 1ª ou uma das outras): a forma, os pontos, o inverter e o modo. `cur`: a que já existe. `autoPoints`:
+ * a forma por pontos sem pontos vale (o setMask usa os da forma de agora).
+ */
+function validateMaskItem(
+  v: Record<string, unknown>,
+  where: string,
+  withMode: boolean,
+  cur: MaskItem | undefined,
+  push: (code: OpError['code'], m: string) => void,
+  autoPoints = false,
+): void {
+  if (v.shape !== undefined && !MASK_SHAPES.includes(v.shape as MaskShape)) push('invalid_param', `${where}shape: ${MASK_SHAPES.join(', ')}.`);
+  if (v.invert !== undefined && typeof v.invert !== 'boolean') push('invalid_param', `${where}invert deve ser true ou false.`);
+  if (v.points !== undefined) {
+    validatePoints(v.points, `${where}points`, push);
+    if ((v.shape ?? cur?.shape) !== 'path') push('invalid_param', `${where}points só vale com shape "path" (máscara por pontos).`);
+  } else if (v.shape === 'path' && !autoPoints && !(cur?.shape === 'path' && cur.points?.length)) push('invalid_param', `${where}shape "path" precisa de points (os pontos do contorno).`);
+  if (v.mode !== undefined) {
+    if (!withMode) push('invalid_param', 'mode vale da 2ª máscara em diante (a 1ª é a base).');
+    else if (!MASK_MODES.includes(v.mode as MaskMode)) push('invalid_param', `${where}mode: ${MASK_MODES.join(', ')}.`);
+  }
+}
+
+/** As máscaras de um clipe novo ou mudado (null tira). `cur`: as que já existem. */
+function validateMask(kind: ClipKind, v: unknown, push: (code: OpError['code'], m: string) => void, cur?: ClipMask): void {
   if (v === undefined || v === null) return;
   if (!isMaskKind(kind)) return push('invalid_param', 'mask (máscara) vale só para vídeo, título, imagem e forma.');
-  if (!isObj(v)) return push('invalid_param', 'mask deve ser um objeto {shape?, invert?} ou null.');
-  for (const k of Object.keys(v)) if (!MASK_KEYS.includes(k)) push('invalid_param', `mask.${k} não existe (use shape e invert; os números são as props maskX, maskY, maskW, maskH, maskRadius e maskFeather).`);
-  const m = v as Record<string, unknown>;
-  if (m.shape !== undefined && !MASK_SHAPES.includes(m.shape as MaskShape)) push('invalid_param', `mask.shape: ${MASK_SHAPES.join(' ou ')}.`);
-  if (m.invert !== undefined && typeof m.invert !== 'boolean') push('invalid_param', 'mask.invert deve ser true ou false.');
+  if (!isObj(v)) return push('invalid_param', 'mask deve ser um objeto {shape?, invert?, points?, more?} ou null.');
+  for (const k of Object.keys(v))
+    if (!MASK_FIELDS.includes(k))
+      push('invalid_param', `mask.${k} não existe (use shape, invert, points e more; os números são as props maskX, maskY, maskW, maskH, maskRadius e maskFeather).`);
+  const curItems = maskItems(cur);
+  validateMaskItem(v, 'mask.', false, curItems[0], push);
+  if (v.more !== undefined) {
+    if (!Array.isArray(v.more) || v.more.length > MAX_MASKS - 1) return push('invalid_param', `mask.more deve ser uma lista de até ${MAX_MASKS - 1} máscaras {shape, invert?, points?, mode?}.`);
+    v.more.forEach((it, i) => {
+      if (!isObj(it)) return push('invalid_param', `mask.more[${i}] deve ser um objeto {shape, invert?, points?, mode?}.`);
+      for (const k of Object.keys(it)) if (!MASK_ITEM_FIELDS.includes(k)) push('invalid_param', `mask.more[${i}].${k} não existe (use shape, invert, points e mode).`);
+      validateMaskItem(it, `mask.more[${i}].`, true, curItems[i + 1], push);
+    });
+  }
+}
+
+/** O recorte por outra camada de um clipe novo ou mudado (null tira). `c`: o clipe (num novo, o tipo e o id). */
+function validateMatte(p: Project, c: { id?: string; kind: ClipKind }, v: unknown, push: (code: OpError['code'], m: string) => void): void {
+  if (v === undefined || v === null) return;
+  if (!isMaskKind(c.kind)) return push('invalid_param', 'O recorte por outra camada vale só para vídeo, título, imagem e forma.');
+  if (!isObj(v)) return push('invalid_param', 'matte deve ser um objeto {clipId, mode?, invert?} ou null.');
+  for (const k of Object.keys(v)) if (!MATTE_FIELDS.includes(k)) push('invalid_param', `matte.${k} não existe (use clipId, mode e invert).`);
+  if (v.mode !== undefined && !MATTE_MODES.includes(v.mode as MatteMode)) push('invalid_param', `matte.mode: ${MATTE_MODES.join(' ou ')} (alpha: onde a outra camada tem imagem; luma: onde ela é clara).`);
+  if (v.invert !== undefined && typeof v.invert !== 'boolean') push('invalid_param', 'matte.invert deve ser true ou false.');
+  if (!isStr(v.clipId) || !v.clipId) return push('invalid_param', 'matte.clipId é o id da camada que recorta (vídeo, título, imagem ou forma).');
+  const src = findClip(p, v.clipId);
+  if (!src) return push('target_not_found', `Camada "${v.clipId}" não existe.`);
+  if (c.id && src.id === c.id) return push('invalid_param', 'Uma camada não recorta a si mesma: escolha outra camada como molde.');
+  if (!isMaskKind(src.kind)) return push('invalid_param', `Só vídeo, título, imagem ou forma recortam outra camada ("${src.id}" é ${src.kind}).`);
+  if ((src as Layer3DClip).matte) push('invalid_param', `A camada "${src.id}" já é recortada por outra: um molde não pode ter recorte (tire o dela antes).`);
+  if (c.id && matteSources(p).has(c.id)) {
+    const user = p.clips.find((x) => (x as Layer3DClip).matte?.clipId === c.id);
+    push('invalid_param', `Esta camada já é o molde de "${user?.id ?? '?'}": um molde não pode ter recorte.`);
+  }
 }
 
 /** threeD, parentId e solid de um clipe novo ou mudado (`c` é o clipe; num clipe novo, o tipo e o id dele). */
@@ -908,6 +1034,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       else if (tr.locked) push('locked', `A faixa "${tr.name}" está travada.`);
       validate3dFields(p, { kind: c.kind }, c, push);
       validateMask(c.kind, c.mask, push);
+      validateMatte(p, { kind: c.kind, ...(isStr(c.id) ? { id: c.id } : {}) }, c.matte, push);
       validateBehind(c.kind, c.behind, push);
       validateTextFx(c.kind, c.textFx, push);
       if (c.shape !== undefined && c.kind !== 'shape') push('invalid_param', 'shape vale só para kind "shape".');
@@ -963,7 +1090,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (e.length) break;
       const ch = o.set;
       validate3dFields(p, c, ch, push);
-      validateMask(c.kind, ch.mask, push);
+      validateMask(c.kind, ch.mask, push, (c as Layer3DClip).mask);
+      validateMatte(p, c, ch.matte, push);
       validateBehind(c.kind, ch.behind, push);
       validateTextFx(c.kind, ch.textFx, push, (c as { textFx?: TextFx }).textFx);
       if (ch.shape !== undefined) {
@@ -1144,6 +1272,9 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         }
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && d.group === 'counter' && !(c as TitleClip).counter)
           push('invalid_param', `${d.label} só vale num título com contador: mande antes {"op":"updateClip","clipId":"${c.id}","set":{"counter":{}}} (o # do texto vira o número).`);
+        const mi = maskIndexOfProp(d.name);
+        if ((o.op === 'setProperty' || o.op === 'setKeyframe') && mi > 0 && mi >= maskCount(c))
+          push('invalid_param', `${d.label} é da ${mi + 1}ª máscara, que este clipe não tem: ponha antes com {"op":"setMask","clipId":"${c.id}","index":${maskCount(c)},"shape":"rect"}.`);
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && isSpaceProp(d.name) && c.kind !== 'camera' && !(c as Layer3DClip).threeD)
           push('invalid_param', `${d.label} só vale com o 3D da camada ligado: mande antes {"op":"updateClip","clipId":"${c.id}","set":{"threeD":true}}.`);
         if (o.op === 'setProperty' || o.op === 'setKeyframe') {
@@ -1311,21 +1442,54 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('invalid_param', 'Máscara vale só para vídeo, título, imagem e forma (a legenda fica sempre inteira).');
         break;
       }
+      const items = maskItems((c as Layer3DClip).mask);
+      if (o.index !== undefined && (!Number.isInteger(o.index) || o.index < 0 || o.index >= MAX_MASKS)) {
+        push('invalid_param', `index vai de 0 a ${MAX_MASKS - 1} (0 = a 1ª máscara).`);
+        break;
+      }
+      const i = o.index ?? 0;
       if (o.remove !== undefined && o.remove !== true) push('invalid_param', 'remove deve ser true (ou omitido).');
-      if (o.remove && (o.shape !== undefined || o.invert !== undefined || o.template !== undefined || o.set !== undefined)) push('invalid_param', 'remove tira a máscara: não mande outros campos junto.');
-      if (o.remove && !(c as { mask?: ClipMask }).mask) push('target_not_found', 'Este clipe não tem máscara.');
-      validateMask(c.kind, { ...(o.shape !== undefined ? { shape: o.shape } : {}), ...(o.invert !== undefined ? { invert: o.invert } : {}) }, push);
+      if (o.remove) {
+        if (o.shape !== undefined || o.invert !== undefined || o.template !== undefined || o.set !== undefined || o.mode !== undefined || o.points !== undefined)
+          push('invalid_param', 'remove tira a máscara: não mande outros campos junto.');
+        if (!items.length) push('target_not_found', 'Este clipe não tem máscara.');
+        else if (i >= items.length) push('target_not_found', `Este clipe tem ${items.length} máscara${items.length > 1 ? 's' : ''} (index de 0 a ${items.length - 1}).`);
+        break;
+      }
+      if (i > items.length)
+        push('invalid_param', items.length ? `Este clipe tem ${items.length} máscara${items.length > 1 ? 's' : ''}: index ${items.length} põe uma nova.` : 'Ponha antes a 1ª máscara (index 0).');
+      if (o.shape !== undefined && o.points !== undefined && o.shape !== 'path') push('invalid_param', 'points só vale com shape "path" (ou sem shape).');
+      validateMaskItem({ ...(o.shape !== undefined ? { shape: o.shape } : {}), ...(o.invert !== undefined ? { invert: o.invert } : {}), ...(o.mode !== undefined ? { mode: o.mode } : {}) }, '', i > 0, items[i], push, true);
+      if (o.points !== undefined) validatePoints(o.points, 'points', push);
       if (o.template !== undefined && !MASK_TEMPLATES.some((m) => m.id === o.template)) push('invalid_param', `template: ${MASK_TEMPLATES.map((m) => m.id).join(', ')}.`);
       if (o.set !== undefined) {
         if (!isObj(o.set)) push('invalid_param', 'set deve ser um objeto {maskX?, maskY?, maskW?, maskH?, maskRadius?, maskFeather?}.');
         else
           for (const [k, v] of Object.entries(o.set)) {
             const d = propDef(k);
-            if (!isMaskProp(k) || !d) push('invalid_param', `set.${k} não existe (use ${MASK_PROPS.join(', ')}).`);
+            const gk = genericMaskProp(k);
+            if (!isMaskProp(k) || !d || !gk || (k !== gk && maskIndexOfProp(k) !== i)) push('invalid_param', `set.${k} não existe (use ${MASK_PROPS.join(', ')}; index diz qual máscara).`);
             else if (!isNum(v)) push('invalid_param', `set.${k} deve ser um número.`);
             else if (v < d.min - EPS || v > d.max + EPS) push('out_of_range', `${k} vai de ${d.min} a ${d.max}.`);
           }
       }
+      break;
+    }
+    case 'setMatte': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (o.remove !== undefined && o.remove !== true) push('invalid_param', 'remove deve ser true (ou omitido).');
+      if (o.remove) {
+        if (o.source !== undefined || o.mode !== undefined || o.invert !== undefined) push('invalid_param', 'remove tira o recorte: não mande outros campos junto.');
+        if (!(c as Layer3DClip).matte) push('target_not_found', 'Este clipe não tem recorte por outra camada.');
+        break;
+      }
+      const cur = (c as Layer3DClip).matte;
+      if (o.source === undefined && !cur) {
+        push('invalid_param', 'source é o id da camada que recorta (vídeo, título, imagem ou forma).');
+        break;
+      }
+      validateMatte(p, c, { clipId: o.source ?? cur!.clipId, ...(o.mode !== undefined ? { mode: o.mode } : {}), ...(o.invert !== undefined ? { invert: o.invert } : {}) }, push);
       break;
     }
     case 'followTrack': {
@@ -1636,6 +1800,64 @@ function speedRippleOps(p: Project, o: Extract<Op, { op: 'updateClip' }>): Op[] 
 
 const ID_PREFIX: Record<ClipKind, string> = { video: 'vid', audio: 'aud', title: 'ttl', caption: 'cap', image: 'img', shape: 'shp', camera: 'cam' };
 
+/** Um número de máscara fixo (sem os pontos de animação dele). */
+function fixedMaskValue(c: Clip, prop: string, v: number): Op[] {
+  const d = propDef(prop)!;
+  const ops: Op[] = [];
+  if (c.props[prop]?.keyframes.length) ops.push({ op: 'clearKeyframes', clipId: c.id, prop });
+  ops.push({ op: 'setProperty', clipId: c.id, prop, value: Math.min(d.max, Math.max(d.min, Math.round(v * 100) / 100)) });
+  return ops;
+}
+
+/**
+ * As primitivas do setMask: a lista de máscaras nova (updateClip) e os números de repouso da máscara mexida. Tirar
+ * uma máscara do meio passa os números (com os pontos de animação) das seguintes uma casa para trás.
+ */
+function setMaskOps(p: Project, o: Extract<Op, { op: 'setMask' }>): Op[] {
+  const c = findClip(p, o.clipId)!;
+  const items = maskItems((c as Layer3DClip).mask);
+  const i = o.index ?? 0;
+  if (o.remove) {
+    if (o.index === undefined || items.length <= 1) return [{ op: 'updateClip', clipId: c.id, set: { mask: null } }];
+    const ops: Op[] = [];
+    for (let j = i + 1; j < items.length; j++) {
+      for (const key of MASK_KEYS) {
+        const from = c.props[maskPropName(j, key)];
+        const to = maskPropName(j - 1, key);
+        if (c.props[to]?.keyframes.length) ops.push({ op: 'clearKeyframes', clipId: c.id, prop: to });
+        ops.push({ op: 'setProperty', clipId: c.id, prop: to, value: from?.value ?? propDef(to)!.default });
+        for (const kf of from?.keyframes ?? [])
+          ops.push({ op: 'setKeyframe', clipId: c.id, prop: to, t: kf.t, v: kf.v, ...(kf.ease === 'custom' && kf.curve ? { curve: kf.curve } : { ease: kf.ease }), ...(kf.group ? { group: kf.group } : {}), keyframeId: newId('kf') });
+      }
+    }
+    const rest = items.filter((_, j) => j !== i);
+    // A que vira a 1ª deixa de ter modo (ela é a base).
+    ops.push({ op: 'updateClip', clipId: c.id, set: { mask: fromMaskItems(rest) } });
+    return ops;
+  }
+  const existing = items[i] as MaskItem | undefined;
+  const tpl = o.template !== undefined ? MASK_TEMPLATES.find((m) => m.id === o.template) : undefined;
+  const given = o.points?.map(readMaskPoint).filter((x): x is MaskPoint => !!x);
+  const shape: MaskShape = given ? 'path' : (o.shape ?? tpl?.shape ?? existing?.shape ?? 'rect');
+  const invert = o.invert ?? (tpl ? tpl.invert === true : existing?.invert === true);
+  const wasPath = existing?.shape === 'path' && !!existing.points?.length;
+  // Virar máscara por pontos sem dizer os pontos: os da forma de agora (a imagem não muda).
+  const points = shape === 'path' ? (given ?? (wasPath ? existing!.points! : pointsForShape(existing?.shape ?? 'rect'))) : undefined;
+  const item: MaskItem = { shape, ...(invert ? { invert: true } : {}), ...(points ? { points } : {}), ...(i > 0 ? { mode: o.mode ?? existing?.mode ?? 'add' } : {}) };
+  const next = [...items];
+  next[i] = item;
+  const values: Partial<Record<MaskProp, number>> = {};
+  // Um modelo começa da máscara de repouso (o que ele não diz volta ao padrão); sem modelo, só muda o que veio.
+  if (tpl) for (const k of MASK_PROPS) values[k] = propDef(k)!.default;
+  else if (given && !wasPath) Object.assign(values, { maskX: 0, maskY: 0, maskW: 100, maskH: 100 });
+  else if (!existing) for (const k of ['maskW', 'maskH'] as const) values[k] = propDef(k)!.default;
+  Object.assign(values, tpl?.values(planeAspect(p, c)) ?? {});
+  for (const [k, v] of Object.entries(o.set ?? {})) values[genericMaskProp(k)!] = v;
+  const ops: Op[] = [{ op: 'updateClip', clipId: c.id, set: { mask: fromMaskItems(next) } }];
+  for (const [k, v] of Object.entries(values) as [MaskProp, number][]) ops.push(...fixedMaskValue(c, maskPropName(i, k.slice(4) as (typeof MASK_KEYS)[number]), v));
+  return ops;
+}
+
 /** Transforma macros (animate) em operações primitivas e preenche ids. */
 export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'addClip' && !o.clip.id) {
@@ -1704,25 +1926,13 @@ export function expandOp(p: Project, o: Op): Op[] {
     return [{ op: 'updateClip', clipId: o.clipId, set: { textFx: { [slot]: pick } } }];
   }
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target);
-  if (o.op === 'setMask') {
-    const c = findClip(p, o.clipId)!;
-    if (o.remove) return [{ op: 'updateClip', clipId: c.id, set: { mask: null } }];
-    const cur = (c as { mask?: ClipMask }).mask;
-    const tpl = o.template !== undefined ? MASK_TEMPLATES.find((m) => m.id === o.template) : undefined;
-    const shape = o.shape ?? tpl?.shape ?? cur?.shape ?? 'rect';
-    const invert = o.invert ?? (tpl ? tpl.invert === true : cur?.invert === true);
-    const values: Partial<Record<MaskProp, number>> = {};
-    // Um modelo começa da máscara de repouso (o que ele não diz volta ao padrão); sem modelo, só muda o que veio.
-    if (tpl) for (const k of MASK_PROPS) values[k] = propDef(k)!.default;
-    else if (!cur) for (const k of ['maskW', 'maskH'] as const) values[k] = propDef(k)!.default;
-    Object.assign(values, tpl?.values(planeAspect(p, c)) ?? {}, o.set ?? {});
-    const ops: Op[] = [{ op: 'updateClip', clipId: c.id, set: { mask: { shape, invert } } }];
-    for (const [k, v] of Object.entries(values) as [MaskProp, number][]) {
-      const d = propDef(k)!;
-      if (c.props[k]?.keyframes.length) ops.push({ op: 'clearKeyframes', clipId: c.id, prop: k });
-      ops.push({ op: 'setProperty', clipId: c.id, prop: k, value: Math.min(d.max, Math.max(d.min, Math.round(v * 100) / 100)) });
-    }
-    return ops;
+  if (o.op === 'setMask') return setMaskOps(p, o);
+  if (o.op === 'setMatte') {
+    const c = findClip(p, o.clipId) as Layer3DClip;
+    if (o.remove) return [{ op: 'updateClip', clipId: c.id, set: { matte: null } }];
+    const cur = c.matte;
+    const matte: ClipMatte = { clipId: o.source ?? cur!.clipId, mode: o.mode ?? cur?.mode ?? 'alpha', ...((o.invert ?? cur?.invert) ? { invert: true } : {}) };
+    return [{ op: 'updateClip', clipId: c.id, set: { matte } }];
   }
   if (o.op === 'freezeFrame') {
     const c = freezeTarget(p, o.at, o.clipId)!;
@@ -2066,15 +2276,17 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
   }
   if (s.mask !== undefined && isMaskKind(c.kind)) {
     const l = c as Layer3DClip;
-    if (s.mask === null) {
-      // Sem máscara, os números dela também saem (não ficam pontos de animação órfãos).
-      delete l.mask;
-      for (const k of MASK_PROPS) delete l.props[k];
-    } else {
-      const shape = s.mask.shape ?? l.mask?.shape ?? 'rect';
-      const invert = s.mask.invert ?? l.mask?.invert === true;
-      l.mask = { shape, ...(invert ? { invert: true } : {}) };
-    }
+    const merged = s.mask === null ? null : normalizeMask({ ...(l.mask ?? { shape: 'rect' }), ...s.mask });
+    if (merged) l.mask = merged;
+    else delete l.mask;
+    // Os números das máscaras que saíram também saem (não ficam pontos de animação órfãos).
+    for (let i = maskItems(merged).length; i < MAX_MASKS; i++) for (const k of maskPropsOf(i)) delete l.props[k];
+  }
+  if (s.matte !== undefined && isMaskKind(c.kind)) {
+    const l = c as Layer3DClip;
+    const m = s.matte === null ? null : normalizeMatte(s.matte);
+    if (m) l.matte = m;
+    else delete l.matte;
   }
 }
 
@@ -2119,7 +2331,8 @@ function applyPrimitive(p: Project, o: Op): void {
       const l3d = {
         ...(s.threeD ? { threeD: true } : {}),
         ...(s.parentId ? { parentId: s.parentId } : {}),
-        ...(s.mask && isMaskKind(s.kind) ? { mask: { shape: s.mask.shape ?? 'rect', ...(s.mask.invert ? { invert: true } : {}) } as ClipMask } : {}),
+        ...(s.mask && isMaskKind(s.kind) && normalizeMask(s.mask) ? { mask: normalizeMask(s.mask) as ClipMask } : {}),
+        ...(s.matte && isMaskKind(s.kind) && normalizeMatte(s.matte) ? { matte: normalizeMatte(s.matte) as ClipMatte } : {}),
       };
       const dur = () => round(s.duration ?? defaultLayerDuration(p, s.kind, base.start));
       if (s.kind === 'image') {
@@ -2592,6 +2805,8 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
   dropOrphanTransitions(p);
   // Uma camada que seguia outra que saiu do projeto passa a andar sozinha.
   dropBrokenParents(p);
+  // O recorte por uma camada que saiu do projeto (ou que não vale mais) sai junto.
+  dropBrokenMattes(p);
   return { project: p, applied };
 }
 
@@ -2680,9 +2895,12 @@ export function describeOp(o: Op): string {
     case 'followTrack':
       return o.target === 'mask' ? 'Máscara seguindo o objeto' : 'Camada seguindo o objeto';
     case 'setMask':
-      if (o.remove) return 'Tirar a máscara';
+      if (o.remove) return o.index ? `Tirar a máscara ${o.index + 1}` : 'Tirar a máscara';
       if (o.template) return `Máscara: ${MASK_TEMPLATES.find((m) => m.id === o.template)?.label ?? o.template}`;
-      return 'Máscara';
+      if (o.points) return 'Máscara por pontos';
+      return o.index ? `Máscara ${o.index + 1}` : 'Máscara';
+    case 'setMatte':
+      return o.remove ? 'Tirar o recorte' : 'Recorte por outra camada';
     case 'freezeFrame':
     case 'insertFreeze':
       return 'Congelar quadro';

@@ -137,6 +137,22 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .mask-overlay .mask-handle { fill: #ffd166; stroke: #1a1d22; stroke-width: 1.5; pointer-events: all; }
 .mask-overlay .mask-handle.nw, .mask-overlay .mask-handle.se { cursor: nwse-resize; }
 .mask-overlay .mask-handle.ne, .mask-overlay .mask-handle.sw { cursor: nesw-resize; }
+/* Várias máscaras: as outras mais apagadas (clicar escolhe); a que tira em vermelho, a que cruza em azul. */
+.mask-overlay .mask-shape.other { stroke-opacity: 0.6; stroke-dasharray: 3 4; }
+.mask-overlay.editing .mask-shape.other { fill: transparent; cursor: pointer; }
+.mask-overlay .mask-shape.subtract { stroke: #ff8a80; }
+.mask-overlay .mask-shape.intersect { stroke: #80d8ff; }
+.mask-overlay.drawing .mask-shape { pointer-events: none; }
+/* Pontos da máscara por pontos: vazado = canto, cheio = curva. */
+.mask-overlay .mask-point { fill: #1a1d22; stroke: #ffd166; stroke-width: 2; pointer-events: all; cursor: move; }
+.mask-overlay .mask-point.smooth { fill: #ffd166; stroke: #1a1d22; }
+.mask-overlay .mask-point.close { stroke: #7cff9b; }
+.mask-overlay .mask-draw-catcher { fill: transparent; pointer-events: all; cursor: crosshair; }
+.mask-overlay .mask-drawn polyline { fill: none; stroke: #ffd166; stroke-width: 1.5; stroke-dasharray: 5 4; }
+.mask-overlay .mask-drawn * { pointer-events: none; }
+.mask-draw-hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 10px; border-radius: 6px; background: rgba(16, 18, 22, 0.92); color: #f2f4f7; font-size: 12px; line-height: 1.35; text-align: center; pointer-events: none; z-index: 3; }
+.mask-list { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.mask-list .btn small { opacity: 0.75; }
 .mask-tile canvas { aspect-ratio: 16 / 9; }
 .draft-flag { position: absolute; top: 12px; left: 12px; display: flex; align-items: center; gap: 6px; }
 /* Antes/Depois por cima do vídeo: fundo opaco, para o texto não sumir num quadro claro. */

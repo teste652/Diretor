@@ -13,14 +13,21 @@
 //   fosco, brilho ou metal e uma luz de estúdio (RoomEnvironment);
 // - forma plana: a forma na cor exata, sem luz.
 //
+// Máscaras (src/core/mask.ts): no vídeo e na imagem a textura já vem recortada
+// (render.ts); no título plano e na forma plana com máscara, a imagem dela sai
+// recortada daqui; no volume (texto e forma 3D), o shader corta pela imagem da
+// máscara no plano da camada. O recorte por outra camada vem pronto como uma
+// imagem do quadro inteiro e o shader de cada camada o lê no pixel da tela.
+//
 // Com a câmera padrão e sem giro nem Z, cada camada cai nos mesmos pixels da tela
 // Editar: ligar o 3D não muda a imagem.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { bleedColors, type Loop, sideWalls, traceAlpha } from '../core/alphaOutline';
 import type { ImageClip, Layer3DClip, Material3D, ShapeClip, Solid3D, TitleClip, VideoClip } from '../core/model';
-import { drawText, imageFit, layoutText, type VideoFrame, videoFit } from '../core/render';
-import { type Camera3D, project, type Scene3D, apply } from '../core/scene3d';
+import { type MaskSet, masksAt } from '../core/mask';
+import { drawText, imageFit, layoutText, maskImage, paintShape, shapeBleed, type VideoFrame, videoFit } from '../core/render';
+import { type Camera3D, type Node3D, project, type Scene3D, apply } from '../core/scene3d';
 import { textShapes } from './fonts3d';
 import { fontsVersion } from './fonts';
 
@@ -43,6 +50,74 @@ export interface View3D {
   /** Fundo opaco (as vistas de fora não têm o resto do projeto atrás). */
   background?: number;
 }
+
+/** Os números do shader de máscara e recorte de cada material (src: `withFx`). */
+interface Fx {
+  fxMask: { value: THREE.Texture | null };
+  fxMaskOn: { value: number };
+  fxMaskCut: { value: number };
+  /** Tamanho do plano da máscara (pixels do projeto), centrado na origem da camada. */
+  fxPlane: { value: THREE.Vector2 };
+  fxMatte: { value: THREE.Texture | null };
+  fxMatteOn: { value: number };
+  fxMatteInv: { value: number };
+  /** Tamanho da imagem desenhada (o molde do recorte é lido no pixel da tela). */
+  fxSize: { value: THREE.Vector2 };
+}
+
+const FX_VERT = 'varying vec2 vFxLocal;\n';
+const FX_FRAG = `uniform sampler2D fxMask;
+uniform float fxMaskOn;
+uniform float fxMaskCut;
+uniform vec2 fxPlane;
+uniform sampler2D fxMatte;
+uniform float fxMatteOn;
+uniform float fxMatteInv;
+uniform vec2 fxSize;
+varying vec2 vFxLocal;
+`;
+const FX_APPLY = `#include <opaque_fragment>
+  {
+    float fxA = 1.0;
+    if (fxMaskOn > 0.5) {
+      vec2 fxUv = vFxLocal / fxPlane + 0.5;
+      float fxM = (fxUv.x >= 0.0 && fxUv.x <= 1.0 && fxUv.y >= 0.0 && fxUv.y <= 1.0) ? texture2D(fxMask, fxUv).a : 0.0;
+      fxA = fxMaskCut > 0.5 ? 1.0 - fxM : fxM;
+    }
+    if (fxMatteOn > 0.5) {
+      float fxT = texture2D(fxMatte, gl_FragCoord.xy / fxSize).a;
+      fxA *= fxMatteInv > 0.5 ? 1.0 - fxT : fxT;
+    }
+    if (fxA < 0.004) discard;
+    gl_FragColor.a *= fxA;
+  }`;
+
+/**
+ * O material com o recorte: a máscara no plano da própria camada (o volume) e o molde de outra camada no pixel da tela.
+ * Desligados, o shader não muda nada.
+ */
+function withFx<M extends THREE.Material>(m: M): M {
+  const fx: Fx = {
+    fxMask: { value: null },
+    fxMaskOn: { value: 0 },
+    fxMaskCut: { value: 0 },
+    fxPlane: { value: new THREE.Vector2(1, 1) },
+    fxMatte: { value: null },
+    fxMatteOn: { value: 0 },
+    fxMatteInv: { value: 0 },
+    fxSize: { value: new THREE.Vector2(1, 1) },
+  };
+  m.userData.fx = fx;
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, fx);
+    shader.vertexShader = FX_VERT + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFxLocal = position.xy;');
+    shader.fragmentShader = FX_FRAG + shader.fragmentShader.replace('#include <opaque_fragment>', FX_APPLY);
+  };
+  m.customProgramCacheKey = () => 'diretor-fx';
+  return m;
+}
+
+const fxOf = (m: THREE.Material): Fx | undefined => m.userData.fx as Fx | undefined;
 
 /** O contorno da parte visível de uma imagem e a cor da beirada espalhada (a textura da lateral). */
 interface Outline {
@@ -75,6 +150,11 @@ interface Entry {
   texH?: number;
   sprite: OffscreenCanvas | null;
   used: number;
+  /** A máscara do volume (texto e forma 3D) e a chave da imagem dela. */
+  maskTex?: THREE.Texture;
+  maskKey?: string;
+  /** O molde do recorte por outra camada. */
+  matteTex?: THREE.Texture;
 }
 
 const MAX_ENTRIES = 48;
@@ -209,6 +289,8 @@ class Scene3DPass {
     }
     this.setBody(e, null);
     e.tex?.dispose();
+    e.maskTex?.dispose();
+    e.matteTex?.dispose();
   }
 
   /** Troca o volume da imagem (null tira), liberando o antigo. */
@@ -268,7 +350,7 @@ class Scene3DPass {
       // A lateral: a cor escolhida, ou a da beirada da imagem um pouco mais escura (como a do texto 3D).
       const mat = solid.side ? this.lit(new THREE.Color(solid.side), solid.material) : this.lit(new THREE.Color(1, 1, 1).multiplyScalar(sideShade(solid.material)), solid.material, sideTex);
       const walls = new THREE.Mesh(geo, mat);
-      const back = new THREE.Mesh(this.plane, new THREE.MeshBasicMaterial({ map: e.tex, side: THREE.BackSide, transparent: true }));
+      const back = new THREE.Mesh(this.plane, withFx(new THREE.MeshBasicMaterial({ map: e.tex, side: THREE.BackSide, transparent: true })));
       b = { key, walls, back, sideTex, outline };
       this.setBody(e, b);
     }
@@ -325,7 +407,7 @@ class Scene3DPass {
       e.tex = tex;
       e.texW = size.w;
       e.texH = size.h;
-      const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, transparent: true });
+      const mat = withFx(new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, transparent: true }));
       this.setMesh(e, new THREE.Mesh(this.plane, mat), key);
     }
     const tex = e.tex!;
@@ -346,7 +428,12 @@ class Scene3DPass {
     const w = Math.max(1, Math.ceil(bw * q));
     const h = Math.max(1, Math.ceil(bh * q));
     if (w > 8192 || h > 8192) return null;
-    const key = JSON.stringify(['t', L.lines, s, q, k, scene.width, fontsVersion(), L.fx?.key ?? null]);
+    // A máscara do título: no plano dele (a caixa do texto, como na tela Editar), no meio da imagem.
+    const set = masksAt(c, scene.time);
+    const pw = L.width + s.fontSize * 0.9;
+    const ph = L.height + s.fontSize * 0.4;
+    const m = set ? maskImage(set, pw, ph, q) : null;
+    const key = JSON.stringify(['t', L.lines, s, q, k, scene.width, fontsVersion(), L.fx?.key ?? null, m?.key ?? '', set?.cut ?? false]);
     if (e.key === key && e.mesh) {
       e.mesh.scale.set(w / q, h / q, 1);
       return e.mesh;
@@ -360,7 +447,33 @@ class Scene3DPass {
     // No 3D o giro vem da matriz da camada: a imagem do texto sai sem giro.
     // No 3D não há o que está atrás do texto: o vazado sai como texto comum (sem o quadro).
     drawText(g, c, { ...L, cx: bw / 2, cy: bh / 2, scale: 1, opacity: 1, turn: 0, frame: undefined }, k);
+    if (set) cutSprite(g, set, m, (bw - pw) / 2, (bh - ph) / 2, pw, ph);
     // A imagem é um canvas guardado: troca a chave antes de subir (o plano é refeito com a textura nova).
+    e.key = '';
+    return this.texturedPlane(e, key, cv, w / q, h / q);
+  }
+
+  /** Forma plana com máscara: a imagem da forma (com degradê, contorno e desfoque) recortada, num plano. */
+  private shapeSprite(e: Entry, c: ShapeClip, set: MaskSet, q: number): THREE.Mesh | null {
+    const sw = c.shape.width;
+    const sh = c.shape.height;
+    const pad = 2 + Math.ceil(shapeBleed(c) * q);
+    const w = Math.max(1, Math.ceil(sw * q) + pad * 2);
+    const h = Math.max(1, Math.ceil(sh * q) + pad * 2);
+    if (w > 8192 || h > 8192) return null;
+    const m = maskImage(set, sw, sh, q);
+    const key = JSON.stringify(['sm', c.shape, q, m?.key ?? '', set.cut]);
+    if (e.key === key && e.mesh) return e.mesh;
+    const cv = e.sprite && e.sprite.width === w && e.sprite.height === h ? e.sprite : new OffscreenCanvas(w, h);
+    e.sprite = cv;
+    const g = cv.getContext('2d')!;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, w, h);
+    paintShape(g, c, pad, pad, sw * q, sh * q);
+    g.setTransform(q, 0, 0, q, 0, 0);
+    cutSprite(g, set, m, pad / q, pad / q, sw, sh);
+    g.setTransform(1, 0, 0, 1, 0, 0);
     e.key = '';
     return this.texturedPlane(e, key, cv, w / q, h / q);
   }
@@ -368,9 +481,11 @@ class Scene3DPass {
   /** Material com luz (fosco, brilho ou metal) na cor `c`, com a textura `map` (multiplicada pela cor). */
   private lit(c: THREE.Color, material: Material3D, map: THREE.Texture | null = null): THREE.Material {
     const m = MATERIAL[material];
-    return m.clearcoat
-      ? new THREE.MeshPhysicalMaterial({ color: c, map, roughness: m.roughness, metalness: m.metalness, clearcoat: m.clearcoat, clearcoatRoughness: 0.12 })
-      : new THREE.MeshStandardMaterial({ color: c, map, roughness: m.roughness, metalness: m.metalness });
+    return withFx(
+      m.clearcoat
+        ? new THREE.MeshPhysicalMaterial({ color: c, map, roughness: m.roughness, metalness: m.metalness, clearcoat: m.clearcoat, clearcoatRoughness: 0.12 })
+        : new THREE.MeshStandardMaterial({ color: c, map, roughness: m.roughness, metalness: m.metalness }),
+    );
   }
 
   /** [frente, lateral] de um texto ou forma com volume: a lateral na cor escolhida ou na da frente, mais escura. */
@@ -447,8 +562,10 @@ class Scene3DPass {
       const solid = c.solid && c.solid.depth > 0 ? c.solid : null;
       const key = JSON.stringify(['s', c.shape, solid]);
       if (solid) return this.extrude(e, key, [this.shapeOutline(c)], solid, c.shape.color, Math.min(c.shape.width, c.shape.height) / 4);
+      const set = masksAt(c, scene.time);
+      if (set) return this.shapeSprite(e, c, set, spriteScale(Math.max(0.05, layerMag(world, scene) * k)));
       if (e.mesh && e.key === key) return e.mesh;
-      const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(c.shape.color), side: THREE.DoubleSide, transparent: true });
+      const mat = withFx(new THREE.MeshBasicMaterial({ color: new THREE.Color(c.shape.color), side: THREE.DoubleSide, transparent: true }));
       const mesh = new THREE.Mesh(new THREE.ShapeGeometry(this.shapeOutline(c), 32), mat);
       this.setMesh(e, mesh, key);
       return mesh;
@@ -463,10 +580,62 @@ class Scene3DPass {
       if (ts) return this.extrude(e, key, ts.shapes, solid, c.style.color, c.style.fontSize * 0.05);
     }
     // Escala da imagem do texto: o tamanho em que ele aparece na tela (com a distância da câmera), sem borrar.
-    const sx = Math.hypot(world[0], world[1], world[2]);
-    const o = project(scene.camera, scene.width, scene.height, apply(world, [0, 0, 0]));
-    const mag = o ? Math.min(4, Math.max(0.25, scene.camera.focal / o.depth)) : 1;
-    return this.titleSprite(e, c, scene, spriteScale(Math.max(0.05, sx * mag * k)), k);
+    return this.titleSprite(e, c, scene, spriteScale(Math.max(0.05, layerMag(world, scene) * k)), k);
+  }
+
+  /**
+   * A máscara do volume (texto e forma 3D) e o molde do recorte por outra camada nos materiais da malha. `cw`×`ch`:
+   * o tamanho da imagem desenhada. Devolve se algum dos dois está ligado (o material precisa ser transparente).
+   */
+  private setFx(e: Entry, meshes: THREE.Mesh[], n: Node3D, scene: Scene3D, k: number, cw: number, ch: number, view: View3D | undefined): boolean {
+    const c = n.clip;
+    const mesh = meshes[0];
+    // Vídeo, imagem, título plano e forma plana já vêm recortados na imagem: só o volume usa a máscara do shader.
+    const solid = (c.kind === 'title' || c.kind === 'shape') && !!c.solid && c.solid.depth > 0 && !(mesh.material instanceof THREE.MeshBasicMaterial);
+    let maskOn = false;
+    let plane: [number, number] = [1, 1];
+    let cut = false;
+    if (solid) {
+      const set = masksAt(c, scene.time);
+      if (set) {
+        if (c.kind === 'shape') plane = [c.shape.width, c.shape.height];
+        else {
+          const L = layoutText(this.measure, sceneProject(scene), c, scene.time);
+          plane = [L.width + c.style.fontSize * 0.9, L.height + c.style.fontSize * 0.4];
+        }
+        const m = maskImage(set, plane[0], plane[1], Math.min(2, Math.max(0.25, k)));
+        if (m) {
+          const tex = (e.maskTex ??= newCanvasTexture());
+          if (e.maskKey !== m.key) {
+            tex.image = m.image as never;
+            tex.needsUpdate = true;
+            e.maskKey = m.key;
+          }
+          maskOn = true;
+          cut = set.cut;
+        }
+      }
+    }
+    // O molde vale na câmera da cena (nas vistas de edição da tela Motion 3D, a camada aparece inteira).
+    const matte = !view ? n.matte : undefined;
+    if (matte) {
+      const tex = (e.matteTex ??= newCanvasTexture());
+      tex.image = matte.image as never;
+      tex.needsUpdate = true;
+    }
+    for (const m of meshes.flatMap((part) => [part.material].flat())) {
+      const fx = fxOf(m);
+      if (!fx) continue;
+      fx.fxMaskOn.value = maskOn ? 1 : 0;
+      fx.fxMask.value = maskOn ? e.maskTex! : null;
+      fx.fxMaskCut.value = cut ? 1 : 0;
+      fx.fxPlane.value.set(plane[0], plane[1]);
+      fx.fxMatteOn.value = matte ? 1 : 0;
+      fx.fxMatte.value = matte ? e.matteTex! : null;
+      fx.fxMatteInv.value = matte?.invert ? 1 : 0;
+      fx.fxSize.value.set(cw, ch);
+    }
+    return maskOn || !!matte;
   }
 
   private setCamera(cam: Camera3D, aspect: number, orthoHeight?: number): THREE.Camera {
@@ -557,6 +726,7 @@ class Scene3DPass {
         e.group.matrixWorldNeedsUpdate = true;
         e.group.visible = true;
         const meshes = e.body ? [mesh, e.body.walls, e.body.back] : [mesh];
+        const fx = this.setFx(e, meshes, n, scene, k, width, height, view);
         if (e.body) {
           // Virando de lado, a frente e o verso escurecem um pouco (de frente, ficam exatamente como a imagem plana).
           const shade = 1 - FACE_SHADE * (1 - facing(n.world, cam.world));
@@ -568,7 +738,7 @@ class Scene3DPass {
           m.opacity = n.opacity;
           const basic = m instanceof THREE.MeshBasicMaterial;
           // Plano com textura ou forma plana: transparente (bordas do texto, opacidade); volume: só com opacidade.
-          m.transparent = basic || n.opacity < 1;
+          m.transparent = basic || n.opacity < 1 || fx;
           m.depthWrite = !basic || n.opacity >= 1;
           // Camadas no mesmo plano: a de cima ganha (sem piscar entre as duas).
           m.polygonOffset = true;
@@ -610,6 +780,35 @@ function sourceSize(img: TexImageSource | OffscreenCanvas): { w: number; h: numb
   if (typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement) return { w: img.naturalWidth, h: img.naturalHeight };
   const o = img as { width: number; height: number };
   return { w: o.width, h: o.height };
+}
+
+/** Uma textura para um canvas que muda (sem mipmaps, como as outras imagens daqui). */
+function newCanvasTexture(): THREE.Texture {
+  const tex = new THREE.Texture();
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
+/**
+ * Recorta a imagem de uma camada (no contexto `g`, na escala do projeto) pelas máscaras dela: a imagem das máscaras vai
+ * sobre o plano (`x`, `y`, `pw`×`ph`). Sem imagem (sem canvas), a camada some como num plano ainda sem quadro.
+ */
+function cutSprite(g: OffscreenCanvasRenderingContext2D, set: MaskSet, m: { image: OffscreenCanvas } | null, x: number, y: number, pw: number, ph: number): void {
+  if (!m) return;
+  g.save();
+  g.globalCompositeOperation = set.cut ? 'destination-out' : 'destination-in';
+  g.drawImage(m.image, x, y, pw, ph);
+  g.restore();
+  g.globalCompositeOperation = 'source-over';
+}
+
+/** Quanto a camada aparece aumentada na tela: o tamanho dela vezes o da distância da câmera. */
+function layerMag(world: number[], scene: Scene3D): number {
+  const sx = Math.hypot(world[0], world[1], world[2]);
+  const o = project(scene.camera, scene.width, scene.height, apply(world, [0, 0, 0]));
+  return sx * (o ? Math.min(4, Math.max(0.25, scene.camera.focal / o.depth)) : 1);
 }
 
 /** O projeto da cena (o layoutText precisa do tamanho do quadro e das propriedades do clipe). */

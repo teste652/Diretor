@@ -1,77 +1,466 @@
-// Máscara de um clipe (vídeo, título, imagem ou forma): um retângulo de cantos arredondados ou uma elipse que
-// recorta a camada, com a borda suave e a opção de inverter (mostrar só o que fica fora).
+// Máscaras de um clipe (vídeo, título, imagem ou forma) e o recorte por outra camada (track matte).
+//
+// Máscara: um retângulo de cantos arredondados, uma elipse ou uma forma por pontos (com cantos retos, arredondados
+// ou em curva) que recorta a camada, com a borda suave e a opção de inverter (mostrar só o que fica fora). Uma camada
+// tem até MAX_MASKS máscaras: a 1ª é a base e cada outra soma, tira ou cruza com o que veio antes (como no After
+// Effects).
 //
 // A máscara mora no espaço do próprio clipe (o "plano" da camada: o vídeo encaixado no quadro, a imagem, a forma
 // ou a caixa do texto, antes da escala animável). Assim ela anda, cresce e some junto com a camada, e um rastreio
 // feito nos quadros do vídeo vale direto (a fração do quadro do vídeo é a fração do plano).
 //
-// Os números são propriedades animáveis (esparsas, grupo 'mask'): posição e tamanho em % do plano, cantos em % do
-// lado menor da máscara (50 = pílula) e a borda suave em pixels do plano. A forma e o inverter ficam em `clip.mask`.
+// Os números são propriedades animáveis (esparsas, grupo 'mask'), uma série por máscara: maskX… na 1ª, mask2X… na
+// 2ª, e assim por diante. Posição e tamanho da "caixa" em % do plano, cantos em % do lado menor (50 = pílula) e a
+// borda suave em pixels do plano. Os pontos de uma máscara por pontos ficam em % da caixa, a partir do meio dela
+// (−50 e 50 são as bordas): mover ou mudar o tamanho da caixa (inclusive pelo rastreio e pelas animações prontas)
+// leva a forma junto. A forma, os pontos, o modo e o inverter ficam em `clip.mask`.
 //
-// Puro (sem DOM): a prévia, a exportação e o compositor da placa de vídeo pintam a mesma imagem da máscara
-// (`fillMaskAlpha`), então os três caminhos recortam igual.
+// Puro (sem DOM): a prévia, a exportação, o compositor da placa de vídeo e o 3D pintam a mesma imagem da máscara
+// (`fillMaskAlpha`), então todos os caminhos recortam igual.
 
 import type { Clip, ClipKind } from './model';
 import { evalProp, propDef } from './properties';
 
-export type MaskShape = 'rect' | 'ellipse';
-export const MASK_SHAPES: MaskShape[] = ['rect', 'ellipse'];
+export type MaskShape = 'rect' | 'ellipse' | 'path';
+export const MASK_SHAPES: MaskShape[] = ['rect', 'ellipse', 'path'];
 
-/** A parte da máscara que não é número animável. */
-export interface ClipMask {
+/** Como uma máscara (da 2ª em diante) entra no que as de antes deixaram: soma, tira ou fica só onde as duas cobrem. */
+export type MaskMode = 'add' | 'subtract' | 'intersect';
+export const MASK_MODES: MaskMode[] = ['add', 'subtract', 'intersect'];
+export const MASK_MODE_LABEL: Record<MaskMode, string> = { add: 'Somar', subtract: 'Subtrair', intersect: 'Cruzar' };
+
+/** Máscaras por camada (a 1ª e mais três). */
+export const MAX_MASKS = 4;
+/** Pontos de uma máscara por pontos. */
+export const MIN_MASK_POINTS = 3;
+export const MAX_MASK_POINTS = 100;
+/** Até onde um ponto pode ir (em % da caixa, a partir do meio). */
+export const MASK_POINT_LIMIT = 400;
+
+/** Um ponto da máscara por pontos, em % da caixa a partir do meio dela. `smooth`: a forma passa em curva pelo ponto. */
+export interface MaskPoint {
+  x: number;
+  y: number;
+  smooth?: boolean;
+}
+
+/** Uma máscara: a forma, os pontos (forma "path"), o inverter e o modo (da 2ª em diante). */
+export interface MaskItem {
   shape: MaskShape;
   /** Mostra o que fica fora da forma (esconde o de dentro). */
   invert?: boolean;
+  /** Os pontos do contorno, na ordem (só na forma "path"). */
+  points?: MaskPoint[];
+  /** Da 2ª máscara em diante: como ela entra nas de antes (padrão: somar). */
+  mode?: MaskMode;
 }
 
-/** As propriedades animáveis da máscara (todas esparsas, no grupo 'mask'). */
+/** As máscaras de um clipe: a 1ª nos campos de cima (como sempre foi) e as outras em `more`. */
+export interface ClipMask extends MaskItem {
+  more?: MaskItem[];
+}
+
+/** As máscaras do clipe, na ordem (a 1ª primeiro). */
+export function maskItems(m: ClipMask | null | undefined): MaskItem[] {
+  if (!m) return [];
+  const { more, ...first } = m;
+  return [first, ...(more ?? [])];
+}
+
+/** Junta a lista de volta no formato guardado (a 1ª sem modo). */
+export function fromMaskItems(items: MaskItem[]): ClipMask | null {
+  if (!items.length) return null;
+  const [first, ...rest] = items;
+  // Tudo dito (inverter e a lista das outras, mesmo vazia): quem recebe troca a máscara inteira, sem sobrar nada da antiga.
+  const item = (it: MaskItem) => ({ shape: it.shape, invert: it.invert === true, ...(it.shape === 'path' && it.points ? { points: it.points } : {}) });
+  return { ...item(first), more: rest.map((it) => ({ ...item(it), mode: it.mode ?? 'add' })) };
+}
+
+/** Quantas máscaras o clipe tem. */
+export const maskCount = (c: Clip): number => maskItems((c as { mask?: ClipMask }).mask).length;
+
+// ---------- as propriedades de cada máscara ----------
+
+export const MASK_KEYS = ['X', 'Y', 'W', 'H', 'Radius', 'Feather'] as const;
+export type MaskKey = (typeof MASK_KEYS)[number];
+
+/** O nome da propriedade `key` da máscara `index` (0 = a 1ª: maskX; 1 = a 2ª: mask2X...). */
+export const maskPropName = (index: number, key: MaskKey): string => (index === 0 ? `mask${key}` : `mask${index + 1}${key}`);
+
+/** As propriedades animáveis da 1ª máscara (todas esparsas, no grupo 'mask'). */
 export const MASK_PROPS = ['maskX', 'maskY', 'maskW', 'maskH', 'maskRadius', 'maskFeather'] as const;
 export type MaskProp = (typeof MASK_PROPS)[number];
-export const isMaskProp = (name: string): boolean => (MASK_PROPS as readonly string[]).includes(name);
+
+/** As propriedades da máscara `index`, na ordem de MASK_PROPS. */
+export const maskPropsOf = (index: number): string[] => MASK_KEYS.map((k) => maskPropName(index, k));
+/** Todas as propriedades de todas as máscaras. */
+export const ALL_MASK_PROPS: string[] = Array.from({ length: MAX_MASKS }, (_, i) => maskPropsOf(i)).flat();
+
+const MASK_PROP_RE = /^mask([2-9])?(X|Y|W|H|Radius|Feather)$/;
+export const isMaskProp = (name: string): boolean => {
+  const m = MASK_PROP_RE.exec(name);
+  return !!m && (m[1] === undefined || Number(m[1]) <= MAX_MASKS);
+};
+/** De qual máscara é a propriedade (0 = a 1ª); −1: não é de máscara. */
+export function maskIndexOfProp(name: string): number {
+  const m = MASK_PROP_RE.exec(name);
+  if (!m) return -1;
+  const i = m[1] === undefined ? 0 : Number(m[1]) - 1;
+  return i < MAX_MASKS ? i : -1;
+}
+/** A propriedade no nome da 1ª máscara (mask2X → maskX). */
+export function genericMaskProp(name: string): MaskProp | null {
+  const m = MASK_PROP_RE.exec(name);
+  return m ? (`mask${m[2]}` as MaskProp) : null;
+}
 
 /** Clipes que aceitam máscara (a legenda fica sempre inteira, para continuar legível). */
 export const isMaskKind = (k: ClipKind): boolean => k === 'video' || k === 'title' || k === 'image' || k === 'shape';
 
-export function normalizeMask(raw: unknown): ClipMask | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const r = raw as Record<string, unknown>;
-  const shape: MaskShape = MASK_SHAPES.includes(r.shape as MaskShape) ? (r.shape as MaskShape) : 'rect';
-  return { shape, ...(r.invert === true ? { invert: true } : {}) };
+const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Um ponto lido de qualquer jeito razoável ({x, y, smooth?} ou [x, y, smooth?]); null: não é um ponto. */
+export function readMaskPoint(raw: unknown): MaskPoint | null {
+  let x: unknown;
+  let y: unknown;
+  let smooth: unknown;
+  if (Array.isArray(raw)) [x, y, smooth] = raw;
+  else if (raw && typeof raw === 'object') ({ x, y, smooth } = raw as Record<string, unknown>);
+  if (!fin(x) || !fin(y)) return null;
+  const lim = (v: number) => r2(Math.min(MASK_POINT_LIMIT, Math.max(-MASK_POINT_LIMIT, v)));
+  return { x: lim(x), y: lim(y), ...(smooth === true ? { smooth: true } : {}) };
 }
 
-/** A máscara num instante, pronta para desenhar. Posição e tamanho em frações do plano. */
+function normalizeItem(raw: unknown, withMode: boolean): MaskItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  let shape: MaskShape = MASK_SHAPES.includes(r.shape as MaskShape) ? (r.shape as MaskShape) : 'rect';
+  let points: MaskPoint[] | undefined;
+  if (shape === 'path') {
+    points = Array.isArray(r.points) ? (r.points.map(readMaskPoint).filter(Boolean) as MaskPoint[]).slice(0, MAX_MASK_POINTS) : [];
+    // Uma forma por pontos sem pontos que bastem vira o retângulo da caixa.
+    if (points.length < MIN_MASK_POINTS) {
+      shape = 'rect';
+      points = undefined;
+    }
+  }
+  const mode: MaskMode = MASK_MODES.includes(r.mode as MaskMode) ? (r.mode as MaskMode) : 'add';
+  return { shape, ...(r.invert === true ? { invert: true } : {}), ...(points ? { points } : {}), ...(withMode ? { mode } : {}) };
+}
+
+export function normalizeMask(raw: unknown): ClipMask | null {
+  const first = normalizeItem(raw, false);
+  if (!first) return null;
+  const more = Array.isArray((raw as { more?: unknown }).more)
+    ? ((raw as { more: unknown[] }).more.map((m) => normalizeItem(m, true)).filter(Boolean) as MaskItem[]).slice(0, MAX_MASKS - 1)
+    : [];
+  return { ...first, ...(more.length ? { more } : {}) };
+}
+
+/** Os pontos que desenham a mesma forma de um retângulo ou elipse da caixa (para virar uma máscara por pontos). */
+export function pointsForShape(shape: MaskShape): MaskPoint[] {
+  if (shape === 'ellipse') {
+    // Oito pontos em curva em volta da caixa: a curva que passa por eles fica bem perto da elipse.
+    return Array.from({ length: 8 }, (_, i) => {
+      const a = (i * Math.PI) / 4;
+      return { x: r2(50 * Math.cos(a)), y: r2(50 * Math.sin(a)), smooth: true };
+    });
+  }
+  return [
+    { x: -50, y: -50 },
+    { x: 50, y: -50 },
+    { x: 50, y: 50 },
+    { x: -50, y: 50 },
+  ];
+}
+
+// ---------- o recorte por outra camada (track matte) ----------
+
+/** Alfa: a camada aparece onde a outra tem imagem. Luz: onde a outra é clara (branco mostra, preto esconde). */
+export type MatteMode = 'alpha' | 'luma';
+export const MATTE_MODES: MatteMode[] = ['alpha', 'luma'];
+export const MATTE_MODE_LABEL: Record<MatteMode, string> = { alpha: 'Alfa', luma: 'Luz' };
+
+/** O recorte de uma camada por outra: a outra some da imagem e vira o molde desta. */
+export interface ClipMatte {
+  /** A camada que recorta (vídeo, título, imagem ou forma). */
+  clipId: string;
+  mode: MatteMode;
+  /** Mostra o contrário: onde a outra NÃO tem imagem (ou é escura). */
+  invert?: boolean;
+}
+
+export function normalizeMatte(raw: unknown): ClipMatte | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.clipId !== 'string' || !r.clipId) return null;
+  const mode: MatteMode = MATTE_MODES.includes(r.mode as MatteMode) ? (r.mode as MatteMode) : 'alpha';
+  return { clipId: r.clipId, mode, ...(r.invert === true ? { invert: true } : {}) };
+}
+
+/** Os ids das camadas que servem de recorte para outra (essas não aparecem sozinhas na imagem). */
+export function matteSources(p: { clips: Clip[] }): Set<string> {
+  const out = new Set<string>();
+  for (const c of p.clips) {
+    const m = (c as { matte?: ClipMatte }).matte;
+    if (m && isMaskKind(c.kind)) out.add(m.clipId);
+  }
+  return out;
+}
+
+/** Luminância (0 a 1) de uma cor de 0 a 255 (Rec. 709, como o After Effects faz no recorte por luz). */
+export const lumaOf = (r: number, g: number, b: number): number => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+
+/**
+ * Transforma uma imagem RGBA (não pré-multiplicada, como a getImageData devolve) no recorte por luz: branca, com a luz
+ * vezes a opacidade de cada pixel no alfa.
+ */
+export function lumaToAlpha(data: Uint8ClampedArray): void {
+  for (let o = 0; o < data.length; o += 4) {
+    const a = data[o + 3];
+    const v = a ? Math.round(lumaOf(data[o], data[o + 1], data[o + 2]) * a) : 0;
+    data[o] = 255;
+    data[o + 1] = 255;
+    data[o + 2] = 255;
+    data[o + 3] = v;
+  }
+}
+
+// ---------- a máscara num instante ----------
+
+/** Uma máscara num instante, pronta para desenhar. Posição e tamanho em frações do plano. */
 export interface MaskGeom {
   shape: MaskShape;
   invert: boolean;
-  /** Centro da máscara a partir do centro do plano (fração da largura e da altura do plano). */
+  /** Da 2ª em diante: como entra nas de antes (a 1ª é sempre a base). */
+  mode?: MaskMode;
+  /** Centro da caixa da máscara a partir do centro do plano (fração da largura e da altura do plano). */
   cx: number;
   cy: number;
-  /** Largura e altura (fração do plano). */
+  /** Largura e altura da caixa (fração do plano). */
   w: number;
   h: number;
-  /** Cantos: fração do lado menor da máscara (0 a 0,5). */
+  /** Cantos: fração do lado menor da máscara (0 a 0,5). Na forma por pontos, arredonda os pontos que não são curva. */
   radius: number;
   /** Borda suave (pixels do plano, na escala 1). */
   feather: number;
+  /** Forma por pontos: os pontos em % da caixa. */
+  points?: MaskPoint[];
 }
 
-const val = (c: Clip, name: MaskProp, local: number) => evalProp(c.props[name], local, propDef(name)?.default ?? 0);
+/** Todas as máscaras de um clipe num instante, e o que a imagem da máscara guarda. */
+export interface MaskSet {
+  items: MaskGeom[];
+  /**
+   * Fora de todas as formas, a camada aparece (a 1ª invertida, por exemplo). Aí a imagem guarda o que ESCONDE (quem
+   * desenha corta com `destination-out`) e o resto da camada, além do plano, continua aparecendo. Sem `cut`, a
+   * imagem guarda o que MOSTRA (`destination-in`).
+   */
+  cut: boolean;
+}
 
-/** A máscara do clipe no tempo `t` da linha do tempo (null: o clipe não tem máscara). */
-export function maskAt(c: Clip, t: number): MaskGeom | null {
+/** A máscara `index` do clipe no tempo `t` da linha do tempo (null: o clipe não tem essa máscara). */
+export function maskAt(c: Clip, t: number, index = 0): MaskGeom | null {
   const m = (c as { mask?: ClipMask }).mask;
   if (!m || !isMaskKind(c.kind)) return null;
+  const it = maskItems(m)[index];
+  if (!it) return null;
   const local = t - c.start;
-  return {
-    shape: m.shape,
-    invert: m.invert === true,
-    cx: val(c, 'maskX', local) / 100,
-    cy: val(c, 'maskY', local) / 100,
-    w: Math.max(0, val(c, 'maskW', local) / 100),
-    h: Math.max(0, val(c, 'maskH', local) / 100),
-    radius: Math.min(0.5, Math.max(0, val(c, 'maskRadius', local) / 100)),
-    feather: Math.max(0, val(c, 'maskFeather', local)),
+  const val = (key: MaskKey) => {
+    const name = maskPropName(index, key);
+    return evalProp(c.props[name], local, propDef(name)?.default ?? 0);
   };
+  return {
+    shape: it.shape,
+    invert: it.invert === true,
+    ...(index > 0 ? { mode: it.mode ?? 'add' } : {}),
+    cx: val('X') / 100,
+    cy: val('Y') / 100,
+    w: Math.max(0, val('W') / 100),
+    h: Math.max(0, val('H') / 100),
+    radius: Math.min(0.5, Math.max(0, val('Radius') / 100)),
+    feather: Math.max(0, val('Feather')),
+    ...(it.shape === 'path' && it.points ? { points: it.points } : {}),
+  };
+}
+
+/** O que sobra do lado de fora de todas as formas (cobertura 0 em cada uma): 0 ou 1. */
+function outsideValue(items: MaskGeom[]): number {
+  let a = 0;
+  items.forEach((g, i) => {
+    const v = g.invert ? 1 : 0;
+    a = i === 0 ? v : combine(a, v, g.mode ?? 'add');
+  });
+  return a;
+}
+
+/** Junta a máscara `v` no que as de antes deixaram (`a`). */
+export function combine(a: number, v: number, mode: MaskMode): number {
+  if (mode === 'subtract') return a * (1 - v);
+  if (mode === 'intersect') return a * v;
+  return a + v - a * v;
+}
+
+/** Todas as máscaras do clipe no tempo `t` (null: sem máscara). */
+export function masksAt(c: Clip, t: number): MaskSet | null {
+  const n = maskCount(c);
+  if (!n || !isMaskKind(c.kind)) return null;
+  const items: MaskGeom[] = [];
+  for (let i = 0; i < n; i++) items.push(maskAt(c, t, i)!);
+  return { items, cut: outsideValue(items) > 0.5 };
+}
+
+const toSet = (g: MaskGeom | MaskSet): MaskSet => ('items' in g ? g : { items: [g], cut: g.invert });
+
+// ---------- o contorno da forma por pontos ----------
+
+/** Bézier cúbica achatada em `n` passos (sem o primeiro ponto). */
+function flatten(out: number[], x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, x3: number, y3: number): void {
+  const len = Math.hypot(x1 - x0, y1 - y0) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(x3 - x2, y3 - y2);
+  const n = Math.max(4, Math.min(48, Math.ceil(len / 6)));
+  for (let s = 1; s <= n; s++) {
+    const u = s / n;
+    const v = 1 - u;
+    const a = v * v * v;
+    const b = 3 * v * v * u;
+    const c = 3 * v * u * u;
+    const d = u * u * u;
+    out.push(a * x0 + b * x1 + c * x2 + d * x3, a * y0 + b * y1 + c * y2 + d * y3);
+  }
+}
+
+/** Quanto a alça puxa para o canto no arco arredondado (a cúbica que imita um quarto de círculo). */
+const KAPPA = 0.5523;
+
+/**
+ * Os pontos (pixels do plano, a partir do canto de cima à esquerda) que a forma por pontos liga, já em retas curtas:
+ * as curvas (pontos `smooth`, pela curva que passa por todos, Catmull-Rom) e os cantos arredondados (o raio da
+ * máscara) achatados. [x0, y0, x1, y1, ...]; vazio com menos de 3 pontos.
+ */
+export function pathPolygon(g: Pick<MaskGeom, 'cx' | 'cy' | 'w' | 'h' | 'radius' | 'points'>, pw: number, ph: number): number[] {
+  const src = g.points ?? [];
+  const n = src.length;
+  if (n < MIN_MASK_POINTS) return [];
+  const bx = pw / 2 + g.cx * pw;
+  const by = ph / 2 + g.cy * ph;
+  const bw = g.w * pw;
+  const bh = g.h * ph;
+  const xs = src.map((p) => bx + (p.x / 100) * bw);
+  const ys = src.map((p) => by + (p.y / 100) * bh);
+  const r = g.radius > 0 ? g.radius * Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) : 0;
+  // Para cada ponto: onde a forma chega nele (entry), de onde ela sai (exit) e as alças das retas/curvas vizinhas.
+  const entry: [number, number][] = [];
+  const exit: [number, number][] = [];
+  const hin: [number, number][] = [];
+  const hout: [number, number][] = [];
+  const corner: (number[] | null)[] = [];
+  for (let i = 0; i < n; i++) {
+    const pi = (i + n - 1) % n;
+    const ni = (i + 1) % n;
+    const vx = xs[i];
+    const vy = ys[i];
+    if (src[i].smooth) {
+      const tx = (xs[ni] - xs[pi]) / 2;
+      const ty = (ys[ni] - ys[pi]) / 2;
+      entry.push([vx, vy]);
+      exit.push([vx, vy]);
+      hin.push([-tx / 3, -ty / 3]);
+      hout.push([tx / 3, ty / 3]);
+      corner.push(null);
+      continue;
+    }
+    hin.push([0, 0]);
+    hout.push([0, 0]);
+    const lin = Math.hypot(xs[pi] - vx, ys[pi] - vy);
+    const lout = Math.hypot(xs[ni] - vx, ys[ni] - vy);
+    const rr = Math.min(r, lin / 2, lout / 2);
+    if (rr > 1e-6 && lin > 1e-9 && lout > 1e-9) {
+      const e: [number, number] = [vx + ((xs[pi] - vx) * rr) / lin, vy + ((ys[pi] - vy) * rr) / lin];
+      const x: [number, number] = [vx + ((xs[ni] - vx) * rr) / lout, vy + ((ys[ni] - vy) * rr) / lout];
+      entry.push(e);
+      exit.push(x);
+      const arc: number[] = [];
+      flatten(arc, e[0], e[1], e[0] + (vx - e[0]) * KAPPA, e[1] + (vy - e[1]) * KAPPA, x[0] + (vx - x[0]) * KAPPA, x[1] + (vy - x[1]) * KAPPA, x[0], x[1]);
+      corner.push(arc);
+    } else {
+      entry.push([vx, vy]);
+      exit.push([vx, vy]);
+      corner.push(null);
+    }
+  }
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const ni = (i + 1) % n;
+    if (i === 0) out.push(entry[0][0], entry[0][1]);
+    const arc = corner[i];
+    if (arc) out.push(...arc);
+    const [ax, ay] = exit[i];
+    const [bx2, by2] = entry[ni];
+    const straight = !hout[i][0] && !hout[i][1] && !hin[ni][0] && !hin[ni][1];
+    if (straight) {
+      if (ni !== 0) out.push(bx2, by2);
+    } else {
+      flatten(out, ax, ay, ax + hout[i][0], ay + hout[i][1], bx2 + hin[ni][0], by2 + hin[ni][1], bx2, by2);
+      // A volta para o primeiro ponto já está no começo.
+      if (ni === 0) out.length -= 2;
+    }
+  }
+  return out;
+}
+
+/**
+ * O contorno de qualquer máscara (pixels do plano, a partir do canto de cima à esquerda), para desenhar na prévia:
+ * o retângulo com os cantos, a elipse ou a forma por pontos. [x0, y0, x1, y1, ...].
+ */
+export function maskOutline(g: MaskGeom, pw: number, ph: number): number[] {
+  if (g.shape === 'path') return pathPolygon(g, pw, ph);
+  const cx = pw / 2 + g.cx * pw;
+  const cy = ph / 2 + g.cy * ph;
+  const hw = (g.w * pw) / 2;
+  const hh = (g.h * ph) / 2;
+  if (g.shape === 'ellipse') {
+    const out: number[] = [];
+    for (let i = 0; i < 72; i++) {
+      const a = (i / 72) * Math.PI * 2;
+      out.push(cx + hw * Math.cos(a), cy + hh * Math.sin(a));
+    }
+    return out;
+  }
+  return pathPolygon({ cx: g.cx, cy: g.cy, w: g.w, h: g.h, radius: g.radius, points: pointsForShape('rect') }, pw, ph);
+}
+
+const polyCache = new WeakMap<MaskGeom, { pw: number; ph: number; poly: number[] }>();
+function cachedPolygon(g: MaskGeom, pw: number, ph: number): number[] {
+  const hit = polyCache.get(g);
+  if (hit && hit.pw === pw && hit.ph === ph) return hit.poly;
+  const poly = pathPolygon(g, pw, ph);
+  polyCache.set(g, { pw, ph, poly });
+  return poly;
+}
+
+/** Distância do ponto (px, py) ao segmento (ax, ay)–(bx, by). */
+function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const l2 = dx * dx + dy * dy;
+  let u = l2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
+  u = u < 0 ? 0 : u > 1 ? 1 : u;
+  return Math.hypot(px - (ax + u * dx), py - (ay + u * dy));
+}
+
+/** O ponto está dentro do polígono (regra par-ímpar)? */
+function insidePoly(poly: number[], x: number, y: number): boolean {
+  let inside = false;
+  const n = poly.length / 2;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const ax = poly[i * 2];
+    const ay = poly[i * 2 + 1];
+    const bx = poly[j * 2];
+    const by = poly[j * 2 + 1];
+    if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+  }
+  return inside;
 }
 
 /**
@@ -80,6 +469,14 @@ export function maskAt(c: Clip, t: number): MaskGeom | null {
  * eixos e boa o bastante para a borda suave).
  */
 export function maskDistance(g: MaskGeom, x: number, y: number, pw: number, ph: number): number {
+  if (g.shape === 'path') {
+    const poly = cachedPolygon(g, pw, ph);
+    const n = poly.length / 2;
+    if (n < 3) return Infinity;
+    let d = Infinity;
+    for (let i = 0, j = n - 1; i < n; j = i++) d = Math.min(d, segDist(x, y, poly[j * 2], poly[j * 2 + 1], poly[i * 2], poly[i * 2 + 1]));
+    return insidePoly(poly, x, y) ? -d : d;
+  }
   const hw = (g.w * pw) / 2;
   const hh = (g.h * ph) / 2;
   if (hw <= 0 || hh <= 0) return Infinity;
@@ -97,6 +494,12 @@ export function maskDistance(g: MaskGeom, x: number, y: number, pw: number, ph: 
   return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
 }
 
+/** A curva em S da borda suave: 1 dentro, 0 fora, `ramp` de largura centrada na borda. */
+function soft(d: number, ramp: number): number {
+  const u = Math.min(1, Math.max(0, 0.5 - d / ramp));
+  return u * u * (3 - 2 * u);
+}
+
 /**
  * Quanto do ponto fica (0 a 1) pela forma, sem o inverter: 1 dentro, 0 fora, e a borda suave no meio (uma curva em
  * S de largura `feather` centrada na borda). `pixel` é o tamanho de um pixel da imagem da máscara em pixels do plano:
@@ -105,15 +508,23 @@ export function maskDistance(g: MaskGeom, x: number, y: number, pw: number, ph: 
 export function maskCoverage(g: MaskGeom, x: number, y: number, pw: number, ph: number, pixel = 1): number {
   const d = maskDistance(g, x, y, pw, ph);
   if (d === Infinity) return 0;
-  const ramp = Math.max(g.feather, pixel);
-  const u = Math.min(1, Math.max(0, 0.5 - d / ramp));
-  return u * u * (3 - 2 * u);
+  return soft(d, Math.max(g.feather, pixel));
 }
 
 /** O que vale na imagem: a cobertura, ou o contrário dela com o inverter. */
 export function maskAlpha(g: MaskGeom, x: number, y: number, pw: number, ph: number, pixel = 1): number {
   const a = maskCoverage(g, x, y, pw, ph, pixel);
   return g.invert ? 1 - a : a;
+}
+
+/** Quanto do ponto aparece pelo conjunto das máscaras (com inverter e modos). */
+export function maskSetAlpha(set: MaskSet, x: number, y: number, pw: number, ph: number, pixel = 1): number {
+  let a = 0;
+  set.items.forEach((g, i) => {
+    const v = maskAlpha(g, x, y, pw, ph, pixel);
+    a = i === 0 ? v : combine(a, v, g.mode ?? 'add');
+  });
+  return a;
 }
 
 /** Maior lado da imagem da máscara (a placa de vídeo estica o resto). */
@@ -128,39 +539,158 @@ export function maskImageSize(pw: number, ph: number, k: number): { w: number; h
   return { w: Math.max(1, Math.round(pw * s)), h: Math.max(1, Math.round(ph * s)) };
 }
 
-/**
- * Pinta a imagem da máscara (RGBA, branco com a cobertura no alfa, SEM o inverter: quem desenha inverte) de
- * `iw`×`ih` pixels para um plano de `pw`×`ph`. Só calcula a caixa em volta da forma; o resto fica transparente.
- */
-export function fillMaskAlpha(out: Uint8ClampedArray, iw: number, ih: number, g: MaskGeom, pw: number, ph: number): void {
-  out.fill(0);
+/** A caixa (em pixels da imagem) que a forma pode cobrir, com a borda suave. */
+function coverBox(g: MaskGeom, iw: number, ih: number, pw: number, ph: number): [number, number, number, number] | null {
   const sx = pw / iw;
   const sy = ph / ih;
   const pixel = Math.max(sx, sy);
   const pad = Math.max(g.feather, pixel) / 2 + pixel;
-  const x0 = Math.max(0, Math.floor((pw / 2 + g.cx * pw - (g.w * pw) / 2 - pad) / sx));
-  const x1 = Math.min(iw, Math.ceil((pw / 2 + g.cx * pw + (g.w * pw) / 2 + pad) / sx));
-  const y0 = Math.max(0, Math.floor((ph / 2 + g.cy * ph - (g.h * ph) / 2 - pad) / sy));
-  const y1 = Math.min(ih, Math.ceil((ph / 2 + g.cy * ph + (g.h * ph) / 2 + pad) / sy));
+  let l: number;
+  let r: number;
+  let t: number;
+  let b: number;
+  if (g.shape === 'path') {
+    const poly = cachedPolygon(g, pw, ph);
+    if (poly.length < 6) return null;
+    l = r = poly[0];
+    t = b = poly[1];
+    for (let i = 2; i < poly.length; i += 2) {
+      l = Math.min(l, poly[i]);
+      r = Math.max(r, poly[i]);
+      t = Math.min(t, poly[i + 1]);
+      b = Math.max(b, poly[i + 1]);
+    }
+  } else {
+    l = pw / 2 + g.cx * pw - (g.w * pw) / 2;
+    r = l + g.w * pw;
+    t = ph / 2 + g.cy * ph - (g.h * ph) / 2;
+    b = t + g.h * ph;
+  }
+  const x0 = Math.max(0, Math.floor((l - pad) / sx));
+  const x1 = Math.min(iw, Math.ceil((r + pad) / sx));
+  const y0 = Math.max(0, Math.floor((t - pad) / sy));
+  const y1 = Math.min(ih, Math.ceil((b + pad) / sy));
+  return x1 > x0 && y1 > y0 ? [x0, x1, y0, y1] : null;
+}
+
+/**
+ * A cobertura (0 a 1, sem o inverter) de uma forma em `buf` (iw×ih, zerado antes), só na caixa dela. A forma por
+ * pontos vai linha a linha: dentro/fora pelos cruzamentos da linha com o contorno, e a distância exata só perto
+ * da borda (onde a borda suave muda o valor).
+ */
+function coverInto(buf: Float32Array, iw: number, ih: number, g: MaskGeom, pw: number, ph: number): void {
+  const box = coverBox(g, iw, ih, pw, ph);
+  if (!box) return;
+  const [x0, x1, y0, y1] = box;
+  const sx = pw / iw;
+  const sy = ph / ih;
+  const pixel = Math.max(sx, sy);
+  if (g.shape !== 'path') {
+    for (let j = y0; j < y1; j++) {
+      const y = (j + 0.5) * sy;
+      for (let i = x0, o = j * iw + x0; i < x1; i++, o++) buf[o] = maskCoverage(g, (i + 0.5) * sx, y, pw, ph, pixel);
+    }
+    return;
+  }
+  const poly = cachedPolygon(g, pw, ph);
+  const n = poly.length / 2;
+  const ramp = Math.max(g.feather, pixel);
+  const R = ramp / 2;
+  const dist = new Float64Array(x1 - x0);
+  const xs: number[] = [];
   for (let j = y0; j < y1; j++) {
     const y = (j + 0.5) * sy;
-    let o = (j * iw + x0) * 4;
-    for (let i = x0; i < x1; i++, o += 4) {
-      const a = maskCoverage(g, (i + 0.5) * sx, y, pw, ph, pixel);
-      if (a <= 0) continue;
-      out[o] = 255;
-      out[o + 1] = 255;
-      out[o + 2] = 255;
-      out[o + 3] = Math.round(a * 255);
+    xs.length = 0;
+    dist.fill(Infinity);
+    for (let a = 0, b = n - 1; a < n; b = a++) {
+      const ax = poly[a * 2];
+      const ay = poly[a * 2 + 1];
+      const bx = poly[b * 2];
+      const by = poly[b * 2 + 1];
+      if (ay > y !== by > y) xs.push(ax + ((y - ay) * (bx - ax)) / (by - ay));
+      // Perto da borda: só o pedaço do segmento que fica a menos de R desta linha.
+      const lo = Math.min(ay, by);
+      const hi = Math.max(ay, by);
+      if (lo - R > y || hi + R < y) continue;
+      let ex0: number;
+      let ex1: number;
+      if (hi - lo < 1e-9) {
+        ex0 = Math.min(ax, bx);
+        ex1 = Math.max(ax, bx);
+      } else {
+        const ua = Math.min(1, Math.max(0, (y - R - ay) / (by - ay)));
+        const ub = Math.min(1, Math.max(0, (y + R - ay) / (by - ay)));
+        const xa = ax + ua * (bx - ax);
+        const xb = ax + ub * (bx - ax);
+        ex0 = Math.min(xa, xb);
+        ex1 = Math.max(xa, xb);
+      }
+      const i0 = Math.max(x0, Math.floor((ex0 - R) / sx));
+      const i1 = Math.min(x1, Math.ceil((ex1 + R) / sx));
+      for (let i = i0; i < i1; i++) {
+        const d = segDist((i + 0.5) * sx, y, ax, ay, bx, by);
+        if (d < dist[i - x0]) dist[i - x0] = d;
+      }
+    }
+    xs.sort((p, q) => p - q);
+    let k = 0;
+    let inside = false;
+    for (let i = x0, o = j * iw + x0; i < x1; i++, o++) {
+      const x = (i + 0.5) * sx;
+      while (k < xs.length && xs[k] <= x) {
+        inside = !inside;
+        k++;
+      }
+      const d = dist[i - x0];
+      buf[o] = d >= R ? (inside ? 1 : 0) : soft(inside ? -d : d, ramp);
     }
   }
 }
 
+/**
+ * Pinta a imagem da máscara (RGBA, branco com o valor no alfa) de `iw`×`ih` pixels para um plano de `pw`×`ph`. Com
+ * uma máscara só, é a cobertura da forma (sem o inverter: quem desenha inverte, com `destination-out`). Com várias,
+ * o conjunto já combinado: o que mostra, ou (com `cut`) o que esconde.
+ */
+export function fillMaskAlpha(out: Uint8ClampedArray, iw: number, ih: number, gs: MaskGeom | MaskSet, pw: number, ph: number): void {
+  const set = toSet(gs);
+  out.fill(0);
+  if (!set.items.length) return;
+  const put = (o: number, a: number) => {
+    if (a <= 0) return;
+    out[o * 4] = 255;
+    out[o * 4 + 1] = 255;
+    out[o * 4 + 2] = 255;
+    out[o * 4 + 3] = Math.round(Math.min(1, a) * 255);
+  };
+  const buf = new Float32Array(iw * ih);
+  if (set.items.length === 1) {
+    coverInto(buf, iw, ih, set.items[0], pw, ph);
+    for (let o = 0; o < buf.length; o++) put(o, buf[o]);
+    return;
+  }
+  const acc = new Float32Array(iw * ih);
+  set.items.forEach((g, i) => {
+    if (i > 0) buf.fill(0);
+    coverInto(buf, iw, ih, g, pw, ph);
+    const mode = g.mode ?? 'add';
+    for (let o = 0; o < buf.length; o++) {
+      const v = g.invert ? 1 - buf[o] : buf[o];
+      acc[o] = i === 0 ? v : combine(acc[o], v, mode);
+    }
+  });
+  for (let o = 0; o < acc.length; o++) put(o, set.cut ? 1 - acc[o] : acc[o]);
+}
+
 const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
-/** Chave da imagem da máscara (a mesma imagem serve enquanto a forma e o tamanho não mudam). */
-export function maskKey(g: MaskGeom, iw: number, ih: number, pw: number, ph: number): string {
-  return [g.shape, r4(g.cx), r4(g.cy), r4(g.w), r4(g.h), r4(g.radius), r4(g.feather), iw, ih, r4(pw), r4(ph)].join(',');
+/** Chave da imagem da máscara (a mesma imagem serve enquanto as formas e o tamanho não mudam). */
+export function maskKey(gs: MaskGeom | MaskSet, iw: number, ih: number, pw: number, ph: number): string {
+  const set = toSet(gs);
+  const parts = set.items.map((g) =>
+    [g.shape, set.items.length > 1 ? `${g.invert ? 'i' : ''}${g.mode ?? ''}` : '', r4(g.cx), r4(g.cy), r4(g.w), r4(g.h), r4(g.radius), r4(g.feather), g.points ? JSON.stringify(g.points) : ''].join(','),
+  );
+  return [...parts, set.items.length > 1 && set.cut ? 'cut' : '', iw, ih, r4(pw), r4(ph)].join('|');
 }
 
 /** Valores de repouso de uma máscara nova (em % do plano; cantos em % do lado menor; borda em px). */

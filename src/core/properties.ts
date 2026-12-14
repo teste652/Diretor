@@ -72,6 +72,20 @@ const mask = (name: string, label: string, extra: Partial<PropDef> = {}): PropDe
   ...extra,
 });
 
+/** Os números de uma máscara (`index` 0 = a 1ª: maskX...; 1 = a 2ª: mask2X...). */
+function maskSeries(index: number): PropDef[] {
+  const p = index === 0 ? 'mask' : `mask${index + 1}`;
+  const n = index === 0 ? '' : `Máscara ${index + 1}: `;
+  return [
+    mask(`${p}X`, index === 0 ? 'Máscara X' : `${n}posição X`),
+    mask(`${p}Y`, index === 0 ? 'Máscara Y' : `${n}posição Y`),
+    mask(`${p}W`, `${n}${index ? 'largura' : 'Largura'}`, { min: 0, max: 400, default: 60 }),
+    mask(`${p}H`, `${n}${index ? 'altura' : 'Altura'}`, { min: 0, max: 400, default: 60 }),
+    mask(`${p}Radius`, `${n}${index ? 'cantos' : 'Cantos'}`, { min: 0, max: 50, step: 1 }),
+    mask(`${p}Feather`, `${n}${index ? 'borda suave' : 'Borda suave'}`, { unit: 'px', min: 0, max: 1000, step: 1 }),
+  ];
+}
+
 export const PROPS: PropDef[] = [
   // Na câmera, x e y andam com ela (a imagem anda para o outro lado).
   { name: 'x', label: 'Posição X', unit: 'px', min: -20000, max: 20000, default: 0, step: 1, kinds: ['video', 'title', 'image', 'shape', 'camera'] },
@@ -90,12 +104,11 @@ export const PROPS: PropDef[] = [
   space('zoom', 'Zoom', { unit: '%', min: 10, max: 1000, default: 100, kinds: ['camera'] }),
   // Máscara: centro (a partir do meio da camada) e tamanho em % da camada; cantos em % do lado menor (50 = pílula);
   // borda suave em px da camada.
-  mask('maskX', 'Máscara X'),
-  mask('maskY', 'Máscara Y'),
-  mask('maskW', 'Largura', { min: 0, max: 400, default: 60 }),
-  mask('maskH', 'Altura', { min: 0, max: 400, default: 60 }),
-  mask('maskRadius', 'Cantos', { min: 0, max: 50, step: 1 }),
-  mask('maskFeather', 'Borda suave', { unit: 'px', min: 0, max: 1000, step: 1 }),
+  // A 1ª máscara usa maskX...; da 2ª em diante, mask2X, mask3X... (até MAX_MASKS, em src/core/mask.ts).
+  ...maskSeries(0),
+  ...maskSeries(1),
+  ...maskSeries(2),
+  ...maskSeries(3),
   // Contador (título com `counter`): o número que entra no lugar do # do texto.
   { name: 'count', label: 'Número', unit: '', min: -1e9, max: 1e9, default: 0, step: 1, kinds: ['title'], group: 'counter', sparse: true },
   // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).

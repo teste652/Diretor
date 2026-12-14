@@ -20,7 +20,7 @@ export function byteSize(v: unknown): number {
 }
 
 /** Representação compacta de um clipe: só o que difere do padrão. */
-export function compactClip(c: Clip, economy: boolean): Record<string, unknown> {
+export function compactClip(c: Clip, economy: boolean, p?: Project): Record<string, unknown> {
   const out: Record<string, unknown> = { id: c.id, kind: c.kind, start: r3(c.start), dur: r3(c.duration) };
   if (c.kind === 'video' || c.kind === 'audio') {
     out.media = c.mediaId;
@@ -68,8 +68,12 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
   // Tela Motion 3D: camada no espaço 3D e a camada que ela segue.
   if ('threeD' in c && c.threeD) out.threeD = true;
   if ('parentId' in c && c.parentId) out.parentId = c.parentId;
-  // Máscara: a forma e o inverter (posição, tamanho, cantos e borda são as props mask*).
+  // Máscaras: a forma, os pontos, o inverter e as outras em `more` (posição, tamanho, cantos e borda são as props
+  // mask* da 1ª, mask2* da 2ª...). Recorte por outra camada, e de quem esta camada é o molde (ela não aparece sozinha).
   if ('mask' in c && c.mask) out.mask = c.mask;
+  if ('matte' in c && c.matte) out.matte = c.matte;
+  const moldOf = p ? p.clips.filter((x) => (x as { matte?: { clipId: string } }).matte?.clipId === c.id).map((x) => x.id) : [];
+  if (moldOf.length) out.matteFor = moldOf;
   const props: Record<string, unknown> = {};
   for (const d of propsForKind(c.kind)) {
     const ap = c.props[d.name];
@@ -119,7 +123,7 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
     size: [p.settings.width, p.settings.height],
     duration: r3(projectDuration(p)),
     playhead: r3(s.playhead),
-    selection: selected.map((c) => compactClip(c, economy)),
+    selection: selected.map((c) => compactClip(c, economy, p)),
   };
   if (s.selection.keyframe) ctx.selectedKeyframe = s.selection.keyframe;
   if (notes) ctx.userNotes = notes;
@@ -131,7 +135,7 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
     const rg = params.range;
     ctx.timeline = p.clips
       .filter((c) => !rg || (c.start < rg.end && c.start + c.duration > rg.start))
-      .map((c) => compactClip(c, economy));
+      .map((c) => compactClip(c, economy, p));
   } else {
     ctx.counts = {
       video: p.clips.filter((c) => c.kind === 'video').length,

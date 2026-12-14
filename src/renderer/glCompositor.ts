@@ -11,11 +11,10 @@
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
-import { drawItemsAt, drawText, imageRect, layoutText, maskImage, planeRect, type RenderOptions, sceneSource, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
+import { drawItemsAt, drawText, imageRect, layoutText, maskImage, matteImage, matteOf, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
-import { maskAt } from '../core/mask';
-import { sceneAt } from '../core/scene3d';
+import { masksAt } from '../core/mask';
 import type { TransitionSpan } from '../core/transitions';
 import { compileProgram, GradeProgram, QUAD_VERT, type Turn } from './colorShader';
 import { needsBackdrop } from '../core/textFx';
@@ -32,33 +31,46 @@ void main() {
 }`;
 
 /**
- * Máscara: a camada já desenhada num quadro fora da tela (`u_tex`, de ponta-cabeça como todo quadro fora da tela) vezes
- * a imagem da máscara (`u_mask`, a mesma do canvas comum) esticada sobre o plano da camada (`u_plane`, em pixels do
- * canvas). Fora do plano, a forma não cobre nada.
+ * Máscara e recorte por outra camada: a camada já desenhada num quadro fora da tela (`u_tex`, de ponta-cabeça como
+ * todo quadro fora da tela) vezes a imagem das máscaras (`u_mask`, a mesma do canvas comum) esticada sobre o plano da
+ * camada (`u_plane`, em pixels do canvas) e vezes o molde da outra camada (`u_matte`, do quadro inteiro). Fora do
+ * plano, as formas não cobrem nada (com `u_invert`, a imagem guarda o que esconde e o de fora aparece).
  */
 const MASK_FRAG = `
 precision highp float;
 uniform sampler2D u_tex;
 uniform sampler2D u_mask;
+uniform sampler2D u_matte;
 uniform vec4 u_plane;
 uniform vec2 u_size;
 uniform float u_invert;
+uniform float u_use_mask;
+uniform float u_use_matte;
+uniform float u_matte_invert;
 uniform float u_plane_turn; // a camada plana girada: a máscara gira junto, em volta do meio do plano (radianos)
 varying vec2 v_uv;
 void main() {
   vec4 c = texture2D(u_tex, vec2(v_uv.x, 1.0 - v_uv.y));
   vec2 px = v_uv * u_size;
-  if (u_plane_turn != 0.0) {
-    vec2 mid = u_plane.xy + u_plane.zw * 0.5;
-    vec2 d = px - mid;
-    float co = cos(u_plane_turn);
-    float si = sin(u_plane_turn);
-    px = mid + vec2(co * d.x + si * d.y, -si * d.x + co * d.y);
+  float a = 1.0;
+  if (u_use_mask > 0.5) {
+    if (u_plane_turn != 0.0) {
+      vec2 mid = u_plane.xy + u_plane.zw * 0.5;
+      vec2 d = px - mid;
+      float co = cos(u_plane_turn);
+      float si = sin(u_plane_turn);
+      px = mid + vec2(co * d.x + si * d.y, -si * d.x + co * d.y);
+    }
+    vec2 m = (px - u_plane.xy) / u_plane.zw;
+    a = 0.0;
+    if (m.x >= 0.0 && m.x <= 1.0 && m.y >= 0.0 && m.y <= 1.0) a = texture2D(u_mask, m).a;
+    if (u_invert > 0.5) a = 1.0 - a;
   }
-  vec2 m = (px - u_plane.xy) / u_plane.zw;
-  float a = 0.0;
-  if (m.x >= 0.0 && m.x <= 1.0 && m.y >= 0.0 && m.y <= 1.0) a = texture2D(u_mask, m).a;
-  if (u_invert > 0.5) a = 1.0 - a;
+  if (u_use_matte > 0.5) {
+    float mt = texture2D(u_matte, v_uv).a;
+    if (u_matte_invert > 0.5) mt = 1.0 - mt;
+    a *= mt;
+  }
   gl_FragColor = c * a;
 }`;
 
@@ -124,6 +136,8 @@ export class GLCompositor {
   private maskProg: { prog: WebGLProgram; loc: Record<string, WebGLUniformLocation | null> } | null | undefined;
   /** A textura da máscara de cada camada e a chave da imagem que ela tem. */
   private maskTex = new Map<string, { tex: WebGLTexture; key: string }>();
+  /** A textura do molde do recorte por outra camada (refeita a cada quadro). */
+  private matteTex: WebGLTexture | null = null;
   /** Onde a camada atual vai parar: o canvas (null) ou o quadro fora da tela de um lado de transição. */
   private target: WebGLFramebuffer | null = null;
   private sprites = new Map<string, Sprite>();
@@ -285,7 +299,8 @@ export class GLCompositor {
         const gl = this.gl;
         const prog = compileProgram(gl, QUAD_VERT, MASK_FRAG);
         const loc: Record<string, WebGLUniformLocation | null> = {};
-        for (const n of ['u_rect', 'u_size', 'u_tex', 'u_mask', 'u_plane', 'u_invert', 'u_plane_turn']) loc[n] = gl.getUniformLocation(prog, n);
+        for (const n of ['u_rect', 'u_size', 'u_tex', 'u_mask', 'u_matte', 'u_plane', 'u_invert', 'u_use_mask', 'u_use_matte', 'u_matte_invert', 'u_plane_turn'])
+          loc[n] = gl.getUniformLocation(prog, n);
         this.maskProg = { prog, loc };
       } catch (e) {
         console.warn('Máscara na prévia tocando indisponível:', e);
@@ -297,18 +312,22 @@ export class GLCompositor {
   }
 
   /**
-   * Camada com máscara: `draw` desenha a camada num quadro fora da tela e o programa da máscara a põe no destino,
-   * recortada pela mesma imagem de máscara do canvas comum. Sem máscara, só `draw`. false: a placa falhou.
+   * Camada com máscara e/ou recorte por outra: `draw` desenha a camada num quadro fora da tela e o programa da máscara
+   * a põe no destino, recortada pela mesma imagem de máscara e pelo mesmo molde do canvas comum. Sem os dois, só
+   * `draw`. false: a placa falhou.
    */
   private masked(p: Project, c: VideoClip | TitleClip | ImageClip | ShapeClip, t: number, opts: RenderOptions, k: number, width: number, height: number, draw: () => boolean): boolean {
-    const g = maskAt(c, t);
-    if (!g) return draw();
-    const pr = planeRect(this.measure, p, c, t, opts);
-    if (!pr) return true;
-    const m = maskImage(g, pr.pw, pr.ph, k);
+    const set = masksAt(c, t);
+    const hasMatte = !!matteOf(p, c);
+    if (!set && !hasMatte) return draw();
+    const pr = set ? planeRect(this.measure, p, c, t, opts) : null;
+    if (set && !pr) return true;
+    const m = set && pr ? maskImage(set, pr.pw, pr.ph, k) : null;
+    // O molde sai do canvas comum (a outra camada desenhada como ela aparece), do tamanho deste quadro.
+    const matte = hasMatte ? matteImage(p, c, t, opts, k) : null;
     const mp = this.maskProgram();
     const l = this.layer(2, width, height);
-    if (!m || !mp || !l) return false;
+    if ((set && !m) || (hasMatte && !matte) || !mp || !l) return false;
     const gl = this.gl;
     const outer = this.target;
     gl.bindFramebuffer(gl.FRAMEBUFFER, l.fb);
@@ -321,16 +340,23 @@ export class GLCompositor {
     gl.bindFramebuffer(gl.FRAMEBUFFER, outer);
     gl.viewport(0, 0, width, height);
     if (!ok) return false;
-    let mt = this.maskTex.get(c.id);
-    if (!mt) {
-      mt = { tex: this.newTexture(), key: '' };
-      this.maskTex.set(c.id, mt);
+    if (m) {
+      let mt = this.maskTex.get(c.id);
+      if (!mt) {
+        mt = { tex: this.newTexture(), key: '' };
+        this.maskTex.set(c.id, mt);
+      }
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, mt.tex);
+      if (mt.key !== m.key) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, m.image);
+        mt.key = m.key;
+      }
     }
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, mt.tex);
-    if (mt.key !== m.key) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, m.image);
-      mt.key = m.key;
+    if (matte) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, (this.matteTex ??= this.newTexture()));
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, matte.image);
     }
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, l.tex);
@@ -339,8 +365,12 @@ export class GLCompositor {
     gl.uniform4f(mp.loc.u_rect, 0, 0, width, height);
     gl.uniform1i(mp.loc.u_tex, 0);
     gl.uniform1i(mp.loc.u_mask, 1);
-    gl.uniform4f(mp.loc.u_plane, pr.x * k, pr.y * k, Math.max(1e-6, pr.w * k), Math.max(1e-6, pr.h * k));
-    gl.uniform1f(mp.loc.u_invert, g.invert ? 1 : 0);
+    gl.uniform1i(mp.loc.u_matte, 2);
+    gl.uniform1f(mp.loc.u_use_mask, m ? 1 : 0);
+    gl.uniform1f(mp.loc.u_use_matte, matte ? 1 : 0);
+    gl.uniform1f(mp.loc.u_matte_invert, matte?.invert ? 1 : 0);
+    if (pr) gl.uniform4f(mp.loc.u_plane, pr.x * k, pr.y * k, Math.max(1e-6, pr.w * k), Math.max(1e-6, pr.h * k));
+    gl.uniform1f(mp.loc.u_invert, set?.cut ? 1 : 0);
     gl.uniform1f(mp.loc.u_plane_turn, (flatTurn(c, t) * Math.PI) / 180);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.useProgram(this.prog);
@@ -491,7 +521,7 @@ export class GLCompositor {
    */
   private drawScene(p: Project, clips: Layer3DClip[], t: number, opts: RenderOptions, k: number, width: number, height: number): boolean {
     const gl = this.gl;
-    const img = opts.scene3d?.(sceneAt(p, t, clips, undefined, opts.dragOffset), width, height, sceneSource(p, t, opts, k), k) ?? null;
+    const img = opts.scene3d?.(sceneWithMattes(p, t, clips, opts, k), width, height, sceneSource(p, t, opts, k), k) ?? null;
     if (!img) {
       for (const c of clips) if (!this.drawFlat(p, c, t, opts, k, width, height)) return false;
       return true;
@@ -611,6 +641,7 @@ export class GLCompositor {
     if (this.sceneTex) gl.deleteTexture(this.sceneTex);
     for (const m of this.maskTex.values()) gl.deleteTexture(m.tex);
     this.maskTex.clear();
+    if (this.matteTex) gl.deleteTexture(this.matteTex);
     if (this.maskProg) gl.deleteProgram(this.maskProg.prog);
     gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
