@@ -234,6 +234,12 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
   const spans = transitionSpans(p);
   const out: Layer[] = [];
   const added = new Set<TransitionSpan>();
+  // Fundos (imagem ou forma "atrás do vídeo"): antes de tudo, na ordem das faixas e dos clipes.
+  const behind = (c: Clip) => (c.kind === 'shape' || c.kind === 'image') && c.behind === true;
+  for (const tr of p.tracks) {
+    if (tr.hidden || tr.kind === 'audio' || tr.kind === 'camera') continue;
+    for (const c of p.clips) if (c.trackId === tr.id && behind(c) && isActive(c, t)) out.push({ kind: 'clip', clip: c as VisualClip });
+  }
   // Vídeos "na frente das imagens" (VideoClip.front): entram logo depois da faixa Gráficos (escondida ou não).
   let front: Layer[] | null = null;
   let graphicsDone = false;
@@ -246,7 +252,7 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
     // Música e câmera não aparecem na imagem.
     if (!tr.hidden && tr.kind !== 'audio' && tr.kind !== 'camera') {
       for (const c of p.clips) {
-        if (c.trackId !== tr.id || c.kind === 'audio' || c.kind === 'camera') continue;
+        if (c.trackId !== tr.id || c.kind === 'audio' || c.kind === 'camera' || behind(c)) continue;
         const dest = c.kind === 'video' && front ? front : out;
         if (c.kind === 'video' && spans.length) {
           const s = spanOf(spans, c, t);

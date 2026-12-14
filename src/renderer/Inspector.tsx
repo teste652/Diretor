@@ -1,6 +1,25 @@
 import { colorSummary } from '../core/color/grade';
 import { useDeferredValue, useState } from 'react';
-import { type Clip, clipLabel, findClip, IMAGE_FIT_LABEL, IMAGE_FITS, type ImageClip, type ImageFit, in3D, isLayer3DKind, type Project, sameAspect, type TextStyle, type VideoClip } from '../core/model';
+import {
+  type Clip,
+  clipLabel,
+  findClip,
+  IMAGE_FIT_LABEL,
+  IMAGE_FITS,
+  type ImageClip,
+  type ImageFit,
+  in3D,
+  isLayer3DKind,
+  PATTERN_LABEL,
+  PATTERN_SIZE_MAX,
+  PATTERN_SIZE_MIN,
+  PATTERN_TYPES,
+  type PatternType,
+  type Project,
+  sameAspect,
+  type TextStyle,
+  type VideoClip,
+} from '../core/model';
 import { COVERED_WHOLE, coverageReport, noticeableCovered } from '../core/coverage';
 import { setVideosFront } from './editActions';
 import { fontWeight } from '../core/fonts';
@@ -16,6 +35,7 @@ import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
 import { SegmentCurvePicker } from './CurvePicker';
 import { AnimationGallery } from './AnimationGallery';
+import { TextEffectsSection } from './TextEffects';
 import { normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedLabel, speedOf } from '../core/speed';
 import { tipOnce } from './tips';
 import { ClipVolumeSlider } from './ClipVolume';
@@ -187,6 +207,7 @@ export function Inspector() {
       )}
       {c.kind === 'title' && c.counter && <CounterSection clip={c} />}
       {(c.kind === 'title' || c.kind === 'caption') && <StyleSection clip={c} set={set} />}
+      {(c.kind === 'title' || c.kind === 'caption') && <TextEffectsSection key={c.id} clip={c} />}
       {c.kind === 'shape' && (
         <>
           <div className="field">
@@ -209,8 +230,9 @@ export function Inspector() {
           </div>
           <div className="field">
             <label>Cor</label>
-            <ColorField value={c.shape.color} onCommit={(color) => set({ shape: { color } }, 'Cor da forma')} />
+            <ColorField value={toHex(c.shape.color)} onCommit={(color) => set({ shape: { color: keepAlpha(c.shape.color, color) } }, 'Cor da forma')} />
           </div>
+          <ShapeExtras clip={c} set={set} />
         </>
       )}
       {(isLayer3DKind(c.kind) || c.kind === 'camera') && (
@@ -577,9 +599,89 @@ function CounterSection({ clip: c }: { clip: Extract<Clip, { kind: 'title' }> })
 
 function toHex(color: string): string {
   if (/^#[0-9a-f]{6}$/i.test(color)) return color;
+  if (/^#[0-9a-f]{8}$/i.test(color)) return color.slice(0, 7);
   const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(color);
   if (!m) return '#000000';
   return '#' + [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, '0')).join('');
+}
+
+/** A cor nova escolhida no seletor (sem transparência) com a transparência que a antiga tinha (#rrggbbaa). */
+function keepAlpha(old: string, v: string): string {
+  const a = /^#[0-9a-f]{6}([0-9a-f]{2})$/i.exec(old)?.[1];
+  return a && /^#[0-9a-f]{6}$/i.test(v) ? v + a : v;
+}
+
+/**
+ * O resto da forma (fundos prontos usam tudo isso): degradê, quadriculado (grid, pontos, xadrez...), andando ou parado,
+ * e "atrás do vídeo" (embaixo de tudo, um fundo).
+ */
+function ShapeExtras({ clip: c, set }: { clip: Extract<Clip, { kind: 'shape' }>; set: (ch: Record<string, unknown>, l?: string) => void }) {
+  const sh = c.shape;
+  const pt = sh.pattern;
+  const u = Math.min(session.view.settings.width, session.view.settings.height) / 1080;
+  const moving = !!(pt?.moveX || pt?.moveY);
+  return (
+    <>
+      <div className="field">
+        <label title="Duas cores, uma passando para a outra">Degradê</label>
+        <div className="row">
+          {sh.color2 ? <ColorField value={toHex(sh.color2)} title="Segunda cor" onCommit={(color2) => set({ shape: { color2: keepAlpha(sh.color2 ?? '', color2) } }, 'Segunda cor da forma')} /> : null}
+          <button className={`btn small ${sh.color2 ? 'on' : ''}`} onClick={() => set({ shape: { color2: sh.color2 ? '' : '#ff4fa3' } }, sh.color2 ? 'Tirar degradê' : 'Degradê na forma')} data-testid="shape-gradient">
+            {sh.color2 ? 'Tirar' : 'Pôr'}
+          </button>
+        </div>
+      </div>
+      <div className="field">
+        <label title="Um desenho repetido por cima da cor: grid (quadrados), pontos, xadrez, listras...">Quadriculado</label>
+        <select
+          className="input"
+          value={pt?.type ?? ''}
+          onChange={(e) => {
+            const type = e.target.value as PatternType | '';
+            if (!type) set({ shape: { pattern: null } }, 'Tirar quadriculado');
+            else if (pt) set({ shape: { pattern: { type } } }, `Quadriculado: ${PATTERN_LABEL[type]}`);
+            else set({ shape: { pattern: { type, color: '#ffffff40', size: Math.round(80 * u), width: Math.max(1, Math.round(2 * u * 10) / 10) } } }, `Quadriculado: ${PATTERN_LABEL[type]}`);
+          }}
+          data-testid="shape-pattern"
+        >
+          <option value="">Nenhum</option>
+          {PATTERN_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {PATTERN_LABEL[t]}
+            </option>
+          ))}
+        </select>
+      </div>
+      {pt && (
+        <>
+          <div className="field">
+            <label>Cor do quadriculado</label>
+            <ColorField value={toHex(pt.color)} onCommit={(color) => set({ shape: { pattern: { color: keepAlpha(pt.color, color) } } }, 'Cor do quadriculado')} />
+          </div>
+          <div className="field">
+            <label title="O tamanho de cada quadrado (px)">Tamanho</label>
+            <div className="row">
+              <NumberField value={pt.size} min={PATTERN_SIZE_MIN} max={PATTERN_SIZE_MAX} step={1} digits={0} onCommit={(size) => set({ shape: { pattern: { size } } }, 'Tamanho do quadriculado')} />
+              <button
+                className={`btn small ${moving ? 'on' : ''}`}
+                title="O quadriculado andando sem parar"
+                onClick={() => set({ shape: { pattern: moving ? { moveX: 0, moveY: 0 } : { moveY: -Math.round(40 * u) } } }, moving ? 'Quadriculado parado' : 'Quadriculado andando')}
+                data-testid="shape-pattern-move"
+              >
+                Andando
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+      <div className="field">
+        <label title="A forma fica embaixo de tudo, até do vídeo: vira um fundo">Atrás do vídeo</label>
+        <button className={`btn small ${c.behind ? 'on' : ''}`} onClick={() => set({ behind: !c.behind }, c.behind ? 'Forma na frente do vídeo' : 'Forma atrás do vídeo')} data-testid="shape-behind">
+          {c.behind ? 'Sim' : 'Não'}
+        </button>
+      </div>
+    </>
+  );
 }
 
 const GROUP_LABEL: Record<string, string> = { entrada: 'Entrada', saida: 'Saída', 'mascara-entrada': 'Máscara (entrada)', 'mascara-saida': 'Máscara (saída)', rastreio: 'Rastreio' };

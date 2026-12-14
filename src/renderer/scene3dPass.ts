@@ -422,7 +422,7 @@ class Scene3DPass {
   private titleSprite(e: Entry, c: TitleClip, scene: Scene3D, q: number, k: number): THREE.Mesh | null {
     const L = layoutText(this.measure, sceneProject(scene), c, scene.time);
     const s = c.style;
-    const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + (s.stroke ? (s.strokeWidth ?? 0) : 0);
+    const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + (s.stroke ? (s.strokeWidth ?? 0) : 0) + (L.fx?.pad ?? 0) * s.fontSize;
     const bw = L.width + margin * 2;
     const bh = L.height + margin * 2;
     const w = Math.max(1, Math.ceil(bw * q));
@@ -433,7 +433,7 @@ class Scene3DPass {
     const pw = L.width + s.fontSize * 0.9;
     const ph = L.height + s.fontSize * 0.4;
     const m = set ? maskImage(set, pw, ph, q) : null;
-    const key = JSON.stringify(['t', L.lines, s, q, k, scene.width, fontsVersion(), m?.key ?? '', set?.cut ?? false]);
+    const key = JSON.stringify(['t', L.lines, s, q, k, scene.width, fontsVersion(), L.fx?.key ?? null, m?.key ?? '', set?.cut ?? false]);
     if (e.key === key && e.mesh) {
       e.mesh.scale.set(w / q, h / q, 1);
       return e.mesh;
@@ -445,7 +445,8 @@ class Scene3DPass {
     g.clearRect(0, 0, w, h);
     g.setTransform(q, 0, 0, q, 0, 0);
     // No 3D o giro vem da matriz da camada: a imagem do texto sai sem giro.
-    drawText(g, c, { ...L, cx: bw / 2, cy: bh / 2, scale: 1, opacity: 1, turn: 0 }, k);
+    // No 3D não há o que está atrás do texto: o vazado sai como texto comum (sem o quadro).
+    drawText(g, c, { ...L, cx: bw / 2, cy: bh / 2, scale: 1, opacity: 1, turn: 0, frame: undefined }, k);
     if (set) cutSprite(g, set, m, (bw - pw) / 2, (bh - ph) / 2, pw, ph);
     // A imagem é um canvas guardado: troca a chave antes de subir (o plano é refeito com a textura nova).
     e.key = '';

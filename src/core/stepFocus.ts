@@ -53,6 +53,7 @@ export function stepFocus(ops: Op[], project: Project, fallback?: Project): Step
         for (const [a, b] of o.ranges) add(a, b);
         break;
       case 'addTemplate':
+      case 'addBackground':
         if (num(o.at)) add(o.at);
         break;
       default:

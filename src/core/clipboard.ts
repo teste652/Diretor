@@ -83,6 +83,13 @@ export function withEffects(target: Clip, source: Clip): Clip {
     if (src.color) out.color = structuredClone(src.color);
     else delete out.color;
   }
+  // Efeitos de texto passam entre títulos e legendas.
+  const textOut = out as Clip & { textFx?: unknown };
+  const textSrc = source as Clip & { textFx?: unknown };
+  if ((target.kind === 'title' || target.kind === 'caption') && (source.kind === 'title' || source.kind === 'caption')) {
+    if (textSrc.textFx) textOut.textFx = structuredClone(textSrc.textFx);
+    else delete textOut.textFx;
+  }
   return out;
 }
 

@@ -14,6 +14,7 @@ import { type Clip, type ImageClip, type Project, type VideoClip, clipLabel } fr
 import { evalClipProp, propDef } from './properties';
 import { isActiveAt, visibleClipsAt } from './render';
 import { transitionSpans, visualExtent } from './transitions';
+import { fxSpans } from './textFx';
 
 /** Grade da assinatura: células no lado maior do quadro. */
 export const GRID_LONG = 32;
@@ -213,6 +214,7 @@ function fastAnimation(p: Project, clips: Clip[], t0: number, t1: number): boole
   const all: Clip[] = [...p.clips.filter((c) => c.kind === 'camera'), ...clips];
   for (const c of all) {
     if (!(c.start < t1 + 1e-6 && c.start + c.duration > t0 - 1e-6)) continue;
+    if (textFxBusy(c, t0, t1)) return true;
     for (const [name, prop] of Object.entries(c.props)) {
       if (!prop.keyframes.length) continue;
       const k = propScale(p, name);
@@ -223,6 +225,19 @@ function fastAnimation(p: Project, clips: Clip[], t0: number, t1: number): boole
     }
   }
   return false;
+}
+
+/** Um efeito de texto mexendo no intervalo (glitch, neon piscando, digitando, hacker...): a mudança é de propósito. */
+function textFxBusy(c: Clip, t0: number, t1: number): boolean {
+  if ((c.kind !== 'title' && c.kind !== 'caption') || !c.textFx) return false;
+  const fx = c.textFx;
+  if (fx.loop) return true;
+  const { inDur, outDur } = fxSpans(fx, c.duration, [...c.text.replace(/\s+/g, '')].length);
+  const a = t0 - c.start;
+  const b = t1 - c.start;
+  // Digitando: o cursor ainda pisca um pouco depois da última letra.
+  const inEnd = inDur + (fx.in?.effect === 'typewriter' ? 0.8 : 0);
+  return (!!fx.in && a < inEnd + 1e-6 && b > -1e-6) || (!!fx.out && b > c.duration - outDur - 1e-6 && a < c.duration + 1e-6);
 }
 
 /** A edição explica uma mudança grande entre t0 e t1? (camada entrando ou saindo, transição, animação rápida) */

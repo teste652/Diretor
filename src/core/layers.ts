@@ -32,15 +32,17 @@ export interface LayerGroup {
 }
 
 /**
- * A ordem das camadas, como na linha do tempo: de cima (o que fica na frente) para baixo; a música por último.
- * Na mesma faixa, pelo começo.
+ * A ordem das camadas, como na linha do tempo: de cima (o que fica na frente) para baixo; os fundos (atrás do
+ * vídeo) depois de todas as faixas de imagem e a música por último. Na mesma faixa, pelo começo.
  */
 export function layerOrder(p: Project): (a: Clip, b: Clip) => number {
   const rank = new Map<string, number>();
   const visual = p.tracks.filter((t) => t.kind !== 'audio');
   visual.forEach((t, i) => rank.set(t.id, visual.length - 1 - i));
   p.tracks.filter((t) => t.kind === 'audio').forEach((t, i) => rank.set(t.id, visual.length + i));
-  return (a, b) => (rank.get(a.trackId) ?? 99) - (rank.get(b.trackId) ?? 99) || a.start - b.start || a.id.localeCompare(b.id);
+  // Um fundo ("atrás do vídeo") é desenhado embaixo de todas as faixas: fica por último entre as camadas de imagem.
+  const of = (c: Clip) => ((c.kind === 'shape' || c.kind === 'image') && c.behind ? visual.length - 0.5 : (rank.get(c.trackId) ?? 99));
+  return (a, b) => of(a) - of(b) || a.start - b.start || a.id.localeCompare(b.id);
 }
 
 /**

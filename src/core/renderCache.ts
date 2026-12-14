@@ -12,6 +12,7 @@ import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, voiceClips } from './audio/plan';
 /** A suavização na chave: a curva própria entra com os números (as outras ficam como eram, sem invalidar o cache). */
 const easeKey = (kf: Keyframe): string => (kf.ease === 'custom' && kf.curve ? `custom:${kf.curve.map(r6).join(',')}` : kf.ease);
 import { type TransitionSpan, transitionSpans, visualExtent } from './transitions';
+import { shapeMoves } from './backgrounds';
 
 /** Muda quando o jeito de renderizar muda: os arquivos antigos deixam de valer. */
 export const RENDER_CACHE_VERSION = 1;
@@ -130,6 +131,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
   let bigVideo = false;
   let shadows = 0;
   let layers3d = 0;
+  let backdrop = 0;
   for (const c of clips) {
     if (c.kind === 'video') {
       const m = media.get(c.mediaId);
@@ -143,6 +145,12 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
       if (animated(c) || c.props.scale?.value !== 1 || (c.props.opacity?.value ?? 1) < 1) cost += 0.1;
     } else if (c.kind === 'title' || c.kind === 'caption') {
       cost += 0.05;
+      // Efeitos de texto: a imagem do texto é refeita a cada quadro; vidro e vazado desenham o quadro sem a placa.
+      if (c.textFx) cost += 0.1;
+      if (c.textFx?.look && (c.textFx.look.effect === 'glass' || c.textFx.look.effect === 'cutout')) {
+        cost += 1;
+        backdrop++;
+      }
       if (c.style.shadow) {
         cost += 0.15;
         shadows++;
@@ -150,6 +158,8 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
       if (animated(c)) cost += 0.05;
     } else if (c.kind === 'image' || c.kind === 'shape') {
       cost += c.kind === 'image' ? 0.08 : 0.03;
+      // Fundo que se mexe: a imagem da forma é refeita a cada quadro (do tamanho do quadro).
+      if (c.kind === 'shape' && shapeMoves(c.shape)) cost += 0.15;
       if (animated(c)) cost += 0.05;
     }
     // Máscara: a camada passa por um quadro à parte (e a imagem da máscara é refeita a cada quadro quando anda).
@@ -174,6 +184,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
   if (videos > 1) reasons.push(`${videos} vídeos ao mesmo tempo`);
   if (shadows > 2) reasons.push(`${shadows} textos com sombra`);
   if (layers3d) reasons.push(layers3d > 1 ? `${layers3d} camadas 3D` : 'camada 3D');
+  if (backdrop) reasons.push(backdrop > 1 ? `${backdrop} textos de vidro ou vazados` : 'texto de vidro ou vazado');
   return { cost: r6(cost), reasons };
 }
 
@@ -294,6 +305,10 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       ...('mask' in c && c.mask ? { mk: c.mask } : {}),
       // O recorte por outra camada (a outra entra no trecho como uma camada comum).
       ...('matte' in c && c.matte ? { mt: c.matte } : {}),
+      // Fundo (atrás do vídeo): muda a ordem de desenho.
+      ...('behind' in c && c.behind ? { bh: 1 } : {}),
+      // Efeitos de texto (entrada, o tempo todo, saída e estilo).
+      ...('textFx' in c && c.textFx ? { fx: c.textFx } : {}),
     };
     if (c.kind === 'image') {
       const m = media.get(c.mediaId);
