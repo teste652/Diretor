@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest';
+import { callTimeoutMs, editorTimeoutMs } from '../src/shared/bridgeTimeouts';
+
+describe('tempos limite das chamadas ao editor', () => {
+  const methods = [
+    'get_context', 'propose_edit', 'preview_visual_edit', 'review_edit', 'render_draft', 'analyze_reference_video',
+    'find_breaths', 'track_object', 'search_photos', 'inspect_stock_photos', 'add_photo',
+  ];
+
+  it('o editor sempre desiste antes do MCP, e o MCP antes dos ~60 s do Claude Desktop', () => {
+    for (const m of methods) {
+      expect(editorTimeoutMs(m, {}), m).toBeLessThan(callTimeoutMs(m, {}));
+      expect(callTimeoutMs(m, {}), m).toBeLessThan(60_000);
+    }
+    for (const waitSeconds of [0, 10, 45, 999]) {
+      expect(editorTimeoutMs('get_proposal', { waitSeconds })).toBeLessThan(callTimeoutMs('get_proposal', { waitSeconds }));
+      expect(callTimeoutMs('get_proposal', { waitSeconds })).toBeLessThan(60_000);
+    }
+  });
+
+  it('dá tempo para a interface esperar ~40 s e responder "pending" nos trabalhos longos', () => {
+    for (const m of ['render_draft', 'review_edit', 'analyze_reference_video', 'find_breaths', 'track_object']) {
+      expect(editorTimeoutMs(m, {}), m).toBeGreaterThanOrEqual(45_000);
+    }
+    // A prévia lê todas as mídias nos pixels reais (até 30 s) antes de montar a folha.
+    expect(editorTimeoutMs('preview_visual_edit', {})).toBeGreaterThan(30_000);
+  });
+});
