@@ -193,7 +193,7 @@ jobs:
           3. Abra o Claude Desktop de novo. O conector "diretor" aparece nele.
 
           **Atualizar**
-          O Diretor se atualiza sozinho: ao abrir (e a cada quatro horas) ele procura versão nova, baixa só o que mudou (a porcentagem aparece ao lado do nome; a primeira atualização baixa inteira) e pergunta se pode reiniciar. Se escolher "Depois", ela é instalada quando você fechar o Diretor. Se o Claude Desktop estava conectado, depois feche ele por completo e abra de novo.
+          O Diretor se atualiza sozinho: ao abrir, de meia em meia hora e no botão **Procurar atualização** (ao lado da versão), ele procura versão nova e baixa só o que mudou (a primeira atualização baixa inteira). Na tela Projetos ele reinicia sozinho (com **Agora não** para segurar) e, no meio de uma edição, pergunta; com "Depois", ela é instalada depois de uns minutos sem uso ou quando você fechar o Diretor. Depois de reiniciar, ele volta para o mesmo projeto. Se o Claude Desktop estava conectado, depois feche ele por completo e abra de novo.
 
           Para atualizar à mão (ou se a sua versão é de antes da atualização automática): salve o projeto, feche o Diretor, baixe de novo por este mesmo link e instale por cima. Seus projetos continuam onde você salvou.
           EOF

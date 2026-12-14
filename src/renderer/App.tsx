@@ -40,6 +40,8 @@ import { NewProjectModal } from './FormatPicker';
 import { createNew, flush as flushProjects, initProjects, openProject, projects, refresh as refreshProjects, saveCopy, saveNow, showProjects, updateThumb, useProjects } from './projects';
 import { defaultFps } from './projectFps';
 import { ProjectsButton, ProjectsPage, SaveState } from './ProjectsPage';
+import { initAppUpdate } from './appUpdate';
+import { UpdateButton } from './UpdateButton';
 import { PreviewDivider, TimelineDivider, useEditorPanels, type CompactPanel } from './EditorPanels';
 import { KeyframeArea, kfArea } from './KeyframeArea';
 import { voice } from './voice';
@@ -121,6 +123,8 @@ export function App() {
   useEffect(() => connectBridge(), []);
   // Tela Projetos e o salvar sozinho.
   useEffect(() => initProjects(), []);
+  // Depois do initProjects: ao abrir depois de uma atualização, reabre o projeto em que a pessoa estava.
+  useEffect(() => initAppUpdate(), []);
   // Os downloads avisam o andamento em qualquer tela (a aba mostra quantos estão baixando).
   useEffect(() => initDownloads(), []);
   // Prévia leve: pede os proxies dos vídeos do projeto (e de cada vídeo que entrar).
@@ -303,11 +307,8 @@ export function App() {
 
   // Versão instalada, para dizer qual versão de teste está aberta.
   const [version, setVersion] = useState<string | null>(null);
-  // Versão nova baixando: a porcentagem aparece ao lado do nome (some quando termina).
-  const [updPct, setUpdPct] = useState<{ percent: number; totalMB: number } | null>(null);
   useEffect(() => {
     window.diretor?.appInfo().then((i) => i.packaged && setVersion(i.version), () => undefined);
-    return window.diretor?.onUpdateProgress?.(setUpdPct);
   }, []);
 
   // O Exportar do alto leva à tela Exportar (formatos, fila); nela, exporta com os ajustes escolhidos.
@@ -331,11 +332,8 @@ export function App() {
         <div className="titlebar-brand">
           <span className="brand">Diretor</span>
           {version && <span className="version" data-testid="app-version">{version}</span>}
-          {updPct && (
-            <span className="version" data-testid="update-progress" title={`Baixando a versão nova do Diretor (${updPct.totalMB} MB no total). Quando terminar, ele pergunta se pode reiniciar; dá para continuar editando normalmente.`}>
-              {`versão nova… ${updPct.percent}%`}
-            </span>
-          )}
+          {/* Procurar atualização, o andamento do download e o reiniciar (na tela Projetos também). */}
+          <UpdateButton place="editor" />
         </div>
         <PageTabs />
         <div className="titlebar-project">

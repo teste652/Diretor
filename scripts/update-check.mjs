@@ -3,8 +3,8 @@
 // 1. Confere o que o CI vai publicar: o latest.yml (versão, nome e sha512 do instalador) e o
 //    endereço das versões gravado no app instalado (app-update.yml).
 // 2. Faz uma atualização de verdade: um servidor local anuncia uma versão nova (o mesmo
-//    instalador, com outro número), o Diretor instalado baixa, confere, fecha, o instalador
-//    roda sozinho e o Diretor abre de novo.
+//    instalador, com outro número), o Diretor instalado baixa, confere e, na tela Projetos,
+//    reinicia sozinho; o instalador roda e o Diretor abre de novo.
 // Usa DIRETOR_APP (o Diretor.exe instalado), release/Diretor-Setup.exe e release/latest.yml.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -96,8 +96,11 @@ mkdirSync(out, { recursive: true });
 const userData = join(out, 'perfil-electron');
 const log = join(userData, 'atualizacao.log');
 const readLog = () => (existsSync(log) ? readFileSync(log, 'utf8') : '');
-const env = { ...process.env, DIRETOR_ATUALIZACAO_URL: url, DIRETOR_ATUALIZAR_SEM_PERGUNTAR: '1', DIRETOR_USER_DATA: userData, DIRETOR_BRIDGE_FILE: join(out, 'ponte.json') };
+// Sem DIRETOR_ATUALIZAR_SEM_PERGUNTAR: o Diretor abre na tela Projetos (perfil novo, nada aberto) e, com a
+// versão nova pronta, reinicia sozinho (contagem de 5 s), como na máquina da pessoa.
+const env = { ...process.env, DIRETOR_ATUALIZACAO_URL: url, DIRETOR_USER_DATA: userData, DIRETOR_BRIDGE_FILE: join(out, 'ponte.json') };
 delete env.DIRETOR_SEM_ATUALIZAR;
+delete env.DIRETOR_ATUALIZAR_SEM_PERGUNTAR;
 
 killAll();
 // O instalador da versão nova apaga a pasta antiga antes de pôr os arquivos novos: se esta
@@ -115,7 +118,9 @@ check('procura a versão nova ao abrir', await until(() => consultas >= 1, 60_00
 const baixouNova = await until(() => baixou || (mapas > 0 && /To download:/.test(readLog())), 120_000);
 check('baixa a versão nova (inteira, ou só a diferença pelo mapa de blocos)', baixouNova, baixou ? 'instalador inteiro' : `pelo mapa de blocos (${mapas} consulta(s) ao mapa)`);
 check('confere e deixa a versão nova pronta', await until(() => readLog().includes('Versão 99.0.0 baixada'), 60_000));
+check('na tela Projetos, reinicia sozinho para instalar (sem perguntar)', await until(() => /reinicia sozinho/.test(readLog()) && /Reiniciando para instalar a versão 99\.0\.0/.test(readLog()), 60_000));
 check('fecha para instalar', await until(() => saiu, 60_000));
+check('guarda onde a pessoa estava, para abrir de novo no mesmo lugar', existsSync(join(userData, 'atualizacao-reabrir.json')) && JSON.parse(readFileSync(join(userData, 'atualizacao-reabrir.json'), 'utf8')).to === '99.0.0');
 check('o instalador troca os arquivos', await until(() => !existsSync(marca) && existsSync(app), 180_000));
 // O instalador abre o Diretor pelo Windows, sem as variáveis deste teste: ele procura versões
 // no endereço de verdade, que não tem nada mais novo que este build.

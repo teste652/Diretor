@@ -4,6 +4,12 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **O Diretor se atualiza já na tela Projetos, e tem um botão para procurar versão nova.** Antes ele procurava só ao abrir e a cada quatro horas, sempre perguntava antes de reiniciar e, na tela Projetos, não mostrava nada enquanto baixava.
+  - **Botão Procurar atualização**, ao lado da versão, na tela Projetos e no editor (no editor, só o ícone ↻). Ele mostra **Procurando…**, **Baixando a versão nova… 63%**, **Reiniciar e atualizar** quando está pronta, ou avisa **Você já está na versão mais nova**.
+  - **Procura sozinho** ao abrir, de meia em meia hora e quando você volta para o Diretor depois de um tempo.
+  - **Na tela Projetos, atualiza sem perguntar.** Com a versão nova pronta, aparece **Atualizando para a versão… em 5 s** (com **Agora não**) e ele reinicia. O mesmo vale com um projeto aberto em que você ainda não mexeu. Se uma exportação ou um download estiver em andamento, ele espera terminar.
+  - **No meio de uma edição, pergunta como antes.** Se escolher **Depois**, a versão nova entra quando o Diretor ficar 10 minutos sem uso (sem exportação, download, IA trabalhando ou rascunho esperando), quando você voltar para a tela Projetos, ou ao fechar o Diretor.
+  - **Volta para onde você estava:** depois de reiniciar, o Diretor abre de novo no mesmo projeto, na mesma tela e no mesmo ponto da agulha, e avisa **Diretor atualizado para a versão…**. O projeto é salvo antes. Só o Ctrl+Z de antes da atualização não volta.
 - **A linha do tempo vai até o fim da área em qualquer zoom.** Afastando o zoom (ou com a janela mais larga), as faixas e a régua paravam no meio e o resto ficava escuro, com um “0:07” solto na régua. Agora elas continuam até a borda, com os traços do tempo, e clicar ou arrastar ali funciona como no resto da linha do tempo.
 - **O vídeo sai no FPS que você escolheu, do começo ao fim.** O FPS (30 ou 60) agora é do projeto e não muda sozinho.
   - **Novo projeto:** antes de escolher o formato, **Quadros por segundo: 30 FPS / 60 FPS**, já marcado com o último que você usou (quem edita em 60 não precisa lembrar de trocar). Arrastar arquivos para a tela Projetos também cria o projeto nesse FPS.

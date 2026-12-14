@@ -26,7 +26,7 @@ import { registerProxies } from './proxies';
 import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAnalyzer';
 import { registerTracker, type TrackRequest } from './tracker';
 import { type MoveResult, moveIntoPlace } from './replace';
-import { iniciarAtualizacao } from './updater';
+import { fechamentoCancelado, iniciarAtualizacao } from './updater';
 import { registerProject, registerProjects, writeProjectFile } from './projects';
 import { VOICE_MODEL_FILE, ensureVoiceModel, removeOldVoiceModels, voiceModelRoot } from './voiceModel';
 import { ParakeetEngine, parakeetExe } from './parakeet';
@@ -1333,8 +1333,12 @@ function createWindow(): void {
             },
     );
     if (choice === 0) event.preventDefault();
-    // Ficou aberto: na próxima vez que fechar, a interface salva de novo antes.
-    else flushedForClose = false;
+    else {
+      // Ficou aberto: na próxima vez que fechar, a interface salva de novo antes.
+      flushedForClose = false;
+      // Se era o reinício para atualizar, a versão nova fica para depois.
+      fechamentoCancelado();
+    }
   });
   win.webContents.on('did-start-loading', () => {
     failPending('O editor recarregou. Chame a ferramenta de novo.');
@@ -1378,7 +1382,20 @@ app.whenReady().then(async () => {
   protocol.handle('media', serveMedia);
   createWindow();
   clearAiImages();
-  iniciarAtualizacao(() => win);
+  iniciarAtualizacao({
+    janela: () => win,
+    // O que um reinício sozinho (para atualizar) interromperia, do lado do processo principal.
+    ocupado: () => {
+      if ([...jobs.values()].some((j) => !j.cache)) return 'Exportando um vídeo';
+      if (downloader.active()) return 'Baixando vídeos';
+      if (aiRuns.size) return 'A IA está respondendo';
+      if (pending.size) return 'O Claude está mexendo no projeto';
+      if (scans.size) return 'Medindo o volume';
+      if (proxies.active()) return 'Preparando a prévia leve dos vídeos';
+      if (audioCache.active()) return 'Preparando a forma de onda';
+      return null;
+    },
+  });
   try {
     const b = await startBridge(bridgeFilePath(), askRenderer);
     closeBridge = b.close;

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AiEvent, AiImage, AiKind, TerminalAction } from '../main/assistant';
 import type { Effort } from '../shared/aiModels';
+import type { UpdateStart, UpdateState } from '../shared/update';
 import type { ConfigState, ConnectResult, McpEntry } from '../main/claudeDesktop';
 import type { CookieBrowser, DownloadMode, VideoInfo } from '../core/download';
 import type { DownloadEvent, ToolStatus } from '../main/downloader';
@@ -145,12 +146,21 @@ const api = {
     ipcRenderer.on('voice:progress', h);
     return () => ipcRenderer.removeListener('voice:progress', h);
   },
-  /** Andamento do download da versão nova do Diretor (null quando termina). */
-  onUpdateProgress: (fn: (p: { percent: number; totalMB: number } | null) => void) => {
-    const h = (_e: unknown, p: { percent: number; totalMB: number } | null) => fn(p);
-    ipcRenderer.on('update:progress', h);
+  // ---------- atualização do Diretor (src/main/updater.ts) ----------
+  updateGet: (): Promise<UpdateState> => ipcRenderer.invoke('update:get'),
+  /** Uma vez, ao abrir: "acabou de atualizar" e onde a pessoa estava antes de reiniciar. */
+  updateStart: (): Promise<UpdateStart> => ipcRenderer.invoke('update:start'),
+  /** O botão "Procurar atualização" (o resultado também chega por onUpdateState). */
+  updateCheck: (): Promise<UpdateState> => ipcRenderer.invoke('update:check'),
+  /** Reinicia para instalar a versão pronta (grava o projeto antes). */
+  updateInstall: (): Promise<boolean> => ipcRenderer.invoke('update:install'),
+  /** O que, no processo principal, um reinício interromperia agora (null: nada). */
+  updateBusy: (): Promise<string | null> => ipcRenderer.invoke('update:busy'),
+  onUpdateState: (fn: (s: UpdateState) => void) => {
+    const h = (_e: unknown, s: UpdateState) => fn(s);
+    ipcRenderer.on('update:state', h);
     return () => {
-      ipcRenderer.removeListener('update:progress', h);
+      ipcRenderer.removeListener('update:state', h);
     };
   },
   bridgeRespond: (id: number, result: unknown) => ipcRenderer.send('bridge:response', { id, result }),

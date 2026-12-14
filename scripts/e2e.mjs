@@ -6730,6 +6730,94 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- Atualização: abrir de novo no mesmo projeto, o botão e o reinício sozinho ----------
+// O download e a instalação de verdade estão em scripts/update-check.mjs (CI, app instalado); aqui, a interface:
+// o processo principal manda os estados (como o electron-updater faria) e o teste confere o que aparece.
+{
+  const userData = appEnv.DIRETOR_USER_DATA;
+  const projFile = join(projectsDir, 'Viagem à praia.diretor.json');
+  const marker = join(userData, 'atualizacao-reabrir.json');
+  // Como o Diretor deixa antes de reiniciar para instalar: o projeto aberto, a tela e o ponto da agulha.
+  writeFileSync(marker, JSON.stringify({ from: '0.0.1', to: info.version, installing: true, spot: { project: projFile, page: 'cor', time: 0.5 }, at: Date.now() }));
+  const app3 = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    // Sem uso por 6 s já conta como "sem mexer no Diretor" (no app de verdade, 10 minutos).
+    env: { ...appEnv, DIRETOR_OCIOSO_MS: '6000' },
+  });
+  const page3 = await app3.firstWindow();
+  await page3.setViewportSize({ width: 1480, height: 920 }).catch(() => undefined);
+  await page3.waitForFunction(() => !!window.__diretor);
+  const reopenedOk = await page3
+    .waitForFunction(() => !window.__diretor.projects.isHome() && window.__diretor.session.project.name === 'Viagem à praia' && window.__diretor.pages.get() === 'cor', null, { timeout: 15_000 })
+    .then(() => true)
+    .catch(() => false);
+  const toastOk = await page3.waitForSelector('.toast', { timeout: 5000 }).then((t) => t.textContent()).catch(() => '');
+  const reopened = await page3.evaluate(() => ({ time: window.__diretor.playback.get().time, path: window.__diretor.session.filePath }));
+  check(
+    'depois de atualizar, o Diretor abre de novo no mesmo projeto, na mesma tela e no mesmo ponto, e avisa a versão',
+    reopenedOk && Math.abs(reopened.time - 0.5) < 0.05 && /Viagem à praia\.diretor\.json$/.test(reopened.path ?? '') && /atualizado para a versão/.test(toastOk ?? '') && !existsSync(marker),
+    JSON.stringify({ reopenedOk, reopened, toastOk }),
+  );
+
+  const send = (st) => app3.evaluate(({ BrowserWindow }, x) => BrowserWindow.getAllWindows()[0].webContents.send('update:state', x), st);
+  // Sem atualização automática (testes, cópia de desenvolvimento): o botão não aparece.
+  const hiddenOff = !(await page3.locator('[data-testid=update-check]').count());
+  await send({ phase: 'idle' });
+  const checkBtn = await page3.waitForSelector('.titlebar [data-testid=update-check]', { timeout: 3000 }).then(() => true).catch(() => false);
+  await send({ phase: 'downloading', version: '9.9.9', percent: 42, totalMB: 149 });
+  const dl = await page3.textContent('[data-testid=update-progress]').catch(() => '');
+  // Pronta com o projeto aberto e nada mexido: contagem e reinício sozinho (o "Agora não" segura).
+  await send({ phase: 'ready', version: '9.9.9', auto: true });
+  const counted = await page3.waitForSelector('.titlebar [data-testid=update-countdown]', { timeout: 8000 }).then(() => true).catch(() => false);
+  await page3.click('[data-testid=update-later]');
+  const held = await page3.waitForSelector('.titlebar [data-testid=update-install]', { timeout: 3000 }).then(() => true).catch(() => false);
+  check(
+    'botão da atualização no editor: procurar, baixando com a porcentagem, e contagem para reiniciar sozinho com o projeto sem mudanças ("Agora não" segura)',
+    hiddenOff && checkBtn && /versão nova… 42%/.test(dl ?? '') && counted && held,
+    JSON.stringify({ hiddenOff, checkBtn, dl, counted, held }),
+  );
+
+  // No meio de uma edição, pergunta; depois de um tempo sem mexer, reinicia sozinho.
+  const asked = await page3.evaluate(() => {
+    window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'atualizar_depois', text: 'Editando', start: 0, duration: 1 } }], 'Título');
+    return window.__diretorUpdate.onReady('9.9.9');
+  });
+  const idleCount = await page3.waitForSelector('.titlebar [data-testid=update-countdown]', { timeout: 16_000 }).then(() => true).catch(() => false);
+  await page3.click('[data-testid=update-later]');
+  check('versão nova pronta no meio de uma edição: pergunta; sem mexer no Diretor por um tempo, reinicia sozinho', asked === 'ask' && idleCount, JSON.stringify({ asked, idleCount }));
+
+  // Na tela Projetos: reinicia sozinho, com contagem; no fim, pede ao processo principal para instalar.
+  await page3.evaluate(() => window.__diretor.showProjects());
+  await page3.getByTestId('projects-home').waitFor();
+  await send({ phase: 'ready', version: '9.9.10', auto: true });
+  const onHome = await page3.evaluate(() => window.__diretorUpdate.onReady('9.9.10'));
+  const homeCount = await page3.waitForSelector('.projects-home [data-testid=update-countdown]', { timeout: 3000 }).then((e) => e.textContent()).catch(() => '');
+  await page3.screenshot({ path: join(out, 'atualizacao-1-tela-projetos-contagem.png') });
+  // Este teste não tem versão nova de verdade: o processo principal responde que não há o que instalar.
+  const installAsked = await page3
+    .waitForFunction(() => /ainda não está pronta para instalar/.test(document.querySelector('.toast')?.textContent ?? ''), null, { timeout: 9000 })
+    .then(() => true)
+    .catch(() => false);
+  // O resultado de "Procurar atualização" vira um aviso.
+  await send({ phase: 'checking', manual: true });
+  const spinning = await page3.waitForSelector('.projects-home [data-testid=update-check][disabled]', { timeout: 3000 }).then(() => true).catch(() => false);
+  await send({ phase: 'latest', at: Date.now(), manual: true });
+  const latestToast = await page3
+    .waitForFunction(() => /já está na versão mais nova/.test(document.querySelector('.toast')?.textContent ?? ''), null, { timeout: 3000 })
+    .then(() => true)
+    .catch(() => false);
+  const homeBtn = await page3.textContent('.projects-home [data-testid=update-check]').catch(() => '');
+  check(
+    'tela Projetos: versão nova pronta reinicia sozinha com contagem; botão "Procurar atualização" avisa quando já está na mais nova',
+    onHome === 'auto' && /Atualizando para a versão 9\.9\.10 em \d s/.test(homeCount ?? '') && installAsked && spinning && latestToast && /Procurar atualização/.test(homeBtn ?? ''),
+    JSON.stringify({ onHome, homeCount, installAsked, spinning, latestToast, homeBtn }),
+  );
+  await page3.evaluate(() => window.__diretor.flushProjects());
+  await app3.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} verificações passaram.${skipped.length ? ` ${skipped.length} pulada(s) neste sistema: ${skipped.join('; ')}.` : ''}`);
 process.exit(failed.length ? 1 : 0);
