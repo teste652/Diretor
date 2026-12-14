@@ -165,6 +165,22 @@ describe('servidor MCP', () => {
     }
     expect(refused).toBe(true);
     expect(exportCalls.length).toBe(n);
+    // Só o áudio em WAV, com o volume Confortável; e só o vídeo, sem som.
+    await tool('export_video', { content: 'audio', audioFormat: 'wav', volume: 'confortavel' });
+    expect(exportCalls.at(-1)).toEqual({ m: 'export_video', p: { content: 'audio', audioFormat: 'wav', volume: 'confortavel' } });
+    await tool('export_video', { content: 'video', format: 'vertical' });
+    expect(exportCalls.at(-1)).toEqual({ m: 'export_video', p: { content: 'video', format: 'vertical' } });
+    const m = exportCalls.length;
+    for (const bad of [{ content: 'som' }, { audioFormat: 'flac' }, { volume: 'alto' }]) {
+      let no = false;
+      try {
+        no = !!((await client.callTool({ name: 'export_video', arguments: bad })) as { isError?: boolean }).isError;
+      } catch {
+        no = true;
+      }
+      expect(no).toBe(true);
+    }
+    expect(exportCalls.length).toBe(m);
   });
 
   it('fotos: a busca e o download chegam ao editor como foram pedidos', async () => {

@@ -310,7 +310,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'export_video',
-    'Põe o vídeo na fila de exportação do Diretor (a mesma da tela Exportar). Vai o projeto como está gravado: um rascunho ainda não aceito não entra. format: "vertical" (TikTok, Reels e Shorts, 1080x1920), "youtube" (1920x1080), "youtube4k" (3840x2160) ou "custom" (width, height e fps; o que faltar vem do projeto). Sem format: o que combina com o tamanho do projeto. platform (tiktok, reels, shorts) só dá o nome da versão em pé. quality, loudness (volume das redes, −14 LUFS), quickSync e name (nome do arquivo, sem .mp4): sem eles, valem os da tela Exportar. Nunca sobrescreve: se o nome já existe, o formato entra no nome. A fila roda um vídeo por vez, sozinha, e o Diretor avisa o usuário quando cada um fica pronto. Para vários formatos ("TikTok e YouTube"), chame uma vez por formato.',
+    'Põe o vídeo na fila de exportação do Diretor (a mesma da tela Exportar). Vai o projeto como está gravado: um rascunho ainda não aceito não entra. content: "both" (padrão: vídeo com som, MP4), "video" (só a imagem, MP4 sem som) ou "audio" (só o som, sem imagem: audioFormat "mp3" ou "wav"; format, platform, width, height, fps e quickSync não contam). format: "vertical" (TikTok, Reels e Shorts, 1080x1920), "youtube" (1920x1080), "youtube4k" (3840x2160) ou "custom" (width, height e fps; o que faltar vem do projeto). Sem format: o que combina com o tamanho do projeto. platform (tiktok, reels, shorts) só dá o nome da versão em pé. volume: "confortavel" (teto de −23 LUFS: só abaixa, nunca aumenta, então o chiado não sobe), "redes" (−14 LUFS, sobe ou abaixa) ou "original" (como está). quality, volume, audioFormat, quickSync e name (nome do arquivo, sem extensão): sem eles, valem os da tela Exportar. Nunca sobrescreve: se o nome já existe, o formato entra no nome. A fila roda um arquivo por vez, sozinha, e o Diretor avisa o usuário quando cada um fica pronto. Para vários formatos ("TikTok e YouTube"), chame uma vez por formato.',
     {
       format: z.enum(['vertical', 'youtube', 'youtube4k', 'custom']).optional(),
       platform: z.enum(['tiktok', 'reels', 'shorts']).optional(),
@@ -319,6 +319,10 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       height: z.number().int().optional(),
       fps: z.number().optional(),
       name: z.string().optional(),
+      content: z.enum(['both', 'video', 'audio']).optional(),
+      audioFormat: z.enum(['mp3', 'wav']).optional(),
+      volume: z.enum(['original', 'confortavel', 'redes']).optional(),
+      /** Antigo: true = volume "redes", false = "original". */
       loudness: z.boolean().optional(),
       quickSync: z.boolean().optional(),
     },
