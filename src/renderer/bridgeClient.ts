@@ -282,7 +282,9 @@ async function reviewForChat(params: unknown, signal: AbortSignal): Promise<unkn
     if (!('analysis' in r)) return r;
     reference = targetOf(r.media.name, r.analysis);
   }
-  const result = reviewEdit(project, { maxStill: maxStillSeconds ?? 5, reference, ...(singleShot !== undefined ? { singleShot } : {}) });
+  // A transparência das imagens decide se um vídeo fica coberto e se sobra borda preta: espera elas carregarem.
+  await imagePool.ready(project, signal);
+  const result = reviewEdit(project, { maxStill: maxStillSeconds ?? 5, reference, coverage: {}, ...(singleShot !== undefined ? { singleShot } : {}) });
   const hint = result.ok
     ? 'A análise de ritmo passou. Compare os quadros com o pedido e confira mídia, luz, enquadramento e legibilidade. Depois, confira a continuidade quadro a quadro com render_draft antes de concluir.'
     : 'Compare os sinais de ritmo e os quadros com o que foi pedido. Corrija as divergências com appendTo e preview_visual_edit. Preserve as pausas e transições intencionais (num plano único, o ritmo vem do movimento, não de cortes). Confira de novo, em até 3 rodadas, e por fim rode render_draft.';

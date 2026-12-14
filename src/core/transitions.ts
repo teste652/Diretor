@@ -234,24 +234,39 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
   const spans = transitionSpans(p);
   const out: Layer[] = [];
   const added = new Set<TransitionSpan>();
+  // Vídeos "na frente das imagens" (VideoClip.front): entram logo depois da faixa Gráficos (escondida ou não).
+  let front: Layer[] | null = null;
+  let graphicsDone = false;
+  const flush = () => {
+    if (front) out.push(...front);
+    front = null;
+  };
   for (const tr of p.tracks) {
+    if (tr.kind === 'video') front = [];
     // Música e câmera não aparecem na imagem.
-    if (tr.hidden || tr.kind === 'audio' || tr.kind === 'camera') continue;
-    for (const c of p.clips) {
-      if (c.trackId !== tr.id || c.kind === 'audio' || c.kind === 'camera') continue;
-      if (c.kind === 'video' && spans.length) {
-        const s = spanOf(spans, c, t);
-        if (s) {
-          if (!added.has(s)) {
-            added.add(s);
-            out.push({ kind: 'transition', span: s, u: progressAt(s, t) });
+    if (!tr.hidden && tr.kind !== 'audio' && tr.kind !== 'camera') {
+      for (const c of p.clips) {
+        if (c.trackId !== tr.id || c.kind === 'audio' || c.kind === 'camera') continue;
+        const dest = c.kind === 'video' && front ? front : out;
+        if (c.kind === 'video' && spans.length) {
+          const s = spanOf(spans, c, t);
+          if (s) {
+            if (!added.has(s)) {
+              added.add(s);
+              // Numa transição, os dois lados ficam juntos: na frente, se um deles está na frente.
+              (s.a.front || s.b.front ? dest : out).push({ kind: 'transition', span: s, u: progressAt(s, t) });
+            }
+            continue;
           }
-          continue;
         }
+        if (isActive(c, t)) (c.kind === 'video' && c.front ? dest : out).push({ kind: 'clip', clip: c });
       }
-      if (isActive(c, t)) out.push({ kind: 'clip', clip: c });
     }
+    // Gráficos antes do vídeo (uma ordem de faixas fora do padrão): "na frente" já é a vez do próprio vídeo.
+    if (tr.kind === 'graphics' || (tr.kind === 'video' && graphicsDone)) flush();
+    if (tr.kind === 'graphics') graphicsDone = true;
   }
+  flush();
   return out;
 }
 
