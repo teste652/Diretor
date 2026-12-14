@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **A linha do tempo vai até o fim da área em qualquer zoom.** Afastando o zoom (ou com a janela mais larga), as faixas e a régua paravam no meio e o resto ficava escuro, com um “0:07” solto na régua. Agora elas continuam até a borda, com os traços do tempo, e clicar ou arrastar ali funciona como no resto da linha do tempo.
 - **Prints de cada momento antes de a IA montar.** Num vídeo novo, a IA não mostra mais só um roteiro de quadrinhos com a sua foto crua: ela manda junto a edição inteira, o Diretor monta numa cópia (o projeto não muda) e mostra um **print de verdade de cada momento**, com a mesma imagem do MP4 exportado. No pedido da TV, por exemplo: a TV escura, a TV ligando e a TV ligada com a palavra.
   - **Conferir:** os prints aparecem um embaixo do outro no chat, com o nome e o tempo. Clique num print para ver grande (**←** e **→** passam de um momento para outro, **Esc** fecha).
   - **Pedir ajuste num momento:** embaixo de cada print há a caixa **“Não é isso? Escreva o ajuste deste momento”**. Com um ajuste escrito, o botão vira **Refazer o print com o ajuste**: a IA recebe só os momentos que você marcou, refaz e mostra os prints de novo.

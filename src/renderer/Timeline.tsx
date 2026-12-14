@@ -18,7 +18,9 @@ import {
   markedRange,
   shouldFit,
   splitTargets,
+  rulerTicks,
   tickStep,
+  timelineWidth,
   visibleClips,
   clipRows,
   withIn,
@@ -245,7 +247,7 @@ export function Timeline() {
   /** Rolagem e largura da área da linha do tempo (px): só o que está perto dela é desenhado. */
   const [area, setArea] = useState({ left: 0, width: 0 });
   const total = Math.max(projectDuration(view), 5);
-  const width = total * pps + 200;
+  const width = timelineWidth(total, pps, area.width);
   const zb = zoomBounds(total, area.width);
   const draft = s.draftInfo;
   const coverage = useCoverage(view);
@@ -439,8 +441,7 @@ export function Timeline() {
   const t0 = (area.left - 300) / pps;
   const t1 = (area.left + area.width + 300) / pps;
   const step = tickStep(pps);
-  const ticks: number[] = [];
-  for (let k = Math.max(0, Math.ceil(t0 / step)); k * step <= Math.min(t1, total + 2); k++) ticks.push(k * step);
+  const ticks = rulerTicks(step, t0, t1, width / pps);
 
   // Arrastar uma borda: a prévia é o resultado do próprio trimClip, refeito só quando o quanto a borda anda muda.
   // No vídeo o ripple vale em todas as faixas, então as legendas e os títulos também aparecem onde vão parar.

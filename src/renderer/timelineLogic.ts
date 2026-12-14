@@ -130,6 +130,23 @@ export function tickStep(pps: number): number {
 }
 
 /**
+ * Largura do conteúdo da linha do tempo (px): o projeto e 200 px de folga, mas nunca menos que a área visível.
+ * Afastado além do caber tudo (ou com a janela mais larga), as faixas e a régua continuam até a borda, sem um
+ * pedaço escuro e vazio depois delas.
+ */
+export function timelineWidth(total: number, pps: number, viewportPx: number): number {
+  return Math.max(total * pps + 200, viewportPx);
+}
+
+/** Traços da régua (s) a cada `step`, dentro da janela desenhada [t0, t1] e só até `end` (a borda do conteúdo). */
+export function rulerTicks(step: number, t0: number, t1: number, end: number): number[] {
+  const out: number[] = [];
+  const last = Math.min(t1, end);
+  for (let k = Math.max(0, Math.ceil(t0 / step)); k * step <= last; k++) out.push(k * step);
+  return out;
+}
+
+/**
  * Limites do zoom (px por segundo) para um projeto de `total` s numa área de `viewportPx` px. `fit` cabe o
  * projeto inteiro na área (entre `min` e 300). `min` deixa afastar até caber o projeto (uma hora em 1.240 px dá
  * 0,33 px/s), entre 0,05 e 20. `max` é 400.

@@ -11,7 +11,9 @@ import {
   markedRange,
   shouldFit,
   splitTargets,
+  rulerTicks,
   tickStep,
+  timelineWidth,
   visibleClips,
   withIn,
   withOut,
@@ -100,6 +102,20 @@ describe('linha do tempo longa', () => {
     expect(h.fit).toBeCloseTo(1200 / 3600, 6);
     expect(h.min).toBeLessThanOrEqual(h.fit);
     expect(zoomBounds(10, 1240)).toMatchObject({ fit: 120, max: 400 });
+  });
+  it('afastado, as faixas e a régua continuam até o fim da área (sem espaço vazio)', () => {
+    // Projeto de 5 s a 124 px/s numa área de 1.278 px: o conteúdo (820 px) não pode parar no meio da área.
+    expect(timelineWidth(5, 124, 1278)).toBe(1278);
+    // Mais perto, o conteúdo passa da área: 200 px de folga depois do fim, como antes.
+    expect(timelineWidth(5, 400, 1278)).toBe(2200);
+    // Escondida (área 0), fica a largura do projeto.
+    expect(timelineWidth(5, 124, 0)).toBe(820);
+    // A régua tem traços até a borda do conteúdo, e nenhum depois dela.
+    const end = 1278 / 124;
+    const ticks = rulerTicks(1, -2, 14, end);
+    expect(ticks[0]).toBe(0);
+    expect(ticks.at(-1)).toBe(10);
+    expect(rulerTicks(1, 3.5, 6.2, end)).toEqual([4, 5, 6]);
   });
   it('o zoom só se ajusta ao abrir um projeto ou ao ganhar o primeiro clipe', () => {
     expect(shouldFit(null, { loads: 0, empty: true })).toBe(true);
