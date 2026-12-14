@@ -5249,6 +5249,250 @@ await ev(() => {
 });
 }
 
+// ---------- Efeitos próprios: fundos prontos (cores, degradês, grids, animados) e efeitos de texto ----------
+{
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.playback.seek(0);
+  });
+  await ev((f) => window.__diretor.importPaths([f]), src);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  // O vídeo menor, no meio: o fundo aparece em volta dele.
+  await ev(() => {
+    const s = window.__diretor.session;
+    const v = s.project.clips[0];
+    s.dispatch([{ op: 'setProperty', clipId: v.id, prop: 'scale', value: 0.55 }], 'Menor');
+  });
+  await keyAt('Escape', 0);
+  await page.click('[data-testid=add-background]');
+  await page.waitForSelector('[data-testid=background-gallery]');
+  const bgSample = () =>
+    ev(() =>
+      [...document.querySelectorAll('[data-testid=background-gallery] .anim-tile canvas')].map((c) => {
+          const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          let sum = 0;
+          for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] * 3 + d[i + 2] * 7;
+          return sum;
+        }),
+    );
+  await page.waitForTimeout(300);
+  const colorTiles = await bgSample();
+  await page.click('[data-testid=bg-tab-animados]');
+  await page.waitForTimeout(400);
+  const animA = await bgSample();
+  await page.waitForTimeout(500);
+  const animB = await bgSample();
+  await page.click('[data-testid=bg-tab-grids]');
+  await page.waitForTimeout(300);
+  await shot('efeitos-1-galeria-de-fundos');
+  const gridTiles = await bgSample();
+  await page.click('[data-testid=bg-grid-azul]');
+  const bgInfo = await ev(() => {
+    const s = window.__diretor.session;
+    const b = s.project.clips.find((c) => c.kind === 'shape');
+    return { b: b && { id: b.id, behind: b.behind, start: b.start, duration: b.duration, w: b.shape.width, h: b.shape.height, pattern: b.shape.pattern?.type, name: b.name }, sel: s.selection.clipIds, open: !!document.querySelector('[data-testid=background-gallery]') };
+  });
+  check(
+    'fundos prontos: o botão Fundo abre cores, degradês, grids e animados (os animados se mexem); um clique põe o grid atrás do vídeo, no quadro todo',
+    colorTiles.length >= 12 &&
+      colorTiles.every((x) => x > 0) &&
+      gridTiles.length >= 8 &&
+      animA.filter((x, i) => x !== animB[i]).length >= 4 &&
+      bgInfo.b?.behind === true &&
+      bgInfo.b.start === 0 &&
+      bgInfo.b.duration === 6 &&
+      bgInfo.b.w === 1280 &&
+      bgInfo.b.h === 720 &&
+      bgInfo.b.pattern === 'grid' &&
+      JSON.stringify(bgInfo.sel) === JSON.stringify([bgInfo.b.id]) &&
+      !bgInfo.open,
+    JSON.stringify({ cores: colorTiles.length, grids: gridTiles.length, mexeram: animA.filter((x, i) => x !== animB[i]).length, ...bgInfo }),
+  );
+  // O fundo fica atrás do vídeo: no canto (fora do vídeo menor) aparece o azul do grid; no meio, o vídeo.
+  await settled();
+  const px = await ev(() => {
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const t = document.createElement('canvas');
+    t.width = c.width;
+    t.height = c.height;
+    const g = t.getContext('2d');
+    g.drawImage(c, 0, 0);
+    const at = (x, y) => [...g.getImageData(Math.round(x * c.width), Math.round(y * c.height), 1, 1).data].slice(0, 3);
+    return { corner: at(0.04, 0.5), mid: at(0.5, 0.5) };
+  });
+  check('o grid azul aparece em volta do vídeo menor (atrás dele, não por cima)', px.corner[2] > 150 && px.corner[2] > px.corner[0] + 60 && JSON.stringify(px.mid) !== JSON.stringify(px.corner), JSON.stringify(px));
+  await shot('efeitos-2-grid-atras-do-video');
+  // Com o fundo escolhido, a galeria troca ele (mesmo lugar e tempo); o painel mostra o quadriculado e "Atrás do vídeo".
+  await page.click('[data-testid=add-background]');
+  await page.click('[data-testid=bg-tab-animados]');
+  await page.click('[data-testid=bg-aurora]');
+  const swapped = await ev(() => {
+    const s = window.__diretor.session.project;
+    const b = s.clips.filter((c) => c.kind === 'shape');
+    return { n: b.length, id: b[0]?.id, lights: b[0]?.shape.lights?.colors.length ?? 0, name: b[0]?.name };
+  });
+  check('com um fundo escolhido, a galeria troca o fundo em vez de pôr outro', swapped.n === 1 && swapped.id === bgInfo.b?.id && swapped.lights > 0 && swapped.name === 'Fundo: Aurora', JSON.stringify(swapped));
+  await keyAt('Control+z');
+  await page.selectOption('[data-testid=shape-pattern]', 'dots');
+  const panel = await ev(() => {
+    const b = window.__diretor.session.project.clips.find((c) => c.kind === 'shape');
+    return { pattern: b.shape.pattern?.type, color: b.shape.pattern?.color, behindBtn: document.querySelector('[data-testid=shape-behind]')?.textContent };
+  });
+  check('o painel da forma troca o grid por pontos (a cor transparente fica) e mostra "Atrás do vídeo: Sim"', panel.pattern === 'dots' && /^#ffffff[0-9a-f]{2}$/i.test(panel.color ?? '') && panel.behindBtn === 'Sim', JSON.stringify(panel));
+  await keyAt('Control+z');
+
+  // Efeitos de texto: um título no meio, com digitando na entrada e holográfico no estilo.
+  await keyAt('Escape', 0.3);
+  await page.click('[data-testid=add-title]');
+  await page.click('[data-testid=title-tpl-texto]');
+  const fxTitle = await ev(() => window.__diretor.session.selection.clipIds[0]);
+  await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { text: 'EFEITO TOP', style: { fontSize: 120, fontWeight: 900 } } }], 'Texto'), fxTitle);
+  await page.waitForSelector('[data-testid=text-fx]');
+  await page.waitForTimeout(400);
+  const tabCounts = {};
+  for (const t of ['in', 'loop', 'out', 'look']) {
+    await page.click(`[data-testid=text-fx-tab-${t}]`);
+    await page.waitForTimeout(250);
+    tabCounts[t] = await ev(() => {
+      const tiles = [...document.querySelectorAll('[data-testid=text-fx] .anim-tile canvas')];
+      return { n: tiles.length, drawn: tiles.filter((c) => c.width > 0 && c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 !== 3 && v > 0)).length };
+    });
+  }
+  await page.click('[data-testid=text-fx-tab-in]');
+  await page.click('[data-testid=text-fx-typewriter]');
+  await page.click('[data-testid=text-fx-tab-look]');
+  await page.click('[data-testid=text-fx-holo]');
+  await page.click('[data-testid=text-fx-tab-out]');
+  await page.click('[data-testid=text-fx-letterFall]');
+  const fxSet = await ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id).textFx, fxTitle);
+  await keyAt('Control+z');
+  const fxUndo = await ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id).textFx, fxTitle);
+  await page.click('[data-testid=text-fx-tab-in]');
+  await page.click('[data-testid="text-fx-speed-1.6"]');
+  const fxSlow = await ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id).textFx?.in, fxTitle);
+  check(
+    'efeitos de texto: entrada, o tempo todo, saída e estilo com quadrinhos desenhados; um clique põe, Ctrl+Z tira só o último, Lenta deixa a entrada mais demorada',
+    tabCounts.in.n >= 12 &&
+      tabCounts.loop.n >= 9 &&
+      tabCounts.out.n >= 8 &&
+      tabCounts.look.n >= 7 &&
+      Object.values(tabCounts).every((c) => c.drawn === c.n) &&
+      fxSet?.in?.effect === 'typewriter' &&
+      fxSet?.look?.effect === 'holo' &&
+      fxSet?.out?.effect === 'letterFall' &&
+      !fxUndo?.out &&
+      fxUndo?.look?.effect === 'holo' &&
+      fxSlow?.effect === 'typewriter' &&
+      fxSlow.duration > 0.6,
+    JSON.stringify({ tabCounts, fxSet, fxUndo, fxSlow }),
+  );
+  // Digitando: no meio da entrada aparece só parte do texto; a prévia, a placa de vídeo e o MP4 desenham o mesmo.
+  const region = '900:260:190:230';
+  const prevAt = async (t, name) => {
+    await ev((x) => window.__diretor.playback.seek(x), t);
+    await settled();
+    const png = join(out, `${name}.png`);
+    writeFileSync(png, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+    return png;
+  };
+  const typingT = 20 / 30; // no meio da entrada (Lenta: 0,86 s), num quadro exato do MP4
+  const typing = await prevAt(typingT, 'efeitos-previa-digitando');
+  const typed = await prevAt(2.5, 'efeitos-previa-holografico');
+  const midDiff = psnr(typing, typed, region);
+  check('digitando: no meio da entrada a prévia mostra só parte do texto', midDiff < 30, `${midDiff.toFixed(1)} dB entre o meio e o fim`);
+  const gcFx = await ev(() => window.__diretor.compareCompositors(0.5));
+  if (!gcFx) skip('placa de vídeo com efeito de texto', 'sem WebGL neste sistema');
+  else {
+    const glPng = join(out, 'efeitos-placa.png');
+    const cpuPng = join(out, 'efeitos-canvas.png');
+    writeFileSync(glPng, Buffer.from(gcFx.gl.split(',')[1], 'base64'));
+    writeFileSync(cpuPng, Buffer.from(gcFx.cpu.split(',')[1], 'base64'));
+    const db = psnr(glPng, cpuPng);
+    check('placa de vídeo com o texto holográfico, o grid atrás e o vídeo: o mesmo desenho do canvas comum', db > 30, `${db.toFixed(1)} dB · ${gcFx.gpu}`);
+  }
+  await shot('efeitos-3-texto-holografico');
+  // Vidro: as letras mostram o que está atrás (o vídeo e o fundo), borrado; vazado: tela coberta e o vídeo dentro das letras.
+  await page.click('[data-testid=text-fx-tab-look]');
+  await page.click('[data-testid=text-fx-glass]');
+  await prevAt(2.5, 'efeitos-previa-vidro');
+  await shot('efeitos-4-texto-de-vidro');
+  await page.click('[data-testid=text-fx-cutout]');
+  const cut = await prevAt(2.5, 'efeitos-previa-vazado');
+  await shot('efeitos-5-texto-vazado');
+  const cutPx = await ev(() => {
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const t = document.createElement('canvas');
+    t.width = c.width;
+    t.height = c.height;
+    const g = t.getContext('2d');
+    g.drawImage(c, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let dark = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] < 30 && d[i + 1] < 30 && d[i + 2] < 35) dark++;
+    return dark / (d.length / 4);
+  });
+  check('vazado: a tela fica coberta pela cor escura e o vídeo aparece só dentro das letras', cutPx > 0.6 && cutPx < 0.98, `${(cutPx * 100).toFixed(0)}% do quadro coberto`);
+  // O MP4 sai igual à prévia (vazado no estilo, digitando na entrada).
+  const fxMp4 = join(out, 'efeitos.mp4');
+  const fxFrom = results.length;
+  const fxExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), fxMp4);
+  check('exporta o MP4 com fundo e efeitos de texto', fxExp.ok, fxExp.error ?? '');
+  if (fxExp.ok) {
+    const typing2 = await prevAt(typingT, 'efeitos-previa-digitando-vazado');
+    for (const [png, f] of [
+      [typing2, 20],
+      [cut, 75],
+    ]) {
+      const expPng = join(out, `efeitos-export-q${f}.png`);
+      frameOf(fxMp4, f, expPng);
+      const db = psnr(png, expPng, region);
+      check(`efeitos de texto, quadro ${f}: a prévia sai igual no MP4`, db > 28, `${db.toFixed(1)} dB`);
+    }
+  }
+  dropIfOk(fxMp4, results.slice(fxFrom).every((r) => r.ok));
+  // O Claude usa os mesmos fundos e efeitos, em rascunho.
+  const fxCtx = await tool('get_context');
+  const fxProp = await tool('propose_edit', {
+    requestId: 'e2e-efeitos',
+    baseRevision: fxCtx.revision,
+    title: 'Abertura hacker',
+    steps: [
+      {
+        label: 'Fundo e texto',
+        ops: [
+          { op: 'addBackground', background: 'grid-hacker', at: 0, duration: 3, id: 'bg_claude' },
+          { op: 'addClip', clip: { kind: 'title', id: 'hk_claude', text: 'ACESSO LIBERADO', start: 0, duration: 3 } },
+          { op: 'textEffect', clipId: 'hk_claude', effect: 'decode' },
+          { op: 'textEffect', clipId: 'hk_claude', effect: 'glitch' },
+        ],
+      },
+    ],
+  });
+  await page.waitForSelector('[data-testid=accept]', { timeout: 10_000 }).catch(() => null);
+  await page.click('[data-testid=accept]');
+  const fxAccepted = await ev(() => {
+    const p = window.__diretor.session.project;
+    const t = p.clips.find((c) => c.id === 'hk_claude');
+    const b = p.clips.find((c) => c.id === 'bg_claude');
+    return { fx: t?.textFx, behind: b?.behind, pattern: b?.shape.pattern?.type };
+  });
+  check(
+    'o Claude monta uma abertura hacker (fundo de grid verde, texto hacker com glitch) em rascunho, e aceitar grava',
+    fxProp.status === 'active' && fxAccepted.fx?.in?.effect === 'decode' && fxAccepted.fx?.loop?.effect === 'glitch' && fxAccepted.behind === true && fxAccepted.pattern === 'grid',
+    JSON.stringify({ status: fxProp.status ?? fxProp, fxAccepted }),
+  );
+  await ev(() => {
+    window.__diretor.session.dirty = false;
+  });
+}
+
 // A exportação interrompida do fim precisa de vídeo: volta ao projeto dos cortes.
 await ev((p) => window.__diretor.session.load(p, null), cortesProject);
 dropIfOk(pedacos, pedOk);

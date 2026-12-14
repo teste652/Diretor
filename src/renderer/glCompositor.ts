@@ -18,6 +18,8 @@ import { maskAt } from '../core/mask';
 import { sceneAt } from '../core/scene3d';
 import type { TransitionSpan } from '../core/transitions';
 import { compileProgram, GradeProgram, QUAD_VERT, type Turn } from './colorShader';
+import { needsBackdrop } from '../core/textFx';
+import { shapeMoves } from '../core/backgrounds';
 import { TransitionProgram } from './transitionShader';
 
 const FRAG = `
@@ -85,7 +87,8 @@ export function spriteScale(s: number): number {
 /** Tamanho da imagem do texto em pixels do projeto: caixa, contorno e sombra cabem com folga (a sombra desce e espalha até ~0,5 da fonte). */
 function spriteBox(c: TitleClip | CaptionClip, L: TextLayout): { bw: number; bh: number } {
   const s = c.style;
-  const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + (s.stroke ? (s.strokeWidth ?? 0) : 0);
+  // Os efeitos de texto tiram letras do lugar (quicar, cair, eco): a imagem ganha a folga deles.
+  const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + (s.stroke ? (s.strokeWidth ?? 0) : 0) + (L.fx?.pad ?? 0) * s.fontSize;
   return { bw: L.width + margin * 2, bh: L.height + margin * 2 };
 }
 
@@ -199,7 +202,7 @@ export class GLCompositor {
    */
   private sprite(c: TitleClip | CaptionClip, L: TextLayout, q: number, k: number, fx = 0, fy = 0): Sprite | null {
     const s = c.style;
-    const key = JSON.stringify([L.lines, s, q, k, L.active ?? null, L.emphasis ?? null, L.emoji ?? null, L.width, L.height, fx, fy, fontsVersion()]);
+    const key = JSON.stringify([L.lines, s, q, k, L.active ?? null, L.emphasis ?? null, L.emoji ?? null, L.width, L.height, fx, fy, fontsVersion(), L.fx?.key ?? null]);
     const hit = this.sprites.get(key);
     if (hit) {
       hit.used = ++this.stamp;
@@ -411,9 +414,22 @@ export class GLCompositor {
     if (r.opacity <= 0 || r.w <= 0 || r.h <= 0) return;
     const sc = evalScale(r.w, c.shape.width);
     const q = spriteScale(sc * k);
-    const key = JSON.stringify(['shape', c.shape, q]);
+    // Fundo que se mexe (degradê girando, luzes, grid andando): a imagem é refeita a cada quadro, na mesma textura.
+    const moving = shapeMoves(c.shape);
+    const key = moving ? JSON.stringify(['shape-live', c.id, c.shape, q]) : JSON.stringify(['shape', c.shape, q]);
     let sp = this.sprites.get(key);
-    if (sp) sp.used = ++this.stamp;
+    if (sp && moving) {
+      sp.used = ++this.stamp;
+      const cv = this.scratch;
+      cv.width = sp.w;
+      cv.height = sp.h;
+      const g = cv.getContext('2d')!;
+      g.clearRect(0, 0, sp.w, sp.h);
+      const pad = sp.ox * q - (c.shape.width * q) / 2;
+      paintShape(g, c, pad, pad, c.shape.width * q, c.shape.height * q, 1, t - c.start);
+      gl.bindTexture(gl.TEXTURE_2D, sp.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+    } else if (sp) sp.used = ++this.stamp;
     else {
       // Um pixel de folga em volta para a borda lisa não ser cortada (e o que o desfoque e o contorno passam dela).
       const pad = 2 + Math.ceil(shapeBleed(c) * q);
@@ -425,7 +441,7 @@ export class GLCompositor {
       cv.height = h;
       const g = cv.getContext('2d')!;
       g.clearRect(0, 0, w, h);
-      paintShape(g, c, pad, pad, c.shape.width * q, c.shape.height * q);
+      paintShape(g, c, pad, pad, c.shape.width * q, c.shape.height * q, 1, t - c.start);
       const tex = this.newTexture();
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
       sp = { tex, w, h, q, ox: pad / q + c.shape.width / 2, oy: pad / q + c.shape.height / 2, used: ++this.stamp };
@@ -563,9 +579,12 @@ export class GLCompositor {
     gl.viewport(0, 0, width, height);
     gl.useProgram(this.prog);
     gl.uniform2f(this.loc.size, width, height);
+    const items = drawItemsAt(p, t);
+    // Texto de vidro ou vazado precisa do que está atrás dele: este quadro fica com o canvas comum.
+    if (items.some((l) => l.kind === 'clip' && (l.clip.kind === 'title' || l.clip.kind === 'caption') && needsBackdrop(l.clip.textFx))) return false;
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    for (const l of drawItemsAt(p, t)) {
+    for (const l of items) {
       if (l.kind === 'scene') {
         if (!this.drawScene(p, l.clips, t, opts, k, width, height)) return false;
         continue;

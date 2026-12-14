@@ -1,0 +1,916 @@
+// Efeitos de texto próprios (galeria "Efeitos de texto", na tela Editar): animações letra a letra e visuais que o
+// keyframe sozinho não faz. Digitando, hacker, quicar letra a letra, glitch, onda, arco-íris, apagando, letras
+// caindo, texto de vidro, vazado, holográfico, cromado...
+//
+// Cada título (ou legenda) tem até quatro escolhas, uma por lugar: a entrada (no começo do clipe), o "o tempo todo"
+// (o clipe inteiro), a saída (no fim) e o estilo (o visual das letras). Nada vira ponto de animação: o desenho é
+// calculado a cada quadro a partir do tempo do clipe, no mesmo compositor da prévia e da exportação (render.ts).
+// Esticar o clipe leva a saída junto com o fim; dividir deixa a entrada no primeiro pedaço e a saída no último.
+//
+// Aqui fica só a conta (pura, sem canvas): o que cada letra faz no instante. O desenho está em textFxRender.ts.
+
+import { ease } from './properties';
+
+export type TextFxSlot = 'in' | 'loop' | 'out' | 'look';
+export const TEXT_FX_SLOTS: TextFxSlot[] = ['in', 'loop', 'out', 'look'];
+export const TEXT_FX_SLOT_LABEL: Record<TextFxSlot, string> = { in: 'Entrada', loop: 'O tempo todo', out: 'Saída', look: 'Estilo' };
+
+export type TextEffectId =
+  // Entrada
+  | 'typewriter'
+  | 'decode'
+  | 'letterFade'
+  | 'letterBounce'
+  | 'letterRise'
+  | 'letterPop'
+  | 'blurIn'
+  | 'glitchIn'
+  | 'neonOn'
+  | 'wordByWord'
+  | 'spreadIn'
+  // O tempo todo
+  | 'glitch'
+  | 'wave'
+  | 'jitter'
+  | 'rainbow'
+  | 'flicker'
+  | 'shine'
+  | 'echo'
+  | 'scramble'
+  // Saída
+  | 'backspace'
+  | 'encode'
+  | 'letterFadeOut'
+  | 'letterFall'
+  | 'blurOut'
+  | 'glitchOut'
+  | 'spreadOut'
+  // Estilo
+  | 'gradient'
+  | 'holo'
+  | 'chrome'
+  | 'glass'
+  | 'cutout'
+  | 'longShadow';
+
+export interface TextEffectDef {
+  id: TextEffectId;
+  slot: TextFxSlot;
+  label: string;
+  /** O que ele faz, numa frase (dica ao parar o mouse). */
+  hint: string;
+  /** A situação de edição em que um editor precisa dele (a "simulação" que deu origem ao efeito). */
+  scenario: string;
+  /** Entrada e saída: duração padrão (s). Sem: depende do tamanho do texto (digitando, hacker, apagando). */
+  dur?: number;
+  /** Segundos por letra (digitando e apagando) e o mínimo e o máximo. */
+  perChar?: [number, number, number];
+  /** Estilo: as cores padrão (degradê, holográfico, cor da tampa do vazado, sombra longa). */
+  colors?: string[];
+  /** Quantas cores o efeito usa (para a interface mostrar os seletores). */
+  colorSlots?: string[];
+  /** Precisa ver o que está atrás do texto (vidro e vazado): a prévia tocando usa o canvas comum. */
+  backdrop?: boolean;
+}
+
+export const HOLO_COLORS = ['#ff9ad5', '#b69cff', '#7fe7ff', '#9dffcb', '#fff59a'];
+
+export const TEXT_EFFECTS: TextEffectDef[] = [
+  // ---------- Entrada ----------
+  {
+    id: 'typewriter',
+    slot: 'in',
+    label: 'Digitando',
+    hint: 'As letras aparecem uma a uma, com o cursor piscando, como se alguém estivesse digitando.',
+    scenario: 'Vídeo de dica rápida: a pergunta tem que surgir na tela como se estivesse sendo digitada no celular.',
+    perChar: [0.06, 0.4, 3],
+  },
+  {
+    id: 'decode',
+    slot: 'in',
+    label: 'Hacker',
+    hint: 'Letras e símbolos trocando sem parar até formar a palavra, da esquerda para a direita.',
+    scenario: 'Vídeo de tecnologia ou de mistério: a palavra tem que aparecer como se um hacker estivesse decifrando.',
+    dur: 1.2,
+  },
+  {
+    id: 'letterFade',
+    slot: 'in',
+    label: 'Surgir letra a letra',
+    hint: 'Cada letra vai de 0 a 100% de opacidade, uma depois da outra.',
+    scenario: 'Vlog calmo ou frase de reflexão: o texto tem que aparecer suave, sem pular na tela.',
+    dur: 1,
+  },
+  {
+    id: 'letterBounce',
+    slot: 'in',
+    label: 'Quicar letra a letra',
+    hint: 'Cada letra cai do alto e quica no lugar (bounce).',
+    scenario: 'Vídeo animado para criança ou anúncio divertido: as letras têm que cair e quicar.',
+    dur: 1.1,
+  },
+  {
+    id: 'letterRise',
+    slot: 'in',
+    label: 'Subir letra a letra',
+    hint: 'As letras sobem de baixo, passam um pouco e voltam, em sequência.',
+    scenario: 'Abertura de vídeo de lifestyle: título elegante que sobe letra por letra.',
+    dur: 0.9,
+  },
+  {
+    id: 'letterPop',
+    slot: 'in',
+    label: 'Saltar letra a letra',
+    hint: 'Cada letra nasce pequena e cresce com efeito de mola.',
+    scenario: 'Corte de reação ou meme: a palavra tem que pipocar na tela letra por letra.',
+    dur: 0.9,
+  },
+  {
+    id: 'blurIn',
+    slot: 'in',
+    label: 'Foco',
+    hint: 'O texto chega desfocado e um pouco maior e entra em foco.',
+    scenario: 'Trailer ou vídeo cinematográfico: o título tem que entrar como se a lente estivesse focando.',
+    dur: 0.8,
+  },
+  {
+    id: 'glitchIn',
+    slot: 'in',
+    label: 'Glitch entrando',
+    hint: 'O texto aparece falhando, com as cores separadas e pedaços pulando, até firmar.',
+    scenario: 'Edição de jogo ou de música eletrônica: o nome tem que chegar com falha digital.',
+    dur: 0.7,
+  },
+  {
+    id: 'neonOn',
+    slot: 'in',
+    label: 'Neon acendendo',
+    hint: 'O texto pisca algumas vezes, como uma placa de neon ligando, e fica aceso.',
+    scenario: 'Vídeo noturno ou de bar: a placa de neon tem que acender piscando (combina com o Brilho do estilo).',
+    dur: 1.1,
+  },
+  {
+    id: 'wordByWord',
+    slot: 'in',
+    label: 'Palavra por palavra',
+    hint: 'A frase vai se formando, uma palavra de cada vez, no mesmo texto.',
+    scenario: 'Corte de podcast: a frase de impacto tem que se montar no ritmo da fala.',
+    dur: 1.2,
+  },
+  {
+    id: 'spreadIn',
+    slot: 'in',
+    label: 'Letras se juntando',
+    hint: 'As letras chegam espalhadas e se juntam no meio, aparecendo.',
+    scenario: 'Abertura de documentário: o título se forma com as letras se aproximando.',
+    dur: 1,
+  },
+  // ---------- O tempo todo ----------
+  {
+    id: 'glitch',
+    slot: 'loop',
+    label: 'Glitch',
+    hint: 'De vez em quando o texto falha: as cores se separam e faixas pulam para o lado.',
+    scenario: 'Edição de gamer ou de terror: o texto não pode ficar parado, tem que falhar de vez em quando.',
+  },
+  {
+    id: 'wave',
+    slot: 'loop',
+    label: 'Onda',
+    hint: 'As letras sobem e descem em onda, sem parar.',
+    scenario: 'Vídeo de praia ou de música: o texto tem que balançar como uma onda.',
+  },
+  {
+    id: 'jitter',
+    slot: 'loop',
+    label: 'Tremor',
+    hint: 'Cada letra treme um pouco, sem parar (medo, frio, raiva).',
+    scenario: 'Vídeo de susto ou de frio: as letras têm que tremer.',
+  },
+  {
+    id: 'rainbow',
+    slot: 'loop',
+    label: 'Arco-íris',
+    hint: 'As cores do arco-íris correm pelas letras.',
+    scenario: 'Vídeo de festa ou de orgulho: o texto tem que ficar colorido e mudando de cor.',
+  },
+  {
+    id: 'flicker',
+    slot: 'loop',
+    label: 'Neon piscando',
+    hint: 'O texto (ou uma letra ou outra) apaga por um instante, como neon com mau contato.',
+    scenario: 'Cena de cidade à noite: a placa de neon tem que falhar de vez em quando.',
+  },
+  {
+    id: 'shine',
+    slot: 'loop',
+    label: 'Brilho passando',
+    hint: 'Um reflexo de luz atravessa as letras de tempos em tempos.',
+    scenario: 'Anúncio de produto ou de promoção: o preço tem que brilhar como metal.',
+  },
+  {
+    id: 'echo',
+    slot: 'loop',
+    label: 'Eco',
+    hint: 'Cópias só do contorno, em cima e embaixo, que abrem e fecham.',
+    scenario: 'Edição de música ou de moda: a palavra repetida em contorno, pulsando em volta dela.',
+  },
+  {
+    id: 'scramble',
+    slot: 'loop',
+    label: 'Letras trocando',
+    hint: 'De vez em quando uma letra vira um símbolo por um instante e volta.',
+    scenario: 'Vídeo de mistério ou de código: o texto parece instável, trocando letras de vez em quando.',
+  },
+  // ---------- Saída ----------
+  {
+    id: 'backspace',
+    slot: 'out',
+    label: 'Apagando',
+    hint: 'As letras são apagadas do fim para o começo, com o cursor (como apertar a tecla de apagar).',
+    scenario: 'Vídeo de dica: a resposta errada tem que ser apagada antes da certa aparecer.',
+    perChar: [0.04, 0.3, 2],
+  },
+  {
+    id: 'encode',
+    slot: 'out',
+    label: 'Hacker saindo',
+    hint: 'As letras viram símbolos e somem, do fim para o começo.',
+    scenario: 'Fechamento de vídeo de tecnologia: o texto se desfaz como código.',
+    dur: 1,
+  },
+  {
+    id: 'letterFadeOut',
+    slot: 'out',
+    label: 'Sumir letra a letra',
+    hint: 'Cada letra vai de 100% a 0 de opacidade, uma depois da outra.',
+    scenario: 'Frase de reflexão: o texto tem que sumir suave, letra por letra.',
+    dur: 0.9,
+  },
+  {
+    id: 'letterFall',
+    slot: 'out',
+    label: 'Letras caindo',
+    hint: 'As letras se soltam, girando, e caem para fora.',
+    scenario: 'Meme ou "deu ruim": a palavra desmorona e cai.',
+    dur: 1.1,
+  },
+  {
+    id: 'blurOut',
+    slot: 'out',
+    label: 'Desfocar e sumir',
+    hint: 'O texto perde o foco, cresce um pouco e some.',
+    scenario: 'Fim de cena cinematográfica: o título sai como se a lente desfocasse.',
+    dur: 0.7,
+  },
+  {
+    id: 'glitchOut',
+    slot: 'out',
+    label: 'Glitch saindo',
+    hint: 'O texto falha cada vez mais até sumir.',
+    scenario: 'Corte seco de gamer: o texto some com falha digital antes do próximo trecho.',
+    dur: 0.6,
+  },
+  {
+    id: 'spreadOut',
+    slot: 'out',
+    label: 'Letras se afastando',
+    hint: 'As letras se espalham para os lados e somem.',
+    scenario: 'Fim de abertura: o título se desfaz abrindo para os lados.',
+    dur: 0.9,
+  },
+  // ---------- Estilo ----------
+  {
+    id: 'gradient',
+    slot: 'look',
+    label: 'Degradê',
+    hint: 'As letras com degradê de cima para baixo: a cor do texto em cima, a outra embaixo.',
+    scenario: 'Capa de vídeo colorida: o título não pode ser de uma cor só.',
+    colors: ['#ff4fa3'],
+    colorSlots: ['Cor de baixo'],
+  },
+  {
+    id: 'holo',
+    slot: 'look',
+    label: 'Holográfico',
+    hint: 'As letras como um espelho holográfico: as cores mudam e correm por dentro delas.',
+    scenario: 'Edição estética ou de moda: o texto tem que parecer um adesivo holográfico, mudando de cor.',
+    colors: HOLO_COLORS,
+    colorSlots: ['Cor 1', 'Cor 2', 'Cor 3', 'Cor 4'],
+  },
+  {
+    id: 'chrome',
+    slot: 'look',
+    label: 'Cromado',
+    hint: 'Letras de metal espelhado, com um reflexo passando.',
+    scenario: 'Vídeo de carro, de rap ou de anos 2000: o título tem que ser prateado como cromo.',
+  },
+  {
+    id: 'glass',
+    slot: 'look',
+    label: 'Vidro',
+    hint: 'Letras de vidro: dá para ver o que está atrás delas, borrado e com a cor mudando, e a borda brilha.',
+    scenario: 'Fundo colorido que se mexe atrás do título: as letras têm que ser de vidro (o "liquid glass").',
+    backdrop: true,
+  },
+  {
+    id: 'cutout',
+    slot: 'look',
+    label: 'Vazado',
+    hint: 'A tela fica coberta por uma cor, e as letras viram janelas: o vídeo aparece por dentro delas.',
+    scenario: 'Abertura de vlog de viagem: o vídeo tem que aparecer só por dentro das letras do título.',
+    colors: ['#0e0e12'],
+    colorSlots: ['Cor da tampa'],
+    backdrop: true,
+  },
+  {
+    id: 'longShadow',
+    slot: 'look',
+    label: 'Sombra longa',
+    hint: 'Uma sombra comprida e sólida, na diagonal, como em cartaz retrô.',
+    scenario: 'Vídeo com cara de cartaz retrô: o título precisa de profundidade sem ir para o 3D.',
+    colors: ['#1b1b2f'],
+    colorSlots: ['Cor da sombra'],
+  },
+];
+
+export const TEXT_EFFECT_IDS = TEXT_EFFECTS.map((d) => d.id);
+export const textEffect = (id: string): TextEffectDef | undefined => TEXT_EFFECTS.find((d) => d.id === id);
+export const effectsFor = (slot: TextFxSlot): TextEffectDef[] => TEXT_EFFECTS.filter((d) => d.slot === slot);
+
+/** Uma escolha: o efeito e, opcionais, a duração (entrada e saída), a intensidade e as cores (estilo). */
+export interface TextFxPick {
+  effect: TextEffectId;
+  /** Entrada e saída: segundos (sem: o padrão do efeito). */
+  duration?: number;
+  /** Intensidade/velocidade (0,2 a 3; 1 = normal). */
+  amount?: number;
+  /** Estilo: as cores do efeito (até 4). */
+  colors?: string[];
+}
+export type TextFx = Partial<Record<TextFxSlot, TextFxPick>>;
+
+export const FX_DURATION_MIN = 0.1;
+export const FX_DURATION_MAX = 30;
+export const FX_AMOUNT_MIN = 0.2;
+export const FX_AMOUNT_MAX = 3;
+export const FX_COLORS_MAX = 4;
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/** Uma escolha lida do disco (ou colada): o efeito tem que existir e combinar com o lugar. null: não vale. */
+export function normalizePick(raw: unknown, slot: TextFxSlot): TextFxPick | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const def = typeof r.effect === 'string' ? textEffect(r.effect) : undefined;
+  if (!def || def.slot !== slot) return null;
+  const out: TextFxPick = { effect: def.id };
+  if (isNum(r.duration) && (slot === 'in' || slot === 'out')) out.duration = r3(Math.min(FX_DURATION_MAX, Math.max(FX_DURATION_MIN, r.duration)));
+  if (isNum(r.amount) && r.amount !== 1) out.amount = r3(Math.min(FX_AMOUNT_MAX, Math.max(FX_AMOUNT_MIN, r.amount)));
+  if (Array.isArray(r.colors)) {
+    const colors = r.colors.filter((c): c is string => typeof c === 'string' && !!c.trim() && c.length < 60).slice(0, FX_COLORS_MAX);
+    if (colors.length) out.colors = colors.map((c) => c.trim());
+  }
+  return out;
+}
+
+/** Os efeitos de um clipe lidos do disco: só os que valem; sem nenhum, null (o campo some). */
+export function normalizeTextFx(raw: unknown): TextFx | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const out: TextFx = {};
+  for (const slot of TEXT_FX_SLOTS) {
+    const pick = normalizePick(r[slot], slot);
+    if (pick) out[slot] = pick;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * Junta mudanças nos efeitos: cada lugar com uma escolha troca (as opções que não vieram ficam se o efeito é o mesmo),
+ * com null sai. Devolve null quando não sobra nenhum.
+ */
+export function mergeTextFx(cur: TextFx | undefined, patch: Partial<Record<TextFxSlot, Partial<TextFxPick> | null>>): TextFx | null {
+  const out: TextFx = { ...(cur ?? {}) };
+  for (const slot of TEXT_FX_SLOTS) {
+    if (!(slot in patch)) continue;
+    const v = patch[slot];
+    if (v === null || v === undefined) {
+      if (v === null) delete out[slot];
+      continue;
+    }
+    const prev = out[slot];
+    const effect = v.effect ?? prev?.effect;
+    const base = prev && prev.effect === effect ? prev : {};
+    const pick = normalizePick({ ...base, ...v, effect }, slot);
+    if (pick) out[slot] = pick;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** O lugar de um efeito pelo id (o que a operação textEffect usa para saber onde pôr). */
+export const slotOf = (id: string): TextFxSlot | undefined => textEffect(id)?.slot;
+
+/** O efeito precisa ver o que está atrás do texto (vidro, vazado). */
+export const needsBackdrop = (fx: TextFx | undefined): boolean => !!fx?.look && !!textEffect(fx.look.effect)?.backdrop;
+
+/** Duração padrão de uma entrada ou saída para um texto com `chars` letras. */
+export function fxDuration(pick: TextFxPick, chars: number): number {
+  if (pick.duration !== undefined) return pick.duration;
+  const def = textEffect(pick.effect);
+  if (def?.perChar) {
+    const [each, min, max] = def.perChar;
+    return r3(Math.min(max, Math.max(min, each * Math.max(1, chars))));
+  }
+  return def?.dur ?? 0.8;
+}
+
+/** Entrada e saída dividem o clipe quando as duas não cabem (cada uma encolhe na proporção). */
+export function fxSpans(fx: TextFx, clipDuration: number, chars: number): { inDur: number; outDur: number } {
+  let inDur = fx.in ? fxDuration(fx.in, chars) : 0;
+  let outDur = fx.out ? fxDuration(fx.out, chars) : 0;
+  const room = Math.max(0.05, clipDuration);
+  if (inDur + outDur > room) {
+    const k = room / (inDur + outDur);
+    inDur *= k;
+    outDur *= k;
+  }
+  return { inDur, outDur };
+}
+
+// ---------- o quadro: o que cada letra faz no instante ----------
+
+/** Uma letra no instante: deslocamento (px do projeto), tamanho, giro (graus), opacidade, troca de letra e cor. */
+export interface GlyphFx {
+  dx: number;
+  dy: number;
+  scale: number;
+  /** Achatar na vertical (1 = normal). */
+  scaleY: number;
+  rot: number;
+  alpha: number;
+  /** Outra letra no lugar (hacker, glitch). */
+  ch?: string;
+  /** Outra cor (arco-íris). */
+  color?: string;
+}
+
+/** O que a conta de uma letra recebe: a posição dela entre as letras e as palavras, a letra e o meio dela. */
+export interface GlyphInfo {
+  /** Posição entre as letras visíveis (sem os espaços) e quantas são. */
+  i: number;
+  n: number;
+  /** Posição da palavra e quantas são. */
+  word: number;
+  words: number;
+  ch: string;
+  /** Meio da letra em relação ao meio do texto (px do projeto). */
+  x: number;
+  y: number;
+}
+
+export interface TextFxFrame {
+  /** Muda quando o desenho muda (a placa de vídeo guarda a imagem do texto por esta chave). */
+  key: string;
+  /** Folga em volta do texto (× tamanho da letra) para as letras que saem do lugar. */
+  pad: number;
+  /** Opacidade do texto inteiro (neon acendendo, piscando). */
+  alpha: number;
+  /** Desfoque do texto inteiro (× tamanho da letra). */
+  blur: number;
+  /** A conta de cada letra (null: a letra não aparece). */
+  glyph: (g: GlyphInfo) => GlyphFx | null;
+  /** Cursor de digitação: depois da letra `after` (−1 = antes da primeira), aceso ou não. */
+  cursor?: { after: number; on: boolean };
+  /** Glitch: separação das cores (× letra) e faixas [início, fim (0 a 1 da altura), deslocamento (× letra)]. */
+  glitch?: { split: number; slices: [number, number, number][] };
+  /** Eco: cópias do contorno, a distância entre elas (× letra). */
+  echo?: { copies: number; gap: number };
+  /** Brilho passando: onde está o reflexo (−0,3 a 1,3 da largura). */
+  shine?: number;
+  /** Estilo das letras. */
+  look?: { id: TextEffectId; colors: string[]; phase: number; amount: number };
+}
+
+/** Embaralha (inteiro de 32 bits) e devolve um número de 0 a 1, sempre o mesmo para os mesmos números. */
+export function rnd(a: number, b = 0, c = 0): number {
+  let h = Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul((b | 0) + 0x9e3779b9, 0x85ebca6b) ^ Math.imul((c | 0) + 0x7f4a7c15, 0xc2b2ae35);
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x2c1b3c6d);
+  h ^= h >>> 12;
+  h = Math.imul(h, 0x297a2d39);
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+/** Um número do id do clipe (cada título falha e treme do seu jeito). */
+export function seedOf(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return h | 0;
+}
+
+const GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%&@*+=?!<>/\\';
+/** Uma letra de hacker para a letra `i` no momento `bucket`. */
+export const randomGlyph = (seed: number, i: number, bucket: number) => GLYPHS[Math.floor(rnd(seed, i * 131 + 7, bucket) * GLYPHS.length)];
+
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const easeOut = (u: number) => ease('easeOut', u);
+const easeIn = (u: number) => ease('easeIn', u);
+
+/** Andamento de cada letra numa animação letra a letra: as letras começam espalhadas em `spread` do tempo. */
+export function letterU(u: number, i: number, n: number, spread = 0.6): number {
+  if (n <= 1) return clamp01(u);
+  const s = Math.min(0.95, Math.max(0, spread));
+  return clamp01((u - (s * i) / (n - 1)) / (1 - s));
+}
+
+const idle = (): GlyphFx => ({ dx: 0, dy: 0, scale: 1, scaleY: 1, rot: 0, alpha: 1 });
+
+/** Junta a conta de dois lugares numa letra: deslocamentos e giros somam, tamanho e opacidade multiplicam. */
+function combine(a: GlyphFx, b: GlyphFx): GlyphFx {
+  return {
+    dx: a.dx + b.dx,
+    dy: a.dy + b.dy,
+    scale: a.scale * b.scale,
+    scaleY: a.scaleY * b.scaleY,
+    rot: a.rot + b.rot,
+    alpha: a.alpha * b.alpha,
+    ...(a.ch ?? b.ch ? { ch: a.ch ?? b.ch } : {}),
+    ...(a.color ?? b.color ? { color: a.color ?? b.color } : {}),
+  };
+}
+
+/** Força do glitch no momento (`bucket` de 1/12 s): 0 quase sempre, às vezes um surto. */
+function glitchBurst(seed: number, bucket: number, amount: number): number {
+  if (rnd(seed, bucket, 1) < Math.min(0.85, 0.22 * amount)) return 0.45 + 0.55 * rnd(seed, bucket, 2);
+  return 0;
+}
+
+/** As faixas do glitch com força `s`: seis faixas de alturas diferentes; algumas pulam para o lado. */
+function glitchSlices(seed: number, bucket: number, s: number): [number, number, number][] {
+  const cuts = [0];
+  for (let j = 1; j < 6; j++) cuts.push(clamp01(j / 6 + (rnd(seed, bucket, 10 + j) - 0.5) * 0.12));
+  cuts.push(1);
+  cuts.sort((a, b) => a - b);
+  const out: [number, number, number][] = [];
+  for (let j = 0; j < cuts.length - 1; j++) {
+    const jump = rnd(seed, bucket, 30 + j) < 0.5 ? (rnd(seed, bucket, 50 + j) - 0.5) * 0.7 * s : 0;
+    out.push([cuts[j], cuts[j + 1], jump]);
+  }
+  return out;
+}
+
+/** O neon ligando: aceso ou apagado no andamento `u` (pisca algumas vezes e fica). */
+const NEON_STEPS: [number, number][] = [
+  [0, 0],
+  [0.1, 1],
+  [0.16, 0],
+  [0.3, 1],
+  [0.34, 0.15],
+  [0.44, 1],
+  [0.5, 0],
+  [0.58, 1],
+];
+function neonAt(u: number): number {
+  let v = 0;
+  for (const [t, a] of NEON_STEPS) if (u >= t) v = a;
+  return v;
+}
+
+export interface TextFxClip {
+  id: string;
+  duration: number;
+  textFx?: TextFx;
+}
+
+/**
+ * O quadro dos efeitos de um texto no instante `local` (segundos do clipe), para um texto com `chars` letras
+ * visíveis em letra de `fs` px (os deslocamentos saem em px do projeto). null: nada muda neste instante (o texto sai
+ * como sempre, pelo caminho comum).
+ */
+export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: number): TextFxFrame | null {
+  const fx = c.textFx;
+  if (!fx) return null;
+  const seed = seedOf(c.id);
+  const D = c.duration;
+  const { inDur, outDur } = fxSpans(fx, D, chars);
+  const inU = fx.in && inDur > 0 && local < inDur ? clamp01(local / inDur) : null;
+  const outStart = D - outDur;
+  const outU = fx.out && outDur > 0 && local >= outStart ? clamp01((local - outStart) / outDur) : null;
+  // Digitando: o cursor ainda pisca um pouco depois da última letra.
+  const caretAfterIn = fx.in?.effect === 'typewriter' && inU === null && local < inDur + 0.8 && (outU === null || fx.out?.effect !== 'backspace');
+  if (inU === null && outU === null && !fx.loop && !fx.look && !caretAfterIn) return null;
+
+  const fns: ((g: GlyphInfo) => GlyphFx | null)[] = [];
+  const keys: string[] = [];
+  let pad = 0;
+  let alpha = 1;
+  let blur = 0;
+  let cursor: TextFxFrame['cursor'];
+  let glitch: TextFxFrame['glitch'];
+  let echo: TextFxFrame['echo'];
+  let shine: number | undefined;
+  let look: TextFxFrame['look'];
+  const bucket = (hz: number) => Math.floor(local * hz);
+
+  // ---------- entrada ----------
+  if (inU !== null && fx.in) {
+    const u = inU;
+    const id = fx.in.effect;
+    keys.push(`i:${id}:${Math.round(u * 1000)}`);
+    switch (id) {
+      case 'typewriter': {
+        // Letra por letra; o cursor fica logo depois da última que apareceu.
+        const shown = Math.floor(u * chars + 1e-6);
+        fns.push((g) => (g.i < shown ? idle() : null));
+        cursor = { after: shown - 1, on: true };
+        keys.push(`c${shown}`);
+        break;
+      }
+      case 'decode': {
+        const b = bucket(20);
+        keys.push(`b${b}`);
+        fns.push((g) => {
+          // As letras entram em cascata (todas em até 25% do tempo) e se acertam da esquerda para a direita.
+          const appear = (g.n > 1 ? g.i / (g.n - 1) : 0) * 0.25;
+          if (u < appear) return null;
+          const fixAt = 0.3 + (0.7 * (g.i + 1)) / Math.max(1, g.n);
+          if (u >= fixAt) return idle();
+          return { ...idle(), ch: randomGlyph(seed, g.i, b), alpha: 0.75 };
+        });
+        break;
+      }
+      case 'letterFade':
+        fns.push((g) => {
+          const lu = letterU(u, g.i, g.n, 0.7);
+          return lu <= 0 ? null : { ...idle(), alpha: easeOut(lu) };
+        });
+        break;
+      case 'letterBounce':
+        pad = Math.max(pad, 1.4);
+        fns.push((g) => {
+          const lu = letterU(u, g.i, g.n, 0.55);
+          if (lu <= 0) return null;
+          return { ...idle(), dy: -(1 - ease('bounce', lu)) * 1.2 * fs, alpha: Math.min(1, lu * 5) };
+        });
+        break;
+      case 'letterRise':
+        pad = Math.max(pad, 1);
+        fns.push((g) => {
+          const lu = letterU(u, g.i, g.n, 0.6);
+          if (lu <= 0) return null;
+          return { ...idle(), dy: (1 - ease('backOut', lu)) * 0.8 * fs, alpha: easeOut(lu) };
+        });
+        break;
+      case 'letterPop':
+        pad = Math.max(pad, 0.4);
+        fns.push((g) => {
+          const lu = letterU(u, g.i, g.n, 0.6);
+          if (lu <= 0) return null;
+          return { ...idle(), scale: Math.max(0.001, ease('spring', lu)), alpha: Math.min(1, lu * 4) };
+        });
+        break;
+      case 'blurIn': {
+        const e = easeOut(u);
+        const s = 1 + 0.15 * (1 - e);
+        blur = Math.max(blur, 0.35 * (1 - e));
+        pad = Math.max(pad, 0.8);
+        fns.push((g) => ({ ...idle(), dx: g.x * (s - 1), dy: g.y * (s - 1), scale: s, alpha: e }));
+        break;
+      }
+      case 'glitchIn': {
+        const b = bucket(12);
+        const s = Math.pow(1 - u, 1.1);
+        keys.push(`b${b}`);
+        if (s > 0.02) glitch = { split: 0.08 * s, slices: glitchSlices(seed, b, s) };
+        pad = Math.max(pad, 0.6);
+        // Falha: some e volta, e algumas letras trocam.
+        if (rnd(seed, b, 3) < (1 - u) * 0.45) alpha *= 0.15;
+        fns.push((g) => (rnd(seed, g.i, b) < (1 - u) * 0.35 ? { ...idle(), ch: randomGlyph(seed, g.i, b) } : idle()));
+        break;
+      }
+      case 'neonOn': {
+        alpha *= neonAt(u);
+        // Uma letra ou outra demora um pouco mais para acender.
+        fns.push((g) => (rnd(seed, g.i, 77) < 0.25 && u < 0.75 && u > 0.1 && neonAt(Math.min(1, u * 1.3 - 0.1)) < 0.5 ? { ...idle(), alpha: 0.2 } : idle()));
+        break;
+      }
+      case 'wordByWord':
+        pad = Math.max(pad, 0.3);
+        fns.push((g) => {
+          const ws = g.words > 0 ? g.word / g.words : 0;
+          const wu = clamp01((u - ws) * g.words * 1.6);
+          if (wu <= 0) return null;
+          const s = 0.7 + 0.3 * ease('backOut', wu);
+          return { ...idle(), scale: s, alpha: Math.min(1, wu * 3) };
+        });
+        break;
+      case 'spreadIn': {
+        pad = Math.max(pad, 1.5);
+        const e = easeOut(u);
+        fns.push((g) => ({ ...idle(), dx: g.x * (1 - e) * 1.4, alpha: e }));
+        break;
+      }
+      default:
+        break;
+    }
+  } else if (caretAfterIn) {
+    // Depois de digitar: o cursor pisca (duas vezes por segundo) mais um pouco.
+    const on = Math.floor((local - inDur) * 4) % 2 === 0;
+    cursor = { after: chars - 1, on };
+    keys.push(`k${on ? 1 : 0}`);
+  }
+
+  // ---------- saída ----------
+  if (outU !== null && fx.out) {
+    const v = outU;
+    const id = fx.out.effect;
+    keys.push(`o:${id}:${Math.round(v * 1000)}`);
+    switch (id) {
+      case 'backspace': {
+        const left = Math.ceil((1 - v) * chars - 1e-6);
+        fns.push((g) => (g.i < left ? idle() : null));
+        cursor = { after: left - 1, on: true };
+        keys.push(`c${left}`);
+        break;
+      }
+      case 'encode': {
+        const b = bucket(20);
+        keys.push(`b${b}`);
+        fns.push((g) => {
+          const ri = g.n - 1 - g.i;
+          const t0 = (0.5 * ri) / Math.max(1, g.n);
+          if (v < t0) return idle();
+          if (v >= t0 + 0.5) return null;
+          return { ...idle(), ch: randomGlyph(seed, g.i, b), alpha: 0.75 };
+        });
+        break;
+      }
+      case 'letterFadeOut':
+        fns.push((g) => {
+          const lu = letterU(v, g.i, g.n, 0.7);
+          return lu >= 1 ? null : { ...idle(), alpha: 1 - easeIn(lu) };
+        });
+        break;
+      case 'letterFall':
+        pad = Math.max(pad, 3);
+        fns.push((g) => {
+          const delay = rnd(seed, g.i, 91) * 0.45;
+          const lu = clamp01((v - delay) / (1 - 0.45));
+          if (lu >= 1) return null;
+          const fall = lu * lu;
+          return { ...idle(), dy: fall * 2.8 * fs, dx: (rnd(seed, g.i, 92) - 0.5) * 0.6 * fs * lu, rot: (rnd(seed, g.i, 93) - 0.5) * 140 * lu, alpha: lu < 0.6 ? 1 : 1 - (lu - 0.6) / 0.4 };
+        });
+        break;
+      case 'blurOut': {
+        const e = easeIn(v);
+        const s = 1 + 0.15 * e;
+        blur = Math.max(blur, 0.35 * e);
+        pad = Math.max(pad, 0.8);
+        fns.push((g) => ({ ...idle(), dx: g.x * (s - 1), dy: g.y * (s - 1), scale: s, alpha: 1 - e }));
+        break;
+      }
+      case 'glitchOut': {
+        const b = bucket(12);
+        const s = Math.pow(v, 0.9);
+        keys.push(`b${b}`);
+        if (s > 0.02) glitch = { split: 0.09 * s, slices: glitchSlices(seed, b, s) };
+        pad = Math.max(pad, 0.6);
+        if (v > 0.97 || rnd(seed, b, 4) < v * 0.5) alpha *= v > 0.97 ? 0 : 0.15;
+        fns.push((g) => (rnd(seed, g.i, b + 999) < v * 0.4 ? { ...idle(), ch: randomGlyph(seed, g.i, b) } : idle()));
+        break;
+      }
+      case 'spreadOut':
+        pad = Math.max(pad, 1.5);
+        fns.push((g) => {
+          const e = easeIn(v);
+          return { ...idle(), dx: g.x * e * 1.4, alpha: 1 - e };
+        });
+        break;
+      default:
+        break;
+    }
+  }
+
+  // ---------- o tempo todo ----------
+  if (fx.loop) {
+    const a = fx.loop.amount ?? 1;
+    switch (fx.loop.effect) {
+      case 'glitch': {
+        const b = bucket(12);
+        const s = glitchBurst(seed, b, a);
+        keys.push(`g${b}`);
+        pad = Math.max(pad, 0.6);
+        if (s > 0) {
+          glitch = { split: Math.max(glitch?.split ?? 0, 0.07 * s * Math.min(2, a)), slices: glitchSlices(seed, b, s * Math.min(2, a)) };
+          fns.push((g) => (rnd(seed, g.i, b + 5000) < 0.1 * s ? { ...idle(), ch: randomGlyph(seed, g.i, b) } : idle()));
+        }
+        break;
+      }
+      case 'wave': {
+        pad = Math.max(pad, 0.4 * a);
+        keys.push(`w${Math.round(local * 60)}`);
+        fns.push((g) => ({ ...idle(), dy: Math.sin(local * Math.PI * 2 * 0.9 - g.i * 0.55) * 0.12 * a * fs }));
+        break;
+      }
+      case 'jitter': {
+        const b = bucket(15);
+        keys.push(`j${b}`);
+        pad = Math.max(pad, 0.2 * a);
+        fns.push((g) => ({
+          ...idle(),
+          dx: (rnd(seed, g.i, b * 3) - 0.5) * 0.07 * a * fs,
+          dy: (rnd(seed, g.i, b * 3 + 1) - 0.5) * 0.07 * a * fs,
+          rot: (rnd(seed, g.i, b * 3 + 2) - 0.5) * 7 * a,
+        }));
+        break;
+      }
+      case 'rainbow': {
+        keys.push(`r${Math.round(local * 60)}`);
+        fns.push((g) => ({ ...idle(), color: `hsl(${Math.round((((local * 140 * a - g.i * 24) % 360) + 360) % 360)}, 95%, 62%)` }));
+        break;
+      }
+      case 'flicker': {
+        const b = bucket(10);
+        keys.push(`f${b}`);
+        if (rnd(seed, b, 21) < 0.09 * a) alpha *= rnd(seed, b, 22) < 0.5 ? 0.12 : 0.45;
+        fns.push((g) => (rnd(seed, g.i, b + 700) < 0.035 * a ? { ...idle(), alpha: 0.15 } : idle()));
+        break;
+      }
+      case 'shine': {
+        const period = 2.2 / Math.max(0.2, a);
+        const ph = (local % period) / period;
+        shine = -0.3 + ph * 1.9;
+        keys.push(`s${Math.round(local * 60)}`);
+        break;
+      }
+      case 'echo': {
+        const open = 0.6 + 0.4 * Math.sin(local * 2.6 * a);
+        echo = { copies: 3, gap: 0.55 * open };
+        pad = Math.max(pad, 2);
+        keys.push(`e${Math.round(local * 60)}`);
+        break;
+      }
+      case 'scramble': {
+        const b = bucket(8);
+        keys.push(`x${b}`);
+        fns.push((g) => (rnd(seed, g.i, b + 300) < 0.07 * a ? { ...idle(), ch: randomGlyph(seed, g.i, b) } : idle()));
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  // ---------- estilo ----------
+  if (fx.look) {
+    const def = textEffect(fx.look.effect);
+    const a = fx.look.amount ?? 1;
+    const colors = fx.look.colors?.length ? fx.look.colors : (def?.colors ?? []);
+    const animated = fx.look.effect === 'holo' || fx.look.effect === 'chrome';
+    const phase = animated ? local * 0.35 * a : 0;
+    look = { id: fx.look.effect, colors, phase, amount: a };
+    if (fx.look.effect === 'longShadow') pad = Math.max(pad, 0.5 * a);
+    keys.push(`l:${fx.look.effect}:${colors.join(',')}:${a}${animated ? `:${Math.round(local * 60)}` : ''}`);
+  }
+
+  const glyph = (g: GlyphInfo): GlyphFx | null => {
+    let out = idle();
+    for (const fn of fns) {
+      const r = fn(g);
+      if (!r) return null;
+      out = combine(out, r);
+    }
+    return out;
+  };
+  return {
+    key: keys.join('|'),
+    pad,
+    alpha,
+    blur,
+    glyph,
+    ...(cursor ? { cursor } : {}),
+    ...(glitch ? { glitch } : {}),
+    ...(echo ? { echo } : {}),
+    ...(shine !== undefined ? { shine } : {}),
+    ...(look ? { look } : {}),
+  };
+}
+
+/** Para a dica do clipe e o resumo da IA: os nomes dos efeitos escolhidos. */
+export function textFxSummary(fx: TextFx | undefined): string {
+  if (!fx) return '';
+  return TEXT_FX_SLOTS.filter((s) => fx[s])
+    .map((s) => textEffect(fx[s]!.effect)?.label ?? fx[s]!.effect)
+    .join(' + ');
+}
+
+/** Dividir um texto em `L` (segundos do clipe): a entrada fica no primeiro pedaço e a saída no último. */
+export function splitTextFx(fx: TextFx | undefined): { left: TextFx | null; right: TextFx | null } {
+  if (!fx) return { left: null, right: null };
+  const { out, ...left } = fx;
+  const { in: _in, ...right } = fx;
+  return { left: Object.keys(left).length ? left : null, right: Object.keys(right).length ? right : null };
+}

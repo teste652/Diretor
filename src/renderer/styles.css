@@ -1033,3 +1033,13 @@ button.link:hover { text-decoration: underline; }
 .segment-bar .row .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
 .segment-scope { margin-left: auto; display: flex; align-items: center; gap: 4px; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .segment-intents { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+
+/* Fundos prontos (botão Fundo da linha do tempo): abas em cima e quadrinhos de 16:9 (os animados se mexem). */
+.bg-pop { display: flex; flex-direction: column; gap: 8px; }
+.bg-pop .anim-tabs .hint { margin: 0 0 0 auto; font-size: 11.5px; }
+.bg-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); max-height: 60vh; overflow-y: auto; }
+.bg-grid .anim-tile span { min-height: 1.6em; font-size: 11px; }
+/* Efeitos de texto (painel do título e da legenda). */
+.text-fx { display: flex; flex-direction: column; gap: 8px; }
+.text-fx > .hint { margin: 0; font-size: 11.5px; }
+.text-fx .anim-tile canvas { background: #0f1216; }

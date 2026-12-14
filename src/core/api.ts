@@ -48,11 +48,16 @@ export function compactClip(c: Clip, economy: boolean): Record<string, unknown> 
     // Contador (o # do texto vira a prop count) e a âncora da Posição X.
     if (c.kind === 'title' && c.counter) out.counter = c.counter;
     if (c.kind === 'title' && c.anchor) out.anchor = c.anchor;
+    if (c.kind === 'title' && c.emphasis?.length) out.emphasis = c.emphasis;
+    // Efeitos de texto (in = entrada, loop = o tempo todo, out = saída, look = estilo).
+    if (c.textFx) out.textFx = c.textFx;
   } else if (c.kind === 'image') out.media = c.mediaId;
   else if (c.kind === 'shape') {
     out.shape = c.shape;
     if (c.solid) out.solid = c.solid;
   }
+  // Fundo: imagem ou forma atrás de tudo, inclusive do vídeo.
+  if ((c.kind === 'image' || c.kind === 'shape') && c.behind) out.behind = true;
   // Tela Motion 3D: camada no espaço 3D e a camada que ela segue.
   if ('threeD' in c && c.threeD) out.threeD = true;
   if ('parentId' in c && c.parentId) out.parentId = c.parentId;

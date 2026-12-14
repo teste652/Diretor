@@ -205,6 +205,8 @@ export const Icon = {
   cube: I(<><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z" /><path d="M4 7.5 12 12l8-4.5M12 12v9" /></>),
   camera: I(<><rect x="3" y="7" width="12" height="10" rx="2" /><path d="m15 11 6-3v8l-6-3" /></>),
   shape: I(<><rect x="3.5" y="3.5" width="10" height="10" rx="2" /><circle cx="15" cy="15" r="5.5" /></>),
+  // Fundo: um quadro quadriculado (os grids e as cores de fundo).
+  grid: I(<><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16" /></>),
   video: I(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m10 9 5 3-5 3z" fill="currentColor" /></>),
   link: I(<><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>),
   // Congelar quadro: o floco de neve.
