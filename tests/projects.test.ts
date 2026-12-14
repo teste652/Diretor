@@ -184,6 +184,27 @@ describe('salvar sozinho e a lista (processo principal)', () => {
     expect(store.listProjects()[0].name).toBe('Mudado por fora');
   });
 
+  it('excluir: só um projeto da lista; depois da Lixeira sai de vez, e volta se for restaurado na pasta', () => {
+    const a = store.saveProjectFile(named('Viagem'), null).path;
+    const b = store.saveProjectFile(named('Praia'), null).path;
+    expect(store.saveThumb(a, new Uint8Array([1, 2, 3]))).toBe(true);
+    const thumb = store.listProjects().find((c) => c.path === a)!.thumb!;
+    // Um caminho qualquer (fora da lista) ou um tirado da lista não vai para a Lixeira.
+    expect(() => store.deletableProject(join(root, 'qualquer.txt'))).toThrow();
+    store.removeProject(b);
+    expect(() => store.deletableProject(b)).toThrow();
+    expect(store.deletableProject(a)).toBe(a);
+    // A Lixeira levou o arquivo (aqui, apagado à mão): a lista e a miniatura esquecem o projeto.
+    const json = readFileSync(a, 'utf8');
+    rmSync(a);
+    store.forgetProject(a);
+    expect(existsSync(thumb)).toBe(false);
+    expect(store.listProjects().map((c) => c.name)).toEqual([]);
+    // Restaurado da Lixeira para a pasta dos projetos: aparece de novo sozinho.
+    writeFileSync(a, json);
+    expect(store.listProjects().map((c) => c.name)).toEqual(['Viagem']);
+  });
+
   it('a lista estragada não perde os projetos da pasta', () => {
     store.saveProjectFile(named('Viagem'), null);
     writeFileSync(join(userData, 'projetos', 'lista.json'), '{ quebrado');

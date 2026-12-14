@@ -1,8 +1,9 @@
 // Tela Projetos no processo principal: onde os projetos moram (Documentos/Diretor/Projetos), a lista de
 // projetos e as miniaturas (na pasta do app, userData/projetos) e a gravação de cada arquivo.
 // Tudo síncrono: o processo principal atende um pedido por vez, então a lista nunca é gravada pela metade.
+// A única espera é a Lixeira do Excluir projeto, e a lista só é mexida depois dela, de uma vez.
 
-import { app, type IpcMain } from 'electron';
+import { app, shell, type IpcMain } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -290,6 +291,33 @@ export function removeProject(path: string): void {
   saveRegistry(r);
 }
 
+/**
+ * Só um arquivo de projeto que está na lista pode ir para a Lixeira (nunca um caminho qualquer vindo da tela).
+ * Devolve o caminho como está na lista.
+ */
+export function deletableProject(path: string): string {
+  const e = find(loadRegistry(), path);
+  if (!e || e.hidden || !/\.json$/i.test(e.path)) throw new Error('este projeto não está na lista.');
+  return e.path;
+}
+
+/**
+ * Depois que o arquivo foi para a Lixeira: sai da lista de vez, com a miniatura. Se voltar da Lixeira
+ * para a pasta dos projetos, ele reaparece sozinho (como um projeto posto na pasta à mão).
+ */
+export function forgetProject(path: string): void {
+  const r = loadRegistry();
+  const e = find(r, path);
+  if (!e) return;
+  r.items = r.items.filter((x) => x !== e);
+  try {
+    rmSync(thumbPath(e.id), { force: true });
+  } catch {
+    /* sem miniatura */
+  }
+  saveRegistry(r);
+}
+
 /** A miniatura (JPEG pequeno) do projeto. */
 export function saveThumb(path: string, jpeg: Uint8Array): boolean {
   const r = loadRegistry();
@@ -340,6 +368,27 @@ export function registerProjects(ipc: IpcMain): void {
     } catch (e) {
       return { error: errorOf(e) };
     }
+  });
+  // Excluir projeto: o arquivo vai para a Lixeira (dá para restaurar de lá). Se a Lixeira recusar
+  // (um pendrive ou uma pasta de rede não tem Lixeira), nada é apagado.
+  ipc.handle('projects:delete', async (_e, path: string) => {
+    let file: string;
+    try {
+      file = deletableProject(path);
+    } catch (e) {
+      return { error: `Não consegui excluir: ${errorOf(e)}` };
+    }
+    try {
+      if (existsSync(file)) await shell.trashItem(file);
+    } catch (e) {
+      return { error: `Não consegui mandar o projeto para a Lixeira, então ele não foi apagado. (${errorOf(e)})` };
+    }
+    try {
+      forgetProject(file);
+    } catch {
+      /* o arquivo já saiu; a lista se arruma na próxima leitura (ele aparece como "não encontrado") */
+    }
+    return { ok: true };
   });
   ipc.handle('projects:thumb', (_e, path: string, jpeg: Uint8Array) => {
     try {
