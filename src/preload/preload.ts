@@ -48,6 +48,8 @@ const api = {
   projectsDuplicate: (path: string): Promise<{ path: string } | { error: string }> => ipcRenderer.invoke('projects:duplicate', path),
   /** Tirar da lista (o arquivo continua no disco). */
   projectsRemove: (path: string): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('projects:remove', path),
+  /** Excluir projeto: o arquivo vai para a Lixeira e sai da lista. Se a Lixeira recusar, nada é apagado. */
+  projectsDelete: (path: string): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('projects:delete', path),
   projectsThumb: (path: string, jpeg: Uint8Array): Promise<boolean> => ipcRenderer.invoke('projects:thumb', path, jpeg),
   /** Onde salvar o quadro como imagem (PNG ou JPG). null: cancelou. */
   frameChoosePath: (name: string): Promise<string | null> => ipcRenderer.invoke('frame:choosePath', name),

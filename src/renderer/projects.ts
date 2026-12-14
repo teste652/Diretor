@@ -318,6 +318,30 @@ export async function removeCard(card: ProjectCard): Promise<boolean> {
   return true;
 }
 
+/**
+ * Excluir projeto (depois da confirmação na tela): o arquivo vai para a Lixeira. O projeto aberto é gravado
+ * e fechado antes, para o salvar sozinho não criar o arquivo de novo (e, se a Lixeira recusar, nada se perde).
+ */
+export async function deleteCard(card: ProjectCard): Promise<boolean> {
+  if (isCurrent(card)) {
+    await flush();
+    set({ open: false });
+    clearTimeout(timer);
+    timer = undefined;
+    await chain;
+  }
+  let r: { ok: true } | { error: string };
+  try {
+    r = await window.diretor!.projectsDelete(card.path);
+  } catch (e) {
+    r = { error: e instanceof Error ? e.message : String(e) };
+  }
+  await refresh();
+  if ('error' in r) return showToast(r.error, true, { ms: 7000 }), false;
+  showToast(`“${card.name}” foi para a Lixeira.`);
+  return true;
+}
+
 // ---------- editor: Ctrl+S e Salvar uma cópia ----------
 /** Ctrl+S: grava agora (o projeto já se salva sozinho; isto só não espera). */
 export async function saveNow(): Promise<string | null> {

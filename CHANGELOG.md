@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Excluir projeto na tela Projetos.** No **⋯** de cada projeto (e no botão direito, que mostra o mesmo menu) há **Excluir projeto**, em vermelho, abaixo de Tirar da lista. Ele pergunta antes (**Cancelar** já vem marcado; **Esc** também cancela) e manda o arquivo para a **Lixeira**, de onde dá para restaurar: restaurado para a pasta dos projetos, ele volta sozinho para a lista. Os vídeos usados no projeto não são apagados. O projeto aberto pode ser excluído também: ele é fechado antes, e o salvar sozinho não cria o arquivo de novo. Se a Lixeira recusar (um pendrive ou uma pasta de rede), nada é apagado. Com o cartão em foco, a tecla **Delete** abre a mesma pergunta.
 - **A linha do tempo vai até o fim da área em qualquer zoom.** Afastando o zoom (ou com a janela mais larga), as faixas e a régua paravam no meio e o resto ficava escuro, com um “0:07” solto na régua. Agora elas continuam até a borda, com os traços do tempo, e clicar ou arrastar ali funciona como no resto da linha do tempo.
 - **O vídeo sai no FPS que você escolheu, do começo ao fim.** O FPS (30 ou 60) agora é do projeto e não muda sozinho.
   - **Novo projeto:** antes de escolher o formato, **Quadros por segundo: 30 FPS / 60 FPS**, já marcado com o último que você usou (quem edita em 60 não precisa lembrar de trocar). Arrastar arquivos para a tela Projetos também cria o projeto nesse FPS.

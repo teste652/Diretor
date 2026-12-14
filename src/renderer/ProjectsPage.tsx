@@ -1,13 +1,13 @@
 // A tela Projetos: a primeira coisa ao abrir o Diretor (como a tela inicial do CapCut).
 // Cartões com miniatura, nome, formato, duração e "editado há…"; Novo projeto, Abrir arquivo e,
-// no botão direito de um cartão, Renomear, Duplicar, Mostrar na pasta e Tirar da lista.
+// no botão direito (ou no ⋯) de um cartão, Renomear, Duplicar, Mostrar na pasta, Tirar da lista e Excluir projeto.
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { type ProjectCard, SEARCH_FROM, editedAgo, filterCards, fmtDuration, formatLabel } from '../core/projectList';
 import { downloads } from './downloads';
 import { useExportQueue } from './exportQueue';
 import { newProjectModal } from './FormatPicker';
-import { backToEditor, duplicateCard, isCurrent, openCard, openProject, projects, removeCard, renameCard, revealCard, saveCopy, saveNow, showProjects, useProjects } from './projects';
+import { backToEditor, deleteCard, duplicateCard, isCurrent, openCard, openProject, projects, removeCard, renameCard, revealCard, saveCopy, saveNow, showProjects, useProjects } from './projects';
 import { useSession } from './store';
 import { Icon } from './ui';
 import { mediaUrl } from './video';
@@ -27,6 +27,7 @@ function Card(props: {
   current: boolean;
   renaming: boolean;
   onMenu: (card: ProjectCard, x: number, y: number) => void;
+  onDelete: (card: ProjectCard) => void;
   onRenameDone: () => void;
 }) {
   const { card: c } = props;
@@ -58,6 +59,7 @@ function Card(props: {
         if (props.renaming || e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') (e.preventDefault(), void openCard(c));
         else if (e.key === 'F2') (e.preventDefault(), props.onMenu(c, -1, -1));
+        else if (e.key === 'Delete' && !c.missing) (e.preventDefault(), props.onDelete(c));
         else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
           e.preventDefault();
           const r = e.currentTarget.getBoundingClientRect();
@@ -126,7 +128,7 @@ function Card(props: {
   );
 }
 
-function CardMenu(props: { card: ProjectCard; x: number; y: number; onClose: () => void; onRename: () => void }) {
+function CardMenu(props: { card: ProjectCard; x: number; y: number; onClose: () => void; onRename: () => void; onDelete: () => void }) {
   const { card: c, onClose } = props;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -142,10 +144,11 @@ function CardMenu(props: { card: ProjectCard; x: number; y: number; onClose: () 
       window.removeEventListener('blur', onClose);
     };
   }, [onClose]);
-  const item = (label: string, act: () => void, testId: string, disabled = false) => (
+  const item = (label: string, act: () => void, testId: string, disabled = false, className?: string) => (
     <button
       type="button"
       role="menuitem"
+      className={className}
       data-testid={testId}
       disabled={disabled}
       onClick={() => {
@@ -158,7 +161,7 @@ function CardMenu(props: { card: ProjectCard; x: number; y: number; onClose: () 
   );
   // Não passa da borda da janela.
   const x = Math.max(8, Math.min(props.x, window.innerWidth - 220));
-  const y = Math.max(8, Math.min(props.y, window.innerHeight - 230));
+  const y = Math.max(8, Math.min(props.y, window.innerHeight - 264));
   return (
     <div className="ctx-menu ph-menu" role="menu" aria-label={`Opções de ${c.name}`} style={{ left: x, top: y }} ref={ref} data-testid="project-menu">
       {item('Abrir', () => void openCard(c), 'project-menu-open', c.missing)}
@@ -167,7 +170,62 @@ function CardMenu(props: { card: ProjectCard; x: number; y: number; onClose: () 
       {item('Mostrar na pasta', () => revealCard(c), 'project-menu-reveal', c.missing)}
       <hr />
       {item('Tirar da lista', () => void removeCard(c), 'project-menu-remove')}
+      {item('Excluir projeto', props.onDelete, 'project-menu-delete', c.missing, 'danger')}
     </div>
+  );
+}
+
+/** Confirma o Excluir projeto: o arquivo vai para a Lixeira (o Cancelar já vem em foco). */
+function DeleteDialog({ card: c, onClose }: { card: ProjectCard; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.showModal();
+    el.querySelector<HTMLButtonElement>('[data-testid=project-delete-cancel]')?.focus();
+    return () => el.close();
+  }, []);
+  const open = isCurrent(c);
+  return (
+    <dialog
+      ref={ref}
+      className="ph-confirm"
+      aria-labelledby="ph-del-title"
+      aria-describedby="ph-del-text"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
+      data-testid="project-delete"
+    >
+      <div className="ph-confirm-box">
+        <strong id="ph-del-title" className="ph-confirm-title">
+          Excluir “{c.name}”?
+        </strong>
+        <p id="ph-del-text">
+          {open ? 'Ele está aberto e será fechado. ' : ''}O projeto vai para a Lixeira, de onde dá para restaurar. Os vídeos usados nele continuam no computador.
+        </p>
+        <div className="ph-confirm-actions">
+          <button type="button" className="btn lg" onClick={onClose} data-testid="project-delete-cancel">
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="btn lg danger-fill"
+            title={c.path}
+            onClick={() => {
+              onClose();
+              void deleteCard(c);
+            }}
+            data-testid="project-delete-ok"
+          >
+            Excluir
+          </button>
+        </div>
+      </div>
+    </dialog>
   );
 }
 
@@ -195,6 +253,7 @@ export function ProjectsPage({ version }: { version: string | null }) {
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState<{ card: ProjectCard; x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<ProjectCard | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   // "editado há…" anda sozinho.
   const [, tick] = useReducer((n: number) => n + 1, 0);
@@ -210,9 +269,9 @@ export function ProjectsPage({ version }: { version: string | null }) {
     root.current?.focus();
   }, []);
   const openName = st.open ? s.project.name : '';
-  // Esc volta para o projeto aberto (de qualquer lugar da tela, menos de um menu, da janela de formatos ou da busca).
+  // Esc volta para o projeto aberto (de qualquer lugar da tela, menos de um menu, de uma janela ou da busca).
   const busy = useRef(false);
-  busy.current = !!menu || !!renaming;
+  busy.current = !!menu || !!renaming || !!deleting;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || busy.current || newProjectModal.get() || !projects.isOpen()) return;
@@ -301,6 +360,7 @@ export function ProjectsPage({ version }: { version: string | null }) {
                   current={isCurrent(c)}
                   renaming={renaming === c.path}
                   onMenu={(card, x, y) => (x < 0 ? setRenaming(card.path) : setMenu({ card, x, y }))}
+                  onDelete={setDeleting}
                   onRenameDone={() => setRenaming(null)}
                 />
               </div>
@@ -308,7 +368,10 @@ export function ProjectsPage({ version }: { version: string | null }) {
           </div>
         )}
       </div>
-      {menu && <CardMenu card={menu.card} x={menu.x} y={menu.y} onClose={closeMenu} onRename={() => setRenaming(menu.card.path)} />}
+      {menu && (
+        <CardMenu card={menu.card} x={menu.x} y={menu.y} onClose={closeMenu} onRename={() => setRenaming(menu.card.path)} onDelete={() => setDeleting(menu.card)} />
+      )}
+      {deleting && <DeleteDialog card={deleting} onClose={() => setDeleting(null)} />}
     </div>
   );
 }
