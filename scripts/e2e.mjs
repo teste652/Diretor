@@ -5772,6 +5772,12 @@ await ev(() => {
     s.dispatch([{ op: 'setProperty', clipId: v.id, prop: 'scale', value: 0.55 }], 'Menor');
   });
   await keyAt('Escape', 0);
+  // O carimbo do quadro (rAF) pode vir de antes de a galeria abrir (no Windows acontecia em boa parte das aberturas):
+  // aqui ele vem sempre 200 ms antes, e os quadrinhos parados não podem sair pretos.
+  await ev(() => {
+    window.__rafReal = window.requestAnimationFrame;
+    window.requestAnimationFrame = (cb) => window.__rafReal.call(window, (ts) => cb(ts - 200));
+  });
   await page.click('[data-testid=add-background]');
   await page.waitForSelector('[data-testid=background-gallery]');
   const bgSample = () =>
@@ -5783,8 +5789,17 @@ await ev(() => {
           return sum;
         }),
     );
+  const colorNow = await bgSample();
   await page.waitForTimeout(300);
   const colorTiles = await bgSample();
+  await ev(() => {
+    window.requestAnimationFrame = window.__rafReal;
+  });
+  check(
+    'fundos prontos: as cores já abrem desenhadas e nenhuma fica preta (mesmo com o carimbo do quadro de antes de abrir)',
+    colorNow.length >= 12 && colorNow.every((x) => x > 0) && colorTiles.every((x) => x > 0),
+    JSON.stringify({ colorNow, colorTiles }),
+  );
   await page.click('[data-testid=bg-tab-animados]');
   await page.waitForTimeout(400);
   const animA = await bgSample();

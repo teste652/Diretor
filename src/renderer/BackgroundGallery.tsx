@@ -122,30 +122,40 @@ function BackgroundPop({ anchor }: PopProps) {
       window.removeEventListener('keydown', key, true);
     };
   }, [anchor]);
-  // Um relógio só, a 20 quadros por segundo: os parados são desenhados uma vez; os que se mexem, a cada volta.
+  // Os quadrinhos: os parados são desenhados uma vez (no tempo 0); os que se mexem, pelo relógio. O tempo nunca fica
+  // antes do 0: o carimbo do quadro (rAF) pode vir de antes de a galeria abrir, e no tempo negativo o fundo ainda não
+  // começou (o quadrinho saía preto e, parado, ficava preto).
+  const drawn = useRef(new WeakMap<HTMLCanvasElement, number>());
+  const t0 = useRef(performance.now());
+  const paint = (now: number, moving: boolean) => {
+    for (const [id, cv] of canvases.current) {
+      const moves = MOVES.has(id);
+      const dpr = window.devicePixelRatio || 1;
+      const W = Math.round((cv.clientWidth || 110) * dpr);
+      const H = Math.round((W * DEMO_H) / DEMO_W);
+      if (!(moves && moving) && drawn.current.get(cv) === W) continue;
+      const p = demoOf(id);
+      const ctx = cv.getContext('2d');
+      if (!p || !ctx) continue;
+      if (cv.width !== W) cv.width = W;
+      if (cv.height !== H) cv.height = H;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const t = moves ? (Math.max(0, now - t0.current) / 1000) % 600 : 0;
+      renderFrame(ctx, p, t, { getVideoFrame: () => null, scale: W / DEMO_W, offset: { x: 0, y: 0 } });
+      drawn.current.set(cv, W);
+    }
+  };
+  // Ao abrir e ao trocar de aba: tudo desenhado antes de a tela aparecer (nada de quadrinho vazio no primeiro quadro).
+  useLayoutEffect(() => paint(performance.now(), false), [tab]);
+  // Um relógio só, a 20 quadros por segundo: os que se mexem andam; um parado só volta a ser desenhado se mudar de tamanho.
   useEffect(() => {
     let raf = 0;
     let last = 0;
-    const drawn = new WeakMap<HTMLCanvasElement, number>();
-    const t0 = performance.now();
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
       if (now - last < 50) return;
       last = now;
-      for (const [id, cv] of canvases.current) {
-        const dpr = window.devicePixelRatio || 1;
-        const W = Math.round((cv.clientWidth || 110) * dpr);
-        const H = Math.round((W * DEMO_H) / DEMO_W);
-        if (!MOVES.has(id) && drawn.get(cv) === W) continue;
-        const p = demoOf(id);
-        const ctx = cv.getContext('2d');
-        if (!p || !ctx) continue;
-        if (cv.width !== W) cv.width = W;
-        if (cv.height !== H) cv.height = H;
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        renderFrame(ctx, p, ((now - t0) / 1000) % 600, { getVideoFrame: () => null, scale: W / DEMO_W, offset: { x: 0, y: 0 } });
-        drawn.set(cv, W);
-      }
+      paint(now, true);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
