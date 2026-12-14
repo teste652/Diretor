@@ -1,16 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Ícone do Diretor: uma máscara de cantos arredondados (o "quadro") com o play no meio. -->
+  <!-- Ícone do Diretor: uma claquete de cinema aberta (haste e faixa listradas) com o play no corpo.
+       Os tamanhos de 16 a 32 px saem de icon-pequeno.svg, a mesma claquete mais simples e grossa. -->
   <defs>
     <linearGradient id="fundo" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#2a3b4f"/>
       <stop offset="1" stop-color="#11161c"/>
     </linearGradient>
-    <linearGradient id="luz" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#d4ecff"/>
-      <stop offset="1" stop-color="#7cc4ff"/>
+    <linearGradient id="luz" gradientUnits="userSpaceOnUse" x1="180" y1="200" x2="844" y2="850">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#c4e4ff"/>
     </linearGradient>
+    <linearGradient id="play" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3f8fdc"/>
+      <stop offset="1" stop-color="#2463a6"/>
+    </linearGradient>
+    <clipPath id="haste"><rect x="180" y="308" width="664" height="84" rx="16"/></clipPath>
+    <clipPath id="faixa"><rect x="180" y="414" width="664" height="84" rx="16"/></clipPath>
   </defs>
   <rect x="40" y="40" width="944" height="944" rx="216" fill="url(#fundo)"/>
-  <rect x="222" y="222" width="580" height="580" rx="140" fill="none" stroke="url(#luz)" stroke-width="76"/>
-  <path d="M446 392 L446 632 L642 512 Z" fill="url(#luz)" stroke="url(#luz)" stroke-width="44" stroke-linejoin="round"/>
+  <g transform="rotate(-13 180 392)">
+    <rect x="180" y="308" width="664" height="84" rx="16" fill="url(#luz)"/>
+    <g clip-path="url(#haste)" fill="#121a23"><path d="M69.3 308h110.7l84 84h-110.7z"/><path d="M290.7 308h110.7l84 84h-110.7z"/><path d="M512 308h110.7l84 84h-110.7z"/><path d="M733.3 308h110.7l84 84h-110.7z"/><path d="M954.7 308h110.7l84 84h-110.7z"/></g>
+  </g>
+  <rect x="180" y="414" width="664" height="84" rx="16" fill="url(#luz)"/>
+  <g clip-path="url(#faixa)" fill="#121a23"><path d="M69.3 414h110.7l-84 84h-110.7z"/><path d="M290.7 414h110.7l-84 84h-110.7z"/><path d="M512 414h110.7l-84 84h-110.7z"/><path d="M733.3 414h110.7l-84 84h-110.7z"/><path d="M954.7 414h110.7l-84 84h-110.7z"/></g>
+  <rect x="180" y="520" width="664" height="330" rx="40" fill="url(#luz)"/>
+  <path d="M477.7 612v146l127 -73z" fill="url(#play)" stroke="url(#play)" stroke-width="36" stroke-linejoin="round"/>
 </svg>
