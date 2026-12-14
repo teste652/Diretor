@@ -803,6 +803,8 @@ button.link:hover { text-decoration: underline; }
 .unit-field > span { color: var(--muted); font-size: 12px; }
 .unit-field.labeled { flex: 1; width: auto; padding: 0 0 0 8px; }
 .unit-field.labeled > span { white-space: nowrap; font-size: 11px; }
+.solid-side-label { color: var(--muted); font-size: 11px; min-width: 46px; }
+.solid-side .input[type='color'] { width: 44px; height: 28px; padding: 2px; flex: none; }
 .flat-note { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--muted); padding: 10px; border-radius: 10px; border: 1px dashed var(--line); }
 .flat-note .btn { align-self: flex-start; }
 .motion-more { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }

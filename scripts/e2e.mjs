@@ -4074,6 +4074,26 @@ if (has3d) {
   const db = psnr(flatPng, d3Png);
   const by = await ev(() => window.__diretor.scene3dPass.last);
   check('ligar o 3D (câmera padrão) não muda a imagem: o vídeo e o PNG ficam onde estavam', db > 34 && by === 'gl', `${db.toFixed(1)} dB, por ${by}`);
+  // Volume da imagem: de frente ela fica igual; virada quase de lado, aparece a lateral (não some como um cartão).
+  const vol = (ops) => ev((o) => window.__diretor.session.dispatch(o), ops);
+  await vol([{ op: 'updateClip', clipId: m3.img, set: { solid: { depth: 40 } } }]);
+  const volFront = await framePng('motion imagem com volume de frente');
+  await vol([{ op: 'setProperty', clipId: m3.img, prop: 'rotY', value: 80 }]);
+  const volSide = await framePng('motion imagem com volume de lado');
+  await vol([{ op: 'updateClip', clipId: m3.img, set: { solid: null } }]);
+  const flatSide = await framePng('motion imagem plana de lado');
+  for (let i = 0; i < 3; i++) await ev(() => window.__diretor.session.undo());
+  const volBack = await ev((id) => {
+    const c = window.__diretor.session.project.clips.find((x) => x.id === id);
+    return { solid: c.solid ?? null, rotY: c.props.rotY?.value ?? 0 };
+  }, m3.img);
+  const dbFront = psnr(volFront, d3Png);
+  const dbSide = psnr(volSide, flatSide);
+  check(
+    'imagem com volume: de frente fica igual à plana; virada de lado mostra a lateral (Ctrl+Z desfaz)',
+    dbFront > 34 && dbSide < 32 && volBack.solid === null && volBack.rotY === 0,
+    `de frente ${dbFront.toFixed(1)} dB · de lado contra a plana ${dbSide.toFixed(1)} dB · ${JSON.stringify(volBack)}`,
+  );
 } else skip('3D sem mudar a imagem', 'sem WebGL neste sistema');
 
 // A tela pelo Shift+5: lista das camadas na agulha, cada uma com o 3D ligado.
@@ -4245,6 +4265,8 @@ const camId = await ev(() => window.__diretor.session.selection.clipIds[0]);
 await ev((id) => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: id, prop: 'rotY', value: 18 }, { op: 'setProperty', clipId: id, prop: 'zoom', value: 120 }]), camId);
 await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), textId);
 await ev((id) => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: id, prop: 'rotX', value: 15 }, { op: 'updateClip', clipId: id, set: { solid: { material: 'metal' } } }]), textId);
+// O PNG ganha volume também: o MP4 e o compositor da placa (abaixo) conferem a imagem 3D com lateral.
+await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { solid: { depth: 30 } } }]), m3.img);
 await ev(() => window.__diretor.playback.seek(1.5));
 await settled();
 await page.waitForTimeout(300);
