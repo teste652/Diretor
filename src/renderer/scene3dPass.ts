@@ -279,7 +279,7 @@ class Scene3DPass {
     if (c.kind === 'video' || c.kind === 'image') {
       const f = source(c);
       if (!f || !f.width || !f.height) return null;
-      const fit = c.kind === 'video' ? videoFit(sceneProject(scene), f) : imageFit(sceneProject(scene), f);
+      const fit = c.kind === 'video' ? videoFit(sceneProject(scene), f) : imageFit(sceneProject(scene), f, c.fit);
       return this.texturedPlane(e, `${c.kind}`, f.image as TexImageSource, fit.w, fit.h);
     }
     if (c.kind === 'shape') {
