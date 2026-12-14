@@ -88,7 +88,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       },
       { keys: ['Ctrl+Z'], label: 'Desfazer' },
       { keys: ['Ctrl+Y'], label: 'Refazer' },
-      { keys: ['+', '−'], label: 'Zoom', tip: 'Aproxima ou afasta a linha do tempo. Com ou sem Ctrl.' },
+      { keys: ['+', '−'], label: 'Zoom', tip: 'Aproxima ou afasta a linha do tempo. Com ou sem Ctrl. A pinça do touchpad e Ctrl + roda do mouse também.' },
       { keys: ['Shift+Z'], label: 'Ver tudo' },
       {
         keys: ['Ctrl+0'],

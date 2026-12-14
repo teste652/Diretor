@@ -9,6 +9,7 @@ import { fmtTime, playback, session, setCompare, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { mediaUrl } from './video';
 import { imagePool, isImagePath } from './images';
+import { LayersPanel } from './LayersPanel';
 import './media-workflow.css';
 
 /** Imagem (PNG, JPG...): entra na mídia e como camada na faixa Gráficos, no ponto da agulha, por 5 s. */
@@ -164,18 +165,28 @@ function showAddedClip(start: number) {
   pages.set('editar');
 }
 
-export function LeftPanel({ tab, setTab }: { tab: 'media' | 'props'; setTab: (t: 'media' | 'props') => void }) {
+export type LeftTab = 'media' | 'layers' | 'props';
+
+export function LeftPanel({ tab, setTab }: { tab: LeftTab; setTab: (t: LeftTab) => void }) {
   return (
     <div className="panel editor-library" id="editor-library">
       <div className="tabs">
-        <button className={`tab ${tab === 'media' ? 'active' : ''}`} onClick={() => setTab('media')}>
+        <button className={`tab ${tab === 'media' ? 'active' : ''}`} onClick={() => setTab('media')} data-testid="tab-media">
           Mídia
         </button>
-        <button className={`tab ${tab === 'props' ? 'active' : ''}`} onClick={() => setTab('props')}>
+        <button
+          className={`tab ${tab === 'layers' ? 'active' : ''}`}
+          onClick={() => setTab('layers')}
+          title="Tudo o que está no vídeo, com o que a IA fez separado por etapa"
+          data-testid="tab-layers"
+        >
+          Camadas
+        </button>
+        <button className={`tab ${tab === 'props' ? 'active' : ''}`} onClick={() => setTab('props')} data-testid="tab-props">
           Propriedades
         </button>
       </div>
-      <div className="scroll">{tab === 'media' ? <MediaList /> : <Inspector />}</div>
+      <div className="scroll">{tab === 'media' ? <MediaList /> : tab === 'layers' ? <LayersPanel openProps={() => setTab('props')} /> : <Inspector />}</div>
     </div>
   );
 }
