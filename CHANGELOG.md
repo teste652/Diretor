@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Botão Fundo: as prévias não abrem mais pretas.** Às vezes, ao abrir o botão Fundo, os quadrinhos das cores, degradês e grids ficavam todos pretos até fechar e abrir de novo. Era um erro de tempo no desenho das prévias (o relógio da galeria às vezes começava um instante antes de ela abrir, e as prévias paradas eram desenhadas uma vez só, nesse instante). Agora cada aba já abre com todas as prévias desenhadas.
 - **Prints de cada momento antes de a IA montar.** Num vídeo novo, a IA não mostra mais só um roteiro de quadrinhos com a sua foto crua: ela manda junto a edição inteira, o Diretor monta numa cópia (o projeto não muda) e mostra um **print de verdade de cada momento**, com a mesma imagem do MP4 exportado. No pedido da TV, por exemplo: a TV escura, a TV ligando e a TV ligada com a palavra.
   - **Conferir:** os prints aparecem um embaixo do outro no chat, com o nome e o tempo. Clique num print para ver grande (**←** e **→** passam de um momento para outro, **Esc** fecha).
   - **Pedir ajuste num momento:** embaixo de cada print há a caixa **“Não é isso? Escreva o ajuste deste momento”**. Com um ajuste escrito, o botão vira **Refazer o print com o ajuste**: a IA recebe só os momentos que você marcou, refaz e mostra os prints de novo.
