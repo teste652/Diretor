@@ -10,6 +10,7 @@ import { newProjectModal } from './FormatPicker';
 import { backToEditor, deleteCard, duplicateCard, isCurrent, openCard, openProject, projects, removeCard, renameCard, revealCard, saveCopy, saveNow, showProjects, useProjects } from './projects';
 import { useSession } from './store';
 import { Icon } from './ui';
+import { UpdateButton } from './UpdateButton';
 import { mediaUrl } from './video';
 
 /** Caixinha na proporção do projeto, no lugar da miniatura que ainda não existe. */
@@ -292,6 +293,7 @@ export function ProjectsPage({ version }: { version: string | null }) {
       <header className="ph-bar">
         <span className="brand">Diretor</span>
         {version && <span className="version">{version}</span>}
+        <UpdateButton place="home" />
         <span className="spacer" />
         <Activity />
       </header>

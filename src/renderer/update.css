@@ -1,0 +1,28 @@
+/* ---------- atualização do Diretor (UpdateButton.tsx): ao lado da versão, na tela Projetos e no editor ---------- */
+.upd { -webkit-app-region: no-drag; flex: none; }
+.upd-check.home { color: var(--muted); border-color: var(--line); background: transparent; }
+.upd-check.home:hover { color: var(--text); background: var(--panel-3); }
+.upd-check.editor { width: 26px; height: 26px; color: var(--muted); }
+.upd-check.editor:hover { color: var(--accent); }
+.upd-check.spinning svg { animation: upd-spin 900ms linear infinite; }
+.upd-check:disabled { opacity: 0.8; }
+@keyframes upd-spin { to { transform: rotate(360deg); } }
+
+.upd-pill {
+  position: relative; overflow: hidden;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 10px; border-radius: 99px;
+  background: var(--accent-soft); color: var(--accent);
+  font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+.upd-pill > span { position: relative; }
+.upd-pill > svg { position: relative; flex: none; }
+/* A barra de andamento corre por baixo do texto. */
+.upd-bar { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(169, 216, 255, 0.18); transition: width 400ms ease-out; }
+.upd-pill.ready { background: var(--accent); color: var(--accent-ink); }
+.upd-pill.ready svg { animation: upd-spin 1.6s linear infinite; }
+.upd-count { display: inline-flex; align-items: center; gap: 6px; }
+.upd-ready.editor { height: 26px; }
+@media (prefers-reduced-motion: reduce) {
+  .upd-check.spinning svg, .upd-pill.ready svg { animation: none; }
+}
