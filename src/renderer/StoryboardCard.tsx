@@ -4,20 +4,26 @@
 // sua duração, com miniatura, tempo e descrição. A pessoa ajusta e aprova antes da montagem.
 // Depois de montado, cada trecho vira um atalho para "ajustar só este pedaço".
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   addScene,
+  adjustPrompt,
+  appliedPrompt,
   approvedPrompt,
   clipsInRange,
   ENERGY_LABEL,
   fmtClock,
   fmtSeconds,
+  momentTime,
   moveScene,
+  previewFresh,
   redoPrompt,
   removeScene,
   SCENE_ENERGIES,
   type SceneEnergy,
   sceneForRange,
   sceneMedia,
+  scenesToAdjust,
   sceneWarnings,
   SEGMENT_INTENTS,
   segmentDisplay,
@@ -29,9 +35,11 @@ import {
   updateScene,
 } from '../core/storyboard';
 import { type Project, projectDuration } from '../core/model';
+import type { ProposeInput } from '../core/session';
 import { AI_APP, AI_LABEL, type AiKind, chat } from './chat';
 import { renderStill } from './frameImage';
 import { marks, playback, session, useMarks, useSession } from './store';
+import { renderStoryShots } from './storyboardShots';
 import { storyboards, useStoryboards } from './storyboards';
 import { thumbFor, useThumbs } from './thumbs';
 import { markedRange as markedPair } from './timelineLogic';
@@ -115,7 +123,10 @@ function SceneThumb({ scene, index, sb, live }: { scene: StoryScene; index: numb
   useLiveThumbs();
   const project = s.project;
   let src: string | null = null;
-  if (live && scene.start < projectDuration(project)) src = liveThumb(project, Math.min((scene.start + scene.end) / 2, projectDuration(project) - 0.05));
+  // O mesmo instante do print do momento (sem print escolhido: o meio do trecho).
+  if (live && scene.start < projectDuration(project)) src = liveThumb(project, Math.min(momentTime(scene), projectDuration(project) - 0.05));
+  // O print do momento (a edição que a IA mandou com o roteiro, montada numa cópia).
+  if (!src) src = storyboards.shot(sb.id, scene.id) || null;
   if (!src) {
     const m = sceneMedia(project, scene.media);
     if (m?.still) src = mediaUrl(m.path);
@@ -177,13 +188,196 @@ function Strip({ sb, scenes, live, open, onOpen, warnings }: { sb: Storyboard; s
   );
 }
 
+/** O print de um momento, grande: abre por cima de tudo; ← → passam de um momento para outro. */
+function ShotZoom({ sb, scenes, id, onPick }: { sb: Storyboard; scenes: StoryScene[]; id: string; onPick: (id: string | null) => void }) {
+  const i = Math.max(0, scenes.findIndex((s) => s.id === id));
+  const sc = scenes[i];
+  const src = sc ? storyboards.shot(sb.id, sc.id) : undefined;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onPick(null);
+      else if (e.key === 'ArrowLeft' && i > 0) onPick(scenes[i - 1].id);
+      else if (e.key === 'ArrowRight' && i < scenes.length - 1) onPick(scenes[i + 1].id);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [i, scenes, onPick]);
+  if (!sc || !src) return null;
+  return createPortal(
+    <div className="sb-zoom" role="dialog" aria-modal="true" aria-label={`Print ${i + 1} de ${scenes.length}: ${sc.title}`} onClick={() => onPick(null)} data-testid="sb-zoom">
+      <figure onClick={(e) => e.stopPropagation()}>
+        <img src={src} alt={sc.title} style={{ aspectRatio: `${sb.width} / ${sb.height}` }} />
+        <figcaption>
+          <button className="btn ghost icon small" disabled={i === 0} onClick={() => onPick(scenes[i - 1].id)} title="Momento anterior (←)">
+            ←
+          </button>
+          <span>
+            <b>
+              {i + 1}. {sc.title}
+            </b>{' '}
+            <span className="hint">
+              · {fmtClock(momentTime(sc))} · {i + 1} de {scenes.length}
+            </span>
+          </span>
+          <button className="btn ghost icon small" disabled={i === scenes.length - 1} onClick={() => onPick(scenes[i + 1].id)} title="Próximo momento (→)">
+            →
+          </button>
+          <button className="btn ghost small" onClick={() => onPick(null)} data-testid="sb-zoom-close">
+            Fechar
+          </button>
+        </figcaption>
+      </figure>
+    </div>,
+    document.body,
+  );
+}
+
+/** Nome, texto, movimento, duração e ordem de um trecho do roteiro. */
+function SceneEditor({ scenes, sel, warnings, edit, onOpen }: { scenes: StoryScene[]; sel: StoryScene; warnings: Record<string, string>; edit: (next: StoryScene[]) => void; onOpen: (id: string | null) => void }) {
+  const selIndex = scenes.findIndex((s) => s.id === sel.id);
+  return (
+    <div className="sb-edit" data-testid="sb-edit">
+      <div className="row">
+        <b>
+          {selIndex + 1}. {fmtClock(sel.start)}–{fmtClock(sel.end)}
+        </b>
+        <label className="sb-dur" title="Duração do trecho (os seguintes andam junto)">
+          <input
+            type="number"
+            className="input"
+            min={0.2}
+            max={600}
+            step={0.5}
+            value={Math.round((sel.end - sel.start) * 100) / 100}
+            onChange={(e) => edit(setSceneDuration(scenes, sel.id, Number(e.target.value)))}
+            data-testid="sb-duration"
+          />
+          s
+        </label>
+        <span style={{ flex: 1 }} />
+        <button className="btn ghost icon small" title="Para a esquerda" disabled={selIndex === 0} onClick={() => edit(moveScene(scenes, sel.id, -1))} data-testid="sb-left">
+          ←
+        </button>
+        <button className="btn ghost icon small" title="Para a direita" disabled={selIndex === scenes.length - 1} onClick={() => edit(moveScene(scenes, sel.id, 1))} data-testid="sb-right">
+          →
+        </button>
+        <button
+          className="btn ghost icon small"
+          title="Pôr um trecho novo depois deste"
+          onClick={() => {
+            const r = addScene(scenes, sel.id);
+            edit(r.scenes);
+            onOpen(r.id);
+          }}
+          data-testid="sb-add"
+        >
+          {Icon.plus}
+        </button>
+        <button
+          className="btn ghost icon small"
+          title="Tirar este trecho"
+          disabled={scenes.length === 1}
+          onClick={() => {
+            edit(removeScene(scenes, sel.id));
+            onOpen(null);
+          }}
+          data-testid="sb-remove"
+        >
+          {Icon.trash}
+        </button>
+      </div>
+      {warnings[sel.id] && <p className="sb-warn">⚠ {warnings[sel.id]}</p>}
+      <label>
+        Nome
+        <input className="input" value={sel.title} onChange={(e) => edit(updateScene(scenes, sel.id, { title: e.target.value }))} data-testid="sb-title" />
+      </label>
+      <label>
+        O que acontece
+        <textarea className="input" rows={2} value={sel.what} onChange={(e) => edit(updateScene(scenes, sel.id, { what: e.target.value }))} data-testid="sb-what" />
+      </label>
+      <label>
+        Texto na tela
+        <input className="input" placeholder="(nenhum)" value={sel.text ?? ''} onChange={(e) => edit(updateScene(scenes, sel.id, { text: e.target.value }))} data-testid="sb-text" />
+      </label>
+      <label>
+        Movimento e efeito
+        <input className="input" placeholder="(a IA escolhe)" value={sel.motion ?? ''} onChange={(e) => edit(updateScene(scenes, sel.id, { motion: e.target.value }))} data-testid="sb-motion" />
+      </label>
+      <div className="row sb-energy">
+        <span className="hint">Ritmo</span>
+        {SCENE_ENERGIES.map((en) => (
+          <button
+            key={en}
+            className={`chip-btn ${sel.energy === en ? 'on' : ''}`}
+            onClick={() => edit(updateScene(scenes, sel.id, { energy: sel.energy === en ? undefined : (en as SceneEnergy) }))}
+          >
+            {ENERGY_LABEL[en]}
+          </button>
+        ))}
+        {sel.media && <span className="hint sb-media" title={sel.media}>· {sel.media}</span>}
+      </div>
+    </div>
+  );
+}
+
+/** Os prints dos momentos, um embaixo do outro, cada um com o pedido de ajuste. */
+function Moments({ sb, scenes, open, onOpen, onZoom, edit, warnings }: { sb: Storyboard; scenes: StoryScene[]; open: string | null; onOpen: (id: string | null) => void; onZoom: (id: string) => void; edit: (next: StoryScene[]) => void; warnings: Record<string, string> }) {
+  const rendering = storyboards.rendering(sb.id);
+  const tall = sb.height > sb.width * 1.05;
+  return (
+    <ol className={`sb-moments ${tall ? 'tall' : ''}`} data-testid="sb-moments">
+      {scenes.map((sc, i) => {
+        const src = storyboards.shot(sb.id, sc.id);
+        return (
+          <li key={sc.id} className={`sb-moment ${sc.note?.trim() ? 'asked' : ''}`} data-testid="sb-moment">
+            <button type="button" className="sb-shot" style={{ aspectRatio: `${sb.width} / ${sb.height}` }} onClick={() => src && onZoom(sc.id)} title={src ? 'Ver grande' : undefined} data-testid="sb-shot">
+              {src ? (
+                <img src={src} alt={sc.title} />
+              ) : rendering ? (
+                <span className="sb-shot-wait">Tirando o print…</span>
+              ) : (
+                <SceneThumb scene={sc} index={i} sb={sb} live={false} />
+              )}
+            </button>
+            <div className="sb-moment-head">
+              <b>
+                {i + 1}. {sc.title}
+              </b>
+              <span className="hint">{fmtClock(momentTime(sc))}</span>
+              <button className={`btn ghost icon small ${open === sc.id ? 'on' : ''}`} title="Mudar o texto, a duração ou a ordem deste trecho" onClick={() => onOpen(open === sc.id ? null : sc.id)} data-testid="sb-moment-edit">
+                {Icon.pencil}
+              </button>
+            </div>
+            {open === sc.id && <SceneEditor scenes={scenes} sel={sc} warnings={warnings} edit={edit} onOpen={onOpen} />}
+            <input
+              className="input sb-moment-note"
+              placeholder="Não é isso? Escreva o ajuste deste momento"
+              value={sc.note ?? ''}
+              onChange={(e) => edit(updateScene(scenes, sc.id, { note: e.target.value }))}
+              data-testid="sb-moment-note"
+            />
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function PendingBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
+  useStoryboards();
   const [scenes, setScenes] = useState(sb.scenes);
   // Fechado no começo: o cartão cabe na tela com os quadros e o botão de aprovar; clicar num quadro abre o ajuste.
   const [open, setOpen] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const warnings = sceneWarnings(scenes);
   const owner = sb.owner;
+  const preview = sb.preview;
+  const fresh = previewFresh(sb, scenes);
+  const asks = scenesToAdjust(scenes);
   // Cada ajuste fica guardado (fechar o Diretor no meio não perde o que a pessoa mexeu).
   const edit = (next: StoryScene[]) => {
     setScenes(next);
@@ -191,148 +385,113 @@ function PendingBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
   };
   const final = { ...sb, scenes };
   const busy = !!owner && chat.running(owner);
+  // Os prints que não estão guardados (o Diretor fechou no meio, ou não coube no armazenamento): tira de novo.
+  useEffect(() => {
+    if (preview && !preview.failed && !storyboards.hasShots(sb.id) && !storyboards.rendering(sb.id)) void renderStoryShots(sb);
+  }, [sb, preview]);
 
   const approve = async () => {
     if (!scenes.length) return showToast('O roteiro ficou sem trechos: ponha pelo menos um.', true);
+    if (owner && busy) return showToast(`Espere o ${AI_LABEL[owner]} terminar a resposta.`);
+    if (owner && !chat.get().cli[owner]) return showToast(`Instale o ${AI_APP[owner]} primeiro.`, true);
+    // Os prints aprovados sem mudança: monta na hora exatamente o que a pessoa viu (a IA só confere depois).
+    if (preview && fresh && !asks.length) {
+      const r = session.propose({ baseRevision: preview.baseRevision, title: sb.title, summary: sb.summary ?? '', steps: preview.steps as unknown as ProposeInput['steps'] });
+      if (r.ok) {
+        if (owner) chat.markProposal(r.proposal.id, owner);
+        // As etapas já viraram proposta: não precisam mais ficar guardadas (os prints ficam, como miniatura).
+        storyboards.update(sb.id, { status: 'approved', approvedAt: Date.now(), scenes, preview: undefined });
+        const msg = appliedPrompt(final, r.proposal.id, note);
+        if (!owner) {
+          await navigator.clipboard?.writeText(msg).catch(() => undefined);
+          return showToast('Montado com os prints que você aprovou. A mensagem para o Claude Desktop conferir foi copiada.');
+        }
+        await chat.send(owner, msg, [], `Prints aprovados: ${sb.title} (${scenes.length} momentos). Pode conferir.`);
+        return;
+      }
+      // Não deu para montar direto (o projeto mudou depois dos prints, ou há outra edição esperando): a IA monta pelo roteiro.
+    }
     const prompt = approvedPrompt(final, note);
     if (!owner) {
       await navigator.clipboard?.writeText(prompt).catch(() => undefined);
       storyboards.update(sb.id, { status: 'approved', approvedAt: Date.now(), scenes });
       return showToast('Roteiro aprovado e copiado: cole no Claude Desktop para ele montar.');
     }
-    if (busy) return showToast(`Espere o ${AI_LABEL[owner]} terminar a resposta.`);
-    if (!chat.get().cli[owner]) return showToast(`Instale o ${AI_APP[owner]} primeiro.`, true);
     const ok = await chat.send(owner, prompt, [], `Roteiro aprovado: ${sb.title} (${scenes.length} trechos, ${fmtSeconds(storyDuration(scenes))}). Pode montar.`);
     if (ok) storyboards.update(sb.id, { status: 'approved', approvedAt: Date.now(), scenes });
   };
-  const redo = async () => {
-    const prompt = redoPrompt(final, note);
+  const send = async (prompt: string, shown: string, copied: string) => {
     if (!owner) {
       await navigator.clipboard?.writeText(prompt).catch(() => undefined);
       storyboards.update(sb.id, { status: 'discarded' });
-      return showToast('Pedido copiado: cole no Claude Desktop.');
+      return showToast(copied);
     }
     if (busy) return showToast(`Espere o ${AI_LABEL[owner]} terminar a resposta.`);
-    const ok = await chat.send(owner, prompt, [], `Outro roteiro, por favor${note.trim() ? `: ${note.trim()}` : '.'}`);
+    const ok = await chat.send(owner, prompt, [], shown);
     if (ok) storyboards.update(sb.id, { status: 'discarded' });
   };
+  const redo = () => send(redoPrompt(final, note), `Outro roteiro, por favor${note.trim() ? `: ${note.trim()}` : '.'}`, 'Pedido copiado: cole no Claude Desktop.');
+  const adjust = () =>
+    send(
+      adjustPrompt(final, note),
+      `Ajustar ${asks.length === 1 ? 'o print' : `${asks.length} prints`}: ${asks.map((s) => `${scenes.indexOf(s) + 1}. ${s.note!.trim()}`).join(' · ')}`,
+      'Ajustes copiados: cole no Claude Desktop.',
+    );
 
   const sel = scenes.find((s) => s.id === open);
-  const selIndex = scenes.findIndex((s) => s.id === open);
   return (
-    <div className="card sb-card" data-testid="storyboard-card" data-flow-target="storyboard">
+    <div className={`card sb-card ${preview ? 'with-shots' : ''}`} data-testid="storyboard-card" data-flow-target="storyboard">
       <div className="row">
         <span style={{ color: 'var(--accent)' }}>{Icon.video}</span>
-        <span className="badge">Roteiro</span>
+        <span className="badge">{preview ? 'Prints' : 'Roteiro'}</span>
         <span className="hint" style={{ marginLeft: 'auto' }} data-testid="sb-total">
-          {fmtSeconds(storyDuration(scenes))} · {scenes.length} {scenes.length === 1 ? 'trecho' : 'trechos'}
+          {fmtSeconds(storyDuration(scenes))} · {scenes.length} {preview ? (scenes.length === 1 ? 'momento' : 'momentos') : scenes.length === 1 ? 'trecho' : 'trechos'}
         </span>
       </div>
       <h3>{sb.title}</h3>
       {sb.summary && <p>{sb.summary}</p>}
-      <p className="hint">Confira antes da IA montar. Clique num quadro para mudar o texto, a duração ou a ordem: corrigir aqui é bem mais rápido que no vídeo pronto.</p>
-      <Strip sb={sb} scenes={scenes} live={false} open={open} onOpen={(sc) => setOpen(sc.id === open ? null : sc.id)} warnings={warnings} />
-      {!sel && (
-        <ol className="sb-list" data-testid="sb-list">
-          {scenes.map((sc) => (
-            <li key={sc.id}>
-              <button type="button" onClick={() => setOpen(sc.id)} title="Clique para ajustar este trecho">
-                <span className="sb-list-time">{fmtClock(sc.start)}</span>
-                <b>{sc.title}</b>
-                {sc.text && <span className="sb-list-text">“{sc.text}”</span>}
-                {warnings[sc.id] && <span className="sb-list-warn">⚠</span>}
-              </button>
-            </li>
-          ))}
-        </ol>
-      )}
-      {sel && (
-        <div className="sb-edit" data-testid="sb-edit">
-          <div className="row">
-            <b>
-              {selIndex + 1}. {fmtClock(sel.start)}–{fmtClock(sel.end)}
-            </b>
-            <label className="sb-dur" title="Duração do trecho (os seguintes andam junto)">
-              <input
-                type="number"
-                className="input"
-                min={0.2}
-                max={600}
-                step={0.5}
-                value={Math.round((sel.end - sel.start) * 100) / 100}
-                onChange={(e) => edit(setSceneDuration(scenes, sel.id, Number(e.target.value)))}
-                data-testid="sb-duration"
-              />
-              s
-            </label>
-            <span style={{ flex: 1 }} />
-            <button className="btn ghost icon small" title="Para a esquerda" disabled={selIndex === 0} onClick={() => edit(moveScene(scenes, sel.id, -1))} data-testid="sb-left">
-              ←
-            </button>
-            <button className="btn ghost icon small" title="Para a direita" disabled={selIndex === scenes.length - 1} onClick={() => edit(moveScene(scenes, sel.id, 1))} data-testid="sb-right">
-              →
-            </button>
-            <button
-              className="btn ghost icon small"
-              title="Pôr um trecho novo depois deste"
-              onClick={() => {
-                const r = addScene(scenes, sel.id);
-                edit(r.scenes);
-                setOpen(r.id);
-              }}
-              data-testid="sb-add"
-            >
-              {Icon.plus}
-            </button>
-            <button
-              className="btn ghost icon small"
-              title="Tirar este trecho"
-              disabled={scenes.length === 1}
-              onClick={() => {
-                edit(removeScene(scenes, sel.id));
-                setOpen(null);
-              }}
-              data-testid="sb-remove"
-            >
-              {Icon.trash}
-            </button>
-          </div>
-          {warnings[sel.id] && <p className="sb-warn">⚠ {warnings[sel.id]}</p>}
-          <label>
-            Nome
-            <input className="input" value={sel.title} onChange={(e) => edit(updateScene(scenes, sel.id, { title: e.target.value }))} data-testid="sb-title" />
-          </label>
-          <label>
-            O que acontece
-            <textarea className="input" rows={2} value={sel.what} onChange={(e) => edit(updateScene(scenes, sel.id, { what: e.target.value }))} data-testid="sb-what" />
-          </label>
-          <label>
-            Texto na tela
-            <input className="input" placeholder="(nenhum)" value={sel.text ?? ''} onChange={(e) => edit(updateScene(scenes, sel.id, { text: e.target.value }))} data-testid="sb-text" />
-          </label>
-          <label>
-            Movimento e efeito
-            <input className="input" placeholder="(a IA escolhe)" value={sel.motion ?? ''} onChange={(e) => edit(updateScene(scenes, sel.id, { motion: e.target.value }))} data-testid="sb-motion" />
-          </label>
-          <div className="row sb-energy">
-            <span className="hint">Ritmo</span>
-            {SCENE_ENERGIES.map((en) => (
-              <button
-                key={en}
-                className={`chip-btn ${sel.energy === en ? 'on' : ''}`}
-                onClick={() => edit(updateScene(scenes, sel.id, { energy: sel.energy === en ? undefined : (en as SceneEnergy) }))}
-              >
-                {ENERGY_LABEL[en]}
-              </button>
-            ))}
-            {sel.media && <span className="hint sb-media" title={sel.media}>· {sel.media}</span>}
-          </div>
-        </div>
+      {preview ? (
+        <>
+          <p className="hint">Antes de montar, veja como cada momento vai ficar. Se algum não for o que você imagina, escreva o ajuste embaixo dele.</p>
+          {preview.failed && <p className="sb-warn" data-testid="sb-shots-failed">⚠ Os prints não saíram: {preview.failed}</p>}
+          {!fresh && !preview.failed && (
+            <p className="sb-warn" data-testid="sb-shots-old">
+              Você mudou o roteiro: os prints são do plano anterior. Ao aprovar, a IA monta com as suas mudanças.
+            </p>
+          )}
+          <Moments sb={sb} scenes={scenes} open={open} onOpen={setOpen} onZoom={setZoom} edit={edit} warnings={warnings} />
+          {zoom && <ShotZoom sb={sb} scenes={scenes} id={zoom} onPick={setZoom} />}
+        </>
+      ) : (
+        <>
+          <p className="hint">Confira antes da IA montar. Clique num quadro para mudar o texto, a duração ou a ordem: corrigir aqui é bem mais rápido que no vídeo pronto.</p>
+          <Strip sb={sb} scenes={scenes} live={false} open={open} onOpen={(sc) => setOpen(sc.id === open ? null : sc.id)} warnings={warnings} />
+          {!sel && (
+            <ol className="sb-list" data-testid="sb-list">
+              {scenes.map((sc) => (
+                <li key={sc.id}>
+                  <button type="button" onClick={() => setOpen(sc.id)} title="Clique para ajustar este trecho">
+                    <span className="sb-list-time">{fmtClock(sc.start)}</span>
+                    <b>{sc.title}</b>
+                    {sc.text && <span className="sb-list-text">“{sc.text}”</span>}
+                    {warnings[sc.id] && <span className="sb-list-warn">⚠</span>}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+          {sel && <SceneEditor scenes={scenes} sel={sel} warnings={warnings} edit={edit} onOpen={setOpen} />}
+        </>
       )}
       <input className="input" placeholder="Observação para a IA (opcional)" value={note} onChange={(e) => setNote(e.target.value)} data-testid="sb-note" />
       <div className="card-actions">
-        <button className="btn primary next-action" onClick={() => void approve()} disabled={busy} data-testid="sb-approve">
-          Aprovar e montar {Icon.next}
+        {asks.length > 0 && (
+          <button className="btn primary next-action" onClick={() => void adjust()} disabled={busy} title="A IA refaz só os momentos em que você escreveu um ajuste e mostra os prints de novo" data-testid="sb-adjust">
+            Refazer {asks.length === 1 ? 'o print' : `os ${asks.length} prints`} com o ajuste {Icon.next}
+          </button>
+        )}
+        <button className={`btn ${asks.length ? 'small ghost' : 'primary next-action'}`} onClick={() => void approve()} disabled={busy} data-testid="sb-approve">
+          Aprovar e montar {!asks.length && Icon.next}
         </button>
         <button className="btn small ghost" onClick={() => void redo()} disabled={busy} title="Pede outro roteiro à IA, com os seus ajustes e a observação" data-testid="sb-redo">
           Pedir outro roteiro

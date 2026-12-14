@@ -18,6 +18,7 @@ async function makeSheet(
   project: Project,
   times: number[],
   draw: (frame: HTMLCanvasElement, time: number, index: number) => void | Promise<void>,
+  labels?: string[],
 ): Promise<VisualSheet> {
   const { width, height } = project.settings;
   const scale = FRAME_SIDE / Math.max(width, height);
@@ -40,7 +41,7 @@ async function makeSheet(
     await draw(frame, time, index);
     const x = GUTTER + (vertical ? 0 : index * cellWidth);
     const y = GUTTER + (vertical ? index * cellHeight : 0);
-    ctx.fillText(`${Number(time.toFixed(3))} s`, x + 4, y + 15);
+    ctx.fillText(labels?.[index] ?? `${Number(time.toFixed(3))} s`, x + 4, y + 15);
     ctx.drawImage(frame, x, y + LABEL_HEIGHT);
   }
   return { times, png: sheet.toDataURL('image/png').slice('data:image/png;base64,'.length) };
@@ -107,23 +108,25 @@ function mediaPlaceholders(project: Project) {
 }
 
 /**
- * Composição interna com os pixels reais de todas as mídias que aparecem nos quadros (a mesma da exportação).
- * `expected`: mídias que o pedido exige ver; se faltarem nos quadros, vêm em mediaErrors.
+ * Os quadros de `times` com os pixels reais de todas as mídias que aparecem neles (a mesma composição da exportação),
+ * cada um com o lado maior `side`. `expected`: mídias que o pedido exige ver; se faltarem nos quadros, vêm em mediaErrors.
  */
-export async function renderProjectSheet(
+export async function renderProjectFrames(
   project: Project,
   times: number[],
   signal: AbortSignal,
   expected: readonly string[] = [],
-): Promise<VisualSheet> {
+  side = FRAME_SIDE,
+): Promise<{ frames: HTMLCanvasElement[]; mediaPlaceholders?: true; mediaUsed?: string[]; mediaErrors?: { id: string; message: string }[] }> {
   await fontsReady();
   signal.throwIfAborted();
   const placeholder = mediaPlaceholders(project);
-  const reader = createVisualMediaReader(project, expected, FRAME_SIDE, signal);
-  const scale = FRAME_SIDE / Math.max(project.settings.width, project.settings.height);
+  const reader = createVisualMediaReader(project, expected, side, signal);
+  const scale = side / Math.max(project.settings.width, project.settings.height);
   let hasPlaceholder = false;
   try {
-    const sheet = await makeSheet(project, times, async (canvas, time) => {
+    const frames: HTMLCanvasElement[] = [];
+    for (const time of times) {
       const samples = await reader.framesAt(time);
       signal.throwIfAborted();
       const getFrame = (clip: VideoClip | ImageClip) => {
@@ -135,12 +138,37 @@ export async function renderProjectSheet(
         hasPlaceholder = true;
         return placeholder(clip);
       };
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(project.settings.width * scale));
+      canvas.height = Math.max(1, Math.round(project.settings.height * scale));
       renderFrame(canvas.getContext('2d')!, project, time, { getVideoFrame: getFrame, getImage: getFrame, colorize, scene3d, transition, scale });
-    });
-    return { ...sheet, ...(hasPlaceholder ? { mediaPlaceholders: true } : {}), ...reader.summary() };
+      frames.push(canvas);
+    }
+    return { frames, ...(hasPlaceholder ? { mediaPlaceholders: true as const } : {}), ...reader.summary() };
   } finally {
     reader.close();
   }
+}
+
+/** Folha com quadros já desenhados (o rótulo de cada um: `labels` ou o tempo). */
+export function sheetOf(project: Project, times: number[], frames: HTMLCanvasElement[], labels?: string[]): Promise<VisualSheet> {
+  return makeSheet(project, times, (canvas, _time, index) => {
+    canvas.getContext('2d')!.drawImage(frames[index], 0, 0, canvas.width, canvas.height);
+  }, labels);
+}
+
+/**
+ * Composição interna com os pixels reais de todas as mídias que aparecem nos quadros (a mesma da exportação).
+ * `expected`: mídias que o pedido exige ver; se faltarem nos quadros, vêm em mediaErrors.
+ */
+export async function renderProjectSheet(
+  project: Project,
+  times: number[],
+  signal: AbortSignal,
+  expected: readonly string[] = [],
+): Promise<VisualSheet> {
+  const { frames, ...rest } = await renderProjectFrames(project, times, signal, expected, FRAME_SIDE);
+  return { ...(await sheetOf(project, times, frames)), ...rest };
 }
 
 /** Simula as operações na cópia e usa a mesma composição que a exportação. */

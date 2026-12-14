@@ -254,7 +254,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'propose_storyboard',
-    'Mostra ao usuário o ROTEIRO EM QUADROS de um vídeo novo antes de montar: uma linha do tempo de trechos com miniatura (da mídia indicada, ou um quadro desenhado com o texto), tempo e descrição. Ele ajusta (texto, duração, ordem, tirar ou pôr trechos) e aprova; a aprovação chega como mensagem "Roteiro aprovado" com o roteiro final. Não muda o projeto. Trechos de 1 a 5 s, em ordem, colados (start do primeiro 0). Depois de chamar, NÃO edite: termine a resposta. Se vier status "skipped", monte direto.',
+    'Mostra ao usuário o ROTEIRO EM QUADROS de um vídeo novo antes de montar: uma linha do tempo de trechos com miniatura, tempo e descrição. Com steps e baseRevision (as etapas da edição completa, como no propose_edit), o Diretor monta numa cópia e mostra um PRINT REAL de cada trecho, no instante at, com a mesma composição da exportação; a folha com os prints volta para você conferir. Ele ajusta (texto, duração, ordem, pedido de ajuste em cada print) e aprova: sem mudanças, o Diretor monta as suas etapas sozinho e avisa com "Prints aprovados"; com mudanças, chega "Roteiro aprovado" com o roteiro final, ou "Ajuste os prints". Não muda o projeto. Trechos de 1 a 5 s, em ordem, colados (start do primeiro 0). Depois de chamar, NÃO edite: termine a resposta. Se vier status "skipped", monte direto; "applied", as etapas já viraram proposta.',
     {
       title: z.string().min(1).describe('Nome do vídeo, ex.: "Showreel 15 s".'),
       summary: z.string().optional().describe('Uma ou duas frases com a ideia geral (estilo, ritmo, música).'),
@@ -272,12 +272,19 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
             motion: z.string().optional().describe('Movimento, efeito ou transição, ex.: "máscara revela da esquerda; whip na saída".'),
             energy: z.enum(['calma', 'media', 'alta']).optional(),
             color: z.string().optional().describe('Cor de fundo (hex) do quadro desenhado quando não há mídia.'),
+            at: z.number().optional().describe('Com steps: o instante (s, no vídeo pronto, dentro do trecho) que melhor mostra o momento; é dele o print. Sem: o meio do trecho.'),
           }),
         )
         .min(1)
         .max(40),
+      baseRevision: z.number().int().optional().describe('Com steps: a revisão do get_context.'),
+      steps: z
+        .array(z.object({ label: z.string(), summary: z.string().optional(), ops: z.array(z.record(z.any())).min(1) }))
+        .min(1)
+        .optional()
+        .describe('As etapas da edição completa (como no propose_edit), para os prints dos momentos. Se o usuário aprovar sem mudar nada, o Diretor aplica estas etapas.'),
     },
-    async (args, extra) => text(await call('propose_storyboard', args, extra.signal)),
+    async (args, extra) => withImage(await call('propose_storyboard', args, extra.signal)),
   );
 
   server.tool(

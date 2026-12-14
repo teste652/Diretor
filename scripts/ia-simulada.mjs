@@ -96,7 +96,11 @@ await client.connect(new StdioClientTransport({ command: server.command, args: s
 const tool = async (name, args = {}) => {
   if (!codex) out({ type: 'assistant', message: { model, content: [{ type: 'tool_use', id: randomUUID(), name: `mcp__diretor__${name}`, input: args }] }, session_id: session });
   else out({ type: 'item.started', item: { id: randomUUID(), type: 'mcp_tool_call', server: 'diretor', tool: name, status: 'in_progress' } });
-  return JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
+  const res = await client.callTool({ name, arguments: args });
+  const body = JSON.parse(res.content[0].text);
+  // Quantas imagens vieram junto (a folha dos prints, por exemplo): como o modelo de verdade as veria.
+  if (body && typeof body === 'object') Object.defineProperty(body, 'imagens', { value: res.content.filter((c) => c.type === 'image').length });
+  return body;
 };
 // "exporta para o TikTok e para o YouTube": uma chamada por formato, como o Claude de verdade.
 const exporting = /\bexporta/i.test(text);
@@ -123,6 +127,55 @@ if (exporting) {
   });
   say(r.status === 'shown' ? 'Montei o **roteiro em quadros**: confira e aprove para eu montar.' : `Roteiro: ${JSON.stringify(r)}`);
   finish(!r.error, r.error);
+} else if (/prints-teste/.test(text) || /^Ajuste os prints/.test(text)) {
+  // O pedido da TV: escura, ligando, ligada com a palavra. Manda o roteiro com as etapas da edição e o instante de
+  // cada print; no "Ajuste os prints", a luz que liga a tela sai mais forte (o que o usuário pediu no print 2).
+  const forte = /^Ajuste os prints/.test(text);
+  const [W, H] = ctx.size;
+  const tela = { w: Math.round(W * 0.46), h: Math.round(H * 0.5), y: Math.round(-H * 0.05) };
+  const shape = (id, start, duration, spec, y = 0, x = 0) => [
+    { op: 'addClip', clip: { kind: 'shape', id, start, duration, shape: spec } },
+    ...(y ? [{ op: 'setProperty', clipId: id, prop: 'y', value: y }] : []),
+    ...(x ? [{ op: 'setProperty', clipId: id, prop: 'x', value: x }] : []),
+  ];
+  const steps = [
+    { label: 'TV escura', ops: [
+      ...shape('tv_fundo', 0, 5, { type: 'rect', width: W, height: H, radius: 0, color: '#1b2130', color2: '#07090d', angle: 90 }),
+      ...shape('tv_corpo', 0, 5, { type: 'rect', width: Math.round(W * 0.56), height: Math.round(H * 0.64), radius: Math.round(H * 0.04), color: '#3a3f48', color2: '#17191e', angle: 90 }, Math.round(-H * 0.03)),
+      ...shape('tv_tela', 0, 5, { type: 'rect', width: tela.w, height: tela.h, radius: Math.round(H * 0.02), color: '#0b0d10', color2: '#020203', radial: true }, tela.y),
+      ...shape('tv_pe', 0, 5, { type: 'rect', width: Math.round(W * 0.18), height: Math.round(H * 0.05), radius: Math.round(H * 0.012), color: '#2a2e35' }, Math.round(H * 0.32)),
+      ...shape('tv_led', 0, 1.6, { type: 'ellipse', width: Math.round(H * 0.018), height: Math.round(H * 0.018), radius: 0, color: '#ff3b30' }, Math.round(H * 0.235), Math.round(W * 0.24)),
+    ] },
+    { label: 'TV ligando', ops: [
+      ...shape('tv_led_on', 1.6, 3.4, { type: 'ellipse', width: Math.round(H * 0.018), height: Math.round(H * 0.018), radius: 0, color: '#34c759' }, Math.round(H * 0.235), Math.round(W * 0.24)),
+      ...shape('tv_tela_acesa', 1.9, 3.1, { type: 'rect', width: tela.w, height: tela.h, radius: Math.round(H * 0.02), color: '#3f86ff', color2: '#0a1c55', radial: true, pattern: { type: 'lines', color: '#0000002e', size: 6, width: 2 } }, tela.y),
+      ...shape('tv_linha', 1.5, 0.45, { type: 'rect', width: tela.w, height: forte ? Math.round(H * 0.03) : Math.round(H * 0.008), radius: 0, color: forte ? '#ffffff' : '#bcd6ff', blur: forte ? 10 : 3 }, tela.y),
+      ...shape('tv_flash', 1.9, 0.6, { type: 'rect', width: tela.w, height: tela.h, radius: Math.round(H * 0.02), color: '#ffffff', color2: forte ? '#e8f1ff' : '#9cc4ff', radial: true }, tela.y),
+      { op: 'animate', clipId: 'tv_flash', preset: 'fadeOut', duration: 0.6 },
+    ] },
+    { label: 'TV ligada', ops: [
+      { op: 'addClip', clip: { kind: 'title', id: 'tv_palavra', text: 'AO VIVO', start: 2.4, duration: 2.6, style: { fontFamily: 'Bebas Neue', fontSize: Math.round(H * 0.16), fontWeight: 400, color: '#ffffff', glow: '#7fb2ff' } } },
+      { op: 'setProperty', clipId: 'tv_palavra', prop: 'y', value: tela.y },
+      { op: 'animate', clipId: 'tv_palavra', preset: 'popIn', duration: 0.4 },
+    ] },
+  ];
+  const r = await tool('propose_storyboard', {
+    title: 'TV ligando',
+    summary: 'Uma TV escura que liga com uma linha de luz e mostra a palavra.',
+    baseRevision: ctx.revision,
+    steps,
+    scenes: [
+      { start: 0, end: 1.5, title: 'TV escura', what: 'A TV aparece desligada, só o LED vermelho aceso', at: 0.8 },
+      { duration: 1, title: 'TV ligando', what: 'Uma linha de luz abre no meio da tela', motion: 'linha de luz, depois clarão', at: 1.7 },
+      { duration: 2.5, title: 'TV ligada', what: 'A tela azul acesa com a palavra', text: 'AO VIVO', at: 3.8 },
+    ],
+  });
+  say(r.status === 'shown' ? `Fiz o print de cada momento (${r.prints ?? 0} prints, ${r.imagens} folha): confira se é o que você imagina.` : `Roteiro: ${JSON.stringify(r)}`);
+  finish(!r.error, r.error);
+} else if (/^Prints aprovados/.test(text)) {
+  // O Diretor já montou as etapas aprovadas: só confere.
+  say('Conferi o vídeo montado: está igual aos prints que você aprovou.');
+  finish(true);
 } else if (/^Roteiro aprovado/.test(text)) {
   // Monta seguindo o roteiro: um título com o primeiro texto, no tempo do trecho dele.
   const m = text.split('\n').map((l) => l.match(/^\d+\. (\d+):(\d+)(?:,(\d))?–\d+:\d+(?:,\d)? \(([\d,]+) s\).*texto na tela: "([^"]+)"/)).find(Boolean);

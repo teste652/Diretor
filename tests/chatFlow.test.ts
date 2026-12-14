@@ -38,6 +38,11 @@ describe('etapas do pedido no chat', () => {
     expect(roteiro.target).toBe('storyboard');
     expect(roteiro.detail).toMatch(/Aprovar e montar/);
     expect(states(roteiro)).toBe('resumo:done roteiro:current montagem:todo revisao:todo');
+    // Com os prints de cada momento, o guia pede para conferir os prints (e diz como pedir ajuste).
+    const prints = flowView(video({ storyboard: 'pending', storyboardShots: true }))!;
+    expect(prints.title).toBe('Confira os prints de cada momento');
+    expect(prints.detail).toMatch(/Aprovar e montar.*ajuste embaixo do print/);
+    expect(states(prints)).toBe(states(roteiro));
 
     const montando = flowView(video({ storyboard: 'approved', running: true, ai: 'Codex' }))!;
     expect(montando.title).toBe('Codex está montando o vídeo…');

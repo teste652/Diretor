@@ -84,6 +84,8 @@ beforeAll(async () => {
       return { state: 'done', checkId, ok: false, issues: [{ n: 1, kind: 'troca', t: 5 }], pairs: [1], png: 'c2hlZXQ=', pairsPng: 'cGFpcnM=' };
     }
     if (m === 'propose_edit' && (p as { requestId?: string }).requestId === 'visual-check') return { forwarded: true };
+    // O roteiro com etapas: a interface tira os prints e devolve a folha junto.
+    if (m === 'propose_storyboard') return { id: 'rot_1', status: 'shown', echo: p, ...((p as { steps?: unknown }).steps ? { prints: 2, png: 'cHJpbnRz' } : {}) };
     return handleBridge(session, m, p, signal);
   });
   close = b.close;
@@ -106,6 +108,22 @@ describe('servidor MCP', () => {
       'find_breaths', 'get_context', 'get_proposal', 'inspect_image_media', 'inspect_reference_video', 'inspect_stock_photos',
       'preview_visual_edit', 'propose_edit', 'propose_storyboard', 'render_draft', 'review_edit', 'search_photos', 'track_object',
     ]);
+  });
+
+  it('roteiro com etapas: repassa as etapas e o instante de cada print, e devolve a folha dos prints como imagem', async () => {
+    const scenes = [
+      { start: 0, end: 1.5, title: 'TV escura', what: 'A TV desligada', at: 0.5 },
+      { duration: 2, title: 'TV ligada', what: 'A tela acesa com a palavra', text: 'AO VIVO', at: 2.5 },
+    ];
+    const steps = [{ label: 'TV', ops: [{ op: 'addClip', clip: { kind: 'title', text: 'AO VIVO', start: 1.5, duration: 2 } }] }];
+    const r = (await client.callTool({ name: 'propose_storyboard', arguments: { title: 'TV ligando', scenes, baseRevision: 3, steps } })) as { content: { type: string; text?: string; data?: string }[] };
+    const body = JSON.parse(r.content[0].text!);
+    expect(body).toMatchObject({ id: 'rot_1', status: 'shown', prints: 2, echo: { baseRevision: 3, steps, scenes: [{ at: 0.5 }, { at: 2.5 }] } });
+    expect(body.png).toBeUndefined();
+    expect(r.content[1]).toEqual({ type: 'image', mimeType: 'image/png', data: 'cHJpbnRz' });
+    // Sem etapas, só o roteiro (sem imagem).
+    const plain = (await client.callTool({ name: 'propose_storyboard', arguments: { title: 'TV', scenes } })) as { content: { type: string }[] };
+    expect(plain.content.map((c) => c.type)).toEqual(['text']);
   });
 
   it('entrega a receita do vídeo de referência e a autoavaliação com a imagem à parte', async () => {

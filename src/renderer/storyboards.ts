@@ -1,15 +1,27 @@
 // Roteiros em quadros que a IA mostrou no chat (o último de cada conversa) e a escolha
 // "Roteiro antes de montar". Ficam no computador, como a conversa.
 import { useSyncExternalStore } from 'react';
-import { normalizeScenes, type Storyboard, type StoryScene, sceneWarnings, storyDuration } from '../core/storyboard';
+import { applyOps, OpValidationError, USER_ONLY_OPS, type Op } from '../core/operations';
+import { MAX_SHOTS, normalizeScenes, type PreviewStep, previewSig, type Storyboard, type StoryScene, sceneWarnings, storyDuration } from '../core/storyboard';
 import { session } from './store';
 
 type Owner = 'claude' | 'codex' | 'desktop';
 
 const KEY = 'diretor.chat.roteiros';
 const ON_KEY = 'diretor.chat.roteiro-antes';
+/** Os prints dos momentos ficam à parte: são grandes e só mudam quando a IA manda outro roteiro. */
+const SHOTS_KEY = 'diretor.chat.roteiros.prints';
 
-const state: { boards: Partial<Record<Owner, Storyboard>>; on: boolean; version: number } = { boards: {}, on: true, version: 0 };
+/** Print de um trecho: a imagem (JPEG em data URL) ou '' quando não saiu. */
+type Shots = Record<string, string>;
+
+const state: { boards: Partial<Record<Owner, Storyboard>>; shots: Record<string, Shots>; rendering: Set<string>; on: boolean; version: number } = {
+  boards: {},
+  shots: {},
+  rendering: new Set(),
+  on: true,
+  version: 0,
+};
 const listeners = new Set<() => void>();
 
 function save(): void {
@@ -20,6 +32,20 @@ function save(): void {
     /* sem armazenamento */
   }
 }
+/** Só os prints dos roteiros que ainda estão na tela. Sem espaço, ficam só na memória (a conversa não perde nada). */
+function saveShots(): void {
+  const live = new Set(Object.values(state.boards).map((b) => b?.id));
+  for (const id of Object.keys(state.shots)) if (!live.has(id)) delete state.shots[id];
+  try {
+    localStorage.setItem(SHOTS_KEY, JSON.stringify(state.shots));
+  } catch {
+    try {
+      localStorage.removeItem(SHOTS_KEY);
+    } catch {
+      /* sem armazenamento */
+    }
+  }
+}
 try {
   state.on = localStorage.getItem(ON_KEY) !== 'off';
   const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null');
@@ -28,8 +54,38 @@ try {
       const b = saved[k];
       if (b && typeof b.id === 'string' && Array.isArray(b.scenes)) state.boards[k] = b;
     }
+  const shots = JSON.parse(localStorage.getItem(SHOTS_KEY) ?? 'null');
+  if (shots && typeof shots === 'object') state.shots = shots;
 } catch {
   /* começa vazio */
+}
+
+/** As etapas que a IA mandou com o roteiro, conferidas como no propose_edit (sem mudar o projeto). */
+function readSteps(params: Record<string, unknown>): { steps: PreviewStep[]; baseRevision: number } | { error: string; message: string } | null {
+  if (params.steps === undefined || params.steps === null) return null;
+  if (!Array.isArray(params.steps) || !params.steps.length) return { error: 'invalid_param', message: 'steps: mande as etapas da edição (como no propose_edit), pelo menos uma.' };
+  const baseRevision = params.baseRevision;
+  if (typeof baseRevision !== 'number') return { error: 'invalid_param', message: 'Com steps, mande também baseRevision (a revisão do get_context).' };
+  if (baseRevision !== session.project.revision)
+    return { error: 'stale_revision', message: `A revisão do projeto agora é ${session.project.revision} (você usou ${baseRevision}). Leia get_context de novo.` };
+  const steps: PreviewStep[] = [];
+  let sim = session.project;
+  for (const [i, raw] of params.steps.entries()) {
+    const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const ops = Array.isArray(o.ops) ? (o.ops as Record<string, unknown>[]) : [];
+    if (!ops.length) return { error: 'invalid_param', message: `Etapa ${i + 1} sem ops.` };
+    const blocked = ops.find((op) => USER_ONLY_OPS.includes(op?.op as Op['op']));
+    if (blocked) return { error: 'invalid_ops', message: `Etapa ${i + 1}: "${String(blocked.op)}" é só da interface. Peça ao usuário para fazer isso no editor.` };
+    try {
+      sim = applyOps(sim, ops as unknown as Op[]).project;
+    } catch (e) {
+      const why = e instanceof OpValidationError || e instanceof Error ? e.message : String(e);
+      return { error: 'invalid_ops', message: `Etapa ${i + 1}: ${why}` };
+    }
+    const label = typeof o.label === 'string' && o.label.trim() ? o.label.trim().slice(0, 80) : `Etapa ${i + 1}`;
+    steps.push({ label, ...(typeof o.summary === 'string' && o.summary.trim() ? { summary: o.summary.trim() } : {}), ops });
+  }
+  return { steps, baseRevision };
 }
 
 function changed(): void {
@@ -63,7 +119,7 @@ export const storyboards = {
     state.on = on;
     changed();
   },
-  update(id: string, patch: Partial<Pick<Storyboard, 'scenes' | 'status' | 'title' | 'approvedAt'>>): void {
+  update(id: string, patch: Partial<Pick<Storyboard, 'scenes' | 'status' | 'title' | 'approvedAt' | 'preview'>>): void {
     for (const k of Object.keys(state.boards) as Owner[]) {
       const b = state.boards[k];
       if (b?.id === id) state.boards[k] = { ...b, ...patch };
@@ -75,6 +131,25 @@ export const storyboards = {
     if (kind) delete state.boards[kind];
     else state.boards = {};
     changed();
+    saveShots();
+  },
+  /** O print de um trecho: a imagem, '' quando não saiu, undefined quando ainda não foi feito. */
+  shot(boardId: string, sceneId: string): string | undefined {
+    return state.shots[boardId]?.[sceneId];
+  },
+  hasShots: (boardId: string): boolean => !!state.shots[boardId],
+  rendering: (boardId: string): boolean => state.rendering.has(boardId),
+  setRendering(boardId: string, on: boolean): void {
+    if (on) state.rendering.add(boardId);
+    else state.rendering.delete(boardId);
+    state.version++;
+    for (const fn of listeners) fn();
+  },
+  setShots(boardId: string, shots: Shots): void {
+    state.shots[boardId] = shots;
+    saveShots();
+    state.version++;
+    for (const fn of listeners) fn();
   },
   /** propose_storyboard: guarda e mostra o roteiro (ou, com o roteiro desligado, deixa a IA montar direto). */
   propose(params: Record<string, unknown>, client: 'claude' | 'codex' | null): unknown {
@@ -82,6 +157,8 @@ export const storyboards = {
     if (!title) return { error: 'invalid_param', message: 'Mande title: o nome do vídeo (ex.: "Showreel 15 s").' };
     const r = normalizeScenes(params.scenes);
     if ('error' in r) return { error: 'invalid_param', message: r.error };
+    const edit = readSteps(params);
+    if (edit && 'error' in edit) return edit;
     const p = session.project;
     const sb: Storyboard = {
       id: `rot_${Date.now().toString(36)}`,
@@ -95,19 +172,28 @@ export const storyboards = {
       status: state.on ? 'pending' : 'approved',
       createdAt: Date.now(),
       ...(state.on ? {} : { approvedAt: Date.now() }),
+      ...(edit && state.on ? { preview: { baseRevision: edit.baseRevision, steps: edit.steps, sig: previewSig(r.scenes) } } : {}),
     };
     state.boards[ownerKey(sb.owner)] = sb;
     changed();
     const warnings = Object.values(sceneWarnings(sb.scenes));
     const base = { id: sb.id, duration: storyDuration(sb.scenes), scenes: sb.scenes.length, ...(warnings.length ? { warnings } : {}) };
-    if (!state.on)
-      return { ...base, status: 'skipped', next: 'O usuário desligou o "Roteiro antes de montar": monte agora com propose_edit, seguindo este roteiro, uma etapa por trecho.' };
+    if (!state.on) {
+      if (!edit) return { ...base, status: 'skipped', next: 'O usuário desligou o "Roteiro antes de montar": monte agora com propose_edit, seguindo este roteiro, uma etapa por trecho.' };
+      // Sem roteiro antes, as etapas que vieram junto entram como uma edição comum (rascunho ou direto, como o usuário escolheu).
+      const applied = session.propose({ baseRevision: edit.baseRevision, title, summary: sb.summary ?? '', steps: edit.steps as unknown as { label: string; summary?: string; ops: Op[] }[] });
+      if (!applied.ok) return { error: applied.code, message: applied.message, details: applied.details };
+      return { ...base, status: 'applied', proposalId: applied.proposal.id, next: `O usuário desligou o "Roteiro antes de montar": as etapas já entraram como a proposta ${applied.proposal.id}. Confira com render_draft e corrija com appendTo.` };
+    }
     return {
       ...base,
       status: 'shown',
-      next: client
-        ? 'O roteiro está na tela do usuário, para ajustar e aprovar. NÃO edite agora: termine a resposta com uma frase curta pedindo para ele conferir. A aprovação (ou o pedido de outro roteiro) chega como a próxima mensagem.'
-        : 'O roteiro está na tela do usuário. NÃO edite agora: espere ele dizer que aprovou (ele pode colar aqui o roteiro com os ajustes).',
+      ...(sb.preview ? { prints: Math.min(sb.scenes.length, MAX_SHOTS) } : {}),
+      next: sb.preview
+        ? 'O roteiro e o print de cada trecho estão na tela do usuário (a folha com os prints vem junto). Confira se cada print bate com o pedido: se algum não bater, mande o roteiro de novo agora, com os steps corrigidos. Se baterem, NÃO edite: termine a resposta com uma frase curta pedindo para ele conferir os prints. Se ele aprovar, o Diretor monta as suas etapas sozinho.'
+        : client
+          ? 'O roteiro está na tela do usuário, para ajustar e aprovar. NÃO edite agora: termine a resposta com uma frase curta pedindo para ele conferir. A aprovação (ou o pedido de outro roteiro) chega como a próxima mensagem.'
+          : 'O roteiro está na tela do usuário. NÃO edite agora: espere ele dizer que aprovou (ele pode colar aqui o roteiro com os ajustes).',
     };
   },
 };
