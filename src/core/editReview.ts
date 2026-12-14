@@ -8,6 +8,7 @@
 //
 // Puro (sem DOM): o renderer junta a folha de quadros dos trechos apontados.
 
+import { propScale } from './frameCheck';
 import { type Clip, type Project, type VideoClip } from './model';
 import { propDef } from './properties';
 
@@ -47,6 +48,12 @@ export interface ReviewOptions {
   /** Maior trecho sem nada mudando (s). Padrão 5 (a regra de 3 a 5 s). */
   maxStill?: number;
   reference?: ReferenceTarget;
+  /**
+   * A cena é um plano só, de propósito (sem cortes): o ritmo vem do movimento dentro dela. Sem o campo, vale quando
+   * não há cortes e algo se move continuamente na maior parte do vídeo. Com true, a comparação de cortes com a
+   * referência também sai.
+   */
+  singleShot?: boolean;
 }
 
 export interface ReviewResult {
@@ -66,6 +73,10 @@ export interface ReviewResult {
   /** Ritmo dos cortes de vídeo (s por plano), para comparar com a referência. */
   avgShot?: number;
   transitionShare?: number;
+  /** Conferido como plano único: sem cortes, o ritmo vem do movimento dentro da cena. */
+  singleShot: boolean;
+  /** Fração do vídeo em que algo se move continuamente (câmera, camadas andando, luz mudando). */
+  motionShare: number;
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -139,6 +150,60 @@ export function moments(p: Project): Moment[] {
   return out;
 }
 
+/** Uma animação só conta como movimento contínuo se andar ao menos isto no trecho (fração do quadro, da escala...)... */
+const MOTION_MIN = 0.05;
+/** ... e nesta velocidade (por segundo): um deslize imperceptível não segura a atenção. */
+const MOTION_RATE = 0.01;
+
+/**
+ * Trechos em que algo se move sem parar: câmera andando, camada deslizando, zoom lento, luz mudando. É o que dá ritmo a
+ * um plano único. Pontos "hold" (parado e pula) não são movimento; o pulo já conta como momento.
+ */
+export function motionSpans(p: Project): [number, number][] {
+  const hidden = new Set(p.tracks.filter((t) => t.hidden).map((t) => t.id));
+  const spans: [number, number][] = [];
+  for (const c of p.clips) {
+    if (hidden.has(c.trackId) || c.kind === 'audio' || c.kind === 'caption') continue;
+    for (const [name, prop] of Object.entries(c.props)) {
+      const k = propScale(p, name);
+      if (!Number.isFinite(k)) continue;
+      const kfs = [...prop.keyframes].sort((a, b) => a.t - b.t);
+      for (let i = 0; i + 1 < kfs.length; i++) {
+        if (kfs[i].ease === 'hold') continue;
+        const len = kfs[i + 1].t - kfs[i].t;
+        const moved = Math.abs(kfs[i + 1].v - kfs[i].v) / k;
+        if (len <= EPS || moved < MOTION_MIN || moved / len < MOTION_RATE) continue;
+        const a = Math.max(c.start, c.start + kfs[i].t);
+        const b = Math.min(c.start + c.duration, c.start + kfs[i + 1].t);
+        if (b > a + EPS) spans.push([a, b]);
+      }
+    }
+  }
+  spans.sort((x, y) => x[0] - y[0]);
+  const out: [number, number][] = [];
+  for (const sp of spans) {
+    const last = out[out.length - 1];
+    if (last && sp[0] <= last[1] + EPS) last[1] = Math.max(last[1], sp[1]);
+    else out.push([sp[0], sp[1]]);
+  }
+  return out;
+}
+
+/** Os pedaços de [a, b] que nenhum movimento cobre. */
+function uncovered(a: number, b: number, spans: [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  let cur = a;
+  for (const [s, e] of spans) {
+    if (e <= cur + EPS) continue;
+    if (s >= b - EPS) break;
+    if (s > cur + EPS) out.push([cur, s]);
+    cur = Math.max(cur, e);
+    if (cur >= b - EPS) break;
+  }
+  if (cur < b - EPS) out.push([cur, b]);
+  return out;
+}
+
 function clipsAt(p: Project, start: number, end: number): string[] {
   return visibleClips(p)
     .filter((c) => c.kind !== 'audio' && c.kind !== 'camera' && c.kind !== 'caption' && c.start < end - EPS && c.start + c.duration > start + EPS)
@@ -164,6 +229,8 @@ export function reviewEdit(p: Project, opts: ReviewOptions = {}): ReviewResult {
       timeline: [],
       issues: [{ kind: 'vazio', message: 'A linha do tempo está vazia.', fix: 'Monte o vídeo antes de conferir.' }],
       checkTimes: [],
+      singleShot: false,
+      motionShare: 0,
     };
   }
   const list = moments(p);
@@ -172,8 +239,16 @@ export function reviewEdit(p: Project, opts: ReviewOptions = {}): ReviewResult {
   for (let i = 0; i + 1 < points.length; i++) gaps.push({ start: points[i], end: points[i + 1] });
   const longest = gaps.reduce((a, g) => Math.max(a, g.end - g.start), 0);
 
-  // Trechos parados: nada muda por mais de maxStill segundos.
-  const still = gaps.filter((g) => g.end - g.start > maxStill + EPS);
+  // Movimento contínuo (câmera, camadas andando, luz mudando) também é "algo mudando" o tempo todo.
+  const motion = motionSpans(p).map(([a, b]): [number, number] => [Math.max(0, a), Math.min(duration, b)]).filter(([a, b]) => b > a + EPS);
+  const moving = motion.reduce((a, [s, e]) => a + (e - s), 0);
+  const motionShare = duration > 0 ? r2(Math.min(1, moving / duration)) : 0;
+  const cutsSeen = list.some((m) => m.kinds.includes('corte') || m.kinds.includes('transicao'));
+  // Plano único: sem cortes de vídeo e com movimento na maior parte do tempo (ou a IA disse que é de propósito).
+  const singleShot = opts.singleShot ?? (!cutsSeen && duration > maxStill && motionShare >= 0.5);
+
+  // Trechos parados: nada muda nem se move por mais de maxStill segundos.
+  const still = gaps.flatMap((g) => uncovered(g.start, g.end, motion).map(([start, end]) => ({ start, end }))).filter((g) => g.end - g.start > maxStill + EPS);
   for (const g of still) {
     const ids = clipsAt(p, g.start, g.end);
     const n = Math.max(1, Math.ceil((g.end - g.start) / 4) - 1);
@@ -182,8 +257,10 @@ export function reviewEdit(p: Project, opts: ReviewOptions = {}): ReviewResult {
       start: r2(g.start),
       end: r2(g.end),
       clipIds: ids,
-      message: `De ${fmt(g.start)} a ${fmt(g.end)} s (${fmt(g.end - g.start)} s) nada muda na tela nem no som.`,
-      fix: `Ponha ${n} momento${n > 1 ? 's' : ''} novo${n > 1 ? 's' : ''} aqui, um a cada 3 a 4 s e de tipos diferentes do vizinho: corte (splitClip num vídeo e trocar o trecho, ou removeRanges), zoom (animate punch ou slowZoom no vídeo), texto curto entrando (addClip title + animate), forma ou máscara revelando (addClip shape + setMask + maskRevealRight), ou transição numa emenda.`,
+      message: `De ${fmt(g.start)} a ${fmt(g.end)} s (${fmt(g.end - g.start)} s) nada muda nem se move na tela ou no som.`,
+      fix: singleShot
+        ? `É um plano só: mantenha a cena e ponha movimento dentro dela, sem cortes nem transições. Por exemplo: a câmera aproximando ou girando devagar (addClip camera + animate pushIn ou orbit), uma camada deslizando ou crescendo sem parar (animate driftLeft, slowZoom ou kenBurns), a luz ou a opacidade mudando (setKeyframe opacity, exposure), ${n} texto${n > 1 ? 's' : ''} curto${n > 1 ? 's' : ''} entrando (addClip title + animate). Se a pausa é de propósito, passe maxStillSeconds maior.`
+        : `Ponha ${n} momento${n > 1 ? 's' : ''} novo${n > 1 ? 's' : ''} aqui, um a cada 3 a 4 s e de tipos diferentes do vizinho: corte (splitClip num vídeo e trocar o trecho, ou removeRanges), zoom (animate punch ou slowZoom no vídeo), texto curto entrando (addClip title + animate), forma ou máscara revelando (addClip shape + setMask + maskRevealRight), ou transição numa emenda. Se a cena é um plano só de propósito, ponha movimento dentro dela em vez de cortes e confira com singleShot.`,
     });
   }
 
@@ -202,7 +279,7 @@ export function reviewEdit(p: Project, opts: ReviewOptions = {}): ReviewResult {
         end: list[j].t,
         clipIds: clipsAt(p, list[i].t, list[j].t + 0.01),
         message: `${j - i + 1} momentos seguidos só de ${KIND_NAME[only]}, de ${fmt(list[i].t)} a ${fmt(list[j].t)} s.`,
-        fix: `Troque um momento sim, um não por outro tipo (${(['corte', 'texto', 'zoom', 'grafico', 'transicao'] as MomentKind[]).filter((k) => k !== only).map((k) => KIND_NAME[k]).join(', ')}).`,
+        fix: `Troque um momento sim, um não por outro tipo (${((singleShot ? ['texto', 'zoom', 'grafico', 'motion', 'cor'] : ['corte', 'texto', 'zoom', 'grafico', 'transicao']) as MomentKind[]).filter((k) => k !== only).map((k) => KIND_NAME[k]).join(', ')}).`,
       });
     }
     i = j + 1;
@@ -222,10 +299,11 @@ export function reviewEdit(p: Project, opts: ReviewOptions = {}): ReviewResult {
     issues.push({
       kind: 'ritmo',
       message: `Aqui algo muda a cada ${fmt(gapsAvg)} s em média; em ${name}, a cada ${fmt(ref.changeEvery)} s.`,
-      fix: `Acrescente ~${want} momentos (texto entrando, punch, forma revelando, corte), espalhados nos trechos mais longos da timeline abaixo.`,
+      fix: `Acrescente ~${want} momentos (texto entrando, punch, forma revelando${singleShot ? ', câmera ou camada se movendo' : ', corte'}), espalhados nos trechos mais longos da timeline abaixo.`,
     });
   }
-  if (ref && hasVideo && avgShot !== undefined && ref.avgShot > 0) {
+  // Um plano único de propósito não se compara em cortes e transições.
+  if (ref && hasVideo && avgShot !== undefined && ref.avgShot > 0 && opts.singleShot !== true) {
     if (avgShot > ref.avgShot * 1.5) {
       const want = Math.max(1, Math.round(duration / ref.avgShot) - 1 - videoCuts.length);
       issues.push({
@@ -280,5 +358,7 @@ export function reviewEdit(p: Project, opts: ReviewOptions = {}): ReviewResult {
     issues,
     checkTimes,
     ...(avgShot !== undefined ? { avgShot, transitionShare } : {}),
+    singleShot,
+    motionShare,
   };
 }

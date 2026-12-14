@@ -771,6 +771,19 @@ check('IA confere o ritmo da edição (autoavaliação) e recebe os quadros dos 
   typeof review.score === 'number' && Array.isArray(review.issues) && review.checkTimes?.length >= 1 && review.reference === basename(src) &&
   reviewCall.content.some((part) => part.type === 'image' && part.data.startsWith('iVBOR')),
   JSON.stringify({ score: review.score, issues: review.issues?.map((i) => i.kind), timeline: review.timeline }));
+// Render de rascunho de um projeto com vídeo: posiciona o vídeo quadro a quadro em elementos próprios (a prévia não anda).
+const playheadBeforeDraft = await ev(() => window.__diretor.playback.get().time);
+let videoDraftCall = await client.callTool({ name: 'render_draft', arguments: {} });
+for (let i = 0; i < 8 && JSON.parse(videoDraftCall.content[0].text).state === 'pending'; i++)
+  videoDraftCall = await client.callTool({ name: 'render_draft', arguments: { checkId: JSON.parse(videoDraftCall.content[0].text).checkId } });
+const videoDraft = JSON.parse(videoDraftCall.content[0].text);
+const videoDraftSheet = videoDraftCall.content.find((part) => part.type === 'image');
+if (videoDraftSheet) writeFileSync(join(out, 'quadro-a-quadro-0-video.png'), Buffer.from(videoDraftSheet.data, 'base64'));
+check('IA renderiza o projeto com vídeo quadro a quadro, sem mexer na prévia nem no projeto',
+  videoDraft.state === 'done' && videoDraft.fps === 30 && videoDraft.frames >= 90 && videoDraft.sheetTimes?.length >= 8 &&
+    videoDraftSheet?.data.startsWith('iVBOR') && (await ev(() => window.__diretor.playback.get().time)) === playheadBeforeDraft &&
+    videoDraft.revision === ctx.revision,
+  JSON.stringify({ state: videoDraft.state, frames: videoDraft.frames, seconds: videoDraft.seconds, issues: videoDraft.issues?.map((i) => `${i.kind}@${i.t}`), error: videoDraft.message }));
 const visualTime = 1;
 const callVisual = async (name, args) => (await client.callTool({ name, arguments: args })).content.find((part) => part.type === 'image');
 const color = '#ff0080';
@@ -794,15 +807,16 @@ const [neutral, scoped, scopedReview] = await Promise.all([
   client.callTool({ name: 'review_edit', arguments: { times: scopedTimes, mediaIds } }),
 ]);
 const neutralSheet = neutral.content.find((part) => part.type === 'image');
+// Todas as mídias entram com os pixels reais (sem cartões), pedidas ou não; a indicada em mediaIds é cobrada.
 const showsVideo = (response) => {
   const meta = JSON.parse(response.content[0].text);
   const frame = response.content.find((part) => part.type === 'image');
-  return meta.times?.join(',') === '0.5,2' && meta.mediaUsed?.join() === mediaIds[0] &&
-    !meta.mediaErrors?.length && frame?.data.startsWith('iVBOR') && frame.data !== neutralSheet?.data;
+  return meta.times?.join(',') === '0.5,2' && meta.mediaUsed?.includes(mediaIds[0]) &&
+    !meta.mediaErrors?.length && !meta.note && frame?.data.startsWith('iVBOR');
 };
 const afterScopedPreview = await tool('get_context');
-check('MCP confere a mídia indicada em tempos específicos e mantém a sessão do editor',
-  !!neutralSheet && showsVideo(scoped) && showsVideo(scopedReview) &&
+check('MCP mostra todas as mídias com os pixels reais (sem cartões) em tempos específicos e mantém a sessão do editor',
+  !!neutralSheet && showsVideo(neutral) && showsVideo(scoped) && showsVideo(scopedReview) &&
   afterScopedPreview.revision === ctx.revision && afterScopedPreview.playhead === ctx.playhead &&
   afterScopedPreview.selection[0]?.id === ctx.selection[0]?.id,
   scoped.content[0].text);
@@ -3826,6 +3840,109 @@ check('o Claude propõe a transição em rascunho (tracejada) e o projeto só mu
 await page.click('[data-testid=accept]').catch(() => undefined);
 const trAccepted = await trOf('trA');
 check('aceitar grava a Queima de filme', trAccepted?.type === 'filmBurn' && trAccepted.duration === 1.2, JSON.stringify(trAccepted));
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
+// ---------- A IA confere o vídeo quadro a quadro (render de rascunho) ----------
+// O caso da Televisão: duas imagens da "mesma" TV geradas separadas (a moldura e a tela mudam), uma depois da outra,
+// e dois títulos seguidos com um buraco de um quadro. Antes de pedir o aceite, o render_draft renderiza o rascunho
+// inteiro (com a etapa que ainda espera) e aponta a troca e a piscada; com uma imagem só e camadas por cima, passa.
+const tvOff = join(out, 'tv desligada.png');
+const tvOn = join(out, 'tv ligada.png');
+const tvRoom = 'drawbox=x=0:y=270:w=640:h=90:color=0x5a4632:t=fill,drawbox=x=40:y=40:w=90:h=120:color=0x6e5a3c:t=fill';
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x3c3228:s=640x360', '-vf',
+  `${tvRoom},drawbox=x=240:y=90:w=160:h=150:color=0x7a5028:t=fill,drawbox=x=262:y=112:w=116:h=106:color=0x141414:t=fill`, '-frames:v', '1', tvOff]);
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x3c3228:s=640x360', '-vf',
+  `${tvRoom},drawbox=x=218:y=72:w=204:h=186:color=0xc8c8d2:t=fill,drawbox=x=250:y=100:w=140:h=130:color=0xe6e6e6:t=fill`, '-frames:v', '1', tvOn]);
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.settings = { width: 640, height: 360, fps: 30 };
+  d.session.load(p, null);
+  d.playback.seek(0);
+});
+await ev((f) => window.__diretor.importPaths(f), [tvOff, tvOn]);
+const tvIds = await ev(() => {
+  const s = window.__diretor.session;
+  const media = s.project.media.filter((m) => m.still);
+  const off = media.find((m) => m.name.includes('desligada'));
+  const on = media.find((m) => m.name.includes('ligada') && !m.name.includes('desligada'));
+  // Começa só com a TV desligada de 0 a 4 s (o que já estava gravado).
+  const keep = s.project.clips.find((c) => c.kind === 'image' && c.mediaId === off?.id);
+  s.dispatch([
+    ...s.project.clips.filter((c) => c !== keep).map((c) => ({ op: 'removeClip', clipId: c.id })),
+    { op: 'updateClip', clipId: keep.id, set: { start: 0, duration: 4 } },
+  ]);
+  return { off: off?.id, on: on?.id, base: keep?.id };
+});
+const renderDraft = async (args) => {
+  let r = await client.callTool({ name: 'render_draft', arguments: args });
+  let meta = JSON.parse(r.content[0].text);
+  for (let i = 0; i < 8 && meta.state === 'pending'; i++) {
+    r = await client.callTool({ name: 'render_draft', arguments: { checkId: meta.checkId } });
+    meta = JSON.parse(r.content[0].text);
+  }
+  return { meta, images: r.content.filter((part) => part.type === 'image') };
+};
+const tvCtx = await tool('get_context');
+const tvBad = await tool('propose_edit', {
+  requestId: 'e2e-tv-quadro-a-quadro',
+  baseRevision: tvCtx.revision,
+  title: 'TV ligando',
+  steps: [
+    { label: 'TV ligada', ops: [
+      { op: 'updateClip', clipId: tvIds.base, set: { duration: 2 } },
+      { op: 'addClip', clip: { kind: 'image', id: 'tv-ligada-e2e', mediaId: tvIds.on, start: 2, duration: 2 } },
+    ] },
+    { label: 'Texto', ops: [
+      { op: 'addClip', clip: { kind: 'title', id: 'tv-texto-1', text: 'TELEVISÃO', start: 0, duration: 1.4 } },
+      { op: 'addClip', clip: { kind: 'title', id: 'tv-texto-2', text: 'TELEVISÃO', start: 1.4 + 1 / 30, duration: 4 - 1.4 - 1 / 30 } },
+    ] },
+  ],
+});
+const tvRevision = await ev(() => window.__diretor.session.project.revision);
+const tvCheckBad = await renderDraft({ proposalId: tvBad.id });
+const tvKinds = (meta) => (meta.issues ?? []).map((i) => `${i.kind}@${i.t}`).join(' ');
+const tvTroca = tvCheckBad.meta.issues?.find((i) => i.kind === 'troca');
+const tvPiscada = tvCheckBad.meta.issues?.find((i) => i.kind === 'piscada');
+const tvUntouched = await ev((rev) => {
+  const s = window.__diretor.session;
+  return s.project.revision === rev && s.openProposal?.status === 'active' && !s.project.clips.some((c) => c.id === 'tv-ligada-e2e');
+}, tvRevision);
+check('IA renderiza o rascunho inteiro quadro a quadro (com a etapa que ainda espera) e acha a TV trocando de modelo e a piscada do texto',
+  tvCheckBad.meta.state === 'done' && tvCheckBad.meta.frames === 120 && tvCheckBad.meta.fps === 30 && tvCheckBad.meta.ok === false &&
+    tvTroca?.t === 2 && tvTroca.clipIds?.includes(tvIds.base) && tvTroca.clipIds?.includes('tv-ligada-e2e') && !!tvTroca.box &&
+    Math.abs((tvPiscada?.t ?? -1) - 1.4) < 0.02 && tvCheckBad.images.length === 2 && tvCheckBad.images.every((i) => i.data.startsWith('iVBOR')) && tvUntouched,
+  JSON.stringify({ state: tvCheckBad.meta.state, frames: tvCheckBad.meta.frames, issues: tvKinds(tvCheckBad.meta), error: tvCheckBad.meta.message, seconds: tvCheckBad.meta.seconds }));
+if (tvCheckBad.images[0]) writeFileSync(join(out, 'quadro-a-quadro-1-folha.png'), Buffer.from(tvCheckBad.images[0].data, 'base64'));
+if (tvCheckBad.images[1]) writeFileSync(join(out, 'quadro-a-quadro-2-avisos.png'), Buffer.from(tvCheckBad.images[1].data, 'base64'));
+// O mesmo estado de novo: reaproveita a conferência pronta, sem renderizar outra vez.
+const tvCheckAgain = await renderDraft({ proposalId: tvBad.id });
+check('a mesma conferência pedida de novo volta na hora, com o mesmo checkId', tvCheckAgain.meta.checkId === tvCheckBad.meta.checkId && tvCheckAgain.meta.state === 'done', tvCheckAgain.meta.checkId);
+// O conserto: uma imagem só para a TV e a tela acesa como uma forma por cima; os títulos emendados.
+await tool('cancel_proposal', { proposalId: tvBad.id });
+const tvGood = await tool('propose_edit', {
+  requestId: 'e2e-tv-quadro-a-quadro-2',
+  baseRevision: tvCtx.revision,
+  title: 'TV ligando (mesma TV)',
+  steps: [
+    { label: 'Tela acesa', ops: [
+      { op: 'addClip', clip: { kind: 'shape', id: 'tv-tela-e2e', start: 2, duration: 2, shape: { type: 'rect', width: 116, height: 106, color: '#e6e6e6' } } },
+    ] },
+    { label: 'Texto', ops: [
+      { op: 'addClip', clip: { kind: 'title', id: 'tv-texto-1', text: 'TELEVISÃO', start: 0, duration: 1.4 } },
+      { op: 'addClip', clip: { kind: 'title', id: 'tv-texto-2', text: 'TELEVISÃO', start: 1.4, duration: 2.6 } },
+    ] },
+  ],
+});
+const tvCheckGood = await renderDraft({ proposalId: tvGood.id });
+check('com a mesma TV do começo ao fim e o texto emendado, a conferência quadro a quadro passa',
+  tvCheckGood.meta.state === 'done' && tvCheckGood.meta.ok === true && tvCheckGood.meta.issues?.length === 0 && tvCheckGood.images.length === 1,
+  JSON.stringify({ issues: tvKinds(tvCheckGood.meta), error: tvCheckGood.meta.message }));
+await tool('cancel_proposal', { proposalId: tvGood.id });
 await ev(() => {
   window.__diretor.session.dirty = false;
 });

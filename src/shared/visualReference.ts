@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 const time = z.number().finite().min(0);
-const mediaIds = z.array(z.string().trim().min(1).max(256)).min(1).max(4);
+const mediaIds = z.array(z.string().trim().min(1).max(256)).min(1).max(64);
 const times = z.array(time).min(1).max(4);
 const color = z.string().regex(/^#[\da-f]{6}([\da-f]{2})?$/i);
 const position = z.number().finite().min(-200).max(300);
@@ -42,7 +42,7 @@ export const visualPreviewInput = z.object({
   times,
   ops: z.array(z.record(z.unknown())).min(1),
   appendTo: z.string().min(1).optional(),
-  mediaIds: mediaIds.optional().describe('IDs de até quatro mídias autorizadas pelo pedido para aparecer com seus pixels reais.'),
+  mediaIds: mediaIds.optional().describe('Opcional. Todas as mídias já aparecem com os pixels reais; as mídias indicadas aqui são cobradas: se não aparecerem nos quadros, vêm em mediaErrors.'),
 });
 
 export const reviewEditInput = z.object({
@@ -51,6 +51,15 @@ export const reviewEditInput = z.object({
   maxStillSeconds: z.number().min(1).max(30).optional(),
   times: times.optional().describe('Momentos específicos da edição para conferir na folha de quadros.'),
   mediaIds: visualPreviewInput.shape.mediaIds,
+  singleShot: z.boolean().optional().describe('true quando o pedido é uma cena num plano só, sem cortes: o ritmo vem do movimento dentro dela.'),
+});
+
+export const renderDraftInput = z.object({
+  proposalId: z.string().optional().describe('A proposta a conferir (sem: o rascunho aberto, ou o projeto gravado).'),
+  checkId: z.string().optional().describe('O checkId de uma conferência que voltou com state "pending".'),
+  fps: z.number().min(1).max(60).optional().describe('Quadros por segundo (padrão: o do projeto, até 900 quadros no trecho).'),
+  start: z.number().min(0).optional().describe('Começo do trecho, em segundos da linha do tempo (padrão 0).'),
+  end: z.number().min(0).optional().describe('Fim do trecho (padrão: o fim do vídeo).'),
 });
 
 export const referenceVideoInput = z.object({
@@ -61,6 +70,7 @@ export const referenceVideoInput = z.object({
 export type VisualReferenceFrame = z.infer<typeof visualReferenceInput>['frames'][number];
 export type VisualPreviewInput = z.infer<typeof visualPreviewInput>;
 export type ReferenceVideoInput = z.infer<typeof referenceVideoInput>;
+export type RenderDraftInput = z.infer<typeof renderDraftInput>;
 
 export interface VisualSheet {
   times: number[];
@@ -96,7 +106,7 @@ export function changesComposition(ops: Record<string, unknown>[]): boolean {
 
 export const VISUAL_REFERENCE_INSTRUCTIONS =
   'Antes de criar ou alterar títulos, gráficos, composições ou animações, esboce a aparência com create_visual_reference. Para movimento, desenhe o começo, a transição e o fim com os segundos certos. No fim de um clipe, use o último quadro ativo. Planeje posições, tamanhos, alinhamento e cores. Traduza o esboço em operações editáveis do Diretor. Use preview_visual_edit nos mesmos tempos, na revisão atual e com o mesmo appendTo do rascunho. Compare os quadros, corrija as diferenças e envie ao propose_edit as operações conferidas, na mesma ordem. ' +
-  'Se a aparência depender de uma foto ou vídeo que a pessoa pediu para usar, inclua o ID dessa mídia em mediaIds no preview_visual_edit e no review_edit. Inclua também IDs de imagens que você escolheu e importou para o pedido. Os demais arquivos aparecem como cartões neutros. Confira mediaUsed e mediaErrors. Se a mídia esperada não aparecer, confira se o clipe está ativo no tempo escolhido ou resolva a falha de leitura antes de confirmar o resultado. Use inspect_image_media para verificar a transparência de um recorte sobre preto e branco. As imagens de verificação são internas. Use-as para edição visual, sem mostrá-las ou adicioná-las ao projeto.';
+  'O preview_visual_edit e o review_edit mostram todas as fotos e vídeos do projeto com os pixels reais, na mesma composição da exportação. Se a aparência depender de uma foto ou vídeo que a pessoa pediu para usar (ou de imagens que você escolheu e importou para o pedido), passe os IDs em mediaIds: a que não aparecer nos quadros vem em mediaErrors. Um cartão "não abriu" marca uma mídia que falhou ao carregar. Se a mídia esperada não aparecer, confira se o clipe está ativo no tempo escolhido ou resolva a falha de leitura antes de confirmar o resultado. Use inspect_image_media para verificar a transparência de um recorte sobre preto e branco. As imagens de verificação são internas. Use-as para edição visual, sem mostrá-las ou adicioná-las ao projeto.';
 
 export const IMAGE_SELECTION_INSTRUCTIONS =
   'Reaproveite a mídia indicada no projeto quando ela corresponder ao pedido. Para achar outra, busque em search_photos com descrição específica da aparência e orientação. Use category "photograph" para foto realista e examine até quatro candidatas com inspect_stock_photos antes de escolher e baixar com add_photo. Veja se assunto, enquadramento, materiais e estilo correspondem. Se precisar de um recorte, depois de importar confira o canal alfa com inspect_image_media. Um fundo quadriculado incorporado à imagem ou um corte que perde parte do objeto exige outra candidata ou uma máscara que preserve o objeto. Não confirme o resultado pelo título ou pelo nome do arquivo. Informe o crédito devolvido pelo banco quando usar a foto.';
@@ -113,4 +123,5 @@ export const MOTION_DESIGN_INSTRUCTIONS =
   'Planeje a animação pelo pedido original e pelos ajustes do usuário. Extraia o formato, o assunto, o estilo e a aparência dos materiais, o fundo, o foco do olhar, as mudanças de estado e o ritmo. Se há luz, defina sua origem, a intensidade e a área que ela ilumina. Use pose inicial, transição e pose final com tempos coerentes. Preserve o contraste e o enquadramento pedidos. Uma pausa intencional faz parte da direção. ' +
   'Com uma referência de design do usuário, reproduza primeiro a composição (posições, tamanhos, cores, fontes, inclinações) e depois anime. Monte camadas com propósito, por exemplo, formas desfocadas com baixa opacidade para luz localizada, máscaras para conter brilhos e sobreposições, e elementos ligados ao objeto principal quando se movem juntos. Quando o pedido trouxer texto, preserve as palavras escritas e a tipografia pedida. Use nomes como "Máscara", "Brilho" ou "Saída" só para identificar camadas e etapas. Acrescente texto visível apenas se o pedido ou a mensagem a comunicar pedir texto. ' +
   'Para peças com mais energia, considere entradas escalonadas, punch, letreiros, transições e mudanças a cada 3 a 5 s quando o ritmo combinar. Para movimentos suaves, use a curva indicada pela pessoa (S suave: easeInOut). Deixe as curvas e a composição editáveis. Organize em etapas com nome e confira se o texto permanece legível, sem sobreposição nem cortes de borda indesejados. ' +
-  'Antes de entregar um vídeo completo, chame review_edit com o proposalId e o vídeo de referência se houver. Passe times nos momentos decisivos, como antes, durante e depois de acender uma luz. Compare os quadros com o pedido: mídia certa, movimento e recorte coerentes, luz no lugar e intensidade certos, texto aprovado e continuidade do começo ao fim. Use maxStillSeconds para pausas intencionais. Corrija divergências em até três rodadas com appendTo e diga o que foi conferido.';
+  'Antes de entregar um vídeo completo, chame review_edit com o proposalId e o vídeo de referência se houver. Passe times nos momentos decisivos, como antes, durante e depois de acender uma luz. Compare os quadros com o pedido: mídia certa, movimento e recorte coerentes, luz no lugar e intensidade certos, texto aprovado e continuidade do começo ao fim. Use maxStillSeconds para pausas intencionais. Uma cena num plano só (sem cortes) é válida: o ritmo vem do movimento dentro dela (câmera, camadas andando, luz), não de cortes. ' +
+  'Depois, antes de dizer que terminou ou de pedir o aceite, chame render_draft: ele renderiza o vídeo inteiro como vai ficar, quadro a quadro em baixa resolução, e aponta trocas (uma imagem dando lugar a outra parecida no mesmo lugar, como um objeto que muda de modelo), saltos, piscadas e buracos. Olhe a folha do vídeo inteiro e os quadros de antes e depois de cada aviso: o objeto principal tem de ser o mesmo do começo ao fim. Para mudar o estado de um objeto (acender, piscar, mostrar texto), use uma imagem só para ele e camadas por cima, nunca outra imagem gerada separada. Se vier state "pending", chame de novo com o checkId. Corrija divergências em até três rodadas com appendTo e diga o que foi conferido.';
