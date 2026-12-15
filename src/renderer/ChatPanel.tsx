@@ -15,6 +15,7 @@ import { Icon, showToast } from './ui';
 import { useVoice, voice } from './voice';
 import { scopedMessage, SegmentBar, StoryboardCard } from './StoryboardCard';
 import { storyboards, useStoryboards } from './storyboards';
+import { clock, outside, useOutside } from './outside';
 
 const STEP_LABEL: Record<string, string> = { waiting: 'na fila', draft: 'em rascunho', accepted: 'aceita', discarded: 'descartada', invalid: 'inválida' };
 
@@ -33,6 +34,7 @@ export function ChatPanel() {
   // Com um trecho marcado na linha do tempo, o que a pessoa escreve vale só para ele (dá para desligar).
   const [scoped, setScoped] = useState(true);
   const sbs = useStoryboards();
+  const out = useOutside();
   // Pedido de criar um vídeo com lacunas: o resumo aparece antes de ir para a IA.
   const [pending, setPending] = useState<{ text: string; images: ChatImage[]; ctx: BriefContext; kind: AiKind } | null>(null);
   const [briefOn, setBriefOn] = useState(briefingEnabled);
@@ -111,6 +113,7 @@ export function ChatPanel() {
     contextRequest: req?.status === 'pending',
     applied: flow ? appliedSince(s.activity, sbState === 'approved' && sb?.approvedAt ? sb.approvedAt : flow.startedAt) : 0,
     ai: AI_LABEL[tab],
+    ...(sb && !sb.owner && sbState ? { outside: true, storyboardSent: !!sb.sent } : {}),
   });
   // Roteiro que chegou sem pedido de vídeo novo registrado (ex.: Completar pedido desligado): vira um.
   useEffect(() => {
@@ -187,6 +190,9 @@ export function ChatPanel() {
   }, [targetKey, lastActivity, lastEntry, running, tab, sbs.version]);
 
   const connected = Date.now() - bridgeStats.lastDesktopCallAt < 180_000;
+  // O que está na tela é do Claude de fora (Claude Desktop ou Claude Code), ou ele está esperando: as mensagens da aba Claude vão para ele.
+  const toOutside = tab === 'claude' && outside.goesOutside();
+  const showRoute = tab === 'claude' && (out.route !== 'auto' || outside.onScreen());
 
   const addFiles = async (list: Iterable<Blob>) => {
     // Copia a lista antes de esperar: o seletor de arquivos é limpo logo depois e a esvaziaria.
@@ -210,6 +216,16 @@ export function ChatPanel() {
 
   const send = async () => {
     const t = text.trim();
+    if (toOutside) {
+      // Para o Claude de fora: a mensagem fica na caixa dele (ele lê ao consultar o Diretor), e o Claude daqui não roda.
+      if (images.length) return showToast('Imagens vão só para o Claude do Diretor. Para o Claude de fora, mande a imagem pela conversa com ele.', true);
+      if (!t) return;
+      const sc = scoped ? scopedMessage(t) : null;
+      outside.tell('message', sc ? sc.text : t, {}, sc ? sc.shown : t);
+      setText('');
+      atBottom.current = true;
+      return;
+    }
     if (running) {
       // Enquanto a IA trabalha, o que a pessoa escreve vira nota: ela lê na próxima consulta ao editor.
       if (!t) return;
@@ -355,7 +371,7 @@ export function ChatPanel() {
             <button className="btn ghost small" onClick={() => setShowDesktop((v) => !v)} data-testid="desktop-toggle">
               {showDesktop ? 'Fechar' : 'Usar pelo Claude Desktop'}
             </button>
-            {connected && <span className="hint"> · Claude Desktop conectado</span>}
+            {connected && <span className="hint"> · Claude de fora conectado{out.listening > 0 ? ' (ouvindo)' : ''}</span>}
             {showDesktop && <ClaudeSetup />}
           </div>
         )}
@@ -447,7 +463,23 @@ export function ChatPanel() {
       </div>
 
       <div className={`composer chat-composer ${guide?.turn === 'you' && guide.target ? 'waiting' : ''}`}>
-        <SegmentBar kind={tab} scoped={scoped} onScoped={setScoped} disabled={running} />
+        <SegmentBar kind={tab} scoped={scoped} onScoped={setScoped} disabled={running && !toOutside} />
+        {showRoute && (
+          <div className="ai-route" data-testid="ai-route">
+            <span className="hint">Para:</span>
+            <button
+              className={`chip-btn ${toOutside ? 'on' : ''}`}
+              onClick={() => outside.setRoute('outside')}
+              title="O Claude ligado ao Diretor de fora (Claude Desktop ou Claude Code no computador). Ele recebe as mensagens, os ajustes dos prints e as aprovações quando consulta o Diretor."
+              data-testid="ai-route-outside"
+            >
+              Claude de fora
+            </button>
+            <button className={`chip-btn ${toOutside ? '' : 'on'}`} onClick={() => outside.setRoute('here')} title="O Claude que roda aqui dentro do Diretor" data-testid="ai-route-here">
+              Claude do Diretor
+            </button>
+          </div>
+        )}
         {images.length > 0 && (
           <div className="attachments" data-testid="ai-attachments">
             {images.map((img, i) => (
@@ -464,7 +496,7 @@ export function ChatPanel() {
           ref={boxRef}
           rows={2}
           data-testid="ai-input"
-          placeholder={running ? `Nota para o ${AI_LABEL[tab]} (ele lê enquanto trabalha)…` : `Peça ao ${AI_LABEL[tab]}…`}
+          placeholder={toOutside ? 'Mensagem para o Claude de fora…' : running ? `Nota para o ${AI_LABEL[tab]} (ele lê enquanto trabalha)…` : `Peça ao ${AI_LABEL[tab]}…`}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
@@ -535,7 +567,7 @@ export function ChatPanel() {
           />
           {cli && <ModelMenu key={tab} kind={tab} seen={seenModel} />}
           <span style={{ flex: 1 }} />
-          {running ? (
+          {running && !toOutside ? (
             <button className="btn icon stop" title="Parar" onClick={() => chat.stop(tab)} data-testid="ai-stop">
               {Icon.stop}
             </button>
@@ -1129,6 +1161,7 @@ function ChatBubble({ kind, e }: { kind: AiKind; e: import('./chat').ChatEntry }
           </div>
         )}
         {e.text && <Markdown text={e.text} />}
+        {e.outside !== undefined && <OutsideRead id={e.outside} />}
       </div>
     );
   if (e.role === 'assistant')
@@ -1158,6 +1191,17 @@ function ChatBubble({ kind, e }: { kind: AiKind; e: import('./chat').ChatEntry }
         </div>
       )}
     </div>
+  );
+}
+
+/** Embaixo do que foi mandado ao Claude de fora: se ele já leu. */
+function OutsideRead({ id }: { id: number }) {
+  useOutside();
+  const ev = outside.inbox.get(id);
+  return (
+    <span className="outside-read" data-testid="outside-read" data-read={ev?.readAt ? 'yes' : 'no'}>
+      {ev?.readAt ? `Para o Claude de fora · leu às ${clock(ev.readAt)}` : 'Para o Claude de fora · ele recebe quando consultar o Diretor'}
+    </span>
   );
 }
 
@@ -1274,10 +1318,26 @@ function ProposalCard({ p }: { p: Proposal }) {
   const [sentToChat, setSentToChat] = useState(false);
   // Proposta feita no chat do Diretor: "Refazer" já pede ao mesmo assistente (se ele não estiver ocupado).
   // Feita pelo Claude Desktop: só registra o pedido, e ele recebe na próxima consulta.
+  const fromOutside = outside.owns(p.id);
   const redo = async () => {
     s.requestRedo(p.id);
+    if (fromOutside) {
+      outside.tell('proposal_redo', `Refaça a proposta desatualizada ${p.id} ("${p.title}") com o contexto atual: leia get_context e chame propose_edit com replaces="${p.id}" e um requestId novo.`, { proposalId: p.id });
+      return setSentToChat(true);
+    }
     const k = chat.ownerOf(p.id);
     if (k && chat.get().cli[k] && !chat.running(k)) setSentToChat(await chat.send(k, 'Refaça a proposta desatualizada com o contexto atual.'));
+  };
+  // Aceitar e Descartar uma etapa do Claude de fora: ele fica sabendo pela caixa dele, mesmo sem estar esperando.
+  const decide = (accept: boolean) => {
+    const label = step?.label ?? '';
+    const ok = accept ? s.acceptStep(p.id) : s.discardStep(p.id);
+    if (ok && fromOutside)
+      outside.tell(
+        accept ? 'proposal_accepted' : 'proposal_discarded',
+        `O usuário ${accept ? 'aceitou' : 'descartou'} ${stale ? 'a proposta desatualizada' : `a etapa "${label}"`} da proposta ${p.id} ("${p.title}") no Diretor.`,
+        { proposalId: p.id },
+      );
   };
   useEffect(() => {
     setLocked(true);
@@ -1326,15 +1386,16 @@ function ProposalCard({ p }: { p: Proposal }) {
           <button className="btn primary next-action" disabled={p.redoRequested || locked} onClick={() => void redo()}>
             {p.redoRequested ? 'Pedido registrado' : 'Refazer com contexto atual'}
           </button>
-          <button className="btn" disabled={locked} onClick={() => s.discardStep(p.id)}>
+          <button className="btn" disabled={locked} onClick={() => decide(false)}>
             Descartar
           </button>
           {p.redoRequested && !sentToChat && <p className="hint" style={{ width: '100%', margin: '4px 0 0' }}>Se a IA estiver esperando, ela refaz sozinha. Se não, escreva “refaz” no chat.</p>}
+          {p.redoRequested && fromOutside && <p className="hint" style={{ width: '100%', margin: '4px 0 0' }}>Pedido enviado ao Claude de fora.</p>}
         </div>
       ) : (
         step?.status === 'draft' && (
           <div className="decision">
-            <button className="btn primary lg next-action" disabled={locked} onClick={() => s.acceptStep(p.id)} data-testid="accept">
+            <button className="btn primary lg next-action" disabled={locked} onClick={() => decide(true)} data-testid="accept">
               Aceitar
             </button>
             <button
@@ -1344,7 +1405,7 @@ function ProposalCard({ p }: { p: Proposal }) {
                 // Os ajustes à mão vão junto com o rascunho: pergunta antes.
                 const n = step.manualMarks.length;
                 if (n && !confirm(n === 1 ? 'Descartar também o seu ajuste neste rascunho?' : `Descartar também os seus ${n} ajustes neste rascunho?`)) return;
-                s.discardStep(p.id);
+                decide(false);
               }}
               data-testid="discard"
             >

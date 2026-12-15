@@ -12,10 +12,13 @@ describe('tempos limite das chamadas ao editor', () => {
       expect(editorTimeoutMs(m, {}), m).toBeLessThan(callTimeoutMs(m, {}));
       expect(callTimeoutMs(m, {}), m).toBeLessThan(60_000);
     }
-    for (const waitSeconds of [0, 10, 45, 999]) {
-      expect(editorTimeoutMs('get_proposal', { waitSeconds })).toBeLessThan(callTimeoutMs('get_proposal', { waitSeconds }));
-      expect(callTimeoutMs('get_proposal', { waitSeconds })).toBeLessThan(60_000);
-    }
+    for (const m of ['get_proposal', 'get_user_messages'])
+      for (const waitSeconds of [0, 10, 45, 999]) {
+        expect(editorTimeoutMs(m, { waitSeconds })).toBeLessThan(callTimeoutMs(m, { waitSeconds }));
+        expect(callTimeoutMs(m, { waitSeconds })).toBeLessThan(60_000);
+        // A espera inteira cabe antes do editor desistir.
+        expect(editorTimeoutMs(m, { waitSeconds })).toBeGreaterThan(Math.min(waitSeconds, 45) * 1000);
+      }
   });
 
   it('dá tempo para a interface esperar ~40 s e responder "pending" nos trabalhos longos', () => {

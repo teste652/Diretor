@@ -1064,6 +1064,10 @@ button.link:hover { text-decoration: underline; }
 .sb-edit label.sb-dur { flex-direction: row; align-items: center; gap: 4px; }
 .sb-dur input { width: 62px; }
 .sb-warn { color: var(--warn) !important; margin: 0 !important; font-size: 11.5px !important; }
+.sb-sent { margin: 0 !important; font-size: 11.5px !important; color: var(--accent) !important; }
+.ai-route { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-bottom: 6px; font-size: 12px; }
+.ai-route .chip-btn { height: 22px; padding: 0 8px; font-size: 11.5px; }
+.bubble .outside-read { display: block; margin-top: 4px; font-size: 11px; opacity: 0.75; }
 .sb-energy { flex-wrap: wrap; }
 .sb-media { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
 .sb-approved-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

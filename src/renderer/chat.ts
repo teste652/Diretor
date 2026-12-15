@@ -25,6 +25,8 @@ export interface ChatEntry {
   git?: boolean;
   /** O Codex pode ser atualizado pelo painel quando um modelo é recusado. */
   updateCodex?: boolean;
+  /** Mandada ao Claude de fora (o id na caixa dele): embaixo, a conversa mostra se ele já leu. */
+  outside?: number;
 }
 
 interface Convo {
@@ -257,6 +259,11 @@ export const chat = {
   },
   info(kind: AiKind, text: string): void {
     push(kind, { role: 'info', text });
+    changed();
+  },
+  /** O que a pessoa mandou ao Claude de fora: aparece na conversa como a fala dela (sem chamar o Claude daqui). */
+  outsideMessage(kind: AiKind, text: string, outsideId: number): void {
+    push(kind, { role: 'user', text, outside: outsideId });
     changed();
   },
   /** Troca o modelo ou o raciocínio. Vale a partir da próxima mensagem (a que está em andamento continua como começou). */

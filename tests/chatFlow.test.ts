@@ -72,6 +72,21 @@ describe('etapas do pedido no chat', () => {
     expect(v.target).toBeNull();
   });
 
+  it('roteiro do Claude de fora: depois do ajuste mandado ou do roteiro aprovado, a vez é dele (não "responda na caixa")', () => {
+    const steps = flowSteps({ brief: false, storyboard: true, autoApply: true });
+    const sent = flowView(video({ storyboard: 'pending', storyboardShots: true, storyboardSent: true, outside: true }, steps))!;
+    expect(sent.turn).toBe('ai');
+    expect(sent.title).toBe('Esperando os prints novos');
+    expect(sent.target).toBeNull();
+    expect(states(sent)).toBe('roteiro:current montagem:todo');
+    const approved = flowView(video({ storyboard: 'approved', outside: true }, steps))!;
+    expect(approved.turn).toBe('ai');
+    expect(approved.title).toBe('Esperando o Claude de fora');
+    expect(states(approved)).toBe('roteiro:done montagem:current');
+    // Montado (os prints aprovados já aplicam as etapas): acabou, como no chat do Diretor.
+    expect(flowView(video({ storyboard: 'approved', outside: true, applied: 1 }, steps))!.turn).toBe('done');
+  });
+
   it('revisão que aparece no meio (Aplicar direto desligado depois) entra na ordem', () => {
     const steps = flowSteps({ brief: true, storyboard: false, autoApply: true });
     expect(states(flowView(video({ proposal: 'draft' }, steps)))).toBe('resumo:done montagem:done revisao:current');
