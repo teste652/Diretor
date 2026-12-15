@@ -187,6 +187,18 @@ if (exporting) {
   const p = await tool('propose_edit', { requestId: randomUUID(), baseRevision: ctx.revision, title: 'Showreel de teste', steps: [{ label: 'Corte com texto', ops }] });
   say(p.id ? 'Montei seguindo o roteiro.' : `Não consegui: ${JSON.stringify(p)}`);
   finish(!!p.id, p.id ? undefined : 'proposta recusada');
+} else if (/^Ajustar partes do rascunho/.test(text)) {
+  // Refaz só as partes pedidas: manda o rascunho de novo (replaces), com as outras etapas como estavam.
+  const replaces = text.match(/replaces="([^"]+)"/)?.[1];
+  const kept = JSON.parse(text.match(/as ops que você mandou\): (\[.*\])$/m)?.[1] ?? '[]');
+  const asked = [...text.matchAll(/^(\d+)\. "([^"]+)" \(/gm)].map((m) => ({ n: Number(m[1]), label: m[2] }));
+  const steps = [...kept];
+  for (const a of asked) steps.splice(a.n - 1, 0, { label: a.label, ops: [{ op: 'addClip', clip: { kind: 'title', id: `aj_${a.n}`, text: 'AJUSTADO', start: 2.5, duration: 1.5 } }] });
+  await tool('create_visual_reference', { frames: [{ time: 3, layers: [] }] });
+  await tool('preview_visual_edit', { baseRevision: ctx.revision, times: [3], ops: steps.flatMap((st) => st.ops) });
+  const p = await tool('propose_edit', { requestId: randomUUID(), baseRevision: ctx.revision, title: 'Partes ajustadas', replaces, steps });
+  say(p.id ? 'Refiz só a parte que você pediu.' : `Não consegui: ${JSON.stringify(p)}`);
+  finish(!!p.id, p.id ? undefined : 'proposta recusada');
 } else if (/^Ajuste por trecho/.test(text)) {
   say('Ajustei só esse trecho.');
   finish(true);

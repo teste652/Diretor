@@ -23,7 +23,7 @@ import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
 import { proxies, useProxies } from './proxies';
 import { type CacheRange, renderCache } from './renderCache';
-import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompare, useMaskDraw, useMaskEdit, useMaskIndex, usePlayback, useSession } from './store';
+import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompare, useMaskDraw, useMaskEdit, useMaskIndex, usePeek, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { mediaUrl, SEEK_EPSILON, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
@@ -198,6 +198,8 @@ export function Preview() {
   const [sourcePlayback, setSourcePlayback] = useState<SourcePlayback | null>(null);
   const { panel, fullscreen, enter, exit } = usePreviewFullscreen(togglePlay, jumpFullscreen, shuttle);
   const comparing = useCompare();
+  // Uma etapa da fila aberta no cartão do rascunho: a prévia mostra como ela fica (shownProject).
+  const peeking = usePeek();
   const px = useProxies();
   const quality = px.quality();
   /** Quadros por segundo da prévia tocando (null: parada ou medindo ainda). */
@@ -206,7 +208,7 @@ export function Preview() {
   // O projeto que a prévia mostra: a view ou, no "Antes", o projeto gravado.
   const view = shownProject();
   /** "Antes": a prévia mostra o projeto sem o rascunho (a mesma condição de shownProject). */
-  const before = comparing && s.draftInfo.ripple;
+  const before = !peeking && comparing && s.draftInfo.ripple;
   const { width: W, height: H, fps } = view.settings;
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -869,7 +871,13 @@ export function Preview() {
             }}
           />
         )}
-        {s.activeStep && (
+        {peeking ? (
+          <div className="draft-flag" data-testid="peek-flag">
+            <span className="badge" title="Esta etapa ainda está na fila: a prévia mostra como fica quando ela entrar. A linha do tempo continua no rascunho aberto.">
+              Prévia: {peeking.label} (ainda não entrou)
+            </span>
+          </div>
+        ) : s.activeStep && (
           <div className="draft-flag">
             <span className="badge">{before ? 'Antes do rascunho' : `Rascunho: ${s.activeStep.label}`}</span>
             {draft.ripple && (

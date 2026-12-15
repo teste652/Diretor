@@ -395,6 +395,24 @@ export function segmentPrompt(opts: { start: number; end: number; ask: string; c
   return lines.join('\n');
 }
 
+/**
+ * Vários trechos com o ajuste escrito embaixo de cada um (a pessoa viu as partes do vídeo montado em tela grande):
+ * um pedido só, com a mesma abertura do ajuste por trecho. Com um trecho, é o próprio `segmentPrompt`.
+ */
+export function segmentsPrompt(asks: { start: number; end: number; ask: string; clips: SegmentClip[]; scene?: StoryScene }[]): string {
+  const list = asks.filter((a) => a.ask.trim()).sort((a, b) => a.start - b.start);
+  if (list.length === 1) return segmentPrompt(list[0]);
+  const lines = [
+    `Ajuste por trecho: mexa só nestes ${list.length} trechos da linha do tempo, cada um com o pedido dele. O que fica fora deles fica como está; se cortar dentro de um trecho, o que vem depois (os outros trechos também) só anda para a esquerda.`,
+  ];
+  list.forEach((a, i) => {
+    lines.push(`${i + 1}) de ${fmtSeconds(r2(a.start))} a ${fmtSeconds(r2(a.end))} (${fmtClock(a.start)}–${fmtClock(a.end)})${a.scene ? `, "${a.scene.title}"` : ''}: ${a.ask.trim()}`);
+    if (a.clips.length) lines.push(`   Clipes no trecho: ${a.clips.map((c) => `${c.id} (${KIND_PT[c.kind] ?? c.kind} "${c.label}", ${c.start}–${c.end} s)`).join('; ')}`);
+  });
+  lines.push('Leia get_context com include ["timeline"] e range de cada trecho antes, e faça numa proposta só, uma etapa por trecho (com o nome do trecho).');
+  return lines.join('\n');
+}
+
 /** O texto curto que aparece no chat no lugar do pedido inteiro. */
 export const segmentDisplay = (start: number, end: number, ask: string): string => `${ask.trim()} · só no trecho ${fmtClock(start)}–${fmtClock(end)}`;
 
@@ -419,7 +437,8 @@ export const STORYBOARD_INSTRUCTIONS = [
   'Roteiro em quadros: antes de MONTAR UM VÍDEO NOVO ou refazer um vídeo inteiro (showreel, vinheta, anúncio, "faz um vídeo..."), chame propose_storyboard com o plano em trechos de 1 a 5 s (title curto, what = o que acontece, text = o que vai escrito, media = nome do arquivo da Mídia usado, mediaTime, motion = movimento/efeito/transição, energy) e PARE: termine com uma frase pedindo para conferir o roteiro. Não use propose_edit antes da aprovação. Se a resposta do propose_storyboard disser status "skipped", monte direto.',
   'Prints dos momentos: o usuário confere o vídeo por prints reais antes da montagem. Divida o roteiro nos momentos que mudam o que se vê (ex.: TV escura, TV ligando, TV ligada com a palavra) e mande junto baseRevision e steps (as etapas da edição completa, como no propose_edit, com as mesmas operações que você aplicaria); em cada trecho, at = o instante que melhor mostra o momento (numa mudança, como uma TV ligando, o meio da mudança). O Diretor monta numa cópia, tira um print de cada trecho com a mesma composição da exportação, mostra ao usuário e devolve a folha para você: confira se cada print bate com o pedido e, se não bater, mande o roteiro de novo antes de terminar. Os prints já valem como o preview_visual_edit dessas etapas: não confira as mesmas etapas antes. Sem steps, o usuário só vê miniaturas da mídia crua; mande steps sempre que o pedido for sobre a aparência (motion, texto, luz, troca de estado). Quando a mensagem começar com "Prints aprovados", o Diretor já montou as suas etapas: não monte de novo; só confira com render_draft e corrija com appendTo. Quando começar com "Ajuste os prints", mande outro propose_storyboard com steps, mudando só os momentos pedidos.',
   'Quando a mensagem começar com "Roteiro aprovado", monte seguindo os trechos à risca (ordem, tempos, textos, mídias), uma etapa por trecho ou grupo de trechos, com o nome do trecho na etapa. Quando começar com "Refaça o roteiro", mande outro propose_storyboard com as mudanças pedidas.',
-  'Quando a mensagem começar com "Ajuste por trecho", mexa só dentro do intervalo indicado (os clipes do trecho vêm listados), siga a receita do pedido e faça uma proposta só. Não mexa no que vem antes nem depois.',
+  'Quando a mensagem começar com "Ajuste por trecho", mexa só dentro do intervalo (ou dos intervalos) indicado (os clipes do trecho vêm listados), siga o pedido de cada trecho e faça uma proposta só. Não mexa no que vem antes nem depois.',
+  'Quando a mensagem começar com "Ajustar partes do rascunho", o usuário viu cada etapa do rascunho tocando e escreveu o que quer diferente: mande o rascunho de novo com replaces, mudando só as partes pedidas e mantendo as outras etapas que esperam decisão como estavam (mesma ordem e mesmos nomes).',
   'Se o pedido vier com o resumo conferido pelo usuário (Completar pedido), o roteiro continua vindo antes da montagem: faça o roteiro seguindo o resumo à risca (formato, duração, ritmo, textos, mídias), sem perguntar de novo.',
   'Com vídeo de referência, rode analyze_reference_video antes do roteiro e use os números da receita nos trechos (duração dos planos, transições, cor). Depois de montar o roteiro aprovado, confira o vídeo com review_edit como de costume, sem mudar a ordem nem os textos que o usuário aprovou.',
   'Edições pontuais (animar um título, cortar respirações, exportar, mudar a cor) não precisam de roteiro.',
