@@ -4484,6 +4484,48 @@ if (has3d) {
     dbFront > 34 && dbSide < 32 && volBack.solid === null && volBack.rotY === 0,
     `de frente ${dbFront.toFixed(1)} dB · de lado contra a plana ${dbSide.toFixed(1)} dB · ${JSON.stringify(volBack)}`,
   );
+  // Imagem 3D com máscara: o recorte e a textura dela só são refeitos quando a máscara muda. Refazer a imagem inteira e
+  // subir para a placa em todo quadro (várias camadas de 2048 px) deixava a prévia tocando a 7 quadros por segundo.
+  await vol([{ op: 'setMask', clipId: m3.img, template: 'ellipse', set: { maskW: 80, maskH: 80 } }]);
+  const uploads = () =>
+    ev(() => {
+      let n = 0;
+      const protos = [WebGLRenderingContext.prototype, WebGL2RenderingContext.prototype];
+      const saved = protos.map((pr) => ({ pr, ti: pr.texImage2D, ts: pr.texSubImage2D }));
+      const count = (fn) =>
+        function (...a) {
+          const s = a[a.length - 1];
+          if (s && typeof s === 'object' && s.width === 320 && s.height === 160) n++;
+          return fn.apply(this, a);
+        };
+      for (const { pr, ti, ts } of saved) {
+        pr.texImage2D = count(ti);
+        pr.texSubImage2D = count(ts);
+      }
+      let png;
+      try {
+        png = window.__diretor.colorActions.frame(1);
+      } finally {
+        for (const { pr, ti, ts } of saved) {
+          pr.texImage2D = ti;
+          pr.texSubImage2D = ts;
+        }
+      }
+      return { n, png };
+    });
+  await ev((x) => window.__diretor.playback.seek(x), 1);
+  await settled();
+  const upFirst = await uploads();
+  const upAgain = await uploads();
+  await vol([{ op: 'setMask', clipId: m3.img, set: { maskW: 50 } }]);
+  const upChanged = await uploads();
+  check(
+    'imagem 3D com máscara: o recorte só sobe de novo para a placa quando a máscara muda (o mesmo quadro outra vez não sobe nada)',
+    upAgain.n === 0 && upChanged.n >= 1 && upAgain.png === upFirst.png && upChanged.png !== upAgain.png,
+    `subidas: de novo ${upAgain.n}, máscara mudada ${upChanged.n} · imagem igual ${upAgain.png === upFirst.png} · mudou ${upChanged.png !== upAgain.png}`,
+  );
+  await ev(() => window.__diretor.session.undo());
+  await ev(() => window.__diretor.session.undo());
 } else skip('3D sem mudar a imagem', 'sem WebGL neste sistema');
 
 // A tela pelo Shift+5: lista das camadas na agulha, cada uma com o 3D ligado.

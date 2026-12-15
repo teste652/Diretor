@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **A prévia toca mais lisa (e a exportação fica mais rápida) com imagens 3D recortadas por máscara.** Uma imagem 3D com máscara era redesenhada inteira e mandada de novo para a placa de vídeo em todo quadro, mesmo parada. Num projeto com o mesmo logo de 2048 px em nove camadas 3D com máscara, isso deixava a prévia tocando a uns 7 quadros por segundo. Agora o recorte e a textura só são refeitos quando a imagem ou a máscara mudam (uma máscara animada continua andando quadro a quadro). Na cópia do projeto medida, a parte do logo passou de 6 para 15 quadros desenhados por segundo e a parte em que o vídeo entra, de 21 para 41, no computador sem placa de vídeo dos testes. A imagem que sai é a mesma.
 - **Efeitos de vídeo: VHS, anos 80, glitch, hacker, filme antigo e câmera.** Botão **Efeitos**, ao lado de Fundo, com 18 efeitos prontos em seis abas (três em cada), tocando nos quadrinhos em cima do quadro da agulha do seu vídeo.
   - **VHS:** Fita caseira, Fita gasta e Fita com defeito (cor vazando para o lado, sombra escura à direita do que é claro, imagem macia, chiado em faixas, a faixa torta embaixo e, na com defeito, faixas de chiado subindo).
   - **Anos 80:** Cor anos 80, TV de tubo (tela curva, linhas e os pontinhos do vidro) e Neon synthwave.
