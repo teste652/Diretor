@@ -24,6 +24,7 @@ import { proposeStoryboardForChat } from './storyboardShots';
 import { projects } from './projects';
 import { noProject } from '../core/projectList';
 import { eventsForAi, OUTSIDE_NEXT, type OutsideEvent } from '../core/outsideInbox';
+import { DIRETOR_TALK_NEXT, diretorTalkSince, historyForAi } from '../core/chatShare';
 import { fmtClock, momentTime } from '../core/storyboard';
 import { MAX_WAIT_SECONDS } from '../shared/bridgeTimeouts';
 import { outside } from './outside';
@@ -54,6 +55,7 @@ const LABEL: Record<string, string> = {
   add_photo: 'baixou uma foto para a Mídia',
   propose_storyboard: 'mostrou o roteiro em quadros',
   get_user_messages: 'leu as suas mensagens do Diretor',
+  get_chat_history: 'leu a conversa do chat',
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -380,10 +382,38 @@ async function renderVisualForChat(method: 'create_visual_reference' | 'preview_
 const waitOf = (params: Record<string, unknown>): number => Math.min(Math.max(Number(params.waitSeconds) || 0, 0), MAX_WAIT_SECONDS);
 
 /**
+ * get_chat_history (os dois Claudes): a conversa do chat do Diretor, com quem falou com quem. O Claude do Diretor
+ * lê o que a pessoa mandou ao Claude Desktop, e o Claude Desktop lê o que ela conversou com o do Diretor.
+ */
+function chatHistoryForAi(params: Record<string, unknown>, client: string | undefined): unknown {
+  const kind = client === 'codex' ? 'codex' : 'claude';
+  const messages = historyForAi(chat.get().convos[kind].entries, Number(params.last) || 20);
+  return {
+    messages,
+    next: messages.length
+      ? 'A conversa do chat do Diretor, da mais antiga para a mais nova. "who" diz quem falou com quem: o usuário fala com o Claude do Diretor (o Claude dentro do app) e com o Claude Desktop (o de fora) no mesmo chat.'
+      : 'O chat do Diretor ainda não tem conversa.',
+  };
+}
+
+/**
+ * Para o Claude de fora: o que a pessoa conversou com o Claude do Diretor desde a última vez que ele recebeu.
+ * `after` marca como recebido só quando a resposta sai.
+ */
+function diretorTalkForOutside(after: (() => void)[]): Record<string, unknown> {
+  const entries = chat.get().convos.claude.entries;
+  const talk = diretorTalkSince(entries, outside.get().chatSeenAt);
+  if (!talk.length) return {};
+  const until = entries.at(-1)?.time ?? Date.now();
+  after.push(() => outside.setChatSeen(until));
+  return { chatWithDiretor: talk, chatWithDiretorNote: DIRETOR_TALK_NEXT };
+}
+
+/**
  * get_user_messages (só o Claude de fora): o que a pessoa fez no Diretor para ele. Com waitSeconds, espera chegar.
  * `read` recebe as mensagens entregues: só viram "lidas" quando a resposta sai.
  */
-async function userMessagesForChat(params: Record<string, unknown>, signal: AbortSignal, read: OutsideEvent[]): Promise<unknown> {
+async function userMessagesForChat(params: Record<string, unknown>, signal: AbortSignal, read: OutsideEvent[], after: (() => void)[]): Promise<unknown> {
   const inbox = outside.inbox;
   if (params.recent === true) {
     const list = inbox.recent(10);
@@ -405,12 +435,14 @@ async function userMessagesForChat(params: Record<string, unknown>, signal: Abor
   if (signal.aborted) return { error: 'cancelled', message: 'A chamada foi cancelada.' };
   const got = inbox.unread();
   read.push(...got);
-  if (got.length) return { messages: eventsForAi(got), next: OUTSIDE_NEXT };
+  const talk = diretorTalkForOutside(after);
+  if (got.length) return { messages: eventsForAi(got), next: OUTSIDE_NEXT, ...talk };
   const sb = storyboards.forTab('claude');
   const waiting = sb && !sb.owner && sb.status === 'pending' && !sb.sent ? ` O roteiro ${sb.id} ("${sb.title}") está na tela dele, esperando a decisão.` : '';
   return {
     messages: [],
     next: `Nada novo do usuário no Diretor.${waiting} ${wait ? 'Chame de novo com waitSeconds para continuar esperando, ou termine a resposta (o que ele fizer fica guardado até você ler).' : 'Para esperar, chame com waitSeconds (até 45).'}`,
+    ...talk,
   };
 }
 
@@ -495,10 +527,13 @@ export function connectBridge(): () => void {
     const p = (params ?? {}) as Record<string, unknown>;
     // As mensagens da caixa do Claude de fora que vão nesta resposta (marcadas como lidas só se ela sair).
     const read: OutsideEvent[] = [];
+    /** O que só vale depois que a resposta sai (o Claude de fora recebeu a conversa com o Claude do Diretor). */
+    const after: (() => void)[] = [];
     let result: unknown;
     try {
-      // A caixa do Claude de fora não depende do projeto aberto.
-      if (method === 'get_user_messages') result = client ? { error: 'not_available', message: 'Só para o Claude de fora do Diretor.' } : await userMessagesForChat(p, ctrl.signal, read);
+      // A caixa do Claude de fora e a conversa do chat não dependem do projeto aberto.
+      if (method === 'get_user_messages') result = client ? { error: 'not_available', message: 'Só para o Claude de fora do Diretor.' } : await userMessagesForChat(p, ctrl.signal, read, after);
+      else if (method === 'get_chat_history') result = chatHistoryForAi(p, client);
       // Sem projeto aberto (o Diretor está na tela Projetos logo depois de abrir): nada quebra, a resposta
       // diz o que fazer. O status responde, para o Claude saber que o editor está lá.
       else if (!projects.isOpen()) result = noProject(method);
@@ -536,6 +571,7 @@ export function connectBridge(): () => void {
       }
     }
     outside.inbox.markRead(read);
+    for (const fn of after) fn();
     bridgeStats.lastCallAt = Date.now();
     if (!client) bridgeStats.lastDesktopCallAt = Date.now();
     // Quem fez cada proposta: o "Refazer" pede a ele, e só a ele.

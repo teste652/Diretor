@@ -13,6 +13,7 @@ import { BRIEF_INSTRUCTIONS } from '../core/briefing';
 import { IMAGE_SELECTION_INSTRUCTIONS, MOTION_DESIGN_INSTRUCTIONS, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS } from '../shared/visualReference';
 import type { McpEntry } from './claudeDesktop';
 import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
+import { SHARED_CHAT_INSTRUCTIONS } from '../core/chatShare';
 
 export type { AiKind };
 
@@ -48,6 +49,7 @@ export const INSTRUCTIONS = [
   'Para ver o projeto, use get_context do conector "diretor". Para mudar qualquer coisa, use propose_edit: com o "aplicar direto" do editor ligado (o padrão), a edição entra no projeto na hora e o usuário desfaz com Ctrl+Z; desligado, ela vira um rascunho que ele aceita, ajusta ou descarta. A resposta do propose_edit diz o que aconteceu com cada etapa.',
   'NUNCA pergunte nem peça confirmação antes de editar: faça do jeito que entendeu. Se o pedido tiver mais de uma leitura, escolha a mais provável, faça, e diga numa frase o que escolheu. Se ficar ruim, o usuário desfaz e pede de novo.',
   'Não rode comandos nem abra arquivos do computador: tudo é feito pelo conector "diretor".',
+  SHARED_CHAT_INSTRUCTIONS,
   'Depois de enviar uma proposta, NÃO fique esperando a decisão (não use get_proposal com waitSeconds). Termine com uma ou duas frases dizendo o que fez. Na próxima mensagem, confira com get_context (ou get_proposal, sem esperar) antes de continuar.',
   'Se uma proposta estiver desatualizada e o usuário pedir para refazer, faça uma nova com replaces=<id da antiga> e um requestId novo.',
   'Se o usuário mandar imagens, use como referência visual (estilo, cores, posição, texto).',

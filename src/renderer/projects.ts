@@ -11,6 +11,7 @@ import { renderStill } from './frameImage';
 import { pages } from './pages';
 import { playback, session } from './store';
 import { run, showToast } from './ui';
+import { initSavedProposals, restoreSavedProposals } from './savedProposals';
 
 export interface ProjectsState {
   /** A tela Projetos está à vista. */
@@ -217,6 +218,8 @@ export async function openProject(path?: string): Promise<boolean> {
   }
   try {
     session.load(parseProject(r.json), r.path);
+    // O rascunho da IA que esperava o Aceitar (antes de reiniciar ou de abrir outro projeto) volta junto.
+    restoreSavedProposals();
   } catch (e) {
     showToast(e instanceof Error ? e.message : String(e), true);
     return false;
@@ -401,11 +404,13 @@ export function useProjects(): ProjectsState {
 /** Liga o salvar sozinho e lê a lista (uma vez, no App). */
 export function initProjects(): () => void {
   const off = session.subscribe(onSessionChange);
+  const offKeep = initSavedProposals();
   // O processo principal chama antes de fechar a janela: grava o que falta.
   window.__diretorFlush = () => flush();
   void refresh();
   return () => {
     off();
+    offKeep();
     clearTimeout(timer);
   };
 }
