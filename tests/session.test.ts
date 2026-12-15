@@ -1188,3 +1188,87 @@ describe('avisos do corte e seleção do rascunho', () => {
     }
   });
 });
+
+describe('rascunho da IA depois de reiniciar o Diretor', () => {
+  const path = 'C:/Users/teste/Documents/Diretor/Projetos/GTA VI.diretor.json';
+  /** O que fica no arquivo e no armazenamento: passa por JSON, como no disco. */
+  const disk = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+  function withDraft() {
+    const s = setup();
+    s.markSaved(path);
+    const r = s.propose(entradaSaida(s.project.revision));
+    if (!r.ok) throw new Error(r.message);
+    return { s, id: r.proposal.id, file: disk(s.project) };
+  }
+
+  it('a proposta que esperava o Aceitar volta igual quando o mesmo projeto abre de novo (e o get_proposal acha)', async () => {
+    const { s, id, file } = withDraft();
+    const saved = disk(s.proposalsToKeep()!);
+    expect(saved).toMatchObject({ disk: file.revision, dirty: false });
+    // Reinício: uma sessão nova abre o mesmo arquivo.
+    const s2 = new EditorSession();
+    s2.load(parseProject(file), path);
+    expect(s2.restoreProposals(saved)).toBe(1);
+    expect(s2.openProposal).toMatchObject({ id, status: 'active' });
+    expect(s2.activeStep?.label).toBe('Entrada');
+    expect(findClip(s2.view, 't1')?.props.y?.keyframes.length).toBeGreaterThan(0);
+    expect(s2.activity.at(-1)?.text).toMatch(/^Rascunho de volta: /);
+    expect(await handleBridge(s2, 'get_proposal', { proposalId: id })).toMatchObject({ id, status: 'active', current: { label: 'Entrada' } });
+    // E continua de onde parou: aceitar passa para a próxima etapa.
+    expect(s2.acceptStep()).toBe(true);
+    expect(s2.activeStep?.label).toBe('Saída');
+  });
+
+  it('volta mesmo se outro projeto foi aberto antes (a revisão da sessão sobe, a do arquivo não)', () => {
+    const { s, id, file } = withDraft();
+    const saved = disk(s.proposalsToKeep()!);
+    const s2 = new EditorSession();
+    const other = createProject('Outro');
+    other.revision = 90;
+    s2.load(other, 'C:/outro.diretor.json');
+    s2.load(parseProject(file), path);
+    expect(s2.project.revision).toBeGreaterThan(file.revision);
+    s2.restoreProposals(saved);
+    expect(s2.openProposal).toMatchObject({ id, status: 'active' });
+    expect(s2.openProposal?.expectedRevision).toBe(s2.project.revision);
+    // Sem desatualizar ao mexer na seleção dos alvos dela.
+    s2.setSelection({ clipIds: ['t1'] });
+    expect(s2.openProposal?.status).toBe('active');
+  });
+
+  it('se o projeto mudou depois de guardar (ou não chegou a ser gravado), o rascunho volta desatualizado, nunca some', () => {
+    const { s, id, file } = withDraft();
+    const saved = disk(s.proposalsToKeep()!);
+    const changed = applyOps(parseProject(file), [{ op: 'updateClip', clipId: 't1', set: { text: 'OUTRO' } }]).project;
+    changed.revision = file.revision + 1;
+    const s2 = new EditorSession();
+    s2.load(disk(changed), path);
+    s2.restoreProposals(saved);
+    expect(s2.openProposal).toMatchObject({ id, status: 'stale' });
+    expect(s2.openProposal?.staleReason).toMatch(/fechado/);
+    // Mudança ainda não gravada quando guardou: o arquivo pode ser outro.
+    const s3 = new EditorSession();
+    s3.load(parseProject(file), path);
+    s3.restoreProposals({ ...saved, dirty: true });
+    expect(s3.openProposal?.status).toBe('stale');
+  });
+
+  it('guarda só as propostas do projeto aberto, e as fechadas sem as etapas pesadas', () => {
+    const { s, id } = withDraft();
+    expect(s.discardStep()).toBe(true);
+    expect(s.discardStep()).toBe(true);
+    const saved = s.proposalsToKeep()!;
+    expect(saved.proposals).toHaveLength(1);
+    expect(saved.proposals[0]).toMatchObject({ id, status: 'done' });
+    expect(saved.proposals[0].steps.every((st) => st.requested.length === 0 && st.ops.length === 0)).toBe(true);
+    // Abriu outro projeto: as propostas deste não vão para o outro.
+    const key = s.keptProposalsKey;
+    expect(key).toContain(id);
+    s.load(createProject('Outro'), 'C:/outro.diretor.json');
+    expect(s.proposalsToKeep()).toBeNull();
+    expect(s.keptProposalsKey).toBe('');
+    // Nada guardado (ou guardado estragado): abre normal.
+    expect(s.restoreProposals(undefined)).toBe(0);
+    expect(s.restoreProposals({ revision: 1, disk: 1, dirty: false, proposals: [null as never] })).toBe(0);
+  });
+});

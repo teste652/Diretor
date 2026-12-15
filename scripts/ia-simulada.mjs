@@ -59,11 +59,16 @@ if (codex) {
   text = msg.message.content.find((c) => c.type === 'text')?.text ?? '';
   images = msg.message.content.filter((c) => c.type === 'image').length;
 }
+// O contexto do chat que o Diretor põe antes da mensagem (o que foi para o Claude Desktop, ou a conversa até aqui):
+// vai para o registro separado, e a mensagem da pessoa continua sendo o texto que o teste confere.
+const contextMatch = text.match(/^\[Contexto do chat do Diretor[\s\S]*?\[Fim do contexto\]\n\nMensagem do usuário agora:\n/);
+const context = contextMatch ? contextMatch[0] : null;
+if (contextMatch) text = text.slice(contextMatch[0].length);
 const session = resume ?? `sim-${randomUUID()}`;
 // Como o Claude Code de verdade: o apelido do --model vira o nome completo do modelo, informado no início e em cada resposta.
 const MODELOS = { default: 'claude-opus-5-5', opus: 'claude-opus-5-5', fable: 'claude-fable-5-2', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' };
 const model = codex ? undefined : (MODELOS[valueOf('--model') ?? 'default'] ?? valueOf('--model'));
-if (process.env.DIRETOR_IA_LOG) appendFileSync(process.env.DIRETOR_IA_LOG, JSON.stringify({ codex, text, images, resume, args: argv, server }) + '\n');
+if (process.env.DIRETOR_IA_LOG) appendFileSync(process.env.DIRETOR_IA_LOG, JSON.stringify({ codex, text, context, images, resume, args: argv, server }) + '\n');
 
 const say = (t) =>
   codex
@@ -201,6 +206,12 @@ if (exporting) {
   finish(!!p.id, p.id ? undefined : 'proposta recusada');
 } else if (/^Ajuste por trecho/.test(text)) {
   say('Ajustei só esse trecho.');
+  finish(true);
+} else if (/o que eu pedi/.test(text)) {
+  // "Faz o que eu pedi": o pedido foi para o Claude Desktop, pelo mesmo chat. Ele lê a conversa.
+  const h = await tool('get_chat_history', { last: 10 });
+  const asked = (h.messages ?? []).filter((m) => m.who === 'usuário → Claude Desktop').pop();
+  say(asked ? `Você pediu ao Claude Desktop: ${asked.text}` : 'Não achei o seu pedido na conversa.');
   finish(true);
 } else if (!clipId) {
   say('Selecione um clipe para eu animar.');
