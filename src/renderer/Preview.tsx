@@ -27,6 +27,7 @@ import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompa
 import { Icon, run, showToast } from './ui';
 import { mediaUrl, SEEK_EPSILON, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
+import { SafeGuide, SafeGuideButton } from './SafeGuide';
 import { type SourcePlayback, seekSourceVideo, shuttleSourceVideo, SourceVideoPreview, toggleSourceVideo } from './SourceVideoPreview';
 import { sourcePreview, useSourcePreview } from './sourcePreview';
 import { FullscreenButton, FullscreenTransport, PlayerButtons, usePreviewFullscreen } from './FullscreenPreview';
@@ -798,6 +799,7 @@ export function Preview() {
           onDoubleClick={onDoubleClick}
           data-testid="preview-canvas"
         />
+        {!source && <SafeGuide width={css.w} height={css.h} left={(css.sw - css.w) / 2} top={(css.sh - css.h) / 2} frameW={W} frameH={H} />}
         {box && (
           <div
             className={`sel-box ${draft.clipIds.has(selected!.id) ? 'draft' : ''} ${handles ? 'with-handles' : ''}`}
@@ -915,6 +917,7 @@ export function Preview() {
         />
         {/* Proxy, qualidade, medidor e volume andam juntos: sem espaço, descem juntos para uma segunda linha. */}
         <div className="transport-right">
+          <SafeGuideButton frameW={W} frameH={H} />
           <FullscreenButton onClick={enter} />
           <SaveFrameButton disabled={view.clips.length === 0} />
           <PreviewTools playing={pb.playing} liveFps={liveFps} level={level} quality={quality} />

@@ -490,7 +490,7 @@ export class EditorSession {
     const step = this.activeStep;
     if (!step) return false;
     // Importar mídia, faixas, nome e formato do projeto são do usuário: nunca entram na etapa do Claude.
-    if (ops.some((o) => USER_ONLY_OPS.includes(o.op) || o.op === 'renameProject' || o.op === 'setCanvas')) return false;
+    if (ops.some((o) => USER_ONLY_OPS.includes(o.op) || o.op === 'renameProject' || o.op === 'setCanvas' || o.op === 'setFormat')) return false;
     if (this.adjustMode) return true;
     const d = this.draftInfo;
     // Os clipes que a edição muda de fato no que você vê: um corte não tem clipId, mas divide e

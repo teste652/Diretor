@@ -139,6 +139,16 @@ export function copyName(name: string, names: Iterable<string>): string {
   }
 }
 
+/** O nome da cópia num outro formato: "Viagem (9:16)", "Viagem (9:16 2)"... (sem empilhar o formato de antes). */
+export function formatCopyName(name: string, ratio: string, names: Iterable<string>): string {
+  const base = name.replace(/ \((?:\d+:\d+|\d+×\d+)(?: \d+)?\)$/, '') || 'Projeto';
+  const used = new Set([...names].map((n) => n.toLowerCase()));
+  for (let n = 1; ; n++) {
+    const c = `${base} (${ratio}${n === 1 ? '' : ` ${n}`})`;
+    if (!used.has(c.toLowerCase())) return c;
+  }
+}
+
 /** Para a busca: sem acentos e sem maiúsculas ("ação" acha "acao"). */
 export const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 

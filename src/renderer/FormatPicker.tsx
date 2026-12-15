@@ -3,8 +3,12 @@
 // mantém o jeito antigo: o tamanho segue o primeiro vídeo importado. O FPS (30 ou 60) é escolhido aqui
 // também, já marcado com o último usado, e fica travado até a exportação.
 
-import { type RefObject, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { PROJECT_FORMATS, PROJECT_FPS, type ProjectFps } from '../core/model';
+import { formatLabel } from '../core/projectList';
+import type { ReframeFit } from '../core/reframe';
+import { isTallFormat } from '../core/safeArea';
+import { changeFormat, copyInFormat } from './formatChange';
 import { defaultFps, rememberFps } from './projectFps';
 import { createNew } from './projects';
 import { session, useSession } from './store';
@@ -27,11 +31,12 @@ export const newProjectModal = {
 };
 
 /** Caixinha com a proporção do formato, para a escolha ser visual. */
-function AspectBox({ w, h }: { w: number; h: number }) {
-  const k = 34 / Math.max(w, h);
+function AspectBox({ w, h, size = 34 }: { w: number; h: number; size?: number }) {
+  const k = size / Math.max(w, h);
+  const min = Math.round(size * 0.3);
   return (
     <span className="fmt-box">
-      <i style={{ width: Math.max(10, Math.round(w * k)), height: Math.max(10, Math.round(h * k)) }} />
+      <i style={{ width: Math.max(min, Math.round(w * k)), height: Math.max(min, Math.round(h * k)) }} />
     </span>
   );
 }
@@ -153,3 +158,159 @@ const hiddenFor = {
     return () => hiddenListeners.delete(fn);
   },
 };
+
+// ---------- trocar o formato depois de criado ----------
+type Format = (typeof PROJECT_FORMATS)[number];
+
+// O menu de formato do alto do editor (a tela Exportar também abre, já com o formato escolhido lá).
+let menu: { open: boolean; pick: string | null } = { open: false, pick: null };
+const menuListeners = new Set<() => void>();
+export const formatMenu = {
+  get: () => menu,
+  set(open: boolean, pick: string | null = null) {
+    menu = { open, pick };
+    for (const fn of menuListeners) fn();
+  },
+  subscribe(fn: () => void) {
+    menuListeners.add(fn);
+    return () => menuListeners.delete(fn);
+  },
+};
+
+const sameSize = (f: { width: number; height: number }, w: number, h: number) => f.width === w && f.height === h;
+
+/**
+ * O formato do projeto ao lado do nome (16:9, 9:16...): clicar abre os formatos para trocar. Escolhido um, dá para
+ * trocar este projeto (Ctrl+Z desfaz) ou fazer uma cópia nele, mantendo as duas versões.
+ */
+export function FormatButton() {
+  const s = useSession();
+  const st = useSyncExternalStore(formatMenu.subscribe, formatMenu.get);
+  const ref = useRef<HTMLDivElement>(null);
+  const { width: W, height: H } = s.project.settings;
+  const [fit, setFit] = useState<ReframeFit>('fill');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!st.open) return;
+    const away = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && formatMenu.set(false);
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      formatMenu.set(false);
+    };
+    window.addEventListener('pointerdown', away, true);
+    window.addEventListener('keydown', key, true);
+    return () => {
+      window.removeEventListener('pointerdown', away, true);
+      window.removeEventListener('keydown', key, true);
+    };
+  }, [st.open]);
+  // Um projeto novo começa sempre em Preencher.
+  useEffect(() => setFit('fill'), [s.loads]);
+  const current = PROJECT_FORMATS.find((f) => sameSize(f, W, H));
+  const pick = PROJECT_FORMATS.find((f) => f.id === st.pick && !sameSize(f, W, H)) ?? null;
+  const ratio = formatLabel(W, H);
+  const hasMedia = s.project.clips.some((c) => c.kind === 'video' || c.kind === 'image');
+  const go = async (copy: boolean, f: Format) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const ok = copy ? await copyInFormat(f.width, f.height, fit) : changeFormat(f.width, f.height, fit);
+      if (ok) formatMenu.set(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="fmt-pick nodrag" ref={ref}>
+      <button
+        type="button"
+        className={`btn ghost fmt-pick-btn ${st.open ? 'on' : ''}`}
+        title={`Formato do vídeo: ${current ? `${current.label} ` : ''}${ratio} (${W}×${H}). Clique para trocar (ex.: do YouTube para Shorts e Reels).`}
+        aria-haspopup="dialog"
+        aria-expanded={st.open}
+        onClick={() => formatMenu.set(!st.open)}
+        data-testid="format-btn"
+      >
+        <AspectBox w={W} h={H} size={16} />
+        <span>{ratio}</span>
+      </button>
+      {st.open && (
+        <div className="fmt-pop" role="dialog" aria-label="Formato do vídeo" data-testid="format-pop">
+          <strong className="fmt-pop-title">Formato do vídeo</strong>
+          <div className="fmt-pop-grid">
+            {PROJECT_FORMATS.map((f) => {
+              const now = sameSize(f, W, H);
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  className={`fmt-card ${now ? 'now' : ''} ${pick?.id === f.id ? 'on' : ''}`}
+                  title={now ? 'O formato de agora' : f.hint}
+                  disabled={now}
+                  aria-pressed={pick?.id === f.id}
+                  onClick={() => formatMenu.set(true, f.id)}
+                  data-testid={`format-pick-${f.id}`}
+                >
+                  <AspectBox w={f.width} h={f.height} size={26} />
+                  <strong>{f.label}</strong>
+                  <span className="hint">{now ? 'agora' : f.id.replace('x', ':')}</span>
+                </button>
+              );
+            })}
+          </div>
+          {pick && (
+            <>
+              {hasMedia && (
+                <div className="seg fmt-pop-fit" role="radiogroup" aria-label="Vídeos e fotos de tela cheia">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={fit === 'fill'}
+                    className={fit === 'fill' ? 'on' : ''}
+                    title="O vídeo cobre a tela toda do formato novo, cortando o que sobra dos lados (ou em cima e embaixo). Depois dá para arrastar para enquadrar."
+                    onClick={() => setFit('fill')}
+                    data-testid="format-fit-fill"
+                  >
+                    Preencher a tela
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={fit === 'fit'}
+                    className={fit === 'fit' ? 'on' : ''}
+                    title="O vídeo aparece inteiro, sem cortar nada, com faixas onde sobrar espaço."
+                    onClick={() => setFit('fit')}
+                    data-testid="format-fit-fit"
+                  >
+                    Vídeo inteiro
+                  </button>
+                </div>
+              )}
+              <div className="fmt-pop-actions">
+                <button type="button" className="btn primary" disabled={busy} onClick={() => void go(false, pick)} data-testid="format-apply">
+                  Trocar para {pick.id.replace('x', ':')}
+                </button>
+                {s.project.clips.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy}
+                    title={`Este projeto fica como está (${ratio}) e uma cópia em ${pick.id.replace('x', ':')} abre para você ajustar. As duas ficam na tela Projetos.`}
+                    onClick={() => void go(true, pick)}
+                    data-testid="format-copy"
+                  >
+                    {Icon.copy} Fazer uma cópia
+                  </button>
+                )}
+              </div>
+              <p className="hint fmt-pop-note">
+                {isTallFormat(pick.width, pick.height) ? 'Textos e logos saem da área do nome e dos botões.' : 'Ctrl+Z desfaz a troca.'}
+              </p>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

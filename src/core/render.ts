@@ -640,10 +640,15 @@ export function shownText(c: TitleClip | CaptionClip, t: number): string {
   return c.style.caps ? text.toLocaleUpperCase('pt-BR') : text;
 }
 
+/** Meia largura da legenda no vídeo em pé: até 2% antes dos botões da direita (SAFE_ZONE_ALL.rail.x0, em safeArea.ts). */
+export const CAPTION_TALL_HALF = 0.33;
+
 export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t: number, drag?: RenderOptions['dragOffset']): TextLayout {
   const { width: W, height: H } = p.settings;
   setTextFont(ctx, c.style);
-  const maxW = W * (c.kind === 'caption' ? 0.8 : 0.9);
+  // A legenda do vídeo em pé (Shorts, Reels, TikTok) quebra a linha antes dos botões da direita, com a caixa de fundo.
+  const maxW =
+    c.kind !== 'caption' ? W * 0.9 : H / W >= 1.6 ? 2 * CAPTION_TALL_HALF * W - (c.style.background ? 0.9 * c.style.fontSize : 0) : W * 0.8;
   // Linha só (letreiro): quebra apenas onde o texto tem Enter.
   const lines = c.style.wrap === false && c.kind === 'title' ? shownText(c, t).split('\n') : wrap(ctx, shownText(c, t), maxW);
   const lineHeight = c.style.fontSize * (c.style.lineHeight ?? 1.2);
