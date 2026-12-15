@@ -629,6 +629,36 @@ if (claudeDirs.length) {
     (await filePreview.evaluate((el) => el.videoWidth)) === 1280 &&
       (await ev(() => window.__diretor.session.project.clips.length)) === 0,
   );
+  // Marcar início e fim: sem marcas a dica e "Pôr o vídeo inteiro"; com marcas, a barra do pedaço e "Pôr o pedaço".
+  const marksText = () => ev(() => ({
+    hint: !!document.querySelector('[data-testid=source-marks-hint]'),
+    range: document.querySelector('[data-testid=source-range]')?.textContent ?? null,
+    add: document.querySelector('[data-testid=source-add-part]')?.textContent.trim(),
+  }));
+  const noMarks = await marksText();
+  await filePreview.evaluate((el) => { el.currentTime = 1; });
+  await page.waitForFunction(() => Math.abs(document.querySelector('[data-testid=source-preview-video]').currentTime - 1) < 0.05);
+  await page.getByTestId('source-in').click();
+  await filePreview.evaluate((el) => { el.currentTime = 3.5; });
+  await page.waitForFunction(() => Math.abs(document.querySelector('[data-testid=source-preview-video]').currentTime - 3.5) < 0.05);
+  await page.getByTestId('source-out').click();
+  await page.waitForSelector('[data-testid=source-range]');
+  const withMarks = await marksText();
+  await page.getByTestId('source-clear-marks').click();
+  await page.waitForSelector('[data-testid=source-marks-hint]');
+  check(
+    'prévia da mídia: Marcar início e Marcar fim mostram o pedaço e o botão diz o que vai para a linha do tempo',
+    noMarks.hint && noMarks.add === 'Pôr o vídeo inteiro' && !withMarks.hint && /0:01,0 até 0:03,5 · 2,5 s/.test(withMarks.range ?? '') && withMarks.add === 'Pôr o pedaço na linha do tempo',
+    JSON.stringify({ noMarks, withMarks }),
+  );
+  // Nome comprido no topo (como os vídeos baixados): a prévia não pode passar da largura dela e ficar tampada.
+  const longNameFits = await ev(() => {
+    document.querySelector('.source-preview-header > span').textContent = `Mídia · ${'Nome muito comprido de vídeo baixado '.repeat(12)}`;
+    const stage = document.querySelector('.stage').getBoundingClientRect();
+    const inside = [...document.querySelectorAll('.source-preview video, .source-preview button')].map((el) => el.getBoundingClientRect());
+    return { stage: Math.round(stage.width), widest: Math.round(Math.max(...inside.map((r) => r.right)) - stage.left), ok: inside.every((r) => r.left >= stage.left - 0.5 && r.right <= stage.right + 0.5) };
+  });
+  check('prévia da mídia com nome comprido cabe na largura da prévia (encolhe junto com os painéis)', longNameFits.ok, JSON.stringify(longNameFits));
   await media.getByTestId('media-add-to-timeline').click();
   await filePreview.waitFor({ state: 'detached' });
 }
@@ -3419,6 +3449,35 @@ check(
   musicState.kind === 'audio' && musicState.track === 'audio' && musicState.width === 0 && duckShown && musicExp.ok && Math.abs(fullDb - duckedDb - 12) < 1.5,
   JSON.stringify({ ...musicState, duckShown, naFala: duckedDb, semFala: fullDb }),
 );
+// Mídia com vídeo e música: as abas Tudo, Vídeos, Áudios e Imagens separam os arquivos.
+{
+  const pageBefore = await ev(() => window.__diretor.pages.get());
+  const tabBefore = await ev(() => document.querySelector('.editor-library .tabs .tab.active')?.getAttribute('data-testid'));
+  await ev(() => window.__diretor.pages.set('editar'));
+  await page.waitForSelector('[data-testid=tab-media]');
+  await page.click('[data-testid=tab-media]');
+  await page.waitForSelector('[data-testid=media-kind-audio]');
+  const cards = () => ev(() => ({
+    video: document.querySelectorAll('.editor-library [data-testid=media-video]').length,
+    music: document.querySelectorAll('.editor-library [data-testid=media-music]').length,
+  }));
+  const kinds = await ev(() => [...document.querySelectorAll('.editor-library .media-kinds button')].map((b) => `${b.getAttribute('aria-label')}${b.disabled ? ' off' : ''}`));
+  const all = await cards();
+  await page.click('.editor-library [data-testid=media-kind-audio]');
+  await page.waitForFunction(() => !document.querySelector('.editor-library [data-testid=media-video]'));
+  const onlyAudio = await cards();
+  await page.click('.editor-library [data-testid=media-kind-video]');
+  await page.waitForFunction(() => !document.querySelector('.editor-library [data-testid=media-music]'));
+  const onlyVideo = await cards();
+  await page.click('.editor-library [data-testid=media-kind-all]');
+  check(
+    'Mídia separada por tipo: Tudo, Vídeos, Áudios e Imagens, com a contagem de cada um',
+    kinds.join() === 'Tudo: 2,Vídeos: 1,Áudios: 1,Imagens: 0 off' && all.video === 1 && all.music === 1 && onlyAudio.video === 0 && onlyAudio.music === 1 && onlyVideo.video === 1 && onlyVideo.music === 0,
+    JSON.stringify({ kinds, all, onlyAudio, onlyVideo }),
+  );
+  if (tabBefore && tabBefore !== 'tab-media') await page.click(`[data-testid=${tabBefore}]`);
+  await ev((pg) => window.__diretor.pages.set(pg), pageBefore);
+}
 await ev((p) => window.__diretor.session.load(p, null), audioProjectBefore);
 await page.waitForTimeout(300);
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { type MediaItem, type Project, newId } from '../core/model';
 import type { Op } from '../core/operations';
 import { Inspector } from './Inspector';
@@ -87,7 +87,8 @@ function videoAppend(p: Project, media: MediaItem, sourceFps: unknown): { start:
   return { start, ops };
 }
 
-async function addVideo(media: MediaItem) {
+/** O vídeo inteiro no fim da faixa Vídeo (o + do cartão e o "Pôr o vídeo inteiro" da prévia). */
+export async function addVideo(media: MediaItem) {
   const opened = session.loads;
   const p = session.project;
   const needsFps = !p.fpsChosen && !p.clips.some((clip) => clip.kind === 'video');
@@ -98,7 +99,7 @@ async function addVideo(media: MediaItem) {
   if (run(ops, `Adicionar ${media.name}`)) showAddedClip(start);
 }
 
-/** Só um pedaço do arquivo (marcado na prévia da mídia com Entrada e Saída) no fim da faixa Vídeo. */
+/** Só um pedaço do arquivo (marcado na prévia da mídia com Marcar início e Marcar fim) no fim da faixa Vídeo. */
 export async function addVideoPart(media: MediaItem, from: number, to: number): Promise<boolean> {
   const opened = session.loads;
   const p = session.project;
@@ -191,24 +192,78 @@ export function LeftPanel({ tab, setTab }: { tab: LeftTab; setTab: (t: LeftTab) 
   );
 }
 
+type MediaKind = 'video' | 'audio' | 'image';
+export const mediaKind = (m: MediaItem): MediaKind => (m.still ? 'image' : m.width > 0 ? 'video' : 'audio');
+const KINDS: { kind: MediaKind | 'all'; label: string; icon?: JSX.Element }[] = [
+  { kind: 'all', label: 'Tudo' },
+  { kind: 'video', label: 'Vídeos', icon: Icon.video },
+  { kind: 'audio', label: 'Áudios', icon: Icon.music },
+  { kind: 'image', label: 'Imagens', icon: Icon.image },
+];
+// O filtro escolhido vale para a Mídia do Editar e a da tela Mídia e Baixar, enquanto o app estiver aberto.
+let kindNow: MediaKind | 'all' = 'all';
+const kindListeners = new Set<() => void>();
+const kindFilter = {
+  get: () => kindNow,
+  subscribe(listener: () => void) {
+    kindListeners.add(listener);
+    return () => kindListeners.delete(listener);
+  },
+  set(next: MediaKind | 'all') {
+    kindNow = next;
+    for (const listener of kindListeners) listener();
+  },
+};
+
 export function MediaList() {
   const s = useSession();
   useProxies();
   const all = s.project.media;
+  const kind = useSyncExternalStore(kindFilter.subscribe, kindFilter.get);
+  const counts = { all: all.length, video: 0, audio: 0, image: 0 };
+  for (const m of all) counts[mediaKind(m)]++;
+  // Abas só quando há mais de um tipo; se o tipo escolhido acabar, volta para Tudo.
+  const mixed = [counts.video, counts.audio, counts.image].filter((n) => n > 0).length > 1;
+  const shown = mixed && counts[kind] > 0 ? kind : 'all';
   // Com muita mídia, uma busca pelo nome (sem diferença de acento e maiúscula).
   const [query, setQuery] = useState('');
   const fold = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const q = fold(query.trim());
-  const media = q ? all.filter((m) => fold(m.name).includes(q)) : all;
+  const media = all.filter((m) => (shown === 'all' || mediaKind(m) === shown) && (!q || fold(m.name).includes(q)));
   return (
     <>
       <button className="btn" style={{ width: '100%', height: 40 }} onClick={async () => importPaths((await window.diretor?.openMediaDialog()) ?? [], { timeline: 'never' })}>
         {Icon.plus} Adicionar mídia
       </button>
-      {all.length > 6 && (
-        <input className="input media-search" placeholder={`Buscar entre ${all.length} arquivos…`} value={query} onChange={(e) => setQuery(e.target.value)} data-testid="media-search" />
+      {(mixed || all.length > 6) && (
+        <div className="media-tools">
+          {mixed && (
+            <div className="media-kinds" role="group" aria-label="Mostrar só um tipo de arquivo">
+              {KINDS.map(({ kind: k, label, icon }) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={`chip-btn ${shown === k ? 'on' : ''}`}
+                  aria-pressed={shown === k}
+                  aria-label={`${label}: ${counts[k]}`}
+                  title={k === 'all' ? 'Mostrar todos os arquivos' : `Mostrar só ${label.toLowerCase()}`}
+                  disabled={counts[k] === 0}
+                  onClick={() => kindFilter.set(k)}
+                  data-testid={`media-kind-${k}`}
+                >
+                  {icon}
+                  <span className={icon ? 'kind-label' : undefined}>{label}</span>
+                  <b>{counts[k]}</b>
+                </button>
+              ))}
+            </div>
+          )}
+          {all.length > 6 && (
+            <input className="input media-search" placeholder={`Buscar entre ${all.length} arquivos…`} value={query} onChange={(e) => setQuery(e.target.value)} data-testid="media-search" />
+          )}
+        </div>
       )}
-      {all.length > 0 && media.length === 0 && <div className="empty">Nenhum arquivo com “{query}” no nome.</div>}
+      {all.length > 0 && media.length === 0 && <div className="empty">Nenhum arquivo com “{query}” no nome{shown === 'all' ? '' : ' neste filtro'}.</div>}
       {all.length === 0 && (
         <div className="empty">Importe um MP4, uma música (mp3, m4a, wav) para a faixa Música ou uma imagem (PNG, JPG) para a faixa Gráficos. O arquivo original nunca é alterado.</div>
       )}

@@ -3,9 +3,9 @@ import type { MediaItem } from '../core/model';
 import { FullscreenButton } from './FullscreenPreview';
 import { proxies } from './proxies';
 import { sourcePreview } from './sourcePreview';
-import { showToast } from './ui';
+import { Icon, showToast } from './ui';
 import { mediaUrl } from './video';
-import { addVideoPart } from './MediaPanel';
+import { addVideo, addVideoPart } from './MediaPanel';
 
 /** 1:05,3 */
 function clock(s: number): string {
@@ -13,6 +13,9 @@ function clock(s: number): string {
   const r = s - m * 60;
   return `${m}:${r < 10 ? '0' : ''}${r.toFixed(1).replace('.', ',')}`;
 }
+
+/** Tamanho do trecho: "33,3 s" ou, passando de um minuto, "2:05,0". */
+const length = (s: number) => (s < 60 ? `${s.toFixed(1).replace('.', ',')} s` : clock(s));
 
 let sourceVideo: HTMLVideoElement | null = null;
 const rememberVideo = (video: HTMLVideoElement | null) => { sourceVideo = video; };
@@ -67,17 +70,26 @@ export function SourceVideoPreview({ media, fullscreen, enterFullscreen, onPlayb
 }) {
   const [path, setPath] = useState(() => proxies.pathFor(media));
   const [failed, setFailed] = useState(false);
-  // Entrada e saída no arquivo (como o I e o O do Premiere): só esse pedaço vai para a linha do tempo.
+  const [clockNow, setClockNow] = useState({ time: 0, duration: media.duration });
+  // Início e fim de um pedaço do arquivo (o I e o O do Premiere): só esse pedaço vai para a linha do tempo.
   const [mark, setMark] = useState<{ in: number | null; out: number | null }>({ in: null, out: null });
   const now = () => sourceVideo?.currentTime ?? 0;
   const markIn = () => setMark((m) => ({ in: now(), out: m.out !== null && m.out > now() ? m.out : null }));
   const markOut = () => setMark((m) => ({ in: m.in !== null && m.in < now() ? m.in : null, out: now() }));
-  const canAdd = !media.still && (mark.in !== null || mark.out !== null);
-  const addPart = () => {
-    const from = mark.in ?? 0;
-    const to = mark.out ?? media.duration;
-    if (to - from < 0.1) return showToast('O trecho é curto demais: marque a saída depois da entrada.', true);
+  const marked = !media.still && (mark.in !== null || mark.out !== null);
+  const duration = clockNow.duration > 0 ? clockNow.duration : media.duration;
+  const from = mark.in ?? 0;
+  const to = mark.out ?? duration;
+  // Sem marcas vai o vídeo inteiro (como o + do cartão); com marcas, só o pedaço entre o início e o fim.
+  const add = () => {
+    if (!marked) return void addVideo(media);
+    if (to - from < 0.1) return showToast('O pedaço é curto demais: marque o fim depois do início.', true);
     void addVideoPart(media, from, to);
+  };
+  const pct = (t: number) => (duration > 0 ? Math.max(0, Math.min(100, (t / duration) * 100)) : 0);
+  const seekOnBar = (e: React.PointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    if (box.width > 0 && duration > 0) seekSourceVideo(((e.clientX - box.left) / box.width) * duration);
   };
   const keysRef = { markIn, markOut };
   useEffect(() => {
@@ -115,6 +127,7 @@ export function SourceVideoPreview({ media, fullscreen, enterFullscreen, onPlayb
 
   const reportPlayback = (e: React.SyntheticEvent<HTMLVideoElement>) => {
     const video = e.currentTarget;
+    setClockNow({ time: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : 0 });
     onPlaybackChange({
       mediaId: media.id,
       time: video.currentTime,
@@ -134,20 +147,43 @@ export function SourceVideoPreview({ media, fullscreen, enterFullscreen, onPlayb
       </div>
       {!media.still && !failed && !fullscreen && (
         <div className="source-marks" data-testid="source-marks">
-          <button type="button" className={`btn small ${mark.in !== null ? 'on' : ''}`} title="Marca onde o pedaço começa (tecla I)" onClick={markIn} data-testid="source-in">
-            Entrada{mark.in !== null ? ` ${clock(mark.in)}` : ''}
-          </button>
-          <button type="button" className={`btn small ${mark.out !== null ? 'on' : ''}`} title="Marca onde o pedaço termina (tecla O)" onClick={markOut} data-testid="source-out">
-            Saída{mark.out !== null ? ` ${clock(mark.out)}` : ''}
-          </button>
-          <button type="button" className="btn small primary" disabled={!canAdd} title={canAdd ? 'Põe só esse pedaço no fim da faixa Vídeo' : 'Marque a entrada (I) e/ou a saída (O) para pôr só um pedaço'} onClick={addPart} data-testid="source-add-part">
-            Pôr o trecho na linha do tempo
-          </button>
-          {canAdd && (
-            <button type="button" className="btn small ghost" onClick={() => setMark({ in: null, out: null })} title="Tirar as marcas">
-              ✕
-            </button>
+          {marked ? (
+            <div className="source-range" data-testid="source-range">
+              <div className="source-range-bar" title="O pedaço marcado (em azul). Clique para ir a esse ponto." onPointerDown={seekOnBar}>
+                <i className="piece" style={{ left: `${pct(from)}%`, width: `${Math.max(0, pct(to) - pct(from))}%` }} />
+                <i className="head" style={{ left: `${pct(clockNow.time)}%` }} />
+              </div>
+              <span className="source-range-text">
+                Pedaço de {clock(from)} até {clock(to)} · {length(Math.max(0, to - from))}
+              </span>
+            </div>
+          ) : (
+            <span className="source-marks-hint" data-testid="source-marks-hint">
+              Quer só um pedaço? Pare no ponto e marque o início e o fim.
+            </span>
           )}
+          <div className="source-marks-buttons">
+            <button type="button" className={`btn small ${mark.in !== null ? 'on' : ''}`} title="O pedaço começa onde o vídeo está agora (tecla I)" onClick={markIn} data-testid="source-in">
+              Marcar início
+            </button>
+            <button type="button" className={`btn small ${mark.out !== null ? 'on' : ''}`} title="O pedaço termina onde o vídeo está agora (tecla O)" onClick={markOut} data-testid="source-out">
+              Marcar fim
+            </button>
+            <button
+              type="button"
+              className="btn small primary"
+              title={marked ? 'Põe só o pedaço marcado no fim da faixa Vídeo' : 'Põe o vídeo todo no fim da faixa Vídeo'}
+              onClick={add}
+              data-testid="source-add-part"
+            >
+              {Icon.plus} {marked ? 'Pôr o pedaço na linha do tempo' : 'Pôr o vídeo inteiro'}
+            </button>
+            {marked && (
+              <button type="button" className="btn small ghost" onClick={() => setMark({ in: null, out: null })} title="Tirar as marcas" aria-label="Tirar as marcas" data-testid="source-clear-marks">
+                ✕
+              </button>
+            )}
+          </div>
         </div>
       )}
       {failed ? (
