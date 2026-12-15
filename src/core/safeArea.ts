@@ -4,30 +4,16 @@
 // o que está na faixa de cima ou de baixo, e puxa para a esquerda (diminuindo, se não couber) o que fica embaixo dos
 // botões. O vídeo principal, as fotos de fundo e os fundos prontos (o que atravessa o quadro) não mudam.
 
-import { SAFE_MARGIN, SAFE_ZONES, type SafeZone } from './exportSettings';
+import { CAPTION_TALL_BASE } from './captions';
+import { SAFE_MARGIN, SAFE_ZONE_ALL, type SafeZone } from './exportSettings';
 import { type Clip, type Project, type VisualClip } from './model';
 import type { Op } from './operations';
 import { evalClipProp, propDef } from './properties';
 import { imageRect, layoutText, shapeRect, videoRect } from './render';
 
-type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+export { SAFE_ZONE_ALL };
 
-/** As áreas das três redes juntas: o vídeo em pé costuma ir para o TikTok, o Reels e o Shorts. */
-export const SAFE_ZONE_ALL: SafeZone = (() => {
-  const zs = Object.values(SAFE_ZONES);
-  return {
-    top: Math.max(...zs.map((z) => z.top)),
-    bottom: Math.max(...zs.map((z) => z.bottom)),
-    left: Math.max(...zs.map((z) => z.left)),
-    right: Math.max(...zs.map((z) => z.right)),
-    rail: {
-      x0: Math.min(...zs.map((z) => z.rail.x0)),
-      y0: Math.min(...zs.map((z) => z.rail.y0)),
-      x1: 1,
-      y1: Math.max(...zs.map((z) => z.rail.y1)),
-    },
-  };
-})();
+type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 /** Vídeo em pé de rede (9:16, ou mais alto): o formato que tem a interface por cima. */
 export const isTallFormat = (width: number, height: number): boolean => height / width >= 1.6;
@@ -122,6 +108,8 @@ export function safeAreaMoves(
   const left = (zone.left + m) * W;
   const right = (1 - zone.right - m) * W;
   const railLeft = (zone.rail.x0 - m) * W;
+  // No vídeo em pé, a legenda que estava embaixo do nome da conta vai para o lugar dela: um pouco abaixo do meio.
+  const home = zone !== FRAME_ZONE && isTallFormat(W, H) ? Math.min(CAPTION_TALL_BASE * H, bottom) : bottom;
   const items: Item[] = [];
   for (const c of p.clips) {
     if (c.kind === 'audio' || c.kind === 'camera' || hidden.has(c.trackId)) continue;
@@ -143,7 +131,8 @@ export function safeAreaMoves(
     // Faixa de cima e de baixo: sobe ou desce até logo fora dela (se couber entre as duas). Com animação, os pontos
     // andam juntos (a camada continua entrando e saindo do mesmo jeito).
     if (!spanY && b.y1 - b.y0 <= bottom - top) {
-      if (b.y1 > bottom) moveY(it, bottom - b.y1);
+      const floor = c.kind === 'caption' && b.y1 - b.y0 <= home - top ? home : bottom;
+      if (b.y1 > bottom) moveY(it, floor - b.y1);
       else if (b.y0 < top) moveY(it, top - b.y0);
     }
     items.push(it);
@@ -210,7 +199,10 @@ function stack(items: Item[], H: number, top: number, bottom: number, dir: 1 | -
   const placed: Item[] = [];
   for (const it of side) {
     for (let guard = 0; guard < placed.length + 1; guard++) {
-      const hit = placed.find((q) => together(it, q) && crossX(it.b, q.b) && crossY(it.b, q.b) && !(crossX(it.b0, q.b0) && crossY(it.b0, q.b0)));
+      // Quem estava mais para o meio continua mais para o meio: o nome que estava acima da legenda fica acima dela,
+      // mesmo quando a legenda sobe mais que ele (no vídeo em pé, ela vai para um pouco abaixo do meio).
+      const inward = (q: Item) => (dir === 1 ? it.b.y1 > q.b.y0 + 1 : it.b.y0 < q.b.y1 - 1);
+      const hit = placed.find((q) => together(it, q) && crossX(it.b, q.b) && inward(q) && !(crossX(it.b0, q.b0) && crossY(it.b0, q.b0)));
       if (!hit) break;
       // A folga que havia entre as duas (até 1,5% da altura), ou 1% se uma não estava do lado da outra.
       const was = dir === 1 ? hit.b0.y0 - it.b0.y1 : it.b0.y0 - hit.b0.y1;

@@ -10,6 +10,14 @@ export interface CaptionTemplate {
   hint: string;
 }
 
+/**
+ * No vídeo em pé (Reels, Shorts, TikTok), a legenda fica um pouco abaixo do meio, onde se lê no celular: a base a 65%
+ * da altura, longe do nome da conta e sem cobrir o rosto. No resto, a base fica a 90% (a Posição Y conta a partir dela).
+ */
+export const CAPTION_TALL_BASE = 0.65;
+/** A Posição Y que leva a legenda da base normal (90%) para a do vídeo em pé, em px do quadro; 0 fora do vídeo em pé. */
+export const tallCaptionY = (width: number, height: number): number => (height / width >= 1.6 ? Math.round((CAPTION_TALL_BASE - 0.9) * height) : 0);
+
 export const CAPTION_TEMPLATES: CaptionTemplate[] = [
   { id: 'padrao', label: 'Sombra', hint: 'Letra branca com sombra, sem caixa.' },
   { id: 'caixa', label: 'Caixa', hint: 'Letra branca numa caixa escura.' },

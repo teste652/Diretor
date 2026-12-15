@@ -42,6 +42,7 @@ import {
 } from '../core/exportSettings';
 import { type CaptionClip, findClip, PROJECT_FORMATS, PROJECT_FPS, type Project, type TitleClip } from '../core/model';
 import { formatMenu } from './FormatPicker';
+import { CAPTION_TALL_BASE } from '../core/captions';
 import { layoutText, renderFrame } from '../core/render';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
@@ -668,7 +669,8 @@ function coveredTexts(project: Project, outW: number, outH: number, platform: Pl
     };
     const where = coveredBy(box, SAFE_ZONES[platform]);
     if (!where) continue;
-    const shift = safeShift(box, SAFE_ZONES[platform]);
+    // A legenda embaixo do nome da conta vai para o lugar dela no vídeo em pé (um pouco abaixo do meio).
+    const shift = safeShift(box, SAFE_ZONES[platform], c.kind === 'caption' && outH / outW >= 1.6 ? CAPTION_TALL_BASE : undefined);
     out.push({ clipId: c.id, text: c.text, at: c.start, where, shiftPx: shift === null ? null : (shift * outH) / fit.scale });
   }
   return out;

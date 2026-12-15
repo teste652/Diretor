@@ -3,6 +3,7 @@ import { type CaptionClip, type ImageClip, type Project, type ShapeClip, type Ti
 import { type Op, applyOps, describeOp } from '../src/core/operations';
 import { evalClipProp } from '../src/core/properties';
 import { placeAxis } from '../src/core/reframe';
+import { CAPTION_TALL_BASE, tallCaptionY } from '../src/core/captions';
 import { SAFE_MARGIN } from '../src/core/exportSettings';
 import { FRAME_ZONE, SAFE_ZONE_ALL, isTallFormat, safeAreaMoves, safeAreaOps } from '../src/core/safeArea';
 import { CAPTION_TALL_HALF, imageRect, layoutText, videoRect } from '../src/core/render';
@@ -167,8 +168,9 @@ describe('área livre do vídeo em pé (Reels, Shorts e TikTok)', () => {
   const bottom = (1 - SAFE_ZONE_ALL.bottom - SAFE_MARGIN) * 1920;
 
   it('junta as áreas das três redes e reconhece o vídeo em pé', () => {
-    expect(SAFE_ZONE_ALL.bottom).toBeCloseTo(670 / 1920, 5);
-    expect(SAFE_ZONE_ALL.top).toBeCloseTo(270 / 1920, 5);
+    // As medidas do post comum (não as de anúncio, que cobriam um terço do vídeo): ~17% embaixo, ~8% em cima.
+    expect(SAFE_ZONE_ALL.bottom).toBeCloseTo(320 / 1920, 5);
+    expect(SAFE_ZONE_ALL.top).toBeCloseTo(160 / 1920, 5);
     expect(SAFE_ZONE_ALL.rail.x0).toBeCloseTo(920 / 1080, 5);
     expect(isTallFormat(1080, 1920)).toBe(true);
     expect(isTallFormat(1080, 1350)).toBe(false);
@@ -183,10 +185,23 @@ describe('área livre do vídeo em pé (Reels, Shorts e TikTok)', () => {
     expect(ids).not.toContain('v2');
     expect(ids.some((id) => p.clips.find((c) => c.id === id)?.kind === 'shape')).toBe(false);
     const fixed = run(p, safeAreaOps(p, moves));
-    // A base da legenda (90% da altura + Posição Y) fica acima da faixa de baixo.
-    expect(1920 * 0.9 + sc(clip(fixed, 'c1'), 'y')).toBeLessThanOrEqual(bottom + 0.5);
+    // A base da legenda (90% da altura + Posição Y) fica um pouco abaixo do meio, onde se lê no celular: bem acima da
+    // faixa de baixo, no mesmo lugar em que uma legenda nova nasce no vídeo em pé.
+    expect(1920 * 0.9 + sc(clip(fixed, 'c1'), 'y')).toBeCloseTo(1920 * CAPTION_TALL_BASE, 0);
+    expect(sc(clip(fixed, 'c1'), 'y')).toBe(tallCaptionY(1080, 1920));
     // Depois de mover, não sobra nada para mover.
     expect(safeAreaMoves(ctx, fixed)).toEqual([]);
+  });
+
+  it('a legenda nova do vídeo em pé já nasce um pouco abaixo do meio; no 16:9 continua embaixo', () => {
+    const add = { op: 'addClip', clip: { kind: 'caption', id: 'c1', text: 'oi', start: 0, duration: 2 } } as Op;
+    const tall = run(createProject('x', SHORTS), [add]);
+    expect(sc(clip(tall, 'c1'), 'y')).toBe(Math.round((CAPTION_TALL_BASE - 0.9) * 1920));
+    const L = layoutText(ctx, tall, clip(tall, 'c1') as CaptionClip, 1);
+    expect(L.cy + L.height / 2).toBeCloseTo(1920 * CAPTION_TALL_BASE, 0);
+    expect(L.cy + L.height / 2).toBeLessThan(bottom);
+    const wide = run(createProject('y', YT), [add]);
+    expect(sc(clip(wide, 'c1'), 'y')).toBe(0);
   });
 
   it('a legenda comprida do vídeo em pé quebra a linha antes dos botões da direita, com a caixa de fundo', () => {

@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { type Clip, type Project, type Track, type MediaClip, type MediaItem, clipLabel, in3D, isProjectFps, newId, projectDuration } from '../core/model';
-import { splitCaptionText } from '../core/captions';
+import { splitCaptionText, tallCaptionY } from '../core/captions';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
 import { keyframeAt, propDef } from '../core/properties';
 import { isActiveAt } from '../core/render';
@@ -97,7 +97,9 @@ function addAtPlayhead(kind: 'caption' | 'title') {
   const clip = kind === 'caption' ? { kind, id, start: round(t), duration: 2, text: 'Nova legenda' } : { kind, id, start: round(t), duration: 3, text: 'EM MOVIMENTO' };
   const ops: Op[] = [{ op: 'addClip', clip }];
   // A legenda nova nasce no meio da tela (a posição normal dela é embaixo; o Y negativo sobe). Arraste para devolver.
-  if (kind === 'caption') ops.push({ op: 'setProperty', clipId: id, prop: 'y', value: -Math.round(session.view.settings.height * 0.4) });
+  // No vídeo em pé, ela já nasce no lugar dela (um pouco abaixo do meio, fora do nome da conta).
+  const { width, height } = session.view.settings;
+  if (kind === 'caption' && !tallCaptionY(width, height)) ops.push({ op: 'setProperty', clipId: id, prop: 'y', value: -Math.round(height * 0.4) });
   if (run(ops, kind === 'caption' ? 'Adicionar legenda' : 'Adicionar título')) session.setSelection({ clipIds: [id] });
 }
 
