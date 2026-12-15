@@ -56,6 +56,7 @@ describe('etapas do pedido no chat', () => {
     const pronto = flowView(video({ storyboard: 'approved', applied: 1 }))!;
     expect(pronto.turn).toBe('done');
     expect(pronto.detail).toMatch(/clique num trecho do roteiro/);
+    expect(pronto.detail).toMatch(/“Tudo pronto” faz o vídeo final/);
     expect(states(pronto)).toBe('resumo:done roteiro:done montagem:done revisao:done');
   });
 

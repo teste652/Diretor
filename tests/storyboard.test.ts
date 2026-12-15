@@ -13,6 +13,8 @@ import {
   normalizeScenes,
   previewFresh,
   previewSig,
+  readyPrompt,
+  readyWarnings,
   removeScene,
   sceneForRange,
   sceneMedia,
@@ -287,5 +289,23 @@ describe('prints dos momentos', () => {
     expect(r).toMatchObject({ status: 'applied' });
     expect(typeof r.proposalId).toBe('string');
     expect(session.proposals.find((p) => p.id === r.proposalId)?.steps.map((st) => st.label)).toEqual(['TV escura', 'TV ligada']);
+  });
+});
+
+describe('Tudo pronto no roteiro montado', () => {
+  it('avisa o que fica de fora do vídeo final', () => {
+    expect(readyWarnings({ notes: 0, draft: false })).toEqual([]);
+    expect(readyWarnings({ notes: 1, draft: false })).toEqual(['Você escreveu um ajuste num trecho e ele ainda não foi feito: fica de fora do vídeo.']);
+    const both = readyWarnings({ notes: 3, draft: true });
+    expect(both[0]).toMatch(/ajustes em 3 trechos/);
+    expect(both[1]).toMatch(/rascunho esperando Aceitar ou Descartar/);
+  });
+
+  it('o Claude de fora fica sabendo que o vídeo está como a pessoa quer', () => {
+    const t = readyPrompt({ id: 'rot_1', title: 'Edit GTA VI 20 s' }, 'C:\\Videos\\Diretor\\Projeto 1.mp4');
+    expect(t).toMatch(/^Tudo pronto \(rot_1\)/);
+    expect(t).toContain('"Edit GTA VI 20 s"');
+    expect(t).toContain('Projeto 1.mp4');
+    expect(t).toMatch(/Não mude o projeto sem um pedido novo/);
   });
 });

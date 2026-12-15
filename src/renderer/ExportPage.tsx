@@ -88,14 +88,14 @@ export const VOLUME_CHOICES: Record<VolumeMode, { label: string; note: string }>
 const audioFormatName = (f: AudioFormat) => `Áudio ${f.toUpperCase()}`;
 
 /** Pasta escolhida, curta: "Vídeos › Diretor". */
-function shortDir(dir: string): string {
+export function shortDir(dir: string): string {
   const parts = dir.split(/[\\/]+/).filter(Boolean);
   return parts.length <= 2 ? dir : `${parts.at(-2)} › ${parts.at(-1)}`;
 }
 
 /** Pasta padrão (Vídeos\Diretor), pedida uma vez ao processo principal. */
 let defaultDir: Promise<string> | null = null;
-const getDefaultDir = () => (defaultDir ??= window.diretor?.exportDefaultDir() ?? Promise.resolve(''));
+export const getDefaultDir = () => (defaultDir ??= window.diretor?.exportDefaultDir() ?? Promise.resolve(''));
 /** O Quick Sync funciona aqui? (testado uma vez pelo processo principal). */
 let qsvInfo: Promise<boolean> | null = null;
 const getQsv = () => (qsvInfo ??= window.diretor?.exportEncoders().then((r) => r.qsv, () => false) ?? Promise.resolve(false));

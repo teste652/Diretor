@@ -7219,6 +7219,73 @@ dropIfOk(pedacos, pedOk);
     feedF.length === 3 && feedF.every((r) => r === 'yes') && hereF.route === 'here' && /^Peça ao Claude/.test(hereF.placeholder ?? '') && hereF.saved === 'here',
     JSON.stringify({ feedF, hereF }),
   );
+
+  // "Tudo pronto" no roteiro montado: pergunta antes ("Tem certeza? Está tudo certo?") e só no segundo clique faz o vídeo
+  // final (vídeo com som, mesmo com "Só o áudio" escolhido na tela Exportar), mostra o andamento no roteiro e avisa o Claude de fora.
+  const readyDir = join(out, 'tudo pronto');
+  mkdirSync(readyDir, { recursive: true });
+  const prefsF = await ev(() => window.__diretor.exportQueue.prefs());
+  await ev((dir) => window.__diretor.exportQueue.setPrefs({ dir, content: 'audio' }), readyDir);
+  const nQF = await ev(() => window.__diretor.exportQueue.items().length);
+  await page.waitForSelector('[data-testid=storyboard-approved] [data-testid=sb-ready]', { timeout: 10_000 });
+  const readyBtnF = (await page.textContent('[data-testid=sb-ready]'))?.trim();
+  // Conferindo trecho por trecho na tela grande: o "Tudo pronto" também está lá, e fecha a tela grande antes de perguntar.
+  await page.locator('[data-testid=storyboard-approved] [data-testid=sb-frame]').nth(1).click();
+  const partDoneF = await page
+    .waitForSelector('[data-testid=part-done]', { timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (partDoneF) await page.click('[data-testid=part-done]');
+  await page.waitForSelector('[data-testid=sb-ready-dialog]', { timeout: 5_000 }).catch(() => undefined);
+  await page.waitForTimeout(300);
+  const askF = await ev(() => ({
+    viewer: !!document.querySelector('[data-testid=part-view]'),
+    title: document.querySelector('#sb-ready-title')?.textContent ?? null,
+    text: document.querySelector('[data-testid=sb-ready-dialog] p')?.textContent ?? '',
+    queued: window.__diretor.exportQueue.items().length,
+  }));
+  await shot('tudo-pronto-1-tem-certeza');
+  await page.click('[data-testid=sb-ready-cancel]');
+  const noF = await ev(() => ({ open: !!document.querySelector('[data-testid=sb-ready-dialog]'), queued: window.__diretor.exportQueue.items().length }));
+  check(
+    'Tudo pronto: o botão fica no roteiro montado e na tela grande do trecho; o primeiro clique só pergunta "Tem certeza? Está tudo certo?" e "Ainda não" não faz nada',
+    /Tudo pronto/.test(readyBtnF ?? '') && partDoneF && !askF.viewer && askF.title === 'Tem certeza? Está tudo certo?' && /vídeo final/.test(askF.text) && askF.queued === nQF && !noF.open && noF.queued === nQF,
+    JSON.stringify({ readyBtnF, partDoneF, askF, noF }),
+  );
+  // Clique duplo no "Tudo pronto" abre a pergunta, mas não responde por ela; o "Sim" faz o vídeo.
+  await page.dblclick('[data-testid=sb-ready]');
+  await page.waitForTimeout(400);
+  const dblF = await ev(() => ({ open: !!document.querySelector('[data-testid=sb-ready-dialog]'), queued: window.__diretor.exportQueue.items().length }));
+  await page.click('[data-testid=sb-ready-ok]');
+  await page.waitForFunction((n) => window.__diretor.exportQueue.items().length > n, nQF, { timeout: 15_000 }).catch(() => undefined);
+  const itemF = await ev(() => {
+    const it = window.__diretor.exportQueue.items().at(-1);
+    return it ? { out: it.outPath, content: it.output.content } : null;
+  });
+  const makingF = await page
+    .waitForSelector('[data-testid=sb-ready-status]', { timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  const toldF = await tool('get_user_messages');
+  await page.waitForFunction(() => window.__diretor.exportQueue.items().every((it) => !['waiting', 'running'].includes(it.state)), null, { timeout: 120_000 }).catch(() => undefined);
+  const doneF = await page
+    .waitForSelector('[data-testid=sb-ready-status][data-state=done]', { timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  const finalF = await ev(() => ({ status: document.querySelector('[data-testid=sb-ready-status]')?.textContent ?? '', again: document.querySelector('[data-testid=sb-ready]')?.textContent?.trim() ?? '' }));
+  await page.evaluate(() => document.querySelector('[data-testid=storyboard-approved]')?.scrollIntoView({ block: 'end' }));
+  await page.waitForTimeout(300);
+  await shot('tudo-pronto-2-video-pronto');
+  const toldMsg = toldF.messages?.find((m) => /^Tudo pronto \(rot_/.test(m.text));
+  check(
+    'Tudo pronto: "Sim, fazer o vídeo" põe o vídeo final (com som) na fila, mostra o andamento no roteiro, avisa o Claude de fora e, pronto, oferece fazer de novo',
+    dblF.open && dblF.queued === nQF && !!itemF && itemF.content === 'both' && itemF.out.startsWith(readyDir) && existsSync(itemF.out) && makingF && doneF &&
+      /Vídeo pronto/.test(finalF.status) && finalF.again === 'Fazer o vídeo de novo' && toldMsg?.kind === 'message' && toldMsg.storyboardId === sbF2.id && toldMsg.text.includes(basename(itemF.out)),
+    JSON.stringify({ dblF, itemF, makingF, doneF, finalF, told: toldF.messages }),
+  );
+  if (itemF) dropIfOk(itemF.out, doneF);
+  await ev(() => window.__diretor.exportQueue.clearFinished());
+  await ev((p) => window.__diretor.exportQueue.setPrefs({ dir: p.dir, content: p.content }), prefsF);
   await ev(({ project, path, dirty }) => {
     const s = window.__diretor.session;
     s.dirty = false;
