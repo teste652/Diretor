@@ -30,6 +30,8 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
     if (c.fadeOut) out.fadeOut = r3(c.fadeOut);
     // Velocidade (sem o campo, 1×): o clipe mostra dur × speed segundos do arquivo a partir de in.
     if (c.speed && c.speed !== 1) out.speed = c.speed;
+    // Efeito de som do pedaço (eco, robô...) e a força.
+    if (c.soundFx) out.soundFx = c.soundFx;
     // Cor que não é propriedade: o look (pronto ou LUT) e as curvas.
     if (c.kind === 'video' && c.color) out.color = c.color;
     // Transição na emenda do fim (com o vídeo que começa onde este termina).

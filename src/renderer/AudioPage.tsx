@@ -2,7 +2,7 @@
 // tempo inteira, o volume do projeto medido em LUFS (o Confortável é até −23; o das redes, −14) e
 // o mixer. As próximas partes desta etapa (motor de áudio, Voz recomendada,
 // cortar respirações, música) entram nesta mesma tela.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type AnimProp, type AudioClip, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MAX_DB, GAIN_MIN_DB, newId, type Project, projectDuration, type VideoClip } from '../core/model';
 import { evalProp, propDef, sortedKeyframes } from '../core/properties';
 import type { Op } from '../core/operations';
@@ -27,6 +27,8 @@ import { clampVolume, fmtVolume } from '../core/audio/clipVolume';
 import { ClipVolumeSlider } from './ClipVolume';
 import { liveVolume, type LiveVolume, useAnyLiveVolume, useLiveVolume } from './liveVolume';
 import { cursorAnchoredScroll, usePinchZoom } from './pinchZoom';
+import { SoundFxGallery } from './SoundFxGallery';
+import { fxSummary, soundFxGallery } from './soundFx';
 
 type Loudness = { state: 'idle' | 'measuring' } | { state: 'done'; lufs: number | null } | { state: 'error'; message: string };
 
@@ -129,12 +131,27 @@ function VoiceButtons({ project }: { project: Project }) {
         </select>
       </label>
       <BreathButton project={project} />
+      <SoundFxButton />
       {v.on && pending > 0 && (
         <span className="voice-busy" data-testid="voice-busy" title="Enquanto isso, a prévia toca o som original; a exportação espera ficar pronto.">
           Preparando a voz…
         </span>
       )}
     </div>
+  );
+}
+
+/** Efeitos de som (eco, robô...) no pedaço escolhido: a mesma galeria do botão da linha do tempo. */
+function SoundFxButton() {
+  const isOpen = useSyncExternalStore(soundFxGallery.subscribe, soundFxGallery.get);
+  const btn = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button ref={btn} className={`btn ${isOpen ? 'on' : ''}`} title="Eco, robô, esquilo, voz grave, telefone, distorcido... no pedaço escolhido" onClick={() => soundFxGallery.toggle()} data-testid="audio-sound-fx">
+        {Icon.soundFx} Efeitos de som
+      </button>
+      <SoundFxGallery anchor={btn} />
+    </>
   );
 }
 
@@ -344,6 +361,9 @@ function PieceVolume({ project, selected }: { project: Project; selected: string
         {pts > 0 ? ` · ${pts} ${pts === 1 ? 'ponto' : 'pontos'} (valor no tempo da agulha)` : ''}
       </p>
       <ClipVolumeSlider clip={c} time={pb.time} testId="piece-volume" />
+      <p className="clip-volume-name" data-testid="piece-soundfx">
+        Efeito de som: {fxSummary(c.soundFx)}
+      </p>
     </div>
   );
 }
@@ -516,7 +536,13 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
             ))}
           </div>
           {clips.map((c) => (
-            <div key={c.id} className={`voice-clip ${selected.includes(c.id) ? 'selected' : ''}`} style={{ left: c.start * pps, width: Math.max(2, c.duration * pps), height: laneH }} title={c.name} />
+            <div key={c.id} className={`voice-clip ${selected.includes(c.id) ? 'selected' : ''}`} style={{ left: c.start * pps, width: Math.max(2, c.duration * pps), height: laneH }} title={c.name}>
+              {c.soundFx && c.duration * pps > 40 && (
+                <span className="voice-clip-fx" data-testid="voice-clip-fx">
+                  {fxSummary(c.soundFx)}
+                </span>
+              )}
+            </div>
           ))}
           <div className="voice-wave" style={{ left: box.left }}>
             <WaveCanvas width={Math.max(1, box.width)} height={laneH} pieces={pieces} color="rgba(134,190,255,0.9)" testId="voice-wave" />
@@ -705,7 +731,9 @@ function MusicLane({ project, pps, t0, t1, left, width, top, height, selected, l
         Música
       </span>
       {clips.map((c) => (
-        <div key={c.id} className={`voice-clip music ${selected.includes(c.id) ? 'selected' : ''}`} style={{ left: c.start * pps, width: Math.max(2, c.duration * pps), top, height }} title={c.name} />
+        <div key={c.id} className={`voice-clip music ${selected.includes(c.id) ? 'selected' : ''}`} style={{ left: c.start * pps, width: Math.max(2, c.duration * pps), top, height }} title={c.name}>
+          {c.soundFx && c.duration * pps > 40 && <span className="voice-clip-fx">{fxSummary(c.soundFx)}</span>}
+        </div>
       ))}
       <div className="voice-wave" style={{ left, top }}>
         <WaveCanvas width={Math.max(1, width)} height={height} pieces={pieces} color="rgba(201,182,255,0.85)" testId="music-lane-wave" />

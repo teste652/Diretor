@@ -5616,6 +5616,117 @@ await ev(() => {
 });
 dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
 
+// ---------- Efeitos de som (eco, robô, esquilo...) no pedaço ----------
+// O botão "Efeitos de som" abre a galeria; um clique põe o efeito no vídeo escolhido e toca uns segundos com ele (o
+// pedacinho é processado na hora). O som inteiro é processado em segundo plano para a prévia e o MP4. A força muda ao
+// soltar; com um trecho marcado, o vídeo é dividido e o efeito fica só no meio; "Sem efeito" tira; Ctrl+Z volta.
+{
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.playback.seek(1);
+  });
+  await ev((f) => window.__diretor.importPaths([f]), src);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  const vids = () => ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start).map((c) => ({ id: c.id, start: c.start, dur: c.duration, fx: c.soundFx ?? null })));
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.setSelection({ clipIds: [s.project.clips.find((c) => c.kind === 'video').id] });
+  });
+  await page.click('[data-testid=add-sound-fx]');
+  const galOpen = await page.waitForSelector('[data-testid=sound-fx-gallery]', { timeout: 5000 }).then(() => true).catch(() => false);
+  const where = await ev(() => document.querySelector('[data-testid=sfx-where]')?.textContent ?? '');
+  await page.click('[data-testid=sfx-robo]');
+  await page.waitForFunction(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video')?.soundFx?.preset === 'robo');
+  // O Ouvir já começa sozinho: "Preparando…" e depois "■ Parar" (o pedacinho processado chegou e está tocando).
+  const listened = await page
+    .waitForFunction(() => /Parar/.test(document.querySelector('[data-testid=sfx-listen]')?.textContent ?? ''), null, { timeout: 30_000 })
+    .then(() => true)
+    .catch(() => false);
+  const tag = await ev(() => document.querySelector('[data-testid=clip-soundfx-tag]')?.textContent ?? '');
+  const tileOn = await ev(() => document.querySelector('[data-testid=sfx-robo]')?.classList.contains('on'));
+  const fxReadySfx = await page
+    .waitForFunction(() => {
+      const d = window.__diretor;
+      d.previewState.engine.ready(d.session.view);
+      return !d.previewState.engine.fxPending(d.session.view);
+    }, null, { timeout: 60_000, polling: 300 })
+    .then(() => true)
+    .catch(() => false);
+  // O pedacinho do Ouvir vem do processo principal: PCM 48 kHz estéreo, com o som do robô.
+  const sample = await ev(async (f) => {
+    const p = window.__diretor.session.project;
+    const c = p.clips.find((x) => x.kind === 'video');
+    const r = await window.diretor.audioFxSample(f, 1, 1, 'anull@efeito,afftfilt=real=hypot(re\\,im):imag=0:win_size=1024:overlap=0.75');
+    return { bytes: r?.pcm?.byteLength ?? 0, error: r?.error ?? null, fx: c.soundFx };
+  }, src);
+  await shot('efeitos-de-som-1-galeria');
+  check(
+    'Efeitos de som: o botão abre a galeria, um clique põe o Robô (força 100) no vídeo escolhido, toca uns segundos na hora, a etiqueta aparece no pedaço e o som inteiro é processado para a prévia',
+    galOpen && /pedaço/.test(where) && sample.fx?.preset === 'robo' && sample.fx?.amount === 100 && listened && /Robô/.test(tag) && tileOn && fxReadySfx && sample.bytes >= 48000 * 4 * 0.9,
+    JSON.stringify({ where, tag, listened, fxReadySfx, sample }),
+  );
+
+  // Força: arrastar e soltar em 40 grava 40 (um passo de desfazer).
+  await page.locator('[data-testid=sfx-amount]').fill('40');
+  await page.locator('[data-testid=sfx-amount]').dispatchEvent('pointerup');
+  await page.waitForFunction(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video')?.soundFx?.amount === 40, null, { timeout: 5000 }).catch(() => undefined);
+  const after40 = await vids();
+  // Trecho marcado (I em 2 s e O em 4 s): Eco só nele. O vídeo vira três pedaços e só o do meio fica com o Eco.
+  await ev(() => document.activeElement?.blur?.());
+  await ev(() => window.__diretor.playback.seek(2));
+  await page.keyboard.press('i');
+  await ev(() => window.__diretor.playback.seek(4));
+  await page.keyboard.press('o');
+  await page.waitForFunction(() => /trecho marcado/.test(document.querySelector('[data-testid=sfx-where]')?.textContent ?? ''), null, { timeout: 5000 }).catch(() => undefined);
+  await page.click('[data-testid=sfx-tab-lugares]');
+  await page.click('[data-testid=sfx-eco]');
+  await page.waitForFunction(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').length === 3, null, { timeout: 5000 }).catch(() => undefined);
+  const split = await vids();
+  await shot('efeitos-de-som-2-trecho-marcado');
+  const sum = await ev(() => document.querySelector('[data-testid=clip-soundfx-summary]')?.textContent ?? '');
+  check(
+    'Efeitos de som: a força grava ao soltar (40%); com o trecho de 2 s a 4 s marcado, o Eco entra só nele (o vídeo é dividido nas bordas) e Propriedades mostra o efeito',
+    after40[0]?.fx?.amount === 40 &&
+      split.length === 3 &&
+      split[1].start === 2 &&
+      split[1].dur === 2 &&
+      split[1].fx?.preset === 'eco' &&
+      split[0].fx?.preset === 'robo' &&
+      split[2].fx?.preset === 'robo' &&
+      /Eco/.test(sum),
+    JSON.stringify({ after40: after40[0]?.fx, split, sum }),
+  );
+
+  // Sem efeito tira do pedaço escolhido; Ctrl+Z volta; Esc fecha a galeria. Na tela Áudio, o pedaço mostra o efeito.
+  await page.click('[data-testid=sfx-none]');
+  await page.waitForFunction(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video' && c.soundFx).length === 2, null, { timeout: 5000 }).catch(() => undefined);
+  const none = await vids();
+  await ev(() => window.__diretor.session.undo());
+  const back = await vids();
+  await page.keyboard.press('Escape');
+  const closed = await page.waitForSelector('[data-testid=sound-fx-gallery]', { state: 'detached', timeout: 3000 }).then(() => true).catch(() => false);
+  await ev(() => window.__diretor.pages.set('audio'));
+  await page.waitForSelector('[data-testid=audio-page]', { timeout: 5000 }).catch(() => undefined);
+  const laneTags = await ev(() => [...document.querySelectorAll('[data-testid=voice-clip-fx]')].map((x) => x.textContent));
+  await page.click('[data-testid=audio-sound-fx]');
+  const galAudio = await page.waitForSelector('[data-testid=sound-fx-gallery]', { timeout: 5000 }).then(() => true).catch(() => false);
+  await shot('efeitos-de-som-3-tela-audio');
+  await page.keyboard.press('Escape');
+  await ev(() => window.__diretor.pages.set('editar'));
+  check(
+    'Efeitos de som: "Sem efeito" tira, Ctrl+Z volta, Esc fecha; a tela Áudio mostra o efeito em cada pedaço e tem o mesmo botão',
+    none[1].fx === null && back[1].fx?.preset === 'eco' && closed && laneTags.length === 3 && laneTags.some((t) => /Eco/.test(t)) && galAudio,
+    JSON.stringify({ none: none.map((c) => c.fx?.preset ?? null), back: back.map((c) => c.fx?.preset ?? null), laneTags, galAudio }),
+  );
+}
+
 // ---------- Velocidade do clipe (câmera lenta e acelerado) e J/K/L acelerando a prévia ----------
 // O vídeo do contador sozinho: 2× pelo painel mostra o quadro 2n do original no quadro n, na prévia e no MP4, com som
 // (esticado sem mudar o tom); 0,5× alonga; J, K e L tocam a conferida mais rápido e ao contrário.

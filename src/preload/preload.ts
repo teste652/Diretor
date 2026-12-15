@@ -230,6 +230,9 @@ const api = {
   /** O arquivo do som decodificado (PCM) de um vídeo pronto, que o motor de áudio da prévia lê. */
   audioPcmFile: (path: string, chain?: string | null): Promise<{ file: string | null; pending: boolean } | null> => ipcRenderer.invoke('audio:pcmUrl', path, chain ?? null),
   /** Respirações e pausas de um vídeo (segundos do arquivo). */
+  /** "Ouvir" um efeito de som: um pedacinho do arquivo (segundos do arquivo) pela cadeia, na hora. */
+  audioFxSample: (path: string, from: number, dur: number, chain: string): Promise<{ pcm?: Uint8Array | null; error?: string }> =>
+    ipcRenderer.invoke('audio:fxSample', path, from, dur, chain),
   audioAnalyze: (path: string): Promise<import('../core/audio/breaths').AudioAnalysis | { error: string }> => ipcRenderer.invoke('audio:analyze', path),
   /** Andamento da Voz recomendada (o som processado de cada vídeo). */
   onAudioFx: (cb: (list: { source: string; path: string; state: string }[]) => void) => {

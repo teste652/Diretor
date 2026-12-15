@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { type Clip, type Project, type Track, type MediaClip, type MediaItem, clipLabel, in3D, isProjectFps, newId, projectDuration } from '../core/model';
+import { type Clip, type Project, type Track, type MediaClip, type MediaItem, clipLabel, in3D, isMediaClip, isProjectFps, newId, projectDuration } from '../core/model';
 import { splitCaptionText, tallCaptionY } from '../core/captions';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
 import { keyframeAt, propDef } from '../core/properties';
@@ -39,6 +39,9 @@ import { shortcutsCard } from './shortcuts';
 import { TitleGallery, titleGallery } from './TitleGallery';
 import { BackgroundGallery, backgroundGallery } from './BackgroundGallery';
 import { EffectGallery, effectGallery } from './EffectGallery';
+import { SoundFxGallery } from './SoundFxGallery';
+import { hasSound, soundFxGallery } from './soundFx';
+import { soundFxLabel, soundFxName, soundFxPreset } from '../core/audio/soundFx';
 import { kfArea } from './KeyframeArea';
 import { clipWaveGain, WaveCanvas } from './Wave';
 import { useLiveVolume } from './liveVolume';
@@ -189,6 +192,50 @@ export function deleteSelectedKeyframeOrClip() {
  * Ctrl+B e o botão Dividir: divide na agulha, no quadro mais próximo, o que `splitTargets` escolhe. No "Antes",
  * volta primeiro para o "Depois" no mesmo ponto do vídeo: divide o rascunho onde a pessoa está olhando.
  */
+/** O texto do botão Efeitos de som: o nome todo, "Som" ou só o ícone, o maior que couber na barra numa linha só. */
+const SFX_LABELS = ['Efeitos de som', 'Som', ''] as const;
+
+/**
+ * Qual texto do botão Efeitos de som cabe: mede a barra com todos os botões no tamanho natural (sem encolher) e
+ * troca só o texto deste botão (a letra muda de um computador para outro, então a conta é feita na hora). Quando a
+ * barra quebra em duas linhas (janela estreita), o nome todo fica.
+ */
+function useSfxLabelTier(bar: React.RefObject<HTMLDivElement | null>, btn: React.RefObject<HTMLButtonElement | null>): number {
+  const [tier, setTier] = useState(0);
+  // Largura do botão sem o texto (bordas, folgas, ícone e o espaço até o texto), medida quando ele tem texto.
+  const bare = useRef(50);
+  useLayoutEffect(() => {
+    const tb = bar.current;
+    const b = btn.current;
+    if (!tb || !b) return;
+    const ctx = document.createElement('canvas').getContext('2d');
+    const fit = () => {
+      if (getComputedStyle(tb).flexWrap === 'wrap') return setTier(0);
+      // Tamanho natural: ninguém encolhe e o espaço vazio do meio não cresce.
+      const kids = [...tb.children] as HTMLElement[];
+      const prev = kids.map((k) => k.style.flex);
+      for (const k of kids) k.style.flex = '0 0 auto';
+      const left = tb.getBoundingClientRect().left;
+      const natural = Math.max(0, ...kids.map((k) => k.getBoundingClientRect().right - left));
+      const own = b.offsetWidth;
+      const span = b.querySelector('span');
+      if (span) bare.current = own - span.offsetWidth;
+      kids.forEach((k, i) => (k.style.flex = prev[i]));
+      if (ctx) ctx.font = getComputedStyle(b).font;
+      const width = (t: string) => (t && ctx ? bare.current + Math.ceil(ctx.measureText(t).width) : 32);
+      const room = tb.clientWidth - parseFloat(getComputedStyle(tb).paddingRight || '0') + 1;
+      const next = SFX_LABELS.findIndex((t) => natural - own + width(t) <= room);
+      setTier(next < 0 ? SFX_LABELS.length - 1 : next);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(tb);
+    for (const k of tb.children) if (k !== b) ro.observe(k);
+    return () => ro.disconnect();
+  }, [bar, btn]);
+  return tier;
+}
+
 export function splitAtPlayhead(): void {
   setCompare(false);
   const view = session.view;
@@ -241,6 +288,10 @@ export function Timeline() {
   const bgOpen = useSyncExternalStore(backgroundGallery.subscribe, backgroundGallery.get);
   const fxBtn = useRef<HTMLButtonElement>(null);
   const fxOpen = useSyncExternalStore(effectGallery.subscribe, effectGallery.get);
+  const sfxOpen = useSyncExternalStore(soundFxGallery.subscribe, soundFxGallery.get);
+  const sfxBtn = useRef<HTMLButtonElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const sfxTier = useSfxLabelTier(toolbarRef, sfxBtn);
   // Saindo da tela Editar, as galerias fecham.
   useEffect(
     () => () => {
@@ -576,7 +627,7 @@ export function Timeline() {
 
   return (
     <div className="panel timeline" ref={panelRef}>
-      <div className="tl-toolbar">
+      <div className="tl-toolbar" ref={toolbarRef}>
         <button
           className="btn ghost icon"
           title={s.activeStep ? 'Desfazer ajuste do rascunho (Ctrl+Z). Para desfazer o projeto, aceite ou descarte o rascunho.' : s.past.length ? `Desfazer: ${s.past[s.past.length - 1].label} (Ctrl+Z)` : 'Desfazer (Ctrl+Z)'}
@@ -638,6 +689,18 @@ export function Timeline() {
           {Icon.fx} Efeitos
         </button>
         <EffectGallery anchor={fxBtn} />
+        <button
+          ref={sfxBtn}
+          className={`btn ${sfxOpen ? 'on' : ''} ${SFX_LABELS[sfxTier] ? '' : 'icon'}`}
+          title="Efeitos de som no pedaço escolhido: eco, robô, esquilo, voz grave, telefone, distorcido..."
+          aria-label="Efeitos de som"
+          onClick={() => soundFxGallery.toggle()}
+          data-testid="add-sound-fx"
+        >
+          {Icon.soundFx}
+          {SFX_LABELS[sfxTier] && <span>{SFX_LABELS[sfxTier]}</span>}
+        </button>
+        <SoundFxGallery anchor={sfxBtn} />
         <span style={{ flex: 1 }} />
         {s.activeStep && (
           <span className="hint" title="Ctrl+Z desfaz só os seus ajustes no rascunho. Para desfazer o projeto, aceite ou descarte o rascunho.">
@@ -1041,6 +1104,11 @@ const ClipBlock = memo(function ClipBlock(props: {
               {speedLabel(speedOf(c))}
             </i>
           )}
+          {isMediaClip(c) && c.soundFx && (
+            <i className="d3 sfx-tag" title={`Efeito de som: ${soundFxLabel(c.soundFx)} (botão Efeitos de som para trocar)`} data-testid="clip-soundfx-tag">
+              {soundFxPreset(c.soundFx.preset)?.icon} {soundFxName(c.soundFx.preset)}
+            </i>
+          )}
           {label}
         </span>
         <div className="handle r" onPointerDown={(e) => props.onDown(c.id, 'trimR', e)} />
@@ -1244,6 +1312,7 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
           () => setVideosFront(c.id, !c.front),
           'clip-menu-front',
         )}
+      {hasSound(session.view, c) && item(c.soundFx ? 'Trocar o efeito de som…' : 'Efeito de som…', '', () => soundFxGallery.set(true), 'clip-menu-soundfx')}
       {Object.values(c.props).some((ap) => ap.keyframes.length) && item('Ver os pontos de animação', 'Alt+K', () => kfArea.set(true), 'clip-menu-keys')}
       <hr />
       {item('Apagar', 'Delete', deleteSelectedKeyframeOrClip, 'clip-menu-delete')}
