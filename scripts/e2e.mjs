@@ -7111,14 +7111,23 @@ dropIfOk(pedacos, pedOk);
   const ctxF = await tool('get_context');
   const sbF = await tool('propose_storyboard', { title: 'Logo com glitch', scenes: foraScenes, baseRevision: ctxF.revision, steps: foraSteps(90) });
   const shotsF = await foraShots();
-  const routeF = await ev(() => ({
-    on: document.querySelector('[data-testid=ai-route-outside]')?.classList.contains('on') ?? null,
-    placeholder: document.querySelector('[data-testid=ai-input]')?.getAttribute('placeholder'),
-  }));
+  const routeNow = () =>
+    ev(() => ({
+      route: document.querySelector('[data-testid=ai-route]')?.dataset.route ?? null,
+      label: document.querySelector('[data-testid=ai-route]')?.textContent ?? '',
+      placeholder: document.querySelector('[data-testid=ai-input]')?.getAttribute('placeholder'),
+      saved: JSON.parse(localStorage.getItem('diretor.chat.fora') ?? 'null')?.route ?? null,
+    }));
+  // O chat nunca troca sozinho para o Claude de fora: o botão no canto da caixa diz para quem vai, e um clique troca.
+  const routeF0 = await routeNow();
+  await page.click('[data-testid=ai-route]');
+  const routeF = await routeNow();
   check(
-    'Claude de fora: os prints dele aparecem na aba Claude, a resposta ensina a esperar a decisão por get_user_messages e o chat passa a falar com ele',
-    sbF.status === 'shown' && /get_user_messages/.test(sbF.next ?? '') && !/colar/.test(sbF.next ?? '') && shotsF && routeF.on === true && /Claude de fora/.test(routeF.placeholder ?? ''),
-    JSON.stringify({ status: sbF.status, next: sbF.next, shotsF, routeF }),
+    'Claude de fora: os prints dele aparecem na aba Claude e a resposta ensina a esperar a decisão por get_user_messages; o chat continua no Claude Diretor até a pessoa clicar em Claude Desktop (e o Diretor lembra)',
+    sbF.status === 'shown' && /get_user_messages/.test(sbF.next ?? '') && !/colar/.test(sbF.next ?? '') && shotsF &&
+      routeF0.route === 'here' && /Claude Diretor/.test(routeF0.label) && /^Peça ao Claude/.test(routeF0.placeholder ?? '') &&
+      routeF.route === 'outside' && /Claude Desktop/.test(routeF.label) && /Claude Desktop/.test(routeF.placeholder ?? '') && routeF.saved === 'outside',
+    JSON.stringify({ status: sbF.status, next: sbF.next, shotsF, routeF0, routeF }),
   );
 
   // O ajuste embaixo do print 2: vai para a caixa do Claude de fora (nada de "cole no Claude Desktop"), e o cartão fica.
@@ -7141,7 +7150,7 @@ dropIfOk(pedacos, pedOk);
   const stateF = await tool('get_proposal', { proposalId: sbF.id });
   check(
     'Claude de fora: "Refazer o print com o ajuste" manda o pedido completo para ele (uma vez só), o Claude do Diretor fica quieto e a conversa mostra quando ele leu',
-    sentF.sent === 'no' && sentF.card && /^Ajustar o print: 2\. menos glitch/.test(sentF.bubble) && sentF.read === 'no' && !/Claude Desktop|copiad/.test(sentF.toast) &&
+    sentF.sent === 'no' && sentF.card && /^Ajustar o print: 2\. menos glitch/.test(sentF.bubble) && sentF.read === 'no' && !/cole no|copiad/.test(sentF.toast) &&
       inboxF.messages?.length === 1 && inboxF.messages[0].kind === 'prints_adjust' && inboxF.messages[0].storyboardId === sbF.id &&
       inboxF.messages[0].text.startsWith(`Ajuste os prints do roteiro (${sbF.id})`) && inboxF.messages[0].text.includes('2. 0:02,2 · Passagem pelo glitch: menos glitch, está muito forte') &&
       readF && againF.messages?.length === 0 && iaCalls().length === iaBeforeFora &&
@@ -7202,12 +7211,12 @@ dropIfOk(pedacos, pedOk);
   await page.waitForTimeout(300);
   await shot('claude-de-fora-2-conversa');
 
-  // "Claude do Diretor": as mensagens voltam para o Claude que roda dentro do Diretor.
-  await page.click('[data-testid=ai-route-here]');
-  const hereF = await ev(() => document.querySelector('[data-testid=ai-input]')?.getAttribute('placeholder'));
+  // Outro clique no canto: as mensagens voltam para o Claude que roda dentro do Diretor (e fica guardado).
+  await page.click('[data-testid=ai-route]');
+  const hereF = await routeNow();
   check(
-    'Claude de fora: a conversa mostra o que foi para ele e que ele leu; "Claude do Diretor" volta as mensagens para o Claude daqui',
-    feedF.length === 3 && feedF.every((r) => r === 'yes') && /^Peça ao Claude/.test(hereF ?? ''),
+    'Claude de fora: a conversa mostra o que foi para ele e que ele leu; outro clique volta as mensagens para o Claude Diretor',
+    feedF.length === 3 && feedF.every((r) => r === 'yes') && hereF.route === 'here' && /^Peça ao Claude/.test(hereF.placeholder ?? '') && hereF.saved === 'here',
     JSON.stringify({ feedF, hereF }),
   );
   await ev(({ project, path, dirty }) => {

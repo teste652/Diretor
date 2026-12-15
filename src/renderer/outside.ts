@@ -3,26 +3,27 @@
 import { useSyncExternalStore } from 'react';
 import { type OutsideEvent, OutsideInbox, type OutsideKind } from '../core/outsideInbox';
 import { chat } from './chat';
-import { session } from './store';
-import { storyboards } from './storyboards';
 
 const KEY = 'diretor.chat.fora';
-/** Um roteiro do Claude de fora aprovado há menos que isso ainda é o trabalho em andamento com ele. */
-const RECENT_MS = 2 * 60 * 60 * 1000;
+type Route = 'here' | 'outside';
 
-function load(): unknown {
+function load(): { inbox?: unknown; route?: unknown } | null {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? 'null')?.inbox;
+    return JSON.parse(localStorage.getItem(KEY) ?? 'null');
   } catch {
     return null;
   }
 }
+const saved = load();
 /** Guardada: o Diretor reinicia sozinho ao se atualizar, e o que a pessoa mandou não pode se perder. */
-const inbox = new OutsideInbox(load());
+const inbox = new OutsideInbox(saved?.inbox);
 
 const state = {
-  /** Escolha da pessoa nesta sessão: sem escolha, as mensagens vão para quem fez o que está na tela. */
-  route: 'auto' as 'auto' | 'here' | 'outside',
+  /**
+   * Para quem vão as mensagens do chat (aba Claude): a pessoa escolhe e o Diretor lembra (também depois de
+   * atualizar). Nunca troca sozinho: começa no Claude do Diretor.
+   */
+  route: (saved?.route === 'outside' ? 'outside' : 'here') as Route,
   /** Esperas abertas do Claude de fora agora (ele está ouvindo). */
   listening: 0,
   /** Propostas que o Claude de fora fez (ou que nasceram de um roteiro dele): Aceitar e Descartar avisam a ele. */
@@ -35,7 +36,7 @@ function changed(persist = true): void {
   state.version++;
   if (persist)
     try {
-      localStorage.setItem(KEY, JSON.stringify({ inbox: inbox.toJSON() }));
+      localStorage.setItem(KEY, JSON.stringify({ inbox: inbox.toJSON(), route: state.route }));
     } catch {
       /* sem armazenamento */
     }
@@ -54,24 +55,11 @@ export const outside = {
     state.listening = Math.max(0, state.listening + delta);
     changed(false);
   },
-  /**
-   * O que está na tela da aba Claude é do Claude de fora: o roteiro dele (esperando ou aprovado há pouco) ou um
-   * rascunho dele. Ou ele está esperando a pessoa agora mesmo.
-   */
-  onScreen(now = Date.now()): boolean {
-    if (state.listening > 0) return true;
-    const sb = storyboards.forTab('claude');
-    if (sb && !sb.owner && (sb.status === 'pending' || (sb.status === 'approved' && now - (sb.approvedAt ?? sb.createdAt) < RECENT_MS))) return true;
-    const p = session.openProposal;
-    return !!p && state.proposals.has(p.id) && (p.status === 'active' || p.status === 'stale');
-  },
-  /** As mensagens do chat (aba Claude) vão para o Claude de fora? */
-  goesOutside(now = Date.now()): boolean {
-    return state.route === 'outside' || (state.route === 'auto' && outside.onScreen(now));
-  },
-  setRoute(route: 'here' | 'outside'): void {
+  /** As mensagens do chat (aba Claude) vão para o Claude de fora? Só quando a pessoa escolheu ele. */
+  goesOutside: (): boolean => state.route === 'outside',
+  setRoute(route: Route): void {
     state.route = route;
-    changed(false);
+    changed();
   },
   markProposal(id: string): void {
     state.proposals.add(id);
