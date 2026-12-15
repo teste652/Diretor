@@ -1,6 +1,6 @@
 // Caixa de entrada do Claude de fora: o Claude Desktop ou o Claude Code rodando no computador, ligados ao
 // Diretor pelo conector (MCP). Ele não roda dentro do Diretor, então o que a pessoa faz aqui para ele
-// (ajuste escrito embaixo de um print, Aprovar e montar, Pedir outro roteiro, Aceitar, mensagem no chat)
+// (ajuste escrito embaixo de um print ou de uma parte do rascunho, Aprovar e montar, Pedir outro roteiro, Aceitar, mensagem no chat)
 // fica guardado nesta caixa até ele ler: pela ferramenta get_user_messages, ou junto das respostas de
 // get_context e get_proposal. Cada mensagem chega uma vez só, com o texto completo do pedido.
 
@@ -13,7 +13,8 @@ export type OutsideKind =
   | 'storyboard_discarded'
   | 'proposal_accepted'
   | 'proposal_discarded'
-  | 'proposal_redo';
+  | 'proposal_redo'
+  | 'proposal_adjust';
 
 export interface OutsideEvent {
   id: number;

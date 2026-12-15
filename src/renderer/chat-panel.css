@@ -226,3 +226,22 @@
 @media (prefers-reduced-motion: reduce) {
   .flow-guide, .flow-guide.you .flow-icon svg, .chat-options-menu, .flow-spin { animation: none; }
 }
+
+/* Ver as partes (rascunho e roteiro montado): o vídeo da parte tocando grande, com o ajuste embaixo. */
+.part-view figure { max-width: 92vw; min-width: min(560px, 92vw); align-items: center; }
+.part-view figcaption, .part-view .part-note { align-self: stretch; }
+.part-screen { position: relative; width: min(1100px, 92vw, calc((92vh - 100px) * var(--ar))); background: #000; border-radius: 8px; overflow: hidden; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); cursor: pointer; }
+.part-screen video, .part-screen canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+.part-paused { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; opacity: 0.85; pointer-events: none; }
+.part-paused svg { width: 56px; height: 56px; filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.6)); }
+.part-note { font-size: 13px; }
+.part-note.asked, .sb-zoom-note.asked { border-color: var(--warn); }
+.sb-zoom-note { font-size: 13px; }
+
+/* O ajuste escrito numa parte do rascunho, embaixo do nome dela. */
+.step-wrap { display: flex; flex-direction: column; }
+.step-note { margin: 0 8px 2px 22px; font-size: 11.5px; color: var(--warn); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-parts-asks { list-style: none; margin: 6px 0 0; padding: 0; font-size: 11.5px; color: var(--warn); }
+.sb-parts-asks li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-frame.asked { outline: 2px solid var(--warn); outline-offset: -2px; }
+.segment-write { margin: 4px 0 0; color: var(--muted); font-size: 11.5px; }

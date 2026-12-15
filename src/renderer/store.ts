@@ -127,9 +127,60 @@ export function useCompare(): boolean {
   return useSyncExternalStore(compare.subscribe, compare.get);
 }
 
-/** O que a prévia mostra: no "Antes", o projeto gravado (só com rascunho que corta ou empurra); senão, a view. */
+// Uma etapa do rascunho que ainda está na fila, aberta no cartão: só a prévia a mostra (a linha do tempo continua no
+// rascunho aberto). Vale enquanto a view for a mesma de quando abriu: qualquer mudança no projeto ou na proposta tira.
+export interface Peek {
+  project: Project;
+  /** A view em que a prévia da etapa foi montada. */
+  base: Project;
+  stepId: string;
+  label: string;
+}
+let peekState: Peek | null = null;
+const peekListeners = new Set<() => void>();
+
+export const peek = {
+  get: (): Peek | null => (peekState && peekState.base === session.view ? peekState : null),
+  set(next: Peek | null) {
+    if (next === peekState) return;
+    peekState = next;
+    for (const fn of peekListeners) fn();
+  },
+  subscribe(fn: () => void) {
+    peekListeners.add(fn);
+    return () => peekListeners.delete(fn);
+  },
+};
+
+export function usePeek(): Peek | null {
+  return useSyncExternalStore(peek.subscribe, peek.get);
+}
+
+session.subscribe(() => {
+  if (peekState && peekState.base !== session.view) peek.set(null);
+});
+
+/** O que a prévia mostra: a etapa da fila aberta no cartão; no "Antes", o projeto gravado (só com rascunho que corta ou empurra); senão, a view. */
 export function shownProject(): Project {
+  const pk = peek.get();
+  if (pk) return pk.project;
   return compare.get() && session.draftInfo.ripple ? session.project : session.view;
+}
+
+let stretchTimer = 0;
+/** Toca um trecho na prévia e para no fim dele (ou quando a pessoa pausa ou leva a agulha para outro lugar). */
+export function playStretch(start: number, end: number): void {
+  window.clearInterval(stretchTimer);
+  playback.set({ playing: false });
+  playback.seek(start);
+  playback.set({ playing: true });
+  const epoch = playback.epoch();
+  stretchTimer = window.setInterval(() => {
+    const st = playback.get();
+    if (st.playing && st.time < end && playback.epoch() === epoch) return;
+    window.clearInterval(stretchTimer);
+    if (st.playing && playback.epoch() === epoch) playback.set({ playing: false });
+  }, 40);
 }
 
 /** Tempo da agulha na view: no "Antes" de um rascunho que corta, a agulha está no projeto gravado. */

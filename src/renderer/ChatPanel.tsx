@@ -4,12 +4,15 @@ import { appliedSince, type Flow, type FlowView, flowSteps, flowView, scrollForC
 import { allStyles, parseLibrary, removeStyle, rulesFor, saveStyle, type StyleLibrary, toggleStyle } from '../core/styleLibrary';
 import { describeOp } from '../core/operations';
 import type { Proposal } from '../core/session';
+import { type Project, projectDuration } from '../core/model';
+import { peekProject, stepsChangePrompt, stepWhere } from '../core/stepChange';
+import { PartViewer, type ViewerPart } from './PartViewer';
 import { bridgeStats } from './bridgeClient';
 import { chosenModelLabel, codexOptions, EFFORTS, type Effort, MODELS, type ModelOption, modelLabel } from '../shared/aiModels';
 import { AI_APP, AI_LABEL, type AiKind, chat, type ChatImage, readImage, useChat } from './chat';
-import { playback, session, useSession } from './store';
-import { stepFocus } from '../core/stepFocus';
-import type { ProposalStep } from '../core/session';
+import { playback, session, useMarks, useSession } from './store';
+import { markedRange } from './timelineLogic';
+import { fmtClock } from '../core/storyboard';
 import { COPIED, connectOutcome, type ClaudeStatus, keepOutcome, type Outcome, quitHint, setupMessage, setupView } from './claudeSetupText';
 import { Icon, showToast } from './ui';
 import { useVoice, voice } from './voice';
@@ -33,6 +36,8 @@ export function ChatPanel() {
   const [loadingImages, setLoadingImages] = useState(0);
   // Com um trecho marcado na linha do tempo, o que a pessoa escreve vale só para ele (dá para desligar).
   const [scoped, setScoped] = useState(true);
+  // O trecho marcado (clique num trecho do roteiro, I e O): a caixa diz que o que for escrito vale só para ele.
+  const seg = markedRange(useMarks());
   const sbs = useStoryboards();
   const out = useOutside();
   // Pedido de criar um vídeo com lacunas: o resumo aparece antes de ir para a IA.
@@ -458,7 +463,7 @@ export function ChatPanel() {
 
         <StoryboardCard kind={tab} />
 
-        {p && <ProposalCard key={p.id} p={p} />}
+        {p && <ProposalCard key={p.id} p={p} kind={tab} />}
 
       </div>
 
@@ -496,7 +501,17 @@ export function ChatPanel() {
           ref={boxRef}
           rows={2}
           data-testid="ai-input"
-          placeholder={toOutside ? 'Mensagem para o Claude de fora…' : running ? `Nota para o ${AI_LABEL[tab]} (ele lê enquanto trabalha)…` : `Peça ao ${AI_LABEL[tab]}…`}
+          placeholder={
+            toOutside
+              ? seg && scoped
+                ? `Como você quer o trecho ${fmtClock(seg[0])}–${fmtClock(seg[1])}? (vai para o Claude de fora)`
+                : 'Mensagem para o Claude de fora…'
+              : running
+                ? `Nota para o ${AI_LABEL[tab]} (ele lê enquanto trabalha)…`
+                : seg && scoped
+                  ? `Como você quer o trecho ${fmtClock(seg[0])}–${fmtClock(seg[1])}? Escreva do seu jeito…`
+                  : `Peça ao ${AI_LABEL[tab]}…`
+          }
           value={text}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
@@ -1294,31 +1309,58 @@ function fmtStepTime(t: number): string {
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 }
 
-/**
- * Clicar numa etapa da proposta leva a prévia ao trecho dela (um pouco antes, para ver a mudança chegando)
- * e escolhe os clipes que ela mexe na linha do tempo. A etapa em rascunho já aparece aplicada na prévia.
- */
-export function showStep(st: ProposalStep): void {
-  const view = session.view;
-  const where = stepFocus(st.ops.length ? st.ops : st.requested, view, session.project);
-  if (!where) return;
-  const fps = view.settings.fps;
-  const lead = where.end - where.start > 1 ? 0 : Math.min(0.5, where.start);
-  playback.set({ playing: false });
-  playback.seek(Math.round((where.start - lead) * fps) / fps);
-  if (where.clipIds.length) session.setSelection({ clipIds: where.clipIds });
+/** Os ajustes escritos nas partes de cada rascunho (por etapa): ficam enquanto o Diretor estiver aberto. */
+const stepNotes = new Map<string, Record<string, string>>();
+
+/** As partes do rascunho que dá para ver tocando: cada etapa no trecho dela (a da fila, como fica quando entrar). */
+function proposalParts(p: Proposal, view: Project, saved: Project): ViewerPart[] {
+  const parts: ViewerPart[] = [];
+  p.steps.forEach((st, i) => {
+    if (st.status === 'discarded' || st.status === 'invalid') return;
+    const shown = st.status === 'waiting' ? peekProject(view, p, i) : view;
+    if (!shown) return;
+    const where = stepWhere(st, shown, saved);
+    const dur = projectDuration(shown);
+    // Sem trecho certo (ex.: a cor do vídeo todo): o vídeo inteiro.
+    const start = where ? where.start : 0;
+    const end = where ? Math.max(where.end, Math.min(start + 0.5, dur)) : dur;
+    if (!(dur > 0)) return;
+    parts.push({
+      id: st.id,
+      title: `${i + 1}. ${st.label}`,
+      start,
+      end: Math.min(end, dur),
+      hint: st.status === 'waiting' ? 'ainda na fila: é como fica quando entrar' : st.status === 'accepted' ? 'já aceita' : where ? undefined : 'vale para o vídeo todo',
+      peek: st.status === 'waiting' ? { project: shown, base: view, stepId: st.id, label: st.label } : null,
+      clipIds: st.status === 'waiting' ? [] : (where?.clipIds ?? []),
+    });
+  });
+  return parts;
 }
 
-function ProposalCard({ p }: { p: Proposal }) {
+function ProposalCard({ p, kind }: { p: Proposal; kind: AiKind }) {
   const s = useSession();
   const step = p.steps[p.current];
   const stale = p.status === 'stale';
   // Trava curta quando a etapa muda: um clique duplo em Aceitar não decide a próxima etapa sem você vê-la.
   const [locked, setLocked] = useState(false);
   const [sentToChat, setSentToChat] = useState(false);
+  // A parte aberta em tela grande (o vídeo dela tocando) e os ajustes escritos embaixo de cada uma.
+  const [viewing, setViewing] = useState<string | null>(null);
+  const [notes, setNotesState] = useState<Record<string, string>>(() => stepNotes.get(p.id) ?? {});
+  const setNotes = (next: Record<string, string>) => {
+    stepNotes.set(p.id, next);
+    setNotesState(next);
+  };
+  const view = s.view;
+  const saved = s.project;
+  const parts = useMemo(() => (stale ? [] : proposalParts(p, view, saved)), [p, p.version, view, saved, stale]);
+  const asks = p.steps.map((st, index) => ({ st, index, ask: (notes[st.id] ?? '').trim() })).filter((a) => a.ask && parts.some((x) => x.id === a.st.id));
   // Proposta feita no chat do Diretor: "Refazer" já pede ao mesmo assistente (se ele não estiver ocupado).
   // Feita pelo Claude Desktop: só registra o pedido, e ele recebe na próxima consulta.
   const fromOutside = outside.owns(p.id);
+  const owner = chat.ownerOf(p.id) ?? kind;
+  const busy = !fromOutside && chat.running(owner);
   const redo = async () => {
     s.requestRedo(p.id);
     if (fromOutside) {
@@ -1339,11 +1381,36 @@ function ProposalCard({ p }: { p: Proposal }) {
         { proposalId: p.id },
       );
   };
+  // As partes com ajuste escrito vão para a IA num pedido só: ela manda o rascunho de novo, mudando só elas.
+  const adjust = async () => {
+    if (!asks.length) return;
+    if (s.draftEdits > 0) return showToast('Você ajustou este rascunho à mão: aceite ou descarte esse ajuste antes de pedir para a IA refazer as partes.', true);
+    const prompt = stepsChangePrompt(
+      p,
+      asks.map((a) => {
+        const part = parts.find((x) => x.id === a.st.id);
+        return { index: a.index, ask: a.ask, where: part ? { start: part.start, end: part.end } : null };
+      }),
+    );
+    const shown = `Ajustar ${asks.length === 1 ? 'a parte' : `${asks.length} partes`} do rascunho: ${asks.map((a) => `${a.index + 1}. ${a.ask}`).join(' · ')}`;
+    const toOutside = fromOutside || (!chat.ownerOf(p.id) && kind === 'claude' && outside.goesOutside());
+    if (toOutside) {
+      outside.tell('proposal_adjust', prompt, { proposalId: p.id }, shown);
+      return setNotes({});
+    }
+    if (!chat.get().cli[owner]) return showToast(`Instale o ${AI_APP[owner]} primeiro.`, true);
+    if (busy) return showToast(`Espere o ${AI_LABEL[owner]} terminar a resposta.`);
+    if (await chat.send(owner, prompt, [], shown)) setNotes({});
+  };
   useEffect(() => {
     setLocked(true);
     const t = setTimeout(() => setLocked(false), 500);
     return () => clearTimeout(t);
   }, [p.id, step?.id, p.status]);
+  // A parte aberta sumiu (aceita e descartada, rascunho refeito): fecha a tela grande.
+  useEffect(() => {
+    if (viewing && !parts.some((x) => x.id === viewing)) setViewing(null);
+  }, [viewing, parts]);
   return (
     <div className={`card ${stale ? 'stale' : 'draft'}`} data-testid="proposal-card" data-flow-target="proposal">
       <div className="row">
@@ -1356,31 +1423,66 @@ function ProposalCard({ p }: { p: Proposal }) {
       <h3>{p.title}</h3>
       {p.summary && <p>{p.summary}</p>}
       {stale && <p style={{ color: 'var(--warn)' }}>{p.staleReason}</p>}
+      {!stale && parts.length > 0 && <p className="hint">Clique numa parte para ver ela tocando e escrever o ajuste.</p>}
       <div className="steps">
         {p.steps.map((st, i) => {
-          const where = st.status === 'discarded' || st.status === 'invalid' ? null : stepFocus(st.ops.length ? st.ops : st.requested, s.view, s.project);
+          const part = parts.find((x) => x.id === st.id);
+          const note = (notes[st.id] ?? '').trim();
           return (
-            <button
-              type="button"
-              key={st.id}
-              className={`step ${st.status === 'draft' && !stale ? 'draft' : ''} ${where ? 'focusable' : ''}`}
-              title={`${st.requested.map(describeOp).join(' · ')}${where ? '\nClique para ver este trecho na prévia.' : ''}`}
-              disabled={!where}
-              onClick={() => showStep(st)}
-              data-testid="proposal-step"
-            >
-              <span>
-                {i + 1}. {st.label}
-                {st.manualOps.length > 0 && ' (ajustada)'}
-              </span>
-              <span className="st">
-                {where && <span className="step-time">{fmtStepTime(where.start)}</span>}
-                {STEP_LABEL[st.status]}
-              </span>
-            </button>
+            <div key={st.id} className="step-wrap">
+              <button
+                type="button"
+                className={`step ${st.status === 'draft' && !stale ? 'draft' : ''} ${part ? 'focusable' : ''}`}
+                title={`${st.requested.map(describeOp).join(' · ')}${part ? '\nClique para ver esta parte tocando e escrever o ajuste.' : ''}`}
+                disabled={!part}
+                onClick={() => setViewing(st.id)}
+                data-testid="proposal-step"
+              >
+                <span>
+                  {i + 1}. {st.label}
+                  {st.manualOps.length > 0 && ' (ajustada)'}
+                </span>
+                <span className="st">
+                  {part && <span className="step-time">{fmtStepTime(part.start)}</span>}
+                  {STEP_LABEL[st.status]}
+                </span>
+              </button>
+              {note && part && (
+                <p className="step-note" title={note} data-testid="step-note">
+                  ✎ {note}
+                </p>
+              )}
+            </div>
           );
         })}
       </div>
+      {viewing && (
+        <PartViewer
+          parts={parts}
+          id={viewing}
+          ratio={s.view.settings.width / s.view.settings.height}
+          label="Parte"
+          placeholder="Não é isso? Escreva o ajuste desta parte"
+          note={(id) => notes[id] ?? ''}
+          onNote={(id, text) => setNotes({ ...notes, [id]: text })}
+          onPick={(id) => {
+            // Ao fechar, a agulha fica no começo da parte e os clipes dela ficam escolhidos (para ajustar à mão).
+            const last = id === null ? parts.find((x) => x.id === viewing) : undefined;
+            setViewing(id);
+            if (!last) return;
+            playback.set({ playing: false });
+            playback.seek(last.start);
+            if (last.clipIds?.length) session.setSelection({ clipIds: last.clipIds });
+          }}
+        />
+      )}
+      {!stale && asks.length > 0 && (
+        <div className="row card-actions">
+          <button className="btn primary next-action" onClick={() => void adjust()} disabled={busy} title="A IA refaz só as partes em que você escreveu um ajuste e manda o rascunho de novo" data-testid="steps-adjust">
+            Refazer {asks.length === 1 ? 'a parte' : `as ${asks.length} partes`} com o ajuste {Icon.next}
+          </button>
+        </div>
+      )}
       {stale ? (
         <div className="row decision">
           <button className="btn primary next-action" disabled={p.redoRequested || locked} onClick={() => void redo()}>
@@ -1395,7 +1497,7 @@ function ProposalCard({ p }: { p: Proposal }) {
       ) : (
         step?.status === 'draft' && (
           <div className="decision">
-            <button className="btn primary lg next-action" disabled={locked} onClick={() => decide(true)} data-testid="accept">
+            <button className={`btn lg ${asks.length ? '' : 'primary next-action'}`} disabled={locked} onClick={() => decide(true)} data-testid="accept">
               Aceitar
             </button>
             <button

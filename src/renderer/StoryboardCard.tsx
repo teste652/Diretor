@@ -28,6 +28,7 @@ import {
   SEGMENT_INTENTS,
   segmentDisplay,
   segmentPrompt,
+  segmentsPrompt,
   setSceneDuration,
   storyDuration,
   type Storyboard,
@@ -36,6 +37,9 @@ import {
 } from '../core/storyboard';
 import { type Project, projectDuration } from '../core/model';
 import type { ProposeInput } from '../core/session';
+import { openDraftNote } from '../core/stepChange';
+import { PartViewer, type ViewerPart } from './PartViewer';
+import { isTextEntry } from './timelineLogic';
 import { AI_APP, AI_LABEL, type AiKind, chat } from './chat';
 import { renderStill } from './frameImage';
 import { marks, playback, session, useMarks, useSession } from './store';
@@ -168,16 +172,16 @@ export function StoryboardCard({ kind }: { kind: AiKind }) {
   return sb.status === 'pending' ? <PendingBoard key={sb.id} sb={sb} kind={kind} /> : <ApprovedBoard key={sb.id} sb={sb} kind={kind} />;
 }
 
-function Strip({ sb, scenes, live, open, onOpen, warnings }: { sb: Storyboard; scenes: StoryScene[]; live: boolean; open: string | null; onOpen: (sc: StoryScene) => void; warnings: Record<string, string> }) {
+function Strip({ sb, scenes, live, open, onOpen, warnings, asked }: { sb: Storyboard; scenes: StoryScene[]; live: boolean; open: string | null; onOpen: (sc: StoryScene) => void; warnings: Record<string, string>; asked?: Set<string> }) {
   return (
     <div className="sb-strip" data-testid="sb-strip">
       {scenes.map((sc, i) => (
         <button
           type="button"
           key={sc.id}
-          className={`sb-frame ${open === sc.id ? 'on' : ''} ${warnings[sc.id] ? 'warn' : ''}`}
+          className={`sb-frame ${open === sc.id ? 'on' : ''} ${warnings[sc.id] ? 'warn' : ''} ${asked?.has(sc.id) ? 'asked' : ''}`}
           style={{ flexGrow: Math.max(0.2, sc.end - sc.start) }}
-          title={`${fmtClock(sc.start)}–${fmtClock(sc.end)} · ${sc.title}${sc.what ? `\n${sc.what}` : ''}${warnings[sc.id] ? `\n⚠ ${warnings[sc.id]}` : ''}${live ? '\nClique para ajustar só este trecho.' : ''}`}
+          title={`${fmtClock(sc.start)}–${fmtClock(sc.end)} · ${sc.title}${sc.what ? `\n${sc.what}` : ''}${warnings[sc.id] ? `\n⚠ ${warnings[sc.id]}` : ''}${live ? '\nClique para ver este trecho tocando e escrever o ajuste.' : ''}${sc.note?.trim() && live ? `\n✎ ${sc.note.trim()}` : ''}`}
           onClick={() => onOpen(sc)}
           data-testid="sb-frame"
         >
@@ -190,14 +194,18 @@ function Strip({ sb, scenes, live, open, onOpen, warnings }: { sb: Storyboard; s
 }
 
 /** O print de um momento, grande: abre por cima de tudo; ← → passam de um momento para outro. */
-function ShotZoom({ sb, scenes, id, onPick }: { sb: Storyboard; scenes: StoryScene[]; id: string; onPick: (id: string | null) => void }) {
+function ShotZoom({ sb, scenes, id, onPick, onNote }: { sb: Storyboard; scenes: StoryScene[]; id: string; onPick: (id: string | null) => void; onNote: (id: string, text: string) => void }) {
   const i = Math.max(0, scenes.findIndex((s) => s.id === id));
   const sc = scenes[i];
   const src = sc ? storyboards.shot(sb.id, sc.id) : undefined;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onPick(null);
-      else if (e.key === 'ArrowLeft' && i > 0) onPick(scenes[i - 1].id);
+      // Escrevendo o ajuste: as setas andam no texto (Enter guarda e vai para o próximo print).
+      else if (isTextEntry(e.target as HTMLElement | null)) {
+        if (e.key !== 'Enter' || !(e.target as HTMLElement).classList.contains('sb-zoom-note')) return;
+        onPick(i < scenes.length - 1 ? scenes[i + 1].id : null);
+      } else if (e.key === 'ArrowLeft' && i > 0) onPick(scenes[i - 1].id);
       else if (e.key === 'ArrowRight' && i < scenes.length - 1) onPick(scenes[i + 1].id);
       else return;
       e.preventDefault();
@@ -230,6 +238,14 @@ function ShotZoom({ sb, scenes, id, onPick }: { sb: Storyboard; scenes: StorySce
             Fechar
           </button>
         </figcaption>
+        <input
+          className={`input sb-zoom-note ${sc.note?.trim() ? 'asked' : ''}`}
+          placeholder="Não é isso? Escreva o ajuste deste momento"
+          value={sc.note ?? ''}
+          onChange={(e) => onNote(sc.id, e.target.value)}
+          title="Enter guarda e passa para o próximo print"
+          data-testid="sb-zoom-note"
+        />
       </figure>
     </div>,
     document.body,
@@ -472,7 +488,7 @@ function PendingBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
             </p>
           )}
           <Moments sb={sb} scenes={scenes} open={open} onOpen={setOpen} onZoom={setZoom} edit={edit} warnings={warnings} />
-          {zoom && <ShotZoom sb={sb} scenes={scenes} id={zoom} onPick={setZoom} />}
+          {zoom && <ShotZoom sb={sb} scenes={scenes} id={zoom} onPick={setZoom} onNote={(id, text) => edit(updateScene(scenes, id, { note: text }))} />}
         </>
       ) : (
         <>
@@ -531,15 +547,50 @@ function SentNote({ sent }: { sent: NonNullable<Storyboard['sent']> }) {
   );
 }
 
+/** Os trechos do roteiro no vídeo montado, para ver tocando (só os que existem na linha do tempo). */
+function boardParts(scenes: StoryScene[], total: number): ViewerPart[] {
+  return scenes
+    .map((sc, i) => ({ id: sc.id, title: `${i + 1}. ${sc.title}`, start: sc.start, end: Math.min(sc.end, total) }))
+    .filter((pt) => pt.start < total - 0.05);
+}
+
 function ApprovedBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
   const s = useSession();
   const range = markedRange(useMarks());
   const [collapsed, setCollapsed] = useState(false);
+  const [viewing, setViewing] = useState<string | null>(null);
   const owner = sb.owner ?? kind;
   const building = chat.running(owner);
   // O vídeo de verdade nos quadros só no projeto em que o roteiro foi feito.
   const live = !building && s.project.clips.length > 0 && (!sb.projectId || sb.projectId === s.project.id);
   const open = range ? (sceneForRange(sb, range.start, range.end)?.id ?? null) : null;
+  const parts = live ? boardParts(sb.scenes, projectDuration(s.view)) : [];
+  // O ajuste escrito embaixo de cada trecho (na tela grande) fica no próprio roteiro, como o dos prints.
+  const asks = parts.map((pt) => ({ pt, sc: sb.scenes.find((x) => x.id === pt.id)! })).filter((a) => a.sc.note?.trim());
+  const toOutside = !sb.owner || (owner === 'claude' && outside.goesOutside());
+  const busy = !toOutside && chat.running(owner);
+  const setNote = (id: string, text: string) => storyboards.update(sb.id, { scenes: updateScene(sb.scenes, id, { note: text }) });
+  const pick = (id: string | null) => {
+    setViewing(id);
+    // O trecho à vista fica marcado na linha do tempo (os pedidos rápidos e a caixa do chat valem para ele).
+    const pt = parts.find((x) => x.id === id);
+    if (pt) marks.set({ in: pt.start, out: pt.end });
+  };
+  const adjust = async () => {
+    if (!asks.length) return;
+    const base = segmentsPrompt(asks.map(({ pt, sc }) => ({ start: pt.start, end: pt.end, ask: sc.note!, clips: clipsInRange(s.project, pt.start, pt.end), scene: sc })));
+    const draft = openDraftNote(session.openProposal);
+    const prompt = draft ? `${base}\n${draft}` : base;
+    const shown = `Ajustar ${asks.length === 1 ? 'o trecho' : `${asks.length} trechos`}: ${asks.map(({ pt, sc }) => `${fmtClock(pt.start)} ${sc.note!.trim()}`).join(' · ')}`;
+    const clear = () => storyboards.update(sb.id, { scenes: sb.scenes.map((x) => (x.note ? { ...x, note: undefined } : x)) });
+    if (toOutside) {
+      outside.tell('message', prompt, { storyboardId: sb.id }, shown);
+      return clear();
+    }
+    if (!chat.get().cli[owner]) return showToast(`Instale o ${AI_APP[owner]} primeiro.`, true);
+    if (busy) return showToast(`Espere o ${AI_LABEL[owner]} terminar a resposta.`);
+    if (await chat.send(owner, prompt, [], shown)) clear();
+  };
   return (
     <div className="card sb-card approved" data-testid="storyboard-approved">
       <div className="row">
@@ -552,15 +603,52 @@ function ApprovedBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
       </div>
       {!collapsed && (
         <>
-          <Strip sb={sb} scenes={sb.scenes} live={live} open={open} warnings={{}} onOpen={(sc) => {
+          <Strip
+            sb={sb}
+            scenes={sb.scenes}
+            live={live}
+            open={open}
+            warnings={{}}
+            asked={new Set(asks.map((a) => a.sc.id))}
+            onOpen={(sc) => {
               const total = projectDuration(s.project);
               const end = total > sc.start + 0.1 ? Math.min(sc.end, total) : sc.end;
               pickRange(sc.start, end);
-            }} />
+              if (parts.some((x) => x.id === sc.id)) setViewing(sc.id);
+            }}
+          />
           <p className="hint" style={{ margin: '6px 0 0' }}>
-            {building ? 'A IA está montando seguindo este roteiro.' : 'Clique num trecho para ajustar só ele (ex.: mais energia).'}
+            {building ? 'A IA está montando seguindo este roteiro.' : parts.length ? 'Clique num trecho para ver ele tocando e escrever o ajuste.' : 'Clique num trecho para ajustar só ele (ex.: mais energia).'}
           </p>
+          {asks.length > 0 && (
+            <>
+              <ul className="sb-parts-asks" data-testid="sb-parts-asks">
+                {asks.map(({ pt, sc }) => (
+                  <li key={sc.id} title={sc.note}>
+                    ✎ {pt.title}: {sc.note}
+                  </li>
+                ))}
+              </ul>
+              <div className="card-actions">
+                <button className="btn primary next-action" onClick={() => void adjust()} disabled={busy} title="A IA refaz só os trechos em que você escreveu um ajuste" data-testid="sb-parts-adjust">
+                  Refazer {asks.length === 1 ? 'o trecho' : `os ${asks.length} trechos`} com o ajuste {Icon.next}
+                </button>
+              </div>
+            </>
+          )}
         </>
+      )}
+      {viewing && (
+        <PartViewer
+          parts={parts}
+          id={viewing}
+          ratio={s.view.settings.width / s.view.settings.height}
+          label="Trecho"
+          placeholder="Não é isso? Escreva o ajuste deste trecho"
+          note={(id) => sb.scenes.find((x) => x.id === id)?.note ?? ''}
+          onNote={setNote}
+          onPick={pick}
+        />
       )}
     </div>
   );
@@ -577,7 +665,7 @@ export function SegmentBar({ kind, scoped, onScoped, disabled }: { kind: AiKind;
   if (!range) return null;
   const scene = sceneForRange(storyboards.latestApproved(), range.start, range.end);
   const send = async (ask: string, label = ask) => {
-    const prompt = segmentPrompt({ start: range.start, end: range.end, ask, clips: clipsInRange(s.project, range.start, range.end), scene });
+    const prompt = withOpenDraft(segmentPrompt({ start: range.start, end: range.end, ask, clips: clipsInRange(s.project, range.start, range.end), scene }));
     // O chat está falando com o Claude de fora: o pedido do trecho vai para a caixa dele.
     if (kind === 'claude' && outside.goesOutside()) return void outside.tell('message', prompt, {}, segmentDisplay(range.start, range.end, label));
     if (disabled) return showToast(`Espere o ${AI_LABEL[kind]} terminar a resposta.`);
@@ -598,6 +686,7 @@ export function SegmentBar({ kind, scoped, onScoped, disabled }: { kind: AiKind;
           ×
         </button>
       </div>
+      {scoped && <p className="segment-write">Escreva na caixa abaixo como quer este trecho, ou escolha:</p>}
       <div className="segment-intents">
         {SEGMENT_INTENTS.map((it) => (
           <button key={it.id} className="chip-btn" title={`A IA faz só neste trecho: ${it.recipe}.`} disabled={disabled} onClick={() => void send(`${it.label}: ${it.recipe}.`, it.label)} data-testid={`segment-${it.id}`}>
@@ -615,7 +704,13 @@ export function scopedMessage(text: string): { text: string; shown: string } | n
   if (!range) return null;
   const scene = sceneForRange(storyboards.latestApproved(), range.start, range.end);
   return {
-    text: segmentPrompt({ start: range.start, end: range.end, ask: text, clips: clipsInRange(session.project, range.start, range.end), scene }),
+    text: withOpenDraft(segmentPrompt({ start: range.start, end: range.end, ask: text, clips: clipsInRange(session.project, range.start, range.end), scene })),
     shown: segmentDisplay(range.start, range.end, text),
   };
+}
+
+/** Com um rascunho esperando decisão, o pedido do trecho diz à IA como mandar os dois juntos (senão um apaga o outro). */
+function withOpenDraft(prompt: string): string {
+  const note = openDraftNote(session.openProposal);
+  return note ? `${prompt}\n${note}` : prompt;
 }

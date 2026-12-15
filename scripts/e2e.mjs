@@ -1747,13 +1747,58 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
   );
   await page.waitForSelector('[data-testid=storyboard-approved]', { timeout: 10_000 });
   await page.locator('[data-testid=storyboard-approved] [data-testid=sb-frame]').nth(1).click();
+  // Clicar num trecho do roteiro montado: o vídeo dele toca em tela grande, em volta, com o ajuste embaixo (como nos prints).
+  const pvOpen = await page
+    .waitForSelector('[data-testid=part-view]', { timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  const pvVideo = await page
+    .waitForFunction(() => (document.querySelector('[data-testid=part-video]')?.videoWidth ?? 0) > 0, null, { timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  await page.waitForTimeout(500);
+  const pv = await ev(() => ({ title: document.querySelector('[data-testid=part-title]')?.textContent, playing: window.__diretor.playback.get().playing, t: window.__diretor.playback.get().time }));
+  await shot('roteiro-2-trecho-tocando');
+  // Perto do fim do trecho, volta sozinho para o começo dele.
+  await ev(() => window.__diretor.playback.seek(5.95));
+  await page.waitForTimeout(500);
+  const pvLoop = await ev(() => ({ playing: window.__diretor.playback.get().playing, t: window.__diretor.playback.get().time }));
+  check(
+    'roteiro montado: clicar num trecho abre o vídeo dele tocando em tela grande, e ele toca em volta',
+    pvOpen && pvVideo && /^2\. Corte com texto/.test(pv.title ?? '') && pv.playing && pv.t >= 2.95 && pv.t < 6 && pvLoop.playing && pvLoop.t >= 2.95 && pvLoop.t < 5.5,
+    JSON.stringify({ pvOpen, pvVideo, pv, pvLoop }),
+  );
+  // ← volta para o trecho 1; o ajuste escrito nele, Enter guarda e passa para o 2.
+  await page.click('[data-testid=part-prev]');
+  const pvBack = await ev(() => document.querySelector('[data-testid=part-title]')?.textContent ?? null);
+  await page.fill('[data-testid=part-note]', 'logo entra mais rápido');
+  await page.press('[data-testid=part-note]', 'Enter');
+  const pvNext = await ev(() => document.querySelector('[data-testid=part-title]')?.textContent ?? null);
+  await page.fill('[data-testid=part-note]', 'põe uma batida no corte');
+  await page.keyboard.press('Escape');
+  const pvClosed = await page
+    .waitForSelector('[data-testid=part-view]', { state: 'detached', timeout: 3_000 })
+    .then(() => true)
+    .catch(() => false);
+  const pvAsks = await page.textContent('[data-testid=sb-parts-asks]').catch(() => '');
+  const pvStopped = await ev(() => !window.__diretor.playback.get().playing);
+  check(
+    'roteiro montado: o ajuste escrito embaixo de cada trecho fica no cartão; ← volta, Enter passa para o próximo e Esc fecha',
+    /^1\. Logo com máscara/.test(pvBack ?? '') && /^2\. Corte com texto/.test(pvNext ?? '') && pvClosed && pvStopped && /logo entra mais rápido/.test(pvAsks ?? '') && /batida no corte/.test(pvAsks ?? ''),
+    JSON.stringify({ pvNext, pvBack, pvClosed, pvStopped, pvAsks }),
+  );
   const bar = await page
     .waitForSelector('[data-testid=segment-bar]', { timeout: 5_000 })
     .then(() => true)
     .catch(() => false);
   const barText = bar ? await page.textContent('[data-testid=segment-bar]') : '';
   await shot('roteiro-2-ajuste-por-trecho');
-  check('ajuste por trecho: clicar num trecho do roteiro marca o pedaço e mostra os pedidos rápidos', bar && /Trecho 0:03–0:0[56]/.test(barText ?? '') && /Corte com texto/.test(barText ?? ''), barText);
+  const segHolder = await ev(() => document.querySelector('[data-testid=ai-input]')?.getAttribute('placeholder'));
+  check(
+    'ajuste por trecho: clicar num trecho do roteiro marca o pedaço, mostra os pedidos rápidos e a caixa do chat pede o ajuste dele',
+    bar && /Trecho 0:03–0:0[56]/.test(barText ?? '') && /Corte com texto/.test(barText ?? '') && /Escreva na caixa abaixo/.test(barText ?? '') && /^Como você quer o trecho 0:03–0:0[56]\?/.test(segHolder ?? ''),
+    JSON.stringify({ barText, segHolder }),
+  );
   const n2 = iaCalls().length;
   const r2 = await replies();
   await page.click('[data-testid=segment-energia]');
@@ -1771,12 +1816,110 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
   await waitReply(r3);
   const typed = iaCalls()[n3];
   check('ajuste por trecho: o que a pessoa escreve com o trecho marcado vale só para ele', !!typed && /^Ajuste por trecho/.test(typed.text) && /Pedido: põe uma batida aqui/.test(typed.text), typed?.text?.slice(0, 160));
+  // Os ajustes escritos na tela grande: um pedido só para a IA, cada trecho com o seu.
+  const n4 = iaCalls().length;
+  const r4 = await replies();
+  await page.click('[data-testid=sb-parts-adjust]');
+  await waitReply(r4);
+  const parts = iaCalls()[n4];
+  const partsLeft = await page.$('[data-testid=sb-parts-asks]');
+  check(
+    'roteiro montado: "Refazer os 2 trechos com o ajuste" manda os dois pedidos, cada um no seu trecho, e limpa os ajustes',
+    !!parts && /^Ajuste por trecho: mexa só nestes 2 trechos/.test(parts.text) && /1\) de 0 s a 3 s \(0:00–0:03\), "Logo com máscara": logo entra mais rápido/.test(parts.text) && /2\) de 3 s a [\d,]+ s \(0:03–0:0[56][^)]*\), "Corte com texto": põe uma batida no corte/.test(parts.text) && !partsLeft,
+    parts?.text?.slice(0, 400),
+  );
   await page.click('[data-testid=segment-clear]');
   await chatOption('sb-toggle');
   const off = await ev(() => localStorage.getItem('diretor.chat.roteiro-antes'));
   await chatOption('sb-toggle');
   check('Roteiro antes liga e desliga e fica guardado', off === 'off' && (await ev(() => localStorage.getItem('diretor.chat.roteiro-antes'))) === 'on', String(off));
   await discardOpen();
+}
+
+// Rascunho por partes: clicar numa etapa do rascunho abre o vídeo daquela parte tocando em tela grande (uma etapa da
+// fila aparece como fica quando entrar, sem mexer na linha do tempo), com o ajuste embaixo. "Refazer a parte com o
+// ajuste" pede à IA o rascunho de novo, mudando só ela e mantendo as outras etapas como estavam.
+{
+  await discardOpen();
+  const replies = () => ev(() => document.querySelectorAll('[data-testid=ai-msg-assistant]').length);
+  const waitReply = async (n) => {
+    await page.waitForFunction((k) => document.querySelectorAll('[data-testid=ai-msg-assistant]').length > k, n, { timeout: 60_000 }).catch(() => undefined);
+    await page.waitForFunction(() => !document.querySelector('[data-testid=ai-thinking]'), null, { timeout: 30_000 });
+  };
+  const made = await ev(() => {
+    const s = window.__diretor.session;
+    const title = (id, text, start) => ({ op: 'addClip', clip: { kind: 'title', id, text, start, duration: 1.5 } });
+    const r = s.propose({
+      baseRevision: s.project.revision,
+      title: 'Partes de teste',
+      steps: [
+        { label: 'Título de cima', ops: [title('pt_a', 'PARTE UM', 0.5)] },
+        { label: 'Câmera chegando', ops: [title('pt_b', 'PARTE DOIS', 2.5), { op: 'animate', clipId: 'pt_b', preset: 'popIn', duration: 0.4 }] },
+        { label: 'Fecho', ops: [title('pt_c', 'PARTE TRÊS', 4.5)] },
+      ],
+    });
+    return r.ok ? r.proposal.id : JSON.stringify(r);
+  });
+  await page.waitForSelector('[data-testid=proposal-card]', { timeout: 5_000 });
+  await page.locator('[data-testid=proposal-step]').nth(1).click();
+  const rvOpen = await page
+    .waitForSelector('[data-testid=part-view]', { timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  await page.waitForFunction(() => (document.querySelector('[data-testid=part-video]')?.videoWidth ?? 0) > 0, null, { timeout: 10_000 }).catch(() => undefined);
+  await page.waitForTimeout(600);
+  const rv = await ev(() => ({
+    title: document.querySelector('[data-testid=part-title]')?.textContent,
+    flag: document.querySelector('[data-testid=peek-flag]')?.textContent ?? null,
+    naLinha: window.__diretor.session.view.clips.some((c) => c.id === 'pt_b'),
+    playing: window.__diretor.playback.get().playing,
+    t: window.__diretor.playback.get().time,
+  }));
+  await shot('rascunho-1-parte-tocando');
+  check(
+    'rascunho: clicar numa etapa da fila abre o vídeo dela tocando em tela grande, como fica quando entrar (a linha do tempo não muda)',
+    rvOpen && /^2\. Câmera chegando/.test(rv.title ?? '') && /Câmera chegando/.test(rv.flag ?? '') && !rv.naLinha && rv.playing && rv.t >= 2.45 && rv.t <= 4.05,
+    JSON.stringify(rv),
+  );
+  await page.fill('[data-testid=part-note]', 'a câmera chega mais devagar');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('[data-testid=part-view]', { state: 'detached', timeout: 3_000 }).catch(() => undefined);
+  const rvAfter = await ev(() => ({
+    flag: !!document.querySelector('[data-testid=peek-flag]'),
+    note: document.querySelector('[data-testid=step-note]')?.textContent ?? '',
+    btn: document.querySelector('[data-testid=steps-adjust]')?.textContent ?? '',
+    playing: window.__diretor.playback.get().playing,
+  }));
+  await page.locator('[data-testid=proposal-card]').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await shot('rascunho-2-ajuste-na-etapa');
+  check(
+    'rascunho: o ajuste fica embaixo da etapa, o botão principal vira "Refazer a parte com o ajuste" e Esc fecha (a prévia volta ao rascunho aberto)',
+    !rvAfter.flag && /a câmera chega mais devagar/.test(rvAfter.note) && /Refazer a parte com o ajuste/.test(rvAfter.btn) && !rvAfter.playing,
+    JSON.stringify(rvAfter),
+  );
+  const n1 = iaCalls().length;
+  const r1 = await replies();
+  await page.click('[data-testid=steps-adjust]');
+  await waitReply(r1);
+  const call = iaCalls()[n1];
+  const redone = await ev((id) => {
+    const s = window.__diretor.session;
+    const p = s.openProposal;
+    const resposta = [...document.querySelectorAll('[data-testid=ai-msg-assistant]')].pop()?.textContent ?? '';
+    return { antiga: s.proposals.find((x) => x.id === id)?.status, nova: p?.id !== id, etapas: p?.steps.map((x) => x.label), nota: !!document.querySelector('[data-testid=step-note]'), resposta };
+  }, made);
+  check(
+    'rascunho: a IA recebe só a parte pedida (com replaces e as outras etapas para manter) e manda o rascunho de novo',
+    !!call && /^Ajustar partes do rascunho prop_/.test(call.text) && call.text.includes(`replaces="${made}"`) && /2\. "Câmera chegando" \(na fila, 0:02,5–0:04\): a câmera chega mais devagar/.test(call.text) && /"Título de cima"/.test(call.text) && /"Fecho"/.test(call.text) &&
+      redone.antiga === 'superseded' && redone.nova && JSON.stringify(redone.etapas) === JSON.stringify(['Título de cima', 'Câmera chegando', 'Fecho']) && !redone.nota,
+    JSON.stringify({ texto: call?.text?.slice(0, 300), redone }),
+  );
+  // Três etapas: Descartar tira uma por vez; aqui sai a proposta inteira.
+  await ev(() => {
+    const s = window.__diretor.session;
+    if (s.openProposal) s.cancelProposal(s.openProposal.id);
+  });
 }
 
 // Prints dos momentos: o pedido da TV do Bruno (escura, ligando, ligada com a palavra). A IA manda o roteiro com as
@@ -1865,6 +2008,8 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
     .catch(() => false);
   await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(250);
+  // O ajuste também se escreve no print grande (vale o mesmo campo de embaixo do print).
+  await page.fill('[data-testid=sb-zoom-note]', 'escrito no print grande');
   await shot('prints-2-print-grande');
   const zoomCaption = zoomOpen ? await page.textContent('[data-testid=sb-zoom] figcaption') : '';
   await page.keyboard.press('Escape');
@@ -1872,7 +2017,8 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
     .waitForSelector('[data-testid=sb-zoom]', { state: 'detached', timeout: 3_000 })
     .then(() => true)
     .catch(() => false);
-  check('prints: clicar num print abre grande, → vai para o próximo e Esc fecha', zoomOpen && /2\. TV ligando/.test(zoomCaption ?? '') && zoomClosed, zoomCaption);
+  const zoomNote = await page.locator('[data-testid=sb-moment-note]').nth(1).inputValue().catch(() => '');
+  check('prints: clicar num print abre grande, → vai para o próximo, o ajuste escrito nele vai para o print e Esc fecha', zoomOpen && /2\. TV ligando/.test(zoomCaption ?? '') && zoomClosed && zoomNote === 'escrito no print grande', JSON.stringify({ zoomCaption, zoomNote }));
   // Ajuste num print só: o botão principal vira "Refazer o print com o ajuste" e a IA recebe só aquele momento.
   const lineAbove = (await luma(0.5, 0.43))[1];
   await page.locator('[data-testid=sb-moment-note]').nth(1).fill('a luz mais forte, quase branca');
