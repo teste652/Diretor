@@ -15,7 +15,7 @@ describe('previewScale', () => {
     expect(previewScale('auto', true, 0.25)).toBe(0.25);
   });
   it('nomes', () => {
-    expect([1, 0.5, 0.25].map(scaleLabel)).toEqual(['cheia', '1/2', '1/4']);
+    expect([1, 0.5, 0.25].map(scaleLabel)).toEqual(['máxima', 'média', 'leve']);
     expect(isPreviewQuality('half')).toBe(true);
     expect(isPreviewQuality('8k')).toBe(false);
   });

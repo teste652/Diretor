@@ -7,7 +7,7 @@ import { colorize } from './colorPass';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { scene3d } from './scene3dPass';
-import { imageGetter, imagePool } from './images';
+import { imageGetter, imagePool, previewImageGetter } from './images';
 import { fontsReady } from './fonts';
 
 export interface ExportProgress {
@@ -241,7 +241,8 @@ async function renderAndEncode(
   const fitted = outW !== W || outH !== H;
   const total = cache ? rangeFrameCount(cache.range, fps) : frameCount(project, fps);
   const from = cache?.range.start ?? 0;
-  const images = imageGetter(project);
+  // Trecho renderizado (prévia leve): as imagens grandes vão como cópia leve, do tamanho do vídeo dele.
+  const images = cache && fitted ? previewImageGetter(project, fit.scale) : imageGetter(project);
   const t0 = performance.now();
   const stop = async (error: string): Promise<ExportResult> => {
     if (signal.cancelled) {

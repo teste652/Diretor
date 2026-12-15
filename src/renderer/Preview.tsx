@@ -18,7 +18,7 @@ import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { scene3d } from './scene3dPass';
 import { pages } from './pages';
-import { imageGetter, imagePool } from './images';
+import { imageGetter, imagePool, previewImageGetter } from './images';
 import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
 import { proxies, useProxies } from './proxies';
@@ -254,7 +254,8 @@ export function Preview() {
     const ctx = cv.getContext('2d')!;
     const opts = {
       getVideoFrame: (c: VideoClip) => pool.frame(c),
-      getImage: imageGetter(p),
+      // Tocando em Média ou Leve, as imagens grandes vão como cópia leve (como o proxy dos vídeos).
+      getImage: previewImageGetter(p, k),
       dragOffset: drag.current ? { clipId: drag.current.clipId, dx: drag.current.dx, dy: drag.current.dy } : null,
       scale: k,
       colorize,
@@ -962,7 +963,7 @@ function SaveFrameButton({ disabled }: { disabled: boolean }) {
   );
 }
 
-const QUALITY_TEXT: Record<PreviewQuality, string> = { auto: 'Auto', full: 'Cheia', half: '1/2', quarter: '1/4' };
+const QUALITY_TEXT: Record<PreviewQuality, string> = { auto: 'Auto', full: 'Máxima', half: 'Média', quarter: 'Leve' };
 
 /** Proxy, qualidade da prévia e medidor de quadros por segundo, na barra de baixo da prévia. */
 function PreviewTools({ playing, liveFps, level, quality }: { playing: boolean; liveFps: number | null; level: AutoLevel; quality: PreviewQuality }) {
@@ -996,7 +997,7 @@ function PreviewTools({ playing, liveFps, level, quality }: { playing: boolean; 
       )}
       <label
         className="mini-field"
-        title={`Em quantos pixels a prévia desenha enquanto toca. Automática: começa em 1/2 e desce para 1/4 se a prévia não acompanhar. Parada, a prévia mostra sempre o quadro inteiro. O vídeo exportado não muda. Projeto: ${W}×${H}, ${fpsText} fps.`}
+        title={`Qualidade da prévia enquanto toca. Leve: menos pixels e cópias leves das imagens grandes, para tocar mais liso. Média: o meio-termo. Máxima: tudo inteiro. Auto: começa em Média e passa para Leve se travar. Parada, a prévia mostra sempre a qualidade máxima, e o vídeo exportado não muda. Se ainda travar, use Renderizar no trecho laranja da linha do tempo. Projeto: ${W}×${H}, ${fpsText} fps.`}
       >
         <span>Prévia</span>
         <select value={quality} onChange={(e) => proxies.setQuality(e.target.value as PreviewQuality)} data-testid="preview-quality">

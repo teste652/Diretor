@@ -1,7 +1,7 @@
 // As imagens (PNG, JPG, WebP) das camadas de imagem: cada arquivo é lido uma vez
 // e fica decodificado na memória, para a prévia, a tela Motion 3D e a exportação.
 import type { ImageClip, MediaItem, Project } from '../core/model';
-import type { VideoFrame } from '../core/render';
+import { reducedStill, type VideoFrame } from '../core/render';
 import { alphaGridFromPixels, type ImageAlpha, imageAlphaChanged, OPAQUE_EXT, setImageAlphaSource } from '../core/coverage';
 import { mediaUrl } from './video';
 
@@ -139,3 +139,19 @@ setImageAlphaSource((m) => imagePool.alphaOf(m));
 
 /** O gancho `getImage` do renderFrame (com o projeto que está sendo desenhado). */
 export const imageGetter = (p: Project) => (c: ImageClip) => imagePool.frame(c, p);
+
+/**
+ * O `getImage` de quem desenha com `k` pixels por pixel do projeto (prévia tocando em 1/2 ou 1/4, trecho renderizado):
+ * as imagens grandes viram uma cópia leve com o lado maior do tamanho do quadro desenhado (arredondado para cima). Uma
+ * imagem quadrada num quadro em pé ou deitado ainda fica com quase o dobro dos pixels que aparecem, folga para a câmera
+ * chegar perto. Em 1 (prévia parada, Cheia, exportação), as originais.
+ */
+export const previewImageGetter = (p: Project, k: number) => {
+  if (!(k < 1)) return imageGetter(p);
+  const maxSide = Math.max(p.settings.width, p.settings.height) * k;
+  return (c: ImageClip) => {
+    const f = imagePool.frame(c, p);
+    // Imagem com volume: o contorno e a lateral saem da imagem; a cópia leve refaria o volume a cada tocar e pausar.
+    return f && !c.solid ? reducedStill(f, maxSide) : f;
+  };
+};

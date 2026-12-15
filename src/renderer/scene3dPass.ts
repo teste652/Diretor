@@ -150,6 +150,11 @@ interface Entry {
   texH?: number;
   /** Carimbo do conteúdo já na placa (contentStamp): igual e a mesma imagem, não sobe de novo. */
   texStamp?: number | null;
+  /**
+   * A textura anterior de uma imagem parada de outro tamanho (a cópia leve da prévia tocando ou a original da parada),
+   * guardada na placa: tocar e pausar só troca uma pela outra, sem subir de novo.
+   */
+  spare?: { tex: THREE.Texture; w: number; h: number; stamp: number | null | undefined };
   /** O contorno lido da imagem recortada pela máscara, com o carimbo dela (igual, não lê de novo). */
   outlineOf?: { image: object; stamp: number; outline: Outline | null };
   sprite: OffscreenCanvas | null;
@@ -293,6 +298,7 @@ class Scene3DPass {
     }
     this.setBody(e, null);
     e.tex?.dispose();
+    e.spare?.tex.dispose();
     e.maskTex?.dispose();
     e.matteTex?.dispose();
   }
@@ -404,9 +410,18 @@ class Scene3DPass {
     const size = sourceSize(image);
     // A textura do three.js guarda o tamanho da primeira imagem: outro tamanho (proxy, cor, texto novo) pede outra textura.
     if (e.tex && (e.texW !== size.w || e.texH !== size.h)) {
-      e.tex.dispose();
+      const spare = e.spare;
+      // Imagem parada: a textura fica guardada (a da cópia leve ou a da original) para a próxima troca.
+      e.spare = typeof e.texStamp === 'number' ? { tex: e.tex, w: e.texW!, h: e.texH!, stamp: e.texStamp } : undefined;
+      if (!e.spare) e.tex.dispose();
       e.tex = null;
       e.key = '';
+      if (spare && spare.w === size.w && spare.h === size.h) {
+        e.tex = spare.tex;
+        e.texW = spare.w;
+        e.texH = spare.h;
+        e.texStamp = spare.stamp;
+      } else spare?.tex.dispose();
     }
     if (!e.tex) e.texStamp = undefined;
     if (!e.mesh || e.key !== key || !e.tex) {
