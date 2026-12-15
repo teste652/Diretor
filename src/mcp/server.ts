@@ -322,7 +322,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
   if (!inPanel)
     server.tool(
       'get_user_messages',
-      'O que o usuário fez no próprio Diretor para você: o ajuste escrito embaixo de um print do roteiro ("Refazer o print com o ajuste") ou de uma parte do rascunho ("Ajustar partes do rascunho"), "Aprovar e montar", "Pedir outro roteiro", Descartar, Aceitar ou Descartar uma etapa, e mensagens escritas no chat do Diretor para o "Claude de fora". Cada mensagem traz o pedido completo e chega uma vez só (também vem em userMessages nas respostas de get_context e get_proposal). Chame no começo de cada pedido e, depois de mostrar um roteiro ou propor uma edição, com waitSeconds (até 45) para esperar a decisão. recent:true relê as últimas 10, já lidas ou não.',
+      'O que o usuário fez no próprio Diretor para você: o ajuste escrito embaixo de um print do roteiro ("Refazer o print com o ajuste") ou de uma parte do rascunho ("Ajustar partes do rascunho"), "Aprovar e montar", "Pedir outro roteiro", Descartar, Aceitar ou Descartar uma etapa, e mensagens escritas no chat do Diretor com "Claude Desktop" escolhido (o botão no canto da caixa do chat). Cada mensagem traz o pedido completo e chega uma vez só (também vem em userMessages nas respostas de get_context e get_proposal). Chame no começo de cada pedido e, depois de mostrar um roteiro ou propor uma edição, com waitSeconds (até 45) para esperar a decisão. recent:true relê as últimas 10, já lidas ou não.',
       {
         waitSeconds: z.number().min(0).max(MAX_WAIT_SECONDS).optional(),
         recent: z.boolean().optional(),

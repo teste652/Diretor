@@ -195,9 +195,8 @@ export function ChatPanel() {
   }, [targetKey, lastActivity, lastEntry, running, tab, sbs.version]);
 
   const connected = Date.now() - bridgeStats.lastDesktopCallAt < 180_000;
-  // O que está na tela é do Claude de fora (Claude Desktop ou Claude Code), ou ele está esperando: as mensagens da aba Claude vão para ele.
+  // A pessoa escolheu o Claude Desktop (o Claude de fora, ligado pelo conector): as mensagens da aba Claude vão para ele.
   const toOutside = tab === 'claude' && outside.goesOutside();
-  const showRoute = tab === 'claude' && (out.route !== 'auto' || outside.onScreen());
 
   const addFiles = async (list: Iterable<Blob>) => {
     // Copia a lista antes de esperar: o seletor de arquivos é limpo logo depois e a esvaziaria.
@@ -223,7 +222,7 @@ export function ChatPanel() {
     const t = text.trim();
     if (toOutside) {
       // Para o Claude de fora: a mensagem fica na caixa dele (ele lê ao consultar o Diretor), e o Claude daqui não roda.
-      if (images.length) return showToast('Imagens vão só para o Claude do Diretor. Para o Claude de fora, mande a imagem pela conversa com ele.', true);
+      if (images.length) return showToast('Imagens vão só para o Claude do Diretor. Para o Claude Desktop, mande a imagem pela conversa com ele.', true);
       if (!t) return;
       const sc = scoped ? scopedMessage(t) : null;
       outside.tell('message', sc ? sc.text : t, {}, sc ? sc.shown : t);
@@ -376,7 +375,7 @@ export function ChatPanel() {
             <button className="btn ghost small" onClick={() => setShowDesktop((v) => !v)} data-testid="desktop-toggle">
               {showDesktop ? 'Fechar' : 'Usar pelo Claude Desktop'}
             </button>
-            {connected && <span className="hint"> · Claude de fora conectado{out.listening > 0 ? ' (ouvindo)' : ''}</span>}
+            {connected && <span className="hint"> · Claude Desktop conectado{out.listening > 0 ? ' (ouvindo)' : ''}</span>}
             {showDesktop && <ClaudeSetup />}
           </div>
         )}
@@ -468,23 +467,25 @@ export function ChatPanel() {
       </div>
 
       <div className={`composer chat-composer ${guide?.turn === 'you' && guide.target ? 'waiting' : ''}`}>
-        <SegmentBar kind={tab} scoped={scoped} onScoped={setScoped} disabled={running && !toOutside} />
-        {showRoute && (
-          <div className="ai-route" data-testid="ai-route">
-            <span className="hint">Para:</span>
-            <button
-              className={`chip-btn ${toOutside ? 'on' : ''}`}
-              onClick={() => outside.setRoute('outside')}
-              title="O Claude ligado ao Diretor de fora (Claude Desktop ou Claude Code no computador). Ele recebe as mensagens, os ajustes dos prints e as aprovações quando consulta o Diretor."
-              data-testid="ai-route-outside"
-            >
-              Claude de fora
-            </button>
-            <button className={`chip-btn ${toOutside ? '' : 'on'}`} onClick={() => outside.setRoute('here')} title="O Claude que roda aqui dentro do Diretor" data-testid="ai-route-here">
-              Claude do Diretor
-            </button>
-          </div>
+        {/* Para quem vai o que você escreve: um clique troca entre o Claude do Diretor e o Claude Desktop. Fica no canto, sempre à vista. */}
+        {tab === 'claude' && (
+          <button
+            className={`ai-route ${toOutside ? 'outside' : ''}`}
+            onClick={() => outside.setRoute(toOutside ? 'here' : 'outside')}
+            title={
+              toOutside
+                ? 'O que você escreve vai para o Claude Desktop (o Claude do app, ligado ao Diretor). Ele recebe quando consultar o Diretor. Clique para voltar ao Claude do Diretor.'
+                : `O que você escreve vai para o Claude que roda aqui dentro do Diretor. Clique para mandar para o Claude Desktop${out.listening > 0 ? ' (ele está esperando você)' : ''}.`
+            }
+            data-route={toOutside ? 'outside' : 'here'}
+            data-testid="ai-route"
+          >
+            {out.listening > 0 && !toOutside && <i className="ai-route-dot" aria-hidden />}
+            {toOutside ? 'Claude Desktop' : 'Claude Diretor'}
+            <span aria-hidden>⇄</span>
+          </button>
         )}
+        <SegmentBar kind={tab} scoped={scoped} onScoped={setScoped} disabled={running && !toOutside} />
         {images.length > 0 && (
           <div className="attachments" data-testid="ai-attachments">
             {images.map((img, i) => (
@@ -504,8 +505,8 @@ export function ChatPanel() {
           placeholder={
             toOutside
               ? seg && scoped
-                ? `Como você quer o trecho ${fmtClock(seg[0])}–${fmtClock(seg[1])}? (vai para o Claude de fora)`
-                : 'Mensagem para o Claude de fora…'
+                ? `Como você quer o trecho ${fmtClock(seg[0])}–${fmtClock(seg[1])}? (vai para o Claude Desktop)`
+                : 'Mensagem para o Claude Desktop…'
               : running
                 ? `Nota para o ${AI_LABEL[tab]} (ele lê enquanto trabalha)…`
                 : seg && scoped
@@ -1215,7 +1216,7 @@ function OutsideRead({ id }: { id: number }) {
   const ev = outside.inbox.get(id);
   return (
     <span className="outside-read" data-testid="outside-read" data-read={ev?.readAt ? 'yes' : 'no'}>
-      {ev?.readAt ? `Para o Claude de fora · leu às ${clock(ev.readAt)}` : 'Para o Claude de fora · ele recebe quando consultar o Diretor'}
+      {ev?.readAt ? `Para o Claude Desktop · leu às ${clock(ev.readAt)}` : 'Para o Claude Desktop · ele recebe quando consultar o Diretor'}
     </span>
   );
 }
@@ -1492,7 +1493,7 @@ function ProposalCard({ p, kind }: { p: Proposal; kind: AiKind }) {
             Descartar
           </button>
           {p.redoRequested && !sentToChat && <p className="hint" style={{ width: '100%', margin: '4px 0 0' }}>Se a IA estiver esperando, ela refaz sozinha. Se não, escreva “refaz” no chat.</p>}
-          {p.redoRequested && fromOutside && <p className="hint" style={{ width: '100%', margin: '4px 0 0' }}>Pedido enviado ao Claude de fora.</p>}
+          {p.redoRequested && fromOutside && <p className="hint" style={{ width: '100%', margin: '4px 0 0' }}>Pedido enviado ao Claude Desktop.</p>}
         </div>
       ) : (
         step?.status === 'draft' && (

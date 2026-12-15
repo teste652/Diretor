@@ -541,8 +541,8 @@ function SentNote({ sent }: { sent: NonNullable<Storyboard['sent']> }) {
   return (
     <p className="sb-sent" data-testid="sb-sent" data-read={ev?.readAt ? 'yes' : 'no'}>
       {ev?.readAt
-        ? `${what} para o Claude de fora, e ele leu às ${clock(ev.readAt)}. Os prints novos aparecem aqui.`
-        : `${what} para o Claude de fora às ${clock(sent.at)}. Ele recebe na hora em que consultar o Diretor.`}
+        ? `${what} para o Claude Desktop, e ele leu às ${clock(ev.readAt)}. Os prints novos aparecem aqui.`
+        : `${what} para o Claude Desktop às ${clock(sent.at)}. Ele recebe na hora em que consultar o Diretor.`}
     </p>
   );
 }

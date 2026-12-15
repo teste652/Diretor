@@ -86,7 +86,7 @@ export function flowView(s: FlowState): FlowView | null {
     at = 'roteiro';
     turn = 'ai';
     title = 'Esperando os prints novos';
-    detail = 'O seu pedido foi para o Claude de fora. Os prints novos aparecem aqui.';
+    detail = 'O seu pedido foi para o Claude Desktop. Os prints novos aparecem aqui.';
   } else if (s.storyboard === 'pending') {
     at = 'roteiro';
     turn = 'you';
@@ -122,7 +122,7 @@ export function flowView(s: FlowState): FlowView | null {
       // O Claude de fora não roda aqui: ele recebe o que a pessoa mandou quando consultar o Diretor.
       at = working;
       turn = 'ai';
-      title = 'Esperando o Claude de fora';
+      title = 'Esperando o Claude Desktop';
       detail = 'Ele recebe o que você mandou quando consultar o Diretor. O que ele fizer aparece aqui.';
     } else {
       // A IA parou sem o próximo passo (fez uma pergunta, por exemplo).

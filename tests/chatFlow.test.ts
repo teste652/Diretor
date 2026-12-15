@@ -81,7 +81,7 @@ describe('etapas do pedido no chat', () => {
     expect(states(sent)).toBe('roteiro:current montagem:todo');
     const approved = flowView(video({ storyboard: 'approved', outside: true }, steps))!;
     expect(approved.turn).toBe('ai');
-    expect(approved.title).toBe('Esperando o Claude de fora');
+    expect(approved.title).toBe('Esperando o Claude Desktop');
     expect(states(approved)).toBe('roteiro:done montagem:current');
     // Montado (os prints aprovados já aplicam as etapas): acabou, como no chat do Diretor.
     expect(flowView(video({ storyboard: 'approved', outside: true, applied: 1 }, steps))!.turn).toBe('done');
