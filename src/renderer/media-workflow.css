@@ -70,10 +70,14 @@
   position: absolute;
   inset: 0;
   display: grid;
+  /* A coluna nunca passa da largura da prévia: um nome comprido no topo esticava tudo e o vídeo
+     ficava cortado atrás do painel ao lado quando se arrastava um divisor. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
   background: #0b0c0e;
 }
+.source-preview > * { min-width: 0; }
 .source-preview-header {
   display: flex;
   align-items: center;
@@ -87,6 +91,30 @@
 .source-preview-header .btn { flex: none; }
 .source-preview > video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 
-/* Entrada e saída na prévia da mídia: só um pedaço vai para a linha do tempo. */
-.source-marks { order: 3; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: center; padding: 6px 8px; }
+/* Marcar início e fim na prévia da mídia: só um pedaço vai para a linha do tempo. */
+.source-marks { order: 3; display: flex; flex-direction: column; gap: 6px; padding: 6px 10px 8px; }
+.source-marks-hint { color: var(--muted); font-size: 12px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-marks-buttons { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: center; }
+.source-range { display: flex; flex-direction: column; gap: 4px; }
+.source-range-bar { position: relative; height: 8px; border-radius: 4px; background: var(--panel-3); cursor: pointer; }
+.source-range-bar > .piece { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 4px; background: var(--accent); }
+.source-range-bar > .head { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: #fff; pointer-events: none; }
+.source-range-text { color: var(--text); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
 .source-preview > video, .source-preview > .source-preview-image, .source-preview > .empty { order: 2; }
+
+/* Filtro por tipo (Tudo, Vídeos, Áudios, Imagens) e busca: ficam presos no topo ao rolar a lista. */
+.media-tools { position: sticky; top: -12px; z-index: 2; margin: 0 -12px; padding: 8px 12px 2px; background: var(--panel); container-type: inline-size; }
+.media-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.media-kinds .chip-btn { display: inline-flex; align-items: center; gap: 5px; }
+.media-kinds .chip-btn svg { display: none; width: 15px; height: 15px; }
+/* Sem espaço para as palavras (painel estreito): o ícone do tipo e a contagem, numa linha só. */
+@container (max-width: 320px) {
+  .media-kinds { flex-wrap: nowrap; }
+  .media-kinds .chip-btn { flex: 1 1 0; justify-content: center; min-width: 0; padding: 0 6px; }
+  .media-kinds .chip-btn .kind-label { display: none; }
+  .media-kinds .chip-btn svg { display: block; }
+}
+.media-kinds .chip-btn b { font-weight: 700; color: var(--text); opacity: 0.75; font-variant-numeric: tabular-nums; }
+.media-kinds .chip-btn.on b { color: inherit; opacity: 1; }
+.media-kinds .chip-btn:disabled { opacity: 0.45; cursor: default; border-color: var(--line); }
+.media-tools .media-search { margin: 8px 0 0; }
