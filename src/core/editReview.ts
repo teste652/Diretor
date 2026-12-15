@@ -117,7 +117,7 @@ function visibleClips(p: Project): Clip[] {
 /** Tudo o que muda na tela ou no som, em ordem, com os que acontecem juntos agrupados. */
 export function moments(p: Project): Moment[] {
   const clips = visibleClips(p);
-  const end = Math.max(0, ...clips.filter((c) => c.kind !== 'audio' && c.kind !== 'camera').map((c) => c.start + c.duration));
+  const end = Math.max(0, ...clips.filter((c) => c.kind !== 'audio' && c.kind !== 'camera' && c.kind !== 'effect').map((c) => c.start + c.duration));
   const events: { t: number; kind: MomentKind }[] = [];
   const push = (t: number, kind: MomentKind) => {
     if (t > EPS && t < end - EPS) events.push({ t, kind });
@@ -210,7 +210,7 @@ function uncovered(a: number, b: number, spans: [number, number][]): [number, nu
 
 function clipsAt(p: Project, start: number, end: number): string[] {
   return visibleClips(p)
-    .filter((c) => c.kind !== 'audio' && c.kind !== 'camera' && c.kind !== 'caption' && c.start < end - EPS && c.start + c.duration > start + EPS)
+    .filter((c) => c.kind !== 'audio' && c.kind !== 'camera' && c.kind !== 'caption' && c.kind !== 'effect' && c.start < end - EPS && c.start + c.duration > start + EPS)
     .map((c) => c.id)
     .slice(0, 8);
 }
@@ -219,7 +219,8 @@ function clipsAt(p: Project, start: number, end: number): string[] {
 export function reviewEdit(p: Project, opts: ReviewOptions = {}): ReviewResult {
   const maxStill = opts.maxStill ?? 5;
   const clips = visibleClips(p);
-  const visual = clips.filter((c) => c.kind !== 'audio' && c.kind !== 'camera');
+  // Um efeito muda a imagem, mas sozinho não é imagem (efeito sobre nada é tela preta).
+  const visual = clips.filter((c) => c.kind !== 'audio' && c.kind !== 'camera' && c.kind !== 'effect');
   const duration = r2(Math.max(0, ...visual.map((c) => c.start + c.duration)));
   const issues: ReviewIssue[] = [];
   if (!visual.length) {

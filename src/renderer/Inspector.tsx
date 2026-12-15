@@ -6,6 +6,7 @@ import {
   findClip,
   IMAGE_FIT_LABEL,
   IMAGE_FITS,
+  type EffectClip,
   type ImageClip,
   type ImageFit,
   in3D,
@@ -39,8 +40,10 @@ import { TextEffectsSection } from './TextEffects';
 import { normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedLabel, speedOf } from '../core/speed';
 import { tipOnce } from './tips';
 import { ClipVolumeSlider } from './ClipVolume';
+import { cameraOf, EFFECT_PRESETS, effectPreset, effectTypeLabel, isEffectDate, isEffectTime } from '../core/effects';
+import { effectGallery } from './EffectGallery';
 
-const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Música', title: 'Título', caption: 'Legenda', image: 'Imagem', shape: 'Forma', camera: 'Câmera' };
+const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Música', title: 'Título', caption: 'Legenda', image: 'Imagem', shape: 'Forma', camera: 'Câmera', effect: 'Efeito' };
 
 
 export function Inspector() {
@@ -84,7 +87,8 @@ export function Inspector() {
   const t = draftTime(pb.time);
   const local = clipLocalTime(c, t);
   // O volume tem a barrinha dele em Som (acima); na música, sobra só o que tiver pontos.
-  const animProps = editorPropsForKind(c.kind);
+  // A Força do efeito fica na seção dele (com o losango): não repete na Animação à mão.
+  const animProps = editorPropsForKind(c.kind).filter((d) => !(c.kind === 'effect' && d.name === 'amount'));
 
   return (
     <div>
@@ -235,6 +239,7 @@ export function Inspector() {
           <ShapeExtras clip={c} set={set} />
         </>
       )}
+      {c.kind === 'effect' && <EffectSection clip={c} time={t} />}
       {(isLayer3DKind(c.kind) || c.kind === 'camera') && (
         <div className="field">
           <label title="Posição Z, giro, câmera e texto com volume ficam na tela Motion 3D (Shift+5)">3D</label>
@@ -264,6 +269,79 @@ export function Inspector() {
           <Groups clip={c} />
           <SelectedKeyframe clip={c} />
         </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * O efeito de vídeo: os modelos do mesmo tipo (um clique troca), a Força (animável) e, na câmera, a data, a hora e o
+ * número que aparecem na tela.
+ */
+function EffectSection({ clip: c, time: t }: { clip: EffectClip; time: number }) {
+  const pr = effectPreset(c.effect.preset);
+  const cam = cameraOf(c.effect);
+  const amount = propDef('amount');
+  if (!pr) return null;
+  const setFx = (effect: Record<string, unknown>, label: string) => run([{ op: 'updateClip', clipId: c.id, set: { effect } }], label);
+  const setCam = (camera: Record<string, unknown>, label: string) => setFx({ camera }, label);
+  return (
+    <div className="section" data-testid="effect-section">
+      <h4 title="O efeito muda tudo o que está embaixo dele no trecho (vídeo, imagens e fundos). Textos e legendas ficam limpos por cima.">{effectTypeLabel(pr.type)}</h4>
+      <div className="fx-variants" role="group" aria-label="Modelos do efeito">
+        {EFFECT_PRESETS.filter((e) => e.type === pr.type).map((e) => (
+          <button
+            key={e.id}
+            className={`chip-btn ${e.id === pr.id ? 'on' : ''}`}
+            aria-pressed={e.id === pr.id}
+            title={e.hint}
+            onClick={() => e.id !== pr.id && setFx({ preset: e.id }, `Efeito: ${e.label}`)}
+            data-testid={`effect-variant-${e.id}`}
+          >
+            {e.label}
+          </button>
+        ))}
+        <button className="btn small" title="Ver todos os efeitos (troca este)" onClick={() => effectGallery.set(true)} data-testid="effect-open-gallery">
+          Trocar…
+        </button>
+      </div>
+      {amount && <PropRow clip={c} def={amount} time={t} label="Força (%)" testId="effect-amount" />}
+      {cam && (
+        <>
+          <div className="field">
+            <label>Data</label>
+            <input
+              type="date"
+              className="input"
+              value={cam.date ?? ''}
+              onChange={(e) => isEffectDate(e.target.value) && setCam({ date: e.target.value }, 'Data da câmera')}
+              data-testid="effect-date"
+            />
+          </div>
+          <div className="field">
+            <label title="A hora no começo do efeito: o relógio anda com o vídeo.">Hora</label>
+            <input
+              type="time"
+              className="input"
+              value={cam.time ?? ''}
+              onChange={(e) => isEffectTime(e.target.value) && setCam({ time: e.target.value }, 'Hora da câmera')}
+              data-testid="effect-time"
+            />
+          </div>
+          {cam.mode === 'cctv' && (
+            <div className="field">
+              <label>Câmera nº</label>
+              <NumberField value={cam.cam ?? 1} min={1} max={99} step={1} digits={0} onCommit={(v) => setCam({ cam: Math.round(v) }, 'Número da câmera')} testId="effect-cam" />
+            </div>
+          )}
+          <div className="field">
+            <label>Na tela</label>
+            <label className="row" style={{ gap: 6 }}>
+              <input type="checkbox" checked={cam.showDate !== false} onChange={(e) => setCam({ showDate: e.target.checked }, e.target.checked ? 'Mostrar data e hora' : 'Esconder data e hora')} data-testid="effect-show-date" />
+              Data e hora
+            </label>
+          </div>
+        </>
       )}
     </div>
   );

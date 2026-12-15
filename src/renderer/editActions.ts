@@ -109,10 +109,10 @@ export function pasteEffects(): void {
   const from = board.clips[0];
   const targets = session.selection.clipIds.filter((id) => {
     const c = view().clips.find((x) => x.id === id);
-    return !!c && c.kind !== 'audio' && c.kind !== 'camera';
+    return !!c && c.kind !== 'audio' && c.kind !== 'camera' && c.kind !== 'effect';
   });
   if (!targets.length) return void showToast('Escolha onde colar os efeitos.');
-  if (from.kind === 'audio' || from.kind === 'camera') return void showToast('O clipe copiado não tem efeitos para colar.');
+  if (from.kind === 'audio' || from.kind === 'camera' || from.kind === 'effect') return void showToast('O clipe copiado não tem efeitos para colar.');
   run(
     targets.map((clipId): Op => ({ op: 'pasteEffects', clipId, from })),
     'Colar efeitos',

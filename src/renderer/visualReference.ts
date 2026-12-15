@@ -7,6 +7,7 @@ import { colorize } from './colorPass';
 import { fontsReady } from './fonts';
 import { scene3d } from './scene3dPass';
 import { transition } from './transitionPass';
+import { effect } from './effectPass';
 import { createVisualMediaReader } from './visualMedia';
 
 const FRAME_SIDE = 384;
@@ -141,7 +142,7 @@ export async function renderProjectFrames(
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(project.settings.width * scale));
       canvas.height = Math.max(1, Math.round(project.settings.height * scale));
-      renderFrame(canvas.getContext('2d')!, project, time, { getVideoFrame: getFrame, getImage: getFrame, colorize, scene3d, transition, scale });
+      renderFrame(canvas.getContext('2d')!, project, time, { getVideoFrame: getFrame, getImage: getFrame, colorize, scene3d, transition, effect, scale });
       frames.push(canvas);
     }
     return { frames, ...(hasPlaceholder ? { mediaPlaceholders: true as const } : {}), ...reader.summary() };

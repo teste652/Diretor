@@ -97,10 +97,15 @@ function indexOf(p: Project): ProjectIndex {
       order.push({ c, s, e });
     }
   }
+  // A faixa Efeitos veio depois dos trechos já renderizados: ela fica entre as vizinhas (meio número) sem mudar o
+  // número das outras, e as chaves de antes continuam valendo.
+  const trackIndex = new Map<string, number>();
+  let n = 0;
+  for (const t of p.tracks) trackIndex.set(t.id, t.kind === 'effects' ? n - 0.5 : n++);
   const ix: ProjectIndex = {
     visible,
     media: new Map(p.media.map((m) => [m.id, m])),
-    trackIndex: new Map(p.tracks.map((t, i) => [t.id, i])),
+    trackIndex,
     hiddenVideo: !!p.tracks.find((t) => t.kind === 'video')?.hidden,
     spans,
     trOut: new Map(spans.map((sp) => [sp.a.id, [sp.type, r6(sp.duration), sp.direction]])),
@@ -132,6 +137,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
   let shadows = 0;
   let layers3d = 0;
   let backdrop = 0;
+  let effects = 0;
   for (const c of clips) {
     if (c.kind === 'video') {
       const m = media.get(c.mediaId);
@@ -156,6 +162,10 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
         shadows++;
       }
       if (animated(c)) cost += 0.05;
+    } else if (c.kind === 'effect') {
+      // Efeito de vídeo: o quadro inteiro vai para a placa e volta (na prévia parada e na exportação).
+      cost += 0.3;
+      effects++;
     } else if (c.kind === 'image' || c.kind === 'shape') {
       cost += c.kind === 'image' ? 0.08 : 0.03;
       // Fundo que se mexe: a imagem da forma é refeita a cada quadro (do tamanho do quadro).
@@ -184,6 +194,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
   if (videos > 1) reasons.push(`${videos} vídeos ao mesmo tempo`);
   if (shadows > 2) reasons.push(`${shadows} textos com sombra`);
   if (layers3d) reasons.push(layers3d > 1 ? `${layers3d} camadas 3D` : 'camada 3D');
+  if (effects) reasons.push(effects > 1 ? `${effects} efeitos de vídeo` : 'efeito de vídeo');
   if (backdrop) reasons.push(backdrop > 1 ? `${backdrop} textos de vidro ou vazados` : 'texto de vidro ou vazado');
   return { cost: r6(cost), reasons };
 }
@@ -317,6 +328,9 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     }
     if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.solid ? { solid: c.solid } : {}) };
     if (c.kind === 'camera') return base;
+    // Efeito de vídeo: o modelo, a semente e os letreiros (a força está nas props). O desenho depende do tempo
+    // dentro do bloco, que já entra pelo começo (s).
+    if (c.kind === 'effect') return { ...base, ef: c.effect };
     if (c.kind === 'video' || c.kind === 'audio') {
       const m = media.get(c.mediaId);
       // A cor que não é número animável (curvas e look) também muda o trecho; o id de uma LUT importada nunca muda de conteúdo.

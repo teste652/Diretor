@@ -10,7 +10,7 @@
 // Puro (sem DOM): a prévia, a exportação, o compositor da placa de vídeo, o cache
 // de render e o plano de som leem as mesmas emendas daqui.
 
-import type { Clip, Project, VideoClip, VisualClip } from './model';
+import type { Clip, EffectClip, Project, VideoClip, VisualClip } from './model';
 import { SAME_T } from './time';
 import { sourceEnd, speedOf, toSource } from './speed';
 
@@ -223,8 +223,11 @@ export function heldSourceTime(p: Project, c: VideoClip, t: number): { src: numb
   return { src: raw, hold: false };
 }
 
-/** Uma camada do quadro: um clipe sozinho ou os dois lados de uma transição. */
-export type Layer = { kind: 'clip'; clip: VisualClip } | { kind: 'transition'; span: TransitionSpan; u: number };
+/**
+ * Uma camada do quadro: um clipe sozinho, os dois lados de uma transição ou um efeito de vídeo (que muda tudo o que já
+ * foi desenhado embaixo dele).
+ */
+export type Layer = { kind: 'clip'; clip: VisualClip } | { kind: 'transition'; span: TransitionSpan; u: number } | { kind: 'effect'; clip: EffectClip };
 
 /**
  * O que aparece no instante `t`, do fundo para a frente: os clipes à vista e, numa transição, os dois vídeos dela
@@ -253,6 +256,10 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
     if (!tr.hidden && tr.kind !== 'audio' && tr.kind !== 'camera') {
       for (const c of p.clips) {
         if (c.trackId !== tr.id || c.kind === 'audio' || c.kind === 'camera' || behind(c)) continue;
+        if (c.kind === 'effect') {
+          if (isActive(c, t)) out.push({ kind: 'effect', clip: c });
+          continue;
+        }
         const dest = c.kind === 'video' && front ? front : out;
         if (c.kind === 'video' && spans.length) {
           const s = spanOf(spans, c, t);
@@ -282,7 +289,7 @@ export function videosAt(p: Project, t: number, isActive: (c: Clip, t: number) =
   for (const l of layersAt(p, t, isActive)) {
     if (l.kind === 'clip') {
       if (l.clip.kind === 'video') out.push({ clip: l.clip, ...heldSourceTime(p, l.clip, t) });
-    } else for (const c of [l.span.a, l.span.b]) out.push({ clip: c, ...heldSourceTime(p, c, t) });
+    } else if (l.kind === 'transition') for (const c of [l.span.a, l.span.b]) out.push({ clip: c, ...heldSourceTime(p, c, t) });
   }
   return out;
 }

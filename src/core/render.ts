@@ -1,7 +1,7 @@
 // Composição de um quadro. É o MESMO código na prévia e na exportação: o que
 // você vê é o que vai para o MP4 (enquadramento, tempo, legendas e animação).
 
-import { type CaptionClip, type Clip, counterText, findClip, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
+import { type CaptionClip, type Clip, counterText, type EffectClip, findClip, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
 import { evalClipProp, flatTurn } from './properties';
 import { hasColor } from './color/grade';
 import { type Layer, layersAt, type TransitionSpan, videosAt } from './transitions';
@@ -13,6 +13,7 @@ import { toSource } from './speed';
 import { type TextFxFrame, textFxFrame } from './textFx';
 import { drawTextFx } from './textFxRender';
 import { paintLights, paintPattern } from './backgrounds';
+import { drawCameraOsd, type EffectFrame, type EffectLook, effectLook } from './effects';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -58,6 +59,18 @@ export interface RenderOptions {
    * gancho, ou se ele devolver null, as camadas saem planas, como na tela Editar.
    */
   scene3d?: (scene: Scene3D, width: number, height: number, source: (clip: VideoClip | ImageClip) => VideoFrame | null, k: number) => CanvasImageSource | null;
+  /**
+   * Efeito de vídeo (src/core/effects.ts): recebe o quadro do efeito e o canvas já com tudo o que fica embaixo dele;
+   * o quadro do projeto está em (`x`, `y`) com `width`×`height` pixels do canvas. Devolve a imagem com o efeito nesse
+   * tamanho. Sem o gancho, ou se ele devolver null, a imagem fica como está (os letreiros da câmera entram igual).
+   */
+  effect?: (fr: EffectFrame, src: CanvasImageSource, x: number, y: number, width: number, height: number) => CanvasImageSource | null;
+}
+
+/** O que um bloco de efeito faz no instante `t`: o tratamento da imagem e os letreiros da câmera. null: nada (força 0). */
+export function effectAt(p: Project, c: EffectClip, t: number): EffectLook | null {
+  // O tempo conta do começo do bloco: o mesmo bloco desenha o mesmo efeito onde quer que esteja.
+  return effectLook(c.effect, evalClipProp(c, 'amount', t) / 100, Math.max(0, t - c.start), p.settings.fps || 30);
 }
 
 /** O que se desenha, do fundo para a frente: as camadas planas, as transições e cada grupo seguido de camadas 3D. */
@@ -119,8 +132,7 @@ export function visibleClipsAt(p: Project, t: number): VisualClip[] {
   for (const l of layersAt(p, t, isActiveAt)) {
     if (l.kind === 'clip') {
       if (!mattes.has(l.clip.id)) out.push(l.clip);
-    }
-    else out.push(l.span.a, l.span.b);
+    } else if (l.kind === 'transition') out.push(l.span.a, l.span.b);
   }
   return out;
 }
@@ -885,9 +897,39 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
       else side(ctx, t < sp.cut ? sp.a : sp.b);
       continue;
     }
+    if (l.kind === 'effect') {
+      drawEffect(ctx, p, l.clip, t, opts, k, ox, oy);
+      continue;
+    }
     drawFlat(ctx, p, l.clip, t, opts, k);
   }
   ctx.restore();
+}
+
+/**
+ * Um efeito de vídeo: tudo o que já foi desenhado no quadro passa pelo efeito (gancho `effect`) e volta no lugar; os
+ * letreiros da câmera vêm por cima, no contexto na escala do projeto.
+ */
+function drawEffect(ctx: Ctx2D, p: Project, c: EffectClip, t: number, opts: RenderOptions, k: number, ox: number, oy: number): void {
+  const e = effectAt(p, c, t);
+  if (!e) return;
+  const { width: W, height: H } = p.settings;
+  if (e.frame && opts.effect) {
+    const cw = Math.max(1, Math.round(W * k));
+    const ch = Math.max(1, Math.round(H * k));
+    const img = opts.effect(e.frame, ctx.canvas, ox, oy, cw, ch);
+    if (img) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, ox, oy);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.filter = 'none';
+      // O efeito sai sem transparência: cobre o quadro inteiro.
+      ctx.drawImage(img, 0, 0, cw, ch);
+      ctx.restore();
+    }
+  }
+  if (e.osd) drawCameraOsd(ctx, W, H, e.osd, e.osd.mode);
 }
 
 /** Um vídeo no quadro (com posição, escala, opacidade, cor e máscara), no contexto já na escala do projeto. */
