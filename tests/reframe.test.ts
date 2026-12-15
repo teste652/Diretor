@@ -5,7 +5,7 @@ import { evalClipProp } from '../src/core/properties';
 import { placeAxis } from '../src/core/reframe';
 import { SAFE_MARGIN } from '../src/core/exportSettings';
 import { FRAME_ZONE, SAFE_ZONE_ALL, isTallFormat, safeAreaMoves, safeAreaOps } from '../src/core/safeArea';
-import { imageRect, layoutText, videoRect } from '../src/core/render';
+import { CAPTION_TALL_HALF, imageRect, layoutText, videoRect } from '../src/core/render';
 import { EditorSession } from '../src/core/session';
 import { formatCopyName } from '../src/core/projectList';
 import { clip, fails, run } from './fixtures';
@@ -187,6 +187,21 @@ describe('área livre do vídeo em pé (Reels, Shorts e TikTok)', () => {
     expect(1920 * 0.9 + sc(clip(fixed, 'c1'), 'y')).toBeLessThanOrEqual(bottom + 0.5);
     // Depois de mover, não sobra nada para mover.
     expect(safeAreaMoves(ctx, fixed)).toEqual([]);
+  });
+
+  it('a legenda comprida do vídeo em pé quebra a linha antes dos botões da direita, com a caixa de fundo', () => {
+    expect(0.5 + CAPTION_TALL_HALF).toBeCloseTo(SAFE_ZONE_ALL.rail.x0 - SAFE_MARGIN, 2);
+    const p = run(createProject('x', SHORTS), [
+      { op: 'addClip', clip: { kind: 'caption', id: 'c1', text: 'olha essa vista incrível no topo da montanha hoje cedo, logo depois de subir a trilha toda', start: 0, duration: 2 } },
+    ]);
+    const c = clip(p, 'c1') as CaptionClip;
+    const L = layoutText(ctx, p, c, 1);
+    expect(L.lines.length).toBeGreaterThan(1);
+    const pad = c.style.background ? 0.45 * c.style.fontSize : 0;
+    expect(L.cx + L.width / 2 + pad).toBeLessThanOrEqual((SAFE_ZONE_ALL.rail.x0 - SAFE_MARGIN) * 1080 + 0.5);
+    // No 16:9 continua quebrando em 80% da largura.
+    const y = run(createProject('y', YT), [{ op: 'addClip', clip: { kind: 'caption', id: 'c1', text: c.text, start: 0, duration: 2 } }]);
+    expect(layoutText(ctx, y, clip(y, 'c1') as CaptionClip, 1).lines.length).toBe(1);
   });
 
   it('o logo embaixo à direita sai de baixo dos botões e da faixa de baixo', () => {
