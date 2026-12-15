@@ -40,7 +40,8 @@ import {
   shiftYOps,
   videoBitrate,
 } from '../core/exportSettings';
-import { type CaptionClip, findClip, PROJECT_FPS, type Project, type TitleClip } from '../core/model';
+import { type CaptionClip, findClip, PROJECT_FORMATS, PROJECT_FPS, type Project, type TitleClip } from '../core/model';
+import { formatMenu } from './FormatPicker';
 import { layoutText, renderFrame } from '../core/render';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
@@ -306,6 +307,8 @@ export function ExportPage() {
   const seconds = audioOnly ? estimateAudioSeconds(duration, measure) : estimateSeconds(frames, fmt.width, fmt.height, q.speed() ?? DEFAULT_SPEED, measure);
   const bytes = audioOnly ? estimateAudioBytes(duration, prefs.audioFormat, prefs.quality) : estimateBytes(duration, fmt.width, fmt.height, fmt.fps, prefs.quality, sound);
   const mismatch = !audioOnly && aspectMismatch(W, H, fmt.width, fmt.height);
+  // O formato pronto do projeto com a proporção desta saída (para trocar o projeto em vez de sair com faixas).
+  const sameRatio = mismatch ? PROJECT_FORMATS.find((f) => Math.abs(f.width / f.height - fmt.width / fmt.height) < 0.01) : undefined;
   const empty = project.clips.length === 0;
   const busy = q.busy();
   const tall = fmt.height > fmt.width;
@@ -531,6 +534,11 @@ export function ExportPage() {
           {mismatch && (
             <div className="ex-warn" data-testid="export-bars">
               O projeto é {orientation(W, H)} ({W}×{H}): neste formato ele fica inteiro no meio, com faixas pretas {fmt.height / fmt.width > H / W ? 'em cima e embaixo' : 'dos lados'}.
+              {sameRatio && (
+                <button className="btn small ex-fix" onClick={() => formatMenu.set(true, sameRatio.id)} title="Muda o formato do projeto (ou faz uma cópia nele) e reenquadra o vídeo, sem faixas pretas." data-testid="export-change-format">
+                  Trocar o projeto para {sameRatio.id.replace('x', ':')}
+                </button>
+              )}
             </div>
           )}
           {covered.length > 0 && (

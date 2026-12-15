@@ -64,3 +64,41 @@
 .fmt-fps > span:first-child { font-weight: 650; font-size: 13.5px; }
 .fmt-fps .seg { flex: none; width: 200px; }
 .fmt-fps .hint { font-size: 12px; }
+
+/* Formato do projeto no alto do editor (16:9, 9:16...): abre os formatos para trocar depois de criado. */
+.fmt-pick { position: relative; flex: none; }
+.fmt-pick-btn { display: inline-flex; align-items: center; gap: 6px; padding-inline: 8px; font-variant-numeric: tabular-nums; }
+.fmt-pick-btn .fmt-box { width: 18px; height: 18px; flex: none; }
+.fmt-pop .fmt-box { width: 30px; height: 30px; }
+.fmt-pick-btn .fmt-box i { border-width: 1.5px; border-radius: 2px; }
+.fmt-pop {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; width: 380px; max-width: calc(100vw - 24px);
+  display: flex; flex-direction: column; gap: 10px; padding: 12px;
+  border-radius: 14px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  -webkit-app-region: no-drag;
+}
+.fmt-pop-title { font-size: 13.5px; }
+.fmt-pop-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.fmt-pop .fmt-card { gap: 2px; padding: 8px 4px 6px; }
+.fmt-pop .fmt-card strong { font-size: 12px; }
+.fmt-pop .fmt-card .hint { font-size: 11px; }
+.fmt-pop .fmt-card.on { border-color: var(--accent); background: rgba(169, 216, 255, 0.12); box-shadow: 0 0 0 1px var(--accent) inset; }
+.fmt-pop .fmt-card.now { cursor: default; opacity: 0.6; }
+.fmt-pop .fmt-card.now:hover { border-color: var(--line); background: var(--panel-2); }
+.fmt-pop-fit button { height: 30px; font-size: 12.5px; }
+.fmt-pop-actions { display: flex; gap: 8px; }
+.fmt-pop-actions .btn { flex: 1; justify-content: center; }
+.fmt-pop-actions .btn svg { width: 15px; height: 15px; }
+.fmt-pop-note { margin: 0; font-size: 12px; }
+@media (max-width: 1440px) { .fmt-pop { left: auto; right: -120px; } }
+
+/* Área livre do vídeo em pé, por cima da prévia: onde a interface do Reels, do Shorts e do TikTok tampa. */
+.safe-guide { position: absolute; pointer-events: none; }
+.sg-band, .sg-rail { position: absolute; display: flex; background: rgba(255, 99, 99, 0.1); color: rgba(255, 190, 190, 0.95); font: 600 10.5px var(--font); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }
+.sg-band span, .sg-rail span { padding: 4px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-band { left: 0; right: 0; }
+.sg-band.top { top: 0; align-items: flex-end; border-bottom: 1.5px dashed rgba(255, 120, 120, 0.85); }
+.sg-band.bottom { bottom: 0; align-items: flex-start; border-top: 1.5px dashed rgba(255, 120, 120, 0.85); }
+.sg-rail { right: 0; justify-content: center; align-items: flex-start; border-left: 1.5px dashed rgba(255, 120, 120, 0.85); }
+.sg-rail span { writing-mode: vertical-rl; padding: 6px 2px; }
+.transport-right .btn.icon.on { color: var(--accent); }

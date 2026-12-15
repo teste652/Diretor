@@ -154,6 +154,8 @@ import {
 } from './transitions';
 import { EPS, MIN_DURATION, SAME_T, round } from './time';
 import { normalizeSpeed, sourceEnd, SPEED_MAX, SPEED_MIN, speedLabel, speedOf, toSource } from './speed';
+import { REFRAME_FITS, type ReframeFit, reframeProject } from './reframe';
+import { formatLabel } from './projectList';
 
 export type ClipChanges = {
   name?: string;
@@ -467,6 +469,12 @@ export type Op =
   | { op: 'setCanvas'; width: number; height: number; fps?: number; /** O formato foi escolha da pessoa: o primeiro vídeo importado não o troca. */ chosen?: boolean }
   | { op: 'setTimelineFps'; fps: 30 | 60 }
   /**
+   * Troca o formato de um projeto que já tem coisas (ex.: 16:9 → 9:16) e reenquadra o que está nele: o que ocupa o
+   * quadro continua ocupando (`fit` "fill" cobre, cortando as sobras; "fit" mostra inteiro), o resto fica do mesmo
+   * tamanho e no mesmo lugar. O FPS não muda.
+   */
+  | { op: 'setFormat'; width: number; height: number; fit?: ReframeFit }
+  /**
    * Macro da tela Cor: a mesma cor em um ou vários vídeos ("all" = todos). `set` = controles (temperatura,
    * contraste, rodas...); `relative` soma ao valor atual; `curves` e `look` (null tira); `reset` volta ao
    * neutro antes. Vira uma setClipColor por vídeo.
@@ -633,6 +641,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   renameProject: ['name'],
   setCanvas: ['width', 'height', 'fps', 'chosen'],
   setTimelineFps: ['fps'],
+  setFormat: ['width', 'height', 'fit'],
   setColor: ['clipIds', 'set', 'relative', 'curves', 'look', 'reset'],
   setClipColor: ['clipId', 'set', 'curves', 'look', 'reset'],
   addLut: ['lut'],
@@ -1705,6 +1714,11 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     case 'setTimelineFps':
       if (o.fps !== 30 && o.fps !== 60) push('out_of_range', 'Escolha 30 ou 60 FPS.');
       break;
+    case 'setFormat':
+      if (!isNum(o.width) || !isNum(o.height) || o.width < 16 || o.height < 16 || o.width > 3840 || o.height > 3840 || o.width % 2 || o.height % 2)
+        push('out_of_range', 'Largura e altura pares, entre 16 e 3840.');
+      if (o.fit !== undefined && !REFRAME_FITS.includes(o.fit)) push('invalid_param', 'fit: "fill" (cobre o quadro novo, cortando as sobras) ou "fit" (inteiro, com faixas).');
+      break;
     default:
       push('unknown_op', `Operação desconhecida "${name}".`);
   }
@@ -2773,6 +2787,9 @@ function applyPrimitive(p: Project, o: Op): void {
       p.settings.fps = o.fps;
       p.fpsChosen = true;
       return;
+    case 'setFormat':
+      reframeProject(p, o.width, o.height, o.fit);
+      return;
     case 'animate':
       throw new Error('animate deve ser expandida antes de aplicar');
     case 'removeRanges':
@@ -2939,6 +2956,8 @@ export function describeOp(o: Op): string {
       return `Formato ${o.width}×${o.height}`;
     case 'setTimelineFps':
       return `${o.fps} FPS na linha do tempo`;
+    case 'setFormat':
+      return `Formato ${formatLabel(o.width, o.height)}`;
     case 'animate':
       return `Animação ${ANIMATION_PRESETS.find((p) => p.name === o.preset)?.label ?? o.preset}`;
     default:
