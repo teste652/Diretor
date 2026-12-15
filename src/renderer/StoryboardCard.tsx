@@ -41,6 +41,7 @@ import { renderStill } from './frameImage';
 import { marks, playback, session, useMarks, useSession } from './store';
 import { renderStoryShots } from './storyboardShots';
 import { storyboards, useStoryboards } from './storyboards';
+import { clock, outside, useOutside } from './outside';
 import { thumbFor, useThumbs } from './thumbs';
 import { markedRange as markedPair } from './timelineLogic';
 import type { Marks } from './timelineLogic';
@@ -396,47 +397,58 @@ function PendingBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
     if (owner && !chat.get().cli[owner]) return showToast(`Instale o ${AI_APP[owner]} primeiro.`, true);
     // Os prints aprovados sem mudança: monta na hora exatamente o que a pessoa viu (a IA só confere depois).
     if (preview && fresh && !asks.length) {
+      // A hora da aprovação vem antes da montagem: o guia do chat conta as etapas aplicadas a partir dela.
+      const approvedAt = Date.now();
       const r = session.propose({ baseRevision: preview.baseRevision, title: sb.title, summary: sb.summary ?? '', steps: preview.steps as unknown as ProposeInput['steps'] });
       if (r.ok) {
         if (owner) chat.markProposal(r.proposal.id, owner);
         // As etapas já viraram proposta: não precisam mais ficar guardadas (os prints ficam, como miniatura).
-        storyboards.update(sb.id, { status: 'approved', approvedAt: Date.now(), scenes, preview: undefined });
+        storyboards.update(sb.id, { status: 'approved', approvedAt, scenes, preview: undefined });
         const msg = appliedPrompt(final, r.proposal.id, note);
+        const shown = `Prints aprovados: ${sb.title} (${scenes.length} momentos). Pode conferir.`;
+        // Roteiro do Claude de fora: ele recebe o aviso pela caixa dele (sem copiar e colar).
         if (!owner) {
-          await navigator.clipboard?.writeText(msg).catch(() => undefined);
-          return showToast('Montado com os prints que você aprovou. A mensagem para o Claude Desktop conferir foi copiada.');
+          outside.markProposal(r.proposal.id);
+          outside.tell('prints_approved', msg, { storyboardId: sb.id, proposalId: r.proposal.id }, shown);
+          return;
         }
-        await chat.send(owner, msg, [], `Prints aprovados: ${sb.title} (${scenes.length} momentos). Pode conferir.`);
+        await chat.send(owner, msg, [], shown);
         return;
       }
       // Não deu para montar direto (o projeto mudou depois dos prints, ou há outra edição esperando): a IA monta pelo roteiro.
     }
     const prompt = approvedPrompt(final, note);
+    const shown = `Roteiro aprovado: ${sb.title} (${scenes.length} trechos, ${fmtSeconds(storyDuration(scenes))}). Pode montar.`;
     if (!owner) {
-      await navigator.clipboard?.writeText(prompt).catch(() => undefined);
       storyboards.update(sb.id, { status: 'approved', approvedAt: Date.now(), scenes });
-      return showToast('Roteiro aprovado e copiado: cole no Claude Desktop para ele montar.');
+      outside.tell('storyboard_approved', prompt, { storyboardId: sb.id }, shown);
+      return;
     }
-    const ok = await chat.send(owner, prompt, [], `Roteiro aprovado: ${sb.title} (${scenes.length} trechos, ${fmtSeconds(storyDuration(scenes))}). Pode montar.`);
+    const ok = await chat.send(owner, prompt, [], shown);
     if (ok) storyboards.update(sb.id, { status: 'approved', approvedAt: Date.now(), scenes });
   };
-  const send = async (prompt: string, shown: string, copied: string) => {
+  const send = async (what: 'adjust' | 'redo', prompt: string, shown: string) => {
+    // Roteiro do Claude de fora: o pedido vai para a caixa dele e o cartão fica (com os prints), esperando os novos.
     if (!owner) {
-      await navigator.clipboard?.writeText(prompt).catch(() => undefined);
-      storyboards.update(sb.id, { status: 'discarded' });
-      return showToast(copied);
+      const ev = outside.tell(what === 'adjust' ? 'prints_adjust' : 'storyboard_redo', prompt, { storyboardId: sb.id }, shown);
+      storyboards.update(sb.id, { scenes, sent: { what, at: ev.time, eventId: ev.id } });
+      return;
     }
     if (busy) return showToast(`Espere o ${AI_LABEL[owner]} terminar a resposta.`);
     const ok = await chat.send(owner, prompt, [], shown);
     if (ok) storyboards.update(sb.id, { status: 'discarded' });
   };
-  const redo = () => send(redoPrompt(final, note), `Outro roteiro, por favor${note.trim() ? `: ${note.trim()}` : '.'}`, 'Pedido copiado: cole no Claude Desktop.');
+  const redo = () => send('redo', redoPrompt(final, note), `Outro roteiro, por favor${note.trim() ? `: ${note.trim()}` : '.'}`);
   const adjust = () =>
     send(
+      'adjust',
       adjustPrompt(final, note),
       `Ajustar ${asks.length === 1 ? 'o print' : `${asks.length} prints`}: ${asks.map((s) => `${scenes.indexOf(s) + 1}. ${s.note!.trim()}`).join(' · ')}`,
-      'Ajustes copiados: cole no Claude Desktop.',
     );
+  const discard = () => {
+    storyboards.update(sb.id, { status: 'discarded' });
+    if (!owner) outside.tell('storyboard_discarded', `O usuário descartou o roteiro ${sb.id} ("${sb.title}") no Diretor: não monte esse roteiro.`, { storyboardId: sb.id });
+  };
 
   const sel = scenes.find((s) => s.id === open);
   return (
@@ -484,6 +496,7 @@ function PendingBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
         </>
       )}
       <input className="input" placeholder="Observação para a IA (opcional)" value={note} onChange={(e) => setNote(e.target.value)} data-testid="sb-note" />
+      {sb.sent && <SentNote sent={sb.sent} />}
       <div className="card-actions">
         {asks.length > 0 && (
           <button className="btn primary next-action" onClick={() => void adjust()} disabled={busy} title="A IA refaz só os momentos em que você escreveu um ajuste e mostra os prints de novo" data-testid="sb-adjust">
@@ -496,11 +509,25 @@ function PendingBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
         <button className="btn small ghost" onClick={() => void redo()} disabled={busy} title="Pede outro roteiro à IA, com os seus ajustes e a observação" data-testid="sb-redo">
           Pedir outro roteiro
         </button>
-        <button className="btn small ghost" onClick={() => storyboards.update(sb.id, { status: 'discarded' })} title="Tira o roteiro (a IA não monta)" data-testid="sb-discard">
+        <button className="btn small ghost" onClick={discard} title="Tira o roteiro (a IA não monta)" data-testid="sb-discard">
           Descartar
         </button>
       </div>
     </div>
+  );
+}
+
+/** Roteiro do Claude de fora: o pedido já foi para ele. Mostra se ele já leu (os prints novos chegam no lugar deste cartão). */
+function SentNote({ sent }: { sent: NonNullable<Storyboard['sent']> }) {
+  useOutside();
+  const ev = outside.inbox.get(sent.eventId);
+  const what = sent.what === 'adjust' ? 'O ajuste foi' : 'O pedido de outro roteiro foi';
+  return (
+    <p className="sb-sent" data-testid="sb-sent" data-read={ev?.readAt ? 'yes' : 'no'}>
+      {ev?.readAt
+        ? `${what} para o Claude de fora, e ele leu às ${clock(ev.readAt)}. Os prints novos aparecem aqui.`
+        : `${what} para o Claude de fora às ${clock(sent.at)}. Ele recebe na hora em que consultar o Diretor.`}
+    </p>
   );
 }
 
@@ -550,9 +577,11 @@ export function SegmentBar({ kind, scoped, onScoped, disabled }: { kind: AiKind;
   if (!range) return null;
   const scene = sceneForRange(storyboards.latestApproved(), range.start, range.end);
   const send = async (ask: string, label = ask) => {
+    const prompt = segmentPrompt({ start: range.start, end: range.end, ask, clips: clipsInRange(s.project, range.start, range.end), scene });
+    // O chat está falando com o Claude de fora: o pedido do trecho vai para a caixa dele.
+    if (kind === 'claude' && outside.goesOutside()) return void outside.tell('message', prompt, {}, segmentDisplay(range.start, range.end, label));
     if (disabled) return showToast(`Espere o ${AI_LABEL[kind]} terminar a resposta.`);
     if (!chat.get().cli[kind]) return showToast(`Instale o ${AI_APP[kind]} primeiro (botão acima).`, true);
-    const prompt = segmentPrompt({ start: range.start, end: range.end, ask, clips: clipsInRange(s.project, range.start, range.end), scene });
     await chat.send(kind, prompt, [], segmentDisplay(range.start, range.end, label));
   };
   return (

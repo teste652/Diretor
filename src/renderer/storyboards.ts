@@ -90,6 +90,10 @@ function readSteps(params: Record<string, unknown>): { steps: PreviewStep[]; bas
   return { steps, baseRevision };
 }
 
+/** Para o Claude de fora: as decisões que a pessoa toma no cartão do roteiro chegam pela caixa dele. */
+const OUTSIDE_WAIT =
+  `O que ele decidir no cartão (aprovar, escrever um ajuste embaixo de um print, pedir outro roteiro, descartar) chega a você por get_user_messages, com o pedido completo: espere com waitSeconds (ou chame no começo da sua próxima resposta). Não peça para ele copiar nada`;
+
 function changed(): void {
   state.version++;
   save();
@@ -121,7 +125,7 @@ export const storyboards = {
     state.on = on;
     changed();
   },
-  update(id: string, patch: Partial<Pick<Storyboard, 'scenes' | 'status' | 'title' | 'approvedAt' | 'preview'>>): void {
+  update(id: string, patch: Partial<Pick<Storyboard, 'scenes' | 'status' | 'title' | 'approvedAt' | 'preview' | 'sent'>>): void {
     for (const k of Object.keys(state.boards) as Owner[]) {
       const b = state.boards[k];
       if (b?.id === id) state.boards[k] = { ...b, ...patch };
@@ -192,10 +196,10 @@ export const storyboards = {
       status: 'shown',
       ...(sb.preview ? { prints: Math.min(sb.scenes.length, MAX_SHOTS) } : {}),
       next: sb.preview
-        ? 'O roteiro e o print de cada trecho estão na tela do usuário (a folha com os prints vem junto). Confira se cada print bate com o pedido: se algum não bater, mande o roteiro de novo agora, com os steps corrigidos. Se baterem, NÃO edite: termine a resposta com uma frase curta pedindo para ele conferir os prints. Se ele aprovar, o Diretor monta as suas etapas sozinho.'
+        ? `O roteiro e o print de cada trecho estão na tela do usuário (a folha com os prints vem junto). Confira se cada print bate com o pedido: se algum não bater, mande o roteiro de novo agora, com os steps corrigidos. Se baterem, NÃO edite: ${client ? 'termine a resposta com uma frase curta pedindo para ele conferir os prints' : `peça para ele conferir os prints. ${OUTSIDE_WAIT}`}. Se ele aprovar, o Diretor monta as suas etapas sozinho.`
         : client
           ? 'O roteiro está na tela do usuário, para ajustar e aprovar. NÃO edite agora: termine a resposta com uma frase curta pedindo para ele conferir. A aprovação (ou o pedido de outro roteiro) chega como a próxima mensagem.'
-          : 'O roteiro está na tela do usuário. NÃO edite agora: espere ele dizer que aprovou (ele pode colar aqui o roteiro com os ajustes).',
+          : `O roteiro está na tela do usuário, para ajustar e aprovar. NÃO edite agora. ${OUTSIDE_WAIT}.`,
     };
   },
 };

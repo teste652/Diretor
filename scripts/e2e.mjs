@@ -6872,6 +6872,152 @@ dropIfOk(pedacos, pedOk);
   }, antes);
 }
 
+// ---------- Claude de fora (Claude Code no computador ou Claude Desktop): o que a pessoa faz no Diretor chega a ele ----------
+// O Bruno pede vídeos por outra conversa (o Claude Code no computador, ligado pelo conector). O ajuste escrito embaixo de um
+// print, "Aprovar e montar" e o que ele escreve no chat do Diretor vão para a caixa desse Claude (get_user_messages), sem
+// copiar e colar e sem o Claude do Diretor responder no lugar dele. Aqui o Claude de fora é o cliente MCP do teste.
+{
+  await discardOpen();
+  const keepFora = await ev(() => ({ project: structuredClone(window.__diretor.session.project), path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty }));
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    const p = structuredClone(s.project);
+    p.clips = [];
+    p.name = 'Claude de fora';
+    p.tracks = p.tracks.map((t) => ({ ...t, hidden: false, locked: false }));
+    s.load(p, null);
+  });
+  await page.click('[data-testid=ai-tab-claude]');
+  const iaBeforeFora = iaCalls().length;
+  const foraScenes = [
+    { start: 0, end: 1.5, title: 'Logo', what: 'A logo aparece no meio', at: 0.7 },
+    { start: 1.5, end: 3, title: 'Passagem pelo glitch', what: 'A logo treme com glitch', at: 2.2 },
+  ];
+  const foraSteps = (size) => [
+    { label: 'Logo', ops: [
+      { op: 'addClip', clip: { kind: 'shape', id: 'fora_fundo', start: 0, duration: 3, shape: { type: 'rect', width: 4000, height: 4000, color: '#1d2b4f' } } },
+      { op: 'addClip', clip: { kind: 'title', id: 'fora_logo', text: 'LOGO', start: 0, duration: 3, style: { fontSize: size } } },
+    ] },
+  ];
+  const foraShots = () =>
+    page
+      .waitForFunction(() => {
+        const imgs = [...document.querySelectorAll('[data-testid=storyboard-card] [data-testid=sb-shot] img')];
+        return imgs.length === 2 && imgs.every((i) => i.complete && i.naturalWidth > 0);
+      }, null, { timeout: 40_000 })
+      .then(() => true)
+      .catch(() => false);
+  const ctxF = await tool('get_context');
+  const sbF = await tool('propose_storyboard', { title: 'Logo com glitch', scenes: foraScenes, baseRevision: ctxF.revision, steps: foraSteps(90) });
+  const shotsF = await foraShots();
+  const routeF = await ev(() => ({
+    on: document.querySelector('[data-testid=ai-route-outside]')?.classList.contains('on') ?? null,
+    placeholder: document.querySelector('[data-testid=ai-input]')?.getAttribute('placeholder'),
+  }));
+  check(
+    'Claude de fora: os prints dele aparecem na aba Claude, a resposta ensina a esperar a decisão por get_user_messages e o chat passa a falar com ele',
+    sbF.status === 'shown' && /get_user_messages/.test(sbF.next ?? '') && !/colar/.test(sbF.next ?? '') && shotsF && routeF.on === true && /Claude de fora/.test(routeF.placeholder ?? ''),
+    JSON.stringify({ status: sbF.status, next: sbF.next, shotsF, routeF }),
+  );
+
+  // O ajuste embaixo do print 2: vai para a caixa do Claude de fora (nada de "cole no Claude Desktop"), e o cartão fica.
+  await page.locator('[data-testid=sb-moment-note]').nth(1).fill('menos glitch, está muito forte');
+  await page.click('[data-testid=sb-adjust]');
+  await page.waitForSelector('[data-testid=sb-sent]', { timeout: 5_000 }).catch(() => undefined);
+  const sentF = await ev(() => ({
+    sent: document.querySelector('[data-testid=sb-sent]')?.dataset.read ?? null,
+    bubble: [...document.querySelectorAll('[data-testid=ai-msg-user]')].pop()?.textContent ?? '',
+    read: [...document.querySelectorAll('[data-testid=outside-read]')].pop()?.dataset.read ?? null,
+    toast: document.querySelector('.toast')?.textContent ?? '',
+    card: !!document.querySelector('[data-testid=storyboard-card]'),
+  }));
+  const inboxF = await tool('get_user_messages');
+  const readF = await page
+    .waitForFunction(() => document.querySelector('[data-testid=sb-sent]')?.dataset.read === 'yes' && [...document.querySelectorAll('[data-testid=outside-read]')].pop()?.dataset.read === 'yes', null, { timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  const againF = await tool('get_user_messages');
+  const stateF = await tool('get_proposal', { proposalId: sbF.id });
+  check(
+    'Claude de fora: "Refazer o print com o ajuste" manda o pedido completo para ele (uma vez só), o Claude do Diretor fica quieto e a conversa mostra quando ele leu',
+    sentF.sent === 'no' && sentF.card && /^Ajustar o print: 2\. menos glitch/.test(sentF.bubble) && sentF.read === 'no' && !/Claude Desktop|copiad/.test(sentF.toast) &&
+      inboxF.messages?.length === 1 && inboxF.messages[0].kind === 'prints_adjust' && inboxF.messages[0].storyboardId === sbF.id &&
+      inboxF.messages[0].text.startsWith(`Ajuste os prints do roteiro (${sbF.id})`) && inboxF.messages[0].text.includes('2. 0:02,2 · Passagem pelo glitch: menos glitch, está muito forte') &&
+      readF && againF.messages?.length === 0 && iaCalls().length === iaBeforeFora &&
+      stateF.kind === 'storyboard' && stateF.sent === 'adjust' && stateF.notes?.[0]?.note === 'menos glitch, está muito forte',
+    JSON.stringify({ sentF, inbox: inboxF.messages, readF, again: againF, stateF, ia: iaCalls().length - iaBeforeFora }),
+  );
+  await page.evaluate(() => document.querySelector('[data-testid=sb-sent]')?.scrollIntoView({ block: 'center' }));
+  await page.waitForTimeout(300);
+  await shot('claude-de-fora-1-ajuste-enviado');
+
+  // Ele está esperando (get_user_messages com waitSeconds) e a pessoa escreve no chat do Diretor: chega na hora, para ele.
+  const t0F = Date.now();
+  const waitingF = tool('get_user_messages', { waitSeconds: 20 });
+  const listeningF = await page
+    .waitForFunction(() => /ouvindo/.test(document.querySelector('.desktop-alt')?.textContent ?? ''), null, { timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  await page.fill('[data-testid=ai-input]', 'deixa a logo maior');
+  await page.press('[data-testid=ai-input]', 'Enter');
+  const heardF = await waitingF;
+  check(
+    'Claude de fora: esperando, ele recebe na hora o que a pessoa escreve no chat do Diretor (e o Claude do Diretor não roda)',
+    listeningF && heardF.messages?.length === 1 && heardF.messages[0].kind === 'message' && heardF.messages[0].text === 'deixa a logo maior' && Date.now() - t0F < 15_000 && iaCalls().length === iaBeforeFora,
+    JSON.stringify({ listeningF, heard: heardF.messages, ms: Date.now() - t0F }),
+  );
+
+  // Ele manda os prints novos (a logo maior, o glitch mais leve) e espera a decisão com get_proposal no id do roteiro.
+  const ctxF2 = await tool('get_context');
+  const sbF2 = await tool('propose_storyboard', { title: 'Logo com glitch', scenes: foraScenes, baseRevision: ctxF2.revision, steps: foraSteps(140) });
+  const shotsF2 = await foraShots();
+  const noSentF2 = await ev(() => !document.querySelector('[data-testid=sb-sent]'));
+  const decisionF = tool('get_proposal', { proposalId: sbF2.id, waitSeconds: 20 });
+  await page
+    .waitForFunction(() => /ouvindo/.test(document.querySelector('.desktop-alt')?.textContent ?? ''), null, { timeout: 5_000 })
+    .catch(() => undefined);
+  await page.click('[data-testid=sb-approve]');
+  const decidedF = await decisionF;
+  const builtF = await ev(() => {
+    const s = window.__diretor.session;
+    const p = s.proposals.at(-1);
+    while (s.openProposal && s.acceptStep()) {
+      /* rascunho: aceita, como a pessoa faria */
+    }
+    return { id: p?.id, size: s.project.clips.find((c) => c.id === 'fora_logo')?.style?.fontSize ?? null };
+  });
+  const approvedMsg = decidedF.userMessages?.[0];
+  check(
+    'Claude de fora: "Aprovar e montar" monta o que a pessoa viu e acorda a espera dele no roteiro (get_proposal com rot_), com o aviso para conferir',
+    shotsF2 && noSentF2 && decidedF.kind === 'storyboard' && decidedF.status === 'approved' && approvedMsg?.kind === 'prints_approved' && approvedMsg?.proposalId === builtF.id &&
+      /^Prints aprovados \(rot_/.test(approvedMsg?.text ?? '') && /render_draft/.test(approvedMsg?.text ?? '') && builtF.size === 140 && iaCalls().length === iaBeforeFora,
+    JSON.stringify({ shotsF2, noSentF2, decided: { kind: decidedF.kind, status: decidedF.status, msg: approvedMsg }, builtF }),
+  );
+  const feedF = await ev(() => [...document.querySelectorAll('[data-testid=outside-read]')].map((e) => e.dataset.read));
+  await page.evaluate(() => {
+    const box = document.querySelector('.assist-scroll');
+    box.scrollTo({ top: box.scrollHeight });
+  });
+  await page.waitForTimeout(300);
+  await shot('claude-de-fora-2-conversa');
+
+  // "Claude do Diretor": as mensagens voltam para o Claude que roda dentro do Diretor.
+  await page.click('[data-testid=ai-route-here]');
+  const hereF = await ev(() => document.querySelector('[data-testid=ai-input]')?.getAttribute('placeholder'));
+  check(
+    'Claude de fora: a conversa mostra o que foi para ele e que ele leu; "Claude do Diretor" volta as mensagens para o Claude daqui',
+    feedF.length === 3 && feedF.every((r) => r === 'yes') && /^Peça ao Claude/.test(hereF ?? ''),
+    JSON.stringify({ feedF, hereF }),
+  );
+  await ev(({ project, path, dirty }) => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty;
+  }, keepFora);
+}
+
 // ---------- Tela Projetos: lista com miniatura, busca, abrir, renomear, duplicar, tirar da lista e excluir ----------
 {
   const keep = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath }));

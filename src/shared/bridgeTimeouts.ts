@@ -2,8 +2,11 @@
 // e o servidor MCP não divergirem: o editor desiste primeiro e responde com uma mensagem
 // clara; o MCP espera um pouco mais, sempre abaixo dos ~60 s que o Claude Desktop espera.
 
-/** Espera máxima de get_proposal (o editor também limita). */
+/** Espera máxima de get_proposal e get_user_messages (o editor também limita). */
 export const MAX_WAIT_SECONDS = 45;
+
+/** Chamadas que podem esperar (waitSeconds) uma decisão do usuário. */
+const WAITS = new Set(['get_proposal', 'get_user_messages']);
 
 /** Trabalhos que a interface espera até ~40 s e, se não acabarem, devolvem "pending" para a IA chamar de novo. */
 const LONG = new Set([
@@ -25,12 +28,12 @@ export function editorTimeoutMs(method: string, params: unknown): number {
   if (LONG.has(method)) return 50_000;
   // Lê todas as fotos e vídeos nos pixels reais (até 30 s) e monta a folha (no roteiro, os prints dos momentos).
   if (method === 'preview_visual_edit' || method === 'propose_storyboard') return 40_000;
-  if (method === 'get_proposal') return Math.min(55_000, (waitSeconds(params) + 8) * 1000);
+  if (WAITS.has(method)) return Math.min(55_000, (waitSeconds(params) + 8) * 1000);
   return 15_000;
 }
 
 /** Quanto o servidor MCP espera o editor: um pouco mais que o editor, para a resposta dele chegar antes. */
 export function callTimeoutMs(method: string, params: unknown): number {
-  if (method === 'get_proposal') return Math.min(57_000, (waitSeconds(params) + 10) * 1000);
+  if (WAITS.has(method)) return Math.min(57_000, (waitSeconds(params) + 10) * 1000);
   return editorTimeoutMs(method, params) + 5_000;
 }

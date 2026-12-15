@@ -86,6 +86,8 @@ beforeAll(async () => {
     if (m === 'propose_edit' && (p as { requestId?: string }).requestId === 'visual-check') return { forwarded: true };
     // O roteiro com etapas: a interface tira os prints e devolve a folha junto.
     if (m === 'propose_storyboard') return { id: 'rot_1', status: 'shown', echo: p, ...((p as { steps?: unknown }).steps ? { prints: 2, png: 'cHJpbnRz' } : {}) };
+    // A caixa do Claude de fora mora na interface: aqui só a forma do repasse.
+    if (m === 'get_user_messages') return { messages: [{ kind: 'prints_adjust', minutesAgo: 0, text: 'Ajuste os prints: menos glitch' }], echo: p };
     return handleBridge(session, m, p, signal);
   });
   close = b.close;
@@ -105,9 +107,31 @@ describe('servidor MCP', () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'add_photo', 'analyze_reference_video', 'cancel_proposal', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
-      'find_breaths', 'get_context', 'get_proposal', 'inspect_image_media', 'inspect_reference_video', 'inspect_stock_photos',
+      'find_breaths', 'get_context', 'get_proposal', 'get_user_messages', 'inspect_image_media', 'inspect_reference_video', 'inspect_stock_photos',
       'preview_visual_edit', 'propose_edit', 'propose_storyboard', 'render_draft', 'review_edit', 'search_photos', 'track_object',
     ]);
+  });
+
+  it('Claude de fora: lê o que o usuário fez no Diretor para ele (get_user_messages), e as instruções ensinam a esperar por ali', async () => {
+    expect(client.getInstructions()).toMatch(/get_user_messages/);
+    expect(await tool('get_user_messages', { waitSeconds: 30 })).toEqual({
+      messages: [{ kind: 'prints_adjust', minutesAgo: 0, text: 'Ajuste os prints: menos glitch' }],
+      echo: { waitSeconds: 30 },
+    });
+    expect(await tool('get_user_messages', { recent: true })).toMatchObject({ echo: { recent: true } });
+    // O chat do painel recebe essas coisas como mensagens da conversa: a ferramenta nem aparece para ele.
+    const panel = new Client({ name: 'chat-de-teste', version: '1' });
+    await panel.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: ['dist/mcp/server.cjs'],
+      env: { ...process.env, DIRETOR_BRIDGE_FILE: bridgeFile, DIRETOR_CLIENT: 'claude' } as Record<string, string>,
+    }));
+    try {
+      expect((await panel.listTools()).tools.map((t) => t.name)).not.toContain('get_user_messages');
+      expect(panel.getInstructions()).not.toMatch(/get_user_messages/);
+    } finally {
+      await panel.close();
+    }
   });
 
   it('roteiro com etapas: repassa as etapas e o instante de cada print, e devolve a folha dos prints como imagem', async () => {

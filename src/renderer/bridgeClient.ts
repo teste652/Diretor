@@ -23,6 +23,11 @@ import { toTimeline } from '../core/speed';
 import { proposeStoryboardForChat } from './storyboardShots';
 import { projects } from './projects';
 import { noProject } from '../core/projectList';
+import { eventsForAi, OUTSIDE_NEXT, type OutsideEvent } from '../core/outsideInbox';
+import { fmtClock, momentTime } from '../core/storyboard';
+import { MAX_WAIT_SECONDS } from '../shared/bridgeTimeouts';
+import { outside } from './outside';
+import { storyboards } from './storyboards';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
 export const bridgeStats = { lastCallAt: 0, lastDesktopCallAt: 0 };
@@ -48,6 +53,7 @@ const LABEL: Record<string, string> = {
   inspect_image_media: 'conferiu a transparência de uma imagem da Mídia',
   add_photo: 'baixou uma foto para a Mídia',
   propose_storyboard: 'mostrou o roteiro em quadros',
+  get_user_messages: 'leu as suas mensagens do Diretor',
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -371,6 +377,111 @@ async function renderVisualForChat(method: 'create_visual_reference' | 'preview_
   return previewVisualEdit(session.project, input.data, signal);
 }
 
+const waitOf = (params: Record<string, unknown>): number => Math.min(Math.max(Number(params.waitSeconds) || 0, 0), MAX_WAIT_SECONDS);
+
+/**
+ * get_user_messages (só o Claude de fora): o que a pessoa fez no Diretor para ele. Com waitSeconds, espera chegar.
+ * `read` recebe as mensagens entregues: só viram "lidas" quando a resposta sai.
+ */
+async function userMessagesForChat(params: Record<string, unknown>, signal: AbortSignal, read: OutsideEvent[]): Promise<unknown> {
+  const inbox = outside.inbox;
+  if (params.recent === true) {
+    const list = inbox.recent(10);
+    read.push(...list);
+    return {
+      messages: eventsForAi(list).map((m, i) => ({ ...m, alreadyRead: !!list[i].readAt })),
+      next: list.length ? 'As últimas mensagens do usuário no Diretor (as já lidas também), da mais antiga para a mais nova. Siga só as que você ainda não atendeu.' : 'O usuário ainda não mandou nada pelo Diretor.',
+    };
+  }
+  const wait = waitOf(params);
+  if (wait > 0 && !inbox.unread().length) {
+    outside.setListening(1);
+    try {
+      if ((await inbox.wait(wait * 1000, signal)) === 'cancelled') return { error: 'cancelled', message: 'A chamada foi cancelada.' };
+    } finally {
+      outside.setListening(-1);
+    }
+  }
+  if (signal.aborted) return { error: 'cancelled', message: 'A chamada foi cancelada.' };
+  const got = inbox.unread();
+  read.push(...got);
+  if (got.length) return { messages: eventsForAi(got), next: OUTSIDE_NEXT };
+  const sb = storyboards.forTab('claude');
+  const waiting = sb && !sb.owner && sb.status === 'pending' && !sb.sent ? ` O roteiro ${sb.id} ("${sb.title}") está na tela dele, esperando a decisão.` : '';
+  return {
+    messages: [],
+    next: `Nada novo do usuário no Diretor.${waiting} ${wait ? 'Chame de novo com waitSeconds para continuar esperando, ou termine a resposta (o que ele fizer fica guardado até você ler).' : 'Para esperar, chame com waitSeconds (até 45).'}`,
+  };
+}
+
+/** get_proposal com o id de um roteiro (rot_...): o estado dele, as notas embaixo dos prints e, para o Claude de fora, a espera pela decisão. */
+async function storyboardForChat(params: Record<string, unknown>, client: string | undefined, signal: AbortSignal, read: OutsideEvent[]): Promise<unknown> {
+  const id = String(params.proposalId);
+  const find = () => Object.values(storyboards.get().boards).find((b) => b?.id === id);
+  if (!find()) return { error: 'not_found', message: `O roteiro ${id} não está mais no Diretor (um roteiro mais novo tomou o lugar dele, ou a conversa foi apagada).` };
+  const wait = waitOf(params);
+  if (!client && wait > 0 && !outside.inbox.unread().length && find()?.status === 'pending') {
+    outside.setListening(1);
+    try {
+      if ((await outside.inbox.wait(wait * 1000, signal)) === 'cancelled') return { error: 'cancelled', message: 'A chamada foi cancelada.' };
+    } finally {
+      outside.setListening(-1);
+    }
+  }
+  const sb = find();
+  if (!sb) return { error: 'not_found', message: `O roteiro ${id} saiu do Diretor.` };
+  const notes = sb.scenes
+    .map((sc, i) => ({ moment: i + 1, at: fmtClock(momentTime(sc)), title: sc.title, note: sc.note?.trim() ?? '' }))
+    .filter((n) => n.note);
+  const out: Record<string, unknown> = { id: sb.id, kind: 'storyboard', title: sb.title, status: sb.status, ...(sb.sent ? { sent: sb.sent.what } : {}) };
+  if (notes.length) out.notes = notes;
+  if (!client) {
+    const got = outside.inbox.unread();
+    read.push(...got);
+    if (got.length) out.userMessages = eventsForAi(got);
+  }
+  out.next = out.userMessages
+    ? OUTSIDE_NEXT
+    : sb.status === 'approved'
+      ? 'O usuário aprovou este roteiro.'
+      : sb.status === 'discarded'
+        ? 'O usuário tirou este roteiro: não monte.'
+        : notes.length && !sb.sent
+          ? 'O usuário está escrevendo ajustes embaixo dos prints, mas ainda não mandou: espere ele mandar (chega em get_user_messages).'
+          : client
+            ? 'O roteiro está na tela do usuário: a decisão chega como a próxima mensagem do chat.'
+            : 'O roteiro está na tela do usuário, esperando a decisão: espere com get_user_messages (waitSeconds).';
+  return out;
+}
+
+/** get_proposal do Claude de fora: a espera também termina quando a pessoa manda algo para ele no Diretor. */
+async function proposalForOutside(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  if (waitOf(params) > 0 && !outside.inbox.unread().length) {
+    const ctrl = new AbortController();
+    const stop = () => ctrl.abort();
+    signal.addEventListener('abort', stop, { once: true });
+    const heard = outside.inbox.wait(waitOf(params) * 1000, ctrl.signal).then((why) => {
+      if (why === 'event') ctrl.abort();
+    });
+    outside.setListening(1);
+    let r: unknown;
+    try {
+      r = await handleBridge(session, 'get_proposal', params, ctrl.signal);
+    } finally {
+      outside.setListening(-1);
+      ctrl.abort();
+      signal.removeEventListener('abort', stop);
+    }
+    await heard;
+    if (signal.aborted || (r as { error?: unknown } | null)?.error !== 'cancelled') return r;
+    // A pessoa mandou algo no meio da espera: o estado de agora, com a mensagem junto.
+  }
+  return handleBridge(session, 'get_proposal', { ...params, waitSeconds: 0 }, signal);
+}
+
+/** Respostas do Claude de fora que levam junto as mensagens que a pessoa mandou para ele no Diretor. */
+const CARRIES_MESSAGES = new Set(['status', 'get_context', 'get_proposal']);
+
 /** Atende as chamadas do servidor MCP usando a mesma sessão da interface. */
 export function connectBridge(): () => void {
   const api = window.diretor;
@@ -381,11 +492,18 @@ export function connectBridge(): () => void {
   const offRequest = api.onBridgeRequest(async ({ id, method, params, client }) => {
     const ctrl = new AbortController();
     inflight.set(id, ctrl);
+    const p = (params ?? {}) as Record<string, unknown>;
+    // As mensagens da caixa do Claude de fora que vão nesta resposta (marcadas como lidas só se ela sair).
+    const read: OutsideEvent[] = [];
     let result: unknown;
     try {
+      // A caixa do Claude de fora não depende do projeto aberto.
+      if (method === 'get_user_messages') result = client ? { error: 'not_available', message: 'Só para o Claude de fora do Diretor.' } : await userMessagesForChat(p, ctrl.signal, read);
       // Sem projeto aberto (o Diretor está na tela Projetos logo depois de abrir): nada quebra, a resposta
       // diz o que fazer. O status responde, para o Claude saber que o editor está lá.
-      if (!projects.isOpen()) result = noProject(method);
+      else if (!projects.isOpen()) result = noProject(method);
+      else if (method === 'get_proposal' && typeof p.proposalId === 'string' && p.proposalId.startsWith('rot_')) result = await storyboardForChat(p, client, ctrl.signal, read);
+      else if (method === 'get_proposal' && !client) result = await proposalForOutside(p, ctrl.signal);
       // Exportar mora na interface (fila, quadros, ffmpeg); o resto é da sessão.
       else if (method === 'export_video') result = await exportFromChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null);
       else if (method === 'export_status') result = exportStatusForChat();
@@ -407,16 +525,31 @@ export function connectBridge(): () => void {
     } finally {
       inflight.delete(id);
     }
-    // Ninguém espera mais esta resposta.
+    // Ninguém espera mais esta resposta (as mensagens do Claude de fora continuam esperando ele).
     if (ctrl.signal.aborted) return;
+    // O Claude de fora recebe junto o que a pessoa mandou para ele no Diretor, mesmo sem perguntar.
+    if (!client && CARRIES_MESSAGES.has(method) && result && typeof result === 'object' && !Array.isArray(result) && !('error' in result) && !('userMessages' in result)) {
+      const got = outside.inbox.unread();
+      if (got.length) {
+        result = { ...result, userMessages: eventsForAi(got), userMessagesNext: OUTSIDE_NEXT };
+        read.push(...got);
+      }
+    }
+    outside.inbox.markRead(read);
     bridgeStats.lastCallAt = Date.now();
     if (!client) bridgeStats.lastDesktopCallAt = Date.now();
     // Quem fez cada proposta: o "Refazer" pede a ele, e só a ele.
     const pid = (result as { id?: unknown } | null)?.id;
-    if (method === 'propose_edit' && client && typeof pid === 'string') chat.markProposal(pid, client);
+    if (method === 'propose_edit' && typeof pid === 'string') {
+      if (client) chat.markProposal(pid, client);
+      else outside.markProposal(pid);
+    }
     // Roteiro com etapas e o "Roteiro antes" desligado: as etapas já viraram proposta.
     const applied = (result as { proposalId?: unknown } | null)?.proposalId;
-    if (method === 'propose_storyboard' && client && typeof applied === 'string') chat.markProposal(applied, client);
+    if (method === 'propose_storyboard' && typeof applied === 'string') {
+      if (client) chat.markProposal(applied, client);
+      else outside.markProposal(applied);
+    }
     session.log('tool', `${client === 'codex' ? 'Codex' : 'Claude'} ${LABEL[method] ?? method}`);
     api.bridgeRespond(id, result);
   });

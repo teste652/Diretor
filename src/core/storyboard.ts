@@ -83,6 +83,8 @@ export interface Storyboard {
   approvedAt?: number;
   /** As etapas da edição para os prints dos momentos (sem: só o roteiro). */
   preview?: StoryPreview;
+  /** Roteiro do Claude de fora: o ajuste (ou o pedido de outro roteiro) já foi mandado a ele, e é a mensagem `eventId` da caixa dele. */
+  sent?: { what: 'adjust' | 'redo'; at: number; eventId: number };
 }
 
 /** Prints por roteiro: mais que isso, os trechos seguintes ficam com a miniatura comum. */

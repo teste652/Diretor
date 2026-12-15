@@ -39,6 +39,10 @@ export interface FlowState {
   applied: number;
   /** "Claude" ou "Codex". */
   ai: string;
+  /** O roteiro é do Claude de fora (Claude Desktop ou Claude Code): ele não roda aqui, recebe pela caixa dele. */
+  outside?: boolean;
+  /** O ajuste (ou o pedido de outro roteiro) já foi mandado ao Claude de fora. */
+  storyboardSent?: boolean;
 }
 
 export interface FlowView {
@@ -78,6 +82,11 @@ export function flowView(s: FlowState): FlowView | null {
     title = 'Confira o resumo do pedido';
     detail = 'Ajuste o que quiser e clique em “Enviar com este resumo”.';
     target = 'brief';
+  } else if (s.storyboard === 'pending' && s.storyboardSent) {
+    at = 'roteiro';
+    turn = 'ai';
+    title = 'Esperando os prints novos';
+    detail = 'O seu pedido foi para o Claude de fora. Os prints novos aparecem aqui.';
   } else if (s.storyboard === 'pending') {
     at = 'roteiro';
     turn = 'you';
@@ -109,6 +118,12 @@ export function flowView(s: FlowState): FlowView | null {
       turn = 'done';
       title = 'Vídeo montado';
       detail = s.storyboard === 'approved' ? 'Confira na prévia. Para mudar só um pedaço, clique num trecho do roteiro.' : 'Confira na prévia. Para mudar algo, é só pedir na caixa.';
+    } else if (s.outside) {
+      // O Claude de fora não roda aqui: ele recebe o que a pessoa mandou quando consultar o Diretor.
+      at = working;
+      turn = 'ai';
+      title = 'Esperando o Claude de fora';
+      detail = 'Ele recebe o que você mandou quando consultar o Diretor. O que ele fizer aparece aqui.';
     } else {
       // A IA parou sem o próximo passo (fez uma pergunta, por exemplo).
       at = working;

@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { callTimeoutMs, MAX_WAIT_SECONDS } from '../shared/bridgeTimeouts';
 import { bridgeFilePath } from '../shared/paths';
 import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
+import { OUTSIDE_INSTRUCTIONS } from '../core/outsideInbox';
 import {
   changesComposition, IMAGE_SELECTION_INSTRUCTIONS, MOTION_DESIGN_INSTRUCTIONS, referenceVideoInput,
   type ReferenceVideoSheet, renderDraftInput, reviewEditInput, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS,
@@ -152,10 +153,15 @@ Seguir um objeto do vídeo (rastreio): chame track_object com o vídeo e a regi�
 Motion 3D (tela própria, sem nodes): título, imagem, forma e vídeo vão para o espaço 3D com updateClip set {"threeD":true}; aí valem z, rotX, rotY, rotZ e a câmera. Sem câmera, vale a câmera padrão (o quadro igual ao da tela Editar; ligar o 3D não muda a imagem). Uma câmera (addClip kind "camera") é animada pelas props x, y (anda), z (+ afasta), rotX rotY rotZ (gira em volta do ponto para onde olha, como uma órbita) e zoom. Camadas 3D seguidas na ordem das faixas formam uma cena: quem está mais perto da câmera fica na frente. "Seguir" (parentId) faz a camada andar e girar junto com outra. Para "o texto entra girando e a câmera aproxima devagar": etapa 1 animate spinIn no título (ou setKeyframe rotY de −90 a 0 com ease spring), etapa 2 addClip kind camera + animate pushIn ou setKeyframe zoom.`;
 
 export function createServer(call: typeof callEditor = callEditor): McpServer {
-  const server = new McpServer({ name: 'diretor', version: '0.1.0' }, { instructions: `${VISUAL_REFERENCE_INSTRUCTIONS}\n${IMAGE_SELECTION_INSTRUCTIONS}\n${VIDEO_REFERENCE_INSTRUCTIONS}\n${MOTION_DESIGN_INSTRUCTIONS}\n${STORYBOARD_INSTRUCTIONS}` });
+  // O chat do painel marca quem é (DIRETOR_CLIENT); sem a marca, é um Claude de fora (Claude Desktop, Claude Code).
+  const inPanel = process.env.DIRETOR_CLIENT === 'claude' || process.env.DIRETOR_CLIENT === 'codex';
+  const server = new McpServer(
+    { name: 'diretor', version: '0.1.0' },
+    { instructions: `${VISUAL_REFERENCE_INSTRUCTIONS}\n${IMAGE_SELECTION_INSTRUCTIONS}\n${VIDEO_REFERENCE_INSTRUCTIONS}\n${MOTION_DESIGN_INSTRUCTIONS}\n${STORYBOARD_INSTRUCTIONS}${inPanel ? '' : `\n${OUTSIDE_INSTRUCTIONS}`}` },
+  );
   // O chat abre um servidor novo por mensagem. Clientes MCP externos podem
   // usar a composição visual, mantendo compatibilidade com edições existentes.
-  const enforceVisual = process.env.DIRETOR_CLIENT === 'claude' || process.env.DIRETOR_CLIENT === 'codex';
+  const enforceVisual = inPanel;
   let referenceTimes: number[] | null = null;
   let verifiedOperations: string | null = null;
 
@@ -294,7 +300,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'get_proposal',
-    'Estado de uma proposta: etapas aceitas/descartadas/ajustadas pelo usuário, e notas que ele escreveu no editor (userNotes). waitSeconds (até 45) espera uma mudança a partir de sinceVersion. Se status="stale", só refaça quando redoRequested=true (o contexto atual vem junto) ou quando o usuário pedir no chat; nesse caso use replaces e um requestId novo. Siga o campo "next".',
+    'Estado de uma proposta: etapas aceitas/descartadas/ajustadas pelo usuário, e notas que ele escreveu no editor (userNotes). waitSeconds (até 45) espera uma mudança a partir de sinceVersion. Se status="stale", só refaça quando redoRequested=true (o contexto atual vem junto) ou quando o usuário pedir no chat; nesse caso use replaces e um requestId novo. O id de um roteiro (rot_..., do propose_storyboard) também vale: vem o estado dele e os ajustes escritos embaixo dos prints. Siga o campo "next".',
     {
       proposalId: z.string(),
       waitSeconds: z.number().min(0).max(MAX_WAIT_SECONDS).optional(),
@@ -306,6 +312,18 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
   server.tool('cancel_proposal', 'Cancela uma proposta pendente (nada é gravado).', { proposalId: z.string() }, async (args, extra) =>
     text(await call('cancel_proposal', args, extra.signal)),
   );
+
+  // Só para quem está fora do Diretor: o chat do painel recebe essas mesmas coisas como mensagens da conversa.
+  if (!inPanel)
+    server.tool(
+      'get_user_messages',
+      'O que o usuário fez no próprio Diretor para você: o ajuste escrito embaixo de um print do roteiro ("Refazer o print com o ajuste"), "Aprovar e montar", "Pedir outro roteiro", Descartar, Aceitar ou Descartar uma etapa, e mensagens escritas no chat do Diretor para o "Claude de fora". Cada mensagem traz o pedido completo e chega uma vez só (também vem em userMessages nas respostas de get_context e get_proposal). Chame no começo de cada pedido e, depois de mostrar um roteiro ou propor uma edição, com waitSeconds (até 45) para esperar a decisão. recent:true relê as últimas 10, já lidas ou não.',
+      {
+        waitSeconds: z.number().min(0).max(MAX_WAIT_SECONDS).optional(),
+        recent: z.boolean().optional(),
+      },
+      async (args, extra) => text(await call('get_user_messages', args, extra.signal)),
+    );
 
   server.tool(
     'search_photos',
