@@ -241,6 +241,22 @@ export async function createNew(format: (typeof PROJECT_FORMATS)[number] | null,
   return true;
 }
 
+/**
+ * Abre `copy` (uma cópia do projeto aberto, já mudada) como um projeto novo na pasta dos projetos: o de agora é
+ * gravado antes e continua na lista como estava. A agulha fica onde estava.
+ */
+export async function openCopy(copy: Project): Promise<boolean> {
+  const at = playback.get().time;
+  if (!(await leaveCurrent('Fazer a cópia'))) return false;
+  session.load(copy, null);
+  playback.set({ playing: false });
+  playback.seek(at);
+  enterEditor(null);
+  await flush();
+  void refresh();
+  return true;
+}
+
 /** O botão Projetos do editor: grava, atualiza a miniatura e mostra a lista. */
 export async function showProjects(): Promise<void> {
   playback.set({ playing: false });

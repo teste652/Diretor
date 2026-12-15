@@ -36,7 +36,7 @@ import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, 
 import { isTextEntry, withIn, withOut } from './timelineLogic';
 import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimToPlayhead, zoomTimeline } from './editActions';
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
-import { NewProjectModal } from './FormatPicker';
+import { FormatButton, NewProjectModal } from './FormatPicker';
 import { createNew, flush as flushProjects, initProjects, openProject, projects, refresh as refreshProjects, saveCopy, saveNow, showProjects, updateThumb, useProjects } from './projects';
 import { defaultFps } from './projectFps';
 import { ProjectsButton, ProjectsPage, SaveState } from './ProjectsPage';
@@ -341,6 +341,7 @@ export function App() {
           <div className="nodrag projname-box">
             <TextField value={s.project.name} testId="project-name" onCommit={(v) => v.trim() && run([{ op: 'renameProject', name: v }], 'Renomear projeto')} />
           </div>
+          <FormatButton />
           <SaveState />
           <span className="spacer" />
           <button className="btn primary" onClick={doExport} disabled={!s.project.clips.length} data-testid="export-top">

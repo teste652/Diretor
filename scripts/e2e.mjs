@@ -6283,6 +6283,58 @@ dropIfOk(pedacos, pedOk);
     JSON.stringify({ ...fmtAuto, markedFps }),
   );
 
+  // Trocar o formato depois de criado: o botão ao lado do nome troca para 9:16, reenquadra o vídeo (Preencher), tira a
+  // legenda da faixa do nome da conta, mostra a guia da área livre e um Ctrl+Z volta; "Fazer uma cópia" mantém as duas versões.
+  {
+    await ev(() => window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'caption', id: 'fmt_leg', text: 'legenda embaixo', start: 0, duration: 2 } }]));
+    const btnText = await page.locator('[data-testid=format-btn]').innerText();
+    await page.click('[data-testid=format-btn]');
+    await page.waitForSelector('[data-testid=format-pick-9x16]');
+    await page.click('[data-testid=format-pick-9x16]');
+    await page.waitForSelector('[data-testid=format-apply]');
+    await shot('formato-1-trocar-depois-de-criado');
+    await page.click('[data-testid=format-apply]');
+    await page.waitForFunction(() => window.__diretor.session.project.settings.height === 1920, null, { timeout: 10_000 });
+    await page.waitForSelector('[data-testid=safe-guide]');
+    const tall = await ev(() => {
+      const p = window.__diretor.session.project;
+      const v = p.clips.find((c) => c.kind === 'video');
+      const leg = p.clips.find((c) => c.id === 'fmt_leg');
+      return { ...p.settings, chosen: p.formatChosen === true, scale: v.props.scale?.value ?? 1, legY: leg.props.y?.value ?? 0, last: window.__diretor.session.past.at(-1)?.label, guide: !!document.querySelector('[data-testid=safe-guide]'), btn: document.querySelector('[data-testid=format-btn]').innerText };
+    });
+    await shot('formato-2-depois-9x16');
+    check(
+      'Trocar formato: 16:9 → 9:16 pelo botão do alto, o vídeo cobre o quadro em pé, a legenda sai da faixa do nome da conta e a guia aparece',
+      /16:9/.test(btnText) && tall.width === 1080 && tall.height === 1920 && tall.fps === 30 && tall.chosen && Math.abs(tall.scale - 3.1605) < 0.01 && 1920 * 0.9 + tall.legY <= 1212 && tall.guide && /9:16/.test(tall.btn) && tall.last === 'Formato 9:16',
+      JSON.stringify({ btnText, ...tall }),
+    );
+    await ev(() => document.activeElement?.blur());
+    await page.keyboard.press('Control+z');
+    await page.waitForFunction(() => window.__diretor.session.project.settings.width === 1280, null, { timeout: 10_000 });
+    const back = await ev(() => {
+      const p = window.__diretor.session.project;
+      return { ...p.settings, scale: p.clips.find((c) => c.kind === 'video').props.scale?.value ?? 1, legY: p.clips.find((c) => c.id === 'fmt_leg').props.y?.value ?? 0 };
+    });
+    check('Ctrl+Z volta o formato e o enquadramento de antes', back.width === 1280 && back.height === 720 && back.scale === 1 && back.legY === 0, JSON.stringify(back));
+    // Cópia em 1:1: este projeto fica como está e a cópia abre; as duas ficam na tela Projetos.
+    const orig = await ev(() => ({ path: window.__diretor.session.filePath, name: window.__diretor.session.project.name }));
+    await page.click('[data-testid=format-btn]');
+    await page.waitForSelector('[data-testid=format-pick-1x1]');
+    await page.click('[data-testid=format-pick-1x1]');
+    await page.click('[data-testid=format-copy]');
+    await page.waitForFunction((n) => window.__diretor.session.project.name === `${n} (1:1)` && !!window.__diretor.session.filePath, orig.name, { timeout: 15_000 });
+    await ev(() => window.__diretor.refreshProjects());
+    const copy = await ev((o) => {
+      const s = window.__diretor.session;
+      const items = window.__diretor.projects.get().items;
+      return { ...s.project.settings, name: s.project.name, newFile: s.filePath !== o.path, both: [o.name, `${o.name} (1:1)`].every((n) => items.some((i) => i.name === n)) };
+    }, orig);
+    check('Fazer uma cópia em 1:1: a cópia abre em 1080×1080 e o projeto de antes continua na lista', copy.width === 1080 && copy.height === 1080 && copy.newFile && copy.both, JSON.stringify(copy));
+    await ev((p) => window.__diretor.openProject(p), orig.path);
+    await page.waitForFunction((n) => window.__diretor.session.project.name === n, orig.name, { timeout: 10_000 });
+    await ev(() => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: 'fmt_leg' }]));
+  }
+
   // Área de keyframes: Alt+K abre e fecha; botão direito num losango abre naquele ponto.
   const kfIds = await ev(() => {
     const s = window.__diretor.session;
