@@ -16,6 +16,7 @@ import { callTimeoutMs, MAX_WAIT_SECONDS } from '../shared/bridgeTimeouts';
 import { bridgeFilePath } from '../shared/paths';
 import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
 import { OUTSIDE_INSTRUCTIONS } from '../core/outsideInbox';
+import { SHARED_CHAT_OUTSIDE } from '../core/chatShare';
 import {
   changesComposition, IMAGE_SELECTION_INSTRUCTIONS, MOTION_DESIGN_INSTRUCTIONS, referenceVideoInput,
   type ReferenceVideoSheet, renderDraftInput, reviewEditInput, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS,
@@ -162,7 +163,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
   const inPanel = process.env.DIRETOR_CLIENT === 'claude' || process.env.DIRETOR_CLIENT === 'codex';
   const server = new McpServer(
     { name: 'diretor', version: '0.1.0' },
-    { instructions: `${VISUAL_REFERENCE_INSTRUCTIONS}\n${IMAGE_SELECTION_INSTRUCTIONS}\n${VIDEO_REFERENCE_INSTRUCTIONS}\n${MOTION_DESIGN_INSTRUCTIONS}\n${STORYBOARD_INSTRUCTIONS}${inPanel ? '' : `\n${OUTSIDE_INSTRUCTIONS}`}` },
+    { instructions: `${VISUAL_REFERENCE_INSTRUCTIONS}\n${IMAGE_SELECTION_INSTRUCTIONS}\n${VIDEO_REFERENCE_INSTRUCTIONS}\n${MOTION_DESIGN_INSTRUCTIONS}\n${STORYBOARD_INSTRUCTIONS}${inPanel ? '' : `\n${OUTSIDE_INSTRUCTIONS}\n${SHARED_CHAT_OUTSIDE}`}` },
   );
   // O chat abre um servidor novo por mensagem. Clientes MCP externos podem
   // usar a composição visual, mantendo compatibilidade com edições existentes.
@@ -329,6 +330,14 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       },
       async (args, extra) => text(await call('get_user_messages', args, extra.signal)),
     );
+
+  // Os dois Claudes conversam com o usuário pelo mesmo chat do Diretor: cada um lê também a parte que não passou por ele.
+  server.tool(
+    'get_chat_history',
+    'A conversa do chat do Diretor (da mais antiga para a mais nova), com quem falou com quem: o usuário fala no mesmo chat com o Claude do Diretor (o Claude dentro do app) e com o Claude Desktop (o de fora, pelo conector). Use quando o usuário falar de algo que você não viu ("o que eu pedi", "a última mensagem que eu mandei", "continua"). Só leitura.',
+    { last: z.number().int().min(1).max(60).optional().describe('Quantas mensagens (padrão 20).') },
+    async (args, extra) => text(await call('get_chat_history', args, extra.signal)),
+  );
 
   server.tool(
     'search_photos',
