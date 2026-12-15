@@ -93,7 +93,7 @@ import {
   textEffect,
 } from './textFx';
 import { type AddTemplateSpec, TEMPLATE_MAX_DURATION, TEMPLATE_MIN_DURATION, TITLE_TEMPLATE_IDS, templateIds, templateOps, titleTemplate } from './titles';
-import { captionTemplate, emojiError, emojiFor } from './captions';
+import { captionTemplate, emojiError, emojiFor, tallCaptionY } from './captions';
 import { canonicalFamily } from './fonts';
 import { FREEZE_DEFAULT, FREEZE_MAX, freezePlacement, freezeTarget, isFrozen } from './freeze';
 import { clipsSpan, freshKeyframeIds, withEffects } from './clipboard';
@@ -2508,6 +2508,9 @@ function applyPrimitive(p: Project, o: Op): void {
         const preset = s.preset ?? 'caixa';
         const text = s.text ?? 'Nova legenda';
         const emoji = s.emoji !== undefined ? s.emoji.trim() : preset === 'emoji' ? emojiFor(text) : '';
+        // No vídeo em pé, a legenda nova já nasce um pouco abaixo do meio (fora do nome da conta e das hashtags).
+        const y = tallCaptionY(p.settings.width, p.settings.height);
+        if (y) base.props.y = { value: y, keyframes: [] };
         clip = {
           ...base,
           kind: 'caption',

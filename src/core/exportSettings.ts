@@ -217,11 +217,36 @@ export interface SafeZone {
   rail: { x0: number; y0: number; x1: number; y1: number };
 }
 
+/**
+ * Medidas do post comum, não as de anúncio: as das redes para anúncio (35% embaixo no Reels) contam o botão de compra
+ * e cobriam um terço do vídeo. O Reels foi medido num print do celular do Bruno (tela 20:9, dez/2026): as abas acabam
+ * em 6% da altura, o ícone de salvar começa em 83% e o nome da conta em 87%, e os botões ficam de 46% a 95%, a partir
+ * de 84% da largura (o quadro enche a altura entre a barra de status e a de baixo). A faixa de baixo começa no salvar,
+ * com folga para a legenda do post em duas linhas. O TikTok e o Shorts (16% a 17% nas medidas publicadas do post
+ * comum) põem o nome um pouco mais alto.
+ */
 export const SAFE_ZONES: Record<Platform, SafeZone> = {
-  tiktok: { top: 160 / 1920, bottom: 480 / 1920, left: 60 / 1080, right: 60 / 1080, rail: { x0: 930 / 1080, y0: 720 / 1920, x1: 1, y1: 1440 / 1920 } },
-  reels: { top: 270 / 1920, bottom: 670 / 1920, left: 65 / 1080, right: 65 / 1080, rail: { x0: 920 / 1080, y0: 960 / 1920, x1: 1, y1: 1250 / 1920 } },
-  shorts: { top: 190 / 1920, bottom: 420 / 1920, left: 48 / 1080, right: 48 / 1080, rail: { x0: 940 / 1080, y0: 860 / 1920, x1: 1, y1: 1500 / 1920 } },
+  tiktok: { top: 160 / 1920, bottom: 320 / 1920, left: 60 / 1080, right: 60 / 1080, rail: { x0: 930 / 1080, y0: 720 / 1920, x1: 1, y1: 1780 / 1920 } },
+  reels: { top: 135 / 1920, bottom: 300 / 1920, left: 65 / 1080, right: 65 / 1080, rail: { x0: 920 / 1080, y0: 875 / 1920, x1: 1, y1: 1815 / 1920 } },
+  shorts: { top: 160 / 1920, bottom: 310 / 1920, left: 48 / 1080, right: 48 / 1080, rail: { x0: 940 / 1080, y0: 860 / 1920, x1: 1, y1: 1820 / 1920 } },
 };
+
+/** As áreas das três redes juntas: o vídeo em pé costuma ir para o TikTok, o Reels e o Shorts. */
+export const SAFE_ZONE_ALL: SafeZone = (() => {
+  const zs = Object.values(SAFE_ZONES);
+  return {
+    top: Math.max(...zs.map((z) => z.top)),
+    bottom: Math.max(...zs.map((z) => z.bottom)),
+    left: Math.max(...zs.map((z) => z.left)),
+    right: Math.max(...zs.map((z) => z.right)),
+    rail: {
+      x0: Math.min(...zs.map((z) => z.rail.x0)),
+      y0: Math.min(...zs.map((z) => z.rail.y0)),
+      x1: 1,
+      y1: Math.max(...zs.map((z) => z.rail.y1)),
+    },
+  };
+})();
 
 /** Retângulo em frações do quadro. */
 export interface Box {
@@ -251,10 +276,16 @@ export const SAFE_MARGIN = 0.02;
  * Quanto (em fração da altura do vídeo que sai) um texto na faixa de cima ou na de
  * baixo precisa andar para ficar logo fora dela (negativo sobe). null: não está numa
  * dessas faixas (embaixo dos botões da direita o jeito é texto mais curto, não outra
- * altura) ou não cabe entre as duas.
+ * altura) ou não cabe entre as duas. `home`: a altura (fração) em que a base do texto
+ * fica quando sai da faixa de baixo; a legenda do vídeo em pé vai para um pouco abaixo
+ * do meio, não para logo acima do nome da conta.
  */
-export function safeShift(box: Box, z: SafeZone): number | null {
+export function safeShift(box: Box, z: SafeZone, home?: number): number | null {
   const where = coveredBy(box, z);
+  if (where === 'rodapé' && home !== undefined && home < 1 - z.bottom - SAFE_MARGIN) {
+    const dy = home - box.y1;
+    if (box.y0 + dy >= z.top + SAFE_MARGIN) return dy;
+  }
   if (where === 'rodapé') {
     const dy = 1 - z.bottom - SAFE_MARGIN - box.y1;
     return box.y0 + dy >= z.top + SAFE_MARGIN ? dy : null;

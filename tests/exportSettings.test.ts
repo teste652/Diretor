@@ -162,9 +162,11 @@ describe('formatos da exportação', () => {
     expect(coveredBy({ x0: 0.2, y0: 0.02, x1: 0.8, y1: 0.06 }, tt)).toBe('topo');
     expect(coveredBy({ x0: 0.6, y0: 0.45, x1: 0.95, y1: 0.5 }, tt)).toBe('botões');
     expect(coveredBy({ x0: 0.2, y0: 0.45, x1: 0.8, y1: 0.55 }, tt)).toBe(null);
-    // Reels cobre mais embaixo que o TikTok.
-    expect(coveredBy({ x0: 0.2, y0: 0.66, x1: 0.8, y1: 0.7 }, tt)).toBe(null);
-    expect(coveredBy({ x0: 0.2, y0: 0.66, x1: 0.8, y1: 0.7 }, SAFE_ZONES.reels)).toBe('rodapé');
+    // O nome da conta do Reels fica mais baixo que o do TikTok.
+    expect(coveredBy({ x0: 0.2, y0: 0.82, x1: 0.8, y1: 0.845 }, tt)).toBe('rodapé');
+    expect(coveredBy({ x0: 0.2, y0: 0.82, x1: 0.8, y1: 0.845 }, SAFE_ZONES.reels)).toBe(null);
+    // A faixa de baixo é a do post comum, não a do anúncio: dois terços da altura ficam livres em todas.
+    for (const z of Object.values(SAFE_ZONES)) expect(coveredBy({ x0: 0.2, y0: 0.66, x1: 0.8, y1: 0.7 }, z)).toBe(null);
   });
 
   it('mover para a área livre: logo acima da faixa de baixo ou logo abaixo da de cima', () => {
@@ -184,6 +186,10 @@ describe('formatos da exportação', () => {
     expect(safeShift({ x0: 0.6, y0: 0.45, x1: 0.95, y1: 0.5 }, tt)).toBe(null);
     expect(safeShift({ x0: 0.2, y0: 0.45, x1: 0.8, y1: 0.55 }, tt)).toBe(null);
     expect(safeShift({ x0: 0.1, y0: 0.05, x1: 0.9, y1: 0.95 }, tt)).toBe(null);
+    // A legenda do vídeo em pé vai para o lugar dela (um pouco abaixo do meio), não para logo acima do nome da conta.
+    expect(low.y1 + safeShift(low, tt, 0.65)!).toBeCloseTo(0.65, 9);
+    // Um lugar que não tira da faixa não vale: fica logo acima dela.
+    expect(low.y1 + safeShift(low, tt, 0.95)!).toBeCloseTo(1 - tt.bottom - SAFE_MARGIN, 9);
   });
 
   it('a legenda tem Posição Y (a partir do lugar normal dela) e o ajuste anda o texto com a animação junto', () => {

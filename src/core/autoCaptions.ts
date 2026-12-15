@@ -4,7 +4,7 @@
 // A transcrição em si (o Parakeet local, no processo principal) é pedida em src/renderer/autoCaptions.ts.
 
 import { audibleClips } from './audio/plan';
-import { captionWords, wordWeights } from './captions';
+import { captionWords, tallCaptionY, wordWeights } from './captions';
 import { type CaptionClip, type MediaClip, type Project, type TextStyle, projectDuration } from './model';
 import type { Op } from './operations';
 import { speedOf, toSource } from './speed';
@@ -388,7 +388,9 @@ export function autoCaptionOps(p: Project, cues: Phrase[], t0: number, t1: numbe
   const old = captionsIn(p, t0, t1);
   const tpl = old[0] ?? p.clips.find((c): c is CaptionClip => c.kind === 'caption');
   const ops: Op[] = old.map((c) => ({ op: 'removeClip', clipId: c.id }));
-  const y = tpl?.props.y && !tpl.props.y.keyframes.length && tpl.props.y.value !== 0 ? tpl.props.y.value : null;
+  const y = tpl?.props.y && !tpl.props.y.keyframes.length ? tpl.props.y.value : null;
+  // Onde a legenda nova já nasce (no vídeo em pé, um pouco abaixo do meio): só muda a altura se a de antes era outra.
+  const born = tallCaptionY(p.settings.width, p.settings.height);
   for (const c of cues) {
     const id = newId();
     ops.push({
@@ -402,7 +404,7 @@ export function autoCaptionOps(p: Project, cues: Phrase[], t0: number, t1: numbe
         ...(tpl ? { preset: tpl.preset, style: { ...tpl.style } as Partial<TextStyle> } : {}),
       },
     });
-    if (y !== null) ops.push({ op: 'setProperty', clipId: id, prop: 'y', value: y });
+    if (y !== null && y !== born) ops.push({ op: 'setProperty', clipId: id, prop: 'y', value: y });
   }
   return ops;
 }

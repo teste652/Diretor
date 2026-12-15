@@ -2801,6 +2801,8 @@ await ev(() => {
   d.session.dispatch([
     { op: 'updateClip', clipId: v.id, set: { duration: 2 } },
     { op: 'addClip', clip: { kind: 'caption', id: 'cap_exp', text: 'legenda lá embaixo', start: 0, duration: 2 } },
+    // A legenda nova do vídeo em pé nasce um pouco abaixo do meio; aqui ela vai para baixo, embaixo do nome da conta.
+    { op: 'setProperty', clipId: 'cap_exp', prop: 'y', value: 0 },
   ]);
   d.session.setSelection({ clipIds: [] });
   d.playback.seek(1);
@@ -2828,18 +2830,16 @@ check(
 // A legenda na posição normal fica embaixo do nome e da descrição do post: o aviso diz qual e o botão sobe.
 await page.click('[data-testid=export-fix-texts]').catch(() => undefined);
 const fixed = await ev(() => ({ y: window.__diretor.session.project.clips.find((c) => c.id === 'cap_exp').props.y?.value, covered: !!document.querySelector('[data-testid=export-covered]') }));
-// O Reels cobre mais embaixo que o TikTok: lá, a mesma legenda ainda fica coberta.
+// O nome da conta do Reels fica mais baixo que o do TikTok: lá, a legenda que subiu também fica livre.
 await page.click('[data-testid=export-platform-reels]');
-const reelsCovered = await page
-  .waitForSelector('[data-testid=export-covered]', { timeout: 3000 })
-  .then(() => true)
-  .catch(() => false);
+await page.waitForSelector('[data-testid=export-platform-reels][aria-checked=true]', { timeout: 3000 }).catch(() => undefined);
+const reelsCovered = await ev(() => !!document.querySelector('[data-testid=export-covered]'));
 await page.click('[data-testid=export-platform-tiktok]');
 await ev(() => window.__diretor.session.undo());
 const undone = await ev(() => ({ y: window.__diretor.session.project.clips.find((c) => c.id === 'cap_exp').props.y?.value, covered: !!document.querySelector('[data-testid=export-covered]') }));
 check(
   'áreas seguras: a legenda embaixo da interface do TikTok vira aviso, e "Mover para a área livre" sobe ela (Ctrl+Z desfaz)',
-  /legenda lá embaixo/.test(exp0.covered) && /faixa de baixo/.test(exp0.covered) && fixed.y < -200 && !fixed.covered && reelsCovered && undone.y === 0 && undone.covered,
+  /legenda lá embaixo/.test(exp0.covered) && /faixa de baixo/.test(exp0.covered) && fixed.y < -200 && !fixed.covered && !reelsCovered && undone.y === 0 && undone.covered,
   JSON.stringify({ aviso: exp0.covered, depois: fixed, reels: reelsCovered, desfeito: undone }),
 );
 // Formato deitado para um projeto em pé: o aviso das faixas pretas e o resumo em 1920×1080.
@@ -6546,8 +6546,8 @@ dropIfOk(pedacos, pedOk);
     });
     await shot('formato-2-depois-9x16');
     check(
-      'Trocar formato: 16:9 → 9:16 pelo botão do alto, o vídeo cobre o quadro em pé, a legenda sai da faixa do nome da conta e a guia aparece',
-      /16:9/.test(btnText) && tall.width === 1080 && tall.height === 1920 && tall.fps === 30 && tall.chosen && Math.abs(tall.scale - 3.1605) < 0.01 && 1920 * 0.9 + tall.legY <= 1212 && tall.guide && /9:16/.test(tall.btn) && tall.last === 'Formato 9:16',
+      'Trocar formato: 16:9 → 9:16 pelo botão do alto, o vídeo cobre o quadro em pé, a legenda sai da faixa do nome da conta (para um pouco abaixo do meio) e a guia aparece',
+      /16:9/.test(btnText) && tall.width === 1080 && tall.height === 1920 && tall.fps === 30 && tall.chosen && Math.abs(tall.scale - 3.1605) < 0.01 && Math.abs(1920 * 0.9 + tall.legY - 1920 * 0.65) <= 2 && tall.guide && /9:16/.test(tall.btn) && tall.last === 'Formato 9:16',
       JSON.stringify({ btnText, ...tall }),
     );
     await ev(() => document.activeElement?.blur());
