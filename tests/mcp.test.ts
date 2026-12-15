@@ -39,7 +39,7 @@ beforeAll(async () => {
   session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 't1', text: 'EM MOVIMENTO', duration: 5 } }]);
   session.setSelection({ clipIds: ['t1'] });
   // Exportar mora na interface do editor (fila e ffmpeg): aqui só se confere o que chega a ela.
-  const b = await startBridge(bridgeFile, async (m, p, signal) => {
+  const b = await startBridge(bridgeFile, async (m, p, signal, client) => {
     if (m === 'export_video' || m === 'export_status') {
       exportCalls.push({ m, p });
       return { queued: true };
@@ -88,6 +88,8 @@ beforeAll(async () => {
     if (m === 'propose_storyboard') return { id: 'rot_1', status: 'shown', echo: p, ...((p as { steps?: unknown }).steps ? { prints: 2, png: 'cHJpbnRz' } : {}) };
     // A caixa do Claude de fora mora na interface: aqui só a forma do repasse.
     if (m === 'get_user_messages') return { messages: [{ kind: 'prints_adjust', minutesAgo: 0, text: 'Ajuste os prints: menos glitch' }], echo: p };
+    // A conversa do chat também mora na interface.
+    if (m === 'get_chat_history') return { messages: [{ who: 'usuário → Claude do Diretor', minutesAgo: 3, text: 'deixa a logo maior' }], echo: p, client };
     return handleBridge(session, m, p, signal);
   });
   close = b.close;
@@ -107,7 +109,7 @@ describe('servidor MCP', () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'add_photo', 'analyze_reference_video', 'cancel_proposal', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
-      'find_breaths', 'get_context', 'get_proposal', 'get_user_messages', 'inspect_image_media', 'inspect_reference_video', 'inspect_stock_photos',
+      'find_breaths', 'get_chat_history', 'get_context', 'get_proposal', 'get_user_messages', 'inspect_image_media', 'inspect_reference_video', 'inspect_stock_photos',
       'preview_visual_edit', 'propose_edit', 'propose_storyboard', 'render_draft', 'review_edit', 'search_photos', 'track_object',
     ]);
   });
@@ -129,6 +131,30 @@ describe('servidor MCP', () => {
     try {
       expect((await panel.listTools()).tools.map((t) => t.name)).not.toContain('get_user_messages');
       expect(panel.getInstructions()).not.toMatch(/get_user_messages/);
+    } finally {
+      await panel.close();
+    }
+  });
+
+  it('os dois Claudes leem a mesma conversa do chat do Diretor (get_chat_history), cada um marcado como é', async () => {
+    // O Claude de fora: as instruções dizem que a conversa com o Claude do Diretor chega em chatWithDiretor e no get_chat_history.
+    expect(client.getInstructions()).toMatch(/get_chat_history/);
+    expect(client.getInstructions()).toMatch(/chatWithDiretor/);
+    expect(await tool('get_chat_history', { last: 5 })).toEqual({
+      messages: [{ who: 'usuário → Claude do Diretor', minutesAgo: 3, text: 'deixa a logo maior' }],
+      echo: { last: 5 },
+    });
+    // O Claude do Diretor também tem a ferramenta (e a chamada vai marcada como dele).
+    const panel = new Client({ name: 'chat-de-teste', version: '1' });
+    await panel.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: ['dist/mcp/server.cjs'],
+      env: { ...process.env, DIRETOR_BRIDGE_FILE: bridgeFile, DIRETOR_CLIENT: 'claude' } as Record<string, string>,
+    }));
+    try {
+      expect((await panel.listTools()).tools.map((t) => t.name)).toContain('get_chat_history');
+      const r = await panel.callTool({ name: 'get_chat_history', arguments: {} });
+      expect(JSON.parse((r.content as { text: string }[])[0].text)).toMatchObject({ client: 'claude' });
     } finally {
       await panel.close();
     }
