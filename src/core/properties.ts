@@ -113,6 +113,8 @@ export const PROPS: PropDef[] = [
   { name: 'count', label: 'Número', unit: '', min: -1e9, max: 1e9, default: 0, step: 1, kinds: ['title'], group: 'counter', sparse: true },
   // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).
   { name: 'volume', label: 'Volume', unit: 'dB', min: -60, max: 12, default: 0, step: 0.1, kinds: ['video', 'audio'] },
+  // Força do efeito de vídeo (VHS, filme...): 0 = sem efeito, 100 = como no modelo.
+  { name: 'amount', label: 'Força', unit: '%', min: 0, max: 100, default: 100, step: 1, kinds: ['effect'] },
   // Cor (tela Cor). Ver src/core/color/grade.ts para o que cada uma faz.
   color('temperature', 'Temperatura'),
   color('tint', 'Tom'),

@@ -38,6 +38,7 @@ import { copySelection, cutSelection, freezeAtPlayhead, pasteAtPlayhead, pasteEf
 import { shortcutsCard } from './shortcuts';
 import { TitleGallery, titleGallery } from './TitleGallery';
 import { BackgroundGallery, backgroundGallery } from './BackgroundGallery';
+import { EffectGallery, effectGallery } from './EffectGallery';
 import { kfArea } from './KeyframeArea';
 import { clipWaveGain, WaveCanvas } from './Wave';
 import { useLiveVolume } from './liveVolume';
@@ -70,15 +71,16 @@ const ALL_LANES: Lane[] = [
   { label: 'Câmera', kind: 'camera' },
   { label: 'Legendas', kind: 'captions' },
   { label: 'Texto', kind: 'text' },
+  { label: 'Efeitos', kind: 'effects' },
   { label: 'Gráficos', kind: 'graphics' },
   { label: 'Vídeo', kind: 'video' },
   { label: 'Áudio', kind: 'wave' },
   { label: 'Música', kind: 'audio' },
 ];
 /** Faixas que só aparecem quando têm clipes (quem não usa o Motion 3D não vê linha a mais). */
-const OPTIONAL: Track['kind'][] = ['camera', 'graphics'];
+const OPTIONAL: Track['kind'][] = ['camera', 'graphics', 'effects'];
 /** Faixas onde clipes sobrepostos descem para uma linha de baixo (ver clipRows), e a altura de cada linha a mais. */
-const STACKED: Lane['kind'][] = ['camera', 'captions', 'text', 'graphics'];
+const STACKED: Lane['kind'][] = ['camera', 'captions', 'text', 'effects', 'graphics'];
 const ROW_H = 42;
 function lanesFor(p: Project): Lane[] {
   return ALL_LANES.filter((l) => {
@@ -235,11 +237,14 @@ export function Timeline() {
   const titlesOpen = useSyncExternalStore(titleGallery.subscribe, titleGallery.get);
   const bgBtn = useRef<HTMLButtonElement>(null);
   const bgOpen = useSyncExternalStore(backgroundGallery.subscribe, backgroundGallery.get);
+  const fxBtn = useRef<HTMLButtonElement>(null);
+  const fxOpen = useSyncExternalStore(effectGallery.subscribe, effectGallery.get);
   // Saindo da tela Editar, as galerias fecham.
   useEffect(
     () => () => {
       titleGallery.set(false);
       backgroundGallery.set(false);
+      effectGallery.set(false);
     },
     [],
   );
@@ -627,6 +632,10 @@ export function Timeline() {
           {Icon.grid} Fundo
         </button>
         <BackgroundGallery anchor={bgBtn} />
+        <button ref={fxBtn} className={`btn ${fxOpen ? 'on' : ''}`} title="Efeitos de vídeo: VHS, anos 80, glitch, hacker, filme antigo e câmera" onClick={() => effectGallery.toggle()} data-testid="add-effect">
+          {Icon.fx} Efeitos
+        </button>
+        <EffectGallery anchor={fxBtn} />
         <span style={{ flex: 1 }} />
         {s.activeStep && (
           <span className="hint" title="Ctrl+Z desfaz só os seus ajustes no rascunho. Para desfazer o projeto, aceite ou descarte o rascunho.">
@@ -1019,6 +1028,7 @@ const ClipBlock = memo(function ClipBlock(props: {
           {props.isNewDraft ? 'Rascunho da IA · ' : ''}
           {in3D(c) && <i className="d3">3D</i>}
           {c.kind === 'video' && c.freeze && <i className="fz">{Icon.freeze}</i>}
+          {c.kind === 'effect' && <i className="fz">{Icon.fx}</i>}
           {props.covered && props.covered.fraction >= COVERED_WHOLE && (
             <i className="d3 cov" title={coveredTitle(props.covered)} data-testid="clip-covered-tag">
               coberto
@@ -1198,7 +1208,7 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
   const c = session.view.clips.find((x) => x.id === menu.clipId);
   if (!c) return null;
   const board = timelineClipboard.get();
-  const canEffects = board?.kind === 'clips' && c.kind !== 'audio' && c.kind !== 'camera';
+  const canEffects = board?.kind === 'clips' && c.kind !== 'audio' && c.kind !== 'camera' && c.kind !== 'effect';
   const item = (label: string, keys: string, fn: () => void, testId: string, disabled = false) => (
     <button
       disabled={disabled}

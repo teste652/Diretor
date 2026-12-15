@@ -4120,6 +4120,142 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
+// ---------- Efeitos de vídeo (VHS, anos 80, glitch, hacker, filme antigo, câmera) ----------
+// O vídeo A (parado) e o B, um título por cima. O efeito muda tudo o que está embaixo dele; o título fica limpo.
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.luts = [];
+  p.settings = { width: 640, height: 360, fps: 30 };
+  d.session.load(p, null);
+});
+await ev((f) => window.__diretor.importPaths(f), [corA, corB]);
+await ev(() => {
+  const s = window.__diretor.session;
+  const [ma, mb] = s.project.media.map((m) => m.id);
+  s.dispatch([
+    ...s.project.clips.map((c) => ({ op: 'removeClip', clipId: c.id })),
+    { op: 'addClip', clip: { kind: 'video', id: 'fxA', mediaId: ma, start: 0, in: 0, duration: 3 } },
+    { op: 'addClip', clip: { kind: 'video', id: 'fxB', mediaId: mb, start: 3, in: 0, duration: 2 } },
+    { op: 'addClip', clip: { kind: 'title', id: 'fxT', text: 'LIMPO', start: 0, duration: 5 } },
+  ]);
+  s.setSelection({ clipIds: [] });
+});
+const fxSample = async (t) => {
+  await ev((x) => window.__diretor.playback.seek(x), t);
+  await settled();
+  await page.waitForTimeout(150);
+  return previewSample();
+};
+const meanDiff = (a, b) => {
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 4) sum += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+  return sum / ((a.length / 4) * 3);
+};
+const fxClean = await fxSample(1.5);
+const fxClean05 = await fxSample(0.5);
+// Botão Efeitos: a galeria abre com os quadrinhos já desenhados (o quadro da agulha com o efeito tocando).
+await ev(() => window.__diretor.playback.seek(1));
+await settled();
+await page.click('[data-testid=add-effect]');
+await page.waitForSelector('[data-testid=effect-gallery]');
+const fxTiles = () =>
+  ev(() =>
+    [...document.querySelectorAll('[data-testid=effect-gallery] .anim-tile canvas')].map((c) => {
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] * 3 + d[i + 2] * 7;
+      return sum;
+    }),
+  );
+const fxTilesA = await fxTiles();
+await page.waitForTimeout(400);
+const fxTilesB = await fxTiles();
+await shot('efeitos-de-video-1-galeria');
+await page.click('[data-testid=fx-vhs-gasta]');
+await page.waitForSelector('[data-testid=effect-section]', { timeout: 5000 }).catch(() => null);
+const fxAdded = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.project.clips.find((x) => x.kind === 'effect');
+  return c && { id: c.id, track: c.trackId, start: c.start, duration: c.duration, preset: c.effect.preset, name: c.name, sel: s.selection.clipIds[0] === c.id, open: !!document.querySelector('[data-testid=effect-gallery]') };
+});
+check(
+  'efeitos de vídeo: o botão Efeitos abre a galeria tocando; um clique põe a Fita gasta da agulha até o fim, na faixa Efeitos',
+  fxTilesA.length === 3 && fxTilesA.every((x) => x > 0) && fxTilesA.some((x, i) => x !== fxTilesB[i]) && fxAdded?.track === 'trk_effects' && fxAdded.start === 1 && fxAdded.duration === 4 && fxAdded.preset === 'vhs-gasta' && fxAdded.sel && !fxAdded.open,
+  JSON.stringify({ fxTilesA, fxAdded }),
+);
+const fxOn = await fxSample(1.5);
+const fxBy = await ev(() => window.__diretor.effectPass.last);
+const fxBefore = await fxSample(0.5);
+check('o efeito muda a imagem no trecho dele (e só nele)', meanDiff(fxOn, fxClean) > 4 && fxBy === 'gl' && meanDiff(fxBefore, fxClean05) < 0.5, `${meanDiff(fxOn, fxClean).toFixed(1)} por ${fxBy}`);
+// Tocando, o compositor da placa desenha o mesmo efeito do quadro parado.
+await ev(() => window.__diretor.playback.seek(1.5));
+await settled();
+const fxBoth = await ev(() => window.__diretor.compareCompositors(1));
+if (fxBoth) {
+  const glPng = join(out, 'efeito-compositor-placa.png');
+  const cpuPng = join(out, 'efeito-compositor-canvas.png');
+  writeFileSync(glPng, Buffer.from(fxBoth.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(fxBoth.cpu.split(',')[1], 'base64'));
+  const db = psnr(glPng, cpuPng);
+  check('tocando, o compositor da placa mostra o mesmo efeito do quadro parado', db > 40, `${db.toFixed(1)} dB`);
+} else skip('compositor da placa com efeito', 'sem WebGL neste sistema');
+// Força 0: a imagem volta a ser a de antes. Os modelos do mesmo tipo trocam num clique (mesmo lugar e tempo).
+await ev((id) => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: id, prop: 'amount', value: 0 }]), fxAdded?.id);
+const fxZero = await fxSample(1.5);
+await ev((id) => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: id, prop: 'amount', value: 100 }]), fxAdded?.id);
+await page.click('[data-testid=effect-variant-vhs-defeito]').catch(() => undefined);
+const fxSwapped = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'effect').map((c) => ({ p: c.effect.preset, s: c.start, d: c.duration })));
+check('força 0 volta à imagem limpa; o modelo troca pelo painel no mesmo lugar', meanDiff(fxZero, fxClean) < 1 && fxSwapped.length === 1 && fxSwapped[0].p === 'vhs-defeito' && fxSwapped[0].s === 1 && fxSwapped[0].d === 4, `${meanDiff(fxZero, fxClean).toFixed(2)} · ${JSON.stringify(fxSwapped)}`);
+// Sem placa de vídeo, o efeito continua no vídeo (a versão simples, pelo canvas comum).
+await ev(() => (window.__diretor.effectPass.forceCpu = true));
+const fxCpu = await fxSample(1.5001);
+const fxCpuBy = await ev(() => window.__diretor.effectPass.last);
+await ev(() => (window.__diretor.effectPass.forceCpu = false));
+check('sem placa de vídeo, o efeito não some do vídeo', fxCpuBy === 'cpu' && meanDiff(fxCpu, fxClean) > 2, `${meanDiff(fxCpu, fxClean).toFixed(1)} (${fxCpuBy})`);
+// Câmera: com o efeito escolhido, a galeria troca o modelo; data e hora pelo painel.
+await page.click('[data-testid=effect-open-gallery]');
+await page.waitForSelector('[data-testid=effect-gallery]');
+await page.click('[data-testid=fx-tab-camera]');
+await page.waitForSelector('[data-testid=fx-camera-rec]');
+await page.click('[data-testid=fx-camera-rec]');
+await page.waitForSelector('[data-testid=effect-date]', { timeout: 5000 }).catch(() => null);
+await page.fill('[data-testid=effect-date]', '1998-07-14').catch(() => undefined);
+const fxCam = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'effect').map((c) => ({ p: c.effect.preset, cam: c.effect.camera, s: c.start })));
+await ev(() => window.__diretor.playback.seek(2.2));
+await settled();
+await shot('efeitos-de-video-2-camera');
+check('a galeria troca o efeito escolhido pela câmera (REC) e a data muda pelo painel', fxCam.length === 1 && fxCam[0].p === 'camera-rec' && fxCam[0].cam?.date === '1998-07-14' && /^\d{2}:\d{2}$/.test(fxCam[0].cam?.time ?? '') && fxCam[0].s === 1, JSON.stringify(fxCam));
+// O MP4 sai com o efeito e os letreiros da prévia.
+const fxOut = join(out, 'efeito exportado.mp4');
+const fxExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), fxOut);
+const fxExpPng = join(out, 'efeito-exportado.png');
+const fxPrevPng = join(out, 'efeito-previa.png');
+await ev(() => window.__diretor.playback.seek(66 / 30));
+await settled();
+writeFileSync(fxPrevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+if (fxExp?.ok !== false && existsSync(fxOut)) frameOf(fxOut, 66, fxExpPng);
+const fxDb = existsSync(fxExpPng) ? psnr(fxExpPng, fxPrevPng) : 0;
+check('o MP4 sai com o mesmo efeito e os mesmos letreiros da prévia', fxDb > 27, `${fxDb.toFixed(1)} dB`);
+dropIfOk(fxOut, fxDb > 27);
+// O Claude põe um efeito pelo nome do modelo, num trecho.
+const fxCtx = await tool('get_context');
+const fxProp = await tool('propose_edit', {
+  requestId: 'e2e-efeito',
+  baseRevision: fxCtx.revision,
+  title: 'Filme antigo no começo',
+  steps: [{ label: 'Filme P&B antigo', ops: [{ op: 'addEffect', effect: 'filme-pb', at: 0, duration: 1, id: 'fxIA' }] }],
+});
+await page.waitForSelector('[data-testid=accept]', { timeout: 10_000 }).catch(() => null);
+await page.click('[data-testid=accept]').catch(() => undefined);
+const fxIa = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'fxIA'));
+check('o Claude põe o efeito pedido no trecho pedido', fxProp.status === 'active' && fxIa?.effect?.preset === 'filme-pb' && fxIa.start === 0 && fxIa.duration === 1, JSON.stringify({ status: fxProp.status, fxIa: fxIa && { p: fxIa.effect.preset, s: fxIa.start, d: fxIa.duration } }));
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
 // ---------- A IA confere o vídeo quadro a quadro (render de rascunho) ----------
 // O caso da Televisão: duas imagens da "mesma" TV geradas separadas (a moldura e a tela mudam), uma depois da outra,
 // e dois títulos seguidos com um buraco de um quadro. Antes de pedir o aceite, o render_draft renderiza o rascunho

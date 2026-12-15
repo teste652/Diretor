@@ -179,6 +179,8 @@ export const Icon = {
   lock: I(<><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>),
   unlock: I(<><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 7.5-2" /></>),
   send: I(<path d="M21 3 10 14M21 3l-7 18-4-7-7-4z" />),
+  /** Varinha com brilhos: os efeitos de vídeo (botão Efeitos). */
+  fx: I(<><path d="M4 20 14.5 9.5" /><path d="m13 8 3 3" /><path d="M17.5 2.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z" fill="currentColor" stroke="none" /><path d="M8 3.5v3M6.5 5h3M19.5 13.5v3M18 15h3" /></>),
   spark: I(<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6" />),
   sliders: I(<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4" />),
   chat: I(<path d="M4 5h16v11H9l-5 4z" />),

@@ -10,8 +10,8 @@
 // Parada, a prévia continua no renderFrame (o mesmo caminho da exportação, quadro
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
-import { type CaptionClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
-import { drawItemsAt, drawText, imageRect, layoutText, maskImage, matteImage, matteOf, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
+import { type CaptionClip, type EffectClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
+import { drawItemsAt, drawText, effectAt, imageRect, layoutText, maskImage, matteImage, matteOf, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
 import { masksAt } from '../core/mask';
@@ -20,6 +20,8 @@ import { compileProgram, GradeProgram, QUAD_VERT, type Turn } from './colorShade
 import { needsBackdrop } from '../core/textFx';
 import { shapeMoves } from '../core/backgrounds';
 import { TransitionProgram } from './transitionShader';
+import { EffectRenderer } from './effectShader';
+import { drawCameraOsd } from '../core/effects';
 
 const FRAG = `
 precision mediump float;
@@ -138,6 +140,10 @@ export class GLCompositor {
   private maskTex = new Map<string, { tex: WebGLTexture; key: string }>();
   /** A textura do molde do recorte por outra camada (refeita a cada quadro). */
   private matteTex: WebGLTexture | null = null;
+  /** Os efeitos de vídeo (criados no primeiro efeito) e a cópia do quadro que entra neles. null: não compilou nesta placa. */
+  private fx: { er: EffectRenderer; tex: WebGLTexture } | null | undefined;
+  /** Os letreiros da câmera (refeitos quando mudam: o relógio anda de segundo em segundo). */
+  private osd: { tex: WebGLTexture; key: string } | null = null;
   /** Onde a camada atual vai parar: o canvas (null) ou o quadro fora da tela de um lado de transição. */
   private target: WebGLFramebuffer | null = null;
   private sprites = new Map<string, Sprite>();
@@ -589,6 +595,63 @@ export class GLCompositor {
     return true;
   }
 
+  private effectRenderer(): { er: EffectRenderer; tex: WebGLTexture } | null {
+    if (this.fx === undefined) {
+      const er = new EffectRenderer(this.gl);
+      if (er.warm()) this.fx = { er, tex: this.newTexture() };
+      else {
+        er.dispose();
+        this.fx = null;
+      }
+      this.gl.useProgram(this.prog);
+    }
+    return this.fx;
+  }
+
+  /**
+   * Um efeito de vídeo: o que já está no canvas é copiado para uma textura e volta com o efeito, no canvas inteiro
+   * (o mesmo shader do canvas comum). Os letreiros da câmera vêm por cima, desenhados pelo mesmo código. false: a
+   * placa falhou.
+   */
+  private drawEffect(p: Project, c: EffectClip, t: number, k: number, width: number, height: number): boolean {
+    const e = effectAt(p, c, t);
+    if (!e) return true;
+    const gl = this.gl;
+    if (e.frame) {
+      const fx = this.effectRenderer();
+      if (!fx) return false;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, fx.tex);
+      // O canvas da placa não tem transparência: a cópia é RGB (e vem de ponta-cabeça, como todo quadro lido da placa).
+      gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGB, 0, 0, width, height, 0);
+      fx.er.draw(e.frame, fx.tex, true, width, height, null, [0, 0, width, height]);
+      gl.useProgram(this.prog);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, width, height);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+    if (e.osd) {
+      const key = JSON.stringify([e.osd, width, height, k]);
+      if (this.osd?.key !== key) {
+        const cv = this.scratch;
+        cv.width = width;
+        cv.height = height;
+        const g = cv.getContext('2d')!;
+        g.clearRect(0, 0, width, height);
+        g.setTransform(k, 0, 0, k, 0, 0);
+        drawCameraOsd(g, p.settings.width, p.settings.height, e.osd, e.osd.mode);
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        const tex = this.osd?.tex ?? this.newTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+        this.osd = { tex, key };
+      }
+      gl.bindTexture(gl.TEXTURE_2D, this.osd.tex);
+      this.quad(0, 0, width, height, 1);
+    }
+    return true;
+  }
+
   /**
    * Compõe o quadro do tempo `t` no canvas da placa, em `width`×`height` (o
    * projeto vezes `opts.scale`). Devolve false se não conseguiu (contexto perdido).
@@ -623,6 +686,10 @@ export class GLCompositor {
         if (!this.drawTransition(p, l.span, l.u, t, opts, k, width, height)) return false;
         continue;
       }
+      if (l.kind === 'effect') {
+        if (!this.drawEffect(p, l.clip, t, k, width, height)) return false;
+        continue;
+      }
       if (!this.drawFlat(p, l.clip, t, opts, k, width, height)) return false;
     }
     return true;
@@ -632,6 +699,9 @@ export class GLCompositor {
     const gl = this.gl;
     this.grade?.dispose();
     this.trans?.dispose();
+    this.fx?.er.dispose();
+    if (this.fx) gl.deleteTexture(this.fx.tex);
+    if (this.osd) gl.deleteTexture(this.osd.tex);
     for (const l of this.layers) {
       gl.deleteFramebuffer(l.fb);
       gl.deleteTexture(l.tex);

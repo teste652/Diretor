@@ -15,6 +15,7 @@ import { snapToFrame } from '../core/time';
 import { GLCompositor } from './glCompositor';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
+import { effect } from './effectPass';
 import { scene3d } from './scene3dPass';
 import { pages } from './pages';
 import { imageGetter, imagePool } from './images';
@@ -145,7 +146,7 @@ export function compareCompositors(k = 0.5): { gl: string; cpu: string; gpu: str
   const t = playback.get().time;
   const w = Math.max(1, Math.round(p.settings.width * k));
   const h = Math.max(1, Math.round(p.settings.height * k));
-  const opts = { getVideoFrame: (c: VideoClip) => pool.frame(c), getImage: imageGetter(p), scale: k, colorize, transition, scene3d };
+  const opts = { getVideoFrame: (c: VideoClip) => pool.frame(c), getImage: imageGetter(p), scale: k, colorize, transition, scene3d, effect };
   const a = document.createElement('canvas');
   a.width = w;
   a.height = h;
@@ -258,6 +259,7 @@ export function Preview() {
       colorize,
       transition,
       scene3d,
+      effect,
     };
     const cache = playing ? cached.current : null;
     if (cache && cache.el.readyState >= 2) {
@@ -1062,7 +1064,7 @@ function resizeCursor(corner: (typeof CORNERS)[number], turn: number): string {
  */
 function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasElement, k: number, offX: number, offY: number): SelBox | null {
   const c = findClip(p, id);
-  if (!c || c.kind === 'audio' || c.kind === 'camera' || !isActiveAt(c, time)) return null;
+  if (!c || c.kind === 'audio' || c.kind === 'camera' || c.kind === 'effect' || !isActiveAt(c, time)) return null;
   const ctx = canvas.getContext('2d')!;
   const frames = (v: VideoClip) => previewPool.current?.frame(v) ?? previewPool.current?.videoSize(v) ?? null;
   const images = imageGetter(p);

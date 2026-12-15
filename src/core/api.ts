@@ -62,6 +62,10 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
   } else if (c.kind === 'shape') {
     out.shape = c.shape;
     if (c.solid) out.solid = c.solid;
+  } else if (c.kind === 'effect') {
+    // Efeito de vídeo: o modelo e, na câmera, os letreiros (a força é a prop amount).
+    out.effect = c.effect.preset;
+    if (c.effect.camera) out.camera = c.effect.camera;
   }
   // Fundo: imagem ou forma atrás de tudo, inclusive do vídeo.
   if ((c.kind === 'image' || c.kind === 'shape') && c.behind) out.behind = true;
@@ -145,6 +149,7 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
       image: p.clips.filter((c) => c.kind === 'image').length,
       shape: p.clips.filter((c) => c.kind === 'shape').length,
       camera: p.clips.filter((c) => c.kind === 'camera').length,
+      effect: p.clips.filter((c) => c.kind === 'effect').length,
     };
   }
   if (inc.has('media')) {

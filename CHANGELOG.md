@@ -4,6 +4,17 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Efeitos de vídeo: VHS, anos 80, glitch, hacker, filme antigo e câmera.** Botão **Efeitos**, ao lado de Fundo, com 18 efeitos prontos em seis abas (três em cada), tocando nos quadrinhos em cima do quadro da agulha do seu vídeo.
+  - **VHS:** Fita caseira, Fita gasta e Fita com defeito (cor vazando para o lado, sombra escura à direita do que é claro, imagem macia, chiado em faixas, a faixa torta embaixo e, na com defeito, faixas de chiado subindo).
+  - **Anos 80:** Cor anos 80, TV de tubo (tela curva, linhas e os pontinhos do vidro) e Neon synthwave.
+  - **Glitch:** Glitch leve (falhas rápidas de vez em quando), Glitch digital (blocos de compressão) e Pane total.
+  - **Hacker:** Terminal verde, Chuva de código e Invasão (alerta vermelho).
+  - **Filme antigo:** Filme P&B antigo (grão, luz piscando, riscos, poeira, fios de cabelo e a imagem balançando), Super 8 e Sépia.
+  - **Câmera:** Gravando (REC piscando, contador, bateria, data e hora, cantos do visor), Fita tocando (PLAY ▶) e Câmera de segurança (CAM 01, data e hora com segundos). A letra é a de pontos das câmeras antigas, e o relógio anda com o vídeo.
+  - **Onde entra:** no trecho marcado na régua; sem trecho, no tempo do clipe escolhido; sem nada, da agulha até o fim. Fica na faixa nova **Efeitos** e muda tudo o que está embaixo dele (vídeo, imagens e fundos); **títulos e legendas ficam limpos por cima**. Arraste as bordas para mudar o trecho.
+  - **Ajustes no painel:** os três modelos do tipo para trocar num clique, **Trocar…** para ver todos, **Força** de 0 a 100% (com losango: o efeito pode entrar aos poucos) e, na câmera, **Data**, **Hora**, **Câmera nº** e **Data e hora** na tela.
+  - **Feitos na placa de vídeo, com várias camadas de defeito de verdade** (comparados com capturas reais de fitas VHS). O mesmo desenho na prévia parada, na prévia tocando e no MP4. Nada se repete: os riscos, as falhas e o chiado mudam a cada quadro.
+  - **Pelo chat:** “põe um efeito VHS no vídeo todo”, “um glitch na virada do segundo 5”, “põe o REC de filmadora com a data de 14 de julho de 1998”.
 - **O Diretor se atualiza já na tela Projetos, e tem um botão para procurar versão nova.** Antes ele procurava só ao abrir e a cada quatro horas, sempre perguntava antes de reiniciar e, na tela Projetos, não mostrava nada enquanto baixava.
   - **Botão Procurar atualização**, ao lado da versão, na tela Projetos e no editor (no editor, só o ícone ↻). Ele mostra **Procurando…**, **Baixando a versão nova… 63%**, **Reiniciar e atualizar** quando está pronta, ou avisa **Você já está na versão mais nova**.
   - **Procura sozinho** ao abrir, de meia em meia hora e quando você volta para o Diretor depois de um tempo.

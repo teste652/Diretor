@@ -60,6 +60,7 @@ import {
 } from '../core/motionView';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
+import { effect } from './effectPass';
 import { scene3d, scene3dPass } from './scene3dPass';
 import { imageGetter, imagePool, isImagePath } from './images';
 import { importImage, importPaths } from './MediaPanel';
@@ -702,7 +703,7 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
     }
     const ctx = cv.getContext('2d')!;
     const time = playing ? playback.get().time : t;
-    const opts = { getVideoFrame: (c: VideoClip) => pool.frame(c), getImage: imageGetter(p), scale: k, colorize, transition, scene3d };
+    const opts = { getVideoFrame: (c: VideoClip) => pool.frame(c), getImage: imageGetter(p), scale: k, colorize, transition, scene3d, effect };
     if (view.kind === 'camera') {
       renderFrame(ctx, p, time, opts);
       setNo3d(layers3D(p, time).length > 0 && !scene3dPass.available());

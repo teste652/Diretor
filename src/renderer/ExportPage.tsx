@@ -44,6 +44,7 @@ import { type CaptionClip, findClip, PROJECT_FPS, type Project, type TitleClip }
 import { layoutText, renderFrame } from '../core/render';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
+import { effect } from './effectPass';
 import { scene3d } from './scene3dPass';
 import { imageGetter } from './images';
 import { exportQueue, type QueueItem, remainingSeconds, useExportQueue } from './exportQueue';
@@ -691,7 +692,7 @@ function PhonePreview({ project, outW, outH, platform }: { project: Project; out
       const ctx = cv.getContext('2d');
       if (!ctx) return;
       const fit = fitTransform(W, H, cw, ch);
-      renderFrame(ctx, project, playback.get().time, { getVideoFrame: (c) => pool.frame(c), getImage: imageGetter(project), colorize, transition, scene3d, scale: fit.scale, offset: { x: fit.x, y: fit.y } });
+      renderFrame(ctx, project, playback.get().time, { getVideoFrame: (c) => pool.frame(c), getImage: imageGetter(project), colorize, transition, scene3d, effect, scale: fit.scale, offset: { x: fit.x, y: fit.y } });
     };
     draw();
     void previewSettled().then(draw);

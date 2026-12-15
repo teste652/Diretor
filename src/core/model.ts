@@ -9,6 +9,7 @@ import { type ClipMask, type ClipMatte, isMaskKind, normalizeMask, normalizeMatt
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { normalizeSpeed } from './speed';
 import { normalizeTextFx, type TextFx } from './textFx';
+import { type EffectSpec, effectName, normalizeEffect } from './effects';
 
 /**
  * Suavização (curva) de um trecho de animação. Mola passa um pouco do ponto e volta; Pulo quica no fim;
@@ -88,11 +89,12 @@ export interface AnimProp {
   keyframes: Keyframe[];
 }
 
-export type ClipKind = 'video' | 'title' | 'caption' | 'audio' | 'image' | 'shape' | 'camera';
-/** Faixas: Vídeo, Gráficos (imagens e formas), Texto, Legendas, Câmera (tela Motion 3D) e Música. */
-export type TrackKind = 'video' | 'graphics' | 'text' | 'captions' | 'camera' | 'audio';
+export type ClipKind = 'video' | 'title' | 'caption' | 'audio' | 'image' | 'shape' | 'camera' | 'effect';
+/** Faixas: Vídeo, Gráficos (imagens e formas), Efeitos, Texto, Legendas, Câmera (tela Motion 3D) e Música. */
+export type TrackKind = 'video' | 'graphics' | 'effects' | 'text' | 'captions' | 'camera' | 'audio';
 /** Ordem das faixas no projeto (do fundo para a frente; câmera e música não aparecem na imagem). */
-export const TRACK_ORDER: TrackKind[] = ['video', 'graphics', 'text', 'captions', 'camera', 'audio'];
+/** Os efeitos (VHS, filme...) mudam tudo o que está embaixo deles: vídeo, imagens e formas; textos e legendas ficam limpos por cima. */
+export const TRACK_ORDER: TrackKind[] = ['video', 'graphics', 'effects', 'text', 'captions', 'camera', 'audio'];
 
 export interface TextStyle {
   /** Uma fonte embutida (src/core/fonts.ts: Inter, Montserrat, Bebas Neue...) ou, num projeto antigo, a do sistema. */
@@ -414,7 +416,16 @@ export interface CaptionClip extends ClipBase {
   textFx?: TextFx;
 }
 
-export type Clip = VideoClip | TitleClip | CaptionClip | AudioClip | ImageClip | ShapeClip | CameraClip;
+/**
+ * Efeito de vídeo (botão Efeitos: VHS, anos 80, glitch, hacker, filme antigo, câmera): muda tudo o que está embaixo dele
+ * no trecho que cobre. A força fica na prop `amount` (0 a 100, animável). Ver src/core/effects.ts.
+ */
+export interface EffectClip extends ClipBase {
+  kind: 'effect';
+  effect: EffectSpec;
+}
+
+export type Clip = VideoClip | TitleClip | CaptionClip | AudioClip | ImageClip | ShapeClip | CameraClip | EffectClip;
 /** Clipe que aparece na imagem. */
 export type VisualClip = VideoClip | TitleClip | CaptionClip | ImageClip | ShapeClip;
 /** Clipe que pode ir para o espaço 3D. */
@@ -434,6 +445,7 @@ export function clipLabel(c: Clip): string {
   if (c.kind === 'title' || c.kind === 'caption') return c.text;
   if (c.kind === 'shape') return c.name || SHAPE_NAME[c.shape.type];
   if (c.kind === 'camera') return c.name || 'Câmera';
+  if (c.kind === 'effect') return c.name || effectName(c.effect.preset);
   return c.name;
 }
 /** Clipe que existe no espaço 3D: uma camada 3D ou uma câmera (pode seguir ou ser seguido). */
@@ -577,6 +589,7 @@ export function createProject(name = 'Sem título', format?: { width: number; he
     tracks: [
       { id: 'trk_video', kind: 'video', name: 'Vídeo', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_graphics', kind: 'graphics', name: 'Gráficos', hidden: false, locked: false, gainDb: 0, muted: false },
+      { id: 'trk_effects', kind: 'effects', name: 'Efeitos', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_text', kind: 'text', name: 'Texto', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_captions', kind: 'captions', name: 'Legendas', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_camera', kind: 'camera', name: 'Câmera', hidden: false, locked: false, gainDb: 0, muted: false },
@@ -605,7 +618,7 @@ export function trackForKind(p: Project, kind: ClipKind): Track | undefined {
   return p.tracks.find((t) => t.kind === trackKindOf(kind));
 }
 
-const TRACK_OF: Record<ClipKind, TrackKind> = { video: 'video', image: 'graphics', shape: 'graphics', title: 'text', caption: 'captions', camera: 'camera', audio: 'audio' };
+const TRACK_OF: Record<ClipKind, TrackKind> = { video: 'video', image: 'graphics', shape: 'graphics', effect: 'effects', title: 'text', caption: 'captions', camera: 'camera', audio: 'audio' };
 export const trackKindOf = (kind: ClipKind): TrackKind => TRACK_OF[kind];
 
 export function defaultTitleStyle(): TextStyle {
@@ -667,8 +680,10 @@ const PROP_NAMES: Record<ClipKind, string[]> = {
   shape: ['x', 'y', 'scale', 'opacity'],
   // Posição, giro e zoom da câmera ficam no registro (sparse): sem eles, a câmera padrão.
   camera: ['x', 'y'],
+  // Efeito: a força (0 a 100%), animável.
+  effect: ['amount'],
 };
-const PROP_DEFAULT: Record<string, number> = { x: 0, y: 0, scale: 1, opacity: 1, volume: 0 };
+const PROP_DEFAULT: Record<string, number> = { x: 0, y: 0, scale: 1, opacity: 1, volume: 0, amount: 100 };
 const clampDb = (v: number) => Math.min(GAIN_MAX_DB, Math.max(GAIN_MIN_DB, v));
 /** Volume antigo (0 a 1) em dB. */
 export const linToDb = (v: number) => (v > 0 ? clampDb(20 * Math.log10(v)) : GAIN_MIN_DB);
@@ -871,6 +886,11 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       }
     : {};
   if (kind === 'camera') return { ...base, kind, ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}) } satisfies CameraClip;
+  if (kind === 'effect') {
+    const effect = normalizeEffect(c.effect);
+    if (!effect) bad(`o efeito "${c.id}" não tem um modelo conhecido.`);
+    return { ...base, kind, effect } satisfies EffectClip;
+  }
   if (kind === 'image') {
     if (!media.some((m) => m.id === c.mediaId && m.still)) bad(`a imagem "${c.id}" aponta para uma mídia que não é imagem ou não está no projeto.`);
     // Original é o padrão (o campo só existe com Preencher ou Ajustar).
@@ -945,7 +965,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   } satisfies CaptionClip;
 }
 
-const CLIP_KINDS: ClipKind[] = ['video', 'title', 'caption', 'audio', 'image', 'shape', 'camera'];
+const CLIP_KINDS: ClipKind[] = ['video', 'title', 'caption', 'audio', 'image', 'shape', 'camera', 'effect'];
 
 /**
  * A camada que `c` segue, quando vale agora: as duas no espaço 3D (uma camada 3D ou uma câmera). Com o 3D desligado
