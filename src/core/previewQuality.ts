@@ -19,7 +19,8 @@ export function previewScale(q: PreviewQuality, playing: boolean, auto: AutoLeve
   return auto;
 }
 
-export const scaleLabel = (k: number) => (k >= 1 ? 'cheia' : k >= 0.5 ? '1/2' : '1/4');
+/** Nome da qualidade em palavras do dia a dia: Máxima (inteira), Média (1/2), Leve (1/4). */
+export const scaleLabel = (k: number) => (k >= 1 ? 'máxima' : k >= 0.5 ? 'média' : 'leve');
 
 /** Fração dos quadros que a prévia precisa entregar para contar como lisa. */
 export const SMOOTH = 0.9;

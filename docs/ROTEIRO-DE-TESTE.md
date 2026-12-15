@@ -50,10 +50,10 @@ No Linux (nesta entrega) e no Windows pelo GitHub Actions (`.github/workflows/ci
    - **Mostrar na pasta** e **Atualizar o baixador**;
    - fechar o Diretor com um download andando: ele pergunta antes.
    Compare a velocidade com a do seu programa antigo.
-18. **Prévia leve (proxies):** importe um vídeo 1080p ou 4K gravado no celular, de preferência com alguns minutos. Na mídia, o cartão dele mostra “Preparando proxy… N%” e, quando acabar, “Proxy 540p pronto” (enquanto isso, a prévia já funciona com o original). Na tela **Editar**, a barra da prévia mostra **Proxy 540p**, **Prévia: Auto (1/2)** e o medidor de quadros por segundo.
+18. **Prévia leve (proxies):** importe um vídeo 1080p ou 4K gravado no celular, de preferência com alguns minutos. Na mídia, o cartão dele mostra “Preparando proxy… N%” e, quando acabar, “Proxy 540p pronto” (enquanto isso, a prévia já funciona com o original). Na tela **Editar**, a barra da prévia mostra **Proxy 540p**, **Prévia: Auto (média)** e o medidor de quadros por segundo.
    - Toque o vídeo: deve tocar liso, com o medidor verde perto do fps do projeto (30 num vídeo de 30 fps). Pare num quadro qualquer: a imagem fica nítida, no tamanho inteiro.
    - Clique em **Proxy 540p**: ele vira **Original** e a prévia passa a usar o vídeo original. Toque de novo e compare com o proxy (com o original, o medidor deve cair). Clique de novo para voltar ao proxy.
-   - Troque **Prévia** para **Cheia**, **1/2** e **1/4** e toque cada uma: quanto menor, mais leve. Na **Automática**, se a prévia não acompanhar, ela desce sozinha para 1/4 e a opção passa a dizer “Auto (1/4)”.
+   - Troque **Prévia** para **Máxima**, **Média** e **Leve** e toque cada uma: quanto mais leve, mais liso (as imagens grandes também ficam leves). Na **Auto**, se a prévia não acompanhar, ela passa sozinha para Leve e a opção passa a dizer “Auto (leve)”.
    - Exporte: o MP4 sai com a nitidez do original, não do proxy.
    - Feche e abra o Diretor e abra o mesmo projeto: o proxy já está pronto, não é feito de novo. Abra o Gerenciador de Tarefas enquanto um proxy é feito: o ffmpeg aparece com prioridade abaixo do normal, e editar continua leve.
 19. **Tela Exportar:** com um projeto em pé que tenha um título e algumas legendas, clique em **Exportar** no alto (ou Shift+6).
@@ -69,7 +69,7 @@ No Linux (nesta entrega) e no Windows pelo GitHub Actions (`.github/workflows/ci
    - Mude algo dentro do trecho (a posição do vídeo de cima): ele volta a laranja. Ctrl+Z: verde de novo, sem renderizar.
    - Renderize e clique no andamento para cancelar: o trecho continua laranja.
    - Volte para **Proxy 540p**: com as cópias leves, o mesmo trecho pode deixar de pesar e a faixa some.
-   - Se a prévia engasgar num trecho que o Diretor não marcou, mesmo em 1/4, ele passa a ficar laranja depois de tocar por ali.
+   - Se a prévia engasgar num trecho que o Diretor não marcou, mesmo em Leve, ele passa a ficar laranja depois de tocar por ali.
    - Exporte: o MP4 sai do original, como antes (o cache só serve para a prévia). Os trechos renderizados ficam na pasta dos proxies (`%APPDATA%\Diretor\proxies`, arquivos `render-….mp4`), dentro do mesmo teto de 10 GB.
 21. **Tela Áudio:** com um vídeo seu com fala, clique em **Áudio** no alto (ou Shift+3).
    - Na primeira vez, aparece “Preparando a forma de onda…” por alguns segundos; depois, a faixa **Voz** mostra o som do vídeo inteiro, e a faixa **Áudio** da tela Editar também. As pausas da fala aparecem como uma linha fina.

@@ -501,7 +501,47 @@ export function contentStamp(img: unknown): number | null {
   return s ? s.n : null;
 }
 
-/** Canvas por camada para a textura recortada do 3D (cada camada da cena sobe a sua para a placa). */
+/** Cópias reduzidas das imagens paradas, por imagem e por lado maior (a prévia tocando em 1/4). */
+const reducedStills = new WeakMap<object, Map<number, OffscreenCanvas>>();
+
+/**
+ * A imagem parada (arquivo de imagem) com o lado maior em no máximo `maxSide` px (arredondado para cima, de 256 em
+ * 256), para a prévia tocando em qualidade menor: como o proxy dos vídeos, uma cópia leve que é feita uma vez e
+ * depois só reaproveitada. O tamanho lógico (`width`/`height`) continua o do arquivo, então a camada fica no mesmo
+ * lugar e do mesmo tamanho; só há menos pixels para recortar e mandar para a placa. Imagem pequena, vídeo ou canvas
+ * que muda: a própria.
+ */
+export function reducedStill(f: VideoFrame, maxSide: number): VideoFrame {
+  const img = f.image;
+  if (!hasOffscreen() || contentStamp(img) === null) return f;
+  const w = Math.max(1, Math.round(sourceWidth(img, f.width)));
+  const h = Math.max(1, Math.round(sourceHeight(img, f.height)));
+  const side = Math.max(w, h);
+  const target = Math.max(256, Math.ceil(maxSide / 256) * 256);
+  if (side <= target * 1.25) return f;
+  let sizes = reducedStills.get(img);
+  if (!sizes) {
+    sizes = new Map();
+    reducedStills.set(img, sizes);
+  }
+  let cv = sizes.get(target);
+  if (!cv) {
+    const k = target / side;
+    cv = new OffscreenCanvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+    const g = cv.getContext('2d')!;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, 0, 0, cv.width, cv.height);
+    stamps.set(cv, { src: '', n: ++stampSeq });
+    sizes.set(target, cv);
+  }
+  return { image: cv, width: f.width, height: f.height };
+}
+
+/**
+ * Canvas por camada e tamanho para a textura recortada do 3D (cada camada da cena sobe a sua para a placa). Por
+ * tamanho: a prévia tocando em Média ou Leve usa a cópia leve da imagem e, parada, a original; cada uma guarda o seu
+ * recorte, e tocar e pausar não refaz nenhum.
+ */
 const maskedSources = new Map<string, OffscreenCanvas>();
 /** O que está desenhado em cada canvas recortado (imagem, tamanho, máscara): igual, não redesenha. */
 const maskedKeys = new WeakMap<OffscreenCanvas, string>();
@@ -516,11 +556,12 @@ function maskedSource(c: VideoClip | ImageClip, f: VideoFrame, plane: { w: numbe
   if (!g || !hasOffscreen()) return f;
   const iw = Math.max(1, Math.round(sourceWidth(f.image, f.width)));
   const ih = Math.max(1, Math.round(sourceHeight(f.image, f.height)));
-  let cv = maskedSources.get(c.id);
-  if (!cv || cv.width !== iw || cv.height !== ih) {
+  const slot = `${c.id}|${iw}x${ih}`;
+  let cv = maskedSources.get(slot);
+  if (!cv) {
     if (maskedSources.size > 32) maskedSources.clear();
     cv = new OffscreenCanvas(iw, ih);
-    maskedSources.set(c.id, cv);
+    maskedSources.set(slot, cv);
   }
   const m = maskImage(g, plane.w, plane.h, Math.min(iw / Math.max(1, plane.w), 2));
   const src = contentStamp(f.image);

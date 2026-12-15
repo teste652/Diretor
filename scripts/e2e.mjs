@@ -2669,7 +2669,7 @@ check(
   'qualidade da prévia: tocando desenha em 1/2 (Automática), inteira ou 1/4; parada, volta ao quadro inteiro',
   [540, 270].includes(qAuto.w) &&
     qAuto.h * 9 === qAuto.w * 16 &&
-    /^Auto \(1\/[24]\)$/.test(qAuto.opt ?? '') &&
+    /^Auto \((média|leve)\)$/.test(qAuto.opt ?? '') &&
     qFull.w === 1080 &&
     qQuarter.w === 270 &&
     qQuarter.h === 480 &&
@@ -2729,6 +2729,60 @@ check(
   tallExp.error ?? `PSNR do exportado: contra a prévia do original ${expVsOrig.toFixed(1)} dB, contra a prévia com proxy ${expVsProxy.toFixed(1)} dB`,
 );
 dropIfOk(tallOut, tallExp.ok);
+
+// Prévia Leve tocando: uma imagem grande (2048 px) vai para a placa como cópia leve (512 px, o tamanho do quadro
+// em Leve), feita uma vez; em Máxima, a original. Parada, a prévia continua com a original (checks acima).
+const bigPng = join(out, 'imagem grande.png');
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x3060a0:s=2048x2048,drawbox=x=512:y=512:w=1024:h=1024:color=0xf0c040:t=fill', '-frames:v', '1', bigPng]);
+await ev(() => window.__diretor.playback.seek(0));
+await ev((f) => window.__diretor.importPaths([f]), bigPng);
+await page.waitForFunction(() => window.__diretor.session.project.clips.some((c) => c.kind === 'image'));
+const bigImg = await ev(() => window.__diretor.session.project.clips.find((c) => c.kind === 'image').id);
+await ev(() => {
+  const protos = [WebGLRenderingContext.prototype, WebGL2RenderingContext.prototype];
+  window.__sides = { list: [], undo: protos.map((pr) => ({ pr, ti: pr.texImage2D, ts: pr.texSubImage2D })) };
+  const count = (fn) =>
+    function (...a) {
+      const s = a[a.length - 1];
+      const w = s && typeof s === 'object' ? s.naturalWidth || s.width : 0;
+      const h = s && typeof s === 'object' ? s.naturalHeight || s.height : 0;
+      if (w === h && w >= 256) window.__sides.list.push(w);
+      return fn.apply(this, a);
+    };
+  for (const { pr, ti, ts } of window.__sides.undo) {
+    pr.texImage2D = count(ti);
+    pr.texSubImage2D = count(ts);
+  }
+});
+const sidesPlaying = async (q) => {
+  await ev((qq) => window.__diretor.proxies.setQuality(qq), q);
+  await ev(() => window.__diretor.playback.seek(0.2));
+  await settled();
+  await ev(() => (window.__sides.list = []));
+  await ev(() => window.__diretor.playback.set({ playing: true }));
+  await page.waitForTimeout(700);
+  const r = await ev(() => ({ sides: [...new Set(window.__sides.list)], by: window.__diretor.previewState.drawnBy }));
+  await ev(() => window.__diretor.playback.set({ playing: false }));
+  await settled();
+  return r;
+};
+const sidesLeve = await sidesPlaying('quarter');
+const sidesMax = await sidesPlaying('full');
+await ev(() => {
+  for (const { pr, ti, ts } of window.__sides.undo) {
+    pr.texImage2D = ti;
+    pr.texSubImage2D = ts;
+  }
+});
+await ev(() => window.__diretor.proxies.setQuality('auto'));
+await ev((id) => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: id }]), bigImg);
+if (sidesLeve.by === 'gl' && sidesMax.by === 'gl') {
+  check(
+    'prévia Leve tocando: a imagem grande (2048 px) vai como cópia leve de 512 px; em Máxima, a original',
+    sidesLeve.sides.includes(512) && !sidesLeve.sides.includes(2048) && sidesMax.sides.includes(2048),
+    `Leve: ${sidesLeve.sides.join(',')} · Máxima: ${sidesMax.sides.join(',')}`,
+  );
+} else skip('cópia leve da imagem grande na prévia', `prévia tocando sem a placa (${sidesLeve.by}/${sidesMax.by})`);
 
 // ---------- Tela Exportar: formatos, áreas seguras, fila, volume, Quick Sync e pedido pelo chat ----------
 // O projeto em pé (1080x1920) com 2 s de vídeo e uma legenda na posição normal dela (embaixo, a 90% da altura).
