@@ -4484,6 +4484,58 @@ if (has3d) {
     dbFront > 34 && dbSide < 32 && volBack.solid === null && volBack.rotY === 0,
     `de frente ${dbFront.toFixed(1)} dB · de lado contra a plana ${dbSide.toFixed(1)} dB · ${JSON.stringify(volBack)}`,
   );
+  // Imagem 3D com máscara: o recorte e a textura dela só são refeitos quando a máscara muda. Refazer a imagem inteira e
+  // subir para a placa em todo quadro (várias camadas de 2048 px) deixava a prévia tocando a 7 quadros por segundo.
+  await vol([{ op: 'setMask', clipId: m3.img, template: 'ellipse', set: { maskW: 80, maskH: 80 } }]);
+  // Conta as subidas da imagem (320×160, a do arquivo ou o recorte dela) para a placa, na prévia e no quadro pedido.
+  await ev(() => {
+    const protos = [WebGLRenderingContext.prototype, WebGL2RenderingContext.prototype];
+    window.__uploads = { n: 0, undo: protos.map((pr) => ({ pr, ti: pr.texImage2D, ts: pr.texSubImage2D })) };
+    const count = (fn) =>
+      function (...a) {
+        const s = a[a.length - 1];
+        if (s && typeof s === 'object' && s.width === 320 && s.height === 160) window.__uploads.n++;
+        return fn.apply(this, a);
+      };
+    for (const { pr, ti, ts } of window.__uploads.undo) {
+      pr.texImage2D = count(ti);
+      pr.texSubImage2D = count(ts);
+    }
+  });
+  const uploadsSince = async (fn) => {
+    await ev(() => (window.__uploads.n = 0));
+    const png = await fn();
+    await page.waitForTimeout(200);
+    return { n: await ev(() => window.__uploads.n), png };
+  };
+  const frame1 = () => ev(() => window.__diretor.colorActions.frame(1));
+  await ev((x) => window.__diretor.playback.seek(x), 1);
+  await settled();
+  const upFirst = await uploadsSince(frame1);
+  const upAgain = await uploadsSince(async () => {
+    await ev((x) => window.__diretor.playback.seek(x), 1.2);
+    await settled();
+    await ev((x) => window.__diretor.playback.seek(x), 1);
+    await settled();
+    return frame1();
+  });
+  const upChanged = await uploadsSince(async () => {
+    await vol([{ op: 'setMask', clipId: m3.img, set: { maskW: 50 } }]);
+    await settled();
+    return frame1();
+  });
+  await ev(() => {
+    for (const { pr, ti, ts } of window.__uploads.undo) {
+      pr.texImage2D = ti;
+      pr.texSubImage2D = ts;
+    }
+  });
+  check(
+    'imagem 3D com máscara: o recorte só sobe de novo para a placa quando a máscara muda (redesenhar o mesmo quadro não sobe nada)',
+    upAgain.n === 0 && upChanged.n >= 1 && upAgain.png === upFirst.png && upChanged.png !== upAgain.png,
+    `subidas: mesmo quadro ${upAgain.n}, máscara mudada ${upChanged.n} · imagem igual ${upAgain.png === upFirst.png} · mudou ${upChanged.png !== upAgain.png}`,
+  );
+  await vol([{ op: 'setMask', clipId: m3.img, remove: true }]);
 } else skip('3D sem mudar a imagem', 'sem WebGL neste sistema');
 
 // A tela pelo Shift+5: lista das camadas na agulha, cada uma com o 3D ligado.

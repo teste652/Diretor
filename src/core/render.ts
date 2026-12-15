@@ -480,12 +480,36 @@ function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Rend
   return true;
 }
 
+/**
+ * Carimbo do conteúdo de uma imagem: o mesmo carimbo em dois quadros = o mesmo desenho, e quem já subiu essa imagem
+ * para a placa de vídeo não precisa subir de novo. O arquivo de imagem não muda (o carimbo só troca com outro arquivo);
+ * o canvas recortado pela máscara ganha carimbo novo a cada vez que é redesenhado. null: o conteúdo muda sozinho
+ * (vídeo, canvas da cor) e tem de subir todo quadro.
+ */
+const stamps = new WeakMap<object, { src: string; n: number }>();
+let stampSeq = 0;
+export function contentStamp(img: unknown): number | null {
+  if (!img || typeof img !== 'object') return null;
+  const s = stamps.get(img);
+  if (typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement) {
+    if (!img.complete || !img.naturalWidth) return null;
+    if (s && s.src === img.currentSrc) return s.n;
+    const n = ++stampSeq;
+    stamps.set(img, { src: img.currentSrc, n });
+    return n;
+  }
+  return s ? s.n : null;
+}
+
 /** Canvas por camada para a textura recortada do 3D (cada camada da cena sobe a sua para a placa). */
 const maskedSources = new Map<string, OffscreenCanvas>();
+/** O que está desenhado em cada canvas recortado (imagem, tamanho, máscara): igual, não redesenha. */
+const maskedKeys = new WeakMap<OffscreenCanvas, string>();
 
 /**
  * A textura de um vídeo ou imagem 3D já recortada pela máscara: a imagem inteira é o plano. Sem máscara (ou sem
- * canvas), a própria imagem.
+ * canvas), a própria imagem. Uma imagem parada com a mesma máscara do quadro anterior devolve o mesmo canvas, sem
+ * redesenhar (redesenhar a imagem inteira em todo quadro, com várias camadas, travava a prévia tocando).
  */
 function maskedSource(c: VideoClip | ImageClip, f: VideoFrame, plane: { w: number; h: number }, t: number): VideoFrame {
   const g = masksAt(c, t);
@@ -498,15 +522,25 @@ function maskedSource(c: VideoClip | ImageClip, f: VideoFrame, plane: { w: numbe
     cv = new OffscreenCanvas(iw, ih);
     maskedSources.set(c.id, cv);
   }
+  const m = maskImage(g, plane.w, plane.h, Math.min(iw / Math.max(1, plane.w), 2));
+  const src = contentStamp(f.image);
+  const key = src === null ? null : `${src}|${iw}x${ih}|${m?.key ?? ''}|${g.cut ? 1 : 0}`;
+  if (key !== null && maskedKeys.get(cv) === key) return { image: cv, width: f.width, height: f.height };
   const g2 = cv.getContext('2d')!;
   g2.globalCompositeOperation = 'source-over';
   g2.clearRect(0, 0, iw, ih);
   g2.drawImage(f.image, 0, 0, iw, ih);
-  const m = maskImage(g, plane.w, plane.h, Math.min(iw / Math.max(1, plane.w), 2));
   if (m) {
     g2.globalCompositeOperation = g.cut ? 'destination-out' : 'destination-in';
     g2.drawImage(m.image, 0, 0, iw, ih);
     g2.globalCompositeOperation = 'source-over';
+  }
+  if (key === null) {
+    maskedKeys.delete(cv);
+    stamps.delete(cv);
+  } else {
+    maskedKeys.set(cv, key);
+    stamps.set(cv, { src: '', n: ++stampSeq });
   }
   return { image: cv, width: f.width, height: f.height };
 }

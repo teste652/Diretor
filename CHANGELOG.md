@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **A prévia toca mais lisa (e a exportação fica mais rápida) com imagens 3D recortadas por máscara.** Uma imagem 3D com máscara era redesenhada inteira e mandada de novo para a placa de vídeo em todo quadro, mesmo parada. Num projeto com o mesmo logo de 2048 px em nove camadas 3D com máscara, isso deixava a prévia tocando a uns 7 quadros por segundo. Agora o recorte e a textura só são refeitos quando a imagem ou a máscara mudam (uma máscara animada continua andando quadro a quadro). Na cópia do projeto medida, a parte do logo passou de 6 para 15 quadros desenhados por segundo e a parte em que o vídeo entra, de 21 para 41, no computador sem placa de vídeo dos testes. A imagem que sai é a mesma.
 - **O Diretor e o Claude de fora trabalham juntos.** Quando o roteiro (ou a edição) na tela é de um Claude que está fora do Diretor (o Claude Code no computador ou o Claude Desktop, ligados pelo conector), o que você faz no Diretor chega direto a ele, sem copiar e colar e sem o aviso “cole no Claude Desktop”:
   - **Ajuste embaixo de um print** (“Refazer o print com o ajuste”), **Pedir outro roteiro**, **Aprovar e montar** e **Descartar**: o pedido completo vai para ele. O cartão fica na tela com os prints e diz se ele já leu; os prints novos chegam no lugar.
   - **Aceitar** e **Descartar** de uma etapa dele, e **Refazer** uma edição desatualizada, também avisam.

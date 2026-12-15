@@ -26,7 +26,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { bleedColors, type Loop, sideWalls, traceAlpha } from '../core/alphaOutline';
 import type { ImageClip, Layer3DClip, Material3D, ShapeClip, Solid3D, TitleClip, VideoClip } from '../core/model';
 import { type MaskSet, masksAt } from '../core/mask';
-import { drawText, imageFit, layoutText, maskImage, paintShape, shapeBleed, type VideoFrame, videoFit } from '../core/render';
+import { contentStamp, drawText, imageFit, layoutText, maskImage, paintShape, shapeBleed, type VideoFrame, videoFit } from '../core/render';
 import { type Camera3D, type Node3D, project, type Scene3D, apply } from '../core/scene3d';
 import { textShapes } from './fonts3d';
 import { fontsVersion } from './fonts';
@@ -148,6 +148,10 @@ interface Entry {
   /** Tamanho da imagem com que a textura foi criada. */
   texW?: number;
   texH?: number;
+  /** Carimbo do conteúdo já na placa (contentStamp): igual e a mesma imagem, não sobe de novo. */
+  texStamp?: number | null;
+  /** O contorno lido da imagem recortada pela máscara, com o carimbo dela (igual, não lê de novo). */
+  outlineOf?: { image: object; stamp: number; outline: Outline | null };
   sprite: OffscreenCanvas | null;
   used: number;
   /** A máscara do volume (texto e forma 3D) e a chave da imagem dela. */
@@ -323,7 +327,13 @@ class Scene3DPass {
       }
       return o;
     }
-    return readOutline(image, w, h, OUTLINE_SIZE_MASKED, e.body?.outline);
+    // Recortada pela máscara: lida de novo só quando o recorte muda (o mesmo canvas com o mesmo carimbo é o mesmo desenho).
+    const stamp = contentStamp(image);
+    const was = e.outlineOf;
+    if (stamp !== null && was && was.image === image && was.stamp === stamp) return was.outline;
+    const o = readOutline(image, w, h, OUTLINE_SIZE_MASKED, e.body?.outline);
+    e.outlineOf = stamp === null ? undefined : { image, stamp, outline: o };
+    return o;
   }
 
   /** O volume de uma imagem 3D de `fit.w`×`fit.h` px (null: a imagem não tem parte visível). */
@@ -398,6 +408,7 @@ class Scene3DPass {
       e.tex = null;
       e.key = '';
     }
+    if (!e.tex) e.texStamp = undefined;
     if (!e.mesh || e.key !== key || !e.tex) {
       const tex = e.tex ?? new THREE.Texture();
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -411,10 +422,16 @@ class Scene3DPass {
       this.setMesh(e, new THREE.Mesh(this.plane, mat), key);
     }
     const tex = e.tex!;
-    tex.image = image as never;
-    tex.needsUpdate = true;
-    // Sobe já para a placa: a próxima camada pode reaproveitar o mesmo canvas (a cor devolve um canvas só).
-    this.renderer!.initTexture(tex);
+    // A mesma imagem parada (arquivo, ou o recorte dela que não mudou) já está na placa: subir 2048×2048 px de novo a
+    // cada quadro, em várias camadas, travava a prévia tocando. Vídeo e canvas sem carimbo sobem sempre.
+    const stamp = contentStamp(image);
+    if (stamp === null || tex.image !== image || e.texStamp !== stamp) {
+      tex.image = image as never;
+      tex.needsUpdate = true;
+      // Sobe já para a placa: a próxima camada pode reaproveitar o mesmo canvas (a cor devolve um canvas só).
+      this.renderer!.initTexture(tex);
+      e.texStamp = stamp;
+    }
     e.mesh!.scale.set(w, h, 1);
     return e.mesh!;
   }
