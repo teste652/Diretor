@@ -1,0 +1,38 @@
+/* Efeitos de som: a galeria (abas, cartões com o desenho e o nome, força e Ouvir) e as etiquetas nos pedaços. */
+.sfx-pop { width: 600px; display: flex; flex-direction: column; gap: 8px; }
+.sfx-pop .anim-tabs .sfx-where { margin: 0 0 0 auto; font-size: 11.5px; min-width: 0; max-width: 330px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sfx-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.sfx-tile {
+  display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; padding: 8px 4px 7px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+  font: inherit; font-size: 11.5px; font-weight: 650; cursor: pointer;
+  transition: transform 380ms cubic-bezier(0.34, 1.8, 0.5, 1), border-color 120ms, background 120ms;
+}
+.sfx-tile:active:not(:disabled) { transform: scale(0.93); transition: transform 70ms ease-out; }
+.sfx-tile:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.sfx-tile:disabled { opacity: 0.45; cursor: default; }
+.sfx-tile.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.sfx-tile span { line-height: 1.15; text-align: center; overflow-wrap: anywhere; }
+.sfx-ico {
+  display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%;
+  background: var(--panel-3); font-style: normal; font-size: 23px; line-height: 1;
+  font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
+}
+.sfx-ico.none { font-family: var(--font); font-size: 20px; color: var(--muted); }
+.sfx-tile.on .sfx-ico { box-shadow: 0 0 0 2px var(--accent); }
+.sfx-foot { display: flex; align-items: center; gap: 10px; min-height: 30px; padding-top: 2px; border-top: 1px solid var(--line); }
+.sfx-amount { display: flex; align-items: center; gap: 8px; flex: none; }
+.sfx-amount span { font-weight: 650; color: var(--muted); }
+.sfx-amount input { width: 150px; accent-color: var(--accent-strong); }
+.sfx-amount b { width: 3.2em; font-variant-numeric: tabular-nums; font-weight: 650; }
+.sfx-desc { margin: 0; font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sfx-busy { margin: 0; font-size: 11.5px; color: var(--warn); white-space: nowrap; }
+/* Etiqueta do efeito no pedaço (linha do tempo e tela Áudio). */
+.clip .label .sfx-tag { font-style: normal; }
+.voice-clip .voice-clip-fx {
+  position: absolute; left: 6px; top: 4px; z-index: 2; max-width: calc(100% - 12px); padding: 1px 7px; border-radius: 999px;
+  background: rgba(10, 14, 20, 0.72); color: var(--text); font-size: 11px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+}
+/* No painel Propriedades: o efeito de agora e o botão que abre a galeria. */
+.sfx-field .row { gap: 6px; min-width: 0; }
+.sfx-field .sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

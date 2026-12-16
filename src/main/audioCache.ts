@@ -12,7 +12,9 @@ import { constants as osConstants, setPriority } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PeakBuilder, pcmDecodeArgs, WAVEFORM_VERSION } from '../core/waveform';
 import { fxKey, sourceOf } from '../core/audio/voice';
-import { processFx } from './audioFx';
+import { processFx, processFxBuffer } from './audioFx';
+import { SOUND_FX_MARK } from '../core/audio/soundFx';
+import { closeSync, openSync, readSync } from 'node:fs';
 import { splitTempo } from '../core/speed';
 import { ANALYSIS_VERSION, type AudioAnalysis, BreathAnalyzer } from '../core/audio/breaths';
 import { createReadStream } from 'node:fs';
@@ -192,7 +194,7 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
           fxStatus.set(source, { ...job, state: 'ready' });
         } catch (e) {
           rmSync(part, { force: true });
-          const what = splitTempo(job.chain).base ? 'Voz recomendada' : 'Som na velocidade do clipe';
+          const what = job.chain.includes(SOUND_FX_MARK) ? 'Efeito de som' : splitTempo(job.chain).base ? 'Voz recomendada' : 'Som na velocidade do clipe';
           if (!stopped) fxStatus.set(source, { ...job, state: 'failed', error: `${what}: ${e instanceof Error ? e.message : String(e)}` });
         } finally {
           busy = false;
@@ -450,6 +452,37 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
     if (done) return { file: done, pending: false };
     const st = fxStatus.get(sourceOf(path, chain));
     return { file: pcmFile(path), pending: st?.state !== 'failed' };
+  });
+
+  /**
+   * "Ouvir" um efeito de som: um pedacinho do arquivo (`from` e `dur` em segundos do arquivo, até 8 s) pela cadeia,
+   * na hora, sem esperar o arquivo inteiro. Devolve o PCM 48 kHz estéreo, null (sem som) ou o erro.
+   */
+  ipcMain.handle('audio:fxSample', async (_e, path: unknown, from: unknown, dur: unknown, chain: unknown) => {
+    if (typeof path !== 'string' || typeof chain !== 'string' || !chain || typeof from !== 'number' || typeof dur !== 'number' || !(dur > 0)) return { error: 'pedido inválido' };
+    const ff = deps.ffmpegPath();
+    if (!ff) return { error: 'sem o ffmpeg' };
+    const r = await waitReady([{ path, fx: null }]);
+    if (r.failed.length) return { error: r.failed[0].error };
+    const key = keys.get(path);
+    if (status.get(path)?.state === 'none' || !key) return { pcm: null };
+    const start = Math.max(0, Math.round(from * 48000)) * 4;
+    const len = Math.round(Math.min(8, dur) * 48000) * 4;
+    const buf = Buffer.alloc(len);
+    let got = 0;
+    try {
+      const fd = openSync(pcmOf(key), 'r');
+      try {
+        got = readSync(fd, buf, 0, len, start);
+      } finally {
+        closeSync(fd);
+      }
+      if (got < 4) return { pcm: null };
+      const out = await processFxBuffer(ff, buf.subarray(0, got - (got % 4)), chain);
+      return { pcm: new Uint8Array(out.buffer, out.byteOffset, out.byteLength) };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
   });
 
   return {

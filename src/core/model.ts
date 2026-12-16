@@ -2,6 +2,7 @@
 // .diretor.json, para o histórico de desfazer e (resumido) para o Claude.
 
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
+import { type ClipSoundFx, normalizeSoundFx } from './audio/soundFx';
 import { evalProp, PROPS, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
@@ -159,6 +160,8 @@ interface MediaClipBase extends ClipBase {
    * `duration × speed` segundos do arquivo, a partir de `in`; o som acompanha sem mudar o tom.
    */
   speed?: number;
+  /** Efeito de som do pedaço (eco, robô, esquilo...: src/core/audio/soundFx.ts). Sem o campo, o som como é. */
+  soundFx?: ClipSoundFx;
 }
 
 /** Ponto de uma curva de cor: [entrada, saída], de 0 a 1. */
@@ -907,6 +910,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     const fade = (v: unknown) => Math.min(duration / 2, Math.max(0, num(v, 0)));
     // Velocidade só fora de 1× (um projeto antigo fica igual); o quadro parado não anda no arquivo.
     const speed = c.freeze === true && kind === 'video' ? 1 : normalizeSpeed(c.speed ?? 1);
+    const soundFx = normalizeSoundFx(c.soundFx);
     const mc = {
       ...base,
       mediaId: c.mediaId as string,
@@ -915,6 +919,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       fadeIn: fade(c.fadeIn),
       fadeOut: fade(c.fadeOut),
       ...(speed !== 1 ? { speed } : {}),
+      ...(soundFx ? { soundFx } : {}),
     };
     if (kind === 'audio') return { ...mc, kind } satisfies AudioClip;
     const color = normalizeColor(c.color);

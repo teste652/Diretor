@@ -2,7 +2,7 @@
 // transferência (uma cópia funda dos clipes, com animação, máscara, cor e 3D) e o que "colar efeitos" leva de
 // um clipe para outro. Puro: as operações pasteClips, insertClip e pasteEffects usam daqui.
 
-import { type Clip, type Keyframe, type Layer3DFields, type Project, isLayer3DKind, newId } from './model';
+import { type Clip, type Keyframe, type Layer3DFields, type Project, isLayer3DKind, isMediaClip, newId } from './model';
 import { isMaskKind } from './mask';
 import { propDef } from './properties';
 import { round } from './time';
@@ -82,6 +82,12 @@ export function withEffects(target: Clip, source: Clip): Clip {
   if (colorToo) {
     if (src.color) out.color = structuredClone(src.color);
     else delete out.color;
+  }
+  // Efeito de som (eco, robô...): passa entre pedaços com som (vídeo e música).
+  if (isMediaClip(target) && isMediaClip(source)) {
+    const o = out as typeof out & { soundFx?: unknown };
+    if (source.soundFx) o.soundFx = { ...source.soundFx };
+    else delete o.soundFx;
   }
   // Efeitos de texto passam entre títulos e legendas.
   const textOut = out as Clip & { textFx?: unknown };
