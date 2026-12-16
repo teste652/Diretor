@@ -5067,8 +5067,8 @@ await ev(() => window.__diretor.pages.set('editar'));
 await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), textId);
 await page.click('.tabs >> text=Propriedades').catch(() => undefined);
 await page.waitForSelector('[data-testid=anim-enterLeft]', { timeout: 10_000 }).catch(() => undefined);
-await page.waitForTimeout(400);
-const galleryInfo = await ev(() => {
+// Quantos quadrinhos da galeria já estão desenhados; com `wait`, só responde quando bastam (senão, false).
+const galleryDrawn = (wait) => {
   const tiles = document.querySelectorAll('[data-testid=anim-gallery] .anim-tile');
   let moving = 0;
   for (const cv of document.querySelectorAll('[data-testid=anim-gallery] canvas')) {
@@ -5078,8 +5078,16 @@ const galleryInfo = await ev(() => {
     for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 150) lit++;
     if (lit > 20) moving++;
   }
-  return { tiles: tiles.length, drawn: moving };
-});
+  const info = { tiles: tiles.length, drawn: moving };
+  return !wait || (info.tiles >= 6 && info.drawn >= Math.min(4, info.tiles)) ? info : false;
+};
+// Espera os quadrinhos se desenharem: no Windows do CI, logo depois de trocar de tela, os primeiros quadros da galeria
+// chegam a atrasar (com uma espera fixa de 400 ms, às vezes só 3 de 15 estavam desenhados).
+const galleryInfo =
+  (await page
+    .waitForFunction(galleryDrawn, true, { timeout: 5000 })
+    .then((h) => h.jsonValue())
+    .catch(() => null)) ?? (await ev(galleryDrawn, false));
 const xNow = await ev((id) => window.__diretor.session.view.clips.find((c) => c.id === id).props.x.value, textId);
 await page.click('[data-testid=anim-enterLeft]').catch(() => undefined);
 const entered = await ev((id) => {
