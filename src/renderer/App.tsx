@@ -31,6 +31,7 @@ import { layersPick } from './LayersPanel';
 import { PAGES, pages, usePage } from './pages';
 import { compareCompositors, Preview, previewPool, previewSettled, previewState, shuttle, togglePlay } from './Preview';
 import { isPreviewFullscreen } from './FullscreenPreview';
+import { frameZoomKey } from './frameZoom';
 import { renderCache } from './renderCache';
 import { maskCropping } from '../core/render';
 import { marks, playback, session, setCompare, useSeamSelection, useSession } from './store';
@@ -138,6 +139,8 @@ export function App() {
   useEffect(
     () =>
       window.diretor?.onZoomKey((dir) => {
+        // Com o print grande ou o vídeo de uma parte aberto, o zoom é dentro do quadro dele.
+        if (frameZoomKey(dir)) return;
         if (pages.get() !== 'editar' || isTextEntry(document.activeElement as HTMLInputElement | null)) return;
         zoomTimeline(dir);
       }),

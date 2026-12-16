@@ -59,10 +59,17 @@ export function MaskOverlay(props: Props) {
     return q ? { x: offX + q.x * k, y: offY + q.y * k } : null;
   };
   const svgRef = useRef<SVGSVGElement>(null);
+  /** O ponteiro em pixels do desenho (com o zoom da prévia, a tela mostra o desenho maior). */
+  const local = (e: { clientX: number; clientY: number }) => {
+    const r = svgRef.current!.getBoundingClientRect();
+    const sx = r.width / Math.max(1, props.width);
+    const sy = r.height / Math.max(1, props.height);
+    return { x: (e.clientX - r.left) / (sx || 1), y: (e.clientY - r.top) / (sy || 1) };
+  };
   /** O ponto do plano sob o ponteiro. */
   const planeAt = (e: { clientX: number; clientY: number }) => {
-    const r = svgRef.current!.getBoundingClientRect();
-    return map.fromFrame((e.clientX - r.left - offX) / k, (e.clientY - r.top - offY) / k);
+    const q = local(e);
+    return map.fromFrame((q.x - offX) / k, (q.y - offY) / k);
   };
 
   // ---------- arrastar ----------
@@ -247,8 +254,8 @@ export function MaskOverlay(props: Props) {
     if (!at) return;
     const pts = drawnRef.current;
     const first = pts[0] && toScreen(pts[0].u, pts[0].v);
-    const r = svgRef.current!.getBoundingClientRect();
-    if (pts.length >= 3 && first && Math.hypot(e.clientX - r.left - first.x, e.clientY - r.top - first.y) <= 10) return finish(pts);
+    const q = local(e);
+    if (pts.length >= 3 && first && Math.hypot(q.x - first.x, q.y - first.y) <= 10) return finish(pts);
     setDrawn([...pts, { u: at.u, v: at.v, smooth: e.shiftKey || e.altKey }]);
   };
 
@@ -290,10 +297,7 @@ export function MaskOverlay(props: Props) {
             width={props.width}
             height={props.height}
             onPointerDown={addPoint}
-            onPointerMove={(e) => {
-              const r = svgRef.current!.getBoundingClientRect();
-              setHover({ x: e.clientX - r.left, y: e.clientY - r.top });
-            }}
+            onPointerMove={(e) => setHover(local(e))}
             onPointerLeave={() => setHover(null)}
             onDoubleClick={() => finish()}
             data-testid="mask-draw"
