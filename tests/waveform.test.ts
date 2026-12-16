@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lufsBar, PEAK_FRAMES, PeakBuilder, peakColumns, peaksDuration } from '../src/core/waveform';
+import { barLevels, loudestLevel, lufsBar, PEAK_FRAMES, PeakBuilder, peakColumns, peaksDuration } from '../src/core/waveform';
 import { MUTED_WAVE_GAIN, waveGain } from '../src/core/audio/plan';
 import type { MediaClip } from '../src/core/model';
 import { clip, run, videos } from './fixtures';
@@ -54,6 +54,32 @@ describe('forma de onda', () => {
     expect(Array.from(out).every((x) => x === 0)).toBe(true);
     const after = peakColumns(peaks, dur * 2, dur * 3, 3);
     expect(Array.from(after).every((x) => x === 0)).toBe(true);
+  });
+
+  it('barrinhas: a média do tamanho dos picos de cada trecho (a pausa baixa a barrinha), −1 fora do som', () => {
+    // Fala alta (2 pares), uma respiração fraca (2 pares) e silêncio (2 pares); o pico de um par é o maior entre −mín e máx.
+    const peaks = Int8Array.from([-100, 120, -127, 90, -10, 12, -12, 8, 0, 0, -2, 0]);
+    const dur = peaksDuration(peaks);
+    const b = barLevels(peaks, 0, dur, 3);
+    expect(Array.from(b).map((x) => Math.round(x * 127))).toEqual([124, 12, 1]);
+    // Zoom grande: menos de um par por barrinha ainda mostra o par em que ela cai.
+    const zoom = barLevels(peaks, 0, dur / 6, 4);
+    expect(Array.from(zoom).every((x) => Math.round(x * 127) === 120)).toBe(true);
+    // Antes do começo e depois do fim do arquivo: sem barrinha.
+    expect(Array.from(barLevels(peaks, -dur, 0, 2))).toEqual([-1, -1]);
+    expect(Array.from(barLevels(peaks, dur * 2, dur * 3, 2))).toEqual([-1, -1]);
+    // Metade fora: só a parte com som tem barrinha.
+    expect(Array.from(barLevels(peaks, -dur, dur, 2)).map((x) => (x < 0 ? -1 : 1))).toEqual([-1, 1]);
+  });
+
+  it('o mais alto do som inteiro é medido em trechos de ~43 ms, não num estalo de um par só', () => {
+    // 32 pares em silêncio com um estalo no máximo e, depois, 16 pares de fala constante (64).
+    const click = new Int8Array(32 * 2);
+    click[11] = 127;
+    const speech = Int8Array.from(Array.from({ length: 32 }, (_, i) => (i % 2 ? 64 : -64)));
+    const peaks = new Int8Array([...click, ...speech]);
+    expect(loudestLevel(peaks)).toBeCloseTo(64 / 127);
+    expect(loudestLevel(new Int8Array(0))).toBe(0);
   });
 
   it('o medidor LUFS vai de −30 a −6', () => {

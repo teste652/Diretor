@@ -6175,13 +6175,41 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   const capTexts = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'caption').sort((a, b) => a.start - b.start).map((c) => c.text));
   check('Ctrl+D numa legenda parte também o texto', JSON.stringify(capTexts) === JSON.stringify(['um dois', 'tres quatro']), JSON.stringify(capTexts));
   // O som do vídeo aparece dentro do próprio clipe (sem faixa de áudio a mais por vídeo); a faixa Legendas não repete a onda.
+  // Ele é desenhado em barrinhas em pé no chão do clipe: cada coluna com tinta começa embaixo e não tem buraco no meio.
   const audioWave = await page.waitForSelector('.lane[data-lane=video] .clip.video [data-testid=audio-wave] canvas', { timeout: 10_000 }).then(() => true).catch(() => false);
   const capLaneCanvas = await ev(() => document.querySelectorAll('.lane[data-lane=captions] canvas').length);
   const noVoiceLane = await ev(() => !document.querySelector('.lane[data-lane=voice]') && !document.querySelector('.lane[data-lane=wave]'));
+  const soundBars = await ev(() => {
+    const cv = document.querySelector('.lane[data-lane=video] .clip.video [data-testid=audio-wave] canvas');
+    if (!cv) return null;
+    const { width: W, height: H } = cv;
+    const d = cv.getContext('2d').getImageData(0, 0, W, H).data;
+    const lit = (x, y) => d[(y * W + x) * 4 + 3] > 0;
+    let bars = 0;
+    let gaps = 0;
+    let floating = 0;
+    let tall = 0;
+    let prev = false;
+    for (let x = 0; x < W; x++) {
+      let hole = false;
+      let h = 0;
+      for (let y = H - 1; y >= 0; y--) {
+        if (!lit(x, y)) hole = true;
+        else if (hole) floating++;
+        else h++;
+      }
+      if (h > H / 2) tall++;
+      const on = lit(x, H - 1);
+      if (on && !prev) bars++;
+      if (!on && prev) gaps++;
+      prev = on;
+    }
+    return { W, H, bars, gaps, floating, tall };
+  });
   check(
-    'o som do vídeo aparece dentro do clipe (sem faixa Áudio a mais antes de separar), sem a onda repetida na faixa Legendas',
-    audioWave && capLaneCanvas === 0 && noVoiceLane,
-    `onda no clipe ${audioWave}, desenhos na faixa Legendas ${capLaneCanvas}, sem faixa extra ${noVoiceLane}`,
+    'o som do vídeo aparece dentro do clipe, em barrinhas em pé no chão (sem faixa Áudio a mais antes de separar), sem a onda repetida na faixa Legendas',
+    audioWave && capLaneCanvas === 0 && noVoiceLane && soundBars && soundBars.bars >= 10 && soundBars.gaps >= soundBars.bars - 1 && soundBars.floating === 0 && soundBars.tall > 0,
+    `onda no clipe ${audioWave}, barrinhas ${JSON.stringify(soundBars)}, desenhos na faixa Legendas ${capLaneCanvas}, sem faixa extra ${noVoiceLane}`,
   );
 
   // Exportar só o trecho marcado: a chave aparece com as marcas e a duração estimada vira a do trecho.

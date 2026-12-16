@@ -44,7 +44,7 @@ import { SoundFxGallery } from './SoundFxGallery';
 import { hasSound, soundFxGallery } from './soundFx';
 import { soundFxLabel, soundFxName, soundFxPreset } from '../core/audio/soundFx';
 import { kfArea } from './KeyframeArea';
-import { clipWaveGain, WaveCanvas } from './Wave';
+import { barGrid, BarsCanvas, clipWaveGain } from './Wave';
 import { useLiveVolume } from './liveVolume';
 import { useWaves } from './waves';
 import { useTimelinePointer } from './TimelinePointer';
@@ -71,7 +71,7 @@ type DragState = (
 ) & { pointerId: number };
 
 /**
- * As faixas da linha do tempo. O som de cada vídeo fica dentro do próprio clipe (a onda embaixo dele); a faixa Áudio
+ * As faixas da linha do tempo. O som de cada vídeo fica dentro do próprio clipe (barrinhas no chão dele); a faixa Áudio
  * só aparece com o som separado de algum vídeo (botão direito → Separar áudio).
  */
 type Lane = { label: string; kind: Track['kind'] };
@@ -93,7 +93,7 @@ const OPTIONAL: Track['kind'][] = ['camera', 'graphics', 'effects', 'voice'];
  */
 const STACKED: Lane['kind'][] = ['camera', 'captions', 'text', 'effects', 'graphics', 'voice', 'audio'];
 const ROW_H = 42;
-/** A faixa Vídeo é mais alta: o clipe leva a imagem em cima e a onda do som embaixo. */
+/** A faixa Vídeo é mais alta: o clipe leva a imagem em cima e as barrinhas do som embaixo. */
 const VIDEO_LANE_H = 58;
 function lanesFor(p: Project): Lane[] {
   return ALL_LANES.filter((l) => {
@@ -1201,49 +1201,62 @@ function CacheBars({ project, pps, t0, t1 }: { project: Project; pps: number; t0
 }
 
 const subscribeSession = (fn: () => void) => session.subscribe(fn);
-/** O que do mixer muda a altura da onda de um clipe (a faixa dele, a do fader que vale para ele e o Geral). */
+/** O que do mixer muda a altura das barrinhas de um clipe (a faixa dele, a do fader que vale para ele e o Geral). */
 const waveMixKey = (p: Project, c: MediaClip) => {
   const t = p.tracks.find((x) => x.id === c.trackId);
   const m = mixTrackOf(p, c);
   return `${t?.gainDb ?? 0}|${t?.muted ? 1 : 0}|${t?.hidden ? 1 : 0}|${m?.gainDb ?? 0}|${m?.muted ? 1 : 0}|${p.audio?.masterDb ?? 0}`;
 };
 
-/** A parte de um pedaço de som que dá para ver ([t0, t1] em segundos) e a onda dela, com o volume e o mixer. */
-function useClipWave(c: MediaClip, path: string, pps: number, t0: number, t1: number) {
+/**
+ * As barrinhas de um pedaço de som que dá para ver ([t0, t1] em segundos), com o volume e o mixer. Elas ficam presas
+ * numa grade que começa no começo do clipe: rolar a linha do tempo não faz as barrinhas tremerem.
+ */
+function useClipBars(c: MediaClip, path: string, pps: number, t0: number, t1: number) {
   const w = useWaves();
   const peaks = w.peaks(path);
-  const a = Math.max(c.start, t0);
-  const b = Math.min(c.start + c.duration, t1);
-  const visW = Math.max(0, (b - a) * pps);
-  // A onda sobe e desce com o volume do pedaço (e os pontos dele) e encolhe com o mixer abaixado (que não muda o clipe).
+  const { pitch } = barGrid(window.devicePixelRatio || 1);
+  const k0 = Math.max(0, Math.floor(((t0 - c.start) * pps) / pitch));
+  const k1 = Math.min(Math.ceil((c.duration * pps) / pitch), Math.ceil(((t1 - c.start) * pps) / pitch));
+  const bars = Math.max(0, k1 - k0);
+  /** Onde a primeira barrinha à vista começa e onde a última termina (px do começo do clipe). */
+  const x0 = k0 * pitch;
+  const x1 = k1 * pitch;
+  // As barrinhas sobem e descem com o volume do pedaço (e os pontos dele) e encolhem com o mixer abaixado (que não muda o clipe).
   const mix = useSyncExternalStore(subscribeSession, () => waveMixKey(session.view, c));
-  // Com a barrinha de Volume (ou a linha amarela) sendo arrastada, a onda encolhe ou cresce junto, antes de soltar.
+  // Com a barrinha de Volume (ou a linha amarela) sendo arrastada, elas encolhem ou crescem junto, antes de soltar.
   const live = useLiveVolume(c.id);
   const sp = speedOf(c);
-  const pieces = useMemo(
-    () => (peaks ? [{ peaks, src0: c.in + (a - c.start) * sp, src1: c.in + (b - c.start) * sp, x: 0, w: visW, gainAt: clipWaveGain(session.view, c, a, b, live?.volume) }] : []),
+  const piece = useMemo(
+    () =>
+      peaks && bars > 0
+        ? { peaks, src0: c.in + (x0 / pps) * sp, src1: c.in + (x1 / pps) * sp, gainAt: clipWaveGain(session.view, c, c.start + x0 / pps, c.start + x1 / pps, live?.volume) }
+        : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [peaks, c, a, b, visW, sp, mix, live],
+    [peaks, c, x0, x1, bars, pps, sp, mix, live],
   );
-  return { peaks, a, visW, pieces };
+  return { peaks, x0, bars, piece };
 }
 
-/** O vídeo tem a onda do som dentro do clipe: tem som e não é um quadro parado. */
+/** O vídeo tem o som dentro do clipe: tem som e não é um quadro parado. */
 const hasClipWave = (c: VideoClip, media: MediaItem | undefined) => !c.freeze && !!media?.hasAudio;
 
-/** Altura da onda dentro do clipe de vídeo (px). */
-const CLIP_WAVE_H = 14;
+/** Altura das barrinhas do som dentro do clipe de vídeo (px). */
+const CLIP_BARS_H = 15;
+/** Altura das barrinhas num clipe da faixa Música ou Áudio (px), embaixo do nome. */
+const AUDIO_BARS_H = 18;
 
 /**
- * O som do vídeo dentro do próprio clipe: a onda numa faixa fina embaixo da imagem, desenhada só na parte à vista
- * (num vídeo longo com zoom, o clipe pode ter milhões de pixels). Mudo, ela fica baixinha; com o som separado, um fio.
+ * O som do vídeo dentro do próprio clipe: barrinhas em pé no chão do clipe, embaixo da imagem, desenhadas só na parte
+ * à vista (num vídeo longo com zoom, o clipe pode ter milhões de pixels). Mudo ou com o som separado, elas ficam
+ * baixinhas e apagadas.
  */
 const VideoClipWave = memo(function VideoClipWave(props: { clip: VideoClip; path: string; left: number; inset: number; pps: number; viewportLeft: number; viewportWidth: number }) {
   const { clip: c, pps } = props;
   // Sem a medida da área ainda (primeiro desenho), o clipe inteiro.
   const t0 = props.viewportWidth > 0 ? props.viewportLeft / pps - 1 : c.start;
   const t1 = props.viewportWidth > 0 ? (props.viewportLeft + props.viewportWidth) / pps + 1 : c.start + c.duration;
-  const { peaks, a, visW, pieces } = useClipWave(c, props.path, pps, t0, t1);
+  const { peaks, x0, bars, piece } = useClipBars(c, props.path, pps, t0, t1);
   return (
     <div
       className={`clip-wave${c.muted ? ' muted' : ''}${c.detachedAudio ? ' detached' : ''}`}
@@ -1251,9 +1264,9 @@ const VideoClipWave = memo(function VideoClipWave(props: { clip: VideoClip; path
       data-wave-clip={c.id}
       title={c.detachedAudio ? 'O som deste vídeo foi separado: ele está na faixa Áudio.' : c.muted ? 'O som deste vídeo está desligado.' : undefined}
     >
-      {peaks && visW > 0 && (
-        <div style={{ position: 'absolute', left: (a - c.start) * pps - props.inset, top: 0 }}>
-          <WaveCanvas width={visW} height={CLIP_WAVE_H} color="rgba(169,216,255,0.8)" pieces={pieces} />
+      {piece && (
+        <div style={{ position: 'absolute', left: x0 - props.inset, bottom: 0 }}>
+          <BarsCanvas bars={bars} height={CLIP_BARS_H} color="#8fd0ff" piece={piece} />
         </div>
       )}
     </div>
@@ -1261,16 +1274,23 @@ const VideoClipWave = memo(function VideoClipWave(props: { clip: VideoClip; path
 });
 
 /**
- * A onda de um clipe da faixa Música ou Áudio, por baixo do bloco dele, desenhada só na parte à vista. Enquanto ela é
- * preparada, só o bloco.
+ * O som de um clipe da faixa Música ou Áudio em barrinhas no chão do bloco dele, desenhadas só na parte à vista.
+ * Enquanto o som é preparado, só o bloco.
  */
 const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, top, pps, t0, t1, voice }: { clip: MediaClip; path: string; left: number; width: number; top: number; pps: number; t0: number; t1: number; voice?: boolean }) {
-  const { peaks, a, visW, pieces } = useClipWave(c, path, pps, t0, t1);
+  const { peaks, x0, bars, piece } = useClipBars(c, path, pps, t0, t1);
+  // Dentro da borda do bloco (que fica um pouco para dentro, como em ClipBlock): as barrinhas não passam dela.
+  const inset = width > 12 ? 3 : 1;
   return (
-    <div className={`music-wave${voice ? ' voice' : ''}`} style={{ left, width, marginTop: top, opacity: c.muted ? 0.5 : 1 }} data-testid={peaks ? (voice ? 'voice-audio-wave' : 'music-wave') : undefined} data-wave-clip={c.id}>
-      {peaks && visW > 0 && (
-        <div style={{ position: 'absolute', left: (a - c.start) * pps, top: 2 }}>
-          <WaveCanvas width={visW} height={28} color={voice ? 'rgba(150,214,255,0.6)' : 'rgba(201,182,255,0.55)'} pieces={pieces} />
+    <div
+      className={`music-wave${voice ? ' voice' : ''}`}
+      style={{ left: left + inset, width: Math.max(0, width - 2 * inset), marginTop: top, opacity: c.muted ? 0.5 : 1 }}
+      data-testid={peaks ? (voice ? 'voice-audio-wave' : 'music-wave') : undefined}
+      data-wave-clip={c.id}
+    >
+      {piece && (
+        <div style={{ position: 'absolute', left: x0 - inset, bottom: 1 }}>
+          <BarsCanvas bars={bars} height={AUDIO_BARS_H} color={voice ? '#8fd0ff' : '#c2b6ff'} piece={piece} />
         </div>
       )}
     </div>

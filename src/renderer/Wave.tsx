@@ -1,6 +1,6 @@
-// Desenho da forma de onda num canvas (faixa Áudio da tela Editar e tela Áudio).
+// Desenho do som num canvas: a forma de onda (tela Áudio) e as barrinhas (linha do tempo da tela Editar).
 import { useLayoutEffect, useRef } from 'react';
-import { peakColumns } from '../core/waveform';
+import { barLevels, loudestLevel, peakColumns } from '../core/waveform';
 import { waveGain } from '../core/audio/plan';
 import type { AnimProp, MediaClip, Project } from '../core/model';
 
@@ -83,5 +83,78 @@ export function WaveCanvas({ width, height, pieces, color, testId }: { width: nu
       }
     }
   }, [width, height, pieces, color]);
+  return <canvas ref={ref} style={{ width, height, display: 'block' }} data-testid={testId} />;
+}
+
+/** Barrinhas do som na linha do tempo: largura e espaço entre elas (px CSS). */
+const BAR_W = 2;
+const BAR_GAP = 1;
+
+/**
+ * O passo das barrinhas: largura e espaço em pixels da tela (inteiros, para ficarem nítidas em qualquer escala do
+ * Windows) e o passo em px CSS.
+ */
+export function barGrid(dpr: number): { bar: number; gap: number; pitch: number } {
+  const bar = Math.max(1, Math.round(BAR_W * dpr));
+  const gap = Math.max(1, Math.round(BAR_GAP * dpr));
+  return { bar, gap, pitch: (bar + gap) / dpr };
+}
+
+/** Um som que nunca passa deste nível é baixo de verdade: as barrinhas dele não vão até o teto. */
+const QUIET_FILE = 0.08;
+
+const loudest = new WeakMap<Int8Array, number>();
+/** O nível mais alto do som inteiro (guardado): a barrinha mais alta do vídeo encosta no teto. */
+function loudestOf(peaks: Int8Array): number {
+  let m = loudest.get(peaks);
+  if (m === undefined) {
+    m = loudestLevel(peaks);
+    loudest.set(peaks, m);
+  }
+  return m;
+}
+
+export interface BarsPiece {
+  /** Picos do som (ver core/waveform). */
+  peaks: Int8Array;
+  /** Trecho do arquivo (s) coberto pelas barrinhas do canvas inteiro. */
+  src0: number;
+  src1: number;
+  /** Ganho do desenho de `u` = 0 (começo do canvas) a 1 (fim): o volume e o mixer (mudo fica baixinho). */
+  gainAt: (u: number) => number;
+}
+
+/**
+ * O som em barrinhas em pé no chão do clipe: quanto mais alto o som, mais alta a barrinha (a fala sobe, a
+ * respiração e a pausa baixam). `bars` barrinhas lado a lado, no passo de `barGrid`, enchem o canvas. Onde há som,
+ * mesmo em silêncio, fica um tiquinho de 1 px no chão; antes do começo e depois do fim do arquivo, nada.
+ */
+export function BarsCanvas({ bars, height, piece, color, testId }: { bars: number; height: number; piece: BarsPiece; color: string; testId?: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const dpr = window.devicePixelRatio || 1;
+  const { bar, gap, pitch } = barGrid(dpr);
+  const width = bars * pitch;
+  useLayoutEffect(() => {
+    const cv = ref.current;
+    if (!cv) return;
+    const W = Math.max(1, bars * (bar + gap));
+    const H = Math.max(1, Math.round(height * dpr));
+    if (cv.width !== W || cv.height !== H) {
+      cv.width = W;
+      cv.height = H;
+    }
+    const ctx = cv.getContext('2d')!;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = color;
+    const levels = barLevels(piece.peaks, piece.src0, piece.src1, bars);
+    const norm = 1 / Math.max(QUIET_FILE, loudestOf(piece.peaks));
+    for (let k = 0; k < bars; k++) {
+      if (levels[k] < 0) continue;
+      // A raiz: o som baixo (respiração, música com o mixer abaixado) ainda aparece, bem mais baixo que a fala.
+      const v = Math.sqrt(Math.min(1, levels[k] * norm * piece.gainAt((k + 0.5) / bars)));
+      const h = Math.max(1, Math.round(v * H));
+      ctx.fillRect(k * (bar + gap), H - h, bar, h);
+    }
+  }, [bars, height, piece, color, dpr, bar, gap]);
   return <canvas ref={ref} style={{ width, height, display: 'block' }} data-testid={testId} />;
 }
