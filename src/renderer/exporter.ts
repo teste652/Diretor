@@ -9,6 +9,8 @@ import { effect } from './effectPass';
 import { scene3d } from './scene3dPass';
 import { imageGetter, imagePool, previewImageGetter } from './images';
 import { fontsReady } from './fonts';
+import { ExportVideos } from './exportVideos';
+import { ExportTimer } from './exportTimer';
 
 export interface ExportProgress {
   frame: number;
@@ -244,7 +246,14 @@ async function renderAndEncode(
   // Trecho renderizado (prévia leve): as imagens grandes vão como cópia leve, do tamanho do vídeo dele.
   const images = cache && fitted ? previewImageGetter(project, fit.scale) : imageGetter(project);
   const t0 = performance.now();
+  // Os vídeos em sequência pelo ffmpeg (cada clipe confere o 1º quadro com o <video>; o que não bate é posicionado como antes).
+  const videos = new ExportVideos(pool, cache?.resolve ?? ((m) => m.path), !(window as { __diretorSeekVideos?: boolean }).__diretorSeekVideos);
+  const timer = new ExportTimer(fps);
+  // O quadro anterior ainda indo para o ffmpeg enquanto este é desenhado (no máximo um de cada vez).
+  let sending: Promise<boolean> | null = null;
   const stop = async (error: string): Promise<ExportResult> => {
+    if (sending) await sending.catch(() => false);
+    sending = null;
     if (signal.cancelled) {
       await api.exportCancel(jobId);
       return cancelled;
@@ -253,29 +262,54 @@ async function renderAndEncode(
     const res = await api.exportFinish(jobId, true);
     return { ok: false, encoder, error: res?.error ? `${error}\n${res.error}` : error };
   };
+  // O 3D conta à parte no registro (é o que mais pesa num projeto com muitas camadas 3D).
+  const timed3d: typeof scene3d = (...a) => timer.time('scene3d', () => scene3d(...a));
   try {
     for (let f = 0; f < total; f++) {
       if (signal.cancelled) return await stop('Cancelado.');
       const t = from + f / fps;
+      timer.frame(t);
       // Os vídeos do quadro (os dois lados de uma transição também), cada um no seu ponto do arquivo.
       const shown = videosToShow(project, t);
       // Os pedaços do quadro não tomam o elemento um do outro.
       const protect = new Set(shown.map((x) => x.clip.id));
-      for (const { clip, src } of shown) {
-        const el = pool.element(clip, project, protect);
-        if (el) await seekExact(el, src);
-      }
+      await timer.timeAsync('video', async () => {
+        for (const { clip, src } of shown) await videos.prepare(clip, project, src, protect);
+        videos.release(protect);
+      });
       if (pool.failed.size) return await stop(`Um vídeo parou de abrir durante a exportação: ${[...pool.failed.keys()].join(', ')}`);
-      renderFrame(ctx, project, t, { getVideoFrame: (c) => pool.frame(c), getImage: images, colorize, transition, scene3d, effect, ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}) });
-      const data = ctx.getImageData(0, 0, outW, outH).data;
-      const accepted = await api.exportFrame(jobId, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-      // false = o ffmpeg parou (erro, falta de espaço...) ou o usuário cancelou.
-      if (!accepted) return await stop('O ffmpeg parou antes do fim da exportação.');
+      timer.time('render', () =>
+        renderFrame(ctx, project, t, {
+          getVideoFrame: (c) => videos.frame(c) ?? pool.frame(c),
+          getImage: images,
+          colorize,
+          transition,
+          scene3d: timed3d,
+          effect,
+          ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}),
+        }),
+      );
+      const data = timer.time('read', () => ctx.getImageData(0, 0, outW, outH).data);
+      if (sending) {
+        const accepted = await timer.timeAsync('encode', () => sending!);
+        sending = null;
+        // false = o ffmpeg parou (erro, falta de espaço...) ou o usuário cancelou.
+        if (!accepted) return await stop('O ffmpeg parou antes do fim da exportação.');
+      }
+      sending = api.exportFrame(jobId, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
       opts.onProgress?.({ frame: f + 1, total, phase: f + 1 >= total ? 'finishing' : 'frames' });
     }
+    if (sending) {
+      const accepted = await timer.timeAsync('encode', () => sending!);
+      sending = null;
+      if (!accepted) return await stop('O ffmpeg parou antes do fim da exportação.');
+    }
+    // Os leitores de vídeo (ffmpeg) já não servem: fecha antes de esperar o arquivo final.
+    videos.dispose();
     const seconds = (performance.now() - t0) / 1000;
     if (signal.cancelled) return await stop('Cancelado.');
     const res = await api.exportFinish(jobId);
+    void api.exportLog?.(timer.report({ kind: cache ? 'trecho' : 'video', ok: res.ok, encoder, size: `${outW}x${outH}`, fps, frames: total, seconds, videos: videos.stats }));
     if (res.ok) return { ok: true, outPath: res.outPath ?? outPath, warning: res.warning, encoder, frames: total, seconds };
     // Cancelar enquanto o ffmpeg finaliza é cancelamento, não "Falha na exportação".
     if (res.cancelled || signal.cancelled) return cancelled;
@@ -285,5 +319,6 @@ async function renderAndEncode(
     return { ok: false, encoder, error: e instanceof Error ? e.message : String(e) };
   } finally {
     me.jobId = null;
+    videos.dispose();
   }
 }
