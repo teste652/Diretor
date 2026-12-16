@@ -2,8 +2,12 @@
 // e o ripple de aparar um vídeo. Só devolve operações primitivas, na ordem em que
 // devem ser aplicadas, e nunca altera o projeto. De operations.ts vêm só tipos:
 // é operations.ts que usa este módulo na expansão.
+//
+// A faixa Música não entra no ripple do vídeo: apagar, aparar, inserir ou mudar a
+// velocidade de um vídeo não corta, não encurta e não empurra a música (o vídeo
+// pode estar casado com as batidas dela). Ela só muda quando se mexe nela.
 
-import { type Clip, type Project, type VideoClip, isVoiceAudio, newId } from './model';
+import { type Clip, type Project, type VideoClip, isMusicClip, isVoiceAudio, newId } from './model';
 import type { Op, TrimEdge } from './operations';
 import { EPS, MIN_DURATION, SAME_T, round } from './time';
 
@@ -18,6 +22,12 @@ export interface RippleOptions {
   exclude?: string;
   /** Leva a borda do trecho até a borda do vídeo quando sobraria um pedaço curto demais (padrão: true). */
   extend?: boolean;
+  /**
+   * A faixa Música no corte. "keep" (padrão): fica inteira e no lugar. "shorten": acompanha o corte encurtando no
+   * fim, sem pular (cortar respirações: a música continua acabando junto com a fala). "cut": perde o trecho como o
+   * vídeo (exportar só um trecho: a música que toca é a daquele trecho).
+   */
+  music?: 'keep' | 'shorten' | 'cut';
 }
 
 /** Menor que o pedaço mínimo (com folga para o arredondamento). */
@@ -108,7 +118,7 @@ function effectiveCut([a, b]: TimeRange, s: number, fim: number): TimeRange {
 }
 
 /**
- * Apaga os trechos em todas as faixas (menos `exclude`), só com primitivas.
+ * Apaga os trechos em todas as faixas (menos `exclude` e, no padrão, a Música), só com primitivas.
  * Fase 1: o vídeo que um trecho toca é dividido e perde o pedaço (um pedaço
  * menor que o mínimo sai aparando o vizinho que fica); título e legenda são
  * encurtados (ou saem, se sobraria pouco). Fase 2: cada clipe que
@@ -121,8 +131,12 @@ export function planRemoveRanges(p: Project, ranges: TimeRange[], opts: RippleOp
   const ops: Op[] = [];
   /** Clipes que ficam: o início de hoje e o primeiro instante (da linha do tempo de hoje) que eles ainda mostram. */
   const kept: { id: string; start: number; first: number }[] = [];
+  const music = opts.music ?? 'keep';
   for (const c of p.clips) {
     if (c.id === opts.exclude) continue;
+    // A música fica inteira e no lugar: nem cortada, nem encurtada, nem empurrada.
+    const isMusic = isMusicClip(p, c);
+    if (isMusic && music === 'keep') continue;
     const [s, e] = bounds(c);
     // Os trechos que tocam o clipe são os de i0 até i1 - 1 (ordenados e sem sobreposição).
     const i0 = firstIndex(R, ([, b]) => b > s + EPS);
@@ -132,7 +146,8 @@ export function planRemoveRanges(p: Project, ranges: TimeRange[], opts: RippleOp
       continue;
     }
     // O vídeo e o áudio separado de um vídeo (faixa Áudio) perdem o pedaço como o vídeo: a fala continua junto da imagem.
-    if (c.kind === 'video' || isVoiceAudio(p, c)) {
+    // Ao exportar só um trecho, a música também (toca a parte dela que estava embaixo daquele trecho).
+    if (c.kind === 'video' || isVoiceAudio(p, c) || (isMusic && music === 'cut')) {
       const prefix = c.kind === 'video' ? 'vid' : 'aud';
       // Da direita para a esquerda: o id original continua sendo o pedaço mais à esquerda.
       // Um pedaço a tirar menor que o mínimo nunca é criado (o splitClip o recusaria):
@@ -181,7 +196,8 @@ export function planRemoveRanges(p: Project, ranges: TimeRange[], opts: RippleOp
       if (first !== null) kept.push({ id: c.id, start: s, first });
       continue;
     }
-    // Título e legenda: os cortes valem no clipe inteiro; um cutTextTime por trecho, da direita para a esquerda.
+    // Título, legenda e a música com "shorten": os cortes valem no clipe inteiro; um cutTextTime por trecho, da direita
+    // para a esquerda (a música continua do mesmo ponto e só acaba antes).
     const cuts = R.slice(i0, i1).map((r) => effectiveCut(r, s, e));
     if (short(c.duration - cuts.reduce((sum, [a, b]) => sum + (b - a), 0))) {
       ops.push({ op: 'removeClip', clipId: c.id });
@@ -204,7 +220,7 @@ export function planRemoveRanges(p: Project, ranges: TimeRange[], opts: RippleOp
 }
 
 /**
- * Ripple de aparar um vídeo, em todas as faixas (o próprio clipe fica com o
+ * Ripple de aparar um vídeo, em todas as faixas menos a Música (o próprio clipe fica com o
  * trimClip). Encurtar vale como apagar o pedaço aparado; alongar empurra tudo o
  * que começa a partir da borda: o fim antigo, ou o início do vídeo, que fica no
  * lugar quando o começo é revelado.
@@ -216,14 +232,14 @@ export function trimRipple(p: Project, c: VideoClip, edge: TrimEdge, delta: numb
   if (edge === 'end' && delta < 0) return planRemoveRanges(p, [[round(fim + delta), fim]], only);
   if (edge === 'start' && delta > 0) return planRemoveRanges(p, [[c.start, round(c.start + delta)]], only);
   const at = edge === 'end' ? fim : c.start;
-  const clipIds = p.clips.filter((x) => x.id !== c.id && x.start >= at - SAME_T).map((x) => x.id);
+  const clipIds = p.clips.filter((x) => x.id !== c.id && x.start >= at - SAME_T && !isMusicClip(p, x)).map((x) => x.id);
   return clipIds.length ? [{ op: 'shiftClips', clipIds, delta: round(Math.abs(delta)) }] : [];
 }
 
 /**
- * Abre `d` segundos em `at`, em todas as faixas: os vídeos de `split` ("all" = todos) que passam por `at` são
- * divididos ali, e tudo o que começa a partir de `at` (e a parte da direita dos divididos) anda `d` para a direita.
- * O que só passa por `at` sem ser dividido (uma legenda, a música) fica onde está. Perto demais da borda de um vídeo
+ * Abre `d` segundos em `at`, em todas as faixas menos a Música: os vídeos de `split` ("all" = todos) que passam por
+ * `at` são divididos ali, e tudo o que começa a partir de `at` (e a parte da direita dos divididos) anda `d` para a
+ * direita. O que só passa por `at` sem ser dividido (uma legenda) e a música ficam onde estão. Perto demais da borda de um vídeo
  * a dividir (menos que o pedaço mínimo), `at` vai para essa borda. Devolve o ponto usado e as primitivas.
  */
 export function planInsert(p: Project, at: number, d: number, split: 'all' | string[] = 'all'): { at: number; ops: Op[] } {
@@ -259,14 +275,14 @@ export function planInsert(p: Project, at: number, d: number, split: 'all' | str
     }
   }
   const already = new Set(moved);
-  for (const c of p.clips) if (c.start >= t - SAME_T && !already.has(c.id)) moved.push(c.id);
+  for (const c of p.clips) if (c.start >= t - SAME_T && !already.has(c.id) && !isMusicClip(p, c)) moved.push(c.id);
   if (moved.length && d > EPS) ops.push({ op: 'shiftClips', clipIds: moved, delta: round(d) });
   return { at: t, ops };
 }
 
 /**
  * Velocidade nova num vídeo: ele passa de `c.duration` para `newDur` mostrando o mesmo trecho do arquivo. O que
- * começa a partir do fim antigo anda junto, em todas as faixas (como aparar o fim), e as legendas que estavam
+ * começa a partir do fim antigo anda junto, em todas as faixas menos a Música (como aparar o fim), e as legendas que estavam
  * inteiras dentro do vídeo acompanham a fala: início e duração na mesma proporção. Títulos, imagens e música por
  * cima do vídeo ficam onde estão.
  */
@@ -284,7 +300,7 @@ export function speedRipple(p: Project, c: VideoClip, newDur: number): Op[] {
   }
   const delta = round(newDur - c.duration);
   if (Math.abs(delta) > EPS) {
-    const clipIds = p.clips.filter((x) => x.id !== c.id && !retimed.has(x.id) && x.start >= end - SAME_T).map((x) => x.id);
+    const clipIds = p.clips.filter((x) => x.id !== c.id && !retimed.has(x.id) && x.start >= end - SAME_T && !isMusicClip(p, x)).map((x) => x.id);
     if (clipIds.length) ops.push({ op: 'shiftClips', clipIds, delta });
   }
   return ops;

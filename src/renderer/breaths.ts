@@ -106,11 +106,15 @@ export const breaths = {
     focus = id;
     emit();
   },
-  /** As operações que cortam as marcadas (removeRanges de até 500 trechos, dos do fim para os do começo). */
+  /**
+   * As operações que cortam as marcadas (removeRanges de até 500 trechos, dos do fim para os do começo). A música
+   * acompanha encurtando no fim (shortenMusic): continua acabando junto com a fala, sem pular.
+   */
   ops(items: BreathItem[]): { ops: Op[]; ranges: TimeRange[]; saved: number } {
     const ranges = cutRanges(items.filter((it) => breaths.isCut(it)));
     const ops: Op[] = [];
-    for (let end = ranges.length; end > 0; end -= MAX_RANGES) ops.push({ op: 'removeRanges', ranges: ranges.slice(Math.max(0, end - MAX_RANGES), end) });
+    for (let end = ranges.length; end > 0; end -= MAX_RANGES)
+      ops.push({ op: 'removeRanges', ranges: ranges.slice(Math.max(0, end - MAX_RANGES), end), shortenMusic: true });
     return { ops, ranges, saved: savedSeconds(ranges) };
   },
 };
