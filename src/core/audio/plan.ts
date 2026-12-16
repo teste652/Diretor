@@ -316,12 +316,38 @@ export const MUTED_WAVE_GAIN = 0.12;
 export function waveGain(p: Project, c: MediaClip, volume: AnimProp | undefined = c.props.volume): (local: number) => number {
   const t = mixTrackOf(p, c);
   const own = p.tracks.find((x) => x.id === c.trackId);
-  const mixDb = (t?.gainDb ?? 0) + (p.audio ?? DEFAULT_AUDIO).masterDb;
   if (c.muted || t?.muted || (own !== t && (own?.muted || own?.hidden)) || (t?.gainDb ?? 0) <= GAIN_MIN_DB || (p.audio ?? DEFAULT_AUDIO).masterDb <= GAIN_MIN_DB) return () => MUTED_WAVE_GAIN;
-  const mix = Math.min(1, Math.pow(10, mixDb / 20));
+  return volumeGain(p, c, volume);
+}
+
+/** O volume do pedaço (com os pontos) vezes o mixer abaixado (aumentado, o mixer não passa de 1). */
+function volumeGain(p: Project, c: MediaClip, volume: AnimProp | undefined): (local: number) => number {
+  const mix = Math.min(1, dbToLin(mixTrackOf(p, c)?.gainDb ?? 0) * dbToLin((p.audio ?? DEFAULT_AUDIO).masterDb));
   if (!volume?.keyframes.length) {
     const g = mix * dbToLin(volume?.value ?? 0);
     return () => g;
   }
   return (local) => mix * dbToLin(evalProp(volume, local, 0));
+}
+
+/**
+ * O som do pedaço está desligado: o mudo dele, o da faixa dele (ou a faixa escondida) ou o mudo do fader que vale
+ * para ele (o áudio separado segue a Voz).
+ */
+export function soundOff(p: Project, c: MediaClip): boolean {
+  const own = p.tracks.find((x) => x.id === c.trackId);
+  return !!(c.muted || own?.muted || own?.hidden || mixTrackOf(p, c)?.muted);
+}
+
+/** O vídeo cujo som foi separado: as barrinhas dele ficam baixinhas (o som está na faixa Áudio). */
+export const DETACHED_BAR_GAIN = 0.03;
+
+/**
+ * Altura das barrinhas da linha do tempo em cada instante, como `waveGain`: o volume do pedaço (com os pontos), de
+ * −60 a +12 dB, e o mixer abaixado. Diferente da onda da tela Áudio, o mudo não as encolhe: elas ficam no tamanho
+ * do volume (apagadas, ver `soundOff`), e subir ou baixar o volume aparece mesmo com o som desligado.
+ */
+export function barGain(p: Project, c: MediaClip, volume: AnimProp | undefined = c.props.volume): (local: number) => number {
+  if (c.kind === 'video' && c.detachedAudio) return () => DETACHED_BAR_GAIN;
+  return volumeGain(p, c, volume);
 }

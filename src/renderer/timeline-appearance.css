@@ -223,7 +223,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  height: 15px;
+  height: 22px;
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
@@ -232,9 +232,11 @@
 .timeline .clip .clip-wave.muted { opacity: 0.55; }
 .timeline .clip .clip-wave.detached { opacity: 0.35; }
 
-/* Música e Áudio: o nome em cima, as barrinhas do som no chão do bloco. */
+/* Música e Áudio: o nome em cima, as barrinhas do som no chão do bloco (mais alto que os outros, como o do vídeo). */
+.timeline .lane:is([data-lane='audio'], [data-lane='voice']) { --clip-height: 40px; }
+.timeline .lane:is([data-lane='audio'], [data-lane='voice']) :is(.draft-zone, .clip.removed) { height: 40px; }
 .timeline .clip.music[data-clip] .label { align-self: flex-start; margin-top: 2px; }
-.timeline .music-wave { border-radius: 0 0 6px 6px; }
+.timeline .music-wave { height: var(--clip-height); border-radius: 0 0 6px 6px; }
 
 /* Faixa Áudio: o som separado de um vídeo (azul, como a voz), diferente da música (roxa). */
 .timeline .clip.voice-audio[data-clip] {

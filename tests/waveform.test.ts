@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { barLevels, loudestLevel, lufsBar, PEAK_FRAMES, PeakBuilder, peakColumns, peaksDuration } from '../src/core/waveform';
-import { MUTED_WAVE_GAIN, waveGain } from '../src/core/audio/plan';
+import { barHeight, barLevels, loudestLevel, lufsBar, PEAK_FRAMES, PeakBuilder, peakColumns, peaksDuration } from '../src/core/waveform';
+import { barGain, DETACHED_BAR_GAIN, MUTED_WAVE_GAIN, soundOff, waveGain } from '../src/core/audio/plan';
 import type { MediaClip } from '../src/core/model';
 import { clip, run, videos } from './fixtures';
 
@@ -146,5 +146,66 @@ describe('altura da onda com o volume', () => {
     expect(waveGain(trackMuted, v(trackMuted))(1)).toBe(MUTED_WAVE_GAIN);
     const masterOff = run(p0, [{ op: 'setAudio', set: { masterDb: -60 } }]);
     expect(waveGain(masterOff, v(masterOff))(1)).toBe(MUTED_WAVE_GAIN);
+  });
+});
+
+describe('altura das barrinhas da linha do tempo', () => {
+  const p0 = videos([['v1', 0, 4, 0]]);
+  const v = (p = p0) => clip(p, 'v1') as MediaClip;
+  const at = (db: number) => barHeight(1, Math.pow(10, db / 20));
+
+  it('em dB: a 0 dB o som mais alto fica em 3/4; cada 6 dB sobe ou desce 1/8; +12 dB chega no teto; −36 dB, no chão', () => {
+    expect(at(0)).toBeCloseTo(0.75);
+    expect(at(6)).toBeCloseTo(0.875);
+    expect(at(12)).toBeCloseTo(1);
+    expect(at(20)).toBe(1);
+    expect(at(-6)).toBeCloseTo(0.625);
+    expect(at(-12)).toBeCloseTo(0.5);
+    expect(at(-36)).toBeCloseTo(0);
+    expect(barHeight(1, 0)).toBe(0);
+    expect(barHeight(0, 1)).toBe(0);
+    // A respiração (−24 dB abaixo da fala) fica baixinha, mas aparece.
+    expect(barHeight(Math.pow(10, -24 / 20), 1)).toBeCloseTo(0.25);
+  });
+
+  it('o volume do pedaço sobe e desce as barrinhas também acima de 0 dB (o teto é o volume máximo)', () => {
+    const vol = (db: number) => {
+      const p = run(p0, [{ op: 'setProperty', clipId: 'v1', prop: 'volume', value: db }]);
+      return barHeight(1, barGain(p, v(p))(1));
+    };
+    const steps = [-24, -12, -6, 0, 6, 12].map(vol);
+    for (let i = 1; i < steps.length; i++) expect(steps[i]).toBeGreaterThan(steps[i - 1]);
+    expect(vol(-60)).toBe(0);
+  });
+
+  it('no mudo as barrinhas continuam no tamanho do volume (só ficam apagadas); com o som separado, baixinhas', () => {
+    const muted = run(p0, [{ op: 'updateClip', clipId: 'v1', set: { muted: true } }]);
+    expect(soundOff(p0, v())).toBe(false);
+    expect(soundOff(muted, v(muted))).toBe(true);
+    expect(barGain(muted, v(muted))(1)).toBeCloseTo(1);
+    const mutedLow = run(muted, [{ op: 'setProperty', clipId: 'v1', prop: 'volume', value: -12 }]);
+    expect(barGain(mutedLow, v(mutedLow))(1)).toBeCloseTo(0.251, 2);
+    const trackMuted = run(p0, [{ op: 'updateTrack', trackId: 'trk_video', set: { muted: true } }]);
+    expect(soundOff(trackMuted, v(trackMuted))).toBe(true);
+    expect(barGain(trackMuted, v(trackMuted))(1)).toBeCloseTo(1);
+    const detached = run(p0, [{ op: 'detachAudio', clipId: 'v1', newId: 'a1' }]);
+    expect(barGain(detached, v(detached))(1)).toBe(DETACHED_BAR_GAIN);
+    expect(barHeight(1, DETACHED_BAR_GAIN)).toBeLessThan(0.2);
+    // O áudio separado segue o mudo da Voz (o fader da faixa Vídeo).
+    const voiceMuted = run(detached, [{ op: 'updateTrack', trackId: 'trk_video', set: { muted: true } }]);
+    expect(soundOff(detached, clip(detached, 'a1') as MediaClip)).toBe(false);
+    expect(soundOff(voiceMuted, clip(voiceMuted, 'a1') as MediaClip)).toBe(true);
+  });
+
+  it('o mixer abaixado encolhe as barrinhas; aumentado não as estoura (o volume do pedaço continua mudando a altura)', () => {
+    const down = run(p0, [{ op: 'updateTrack', trackId: 'trk_video', set: { gainDb: -12 } }]);
+    expect(barHeight(1, barGain(down, v(down))(1))).toBeCloseTo(0.5);
+    const hot = run(p0, [
+      { op: 'updateTrack', trackId: 'trk_video', set: { gainDb: 12 } },
+      { op: 'setAudio', set: { masterDb: 12 } },
+    ]);
+    expect(barHeight(1, barGain(hot, v(hot))(1))).toBeCloseTo(0.75);
+    const hotUp = run(hot, [{ op: 'setProperty', clipId: 'v1', prop: 'volume', value: 6 }]);
+    expect(barHeight(1, barGain(hotUp, v(hotUp))(1))).toBeCloseTo(0.875);
   });
 });

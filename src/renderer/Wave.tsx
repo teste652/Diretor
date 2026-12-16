@@ -1,6 +1,6 @@
 // Desenho do som num canvas: a forma de onda (tela Áudio) e as barrinhas (linha do tempo da tela Editar).
 import { useLayoutEffect, useRef } from 'react';
-import { barLevels, loudestLevel, peakColumns } from '../core/waveform';
+import { barHeight, barLevels, loudestLevel, peakColumns } from '../core/waveform';
 import { waveGain } from '../core/audio/plan';
 import type { AnimProp, MediaClip, Project } from '../core/model';
 
@@ -24,10 +24,11 @@ export interface WavePiece {
 
 /**
  * `gainAt` de um pedaço desenhado de `a` a `b` (segundos da linha do tempo): a onda sobe e desce com a linha
- * do volume (e os pontos dela). `volume` troca o volume do pedaço (a linha enquanto é arrastada).
+ * do volume (e os pontos dela). `volume` troca o volume do pedaço (a linha enquanto é arrastada); `gainOf` é o
+ * ganho do desenho (a onda da tela Áudio ou as barrinhas da linha do tempo).
  */
-export function clipWaveGain(p: Project, c: MediaClip, a: number, b: number, volume?: AnimProp): (u: number) => number {
-  const g = waveGain(p, c, volume ?? c.props.volume);
+export function clipWaveGain(p: Project, c: MediaClip, a: number, b: number, volume?: AnimProp, gainOf: typeof waveGain = waveGain): (u: number) => number {
+  const g = gainOf(p, c, volume ?? c.props.volume);
   const l0 = a - c.start;
   const span = b - a;
   return (u) => g(l0 + u * span);
@@ -120,14 +121,15 @@ export interface BarsPiece {
   /** Trecho do arquivo (s) coberto pelas barrinhas do canvas inteiro. */
   src0: number;
   src1: number;
-  /** Ganho do desenho de `u` = 0 (começo do canvas) a 1 (fim): o volume e o mixer (mudo fica baixinho). */
+  /** Ganho do desenho de `u` = 0 (começo do canvas) a 1 (fim): o volume e o mixer abaixado (ver `barGain`). */
   gainAt: (u: number) => number;
 }
 
 /**
  * O som em barrinhas em pé no chão do clipe: quanto mais alto o som, mais alta a barrinha (a fala sobe, a
- * respiração e a pausa baixam). `bars` barrinhas lado a lado, no passo de `barGrid`, enchem o canvas. Onde há som,
- * mesmo em silêncio, fica um tiquinho de 1 px no chão; antes do começo e depois do fim do arquivo, nada.
+ * respiração e a pausa baixam), e o volume do pedaço sobe e desce todas juntas (ver `barHeight`). `bars` barrinhas
+ * lado a lado, no passo de `barGrid`, enchem o canvas. Onde há som, mesmo em silêncio, fica um tiquinho de 1 px no
+ * chão; antes do começo e depois do fim do arquivo, nada.
  */
 export function BarsCanvas({ bars, height, piece, color, testId }: { bars: number; height: number; piece: BarsPiece; color: string; testId?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -150,9 +152,7 @@ export function BarsCanvas({ bars, height, piece, color, testId }: { bars: numbe
     const norm = 1 / Math.max(QUIET_FILE, loudestOf(piece.peaks));
     for (let k = 0; k < bars; k++) {
       if (levels[k] < 0) continue;
-      // A raiz: o som baixo (respiração, música com o mixer abaixado) ainda aparece, bem mais baixo que a fala.
-      const v = Math.sqrt(Math.min(1, levels[k] * norm * piece.gainAt((k + 0.5) / bars)));
-      const h = Math.max(1, Math.round(v * H));
+      const h = Math.max(1, Math.round(barHeight(levels[k] * norm, piece.gainAt((k + 0.5) / bars)) * H));
       ctx.fillRect(k * (bar + gap), H - h, bar, h);
     }
   }, [bars, height, piece, color, dpr, bar, gap]);
