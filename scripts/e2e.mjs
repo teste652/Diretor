@@ -1056,6 +1056,20 @@ const mp4 = join(out, 'exportado.mp4');
 const t0 = Date.now();
 const exp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), mp4);
 check('exporta MP4', exp.ok, exp.error ?? `${((Date.now() - t0) / 1000).toFixed(1)}s`);
+// O registro da exportação (exportacao.log): o vídeo foi lido em sequência pelo ffmpeg, não posicionado quadro a quadro.
+const lastExportLog = () => {
+  try {
+    const line = readFileSync(join(out, 'perfil-electron', 'exportacao.log'), 'utf8').trim().split('\n').at(-1);
+    return JSON.parse(line.slice(line.indexOf('{')));
+  } catch {
+    return null;
+  }
+};
+{
+  const info = lastExportLog();
+  check('exportação lê o vídeo em sequência (ffmpeg), sem posicionar quadro a quadro', info?.videos?.reader >= 1 && info?.videos?.element === 0, JSON.stringify(info?.videos ?? null));
+  check('registro da exportação tem o tempo de cada etapa', info && info.ok === true && info.msTotal && typeof info.msTotal.render === 'number' && info.porSegundo?.length >= 4, JSON.stringify(info?.msTotal ?? null));
+}
 const probe = spawnSync(FFMPEG, ['-hide_banner', '-i', mp4], { encoding: 'utf8' }).stderr;
 const dur = /Duration: (\d+):(\d+):([\d.]+)/.exec(probe);
 const seconds = dur ? Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]) : 0;
