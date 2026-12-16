@@ -226,6 +226,10 @@ export async function seekExact(el: HTMLVideoElement, time: number, abort?: Abor
   const p = once(el, ['seeked'], 10_000, abort);
   el.currentTime = target;
   await p;
+  // O 'seeked' pode ser o de uma busca anterior que acabou logo antes desta (ex.: mudou a velocidade e a agulha em
+  // seguida): com o vídeo ainda buscando, o quadro é o velho. Espera a busca acabar de verdade.
+  // ('emptied': o elemento foi fechado no meio da busca e o 'seeked' não vem mais.)
+  for (let i = 0; i < 4 && el.seeking && !el.error && !abort?.aborted; i++) await once(el, ['seeked', 'emptied'], 10_000, abort);
   if (!el.error && el.readyState < 2 && !abort?.aborted) await once(el, ['canplay', 'loadeddata'], 5_000, abort);
 }
 
