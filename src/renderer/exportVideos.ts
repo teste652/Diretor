@@ -49,6 +49,8 @@ export interface VideoStats {
 
 export class ExportVideos {
   private clips = new Map<string, ClipState>();
+  /** Leitores que estão fechando (o dispose espera os ffmpeg saírem). */
+  private closing: Promise<boolean>[] = [];
   readonly stats: VideoStats = { reader: 0, element: 0, notes: [] };
   private probe: OffscreenCanvasRenderingContext2D | null = null;
   /** Arquivos já conferidos com o <video>: o tamanho e as cores (os outros pedaços do mesmo arquivo não conferem de novo). */
@@ -95,13 +97,18 @@ export class ExportVideos {
     }
   }
 
-  dispose(): void {
+  /** Fecha todos os leitores e espera os ffmpeg saírem (nenhum fica rodando depois da exportação). */
+  async dispose(): Promise<void> {
     for (const st of this.clips.values()) this.closeReader(st);
     this.clips.clear();
+    const closing = this.closing;
+    this.closing = [];
+    await Promise.allSettled(closing);
   }
 
   private closeReader(st: ClipState): void {
-    if (st.id !== null) void window.diretor?.framesClose(st.id);
+    const close = st.id !== null ? window.diretor?.framesClose(st.id) : undefined;
+    if (close) this.closing.push(close);
     st.id = null;
   }
 

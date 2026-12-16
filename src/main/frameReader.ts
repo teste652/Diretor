@@ -74,6 +74,8 @@ export interface DecodedFrame {
 /** Um ffmpeg decodificando um vídeo para a frente. `frameAt` pede instantes que só crescem. */
 export class SequentialDecoder {
   private proc: ChildProcessWithoutNullStreams | null = null;
+  /** Resolve quando o processo do ffmpeg saiu de vez. */
+  private gone: Promise<void> = Promise.resolve();
   private readonly size: number;
   private frames: Buffer[] = [];
   private times: number[] = [];
@@ -106,6 +108,10 @@ export class SequentialDecoder {
       return;
     }
     this.proc = p;
+    this.gone = new Promise((done) => {
+      p.once('exit', () => done());
+      p.once('error', () => done());
+    });
     p.stdout.on('data', (chunk: Buffer) => this.onData(chunk));
     p.stderr.on('data', (d: Buffer) => this.onText(d.toString()));
     p.on('error', (e) => {
@@ -220,7 +226,8 @@ export class SequentialDecoder {
     return null;
   }
 
-  close(): void {
+  /** Para o ffmpeg; a promessa resolve quando o processo saiu (no máximo 2 s). */
+  close(): Promise<void> {
     const p = this.proc;
     this.proc = null;
     this.frames = [];
@@ -234,6 +241,7 @@ export class SequentialDecoder {
       }
     }
     this.finish();
+    return Promise.race([this.gone, new Promise<void>((done) => setTimeout(done, 2000))]);
   }
 }
 
@@ -259,16 +267,17 @@ export function registerFrameReaders(deps: { ffmpegPath: () => string }) {
     return { data: f.data, pts: f.pts };
   });
 
-  ipcMain.handle('frames:close', (_e, id: number) => {
-    readers.get(id)?.close();
+  ipcMain.handle('frames:close', async (_e, id: number) => {
+    const r = readers.get(id);
     readers.delete(id);
+    await r?.close();
     return true;
   });
 
   return {
     /** Janela fechada ou recarregada: nenhum ffmpeg fica rodando. */
     closeAll(): void {
-      for (const r of readers.values()) r.close();
+      for (const r of readers.values()) void r.close();
       readers.clear();
     },
   };

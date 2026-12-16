@@ -305,7 +305,7 @@ async function renderAndEncode(
       if (!accepted) return await stop('O ffmpeg parou antes do fim da exportação.');
     }
     // Os leitores de vídeo (ffmpeg) já não servem: fecha antes de esperar o arquivo final.
-    videos.dispose();
+    await videos.dispose();
     const seconds = (performance.now() - t0) / 1000;
     if (signal.cancelled) return await stop('Cancelado.');
     const res = await api.exportFinish(jobId);
@@ -319,6 +319,6 @@ async function renderAndEncode(
     return { ok: false, encoder, error: e instanceof Error ? e.message : String(e) };
   } finally {
     me.jobId = null;
-    videos.dispose();
+    await videos.dispose();
   }
 }
