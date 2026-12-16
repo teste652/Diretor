@@ -349,13 +349,69 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .kf-area-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
 .kf-area-head .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kf-area-rows { max-height: calc(44vh - 88px); overflow-y: auto; }
-.kf-area-row { display: grid; grid-template-columns: 110px 1fr; align-items: center; min-height: 34px; border-bottom: 1px solid rgba(255,255,255,0.04); }
-.kf-area-row .key-label { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kf-area-row { display: grid; grid-template-columns: 130px minmax(0, 1fr); align-items: center; min-height: 34px; border-bottom: 1px solid rgba(255,255,255,0.04); }
 .kf-area .key-track { position: relative; height: 30px; }
-.kf-area .key.big { width: 14px; height: 14px; margin: -7px 0 0 -7px; }
+.kf-area .key.big { width: 14px; height: 14px; margin: -7px 0 0 -7px; z-index: 1; }
+/* O nome da propriedade é um botão: abre o gráfico dela. */
+.kf-prop { display: flex; align-items: center; gap: 6px; min-width: 0; height: 26px; margin-right: 4px; padding: 0 8px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); font: 500 12.5px var(--font); cursor: pointer; text-align: left; }
+.kf-prop:hover, .kf-prop:focus-visible { color: var(--text); background: var(--panel-3); border-color: var(--line); outline: none; }
+.kf-prop svg { flex: none; color: var(--accent-strong); opacity: 0.75; }
+.kf-prop:hover svg { opacity: 1; }
+.kf-prop-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A curva de leve atrás dos pontos (de baixo = menor valor a cima = maior). */
+.kf-mini { position: absolute; left: 0; top: 3px; width: 100%; height: calc(100% - 6px); overflow: visible; pointer-events: none; }
+.kf-mini polyline { fill: none; stroke: rgba(124, 196, 255, 0.38); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+/* Pontos grudados: um losango com o número; clicar aproxima até separar. */
+.kf-area .key.big.stack { width: 18px; height: 18px; margin: -9px 0 0 -9px; box-shadow: 3px -3px 0 0 rgba(124, 196, 255, 0.4), 6px -6px 0 0 rgba(124, 196, 255, 0.2); cursor: zoom-in; }
+.kf-area .key.big.stack.sel { box-shadow: 0 0 0 2px var(--accent), 4px -4px 0 0 rgba(124, 196, 255, 0.4); }
+.kf-count { display: block; transform: rotate(-45deg); font: 750 10px/18px var(--font); color: #0f1216; text-align: center; pointer-events: none; }
+/* A régua do tempo (fica no alto quando a lista rola) e a barrinha do zoom. */
+.kf-list-top { position: sticky; top: 0; z-index: 3; background: var(--panel); }
+.kf-ruler-row { min-height: 22px; }
+.kf-area .key-track.kf-ruler { height: 22px; cursor: text; }
+.kf-ruler i { position: absolute; top: 4px; font-style: normal; font-size: 11px; color: var(--muted); transform: translateX(-50%); white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
+.kf-zoombar { position: relative; height: 6px; margin: 3px 10px 5px 140px; border-radius: 3px; background: rgba(255, 255, 255, 0.07); }
+.kf-zoombar i { position: absolute; top: 0; bottom: 0; min-width: 14px; border-radius: 3px; background: var(--accent-strong); opacity: 0.6; cursor: grab; touch-action: none; }
+.kf-zoombar i:hover, .kf-zoombar i:active { opacity: 1; }
+.kf-zoom { display: inline-flex; align-items: center; gap: 2px; padding: 1px; border: 1px solid var(--line); border-radius: 8px; flex: none; }
+.kf-zoom .btn.small { height: 24px; min-width: 26px; justify-content: center; }
+.kf-zoom .btn.icon.small { width: 26px; padding: 0; font-size: 15px; }
 .kf-area-sel { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
 .kf-area-sel label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
 .kf-area-sel label .input { width: 84px; }
+.kf-step { display: inline-flex; align-items: center; gap: 2px; }
+.kf-step .btn.icon.small { width: 26px; padding: 0; font-size: 11px; }
+.kf-step .hint { min-width: 118px; text-align: center; white-space: nowrap; }
+.kf-area-none { margin: 8px 2px 2px; }
+/* O gráfico de uma propriedade, por cima da lista (mais alto e mais largo). */
+.kf-area.graph { width: min(1040px, 94vw); box-shadow: 0 18px 60px rgba(0,0,0,0.6); }
+.kf-graph-head { min-width: 0; }
+.kf-graph-head strong { white-space: nowrap; }
+.kf-graph-now { font-variant-numeric: tabular-nums; flex: none; }
+.kf-graph-props { display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.kf-area .kf-graph { flex: 1 1 auto; min-height: 120px; border-radius: 10px; background: #121519; overflow: hidden; touch-action: none; }
+.kf-graph svg { display: block; user-select: none; }
+.kf-area.graph .kf-zoombar { margin: 6px 18px 0 64px; }
+.kfg-bg { fill: transparent; cursor: text; }
+.kfg-vtick line, .kfg-ttick line { stroke: rgba(255, 255, 255, 0.06); pointer-events: none; }
+.kfg-vtick text, .kfg-ttick text { fill: var(--muted); font-size: 10.5px; pointer-events: none; font-variant-numeric: tabular-nums; }
+.kfg-curve { fill: none; stroke: var(--accent-strong); stroke-width: 2; stroke-linejoin: round; pointer-events: none; }
+.kfg-curve.sel { stroke: #fff; stroke-width: 2.5; }
+.kfg-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; pointer-events: stroke; }
+.kfg-hit:hover { stroke: rgba(124, 196, 255, 0.14); }
+.kfg-key { cursor: grab; }
+.kfg-key:active { cursor: grabbing; }
+.kfg-key .hit { fill: transparent; }
+.kfg-key rect { fill: var(--accent-strong); stroke: #0f1216; stroke-width: 1.5; }
+.kfg-key:hover rect { fill: #c2e4ff; }
+.kfg-key.sel rect { fill: #fff; stroke: var(--accent-strong); stroke-width: 2.5; }
+.kfg-needle line { stroke: #fff; stroke-width: 1.5; pointer-events: none; }
+.kfg-needle circle { fill: #fff; stroke: #121519; stroke-width: 2; pointer-events: none; }
+.kfg-arm { stroke: #f5c542; stroke-width: 1.3; stroke-dasharray: 3 2; pointer-events: none; }
+.kfg-handle { fill: #121519; stroke: #f5c542; stroke-width: 2; cursor: grab; }
+.kfg-handle:hover, .kfg-handle.on { fill: #f5c542; }
+.kfg-drag-label { fill: #fff; font-size: 11.5px; font-weight: 650; pointer-events: none; paint-order: stroke; stroke: #121519; stroke-width: 3px; }
+.kfg-tip { fill: rgba(255, 255, 255, 0.3); font-size: 11px; pointer-events: none; }
 
 /* ---------- formatos prontos (novo projeto) ---------- */
 .fmt-modal { width: min(640px, 94vw); }
