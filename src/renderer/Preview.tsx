@@ -237,7 +237,14 @@ export function Preview() {
   /** Tocando dentro de um trecho renderizado: o vídeo dele (o quadro já vem composto). */
   const cached = useRef<{ el: HTMLVideoElement; range: CacheRange } | null>(null);
 
+  /** Um redesenho pedido para o próximo quadro da tela (0: nenhum). */
+  const drawReq = useRef(0);
   const draw = useCallback(() => {
+    // Desenhando agora, o pedido para o próximo quadro já está atendido.
+    if (drawReq.current) {
+      cancelAnimationFrame(drawReq.current);
+      drawReq.current = 0;
+    }
     const cv = canvasRef.current;
     const pool = previewPool.current;
     if (!cv || !pool) return;
@@ -287,12 +294,22 @@ export function Preview() {
     else for (const fn of drawnListeners) fn();
   }, []);
 
+  /**
+   * Redesenha no próximo quadro da tela. Vários pedidos no mesmo quadro (vídeos terminando de buscar, a agulha
+   * arrastada) viram um desenho só: num quadro pesado, cada desenho a mais travava o app.
+   */
+  const drawSoon = useCallback(() => {
+    if (drawReq.current) return;
+    drawReq.current = requestAnimationFrame(() => {
+      drawReq.current = 0;
+      if (!framesGate.current || framesGate.current()) draw();
+    });
+  }, [draw]);
+
   if (!previewPool.current)
     previewPool.current = new VideoPool(
-      () =>
-        requestAnimationFrame(() => {
-          if (!framesGate.current || framesGate.current()) draw();
-        }),
+      // Um vídeo terminou de buscar ou carregar: redesenha.
+      drawSoon,
       true,
       (path, msg) => {
         // Proxy que não abriu: a prévia volta ao original, sem alarde (o vídeo continua editável).
@@ -346,13 +363,20 @@ export function Preview() {
     const protect = new Set(shown.map((x) => x.clip.id));
     const els = shown.map((x) => ({ src: x.src, el: pool.element(x.clip, view, protect) })).filter((x): x is { src: number; el: HTMLVideoElement } => !!x.el);
     const settled = els.every(({ src, el }) => !!el.error || (el.readyState >= 2 && !el.seeking && Math.abs(el.currentTime - (src + SEEK_EPSILON)) < 1e-3));
-    lastSync = Promise.all(els.map(({ src, el }) => seekExact(el, src))).then(() => {
-      if (!playback.get().playing) draw();
-    });
-    // Só desenha já se nenhum vídeo precisa buscar quadro: durante a busca o
-    // canvas continua mostrando o quadro anterior (sem piscar preto).
-    if (settled) draw();
-  }, [view, pb.time, pb.playing, draw, px.version()]);
+    const seeks = Promise.all(els.map(({ src, el }) => seekExact(el, src)));
+    // Só desenha já se nenhum vídeo precisa buscar quadro: durante a busca o canvas continua mostrando o quadro
+    // anterior (sem piscar preto). Uma vez só: já desenhado, o fim da busca não desenha o mesmo quadro de novo (num
+    // quadro pesado, cada clique na linha do tempo e cada edição travavam o dobro). Se um vídeo ainda andar um
+    // pouquinho até o quadro exato, o aviso dele redesenha.
+    if (settled) {
+      draw();
+      lastSync = seeks.then(() => undefined);
+    } else
+      lastSync = seeks.then(() => {
+        // Arrastando a agulha, várias buscas terminam juntas: um desenho só, no próximo quadro da tela.
+        if (!playback.get().playing) drawSoon();
+      });
+  }, [view, pb.time, pb.playing, draw, drawSoon, px.version()]);
 
   // Reprodução: o vídeo que está tocando é o relógio (títulos e animação
   // acompanham a imagem e o som); sem vídeo ativo, o relógio do sistema.

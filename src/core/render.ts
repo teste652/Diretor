@@ -6,7 +6,7 @@ import { evalClipProp, flatTurn } from './properties';
 import { hasColor } from './color/grade';
 import { type Layer, layersAt, type TransitionSpan, videosAt } from './transitions';
 import { cameraAt, insideQuad, projectedQuad, type Scene3D, sceneAt, worldMatrix } from './scene3d';
-import { type ClipMatte, fillMaskAlpha, isMaskKind, lumaToAlpha, type MaskGeom, type MaskSet, masksAt, maskImageSize, maskKey, matteSources } from './mask';
+import { type ClipMatte, fillMaskAlpha, isMaskKind, lumaToAlpha, type MaskGeom, type MaskRegion, type MaskSet, masksAt, maskImageSize, maskKey, maskShowBox, matteSources } from './mask';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
@@ -21,6 +21,11 @@ export interface VideoFrame {
   image: CanvasImageSource;
   width: number;
   height: number;
+  /**
+   * A imagem é só um pedaço do plano (o recorte de uma máscara fina, como uma faixa do logo): onde ele fica, em frações
+   * do plano a partir do canto de cima à esquerda. Sem isto, a imagem é o plano inteiro.
+   */
+  crop?: { x: number; y: number; w: number; h: number };
 }
 
 export interface RenderOptions {
@@ -400,16 +405,19 @@ export function maskImageKey(g: MaskGeom | MaskSet, pw: number, ph: number, k: n
  * que mostra ou o que esconde). A mesma imagem vai para o canvas comum, para a placa de vídeo e para o 3D. null: sem
  * canvas.
  */
-export function maskImage(g: MaskGeom | MaskSet, pw: number, ph: number, k: number): { image: OffscreenCanvas; key: string } | null {
+export function maskImage(g: MaskGeom | MaskSet, pw: number, ph: number, k: number, region?: MaskRegion): { image: OffscreenCanvas; key: string } | null {
   if (!hasOffscreen() || !(pw > 0) || !(ph > 0)) return null;
   const { w, h } = maskImageSize(pw, ph, k);
-  const key = maskKey(g, w, h, pw, ph);
+  // Com `region`, só esse pedaço da imagem da máscara (os mesmos pixels que a inteira teria ali).
+  const key = region ? `${maskKey(g, w, h, pw, ph)}|r${region.join(',')}` : maskKey(g, w, h, pw, ph);
   const hit = maskImages.get(key);
   if (hit) return { image: hit, key };
-  const cv = new OffscreenCanvas(w, h);
+  const rw = region ? region[1] - region[0] : w;
+  const rh = region ? region[3] - region[2] : h;
+  const cv = new OffscreenCanvas(rw, rh);
   const mc = cv.getContext('2d')!;
-  const data = mc.createImageData(w, h);
-  fillMaskAlpha(data.data, w, h, g, pw, ph);
+  const data = mc.createImageData(rw, rh);
+  fillMaskAlpha(data.data, w, h, g, pw, ph, region);
   mc.putImageData(data, 0, 0);
   maskImages.set(key, cv);
   return { image: cv, key };
@@ -590,35 +598,76 @@ const maskedSources = new CanvasCache(512 * 2 ** 20, 16);
 /** O que está desenhado em cada canvas recortado (imagem, tamanho, máscara): igual, não redesenha. */
 const maskedKeys = new WeakMap<OffscreenCanvas, string>();
 
+/** O pedaço recortado anda em degraus deste tanto (px da imagem): uma máscara que se mexe não troca de tamanho a cada quadro. */
+const CROP_STEP = 32;
+/** Só vale recortar um pedaço quando ele é bem menor que a imagem (senão, a imagem inteira, como sempre foi). */
+const CROP_MAX_AREA = 0.75;
+/** Para o teste de ponta a ponta comparar a imagem com e sem o pedaço (desligado, vai sempre a imagem inteira). */
+export const maskCropping = { enabled: true };
+
 /**
- * A textura de um vídeo ou imagem 3D já recortada pela máscara: a imagem inteira é o plano. Sem máscara (ou sem
- * canvas), a própria imagem. Uma imagem parada com a mesma máscara do quadro anterior devolve o mesmo canvas, sem
- * redesenhar nem pintar a máscara de novo (redesenhar a imagem inteira em todo quadro, com várias camadas, travava a
- * prévia tocando).
+ * O pedaço da imagem (`iw`×`ih`) que a máscara pode mostrar, em pixels da imagem, e o pedaço da imagem da máscara
+ * (`mw`×`mh`) que cobre ele. null: a máscara pode mostrar quase tudo (ou o lado de fora), e vai a imagem inteira.
+ */
+function maskCrop(g: MaskSet, iw: number, ih: number, mw: number, mh: number, pw: number, ph: number): { img: MaskRegion; mask: MaskRegion } | null {
+  const box = maskShowBox(g, mw, mh, pw, ph);
+  if (!box) return null;
+  const down = (v: number) => Math.max(0, Math.floor(v / CROP_STEP) * CROP_STEP);
+  const x0 = down((box[0] * iw) / mw);
+  const y0 = down((box[2] * ih) / mh);
+  const x1 = Math.min(iw, Math.ceil((box[1] * iw) / mw / CROP_STEP) * CROP_STEP);
+  const y1 = Math.min(ih, Math.ceil((box[3] * ih) / mh / CROP_STEP) * CROP_STEP);
+  if (x1 <= x0 || y1 <= y0 || (x1 - x0) * (y1 - y0) > CROP_MAX_AREA * iw * ih) return null;
+  const mask: MaskRegion = [Math.floor((x0 * mw) / iw), Math.min(mw, Math.ceil((x1 * mw) / iw)), Math.floor((y0 * mh) / ih), Math.min(mh, Math.ceil((y1 * mh) / ih))];
+  return { img: [x0, x1, y0, y1], mask };
+}
+
+/**
+ * A textura de um vídeo ou imagem 3D já recortada pela máscara. Sem máscara (ou sem canvas), a própria imagem. Uma
+ * imagem parada com a mesma máscara do quadro anterior devolve o mesmo canvas, sem redesenhar nem pintar a máscara de
+ * novo (redesenhar a imagem inteira em todo quadro, com várias camadas, travava a prévia tocando).
+ *
+ * Uma máscara que mostra só um pedaço (uma faixa fina do logo) vai só com esse pedaço (`crop`): o logo partido em
+ * dezenas de faixas, cada uma com a imagem inteira de 2048 px recortada, passava de 2 GB por quadro parado e enchia os
+ * guardados, e cada clique na linha do tempo travava o app por segundos.
  */
 function maskedSource(c: VideoClip | ImageClip, f: VideoFrame, plane: { w: number; h: number }, t: number): VideoFrame {
   const g = masksAt(c, t);
   if (!g || !hasOffscreen()) return f;
   const iw = Math.max(1, Math.round(sourceWidth(f.image, f.width)));
   const ih = Math.max(1, Math.round(sourceHeight(f.image, f.height)));
-  const slot = `${c.id}|${iw}x${ih}`;
   const mk = Math.min(iw / Math.max(1, plane.w), 2);
+  // A imagem com volume lê o contorno da imagem inteira: fica sem o pedaço.
+  const solid = c.kind === 'image' && !!c.solid && c.solid.depth > 0;
+  const ms = maskImageSize(plane.w, plane.h, mk);
+  const crop = solid || !maskCropping.enabled || !(plane.w > 0) || !(plane.h > 0) ? null : maskCrop(g, iw, ih, ms.w, ms.h, plane.w, plane.h);
+  const cw = crop ? crop.img[1] - crop.img[0] : iw;
+  const ch = crop ? crop.img[3] - crop.img[2] : ih;
+  // Um canvas por tamanho: a máscara que anda muda o pedaço entre dois tamanhos (os degraus), e cada um é reaproveitado.
+  const slot = `${c.id}|${iw}x${ih}|${cw}x${ch}`;
+  const out = (image: OffscreenCanvas): VideoFrame =>
+    crop ? { image, width: f.width, height: f.height, crop: { x: crop.img[0] / iw, y: crop.img[2] / ih, w: cw / iw, h: ch / ih } } : { image, width: f.width, height: f.height };
   const src = contentStamp(f.image);
-  const key = src === null ? null : `${src}|${iw}x${ih}|${maskImageKey(g, plane.w, plane.h, mk) ?? ''}|${g.cut ? 1 : 0}`;
+  const key = src === null ? null : `${src}|${iw}x${ih}|${maskImageKey(g, plane.w, plane.h, mk) ?? ''}|${g.cut ? 1 : 0}|${crop ? crop.img.join(',') : ''}`;
   let cv = maskedSources.get(slot);
-  if (cv && key !== null && maskedKeys.get(cv) === key) return { image: cv, width: f.width, height: f.height };
+  if (cv && key !== null && maskedKeys.get(cv) === key) return out(cv);
   if (!cv) {
-    cv = new OffscreenCanvas(iw, ih);
+    cv = new OffscreenCanvas(cw, ch);
     maskedSources.set(slot, cv);
   }
-  const m = maskImage(g, plane.w, plane.h, mk);
+  const m = crop ? maskImage(g, plane.w, plane.h, mk, crop.mask) : maskImage(g, plane.w, plane.h, mk);
   const g2 = cv.getContext('2d')!;
   g2.globalCompositeOperation = 'source-over';
-  g2.clearRect(0, 0, iw, ih);
-  g2.drawImage(f.image, 0, 0, iw, ih);
+  g2.clearRect(0, 0, cw, ch);
+  if (crop) g2.drawImage(f.image, crop.img[0], crop.img[2], cw, ch, 0, 0, cw, ch);
+  else g2.drawImage(f.image, 0, 0, iw, ih);
   if (m) {
     g2.globalCompositeOperation = g.cut ? 'destination-out' : 'destination-in';
-    g2.drawImage(m.image, 0, 0, iw, ih);
+    if (crop) {
+      // O pedaço da máscara cobre o pedaço da imagem (com a mesma escala da máscara inteira esticada na imagem).
+      const [mx0, mx1, my0, my1] = crop.mask;
+      g2.drawImage(m.image, (mx0 * iw) / ms.w - crop.img[0], (my0 * ih) / ms.h - crop.img[2], ((mx1 - mx0) * iw) / ms.w, ((my1 - my0) * ih) / ms.h);
+    } else g2.drawImage(m.image, 0, 0, iw, ih);
     g2.globalCompositeOperation = 'source-over';
   }
   if (key === null) {
@@ -628,7 +677,7 @@ function maskedSource(c: VideoClip | ImageClip, f: VideoFrame, plane: { w: numbe
     maskedKeys.set(cv, key);
     stamps.set(cv, { src: '', n: ++stampSeq });
   }
-  return { image: cv, width: f.width, height: f.height };
+  return out(cv);
 }
 
 /** Largura real da imagem (o canvas da cor pode ser menor que o vídeo). */

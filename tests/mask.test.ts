@@ -13,6 +13,7 @@ import {
   maskImageSize,
   masksAt,
   maskSetAlpha,
+  maskShowBox,
   MASK_TEMPLATES,
   matteSources,
   pointsForShape,
@@ -274,6 +275,64 @@ describe('máscara por pontos e várias máscaras', () => {
     expect(255 - at(80, 50)).toBe(0);
     expect(maskSetAlpha(set, 5.5, 5.5, 100, 100)).toBe(1);
     expect(maskSetAlpha(set, 80.5, 50.5, 100, 100)).toBe(0);
+  });
+});
+
+describe('máscara: só o pedaço que aparece', () => {
+  const W = 240;
+  const H = 160;
+  const full = (g: Parameters<typeof fillMaskAlpha>[3]) => {
+    const d = new Uint8ClampedArray(W * H * 4);
+    fillMaskAlpha(d, W, H, g, W * 2, H * 2);
+    return d;
+  };
+  const piece = (g: Parameters<typeof fillMaskAlpha>[3], r: [number, number, number, number]) => {
+    const d = new Uint8ClampedArray((r[1] - r[0]) * (r[3] - r[2]) * 4);
+    fillMaskAlpha(d, W, H, g, W * 2, H * 2, r);
+    return d;
+  };
+  const band = geom({ cx: 0, cy: -0.3, w: 1, h: 0.04 });
+  const tri = geom({ shape: 'path', cx: 0.2, cy: 0.1, w: 0.3, h: 0.3, feather: 6, points: [{ x: -50, y: 50 }, { x: 0, y: -50 }, { x: 50, y: 50, smooth: true }] });
+  const sets: [string, Parameters<typeof fillMaskAlpha>[3]][] = [
+    ['faixa fina', band],
+    ['círculo com borda suave', geom({ shape: 'ellipse', cx: -0.2, cy: 0.15, w: 0.2, h: 0.25, feather: 10 })],
+    ['por pontos', tri],
+    ['somar e cruzar', { items: [geom({ cx: -0.2, w: 0.3, h: 0.3 }), { ...geom({ cx: 0.05, w: 0.3, h: 0.3 }), mode: 'add' }, { ...geom({ cx: -0.05, w: 0.5, h: 0.1 }), mode: 'intersect' }], cut: false }],
+    ['tirar', { items: [geom({ w: 0.4, h: 0.2 }), { ...geom({ w: 0.1, h: 0.1 }), mode: 'subtract' }], cut: false }],
+  ];
+
+  it('o pedaço da imagem da máscara tem os mesmos pixels que a imagem inteira ali', () => {
+    for (const [, g] of sets) {
+      const box = maskShowBox(g, W, H, W * 2, H * 2)!;
+      expect(box).not.toBeNull();
+      const a = full(g);
+      // Uma região que passa da caixa (como o recorte em degraus) e uma no meio dela.
+      for (const r of [box, [Math.max(0, box[0] - 7), Math.min(W, box[1] + 5), Math.max(0, box[2] - 3), Math.min(H, box[3] + 9)]] as [number, number, number, number][]) {
+        const b = piece(g, r);
+        const rw = r[1] - r[0];
+        for (let y = r[2]; y < r[3]; y++)
+          for (let x = r[0]; x < r[1]; x++) expect(b[((y - r[2]) * rw + (x - r[0])) * 4 + 3]).toBe(a[(y * W + x) * 4 + 3]);
+      }
+    }
+  });
+
+  it('fora da caixa a máscara não mostra nada, e a faixa fina é só uma tira da imagem', () => {
+    for (const [name, g] of sets) {
+      const box = maskShowBox(g, W, H, W * 2, H * 2)!;
+      const a = full(g);
+      let outside = 0;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x < box[0] || x >= box[1] || y < box[2] || y >= box[3]) && a[(y * W + x) * 4 + 3] > 0) outside++;
+      expect(outside, name).toBe(0);
+    }
+    const b = maskShowBox(band, W, H, W * 2, H * 2)!;
+    expect((b[3] - b[2]) / H).toBeLessThan(0.1);
+  });
+
+  it('invertida (o que aparece é o lado de fora): sem caixa, vai a imagem inteira', () => {
+    expect(maskShowBox(geom({ invert: true }), W, H, W, H)).toBeNull();
+    expect(maskShowBox({ items: [geom({ invert: true }), { ...geom({ cx: 0.2 }), mode: 'subtract' }], cut: true }, W, H, W, H)).toBeNull();
+    // Cruzar com uma invertida não aumenta o que aparece.
+    expect(maskShowBox({ items: [geom({ w: 0.2, h: 0.2 }), { ...geom({ invert: true, w: 0.1, h: 0.1 }), mode: 'intersect' }], cut: false }, W, H, W, H)).not.toBeNull();
   });
 });
 

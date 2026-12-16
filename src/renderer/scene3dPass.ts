@@ -426,8 +426,11 @@ class Scene3DPass {
     e.group.add(mesh);
   }
 
-  /** Plano com textura (vídeo, imagem, título plano) de `w`×`h` px. */
-  private texturedPlane(e: Entry, key: string, image: TexImageSource | OffscreenCanvas, w: number, h: number): THREE.Mesh {
+  /**
+   * Plano com textura (vídeo, imagem, título plano) de `w`×`h` px. Com `crop`, a imagem é só esse pedaço do plano
+   * (frações a partir do canto de cima à esquerda).
+   */
+  private texturedPlane(e: Entry, key: string, image: TexImageSource | OffscreenCanvas, w: number, h: number, crop?: VideoFrame['crop']): THREE.Mesh {
     const size = sourceSize(image);
     // A textura do three.js guarda o tamanho da primeira imagem: outro tamanho (proxy, cor, texto novo) pede outra textura.
     if (e.tex && (e.texW !== size.w || e.texH !== size.h)) {
@@ -467,6 +470,18 @@ class Scene3DPass {
       // Sobe já para a placa: a próxima camada pode reaproveitar o mesmo canvas (a cor devolve um canvas só).
       this.renderer!.initTexture(tex);
       e.texStamp = stamp;
+    }
+    // Só um pedaço do plano na imagem: a malha continua do tamanho do plano inteiro e a textura vai só no lugar do
+    // pedaço (fora dele, a borda do pedaço, transparente ou a beirada da própria imagem, se estende). Assim a imagem
+    // sai igual à de antes: a camada com opacidade cheia grava a profundidade no plano inteiro, e uma malha só do
+    // pedaço deixaria aparecer o que antes ficava escondido atrás dela. O v do three.js sobe: o pedaço de cima fica no
+    // v alto.
+    if (crop) {
+      tex.repeat.set(1 / crop.w, 1 / crop.h);
+      tex.offset.set(-crop.x / crop.w, -(1 - crop.y - crop.h) / crop.h);
+    } else {
+      tex.repeat.set(1, 1);
+      tex.offset.set(0, 0);
     }
     e.mesh!.scale.set(w, h, 1);
     return e.mesh!;
@@ -601,7 +616,7 @@ class Scene3DPass {
       const f = source(c);
       if (!f || !f.width || !f.height) return null;
       const fit = c.kind === 'video' ? videoFit(sceneProject(scene), f) : imageFit(sceneProject(scene), f, c.fit);
-      const front = this.texturedPlane(e, `${c.kind}`, f.image as TexImageSource, fit.w, fit.h);
+      const front = this.texturedPlane(e, `${c.kind}`, f.image as TexImageSource, fit.w, fit.h, f.crop);
       // Imagem com volume: a lateral e o verso; a frente só de um lado (de costas aparece o verso, atrás da espessura).
       const solid = c.kind === 'image' && c.solid && c.solid.depth > 0 ? c.solid : null;
       this.setBody(e, solid ? this.imageBody(e, f.image as TexImageSource, fit, solid) : null);
