@@ -3159,7 +3159,7 @@ const mp3Lufs = mp3It?.state === 'done' ? lufsOf(mp3It.out) : null;
 const wavLufs = wavIt?.state === 'done' ? lufsOf(wavIt.out) : null;
 check(
   'Só o áudio na tela: troca os formatos de vídeo por MP3 e WAV, some a prévia do celular e o Quick Sync, e o nome vira .mp3/.wav',
-  audioUi.ext === '.mp3' && audioUi.mp3 && !audioUi.phone && !audioUi.qsv && /MP3 · 320 kbps/.test(audioUi.summary) && /nunca aumenta/.test(audioUi.note) && wavUi.ext === '.wav' && /WAV · 16 bits/.test(wavUi.summary),
+  audioUi.ext === '.mp3' && audioUi.mp3 && !audioUi.phone && !audioUi.qsv && /MP3 · 320 kbps/.test(audioUi.summary) && /na metade/.test(audioUi.note) && wavUi.ext === '.wav' && /WAV · 16 bits/.test(wavUi.summary),
   JSON.stringify({ audioUi, wavUi }),
 );
 check(
@@ -3177,9 +3177,10 @@ check(
     exportLeft().length === 0,
   JSON.stringify(soEnd.map((x) => `${basename(x.out)}: ${x.state} ${x.error ?? x.warning ?? ''}`).concat([/Audio: .*/.exec(mp3Probe)?.[0] ?? 'mp3 sem som', /Audio: .*/.exec(wavProbe)?.[0] ?? 'wav sem som'])),
 );
-// Confortável é um teto: o som acima de −23 LUFS abaixa até ele; abaixo, sai como está (o WAV, no Original, é a referência).
-const comfortOk = mp3Lufs !== null && wavLufs !== null && (wavLufs > -22 ? Math.abs(mp3Lufs + 23) <= 1 : Math.abs(mp3Lufs - wavLufs) <= 1);
-check('volume Confortável: abaixa o som alto até −23 LUFS e nunca aumenta', comfortOk, `MP3 Confortável ${mp3Lufs} LUFS; WAV Original ${wavLufs} LUFS`);
+// Confortável: o som vai a −16 LUFS; um som mais baixo sobe, mas no máximo 10 dB (o WAV, no Original, é a referência).
+const comfortGoal = wavLufs === null ? null : Math.min(-16, wavLufs + 10);
+const comfortOk = mp3Lufs !== null && comfortGoal !== null && Math.abs(mp3Lufs - comfortGoal) <= 1;
+check('volume Confortável: leva o som a −16 LUFS (som baixo sobe no máximo 10 dB)', comfortOk, `MP3 Confortável ${mp3Lufs} LUFS; WAV Original ${wavLufs} LUFS`);
 check(
   'Só o vídeo: MP4 sem a faixa de som, e o volume fica desligado na tela',
   mutedIt?.state === 'done' &&

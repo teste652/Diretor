@@ -10,6 +10,7 @@ import {
   BIG_BOOST_DB,
   buildFfmpegArgs,
   COMFORT_LUFS,
+  COMFORT_MAX_BOOST_DB,
   frameCount,
   type LoudnessMeasure,
   loudnessScanArgs,
@@ -19,6 +20,7 @@ import {
   loudnormApply,
   parseLoudness,
   parseFfmpegProbe,
+  safeTarget,
   volumeChangeDb,
   volumeTarget,
   volumeWarning,
@@ -267,25 +269,34 @@ describe('o que exportar: vídeo e áudio, só o vídeo ou só o áudio', () => 
     expect(mp3).not.toContain('loudnorm');
     const m: LoudnessMeasure = { input_i: -10, input_tp: -0.5, input_lra: 3, input_thresh: -20, target_offset: 0, target: COMFORT_LUFS };
     const wav = audioOnlyArgs('/o/y.part', 'wav', 320_000, m).join(' ');
-    expect(wav).toContain('-af loudnorm=I=-23:TP=-1:LRA=20:measured_I=-10.00');
+    expect(wav).toContain('-af loudnorm=I=-16:TP=-1:LRA=20:measured_I=-10.00');
     expect(wav).toContain('-c:a pcm_s16le -ar 48000 -f wav /o/y.part');
   });
 });
 
-describe('volume ao exportar: Original, Confortável (só abaixa) e Redes', () => {
+describe('volume ao exportar: Original, Confortável (−16, sobe no máximo 10 dB) e Redes', () => {
   const measure = (input_i: number): LoudnessMeasure => ({ input_i, input_tp: input_i + 12, input_lra: 4, input_thresh: input_i - 10, target_offset: 0 });
   it('alvo de cada um', () => {
     expect(volumeTarget('original')).toBe(null);
-    expect(volumeTarget('confortavel')).toBe(-23);
+    expect(volumeTarget('confortavel')).toBe(-16);
+    expect(COMFORT_MAX_BOOST_DB).toBe(10);
     expect(volumeTarget('redes')).toBe(LOUDNESS_TARGET.I);
   });
-  it('Confortável é um teto: som alto abaixa até −23, som baixo (com chiado) sai como está', () => {
-    expect(loudnessToApply('confortavel', measure(-14))).toMatchObject({ input_i: -14, target: -23 });
-    expect(volumeChangeDb('confortavel', measure(-14))).toBe(-9);
-    // O caso do chiado: −34 LUFS. No Confortável nada sobe.
-    expect(loudnessToApply('confortavel', measure(-34))).toBe(null);
-    expect(volumeChangeDb('confortavel', measure(-34))).toBe(0);
+  it('Confortável: som alto abaixa até −16, som baixo sobe até −16, mas no máximo 10 dB (o chiado não sobe muito)', () => {
+    expect(loudnessToApply('confortavel', measure(-10))).toMatchObject({ input_i: -10, target: -16 });
+    expect(volumeChangeDb('confortavel', measure(-10))).toBe(-6);
+    // O que saía a −23 (o Confortável de antes) agora sobe 7 dB.
+    expect(loudnessToApply('confortavel', measure(-23))).toMatchObject({ target: -16 });
+    expect(volumeChangeDb('confortavel', measure(-23))).toBe(7);
+    expect(loudnessToApply('confortavel', measure(-26))).toMatchObject({ target: -16 });
+    // O caso do chiado: −34 LUFS. Sobe só 10 dB (vai a −24), não os 18 até o alvo, e não avisa.
+    expect(loudnessToApply('confortavel', measure(-34))).toMatchObject({ input_i: -34, target: -24 });
+    expect(volumeChangeDb('confortavel', measure(-34))).toBe(10);
     expect(volumeWarning('confortavel', measure(-34))).toBeUndefined();
+    // Muito baixo (−60): o alvo −50 fica no intervalo do loudnorm (não vira −14).
+    expect(loudnessToApply('confortavel', measure(-60))).toMatchObject({ target: -50 });
+    expect(loudnormApply(loudnessToApply('confortavel', measure(-60.004))!)).toContain('loudnorm=I=-50:');
+    expect(safeTarget(-71)).toBe(LOUDNESS_TARGET.I);
   });
   it('Redes sobe ou abaixa até −14; subir muito avisa que o chiado sobe junto', () => {
     expect(loudnessToApply('redes', measure(-34))).toMatchObject({ target: -14 });
@@ -310,8 +321,10 @@ describe('volume ao exportar: Original, Confortável (só abaixa) e Redes', () =
     expect(loudnessScanArgs(+3).join(' ')).toContain('loudnorm=I=-14:');
   });
   it('o que o medidor da tela Áudio diz', () => {
-    expect(loudnessVerdict(-16, 'confortavel')).toBe('7 dB acima do confortável: abaixa ao exportar');
-    expect(loudnessVerdict(-30, 'confortavel')).toBe('confortável: sai como está');
+    expect(loudnessVerdict(-10, 'confortavel')).toBe('6 dB acima do confortável: abaixa ao exportar');
+    expect(loudnessVerdict(-16.5, 'confortavel')).toBe('no volume confortável');
+    expect(loudnessVerdict(-23, 'confortavel')).toBe('7 dB abaixo do confortável: sobe ao exportar');
+    expect(loudnessVerdict(-34, 'confortavel')).toBe('18 dB abaixo do confortável: sobe 10 dB (o máximo)');
     expect(loudnessVerdict(-14.4, 'redes')).toBe('no volume das redes');
     expect(loudnessVerdict(-20, 'redes')).toBe('6 dB abaixo das redes');
     expect(loudnessVerdict(-20, 'original')).toBe('sai como está');
@@ -384,15 +397,32 @@ describe('volume no padrão das redes (ffmpeg)', () => {
     expect(info).toMatch(/Audio: aac[^\n]*48000 Hz/);
   }, 60_000);
 
-  it('Só o áudio de verdade: MP3 e WAV sem imagem; o Confortável abaixa o som alto para −23 LUFS', async () => {
-    // Som alto: o seno padrão (−18 dB) mais 12 dB, 3 s (bem acima de −23 LUFS).
+  it('Confortável de verdade: som muito baixo sobe 10 dB (não até −16)', async () => {
+    // Fala com chiado bem baixinha: seno a −30 dB, 3 s (perto de −50 LUFS).
+    const src = join(dir, 'muito-baixo.mp4');
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x64:rate=30:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3,volume=-30dB', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', src]);
+    const p = applyOps(proj(64, 64), [
+      { op: 'addMedia', media: { id: 'm1', path: src, name: 'muito-baixo.mp4', duration: 3, width: 64, height: 64, hasAudio: true } },
+      { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', in: 0, duration: 3 } },
+    ]).project;
+    const scan = parseLoudness(await scanLoudness(p, loudnessScanArgs(COMFORT_LUFS)), COMFORT_LUFS);
+    expect(scan!.input_i).toBeLessThan(COMFORT_LUFS - COMFORT_MAX_BOOST_DB - 5);
+    const apply = loudnessToApply('confortavel', scan);
+    const out = join(dir, 'confortavel-baixo.mp4');
+    const r = await exportWithAudio(p, out, Buffer.alloc(64 * 64 * 4, 90), { loudness: apply, videoBitrate: 300_000 });
+    expect(r.code).toBe(0);
+    expect(Math.abs(lufs(out) - (scan!.input_i + COMFORT_MAX_BOOST_DB))).toBeLessThan(1);
+  }, 60_000);
+
+  it('Só o áudio de verdade: MP3 e WAV sem imagem; o Confortável abaixa o som alto para −16 LUFS', async () => {
+    // Som alto: o seno padrão (−18 dB) mais 12 dB, 3 s (bem acima de −16 LUFS).
     const src = join(dir, 'alto.mp4');
     execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x64:rate=30:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3,volume=12dB', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', src]);
     const p = applyOps(proj(64, 64), [
       { op: 'addMedia', media: { id: 'm1', path: src, name: 'alto.mp4', duration: 3, width: 64, height: 64, hasAudio: true } },
       { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', in: 0, duration: 3 } },
     ]).project;
-    expect(lufs(src)).toBeGreaterThan(-16);
+    expect(lufs(src)).toBeGreaterThan(-12);
     const measured = loudnessToApply('confortavel', parseLoudness(await scanLoudness(p, loudnessScanArgs(COMFORT_LUFS)), COMFORT_LUFS));
     expect(measured?.target).toBe(COMFORT_LUFS);
     const files = await sourceFiles(p);

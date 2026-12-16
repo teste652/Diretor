@@ -27,7 +27,7 @@ export interface ExportOutput {
   videoBitrate: number;
   audioBitrate: number;
   quickSync: boolean;
-  /** Volume: como está, Confortável (teto de −23 LUFS, só abaixa) ou o das redes (−14 LUFS). */
+  /** Volume: como está, Confortável (−16 LUFS, sobe no máximo 10 dB) ou o das redes (−14 LUFS). */
   volume: VolumeMode;
   /** Vídeo e áudio (padrão), só o vídeo (MP4 sem som) ou só o áudio (MP3 ou WAV). */
   content?: ExportContent;
@@ -135,7 +135,7 @@ export async function exportProject(
       if (signal.cancelled || 'cancelled' in r) return cancelled;
       if ('error' in r) loudWarning = `${r.error} ${audioOnly ? 'O áudio' : 'O vídeo'} saiu com o volume original.`;
       else {
-        // Confortável é um teto: som já abaixo dele sai como está (o chiado de fundo não sobe).
+        // Confortável: um som muito baixo sobe só 10 dB (o chiado de fundo não sobe muito).
         loudness = loudnessToApply(mode, r.measure);
         loudWarning = volumeWarning(mode, r.measure, audioOnly);
       }

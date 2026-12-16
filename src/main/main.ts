@@ -963,7 +963,7 @@ ipcMain.handle('export:freePath', (_e, dir: string, name: string, taken: string[
 });
 
 /**
- * Primeira passada do volume (−14 LUFS das redes ou −23 do Confortável): mede o som que a
+ * Primeira passada do volume (−14 LUFS das redes ou −16 do Confortável): mede o som que a
  * exportação vai ter. Cancelável pelo mesmo número do pedido. { measure: null } = sem som para ajustar.
  */
 const scans = new Map<number, { cancel: () => void }>();

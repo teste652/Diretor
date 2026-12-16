@@ -1,5 +1,5 @@
 // Tela "Áudio" (Shift+3): a forma de onda da voz (o som dos vídeos) na linha do
-// tempo inteira, o volume do projeto medido em LUFS (o Confortável é até −23; o das redes, −14) e
+// tempo inteira, o volume do projeto medido em LUFS (o Confortável é −16; o das redes, −14) e
 // o mixer. As próximas partes desta etapa (motor de áudio, Voz recomendada,
 // cortar respirações, música) entram nesta mesma tela.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -14,7 +14,7 @@ import { SAMPLE_RATE } from '../core/time';
 import { importPaths } from './MediaPanel';
 import { DENOISE, type Denoise, type VoiceSettings } from '../core/audio/voice';
 import { audioSources } from '../core/export';
-import { COMFORT_LUFS, LOUDNESS_TARGET, loudnessVerdict, VOLUME_MODES, type VolumeMode } from '../core/export';
+import { COMFORT_LUFS, COMFORT_MAX_BOOST_DB, LOUDNESS_TARGET, loudnessVerdict, VOLUME_MODES, type VolumeMode } from '../core/export';
 import { lufsBar } from '../core/waveform';
 import { exportQueue, useExportQueue } from './exportQueue';
 import { Switch, VOLUME_CHOICES } from './ExportPage';
@@ -203,7 +203,7 @@ function LoudnessMeter({ st, mode }: { st: Loudness; mode: VolumeMode }) {
   return (
     <div
       className={`lufs ${st.state === 'measuring' ? 'busy' : ''}`}
-      title={`Volume médio do vídeo inteiro (LUFS), medido no som que vai para a exportação. Confortável: até ${COMFORT_LUFS} LUFS (só abaixa). Redes: ${LOUDNESS_TARGET.I} LUFS. A escolha fica em "Volume ao exportar", no mixer.${st.state === 'error' ? ` (${st.message})` : ''}`}
+      title={`Volume médio do vídeo inteiro (LUFS), medido no som que vai para a exportação. Confortável: ${COMFORT_LUFS} LUFS (som baixo sobe no máximo ${COMFORT_MAX_BOOST_DB} dB). Redes: ${LOUDNESS_TARGET.I} LUFS. A escolha fica em "Volume ao exportar", no mixer.${st.state === 'error' ? ` (${st.message})` : ''}`}
       data-testid="lufs-meter"
     >
       <span className="lufs-text" data-testid="lufs-value">
