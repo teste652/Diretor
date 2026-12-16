@@ -17,7 +17,7 @@ import { colorize } from './colorPass';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { scene3d } from './scene3dPass';
-import { pages } from './pages';
+import { pages, usePage } from './pages';
 import { imageGetter, imagePool, previewImageGetter } from './images';
 import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
@@ -105,8 +105,11 @@ export const previewState: {
   /** Quem toca o som: o motor de áudio (igual ao MP4) ou os próprios vídeos (som ainda sendo preparado). */
   audio: 'motor' | 'videos' | null;
   engine: typeof audioEngine;
+  /** Quadros desenhados na prévia (conta para o teste: a tela Áudio não desenha a prévia escondida). */
+  draws: number;
 } = {
   audio: null,
+  draws: 0,
   engine: audioEngine,
   drawnBy: '2d',
   cacheKey: null,
@@ -202,6 +205,8 @@ export function Preview() {
   const peeking = usePeek();
   const px = useProxies();
   const quality = px.quality();
+  // Na tela Áudio a prévia não desenha (ver draw); ao sair dela, o quadro parado é refeito.
+  const onAudioPage = usePage() === 'audio';
   /** Quadros por segundo da prévia tocando (null: parada ou medindo ainda). */
   const [liveFps, setLiveFps] = useState<number | null>(null);
   const [level, setLevel] = useState<AutoLevel>(autoLevel);
@@ -252,6 +257,10 @@ export function Preview() {
     const { time, playing } = playback.get();
     // Tocando na tela Motion 3D, quem desenha é a vista dela (a prévia escondida só leva os vídeos).
     if (playing && pages.get() === 'motion') return;
+    // Na tela Áudio a prévia fica escondida e ninguém usa o quadro dela: desenhar o projeto inteiro a cada quadro (ou a
+    // cada clique na onda) só tirava a vez do som. Ao voltar para a tela Editar, o quadro é desenhado de novo.
+    if (pages.get() === 'audio') return;
+    previewState.draws++;
     // Tocando, desenha em menos pixels (qualidade da prévia); parada, sempre o quadro inteiro.
     const k = previewScale(proxies.quality(), playing, autoLevel);
     const cw = Math.max(1, Math.round(p.settings.width * k));
@@ -376,7 +385,7 @@ export function Preview() {
         // Arrastando a agulha, várias buscas terminam juntas: um desenho só, no próximo quadro da tela.
         if (!playback.get().playing) drawSoon();
       });
-  }, [view, pb.time, pb.playing, draw, drawSoon, px.version()]);
+  }, [view, pb.time, pb.playing, draw, drawSoon, px.version(), onAudioPage]);
 
   // Reprodução: o vídeo que está tocando é o relógio (títulos e animação
   // acompanham a imagem e o som); sem vídeo ativo, o relógio do sistema.
@@ -391,6 +400,7 @@ export function Preview() {
     let stopped = false;
     meter.reset(performance.now());
     let lastMeasure = performance.now();
+    let measuringHidden = false;
     // O som pelo motor de áudio (o mesmo da exportação) quando todo o som do projeto já foi preparado. Mais rápido, o
     // som vem dos próprios vídeos (o Chromium acelera sem mudar o tom); ao contrário, a prévia fica muda.
     let engineOn = rate === 1 && audioEngine.start(shownProject(), anchor.t);
@@ -419,7 +429,8 @@ export function Preview() {
         }
         // Com o motor tocando, o vídeo fica calado; só toca o próprio som enquanto o PCM dele não chega ao motor (o
         // resto, como a música, continua no motor).
-        if (engineOn && audioEngine.covers(c.id)) el.muted = true;
+        const covered = engineOn && audioEngine.covers(c.id);
+        if (covered) el.muted = true;
         else {
           // Fora do próprio pedaço (o lado de uma transição), o som fica com o motor ou com o vídeo do pedaço.
           const inside = isActiveAt(c, t);
@@ -433,8 +444,9 @@ export function Preview() {
         const off = Math.abs(diff);
         const k = Math.max(1, base);
         if ((hard && off > 1e-3) || off > 0.3 * k) el.currentTime = want;
-        // Com o som como relógio, o vídeo acompanha acelerando ou freando um pouquinho (sem pular quadro).
-        else if (engineOn) {
+        // Com o som como relógio, o vídeo calado acompanha acelerando ou freando um pouquinho (sem pular quadro). O vídeo
+        // que ainda toca o próprio som fica na velocidade certa: mexer nela a cada quadro deixava esse som tremido.
+        else if (engineOn && el.muted) {
           const r = off < 0.03 * k ? base : base * (1 + Math.max(-0.08, Math.min(0.08, diff / k)));
           if (Math.abs(el.playbackRate - r) > 0.005 * base) el.playbackRate = r;
         } else if (Math.abs(el.playbackRate - base) > 1e-3) el.playbackRate = base;
@@ -563,8 +575,19 @@ export function Preview() {
         sync(p, t, false);
         if (framesReady(p, t)) draw();
       }
+      // Prévia escondida (tela Áudio, ou Motion 3D tocando): nada é desenhado, então não há o que medir; ao voltar, a
+      // medida recomeça (senão contava como prévia travando: o Automático baixava a qualidade e a régua ficava laranja).
+      const pg = pages.get();
+      const hidden = pg === 'audio' || pg === 'motion';
+      if (hidden !== measuringHidden) {
+        measuringHidden = hidden;
+        if (!hidden) {
+          meter.reset(now);
+          lastMeasure = now;
+        }
+      }
       // A cada meio segundo: quadros novos desenhados, menos os que o vídeo descartou.
-      if (now - lastMeasure >= 500) {
+      if (!hidden && now - lastMeasure >= 500) {
         lastMeasure = now;
         const master = cache
           ? cache.el

@@ -7,6 +7,9 @@
 // pronto (um vídeo que acabou de ter o som ligado, por exemplo) toca pelo próprio
 // vídeo enquanto isso, e o resto continua no motor: a música não para por causa
 // dele. Quando o PCM chega, o motor assume esse som também.
+// O som é agendado com 1 s de folga: quem prepara os pedaços é o mesmo processo que
+// desenha a prévia, e num quadro pesado (dezenas de camadas 3D) ele chegava a ficar
+// mais de 300 ms sem vez, e o som pulava 100 ms ("áudio travando").
 
 import { type AudioPlan, compileAudioPlan } from '../core/audio/plan';
 import { mixInto, type PcmReader } from '../core/audio/mix';
@@ -18,7 +21,9 @@ import { breaths } from './breaths';
 
 const BLOCK = SAMPLE_RATE; // 1 s por bloco
 const CHUNK = 4800; // 100 ms por pedaço agendado
-const LEAD = 0.3; // agenda até 300 ms à frente
+const LEAD = 1; // agenda até 1 s à frente (aguenta a janela presa por quase 1 s sem falhar)
+/** Editando tocando: o som que começa até aqui (s) fica como estava; o resto é refeito com a mudança. */
+const KEEP = 0.25;
 const START_DELAY = 0.12; // folga para o primeiro pedaço chegar
 const MAX_BLOCKS = 160;
 
@@ -29,12 +34,14 @@ class Engine {
   private monitor: GainNode | null = null;
   private monitorLevel = 0.9;
   /** Arquivo de cada fonte (o som original, ou o da Voz recomendada); `pending`: o processado ainda vem. */
-  private files = new Map<string, { file: string | null; pending: boolean; at: number }>();
+  private files = new Map<string, { file: string | null; pending: boolean; at: number; next?: string }>();
   private asking = new Set<string>();
   private blocks = new Map<string, Block>();
   private plan: AudioPlan | null = null;
   private planFor: Project | null = null;
   private planVersion = -1;
+  /** O som do plano em texto (para saber se uma mudança no projeto mexe no som). */
+  private planKey = '';
   /** A fonte de som de cada clipe do plano (para saber se o motor já toca o som daquele vídeo). */
   private sourceByClip = new Map<string, string>();
   /** Tocando: a partir de que instante do AudioContext o motor mistura cada fonte (antes disso, o vídeo toca o som). */
@@ -56,9 +63,10 @@ class Engine {
     waves.subscribe(() => {
       for (const [src, f] of this.files) if (f.file === null) this.files.delete(src);
     });
-    // A Voz recomendada de um vídeo ficou pronta: a prévia passa a ler o processado.
+    // A Voz recomendada de um vídeo ficou pronta: pergunta de novo já, e até o processado chegar continua tocando o
+    // original (apagar a entrada deixava a voz muda nos pedaços agendados até a resposta).
     window.diretor?.onAudioFx?.(() => {
-      for (const [src, f] of this.files) if (f.pending) this.files.delete(src);
+      for (const f of this.files.values()) if (f.pending) f.at = -Infinity;
     });
   }
 
@@ -86,6 +94,7 @@ class Engine {
     if (this.planFor !== p || !this.plan || this.planVersion !== breaths.version()) {
       this.planVersion = breaths.version();
       this.plan = compileAudioPlan(p, breaths.speech(p));
+      this.planKey = JSON.stringify(this.plan.segments);
       this.planFor = p;
       this.sourceByClip = new Map(this.plan.segments.filter((s) => s.clipId).map((s) => [s.clipId!, s.source]));
     }
@@ -108,7 +117,13 @@ class Engine {
       const stretched = s.speed !== 1;
       void api
         .audioPcmFile(s.path, s.fx)
-        .then((r) => this.files.set(s.source, { file: r?.pending && stretched ? null : (r?.file ?? null), pending: !!r?.pending, at: performance.now() }))
+        .then((r) => {
+          const file = r?.pending && stretched ? null : (r?.file ?? null);
+          const was = this.files.get(s.source);
+          // Tocando, o arquivo novo (o processado) só entra quando os blocos dele chegam (ver promote): sem buraco.
+          if (this.run && was?.file && file && file !== was.file) this.files.set(s.source, { file: was.file, next: file, pending: !!r?.pending, at: performance.now() });
+          else this.files.set(s.source, { file, pending: !!r?.pending, at: performance.now() });
+        })
         .catch(() => this.files.set(s.source, { file: null, pending: false, at: performance.now() }))
         .finally(() => this.asking.delete(s.source));
     }
@@ -150,15 +165,16 @@ class Engine {
   }
 
   /** Blocos que [frame0, frame0 + n) da linha do tempo precisa; pede os que faltam. Devolve se todos chegaram. */
-  private need(plan: AudioPlan, frame0: number, n: number): boolean {
+  private need(plan: AudioPlan, frame0: number, n: number, only?: { source: string; file: string }): boolean {
     let all = true;
     for (const s of plan.segments) {
+      if (only && s.source !== only.source) continue;
       const a = Math.max(frame0, s.tl0 - s.pre);
       const b = Math.min(frame0 + n, s.tl0 + s.n + s.post);
       if (b <= a) continue;
       const s0 = Math.max(0, s.src0 + (a - s.tl0));
       const s1 = s.src0 + (b - s.tl0);
-      const file = this.fileOf(s.source);
+      const file = only ? only.file : this.fileOf(s.source);
       if (!file) continue;
       for (let k = Math.floor(s0 / BLOCK); k * BLOCK < s1; k++) {
         const blk = this.blocks.get(this.blockKey(file, k));
@@ -167,6 +183,17 @@ class Engine {
       }
     }
     return all;
+  }
+
+  /** O arquivo novo de uma fonte (o processado) passa a valer quando os blocos que vão tocar já chegaram. */
+  private promote(plan: AudioPlan, frame0: number): void {
+    for (const [source, f] of this.files) {
+      if (!f.next) continue;
+      if (!this.run || this.need(plan, frame0, BLOCK * 2, { source, file: f.next })) {
+        f.file = f.next;
+        f.next = undefined;
+      }
+    }
   }
 
   private reader: PcmReader = (source, frame, n) => {
@@ -196,7 +223,9 @@ class Engine {
   warm(p: Project, t: number): void {
     this.ready(p);
     const f = Math.round(t * SAMPLE_RATE);
-    this.need(this.planOf(p), f, BLOCK * 2);
+    const plan = this.planOf(p);
+    this.promote(plan, f);
+    this.need(plan, f, BLOCK * 2);
   }
 
   /**
@@ -227,18 +256,28 @@ class Engine {
     const frame = Math.round(t * SAMPLE_RATE);
     const startCtx = ctx.currentTime + START_DELAY;
     this.run = { t0: frame / SAMPLE_RATE, startCtx, nextFrame: frame, nextCtx: startCtx, timer: 0, sources: [] };
-    this.need(this.planOf(p), frame, BLOCK * 2);
+    const plan = this.planOf(p);
+    this.promote(plan, frame);
+    // O que já tem o PCM é do motor desde o play: o vídeo não toca o começo do som antes dele (o som repetia).
+    for (const s of plan.segments) if (this.fileOf(s.source)) this.live.set(s.source, -Infinity);
+    this.need(plan, frame, BLOCK * 2);
     this.run.timer = window.setInterval(() => this.pump(), 25);
     this.pump();
     return true;
   }
 
-  /** O projeto mudou tocando: o que ainda não começou a tocar é refeito com o plano novo. */
+  /**
+   * O projeto mudou tocando: o som agendado a partir de KEEP é refeito com o plano novo. Uma mudança que não mexe no
+   * som (um título, uma cor, uma camada 3D) não refaz nada.
+   */
   update(p: Project): void {
     if (!this.run || p === this.planFor) return;
+    const before = this.planKey;
     this.planOf(p);
+    if (this.planKey === before) return;
     const ctx = this.ctx!;
-    const keepUntil = ctx.currentTime + 0.05;
+    // Com folga: o quadro logo depois de uma edição costuma demorar (a tela inteira se refaz), e 50 ms faziam o som pular.
+    const keepUntil = ctx.currentTime + KEEP;
     const r = this.run;
     const kept = r.sources.filter((s) => s.at <= keepUntil);
     for (const s of r.sources) {
@@ -267,6 +306,7 @@ class Engine {
     const plan = this.planOf(this.planFor);
     // A Voz recomendada que ficar pronta entra no meio da reprodução.
     this.askFiles(plan);
+    this.promote(plan, r.nextFrame);
     // Já tocados saem da lista.
     r.sources = r.sources.filter((s) => s.at + CHUNK / SAMPLE_RATE > ctx.currentTime - 0.1);
     this.need(plan, r.nextFrame, BLOCK * 2);
