@@ -131,6 +131,65 @@ export function cookieArgs(browser: CookieBrowser | null | undefined): string[] 
   return browser && (COOKIE_BROWSERS as readonly string[]).includes(browser) ? ['--cookies-from-browser', browser] : [];
 }
 
+// ---------- Vídeo que pede login (restrição de idade, Instagram) ----------
+// O Diretor não passa por cima da trava de idade: usa a conta que a pessoa já tem conectada no navegador,
+// só quando o vídeo pede (os outros continuam sem login nenhum).
+
+/** O site pediu uma conta para liberar o vídeo (idade, login, "não sou um robô"): o login do navegador resolve. */
+export function needsLogin(raw: string): boolean {
+  return /sign in to confirm your age|age.restricted|inappropriate for some users|login required|log in|requires authentication|confirm you.{0,3}re not a bot|use --cookies/i.test(raw);
+}
+
+/** A trava é de idade (o aviso fala de conta maior de idade). */
+export function isAgeGate(raw: string): boolean {
+  return /sign in to confirm your age|age.restricted|inappropriate for some users/i.test(raw);
+}
+
+export const AGE_LOGIN_ERROR =
+  'Vídeo com restrição de idade: o YouTube só libera com uma conta maior de idade conectada no navegador. Entre na sua conta do YouTube no Firefox (pode ser uma conta só para baixar) e busque de novo.';
+
+/**
+ * Onde cada navegador guarda o perfil (com os cookies) neste sistema, na ordem de tentar: o Firefox primeiro
+ * (o yt-dlp lê os cookies dele com o navegador aberto; os do Chrome e do Edge no Windows ficam presos ou
+ * criptografados pelo próprio navegador e muitas vezes não dá).
+ */
+export function browserProfileDirs(platform: NodeJS.Platform, env: Record<string, string | undefined>, home: string): Array<{ browser: CookieBrowser; dir: string }> {
+  const sep = platform === 'win32' ? '\\' : '/';
+  const j = (...p: string[]) => p.join(sep);
+  if (platform === 'win32') {
+    const roaming = env.APPDATA ?? j(home, 'AppData', 'Roaming');
+    const local = env.LOCALAPPDATA ?? j(home, 'AppData', 'Local');
+    return [
+      { browser: 'firefox', dir: j(roaming, 'Mozilla', 'Firefox', 'Profiles') },
+      { browser: 'chrome', dir: j(local, 'Google', 'Chrome', 'User Data') },
+      { browser: 'edge', dir: j(local, 'Microsoft', 'Edge', 'User Data') },
+      { browser: 'brave', dir: j(local, 'BraveSoftware', 'Brave-Browser', 'User Data') },
+      { browser: 'opera', dir: j(roaming, 'Opera Software', 'Opera Stable') },
+      { browser: 'vivaldi', dir: j(local, 'Vivaldi', 'User Data') },
+    ];
+  }
+  if (platform === 'darwin') {
+    const sup = j(home, 'Library', 'Application Support');
+    return [
+      { browser: 'firefox', dir: j(sup, 'Firefox', 'Profiles') },
+      { browser: 'chrome', dir: j(sup, 'Google', 'Chrome') },
+      { browser: 'edge', dir: j(sup, 'Microsoft Edge') },
+      { browser: 'brave', dir: j(sup, 'BraveSoftware', 'Brave-Browser') },
+      { browser: 'opera', dir: j(sup, 'com.operasoftware.Opera') },
+      { browser: 'vivaldi', dir: j(sup, 'Vivaldi') },
+    ];
+  }
+  const cfg = env.XDG_CONFIG_HOME ?? j(home, '.config');
+  return [
+    { browser: 'firefox', dir: j(home, '.mozilla', 'firefox') },
+    { browser: 'chrome', dir: j(cfg, 'google-chrome') },
+    { browser: 'edge', dir: j(cfg, 'microsoft-edge') },
+    { browser: 'brave', dir: j(cfg, 'BraveSoftware', 'Brave-Browser') },
+    { browser: 'opera', dir: j(cfg, 'opera') },
+    { browser: 'vivaldi', dir: j(cfg, 'vivaldi') },
+  ];
+}
+
 /** Analisar sem baixar: o JSON com título, duração e as qualidades que existem. */
 export function analyzeArgs(o: { url: string; jsRuntime?: string | null; cookies?: CookieBrowser | null }): string[] {
   return [...baseArgs(o), ...cookieArgs(o.cookies), '-J', '--', o.url];
@@ -159,6 +218,8 @@ export type DownloadArgsInput = {
   ffmpeg: string | null;
   jsRuntime?: string | null;
   cookies?: CookieBrowser | null;
+  /** Só este pedaço (null: o vídeo inteiro). */
+  section?: Section | null;
 };
 
 /**
@@ -169,6 +230,17 @@ export type DownloadArgsInput = {
  */
 export function videoSort(res: number | null): string {
   return [res ? `res:${res}` : 'res', 'hdr:sdr', 'vcodec:h264', 'acodec:aac'].join(',');
+}
+
+/** O nome do arquivo pronto. O pedaço vai no nome, para não confundir com o vídeo inteiro baixado antes. */
+function outTemplate(mode: DownloadMode, section?: Section | null): string {
+  const piece = section ? ` (pedaço ${sectionFileTag(section)})` : '';
+  return mode === 'audio' ? `%(title).150B [%(id)s]${piece} (áudio).%(ext)s` : `%(title).150B [%(id)s]${piece}.%(ext)s`;
+}
+
+/** Que arquivos o yt-dlp escolhe: o melhor áudio (MP3) ou vídeo e áudio na qualidade pedida, num MP4. */
+function formatArgs(mode: DownloadMode, res: number | null): string[] {
+  return mode === 'audio' ? ['-f', 'ba/b'] : ['-f', 'bv*+ba/b', '-S', videoSort(res), '--merge-output-format', 'mp4'];
 }
 
 export function downloadArgs(o: DownloadArgsInput): string[] {
@@ -187,12 +259,12 @@ export function downloadArgs(o: DownloadArgsInput): string[] {
   if (o.ffmpeg) args.push('--ffmpeg-location', o.ffmpeg);
   // O áudio tem nome próprio: com o mesmo nome do vídeo, o yt-dlp acharia o MP4 já baixado na pasta,
   // converteria esse arquivo para MP3 e apagaria o vídeo da pessoa.
-  args.push('-P', `home:${o.dest}`, '-P', `temp:${o.tempDir}`, '-o', o.mode === 'audio' ? '%(title).150B [%(id)s] (áudio).%(ext)s' : '%(title).150B [%(id)s].%(ext)s');
-  if (o.mode === 'audio') {
-    args.push('-f', 'ba/b', '-x', '--audio-format', 'mp3', '--audio-quality', '192K');
-  } else {
-    args.push('-f', 'bv*+ba/b', '-S', videoSort(o.res), '--merge-output-format', 'mp4', '--remux-video', 'webm>webm/mp4');
-  }
+  args.push('-P', `home:${o.dest}`, '-P', `temp:${o.tempDir}`, '-o', outTemplate(o.mode, o.section));
+  args.push(...formatArgs(o.mode, o.res));
+  if (o.mode === 'audio') args.push('-x', '--audio-format', 'mp3', '--audio-quality', '192K');
+  else args.push('--remux-video', 'webm>webm/mp4');
+  // Só um pedaço, pelo próprio yt-dlp (o Diretor só usa isto quando o site não entrega um arquivo só).
+  if (o.section) args.push('--download-sections', `*${o.section.start}-${o.section.end}`);
   args.push(
     '--progress-template',
     `download:${MARK.progress} %(progress.status)s %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s %(progress.fragment_index)s %(progress.fragment_count)s`,
@@ -209,10 +281,215 @@ export function downloadArgs(o: DownloadArgsInput): string[] {
   return args;
 }
 
+// ---------- Só um pedaço do vídeo ----------
+// O pedaço é baixado pelo ffmpeg do Diretor, que pula direto para o começo do pedaço e para no fim. O
+// YouTube manda devagar (cerca de 32 KB/s) um pedido aberto e grande, que é o que o ffmpeg faz; por isso
+// os endereços passam por um intermediário local (src/main/rangeProxy.ts) que pede o vídeo em partes de
+// até 10 MB, como o yt-dlp faz no download inteiro. Sites que não entregam um arquivo só (HLS, DASH) usam o
+// --download-sections do próprio yt-dlp, que já pede em partes pequenas.
+
+/** Um pedaço do vídeo, em segundos contados do início. */
+export type Section = { start: number; end: number };
+
+/**
+ * O que a pessoa digitou vira segundos (ou null): "1:30:00", "90:00", "5h", "1h30", "1h30m20s", "45min",
+ * "30s". Número sem nada é ambíguo (5 horas? 5 minutos?) e não vale.
+ */
+export function parseClock(text: string): number | null {
+  const t = text.trim().toLowerCase().replace(/\s+/g, '');
+  if (!t) return null;
+  let m = /^(\d+):([0-5]?\d):([0-5]?\d)$/.exec(t);
+  if (m) return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  m = /^(\d+):([0-5]?\d)$/.exec(t);
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  m = /^(?:(\d+)h)?(?:(\d+)(?:min|m))?(?:(\d+)s)?$/.exec(t);
+  if (m && (m[1] || m[2] || m[3])) return Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
+  // "1h30" (sem o "m" no fim).
+  m = /^(\d+)h([0-5]?\d)$/.exec(t);
+  if (m) return Number(m[1]) * 3600 + Number(m[2]) * 60;
+  return null;
+}
+
+/** Segundos em "5:00:00" (horas:minutos:segundos). */
+export function clockText(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** O pedaço no nome do arquivo (sem ":", que o Windows não aceita): "0h00m00s a 5h00m00s". */
+export function sectionFileTag(sec: Section): string {
+  const one = (seconds: number) => {
+    const s = Math.max(0, Math.round(seconds));
+    return `${Math.floor(s / 3600)}h${String(Math.floor(s / 60) % 60).padStart(2, '0')}m${String(s % 60).padStart(2, '0')}s`;
+  };
+  return `${one(sec.start)} a ${one(sec.end)}`;
+}
+
+/** Como a lista mostra o pedaço: "pedaço 0:00:00 a 5:00:00". */
+export function sectionLabel(sec: Section): string {
+  return `pedaço ${clockText(sec.start)} a ${clockText(sec.end)}`;
+}
+
+export const CLOCK_HINT = 'Escreva horas:minutos:segundos, por exemplo 1:30:00 (ou 1h30).';
+
+/**
+ * O pedaço escolhido na tela. `section` null = o vídeo inteiro (do começo ao fim não é pedaço). O erro já
+ * vem em português, para mostrar embaixo das caixas. Sem a duração (link direto), só confere começo e fim.
+ */
+export function sectionFrom(fromText: string, toText: string, duration: number | null): { section: Section | null } | { error: string } {
+  const start = parseClock(fromText);
+  const end = parseClock(toText);
+  if (start === null) return { error: `O começo não está certo. ${CLOCK_HINT}` };
+  if (end === null) return { error: `O fim não está certo. ${CLOCK_HINT}` };
+  const len = duration && duration > 0 ? Math.ceil(duration) : null;
+  if (len !== null && start >= len) return { error: `O começo passa do fim do vídeo (${clockText(len)}).` };
+  if (end <= start) return { error: 'O fim precisa vir depois do começo.' };
+  if (len !== null && end > len) return { error: `O vídeo tem ${clockText(len)}: o fim não pode passar disso.` };
+  if (start <= 0 && len !== null && end >= len) return { section: null };
+  return { section: { start, end } };
+}
+
+/** Argumentos para o yt-dlp só ler o vídeo, sem baixar: os endereços dos arquivos e o nome do arquivo pronto (-j). */
+export function sectionResolveArgs(o: Omit<DownloadArgsInput, 'tempDir' | 'pathFile' | 'ffmpeg'> & { section: Section }): string[] {
+  const args = [...baseArgs(o), ...cookieArgs(o.cookies), '--windows-filenames', '-P', `home:${o.dest}`, '-o', outTemplate(o.mode, o.section)];
+  args.push(...formatArgs(o.mode, o.res), '-j');
+  if (o.infoJson) args.push('--load-info-json', o.infoJson);
+  else args.push('--', o.url);
+  return args;
+}
+
+export type SectionInput = {
+  url: string;
+  /** Cabeçalhos que o site pede (o User-Agent do YouTube, por exemplo), com os cookies, se houver. */
+  headers: Record<string, string>;
+  hasVideo: boolean;
+  hasAudio: boolean;
+};
+
+const SKIP_HEADERS = new Set(['range', 'cookie', 'accept-encoding', 'host', 'content-length', 'connection']);
+
+/** O campo "cookies" do yt-dlp ("a=1; Domain=.site.com; Path=/; b=2; ...") vira o cabeçalho Cookie ("a=1; b=2"). */
+export function cookieHeader(cookies: unknown): string | null {
+  if (typeof cookies !== 'string' || !cookies.trim()) return null;
+  const attrs = /^(domain|path|secure|expires|version|max-age|httponly|samesite)$/i;
+  const pairs = cookies
+    .split(';')
+    .map((p) => p.trim())
+    .filter((p) => p.includes('=') && !attrs.test(p.split('=')[0].trim()));
+  return pairs.length ? pairs.join('; ') : null;
+}
+
+/**
+ * O que o yt-dlp escolheu (o JSON do -j): os arquivos que o ffmpeg vai ler (vídeo e áudio, ou um só) e o nome
+ * do arquivo pronto. `inputs` null: algum arquivo não é um endereço simples (HLS, DASH...), e o pedaço sai
+ * pelo próprio yt-dlp.
+ */
+export function sectionPlan(stdout: string): { inputs: SectionInput[] | null; filename: string | null; duration: number | null } | null {
+  let json: Record<string, unknown> | null = null;
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.trim().startsWith('{')) continue;
+    try {
+      json = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      json = null;
+    }
+  }
+  if (!json) return null;
+  const filename = str(json.filename) ?? str(json._filename);
+  const duration = num(json.duration);
+  const formats = (Array.isArray(json.requested_formats) && json.requested_formats.length ? json.requested_formats : [json]) as Record<string, unknown>[];
+  const inputs: SectionInput[] = [];
+  for (const f of formats) {
+    const url = f && typeof f === 'object' ? str(f.url) : null;
+    const protocol = str(f?.protocol) ?? (url ? (/^(https?):/i.exec(url)?.[1].toLowerCase() ?? null) : null);
+    if (!url || !/^https?:\/\//i.test(url) || (protocol !== 'http' && protocol !== 'https')) return { inputs: null, filename, duration };
+    const headers: Record<string, string> = {};
+    const raw = (f.http_headers && typeof f.http_headers === 'object' ? f.http_headers : json.http_headers) as Record<string, unknown> | undefined;
+    for (const [k, v] of Object.entries(raw ?? {})) if (typeof v === 'string' && !SKIP_HEADERS.has(k.toLowerCase())) headers[k] = v;
+    const cookie = cookieHeader(f.cookies ?? json.cookies);
+    if (cookie) headers.Cookie = cookie;
+    // vcodec/acodec "none" = não tem; sem o campo (link direto), pode ter os dois.
+    inputs.push({ url, headers, hasVideo: f.vcodec !== 'none', hasAudio: f.acodec !== 'none' });
+  }
+  return { inputs, filename, duration };
+}
+
+/** O nome do arquivo pronto, com a extensão certa (o ffmpeg do Diretor sempre faz MP4 ou MP3). */
+export function sectionOutputName(filename: string, mode: DownloadMode): string {
+  return filename.replace(/\.[^.\\/]{1,8}$/, '') + (mode === 'audio' ? '.mp3' : '.mp4');
+}
+
+/**
+ * O ffmpeg baixa só o pedaço: pula direto para o começo (no quadro-chave mais perto antes dele, então pode
+ * começar 1 ou 2 segundos antes) e para no fim, sem recomprimir o vídeo. O MP3 é feito do áudio do pedaço.
+ */
+export function sectionFfmpegArgs(o: { inputs: Array<Pick<SectionInput, 'url' | 'hasVideo' | 'hasAudio'>>; section: Section; mode: DownloadMode; out: string }): string[] {
+  // -xerror: se o site parar no meio, o ffmpeg para com erro (e não entrega o pedaço pela metade como pronto).
+  const args = ['-hide_banner', '-nostdin', '-y', '-loglevel', 'error', '-xerror', '-progress', 'pipe:1', '-nostats'];
+  const len = Math.max(0.1, o.section.end - o.section.start);
+  // -reconnect: o intermediário manda uma parte por pedido, e o ffmpeg pede a continuação no fim de cada uma
+  // (sem esperar: a espera só cresce se o pedido falhar, e desiste em poucos segundos).
+  for (const inp of o.inputs) args.push('-reconnect', '1', '-reconnect_delay_max', '2', '-ss', o.section.start.toFixed(3), '-t', len.toFixed(3), '-i', inp.url);
+  // O áudio vem do arquivo só de áudio (YouTube manda vídeo e áudio separados) ou do único que tiver.
+  const onlyAudio = o.inputs.findIndex((i) => i.hasAudio && !i.hasVideo);
+  const audioIdx = onlyAudio >= 0 ? onlyAudio : Math.max(0, o.inputs.findIndex((i) => i.hasAudio));
+  if (o.mode === 'audio') {
+    args.push('-map', `${audioIdx}:a:0`, '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3');
+  } else {
+    const videoIdx = Math.max(0, o.inputs.findIndex((i) => i.hasVideo));
+    args.push('-map', `${videoIdx}:v:0`, '-map', `${audioIdx}:a:0?`, '-c', 'copy', '-f', 'mp4');
+  }
+  args.push(o.out);
+  return args;
+}
+
+/** O andamento do ffmpeg (-progress): tempo já feito (s) e bytes gravados. `end` no último bloco. */
+export type FfProgress = { time: number; size: number; end: boolean };
+
+/** Uma linha do -progress do ffmpeg ("chave=valor") atualiza o andamento; devolve true quando um bloco termina. */
+export function readFfProgress(line: string, cur: FfProgress): boolean {
+  const i = line.indexOf('=');
+  if (i < 0) return false;
+  const key = line.slice(0, i).trim();
+  const value = line.slice(i + 1).trim();
+  if (key === 'out_time_us' || key === 'out_time_ms') {
+    const us = Number(value);
+    if (Number.isFinite(us) && us > 0) cur.time = us / 1e6;
+  } else if (key === 'total_size') {
+    const b = Number(value);
+    if (Number.isFinite(b) && b > 0) cur.size = b;
+  } else if (key === 'progress') {
+    cur.end = value === 'end';
+    return true;
+  }
+  return false;
+}
+
+/**
+ * O andamento do pedaço na forma que a lista já mostra (bytes, total estimado, velocidade, tempo que falta).
+ * A fração vem do tempo do vídeo já baixado; o total em bytes é estimado por ela.
+ */
+export function sectionProgress(o: { time: number; size: number; length: number; elapsedS: number }): Extract<ProgressEvent, { type: 'progress' }> {
+  const fraction = Math.min(1, Math.max(0, o.length > 0 ? o.time / o.length : 0));
+  const known = fraction >= 0.002 && o.size > 0;
+  return {
+    type: 'progress',
+    status: 'downloading',
+    downloaded: o.size > 0 ? o.size : null,
+    total: known ? Math.max(o.size, Math.round(o.size / fraction)) : null,
+    speed: o.elapsedS > 0.5 && o.size > 0 ? o.size / o.elapsedS : null,
+    eta: known && o.elapsedS > 2 ? (o.elapsedS * (1 - fraction)) / fraction : null,
+    fragment: null,
+    fragments: null,
+  };
+}
+
 export type ProgressEvent =
   | { type: 'progress'; status: 'downloading' | 'finished'; downloaded: number | null; total: number | null; speed: number | null; eta: number | null; fragment: number | null; fragments: number | null }
   | { type: 'format'; formatId: string; parts: number }
   | { type: 'processing'; step: string }
+  /** Andamento do ffmpeg quando o yt-dlp baixa um pedaço (tempo do pedaço já feito, em segundos). */
+  | { type: 'fftime'; time: number; size: number | null }
   | { type: 'error'; message: string };
 
 const n = (v: string | undefined): number | null => {
@@ -244,6 +521,14 @@ export function parseLine(raw: string): ProgressEvent | null {
   }
   if (line.startsWith(`${MARK.processing} `)) return { type: 'processing', step: line.slice(MARK.processing.length + 1).trim() };
   if (line.startsWith('ERROR:')) return { type: 'error', message: line.slice(6).trim() };
+  // O ffmpeg baixando um pedaço pelo yt-dlp: "frame=... size=  3309KiB time=00:00:30.00 bitrate=... speed=845x".
+  const ff = /\btime=\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(line);
+  if (ff && /\bL?size=/.test(line)) {
+    const sz = /\bL?size=\s*(\d+(?:\.\d+)?)\s*(k|ki|m|mi|g|gi)?B/i.exec(line);
+    const unit = (sz?.[2] ?? '').toLowerCase();
+    const mult = unit.startsWith('g') ? 1024 ** 3 : unit.startsWith('m') ? 1024 ** 2 : unit.startsWith('k') ? 1024 : 1;
+    return { type: 'fftime', time: Number(ff[1]) * 3600 + Number(ff[2]) * 60 + Number(ff[3]), size: sz ? Math.round(Number(sz[1]) * mult) : null };
+  }
   return null;
 }
 

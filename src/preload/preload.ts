@@ -3,7 +3,7 @@ import type { AiEvent, AiImage, AiKind, TerminalAction } from '../main/assistant
 import type { Effort } from '../shared/aiModels';
 import type { UpdateStart, UpdateState } from '../shared/update';
 import type { ConfigState, ConnectResult, McpEntry } from '../main/claudeDesktop';
-import type { CookieBrowser, DownloadMode, VideoInfo } from '../core/download';
+import type { CookieBrowser, DownloadMode, Section, VideoInfo } from '../core/download';
 import type { DownloadEvent, ToolStatus } from '../main/downloader';
 import type { ProxyStatus } from '../main/proxies';
 import type { WaveStatus } from '../main/audioCache';
@@ -182,7 +182,7 @@ const api = {
   downloadAnalyze: (
     url: string,
     cookies: CookieBrowser | null,
-  ): Promise<{ ok: true; info: VideoInfo; analysisId: string | null; thumb: string | null } | { error: string; update?: boolean }> =>
+  ): Promise<{ ok: true; info: VideoInfo; analysisId: string | null; thumb: string | null; login?: CookieBrowser | null } | { error: string; update?: boolean }> =>
     ipcRenderer.invoke('download:analyze', { url, cookies }),
   downloadStart: (o: {
     id: string;
@@ -193,6 +193,8 @@ const api = {
     dest: string;
     cookies: CookieBrowser | null;
     site: string;
+    /** Só este pedaço (segundos); null = o vídeo inteiro. */
+    section: Section | null;
   }): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('download:start', o),
   downloadCancel: (id: string): Promise<void> => ipcRenderer.invoke('download:cancel', id),
   downloadChooseFolder: (current?: string): Promise<string | null> => ipcRenderer.invoke('download:chooseFolder', current),

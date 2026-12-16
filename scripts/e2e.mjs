@@ -128,6 +128,8 @@ Object.assign(appEnv, {
   DIRETOR_STT_SIMULADO: vozSimulada,
   // Os projetos se salvam sozinhos: aqui, numa pasta do teste (no app de verdade, Documentos/Diretor/Projetos).
   DIRETOR_PROJECTS_DIR: join(out, 'projetos'),
+  // Só um pedaço do vídeo: partes de 256 KB (no app, 10 MB), para o vídeo de teste ter várias.
+  DIRETOR_PEDACO_PARTE: String(256 * 1024),
   CLAUDE_CONFIG_DIR: claudeConfigDir,
   CODEX_HOME: codexHome,
 });
@@ -2627,6 +2629,13 @@ await page.keyboard.press('Escape');
 // Um servidor local faz o papel do site. O baixador é o yt-dlp de verdade: no CI, o Diretor o baixa do
 // GitHub (com o SHA-256 conferido) na primeira vez, como na casa da pessoa. Com DIRETOR_YTDLP, usa esse.
 const videoBytes = readFileSync(src);
+// Vídeo comprido para baixar só um pedaço: 2 min, com uma faixa vermelha no alto só de 1:00 a 1:30 (azul no resto).
+const comprido = join(out, 'comprido.mp4');
+const faixa = (color, when) => `drawbox=x=0:y=0:w=640:h=60:color=${color}:t=fill:enable='${when}'`;
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc2=size=640x360:rate=30:duration=120,${faixa('red', 'between(t,60,90)')},${faixa('blue', 'not(between(t,60,90))')}`, '-f', 'lavfi', '-i', 'sine=frequency=440:duration=120', '-c:v', 'libx264', '-preset', 'veryfast', '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', comprido]);
+const compridoBytes = readFileSync(comprido);
+// O que o "site" recebeu de pedidos e mandou de bytes do vídeo comprido.
+const compridoLog = { ranges: [], bytes: 0 };
 // Com trocaParada, o /troca.mp4 manda um pedaço e para de mandar (sem fechar), como um site que trava no meio.
 let trocaParada = false;
 const site = createServer((req, res) => {
@@ -2636,6 +2645,22 @@ const site = createServer((req, res) => {
     if (req.method === 'HEAD') return res.end();
     res.write(videoBytes.subarray(0, Math.min(64 * 1024, videoBytes.length - 1)));
     return;
+  }
+  if (path === '/comprido.mp4' || path === '/comprido-lento.mp4') {
+    // Com partes (206), como o YouTube; o "lento" demora 1 s em cada pedido (para cancelar no meio).
+    const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+    if (path === '/comprido.mp4') compridoLog.ranges.push(req.headers.range ?? '-');
+    const a = m ? Number(m[1]) : 0;
+    const b = m && m[2] ? Math.min(Number(m[2]), compridoBytes.length - 1) : compridoBytes.length - 1;
+    const body = compridoBytes.subarray(a, b + 1);
+    const send = () => {
+      if (res.destroyed) return;
+      res.writeHead(m ? 206 : 200, { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'content-length': String(body.length), ...(m ? { 'content-range': `bytes ${a}-${b}/${compridoBytes.length}` } : {}) });
+      if (req.method === 'HEAD') return res.end();
+      res.on('finish', () => path === '/comprido.mp4' && (compridoLog.bytes += body.length));
+      res.end(body);
+    };
+    return path === '/comprido-lento.mp4' ? setTimeout(send, 1000) : send();
   }
   if (path === '/video-teste.mp4' || path === '/troca.mp4') {
     res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(videoBytes.length) });
@@ -2860,6 +2885,114 @@ check(
   JSON.stringify({ andou: trocaAndou, aviso: stallNote, botãoEmDestaque: switchPrimary, parou: trocaParou, linha: trocaStatus, opções: trocaChoices, botão: trocaLabel, mesmoItem: troca.id === trocaId, status: troca.status, erro: troca.error, arquivo: troca.path }),
 );
 await shot('baixar-3-lista');
+
+// Só um pedaço de um vídeo comprido: o Diretor baixa só aquele trecho (não passa pelo vídeo inteiro) e pede ao
+// site em partes fechadas e pequenas (o YouTube manda devagar um pedido aberto e grande).
+const pelaYtdlp = process.env.DIRETOR_PEDACO_PELO_YTDLP === '1';
+const pixelTop = (file, t) => {
+  const r = spawnSync(FFMPEG, ['-v', 'error', '-ss', String(t), '-i', file, '-frames:v', '1', '-vf', 'crop=640:60:0:0,scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1024 });
+  const [r0, g0, b0] = r.stdout ?? [];
+  return { r: r0, g: g0, b: b0 };
+};
+const isRed = (px) => px.r > 150 && px.g < 90 && px.b < 90;
+const secondsOf = (file) => {
+  const d = /Duration: (\d+):(\d+):([\d.]+)/.exec(spawnSync(FFMPEG, ['-hide_banner', '-i', file], { encoding: 'utf8' }).stderr);
+  return d ? Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]) : 0;
+};
+await analyzeLink(`${siteUrl}/comprido.mp4`);
+await page.click('[data-testid=dl-piece]');
+await page.waitForSelector('[data-testid=dl-from]');
+// Começo e fim do jeito que se escreve ("1:05" e "1min20s"); ao sair da caixa, vira horas:minutos:segundos.
+await page.fill('[data-testid=dl-from]', '1:05');
+await page.fill('[data-testid=dl-to]', '0:00:30');
+const pecaErro = await ev(() => ({ len: document.querySelector('[data-testid=dl-piece-len]')?.textContent, off: document.querySelector('[data-testid=dl-start]')?.disabled }));
+await page.fill('[data-testid=dl-to]', '1min20s');
+await page.press('[data-testid=dl-to]', 'Tab');
+const pecaTela = await ev(() => ({
+  from: document.querySelector('[data-testid=dl-from]')?.value,
+  to: document.querySelector('[data-testid=dl-to]')?.value,
+  len: document.querySelector('[data-testid=dl-piece-len]')?.textContent,
+  botao: document.querySelector('[data-testid=dl-start]')?.textContent,
+  off: document.querySelector('[data-testid=dl-start]')?.disabled,
+}));
+await shot('baixar-6-pedaco');
+check(
+  'só um pedaço: "Do" e "até" aceitam o jeito comum de escrever, mostram quanto dura e avisam quando o fim vem antes do começo',
+  /depois do começo/.test(pecaErro.len ?? '') && pecaErro.off === true && pecaTela.from === '0:01:05' && pecaTela.to === '0:01:20' && pecaTela.len === 'Pedaço de 15 s' && /Baixar pedaço do vídeo/.test(pecaTela.botao ?? '') && pecaTela.off === false,
+  JSON.stringify({ erro: pecaErro, tela: pecaTela }),
+);
+compridoLog.ranges.length = 0;
+compridoLog.bytes = 0;
+const pecaCount = (await dlItems()).length + 1;
+const t8 = Date.now();
+await page.click('[data-testid=dl-start]');
+await waitDone(pecaCount);
+const peca = (await dlItems())[0];
+const pecaSeg = peca.path && existsSync(peca.path) ? secondsOf(peca.path) : 0;
+const pecaCor = peca.path && existsSync(peca.path) ? [pixelTop(peca.path, 0.3), pixelTop(peca.path, Math.max(0.3, pecaSeg - 0.3))] : [];
+// Partes fechadas (bytes=a-b) de até 256 KB; nenhum "daqui até o fim" (pelo yt-dlp, o ffmpeg pede aberto, e não confere).
+const abertos = compridoLog.ranges.filter((r) => {
+  const m = /^bytes=(\d+)-(\d+)$/.exec(r);
+  return !m || Number(m[2]) - Number(m[1]) + 1 > 256 * 1024;
+});
+const sobras = readdirSync(dlDir).filter((f) => f.endsWith('.baixando'));
+check(
+  'só um pedaço (1:05 a 1:20 de um vídeo de 2 min): sai só aquele trecho, com nome próprio, e o site manda bem menos que o vídeo inteiro, em partes pequenas',
+  peca.status === 'done' &&
+    !!peca.path?.startsWith(dlDir) &&
+    peca.path.endsWith('(pedaço 0h01m05s a 0h01m20s).mp4') &&
+    /pedaço 0:01:05 a 0:01:20/.test(peca.qualityLabel) &&
+    pecaSeg > 14.5 &&
+    pecaSeg < 16.6 &&
+    pecaCor.length === 2 &&
+    pecaCor.every(isRed) &&
+    sobras.length === 0 &&
+    (pelaYtdlp || (compridoLog.ranges.length >= 3 && abertos.length === 0 && compridoLog.bytes < compridoBytes.length * 0.4)),
+  JSON.stringify({ status: peca.status, erro: peca.error, arquivo: peca.path, segundos: pecaSeg, cores: pecaCor, pedidos: compridoLog.ranges.length, abertos: abertos.slice(0, 3), mandou: `${compridoLog.bytes} de ${compridoBytes.length}`, sobras, pelaYtdlp }) + ` em ${((Date.now() - t8) / 1000).toFixed(1)}s`,
+);
+
+// Só o áudio de um pedaço: MP3 com a duração do pedaço.
+await analyzeLink(`${siteUrl}/comprido.mp4`);
+await page.click('[data-testid=dl-mode-audio]');
+await page.click('[data-testid=dl-piece]');
+await page.fill('[data-testid=dl-from]', '0:00:10');
+await page.fill('[data-testid=dl-to]', '0:00:20');
+await page.click('[data-testid=dl-start]');
+await waitDone(pecaCount + 1);
+const pecaMp3 = (await dlItems())[0];
+const mp3Seg = pecaMp3.path && existsSync(pecaMp3.path) ? secondsOf(pecaMp3.path) : 0;
+check(
+  'só o áudio de um pedaço: MP3 com 10 s',
+  pecaMp3.status === 'done' && !!pecaMp3.path?.endsWith('(pedaço 0h00m10s a 0h00m20s) (áudio).mp3') && Math.abs(mp3Seg - 10) < 0.6,
+  JSON.stringify({ status: pecaMp3.status, erro: pecaMp3.error, arquivo: pecaMp3.path, segundos: mp3Seg }),
+);
+await ev(() => window.__diretor.downloadsActions.updateSettings({ mode: 'video' }));
+
+// Cancelar um pedaço no meio: para, e o arquivo pela metade some da pasta. (Pelo yt-dlp, o ffmpeg pede o resto
+// do arquivo num pedido só e o pedaço acaba antes de dar para cancelar.)
+if (pelaYtdlp) skip('cancelar um pedaço no meio', 'DIRETOR_PEDACO_PELO_YTDLP');
+else {
+  await analyzeLink(`${siteUrl}/comprido-lento.mp4`);
+  await page.click('[data-testid=dl-piece]');
+  await page.fill('[data-testid=dl-from]', '0:00:10');
+  await page.fill('[data-testid=dl-to]', '0:01:50');
+  await page.click('[data-testid=dl-start]');
+  const pecaAndou = await untilMs(async () => {
+    const it = (await dlItems())[0];
+    return it.status === 'downloading' && (it.downloaded ?? 0) > 0;
+  }, 60_000);
+  const pecaMeio = readdirSync(dlDir).filter((f) => f.endsWith('.baixando'));
+  await page.click('[data-testid=dl-cancel]');
+  await page.waitForFunction(() => window.__diretor.downloads.get().items[0].status === 'cancelled', null, { timeout: 20_000 });
+  const pecaSobras = readdirSync(dlDir).filter((f) => f.startsWith('comprido-lento'));
+  check(
+    'cancelar um pedaço no meio: para e não sobra nada pela metade na pasta',
+    pecaAndou && pecaSobras.length === 0 && pecaMeio.length === 1,
+    JSON.stringify({ andou: pecaAndou, durante: pecaMeio, depois: pecaSobras }),
+  );
+}
+// O vídeo comprido já foi conferido: sai da pasta (o artefato do CI fica leve).
+rmSync(comprido, { force: true });
 
 // O YouTube precisa de JavaScript: o yt-dlp acha o próprio Diretor como Node (com ELECTRON_RUN_AS_NODE).
 const ytBin = process.env.DIRETOR_YTDLP || join(out, 'perfil-electron', 'ferramentas', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
