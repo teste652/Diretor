@@ -3,7 +3,7 @@
 // precisa. Puro e sem estado: a prévia e a exportação compilam o mesmo plano e o
 // mesmo mixer (mix.ts) soma as mesmas amostras, então o que se ouve é o que sai.
 
-import { type AnimProp, type MediaClip, type Project, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MIN_DB, isMediaClip } from '../model';
+import { type AnimProp, type MediaClip, type Project, type Track, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MIN_DB, isMediaClip, isMusicClip, isVoiceClip } from '../model';
 import { SAMPLE_RATE } from '../time';
 import { transitionSpans } from '../transitions';
 import { evalProp } from '../properties';
@@ -82,22 +82,34 @@ export interface AudioPlan {
 const fr = (t: number) => Math.round(t * SAMPLE_RATE);
 export const dbToLin = (db: number) => (db <= GAIN_MIN_DB ? 0 : Math.pow(10, db / 20));
 
-/** Pedaços que soam (vídeo e música): sem mudo, faixa visível e com som, mídia com som. */
+/**
+ * A faixa que dá o volume e o mudo do pedaço no mixer: a dele; o áudio separado de um vídeo (faixa Áudio) é voz e
+ * segue o fader Voz (o da faixa Vídeo).
+ */
+export function mixTrackOf(p: Project, c: MediaClip): Track | undefined {
+  const t = p.tracks.find((x) => x.id === c.trackId);
+  return t?.kind === 'voice' ? (p.tracks.find((x) => x.kind === 'video') ?? t) : t;
+}
+
+/** Pedaços que soam (vídeo, áudio separado e música): sem mudo, faixa visível e com som, mídia com som. */
 export function audibleClips(p: Project): MediaClip[] {
   const media = new Map(p.media.map((m) => [m.id, m]));
   return p.clips.filter((c): c is MediaClip => {
     // O quadro parado não tem som.
     if (!isMediaClip(c) || c.muted || (c.kind === 'video' && c.freeze) || !media.get(c.mediaId)?.hasAudio) return false;
     const t = p.tracks.find((x) => x.id === c.trackId);
-    return !!t && !t.hidden && !t.muted && t.gainDb > GAIN_MIN_DB;
+    if (!t || t.hidden || t.muted || t.gainDb <= GAIN_MIN_DB) return false;
+    // O áudio separado também cala com a Voz no mudo (ou no fundo).
+    const mix = mixTrackOf(p, c);
+    return !!mix && !mix.muted && mix.gainDb > GAIN_MIN_DB;
   });
 }
 
-/** Só a voz (o som dos vídeos), que é o que se corta e o que faz a música abaixar. */
-export const voiceClips = (p: Project): MediaClip[] => audibleClips(p).filter((c) => c.kind === 'video');
+/** Só a voz (o som dos vídeos, junto ou separado deles), que é o que se corta e o que faz a música abaixar. */
+export const voiceClips = (p: Project): MediaClip[] => audibleClips(p).filter((c) => isVoiceClip(p, c));
 
 /** A música do projeto tem algo tocando (e então vale analisar a fala para abaixá-la). */
-export const hasMusic = (p: Project): boolean => audibleClips(p).some((c) => c.kind === 'audio');
+export const hasMusic = (p: Project): boolean => audibleClips(p).some((c) => isMusicClip(p, c));
 
 /** Arquivos de voz cuja fala precisa ser analisada para abaixar a música (vazio se não há o que abaixar). */
 export function duckPaths(p: Project): string[] {
@@ -173,10 +185,9 @@ export function clipFxChain(c: MediaClip, voiceFx: string | null): string | null
   return [voiceFx, soundFxChain(c.soundFx), tempoFilter(speedOf(c))].filter(Boolean).join(',') || null;
 }
 
-/** A cadeia de um pedaço no projeto (com a Voz recomendada, se ele está na faixa de vídeo). */
+/** A cadeia de um pedaço no projeto (com a Voz recomendada, se ele é voz: o som de um vídeo, junto ou separado). */
 export function clipFxIn(p: Project, c: MediaClip): string | null {
-  const track = p.tracks.find((t) => t.id === c.trackId);
-  return clipFxChain(c, track?.kind === 'video' ? voiceChain((p.audio ?? DEFAULT_AUDIO).voice) : null);
+  return clipFxChain(c, isVoiceClip(p, c) ? voiceChain((p.audio ?? DEFAULT_AUDIO).voice) : null);
 }
 
 export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
@@ -199,11 +210,12 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
     if (silent(c.props.volume)) continue;
     const m = media.get(c.mediaId)!;
     const track = p.tracks.find((t) => t.id === c.trackId)!;
+    const mixTrack = mixTrackOf(p, c) ?? track;
     const tl0 = fr(c.start);
     const n = fr(c.start + c.duration) - tl0;
     if (n <= 0) continue;
     const speed = speedOf(c);
-    const fx = clipFxChain(c, track.kind === 'video' ? voiceFx : null);
+    const fx = clipFxChain(c, isVoiceClip(p, c) ? voiceFx : null);
     segs.push({
       clipId: c.id,
       track: track.id,
@@ -224,7 +236,7 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
       clipEnd: tl0 + n,
       fadeIn: fr(c.fadeIn ?? 0),
       fadeOut: fr(c.fadeOut ?? 0),
-      gain: dbToLin(track.gainDb) * master,
+      gain: dbToLin(mixTrack.gainDb) * (mixTrack === track ? 1 : dbToLin(track.gainDb)) * master,
     });
   }
   segs.sort((a, b) => a.tl0 - b.tl0 || a.src0 - b.src0);
@@ -286,7 +298,7 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
 
 /** Ganho do pedaço para o som da prévia sem o motor: volume do pedaço (sem a animação) × faixa × geral, até 2×. */
 export function clipGain(p: Project, c: MediaClip): number {
-  const t = p.tracks.find((x) => x.id === c.trackId);
+  const t = mixTrackOf(p, c);
   if (t?.muted) return 0.12;
   return Math.min(2, dbToLin(c.props.volume?.value ?? 0) * dbToLin(t?.gainDb ?? 0) * dbToLin((p.audio ?? DEFAULT_AUDIO).masterDb));
 }
@@ -302,9 +314,10 @@ export const MUTED_WAVE_GAIN = 0.12;
  * mudaria nada à vista. `volume` troca o volume do pedaço (a linha enquanto é arrastada).
  */
 export function waveGain(p: Project, c: MediaClip, volume: AnimProp | undefined = c.props.volume): (local: number) => number {
-  const t = p.tracks.find((x) => x.id === c.trackId);
+  const t = mixTrackOf(p, c);
+  const own = p.tracks.find((x) => x.id === c.trackId);
   const mixDb = (t?.gainDb ?? 0) + (p.audio ?? DEFAULT_AUDIO).masterDb;
-  if (c.muted || t?.muted || (t?.gainDb ?? 0) <= GAIN_MIN_DB || (p.audio ?? DEFAULT_AUDIO).masterDb <= GAIN_MIN_DB) return () => MUTED_WAVE_GAIN;
+  if (c.muted || t?.muted || (own !== t && (own?.muted || own?.hidden)) || (t?.gainDb ?? 0) <= GAIN_MIN_DB || (p.audio ?? DEFAULT_AUDIO).masterDb <= GAIN_MIN_DB) return () => MUTED_WAVE_GAIN;
   const mix = Math.min(1, Math.pow(10, mixDb / 20));
   if (!volume?.keyframes.length) {
     const g = mix * dbToLin(volume?.value ?? 0);

@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react';
-import { type MediaItem, type Project, newId } from '../core/model';
+import { type MediaItem, type Project, isMusicClip, newId } from '../core/model';
 import type { Op } from '../core/operations';
 import { Inspector } from './Inspector';
 import { pages } from './pages';
@@ -66,7 +66,7 @@ export async function importPaths(paths: string[], opts: { timeline?: 'always' |
   return all;
 }
 
-const musicEnd = (p: Project) => Math.max(0, ...p.clips.filter((c) => c.kind === 'audio').map((c) => c.start + c.duration));
+const musicEnd = (p: Project) => Math.max(0, ...p.clips.filter((c) => isMusicClip(p, c)).map((c) => c.start + c.duration));
 
 function videoAppend(p: Project, media: MediaItem, sourceFps: unknown): { start: number; ops: Op[] } {
   const videos = p.clips.filter((clip) => clip.kind === 'video');
