@@ -64,6 +64,14 @@ const api = {
   /** Cache de render: o arquivo de cada trecho já renderizado (pelas chaves). */
   renderCacheHas: (keys: string[]): Promise<Record<string, string>> => ipcRenderer.invoke('renderCache:has', keys),
   exportFrame: (jobId: number, frame: Uint8Array): Promise<boolean> => ipcRenderer.invoke('export:frame', jobId, frame),
+  /** Quadros de um vídeo em sequência (exportação): abre um ffmpeg do instante `from` em diante, no tamanho pedido. */
+  framesOpen: (path: string, from: number, width: number, height: number): Promise<{ id: number } | { error: string }> =>
+    ipcRenderer.invoke('frames:open', { path, from, width, height }),
+  /** O quadro (YUV 4:2:0) mostrado no instante `t` do arquivo; os instantes só crescem. */
+  framesGet: (id: number, t: number): Promise<{ data: Uint8Array; pts: number } | { error: string }> => ipcRenderer.invoke('frames:get', id, t),
+  framesClose: (id: number): Promise<boolean> => ipcRenderer.invoke('frames:close', id),
+  /** Uma linha no registro das exportações (<dados do app>/exportacao.log): o tempo de cada etapa. */
+  exportLog: (line: string): Promise<boolean> => ipcRenderer.invoke('export:log', line),
   exportFinish: (jobId: number, abandon?: boolean): Promise<{ ok: boolean; outPath?: string; error?: string; warning?: string; cancelled?: boolean }> =>
     ipcRenderer.invoke('export:finish', jobId, abandon),
   exportCancel: (jobId: number) => ipcRenderer.invoke('export:cancel', jobId),

@@ -23,6 +23,7 @@ import { registerPhotos } from './photos';
 import { detectQsv } from './encoders';
 import { registerAudioCache } from './audioCache';
 import { registerProxies } from './proxies';
+import { registerFrameReaders } from './frameReader';
 import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAnalyzer';
 import { registerTracker, type TrackRequest } from './tracker';
 import { type MoveResult, moveIntoPlace } from './replace';
@@ -77,6 +78,9 @@ const proxies = registerProxies({
   getWindow: () => win,
   dir: proxiesDir,
 });
+
+// Exportação: os quadros de cada vídeo em sequência, por um ffmpeg (em vez de posicionar o <video> quadro a quadro).
+const frameReaders = registerFrameReaders({ ffmpegPath });
 
 // Forma de onda de cada vídeo (tela Áudio e faixa Áudio), tirada uma vez em segundo plano.
 const audioCache = registerAudioCache({
@@ -613,6 +617,7 @@ function abortExport(id: number, job: ExportJob): Promise<void> {
 
 /** Janela fechada, recarregada ou que caiu: nenhuma exportação fica órfã. */
 function abortAllExports(): Promise<void> {
+  frameReaders.closeAll();
   for (const m of mixes) m.cancel();
   for (const w of audioWaits) w.abort();
   return Promise.all([...jobs].map(([id, job]) => abortExport(id, job))).then(() => undefined);
@@ -846,6 +851,30 @@ ipcMain.handle('export:finish', async (_e, jobId: number, abandon?: boolean) => 
     };
   }
   return { ok: true, outPath: moved.path };
+});
+
+/**
+ * Registro das exportações em <dados do app>/exportacao.log: quanto tempo cada etapa levou (vídeos, desenho, 3D,
+ * leitura do quadro, codificação), para entender uma exportação lenta na máquina da pessoa. Guarda só o fim (~256 KB).
+ */
+ipcMain.handle('export:log', (_e, line: string) => {
+  if (typeof line !== 'string') return false;
+  try {
+    const dir = app.getPath('userData');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, 'exportacao.log');
+    let old = '';
+    try {
+      old = readFileSync(file, 'utf8');
+    } catch {
+      /* primeiro registro */
+    }
+    const text = `${old}${new Date().toISOString()} ${line.slice(0, 20_000)}\n`;
+    writeFileSync(file, text.length > 256_000 ? text.slice(text.indexOf('\n', text.length - 192_000) + 1) : text);
+    return true;
+  } catch {
+    return false;
+  }
 });
 
 ipcMain.handle('export:cancel', async (_e, jobId: number) => {
