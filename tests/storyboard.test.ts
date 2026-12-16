@@ -13,6 +13,7 @@ import {
   normalizeScenes,
   previewFresh,
   previewSig,
+  printsStep,
   readyPrompt,
   readyWarnings,
   removeScene,
@@ -279,6 +280,27 @@ describe('prints dos momentos', () => {
     expect(storyboards.propose({ title: 'TV', scenes: tv, baseRevision: rev, steps: [{ label: 'X', ops: [{ op: 'removeClip', clipId: 'nao_existe' }] }] }, 'claude')).toMatchObject({ error: 'invalid_ops' });
     expect(storyboards.propose({ title: 'TV', scenes: tv, baseRevision: rev, steps: [{ label: 'X', ops: [{ op: 'addMedia', media: {} }] }] }, 'claude')).toMatchObject({ error: 'invalid_ops' });
     expect(storyboards.propose({ title: 'TV', scenes: tv, baseRevision: rev, steps: [{ label: 'X', ops: [] }] }, 'claude')).toMatchObject({ error: 'invalid_param' });
+  });
+
+  it('prints aprovados: as etapas entram numa só, e o rascunho já começa com o vídeo inteiro dos prints', () => {
+    session.load(createProject(), null);
+    const auto = session.settings.autoApply;
+    session.updateSettings({ autoApply: false });
+    const step = printsStep(tvSteps);
+    expect(step.label).toBe('TV escura + TV ligada');
+    expect(step.ops).toEqual([...tvSteps[0].ops, ...tvSteps[1].ops]);
+    const r = session.propose({ baseRevision: session.project.revision, title: 'TV ligando', steps: [step] as never });
+    expect(r.ok).toBe(true);
+    // O que a prévia mostra logo depois de aprovar: a TV E a palavra (antes, só a TV; a palavra vinha na etapa 2).
+    expect(session.view.clips.map((c) => c.id).sort()).toEqual(['tv_corpo', 'tv_palavra']);
+    expect(session.openProposal?.steps).toHaveLength(1);
+    // Uma etapa só fica como veio; nomes compridos são cortados.
+    expect(printsStep([tvSteps[0]])).toBe(tvSteps[0]);
+    expect(printsStep(Array.from({ length: 9 }, (_, i) => ({ label: `Etapa comprida ${i}`, ops: [] }))).label).toMatch(/^.{79}…$/);
+    const text = appliedPrompt({ id: 'rot_tv', title: 'TV ligando', scenes: scenesOf(tv) }, 'prop_1', '', true);
+    expect(text).toContain('juntas numa etapa só');
+    session.cancelProposal(r.ok ? r.proposal.id : '');
+    session.updateSettings({ autoApply: auto });
   });
 
   it('com o "Roteiro antes" desligado, as etapas entram direto como proposta', () => {

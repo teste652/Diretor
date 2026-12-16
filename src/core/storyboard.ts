@@ -297,12 +297,26 @@ export function redoPrompt(sb: Pick<Storyboard, 'id' | 'scenes'>, note: string):
 }
 
 /**
- * A pessoa aprovou os prints sem mudar nada: o Diretor já montou as etapas que a IA mandou com o roteiro. A IA só
- * confere a continuidade (o que os prints não mostram) e corrige o que divergir, sem refazer.
+ * As etapas dos prints aprovados, juntas numa só: os prints mostram o vídeo com todas elas, e o rascunho mostra só a
+ * etapa da vez. Separadas, o primeiro vídeo do rascunho saía só com a primeira (sem o VHS da segunda, por exemplo).
  */
-export function appliedPrompt(sb: Pick<Storyboard, 'id' | 'title' | 'scenes'>, proposalId: string, note = ''): string {
+export function printsStep(steps: PreviewStep[]): PreviewStep {
+  if (steps.length === 1) return steps[0];
+  const label = steps.map((s) => s.label).join(' + ');
+  return {
+    label: label.length <= 80 ? label : `${label.slice(0, 79).trimEnd()}…`,
+    summary: steps.map((s) => (s.summary ? `${s.label}: ${s.summary}` : s.label)).join(' · '),
+    ops: steps.flatMap((s) => s.ops),
+  };
+}
+
+/**
+ * A pessoa aprovou os prints sem mudar nada: o Diretor já montou as etapas que a IA mandou com o roteiro (`joined`:
+ * juntas numa etapa só). A IA só confere a continuidade (o que os prints não mostram) e corrige o que divergir, sem refazer.
+ */
+export function appliedPrompt(sb: Pick<Storyboard, 'id' | 'title' | 'scenes'>, proposalId: string, note = '', joined = false): string {
   const lines = [
-    `Prints aprovados (${sb.id}): "${sb.title}", ${fmtSeconds(storyDuration(sb.scenes))}, ${sb.scenes.length} trechos. O usuário conferiu o print de cada momento e o Diretor já montou exatamente as etapas que você mandou com o roteiro (proposta ${proposalId}). Não monte de novo nem mude o que ele aprovou: confira a continuidade com render_draft e corrija só o que divergir, com appendTo="${proposalId}". Termine com uma frase curta.`,
+    `Prints aprovados (${sb.id}): "${sb.title}", ${fmtSeconds(storyDuration(sb.scenes))}, ${sb.scenes.length} trechos. O usuário conferiu o print de cada momento e o Diretor já montou exatamente as etapas que você mandou com o roteiro (proposta ${proposalId}${joined ? ', juntas numa etapa só para o rascunho já mostrar o vídeo inteiro como nos prints' : ''}). Não monte de novo nem mude o que ele aprovou: confira a continuidade com render_draft e corrija só o que divergir, com appendTo="${proposalId}". Termine com uma frase curta.`,
   ];
   if (note.trim()) lines.push(`Observação: ${note.trim()}`);
   return lines.join('\n');

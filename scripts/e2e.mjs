@@ -2087,16 +2087,19 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
     const s = window.__diretor.session;
     const p = s.proposals.at(-1);
     const labels = p?.steps.map((st) => st.label);
+    // O que a prévia mostra logo depois de aprovar (antes de aceitar): o vídeo inteiro dos prints, até a palavra da última etapa.
+    const firstView = s.view.clips.map((c) => c.id);
     while (s.openProposal && s.acceptStep()) {
-      /* rascunho: aceita as etapas, como a pessoa faria */
+      /* rascunho: aceita, como a pessoa faria */
     }
-    return { labels, ids: s.project.clips.map((c) => c.id), line: s.project.clips.find((c) => c.id === 'tv_linha')?.shape?.height };
+    return { labels, firstView, ids: s.project.clips.map((c) => c.id), line: s.project.clips.find((c) => c.id === 'tv_linha')?.shape?.height };
   });
   check(
-    'prints: Aprovar e montar aplica na hora as etapas que a pessoa viu (com o ajuste), e a IA só confere, sem montar de novo',
-    !!ap && /^Prints aprovados \(rot_/.test(ap.text) && /render_draft/.test(ap.text) && JSON.stringify(built.labels) === JSON.stringify(['TV escura', 'TV ligando', 'TV ligada']) &&
+    'prints: Aprovar e montar aplica na hora as etapas que a pessoa viu (com o ajuste), numa etapa só que já mostra o vídeo inteiro, e a IA só confere, sem montar de novo',
+    !!ap && /^Prints aprovados \(rot_/.test(ap.text) && /render_draft/.test(ap.text) && /juntas numa etapa só/.test(ap.text) &&
+      JSON.stringify(built.labels) === JSON.stringify(['TV escura + TV ligando + TV ligada']) && built.firstView.includes('tv_palavra') &&
       ['tv_corpo', 'tv_tela', 'tv_linha', 'tv_tela_acesa', 'tv_palavra'].every((id) => built.ids.includes(id)) && built.line > 10,
-    JSON.stringify({ texto: ap?.text?.slice(0, 160), built }),
+    JSON.stringify({ texto: ap?.text?.slice(0, 260), built }),
   );
   await page.waitForSelector('[data-testid=storyboard-approved]', { timeout: 10_000 });
   await ev(() => window.__diretor.playback.seek(3.8));
