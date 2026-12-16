@@ -77,6 +77,8 @@ export type Analysis = {
   analysisId: string | null;
   error: string | null;
   update: boolean;
+  /** O vídeo pediu conta (restrição de idade, Instagram) e abriu com o login deste navegador: só ele baixa com login. */
+  login?: CookieBrowser | null;
 };
 
 export type DlSettings = { dest: string; mode: DownloadMode; addToProject: boolean; cookies: CookieBrowser | null };
@@ -224,7 +226,7 @@ export async function analyze(text: string): Promise<void> {
     set({ analysis: { url, loading: false, info: null, thumb: null, analysisId: null, error: r.error, update: !!r.update } });
     return;
   }
-  set({ analysis: { url, loading: false, info: r.info, thumb: r.thumb, analysisId: r.analysisId, error: null, update: false }, res: null });
+  set({ analysis: { url, loading: false, info: r.info, thumb: r.thumb, analysisId: r.analysisId, error: null, update: false, login: r.login ?? null }, res: null });
 }
 
 export function clearAnalysis() {
@@ -259,7 +261,7 @@ export function enqueueCurrent(): string | null {
     section,
     resolutions: a.info.resolutions,
     dest: settings.dest,
-    cookies: settings.cookies,
+    cookies: a.login ?? settings.cookies,
     addToProject: settings.mode === 'video' && settings.addToProject,
     status: 'queued',
     fraction: 0,

@@ -182,7 +182,7 @@ const api = {
   downloadAnalyze: (
     url: string,
     cookies: CookieBrowser | null,
-  ): Promise<{ ok: true; info: VideoInfo; analysisId: string | null; thumb: string | null } | { error: string; update?: boolean }> =>
+  ): Promise<{ ok: true; info: VideoInfo; analysisId: string | null; thumb: string | null; login?: CookieBrowser | null } | { error: string; update?: boolean }> =>
     ipcRenderer.invoke('download:analyze', { url, cookies }),
   downloadStart: (o: {
     id: string;

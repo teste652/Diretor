@@ -200,9 +200,14 @@ function DownloadForm() {
               <div className="dl-title" data-testid="dl-title">
                 {info.title}
               </div>
-              <div className="dl-meta">{[info.uploader, info.duration ? fmtTime(info.duration) : null, siteName(info.site)].filter(Boolean).join(' · ')}</div>
+              <div className="dl-meta">{[info.uploader, info.duration ? (info.duration >= 3600 ? clockText(info.duration) : fmtTime(info.duration)) : null, siteName(info.site)].filter(Boolean).join(' · ')}</div>
               {info.fromPlaylist && <div className="dl-warn">Esse link é de uma playlist: vou baixar só o primeiro vídeo.</div>}
               {info.isLive && <div className="dl-warn">É uma transmissão ao vivo: o download só funciona direito depois que ela terminar.</div>}
+              {a?.login && (
+                <div className="dl-note-login" data-testid="dl-login-used" title="Só este vídeo usa o login; os outros continuam sem.">
+                  Esse vídeo pede conta (restrição de idade ou login): vou baixar com a conta conectada no {BROWSER_NAMES[a.login]}.
+                </div>
+              )}
             </div>
           </div>
 

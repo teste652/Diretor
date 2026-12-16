@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AGE_LOGIN_ERROR,
   analyzeArgs,
+  browserProfileDirs,
   choiceKey,
   choiceLabel,
   clockText,
@@ -9,6 +11,8 @@ import {
   friendlyError,
   humanEta,
   humanSize,
+  isAgeGate,
+  needsLogin,
   normalizeUrl,
   overallFraction,
   parseInfo,
@@ -437,5 +441,28 @@ describe('só um pedaço do vídeo', () => {
     // Pelo yt-dlp (HLS): a linha de andamento do ffmpeg.
     expect(parseLine('frame=  900 fps=0.0 q=-1.0 Lsize=    3309KiB time=00:00:30.00 bitrate= 903.5kbits/s speed= 845x')).toEqual({ type: 'fftime', time: 30, size: 3309 * 1024 });
     expect(parseLine('size=    1024kB time=01:00:00.50 bitrate=N/A')).toEqual({ type: 'fftime', time: 3600.5, size: 1024 * 1024 });
+  });
+});
+
+describe('vídeo que pede login (restrição de idade)', () => {
+  it('reconhece quando o site pede conta, e quando é a trava de idade', () => {
+    const age = 'ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users. Use --cookies-from-browser or --cookies for the authentication.';
+    const insta = 'ERROR: [Instagram] xyz: Requested content is not available, rate-limit reached or login required. Use --cookies, --cookies-from-browser, --username and --password';
+    const bot = "ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication.";
+    expect(needsLogin(age) && isAgeGate(age)).toBe(true);
+    expect(needsLogin(insta) && !isAgeGate(insta)).toBe(true);
+    expect(needsLogin(bot) && !isAgeGate(bot)).toBe(true);
+    expect(needsLogin('ERROR: [generic] Unable to download webpage: HTTP Error 404: Not Found')).toBe(false);
+    expect(needsLogin('ERROR: Private video. Sign in if you\'ve been granted access to this video')).toBe(false);
+    expect(AGE_LOGIN_ERROR).toMatch(/conta maior de idade.*Firefox/);
+  });
+
+  it('os perfis dos navegadores no Windows, com o Firefox primeiro', () => {
+    const win = browserProfileDirs('win32', { APPDATA: 'C:\\U\\AppData\\Roaming', LOCALAPPDATA: 'C:\\U\\AppData\\Local' }, 'C:\\U');
+    expect(win[0]).toEqual({ browser: 'firefox', dir: 'C:\\U\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles' });
+    expect(win.find((b) => b.browser === 'chrome')?.dir).toBe('C:\\U\\AppData\\Local\\Google\\Chrome\\User Data');
+    expect(win.find((b) => b.browser === 'edge')?.dir).toBe('C:\\U\\AppData\\Local\\Microsoft\\Edge\\User Data');
+    expect(win.map((b) => b.browser)).toEqual(['firefox', 'chrome', 'edge', 'brave', 'opera', 'vivaldi']);
+    expect(browserProfileDirs('linux', {}, '/home/b')[0]).toEqual({ browser: 'firefox', dir: '/home/b/.mozilla/firefox' });
   });
 });

@@ -131,6 +131,65 @@ export function cookieArgs(browser: CookieBrowser | null | undefined): string[] 
   return browser && (COOKIE_BROWSERS as readonly string[]).includes(browser) ? ['--cookies-from-browser', browser] : [];
 }
 
+// ---------- Vídeo que pede login (restrição de idade, Instagram) ----------
+// O Diretor não passa por cima da trava de idade: usa a conta que a pessoa já tem conectada no navegador,
+// só quando o vídeo pede (os outros continuam sem login nenhum).
+
+/** O site pediu uma conta para liberar o vídeo (idade, login, "não sou um robô"): o login do navegador resolve. */
+export function needsLogin(raw: string): boolean {
+  return /sign in to confirm your age|age.restricted|inappropriate for some users|login required|log in|requires authentication|confirm you.{0,3}re not a bot|use --cookies/i.test(raw);
+}
+
+/** A trava é de idade (o aviso fala de conta maior de idade). */
+export function isAgeGate(raw: string): boolean {
+  return /sign in to confirm your age|age.restricted|inappropriate for some users/i.test(raw);
+}
+
+export const AGE_LOGIN_ERROR =
+  'Vídeo com restrição de idade: o YouTube só libera com uma conta maior de idade conectada no navegador. Entre na sua conta do YouTube no Firefox (pode ser uma conta só para baixar) e busque de novo.';
+
+/**
+ * Onde cada navegador guarda o perfil (com os cookies) neste sistema, na ordem de tentar: o Firefox primeiro
+ * (o yt-dlp lê os cookies dele com o navegador aberto; os do Chrome e do Edge no Windows ficam presos ou
+ * criptografados pelo próprio navegador e muitas vezes não dá).
+ */
+export function browserProfileDirs(platform: NodeJS.Platform, env: Record<string, string | undefined>, home: string): Array<{ browser: CookieBrowser; dir: string }> {
+  const sep = platform === 'win32' ? '\\' : '/';
+  const j = (...p: string[]) => p.join(sep);
+  if (platform === 'win32') {
+    const roaming = env.APPDATA ?? j(home, 'AppData', 'Roaming');
+    const local = env.LOCALAPPDATA ?? j(home, 'AppData', 'Local');
+    return [
+      { browser: 'firefox', dir: j(roaming, 'Mozilla', 'Firefox', 'Profiles') },
+      { browser: 'chrome', dir: j(local, 'Google', 'Chrome', 'User Data') },
+      { browser: 'edge', dir: j(local, 'Microsoft', 'Edge', 'User Data') },
+      { browser: 'brave', dir: j(local, 'BraveSoftware', 'Brave-Browser', 'User Data') },
+      { browser: 'opera', dir: j(roaming, 'Opera Software', 'Opera Stable') },
+      { browser: 'vivaldi', dir: j(local, 'Vivaldi', 'User Data') },
+    ];
+  }
+  if (platform === 'darwin') {
+    const sup = j(home, 'Library', 'Application Support');
+    return [
+      { browser: 'firefox', dir: j(sup, 'Firefox', 'Profiles') },
+      { browser: 'chrome', dir: j(sup, 'Google', 'Chrome') },
+      { browser: 'edge', dir: j(sup, 'Microsoft Edge') },
+      { browser: 'brave', dir: j(sup, 'BraveSoftware', 'Brave-Browser') },
+      { browser: 'opera', dir: j(sup, 'com.operasoftware.Opera') },
+      { browser: 'vivaldi', dir: j(sup, 'Vivaldi') },
+    ];
+  }
+  const cfg = env.XDG_CONFIG_HOME ?? j(home, '.config');
+  return [
+    { browser: 'firefox', dir: j(home, '.mozilla', 'firefox') },
+    { browser: 'chrome', dir: j(cfg, 'google-chrome') },
+    { browser: 'edge', dir: j(cfg, 'microsoft-edge') },
+    { browser: 'brave', dir: j(cfg, 'BraveSoftware', 'Brave-Browser') },
+    { browser: 'opera', dir: j(cfg, 'opera') },
+    { browser: 'vivaldi', dir: j(cfg, 'vivaldi') },
+  ];
+}
+
 /** Analisar sem baixar: o JSON com título, duração e as qualidades que existem. */
 export function analyzeArgs(o: { url: string; jsRuntime?: string | null; cookies?: CookieBrowser | null }): string[] {
   return [...baseArgs(o), ...cookieArgs(o.cookies), '-J', '--', o.url];

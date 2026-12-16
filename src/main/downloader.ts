@@ -27,13 +27,17 @@ import { createHash, randomBytes } from 'node:crypto';
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, extname, join } from 'node:path';
 import {
+  AGE_LOGIN_ERROR,
   analyzeArgs,
+  browserProfileDirs,
   type CookieBrowser,
   COOKIE_BROWSERS,
   type DownloadMode,
   downloadArgs,
   type FfProgress,
   friendlyError,
+  isAgeGate,
+  needsLogin,
   parseInfo,
   parseLine,
   parseVersion,
@@ -48,6 +52,7 @@ import {
   sectionResolveArgs,
   sha256For,
   suggestsUpdate,
+  type VideoInfo,
   ytDlpAsset,
 } from '../core/download';
 import { type RangeProxy, startRangeProxy } from './rangeProxy';
@@ -458,11 +463,11 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
     return { ok: true, version, changed: before !== version };
   });
 
-  ipcMain.handle('download:analyze', async (_e, { url, cookies }: { url: string; cookies?: unknown }) => {
-    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return { error: 'Isso não parece um link de vídeo.' };
-    const ready = await ensureReady();
-    if ('error' in ready) return ready;
-    const r = await runYt(analyzeArgs({ url, jsRuntime: process.execPath, cookies: validCookies(cookies) }), 120_000);
+  type Analyzed = { ok: true; info: VideoInfo; json: unknown } | { error: string; update?: boolean; raw?: string };
+
+  /** Lê o link uma vez (com o login de um navegador, ou sem login). */
+  const analyzeOnce = async (url: string, cookies: CookieBrowser | null): Promise<Analyzed> => {
+    const r = await runYt(analyzeArgs({ url, jsRuntime: process.execPath, cookies }), 120_000);
     if (r.spawnError) return { error: `Não consegui abrir o baixador (${r.spawnError}). O antivírus pode ter bloqueado o yt-dlp: clique em "Atualizar o baixador".`, update: true };
     if (r.timedOut) return { error: 'O site demorou demais para responder. Tente de novo.' };
     let json: unknown = null;
@@ -474,8 +479,40 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
     const info = json ? parseInfo(json) : null;
     if (!info || r.code !== 0) {
       const error = friendlyError(r.stderr || r.stdout);
-      return { error, update: suggestsUpdate(error) };
+      return { error, update: suggestsUpdate(error), raw: r.stderr || r.stdout };
     }
+    return { ok: true, info, json };
+  };
+
+  /** Os navegadores que existem neste computador, na ordem de tentar (o Firefox primeiro). */
+  const installedBrowsers = (): CookieBrowser[] =>
+    browserProfileDirs(process.platform, process.env, app.getPath('home'))
+      .filter((b) => existsSync(b.dir))
+      .map((b) => b.browser);
+
+  ipcMain.handle('download:analyze', async (_e, { url, cookies }: { url: string; cookies?: unknown }) => {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return { error: 'Isso não parece um link de vídeo.' };
+    const ready = await ensureReady();
+    if ('error' in ready) return ready;
+    const chosen = validCookies(cookies);
+    let r = await analyzeOnce(url, chosen);
+    // Vídeo que pede conta (restrição de idade, login do Instagram): sem um navegador escolhido, tenta com o
+    // login de cada navegador do computador. Só este vídeo usa o login; os outros continuam sem.
+    let usedLogin: CookieBrowser | null = null;
+    if ('error' in r && !chosen && r.raw && needsLogin(r.raw)) {
+      const first = r;
+      for (const b of installedBrowsers()) {
+        const t = await analyzeOnce(url, b);
+        if ('ok' in t) {
+          r = t;
+          usedLogin = b;
+          break;
+        }
+      }
+      if ('error' in r && first.raw && isAgeGate(first.raw)) r = { error: AGE_LOGIN_ERROR };
+    }
+    if ('error' in r) return { error: r.error, update: r.update };
+    const { info, json } = r;
     if (!version) version = await readVersion();
     // Guarda a análise: o download usa este JSON e não lê o link de novo.
     const id = randomBytes(6).toString('hex');
@@ -489,7 +526,7 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
       /* baixa pelo link, que funciona igual */
     }
     if (saved) analyses.set(id, { file: join(dir, `${id}.json`), at: Date.now(), url });
-    return { ok: true, info, analysisId: saved ? id : null, thumb: await fetchThumb(info.thumbnail) };
+    return { ok: true, info, analysisId: saved ? id : null, thumb: await fetchThumb(info.thumbnail), login: usedLogin };
   });
 
   /**
