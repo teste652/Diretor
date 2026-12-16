@@ -134,6 +134,7 @@ import {
   readMaskPoint,
 } from './mask';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
+import { type ClipSoundFx, mergeSoundFx, soundFxErrors, soundFxName } from './audio/soundFx';
 import { type FollowTarget, followOps, trackStore } from './tracking';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, retimeKeyframes, sameGroup } from './keyframes';
 import { defaultProps, evalProp, isSpaceProp, keyframeGroups, propDef, sortedKeyframes } from './properties';
@@ -206,6 +207,8 @@ export type ClipChanges = {
   front?: boolean;
   /** Efeito de vídeo: troca o modelo, a semente ou os letreiros da câmera (camera null tira os que foram mudados). */
   effect?: { preset?: string; seed?: number; camera?: Partial<CameraFields> | null };
+  /** Vídeo e música: o efeito de som do pedaço (eco, robô...); sem preset muda só a força; null tira. */
+  soundFx?: Partial<ClipSoundFx> | null;
 };
 
 /** Mudança na forma: o quadriculado e as luzes mudam só o que vier (null tira). */
@@ -621,9 +624,9 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'behind', 'textFx', 'effect'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'behind', 'textFx', 'effect', 'soundFx'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx'];
+const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx'];
 const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'behind', 'textFx', 'effect'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'more'];
 const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode'];
@@ -1194,6 +1197,10 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         else if (m && isNum(dur) && !isFrozen(c) && inn + dur * sp > m.duration + 0.05)
           push('out_of_range', `Trecho além do arquivo (duração ${m.duration.toFixed(2)}s${sp !== 1 ? `; em ${speedLabel(sp)} cabem ${Math.max(0, (m.duration - inn) / sp).toFixed(2)}s a partir de in` : ''}).`);
         if (ch.muted !== undefined && typeof ch.muted !== 'boolean') push('invalid_param', 'muted deve ser true ou false.');
+        if (ch.soundFx !== undefined) {
+          if (isFrozen(c)) push('invalid_param', 'O quadro parado não tem som (não leva efeito de som).');
+          else for (const m of soundFxErrors(ch.soundFx, c.soundFx)) push('invalid_param', m);
+        }
         for (const k of ['fadeIn', 'fadeOut'] as const) {
           const v = ch[k];
           if (v !== undefined && (!isNum(v) || v < 0 || v > 10)) push('out_of_range', `${k} vai de 0 a 10 s.`);
@@ -1203,8 +1210,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         const fo = ch.fadeOut ?? (ch.speed !== undefined ? 0 : c.fadeOut);
         if (isNum(fi) && isNum(fo) && isNum(dur) && fi + fo > dur + EPS) push('out_of_range', 'fadeIn + fadeOut não cabem no pedaço.');
       } else {
-        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined || ch.speed !== undefined)
-          push('invalid_param', 'in, speed, muted, fadeIn e fadeOut só valem para vídeo e áudio.');
+        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined || ch.speed !== undefined || ch.soundFx !== undefined)
+          push('invalid_param', 'in, speed, muted, fadeIn, fadeOut e soundFx só valem para vídeo e áudio.');
         if ((ch.text !== undefined || ch.style !== undefined) && c.kind !== 'title' && c.kind !== 'caption') push('invalid_param', 'text e style valem só para título e legenda.');
         if (ch.text !== undefined && (!isStr(ch.text) || ch.text.length > MAX_TEXT)) push('invalid_param', `text deve ser um texto (até ${MAX_TEXT} caracteres).`);
         validateStyle(ch.style, push);
@@ -2579,6 +2586,11 @@ function applyPrimitive(p: Project, o: Op): void {
         if (s.muted !== undefined) c.muted = s.muted;
         if (s.fadeIn !== undefined) c.fadeIn = round(s.fadeIn);
         if (s.fadeOut !== undefined) c.fadeOut = round(s.fadeOut);
+        if (s.soundFx !== undefined) {
+          const fx = mergeSoundFx(c.soundFx, s.soundFx);
+          if (fx) c.soundFx = fx;
+          else delete c.soundFx;
+        }
       } else if (c.kind === 'title' || c.kind === 'caption') {
         if (s.text !== undefined) c.text = s.text;
         if (c.kind === 'caption' && s.preset !== undefined) {
@@ -2978,6 +2990,7 @@ export function describeOp(o: Op): string {
       if (o.set.shape !== undefined) return 'Editar forma';
       if (o.set.effect !== undefined) return o.set.effect.preset ? `Trocar efeito: ${effectName(o.set.effect.preset)}` : o.set.effect.camera !== undefined ? 'Letreiros da câmera' : 'Editar efeito';
       if (o.set.mask !== undefined) return o.set.mask === null ? 'Tirar a máscara' : 'Máscara';
+      if (o.set.soundFx !== undefined) return o.set.soundFx === null ? 'Tirar o efeito de som' : o.set.soundFx.preset ? `Efeito de som: ${soundFxName(o.set.soundFx.preset)}` : 'Força do efeito de som';
       if (o.set.speed !== undefined && isNum(o.set.speed)) return `Velocidade ${speedLabel(normalizeSpeed(o.set.speed))}`;
       return 'Editar clipe';
     case 'trimClip':

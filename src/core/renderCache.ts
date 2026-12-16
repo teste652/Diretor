@@ -344,6 +344,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       if (c.kind === 'video' && c.front) Object.assign(col, { fr: 1 });
       // A velocidade muda que quadro (e que som) aparece em cada instante do trecho.
       if (c.speed && c.speed !== 1) Object.assign(col, { sp: c.speed });
+      // O efeito de som muda o som do trecho.
+      if (c.soundFx) Object.assign(col, { sfx: c.soundFx });
       return { ...base, in: r6(c.in), m: m ? [m.path, r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };
     }
     // O contador (o número está nas props) e a âncora mudam o desenho do título.

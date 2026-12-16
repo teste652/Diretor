@@ -8,6 +8,7 @@ import { SAMPLE_RATE } from '../time';
 import { transitionSpans } from '../transitions';
 import { evalProp } from '../properties';
 import { sourceOf, voiceChain } from './voice';
+import { soundFxChain } from './soundFx';
 import { sourceEnd, speedOf, tempoFilter, toTimeline } from '../speed';
 
 /** Borda sem vizinho (começo ou fim de som ao lado do silêncio): rampa curtinha contra estalo. */
@@ -162,6 +163,22 @@ export function duckDbAt(env: DuckEnv, f: number): number {
 /** Volume do clipe sem nada (sem pontos e no −60): não entra no plano. */
 const silent = (ap: AnimProp | undefined) => !!ap && ap.keyframes.length === 0 && ap.value <= GAIN_MIN_DB;
 
+/**
+ * A cadeia do ffmpeg do som de um pedaço (null: o som original). A Voz recomendada vale para o som dos vídeos (a
+ * faixa Voz); o efeito de som do pedaço vem depois dela (limpa antes, e o eco não é "limpo"). Com velocidade, o som
+ * esticado vem no fim: as amostras do arquivo processado andam junto com a linha do tempo (uma por uma), começando em
+ * in / speed.
+ */
+export function clipFxChain(c: MediaClip, voiceFx: string | null): string | null {
+  return [voiceFx, soundFxChain(c.soundFx), tempoFilter(speedOf(c))].filter(Boolean).join(',') || null;
+}
+
+/** A cadeia de um pedaço no projeto (com a Voz recomendada, se ele está na faixa de vídeo). */
+export function clipFxIn(p: Project, c: MediaClip): string | null {
+  const track = p.tracks.find((t) => t.id === c.trackId);
+  return clipFxChain(c, track?.kind === 'video' ? voiceChain((p.audio ?? DEFAULT_AUDIO).voice) : null);
+}
+
 export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
   const audio = p.audio ?? DEFAULT_AUDIO;
   const master = dbToLin(audio.masterDb);
@@ -185,10 +202,8 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
     const tl0 = fr(c.start);
     const n = fr(c.start + c.duration) - tl0;
     if (n <= 0) continue;
-    // A Voz recomendada vale para o som dos vídeos (a faixa Voz). Com velocidade, o som esticado vem depois dela: as
-    // amostras do arquivo processado andam junto com a linha do tempo (uma por uma), começando em in / speed.
     const speed = speedOf(c);
-    const fx = [track.kind === 'video' ? voiceFx : null, tempoFilter(speed)].filter(Boolean).join(',') || null;
+    const fx = clipFxChain(c, track.kind === 'video' ? voiceFx : null);
     segs.push({
       clipId: c.id,
       track: track.id,

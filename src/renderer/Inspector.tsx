@@ -42,6 +42,7 @@ import { tipOnce } from './tips';
 import { ClipVolumeSlider } from './ClipVolume';
 import { cameraOf, EFFECT_PRESETS, effectPreset, effectTypeLabel, isEffectDate, isEffectTime } from '../core/effects';
 import { effectGallery } from './EffectGallery';
+import { fxSummary, soundFxGallery } from './soundFx';
 
 const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Música', title: 'Título', caption: 'Legenda', image: 'Imagem', shape: 'Forma', camera: 'Câmera', effect: 'Efeito' };
 
@@ -160,6 +161,7 @@ export function Inspector() {
             <label title="O som sai aos poucos no fim do pedaço (segundos)">Som saindo</label>
             <NumberField value={c.fadeOut} min={0} max={Math.min(10, c.duration - c.fadeIn)} step={0.1} digits={2} onCommit={(v) => set({ fadeOut: v }, 'Som saindo')} />
           </div>
+          {s.view.media.find((m) => m.id === c.mediaId)?.hasAudio && <SoundFxField clip={c} />}
         </>
       )}
       {c.kind === 'video' && (
@@ -426,6 +428,31 @@ function VideoOrder({ clip: c, project }: { clip: VideoClip; project: Project })
         </p>
       )}
     </>
+  );
+}
+
+/** Efeito de som do pedaço (eco, robô, esquilo...): o de agora e o botão que abre a galeria (com a força e o Ouvir). */
+function SoundFxField({ clip: c }: { clip: Extract<Clip, { kind: 'video' | 'audio' }> }) {
+  return (
+    <div className="field sfx-field">
+      <label title="Eco, robô, voz de esquilo, telefone, distorcido... só neste pedaço. Para só uma parte, marque o trecho na régua antes.">Efeito de som</label>
+      <div className="row">
+        <span className="hint sum" data-testid="clip-soundfx-summary">
+          {fxSummary(c.soundFx)}
+        </span>
+        <button
+          className="btn small"
+          title="Abrir os efeitos de som"
+          onClick={() => {
+            session.setSelection({ clipIds: [c.id] });
+            soundFxGallery.set(true);
+          }}
+          data-testid="clip-soundfx-open"
+        >
+          {c.soundFx ? 'Trocar' : 'Escolher'}
+        </button>
+      </div>
+    </div>
   );
 }
 
