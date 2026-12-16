@@ -3,7 +3,7 @@
 // O roteiro: a IA mostra o plano do vídeo como uma faixa de quadros, cada um do tamanho da
 // sua duração, com miniatura, tempo e descrição. A pessoa ajusta e aprova antes da montagem.
 // Depois de montado, cada trecho vira um atalho para "ajustar só este pedaço".
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   addScene,
@@ -17,6 +17,8 @@ import {
   momentTime,
   moveScene,
   previewFresh,
+  readyPrompt,
+  readyWarnings,
   redoPrompt,
   removeScene,
   SCENE_ENERGIES,
@@ -32,16 +34,20 @@ import {
   setSceneDuration,
   storyDuration,
   type Storyboard,
+  type StoryDone,
   type StoryScene,
   updateScene,
 } from '../core/storyboard';
 import { type Project, projectDuration } from '../core/model';
+import { type ExportSettings, fmtFps, outputFormat, presetFor } from '../core/exportSettings';
 import type { ProposeInput } from '../core/session';
 import { openDraftNote } from '../core/stepChange';
 import { PartViewer, type ViewerPart } from './PartViewer';
 import { isTextEntry } from './timelineLogic';
 import { AI_APP, AI_LABEL, type AiKind, chat } from './chat';
 import { renderStill } from './frameImage';
+import { getDefaultDir, queueExport, shortDir } from './ExportPage';
+import { exportQueue, useExportQueue } from './exportQueue';
 import { marks, playback, session, useMarks, useSession } from './store';
 import { renderStoryShots } from './storyboardShots';
 import { storyboards, useStoryboards } from './storyboards';
@@ -559,6 +565,9 @@ function ApprovedBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
   const range = markedRange(useMarks());
   const [collapsed, setCollapsed] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
+  // "Tudo pronto": a confirmação aberta (com a pasta onde o vídeo vai ficar).
+  const [confirm, setConfirm] = useState<{ where: string } | null>(null);
+  const q = useExportQueue();
   const owner = sb.owner ?? kind;
   const building = chat.running(owner);
   // O vídeo de verdade nos quadros só no projeto em que o roteiro foi feito.
@@ -582,7 +591,8 @@ function ApprovedBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
     const draft = openDraftNote(session.openProposal);
     const prompt = draft ? `${base}\n${draft}` : base;
     const shown = `Ajustar ${asks.length === 1 ? 'o trecho' : `${asks.length} trechos`}: ${asks.map(({ pt, sc }) => `${fmtClock(pt.start)} ${sc.note!.trim()}`).join(' · ')}`;
-    const clear = () => storyboards.update(sb.id, { scenes: sb.scenes.map((x) => (x.note ? { ...x, note: undefined } : x)) });
+    // Pediu mudança: o vídeo final de antes (se já tinha clicado em "Tudo pronto") deixa de ser o pronto.
+    const clear = () => storyboards.update(sb.id, { scenes: sb.scenes.map((x) => (x.note ? { ...x, note: undefined } : x)), done: undefined });
     if (toOutside) {
       outside.tell('message', prompt, { storyboardId: sb.id }, shown);
       return clear();
@@ -591,6 +601,37 @@ function ApprovedBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
     if (busy) return showToast(`Espere o ${AI_LABEL[owner]} terminar a resposta.`);
     if (await chat.send(owner, prompt, [], shown)) clear();
   };
+  // O vídeo final do "Tudo pronto" na fila de exportação: fazendo, pronto ou (não saiu / cancelado) de novo o botão.
+  const doneItem = sb.done ? q.items().find((x) => x.outPath === sb.done!.file) : undefined;
+  const making = doneItem?.state === 'running' || doneItem?.state === 'waiting';
+  useEffect(() => {
+    if (doneItem?.state === 'failed' || doneItem?.state === 'cancelled') storyboards.update(sb.id, { done: undefined });
+  }, [doneItem?.state, sb.id]);
+  const finished = !!sb.done && !making && doneItem?.state !== 'failed' && doneItem?.state !== 'cancelled';
+  const canFinish = live && parts.length > 0;
+  const askReady = async () => {
+    if (!canFinish) return;
+    setViewing(null);
+    const dir = exportQueue.prefs().dir || (await getDefaultDir());
+    setConfirm({ where: dir ? shortDir(dir) : '' });
+  };
+  const finish = async () => {
+    setConfirm(null);
+    // Acabou: o trecho marcado ao ver as partes sai (a caixa do chat volta a valer para o vídeo todo).
+    marks.set({ in: null, out: null });
+    const p = session.project;
+    const prefs = exportQueue.prefs();
+    // O vídeo final: o vídeo com o som, no formato do projeto e com os ajustes da tela Exportar (qualidade, pasta, volume).
+    const settings: ExportSettings = { ...prefs, content: 'both', preset: presetFor(p) };
+    const r = await queueExport({ project: p, settings, platform: prefs.platform, name: p.name || sb.title });
+    if ('error' in r) return showToast(r.error, true);
+    storyboards.update(sb.id, { done: { at: Date.now(), file: r.item.outPath } });
+    // Roteiro do Claude Desktop: ele fica sabendo que acabou (e para de esperar ajuste).
+    if (!sb.owner) outside.tell('message', readyPrompt(sb, r.item.outPath), { storyboardId: sb.id }, `Tudo pronto: ${sb.title}. Fazendo o vídeo final.`);
+    showToast('Fazendo o vídeo final. O andamento aparece aqui no roteiro e na tela Exportar.');
+  };
+  const p0 = s.project;
+  const fmt = outputFormat(p0, { ...exportQueue.prefs(), content: 'both', preset: presetFor(p0) });
   return (
     <div className="card sb-card approved" data-testid="storyboard-approved">
       <div className="row">
@@ -621,22 +662,44 @@ function ApprovedBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
             {building ? 'A IA está montando seguindo este roteiro.' : parts.length ? 'Clique num trecho para ver ele tocando e escrever o ajuste.' : 'Clique num trecho para ajustar só ele (ex.: mais energia).'}
           </p>
           {asks.length > 0 && (
-            <>
-              <ul className="sb-parts-asks" data-testid="sb-parts-asks">
-                {asks.map(({ pt, sc }) => (
-                  <li key={sc.id} title={sc.note}>
-                    ✎ {pt.title}: {sc.note}
-                  </li>
-                ))}
-              </ul>
-              <div className="card-actions">
+            <ul className="sb-parts-asks" data-testid="sb-parts-asks">
+              {asks.map(({ pt, sc }) => (
+                <li key={sc.id} title={sc.note}>
+                  ✎ {pt.title}: {sc.note}
+                </li>
+              ))}
+            </ul>
+          )}
+          {sb.done && (making || finished) && <ReadyStatus done={sb.done} />}
+          {(asks.length > 0 || (canFinish && !making)) && (
+            <div className="card-actions">
+              {asks.length > 0 && (
                 <button className="btn primary next-action" onClick={() => void adjust()} disabled={busy} title="A IA refaz só os trechos em que você escreveu um ajuste" data-testid="sb-parts-adjust">
                   Refazer {asks.length === 1 ? 'o trecho' : `os ${asks.length} trechos`} com o ajuste {Icon.next}
                 </button>
-              </div>
-            </>
+              )}
+              {canFinish && !making && (
+                <button
+                  className={`btn ${asks.length || finished ? 'small ghost' : 'primary next-action'}`}
+                  onClick={() => void askReady()}
+                  title="O vídeo está como você quer: faz o vídeo final (pergunta antes)"
+                  data-testid="sb-ready"
+                >
+                  {finished ? 'Fazer o vídeo de novo' : <>{Icon.check} Tudo pronto</>}
+                </button>
+              )}
+            </div>
           )}
         </>
+      )}
+      {confirm && (
+        <ReadyDialog
+          where={confirm.where}
+          format={`${fmt.width}×${fmt.height}, ${fmtFps(fmt.fps)} fps`}
+          warnings={readyWarnings({ notes: asks.length, draft: session.openProposal?.status === 'active' })}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void finish()}
+        />
       )}
       {viewing && (
         <PartViewer
@@ -648,9 +711,97 @@ function ApprovedBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
           note={(id) => sb.scenes.find((x) => x.id === id)?.note ?? ''}
           onNote={setNote}
           onPick={pick}
+          onDone={canFinish && !making ? () => void askReady() : undefined}
         />
       )}
     </div>
+  );
+}
+
+/** O vídeo final do "Tudo pronto": fazendo (com a porcentagem) ou pronto, com o atalho para a pasta. */
+function ReadyStatus({ done }: { done: StoryDone }) {
+  const q = useExportQueue();
+  const it = q.items().find((x) => x.outPath === done.file);
+  const name = done.file.split(/[\\/]/).pop();
+  if (it?.state === 'waiting')
+    return (
+      <p className="sb-ready-status" data-testid="sb-ready-status" data-state="waiting">
+        Tudo pronto. O vídeo final está na fila da tela Exportar…
+      </p>
+    );
+  if (it?.state === 'running')
+    return (
+      <p className="sb-ready-status" data-testid="sb-ready-status" data-state="running">
+        Tudo pronto. Fazendo o vídeo final… {Math.floor((it.frame / Math.max(1, it.total)) * 100)}%
+      </p>
+    );
+  return (
+    <p className="sb-ready-status done" data-testid="sb-ready-status" data-state="done">
+      {Icon.check} Vídeo pronto ({clock(done.at)}):{' '}
+      <button type="button" className="link" title={`Mostrar na pasta: ${done.file}`} onClick={() => void window.diretor?.showItem(done.file)}>
+        {name}
+      </button>
+    </p>
+  );
+}
+
+/** "Tem certeza? Está tudo certo?": o segundo clique do "Tudo pronto", que faz o vídeo final. */
+function ReadyDialog({ where, format, warnings, onCancel, onConfirm }: { where: string; format: string; warnings: string[]; onCancel: () => void; onConfirm: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const openedAt = useRef(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    openedAt.current = performance.now();
+    el.showModal();
+    el.querySelector<HTMLButtonElement>('[data-testid=sb-ready-ok]')?.focus();
+    return () => el.close();
+  }, []);
+  return createPortal(
+    <dialog
+      ref={ref}
+      className="ph-confirm sb-ready-dialog"
+      aria-labelledby="sb-ready-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        onCancel();
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+      // Fora da caixa fecha, mas não o segundo clique de um clique duplo no "Tudo pronto".
+      onPointerDown={(e) => e.target === e.currentTarget && performance.now() - openedAt.current > 400 && onCancel()}
+      data-testid="sb-ready-dialog"
+    >
+      <div className="ph-confirm-box">
+        <strong id="sb-ready-title" className="ph-confirm-title">
+          Tem certeza? Está tudo certo?
+        </strong>
+        <p>
+          O Diretor faz o vídeo final com o que está na linha do tempo agora ({format}){where ? ` e salva em ${where}` : ''}.
+        </p>
+        {warnings.map((w) => (
+          <p key={w} className="sb-ready-warn" data-testid="sb-ready-warn">
+            ⚠ {w}
+          </p>
+        ))}
+        <div className="ph-confirm-actions">
+          <button type="button" className="btn lg" onClick={onCancel} data-testid="sb-ready-cancel">
+            Ainda não
+          </button>
+          <button
+            type="button"
+            className="btn lg primary"
+            onClick={() => {
+              // Enter segurado ou clique duplo: a confirmação precisa de um clique de verdade, não do mesmo do botão.
+              if (performance.now() - openedAt.current > 250) onConfirm();
+            }}
+            data-testid="sb-ready-ok"
+          >
+            {Icon.check} Sim, fazer o vídeo
+          </button>
+        </div>
+      </div>
+    </dialog>,
+    document.body,
   );
 }
 

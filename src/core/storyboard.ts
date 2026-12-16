@@ -85,6 +85,14 @@ export interface Storyboard {
   preview?: StoryPreview;
   /** Roteiro do Claude de fora: o ajuste (ou o pedido de outro roteiro) já foi mandado a ele, e é a mensagem `eventId` da caixa dele. */
   sent?: { what: 'adjust' | 'redo'; at: number; eventId: number };
+  /** A pessoa clicou em "Tudo pronto" e confirmou: o vídeo final foi para a fila de exportação. */
+  done?: StoryDone;
+}
+
+/** O "Tudo pronto" do roteiro montado: quando a pessoa confirmou e o arquivo do vídeo final. */
+export interface StoryDone {
+  at: number;
+  file: string;
 }
 
 /** Prints por roteiro: mais que isso, os trechos seguintes ficam com a miniatura comum. */
@@ -298,6 +306,23 @@ export function appliedPrompt(sb: Pick<Storyboard, 'id' | 'title' | 'scenes'>, p
   ];
   if (note.trim()) lines.push(`Observação: ${note.trim()}`);
   return lines.join('\n');
+}
+
+/**
+ * O que fica de fora do vídeo final se a pessoa confirmar o "Tudo pronto" agora: ajustes escritos nos trechos que a
+ * IA ainda não fez, e um rascunho esperando Aceitar ou Descartar (a exportação usa só o que já foi aceito).
+ */
+export function readyWarnings(o: { notes: number; draft: boolean }): string[] {
+  const out: string[] = [];
+  if (o.notes === 1) out.push('Você escreveu um ajuste num trecho e ele ainda não foi feito: fica de fora do vídeo.');
+  else if (o.notes > 1) out.push(`Você escreveu ajustes em ${o.notes} trechos e eles ainda não foram feitos: ficam de fora do vídeo.`);
+  if (o.draft) out.push('Tem um rascunho esperando Aceitar ou Descartar: ele não entra no vídeo.');
+  return out;
+}
+
+/** O aviso ao Claude de fora quando a pessoa confirma o "Tudo pronto": o vídeo está como ela quer. */
+export function readyPrompt(sb: Pick<Storyboard, 'id' | 'title'>, file: string): string {
+  return `Tudo pronto (${sb.id}): o usuário confirmou no Diretor que o vídeo "${sb.title}" está do jeito que ele quer, e o Diretor está fazendo o vídeo final (${file}). Não mude o projeto sem um pedido novo dele. Se responder, uma frase curta basta.`;
 }
 
 /** A pessoa pediu ajuste em um ou mais prints: a IA refaz o roteiro com prints, mudando só esses momentos. */

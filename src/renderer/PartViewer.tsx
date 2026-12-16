@@ -70,6 +70,7 @@ export function PartViewer({
   placeholder,
   onPick,
   label,
+  onDone,
 }: {
   parts: ViewerPart[];
   id: string;
@@ -81,6 +82,8 @@ export function PartViewer({
   onPick: (id: string | null) => void;
   /** "Parte" ou "Trecho", para quem lê a tela. */
   label: string;
+  /** Roteiro montado: o "Tudo pronto" também fica aqui, para quem confere trecho por trecho e chega ao fim. */
+  onDone?: () => void;
 }) {
   const i = Math.max(0, parts.findIndex((p) => p.id === id));
   const part = parts[i];
@@ -184,6 +187,11 @@ export function PartViewer({
           <button className="btn ghost small" onClick={() => onPick(null)} data-testid="part-close">
             Fechar
           </button>
+          {onDone && (
+            <button className="btn primary small" onClick={onDone} title="O vídeo está como você quer: faz o vídeo final (pergunta antes)" data-testid="part-done">
+              {Icon.check} Tudo pronto
+            </button>
+          )}
         </figcaption>
         <input
           ref={noteRef}
