@@ -17,6 +17,7 @@ import {
   momentTime,
   moveScene,
   previewFresh,
+  printsStep,
   readyPrompt,
   readyWarnings,
   redoPrompt,
@@ -421,12 +422,17 @@ function PendingBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
     if (preview && fresh && !asks.length) {
       // A hora da aprovação vem antes da montagem: o guia do chat conta as etapas aplicadas a partir dela.
       const approvedAt = Date.now();
-      const r = session.propose({ baseRevision: preview.baseRevision, title: sb.title, summary: sb.summary ?? '', steps: preview.steps as unknown as ProposeInput['steps'] });
+      const base = { baseRevision: preview.baseRevision, title: sb.title, summary: sb.summary ?? '' };
+      // Numa etapa só: o rascunho já começa com o vídeo inteiro que a pessoa aprovou nos prints.
+      const joined = preview.steps.length > 1;
+      let r = session.propose({ ...base, steps: [printsStep(preview.steps)] as unknown as ProposeInput['steps'] });
+      // Raro: juntas, as operações não valem (uma etapa contava com a limpeza que o Diretor faz ao fim de cada uma).
+      if (!r.ok && r.code === 'invalid_ops' && joined) r = session.propose({ ...base, steps: preview.steps as unknown as ProposeInput['steps'] });
       if (r.ok) {
         if (owner) chat.markProposal(r.proposal.id, owner);
         // As etapas já viraram proposta: não precisam mais ficar guardadas (os prints ficam, como miniatura).
         storyboards.update(sb.id, { status: 'approved', approvedAt, scenes, preview: undefined });
-        const msg = appliedPrompt(final, r.proposal.id, note);
+        const msg = appliedPrompt(final, r.proposal.id, note, joined && r.proposal.steps.length === 1);
         const shown = `Prints aprovados: ${sb.title} (${scenes.length} momentos). Pode conferir.`;
         // Roteiro do Claude de fora: ele recebe o aviso pela caixa dele (sem copiar e colar).
         if (!owner) {
