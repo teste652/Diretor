@@ -4646,6 +4646,60 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
+// ---------- Câmera atravessando (botão Efeitos → Atravessar) ----------
+// Fundo de grid, o título principal escolhido e um letreiro em cima: um clique faz a câmera atravessar o trecho do
+// título. O primeiro quadro fica igual; no meio, tudo já cresceu; Ctrl+Z tira tudo de uma vez.
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch([
+    ...s.project.clips.map((c) => ({ op: 'removeClip', clipId: c.id })),
+    { op: 'addBackground', background: 'grid-neon', at: 0, duration: 3, id: 'passBg' },
+    { op: 'addClip', clip: { kind: 'title', id: 'passMain', text: 'NOVA ERA', start: 0, duration: 3 } },
+    { op: 'addClip', clip: { kind: 'title', id: 'passTop', text: 'REC', start: 0, duration: 3 } },
+    { op: 'setProperty', clipId: 'passTop', prop: 'y', value: -120 },
+  ]);
+  s.setSelection({ clipIds: ['passMain'] });
+});
+const passFlat0 = await fxSample(0);
+const passFlat15 = await fxSample(1.5);
+await page.click('[data-testid=add-effect]');
+await page.waitForSelector('[data-testid=effect-gallery]');
+await page.click('[data-testid=fx-tab-pass]');
+await page.waitForSelector('[data-testid=fx-camera-pass]');
+const passHint = (await page.textContent('[data-testid=effect-gallery] .hint'))?.trim();
+const passTilesA = await fxTiles();
+await page.waitForTimeout(500);
+const passTilesB = await fxTiles();
+await shot('camera-atravessando-1-galeria');
+await page.click('[data-testid=fx-camera-pass]');
+const passAdded = await ev(() => {
+  const s = window.__diretor.session;
+  const cam = s.project.clips.find((c) => c.kind === 'camera');
+  return {
+    cam: cam && { start: cam.start, duration: cam.duration, name: cam.name, sel: s.selection.clipIds[0] === cam.id, z: cam.props.z?.keyframes.length },
+    threeD: s.project.clips.filter((c) => c.threeD).map((c) => c.id).sort(),
+    label: s.past.at(-1)?.label,
+    open: !!document.querySelector('[data-testid=effect-gallery]'),
+  };
+});
+const passOn0 = await fxSample(0);
+const passOn15 = await fxSample(1.5);
+await shot('camera-atravessando-2-editor');
+check(
+  'câmera atravessando: aba Atravessar tocando; um clique no título escolhido põe a câmera no trecho dele, as camadas no 3D, e o primeiro quadro não muda',
+  passHint === 'A câmera atravessa o clipe escolhido.' && passTilesA.length === 1 && passTilesA[0] > 0 && passTilesA[0] !== passTilesB[0] &&
+    passAdded.cam?.start === 0 && passAdded.cam.duration === 3 && passAdded.cam.name === 'Câmera atravessando' && passAdded.cam.sel && passAdded.cam.z === 2 &&
+    passAdded.threeD.join() === 'passBg,passMain,passTop' && passAdded.label === 'Câmera atravessando' && !passAdded.open &&
+    meanDiff(passOn0, passFlat0) < 1.5 && meanDiff(passOn15, passFlat15) > 4,
+  JSON.stringify({ passHint, passTilesA, passTilesB, passAdded, d0: meanDiff(passOn0, passFlat0).toFixed(2), d15: meanDiff(passOn15, passFlat15).toFixed(2) }),
+);
+await ev(() => window.__diretor.session.undo());
+const passUndone = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'camera' || c.threeD).length);
+check('câmera atravessando: Ctrl+Z tira a câmera e o 3D de uma vez', passUndone === 0, String(passUndone));
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
 // ---------- A IA confere o vídeo quadro a quadro (render de rascunho) ----------
 // O caso da Televisão: duas imagens da "mesma" TV geradas separadas (a moldura e a tela mudam), uma depois da outra,
 // e dois títulos seguidos com um buraco de um quadro. Antes de pedir o aceite, o render_draft renderiza o rascunho

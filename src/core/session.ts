@@ -274,6 +274,7 @@ const usesTimelineTime = (ops: Op[]) =>
       (o?.op === 'addTemplate' && o.at !== undefined) ||
       (o?.op === 'addBackground' && o.at !== undefined) ||
       (o?.op === 'addEffect' && o.at !== undefined) ||
+      (o?.op === 'cameraPass' && o.at !== undefined) ||
       (o?.op === 'addClip' && o.clip?.start !== undefined) ||
       (o?.op === 'updateClip' && o.set?.start !== undefined),
   );

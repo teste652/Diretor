@@ -75,6 +75,7 @@ import {
   type ShapePattern,
 } from './model';
 import { type AddBackgroundSpec, BACKGROUND_IDS, backgroundDef, backgroundOps } from './backgrounds';
+import { CAMERA_PASS_LABEL, CAMERA_PASS_MAX, CAMERA_PASS_MIN, type CameraPassSpec, cameraPassLayers, cameraPassOps, canLeadCameraPass } from './cameraPass';
 import { type AddEffectSpec, type CameraFields, EFFECT_PRESET_IDS, effectDurationAt, effectName, effectPreset, effectSpecFor, type EffectSpec, isEffectDate, isEffectPreset, isEffectTime, normalizeCamera } from './effects';
 import {
   FX_AMOUNT_MAX,
@@ -570,6 +571,12 @@ export type Op =
    */
   | ({ op: 'addEffect' } & AddEffectSpec)
   /**
+   * Câmera atravessando (src/core/cameraPass.ts): a câmera anda para dentro da cena e atravessa as camadas do trecho
+   * (o do meio só cresce; o de cima sai por cima, o de baixo por baixo), passando pelo ponto (x, y). As camadas ganham
+   * 3D e profundidade pela ordem, sem mudar o primeiro quadro. Vira updateClip/setProperty/addClip/setKeyframe comuns.
+   */
+  | ({ op: 'cameraPass' } & CameraPassSpec)
+  /**
    * Macro dos efeitos de texto (src/core/textFx.ts): põe o efeito no lugar dele (entrada, o tempo todo, saída ou
    * estilo) de um título ou legenda. `effect` null tira o efeito do lugar `slot` (sem slot: tira todos). Vira uma
    * updateClip com textFx.
@@ -680,6 +687,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addTemplate: ['template', 'at', 'id', 'text', 'text2', 'from', 'to', 'decimals', 'accent', 'duration', 'vertical'],
   addBackground: ['background', 'at', 'duration', 'id', 'colors'],
   addEffect: ['effect', 'at', 'duration', 'id', 'amount', 'camera', 'seed'],
+  cameraPass: ['clipId', 'at', 'duration', 'x', 'y', 'id'],
   textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'curve', 'group'],
 };
@@ -1787,6 +1795,30 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       break;
     }
+    case 'cameraPass': {
+      const main = o.clipId !== undefined ? need(o.clipId) : undefined;
+      if (o.clipId !== undefined && !main) break;
+      if (main && !canLeadCameraPass(main)) push('invalid_param', 'clipId: a camada principal deve ser um vídeo, título, imagem ou forma.');
+      if (o.at !== undefined && (!isNum(o.at) || o.at < 0)) push('out_of_range', 'at deve ser um número ≥ 0 (segundos da linha do tempo).');
+      if (o.duration !== undefined && (!isNum(o.duration) || o.duration < CAMERA_PASS_MIN || o.duration > CAMERA_PASS_MAX))
+        push('out_of_range', `duration (o tempo até atravessar) vai de ${CAMERA_PASS_MIN} a ${CAMERA_PASS_MAX} s.`);
+      for (const k of ['x', 'y'] as const) if (o[k] !== undefined && (!isNum(o[k]) || Math.abs(o[k]) > 20000)) push('out_of_range', `${k} (por onde a câmera passa) vai de −20000 a 20000 px.`);
+      if (o.id !== undefined) {
+        if (!isStr(o.id) || !o.id.trim() || o.id.length > 100) push('invalid_param', 'id deve ser um texto.');
+        else if (findClip(p, o.id)) push('invalid_param', `Já existe um clipe "${o.id}".`);
+      }
+      if (e.length) break;
+      if (!cameraPassLayers(p, o).length)
+        push('invalid_param', 'Nenhuma camada para a câmera atravessar nesse trecho: ela atravessa vídeo, título, imagem e forma que aparecem no trecho e acabam até o fim dele (o que continua depois fica como está).');
+      if (e.length) break;
+      try {
+        applyOps(p, cameraPassOps(p, o));
+      } catch (x) {
+        if (x instanceof OpValidationError) for (const er of x.errors) push(er.code, er.message);
+        else push('invalid_param', x instanceof Error ? x.message : String(x));
+      }
+      break;
+    }
     case 'textEffect': {
       const c = need(o.clipId);
       if (!c) break;
@@ -2050,6 +2082,7 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'addTemplate') return applyOps(p, templateOps(p, o)).applied;
   if (o.op === 'addBackground') return applyOps(p, backgroundOps(p, o)).applied;
   if (o.op === 'addEffect') return applyOps(p, effectOps(p, o)).applied;
+  if (o.op === 'cameraPass') return applyOps(p, cameraPassOps(p, o)).applied;
   if (o.op === 'textEffect') {
     if (o.effect === null) return [{ op: 'updateClip', clipId: o.clipId, set: { textFx: o.slot ? { [o.slot]: null } : null } }];
     const slot = slotOf(o.effect)!;
@@ -3017,6 +3050,7 @@ export function touchedClipIds(ops: Op[]): string[] {
     if (o.op === 'setColor' && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
     if (o.op === 'styleCaptions' && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
     if (o.op === 'addEffect' && isStr(o.id)) ids.add(o.id);
+    if (o.op === 'cameraPass' && isStr(o.id)) ids.add(o.id);
   }
   return [...ids];
 }
@@ -3121,6 +3155,8 @@ export function describeOp(o: Op): string {
       return `Fundo: ${backgroundDef(o.background)?.label ?? o.background}`;
     case 'addEffect':
       return effectName(o.effect);
+    case 'cameraPass':
+      return CAMERA_PASS_LABEL;
     case 'textEffect':
       return o.effect === null ? 'Tirar efeito de texto' : `Efeito de texto: ${textEffect(o.effect)?.label ?? o.effect}`;
     case 'renameProject':

@@ -695,7 +695,7 @@ export function Timeline() {
           {Icon.grid} Fundo
         </button>
         <BackgroundGallery anchor={bgBtn} />
-        <button ref={fxBtn} className={`btn ${fxOpen ? 'on' : ''}`} title="Efeitos de vídeo: VHS, anos 80, glitch, hacker, filme antigo e câmera" onClick={() => effectGallery.toggle()} data-testid="add-effect">
+        <button ref={fxBtn} className={`btn ${fxOpen ? 'on' : ''}`} title="Efeitos de vídeo: VHS, anos 80, glitch, hacker, filme antigo, câmera e câmera atravessando" onClick={() => effectGallery.toggle()} data-testid="add-effect">
           {Icon.fx} Efeitos
         </button>
         <EffectGallery anchor={fxBtn} />
