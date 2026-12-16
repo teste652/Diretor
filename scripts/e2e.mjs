@@ -3523,6 +3523,29 @@ check(
   JSON.stringify({ ...eng, under0 }),
 );
 
+// Na tela Áudio a prévia fica escondida e não desenha (nem tocando, nem clicando na onda); e o som é agendado com folga:
+// com a janela presa por 0,6 s (um quadro muito pesado, como dezenas de camadas 3D), ele não pula (com 300 ms, pulava).
+await ev(() => window.__diretor.playback.seek(0.5));
+await page.waitForTimeout(300);
+const held0 = await ev(() => ({ under: window.__diretor.previewState.engine.underruns, draws: window.__diretor.previewState.draws }));
+await ev(() => window.__diretor.playback.set({ playing: true }));
+await page.waitForTimeout(400);
+await ev(() => {
+  const t = performance.now();
+  while (performance.now() - t < 600);
+});
+await page.waitForTimeout(500);
+const held = await ev(() => ({ audio: window.__diretor.previewState.audio, t: window.__diretor.playback.get().time, under: window.__diretor.previewState.engine.underruns, draws: window.__diretor.previewState.draws, page: window.__diretor.pages.get() }));
+await ev(() => window.__diretor.playback.set({ playing: false }));
+await ev(() => window.__diretor.playback.seek(1));
+await page.waitForTimeout(300);
+const heldDraws = await ev(() => window.__diretor.previewState.draws);
+check(
+  'tela Áudio tocando: a prévia escondida não desenha, e com a janela presa por 0,6 s o som não pula',
+  held.page === 'audio' && held.audio === 'motor' && held.t > 1.2 && held.under === held0.under && held.draws === held0.draws && heldDraws === held0.draws,
+  JSON.stringify({ ...held, under0: held0.under, draws0: held0.draws, drawsParado: heldDraws }),
+);
+
 // Voz recomendada: um clique liga a cadeia; o som de cada vídeo é processado em segundo plano e a prévia passa a tocá-lo.
 await page.click('[data-testid=voice-toggle]');
 const voiceOn = await ev(() => window.__diretor.session.project.audio.voice.on);
