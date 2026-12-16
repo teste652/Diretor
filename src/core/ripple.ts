@@ -3,7 +3,7 @@
 // devem ser aplicadas, e nunca altera o projeto. De operations.ts vêm só tipos:
 // é operations.ts que usa este módulo na expansão.
 
-import { type Clip, type Project, type VideoClip, newId } from './model';
+import { type Clip, type Project, type VideoClip, isVoiceAudio, newId } from './model';
 import type { Op, TrimEdge } from './operations';
 import { EPS, MIN_DURATION, SAME_T, round } from './time';
 
@@ -131,7 +131,9 @@ export function planRemoveRanges(p: Project, ranges: TimeRange[], opts: RippleOp
       kept.push({ id: c.id, start: s, first: s });
       continue;
     }
-    if (c.kind === 'video') {
+    // O vídeo e o áudio separado de um vídeo (faixa Áudio) perdem o pedaço como o vídeo: a fala continua junto da imagem.
+    if (c.kind === 'video' || isVoiceAudio(p, c)) {
+      const prefix = c.kind === 'video' ? 'vid' : 'aud';
       // Da direita para a esquerda: o id original continua sendo o pedaço mais à esquerda.
       // Um pedaço a tirar menor que o mínimo nunca é criado (o splitClip o recusaria):
       // o vizinho que fica é aparado (trimClip sem ripple; os keyframes seguem o aparar).
@@ -151,7 +153,7 @@ export function planRemoveRanges(p: Project, ranges: TimeRange[], opts: RippleOp
             ops.push({ op: 'trimClip', clipId: c.id, edge: 'start', delta: round(b - s), ripple: false });
             first = b;
           } else {
-            const y = newId('vid');
+            const y = newId(prefix);
             ops.push({ op: 'splitClip', clipId: c.id, at: b, newId: y }, { op: 'removeClip', clipId: c.id });
             kept.push({ id: y, start: b, first: b });
             first = null;
@@ -161,15 +163,15 @@ export function planRemoveRanges(p: Project, ranges: TimeRange[], opts: RippleOp
         if (b >= fim) {
           if (short(fim - a)) ops.push({ op: 'trimClip', clipId: c.id, edge: 'end', delta: -round(fim - a), ripple: false });
           else {
-            const x = newId('vid');
+            const x = newId(prefix);
             ops.push({ op: 'splitClip', clipId: c.id, at: a, newId: x }, { op: 'removeClip', clipId: x });
           }
         } else {
-          const y = newId('vid');
+          const y = newId(prefix);
           ops.push({ op: 'splitClip', clipId: c.id, at: b, newId: y });
           if (short(b - a)) ops.push({ op: 'trimClip', clipId: c.id, edge: 'end', delta: -round(b - a), ripple: false });
           else {
-            const x = newId('vid');
+            const x = newId(prefix);
             ops.push({ op: 'splitClip', clipId: c.id, at: a, newId: x }, { op: 'removeClip', clipId: x });
           }
           kept.push({ id: y, start: b, first: b });
@@ -227,6 +229,9 @@ export function trimRipple(p: Project, c: VideoClip, edge: TrimEdge, delta: numb
 export function planInsert(p: Project, at: number, d: number, split: 'all' | string[] = 'all'): { at: number; ops: Op[] } {
   let t = round(Math.max(0, at));
   const vids = p.clips.filter((c): c is VideoClip => c.kind === 'video' && (split === 'all' || split.includes(c.id)));
+  // O áudio separado de um vídeo dividido também abre o espaço (o do mesmo arquivo, quando só alguns vídeos dividem).
+  const splitMedia = new Set(vids.map((c) => c.mediaId));
+  const voice = p.clips.filter((c) => isVoiceAudio(p, c) && (split === 'all' || splitMedia.has(c.mediaId)));
   for (const c of vids) {
     const [s, e] = bounds(c);
     if (t <= s + EPS || t >= e - EPS) continue;
@@ -242,7 +247,19 @@ export function planInsert(p: Project, at: number, d: number, split: 'all' | str
     ops.push({ op: 'splitClip', clipId: c.id, at: t, newId: y });
     moved.push(y);
   }
-  for (const c of p.clips) if (c.start >= t - SAME_T) moved.push(c.id);
+  for (const c of voice) {
+    const [s, e] = bounds(c);
+    if (t <= s + EPS || t >= e - EPS) continue;
+    // Com sobra curta demais de um lado, o áudio não divide: quase todo depois do ponto, ele anda inteiro.
+    if (short(t - s)) moved.push(c.id);
+    else if (!short(e - t)) {
+      const y = newId('aud');
+      ops.push({ op: 'splitClip', clipId: c.id, at: t, newId: y });
+      moved.push(y);
+    }
+  }
+  const already = new Set(moved);
+  for (const c of p.clips) if (c.start >= t - SAME_T && !already.has(c.id)) moved.push(c.id);
   if (moved.length && d > EPS) ops.push({ op: 'shiftClips', clipIds: moved, delta: round(d) });
   return { at: t, ops };
 }

@@ -3889,7 +3889,7 @@ await page.keyboard.press('Control+z');
 await page.waitForTimeout(150);
 const edUndo = await volOf(volClipId);
 check(
-  'Propriedades (tela Editar): a barrinha de Volume do pedaço encolhe a onda da faixa Áudio já durante o arraste, grava ao soltar (−20 dB) e Ctrl+Z volta num passo só; o Volume saiu da Animação à mão',
+  'Propriedades (tela Editar): a barrinha de Volume do pedaço encolhe a onda do som dentro do clipe já durante o arraste, grava ao soltar (−20 dB) e Ctrl+Z volta num passo só; o Volume saiu da Animação à mão',
   edOk && noVolumeInAnim && edVal0 === '0,0 dB' && edValLive === '−20,0 dB' && edStoredLive.value === 0 && edInk0 > 0.05 && edInkLive >= 0 && edInkLive < edInk0 * 0.5 && Math.abs(edStored.value + 20) < 0.01 && edInkUp < edInk0 * 0.5 && edUndo.value === 0,
   JSON.stringify({ barrinha: edOk, foraDaAnimacao: noVolumeInAnim, valores: [edVal0, edValLive], onda: [edInk0.toFixed(3), edInkLive.toFixed(3), edInkUp.toFixed(3)], gravado: [edStoredLive.value, edStored.value, edUndo.value] }),
 );
@@ -3931,6 +3931,99 @@ check(
     midAfterDbl === 0 &&
     (await edVal()) === '0,0 dB',
   JSON.stringify({ dois: kfTwo, meio: midVal, pontoNoMeio: midHas, tres: kfThree, duplo: midAfterDbl }),
+);
+
+// ---------- Separar áudio (botão direito no vídeo) ----------
+// O som do vídeo fica dentro do clipe; Separar áudio cria a faixa Áudio com o som dele, que se edita sozinho.
+await ev((p) => window.__diretor.session.load(p, null), audioProjectBefore);
+await page.waitForTimeout(200);
+const detVid = await ev(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video').id);
+await page.click(`.lane[data-lane=video] [data-clip="${detVid}"]`, { button: 'right', position: { x: 30, y: 10 } });
+const menuDetach = await page
+  .waitForSelector('[data-testid=clip-menu-detach]', { timeout: 5000 })
+  .then(() => true)
+  .catch(() => false);
+if (menuDetach) await page.click('[data-testid=clip-menu-detach]');
+const voiceLaneOk = await page
+  .waitForSelector('.lane[data-lane=voice] .clip.voice-audio', { timeout: 5000 })
+  .then(() => true)
+  .catch(() => false);
+const det = await ev((id) => {
+  const d = window.__diretor;
+  const p = d.session.project;
+  const v = p.clips.find((c) => c.id === id);
+  const a = p.clips.find((c) => c.kind === 'audio' && p.tracks.find((t) => t.id === c.trackId)?.kind === 'voice');
+  return { muted: v.muted, detached: v.detachedAudio === true, audio: a ? [a.start === v.start, a.duration === v.duration, a.in === v.in, a.mediaId === v.mediaId] : null, sel: d.session.selection.clipIds, audioId: a?.id };
+}, detVid);
+const voiceWaveOk = await page
+  .waitForSelector('.lane[data-lane=voice] [data-testid=voice-audio-wave] canvas', { timeout: 30_000 })
+  .then(() => true)
+  .catch(() => false);
+// A faixa nova aparece inteira (a linha do tempo rola até ela, em vez de ela ficar escondida embaixo).
+const voiceInView = await page
+  .waitForFunction(
+    () => {
+      const l = document.querySelector('.lane[data-lane=voice]')?.getBoundingClientRect();
+      const b = document.querySelector('.tl-body')?.getBoundingClientRect();
+      return !!l && !!b && l.top >= b.top - 1 && l.bottom <= b.bottom + 1;
+    },
+    null,
+    { timeout: 3000 },
+  )
+  .then(() => true)
+  .catch(() => false);
+await shot('separar-audio-1-faixa-audio');
+check(
+  'Separar áudio (botão direito no vídeo): o som vira um clipe escolhido na faixa Áudio, à vista, com a onda e o mesmo trecho; o vídeo fica mudo',
+  menuDetach && voiceLaneOk && voiceWaveOk && voiceInView && det.muted && det.detached && det.audio?.every(Boolean) && det.sel[0] === det.audioId,
+  JSON.stringify({ menu: menuDetach, faixa: voiceLaneOk, onda: voiceWaveOk, aVista: voiceInView, ...det }),
+);
+await ev(() => window.__diretor.session.undo());
+const voiceLaneGone = await page
+  .waitForFunction(() => !document.querySelector('.lane[data-lane=voice]'), null, { timeout: 5000 })
+  .then(() => true)
+  .catch(() => false);
+const unmutedBack = await ev((id) => !window.__diretor.session.project.clips.find((c) => c.id === id).muted, detVid);
+check('Ctrl+Z junta o som de volta no vídeo (a faixa Áudio some)', voiceLaneGone && unmutedBack, JSON.stringify({ voiceLaneGone, unmutedBack }));
+
+// Um som novo por cima da música (um vídeo cujo som ainda não foi preparado): a música continua tocando pelo motor
+// de áudio, e o vídeo novo toca o próprio som até o motor assumir. Antes, a prévia inteira passava para o som dos
+// vídeos e a música parava.
+const freshMp4 = join(out, 'som novo por cima.mp4');
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', freshMp4]);
+await ev((p) => window.__diretor.session.load(p, null), audioProjectBefore);
+await ev((f) => window.__diretor.importPaths([f]), musicMp3);
+const overMusicId = await ev(() => window.__diretor.session.project.clips.find((c) => c.kind === 'audio')?.id);
+await page
+  .waitForFunction(() => window.__diretor.previewState.engine.ready(window.__diretor.session.view), null, { timeout: 60_000, polling: 200 })
+  .catch(() => {});
+await ev((f) => window.__diretor.importPaths([f]), freshMp4);
+const fresh = await ev(() => {
+  const c = window.__diretor.session.project.clips.filter((x) => x.kind === 'video').at(-1);
+  return { id: c.id, start: c.start };
+});
+await ev((t) => {
+  const d = window.__diretor;
+  d.playback.seek(t);
+  d.playback.set({ playing: true });
+}, fresh.start + 0.1);
+const overState = () =>
+  ev(
+    (ids) => {
+      const d = window.__diretor;
+      return { audio: d.previewState.audio, music: d.previewState.engine.covers(ids.music), video: d.previewState.engine.covers(ids.video), chunks: d.previewState.engine.chunks };
+    },
+    { music: overMusicId, video: fresh.id },
+  );
+await page.waitForTimeout(400);
+const over0 = await overState();
+await page.waitForTimeout(1200);
+const over1 = await overState();
+await ev(() => window.__diretor.playback.set({ playing: false }));
+check(
+  'som novo por cima da música: a música continua no motor de áudio (não para) e os dois tocam juntos',
+  !!overMusicId && over0.audio === 'motor' && over0.music === true && over1.audio === 'motor' && over1.music === true && over1.chunks > over0.chunks,
+  JSON.stringify({ over0, over1 }),
 );
 await ev((p) => window.__diretor.session.load(p, null), audioProjectBefore);
 await page.waitForTimeout(200);
@@ -6059,10 +6152,15 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   await page.waitForTimeout(60);
   const capTexts = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'caption').sort((a, b) => a.start - b.start).map((c) => c.text));
   check('Ctrl+D numa legenda parte também o texto', JSON.stringify(capTexts) === JSON.stringify(['um dois', 'tres quatro']), JSON.stringify(capTexts));
-  // O som aparece só na faixa Áudio: a faixa Legendas não repete a onda atrás das legendas.
-  const audioWave = await page.waitForSelector('.lane[data-lane=wave] [data-testid=audio-wave] canvas', { timeout: 10_000 }).then(() => true).catch(() => false);
+  // O som do vídeo aparece dentro do próprio clipe (sem faixa de áudio a mais por vídeo); a faixa Legendas não repete a onda.
+  const audioWave = await page.waitForSelector('.lane[data-lane=video] .clip.video [data-testid=audio-wave] canvas', { timeout: 10_000 }).then(() => true).catch(() => false);
   const capLaneCanvas = await ev(() => document.querySelectorAll('.lane[data-lane=captions] canvas').length);
-  check('o som aparece só na faixa Áudio, sem a onda repetida na faixa Legendas', audioWave && capLaneCanvas === 0, `onda no Áudio ${audioWave}, desenhos na faixa Legendas ${capLaneCanvas}`);
+  const noVoiceLane = await ev(() => !document.querySelector('.lane[data-lane=voice]') && !document.querySelector('.lane[data-lane=wave]'));
+  check(
+    'o som do vídeo aparece dentro do clipe (sem faixa Áudio a mais antes de separar), sem a onda repetida na faixa Legendas',
+    audioWave && capLaneCanvas === 0 && noVoiceLane,
+    `onda no clipe ${audioWave}, desenhos na faixa Legendas ${capLaneCanvas}, sem faixa extra ${noVoiceLane}`,
+  );
 
   // Exportar só o trecho marcado: a chave aparece com as marcas e a duração estimada vira a do trecho.
   await ev(() => {

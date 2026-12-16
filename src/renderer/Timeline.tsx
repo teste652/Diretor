@@ -1,5 +1,6 @@
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { type Clip, type Project, type Track, type MediaClip, type MediaItem, clipLabel, in3D, isMediaClip, isProjectFps, newId, projectDuration } from '../core/model';
+import { type Clip, type Project, type Track, type MediaClip, type MediaItem, type VideoClip, clipLabel, in3D, isMediaClip, isProjectFps, isSoundTrack, newId, projectDuration } from '../core/model';
+import { mixTrackOf } from '../core/audio/plan';
 import { splitCaptionText, tallCaptionY } from '../core/captions';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
 import { keyframeAt, propDef } from '../core/properties';
@@ -34,7 +35,7 @@ import {
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
 import { chooseProjectFps } from './projectFps';
-import { copySelection, cutSelection, freezeAtPlayhead, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard } from './editActions';
+import { canDetachAudio, copySelection, cutSelection, detachAudio, freezeAtPlayhead, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard } from './editActions';
 import { shortcutsCard } from './shortcuts';
 import { TitleGallery, titleGallery } from './TitleGallery';
 import { BackgroundGallery, backgroundGallery } from './BackgroundGallery';
@@ -69,7 +70,11 @@ type DragState = (
   | { kind: 'mark'; t0: number }
 ) & { pointerId: number };
 
-type Lane = { label: string; kind: Track['kind'] | 'wave' };
+/**
+ * As faixas da linha do tempo. O som de cada vídeo fica dentro do próprio clipe (a onda embaixo dele); a faixa Áudio
+ * só aparece com o som separado de algum vídeo (botão direito → Separar áudio).
+ */
+type Lane = { label: string; kind: Track['kind'] };
 const ALL_LANES: Lane[] = [
   { label: 'Câmera', kind: 'camera' },
   { label: 'Legendas', kind: 'captions' },
@@ -77,17 +82,22 @@ const ALL_LANES: Lane[] = [
   { label: 'Efeitos', kind: 'effects' },
   { label: 'Gráficos', kind: 'graphics' },
   { label: 'Vídeo', kind: 'video' },
-  { label: 'Áudio', kind: 'wave' },
+  { label: 'Áudio', kind: 'voice' },
   { label: 'Música', kind: 'audio' },
 ];
 /** Faixas que só aparecem quando têm clipes (quem não usa o Motion 3D não vê linha a mais). */
-const OPTIONAL: Track['kind'][] = ['camera', 'graphics', 'effects'];
-/** Faixas onde clipes sobrepostos descem para uma linha de baixo (ver clipRows), e a altura de cada linha a mais. */
-const STACKED: Lane['kind'][] = ['camera', 'captions', 'text', 'effects', 'graphics'];
+const OPTIONAL: Track['kind'][] = ['camera', 'graphics', 'effects', 'voice'];
+/**
+ * Faixas onde clipes sobrepostos descem para uma linha de baixo (ver clipRows), e a altura de cada linha a mais. Nas
+ * de som, um áudio por cima de outro fica à vista (os dois tocam juntos).
+ */
+const STACKED: Lane['kind'][] = ['camera', 'captions', 'text', 'effects', 'graphics', 'voice', 'audio'];
 const ROW_H = 42;
+/** A faixa Vídeo é mais alta: o clipe leva a imagem em cima e a onda do som embaixo. */
+const VIDEO_LANE_H = 58;
 function lanesFor(p: Project): Lane[] {
   return ALL_LANES.filter((l) => {
-    if (l.kind === 'wave' || !OPTIONAL.includes(l.kind)) return true;
+    if (!OPTIONAL.includes(l.kind)) return true;
     const tr = p.tracks.find((t) => t.kind === l.kind);
     return !!tr && p.clips.some((c) => c.trackId === tr.id);
   });
@@ -611,7 +621,7 @@ export function Timeline() {
   const LANES = lanesFor(drawn);
   const laneRows = new Map<string, ReturnType<typeof clipRows>>();
   for (const l of LANES) if (STACKED.includes(l.kind)) laneRows.set(l.label, clipRows(drawn.clips.filter((c) => c.trackId === trackOf(l.kind)?.id)));
-  const laneH = (l: Lane) => 48 + ((laneRows.get(l.label)?.count ?? 1) - 1) * ROW_H;
+  const laneH = (l: Lane) => (l.kind === 'video' ? VIDEO_LANE_H : 48) + ((laneRows.get(l.label)?.count ?? 1) - 1) * ROW_H;
   const rowTop = (l: Lane, clipId: string) => (laneRows.get(l.label)?.rows.get(clipId) ?? 0) * ROW_H;
   const gaps = useMemo(() => (drag ? [] : videoGaps(view)), [view, drag]);
   const aiFlash = useMemo(() => {
@@ -743,28 +753,40 @@ export function Timeline() {
       <div className="tl-body">
         <div className="tl-heads">
           {LANES.map((l) => {
-            const tr = l.kind === 'wave' ? trackOf('video') : trackOf(l.kind);
-            const videoClips = view.clips.filter((c) => c.kind === 'video');
-            const allMuted = videoClips.length > 0 && videoClips.every((c) => c.kind === 'video' && c.muted);
+            const tr = trackOf(l.kind);
+            const sound = isSoundTrack(l.kind);
+            // Na faixa Vídeo, o alto-falante liga e desliga o som de todos os vídeos (os de som separado ficam mudos).
+            const videoClips = l.kind === 'video' ? view.clips.filter((c): c is VideoClip => c.kind === 'video' && !c.freeze && !c.detachedAudio) : [];
+            const allMuted = videoClips.length > 0 && videoClips.every((c) => c.muted);
+            const trackSilent = !!tr && (tr.hidden || tr.muted);
             return (
-              <div className={`tl-head${l.kind !== 'wave' && tr && selectedTracks.has(tr.id) ? ' has-selection' : ''}`} key={l.label} style={{ height: laneH(l) }}>
-                {l.kind === 'wave' ? (
+              <div className={`tl-head${tr && selectedTracks.has(tr.id) ? ' has-selection' : ''}`} key={l.label} data-lane-head={l.kind} style={{ height: laneH(l) }}>
+                {sound ? (
                   <button
-                    className={`mini ${allMuted ? 'off' : ''}`}
-                    title={videoClips.length ? (allMuted ? 'Ativar áudio' : 'Silenciar áudio') : 'Sem vídeos com áudio'}
-                    disabled={!videoClips.length}
-                    onClick={() => run(videoClips.map((c) => ({ op: 'updateClip', clipId: c.id, set: { muted: !allMuted } }) as Op), 'Áudio')}
+                    className={`mini ${trackSilent ? 'off' : ''}`}
+                    title={trackSilent ? `Ativar o som da faixa ${l.label}` : `Silenciar a faixa ${l.label}`}
+                    onClick={() => tr && run([{ op: 'updateTrack', trackId: tr.id, set: trackSilent ? { hidden: false, muted: false } : { muted: true } }], trackSilent ? `Ativar ${l.label.toLowerCase()}` : `Silenciar ${l.label.toLowerCase()}`)}
+                    data-testid={`lane-mute-${l.kind}`}
                   >
-                    {allMuted ? Icon.mute : Icon.volume}
+                    {trackSilent ? Icon.mute : Icon.volume}
                   </button>
                 ) : (
                   <button className={`mini ${tr?.hidden ? 'off' : ''}`} title="Mostrar/ocultar" onClick={() => tr && run([{ op: 'updateTrack', trackId: tr.id, set: { hidden: !tr.hidden } }])}>
                     {tr?.hidden ? Icon.eyeOff : Icon.eye}
                   </button>
                 )}
-                {l.kind !== 'wave' && (
-                  <button className={`mini ${tr?.locked ? 'off' : ''}`} title="Travar/destravar" onClick={() => tr && run([{ op: 'updateTrack', trackId: tr.id, set: { locked: !tr.locked } }])}>
-                    {tr?.locked ? Icon.lock : Icon.unlock}
+                <button className={`mini ${tr?.locked ? 'off' : ''}`} title="Travar/destravar" onClick={() => tr && run([{ op: 'updateTrack', trackId: tr.id, set: { locked: !tr.locked } }])}>
+                  {tr?.locked ? Icon.lock : Icon.unlock}
+                </button>
+                {l.kind === 'video' && (
+                  <button
+                    className={`mini ${allMuted ? 'off' : ''}`}
+                    title={videoClips.length ? (allMuted ? 'Ativar o som dos vídeos' : 'Silenciar o som dos vídeos') : 'Sem vídeos com som'}
+                    disabled={!videoClips.length}
+                    onClick={() => run(videoClips.map((c) => ({ op: 'updateClip', clipId: c.id, set: { muted: !allMuted } }) as Op), allMuted ? 'Ativar o som dos vídeos' : 'Silenciar o som dos vídeos')}
+                    data-testid="lane-mute-video"
+                  >
+                    {allMuted ? Icon.mute : Icon.volume}
                   </button>
                 )}
                 <span className="name">{l.label}</span>
@@ -797,11 +819,11 @@ export function Timeline() {
               <CacheBars project={view} pps={pps} t0={t0} t1={t1} />
             </div>
             {LANES.map((l) => {
-              const tr = l.kind === 'wave' ? trackOf('video') : trackOf(l.kind);
+              const tr = trackOf(l.kind);
               const clips = visibleClips(drawn.clips.filter((c) => c.trackId === tr?.id), t0, t1);
               return (
                 <div
-                  className={`lane${l.kind !== 'wave' && tr && selectedTracks.has(tr.id) ? ' has-selection' : ''}`}
+                  className={`lane${tr && selectedTracks.has(tr.id) ? ' has-selection' : ''}`}
                   key={l.label}
                   data-lane={l.kind}
                   style={{ height: laneH(l) }}
@@ -821,22 +843,20 @@ export function Timeline() {
                     ))}
                   {clips.map((c) => {
                     const g = geom(c);
-                    if (l.kind === 'wave') {
-                      const media = c.kind === 'video' ? view.media.find((m) => m.id === c.mediaId) : undefined;
-                      // O quadro parado não tem som (nem onda).
-                      if (c.kind !== 'video' || c.freeze || !media?.hasAudio) return null;
-                      return <AudioClipWave key={c.id} clip={c} path={media.path} left={g.left} width={g.width} pps={pps} t0={t0} t1={t1} />;
-                    }
                     const musicPath = c.kind === 'audio' ? view.media.find((m) => m.id === c.mediaId)?.path : undefined;
                     const videoMedia = c.kind === 'video' ? view.media.find((m) => m.id === c.mediaId) : undefined;
+                    const top = rowTop(l, c.id);
                     return (
                       <Fragment key={c.id}>
-                        {musicPath && c.kind === 'audio' && <AudioClipWave clip={c} path={musicPath} left={g.left} width={g.width} pps={pps} t0={t0} t1={t1} overlay />}
+                        {musicPath && c.kind === 'audio' && (
+                          <AudioClipWave clip={c} path={musicPath} left={g.left} width={g.width} top={top} pps={pps} t0={t0} t1={t1} voice={l.kind === 'voice'} />
+                        )}
                         <ClipBlock
                         clip={c}
                         left={g.left}
                         width={g.width}
-                        top={rowTop(l, c.id)}
+                        top={top}
+                        voice={l.kind === 'voice'}
                         pps={pps}
                         videoMedia={videoMedia}
                         viewportLeft={videoMedia ? area.left : 0}
@@ -856,8 +876,7 @@ export function Timeline() {
                       </Fragment>
                     );
                   })}
-                  {l.kind !== 'wave' &&
-                    draft.range
+                  {draft.range
                       .filter((r) => clips.some((c) => c.id === r.clipId) && !draft.addedClipIds.has(r.clipId))
                       .map((r) => {
                         const c = clips.find((x) => x.id === r.clipId)!;
@@ -871,8 +890,7 @@ export function Timeline() {
                         );
                       })}
                   {/* Com corte ou empurrão no rascunho, as posições do projeto não valem mais na view. */}
-                  {l.kind !== 'wave' &&
-                    !draft.ripple &&
+                  {!draft.ripple &&
                     visibleClips(s.project.clips.filter((c) => draft.removedClipIds.has(c.id) && c.trackId === tr?.id), t0, t1).map((c) => (
                       <div key={`rm-${c.id}`} className="clip removed" style={{ left: c.start * pps, width: Math.max(4, c.duration * pps) }} title="O rascunho do Claude remove este clipe">
                         <span className="label">Remoção proposta · {clipLabel(c)}</span>
@@ -1022,6 +1040,8 @@ const ClipBlock = memo(function ClipBlock(props: {
   width: number;
   /** Deslocamento da linha (clipes sobrepostos na mesma faixa), em px. */
   top: number;
+  /** Clipe de áudio na faixa Áudio (o som separado de um vídeo): outra cor que a música. */
+  voice?: boolean;
   pps: number;
   videoMedia?: MediaItem;
   /** Vídeo escondido atrás de imagens ou formas (trechos, quanto e por quem): a faixa listrada no clipe. */
@@ -1070,7 +1090,7 @@ const ClipBlock = memo(function ClipBlock(props: {
   return (
     <>
       <div
-        className={`clip ${c.kind === 'audio' ? 'music' : c.kind} ${c.kind === 'video' && c.freeze ? 'freeze' : ''} ${props.selected ? 'selected' : ''} ${props.isNewDraft ? 'draft-new' : ''}`}
+        className={`clip ${c.kind === 'audio' ? (props.voice ? 'music voice-audio' : 'music') : c.kind} ${c.kind === 'video' && c.freeze ? 'freeze' : ''} ${c.kind === 'video' && hasClipWave(c, props.videoMedia) ? 'with-wave' : ''} ${props.selected ? 'selected' : ''} ${props.isNewDraft ? 'draft-new' : ''}`}
         title={c.kind === 'video' && c.freeze
           ? 'Quadro parado. Estique a borda para durar mais. Ctrl ou Shift + clique seleciona vários clipes.'
           : 'Ctrl ou Shift + clique seleciona vários clipes.'}
@@ -1084,6 +1104,17 @@ const ClipBlock = memo(function ClipBlock(props: {
           <TimelineFilmstrip
             clip={c} media={props.videoMedia} left={props.left} width={props.width}
             pps={props.pps} viewportLeft={props.viewportLeft} viewportWidth={props.viewportWidth}
+          />
+        )}
+        {c.kind === 'video' && hasClipWave(c, props.videoMedia) && (
+          <VideoClipWave
+            clip={c}
+            path={props.videoMedia!.path}
+            left={props.left}
+            inset={inset}
+            pps={props.pps}
+            viewportLeft={props.viewportLeft}
+            viewportWidth={props.viewportWidth}
           />
         )}
         {props.aiFlash !== undefined && <i key={props.aiFlash} className="ai-flash" title="A IA mexeu aqui agora (Ctrl+Z desfaz)" />}
@@ -1112,7 +1143,7 @@ const ClipBlock = memo(function ClipBlock(props: {
           {label}
         </span>
         <div className="handle r" onPointerDown={(e) => props.onDown(c.id, 'trimR', e)} />
-        {(c.kind === 'audio' || (c.kind === 'video' && !c.freeze)) && props.width >= 48 && <FadeHandles clip={c} pps={props.pps} selected={props.selected} />}
+        {(c.kind === 'audio' || (c.kind === 'video' && !c.freeze && !c.detachedAudio)) && props.width >= 48 && <FadeHandles clip={c} pps={props.pps} selected={props.selected} />}
       </div>
       {[...diamonds.values()].map((m) => {
         const t = props.kfDrag && Math.abs(props.kfDrag.t - m.t) < 1e-3 ? m.t + props.kfDrag.dt : m.t;
@@ -1170,24 +1201,22 @@ function CacheBars({ project, pps, t0, t1 }: { project: Project; pps: number; t0
 }
 
 const subscribeSession = (fn: () => void) => session.subscribe(fn);
-/** O que do mixer muda a altura da onda de um clipe (a faixa dele e o Geral). */
-const waveMixKey = (p: Project, trackId: string) => {
-  const t = p.tracks.find((x) => x.id === trackId);
-  return `${t?.gainDb ?? 0}|${t?.muted ? 1 : 0}|${p.audio?.masterDb ?? 0}`;
+/** O que do mixer muda a altura da onda de um clipe (a faixa dele, a do fader que vale para ele e o Geral). */
+const waveMixKey = (p: Project, c: MediaClip) => {
+  const t = p.tracks.find((x) => x.id === c.trackId);
+  const m = mixTrackOf(p, c);
+  return `${t?.gainDb ?? 0}|${t?.muted ? 1 : 0}|${t?.hidden ? 1 : 0}|${m?.gainDb ?? 0}|${m?.muted ? 1 : 0}|${p.audio?.masterDb ?? 0}`;
 };
 
-/**
- * Um clipe na faixa Áudio: a forma de onda do trecho do vídeo que ele usa, desenhada só na parte à vista
- * (num vídeo longo com zoom, o clipe pode ter milhões de pixels). Enquanto ela é preparada, o desenho genérico.
- */
-const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, pps, t0, t1, overlay }: { clip: MediaClip; path: string; left: number; width: number; pps: number; t0: number; t1: number; overlay?: boolean }) {
+/** A parte de um pedaço de som que dá para ver ([t0, t1] em segundos) e a onda dela, com o volume e o mixer. */
+function useClipWave(c: MediaClip, path: string, pps: number, t0: number, t1: number) {
   const w = useWaves();
   const peaks = w.peaks(path);
   const a = Math.max(c.start, t0);
   const b = Math.min(c.start + c.duration, t1);
   const visW = Math.max(0, (b - a) * pps);
   // A onda sobe e desce com o volume do pedaço (e os pontos dele) e encolhe com o mixer abaixado (que não muda o clipe).
-  const mix = useSyncExternalStore(subscribeSession, () => waveMixKey(session.view, c.trackId));
+  const mix = useSyncExternalStore(subscribeSession, () => waveMixKey(session.view, c));
   // Com a barrinha de Volume (ou a linha amarela) sendo arrastada, a onda encolhe ou cresce junto, antes de soltar.
   const live = useLiveVolume(c.id);
   const sp = speedOf(c);
@@ -1196,21 +1225,52 @@ const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [peaks, c, a, b, visW, sp, mix, live],
   );
+  return { peaks, a, visW, pieces };
+}
+
+/** O vídeo tem a onda do som dentro do clipe: tem som e não é um quadro parado. */
+const hasClipWave = (c: VideoClip, media: MediaItem | undefined) => !c.freeze && !!media?.hasAudio;
+
+/** Altura da onda dentro do clipe de vídeo (px). */
+const CLIP_WAVE_H = 14;
+
+/**
+ * O som do vídeo dentro do próprio clipe: a onda numa faixa fina embaixo da imagem, desenhada só na parte à vista
+ * (num vídeo longo com zoom, o clipe pode ter milhões de pixels). Mudo, ela fica baixinha; com o som separado, um fio.
+ */
+const VideoClipWave = memo(function VideoClipWave(props: { clip: VideoClip; path: string; left: number; inset: number; pps: number; viewportLeft: number; viewportWidth: number }) {
+  const { clip: c, pps } = props;
+  // Sem a medida da área ainda (primeiro desenho), o clipe inteiro.
+  const t0 = props.viewportWidth > 0 ? props.viewportLeft / pps - 1 : c.start;
+  const t1 = props.viewportWidth > 0 ? (props.viewportLeft + props.viewportWidth) / pps + 1 : c.start + c.duration;
+  const { peaks, a, visW, pieces } = useClipWave(c, props.path, pps, t0, t1);
   return (
     <div
-      className={overlay ? 'music-wave' : `clip audio ${peaks ? 'has-wave' : ''}`}
-      style={{ left, width, opacity: c.muted ? 0.5 : 1 }}
-      data-testid={peaks ? (overlay ? 'music-wave' : 'audio-wave') : undefined}
+      className={`clip-wave${c.muted ? ' muted' : ''}${c.detachedAudio ? ' detached' : ''}`}
+      data-testid={peaks ? 'audio-wave' : undefined}
       data-wave-clip={c.id}
+      title={c.detachedAudio ? 'O som deste vídeo foi separado: ele está na faixa Áudio.' : c.muted ? 'O som deste vídeo está desligado.' : undefined}
     >
       {peaks && visW > 0 && (
+        <div style={{ position: 'absolute', left: (a - c.start) * pps - props.inset, top: 0 }}>
+          <WaveCanvas width={visW} height={CLIP_WAVE_H} color="rgba(169,216,255,0.8)" pieces={pieces} />
+        </div>
+      )}
+    </div>
+  );
+});
+
+/**
+ * A onda de um clipe da faixa Música ou Áudio, por baixo do bloco dele, desenhada só na parte à vista. Enquanto ela é
+ * preparada, só o bloco.
+ */
+const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, top, pps, t0, t1, voice }: { clip: MediaClip; path: string; left: number; width: number; top: number; pps: number; t0: number; t1: number; voice?: boolean }) {
+  const { peaks, a, visW, pieces } = useClipWave(c, path, pps, t0, t1);
+  return (
+    <div className={`music-wave${voice ? ' voice' : ''}`} style={{ left, width, marginTop: top, opacity: c.muted ? 0.5 : 1 }} data-testid={peaks ? (voice ? 'voice-audio-wave' : 'music-wave') : undefined} data-wave-clip={c.id}>
+      {peaks && visW > 0 && (
         <div style={{ position: 'absolute', left: (a - c.start) * pps, top: 2 }}>
-          <WaveCanvas
-            width={visW}
-            height={28}
-            color={overlay ? 'rgba(201,182,255,0.55)' : 'rgba(169,216,255,0.75)'}
-            pieces={pieces}
-          />
+          <WaveCanvas width={visW} height={28} color={voice ? 'rgba(150,214,255,0.6)' : 'rgba(201,182,255,0.55)'} pieces={pieces} />
         </div>
       )}
     </div>
@@ -1312,6 +1372,7 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
           () => setVideosFront(c.id, !c.front),
           'clip-menu-front',
         )}
+      {canDetachAudio(c) && item('Separar áudio', '', () => detachAudio(c.id), 'clip-menu-detach')}
       {hasSound(session.view, c) && item(c.soundFx ? 'Trocar o efeito de som…' : 'Efeito de som…', '', () => soundFxGallery.set(true), 'clip-menu-soundfx')}
       {Object.values(c.props).some((ap) => ap.keyframes.length) && item('Ver os pontos de animação', 'Alt+K', () => kfArea.set(true), 'clip-menu-keys')}
       <hr />
