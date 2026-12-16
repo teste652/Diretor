@@ -127,6 +127,23 @@ export function barLevels(peaks: Int8Array, t0: number, t1: number, bars: number
   return out;
 }
 
+/** O teto das barrinhas: o som mais alto do arquivo com o volume no máximo (+12 dB). */
+const BAR_TOP_DB = 12;
+/** O chão das barrinhas: 36 dB abaixo do som mais alto a 0 dB (a respiração fica baixinha; o silêncio, no chão). */
+const BAR_FLOOR_DB = -36;
+
+/**
+ * A altura de uma barrinha (0 a 1) em dB: `level` é o nível do trecho (1 = o mais alto do arquivo) e `gain`, o volume
+ * (em amplitude). Cada 6 dB a mais ou a menos no volume sobe ou desce a barrinha 1/8 da altura: a 0 dB o mais alto
+ * fica em 3/4, e há espaço para ela crescer até o volume máximo.
+ */
+export function barHeight(level: number, gain: number): number {
+  const a = level * gain;
+  if (!(a > 0)) return 0;
+  const db = 20 * Math.log10(a);
+  return Math.max(0, Math.min(1, (db - BAR_FLOOR_DB) / (BAR_TOP_DB - BAR_FLOOR_DB)));
+}
+
 /** Pares de picos (de 2,7 ms) em cada trecho que mede o mais alto do som: ~43 ms, uma sílaba curta. */
 const LOUDEST_WINDOW = 16;
 

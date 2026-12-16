@@ -253,7 +253,8 @@ button.step:disabled { cursor: default; }
 .keys-row .keys { display: inline-flex; gap: 4px; min-width: 92px; }
 kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line); border-bottom-width: 2px; background: var(--panel-2); font: 600 12px var(--font); text-align: center; color: var(--text); }
 .tl-body { position: relative; display: grid; grid-template-columns: 150px 1fr; flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; }
-.tl-heads { display: flex; flex-direction: column; padding-top: 28px; }
+/* padding-bottom: o espaço da barra de rolagem de lado (10 px, ver ::-webkit-scrollbar), para ela não cobrir a última faixa. */
+.tl-heads { display: flex; flex-direction: column; padding-top: 28px; padding-bottom: 10px; }
 .tl-head { height: 48px; display: flex; align-items: center; gap: 6px; padding: 0 6px; border-bottom: 1px solid rgba(255,255,255,0.03); }
 .tl-head .name { flex: 1; font-weight: 600; }
 .tl-head .mini { width: 26px; height: 26px; border-radius: 7px; border: 0; background: transparent; cursor: pointer; color: var(--muted); }
