@@ -101,6 +101,51 @@ export function peakColumns(peaks: Int8Array, t0: number, t1: number, columns: n
   return out;
 }
 
+/**
+ * Barrinhas do som (linha do tempo): [t0, t1) (segundos do arquivo) dividido em `bars` trechos iguais, e o nível de
+ * cada um de 0 a 1: a média do tamanho dos picos dele (o maior entre o mínimo e o máximo de cada par). A média, e
+ * não o maior pico, faz a fala encher a barrinha e a respiração e a pausa baixarem nela, como o ouvido sente.
+ * Fora do som (antes do começo ou depois do fim), −1: ali não há barrinha.
+ */
+export function barLevels(peaks: Int8Array, t0: number, t1: number, bars: number): Float32Array {
+  const out = new Float32Array(Math.max(0, bars)).fill(-1);
+  const pairs = peaks.length / 2;
+  if (bars <= 0 || !(t1 > t0)) return out;
+  const perSec = SAMPLE_RATE / PEAK_FRAMES;
+  const step = ((t1 - t0) * perSec) / bars;
+  for (let k = 0; k < bars; k++) {
+    const a = t0 * perSec + k * step;
+    let i0 = Math.floor(a);
+    let i1 = Math.max(i0 + 1, Math.floor(a + step));
+    if (i1 <= 0 || i0 >= pairs) continue;
+    i0 = Math.max(0, i0);
+    i1 = Math.min(pairs, i1);
+    let sum = 0;
+    for (let i = i0; i < i1; i++) sum += Math.max(-peaks[i * 2], peaks[i * 2 + 1], 0);
+    out[k] = sum / (i1 - i0) / 127;
+  }
+  return out;
+}
+
+/** Pares de picos (de 2,7 ms) em cada trecho que mede o mais alto do som: ~43 ms, uma sílaba curta. */
+const LOUDEST_WINDOW = 16;
+
+/**
+ * O nível mais alto do som inteiro (como em `barLevels`, em trechos de ~43 ms), para a barrinha mais alta do
+ * vídeo encostar no teto sem esconder a diferença entre os trechos.
+ */
+export function loudestLevel(peaks: Int8Array): number {
+  const pairs = peaks.length / 2;
+  let best = 0;
+  for (let i0 = 0; i0 < pairs; i0 += LOUDEST_WINDOW) {
+    const i1 = Math.min(pairs, i0 + LOUDEST_WINDOW);
+    let sum = 0;
+    for (let i = i0; i < i1; i++) sum += Math.max(-peaks[i * 2], peaks[i * 2 + 1], 0);
+    best = Math.max(best, sum / (i1 - i0));
+  }
+  return best / 127;
+}
+
 /** Nível do medidor LUFS (de −30 a −6) para a barra: 0 a 1. */
 export function lufsBar(lufs: number): number {
   return Math.max(0, Math.min(1, (lufs + 30) / 24));
