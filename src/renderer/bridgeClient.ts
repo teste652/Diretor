@@ -125,7 +125,7 @@ async function findBreathsForChat(params: Record<string, unknown>): Promise<unkn
     ...(errors.length ? { errors } : {}),
     // "início-fim:tipo:confiança" (r = respiração, p = pausa), em segundos da linha do tempo gravada: o trecho a apagar.
     items: compactItems(items),
-    hint: 'Para cortar, proponha {"op":"removeRanges","ranges":[[início,fim],...]} com os trechos (os de confiança abaixo de 0,7 podem ser falas; deixe de fora se o usuário não pediu tudo). O som cruzado nas emendas é o crossfadeMs (setAudio).',
+    hint: 'Para cortar, proponha {"op":"removeRanges","ranges":[[início,fim],...],"shortenMusic":true} com os trechos (os de confiança abaixo de 0,7 podem ser falas; deixe de fora se o usuário não pediu tudo). O som cruzado nas emendas é o crossfadeMs (setAudio).',
   };
 }
 

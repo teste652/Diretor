@@ -145,7 +145,7 @@ import { type ClipSoundFx, mergeSoundFx, soundFxErrors, soundFxName } from './au
 import { type FollowTarget, followOps, trackStore } from './tracking';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, retimeKeyframes, sameGroup } from './keyframes';
 import { defaultProps, evalProp, isSpaceProp, keyframeGroups, propDef, sortedKeyframes } from './properties';
-import { MAX_RANGES, type TimeRange, planInsert, planRemoveRanges, speedRipple, trimRipple } from './ripple';
+import { MAX_RANGES, type RippleOptions, type TimeRange, planInsert, planRemoveRanges, speedRipple, trimRipple } from './ripple';
 import {
   DIRECTIONS,
   TRANSITION_MAX,
@@ -478,8 +478,12 @@ export type Op =
   | { op: 'shiftClips'; clipIds: string[]; delta: number }
   /** Tira o trecho [t0, t1] (segundos relativos ao início do clipe) de um título ou legenda. */
   | { op: 'cutTextTime'; clipId: string; t0: number; t1: number }
-  /** Macro: apaga trechos [início, fim] (segundos da linha do tempo) em todas as faixas; o que vem depois anda para trás. */
-  | { op: 'removeRanges'; ranges: TimeRange[] }
+  /**
+   * Macro: apaga trechos [início, fim] (segundos da linha do tempo) em todas as faixas menos a Música; o que vem depois
+   * anda para trás. A música fica inteira e no lugar; com `shortenMusic`, ela acompanha o corte encurtando no fim, sem
+   * pular (cortar respirações e pausas da fala).
+   */
+  | { op: 'removeRanges'; ranges: TimeRange[]; shortenMusic?: boolean }
   | { op: 'updateTrack'; trackId: string; set: { hidden?: boolean; locked?: boolean; gainDb?: number; muted?: boolean } }
   /** Som do projeto: fader Geral (dB) e o som cruzado nas emendas (ms). */
   | { op: 'setAudio'; set: { masterDb?: number; crossfadeMs?: number; voice?: Partial<VoiceSettings>; duck?: { on?: boolean; depthDb?: number } } }
@@ -691,7 +695,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   splitClip: ['clipId', 'at', 'newId'],
   shiftClips: ['clipIds', 'delta'],
   cutTextTime: ['clipId', 't0', 't1'],
-  removeRanges: ['ranges'],
+  removeRanges: ['ranges', 'shortenMusic'],
   updateTrack: ['trackId', 'set'],
   setAudio: ['set'],
   renameProject: ['name'],
@@ -1382,7 +1386,11 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('invalid_param', `Trecho ${bad + 1}: use [início, fim] em segundos, com 0 ≤ início < fim.`);
         break;
       }
-      const plan = planRemoveRanges(p, o.ranges);
+      if (o.shortenMusic !== undefined && typeof o.shortenMusic !== 'boolean') {
+        push('invalid_param', 'shortenMusic deve ser true ou false.');
+        break;
+      }
+      const plan = planRemoveRanges(p, o.ranges, removeRangesOptions(o));
       const locked = lockedTrackError(p, plan);
       if (locked) push('locked', locked);
       else if (!plan.length) push('out_of_range', 'Nada para apagar nesses trechos.');
@@ -2030,6 +2038,9 @@ export function clampTrimDelta(p: Project, c: Clip, edge: TrimEdge, delta: numbe
 
 const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
+/** A música numa removeRanges: no lugar (padrão) ou encurtando no fim com `shortenMusic`. */
+const removeRangesOptions = (o: Extract<Op, { op: 'removeRanges' }>): RippleOptions => (o.shortenMusic ? { music: 'shorten' } : {});
+
 /**
  * O ripple de mudar a velocidade de um vídeo (só a velocidade, sem início nem duração na mesma mudança): o que começa
  * depois do fim dele anda junto e as legendas de dentro dele acompanham. Vazio para música, quadro parado ou com
@@ -2120,7 +2131,7 @@ export function expandOp(p: Project, o: Op): Op[] {
     const existing = near[near.length - 1];
     return [{ ...o, keyframeId: existing?.id ?? newId('kf') }];
   }
-  if (o.op === 'removeRanges') return planRemoveRanges(p, o.ranges);
+  if (o.op === 'removeRanges') return planRemoveRanges(p, o.ranges, removeRangesOptions(o));
   if (o.op === 'addTag' && (o.tag.id === undefined || o.tag.n === undefined || o.tag.color === undefined)) {
     const n = o.tag.n ?? nextTagNumber(p);
     return [{ op: 'addTag', tag: { ...o.tag, id: o.tag.id ?? newId('tag'), n, color: o.tag.color ?? tagColorFor(n) } }];
