@@ -550,6 +550,42 @@ export interface Project {
   luts?: LutItem[];
   /** O que cada etapa da IA criou ou mudou (aba Camadas): fica gravado no projeto, para achar e ajustar depois. */
   aiSteps?: AiStepRecord[];
+  /** Etiquetas que a pessoa pôs na linha do tempo (num pedaço do tempo ou em clipes), para citar nos pedidos à IA. */
+  tags?: TimelineTag[];
+}
+
+/**
+ * As cores das etiquetas, na ordem em que as novas vão recebendo (sem vermelho, a pedido do Bruno). O id é o nome
+ * da cor: é como a pessoa chama a etiqueta no pedido ("na etiqueta verde").
+ */
+export const TAG_COLORS = [
+  { id: 'verde', hex: '#5fe08f' },
+  { id: 'azul', hex: '#6cb4ff' },
+  { id: 'amarelo', hex: '#ffd54a' },
+  { id: 'roxo', hex: '#c69bff' },
+  { id: 'rosa', hex: '#ff8ccb' },
+  { id: 'ciano', hex: '#4fdde6' },
+] as const;
+export type TagColor = (typeof TAG_COLORS)[number]['id'];
+export const isTagColor = (v: unknown): v is TagColor => TAG_COLORS.some((c) => c.id === v);
+/** Nome de uma etiqueta com mais letras que isso é cortado. */
+export const TAG_NAME_MAX = 40;
+/** O menor pedaço que uma etiqueta de tempo marca (s): menos que isso, ela sai. */
+export const MIN_TAG_LENGTH = 0.04;
+
+/**
+ * Uma etiqueta na linha do tempo. Num pedaço do tempo (todas as faixas), tem `start` e `end`; em clipes, tem
+ * `clipIds` e o pedaço vai do começo do primeiro ao fim do último (anda junto com eles).
+ */
+export interface TimelineTag {
+  id: string;
+  /** O número da etiqueta (1, 2, 3...): o nome dela quando não tem outro. */
+  n: number;
+  name?: string;
+  color: TagColor;
+  start?: number;
+  end?: number;
+  clipIds?: string[];
 }
 
 /** Uma etapa da IA que entrou no projeto (aplicada direto ou aceita) e os clipes que ela criou ou mudou. */
@@ -853,6 +889,8 @@ export function parseProject(json: unknown): Project {
   };
   const aiSteps = normalizeAiSteps(p.aiSteps, ids);
   if (aiSteps.length) project.aiSteps = aiSteps;
+  const tags = normalizeTags(p.tags, ids);
+  if (tags.length) project.tags = tags;
   // Uma transição só existe numa emenda: a que ficou sem o vídeo do outro lado sai.
   dropOrphanTransitions(project);
   // Seguir só vale para uma camada 3D (ou câmera) que existe, sem voltas: o resto solta.
@@ -875,6 +913,34 @@ function normalizeAiSteps(raw: unknown, clipIds: Set<string>): AiStepRecord[] {
   return out.slice(-AI_STEPS_MAX);
 }
 
+/** As etiquetas gravadas no projeto: as de clipe só com os clipes que ainda existem; números e ids sem repetir. */
+export function normalizeTags(raw: unknown, clipIds: Set<string>): TimelineTag[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TimelineTag[] = [];
+  const seen = new Set<string>();
+  const numbers = new Set<number>();
+  for (const r of raw as any[]) {
+    if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id || seen.has(r.id)) continue;
+    const n = Math.floor(num(r.n, 0));
+    if (n < 1 || numbers.has(n)) continue;
+    const color: TagColor = isTagColor(r.color) ? r.color : TAG_COLORS[(n - 1) % TAG_COLORS.length].id;
+    const name = str(r.name, '').trim().slice(0, TAG_NAME_MAX);
+    const base = { id: r.id, n, color, ...(name ? { name } : {}) };
+    if (Array.isArray(r.clipIds)) {
+      const ids = [...new Set((r.clipIds as unknown[]).filter((id): id is string => typeof id === 'string' && clipIds.has(id)))];
+      if (!ids.length) continue;
+      out.push({ ...base, clipIds: ids });
+    } else {
+      const start = num(r.start, -1);
+      const end = num(r.end, -1);
+      if (start < 0 || end - start < MIN_TAG_LENGTH) continue;
+      out.push({ ...base, start, end });
+    }
+    seen.add(r.id);
+    numbers.add(n);
+  }
+  return out;
+}
 /**
  * Valida e normaliza um clipe lido do disco (ou colado de outro lugar): estrutura quebrada chama `bad` (que lança);
  * detalhes faltando recebem o padrão. A faixa é a do tipo do clipe (a de `trackId`, se for desse tipo).

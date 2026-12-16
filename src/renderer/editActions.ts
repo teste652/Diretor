@@ -12,6 +12,7 @@ import { newId, projectDuration } from '../core/model';
 import { snapToFrame } from '../core/time';
 import { marks, playback, seamSelection, session, setCompare } from './store';
 import { clipAtPlayhead, deleteOps, editPoints, nextEdit, prevEdit, trimToPlayheadOp } from './timelineLogic';
+import { tagSelection } from './tags';
 import { run, showToast } from './ui';
 
 /** Área de transferência da linha do tempo (só dentro do Diretor): clipes inteiros ou os valores de um ponto. */
@@ -183,6 +184,7 @@ export function nudge(s: number): void {
 export function clearSelectionAndMarks(): void {
   marks.set({ in: null, out: null });
   seamSelection.set(null);
+  tagSelection.set(null);
   if (session.selection.clipIds.length || session.selection.keyframe) session.setSelection({ clipIds: [] });
 }
 

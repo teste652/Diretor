@@ -72,7 +72,7 @@ function readSteps(params: Record<string, unknown>): { steps: PreviewStep[]; bas
   if (!Array.isArray(params.steps) || !params.steps.length) return { error: 'invalid_param', message: 'steps: mande as etapas da edição (como no propose_edit), pelo menos uma.' };
   const baseRevision = params.baseRevision;
   if (typeof baseRevision !== 'number') return { error: 'invalid_param', message: 'Com steps, mande também baseRevision (a revisão do get_context).' };
-  if (baseRevision !== session.project.revision)
+  if (!session.sameClips(baseRevision))
     return { error: 'stale_revision', message: `A revisão do projeto agora é ${session.project.revision} (você usou ${baseRevision}). Leia get_context de novo.` };
   const steps: PreviewStep[] = [];
   let sim = session.project;

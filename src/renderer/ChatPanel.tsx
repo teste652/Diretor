@@ -4,6 +4,7 @@ import { appliedSince, type Flow, type FlowView, flowSteps, flowView, scrollForC
 import { allStyles, parseLibrary, removeStyle, rulesFor, saveStyle, type StyleLibrary, toggleStyle } from '../core/styleLibrary';
 import { describeOp } from '../core/operations';
 import type { Proposal } from '../core/session';
+import { tagNotes, withTagNotes } from '../core/tags';
 import { type Project, projectDuration } from '../core/model';
 import { peekProject, stepsChangePrompt, stepWhere } from '../core/stepChange';
 import { PartViewer, type ViewerPart } from './PartViewer';
@@ -82,6 +83,22 @@ export function ChatPanel() {
     const on = () => speak();
     window.addEventListener('diretor:dictate', on);
     return () => window.removeEventListener('diretor:dictate', on);
+  }, []);
+  // "Pedir algo nesta etiqueta" (menu da etiqueta na linha do tempo): o começo do pedido entra na caixa.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ text: string; handled: boolean }>).detail;
+      d.handled = true;
+      setText((cur) => (cur ? cur.replace(/\s+$/, '') + ' ' : '') + d.text);
+      // Foco já, para a primeira tecla não cair na linha do tempo (Espaço tocaria o vídeo); o cursor vai para o fim depois.
+      boxRef.current?.focus();
+      requestAnimationFrame(() => {
+        const el = boxRef.current;
+        if (el) el.setSelectionRange(el.value.length, el.value.length);
+      });
+    };
+    window.addEventListener('diretor:chat-insert', on);
+    return () => window.removeEventListener('diretor:chat-insert', on);
   }, []);
 
   const convo = ch.convos[tab];
@@ -225,7 +242,8 @@ export function ChatPanel() {
       if (images.length) return showToast('Imagens vão só para o Claude do Diretor. Para o Claude Desktop, mande a imagem pela conversa com ele.', true);
       if (!t) return;
       const sc = scoped ? scopedMessage(t) : null;
-      outside.tell('message', sc ? sc.text : t, {}, sc ? sc.shown : t);
+      // Citou uma etiqueta: o pedido leva junto onde ela fica.
+      outside.tell('message', withTagNotes(session.project, sc ? sc.text : t, t), {}, sc ? sc.shown : t);
       setText('');
       atBottom.current = true;
       return;
@@ -248,7 +266,9 @@ export function ChatPanel() {
     }
     // Pedido preso a um trecho marcado: é um ajuste pontual, não um vídeo novo (não passa pelo resumo).
     const sc = scoped && t ? scopedMessage(t) : null;
-    if (briefOn && t && !sc) {
+    // Pedido que cita uma etiqueta da linha do tempo: também é ajuste pontual, e leva junto onde ela fica.
+    const tagged = t ? tagNotes(session.project, t) : null;
+    if (briefOn && t && !sc && !tagged) {
       const ctx = briefContext(s);
       if (analyzeRequest(t, { ...ctx, style: rulesFor(loadLibrary()) }).needed) {
         setPending({ text: t, images, ctx, kind: tab });
@@ -263,9 +283,10 @@ export function ChatPanel() {
     atBottom.current = true;
     // Vídeo novo sem o resumo: as etapas começam no roteiro (ou na montagem). Um pedido depois do
     // vídeo pronto encerra as etapas; no meio delas (ex.: respondendo a uma pergunta da IA), continuam.
-    if (!sc && t && isCreationRequest(t) && (!flow || guide?.turn === 'done')) startFlow(tab, false);
+    if (!sc && !tagged && t && isCreationRequest(t) && (!flow || guide?.turn === 'done')) startFlow(tab, false);
     else if (flow && guide?.turn === 'done') endFlow(tab);
-    if (sc) await chat.send(tab, sc.text, images, sc.shown);
+    if (sc) await chat.send(tab, tagged ? `${sc.text}\n\n${tagged}` : sc.text, images, sc.shown);
+    else if (tagged) await chat.send(tab, `${t}\n\n${tagged}`, images, t);
     else await chat.send(tab, t, images);
   };
   const sendPending = async (finalText: string) => {

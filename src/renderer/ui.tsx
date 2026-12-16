@@ -205,6 +205,8 @@ export const Icon = {
   drop: I(<path d="M12 3.5c3 3.6 6 6.9 6 10.3a6 6 0 0 1-12 0c0-3.4 3-6.7 6-10.3z" />),
   // Trecho entre duas marcas, com um X: apagar o trecho marcado.
   cutRange: I(<><path d="M4 4v16M20 4v16" /><path d="m9 9 6 6M15 9l-6 6" /></>),
+  // Etiqueta da linha do tempo: a plaquinha com o furo.
+  tag: I(<><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" /><circle cx="7.5" cy="7.5" r="1.4" fill="currentColor" stroke="none" /></>),
   // Tela Motion 3D: o cubo, a câmera, a forma, o vídeo e o elo (seguir outra camada).
   cube: I(<><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z" /><path d="M4 7.5 12 12l8-4.5M12 12v9" /></>),
   camera: I(<><rect x="3" y="7" width="12" height="10" rx="2" /><path d="m15 11 6-3v8l-6-3" /></>),

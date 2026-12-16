@@ -7,6 +7,7 @@ import { propDef, propsForKind } from './properties';
 import { LOOKS } from './color/looks';
 import type { EditorSession, Proposal, ProposeInput } from './session';
 import { coverageWarnings } from './coverage';
+import { tagsForContext } from './tags';
 
 export type BridgeMethod = 'status' | 'get_context' | 'propose_edit' | 'get_proposal' | 'cancel_proposal';
 
@@ -136,6 +137,9 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
     selection: selected.map((c) => compactClip(c, economy, p)),
   };
   if (s.selection.keyframe) ctx.selectedKeyframe = s.selection.keyframe;
+  // As etiquetas que o usuário pôs na linha do tempo: ele cita nos pedidos ("na etiqueta 2").
+  const tags = tagsForContext(p);
+  if (tags.length) ctx.etiquetas = tags;
   if (notes) ctx.userNotes = notes;
   // Vídeo escondido atrás de imagens e faixa preta na borda: o que a IA precisa saber antes de mexer.
   const warnings = coverageWarnings(p);
@@ -211,6 +215,8 @@ function reducedContext(ctx: Record<string, unknown>, selected: Clip[], neededBy
     playhead: ctx.playhead,
     ...(ctx.pendingProposal ? { pendingProposal: ctx.pendingProposal } : {}),
     ...(ctx.selectedKeyframe ? { selectedKeyframe: ctx.selectedKeyframe } : {}),
+    // Poucos bytes, e o pedido pode citar uma delas.
+    ...(ctx.etiquetas ? { etiquetas: ctx.etiquetas } : {}),
     selection: (ctx.selection as unknown[]).slice(0, 3),
     truncated: { neededBytes, ceilingBytes: ceiling, why, hint: TRUNCATED_HINT[why] },
   };

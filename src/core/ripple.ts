@@ -3,7 +3,7 @@
 // devem ser aplicadas, e nunca altera o projeto. De operations.ts vêm só tipos:
 // é operations.ts que usa este módulo na expansão.
 
-import { type Clip, type Project, type VideoClip, isVoiceAudio, newId } from './model';
+import { type Clip, type Project, type VideoClip, MIN_TAG_LENGTH, isVoiceAudio, newId } from './model';
 import type { Op, TrimEdge } from './operations';
 import { EPS, MIN_DURATION, SAME_T, round } from './time';
 
@@ -200,7 +200,33 @@ export function planRemoveRanges(p: Project, ranges: TimeRange[], opts: RippleOp
     if (group) group.clipIds.push(k.id);
     else shifts.set(key, { op: 'shiftClips', clipIds: [k.id], delta });
   }
-  return [...ops, ...shifts.values()];
+  return [...ops, ...shifts.values(), ...tagRangeOps(p, map)];
+}
+
+/** As etiquetas de tempo seguem o vídeo quando um trecho sai; a que ficaria sem pedaço sai junto. */
+function tagRangeOps(p: Project, map: (t: number) => number): Op[] {
+  return timeTagOps(p, (t) => [map(t.start), map(t.end)]);
+}
+
+/**
+ * As etiquetas de tempo depois de abrir (`delta` > 0) ou fechar (`delta` < 0) espaço em `at`: o começo que está a
+ * partir dali e o fim que está depois dali andam junto com os clipes (uma etiqueta que termina bem em `at` fica).
+ */
+export function tagShiftOps(p: Project, at: number, delta: number): Op[] {
+  if (Math.abs(delta) <= EPS) return [];
+  const move = (v: number, from: boolean) => (from ? round(Math.max(0, v + delta)) : v);
+  return timeTagOps(p, (t) => [move(t.start, t.start >= at - SAME_T), move(t.end, t.end > at + SAME_T)]);
+}
+
+function timeTagOps(p: Project, next: (t: { start: number; end: number }) => [number, number]): Op[] {
+  const ops: Op[] = [];
+  for (const t of p.tags ?? []) {
+    if (t.clipIds || t.start === undefined || t.end === undefined) continue;
+    const [start, end] = next({ start: t.start, end: t.end });
+    if (end - start < MIN_TAG_LENGTH - EPS) ops.push({ op: 'removeTag', tagId: t.id });
+    else if (Math.abs(start - t.start) > EPS || Math.abs(end - t.end) > EPS) ops.push({ op: 'updateTag', tagId: t.id, set: { start, end } });
+  }
+  return ops;
 }
 
 /**
@@ -217,7 +243,7 @@ export function trimRipple(p: Project, c: VideoClip, edge: TrimEdge, delta: numb
   if (edge === 'start' && delta > 0) return planRemoveRanges(p, [[c.start, round(c.start + delta)]], only);
   const at = edge === 'end' ? fim : c.start;
   const clipIds = p.clips.filter((x) => x.id !== c.id && x.start >= at - SAME_T).map((x) => x.id);
-  return clipIds.length ? [{ op: 'shiftClips', clipIds, delta: round(Math.abs(delta)) }] : [];
+  return [...(clipIds.length ? [{ op: 'shiftClips', clipIds, delta: round(Math.abs(delta)) } as Op] : []), ...tagShiftOps(p, at, round(Math.abs(delta)))];
 }
 
 /**
@@ -261,6 +287,7 @@ export function planInsert(p: Project, at: number, d: number, split: 'all' | str
   const already = new Set(moved);
   for (const c of p.clips) if (c.start >= t - SAME_T && !already.has(c.id)) moved.push(c.id);
   if (moved.length && d > EPS) ops.push({ op: 'shiftClips', clipIds: moved, delta: round(d) });
+  if (d > EPS) ops.push(...tagShiftOps(p, t, round(d)));
   return { at: t, ops };
 }
 
@@ -286,6 +313,7 @@ export function speedRipple(p: Project, c: VideoClip, newDur: number): Op[] {
   if (Math.abs(delta) > EPS) {
     const clipIds = p.clips.filter((x) => x.id !== c.id && !retimed.has(x.id) && x.start >= end - SAME_T).map((x) => x.id);
     if (clipIds.length) ops.push({ op: 'shiftClips', clipIds, delta });
+    ops.push(...tagShiftOps(p, end, delta));
   }
   return ops;
 }

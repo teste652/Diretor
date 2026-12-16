@@ -51,6 +51,7 @@ import { voice } from './voice';
 import { autoCaptions } from './autoCaptions';
 import { loadStt } from './stt';
 import { titleGallery } from './TitleGallery';
+import { markWithTag } from './tags';
 import { saveFrameImage } from './frameImage';
 import { Icon, TextField, ToastHost, run, showToast } from './ui';
 
@@ -96,6 +97,8 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   if (key === 'w') return trimToPlayhead('end'), true;
   // T: a galeria de títulos prontos (de novo fecha).
   if (key === 't') return titleGallery.toggle(), true;
+  // M (como no Premiere e no Resolve): marca com etiqueta o clipe escolhido, o pedaço marcado ou a agulha.
+  if (key === 'm') return markWithTag(), true;
   // J, K e L (como no Premiere e no Resolve): L toca e, de novo, acelera a prévia (2×, 4×, 8×); J toca ao contrário
   // (de novo, mais rápido para trás); K para. Pela posição da tecla, como o Alt+K.
   if (e.code === 'KeyK') return shuttle(0), true;

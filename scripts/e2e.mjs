@@ -7710,6 +7710,124 @@ dropIfOk(pedacos, pedOk);
   }, antes);
 }
 
+// ---------- Etiquetas na linha do tempo: marcar (M, botão, botão direito), faixa Etiquetas, nome e cor, pedido citando ----------
+// O Bruno marca pedaços da linha do tempo, ou clipes, com uma etiqueta colorida e numerada, para citar nos pedidos à IA.
+{
+  const antes = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath }));
+  await freshProject('Etiquetas');
+  await ev((f) => window.__diretor.importPaths([f]), src);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  await ev(() => {
+    const d = window.__diretor;
+    d.session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'ttl_tag', text: 'MARCADO', start: 3, duration: 2 } }]);
+    d.session.setSelection({ clipIds: [] });
+    d.playback.seek(1);
+    document.activeElement?.blur();
+  });
+  const tagsNow = () => ev(() => window.__diretor.session.project.tags ?? []);
+  // M sem nada escolhido: 2 s a partir da agulha, na faixa Etiquetas (que aparece com a primeira).
+  await page.keyboard.press('m');
+  await page.waitForSelector('[data-testid=tag-pill]');
+  // O botão Etiqueta (no canto da régua) com o título escolhido: a etiqueta vai no clipe.
+  await ev(() => window.__diretor.session.setSelection({ clipIds: ['ttl_tag'] }));
+  await page.click('[data-testid=add-tag]');
+  await page.waitForSelector('[data-clip=ttl_tag] [data-testid=clip-tag-chip]');
+  // I e O + M: o pedaço marcado vira etiqueta, e a marca sai.
+  await page.keyboard.press('Escape');
+  await ev(() => window.__diretor.playback.seek(4.5));
+  await page.keyboard.press('i');
+  await ev(() => window.__diretor.playback.seek(5.5));
+  await page.keyboard.press('o');
+  await page.keyboard.press('m');
+  const made = await tagsNow();
+  const markGone = await ev(() => document.querySelector('[data-testid=delete-range]').disabled);
+  check(
+    'etiquetas: M na agulha marca 2 s, o botão Etiqueta marca o clipe escolhido e I/O + M marca o pedaço; números 1, 2 e 3 nas cores verde, azul e amarelo',
+    made.length === 3 && made[0].start === 1 && made[0].end === 3 && JSON.stringify(made[1].clipIds) === '["ttl_tag"]' && made[2].start === 4.5 && made[2].end === 5.5 &&
+      made.map((t) => `${t.n}${t.color}`).join() === '1verde,2azul,3amarelo' && markGone,
+    JSON.stringify({ made, markGone }),
+  );
+
+  // Arrastar a ponta direita da etiqueta 1 estica o pedaço; arrastar na parte vazia da faixa cria outra.
+  const strip = await page.getByTestId('tag-strip').boundingBox();
+  const pill1 = await page.locator('[data-testid=tag-pill]').first().boundingBox();
+  const pps = (pill1.x - strip.x) / 1;
+  await page.mouse.move(pill1.x + pill1.width - 2, pill1.y + pill1.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(pill1.x + pill1.width + pps * 0.5, pill1.y + pill1.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await page.mouse.move(strip.x + pps * 0.1, strip.y + strip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(strip.x + pps * 0.8, strip.y + strip.height / 2, { steps: 6 });
+  await page.mouse.up();
+  const dragged = await tagsNow();
+  const t4 = dragged.find((t) => t.n === 4);
+  check(
+    'etiquetas: a ponta arrasta (o pedaço cresce) e arrastar na faixa vazia cria a etiqueta 4',
+    dragged[0].start === 1 && Math.abs(dragged[0].end - 3.5) < 0.1 && !!t4 && Math.abs(t4.start - 0.1) < 0.1 && Math.abs(t4.end - 0.8) < 0.1,
+    JSON.stringify({ pps, dragged }),
+  );
+
+  // Botão direito na etiqueta: nome (escrito na hora), cor e "Pedir algo nesta etiqueta" no chat.
+  await page.locator(`[data-tag="${dragged[0].id}"]`).click({ button: 'right' });
+  await page.fill('[data-testid=tag-name]', 'Abertura');
+  await page.keyboard.press('Enter');
+  await page.locator(`[data-tag="${dragged[0].id}"]`).click({ button: 'right' });
+  await page.click('[data-testid=tag-color-rosa]');
+  await shot('etiquetas-1-menu');
+  await page.click('[data-testid=tag-to-chat]');
+  const asked = await page.inputValue('[data-testid=ai-input]');
+  const named = (await tagsNow())[0];
+  const ctxTags = (await tool('get_context')).etiquetas;
+  check(
+    'etiquetas: nome e cor pelo menu, "Pedir algo nesta etiqueta" escreve no chat, e o get_context da IA traz todas',
+    named.name === 'Abertura' && named.color === 'rosa' && /^na etiqueta 1 \(Abertura\) $/.test(asked) && ctxTags?.length === 4 &&
+      ctxTags[0].n === 1 && ctxTags[0].nome === 'Abertura' && ctxTags[0].cor === 'rosa' && ctxTags[0].start === 1 && !('clipes' in ctxTags[0]) &&
+      JSON.stringify(ctxTags[1].clipes) === '["ttl_tag"]' && ctxTags[1].start === 3 && ctxTags[1].end === 5,
+    JSON.stringify({ named, asked, ctxTags }),
+  );
+  await shot('etiquetas-2-linha-do-tempo');
+
+  // O pedido citando a etiqueta leva junto onde ela fica (a IA acha o pedaço sem adivinhar).
+  await aiReady();
+  await page.fill('[data-testid=ai-input]', 'na etiqueta 1 deixa a imagem mais clara');
+  const before = iaCalls().length;
+  await page.press('[data-testid=ai-input]', 'Enter');
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=ai-msg-assistant]')].some((m) => /Etiqueta 1 \(rosa\)/.test(m.textContent)), null, { timeout: 60_000 }).catch(() => undefined);
+  const call = iaCalls().slice(before).pop();
+  const bubble = await ev(() => [...document.querySelectorAll('[data-testid=ai-msg-user]')].pop()?.textContent ?? '');
+  const answer = await ev(() => [...document.querySelectorAll('[data-testid=ai-msg-assistant]')].pop()?.textContent ?? '');
+  check(
+    'etiquetas: o pedido "na etiqueta 1" vai à IA com o pedaço da etiqueta (o chat mostra só o que foi escrito)',
+    !!call && /^na etiqueta 1 deixa a imagem mais clara\n\nEtiquetas que o usuário pôs/.test(call.text) && /Etiqueta 1 «Abertura» \(rosa\): o pedaço da linha do tempo de 1 s/.test(call.text) &&
+      /Etiqueta 2 \(azul\): o clipe ttl_tag/.test(call.text) && /na etiqueta 1 deixa a imagem mais clara/.test(bubble) && !/Etiquetas que/.test(bubble) && /Etiqueta 1 \(rosa\)/.test(answer),
+    JSON.stringify({ texto: call?.text, bubble, answer }),
+  );
+
+  // Um clique escolhe a etiqueta (o pedaço fica destacado por todas as faixas); Delete tira a etiqueta, não os clipes.
+  await page.locator(`[data-tag="${t4.id}"]`).click();
+  const band = await page.locator('[data-testid=tag-band]').count();
+  await ev(() => document.activeElement?.blur());
+  await page.keyboard.press('Delete');
+  const afterDelete = await ev(() => ({ tags: window.__diretor.session.project.tags.map((t) => t.n), clips: window.__diretor.session.project.clips.length }));
+  // Apagar o título marcado leva a etiqueta dele junto; Ctrl+Z volta os dois.
+  await ev(() => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: 'ttl_tag' }]));
+  const noClip = await tagsNow();
+  await ev(() => window.__diretor.session.undo());
+  const back = await tagsNow();
+  check(
+    'etiquetas: clicar destaca o pedaço, Delete tira só a etiqueta, e o clipe apagado leva a etiqueta dele (Ctrl+Z volta)',
+    band === 1 && JSON.stringify(afterDelete.tags) === '[1,2,3]' && afterDelete.clips === 2 && !noClip.some((t) => t.n === 2) && back.some((t) => t.n === 2),
+    JSON.stringify({ band, afterDelete, noClip: noClip.map((t) => t.n), back: back.map((t) => t.n) }),
+  );
+
+  // Volta o projeto de antes (o último teste exporta ele).
+  await ev(({ project, path }) => {
+    window.__diretor.session.load(project, path);
+    window.__diretor.session.dirty = false;
+  }, antes);
+}
+
 // ---------- Claude de fora (Claude Code no computador ou Claude Desktop): o que a pessoa faz no Diretor chega a ele ----------
 // O Bruno pede vídeos por outra conversa (o Claude Code no computador, ligado pelo conector). O ajuste escrito embaixo de um
 // print, "Aprovar e montar" e o que ele escreve no chat do Diretor vão para a caixa desse Claude (get_user_messages), sem
