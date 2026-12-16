@@ -14,6 +14,11 @@ const SHOTS_KEY = 'diretor.chat.roteiros.prints';
 
 /** Print de um trecho: a imagem (JPEG em data URL) ou '' quando não saiu. */
 type Shots = Record<string, string>;
+/**
+ * Os mesmos prints no tamanho do vídeo, para o zoom do print grande. Ficam só na memória: são grandes demais para o
+ * localStorage, que também guarda a conversa. Depois de reiniciar, o zoom usa o print guardado.
+ */
+const sharpShots: Record<string, Shots> = {};
 
 const state: { boards: Partial<Record<Owner, Storyboard>>; shots: Record<string, Shots>; rendering: Set<string>; on: boolean; version: number } = {
   boards: {},
@@ -36,6 +41,7 @@ function save(): void {
 function saveShots(): void {
   const live = new Set(Object.values(state.boards).map((b) => b?.id));
   for (const id of Object.keys(state.shots)) if (!live.has(id)) delete state.shots[id];
+  for (const id of Object.keys(sharpShots)) if (!live.has(id)) delete sharpShots[id];
   try {
     localStorage.setItem(SHOTS_KEY, JSON.stringify(state.shots));
   } catch {
@@ -143,6 +149,10 @@ export const storyboards = {
   shot(boardId: string, sceneId: string): string | undefined {
     return state.shots[boardId]?.[sceneId];
   },
+  /** O print no tamanho do vídeo (para o zoom), quando foi feito nesta abertura do Diretor. */
+  sharpShot(boardId: string, sceneId: string): string | undefined {
+    return sharpShots[boardId]?.[sceneId] || undefined;
+  },
   hasShots: (boardId: string): boolean => !!state.shots[boardId],
   rendering: (boardId: string): boolean => state.rendering.has(boardId),
   setRendering(boardId: string, on: boolean): void {
@@ -151,8 +161,10 @@ export const storyboards = {
     state.version++;
     for (const fn of listeners) fn();
   },
-  setShots(boardId: string, shots: Shots): void {
+  setShots(boardId: string, shots: Shots, sharp?: Shots): void {
     state.shots[boardId] = shots;
+    if (sharp) sharpShots[boardId] = sharp;
+    else delete sharpShots[boardId];
     saveShots();
     state.version++;
     for (const fn of listeners) fn();

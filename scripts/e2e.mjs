@@ -786,6 +786,57 @@ check(
     inlineReopened && inlineCancelled.text === 'NA PRÉVIA' && !inlineCancelled.open && inlineRestored === 'EM MOVIMENTO',
   JSON.stringify({ inlineOpen, inlineValue, inlineApplied, inlineReopened, inlineCancelled, inlineRestored }),
 );
+// Zoom na prévia: a roda em cima do vídeo aproxima onde está o cursor e o quadro não cresce. A seleção acompanha o
+// zoom, clicar ainda escolhe o que está embaixo e o botão do meio arrasta a imagem sem mexer em nada. O 100% volta.
+{
+  await ev(() => window.__diretor.session.setSelection({ clipIds: ['ttl_e2e'] }));
+  await settled();
+  const pv = () =>
+    ev(() => {
+      const c = document.querySelector('[data-testid=preview-canvas]');
+      const b = document.querySelector('[data-testid=sel-box]')?.getBoundingClientRect();
+      const t = window.__diretor.session.project.clips.find((x) => x.id === 'ttl_e2e');
+      return {
+        w: c.style.width,
+        h: c.style.height,
+        tf: c.style.transform,
+        clip: document.querySelector('[data-testid=preview-zoom]').style.clipPath,
+        pct: document.querySelector('.pv-zoom-ctl [data-testid=zoom-pct]')?.textContent ?? null,
+        box: b ? { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2), w: Math.round(b.width) } : null,
+        sel: window.__diretor.session.selection.clipIds.join(),
+        clipJson: JSON.stringify(t),
+      };
+    });
+  const z0 = await pv();
+  const at = z0.box ?? inlineAt;
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.wheel(0, -300);
+  await page.waitForTimeout(120);
+  await page.mouse.wheel(0, -300);
+  await page.waitForTimeout(250);
+  const z1 = await pv();
+  await shot('3c-zoom-na-previa');
+  await ev(() => window.__diretor.session.setSelection({ clipIds: [] }));
+  await page.mouse.click(at.x, at.y);
+  await page.waitForTimeout(150);
+  const pickedZoomed = (await pv()).sel;
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(at.x + 80, at.y + 40, { steps: 5 });
+  await page.mouse.up({ button: 'middle' });
+  await page.waitForTimeout(150);
+  const z2 = await pv();
+  await page.click('.pv-zoom-ctl [data-testid=zoom-pct]').catch(() => undefined);
+  await page.waitForTimeout(150);
+  const z3 = await pv();
+  check(
+    'prévia: roda dá zoom no vídeo onde está o cursor sem o quadro crescer; a seleção acompanha, clicar escolhe, o botão do meio arrasta sem mexer no clipe e o 100% volta',
+    !!z0.box && z1.pct === '156%' && /scale\(1\.5625/.test(z1.tf) && z1.w === z0.w && z1.h === z0.h && !!z1.clip && !!z1.box &&
+      Math.abs(z1.box.w - z0.box.w * 1.5625) < 4 && Math.abs(z1.box.x - z0.box.x) < 4 && Math.abs(z1.box.y - z0.box.y) < 4 &&
+      pickedZoomed === 'ttl_e2e' && z2.tf !== z1.tf && /scale\(1\.5625/.test(z2.tf) && z2.clipJson === z0.clipJson && z2.sel === 'ttl_e2e' && !z3.tf && !z3.clip && z3.pct === null,
+    JSON.stringify({ z0: { ...z0, clipJson: undefined }, z1: { ...z1, clipJson: undefined }, pickedZoomed, z2: { tf: z2.tf, sel: z2.sel, same: z2.clipJson === z0.clipJson }, z3: { tf: z3.tf, clip: z3.clip, pct: z3.pct } }),
+  );
+}
 await ev(() => {
   window.__diretor.session.setSelection({ clipIds: ['ttl_e2e'] });
   window.__diretor.playback.seek(0.5);
@@ -1806,6 +1857,38 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
     pvOpen && pvVideo && /^2\. Corte com texto/.test(pv.title ?? '') && pv.playing && pv.t >= 2.95 && pv.t < 6 && pvLoop.playing && pvLoop.t >= 2.95 && pvLoop.t < 5.5,
     JSON.stringify({ pvOpen, pvVideo, pv, pvLoop }),
   );
+  // Zoom dentro do quadro: a roda aproxima onde está o cursor, o quadro não cresce e o vídeo segue tocando;
+  // arrastar move o vídeo aproximado sem pausar; 0 volta ao quadro inteiro.
+  {
+    const box = () => ev(() => {
+      const r = document.querySelector('[data-testid=part-screen]').getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height), pct: document.querySelector('[data-testid=part-screen] [data-testid=zoom-pct]')?.textContent, tf: document.querySelector('[data-testid=part-screen] .zoom-layer').style.transform };
+    });
+    await ev(() => document.activeElement?.blur());
+    const b0 = await box();
+    const fb = await page.locator('[data-testid=part-screen]').boundingBox();
+    await page.mouse.move(fb.x + fb.width * 0.7, fb.y + fb.height * 0.3);
+    await page.mouse.wheel(0, -300);
+    await page.waitForTimeout(120);
+    await page.mouse.wheel(0, -300);
+    await page.waitForTimeout(200);
+    const b1 = await box();
+    await shot('roteiro-2b-trecho-com-zoom');
+    await page.mouse.down();
+    await page.mouse.move(fb.x + fb.width * 0.5, fb.y + fb.height * 0.5, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    const b2 = await box();
+    const playingAfterDrag = await ev(() => window.__diretor.playback.get().playing);
+    await page.keyboard.press('0');
+    await page.waitForTimeout(100);
+    const b3 = await box();
+    check(
+      'roteiro montado: roda dá zoom dentro do quadro (o quadro não cresce), arrastar move sem pausar e 0 volta ao inteiro',
+      b1.pct === '156%' && b1.w === b0.w && b1.h === b0.h && /scale\(1\.5625/.test(b1.tf) && b2.tf !== b1.tf && /scale\(1\.5625/.test(b2.tf) && playingAfterDrag && !b3.tf && b3.w === b0.w,
+      JSON.stringify({ b0, b1, b2, b3, playingAfterDrag }),
+    );
+  }
   // ← volta para o trecho 1; o ajuste escrito nele, Enter guarda e passa para o 2.
   await page.click('[data-testid=part-prev]');
   const pvBack = await ev(() => document.querySelector('[data-testid=part-title]')?.textContent ?? null);
@@ -2050,6 +2133,45 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
   await page.fill('[data-testid=sb-zoom-note]', 'escrito no print grande');
   await shot('prints-2-print-grande');
   const zoomCaption = zoomOpen ? await page.textContent('[data-testid=sb-zoom] figcaption') : '';
+  // Zoom dentro do quadro: a roda aproxima onde está o cursor e o quadro fica do mesmo tamanho (o formato não muda).
+  // O print grande vem no tamanho do vídeo (nítido no zoom), não o pequeno do cartão. Arrastar move; 0 volta.
+  {
+    const box = () => ev(() => {
+      const f = document.querySelector('[data-testid=sb-zoom-frame]');
+      const r = f.getBoundingClientRect();
+      const img = f.querySelector('img');
+      return { w: Math.round(r.width), h: Math.round(r.height), nat: img.naturalWidth, card: document.querySelector('[data-testid=sb-shot] img')?.naturalWidth, pct: f.querySelector('[data-testid=zoom-pct]')?.textContent, tf: img.style.transform };
+    });
+    // Fora da caixa do ajuste (lá, + − 0 e as setas são do texto).
+    await ev(() => document.activeElement?.blur());
+    const b0 = await box();
+    const fb = await page.locator('[data-testid=sb-zoom-frame]').boundingBox();
+    await page.mouse.move(fb.x + fb.width * 0.5, fb.y + fb.height * 0.45);
+    await page.mouse.wheel(0, -300);
+    await page.waitForTimeout(120);
+    await page.mouse.wheel(0, -300);
+    await page.waitForTimeout(200);
+    const b1 = await box();
+    await shot('prints-2b-print-com-zoom');
+    await page.mouse.down();
+    await page.mouse.move(fb.x + fb.width * 0.3, fb.y + fb.height * 0.3, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForTimeout(150);
+    const b2 = await box();
+    // O zoom continua ao passar para o próximo print (para comparar o mesmo pedaço).
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForTimeout(150);
+    const b3 = await box();
+    await page.keyboard.press('0');
+    await page.waitForTimeout(100);
+    const b4 = await box();
+    await page.keyboard.press('ArrowRight');
+    check(
+      'prints: roda dá zoom dentro do print grande sem o quadro crescer, num print no tamanho do vídeo; arrastar move, ← mantém o zoom e 0 volta',
+      b0.nat > b0.card && b0.nat >= 1000 && b1.pct === '156%' && b1.w === b0.w && b1.h === b0.h && /scale\(1\.5625/.test(b1.tf) && b2.tf !== b1.tf && b3.tf === b2.tf && !b4.tf && b4.pct === '100%',
+      JSON.stringify({ b0, b1, b2, b3, b4 }),
+    );
+  }
   await page.keyboard.press('Escape');
   const zoomClosed = await page
     .waitForSelector('[data-testid=sb-zoom]', { state: 'detached', timeout: 3_000 })

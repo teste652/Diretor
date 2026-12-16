@@ -1,9 +1,11 @@
 // Ver as partes: o vídeo de uma parte (etapa do rascunho ou trecho do roteiro) tocando em tela grande, em volta,
 // com ← → para passar de uma parte para outra e, embaixo, o ajuste escrito daquela parte. Igual ao print grande do
 // roteiro, só que com o vídeo andando. A imagem é a da própria prévia (espelhada), então o som também é o dela.
+// Roda, pinça ou + − dão zoom dentro do quadro (o formato não muda); arrastar move o vídeo aproximado.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { fmtClock } from '../core/storyboard';
+import { ZOOM_STEP, ZoomControls, useFrameZoom, zoomKeyOf } from './frameZoom';
 import { pages } from './pages';
 import { type Peek, peek, playback } from './store';
 import { isTextEntry } from './timelineLogic';
@@ -93,6 +95,9 @@ export function PartViewer({
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(false);
   const range = useRef({ from: 0, to: 0 });
+  const screenRef = useRef<HTMLDivElement>(null);
+  // Zoom dentro do quadro; soltar depois de arrastar o vídeo aproximado não pausa.
+  const z = useFrameZoom(screenRef);
   useMirror(videoRef, canvasRef);
 
   const restart = () => {
@@ -149,23 +154,35 @@ export function PartViewer({
       } else if (e.key === 'ArrowLeft' && i > 0) onPick(parts[i - 1].id);
       else if (e.key === 'ArrowRight' && i < parts.length - 1) onPick(parts[i + 1].id);
       else if (e.code === 'Space') toggle();
+      else if (zoomKeyOf(e)) z.key(zoomKeyOf(e)!);
       else return;
       e.preventDefault();
       e.stopPropagation();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [i, parts, onPick]);
+  }, [i, parts, onPick, z.key]);
 
   if (!part) return null;
   const asked = !!note(part.id).trim();
   return createPortal(
     <div className="sb-zoom part-view" role="dialog" aria-modal="true" aria-label={`${label} ${i + 1} de ${parts.length}: ${part.title}`} onClick={() => onPick(null)} data-testid="part-view">
       <figure onClick={(e) => e.stopPropagation()} style={{ ['--ar' as string]: String(ratio) }}>
-        <div className="part-screen" style={{ aspectRatio: String(ratio) }} onClick={toggle} title={paused ? 'Tocar (Espaço)' : 'Pausar (Espaço)'}>
-          <video ref={videoRef} muted playsInline data-testid="part-video" />
-          <canvas ref={canvasRef} hidden />
+        <div
+          ref={screenRef}
+          className={`part-screen zoom-frame ${z.zoom.s > 1 ? 'zoomed' : ''}`}
+          style={{ aspectRatio: String(ratio) }}
+          onPointerDown={z.onPointerDown}
+          onClick={() => !z.moved() && toggle()}
+          title={`${paused ? 'Tocar (Espaço)' : 'Pausar (Espaço)'} · roda do mouse ou pinça: zoom`}
+          data-testid="part-screen"
+        >
+          <div className="zoom-layer" style={{ transform: z.transform }}>
+            <video ref={videoRef} muted playsInline data-testid="part-video" />
+            <canvas ref={canvasRef} hidden />
+          </div>
           {paused && <span className="part-paused">{Icon.play}</span>}
+          <ZoomControls zoom={z.zoom} onIn={() => z.by(ZOOM_STEP)} onOut={() => z.by(1 / ZOOM_STEP)} onReset={z.reset} />
         </div>
         <figcaption>
           <button className="btn ghost icon small" disabled={i === 0} onClick={() => onPick(parts[i - 1].id)} title={`${label} anterior (←)`} data-testid="part-prev">
