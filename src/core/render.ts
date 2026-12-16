@@ -342,9 +342,57 @@ function scratch(w: number, h: number, tag = ''): OffscreenCanvas {
   return cv;
 }
 
-/** Imagens de máscara já pintadas (as usadas há mais tempo saem primeiro). */
-const maskImages = new Map<string, OffscreenCanvas>();
-const MAX_MASK_IMAGES = 16;
+/**
+ * Canvas guardados por chave até um teto de memória: os usados há mais tempo saem primeiro. O teto é em bytes, não em
+ * quantidade: um projeto com dezenas de camadas recortadas (o logo partido em faixas) precisa de todas no mesmo quadro,
+ * e um teto pequeno jogava fora, a cada quadro, o que o próximo quadro ia pedir de novo (a prévia tocando travava).
+ */
+class CanvasCache {
+  private map = new Map<string, OffscreenCanvas>();
+  private bytes = 0;
+  constructor(
+    private readonly maxBytes: number,
+    private readonly minKeep: number,
+  ) {}
+  get(key: string): OffscreenCanvas | undefined {
+    const cv = this.map.get(key);
+    if (cv) {
+      this.map.delete(key);
+      this.map.set(key, cv);
+    }
+    return cv;
+  }
+  set(key: string, cv: OffscreenCanvas): void {
+    const old = this.map.get(key);
+    if (old) {
+      this.bytes -= old.width * old.height * 4;
+      this.map.delete(key);
+    }
+    this.map.set(key, cv);
+    this.bytes += cv.width * cv.height * 4;
+    while (this.bytes > this.maxBytes && this.map.size > this.minKeep) {
+      const [k, c] = this.map.entries().next().value!;
+      this.map.delete(k);
+      this.bytes -= c.width * c.height * 4;
+    }
+  }
+  get size(): number {
+    return this.map.size;
+  }
+}
+
+/** Imagens de máscara já pintadas (até 128 MB; as usadas há mais tempo saem primeiro). */
+const maskImages = new CanvasCache(128 * 2 ** 20, 16);
+
+/**
+ * A chave da imagem que `maskImage` devolveria, sem pintar nada: quem já tem o recorte feito com essa chave (textura na
+ * placa, imagem recortada) não precisa da imagem. null: sem canvas.
+ */
+export function maskImageKey(g: MaskGeom | MaskSet, pw: number, ph: number, k: number): string | null {
+  if (!hasOffscreen() || !(pw > 0) || !(ph > 0)) return null;
+  const { w, h } = maskImageSize(pw, ph, k);
+  return maskKey(g, w, h, pw, ph);
+}
 
 /**
  * A imagem da máscara de um plano de `pw`×`ph` pixels do projeto desenhado na escala `k`: branca, com a cobertura da
@@ -357,18 +405,13 @@ export function maskImage(g: MaskGeom | MaskSet, pw: number, ph: number, k: numb
   const { w, h } = maskImageSize(pw, ph, k);
   const key = maskKey(g, w, h, pw, ph);
   const hit = maskImages.get(key);
-  if (hit) {
-    maskImages.delete(key);
-    maskImages.set(key, hit);
-    return { image: hit, key };
-  }
+  if (hit) return { image: hit, key };
   const cv = new OffscreenCanvas(w, h);
   const mc = cv.getContext('2d')!;
   const data = mc.createImageData(w, h);
   fillMaskAlpha(data.data, w, h, g, pw, ph);
   mc.putImageData(data, 0, 0);
   maskImages.set(key, cv);
-  if (maskImages.size > MAX_MASK_IMAGES) maskImages.delete(maskImages.keys().next().value!);
   return { image: cv, key };
 }
 
@@ -540,16 +583,18 @@ export function reducedStill(f: VideoFrame, maxSide: number): VideoFrame {
 /**
  * Canvas por camada e tamanho para a textura recortada do 3D (cada camada da cena sobe a sua para a placa). Por
  * tamanho: a prévia tocando em Média ou Leve usa a cópia leve da imagem e, parada, a original; cada uma guarda o seu
- * recorte, e tocar e pausar não refaz nenhum.
+ * recorte, e tocar e pausar não refaz nenhum. Até 512 MB (o que cabia antes em 32 imagens de 2048 px; as usadas há
+ * mais tempo saem primeiro): em Leve, dezenas de camadas recortadas do mesmo logo cabem com folga.
  */
-const maskedSources = new Map<string, OffscreenCanvas>();
+const maskedSources = new CanvasCache(512 * 2 ** 20, 16);
 /** O que está desenhado em cada canvas recortado (imagem, tamanho, máscara): igual, não redesenha. */
 const maskedKeys = new WeakMap<OffscreenCanvas, string>();
 
 /**
  * A textura de um vídeo ou imagem 3D já recortada pela máscara: a imagem inteira é o plano. Sem máscara (ou sem
  * canvas), a própria imagem. Uma imagem parada com a mesma máscara do quadro anterior devolve o mesmo canvas, sem
- * redesenhar (redesenhar a imagem inteira em todo quadro, com várias camadas, travava a prévia tocando).
+ * redesenhar nem pintar a máscara de novo (redesenhar a imagem inteira em todo quadro, com várias camadas, travava a
+ * prévia tocando).
  */
 function maskedSource(c: VideoClip | ImageClip, f: VideoFrame, plane: { w: number; h: number }, t: number): VideoFrame {
   const g = masksAt(c, t);
@@ -557,16 +602,16 @@ function maskedSource(c: VideoClip | ImageClip, f: VideoFrame, plane: { w: numbe
   const iw = Math.max(1, Math.round(sourceWidth(f.image, f.width)));
   const ih = Math.max(1, Math.round(sourceHeight(f.image, f.height)));
   const slot = `${c.id}|${iw}x${ih}`;
+  const mk = Math.min(iw / Math.max(1, plane.w), 2);
+  const src = contentStamp(f.image);
+  const key = src === null ? null : `${src}|${iw}x${ih}|${maskImageKey(g, plane.w, plane.h, mk) ?? ''}|${g.cut ? 1 : 0}`;
   let cv = maskedSources.get(slot);
+  if (cv && key !== null && maskedKeys.get(cv) === key) return { image: cv, width: f.width, height: f.height };
   if (!cv) {
-    if (maskedSources.size > 32) maskedSources.clear();
     cv = new OffscreenCanvas(iw, ih);
     maskedSources.set(slot, cv);
   }
-  const m = maskImage(g, plane.w, plane.h, Math.min(iw / Math.max(1, plane.w), 2));
-  const src = contentStamp(f.image);
-  const key = src === null ? null : `${src}|${iw}x${ih}|${m?.key ?? ''}|${g.cut ? 1 : 0}`;
-  if (key !== null && maskedKeys.get(cv) === key) return { image: cv, width: f.width, height: f.height };
+  const m = maskImage(g, plane.w, plane.h, mk);
   const g2 = cv.getContext('2d')!;
   g2.globalCompositeOperation = 'source-over';
   g2.clearRect(0, 0, iw, ih);
