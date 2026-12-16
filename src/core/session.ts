@@ -158,6 +158,22 @@ export interface Settings {
 
 export type WaitResult = 'changed' | 'timeout' | 'cancelled' | 'superseded';
 
+/**
+ * As propostas de um projeto, guardadas fora da sessão: o Diretor reinicia sozinho ao se atualizar (e pode
+ * fechar), e um rascunho da IA que esperava o Aceitar sumia junto, com o get_proposal dando not_found.
+ */
+export interface SavedProposals {
+  /** Revisão do projeto (na sessão) quando foi guardado. */
+  revision: number;
+  /** Revisão que estava gravada no arquivo, e se havia mudança ainda não gravada. */
+  disk: number;
+  dirty: boolean;
+  proposals: Proposal[];
+}
+
+/** Propostas fechadas guardadas (para o get_proposal responder o estado delas depois de reiniciar). */
+const KEEP_CLOSED = 3;
+
 export interface ProposeInput {
   requestId?: string;
   baseRevision: number;
@@ -299,6 +315,10 @@ export class EditorSession {
   private noteSeq = 0;
   /** requestId → proposta e conteúdo do pedido (idempotência sem engolir pedidos novos). */
   private requestLog = new Map<string, { proposalId: string; fingerprint: string }>();
+  /** Propostas feitas (ou trazidas de volta) com o projeto de agora aberto: as de outro projeto não são guardadas com ele. */
+  private ownIds = new Set<string>();
+  /** A revisão que está gravada no arquivo (a da sessão sobe ao abrir outro projeto, a do arquivo não). */
+  private diskRevision = 0;
 
   constructor(project?: Project) {
     this.project = project ?? createProject();
@@ -690,6 +710,8 @@ export class EditorSession {
 
   // ---------- arquivo ----------
   load(project: Project, filePath: string | null): void {
+    this.diskRevision = project.revision;
+    this.ownIds.clear();
     // A revisão só cresce na sessão: um knownRevision antigo nunca bate com outro conteúdo.
     this.project = { ...project, revision: Math.max(project.revision, this.project.revision + 1) };
     this.past = [];
@@ -719,8 +741,76 @@ export class EditorSession {
    */
   markSaved(filePath: string, saved?: Project): void {
     this.filePath = filePath;
+    this.diskRevision = (saved ?? this.project).revision;
     if (!saved || saved === this.project) this.dirty = false;
     this.emit();
+  }
+
+  /** Muda quando o que proposalsToKeep guardaria muda (barato: a interface confere a cada mudança da sessão). */
+  get keptProposalsKey(): string {
+    let key = '';
+    for (const p of this.proposals) if (this.ownIds.has(p.id)) key += `${p.id}:${p.version}:${p.status};`;
+    return key && `${this.filePath}|${this.project.revision}|${this.diskRevision}|${this.dirty}|${key}`;
+  }
+
+  /**
+   * As propostas deste projeto para guardar: a aberta (com as etapas) e as últimas fechadas (só o estado, para o
+   * get_proposal). null: nenhuma.
+   */
+  proposalsToKeep(): SavedProposals | null {
+    const own = this.proposals.filter((p) => this.ownIds.has(p.id));
+    if (!own.length) return null;
+    const open = own.filter((p) => p.status === 'active' || p.status === 'stale');
+    const closed = own
+      .filter((p) => p.status !== 'active' && p.status !== 'stale')
+      .slice(-KEEP_CLOSED)
+      .map((p) => ({ ...p, steps: p.steps.map((st) => ({ ...st, requested: [], ops: [], manualRedo: [] })) }));
+    return { revision: this.project.revision, disk: this.diskRevision, dirty: this.dirty, proposals: structuredClone([...closed, ...open]) };
+  }
+
+  /**
+   * Traz de volta as propostas guardadas deste projeto (logo depois de abrir o arquivo). O rascunho aberto volta
+   * igual se o projeto é o mesmo de quando foi guardado; se o projeto mudou, volta desatualizado (o usuário pede
+   * para refazer ou descarta). Devolve quantas voltaram.
+   */
+  restoreProposals(saved: SavedProposals | null | undefined): number {
+    if (!saved || !Array.isArray(saved.proposals)) return 0;
+    // O que estava guardado era exatamente o arquivo que abriu: nada mudou desde então.
+    const same = !saved.dirty && saved.disk === this.diskRevision;
+    let n = 0;
+    for (const raw of saved.proposals) {
+      if (!raw || typeof raw.id !== 'string' || !Array.isArray(raw.steps) || this.proposals.some((p) => p.id === raw.id)) continue;
+      const p = structuredClone(raw);
+      p.version = (p.version ?? 0) + 1;
+      if (p.status === 'active' || p.status === 'stale') {
+        // Uma proposta aberta só por vez: a que já está na tela fica.
+        if (this.openProposal) continue;
+        if (p.expectedRevision === saved.revision) p.expectedRevision = this.project.revision;
+        if (p.manualRevision === saved.revision) p.manualRevision = this.project.revision;
+        if (p.status === 'active') {
+          const step = p.steps[p.current];
+          let ok = same;
+          if (ok && step?.status === 'draft') {
+            try {
+              applyOps(this.project, [...step.ops, ...step.manualOps]);
+            } catch {
+              ok = false;
+            }
+          }
+          this.proposals.push(p);
+          if (!ok) this.markStale(p, 'O projeto mudou enquanto o Diretor estava fechado.');
+        } else this.proposals.push(p);
+      } else this.proposals.push(p);
+      this.ownIds.add(p.id);
+      n++;
+    }
+    if (n) {
+      this.viewCache = null;
+      const open = this.openProposal;
+      if (open && this.ownIds.has(open.id)) this.log('proposal', `Rascunho de volta: ${open.title}`);
+      else this.emit();
+    }
+    return n;
   }
 
   // ---------- propostas ----------
@@ -811,6 +901,7 @@ export class EditorSession {
       version: 1,
     };
     this.proposals.push(proposal);
+    this.ownIds.add(proposal.id);
     this.requestLog.set(requestId, { proposalId: proposal.id, fingerprint });
     this.log('proposal', `Proposta: ${proposal.title} (${proposal.steps.length} etapa${proposal.steps.length > 1 ? 's' : ''})`);
     this.advance(proposal);

@@ -7,7 +7,7 @@ import { chat } from './chat';
 const KEY = 'diretor.chat.fora';
 type Route = 'here' | 'outside';
 
-function load(): { inbox?: unknown; route?: unknown } | null {
+function load(): { inbox?: unknown; route?: unknown; proposals?: unknown; chatSeenAt?: unknown } | null {
   try {
     return JSON.parse(localStorage.getItem(KEY) ?? 'null');
   } catch {
@@ -26,17 +26,23 @@ const state = {
   route: (saved?.route === 'outside' ? 'outside' : 'here') as Route,
   /** Esperas abertas do Claude de fora agora (ele está ouvindo). */
   listening: 0,
-  /** Propostas que o Claude de fora fez (ou que nasceram de um roteiro dele): Aceitar e Descartar avisam a ele. */
-  proposals: new Set<string>(),
+  /**
+   * Propostas que o Claude de fora fez (ou que nasceram de um roteiro dele): Aceitar e Descartar avisam a ele.
+   * Guardadas: o rascunho volta depois de reiniciar, e continua sendo dele.
+   */
+  proposals: new Set<string>(Array.isArray(saved?.proposals) ? saved.proposals.filter((p): p is string => typeof p === 'string') : []),
+  /** Até quando ele já recebeu a conversa da pessoa com o Claude do Diretor (vai junto do get_user_messages). */
+  chatSeenAt: typeof saved?.chatSeenAt === 'number' ? saved.chatSeenAt : 0,
   version: 0,
 };
+const MAX_PROPOSALS = 60;
 const listeners = new Set<() => void>();
 
 function changed(persist = true): void {
   state.version++;
   if (persist)
     try {
-      localStorage.setItem(KEY, JSON.stringify({ inbox: inbox.toJSON(), route: state.route }));
+      localStorage.setItem(KEY, JSON.stringify({ inbox: inbox.toJSON(), route: state.route, proposals: [...state.proposals], chatSeenAt: state.chatSeenAt }));
     } catch {
       /* sem armazenamento */
     }
@@ -62,7 +68,16 @@ export const outside = {
     changed();
   },
   markProposal(id: string): void {
+    if (state.proposals.has(id)) return;
     state.proposals.add(id);
+    while (state.proposals.size > MAX_PROPOSALS) state.proposals.delete(state.proposals.values().next().value!);
+    changed();
+  },
+  /** Ele recebeu a conversa com o Claude do Diretor até `t`. */
+  setChatSeen(t: number): void {
+    if (t <= state.chatSeenAt) return;
+    state.chatSeenAt = t;
+    changed();
   },
   owns: (proposalId: string): boolean => state.proposals.has(proposalId),
   /**

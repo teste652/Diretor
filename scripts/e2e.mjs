@@ -7273,6 +7273,47 @@ dropIfOk(pedacos, pedOk);
     feedF.length === 3 && feedF.every((r) => r === 'yes') && hereF.route === 'here' && /^Peça ao Claude/.test(hereF.placeholder ?? '') && hereF.saved === 'here',
     JSON.stringify({ feedF, hereF }),
   );
+
+  // Os dois Claudes no mesmo chat. O Bruno escreveu ao Claude Desktop e depois pediu ao Claude do Diretor "faz o que eu
+  // pedi": para o Claude do Diretor era uma conversa do zero (nada do que foi para o Desktop passava por ele). Agora vai
+  // junto da mensagem, como contexto, e ele lê o chat (get_chat_history). E o Desktop recebe a conversa com o do Diretor.
+  const lastAnswer = () => ev(() => [...document.querySelectorAll('[data-testid=ai-msg-assistant]')].pop()?.textContent ?? '');
+  const askHere = async (msg) => {
+    const n = iaCalls().length;
+    const before = await ev(() => document.querySelectorAll('[data-testid=ai-msg-assistant]').length);
+    await page.fill('[data-testid=ai-input]', msg);
+    await page.press('[data-testid=ai-input]', 'Enter');
+    await page.waitForFunction((b) => document.querySelectorAll('[data-testid=ai-msg-assistant]').length > b, before, { timeout: 60_000 }).catch(() => undefined);
+    await page.waitForFunction(() => !document.querySelector('[data-testid=ai-thinking]'), null, { timeout: 30_000 }).catch(() => undefined);
+    await discardOpen();
+    return iaCalls()[n];
+  };
+  const cA = await askHere('faz o que eu pedi ao outro Claude');
+  const replyA = await lastAnswer();
+  await page.evaluate(() => {
+    const box = document.querySelector('.assist-scroll');
+    box.scrollTo({ top: box.scrollHeight });
+  });
+  await page.waitForTimeout(300);
+  await shot('os-dois-claudes-1-chat');
+  const cB = await askHere('obrigado');
+  check(
+    'os dois Claudes: o Claude do Diretor recebe, antes da mensagem, o que a pessoa escreveu ao Claude Desktop (uma vez só) e lê a conversa do chat quando ela fala do que pediu',
+    cA?.text === 'faz o que eu pedi ao outro Claude' && /Claude Desktop/.test(cA?.context ?? '') && (cA?.context ?? '').includes('deixa a logo maior') &&
+      /^Você pediu ao Claude Desktop: \S/.test(replyA) && cB?.text === 'obrigado' && cB?.context === null && /^sim-/.test(cB?.resume ?? ''),
+    JSON.stringify({ cA: { text: cA?.text, context: cA?.context, resume: cA?.resume }, replyA, cB: { text: cB?.text, context: cB?.context, resume: cB?.resume } }),
+  );
+  const talkA = await tool('get_user_messages');
+  const talkA2 = await tool('get_user_messages');
+  const histA = await tool('get_chat_history', { last: 8 });
+  check(
+    'os dois Claudes: o Claude Desktop recebe uma vez a conversa da pessoa com o Claude do Diretor (só contexto) e lê o chat inteiro, com quem falou com quem',
+    !!talkA.chatWithDiretor?.some((m) => m.who === 'usuário → Claude do Diretor' && m.text === 'faz o que eu pedi ao outro Claude') &&
+      !!talkA.chatWithDiretor?.some((m) => m.who === 'Claude do Diretor' && /^Você pediu ao Claude Desktop/.test(m.text)) &&
+      !talkA.chatWithDiretor?.some((m) => m.who === 'usuário → Claude Desktop') && /Não refaça/.test(talkA.chatWithDiretorNote ?? '') && !talkA2.chatWithDiretor &&
+      !!histA.messages?.some((m) => m.who === 'usuário → Claude Desktop' && m.text === 'deixa a logo maior') && histA.messages?.at(-1)?.who === 'Claude do Diretor',
+    JSON.stringify({ talkA, talkA2, histA }),
+  );
   await ev(({ project, path, dirty }) => {
     const s = window.__diretor.session;
     s.dirty = false;
@@ -7582,6 +7623,96 @@ await app.close();
   );
   await page3.evaluate(() => window.__diretor.flushProjects());
   await app3.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
+// ---------- Reiniciar com um rascunho da IA esperando o Aceitar: ele volta, e a conversa com o Claude do Diretor continua ----------
+// O Bruno deixou a proposta do Claude Desktop esperando, o Diretor reiniciou (atualização) e ela sumiu: o get_proposal dava
+// not_found e as etapas tinham de ser mandadas de novo. Agora ela fica guardada com o projeto e volta igual.
+{
+  const launchAgain = () =>
+    _electron.launch({
+      executablePath: installed ?? electronPath,
+      args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+      env: appEnv,
+    });
+  const projFile = join(projectsDir, 'Viagem à praia.diretor.json');
+  const openIn = async (pg) => {
+    await pg.setViewportSize({ width: 1480, height: 920 }).catch(() => undefined);
+    await pg.waitForFunction(() => !!window.__diretor);
+    await pg.evaluate((f) => window.__diretor.openProject(f), projFile);
+    await pg.waitForFunction(() => !window.__diretor.projects.isHome() && window.__diretor.session.project.name === 'Viagem à praia', null, { timeout: 15_000 });
+    await pg.waitForFunction(() => document.querySelector('[data-testid=chat-panel]')?.dataset.ai === 'ready', null, { timeout: 15_000 }).catch(() => undefined);
+  };
+  const askIn = async (pg, msg) => {
+    const n = iaCalls().length;
+    await pg.click('[data-testid=ai-tab-claude]').catch(() => undefined);
+    await pg.fill('[data-testid=ai-input]', msg);
+    await pg.press('[data-testid=ai-input]', 'Enter');
+    for (let i = 0; i < 240 && iaCalls().length === n; i++) await new Promise((r) => setTimeout(r, 250));
+    await pg.waitForFunction(() => !document.querySelector('[data-testid=ai-thinking]'), null, { timeout: 30_000 }).catch(() => undefined);
+    return iaCalls()[n];
+  };
+
+  const app4 = await launchAgain();
+  const page4 = await app4.firstWindow();
+  await openIn(page4);
+  // Sem nada selecionado, o Claude do Diretor (simulado) só responde: fica uma conversa para continuar depois.
+  await page4.evaluate(() => {
+    window.__diretor.session.updateSettings({ autoApply: false });
+    window.__diretor.session.setSelection({ clipIds: [] });
+  });
+  const before4 = await askIn(page4, 'oi antes de reiniciar');
+  const sid4 = await page4.evaluate(() => JSON.parse(localStorage.getItem('diretor.chat') ?? 'null')?.claude?.sessionId ?? null);
+  // O Claude Desktop manda uma proposta com duas etapas, e a pessoa ainda não aceitou.
+  const ctx4 = await bridgeCall('get_context');
+  const prop4 = await bridgeCall('propose_edit', {
+    requestId: 'reiniciar-rascunho',
+    baseRevision: ctx4.revision,
+    title: 'Logo que volta depois de reiniciar',
+    steps: [
+      { label: 'Título VOLTEI', ops: [{ op: 'addClip', clip: { kind: 'title', id: 'volta_logo', text: 'VOLTEI', start: 0, duration: 2 } }] },
+      { label: 'Some no fim', ops: [{ op: 'animate', clipId: 'volta_logo', preset: 'fadeOut', duration: 0.5 }] },
+    ],
+  });
+  await page4.waitForSelector('[data-testid=accept]', { timeout: 10_000 }).catch(() => undefined);
+  await app4.close();
+
+  const app5 = await launchAgain();
+  const page5 = await app5.firstWindow();
+  await openIn(page5);
+  await page5.waitForSelector('[data-testid=accept]', { timeout: 10_000 }).catch(() => undefined);
+  const back5 = await page5.evaluate(() => {
+    const s = window.__diretor.session;
+    return { id: s.openProposal?.id, status: s.openProposal?.status, step: s.activeStep?.label, draft: !!s.view.clips.find((c) => c.id === 'volta_logo'), saved: !!s.project.clips.find((c) => c.id === 'volta_logo'), feed: s.activity.map((a) => a.text) };
+  });
+  const state5 = await bridgeCall('get_proposal', { proposalId: prop4.id });
+  await page5.waitForTimeout(400);
+  await page5.screenshot({ path: join(out, 'reiniciar-1-rascunho-de-volta.png') });
+  check(
+    'reiniciar com um rascunho da IA esperando: depois de abrir o mesmo projeto ele volta igual (mesma etapa, ainda não gravado) e o get_proposal do Claude Desktop acha',
+    prop4.status === 'active' && back5.id === prop4.id && back5.status === 'active' && back5.step === 'Título VOLTEI' && back5.draft && !back5.saved &&
+      back5.feed.some((t) => t === 'Rascunho de volta: Logo que volta depois de reiniciar') && state5.id === prop4.id && state5.status === 'active',
+    JSON.stringify({ prop4: { id: prop4.id, status: prop4.status }, back5, state5 }),
+  );
+  // Aceitar a etapa avisa o Claude Desktop (a proposta continua sendo dele), e a próxima etapa vira o rascunho.
+  await page5.click('[data-testid=accept]');
+  const next5 = await page5.evaluate(() => ({ step: window.__diretor.session.activeStep?.label, saved: !!window.__diretor.session.project.clips.find((c) => c.id === 'volta_logo') }));
+  const told5 = await bridgeCall('get_user_messages');
+  // O Claude do Diretor continua a mesma conversa de antes de reiniciar.
+  const after5 = await askIn(page5, 'oi depois de reiniciar');
+  check(
+    'reiniciar: aceitar o rascunho que voltou avisa o Claude Desktop e segue para a próxima etapa; o Claude do Diretor continua a mesma conversa',
+    next5.step === 'Some no fim' && next5.saved && told5.messages?.some((m) => m.kind === 'proposal_accepted' && m.proposalId === prop4.id) &&
+      before4?.text === 'oi antes de reiniciar' && !!sid4 && after5?.resume === sid4 && after5?.context === null,
+    JSON.stringify({ next5, told: told5.messages, sid4, before4: before4 && { text: before4.text, resume: before4.resume }, after5: after5 && { text: after5.text, resume: after5.resume, context: after5.context } }),
+  );
+  await page5.evaluate(() => {
+    const s = window.__diretor.session;
+    if (s.openProposal) s.cancelProposal(s.openProposal.id);
+    return window.__diretor.flushProjects();
+  });
+  await app5.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 

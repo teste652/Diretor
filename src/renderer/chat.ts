@@ -5,6 +5,7 @@
 import { useSyncExternalStore } from 'react';
 import type { AiEvent, AiImage, AiKind } from '../main/assistant';
 import { cleanPref, codexOptions, isCodexModelId, type ModelPref } from '../shared/aiModels';
+import { contextForDiretor, withContext } from '../core/chatShare';
 
 export type { AiKind };
 
@@ -36,8 +37,13 @@ interface Convo {
   sessionIds?: string[];
   /** Mensagem sendo respondida agora. */
   runId?: string;
+  /**
+   * Até quando o programa já viu o chat: o que a pessoa escreveu ao Claude Desktop depois disso vai junto
+   * da próxima mensagem (ele não passa por aqui, e sem isso o Claude do Diretor parecia começar do zero).
+   */
+  seenAt?: number;
   /** Para tentar de novo numa conversa nova se a antiga sumiu do computador. */
-  last?: { text: string; images: ChatImage[]; resumed: boolean };
+  last?: { text: string; images: ChatImage[]; resumed: boolean; entryId?: number };
 }
 
 export const AI_LABEL: Record<AiKind, string> = { claude: 'Claude', codex: 'Codex' };
@@ -99,7 +105,9 @@ try {
 }
 
 let seq = 0;
+/** Quem fez cada proposta pelo chat do painel (guardado: o rascunho também volta depois de reiniciar). */
 const owners = new Map<string, AiKind>();
+const MAX_OWNERS = 60;
 const listeners = new Set<() => void>();
 function changed(): void {
   state.version++;
@@ -116,9 +124,11 @@ function save(): void {
       out[k] = {
         sessionId: c.sessionId,
         sessionIds: c.sessionIds,
+        seenAt: c.seenAt,
         entries: c.entries.slice(-MAX_SAVED).map(({ images, ...e }) => ({ ...e, ...(images?.length ? { imageCount: images.length } : {}) })),
       };
     }
+    out.owners = [...owners].slice(-MAX_OWNERS);
     localStorage.setItem(STORE_KEY, JSON.stringify(out));
   } catch {
     /* sem armazenamento */
@@ -132,6 +142,7 @@ try {
     state.convos[k] = {
       sessionId: typeof c.sessionId === 'string' ? c.sessionId : undefined,
       sessionIds: Array.isArray(c.sessionIds) ? c.sessionIds.filter((s: unknown) => typeof s === 'string') : undefined,
+      seenAt: typeof c.seenAt === 'number' ? c.seenAt : undefined,
       entries: c.entries
         .filter((e: ChatEntry) => e && typeof e.text === 'string')
         // A contagem vira texto uma vez só (sem o campo, ela não se repete a cada abertura).
@@ -142,17 +153,21 @@ try {
         })),
     };
   }
+  if (Array.isArray(saved?.owners))
+    for (const o of saved.owners) if (Array.isArray(o) && typeof o[0] === 'string' && (o[1] === 'claude' || o[1] === 'codex')) owners.set(o[0], o[1]);
 } catch {
   /* começa vazio */
 }
 
-function push(kind: AiKind, e: Omit<ChatEntry, 'id' | 'time'>): void {
-  state.convos[kind].entries.push({ ...e, id: ++seq, time: Date.now() });
+function push(kind: AiKind, e: Omit<ChatEntry, 'id' | 'time'>): number {
+  const id = ++seq;
+  state.convos[kind].entries.push({ ...e, id, time: Date.now() });
   const list = state.convos[kind].entries;
   if (list.length > 400) list.splice(0, list.length - 400);
+  return id;
 }
 
-/** A conversa antiga não existe mais (outro computador, apagada): começa outra, sem a pessoa perceber. */
+/** A conversa antiga não existe mais (outro computador, apagada): começa outra, que recebe a conversa do chat até ali. */
 const LOST_SESSION = /no conversation found|no rollout found|session.*not found|não encontr/i;
 
 function onEvent(id: string, ev: AiEvent): void {
@@ -184,8 +199,8 @@ function onEvent(id: string, ev: AiEvent): void {
         c.last.resumed = false;
         c.runId = undefined;
         runPrefs.delete(id);
-        const { text, images } = c.last;
-        void start(kind, text, images, false);
+        const { text, images, entryId } = c.last;
+        void start(kind, text, images, false, entryId);
         return;
       }
       push(kind, { role: 'error', text: ev.message, login: ev.login, git: ev.fix === 'git', updateCodex: ev.fix === 'update_codex' });
@@ -215,7 +230,11 @@ export const chat = {
   /** Quem fez a proposta pelo chat do painel (undefined: Claude Desktop ou outra conversa). */
   ownerOf: (proposalId: string): AiKind | undefined => owners.get(proposalId),
   markProposal(proposalId: string, kind: AiKind): void {
+    if (owners.get(proposalId) === kind) return;
+    owners.delete(proposalId);
     owners.set(proposalId, kind);
+    while (owners.size > MAX_OWNERS) owners.delete(owners.keys().next().value!);
+    save();
   },
   async refresh(): Promise<void> {
     wire();
@@ -241,8 +260,8 @@ export const chat = {
   async send(kind: AiKind, text: string, images: ChatImage[] = [], shown?: string): Promise<boolean> {
     const t = text.trim();
     if ((!t && !images.length) || state.convos[kind].runId) return false;
-    push(kind, { role: 'user', text: shown?.trim() || t, images: images.map((i) => i.url) });
-    return start(kind, t, images, true);
+    const entryId = push(kind, { role: 'user', text: shown?.trim() || t, images: images.map((i) => i.url) });
+    return start(kind, t, images, true, entryId);
   },
   stop(kind: AiKind): void {
     const id = state.convos[kind].runId;
@@ -274,7 +293,17 @@ export const chat = {
   },
 };
 
-async function start(kind: AiKind, text: string, images: ChatImage[], firstTry: boolean): Promise<boolean> {
+/**
+ * O que o programa recebe: a mensagem e, antes dela, a parte da conversa que não passou por ele (o que a pessoa
+ * escreveu ao Claude Desktop, ou a conversa toda quando a dele começa agora). `entryId`: a mensagem na conversa.
+ */
+function messageFor(kind: AiKind, text: string, resumed: boolean, entryId?: number): string {
+  const c = state.convos[kind];
+  const prior = entryId === undefined ? c.entries : c.entries.filter((e) => e.id < entryId);
+  return withContext(contextForDiretor(prior, { fresh: !resumed, since: c.seenAt ?? 0 }), text);
+}
+
+async function start(kind: AiKind, text: string, images: ChatImage[], firstTry: boolean, entryId?: number): Promise<boolean> {
   wire();
   const api = window.diretor;
   const c = state.convos[kind];
@@ -285,15 +314,19 @@ async function start(kind: AiKind, text: string, images: ChatImage[], firstTry: 
   }
   const id = `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const pref = { ...state.prefs[kind] };
+  const resumed = firstTry && !!c.sessionId;
+  const message = messageFor(kind, text, resumed, entryId);
+  const seenBefore = c.seenAt;
   c.runId = id;
-  c.last = { text, images, resumed: firstTry && !!c.sessionId };
+  c.last = { text, images, resumed, entryId };
+  c.seenAt = Date.now();
   runPrefs.set(id, pref);
   changed();
   try {
     const r = await api.aiSend({
       id,
       kind,
-      text,
+      text: message,
       sessionId: c.sessionId,
       images: images.map(({ mime, data }) => ({ mime, data })),
       model: pref.model,
@@ -301,6 +334,7 @@ async function start(kind: AiKind, text: string, images: ChatImage[], firstTry: 
     });
     if (r.error) {
       if (c.runId === id) c.runId = undefined;
+      c.seenAt = seenBefore;
       runPrefs.delete(id);
       if (r.error === 'not_found') {
         state.cli[kind] = null;
@@ -316,6 +350,7 @@ async function start(kind: AiKind, text: string, images: ChatImage[], firstTry: 
     return true;
   } catch (e) {
     if (c.runId === id) c.runId = undefined;
+    c.seenAt = seenBefore;
     runPrefs.delete(id);
     push(kind, { role: 'error', text: `Não consegui enviar: ${(e as Error).message}` });
     changed();
