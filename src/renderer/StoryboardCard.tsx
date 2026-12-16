@@ -617,6 +617,8 @@ function ApprovedBoard({ sb, kind }: { sb: Storyboard; kind: AiKind }) {
   };
   const finish = async () => {
     setConfirm(null);
+    // Acabou: o trecho marcado ao ver as partes sai (a caixa do chat volta a valer para o vídeo todo).
+    marks.set({ in: null, out: null });
     const p = session.project;
     const prefs = exportQueue.prefs();
     // O vídeo final: o vídeo com o som, no formato do projeto e com os ajustes da tela Exportar (qualidade, pasta, volume).

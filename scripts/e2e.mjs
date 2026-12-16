@@ -7272,15 +7272,19 @@ dropIfOk(pedacos, pedOk);
     .waitForSelector('[data-testid=sb-ready-status][data-state=done]', { timeout: 5_000 })
     .then(() => true)
     .catch(() => false);
-  const finalF = await ev(() => ({ status: document.querySelector('[data-testid=sb-ready-status]')?.textContent ?? '', again: document.querySelector('[data-testid=sb-ready]')?.textContent?.trim() ?? '' }));
+  const finalF = await ev(() => ({
+    status: document.querySelector('[data-testid=sb-ready-status]')?.textContent ?? '',
+    again: document.querySelector('[data-testid=sb-ready]')?.textContent?.trim() ?? '',
+    segment: !!document.querySelector('[data-testid=segment-bar]'),
+  }));
   await page.evaluate(() => document.querySelector('[data-testid=storyboard-approved]')?.scrollIntoView({ block: 'end' }));
   await page.waitForTimeout(300);
   await shot('tudo-pronto-2-video-pronto');
   const toldMsg = toldF.messages?.find((m) => /^Tudo pronto \(rot_/.test(m.text));
   check(
-    'Tudo pronto: "Sim, fazer o vídeo" põe o vídeo final (com som) na fila, mostra o andamento no roteiro, avisa o Claude de fora e, pronto, oferece fazer de novo',
+    'Tudo pronto: "Sim, fazer o vídeo" põe o vídeo final (com som) na fila, mostra o andamento no roteiro, tira a marca do trecho, avisa o Claude de fora e, pronto, oferece fazer de novo',
     dblF.open && dblF.queued === nQF && !!itemF && itemF.content === 'both' && itemF.out.startsWith(readyDir) && existsSync(itemF.out) && makingF && doneF &&
-      /Vídeo pronto/.test(finalF.status) && finalF.again === 'Fazer o vídeo de novo' && toldMsg?.kind === 'message' && toldMsg.storyboardId === sbF2.id && toldMsg.text.includes(basename(itemF.out)),
+      /Vídeo pronto/.test(finalF.status) && finalF.again === 'Fazer o vídeo de novo' && !finalF.segment && toldMsg?.kind === 'message' && toldMsg.storyboardId === sbF2.id && toldMsg.text.includes(basename(itemF.out)),
     JSON.stringify({ dblF, itemF, makingF, doneF, finalF, told: toldF.messages }),
   );
   if (itemF) dropIfOk(itemF.out, doneF);
