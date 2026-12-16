@@ -6991,6 +6991,71 @@ dropIfOk(pedacos, pedOk);
   check('o campo Valor da área edita o ponto', true);
   await page.keyboard.press('Escape');
 
+  // Área de keyframes: pontos grudados viram um número (clicar aproxima até separar), o nome da propriedade abre o
+  // gráfico dela (curva de verdade, ponto arrastável, clique duplo cria ponto) e o Esc volta do gráfico e depois fecha.
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      { op: 'setKeyframe', clipId: 'kf_e2e', prop: 'x', t: 0.2, v: 0, ease: 'linear', keyframeId: 'kfx0' },
+      { op: 'setKeyframe', clipId: 'kf_e2e', prop: 'x', t: 2.9, v: 300, ease: 'linear', keyframeId: 'kfx1' },
+      { op: 'setKeyframe', clipId: 'kf_e2e', prop: 'x', t: 2.93, v: 280, ease: 'linear', keyframeId: 'kfx2' },
+      { op: 'setKeyframe', clipId: 'kf_e2e', prop: 'x', t: 2.96, v: 320, ease: 'linear', keyframeId: 'kfx3' },
+    ]);
+    s.setSelection({ clipIds: ['kf_e2e'] });
+  });
+  await page.keyboard.down('Alt');
+  await page.keyboard.press('KeyK');
+  await page.keyboard.up('Alt');
+  await page.waitForSelector('[data-testid=kf-area-stack]');
+  const stackText = await page.getByTestId('kf-area-stack').textContent();
+  await page.getByTestId('kf-area-stack').click();
+  await page.waitForSelector('[data-testid=kf-area-key][data-id=kfx2]');
+  const spread = await ev(() => ({
+    stacks: document.querySelectorAll('[data-testid=kf-area-stack]').length,
+    keys: ['kfx1', 'kfx2', 'kfx3'].map((id) => document.querySelector(`[data-testid=kf-area-key][data-id=${id}]`)?.getBoundingClientRect().left ?? null),
+    bar: !!document.querySelector('[data-testid=kf-zoombar]'),
+  }));
+  check(
+    'keyframes grudados viram um losango com o número; clicar aproxima até eles ficarem separados para clicar',
+    stackText === '3' && spread.stacks === 0 && spread.bar && spread.keys.every((x) => x !== null) && spread.keys[1] - spread.keys[0] > 30 && spread.keys[2] - spread.keys[1] > 30,
+    JSON.stringify({ stackText, spread }),
+  );
+  await page.getByTestId('kf-zoom-fit').click();
+  await page.getByTestId('kf-area-prop-y').click();
+  await page.waitForSelector('[data-testid=kf-graph-key]');
+  const graph0 = await ev(() => ({
+    title: document.querySelector('[data-testid=kf-graph-title]')?.textContent,
+    keys: document.querySelectorAll('[data-testid=kf-graph-key]').length,
+    curve: (document.querySelector('[data-testid=kf-graph-curve]')?.getAttribute('points') ?? '').split(' ').length,
+  }));
+  const yKey = page.locator(`[data-testid=kf-graph-key][data-id="${kfIds[1]}"]`);
+  const yb = await yKey.boundingBox();
+  await page.mouse.move(yb.x + yb.width / 2, yb.y + yb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(yb.x + yb.width / 2 + 2, yb.y + yb.height / 2 + 20, { steps: 4 });
+  await page.mouse.move(yb.x + yb.width / 2 + 3, yb.y + yb.height / 2 + 40, { steps: 4 });
+  await page.mouse.up();
+  const yAfter = await ev((id) => window.__diretor.session.project.clips.find((c) => c.id === 'kf_e2e').props.y.keyframes.find((k) => k.id === id), kfIds[1]);
+  check(
+    'clicar em "Posição Y" abre o gráfico com a curva; arrastar o ponto para baixo muda só o valor (o tempo fica)',
+    graph0.title === 'Posição Y' && graph0.keys === 2 && graph0.curve > 50 && yAfter.t === 1 && yAfter.v < -150,
+    JSON.stringify({ graph0, yAfter }),
+  );
+  const bg = await page.getByTestId('kf-graph-bg').boundingBox();
+  await page.mouse.dblclick(bg.x + bg.width * 0.75, bg.y + bg.height / 2);
+  const added = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'kf_e2e').props.y.keyframes.length);
+  await shot('kf-grafico');
+  await page.keyboard.press('Escape');
+  const escBack = await ev(() => ({ graph: !!document.querySelector('[data-testid=kf-graph]'), area: !!document.querySelector('[data-testid=kf-area]') }));
+  await page.keyboard.press('Escape');
+  const escClose = await ev(() => !!document.querySelector('[data-testid=kf-area]'));
+  check(
+    'clique duplo no gráfico cria um ponto; Esc volta do gráfico para a lista e outro Esc fecha',
+    added === 3 && !escBack.graph && escBack.area && !escClose,
+    JSON.stringify({ added, escBack, escClose }),
+  );
+  await ev(() => window.__diretor.session.dispatch([{ op: 'clearKeyframes', clipId: 'kf_e2e', prop: 'x' }]));
+
   // Aplicar direto: a proposta do Claude entra no projeto na hora; Ctrl+Z desfaz.
   await chatOption('auto-apply');
   const aaCtx = await tool('get_context');
