@@ -393,7 +393,9 @@ export function Preview() {
           if (Math.abs(el.currentTime - src) > near && !el.seeking) el.currentTime = src;
           continue;
         }
-        if (engineOn) el.muted = true;
+        // Com o motor tocando, o vídeo fica calado; só toca o próprio som enquanto o PCM dele não chega ao motor (o
+        // resto, como a música, continua no motor).
+        if (engineOn && audioEngine.covers(c.id)) el.muted = true;
         else {
           // Fora do próprio pedaço (o lado de uma transição), o som fica com o motor ou com o vídeo do pedaço.
           const inside = isActiveAt(c, t);

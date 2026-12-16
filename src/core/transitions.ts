@@ -240,7 +240,7 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
   // Fundos (imagem ou forma "atrás do vídeo"): antes de tudo, na ordem das faixas e dos clipes.
   const behind = (c: Clip) => (c.kind === 'shape' || c.kind === 'image') && c.behind === true;
   for (const tr of p.tracks) {
-    if (tr.hidden || tr.kind === 'audio' || tr.kind === 'camera') continue;
+    if (tr.hidden || tr.kind === 'audio' || tr.kind === 'voice' || tr.kind === 'camera') continue;
     for (const c of p.clips) if (c.trackId === tr.id && behind(c) && isActive(c, t)) out.push({ kind: 'clip', clip: c as VisualClip });
   }
   // Vídeos "na frente das imagens" (VideoClip.front): entram logo depois da faixa Gráficos (escondida ou não).
@@ -253,7 +253,7 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
   for (const tr of p.tracks) {
     if (tr.kind === 'video') front = [];
     // Música e câmera não aparecem na imagem.
-    if (!tr.hidden && tr.kind !== 'audio' && tr.kind !== 'camera') {
+    if (!tr.hidden && tr.kind !== 'audio' && tr.kind !== 'voice' && tr.kind !== 'camera') {
       for (const c of p.clips) {
         if (c.trackId !== tr.id || c.kind === 'audio' || c.kind === 'camera' || behind(c)) continue;
         if (c.kind === 'effect') {

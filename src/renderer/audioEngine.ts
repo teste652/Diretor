@@ -3,8 +3,10 @@
 // cache de áudio (lido aos blocos de 1 s pelo protocolo media://), agendados um
 // colado no outro no AudioContext a 48 kHz. O relógio da prévia tocando passa a
 // ser o do som (o que está saindo na caixa agora); os vídeos acompanham calados.
-// Se algum vídeo com som ainda não tem o PCM pronto, a prévia toca como antes
-// (som dos próprios vídeos) até a próxima vez que der play.
+// Tudo o que se sobrepõe toca junto (o mixer soma). Um som que ainda não tem o PCM
+// pronto (um vídeo que acabou de ter o som ligado, por exemplo) toca pelo próprio
+// vídeo enquanto isso, e o resto continua no motor: a música não para por causa
+// dele. Quando o PCM chega, o motor assume esse som também.
 
 import { type AudioPlan, compileAudioPlan } from '../core/audio/plan';
 import { mixInto, type PcmReader } from '../core/audio/mix';
@@ -33,6 +35,10 @@ class Engine {
   private plan: AudioPlan | null = null;
   private planFor: Project | null = null;
   private planVersion = -1;
+  /** A fonte de som de cada clipe do plano (para saber se o motor já toca o som daquele vídeo). */
+  private sourceByClip = new Map<string, string>();
+  /** Tocando: a partir de que instante do AudioContext o motor mistura cada fonte (antes disso, o vídeo toca o som). */
+  private live = new Map<string, number>();
   private run: {
     t0: number;
     startCtx: number;
@@ -81,6 +87,7 @@ class Engine {
       this.planVersion = breaths.version();
       this.plan = compileAudioPlan(p, breaths.speech(p));
       this.planFor = p;
+      this.sourceByClip = new Map(this.plan.segments.filter((s) => s.clipId).map((s) => [s.clipId!, s.source]));
     }
     return this.plan;
   }
@@ -185,22 +192,37 @@ class Engine {
     return out;
   };
 
-  /** Parado: já busca o som em volta da agulha, para o play começar sem falha. */
+  /** Parado: já busca o som em volta da agulha (o que já está pronto), para o play começar sem falha. */
   warm(p: Project, t: number): void {
-    if (!this.ready(p)) return;
+    this.ready(p);
     const f = Math.round(t * SAMPLE_RATE);
     this.need(this.planOf(p), f, BLOCK * 2);
+  }
+
+  /**
+   * Tocando: o motor já mistura o som deste clipe (o vídeo fica calado)? Um clipe que não soa no plano conta como
+   * coberto (não há o que o vídeo tocar). false: o PCM dele ainda não chegou, e o próprio vídeo toca o som.
+   */
+  covers(clipId: string): boolean {
+    const src = this.sourceByClip.get(clipId);
+    if (src === undefined) return true;
+    const at = this.live.get(src);
+    return at !== undefined && !!this.ctx && this.ctx.currentTime >= at;
   }
 
   get running(): boolean {
     return !!this.run;
   }
 
-  /** Começa a tocar de `t` (s). false: o motor não pode (som ainda não pronto ou sem Web Audio). */
+  /**
+   * Começa a tocar de `t` (s). false: sem Web Audio. O que ainda não tem o PCM pronto fica de fora até chegar (o
+   * vídeo dele toca o som, ver covers): o resto, como a música, toca normalmente.
+   */
   start(p: Project, t: number): boolean {
     this.stop();
-    if (!this.ready(p)) return false;
-    const ctx = this.ctx!;
+    this.ready(p);
+    const ctx = this.context();
+    if (!ctx) return false;
     void ctx.resume();
     const frame = Math.round(t * SAMPLE_RATE);
     const startCtx = ctx.currentTime + START_DELAY;
@@ -231,6 +253,8 @@ class Engine {
     }
     const dropped = r.sources.length - kept.length;
     r.sources = kept;
+    // Os pedaços refeitos voltam a marcar quando cada fonte entra.
+    for (const [src, at] of this.live) if (at > keepUntil) this.live.delete(src);
     r.nextFrame -= dropped * CHUNK;
     r.nextCtx -= (dropped * CHUNK) / SAMPLE_RATE;
   }
@@ -259,6 +283,8 @@ class Engine {
         this.underruns++;
         continue;
       }
+      // Cada fonte que já tem o PCM entra na mistura a partir deste pedaço; antes, o vídeo dela tocava o som.
+      for (const s of plan.segments) if (!this.live.has(s.source) && this.fileOf(s.source)) this.live.set(s.source, r.nextCtx);
       const [L, R] = mixInto(plan, r.nextFrame, CHUNK, this.reader);
       const buf = ctx.createBuffer(2, CHUNK, SAMPLE_RATE);
       buf.copyToChannel(L, 0);
@@ -292,6 +318,7 @@ class Engine {
 
   stop(): void {
     const r = this.run;
+    this.live.clear();
     if (!r) return;
     clearInterval(r.timer);
     for (const s of r.sources) {

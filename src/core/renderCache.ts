@@ -101,7 +101,8 @@ function indexOf(p: Project): ProjectIndex {
   // número das outras, e as chaves de antes continuam valendo.
   const trackIndex = new Map<string, number>();
   let n = 0;
-  for (const t of p.tracks) trackIndex.set(t.id, t.kind === 'effects' ? n - 0.5 : n++);
+  // A faixa Áudio (som separado dos vídeos) também veio depois: o mesmo meio número, antes da Música.
+  for (const t of p.tracks) trackIndex.set(t.id, t.kind === 'effects' || t.kind === 'voice' ? n - 0.5 : n++);
   const ix: ProjectIndex = {
     visible,
     media: new Map(p.media.map((m) => [m.id, m])),
@@ -355,7 +356,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
   // Música abaixando: depende da fala um pouco antes e depois do trecho.
   let dk: unknown = null;
   const duck = p.audio?.duck;
-  if (duck?.on && clips.some((c) => c.k === 'audio')) {
+  if (duck?.on && clips.some((c) => c.k === 'audio' && c.tr !== trackIndex.get(p.tracks.find((t) => t.kind === 'voice')?.id ?? ''))) {
     const pad = DUCK_HOLD + DUCK_ATTACK + DUCK_RELEASE;
     dk = [
       r6(duck.depthDb),

@@ -3,7 +3,7 @@
 // régua, os limites e a âncora do zoom e as teclas. Sem DOM e sem o store, para
 // os testes.
 
-import type { Clip, Project, VideoClip } from '../core/model';
+import { type Clip, type Project, type VideoClip, isVoiceAudio } from '../core/model';
 import { type Op, clampTrimDelta } from '../core/operations';
 import { MAX_RANGES, normalizeRanges, type TimeRange } from '../core/ripple';
 import { EPS, MIN_DURATION, round } from '../core/time';
@@ -35,7 +35,7 @@ export function markedRange(m: Marks): [number, number] | null {
 /**
  * O que o Ctrl+B divide no instante `t`: os clipes selecionados em faixa destravada que contêm `t`
  * com pelo menos MIN_DURATION de cada lado (a folga da validação do splitClip); se nenhum, os
- * vídeos em faixa destravada nas mesmas condições.
+ * vídeos (e o áudio separado deles, para continuarem juntos) em faixa destravada nas mesmas condições.
  */
 export function splitTargets(view: Project, selection: string[], t: number): string[] {
   const at = round(t);
@@ -43,7 +43,7 @@ export function splitTargets(view: Project, selection: string[], t: number): str
   const fits = (c: Clip) => unlocked.has(c.trackId) && at >= c.start + MIN_DURATION - EPS && at <= c.start + c.duration - MIN_DURATION + EPS;
   const selected = new Set(selection);
   const chosen = view.clips.filter((c) => selected.has(c.id) && fits(c));
-  return (chosen.length ? chosen : view.clips.filter((c) => c.kind === 'video' && fits(c))).map((c) => c.id);
+  return (chosen.length ? chosen : view.clips.filter((c) => (c.kind === 'video' || isVoiceAudio(view, c)) && fits(c))).map((c) => c.id);
 }
 
 /** Quando o Ctrl+B não acha o que dividir: o nome da faixa travada que tem o clipe sob a agulha, se houver. */

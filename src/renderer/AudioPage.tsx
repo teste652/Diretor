@@ -3,7 +3,10 @@
 // o mixer. As próximas partes desta etapa (motor de áudio, Voz recomendada,
 // cortar respirações, música) entram nesta mesma tela.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { type AnimProp, type AudioClip, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MAX_DB, GAIN_MIN_DB, newId, type Project, projectDuration, type VideoClip } from '../core/model';
+import { type AnimProp, type AudioClip, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MAX_DB, GAIN_MIN_DB, isMusicClip, isVoiceAudio, newId, type Project, projectDuration, type VideoClip } from '../core/model';
+
+/** Os pedaços da faixa Voz: o som dos vídeos (menos os parados e os de som separado) e o áudio separado deles. */
+const voicePieces = (p: Project) => p.clips.filter((c): c is VideoClip | AudioClip => (c.kind === 'video' && !c.freeze && !c.detachedAudio) || isVoiceAudio(p, c));
 import { evalProp, propDef, sortedKeyframes } from '../core/properties';
 import type { Op } from '../core/operations';
 import { speechOnTimeline } from '../core/audio/plan';
@@ -259,10 +262,10 @@ function Strip({ name, db, muted, disabled, onDb, onMute, testId }: { name: stri
 function MixerPanel({ project, selected }: { project: Project; selected: string[] }) {
   const q = useExportQueue();
   const track = project.tracks.find((t) => t.kind === 'video');
-  const hasSound = project.clips.some((c) => c.kind === 'video' && project.media.find((m) => m.id === c.mediaId)?.hasAudio);
+  const hasSound = voicePieces(project).some((c) => project.media.find((m) => m.id === c.mediaId)?.hasAudio);
   const audio = project.audio ?? DEFAULT_AUDIO;
   const music = project.tracks.find((t) => t.kind === 'audio');
-  const hasMusicClips = project.clips.some((c) => c.kind === 'audio');
+  const hasMusicClips = project.clips.some((c) => isMusicClip(project, c));
   return (
     <section className="panel audio-mixer">
       <h3 title="Voz é o som de todos os vídeos; Música, a faixa de música; Geral, o vídeo inteiro. Para um pedaço só, clique nele (aparece o Volume do pedaço, aqui embaixo, e a linha amarela) ou use Volume em Propriedades, na tela Editar. A prévia toca exatamente o som que vai para o MP4.">Mixer</h3>
@@ -357,7 +360,7 @@ function PieceVolume({ project, selected }: { project: Project; selected: string
     <div className="clip-volume-block" data-testid="piece-volume-block">
       <h4 title="Só este pedaço. É o mesmo volume da linha amarela e do Volume em Propriedades (tela Editar).">Volume do pedaço</h4>
       <p className="clip-volume-name" title={c.name}>
-        {c.kind === 'audio' ? 'Música' : 'Vídeo'}: {c.name}
+        {c.kind === 'video' ? 'Vídeo' : isVoiceAudio(project, c) ? 'Áudio' : 'Música'}: {c.name}
         {pts > 0 ? ` · ${pts} ${pts === 1 ? 'ponto' : 'pontos'} (valor no tempo da agulha)` : ''}
       </p>
       <ClipVolumeSlider clip={c} time={pb.time} testId="piece-volume" />
@@ -373,7 +376,7 @@ const DUCK_DEPTHS = [-6, -9, -12, -15, -18, -24];
 /** Música: importar e abaixar sozinha quando a pessoa fala (ducking). */
 function MusicSection({ project }: { project: Project }) {
   const duck = (project.audio ?? DEFAULT_AUDIO).duck ?? DEFAULT_DUCK;
-  const has = project.clips.some((c) => c.kind === 'audio');
+  const has = project.clips.some((c) => isMusicClip(project, c));
   return (
     <div className="music-section" data-testid="music-section">
       <h4>Música</h4>
@@ -453,7 +456,7 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
     zoomScroll.current = null;
   }, [zoom]);
   // A faixa ocupa a altura que sobra (menos a régua e a barra de rolagem); com música, ela fica embaixo, menor.
-  const hasMusic = project.clips.some((c) => c.kind === 'audio');
+  const hasMusic = project.clips.some((c) => isMusicClip(project, c));
   const fullH = Math.max(80, box.height - 44);
   const musicH = hasMusic ? Math.max(48, Math.round(fullH * 0.28)) : 0;
   const laneH = hasMusic ? fullH - musicH - 10 : fullH;
@@ -468,8 +471,8 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
     if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 40) el.scrollLeft = Math.max(0, x - 40);
   }, [pb.time, pb.playing, pps, zoom]);
 
-  // O quadro parado não tem som: não entra na onda da Voz.
-  const clips = project.clips.filter((c): c is VideoClip => c.kind === 'video' && !c.freeze && c.start < t1 && c.start + c.duration > t0);
+  // O quadro parado não tem som: não entra na onda da Voz. O áudio separado de um vídeo entra (e o vídeo mudo dele, não).
+  const clips = voicePieces(project).filter((c) => c.start < t1 && c.start + c.duration > t0);
   const pieces = useMemo(() => {
     const out: WavePiece[] = [];
     for (const c of clips) {
@@ -521,8 +524,9 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
           onPointerDown={(e) => {
             const t = seekAt(e.clientX);
             const y = e.clientY - (e.currentTarget as HTMLElement).getBoundingClientRect().top;
-            const kind = hasMusic && y > 28 + laneH + 5 ? 'audio' : 'video';
-            const hit = project.clips.find((c) => c.kind === kind && t >= c.start && t < c.start + c.duration);
+            const inMusic = hasMusic && y > 28 + laneH + 5;
+            const pool = inMusic ? project.clips.filter((c) => isMusicClip(project, c)) : voicePieces(project);
+            const hit = pool.find((c) => t >= c.start && t < c.start + c.duration);
             session.setSelection({ clipIds: hit ? [hit.id] : [] });
             (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
           }}
@@ -556,8 +560,8 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
               pps={pps}
               t0={t0}
               t1={t1}
-              top={volClip.kind === 'audio' ? 28 + laneH + 10 : 28}
-              height={volClip.kind === 'audio' ? musicH : laneH}
+              top={isMusicClip(project, volClip) ? 28 + laneH + 10 : 28}
+              height={isMusicClip(project, volClip) ? musicH : laneH}
             />
           )}
           <div className="voice-playhead" style={{ left: pb.time * pps }} />
@@ -704,7 +708,7 @@ function VolumeLine({ clip: c, pps, t0, t1, top, height }: { clip: VideoClip | A
 function MusicLane({ project, pps, t0, t1, left, width, top, height, selected, liveVol }: { project: Project; pps: number; t0: number; t1: number; left: number; width: number; top: number; height: number; selected: string[]; liveVol: LiveVolume | null }) {
   const w = useWaves();
   const b = useBreaths();
-  const clips = project.clips.filter((c): c is AudioClip => c.kind === 'audio' && c.start < t1 && c.start + c.duration > t0);
+  const clips = project.clips.filter((c): c is AudioClip => isMusicClip(project, c) && c.start < t1 && c.start + c.duration > t0);
   const pieces = useMemo(() => {
     const out: WavePiece[] = [];
     for (const c of clips) {
@@ -918,7 +922,7 @@ function BreathReview({ project }: { project: Project }) {
 function SeamPreview({ project, item, crossfade }: { project: Project; item: BreathItem; crossfade: number }) {
   const w = useWaves();
   const c = project.clips.find((x) => x.id === item.clipId);
-  const m = c && c.kind === 'video' ? project.media.find((x) => x.id === c.mediaId) : undefined;
+  const m = c && (c.kind === 'video' || c.kind === 'audio') ? project.media.find((x) => x.id === c.mediaId) : undefined;
   const peaks = m ? w.peaks(m.path) : undefined;
   const W = 640;
   const pad = 0.8;
@@ -926,7 +930,7 @@ function SeamPreview({ project, item, crossfade }: { project: Project; item: Bre
   const z = item.t1 + pad;
   const span = z - a;
   const pps = W / span;
-  if (!c || c.kind !== 'video' || !peaks) return null;
+  if (!c || (c.kind !== 'video' && c.kind !== 'audio') || !peaks) return null;
   const src = (t: number) => toSource(c, t);
   const before = [{ peaks, src0: src(a), src1: src(z), x: 0, w: W }];
   const leftW = (item.cut[0] - a) * pps;

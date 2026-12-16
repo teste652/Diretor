@@ -542,6 +542,11 @@ export type Op =
   | { op: 'pasteClips'; clips: unknown[]; at: number }
   /** Primitiva do colar: um clipe completo (com id novo), conferido como ao abrir um projeto. */
   | { op: 'insertClip'; clip: unknown }
+  /**
+   * Separar o áudio de um vídeo: o som vira um clipe de áudio na faixa Áudio (`newId`), no mesmo lugar e com o mesmo
+   * trecho, volume, entrada/saída do som, velocidade e efeito de som; o vídeo fica mudo. Depois, cada um se edita sozinho.
+   */
+  | { op: 'detachAudio'; clipId: string; newId?: string }
   /** Ctrl+Alt+V: os efeitos (animação, máscara, 3D e, entre vídeos, a cor) de `from` no clipe `clipId`. */
   | { op: 'pasteEffects'; clipId: string; from: unknown }
   /**
@@ -669,6 +674,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   insertFreeze: ['clipId', 't', 'start', 'duration', 'newId'],
   pasteClips: ['clips', 'at'],
   insertClip: ['clip'],
+  detachAudio: ['clipId', 'newId'],
   pasteEffects: ['clipId', 'from'],
   styleCaptions: ['clipIds', 'preset', 'style'],
   addTemplate: ['template', 'at', 'id', 'text', 'text2', 'from', 'to', 'decimals', 'accent', 'duration', 'vertical'],
@@ -1658,9 +1664,23 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (why) push('invalid_param', why);
       else if (findClip(p, (o.clip as { id: string }).id)) push('invalid_param', `Já existe um clipe "${(o.clip as { id: string }).id}".`);
       else {
-        const tr = trackForKind(p, (o.clip as Clip).kind);
+        const tr = findTrack(p, pastedClip(p, o.clip).trackId);
         if (tr?.locked) push('locked', `A faixa "${tr.name}" está travada.`);
       }
+      break;
+    }
+    case 'detachAudio': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (c.kind !== 'video') push('invalid_param', 'Só um vídeo tem o áudio para separar.');
+      else if (c.freeze) push('invalid_param', 'O quadro parado não tem som.');
+      else if (c.detachedAudio) push('invalid_param', 'O áudio deste vídeo já foi separado (está na faixa Áudio).');
+      else if (!p.media.find((m) => m.id === c.mediaId)?.hasAudio) push('invalid_param', 'Este vídeo não tem som.');
+      const voice = p.tracks.find((t) => t.kind === 'voice');
+      if (!voice) push('target_not_found', 'Não há faixa Áudio neste projeto.');
+      else if (voice.locked) push('locked', `A faixa "${voice.name}" está travada.`);
+      if (o.newId !== undefined && (!isStr(o.newId) || !o.newId.trim())) push('invalid_param', 'newId deve ser um texto.');
+      else if (o.newId && findClip(p, o.newId)) push('invalid_param', `Já existe um clipe "${o.newId}".`);
       break;
     }
     case 'pasteEffects': {
@@ -1975,6 +1995,7 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'addClip' && !o.clip.id) {
     return [{ ...o, clip: { ...o.clip, id: newId(ID_PREFIX[o.clip.kind]) } }];
   }
+  if (o.op === 'detachAudio' && !o.newId) return [{ ...o, newId: newId('aud') }];
   if (o.op === 'splitClip' && !o.newId) {
     const kind = findClip(p, o.clipId)!.kind;
     return [{ ...o, newId: newId(ID_PREFIX[kind]) }];
@@ -2584,6 +2605,8 @@ function applyPrimitive(p: Project, o: Op): void {
       if (isMediaClip(c)) {
         if (newIn !== undefined) c.in = newIn;
         if (s.muted !== undefined) c.muted = s.muted;
+        // O som do vídeo ligado de novo: ele volta a ser do vídeo (o áudio separado, se ainda existir, continua).
+        if (c.kind === 'video' && s.muted === false) delete c.detachedAudio;
         if (s.fadeIn !== undefined) c.fadeIn = round(s.fadeIn);
         if (s.fadeOut !== undefined) c.fadeOut = round(s.fadeOut);
         if (s.soundFx !== undefined) {
@@ -2719,6 +2742,7 @@ function applyPrimitive(p: Project, o: Op): void {
       // O quadro parado não anda no arquivo: sem velocidade.
       delete f.speed;
       f.muted = true;
+      delete f.detachedAudio;
       f.fadeIn = 0;
       f.fadeOut = 0;
       // A imagem fica como estava naquele instante: cada propriedade animada vira o valor dela ali.
@@ -2733,6 +2757,37 @@ function applyPrimitive(p: Project, o: Op): void {
     case 'insertClip': {
       const c = pastedClip(p, o.clip);
       p.clips.push(c);
+      return;
+    }
+    case 'detachAudio': {
+      const i = p.clips.findIndex((x) => x.id === o.clipId);
+      const v = p.clips[i] as VideoClip;
+      const voice = p.tracks.find((t) => t.kind === 'voice')!;
+      const vol = v.props.volume ?? { value: 0, keyframes: [] };
+      const audio: AudioClip = {
+        id: o.newId!,
+        kind: 'audio',
+        trackId: voice.id,
+        name: v.name,
+        start: v.start,
+        duration: v.duration,
+        props: { ...defaultProps('audio'), volume: structuredClone(vol) },
+        mediaId: v.mediaId,
+        in: v.in,
+        muted: v.muted,
+        fadeIn: v.fadeIn,
+        fadeOut: v.fadeOut,
+        ...(v.speed !== undefined && v.speed !== 1 ? { speed: v.speed } : {}),
+        ...(v.soundFx ? { soundFx: structuredClone(v.soundFx) } : {}),
+      };
+      // O som (volume, entrada e saída, efeito) foi para o áudio: o vídeo fica mudo e sem as marcas de som.
+      v.muted = true;
+      v.detachedAudio = true;
+      v.fadeIn = 0;
+      v.fadeOut = 0;
+      delete v.soundFx;
+      if (v.props.volume) v.props.volume = { value: 0, keyframes: [] };
+      p.clips.splice(i + 1, 0, audio);
       return;
     }
     case 'pasteEffects': {
@@ -2957,6 +3012,7 @@ export function touchedClipIds(ops: Op[]): string[] {
     if (o.op === 'splitClip' && o.newId) ids.add(o.newId);
     if (o.op === 'insertFreeze') ids.add(o.newId);
     if (o.op === 'insertClip' && isObj(o.clip) && isStr(o.clip.id)) ids.add(o.clip.id);
+    if (o.op === 'detachAudio' && o.newId) ids.add(o.newId);
     if (o.op === 'shiftClips') for (const id of o.clipIds) ids.add(id);
     if (o.op === 'setColor' && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
     if (o.op === 'styleCaptions' && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
@@ -3050,6 +3106,8 @@ export function describeOp(o: Op): string {
       return o.clips.length === 1 ? 'Colar clipe' : `Colar ${o.clips.length} clipes`;
     case 'insertClip':
       return 'Colar clipe';
+    case 'detachAudio':
+      return 'Separar o áudio';
     case 'pasteEffects':
       return 'Colar efeitos';
     case 'styleCaptions': {
