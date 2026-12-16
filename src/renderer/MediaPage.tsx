@@ -1,18 +1,34 @@
 // Tela "Mídia e Baixar": baixar vídeos da internet (YouTube, TikTok, Instagram...) e ver a mídia do projeto.
 import { useEffect, useRef, useState } from 'react';
-import { choiceKey, choiceLabel, COOKIE_BROWSERS, type CookieBrowser, humanEta, humanSize, qualityOptions, retryOptions, sameChoice } from '../core/download';
+import {
+  choiceKey,
+  choiceLabel,
+  CLOCK_HINT,
+  clockText,
+  COOKIE_BROWSERS,
+  type CookieBrowser,
+  humanEta,
+  humanSize,
+  parseClock,
+  qualityOptions,
+  retryOptions,
+  sameChoice,
+  sectionLabel,
+} from '../core/download';
 import {
   addToProject,
   analyze,
   cancel,
   clearAnalysis,
   clearFinished,
+  currentSection,
   type DlItem,
   enqueueCurrent,
   initDownloads,
   isActive,
   remove,
   retry,
+  setPiece,
   setQuality,
   stalledFor,
   statusText,
@@ -67,6 +83,12 @@ function DownloadForm() {
   const busyTool = tool?.busy;
   const options = info ? qualityOptions(info.resolutions) : [];
   const video = d.settings.mode === 'video';
+  // Só um pedaço (não vale para transmissão ao vivo). Link direto não diz quanto dura: o "até" começa vazio.
+  const canPiece = !!info && !info.isLive;
+  const piece = canPiece && d.piece.on;
+  const sec = currentSection();
+  const pieceError = piece && 'error' in sec ? sec.error : null;
+  const chosenPiece = piece && 'section' in sec ? sec.section : null;
 
   const paste = async () => {
     const clip = (await window.diretor?.readClipboardText()) ?? '';
@@ -178,9 +200,14 @@ function DownloadForm() {
               <div className="dl-title" data-testid="dl-title">
                 {info.title}
               </div>
-              <div className="dl-meta">{[info.uploader, info.duration ? fmtTime(info.duration) : null, siteName(info.site)].filter(Boolean).join(' · ')}</div>
+              <div className="dl-meta">{[info.uploader, info.duration ? (info.duration >= 3600 ? clockText(info.duration) : fmtTime(info.duration)) : null, siteName(info.site)].filter(Boolean).join(' · ')}</div>
               {info.fromPlaylist && <div className="dl-warn">Esse link é de uma playlist: vou baixar só o primeiro vídeo.</div>}
               {info.isLive && <div className="dl-warn">É uma transmissão ao vivo: o download só funciona direito depois que ela terminar.</div>}
+              {a?.login && (
+                <div className="dl-note-login" data-testid="dl-login-used" title="Só este vídeo usa o login; os outros continuam sem.">
+                  Esse vídeo pede conta (restrição de idade ou login): vou baixar com a conta conectada no {BROWSER_NAMES[a.login]}.
+                </div>
+              )}
             </div>
           </div>
 
@@ -215,6 +242,37 @@ function DownloadForm() {
                 </button>
               </div>
             </div>
+            {canPiece && (
+              <div className="opt wide">
+                <label>Quanto baixar</label>
+                <div className="seg" role="radiogroup">
+                  <button className={!piece ? 'on' : ''} role="radio" aria-checked={!piece} data-testid="dl-whole" onClick={() => setPiece({ on: false })}>
+                    Vídeo inteiro{info.duration ? ` (${clockText(info.duration)})` : ''}
+                  </button>
+                  <button
+                    className={piece ? 'on' : ''}
+                    role="radio"
+                    aria-checked={piece}
+                    data-testid="dl-piece"
+                    title="Baixa só o pedaço que você escolher, bem mais rápido que o vídeo inteiro"
+                    onClick={() => setPiece({ on: true })}
+                  >
+                    Só um pedaço
+                  </button>
+                </div>
+                {piece && (
+                  <div className="dl-piece" title={`${CLOCK_HINT} Pode começar 1 ou 2 segundos antes do começo escolhido.`}>
+                    <span>Do</span>
+                    <ClockInput testId="dl-from" value={d.piece.from} onChange={(from) => setPiece({ from })} />
+                    <span>até</span>
+                    <ClockInput testId="dl-to" value={d.piece.to} onChange={(to) => setPiece({ to })} />
+                    <span className={`dl-piece-len ${pieceError ? 'err' : ''}`} data-testid="dl-piece-len">
+                      {pieceError ?? (chosenPiece ? `Pedaço de ${humanEta(chosenPiece.end - chosenPiece.start)}` : 'É o vídeo inteiro')}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
             {video && (
               <label className="check wide">
                 <input type="checkbox" checked={d.settings.addToProject} onChange={(e) => updateSettings({ addToProject: e.target.checked })} />
@@ -224,8 +282,9 @@ function DownloadForm() {
           </div>
 
           <div className="row">
-            <button className="btn xl primary dl-go" data-testid="dl-start" disabled={!d.settings.dest} onClick={start}>
-              {Icon.download} Baixar {video ? 'vídeo' : 'áudio'}
+            <button className="btn xl primary dl-go" data-testid="dl-start" disabled={!d.settings.dest || !!pieceError} onClick={start}>
+              {Icon.download} Baixar {chosenPiece ? 'pedaço do ' : ''}
+              {video ? 'vídeo' : 'áudio'}
             </button>
             <button className="btn xl ghost" onClick={() => (clearAnalysis(), setText(''))}>
               Limpar
@@ -234,6 +293,23 @@ function DownloadForm() {
         </div>
       )}
     </div>
+  );
+}
+
+/** Caixa de horário (horas:minutos:segundos). Ao sair dela, "1h30" vira "1:30:00". */
+function ClockInput({ value, onChange, testId }: { value: string; onChange: (v: string) => void; testId: string }) {
+  return (
+    <input
+      className="input lg dl-clock"
+      data-testid={testId}
+      placeholder="0:00:00"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={() => {
+        const s = parseClock(value);
+        if (s !== null) onChange(clockText(s));
+      }}
+    />
   );
 }
 
@@ -292,7 +368,7 @@ function DownloadRow({ it, now }: { it: DlItem; now: number }) {
       <div className="dl-item-body">
         <div className="dl-title">{it.title}</div>
         <div className="dl-sub">
-          {it.mode === 'audio' ? 'Só áudio (MP3)' : `Vídeo MP4 · ${it.qualityLabel}`}
+          {it.mode === 'audio' ? `Só áudio (MP3)${it.section ? ` · ${sectionLabel(it.section)}` : ''}` : `Vídeo MP4 · ${it.qualityLabel}`}
           {it.added && <span className="badge soft">Na mídia do projeto</span>}
         </div>
         {(active || it.status === 'queued') && (
