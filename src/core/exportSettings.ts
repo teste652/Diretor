@@ -28,7 +28,7 @@ export interface ExportSettings {
   quality: ExportQuality;
   /** Codificar pelo Quick Sync do processador Intel, quando ele funciona neste computador. */
   quickSync: boolean;
-  /** Volume: como está, Confortável (teto de −23 LUFS, só abaixa) ou o das redes (−14 LUFS). */
+  /** Volume: como está, Confortável (−16 LUFS, sobe no máximo 10 dB) ou o das redes (−14 LUFS). */
   volume: VolumeMode;
 }
 

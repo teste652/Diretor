@@ -27,15 +27,24 @@ export function rangeFrameCount(range: { start: number; end: number }, fps: numb
 export const LOUDNESS_TARGET = { I: -14, TP: -1, LRA: 20 };
 
 /**
- * Teto do volume Confortável: −23 LUFS (o da TV, EBU R128), bom de ouvir no fone.
- * Ele só abaixa o som que passa disso; um som mais baixo sai como está.
+ * Volume Confortável: −16 LUFS, bom de ouvir no celular com o volume na metade (o nível
+ * do Apple Music e o que a AES recomenda para streaming), 2 dB mais baixo que as redes.
+ * Antes era −23 (o da TV): no celular, na metade do volume, ficava baixo demais.
+ * Som alto abaixa até ele; som baixo sobe, mas no máximo COMFORT_MAX_BOOST_DB.
  */
-export const COMFORT_LUFS = -23;
+export const COMFORT_LUFS = -16;
+
+/**
+ * Quanto o Confortável sobe um som baixo, no máximo (dB). Um vídeo com chiado a −34 LUFS
+ * sobe 10 dB (não os 18 até o alvo): o chiado de fundo não vira o som principal.
+ */
+export const COMFORT_MAX_BOOST_DB = 10;
 
 /**
  * Como o volume sai na exportação: `original` (como está no projeto), `confortavel`
- * (teto de −23 LUFS: só abaixa, nunca aumenta, então o chiado de fundo não sobe) ou
- * `redes` (−14 LUFS, o volume do TikTok, Reels e YouTube: sobe ou abaixa).
+ * (−16 LUFS, bom no celular: abaixa o som alto e sobe o baixo até 10 dB, então um chiado
+ * de fundo não sobe muito) ou `redes` (−14 LUFS, o volume do TikTok, Reels e YouTube:
+ * sobe ou abaixa o quanto precisar).
  */
 export type VolumeMode = 'original' | 'confortavel' | 'redes';
 export const VOLUME_MODES = ['original', 'confortavel', 'redes'] as const;
@@ -61,16 +70,18 @@ export function volumeChangeDb(mode: VolumeMode, m: LoudnessMeasure | null): num
   const target = volumeTarget(mode);
   if (target === null || !m) return 0;
   const gain = target - m.input_i;
-  // Confortável é um teto: só abaixa.
-  return mode === 'confortavel' ? Math.min(0, gain) : gain;
+  // Confortável sobe um som baixo só até COMFORT_MAX_BOOST_DB (o chiado de fundo sobe junto).
+  return mode === 'confortavel' ? Math.min(COMFORT_MAX_BOOST_DB, gain) : gain;
 }
 
-/** A medida a aplicar na exportação, ou null quando o som sai como está (Confortável com o som já abaixo do teto). */
+/**
+ * A medida a aplicar na exportação (com o alvo que a segunda passada usa), ou null quando o som
+ * sai como está. No Confortável com um som muito baixo, o alvo é o som medido mais 10 dB.
+ */
 export function loudnessToApply(mode: VolumeMode, m: LoudnessMeasure | null): LoudnessMeasure | null {
   const target = volumeTarget(mode);
   if (target === null || !m) return null;
-  if (mode === 'confortavel' && m.input_i <= target) return null;
-  return { ...m, target };
+  return { ...m, target: Math.round((m.input_i + volumeChangeDb(mode, m)) * 100) / 100 };
 }
 
 /** O que acontece com o volume ao exportar, para o medidor da tela Áudio (`lufs`: o volume médio medido). */
@@ -79,7 +90,11 @@ export function loudnessVerdict(lufs: number | null, mode: VolumeMode): string {
   if (mode === 'original') return 'sai como está';
   if (mode === 'confortavel') {
     const off = lufs - COMFORT_LUFS;
-    return off > 1 ? `${off.toFixed(0)} dB acima do confortável: abaixa ao exportar` : 'confortável: sai como está';
+    if (Math.abs(off) <= 1) return 'no volume confortável';
+    if (off > 0) return `${off.toFixed(0)} dB acima do confortável: abaixa ao exportar`;
+    return -off > COMFORT_MAX_BOOST_DB
+      ? `${Math.abs(off).toFixed(0)} dB abaixo do confortável: sobe ${COMFORT_MAX_BOOST_DB} dB (o máximo)`
+      : `${Math.abs(off).toFixed(0)} dB abaixo do confortável: sobe ao exportar`;
   }
   const off = lufs - LOUDNESS_TARGET.I;
   return Math.abs(off) <= 1 ? 'no volume das redes' : off < 0 ? `${Math.abs(off).toFixed(0)} dB abaixo das redes` : `${off.toFixed(0)} dB acima das redes`;
@@ -88,10 +103,10 @@ export function loudnessVerdict(lufs: number | null, mode: VolumeMode): string {
 /** A partir de quanto aumento (dB) o aviso aparece: o chiado de fundo sobe junto com a voz. */
 export const BIG_BOOST_DB = 12;
 
-/** Aviso para a fila: o som estava baixo e subiu muito (o chiado sobe junto). */
+/** Aviso para a fila: no Redes, o som estava baixo e subiu muito (o chiado sobe junto). O Confortável não sobe tanto. */
 export function volumeWarning(mode: VolumeMode, m: LoudnessMeasure | null, audioOnly = false): string | undefined {
   const gain = volumeChangeDb(mode, m);
-  if (!m || gain < BIG_BOOST_DB) return undefined;
+  if (!m || mode !== 'redes' || gain < BIG_BOOST_DB) return undefined;
   const lufs = (n: number) => `${n < 0 ? '−' : ''}${Math.abs(Math.round(n))} LUFS`;
   return `O som estava baixo (${lufs(m.input_i)}) e subiu ${Math.round(gain)} dB para o volume das redes: um chiado de fundo sobe junto. Se ${audioOnly ? 'o áudio' : 'o vídeo'} ficou alto ou com chiado, exporte de novo com o volume Confortável.`;
 }
@@ -105,7 +120,7 @@ export interface EncodeOptions {
   /** Taxa média do vídeo em bits/s (a tela Exportar sempre manda; o tamanho do arquivo fica previsível). */
   videoBitrate?: number;
   audioBitrate?: number;
-  /** Medida da primeira passada: a exportação acerta o volume para −14 LUFS. */
+  /** Medida da primeira passada, com o alvo: a exportação acerta o volume num ganho só. */
   loudness?: LoudnessMeasure | null;
   /** Só este trecho da linha do tempo (s), com o som dele: o cache de render da prévia. */
   range?: { start: number; end: number };
@@ -133,9 +148,9 @@ export function audioSources(p: Project): { source: string; path: string; fx: st
 
 const loudnormBase = (target: number = LOUDNESS_TARGET.I) => `loudnorm=I=${target}:TP=${LOUDNESS_TARGET.TP}:LRA=${LOUDNESS_TARGET.LRA}`;
 
-/** Alvo aceito na medida (o que vier de fora do intervalo vira o das redes). */
+/** Alvo aceito na medida, o mesmo intervalo do loudnorm (o que vier de fora dele vira o das redes). */
 export function safeTarget(target: unknown): number {
-  return typeof target === 'number' && Number.isFinite(target) && target >= -40 && target <= -5 ? target : LOUDNESS_TARGET.I;
+  return typeof target === 'number' && Number.isFinite(target) && target >= -70 && target <= -5 ? target : LOUDNESS_TARGET.I;
 }
 
 /** Segunda passada do loudnorm: aplica a medida (linear = um ganho só, quando o pico permite) e volta a 48 kHz. */
