@@ -125,7 +125,7 @@ export const storyboards = {
     state.on = on;
     changed();
   },
-  update(id: string, patch: Partial<Pick<Storyboard, 'scenes' | 'status' | 'title' | 'approvedAt' | 'preview' | 'sent'>>): void {
+  update(id: string, patch: Partial<Pick<Storyboard, 'scenes' | 'status' | 'title' | 'approvedAt' | 'preview' | 'sent' | 'done'>>): void {
     for (const k of Object.keys(state.boards) as Owner[]) {
       const b = state.boards[k];
       if (b?.id === id) state.boards[k] = { ...b, ...patch };
