@@ -3,11 +3,16 @@
 // pessoa; num projeto vazio, uma cena de exemplo). O desenho é o mesmo da prévia e da exportação (effectPass e
 // drawCameraOsd). Um clique põe o efeito no trecho marcado, no clipe escolhido ou da agulha até o fim; com um efeito
 // escolhido, o clique troca o modelo dele (mesmo lugar, tempo e força).
+//
+// A aba Atravessar tem a Câmera atravessando (src/core/cameraPass.ts): não é um filtro da faixa Efeitos, é a câmera do
+// Motion 3D andando para dentro da cena. A prévia dela é uma cena de exemplo (letreiros em volta de um título) com o
+// efeito de verdade, desenhada pelo mesmo renderFrame da prévia.
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { drawCameraOsd, EFFECT_PRESETS, EFFECT_TYPES, type EffectSpec, effectLook, effectName, type EffectType, nowHm, todayIso } from '../core/effects';
-import { type Clip, type EffectClip, findClip, newId, type Project } from '../core/model';
-import type { Op } from '../core/operations';
+import { CAMERA_PASS_DEFAULT, CAMERA_PASS_LABEL, canLeadCameraPass } from '../core/cameraPass';
+import { type Clip, createProject, type EffectClip, findClip, newId, type Project } from '../core/model';
+import { applyOps, type Op } from '../core/operations';
 import { renderFrame, visibleClipsAt } from '../core/render';
 import { round } from '../core/time';
 import { colorize } from './colorPass';
@@ -60,6 +65,13 @@ function placeFor(): { at: number; duration?: number; where: 'marks' | 'clip' | 
   return { at: round(playback.get().time), where: 'playhead' };
 }
 
+/** Onde a Câmera atravessando entra: o trecho marcado, o clipe escolhido ou 3 s a partir da agulha. */
+function passWhere(): 'marks' | 'clip' | 'playhead' {
+  if (markedRange(marks.get())) return 'marks';
+  const c = selectedSpan();
+  return c && canLeadCameraPass(c) ? 'clip' : 'playhead';
+}
+
 /** Põe o efeito (ou troca o modelo do efeito escolhido) e escolhe ele. */
 export function addEffectAtPlayhead(preset: string): boolean {
   const cur = selectedEffect();
@@ -77,7 +89,67 @@ export function addEffectAtPlayhead(preset: string): boolean {
   return ok;
 }
 
+/**
+ * Câmera atravessando: no trecho marcado, no clipe escolhido (ele é o principal, que ela atravessa no fim) ou 3 s a
+ * partir da agulha. Escolhe a câmera nova (a faixa Câmera aparece com ela).
+ */
+export function addCameraPass(): boolean {
+  const r = markedRange(marks.get());
+  const c = selectedSpan();
+  const lead = c && canLeadCameraPass(c) ? c : null;
+  const id = newId('cam');
+  const main = lead ? { clipId: lead.id } : {};
+  const op: Op = r
+    ? { op: 'cameraPass', at: round(r[0]), duration: round(r[1] - r[0]), ...main, id }
+    : lead
+      ? { op: 'cameraPass', clipId: lead.id, id }
+      : { op: 'cameraPass', at: round(playback.get().time), duration: CAMERA_PASS_DEFAULT, id };
+  const ok = run([op], CAMERA_PASS_LABEL);
+  if (ok) session.setSelection({ clipIds: [id] });
+  return ok;
+}
+
 // ---------- prévias ----------
+
+/** A cena de exemplo da Câmera atravessando (16:9): fundo de grid, o título no meio e letreiros nos cantos. */
+const PASS_DUR = 2.6;
+let passDemo: Project | null | undefined;
+function cameraPassDemo(): Project | null {
+  if (passDemo !== undefined) return passDemo;
+  try {
+    const p = createProject();
+    p.settings = { ...p.settings, width: 1920, height: 1080 };
+    const small = { fontSize: 54, fontWeight: 800, color: '#ffffff', shadow: true };
+    const corner = (id: string, text: string, x: number, y: number, color = '#ffffff'): Op[] => [
+      { op: 'addClip', clip: { kind: 'title', id, text, start: 0, duration: PASS_DUR, style: { ...small, color } } },
+      { op: 'setProperty', clipId: id, prop: 'x', value: x },
+      { op: 'setProperty', clipId: id, prop: 'y', value: y },
+    ];
+    passDemo = applyOps(p, [
+      { op: 'addBackground', background: 'grid-neon', at: 0, duration: PASS_DUR, id: 'demo-bg' },
+      { op: 'addClip', clip: { kind: 'title', id: 'demo-main', text: 'NOVA ERA', start: 0, duration: PASS_DUR, style: { fontSize: 230, fontWeight: 900, color: '#ffffff', glow: '#ff3df2' } } },
+      ...corner('demo-rec', '● REC', -690, -390, '#ff5a5a'),
+      ...corner('demo-time', '00:12:48', 660, -390),
+      ...corner('demo-play', 'PLAY ▶', -690, 390),
+      ...corner('demo-date', '31.12.2026', 640, 390),
+      { op: 'cameraPass', clipId: 'demo-main', id: 'demo-cam' },
+    ]).project;
+  } catch {
+    passDemo = null;
+  }
+  return passDemo;
+}
+
+/** Um quadro da cena de exemplo no tempo `t` (repete: a câmera atravessa, uma pausa curta no fim e volta). */
+function paintCameraPass(ctx: CanvasRenderingContext2D, w: number, h: number, t: number): void {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#05010d';
+  ctx.fillRect(0, 0, w, h);
+  const p = cameraPassDemo();
+  if (!p) return;
+  const at = Math.min(PASS_DUR - 0.01, t % (PASS_DUR + 0.35));
+  renderFrame(ctx, p, at, { getVideoFrame: () => null, scene3d, scale: w / p.settings.width });
+}
 
 /**
  * Cena de exemplo (projeto vazio ou nada na agulha): pôr do sol sobre a cidade, com janelas acesas, letreiro e
@@ -170,15 +242,18 @@ export function EffectGallery(props: PopProps) {
   return <EffectPop {...props} />;
 }
 
-let lastTab: EffectType = 'vhs';
+/** As abas: os tipos de efeito e a Atravessar (a câmera). */
+type Tab = EffectType | 'pass';
+const PASS_ID = 'camera-pass';
+let lastTab: Tab = 'vhs';
 
 function EffectPop({ anchor }: PopProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvases = useRef(new Map<string, HTMLCanvasElement>());
   const cur = selectedEffect();
-  const [tab, setTab] = useState<EffectType>(() => (cur ? (EFFECT_PRESETS.find((e) => e.id === cur.effect.preset)?.type ?? lastTab) : lastTab));
+  const [tab, setTab] = useState<Tab>(() => (cur ? (EFFECT_PRESETS.find((e) => e.id === cur.effect.preset)?.type ?? lastTab) : lastTab));
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
-  const where = cur ? 'replace' : placeFor().where;
+  const where = tab === 'pass' ? passWhere() : cur ? 'replace' : placeFor().where;
   useLayoutEffect(() => {
     const place = () => {
       const a = anchor.current?.getBoundingClientRect();
@@ -240,6 +315,10 @@ function EffectPop({ anchor }: PopProps) {
       if (!ctx) continue;
       if (cv.width !== W) cv.width = W;
       if (cv.height !== H) cv.height = H;
+      if (id === PASS_ID) {
+        paintCameraPass(ctx, W, H, t);
+        continue;
+      }
       const src = baseFor(W, H, now);
       const spec: EffectSpec = { preset: id, seed: 7, camera: today.current };
       const look = effectLook(spec, 1, t, 30);
@@ -265,14 +344,31 @@ function EffectPop({ anchor }: PopProps) {
   }, []);
   const pick = (id: string) => {
     effectGallery.set(false);
-    addEffectAtPlayhead(id);
+    if (id === PASS_ID) addCameraPass();
+    else addEffectAtPlayhead(id);
   };
   const hint =
-    where === 'replace' ? 'Troca o efeito escolhido.' : where === 'marks' ? 'Entra no trecho marcado.' : where === 'clip' ? 'Entra no trecho do clipe escolhido.' : 'Entra na agulha, até o fim do vídeo.';
+    tab === 'pass'
+      ? where === 'marks'
+        ? 'A câmera atravessa o trecho marcado.'
+        : where === 'clip'
+          ? 'A câmera atravessa o clipe escolhido.'
+          : 'A câmera atravessa 3 s a partir da agulha.'
+      : where === 'replace'
+        ? 'Troca o efeito escolhido.'
+        : where === 'marks'
+          ? 'Entra no trecho marcado.'
+          : where === 'clip'
+            ? 'Entra no trecho do clipe escolhido.'
+            : 'Entra na agulha, até o fim do vídeo.';
+  const tiles =
+    tab === 'pass'
+      ? [{ id: PASS_ID, label: CAMERA_PASS_LABEL, hint: 'A câmera vai para dentro da cena e atravessa: o que está no meio só cresce, o de cima sai por cima e o de baixo por baixo. As camadas de cima passam primeiro; o fundo só aproxima um pouco.' }]
+      : ofType(tab);
   return (
     <div className="title-pop bg-pop fx-pop" ref={box} style={pos ? { left: pos.left, bottom: pos.bottom } : { visibility: 'hidden' }} data-testid="effect-gallery">
       <div className="anim-tabs">
-        {EFFECT_TYPES.map((g) => (
+        {[...EFFECT_TYPES, { id: 'pass' as const, label: 'Atravessar' }].map((g) => (
           <button
             key={g.id}
             className={`chip-btn ${tab === g.id ? 'on' : ''}`}
@@ -288,8 +384,8 @@ function EffectPop({ anchor }: PopProps) {
         <span className="hint">{hint}</span>
       </div>
       <div className="anim-grid fx-grid">
-        {ofType(tab).map((e) => (
-          <button key={e.id} className={`anim-tile ${cur?.effect.preset === e.id ? 'on' : ''}`} title={e.hint} onClick={() => pick(e.id)} data-testid={`fx-${e.id}`}>
+        {tiles.map((e) => (
+          <button key={e.id} className={`anim-tile ${tab !== 'pass' && cur?.effect.preset === e.id ? 'on' : ''}`} title={e.hint} onClick={() => pick(e.id)} data-testid={`fx-${e.id}`}>
             <canvas
               ref={(el) => {
                 if (el) canvases.current.set(e.id, el);

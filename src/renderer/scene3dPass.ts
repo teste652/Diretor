@@ -11,7 +11,8 @@
 // - título plano: o mesmo desenho do canvas comum (drawText) como textura;
 // - texto 3D e forma 3D: o contorno com volume (ExtrudeGeometry), com material
 //   fosco, brilho ou metal e uma luz de estúdio (RoomEnvironment);
-// - forma plana: a forma na cor exata, sem luz.
+// - forma plana: de uma cor só, a forma na cor exata, sem luz; com degradê, luzes,
+//   quadriculado, contorno ou desfoque, a imagem do mesmo desenho do plano.
 //
 // Máscaras (src/core/mask.ts): no vídeo e na imagem a textura já vem recortada
 // (render.ts); no título plano e na forma plana com máscara, a imagem dela sai
@@ -24,6 +25,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { bleedColors, type Loop, sideWalls, traceAlpha } from '../core/alphaOutline';
+import { shapeMoves } from '../core/backgrounds';
 import type { ImageClip, Layer3DClip, Material3D, ShapeClip, Solid3D, TitleClip, VideoClip } from '../core/model';
 import { type MaskSet, masksAt } from '../core/mask';
 import { contentStamp, drawText, imageFit, layoutText, maskImage, maskImageKey, paintShape, shapeBleed, type VideoFrame, videoFit } from '../core/render';
@@ -523,27 +525,32 @@ class Scene3DPass {
     return this.texturedPlane(e, key, cv, w / q, h / q);
   }
 
-  /** Forma plana com máscara: a imagem da forma (com degradê, contorno e desfoque) recortada, num plano. */
-  private shapeSprite(e: Entry, c: ShapeClip, set: MaskSet, q: number): THREE.Mesh | null {
+  /**
+   * Forma plana com máscara, ou com o que uma cor lisa não mostra (degradê, luzes, quadriculado, contorno, desfoque):
+   * a imagem da forma, do mesmo desenho da tela Editar (recortada pela máscara, se houver), num plano. Um fundo pronto
+   * no 3D (a câmera atravessando) fica igual ao plano; o que anda com o tempo é pintado no tempo `local` do clipe.
+   */
+  private shapeSprite(e: Entry, c: ShapeClip, set: MaskSet | null, q: number, local: number): THREE.Mesh | null {
     const sw = c.shape.width;
     const sh = c.shape.height;
     const pad = 2 + Math.ceil(shapeBleed(c) * q);
     const w = Math.max(1, Math.ceil(sw * q) + pad * 2);
     const h = Math.max(1, Math.ceil(sh * q) + pad * 2);
     if (w > 8192 || h > 8192) return null;
+    const at = shapeMoves(c.shape) ? Math.round(local * 1000) / 1000 : 0;
     // A chave sem pintar a máscara: a forma que não mudou não precisa da imagem dela.
-    const key = JSON.stringify(['sm', c.shape, q, maskImageKey(set, sw, sh, q) ?? '', set.cut]);
+    const key = JSON.stringify(['sm', c.shape, q, set ? (maskImageKey(set, sw, sh, q) ?? '') : '', set?.cut ?? false, at]);
     if (e.key === key && e.mesh) return e.mesh;
-    const m = maskImage(set, sw, sh, q);
+    const m = set ? maskImage(set, sw, sh, q) : null;
     const cv = e.sprite && e.sprite.width === w && e.sprite.height === h ? e.sprite : new OffscreenCanvas(w, h);
     e.sprite = cv;
     const g = cv.getContext('2d')!;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = 'source-over';
     g.clearRect(0, 0, w, h);
-    paintShape(g, c, pad, pad, sw * q, sh * q);
+    paintShape(g, c, pad, pad, sw * q, sh * q, 1, at);
     g.setTransform(q, 0, 0, q, 0, 0);
-    cutSprite(g, set, m, pad / q, pad / q, sw, sh);
+    if (set) cutSprite(g, set, m, pad / q, pad / q, sw, sh);
     g.setTransform(1, 0, 0, 1, 0, 0);
     e.key = '';
     return this.texturedPlane(e, key, cv, w / q, h / q);
@@ -634,7 +641,7 @@ class Scene3DPass {
       const key = JSON.stringify(['s', c.shape, solid]);
       if (solid) return this.extrude(e, key, [this.shapeOutline(c)], solid, c.shape.color, Math.min(c.shape.width, c.shape.height) / 4);
       const set = masksAt(c, scene.time);
-      if (set) return this.shapeSprite(e, c, set, sceneSpriteScale(Math.max(0.05, layerMag(world, scene) * k), k));
+      if (set || !plainShape(c.shape)) return this.shapeSprite(e, c, set, sceneSpriteScale(Math.max(0.05, layerMag(world, scene) * k), k), scene.time - c.start);
       if (e.mesh && e.key === key) return e.mesh;
       const mat = withFx(new THREE.MeshBasicMaterial({ color: new THREE.Color(c.shape.color), side: THREE.DoubleSide, transparent: true }));
       const mesh = new THREE.Mesh(new THREE.ShapeGeometry(this.shapeOutline(c), 32), mat);
@@ -888,6 +895,11 @@ function layerMag(world: number[], scene: Scene3D): number {
   const sx = Math.hypot(world[0], world[1], world[2]);
   const o = project(scene.camera, scene.width, scene.height, apply(world, [0, 0, 0]));
   return sx * (o ? Math.min(4, Math.max(0.25, scene.camera.focal / o.depth)) : 1);
+}
+
+/** A forma é só uma cor lisa (sem degradê, luzes, quadriculado, contorno, desfoque nem vazada): vai como malha. */
+function plainShape(sh: ShapeClip['shape']): boolean {
+  return !sh.color2 && !sh.lights && !sh.pattern && !sh.hollow && !(sh.blur && sh.blur > 0) && !(sh.stroke && (sh.strokeWidth ?? 0) > 0);
 }
 
 /** O projeto da cena (o layoutText precisa do tamanho do quadro e das propriedades do clipe). */
