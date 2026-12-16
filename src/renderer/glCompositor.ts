@@ -11,7 +11,7 @@
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type EffectClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
-import { drawItemsAt, drawText, effectAt, imageRect, layoutText, maskImage, matteImage, matteOf, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
+import { drawItemsAt, drawText, effectAt, imageRect, layoutText, maskImage, maskImageKey, matteImage, matteOf, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
 import { masksAt } from '../core/mask';
@@ -328,12 +328,13 @@ export class GLCompositor {
     if (!set && !hasMatte) return draw();
     const pr = set ? planeRect(this.measure, p, c, t, opts) : null;
     if (set && !pr) return true;
-    const m = set && pr ? maskImage(set, pr.pw, pr.ph, k) : null;
+    // A chave da máscara sem pintá-la: a imagem só é pedida quando a textura na placa é de outra máscara.
+    const mk = set && pr ? maskImageKey(set, pr.pw, pr.ph, k) : null;
     // O molde sai do canvas comum (a outra camada desenhada como ela aparece), do tamanho deste quadro.
     const matte = hasMatte ? matteImage(p, c, t, opts, k) : null;
     const mp = this.maskProgram();
     const l = this.layer(2, width, height);
-    if ((set && !m) || (hasMatte && !matte) || !mp || !l) return false;
+    if ((set && !mk) || (hasMatte && !matte) || !mp || !l) return false;
     const gl = this.gl;
     const outer = this.target;
     gl.bindFramebuffer(gl.FRAMEBUFFER, l.fb);
@@ -346,7 +347,7 @@ export class GLCompositor {
     gl.bindFramebuffer(gl.FRAMEBUFFER, outer);
     gl.viewport(0, 0, width, height);
     if (!ok) return false;
-    if (m) {
+    if (mk && set && pr) {
       let mt = this.maskTex.get(c.id);
       if (!mt) {
         mt = { tex: this.newTexture(), key: '' };
@@ -354,7 +355,9 @@ export class GLCompositor {
       }
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, mt.tex);
-      if (mt.key !== m.key) {
+      if (mt.key !== mk) {
+        const m = maskImage(set, pr.pw, pr.ph, k);
+        if (!m) return false;
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, m.image);
         mt.key = m.key;
       }
@@ -372,7 +375,7 @@ export class GLCompositor {
     gl.uniform1i(mp.loc.u_tex, 0);
     gl.uniform1i(mp.loc.u_mask, 1);
     gl.uniform1i(mp.loc.u_matte, 2);
-    gl.uniform1f(mp.loc.u_use_mask, m ? 1 : 0);
+    gl.uniform1f(mp.loc.u_use_mask, mk ? 1 : 0);
     gl.uniform1f(mp.loc.u_use_matte, matte ? 1 : 0);
     gl.uniform1f(mp.loc.u_matte_invert, matte?.invert ? 1 : 0);
     if (pr) gl.uniform4f(mp.loc.u_plane, pr.x * k, pr.y * k, Math.max(1e-6, pr.w * k), Math.max(1e-6, pr.h * k));

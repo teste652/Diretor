@@ -26,7 +26,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { bleedColors, type Loop, sideWalls, traceAlpha } from '../core/alphaOutline';
 import type { ImageClip, Layer3DClip, Material3D, ShapeClip, Solid3D, TitleClip, VideoClip } from '../core/model';
 import { type MaskSet, masksAt } from '../core/mask';
-import { contentStamp, drawText, imageFit, layoutText, maskImage, paintShape, shapeBleed, type VideoFrame, videoFit } from '../core/render';
+import { contentStamp, drawText, imageFit, layoutText, maskImage, maskImageKey, paintShape, shapeBleed, type VideoFrame, videoFit } from '../core/render';
 import { type Camera3D, type Node3D, project, type Scene3D, apply } from '../core/scene3d';
 import { textShapes } from './fonts3d';
 import { fontsVersion } from './fonts';
@@ -35,6 +35,17 @@ import { fontsVersion } from './fonts';
 function spriteScale(s: number): number {
   if (!(s > 0)) return 0;
   return 2 ** (Math.ceil(Math.log2(s) * 4 - 1e-9) / 4);
+}
+
+/**
+ * Escala da imagem de um texto ou de uma forma com máscara no 3D, para a camada que aparece `s` vezes maior na tela.
+ * Na prévia tocando em Média ou Leve (`k` < 1), em degraus de 2× em vez de 2^(1/4): a imagem fica até 2× maior que o
+ * preciso (nunca menor, então não borra), e a câmera chegando perto não refaz as dezenas de faixas de um logo a cada
+ * 19% de zoom, todas no mesmo quadro (eram trancos na prévia). Parada e no vídeo exportado, os degraus finos de sempre.
+ */
+function sceneSpriteScale(s: number, k: number): number {
+  if (k >= 1 || !(s > 0)) return spriteScale(s);
+  return 2 ** Math.ceil(Math.log2(s) - 1e-9);
 }
 
 /** Vista de edição (tela Motion 3D): outra câmera e as guias (chão, o quadro e a câmera da cena). */
@@ -159,6 +170,8 @@ interface Entry {
   outlineOf?: { image: object; stamp: number; outline: Outline | null };
   sprite: OffscreenCanvas | null;
   used: number;
+  /** O desenho (render) em que a camada apareceu pela última vez. */
+  usedIn: number;
   /** A máscara do volume (texto e forma 3D) e a chave da imagem dela. */
   maskTex?: THREE.Texture;
   maskKey?: string;
@@ -167,6 +180,11 @@ interface Entry {
 }
 
 const MAX_ENTRIES = 48;
+/**
+ * Camadas usadas nestes últimos desenhos ficam, mesmo passando do teto: um quadro pode desenhar a cena mais de uma vez
+ * (o molde de um recorte por outra camada 3D é uma cena só com ela).
+ */
+const KEEP_RENDERS = 16;
 
 /** Lado maior da imagem lida para achar o contorno: a do arquivo (uma vez só) e a recortada pela máscara (a cada mudança). */
 const OUTLINE_SIZE = 768;
@@ -234,6 +252,8 @@ class Scene3DPass {
   private guides = new THREE.Group();
   private guideKey = '';
   private stamp = 0;
+  /** Quantas vezes a cena já foi desenhada (para não limpar as camadas em uso). */
+  private renders = 0;
   /** Quem desenhou a última cena (para os testes). */
   last: 'gl' | null = null;
 
@@ -387,10 +407,11 @@ class Scene3DPass {
       const group = new THREE.Group();
       group.matrixAutoUpdate = false;
       this.scene.add(group);
-      e = { group, mesh: null, body: null, key: '', tex: null, sprite: null, used: 0 };
+      e = { group, mesh: null, body: null, key: '', tex: null, sprite: null, used: 0, usedIn: 0 };
       this.entries.set(id, e);
     }
     e.used = ++this.stamp;
+    e.usedIn = this.renders;
     return e;
   }
 
@@ -464,12 +485,14 @@ class Scene3DPass {
     const set = masksAt(c, scene.time);
     const pw = L.width + s.fontSize * 0.9;
     const ph = L.height + s.fontSize * 0.4;
-    const m = set ? maskImage(set, pw, ph, q) : null;
-    const key = JSON.stringify(['t', L.lines, s, q, k, scene.width, fontsVersion(), L.fx?.key ?? null, m?.key ?? '', set?.cut ?? false]);
+    // A chave sem pintar a máscara: o texto que não mudou não precisa da imagem dela.
+    const mk = set ? maskImageKey(set, pw, ph, q) : null;
+    const key = JSON.stringify(['t', L.lines, s, q, k, scene.width, fontsVersion(), L.fx?.key ?? null, mk ?? '', set?.cut ?? false]);
     if (e.key === key && e.mesh) {
       e.mesh.scale.set(w / q, h / q, 1);
       return e.mesh;
     }
+    const m = set ? maskImage(set, pw, ph, q) : null;
     const cv = e.sprite && e.sprite.width === w && e.sprite.height === h ? e.sprite : new OffscreenCanvas(w, h);
     e.sprite = cv;
     const g = cv.getContext('2d')!;
@@ -493,9 +516,10 @@ class Scene3DPass {
     const w = Math.max(1, Math.ceil(sw * q) + pad * 2);
     const h = Math.max(1, Math.ceil(sh * q) + pad * 2);
     if (w > 8192 || h > 8192) return null;
-    const m = maskImage(set, sw, sh, q);
-    const key = JSON.stringify(['sm', c.shape, q, m?.key ?? '', set.cut]);
+    // A chave sem pintar a máscara: a forma que não mudou não precisa da imagem dela.
+    const key = JSON.stringify(['sm', c.shape, q, maskImageKey(set, sw, sh, q) ?? '', set.cut]);
     if (e.key === key && e.mesh) return e.mesh;
+    const m = maskImage(set, sw, sh, q);
     const cv = e.sprite && e.sprite.width === w && e.sprite.height === h ? e.sprite : new OffscreenCanvas(w, h);
     e.sprite = cv;
     const g = cv.getContext('2d')!;
@@ -595,7 +619,7 @@ class Scene3DPass {
       const key = JSON.stringify(['s', c.shape, solid]);
       if (solid) return this.extrude(e, key, [this.shapeOutline(c)], solid, c.shape.color, Math.min(c.shape.width, c.shape.height) / 4);
       const set = masksAt(c, scene.time);
-      if (set) return this.shapeSprite(e, c, set, spriteScale(Math.max(0.05, layerMag(world, scene) * k)));
+      if (set) return this.shapeSprite(e, c, set, sceneSpriteScale(Math.max(0.05, layerMag(world, scene) * k), k));
       if (e.mesh && e.key === key) return e.mesh;
       const mat = withFx(new THREE.MeshBasicMaterial({ color: new THREE.Color(c.shape.color), side: THREE.DoubleSide, transparent: true }));
       const mesh = new THREE.Mesh(new THREE.ShapeGeometry(this.shapeOutline(c), 32), mat);
@@ -612,7 +636,7 @@ class Scene3DPass {
       if (ts) return this.extrude(e, key, ts.shapes, solid, c.style.color, c.style.fontSize * 0.05);
     }
     // Escala da imagem do texto: o tamanho em que ele aparece na tela (com a distância da câmera), sem borrar.
-    return this.titleSprite(e, c, scene, spriteScale(Math.max(0.05, layerMag(world, scene) * k)), k);
+    return this.titleSprite(e, c, scene, sceneSpriteScale(Math.max(0.05, layerMag(world, scene) * k), k), k);
   }
 
   /**
@@ -635,14 +659,17 @@ class Scene3DPass {
           const L = layoutText(this.measure, sceneProject(scene), c, scene.time);
           plane = [L.width + c.style.fontSize * 0.9, L.height + c.style.fontSize * 0.4];
         }
-        const m = maskImage(set, plane[0], plane[1], Math.min(2, Math.max(0.25, k)));
+        const mq = Math.min(2, Math.max(0.25, k));
+        const mk = maskImageKey(set, plane[0], plane[1], mq);
+        // A imagem da máscara só é pedida quando muda (a textura já na placa vale enquanto a chave for a mesma).
+        const m = mk && e.maskKey !== mk ? maskImage(set, plane[0], plane[1], mq) : null;
         if (m) {
           const tex = (e.maskTex ??= newCanvasTexture());
-          if (e.maskKey !== m.key) {
-            tex.image = m.image as never;
-            tex.needsUpdate = true;
-            e.maskKey = m.key;
-          }
+          tex.image = m.image as never;
+          tex.needsUpdate = true;
+          e.maskKey = m.key;
+        }
+        if (mk && e.maskKey === mk && e.maskTex) {
           maskOn = true;
           cut = set.cut;
         }
@@ -744,6 +771,7 @@ class Scene3DPass {
   render(scene: Scene3D, width: number, height: number, source: (c: VideoClip | ImageClip) => VideoFrame | null, k: number, view?: View3D): OffscreenCanvas | null {
     if (!this.ensure()) return null;
     const r = this.renderer!;
+    this.renders++;
     try {
       r.setSize(width, height, false);
       const shown = new Set<string>();
@@ -783,9 +811,13 @@ class Scene3DPass {
       this.scene.background = view?.background !== undefined ? new THREE.Color(view.background) : null;
       r.render(this.scene, this.setCamera(cam, scene.width / scene.height, view?.orthoHeight));
       this.last = 'gl';
-      // Limpa as camadas que não aparecem há mais tempo.
+      // Limpa as camadas que não aparecem há mais tempo. Nunca as dos últimos desenhos: uma cena com mais camadas que o
+      // teto (o logo partido em dezenas de faixas) refazia malha e textura de parte delas a cada quadro, e travava.
       if (this.entries.size > MAX_ENTRIES) {
-        const old = [...this.entries.entries()].sort((a, b) => a[1].used - b[1].used).slice(0, this.entries.size - MAX_ENTRIES);
+        const old = [...this.entries.entries()]
+          .filter(([, e]) => e.usedIn < this.renders - KEEP_RENDERS)
+          .sort((a, b) => a[1].used - b[1].used)
+          .slice(0, this.entries.size - MAX_ENTRIES);
         for (const [id, e] of old) {
           this.drop(e);
           this.entries.delete(id);

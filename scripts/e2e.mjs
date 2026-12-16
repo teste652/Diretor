@@ -4735,6 +4735,60 @@ if (has3d) {
     upAgain.n === 0 && upChanged.n >= 1 && upAgain.png === upFirst.png && upChanged.png !== upAgain.png,
     `subidas: mesmo quadro ${upAgain.n}, máscara mudada ${upChanged.n} · imagem igual ${upAgain.png === upFirst.png} · mudou ${upChanged.png !== upAgain.png}`,
   );
+  // Dezenas de camadas 3D recortadas no mesmo quadro (o logo partido em faixas): os guardados das máscaras, dos recortes e
+  // da cena 3D tinham teto de 16, 32 e 48 e jogavam fora, a cada quadro, o que o quadro seguinte pedia de novo (a prévia
+  // tocava a 3 quadros por segundo mesmo em Leve). Com 70 camadas, redesenhar o quadro não pinta máscara nem cria canvas.
+  const faixaMedia = await ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id).mediaId, m3.img);
+  const faixas = [];
+  for (let i = 0; i < 35; i++) {
+    faixas.push({ op: 'addClip', clip: { kind: 'image', id: `faixa-img-${i}`, mediaId: faixaMedia, start: 0, duration: 3, threeD: true } });
+    faixas.push({ op: 'addClip', clip: { kind: 'shape', id: `faixa-forma-${i}`, start: 0, duration: 3, threeD: true, shape: { type: 'rect', width: 300, height: 300, color: '#ff2bd6' } } });
+  }
+  for (let i = 0; i < 35; i++) for (const clipId of [`faixa-img-${i}`, `faixa-forma-${i}`]) faixas.push({ op: 'setMask', clipId, template: 'rect', set: { maskW: 20 + i * 2, maskH: 10, maskY: -40 + i * 2 } });
+  await vol(faixas);
+  await ev(() => {
+    const h = (window.__heavy = { put: 0, canvases: 0, undo: [] });
+    const P = OffscreenCanvasRenderingContext2D.prototype;
+    const put = P.putImageData;
+    P.putImageData = function (...a) {
+      h.put++;
+      return put.apply(this, a);
+    };
+    const OC = window.OffscreenCanvas;
+    window.OffscreenCanvas = class extends OC {
+      constructor(w, hh) {
+        super(w, hh);
+        h.canvases++;
+      }
+    };
+    h.undo = () => {
+      P.putImageData = put;
+      window.OffscreenCanvas = OC;
+    };
+  });
+  const heavySince = async (fn) => {
+    await ev(() => Object.assign(window.__heavy, { put: 0, canvases: 0 }));
+    const png = await fn();
+    return { ...(await ev(() => ({ put: window.__heavy.put, canvases: window.__heavy.canvases }))), png };
+  };
+  await ev((x) => window.__diretor.playback.seek(x), 1);
+  await settled();
+  const heavyFirst = await heavySince(frame1);
+  const heavyAgain = await heavySince(async () => {
+    await ev((x) => window.__diretor.playback.seek(x), 1.2);
+    await settled();
+    await ev((x) => window.__diretor.playback.seek(x), 1);
+    await settled();
+    return frame1();
+  });
+  await ev(() => window.__heavy.undo());
+  await ev(() => window.__diretor.session.undo());
+  const faixasLeft = await ev(() => window.__diretor.session.project.clips.filter((c) => c.id.startsWith('faixa-')).length);
+  check(
+    'muitas camadas 3D recortadas (70 faixas): redesenhar o quadro não pinta máscara nem cria canvas (nada é jogado fora a cada quadro)',
+    heavyAgain.put === 0 && heavyAgain.canvases === 0 && heavyAgain.png === heavyFirst.png && faixasLeft === 0,
+    `de novo: ${heavyAgain.put} máscaras pintadas, ${heavyAgain.canvases} canvas novos · imagem igual ${heavyAgain.png === heavyFirst.png} · sobrou ${faixasLeft}`,
+  );
   await vol([{ op: 'setMask', clipId: m3.img, remove: true }]);
 } else skip('3D sem mudar a imagem', 'sem WebGL neste sistema');
 
