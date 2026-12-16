@@ -84,7 +84,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       {
         keys: ['Alt+K'],
         label: 'Área de keyframes',
-        tip: 'Os pontos de animação do clipe escolhido, grandes: tempo, valor e curva. Botão direito num losango também abre.',
+        tip: 'Os pontos de animação do clipe escolhido, grandes: tempo, valor e curva. Clique no nome (ex.: Posição X) para ver o gráfico da curva. Pinça ou Ctrl+roda dá zoom. Esc fecha. Botão direito num losango também abre.',
       },
       { keys: ['Ctrl+Z'], label: 'Desfazer' },
       { keys: ['Ctrl+Y'], label: 'Refazer' },
