@@ -91,11 +91,16 @@ export interface AnimProp {
 }
 
 export type ClipKind = 'video' | 'title' | 'caption' | 'audio' | 'image' | 'shape' | 'camera' | 'effect';
-/** Faixas: Vídeo, Gráficos (imagens e formas), Efeitos, Texto, Legendas, Câmera (tela Motion 3D) e Música. */
-export type TrackKind = 'video' | 'graphics' | 'effects' | 'text' | 'captions' | 'camera' | 'audio';
+/**
+ * Faixas: Vídeo, Gráficos (imagens e formas), Efeitos, Texto, Legendas, Câmera (tela Motion 3D), Áudio (o som separado
+ * dos vídeos, kind "voice") e Música.
+ */
+export type TrackKind = 'video' | 'graphics' | 'effects' | 'text' | 'captions' | 'camera' | 'voice' | 'audio';
 /** Ordem das faixas no projeto (do fundo para a frente; câmera e música não aparecem na imagem). */
 /** Os efeitos (VHS, filme...) mudam tudo o que está embaixo deles: vídeo, imagens e formas; textos e legendas ficam limpos por cima. */
-export const TRACK_ORDER: TrackKind[] = ['video', 'graphics', 'effects', 'text', 'captions', 'camera', 'audio'];
+export const TRACK_ORDER: TrackKind[] = ['video', 'graphics', 'effects', 'text', 'captions', 'camera', 'voice', 'audio'];
+/** Faixa só de som (não aparece na imagem): Áudio (o som separado dos vídeos) e Música. */
+export const isSoundTrack = (k: TrackKind): boolean => k === 'voice' || k === 'audio';
 
 export interface TextStyle {
   /** Uma fonte embutida (src/core/fonts.ts: Inter, Montserrat, Bebas Neue...) ou, num projeto antigo, a do sistema. */
@@ -223,9 +228,17 @@ export interface VideoClip extends MediaClipBase, Layer3DFields {
    * dos títulos e legendas). Sem o campo, o vídeo fica atrás dos gráficos, como sempre.
    */
   front?: boolean;
+  /**
+   * O som foi separado (Separar áudio): ele virou um clipe de áudio na faixa Áudio, que se edita sozinho, e este
+   * vídeo ficou mudo. Ligar o som do vídeo de novo tira a marca.
+   */
+  detachedAudio?: boolean;
 }
 
-/** Som sem imagem (música, locução) numa faixa de áudio. */
+/**
+ * Som sem imagem numa faixa de som: na faixa Música (kind "audio"), a música ou uma locução importada; na faixa Áudio
+ * (kind "voice"), o som separado de um vídeo, que vale como a voz (Voz recomendada, fader Voz e faz a música abaixar).
+ */
 export interface AudioClip extends MediaClipBase {
   kind: 'audio';
 }
@@ -596,6 +609,7 @@ export function createProject(name = 'Sem título', format?: { width: number; he
       { id: 'trk_text', kind: 'text', name: 'Texto', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_captions', kind: 'captions', name: 'Legendas', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_camera', kind: 'camera', name: 'Câmera', hidden: false, locked: false, gainDb: 0, muted: false },
+      { id: 'trk_voice', kind: 'voice', name: 'Áudio', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_music', kind: 'audio', name: 'Música', hidden: false, locked: false, gainDb: -12, muted: false },
     ],
     clips: [],
@@ -622,7 +636,25 @@ export function trackForKind(p: Project, kind: ClipKind): Track | undefined {
 }
 
 const TRACK_OF: Record<ClipKind, TrackKind> = { video: 'video', image: 'graphics', shape: 'graphics', effect: 'effects', title: 'text', caption: 'captions', camera: 'camera', audio: 'audio' };
+/** A faixa padrão do tipo de clipe (o áudio vai para a Música; o som separado de um vídeo, para a faixa Áudio). */
 export const trackKindOf = (kind: ClipKind): TrackKind => TRACK_OF[kind];
+/** O clipe pode ficar numa faixa desse tipo: a do tipo dele, ou a faixa Áudio para um clipe de áudio. */
+export const fitsTrack = (kind: ClipKind, track: TrackKind): boolean => track === TRACK_OF[kind] || (kind === 'audio' && track === 'voice');
+
+/** Clipe de áudio na faixa Áudio: o som separado de um vídeo (conta como voz, não como música). */
+export function isVoiceAudio(p: Pick<Project, 'tracks'>, c: Clip): c is AudioClip {
+  return c.kind === 'audio' && p.tracks.find((t) => t.id === c.trackId)?.kind === 'voice';
+}
+
+/** Clipe de áudio na faixa Música. */
+export function isMusicClip(p: Pick<Project, 'tracks'>, c: Clip): c is AudioClip {
+  return c.kind === 'audio' && !isVoiceAudio(p, c);
+}
+
+/** O som da fala: o de um vídeo (com som, não parado) ou um áudio separado de vídeo. */
+export function isVoiceClip(p: Pick<Project, 'tracks'>, c: Clip): c is MediaClip {
+  return (c.kind === 'video' && !c.freeze) || isVoiceAudio(p, c);
+}
 
 export function defaultTitleStyle(): TextStyle {
   return {
@@ -854,7 +886,8 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   const duration = num(c.duration, 0);
   if (start < 0 || duration <= 0) bad(`clipe "${c.id}" com início ou duração inválidos.`);
   const tk = trackKindOf(kind);
-  const track = tracks.find((t) => t.id === c.trackId && t.kind === tk) ?? tracks.find((t) => t.kind === tk)!;
+  // O áudio pode estar na faixa Áudio (o som separado de um vídeo); o resto vai para a faixa do tipo.
+  const track = tracks.find((t) => t.id === c.trackId && fitsTrack(kind, t.kind)) ?? tracks.find((t) => t.kind === tk)!;
   const props: Record<string, AnimProp> = {};
   // As de cor só existem quando mudaram (sem elas, vale o padrão).
   const sparse = PROPS.filter((d) => d.sparse && d.kinds.includes(kind) && c.props?.[d.name] && typeof c.props[d.name] === 'object').map((d) => d.name);
@@ -931,6 +964,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(tr ? { transitionOut: tr } : {}),
       ...(c.freeze === true ? { freeze: true } : {}),
       ...(c.front === true ? { front: true } : {}),
+      ...(c.detachedAudio === true && c.freeze !== true ? { detachedAudio: true } : {}),
       ...l3d,
     } satisfies VideoClip;
   }

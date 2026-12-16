@@ -11,6 +11,7 @@ import {
   type ImageFit,
   in3D,
   isLayer3DKind,
+  isVoiceAudio,
   PATTERN_LABEL,
   PATTERN_SIZE_MAX,
   PATTERN_SIZE_MIN,
@@ -22,7 +23,7 @@ import {
   type VideoClip,
 } from '../core/model';
 import { COVERED_WHOLE, coverageReport, noticeableCovered } from '../core/coverage';
-import { setVideosFront } from './editActions';
+import { canDetachAudio, detachAudio, setVideosFront } from './editActions';
 import { fontWeight } from '../core/fonts';
 import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordChips } from './TextTemplates';
 import { type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
@@ -94,7 +95,7 @@ export function Inspector() {
   return (
     <div>
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <strong>{KIND_LABEL[c.kind]}</strong>
+        <strong>{isVoiceAudio(s.view, c) ? 'Áudio' : KIND_LABEL[c.kind]}</strong>
         {isDraft && (
           <span className="badge" title="O que você mudar aqui entra no rascunho e só é gravado quando você aceitar.">
             {s.adjustMode ? 'Ajustando rascunho' : 'No rascunho'}
@@ -144,9 +145,20 @@ export function Inspector() {
           <div className="field">
             <label>Som</label>
             <div className="row">
-              <button className={`btn ${c.muted ? 'on' : ''}`} onClick={() => set({ muted: !c.muted }, 'Mudo')} data-testid="clip-mute">
-                Mudo
-              </button>
+              {c.kind === 'video' && c.detachedAudio ? (
+                <span className="hint" data-testid="clip-detached" title="O som deste vídeo virou um clipe na faixa Áudio, embaixo dele, que se edita sozinho. Ctrl+Z (logo depois) junta de novo.">
+                  Separado (faixa Áudio)
+                </span>
+              ) : (
+                <button className={`btn ${c.muted ? 'on' : ''}`} onClick={() => set({ muted: !c.muted }, 'Mudo')} data-testid="clip-mute">
+                  Mudo
+                </button>
+              )}
+              {canDetachAudio(c) && (
+                <button className="btn" title="O som vira um clipe próprio na faixa Áudio, embaixo do vídeo, para mover, cortar e aparar sem mexer na imagem" onClick={() => detachAudio(c.id)} data-testid="clip-detach-audio">
+                  Separar áudio
+                </button>
+              )}
             </div>
           </div>
           <div className="field">

@@ -1,7 +1,7 @@
 // API que o servidor MCP chama (via ponte local). Respostas curtas, contexto
 // mínimo e teto de tamanho: o "modo econômico".
 
-import { type Clip, type Project, findClip, projectDuration } from './model';
+import { type Clip, type Project, findClip, isVoiceAudio, projectDuration } from './model';
 import { ANIMATION_PRESETS } from './operations';
 import { propDef, propsForKind } from './properties';
 import { LOOKS } from './color/looks';
@@ -38,6 +38,10 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
     if (c.kind === 'video' && c.transitionOut) out.transitionOut = c.transitionOut;
     // Quadro parado: mostra sempre o quadro `in`, sem som.
     if (c.kind === 'video' && c.freeze) out.freeze = true;
+    // O som do vídeo foi separado: está num clipe "audio" da faixa Áudio (este fica mudo).
+    if (c.kind === 'video' && c.detachedAudio) out.detachedAudio = true;
+    // Áudio na faixa Áudio: o som separado de um vídeo (é voz, não música).
+    if (c.kind === 'audio' && p && isVoiceAudio(p, c)) out.track = 'voice';
     // Na frente das imagens (sem isto, a faixa Vídeo fica por baixo da Gráficos).
     if (c.kind === 'video' && c.front) out.front = true;
   } else if (c.kind === 'title' || c.kind === 'caption') {

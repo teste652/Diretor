@@ -8,7 +8,7 @@ import { isMaskKind, maskCount, maskIndexOfProp } from '../core/mask';
 import type { Op } from '../core/operations';
 import { isSpaceProp, propDef } from '../core/properties';
 import { FREEZE_DEFAULT } from '../core/freeze';
-import { projectDuration } from '../core/model';
+import { newId, projectDuration } from '../core/model';
 import { snapToFrame } from '../core/time';
 import { marks, playback, seamSelection, session, setCompare } from './store';
 import { clipAtPlayhead, deleteOps, editPoints, nextEdit, prevEdit, trimToPlayheadOp } from './timelineLogic';
@@ -206,4 +206,36 @@ export function setVideosFront(clipId: string, front: boolean): boolean {
   const ok = run(ops, front ? 'Vídeo na frente das imagens' : 'Vídeo atrás das imagens');
   if (ok && front) showToast('O vídeo agora fica na frente das imagens e formas (os títulos e as legendas continuam por cima).');
   return ok;
+}
+
+/** O vídeo tem som que dá para separar: com som, não parado e ainda não separado. */
+export function canDetachAudio(c: Clip | undefined): boolean {
+  return !!c && c.kind === 'video' && !c.freeze && !c.detachedAudio && !!view().media.find((m) => m.id === c.mediaId)?.hasAudio;
+}
+
+/**
+ * Separar áudio: o som do vídeo (ou dos vídeos escolhidos junto com ele) vira um clipe na faixa Áudio, logo abaixo,
+ * que se move, corta e apara sozinho; o vídeo fica mudo. O áudio novo fica escolhido. Ctrl+Z junta de novo.
+ */
+/** Rola a linha do tempo (de cima para baixo) até a faixa aparecer inteira: a faixa nova não fica escondida embaixo. */
+function revealLane(kind: string): void {
+  const lane = document.querySelector<HTMLElement>(`.lane[data-lane=${kind}]`);
+  const body = lane?.closest<HTMLElement>('.tl-body');
+  if (!lane || !body) return;
+  const l = lane.getBoundingClientRect();
+  const b = body.getBoundingClientRect();
+  if (l.bottom > b.bottom) body.scrollTop += l.bottom - b.bottom;
+  else if (l.top < b.top) body.scrollTop -= b.top - l.top;
+}
+
+export function detachAudio(clipId: string): boolean {
+  const sel = session.selection.clipIds;
+  const ids = (sel.includes(clipId) ? sel : [clipId]).filter((id) => canDetachAudio(view().clips.find((c) => c.id === id)));
+  if (!ids.length) return false;
+  const pairs = ids.map((id) => ({ id, newId: newId('aud') }));
+  if (!run(pairs.map((x): Op => ({ op: 'detachAudio', clipId: x.id, newId: x.newId })), ids.length > 1 ? `Separar o áudio de ${ids.length} vídeos` : 'Separar o áudio')) return false;
+  session.setSelection({ clipIds: pairs.map((x) => x.newId) });
+  setTimeout(() => revealLane('voice'), 60);
+  showToast('Áudio separado: ele está na faixa Áudio, embaixo do vídeo, e se edita sozinho. Ctrl+Z junta de novo.', false, { ms: 6000, tip: true });
+  return true;
 }

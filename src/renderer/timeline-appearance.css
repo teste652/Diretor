@@ -206,3 +206,34 @@
   background: #f0b44c;
   color: #2a1d05;
 }
+
+/*
+ * Faixa Vídeo: o clipe é mais alto e leva o som dentro dele (a onda numa faixa fina embaixo da imagem), em vez de uma
+ * faixa de áudio a mais para cada vídeo.
+ */
+.timeline .lane[data-lane='video'] {
+  --clip-height: 44px;
+  --clip-center: calc(var(--clip-top) + 22px);
+}
+.timeline .lane[data-lane='video'] .draft-zone,
+.timeline .lane[data-lane='video'] .clip.removed { height: 44px; }
+.timeline .clip.video.with-wave[data-clip] .label { align-self: flex-start; margin-top: 7px; }
+.timeline .clip .clip-wave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 14px;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  border-top: 1px solid #a9d8ff1f;
+  background: linear-gradient(#0a1b2a66, #0a1b2ab3);
+}
+.timeline .clip .clip-wave.muted { opacity: 0.55; }
+.timeline .clip .clip-wave.detached { opacity: 0.35; }
+
+/* Faixa Áudio: o som separado de um vídeo (azul, como a voz), diferente da música (roxa). */
+.timeline .clip.voice-audio[data-clip] {
+  --stripe: #8fd3ff; --surface: #213a4f; --base: #192c3d; --frame: #395a77; --clip-text: #e0f3ff;
+}

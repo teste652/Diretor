@@ -5,7 +5,7 @@
 
 import { audibleClips } from './audio/plan';
 import { captionWords, tallCaptionY, wordWeights } from './captions';
-import { type CaptionClip, type MediaClip, type Project, type TextStyle, projectDuration } from './model';
+import { type CaptionClip, type MediaClip, type Project, type TextStyle, isVoiceClip, projectDuration } from './model';
 import type { Op } from './operations';
 import { speedOf, toSource } from './speed';
 import { MIN_DURATION, round, snapToFrame } from './time';
@@ -44,7 +44,7 @@ const sourceDuration = (s: SpeechSpan): number => s.duration * (s.speed ?? 1);
 export function speechSpans(p: Project, t0: number, t1: number): { spans: SpeechSpan[]; fromMusic: boolean } {
   const media = new Map(p.media.map((m) => [m.id, m.path]));
   const all = audibleClips(p);
-  const voice = all.filter((c) => c.kind === 'video');
+  const voice = all.filter((c) => isVoiceClip(p, c));
   const fromMusic = !voice.length;
   const spans: SpeechSpan[] = [];
   for (const c of (fromMusic ? all : voice) as MediaClip[]) {

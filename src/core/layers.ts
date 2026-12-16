@@ -1,7 +1,7 @@
 // A aba Camadas (tela Editar): o que a IA criou ou mudou, por etapa, e o resto do projeto, na ordem das camadas.
 // Aqui fica só a conta (sem React): registrar a etapa da IA no projeto e montar os grupos da lista.
 
-import { AI_STEPS_MAX, type AiStepRecord, type Clip, type Project, is3D } from './model';
+import { AI_STEPS_MAX, type AiStepRecord, type Clip, type Project, is3D, isSoundTrack } from './model';
 import { type Op, touchedClipIds } from './operations';
 
 /**
@@ -37,9 +37,9 @@ export interface LayerGroup {
  */
 export function layerOrder(p: Project): (a: Clip, b: Clip) => number {
   const rank = new Map<string, number>();
-  const visual = p.tracks.filter((t) => t.kind !== 'audio');
+  const visual = p.tracks.filter((t) => !isSoundTrack(t.kind));
   visual.forEach((t, i) => rank.set(t.id, visual.length - 1 - i));
-  p.tracks.filter((t) => t.kind === 'audio').forEach((t, i) => rank.set(t.id, visual.length + i));
+  p.tracks.filter((t) => isSoundTrack(t.kind)).forEach((t, i) => rank.set(t.id, visual.length + i));
   // Um fundo ("atrás do vídeo") é desenhado embaixo de todas as faixas: fica por último entre as camadas de imagem.
   const of = (c: Clip) => ((c.kind === 'shape' || c.kind === 'image') && c.behind ? visual.length - 0.5 : (rank.get(c.trackId) ?? 99));
   return (a, b) => of(a) - of(b) || a.start - b.start || a.id.localeCompare(b.id);
