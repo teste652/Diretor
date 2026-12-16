@@ -573,22 +573,61 @@ function coverBox(g: MaskGeom, iw: number, ih: number, pw: number, ph: number): 
   return x1 > x0 && y1 > y0 ? [x0, x1, y0, y1] : null;
 }
 
+/** Um pedaço da imagem da máscara, em pixels dela: [x0, x1) × [y0, y1). */
+export type MaskRegion = [x0: number, x1: number, y0: number, y1: number];
+
 /**
- * A cobertura (0 a 1, sem o inverter) de uma forma em `buf` (iw×ih, zerado antes), só na caixa dela. A forma por
- * pontos vai linha a linha: dentro/fora pelos cruzamentos da linha com o contorno, e a distância exata só perto
- * da borda (onde a borda suave muda o valor).
+ * Onde o conjunto de máscaras pode mostrar alguma coisa, em pixels da imagem da máscara (`iw`×`ih` para um plano de
+ * `pw`×`ph`), com a borda suave: fora dessa caixa a imagem é toda transparente. null: pode mostrar em qualquer lugar
+ * (invertida, o que mostra é o lado de fora) ou nada. Uma faixa fina do logo ocupa uma tira da imagem: quem recorta só
+ * precisa desse pedaço.
  */
-function coverInto(buf: Float32Array, iw: number, ih: number, g: MaskGeom, pw: number, ph: number): void {
+export function maskShowBox(gs: MaskGeom | MaskSet, iw: number, ih: number, pw: number, ph: number): MaskRegion | null {
+  const set = toSet(gs);
+  if (set.cut || !set.items.length) return null;
+  type Area = MaskRegion | 'all' | 'none';
+  const join = (a: Area, v: Area): Area =>
+    a === 'none' ? v : v === 'none' ? a : a === 'all' || v === 'all' ? 'all' : [Math.min(a[0], v[0]), Math.max(a[1], v[1]), Math.min(a[2], v[2]), Math.max(a[3], v[3])];
+  const cross = (a: Area, v: Area): Area => {
+    if (a === 'none' || v === 'all') return a;
+    if (v === 'none') return 'none';
+    const r: MaskRegion = a === 'all' ? v : [Math.max(a[0], v[0]), Math.min(a[1], v[1]), Math.max(a[2], v[2]), Math.min(a[3], v[3])];
+    return r[1] <= r[0] || r[3] <= r[2] ? 'none' : r;
+  };
+  let a: Area = 'none';
+  for (let i = 0; i < set.items.length; i++) {
+    const g = set.items[i];
+    const v: Area = g.invert ? 'all' : (coverBox(g, iw, ih, pw, ph) ?? 'none');
+    const mode = i === 0 ? 'add' : (g.mode ?? 'add');
+    // Tirar nunca aumenta o que aparece; somar junta as caixas; cruzar fica com o pedaço comum.
+    if (mode === 'add') a = join(a, v);
+    else if (mode === 'intersect') a = cross(a, v);
+  }
+  return a === 'all' || a === 'none' ? null : a;
+}
+
+/**
+ * A cobertura (0 a 1, sem o inverter) de uma forma em `buf` (zerado antes), só na caixa dela. `buf` guarda o pedaço
+ * `region` da imagem iw×ih (a imagem inteira, sem ele). A forma por pontos vai linha a linha: dentro/fora pelos
+ * cruzamentos da linha com o contorno, e a distância exata só perto da borda (onde a borda suave muda o valor).
+ */
+function coverInto(buf: Float32Array, iw: number, ih: number, g: MaskGeom, pw: number, ph: number, region: MaskRegion = [0, iw, 0, ih]): void {
   const box = coverBox(g, iw, ih, pw, ph);
   if (!box) return;
-  const [x0, x1, y0, y1] = box;
+  const [rx0, rx1, ry0, ry1] = region;
+  const rw = rx1 - rx0;
+  const x0 = Math.max(box[0], rx0);
+  const x1 = Math.min(box[1], rx1);
+  const y0 = Math.max(box[2], ry0);
+  const y1 = Math.min(box[3], ry1);
+  if (x1 <= x0 || y1 <= y0) return;
   const sx = pw / iw;
   const sy = ph / ih;
   const pixel = Math.max(sx, sy);
   if (g.shape !== 'path') {
     for (let j = y0; j < y1; j++) {
       const y = (j + 0.5) * sy;
-      for (let i = x0, o = j * iw + x0; i < x1; i++, o++) buf[o] = maskCoverage(g, (i + 0.5) * sx, y, pw, ph, pixel);
+      for (let i = x0, o = (j - ry0) * rw + (x0 - rx0); i < x1; i++, o++) buf[o] = maskCoverage(g, (i + 0.5) * sx, y, pw, ph, pixel);
     }
     return;
   }
@@ -635,7 +674,7 @@ function coverInto(buf: Float32Array, iw: number, ih: number, g: MaskGeom, pw: n
     xs.sort((p, q) => p - q);
     let k = 0;
     let inside = false;
-    for (let i = x0, o = j * iw + x0; i < x1; i++, o++) {
+    for (let i = x0, o = (j - ry0) * rw + (x0 - rx0); i < x1; i++, o++) {
       const x = (i + 0.5) * sx;
       while (k < xs.length && xs[k] <= x) {
         inside = !inside;
@@ -650,9 +689,10 @@ function coverInto(buf: Float32Array, iw: number, ih: number, g: MaskGeom, pw: n
 /**
  * Pinta a imagem da máscara (RGBA, branco com o valor no alfa) de `iw`×`ih` pixels para um plano de `pw`×`ph`. Com
  * uma máscara só, é a cobertura da forma (sem o inverter: quem desenha inverte, com `destination-out`). Com várias,
- * o conjunto já combinado: o que mostra, ou (com `cut`) o que esconde.
+ * o conjunto já combinado: o que mostra, ou (com `cut`) o que esconde. Com `region`, só esse pedaço da imagem
+ * (`out` do tamanho dele): os mesmos pixels que a imagem inteira teria ali.
  */
-export function fillMaskAlpha(out: Uint8ClampedArray, iw: number, ih: number, gs: MaskGeom | MaskSet, pw: number, ph: number): void {
+export function fillMaskAlpha(out: Uint8ClampedArray, iw: number, ih: number, gs: MaskGeom | MaskSet, pw: number, ph: number, region: MaskRegion = [0, iw, 0, ih]): void {
   const set = toSet(gs);
   out.fill(0);
   if (!set.items.length) return;
@@ -663,16 +703,16 @@ export function fillMaskAlpha(out: Uint8ClampedArray, iw: number, ih: number, gs
     out[o * 4 + 2] = 255;
     out[o * 4 + 3] = Math.round(Math.min(1, a) * 255);
   };
-  const buf = new Float32Array(iw * ih);
+  const buf = new Float32Array((region[1] - region[0]) * (region[3] - region[2]));
   if (set.items.length === 1) {
-    coverInto(buf, iw, ih, set.items[0], pw, ph);
+    coverInto(buf, iw, ih, set.items[0], pw, ph, region);
     for (let o = 0; o < buf.length; o++) put(o, buf[o]);
     return;
   }
-  const acc = new Float32Array(iw * ih);
+  const acc = new Float32Array(buf.length);
   set.items.forEach((g, i) => {
     if (i > 0) buf.fill(0);
-    coverInto(buf, iw, ih, g, pw, ph);
+    coverInto(buf, iw, ih, g, pw, ph, region);
     const mode = g.mode ?? 'add';
     for (let o = 0; o < buf.length; o++) {
       const v = g.invert ? 1 - buf[o] : buf[o];

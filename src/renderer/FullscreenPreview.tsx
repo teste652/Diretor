@@ -64,7 +64,10 @@ export function usePreviewFullscreen(togglePlayback: () => void, jump: (delta: n
       }
       if (key === 'escape' || key === 's') exit();
       else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') jump(e.key === 'ArrowLeft' ? -JUMP_SECONDS : JUMP_SECONDS);
-      else if (e.code === 'Space' && !(e.target instanceof HTMLElement && e.target.closest('button, input'))) togglePlayback();
+      // Espaço sempre toca e pausa, mesmo com a barra de tempo ou um botão em foco (depois de arrastar a barra com o
+      // mouse, o foco fica nela e o Espaço parava de funcionar). Barrado aqui, o botão em foco não é "clicado" pelo
+      // Espaço (o que tocaria e pausaria de novo).
+      else if (e.code === 'Space' && !isTextEntry(e.target as HTMLElement | null)) togglePlayback();
       // J, K e L também em tela cheia: ao contrário, parar e acelerar.
       else if (shuttle && (e.code === 'KeyJ' || e.code === 'KeyK' || e.code === 'KeyL')) shuttle(e.code === 'KeyL' ? 1 : e.code === 'KeyJ' ? -1 : 0);
       else return;
@@ -72,8 +75,16 @@ export function usePreviewFullscreen(togglePlayback: () => void, jump: (delta: n
       e.preventDefault();
       e.stopPropagation();
     };
+    // O botão em foco "clica" quando o Espaço é solto: em tela cheia o Espaço já tocou ou pausou ao ser apertado.
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && isPreviewFullscreen() && !isTextEntry(e.target as HTMLElement | null)) e.preventDefault();
+    };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+    };
   }, [enter, exit, jump, togglePlayback, shuttle]);
 
   return { panel, fullscreen, enter, exit };

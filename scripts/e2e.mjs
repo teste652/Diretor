@@ -532,6 +532,30 @@ check('aplicar direto começa ligado e o projeto vazio oferece os formatos pront
     await page.waitForFunction(() => window.__diretor.playback.get().playing);
     await page.getByTestId('preview-fullscreen-play').click();
     await page.waitForFunction(() => !window.__diretor.playback.get().playing);
+    // Depois de arrastar a barra de tempo com o mouse (o foco fica nela), o Espaço continua tocando e pausando; com o
+    // botão de tocar em foco, o Espaço toca ou pausa uma vez só (o botão não é "clicado" junto).
+    const playingBecomes = (v) => page.waitForFunction((v) => window.__diretor.playback.get().playing === v, v, { timeout: 3000 }).then(() => true, () => false);
+    const bar = await page.getByTestId('preview-fullscreen-seek').boundingBox();
+    await page.mouse.move(bar.x + 6, bar.y + bar.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(bar.x + 40, bar.y + bar.height / 2, { steps: 4 });
+    await page.mouse.up();
+    const barFocused = await ev(() => document.activeElement?.getAttribute('data-testid') === 'preview-fullscreen-seek');
+    await page.keyboard.press('Space');
+    const spacePlays = await playingBecomes(true);
+    await page.keyboard.press('Space');
+    const spacePauses = await playingBecomes(false);
+    await page.getByTestId('preview-fullscreen-play').focus();
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(300);
+    const onButton = await ev(() => window.__diretor.playback.get().playing);
+    await page.keyboard.press('Space');
+    const onButtonPauses = await playingBecomes(false);
+    check('tela cheia: depois de arrastar a barra de tempo, o Espaço toca e pausa (e com o botão em foco, uma vez só)',
+      barFocused && spacePlays && spacePauses && onButton && onButtonPauses,
+      JSON.stringify({ barFocused, spacePlays, spacePauses, onButton, onButtonPauses }));
+    // De volta perto do começo pela barra (o editor fica no ponto da tela cheia).
+    await page.getByTestId('preview-fullscreen-seek').click({ position: { x: 7, y: 6 } });
     await page.keyboard.press('s');
     await page.waitForFunction(() => !document.fullscreenElement);
     const editorTime = await getTime();
@@ -4793,8 +4817,10 @@ if (has3d) {
   );
   // Imagem 3D com máscara: o recorte e a textura dela só são refeitos quando a máscara muda. Refazer a imagem inteira e
   // subir para a placa em todo quadro (várias camadas de 2048 px) deixava a prévia tocando a 7 quadros por segundo.
-  await vol([{ op: 'setMask', clipId: m3.img, template: 'ellipse', set: { maskW: 80, maskH: 80 } }]);
-  // Conta as subidas da imagem (320×160, a do arquivo ou o recorte dela) para a placa, na prévia e no quadro pedido.
+  // Máscara grande (mais de 3/4 da imagem): a imagem vai inteira para a placa (320×160). Máscara fina vai só com o
+  // pedaço que aparece: esse caso é o das 70 faixas, logo abaixo.
+  await vol([{ op: 'setMask', clipId: m3.img, template: 'ellipse', set: { maskW: 90, maskH: 90 } }]);
+  // Conta as subidas da imagem (320×160) para a placa, na prévia e no quadro pedido.
   await ev(() => {
     const protos = [WebGLRenderingContext.prototype, WebGL2RenderingContext.prototype];
     window.__uploads = { n: 0, undo: protos.map((pr) => ({ pr, ti: pr.texImage2D, ts: pr.texSubImage2D })) };
@@ -4827,7 +4853,7 @@ if (has3d) {
     return frame1();
   });
   const upChanged = await uploadsSince(async () => {
-    await vol([{ op: 'setMask', clipId: m3.img, set: { maskW: 50 } }]);
+    await vol([{ op: 'setMask', clipId: m3.img, set: { maskW: 96 } }]);
     await settled();
     return frame1();
   });
@@ -4894,6 +4920,31 @@ if (has3d) {
   await ev((x) => window.__diretor.playback.seek(x), 1);
   await settled();
   const heavyAgain = await heavyFrame();
+  // Cada faixa vai para a placa só com o pedaço que a máscara mostra (a imagem inteira, em dezenas de faixas de um logo
+  // de 2048 px, passava de 2 GB por quadro parado e travava o app a cada clique), e o quadro fica igual ao da imagem
+  // inteira.
+  const strip = await ev(() => {
+    const e = window.__diretor.scene3dPass.entries.get('faixa-img-3');
+    return { w: e?.texW, h: e?.texH };
+  });
+  const wholeFrame = await ev(() => {
+    window.__diretor.maskCropping.enabled = false;
+    try {
+      return window.__diretor.colorActions.frame(1);
+    } finally {
+      window.__diretor.maskCropping.enabled = true;
+    }
+  });
+  const cropPng = join(out, 'faixas-pedaco.png');
+  const wholePng = join(out, 'faixas-inteira.png');
+  writeFileSync(cropPng, Buffer.from(heavyFirst.png.split(',')[1], 'base64'));
+  writeFileSync(wholePng, Buffer.from(wholeFrame.split(',')[1], 'base64'));
+  const cropPsnr = psnr(cropPng, wholePng);
+  check(
+    'faixas finas: cada camada recortada vai para a placa só com o pedaço que a máscara mostra, e o quadro fica igual ao da imagem inteira',
+    strip.w > 0 && strip.h > 0 && strip.w * strip.h <= 0.5 * 320 * 160 && cropPsnr >= 60,
+    `pedaço ${strip.w}×${strip.h} (imagem 320×160) · PSNR ${cropPsnr} dB`,
+  );
   await ev(() => window.__heavy.undo());
   await ev(() => window.__diretor.session.undo());
   const faixasLeft = await ev(() => window.__diretor.session.project.clips.filter((c) => c.id.startsWith('faixa-')).length);
@@ -5030,8 +5081,8 @@ await ev(() => window.__diretor.pages.set('editar'));
 await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), textId);
 await page.click('.tabs >> text=Propriedades').catch(() => undefined);
 await page.waitForSelector('[data-testid=anim-enterLeft]', { timeout: 10_000 }).catch(() => undefined);
-await page.waitForTimeout(400);
-const galleryInfo = await ev(() => {
+// Quantos quadrinhos da galeria já estão desenhados; com `wait`, só responde quando bastam (senão, false).
+const galleryDrawn = (wait) => {
   const tiles = document.querySelectorAll('[data-testid=anim-gallery] .anim-tile');
   let moving = 0;
   for (const cv of document.querySelectorAll('[data-testid=anim-gallery] canvas')) {
@@ -5041,8 +5092,16 @@ const galleryInfo = await ev(() => {
     for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 150) lit++;
     if (lit > 20) moving++;
   }
-  return { tiles: tiles.length, drawn: moving };
-});
+  const info = { tiles: tiles.length, drawn: moving };
+  return !wait || (info.tiles >= 6 && info.drawn >= Math.min(4, info.tiles)) ? info : false;
+};
+// Espera os quadrinhos se desenharem: no Windows do CI, logo depois de trocar de tela, os primeiros quadros da galeria
+// chegam a atrasar (com uma espera fixa de 400 ms, às vezes só 3 de 15 estavam desenhados).
+const galleryInfo =
+  (await page
+    .waitForFunction(galleryDrawn, true, { timeout: 5000 })
+    .then((h) => h.jsonValue())
+    .catch(() => null)) ?? (await ev(galleryDrawn, false));
 const xNow = await ev((id) => window.__diretor.session.view.clips.find((c) => c.id === id).props.x.value, textId);
 await page.click('[data-testid=anim-enterLeft]').catch(() => undefined);
 const entered = await ev((id) => {
