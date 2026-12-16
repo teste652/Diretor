@@ -7,11 +7,15 @@ import {
   COOKIE_BROWSERS,
   type DownloadChoice,
   type DownloadMode,
+  clockText,
   humanEta,
   humanSize,
   normalizeUrl,
   overallFraction,
   processingLabel,
+  type Section,
+  sectionFrom,
+  sectionLabel,
   stalledSeconds,
   type VideoInfo,
 } from '../core/download';
@@ -34,6 +38,8 @@ export type DlItem = {
   mode: DownloadMode;
   res: number | null;
   qualityLabel: string;
+  /** Só este pedaço do vídeo (null: o vídeo inteiro). */
+  section: Section | null;
   /** As resoluções que o vídeo tem (da análise): as opções para baixar de novo em outra qualidade. */
   resolutions: number[];
   dest: string;
@@ -75,6 +81,9 @@ export type Analysis = {
 
 export type DlSettings = { dest: string; mode: DownloadMode; addToProject: boolean; cookies: CookieBrowser | null };
 
+/** "Quanto baixar" do vídeo analisado: inteiro ou só um pedaço (o texto das caixas "Do" e "até"). */
+export type Piece = { on: boolean; from: string; to: string };
+
 type State = {
   items: DlItem[];
   analysis: Analysis | null;
@@ -82,6 +91,7 @@ type State = {
   settings: DlSettings;
   /** Qualidade escolhida no seletor (lado menor do vídeo; null = a melhor). */
   res: number | null;
+  piece: Piece;
 };
 
 const SETTINGS_KEY = 'diretor.baixar';
@@ -102,7 +112,9 @@ function loadSettings(): DlSettings {
   }
 }
 
-let state: State = { items: [], analysis: null, tool: null, settings: loadSettings(), res: null };
+const NO_PIECE: Piece = { on: false, from: '', to: '' };
+
+let state: State = { items: [], analysis: null, tool: null, settings: loadSettings(), res: null, piece: NO_PIECE };
 const listeners = new Set<() => void>();
 
 function set(next: Partial<State>) {
@@ -138,6 +150,24 @@ export function updateSettings(patch: Partial<DlSettings>) {
 
 export function setQuality(res: number | null) {
   set({ res });
+}
+
+/**
+ * Muda o "Quanto baixar". Ligando o pedaço pela primeira vez, as caixas começam no vídeo inteiro (link
+ * direto não diz quanto dura: o "até" fica vazio para a pessoa escrever).
+ */
+export function setPiece(patch: Partial<Piece>) {
+  const dur = state.analysis?.info?.duration ?? null;
+  const piece = { ...state.piece, ...patch };
+  if (piece.on && !piece.from && !piece.to) Object.assign(piece, { from: clockText(0), to: dur ? clockText(Math.ceil(dur)) : '' });
+  set({ piece });
+}
+
+/** O pedaço escolhido agora para o vídeo analisado (null: o vídeo inteiro), ou o erro. */
+export function currentSection(): { section: Section | null } | { error: string } {
+  const { piece, analysis } = state;
+  if (!piece.on || !analysis?.info || analysis.info.isLive) return { section: null };
+  return sectionFrom(piece.from, piece.to, analysis.info.duration);
 }
 
 const ACTIVE: DlStatus[] = ['starting', 'downloading', 'processing'];
@@ -186,7 +216,7 @@ export async function analyze(text: string): Promise<void> {
     return;
   }
   const seq = ++analysisSeq;
-  set({ analysis: { url, loading: true, info: null, thumb: null, analysisId: null, error: null, update: false }, res: null });
+  set({ analysis: { url, loading: true, info: null, thumb: null, analysisId: null, error: null, update: false }, res: null, piece: NO_PIECE });
   const r = await api.downloadAnalyze(url, state.settings.cookies);
   // Um link novo foi colado enquanto este era lido: o resultado antigo não serve mais.
   if (seq !== analysisSeq) return;
@@ -199,7 +229,7 @@ export async function analyze(text: string): Promise<void> {
 
 export function clearAnalysis() {
   analysisSeq++;
-  set({ analysis: null, res: null });
+  set({ analysis: null, res: null, piece: NO_PIECE });
 }
 
 // ---------- fila ----------
@@ -211,8 +241,11 @@ export function enqueueCurrent(): string | null {
   const a = state.analysis;
   if (!a?.info || a.loading) return null;
   const { settings } = state;
+  const sec = currentSection();
+  if ('error' in sec) return null;
+  const section = sec.section;
   const res = settings.mode === 'video' ? state.res : null;
-  const qualityLabel = choiceLabel({ mode: settings.mode, res });
+  const qualityLabel = itemLabel(settings.mode, res, section);
   const item: DlItem = {
     id: newId(),
     url: a.url,
@@ -223,6 +256,7 @@ export function enqueueCurrent(): string | null {
     mode: settings.mode,
     res,
     qualityLabel,
+    section,
     resolutions: a.info.resolutions,
     dest: settings.dest,
     cookies: settings.cookies,
@@ -261,7 +295,7 @@ function pump() {
     free--;
     patchItem(it.id, { status: 'starting', error: null, movedAt: Date.now() });
     void api
-      .downloadStart({ id: it.id, url: it.url, analysisId: it.analysisId, mode: it.mode, res: it.res, dest: it.dest, cookies: it.cookies, site: it.site })
+      .downloadStart({ id: it.id, url: it.url, analysisId: it.analysisId, mode: it.mode, res: it.res, dest: it.dest, cookies: it.cookies, site: it.site, section: it.section })
       .then(
         (r) => {
           if ('error' in r) {
@@ -361,7 +395,7 @@ export function retry(id: string, choice?: DownloadChoice) {
   patchItem(id, {
     mode,
     res,
-    qualityLabel: choiceLabel({ mode, res }),
+    qualityLabel: itemLabel(mode, res, it.section),
     addToProject,
     analysisId: null,
     status: 'queued',
@@ -406,6 +440,12 @@ export async function addToProject(id: string): Promise<void> {
   patchItem(id, { adding: true });
   const ok = await importPaths([it.path], { timeline: 'ifEmpty' });
   patchItem(id, ok ? { added: true, adding: false, addNote: null } : { adding: false, addNote: 'Não consegui pôr no projeto. Tente "Pôr no projeto" de novo.' });
+}
+
+/** O que a lista mostra ao lado de "Vídeo MP4": a qualidade e, se for, o pedaço. */
+function itemLabel(mode: DownloadMode, res: number | null, section: Section | null): string {
+  const base = choiceLabel({ mode, res });
+  return section ? `${base} · ${sectionLabel(section)}` : base;
 }
 
 /** O texto da linha de andamento de um download. */

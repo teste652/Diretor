@@ -16,27 +16,41 @@
 //
 // Variáveis de ambiente (testes):
 // - DIRETOR_YTDLP=<caminho>: usa esse yt-dlp e não baixa nem atualiza nada.
+// - DIRETOR_PEDACO_PELO_YTDLP=1: o pedaço sai sempre pelo --download-sections do yt-dlp (o caminho de HLS/DASH).
+// - DIRETOR_PEDACO_PARTE=<bytes>: tamanho das partes pedidas ao site no pedaço (no app, 10 MB).
+//
+// Só um pedaço do vídeo: o yt-dlp lê o vídeo (sem baixar) e o ffmpeg do Diretor baixa só o pedaço, por
+// um intermediário local que pede ao site em partes de 10 MB (src/main/rangeProxy.ts; ver o porquê lá).
 import { app, type BrowserWindow, clipboard, dialog, ipcMain, net } from 'electron';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, extname, join } from 'node:path';
 import {
   analyzeArgs,
   type CookieBrowser,
   COOKIE_BROWSERS,
   type DownloadMode,
   downloadArgs,
+  type FfProgress,
   friendlyError,
   parseInfo,
   parseLine,
   parseVersion,
   pickEntry,
   type ProgressEvent,
+  readFfProgress,
+  type Section,
+  sectionFfmpegArgs,
+  sectionOutputName,
+  sectionPlan,
+  sectionProgress,
+  sectionResolveArgs,
   sha256For,
   suggestsUpdate,
   ytDlpAsset,
 } from '../core/download';
+import { type RangeProxy, startRangeProxy } from './rangeProxy';
 
 const RELEASES = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download';
 const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -62,7 +76,52 @@ export type ToolStatus = {
   unsupported?: boolean;
 };
 
-type Job = { proc: ChildProcess; dir: string; cancelled: boolean; done: Promise<void> };
+type Job = {
+  /** O programa rodando agora (yt-dlp ou ffmpeg), para parar ao cancelar. */
+  proc: ChildProcess | null;
+  proxy: RangeProxy | null;
+  /** Arquivos pela metade fora da pasta de trabalho (o pedaço sendo gravado na pasta escolhida). */
+  leftovers: string[];
+  dir: string;
+  cancelled: boolean;
+  done: Promise<void>;
+};
+
+type DoneEvent = Extract<DownloadEvent, { type: 'done' }>;
+
+/** O pedaço pedido pela tela, conferido (null: o vídeo inteiro; 'invalid': não serve). */
+function validSection(v: unknown): Section | null | 'invalid' {
+  if (v === null || v === undefined) return null;
+  const o = v as { start?: unknown; end?: unknown };
+  if (typeof o !== 'object' || typeof o.start !== 'number' || typeof o.end !== 'number' || !Number.isFinite(o.start) || !Number.isFinite(o.end)) return 'invalid';
+  const start = Math.max(0, o.start);
+  return o.end > start ? { start, end: o.end } : 'invalid';
+}
+
+/** Um nome que ainda não existe na pasta: "nome.mp4", "nome (2).mp4"... */
+function freeName(path: string): string {
+  if (!existsSync(path)) return path;
+  const ext = extname(path);
+  const stem = path.slice(0, path.length - ext.length);
+  for (let i = 2; i < 1000; i++) {
+    const p = `${stem} (${i})${ext}`;
+    if (!existsSync(p)) return p;
+  }
+  return `${stem} (${Date.now()})${ext}`;
+}
+
+/** O erro do pedaço em português: do site (pelo intermediário) ou do ffmpeg. */
+function sectionError(failure: string | null, stderr: string): string {
+  if (failure) {
+    const f = failure
+      .replace(/ECONNRESET|socket hang up/i, 'connection reset')
+      .replace(/ETIMEDOUT/i, 'timed out')
+      .replace(/ENOTFOUND|EAI_AGAIN/i, 'getaddrinfo');
+    return friendlyError(`ERROR: [download] Got error: ${f}`);
+  }
+  const msg = friendlyError(stderr);
+  return msg.startsWith('Não consegui baixar:') ? msg.replace('Não consegui baixar:', 'Não consegui baixar o pedaço:') : msg;
+}
 
 type Deps = { ffmpegPath: () => string | null; getWindow: () => BrowserWindow | null };
 
@@ -205,7 +264,7 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
   };
 
   /** Roda o yt-dlp até o fim e devolve as duas saídas. */
-  const runYt = (args: string[], timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string; timedOut: boolean; spawnError?: string }> =>
+  const runYt = (args: string[], timeoutMs: number, onSpawn?: (p: ChildProcess) => void): Promise<{ code: number; stdout: string; stderr: string; timedOut: boolean; spawnError?: string }> =>
     new Promise((resolve) => {
       let p: ChildProcess;
       try {
@@ -214,6 +273,7 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
         resolve({ code: -1, stdout: '', stderr: '', timedOut: false, spawnError: e instanceof Error ? e.message : String(e) });
         return;
       }
+      onSpawn?.(p);
       const out: Buffer[] = [];
       let err = '';
       let timedOut = false;
@@ -432,57 +492,33 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
     return { ok: true, info, analysisId: saved ? id : null, thumb: await fetchThumb(info.thumbnail) };
   });
 
-  ipcMain.handle(
-    'download:start',
-    async (_e, o: { id: string; url: string; analysisId?: string | null; mode: DownloadMode; res: number | null; dest: string; cookies?: unknown; site?: string }) => {
-      if (typeof o?.id !== 'string' || !/^[\w-]{1,40}$/.test(o.id) || jobs.has(o.id)) return { error: 'Pedido inválido.' };
-      if (typeof o.url !== 'string' || !/^https?:\/\//i.test(o.url)) return { error: 'Isso não parece um link de vídeo.' };
-      if (o.mode !== 'video' && o.mode !== 'audio') return { error: 'Formato desconhecido.' };
-      if (typeof o.dest !== 'string' || !o.dest) return { error: 'Escolha a pasta onde o vídeo vai ficar.' };
-      try {
-        mkdirSync(o.dest, { recursive: true });
-        accessSync(o.dest, constants.W_OK);
-      } catch {
-        return { error: `Não consigo gravar na pasta ${o.dest}. Escolha outra pasta.` };
-      }
-      const ready = await ensureReady();
-      if ('error' in ready) return ready;
-      const dir = join(freshWorkDir(), o.id);
-      try {
-        mkdirSync(join(dir, 'partes'), { recursive: true });
-      } catch (e) {
-        return { error: `Não consegui preparar o download (${e instanceof Error ? e.message : String(e)}).` };
-      }
-      const a = o.analysisId ? analyses.get(o.analysisId) : undefined;
-      const infoJson = a && a.url === o.url && Date.now() - a.at < ANALYSIS_TTL_MS && existsSync(a.file) ? a.file : null;
-      const pathFile = join(dir, 'arquivo.txt');
-      const args = downloadArgs({
-        url: o.url,
-        infoJson,
-        mode: o.mode,
-        res: typeof o.res === 'number' && o.res > 0 ? Math.round(o.res) : null,
-        dest: o.dest,
-        tempDir: join(dir, 'partes'),
-        pathFile,
-        ffmpeg: deps.ffmpegPath(),
-        jsRuntime: process.execPath,
-        cookies: validCookies(o.cookies),
-      });
+  /**
+   * Roda o yt-dlp baixando e acompanha o andamento. Devolve o fim (sem avisar a tela: quem chama limpa a
+   * pasta de trabalho antes). Com `sectionLength`, o yt-dlp baixa um pedaço pelo ffmpeg, e o andamento vem
+   * do tempo que o ffmpeg escreve.
+   */
+  const runYtDownload = (job: Job, args: string[], pathFile: string, emit: (ev: DownloadEvent) => void, sectionLength: number | null): Promise<DoneEvent> =>
+    new Promise((resolve) => {
+      if (job.cancelled) return resolve({ type: 'done', ok: false, cancelled: true });
       let proc: ChildProcess;
       try {
         proc = spawnYt(args);
       } catch (e) {
-        await quietRm(dir);
-        return { error: `Não consegui abrir o baixador (${e instanceof Error ? e.message : String(e)}).` };
+        return resolve({ type: 'done', ok: false, error: `Não consegui abrir o baixador (${e instanceof Error ? e.message : String(e)}).`, update: true });
       }
-      const emit = (ev: DownloadEvent) => send('download:event', { id: o.id, ev });
+      job.proc = proc;
+      const startedAt = Date.now();
       let stderr = '';
       let lastProgress = 0;
       let pendingProgress: ProgressEvent | null = null;
       let spawnError: string | null = null;
       const onLine = (line: string) => {
-        const ev = parseLine(line);
+        let ev = parseLine(line);
         if (!ev) return;
+        if (ev.type === 'fftime') {
+          if (!sectionLength) return;
+          ev = sectionProgress({ time: ev.time, size: ev.size ?? 0, length: sectionLength, elapsedS: (Date.now() - startedAt) / 1000 });
+        }
         if (ev.type === 'progress' && ev.status === 'downloading') {
           // No máximo 5 por segundo: a tela não precisa de mais.
           const now = Date.now();
@@ -509,39 +545,186 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
       };
       lines(proc.stdout!, false);
       lines(proc.stderr!, true);
-      const job: Job = { proc, dir, cancelled: false, done: Promise.resolve() };
-      job.done = new Promise<void>((resolve) => {
-        proc.on('error', (e) => (spawnError = e.message));
-        proc.on('close', (code) => {
-          void (async () => {
-            if (pendingProgress) emit(pendingProgress);
-            let finalPath: string | null = null;
-            try {
-              finalPath =
-                readFileSync(pathFile, 'utf8')
-                  .split(/\r?\n/)
-                  .map((l) => l.trim())
-                  .filter(Boolean)
-                  .at(-1) ?? null;
-            } catch {
-              finalPath = null;
-            }
-            // Os pedaços (e, se cancelou, o que estava pela metade) saem antes de avisar a tela.
-            await quietRm(dir);
-            jobs.delete(o.id);
-            if (job.cancelled) emit({ type: 'done', ok: false, cancelled: true });
-            else if (code === 0 && finalPath && existsSync(finalPath)) emit({ type: 'done', ok: true, path: finalPath });
-            else if (spawnError) emit({ type: 'done', ok: false, error: `Não consegui abrir o baixador (${spawnError}). O antivírus pode ter bloqueado o yt-dlp.`, update: true });
-            else {
-              const error = code === 0 ? 'O download terminou, mas não achei o arquivo pronto na pasta.' : friendlyError(stderr);
-              emit({ type: 'done', ok: false, error, update: suggestsUpdate(error) });
-            }
-            resolve();
-          })();
-        });
+      proc.on('error', (e) => (spawnError = e.message));
+      proc.on('close', (code) => {
+        if (pendingProgress) emit(pendingProgress);
+        let finalPath: string | null = null;
+        try {
+          finalPath =
+            readFileSync(pathFile, 'utf8')
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter(Boolean)
+              .at(-1) ?? null;
+        } catch {
+          finalPath = null;
+        }
+        if (job.cancelled) resolve({ type: 'done', ok: false, cancelled: true });
+        else if (code === 0 && finalPath && existsSync(finalPath)) resolve({ type: 'done', ok: true, path: finalPath });
+        else if (spawnError) resolve({ type: 'done', ok: false, error: `Não consegui abrir o baixador (${spawnError}). O antivírus pode ter bloqueado o yt-dlp.`, update: true });
+        else {
+          const error = code === 0 ? 'O download terminou, mas não achei o arquivo pronto na pasta.' : friendlyError(stderr);
+          resolve({ type: 'done', ok: false, error, update: suggestsUpdate(error) });
+        }
       });
+    });
+
+  /** Roda o ffmpeg do pedaço e manda o andamento (do -progress) para a tela. */
+  const runFfmpeg = (job: Job, ffmpeg: string, args: string[], length: number, emit: (ev: DownloadEvent) => void): Promise<{ code: number; stderr: string }> =>
+    new Promise((resolve) => {
+      if (job.cancelled) return resolve({ code: -1, stderr: '' });
+      let p: ChildProcess;
+      try {
+        p = spawn(ffmpeg, args, { windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+      } catch (e) {
+        return resolve({ code: -1, stderr: e instanceof Error ? e.message : String(e) });
+      }
+      job.proc = p;
+      const cur: FfProgress = { time: 0, size: 0, end: false };
+      const startedAt = Date.now();
+      let last = 0;
+      let stderr = '';
+      let buf = '';
+      p.stdout!.on('data', (d: Buffer) => {
+        buf += d.toString('utf8');
+        const parts = buf.split(/\r?\n/);
+        buf = parts.pop() ?? '';
+        for (const l of parts) {
+          if (!readFfProgress(l, cur)) continue;
+          const now = Date.now();
+          if (!cur.end && now - last < 200) continue;
+          last = now;
+          emit(sectionProgress({ time: cur.time, size: cur.size, length, elapsedS: (now - startedAt) / 1000 }));
+        }
+      });
+      p.stderr!.on('data', (d: Buffer) => (stderr = (stderr + d.toString('utf8')).slice(-20_000)));
+      p.on('error', (e) => (stderr += `\n${e.message}`));
+      p.on('close', (code) => resolve({ code: code ?? -1, stderr }));
+    });
+
+  /**
+   * Só um pedaço: o yt-dlp lê o vídeo (que arquivos, os endereços e o nome do arquivo pronto) e o ffmpeg
+   * baixa só o pedaço, pelo intermediário que pede ao site em partes. HLS/DASH (ou DIRETOR_PEDACO_PELO_YTDLP):
+   * o próprio yt-dlp baixa o pedaço.
+   */
+  const runSection = async (
+    job: Job,
+    p: { url: string; infoJson: string | null; mode: DownloadMode; res: number | null; dest: string; cookies: CookieBrowser | null; section: Section; pathFile: string },
+    emit: (ev: DownloadEvent) => void,
+  ): Promise<DoneEvent> => {
+    const cancelled: DoneEvent = { type: 'done', ok: false, cancelled: true };
+    const length = p.section.end - p.section.start;
+    const common = { url: p.url, infoJson: p.infoJson, mode: p.mode, res: p.res, dest: p.dest, jsRuntime: process.execPath, cookies: p.cookies };
+    const r = await runYt(sectionResolveArgs({ ...common, section: p.section }), 180_000, (proc) => (job.proc = proc));
+    if (job.cancelled) return cancelled;
+    if (r.spawnError) return { type: 'done', ok: false, error: `Não consegui abrir o baixador (${r.spawnError}). O antivírus pode ter bloqueado o yt-dlp.`, update: true };
+    if (r.timedOut) return { type: 'done', ok: false, error: 'O site demorou demais para responder. Tente de novo.' };
+    const plan = r.code === 0 ? sectionPlan(r.stdout) : null;
+    if (!plan) {
+      const error = friendlyError(r.stderr || r.stdout);
+      return { type: 'done', ok: false, error, update: suggestsUpdate(error) };
+    }
+    if (!plan.inputs || process.env.DIRETOR_PEDACO_PELO_YTDLP === '1') {
+      const args = downloadArgs({ ...common, tempDir: join(job.dir, 'partes'), pathFile: p.pathFile, ffmpeg: deps.ffmpegPath(), section: p.section });
+      return runYtDownload(job, args, p.pathFile, emit, length);
+    }
+    const ffmpeg = deps.ffmpegPath();
+    if (!ffmpeg) return { type: 'done', ok: false, error: 'Não encontrei o ffmpeg que vem com o Diretor (às vezes o antivírus apaga). Instale o Diretor de novo.' };
+    // O nome que o yt-dlp daria (título, id e o pedaço), sempre na pasta escolhida.
+    const finalPath = freeName(join(p.dest, basename(sectionOutputName(plan.filename ?? `pedaço.${p.mode === 'audio' ? 'mp3' : 'mp4'}`, p.mode))));
+    // Gravando ao lado do arquivo final (na mesma pasta, o nome muda na hora no fim); some se cancelar ou der erro.
+    const temp = `${finalPath}.baixando`;
+    job.leftovers.push(temp);
+    let proxy: RangeProxy;
+    try {
+      proxy = await startRangeProxy(
+        plan.inputs.map((i) => ({ url: i.url, headers: i.headers })),
+        { chunk: Number(process.env.DIRETOR_PEDACO_PARTE) || undefined },
+      );
+    } catch (e) {
+      return { type: 'done', ok: false, error: `Não consegui preparar o download (${e instanceof Error ? e.message : String(e)}).` };
+    }
+    job.proxy = proxy;
+    try {
+      if (job.cancelled) return cancelled;
+      const args = sectionFfmpegArgs({ inputs: plan.inputs.map((inp, i) => ({ ...inp, url: proxy.urlFor(i) })), section: p.section, mode: p.mode, out: temp });
+      const out = await runFfmpeg(job, ffmpeg, args, length, emit);
+      if (job.cancelled) return cancelled;
+      const failure = proxy.failure();
+      let size = 0;
+      try {
+        size = statSync(temp).size;
+      } catch {
+        size = 0;
+      }
+      if (out.code === 0 && !failure && size > 0) {
+        renameSync(temp, finalPath);
+        return { type: 'done', ok: true, path: finalPath };
+      }
+      const error = sectionError(failure, out.stderr);
+      return { type: 'done', ok: false, error, update: suggestsUpdate(error) };
+    } finally {
+      job.proxy = null;
+      await proxy.close();
+    }
+  };
+
+  ipcMain.handle(
+    'download:start',
+    async (
+      _e,
+      o: { id: string; url: string; analysisId?: string | null; mode: DownloadMode; res: number | null; dest: string; cookies?: unknown; site?: string; section?: unknown },
+    ) => {
+      if (typeof o?.id !== 'string' || !/^[\w-]{1,40}$/.test(o.id) || jobs.has(o.id)) return { error: 'Pedido inválido.' };
+      if (typeof o.url !== 'string' || !/^https?:\/\//i.test(o.url)) return { error: 'Isso não parece um link de vídeo.' };
+      if (o.mode !== 'video' && o.mode !== 'audio') return { error: 'Formato desconhecido.' };
+      if (typeof o.dest !== 'string' || !o.dest) return { error: 'Escolha a pasta onde o vídeo vai ficar.' };
+      const section = validSection(o.section);
+      if (section === 'invalid') return { error: 'O pedaço escolhido não está certo: confira o começo e o fim.' };
+      try {
+        mkdirSync(o.dest, { recursive: true });
+        accessSync(o.dest, constants.W_OK);
+      } catch {
+        return { error: `Não consigo gravar na pasta ${o.dest}. Escolha outra pasta.` };
+      }
+      const ready = await ensureReady();
+      if ('error' in ready) return ready;
+      const dir = join(freshWorkDir(), o.id);
+      try {
+        mkdirSync(join(dir, 'partes'), { recursive: true });
+      } catch (e) {
+        return { error: `Não consegui preparar o download (${e instanceof Error ? e.message : String(e)}).` };
+      }
+      const a = o.analysisId ? analyses.get(o.analysisId) : undefined;
+      const infoJson = a && a.url === o.url && Date.now() - a.at < ANALYSIS_TTL_MS && existsSync(a.file) ? a.file : null;
+      const pathFile = join(dir, 'arquivo.txt');
+      const res = typeof o.res === 'number' && o.res > 0 ? Math.round(o.res) : null;
+      const cookies = validCookies(o.cookies);
+      const emit = (ev: DownloadEvent) => send('download:event', { id: o.id, ev });
+      const job: Job = { proc: null, proxy: null, leftovers: [], dir, cancelled: false, done: Promise.resolve() };
       jobs.set(o.id, job);
       emit({ type: 'started' });
+      job.done = (async () => {
+        let result: DoneEvent;
+        try {
+          result = section
+            ? await runSection(job, { url: o.url, infoJson, mode: o.mode, res, dest: o.dest, cookies, section, pathFile }, emit)
+            : await runYtDownload(
+                job,
+                downloadArgs({ url: o.url, infoJson, mode: o.mode, res, dest: o.dest, tempDir: join(dir, 'partes'), pathFile, ffmpeg: deps.ffmpegPath(), jsRuntime: process.execPath, cookies }),
+                pathFile,
+                emit,
+                null,
+              );
+        } catch (e) {
+          result = { type: 'done', ok: false, error: `Não consegui baixar o vídeo (${e instanceof Error ? e.message : String(e)}).` };
+        }
+        // Os pedaços (e, se cancelou, o que estava pela metade) saem antes de avisar a tela.
+        if (job.cancelled || !result.ok) for (const f of job.leftovers) await quietRm(f);
+        await quietRm(dir);
+        jobs.delete(o.id);
+        emit(job.cancelled ? { type: 'done', ok: false, cancelled: true } : result);
+      })();
       return { ok: true };
     },
   );
@@ -550,7 +733,9 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
     const job = jobs.get(id);
     if (!job) return;
     job.cancelled = true;
-    await killTree(job.proc);
+    // Sem o intermediário, o ffmpeg do pedaço para sozinho; o yt-dlp e o ffmpeg ainda são parados de vez.
+    await job.proxy?.close();
+    if (job.proc) await killTree(job.proc);
     await Promise.race([job.done, new Promise((r) => setTimeout(r, 8000))]);
   };
 

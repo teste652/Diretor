@@ -3,6 +3,8 @@ import {
   analyzeArgs,
   choiceKey,
   choiceLabel,
+  clockText,
+  cookieHeader,
   downloadArgs,
   friendlyError,
   humanEta,
@@ -11,8 +13,18 @@ import {
   overallFraction,
   parseInfo,
   parseLine,
+  parseClock,
   parseVersion,
   processingLabel,
+  readFfProgress,
+  sectionFfmpegArgs,
+  sectionFileTag,
+  sectionFrom,
+  sectionLabel,
+  sectionOutputName,
+  sectionPlan,
+  sectionProgress,
+  sectionResolveArgs,
   qualityOptions,
   retryOptions,
   sameChoice,
@@ -306,5 +318,124 @@ describe('baixar de novo em outra qualidade', () => {
     expect(stalledSeconds({ downloading: false, movedAt: t0, hasData: true }, at(600))).toBe(0);
     // Relógio da tela atrasado em relação ao último andamento.
     expect(stalledSeconds({ downloading: true, movedAt: t0, hasData: true }, at(-5))).toBe(0);
+  });
+});
+
+describe('só um pedaço do vídeo', () => {
+  it('lê o horário do jeito que a pessoa escreve', () => {
+    expect(parseClock('1:30:00')).toBe(5400);
+    expect(parseClock(' 5:00:00 ')).toBe(18000);
+    expect(parseClock('90:00')).toBe(5400);
+    expect(parseClock('5h')).toBe(18000);
+    expect(parseClock('1h30')).toBe(5400);
+    expect(parseClock('1h30m20s')).toBe(5420);
+    expect(parseClock('45min')).toBe(2700);
+    expect(parseClock('30s')).toBe(30);
+    // Número sozinho é ambíguo (horas? minutos?); minuto 61 não existe.
+    expect(parseClock('5')).toBeNull();
+    expect(parseClock('1:61:00')).toBeNull();
+    expect(parseClock('')).toBeNull();
+    expect(clockText(18000)).toBe('5:00:00');
+    expect(clockText(65)).toBe('0:01:05');
+    expect(sectionLabel({ start: 0, end: 18000 })).toBe('pedaço 0:00:00 a 5:00:00');
+    expect(sectionFileTag({ start: 65, end: 36000 })).toBe('0h01m05s a 10h00m00s');
+  });
+
+  it('confere o pedaço: do começo ao fim é o vídeo inteiro; fim antes do começo ou depois do vídeo avisa', () => {
+    const ten = 10 * 3600;
+    expect(sectionFrom('0:00:00', '5:00:00', ten)).toEqual({ section: { start: 0, end: 18000 } });
+    expect(sectionFrom('0:00:00', '10:00:00', ten)).toEqual({ section: null });
+    expect(sectionFrom('0:00:00', '10:00:00', ten - 0.4)).toEqual({ section: null });
+    expect(sectionFrom('2:00:00', '1:00:00', ten)).toMatchObject({ error: expect.stringMatching(/depois do começo/) });
+    expect(sectionFrom('0:00:00', '11:00:00', ten)).toMatchObject({ error: expect.stringMatching(/10:00:00/) });
+    expect(sectionFrom('10:00:00', '10:00:00', ten)).toMatchObject({ error: expect.stringMatching(/passa do fim/) });
+    expect(sectionFrom('abc', '1:00:00', ten)).toMatchObject({ error: expect.stringMatching(/começo/) });
+    // Link direto (sem duração): só confere começo e fim.
+    expect(sectionFrom('0:01:00', '0:01:20', null)).toEqual({ section: { start: 60, end: 80 } });
+  });
+
+  it('o yt-dlp só lê o vídeo (-j), com a mesma escolha de qualidade e o pedaço no nome', () => {
+    const args = sectionResolveArgs({ url: 'https://youtu.be/x', infoJson: '/tmp/a.json', mode: 'video', res: 1080, dest: '/v', section: { start: 0, end: 18000 } });
+    expect(args).toContain('-j');
+    expect(args.join(' ')).toContain('-f bv*+ba/b -S res:1080,hdr:sdr,vcodec:h264,acodec:aac --merge-output-format mp4');
+    expect(args[args.indexOf('-o') + 1]).toBe('%(title).150B [%(id)s] (pedaço 0h00m00s a 5h00m00s).%(ext)s');
+    expect(args.slice(-2)).toEqual(['--load-info-json', '/tmp/a.json']);
+    expect(args).not.toContain('--download-sections');
+  });
+
+  it('HLS/DASH: o pedaço sai pelo --download-sections do yt-dlp, com nome próprio', () => {
+    const args = downloadArgs({ url: 'https://x/y', mode: 'audio', res: null, dest: '/v', tempDir: '/t', pathFile: '/t/p.txt', ffmpeg: '/ff', section: { start: 10, end: 40 } });
+    expect(args.join(' ')).toContain('--download-sections *10-40');
+    expect(args[args.indexOf('-o') + 1]).toBe('%(title).150B [%(id)s] (pedaço 0h00m10s a 0h00m40s) (áudio).%(ext)s');
+    const whole = downloadArgs({ url: 'https://x/y', mode: 'video', res: null, dest: '/v', tempDir: '/t', pathFile: '/t/p.txt', ffmpeg: null });
+    expect(whole).not.toContain('--download-sections');
+    expect(whole[whole.indexOf('-o') + 1]).toBe('%(title).150B [%(id)s].%(ext)s');
+  });
+
+  it('lê do -j os arquivos que o ffmpeg vai ler, com os cabeçalhos do site e sem Range/Cookie soltos', () => {
+    const yt = {
+      id: 'abc',
+      filename: '/v/Live de 10 horas [abc] (pedaço 0h00m00s a 5h00m00s).mp4',
+      duration: 36000,
+      requested_formats: [
+        { url: 'https://rr1.googlevideo.com/v', protocol: 'https', vcodec: 'avc1.640028', acodec: 'none', http_headers: { 'User-Agent': 'UA', Range: 'bytes=0-', Cookie: 'x=1' } },
+        { url: 'https://rr1.googlevideo.com/a', protocol: 'https', vcodec: 'none', acodec: 'mp4a.40.2', http_headers: { 'User-Agent': 'UA' }, cookies: 'SID=9; Domain=.googlevideo.com; Path=/; Secure; Expires=1' },
+      ],
+    };
+    const plan = sectionPlan(`aviso qualquer\n${JSON.stringify(yt)}\n`)!;
+    expect(plan.filename).toBe(yt.filename);
+    expect(plan.duration).toBe(36000);
+    expect(plan.inputs).toEqual([
+      { url: 'https://rr1.googlevideo.com/v', headers: { 'User-Agent': 'UA' }, hasVideo: true, hasAudio: false },
+      { url: 'https://rr1.googlevideo.com/a', headers: { 'User-Agent': 'UA', Cookie: 'SID=9' }, hasVideo: false, hasAudio: true },
+    ]);
+    // Link direto (um arquivo só, sem codecs informados): vídeo e áudio no mesmo.
+    const direct = sectionPlan(JSON.stringify({ url: 'http://127.0.0.1/v.mp4', protocol: 'http', vcodec: null, http_headers: {}, filename: '/v/v [v].mp4' }))!;
+    expect(direct.inputs).toEqual([{ url: 'http://127.0.0.1/v.mp4', headers: {}, hasVideo: true, hasAudio: true }]);
+    // HLS: fica com o yt-dlp.
+    expect(sectionPlan(JSON.stringify({ url: 'https://x/a.m3u8', protocol: 'm3u8_native', filename: '/v/a.mp4' }))!.inputs).toBeNull();
+    expect(sectionPlan('nada')).toBeNull();
+    expect(cookieHeader('a=1; Domain=.x.com; Path=/; b=2; HttpOnly')).toBe('a=1; b=2');
+    expect(cookieHeader(undefined)).toBeNull();
+    expect(sectionOutputName('/v/nome [id] (pedaço 0h00m00s a 0h00m30s).webm', 'video')).toBe('/v/nome [id] (pedaço 0h00m00s a 0h00m30s).mp4');
+    expect(sectionOutputName('/v/nome [id] (áudio).m4a', 'audio')).toBe('/v/nome [id] (áudio).mp3');
+  });
+
+  it('o ffmpeg pula para o começo em cada arquivo, para no fim e junta sem recomprimir; o MP3 sai do áudio', () => {
+    const inputs = [
+      { url: 'http://127.0.0.1:1/0', hasVideo: true, hasAudio: false },
+      { url: 'http://127.0.0.1:1/1', hasVideo: false, hasAudio: true },
+    ];
+    const v = sectionFfmpegArgs({ inputs, section: { start: 3600, end: 5400 }, mode: 'video', out: '/v/x.mp4.baixando' });
+    expect(v.join(' ')).toContain(
+      '-reconnect 1 -reconnect_delay_max 2 -ss 3600.000 -t 1800.000 -i http://127.0.0.1:1/0 -reconnect 1 -reconnect_delay_max 2 -ss 3600.000 -t 1800.000 -i http://127.0.0.1:1/1',
+    );
+    expect(v.join(' ')).toContain('-map 0:v:0 -map 1:a:0? -c copy -f mp4 /v/x.mp4.baixando');
+    expect(v).toContain('-xerror');
+    expect(v.join(' ')).toContain('-progress pipe:1');
+    const a = sectionFfmpegArgs({ inputs, section: { start: 0, end: 60 }, mode: 'audio', out: '/v/x.mp3.baixando' });
+    expect(a.join(' ')).toContain('-map 1:a:0 -vn -c:a libmp3lame -b:a 192k -f mp3');
+    const one = sectionFfmpegArgs({ inputs: [{ url: 'u', hasVideo: true, hasAudio: true }], section: { start: 0, end: 60 }, mode: 'video', out: 'o' });
+    expect(one.join(' ')).toContain('-map 0:v:0 -map 0:a:0? -c copy');
+  });
+
+  it('andamento do pedaço: pelo tempo já feito, no formato que a lista mostra', () => {
+    const cur = { time: 0, size: 0, end: false };
+    for (const l of ['frame=10', 'out_time_us=900000000', 'total_size=104857600', 'speed=30x']) expect(readFfProgress(l, cur)).toBe(false);
+    expect(readFfProgress('progress=continue', cur)).toBe(true);
+    expect(cur).toEqual({ time: 900, size: 104857600, end: false });
+    readFfProgress('out_time_us=N/A', cur);
+    expect(cur.time).toBe(900);
+    const ev = sectionProgress({ time: cur.time, size: cur.size, length: 3600, elapsedS: 10 });
+    expect(ev.downloaded).toBe(104857600);
+    expect(ev.total).toBe(4 * 104857600);
+    expect(ev.speed).toBe(104857600 / 10);
+    expect(ev.eta).toBeCloseTo(30);
+    expect(overallFraction({ part: 0, parts: 1, downloaded: ev.downloaded, total: ev.total })).toBeCloseTo(0.25);
+    // Começando: ainda sem total.
+    expect(sectionProgress({ time: 0, size: 0, length: 3600, elapsedS: 0 })).toMatchObject({ downloaded: null, total: null, speed: null, eta: null });
+    // Pelo yt-dlp (HLS): a linha de andamento do ffmpeg.
+    expect(parseLine('frame=  900 fps=0.0 q=-1.0 Lsize=    3309KiB time=00:00:30.00 bitrate= 903.5kbits/s speed= 845x')).toEqual({ type: 'fftime', time: 30, size: 3309 * 1024 });
+    expect(parseLine('size=    1024kB time=01:00:00.50 bitrate=N/A')).toEqual({ type: 'fftime', time: 3600.5, size: 1024 * 1024 });
   });
 });
