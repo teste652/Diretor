@@ -4746,19 +4746,21 @@ if (has3d) {
   }
   for (let i = 0; i < 35; i++) for (const clipId of [`faixa-img-${i}`, `faixa-forma-${i}`]) faixas.push({ op: 'setMask', clipId, template: 'rect', set: { maskW: 20 + i * 2, maskH: 10, maskY: -40 + i * 2 } });
   await vol(faixas);
+  // Conta só dentro do desenho do quadro (síncrono): a miniatura do projeto e outras coisas do app criam canvas por conta
+  // própria, a qualquer hora.
   await ev(() => {
-    const h = (window.__heavy = { put: 0, canvases: 0, undo: [] });
+    const h = (window.__heavy = { on: false, put: 0, canvases: 0, undo: [] });
     const P = OffscreenCanvasRenderingContext2D.prototype;
     const put = P.putImageData;
     P.putImageData = function (...a) {
-      h.put++;
+      if (h.on) h.put++;
       return put.apply(this, a);
     };
     const OC = window.OffscreenCanvas;
     window.OffscreenCanvas = class extends OC {
       constructor(w, hh) {
         super(w, hh);
-        h.canvases++;
+        if (h.on) h.canvases++;
       }
     };
     h.undo = () => {
@@ -4766,21 +4768,25 @@ if (has3d) {
       window.OffscreenCanvas = OC;
     };
   });
-  const heavySince = async (fn) => {
-    await ev(() => Object.assign(window.__heavy, { put: 0, canvases: 0 }));
-    const png = await fn();
-    return { ...(await ev(() => ({ put: window.__heavy.put, canvases: window.__heavy.canvases }))), png };
-  };
+  const heavyFrame = () =>
+    ev(() => {
+      const h = window.__heavy;
+      Object.assign(h, { on: true, put: 0, canvases: 0 });
+      try {
+        return { png: window.__diretor.colorActions.frame(1), put: h.put, canvases: h.canvases };
+      } finally {
+        h.on = false;
+      }
+    });
   await ev((x) => window.__diretor.playback.seek(x), 1);
   await settled();
-  const heavyFirst = await heavySince(frame1);
-  const heavyAgain = await heavySince(async () => {
-    await ev((x) => window.__diretor.playback.seek(x), 1.2);
-    await settled();
-    await ev((x) => window.__diretor.playback.seek(x), 1);
-    await settled();
-    return frame1();
-  });
+  const heavyFirst = await heavyFrame();
+  // Outro quadro na prévia e de volta: o desenho da prévia usa os mesmos guardados.
+  await ev((x) => window.__diretor.playback.seek(x), 1.2);
+  await settled();
+  await ev((x) => window.__diretor.playback.seek(x), 1);
+  await settled();
+  const heavyAgain = await heavyFrame();
   await ev(() => window.__heavy.undo());
   await ev(() => window.__diretor.session.undo());
   const faixasLeft = await ev(() => window.__diretor.session.project.clips.filter((c) => c.id.startsWith('faixa-')).length);
