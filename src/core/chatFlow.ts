@@ -117,7 +117,10 @@ export function flowView(s: FlowState): FlowView | null {
       at = 'revisao';
       turn = 'done';
       title = 'Vídeo montado';
-      detail = s.storyboard === 'approved' ? 'Confira na prévia. Para mudar só um pedaço, clique num trecho do roteiro.' : 'Confira na prévia. Para mudar algo, é só pedir na caixa.';
+      detail =
+        s.storyboard === 'approved'
+          ? 'Confira na prévia. Para mudar só um pedaço, clique num trecho do roteiro. Ficou como você quer? “Tudo pronto” faz o vídeo final.'
+          : 'Confira na prévia. Para mudar algo, é só pedir na caixa.';
     } else if (s.outside) {
       // O Claude de fora não roda aqui: ele recebe o que a pessoa mandou quando consultar o Diretor.
       at = working;
