@@ -13,12 +13,12 @@
   background: #000;
 }
 
-.preview:fullscreen .stage > :is(.sel-box, .text-edit, .mask-overlay, .mask-draw-hint, .draft-flag, .empty, .fmt-empty, .transform-readout, .safe-guide),
+.preview:fullscreen :is(.stage, .pv-zoom) > :is(.sel-box, .text-edit, .mask-overlay, .mask-draw-hint, .draft-flag, .empty, .fmt-empty, .transform-readout, .safe-guide),
 .preview:fullscreen .source-preview-header {
   display: none;
 }
 
-.preview:fullscreen .stage > canvas {
+.preview:fullscreen .pv-zoom > canvas {
   border-radius: 0;
   pointer-events: none;
 }

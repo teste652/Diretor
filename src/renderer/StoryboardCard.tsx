@@ -43,6 +43,7 @@ import { type Project, projectDuration } from '../core/model';
 import { type ExportSettings, fmtFps, outputFormat, presetFor } from '../core/exportSettings';
 import type { ProposeInput } from '../core/session';
 import { openDraftNote } from '../core/stepChange';
+import { ZOOM_STEP, ZoomControls, useFrameZoom, zoomKeyOf } from './frameZoom';
 import { PartViewer, type ViewerPart } from './PartViewer';
 import { isTextEntry } from './timelineLogic';
 import { AI_APP, AI_LABEL, type AiKind, chat } from './chat';
@@ -200,11 +201,17 @@ function Strip({ sb, scenes, live, open, onOpen, warnings, asked }: { sb: Storyb
   );
 }
 
-/** O print de um momento, grande: abre por cima de tudo; ← → passam de um momento para outro. */
+/**
+ * O print de um momento, grande: abre por cima de tudo; ← → passam de um momento para outro. Roda, pinça ou + − dão
+ * zoom dentro do quadro (o formato não muda); arrastar move o print aproximado.
+ */
 function ShotZoom({ sb, scenes, id, onPick, onNote }: { sb: Storyboard; scenes: StoryScene[]; id: string; onPick: (id: string | null) => void; onNote: (id: string, text: string) => void }) {
   const i = Math.max(0, scenes.findIndex((s) => s.id === id));
   const sc = scenes[i];
-  const src = sc ? storyboards.shot(sb.id, sc.id) : undefined;
+  // O print no tamanho do vídeo (nítido no zoom); depois de reiniciar, o guardado.
+  const src = sc ? (storyboards.sharpShot(sb.id, sc.id) ?? storyboards.shot(sb.id, sc.id)) : undefined;
+  const frameRef = useRef<HTMLDivElement>(null);
+  const z = useFrameZoom(frameRef);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onPick(null);
@@ -214,18 +221,29 @@ function ShotZoom({ sb, scenes, id, onPick, onNote }: { sb: Storyboard; scenes: 
         onPick(i < scenes.length - 1 ? scenes[i + 1].id : null);
       } else if (e.key === 'ArrowLeft' && i > 0) onPick(scenes[i - 1].id);
       else if (e.key === 'ArrowRight' && i < scenes.length - 1) onPick(scenes[i + 1].id);
+      else if (zoomKeyOf(e)) z.key(zoomKeyOf(e)!);
       else return;
       e.preventDefault();
       e.stopPropagation();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [i, scenes, onPick]);
+  }, [i, scenes, onPick, z.key]);
   if (!sc || !src) return null;
   return createPortal(
     <div className="sb-zoom" role="dialog" aria-modal="true" aria-label={`Print ${i + 1} de ${scenes.length}: ${sc.title}`} onClick={() => onPick(null)} data-testid="sb-zoom">
-      <figure onClick={(e) => e.stopPropagation()}>
-        <img src={src} alt={sc.title} style={{ aspectRatio: `${sb.width} / ${sb.height}` }} />
+      <figure className="sb-zoom-print" onClick={(e) => e.stopPropagation()} style={{ ['--ar' as string]: String(sb.width / sb.height) }}>
+        <div
+          ref={frameRef}
+          className={`zoom-frame sb-zoom-frame ${z.zoom.s > 1 ? 'zoomed' : ''}`}
+          onPointerDown={z.onPointerDown}
+          onDoubleClick={z.onDoubleClick}
+          title={z.zoom.s > 1 ? 'Arraste para mover · duplo clique volta ao inteiro' : 'Roda do mouse ou pinça: zoom'}
+          data-testid="sb-zoom-frame"
+        >
+          <img src={src} alt={sc.title} draggable={false} style={{ transform: z.transform }} />
+          <ZoomControls zoom={z.zoom} onIn={() => z.by(ZOOM_STEP)} onOut={() => z.by(1 / ZOOM_STEP)} onReset={z.reset} />
+        </div>
         <figcaption>
           <button className="btn ghost icon small" disabled={i === 0} onClick={() => onPick(scenes[i - 1].id)} title="Momento anterior (←)">
             ←

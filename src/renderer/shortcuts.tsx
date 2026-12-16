@@ -61,6 +61,11 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       { keys: ['Shift+←', 'Shift+→'], label: 'Um segundo' },
       { keys: ['F'], label: 'Prévia em tela cheia', tip: 'Em tela cheia, as setas pulam 10 segundos e o tocar/pausar fica no meio da barra. Esc ou S sai da tela cheia.' },
       {
+        keys: ['Roda na prévia'],
+        label: 'Zoom no vídeo',
+        tip: 'A roda do mouse ou a pinça do touchpad em cima da prévia aproximam onde está o cursor, sem o quadro crescer. O botão do meio arrasta; o 100% no canto volta ao inteiro. Pausado, o quadro fica na qualidade máxima.',
+      },
+      {
         keys: ['↑', '↓'],
         label: 'Pular de corte',
         tip: 'Vai para o corte anterior (↑) ou o seguinte (↓).',

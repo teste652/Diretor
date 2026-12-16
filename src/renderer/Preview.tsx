@@ -27,6 +27,7 @@ import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompa
 import { Icon, run, showToast } from './ui';
 import { mediaUrl, SEEK_EPSILON, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
+import { ZOOM_STEP, ZoomControls, useFrameZoom } from './frameZoom';
 import { SafeGuide, SafeGuideButton } from './SafeGuide';
 import { type SourcePlayback, seekSourceVideo, shuttleSourceVideo, SourceVideoPreview, toggleSourceVideo } from './SourceVideoPreview';
 import { sourcePreview, useSourcePreview } from './sourcePreview';
@@ -219,6 +220,31 @@ export function Preview() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // Tamanho do canvas na tela e do palco (o canvas fica no meio dele).
   const [css, setCss] = useState({ w: 640, h: 360, sw: 640, sh: 360 });
+  const cssRef = useRef(css);
+  cssRef.current = css;
+  // Zoom dentro do quadro: roda do mouse ou pinça em cima da prévia aproximam onde está o cursor, e o quadro fica do
+  // mesmo tamanho. O botão do meio arrasta a imagem aproximada (o esquerdo continua escolhendo e mexendo nas camadas).
+  const zoomRef = useRef<HTMLDivElement>(null);
+  const pz = useFrameZoom(zoomRef, {
+    keys: false,
+    panButton: 1,
+    frameRect: () => {
+      const st = stageRef.current?.getBoundingClientRect();
+      const c = cssRef.current;
+      return st ? { left: st.left + (c.sw - c.w) / 2, top: st.top + (c.sh - c.h) / 2, width: c.w, height: c.h } : null;
+    },
+  });
+  // Outro projeto ou outro formato: volta ao quadro inteiro.
+  const resetZoom = pz.reset;
+  useEffect(() => resetZoom(), [W, H, s.project.id, resetZoom]);
+  const zoomed = pz.zoom.s > 1;
+  // O quadro com o zoom, no palco: pixels da tela por pixel do projeto e o canto de cima à esquerda. Seleção,
+  // alças, máscara e guia saem destes números (ficam no lugar certo e do tamanho de sempre, sem engrossar).
+  const ox = (css.sw - css.w) / 2;
+  const oy = (css.sh - css.h) / 2;
+  const zk = (css.w * pz.zoom.s) / W;
+  const zx = ox + pz.zoom.x * css.w;
+  const zy = oy + pz.zoom.y * css.h;
   const [volume, setVolumeState] = useState(0.9);
   // O volume fica num ref: mexer no controle não reinicia a reprodução.
   const volumeRef = useRef(0.9);
@@ -646,8 +672,8 @@ export function Preview() {
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
-    // No "Antes" só se olha: clicar não seleciona nem arrasta.
-    if (before) return;
+    // No "Antes" só se olha: clicar não seleciona nem arrasta. O botão do meio é do zoom (arrasta a imagem).
+    if (before || e.button === 1) return;
     const ctx = canvasRef.current!.getContext('2d')!;
     const { x, y } = toProject(e);
     const p = shownProject();
@@ -753,9 +779,9 @@ export function Preview() {
     if (e.button !== 0) return;
     const c = findClip(session.view, b.clipId);
     if (!c || session.view.tracks.find((tr) => tr.id === c.trackId)?.locked) return;
-    const kk = css.w / W;
-    const cx = (b.left + b.w / 2 - (css.sw - css.w) / 2) / kk;
-    const cy = (b.top + b.h / 2 - (css.sh - css.h) / 2) / kk;
+    const kk = zk;
+    const cx = (b.left + b.w / 2 - zx) / kk;
+    const cy = (b.top + b.h / 2 - zy) / kk;
     const at = toProject(e);
     const from = mode === 'scale' ? evalClipProp(c, 'scale', playback.get().time) : flatTurn(c, playback.get().time);
     transformDrag.current = { clipId: c.id, mode, cx, cy, sx: at.x, sy: at.y, from, lastAngle: pointerAngle(at.x, at.y, cx, cy), turned: 0, readout: null };
@@ -824,7 +850,7 @@ export function Preview() {
   const selected = s.selection.clipIds[0] ? findClip(view, s.selection.clipIds[0]) : undefined;
   // A caixa sai do tamanho medido (não do canvas na tela, que pode estar no tamanho antigo durante esta renderização).
   // Com o arraste de uma alça, a caixa acompanha os números novos.
-  const box = selected && canvasRef.current ? selectionBox(withLiveEdit(view), selected.id, pb.time, canvasRef.current, css.w / W, (css.sw - css.w) / 2, (css.sh - css.h) / 2) : null;
+  const box = selected && canvasRef.current ? selectionBox(withLiveEdit(view), selected.id, pb.time, canvasRef.current, zk, zx, zy) : null;
   // As máscaras do clipe escolhido (e o desenho de uma por pontos): parado, fora do "Antes", no tempo do clipe.
   const maskClip = selected && canvasRef.current && !before && !pb.playing ? findClip(withLiveEdit(shownProject()), selected.id) : undefined;
   const maskDrawing = drawingMask && maskClip && drawingMask.clipId === maskClip.id ? drawingMask : null;
@@ -841,17 +867,25 @@ export function Preview() {
   return (
     <div className="panel preview" ref={panel} tabIndex={-1} data-testid="preview-panel" data-fullscreen={fullscreen}>
       <div className={`stage ${source ? 'showing-source' : ''}`} ref={stageRef}>
+        {/* O quadro com o zoom: com zoom, o que passa da borda do vídeo fica cortado (o quadro não cresce). */}
+        <div
+          ref={zoomRef}
+          className={`pv-zoom ${zoomed ? 'zoomed' : ''}`}
+          style={zoomed ? { clipPath: `inset(${oy}px ${ox}px ${oy}px ${ox}px round 6px)` } : undefined}
+          onPointerDown={pz.onPointerDown}
+          data-testid="preview-zoom"
+        >
         {/* O tamanho em pixels do canvas é o do projeto vezes a escala da prévia: quem define é o draw(). */}
         <canvas
           ref={canvasRef}
-          style={{ width: css.w, height: css.h }}
+          style={{ width: css.w, height: css.h, transform: pz.transform }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onDoubleClick={onDoubleClick}
           data-testid="preview-canvas"
         />
-        {!source && <SafeGuide width={css.w} height={css.h} left={(css.sw - css.w) / 2} top={(css.sh - css.h) / 2} frameW={W} frameH={H} />}
+        {!source && <SafeGuide width={css.w * pz.zoom.s} height={css.h * pz.zoom.s} left={zx} top={zy} frameW={W} frameH={H} />}
         {box && (
           <div
             className={`sel-box ${draft.clipIds.has(selected!.id) ? 'draft' : ''} ${handles ? 'with-handles' : ''}`}
@@ -888,11 +922,6 @@ export function Preview() {
             )}
           </div>
         )}
-        {readout && (
-          <div className="transform-readout" style={{ left: readout.x, top: readout.y }} data-testid="transform-readout">
-            {readout.text}
-          </div>
-        )}
         {textEdit && box && selected?.id === textEdit && (selected.kind === 'title' || selected.kind === 'caption') && (
           <PreviewTextEdit key={selected.id} clipId={selected.id} text={selected.text} box={box} onClose={() => setTextEdit(null)} />
         )}
@@ -902,9 +931,9 @@ export function Preview() {
             clip={maskClip}
             time={pb.time}
             map={maskMap}
-            k={css.w / W}
-            offX={(css.sw - css.w) / 2}
-            offY={(css.sh - css.h) / 2}
+            k={zk}
+            offX={zx}
+            offY={zy}
             width={css.sw}
             height={css.sh}
             editing={editingMask === maskClip.id || !!maskDrawing}
@@ -919,6 +948,15 @@ export function Preview() {
               else draw();
             }}
           />
+        )}
+        </div>
+        {readout && (
+          <div className="transform-readout" style={{ left: readout.x, top: readout.y }} data-testid="transform-readout">
+            {readout.text}
+          </div>
+        )}
+        {zoomed && (
+          <ZoomControls zoom={pz.zoom} onIn={() => pz.by(ZOOM_STEP)} onOut={() => pz.by(1 / ZOOM_STEP)} onReset={pz.reset} className="pv-zoom-ctl" style={{ right: ox + 8, bottom: oy + 8 }} />
         )}
         {peeking ? (
           <div className="draft-flag" data-testid="peek-flag">
