@@ -30,6 +30,8 @@ export function useTimelinePointer(seek: (clientX: number) => void) {
   const marquee = useRef<HTMLDivElement>(null);
   const gesture = useRef<Marquee | null>(null);
   const mouseX = useRef<number | null>(null);
+  /** A faixa (data-lane) debaixo do mouse: com ele na faixa Áudio, os atalhos de cortar só mexem no áudio. */
+  const mouseLane = useRef<string | null>(null);
   /** Último ponto do ponteiro durante a seleção: a rolagem pela borda redesenha o retângulo com ele. */
   const last = useRef<{ x: number; y: number } | null>(null);
 
@@ -66,6 +68,10 @@ export function useTimelinePointer(seek: (clientX: number) => void) {
     mouseX.current = null;
     updateGuide();
   };
+  const leave = () => {
+    mouseLane.current = null;
+    hideGuide();
+  };
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (!e.isPrimary || e.button !== 0 || !(e.target instanceof Element)) return;
@@ -90,6 +96,7 @@ export function useTimelinePointer(seek: (clientX: number) => void) {
     }
     if (e.pointerType === 'touch' || e.buttons) return;
     mouseX.current = e.clientX;
+    mouseLane.current = e.target instanceof Element ? (e.target.closest('[data-lane]')?.getAttribute('data-lane') ?? null) : null;
     updateGuide();
   };
 
@@ -133,13 +140,15 @@ export function useTimelinePointer(seek: (clientX: number) => void) {
     guide, marquee, updateGuide,
     /** Onde está a linha que segue o mouse (clientX), ou null com o mouse fora da linha do tempo ou logo depois de um clique. */
     hoverX: () => mouseX.current,
+    /** A faixa debaixo do mouse (o data-lane), ou null com ele fora das faixas. Fica valendo logo depois de um clique. */
+    hoverLane: () => mouseLane.current,
     gridProps: {
       ref: inner,
       onPointerDownCapture: hideGuide,
       onPointerDown,
       onPointerMove,
       onPointerUp,
-      onPointerLeave: hideGuide,
+      onPointerLeave: leave,
       onPointerCancel: cancelMarquee,
       onLostPointerCapture: cancelMarquee,
     },

@@ -506,9 +506,10 @@ export type Op =
   /**
    * Macro: apaga trechos [início, fim] (segundos da linha do tempo) em todas as faixas menos a Música; o que vem depois
    * anda para trás. A música fica inteira e no lugar; com `shortenMusic`, ela acompanha o corte encurtando no fim, sem
-   * pular (cortar respirações e pausas da fala).
+   * pular (cortar respirações e pausas da fala). O áudio separado de um vídeo (faixa Áudio) é cortado junto; com
+   * `keepVoice` (o corte é só do vídeo: apagar um vídeo escolhido, fechar o buraco dele), ele fica inteiro e no lugar.
    */
-  | { op: 'removeRanges'; ranges: TimeRange[]; shortenMusic?: boolean }
+  | { op: 'removeRanges'; ranges: TimeRange[]; shortenMusic?: boolean; keepVoice?: boolean }
   /**
    * Macro: emendas em zigue-zague (cortar respirações encavalado). Em cada emenda `at` da faixa Vídeo (linha de baixo),
    * o pedaço de antes continua `tail` segundos por baixo do seguinte, que vai para a outra linha (0 ↔ 1); o som dos dois
@@ -733,7 +734,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   splitClip: ['clipId', 'at', 'newId'],
   shiftClips: ['clipIds', 'delta'],
   cutTextTime: ['clipId', 't0', 't1'],
-  removeRanges: ['ranges', 'shortenMusic'],
+  removeRanges: ['ranges', 'shortenMusic', 'keepVoice'],
   overlapSeams: ['seams'],
   updateTrack: ['trackId', 'set'],
   setAudio: ['set'],
@@ -1531,6 +1532,10 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('invalid_param', 'shortenMusic deve ser true ou false.');
         break;
       }
+      if (o.keepVoice !== undefined && typeof o.keepVoice !== 'boolean') {
+        push('invalid_param', 'keepVoice deve ser true ou false.');
+        break;
+      }
       const plan = planRemoveRanges(p, o.ranges, removeRangesOptions(o));
       const locked = lockedTrackError(p, plan);
       if (locked) push('locked', locked);
@@ -2194,8 +2199,11 @@ export function clampTrimDelta(p: Project, c: Clip, edge: TrimEdge, delta: numbe
 
 const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
 
-/** A música numa removeRanges: no lugar (padrão) ou encurtando no fim com `shortenMusic`. */
-const removeRangesOptions = (o: Extract<Op, { op: 'removeRanges' }>): RippleOptions => (o.shortenMusic ? { music: 'shorten' } : {});
+/** A música numa removeRanges (no lugar, ou encurtando no fim com `shortenMusic`) e o áudio separado (cortado, ou inteiro com `keepVoice`). */
+const removeRangesOptions = (o: Extract<Op, { op: 'removeRanges' }>): RippleOptions => ({
+  ...(o.shortenMusic ? { music: 'shorten' } : {}),
+  ...(o.keepVoice ? { voice: 'keep' } : {}),
+});
 
 /**
  * O ripple de mudar a velocidade de um vídeo (só a velocidade, sem início nem duração na mesma mudança): o que começa

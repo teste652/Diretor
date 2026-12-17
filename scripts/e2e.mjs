@@ -4428,6 +4428,79 @@ const voiceLaneGone = await page
 const unmutedBack = await ev((id) => !window.__diretor.session.project.clips.find((c) => c.id === id).muted, detVid);
 check('Ctrl+Z junta o som de volta no vídeo (a faixa Áudio some)', voiceLaneGone && unmutedBack, JSON.stringify({ voiceLaneGone, unmutedBack }));
 
+// Depois de separar, o áudio e o vídeo se cortam separados. Com o mouse na faixa Áudio (nada escolhido), o Ctrl+B
+// divide só o áudio e o W apaga depois só nele; com o mouse no vídeo, o Q apaga antes só no vídeo (o áudio fica inteiro
+// e no lugar, como a música).
+{
+  // Só o primeiro vídeo do projeto do som (sem outro vídeo encostado nele nem música).
+  await ev((p) => {
+    const q = structuredClone(p);
+    q.clips = [q.clips.find((c) => c.kind === 'video')];
+    window.__diretor.session.load(q, null);
+  }, audioProjectBefore);
+  await page.waitForTimeout(200);
+  const sepVid = await ev(() => window.__diretor.session.project.clips[0].id);
+  await ev((id) => {
+    const s = window.__diretor.session;
+    s.dispatch([{ op: 'detachAudio', clipId: id }]);
+    s.setSelection({ clipIds: [] });
+  }, sepVid);
+  await page.waitForSelector('.lane[data-lane=voice] .clip.voice-audio', { timeout: 5000 });
+  const sepState = () =>
+    ev(() => {
+      const p = window.__diretor.session.project;
+      const r = (n) => Math.round(n * 1000) / 1000;
+      const of = (k) => p.clips.filter((c) => c.kind === k).sort((a, b) => a.start - b.start).map((c) => [r(c.start), r(c.duration), r(c.in)]);
+      return { video: JSON.stringify(of('video')), audio: of('audio') };
+    });
+  // Um ponto (fração `f` da parte à vista do clipe) na faixa `lane`; o mouse passa por ele e para ali.
+  const hoverLane = async (lane, f) => {
+    const pt = await ev(
+      ({ lane, f }) => {
+        const l = document.querySelector(`.lane[data-lane=${lane}]`);
+        l.scrollIntoView({ block: 'nearest' });
+        const box = document.querySelector('.tl-body').getBoundingClientRect();
+        const els = [...l.querySelectorAll('[data-clip]')].map((e) => e.getBoundingClientRect()).filter((r) => r.right > box.left + 4 && r.left < box.right - 4);
+        const r = els.sort((a, b) => b.width - a.width)[0];
+        const left = Math.max(r.left, box.left + 4);
+        const right = Math.min(r.right, box.right - 4);
+        return { x: left + f * (right - left), y: r.top + r.height / 2 };
+      },
+      { lane, f },
+    );
+    await page.mouse.move(pt.x - 4, pt.y);
+    await page.mouse.move(pt.x, pt.y);
+  };
+  await ev(() => document.activeElement?.blur());
+  const sep0 = await sepState();
+  await hoverLane('voice', 0.4);
+  await page.keyboard.press('Control+B');
+  await page.waitForTimeout(150);
+  const sep1 = await sepState();
+  await hoverLane('voice', 0.7);
+  await page.keyboard.press('w');
+  await page.waitForTimeout(150);
+  const sep2 = await sepState();
+  await hoverLane('video', 0.3);
+  await page.keyboard.press('q');
+  await page.waitForTimeout(150);
+  const sep3 = await sepState();
+  const audioLen = (st) => st.audio.reduce((n, a) => n + a[1], 0);
+  await shot('separar-audio-2-cortes-separados');
+  check(
+    'áudio separado e vídeo se cortam separados: Ctrl+B e W na faixa Áudio só mexem no áudio; Q no vídeo não corta o áudio',
+    sep0.audio.length === 1 &&
+      sep1.audio.length === 2 &&
+      sep1.video === sep0.video &&
+      sep2.audio.length === 2 &&
+      audioLen(sep2) < audioLen(sep1) - 0.1 &&
+      sep2.video === sep0.video &&
+      sep3.video !== sep0.video &&
+      JSON.stringify(sep3.audio) === JSON.stringify(sep2.audio),
+    JSON.stringify({ sep0, sep1, sep2, sep3 }),
+  );
+}
+
 // Um som novo por cima da música (um vídeo cujo som ainda não foi preparado): a música continua tocando pelo motor
 // de áudio, e o vídeo novo toca o próprio som até o motor assumir. Antes, a prévia inteira passava para o som dos
 // vídeos e a música parava.

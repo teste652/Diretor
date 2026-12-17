@@ -306,25 +306,28 @@ function useSfxLabelTier(bar: React.RefObject<HTMLDivElement | null>, btn: React
 
 /**
  * O botão Cortar e o menu do botão direito: cortam na agulha, no quadro mais próximo, o que `splitTargets` escolhe
- * (o clipe escolhido; sem nenhum escolhido ali, todas as faixas). No "Antes", volta primeiro para o "Depois" no
+ * (o clipe escolhido; sem nenhum escolhido ali, todas as faixas menos o áudio separado). No "Antes", volta primeiro para o "Depois" no
  * mesmo ponto do vídeo: corta o rascunho onde a pessoa está olhando.
  */
 export function splitAtPlayhead(): void {
   splitAt(null);
 }
 
-/** Ctrl+B, Ctrl+D e Ctrl+K: cortam na linha que segue o mouse, com ele em cima da linha do tempo; senão, na agulha. */
+/**
+ * Ctrl+B, Ctrl+D e Ctrl+K: cortam na linha que segue o mouse, com ele em cima da linha do tempo; senão, na agulha. Com
+ * o mouse na faixa Áudio, só o áudio separado (o vídeo fica inteiro).
+ */
 export function splitAtCursor(): void {
-  splitAt(timelineCursor.time());
+  splitAt(timelineCursor.time(), timelineCursor.lane());
 }
 
-function splitAt(cursor: number | null): void {
+function splitAt(cursor: number | null, lane: string | null = null): void {
   setCompare(false);
   const view = session.view;
   const t = cursor ?? snapToFrame(playback.get().time, view.settings.fps);
-  const ids = splitTargets(view, session.selection.clipIds, t);
+  const ids = splitTargets(view, session.selection.clipIds, t, lane);
   if (!ids.length) {
-    const locked = lockedSplitTrack(view, session.selection.clipIds, t);
+    const locked = lockedSplitTrack(view, session.selection.clipIds, t, lane);
     if (locked) return showToast(`A faixa "${locked}" está travada. Destrave a faixa para cortar.`);
     return showToast(cursor === null ? 'Para cortar, coloque a agulha no meio de um clipe (longe das bordas).' : 'Para cortar, pare o mouse no meio de um clipe (longe das bordas).');
   }
@@ -525,9 +528,12 @@ export function Timeline() {
   useEffect(() => timelineAt.register((clientX) => (scrollRef.current ? timeAtRef.current(clientX) : 0)), []);
   // Ctrl+B, Q e W agem na linha que segue o mouse (timelineCursor.ts): aqui fica como ler o tempo debaixo dela.
   useEffect(() =>
-    timelineCursor.register(() => {
-      const x = pointer.hoverX();
-      return x === null || !scrollRef.current ? null : snap(timeAt(x));
+    timelineCursor.register({
+      time: () => {
+        const x = pointer.hoverX();
+        return x === null || !scrollRef.current ? null : snap(timeAt(x));
+      },
+      lane: pointer.hoverLane,
     }),
   );
   // Ímã: ao mover, o clipe (ou as pontas do grupo) encaixa a uns 8 px de outro clipe, da agulha ou do zero (Alt solta
@@ -1153,7 +1159,7 @@ export function Timeline() {
                         style={{ left: a * pps, width: Math.max(6, (b - a) * pps), marginTop: videoRowTop(0) }}
                         title={`Buraco de ${(b - a).toFixed(2).replace('.', ',')} s: fica preto no vídeo. Clique para fechar (o que vem depois anda para trás).`}
                         onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => run([{ op: 'removeRanges', ranges: [[a, b]] }], 'Fechar buraco')}
+                        onClick={() => run([{ op: 'removeRanges', ranges: [[a, b]], keepVoice: true }], 'Fechar buraco')}
                         data-testid="gap-mark"
                       />
                     ))}

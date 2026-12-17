@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Áudio separado e vídeo agora se cortam separados.** Depois de **Separar áudio**, mexer num não corta mais o outro:
+  - **No áudio:** com o mouse em cima da faixa **Áudio**, o **Ctrl+B** (e o Ctrl+D e o Ctrl+K) corta só o áudio, mesmo sem nada escolhido; o **Ctrl+Q**/**Ctrl+P** (e o Q/W) apagam antes ou depois só no áudio. Antes, sem nada escolhido (ou depois do primeiro corte, com o mouse no outro pedaço), o vídeo era cortado junto, e o Ctrl+Q/Ctrl+P apagava do vídeo.
+  - **No vídeo:** apagar um pedaço do vídeo (Delete), apagar antes/depois, aparar pelas pontas, fechar um buraco, congelar um quadro, colar ou mudar a velocidade não cortam nem empurram mais o áudio separado: ele fica inteiro e no lugar, como a Música. O Ctrl+B sem nada escolhido, fora da faixa Áudio, corta todas as faixas menos o áudio separado.
+  - **Continuam cortando os dois:** o **Apagar trecho** (Shift+Delete, de todas as faixas) e o **Cortar respirações**.
 - **A linha do tempo corre para o lado que você está arrastando.** Segurando um clipe (ou a ponta dele) perto da borda da esquerda ou da direita da linha do tempo, ela rola sozinha para aquele lado, mais rápido quanto mais perto da borda, até você soltar:
   - **O bloco segurado não some mais:** antes, quando a linha do tempo rolava para longe de onde ele estava, o bloco desaparecia do mouse; agora ele fica debaixo do ponteiro o caminho todo (dá para levar um som do fim até o começo de uma vez).
   - **Para a direita ela não para mais no fim do vídeo:** ela cresce junto e continua correndo, para levar um clipe para depois do fim.
