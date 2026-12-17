@@ -3,12 +3,14 @@ import { useEffect, useRef, useState } from 'react';
 import {
   choiceKey,
   choiceLabel,
+  caretForDigits,
   CLOCK_HINT,
   clockText,
   COOKIE_BROWSERS,
   type CookieBrowser,
   humanEta,
   humanSize,
+  maskClock,
   parseClock,
   qualityOptions,
   retryOptions,
@@ -296,15 +298,52 @@ function DownloadForm() {
   );
 }
 
-/** Caixa de horário (horas:minutos:segundos). Ao sair dela, "1h30" vira "1:30:00". */
+/**
+ * Caixa de horário (horas:minutos:segundos). Os números entram pela direita, como num cronômetro, e os dois
+ * pontos aparecem sozinhos (13000 vira 1:30:00). Ao entrar nela, tudo fica selecionado para digitar por cima.
+ * Ao sair, "1h30" ou "0:90:00" vira "1:30:00".
+ */
 function ClockInput({ value, onChange, testId }: { value: string; onChange: (v: string) => void; testId: string }) {
+  // Entrou clicando: seleciona tudo ao soltar o botão (o Chromium tira a seleção feita no foco quando solta).
+  const pickAll = useRef(false);
   return (
     <input
       className="input lg dl-clock"
       data-testid={testId}
       placeholder="0:00:00"
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onFocus={(e) => e.currentTarget.select()}
+      onMouseDown={(e) => {
+        pickAll.current = document.activeElement !== e.currentTarget;
+      }}
+      onMouseUp={(e) => {
+        if (!pickAll.current) return;
+        pickAll.current = false;
+        e.preventDefault();
+        e.currentTarget.select();
+      }}
+      onKeyDown={(e) => {
+        // Apagar em cima dos dois pontos apaga o número do lado (os dois pontos voltam sozinhos).
+        const el = e.currentTarget;
+        const at = el.selectionStart;
+        if (at === null || at !== el.selectionEnd) return;
+        if (e.key === 'Backspace' && el.value[at - 1] === ':') el.setSelectionRange(at - 1, at - 1);
+        else if (e.key === 'Delete' && el.value[at] === ':') el.setSelectionRange(at + 1, at + 1);
+      }}
+      onChange={(e) => {
+        const el = e.currentTarget;
+        const typed = el.value;
+        const masked = maskClock(typed);
+        const shown = masked ?? value; // passou de 6 números: a tecla não entra
+        if (shown !== typed) {
+          // O cursor fica com os mesmos números à direita dele (a máscara cresce pela esquerda).
+          const after = typed.slice(el.selectionStart ?? typed.length).replace(/\D/g, '').length;
+          el.value = shown;
+          const at = caretForDigits(shown, after);
+          el.setSelectionRange(at, at);
+        }
+        if (masked !== null) onChange(masked);
+      }}
       onBlur={() => {
         const s = parseClock(value);
         if (s !== null) onChange(clockText(s));

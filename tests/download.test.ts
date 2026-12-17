@@ -3,6 +3,7 @@ import {
   AGE_LOGIN_ERROR,
   analyzeArgs,
   browserProfileDirs,
+  caretForDigits,
   choiceKey,
   choiceLabel,
   clockText,
@@ -15,6 +16,7 @@ import {
   humanSize,
   isAgeGate,
   JOIN_ERROR,
+  maskClock,
   needsLogin,
   noSpaceError,
   normalizeUrl,
@@ -378,14 +380,50 @@ describe('só um pedaço do vídeo', () => {
     expect(parseClock('1h30m20s')).toBe(5420);
     expect(parseClock('45min')).toBe(2700);
     expect(parseClock('30s')).toBe(30);
-    // Número sozinho é ambíguo (horas? minutos?); minuto 61 não existe.
+    // Número sozinho é ambíguo (horas? minutos?). Minuto ou segundo acima de 59 vale, como num micro-ondas
+    // (digitando pela máscara, a caixa passa por "0:25:83" a caminho de "2:58:30").
     expect(parseClock('5')).toBeNull();
-    expect(parseClock('1:61:00')).toBeNull();
+    expect(parseClock('1:61:00')).toBe(7260);
+    expect(parseClock('0:00:90')).toBe(90);
+    expect(parseClock('1:234:00')).toBeNull();
     expect(parseClock('')).toBeNull();
     expect(clockText(18000)).toBe('5:00:00');
     expect(clockText(65)).toBe('0:01:05');
     expect(sectionLabel({ start: 0, end: 18000 })).toBe('pedaço 0:00:00 a 5:00:00');
     expect(sectionFileTag({ start: 65, end: 36000 })).toBe('0h01m05s a 10h00m00s');
+  });
+
+  it('a caixa de horário põe os dois pontos sozinha: os números entram pela direita, como num cronômetro', () => {
+    // Digitando 1, 0, 0, 0, 0, 0 (o Bruno pediu: só os números, e os dois pontos aparecem).
+    const steps: string[] = [];
+    let box = '';
+    for (const k of '100000') steps.push((box = maskClock(box + k) ?? box));
+    expect(steps).toEqual(['0:00:01', '0:00:10', '0:01:00', '0:10:00', '1:00:00', '10:00:00']);
+    expect(maskClock('13000')).toBe('1:30:00');
+    // Por cima do "0:00:00" que já está na caixa, com o cursor no fim: os zeros da frente somem.
+    expect(maskClock('0:00:005')).toBe('0:00:05');
+    // Dois pontos e pontos digitados não contam: dá o mesmo que antes ("1:30" = 1 min 30 s).
+    expect(maskClock('1:30')).toBe('0:01:30');
+    expect(maskClock('1.30.00')).toBe('1:30:00');
+    // Apagando: o último número sai e os outros andam para a direita.
+    expect(maskClock('1:30:0')).toBe('0:13:00');
+    expect(maskClock('0:00:0')).toBe('0:00:00');
+    // Só zero é o começo do vídeo; sem número nenhum, a caixa fica vazia.
+    expect(maskClock('0')).toBe('0:00:00');
+    expect(maskClock('')).toBe('');
+    // Mais de 6 números (99:59:59) não entra.
+    expect(maskClock('10:00:005')).toBeNull();
+    // Com letra, fica como foi escrito (sem os zeros da máscara) e vira horário ao sair da caixa.
+    expect(maskClock('0:00:01h')).toBe('1h');
+    expect(maskClock('1h30')).toBe('1h30');
+    expect(maskClock('0:00:45m')).toBe('45m');
+    expect(maskClock('1min20s')).toBe('1min20s');
+    for (const [typed, secs] of [['1h30', 5400], ['45min', 2700], ['1min20s', 80]] as const) expect(parseClock(maskClock(typed) ?? '')).toBe(secs);
+    // O cursor fica com os mesmos números à direita.
+    expect(caretForDigits('1:30:00', 0)).toBe(7);
+    expect(caretForDigits('1:30:00', 2)).toBe(5);
+    expect(caretForDigits('1:30:00', 4)).toBe(2);
+    expect(caretForDigits('1:30:00', 9)).toBe(0);
   });
 
   it('confere o pedaço: do começo ao fim é o vídeo inteiro; fim antes do começo ou depois do vídeo avisa', () => {
