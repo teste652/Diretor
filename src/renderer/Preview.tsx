@@ -36,16 +36,17 @@ import { nextToPrefetch, PREFETCH_SECONDS } from './videoSlots';
 import { speedOf, toTimeline } from '../core/speed';
 import { elementRate, nextShuttleRate, shuttleLabel } from './shuttle';
 import { saveFrameAndTell } from './frameImage';
+import { liveProps } from './liveProps';
 
 export const previewPool: { current: VideoPool | null } = { current: null };
 
 /**
- * Máscara, tamanho ou giro sendo arrastados na prévia: os números novos valem na imagem até soltar (aí viram uma
- * edição só).
+ * Máscara, tamanho ou giro sendo arrastados na prévia (ou a barrinha do Tamanho nas Propriedades, em liveProps): os
+ * números novos valem na imagem até soltar (aí viram uma edição só).
  */
 let liveEdit: { clipId: string; values?: Partial<Record<string, number>>; mask?: ClipMask } | null = null;
 function withLiveEdit(p: Project): Project {
-  const live = liveEdit;
+  const live: typeof liveEdit = liveEdit ?? liveProps.get();
   if (!live) return p;
   return {
     ...p,
@@ -756,6 +757,15 @@ export function Preview() {
 
   // ---------- alças da camada na prévia: tamanho (os cantos) e giro (a alça redonda) ----------
   const [, setTransformTick] = useState(0);
+  // A barrinha do Tamanho nas Propriedades sendo arrastada: a imagem e a caixa acompanham.
+  useEffect(
+    () =>
+      liveProps.subscribe(() => {
+        draw();
+        setTransformTick((n) => n + 1);
+      }),
+    [draw],
+  );
   const transformDrag = useRef<{
     clipId: string;
     mode: 'scale' | 'turn';
@@ -908,6 +918,7 @@ export function Preview() {
                     data-testid={`sel-handle-${corner}`}
                   />
                 ))}
+                {box.canTurn && (
                 <span
                   className={`sel-turn ${box.top < 34 ? 'below' : ''}`}
                   title="Arraste para girar (Shift: de 15 em 15°) · dois cliques: sem giro"
@@ -918,6 +929,7 @@ export function Preview() {
                   onDoubleClick={() => resetTransform(box, 'turn')}
                   data-testid="sel-turn"
                 />
+                )}
               </>
             )}
           </div>
@@ -1146,7 +1158,7 @@ export function togglePlay() {
 }
 
 /** A caixa da camada escolhida na prévia (pixels da tela), sem o giro, e o giro dela (graus) em volta do meio. */
-type SelBox = { clipId: string; left: number; top: number; w: number; h: number; turn: number; handles: boolean };
+type SelBox = { clipId: string; left: number; top: number; w: number; h: number; turn: number; handles: boolean; canTurn: boolean };
 
 const CORNERS = ['nw', 'ne', 'sw', 'se'] as const;
 /** Direção de cada canto a partir do meio (graus, sentido horário a partir da direita). */
@@ -1159,7 +1171,8 @@ function resizeCursor(corner: (typeof CORNERS)[number], turn: number): string {
 
 /**
  * A caixa em volta da camada escolhida. Camada plana: o retângulo dela sem o giro (a tela gira a caixa) e as alças de
- * tamanho e giro. No 3D: a caixa em volta do que a câmera mostra, sem alças (o gizmo fica na tela Motion 3D).
+ * tamanho e giro (a legenda só tem as de tamanho). No 3D: a caixa em volta do que a câmera mostra, sem alças (o gizmo
+ * fica na tela Motion 3D).
  */
 function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasElement, k: number, offX: number, offY: number): SelBox | null {
   const c = findClip(p, id);
@@ -1167,7 +1180,7 @@ function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasEl
   const ctx = canvas.getContext('2d')!;
   const frames = (v: VideoClip) => previewPool.current?.frame(v) ?? previewPool.current?.videoSize(v) ?? null;
   const images = imageGetter(p);
-  const box = (r: { x: number; y: number; w: number; h: number }, turn = 0, handles = false): SelBox => ({
+  const box = (r: { x: number; y: number; w: number; h: number }, turn = 0, handles = false, canTurn = handles): SelBox => ({
     clipId: c.id,
     left: offX + r.x * k,
     top: offY + r.y * k,
@@ -1175,6 +1188,7 @@ function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasEl
     h: r.h * k,
     turn,
     handles,
+    canTurn,
   });
   if (in3D(c)) {
     // No 3D, a caixa em volta dos quatro cantos que a câmera mostra.
@@ -1198,8 +1212,8 @@ function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasEl
   const L = layoutText(ctx, p, c, time);
   const w = (L.width + c.style.fontSize * 0.9) * L.scale;
   const h = (L.height + c.style.fontSize * 0.4) * L.scale;
-  // A legenda fica no lugar dela, sem tamanho nem giro: só a caixa.
-  return box({ x: L.cx - w / 2, y: L.cy - h / 2, w, h }, L.turn ?? 0, c.kind === 'title');
+  // A legenda muda de tamanho pelos cantos, mas não gira.
+  return box({ x: L.cx - w / 2, y: L.cy - h / 2, w, h }, L.turn ?? 0, true, c.kind === 'title');
 }
 
 /** Edita o texto de um título ou legenda ali mesmo, por cima da prévia. Enter aplica, Shift+Enter quebra a linha, Esc cancela. */

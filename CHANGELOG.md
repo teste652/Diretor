@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Mudar o tamanho de qualquer coisa, com keyframe.** O tamanho já existia (o “Escala” e os cantos da caixa na prévia), mas ficava escondido no fim das Propriedades. Agora a primeira seção das Propriedades é **Tamanho e posição**, logo abaixo do tempo do clipe, com o **Tamanho em %** primeiro: uma barrinha (a prévia acompanha enquanto arrasta e só grava ao soltar, num Ctrl+Z só), o número e o **◆**.
+  - **Para animar:** agulha no começo, clique no ◆ do Tamanho; leve a agulha para outro tempo e mude o tamanho (pela barrinha, pelo número ou pelos cantos na prévia): vira outro keyframe e o tamanho anima de um para o outro. Vale também para Posição, Giro e Opacidade.
+  - **Vale para vídeo, imagem, título, forma e agora a legenda**, que também cresce pelos cantos na prévia (sem girar). Para o Claude, a legenda aceita `scale`.
+  - No Estilo do texto, o tamanho da letra virou **Letra**, para não confundir com o Tamanho.
 - **Baixar vídeos longos (ex.: 11 h) sem perder o download no fim.** O vídeo e o áudio do YouTube vêm separados e o Diretor junta os dois no fim: para isso o disco precisa ter livre o dobro do tamanho do vídeo. Quando o espaço acabava nessa hora, aparecia só “Não consegui baixar” (sem dizer por quê) e tudo o que já tinha sido baixado era apagado. Agora:
   - **Antes de começar**, o Diretor confere o espaço e, se não couber, para na hora dizendo quanto precisa (“precisa de uns 41 GB livres e só há 25 GB”).
   - **Se o disco encher no meio ou no fim**, a mensagem diz isso e quanto liberar, e **o que já foi baixado fica guardado**: “Tentar de novo” continua de onde parou, sem baixar tudo de novo (escolhendo outra qualidade, ou tirando o vídeo da lista, os pedaços guardados são apagados).
