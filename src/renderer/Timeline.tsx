@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { type Clip, type Project, type Track, type MediaClip, type MediaItem, type TimelineTag, type VideoClip, VIDEO_ROW_MAX, canHaveVideoFx, clipLabel, in3D, isMediaClip, isProjectFps, isSoundTrack, newId, projectDuration, videoRow } from '../core/model';
-import { plannedMove, plannedMoveOps, videoRowCount } from '../core/videoRows';
+import { type Clip, type Project, type Track, type MediaClip, type MediaItem, type TimelineTag, type VideoClip, VIDEO_ROW_MAX, canHaveVideoFx, clipLabel, in3D, isBehind, isMediaClip, isProjectFps, isSoundTrack, newId, projectDuration, videoRow } from '../core/model';
+import { liftedByPlan, plannedMove, plannedMoveOps, videoRowCount } from '../core/videoRows';
 import { tagHex, tagTime, tagsByClip } from '../core/tags';
 import { barGain, mixTrackOf, soundOff } from '../core/audio/plan';
 import { splitCaptionText, tallCaptionY } from '../core/captions';
@@ -71,8 +71,13 @@ import { deleteSelectedTag, findTag, markWithTag, seekToTag, selectTag, tagMenu,
 type DragState = (
   /** `moved`: o ponteiro já passou da folga do clique (CLICK_SLOP_PX); antes disso, soltar é um clique que move a agulha. */
   /** `group`: os clipes que andam juntos ao mover (o clicado e, numa escolha de vários, os outros fora de faixa travada). */
-  /** `y0` e `drow`: no vídeo, arrastar para cima ou para baixo troca de linha (drow linhas para cima). */
-  | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; y0: number; dt: number; drow: number; video: boolean; moved: boolean; group: readonly string[] }
+  /**
+   * `y0`, `drow` e `behind`: o clipe segue o ponteiro para qualquer lado e, ao soltar, volta para a faixa dele. O vídeo
+   * agarrado (`video`) cai na linha da faixa Vídeo que está debaixo do ponteiro (drow linhas acima; negativo, abaixo); a
+   * imagem ou a forma agarrada (`graphic`) solta abaixo do meio da faixa Vídeo vai para o fundo (behind true) e acima,
+   * para a frente dele (sem o campo, fica onde está).
+   */
+  | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; y0: number; dt: number; drow: number; video: boolean; graphic: boolean; behind?: boolean; moved: boolean; group: readonly string[] }
   | { kind: 'kf'; clipId: string; t: number; x0: number; dt: number; moved: boolean }
   | { kind: 'seek'; x0: number }
   | { kind: 'scrub' }
@@ -89,7 +94,12 @@ const tagDragAt = (d: Extract<DragState, { kind: 'tag' }>): number => Math.min(d
  * As faixas da linha do tempo. O som de cada vídeo fica dentro do próprio clipe (barrinhas no chão dele); a faixa Áudio
  * só aparece com o som separado de algum vídeo (botão direito → Separar áudio).
  */
-type Lane = { label: string; kind: Track['kind'] };
+/**
+ * `back`: a faixa Fundo, embaixo da Vídeo: as imagens e formas de fundo (atrás do vídeo). Ela mostra os clipes da faixa
+ * Gráficos que estão atrás do vídeo; a Gráficos (em cima da Vídeo), os que ficam na frente. De cima para baixo, a
+ * ordem das faixas é a ordem na imagem: o que está mais alto aparece por cima.
+ */
+type Lane = { label: string; kind: Track['kind']; back?: boolean };
 /**
  * De cima para baixo. A faixa Efeitos fica no alto: o bloco dela pega tudo o que está embaixo (vídeo, imagens, textos
  * e legendas). A Efeitos de som fica em cima dos sons: o bloco dela pega todos os sons do trecho.
@@ -101,10 +111,13 @@ const ALL_LANES: Lane[] = [
   { label: 'Texto', kind: 'text' },
   { label: 'Gráficos', kind: 'graphics' },
   { label: 'Vídeo', kind: 'video' },
+  { label: 'Fundo', kind: 'graphics', back: true },
   { label: 'Efeitos de som', kind: 'sfx' },
   { label: 'Áudio', kind: 'voice' },
   { label: 'Música', kind: 'audio' },
 ];
+/** O nome da faixa no data-lane (a Fundo tem o seu: as duas são da faixa Gráficos do projeto). */
+const laneKey = (l: Lane): string => (l.back ? 'back' : l.kind);
 /**
  * Faixas que só aparecem quando têm clipes (quem não usa o Motion 3D não vê linha a mais). As de efeitos aparecem
  * também com a galeria delas aberta (e arrastando um efeito dela): o lugar de soltar já está à vista antes do arrasto,
@@ -122,11 +135,16 @@ const VIDEO_LANE_H = 58;
 /** Música e Áudio também: o nome em cima e as barrinhas embaixo (o bloco tem 40 px, ver timeline-appearance.css). */
 const SOUND_LANE_H = 54;
 const SOUND_ROW_H = 48;
-function lanesFor(p: Project, show: readonly Track['kind'][] = []): Lane[] {
+/** O clipe aparece na faixa `l`: é da faixa do projeto dela e, na Gráficos e na Fundo, está na frente ou atrás do vídeo. */
+function inLane(l: Lane, c: Clip, trackId: string | undefined, behindOf: (c: Clip) => boolean): boolean {
+  return c.trackId === trackId && (l.kind !== 'graphics' || behindOf(c) === !!l.back);
+}
+
+function lanesFor(p: Project, behindOf: (c: Clip) => boolean, show: readonly Track['kind'][] = []): Lane[] {
   return ALL_LANES.filter((l) => {
     if (!OPTIONAL.includes(l.kind) || show.includes(l.kind)) return true;
     const tr = p.tracks.find((t) => t.kind === l.kind);
-    return !!tr && p.clips.some((c) => c.trackId === tr.id);
+    return !!tr && p.clips.some((c) => inLane(l, c, tr.id, behindOf));
   });
 }
 
@@ -509,10 +527,63 @@ export function Timeline() {
     () => scrollRef.current,
     () => dragPtr.current && dragMove.current?.(dragPtr.current.clientX, dragPtr.current.altKey, dragPtr.current.clientY),
   )).current;
+  // Mover: o bloco segue o ponteiro, solto para qualquer lado (um translate no próprio bloco, sem redesenhar a faixa);
+  // na faixa fica o contorno de onde ele vai cair. Medido ao apertar: onde cada bloco do grupo estava e o ponteiro.
+  const floatStart = useRef<{ x: number; y: number; at: Map<string, { left: number; top: number }> } | null>(null);
+  const floatClips = () => {
+    const root = scrollRef.current;
+    const ptr = dragPtr.current;
+    const f = floatStart.current;
+    if (!root || !ptr || !f) return;
+    // Primeiro lê onde cada bloco está sem o translate (a faixa pode ter crescido ou rolado), depois escreve: ler e
+    // escrever alternados refariam o layout a cada bloco.
+    const moves: { el: HTMLElement; tx: number; ty: number }[] = [];
+    for (const el of root.querySelectorAll<HTMLElement>('.clip[data-clip]')) {
+      const at = f.at.get(el.dataset.clip ?? '');
+      if (!at) continue;
+      const b = el.getBoundingClientRect();
+      const tx = Math.round(at.left + ptr.clientX - f.x - (b.left - Number(el.dataset.fx ?? 0)));
+      const ty = Math.round(at.top + ptr.clientY - f.y - (b.top - Number(el.dataset.fy ?? 0)));
+      moves.push({ el, tx, ty });
+    }
+    for (const { el, tx, ty } of moves) {
+      el.style.transform = `translate(${tx}px, ${ty}px)`;
+      el.dataset.fx = String(tx);
+      el.dataset.fy = String(ty);
+      el.dataset.floating = '';
+    }
+  };
+  const unfloatClips = () => {
+    for (const el of scrollRef.current?.querySelectorAll<HTMLElement>('.clip[data-floating]') ?? []) {
+      el.style.transform = '';
+      delete el.dataset.floating;
+      delete el.dataset.fx;
+      delete el.dataset.fy;
+    }
+  };
+  // Depois de cada pintura no meio do arrasto (a faixa mudou, o bloco foi para outra linha), ele volta para o ponteiro.
+  useLayoutEffect(() => {
+    if (drag?.kind === 'move' && drag.moved) floatClips();
+  });
+  /**
+   * Onde o clipe agarrado cai, pela altura do ponteiro. Vídeo: a linha da faixa Vídeo debaixo dele (acima da faixa, a
+   * de cima de todas; abaixo, por baixo de todas). Imagem e forma: abaixo do meio da faixa Vídeo, fundo; acima, frente.
+   */
+  const dropLayer = (d: Extract<DragState, { group: readonly string[] }>, clientY: number): { drow: number; behind?: boolean } => {
+    const lane = scrollRef.current?.querySelector<HTMLElement>('.lane[data-lane=video]');
+    const grabbed = view.clips.find((x) => x.id === d.clipId);
+    if (!lane || !grabbed) return { drow: 0 };
+    const r = lane.getBoundingClientRect();
+    if (d.video) return { drow: laneLayout.current.videoRows - 1 - Math.floor((clientY - r.top) / VIDEO_LANE_H) - videoRow(grabbed) };
+    if (!d.graphic) return { drow: 0 };
+    const back = clientY > r.top + r.height / 2;
+    return { drow: 0, ...(back !== isBehind(grabbed) ? { behind: back } : {}) };
+  };
   useEffect(() => {
     if (!drag) {
       edgeScroller.stop();
       dragPtr.current = null;
+      unfloatClips();
       return;
     }
     const apply = (clientX: number, altKey: boolean, clientY: number) => {
@@ -524,14 +595,18 @@ export function Timeline() {
         return marks.set(withOut(withIn(marks.get(), Math.min(drag.t0, t)), Math.max(drag.t0, t)));
       }
       const dx = contentX(clientX) - drag.x0;
-      // Vídeo: para cima ou para baixo troca de linha (uma linha a cada altura de linha que o ponteiro anda).
-      const dy = drag.kind === 'move' && drag.video ? clientY - drag.y0 : 0;
+      // Mover: o clipe segue o ponteiro para cima e para baixo também (sem trava); a faixa mostra onde ele cai.
+      const dy = drag.kind === 'move' ? clientY - drag.y0 : 0;
       // Até passar da folga do clique nada anda: um clique com a mão tremendo um pouco não apara nem move.
       const moved = pastClickSlop(drag.moved, Math.abs(dx) >= Math.abs(dy) ? dx : dy);
       const dt = !moved ? 0 : drag.kind === 'move' ? magnet(drag.group, snap(dx / pps), altKey) : snap(dx / pps);
-      const drow = moved && dy ? -Math.round(dy / VIDEO_LANE_H) : 0;
-      const rowMoved = drag.kind === 'move' && drow !== drag.drow;
-      if (dt !== drag.dt || moved !== drag.moved || rowMoved) setDrag({ ...drag, dt, moved, ...(drag.kind === 'move' ? { drow } : {}) } as DragState);
+      if (drag.kind !== 'move') {
+        if (dt !== drag.dt || moved !== drag.moved) setDrag({ ...drag, dt, moved });
+        return;
+      }
+      const { drow, behind } = moved ? dropLayer(drag, clientY) : { drow: 0, behind: undefined };
+      if (dt !== drag.dt || moved !== drag.moved || drow !== drag.drow || behind !== drag.behind) setDrag({ ...drag, dt, moved, drow, behind });
+      if (moved) floatClips();
     };
     dragMove.current = apply;
     const move = (e: PointerEvent) => {
@@ -542,6 +617,7 @@ export function Timeline() {
     };
     const up = (e: PointerEvent) => {
       if (e.pointerId !== drag.pointerId) return;
+      unfloatClips();
       setDrag(null);
       if (drag.kind === 'scrub' || drag.kind === 'mark') return;
       if (drag.kind === 'tag') {
@@ -570,20 +646,39 @@ export function Timeline() {
       if (drag.kind === 'seek') return;
       const dt = drag.kind === 'move' ? magnet(drag.group, snap(dx / pps), e.altKey) : snap(dx / pps);
       const drow = drag.kind === 'move' ? drag.drow : 0;
-      if (!dt && !drow) return;
+      const behind = drag.kind === 'move' ? drag.behind : undefined;
+      if (!dt && !drow && behind === undefined) return;
       const c = view.clips.find((x) => x.id === drag.clipId);
       if (!c) return;
       if (drag.kind === 'move') {
-        // Vídeo solto em cima de outro vai para a primeira linha livre acima (fica por cima); arrastado para cima ou para
-        // baixo, troca de linha.
-        const plan = plannedMove(view, new Set(drag.group), dt, drow);
+        // Vídeo: cai na linha debaixo do ponteiro. Em cima de outro, arrastado para cima (ou só para o lado), vai para a
+        // primeira linha livre acima (fica por cima); arrastado para baixo, entra por baixo e o outro sobe uma linha.
+        // Imagem e forma: abaixo do meio da faixa Vídeo, fundo (atrás do vídeo); acima, na frente dele.
+        const ids = new Set(drag.group);
+        const plan = plannedMove(view, ids, dt, drow, { behind });
         const ops = plannedMoveOps(view, plan);
         if (!ops.length) return;
+        const lifted = liftedByPlan(view, ids, plan);
+        const layer = ops.find((o) => o.op === 'updateClip' && o.set.behind !== undefined);
         const rowChanged = ops.some((o) => o.op === 'updateClip' && o.set.row !== undefined);
-        if (!run(ops, ops.length > 1 ? `Mover ${ops.length} clipes` : rowChanged ? 'Mudar o vídeo de linha' : 'Mover clipe')) return;
+        const label = lifted.length
+          ? 'Pôr o vídeo por baixo'
+          : layer
+            ? behind
+              ? 'Mandar para o fundo (atrás do vídeo)'
+              : 'Trazer para a frente do vídeo'
+            : ops.length > 1
+              ? `Mover ${ops.length} clipes`
+              : rowChanged
+                ? 'Mudar o vídeo de linha'
+                : 'Mover clipe';
+        if (!run(ops, label)) return;
         const left = session.selection.clipIds.length - drag.group.length;
         if (drag.group.length > 1 && left > 0) showToast(left === 1 ? 'Um clipe está numa faixa travada e ficou no lugar.' : `${left} clipes estão em faixas travadas e ficaram no lugar.`);
-        else if (c.kind === 'video' && !drow && (plan.get(c.id)?.row ?? 0) > videoRow(c))
+        else if (lifted.length) showToast(lifted.length === 1 ? 'O vídeo foi para baixo do outro: o de cima subiu uma linha.' : 'O vídeo foi para baixo dos outros: os de cima subiram uma linha.');
+        else if (layer) showToast(behind ? 'Foi para o fundo: fica atrás do vídeo (faixa Fundo).' : 'Voltou para a frente do vídeo.');
+        // Solto em cima de outro sem subir o ponteiro: explica por que ele foi para a linha de cima.
+        else if (c.kind === 'video' && Math.abs(e.clientY - drag.y0) < VIDEO_LANE_H / 2 && (plan.get(c.id)?.row ?? 0) > videoRow(c))
           showToast('O vídeo subiu para a linha de cima: ele aparece por cima do outro.');
       }
       if (drag.kind === 'trimL' || drag.kind === 'trimR') {
@@ -596,7 +691,9 @@ export function Timeline() {
       if (drag.kind === 'kf') moveKeyframesAt(c, drag.t, dt);
     };
     const cancel = (e: PointerEvent) => {
-      if (e.pointerId === drag.pointerId) setDrag(null);
+      if (e.pointerId !== drag.pointerId) return;
+      unfloatClips();
+      setDrag(null);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -635,11 +732,18 @@ export function Timeline() {
   const moved = drag?.kind === 'move' ? drag : null;
   const movingGroup = moved?.group;
   const moving = useMemo(() => new Set(movingGroup ?? []), [movingGroup]);
-  // Vídeo arrastado: a linha em que ele vai cair (a pedida pelo arrasto ou, ocupada, a primeira livre acima).
-  const movingDt = moved?.moved && moved.video ? moved.dt : 0;
-  const movingDrow = moved?.moved && moved.video ? moved.drow : 0;
-  const movingVideo = !!moved?.moved && moved.video;
-  const movePlan = useMemo(() => (movingVideo ? plannedMove(view, moving, movingDt, movingDrow) : null), [view, moving, movingVideo, movingDt, movingDrow]);
+  // Onde o arrastado vai cair: a linha de cada vídeo (a pedida pelo ponteiro; ocupada, por cima ou por baixo do outro),
+  // e se a imagem ou a forma vai para o fundo. As faixas já se desenham assim (o contorno tracejado é o lugar).
+  const moving0 = !!moved?.moved;
+  const movingDt = moving0 ? moved!.dt : 0;
+  const movingDrow = moving0 ? moved!.drow : 0;
+  const movingBehind = moving0 ? moved!.behind : undefined;
+  const movePlan = useMemo(
+    () => (moving0 ? plannedMove(view, moving, movingDt, movingDrow, { behind: movingBehind }) : null),
+    [view, moving, moving0, movingDt, movingDrow, movingBehind],
+  );
+  /** A imagem ou a forma está (ou, no arrasto, vai ficar) atrás do vídeo: aparece na faixa Fundo. */
+  const behindOf = (c: Clip) => (c.kind === 'image' || c.kind === 'shape') && (movePlan?.get(c.id)?.behind ?? c.behind === true);
   const geom = (c: Clip) => {
     const start = moved && moving.has(c.id) ? Math.max(0, c.start + moved.dt) : c.start;
     return { left: start * pps, width: Math.max(4, c.duration * pps) };
@@ -647,6 +751,8 @@ export function Timeline() {
 
   // Callbacks estáveis para os blocos (React.memo): leem a view atual pela ref.
   const viewRef = useRef(view);
+  /** O que a última pintura desenhou (quantas linhas a faixa Vídeo tem): o arrasto acha a linha debaixo do ponteiro. */
+  const laneLayout = useRef({ videoRows: 1 });
   viewRef.current = view;
   const onDown = useCallback((clipId: string, kind: 'move' | 'trimL' | 'trimR', e: React.PointerEvent) => {
     e.stopPropagation();
@@ -670,10 +776,20 @@ export function Timeline() {
     const chosen = new Set(sel);
     const group = inGroup ? v.clips.filter((x) => chosen.has(x.id) && !locked.has(x.trackId)).map((x) => x.id) : [clipId];
     // Numa faixa travada o clipe não sai do lugar, mas o clique (até na borda) ainda leva a agulha.
-    const inDrag = new Set(group);
-    const video = kind === 'move' && v.clips.some((x) => x.kind === 'video' && inDrag.has(x.id));
-    if (!locked.has(c.trackId)) setDrag({ kind, clipId, x0, y0: e.clientY, dt: 0, drow: 0, video, moved: false, group, pointerId: e.pointerId });
-    else setDrag({ kind: 'seek', x0, pointerId: e.pointerId });
+    if (locked.has(c.trackId)) return setDrag({ kind: 'seek', x0, pointerId: e.pointerId });
+    const video = kind === 'move' && c.kind === 'video';
+    const graphic = kind === 'move' && (c.kind === 'image' || c.kind === 'shape');
+    setDrag({ kind, clipId, x0, y0: e.clientY, dt: 0, drow: 0, video, graphic, moved: false, group, pointerId: e.pointerId });
+    if (kind !== 'move') return;
+    // Onde estavam os blocos do grupo que estão na tela (os de fora da janela desenhada não flutuam).
+    const at = new Map<string, { left: number; top: number }>();
+    const inGroupIds = new Set(group);
+    for (const el of scrollRef.current?.querySelectorAll<HTMLElement>('.clip[data-clip]') ?? []) {
+      if (!inGroupIds.has(el.dataset.clip ?? '')) continue;
+      const b = el.getBoundingClientRect();
+      at.set(el.dataset.clip!, { left: b.left, top: b.top });
+    }
+    floatStart.current = { x: e.clientX, y: e.clientY, at };
   }, []);
   const onKfDown = useCallback((clipId: string, t: number, prop: string, keyframeId: string, e: React.PointerEvent) => {
     e.stopPropagation();
@@ -735,15 +851,22 @@ export function Timeline() {
   const showLanes: Track['kind'][] = [];
   if (fxOpen || fxDragging === 'video') showLanes.push('effects');
   if (sfxOpen || fxDragging === 'sound') showLanes.push('sfx');
-  const LANES = lanesFor(drawn, showLanes);
+  const LANES = lanesFor(drawn, behindOf, showLanes);
+  /** Os clipes de cada faixa (pelo nome dela): a Gráficos e a Fundo dividem os clipes da faixa Gráficos do projeto. */
+  const laneClips = new Map<string, Clip[]>();
+  for (const l of LANES) {
+    const id = trackOf(l.kind)?.id;
+    laneClips.set(l.label, drawn.clips.filter((c) => inLane(l, c, id, behindOf)));
+  }
   const laneRows = new Map<string, ReturnType<typeof clipRows>>();
-  for (const l of LANES) if (STACKED.includes(l.kind)) laneRows.set(l.label, clipRows(drawn.clips.filter((c) => c.trackId === trackOf(l.kind)?.id)));
+  for (const l of LANES) if (STACKED.includes(l.kind)) laneRows.set(l.label, clipRows(laneClips.get(l.label) ?? []));
   // Faixa Vídeo: uma linha por camada de vídeo (vídeo por cima de vídeo), a de baixo é a 0 e as de cima ficam em cima.
   // No arrasto, a linha de cada vídeo é onde ele vai cair (e a faixa já cresce se ele for para uma linha nova).
   const videoRowsOf = new Map<string, number>();
   for (const c of drawn.clips) if (c.kind === 'video') videoRowsOf.set(c.id, movePlan?.get(c.id)?.row ?? videoRow(c));
   let videoRows = videoRowCount(drawn.clips);
   for (const r of videoRowsOf.values()) if (r + 1 > videoRows) videoRows = Math.min(VIDEO_ROW_MAX + 1, r + 1);
+  laneLayout.current.videoRows = videoRows;
   /** Distância do alto da faixa Vídeo até a linha `row`. */
   const videoRowTop = (row: number) => (videoRows - 1 - row) * VIDEO_LANE_H;
   const rowH = (l: Lane) => (isSoundTrack(l.kind) ? SOUND_ROW_H : ROW_H);
@@ -772,7 +895,8 @@ export function Timeline() {
     const right = span[1] * pps - (hintSide === 'end' ? 2 : 0);
     return { clipId: c.id, left, width: Math.max(4, right - left) };
   }, [hintSide, view, s.selection.clipIds, fps, pps]);
-  const selectedTracks = new Set(view.clips.filter((clip) => selectedIds.has(clip.id)).map((clip) => clip.trackId));
+  /** Faixas com clipe escolhido (o fundo de cada uma fica um pouco mais claro). */
+  const selectedLanes = new Set(LANES.filter((l) => laneClips.get(l.label)?.some((c) => selectedIds.has(c.id))).map((l) => l.label));
   const timelineGridStyle = { width, '--timeline-grid-step': `${step * pps}px` } as CSSProperties;
   // Etiquetas (setinhas num quadro): as da linha do tempo inteira ficam na régua; as presas num clipe, no alto dele.
   const tagSel = useTagSelection();
@@ -933,7 +1057,7 @@ export function Timeline() {
             const allMuted = videoClips.length > 0 && videoClips.every((c) => c.muted);
             const trackSilent = !!tr && (tr.hidden || tr.muted);
             return (
-              <div className={`tl-head${tr && selectedTracks.has(tr.id) ? ' has-selection' : ''}`} key={l.label} data-lane-head={l.kind} style={{ height: laneH(l) }}>
+              <div className={`tl-head${selectedLanes.has(l.label) ? ' has-selection' : ''}`} key={l.label} data-lane-head={laneKey(l)} style={{ height: laneH(l) }}>
                 {sound ? (
                   <button
                     className={`mini ${trackSilent ? 'off' : ''}`}
@@ -944,11 +1068,11 @@ export function Timeline() {
                     {trackSilent ? Icon.mute : Icon.volume}
                   </button>
                 ) : (
-                  <button className={`mini ${tr?.hidden ? 'off' : ''}`} title="Mostrar/ocultar" onClick={() => tr && run([{ op: 'updateTrack', trackId: tr.id, set: { hidden: !tr.hidden } }])}>
+                  <button className={`mini ${tr?.hidden ? 'off' : ''}`} title={l.kind === 'graphics' ? 'Mostrar/ocultar (Gráficos e Fundo juntos)' : 'Mostrar/ocultar'} onClick={() => tr && run([{ op: 'updateTrack', trackId: tr.id, set: { hidden: !tr.hidden } }])}>
                     {tr?.hidden ? Icon.eyeOff : Icon.eye}
                   </button>
                 )}
-                <button className={`mini ${tr?.locked ? 'off' : ''}`} title="Travar/destravar" onClick={() => tr && run([{ op: 'updateTrack', trackId: tr.id, set: { locked: !tr.locked } }])}>
+                <button className={`mini ${tr?.locked ? 'off' : ''}`} title={l.kind === 'graphics' ? 'Travar/destravar (Gráficos e Fundo juntos)' : 'Travar/destravar'} onClick={() => tr && run([{ op: 'updateTrack', trackId: tr.id, set: { locked: !tr.locked } }])}>
                   {tr?.locked ? Icon.lock : Icon.unlock}
                 </button>
                 {l.kind === 'video' && (
@@ -994,12 +1118,12 @@ export function Timeline() {
             </div>
             {LANES.map((l) => {
               const tr = trackOf(l.kind);
-              const clips = visibleClips(drawn.clips.filter((c) => c.trackId === tr?.id), t0, t1);
+              const clips = visibleClips(laneClips.get(l.label) ?? [], t0, t1);
               return (
                 <div
-                  className={`lane${tr && selectedTracks.has(tr.id) ? ' has-selection' : ''}`}
+                  className={`lane${selectedLanes.has(l.label) ? ' has-selection' : ''}`}
                   key={l.label}
-                  data-lane={l.kind}
+                  data-lane={laneKey(l)}
                   style={{ height: laneH(l) }}
                   title="Clique para mover a agulha ou arraste a área vazia para selecionar vários clipes."
                 >
@@ -1024,6 +1148,10 @@ export function Timeline() {
                       <Fragment key={c.id}>
                         {musicPath && c.kind === 'audio' && (
                           <AudioClipWave clip={c} path={musicPath} left={g.left} width={g.width} top={top} pps={pps} t0={t0} t1={t1} voice={l.kind === 'voice'} />
+                        )}
+                        {/* Arrastando: o bloco segue o ponteiro e aqui fica o contorno de onde ele vai cair. */}
+                        {moving0 && moving.has(c.id) && (
+                          <div className="drop-ghost" style={{ left: g.left + (g.width > 12 ? 2 : 0), width: g.width - (g.width > 12 ? 4 : 0), marginTop: top }} data-testid="drop-ghost" aria-hidden="true" />
                         )}
                         <ClipBlock
                         clip={c}
@@ -1078,7 +1206,7 @@ export function Timeline() {
                       })}
                   {/* Com corte ou empurrão no rascunho, as posições do projeto não valem mais na view. */}
                   {!draft.ripple &&
-                    visibleClips(s.project.clips.filter((c) => draft.removedClipIds.has(c.id) && c.trackId === tr?.id), t0, t1).map((c) => (
+                    visibleClips(s.project.clips.filter((c) => draft.removedClipIds.has(c.id) && inLane(l, c, tr?.id, behindOf)), t0, t1).map((c) => (
                       <div key={`rm-${c.id}`} className="clip removed" style={{ left: c.start * pps, width: Math.max(4, c.duration * pps) }} title="O rascunho do Claude remove este clipe">
                         <span className="label">Remoção proposta · {clipLabel(c)}</span>
                       </div>
@@ -1610,7 +1738,7 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
           'clip-menu-front',
         )}
       {c.kind === 'video' && item('Pôr por cima (linha de cima)', '', () => moveVideoRow(c.id, 1), 'clip-menu-row-up', videoRow(c) >= VIDEO_ROW_MAX)}
-      {c.kind === 'video' && videoRow(c) > 0 && item('Descer uma linha', '', () => moveVideoRow(c.id, -1), 'clip-menu-row-down')}
+      {c.kind === 'video' && videoRow(c) > 0 && item('Pôr por baixo (linha de baixo)', '', () => moveVideoRow(c.id, -1), 'clip-menu-row-down')}
       {canDetachAudio(c) && item('Separar áudio', '', () => detachAudio(c.id), 'clip-menu-detach')}
       {canHaveVideoFx(c) && item(c.videoFx ? 'Trocar o efeito de vídeo…' : 'Efeito de vídeo (só neste clipe)…', '', () => effectGallery.openFor(c.id), 'clip-menu-videofx')}
       {canHaveVideoFx(c) && c.videoFx && item('Tirar o efeito de vídeo', '', () => run([{ op: 'updateClip', clipId: c.id, set: { videoFx: null } }], 'Tirar efeito do clipe'), 'clip-menu-videofx-off')}
