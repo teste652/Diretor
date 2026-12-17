@@ -79,7 +79,6 @@ import {
   type TagColor,
   type TimelineTag,
   isTagColor,
-  MIN_TAG_LENGTH,
   TAG_NAME_MAX,
 } from './model';
 import { nextTagNumber, tagColorFor } from './tags';
@@ -607,11 +606,12 @@ export type Op =
    */
   | { op: 'textEffect'; clipId: string; effect: string | null; slot?: TextFxSlot; duration?: number; amount?: number; colors?: string[] }
   /**
-   * Etiquetas da linha do tempo (src/core/tags.ts): num pedaço do tempo (start e end) ou em clipes (clipIds). São só
-   * da pessoa (USER_ONLY_OPS); apagar um trecho (removeRanges) leva as de tempo junto com o vídeo.
+   * Etiquetas (src/core/tags.ts): setinhas num quadro, na régua (`at` da linha do tempo) ou presas num clipe (`clipId`
+   * e `at` dentro dele). São só da pessoa (USER_ONLY_OPS); apagar um trecho (removeRanges) leva as da régua junto com
+   * o vídeo, e as de clipe andam com o clipe.
    */
   | { op: 'addTag'; tag: NewTagSpec }
-  | { op: 'updateTag'; tagId: string; set: { name?: string; color?: TagColor; start?: number; end?: number } }
+  | { op: 'updateTag'; tagId: string; set: { name?: string; color?: TagColor; at?: number } }
   | { op: 'removeTag'; tagId: string }
   /** Macro: vira pontos de animação editáveis (setKeyframe) ao ser preparada. */
   | {
@@ -631,9 +631,9 @@ export interface NewTagSpec {
   n?: number;
   name?: string;
   color?: TagColor;
-  start?: number;
-  end?: number;
-  clipIds?: string[];
+  /** O instante (s): da linha do tempo, ou dentro do clipe quando tem `clipId`. */
+  at: number;
+  clipId?: string;
 }
 
 /** As operações das etiquetas: não mexem em clipe nenhum (o rascunho da IA aberto continua valendo). */
@@ -741,14 +741,17 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   updateTag: ['tagId', 'set'],
   removeTag: ['tagId'],
 };
-const TAG_SPEC_KEYS = ['id', 'n', 'name', 'color', 'start', 'end', 'clipIds'];
-const TAG_SET_KEYS = ['name', 'color', 'start', 'end'];
+const TAG_SPEC_KEYS = ['id', 'n', 'name', 'color', 'at', 'clipId'];
+const TAG_SET_KEYS = ['name', 'color', 'at'];
 const TAG_COLOR_TEXT = 'color: verde, azul, amarelo, roxo, rosa ou ciano.';
 
-/** O pedaço de uma etiqueta de tempo: 0 ≤ start, e pelo menos MIN_TAG_LENGTH até end. */
-function checkTagRange(start: unknown, end: unknown, push: (code: OpError['code'], m: string) => void): void {
-  if (!isNum(start) || !isNum(end) || start < 0 || end - start < MIN_TAG_LENGTH - 1e-6)
-    push('out_of_range', `start e end em segundos da linha do tempo, com 0 ≤ start e pelo menos ${MIN_TAG_LENGTH} s até end.`);
+/** O instante de uma etiqueta: 0 ≤ at e, presa num clipe que existe, até o fim dele. */
+function checkTagAt(p: Project, clipId: unknown, at: unknown, push: (code: OpError['code'], m: string) => void): void {
+  if (clipId !== undefined) {
+    const c = isStr(clipId) ? findClip(p, clipId) : undefined;
+    if (!c) return push('target_not_found', 'tag.clipId: id de um clipe que existe.');
+    if (!isNum(at) || at < 0 || at > c.duration + EPS) push('out_of_range', `at: segundos dentro do clipe, de 0 a ${round(c.duration)}.`);
+  } else if (!isNum(at) || at < 0) push('out_of_range', 'at: segundos da linha do tempo, de 0 em diante.');
 }
 
 function err(index: number, op: string, code: OpError['code'], message: string): OpError {
@@ -1935,10 +1938,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (t.n !== undefined && (!Number.isInteger(t.n) || (t.n as number) < 1 || (p.tags ?? []).some((x) => x.n === t.n))) push('invalid_param', 'tag.n: número inteiro de 1 em diante, sem repetir.');
       if (t.name !== undefined && (!isStr(t.name) || t.name.length > TAG_NAME_MAX)) push('invalid_param', `tag.name: texto de até ${TAG_NAME_MAX} letras.`);
       if (t.color !== undefined && !isTagColor(t.color)) push('invalid_param', TAG_COLOR_TEXT);
-      if (t.clipIds !== undefined) {
-        if (t.start !== undefined || t.end !== undefined) push('invalid_param', 'Etiqueta em clipes (clipIds) ou num pedaço do tempo (start e end), não os dois.');
-        else if (!Array.isArray(t.clipIds) || !t.clipIds.length || !t.clipIds.every((id) => isStr(id) && !!findClip(p, id))) push('target_not_found', 'tag.clipIds: ids de clipes que existem.');
-      } else checkTagRange(t.start, t.end, push);
+      checkTagAt(p, t.clipId, t.at, push);
       break;
     }
     case 'updateTag': {
@@ -1948,17 +1948,14 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         break;
       }
       if (!isObj(o.set) || !Object.keys(o.set).length) {
-        push('invalid_param', 'set: name, color, start ou end.');
+        push('invalid_param', 'set: name, color ou at.');
         break;
       }
       const extra = Object.keys(o.set).filter((k) => !TAG_SET_KEYS.includes(k));
       if (extra.length) push('invalid_param', `Campo desconhecido em set: ${extra.join(', ')}.`);
       if (o.set.name !== undefined && (!isStr(o.set.name) || o.set.name.length > TAG_NAME_MAX)) push('invalid_param', `name: texto de até ${TAG_NAME_MAX} letras ("" volta ao número).`);
       if (o.set.color !== undefined && !isTagColor(o.set.color)) push('invalid_param', TAG_COLOR_TEXT);
-      if (o.set.start !== undefined || o.set.end !== undefined) {
-        if (tag.clipIds) push('invalid_param', 'A etiqueta está em clipes: o pedaço dela segue os clipes.');
-        else checkTagRange(o.set.start ?? tag.start, o.set.end ?? tag.end, push);
-      }
+      if (o.set.at !== undefined) checkTagAt(p, tag.clipId, o.set.at, push);
       break;
     }
     case 'removeTag':
@@ -2735,6 +2732,7 @@ function applyPrimitive(p: Project, o: Op): void {
         const ratio = speedOf(c) / sp;
         const scaled = Math.max(MIN_DURATION, round(c.duration * ratio));
         retimeKeyframes(c, scaled, ratio);
+        retimeClipTags(p, c.id, (at) => at * ratio);
         c.duration = scaled;
         if (sp === 1) delete c.speed;
         else c.speed = sp;
@@ -2843,6 +2841,7 @@ function applyPrimitive(p: Project, o: Op): void {
       // buraco no começo); o texto mantém o fim no lugar.
       const nd = round(c.duration - d);
       remapKeyframes(c, nd, -d);
+      retimeClipTags(p, c.id, (at) => at - d);
       c.duration = nd;
       // O quadro parado não anda no arquivo: o mesmo quadro continua.
       if (isFrozen(c)) return;
@@ -2884,9 +2883,9 @@ function applyPrimitive(p: Project, o: Op): void {
       // A transição fica na emenda do fim: vai com o pedaço da direita.
       if (c.kind === 'video') delete c.transitionOut;
       p.clips.splice(i + 1, 0, piece);
-      // Uma etiqueta no clipe fica nos dois pedaços (é o mesmo vídeo, só cortado).
-      if (p.tags?.some((t) => t.clipIds?.includes(c.id)))
-        p.tags = p.tags.map((t) => (t.clipIds?.includes(c.id) ? { ...t, clipIds: t.clipIds.flatMap((id) => (id === c.id ? [id, piece.id] : [id])) } : t));
+      // A etiqueta presa no clipe fica no pedaço onde está o quadro dela (no ponto do corte, o da direita).
+      if (p.tags?.some((t) => t.clipId === c.id && t.at >= L - EPS))
+        p.tags = p.tags.map((t) => (t.clipId === c.id && t.at >= L - EPS ? { ...t, clipId: piece.id, at: round(Math.max(0, t.at - L)) } : t));
       return;
     }
     case 'shiftClips': {
@@ -2898,6 +2897,8 @@ function applyPrimitive(p: Project, o: Op): void {
       const c = findClip(p, o.clipId)!;
       c.props = cutKeyframes(c, o.t0, o.t1);
       c.duration = round(c.duration - round(o.t1 - o.t0));
+      // A etiqueta no pedaço cortado vai para o corte; a de depois anda junto (a música só acaba antes: fica onde está).
+      if (c.kind !== 'audio') retimeClipTags(p, c.id, (at) => (at <= o.t0 ? at : at >= o.t1 ? at - (o.t1 - o.t0) : o.t0));
       // Música encurtada: o som continua do mesmo ponto; o fade de saída cabe no que sobrou.
       if (c.kind === 'audio') {
         c.fadeIn = Math.min(c.fadeIn, c.duration / 2);
@@ -3125,7 +3126,8 @@ function applyPrimitive(p: Project, o: Op): void {
         n: t.n!,
         color: t.color!,
         ...(name ? { name } : {}),
-        ...(t.clipIds ? { clipIds: [...new Set(t.clipIds)] } : { start: round(t.start!), end: round(t.end!) }),
+        at: round(t.at),
+        ...(t.clipId ? { clipId: t.clipId } : {}),
       };
       p.tags = [...(p.tags ?? []), tag];
       return;
@@ -3140,8 +3142,7 @@ function applyPrimitive(p: Project, o: Op): void {
           else delete t.name;
         }
         if (o.set.color !== undefined) t.color = o.set.color;
-        if (o.set.start !== undefined) t.start = round(o.set.start);
-        if (o.set.end !== undefined) t.end = round(o.set.end);
+        if (o.set.at !== undefined) t.at = round(o.set.at);
         return t;
       });
       return;
@@ -3212,20 +3213,26 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
   dropBrokenParents(p);
   // O recorte por uma camada que saiu do projeto (ou que não vale mais) sai junto.
   dropBrokenMattes(p);
-  // Uma etiqueta perde os clipes que saíram do projeto; sem nenhum, ela sai.
+  // A etiqueta presa num clipe que saiu do projeto sai junto; a que passou do fim do clipe fica no fim.
   dropBrokenTags(p);
   return { project: p, applied };
 }
 
-/** Tira das etiquetas os clipes que não existem mais; a etiqueta que fica sem clipe sai. */
+/** Tira as etiquetas presas em clipes que não existem mais e traz para dentro do clipe a que passou da ponta dele. */
 function dropBrokenTags(p: Project): void {
-  if (!p.tags?.some((t) => t.clipIds)) return;
-  const ids = new Set(p.clips.map((c) => c.id));
-  if (p.tags.every((t) => !t.clipIds || t.clipIds.every((id) => ids.has(id)))) return;
+  if (!p.tags?.some((t) => t.clipId)) return;
+  const clips = new Map(p.clips.map((c) => [c.id, c]));
+  const fits = (t: TimelineTag) => !t.clipId || (clips.has(t.clipId) && t.at >= 0 && t.at <= clips.get(t.clipId)!.duration + EPS);
+  if (p.tags.every(fits)) return;
   p.tags = p.tags
-    .map((t) => (t.clipIds ? { ...t, clipIds: t.clipIds.filter((id) => ids.has(id)) } : t))
-    .filter((t) => !t.clipIds || t.clipIds.length > 0);
+    .filter((t) => !t.clipId || clips.has(t.clipId))
+    .map((t) => (fits(t) ? t : { ...t, at: round(Math.min(clips.get(t.clipId!)!.duration, Math.max(0, t.at))) }));
   if (!p.tags.length) delete p.tags;
+}
+
+/** Leva as etiquetas presas no clipe para o novo instante dentro dele (o mesmo conteúdo depois de aparar ou mudar a velocidade). */
+function retimeClipTags(p: Project, clipId: string, f: (at: number) => number): void {
+  if (p.tags?.some((t) => t.clipId === clipId)) p.tags = p.tags.map((t) => (t.clipId === clipId ? { ...t, at: round(f(t.at)) } : t));
 }
 
 /** Ids de clipes tocados por uma lista de operações. */
@@ -3356,7 +3363,7 @@ export function describeOp(o: Op): string {
     case 'addTag':
       return 'Marcar com etiqueta';
     case 'updateTag':
-      return o.set.start !== undefined || o.set.end !== undefined ? 'Mudar o pedaço da etiqueta' : o.set.color !== undefined ? 'Cor da etiqueta' : 'Nome da etiqueta';
+      return o.set.at !== undefined ? 'Mover a etiqueta' : o.set.color !== undefined ? 'Cor da etiqueta' : 'Nome da etiqueta';
     case 'removeTag':
       return 'Tirar etiqueta';
     case 'renameProject':
