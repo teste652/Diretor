@@ -1,5 +1,5 @@
 import { colorSummary } from '../core/color/grade';
-import { useDeferredValue, useState } from 'react';
+import { useDeferredValue, useEffect, useState } from 'react';
 import {
   type Clip,
   clipLabel,
@@ -44,6 +44,7 @@ import { ClipVolumeSlider } from './ClipVolume';
 import { cameraOf, EFFECT_PRESETS, effectPreset, effectTypeLabel, isEffectDate, isEffectTime } from '../core/effects';
 import { effectGallery } from './EffectGallery';
 import { fxSummary, soundFxGallery } from './soundFx';
+import { liveProps } from './liveProps';
 
 const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Música', title: 'Título', caption: 'Legenda', image: 'Imagem', shape: 'Forma', camera: 'Câmera', effect: 'Efeito' };
 
@@ -129,18 +130,23 @@ export function Inspector() {
         </div>
       )}
       {(c.kind === 'video' || c.kind === 'audio') && !(c.kind === 'video' && c.freeze) && (
+        <div className="field">
+          <label>Corte inicial</label>
+          <NumberField
+            value={c.in}
+            min={0}
+            step={1 / 30}
+            digits={3}
+            title="Ponto de entrada no arquivo original (o clipe fica no lugar e o fim acompanha)"
+            onCommit={(v) => trim('start', (v - c.in) / speedOf(c), 'Aparar início')}
+          />
+        </div>
+      )}
+
+      {animProps.length > 0 && <PlacementSection clip={c} props={animProps} time={t} local={local} />}
+
+      {(c.kind === 'video' || c.kind === 'audio') && !(c.kind === 'video' && c.freeze) && (
         <>
-          <div className="field">
-            <label>Corte inicial</label>
-            <NumberField
-              value={c.in}
-              min={0}
-              step={1 / 30}
-              digits={3}
-              title="Ponto de entrada no arquivo original (o clipe fica no lugar e o fim acompanha)"
-              onCommit={(v) => trim('start', (v - c.in) / speedOf(c), 'Aparar início')}
-            />
-          </div>
           <SpeedField clip={c} />
           <div className="field">
             <label>Som</label>
@@ -273,13 +279,9 @@ export function Inspector() {
       {isMaskKind(c.kind) && <MaskSection clip={c} time={t} />}
       {isMaskKind(c.kind) && <MatteSection clip={c} />}
 
-      {(animProps.length > 0 || keyframeGroups(c).length > 0 || s.selection.keyframe?.clipId === c.id) && (
-        <div className="section">
-          <h4 title="Cada losango ◆ põe um ponto no tempo da agulha. Com dois pontos ou mais, o valor muda de um para o outro.">Animação à mão · {local.toFixed(2)}s do clipe</h4>
-          {animProps.map((d) => (
-            // O Giro Z é o "Giro" da tela (o mesmo da alça redonda na prévia; no 3D, o Giro Z da tela Motion 3D).
-            <PropRow key={d.name} clip={c} def={d} time={t} {...(d.name === 'rotZ' ? { label: 'Giro', testId: 'prop-turn' } : {})} />
-          ))}
+      {(keyframeGroups(c).length > 0 || s.selection.keyframe?.clipId === c.id) && (
+        <div className="section" data-testid="inspector-anim">
+          <h4 title="As animações do clipe (entrada, saída...) e o ponto ◆ escolhido na linha do tempo">Animação à mão</h4>
           <Groups clip={c} />
           <SelectedKeyframe clip={c} />
         </div>
@@ -521,6 +523,116 @@ function SpeedField({ clip: c }: { clip: Extract<Clip, { kind: 'video' | 'audio'
 }
 
 /**
+ * Tamanho e posição (logo abaixo do tempo do clipe): o Tamanho com a barrinha em %, a posição, o giro e a opacidade,
+ * cada um com o ◆ que marca um keyframe no tempo da agulha.
+ */
+function PlacementSection({ clip: c, props, time: t, local }: { clip: Clip; props: PropDef[]; time: number; local: number }) {
+  const sized = props.some((d) => d.name === 'scale');
+  // O Tamanho vem primeiro (é o que mais se mexe); depois posição, giro e opacidade.
+  const rows = sized ? [...props.filter((d) => d.name === 'scale'), ...props.filter((d) => d.name !== 'scale')] : props;
+  return (
+    <div className="section" data-testid="inspector-placement">
+      <h4 title="Cada losango ◆ marca um keyframe no tempo da agulha. Com dois ou mais, o valor muda de um para o outro (animação).">
+        {sized ? 'Tamanho e posição' : 'Posição'}
+      </h4>
+      {rows.map((d) =>
+        d.name === 'scale' ? (
+          <SizeRow key={d.name} clip={c} time={t} />
+        ) : (
+          // O Giro Z é o "Giro" da tela (o mesmo da alça redonda na prévia; no 3D, o Giro Z da tela Motion 3D).
+          <PropRow key={d.name} clip={c} def={d} time={t} {...(d.name === 'rotZ' ? { label: 'Giro', testId: 'prop-turn' } : {})} />
+        ),
+      )}
+      <p className="hint placement-hint" data-testid="placement-hint">
+        ◆ marca um keyframe aqui ({local.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} s do clipe)
+      </p>
+    </div>
+  );
+}
+
+/** Teclas que a barrinha usa (sem passar para os atalhos do editor). */
+const SIZE_SLIDER_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
+/** A barrinha do Tamanho vai até 400% (o número aceita até 1000%). */
+const SIZE_SLIDER_MAX = 400;
+
+/**
+ * O Tamanho em %: a barrinha (arrastando, a prévia já mostra o tamanho novo; ao soltar, vira uma edição só), o número
+ * e o ◆. Com keyframes, mexer cria ou muda o keyframe do tempo da agulha.
+ */
+export function SizeRow({ clip: c, time: t }: { clip: Clip; time: number }) {
+  const ap = c.props.scale;
+  const local = clipLocalTime(c, t);
+  const { value, keyframe: kfHere } = propAtPlayhead(c, 'scale', t);
+  const [drag, setDrag] = useState<number | null>(null);
+  // Trocou de clipe no meio do arraste (ou a barrinha sumiu): a prévia não fica presa no tamanho do arraste.
+  useEffect(() => () => liveProps.clear(c.id), [c.id]);
+  const animated = !!ap?.keyframes.length;
+  const save = (v: number) => {
+    setDrag(null);
+    liveProps.clear(c.id);
+    if (Math.abs(v - value) < 1e-6) return;
+    run([animated ? { op: 'setKeyframe', clipId: c.id, prop: 'scale', t: local, v, keyframeId: kfHere?.id } : { op: 'setProperty', clipId: c.id, prop: 'scale', value: v }], 'Tamanho');
+  };
+  const preview = (pct: number) => {
+    const v = Math.round(pct) / 100;
+    setDrag(v);
+    liveProps.set({ clipId: c.id, values: { scale: v } });
+  };
+  const commit = () => {
+    if (drag !== null) save(drag);
+  };
+  const shown = Math.round((drag ?? value) * 100);
+  return (
+    <div className="prop-row size-row" data-testid="prop-size">
+      <label>Tamanho</label>
+      <div className={`size-field ${animated ? 'animated' : ''}`}>
+        <input
+          className="size-range"
+          type="range"
+          min={1}
+          max={SIZE_SLIDER_MAX}
+          step={1}
+          value={Math.min(SIZE_SLIDER_MAX, Math.max(1, shown))}
+          aria-label="Tamanho"
+          aria-valuetext={`${shown}%`}
+          style={{ '--fill': (Math.min(SIZE_SLIDER_MAX, Math.max(1, shown)) - 1) / (SIZE_SLIDER_MAX - 1) } as React.CSSProperties}
+          onChange={(e) => preview(Number(e.target.value))}
+          onPointerUp={commit}
+          onPointerCancel={commit}
+          onKeyUp={commit}
+          onBlur={commit}
+          onKeyDown={(e) => SIZE_SLIDER_KEYS.has(e.key) && e.stopPropagation()}
+          onDoubleClick={() => save(1)}
+          title={
+            animated
+              ? 'Arraste para mudar o tamanho no tempo da agulha (cria um keyframe ali, se não houver). Clique duplo: 100%.'
+              : 'Arraste para aumentar ou diminuir. Clique duplo volta a 100%. Para animar, ponha um ◆ aqui, mova a agulha e mude o tamanho.'
+          }
+          data-testid="prop-size-range"
+        />
+        <div className="unit-field size-number">
+          <NumberField value={shown} min={0} max={1000} step={1} digits={0} onCommit={(pct) => save(pct / 100)} testId="prop-size-value" />
+          <span>%</span>
+        </div>
+      </div>
+      <button
+        className={`kf-btn ${kfHere ? 'has' : animated ? 'animated' : ''}`}
+        title={kfHere ? 'Tirar o keyframe do tamanho neste tempo' : 'Marcar um keyframe do tamanho neste tempo (com dois, o tamanho muda de um para o outro)'}
+        data-testid="prop-size-kf"
+        onClick={() =>
+          run(
+            [kfHere ? { op: 'removeKeyframe', clipId: c.id, prop: 'scale', keyframeId: kfHere.id } : { op: 'setKeyframe', clipId: c.id, prop: 'scale', t: local, v: value, ease: 'easeInOut' }],
+            kfHere ? 'Remover ponto' : 'Adicionar ponto',
+          )
+        }
+      >
+        <span className="dia" />
+      </button>
+    </div>
+  );
+}
+
+/**
  * Uma propriedade animável: o número no instante da agulha (com pontos, edita o ponto dali) e o losango que põe ou
  * tira um ponto nesse instante.
  */
@@ -586,7 +698,7 @@ function StyleSection({ clip: c, set }: { clip: Extract<Clip, { kind: 'title' | 
         <FontPicker value={st.fontFamily} onPick={(f) => style(fontChange(st, f), `Fonte: ${f}`)} />
       </div>
       <div className="field">
-        <label>Tamanho</label>
+        <label title="Tamanho da letra (px) e o peso. Para animar o tamanho, use o Tamanho lá em cima, com o ◆.">Letra</label>
         <div className="row">
           <NumberField value={st.fontSize} min={6} max={400} step={1} digits={0} onCommit={(v) => style({ fontSize: v }, 'Tamanho do texto')} />
           <select className="input" title="Peso" value={fontWeight(st.fontFamily, st.fontWeight)} onChange={(e) => style({ fontWeight: Number(e.target.value) }, 'Peso do texto')} data-testid="font-weight">

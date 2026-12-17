@@ -3,7 +3,7 @@
 
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
 import { type ClipSoundFx, normalizeSoundFx } from './audio/soundFx';
-import { evalProp, PROPS, sortedKeyframes } from './properties';
+import { evalProp, isSparseFor, PROPS, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
 import { type ClipMask, type ClipMatte, isMaskKind, normalizeMask, normalizeMatte } from './mask';
@@ -742,7 +742,7 @@ export const textScale = (p: Project): number => Math.max(0.25, Math.min(6, Math
 const PROP_NAMES: Record<ClipKind, string[]> = {
   video: ['x', 'y', 'scale', 'opacity', 'volume'],
   title: ['x', 'y', 'scale', 'opacity'],
-  // Na legenda, y anda a partir da posição normal dela (embaixo).
+  // Na legenda, y anda a partir da posição normal dela (embaixo). O tamanho (scale) só fica guardado quando muda.
   caption: ['y', 'opacity'],
   audio: ['volume'],
   image: ['x', 'y', 'scale', 'opacity'],
@@ -958,7 +958,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   const track = tracks.find((t) => t.id === c.trackId && fitsTrack(kind, t.kind)) ?? tracks.find((t) => t.kind === tk)!;
   const props: Record<string, AnimProp> = {};
   // As de cor só existem quando mudaram (sem elas, vale o padrão).
-  const sparse = PROPS.filter((d) => d.sparse && d.kinds.includes(kind) && c.props?.[d.name] && typeof c.props[d.name] === 'object').map((d) => d.name);
+  const sparse = PROPS.filter((d) => isSparseFor(d, kind) && d.kinds.includes(kind) && c.props?.[d.name] && typeof c.props[d.name] === 'object').map((d) => d.name);
   for (const name of [...PROP_NAMES[kind], ...sparse]) {
     const ap = c.props?.[name];
     const keyframes: Keyframe[] = Array.isArray(ap?.keyframes)

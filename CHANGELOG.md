@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Mudar o tamanho de qualquer coisa, com keyframe.** O tamanho já existia (o “Escala” e os cantos da caixa na prévia), mas ficava escondido no fim das Propriedades. Agora a primeira seção das Propriedades é **Tamanho e posição**, logo abaixo do tempo do clipe, com o **Tamanho em %** primeiro: uma barrinha (a prévia acompanha enquanto arrasta e só grava ao soltar, num Ctrl+Z só), o número e o **◆**.
+  - **Para animar:** agulha no começo, clique no ◆ do Tamanho; leve a agulha para outro tempo e mude o tamanho (pela barrinha, pelo número ou pelos cantos na prévia): vira outro keyframe e o tamanho anima de um para o outro. Vale também para Posição, Giro e Opacidade.
+  - **Vale para vídeo, imagem, título, forma e agora a legenda**, que também cresce pelos cantos na prévia (sem girar). Para o Claude, a legenda aceita `scale`.
+  - No Estilo do texto, o tamanho da letra virou **Letra**, para não confundir com o Tamanho.
 - **Só um pedaço: os dois pontos do horário entram sozinhos.** Nas caixas **Do** e **até**, digite só os números: eles entram pela direita, como num cronômetro, e a caixa já mostra horas:minutos:segundos enquanto você digita (1 → 0:00:01, 13000 → 1:30:00, 100000 → 10:00:00). Clicar na caixa seleciona tudo, para digitar por cima do que já estava escrito; apagar tira o último número. 1h30, 45min e 1:30 continuam valendo, e minutos ou segundos acima de 59 viram a hora certa ao sair da caixa (0:90:00 → 1:30:00).
 - **Baixar vídeos longos (ex.: 11 h) sem perder o download no fim.** O vídeo e o áudio do YouTube vêm separados e o Diretor junta os dois no fim: para isso o disco precisa ter livre o dobro do tamanho do vídeo. Quando o espaço acabava nessa hora, aparecia só “Não consegui baixar” (sem dizer por quê) e tudo o que já tinha sido baixado era apagado. Agora:
   - **Antes de começar**, o Diretor confere o espaço e, se não couber, para na hora dizendo quanto precisa (“precisa de uns 41 GB livres e só há 25 GB”).
