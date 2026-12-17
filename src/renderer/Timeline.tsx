@@ -1794,8 +1794,8 @@ function InnerFx({ clip: c, kind, pps, inset, selected }: { clip: Clip; kind: Fx
   const scroller = useRef<HTMLElement | null>(null);
   const lastX = useRef(0);
   const latest = useRef({ follow: (_clientX: number) => {}, range: (): readonly [number, number] | null => null });
-  const edge = useRef(createEdgeScroller(() => scroller.current, () => latest.current.follow(lastX.current), () => latest.current.range())).current;
-  useEffect(() => () => edge.stop(), [edge]);
+  const edgeScroll = useRef(createEdgeScroller(() => scroller.current, () => latest.current.follow(lastX.current), () => latest.current.range())).current;
+  useEffect(() => () => edgeScroll.stop(), [edgeScroll]);
   const fx = kind === 'video' ? (canHaveVideoFx(c) ? c.videoFx : undefined) : isMediaClip(c) ? c.soundFx : undefined;
   if (!fx) return null;
   const dur = c.duration;
@@ -1835,10 +1835,10 @@ function InnerFx({ clip: c, kind, pps, inset, selected }: { clip: Clip; kind: Fx
     if (!drag.current) return;
     lastX.current = e.clientX;
     follow(e.clientX);
-    edge.update(e.clientX);
+    edgeScroll.update(e.clientX);
   };
   const up = (e: React.PointerEvent) => {
-    edge.stop();
+    edgeScroll.stop();
     const d = drag.current;
     drag.current = null;
     const v = live;
