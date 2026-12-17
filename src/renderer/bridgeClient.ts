@@ -3,7 +3,7 @@ import { chat } from './chat';
 import { exportFromChat, exportStatusForChat } from './ExportPage';
 import { session } from './store';
 import { breaths } from './breaths';
-import { compactItems, cutRanges, savedSeconds } from '../core/audio/breathCuts';
+import { compactItems, cutRanges, removeOps, savedSeconds, zigzagPlan } from '../core/audio/breathCuts';
 import { findClip } from '../core/model';
 import { followCandidates } from '../core/tracking';
 import { playback } from './store';
@@ -116,6 +116,8 @@ async function findBreathsForChat(params: Record<string, unknown>): Promise<unkn
   const kinds = Array.isArray(params.kinds) ? params.kinds : ['breath', 'pause'];
   const items = breaths.items(p).filter((it) => kinds.includes(it.kind) && it.conf >= minConf);
   const ranges = cutRanges(items);
+  // Zigue-zague: o corte pronto (a fala seguinte encavalada no fim da anterior), já ensaiado no projeto.
+  const zig = params.zigzag === true && items.length ? zigzagPlan(p, items, true) : null;
   return {
     revision: p.revision,
     breaths: items.filter((i) => i.kind === 'breath').length,
@@ -126,6 +128,15 @@ async function findBreathsForChat(params: Record<string, unknown>): Promise<unkn
     // "início-fim:tipo:confiança" (r = respiração, p = pausa), em segundos da linha do tempo gravada: o trecho a apagar.
     items: compactItems(items),
     hint: 'Para cortar, proponha {"op":"removeRanges","ranges":[[início,fim],...],"shortenMusic":true} com os trechos (os de confiança abaixo de 0,7 podem ser falas; deixe de fora se o usuário não pediu tudo). O som cruzado nas emendas é o crossfadeMs (setAudio).',
+    ...(zig
+      ? {
+          zigzag: {
+            savedSeconds: Math.round(savedSeconds(zig.ranges) * 100) / 100,
+            ops: [...removeOps(zig.ranges), ...(zig.seams.length ? [{ op: 'overlapSeams', seams: zig.seams }] : [])],
+            hint: 'Corte em zigue-zague de todos os items (com os filtros pedidos): proponha estas ops como estão, numa etapa só e nesta ordem.',
+          },
+        }
+      : {}),
   };
 }
 

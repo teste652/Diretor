@@ -24,7 +24,7 @@ import { Icon, run, showToast } from './ui';
 import { clipWaveGain, WaveCanvas, type WavePiece } from './Wave';
 import { useWaves } from './waves';
 import { breaths, useBreaths } from './breaths';
-import type { BreathItem } from '../core/audio/breathCuts';
+import { type BreathItem, zigzagCut, zigzagTail } from '../core/audio/breathCuts';
 import { toSource } from '../core/speed';
 import { clampVolume, fmtVolume } from '../core/audio/clipVolume';
 import { ClipVolumeSlider } from './ClipVolume';
@@ -836,7 +836,8 @@ function BreathReview({ project }: { project: Project }) {
   const cur = items[idx];
   const nBreath = items.filter((it) => it.kind === 'breath' && b.isCut(it)).length;
   const nPause = items.filter((it) => it.kind === 'pause' && b.isCut(it)).length;
-  const { ops, saved } = b.ops(items);
+  const zig = b.zigzag();
+  const { ops, saved } = b.ops(items, project);
   const go = (i: number) => {
     const it = items[Math.max(0, Math.min(items.length - 1, i))];
     if (!it) return;
@@ -846,7 +847,9 @@ function BreathReview({ project }: { project: Project }) {
   const crossfade = (project.audio ?? DEFAULT_AUDIO).crossfadeMs;
   const apply = () => {
     if (!ops.length) return;
-    if (run(ops, `Cortar ${nBreath} respirações e ${nPause} pausas`)) b.setFocus(null);
+    // No zigue-zague, ensaia o corte antes (a emenda que não encavala volta ao corte normal).
+    const final = zig ? b.ops(items, project, true).ops : ops;
+    if (run(final, `Cortar ${nBreath} respirações e ${nPause} pausas${zig ? ' (zigue-zague)' : ''}`)) b.setFocus(null);
   };
   return (
     <div className="breath-review" data-testid="breath-review">
@@ -893,6 +896,15 @@ function BreathReview({ project }: { project: Project }) {
                   ))}
               </select>
             </label>
+            <button
+              className={`btn ${zig ? 'on' : ''}`}
+              aria-pressed={zig}
+              onClick={() => b.setZigzag(!zig)}
+              title="Zigue-zague: a fala seguinte entra um pouquinho em cima do fim da anterior (o pedacinho antes da respiração continua tocando por baixo). Na linha do tempo, os pedaços ficam alternando entre duas linhas. A fala nunca para seco."
+              data-testid="breath-zigzag"
+            >
+              Zigue-zague
+            </button>
           </>
         )}
       </div>
@@ -913,13 +925,16 @@ function BreathReview({ project }: { project: Project }) {
           </button>
         </div>
       )}
-      {cur && <SeamPreview project={project} item={cur} crossfade={crossfade} />}
+      {cur && <SeamPreview project={project} item={cur} crossfade={crossfade} zigzag={zig ? { tail: zigzagTail(cur, project.settings.fps), from: zigzagCut(project, cur)[0] } : null} />}
     </div>
   );
 }
 
-/** Como fica a emenda: antes (com a respiração ou a pausa) e depois (as falas emendadas, com o som cruzado). */
-function SeamPreview({ project, item, crossfade }: { project: Project; item: BreathItem; crossfade: number }) {
+/**
+ * Como fica a emenda: antes (com a respiração ou a pausa) e depois (as falas emendadas, com o som cruzado). No
+ * zigue-zague (`zigzag` = quanto o fim da frase continua por baixo, s), o depois mostra as duas linhas encavaladas.
+ */
+function SeamPreview({ project, item, crossfade, zigzag }: { project: Project; item: BreathItem; crossfade: number; zigzag: { tail: number; from: number } | null }) {
   const w = useWaves();
   const c = project.clips.find((x) => x.id === item.clipId);
   const m = c && (c.kind === 'video' || c.kind === 'audio') ? project.media.find((x) => x.id === c.mediaId) : undefined;
@@ -956,6 +971,22 @@ function SeamPreview({ project, item, crossfade }: { project: Project; item: Bre
           </div>
         </div>
       </div>
+      {zigzag ? (
+        <div className="seam-row">
+          <span className="seam-label">Depois</span>
+          <div className="seam-wave seam-zigzag" style={{ width: W }} data-testid="seam-zigzag">
+            {/* Em cima, a fala seguinte (entrando um pouco antes); embaixo, a frase de antes continuando por baixo dela. */}
+            <WaveCanvas width={W} height={27} pieces={[{ ...after[1], x: (zigzag.from - a) * pps }]} color="rgba(134,190,255,0.85)" />
+            <WaveCanvas width={W} height={27} pieces={[{ ...after[0], src1: src(item.cut[0] + zigzag.tail), w: leftW + zigzag.tail * pps }]} color="rgba(134,190,255,0.85)" />
+            <div className="seam-x" style={{ left: (zigzag.from - a) * pps, width: Math.max(2, (item.cut[0] + zigzag.tail - zigzag.from) * pps) }}>
+              <small>zigue-zague {fmtSecs(item.cut[0] + zigzag.tail - zigzag.from)}</small>
+            </div>
+            <div className="seam-saved" style={{ left: (zigzag.from - a) * pps + rightW + 6 }}>
+              {fmtSecs(-(item.cut[1] - zigzag.from))}
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className="seam-row">
         <span className="seam-label">Depois</span>
         <div className="seam-wave" style={{ width: W }}>
@@ -968,6 +999,7 @@ function SeamPreview({ project, item, crossfade }: { project: Project; item: Bre
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

@@ -3,7 +3,7 @@
 // régua, os limites e a âncora do zoom e as teclas. Sem DOM e sem o store, para
 // os testes.
 
-import { type Clip, type Project, type VideoClip } from '../core/model';
+import { type Clip, type Project, type VideoClip, videoRow } from '../core/model';
 import { type Op, clampTrimDelta } from '../core/operations';
 import { MAX_RANGES, normalizeRanges, type TimeRange } from '../core/ripple';
 import { EPS, MIN_DURATION, round } from '../core/time';
@@ -72,7 +72,8 @@ export function deleteOps(view: Project, selection: string[]): Op[] {
     if (c.kind !== 'video') continue;
     const end = round(c.start + c.duration);
     const covered = otherVideos.some((o) => o.start < end - EPS && round(o.start + o.duration) > c.start + EPS);
-    if (covered) ops.push({ op: 'removeClip', clipId: c.id });
+    // Um vídeo numa linha de cima (por cima de outro) sai sozinho: o que vem depois não anda.
+    if (covered || c.row) ops.push({ op: 'removeClip', clipId: c.id });
     else ranges.push([c.start, end]);
   }
   if (ranges.length <= MAX_RANGES) {
@@ -230,8 +231,9 @@ export function clipAtPlayhead(view: Project, selection: string[], t: number, vi
   const covers = (c: Clip) => open.has(c.trackId) && c.start - EPS <= t && t < c.start + c.duration - EPS && (!videoOnly || c.kind === 'video');
   const chosen = view.clips.find((c) => selection.includes(c.id) && covers(c));
   if (chosen) return chosen;
+  // O de cima: a linha mais alta da faixa Vídeo (na mesma linha, o que vem por último).
   const vids = view.clips.filter((c): c is VideoClip => c.kind === 'video' && covers(c));
-  return vids[vids.length - 1];
+  return vids.reduce<VideoClip | undefined>((top, c) => (!top || videoRow(c) >= videoRow(top) ? c : top), undefined);
 }
 
 /**

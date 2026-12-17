@@ -239,6 +239,14 @@ describe('atalhos da linha do tempo', () => {
     expect([clip(afterT, 't1').start, clip(afterT, 't1').duration, clip(afterT, 'v2').start]).toEqual([1, 2, 6]);
   });
 
+  it('sem nada escolhido, Q/W e o F pegam o vídeo da linha de cima', () => {
+    const p = run(base(), [{ op: 'addClip', clip: { kind: 'video', id: 'v3', mediaId: 'm1', start: 1, duration: 3, row: 1 } }]);
+    // v3 está numa linha de cima; v1 vem antes na lista, mas fica embaixo.
+    const reordered = { ...p, clips: [...p.clips].sort((a, b) => (a.id === 'v3' ? -1 : b.id === 'v3' ? 1 : 0)) };
+    expect(clipAtPlayhead(reordered, [], 2)?.id).toBe('v3');
+    expect(clipAtPlayhead(reordered, [], 5)?.id).toBe('v1');
+  });
+
   it('Apagar antes/depois: o pedaço pintado é o que sai, e a música fica inteira e no lugar', () => {
     const p = run(base(), [
       { op: 'addMedia', media: { id: 'mu', path: 'C:/m/musica.mp3', name: 'musica.mp3', duration: 30, width: 0, height: 0, hasAudio: true } },

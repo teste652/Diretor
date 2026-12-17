@@ -5,7 +5,7 @@ import { proxies } from './proxies';
 import { sourcePreview } from './sourcePreview';
 import { Icon, showToast } from './ui';
 import { mediaUrl } from './video';
-import { addVideo, addVideoPart } from './MediaPanel';
+import { addVideo, addVideoOnTop, addVideoPart } from './MediaPanel';
 
 /** 1:05,3 */
 function clock(s: number): string {
@@ -85,6 +85,11 @@ export function SourceVideoPreview({ media, fullscreen, enterFullscreen, onPlayb
     if (!marked) return void addVideo(media);
     if (to - from < 0.1) return showToast('O pedaço é curto demais: marque o fim depois do início.', true);
     void addVideoPart(media, from, to);
+  };
+  // Por cima: o mesmo (inteiro ou o pedaço), mas na agulha e numa linha de cima da faixa Vídeo.
+  const addOnTop = () => {
+    if (marked && to - from < 0.1) return showToast('O pedaço é curto demais: marque o fim depois do início.', true);
+    void addVideoOnTop(media, marked ? from : undefined, marked ? to : undefined);
   };
   const pct = (t: number) => (duration > 0 ? Math.max(0, Math.min(100, (t / duration) * 100)) : 0);
   const seekOnBar = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -177,6 +182,15 @@ export function SourceVideoPreview({ media, fullscreen, enterFullscreen, onPlayb
               data-testid="source-add-part"
             >
               {Icon.plus} {marked ? 'Pôr o pedaço na linha do tempo' : 'Pôr o vídeo inteiro'}
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              title={`Põe ${marked ? 'o pedaço' : 'o vídeo'} começando na agulha, numa linha de cima da faixa Vídeo: ele aparece por cima do vídeo que está embaixo`}
+              onClick={addOnTop}
+              data-testid="source-add-on-top"
+            >
+              {Icon.plus} Por cima, na agulha
             </button>
             {marked && (
               <button type="button" className="btn small ghost" onClick={() => setMark({ in: null, out: null })} title="Tirar as marcas" aria-label="Tirar as marcas" data-testid="source-clear-marks">

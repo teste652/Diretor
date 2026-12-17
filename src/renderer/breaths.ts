@@ -4,10 +4,10 @@
 
 import { useSyncExternalStore } from 'react';
 import type { AudioAnalysis } from '../core/audio/breaths';
-import { type BreathItem, breathItems, cutRanges, defaultCut, savedSeconds } from '../core/audio/breathCuts';
+import { type BreathItem, breathItems, cutRanges, defaultCut, removeOps, savedSeconds, zigzagPlan } from '../core/audio/breathCuts';
 import { type SpeechMap, duckPaths, voiceClips } from '../core/audio/plan';
 import type { Project } from '../core/model';
-import { MAX_RANGES, type TimeRange } from '../core/ripple';
+import type { TimeRange } from '../core/ripple';
 import type { Op } from '../core/operations';
 
 type State = 'working' | AudioAnalysis | { error: string };
@@ -16,6 +16,15 @@ const byPath = new Map<string, State>();
 const decisions = new Map<string, 'cut' | 'keep'>();
 let open = false;
 let focus: string | null = null;
+/** Emendas em zigue-zague (a fala seguinte encavalada no fim da anterior): a escolha fica guardada no computador. */
+const ZIGZAG_KEY = 'diretor.breathZigzag';
+let zigzag = (() => {
+  try {
+    return localStorage.getItem(ZIGZAG_KEY) === '1';
+  } catch {
+    return false;
+  }
+})();
 let version = 0;
 const listeners = new Set<() => void>();
 const emit = () => {
@@ -101,6 +110,16 @@ export const breaths = {
     }
     emit();
   },
+  zigzag: () => zigzag,
+  setZigzag(on: boolean): void {
+    zigzag = on;
+    try {
+      localStorage.setItem(ZIGZAG_KEY, on ? '1' : '0');
+    } catch {
+      /* sem onde guardar: vale só agora */
+    }
+    emit();
+  },
   focus: () => focus,
   setFocus(id: string | null): void {
     focus = id;
@@ -108,14 +127,16 @@ export const breaths = {
   },
   /**
    * As operações que cortam as marcadas (removeRanges de até 500 trechos, dos do fim para os do começo). A música
-   * acompanha encurtando no fim (shortenMusic): continua acabando junto com a fala, sem pular.
+   * acompanha encurtando no fim (shortenMusic): continua acabando junto com a fala, sem pular. No zigue-zague, depois
+   * do corte, cada emenda fica encavalada (overlapSeams): o fim da frase continua por baixo da fala seguinte.
    */
-  ops(items: BreathItem[]): { ops: Op[]; ranges: TimeRange[]; saved: number } {
-    const ranges = cutRanges(items.filter((it) => breaths.isCut(it)));
-    const ops: Op[] = [];
-    for (let end = ranges.length; end > 0; end -= MAX_RANGES)
-      ops.push({ op: 'removeRanges', ranges: ranges.slice(Math.max(0, end - MAX_RANGES), end), shortenMusic: true });
-    return { ops, ranges, saved: savedSeconds(ranges) };
+  ops(items: BreathItem[], p?: Project, check = false): { ops: Op[]; ranges: TimeRange[]; saved: number; zigzag: number } {
+    const cut = items.filter((it) => breaths.isCut(it));
+    const plan = zigzag && p && cut.length ? zigzagPlan(p, cut, check) : { ranges: cutRanges(cut), seams: [] };
+    const { ranges, seams } = plan;
+    const ops = removeOps(ranges);
+    if (seams.length) ops.push({ op: 'overlapSeams', seams });
+    return { ops, ranges, saved: savedSeconds(ranges), zigzag: seams.length };
   },
 };
 

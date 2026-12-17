@@ -8,7 +8,8 @@ import { isMaskKind, maskCount, maskIndexOfProp } from '../core/mask';
 import type { Op } from '../core/operations';
 import { isSpaceProp, propDef } from '../core/properties';
 import { FREEZE_DEFAULT } from '../core/freeze';
-import { newId, projectDuration } from '../core/model';
+import { newId, projectDuration, VIDEO_ROW_MAX, videoRow } from '../core/model';
+import { freeVideoRow } from '../core/videoRows';
 import { snapToFrame } from '../core/time';
 import { marks, playback, seamSelection, session, setCompare } from './store';
 import { clipAtPlayhead, deleteOps, editPoints, nextEdit, prevEdit, trimToPlayheadOp } from './timelineLogic';
@@ -241,6 +242,30 @@ export function setVideosFront(clipId: string, front: boolean): boolean {
   const ok = run(ops, front ? 'Vídeo na frente das imagens' : 'Vídeo atrás das imagens');
   if (ok && front) showToast('O vídeo agora fica na frente das imagens e formas (os títulos e as legendas continuam por cima).');
   return ok;
+}
+
+/**
+ * Vídeo por cima de vídeo: sobe o vídeo para a linha de cima da faixa Vídeo (a primeira livre naquele pedaço, criando
+ * uma linha nova se preciso) ou desce para a primeira livre abaixo. Quem está numa linha mais alta aparece por cima.
+ */
+export function moveVideoRow(clipId: string, dir: 1 | -1): boolean {
+  const v = view();
+  const c = v.clips.find((x) => x.id === clipId);
+  if (!c || c.kind !== 'video') return false;
+  if (v.tracks.find((tr) => tr.id === c.trackId)?.locked) return showToast('A faixa Vídeo está travada.'), false;
+  const cur = videoRow(c);
+  const skip = new Set([c.id]);
+  let row = -1;
+  // A linha r está livre naquele pedaço quando a procura começando nela fica nela.
+  const free = (r: number) => freeVideoRow(v.clips, c.start, c.duration, r, skip) === r;
+  if (dir > 0) {
+    for (let r = cur + 1; r <= VIDEO_ROW_MAX && row < 0; r++) if (free(r)) row = r;
+    if (row < 0) return showToast('Não cabe mais nenhuma linha por cima.'), false;
+  } else {
+    for (let r = cur - 1; r >= 0 && row < 0; r--) if (free(r)) row = r;
+    if (row < 0) return showToast(cur ? 'A linha de baixo está ocupada nesse pedaço: mova o outro vídeo antes.' : 'Este vídeo já está na linha de baixo.'), false;
+  }
+  return run([{ op: 'updateClip', clipId, set: { row } }], dir > 0 ? 'Pôr o vídeo por cima' : 'Descer o vídeo uma linha');
 }
 
 /** O vídeo tem som que dá para separar: com som, não parado e ainda não separado. */

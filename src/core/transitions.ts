@@ -111,13 +111,19 @@ export interface TransitionSpan {
 }
 
 const isVideo = (c: Clip): c is VideoClip => c.kind === 'video';
+/** A linha do vídeo na faixa Vídeo (o mesmo que videoRow do model, aqui sem importar valores de lá: model importa daqui). */
+const videoRow = (c: Clip): number => (c.kind === 'video' ? (c.row ?? 0) : 0);
 
-/** O vídeo que começa onde `a` termina, na mesma faixa (o primeiro na ordem do projeto, se houver mais de um). */
+/**
+ * O vídeo que começa onde `a` termina, na mesma faixa e na mesma linha dela (o primeiro na ordem do projeto, se houver
+ * mais de um). Um vídeo de outra linha (por cima ou por baixo) não faz emenda com ele.
+ */
 export function partnerOf(p: Project, a: VideoClip): VideoClip | undefined {
   const end = a.start + a.duration;
+  const row = videoRow(a);
   let best: VideoClip | undefined;
   for (const c of p.clips) {
-    if (!isVideo(c) || c.id === a.id || c.trackId !== a.trackId) continue;
+    if (!isVideo(c) || c.id === a.id || c.trackId !== a.trackId || videoRow(c) !== row) continue;
     if (Math.abs(c.start - end) > SAME_T) continue;
     if (!best) best = c;
   }
@@ -233,8 +239,22 @@ export type Layer = { kind: 'clip'; clip: VisualClip } | { kind: 'transition'; s
  * O que aparece no instante `t`, do fundo para a frente: os clipes à vista e, numa transição, os dois vídeos dela
  * como uma camada só, no lugar do que estaria à vista sem ela.
  */
+/**
+ * Os clipes na ordem de desenho de cada faixa: a do projeto e, na faixa Vídeo, linha por linha (a de baixo primeiro;
+ * cada linha acima fica por cima). Guardado por lista de clipes: a prévia pede isto a cada quadro.
+ */
+const drawOrderCache = new WeakMap<readonly Clip[], readonly Clip[]>();
+function drawOrder(clips: readonly Clip[]): readonly Clip[] {
+  const hit = drawOrderCache.get(clips);
+  if (hit) return hit;
+  const out = clips.some((c) => videoRow(c) > 0) ? clips.map((c, i) => ({ c, i })).sort((x, y) => videoRow(x.c) - videoRow(y.c) || x.i - y.i).map((x) => x.c) : clips;
+  drawOrderCache.set(clips, out);
+  return out;
+}
+
 export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) => boolean): Layer[] {
   const spans = transitionSpans(p);
+  const ordered = drawOrder(p.clips);
   const out: Layer[] = [];
   const added = new Set<TransitionSpan>();
   // Fundos (imagem ou forma "atrás do vídeo"): antes de tudo, na ordem das faixas e dos clipes.
@@ -254,7 +274,7 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
     if (tr.kind === 'video') front = [];
     // Música e câmera não aparecem na imagem.
     if (!tr.hidden && tr.kind !== 'audio' && tr.kind !== 'voice' && tr.kind !== 'camera') {
-      for (const c of p.clips) {
+      for (const c of ordered) {
         if (c.trackId !== tr.id || c.kind === 'audio' || c.kind === 'camera' || behind(c)) continue;
         if (c.kind === 'effect') {
           if (isActive(c, t)) out.push({ kind: 'effect', clip: c });
@@ -362,8 +382,15 @@ const seamCache = new WeakMap<Project, { a: VideoClip; b: VideoClip; at: number 
 export function videoSeams(p: Project): { a: VideoClip; b: VideoClip; at: number }[] {
   const hit = seamCache.get(p);
   if (hit) return hit;
+  // Por faixa e linha: a emenda é entre vídeos seguidos da mesma linha.
   const byTrack = new Map<string, VideoClip[]>();
-  for (const c of p.clips) if (isVideo(c)) byTrack.set(c.trackId, [...(byTrack.get(c.trackId) ?? []), c]);
+  for (const c of p.clips) {
+    if (!isVideo(c)) continue;
+    const key = `${c.trackId}|${videoRow(c)}`;
+    const list = byTrack.get(key);
+    if (list) list.push(c);
+    else byTrack.set(key, [c]);
+  }
   const out: { a: VideoClip; b: VideoClip; at: number }[] = [];
   for (const list of byTrack.values()) {
     // Por começo: para cada vídeo, o primeiro (na ordem do projeto) que começa onde ele termina.
