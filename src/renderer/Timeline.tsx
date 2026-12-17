@@ -32,6 +32,7 @@ import {
   zoomBounds,
   groupMoveDelta,
   pastClickSlop,
+  closeGapOps,
   videoGaps,
   trimToPlayheadSpan,
 } from './timelineLogic';
@@ -521,7 +522,12 @@ export function Timeline() {
   };
   /** Posição x no conteúdo da linha do tempo (soma a rolagem): o arrasto continua certo quando ela rola. */
   const contentX = (clientX: number) => clientX + (scrollRef.current?.scrollLeft ?? 0);
-  const pointer = useTimelinePointer((clientX) => playback.seek(snap(timeAt(clientX))));
+  /** Dois cliques no vazio de uma faixa: definido mais abaixo, onde as faixas desta pintura já existem. */
+  const emptyDouble = useRef<(clientX: number, clientY: number, lane: HTMLElement) => void>(() => {});
+  const pointer = useTimelinePointer(
+    (clientX) => playback.seek(snap(timeAt(clientX))),
+    (clientX, clientY, lane) => emptyDouble.current(clientX, clientY, lane),
+  );
   // Soltar um efeito arrastado da galeria: o tempo debaixo do ponteiro (fxDrag.ts).
   const timeAtRef = useRef(timeAt);
   timeAtRef.current = timeAt;
@@ -897,6 +903,19 @@ export function Timeline() {
   const laneH = (l: Lane) =>
     l.kind === 'video' ? VIDEO_LANE_H * videoRows : (isSoundTrack(l.kind) ? SOUND_LANE_H : 48) + ((laneRows.get(l.label)?.count ?? 1) - 1) * rowH(l);
   const rowTop = (l: Lane, clipId: string) => (l.kind === 'video' ? videoRowTop(videoRowsOf.get(clipId) ?? 0) : (laneRows.get(l.label)?.rows.get(clipId) ?? 0) * rowH(l));
+  // Dois cliques no vazio de uma faixa, entre dois clipes: o de depois (e os seguintes) anda para trás e gruda no de
+  // antes (closeGapOps). Na faixa Vídeo vale a linha debaixo do ponteiro. A agulha vai para a emenda nova.
+  emptyDouble.current = (clientX, clientY, el) => {
+    const l = LANES.find((x) => laneKey(x) === el.dataset.lane);
+    if (!l) return;
+    const row =
+      l.kind === 'video' ? Math.max(0, Math.min(videoRows - 1, videoRows - 1 - Math.floor((clientY - el.getBoundingClientRect().top) / VIDEO_LANE_H))) : undefined;
+    const id = trackOf(l.kind)?.id;
+    const r = closeGapOps(view, view.clips.filter((c) => inLane(l, c, id, behindOf)), timeAt(clientX), row);
+    if (!r) return showToast('Dois cliques num espaço vazio entre dois clipes puxam o de depois para grudar no de antes.');
+    if ('error' in r) return showToast(r.error, true);
+    if (run(r.ops, 'Fechar espaço vazio')) playback.seek(r.gap[0]);
+  };
   const gaps = useMemo(() => (drag ? [] : videoGaps(view)), [view, drag]);
   const aiFlash = useMemo(() => {
     const a = s.lastAiChange;
@@ -1149,17 +1168,16 @@ export function Timeline() {
                   key={l.label}
                   data-lane={laneKey(l)}
                   style={{ height: laneH(l) }}
-                  title="Clique para mover a agulha ou arraste a área vazia para selecionar vários clipes."
+                  title="Clique para mover a agulha ou arraste a área vazia para selecionar vários clipes. Dois cliques num espaço vazio entre dois clipes puxam o de depois para grudar no de antes."
                 >
                   {l.kind === 'video' &&
                     gaps.map(([a, b]) => (
-                      <button
+                      // Só o aviso: o clique leva a agulha e os dois cliques fecham, como no resto do vazio (TimelinePointer).
+                      <div
                         key={`gap-${a}`}
                         className="gap-mark"
                         style={{ left: a * pps, width: Math.max(6, (b - a) * pps), marginTop: videoRowTop(0) }}
-                        title={`Buraco de ${(b - a).toFixed(2).replace('.', ',')} s: fica preto no vídeo. Clique para fechar (o que vem depois anda para trás).`}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => run([{ op: 'removeRanges', ranges: [[a, b]], keepVoice: true }], 'Fechar buraco')}
+                        title={`Buraco de ${(b - a).toFixed(2).replace('.', ',')} s: fica preto no vídeo. Dois cliques fecham (o que vem depois anda para trás).`}
                         data-testid="gap-mark"
                       />
                     ))}

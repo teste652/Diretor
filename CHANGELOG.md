@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Dois cliques num espaço vazio fecham o espaço.** Cortou um pedaço aqui, outro ali, e ficou um vazio entre duas coisas na linha do tempo? Dê dois cliques no vazio: o que vem depois volta e gruda no de antes (e os seguintes da mesma faixa andam o mesmo tanto, sem mudar o espaço entre eles). Vale em qualquer faixa: Vídeo (em qualquer linha), Áudio, Música, Texto, Legendas, Gráficos, Fundo, Efeitos e Câmera.
+  - **Na linha de baixo da faixa Vídeo** é como o buraco vermelho: as legendas, os títulos e as imagens de depois vêm junto com o vídeo; a Música e o áudio separado ficam no lugar. Com um vídeo de uma linha de cima passando pelo vazio, nada é cortado: ele fica onde está e o de depois vem por baixo dele.
+  - **Nas outras faixas (e nas linhas de cima da Vídeo)** só aquela faixa anda: puxar um pedaço do áudio separado não mexe no vídeo, e puxar uma legenda não mexe nas outras faixas.
+  - Um clique só leva a agulha, também no buraco vermelho da faixa Vídeo (antes, um clique nele já fechava; agora são dois cliques, como em todo vazio). Depois dos dois cliques a agulha vai para a emenda nova. O vazio do começo (antes do primeiro clipe) e o do fim não contam. Ctrl+Z desfaz.
 - **Áudio separado e vídeo agora se cortam separados.** Depois de **Separar áudio**, mexer num não corta mais o outro:
   - **No áudio:** com o mouse em cima da faixa **Áudio**, o **Ctrl+B** (e o Ctrl+D e o Ctrl+K) corta só o áudio, mesmo sem nada escolhido; o **Ctrl+Q**/**Ctrl+P** (e o Q/W) apagam antes ou depois só no áudio. Antes, sem nada escolhido (ou depois do primeiro corte, com o mouse no outro pedaço), o vídeo era cortado junto, e o Ctrl+Q/Ctrl+P apagava do vídeo.
   - **No vídeo:** apagar um pedaço do vídeo (Delete), apagar antes/depois, aparar pelas pontas, fechar um buraco, congelar um quadro, colar ou mudar a velocidade não cortam nem empurram mais o áudio separado: ele fica inteiro e no lugar, como a Música. O Ctrl+B sem nada escolhido, fora da faixa Áudio, corta todas as faixas menos o áudio separado.
