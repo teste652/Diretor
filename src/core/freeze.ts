@@ -26,7 +26,12 @@ export function freezeTarget(p: Project, at: number, clipId?: string): VideoClip
     const c = p.clips.find((x) => x.id === clipId);
     return c?.kind === 'video' && (covers(c) || endsAt(c)) ? c : undefined;
   }
-  const vids = p.clips.filter((c): c is VideoClip => c.kind === 'video' && !hidden.has(c.trackId));
+  // Na ordem de desenho: a linha de cima por último (é a que aparece).
+  const vids = p.clips
+    .filter((c): c is VideoClip => c.kind === 'video' && !hidden.has(c.trackId))
+    .map((c, i) => ({ c, i }))
+    .sort((x, y) => (x.c.row ?? 0) - (y.c.row ?? 0) || x.i - y.i)
+    .map((x) => x.c);
   for (let i = vids.length - 1; i >= 0; i--) if (covers(vids[i])) return vids[i];
   for (let i = vids.length - 1; i >= 0; i--) if (endsAt(vids[i])) return vids[i];
   return undefined;

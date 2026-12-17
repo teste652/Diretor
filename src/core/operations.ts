@@ -28,6 +28,9 @@ import {
   GAIN_MIN_DB,
   newId,
   isMediaClip,
+  isVideoRow,
+  VIDEO_ROW_MAX,
+  videoRow,
   trackForKind,
   type ColorCurves,
   type LutItem,
@@ -212,6 +215,8 @@ export type ClipChanges = {
   fit?: ImageFit;
   /** Vídeo: na frente das imagens e formas (false volta para trás delas). */
   front?: boolean;
+  /** Vídeo: a linha na faixa Vídeo (0 = a de baixo, a principal; cada linha acima fica por cima na imagem). */
+  row?: number;
   /** Efeito de vídeo: troca o modelo, a semente ou os letreiros da câmera (camera null tira os que foram mudados). */
   effect?: { preset?: string; seed?: number; camera?: Partial<CameraFields> | null };
   /** Vídeo e música: o efeito de som do pedaço (eco, robô...); sem preset muda só a força; null tira. */
@@ -427,6 +432,8 @@ export type NewClipSpec = {
   fit?: ImageFit;
   /** Vídeo: na frente das imagens e formas. */
   front?: boolean;
+  /** Vídeo: a linha na faixa Vídeo (sem ela, 0 = a de baixo; 1 = por cima da de baixo, 2 = por cima da 1...). */
+  row?: number;
   /** Efeito de vídeo (kind "effect"): o modelo e, na câmera, os letreiros. */
   effect?: Partial<EffectSpec>;
 };
@@ -668,10 +675,10 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'behind', 'textFx', 'effect', 'soundFx'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'behind', 'textFx', 'effect'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'more'];
 const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
@@ -1057,8 +1064,12 @@ function validateMatte(p: Project, c: { id?: string; kind: ClipKind }, v: unknow
 }
 
 /** threeD, parentId e solid de um clipe novo ou mudado (`c` é o clipe; num clipe novo, o tipo e o id dele). */
-/** O encaixe da imagem (fit) e o vídeo na frente das imagens (front). */
-function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+/** O encaixe da imagem (fit), o vídeo na frente das imagens (front) e a linha do vídeo na faixa Vídeo (row). */
+function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown; row?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+  if (f.row !== undefined) {
+    if (kind !== 'video') push('invalid_param', 'row vale só para vídeo (a linha na faixa Vídeo, para pôr um vídeo por cima de outro).');
+    else if (!isVideoRow(f.row)) push('invalid_param', `row deve ser um inteiro de 0 a ${VIDEO_ROW_MAX} (0 = a linha de baixo; cada linha acima fica por cima).`);
+  }
   if (f.fit !== undefined) {
     if (kind !== 'image') push('invalid_param', 'fit vale só para imagem.');
     else if (!IMAGE_FITS.includes(f.fit as ImageFit)) push('invalid_param', `fit: ${IMAGE_FITS.join(', ')} (fill = preenche o quadro todo, fit = inteira dentro do quadro, original = no tamanho do arquivo).`);
@@ -1313,7 +1324,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       const lim = trimLimits(p, c, o.edge);
       if (o.delta < lim.min - EPS || o.delta > lim.max + EPS)
         push('out_of_range', `Para aparar ${o.edge === 'start' ? 'o início' : 'o fim'}, delta vai de ${lim.min.toFixed(3)} a ${lim.max.toFixed(3)}s.`);
-      if (!e.length && o.ripple !== false && c.kind === 'video') {
+      if (!e.length && o.ripple !== false && c.kind === 'video' && !videoRow(c)) {
         const locked = lockedTrackError(p, trimRipple(p, c, o.edge, o.delta));
         if (locked) push('locked', locked);
       }
@@ -2050,7 +2061,8 @@ function speedRippleOps(p: Project, o: Extract<Op, { op: 'updateClip' }>): Op[] 
   const s = o.set;
   if (o.ripple === false || s.speed === undefined || s.start !== undefined || s.duration !== undefined || !isNum(s.speed)) return [];
   const c = findClip(p, o.clipId);
-  if (c?.kind !== 'video' || isFrozen(c)) return [];
+  // Um vídeo numa linha de cima é uma camada: mudar a velocidade não empurra o resto.
+  if (c?.kind !== 'video' || isFrozen(c) || videoRow(c)) return [];
   return speedRipple(p, c, Math.max(MIN_DURATION, speedDuration(c, normalizeSpeed(s.speed))));
 }
 
@@ -2229,7 +2241,8 @@ export function expandOp(p: Project, o: Op): Op[] {
   }
   if (o.op === 'trimClip') {
     const c = findClip(p, o.clipId)!;
-    if (o.ripple === false || c.kind !== 'video') return [{ ...o, ripple: false }];
+    // Um vídeo numa linha de cima (por cima de outro) é uma camada: aparar não empurra nada.
+    if (o.ripple === false || c.kind !== 'video' || videoRow(c)) return [{ ...o, ripple: false }];
     // Vídeo: aparar vale como apagar (ou abrir) o pedaço em todas as faixas; o ripple sai do mesmo planejador.
     return [{ ...o, ripple: false }, ...trimRipple(p, c, o.edge, o.delta)];
   }
@@ -2645,7 +2658,10 @@ function applyPrimitive(p: Project, o: Op): void {
           fadeOut: 0,
           ...(sp !== 1 ? { speed: sp } : {}),
         };
-        clip = s.kind === 'video' ? ({ ...mc, kind: 'video', ...l3d, ...(s.front ? { front: true } : {}) } satisfies VideoClip) : ({ ...mc, kind: 'audio' } satisfies AudioClip);
+        clip =
+          s.kind === 'video'
+            ? ({ ...mc, kind: 'video', ...l3d, ...(s.front ? { front: true } : {}), ...(s.row ? { row: s.row } : {}) } satisfies VideoClip)
+            : ({ ...mc, kind: 'audio' } satisfies AudioClip);
       } else if (s.kind === 'title') {
         clip = {
           ...base,
@@ -2715,6 +2731,10 @@ function applyPrimitive(p: Project, o: Op): void {
       if (c.kind === 'image' && s.fit !== undefined) {
         if (s.fit === 'original') delete c.fit;
         else c.fit = s.fit;
+      }
+      if (c.kind === 'video' && s.row !== undefined) {
+        if (s.row) c.row = s.row;
+        else delete c.row;
       }
       if (c.kind === 'video' && s.front !== undefined) {
         if (s.front) c.front = true;

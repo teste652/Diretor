@@ -1,5 +1,6 @@
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { type Clip, type Project, type Track, type MediaClip, type MediaItem, type TimelineTag, type VideoClip, MIN_TAG_LENGTH, clipLabel, in3D, isMediaClip, isProjectFps, isSoundTrack, newId, projectDuration } from '../core/model';
+import { type Clip, type Project, type Track, type MediaClip, type MediaItem, type TimelineTag, type VideoClip, MIN_TAG_LENGTH, VIDEO_ROW_MAX, clipLabel, in3D, isMediaClip, isProjectFps, isSoundTrack, newId, projectDuration, videoRow } from '../core/model';
+import { plannedMove, plannedMoveOps, videoRowCount } from '../core/videoRows';
 import { tagHex, tagSpan, tagsByClip } from '../core/tags';
 import { barGain, mixTrackOf, soundOff } from '../core/audio/plan';
 import { splitCaptionText, tallCaptionY } from '../core/captions';
@@ -29,14 +30,13 @@ import {
   withOut,
   zoomBounds,
   groupMoveDelta,
-  groupMoveOps,
   pastClickSlop,
   videoGaps,
 } from './timelineLogic';
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
 import { chooseProjectFps } from './projectFps';
-import { canDetachAudio, copySelection, cutSelection, detachAudio, freezeAtPlayhead, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard } from './editActions';
+import { canDetachAudio, copySelection, cutSelection, detachAudio, freezeAtPlayhead, moveVideoRow, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard } from './editActions';
 import { shortcutsCard } from './shortcuts';
 import { TitleGallery, titleGallery } from './TitleGallery';
 import { BackgroundGallery, backgroundGallery } from './BackgroundGallery';
@@ -65,7 +65,8 @@ import { addTimeTag, deleteSelectedTag, findTag, markWithTag, seekToTag, selectT
 type DragState = (
   /** `moved`: o ponteiro já passou da folga do clique (CLICK_SLOP_PX); antes disso, soltar é um clique que move a agulha. */
   /** `group`: os clipes que andam juntos ao mover (o clicado e, numa escolha de vários, os outros fora de faixa travada). */
-  | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; dt: number; moved: boolean; group: readonly string[] }
+  /** `y0` e `drow`: no vídeo, arrastar para cima ou para baixo troca de linha (drow linhas para cima). */
+  | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; y0: number; dt: number; drow: number; video: boolean; moved: boolean; group: readonly string[] }
   | { kind: 'kf'; clipId: string; t: number; x0: number; dt: number; moved: boolean }
   | { kind: 'seek'; x0: number }
   | { kind: 'scrub' }
@@ -448,11 +449,11 @@ export function Timeline() {
     groupMoveDelta(view, new Set(group), dt, playback.get().time, 8 / pps, free);
 
   // Arrastando até a borda, a linha do tempo rola sozinha; o arrasto se refaz com o último ponto do ponteiro.
-  const dragPtr = useRef<{ clientX: number; altKey: boolean } | null>(null);
-  const dragMove = useRef<((clientX: number, altKey: boolean) => void) | null>(null);
+  const dragPtr = useRef<{ clientX: number; clientY: number; altKey: boolean } | null>(null);
+  const dragMove = useRef<((clientX: number, altKey: boolean, clientY: number) => void) | null>(null);
   const edgeScroller = useRef(createEdgeScroller(
     () => scrollRef.current,
-    () => dragPtr.current && dragMove.current?.(dragPtr.current.clientX, dragPtr.current.altKey),
+    () => dragPtr.current && dragMove.current?.(dragPtr.current.clientX, dragPtr.current.altKey, dragPtr.current.clientY),
   )).current;
   useEffect(() => {
     if (!drag) {
@@ -460,7 +461,7 @@ export function Timeline() {
       dragPtr.current = null;
       return;
     }
-    const apply = (clientX: number, altKey: boolean) => {
+    const apply = (clientX: number, altKey: boolean, clientY: number) => {
       if (drag.kind === 'seek') return;
       if (drag.kind === 'scrub') return playback.seek(snap(timeAt(clientX)));
       if (drag.kind === 'mark') {
@@ -475,16 +476,20 @@ export function Timeline() {
         return;
       }
       const dx = contentX(clientX) - drag.x0;
+      // Vídeo: para cima ou para baixo troca de linha (uma linha a cada altura de linha que o ponteiro anda).
+      const dy = drag.kind === 'move' && drag.video ? clientY - drag.y0 : 0;
       // Até passar da folga do clique nada anda: um clique com a mão tremendo um pouco não apara nem move.
-      const moved = pastClickSlop(drag.moved, dx);
+      const moved = pastClickSlop(drag.moved, Math.abs(dx) >= Math.abs(dy) ? dx : dy);
       const dt = !moved ? 0 : drag.kind === 'move' ? magnet(drag.group, snap(dx / pps), altKey) : snap(dx / pps);
-      if (dt !== drag.dt || moved !== drag.moved) setDrag({ ...drag, dt, moved } as DragState);
+      const drow = moved && dy ? -Math.round(dy / VIDEO_LANE_H) : 0;
+      const rowMoved = drag.kind === 'move' && drow !== drag.drow;
+      if (dt !== drag.dt || moved !== drag.moved || rowMoved) setDrag({ ...drag, dt, moved, ...(drag.kind === 'move' ? { drow } : {}) } as DragState);
     };
     dragMove.current = apply;
     const move = (e: PointerEvent) => {
       if (e.pointerId !== drag.pointerId) return;
-      dragPtr.current = { clientX: e.clientX, altKey: e.altKey };
-      apply(e.clientX, e.altKey);
+      dragPtr.current = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey };
+      apply(e.clientX, e.altKey, e.clientY);
       if (drag.kind !== 'seek') edgeScroller.update(e.clientX);
     };
     const up = (e: PointerEvent) => {
@@ -519,7 +524,7 @@ export function Timeline() {
       const dx = contentX(e.clientX) - drag.x0;
       // Um clique (sem arrastar) em qualquer ponto de um clipe, inclusive nas bordas de aparar, leva a agulha para lá.
       // No losango, a agulha já foi para o tempo do ponto ao apertar.
-      const moved = pastClickSlop(drag.kind !== 'seek' && drag.moved, dx);
+      const moved = pastClickSlop(drag.kind !== 'seek' && drag.moved, drag.kind === 'move' && drag.drow ? Infinity : dx);
       if (!moved) {
         if (drag.kind === 'kf') return;
         // Um clique (sem arrastar) num clipe de uma escolha de vários fica só com ele, como nos outros editores.
@@ -528,14 +533,22 @@ export function Timeline() {
       }
       if (drag.kind === 'seek') return;
       const dt = drag.kind === 'move' ? magnet(drag.group, snap(dx / pps), e.altKey) : snap(dx / pps);
-      if (!dt) return;
+      const drow = drag.kind === 'move' ? drag.drow : 0;
+      if (!dt && !drow) return;
       const c = view.clips.find((x) => x.id === drag.clipId);
       if (!c) return;
       if (drag.kind === 'move') {
-        const ops = groupMoveOps(view, new Set(drag.group), dt);
-        if (!run(ops, ops.length > 1 ? `Mover ${ops.length} clipes` : 'Mover clipe')) return;
+        // Vídeo solto em cima de outro vai para a primeira linha livre acima (fica por cima); arrastado para cima ou para
+        // baixo, troca de linha.
+        const plan = plannedMove(view, new Set(drag.group), dt, drow);
+        const ops = plannedMoveOps(view, plan);
+        if (!ops.length) return;
+        const rowChanged = ops.some((o) => o.op === 'updateClip' && o.set.row !== undefined);
+        if (!run(ops, ops.length > 1 ? `Mover ${ops.length} clipes` : rowChanged ? 'Mudar o vídeo de linha' : 'Mover clipe')) return;
         const left = session.selection.clipIds.length - drag.group.length;
         if (drag.group.length > 1 && left > 0) showToast(left === 1 ? 'Um clipe está numa faixa travada e ficou no lugar.' : `${left} clipes estão em faixas travadas e ficaram no lugar.`);
+        else if (c.kind === 'video' && !drow && (plan.get(c.id)?.row ?? 0) > videoRow(c))
+          showToast('O vídeo subiu para a linha de cima: ele aparece por cima do outro.');
       }
       if (drag.kind === 'trimL' || drag.kind === 'trimR') {
         // Limitado ao arquivo e à duração mínima. Entrada fica no começo, saída no
@@ -586,6 +599,11 @@ export function Timeline() {
   const moved = drag?.kind === 'move' ? drag : null;
   const movingGroup = moved?.group;
   const moving = useMemo(() => new Set(movingGroup ?? []), [movingGroup]);
+  // Vídeo arrastado: a linha em que ele vai cair (a pedida pelo arrasto ou, ocupada, a primeira livre acima).
+  const movingDt = moved?.moved && moved.video ? moved.dt : 0;
+  const movingDrow = moved?.moved && moved.video ? moved.drow : 0;
+  const movingVideo = !!moved?.moved && moved.video;
+  const movePlan = useMemo(() => (movingVideo ? plannedMove(view, moving, movingDt, movingDrow) : null), [view, moving, movingVideo, movingDt, movingDrow]);
   const geom = (c: Clip) => {
     const start = moved && moving.has(c.id) ? Math.max(0, c.start + moved.dt) : c.start;
     return { left: start * pps, width: Math.max(4, c.duration * pps) };
@@ -616,7 +634,9 @@ export function Timeline() {
     const chosen = new Set(sel);
     const group = inGroup ? v.clips.filter((x) => chosen.has(x.id) && !locked.has(x.trackId)).map((x) => x.id) : [clipId];
     // Numa faixa travada o clipe não sai do lugar, mas o clique (até na borda) ainda leva a agulha.
-    if (!locked.has(c.trackId)) setDrag({ kind, clipId, x0, dt: 0, moved: false, group, pointerId: e.pointerId });
+    const inDrag = new Set(group);
+    const video = kind === 'move' && v.clips.some((x) => x.kind === 'video' && inDrag.has(x.id));
+    if (!locked.has(c.trackId)) setDrag({ kind, clipId, x0, y0: e.clientY, dt: 0, drow: 0, video, moved: false, group, pointerId: e.pointerId });
     else setDrag({ kind: 'seek', x0, pointerId: e.pointerId });
   }, []);
   const onKfDown = useCallback((clipId: string, t: number, prop: string, keyframeId: string, e: React.PointerEvent) => {
@@ -674,9 +694,18 @@ export function Timeline() {
   const LANES = lanesFor(drawn);
   const laneRows = new Map<string, ReturnType<typeof clipRows>>();
   for (const l of LANES) if (STACKED.includes(l.kind)) laneRows.set(l.label, clipRows(drawn.clips.filter((c) => c.trackId === trackOf(l.kind)?.id)));
+  // Faixa Vídeo: uma linha por camada de vídeo (vídeo por cima de vídeo), a de baixo é a 0 e as de cima ficam em cima.
+  // No arrasto, a linha de cada vídeo é onde ele vai cair (e a faixa já cresce se ele for para uma linha nova).
+  const videoRowsOf = new Map<string, number>();
+  for (const c of drawn.clips) if (c.kind === 'video') videoRowsOf.set(c.id, movePlan?.get(c.id)?.row ?? videoRow(c));
+  let videoRows = videoRowCount(drawn.clips);
+  for (const r of videoRowsOf.values()) if (r + 1 > videoRows) videoRows = Math.min(VIDEO_ROW_MAX + 1, r + 1);
+  /** Distância do alto da faixa Vídeo até a linha `row`. */
+  const videoRowTop = (row: number) => (videoRows - 1 - row) * VIDEO_LANE_H;
   const rowH = (l: Lane) => (isSoundTrack(l.kind) ? SOUND_ROW_H : ROW_H);
-  const laneH = (l: Lane) => (l.kind === 'video' ? VIDEO_LANE_H : isSoundTrack(l.kind) ? SOUND_LANE_H : 48) + ((laneRows.get(l.label)?.count ?? 1) - 1) * rowH(l);
-  const rowTop = (l: Lane, clipId: string) => (laneRows.get(l.label)?.rows.get(clipId) ?? 0) * rowH(l);
+  const laneH = (l: Lane) =>
+    l.kind === 'video' ? VIDEO_LANE_H * videoRows : (isSoundTrack(l.kind) ? SOUND_LANE_H : 48) + ((laneRows.get(l.label)?.count ?? 1) - 1) * rowH(l);
+  const rowTop = (l: Lane, clipId: string) => (l.kind === 'video' ? videoRowTop(videoRowsOf.get(clipId) ?? 0) : (laneRows.get(l.label)?.rows.get(clipId) ?? 0) * rowH(l));
   const gaps = useMemo(() => (drag ? [] : videoGaps(view)), [view, drag]);
   const aiFlash = useMemo(() => {
     const a = s.lastAiChange;
@@ -936,7 +965,7 @@ export function Timeline() {
                       <button
                         key={`gap-${a}`}
                         className="gap-mark"
-                        style={{ left: a * pps, width: Math.max(6, (b - a) * pps) }}
+                        style={{ left: a * pps, width: Math.max(6, (b - a) * pps), marginTop: videoRowTop(0) }}
                         title={`Buraco de ${(b - a).toFixed(2).replace('.', ',')} s: fica preto no vídeo. Clique para fechar (o que vem depois anda para trás).`}
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={() => run([{ op: 'removeRanges', ranges: [[a, b]] }], 'Fechar buraco')}
@@ -1004,7 +1033,7 @@ export function Timeline() {
                       <div
                         key={`seam-${seam.i}`}
                         className="seam-chip"
-                        style={{ left: seam.at * pps }}
+                        style={{ left: seam.at * pps, marginTop: videoRowTop(0) }}
                         title={`Corte do rascunho: ${fmtRemoved(seam.removed)}. Clique para ver o corte.`}
                         // A agulha vai 1 s antes da emenda, para tocar passando pelo corte. A emenda é um tempo do
                         // rascunho: no "Antes", a prévia volta primeiro para o "Depois".
@@ -1017,7 +1046,7 @@ export function Timeline() {
                         {fmtRemoved(seam.removed)}
                       </div>
                     ))}
-                  {l.kind === 'video' && <SeamMarks project={drawn} pps={pps} t0={t0} t1={t1} draftIds={draft.clipIds} />}
+                  {l.kind === 'video' && <SeamMarks project={drawn} pps={pps} t0={t0} t1={t1} draftIds={draft.clipIds} topOf={(id) => rowTop(l, id)} />}
                 </div>
               );
             })}
@@ -1073,7 +1102,7 @@ export function Timeline() {
  * As emendas da faixa Vídeo: a transição de cada uma (uma barrinha sobre o corte, do tamanho dela) ou, sem
  * transição, um "+" pequeno para escolher uma. Clicar seleciona a emenda e o painel mostra a transição.
  */
-function SeamMarks({ project, pps, t0, t1, draftIds }: { project: Project; pps: number; t0: number; t1: number; draftIds: ReadonlySet<string> }) {
+function SeamMarks({ project, pps, t0, t1, draftIds, topOf }: { project: Project; pps: number; t0: number; t1: number; draftIds: ReadonlySet<string>; topOf: (clipId: string) => number }) {
   const sel = useSeamSelection();
   const spans = new Map(transitionSpans(project).map((sp) => [sp.a.id, sp]));
   const pick = (aId: string, e: React.PointerEvent) => {
@@ -1092,7 +1121,7 @@ function SeamMarks({ project, pps, t0, t1, draftIds }: { project: Project; pps: 
               <div
                 key={`add-${a.id}`}
                 className={`seam-add ${sel === a.id ? 'sel' : ''}`}
-                style={{ left: at * pps }}
+                style={{ left: at * pps, marginTop: topOf(a.id) }}
                 title="Pôr uma transição nesta emenda"
                 onPointerDown={(e) => pick(a.id, e)}
                 data-testid="seam-add"
@@ -1106,7 +1135,7 @@ function SeamMarks({ project, pps, t0, t1, draftIds }: { project: Project; pps: 
             <div
               key={`tr-${a.id}`}
               className={`tr-bar ${sel === a.id ? 'sel' : ''} ${hold ? 'hold' : ''} ${draftIds.has(a.id) ? 'draft' : ''}`}
-              style={{ left: sp.t0 * pps, width: Math.max(12, sp.duration * pps) }}
+              style={{ left: sp.t0 * pps, width: Math.max(12, sp.duration * pps), marginTop: topOf(a.id) }}
               title={`Transição: ${label}${hold ? '. Falta sobra no vídeo: um quadro fica parado durante parte dela.' : ''} Clique para editar.`}
               onPointerDown={(e) => pick(a.id, e)}
               data-testid="transition-bar"
@@ -1512,6 +1541,8 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
           () => setVideosFront(c.id, !c.front),
           'clip-menu-front',
         )}
+      {c.kind === 'video' && item('Pôr por cima (linha de cima)', '', () => moveVideoRow(c.id, 1), 'clip-menu-row-up', videoRow(c) >= VIDEO_ROW_MAX)}
+      {c.kind === 'video' && videoRow(c) > 0 && item('Descer uma linha', '', () => moveVideoRow(c.id, -1), 'clip-menu-row-down')}
       {canDetachAudio(c) && item('Separar áudio', '', () => detachAudio(c.id), 'clip-menu-detach')}
       {hasSound(session.view, c) && item(c.soundFx ? 'Trocar o efeito de som…' : 'Efeito de som…', '', () => soundFxGallery.set(true), 'clip-menu-soundfx')}
       {Object.values(c.props).some((ap) => ap.keyframes.length) && item('Ver os pontos de animação', 'Alt+K', () => kfArea.set(true), 'clip-menu-keys')}

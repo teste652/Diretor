@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Vídeo por cima de vídeo.** A faixa **Vídeo** agora tem linhas: solte um vídeo em cima de outro e ele sobe para a linha de cima (a faixa cresce); a linha mais alta aparece por cima na imagem. Arraste o vídeo para cima ou para baixo para trocar de linha, ou use o botão direito (**Pôr por cima** / **Descer uma linha**). Na prévia da mídia, **Por cima, na agulha** põe o vídeo (ou o pedaço marcado) começando na agulha, numa linha de cima.
+  - **Aparecer aos poucos:** a Opacidade e o **Animar › Aparecer** valem no vídeo de cima, então ele surge transparente por cima do de baixo.
+  - **O de baixo continua sendo o principal:** aparar ou acelerar um vídeo de uma linha de cima não empurra nada, e apagar só tira ele. Transições ficam entre vídeos seguidos da mesma linha.
+  - **Pelo Claude:** `row` no `addClip` e no `updateClip` do vídeo (0 = a de baixo; 1, 2... por cima).
 - **Baixar vídeos longos (ex.: 11 h) sem perder o download no fim.** O vídeo e o áudio do YouTube vêm separados e o Diretor junta os dois no fim: para isso o disco precisa ter livre o dobro do tamanho do vídeo. Quando o espaço acabava nessa hora, aparecia só “Não consegui baixar” (sem dizer por quê) e tudo o que já tinha sido baixado era apagado. Agora:
   - **Antes de começar**, o Diretor confere o espaço e, se não couber, para na hora dizendo quanto precisa (“precisa de uns 41 GB livres e só há 25 GB”).
   - **Se o disco encher no meio ou no fim**, a mensagem diz isso e quanto liberar, e **o que já foi baixado fica guardado**: “Tentar de novo” continua de onde parou, sem baixar tudo de novo (escolhendo outra qualidade, ou tirando o vídeo da lista, os pedaços guardados são apagados).

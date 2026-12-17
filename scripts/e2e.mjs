@@ -7843,6 +7843,97 @@ dropIfOk(pedacos, pedOk);
   }, antes);
 }
 
+// ---------- Vídeo por cima de vídeo: linhas na faixa Vídeo (soltar em cima sobe uma linha), menu e "Por cima, na agulha" ----------
+{
+  const antes = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath }));
+  const blueMp4 = join(out, 'linhas azul.mp4');
+  const greenMp4 = join(out, 'linhas verde.mp4');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x1030e0:s=640x360:r=30:d=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', blueMp4]);
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x10c020:s=640x360:r=30:d=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', greenMp4]);
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.settings = { width: 640, height: 360, fps: 30 };
+    d.session.load(p, null);
+    d.playback.seek(0);
+    d.pages.set('editar');
+  });
+  await ev((f) => window.__diretor.importPaths(f), [blueMp4, greenMp4]);
+  const vids = () => ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').map((c) => ({ id: c.id, start: c.start, duration: c.duration, row: c.row ?? 0 })));
+  const [blue, green] = await vids();
+  const centerRgb = () =>
+    ev(() => {
+      const cv = document.querySelector('[data-testid=preview-canvas]');
+      const o = document.createElement('canvas');
+      o.width = cv.width;
+      o.height = cv.height;
+      const g = o.getContext('2d');
+      g.drawImage(cv, 0, 0);
+      const d = g.getImageData(Math.floor(cv.width / 2), Math.floor(cv.height / 2), 1, 1).data;
+      return [d[0], d[1], d[2]];
+    });
+  const isGreen = ([r, g, b]) => g > 140 && r < 90 && b < 90;
+  const isBlue = ([r, g, b]) => b > 150 && r < 90;
+  // Arrastar o verde (colado depois do azul) 1,5 s para trás: ele cai em cima do azul e sobe para a linha de cima.
+  const greenEl = page.locator(`[data-clip="${green.id}"]`);
+  await greenEl.scrollIntoViewIfNeeded().catch(() => undefined);
+  const gb = await greenEl.boundingBox();
+  const pps = gb.width / green.duration;
+  await page.mouse.move(gb.x + gb.width / 2, gb.y + gb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(gb.x + gb.width / 2 - 0.75 * pps, gb.y + gb.height / 2, { steps: 4 });
+  await page.mouse.move(gb.x + gb.width / 2 - 1.5 * pps, gb.y + gb.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const [, greenUp] = await vids();
+  await ev(() => window.__diretor.playback.seek(2));
+  await settled();
+  const pxTop = await centerRgb();
+  const laneH = await ev(() => Math.round(document.querySelector('.lane[data-lane=video]').getBoundingClientRect().height));
+  await shot('video-por-cima-1-linha-de-cima');
+  check(
+    'vídeo solto em cima de outro sobe para a linha de cima, a faixa Vídeo ganha uma linha e ele aparece por cima na prévia',
+    greenUp.row === 1 && Math.abs(greenUp.start - 1.5) < 0.1 && laneH >= 2 * 58 - 1 && isGreen(pxTop),
+    JSON.stringify({ greenUp, laneH, pxTop }),
+  );
+
+  // Botão direito no azul: "Pôr por cima" leva ele para a primeira linha livre acima (a 2, o verde ocupa a 1 ali).
+  const blueEl = page.locator(`[data-clip="${blue.id}"]`);
+  await blueEl.scrollIntoViewIfNeeded().catch(() => undefined);
+  const bb = await blueEl.boundingBox();
+  await blueEl.click({ button: 'right', position: { x: Math.round(bb.width / 3), y: Math.round(bb.height / 2) } });
+  await page.getByTestId('clip-menu-row-up').click();
+  await settled();
+  const blueUp = (await vids()).find((c) => c.id === blue.id);
+  const pxBlue = await centerRgb();
+  const undoLabel = await ev(() => window.__diretor.session.past.at(-1)?.label);
+  check(
+    'botão direito › Pôr por cima: o vídeo vai para a linha livre de cima e passa a aparecer por cima (um passo de desfazer)',
+    blueUp.row === 2 && isBlue(pxBlue) && undoLabel === 'Pôr o vídeo por cima',
+    JSON.stringify({ blueUp, pxBlue, undoLabel }),
+  );
+  await ev(() => window.__diretor.session.undo());
+
+  // Prévia da mídia: "Por cima, na agulha" põe o vídeo começando na agulha, numa linha de cima.
+  await ev(() => window.__diretor.playback.seek(0.5));
+  await page.getByTestId('tab-media').click();
+  await page.locator('[data-testid=media-video]').first().locator('.media-preview-button').click();
+  await page.getByTestId('source-add-on-top').click();
+  await page.waitForFunction(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').length === 3, null, { timeout: 5000 }).catch(() => undefined);
+  const added = (await vids()).find((c) => c.id !== blue.id && c.id !== green.id);
+  check(
+    'prévia da mídia › Por cima, na agulha: o vídeo entra na agulha, por cima do que está embaixo',
+    !!added && Math.abs(added.start - 0.5) < 0.01 && added.row >= 1,
+    JSON.stringify({ added }),
+  );
+
+  await ev(({ project, path }) => {
+    window.__diretor.session.load(project, path);
+    window.__diretor.session.dirty = false;
+  }, antes);
+}
+
 // ---------- Etiquetas na linha do tempo: marcar (M, botão, botão direito), faixa Etiquetas, nome e cor, pedido citando ----------
 // O Bruno marca pedaços da linha do tempo, ou clipes, com uma etiqueta colorida e numerada, para citar nos pedidos à IA.
 {

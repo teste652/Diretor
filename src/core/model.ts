@@ -229,6 +229,12 @@ export interface VideoClip extends MediaClipBase, Layer3DFields {
    */
   front?: boolean;
   /**
+   * Linha na faixa Vídeo (vídeo por cima de vídeo): sem o campo, a linha de baixo (a principal, a do ripple); cada
+   * linha acima é desenhada POR CIMA das de baixo. Um vídeo numa linha de cima não empurra nada ao aparar ou mudar a
+   * velocidade (é uma camada, como um texto).
+   */
+  row?: number;
+  /**
    * O som foi separado (Separar áudio): ele virou um clipe de áudio na faixa Áudio, que se edita sozinho, e este
    * vídeo ficou mudo. Ligar o som do vídeo de novo tira a marca.
    */
@@ -246,6 +252,13 @@ export interface AudioClip extends MediaClipBase {
 /** Clipe que toca um arquivo (tem `in`, som e volume). */
 export type MediaClip = VideoClip | AudioClip;
 export const isMediaClip = (c: Clip): c is MediaClip => c.kind === 'video' || c.kind === 'audio';
+
+/** Linhas da faixa Vídeo, além da de baixo (a 0): até 9 vídeos um em cima do outro. */
+export const VIDEO_ROW_MAX = 8;
+/** A linha do vídeo na faixa Vídeo (0 = a de baixo, a principal); outros clipes, 0. */
+export const videoRow = (c: Clip): number => (c.kind === 'video' ? (c.row ?? 0) : 0);
+/** Número de linha válido para a faixa Vídeo (inteiro de 0 a VIDEO_ROW_MAX). */
+export const isVideoRow = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= VIDEO_ROW_MAX;
 
 export interface TitleClip extends ClipBase, Layer3DFields {
   kind: 'title';
@@ -1030,6 +1043,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(tr ? { transitionOut: tr } : {}),
       ...(c.freeze === true ? { freeze: true } : {}),
       ...(c.front === true ? { front: true } : {}),
+      ...(isVideoRow(c.row) && c.row > 0 ? { row: c.row } : {}),
       ...(c.detachedAudio === true && c.freeze !== true ? { detachedAudio: true } : {}),
       ...l3d,
     } satisfies VideoClip;
