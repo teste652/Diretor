@@ -63,6 +63,15 @@
 .media-card .btn.media-remove-button:focus-visible { opacity: 1; }
 .media-card .btn.media-remove-button:hover { background: rgb(120 24 32 / 92%); border-color: #ff8a8a; }
 .media-card .btn.media-remove-button svg { width: 16px; height: 16px; }
+/* Arquivo que acabou de entrar na Mídia: a lista rola até ele e ele brilha por um instante. */
+.media-card.just-added {
+  border-color: var(--accent);
+  animation: media-just-added 2.4s ease-out both;
+}
+@keyframes media-just-added {
+  0%, 55% { box-shadow: 0 0 0 2px var(--accent), 0 0 18px 2px rgba(169, 216, 255, 0.45); }
+  100% { box-shadow: 0 0 0 0 rgba(169, 216, 255, 0); }
+}
 
 .stage.showing-source > :not(.source-preview) { visibility: hidden; }
 .preview .transport[hidden] { display: none; }
