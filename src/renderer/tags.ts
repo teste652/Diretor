@@ -1,17 +1,13 @@
-// Etiquetas na linha do tempo (a parte da tela): marcar (M ou o botão Etiqueta), a etiqueta escolhida, o menu dela e
-// levar a etiqueta para o pedido no chat. O modelo e as operações estão em src/core/tags.ts e src/core/operations.ts.
+// Etiquetas (a parte da tela): marcar o quadro da agulha (M ou o botão Etiqueta), a etiqueta escolhida, o menu dela
+// e levar a etiqueta para o pedido no chat. O modelo e as operações estão em src/core/tags.ts e src/core/operations.ts.
 
 import { useSyncExternalStore } from 'react';
-import { MIN_TAG_LENGTH, type TagColor, type TimelineTag, projectDuration } from '../core/model';
+import { type TagColor, type TimelineTag } from '../core/model';
 import { mapPlayhead } from '../core/pieces';
-import { tagLabel, tagSpan } from '../core/tags';
+import { tagLabel, tagTime } from '../core/tags';
 import { snapToFrame } from '../core/time';
-import { marks, playback, playStretch, session, setCompare } from './store';
-import { markedRange } from './timelineLogic';
+import { playback, session, setCompare } from './store';
 import { run, showToast } from './ui';
-
-/** Quanto dura a etiqueta posta na agulha, sem clipe escolhido nem pedaço marcado (s). */
-const AT_PLAYHEAD = 2;
 
 function makeStore<T>(initial: T) {
   let value = initial;
@@ -65,14 +61,7 @@ export function selectTag(id: string | null): void {
   tagSelection.set(id);
 }
 
-/** Grava uma etiqueta de tempo nova (tempos da tela) e a escolhe. */
-export function addTimeTag(start: number, end: number): boolean {
-  const a = Math.max(0, toProjectTime(Math.min(start, end)));
-  const b = Math.max(a + MIN_TAG_LENGTH, toProjectTime(Math.max(start, end)));
-  return addTag({ start: a, end: b });
-}
-
-function addTag(spec: { start?: number; end?: number; clipIds?: string[] }): boolean {
+function addTag(spec: { at: number; clipId?: string }): boolean {
   const before = new Set((session.project.tags ?? []).map((t) => t.id));
   if (!run([{ op: 'addTag', tag: spec }], 'Marcar com etiqueta')) return false;
   const made = session.project.tags?.find((t) => !before.has(t.id));
@@ -84,43 +73,36 @@ function addTag(spec: { start?: number; end?: number; clipIds?: string[] }): boo
 }
 
 /**
- * M e o botão Etiqueta: marca o pedaço marcado na régua (I e O, ou Shift+arrastar), senão os clipes escolhidos,
- * senão 2 s a partir da agulha (as pontas se arrastam depois, na faixa Etiquetas).
+ * M e o botão Etiqueta: uma setinha no quadro da agulha. Com um clipe escolhido que passa pela agulha, ela fica presa
+ * nele (anda junto com ele); senão, na régua (a linha do tempo inteira). Pelo botão direito num clipe (`on`), fica
+ * nesse clipe, no ponto do clique.
  */
-export function markWithTag(from: 'any' | 'clip' = 'any'): void {
+export function markWithTag(on?: { clipId: string; time: number }): void {
   setCompare(false);
   const view = session.view;
-  // Pelo botão direito num clipe, a etiqueta vai no clipe (mesmo com um pedaço marcado na régua).
-  const range = from === 'clip' ? null : markedRange(marks.get());
-  if (range) {
-    if (addTimeTag(range[0], range[1])) marks.set({ in: null, out: null });
-    return;
-  }
-  const ids = session.selection.clipIds.filter((id) => view.clips.some((c) => c.id === id));
-  if (ids.length) {
-    if (ids.some((id) => !session.project.clips.some((c) => c.id === id)))
-      return showToast('Este clipe ainda é rascunho da IA: aceite o rascunho antes de pôr etiqueta nele.');
-    const same = view.tags?.find((t) => t.clipIds && t.clipIds.length === ids.length && ids.every((id) => t.clipIds!.includes(id)));
-    if (same) {
-      selectTag(same.id);
-      return showToast(`Já está marcado com a ${tagLabel(same).toLowerCase()}.`);
-    }
-    addTag({ clipIds: ids });
-    return;
-  }
   const fps = view.settings.fps;
-  const total = projectDuration(view);
-  const a = snapToFrame(playback.get().time, fps);
-  const b = total > a + 0.5 ? Math.min(total, a + AT_PLAYHEAD) : a + AT_PLAYHEAD;
-  addTimeTag(a, b);
+  const half = 0.5 / fps;
+  const time = snapToFrame(on?.time ?? playback.get().time, fps);
+  const inClip = (id: string) => view.clips.find((c) => c.id === id && time >= c.start - half && time <= c.start + c.duration + half);
+  const clip = on ? view.clips.find((c) => c.id === on.clipId) : session.selection.clipIds.map(inClip).find((c) => !!c);
+  if (clip && !session.project.clips.some((c) => c.id === clip.id))
+    return showToast('Este clipe ainda é rascunho da IA: aceite o rascunho antes de pôr etiqueta nele.');
+  const spec = clip ? { at: Math.min(clip.duration, Math.max(0, time - clip.start)), clipId: clip.id } : { at: Math.max(0, toProjectTime(time)) };
+  // No mesmo quadro (e no mesmo lugar: régua ou o mesmo clipe), não põe outra: escolhe a que já está.
+  const same = view.tags?.find((t) => t.clipId === spec.clipId && Math.abs((tagTime(view, t) ?? -1) - time) < half);
+  if (same) {
+    selectTag(same.id);
+    return showToast(`A ${tagLabel(same).toLowerCase()} já está neste quadro.`);
+  }
+  addTag(spec);
 }
 
-/** Muda o nome, a cor ou o pedaço (tempos da tela) de uma etiqueta. */
-export function updateTag(id: string, set: { name?: string; color?: TagColor; start?: number; end?: number }): boolean {
+/** Muda o nome, a cor ou o quadro de uma etiqueta (`at` da régua em tempo da tela; o de clipe, dentro do clipe). */
+export function updateTag(id: string, set: { name?: string; color?: TagColor; at?: number }): boolean {
   const out = { ...set };
-  if (out.start !== undefined) out.start = Math.max(0, toProjectTime(out.start));
-  if (out.end !== undefined) out.end = Math.max(0, toProjectTime(out.end));
-  const label = set.start !== undefined || set.end !== undefined ? 'Mudar o pedaço da etiqueta' : set.color !== undefined ? 'Cor da etiqueta' : 'Nome da etiqueta';
+  const tag = findTag(id);
+  if (out.at !== undefined && tag && !tag.clipId) out.at = Math.max(0, toProjectTime(out.at));
+  const label = set.at !== undefined ? 'Mover a etiqueta' : set.color !== undefined ? 'Cor da etiqueta' : 'Nome da etiqueta';
   return run([{ op: 'updateTag', tagId: id, set: out }], label);
 }
 
@@ -139,16 +121,10 @@ export function deleteSelectedTag(): boolean {
   return true;
 }
 
-/** Leva a agulha ao começo da etiqueta. */
+/** Leva a agulha ao quadro da etiqueta. */
 export function seekToTag(t: TimelineTag): void {
-  const span = tagSpan(session.view, t);
-  if (span) playback.seek(span[0]);
-}
-
-/** Toca só o pedaço da etiqueta. */
-export function playTag(t: TimelineTag): void {
-  const span = tagSpan(session.view, t);
-  if (span) playStretch(span[0], span[1]);
+  const at = tagTime(session.view, t);
+  if (at !== null) playback.seek(at);
 }
 
 /**

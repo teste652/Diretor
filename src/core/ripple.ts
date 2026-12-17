@@ -7,7 +7,7 @@
 // velocidade de um vídeo não corta, não encurta e não empurra a música (o vídeo
 // pode estar casado com as batidas dela). Ela só muda quando se mexe nela.
 
-import { type Clip, type Project, type VideoClip, MIN_TAG_LENGTH, isMusicClip, isVoiceAudio, newId } from './model';
+import { type Clip, type Project, type VideoClip, isMusicClip, isVoiceAudio, newId } from './model';
 import type { Op, TrimEdge } from './operations';
 import { EPS, MIN_DURATION, SAME_T, round } from './time';
 
@@ -216,31 +216,25 @@ export function planRemoveRanges(p: Project, ranges: TimeRange[], opts: RippleOp
     if (group) group.clipIds.push(k.id);
     else shifts.set(key, { op: 'shiftClips', clipIds: [k.id], delta });
   }
-  return [...ops, ...shifts.values(), ...tagRangeOps(p, map)];
-}
-
-/** As etiquetas de tempo seguem o vídeo quando um trecho sai; a que ficaria sem pedaço sai junto. */
-function tagRangeOps(p: Project, map: (t: number) => number): Op[] {
-  return timeTagOps(p, (t) => [map(t.start), map(t.end)]);
+  // As etiquetas da régua seguem o vídeo (a que estava dentro de um trecho vai para o corte).
+  return [...ops, ...shifts.values(), ...rulerTagOps(p, map)];
 }
 
 /**
- * As etiquetas de tempo depois de abrir (`delta` > 0) ou fechar (`delta` < 0) espaço em `at`: o começo que está a
- * partir dali e o fim que está depois dali andam junto com os clipes (uma etiqueta que termina bem em `at` fica).
+ * As etiquetas da régua depois de abrir (`delta` > 0) ou fechar (`delta` < 0) espaço em `at`: as que estão a partir
+ * dali andam junto com os clipes. As presas num clipe andam com ele sozinhas.
  */
 export function tagShiftOps(p: Project, at: number, delta: number): Op[] {
   if (Math.abs(delta) <= EPS) return [];
-  const move = (v: number, from: boolean) => (from ? round(Math.max(0, v + delta)) : v);
-  return timeTagOps(p, (t) => [move(t.start, t.start >= at - SAME_T), move(t.end, t.end > at + SAME_T)]);
+  return rulerTagOps(p, (t) => (t >= at - SAME_T ? round(Math.max(0, t + delta)) : t));
 }
 
-function timeTagOps(p: Project, next: (t: { start: number; end: number }) => [number, number]): Op[] {
+function rulerTagOps(p: Project, next: (at: number) => number): Op[] {
   const ops: Op[] = [];
   for (const t of p.tags ?? []) {
-    if (t.clipIds || t.start === undefined || t.end === undefined) continue;
-    const [start, end] = next({ start: t.start, end: t.end });
-    if (end - start < MIN_TAG_LENGTH - EPS) ops.push({ op: 'removeTag', tagId: t.id });
-    else if (Math.abs(start - t.start) > EPS || Math.abs(end - t.end) > EPS) ops.push({ op: 'updateTag', tagId: t.id, set: { start, end } });
+    if (t.clipId) continue;
+    const at = next(t.at);
+    if (Math.abs(at - t.at) > EPS) ops.push({ op: 'updateTag', tagId: t.id, set: { at } });
   }
   return ops;
 }
@@ -329,7 +323,8 @@ export function speedRipple(p: Project, c: VideoClip, newDur: number): Op[] {
   if (Math.abs(delta) > EPS) {
     const clipIds = p.clips.filter((x) => x.id !== c.id && !retimed.has(x.id) && x.start >= end - SAME_T && !isMusicClip(p, x)).map((x) => x.id);
     if (clipIds.length) ops.push({ op: 'shiftClips', clipIds, delta });
-    ops.push(...tagShiftOps(p, end, delta));
+    // As da régua em cima do vídeo acompanham o conteúdo dele; as de depois andam junto.
+    ops.push(...rulerTagOps(p, (t) => round(t >= end - SAME_T ? Math.max(0, t + delta) : t > c.start + SAME_T ? c.start + (t - c.start) * ratio : t)));
   }
   return ops;
 }
