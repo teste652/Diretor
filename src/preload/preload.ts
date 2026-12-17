@@ -197,6 +197,8 @@ const api = {
     section: Section | null;
   }): Promise<{ ok: true } | { error: string }> => ipcRenderer.invoke('download:start', o),
   downloadCancel: (id: string): Promise<void> => ipcRenderer.invoke('download:cancel', id),
+  /** Apaga os pedaços guardados de um download com erro (o item saiu da lista). */
+  downloadDiscard: (id: string): Promise<void> => ipcRenderer.invoke('download:discard', id),
   downloadChooseFolder: (current?: string): Promise<string | null> => ipcRenderer.invoke('download:chooseFolder', current),
   readClipboardText: (): Promise<string> => ipcRenderer.invoke('clipboard:readText'),
 

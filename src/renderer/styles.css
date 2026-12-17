@@ -481,6 +481,7 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .dl-title { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; user-select: text; }
 .dl-meta { color: var(--muted); margin-top: 4px; }
 .dl-warn { color: var(--warn); font-size: 12.5px; margin-top: 6px; }
+.dl-kept { color: var(--muted); font-size: 12.5px; margin-top: 6px; }
 .dl-note-login { color: var(--muted); font-size: 12.5px; margin-top: 6px; }
 .dl-options { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; margin: 18px 0 16px; }
 .dl-options .opt { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

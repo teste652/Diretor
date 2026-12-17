@@ -384,6 +384,11 @@ function DownloadRow({ it, now }: { it: DlItem; now: number }) {
             Parado há {humanEta(stalled)}: o site parou de mandar o vídeo (acontece mais nas qualidades altas). Espere um pouco ou clique em “Trocar qualidade”.
           </div>
         )}
+        {it.status === 'error' && it.kept && (
+          <div className="dl-kept" data-testid="dl-kept">
+            O que já foi baixado ficou guardado: “Tentar de novo” continua de onde parou.
+          </div>
+        )}
         {it.addNote && <div className="dl-warn">{it.addNote}</div>}
         {canRetry && (
           <div className="dl-retry">

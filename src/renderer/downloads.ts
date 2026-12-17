@@ -61,6 +61,8 @@ export type DlItem = {
   path: string | null;
   error: string | null;
   update: boolean;
+  /** O erro deixou guardado o que já foi baixado: "Tentar de novo" continua de onde parou. */
+  kept: boolean;
   /** Já está na mídia do projeto. */
   added: boolean;
   /** Entrando no projeto agora (logo depois de terminar). */
@@ -277,6 +279,7 @@ export function enqueueCurrent(): string | null {
     path: null,
     error: null,
     update: false,
+    kept: false,
     added: false,
     adding: false,
     addNote: null,
@@ -351,7 +354,7 @@ function onEvent(id: string, ev: DownloadEvent) {
         patchItem(id, { status: 'done', path: ev.path, fraction: 1, speed: null, eta: null, step: null, adding: it.addToProject && it.mode === 'video' });
         if (it.addToProject) void addToProject(id);
       } else if (ev.cancelled) patchItem(id, { status: 'cancelled', speed: null, eta: null });
-      else patchItem(id, { status: 'error', error: ev.error ?? 'Não consegui baixar o vídeo.', update: !!ev.update, speed: null, eta: null });
+      else patchItem(id, { status: 'error', error: ev.error ?? 'Não consegui baixar o vídeo.', update: !!ev.update, kept: !!ev.kept, speed: null, eta: null });
       pump();
       return;
     }
@@ -404,6 +407,7 @@ export function retry(id: string, choice?: DownloadChoice) {
     switching: false,
     error: null,
     update: false,
+    kept: false,
     fraction: 0,
     part: 0,
     parts: 1,
@@ -421,10 +425,12 @@ export function retry(id: string, choice?: DownloadChoice) {
 export function remove(id: string) {
   const it = state.items.find((x) => x.id === id);
   if (!it || isActive(it)) return;
+  if (it.kept) void window.diretor?.downloadDiscard(id);
   set({ items: state.items.filter((x) => x.id !== id) });
 }
 
 export function clearFinished() {
+  for (const it of state.items) if (it.kept && it.status === 'error') void window.diretor?.downloadDiscard(it.id);
   set({ items: state.items.filter((x) => isActive(x) || x.status === 'queued') });
 }
 
