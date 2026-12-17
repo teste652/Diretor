@@ -846,7 +846,7 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
     // Legenda: centralizada, com a base a 90% da altura; a Posição Y sobe ou desce a partir daí.
     let cy = H * 0.9 - height / 2 + evalClipProp(c, 'y', t);
     if (drag && drag.clipId === c.id) cy += drag.dy;
-    return { lines, lineHeight, width, height, cx: W / 2, cy, scale: 1, opacity, ...extra };
+    return { lines, lineHeight, width, height, cx: W / 2, cy, scale: evalClipProp(c, 'scale', t), opacity, ...extra };
   }
   // Com a âncora, a Posição X é a borda do texto (ele cresce para um lado só).
   const anchor = c.kind === 'title' && c.anchor ? (c.anchor === 'left' ? width / 2 : -width / 2) : 0;

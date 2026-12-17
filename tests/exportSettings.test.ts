@@ -195,7 +195,7 @@ describe('formatos da exportação', () => {
   });
 
   it('a legenda tem Posição Y (a partir do lugar normal dela) e o ajuste anda o texto com a animação junto', () => {
-    expect(propsForKind('caption').map((d) => d.name)).toEqual(['y', 'opacity']);
+    expect(propsForKind('caption').map((d) => d.name)).toEqual(['y', 'scale', 'opacity']);
     const p = applyOps(createProject(), [
       { op: 'addClip', clip: { kind: 'caption', id: 'c1', text: 'legenda', start: 0, duration: 4 } },
       { op: 'addClip', clip: { kind: 'title', id: 't1', text: 'TÍTULO', start: 0, duration: 4 } },

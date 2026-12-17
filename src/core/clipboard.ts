@@ -4,7 +4,7 @@
 
 import { type Clip, type Keyframe, type Layer3DFields, type Project, isLayer3DKind, isMediaClip, newId } from './model';
 import { isMaskKind } from './mask';
-import { propDef } from './properties';
+import { isSparseFor, propDef } from './properties';
 import { round } from './time';
 
 /** Cópia funda dos clipes `ids`, na ordem do projeto (a ordem de desenho continua a mesma ao colar). */
@@ -54,7 +54,7 @@ export function withEffects(target: Clip, source: Clip): Clip {
   for (const name of Object.keys(out.props)) {
     if (!carries(name)) continue;
     const d = propDef(name)!;
-    if (d.sparse) delete out.props[name];
+    if (isSparseFor(d, target.kind)) delete out.props[name];
     else out.props[name] = { value: d.default, keyframes: [] };
   }
   for (const [name, ap] of Object.entries(source.props)) {

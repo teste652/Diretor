@@ -6033,6 +6033,104 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
+// ---------- Tamanho com keyframe (Propriedades): "Tamanho e posição" logo abaixo do tempo do clipe ----------
+// O Tamanho em %, com a barrinha (a prévia acompanha o arraste e só grava ao soltar), o número e o ◆; a legenda também
+// muda de tamanho pelos cantos (sem a bolinha de giro).
+{
+  const vid = await ev(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video').id);
+  await ev((id) => {
+    window.__diretor.session.setSelection({ clipIds: [id] });
+    window.__diretor.playback.seek(0);
+  }, vid);
+  await page.waitForSelector('[data-testid=prop-size-range]');
+  await settled();
+  const layout = await ev(() => {
+    const insp = document.querySelector('[data-testid=inspector-placement]');
+    return {
+      first: !!insp && insp.parentElement.querySelector(':scope > .section') === insp,
+      title: insp?.querySelector('h4')?.textContent ?? null,
+      rows: [...(insp?.querySelectorAll('.prop-row label') ?? [])].map((l) => l.textContent),
+      value: document.querySelector('[data-testid=prop-size-value]')?.value ?? null,
+    };
+  });
+  check(
+    'Propriedades do vídeo: "Tamanho e posição" é a primeira seção, com o Tamanho primeiro (100%)',
+    layout.first && layout.title === 'Tamanho e posição' && layout.rows.join('|') === 'Tamanho|Posição X|Posição Y|Giro|Opacidade' && layout.value === '100',
+    JSON.stringify(layout),
+  );
+  const vidOf = () => ev((id) => {
+    const s = window.__diretor.session;
+    const c = s.project.clips.find((x) => x.id === id);
+    return { scale: c.props.scale.value, kfs: c.props.scale.keyframes.map((k) => [k.t, k.v]), label: s.past.at(-1)?.label, past: s.past.length };
+  }, vid);
+  const before = await vidOf();
+  const w0 = (await page.locator('[data-testid=sel-box]').boundingBox()).width;
+  const r = await page.getByTestId('prop-size-range').boundingBox();
+  const xAt = (pct) => r.x + 7 + (r.width - 14) * ((pct - 1) / 399);
+  await page.mouse.move(xAt(100), r.y + r.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(xAt(100 - i * 6.25), r.y + r.height / 2);
+  await settled();
+  const during = await vidOf();
+  const w1 = (await page.locator('[data-testid=sel-box]').boundingBox()).width;
+  await page.mouse.up();
+  await settled();
+  const after = await vidOf();
+  check(
+    'arrastar a barrinha do Tamanho encolhe o vídeo na prévia já no arraste e grava ao soltar, num passo só',
+    during.scale === 1 && during.past === before.past && w1 < w0 * 0.75 && Math.abs(after.scale - 0.5) < 0.04 && after.label === 'Tamanho' && after.past === before.past + 1,
+    JSON.stringify({ before, during, after, w0, w1 }),
+  );
+  // ◆ em 0 s (no tamanho de agora) e, em 2 s, 100% digitado: vira animação; em 1 s, o meio do caminho.
+  await page.getByTestId('prop-size-kf').click();
+  await ev(() => window.__diretor.playback.seek(2));
+  await settled();
+  await page.getByTestId('prop-size-value').fill('100');
+  await page.getByTestId('prop-size-value').press('Enter');
+  await ev(() => window.__diretor.playback.seek(1));
+  await settled();
+  const anim = await vidOf();
+  const mid = await ev(() => ({ value: document.querySelector('[data-testid=prop-size-value]')?.value, kf: document.querySelector('[data-testid=prop-size-kf]')?.className }));
+  check(
+    'o ◆ do Tamanho marca um keyframe e mudar o número em outro tempo cria outro: o tamanho anima (75% no meio)',
+    anim.kfs.length === 2 && anim.kfs[0][0] === 0 && Math.abs(anim.kfs[0][1] - after.scale) < 1e-6 && anim.kfs[1][0] === 2 && anim.kfs[1][1] === 1 && Math.abs(Number(mid.value) - Math.round(((after.scale + 1) / 2) * 100)) <= 1 && /animated/.test(mid.kf ?? ''),
+    JSON.stringify({ anim, mid }),
+  );
+  // A legenda: alças de tamanho nos cantos, sem a de giro; puxar o canto deixa ela maior.
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([{ op: 'addClip', clip: { kind: 'caption', id: 'legT', text: 'Olha só que legal', start: 0, duration: 4 } }]);
+    s.setSelection({ clipIds: ['legT'] });
+    window.__diretor.playback.seek(1);
+  });
+  await page.waitForSelector('[data-testid=sel-handle-se]');
+  await settled();
+  const capHandles = await ev(() => ({
+    corners: document.querySelectorAll('[data-testid^=sel-handle-]').length,
+    turn: !!document.querySelector('[data-testid=sel-turn]'),
+    rows: [...document.querySelectorAll('[data-testid=inspector-placement] .prop-row label')].map((l) => l.textContent),
+  }));
+  const b = await page.locator('[data-testid=sel-box]').boundingBox();
+  const h = await page.locator('[data-testid=sel-handle-se]').boundingBox();
+  const c = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  const s0 = { x: h.x + h.width / 2, y: h.y + h.height / 2 };
+  await page.mouse.move(s0.x, s0.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(c.x + (s0.x - c.x) * (1 + 0.05 * i), c.y + (s0.y - c.y) * (1 + 0.05 * i));
+  await page.mouse.up();
+  await settled();
+  const cap = await ev(() => window.__diretor.session.project.clips.find((x) => x.id === 'legT').props.scale?.value ?? null);
+  await shot('tamanho-legenda');
+  check(
+    'a legenda tem Tamanho (alças nos cantos, sem a de giro) e puxar o canto deixa ela 1,5× maior',
+    capHandles.corners === 4 && !capHandles.turn && capHandles.rows.join('|') === 'Tamanho|Posição Y|Opacidade' && Math.abs(cap - 1.5) < 0.04,
+    JSON.stringify({ capHandles, cap }),
+  );
+  await ev(() => {
+    window.__diretor.session.dirty = false;
+  });
+}
+
 // ---------- Atalhos (tela Editar): Ctrl+D, Shift+F (congelar), ↑/↓, Ctrl+C/V, Q, Ctrl+Z, Ctrl+A e o cartão "?" ----------
 // O vídeo do contador (testsrc2, 6 s) sozinho num projeto 1280x720: tudo pelo teclado, como no Premiere e no DaVinci.
 await ev(() => {
