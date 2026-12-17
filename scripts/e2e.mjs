@@ -3942,6 +3942,30 @@ check(
   marksOk && /3 respirações · 3 pausas/.test(summary0) && /3 respirações · 2 pausas/.test(summary1) && seamShown && durBefore - durAfter > 2.5 && piecesAfter === 7 && breathExp.ok && !/silence_start/.test(breathSil),
   JSON.stringify({ antes: summary0, manter1: summary1, duracao: [durBefore.toFixed(2), durAfter.toFixed(2)], pedacos: piecesAfter }),
 );
+// Zigue-zague: desfaz o corte e corta de novo com a fala seguinte encavalada no fim da anterior (linhas 0 e 1 alternando).
+await ev(() => window.__diretor.session.undo());
+await page.waitForFunction(() => document.querySelectorAll('[data-testid=breath-mark]').length >= 5, null, { timeout: 30_000 }).catch(() => {});
+await page.click('[data-testid=breath-zigzag]');
+const zigShown = await page.waitForSelector('[data-testid=seam-zigzag]', { timeout: 10_000 }).then(() => true).catch(() => false);
+await shot('audio-4b-zigue-zague');
+await page.click('[data-testid=breath-apply]');
+const zig = await ev(() => {
+  const v = window.__diretor.session.project.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start);
+  return {
+    rows: v.map((c) => c.row ?? 0),
+    end: Math.max(...v.map((c) => c.start + c.duration)),
+    over: v.slice(1).filter((c, i) => v[i].start + v[i].duration > c.start + 0.03).length,
+  };
+});
+const zigOut = join(out, 'zigue-zague.mp4');
+const zigExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), zigOut);
+const zigSil = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', zigOut, '-af', 'silencedetect=n=-40dB:d=0.3', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+check(
+  'respiração em zigue-zague: a prévia da emenda mostra as duas falas encavaladas; cortar deixa os pedaços alternando entre as linhas 0 e 1, cada um entrando por cima do fim do anterior, um tiquinho mais curto que o corte normal, e o MP4 sai sem pausa',
+  zigShown && zig.rows.join('') === '0101010' && zig.over === 6 && zig.end < durAfter - 0.2 && zig.end > durAfter - 0.6 && zigExp.ok && !/silence_start/.test(zigSil),
+  JSON.stringify({ ...zig, normal: durAfter }),
+);
+if (await page.isVisible('[data-testid=breath-zigzag]')) await page.click('[data-testid=breath-zigzag]');
 await page.click('[data-testid=breath-toggle]');
 
 // Faixa Música: importar um mp3 (só som) cai na faixa Música; ela abaixa sozinha na fala, na prévia e no MP4.
@@ -7959,6 +7983,97 @@ dropIfOk(pedacos, pedOk);
   );
 
   // Volta o projeto de antes (o último teste exporta ele).
+  await ev(({ project, path }) => {
+    window.__diretor.session.load(project, path);
+    window.__diretor.session.dirty = false;
+  }, antes);
+}
+
+// ---------- Vídeo por cima de vídeo: linhas na faixa Vídeo (soltar em cima sobe uma linha), menu e "Por cima, na agulha" ----------
+{
+  const antes = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath }));
+  const blueMp4 = join(out, 'linhas azul.mp4');
+  const greenMp4 = join(out, 'linhas verde.mp4');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x1030e0:s=640x360:r=30:d=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', blueMp4]);
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x10c020:s=640x360:r=30:d=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', greenMp4]);
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.settings = { width: 640, height: 360, fps: 30 };
+    d.session.load(p, null);
+    d.playback.seek(0);
+    d.pages.set('editar');
+  });
+  await ev((f) => window.__diretor.importPaths(f), [blueMp4, greenMp4]);
+  const vids = () => ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').map((c) => ({ id: c.id, start: c.start, duration: c.duration, row: c.row ?? 0 })));
+  const [blue, green] = await vids();
+  const centerRgb = () =>
+    ev(() => {
+      const cv = document.querySelector('[data-testid=preview-canvas]');
+      const o = document.createElement('canvas');
+      o.width = cv.width;
+      o.height = cv.height;
+      const g = o.getContext('2d');
+      g.drawImage(cv, 0, 0);
+      const d = g.getImageData(Math.floor(cv.width / 2), Math.floor(cv.height / 2), 1, 1).data;
+      return [d[0], d[1], d[2]];
+    });
+  const isGreen = ([r, g, b]) => g > 140 && r < 90 && b < 90;
+  const isBlue = ([r, g, b]) => b > 150 && r < 90;
+  // Arrastar o verde (colado depois do azul) 1,5 s para trás: ele cai em cima do azul e sobe para a linha de cima.
+  const greenEl = page.locator(`[data-clip="${green.id}"]`);
+  await greenEl.scrollIntoViewIfNeeded().catch(() => undefined);
+  const gb = await greenEl.boundingBox();
+  const pps = gb.width / green.duration;
+  await page.mouse.move(gb.x + gb.width / 2, gb.y + gb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(gb.x + gb.width / 2 - 0.75 * pps, gb.y + gb.height / 2, { steps: 4 });
+  await page.mouse.move(gb.x + gb.width / 2 - 1.5 * pps, gb.y + gb.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const [, greenUp] = await vids();
+  await ev(() => window.__diretor.playback.seek(2));
+  await settled();
+  const pxTop = await centerRgb();
+  const laneH = await ev(() => Math.round(document.querySelector('.lane[data-lane=video]').getBoundingClientRect().height));
+  await shot('video-por-cima-1-linha-de-cima');
+  check(
+    'vídeo solto em cima de outro sobe para a linha de cima, a faixa Vídeo ganha uma linha e ele aparece por cima na prévia',
+    greenUp.row === 1 && Math.abs(greenUp.start - 1.5) < 0.1 && laneH >= 2 * 58 - 1 && isGreen(pxTop),
+    JSON.stringify({ greenUp, laneH, pxTop }),
+  );
+
+  // Botão direito no azul: "Pôr por cima" leva ele para a primeira linha livre acima (a 2, o verde ocupa a 1 ali).
+  const blueEl = page.locator(`[data-clip="${blue.id}"]`);
+  await blueEl.scrollIntoViewIfNeeded().catch(() => undefined);
+  const bb = await blueEl.boundingBox();
+  await blueEl.click({ button: 'right', position: { x: Math.round(bb.width / 3), y: Math.round(bb.height / 2) } });
+  await page.getByTestId('clip-menu-row-up').click();
+  await settled();
+  const blueUp = (await vids()).find((c) => c.id === blue.id);
+  const pxBlue = await centerRgb();
+  const undoLabel = await ev(() => window.__diretor.session.past.at(-1)?.label);
+  check(
+    'botão direito › Pôr por cima: o vídeo vai para a linha livre de cima e passa a aparecer por cima (um passo de desfazer)',
+    blueUp.row === 2 && isBlue(pxBlue) && undoLabel === 'Pôr o vídeo por cima',
+    JSON.stringify({ blueUp, pxBlue, undoLabel }),
+  );
+  await ev(() => window.__diretor.session.undo());
+
+  // Prévia da mídia: "Por cima, na agulha" põe o vídeo começando na agulha, numa linha de cima.
+  await ev(() => window.__diretor.playback.seek(0.5));
+  await page.getByTestId('tab-media').click();
+  await page.locator('[data-testid=media-video]').first().locator('.media-preview-button').click();
+  await page.getByTestId('source-add-on-top').click();
+  await page.waitForFunction(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').length === 3, null, { timeout: 5000 }).catch(() => undefined);
+  const added = (await vids()).find((c) => c.id !== blue.id && c.id !== green.id);
+  check(
+    'prévia da mídia › Por cima, na agulha: o vídeo entra na agulha, por cima do que está embaixo',
+    !!added && Math.abs(added.start - 0.5) < 0.01 && added.row >= 1,
+    JSON.stringify({ added }),
+  );
+
   await ev(({ project, path }) => {
     window.__diretor.session.load(project, path);
     window.__diretor.session.dirty = false;

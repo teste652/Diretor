@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore } from 'react';
 import { type MediaItem, type Project, isMusicClip, newId } from '../core/model';
+import { freeVideoRow } from '../core/videoRows';
 import type { Op } from '../core/operations';
 import { Inspector } from './Inspector';
 import { pages } from './pages';
@@ -114,6 +115,27 @@ export async function addVideoPart(media: MediaItem, from: number, to: number): 
   if (last.op === 'addClip') last.clip = { ...last.clip, in: inn, duration } as typeof last.clip;
   if (!run(ops, `Adicionar trecho de ${media.name}`)) return false;
   showAddedClip(start);
+  return true;
+}
+
+/**
+ * Vídeo por cima de vídeo: o vídeo inteiro (ou só o pedaço de `from` a `to`) começando na agulha, numa linha de cima da
+ * faixa Vídeo (a primeira livre naquele pedaço). Ele aparece por cima do que está embaixo; a opacidade e o Aparecer
+ * fazem ele surgir aos poucos. Num projeto ainda sem vídeo, vai para a linha de baixo, como o "Pôr o vídeo inteiro".
+ */
+export async function addVideoOnTop(media: MediaItem, from?: number, to?: number): Promise<boolean> {
+  const p = session.project;
+  if (!p.clips.some((clip) => clip.kind === 'video')) return from === undefined || to === undefined ? (await addVideo(media), true) : addVideoPart(media, from, to);
+  const start = Math.round(playback.get().time * 1000) / 1000;
+  const inn = from === undefined || to === undefined ? 0 : Math.round(Math.max(0, Math.min(from, to)) * 1000) / 1000;
+  const end = from === undefined || to === undefined ? media.duration : Math.min(media.duration, Math.max(from, to));
+  const duration = Math.round((end - inn) * 1000) / 1000;
+  if (!(duration > 0)) return false;
+  const row = freeVideoRow(p.clips, start, duration, 1);
+  const ok = run([{ op: 'addClip', clip: { kind: 'video', mediaId: media.id, start, in: inn, duration, row } }], `Pôr ${media.name} por cima`);
+  if (!ok) return false;
+  showAddedClip(start);
+  showToast('O vídeo entrou por cima, na agulha. Para ele surgir aos poucos: Propriedades › Animar › Aparecer.');
   return true;
 }
 

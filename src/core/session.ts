@@ -271,6 +271,7 @@ const usesTimelineTime = (ops: Op[]) =>
   ops.some(
     (o) =>
       o?.op === 'removeRanges' ||
+      o?.op === 'overlapSeams' ||
       o?.op === 'splitClip' ||
       o?.op === 'freezeFrame' ||
       (o?.op === 'addTemplate' && o.at !== undefined) ||

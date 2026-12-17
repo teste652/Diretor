@@ -71,7 +71,8 @@ export function deleteOps(view: Project, selection: string[]): Op[] {
     if (c.kind !== 'video') continue;
     const end = round(c.start + c.duration);
     const covered = otherVideos.some((o) => o.start < end - EPS && round(o.start + o.duration) > c.start + EPS);
-    if (covered) ops.push({ op: 'removeClip', clipId: c.id });
+    // Um vídeo numa linha de cima (por cima de outro) sai sozinho: o que vem depois não anda.
+    if (covered || c.row) ops.push({ op: 'removeClip', clipId: c.id });
     else ranges.push([c.start, end]);
   }
   if (ranges.length <= MAX_RANGES) {

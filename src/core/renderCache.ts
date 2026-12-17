@@ -343,6 +343,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       if (c.kind === 'video' && c.freeze) Object.assign(col, { fz: 1 });
       // Na frente das imagens: muda a ordem de desenho.
       if (c.kind === 'video' && c.front) Object.assign(col, { fr: 1 });
+      // A linha na faixa Vídeo (por cima ou por baixo de outro vídeo): muda a ordem de desenho.
+      if (c.kind === 'video' && c.row) Object.assign(col, { rw: c.row });
       // A velocidade muda que quadro (e que som) aparece em cada instante do trecho.
       if (c.speed && c.speed !== 1) Object.assign(col, { sp: c.speed });
       // O efeito de som muda o som do trecho.

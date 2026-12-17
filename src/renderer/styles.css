@@ -804,6 +804,10 @@ button.link:hover { text-decoration: underline; }
 .seam-hl small, .seam-x small { position: absolute; top: -2px; left: 50%; transform: translate(-50%, -100%); white-space: nowrap; font-size: 11px; color: var(--accent); }
 .seam-x { position: absolute; top: 0; bottom: 0; background: rgba(245,197,66,0.3); border-left: 1px solid #f5c542; border-right: 1px solid #f5c542; }
 .seam-x small { color: #f5c542; }
+/* Zigue-zague: a fala seguinte em cima e a frase de antes continuando por baixo dela. */
+.seam-zigzag { display: flex; flex-direction: column; gap: 2px; margin-bottom: 16px; }
+.seam-zigzag canvas { display: block; }
+.seam-zigzag .seam-x small { top: auto; bottom: -2px; transform: translate(-50%, 100%); }
 .seam-saved { position: absolute; top: 14px; font-weight: 700; color: #7ee0a1; white-space: nowrap; }
 
 /* ---------- Tela Cor (Shift+4) ---------- */
