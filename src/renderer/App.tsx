@@ -35,9 +35,9 @@ import { frameZoomKey } from './frameZoom';
 import { renderCache } from './renderCache';
 import { maskCropping } from '../core/render';
 import { marks, playback, session, setCompare, useSeamSelection, useSession } from './store';
-import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtPlayhead, Timeline } from './Timeline';
+import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtCursor, Timeline } from './Timeline';
 import { isTextEntry, withIn, withOut } from './timelineLogic';
-import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimToPlayhead, zoomTimeline } from './editActions';
+import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimAtCursor, zoomTimeline } from './editActions';
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
 import { FormatButton, NewProjectModal } from './FormatPicker';
 import { createNew, flush as flushProjects, initProjects, openProject, projects, refresh as refreshProjects, saveCopy, saveNow, showProjects, updateThumb, useProjects } from './projects';
@@ -66,8 +66,9 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   if (mod && !alt) {
     if (key === 'z') return e.shiftKey ? session.redo() : session.undo(), true;
     if (key === 'y') return session.redo(), true;
-    // Cortar na agulha: Ctrl+D (como o Bruno usa), Ctrl+B (CapCut) e Ctrl+K (Premiere).
-    if (key === 'd' || key === 'b' || key === 'k') return splitAtPlayhead(), true;
+    // Cortar: Ctrl+D, Ctrl+B (CapCut) e Ctrl+K (Premiere). Com o mouse na linha do tempo, onde está a linha que segue
+    // o mouse (o que está escolhido ali; sem nada escolhido, todas as faixas); fora dela, na agulha.
+    if (key === 'd' || key === 'b' || key === 'k') return splitAtCursor(), true;
     if (key === 'c') return copySelection(), true;
     if (key === 'x') return cutSelection(), true;
     if (key === 'v') return pasteAtPlayhead(), true;
@@ -75,7 +76,7 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
     // Ctrl+Q e Ctrl+W: o mesmo que Q e W (apagar antes e depois da agulha). O menu do Electron não fecha nem sai do
     // app com elas (main.ts); segurar a tecla não apaga de novo.
     if ((key === 'q' || key === 'w') && e.ctrlKey && !e.shiftKey) {
-      if (!e.repeat) trimToPlayhead(key === 'q' ? 'start' : 'end');
+      if (!e.repeat) trimAtCursor(key === 'q' ? 'start' : 'end');
       return true;
     }
     return false;
@@ -99,8 +100,9 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   // I e O marcam a agulha. No "Antes", primeiro a prévia volta para o "Depois", com a agulha no mesmo ponto do vídeo.
   if (key === 'i') return setCompare(false), marks.set(withIn(marks.get(), playback.get().time)), true;
   if (key === 'o') return setCompare(false), marks.set(withOut(marks.get(), playback.get().time)), true;
-  if (key === 'q') return trimToPlayhead('start'), true;
-  if (key === 'w') return trimToPlayhead('end'), true;
+  // Q e W: como Ctrl+Q e Ctrl+W, na linha que segue o mouse (ou na agulha, com o mouse fora da linha do tempo).
+  if (key === 'q') return trimAtCursor('start'), true;
+  if (key === 'w') return trimAtCursor('end'), true;
   // T: a galeria de títulos prontos (de novo fecha).
   if (key === 't') return titleGallery.toggle(), true;
   // M (como no Premiere e no Resolve): marca com etiqueta o clipe escolhido, o pedaço marcado ou a agulha.

@@ -40,6 +40,7 @@ import { Icon, run, showToast } from './ui';
 import { chooseProjectFps } from './projectFps';
 import { canDetachAudio, copySelection, cutSelection, detachAudio, freezeAtPlayhead, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard, trimHint, trimToPlayhead } from './editActions';
 import { shortcutsCard } from './shortcuts';
+import { timelineCursor } from './timelineCursor';
 import { TitleGallery, titleGallery } from './TitleGallery';
 import { BackgroundGallery, backgroundGallery } from './BackgroundGallery';
 import { EffectGallery, effectGallery } from './EffectGallery';
@@ -222,10 +223,6 @@ export function deleteSelectedKeyframeOrClip() {
   deleteSelection();
 }
 
-/**
- * Ctrl+B e o botão Dividir: divide na agulha, no quadro mais próximo, o que `splitTargets` escolhe. No "Antes",
- * volta primeiro para o "Depois" no mesmo ponto do vídeo: divide o rascunho onde a pessoa está olhando.
- */
 /** O texto do botão Efeitos de som: o nome todo, "Som" ou só o ícone, o maior que couber na barra numa linha só. */
 const SFX_LABELS = ['Efeitos de som', 'Som', ''] as const;
 
@@ -270,14 +267,29 @@ function useSfxLabelTier(bar: React.RefObject<HTMLDivElement | null>, btn: React
   return tier;
 }
 
+/**
+ * O botão Cortar e o menu do botão direito: cortam na agulha, no quadro mais próximo, o que `splitTargets` escolhe
+ * (o clipe escolhido; sem nenhum escolhido ali, todas as faixas). No "Antes", volta primeiro para o "Depois" no
+ * mesmo ponto do vídeo: corta o rascunho onde a pessoa está olhando.
+ */
 export function splitAtPlayhead(): void {
+  splitAt(null);
+}
+
+/** Ctrl+B, Ctrl+D e Ctrl+K: cortam na linha que segue o mouse, com ele em cima da linha do tempo; senão, na agulha. */
+export function splitAtCursor(): void {
+  splitAt(timelineCursor.time());
+}
+
+function splitAt(cursor: number | null): void {
   setCompare(false);
   const view = session.view;
-  const t = snapToFrame(playback.get().time, view.settings.fps);
+  const t = cursor ?? snapToFrame(playback.get().time, view.settings.fps);
   const ids = splitTargets(view, session.selection.clipIds, t);
   if (!ids.length) {
     const locked = lockedSplitTrack(view, session.selection.clipIds, t);
-    return showToast(locked ? `A faixa "${locked}" está travada. Destrave a faixa para dividir.` : 'Para dividir, coloque a agulha no meio de um clipe (longe das bordas).');
+    if (locked) return showToast(`A faixa "${locked}" está travada. Destrave a faixa para cortar.`);
+    return showToast(cursor === null ? 'Para cortar, coloque a agulha no meio de um clipe (longe das bordas).' : 'Para cortar, pare o mouse no meio de um clipe (longe das bordas).');
   }
   // Uma legenda dividida também parte o texto: cada pedaço fica com as palavras do seu tempo.
   const ops: Op[] = ids.flatMap((clipId): Op[] => {
@@ -320,8 +332,8 @@ function TrimButton({ side }: { side: 'start' | 'end' }) {
       className="btn icon"
       title={
         before
-          ? 'Apagar antes da agulha: do começo do clipe até a agulha, sem deixar buraco (Ctrl+Q ou Q)'
-          : 'Apagar depois da agulha: da agulha até o fim do clipe, sem deixar buraco (Ctrl+W ou W)'
+          ? 'Apagar antes da agulha: do começo do clipe até a agulha, sem deixar buraco. Pelo teclado (Ctrl+Q ou Q), até a linha do mouse.'
+          : 'Apagar depois da agulha: da agulha até o fim do clipe, sem deixar buraco. Pelo teclado (Ctrl+W ou W), da linha do mouse.'
       }
       aria-label={before ? 'Apagar antes da agulha' : 'Apagar depois da agulha'}
       onClick={() => trimToPlayhead(side)}
@@ -470,6 +482,13 @@ export function Timeline() {
   /** Posição x no conteúdo da linha do tempo (soma a rolagem): o arrasto continua certo quando ela rola. */
   const contentX = (clientX: number) => clientX + (scrollRef.current?.scrollLeft ?? 0);
   const pointer = useTimelinePointer((clientX) => playback.seek(snap(timeAt(clientX))));
+  // Ctrl+B, Q e W agem na linha que segue o mouse (timelineCursor.ts): aqui fica como ler o tempo debaixo dela.
+  useEffect(() =>
+    timelineCursor.register(() => {
+      const x = pointer.hoverX();
+      return x === null || !scrollRef.current ? null : snap(timeAt(x));
+    }),
+  );
   // Ímã: ao mover, o clipe (ou as pontas do grupo) encaixa a uns 8 px de outro clipe, da agulha ou do zero (Alt solta
   // o ímã). O grupo para no 0 s sem mudar a distância entre os clipes.
   const magnet = (group: readonly string[], dt: number, free: boolean) =>
@@ -773,7 +792,7 @@ export function Timeline() {
           {Icon.redo}
         </button>
         <span className="tl-sep" />
-        <button className="btn" title="Cortar na agulha (Ctrl+D)" onClick={splitAtPlayhead} data-testid="split">
+        <button className="btn" title="Cortar na agulha. Pelo teclado (Ctrl+B ou Ctrl+D), corta onde está o mouse na linha do tempo." onClick={splitAtPlayhead} data-testid="split">
           {Icon.scissors} Cortar
         </button>
         <TrimButton side="start" />
@@ -1529,6 +1548,14 @@ const KF_GROUP_LABEL: Record<string, string> = { entrada: 'Entrada', saida: 'Sa�
 function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: string }; close: () => void }) {
   // O menu fecha com o mouse em cima de Apagar antes/depois: o pedaço pintado some junto.
   useEffect(() => () => trimHint.set(null), []);
+  // Não passa da borda da janela: medido depois de montar (a altura muda com os itens e com a letra do sistema).
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.left = `${Math.max(8, Math.min(menu.x, window.innerWidth - el.offsetWidth - 8))}px`;
+    el.style.top = `${Math.max(8, Math.min(menu.y, window.innerHeight - el.offsetHeight - 8))}px`;
+  }, [menu.x, menu.y]);
   const c = session.view.clips.find((x) => x.id === menu.clipId);
   if (!c) return null;
   const board = timelineClipboard.get();
@@ -1553,11 +1580,8 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
   const tNow = snapToFrame(playback.get().time, session.view.settings.fps);
   const target = clipAtPlayhead(session.view, session.selection.clipIds, tNow);
   const canTrim = (side: 'start' | 'end') => target?.id === c.id && !!trimToPlayheadSpan(session.view, c, tNow, side);
-  // Não passa da borda da janela.
-  const x = Math.min(menu.x, window.innerWidth - 240);
-  const y = Math.min(menu.y, window.innerHeight - 300);
   return (
-    <div className="ctx-menu clip-menu" style={{ left: x, top: y }} onPointerDown={(e) => e.stopPropagation()} data-testid="clip-menu">
+    <div ref={box} className="ctx-menu clip-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()} data-testid="clip-menu">
       {item('Copiar', 'Ctrl+C', () => void copySelection(), 'clip-menu-copy')}
       {item('Recortar', 'Ctrl+X', cutSelection, 'clip-menu-cut')}
       {item('Colar na agulha', 'Ctrl+V', pasteAtPlayhead, 'clip-menu-paste', !board)}

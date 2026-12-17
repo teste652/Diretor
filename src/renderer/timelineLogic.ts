@@ -33,9 +33,10 @@ export function markedRange(m: Marks): [number, number] | null {
 }
 
 /**
- * O que o Ctrl+B divide no instante `t`: os clipes selecionados em faixa destravada que contêm `t`
- * com pelo menos MIN_DURATION de cada lado (a folga da validação do splitClip); se nenhum, os
- * vídeos (e o áudio separado deles, para continuarem juntos) em faixa destravada nas mesmas condições.
+ * O que o Ctrl+B corta no instante `t`: os clipes selecionados em faixa destravada que contêm `t`
+ * com pelo menos MIN_DURATION de cada lado (a folga da validação do splitClip); se nenhum, a linha do
+ * tempo inteira ali: todos os clipes de faixa destravada nas mesmas condições (vídeo, legenda, título,
+ * música...). Cortar não tira nem empurra nada: a música continua tocando igual, só em dois pedaços.
  */
 export function splitTargets(view: Project, selection: string[], t: number): string[] {
   const at = round(t);
@@ -43,7 +44,7 @@ export function splitTargets(view: Project, selection: string[], t: number): str
   const fits = (c: Clip) => unlocked.has(c.trackId) && at >= c.start + MIN_DURATION - EPS && at <= c.start + c.duration - MIN_DURATION + EPS;
   const selected = new Set(selection);
   const chosen = view.clips.filter((c) => selected.has(c.id) && fits(c));
-  return (chosen.length ? chosen : view.clips.filter((c) => (c.kind === 'video' || isVoiceAudio(view, c)) && fits(c))).map((c) => c.id);
+  return (chosen.length ? chosen : view.clips.filter(fits)).map((c) => c.id);
 }
 
 /** Quando o Ctrl+B não acha o que dividir: o nome da faixa travada que tem o clipe sob a agulha, se houver. */
