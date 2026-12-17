@@ -242,3 +242,20 @@
 .timeline .clip.voice-audio[data-clip] {
   --stripe: #8fd3ff; --surface: #213a4f; --base: #192c3d; --frame: #395a77; --clip-text: #e0f3ff;
 }
+
+/* Arrastar um clipe: ele segue o ponteiro, solto por cima das faixas; o contorno tracejado é onde ele vai cair. */
+.timeline .clip[data-floating] {
+  z-index: 40;
+  pointer-events: none;
+  opacity: 0.9;
+  box-shadow: 0 10px 24px #000a, 0 0 0 1.5px var(--timeline-selection, #8fb4ff);
+}
+.timeline .drop-ghost {
+  position: absolute;
+  top: var(--clip-top);
+  height: var(--clip-height);
+  border: 1.5px dashed var(--timeline-selection, #8fb4ff);
+  border-radius: 7px;
+  background: #8fb4ff1c;
+  pointer-events: none;
+}

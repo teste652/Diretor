@@ -8184,6 +8184,77 @@ dropIfOk(pedacos, pedOk);
   );
   await ev(() => window.__diretor.session.undo());
 
+  // Arrastar o verde (por cima) para baixo, até a linha do azul: ele segue o ponteiro solto (sem trava), o contorno
+  // mostra onde cai e, solto, ele fica POR BAIXO do azul (o azul sobe uma linha).
+  {
+    const gEl = page.locator(`[data-clip="${green.id}"]`);
+    await gEl.scrollIntoViewIfNeeded().catch(() => undefined);
+    const g0 = await gEl.boundingBox();
+    await page.mouse.move(g0.x + 30, g0.y + g0.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(g0.x + 40, g0.y + g0.height / 2 + 30, { steps: 4 });
+    await page.mouse.move(g0.x + 45, g0.y + g0.height / 2 + 61, { steps: 4 });
+    const mid = await ev((id) => {
+      const el = document.querySelector(`[data-clip="${id}"]`);
+      return { floating: el?.hasAttribute('data-floating'), ghosts: document.querySelectorAll('[data-testid=drop-ghost]').length, transform: el?.style.transform ?? '' };
+    }, green.id);
+    const gMid = await gEl.boundingBox();
+    await page.mouse.up();
+    await ev(() => window.__diretor.playback.seek(2));
+    await settled();
+    const rows = Object.fromEntries((await vids()).map((c) => [c.id, c.row]));
+    const pxUnder = await centerRgb();
+    const label = await ev(() => window.__diretor.session.past.at(-1)?.label);
+    const floatLeft = await ev(() => document.querySelectorAll('.timeline [data-floating]').length);
+    check(
+      'arrastar um vídeo para baixo de outro: ele segue o ponteiro com o contorno de onde cai e fica por baixo (o outro sobe uma linha)',
+      mid.floating && mid.ghosts === 1 && Math.abs(gMid.y - (g0.y + 61)) < 6 && rows[green.id] === 0 && rows[blue.id] === 1 && isBlue(pxUnder) && label === 'Pôr o vídeo por baixo' && floatLeft === 0,
+      JSON.stringify({ mid, yAndou: Math.round(gMid.y - g0.y), rows, pxUnder, label, floatLeft }),
+    );
+    await ev(() => window.__diretor.session.undo());
+  }
+
+  // Uma imagem (logo laranja) na frente do vídeo: arrastada para baixo da faixa Vídeo vira fundo (faixa Fundo, atrás do
+  // vídeo); arrastada de volta para cima, aparece por cima de novo.
+  {
+    const logoPng = join(out, 'linhas logo.png');
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0xe08010:s=360x360', '-frames:v', '1', logoPng]);
+    await ev(() => window.__diretor.playback.seek(0.2));
+    await ev((f) => window.__diretor.importPaths([f]), logoPng);
+    await page.waitForFunction(() => window.__diretor.session.project.clips.some((c) => c.kind === 'image'), null, { timeout: 5000 });
+    const logo = await ev(() => window.__diretor.session.project.clips.find((c) => c.kind === 'image'));
+    const isOrange = ([r, g, b]) => r > 180 && g > 90 && g < 170 && b < 70;
+    const dragTo = async (yOf) => {
+      const el = page.locator(`[data-clip="${logo.id}"]`);
+      await el.scrollIntoViewIfNeeded().catch(() => undefined);
+      const b = await el.boundingBox();
+      await page.mouse.move(b.x + 20, b.y + b.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + 20, b.y + b.height / 2 + (b.y < 0 ? 0 : 10), { steps: 3 });
+      const lane = await page.locator('.lane[data-lane=video]').boundingBox();
+      await page.mouse.move(b.x + 20, yOf(lane), { steps: 6 });
+      await page.mouse.up();
+      await ev(() => window.__diretor.playback.seek(1));
+      await settled();
+    };
+    await ev(() => window.__diretor.playback.seek(1));
+    await settled();
+    const pxFront0 = await centerRgb();
+    await dragTo((lane) => lane.y + lane.height + 12);
+    const back = await ev((id) => ({ behind: !!window.__diretor.session.project.clips.find((c) => c.id === id)?.behind, inBack: !!document.querySelector(`.lane[data-lane=back] [data-clip="${id}"]`), label: window.__diretor.session.past.at(-1)?.label }), logo.id);
+    const pxBack = await centerRgb();
+    await shot('video-por-cima-2-logo-de-fundo');
+    await dragTo((lane) => lane.y - 20);
+    const front = await ev((id) => ({ behind: !!window.__diretor.session.project.clips.find((c) => c.id === id)?.behind, inGraphics: !!document.querySelector(`.lane[data-lane=graphics] [data-clip="${id}"]`), backLane: !!document.querySelector('.lane[data-lane=back]') }), logo.id);
+    const pxFront = await centerRgb();
+    check(
+      'imagem arrastada para baixo da faixa Vídeo vai para o fundo (faixa Fundo, atrás do vídeo); para cima, volta a aparecer por cima',
+      isOrange(pxFront0) && back.behind && back.inBack && back.label === 'Mandar para o fundo (atrás do vídeo)' && !isOrange(pxBack) && !front.behind && front.inGraphics && !front.backLane && isOrange(pxFront),
+      JSON.stringify({ pxFront0, back, pxBack, front, pxFront }),
+    );
+    await ev((id) => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: id }]), logo.id);
+  }
+
   // Prévia da mídia: "Por cima, na agulha" põe o vídeo começando na agulha, numa linha de cima.
   await ev(() => window.__diretor.playback.seek(0.5));
   await page.getByTestId('tab-media').click();

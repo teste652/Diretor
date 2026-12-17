@@ -9,7 +9,7 @@ import type { Op } from '../core/operations';
 import { isSpaceProp, propDef } from '../core/properties';
 import { FREEZE_DEFAULT } from '../core/freeze';
 import { newId, projectDuration, VIDEO_ROW_MAX, videoRow } from '../core/model';
-import { freeVideoRow } from '../core/videoRows';
+import { freeVideoRow, insertUnder } from '../core/videoRows';
 import { snapToFrame } from '../core/time';
 import { marks, playback, seamSelection, session, setCompare } from './store';
 import { clipAtPlayhead, deleteOps, editPoints, nextEdit, prevEdit, trimToPlayheadOp } from './timelineLogic';
@@ -246,7 +246,8 @@ export function setVideosFront(clipId: string, front: boolean): boolean {
 
 /**
  * Vídeo por cima de vídeo: sobe o vídeo para a linha de cima da faixa Vídeo (a primeira livre naquele pedaço, criando
- * uma linha nova se preciso) ou desce para a primeira livre abaixo. Quem está numa linha mais alta aparece por cima.
+ * uma linha nova se preciso) ou desce para a primeira livre abaixo; sem nenhuma livre, ele entra por baixo do vídeo da
+ * linha de baixo (que sobe uma linha). Quem está numa linha mais alta aparece por cima.
  */
 export function moveVideoRow(clipId: string, dir: 1 | -1): boolean {
   const v = view();
@@ -262,8 +263,15 @@ export function moveVideoRow(clipId: string, dir: 1 | -1): boolean {
     for (let r = cur + 1; r <= VIDEO_ROW_MAX && row < 0; r++) if (free(r)) row = r;
     if (row < 0) return showToast('Não cabe mais nenhuma linha por cima.'), false;
   } else {
+    if (!cur) return showToast('Este vídeo já está na linha de baixo.'), false;
     for (let r = cur - 1; r >= 0 && row < 0; r--) if (free(r)) row = r;
-    if (row < 0) return showToast(cur ? 'A linha de baixo está ocupada nesse pedaço: mova o outro vídeo antes.' : 'Este vídeo já está na linha de baixo.'), false;
+    // Tudo ocupado embaixo: ele entra por baixo do vídeo da linha de baixo, e esse sobe uma linha.
+    if (row < 0) {
+      const lift = insertUnder(v.clips, c.id, c.start, c.duration, cur - 1, skip);
+      if (!lift) return showToast('Não cabe mais nenhuma linha por cima.'), false;
+      const ops: Op[] = [...lift].map(([id, r]) => ({ op: 'updateClip', clipId: id, set: { row: r } }));
+      return run(ops, 'Pôr o vídeo por baixo');
+    }
   }
   return run([{ op: 'updateClip', clipId, set: { row } }], dir > 0 ? 'Pôr o vídeo por cima' : 'Descer o vídeo uma linha');
 }
