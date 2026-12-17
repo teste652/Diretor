@@ -4046,6 +4046,97 @@ check(
   if (tabBefore && tabBefore !== 'tab-media') await page.click(`[data-testid=${tabBefore}]`);
   await ev((pg) => window.__diretor.pages.set(pg), pageBefore);
 }
+// Mídia como biblioteca: o "Adicionar mídia" põe o arquivo só na Mídia; a lista rola até ele (mesmo com o filtro
+// Vídeos ligado) e ele brilha. O + do cartão de áudio põe o som na faixa Música e a linha do tempo rola até ele.
+{
+  const pageBefore = await ev(() => window.__diretor.pages.get());
+  const tabBefore = await ev(() => document.querySelector('.editor-library .tabs .tab.active')?.getAttribute('data-testid'));
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    const video = p.media.find((m) => m.width > 0);
+    for (let i = 0; i < 8; i++) p.media.push({ ...video, id: `med_lista_${i}`, name: `outro vídeo ${i}.mp4` });
+    d.session.load(p, null);
+    d.pages.set('editar');
+  });
+  await page.waitForSelector('[data-testid=tab-media]');
+  await page.click('[data-testid=tab-media]');
+  await page.waitForFunction(() => document.querySelectorAll('.editor-library [data-testid=media-video]').length === 9);
+  await page.click('.editor-library [data-testid=media-kind-video]');
+  await page.waitForFunction(() => !document.querySelector('.editor-library [data-testid=media-music]'));
+  const loadedQuiet = await ev(() => ({ top: document.querySelector('.editor-library .scroll').scrollTop, lit: document.querySelectorAll('.editor-library .just-added').length }));
+  const newMp3 = join(out, 'trilha nova.mp3');
+  writeFileSync(newMp3, readFileSync(musicMp3));
+  await app.evaluate(({ dialog }, file) => {
+    const open = dialog.showOpenDialog;
+    dialog.showOpenDialog = async () => {
+      dialog.showOpenDialog = open;
+      return { canceled: false, filePaths: [file] };
+    };
+  }, newMp3);
+  const clipsBefore = await ev(() => window.__diretor.session.project.clips.length);
+  await page.click('.editor-library [data-testid=media-import]');
+  await page.waitForFunction(() => window.__diretor.session.project.media.some((m) => m.name === 'trilha nova.mp3'));
+  const newId = await ev(() => window.__diretor.session.project.media.find((m) => m.name === 'trilha nova.mp3').id);
+  await page.waitForSelector(`.editor-library [data-media-id="${newId}"].just-added`);
+  await page.waitForTimeout(900); // a rolagem desliza
+  const listState = await ev((id) => {
+    const box = document.querySelector('.editor-library .scroll');
+    const b = box.getBoundingClientRect();
+    const r = document.querySelector(`.editor-library [data-media-id="${id}"]`).getBoundingClientRect();
+    return {
+      visible: r.top >= b.top - 1 && r.bottom <= b.bottom + 1,
+      scrolled: Math.round(box.scrollTop),
+      clips: window.__diretor.session.project.clips.length,
+      filter: document.querySelector('.editor-library .media-kinds .chip-btn.on')?.getAttribute('data-testid'),
+      plus: !!document.querySelector(`.editor-library [data-media-id="${id}"] [data-testid=media-add-to-timeline]`),
+    };
+  }, newId);
+  check(
+    'Adicionar mídia: o áudio fica só na Mídia; a lista (com o filtro Vídeos ligado) volta para Tudo, rola até ele e ele brilha; o cartão tem o +',
+    loadedQuiet.top === 0 && loadedQuiet.lit === 0 && listState.visible && listState.scrolled > 0 && listState.clips === clipsBefore && listState.filter === 'media-kind-all' && listState.plus,
+    JSON.stringify({ loadedQuiet, ...listState, clipsBefore }),
+  );
+  await shot('midia-1-audio-novo-a-vista');
+  // Linha do tempo baixa, rolada para cima: a faixa Música (a última) fica escondida embaixo.
+  await ev(() => {
+    const body = document.querySelector('.timeline .tl-body');
+    body.style.maxHeight = '120px';
+    body.scrollTop = 0;
+  });
+  await page.click(`.editor-library [data-media-id="${newId}"] [data-testid=media-add-to-timeline]`, { clickCount: 2 });
+  await page.waitForFunction((id) => window.__diretor.session.project.clips.some((c) => c.mediaId === id), newId);
+  await page.waitForTimeout(900);
+  const added = await ev((id) => {
+    const p = window.__diretor.session.project;
+    const mine = p.clips.filter((x) => x.mediaId === id);
+    const c = mine[0];
+    const before = p.clips.filter((x) => x.kind === 'audio' && x.mediaId !== id && p.tracks.find((t) => t.id === x.trackId)?.kind === 'audio');
+    const body = document.querySelector('.timeline .tl-body');
+    const b = body.getBoundingClientRect();
+    const r = document.querySelector(`.timeline .clip[data-clip="${c.id}"]`)?.getBoundingClientRect();
+    return {
+      copies: mine.length,
+      track: p.tracks.find((t) => t.id === c.trackId)?.kind,
+      start: c.start,
+      after: Math.max(0, ...before.map((x) => x.start + x.duration)),
+      scrolled: Math.round(body.scrollTop),
+      visible: !!r && r.top >= b.top - 1 && r.bottom <= b.bottom + 1,
+      page: window.__diretor.pages.get(),
+    };
+  }, newId);
+  await shot('midia-2-mais-na-faixa-musica');
+  await ev(() => {
+    document.querySelector('.timeline .tl-body').style.maxHeight = '';
+  });
+  check(
+    '+ no cartão de áudio (mesmo com clique duplo): uma cópia só, na faixa Música depois da última música, e a linha do tempo rola até ela',
+    added.copies === 1 && added.track === 'audio' && Math.abs(added.start - added.after) < 0.01 && added.scrolled > 0 && added.visible && added.page === 'editar',
+    JSON.stringify(added),
+  );
+  if (tabBefore && tabBefore !== 'tab-media') await page.click(`[data-testid=${tabBefore}]`);
+  await ev((pg) => window.__diretor.pages.set(pg), pageBefore);
+}
 await ev((p) => window.__diretor.session.load(p, null), audioProjectBefore);
 await page.waitForTimeout(300);
 
