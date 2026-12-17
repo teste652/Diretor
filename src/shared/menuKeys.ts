@@ -1,7 +1,9 @@
-// Ctrl+Q e Ctrl+W apagam antes e depois da agulha (como Q e W). O menu padrão do Electron usa essas teclas para
-// fechar a janela (Ctrl+W) e, fora do Windows, para sair do app (Ctrl+Q): o processo principal desliga os atalhos do
-// menu só nessas combinações (setIgnoreMenuShortcuts) e a tecla chega na página como qualquer outra; quem não usa a
-// tecla (um campo de texto, a tela Projetos) simplesmente não faz nada. Aqui fica só a decisão, sem Electron, para o teste.
+// Ctrl+Q apaga antes da agulha (como Q); o Ctrl+W foi o "apagar depois" (hoje é o Ctrl+P, longe do Q) e agora só
+// lembra a tecla nova. O menu padrão do Electron usa essas duas teclas para fechar a janela (Ctrl+W) e, fora do
+// Windows, para sair do app (Ctrl+Q): o processo principal desliga os atalhos do menu só nessas combinações
+// (setIgnoreMenuShortcuts) e a tecla chega na página como qualquer outra; quem não usa a tecla (um campo de texto, a
+// tela Projetos) simplesmente não faz nada. Fechar o editor sem querer com o Ctrl+W de costume seria pior que nada.
+// O Ctrl+P não está no menu padrão: não precisa de nada aqui. Aqui fica só a decisão, sem Electron, para o teste.
 
 /** O que o before-input-event entrega (só o que a decisão usa). */
 export interface MenuKeyInput {
