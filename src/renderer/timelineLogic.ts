@@ -3,7 +3,7 @@
 // régua, os limites e a âncora do zoom e as teclas. Sem DOM e sem o store, para
 // os testes.
 
-import { type Clip, type Project, type VideoClip, isVoiceAudio } from '../core/model';
+import { type Clip, type Project, type VideoClip, videoRow } from '../core/model';
 import { type Op, clampTrimDelta } from '../core/operations';
 import { MAX_RANGES, normalizeRanges, type TimeRange } from '../core/ripple';
 import { EPS, MIN_DURATION, round } from '../core/time';
@@ -33,9 +33,10 @@ export function markedRange(m: Marks): [number, number] | null {
 }
 
 /**
- * O que o Ctrl+B divide no instante `t`: os clipes selecionados em faixa destravada que contêm `t`
- * com pelo menos MIN_DURATION de cada lado (a folga da validação do splitClip); se nenhum, os
- * vídeos (e o áudio separado deles, para continuarem juntos) em faixa destravada nas mesmas condições.
+ * O que o Ctrl+B corta no instante `t`: os clipes selecionados em faixa destravada que contêm `t`
+ * com pelo menos MIN_DURATION de cada lado (a folga da validação do splitClip); se nenhum, a linha do
+ * tempo inteira ali: todos os clipes de faixa destravada nas mesmas condições (vídeo, legenda, título,
+ * música...). Cortar não tira nem empurra nada: a música continua tocando igual, só em dois pedaços.
  */
 export function splitTargets(view: Project, selection: string[], t: number): string[] {
   const at = round(t);
@@ -43,7 +44,7 @@ export function splitTargets(view: Project, selection: string[], t: number): str
   const fits = (c: Clip) => unlocked.has(c.trackId) && at >= c.start + MIN_DURATION - EPS && at <= c.start + c.duration - MIN_DURATION + EPS;
   const selected = new Set(selection);
   const chosen = view.clips.filter((c) => selected.has(c.id) && fits(c));
-  return (chosen.length ? chosen : view.clips.filter((c) => (c.kind === 'video' || isVoiceAudio(view, c)) && fits(c))).map((c) => c.id);
+  return (chosen.length ? chosen : view.clips.filter(fits)).map((c) => c.id);
 }
 
 /** Quando o Ctrl+B não acha o que dividir: o nome da faixa travada que tem o clipe sob a agulha, se houver. */
@@ -222,7 +223,7 @@ export function nextEdit(points: number[], t: number, fps: number): number | nul
 }
 
 /**
- * O clipe que Q e W aparam e que o F congela na agulha: o escolhido que passa por ela (o primeiro, em faixa
+ * O clipe que Q e W (ou Ctrl+Q e Ctrl+W) aparam e que o F congela na agulha: o escolhido que passa por ela (o primeiro, em faixa
  * destravada) ou, sem ele, o vídeo de cima nela. Q e W aceitam qualquer tipo de clipe escolhido; o F, só vídeo.
  */
 export function clipAtPlayhead(view: Project, selection: string[], t: number, videoOnly = false): Clip | undefined {
@@ -230,13 +231,14 @@ export function clipAtPlayhead(view: Project, selection: string[], t: number, vi
   const covers = (c: Clip) => open.has(c.trackId) && c.start - EPS <= t && t < c.start + c.duration - EPS && (!videoOnly || c.kind === 'video');
   const chosen = view.clips.find((c) => selection.includes(c.id) && covers(c));
   if (chosen) return chosen;
+  // O de cima: a linha mais alta da faixa Vídeo (na mesma linha, o que vem por último).
   const vids = view.clips.filter((c): c is VideoClip => c.kind === 'video' && covers(c));
-  return vids[vids.length - 1];
+  return vids.reduce<VideoClip | undefined>((top, c) => (!top || videoRow(c) >= videoRow(top) ? c : top), undefined);
 }
 
 /**
  * Q (lado "start") apaga do começo do clipe até a agulha; W ("end"), da agulha até o fim. No vídeo, sem deixar
- * buraco (o resto vem para trás em todas as faixas, como o aparar); num texto, só o texto encurta. A agulha a menos
+ * buraco (o resto vem para trás em todas as faixas menos a Música, como o aparar); num texto, só o texto encurta. A agulha a menos
  * de um pedaço mínimo da borda não apara nada (null).
  */
 export function trimToPlayheadOp(view: Project, c: Clip, t: number, side: 'start' | 'end'): Op | null {
@@ -245,6 +247,17 @@ export function trimToPlayheadOp(view: Project, c: Clip, t: number, side: 'start
   const delta = clampTrimDelta(view, c, side, round(want));
   if (Math.abs(delta) < EPS || Math.abs(delta - want) > 0.0015) return null;
   return { op: 'trimClip', clipId: c.id, edge: side, delta };
+}
+
+/**
+ * O pedaço [de, até] (s, na linha do tempo de hoje) que Q/W (Ctrl+Q/Ctrl+W, os botões Apagar antes/depois) tirariam
+ * do clipe: o que a linha do tempo pinta com o mouse em cima do botão. Null quando não há o que apagar.
+ */
+export function trimToPlayheadSpan(view: Project, c: Clip, t: number, side: 'start' | 'end'): [number, number] | null {
+  const op = trimToPlayheadOp(view, c, t, side);
+  if (op?.op !== 'trimClip') return null;
+  const end = round(c.start + c.duration);
+  return side === 'start' ? [c.start, round(c.start + op.delta)] : [round(end + op.delta), end];
 }
 
 /**

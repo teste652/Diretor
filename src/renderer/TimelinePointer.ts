@@ -131,6 +131,8 @@ export function useTimelinePointer(seek: (clientX: number) => void) {
 
   return {
     guide, marquee, updateGuide,
+    /** Onde está a linha que segue o mouse (clientX), ou null com o mouse fora da linha do tempo ou logo depois de um clique. */
+    hoverX: () => mouseX.current,
     gridProps: {
       ref: inner,
       onPointerDownCapture: hideGuide,

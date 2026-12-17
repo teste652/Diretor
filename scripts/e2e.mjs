@@ -4287,6 +4287,13 @@ const menuDetach = await page
   .waitForSelector('[data-testid=clip-menu-detach]', { timeout: 5000 })
   .then(() => true)
   .catch(() => false);
+// O menu inteiro cabe na janela (com o clipe embaixo na tela, ele sobe), até o último item.
+const clipMenuFits = await ev(() => {
+  const r = document.querySelector('[data-testid=clip-menu]')?.getBoundingClientRect();
+  const last = [...document.querySelectorAll('[data-testid=clip-menu] button')].at(-1)?.getBoundingClientRect();
+  return !!r && !!last && r.top >= 0 && r.bottom <= window.innerHeight && last.bottom <= window.innerHeight;
+});
+check('o menu do botão direito no clipe cabe inteiro na janela', clipMenuFits);
 if (menuDetach) await page.click('[data-testid=clip-menu-detach]');
 const voiceLaneOk = await page
   .waitForSelector('.lane[data-lane=voice] .clip.voice-audio', { timeout: 5000 })
@@ -6267,6 +6274,111 @@ check(
 await keyAt('Control+z');
 const kz = await vids();
 check('Ctrl+Z desfaz o Q', JSON.stringify(kz) === JSON.stringify(kf), JSON.stringify(kz));
+
+// Ctrl+W e Ctrl+Q como o teclado de verdade: por sendInputEvent, que passa pelo before-input-event (onde mora o menu
+// padrão do Electron, que fecharia a janela com Ctrl+W). Ctrl+W apaga da agulha até o fim do clipe.
+const ctrlLetter = (k) =>
+  app.evaluate(({ BrowserWindow }, key) => {
+    const wc = BrowserWindow.getAllWindows()[0].webContents;
+    wc.sendInputEvent({ type: 'keyDown', keyCode: key, modifiers: ['control'] });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: key, modifiers: ['control'] });
+  }, k);
+const openWindows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length);
+await keyAt('Escape', 4.5);
+await ctrlLetter('w');
+await page.waitForTimeout(400);
+const kw = await vids();
+const kwInfo = { t: await ev(() => window.__diretor.playback.get().time), windows: await openWindows() };
+check(
+  'Ctrl+W apaga da agulha até o fim do clipe e puxa o resto; a janela continua aberta',
+  JSON.stringify(kw) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 0.5, 1, false], [4.5, 4, 2, false]]) && kwInfo.t === 4.5 && kwInfo.windows === 1,
+  `${JSON.stringify(kw)} · ${JSON.stringify(kwInfo)}`,
+);
+await keyAt('Control+z');
+// O botão Apagar antes (ao lado do Cortar): com o mouse em cima, pinta o pedaço que vai sair; o clique faz o mesmo que o Q.
+await ev(() => window.__diretor.playback.seek(4.5));
+await page.hover('[data-testid=trim-before]');
+const trimHintBox = await page.waitForSelector('[data-testid=trim-hint]', { timeout: 3000 }).then((h) => h.boundingBox()).catch(() => null);
+// O vídeo de 4 s a 5 s: o pedaço pintado (de 4 s até a agulha em 4,5 s) é metade dele.
+const clipUnder = await ev(() => {
+  const c = window.__diretor.session.view.clips.find((x) => x.kind === 'video' && x.start === 4);
+  return c ? document.querySelector(`[data-clip="${c.id}"]`)?.getBoundingClientRect().toJSON() : null;
+});
+await page.click('[data-testid=trim-before]');
+await page.waitForTimeout(100);
+const kb = await vids();
+await page.mouse.move(5, 5);
+check(
+  'o botão Apagar antes pinta o pedaço que sai (meio segundo) e apaga como o Q',
+  JSON.stringify(kb) === JSON.stringify(kq) && !!trimHintBox && !!clipUnder && Math.abs(trimHintBox.x - clipUnder.x) < 1.5 && Math.abs(trimHintBox.width / clipUnder.width - 0.5) < 0.05,
+  `${JSON.stringify(kb)} · ${JSON.stringify({ trimHintBox, clipUnder })}`,
+);
+await keyAt('Control+z');
+// Num campo de texto, Ctrl+W e Ctrl+Q não apagam nada e também não fecham a janela.
+await ev(() => window.__diretor.playback.seek(4.5));
+await ev(() => document.querySelector('[data-testid=ai-input]')?.focus());
+await ctrlLetter('w');
+await ctrlLetter('q');
+await page.waitForTimeout(1500);
+const kText = { windows: await openWindows(), vids: await vids() };
+await ev(() => document.activeElement?.blur());
+check('num campo de texto, Ctrl+W e Ctrl+Q não apagam nem fecham a janela', kText.windows === 1 && JSON.stringify(kText.vids) === JSON.stringify(kf), JSON.stringify(kText));
+
+// Com o mouse em cima da linha do tempo, Ctrl+B e Ctrl+W agem na linha que segue o mouse, e não na agulha parada.
+// Sem nada escolhido, o Ctrl+B corta todas as faixas ali (o vídeo e a legenda); a agulha fica onde estava.
+// A agulha em 0,5 s antes de rolar (levar a agulha pode rolar a linha do tempo até ela).
+await keyAt('Escape', 0.5);
+// Com o zoom de agora, 6,3 s pode estar fora da área à vista: a linha do tempo rola até o vídeo de 5 s (e volta no fim).
+const scroll0 = await ev(() => document.querySelector('.tl-scroll').scrollLeft);
+const timeX = await ev(async () => {
+  const c = window.__diretor.session.view.clips.find((x) => x.kind === 'video' && x.start === 5);
+  const el = document.querySelector(`[data-clip="${c.id}"]`);
+  const sc = document.querySelector('.tl-scroll');
+  sc.scrollLeft += el.getBoundingClientRect().left - sc.getBoundingClientRect().left - 300;
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const r = el.getBoundingClientRect();
+  return { x0: r.left - 2, pps: (r.width + 4) / c.duration, y: r.top + r.height / 2, t0: c.start, right: sc.getBoundingClientRect().right };
+});
+const hoverAt = async (t) => {
+  await page.mouse.move(timeX.x0 + (t - timeX.t0) * timeX.pps, timeX.y, { steps: 3 });
+  await page.waitForTimeout(60);
+};
+await hoverAt(6.3);
+const guideOn = await ev(() => !document.querySelector('[data-testid=timeline-hover-guide]').hidden);
+await page.keyboard.press('Control+b');
+await page.waitForTimeout(100);
+const kCut = await ev(() => {
+  const p = window.__diretor.session.project;
+  const r = (n) => Math.round(n * 1000) / 1000;
+  return {
+    vids: p.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start).map((c) => [r(c.start), r(c.duration)]),
+    caps: p.clips.filter((c) => c.kind === 'caption').sort((a, b) => a.start - b.start).map((c) => [r(c.start), r(c.duration)]),
+    t: window.__diretor.playback.get().time,
+  };
+});
+check(
+  'Ctrl+B com o mouse na linha do tempo corta onde está o mouse (sem nada escolhido, vídeo e legenda), e a agulha fica',
+  guideOn && timeX.x0 + 1.3 * timeX.pps < timeX.right && JSON.stringify(kCut.vids) === JSON.stringify([[0, 1], [1, 3], [4, 1], [5, 1.3], [6.3, 2.7]]) && JSON.stringify(kCut.caps) === JSON.stringify([[0.2, 0.6], [6, 0.3], [6.3, 0.3]]) && kCut.t === 0.5,
+  JSON.stringify({ guideOn, timeX, ...kCut }),
+);
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(60);
+await hoverAt(4.5);
+await page.keyboard.press('Control+w');
+await page.waitForTimeout(100);
+const kwMouse = await vids();
+const kwMouseT = await ev(() => window.__diretor.playback.get().time);
+check(
+  'Ctrl+W com o mouse na linha do tempo apaga da linha do mouse até o fim do clipe (a agulha fica)',
+  JSON.stringify(kwMouse) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 0.5, 1, false], [4.5, 4, 2, false]]) && kwMouseT === 0.5,
+  `${JSON.stringify(kwMouse)} · agulha ${kwMouseT}`,
+);
+await page.keyboard.press('Control+z');
+await page.mouse.move(2, 2);
+await ev((x) => (document.querySelector('.tl-scroll').scrollLeft = x), scroll0);
+await page.waitForTimeout(60);
+const kBack = await vids();
+check('Ctrl+Z desfaz os cortes pelo mouse', JSON.stringify(kBack) === JSON.stringify(kf), JSON.stringify(kBack));
 
 // Ctrl+A escolhe tudo; ? abre o cartão dos atalhos e Esc fecha.
 await keyAt('Control+a');

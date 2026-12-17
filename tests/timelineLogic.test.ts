@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type Project, createProject, findClip, projectDuration } from '../src/core/model';
-import { applyOps } from '../src/core/operations';
+import { type Op, applyOps } from '../src/core/operations';
 import {
   anchoredScroll,
   deleteOps,
@@ -27,6 +27,7 @@ import {
   prevEdit,
   clipAtPlayhead,
   trimToPlayheadOp,
+  trimToPlayheadSpan,
   clipRows,
   magnetEdges,
   magnetMove,
@@ -53,14 +54,25 @@ describe('marcas, alvos do Ctrl+B e chips', () => {
     expect(markedRange({ in: 3, out: 3.0005 })).toBeNull(); // tamanho zero
     expect(markedRange({ in: null, out: 2 })).toBeNull();
   });
-  it('Ctrl+B divide o selecionado sob a agulha; sem seleção útil, o vídeo; perto da borda, nada', () => {
+  it('Ctrl+B corta o escolhido ali; sem nada escolhido ali, a linha do tempo inteira; perto da borda, nada', () => {
     const { p, locked } = ctrlB();
     expect(splitTargets(p, ['t1', 'c1'], 2)).toEqual(['t1']);
-    expect(splitTargets(p, [], 2)).toEqual(['v1']);
+    expect(splitTargets(p, [], 2)).toEqual(['v1', 't1']);
+    expect(splitTargets(p, [], 3.5)).toEqual(['v1', 't1', 'c1']);
     expect(splitTargets(p, [], 6.02)).toEqual([]);
     expect(splitTargets(p, [], 0.02)).toEqual([]);
-    expect(splitTargets(p, ['c1'], 5)).toEqual(['v1']);
-    expect(splitTargets(locked, [], 2)).toEqual([]);
+    expect(splitTargets(p, ['c1'], 5)).toEqual(['v1', 't1']);
+    // Faixa travada fica de fora (o título, destravado, ainda corta).
+    expect(splitTargets(locked, [], 2)).toEqual(['t1']);
+    // A música também corta em dois pedaços (não perde nada nem anda: toca igual).
+    const withMusic = run(p, [
+      { op: 'addMedia', media: { id: 'mu', path: '/m/musica.mp3', name: 'musica.mp3', duration: 30, width: 0, height: 0, hasAudio: true } },
+      { op: 'addClip', clip: { kind: 'audio', id: 'mus', mediaId: 'mu', start: 0, duration: 8 } },
+    ]);
+    expect(splitTargets(withMusic, [], 2)).toEqual(['v1', 't1', 'mus']);
+    const cut = run(withMusic, splitTargets(withMusic, [], 2).map((clipId) => ({ op: 'splitClip', clipId, at: 2 }) as Op));
+    const music = cut.clips.filter((c) => c.kind === 'audio').map((c) => [c.start, c.duration, (c as { in?: number }).in ?? 0]);
+    expect(music).toEqual([[0, 2, 0], [2, 6, 2]]);
   });
   it('Ctrl+B numa faixa travada diz qual faixa está travada', () => {
     const { p, locked } = ctrlB();
@@ -225,6 +237,31 @@ describe('atalhos da linha do tempo', () => {
     const tq = trimToPlayheadOp(p, clip(p, 't1'), 1, 'start');
     const afterT = run(p, [tq!]);
     expect([clip(afterT, 't1').start, clip(afterT, 't1').duration, clip(afterT, 'v2').start]).toEqual([1, 2, 6]);
+  });
+
+  it('sem nada escolhido, Q/W e o F pegam o vídeo da linha de cima', () => {
+    const p = run(base(), [{ op: 'addClip', clip: { kind: 'video', id: 'v3', mediaId: 'm1', start: 1, duration: 3, row: 1 } }]);
+    // v3 está numa linha de cima; v1 vem antes na lista, mas fica embaixo.
+    const reordered = { ...p, clips: [...p.clips].sort((a, b) => (a.id === 'v3' ? -1 : b.id === 'v3' ? 1 : 0)) };
+    expect(clipAtPlayhead(reordered, [], 2)?.id).toBe('v3');
+    expect(clipAtPlayhead(reordered, [], 5)?.id).toBe('v1');
+  });
+
+  it('Apagar antes/depois: o pedaço pintado é o que sai, e a música fica inteira e no lugar', () => {
+    const p = run(base(), [
+      { op: 'addMedia', media: { id: 'mu', path: 'C:/m/musica.mp3', name: 'musica.mp3', duration: 30, width: 0, height: 0, hasAudio: true } },
+      { op: 'addClip', clip: { kind: 'audio', id: 'mus', mediaId: 'mu', start: 0, duration: 9 } },
+    ]);
+    expect(trimToPlayheadSpan(p, clip(p, 'v1'), 2, 'start')).toEqual([0, 2]);
+    expect(trimToPlayheadSpan(p, clip(p, 'v1'), 2, 'end')).toEqual([2, 6]);
+    expect(trimToPlayheadSpan(p, clip(p, 'v2'), 7.5, 'end')).toEqual([7.5, 9]);
+    // Colado na borda, nada a pintar (nem a apagar).
+    expect(trimToPlayheadSpan(p, clip(p, 'v1'), 0.01, 'start')).toBeNull();
+    expect(trimToPlayheadSpan(p, clip(p, 'v1'), 5.99, 'end')).toBeNull();
+    for (const side of ['start', 'end'] as const) {
+      const after = run(p, [trimToPlayheadOp(p, clip(p, 'v1'), 2, side)!]);
+      expect(clip(after, 'mus')).toMatchObject({ start: 0, duration: 9, in: 0 });
+    }
   });
 });
 
