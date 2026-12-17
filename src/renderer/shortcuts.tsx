@@ -25,9 +25,9 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
         tip: 'Apaga do começo do clipe até a linha do mouse (fora da linha do tempo, até a agulha) e fecha o buraco; a música fica no lugar. Q sozinho também; o botão fica ao lado do Cortar.',
       },
       {
-        keys: ['Ctrl+W'],
+        keys: ['Ctrl+P'],
         label: 'Apagar depois',
-        tip: 'Apaga da linha do mouse (fora da linha do tempo, da agulha) até o fim do clipe e fecha o buraco; a música fica no lugar. W sozinho também; o botão fica ao lado do Cortar.',
+        tip: 'Apaga da linha do mouse (fora da linha do tempo, da agulha) até o fim do clipe e fecha o buraco; a música fica no lugar. Longe do Ctrl+Q para não trocar sem querer. W sozinho também; o botão fica ao lado do Cortar.',
       },
       { keys: ['Delete'], label: 'Apagar clipes selecionados' },
       { keys: ['I', 'O'], label: 'Marcar trecho' },

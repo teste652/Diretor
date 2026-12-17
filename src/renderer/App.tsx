@@ -73,10 +73,17 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
     if (key === 'x') return cutSelection(), true;
     if (key === 'v') return pasteAtPlayhead(), true;
     if (key === 'a') return selectAll(), true;
-    // Ctrl+Q e Ctrl+W: o mesmo que Q e W (apagar antes e depois da agulha). O menu do Electron não fecha nem sai do
-    // app com elas (main.ts); segurar a tecla não apaga de novo.
-    if ((key === 'q' || key === 'w') && e.ctrlKey && !e.shiftKey) {
+    // Ctrl+Q (apagar antes) e Ctrl+P (apagar depois): nas duas pontas da fileira de letras, longe uma da outra para
+    // não trocar sem querer (o Bruno achou Ctrl+Q e Ctrl+W perto demais). Esquerda = antes, direita = depois. Segurar
+    // a tecla não apaga de novo.
+    if ((key === 'q' || key === 'p') && e.ctrlKey && !e.shiftKey) {
       if (!e.repeat) trimAtCursor(key === 'q' ? 'start' : 'end');
+      return true;
+    }
+    // Ctrl+W foi o "apagar depois" por um tempo: agora não apaga nada, só lembra a tecla nova. O menu do Electron
+    // continua sem fechar a janela com ele (main.ts).
+    if (key === 'w' && e.ctrlKey && !e.shiftKey) {
+      if (!e.repeat) showToast('Apagar depois agora é Ctrl+P (Ctrl+Q continua apagando antes).');
       return true;
     }
     return false;
@@ -100,7 +107,7 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   // I e O marcam a agulha. No "Antes", primeiro a prévia volta para o "Depois", com a agulha no mesmo ponto do vídeo.
   if (key === 'i') return setCompare(false), marks.set(withIn(marks.get(), playback.get().time)), true;
   if (key === 'o') return setCompare(false), marks.set(withOut(marks.get(), playback.get().time)), true;
-  // Q e W: como Ctrl+Q e Ctrl+W, na linha que segue o mouse (ou na agulha, com o mouse fora da linha do tempo).
+  // Q e W: como Ctrl+Q e Ctrl+P, na linha que segue o mouse (ou na agulha, com o mouse fora da linha do tempo).
   if (key === 'q') return trimAtCursor('start'), true;
   if (key === 'w') return trimAtCursor('end'), true;
   // T: a galeria de títulos prontos (de novo fecha).
