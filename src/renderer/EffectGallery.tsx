@@ -2,7 +2,11 @@
 // Hacker, Filme antigo, Câmera) com os modelos prontos dele, cada um tocando por cima do quadro da agulha (o vídeo da
 // pessoa; num projeto vazio, uma cena de exemplo). O desenho é o mesmo da prévia e da exportação (effectPass e
 // drawCameraOsd). Um clique põe o efeito no trecho marcado, no clipe escolhido ou da agulha até o fim; com um efeito
-// escolhido, o clique troca o modelo dele (mesmo lugar, tempo e força).
+// escolhido, o clique troca o modelo dele (mesmo lugar, tempo e força). Arrastar um cartão até a linha do tempo põe o
+// efeito onde soltar (dentro de um clipe ou na faixa Efeitos, ver fxDrag.ts).
+//
+// Aberta pelo botão direito num clipe ("Efeito de vídeo…") ou por Propriedades, a galeria fica "dentro do clipe": o
+// clique põe o efeito só nele (videoFx; com um trecho marcado em cima dele, só nesse trecho).
 //
 // A aba Atravessar tem a Câmera atravessando (src/core/cameraPass.ts): não é um filtro da faixa Efeitos, é a câmera do
 // Motion 3D andando para dentro da cena. A prévia dela é uma cena de exemplo (letreiros em volta de um título) com o
@@ -11,12 +15,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { drawCameraOsd, EFFECT_PRESETS, EFFECT_TYPES, type EffectSpec, effectLook, effectName, type EffectType, nowHm, todayIso } from '../core/effects';
 import { CAMERA_PASS_DEFAULT, CAMERA_PASS_LABEL, canLeadCameraPass } from '../core/cameraPass';
-import { type Clip, createProject, type EffectClip, findClip, newId, type Project } from '../core/model';
+import { canHaveVideoFx, type Clip, createProject, type EffectClip, findClip, newId, type Project } from '../core/model';
 import { applyOps, type Op } from '../core/operations';
 import { renderFrame, visibleClipsAt } from '../core/render';
 import { round } from '../core/time';
 import { colorize } from './colorPass';
 import { effectPass } from './effectPass';
+import { beginFxDrag, markedSpanIn, setClipVideoFx } from './fxDrag';
 import { imageGetter } from './images';
 import { previewPool } from './Preview';
 import { scene3d } from './scene3dPass';
@@ -26,13 +31,24 @@ import { transition } from './transitionPass';
 import { run } from './ui';
 
 let open = false;
+/** O clipe em que o clique põe o efeito por dentro (botão direito → Efeito de vídeo…). null: o efeito vai na faixa Efeitos. */
+let inClip: string | null = null;
 const listeners = new Set<() => void>();
 /** Aberta ou fechada (o botão Efeitos abre e fecha; Esc ou um clique fora fecham). */
 export const effectGallery = {
   get: () => open,
+  /** O clipe da galeria aberta "dentro do clipe" (null: na faixa Efeitos). */
+  clip: () => inClip,
   set(v: boolean) {
-    if (v === open) return;
+    if (v === open && (v || inClip === null)) return;
     open = v;
+    inClip = null;
+    for (const fn of listeners) fn();
+  },
+  /** Abre a galeria para pôr o efeito dentro deste clipe (vídeo, imagem ou forma). */
+  openFor(clipId: string) {
+    open = true;
+    inClip = clipId;
     for (const fn of listeners) fn();
   },
   toggle: () => effectGallery.set(!open),
@@ -250,8 +266,14 @@ let lastTab: Tab = 'vhs';
 function EffectPop({ anchor }: PopProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvases = useRef(new Map<string, HTMLCanvasElement>());
-  const cur = selectedEffect();
-  const [tab, setTab] = useState<Tab>(() => (cur ? (EFFECT_PRESETS.find((e) => e.id === cur.effect.preset)?.type ?? lastTab) : lastTab));
+  // Dentro de um clipe: o clipe (enquanto existir e aceitar efeito) e o efeito dele.
+  const clipId = useSyncExternalStore(effectGallery.subscribe, effectGallery.clip);
+  const host = clipId ? findClip(session.view, clipId) : undefined;
+  const target = host && canHaveVideoFx(host) ? host : null;
+  const inner = target?.videoFx ?? null;
+  const cur = target ? null : selectedEffect();
+  const curPreset = inner?.preset ?? cur?.effect.preset;
+  const [tab, setTab] = useState<Tab>(() => (curPreset ? (EFFECT_PRESETS.find((e) => e.id === curPreset)?.type ?? lastTab) : lastTab));
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
   const where = tab === 'pass' ? passWhere() : cur ? 'replace' : placeFor().where;
   useLayoutEffect(() => {
@@ -345,10 +367,13 @@ function EffectPop({ anchor }: PopProps) {
   const pick = (id: string) => {
     effectGallery.set(false);
     if (id === PASS_ID) addCameraPass();
+    else if (target) setClipVideoFx(target.id, id);
     else addEffectAtPlayhead(id);
   };
-  const hint =
-    tab === 'pass'
+  const inClipHint = target ? `Só dentro de “${target.name || 'este clipe'}”${markedSpanIn(target) ? ', no trecho marcado' : ''}. O texto por cima fica sem efeito.` : '';
+  const hint = target && tab !== 'pass'
+    ? inClipHint
+    : tab === 'pass'
       ? where === 'marks'
         ? 'A câmera atravessa o trecho marcado.'
         : where === 'clip'
@@ -360,7 +385,7 @@ function EffectPop({ anchor }: PopProps) {
           ? 'Entra no trecho marcado.'
           : where === 'clip'
             ? 'Entra no trecho do clipe escolhido.'
-            : 'Entra na agulha, até o fim do vídeo.';
+            : 'Entra na agulha, até o fim do vídeo. Ou arraste para a linha do tempo.';
   const tiles =
     tab === 'pass'
       ? [{ id: PASS_ID, label: CAMERA_PASS_LABEL, hint: 'A câmera vai para dentro da cena e atravessa: o que está no meio só cresce, o de cima sai por cima e o de baixo por baixo. As camadas de cima passam primeiro; o fundo só aproxima um pouco.' }]
@@ -381,11 +406,31 @@ function EffectPop({ anchor }: PopProps) {
             {g.label}
           </button>
         ))}
-        <span className="hint">{hint}</span>
+        <span className="hint" data-testid="fx-where">{hint}</span>
+        {inner && tab !== 'pass' && (
+          <button
+            className="btn small fx-off"
+            title="Tira o efeito de dentro do clipe"
+            onClick={() => {
+              effectGallery.set(false);
+              run([{ op: 'updateClip', clipId: target!.id, set: { videoFx: null } }], 'Tirar efeito do clipe');
+            }}
+            data-testid="fx-clip-off"
+          >
+            Tirar
+          </button>
+        )}
       </div>
       <div className="anim-grid fx-grid">
         {tiles.map((e) => (
-          <button key={e.id} className={`anim-tile ${tab !== 'pass' && cur?.effect.preset === e.id ? 'on' : ''}`} title={e.hint} onClick={() => pick(e.id)} data-testid={`fx-${e.id}`}>
+          <button
+            key={e.id}
+            className={`anim-tile ${tab !== 'pass' && curPreset === e.id ? 'on' : ''}`}
+            title={e.id === PASS_ID ? e.hint : `${e.hint}\nArraste para a linha do tempo: em cima de um clipe, só nele; na faixa Efeitos, em tudo.`}
+            onClick={() => pick(e.id)}
+            onPointerDown={e.id === PASS_ID ? undefined : (ev) => beginFxDrag(ev, 'video', e.id, () => effectGallery.set(false))}
+            data-testid={`fx-${e.id}`}
+          >
             <canvas
               ref={(el) => {
                 if (el) canvases.current.set(e.id, el);

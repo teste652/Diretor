@@ -8,6 +8,8 @@
 // quanto do efeito. Cada efeito tem um ganho de saída medido numa fala a −20 dB, para o volume não pular quando o
 // efeito entra, e um limitador no fim (nada estoura).
 
+import { cleanSpan } from '../clipFx';
+
 export type SoundFxGroup = 'vozes' | 'lugares' | 'distorcao';
 
 export interface SoundFxPreset {
@@ -26,10 +28,16 @@ export interface SoundFxPreset {
   makeup: [number, number][];
 }
 
-/** O efeito de um pedaço: o modelo e a força (0 a 100). */
+/**
+ * O efeito de um pedaço: o modelo e a força (0 a 100). Dentro de um clipe, `from`/`to` dizem o trecho em que ele vale
+ * (s do clipe, ver src/core/clipFx.ts; sem eles, o clipe inteiro). No bloco da faixa Efeitos de som não há trecho: o
+ * bloco é o trecho.
+ */
 export interface ClipSoundFx {
   preset: string;
   amount: number;
+  from?: number;
+  to?: number;
 }
 
 export const SOUND_FX_GROUPS: { id: SoundFxGroup; label: string }[] = [
@@ -312,38 +320,65 @@ export function soundFxChain(fx: ClipSoundFx | null | undefined): string | null 
   return [SOUND_FX_MARK, d.chain(a), gain ? `volume=${gain}dB` : null, GUARD].filter(Boolean).join(',');
 }
 
-/** Efeito vindo de um projeto salvo (modelo desconhecido: sem efeito). */
-export function normalizeSoundFx(raw: unknown): ClipSoundFx | null {
+/**
+ * Vários efeitos seguidos no mesmo som (o de dentro do clipe e os blocos da faixa Efeitos de som por cima dele): um
+ * depois do outro, cada um com o ganho e o limitador dele. A marca fica só no começo (os nomes de filtro não repetem)
+ * e as ligações internas (a reverberação) ganham um número por efeito, para não se cruzarem. null: nenhum.
+ */
+export function soundFxChains(list: readonly (ClipSoundFx | null | undefined)[]): string | null {
+  const out: string[] = [];
+  for (const fx of list) {
+    const c = soundFxChain(fx);
+    if (!c) continue;
+    const k = out.length;
+    out.push(k === 0 ? c : c.slice(SOUND_FX_MARK.length + 1).replace(/\[sfx_/g, `[sfx${k}_`));
+  }
+  return out.length ? out.join(',') : null;
+}
+
+/**
+ * Efeito vindo de um projeto salvo (modelo desconhecido: sem efeito). Com `duration` (a do clipe), o trecho from/to
+ * é guardado também (e o efeito sai se o trecho não cabe no clipe); sem ela, só o modelo e a força.
+ */
+export function normalizeSoundFx(raw: unknown, duration?: number): ClipSoundFx | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   const d = soundFxPreset(typeof r.preset === 'string' ? r.preset : undefined);
   if (!d) return null;
   const amount = typeof r.amount === 'number' && Number.isFinite(r.amount) ? Math.round(Math.max(0, Math.min(100, r.amount))) : d.def;
-  return { preset: d.id, amount };
+  if (duration === undefined) return { preset: d.id, amount };
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  const span = cleanSpan(n(r.from), n(r.to), duration);
+  return span ? { preset: d.id, amount, ...span } : null;
 }
 
 /** Erros de um soundFx de updateClip (`cur`: o efeito de agora, que um pedaço sem preset muda). */
 export function soundFxErrors(raw: unknown, cur: ClipSoundFx | undefined): string[] {
   if (raw === null) return [];
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return ['soundFx deve ser um objeto {"preset","amount"?} ou null (tira o efeito).'];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return ['soundFx deve ser um objeto {"preset","amount"?,"from"?,"to"?} ou null (tira o efeito).'];
   const r = raw as Record<string, unknown>;
   const out: string[] = [];
-  for (const k of Object.keys(r)) if (k !== 'preset' && k !== 'amount') out.push(`soundFx: campo desconhecido ${k}.`);
+  for (const k of Object.keys(r)) if (k !== 'preset' && k !== 'amount' && k !== 'from' && k !== 'to') out.push(`soundFx: campo desconhecido ${k}.`);
   if (r.preset !== undefined && !isSoundFxPreset(r.preset)) out.push(`soundFx.preset: ${SOUND_FX_IDS.join(', ')}.`);
   if (r.preset === undefined && !cur) out.push('soundFx.preset é obrigatório num pedaço sem efeito de som.');
   if (r.amount !== undefined && (typeof r.amount !== 'number' || !Number.isFinite(r.amount) || r.amount < 0 || r.amount > 100)) out.push('soundFx.amount vai de 0 a 100.');
   return out;
 }
 
-/** O efeito depois de uma mudança (null tira; sem preset, só muda a força do atual). */
-export function mergeSoundFx(cur: ClipSoundFx | undefined, patch: Partial<ClipSoundFx> | null): ClipSoundFx | null {
+/**
+ * O efeito depois de uma mudança (null tira; sem preset, só muda a força do atual). O trecho (from/to) fica o de agora
+ * se a mudança não diz outro; `duration` (a do clipe) limpa o trecho que não corta nada.
+ */
+export function mergeSoundFx(cur: ClipSoundFx | undefined, patch: Partial<ClipSoundFx> | null, duration?: number): ClipSoundFx | null {
   if (patch === null) return null;
   const preset = patch.preset ?? cur?.preset;
   const d = soundFxPreset(preset);
   if (!d) return null;
   // Trocar de modelo sem dizer a força: a força padrão do novo.
   const amount = patch.amount ?? (patch.preset && patch.preset !== cur?.preset ? d.def : (cur?.amount ?? d.def));
-  return normalizeSoundFx({ preset: d.id, amount });
+  const from = 'from' in patch ? patch.from : cur?.from;
+  const to = 'to' in patch ? patch.to : cur?.to;
+  return normalizeSoundFx({ preset: d.id, amount, from, to }, duration);
 }
 
 /** Texto de ajuda para a IA: os modelos, com o que cada um faz. */

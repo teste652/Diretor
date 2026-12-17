@@ -4983,6 +4983,111 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
+// ---------- Efeito arrastado da galeria: dentro do clipe (só nele) ou por fora (faixa Efeitos, pega tudo) ----------
+// Solto em cima do 2º vídeo, a Fita gasta fica só dentro dele (o 1º não muda); solto na faixa Efeitos, vira um bloco no
+// tempo onde soltou. O botão direito num clipe abre a galeria "dentro do clipe". Tocando, a placa desenha igual.
+const dragTile = async (tileSel, target) => {
+  const b = await page.locator(tileSel).boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + 20, b.y + b.height / 2 + 20, { steps: 3 });
+  const to = await target();
+  await page.mouse.move(to.x, to.y, { steps: 10 });
+  await page.waitForTimeout(150);
+  const chip = await ev(() => document.querySelector('[data-testid=fx-drag-chip]')?.textContent ?? '');
+  await page.mouse.up();
+  await page.waitForTimeout(250);
+  await scrollBack();
+  return chip;
+};
+// Traz o alvo para a vista (a linha do tempo rola) e guarda como estava: scrollBack devolve a rolagem, para o resto do
+// roteiro achar a régua e as faixas onde estavam.
+const centerOf = (sel) =>
+  ev((q) => {
+    const el = document.querySelector(q);
+    const saved = [];
+    for (let a = el.parentElement; a; a = a.parentElement) saved.push([a, a.scrollTop, a.scrollLeft]);
+    window.__fxScrollBack = () => {
+      for (const [a, t, l] of saved) {
+        a.scrollTop = t;
+        a.scrollLeft = l;
+      }
+    };
+    el.scrollIntoView({ block: 'center', inline: 'nearest' });
+    const r = el.getBoundingClientRect();
+    return { x: r.left + Math.min(r.width / 2, 80), y: r.top + r.height / 2 };
+  }, sel);
+const scrollBack = () => ev(() => window.__fxScrollBack?.());
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch(s.project.clips.filter((c) => c.kind === 'effect').map((c) => ({ op: 'removeClip', clipId: c.id })));
+  s.setSelection({ clipIds: [] });
+});
+const inClean4 = await fxSample(4);
+const inClean15 = await fxSample(1.5);
+await page.click('[data-testid=add-effect]');
+await page.waitForSelector('[data-testid=effect-gallery]');
+await page.click('[data-testid=fx-tab-vhs]');
+const inChip = await dragTile('[data-testid=fx-vhs-gasta]', () => centerOf('[data-clip=fxB]'));
+const inAfter = await ev(() => ({
+  fx: window.__diretor.session.project.clips.find((c) => c.id === 'fxB')?.videoFx ?? null,
+  blocks: window.__diretor.session.project.clips.filter((c) => c.kind === 'effect').length,
+  open: !!document.querySelector('[data-testid=effect-gallery]'),
+}));
+const inOn4 = await fxSample(4);
+const inOn15 = await fxSample(1.5);
+await shot('efeito-arrastado-1-dentro-do-clipe');
+check(
+  'arrastar a Fita gasta para cima do 2º vídeo põe o efeito só dentro dele (o 1º vídeo não muda) e fecha a galeria',
+  /Só dentro deste clipe/.test(inChip) && inAfter.fx?.preset === 'vhs-gasta' && inAfter.blocks === 0 && !inAfter.open && meanDiff(inOn4, inClean4) > 3 && meanDiff(inOn15, inClean15) < 0.5,
+  JSON.stringify({ inChip, inAfter, d4: meanDiff(inOn4, inClean4).toFixed(2), d15: meanDiff(inOn15, inClean15).toFixed(2) }),
+);
+await ev(() => window.__diretor.playback.seek(4));
+await settled();
+const inBoth = await ev(() => window.__diretor.compareCompositors(1));
+if (inBoth) {
+  const glPng = join(out, 'efeito-dentro-placa.png');
+  const cpuPng = join(out, 'efeito-dentro-canvas.png');
+  writeFileSync(glPng, Buffer.from(inBoth.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(inBoth.cpu.split(',')[1], 'base64'));
+  const db = psnr(glPng, cpuPng);
+  check('tocando, a placa desenha o efeito de dentro do clipe igual ao quadro parado', db > 40, `${db.toFixed(1)} dB`);
+} else skip('compositor da placa com efeito dentro do clipe', 'sem WebGL neste sistema');
+// Por fora: solto na faixa Efeitos (aparece com a galeria aberta), vira um bloco que pega tudo.
+await page.click('[data-testid=add-effect]');
+await page.waitForSelector('[data-testid=effect-gallery]');
+await page.click('[data-testid=fx-tab-glitch]');
+const laneTile = await ev(() => document.querySelector('[data-testid=effect-gallery] .anim-tile')?.dataset.testid);
+const laneChip = await dragTile(`[data-testid=${laneTile}]`, () => centerOf('.lane[data-lane=effects]'));
+const laneBlock = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'effect').map((c) => ({ s: c.start, d: c.duration, p: c.effect.preset })));
+check(
+  'arrastar um efeito para a faixa Efeitos põe um bloco por fora, no tempo onde soltou',
+  /Por fora/.test(laneChip) && laneBlock.length === 1 && laneBlock[0].d > 0 && laneBlock[0].d <= 5,
+  JSON.stringify({ laneChip, laneBlock }),
+);
+// Botão direito no 1º vídeo → Efeito de vídeo: a galeria abre "dentro do clipe" e o clique põe só nele.
+const fxA = await centerOf('[data-clip=fxA]');
+await page.mouse.click(fxA.x, fxA.y, { button: 'right' });
+await scrollBack();
+await page.click('[data-testid=clip-menu-videofx]');
+await page.waitForSelector('[data-testid=effect-gallery]');
+const inHint = await ev(() => document.querySelector('[data-testid=fx-where]')?.textContent ?? '');
+await page.click('[data-testid=fx-tab-film]');
+const filmTile = await ev(() => document.querySelector('[data-testid=effect-gallery] .anim-tile')?.dataset.testid?.replace(/^fx-/, ''));
+await page.click(`[data-testid=fx-${filmTile}]`);
+const inMenu = await ev(() => ({ a: window.__diretor.session.project.clips.find((c) => c.id === 'fxA')?.videoFx?.preset, blocks: window.__diretor.session.project.clips.filter((c) => c.kind === 'effect').length }));
+await ev(() => window.__diretor.session.setSelection({ clipIds: ['fxB'] }));
+await page.waitForTimeout(200);
+await shot('efeito-arrastado-2-barrinha-no-clipe');
+check(
+  'botão direito → Efeito de vídeo: a galeria fica dentro do clipe e o clique põe o efeito só nele (sem bloco novo)',
+  /Só dentro/.test(inHint) && inMenu.a === filmTile && inMenu.blocks === 1,
+  JSON.stringify({ inHint, filmTile, inMenu }),
+);
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
 // ---------- Câmera atravessando (botão Efeitos → Atravessar) ----------
 // Fundo de grid, o título principal escolhido e um letreiro em cima: um clique faz a câmera atravessar o trecho do
 // título. O primeiro quadro fica igual; no meio, tudo já cresceu; Ctrl+Z tira tudo de uma vez.
@@ -6509,7 +6614,7 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   await page.locator('[data-testid=sfx-amount]').dispatchEvent('pointerup');
   await page.waitForFunction(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video')?.soundFx?.amount === 40, null, { timeout: 5000 }).catch(() => undefined);
   const after40 = await vids();
-  // Trecho marcado (I em 2 s e O em 4 s): Eco só nele. O vídeo vira três pedaços e só o do meio fica com o Eco.
+  // Trecho marcado (I em 2 s e O em 4 s): Eco só nele, dentro do mesmo pedaço (de 2 s a 4 s; o vídeo não é dividido).
   await ev(() => document.activeElement?.blur?.());
   await ev(() => window.__diretor.playback.seek(2));
   await page.keyboard.press('i');
@@ -6518,26 +6623,20 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   await page.waitForFunction(() => /trecho marcado/.test(document.querySelector('[data-testid=sfx-where]')?.textContent ?? ''), null, { timeout: 5000 }).catch(() => undefined);
   await page.click('[data-testid=sfx-tab-lugares]');
   await page.click('[data-testid=sfx-eco]');
-  await page.waitForFunction(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video').length === 3, null, { timeout: 5000 }).catch(() => undefined);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video')?.soundFx?.preset === 'eco', null, { timeout: 5000 }).catch(() => undefined);
   const split = await vids();
   await shot('efeitos-de-som-2-trecho-marcado');
   const sum = await ev(() => document.querySelector('[data-testid=clip-soundfx-summary]')?.textContent ?? '');
+  const zone = await ev(() => !!document.querySelector('[data-testid=fx-zone-sound]'));
   check(
-    'Efeitos de som: a força grava ao soltar (40%); com o trecho de 2 s a 4 s marcado, o Eco entra só nele (o vídeo é dividido nas bordas) e Propriedades mostra o efeito',
-    after40[0]?.fx?.amount === 40 &&
-      split.length === 3 &&
-      split[1].start === 2 &&
-      split[1].dur === 2 &&
-      split[1].fx?.preset === 'eco' &&
-      split[0].fx?.preset === 'robo' &&
-      split[2].fx?.preset === 'robo' &&
-      /Eco/.test(sum),
-    JSON.stringify({ after40: after40[0]?.fx, split, sum }),
+    'Efeitos de som: a força grava ao soltar (40%); com o trecho de 2 s a 4 s marcado, o Eco entra só nele, dentro do pedaço (sem dividir), e Propriedades e a barrinha no clipe mostram o efeito',
+    after40[0]?.fx?.amount === 40 && split.length === 1 && split[0].fx?.preset === 'eco' && split[0].fx?.from === 2 && split[0].fx?.to === 4 && /Eco/.test(sum) && /2,0 s a 4,0 s/.test(sum) && zone,
+    JSON.stringify({ after40: after40[0]?.fx, split, sum, zone }),
   );
 
   // Sem efeito tira do pedaço escolhido; Ctrl+Z volta; Esc fecha a galeria. Na tela Áudio, o pedaço mostra o efeito.
   await page.click('[data-testid=sfx-none]');
-  await page.waitForFunction(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video' && c.soundFx).length === 2, null, { timeout: 5000 }).catch(() => undefined);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'video' && c.soundFx).length === 0, null, { timeout: 5000 }).catch(() => undefined);
   const none = await vids();
   await ev(() => window.__diretor.session.undo());
   const back = await vids();
@@ -6553,8 +6652,54 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   await ev(() => window.__diretor.pages.set('editar'));
   check(
     'Efeitos de som: "Sem efeito" tira, Ctrl+Z volta, Esc fecha; a tela Áudio mostra o efeito em cada pedaço e tem o mesmo botão',
-    none[1].fx === null && back[1].fx?.preset === 'eco' && closed && laneTags.length === 3 && laneTags.some((t) => /Eco/.test(t)) && galAudio,
+    none[0].fx === null && back[0].fx?.preset === 'eco' && closed && laneTags.length === 1 && laneTags.some((t) => /Eco/.test(t)) && galAudio,
     JSON.stringify({ none: none.map((c) => c.fx?.preset ?? null), back: back.map((c) => c.fx?.preset ?? null), laneTags, galAudio }),
+  );
+
+  // Por fora: sem nada escolhido, a galeria fala da faixa Efeitos de som; arrastar o Robô até ela põe um bloco que pega
+  // todos os sons do trecho (o vídeo passa a tocar outro arquivo processado ali).
+  await page.keyboard.press('Escape').catch(() => undefined);
+  await ev(() => {
+    window.__diretor.session.setSelection({ clipIds: [] });
+    window.__diretor.pages.set('editar');
+  });
+  await page.click('[data-testid=add-sound-fx]');
+  await page.waitForSelector('[data-testid=sound-fx-gallery]', { timeout: 5000 });
+  const outWhere = await ev(() => document.querySelector('[data-testid=sfx-where]')?.textContent ?? '');
+  await page.click('[data-testid=sfx-tab-vozes]');
+  const sb = await page.locator('[data-testid=sfx-robo]').boundingBox();
+  await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sb.x + sb.width / 2 + 20, sb.y + sb.height / 2 + 20, { steps: 3 });
+  const lane = await ev(() => {
+    const el = document.querySelector('.lane[data-lane=sfx]');
+    const saved = [];
+    for (let a = el.parentElement; a; a = a.parentElement) saved.push([a, a.scrollTop, a.scrollLeft]);
+    window.__fxScrollBack = () => {
+      for (const [a, t, l] of saved) {
+        a.scrollTop = t;
+        a.scrollLeft = l;
+      }
+    };
+    el.scrollIntoView({ block: 'center' });
+    const r = el.getBoundingClientRect();
+    return { x: r.left + 40, y: r.top + r.height / 2 };
+  });
+  await page.mouse.move(lane.x, lane.y, { steps: 10 });
+  const outChip = await ev(() => document.querySelector('[data-testid=fx-drag-chip]')?.textContent ?? '');
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  await ev(() => window.__fxScrollBack?.());
+  const outBlock = await ev(() => {
+    const p = window.__diretor.session.project;
+    const b = p.clips.find((c) => c.kind === 'sfx');
+    return b && { s: b.start, d: b.duration, fx: b.soundFx, track: p.tracks.find((t) => t.id === b.trackId)?.kind, label: document.querySelector(`[data-clip="${b.id}"]`)?.textContent ?? '' };
+  });
+  await shot('efeitos-de-som-4-faixa-por-fora');
+  check(
+    'Efeitos de som por fora: sem nada escolhido, arrastar o Robô até a faixa Efeitos de som põe um bloco que pega todos os sons do trecho',
+    /Por fora/.test(outWhere) && /Por fora/.test(outChip) && outBlock?.fx?.preset === 'robo' && outBlock.track === 'sfx' && outBlock.d > 0 && /Robô/.test(outBlock.label),
+    JSON.stringify({ outWhere, outChip, outBlock }),
   );
 }
 
@@ -6739,7 +6884,12 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   const gapGone = await ev(() => !document.querySelector('[data-testid=gap-mark]'));
   check('buraco na faixa Vídeo aparece e um clique fecha', gapShown && Math.abs(afterGap - 4) < 0.002 && gapGone, JSON.stringify({ gapShown, afterGap, gapGone }));
 
-  // Som entrando arrastando a bolinha do clipe escolhido.
+  // Som entrando arrastando a bolinha do clipe escolhido. A régua não fica presa no alto da linha do tempo: volta a
+  // rolagem para o começo (as faixas de efeitos que aparecem e somem com as galerias deixam a linha do tempo rolada).
+  await ev(() => {
+    const body = document.querySelector('.tl-body');
+    if (body) body.scrollTop = 0;
+  });
   await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), seams[0]);
   await page.waitForTimeout(60);
   const knob = await page.locator(`[data-clip="${seams[0]}"] [data-testid=fade-in-knob]`).boundingBox();

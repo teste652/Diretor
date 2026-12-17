@@ -1,12 +1,14 @@
-// Efeitos de vídeo (botão Efeitos da linha do tempo): VHS, anos 80, glitch, hacker, filme antigo e câmera. Cada efeito
-// é um bloco na faixa Efeitos e muda tudo o que está embaixo dele (vídeo, imagens, fundos) no trecho que ele cobre; os
-// textos e as legendas ficam por cima, limpos.
+// Efeitos de vídeo (botão Efeitos da linha do tempo): VHS, anos 80, glitch, hacker, filme antigo e câmera. Por fora, o
+// efeito é um bloco na faixa Efeitos (a do alto) e muda tudo no trecho que ele cobre: vídeo, imagens, fundos, textos e
+// legendas. Por dentro, ele fica num clipe só (vídeo, imagem ou forma, ClipVideoFx) e muda só aquele clipe.
 //
 // Aqui fica só a conta, sem placa de vídeo: os modelos prontos (receitas com os números de cada camada do defeito), a
 // força (0 a 100%), os sorteios de cada quadro (riscos do filme, rajadas do glitch, a faixa de tracking) e os letreiros
 // da câmera (REC, contador, data, bateria) com a letra de matriz de pontos das câmeras antigas. O desenho na placa de
 // vídeo fica em src/renderer/effectShader.ts. Os sorteios dependem só do quadro e da semente do efeito: a prévia e o
 // MP4 saem iguais, quadro a quadro.
+
+import { cleanSpan } from './clipFx';
 
 export type EffectType = 'vhs' | 'retro' | 'glitch' | 'hacker' | 'film' | 'camera';
 
@@ -849,6 +851,28 @@ export function normalizeEffect(e: unknown): EffectSpec | null {
   const seed = typeof o.seed === 'number' && Number.isFinite(o.seed) ? Math.abs(Math.round(o.seed)) % 1_000_000 : 1;
   const camera = effectPreset(o.preset)!.type === 'camera' ? normalizeCamera(o.camera) : undefined;
   return { preset: o.preset, seed, ...(camera ? { camera } : {}) };
+}
+
+/**
+ * Efeito de vídeo DENTRO de um clipe (vídeo, imagem ou forma): muda só aquele clipe, não o que está embaixo nem em cima
+ * dele. A força (0 a 100) é fixa; `from`/`to` são o trecho em que ele vale (s do clipe, ver src/core/clipFx.ts; sem
+ * eles, o clipe inteiro). O tempo do efeito (riscos, rajadas, relógio da câmera) conta do começo do trecho.
+ */
+export interface ClipVideoFx extends EffectSpec {
+  amount: number;
+  from?: number;
+  to?: number;
+}
+
+/** O efeito de dentro do clipe lido do disco (ou pedido), num clipe de `duration` s. null: modelo desconhecido ou trecho que não cabe. */
+export function normalizeClipVideoFx(raw: unknown, duration: number): ClipVideoFx | null {
+  const spec = normalizeEffect(raw);
+  if (!spec) return null;
+  const o = raw as Record<string, unknown>;
+  const amount = typeof o.amount === 'number' && Number.isFinite(o.amount) ? Math.round(Math.max(0, Math.min(100, o.amount))) : EFFECT_DEFAULT_AMOUNT;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  const span = cleanSpan(n(o.from), n(o.to), duration);
+  return span ? { ...spec, amount, ...span } : null;
 }
 
 /** O que o efeito faz num instante: o tratamento da imagem (null: nenhum) e os letreiros da câmera (null: não é câmera). */

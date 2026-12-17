@@ -217,6 +217,7 @@ function fastAnimation(p: Project, clips: Clip[], t0: number, t1: number): boole
     if (textFxBusy(c, t0, t1)) return true;
     // Efeito de vídeo (glitch, fita com defeito, filme pulando): a imagem muda de propósito.
     if (c.kind === 'effect') return true;
+    if ((c.kind === 'video' || c.kind === 'image' || c.kind === 'shape') && c.videoFx) return true;
     for (const [name, prop] of Object.entries(c.props)) {
       if (!prop.keyframes.length) continue;
       const k = propScale(p, name);

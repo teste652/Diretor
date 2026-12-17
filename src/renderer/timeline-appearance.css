@@ -243,6 +243,55 @@
   --stripe: #8fd3ff; --surface: #213a4f; --base: #192c3d; --frame: #395a77; --clip-text: #e0f3ff;
 }
 
+/* Faixa Efeitos de som: blocos que pegam todos os sons do trecho (verde-água, a cor dos efeitos de som). */
+.timeline .clip.sfx[data-clip] {
+  --stripe: #5fe3c0; --surface: #1d3f3a; --base: #16302c; --frame: #357066; --clip-text: #dcfff6;
+}
+.timeline .clip.effect[data-clip] {
+  --stripe: #d7a2ff; --surface: #452a58; --base: #321e42; --frame: #66437f; --clip-text: #f6e6ff;
+}
+.timeline .clip .fz.sfx-ico-tl { font-style: normal; font-size: 13px; vertical-align: -1px; font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif; }
+
+/*
+ * Efeito dentro do clipe (só nele): a faixinha do trecho em que ele vale, com o nome. Roxa = vídeo (na parte da
+ * imagem); verde-água = som (em cima das barrinhas do som).
+ */
+.timeline .clip .fx-zone { position: absolute; z-index: 3; pointer-events: none; box-sizing: border-box; }
+.timeline .clip .fx-zone.video { top: 0; bottom: 0; background: linear-gradient(#c98cff52, #c98cff1a); border-top: 3px solid #c98cff; box-shadow: inset 2px 0 #c98cffb0, inset -2px 0 #c98cffb0; }
+.timeline .clip.with-wave .fx-zone.video { bottom: 22px; }
+.timeline .clip .fx-zone.sound { bottom: 0; height: 22px; background: linear-gradient(#5fe3c01a, #5fe3c052); border-bottom: 3px solid #5fe3c0; box-shadow: inset 2px 0 #5fe3c0b0, inset -2px 0 #5fe3c0b0; }
+.timeline .clip .fx-zone.sel .fx-zone-name { right: 30px; }
+.timeline .clip.music .fx-zone.sound { height: 24px; }
+.timeline .clip .fx-zone.live { outline: 1px dashed #ffffffa0; outline-offset: -1px; }
+.timeline .clip .fx-zone-name {
+  position: absolute; right: 3px; top: 2px; max-width: calc(100% - 6px); display: inline-flex; align-items: center; gap: 3px;
+  padding: 0 6px; height: 15px; border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 15px; white-space: nowrap; overflow: hidden;
+  pointer-events: auto; cursor: grab; box-shadow: 0 1px 3px #0007;
+}
+.timeline .clip .fx-zone.video .fx-zone-name { background: #7d47a8; color: #fbefff; }
+.timeline .clip .fx-zone.sound .fx-zone-name { background: #1f8c74; color: #eafff9; top: 1px; }
+.timeline .clip .fx-zone-name > i { font-style: normal; display: inline-flex; font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif; }
+.timeline .clip .fx-zone-name svg { width: 11px; height: 11px; }
+.timeline .clip .fx-zone-name > span { overflow: hidden; text-overflow: ellipsis; }
+.timeline .clip .fx-zone-grip { position: absolute; width: 7px; pointer-events: auto; cursor: ew-resize; border-radius: 3px; box-shadow: 0 0 0 1px #0008; }
+.timeline .clip .fx-zone.video .fx-zone-grip { top: 1px; bottom: 1px; background: #c98cff; }
+.timeline .clip .fx-zone.sound .fx-zone-grip { top: 2px; bottom: 2px; background: #5fe3c0; }
+.timeline .clip .fx-zone-grip:hover { filter: brightness(1.25); }
+.timeline .clip .fx-zone-tip {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 1px 6px; border-radius: 6px;
+  background: #0b0d14e6; color: #fff; font-size: 10.5px; font-weight: 650; white-space: nowrap; pointer-events: none; z-index: 4;
+}
+
+/* Arrastando um efeito da galeria: a galeria some de leve (não pega o ponteiro) e o clipe de baixo fica marcado. */
+body.fx-dragging .fx-pop, body.fx-dragging .sfx-pop { opacity: 0.35; pointer-events: none; }
+body.fx-dragging, body.fx-dragging * { cursor: grabbing !important; }
+.timeline .clip.fx-drop-on[data-clip] { outline: 2px solid #ffd76a; outline-offset: 1px; }
+.fx-drag-chip {
+  position: fixed; z-index: 90; pointer-events: none; padding: 5px 10px; border-radius: 9px; font: 650 12px var(--font);
+  color: #fff; background: #6a3d8f; box-shadow: 0 6px 18px #000a; white-space: nowrap;
+}
+.fx-drag-chip.sound { background: #1f7f6a; }
+.fx-drag-chip.none { background: #3a3f4f; }
 /* Arrastar um clipe: ele segue o ponteiro, solto por cima das faixas; o contorno tracejado é onde ele vai cair. */
 .timeline .clip[data-floating] {
   z-index: 40;

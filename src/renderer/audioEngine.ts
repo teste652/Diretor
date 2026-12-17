@@ -43,7 +43,8 @@ class Engine {
   /** O som do plano em texto (para saber se uma mudança no projeto mexe no som). */
   private planKey = '';
   /** A fonte de som de cada clipe do plano (para saber se o motor já toca o som daquele vídeo). */
-  private sourceByClip = new Map<string, string>();
+  /** As fontes de cada clipe (um clipe com efeito de som num trecho, ou debaixo de um bloco de efeito, tem mais de uma). */
+  private sourcesByClip = new Map<string, string[]>();
   /** Tocando: a partir de que instante do AudioContext o motor mistura cada fonte (antes disso, o vídeo toca o som). */
   private live = new Map<string, number>();
   private run: {
@@ -96,7 +97,14 @@ class Engine {
       this.plan = compileAudioPlan(p, breaths.speech(p));
       this.planKey = JSON.stringify(this.plan.segments);
       this.planFor = p;
-      this.sourceByClip = new Map(this.plan.segments.filter((s) => s.clipId).map((s) => [s.clipId!, s.source]));
+      const by = new Map<string, string[]>();
+      for (const s of this.plan.segments) {
+        if (!s.clipId) continue;
+        const list = by.get(s.clipId);
+        if (!list) by.set(s.clipId, [s.source]);
+        else if (!list.includes(s.source)) list.push(s.source);
+      }
+      this.sourcesByClip = by;
     }
     return this.plan;
   }
@@ -233,10 +241,24 @@ class Engine {
    * coberto (não há o que o vídeo tocar). false: o PCM dele ainda não chegou, e o próprio vídeo toca o som.
    */
   covers(clipId: string): boolean {
-    const src = this.sourceByClip.get(clipId);
-    if (src === undefined) return true;
-    const at = this.live.get(src);
-    return at !== undefined && !!this.ctx && this.ctx.currentTime >= at;
+    const list = this.sourcesByClip.get(clipId);
+    if (list === undefined) return true;
+    const now = this.ctx?.currentTime;
+    if (now === undefined) return false;
+    return list.every((src) => {
+      const at = this.live.get(src);
+      return at !== undefined && now >= at;
+    });
+  }
+
+  /**
+   * O motor só toca um clipe quando todas as fontes dele chegaram: até lá o vídeo toca o som inteiro (senão o trecho
+   * pronto saía duas vezes, pelo motor e pelo vídeo).
+   */
+  private playable(s: AudioPlan['segments'][number]): boolean {
+    if (!this.fileOf(s.source)) return false;
+    const list = s.clipId ? this.sourcesByClip.get(s.clipId) : undefined;
+    return !list || list.every((src) => !!this.fileOf(src));
   }
 
   get running(): boolean {
@@ -259,7 +281,7 @@ class Engine {
     const plan = this.planOf(p);
     this.promote(plan, frame);
     // O que já tem o PCM é do motor desde o play: o vídeo não toca o começo do som antes dele (o som repetia).
-    for (const s of plan.segments) if (this.fileOf(s.source)) this.live.set(s.source, -Infinity);
+    for (const s of plan.segments) if (this.playable(s)) this.live.set(s.source, -Infinity);
     this.need(plan, frame, BLOCK * 2);
     this.run.timer = window.setInterval(() => this.pump(), 25);
     this.pump();
@@ -324,8 +346,12 @@ class Engine {
         continue;
       }
       // Cada fonte que já tem o PCM entra na mistura a partir deste pedaço; antes, o vídeo dela tocava o som.
-      for (const s of plan.segments) if (!this.live.has(s.source) && this.fileOf(s.source)) this.live.set(s.source, r.nextCtx);
-      const [L, R] = mixInto(plan, r.nextFrame, CHUNK, this.reader);
+      let all = true;
+      for (const s of plan.segments) {
+        if (!this.playable(s)) all = false;
+        else if (!this.live.has(s.source)) this.live.set(s.source, r.nextCtx);
+      }
+      const [L, R] = mixInto(all ? plan : { ...plan, segments: plan.segments.filter((s) => this.playable(s)) }, r.nextFrame, CHUNK, this.reader);
       const buf = ctx.createBuffer(2, CHUNK, SAMPLE_RATE);
       buf.copyToChannel(L, 0);
       buf.copyToChannel(R, 1);

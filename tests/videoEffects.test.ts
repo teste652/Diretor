@@ -94,7 +94,7 @@ describe('efeitos de vídeo (addEffect)', () => {
     expect(fails(p, [{ op: 'updateClip', clipId: 'fx1', set: { effect: { preset: 'x' } } }])).toMatch(/effect.preset/);
   });
 
-  it('salvar e abrir de novo mantém o efeito; projeto antigo ganha a faixa Efeitos', () => {
+  it('salvar e abrir de novo mantém o efeito; projeto antigo ganha a faixa Efeitos (por cima de tudo o que aparece)', () => {
     const p = run(base(), [{ op: 'addEffect', effect: 'camera-seguranca', id: 'fx1', camera: { date: '2020-02-29', time: '08:15', cam: 7, showDate: false } }]);
     const again = parseProject(JSON.parse(JSON.stringify(p)));
     expect(fx(again, 'fx1')).toEqual(fx(p, 'fx1'));
@@ -102,7 +102,15 @@ describe('efeitos de vídeo (addEffect)', () => {
     old.tracks = old.tracks.filter((t: { kind: string }) => t.kind !== 'effects');
     const opened = parseProject(old);
     const kinds = opened.tracks.map((t) => t.kind);
-    expect(kinds.indexOf('effects')).toBe(kinds.indexOf('graphics') + 1);
+    expect(kinds.indexOf('effects')).toBe(kinds.indexOf('captions') + 1);
+    // Projeto de quando a faixa Efeitos ficava entre Gráficos e Texto: ela sobe para depois das Legendas.
+    const before = JSON.parse(JSON.stringify(p));
+    const order = ['video', 'graphics', 'effects', 'text', 'captions', 'camera', 'voice', 'audio'];
+    before.tracks = before.tracks.filter((t: { kind: string }) => t.kind !== 'sfx');
+    before.tracks.sort((a: { kind: string }, b: { kind: string }) => order.indexOf(a.kind) - order.indexOf(b.kind));
+    const moved = parseProject(before).tracks.map((t) => t.kind);
+    expect(moved).toEqual(['video', 'graphics', 'text', 'captions', 'effects', 'camera', 'sfx', 'voice', 'audio']);
+    expect(fx(parseProject(before), 'fx1')).toEqual(fx(p, 'fx1'));
   });
 
   it('dividir um efeito deixa os dois pedaços com o mesmo modelo', () => {
@@ -122,9 +130,9 @@ describe('efeito na composição do quadro', () => {
       { op: 'addEffect', effect: 'vhs-caseira', id: 'fx1' },
     ]);
 
-  it('fica por cima do vídeo e dos gráficos e embaixo dos textos e legendas', () => {
+  it('fica por cima de tudo: vídeo, gráficos, textos e legendas', () => {
     const order = layersAt(scene(), 1, isActiveAt).map((l) => (l.kind === 'transition' ? 'tr' : l.clip.id));
-    expect(order).toEqual(['v1', 's1', 'fx1', 't1', 'c1']);
+    expect(order).toEqual(['v1', 's1', 't1', 'c1', 'fx1']);
     expect(visibleClipsAt(scene(), 1).map((c) => c.id)).not.toContain('fx1');
   });
 
@@ -148,10 +156,11 @@ describe('efeito na composição do quadro', () => {
     expect([x, y, w, h]).toEqual([0, 0, W / 2, H / 2]);
     const draw = calls.find((c) => c.name === 'drawImage' && c.args[0] === out);
     expect(draw?.args.slice(1)).toEqual([0, 0, W / 2, H / 2]);
-    // O título vem depois do efeito (fica limpo).
+    // O título vem antes do efeito (pega o efeito junto).
     const iFx = calls.findIndex((c) => c.name === 'drawImage' && c.args[0] === out);
-    const iText = calls.findIndex((c, i) => i > iFx && c.name === 'fillText');
-    expect(iText).toBeGreaterThan(iFx);
+    const iText = calls.findIndex((c) => c.name === 'fillText');
+    expect(iText).toBeGreaterThanOrEqual(0);
+    expect(iText).toBeLessThan(iFx);
   });
 
   it('força 0 não desenha nada; a câmera desenha os letreiros mesmo sem o gancho', () => {

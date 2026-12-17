@@ -2,7 +2,7 @@
 // .diretor.json, para o histórico de desfazer e (resumido) para o Claude.
 
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
-import { type ClipSoundFx, normalizeSoundFx } from './audio/soundFx';
+import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx';
 import { evalProp, isSparseFor, PROPS, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
@@ -10,7 +10,7 @@ import { type ClipMask, type ClipMatte, isMaskKind, normalizeMask, normalizeMatt
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { normalizeSpeed } from './speed';
 import { normalizeTextFx, type TextFx } from './textFx';
-import { type EffectSpec, effectName, normalizeEffect } from './effects';
+import { type ClipVideoFx, type EffectSpec, effectName, normalizeClipVideoFx, normalizeEffect } from './effects';
 
 /**
  * Suavização (curva) de um trecho de animação. Mola passa um pouco do ponto e volta; Pulo quica no fim;
@@ -90,17 +90,22 @@ export interface AnimProp {
   keyframes: Keyframe[];
 }
 
-export type ClipKind = 'video' | 'title' | 'caption' | 'audio' | 'image' | 'shape' | 'camera' | 'effect';
+export type ClipKind = 'video' | 'title' | 'caption' | 'audio' | 'image' | 'shape' | 'camera' | 'effect' | 'sfx';
 /**
- * Faixas: Vídeo, Gráficos (imagens e formas), Efeitos, Texto, Legendas, Câmera (tela Motion 3D), Áudio (o som separado
- * dos vídeos, kind "voice") e Música.
+ * Faixas: Vídeo, Gráficos (imagens e formas), Texto, Legendas, Efeitos, Câmera (tela Motion 3D), Efeitos de som (kind
+ * "sfx"), Áudio (o som separado dos vídeos, kind "voice") e Música.
  */
-export type TrackKind = 'video' | 'graphics' | 'effects' | 'text' | 'captions' | 'camera' | 'voice' | 'audio';
-/** Ordem das faixas no projeto (do fundo para a frente; câmera e música não aparecem na imagem). */
-/** Os efeitos (VHS, filme...) mudam tudo o que está embaixo deles: vídeo, imagens e formas; textos e legendas ficam limpos por cima. */
-export const TRACK_ORDER: TrackKind[] = ['video', 'graphics', 'effects', 'text', 'captions', 'camera', 'voice', 'audio'];
+export type TrackKind = 'video' | 'graphics' | 'effects' | 'text' | 'captions' | 'camera' | 'sfx' | 'voice' | 'audio';
+/** Ordem das faixas no projeto (do fundo para a frente; câmera, efeitos de som e música não aparecem na imagem). */
+/**
+ * Os efeitos (VHS, filme...) da faixa Efeitos mudam tudo o que está embaixo deles: vídeo, imagens, formas, textos e
+ * legendas. Para mudar um clipe só, o efeito vai dentro dele (videoFx).
+ */
+export const TRACK_ORDER: TrackKind[] = ['video', 'graphics', 'text', 'captions', 'effects', 'camera', 'sfx', 'voice', 'audio'];
 /** Faixa só de som (não aparece na imagem): Áudio (o som separado dos vídeos) e Música. */
 export const isSoundTrack = (k: TrackKind): boolean => k === 'voice' || k === 'audio';
+/** Faixa que não aparece na imagem: as de som, a Câmera (tela Motion 3D) e a Efeitos de som. */
+export const isOffImageTrack = (k: TrackKind): boolean => isSoundTrack(k) || k === 'camera' || k === 'sfx';
 
 export interface TextStyle {
   /** Uma fonte embutida (src/core/fonts.ts: Inter, Montserrat, Bebas Neue...) ou, num projeto antigo, a do sistema. */
@@ -239,6 +244,8 @@ export interface VideoClip extends MediaClipBase, Layer3DFields {
    * vídeo ficou mudo. Ligar o som do vídeo de novo tira a marca.
    */
   detachedAudio?: boolean;
+  /** Efeito de vídeo dentro do clipe (só nele), num trecho dele (ver src/core/clipFx.ts). */
+  videoFx?: ClipVideoFx;
 }
 
 /**
@@ -325,6 +332,8 @@ export interface ImageClip extends ClipBase, Layer3DFields {
   fit?: ImageFit;
   /** Imagem 3D com volume (só vale com o 3D ligado e profundidade acima de 0). */
   solid?: Solid3D;
+  /** Efeito de vídeo dentro da imagem (só nela), num trecho dela. */
+  videoFx?: ClipVideoFx;
 }
 
 /** Diferença tolerada entre a proporção da imagem e a do quadro para ela entrar preenchendo (3%: corta quase nada). */
@@ -419,6 +428,8 @@ export interface ShapeClip extends ClipBase, Layer3DFields {
   solid?: Solid3D;
   /** Fundo: fica atrás de tudo, inclusive do vídeo (os fundos prontos do botão Fundo). */
   behind?: boolean;
+  /** Efeito de vídeo dentro da forma (só nela), num trecho dela. */
+  videoFx?: ClipVideoFx;
 }
 
 /** Imagem ou forma que pode ir para trás do vídeo (fundo). */
@@ -454,7 +465,19 @@ export interface EffectClip extends ClipBase {
   effect: EffectSpec;
 }
 
-export type Clip = VideoClip | TitleClip | CaptionClip | AudioClip | ImageClip | ShapeClip | CameraClip | EffectClip;
+/**
+ * Efeito de som por fora (faixa Efeitos de som: eco, robô...): todo som que toca no trecho que ele cobre passa pelo
+ * efeito (o dos vídeos, o da faixa Áudio e a música). Ver src/core/audio/soundFx.ts.
+ */
+export interface SfxClip extends ClipBase {
+  kind: 'sfx';
+  soundFx: ClipSoundFx;
+}
+
+export type Clip = VideoClip | TitleClip | CaptionClip | AudioClip | ImageClip | ShapeClip | CameraClip | EffectClip | SfxClip;
+/** Clipe que pode ter efeito de vídeo dentro (só nele). */
+export type VideoFxClip = VideoClip | ImageClip | ShapeClip;
+export const canHaveVideoFx = (c: Clip): c is VideoFxClip => c.kind === 'video' || c.kind === 'image' || c.kind === 'shape';
 /** Clipe que aparece na imagem. */
 export type VisualClip = VideoClip | TitleClip | CaptionClip | ImageClip | ShapeClip;
 /** Clipe que pode ir para o espaço 3D. */
@@ -475,6 +498,7 @@ export function clipLabel(c: Clip): string {
   if (c.kind === 'shape') return c.name || SHAPE_NAME[c.shape.type];
   if (c.kind === 'camera') return c.name || 'Câmera';
   if (c.kind === 'effect') return c.name || effectName(c.effect.preset);
+  if (c.kind === 'sfx') return c.name || soundFxName(c.soundFx.preset);
   return c.name;
 }
 /** Clipe que existe no espaço 3D: uma camada 3D ou uma câmera (pode seguir ou ser seguido). */
@@ -652,10 +676,11 @@ export function createProject(name = 'Sem título', format?: { width: number; he
     tracks: [
       { id: 'trk_video', kind: 'video', name: 'Vídeo', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_graphics', kind: 'graphics', name: 'Gráficos', hidden: false, locked: false, gainDb: 0, muted: false },
-      { id: 'trk_effects', kind: 'effects', name: 'Efeitos', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_text', kind: 'text', name: 'Texto', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_captions', kind: 'captions', name: 'Legendas', hidden: false, locked: false, gainDb: 0, muted: false },
+      { id: 'trk_effects', kind: 'effects', name: 'Efeitos', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_camera', kind: 'camera', name: 'Câmera', hidden: false, locked: false, gainDb: 0, muted: false },
+      { id: 'trk_sfx', kind: 'sfx', name: 'Efeitos de som', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_voice', kind: 'voice', name: 'Áudio', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_music', kind: 'audio', name: 'Música', hidden: false, locked: false, gainDb: -12, muted: false },
     ],
@@ -682,7 +707,7 @@ export function trackForKind(p: Project, kind: ClipKind): Track | undefined {
   return p.tracks.find((t) => t.kind === trackKindOf(kind));
 }
 
-const TRACK_OF: Record<ClipKind, TrackKind> = { video: 'video', image: 'graphics', shape: 'graphics', effect: 'effects', title: 'text', caption: 'captions', camera: 'camera', audio: 'audio' };
+const TRACK_OF: Record<ClipKind, TrackKind> = { video: 'video', image: 'graphics', shape: 'graphics', effect: 'effects', title: 'text', caption: 'captions', camera: 'camera', audio: 'audio', sfx: 'sfx' };
 /** A faixa padrão do tipo de clipe (o áudio vai para a Música; o som separado de um vídeo, para a faixa Áudio). */
 export const trackKindOf = (kind: ClipKind): TrackKind => TRACK_OF[kind];
 /** O clipe pode ficar numa faixa desse tipo: a do tipo dele, ou a faixa Áudio para um clipe de áudio. */
@@ -764,6 +789,8 @@ const PROP_NAMES: Record<ClipKind, string[]> = {
   camera: ['x', 'y'],
   // Efeito: a força (0 a 100%), animável.
   effect: ['amount'],
+  // Efeito de som por fora: a força fica no soundFx (o som é processado de uma vez, sem animação).
+  sfx: [],
 };
 const PROP_DEFAULT: Record<string, number> = { x: 0, y: 0, scale: 1, opacity: 1, volume: 0, amount: 100 };
 const clampDb = (v: number) => Math.min(GAIN_MAX_DB, Math.max(GAIN_MIN_DB, v));
@@ -853,6 +880,17 @@ export function parseProject(json: unknown): Project {
       gainDb: clampDb(num(t.gainDb, t.kind === 'audio' ? -12 : 0)),
       muted: t.muted === true,
     }));
+  // A faixa Efeitos ficava entre Gráficos e Texto (o texto saía limpo). Agora ela fica por cima de tudo o que aparece
+  // na imagem: num projeto antigo, ela sobe para depois da última faixa de imagem.
+  const fxAt = tracks.findIndex((t) => t.kind === 'effects');
+  if (fxAt >= 0) {
+    const [fx] = tracks.splice(fxAt, 1);
+    let last = -1;
+    tracks.forEach((t, i) => {
+      if (!isOffImageTrack(t.kind)) last = i;
+    });
+    tracks.splice(last + 1, 0, fx);
+  }
   // Faixa que faltava (projeto de antes dela): entra no lugar dela na ordem, não por cima das outras.
   for (const def of createProject().tracks) {
     if (tracks.some((t) => t.kind === def.kind)) continue;
@@ -1008,23 +1046,31 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     if (!effect) bad(`o efeito "${c.id}" não tem um modelo conhecido.`);
     return { ...base, kind, effect } satisfies EffectClip;
   }
+  if (kind === 'sfx') {
+    const soundFx = normalizeSoundFx(c.soundFx);
+    if (!soundFx) bad(`o efeito de som "${c.id}" não tem um modelo conhecido.`);
+    return { ...base, kind, soundFx } satisfies SfxClip;
+  }
+  // Efeito de vídeo dentro do clipe (vídeo, imagem ou forma): o que não cabe no clipe sai.
+  const vfx = kind === 'video' || kind === 'image' || kind === 'shape' ? normalizeClipVideoFx(c.videoFx, duration) : null;
+  const videoFx = vfx ? { videoFx: vfx } : {};
   if (kind === 'image') {
     if (!media.some((m) => m.id === c.mediaId && m.still)) bad(`a imagem "${c.id}" aponta para uma mídia que não é imagem ou não está no projeto.`);
     // Original é o padrão (o campo só existe com Preencher ou Ajustar).
     const fit = c.fit === 'fill' || c.fit === 'fit' ? (c.fit as ImageFit) : null;
     const solid = normalizeSolid(c.solid);
-    return { ...base, kind, mediaId: c.mediaId as string, ...l3d, ...(fit ? { fit } : {}), ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}) } satisfies ImageClip;
+    return { ...base, kind, mediaId: c.mediaId as string, ...l3d, ...(fit ? { fit } : {}), ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ImageClip;
   }
   if (kind === 'shape') {
     const solid = normalizeSolid(c.solid);
-    return { ...base, kind, shape: normalizeShape(c.shape), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}) } satisfies ShapeClip;
+    return { ...base, kind, shape: normalizeShape(c.shape), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ShapeClip;
   }
   if (kind === 'video' || kind === 'audio') {
     if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);
     const fade = (v: unknown) => Math.min(duration / 2, Math.max(0, num(v, 0)));
     // Velocidade só fora de 1× (um projeto antigo fica igual); o quadro parado não anda no arquivo.
     const speed = c.freeze === true && kind === 'video' ? 1 : normalizeSpeed(c.speed ?? 1);
-    const soundFx = normalizeSoundFx(c.soundFx);
+    const soundFx = normalizeSoundFx(c.soundFx, duration);
     const mc = {
       ...base,
       mediaId: c.mediaId as string,
@@ -1048,6 +1094,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(isVideoRow(c.row) && c.row > 0 ? { row: c.row } : {}),
       ...(c.detachedAudio === true && c.freeze !== true ? { detachedAudio: true } : {}),
       ...l3d,
+      ...videoFx,
     } satisfies VideoClip;
   }
   const text = str(c.text, '');
@@ -1086,7 +1133,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   } satisfies CaptionClip;
 }
 
-const CLIP_KINDS: ClipKind[] = ['video', 'title', 'caption', 'audio', 'image', 'shape', 'camera', 'effect'];
+const CLIP_KINDS: ClipKind[] = ['video', 'title', 'caption', 'audio', 'image', 'shape', 'camera', 'effect', 'sfx'];
 
 /**
  * A camada que `c` segue, quando vale agora: as duas no espaço 3D (uma camada 3D ou uma câmera). Com o 3D desligado

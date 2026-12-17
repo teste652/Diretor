@@ -17,6 +17,8 @@ import {
   type TitleClip,
   type VideoClip,
   type AudioClip,
+  type SfxClip,
+  canHaveVideoFx,
   captionStyleForPreset,
   defaultTitleStyle,
   findClip,
@@ -84,7 +86,8 @@ import {
 import { nextTagNumber, tagColorFor } from './tags';
 import { type AddBackgroundSpec, BACKGROUND_IDS, backgroundDef, backgroundOps } from './backgrounds';
 import { CAMERA_PASS_LABEL, CAMERA_PASS_MAX, CAMERA_PASS_MIN, type CameraPassSpec, cameraPassLayers, cameraPassOps, canLeadCameraPass } from './cameraPass';
-import { type AddEffectSpec, type CameraFields, EFFECT_PRESET_IDS, effectDurationAt, effectName, effectPreset, effectSpecFor, type EffectSpec, isEffectDate, isEffectPreset, isEffectTime, normalizeCamera } from './effects';
+import { type AddEffectSpec, type CameraFields, type ClipVideoFx, EFFECT_DEFAULT_AMOUNT, EFFECT_PRESET_IDS, effectDurationAt, effectName, effectPreset, effectSpecFor, type EffectSpec, isEffectDate, isEffectPreset, isEffectTime, normalizeCamera, normalizeClipVideoFx } from './effects';
+import { eachInnerFx, fxActiveAt, retimeFx, spanErrors, splitFx } from './clipFx';
 import {
   FX_AMOUNT_MAX,
   FX_AMOUNT_MIN,
@@ -143,7 +146,7 @@ import {
   readMaskPoint,
 } from './mask';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
-import { type ClipSoundFx, mergeSoundFx, soundFxErrors, soundFxName } from './audio/soundFx';
+import { type ClipSoundFx, isSoundFxPreset, mergeSoundFx, normalizeSoundFx, SOUND_FX_IDS, soundFxErrors, soundFxName, soundFxPreset } from './audio/soundFx';
 import { type FollowTarget, followOps, trackStore } from './tracking';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, retimeKeyframes, sameGroup } from './keyframes';
 import { defaultProps, evalProp, isSpaceProp, keyframeGroups, propDef, sortedKeyframes } from './properties';
@@ -219,9 +222,22 @@ export type ClipChanges = {
   row?: number;
   /** Efeito de vídeo: troca o modelo, a semente ou os letreiros da câmera (camera null tira os que foram mudados). */
   effect?: { preset?: string; seed?: number; camera?: Partial<CameraFields> | null };
-  /** Vídeo e música: o efeito de som do pedaço (eco, robô...); sem preset muda só a força; null tira. */
+  /**
+   * Vídeo e música: o efeito de som do pedaço (eco, robô...); sem preset muda só a força; from/to (s do clipe) dizem o
+   * trecho dentro dele (sem eles, fica o trecho de agora; 0 e a duração = o clipe inteiro); null tira. No bloco da
+   * faixa Efeitos de som (kind "sfx"): o modelo e a força do bloco.
+   */
   soundFx?: Partial<ClipSoundFx> | null;
+  /**
+   * Vídeo, imagem e forma: efeito de vídeo DENTRO do clipe (só nele, não no que está embaixo nem nos textos): o modelo
+   * (os mesmos de addEffect), a força (0 a 100) e o trecho from/to (s do clipe; sem eles, fica o de agora ou o clipe
+   * inteiro). null tira.
+   */
+  videoFx?: VideoFxPatch | null;
 };
+
+/** Mudança no efeito de vídeo de dentro do clipe. */
+export type VideoFxPatch = { preset?: string; amount?: number; from?: number; to?: number; seed?: number; camera?: Partial<CameraFields> | null };
 
 /** Mudança na forma: o quadriculado e as luzes mudam só o que vier (null tira). */
 export type ShapeChanges = Omit<Partial<ShapeSpec>, 'pattern' | 'lights'> & {
@@ -366,7 +382,7 @@ export const CAPTION_PRESETS: AnimationPreset[] = ['fadeIn', 'fadeOut'];
 export function presetsFor(c: Clip): AnimationPresetDef[] {
   if (c.kind === 'camera') return ANIMATION_PRESETS.filter((p) => p.needs === 'camera');
   // O efeito de vídeo não anda nem cresce: só a Força anima (pontos à mão).
-  if (c.kind === 'effect') return [];
+  if (c.kind === 'effect' || c.kind === 'sfx') return [];
   if (c.kind === 'caption') return ANIMATION_PRESETS.filter((p) => CAPTION_PRESETS.includes(p.name));
   return ANIMATION_PRESETS.filter((p) => !p.needs || (p.needs === '3d' && is3D(c)));
 }
@@ -436,6 +452,8 @@ export type NewClipSpec = {
   row?: number;
   /** Efeito de vídeo (kind "effect"): o modelo e, na câmera, os letreiros. */
   effect?: Partial<EffectSpec>;
+  /** Efeito de som por fora (kind "sfx", faixa Efeitos de som): o modelo e a força. */
+  soundFx?: Partial<ClipSoundFx>;
 };
 
 export type TrimEdge = 'start' | 'end';
@@ -594,6 +612,12 @@ export type Op =
    */
   | ({ op: 'addEffect' } & AddEffectSpec)
   /**
+   * Efeito de som por fora (os mesmos do botão Efeitos de som: eco, robô, esquilo...): um bloco na faixa Efeitos de som
+   * que muda TODO som que toca no trecho (o dos vídeos, o da faixa Áudio e a música). Para um som só, use updateClip
+   * com soundFx no clipe. Vira uma addClip de kind "sfx".
+   */
+  | ({ op: 'addSoundEffect' } & AddSoundEffectSpec)
+  /**
    * Câmera atravessando (src/core/cameraPass.ts): a câmera anda para dentro da cena e atravessa as camadas do trecho
    * (o do meio só cresce; o de cima sai por cima, o de baixo por baixo), passando pelo ponto (x, y). As camadas ganham
    * 3D e profundidade pela ordem, sem mudar o primeiro quadro. Vira updateClip/setProperty/addClip/setKeyframe comuns.
@@ -682,10 +706,10 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect'];
+const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'more'];
 const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
@@ -734,6 +758,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addTemplate: ['template', 'at', 'id', 'text', 'text2', 'from', 'to', 'decimals', 'accent', 'duration', 'vertical'],
   addBackground: ['background', 'at', 'duration', 'id', 'colors'],
   addEffect: ['effect', 'at', 'duration', 'id', 'amount', 'camera', 'seed'],
+  addSoundEffect: ['effect', 'at', 'duration', 'id', 'amount'],
   cameraPass: ['clipId', 'at', 'duration', 'x', 'y', 'id'],
   textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'curve', 'group'],
@@ -887,6 +912,57 @@ export function effectOps(p: Project, s: AddEffectSpec): Op[] {
   const ops: Op[] = [{ op: 'addClip', clip: { kind: 'effect', id, name: effectName(s.effect), start: at, duration, effect: effectSpecFor(s.effect, id, s.camera, s.seed) } }];
   if (s.amount !== undefined && Math.round(s.amount) !== 100) ops.push({ op: 'setProperty', clipId: id, prop: 'amount', value: Math.round(s.amount) });
   return ops;
+}
+
+/** Os campos da operação addSoundEffect (botão Efeitos de som e IA). */
+export type AddSoundEffectSpec = {
+  /** O modelo (SOUND_FX_IDS: eco, robo, esquilo...). */
+  effect: string;
+  /** Onde começa (segundos da linha do tempo; sem: 0). */
+  at?: number;
+  /** Quanto dura (sem: até o fim do projeto, ou 5 s num projeto vazio). */
+  duration?: number;
+  id?: string;
+  /** Força de 0 a 100 (sem: a padrão do modelo). */
+  amount?: number;
+};
+
+/** A operação do efeito de som por fora: um bloco na faixa Efeitos de som. */
+export function soundEffectOps(p: Project, s: AddSoundEffectSpec): Op[] {
+  const at = round(s.at ?? 0);
+  const id = s.id ?? newId('sfx');
+  const duration = round(s.duration ?? effectDurationAt(projectDuration(p), at));
+  const amount = s.amount !== undefined ? Math.round(s.amount) : (soundFxPreset(s.effect)?.def ?? 100);
+  return [{ op: 'addClip', clip: { kind: 'sfx', id, name: soundFxName(s.effect), start: at, duration, soundFx: { preset: s.effect, amount } } }];
+}
+
+/** Erros de um videoFx de updateClip (`cur`: o efeito de agora; `dur`: a duração do clipe depois da mudança). */
+function videoFxErrors(raw: unknown, cur: ClipVideoFx | undefined, dur: number, push: (code: OpError['code'], m: string) => void): void {
+  if (raw === null) return;
+  if (!isObj(raw)) return push('invalid_param', 'videoFx deve ser um objeto {"preset","amount"?,"from"?,"to"?} ou null (tira o efeito).');
+  for (const k of Object.keys(raw)) if (!['preset', 'amount', 'from', 'to', 'seed', 'camera'].includes(k)) push('invalid_param', `videoFx: campo desconhecido ${k}.`);
+  if (raw.preset !== undefined && !isEffectPreset(raw.preset)) return push('invalid_param', `videoFx.preset: ${EFFECT_PRESET_IDS.join(', ')}.`);
+  const preset = (raw.preset as string | undefined) ?? cur?.preset;
+  if (!preset) return push('invalid_param', 'videoFx.preset é obrigatório num clipe sem efeito.');
+  if (raw.amount !== undefined && (!isNum(raw.amount) || raw.amount < 0 || raw.amount > 100)) push('out_of_range', 'videoFx.amount (força) vai de 0 a 100.');
+  validateEffectChange(preset, { camera: raw.camera, seed: raw.seed }, push);
+  const span = { from: raw.from !== undefined ? raw.from : cur?.from, to: raw.to !== undefined ? raw.to : cur?.to };
+  for (const m of spanErrors('videoFx', span, dur)) push('out_of_range', m);
+}
+
+/** O efeito de vídeo de dentro do clipe depois de uma mudança (null tira). */
+function mergeVideoFx(c: Clip, cur: ClipVideoFx | undefined, patch: VideoFxPatch | null, dur: number): ClipVideoFx | null {
+  if (patch === null) return null;
+  const preset = patch.preset ?? cur!.preset;
+  const same = !!cur && cur.preset === preset;
+  // Câmera: os letreiros mudados entram por cima dos de agora (null volta ao padrão).
+  const isCam = effectPreset(preset)?.type === 'camera';
+  const cam = !isCam ? undefined : patch.camera === null ? undefined : normalizeCamera({ ...(same ? (cur?.camera ?? {}) : {}), ...(patch.camera ?? {}) });
+  const spec = effectSpecFor(preset, c.id, cam, patch.seed !== undefined ? Math.abs(Math.round(patch.seed)) % 1_000_000 : same ? cur!.seed : undefined);
+  const amount = patch.amount ?? (same ? cur!.amount : EFFECT_DEFAULT_AMOUNT);
+  const from = patch.from !== undefined ? patch.from : cur?.from;
+  const to = patch.to !== undefined ? patch.to : cur?.to;
+  return normalizeClipVideoFx({ ...spec, amount, from, to }, dur);
 }
 
 function validateShape(v: unknown, push: (code: OpError['code'], m: string) => void, cur?: ShapeSpec): void {
@@ -1164,8 +1240,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     }
     case 'addClip': {
       const c = o.clip as NewClipSpec | undefined;
-      if (!isObj(c) || !['video', 'title', 'caption', 'audio', 'image', 'shape', 'camera', 'effect'].includes(c.kind as string)) {
-        push('invalid_param', 'clip.kind deve ser video, audio, title, caption, image, shape, camera ou effect.');
+      if (!isObj(c) || !['video', 'title', 'caption', 'audio', 'image', 'shape', 'camera', 'effect', 'sfx'].includes(c.kind as string)) {
+        push('invalid_param', 'clip.kind deve ser video, audio, title, caption, image, shape, camera, effect ou sfx.');
         break;
       }
       const extraC = Object.keys(c).filter((k) => !CLIP_SPEC_KEYS.includes(k));
@@ -1192,7 +1268,15 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (!isObj(c.effect) || !isEffectPreset(c.effect.preset)) push('invalid_param', `effect.preset: ${EFFECT_PRESET_IDS.join(', ')}.`);
         else validateEffectChange(c.effect.preset, c.effect, push);
       }
-      if (c.kind === 'image' || c.kind === 'shape' || c.kind === 'camera' || c.kind === 'effect') {
+      if (c.soundFx !== undefined && c.kind !== 'sfx') push('invalid_param', 'soundFx no addClip vale só para kind "sfx" (num vídeo ou música, use updateClip).');
+      if (c.kind === 'sfx') {
+        if (!isObj(c.soundFx) || !isSoundFxPreset(c.soundFx.preset)) push('invalid_param', `soundFx.preset: ${SOUND_FX_IDS.join(', ')}.`);
+        else {
+          for (const k of Object.keys(c.soundFx)) if (k !== 'preset' && k !== 'amount') push('invalid_param', `soundFx.${k} não vale no bloco (o bloco é o trecho).`);
+          if (c.soundFx.amount !== undefined && (!isNum(c.soundFx.amount) || c.soundFx.amount < 0 || c.soundFx.amount > 100)) push('out_of_range', 'soundFx.amount vai de 0 a 100.');
+        }
+      }
+      if (c.kind === 'image' || c.kind === 'shape' || c.kind === 'camera' || c.kind === 'effect' || c.kind === 'sfx') {
         if (c.text !== undefined || c.style !== undefined || c.preset !== undefined || c.in !== undefined || c.speed !== undefined)
           push('invalid_param', `text, style, preset, in e speed não valem para ${c.kind}.`);
         if (c.kind === 'image') {
@@ -1279,7 +1363,13 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (ch.muted !== undefined && typeof ch.muted !== 'boolean') push('invalid_param', 'muted deve ser true ou false.');
         if (ch.soundFx !== undefined) {
           if (isFrozen(c)) push('invalid_param', 'O quadro parado não tem som (não leva efeito de som).');
-          else for (const m of soundFxErrors(ch.soundFx, c.soundFx)) push('invalid_param', m);
+          else {
+            for (const m of soundFxErrors(ch.soundFx, c.soundFx)) push('invalid_param', m);
+            if (isObj(ch.soundFx) && isNum(dur)) {
+              const span = { from: ch.soundFx.from !== undefined ? ch.soundFx.from : c.soundFx?.from, to: ch.soundFx.to !== undefined ? ch.soundFx.to : c.soundFx?.to };
+              for (const m of spanErrors('soundFx', span, dur)) push('out_of_range', m);
+            }
+          }
         }
         for (const k of ['fadeIn', 'fadeOut'] as const) {
           const v = ch[k];
@@ -1289,6 +1379,15 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         const fi = ch.fadeIn ?? (ch.speed !== undefined ? 0 : c.fadeIn);
         const fo = ch.fadeOut ?? (ch.speed !== undefined ? 0 : c.fadeOut);
         if (isNum(fi) && isNum(fo) && isNum(dur) && fi + fo > dur + EPS) push('out_of_range', 'fadeIn + fadeOut não cabem no pedaço.');
+      } else if (c.kind === 'sfx') {
+        // O bloco de efeito de som: só o modelo e a força (o trecho é o próprio bloco).
+        if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined || ch.speed !== undefined || ch.text !== undefined || ch.style !== undefined)
+          push('invalid_param', 'O bloco de efeito de som só muda o tempo (start, duration) e o soundFx (preset, amount).');
+        if (ch.soundFx === null) push('invalid_param', 'Para tirar o bloco de efeito de som, use removeClip.');
+        else if (ch.soundFx !== undefined) {
+          for (const m of soundFxErrors(ch.soundFx, c.soundFx)) push('invalid_param', m);
+          if (isObj(ch.soundFx) && (ch.soundFx.from !== undefined || ch.soundFx.to !== undefined)) push('invalid_param', 'soundFx.from/to não valem no bloco: mude start e duration.');
+        }
       } else {
         if (ch.in !== undefined || ch.muted !== undefined || ch.fadeIn !== undefined || ch.fadeOut !== undefined || ch.speed !== undefined || ch.soundFx !== undefined)
           push('invalid_param', 'in, speed, muted, fadeIn, fadeOut e soundFx só valem para vídeo e áudio.');
@@ -1296,6 +1395,10 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (ch.text !== undefined && (!isStr(ch.text) || ch.text.length > MAX_TEXT)) push('invalid_param', `text deve ser um texto (até ${MAX_TEXT} caracteres).`);
         validateStyle(ch.style, push);
         if (ch.preset !== undefined && (c.kind !== 'caption' || !CAPTION_PRESET_NAMES.includes(ch.preset))) push('invalid_param', `preset só vale para legenda: ${PRESET_LIST}.`);
+      }
+      if (ch.videoFx !== undefined) {
+        if (!canHaveVideoFx(c)) push('invalid_param', 'videoFx (efeito dentro do clipe) vale para vídeo, imagem e forma. Para tudo o que está no trecho, use addEffect.');
+        else if (isNum(dur)) videoFxErrors(ch.videoFx, c.videoFx, dur, push);
       }
       validateCaptionExtras(c.kind, ch, push);
       validateTitleExtras(c.kind, ch, push);
@@ -1782,7 +1885,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (!c) break;
       const why = pastedClipError(p, o.from);
       if (why) push('invalid_param', why);
-      else if (c.kind === 'audio' || c.kind === 'camera' || c.kind === 'effect' || (o.from as Clip).kind === 'audio' || (o.from as Clip).kind === 'camera' || (o.from as Clip).kind === 'effect')
+      else if (['audio', 'camera', 'effect', 'sfx'].includes(c.kind) || ['audio', 'camera', 'effect', 'sfx'].includes((o.from as Clip).kind))
         push('invalid_param', 'Colar efeitos vale para vídeo, título, legenda, imagem e forma.');
       break;
     }
@@ -1875,6 +1978,27 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (e.length) break;
       try {
         applyOps(p, effectOps(p, o));
+      } catch (x) {
+        if (x instanceof OpValidationError) for (const er of x.errors) push(er.code, er.message);
+        else push('invalid_param', x instanceof Error ? x.message : String(x));
+      }
+      break;
+    }
+    case 'addSoundEffect': {
+      if (!isSoundFxPreset(o.effect)) {
+        push('invalid_param', `effect: ${SOUND_FX_IDS.join(', ')}.`);
+        break;
+      }
+      if (o.at !== undefined && (!isNum(o.at) || o.at < 0)) push('out_of_range', 'at deve ser um número ≥ 0 (segundos da linha do tempo).');
+      if (o.duration !== undefined && (!isNum(o.duration) || o.duration < MIN_DURATION || o.duration > 36000)) push('out_of_range', `duration vai de ${MIN_DURATION} s a 10 horas.`);
+      if (o.amount !== undefined && (!isNum(o.amount) || o.amount < 0 || o.amount > 100)) push('out_of_range', 'amount (força) vai de 0 a 100.');
+      if (o.id !== undefined) {
+        if (!isStr(o.id) || !o.id.trim() || o.id.length > 100) push('invalid_param', 'id deve ser um texto.');
+        else if (findClip(p, o.id)) push('invalid_param', `Já existe um clipe "${o.id}".`);
+      }
+      if (e.length) break;
+      try {
+        applyOps(p, soundEffectOps(p, o));
       } catch (x) {
         if (x instanceof OpValidationError) for (const er of x.errors) push(er.code, er.message);
         else push('invalid_param', x instanceof Error ? x.message : String(x));
@@ -2087,7 +2211,7 @@ function speedRippleOps(p: Project, o: Extract<Op, { op: 'updateClip' }>): Op[] 
   return speedRipple(p, c, Math.max(MIN_DURATION, speedDuration(c, normalizeSpeed(s.speed))));
 }
 
-const ID_PREFIX: Record<ClipKind, string> = { video: 'vid', audio: 'aud', title: 'ttl', caption: 'cap', image: 'img', shape: 'shp', camera: 'cam', effect: 'fx' };
+const ID_PREFIX: Record<ClipKind, string> = { video: 'vid', audio: 'aud', title: 'ttl', caption: 'cap', image: 'img', shape: 'shp', camera: 'cam', effect: 'fx', sfx: 'sfx' };
 
 /** Um número de máscara fixo (sem os pontos de animação dele). */
 function fixedMaskValue(c: Clip, prop: string, v: number): Op[] {
@@ -2212,6 +2336,7 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'addTemplate') return applyOps(p, templateOps(p, o)).applied;
   if (o.op === 'addBackground') return applyOps(p, backgroundOps(p, o)).applied;
   if (o.op === 'addEffect') return applyOps(p, effectOps(p, o)).applied;
+  if (o.op === 'addSoundEffect') return applyOps(p, soundEffectOps(p, o)).applied;
   if (o.op === 'cameraPass') return applyOps(p, cameraPassOps(p, o)).applied;
   if (o.op === 'textEffect') {
     if (o.effect === null) return [{ op: 'updateClip', clipId: o.clipId, set: { textFx: o.slot ? { [o.slot]: null } : null } }];
@@ -2662,6 +2787,9 @@ function applyPrimitive(p: Project, o: Op): void {
       } else if (s.kind === 'effect') {
         const preset = s.effect!.preset!;
         clip = { ...base, kind: 'effect', name: s.name ?? effectName(preset), duration: dur(), effect: effectSpecFor(preset, base.id, s.effect?.camera, s.effect?.seed) } satisfies EffectClip;
+      } else if (s.kind === 'sfx') {
+        const fx = normalizeSoundFx(s.soundFx)!;
+        clip = { ...base, kind: 'sfx', name: s.name ?? soundFxName(fx.preset), duration: dur(), soundFx: fx } satisfies SfxClip;
       } else if (s.kind === 'camera') {
         const n = p.clips.filter((c) => c.kind === 'camera').length + 1;
         clip = { ...base, kind: 'camera', name: s.name ?? `Câmera ${n}`, duration: dur(), ...(s.parentId ? { parentId: s.parentId } : {}) } satisfies CameraClip;
@@ -2733,6 +2861,7 @@ function applyPrimitive(p: Project, o: Op): void {
         const scaled = Math.max(MIN_DURATION, round(c.duration * ratio));
         retimeKeyframes(c, scaled, ratio);
         retimeClipTags(p, c.id, (at) => at * ratio);
+        eachInnerFx(c, (fx) => retimeFx(fx, c.duration, scaled, (t) => t * ratio));
         c.duration = scaled;
         if (sp === 1) delete c.speed;
         else c.speed = sp;
@@ -2748,6 +2877,7 @@ function applyPrimitive(p: Project, o: Op): void {
       // O conteúdo anda na tela 1/speed segundos para cada segundo do arquivo.
       const shift = isMediaClip(c) && newIn !== undefined ? -(newIn - c.in) / speedOf(c) : 0;
       remapKeyframes(c, newDur, shift);
+      if (Math.abs(newDur - c.duration) > EPS || Math.abs(shift) > EPS) eachInnerFx(c, (fx) => retimeFx(fx, c.duration, newDur, (t) => t + shift));
       if (s.name !== undefined) c.name = s.name;
       if (s.start !== undefined) c.start = round(s.start);
       c.duration = newDur;
@@ -2782,7 +2912,7 @@ function applyPrimitive(p: Project, o: Op): void {
         if (s.fadeIn !== undefined) c.fadeIn = round(s.fadeIn);
         if (s.fadeOut !== undefined) c.fadeOut = round(s.fadeOut);
         if (s.soundFx !== undefined) {
-          const fx = mergeSoundFx(c.soundFx, s.soundFx);
+          const fx = mergeSoundFx(c.soundFx, s.soundFx, c.duration);
           if (fx) c.soundFx = fx;
           else delete c.soundFx;
         }
@@ -2825,6 +2955,18 @@ function applyPrimitive(p: Project, o: Op): void {
           else delete c.textFx;
         }
       }
+      if (c.kind === 'sfx' && s.soundFx) {
+        const fx = mergeSoundFx(c.soundFx, { preset: s.soundFx.preset, amount: s.soundFx.amount });
+        if (fx) {
+          if (fx.preset !== c.soundFx.preset && s.name === undefined) c.name = soundFxName(fx.preset);
+          c.soundFx = fx;
+        }
+      }
+      if (canHaveVideoFx(c) && s.videoFx !== undefined) {
+        const fx = mergeVideoFx(c, c.videoFx, s.videoFx, c.duration);
+        if (fx) c.videoFx = fx;
+        else delete c.videoFx;
+      }
       apply3dChanges(c, s);
       return;
     }
@@ -2834,6 +2976,7 @@ function applyPrimitive(p: Project, o: Op): void {
       if (o.edge === 'end') {
         const nd = round(c.duration + d);
         remapKeyframes(c, nd, 0);
+        eachInnerFx(c, (fx) => retimeFx(fx, c.duration, nd, (t) => t));
         c.duration = nd;
         return;
       }
@@ -2842,6 +2985,7 @@ function applyPrimitive(p: Project, o: Op): void {
       const nd = round(c.duration - d);
       remapKeyframes(c, nd, -d);
       retimeClipTags(p, c.id, (at) => at - d);
+      eachInnerFx(c, (fx) => retimeFx(fx, c.duration, nd, (t) => t - d));
       c.duration = nd;
       // O quadro parado não anda no arquivo: o mesmo quadro continua.
       if (isFrozen(c)) return;
@@ -2870,6 +3014,10 @@ function applyPrimitive(p: Project, o: Op): void {
         piece.fadeIn = 0;
         c.fadeOut = 0;
       }
+      // O efeito de dentro fica em cada pedaço só no que cai nele.
+      const D = c.duration;
+      eachInnerFx(c, (fx) => splitFx(fx, D, L).left);
+      eachInnerFx(piece, (fx) => splitFx(fx, D, L).right);
       c.duration = L;
       c.props = left;
       // Efeitos de texto: a entrada fica no primeiro pedaço e a saída no último.
@@ -2896,6 +3044,8 @@ function applyPrimitive(p: Project, o: Op): void {
     case 'cutTextTime': {
       const c = findClip(p, o.clipId)!;
       c.props = cutKeyframes(c, o.t0, o.t1);
+      const cutD = round(o.t1 - o.t0);
+      eachInnerFx(c, (fx) => retimeFx(fx, c.duration, round(c.duration - cutD), (t) => (t <= o.t0 ? t : t >= o.t1 ? t - cutD : o.t0)));
       c.duration = round(c.duration - round(o.t1 - o.t0));
       // A etiqueta no pedaço cortado vai para o corte; a de depois anda junto (a música só acaba antes: fica onde está).
       if (c.kind !== 'audio') retimeClipTags(p, c.id, (at) => (at <= o.t0 ? at : at >= o.t1 ? at - (o.t1 - o.t0) : o.t0));
@@ -2917,6 +3067,11 @@ function applyPrimitive(p: Project, o: Op): void {
       const m = p.media.find((x) => x.id === c.mediaId);
       f.in = isFrozen(c) ? c.in : Math.min(toSource(c, c.start + o.t), m ? Math.max(0, m.duration - 1 / p.settings.fps) : Infinity);
       f.freeze = true;
+      // O efeito de dentro: o quadro parado fica com ele (inteiro) se ele valia naquele instante.
+      if (c.videoFx && fxActiveAt(c.videoFx, c.duration, o.t)) {
+        const { from: _a, to: _b, ...whole } = c.videoFx;
+        f.videoFx = whole;
+      } else delete f.videoFx;
       // O quadro parado não anda no arquivo: sem velocidade.
       delete f.speed;
       f.muted = true;
@@ -3249,6 +3404,7 @@ export function touchedClipIds(ops: Op[]): string[] {
     if (o.op === 'setColor' && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
     if (o.op === 'styleCaptions' && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
     if (o.op === 'addEffect' && isStr(o.id)) ids.add(o.id);
+    if (o.op === 'addSoundEffect' && isStr(o.id)) ids.add(o.id);
     if (o.op === 'cameraPass' && isStr(o.id)) ids.add(o.id);
   }
   return [...ids];
@@ -3269,6 +3425,7 @@ export function describeOp(o: Op): string {
         shape: 'Adicionar forma',
         camera: 'Adicionar câmera',
         effect: `Efeito: ${o.clip.effect?.preset ? effectName(o.clip.effect.preset) : 'efeito'}`,
+        sfx: `Efeito de som: ${o.clip.soundFx?.preset ? soundFxName(o.clip.soundFx.preset) : 'efeito'}`,
       }[o.clip.kind];
     case 'updateClip':
       if (o.set.threeD !== undefined && Object.keys(o.set).length === 1) return o.set.threeD ? 'Ligar o 3D' : 'Desligar o 3D';
@@ -3279,7 +3436,8 @@ export function describeOp(o: Op): string {
       if (o.set.shape !== undefined) return 'Editar forma';
       if (o.set.effect !== undefined) return o.set.effect.preset ? `Trocar efeito: ${effectName(o.set.effect.preset)}` : o.set.effect.camera !== undefined ? 'Letreiros da câmera' : 'Editar efeito';
       if (o.set.mask !== undefined) return o.set.mask === null ? 'Tirar a máscara' : 'Máscara';
-      if (o.set.soundFx !== undefined) return o.set.soundFx === null ? 'Tirar o efeito de som' : o.set.soundFx.preset ? `Efeito de som: ${soundFxName(o.set.soundFx.preset)}` : 'Força do efeito de som';
+      if (o.set.soundFx !== undefined) return o.set.soundFx === null ? 'Tirar o efeito de som' : o.set.soundFx.preset ? `Efeito de som: ${soundFxName(o.set.soundFx.preset)}` : o.set.soundFx.amount === undefined ? 'Trecho do efeito de som' : 'Força do efeito de som';
+      if (o.set.videoFx !== undefined) return o.set.videoFx === null ? 'Tirar o efeito do clipe' : o.set.videoFx.preset ? `Efeito no clipe: ${effectName(o.set.videoFx.preset)}` : o.set.videoFx.amount === undefined ? 'Trecho do efeito' : 'Força do efeito';
       if (o.set.speed !== undefined && isNum(o.set.speed)) return `Velocidade ${speedLabel(normalizeSpeed(o.set.speed))}`;
       return 'Editar clipe';
     case 'trimClip':
@@ -3356,6 +3514,8 @@ export function describeOp(o: Op): string {
       return `Fundo: ${backgroundDef(o.background)?.label ?? o.background}`;
     case 'addEffect':
       return effectName(o.effect);
+    case 'addSoundEffect':
+      return `Efeito de som: ${soundFxName(o.effect)}`;
     case 'cameraPass':
       return CAMERA_PASS_LABEL;
     case 'textEffect':

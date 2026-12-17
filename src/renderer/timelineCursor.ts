@@ -16,3 +16,16 @@ export const timelineCursor = {
     };
   },
 };
+
+let atX: ((clientX: number) => number) | null = null;
+
+/** O tempo (s, já no quadro) num x da tela, pela rolagem e pelo zoom da linha do tempo (soltar um efeito arrastado da galeria). */
+export const timelineAt = {
+  time: (clientX: number): number | null => atX?.(clientX) ?? null,
+  register(fn: (clientX: number) => number): () => void {
+    atX = fn;
+    return () => {
+      if (atX === fn) atX = null;
+    };
+  },
+};
