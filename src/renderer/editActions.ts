@@ -12,7 +12,7 @@ import { newId, projectDuration, VIDEO_ROW_MAX, videoRow } from '../core/model';
 import { freeVideoRow, insertUnder } from '../core/videoRows';
 import { snapToFrame } from '../core/time';
 import { marks, playback, seamSelection, session, setCompare } from './store';
-import { clipAtPlayhead, deleteOps, editPoints, nextEdit, prevEdit, trimToPlayheadOp } from './timelineLogic';
+import { clipAtPlayhead, deleteOps, editPoints, nextEdit, prevEdit, trimToPlayheadPlan } from './timelineLogic';
 import { tagSelection } from './tags';
 import { timelineCursor } from './timelineCursor';
 import { run, showToast } from './ui';
@@ -138,16 +138,20 @@ export function selectAll(): void {
 }
 
 /**
- * O lado que o botão Apagar antes/depois (ou o item do menu do clipe) mostra com o mouse em cima: a linha do tempo
- * pinta o pedaço que vai sair (trimToPlayheadSpan).
+ * O lado que o botão Apagar antes/depois (ou o item do menu do clipe, com o clipe clicado) mostra com o mouse em cima:
+ * a linha do tempo pinta o pedaço que vai sair (trimToPlayheadSpan).
  */
-let hintSide: 'start' | 'end' | null = null;
+export interface TrimHint {
+  side: 'start' | 'end';
+  clipId?: string;
+}
+let hint: TrimHint | null = null;
 const hintListeners = new Set<() => void>();
 export const trimHint = {
-  get: () => hintSide,
-  set(v: 'start' | 'end' | null) {
-    if (v === hintSide) return;
-    hintSide = v;
+  get: () => hint,
+  set(side: 'start' | 'end' | null, clipId?: string) {
+    if (side === (hint?.side ?? null) && clipId === hint?.clipId) return;
+    hint = side ? { side, clipId } : null;
     for (const fn of hintListeners) fn();
   },
   subscribe(fn: () => void) {
@@ -157,11 +161,12 @@ export const trimHint = {
 };
 
 /**
- * Os botões Apagar antes (start) e Apagar depois (end) e o menu do botão direito: apaga do começo do clipe até a
- * agulha, ou da agulha até o fim. A Música fica inteira e no lugar (ver ripple.ts).
+ * Os botões Apagar antes (start) e Apagar depois (end) e o menu do botão direito (`clipId` = o clipe clicado): apaga do
+ * começo do vídeo até a agulha, ou da agulha até o fim dele, com todos os pedaços daquele lado (trimToPlayheadPlan).
+ * A Música fica inteira e no lugar (ver ripple.ts).
  */
-export function trimToPlayhead(side: 'start' | 'end'): void {
-  trimAt(side, null);
+export function trimToPlayhead(side: 'start' | 'end', clipId?: string): void {
+  trimAt(side, null, null, clipId);
 }
 
 /**
@@ -172,17 +177,18 @@ export function trimAtCursor(side: 'start' | 'end'): void {
   trimAt(side, timelineCursor.time(), timelineCursor.lane());
 }
 
-function trimAt(side: 'start' | 'end', cursor: number | null, lane: string | null = null): void {
+function trimAt(side: 'start' | 'end', cursor: number | null, lane: string | null = null, clipId?: string): void {
   setCompare(false);
   const t = cursor ?? now();
   const mouse = cursor !== null;
-  const c = clipAtPlayhead(view(), session.selection.clipIds, t, false, lane);
+  const where = mouse ? 'do mouse' : 'da agulha';
+  const c = (clipId && view().clips.find((x) => x.id === clipId)) || clipAtPlayhead(view(), session.selection.clipIds, t, false, lane);
   if (!c) return void showToast(mouse ? 'Pare o mouse em cima de um clipe.' : 'Ponha a agulha em cima de um clipe.');
-  const op = trimToPlayheadOp(view(), c, t, side);
-  if (!op) return void showToast(`${mouse ? 'O mouse' : 'A agulha'} está na borda do clipe: não há o que apagar.`);
-  if (!run([op], `Apagar ${side === 'start' ? 'antes' : 'depois'} ${mouse ? 'do mouse' : 'da agulha'}`)) return;
-  // Q na agulha: ela vai para onde o clipe passa a começar (o que vinha depois dela). Pelo mouse, a agulha fica.
-  if (side === 'start' && cursor === null) playback.seek(c.kind === 'video' ? c.start : t);
+  const plan = trimToPlayheadPlan(view(), c, t, side);
+  if (!plan) return void showToast(`Não há nada ${side === 'start' ? 'antes' : 'depois'} ${where} para apagar.`);
+  if (!run(plan.ops, `Apagar ${side === 'start' ? 'antes' : 'depois'} ${where}`)) return;
+  // Q na agulha: ela vai para onde passa a começar o que vinha depois dela. Pelo mouse, a agulha fica.
+  if (side === 'start' && !mouse && plan.seek !== null) playback.seek(plan.seek);
 }
 
 /** F e o botão Congelar: 3 s do quadro da agulha, no vídeo escolhido ou no de cima. */

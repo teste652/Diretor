@@ -4,7 +4,7 @@
 // os testes.
 
 import { type Clip, type Project, type VideoClip, isMusicClip, isVoiceAudio, videoRow } from '../core/model';
-import { type Op, clampTrimDelta } from '../core/operations';
+import type { Op } from '../core/operations';
 import { MAX_RANGES, normalizeRanges, type TimeRange, tagShiftOps } from '../core/ripple';
 import { EPS, MIN_DURATION, SAME_T, round } from '../core/time';
 
@@ -248,28 +248,113 @@ export function clipAtPlayhead(view: Project, selection: string[], t: number, vi
   return vids.reduce<VideoClip | undefined>((top, c) => (!top || videoRow(c) >= videoRow(top) ? c : top), undefined);
 }
 
+/** O fim do clipe no grid de 1 ms. */
+const endOf = (c: Clip) => round(c.start + c.duration);
+
+/** O arquivo de onde vem o clipe (vídeo, áudio, imagem); texto e forma não têm. */
+const mediaOf = (c: Clip): string | undefined => ('mediaId' in c && typeof c.mediaId === 'string' ? c.mediaId : undefined);
+
+/** Na mesma faixa e, no vídeo, na mesma linha (vídeo por cima de vídeo é outra linha). */
+const sameLane = (a: Clip, b: Clip) => a.trackId === b.trackId && (a.kind === 'video' ? b.kind === 'video' && videoRow(a) === videoRow(b) : b.kind !== 'video');
+
 /**
- * Q (lado "start") apaga do começo do clipe até a agulha; W ("end"), da agulha até o fim. No vídeo, sem deixar
- * buraco (o resto vem para trás em todas as faixas menos a Música, como o aparar); num texto, só o texto encurta. A agulha a menos
- * de um pedaço mínimo da borda não apara nada (null).
+ * O vídeo inteiro em volta de `c`, como a pessoa vê: os pedaços seguidos do mesmo arquivo (cortados pelo Cortar, pelo
+ * Ctrl+B ou pela IA, com um quadro congelado ou outra velocidade no meio), na mesma faixa e linha, um encostado no
+ * outro. Um vão ou outro arquivo encerra. Texto e forma: só ele.
  */
-export function trimToPlayheadOp(view: Project, c: Clip, t: number, side: 'start' | 'end'): Op | null {
-  const want = side === 'start' ? t - c.start : t - (c.start + c.duration);
-  if (Math.abs(want) < MIN_DURATION - EPS) return null;
-  const delta = clampTrimDelta(view, c, side, round(want));
-  if (Math.abs(delta) < EPS || Math.abs(delta - want) > 0.0015) return null;
-  return { op: 'trimClip', clipId: c.id, edge: side, delta };
+export function clipRun(view: Project, c: Clip): Clip[] {
+  const m = mediaOf(c);
+  if (!m) return [c];
+  const lane = view.clips.filter((x) => x.id === c.id || (mediaOf(x) === m && sameLane(x, c))).sort((a, b) => a.start - b.start);
+  let i = lane.findIndex((x) => x.id === c.id);
+  let j = i;
+  while (i > 0 && Math.abs(endOf(lane[i - 1]) - lane[i].start) <= SAME_T) i--;
+  while (j < lane.length - 1 && Math.abs(endOf(lane[j]) - lane[j + 1].start) <= SAME_T) j++;
+  return lane.slice(i, j + 1);
+}
+
+/** O clipe encostado no começo (dir −1) ou no fim (dir 1) desses pedaços, na mesma faixa e linha. */
+function laneNeighbor(view: Project, run: Clip[], dir: 1 | -1): Clip | undefined {
+  const at = dir > 0 ? endOf(run[run.length - 1]) : run[0].start;
+  const ids = new Set(run.map((x) => x.id));
+  return view.clips.find((x) => !ids.has(x.id) && sameLane(x, run[0]) && Math.abs((dir > 0 ? x.start : endOf(x)) - at) <= SAME_T);
+}
+
+/** O que Apagar antes/depois faz: as ops (um passo de desfazer), o trecho que sai e para onde a agulha vai depois do Q. */
+export interface TrimPlan {
+  ops: Op[];
+  /** O trecho [de, até] que sai, na linha do tempo de hoje (o que a linha do tempo pinta com o mouse no botão). */
+  span: TimeRange;
+  /** Apagar antes: onde passa a começar o que estava na agulha (null = a agulha fica). */
+  seek: number | null;
 }
 
 /**
- * O pedaço [de, até] (s, na linha do tempo de hoje) que Q/W (Ctrl+Q/Ctrl+P, os botões Apagar antes/depois) tirariam
- * do clipe: o que a linha do tempo pinta com o mouse em cima do botão. Null quando não há o que apagar.
+ * Q, Ctrl+Q e o botão Apagar antes (lado "start") apagam do começo do vídeo até a agulha; W, Ctrl+P e Apagar depois
+ * ("end"), da agulha até o fim do vídeo. O vídeo é o arquivo inteiro como está na faixa (clipRun): cortado em vários
+ * pedaços, saem todos os pedaços daquele lado, e não só até o próximo corte. Com a agulha em cima de um corte (ou a
+ * menos de um pedaço mínimo dele), o lado é o pedaço inteiro dali; na borda de um vídeo, o vídeo encostado nela (antes
+ * da agulha, o de trás; depois, o da frente). No vídeo da linha de baixo, sem deixar buraco: o resto vem para trás em
+ * todas as faixas menos a Música e o áudio separado (como aparar). Na Música, num áudio, num vídeo por cima de outro e
+ * num texto, só ele muda (no apagar antes, o que fica encosta onde ele começava). Nada daquele lado: null.
  */
+export function trimToPlayheadPlan(view: Project, c: Clip, t: number, side: 'start' | 'end'): TrimPlan | null {
+  let run = clipRun(view, c);
+  const runStart = run[0].start;
+  const runEnd = endOf(run[run.length - 1]);
+  // O clipe do botão direito pode ser outro pedaço do mesmo vídeo; longe da agulha, nada.
+  if (t < runStart - MIN_DURATION || t > runEnd + MIN_DURATION) return null;
+  const at = run.find((x) => x.start - EPS <= t && t < endOf(x) - EPS) ?? (t < runStart ? run[0] : run[run.length - 1]);
+  // Colada num corte, a agulha está nele: nenhum pedaço menor que o mínimo fica nem sai.
+  const s = t - at.start < MIN_DURATION ? at.start : endOf(at) - t < MIN_DURATION ? endOf(at) : round(t);
+  let a = side === 'start' ? runStart : s;
+  let b = side === 'start' ? s : runEnd;
+  let inside = true;
+  if (b - a < MIN_DURATION - EPS) {
+    const n = laneNeighbor(view, run, side === 'start' ? -1 : 1);
+    if (!n) return null;
+    run = clipRun(view, n);
+    inside = false;
+    if (side === 'start') [a, b] = [run[0].start, runStart];
+    else [a, b] = [runEnd, endOf(run[run.length - 1])];
+  }
+  const whole = run.filter((x) => x.start >= a - EPS && endOf(x) <= b + EPS);
+  const part = run.find((x) => (side === 'start' ? x.start < b - EPS && endOf(x) > b + EPS : x.start < a - EPS && endOf(x) > a + EPS));
+  const ops: Op[] = [];
+  const ripple = c.kind === 'video' && !videoRow(c);
+  if (ripple) {
+    // O pedaço cortado na agulha é aparado (mantém o id, os efeitos e as etiquetas, como o aparar de sempre) e os
+    // pedaços inteiros saem pelo planejador do apagar (o áudio separado fica). O aparar vem antes: o apagar, por
+    // último, não muda o tempo de nada que outra op ainda use.
+    const cut = (x: number, y: number) => y - x > EPS && ops.push({ op: 'removeRanges', ranges: [[round(x), round(y)]], keepVoice: true });
+    if (side === 'end') {
+      if (part) ops.push({ op: 'trimClip', clipId: part.id, edge: 'end', delta: round(a - endOf(part)) });
+      // Depois do aparar, os pedaços de depois já encostaram na agulha.
+      cut(a, a + b - (part ? endOf(part) : a));
+    } else {
+      if (part) ops.push({ op: 'trimClip', clipId: part.id, edge: 'start', delta: round(b - part.start) });
+      cut(a, part ? part.start : b);
+    }
+    return { ops, span: [a, b], seek: side === 'start' ? a : null };
+  }
+  for (const x of whole) ops.push({ op: 'removeClip', clipId: x.id });
+  if (side === 'end') {
+    if (part) ops.push({ op: 'trimClip', clipId: part.id, edge: 'end', delta: round(a - endOf(part)), ripple: false });
+    return { ops, span: [a, b], seek: null };
+  }
+  if (part) ops.push({ op: 'trimClip', clipId: part.id, edge: 'start', delta: round(b - part.start), ripple: false });
+  if (inside) {
+    // O que fica do vídeo encosta onde ele começava, como o aparar do começo de um clipe só.
+    if (part && part.start - a > EPS && mediaOf(part)) ops.push({ op: 'shiftClips', clipIds: [part.id], delta: round(a - part.start) });
+    const after = run.filter((x) => x !== part && x.start >= b - EPS).map((x) => x.id);
+    if (after.length) ops.push({ op: 'shiftClips', clipIds: after, delta: round(a - b) });
+  }
+  return { ops, span: [a, b], seek: inside && c.kind === 'video' ? a : null };
+}
+
+/** O trecho que Q/W (Ctrl+Q/Ctrl+P, os botões Apagar antes/depois) tirariam: o que a linha do tempo pinta. */
 export function trimToPlayheadSpan(view: Project, c: Clip, t: number, side: 'start' | 'end'): [number, number] | null {
-  const op = trimToPlayheadOp(view, c, t, side);
-  if (op?.op !== 'trimClip') return null;
-  const end = round(c.start + c.duration);
-  return side === 'start' ? [c.start, round(c.start + op.delta)] : [round(end + op.delta), end];
+  return trimToPlayheadPlan(view, c, t, side)?.span ?? null;
 }
 
 /**

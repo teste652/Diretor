@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Apagar depois/antes da agulha agora apaga de verdade, mesmo com o vídeo cortado em pedaços.** Antes, com o vídeo já cortado (pelo **Cortar**, **Ctrl+B** ou pela IA), o **Apagar depois** só apagava até o próximo corte e o resto do vídeo vinha para a agulha (parecia que só tinha cortado); com a agulha bem em cima de um corte, ele não apagava nada e o item do botão direito ficava apagado. Agora:
+  - **Apagar depois** (botão, botão direito, **Ctrl+P** ou **W**) apaga da agulha até o fim do vídeo, com todos os pedaços dele (o quadro congelado e os pedaços acelerados também). **Apagar antes** (**Ctrl+Q** ou **Q**) apaga do começo do vídeo até a agulha.
+  - **Agulha em cima de um corte:** apaga o pedaço inteiro daquele lado (e, na emenda com outro vídeo, o vídeo inteiro daquele lado).
+  - **Fica como estava:** outro vídeo que vem depois (outro arquivo) continua lá e encosta na agulha; a **Música** e o **áudio separado** ficam inteiros e no lugar. Com o mouse em cima do botão (ou do item do botão direito), a parte que vai sair fica pintada antes do clique, e o **Ctrl+Z** volta tudo de uma vez.
 - **Dois cliques num espaço vazio fecham o espaço.** Cortou um pedaço aqui, outro ali, e ficou um vazio entre duas coisas na linha do tempo? Dê dois cliques no vazio: o que vem depois volta e gruda no de antes (e os seguintes da mesma faixa andam o mesmo tanto, sem mudar o espaço entre eles). Vale em qualquer faixa: Vídeo (em qualquer linha), Áudio, Música, Texto, Legendas, Gráficos, Fundo, Efeitos e Câmera.
   - **Na linha de baixo da faixa Vídeo** é como o buraco vermelho: as legendas, os títulos e as imagens de depois vêm junto com o vídeo; a Música e o áudio separado ficam no lugar. Com um vídeo de uma linha de cima passando pelo vazio, nada é cortado: ele fica onde está e o de depois vem por baixo dele.
   - **Nas outras faixas (e nas linhas de cima da Vídeo)** só aquela faixa anda: puxar um pedaço do áudio separado não mexe no vídeo, e puxar uma legenda não mexe nas outras faixas.
