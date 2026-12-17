@@ -6884,7 +6884,12 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   const gapGone = await ev(() => !document.querySelector('[data-testid=gap-mark]'));
   check('buraco na faixa Vídeo aparece e um clique fecha', gapShown && Math.abs(afterGap - 4) < 0.002 && gapGone, JSON.stringify({ gapShown, afterGap, gapGone }));
 
-  // Som entrando arrastando a bolinha do clipe escolhido.
+  // Som entrando arrastando a bolinha do clipe escolhido. A régua não fica presa no alto da linha do tempo: volta a
+  // rolagem para o começo (as faixas de efeitos que aparecem e somem com as galerias deixam a linha do tempo rolada).
+  await ev(() => {
+    const body = document.querySelector('.tl-body');
+    if (body) body.scrollTop = 0;
+  });
   await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), seams[0]);
   await page.waitForTimeout(60);
   const knob = await page.locator(`[data-clip="${seams[0]}"] [data-testid=fade-in-knob]`).boundingBox();
