@@ -294,14 +294,16 @@ export type Section = { start: number; end: number };
 
 /**
  * O que a pessoa digitou vira segundos (ou null): "1:30:00", "90:00", "5h", "1h30", "1h30m20s", "45min",
- * "30s". Número sem nada é ambíguo (5 horas? 5 minutos?) e não vale.
+ * "30s". Número sem nada é ambíguo (5 horas? 5 minutos?) e não vale (na caixa, a máscara já põe os dois pontos).
+ * Minutos ou segundos acima de 59 valem, como num micro-ondas ("0:00:90" é 1 min 30 s): digitando pela máscara,
+ * a caixa passa por eles ("0:25:83" a caminho de "2:58:30") e não deve piscar erro.
  */
 export function parseClock(text: string): number | null {
   const t = text.trim().toLowerCase().replace(/\s+/g, '');
   if (!t) return null;
-  let m = /^(\d+):([0-5]?\d):([0-5]?\d)$/.exec(t);
+  let m = /^(\d+):(\d{1,2}):(\d{1,2})$/.exec(t);
   if (m) return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
-  m = /^(\d+):([0-5]?\d)$/.exec(t);
+  m = /^(\d+):(\d{1,2})$/.exec(t);
   if (m) return Number(m[1]) * 60 + Number(m[2]);
   m = /^(?:(\d+)h)?(?:(\d+)(?:min|m))?(?:(\d+)s)?$/.exec(t);
   if (m && (m[1] || m[2] || m[3])) return Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
@@ -331,7 +333,41 @@ export function sectionLabel(sec: Section): string {
   return `pedaço ${clockText(sec.start)} a ${clockText(sec.end)}`;
 }
 
-export const CLOCK_HINT = 'Escreva horas:minutos:segundos, por exemplo 1:30:00 (ou 1h30).';
+export const CLOCK_HINT = 'Digite só os números: 13000 vira 1:30:00.';
+
+/** Até quantos números cabem na caixa de horário (99:59:59). */
+const CLOCK_DIGITS = 6;
+
+/**
+ * A caixa de horário enquanto a pessoa digita: os números entram pela direita, como num cronômetro, e os dois
+ * pontos aparecem sozinhos ("1" → "0:00:01", "13000" → "1:30:00", "100000" → "10:00:00"). Dois pontos ou
+ * pontos digitados não contam ("1:30" → "0:01:30", o mesmo que já valia). Com letra ("1h30", "45min"), o
+ * texto fica como foi escrito (sem os zeros e os dois pontos que a máscara tinha posto) e vira horário ao sair
+ * da caixa. Sem número nenhum, fica vazia. null: passou de 6 números (a tecla não entra).
+ */
+export function maskClock(text: string): string | null {
+  if (/[a-z]/i.test(text)) return text.replace(/:/g, '').replace(/^0+(?=\d)/, '');
+  const typed = text.replace(/\D/g, '');
+  if (!typed) return '';
+  // Só zeros ("0", ou apagando até o fim) é o começo do vídeo: 0:00:00, como um cronômetro parado.
+  const digits = typed.replace(/^0+/, '');
+  if (digits.length > CLOCK_DIGITS) return null;
+  const d = digits.padStart(5, '0');
+  return `${d.slice(0, -4)}:${d.slice(-4, -2)}:${d.slice(-2)}`;
+}
+
+/**
+ * Onde fica o cursor em `masked` para continuar com `digitsAfter` números à direita dele (a máscara cresce
+ * pela esquerda, então quem conta é o que está à direita do cursor).
+ */
+export function caretForDigits(masked: string, digitsAfter: number): number {
+  let n = 0;
+  for (let i = masked.length; i > 0; i--) {
+    if (n >= digitsAfter) return i;
+    if (/\d/.test(masked[i - 1])) n++;
+  }
+  return 0;
+}
 
 /**
  * O pedaço escolhido na tela. `section` null = o vídeo inteiro (do começo ao fim não é pedaço). O erro já

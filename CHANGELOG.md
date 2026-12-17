@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Só um pedaço: os dois pontos do horário entram sozinhos.** Nas caixas **Do** e **até**, digite só os números: eles entram pela direita, como num cronômetro, e a caixa já mostra horas:minutos:segundos enquanto você digita (1 → 0:00:01, 13000 → 1:30:00, 100000 → 10:00:00). Clicar na caixa seleciona tudo, para digitar por cima do que já estava escrito; apagar tira o último número. 1h30, 45min e 1:30 continuam valendo, e minutos ou segundos acima de 59 viram a hora certa ao sair da caixa (0:90:00 → 1:30:00).
 - **Baixar vídeos longos (ex.: 11 h) sem perder o download no fim.** O vídeo e o áudio do YouTube vêm separados e o Diretor junta os dois no fim: para isso o disco precisa ter livre o dobro do tamanho do vídeo. Quando o espaço acabava nessa hora, aparecia só “Não consegui baixar” (sem dizer por quê) e tudo o que já tinha sido baixado era apagado. Agora:
   - **Antes de começar**, o Diretor confere o espaço e, se não couber, para na hora dizendo quanto precisa (“precisa de uns 41 GB livres e só há 25 GB”).
   - **Se o disco encher no meio ou no fim**, a mensagem diz isso e quanto liberar, e **o que já foi baixado fica guardado**: “Tentar de novo” continua de onde parou, sem baixar tudo de novo (escolhendo outra qualidade, ou tirando o vídeo da lista, os pedaços guardados são apagados).
