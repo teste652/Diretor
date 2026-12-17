@@ -1,4 +1,4 @@
-import { useRef, type PointerEvent } from 'react';
+import { useRef, type MouseEvent, type PointerEvent } from 'react';
 import { seamSelection, session } from './store';
 import { createEdgeScroller } from './edgeScroll';
 import './timeline-pointer.css';
@@ -24,8 +24,21 @@ const rectangle = (a: Point, b: Point) => ({
   bottom: Math.max(a.y, b.y),
 });
 
-export function useTimelinePointer(seek: (clientX: number) => void) {
+/**
+ * `seek`: um clique no vazio leva a agulha para lá. `emptyDouble`: dois cliques no vazio de uma faixa (os dois apertos
+ * no vazio da mesma faixa, sem arrastar), com a faixa (o elemento .lane) debaixo deles.
+ */
+/** A faixa (.lane) de um aperto no vazio dela: na própria faixa ou no buraco vermelho, que é só um aviso por cima dela. */
+function emptyLane(target: EventTarget | null): Element | null {
+  if (!(target instanceof Element)) return null;
+  if (target.matches('.lane')) return target;
+  return target.matches('.gap-mark') ? target.closest('.lane') : null;
+}
+
+export function useTimelinePointer(seek: (clientX: number) => void, emptyDouble?: (clientX: number, clientY: number, lane: HTMLElement) => void) {
   const inner = useRef<HTMLDivElement>(null);
+  /** A faixa vazia dos dois últimos apertos (null: o aperto foi num clipe ou noutra coisa) e se o último foi só um clique. */
+  const downs = useRef<{ prev: Element | null; last: Element | null; click: boolean }>({ prev: null, last: null, click: false });
   const guide = useRef<HTMLDivElement>(null);
   const marquee = useRef<HTMLDivElement>(null);
   const gesture = useRef<Marquee | null>(null);
@@ -76,7 +89,7 @@ export function useTimelinePointer(seek: (clientX: number) => void) {
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (!e.isPrimary || e.button !== 0 || !(e.target instanceof Element)) return;
     // Começa no vazio da faixa (a onda do áudio original é só uma representação do vídeo).
-    if (!e.target.matches('.lane') && !e.target.closest('.clip.audio')) return;
+    if (!emptyLane(e.target) && !e.target.closest('.clip.audio')) return;
     gesture.current = {
       pointerId: e.pointerId,
       origin: contentPoint(e.currentTarget, e.clientX, e.clientY),
@@ -112,6 +125,7 @@ export function useTimelinePointer(seek: (clientX: number) => void) {
     const start = gesture.current;
     if (start?.pointerId !== e.pointerId) return;
     cancelMarquee(e);
+    downs.current.click = !start.moved;
     if (!start.moved) {
       if (!start.additive) {
         session.setSelection({ clipIds: [] });
@@ -144,7 +158,20 @@ export function useTimelinePointer(seek: (clientX: number) => void) {
     hoverLane: () => mouseLane.current,
     gridProps: {
       ref: inner,
-      onPointerDownCapture: hideGuide,
+      onPointerDownCapture: (e: PointerEvent<HTMLDivElement>) => {
+        hideGuide();
+        // Anota onde foi cada aperto (antes de um clipe parar o evento): os dois cliques só fecham o vazio quando os dois
+        // apertos foram no vazio da mesma faixa.
+        const d = downs.current;
+        d.prev = d.last;
+        d.last = e.isPrimary && e.button === 0 ? emptyLane(e.target) : null;
+        d.click = false;
+      },
+      onDoubleClick: (e: MouseEvent<HTMLDivElement>) => {
+        const d = downs.current;
+        if (!emptyDouble || !d.click || !d.last || d.prev !== d.last || !(d.last instanceof HTMLElement)) return;
+        emptyDouble(e.clientX, e.clientY, d.last);
+      },
       onPointerDown,
       onPointerMove,
       onPointerUp,

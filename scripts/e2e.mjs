@@ -7047,6 +7047,104 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   });
 }
 
+// ---------- Dois cliques num espaço vazio: o de depois volta e gruda no de antes ----------
+{
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.playback.seek(0);
+  });
+  await ev((f) => window.__diretor.importPaths([f]), src);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  const gVid = await ev(() => window.__diretor.session.project.clips[0].id);
+  // O som separado em três pedaços, com o do meio apagado (vazio de 2 a 4 s); dois títulos com um vazio de 1,5 a 3,5 s.
+  await ev(
+    (id) =>
+      window.__diretor.session.dispatch(
+        [
+          { op: 'detachAudio', clipId: id, newId: 'gap-a1' },
+          { op: 'splitClip', clipId: 'gap-a1', at: 2, newId: 'gap-a2' },
+          { op: 'splitClip', clipId: 'gap-a2', at: 4, newId: 'gap-a3' },
+          { op: 'removeClip', clipId: 'gap-a2' },
+          { op: 'addClip', clip: { kind: 'title', id: 'gap-t1', text: 'A', start: 0, duration: 1.5 } },
+          { op: 'addClip', clip: { kind: 'title', id: 'gap-t2', text: 'B', start: 3.5, duration: 1 } },
+        ],
+        'Preparar',
+      ),
+    gVid,
+  );
+  await page.waitForSelector('[data-clip="gap-a3"]');
+  /** Um ponto no meio do vazio entre dois clipes (na altura deles), com a faixa à vista; e se ali é mesmo o vazio da faixa. */
+  const gapPoint = (a, b) =>
+    ev(
+      ([a, b]) => {
+        const ea = document.querySelector(`[data-clip="${a}"]`);
+        ea.closest('[data-lane]').scrollIntoView({ block: 'nearest' });
+        const ra = ea.getBoundingClientRect();
+        const rb = document.querySelector(`[data-clip="${b}"]`).getBoundingClientRect();
+        const x = (ra.right + rb.left) / 2;
+        const y = ra.top + ra.height / 2;
+        return { x, y, empty: !!document.elementFromPoint(x, y)?.matches('.lane') };
+      },
+      [a, b],
+    );
+  const startOf = (id) => ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id)?.start, id);
+  const agulha = () => ev(() => window.__diretor.playback.get().time);
+
+  // Um clique só leva a agulha (o vazio fica).
+  let g = await gapPoint('gap-a1', 'gap-a3');
+  await page.mouse.click(g.x, g.y);
+  await page.waitForTimeout(80);
+  const oneClick = { start: await startOf('gap-a3'), t: await agulha() };
+  check('um clique no vazio da faixa só leva a agulha', g.empty && oneClick.start === 4 && oneClick.t > 2 && oneClick.t < 4, JSON.stringify({ g, oneClick }));
+
+  // Dois cliques: o pedaço de depois do áudio separado volta e gruda; o vídeo não mexe; a agulha vai para a emenda.
+  await page.mouse.dblclick(g.x, g.y);
+  await page.waitForTimeout(120);
+  const voice = await ev(() => {
+    const p = window.__diretor.session.project;
+    const v = p.clips.find((c) => c.kind === 'video');
+    return { a3: p.clips.find((c) => c.id === 'gap-a3')?.start, vStart: v?.start, vDur: v?.duration, t: window.__diretor.playback.get().time };
+  });
+  await shot('dois-cliques-no-vazio-audio');
+  check(
+    'dois cliques no vazio da faixa Áudio: o pedaço de depois gruda no de antes, o vídeo fica',
+    Math.abs(voice.a3 - 2) < 0.002 && voice.vStart === 0 && Math.abs(voice.vDur - 6) < 0.002 && Math.abs(voice.t - 2) < 0.05,
+    JSON.stringify(voice),
+  );
+  await ev(() => window.__diretor.session.undo());
+  const undone = await startOf('gap-a3');
+
+  // Nos títulos: o B gruda no A. Dois cliques depois do último não fazem nada (só avisam).
+  g = await gapPoint('gap-t1', 'gap-t2');
+  await page.mouse.dblclick(g.x, g.y);
+  await page.waitForTimeout(120);
+  const t2 = await startOf('gap-t2');
+  const after = await ev(() => {
+    const r = document.querySelector('[data-clip="gap-t2"]').getBoundingClientRect();
+    return { x: r.right + 40, y: r.top + r.height / 2 };
+  });
+  const emptyAfter = await ev(({ x, y }) => !!document.elementFromPoint(x, y)?.matches('.lane'), after);
+  await page.mouse.dblclick(after.x, after.y);
+  await page.waitForTimeout(120);
+  const lastOne = { t2: await startOf('gap-t2'), toast: await ev(() => document.querySelector('.toast')?.textContent ?? '') };
+  check(
+    'dois cliques no vazio dos títulos: o de depois gruda; depois do último, nada anda',
+    undone === 4 && g.empty && Math.abs(t2 - 1.5) < 0.002 && emptyAfter && Math.abs(lastOne.t2 - 1.5) < 0.002 && /Dois cliques/.test(lastOne.toast),
+    JSON.stringify({ undone, g, t2, emptyAfter, lastOne }),
+  );
+  await ev(() => {
+    const body = document.querySelector('.tl-body');
+    if (body) body.scrollTop = 0;
+  });
+}
+
 // ---------- Revisão de usabilidade: menu do botão direito, buracos, legenda dividida, transição em todas, fades, ímã ----------
 {
   await ev(() => {
@@ -7093,14 +7191,22 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   await ev(() => window.__diretor.session.undo());
   await ev(() => window.__diretor.session.undo());
 
-  // Buraco na faixa Vídeo: aparece em vermelho e um clique fecha (o resto anda para trás).
+  // Buraco na faixa Vídeo: aparece em vermelho; um clique só leva a agulha e dois cliques fecham (o resto anda para trás).
   await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { start: 4.5 } }], 'Mover'), seams[2]);
   const gapShown = await page.waitForSelector('[data-testid=gap-mark]', { timeout: 3_000 }).then(() => true).catch(() => false);
   await page.click('[data-testid=gap-mark]');
   await page.waitForTimeout(80);
+  const oneClickGap = await ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id)?.start, seams[2]);
+  await page.dblclick('[data-testid=gap-mark]');
+  await page.waitForTimeout(120);
   const afterGap = await ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id)?.start, seams[2]);
   const gapGone = await ev(() => !document.querySelector('[data-testid=gap-mark]'));
-  check('buraco na faixa Vídeo aparece e um clique fecha', gapShown && Math.abs(afterGap - 4) < 0.002 && gapGone, JSON.stringify({ gapShown, afterGap, gapGone }));
+  const gapAt = await ev(() => window.__diretor.playback.get().time);
+  check(
+    'buraco na faixa Vídeo aparece; um clique não fecha e dois cliques fecham (a agulha vai para a emenda)',
+    gapShown && oneClickGap === 4.5 && Math.abs(afterGap - 4) < 0.002 && gapGone && Math.abs(gapAt - 4) < 0.05,
+    JSON.stringify({ gapShown, oneClickGap, afterGap, gapGone, gapAt }),
+  );
 
   // Som entrando arrastando a bolinha do clipe escolhido. A régua não fica presa no alto da linha do tempo: volta a
   // rolagem para o começo (as faixas de efeitos que aparecem e somem com as galerias deixam a linha do tempo rolada).
