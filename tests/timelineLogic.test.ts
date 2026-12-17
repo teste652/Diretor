@@ -33,6 +33,8 @@ import {
   magnetEdges,
   magnetMove,
   videoGaps,
+  laneGapAt,
+  closeGapOps,
 } from '../src/renderer/timelineLogic';
 import { base, clip, run, videos } from './fixtures';
 
@@ -450,5 +452,99 @@ describe('mover vários clipes juntos', () => {
   });
   it('com Alt (sem ímã) o grupo anda livre', () => {
     expect(groupMoveDelta({ clips }, new Set(['a', 'b']), 2.95, 0, 0.1, true)).toBe(2.95);
+  });
+});
+
+describe('dois cliques no espaço vazio de uma faixa', () => {
+  const at = (p: Project, id: string) => findClip(p, id)?.start;
+  const lane = (p: Project, kind: string) => p.clips.filter((c) => c.trackId === p.tracks.find((t) => t.kind === kind)?.id);
+  /** Fecha o vão de `kind` em `t` e devolve o projeto depois. */
+  const close = (p: Project, kind: string, t: number, row?: number) => {
+    const r = closeGapOps(p, lane(p, kind), t, row);
+    if (!r || 'error' in r) throw new Error(`não fechou: ${JSON.stringify(r)}`);
+    return applyOps(p, r.ops).project;
+  };
+  /** v1 [0, 4) e v2 [6, 9) na linha de baixo, legenda c1 [6,5; 7,5), título t1 [3; 5), música [0, 12). */
+  const story = (extra: Op[] = []) =>
+    applyOps(createProject(), [
+      { op: 'addMedia', media: { id: 'm1', path: '/v/a.mp4', name: 'a.mp4', duration: 20, width: 64, height: 64, hasAudio: true } },
+      { op: 'addMedia', media: { id: 'mu', path: '/m/mu.mp3', name: 'mu.mp3', duration: 30, width: 0, height: 0, hasAudio: true } },
+      { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', start: 0, duration: 4 } },
+      { op: 'addClip', clip: { kind: 'video', id: 'v2', mediaId: 'm1', start: 6, in: 6, duration: 3 } },
+      { op: 'addClip', clip: { kind: 'caption', id: 'c1', text: 'oi', start: 6.5, duration: 1 } },
+      { op: 'addClip', clip: { kind: 'audio', id: 'mus', mediaId: 'mu', start: 0, duration: 12 } },
+      ...extra,
+    ]).project;
+
+  it('o vão é do fim do clipe de antes ao começo do de depois; em cima de um clipe, no começo ou no fim, não há', () => {
+    const clips = [{ start: 0, duration: 2 }, { start: 1, duration: 3 }, { start: 6, duration: 1 }, { start: 9, duration: 1 }];
+    expect(laneGapAt(clips, 5, 30)).toEqual([4, 6]);
+    expect(laneGapAt(clips, 4, 30)).toEqual([4, 6]);
+    expect(laneGapAt(clips, 8, 30)).toEqual([7, 9]);
+    expect(laneGapAt(clips, 3, 30)).toBeNull(); // em cima de um clipe
+    expect(laneGapAt(clips, 11, 30)).toBeNull(); // depois do último
+    expect(laneGapAt([{ start: 2, duration: 1 }], 1, 30)).toBeNull(); // antes do primeiro
+    expect(laneGapAt([{ start: 0, duration: 1 }, { start: 1.01, duration: 1 }], 1.005, 30)).toBeNull(); // menos de meio quadro
+  });
+
+  it('na linha de baixo do Vídeo, fecha como o buraco vermelho: o resto vem junto, a música fica', () => {
+    const p = story();
+    const r = closeGapOps(p, lane(p, 'video'), 5, 0);
+    expect(r).toMatchObject({ ops: [{ op: 'removeRanges', ranges: [[4, 6]], keepVoice: true }], gap: [4, 6] });
+    const q = close(p, 'video', 5, 0);
+    expect([at(q, 'v2'), at(q, 'c1'), at(q, 'mus')]).toEqual([4, 4.5, 0]);
+  });
+
+  it('com um vídeo de cima passando pelo vão, nada é cortado: o de depois vem e o de cima fica', () => {
+    const p = story([{ op: 'addClip', clip: { kind: 'video', id: 'o1', mediaId: 'm1', start: 4.5, duration: 1, row: 1 } }]);
+    const q = close(p, 'video', 5, 0);
+    expect([at(q, 'v2'), at(q, 'c1'), at(q, 'o1'), at(q, 'mus')]).toEqual([4, 4.5, 4.5, 0]);
+    expect(findClip(q, 'o1')?.duration).toBe(1);
+  });
+
+  it('não fecha se um vídeo de cima cairia em cima de outro na mesma linha', () => {
+    const p = story([
+      { op: 'addClip', clip: { kind: 'video', id: 'o1', mediaId: 'm1', start: 5, duration: 2, row: 1 } },
+      { op: 'addClip', clip: { kind: 'video', id: 'o2', mediaId: 'm1', start: 8, duration: 1, row: 1 } },
+    ]);
+    expect(closeGapOps(p, lane(p, 'video'), 4.5, 0)).toMatchObject({ error: expect.stringMatching(/em cima de outro/) });
+  });
+
+  it('numa linha de cima do Vídeo, só os vídeos daquela linha andam', () => {
+    const p = story([
+      { op: 'addClip', clip: { kind: 'video', id: 'o1', mediaId: 'm1', start: 1, duration: 1, row: 1 } },
+      { op: 'addClip', clip: { kind: 'video', id: 'o2', mediaId: 'm1', start: 3, duration: 2, row: 1 } },
+    ]);
+    const q = close(p, 'video', 2.5, 1);
+    expect([at(q, 'o2'), at(q, 'v2'), at(q, 'c1')]).toEqual([2, 6, 6.5]);
+    expect(closeGapOps(p, lane(p, 'video'), 0.5, 1)).toBeNull(); // antes do primeiro da linha
+  });
+
+  it('na faixa Áudio, só os pedaços do áudio separado andam; o vídeo fica', () => {
+    const p = run(videos([['v1', 0, 10, 0]]), [
+      { op: 'detachAudio', clipId: 'v1', newId: 'a1' },
+      { op: 'splitClip', clipId: 'a1', at: 3, newId: 'a2' },
+      { op: 'splitClip', clipId: 'a2', at: 6, newId: 'a3' },
+      { op: 'removeClip', clipId: 'a2' },
+    ]);
+    const q = close(p, 'voice', 4, undefined);
+    expect([at(q, 'a1'), at(q, 'a3'), at(q, 'v1')]).toEqual([0, 3, 0]);
+    expect(findClip(q, 'v1')?.duration).toBe(10);
+  });
+
+  it('nos textos, o de depois gruda e os seguintes andam o mesmo tanto (os outros vãos ficam)', () => {
+    const p = applyOps(createProject(), [
+      { op: 'addClip', clip: { kind: 'title', id: 't1', text: 'A', start: 0, duration: 2 } },
+      { op: 'addClip', clip: { kind: 'title', id: 't2', text: 'B', start: 5, duration: 1 } },
+      { op: 'addClip', clip: { kind: 'title', id: 't3', text: 'C', start: 8, duration: 1 } },
+    ]).project;
+    const q = close(p, 'text', 3);
+    expect([at(q, 't1'), at(q, 't2'), at(q, 't3')]).toEqual([0, 2, 5]);
+  });
+
+  it('na faixa Música, a música de depois gruda na de antes', () => {
+    const p = story([{ op: 'addClip', clip: { kind: 'audio', id: 'mus2', mediaId: 'mu', start: 15, duration: 5 } }]);
+    const q = close(p, 'audio', 13);
+    expect([at(q, 'mus'), at(q, 'mus2'), at(q, 'v2')]).toEqual([0, 12, 6]);
   });
 });

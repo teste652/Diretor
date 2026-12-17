@@ -3,9 +3,9 @@
 // régua, os limites e a âncora do zoom e as teclas. Sem DOM e sem o store, para
 // os testes.
 
-import { type Clip, type Project, type VideoClip, isVoiceAudio, videoRow } from '../core/model';
+import { type Clip, type Project, type VideoClip, isMusicClip, isVoiceAudio, videoRow } from '../core/model';
 import type { Op } from '../core/operations';
-import { MAX_RANGES, normalizeRanges, type TimeRange } from '../core/ripple';
+import { MAX_RANGES, normalizeRanges, type TimeRange, tagShiftOps } from '../core/ripple';
 import { EPS, MIN_DURATION, SAME_T, round } from '../core/time';
 
 /** Marcas I e O da régua (s): o trecho que "Apagar trecho" tira. */
@@ -437,4 +437,58 @@ export function videoGaps(p: { clips: readonly { kind: string; trackId: string; 
     end = Math.max(end, v.start + v.duration);
   }
   return out;
+}
+
+/**
+ * O espaço vazio de uma faixa no instante `t` (dois cliques nele): do fim do clipe de antes ao começo do de depois.
+ * null quando algum clipe passa por `t`, quando falta o de antes ou o de depois (o vazio do começo e o do fim não
+ * contam: a legenda que começa junto com a fala não é puxada para o zero) ou quando o vão é menor que meio quadro.
+ */
+export function laneGapAt(clips: readonly { start: number; duration: number }[], t: number, fps: number): TimeRange | null {
+  let a = -Infinity;
+  let b = Infinity;
+  for (const c of clips) {
+    const e = round(c.start + c.duration);
+    if (c.start < t - EPS && e > t + EPS) return null;
+    if (e <= t + EPS) a = Math.max(a, e);
+    else b = Math.min(b, c.start);
+  }
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b - a <= 0.5 / Math.max(1, fps)) return null;
+  return [round(a), round(b)];
+}
+
+/** O que os dois cliques no vazio fazem: as operações e o vão fechado, ou o aviso de por que não deu. */
+export type CloseGap = { ops: Op[]; gap: TimeRange } | { error: string };
+
+/**
+ * Fechar o espaço vazio de uma faixa com dois cliques nele: o que vem depois anda para trás e gruda no de antes.
+ * `lane` são os clipes da faixa como aparecem nela (a Gráficos e a Fundo dividem a faixa do projeto); na faixa Vídeo,
+ * `row` é a linha do clique.
+ * - Linha de baixo da faixa Vídeo: é o buraco preto, e fecha como o buraco vermelho (removeRanges com keepVoice): tudo
+ *   o que vem depois anda junto (legendas, títulos, imagens), menos a Música e o áudio separado, que ficam no lugar.
+ *   Com um vídeo de uma linha de cima passando pelo vão, nada é cortado: o que começa depois do vão anda para trás e o
+ *   que está no vão fica; se um vídeo cairia em cima de outro na mesma linha, não fecha (aviso).
+ * - Outras faixas e as linhas de cima da Vídeo: só os clipes daquela faixa (ou linha) que vêm depois andam.
+ * null quando não há vão entre dois clipes em `t`.
+ */
+export function closeGapOps(p: Project, lane: readonly Clip[], t: number, row?: number): CloseGap | null {
+  const own = row === undefined ? lane : lane.filter((c) => c.kind === 'video' && videoRow(c) === row);
+  const gap = laneGapAt(own, t, p.settings.fps);
+  if (!gap) return null;
+  const [a, b] = gap;
+  const d = round(b - a);
+  if (row !== 0) {
+    const clipIds = own.filter((c) => c.start >= b - SAME_T).map((c) => c.id);
+    return { ops: [{ op: 'shiftClips', clipIds, delta: -d }], gap };
+  }
+  const passes = (c: Clip) => c.start < b - EPS && c.start + c.duration > a + EPS;
+  const vids = p.clips.filter((c) => c.kind === 'video');
+  if (!vids.some(passes)) return { ops: [{ op: 'removeRanges', ranges: [gap], keepVoice: true }], gap };
+  const moving = p.clips.filter((c) => c.start >= b - SAME_T && !isMusicClip(p, c) && !isVoiceAudio(p, c));
+  const ids = new Set(moving.map((c) => c.id));
+  const hits = (x: Clip, s: number, y: Clip) => videoRow(x) === videoRow(y) && s < y.start + y.duration - SAME_T && s + x.duration > y.start + SAME_T;
+  const stays = vids.filter((c) => !ids.has(c.id));
+  if (moving.some((c) => c.kind === 'video' && stays.some((y) => hits(c, c.start - d, y))))
+    return { error: 'Não deu para fechar: um vídeo de uma linha de cima ficaria em cima de outro. Mova ele antes.' };
+  return { ops: [{ op: 'shiftClips', clipIds: [...ids], delta: -d }, ...tagShiftOps(p, b, -d)], gap };
 }

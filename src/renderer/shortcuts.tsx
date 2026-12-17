@@ -50,6 +50,11 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       { keys: ['Esc'], label: 'Soltar' },
       { keys: ['Botão direito'], label: 'Ações do clipe', tip: 'Copiar, colar efeitos, cortar, congelar, apagar... com o atalho de cada uma.' },
       { keys: ['Alt+arrastar'], label: 'Mover sem ímã', tip: 'Sem o Alt, o clipe encaixa em outro clipe, na agulha ou no zero.' },
+      {
+        keys: ['Dois cliques'],
+        label: 'Fechar espaço vazio',
+        tip: 'Num espaço vazio entre dois clipes, o de depois (e os seguintes da mesma faixa) volta e gruda no de antes. Na linha de baixo da faixa Vídeo, as legendas e os títulos vêm junto; a música e o áudio separado ficam no lugar.',
+      },
     ],
   },
   {
