@@ -3,7 +3,7 @@
 // régua, os limites e a âncora do zoom e as teclas. Sem DOM e sem o store, para
 // os testes.
 
-import { type Clip, type Project, type VideoClip, isVoiceAudio } from '../core/model';
+import { type Clip, type Project, type VideoClip } from '../core/model';
 import { type Op, clampTrimDelta } from '../core/operations';
 import { MAX_RANGES, normalizeRanges, type TimeRange } from '../core/ripple';
 import { EPS, MIN_DURATION, round } from '../core/time';
