@@ -87,6 +87,21 @@ type DragState = (
   | { kind: 'tag'; tagId: string; at0: number; max: number; x0: number; dt: number; moved: boolean }
 ) & { pointerId: number };
 
+/**
+ * Até onde (s) chega o que está sendo arrastado para a direita: o fim do grupo que anda ou o novo fim do clipe puxado
+ * pela ponta direita. Passando do fim do vídeo, a linha do tempo cresce junto (timelineWidth) e continua rolando.
+ */
+function dragReach(p: Project, d: DragState | null): number {
+  if (!d || (d.kind !== 'move' && d.kind !== 'trimR') || !d.moved) return 0;
+  if (d.kind === 'trimR') {
+    const c = p.clips.find((x) => x.id === d.clipId);
+    return c ? c.start + c.duration + clampTrimDelta(p, c, 'end', d.dt) : 0;
+  }
+  let end = 0;
+  for (const c of p.clips) if (d.group.includes(c.id)) end = Math.max(end, Math.max(0, c.start + d.dt) + c.duration);
+  return end;
+}
+
 /** O quadro de uma etiqueta enquanto é arrastada. */
 const tagDragAt = (d: Extract<DragState, { kind: 'tag' }>): number => Math.min(d.max, Math.max(0, d.at0 + d.dt));
 
@@ -400,7 +415,7 @@ export function Timeline() {
   /** Rolagem e largura da área da linha do tempo (px): só o que está perto dela é desenhado. */
   const [area, setArea] = useState({ left: 0, width: 0 });
   const total = Math.max(projectDuration(view), 5);
-  const width = timelineWidth(total, pps, area.width);
+  const width = timelineWidth(total, pps, area.width, dragReach(view, drag));
   const zb = zoomBounds(total, area.width);
   const draft = s.draftInfo;
   const coverage = useCoverage(view);
@@ -744,10 +759,13 @@ export function Timeline() {
   );
   /** A imagem ou a forma está (ou, no arrasto, vai ficar) atrás do vídeo: aparece na faixa Fundo. */
   const behindOf = (c: Clip) => (c.kind === 'image' || c.kind === 'shape') && (movePlan?.get(c.id)?.behind ?? c.behind === true);
-  const geom = (c: Clip) => {
-    const start = moved && moving.has(c.id) ? Math.max(0, c.start + moved.dt) : c.start;
-    return { left: start * pps, width: Math.max(4, c.duration * pps) };
-  };
+  const movedStart = (c: Clip) => (moved && moving.has(c.id) ? Math.max(0, c.start + moved.dt) : c.start);
+  const geom = (c: Clip) => ({ left: movedStart(c) * pps, width: Math.max(4, c.duration * pps) });
+  /**
+   * Só o que cai na janela desenhada. O que está sendo movido conta pelo lugar para onde vai: segurando na borda, a
+   * linha do tempo rola para longe de onde ele estava e ele continua debaixo do ponteiro (antes ele sumia).
+   */
+  const inWindow = (list: Clip[]) => (moved ? list.filter((c) => movedStart(c) < t1 && movedStart(c) + c.duration > t0) : visibleClips(list, t0, t1));
 
   // Callbacks estáveis para os blocos (React.memo): leem a view atual pela ref.
   const viewRef = useRef(view);
@@ -1118,7 +1136,7 @@ export function Timeline() {
             </div>
             {LANES.map((l) => {
               const tr = trackOf(l.kind);
-              const clips = visibleClips(laneClips.get(l.label) ?? [], t0, t1);
+              const clips = inWindow(laneClips.get(l.label) ?? []);
               return (
                 <div
                   className={`lane${selectedLanes.has(l.label) ? ' has-selection' : ''}`}
@@ -1770,7 +1788,14 @@ const fxSecs = (v: number) => `${(Math.round(v * 10) / 10).toFixed(1).replace('.
  */
 function InnerFx({ clip: c, kind, pps, inset, selected }: { clip: Clip; kind: FxKind; pps: number; inset: number; selected: boolean }) {
   const [live, setLive] = useState<[number, number] | null>(null);
+  /** `x0`: onde o ponteiro apertou, no conteúdo da linha do tempo (soma a rolagem: o arrasto continua certo quando ela rola). */
   const drag = useRef<{ part: 'move' | 'l' | 'r'; x0: number; a0: number; b0: number; moved: boolean } | null>(null);
+  // Segurando perto da borda, a linha do tempo rola sozinha (só até aparecer a ponta do clipe) e o trecho anda junto.
+  const scroller = useRef<HTMLElement | null>(null);
+  const lastX = useRef(0);
+  const latest = useRef({ follow: (_clientX: number) => {}, range: (): readonly [number, number] | null => null });
+  const edgeScroll = useRef(createEdgeScroller(() => scroller.current, () => latest.current.follow(lastX.current), () => latest.current.range())).current;
+  useEffect(() => () => edgeScroll.stop(), [edgeScroll]);
   const fx = kind === 'video' ? (canHaveVideoFx(c) ? c.videoFx : undefined) : isMediaClip(c) ? c.soundFx : undefined;
   if (!fx) return null;
   const dur = c.duration;
@@ -1784,15 +1809,17 @@ function InnerFx({ clip: c, kind, pps, inset, selected }: { clip: Clip; kind: Fx
     if (e.button !== 0 || !e.isPrimary) return;
     session.setSelection({ clipIds: [c.id] });
     if (session.view.tracks.find((tr) => tr.id === c.trackId)?.locked) return void showToast('A faixa está travada.');
-    drag.current = { part, x0: e.clientX, a0: span[0], b0: span[1], moved: false };
+    scroller.current = (e.currentTarget as Element).closest<HTMLElement>('.tl-scroll');
+    drag.current = { part, x0: e.clientX + (scroller.current?.scrollLeft ?? 0), a0: span[0], b0: span[1], moved: false };
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
   };
-  const move = (e: React.PointerEvent) => {
+  const follow = (clientX: number) => {
     const d = drag.current;
     if (!d) return;
-    d.moved = pastClickSlop(d.moved, e.clientX - d.x0);
+    const x = clientX + (scroller.current?.scrollLeft ?? 0);
+    d.moved = pastClickSlop(d.moved, x - d.x0);
     if (!d.moved) return;
-    const dt = (e.clientX - d.x0) / pps;
+    const dt = (x - d.x0) / pps;
     const len = d.b0 - d.a0;
     if (d.part === 'move') {
       const na = snapIn(Math.min(dur - len, Math.max(0, d.a0 + dt)));
@@ -1800,7 +1827,18 @@ function InnerFx({ clip: c, kind, pps, inset, selected }: { clip: Clip; kind: Fx
     } else if (d.part === 'l') setLive([snapIn(Math.min(d.b0 - FX_SPAN_MIN, Math.max(0, d.a0 + dt))), d.b0]);
     else setLive([d.a0, snapIn(Math.max(d.a0 + FX_SPAN_MIN, Math.min(dur, d.b0 + dt)))]);
   };
+  // A rolagem para quando a ponta do clipe já aparece com folga (100 px): o trecho não passa dela mesmo.
+  const range = (): readonly [number, number] | null =>
+    scroller.current ? [c.start * pps - 100, (c.start + dur) * pps - scroller.current.clientWidth + 100] : null;
+  latest.current = { follow, range };
+  const move = (e: React.PointerEvent) => {
+    if (!drag.current) return;
+    lastX.current = e.clientX;
+    follow(e.clientX);
+    edgeScroll.update(e.clientX);
+  };
   const up = (e: React.PointerEvent) => {
+    edgeScroll.stop();
     const d = drag.current;
     drag.current = null;
     const v = live;

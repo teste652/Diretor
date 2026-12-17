@@ -136,8 +136,11 @@ export function tickStep(pps: number): number {
  * Afastado além do caber tudo (ou com a janela mais larga), as faixas e a régua continuam até a borda, sem um
  * pedaço escuro e vazio depois delas.
  */
-export function timelineWidth(total: number, pps: number, viewportPx: number): number {
-  return Math.max(total * pps + 200, viewportPx);
+export function timelineWidth(total: number, pps: number, viewportPx: number, reach = 0): number {
+  const base = Math.max(total * pps + 200, viewportPx);
+  // Arrastando além do fim do vídeo (`reach`: até onde o arrastado chega, em s), a linha do tempo cresce junto e sobra
+  // meia tela depois dele: segurando na borda da direita, ela continua rolando sozinha.
+  return reach > total ? Math.max(base, Math.round(reach * pps + Math.max(200, viewportPx / 2))) : base;
 }
 
 /** Traços da régua (s) a cada `step`, dentro da janela desenhada [t0, t1] e só até `end` (a borda do conteúdo). */

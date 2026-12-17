@@ -19,8 +19,10 @@ export function edgeScrollStep(x: number, left: number, right: number, zone = ED
 /**
  * Enquanto o arrasto dura, `update(clientX)` a cada movimento; a cada quadro em que a área rola,
  * `onScrolled()` é chamado para o arrasto se refazer com a rolagem nova. `stop()` ao soltar.
+ * `range`: até onde a rolagem pode ir neste arrasto ([mínimo, máximo] do scrollLeft), para não levar embora o que
+ * está sendo arrastado (o efeito de dentro de um clipe não passa das pontas dele).
  */
-export function createEdgeScroller(getEl: () => HTMLElement | null, onScrolled: () => void) {
+export function createEdgeScroller(getEl: () => HTMLElement | null, onScrolled: () => void, range?: () => readonly [number, number] | null) {
   let x: number | null = null;
   let frame = 0;
   const tick = () => {
@@ -31,7 +33,9 @@ export function createEdgeScroller(getEl: () => HTMLElement | null, onScrolled: 
     const step = edgeScrollStep(x, r.left, r.left + el.clientWidth);
     if (!step) return;
     const before = el.scrollLeft;
-    el.scrollLeft = before + step;
+    const lim = range?.();
+    const next = before + step;
+    el.scrollLeft = lim ? (step < 0 ? Math.max(Math.min(before, lim[0]), next) : Math.min(Math.max(before, lim[1]), next)) : next;
     if (el.scrollLeft === before) return; // chegou ao começo ou ao fim
     onScrolled();
     frame = requestAnimationFrame(tick);

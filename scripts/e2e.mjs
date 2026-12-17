@@ -8569,6 +8569,122 @@ dropIfOk(pedacos, pedOk);
   }, antes);
 }
 
+// ---------- Rolar sozinha na borda: segurando um clipe perto da borda, a linha do tempo corre para aquele lado ----------
+// O Bruno quer levar um som para o começo (ou para depois do fim) arrastando: chegando na borda da linha do tempo, ela
+// corre para o lado em que ele está indo, e o bloco segurado continua debaixo do ponteiro (antes ele sumia quando a
+// rolagem passava de onde ele estava; e na direita a linha do tempo parava logo depois do fim do vídeo).
+{
+  const antes = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath }));
+  const longMp4 = join(out, 'rolar video.mp4');
+  const somM4a = join(out, 'rolar som.m4a');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x1030e0:s=320x180:r=30:d=40', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', longMp4]);
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-c:a', 'aac', somM4a]);
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.settings = { width: 640, height: 360, fps: 30 };
+    d.session.load(p, null);
+    d.playback.seek(0);
+    d.pages.set('editar');
+  });
+  await ev((f) => window.__diretor.importPaths(f), [longMp4, somM4a]);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 2, null, { timeout: 10_000 });
+  const som = await ev(() => window.__diretor.session.project.clips.find((c) => c.kind === 'audio').id);
+  await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { start: 20 } }], 'Mover clipe'), som);
+  // 100 px por segundo: o vídeo de 40 s tem 4.000 px e o som (20 s) fica fora da tela, à direita.
+  await ev(() => {
+    const z = document.querySelector('[data-testid=zoom]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(z, String(Math.log2(100)));
+    z.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const frames = () => ev(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+  const state = () =>
+    ev((id) => {
+      const el = document.querySelector('.timeline .tl-scroll');
+      const r = el.getBoundingClientRect();
+      const b = document.querySelector(`.timeline [data-clip="${id}"]`);
+      const c = window.__diretor.session.project.clips.find((x) => x.id === id);
+      return { sl: Math.round(el.scrollLeft), sw: el.scrollWidth, left: r.left, right: r.left + el.clientWidth, start: c.start, floating: !!b?.hasAttribute('data-floating'), x: b ? Math.round(b.getBoundingClientRect().left) : null };
+    }, som);
+  // O som a uns 400 px da borda da esquerda, com a faixa Música à vista.
+  await ev(() => { document.querySelector('.timeline .tl-scroll').scrollLeft = 2000 - 400; });
+  await frames();
+  await page.locator(`.timeline [data-clip="${som}"]`).scrollIntoViewIfNeeded();
+  await frames();
+  const grab = async () => {
+    const b = await page.locator(`.timeline [data-clip="${som}"]`).boundingBox();
+    const y = b.y + b.height / 2;
+    await page.mouse.move(b.x + 20, y);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 40, y, { steps: 3 });
+    return y;
+  };
+  // Para a esquerda: segura perto da borda até ela chegar ao começo; o bloco continua no ponteiro.
+  const s0 = await state();
+  let y = await grab();
+  const px = s0.left + 16;
+  await page.mouse.move(px, y, { steps: 8 });
+  await page.waitForFunction(() => document.querySelector('.timeline .tl-scroll').scrollLeft < 1, null, { timeout: 10_000 }).catch(() => undefined);
+  await frames();
+  const holdL = await state();
+  await shot('rolar-na-borda-1-esquerda');
+  await page.mouse.up();
+  const afterL = await state();
+  check(
+    'segurando um clipe perto da borda da esquerda, a linha do tempo corre até o começo e o bloco continua debaixo do ponteiro',
+    s0.sl >= 1500 && holdL.sl === 0 && holdL.floating && Math.abs(holdL.x - (px - 20)) <= 15 && afterL.start === 0,
+    JSON.stringify({ s0, holdL, afterL, px }),
+  );
+  // Para a direita: passa do fim do vídeo (40 s) e a linha do tempo cresce junto, sem parar.
+  y = await grab();
+  const s1 = await state();
+  const pr = s1.right - 12;
+  await page.mouse.move(pr, y, { steps: 8 });
+  await page.waitForFunction(() => { const el = document.querySelector('.timeline .tl-scroll'); return el.scrollLeft + el.clientWidth > 4800; }, null, { timeout: 15_000 }).catch(() => undefined);
+  await frames();
+  const holdR = await state();
+  await shot('rolar-na-borda-2-direita-depois-do-fim');
+  await page.mouse.up();
+  const afterR = await state();
+  check(
+    'segurando um clipe na borda da direita, a linha do tempo continua correndo depois do fim do vídeo e o clipe vai até lá',
+    holdR.sl + (holdR.right - holdR.left) > 4800 && holdR.floating && Math.abs(holdR.x - (pr - 20)) <= 15 && afterR.start > 45,
+    JSON.stringify({ s1, holdR, afterR, pr }),
+  );
+  // Um efeito arrastado da galeria também: na altura da linha do tempo, segurando na borda da esquerda, ela volta até o
+  // começo e o efeito entra lá (na faixa Efeitos, por fora).
+  await page.click('[data-testid=add-effect]');
+  await page.waitForSelector('[data-testid=effect-gallery]');
+  // A galeria abre na última aba usada (no roteiro, a Atravessar, que não arrasta): escolhe a do VHS.
+  await page.click('[data-testid=fx-tab-vhs]');
+  const fxTile = page.locator('[data-testid=fx-vhs-gasta]');
+  const tb = await fxTile.boundingBox();
+  await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(tb.x + tb.width / 2 + 20, tb.y + tb.height / 2 + 20, { steps: 3 });
+  await page.locator('.timeline .lane[data-lane=effects]').scrollIntoViewIfNeeded().catch(() => undefined);
+  const fxLane = await page.locator('.timeline .lane[data-lane=effects]').boundingBox();
+  const s2 = await state();
+  await page.mouse.move(s2.left + 16, fxLane.y + fxLane.height / 2, { steps: 10 });
+  await page.waitForFunction(() => document.querySelector('.timeline .tl-scroll').scrollLeft < 1, null, { timeout: 10_000 }).catch(() => undefined);
+  await frames();
+  const fxHold = await state();
+  await page.mouse.up();
+  await page.waitForTimeout(250);
+  const fxBlock = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'effect').map((c) => c.start));
+  check(
+    'arrastando um efeito da galeria até a borda da esquerda da linha do tempo, ela volta até o começo e ele entra lá',
+    s2.sl > 2000 && fxHold.sl === 0 && fxBlock.length === 1 && fxBlock[0] < 0.5,
+    JSON.stringify({ s2: s2.sl, fxHold: fxHold.sl, fxBlock }),
+  );
+  await ev(({ project, path }) => {
+    window.__diretor.session.load(project, path);
+    window.__diretor.session.dirty = false;
+  }, antes);
+}
+
 // ---------- Etiquetas: setinha no quadro da agulha (M ou o botão), na régua ou presa no clipe, nome e cor, pedido citando ----------
 // O Bruno marca um quadro com uma setinha colorida e numerada (como os marcadores do CapCut), na linha do tempo inteira
 // ou num clipe, para citar nos pedidos à IA ("na etiqueta 2…").

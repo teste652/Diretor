@@ -129,6 +129,15 @@ describe('linha do tempo longa', () => {
     expect(ticks.at(-1)).toBe(10);
     expect(rulerTicks(1, 3.5, 6.2, end)).toEqual([4, 5, 6]);
   });
+  it('arrastando além do fim, a linha do tempo cresce junto (sobra meia tela depois do arrastado)', () => {
+    // Projeto de 60 s a 100 px/s, área de 1.200 px: 6.200 px. Um clipe arrastado até 70 s leva a 7.000 + 600.
+    expect(timelineWidth(60, 100, 1200, 70)).toBe(7600);
+    // Arrastando dentro do vídeo, nada muda (a barra de rolagem não pula).
+    expect(timelineWidth(60, 100, 1200, 59)).toBe(6200);
+    expect(timelineWidth(60, 100, 1200, 0)).toBe(6200);
+    // Mesmo com a área estreita, sobram pelo menos 200 px depois do arrastado.
+    expect(timelineWidth(60, 100, 300, 61)).toBe(6300);
+  });
   it('o zoom só se ajusta ao abrir um projeto ou ao ganhar o primeiro clipe', () => {
     expect(shouldFit(null, { loads: 0, empty: true })).toBe(true);
     expect(shouldFit({ loads: 0, empty: false }, { loads: 1, empty: false })).toBe(true);

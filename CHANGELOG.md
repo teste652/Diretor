@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **A linha do tempo corre para o lado que você está arrastando.** Segurando um clipe (ou a ponta dele) perto da borda da esquerda ou da direita da linha do tempo, ela rola sozinha para aquele lado, mais rápido quanto mais perto da borda, até você soltar:
+  - **O bloco segurado não some mais:** antes, quando a linha do tempo rolava para longe de onde ele estava, o bloco desaparecia do mouse; agora ele fica debaixo do ponteiro o caminho todo (dá para levar um som do fim até o começo de uma vez).
+  - **Para a direita ela não para mais no fim do vídeo:** ela cresce junto e continua correndo, para levar um clipe para depois do fim.
+  - **Vale também** para o efeito arrastado da galeria (na altura da linha do tempo) e para a barrinha do efeito dentro de um clipe comprido (ela rola até aparecer a ponta do clipe).
 - **Botão + no áudio e na música da Mídia.** O cartão de áudio (mp3, m4a, wav...) agora tem o **+**, como os vídeos e as imagens: ele põe o som na faixa **Música**, depois da última música (ou no começo). Depois do +, a linha do tempo rola até o clipe novo: a faixa Música é a última e, com a linha do tempo baixa, ficava escondida embaixo. Um clique duplo no + não põe duas cópias.
 - **A Mídia rola até o que acabou de entrar.** Ao adicionar um vídeo, imagem, áudio ou música (pelo **Adicionar mídia**, arrastando para a janela, baixando ou pela IA), a lista da Mídia desliza até o arquivo novo e ele brilha por um instante. Se um filtro (Vídeos, Áudios, Imagens) ou a busca escondiam o arquivo, a lista volta a mostrar tudo.
 - **“Adicionar mídia” põe o arquivo só na Mídia.** Antes, o vídeo ficava só na Mídia, mas a imagem e o som já entravam sozinhos na linha do tempo (e o + depois punha uma segunda cópia). Agora os três ficam só na Mídia e o **+** de cada um põe na linha do tempo. Arrastar arquivos para a janela, o **Importar música** da tela Áudio e os downloads continuam como antes.
