@@ -82,7 +82,7 @@ void main() {
  * canvas; o retângulo desenhado é a caixa (`u_rect`), e cada ponto lê o mesmo pixel nos dois.
  */
 const FX_CUT_FRAG = `
-precision mediump float;
+precision highp float;
 uniform sampler2D u_fx;
 uniform sampler2D u_layer;
 uniform vec4 u_rect;

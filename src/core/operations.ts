@@ -382,7 +382,7 @@ export const CAPTION_PRESETS: AnimationPreset[] = ['fadeIn', 'fadeOut'];
 export function presetsFor(c: Clip): AnimationPresetDef[] {
   if (c.kind === 'camera') return ANIMATION_PRESETS.filter((p) => p.needs === 'camera');
   // O efeito de vídeo não anda nem cresce: só a Força anima (pontos à mão).
-  if (c.kind === 'effect') return [];
+  if (c.kind === 'effect' || c.kind === 'sfx') return [];
   if (c.kind === 'caption') return ANIMATION_PRESETS.filter((p) => CAPTION_PRESETS.includes(p.name));
   return ANIMATION_PRESETS.filter((p) => !p.needs || (p.needs === '3d' && is3D(c)));
 }
@@ -1885,7 +1885,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (!c) break;
       const why = pastedClipError(p, o.from);
       if (why) push('invalid_param', why);
-      else if (c.kind === 'audio' || c.kind === 'camera' || c.kind === 'effect' || (o.from as Clip).kind === 'audio' || (o.from as Clip).kind === 'camera' || (o.from as Clip).kind === 'effect')
+      else if (['audio', 'camera', 'effect', 'sfx'].includes(c.kind) || ['audio', 'camera', 'effect', 'sfx'].includes((o.from as Clip).kind))
         push('invalid_param', 'Colar efeitos vale para vídeo, título, legenda, imagem e forma.');
       break;
     }

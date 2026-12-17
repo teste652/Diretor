@@ -1,6 +1,7 @@
 import { colorSummary } from '../core/color/grade';
 import { useDeferredValue, useEffect, useState } from 'react';
 import {
+  canHaveVideoFx,
   type Clip,
   clipLabel,
   findClip,
@@ -19,8 +20,10 @@ import {
   type PatternType,
   type Project,
   sameAspect,
+  type SfxClip,
   type TextStyle,
   type VideoClip,
+  type VideoFxClip,
 } from '../core/model';
 import { COVERED_WHOLE, coverageReport, noticeableCovered } from '../core/coverage';
 import { canDetachAudio, detachAudio, setVideosFront } from './editActions';
@@ -41,7 +44,7 @@ import { TextEffectsSection } from './TextEffects';
 import { normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedLabel, speedOf } from '../core/speed';
 import { tipOnce } from './tips';
 import { ClipVolumeSlider } from './ClipVolume';
-import { cameraOf, EFFECT_PRESETS, effectPreset, effectTypeLabel, isEffectDate, isEffectTime } from '../core/effects';
+import { cameraOf, EFFECT_PRESETS, effectName, effectPreset, effectTypeLabel, isEffectDate, isEffectTime } from '../core/effects';
 import { effectGallery } from './EffectGallery';
 import { fxSummary, soundFxGallery } from './soundFx';
 import { liveProps } from './liveProps';
@@ -260,6 +263,8 @@ export function Inspector() {
         </>
       )}
       {c.kind === 'effect' && <EffectSection clip={c} time={t} />}
+      {canHaveVideoFx(c) && <VideoFxField clip={c} />}
+      {c.kind === 'sfx' && <SfxBlockField clip={c} />}
       {(isLayer3DKind(c.kind) || c.kind === 'camera') && (
         <div className="field">
           <label title="Posição Z, giro, câmera e texto com volume ficam na tela Motion 3D (Shift+5)">3D</label>
@@ -445,11 +450,74 @@ function VideoOrder({ clip: c, project }: { clip: VideoClip; project: Project })
   );
 }
 
+/** "de 2,0 s a 4,0 s" (do começo do clipe), ou "" no clipe inteiro. */
+const spanText = (from: number | undefined, to: number | undefined) =>
+  from === undefined && to === undefined ? '' : ` · ${(from ?? 0).toFixed(1).replace('.', ',')} s a ${to === undefined ? 'fim' : `${to.toFixed(1).replace('.', ',')} s`}`;
+
+/**
+ * O efeito de vídeo de dentro do clipe (VHS, glitch...): só nele, o texto por cima fica limpo. O de agora (com o
+ * trecho), a força, o botão que abre a galeria "dentro do clipe" e o Tirar. O trecho se ajusta na barrinha do clipe.
+ */
+function VideoFxField({ clip: c }: { clip: VideoFxClip }) {
+  const fx = c.videoFx;
+  return (
+    <>
+      <div className="field sfx-field">
+        <label title="VHS, glitch, filme antigo... só dentro deste clipe: o texto por cima fica sem efeito. Para pegar tudo, ponha o efeito na faixa Efeitos (botão Efeitos).">Efeito no clipe</label>
+        <div className="row">
+          <span className="hint sum" data-testid="clip-videofx-summary">
+            {fx ? `${effectName(fx.preset)}${spanText(fx.from, fx.to)}` : 'nenhum'}
+          </span>
+          <button className="btn small" title="Abrir os efeitos para pôr só neste clipe" onClick={() => effectGallery.openFor(c.id)} data-testid="clip-videofx-open">
+            {fx ? 'Trocar' : 'Escolher'}
+          </button>
+          {fx && (
+            <button className="btn small" title="Tira o efeito de dentro do clipe" onClick={() => run([{ op: 'updateClip', clipId: c.id, set: { videoFx: null } }], 'Tirar efeito do clipe')} data-testid="clip-videofx-off">
+              Tirar
+            </button>
+          )}
+        </div>
+      </div>
+      {fx && (
+        <div className="field">
+          <label title="Quanto do efeito (100 = o modelo como foi feito)">Força do efeito</label>
+          <NumberField value={fx.amount} min={0} max={100} step={5} digits={0} onCommit={(v) => run([{ op: 'updateClip', clipId: c.id, set: { videoFx: { amount: Math.round(v) } } }], 'Força do efeito no clipe')} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Um bloco da faixa Efeitos de som (pega todos os sons do trecho): o efeito e o botão que abre a galeria. */
+function SfxBlockField({ clip: c }: { clip: SfxClip }) {
+  return (
+    <div className="field sfx-field">
+      <label title="Este bloco pega todos os sons que tocam no trecho dele (vídeos, Áudio e Música). Para um som só, ponha o efeito dentro dele (botão direito no som).">Efeito de som</label>
+      <div className="row">
+        <span className="hint sum" data-testid="clip-soundfx-summary">
+          {fxSummary(c.soundFx)}
+        </span>
+        <button
+          className="btn small"
+          title="Abrir os efeitos de som (troca o deste bloco, com a força e o Ouvir)"
+          onClick={() => {
+            session.setSelection({ clipIds: [c.id] });
+            soundFxGallery.set(true);
+          }}
+          data-testid="clip-soundfx-open"
+        >
+          Trocar
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** Efeito de som do pedaço (eco, robô, esquilo...): o de agora e o botão que abre a galeria (com a força e o Ouvir). */
 function SoundFxField({ clip: c }: { clip: Extract<Clip, { kind: 'video' | 'audio' }> }) {
   return (
     <div className="field sfx-field">
-      <label title="Eco, robô, voz de esquilo, telefone, distorcido... só neste pedaço. Para só uma parte, marque o trecho na régua antes.">Efeito de som</label>
+      <label title="Eco, robô, voz de esquilo, telefone, distorcido... só neste pedaço. Para só uma parte, marque o trecho na régua antes ou arraste as pontas da barrinha do efeito no clipe.">Efeito de som</label>
       <div className="row">
         <span className="hint sum" data-testid="clip-soundfx-summary">
           {fxSummary(c.soundFx)}

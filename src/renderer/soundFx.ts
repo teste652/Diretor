@@ -1,15 +1,17 @@
-// Efeitos de som na tela: em quais pedaços o efeito entra, pôr e tirar (com o trecho marcado, o pedaço é dividido
-// e o efeito fica só no meio), o "Ouvir" (um pedacinho processado na hora, sem esperar o arquivo inteiro) e o
-// andamento do som processado em segundo plano.
+// Efeitos de som na tela: onde o efeito entra, pôr e tirar, o "Ouvir" (um pedacinho processado na hora, sem esperar o
+// arquivo inteiro) e o andamento do som processado em segundo plano.
+//
+// Dois jeitos: DENTRO de um pedaço (o escolhido; com um trecho marcado, só nesse trecho do pedaço, que se ajusta depois
+// pela barrinha do efeito dentro dele) ou POR FORA, um bloco na faixa Efeitos de som que pega todos os sons do trecho
+// (sem nada escolhido: no trecho marcado ou 5 s a partir da agulha; arrastar o efeito da galeria também, ver fxDrag.ts).
 
-import { useEffect, useState } from 'react';
-import { clipFxIn, clipGain } from '../core/audio/plan';
+import { useEffect, useMemo, useState } from 'react';
+import { clipFxIn, clipGain, compileAudioPlan } from '../core/audio/plan';
 import { type ClipSoundFx, soundFxName, soundFxPreset } from '../core/audio/soundFx';
-import { sourceOf } from '../core/audio/voice';
-import { findClip, isMediaClip, type MediaClip, newId, type Project } from '../core/model';
+import { findClip, isMediaClip, type MediaClip, newId, type Project, type SfxClip } from '../core/model';
 import type { Op } from '../core/operations';
 import { speedOf } from '../core/speed';
-import { EPS, MIN_DURATION, round, SAMPLE_RATE, snapToFrame } from '../core/time';
+import { EPS, round, SAMPLE_RATE, snapToFrame } from '../core/time';
 import { marks, playback, session } from './store';
 import { markedRange } from './timelineLogic';
 import { run, showToast } from './ui';
@@ -40,22 +42,29 @@ export function hasSound(p: Project, c: unknown): c is MediaClip {
 
 const overlaps = (c: MediaClip, a: number, b: number) => c.start < b - EPS && c.start + c.duration > a + EPS;
 
+/** Os 5 s de um bloco novo (ou até o fim do vídeo, se faltar menos). */
+const BLOCK_SECS = 5;
+
 /**
- * Onde o efeito entra: os pedaços com som escolhidos; sem nenhum, o vídeo com som na agulha (ou, com um trecho
- * marcado, os vídeos com som dentro dele). `range` é o trecho marcado que vale (null: o pedaço inteiro).
+ * Onde o efeito entra:
+ * - `block`: o bloco da faixa Efeitos de som escolhido (o clique troca o modelo dele);
+ * - `clips`: os pedaços com som escolhidos, por dentro (`range`: o trecho marcado que pega eles; null: o pedaço inteiro);
+ * - `lane`: sem nada escolhido, um bloco novo na faixa Efeitos de som, no trecho marcado ou 5 s a partir da agulha.
  */
-export function soundTargets(p: Project): { clips: MediaClip[]; range: [number, number] | null } {
+export function soundTargets(p: Project): { clips: MediaClip[]; range: [number, number] | null; block: SfxClip | null; lane: [number, number] | null } {
   const r = markedRange(marks.get());
-  const sel = session.selection.clipIds.map((id) => findClip(p, id)).filter((c): c is MediaClip => hasSound(p, c));
-  if (r) {
-    const pool = sel.length ? sel : p.clips.filter((c): c is MediaClip => c.kind === 'video' && hasSound(p, c));
-    const inside = pool.filter((c) => overlaps(c, r[0], r[1]));
-    if (inside.length) return { clips: inside, range: r };
+  const chosen = session.selection.clipIds.map((id) => findClip(p, id));
+  const block = chosen.find((c): c is SfxClip => c?.kind === 'sfx') ?? null;
+  if (block) return { clips: [], range: null, block, lane: null };
+  const sel = chosen.filter((c): c is MediaClip => hasSound(p, c));
+  if (sel.length) {
+    const inside = r ? sel.filter((c) => overlaps(c, r[0], r[1])) : [];
+    return inside.length ? { clips: inside, range: r, block: null, lane: null } : { clips: sel, range: null, block: null, lane: null };
   }
-  if (sel.length) return { clips: sel, range: null };
-  const t = playback.get().time;
-  const under = p.clips.filter((c): c is MediaClip => c.kind === 'video' && hasSound(p, c) && c.start <= t + EPS && t < c.start + c.duration - EPS);
-  return { clips: under.slice(0, 1), range: null };
+  if (r) return { clips: [], range: null, block: null, lane: r };
+  const t = snapToFrame(playback.get().time, p.settings.fps);
+  const end = Math.max(...p.clips.map((c) => c.start + c.duration), 0);
+  return { clips: [], range: null, block: null, lane: [t, end - t > 0.5 ? Math.min(end, t + BLOCK_SECS) : t + BLOCK_SECS] };
 }
 
 /** O efeito em comum dos pedaços (undefined: nenhum; null: misturados). */
@@ -66,43 +75,62 @@ export function commonFx(clips: MediaClip[]): ClipSoundFx | null | undefined {
   return clips[0].soundFx;
 }
 
+/** O pedaço com som que o Ouvir toca para um bloco de fora: o que está na agulha (dentro do bloco) ou no começo dele. */
+export function soundUnder(p: Project, b: SfxClip): MediaClip | null {
+  const t = playback.get().time;
+  const at = t >= b.start && t < b.start + b.duration ? t : b.start;
+  const list = p.clips.filter((c): c is MediaClip => hasSound(p, c) && overlaps(c, b.start, b.start + b.duration));
+  return list.find((c) => c.start <= at + EPS && at < c.start + c.duration - EPS) ?? list[0] ?? null;
+}
+
 /**
- * Põe o efeito (ou tira, com null) nos pedaços de agora, num passo só do Ctrl+Z. Com o trecho marcado, cada pedaço
- * é dividido nas bordas do trecho que caem dentro dele, e o efeito fica só na parte de dentro. Devolve os pedaços que
- * ficaram com o efeito (para escolher e ouvir).
+ * Põe o efeito (ou tira, com null) onde soundTargets diz, num passo só do Ctrl+Z. Por dentro, com o trecho marcado, o
+ * efeito fica só na parte do pedaço que está dentro dele (from/to). Devolve o que tocar no Ouvir (o pedaço e o efeito).
  */
-export function applySoundFx(fx: Partial<ClipSoundFx> | null): MediaClip[] {
+export function applySoundFx(fx: Partial<ClipSoundFx> | null): { clipId: string; fx: ClipSoundFx | null } | null {
   const p = session.view;
-  const { clips, range } = soundTargets(p);
-  if (!clips.length) {
-    showToast('Escolha na linha do tempo um vídeo ou uma música com som (ou deixe a agulha em cima do vídeo).', true);
-    return [];
+  const { clips, range, block, lane } = soundTargets(p);
+  const name = fx?.preset ? soundFxName(fx.preset) : null;
+  if (block) {
+    if (fx === null) {
+      if (run([{ op: 'removeClip', clipId: block.id }], 'Tirar o efeito de som')) session.setSelection({ clipIds: [] });
+      return null;
+    }
+    if (!run([{ op: 'updateClip', clipId: block.id, set: { soundFx: fx } }], name ? `Efeito de som: ${name}` : 'Força do efeito de som')) return null;
+    const b = findClip(session.view, block.id);
+    const under = b?.kind === 'sfx' ? soundUnder(session.view, b) : null;
+    return under && b?.kind === 'sfx' ? { clipId: under.id, fx: b.soundFx } : null;
   }
+  if (lane) {
+    if (!fx?.preset) return null;
+    const id = newId('sfx');
+    const fps = p.settings.fps;
+    const at = snapToFrame(lane[0], fps);
+    const op: Op = { op: 'addSoundEffect', effect: fx.preset, at: round(at), duration: round(snapToFrame(lane[1], fps) - at), id, ...(fx.amount !== undefined ? { amount: fx.amount } : {}) };
+    if (!run([op], `Efeito de som: ${name}`)) return null;
+    session.setSelection({ clipIds: [id] });
+    const b = findClip(session.view, id);
+    const under = b?.kind === 'sfx' ? soundUnder(session.view, b) : null;
+    return under && b?.kind === 'sfx' ? { clipId: under.id, fx: b.soundFx } : null;
+  }
+  if (!clips.length) return null;
   const fps = p.settings.fps;
   const ops: Op[] = [];
-  const ids: string[] = [];
   for (const c of clips) {
-    let id = c.id;
-    if (range) {
-      const a = snapToFrame(range[0], fps);
-      const b = snapToFrame(range[1], fps);
-      const end = c.start + c.duration;
-      // Divide só onde sobra um pedaço de verdade dos dois lados.
-      if (a > c.start + MIN_DURATION + EPS && a < end - MIN_DURATION - EPS) {
-        const mid = newId('sfx');
-        ops.push({ op: 'splitClip', clipId: id, at: round(a), newId: mid });
-        id = mid;
-      }
-      if (b > Math.max(c.start, a) + MIN_DURATION + EPS && b < end - MIN_DURATION - EPS) ops.push({ op: 'splitClip', clipId: id, at: round(b), newId: newId('sfx') });
+    let set: Partial<ClipSoundFx> | null = fx;
+    if (fx && range) {
+      // Só no trecho marcado (em segundos do começo do pedaço; o resto do pedaço fica sem o efeito).
+      const a = Math.max(0, snapToFrame(range[0], fps) - c.start);
+      const b = Math.min(c.duration, snapToFrame(range[1], fps) - c.start);
+      set = { ...fx, from: round(a), to: round(b) };
     }
-    ops.push({ op: 'updateClip', clipId: id, set: { soundFx: fx } });
-    ids.push(id);
+    ops.push({ op: 'updateClip', clipId: c.id, set: { soundFx: set } });
   }
-  const name = fx?.preset ? soundFxName(fx.preset) : null;
   const label = fx === null ? 'Tirar o efeito de som' : name ? `Efeito de som: ${name}` : 'Força do efeito de som';
-  if (!run(ops, label)) return [];
-  session.setSelection({ clipIds: ids });
-  return ids.map((id) => findClip(session.view, id)).filter((c): c is MediaClip => !!c && isMediaClip(c));
+  if (!run(ops, label)) return null;
+  session.setSelection({ clipIds: clips.map((c) => c.id) });
+  const first = findClip(session.view, clips[0].id);
+  return first && isMediaClip(first) ? { clipId: first.id, fx: first.soundFx ?? null } : null;
 }
 
 // ---------- Ouvir ----------
@@ -202,8 +230,12 @@ export async function listenSoundFx(clipId: string, fx: ClipSoundFx | null, secs
   }
 }
 
-/** Quantos dos sons com efeito destes pedaços ainda estão sendo processados (a prévia toca o original enquanto isso). */
-export function useFxBusy(p: Project, clips: MediaClip[]): number {
+/**
+ * Quantos dos sons com efeito destes pedaços (ou debaixo deste bloco) ainda estão sendo processados (a prévia toca o
+ * original enquanto isso). As fontes são as do plano do som: um pedaço com efeito num trecho, ou debaixo de um bloco,
+ * tem mais de uma.
+ */
+export function useFxBusy(p: Project, clips: MediaClip[], block: SfxClip | null = null): number {
   const [list, setList] = useState<{ source: string; state: string }[]>([]);
   useEffect(() => {
     const off = window.diretor?.onAudioFx?.(setList);
@@ -211,20 +243,29 @@ export function useFxBusy(p: Project, clips: MediaClip[]): number {
       off?.();
     };
   }, []);
-  const want = new Set(
-    clips
-      .filter((c) => c.soundFx)
-      .map((c) => {
-        const chain = clipFxIn(p, c);
-        const m = p.media.find((x) => x.id === c.mediaId);
-        return m && chain ? sourceOf(m.path, chain) : '';
-      }),
-  );
+  const ids = clips.map((c) => c.id).join();
+  const want = useMemo(() => {
+    const set = new Set<string>();
+    if (!ids && !block) return set;
+    const mine = new Set(ids.split(','));
+    for (const s of compileAudioPlan(p).segments) {
+      if (!s.clipId || !s.source.includes('#')) continue;
+      const hit = block ? s.tl0 < Math.round((block.start + block.duration) * SAMPLE_RATE) && s.tl0 + s.n > Math.round(block.start * SAMPLE_RATE) : mine.has(s.clipId);
+      if (hit) set.add(s.source);
+    }
+    return set;
+  }, [p, ids, block]);
+  if (!want.size) return 0;
   return list.filter((x) => want.has(x.source) && (x.state === 'queued' || x.state === 'working')).length;
 }
 
-/** "🤖 Robô 100%" (ou "nenhum"). */
+/** Segundos curtos: "2,5 s". */
+const secs = (v: number) => `${(Math.round(v * 10) / 10).toFixed(1).replace('.', ',')} s`;
+
+/** "🤖 Robô 100%" (ou "nenhum"); num trecho do pedaço, "🤖 Robô 100% · 2,0 s a 4,0 s" (do começo do pedaço). */
 export function fxSummary(fx: ClipSoundFx | undefined): string {
   const d = soundFxPreset(fx?.preset);
-  return d && fx ? `${d.icon} ${d.label} ${Math.round(fx.amount)}%` : 'nenhum';
+  if (!d || !fx) return 'nenhum';
+  const span = fx.from !== undefined || fx.to !== undefined ? ` · ${secs(fx.from ?? 0)} a ${fx.to !== undefined ? secs(fx.to) : 'fim'}` : '';
+  return `${d.icon} ${d.label} ${Math.round(fx.amount)}%${span}`;
 }

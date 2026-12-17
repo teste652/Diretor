@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { type Clip, type Project, type Track, type MediaClip, type MediaItem, type TimelineTag, type VideoClip, VIDEO_ROW_MAX, clipLabel, in3D, isMediaClip, isProjectFps, isSoundTrack, newId, projectDuration, videoRow } from '../core/model';
+import { type Clip, type Project, type Track, type MediaClip, type MediaItem, type TimelineTag, type VideoClip, VIDEO_ROW_MAX, canHaveVideoFx, clipLabel, in3D, isMediaClip, isProjectFps, isSoundTrack, newId, projectDuration, videoRow } from '../core/model';
 import { plannedMove, plannedMoveOps, videoRowCount } from '../core/videoRows';
 import { tagHex, tagTime, tagsByClip } from '../core/tags';
 import { barGain, mixTrackOf, soundOff } from '../core/audio/plan';
@@ -40,13 +40,16 @@ import { Icon, run, showToast } from './ui';
 import { chooseProjectFps } from './projectFps';
 import { canDetachAudio, copySelection, cutSelection, detachAudio, freezeAtPlayhead, moveVideoRow, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard, trimHint, trimToPlayhead } from './editActions';
 import { shortcutsCard } from './shortcuts';
-import { timelineCursor } from './timelineCursor';
+import { timelineAt, timelineCursor } from './timelineCursor';
+import { fxDrag, type FxKind } from './fxDrag';
+import { effectName } from '../core/effects';
+import { FX_SPAN_MIN, fxSpan } from '../core/clipFx';
 import { TitleGallery, titleGallery } from './TitleGallery';
 import { BackgroundGallery, backgroundGallery } from './BackgroundGallery';
 import { EffectGallery, effectGallery } from './EffectGallery';
 import { SoundFxGallery } from './SoundFxGallery';
 import { hasSound, soundFxGallery } from './soundFx';
-import { soundFxLabel, soundFxName, soundFxPreset } from '../core/audio/soundFx';
+import { soundFxName, soundFxPreset } from '../core/audio/soundFx';
 import { kfArea } from './KeyframeArea';
 import { barGrid, BarsCanvas, clipWaveGain } from './Wave';
 import { useLiveVolume } from './liveVolume';
@@ -87,32 +90,41 @@ const tagDragAt = (d: Extract<DragState, { kind: 'tag' }>): number => Math.min(d
  * só aparece com o som separado de algum vídeo (botão direito → Separar áudio).
  */
 type Lane = { label: string; kind: Track['kind'] };
+/**
+ * De cima para baixo. A faixa Efeitos fica no alto: o bloco dela pega tudo o que está embaixo (vídeo, imagens, textos
+ * e legendas). A Efeitos de som fica em cima dos sons: o bloco dela pega todos os sons do trecho.
+ */
 const ALL_LANES: Lane[] = [
+  { label: 'Efeitos', kind: 'effects' },
   { label: 'Câmera', kind: 'camera' },
   { label: 'Legendas', kind: 'captions' },
   { label: 'Texto', kind: 'text' },
-  { label: 'Efeitos', kind: 'effects' },
   { label: 'Gráficos', kind: 'graphics' },
   { label: 'Vídeo', kind: 'video' },
+  { label: 'Efeitos de som', kind: 'sfx' },
   { label: 'Áudio', kind: 'voice' },
   { label: 'Música', kind: 'audio' },
 ];
-/** Faixas que só aparecem quando têm clipes (quem não usa o Motion 3D não vê linha a mais). */
-const OPTIONAL: Track['kind'][] = ['camera', 'graphics', 'effects', 'voice'];
+/**
+ * Faixas que só aparecem quando têm clipes (quem não usa o Motion 3D não vê linha a mais). As de efeitos aparecem
+ * também com a galeria delas aberta (e arrastando um efeito dela): o lugar de soltar já está à vista antes do arrasto,
+ * sem as faixas pularem debaixo do ponteiro.
+ */
+const OPTIONAL: Track['kind'][] = ['camera', 'graphics', 'effects', 'sfx', 'voice'];
 /**
  * Faixas onde clipes sobrepostos descem para uma linha de baixo (ver clipRows), e a altura de cada linha a mais. Nas
  * de som, um áudio por cima de outro fica à vista (os dois tocam juntos).
  */
-const STACKED: Lane['kind'][] = ['camera', 'captions', 'text', 'effects', 'graphics', 'voice', 'audio'];
+const STACKED: Lane['kind'][] = ['camera', 'captions', 'text', 'effects', 'graphics', 'sfx', 'voice', 'audio'];
 const ROW_H = 42;
 /** A faixa Vídeo é mais alta: o clipe leva a imagem em cima e as barrinhas do som embaixo. */
 const VIDEO_LANE_H = 58;
 /** Música e Áudio também: o nome em cima e as barrinhas embaixo (o bloco tem 40 px, ver timeline-appearance.css). */
 const SOUND_LANE_H = 54;
 const SOUND_ROW_H = 48;
-function lanesFor(p: Project): Lane[] {
+function lanesFor(p: Project, show: readonly Track['kind'][] = []): Lane[] {
   return ALL_LANES.filter((l) => {
-    if (!OPTIONAL.includes(l.kind)) return true;
+    if (!OPTIONAL.includes(l.kind) || show.includes(l.kind)) return true;
     const tr = p.tracks.find((t) => t.kind === l.kind);
     return !!tr && p.clips.some((c) => c.trackId === tr.id);
   });
@@ -474,6 +486,10 @@ export function Timeline() {
   /** Posição x no conteúdo da linha do tempo (soma a rolagem): o arrasto continua certo quando ela rola. */
   const contentX = (clientX: number) => clientX + (scrollRef.current?.scrollLeft ?? 0);
   const pointer = useTimelinePointer((clientX) => playback.seek(snap(timeAt(clientX))));
+  // Soltar um efeito arrastado da galeria: o tempo debaixo do ponteiro (fxDrag.ts).
+  const timeAtRef = useRef(timeAt);
+  timeAtRef.current = timeAt;
+  useEffect(() => timelineAt.register((clientX) => (scrollRef.current ? timeAtRef.current(clientX) : 0)), []);
   // Ctrl+B, Q e W agem na linha que segue o mouse (timelineCursor.ts): aqui fica como ler o tempo debaixo dela.
   useEffect(() =>
     timelineCursor.register(() => {
@@ -715,7 +731,11 @@ export function Timeline() {
   }, [kfMenu]);
 
   const trackOf = (kind: string) => view.tracks.find((t) => t.kind === kind);
-  const LANES = lanesFor(drawn);
+  const fxDragging = useSyncExternalStore(fxDrag.subscribe, fxDrag.get);
+  const showLanes: Track['kind'][] = [];
+  if (fxOpen || fxDragging === 'video') showLanes.push('effects');
+  if (sfxOpen || fxDragging === 'sound') showLanes.push('sfx');
+  const LANES = lanesFor(drawn, showLanes);
   const laneRows = new Map<string, ReturnType<typeof clipRows>>();
   for (const l of LANES) if (STACKED.includes(l.kind)) laneRows.set(l.label, clipRows(drawn.clips.filter((c) => c.trackId === trackOf(l.kind)?.id)));
   // Faixa Vídeo: uma linha por camada de vídeo (vídeo por cima de vídeo), a de baixo é a 0 e as de cima ficam em cima.
@@ -1304,6 +1324,7 @@ const ClipBlock = memo(function ClipBlock(props: {
           {in3D(c) && <i className="d3">3D</i>}
           {c.kind === 'video' && c.freeze && <i className="fz">{Icon.freeze}</i>}
           {c.kind === 'effect' && <i className="fz">{Icon.fx}</i>}
+          {c.kind === 'sfx' && <i className="fz sfx-ico-tl">{soundFxPreset(c.soundFx.preset)?.icon}</i>}
           {props.covered && props.covered.fraction >= COVERED_WHOLE && (
             <i className="d3 cov" title={coveredTitle(props.covered)} data-testid="clip-covered-tag">
               coberto
@@ -1314,15 +1335,12 @@ const ClipBlock = memo(function ClipBlock(props: {
               {speedLabel(speedOf(c))}
             </i>
           )}
-          {isMediaClip(c) && c.soundFx && (
-            <i className="d3 sfx-tag" title={`Efeito de som: ${soundFxLabel(c.soundFx)} (botão Efeitos de som para trocar)`} data-testid="clip-soundfx-tag">
-              {soundFxPreset(c.soundFx.preset)?.icon} {soundFxName(c.soundFx.preset)}
-            </i>
-          )}
           {label}
         </span>
         <div className="handle r" onPointerDown={(e) => props.onDown(c.id, 'trimR', e)} />
         {(c.kind === 'audio' || (c.kind === 'video' && !c.freeze && !c.detachedAudio)) && props.width >= 48 && <FadeHandles clip={c} pps={props.pps} selected={props.selected} />}
+        {canHaveVideoFx(c) && c.videoFx && <InnerFx clip={c} kind="video" pps={props.pps} inset={inset} selected={props.selected} />}
+        {isMediaClip(c) && c.soundFx && <InnerFx clip={c} kind="sound" pps={props.pps} inset={inset} selected={props.selected} />}
       </div>
       {[...diamonds.values()].map((m) => {
         const t = props.kfDrag && Math.abs(props.kfDrag.t - m.t) < 1e-3 ? m.t + props.kfDrag.dt : m.t;
@@ -1552,7 +1570,7 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
   const c = session.view.clips.find((x) => x.id === menu.clipId);
   if (!c) return null;
   const board = timelineClipboard.get();
-  const canEffects = board?.kind === 'clips' && c.kind !== 'audio' && c.kind !== 'camera' && c.kind !== 'effect';
+  const canEffects = board?.kind === 'clips' && c.kind !== 'audio' && c.kind !== 'camera' && c.kind !== 'effect' && c.kind !== 'sfx';
   const item = (label: string, keys: string, fn: () => void, testId: string, disabled = false, hint?: 'start' | 'end') => (
     <button
       disabled={disabled}
@@ -1594,7 +1612,10 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
       {c.kind === 'video' && item('Pôr por cima (linha de cima)', '', () => moveVideoRow(c.id, 1), 'clip-menu-row-up', videoRow(c) >= VIDEO_ROW_MAX)}
       {c.kind === 'video' && videoRow(c) > 0 && item('Descer uma linha', '', () => moveVideoRow(c.id, -1), 'clip-menu-row-down')}
       {canDetachAudio(c) && item('Separar áudio', '', () => detachAudio(c.id), 'clip-menu-detach')}
-      {hasSound(session.view, c) && item(c.soundFx ? 'Trocar o efeito de som…' : 'Efeito de som…', '', () => soundFxGallery.set(true), 'clip-menu-soundfx')}
+      {canHaveVideoFx(c) && item(c.videoFx ? 'Trocar o efeito de vídeo…' : 'Efeito de vídeo (só neste clipe)…', '', () => effectGallery.openFor(c.id), 'clip-menu-videofx')}
+      {canHaveVideoFx(c) && c.videoFx && item('Tirar o efeito de vídeo', '', () => run([{ op: 'updateClip', clipId: c.id, set: { videoFx: null } }], 'Tirar efeito do clipe'), 'clip-menu-videofx-off')}
+      {hasSound(session.view, c) && item(c.soundFx ? 'Trocar o efeito de som…' : 'Efeito de som (só neste som)…', '', () => soundFxGallery.set(true), 'clip-menu-soundfx')}
+      {isMediaClip(c) && c.soundFx && item('Tirar o efeito de som', '', () => run([{ op: 'updateClip', clipId: c.id, set: { soundFx: null } }], 'Tirar o efeito de som'), 'clip-menu-soundfx-off')}
       {Object.values(c.props).some((ap) => ap.keyframes.length) && item('Ver os pontos de animação', 'Alt+K', () => kfArea.set(true), 'clip-menu-keys')}
       <hr />
       {item('Marcar com etiqueta aqui', '', () => markWithTag({ clipId: c.id, time: menu.t }), 'clip-menu-tag')}
@@ -1603,6 +1624,101 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
         .map((t) => item(`${t.name || `Etiqueta ${t.n}`} (${t.color})…`, '', () => tagMenu.set({ tagId: t.id, x: menu.x, y: menu.y }), `clip-menu-tag-${t.n}`))}
       <hr />
       {item('Apagar', 'Delete', deleteSelectedKeyframeOrClip, 'clip-menu-delete')}
+    </div>
+  );
+}
+
+/** "2,5 s" */
+const fxSecs = (v: number) => `${(Math.round(v * 10) / 10).toFixed(1).replace('.', ',')} s`;
+
+/**
+ * O efeito de dentro do clipe (só nele): uma faixinha colorida no trecho em que ele vale, com o nome. O de vídeo fica
+ * na parte da imagem (roxo); o de som, em cima das barrinhas do som (verde-água). Arrastar o nome muda o trecho de
+ * lugar; com o clipe escolhido, as alças nas pontas mudam de onde até onde. Grava ao soltar, num passo de desfazer. O
+ * botão direito traz o menu do clipe (trocar ou tirar o efeito).
+ */
+function InnerFx({ clip: c, kind, pps, inset, selected }: { clip: Clip; kind: FxKind; pps: number; inset: number; selected: boolean }) {
+  const [live, setLive] = useState<[number, number] | null>(null);
+  const drag = useRef<{ part: 'move' | 'l' | 'r'; x0: number; a0: number; b0: number; moved: boolean } | null>(null);
+  const fx = kind === 'video' ? (canHaveVideoFx(c) ? c.videoFx : undefined) : isMediaClip(c) ? c.soundFx : undefined;
+  if (!fx) return null;
+  const dur = c.duration;
+  const span = fxSpan(fx, dur);
+  const [a, b] = live ?? span;
+  const fps = session.view.settings.fps;
+  // Nos quadros do vídeo: o começo do clipe mais o tempo de dentro cai num quadro.
+  const snapIn = (v: number) => Math.min(dur, Math.max(0, Math.round((snapToFrame(c.start + v, fps) - c.start) * 1000) / 1000));
+  const down = (part: 'move' | 'l' | 'r') => (e: React.PointerEvent) => {
+    e.stopPropagation();
+    if (e.button !== 0 || !e.isPrimary) return;
+    session.setSelection({ clipIds: [c.id] });
+    if (session.view.tracks.find((tr) => tr.id === c.trackId)?.locked) return void showToast('A faixa está travada.');
+    drag.current = { part, x0: e.clientX, a0: span[0], b0: span[1], moved: false };
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  };
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    d.moved = pastClickSlop(d.moved, e.clientX - d.x0);
+    if (!d.moved) return;
+    const dt = (e.clientX - d.x0) / pps;
+    const len = d.b0 - d.a0;
+    if (d.part === 'move') {
+      const na = snapIn(Math.min(dur - len, Math.max(0, d.a0 + dt)));
+      setLive([na, Math.min(dur, na + len)]);
+    } else if (d.part === 'l') setLive([snapIn(Math.min(d.b0 - FX_SPAN_MIN, Math.max(0, d.a0 + dt))), d.b0]);
+    else setLive([d.a0, snapIn(Math.max(d.a0 + FX_SPAN_MIN, Math.min(dur, d.b0 + dt)))]);
+  };
+  const up = (e: React.PointerEvent) => {
+    const d = drag.current;
+    drag.current = null;
+    const v = live;
+    setLive(null);
+    if (d && !d.moved) {
+      // Um clique no nome leva a agulha para lá, como no resto do clipe.
+      const block = (e.currentTarget as HTMLElement).closest<HTMLElement>('[data-clip]');
+      if (block) playback.seek(snapToFrame(c.start + Math.min(dur, Math.max(0, (e.clientX - block.getBoundingClientRect().left + inset) / pps)), fps));
+      return;
+    }
+    if (!d || !v || (Math.abs(v[0] - d.a0) < 1e-6 && Math.abs(v[1] - d.b0) < 1e-6)) return;
+    const set = kind === 'video' ? { videoFx: { from: v[0], to: v[1] } } : { soundFx: { from: v[0], to: v[1] } };
+    run([{ op: 'updateClip', clipId: c.id, set }], kind === 'video' ? 'Trecho do efeito no clipe' : 'Trecho do efeito de som');
+  };
+  const name = kind === 'video' ? effectName(fx.preset) : soundFxName(fx.preset);
+  const icon = kind === 'video' ? Icon.fx : soundFxPreset(fx.preset)?.icon;
+  const whole = a < 1e-3 && b > dur - 1e-3;
+  const where = whole ? 'no clipe inteiro' : `de ${fxSecs(a)} a ${fxSecs(b)} do clipe`;
+  const title =
+    kind === 'video'
+      ? `Efeito ${name} só dentro deste clipe (${where}): o texto por cima fica sem efeito. Arraste o nome para mudar de lugar; com o clipe escolhido, arraste as pontas. Botão direito: trocar ou tirar.`
+      : `Efeito de som ${name} só neste som (${where}). Arraste o nome para mudar de lugar; com o clipe escolhido, arraste as pontas. Botão direito: trocar ou tirar.`;
+  const width = Math.max(2, (b - a) * pps);
+  // Na borda do clipe, a alça fica para dentro: a borda continua aparando o clipe (8 px) e, no alto de um clipe com
+  // som, a bolinha do som entrando/saindo fica livre.
+  const knobs = kind === 'video' && (c.kind === 'audio' || (c.kind === 'video' && !c.freeze && !c.detachedAudio));
+  const gap = (knobs ? 16 : 8) + inset;
+  const grip = (side: 'l' | 'r') => (
+    <i
+      className={`fx-zone-grip ${side}`}
+      style={side === 'l' ? { left: a < 1e-3 ? gap : 0 } : { right: b > dur - 1e-3 ? gap : 0 }}
+      title={side === 'l' ? 'Arraste para mudar onde o efeito começa' : 'Arraste para mudar onde o efeito termina'}
+      onPointerDown={down(side)}
+      onPointerMove={move}
+      onPointerUp={up}
+      data-testid={`fx-zone-${kind}-${side}`}
+    />
+  );
+  return (
+    <div className={`fx-zone ${kind}${live ? ' live' : ''}${selected ? ' sel' : ''}`} style={{ left: a * pps - inset, width }} data-testid={`fx-zone-${kind}`}>
+      {width >= 26 && (
+        <span className="fx-zone-name" title={title} onPointerDown={down('move')} onPointerMove={move} onPointerUp={up} data-testid={kind === 'sound' ? 'clip-soundfx-tag' : 'clip-videofx-tag'}>
+          <i>{icon}</i>
+          {width >= 70 && <span>{name}</span>}
+        </span>
+      )}
+      {selected && width >= 18 && grip('l')}
+      {selected && width >= 18 && grip('r')}
+      {live && <span className="fx-zone-tip">{whole ? 'clipe inteiro' : `${fxSecs(a)} a ${fxSecs(b)}`}</span>}
     </div>
   );
 }

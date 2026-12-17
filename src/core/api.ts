@@ -31,7 +31,7 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
     if (c.fadeOut) out.fadeOut = r3(c.fadeOut);
     // Velocidade (sem o campo, 1×): o clipe mostra dur × speed segundos do arquivo a partir de in.
     if (c.speed && c.speed !== 1) out.speed = c.speed;
-    // Efeito de som do pedaço (eco, robô...) e a força.
+    // Efeito de som do pedaço (eco, robô...), a força e o trecho (from/to, segundos do começo do pedaço; sem: o pedaço inteiro).
     if (c.soundFx) out.soundFx = c.soundFx;
     // Cor que não é propriedade: o look (pronto ou LUT) e as curvas.
     if (c.kind === 'video' && c.color) out.color = c.color;
@@ -75,6 +75,14 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
     // Efeito de vídeo: o modelo e, na câmera, os letreiros (a força é a prop amount).
     out.effect = c.effect.preset;
     if (c.effect.camera) out.camera = c.effect.camera;
+  } else if (c.kind === 'sfx') {
+    // Bloco da faixa Efeitos de som: o efeito pega todos os sons do trecho.
+    out.soundFx = c.soundFx;
+  }
+  // Efeito de vídeo só dentro do clipe (vídeo, imagem, forma): o modelo, a força e o trecho (from/to do começo do clipe).
+  if ((c.kind === 'video' || c.kind === 'image' || c.kind === 'shape') && c.videoFx) {
+    const { seed: _seed, ...vfx } = c.videoFx;
+    out.videoFx = vfx;
   }
   // Fundo: imagem ou forma atrás de tudo, inclusive do vídeo.
   if ((c.kind === 'image' || c.kind === 'shape') && c.behind) out.behind = true;
@@ -162,6 +170,7 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
       shape: p.clips.filter((c) => c.kind === 'shape').length,
       camera: p.clips.filter((c) => c.kind === 'camera').length,
       effect: p.clips.filter((c) => c.kind === 'effect').length,
+      sfx: p.clips.filter((c) => c.kind === 'sfx').length,
     };
   }
   if (inc.has('media')) {
