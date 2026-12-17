@@ -40,7 +40,7 @@ function fakeCtx() {
 const near = (a: number, b: number, tol = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(tol);
 
 describe('giro na tela (camada plana)', () => {
-  it('o Giro fica nas Propriedades da tela Editar, logo depois da Escala; a legenda não gira', () => {
+  it('o Giro fica nas Propriedades da tela Editar, logo depois do Tamanho; a legenda não gira', () => {
     expect(editorPropsForKind('title').map((d) => d.name)).toEqual(['x', 'y', 'scale', 'rotZ', 'opacity']);
     expect(editorPropsForKind('shape').map((d) => d.name)).toEqual(['x', 'y', 'scale', 'rotZ', 'opacity']);
     expect(editorPropsForKind('caption').map((d) => d.name)).not.toContain('rotZ');

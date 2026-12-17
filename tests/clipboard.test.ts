@@ -127,10 +127,10 @@ describe('copiar e colar na linha do tempo', () => {
     expect(v2.props.volume.value).toBe(-6);
   });
 
-  it('colar efeitos de um título numa legenda leva só o que a legenda tem (opacidade e Y)', () => {
+  it('colar efeitos de um título numa legenda leva só o que a legenda tem (opacidade, tamanho e Y)', () => {
     const p0 = run(base(), [{ op: 'animate', clipId: 't1', preset: 'slideUpIn' }]);
     const out = withEffects(clip(p0, 'c1'), clip(p0, 't1')) as Clip;
-    expect(Object.keys(out.props).sort()).toEqual(['opacity', 'y']);
+    expect(Object.keys(out.props).sort()).toEqual(['opacity', 'scale', 'y']);
     expect(out.props.y.keyframes.length).toBeGreaterThan(0);
   });
 

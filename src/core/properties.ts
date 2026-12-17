@@ -21,7 +21,15 @@ export interface PropDef {
   group?: 'color' | '3d' | 'mask' | 'counter';
   /** Guardada só quando muda (sem ela, vale o padrão): o clipe não carrega dezenas de zeros. */
   sparse?: boolean;
+  /**
+   * Como `sparse`, só nestes tipos: o tipo ganhou a propriedade depois, e o clipe antigo (sem ela) fica igual ao que
+   * era (a chave dos trechos renderizados não muda).
+   */
+  sparseIn?: ClipKind[];
 }
+
+/** A propriedade só é guardada no clipe desse tipo quando muda. */
+export const isSparseFor = (d: PropDef, kind: ClipKind): boolean => !!d.sparse || !!d.sparseIn?.includes(kind);
 
 const color = (name: string, label: string, extra: Partial<PropDef> = {}): PropDef => ({
   name,
@@ -91,7 +99,8 @@ export const PROPS: PropDef[] = [
   { name: 'x', label: 'Posição X', unit: 'px', min: -20000, max: 20000, default: 0, step: 1, kinds: ['video', 'title', 'image', 'shape', 'camera'] },
   // Na legenda, Y anda a partir da posição normal dela (embaixo): negativo sobe.
   { name: 'y', label: 'Posição Y', unit: 'px', min: -20000, max: 20000, default: 0, step: 1, kinds: ['video', 'title', 'caption', 'image', 'shape', 'camera'] },
-  { name: 'scale', label: 'Escala', unit: '×', min: 0, max: 10, default: 1, step: 0.01, kinds: ['video', 'title', 'image', 'shape'] },
+  // O "Tamanho" da tela (em % nas Propriedades e no Motion 3D): 1 = o tamanho normal. A legenda cresce em volta do meio.
+  { name: 'scale', label: 'Tamanho', unit: '×', min: 0, max: 10, default: 1, step: 0.01, kinds: ['video', 'title', 'caption', 'image', 'shape'], sparseIn: ['caption'] },
   { name: 'opacity', label: 'Opacidade', unit: '', min: 0, max: 1, default: 1, step: 0.01, kinds: ['video', 'title', 'caption', 'image', 'shape'] },
   // Espaço 3D: Z positivo vem para perto da câmera (fica maior), negativo vai para longe. Giro em graus.
   space('z', 'Posição Z', { unit: 'px', min: -20000, max: 20000 }),
@@ -162,7 +171,7 @@ export const isSpaceProp = (name: string): boolean => propDef(name)?.group === '
 
 export function defaultProps(kind: ClipKind): Record<string, AnimProp> {
   const out: Record<string, AnimProp> = {};
-  for (const d of propsForKind(kind)) if (!d.sparse) out[d.name] = { value: d.default, keyframes: [] };
+  for (const d of propsForKind(kind)) if (!isSparseFor(d, kind)) out[d.name] = { value: d.default, keyframes: [] };
   return out;
 }
 
