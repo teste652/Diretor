@@ -5,7 +5,9 @@
 // emendas (60 ms por padrão) junta as falas sem estalo.
 
 import type { Project, VideoClip } from '../model';
-import type { TimeRange } from '../ripple';
+import { type Op, applyOps } from '../operations';
+import { MAX_RANGES, type TimeRange, normalizeRanges } from '../ripple';
+import { type OverlapSeam, overlapSeamPlan } from '../overlapSeams';
 import { type AudioMark, KEEP_AFTER, KEEP_BEFORE, type MarkKind } from './breaths';
 import { voiceClips } from './plan';
 import { sourceEnd, toTimeline } from '../speed';
@@ -75,6 +77,90 @@ export function cutRanges(items: BreathItem[]): TimeRange[] {
     else out.push([x[0], x[1]]);
   }
   return out;
+}
+
+/**
+ * Zigue-zague (cortar encavalado): a fala seguinte entra um pouquinho POR CIMA do fim da anterior, em linhas
+ * alternadas da faixa Vídeo, e o fim da frase continua tocando por baixo dela, sumindo aos poucos: a fala nunca para
+ * seco. O encavalado tem duas partes:
+ * - o pedacinho antes da respiração (do corte até um pouco antes dela; numa pausa, até a próxima fala), até
+ *   ZIGZAG_TAIL: a frase de antes fica com ele, por baixo da seguinte;
+ * - mais ZIGZAG_PULL (os fiozinhos de silêncio dos dois lados do corte): a fala seguinte começa esse tanto antes, então
+ *   o vídeo encurta um pouco mais que no corte normal e uma fala emenda na outra sem vão.
+ */
+export const ZIGZAG_TAIL = 0.25;
+export const ZIGZAG_PULL = 0.067;
+const ZIGZAG_MARGIN = 0.02;
+
+/** O pedacinho antes da respiração que a frase de antes leva por baixo (s, na grade dos quadros; menos de 1 quadro = 0). */
+export function zigzagTail(it: BreathItem, fps: number): number {
+  const limit = (it.b0 ?? it.t1 - KEEP_BEFORE) - ZIGZAG_MARGIN;
+  const tail = Math.floor(Math.min(ZIGZAG_TAIL, limit - it.cut[0]) * fps + 1e-6) / fps;
+  return tail >= 1 / fps - 1e-9 ? Math.round(tail * 1000) / 1000 : 0;
+}
+
+/** Quanto a fala seguinte entra antes (s): ZIGZAG_PULL na grade dos quadros (pelo menos 1 quadro). */
+export const zigzagPull = (fps: number): number => Math.round((Math.max(1, Math.round(ZIGZAG_PULL * fps)) / fps) * 1000) / 1000;
+
+/** O corte de uma marca no zigue-zague: começa `pull` antes (o que sai do fim da frase volta por baixo da seguinte). */
+export function zigzagCut(p: Project, it: BreathItem): TimeRange {
+  const c = p.clips.find((x) => x.id === it.clipId);
+  // Nunca deixa do pedaço de antes menos que 2 pedaços mínimos (o corte não engole o pedaço inteiro).
+  const floor = c ? c.start + 0.08 : it.cut[0];
+  const a = Math.max(Math.min(it.cut[0], floor), it.cut[0] - zigzagPull(p.settings.fps));
+  return [Math.round(a * 1000) / 1000, it.cut[1]];
+}
+
+/** As operações que apagam `ranges` (removeRanges de até 500 trechos, dos do fim para os do começo; a música encurta no fim). */
+export function removeOps(ranges: TimeRange[]): Op[] {
+  const ops: Op[] = [];
+  for (let end = ranges.length; end > 0; end -= MAX_RANGES)
+    ops.push({ op: 'removeRanges', ranges: ranges.slice(Math.max(0, end - MAX_RANGES), end), shortenMusic: true });
+  return ops;
+}
+
+/** Os trechos e as emendas do zigue-zague; as marcas de `plain` cortam como no corte normal, sem emenda encavalada. */
+function zigzagRanges(p: Project, items: BreathItem[], plain: ReadonlySet<string>) {
+  const cuts = items.map((it) => ({ it, cut: plain.has(it.id) ? it.cut : zigzagCut(p, it) }));
+  const ranges = cutRanges(cuts.map(({ cut }) => ({ cut }) as BreathItem));
+  const seams: OverlapSeam[] = [];
+  const ids: string[] = [];
+  let removed = 0;
+  for (const r of normalizeRanges(p, ranges, { music: 'shorten' })) {
+    const hit = cuts.find((x) => !plain.has(x.it.id) && Math.abs(x.cut[0] - r[0]) < 0.0015);
+    if (hit) {
+      const tail = Math.round((zigzagTail(hit.it, p.settings.fps) + (hit.it.cut[0] - hit.cut[0])) * 1000) / 1000;
+      if (tail > 0) {
+        seams.push({ at: Math.round((r[0] - removed) * 1000) / 1000, tail });
+        ids.push(hit.it.id);
+      }
+    }
+    removed += r[1] - r[0];
+  }
+  return { ranges, seams, ids };
+}
+
+/**
+ * O corte em zigue-zague das marcas `items`: os trechos a apagar (zigzagCut de cada uma, unidos) e as emendas
+ * encavaladas (os tempos já na linha do tempo cortada, como o corte vai deixar: normalizeRanges). Com `check`, ensaia o
+ * corte numa cópia: a marca cuja emenda não consegue encavalar (ex.: uma camada por cima na linha de cima) volta ao
+ * corte normal, para o fim da frase que o zigue-zague tira a mais nunca se perder.
+ */
+export function zigzagPlan(p: Project, items: BreathItem[], check = false): { ranges: TimeRange[]; seams: OverlapSeam[] } {
+  const plain = new Set<string>();
+  let plan = zigzagRanges(p, items, plain);
+  for (let pass = 0; check && pass < 3; pass++) {
+    const after = applyOps(p, removeOps(plan.ranges)).project;
+    const { done } = overlapSeamPlan(after, plan.seams);
+    const failed = new Set(plan.ids.filter((_, i) => !done[i]));
+    // Marca sem emenda (o corte engoliu a ponta do pedaço) também volta ao normal.
+    for (const it of items) if (!plan.ids.includes(it.id)) failed.add(it.id);
+    const fresh = [...failed].filter((id) => !plain.has(id));
+    if (!fresh.length) break;
+    for (const id of fresh) plain.add(id);
+    plan = zigzagRanges(p, items, plain);
+  }
+  return { ranges: plan.ranges, seams: plan.seams };
 }
 
 /** Quanto o vídeo encurta. */

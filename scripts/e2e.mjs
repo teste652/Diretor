@@ -3918,6 +3918,30 @@ check(
   marksOk && /3 respirações · 3 pausas/.test(summary0) && /3 respirações · 2 pausas/.test(summary1) && seamShown && durBefore - durAfter > 2.5 && piecesAfter === 7 && breathExp.ok && !/silence_start/.test(breathSil),
   JSON.stringify({ antes: summary0, manter1: summary1, duracao: [durBefore.toFixed(2), durAfter.toFixed(2)], pedacos: piecesAfter }),
 );
+// Zigue-zague: desfaz o corte e corta de novo com a fala seguinte encavalada no fim da anterior (linhas 0 e 1 alternando).
+await ev(() => window.__diretor.session.undo());
+await page.waitForFunction(() => document.querySelectorAll('[data-testid=breath-mark]').length >= 5, null, { timeout: 30_000 }).catch(() => {});
+await page.click('[data-testid=breath-zigzag]');
+const zigShown = await page.waitForSelector('[data-testid=seam-zigzag]', { timeout: 10_000 }).then(() => true).catch(() => false);
+await shot('audio-4b-zigue-zague');
+await page.click('[data-testid=breath-apply]');
+const zig = await ev(() => {
+  const v = window.__diretor.session.project.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start);
+  return {
+    rows: v.map((c) => c.row ?? 0),
+    end: Math.max(...v.map((c) => c.start + c.duration)),
+    over: v.slice(1).filter((c, i) => v[i].start + v[i].duration > c.start + 0.03).length,
+  };
+});
+const zigOut = join(out, 'zigue-zague.mp4');
+const zigExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), zigOut);
+const zigSil = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', zigOut, '-af', 'silencedetect=n=-40dB:d=0.3', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+check(
+  'respiração em zigue-zague: a prévia da emenda mostra as duas falas encavaladas; cortar deixa os pedaços alternando entre as linhas 0 e 1, cada um entrando por cima do fim do anterior, um tiquinho mais curto que o corte normal, e o MP4 sai sem pausa',
+  zigShown && zig.rows.join('') === '0101010' && zig.over === 6 && zig.end < durAfter - 0.2 && zig.end > durAfter - 0.6 && zigExp.ok && !/silence_start/.test(zigSil),
+  JSON.stringify({ ...zig, normal: durAfter }),
+);
+if (await page.isVisible('[data-testid=breath-zigzag]')) await page.click('[data-testid=breath-zigzag]');
 await page.click('[data-testid=breath-toggle]');
 
 // Faixa Música: importar um mp3 (só som) cai na faixa Música; ela abaixa sozinha na fala, na prévia e no MP4.

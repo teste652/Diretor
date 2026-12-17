@@ -148,6 +148,7 @@ import { type ClipSoundFx, mergeSoundFx, soundFxErrors, soundFxName } from './au
 import { type FollowTarget, followOps, trackStore } from './tracking';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, retimeKeyframes, sameGroup } from './keyframes';
 import { defaultProps, evalProp, isSpaceProp, keyframeGroups, propDef, sortedKeyframes } from './properties';
+import { OVERLAP_SEAMS_MAX, OVERLAP_TAIL_MAX, type OverlapSeam, overlapSeamOps } from './overlapSeams';
 import { MAX_RANGES, type RippleOptions, type TimeRange, planInsert, planRemoveRanges, speedRipple, trimRipple } from './ripple';
 import {
   DIRECTIONS,
@@ -491,6 +492,12 @@ export type Op =
    * pular (cortar respirações e pausas da fala).
    */
   | { op: 'removeRanges'; ranges: TimeRange[]; shortenMusic?: boolean }
+  /**
+   * Macro: emendas em zigue-zague (cortar respirações encavalado). Em cada emenda `at` da faixa Vídeo (linha de baixo),
+   * o pedaço de antes continua `tail` segundos por baixo do seguinte, que vai para a outra linha (0 ↔ 1); o som dos dois
+   * toca junto ali, o de antes sumindo aos poucos. Nada anda: o vídeo continua do mesmo tamanho.
+   */
+  | { op: 'overlapSeams'; seams: OverlapSeam[] }
   | { op: 'updateTrack'; trackId: string; set: { hidden?: boolean; locked?: boolean; gainDb?: number; muted?: boolean } }
   /** Som do projeto: fader Geral (dB) e o som cruzado nas emendas (ms). */
   | { op: 'setAudio'; set: { masterDb?: number; crossfadeMs?: number; voice?: Partial<VoiceSettings>; duck?: { on?: boolean; depthDb?: number } } }
@@ -703,6 +710,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   shiftClips: ['clipIds', 'delta'],
   cutTextTime: ['clipId', 't0', 't1'],
   removeRanges: ['ranges', 'shortenMusic'],
+  overlapSeams: ['seams'],
   updateTrack: ['trackId', 'set'],
   setAudio: ['set'],
   renameProject: ['name'],
@@ -1377,6 +1385,22 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         break;
       }
       if (c.duration - round(o.t1 - o.t0) < MIN_DURATION - EPS) push('out_of_range', `O texto ficaria com menos de ${MIN_DURATION}s; remova o clipe.`);
+      break;
+    }
+    case 'overlapSeams': {
+      const seams: unknown = o.seams;
+      if (!Array.isArray(seams) || !seams.length || seams.length > OVERLAP_SEAMS_MAX) {
+        push('invalid_param', `seams deve ser uma lista de 1 a ${OVERLAP_SEAMS_MAX} emendas {"at","tail"} (segundos).`);
+        break;
+      }
+      const bad = seams.findIndex((x) => !isObj(x) || !isNum(x.at) || x.at < 0 || !isNum(x.tail) || x.tail < 0 || x.tail > OVERLAP_TAIL_MAX);
+      if (bad >= 0) {
+        push('invalid_param', `Emenda ${bad + 1}: {"at": tempo da emenda (s), "tail": de 0 a ${OVERLAP_TAIL_MAX} s}.`);
+        break;
+      }
+      // Sem emenda achada (ou sem sobra no arquivo), não faz nada: o corte que veio antes na mesma etapa continua valendo.
+      const locked = lockedTrackError(p, overlapSeamOps(p, o.seams));
+      if (locked) push('locked', locked);
       break;
     }
     case 'removeRanges': {
@@ -2144,6 +2168,7 @@ export function expandOp(p: Project, o: Op): Op[] {
     return [{ ...o, keyframeId: existing?.id ?? newId('kf') }];
   }
   if (o.op === 'removeRanges') return planRemoveRanges(p, o.ranges, removeRangesOptions(o));
+  if (o.op === 'overlapSeams') return overlapSeamOps(p, o.seams);
   if (o.op === 'addTag' && (o.tag.id === undefined || o.tag.n === undefined || o.tag.color === undefined)) {
     const n = o.tag.n ?? nextTagNumber(p);
     return [{ op: 'addTag', tag: { ...o.tag, id: o.tag.id ?? newId('tag'), n, color: o.tag.color ?? tagColorFor(n) } }];
@@ -3143,6 +3168,8 @@ function applyPrimitive(p: Project, o: Op): void {
       throw new Error('animate deve ser expandida antes de aplicar');
     case 'removeRanges':
       throw new Error('removeRanges deve ser expandida antes de aplicar');
+    case 'overlapSeams':
+      throw new Error('overlapSeams deve ser expandida antes de aplicar');
   }
 }
 
@@ -3258,6 +3285,8 @@ export function describeOp(o: Op): string {
       return 'Encurtar texto';
     case 'removeRanges':
       return o.ranges.length === 1 ? 'Apagar trecho' : `Apagar ${o.ranges.length} trechos`;
+    case 'overlapSeams':
+      return 'Emendas em zigue-zague';
     case 'removeClip':
       return 'Remover clipe';
     case 'removeMedia':
