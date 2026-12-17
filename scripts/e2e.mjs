@@ -8512,7 +8512,9 @@ dropIfOk(pedacos, pedOk);
   // começo e o efeito entra lá (na faixa Efeitos, por fora).
   await page.click('[data-testid=add-effect]');
   await page.waitForSelector('[data-testid=effect-gallery]');
-  const fxTile = page.locator('[data-testid=effect-gallery] .anim-tile').first();
+  // A galeria abre na última aba usada (no roteiro, a Atravessar, que não arrasta): escolhe a do VHS.
+  await page.click('[data-testid=fx-tab-vhs]');
+  const fxTile = page.locator('[data-testid=fx-vhs-gasta]');
   const tb = await fxTile.boundingBox();
   await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2);
   await page.mouse.down();
