@@ -1,5 +1,5 @@
 // Ações dos atalhos da linha do tempo (e dos botões que fazem o mesmo): copiar, recortar e colar clipes e pontos,
-// colar efeitos, escolher tudo, aparar até a agulha (Q e W, Ctrl+Q e Ctrl+W), congelar quadro (F), andar entre os cortes e o zoom.
+// colar efeitos, escolher tudo, aparar até a agulha (Q e W, Ctrl+Q e Ctrl+P), congelar quadro (F), andar entre os cortes e o zoom.
 // Inspirados no Premiere, no DaVinci Resolve e no CapCut. A tabela do cartão de atalhos fica em shortcuts.ts.
 
 import type { Clip } from '../core/model';
@@ -164,7 +164,7 @@ export function trimToPlayhead(side: 'start' | 'end'): void {
   trimAt(side, null);
 }
 
-/** Q e Ctrl+Q (start), W e Ctrl+W (end): o mesmo, na linha que segue o mouse (com ele na linha do tempo); senão, na agulha. */
+/** Q e Ctrl+Q (start), W e Ctrl+P (end): o mesmo, na linha que segue o mouse (com ele na linha do tempo); senão, na agulha. */
 export function trimAtCursor(side: 'start' | 'end'): void {
   trimAt(side, timelineCursor.time());
 }

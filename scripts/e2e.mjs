@@ -6275,8 +6275,9 @@ await keyAt('Control+z');
 const kz = await vids();
 check('Ctrl+Z desfaz o Q', JSON.stringify(kz) === JSON.stringify(kf), JSON.stringify(kz));
 
-// Ctrl+W e Ctrl+Q como o teclado de verdade: por sendInputEvent, que passa pelo before-input-event (onde mora o menu
-// padrão do Electron, que fecharia a janela com Ctrl+W). Ctrl+W apaga da agulha até o fim do clipe.
+// Ctrl+P, Ctrl+W e Ctrl+Q como o teclado de verdade: por sendInputEvent, que passa pelo before-input-event (onde mora
+// o menu padrão do Electron, que fecharia a janela com Ctrl+W). Ctrl+P apaga da agulha até o fim do clipe (longe do
+// Ctrl+Q, que apaga antes); o Ctrl+W, que foi o "apagar depois", só lembra a tecla nova.
 const ctrlLetter = (k) =>
   app.evaluate(({ BrowserWindow }, key) => {
     const wc = BrowserWindow.getAllWindows()[0].webContents;
@@ -6285,16 +6286,25 @@ const ctrlLetter = (k) =>
   }, k);
 const openWindows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length);
 await keyAt('Escape', 4.5);
-await ctrlLetter('w');
+await ctrlLetter('p');
 await page.waitForTimeout(400);
 const kw = await vids();
 const kwInfo = { t: await ev(() => window.__diretor.playback.get().time), windows: await openWindows() };
 check(
-  'Ctrl+W apaga da agulha até o fim do clipe e puxa o resto; a janela continua aberta',
+  'Ctrl+P apaga da agulha até o fim do clipe e puxa o resto; a janela continua aberta',
   JSON.stringify(kw) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 0.5, 1, false], [4.5, 4, 2, false]]) && kwInfo.t === 4.5 && kwInfo.windows === 1,
   `${JSON.stringify(kw)} · ${JSON.stringify(kwInfo)}`,
 );
 await keyAt('Control+z');
+await ev(() => window.__diretor.playback.seek(4.5));
+await ctrlLetter('w');
+await page.waitForTimeout(400);
+const kOldW = { windows: await openWindows(), vids: await vids(), toast: await ev(() => document.querySelector('.toast')?.textContent ?? '') };
+check(
+  'Ctrl+W não apaga nada nem fecha a janela: avisa que o apagar depois agora é Ctrl+P',
+  kOldW.windows === 1 && JSON.stringify(kOldW.vids) === JSON.stringify(kf) && /Ctrl\+P/.test(kOldW.toast),
+  JSON.stringify(kOldW),
+);
 // O botão Apagar antes (ao lado do Cortar): com o mouse em cima, pinta o pedaço que vai sair; o clique faz o mesmo que o Q.
 await ev(() => window.__diretor.playback.seek(4.5));
 await page.hover('[data-testid=trim-before]');
@@ -6314,17 +6324,18 @@ check(
   `${JSON.stringify(kb)} · ${JSON.stringify({ trimHintBox, clipUnder })}`,
 );
 await keyAt('Control+z');
-// Num campo de texto, Ctrl+W e Ctrl+Q não apagam nada e também não fecham a janela.
+// Num campo de texto, Ctrl+W, Ctrl+Q e Ctrl+P não apagam nada e também não fecham a janela.
 await ev(() => window.__diretor.playback.seek(4.5));
 await ev(() => document.querySelector('[data-testid=ai-input]')?.focus());
 await ctrlLetter('w');
 await ctrlLetter('q');
+await ctrlLetter('p');
 await page.waitForTimeout(1500);
 const kText = { windows: await openWindows(), vids: await vids() };
 await ev(() => document.activeElement?.blur());
-check('num campo de texto, Ctrl+W e Ctrl+Q não apagam nem fecham a janela', kText.windows === 1 && JSON.stringify(kText.vids) === JSON.stringify(kf), JSON.stringify(kText));
+check('num campo de texto, Ctrl+W, Ctrl+Q e Ctrl+P não apagam nem fecham a janela', kText.windows === 1 && JSON.stringify(kText.vids) === JSON.stringify(kf), JSON.stringify(kText));
 
-// Com o mouse em cima da linha do tempo, Ctrl+B e Ctrl+W agem na linha que segue o mouse, e não na agulha parada.
+// Com o mouse em cima da linha do tempo, Ctrl+B e Ctrl+P agem na linha que segue o mouse, e não na agulha parada.
 // Sem nada escolhido, o Ctrl+B corta todas as faixas ali (o vídeo e a legenda); a agulha fica onde estava.
 // A agulha em 0,5 s antes de rolar (levar a agulha pode rolar a linha do tempo até ela).
 await keyAt('Escape', 0.5);
@@ -6364,12 +6375,12 @@ check(
 await page.keyboard.press('Control+z');
 await page.waitForTimeout(60);
 await hoverAt(4.5);
-await page.keyboard.press('Control+w');
+await page.keyboard.press('Control+p');
 await page.waitForTimeout(100);
 const kwMouse = await vids();
 const kwMouseT = await ev(() => window.__diretor.playback.get().time);
 check(
-  'Ctrl+W com o mouse na linha do tempo apaga da linha do mouse até o fim do clipe (a agulha fica)',
+  'Ctrl+P com o mouse na linha do tempo apaga da linha do mouse até o fim do clipe (a agulha fica)',
   JSON.stringify(kwMouse) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 0.5, 1, false], [4.5, 4, 2, false]]) && kwMouseT === 0.5,
   `${JSON.stringify(kwMouse)} · agulha ${kwMouseT}`,
 );

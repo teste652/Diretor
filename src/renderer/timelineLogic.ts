@@ -223,7 +223,7 @@ export function nextEdit(points: number[], t: number, fps: number): number | nul
 }
 
 /**
- * O clipe que Q e W (ou Ctrl+Q e Ctrl+W) aparam e que o F congela na agulha: o escolhido que passa por ela (o primeiro, em faixa
+ * O clipe que Q e W (ou Ctrl+Q e Ctrl+P) aparam e que o F congela na agulha: o escolhido que passa por ela (o primeiro, em faixa
  * destravada) ou, sem ele, o vídeo de cima nela. Q e W aceitam qualquer tipo de clipe escolhido; o F, só vídeo.
  */
 export function clipAtPlayhead(view: Project, selection: string[], t: number, videoOnly = false): Clip | undefined {
@@ -250,7 +250,7 @@ export function trimToPlayheadOp(view: Project, c: Clip, t: number, side: 'start
 }
 
 /**
- * O pedaço [de, até] (s, na linha do tempo de hoje) que Q/W (Ctrl+Q/Ctrl+W, os botões Apagar antes/depois) tirariam
+ * O pedaço [de, até] (s, na linha do tempo de hoje) que Q/W (Ctrl+Q/Ctrl+P, os botões Apagar antes/depois) tirariam
  * do clipe: o que a linha do tempo pinta com o mouse em cima do botão. Null quando não há o que apagar.
  */
 export function trimToPlayheadSpan(view: Project, c: Clip, t: number, side: 'start' | 'end'): [number, number] | null {

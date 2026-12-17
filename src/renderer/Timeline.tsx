@@ -332,7 +332,7 @@ export function deleteMarkedRange(): void {
 const round = (n: number) => Math.round(n * 1000) / 1000;
 
 /**
- * Apagar antes (start) e Apagar depois (end) da agulha, ao lado do Cortar: o mesmo que Q/W e Ctrl+Q/Ctrl+W. Com o
+ * Apagar antes (start) e Apagar depois (end) da agulha, ao lado do Cortar: o mesmo que Q/W e Ctrl+Q/Ctrl+P. Com o
  * mouse em cima, a linha do tempo pinta o pedaço que vai sair.
  */
 function TrimButton({ side }: { side: 'start' | 'end' }) {
@@ -343,7 +343,7 @@ function TrimButton({ side }: { side: 'start' | 'end' }) {
       title={
         before
           ? 'Apagar antes da agulha: do começo do clipe até a agulha, sem deixar buraco. Pelo teclado (Ctrl+Q ou Q), até a linha do mouse.'
-          : 'Apagar depois da agulha: da agulha até o fim do clipe, sem deixar buraco. Pelo teclado (Ctrl+W ou W), da linha do mouse.'
+          : 'Apagar depois da agulha: da agulha até o fim do clipe, sem deixar buraco. Pelo teclado (Ctrl+P ou W), da linha do mouse.'
       }
       aria-label={before ? 'Apagar antes da agulha' : 'Apagar depois da agulha'}
       onClick={() => trimToPlayhead(side)}
@@ -1710,7 +1710,7 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
       <hr />
       {item('Cortar na agulha', 'Ctrl+D', splitAtPlayhead, 'clip-menu-split', !atPlayhead)}
       {item('Apagar antes da agulha', 'Ctrl+Q', () => trimToPlayhead('start'), 'clip-menu-trim-before', !canTrim('start'), 'start')}
-      {item('Apagar depois da agulha', 'Ctrl+W', () => trimToPlayhead('end'), 'clip-menu-trim-after', !canTrim('end'), 'end')}
+      {item('Apagar depois da agulha', 'Ctrl+P', () => trimToPlayhead('end'), 'clip-menu-trim-after', !canTrim('end'), 'end')}
       {c.kind === 'video' && item('Congelar quadro', 'Shift+F', freezeAtPlayhead, 'clip-menu-freeze', !atPlayhead)}
       {c.kind === 'video' &&
         item(
