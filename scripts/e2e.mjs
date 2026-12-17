@@ -2902,6 +2902,30 @@ const secondsOf = (file) => {
 await analyzeLink(`${siteUrl}/comprido.mp4`);
 await page.click('[data-testid=dl-piece]');
 await page.waitForSelector('[data-testid=dl-from]');
+// Digitando só os números, os dois pontos aparecem sozinhos (entram pela direita, como num cronômetro). Clicar
+// na caixa seleciona tudo, para digitar por cima do "0:00:00" e do fim que já vêm escritos.
+const caixa = (id) => ev((k) => document.querySelector(`[data-testid=${k}]`)?.value, id);
+await page.click('[data-testid=dl-from]');
+await page.keyboard.type('1');
+const mascara1 = await caixa('dl-from');
+await page.keyboard.type('05');
+const mascaraDo = await caixa('dl-from');
+await page.click('[data-testid=dl-to]');
+await page.keyboard.type('1300');
+const mascaraAte = await caixa('dl-to');
+await page.keyboard.press('Backspace');
+const mascaraApagou = await caixa('dl-to');
+await page.keyboard.press('Control+A');
+await page.keyboard.type('1m');
+const mascaraLetra = await caixa('dl-to');
+await page.keyboard.type('in20s');
+await page.press('[data-testid=dl-to]', 'Tab');
+const mascaraFim = await ev(() => ({ to: document.querySelector('[data-testid=dl-to]')?.value, len: document.querySelector('[data-testid=dl-piece-len]')?.textContent }));
+check(
+  'só um pedaço: digitando só os números, os dois pontos aparecem sozinhos (105 vira 0:01:05); apagar anda para a direita; "1min20s" ainda vale',
+  mascara1 === '0:00:01' && mascaraDo === '0:01:05' && mascaraAte === '0:13:00' && mascaraApagou === '0:01:30' && mascaraLetra === '1m' && mascaraFim.to === '0:01:20' && mascaraFim.len === 'Pedaço de 15 s',
+  JSON.stringify({ mascara1, mascaraDo, mascaraAte, mascaraApagou, mascaraLetra, mascaraFim }),
+);
 // Começo e fim do jeito que se escreve ("1:05" e "1min20s"); ao sair da caixa, vira horas:minutos:segundos.
 await page.fill('[data-testid=dl-from]', '1:05');
 await page.fill('[data-testid=dl-to]', '0:00:30');
