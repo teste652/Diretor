@@ -58,7 +58,7 @@ export async function renderStoryShots(sb: Storyboard, signal: AbortSignal = new
   if (!preview) return {};
   if (storyboards.rendering(sb.id)) return {};
   // Os prints só valem no projeto (e na revisão) em que a IA escreveu as etapas.
-  if ((sb.projectId && sb.projectId !== session.project.id) || session.project.revision !== preview.baseRevision) {
+  if ((sb.projectId && sb.projectId !== session.project.id) || !session.sameClips(preview.baseRevision)) {
     const message = 'O projeto mudou depois que a IA fez o roteiro. Ao aprovar, ela monta pelo roteiro.';
     storyboards.update(sb.id, { preview: { ...preview, failed: message } });
     return { error: 'stale_revision', message };

@@ -1,5 +1,6 @@
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { type Clip, type Project, type Track, type MediaClip, type MediaItem, type VideoClip, clipLabel, in3D, isMediaClip, isProjectFps, isSoundTrack, newId, projectDuration } from '../core/model';
+import { type Clip, type Project, type Track, type MediaClip, type MediaItem, type TimelineTag, type VideoClip, MIN_TAG_LENGTH, clipLabel, in3D, isMediaClip, isProjectFps, isSoundTrack, newId, projectDuration } from '../core/model';
+import { tagHex, tagSpan, tagsByClip } from '../core/tags';
 import { barGain, mixTrackOf, soundOff } from '../core/audio/plan';
 import { splitCaptionText, tallCaptionY } from '../core/captions';
 import { type Op, type TrimEdge, applyOps, clampTrimDelta } from '../core/operations';
@@ -58,6 +59,8 @@ import { speedLabel, speedOf } from '../core/speed';
 import { COVERED_WHOLE, type CoveredVideo, coverageReport, noticeableCovered } from '../core/coverage';
 import { imagePool } from './images';
 import './auto-captions.css';
+import { ClipTagChips, ClipTagLine, TagMenu, TagStrip, TAG_ROW_H, tagRows, type TagLive } from './TimelineTags';
+import { addTimeTag, deleteSelectedTag, findTag, markWithTag, seekToTag, selectTag, tagMenu, updateTag, useTagSelection } from './tags';
 
 type DragState = (
   /** `moved`: o ponteiro já passou da folga do clique (CLICK_SLOP_PX); antes disso, soltar é um clique que move a agulha. */
@@ -68,7 +71,21 @@ type DragState = (
   | { kind: 'scrub' }
   /** Shift+arrastar na régua: marca o trecho entre o ponto de partida (t0) e o ponteiro. */
   | { kind: 'mark'; t0: number }
+  /** Uma etiqueta de tempo na faixa Etiquetas: mover (`move`) ou puxar uma ponta; `dt` é quanto andou (s). */
+  | { kind: 'tag'; tagId: string; edge: 'move' | 'start' | 'end'; start: number; end: number; x0: number; dt: number; moved: boolean }
+  /** Arrastar na parte vazia da faixa Etiquetas: uma etiqueta nova de t0 até o ponteiro (t1). */
+  | { kind: 'tagNew'; t0: number; t1: number; x0: number; moved: boolean }
 ) & { pointerId: number };
+
+/** O pedaço de uma etiqueta enquanto é arrastada (mover ou uma ponta), sem passar do zero nem ficar curto demais. */
+function tagDragSpan(d: Extract<DragState, { kind: 'tag' }>): [number, number] {
+  if (d.edge === 'move') {
+    const dt = Math.max(-d.start, d.dt);
+    return [d.start + dt, d.end + dt];
+  }
+  if (d.edge === 'start') return [Math.max(0, Math.min(d.start + d.dt, d.end - MIN_TAG_LENGTH)), d.end];
+  return [d.start, Math.max(d.end + d.dt, d.start + MIN_TAG_LENGTH)];
+}
 
 /**
  * As faixas da linha do tempo. O som de cada vídeo fica dentro do próprio clipe (barrinhas no chão dele); a faixa Áudio
@@ -184,6 +201,8 @@ export function deleteSelectedKeyframeOrClip() {
     if (a?.kind === 'video' && a.transitionOut) run([{ op: 'setTransition', clipId: seam, type: null }], 'Tirar transição');
     return;
   }
+  // Com uma etiqueta escolhida, o Delete tira a etiqueta (o clipe fica).
+  if (deleteSelectedTag()) return;
   const sel = session.selection.keyframe;
   if (sel) {
     const c = session.view.clips.find((x) => x.id === sel.clipId);
@@ -449,11 +468,17 @@ export function Timeline() {
         const t = snap(timeAt(clientX));
         return marks.set(withOut(withIn(marks.get(), Math.min(drag.t0, t)), Math.max(drag.t0, t)));
       }
+      if (drag.kind === 'tagNew') {
+        const moved = pastClickSlop(drag.moved, contentX(clientX) - drag.x0);
+        const t1 = snap(timeAt(clientX));
+        if (moved !== drag.moved || t1 !== drag.t1) setDrag({ ...drag, t1, moved });
+        return;
+      }
       const dx = contentX(clientX) - drag.x0;
       // Até passar da folga do clique nada anda: um clique com a mão tremendo um pouco não apara nem move.
       const moved = pastClickSlop(drag.moved, dx);
       const dt = !moved ? 0 : drag.kind === 'move' ? magnet(drag.group, snap(dx / pps), altKey) : snap(dx / pps);
-      if (dt !== drag.dt || moved !== drag.moved) setDrag({ ...drag, dt, moved });
+      if (dt !== drag.dt || moved !== drag.moved) setDrag({ ...drag, dt, moved } as DragState);
     };
     dragMove.current = apply;
     const move = (e: PointerEvent) => {
@@ -466,6 +491,31 @@ export function Timeline() {
       if (e.pointerId !== drag.pointerId) return;
       setDrag(null);
       if (drag.kind === 'scrub' || drag.kind === 'mark') return;
+      if (drag.kind === 'tagNew') {
+        const a = Math.min(drag.t0, drag.t1);
+        const b = Math.max(drag.t0, drag.t1);
+        // Um clique (sem arrastar) na faixa leva a agulha para lá.
+        if (!drag.moved || b - a < MIN_TAG_LENGTH) {
+          selectTag(null);
+          return playback.seek(drag.t0);
+        }
+        addTimeTag(a, b);
+        return;
+      }
+      if (drag.kind === 'tag') {
+        const tag = findTag(drag.tagId);
+        if (!tag) return;
+        // Um clique escolhe a etiqueta e leva a agulha ao começo dela.
+        if (!drag.moved || !drag.dt) {
+          selectTag(tag.id);
+          if (!drag.moved) seekToTag(tag);
+          return;
+        }
+        const [a, b] = tagDragSpan(drag);
+        updateTag(tag.id, drag.edge === 'move' ? { start: a, end: b } : drag.edge === 'start' ? { start: a } : { end: b });
+        selectTag(tag.id);
+        return;
+      }
       const dx = contentX(e.clientX) - drag.x0;
       // Um clique (sem arrastar) em qualquer ponto de um clipe, inclusive nas bordas de aparar, leva a agulha para lá.
       // No losango, a agulha já foi para o tempo do ponto ao apertar.
@@ -638,6 +688,33 @@ export function Timeline() {
   const selectedCount = selectedIds.size;
   const selectedTracks = new Set(view.clips.filter((clip) => selectedIds.has(clip.id)).map((clip) => clip.trackId));
   const timelineGridStyle = { width, '--timeline-grid-step': `${step * pps}px` } as CSSProperties;
+  // Etiquetas: as de um pedaço do tempo ficam na faixa Etiquetas (embaixo da régua); as de clipe, no próprio clipe.
+  const tagSel = useTagSelection();
+  const timeTags = useMemo(() => (view.tags ?? []).filter((t) => !t.clipIds && t.start !== undefined && t.end !== undefined), [view.tags]);
+  const clipTags = useMemo(() => tagsByClip(view), [view.tags]);
+  const tagStripH = timeTags.length ? tagRows(timeTags).count * TAG_ROW_H + 4 : 0;
+  const tagLive: TagLive =
+    drag?.kind === 'tag' && drag.moved
+      ? (([a, b]) => ({ tagId: drag.tagId, start: a, end: b }))(tagDragSpan(drag))
+      : drag?.kind === 'tagNew' && drag.moved
+        ? { tagId: null, start: Math.min(drag.t0, drag.t1), end: Math.max(drag.t0, drag.t1) }
+        : null;
+  /** O pedaço destacado por todas as faixas: a etiqueta sendo arrastada ou a escolhida. */
+  const bandTag = tagLive?.tagId ? findTag(tagLive.tagId) : tagSel ? findTag(tagSel) : undefined;
+  const bandSpan = tagLive?.tagId ? ([tagLive.start, tagLive.end] as [number, number]) : bandTag ? tagSpan(view, bandTag) : null;
+  const onTagDown = (tagId: string, edge: 'move' | 'start' | 'end', e: React.PointerEvent) => {
+    e.stopPropagation();
+    if (e.button !== 0 || !e.isPrimary) return;
+    const tag = findTag(tagId);
+    if (!tag || tag.start === undefined || tag.end === undefined) return;
+    setDrag({ kind: 'tag', tagId, edge, start: tag.start, end: tag.end, x0: contentX(e.clientX), dt: 0, moved: false, pointerId: e.pointerId });
+  };
+  const onTagStripDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    e.stopPropagation();
+    const t = snap(timeAt(e.clientX));
+    setDrag({ kind: 'tagNew', t0: t, t1: t, x0: contentX(e.clientX), moved: false, pointerId: e.pointerId });
+  };
 
   return (
     <div className="panel timeline" ref={panelRef}>
@@ -756,6 +833,24 @@ export function Timeline() {
       </div>
       <div className="tl-body">
         <div className="tl-heads">
+          {/* No canto da régua, ao lado de onde as etiquetas aparecem (a barra de cima já está cheia). */}
+          <div className="tl-corner">
+            <button
+              className="btn ghost tag-add"
+              title="Marcar com etiqueta (M): o clipe escolhido, o pedaço marcado na régua (Shift+arrastar) ou 2 s na agulha. No pedido, é só dizer “na etiqueta 1”."
+              onClick={() => markWithTag()}
+              data-testid="add-tag"
+            >
+              {Icon.tag} Etiqueta
+            </button>
+          </div>
+          {tagStripH > 0 && (
+            <div className="tl-head tags-head" style={{ height: tagStripH }} title="Os pedaços marcados com etiqueta. Arraste na faixa para marcar outro.">
+              <span className="name">
+                {Icon.tag} Etiquetas
+              </span>
+            </div>
+          )}
           {LANES.map((l) => {
             const tr = trackOf(l.kind);
             const sound = isSoundTrack(l.kind);
@@ -822,6 +917,9 @@ export function Timeline() {
               ))}
               <CacheBars project={view} pps={pps} t0={t0} t1={t1} />
             </div>
+            {tagStripH > 0 && (
+              <TagStrip tags={timeTags} pps={pps} t0={t0} t1={t1} live={tagLive} selected={tagSel} onTagDown={onTagDown} onStripDown={onTagStripDown} />
+            )}
             {LANES.map((l) => {
               const tr = trackOf(l.kind);
               const clips = visibleClips(drawn.clips.filter((c) => c.trackId === tr?.id), t0, t1);
@@ -874,6 +972,7 @@ export function Timeline() {
                         onKfMenu={onKfMenu}
                         onClipMenu={onClipMenu}
                         aiFlash={aiFlash && aiFlash.ids.has(c.id) ? aiFlash.at : undefined}
+                        tags={clipTags.get(c.id)}
                         onDown={onDown}
                         onKfDown={onKfDown}
                         />
@@ -930,6 +1029,13 @@ export function Timeline() {
                 {mk.out !== null && <div className="mark-out" style={{ left: mk.out * pps }} />}
               </>
             )}
+            {bandSpan && bandTag && (
+              <div
+                className="tag-band"
+                style={{ '--tag': tagHex(bandTag.color), left: bandSpan[0] * pps, width: Math.max(2, (bandSpan[1] - bandSpan[0]) * pps) } as CSSProperties}
+                data-testid="tag-band"
+              />
+            )}
             <div ref={pointer.guide} className="tl-guide" data-testid="timeline-hover-guide" aria-hidden="true" hidden />
             <div ref={pointer.marquee} className="tl-marquee" data-testid="timeline-marquee" aria-hidden="true" hidden />
             <Playhead pps={pps} scrollRef={scrollRef} follow={!drag} />
@@ -937,6 +1043,7 @@ export function Timeline() {
         </div>
       </div>
       {clipMenu && <ClipMenu menu={clipMenu} close={() => setClipMenu(null)} />}
+      <TagMenu />
       {kfMenu && (
         <div className="ctx-menu" style={{ left: kfMenu.x, top: kfMenu.y }} onPointerDown={(e) => e.stopPropagation()} data-testid="kf-menu">
           <button
@@ -1064,6 +1171,8 @@ const ClipBlock = memo(function ClipBlock(props: {
   onClipMenu: (clipId: string, e: React.MouseEvent) => void;
   /** Quando a IA mexeu neste clipe agora há pouco (aplicado direto): ele pisca uma vez. */
   aiFlash?: number;
+  /** As etiquetas deste clipe: a linha da cor no alto e o selo antes do nome. */
+  tags?: TimelineTag[];
 }) {
   const { clip: c } = props;
   // Um losango por instante (agrupa propriedades no mesmo tempo).
@@ -1122,10 +1231,12 @@ const ClipBlock = memo(function ClipBlock(props: {
           />
         )}
         {props.aiFlash !== undefined && <i key={props.aiFlash} className="ai-flash" title="A IA mexeu aqui agora (Ctrl+Z desfaz)" />}
+        {props.tags && <ClipTagLine tags={props.tags} />}
         {props.covered && <CoveredZones clip={c} covered={props.covered} pps={props.pps} />}
         <div className="handle l" onPointerDown={(e) => props.onDown(c.id, 'trimL', e)} />
         <span className="label">
           {props.isNewDraft ? 'Rascunho da IA · ' : ''}
+          {props.tags && <ClipTagChips tags={props.tags} />}
           {in3D(c) && <i className="d3">3D</i>}
           {c.kind === 'video' && c.freeze && <i className="fz">{Icon.freeze}</i>}
           {c.kind === 'effect' && <i className="fz">{Icon.fx}</i>}
@@ -1404,6 +1515,11 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
       {canDetachAudio(c) && item('Separar áudio', '', () => detachAudio(c.id), 'clip-menu-detach')}
       {hasSound(session.view, c) && item(c.soundFx ? 'Trocar o efeito de som…' : 'Efeito de som…', '', () => soundFxGallery.set(true), 'clip-menu-soundfx')}
       {Object.values(c.props).some((ap) => ap.keyframes.length) && item('Ver os pontos de animação', 'Alt+K', () => kfArea.set(true), 'clip-menu-keys')}
+      <hr />
+      {item('Marcar com etiqueta', 'M', () => markWithTag('clip'), 'clip-menu-tag')}
+      {(session.view.tags ?? [])
+        .filter((t) => t.clipIds?.includes(c.id))
+        .map((t) => item(`${t.name || `Etiqueta ${t.n}`} (${t.color})…`, '', () => tagMenu.set({ tagId: t.id, x: menu.x, y: menu.y }), `clip-menu-tag-${t.n}`))}
       <hr />
       {item('Apagar', 'Delete', deleteSelectedKeyframeOrClip, 'clip-menu-delete')}
     </div>

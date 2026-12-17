@@ -374,7 +374,7 @@ async function renderVisualForChat(method: 'create_visual_reference' | 'preview_
     if (!base.ok) return { error: base.code, message: base.message, details: base.details };
     return previewVisualEdit(base.project, input.data, signal);
   }
-  if (baseRevision !== session.project.revision)
+  if (!session.sameClips(baseRevision))
     return { error: 'stale_revision', message: 'O projeto mudou. Leia get_context e confira a edição na revisão atual.' };
   return previewVisualEdit(session.project, input.data, signal);
 }

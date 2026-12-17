@@ -213,6 +213,12 @@ if (exporting) {
   const asked = (h.messages ?? []).filter((m) => m.who === 'usuário → Claude Desktop').pop();
   say(asked ? `Você pediu ao Claude Desktop: ${asked.text}` : 'Não achei o seu pedido na conversa.');
   finish(true);
+} else if (/Etiquetas que o usuário pôs na linha do tempo/.test(text)) {
+  // Pedido citando uma etiqueta da linha do tempo: o pedaço dela vem junto do pedido e no get_context.
+  const n = Number(text.match(/etiqueta (\d+)/i)?.[1]);
+  const tg = (ctx.etiquetas ?? []).find((t) => t.n === n);
+  say(tg ? `Etiqueta ${tg.n} (${tg.cor}): de ${tg.start} a ${tg.end} s.` : 'Não achei a etiqueta.');
+  finish(true);
 } else if (!clipId) {
   say('Selecione um clipe para eu animar.');
   finish(true);

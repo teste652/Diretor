@@ -2,7 +2,7 @@
 // propostas do Claude em rascunho. É a única porta de entrada para mudar o
 // projeto, tanto pela interface quanto pelo MCP.
 
-import { type Op, OpValidationError, USER_ONLY_OPS, aiFpsChange, applyOps, describeOp, touchedClipIds } from './operations';
+import { type Op, OpValidationError, USER_ONLY_OPS, aiFpsChange, applyOps, describeOp, isTagOnly, touchedClipIds } from './operations';
 import { type Project, createProject, findClip } from './model';
 import { type Seam, draftSeams } from './pieces';
 import { SAME_T } from './time';
@@ -64,6 +64,8 @@ export interface HistoryEntry {
   after: Project;
   proposalId?: string;
   stepId?: string;
+  /** Só mudou etiquetas (nenhum clipe): desfazer e refazer também não desatualizam o rascunho da IA. */
+  tagOnly?: boolean;
 }
 
 export interface Selection {
@@ -314,6 +316,8 @@ export class EditorSession {
   private readonly noDraft = emptyDraftInfo();
   private activitySeq = 0;
   private noteSeq = 0;
+  /** Revisões que só mudaram etiquetas: os clipes são os mesmos da revisão anterior (ver sameClips). */
+  private tagRevisions = new Set<number>();
   /** requestId → proposta e conteúdo do pedido (idempotência sem engolir pedidos novos). */
   private requestLog = new Map<string, { proposalId: string; fingerprint: string }>();
   /** Propostas feitas (ou trazidas de volta) com o projeto de agora aberto: as de outro projeto não são guardadas com ele. */
@@ -497,8 +501,9 @@ export class EditorSession {
         this.emit();
         return { ok: true, target: 'draft' };
       }
-      // Vai para o projeto e o rascunho fica desatualizado: os seus ajustes nele se perderiam sem aviso.
-      if (this.draftEdits && confirmDrop && !confirmDrop()) return { ok: false, message: '' };
+      // Vai para o projeto e o rascunho fica desatualizado: os seus ajustes nele se perderiam sem aviso. As etiquetas
+      // não mexem em clipe nenhum: o rascunho continua valendo.
+      if (this.draftEdits && confirmDrop && !isTagOnly(ops) && !confirmDrop()) return { ok: false, message: '' };
       this.commit(ops, label ?? (ops.length === 1 ? describeOp(ops[0]) : 'Edição'), 'user');
       return { ok: true, target: 'project' };
     } catch (e) {
@@ -537,14 +542,35 @@ export class EditorSession {
     const { aiStep, ...where } = meta;
     if (aiStep && where.stepId) recordAiStep(project, { id: where.stepId, proposalId: where.proposalId ?? '', title: aiStep.title, label: aiStep.label, at: Date.now() }, ops);
     this.project = project;
-    this.past.push({ id: sid('h'), label, source, before, after: project, ...where });
+    const tagOnly = isTagOnly(ops);
+    this.past.push({ id: sid('h'), label, source, before, after: project, ...where, ...(tagOnly ? { tagOnly } : {}) });
     if (this.past.length > 200) this.past.shift();
     this.future = [];
     this.dirty = true;
     this.viewCache = null;
     this.selection = this.cleanSelection(this.selection);
+    if (tagOnly) this.keepDraftFresh(before.revision);
     this.checkStale(meta.proposalId);
     this.emit();
+  }
+
+  /**
+   * Só as etiquetas mudaram (de `from` para a revisão atual): os clipes são os mesmos, então o rascunho aberto e a
+   * revisão que a IA leu continuam valendo.
+   */
+  private keepDraftFresh(from: number): void {
+    this.tagRevisions.add(this.project.revision);
+    const p = this.openProposal;
+    if (p?.status === 'active' && p.expectedRevision === from) p.expectedRevision = this.project.revision;
+  }
+
+  /** A revisão `base` tem os mesmos clipes da atual: depois dela, só etiquetas mudaram (ou nada). */
+  sameClips(base: number): boolean {
+    const cur = this.project.revision;
+    if (base === cur) return true;
+    if (!Number.isInteger(base) || base > cur || cur - base > 200) return false;
+    for (let r = base + 1; r <= cur; r++) if (!this.tagRevisions.has(r)) return false;
+    return true;
   }
 
   /** Com um rascunho aberto, desfazer/refazer mexe só nos ajustes do rascunho. */
@@ -593,9 +619,10 @@ export class EditorSession {
     if (this.activeStep) return this.draftHistoryMove('undo');
     const e = this.past.pop();
     if (!e) return false;
-    const rev = this.project.revision + 1;
-    this.project = { ...e.before, revision: rev };
+    const from = this.project.revision;
+    this.project = { ...e.before, revision: from + 1 };
     this.future.push(e);
+    if (e.tagOnly) this.keepDraftFresh(from);
     this.afterHistoryMove(`Desfeito: ${e.label}`);
     return true;
   }
@@ -604,9 +631,10 @@ export class EditorSession {
     if (this.activeStep) return this.draftHistoryMove('redo');
     const e = this.future.pop();
     if (!e) return false;
-    const rev = this.project.revision + 1;
-    this.project = { ...e.after, revision: rev };
+    const from = this.project.revision;
+    this.project = { ...e.after, revision: from + 1 };
     this.past.push(e);
+    if (e.tagOnly) this.keepDraftFresh(from);
     this.afterHistoryMove(`Refeito: ${e.label}`);
     return true;
   }
@@ -712,6 +740,7 @@ export class EditorSession {
   // ---------- arquivo ----------
   load(project: Project, filePath: string | null): void {
     this.diskRevision = project.revision;
+    this.tagRevisions.clear();
     this.ownIds.clear();
     // A revisão só cresce na sessão: um knownRevision antigo nunca bate com outro conteúdo.
     this.project = { ...project, revision: Math.max(project.revision, this.project.revision + 1) };
@@ -852,7 +881,7 @@ export class EditorSession {
       return r;
     }
 
-    if (input.baseRevision !== this.project.revision) {
+    if (!this.sameClips(input.baseRevision)) {
       return {
         ok: false,
         code: 'stale_revision',
@@ -960,7 +989,7 @@ export class EditorSession {
       };
     }
     // Só as decisões desta proposta podem ter mudado a revisão desde então.
-    if (baseRevision !== this.project.revision && p.expectedRevision !== this.project.revision) {
+    if (!this.sameClips(baseRevision) && p.expectedRevision !== this.project.revision) {
       return {
         ok: false,
         code: 'stale_revision',

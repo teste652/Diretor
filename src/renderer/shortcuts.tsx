@@ -77,6 +77,11 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
     title: 'Mais',
     items: [
       {
+        keys: ['M'],
+        label: 'Marcar com etiqueta',
+        tip: 'O clipe escolhido, o pedaço marcado na régua (I e O) ou 2 s na agulha. No pedido à IA, é só dizer “na etiqueta 1”. Botão direito na etiqueta: nome e cor.',
+      },
+      {
         keys: ['Shift+F'],
         label: 'Congelar quadro',
         tip: '3 s do quadro da agulha, parado e sem som. Estique a borda para durar mais.',

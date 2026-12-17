@@ -18,6 +18,7 @@ import { bridgeFilePath } from '../shared/paths';
 import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
 import { OUTSIDE_INSTRUCTIONS } from '../core/outsideInbox';
 import { SHARED_CHAT_OUTSIDE } from '../core/chatShare';
+import { TAG_INSTRUCTIONS } from '../core/tags';
 import {
   changesComposition, IMAGE_SELECTION_INSTRUCTIONS, MOTION_DESIGN_INSTRUCTIONS, referenceVideoInput,
   type ReferenceVideoSheet, renderDraftInput, reviewEditInput, VIDEO_REFERENCE_INSTRUCTIONS, VISUAL_REFERENCE_INSTRUCTIONS,
@@ -166,7 +167,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
   const inPanel = process.env.DIRETOR_CLIENT === 'claude' || process.env.DIRETOR_CLIENT === 'codex';
   const server = new McpServer(
     { name: 'diretor', version: '0.1.0' },
-    { instructions: `${VISUAL_REFERENCE_INSTRUCTIONS}\n${IMAGE_SELECTION_INSTRUCTIONS}\n${VIDEO_REFERENCE_INSTRUCTIONS}\n${MOTION_DESIGN_INSTRUCTIONS}\n${STORYBOARD_INSTRUCTIONS}${inPanel ? '' : `\n${OUTSIDE_INSTRUCTIONS}\n${SHARED_CHAT_OUTSIDE}`}` },
+    { instructions: `${TAG_INSTRUCTIONS}\n${VISUAL_REFERENCE_INSTRUCTIONS}\n${IMAGE_SELECTION_INSTRUCTIONS}\n${VIDEO_REFERENCE_INSTRUCTIONS}\n${MOTION_DESIGN_INSTRUCTIONS}\n${STORYBOARD_INSTRUCTIONS}${inPanel ? '' : `\n${OUTSIDE_INSTRUCTIONS}\n${SHARED_CHAT_OUTSIDE}`}` },
   );
   // O chat abre um servidor novo por mensagem. Clientes MCP externos podem
   // usar a composição visual, mantendo compatibilidade com edições existentes.
@@ -176,7 +177,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'get_context',
-    'Lê o estado do editor Diretor: revisão, seleção atual (clipes compactos com keyframes) e playhead. Por padrão só a seleção. Passe knownRevision para reaproveitar o que já tem (responde {unchanged}). include:["timeline"] traz todos os clipes (use range para limitar). Com o modo econômico ligado há um teto de tamanho: se vier "truncated", reduza o pedido ou use allowLarger:true (o usuário autoriza no editor). Desligado, não há teto. Quando há, "warnings" lista vídeo escondido atrás de imagens (videoCoberto) e faixa preta na borda do quadro (bordaPreta), cada um com o trecho, os clipes e o conserto ("fix").',
+    'Lê o estado do editor Diretor: revisão, seleção atual (clipes compactos com keyframes) e playhead. Por padrão só a seleção. Passe knownRevision para reaproveitar o que já tem (responde {unchanged}). include:["timeline"] traz todos os clipes (use range para limitar). Com o modo econômico ligado há um teto de tamanho: se vier "truncated", reduza o pedido ou use allowLarger:true (o usuário autoriza no editor). Desligado, não há teto. Quando há, "warnings" lista vídeo escondido atrás de imagens (videoCoberto) e faixa preta na borda do quadro (bordaPreta), cada um com o trecho, os clipes e o conserto ("fix"). "etiquetas" (sempre que houver) são os pedaços e clipes que o usuário marcou para citar nos pedidos: n, nome, cor, start, end e, se forem clipes, os ids em "clipes".',
     {
       knownRevision: z.number().int().optional(),
       include: z.array(z.enum(['timeline', 'media'])).optional(),
