@@ -163,9 +163,15 @@ jobs:
           TAG=teste
           NOME=Diretor-Setup.exe
           # Rodar de novo uma execução antiga nunca troca o link por uma versão mais velha.
-          ATUAL=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
-          if [ "$ATUAL" != "$GITHUB_SHA" ]; then
-            echo "::notice::A main já está em ${ATUAL:0:7}. Este instalador (${GITHUB_SHA:0:7}) não é o mais novo e não foi publicado."
+          # Compara com a versão que já está no link (e não com o commit atual da main):
+          # com merges a cada menos de ~20 min, a main sempre andava antes do fim do teste
+          # e nenhuma versão era publicada. Assim cada execução publica se for mais nova.
+          PUBLICADA=""
+          if gh release download "$TAG" --pattern latest.yml --dir publicado 2> /dev/null; then
+            PUBLICADA=$(sed -n 's/^version: *//p' publicado/latest.yml | tr -d "\"'\r")
+          fi
+          if [ -n "$PUBLICADA" ] && [ "$(printf '%s\n%s\n' "$PUBLICADA" "$VERSAO" | sort -V | tail -n 1)" = "$PUBLICADA" ]; then
+            echo "::notice::O link já tem a versão $PUBLICADA. Esta ($VERSAO, ${GITHUB_SHA:0:7}) não é mais nova e não foi publicada."
             exit 0
           fi
           COMMIT=${GITHUB_SHA:0:7}
