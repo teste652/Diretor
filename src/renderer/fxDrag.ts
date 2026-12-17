@@ -11,6 +11,7 @@ import { EFFECT_DEFAULT_DURATION, effectDurationAt, effectName } from '../core/e
 import { canHaveVideoFx, type Clip, findClip, newId, projectDuration, type Project } from '../core/model';
 import type { Op } from '../core/operations';
 import { round, snapToFrame } from '../core/time';
+import { createEdgeScroller } from './edgeScroll';
 import { hasSound } from './soundFx';
 import { marks, session } from './store';
 import { timelineAt } from './timelineCursor';
@@ -136,6 +137,20 @@ export function beginFxDrag(e: React.PointerEvent, kind: FxKind, preset: string,
     hit = el;
     hit?.classList.add('fx-drop-on');
   };
+  const show = (x: number, y: number) => {
+    if (!chip) return;
+    last = dropAt(kind, x, y);
+    chip.style.left = `${x + 14}px`;
+    chip.style.top = `${y + 12}px`;
+    chip.textContent = `${icon ? `${icon} ` : ''}${name} · ${dropHint(kind, last)}`;
+    chip.classList.toggle('none', !last);
+    mark(last && !('at' in last) ? document.querySelector(`[data-clip="${CSS.escape(last.clip.id)}"]`) : null);
+  };
+  // Na altura da linha do tempo, perto da borda da esquerda ou da direita, ela rola sozinha: dá para soltar num tempo
+  // que não aparecia. A cada passo da rolagem, o que fica debaixo do ponteiro é lido de novo.
+  let px = x0;
+  let py = y0;
+  const edge = createEdgeScroller(() => document.querySelector<HTMLElement>('.timeline .tl-scroll'), () => show(px, py));
   const move = (ev: PointerEvent) => {
     if (!chip) {
       if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < SLOP) return;
@@ -146,14 +161,15 @@ export function beginFxDrag(e: React.PointerEvent, kind: FxKind, preset: string,
       document.body.classList.add('fx-dragging');
       setDragging(kind);
     }
-    last = dropAt(kind, ev.clientX, ev.clientY);
-    chip.style.left = `${ev.clientX + 14}px`;
-    chip.style.top = `${ev.clientY + 12}px`;
-    chip.textContent = `${icon ? `${icon} ` : ''}${name} · ${dropHint(kind, last)}`;
-    chip.classList.toggle('none', !last);
-    mark(last && !('at' in last) ? document.querySelector(`[data-clip="${CSS.escape(last.clip.id)}"]`) : null);
+    px = ev.clientX;
+    py = ev.clientY;
+    show(px, py);
+    const body = document.querySelector('.timeline .tl-body')?.getBoundingClientRect();
+    if (body && py >= body.top && py <= body.bottom) edge.update(px);
+    else edge.stop();
   };
   const end = () => {
+    edge.stop();
     window.removeEventListener('pointermove', move, true);
     window.removeEventListener('pointerup', up, true);
     window.removeEventListener('pointercancel', cancel, true);
