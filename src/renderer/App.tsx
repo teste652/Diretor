@@ -67,7 +67,8 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
     if (key === 'z') return e.shiftKey ? session.redo() : session.undo(), true;
     if (key === 'y') return session.redo(), true;
     // Cortar: Ctrl+D, Ctrl+B (CapCut) e Ctrl+K (Premiere). Com o mouse na linha do tempo, onde está a linha que segue
-    // o mouse (o que está escolhido ali; sem nada escolhido, todas as faixas); fora dela, na agulha.
+    // o mouse (o que está escolhido ali; sem nada escolhido, todas as faixas, ou só o áudio separado com o mouse na faixa
+    // Áudio); fora dela, na agulha.
     if (key === 'd' || key === 'b' || key === 'k') return splitAtCursor(), true;
     if (key === 'c') return copySelection(), true;
     if (key === 'x') return cutSelection(), true;

@@ -155,7 +155,7 @@ export function Inspector() {
             <label>Som</label>
             <div className="row">
               {c.kind === 'video' && c.detachedAudio ? (
-                <span className="hint" data-testid="clip-detached" title="O som deste vídeo virou um clipe na faixa Áudio, embaixo dele, que se edita sozinho. Ctrl+Z (logo depois) junta de novo.">
+                <span className="hint" data-testid="clip-detached" title="O som deste vídeo virou um clipe na faixa Áudio, embaixo dele: cortar ou apagar um não corta o outro. Ctrl+Z (logo depois) junta de novo.">
                   Separado (faixa Áudio)
                 </span>
               ) : (
@@ -164,7 +164,7 @@ export function Inspector() {
                 </button>
               )}
               {canDetachAudio(c) && (
-                <button className="btn" title="O som vira um clipe próprio na faixa Áudio, embaixo do vídeo, para mover, cortar e aparar sem mexer na imagem" onClick={() => detachAudio(c.id)} data-testid="clip-detach-audio">
+                <button className="btn" title="O som vira um clipe próprio na faixa Áudio, embaixo do vídeo. Depois, os dois se movem, cortam e aparam separados: mexer num não corta o outro." onClick={() => detachAudio(c.id)} data-testid="clip-detach-audio">
                   Separar áudio
                 </button>
               )}

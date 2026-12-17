@@ -3,7 +3,7 @@
 // régua, os limites e a âncora do zoom e as teclas. Sem DOM e sem o store, para
 // os testes.
 
-import { type Clip, type Project, type VideoClip, videoRow } from '../core/model';
+import { type Clip, type Project, type VideoClip, isVoiceAudio, videoRow } from '../core/model';
 import { type Op, clampTrimDelta } from '../core/operations';
 import { MAX_RANGES, normalizeRanges, type TimeRange } from '../core/ripple';
 import { EPS, MIN_DURATION, round } from '../core/time';
@@ -32,25 +32,31 @@ export function markedRange(m: Marks): [number, number] | null {
   return [m.in, m.out];
 }
 
+/** O data-lane da faixa Áudio (o som separado dos vídeos) na linha do tempo. */
+export const VOICE_LANE = 'voice';
+
 /**
  * O que o Ctrl+B corta no instante `t`: os clipes selecionados em faixa destravada que contêm `t`
- * com pelo menos MIN_DURATION de cada lado (a folga da validação do splitClip); se nenhum, a linha do
- * tempo inteira ali: todos os clipes de faixa destravada nas mesmas condições (vídeo, legenda, título,
- * música...). Cortar não tira nem empurra nada: a música continua tocando igual, só em dois pedaços.
+ * com pelo menos MIN_DURATION de cada lado (a folga da validação do splitClip); se nenhum, com o mouse na faixa
+ * Áudio (`lane`), só o áudio separado debaixo dele; senão, a linha do tempo inteira ali: todos os clipes de faixa
+ * destravada nas mesmas condições (vídeo, legenda, título, música...), menos o áudio separado: ele e o vídeo se cortam
+ * separados. Cortar não tira nem empurra nada: a música continua tocando igual, só em dois pedaços.
  */
-export function splitTargets(view: Project, selection: string[], t: number): string[] {
+export function splitTargets(view: Project, selection: string[], t: number, lane: string | null = null): string[] {
   const at = round(t);
   const unlocked = new Set(view.tracks.filter((tr) => !tr.locked).map((tr) => tr.id));
   const fits = (c: Clip) => unlocked.has(c.trackId) && at >= c.start + MIN_DURATION - EPS && at <= c.start + c.duration - MIN_DURATION + EPS;
   const selected = new Set(selection);
   const chosen = view.clips.filter((c) => selected.has(c.id) && fits(c));
-  return (chosen.length ? chosen : view.clips.filter(fits)).map((c) => c.id);
+  if (chosen.length) return chosen.map((c) => c.id);
+  const onVoice = lane === VOICE_LANE;
+  return view.clips.filter((c) => fits(c) && isVoiceAudio(view, c) === onVoice).map((c) => c.id);
 }
 
 /** Quando o Ctrl+B não acha o que dividir: o nome da faixa travada que tem o clipe sob a agulha, se houver. */
-export function lockedSplitTrack(view: Project, selection: string[], t: number): string | null {
+export function lockedSplitTrack(view: Project, selection: string[], t: number, lane: string | null = null): string | null {
   const open: Project = { ...view, tracks: view.tracks.map((tr) => ({ ...tr, locked: false })) };
-  for (const id of splitTargets(open, selection, t)) {
+  for (const id of splitTargets(open, selection, t, lane)) {
     const tr = view.tracks.find((x) => x.id === view.clips.find((c) => c.id === id)?.trackId);
     if (tr?.locked) return tr.name;
   }
@@ -59,8 +65,9 @@ export function lockedSplitTrack(view: Project, selection: string[], t: number):
 
 /**
  * O que o Delete faz com os clipes selecionados. Legendas e títulos saem com removeClip, primeiro. Um vídeo sai
- * com o trecho dele, e o buraco fecha levando as legendas junto; mas um vídeo que
- * outro vídeo não selecionado cobre, por cima ou por baixo, sai com removeClip: o corte valeria para o outro também.
+ * com o trecho dele, e o buraco fecha levando as legendas junto (o áudio separado, como a música, fica inteiro e no
+ * lugar); mas um vídeo que outro vídeo não selecionado cobre, por cima ou por baixo, sai com removeClip: o corte
+ * valeria para o outro também.
  */
 export function deleteOps(view: Project, selection: string[]): Op[] {
   const selected = new Set(selection);
@@ -77,14 +84,14 @@ export function deleteOps(view: Project, selection: string[]): Op[] {
     else ranges.push([c.start, end]);
   }
   if (ranges.length <= MAX_RANGES) {
-    if (ranges.length) ops.push({ op: 'removeRanges', ranges });
+    if (ranges.length) ops.push({ op: 'removeRanges', ranges, keepVoice: true });
     return ops;
   }
 
   // Aplica do fim ao começo na mesma edição: os trechos seguintes ainda usam os tempos do projeto original.
   const combined = normalizeRanges(view, ranges);
   for (let end = combined.length; end > 0; end -= MAX_RANGES) {
-    ops.push({ op: 'removeRanges', ranges: combined.slice(Math.max(0, end - MAX_RANGES), end) });
+    ops.push({ op: 'removeRanges', ranges: combined.slice(Math.max(0, end - MAX_RANGES), end), keepVoice: true });
   }
   return ops;
 }
@@ -224,13 +231,15 @@ export function nextEdit(points: number[], t: number, fps: number): number | nul
 
 /**
  * O clipe que Q e W (ou Ctrl+Q e Ctrl+P) aparam e que o F congela na agulha: o escolhido que passa por ela (o primeiro, em faixa
- * destravada) ou, sem ele, o vídeo de cima nela. Q e W aceitam qualquer tipo de clipe escolhido; o F, só vídeo.
+ * destravada); sem ele, com o mouse na faixa Áudio (`lane`), o áudio separado debaixo dele (o vídeo fica como está);
+ * senão, o vídeo de cima nela. Q e W aceitam qualquer tipo de clipe escolhido; o F, só vídeo.
  */
-export function clipAtPlayhead(view: Project, selection: string[], t: number, videoOnly = false): Clip | undefined {
+export function clipAtPlayhead(view: Project, selection: string[], t: number, videoOnly = false, lane: string | null = null): Clip | undefined {
   const open = new Set(view.tracks.filter((tr) => !tr.locked && !tr.hidden).map((tr) => tr.id));
   const covers = (c: Clip) => open.has(c.trackId) && c.start - EPS <= t && t < c.start + c.duration - EPS && (!videoOnly || c.kind === 'video');
   const chosen = view.clips.find((c) => selection.includes(c.id) && covers(c));
   if (chosen) return chosen;
+  if (lane === VOICE_LANE && !videoOnly) return view.clips.find((c) => isVoiceAudio(view, c) && covers(c));
   // O de cima: a linha mais alta da faixa Vídeo (na mesma linha, o que vem por último).
   const vids = view.clips.filter((c): c is VideoClip => c.kind === 'video' && covers(c));
   return vids.reduce<VideoClip | undefined>((top, c) => (!top || videoRow(c) >= videoRow(top) ? c : top), undefined);

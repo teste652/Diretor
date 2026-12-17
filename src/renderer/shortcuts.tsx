@@ -17,17 +17,17 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       {
         keys: ['Ctrl+B', 'Ctrl+D'],
         label: 'Cortar no mouse',
-        tip: 'Com o mouse em cima da linha do tempo, corta na linha que segue o mouse (fora dela, na agulha). Com um clipe escolhido, corta só ele; sem nada escolhido, todas as faixas.',
+        tip: 'Com o mouse em cima da linha do tempo, corta na linha que segue o mouse (fora dela, na agulha). Com um clipe escolhido, corta só ele; sem nada escolhido, todas as faixas (com o mouse na faixa Áudio, só o áudio separado; fora dela, ele fica inteiro).',
       },
       {
         keys: ['Ctrl+Q'],
         label: 'Apagar antes',
-        tip: 'Apaga do começo do clipe até a linha do mouse (fora da linha do tempo, até a agulha) e fecha o buraco; a música fica no lugar. Q sozinho também; o botão fica ao lado do Cortar.',
+        tip: 'Apaga do começo do clipe até a linha do mouse (fora da linha do tempo, até a agulha) e fecha o buraco; a música e o áudio separado ficam no lugar. Com o mouse na faixa Áudio, apaga só no áudio. Q sozinho também; o botão fica ao lado do Cortar.',
       },
       {
         keys: ['Ctrl+P'],
         label: 'Apagar depois',
-        tip: 'Apaga da linha do mouse (fora da linha do tempo, da agulha) até o fim do clipe e fecha o buraco; a música fica no lugar. Longe do Ctrl+Q para não trocar sem querer. W sozinho também; o botão fica ao lado do Cortar.',
+        tip: 'Apaga da linha do mouse (fora da linha do tempo, da agulha) até o fim do clipe e fecha o buraco; a música e o áudio separado ficam no lugar. Com o mouse na faixa Áudio, apaga só no áudio. Longe do Ctrl+Q para não trocar sem querer. W sozinho também; o botão fica ao lado do Cortar.',
       },
       { keys: ['Delete'], label: 'Apagar clipes selecionados' },
       { keys: ['I', 'O'], label: 'Marcar trecho' },

@@ -5,7 +5,7 @@ import { mixInto, type PcmReader } from '../src/core/audio/mix';
 import { compileAudioPlan, speechOnTimeline, type SpeechMap } from '../src/core/audio/plan';
 import { type AudioClip, type Project, type VideoClip, createProject, isVoiceAudio, parseProject } from '../src/core/model';
 import { type Op, applyOps, validateOp } from '../src/core/operations';
-import { splitTargets } from '../src/renderer/timelineLogic';
+import { clipAtPlayhead, deleteOps, splitTargets } from '../src/renderer/timelineLogic';
 
 const SR = 48000;
 /** Som de mentira: um valor fixo por arquivo (a voz 1000, a música 3000, a outra música 5000). */
@@ -102,7 +102,7 @@ describe('separar áudio', () => {
     expect(compileAudioPlan(p, speech).segments.find((s) => s.clipId === 'm1')!.duck).not.toBeNull();
   });
 
-  it('apagar um trecho corta o vídeo e o áudio separado juntos (a fala continua junto da imagem)', () => {
+  it('apagar um trecho da linha do tempo inteira corta o vídeo e o áudio separado juntos (a fala continua junto da imagem)', () => {
     const p = applyOps(project([{ op: 'detachAudio', clipId: 'v1', newId: 'a1' }]), [{ op: 'removeRanges', ranges: [[3, 5]] }]).project;
     const span = (kind: string) =>
       p.clips
@@ -117,15 +117,74 @@ describe('separar áudio', () => {
     expect(p.clips.filter((c) => c.kind === 'audio').every((c) => c.trackId === 'trk_voice')).toBe(true);
   });
 
-  it('congelar no meio divide o áudio separado e empurra o resto junto com o vídeo', () => {
+  it('congelar um quadro do vídeo não divide o áudio separado (os dois se editam separados)', () => {
     const p = applyOps(project([{ op: 'detachAudio', clipId: 'v1', newId: 'a1' }]), [{ op: 'freezeFrame', clipId: 'v1', at: 4, duration: 2 }]).project;
-    const audio = p.clips.filter((c) => c.kind === 'audio').sort((a, b) => a.start - b.start);
-    expect(audio.map((c) => [c.start, c.duration, (c as AudioClip).in])).toEqual([
-      [0, 4, 2],
-      [6, 6, 6],
-    ]);
+    const audio = p.clips.filter((c) => c.kind === 'audio');
+    expect(audio.map((c) => [c.id, c.start, c.duration, (c as AudioClip).in])).toEqual([['a1', 0, 10, 2]]);
     const after = p.clips.filter((c) => c.kind === 'video' && !c.freeze).sort((a, b) => a.start - b.start);
     expect(after.map((c) => c.start)).toEqual([0, 6]);
+  });
+
+  it('apagar antes ou depois num vídeo (aparar) não corta nem empurra o áudio separado, como a música', () => {
+    // v1 de 0 a 10 (áudio a1 inteiro) e v2 de 10 a 15 com o áudio separado a2.
+    const p0 = project([
+      { op: 'addClip', clip: { kind: 'video', id: 'v2', mediaId: 'v', start: 10, duration: 5, in: 0 } },
+      { op: 'detachAudio', clipId: 'v1', newId: 'a1' },
+      { op: 'detachAudio', clipId: 'v2', newId: 'a2' },
+    ]);
+    const spans = (q: Project, kind: string) =>
+      q.clips
+        .filter((c) => c.kind === kind)
+        .sort((a, b) => a.start - b.start)
+        .map((c) => [c.id, c.start, c.duration, (c as VideoClip).in]);
+    // Apagar antes de 3 s no v1: o vídeo perde o começo e o v2 vem para trás; os dois áudios ficam inteiros e no lugar
+    // (empurrar o a2 o jogaria por cima do fim do a1, que não foi cortado).
+    const audio0 = spans(p0, 'audio');
+    const before = applyOps(p0, [{ op: 'trimClip', clipId: 'v1', edge: 'start', delta: 3 }]).project;
+    expect(spans(before, 'video')).toEqual([
+      ['v1', 0, 7, 5],
+      ['v2', 7, 5, 0],
+    ]);
+    expect(spans(before, 'audio')).toEqual(audio0);
+    // Apagar depois de 6 s no v1, alongar o fim, acelerar e congelar: o mesmo.
+    const ops: Op[][] = [
+      [{ op: 'trimClip', clipId: 'v1', edge: 'end', delta: -4 }],
+      [{ op: 'trimClip', clipId: 'v2', edge: 'end', delta: 2 }, { op: 'trimClip', clipId: 'v1', edge: 'end', delta: 1 }],
+      [{ op: 'updateClip', clipId: 'v1', set: { speed: 2 } }],
+      [{ op: 'freezeFrame', clipId: 'v1', at: 4, duration: 2 }],
+    ];
+    for (const o of ops) expect(spans(applyOps(p0, o).project, 'audio')).toEqual(audio0);
+    // Colar um vídeo na agulha abre espaço nos vídeos, não no áudio separado.
+    const pasted = applyOps(p0, [{ op: 'pasteClips', clips: [clip(p0, 'v2')], at: 4 }]).project;
+    expect(spans(pasted, 'audio')).toEqual(audio0);
+    expect(pasted.clips.filter((c) => c.kind === 'video')).toHaveLength(4);
+  });
+
+  it('Delete num pedaço de vídeo não corta o áudio separado; cortar ou apagar o áudio não mexe no vídeo', () => {
+    const p0 = project([{ op: 'detachAudio', clipId: 'v1', newId: 'a1' }, { op: 'splitClip', clipId: 'v1', at: 4, newId: 'v1b' }]);
+    const del = applyOps(p0, deleteOps(p0, ['v1'])).project;
+    expect(del.clips.filter((c) => c.kind === 'video').map((c) => [c.id, c.start, c.duration])).toEqual([['v1b', 0, 6]]);
+    expect(del.clips.filter((c) => c.kind === 'audio').map((c) => [c.id, c.start, c.duration, (c as AudioClip).in])).toEqual([['a1', 0, 10, 2]]);
+    // No áudio: dividir, apagar um pedaço e aparar ficam só nele.
+    const vids = (q: Project) => JSON.stringify(q.clips.filter((c) => c.kind === 'video'));
+    const audioOps: Op[] = [
+      { op: 'splitClip', clipId: 'a1', at: 3, newId: 'a1b' },
+      { op: 'splitClip', clipId: 'a1b', at: 5, newId: 'a1c' },
+      ...deleteOps(applyOps(p0, [{ op: 'splitClip', clipId: 'a1', at: 3, newId: 'a1b' }, { op: 'splitClip', clipId: 'a1b', at: 5, newId: 'a1c' }]).project, ['a1b']),
+      { op: 'trimClip', clipId: 'a1c', edge: 'end', delta: -1 },
+      { op: 'trimClip', clipId: 'a1', edge: 'start', delta: 1 },
+    ];
+    const audioCut = applyOps(p0, audioOps).project;
+    expect(vids(audioCut)).toBe(vids(p0));
+    expect(audioCut.clips.filter((c) => c.kind === 'audio').map((c) => [c.id, c.start, c.duration])).toEqual([
+      ['a1', 0, 2],
+      ['a1c', 5, 4],
+    ]);
+    // Fechar um buraco do vídeo também não corta o áudio que passa por ele.
+    const gap = applyOps(p0, [{ op: 'shiftClips', clipIds: ['v1b'], delta: 2 }]).project;
+    const closed = applyOps(gap, [{ op: 'removeRanges', ranges: [[4, 6]], keepVoice: true }]).project;
+    expect(closed.clips.find((c) => c.id === 'a1')).toMatchObject({ start: 0, duration: 10 });
+    expect(closed.clips.find((c) => c.id === 'v1b')).toMatchObject({ start: 4 });
   });
 
   it('ligar o som do vídeo de novo tira a marca; colar o áudio separado mantém a faixa Áudio', () => {
@@ -136,9 +195,30 @@ describe('separar áudio', () => {
     expect(copy.trackId).toBe('trk_voice');
   });
 
-  it('Ctrl+D sem nada escolhido corta o vídeo e o áudio separado dele', () => {
-    const p = project([{ op: 'detachAudio', clipId: 'v1', newId: 'a1' }]);
-    expect(splitTargets(p, [], 4).sort()).toEqual(['a1', 'v1']);
+  it('Ctrl+D sem nada escolhido: com o mouse na faixa Áudio corta só o áudio; fora dela, tudo menos o áudio separado', () => {
+    const p = project([
+      { op: 'detachAudio', clipId: 'v1', newId: 'a1' },
+      { op: 'addClip', clip: { kind: 'audio', id: 'm1', mediaId: 'mu', start: 0, duration: 10 } },
+    ]);
+    expect(splitTargets(p, [], 4, 'voice')).toEqual(['a1']);
+    expect(splitTargets(p, [], 4, 'video').sort()).toEqual(['m1', 'v1']);
+    expect(splitTargets(p, [], 4).sort()).toEqual(['m1', 'v1']);
+    // O que está escolhido continua valendo, onde quer que esteja o mouse.
+    expect(splitTargets(p, ['a1'], 4, 'video')).toEqual(['a1']);
+    expect(splitTargets(p, ['v1'], 4, 'voice')).toEqual(['v1']);
+    // Depois de dividir o áudio escolhido, o próximo Ctrl+D no outro pedaço (fora do escolhido) corta só o áudio.
+    const cut = applyOps(p, [{ op: 'splitClip', clipId: 'a1', at: 4, newId: 'a1b' }]).project;
+    expect(splitTargets(cut, ['a1'], 7, 'voice')).toEqual(['a1b']);
+  });
+
+  it('Q e W (Ctrl+Q e Ctrl+P) com o mouse na faixa Áudio aparam o áudio separado, e não o vídeo de cima', () => {
+    const p = project([{ op: 'detachAudio', clipId: 'v1', newId: 'a1' }, { op: 'splitClip', clipId: 'a1', at: 4, newId: 'a1b' }]);
+    expect(clipAtPlayhead(p, [], 6, false, 'voice')?.id).toBe('a1b');
+    expect(clipAtPlayhead(p, ['a1'], 6, false, 'voice')?.id).toBe('a1b');
+    expect(clipAtPlayhead(p, [], 6, false, 'video')?.id).toBe('v1');
+    expect(clipAtPlayhead(p, [], 6)?.id).toBe('v1');
+    // Na faixa Áudio, num lugar sem áudio: nada (não apara o vídeo).
+    expect(clipAtPlayhead(p, [], 12, false, 'voice')).toBeUndefined();
   });
 });
 

@@ -173,8 +173,8 @@ describe('deleteOps', () => {
     expect(projectDuration(after)).toBe(55);
     expect(deleteOps(view, ['cAfter'])).toEqual([{ op: 'removeClip', clipId: 'cAfter' }]);
   });
-  it('um pedaço sozinho na linha vira um removeRanges com as bordas dele', () => {
-    expect(deleteOps(pieces(), ['mid'])).toEqual([{ op: 'removeRanges', ranges: [[20, 25]] }]);
+  it('um pedaço sozinho na linha vira um removeRanges com as bordas dele (sem cortar o áudio separado)', () => {
+    expect(deleteOps(pieces(), ['mid'])).toEqual([{ op: 'removeRanges', ranges: [[20, 25]], keepVoice: true }]);
   });
   it('vídeo com outro vídeo por cima ou por baixo sai sem fechar buraco', () => {
     // B [5,8) por cima de A [0,20), como imagem dentro de imagem: cortar o tempo levaria A e as legendas junto.
@@ -185,7 +185,7 @@ describe('deleteOps', () => {
   it('legenda e pedaço selecionados: a legenda sai primeiro, depois o corte', () => {
     expect(deleteOps(pieces(), ['mid', 'cAfter'])).toEqual([
       { op: 'removeClip', clipId: 'cAfter' },
-      { op: 'removeRanges', ranges: [[20, 25]] },
+      { op: 'removeRanges', ranges: [[20, 25]], keepVoice: true },
     ]);
   });
   it('apaga mais de 500 trechos selecionados em uma edição, preservando o clipe fora da seleção', () => {

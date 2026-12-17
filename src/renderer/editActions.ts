@@ -164,16 +164,19 @@ export function trimToPlayhead(side: 'start' | 'end'): void {
   trimAt(side, null);
 }
 
-/** Q e Ctrl+Q (start), W e Ctrl+P (end): o mesmo, na linha que segue o mouse (com ele na linha do tempo); senão, na agulha. */
+/**
+ * Q e Ctrl+Q (start), W e Ctrl+P (end): o mesmo, na linha que segue o mouse (com ele na linha do tempo); senão, na
+ * agulha. Com o mouse na faixa Áudio e nada escolhido ali, apara o áudio separado debaixo dele (o vídeo fica inteiro).
+ */
 export function trimAtCursor(side: 'start' | 'end'): void {
-  trimAt(side, timelineCursor.time());
+  trimAt(side, timelineCursor.time(), timelineCursor.lane());
 }
 
-function trimAt(side: 'start' | 'end', cursor: number | null): void {
+function trimAt(side: 'start' | 'end', cursor: number | null, lane: string | null = null): void {
   setCompare(false);
   const t = cursor ?? now();
   const mouse = cursor !== null;
-  const c = clipAtPlayhead(view(), session.selection.clipIds, t);
+  const c = clipAtPlayhead(view(), session.selection.clipIds, t, false, lane);
   if (!c) return void showToast(mouse ? 'Pare o mouse em cima de um clipe.' : 'Ponha a agulha em cima de um clipe.');
   const op = trimToPlayheadOp(view(), c, t, side);
   if (!op) return void showToast(`${mouse ? 'O mouse' : 'A agulha'} está na borda do clipe: não há o que apagar.`);
