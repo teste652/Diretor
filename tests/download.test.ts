@@ -7,12 +7,16 @@ import {
   choiceLabel,
   clockText,
   cookieHeader,
+  diskFullError,
+  diskLabel,
   downloadArgs,
   friendlyError,
   humanEta,
   humanSize,
   isAgeGate,
+  JOIN_ERROR,
   needsLogin,
+  noSpaceError,
   normalizeUrl,
   overallFraction,
   parseInfo,
@@ -33,6 +37,8 @@ import {
   retryOptions,
   sameChoice,
   sha256For,
+  SPACE_MARGIN,
+  spaceNeeded,
   STALL_AFTER_S,
   STALL_BEFORE_DATA_S,
   STALLED_ERROR,
@@ -190,7 +196,10 @@ describe('andamento', () => {
     });
     // Sem o total, vale a estimativa.
     expect(parseLine('DIRETOR_PROGRESSO downloading 500 NA 1000 NA NA 3 10')).toMatchObject({ total: 1000, fragment: 3, fragments: 10 });
-    expect(parseLine('DIRETOR_FORMATO 137+140')).toEqual({ type: 'format', formatId: '137+140', parts: 2 });
+    // Com o tamanho de vídeo + áudio somados (o yt-dlp diz antes de baixar); "NA" quando o site não diz.
+    expect(parseLine('DIRETOR_FORMATO 137+140 21474836480')).toEqual({ type: 'format', formatId: '137+140', parts: 2, bytes: 21474836480 });
+    expect(parseLine('DIRETOR_FORMATO 18 NA')).toEqual({ type: 'format', formatId: '18', parts: 1, bytes: null });
+    expect(parseLine('DIRETOR_FORMATO 137+140')).toEqual({ type: 'format', formatId: '137+140', parts: 2, bytes: null });
     expect(parseLine('DIRETOR_PROCESSANDO Merger\r')).toEqual({ type: 'processing', step: 'Merger' });
     expect(parseLine('ERROR: [youtube] abc: Video unavailable')).toEqual({ type: 'error', message: '[youtube] abc: Video unavailable' });
     expect(parseLine('[download] Destination: x.mp4')).toBeNull();
@@ -255,7 +264,41 @@ describe('erros em português', () => {
     expect(suggestsUpdate(e)).toBe(true);
     expect(suggestsUpdate(friendlyError('ERROR: [youtube] abc: Video unavailable'))).toBe(false);
     expect(friendlyError('ERROR: algo totalmente novo')).toBe('Não consegui baixar: algo totalmente novo');
+    // O ffmpeg falhou ao juntar vídeo e áudio: o yt-dlp só diz isto (em inglês e sem o motivo).
+    expect(friendlyError('DIRETOR_PROCESSANDO Merger\nERROR: Postprocessing: Conversion failed!')).toBe(JOIN_ERROR);
     expect(friendlyError('')).toBe('Não consegui baixar o vídeo.');
+  });
+});
+
+describe('espaço no disco (vídeos longos)', () => {
+  const GB = 1024 ** 3;
+
+  it('vídeo e áudio separados precisam do dobro (as partes e o vídeo juntado ficam no disco até o fim)', () => {
+    expect(spaceNeeded({ bytes: 20 * GB, parts: 2, have: 0, mode: 'video' })).toBe(40 * GB + SPACE_MARGIN);
+    // Um arquivo só (sem juntar): só o tamanho dele.
+    expect(spaceNeeded({ bytes: 20 * GB, parts: 1, have: 0, mode: 'video' })).toBe(20 * GB + SPACE_MARGIN);
+    // Tentando de novo: o que já está baixado não conta de novo; com tudo baixado, falta só o vídeo juntado.
+    expect(spaceNeeded({ bytes: 20 * GB, parts: 2, have: 15 * GB, mode: 'video' })).toBe(25 * GB + SPACE_MARGIN);
+    expect(spaceNeeded({ bytes: 20 * GB, parts: 2, have: 20 * GB, mode: 'video' })).toBe(20 * GB + SPACE_MARGIN);
+    // Só áudio: o MP3 sai maior que o áudio do site.
+    expect(spaceNeeded({ bytes: 1 * GB, parts: 1, have: 0, mode: 'audio' })).toBe(Math.round(2.6 * GB) + SPACE_MARGIN);
+  });
+
+  it('mensagens dizem o disco e quanto falta, em português', () => {
+    expect(diskLabel('C:\\')).toBe('disco C:');
+    expect(diskLabel('d:\\')).toBe('disco D:');
+    expect(diskLabel('/')).toBe('disco');
+    expect(noSpaceError({ need: 41 * GB, free: 25 * GB, disk: 'disco C:' })).toBe(
+      'Não há espaço no disco C: para esse vídeo: ele precisa de uns 41,0 GB livres e só há 25,0 GB. Libere espaço e tente de novo (ou baixe numa qualidade menor, ou só um pedaço).',
+    );
+    expect(diskFullError({ disk: 'disco C:', finishing: true, mode: 'video', missing: 12 * GB })).toBe('O disco C: ficou cheio no fim, ao juntar o vídeo e o áudio. Libere uns 12,0 GB e clique em “Tentar de novo”.');
+    expect(diskFullError({ disk: 'disco C:', finishing: true, mode: 'audio', missing: null })).toBe('O disco C: ficou cheio no fim, ao fazer o MP3. Libere espaço e clique em “Tentar de novo”.');
+    expect(diskFullError({ disk: 'disco', finishing: false, mode: 'video', missing: null })).toBe('O disco ficou cheio no meio do download. Libere espaço e clique em “Tentar de novo”.');
+  });
+
+  it('o yt-dlp diz o tamanho junto com os arquivos escolhidos, antes de baixar', () => {
+    const a = downloadArgs({ url: 'https://www.youtube.com/watch?v=abc', dest: 'C:\\v', tempDir: 'C:\\t', pathFile: 'C:\\t\\a.txt', ffmpeg: null, mode: 'video', res: 1080 });
+    expect(a[a.indexOf('--print') + 1]).toBe('before_dl:DIRETOR_FORMATO %(format_id)s %(filesize,filesize_approx)s');
   });
 });
 

@@ -21,23 +21,33 @@
 //
 // Só um pedaço do vídeo: o yt-dlp lê o vídeo (sem baixar) e o ffmpeg do Diretor baixa só o pedaço, por
 // um intermediário local que pede ao site em partes de 10 MB (src/main/rangeProxy.ts; ver o porquê lá).
-import { app, type BrowserWindow, clipboard, dialog, ipcMain, net } from 'electron';
+//
+// Vídeos longos (ex.: 11 h): vídeo e áudio vêm separados e são juntados no fim, então o disco precisa do
+// dobro do vídeo. O Diretor confere o espaço antes de começar (o yt-dlp diz o tamanho), e um erro no vídeo
+// inteiro não apaga o que já foi baixado: "Tentar de novo" continua de onde parou. Os erros ficam em
+// baixar.log, na pasta de dados (o yt-dlp e o ffmpeg só dizem o motivo em inglês, e às vezes nem isso).
+// Enquanto baixa, o computador não entra em suspensão sozinho.
+import { app, type BrowserWindow, clipboard, dialog, ipcMain, net, powerSaveBlocker } from 'electron';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, delimiter, extname, join } from 'node:path';
+import { accessSync, appendFileSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { basename, delimiter, extname, join, parse } from 'node:path';
 import {
   AGE_LOGIN_ERROR,
   analyzeArgs,
   browserProfileDirs,
   type CookieBrowser,
   COOKIE_BROWSERS,
+  diskFullError,
+  diskLabel,
   type DownloadMode,
   downloadArgs,
   type FfProgress,
   friendlyError,
   isAgeGate,
+  JOIN_ERROR,
   needsLogin,
+  noSpaceError,
   parseInfo,
   parseLine,
   parseVersion,
@@ -51,6 +61,8 @@ import {
   sectionProgress,
   sectionResolveArgs,
   sha256For,
+  SPACE_MARGIN,
+  spaceNeeded,
   suggestsUpdate,
   type VideoInfo,
   ytDlpAsset,
@@ -66,7 +78,8 @@ export type DownloadEvent =
   | ProgressEvent
   | { type: 'started' }
   | { type: 'done'; ok: true; path: string }
-  | { type: 'done'; ok: false; cancelled?: boolean; error?: string; update?: boolean };
+  /** kept: o que já foi baixado ficou guardado, e "Tentar de novo" continua de onde parou. */
+  | { type: 'done'; ok: false; cancelled?: boolean; error?: string; update?: boolean; kept?: boolean };
 
 export type ToolStatus = {
   /** O baixador está pronto para usar. */
@@ -93,6 +106,59 @@ type Job = {
 };
 
 type DoneEvent = Extract<DownloadEvent, { type: 'done' }>;
+/** O que só o processo principal usa no fim de um download (não vai para a tela). */
+type Extra = {
+  /** O que o yt-dlp (ou o ffmpeg) escreveu, para o baixar.log. */
+  raw?: string;
+  /** Que arquivos vinham e quanto pesavam (o yt-dlp diz antes de começar). */
+  format?: { formatId: string; parts: number; bytes: number | null };
+  /** Já estava juntando vídeo e áudio (ou convertendo) quando falhou. */
+  processing?: boolean;
+  /** Parado antes de começar: o disco não tem espaço. */
+  noSpace?: boolean;
+};
+type Finished = DoneEvent & Extra;
+type Failed = Extract<DoneEvent, { ok: false }> & Extra;
+
+/** Espaço livre no disco de uma pasta (null se o sistema não disser). */
+function freeBytes(dir: string): number | null {
+  try {
+    const s = statfsSync(dir);
+    return Number(s.bavail) * Number(s.bsize);
+  } catch {
+    return null;
+  }
+}
+
+/** Quanto já está gravado numa pasta (os pedaços de um download que vai continuar). */
+function folderBytes(dir: string): number {
+  let total = 0;
+  try {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isFile()) continue;
+      try {
+        total += statSync(join(dir, e.name)).size;
+      } catch {
+        /* sumiu */
+      }
+    }
+  } catch {
+    /* a pasta não existe */
+  }
+  return total;
+}
+
+/** As duas pastas estão no mesmo disco (na dúvida, sim). */
+function sameDisk(a: string, b: string): boolean {
+  try {
+    return statSync(a).dev === statSync(b).dev;
+  } catch {
+    return true;
+  }
+}
+
+/** Abaixo disto, o disco está praticamente cheio. */
+const NEARLY_FULL = 512 * 1024 ** 2;
 
 /** O pedaço pedido pela tela, conferido (null: o vídeo inteiro; 'invalid': não serve). */
 function validSection(v: unknown): Section | null | 'invalid' {
@@ -171,7 +237,22 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
   const fixed = process.env.DIRETOR_YTDLP || null;
 
   const jobs = new Map<string, Job>();
+  /** Downloads que deram erro com pedaços já baixados: "Tentar de novo" (mesmo link e qualidade) continua deles. */
+  const kept = new Map<string, { key: string; dir: string }>();
   const analyses = new Map<string, { file: string; at: number; url: string }>();
+  /** Enquanto baixa, o computador não entra em suspensão sozinho (a internet cairia no meio). */
+  let awake: number | null = null;
+  const keepAwake = () => {
+    try {
+      if (jobs.size && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension');
+      else if (!jobs.size && awake !== null) {
+        powerSaveBlocker.stop(awake);
+        awake = null;
+      }
+    } catch {
+      /* sem isso, o download funciona igual */
+    }
+  };
   let version: string | null = null;
   let busy: ToolStatus['busy'] = null;
   let progress: { received: number; total: number } | null = null;
@@ -534,7 +615,15 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
    * pasta de trabalho antes). Com `sectionLength`, o yt-dlp baixa um pedaço pelo ffmpeg, e o andamento vem
    * do tempo que o ffmpeg escreve.
    */
-  const runYtDownload = (job: Job, args: string[], pathFile: string, emit: (ev: DownloadEvent) => void, sectionLength: number | null): Promise<DoneEvent> =>
+  const runYtDownload = (
+    job: Job,
+    args: string[],
+    pathFile: string,
+    emit: (ev: DownloadEvent) => void,
+    sectionLength: number | null,
+    /** Confere o espaço quando o yt-dlp diz o tamanho (antes de baixar); devolve o erro, se faltar. */
+    checkSpace?: (f: { parts: number; bytes: number | null }) => string | null,
+  ): Promise<Finished> =>
     new Promise((resolve) => {
       if (job.cancelled) return resolve({ type: 'done', ok: false, cancelled: true });
       let proc: ChildProcess;
@@ -549,9 +638,21 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
       let lastProgress = 0;
       let pendingProgress: ProgressEvent | null = null;
       let spawnError: string | null = null;
+      let format: Finished['format'];
+      let processing = false;
+      let noSpace: string | null = null;
       const onLine = (line: string) => {
         let ev = parseLine(line);
         if (!ev) return;
+        if (ev.type === 'format') {
+          format = { formatId: ev.formatId, parts: ev.parts, bytes: ev.bytes };
+          const problem = checkSpace?.(format) ?? null;
+          if (problem && !noSpace) {
+            noSpace = problem;
+            void killTree(proc);
+          }
+        }
+        if (ev.type === 'processing') processing = true;
         if (ev.type === 'fftime') {
           if (!sectionLength) return;
           ev = sectionProgress({ time: ev.time, size: ev.size ?? 0, length: sectionLength, elapsedS: (Date.now() - startedAt) / 1000 });
@@ -596,12 +697,14 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
         } catch {
           finalPath = null;
         }
+        const extra = { raw: stderr, format, processing };
         if (job.cancelled) resolve({ type: 'done', ok: false, cancelled: true });
+        else if (noSpace) resolve({ type: 'done', ok: false, error: noSpace, noSpace: true, ...extra });
         else if (code === 0 && finalPath && existsSync(finalPath)) resolve({ type: 'done', ok: true, path: finalPath });
-        else if (spawnError) resolve({ type: 'done', ok: false, error: `Não consegui abrir o baixador (${spawnError}). O antivírus pode ter bloqueado o yt-dlp.`, update: true });
+        else if (spawnError) resolve({ type: 'done', ok: false, error: `Não consegui abrir o baixador (${spawnError}). O antivírus pode ter bloqueado o yt-dlp.`, update: true, ...extra });
         else {
           const error = code === 0 ? 'O download terminou, mas não achei o arquivo pronto na pasta.' : friendlyError(stderr);
-          resolve({ type: 'done', ok: false, error, update: suggestsUpdate(error) });
+          resolve({ type: 'done', ok: false, error, update: suggestsUpdate(error), ...extra });
         }
       });
     });
@@ -648,7 +751,7 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
     job: Job,
     p: { url: string; infoJson: string | null; mode: DownloadMode; res: number | null; dest: string; cookies: CookieBrowser | null; section: Section; pathFile: string },
     emit: (ev: DownloadEvent) => void,
-  ): Promise<DoneEvent> => {
+  ): Promise<Finished> => {
     const cancelled: DoneEvent = { type: 'done', ok: false, cancelled: true };
     const length = p.section.end - p.section.start;
     const common = { url: p.url, infoJson: p.infoJson, mode: p.mode, res: p.res, dest: p.dest, jsRuntime: process.execPath, cookies: p.cookies };
@@ -659,7 +762,7 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
     const plan = r.code === 0 ? sectionPlan(r.stdout) : null;
     if (!plan) {
       const error = friendlyError(r.stderr || r.stdout);
-      return { type: 'done', ok: false, error, update: suggestsUpdate(error) };
+      return { type: 'done', ok: false, error, update: suggestsUpdate(error), raw: r.stderr || r.stdout };
     }
     if (!plan.inputs || process.env.DIRETOR_PEDACO_PELO_YTDLP === '1') {
       const args = downloadArgs({ ...common, tempDir: join(job.dir, 'partes'), pathFile: p.pathFile, ffmpeg: deps.ffmpegPath(), section: p.section });
@@ -699,10 +802,84 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
         return { type: 'done', ok: true, path: finalPath };
       }
       const error = sectionError(failure, out.stderr);
-      return { type: 'done', ok: false, error, update: suggestsUpdate(error) };
+      return { type: 'done', ok: false, error, update: suggestsUpdate(error), raw: [failure, out.stderr].filter(Boolean).join('\n') };
     } finally {
       job.proxy = null;
       await proxy.close();
+    }
+  };
+
+  /** Antes de baixar (o yt-dlp já disse o tamanho): há espaço para o vídeo e para juntar vídeo e áudio no fim? */
+  const spaceProblem = (partes: string, dest: string, mode: DownloadMode, f: { parts: number; bytes: number | null }): string | null => {
+    if (!f.bytes) return null;
+    const need = spaceNeeded({ bytes: f.bytes, parts: f.parts, have: folderBytes(partes), mode });
+    const free = freeBytes(partes);
+    if (free !== null && free < need) return noSpaceError({ need, free, disk: diskLabel(parse(partes).root) });
+    // A pasta escolhida noutro disco recebe uma cópia do vídeo pronto no fim.
+    if (!sameDisk(partes, dest)) {
+      const needDest = f.bytes + SPACE_MARGIN;
+      const freeDest = freeBytes(dest);
+      if (freeDest !== null && freeDest < needDest) return noSpaceError({ need: needDest, free: freeDest, disk: diskLabel(parse(dest).root) });
+    }
+    return null;
+  };
+
+  /**
+   * Depois de um erro no vídeo inteiro: se o disco encheu, diz isso (o yt-dlp só diz "Conversion failed!" quando
+   * falta espaço para juntar vídeo e áudio) e guarda o que já foi baixado para "Tentar de novo" continuar
+   * (também quando faltou espaço logo no começo de uma nova tentativa). O arquivo juntado pela metade sai
+   * (ele é refeito do zero).
+   */
+  const afterFailure = (r: Failed, partes: string, mode: DownloadMode): Failed => {
+    const freeAtError = freeBytes(partes);
+    try {
+      for (const f of readdirSync(partes)) if (/\.temp\.[^.]+$/i.test(f)) rmSync(join(partes, f), { force: true });
+    } catch {
+      /* fica para o fim */
+    }
+    const have = folderBytes(partes);
+    let out = r;
+    if (r.format && !r.noSpace) {
+      const free = freeBytes(partes);
+      const need = r.format.bytes ? spaceNeeded({ bytes: r.format.bytes, parts: r.format.parts, have, mode }) : null;
+      const nearlyFull = freeAtError !== null && freeAtError < NEARLY_FULL;
+      const spaceLike = r.error === JOIN_ERROR || /disco está cheio/.test(r.error ?? '');
+      if (nearlyFull || (spaceLike && need !== null && free !== null && free < need)) {
+        const missing = need !== null && free !== null && need > free ? need - free : null;
+        out = { ...r, error: diskFullError({ disk: diskLabel(parse(partes).root), finishing: !!r.processing, mode, missing }), update: false };
+      }
+    }
+    return have > 0 ? { ...out, kept: true } : out;
+  };
+
+  /** Guarda o motivo de um erro em baixar.log (na pasta de dados), para dar para descobrir depois o que houve. */
+  const logFailure = (o: { url: string; mode: DownloadMode; res: number | null; section: Section | null }, r: Failed, partes: string) => {
+    try {
+      const file = join(app.getPath('userData'), 'baixar.log');
+      try {
+        // Só o fim: o arquivo não cresce para sempre.
+        if (statSync(file).size > 512 * 1024) writeFileSync(file, readFileSync(file).subarray(-256 * 1024));
+      } catch {
+        /* ainda não existe */
+      }
+      const free = freeBytes(partes) ?? freeBytes(app.getPath('userData'));
+      const tail = (r.raw ?? '')
+        .split(/\r?\n|\r/)
+        .filter((l) => l.trim() && !l.startsWith('DIRETOR_PROGRESSO'))
+        .slice(-60);
+      const lines = [
+        `${new Date().toISOString()} erro ao baixar`,
+        `link: ${o.url}`,
+        `pedido: ${o.mode}${o.res ? ` ${o.res}p` : ''}${o.section ? ` pedaço ${o.section.start}-${o.section.end} s` : ''}`,
+        r.format ? `formato: ${r.format.formatId} (${r.format.bytes ?? '?'} bytes)${r.processing ? ', falhou depois de baixar (juntando/convertendo)' : ''}` : 'formato: (não chegou a começar)',
+        `espaço livre na pasta de trabalho: ${free === null ? '?' : `${Math.round(free / 1024 ** 2)} MB`}`,
+        `mensagem na tela: ${r.error ?? ''}${r.kept ? ' (pedaços guardados para continuar)' : ''}`,
+        'saída do baixador (fim):',
+        ...tail,
+      ];
+      appendFileSync(file, `${lines.join('\n')}\n\n`);
+    } catch {
+      /* sem log, o resto funciona igual */
     }
   };
 
@@ -727,40 +904,56 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
       const ready = await ensureReady();
       if ('error' in ready) return ready;
       const dir = join(freshWorkDir(), o.id);
+      const res = typeof o.res === 'number' && o.res > 0 ? Math.round(o.res) : null;
+      // Tentando de novo o mesmo vídeo na mesma qualidade: continua do que já foi baixado. Outra qualidade
+      // (ou formato, ou um pedaço) começa do zero.
+      const key = JSON.stringify([o.url, o.mode, res]);
+      const before = kept.get(o.id);
+      kept.delete(o.id);
+      if (before && (before.key !== key || section)) await quietRm(before.dir);
+      const partes = join(dir, 'partes');
+      const pathFile = join(dir, 'arquivo.txt');
       try {
-        mkdirSync(join(dir, 'partes'), { recursive: true });
+        mkdirSync(partes, { recursive: true });
+        rmSync(pathFile, { force: true });
       } catch (e) {
         return { error: `Não consegui preparar o download (${e instanceof Error ? e.message : String(e)}).` };
       }
       const a = o.analysisId ? analyses.get(o.analysisId) : undefined;
       const infoJson = a && a.url === o.url && Date.now() - a.at < ANALYSIS_TTL_MS && existsSync(a.file) ? a.file : null;
-      const pathFile = join(dir, 'arquivo.txt');
-      const res = typeof o.res === 'number' && o.res > 0 ? Math.round(o.res) : null;
       const cookies = validCookies(o.cookies);
       const emit = (ev: DownloadEvent) => send('download:event', { id: o.id, ev });
       const job: Job = { proc: null, proxy: null, leftovers: [], dir, cancelled: false, done: Promise.resolve() };
       jobs.set(o.id, job);
+      keepAwake();
       emit({ type: 'started' });
       job.done = (async () => {
-        let result: DoneEvent;
+        let result: Finished;
         try {
           result = section
             ? await runSection(job, { url: o.url, infoJson, mode: o.mode, res, dest: o.dest, cookies, section, pathFile }, emit)
             : await runYtDownload(
                 job,
-                downloadArgs({ url: o.url, infoJson, mode: o.mode, res, dest: o.dest, tempDir: join(dir, 'partes'), pathFile, ffmpeg: deps.ffmpegPath(), jsRuntime: process.execPath, cookies }),
+                downloadArgs({ url: o.url, infoJson, mode: o.mode, res, dest: o.dest, tempDir: partes, pathFile, ffmpeg: deps.ffmpegPath(), jsRuntime: process.execPath, cookies }),
                 pathFile,
                 emit,
                 null,
+                (f) => spaceProblem(partes, o.dest, o.mode, f),
               );
         } catch (e) {
           result = { type: 'done', ok: false, error: `Não consegui baixar o vídeo (${e instanceof Error ? e.message : String(e)}).` };
         }
-        // Os pedaços (e, se cancelou, o que estava pela metade) saem antes de avisar a tela.
+        if (!job.cancelled && !result.ok && !section) result = afterFailure(result, partes, o.mode);
+        if (!job.cancelled && !result.ok) logFailure({ url: o.url, mode: o.mode, res, section }, result, partes);
+        // Os pedaços (e, se cancelou, o que estava pela metade) saem antes de avisar a tela; com erro no vídeo
+        // inteiro, ficam guardados para "Tentar de novo" continuar.
         if (job.cancelled || !result.ok) for (const f of job.leftovers) await quietRm(f);
-        await quietRm(dir);
+        if (!job.cancelled && !result.ok && result.kept) kept.set(o.id, { key, dir });
+        else await quietRm(dir);
         jobs.delete(o.id);
-        emit(job.cancelled ? { type: 'done', ok: false, cancelled: true } : result);
+        keepAwake();
+        const { raw: _raw, format: _format, processing: _processing, noSpace: _noSpace, ...ev } = result;
+        emit(job.cancelled ? { type: 'done', ok: false, cancelled: true } : ev);
       })();
       return { ok: true };
     },
@@ -778,6 +971,15 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
 
   ipcMain.handle('download:cancel', (_e, id: string) => cancel(id));
 
+  /** Os pedaços guardados de um download com erro saem (o item saiu da lista). */
+  const discard = async (id: string) => {
+    const k = kept.get(id);
+    if (!k || jobs.has(id)) return;
+    kept.delete(id);
+    await quietRm(k.dir);
+  };
+  ipcMain.handle('download:discard', (_e, id: string) => discard(id));
+
   ipcMain.handle('download:chooseFolder', async (_e, current?: string) => {
     const w = deps.getWindow();
     const opts = { title: 'Onde salvar os vídeos baixados', defaultPath: typeof current === 'string' && current ? current : app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'> };
@@ -791,6 +993,8 @@ export function registerDownloader(deps: Deps): { active: () => number; stopAll:
     active: () => jobs.size,
     stopAll: async () => {
       await Promise.all([...jobs.keys()].map((id) => cancel(id)));
+      // A lista some junto com a janela: os pedaços guardados não servem mais.
+      await Promise.all([...kept.keys()].map((id) => discard(id)));
     },
   };
 }

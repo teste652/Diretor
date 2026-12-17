@@ -270,8 +270,9 @@ export function downloadArgs(o: DownloadArgsInput): string[] {
     `download:${MARK.progress} %(progress.status)s %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s %(progress.eta)s %(progress.fragment_index)s %(progress.fragment_count)s`,
     '--progress-template',
     `postprocess:${MARK.processing} %(progress.postprocessor)s`,
+    // O tamanho do que vai ser baixado (vídeo + áudio somados), para conferir o espaço no disco antes de começar.
     '--print',
-    `before_dl:${MARK.format} %(format_id)s`,
+    `before_dl:${MARK.format} %(format_id)s %(filesize,filesize_approx)s`,
     '--print-to-file',
     'after_move:%(filepath)s',
     o.pathFile,
@@ -486,7 +487,8 @@ export function sectionProgress(o: { time: number; size: number; length: number;
 
 export type ProgressEvent =
   | { type: 'progress'; status: 'downloading' | 'finished'; downloaded: number | null; total: number | null; speed: number | null; eta: number | null; fragment: number | null; fragments: number | null }
-  | { type: 'format'; formatId: string; parts: number }
+  /** Que arquivos vêm (ex.: "137+140": vídeo e áudio) e quanto pesam juntos (null: o site não diz). */
+  | { type: 'format'; formatId: string; parts: number; bytes: number | null }
   | { type: 'processing'; step: string }
   /** Andamento do ffmpeg quando o yt-dlp baixa um pedaço (tempo do pedaço já feito, em segundos). */
   | { type: 'fftime'; time: number; size: number | null }
@@ -516,8 +518,9 @@ export function parseLine(raw: string): ProgressEvent | null {
     };
   }
   if (line.startsWith(`${MARK.format} `)) {
-    const formatId = line.slice(MARK.format.length + 1).trim();
-    return { type: 'format', formatId, parts: Math.max(1, formatId.split('+').length) };
+    const [formatId = '', size] = line.slice(MARK.format.length + 1).trim().split(/\s+/);
+    const bytes = Number(size);
+    return { type: 'format', formatId, parts: Math.max(1, formatId.split('+').length), bytes: Number.isFinite(bytes) && bytes > 0 ? Math.round(bytes) : null };
   }
   if (line.startsWith(`${MARK.processing} `)) return { type: 'processing', step: line.slice(MARK.processing.length + 1).trim() };
   if (line.startsWith('ERROR:')) return { type: 'error', message: line.slice(6).trim() };
@@ -579,6 +582,43 @@ export const UPDATE_HINT = `Os sites mudam com frequência: clique em ${UPDATE_B
 /** O site parou de mandar o vídeo no meio do download (o yt-dlp desistiu depois de tentar de novo). */
 export const STALLED_ERROR = 'O site parou de mandar o vídeo no meio do download (acontece mais nas qualidades altas). Escolha outra qualidade e tente de novo.';
 
+/** O ffmpeg falhou ao juntar vídeo e áudio no fim (o yt-dlp só escreve "Postprocessing: Conversion failed!"). */
+export const JOIN_ERROR = 'Não consegui juntar o vídeo e o áudio no fim do download. Clique em “Tentar de novo”.';
+
+/** Folga que o disco precisa ter além do vídeo (o Windows e os outros programas também gravam nele). */
+export const SPACE_MARGIN = 256 * 1024 ** 2;
+
+/**
+ * Quanto espaço livre o download ainda precisa na pasta de trabalho. Com vídeo e áudio separados (o normal no
+ * YouTube), as duas partes e o vídeo juntado ficam no disco ao mesmo tempo até o fim: o dobro do vídeo. Só
+ * áudio: o MP3 (192 kbit/s) sai até 1,6 vez maior que o áudio do site (128 kbit/s no YouTube).
+ * `have`: o que já está baixado ali (tentando de novo, o download continua de onde parou).
+ */
+export function spaceNeeded(o: { bytes: number; parts: number; have: number; mode: DownloadMode }): number {
+  const after = o.mode === 'audio' ? Math.round(o.bytes * 1.6) : o.parts > 1 ? o.bytes : 0;
+  return Math.max(0, o.bytes - o.have) + after + SPACE_MARGIN;
+}
+
+/** "disco C:" no Windows (pela raiz da pasta); "disco" nos outros sistemas. */
+export function diskLabel(root: string | null | undefined): string {
+  const m = /^([a-z]):/i.exec(root ?? '');
+  return m ? `disco ${m[1].toUpperCase()}:` : 'disco';
+}
+
+/** Antes de começar: o disco não tem espaço para o vídeo (e o arquivo juntado). */
+export function noSpaceError(o: { need: number; free: number; disk: string }): string {
+  return `Não há espaço no ${o.disk} para esse vídeo: ele precisa de uns ${humanSize(o.need)} livres e só há ${humanSize(o.free)}. Libere espaço e tente de novo (ou baixe numa qualidade menor, ou só um pedaço).`;
+}
+
+/**
+ * O disco encheu no meio do download ou no fim (juntando vídeo e áudio, ou fazendo o MP3).
+ * `missing`: quanto ainda falta liberar.
+ */
+export function diskFullError(o: { disk: string; finishing: boolean; mode: DownloadMode; missing: number | null }): string {
+  const when = !o.finishing ? 'no meio do download' : o.mode === 'audio' ? 'no fim, ao fazer o MP3' : 'no fim, ao juntar o vídeo e o áudio';
+  return `O ${o.disk} ficou cheio ${when}. Libere ${o.missing ? `uns ${humanSize(o.missing)}` : 'espaço'} e clique em “Tentar de novo”.`;
+}
+
 /**
  * Erro do yt-dlp em português, com o que fazer. `raw` é a saída de erro inteira (ou a última linha ERROR).
  */
@@ -615,6 +655,7 @@ export function friendlyError(raw: string): string {
     return 'Não encontrei o ffmpeg que vem com o Diretor (às vezes o antivírus apaga). Instale o Diretor de novo.';
   if (/no space left|errno 28|disk full/.test(low)) return 'O disco está cheio. Libere espaço ou escolha outra pasta.';
   if (/permission denied|errno 13|access is denied/.test(low)) return 'Sem permissão para gravar na pasta escolhida. Escolha outra pasta.';
+  if (/postprocessing:.*conversion failed/.test(low)) return JOIN_ERROR;
   if (/getaddrinfo|name or service not known|nodename nor servname|temporary failure in name resolution|timed out|connection (reset|refused|aborted)|network is unreachable|unable to download webpage|ssl/.test(low))
     return 'Sem conexão com o site. Confira a internet e tente de novo.';
   if (/http error 403|forbidden/.test(low)) return `O site recusou o download (erro 403). ${UPDATE_HINT}`;
