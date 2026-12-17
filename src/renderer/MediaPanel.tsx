@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { type MediaItem, type Project, isMusicClip, newId } from '../core/model';
 import { freeVideoRow } from '../core/videoRows';
 import type { Op } from '../core/operations';
@@ -11,25 +11,34 @@ import { Icon, run, showToast } from './ui';
 import { mediaUrl } from './video';
 import { imagePool, isImagePath } from './images';
 import { LayersPanel } from './LayersPanel';
+import { revealClip, scrollToShow } from './reveal';
 import './media-workflow.css';
 
-/** Imagem (PNG, JPG...): entra na mídia e como camada na faixa Gráficos, no ponto da agulha, por 5 s. */
-export async function importImage(path: string, at: number, threeD = false): Promise<string | null> {
+/** A imagem (PNG, JPG...) como item da Mídia, com o tamanho dela; null (com aviso) se não abrir. */
+async function imageMedia(path: string): Promise<MediaItem | null> {
   const info = await imagePool.probe(path);
   const name = path.split(/[\\/]/).pop() ?? path;
   if ('error' in info) {
     showToast(`Não consegui abrir ${name}: ${info.error}`, true);
     return null;
   }
-  const media: MediaItem = { id: newId('med'), path, name, duration: 0, width: info.width, height: info.height, hasAudio: false, still: true };
+  return { id: newId('med'), path, name, duration: 0, width: info.width, height: info.height, hasAudio: false, still: true };
+}
+
+/** Imagem (PNG, JPG...): entra na mídia e como camada na faixa Gráficos, no ponto da agulha, por 5 s. */
+export async function importImage(path: string, at: number, threeD = false): Promise<string | null> {
+  const media = await imageMedia(path);
+  if (!media) return null;
   const id = newId('img');
-  const ok = run([{ op: 'addMedia', media }, { op: 'addClip', clip: { kind: 'image', id, mediaId: media.id, start: at, ...(threeD ? { threeD } : {}) } }], `Importar ${name}`);
+  const ok = run([{ op: 'addMedia', media }, { op: 'addClip', clip: { kind: 'image', id, mediaId: media.id, start: at, ...(threeD ? { threeD } : {}) } }], `Importar ${media.name}`);
   return ok ? id : null;
 }
 
 /**
  * Importa arquivos sem copiar os originais. `timeline` controla quando o vídeo também vira clipe,
- * incluindo o modo de biblioteca e o modo para baixar o primeiro vídeo de um projeto.
+ * incluindo o modo de biblioteca e o modo para baixar o primeiro vídeo de um projeto. No modo de
+ * biblioteca ('never', o "Adicionar mídia" da Mídia) nada entra na linha do tempo, nem imagem nem
+ * som: o arquivo fica só na Mídia e o + do cartão dele o põe na linha do tempo.
  */
 export async function importPaths(paths: string[], opts: { timeline?: 'always' | 'ifEmpty' | 'never' } = {}): Promise<boolean> {
   const api = window.diretor;
@@ -37,7 +46,10 @@ export async function importPaths(paths: string[], opts: { timeline?: 'always' |
   let all = true;
   for (const path of paths) {
     if (isImagePath(path)) {
-      if (!(await importImage(path, playback.get().time))) all = false;
+      if (opts.timeline === 'never') {
+        const media = await imageMedia(path);
+        if (!media || !run([{ op: 'addMedia', media }], `Importar ${media.name}`)) all = false;
+      } else if (!(await importImage(path, playback.get().time))) all = false;
       continue;
     }
     const info = await api.probeMedia(path);
@@ -55,7 +67,7 @@ export async function importPaths(paths: string[], opts: { timeline?: 'always' |
     const ops: Op[] = [{ op: 'addMedia', media }];
     if (!(media.width > 0)) {
       // Só som: entra na faixa Música, depois da última música (ou no começo).
-      ops.push({ op: 'addClip', clip: { kind: 'audio', mediaId: media.id, start: musicEnd(p) } });
+      if (opts.timeline !== 'never') ops.push({ op: 'addClip', clip: { kind: 'audio', mediaId: media.id, start: musicEnd(p) } });
       if (!run(ops, `Importar ${media.name}`)) all = false;
       continue;
     }
@@ -69,7 +81,7 @@ export async function importPaths(paths: string[], opts: { timeline?: 'always' |
 
 const musicEnd = (p: Project) => Math.max(0, ...p.clips.filter((c) => isMusicClip(p, c)).map((c) => c.start + c.duration));
 
-function videoAppend(p: Project, media: MediaItem, sourceFps: unknown): { start: number; ops: Op[] } {
+function videoAppend(p: Project, media: MediaItem, sourceFps: unknown): { start: number; id: string; ops: Op[] } {
   const videos = p.clips.filter((clip) => clip.kind === 'video');
   const start = Math.max(0, ...videos.map((clip) => clip.start + clip.duration));
   const ops: Op[] = [];
@@ -84,8 +96,9 @@ function videoAppend(p: Project, media: MediaItem, sourceFps: unknown): { start:
       ops.push({ op: 'setCanvas', width: even(media.width), height: even(media.height), ...(fps ? { fps } : {}) });
     }
   }
-  ops.push({ op: 'addClip', clip: { kind: 'video', mediaId: media.id, start } });
-  return { start, ops };
+  const id = newId('vid');
+  ops.push({ op: 'addClip', clip: { kind: 'video', id, mediaId: media.id, start } });
+  return { start, id, ops };
 }
 
 /** O vídeo inteiro no fim da faixa Vídeo (o + do cartão e o "Pôr o vídeo inteiro" da prévia). */
@@ -96,8 +109,8 @@ export async function addVideo(media: MediaItem) {
   const info = needsFps ? await window.diretor?.probeMedia(media.path).catch(() => null) : null;
   const current = session.project;
   if (session.loads !== opened || !current.media.some((item) => item.id === media.id)) return;
-  const { start, ops } = videoAppend(current, media, info?.fps);
-  if (run(ops, `Adicionar ${media.name}`)) showAddedClip(start);
+  const { start, id, ops } = videoAppend(current, media, info?.fps);
+  if (run(ops, `Adicionar ${media.name}`)) showAddedClip(start, id);
 }
 
 /** Só um pedaço do arquivo (marcado na prévia da mídia com Marcar início e Marcar fim) no fim da faixa Vídeo. */
@@ -108,13 +121,13 @@ export async function addVideoPart(media: MediaItem, from: number, to: number): 
   const info = needsFps ? await window.diretor?.probeMedia(media.path).catch(() => null) : null;
   const current = session.project;
   if (session.loads !== opened || !current.media.some((item) => item.id === media.id)) return false;
-  const { start, ops } = videoAppend(current, media, info?.fps);
+  const { start, id, ops } = videoAppend(current, media, info?.fps);
   const inn = Math.round(Math.max(0, Math.min(from, to)) * 1000) / 1000;
   const duration = Math.round((Math.min(media.duration, Math.max(from, to)) - inn) * 1000) / 1000;
   const last = ops[ops.length - 1];
   if (last.op === 'addClip') last.clip = { ...last.clip, in: inn, duration } as typeof last.clip;
   if (!run(ops, `Adicionar trecho de ${media.name}`)) return false;
-  showAddedClip(start);
+  showAddedClip(start, id);
   return true;
 }
 
@@ -132,18 +145,27 @@ export async function addVideoOnTop(media: MediaItem, from?: number, to?: number
   const duration = Math.round((end - inn) * 1000) / 1000;
   if (!(duration > 0)) return false;
   const row = freeVideoRow(p.clips, start, duration, 1);
-  const ok = run([{ op: 'addClip', clip: { kind: 'video', mediaId: media.id, start, in: inn, duration, row } }], `Pôr ${media.name} por cima`);
+  const id = newId('vid');
+  const ok = run([{ op: 'addClip', clip: { kind: 'video', id, mediaId: media.id, start, in: inn, duration, row } }], `Pôr ${media.name} por cima`);
   if (!ok) return false;
-  showAddedClip(start);
+  showAddedClip(start, id);
   showToast('O vídeo entrou por cima, na agulha. Para ele surgir aos poucos: Propriedades › Animar › Aparecer.');
   return true;
 }
 
 function addImage(media: MediaItem) {
   const start = playback.get().time;
-  if (run([{ op: 'addClip', clip: { kind: 'image', mediaId: media.id, start } }], `Adicionar ${media.name}`)) {
-    showAddedClip(start);
+  const id = newId('img');
+  if (run([{ op: 'addClip', clip: { kind: 'image', id, mediaId: media.id, start } }], `Adicionar ${media.name}`)) {
+    showAddedClip(start, id);
   }
+}
+
+/** O + do cartão de áudio (e o clique duplo nele): o som na faixa Música, depois da última música (ou no começo). */
+function addMusic(media: MediaItem) {
+  const start = musicEnd(session.project);
+  const id = newId('aud');
+  if (run([{ op: 'addClip', clip: { kind: 'audio', id, mediaId: media.id, start } }], `Adicionar ${media.name}`)) showAddedClip(start, id);
 }
 
 /**
@@ -180,12 +202,14 @@ function RemoveMediaButton({ media }: { media: MediaItem }) {
   );
 }
 
-function showAddedClip(start: number) {
+/** Depois do +: a agulha no começo do clipe novo, no Editar, com a linha do tempo rolada até a faixa dele. */
+function showAddedClip(start: number, clipId: string) {
   sourcePreview.close();
   if (playback.get().playing) playback.set({ playing: false });
   setCompare(false);
   playback.seek(start);
   pages.set('editar');
+  revealClip(clipId);
 }
 
 export type LeftTab = 'media' | 'layers' | 'props';
@@ -252,9 +276,51 @@ export function MediaList() {
   const fold = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const q = fold(query.trim());
   const media = all.filter((m) => (shown === 'all' || mediaKind(m) === shown) && (!q || fold(m.name).includes(q)));
+
+  // Arquivo novo na Mídia (pelo botão, arrastado para a janela, baixado ou trazido pela IA): a lista rola até ele e ele
+  // brilha um pouco, para ninguém ter que procurar. Abrir outro projeto não conta como novo.
+  const top = useRef<HTMLButtonElement>(null);
+  const known = useRef<{ loads: number; ids: Set<string> } | null>(null);
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set());
+  const [reveal, setReveal] = useState<{ id: string; n: number } | null>(null);
+  useLayoutEffect(() => {
+    const before = known.current;
+    known.current = { loads: session.loads, ids: new Set(all.map((m) => m.id)) };
+    if (!before || before.loads !== session.loads) {
+      setFresh((ids) => (ids.size ? new Set() : ids));
+      return;
+    }
+    const added = all.filter((m) => !before.ids.has(m.id));
+    if (!added.length) return;
+    const last = added[added.length - 1];
+    // O filtro por tipo ou a busca escondiam o arquivo novo: mostra de novo.
+    if (kindFilter.get() !== 'all' && kindFilter.get() !== mediaKind(last)) kindFilter.set('all');
+    if (q && !fold(last.name).includes(q)) setQuery('');
+    setFresh((ids) => new Set([...ids, ...added.map((m) => m.id)]));
+    setReveal((r) => ({ id: last.id, n: (r?.n ?? 0) + 1 }));
+  }, [all]);
+  useEffect(() => {
+    if (!reveal) return;
+    const box = top.current?.closest<HTMLElement>('.scroll');
+    const card = box?.querySelector<HTMLElement>(`[data-media-id="${CSS.escape(reveal.id)}"]`);
+    if (box && card) scrollToShow(box, card, 12);
+  }, [reveal]);
+  useEffect(() => {
+    if (!fresh.size) return;
+    const t = setTimeout(() => setFresh(new Set()), 2600);
+    return () => clearTimeout(t);
+  }, [fresh]);
+
   return (
     <>
-      <button className="btn" style={{ width: '100%', height: 40 }} onClick={async () => importPaths((await window.diretor?.openMediaDialog()) ?? [], { timeline: 'never' })}>
+      <button
+        ref={top}
+        className="btn"
+        style={{ width: '100%', height: 40 }}
+        title="O arquivo entra aqui na Mídia. O + dele põe na linha do tempo."
+        onClick={async () => importPaths((await window.diretor?.openMediaDialog()) ?? [], { timeline: 'never' })}
+        data-testid="media-import"
+      >
         {Icon.plus} Adicionar mídia
       </button>
       {(mixed || all.length > 6) && (
@@ -287,20 +353,37 @@ export function MediaList() {
       )}
       {all.length > 0 && media.length === 0 && <div className="empty">Nenhum arquivo com “{query}” no nome{shown === 'all' ? '' : ' neste filtro'}.</div>}
       {all.length === 0 && (
-        <div className="empty">Importe um MP4, uma música (mp3, m4a, wav) para a faixa Música ou uma imagem (PNG, JPG) para a faixa Gráficos. O arquivo original nunca é alterado.</div>
+        <div className="empty">Importe vídeos (MP4), músicas e áudios (mp3, m4a, wav) ou imagens (PNG, JPG). O + de cada um põe na linha do tempo. O arquivo original nunca é alterado.</div>
       )}
       {media.map((m) => {
         const used = s.project.clips.some((c) => (c.kind === 'video' || c.kind === 'audio' || c.kind === 'image') && c.mediaId === m.id);
-        if (m.still || m.width > 0) return <VisualMediaCard key={m.id} media={m} used={used} />;
+        const isNew = fresh.has(m.id);
+        if (m.still || m.width > 0) return <VisualMediaCard key={m.id} media={m} used={used} isNew={isNew} />;
         return (
           <div
             key={m.id}
-            className={`media-card media-music ${used ? 'used' : ''}`}
-            title="Clique duplo para adicionar ao fim da linha do tempo"
-            onDoubleClick={() => run([{ op: 'addClip', clip: { kind: 'audio', mediaId: m.id, start: musicEnd(s.project) } }], `Adicionar ${m.name}`)}
+            className={`media-card media-music ${used ? 'used' : ''} ${isNew ? 'just-added' : ''}`}
+            title="O + (ou clique duplo) põe na faixa Música, depois da última música"
+            onDoubleClick={() => addMusic(m)}
             data-testid="media-music"
+            data-media-id={m.id}
           >
             <div className="music-thumb">{Icon.music}</div>
+            <button
+              type="button"
+              className="btn icon media-add-button"
+              title="Pôr na faixa Música, depois da última música"
+              aria-label={`Adicionar ${m.name} à linha do tempo`}
+              data-testid="media-add-to-timeline"
+              onClick={(e) => {
+                e.stopPropagation();
+                // O 2º clique de um clique duplo no + não põe outra cópia.
+                if (e.detail < 2) addMusic(m);
+              }}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              {Icon.plus}
+            </button>
             <div className="meta">
               <span style={{ color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
               <span>{fmtTime(m.duration)}</span>
@@ -314,7 +397,7 @@ export function MediaList() {
   );
 }
 
-function VisualMediaCard({ media, used }: { media: MediaItem; used: boolean }) {
+function VisualMediaCard({ media, used, isNew }: { media: MediaItem; used: boolean; isNew: boolean }) {
   const [adding, setAdding] = useState(false);
   const previewing = useSourcePreview()?.id === media.id;
   const src = mediaUrl(media.path);
@@ -322,7 +405,7 @@ function VisualMediaCard({ media, used }: { media: MediaItem; used: boolean }) {
     if (e.code === 'Space') e.stopPropagation();
   };
   return (
-    <div className={`media-card media-visual ${used ? 'used' : ''}`} data-testid={media.still ? 'media-image' : 'media-video'}>
+    <div className={`media-card media-visual ${used ? 'used' : ''} ${isNew ? 'just-added' : ''}`} data-testid={media.still ? 'media-image' : 'media-video'} data-media-id={media.id}>
       <button
         type="button"
         className="media-preview-button"
@@ -345,7 +428,9 @@ function VisualMediaCard({ media, used }: { media: MediaItem; used: boolean }) {
         aria-label={`Adicionar ${media.name} à linha do tempo`}
         data-testid="media-add-to-timeline"
         disabled={adding}
-        onClick={async () => {
+        onClick={async (e) => {
+          // O 2º clique de um clique duplo no + não põe outra cópia.
+          if (e.detail > 1) return;
           if (media.still) {
             addImage(media);
             return;
