@@ -6583,15 +6583,16 @@ check(
   JSON.stringify(capPaste),
 );
 
-// Q: apaga do começo do clipe até a agulha e fecha o buraco (o resto anda para trás); Ctrl+Z volta.
+// Q: apaga do começo do vídeo até a agulha (todos os pedaços dele: cortes e o quadro parado) e fecha o buraco (o resto
+// anda para trás); Ctrl+Z volta.
 await keyAt('Escape', 4.5);
 await keyAt('q');
 const kq = await vids();
 const kqT = await ev(() => window.__diretor.playback.get().time);
 const capQ = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'caption').map((c) => c.start).sort((a, b) => a - b));
 check(
-  'Q apaga até a agulha e puxa o resto (a legenda de depois também); a agulha fica no corte',
-  JSON.stringify(kq) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 0.5, 1.5, false], [4.5, 4, 2, false]]) && kqT === 4 && JSON.stringify(capQ) === JSON.stringify([0.2, 5.5]),
+  'Q apaga do começo do vídeo até a agulha (todos os pedaços) e puxa o resto (a legenda de depois também); a agulha vai para o começo',
+  JSON.stringify(kq) === JSON.stringify([[0, 0.5, 1.5, false], [0.5, 4, 2, false]]) && kqT === 0 && JSON.stringify(capQ) === JSON.stringify([1.5]),
   `${JSON.stringify(kq)} · agulha ${kqT} · legendas ${JSON.stringify(capQ)}`,
 );
 await keyAt('Control+z');
@@ -6614,8 +6615,8 @@ await page.waitForTimeout(400);
 const kw = await vids();
 const kwInfo = { t: await ev(() => window.__diretor.playback.get().time), windows: await openWindows() };
 check(
-  'Ctrl+P apaga da agulha até o fim do clipe e puxa o resto; a janela continua aberta',
-  JSON.stringify(kw) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 0.5, 1, false], [4.5, 4, 2, false]]) && kwInfo.t === 4.5 && kwInfo.windows === 1,
+  'Ctrl+P apaga da agulha até o fim do vídeo (o pedaço de depois também); a janela continua aberta',
+  JSON.stringify(kw) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 0.5, 1, false]]) && Math.abs(kwInfo.t - 4.5) < 0.05 && kwInfo.windows === 1,
   `${JSON.stringify(kw)} · ${JSON.stringify(kwInfo)}`,
 );
 await keyAt('Control+z');
@@ -6628,30 +6629,67 @@ check(
   kOldW.windows === 1 && JSON.stringify(kOldW.vids) === JSON.stringify(kf) && /Ctrl\+P/.test(kOldW.toast),
   JSON.stringify(kOldW),
 );
-// O botão Apagar antes (ao lado do Cortar): com o mouse em cima, pinta o pedaço que vai sair; o clique faz o mesmo que o Q.
+// O botão Apagar antes (ao lado do Cortar): com o mouse em cima, pinta o que vai sair; o clique faz o mesmo que o Q.
 await ev(() => window.__diretor.playback.seek(4.5));
 await page.hover('[data-testid=trim-before]');
 const trimHintBox = await page.waitForSelector('[data-testid=trim-hint]', { timeout: 3000 }).then((h) => h.boundingBox()).catch(() => null);
-// O vídeo de 4 s a 5 s: o pedaço pintado (de 4 s até a agulha em 4,5 s) é metade dele.
-const clipUnder = await ev(() => {
-  const c = window.__diretor.session.view.clips.find((x) => x.kind === 'video' && x.start === 4);
-  return c ? document.querySelector(`[data-clip="${c.id}"]`)?.getBoundingClientRect().toJSON() : null;
+// O pintado vai do começo do vídeo (o pedaço em 0 s) até a agulha em 4,5 s: 4,5 vezes o pedaço de 4 s a 5 s.
+const clipBoxes = await ev(() => {
+  const box = (start) => {
+    const c = window.__diretor.session.view.clips.find((x) => x.kind === 'video' && x.start === start);
+    return c ? document.querySelector(`[data-clip="${c.id}"]`)?.getBoundingClientRect().toJSON() : null;
+  };
+  return { first: box(0), under: box(4) };
 });
 await page.click('[data-testid=trim-before]');
 await page.waitForTimeout(100);
 const kb = await vids();
 await page.mouse.move(5, 5);
 check(
-  'o botão Apagar antes pinta o pedaço que sai (meio segundo) e apaga como o Q',
-  JSON.stringify(kb) === JSON.stringify(kq) && !!trimHintBox && !!clipUnder && Math.abs(trimHintBox.x - clipUnder.x) < 1.5 && Math.abs(trimHintBox.width / clipUnder.width - 0.5) < 0.05,
-  `${JSON.stringify(kb)} · ${JSON.stringify({ trimHintBox, clipUnder })}`,
+  'o botão Apagar antes pinta do começo do vídeo até a agulha e apaga como o Q',
+  JSON.stringify(kb) === JSON.stringify(kq) &&
+    !!trimHintBox &&
+    !!clipBoxes.first &&
+    !!clipBoxes.under &&
+    Math.abs(trimHintBox.x - clipBoxes.first.x) < 1.5 &&
+    Math.abs(trimHintBox.width / (clipBoxes.under.width + 4) - 4.5) < 0.1,
+  `${JSON.stringify(kb)} · ${JSON.stringify({ trimHintBox, ...clipBoxes })}`,
+);
+await keyAt('Control+z');
+// O caso do vídeo cortado com a agulha bem em cima do corte (5 s): o botão direito no pedaço de antes dele tem "Apagar
+// depois da agulha" ligado, e ele apaga o pedaço inteiro de depois (antes, ficava desligado e nada saía).
+await keyAt('Escape', 5);
+const leftPiece = await ev(() => {
+  const c = window.__diretor.session.view.clips.find((x) => x.kind === 'video' && x.start === 4);
+  const r = document.querySelector(`[data-clip="${c.id}"]`).getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+});
+await page.mouse.click(leftPiece.x, leftPiece.y, { button: 'right' });
+const afterItem = page.getByTestId('clip-menu-trim-after');
+await afterItem.waitFor({ timeout: 3000 });
+const afterOn = !(await afterItem.isDisabled());
+await afterItem.hover();
+const cutHint = await page.waitForSelector('[data-testid=trim-hint]', { timeout: 3000 }).then((h) => h.boundingBox()).catch(() => null);
+if (afterOn) await afterItem.click();
+else await page.keyboard.press('Escape');
+await page.waitForTimeout(100);
+const kCutAfter = await vids();
+await page.mouse.move(5, 5);
+check(
+  'agulha em cima de um corte: o botão direito no pedaço de antes apaga o pedaço inteiro de depois (pintado antes do clique)',
+  afterOn && !!cutHint && JSON.stringify(kCutAfter) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 1, 1, false]]),
+  `${JSON.stringify(kCutAfter)} · ${JSON.stringify({ afterOn, cutHint })}`,
 );
 await keyAt('Control+z');
 // Num campo de texto, Ctrl+W, Ctrl+Q e Ctrl+P não apagam nada e também não fecham a janela.
 await ev(() => window.__diretor.playback.seek(4.5));
 await ev(() => document.querySelector('[data-testid=ai-input]')?.focus());
+// Uma tecla de cada vez, como na mão: enviadas coladas, no Linux o app às vezes fechava (lá o Ctrl+Q é Sair no menu
+// padrão do Electron).
 await ctrlLetter('w');
+await page.waitForTimeout(150);
 await ctrlLetter('q');
+await page.waitForTimeout(150);
 await ctrlLetter('p');
 await page.waitForTimeout(1500);
 const kText = { windows: await openWindows(), vids: await vids() };
@@ -6703,8 +6741,8 @@ await page.waitForTimeout(100);
 const kwMouse = await vids();
 const kwMouseT = await ev(() => window.__diretor.playback.get().time);
 check(
-  'Ctrl+P com o mouse na linha do tempo apaga da linha do mouse até o fim do clipe (a agulha fica)',
-  JSON.stringify(kwMouse) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 0.5, 1, false], [4.5, 4, 2, false]]) && kwMouseT === 0.5,
+  'Ctrl+P com o mouse na linha do tempo apaga da linha do mouse até o fim do vídeo (a agulha fica)',
+  JSON.stringify(kwMouse) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 0.5, 1, false]]) && kwMouseT === 0.5,
   `${JSON.stringify(kwMouse)} · agulha ${kwMouseT}`,
 );
 await page.keyboard.press('Control+z');

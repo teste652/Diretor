@@ -26,7 +26,8 @@ import {
   nextEdit,
   prevEdit,
   clipAtPlayhead,
-  trimToPlayheadOp,
+  trimToPlayheadPlan,
+  clipRun,
   trimToPlayheadSpan,
   clipRows,
   magnetEdges,
@@ -34,6 +35,13 @@ import {
   videoGaps,
 } from '../src/renderer/timelineLogic';
 import { base, clip, run, videos } from './fixtures';
+
+/** Os vídeos em ordem: [id, início, duração]. */
+const vidsOf = (p: Project) =>
+  p.clips
+    .filter((c) => c.kind === 'video')
+    .sort((a, b) => a.start - b.start)
+    .map((c) => [c.id, c.start, c.duration]);
 
 /** v1 [0,6), t1 título [0,6), c1 legenda [3,4); e o mesmo projeto com a faixa de vídeo travada. */
 function ctrlB(): { p: Project; locked: Project } {
@@ -226,26 +234,107 @@ describe('atalhos da linha do tempo', () => {
     expect(nextEdit(pts, 9, 30)).toBeNull();
   });
 
-  it('Q e W: o escolhido na agulha (ou o vídeo de cima) perde o começo ou o fim; colado na borda, nada', () => {
+  it('Q e W: o escolhido na agulha (ou o vídeo de cima) perde o começo ou o fim do vídeo; no começo ou no fim dele, nada', () => {
     const p = base();
     expect(clipAtPlayhead(p, [], 2)?.id).toBe('v1');
     expect(clipAtPlayhead(p, ['t1'], 2)?.id).toBe('t1');
     expect(clipAtPlayhead(p, ['t1'], 4)?.id).toBe('v1');
     expect(clipAtPlayhead(p, ['t1'], 2, true)?.id).toBe('v1');
-    const q = trimToPlayheadOp(p, clip(p, 'v1'), 2, 'start');
-    expect(q).toEqual({ op: 'trimClip', clipId: 'v1', edge: 'start', delta: 2 });
-    const afterQ = run(p, [q!]);
-    // O começo saiu em todas as faixas: o vídeo de depois veio 2 s para trás.
-    expect([clip(afterQ, 'v1').duration, clip(afterQ, 'v2').start]).toEqual([4, 4]);
-    const w = trimToPlayheadOp(p, clip(p, 'v1'), 2, 'end');
-    expect(w).toEqual({ op: 'trimClip', clipId: 'v1', edge: 'end', delta: -4 });
-    expect(clip(run(p, [w!]), 'v2').start).toBe(2);
-    expect(trimToPlayheadOp(p, clip(p, 'v1'), 0.01, 'start')).toBeNull();
-    expect(trimToPlayheadOp(p, clip(p, 'v1'), 5.99, 'end')).toBeNull();
+    // v1 e v2 são o mesmo arquivo, encostados (um vídeo cortado em dois): o vídeo vai de 0 a 9.
+    expect(clipRun(p, clip(p, 'v2')).map((c) => c.id)).toEqual(['v1', 'v2']);
+    const afterQ = run(p, trimToPlayheadPlan(p, clip(p, 'v1'), 2, 'start')!.ops);
+    // O começo saiu em todas as faixas: o vídeo continua de onde estava a agulha e o v2 veio 2 s para trás.
+    expect(clip(afterQ, 'v1')).toMatchObject({ duration: 4, in: 2 });
+    expect(clip(afterQ, 'v2').start).toBe(4);
+    const afterW = run(p, trimToPlayheadPlan(p, clip(p, 'v1'), 2, 'end')!.ops);
+    // Depois da agulha, o vídeo inteiro sai (o v2 também), e não só até o corte.
+    expect(vidsOf(afterW)).toEqual([['v1', 0, 2]]);
+    expect(trimToPlayheadPlan(p, clip(p, 'v1'), 0.01, 'start')).toBeNull();
+    expect(trimToPlayheadPlan(p, clip(p, 'v2'), 8.99, 'end')).toBeNull();
     // Num texto, só o texto encurta.
-    const tq = trimToPlayheadOp(p, clip(p, 't1'), 1, 'start');
-    const afterT = run(p, [tq!]);
+    const afterT = run(p, trimToPlayheadPlan(p, clip(p, 't1'), 1, 'start')!.ops);
     expect([clip(afterT, 't1').start, clip(afterT, 't1').duration, clip(afterT, 'v2').start]).toEqual([1, 2, 6]);
+  });
+
+  it('vídeo cortado (Ctrl+B) com a agulha em cima do corte: apaga o pedaço inteiro daquele lado', () => {
+    // O caso do Bruno: um vídeo só, cortado em 4,5 s, e a agulha parada no corte.
+    const p = run(createProject(), [
+      { op: 'addMedia', media: { id: 'm', path: 'C:/v/gta.mp4', name: 'gta.mp4', duration: 7.383, width: 1080, height: 1920, hasAudio: true } },
+      { op: 'addClip', clip: { kind: 'video', id: 'v', mediaId: 'm', start: 0, duration: 7.383 } },
+      { op: 'splitClip', clipId: 'v', at: 4.5, newId: 'v2' },
+    ]);
+    const target = clipAtPlayhead(p, [], 4.5)!;
+    expect(target.id).toBe('v2');
+    const depois = trimToPlayheadPlan(p, target, 4.5, 'end')!;
+    expect(depois.span).toEqual([4.5, 7.383]);
+    expect(vidsOf(run(p, depois.ops))).toEqual([['v', 0, 4.5]]);
+    const antes = trimToPlayheadPlan(p, target, 4.5, 'start')!;
+    expect(antes.span).toEqual([0, 4.5]);
+    expect(antes.seek).toBe(0);
+    const afterQ = run(p, antes.ops);
+    expect(vidsOf(afterQ)).toEqual([['v2', 0, 2.883]]);
+    expect(clip(afterQ, 'v2')).toMatchObject({ in: 4.5 });
+    // A um quadro do corte (60 fps), de um lado ou do outro, conta como no corte.
+    for (const t of [4.483, 4.517]) {
+      expect(trimToPlayheadPlan(p, clipAtPlayhead(p, [], t)!, t, 'end')!.span).toEqual([4.5, 7.383]);
+      expect(trimToPlayheadPlan(p, clipAtPlayhead(p, [], t)!, t, 'start')!.span).toEqual([0, 4.5]);
+    }
+    // Pelo botão direito, qualquer pedaço do vídeo serve (o clicado pode ser o de antes do corte).
+    expect(trimToPlayheadPlan(p, clip(p, 'v'), 4.5, 'end')!.span).toEqual([4.5, 7.383]);
+    // No fim do vídeo não há nada depois.
+    expect(trimToPlayheadPlan(p, clip(p, 'v2'), 7.383, 'end')).toBeNull();
+  });
+
+  it('vários pedaços (cortes, quadro parado, outra velocidade): sai tudo daquele lado; outro vídeo e a música ficam', () => {
+    const p0 = run(createProject(), [
+      { op: 'addMedia', media: { id: 'm', path: 'C:/v/a.mp4', name: 'a.mp4', duration: 60, width: 64, height: 64, hasAudio: true } },
+      { op: 'addMedia', media: { id: 'o', path: 'C:/v/outro.mp4', name: 'outro.mp4', duration: 60, width: 64, height: 64, hasAudio: true } },
+      { op: 'addMedia', media: { id: 'mu', path: 'C:/m/musica.mp3', name: 'musica.mp3', duration: 300, width: 0, height: 0, hasAudio: true } },
+      { op: 'addClip', clip: { kind: 'video', id: 'a1', mediaId: 'm', start: 0, duration: 2 } },
+      { op: 'addClip', clip: { kind: 'video', id: 'a2', mediaId: 'm', start: 2, duration: 2, in: 10, speed: 2 } },
+      { op: 'addClip', clip: { kind: 'video', id: 'b', mediaId: 'o', start: 4, duration: 3 } },
+      { op: 'addClip', clip: { kind: 'audio', id: 'mus', mediaId: 'mu', start: 0, duration: 8 } },
+      // Congelar no meio do pedaço acelerado: a2 [2,3), quadro parado [3,4), o resto [4,5) e o outro vídeo em [5,8).
+      { op: 'freezeFrame', clipId: 'a2', at: 3, duration: 1 },
+    ]);
+    const p = run(p0, [{ op: 'addClip', clip: { kind: 'caption', id: 'cap', text: 'oi', start: 3.5, duration: 1 } }]);
+    expect(vidsOf(p).map((v) => v.slice(1))).toEqual([[0, 2], [2, 1], [3, 1], [4, 1], [5, 3]]);
+    const fz = p.clips.find((c) => c.kind === 'video' && c.freeze)!;
+    const rest = vidsOf(p)[3][0] as string;
+    expect(clipRun(p, fz).map((c) => c.id)).toEqual(['a1', 'a2', fz.id, rest]);
+    const w = trimToPlayheadPlan(p, clip(p, 'a1'), 1, 'end')!;
+    expect(w.span).toEqual([1, 5]);
+    const afterW = run(p, w.ops);
+    // Do segundo 1 até o fim do vídeo saiu (o pedaço acelerado e o quadro parado também); o outro vídeo encostou.
+    expect(vidsOf(afterW)).toEqual([['a1', 0, 1], ['b', 1, 3]]);
+    expect(afterW.clips.some((c) => c.id === 'cap')).toBe(false);
+    expect(clip(afterW, 'mus')).toMatchObject({ start: 0, duration: 8, in: 0 });
+    const q = trimToPlayheadPlan(p, clip(p, rest), 4.5, 'start')!;
+    expect(q.span).toEqual([0, 4.5]);
+    const afterQ = run(p, q.ops);
+    // Do começo até a agulha: sobra o fim do pedaço acelerado (do segundo 13 do arquivo), e o outro vídeo vem atrás.
+    expect(vidsOf(afterQ)).toEqual([[rest, 0, 0.5], ['b', 0.5, 3]]);
+    expect(clip(afterQ, rest)).toMatchObject({ in: 13 });
+    expect(clip(afterQ, 'mus')).toMatchObject({ start: 0, duration: 8, in: 0 });
+    // Na emenda com outro vídeo: antes da agulha é o vídeo de trás inteiro; depois, o da frente inteiro.
+    expect(trimToPlayheadPlan(p, clipAtPlayhead(p, [], 5)!, 5, 'start')!.span).toEqual([0, 5]);
+    expect(trimToPlayheadPlan(p, clipAtPlayhead(p, [], 5)!, 5, 'end')!.span).toEqual([5, 8]);
+    expect(trimToPlayheadPlan(p, clip(p, rest), 4.99, 'end')!.span).toEqual([5, 8]);
+    // O botão direito num clipe longe da agulha: nada.
+    expect(trimToPlayheadPlan(p, clip(p, 'b'), 1, 'end')).toBeNull();
+  });
+
+  it('na Música (sem ripple): depois da agulha sai o resto dela; antes, o resto encosta onde ela começava', () => {
+    const p = run(createProject(), [
+      { op: 'addMedia', media: { id: 'mu', path: 'C:/m/musica.mp3', name: 'musica.mp3', duration: 300, width: 0, height: 0, hasAudio: true } },
+      { op: 'addClip', clip: { kind: 'audio', id: 'mus', mediaId: 'mu', start: 0, duration: 200 } },
+      { op: 'splitClip', clipId: 'mus', at: 30, newId: 'mus2' },
+    ]);
+    const afterW = run(p, trimToPlayheadPlan(p, clip(p, 'mus'), 10, 'end')!.ops);
+    expect(afterW.clips.map((c) => [c.id, c.start, c.duration])).toEqual([['mus', 0, 10]]);
+    const afterQ = run(p, trimToPlayheadPlan(p, clip(p, 'mus2'), 40, 'start')!.ops);
+    expect(afterQ.clips.map((c) => [c.id, c.start, c.duration])).toEqual([['mus2', 0, 160]]);
+    expect(clip(afterQ, 'mus2')).toMatchObject({ in: 40 });
   });
 
   it('sem nada escolhido, Q/W e o F pegam o vídeo da linha de cima', () => {
@@ -262,13 +351,14 @@ describe('atalhos da linha do tempo', () => {
       { op: 'addClip', clip: { kind: 'audio', id: 'mus', mediaId: 'mu', start: 0, duration: 9 } },
     ]);
     expect(trimToPlayheadSpan(p, clip(p, 'v1'), 2, 'start')).toEqual([0, 2]);
-    expect(trimToPlayheadSpan(p, clip(p, 'v1'), 2, 'end')).toEqual([2, 6]);
+    expect(trimToPlayheadSpan(p, clip(p, 'v1'), 2, 'end')).toEqual([2, 9]);
     expect(trimToPlayheadSpan(p, clip(p, 'v2'), 7.5, 'end')).toEqual([7.5, 9]);
-    // Colado na borda, nada a pintar (nem a apagar).
+    expect(trimToPlayheadSpan(p, clip(p, 'v2'), 7.5, 'start')).toEqual([0, 7.5]);
+    // No começo ou no fim do vídeo, nada a pintar (nem a apagar).
     expect(trimToPlayheadSpan(p, clip(p, 'v1'), 0.01, 'start')).toBeNull();
-    expect(trimToPlayheadSpan(p, clip(p, 'v1'), 5.99, 'end')).toBeNull();
+    expect(trimToPlayheadSpan(p, clip(p, 'v2'), 8.99, 'end')).toBeNull();
     for (const side of ['start', 'end'] as const) {
-      const after = run(p, [trimToPlayheadOp(p, clip(p, 'v1'), 2, side)!]);
+      const after = run(p, trimToPlayheadPlan(p, clip(p, 'v1'), 2, side)!.ops);
       expect(clip(after, 'mus')).toMatchObject({ start: 0, duration: 9, in: 0 });
     }
   });

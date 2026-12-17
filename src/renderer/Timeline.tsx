@@ -372,8 +372,8 @@ function TrimButton({ side }: { side: 'start' | 'end' }) {
       className="btn icon"
       title={
         before
-          ? 'Apagar antes da agulha: do começo do clipe até a agulha, sem deixar buraco. Pelo teclado (Ctrl+Q ou Q), até a linha do mouse.'
-          : 'Apagar depois da agulha: da agulha até o fim do clipe, sem deixar buraco. Pelo teclado (Ctrl+P ou W), da linha do mouse.'
+          ? 'Apagar antes da agulha: do começo do vídeo até a agulha (todos os pedaços dele), sem deixar buraco. Pelo teclado (Ctrl+Q ou Q), até a linha do mouse.'
+          : 'Apagar depois da agulha: da agulha até o fim do vídeo (todos os pedaços dele), sem deixar buraco. Pelo teclado (Ctrl+P ou W), da linha do mouse.'
       }
       aria-label={before ? 'Apagar antes da agulha' : 'Apagar depois da agulha'}
       onClick={() => trimToPlayhead(side)}
@@ -907,18 +907,20 @@ export function Timeline() {
   const selectedIds = new Set(s.selection.clipIds);
   const selectedCount = selectedIds.size;
   // Mouse em cima de Apagar antes/depois: o pedaço do clipe que vai sair fica pintado (o mesmo que Q/W apagariam).
-  const hintSide = useSyncExternalStore(trimHint.subscribe, trimHint.get);
+  const hint = useSyncExternalStore(trimHint.subscribe, trimHint.get);
+  const hintSide = hint?.side;
   const trimSpan = useMemo(() => {
-    if (!hintSide) return null;
+    if (!hint || !hintSide) return null;
     const t = snapToFrame(playback.get().time, fps);
-    const c = clipAtPlayhead(view, s.selection.clipIds, t);
+    // O item do botão direito pinta o que sai do clipe clicado; o botão da barra, o da agulha.
+    const c = (hint.clipId && view.clips.find((x) => x.id === hint.clipId)) || clipAtPlayhead(view, s.selection.clipIds, t);
     const span = c && trimToPlayheadSpan(view, c, t, hintSide);
     if (!c || !span) return null;
     // Na borda do clipe, o mesmo recuo do bloco (2 px); na agulha, bem em cima dela.
     const left = span[0] * pps + (hintSide === 'start' ? 2 : 0);
     const right = span[1] * pps - (hintSide === 'end' ? 2 : 0);
     return { clipId: c.id, left, width: Math.max(4, right - left) };
-  }, [hintSide, view, s.selection.clipIds, fps, pps]);
+  }, [hint, hintSide, view, s.selection.clipIds, fps, pps]);
   /** Faixas com clipe escolhido (o fundo de cada uma fica um pouco mais claro). */
   const selectedLanes = new Set(LANES.filter((l) => laneClips.get(l.label)?.some((c) => selectedIds.has(c.id))).map((l) => l.label));
   const timelineGridStyle = { width, '--timeline-grid-step': `${step * pps}px` } as CSSProperties;
@@ -1731,7 +1733,7 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
         close();
         fn();
       }}
-      onPointerEnter={hint && !disabled ? () => trimHint.set(hint) : undefined}
+      onPointerEnter={hint && !disabled ? () => trimHint.set(hint, c.id) : undefined}
       onPointerLeave={hint ? () => trimHint.set(null) : undefined}
     >
       <span>{label}</span>
@@ -1739,10 +1741,9 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
     </button>
   );
   const atPlayhead = isActiveAt(c, playback.get().time);
-  // Apagar antes/depois: só quando a agulha está em cima deste clipe, longe das bordas.
+  // Apagar antes/depois: com a agulha em cima deste vídeo (em qualquer pedaço dele) ou do corte encostado nele.
   const tNow = snapToFrame(playback.get().time, session.view.settings.fps);
-  const target = clipAtPlayhead(session.view, session.selection.clipIds, tNow);
-  const canTrim = (side: 'start' | 'end') => target?.id === c.id && !!trimToPlayheadSpan(session.view, c, tNow, side);
+  const canTrim = (side: 'start' | 'end') => !!trimToPlayheadSpan(session.view, c, tNow, side);
   return (
     <div ref={box} className="ctx-menu clip-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()} data-testid="clip-menu">
       {item('Copiar', 'Ctrl+C', () => void copySelection(), 'clip-menu-copy')}
@@ -1751,8 +1752,8 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
       {item('Colar efeitos', 'Ctrl+Alt+V', pasteEffects, 'clip-menu-effects', !canEffects)}
       <hr />
       {item('Cortar na agulha', 'Ctrl+D', splitAtPlayhead, 'clip-menu-split', !atPlayhead)}
-      {item('Apagar antes da agulha', 'Ctrl+Q', () => trimToPlayhead('start'), 'clip-menu-trim-before', !canTrim('start'), 'start')}
-      {item('Apagar depois da agulha', 'Ctrl+P', () => trimToPlayhead('end'), 'clip-menu-trim-after', !canTrim('end'), 'end')}
+      {item('Apagar antes da agulha', 'Ctrl+Q', () => trimToPlayhead('start', c.id), 'clip-menu-trim-before', !canTrim('start'), 'start')}
+      {item('Apagar depois da agulha', 'Ctrl+P', () => trimToPlayhead('end', c.id), 'clip-menu-trim-after', !canTrim('end'), 'end')}
       {c.kind === 'video' && item('Congelar quadro', 'Shift+F', freezeAtPlayhead, 'clip-menu-freeze', !atPlayhead)}
       {c.kind === 'video' &&
         item(

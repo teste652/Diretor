@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Apagar depois/antes da agulha agora apaga de verdade, mesmo com o vídeo cortado em pedaços.** Antes, com o vídeo já cortado (pelo **Cortar**, **Ctrl+B** ou pela IA), o **Apagar depois** só apagava até o próximo corte e o resto do vídeo vinha para a agulha (parecia que só tinha cortado); com a agulha bem em cima de um corte, ele não apagava nada e o item do botão direito ficava apagado. Agora:
+  - **Apagar depois** (botão, botão direito, **Ctrl+P** ou **W**) apaga da agulha até o fim do vídeo, com todos os pedaços dele (o quadro congelado e os pedaços acelerados também). **Apagar antes** (**Ctrl+Q** ou **Q**) apaga do começo do vídeo até a agulha.
+  - **Agulha em cima de um corte:** apaga o pedaço inteiro daquele lado (e, na emenda com outro vídeo, o vídeo inteiro daquele lado).
+  - **Fica como estava:** outro vídeo que vem depois (outro arquivo) continua lá e encosta na agulha; a **Música** e o **áudio separado** ficam inteiros e no lugar. Com o mouse em cima do botão (ou do item do botão direito), a parte que vai sair fica pintada antes do clique, e o **Ctrl+Z** volta tudo de uma vez.
 - **Áudio separado e vídeo agora se cortam separados.** Depois de **Separar áudio**, mexer num não corta mais o outro:
   - **No áudio:** com o mouse em cima da faixa **Áudio**, o **Ctrl+B** (e o Ctrl+D e o Ctrl+K) corta só o áudio, mesmo sem nada escolhido; o **Ctrl+Q**/**Ctrl+P** (e o Q/W) apagam antes ou depois só no áudio. Antes, sem nada escolhido (ou depois do primeiro corte, com o mouse no outro pedaço), o vídeo era cortado junto, e o Ctrl+Q/Ctrl+P apagava do vídeo.
   - **No vídeo:** apagar um pedaço do vídeo (Delete), apagar antes/depois, aparar pelas pontas, fechar um buraco, congelar um quadro, colar ou mudar a velocidade não cortam nem empurram mais o áudio separado: ele fica inteiro e no lugar, como a Música. O Ctrl+B sem nada escolhido, fora da faixa Áudio, corta todas as faixas menos o áudio separado.
