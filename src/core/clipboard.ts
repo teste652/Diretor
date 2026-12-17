@@ -2,7 +2,7 @@
 // transferência (uma cópia funda dos clipes, com animação, máscara, cor e 3D) e o que "colar efeitos" leva de
 // um clipe para outro. Puro: as operações pasteClips, insertClip e pasteEffects usam daqui.
 
-import { type Clip, type Keyframe, type Layer3DFields, type Project, isLayer3DKind, isMediaClip, newId } from './model';
+import { type Clip, type Keyframe, type Layer3DFields, type Project, canHaveVideoFx, isLayer3DKind, isMediaClip, newId } from './model';
 import { isMaskKind } from './mask';
 import { isSparseFor, propDef } from './properties';
 import { round } from './time';
@@ -84,10 +84,19 @@ export function withEffects(target: Clip, source: Clip): Clip {
     else delete out.color;
   }
   // Efeito de som (eco, robô...): passa entre pedaços com som (vídeo e música).
+  // O trecho de dentro do clipe não passa (os clipes têm tempos diferentes): o efeito colado pega o clipe inteiro.
   if (isMediaClip(target) && isMediaClip(source)) {
     const o = out as typeof out & { soundFx?: unknown };
-    if (source.soundFx) o.soundFx = { ...source.soundFx };
+    if (source.soundFx) o.soundFx = { preset: source.soundFx.preset, amount: source.soundFx.amount };
     else delete o.soundFx;
+  }
+  // Efeito de vídeo dentro do clipe: passa entre vídeo, imagem e forma.
+  if (canHaveVideoFx(target) && canHaveVideoFx(source)) {
+    const o = out as typeof out & { videoFx?: unknown };
+    if (source.videoFx) {
+      const { from: _a, to: _b, ...whole } = source.videoFx;
+      o.videoFx = structuredClone(whole);
+    } else delete o.videoFx;
   }
   // Efeitos de texto passam entre títulos e legendas.
   const textOut = out as Clip & { textFx?: unknown };

@@ -101,8 +101,8 @@ function indexOf(p: Project): ProjectIndex {
   // número das outras, e as chaves de antes continuam valendo.
   const trackIndex = new Map<string, number>();
   let n = 0;
-  // A faixa Áudio (som separado dos vídeos) também veio depois: o mesmo meio número, antes da Música.
-  for (const t of p.tracks) trackIndex.set(t.id, t.kind === 'effects' || t.kind === 'voice' ? n - 0.5 : n++);
+  // A faixa Áudio (som separado dos vídeos) e a Efeitos de som também vieram depois: o mesmo meio número.
+  for (const t of p.tracks) trackIndex.set(t.id, t.kind === 'effects' || t.kind === 'voice' || t.kind === 'sfx' ? n - 0.5 : n++);
   const ix: ProjectIndex = {
     visible,
     media: new Map(p.media.map((m) => [m.id, m])),
@@ -150,6 +150,10 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
       if (px > FULL_HD * 1.5) bigVideo = true;
       if (videos > 1) cost += 0.3;
       if (animated(c) || c.props.scale?.value !== 1 || (c.props.opacity?.value ?? 1) < 1) cost += 0.1;
+      if (c.videoFx) {
+        cost += 0.3;
+        effects++;
+      }
     } else if (c.kind === 'title' || c.kind === 'caption') {
       cost += 0.05;
       // Efeitos de texto: a imagem do texto é refeita a cada quadro; vidro e vazado desenham o quadro sem a placa.
@@ -169,6 +173,11 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
       effects++;
     } else if (c.kind === 'image' || c.kind === 'shape') {
       cost += c.kind === 'image' ? 0.08 : 0.03;
+      if (c.videoFx) {
+        // Efeito dentro da camada: ela vai para um quadro à parte, passa pelo efeito e volta.
+        cost += 0.3;
+        effects++;
+      }
       // Fundo que se mexe: a imagem da forma é refeita a cada quadro (do tamanho do quadro).
       if (c.kind === 'shape' && shapeMoves(c.shape)) cost += 0.15;
       if (animated(c)) cost += 0.05;
@@ -321,6 +330,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       ...('behind' in c && c.behind ? { bh: 1 } : {}),
       // Efeitos de texto (entrada, o tempo todo, saída e estilo).
       ...('textFx' in c && c.textFx ? { fx: c.textFx } : {}),
+      // Efeito de vídeo dentro do clipe (o modelo, a força e o trecho).
+      ...('videoFx' in c && c.videoFx ? { vfx: c.videoFx } : {}),
     };
     if (c.kind === 'image') {
       const m = media.get(c.mediaId);
@@ -332,6 +343,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     // Efeito de vídeo: o modelo, a semente e os letreiros (a força está nas props). O desenho depende do tempo
     // dentro do bloco, que já entra pelo começo (s).
     if (c.kind === 'effect') return { ...base, ef: c.effect };
+    // Efeito de som por fora: muda o som de tudo o que toca no trecho.
+    if (c.kind === 'sfx') return { ...base, sfx: c.soundFx };
     if (c.kind === 'video' || c.kind === 'audio') {
       const m = media.get(c.mediaId);
       // A cor que não é número animável (curvas e look) também muda o trecho; o id de uma LUT importada nunca muda de conteúdo.

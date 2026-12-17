@@ -1176,7 +1176,7 @@ function resizeCursor(corner: (typeof CORNERS)[number], turn: number): string {
  */
 function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasElement, k: number, offX: number, offY: number): SelBox | null {
   const c = findClip(p, id);
-  if (!c || c.kind === 'audio' || c.kind === 'camera' || c.kind === 'effect' || !isActiveAt(c, time)) return null;
+  if (!c || c.kind === 'audio' || c.kind === 'camera' || c.kind === 'effect' || c.kind === 'sfx' || !isActiveAt(c, time)) return null;
   const ctx = canvas.getContext('2d')!;
   const frames = (v: VideoClip) => previewPool.current?.frame(v) ?? previewPool.current?.videoSize(v) ?? null;
   const images = imageGetter(p);

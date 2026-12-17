@@ -3,12 +3,13 @@
 // precisa. Puro e sem estado: a prévia e a exportação compilam o mesmo plano e o
 // mesmo mixer (mix.ts) soma as mesmas amostras, então o que se ouve é o que sai.
 
-import { type AnimProp, type MediaClip, type Project, type Track, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MIN_DB, isMediaClip, isMusicClip, isVoiceClip } from '../model';
+import { type AnimProp, type MediaClip, type Project, type SfxClip, type Track, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MIN_DB, isMediaClip, isMusicClip, isVoiceClip } from '../model';
+import { fxSpan } from '../clipFx';
 import { SAMPLE_RATE } from '../time';
 import { transitionSpans } from '../transitions';
 import { evalProp } from '../properties';
 import { sourceOf, voiceChain } from './voice';
-import { soundFxChain } from './soundFx';
+import { type ClipSoundFx, soundFxChain, soundFxChains } from './soundFx';
 import { sourceEnd, speedOf, tempoFilter, toTimeline } from '../speed';
 
 /** Borda sem vizinho (começo ou fim de som ao lado do silêncio): rampa curtinha contra estalo. */
@@ -190,6 +191,54 @@ export function clipFxIn(p: Project, c: MediaClip): string | null {
   return clipFxChain(c, isVoiceClip(p, c) ? voiceChain((p.audio ?? DEFAULT_AUDIO).voice) : null);
 }
 
+/** Os blocos da faixa Efeitos de som que valem (faixa à vista e ligada), em ordem de começo. */
+export function sfxBlocks(p: Project): SfxClip[] {
+  const off = new Set(p.tracks.filter((t) => t.kind === 'sfx' && (t.hidden || t.muted)).map((t) => t.id));
+  return p.clips.filter((c): c is SfxClip => c.kind === 'sfx' && !off.has(c.trackId)).sort((a, b) => a.start - b.start || (a.id < b.id ? -1 : 1));
+}
+
+/** Um efeito de som num trecho da linha do tempo (amostras): o de dentro do clipe ou um bloco da faixa Efeitos de som. */
+interface FxWindow {
+  a: number;
+  b: number;
+  fx: ClipSoundFx;
+}
+
+/**
+ * Os pedaços de um clipe que tocam com efeitos diferentes, em amostras da linha do tempo: onde um efeito (o de dentro
+ * do clipe ou um bloco por cima) começa ou acaba, o som troca de arquivo processado. Em cada pedaço, os efeitos que
+ * valem ali, na ordem: o de dentro do clipe primeiro, depois os blocos (o que começa antes, antes).
+ */
+export function clipFxParts(c: MediaClip, blocks: readonly SfxClip[]): { tl0: number; n: number; fx: ClipSoundFx[] }[] {
+  const tl0 = fr(c.start);
+  const tl1 = fr(c.start + c.duration);
+  const wins: FxWindow[] = [];
+  if (c.soundFx) {
+    const [a, b] = fxSpan(c.soundFx, c.duration);
+    wins.push({ a: fr(c.start + a), b: fr(c.start + b), fx: c.soundFx });
+  }
+  for (const k of blocks) {
+    const a = Math.max(tl0, fr(k.start));
+    const b = Math.min(tl1, fr(k.start + k.duration));
+    if (b > a) wins.push({ a, b, fx: k.soundFx });
+  }
+  const cuts = new Set<number>([tl0, tl1]);
+  for (const w of wins) for (const x of [w.a, w.b]) if (x > tl0 && x < tl1) cuts.add(x);
+  const pts = [...cuts].sort((x, y) => x - y);
+  const out: { tl0: number; n: number; fx: ClipSoundFx[] }[] = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    if (b <= a) continue;
+    const fx = wins.filter((w) => w.a <= a && w.b >= b).map((w) => w.fx);
+    const last = out.at(-1);
+    // Dois pedaços seguidos com os mesmos efeitos são um só.
+    if (last && last.fx.length === fx.length && last.fx.every((x, j) => x === fx[j])) last.n += b - a;
+    else out.push({ tl0: a, n: b - a, fx });
+  }
+  return out;
+}
+
 export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
   const audio = p.audio ?? DEFAULT_AUDIO;
   const master = dbToLin(audio.masterDb);
@@ -206,6 +255,9 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
     const runs = speechOnTimeline(p, speech);
     if (runs.length) duck = { runs, depthDb: duckCfg.depthDb, attack: fr(DUCK_ATTACK), release: fr(DUCK_RELEASE) };
   }
+  const blocks = sfxBlocks(p);
+  // O pedaço de um clipe que continua no próximo pedaço do mesmo clipe (o efeito entrou ou saiu ali).
+  const links = new Map<PlanSegment, PlanSegment>();
   for (const c of audibleClips(p)) {
     if (silent(c.props.volume)) continue;
     const m = media.get(c.mediaId)!;
@@ -215,29 +267,37 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
     const n = fr(c.start + c.duration) - tl0;
     if (n <= 0) continue;
     const speed = speedOf(c);
-    const fx = clipFxChain(c, isVoiceClip(p, c) ? voiceFx : null);
-    segs.push({
-      clipId: c.id,
-      track: track.id,
-      duck: track.kind === 'audio' ? duck : null,
-      path: m.path,
-      fx,
-      speed,
-      source: sourceOf(m.path, fx),
-      tl0,
-      src0: fr(c.in / speed),
-      n,
-      pre: 0,
-      post: 0,
-      edgeIn: { len: 0, cross: false },
-      edgeOut: { len: 0, cross: false },
-      volume: c.props.volume ?? { value: 0, keyframes: [] },
-      clipStart: tl0,
-      clipEnd: tl0 + n,
-      fadeIn: fr(c.fadeIn ?? 0),
-      fadeOut: fr(c.fadeOut ?? 0),
-      gain: dbToLin(mixTrack.gainDb) * (mixTrack === track ? 1 : dbToLin(track.gainDb)) * master,
-    });
+    const vfx = isVoiceClip(p, c) ? voiceFx : null;
+    let prev: PlanSegment | null = null;
+    for (const part of clipFxParts(c, blocks)) {
+      const fx = [vfx, soundFxChains(part.fx), tempoFilter(speed)].filter(Boolean).join(',') || null;
+      const seg: PlanSegment = {
+        clipId: c.id,
+        track: track.id,
+        duck: track.kind === 'audio' ? duck : null,
+        path: m.path,
+        fx,
+        speed,
+        source: sourceOf(m.path, fx),
+        tl0: part.tl0,
+        // O arquivo (o esticado, com velocidade) anda junto com a linha do tempo: o pedaço começa tanto depois.
+        src0: fr(c.in / speed) + (part.tl0 - tl0),
+        n: part.n,
+        pre: 0,
+        post: 0,
+        edgeIn: { len: 0, cross: false },
+        edgeOut: { len: 0, cross: false },
+        volume: c.props.volume ?? { value: 0, keyframes: [] },
+        clipStart: tl0,
+        clipEnd: tl0 + n,
+        fadeIn: fr(c.fadeIn ?? 0),
+        fadeOut: fr(c.fadeOut ?? 0),
+        gain: dbToLin(mixTrack.gainDb) * (mixTrack === track ? 1 : dbToLin(track.gainDb)) * master,
+      };
+      if (prev) links.set(prev, seg);
+      segs.push(seg);
+      prev = seg;
+    }
   }
   segs.sort((a, b) => a.tl0 - b.tl0 || a.src0 - b.src0);
   // Bordas: cada fim que encosta no começo de outro pedaço é uma emenda.
@@ -248,7 +308,8 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
     const k = s.tl0;
     startsAt.set(k, [...(startsAt.get(k) ?? []), s]);
   }
-  const joined = new Set<PlanSegment>();
+  // O pedaço seguinte do mesmo clipe já tem dono: nenhum outro clipe emenda nele.
+  const joined = new Set<PlanSegment>(links.values());
   const hasNext = new Set<PlanSegment>();
   const findNext = (s: PlanSegment): PlanSegment | undefined => {
     const e = s.tl0 + s.n;
@@ -261,7 +322,7 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
   // Transição de vídeo na emenda: o som cruza com a mesma duração (centrado no corte), até onde o arquivo tem sobra.
   const spanByA = new Map(transitionSpans(p).map((sp) => [sp.a.id, sp]));
   for (const s of segs) {
-    const nx = findNext(s);
+    const nx = links.get(s) ?? findNext(s);
     if (!nx) continue;
     joined.add(nx);
     hasNext.add(s);

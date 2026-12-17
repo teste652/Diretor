@@ -1,7 +1,8 @@
 // Composição de um quadro. É o MESMO código na prévia e na exportação: o que
 // você vê é o que vai para o MP4 (enquadramento, tempo, legendas e animação).
 
-import { type CaptionClip, type Clip, counterText, type EffectClip, findClip, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
+import { type CaptionClip, type Clip, canHaveVideoFx, counterText, type EffectClip, findClip, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
+import { fxActiveAt, fxSpan } from './clipFx';
 import { evalClipProp, flatTurn } from './properties';
 import { hasColor } from './color/grade';
 import { type Layer, layersAt, type TransitionSpan, videosAt } from './transitions';
@@ -286,7 +287,127 @@ function drawImageClip(ctx: Ctx2D, p: Project, c: ImageClip, t: number, opts: Re
 
 /** Uma camada plana (vídeo, título, legenda, imagem ou forma) no contexto já na escala do projeto. */
 export function drawFlat(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number): void {
+  if (drawWithClipFx(ctx, p, c, t, opts, k, (lc) => drawLayer(lc, p, c, t, opts, k, true))) return;
   drawLayer(ctx, p, c, t, opts, k, true);
+}
+
+// ---------- efeito dentro do clipe (videoFx) ----------
+
+/**
+ * O efeito de dentro do clipe no instante `t` (vídeo, imagem ou forma): o tratamento da imagem e os letreiros da
+ * câmera. O tempo do efeito conta do começo do trecho dele. null: o clipe não tem efeito, ou ele não vale agora.
+ */
+export function clipFxAt(p: Project, c: Clip, t: number): EffectLook | null {
+  const fx = canHaveVideoFx(c) ? c.videoFx : undefined;
+  if (!fx) return null;
+  const local = t - c.start;
+  if (!fxActiveAt(fx, c.duration, local)) return null;
+  const [a] = fxSpan(fx, c.duration);
+  return effectLook(fx, fx.amount / 100, Math.max(0, local - a), p.settings.fps || 30);
+}
+
+/**
+ * Onde o clipe aparece no canvas (pixels do canvas, sem o deslocamento das faixas pretas, já com o giro), cortado no
+ * quadro `cw`×`ch`: o efeito de dentro do clipe trabalha só nessa caixa. null: o clipe não aparece (sem quadro ou fora).
+ */
+export function clipFxBox(
+  p: Project,
+  c: VisualClip,
+  t: number,
+  opts: Pick<RenderOptions, 'getVideoFrame' | 'getImage' | 'dragOffset'>,
+  k: number,
+  cw: number,
+  ch: number,
+): { x: number; y: number; w: number; h: number } | null {
+  let r: { x: number; y: number; w: number; h: number } | null = null;
+  if (c.kind === 'video') {
+    const f = opts.getVideoFrame(c);
+    r = f && f.width && f.height ? videoRect(p, c, f, t, opts.dragOffset) : null;
+  } else if (c.kind === 'image') {
+    const f = opts.getImage?.(c);
+    r = f && f.width && f.height ? imageRect(p, c, f, t, opts.dragOffset) : null;
+  } else if (c.kind === 'shape') r = shapeRect(p, c, t, opts.dragOffset);
+  if (!r) return null;
+  // Girado: a caixa em volta dos quatro cantos.
+  const deg = flatTurn(c, t);
+  let x0 = r.x;
+  let y0 = r.y;
+  let x1 = r.x + r.w;
+  let y1 = r.y + r.h;
+  if (deg) {
+    const a = (deg * Math.PI) / 180;
+    const cx = r.x + r.w / 2;
+    const cy = r.y + r.h / 2;
+    const hw = (Math.abs(Math.cos(a)) * r.w + Math.abs(Math.sin(a)) * r.h) / 2;
+    const hh = (Math.abs(Math.sin(a)) * r.w + Math.abs(Math.cos(a)) * r.h) / 2;
+    x0 = cx - hw;
+    x1 = cx + hw;
+    y0 = cy - hh;
+    y1 = cy + hh;
+  }
+  const bx0 = Math.max(0, Math.floor(x0 * k));
+  const by0 = Math.max(0, Math.floor(y0 * k));
+  const bx1 = Math.min(cw, Math.ceil(x1 * k));
+  const by1 = Math.min(ch, Math.ceil(y1 * k));
+  if (bx1 - bx0 < 1 || by1 - by0 < 1) return null;
+  return { x: bx0, y: by0, w: bx1 - bx0, h: by1 - by0 };
+}
+
+/**
+ * Desenha o clipe com o efeito de dentro dele, se vale agora: o clipe (com máscara, giro e opacidade) vai para um
+ * canvas à parte do tamanho do quadro, a caixa dele passa pelo gancho `effect` (o mesmo shader dos blocos) e volta
+ * recortada pelo desenho do próprio clipe: o efeito não vaza para o que está embaixo. false: sem efeito agora (quem
+ * chamou desenha como sempre).
+ */
+function drawWithClipFx(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number, draw: (lc: Ctx2D) => void): boolean {
+  const e = clipFxAt(p, c, t);
+  if (!e || !hasOffscreen()) return false;
+  const { width: W, height: H } = p.settings;
+  const cw = Math.max(1, Math.round(W * k));
+  const ch = Math.max(1, Math.round(H * k));
+  const box = clipFxBox(p, c, t, opts, k, cw, ch);
+  if (!box) return false;
+  const layer = scratch(cw, ch, 'clipfx');
+  const lc = layer.getContext('2d')!;
+  lc.setTransform(1, 0, 0, 1, 0, 0);
+  lc.globalCompositeOperation = 'source-over';
+  lc.globalAlpha = 1;
+  lc.filter = 'none';
+  lc.clearRect(0, 0, cw, ch);
+  lc.setTransform(k, 0, 0, k, 0, 0);
+  draw(lc);
+  lc.setTransform(1, 0, 0, 1, 0, 0);
+  const img = e.frame && opts.effect ? opts.effect(e.frame, layer, box.x, box.y, box.w, box.h) : null;
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.filter = 'none';
+  if (img) {
+    // O efeito sai sem transparência: fica só onde o clipe desenhou (a forma dele, com máscara, giro e opacidade).
+    // Do tamanho do quadro (a caixa muda a cada quadro quando o clipe anda; o canvas fica o mesmo).
+    const cut = scratch(cw, ch, 'clipfx-cut');
+    const cc = cut.getContext('2d')!;
+    cc.setTransform(1, 0, 0, 1, 0, 0);
+    cc.globalAlpha = 1;
+    cc.globalCompositeOperation = 'copy';
+    cc.drawImage(img, box.x, box.y, box.w, box.h);
+    cc.globalCompositeOperation = 'destination-in';
+    cc.drawImage(layer, box.x, box.y, box.w, box.h, box.x, box.y, box.w, box.h);
+    cc.globalCompositeOperation = 'source-over';
+    ctx.drawImage(cut, box.x, box.y, box.w, box.h, box.x / k, box.y / k, box.w / k, box.h / k);
+  } else ctx.drawImage(layer, 0, 0, W, H);
+  if (e.osd) {
+    // Os letreiros da câmera ficam dentro da caixa do clipe.
+    const bw = box.w / k;
+    const bh = box.h / k;
+    ctx.beginPath();
+    ctx.rect(box.x / k, box.y / k, bw, bh);
+    ctx.clip();
+    ctx.translate(box.x / k, box.y / k);
+    drawCameraOsd(ctx, bw, bh, e.osd, e.osd.mode);
+  }
+  ctx.restore();
+  return true;
 }
 
 /** Uma camada plana com as máscaras dela e, com `withMatte`, o recorte por outra camada. */
@@ -1101,10 +1222,14 @@ function drawEffect(ctx: Ctx2D, p: Project, c: EffectClip, t: number, opts: Rend
   if (e.osd) drawCameraOsd(ctx, W, H, e.osd, e.osd.mode);
 }
 
-/** Um vídeo no quadro (com posição, escala, opacidade, cor e máscara), no contexto já na escala do projeto. */
+/** Um vídeo no quadro (com posição, escala, opacidade, cor, máscara e o efeito de dentro), no contexto já na escala do projeto. */
 function drawVideo(ctx: Ctx2D, p: Project, c: VideoClip, t: number, opts: RenderOptions, k: number): void {
-  if (drawMasked(ctx, p, c, t, opts, k, (lc) => drawVideoBare(lc, p, c, t, opts, k))) return;
-  drawVideoBare(ctx, p, c, t, opts, k);
+  const plain = (lc: Ctx2D) => {
+    if (drawMasked(lc, p, c, t, opts, k, (mc) => drawVideoBare(mc, p, c, t, opts, k))) return;
+    drawVideoBare(lc, p, c, t, opts, k);
+  };
+  if (drawWithClipFx(ctx, p, c, t, opts, k, plain)) return;
+  plain(ctx);
 }
 
 function drawVideoBare(ctx: Ctx2D, p: Project, c: VideoClip, t: number, opts: RenderOptions, k: number): void {

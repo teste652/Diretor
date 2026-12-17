@@ -11,7 +11,7 @@
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type EffectClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
-import { drawItemsAt, drawText, effectAt, imageRect, layoutText, maskImage, maskImageKey, matteImage, matteOf, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
+import { clipFxAt, clipFxBox, drawItemsAt, drawText, effectAt, imageRect, layoutText, maskImage, maskImageKey, matteImage, matteOf, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
 import { masksAt } from '../core/mask';
@@ -74,6 +74,26 @@ void main() {
     a *= mt;
   }
   gl_FragColor = c * a;
+}`;
+
+/**
+ * O efeito de dentro de um clipe de volta no quadro: a caixa do clipe com o efeito (`u_fx`) recortada pelo desenho do
+ * próprio clipe (`u_layer`, a transparência dele). Os dois são quadros fora da tela (de ponta-cabeça) do tamanho do
+ * canvas; o retângulo desenhado é a caixa (`u_rect`), e cada ponto lê o mesmo pixel nos dois.
+ */
+const FX_CUT_FRAG = `
+precision mediump float;
+uniform sampler2D u_fx;
+uniform sampler2D u_layer;
+uniform vec4 u_rect;
+uniform vec2 u_size;
+varying vec2 v_uv;
+void main() {
+  vec2 px = u_rect.xy + v_uv * u_rect.zw;
+  vec2 tc = vec2(px.x / u_size.x, 1.0 - px.y / u_size.y);
+  float a = texture2D(u_layer, tc).a;
+  vec3 c = texture2D(u_fx, tc).rgb;
+  gl_FragColor = vec4(min(c, vec3(a)), a);
 }`;
 
 interface Sprite {
@@ -144,6 +164,10 @@ export class GLCompositor {
   private fx: { er: EffectRenderer; tex: WebGLTexture } | null | undefined;
   /** Os letreiros da câmera (refeitos quando mudam: o relógio anda de segundo em segundo). */
   private osd: { tex: WebGLTexture; key: string } | null = null;
+  /** Os letreiros da câmera de um efeito dentro de um clipe (na caixa do clipe). */
+  private clipOsd: { tex: WebGLTexture; key: string } | null = null;
+  /** O programa que devolve o efeito de dentro do clipe recortado pelo clipe. null: não compilou nesta placa. */
+  private fxCut: { prog: WebGLProgram; loc: Record<string, WebGLUniformLocation | null> } | null | undefined;
   /** Onde a camada atual vai parar: o canvas (null) ou o quadro fora da tela de um lado de transição. */
   private target: WebGLFramebuffer | null = null;
   private sprites = new Map<string, Sprite>();
@@ -387,9 +411,104 @@ export class GLCompositor {
     return true;
   }
 
-  /** Um vídeo (posição, escala, opacidade, cor e máscara) no framebuffer atual. false: a cor ou a placa falharam. */
+  /** Um vídeo (posição, escala, opacidade, cor, máscara e o efeito de dentro) no framebuffer atual. false: a cor ou a placa falharam. */
   private drawVideo(p: Project, c: VideoClip, t: number, opts: RenderOptions, k: number, width: number, height: number): boolean {
-    return this.masked(p, c, t, opts, k, width, height, () => this.drawVideoBare(p, c, t, opts, k, width, height));
+    return this.withClipFx(p, c, t, opts, k, width, height, () => this.masked(p, c, t, opts, k, width, height, () => this.drawVideoBare(p, c, t, opts, k, width, height)));
+  }
+
+  private fxCutProgram(): { prog: WebGLProgram; loc: Record<string, WebGLUniformLocation | null> } | null {
+    if (this.fxCut === undefined) {
+      try {
+        const gl = this.gl;
+        const prog = compileProgram(gl, QUAD_VERT, FX_CUT_FRAG);
+        const loc: Record<string, WebGLUniformLocation | null> = {};
+        for (const n of ['u_rect', 'u_size', 'u_turn', 'u_fx', 'u_layer']) loc[n] = gl.getUniformLocation(prog, n);
+        this.fxCut = { prog, loc };
+      } catch (e) {
+        console.warn('Efeito dentro do clipe na prévia tocando indisponível:', e);
+        this.fxCut = null;
+      }
+      this.gl.useProgram(this.prog);
+    }
+    return this.fxCut;
+  }
+
+  /**
+   * Clipe com efeito dentro dele (videoFx), quando vale agora: `draw` desenha o clipe num quadro fora da tela, a caixa
+   * dele passa pelo mesmo shader dos efeitos e volta recortada pelo desenho do clipe (como no canvas comum). Sem efeito
+   * agora, só `draw`. false: a placa falhou (o quadro fica com o canvas comum).
+   */
+  private withClipFx(p: Project, c: VideoClip | ImageClip | ShapeClip, t: number, opts: RenderOptions, k: number, width: number, height: number, draw: () => boolean): boolean {
+    const e = clipFxAt(p, c, t);
+    if (!e) return draw();
+    const box = clipFxBox(p, c, t, opts, k, width, height);
+    if (!box) return draw();
+    const la = this.layer(3, width, height);
+    const lb = this.layer(4, width, height);
+    const fx = e.frame ? this.effectRenderer() : null;
+    const cut = this.fxCutProgram();
+    if (!la || !lb || (e.frame && !fx) || !cut) return false;
+    const gl = this.gl;
+    const outer = this.target;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, la.fb);
+    gl.viewport(0, 0, width, height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.target = la.fb;
+    const ok = draw();
+    this.target = outer;
+    if (!ok) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, outer);
+      gl.viewport(0, 0, width, height);
+      return false;
+    }
+    // Na placa, a linha 0 é a de baixo: a caixa (de cima para baixo no canvas) começa em height − y − h.
+    const gy = height - box.y - box.h;
+    let src = la.tex;
+    if (e.frame && fx) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, la.fb);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, fx.tex);
+      gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, box.x, gy, box.w, box.h, 0);
+      fx.er.draw(e.frame, fx.tex, true, box.w, box.h, lb.fb, [box.x, gy, box.w, box.h]);
+      src = lb.tex;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, outer);
+    gl.viewport(0, 0, width, height);
+    gl.useProgram(cut.prog);
+    gl.uniform4f(cut.loc.u_rect, box.x, box.y, box.w, box.h);
+    gl.uniform2f(cut.loc.u_size, width, height);
+    gl.uniform3f(cut.loc.u_turn, 0, 0, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, la.tex);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, src);
+    gl.uniform1i(cut.loc.u_fx, 0);
+    gl.uniform1i(cut.loc.u_layer, 1);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.useProgram(this.prog);
+    gl.uniform2f(this.loc.size, width, height);
+    if (e.osd) {
+      // Os letreiros da câmera na caixa do clipe (o mesmo desenho do canvas comum).
+      const key = JSON.stringify([e.osd, box.w, box.h, k]);
+      if (this.clipOsd?.key !== key) {
+        const cv = this.scratch;
+        cv.width = box.w;
+        cv.height = box.h;
+        const g = cv.getContext('2d')!;
+        g.clearRect(0, 0, box.w, box.h);
+        g.setTransform(k, 0, 0, k, 0, 0);
+        drawCameraOsd(g, box.w / k, box.h / k, e.osd, e.osd.mode);
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        const tex = this.clipOsd?.tex ?? this.newTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+        this.clipOsd = { tex, key };
+      }
+      gl.bindTexture(gl.TEXTURE_2D, this.clipOsd.tex);
+      this.quad(box.x, box.y, box.w, box.h, 1);
+    }
+    return true;
   }
 
   /** Um vídeo (posição, escala, opacidade e cor) no framebuffer atual. false: a cor não compilou nesta placa. */
@@ -553,12 +672,14 @@ export class GLCompositor {
       this.drawTextLayer(p, c, t, opts, k);
       return true;
     }
-    return this.masked(p, c, t, opts, k, width, height, () => {
-      if (c.kind === 'image') this.drawImageLayer(p, c, t, opts, k);
-      else if (c.kind === 'shape') this.drawShapeLayer(p, c, t, opts, k);
-      else this.drawTextLayer(p, c, t, opts, k);
-      return true;
-    });
+    const plain = () =>
+      this.masked(p, c, t, opts, k, width, height, () => {
+        if (c.kind === 'image') this.drawImageLayer(p, c, t, opts, k);
+        else if (c.kind === 'shape') this.drawShapeLayer(p, c, t, opts, k);
+        else this.drawTextLayer(p, c, t, opts, k);
+        return true;
+      });
+    return c.kind === 'image' || c.kind === 'shape' ? this.withClipFx(p, c, t, opts, k, width, height, plain) : plain();
   }
 
   /** Os dois lados em quadros fora da tela e a mistura pelo shader das transições (o mesmo do canvas comum). */
@@ -705,6 +826,8 @@ export class GLCompositor {
     this.fx?.er.dispose();
     if (this.fx) gl.deleteTexture(this.fx.tex);
     if (this.osd) gl.deleteTexture(this.osd.tex);
+    if (this.clipOsd) gl.deleteTexture(this.clipOsd.tex);
+    if (this.fxCut) gl.deleteProgram(this.fxCut.prog);
     for (const l of this.layers) {
       gl.deleteFramebuffer(l.fb);
       gl.deleteTexture(l.tex);

@@ -24,8 +24,8 @@ export const layersPick = {
   },
 };
 
-const KIND_ICON: Record<Clip['kind'], keyof typeof Icon> = { video: 'video', audio: 'music', title: 'text', caption: 'caption', image: 'image', shape: 'shape', camera: 'camera', effect: 'fx' };
-const KIND_WORD: Record<Clip['kind'], string> = { video: 'vídeo', audio: 'música', title: 'título', caption: 'legenda', image: 'imagem', shape: 'forma', camera: 'câmera', effect: 'efeito' };
+const KIND_ICON: Record<Clip['kind'], keyof typeof Icon> = { video: 'video', audio: 'music', title: 'text', caption: 'caption', image: 'image', shape: 'shape', camera: 'camera', effect: 'fx', sfx: 'soundFx' };
+const KIND_WORD: Record<Clip['kind'], string> = { video: 'vídeo', audio: 'música', title: 'título', caption: 'legenda', image: 'imagem', shape: 'forma', camera: 'câmera', effect: 'efeito', sfx: 'efeito de som' };
 
 /** 0:07 ou 1:05: onde a camada (ou a etapa) começa. */
 function fmtStart(t: number): string {

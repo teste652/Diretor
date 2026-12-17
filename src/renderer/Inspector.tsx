@@ -46,7 +46,7 @@ import { effectGallery } from './EffectGallery';
 import { fxSummary, soundFxGallery } from './soundFx';
 import { liveProps } from './liveProps';
 
-const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Música', title: 'Título', caption: 'Legenda', image: 'Imagem', shape: 'Forma', camera: 'Câmera', effect: 'Efeito' };
+const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Música', title: 'Título', caption: 'Legenda', image: 'Imagem', shape: 'Forma', camera: 'Câmera', effect: 'Efeito', sfx: 'Efeito de som' };
 
 
 export function Inspector() {
