@@ -1774,6 +1774,9 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
   );
 }
 
+/** A área de pegar de cada alça do efeito de dentro do clipe, e quanto ela passa para fora do trecho no meio do clipe. */
+const FX_GRIP = 18;
+const FX_GRIP_OUT = 5;
 /** "2,5 s" */
 const fxSecs = (v: number) => `${(Math.round(v * 10) / 10).toFixed(1).replace('.', ',')} s`;
 
@@ -1859,14 +1862,20 @@ function InnerFx({ clip: c, kind, pps, inset, selected }: { clip: Clip; kind: Fx
       ? `Efeito ${name} só dentro deste clipe (${where}): o texto por cima fica sem efeito. Arraste o nome para mudar de lugar; com o clipe escolhido, arraste as pontas. Botão direito: trocar ou tirar.`
       : `Efeito de som ${name} só neste som (${where}). Arraste o nome para mudar de lugar; com o clipe escolhido, arraste as pontas. Botão direito: trocar ou tirar.`;
   const width = Math.max(2, (b - a) * pps);
-  // Na borda do clipe, a alça fica para dentro: a borda continua aparando o clipe (8 px) e, no alto de um clipe com
-  // som, a bolinha do som entrando/saindo fica livre.
-  const knobs = kind === 'video' && (c.kind === 'audio' || (c.kind === 'video' && !c.freeze && !c.detachedAudio));
-  const gap = (knobs ? 16 : 8) + inset;
+  // As alças das pontas têm a mesma área de pegar dos dois lados (FX_GRIP px, a barrinha à vista fica na beira de
+  // fora). No meio do clipe ela passa um pouco para fora do trecho; na borda do clipe ela fica para dentro, depois da
+  // borda que apara o clipe (8 px). A bolinha do som entrando/saindo fica por cima dela (ver timeline-appearance.css).
+  const edge = 10 + inset;
+  const offL = a < 1e-3 ? edge : -FX_GRIP_OUT;
+  const offR = b > dur - 1e-3 ? edge : -FX_GRIP_OUT;
+  const gw = Math.max(8, Math.min(FX_GRIP, (width - offL - offR) / 2));
+  // O nome fica entre as alças (o mesmo lugar escolhido ou não: não pula quando elas aparecem).
+  const nameL = Math.max(3, offL + gw + 2);
+  const nameR = Math.max(3, offR + gw + 2);
   const grip = (side: 'l' | 'r') => (
     <i
       className={`fx-zone-grip ${side}`}
-      style={side === 'l' ? { left: a < 1e-3 ? gap : 0 } : { right: b > dur - 1e-3 ? gap : 0 }}
+      style={side === 'l' ? { left: offL, width: gw } : { right: offR, width: gw }}
       title={side === 'l' ? 'Arraste para mudar onde o efeito começa' : 'Arraste para mudar onde o efeito termina'}
       onPointerDown={down(side)}
       onPointerMove={move}
@@ -1876,14 +1885,14 @@ function InnerFx({ clip: c, kind, pps, inset, selected }: { clip: Clip; kind: Fx
   );
   return (
     <div className={`fx-zone ${kind}${live ? ' live' : ''}${selected ? ' sel' : ''}`} style={{ left: a * pps - inset, width }} data-testid={`fx-zone-${kind}`}>
-      {width >= 26 && (
-        <span className="fx-zone-name" title={title} onPointerDown={down('move')} onPointerMove={move} onPointerUp={up} data-testid={kind === 'sound' ? 'clip-soundfx-tag' : 'clip-videofx-tag'}>
+      {width - nameL - nameR >= 20 && (
+        <span className="fx-zone-name" style={{ right: nameR, maxWidth: `calc(100% - ${nameL + nameR}px)` }} title={title} onPointerDown={down('move')} onPointerMove={move} onPointerUp={up} data-testid={kind === 'sound' ? 'clip-soundfx-tag' : 'clip-videofx-tag'}>
           <i>{icon}</i>
           {width >= 70 && <span>{name}</span>}
         </span>
       )}
-      {selected && width >= 18 && grip('l')}
-      {selected && width >= 18 && grip('r')}
+      {width >= 18 && grip('l')}
+      {width >= 18 && grip('r')}
       {live && <span className="fx-zone-tip">{whole ? 'clipe inteiro' : `${fxSecs(a)} a ${fxSecs(b)}`}</span>}
     </div>
   );
