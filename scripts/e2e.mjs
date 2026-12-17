@@ -5175,6 +5175,60 @@ check(
   /Só dentro/.test(inHint) && inMenu.a === filmTile && inMenu.blocks === 1,
   JSON.stringify({ inHint, filmTile, inMenu }),
 );
+// Alças das pontas do efeito de dentro: a mesma área de pegar no começo e no fim (o Bruno esticou até o fim do clipe e
+// a ponta ficou difícil de pegar, espremida entre a bolinha do som e a borda que apara). Arrastar a do fim encurta;
+// com o clipe sem escolher, elas aparecem com o mouse em cima dele.
+{
+  await ev(() => {
+    const s = window.__diretor.session;
+    const c = s.project.clips.find((x) => x.id === 'fxB');
+    s.dispatch([{ op: 'updateClip', clipId: 'fxB', set: { videoFx: { from: 1, to: c.duration } } }], 'Trecho');
+    s.setSelection({ clipIds: ['fxB'] });
+  });
+  await page.waitForTimeout(150);
+  const gr = await centerOf('[data-clip=fxB] [data-testid=fx-zone-video-r]');
+  const grips = await ev(([x, y]) => {
+    const box = (side) => document.querySelector(`[data-clip=fxB] [data-testid=fx-zone-video-${side}]`)?.getBoundingClientRect();
+    const l = box('l');
+    const r = box('r');
+    const hit = document.elementFromPoint(x, y)?.dataset?.testid ?? '';
+    return { l: l && [Math.round(l.width), Math.round(l.height)], r: r && [Math.round(r.width), Math.round(r.height)], hit };
+  }, [gr.x, gr.y]);
+  const pps = await ev(() => {
+    const el = document.querySelector('[data-clip=fxB]');
+    const c = window.__diretor.session.project.clips.find((x) => x.id === 'fxB');
+    return el.getBoundingClientRect().width / c.duration;
+  });
+  await page.mouse.move(gr.x, gr.y);
+  await page.mouse.down();
+  await page.mouse.move(gr.x - 30, gr.y, { steps: 4 });
+  await page.mouse.move(gr.x - 60, gr.y, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  const after = await ev(() => {
+    const c = window.__diretor.session.project.clips.find((x) => x.id === 'fxB');
+    return { from: c.videoFx?.from, to: c.videoFx?.to, dur: c.duration };
+  });
+  // Sem escolher: escondidas (não pegam o clique) até o mouse passar por cima do clipe.
+  await ev(() => window.__diretor.session.setSelection({ clipIds: [] }));
+  await page.mouse.move(gr.x, gr.y - 300);
+  await page.waitForTimeout(80);
+  const vis = () => ev(() => getComputedStyle(document.querySelector('[data-clip=fxB] [data-testid=fx-zone-video-l]')).visibility);
+  const hidden = await vis();
+  await page.mouse.move(gr.x - 120, gr.y);
+  await page.waitForTimeout(80);
+  const hovered = await vis();
+  await page.mouse.move(gr.x, gr.y - 300);
+  await scrollBack();
+  check(
+    'efeito dentro do clipe: as alças do começo e do fim têm a mesma área de pegar (alta como o clipe), a do fim pega no canto e arrastar encurta',
+    grips.l && grips.r && grips.l[0] === grips.r[0] && grips.l[1] === grips.r[1] && grips.r[0] >= 16 && grips.r[1] >= 30 && grips.hit === 'fx-zone-video-r' &&
+      Math.abs(after.from - 1) < 1e-6 && Math.abs(after.dur - 60 / pps - after.to) < 0.15 && hidden === 'hidden' && hovered === 'visible',
+    JSON.stringify({ grips, after, pps: Math.round(pps), hidden, hovered }),
+  );
+  await ev(() => window.__diretor.session.undo());
+  await ev(() => window.__diretor.session.undo());
+}
 await ev(() => {
   window.__diretor.session.dirty = false;
 });
