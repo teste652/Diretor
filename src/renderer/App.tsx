@@ -72,6 +72,12 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
     if (key === 'x') return cutSelection(), true;
     if (key === 'v') return pasteAtPlayhead(), true;
     if (key === 'a') return selectAll(), true;
+    // Ctrl+Q e Ctrl+W: o mesmo que Q e W (apagar antes e depois da agulha). O menu do Electron não fecha nem sai do
+    // app com elas (main.ts); segurar a tecla não apaga de novo.
+    if ((key === 'q' || key === 'w') && e.ctrlKey && !e.shiftKey) {
+      if (!e.repeat) trimToPlayhead(key === 'q' ? 'start' : 'end');
+      return true;
+    }
     return false;
   }
   // Ctrl+Alt+V: colar só os efeitos (pela posição da tecla: o Alt muda a letra em alguns teclados).

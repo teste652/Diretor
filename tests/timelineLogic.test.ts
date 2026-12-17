@@ -27,6 +27,7 @@ import {
   prevEdit,
   clipAtPlayhead,
   trimToPlayheadOp,
+  trimToPlayheadSpan,
   clipRows,
   magnetEdges,
   magnetMove,
@@ -225,6 +226,23 @@ describe('atalhos da linha do tempo', () => {
     const tq = trimToPlayheadOp(p, clip(p, 't1'), 1, 'start');
     const afterT = run(p, [tq!]);
     expect([clip(afterT, 't1').start, clip(afterT, 't1').duration, clip(afterT, 'v2').start]).toEqual([1, 2, 6]);
+  });
+
+  it('Apagar antes/depois: o pedaço pintado é o que sai, e a música fica inteira e no lugar', () => {
+    const p = run(base(), [
+      { op: 'addMedia', media: { id: 'mu', path: 'C:/m/musica.mp3', name: 'musica.mp3', duration: 30, width: 0, height: 0, hasAudio: true } },
+      { op: 'addClip', clip: { kind: 'audio', id: 'mus', mediaId: 'mu', start: 0, duration: 9 } },
+    ]);
+    expect(trimToPlayheadSpan(p, clip(p, 'v1'), 2, 'start')).toEqual([0, 2]);
+    expect(trimToPlayheadSpan(p, clip(p, 'v1'), 2, 'end')).toEqual([2, 6]);
+    expect(trimToPlayheadSpan(p, clip(p, 'v2'), 7.5, 'end')).toEqual([7.5, 9]);
+    // Colado na borda, nada a pintar (nem a apagar).
+    expect(trimToPlayheadSpan(p, clip(p, 'v1'), 0.01, 'start')).toBeNull();
+    expect(trimToPlayheadSpan(p, clip(p, 'v1'), 5.99, 'end')).toBeNull();
+    for (const side of ['start', 'end'] as const) {
+      const after = run(p, [trimToPlayheadOp(p, clip(p, 'v1'), 2, side)!]);
+      expect(clip(after, 'mus')).toMatchObject({ start: 0, duration: 9, in: 0 });
+    }
   });
 });
 

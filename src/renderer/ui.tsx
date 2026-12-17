@@ -203,6 +203,9 @@ export const Icon = {
   download: I(<><path d="M12 4v11M7 10l5 5 5-5" /><path d="M5 19h14" /></>),
   check: I(<path d="m5 12.5 4.5 4.5L19 7.5" />),
   drop: I(<path d="M12 3.5c3 3.6 6 6.9 6 10.3a6 6 0 0 1-12 0c0-3.4 3-6.7 6-10.3z" />),
+  // Apagar antes / depois da agulha: a agulha no meio, o X no lado que sai e o pedaço que fica.
+  trimBefore: I(<><path d="M13 3v18" /><path d="m4 9 5 6M9 9l-5 6" /><rect x="16" y="7" width="5" height="10" rx="1.5" /></>),
+  trimAfter: I(<><path d="M11 3v18" /><path d="m15 9 5 6M20 9l-5 6" /><rect x="3" y="7" width="5" height="10" rx="1.5" /></>),
   // Trecho entre duas marcas, com um X: apagar o trecho marcado.
   cutRange: I(<><path d="M4 4v16M20 4v16" /><path d="m9 9 6 6M15 9l-6 6" /></>),
   // Etiqueta da linha do tempo: a plaquinha com o furo.

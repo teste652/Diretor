@@ -221,7 +221,7 @@ export function nextEdit(points: number[], t: number, fps: number): number | nul
 }
 
 /**
- * O clipe que Q e W aparam e que o F congela na agulha: o escolhido que passa por ela (o primeiro, em faixa
+ * O clipe que Q e W (ou Ctrl+Q e Ctrl+W) aparam e que o F congela na agulha: o escolhido que passa por ela (o primeiro, em faixa
  * destravada) ou, sem ele, o vídeo de cima nela. Q e W aceitam qualquer tipo de clipe escolhido; o F, só vídeo.
  */
 export function clipAtPlayhead(view: Project, selection: string[], t: number, videoOnly = false): Clip | undefined {
@@ -235,7 +235,7 @@ export function clipAtPlayhead(view: Project, selection: string[], t: number, vi
 
 /**
  * Q (lado "start") apaga do começo do clipe até a agulha; W ("end"), da agulha até o fim. No vídeo, sem deixar
- * buraco (o resto vem para trás em todas as faixas, como o aparar); num texto, só o texto encurta. A agulha a menos
+ * buraco (o resto vem para trás em todas as faixas menos a Música, como o aparar); num texto, só o texto encurta. A agulha a menos
  * de um pedaço mínimo da borda não apara nada (null).
  */
 export function trimToPlayheadOp(view: Project, c: Clip, t: number, side: 'start' | 'end'): Op | null {
@@ -244,6 +244,17 @@ export function trimToPlayheadOp(view: Project, c: Clip, t: number, side: 'start
   const delta = clampTrimDelta(view, c, side, round(want));
   if (Math.abs(delta) < EPS || Math.abs(delta - want) > 0.0015) return null;
   return { op: 'trimClip', clipId: c.id, edge: side, delta };
+}
+
+/**
+ * O pedaço [de, até] (s, na linha do tempo de hoje) que Q/W (Ctrl+Q/Ctrl+W, os botões Apagar antes/depois) tirariam
+ * do clipe: o que a linha do tempo pinta com o mouse em cima do botão. Null quando não há o que apagar.
+ */
+export function trimToPlayheadSpan(view: Project, c: Clip, t: number, side: 'start' | 'end'): [number, number] | null {
+  const op = trimToPlayheadOp(view, c, t, side);
+  if (op?.op !== 'trimClip') return null;
+  const end = round(c.start + c.duration);
+  return side === 'start' ? [c.start, round(c.start + op.delta)] : [round(end + op.delta), end];
 }
 
 /**

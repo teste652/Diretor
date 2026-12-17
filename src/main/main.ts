@@ -15,6 +15,7 @@ import type { Effort } from '../shared/aiModels';
 import { editorTimeoutMs } from '../shared/bridgeTimeouts';
 import { bridgeFilePath } from '../shared/paths';
 import { zoomKeyAction } from '../shared/zoomKeys';
+import { editorOwnsKey } from '../shared/menuKeys';
 import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexConfiguredModel, codexDefaultModel, codexRuntime, findChatCodex, findCli, forgetChatSessions, runAssistant, type TerminalAction, terminalScript } from './assistant';
 import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
@@ -1300,6 +1301,8 @@ function createWindow(): void {
   // padrão do Electron dá zoom na página inteira (e o Chromium guarda esse zoom): a interface encolhe,
   // a prévia parece crescer e Ctrl+(+) "não volta". Ctrl+0 volta a página ao tamanho normal na hora.
   win.webContents.on('before-input-event', (event, input) => {
+    // Ctrl+Q e Ctrl+W apagam antes e depois da agulha: o menu padrão não fecha a janela nem sai com elas.
+    if ((input.type === 'keyDown' || input.type === 'rawKeyDown') && win && !win.isDestroyed()) win.webContents.setIgnoreMenuShortcuts(editorOwnsKey(input));
     const action = zoomKeyAction(input);
     if (!action || !win || win.isDestroyed()) return;
     event.preventDefault();

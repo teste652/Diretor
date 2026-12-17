@@ -16,14 +16,14 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
     items: [
       { keys: ['Ctrl+D'], label: 'Cortar na agulha' },
       {
-        keys: ['Q'],
+        keys: ['Ctrl+Q'],
         label: 'Apagar antes',
-        tip: 'Apaga do começo do clipe até a agulha e fecha o buraco.',
+        tip: 'Apaga do começo do clipe até a agulha e fecha o buraco (a música fica no lugar). Q sozinho também; o botão fica ao lado do Cortar.',
       },
       {
-        keys: ['W'],
+        keys: ['Ctrl+W'],
         label: 'Apagar depois',
-        tip: 'Apaga da agulha até o fim do clipe e fecha o buraco.',
+        tip: 'Apaga da agulha até o fim do clipe e fecha o buraco (a música fica no lugar). W sozinho também; o botão fica ao lado do Cortar.',
       },
       { keys: ['Delete'], label: 'Apagar clipes selecionados' },
       { keys: ['I', 'O'], label: 'Marcar trecho' },

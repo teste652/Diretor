@@ -6122,6 +6122,55 @@ await keyAt('Control+z');
 const kz = await vids();
 check('Ctrl+Z desfaz o Q', JSON.stringify(kz) === JSON.stringify(kf), JSON.stringify(kz));
 
+// Ctrl+W e Ctrl+Q como o teclado de verdade: por sendInputEvent, que passa pelo before-input-event (onde mora o menu
+// padrão do Electron, que fecharia a janela com Ctrl+W). Ctrl+W apaga da agulha até o fim do clipe.
+const ctrlLetter = (k) =>
+  app.evaluate(({ BrowserWindow }, key) => {
+    const wc = BrowserWindow.getAllWindows()[0].webContents;
+    wc.sendInputEvent({ type: 'keyDown', keyCode: key, modifiers: ['control'] });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: key, modifiers: ['control'] });
+  }, k);
+const openWindows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length);
+await keyAt('Escape', 4.5);
+await ctrlLetter('w');
+await page.waitForTimeout(400);
+const kw = await vids();
+const kwInfo = { t: await ev(() => window.__diretor.playback.get().time), windows: await openWindows() };
+check(
+  'Ctrl+W apaga da agulha até o fim do clipe e puxa o resto; a janela continua aberta',
+  JSON.stringify(kw) === JSON.stringify([[0, 1, 0, false], [1, 3, 1, true], [4, 0.5, 1, false], [4.5, 4, 2, false]]) && kwInfo.t === 4.5 && kwInfo.windows === 1,
+  `${JSON.stringify(kw)} · ${JSON.stringify(kwInfo)}`,
+);
+await keyAt('Control+z');
+// O botão Apagar antes (ao lado do Cortar): com o mouse em cima, pinta o pedaço que vai sair; o clique faz o mesmo que o Q.
+await ev(() => window.__diretor.playback.seek(4.5));
+await page.hover('[data-testid=trim-before]');
+const trimHintBox = await page.waitForSelector('[data-testid=trim-hint]', { timeout: 3000 }).then((h) => h.boundingBox()).catch(() => null);
+// O vídeo de 4 s a 5 s: o pedaço pintado (de 4 s até a agulha em 4,5 s) é metade dele.
+const clipUnder = await ev(() => {
+  const c = window.__diretor.session.view.clips.find((x) => x.kind === 'video' && x.start === 4);
+  return c ? document.querySelector(`[data-clip="${c.id}"]`)?.getBoundingClientRect().toJSON() : null;
+});
+await page.click('[data-testid=trim-before]');
+await page.waitForTimeout(100);
+const kb = await vids();
+await page.mouse.move(5, 5);
+check(
+  'o botão Apagar antes pinta o pedaço que sai (meio segundo) e apaga como o Q',
+  JSON.stringify(kb) === JSON.stringify(kq) && !!trimHintBox && !!clipUnder && Math.abs(trimHintBox.x - clipUnder.x) < 1.5 && Math.abs(trimHintBox.width / clipUnder.width - 0.5) < 0.05,
+  `${JSON.stringify(kb)} · ${JSON.stringify({ trimHintBox, clipUnder })}`,
+);
+await keyAt('Control+z');
+// Num campo de texto, Ctrl+W e Ctrl+Q não apagam nada e também não fecham a janela.
+await ev(() => window.__diretor.playback.seek(4.5));
+await ev(() => document.querySelector('[data-testid=ai-input]')?.focus());
+await ctrlLetter('w');
+await ctrlLetter('q');
+await page.waitForTimeout(1500);
+const kText = { windows: await openWindows(), vids: await vids() };
+await ev(() => document.activeElement?.blur());
+check('num campo de texto, Ctrl+W e Ctrl+Q não apagam nem fecham a janela', kText.windows === 1 && JSON.stringify(kText.vids) === JSON.stringify(kf), JSON.stringify(kText));
+
 // Ctrl+A escolhe tudo; ? abre o cartão dos atalhos e Esc fecha.
 await keyAt('Control+a');
 const kAll = await ev(() => window.__diretor.session.selection.clipIds.length === window.__diretor.session.project.clips.length);

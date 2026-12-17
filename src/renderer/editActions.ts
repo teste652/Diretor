@@ -1,5 +1,5 @@
 // Ações dos atalhos da linha do tempo (e dos botões que fazem o mesmo): copiar, recortar e colar clipes e pontos,
-// colar efeitos, escolher tudo, aparar até a agulha (Q e W), congelar quadro (F), andar entre os cortes e o zoom.
+// colar efeitos, escolher tudo, aparar até a agulha (Q e W, Ctrl+Q e Ctrl+W), congelar quadro (F), andar entre os cortes e o zoom.
 // Inspirados no Premiere, no DaVinci Resolve e no CapCut. A tabela do cartão de atalhos fica em shortcuts.ts.
 
 import type { Clip } from '../core/model';
@@ -135,7 +135,29 @@ export function selectAll(): void {
   });
 }
 
-/** Q (start) e W (end): apaga do começo do clipe até a agulha, ou da agulha até o fim. */
+/**
+ * O lado que o botão Apagar antes/depois (ou o item do menu do clipe) mostra com o mouse em cima: a linha do tempo
+ * pinta o pedaço que vai sair (trimToPlayheadSpan).
+ */
+let hintSide: 'start' | 'end' | null = null;
+const hintListeners = new Set<() => void>();
+export const trimHint = {
+  get: () => hintSide,
+  set(v: 'start' | 'end' | null) {
+    if (v === hintSide) return;
+    hintSide = v;
+    for (const fn of hintListeners) fn();
+  },
+  subscribe(fn: () => void) {
+    hintListeners.add(fn);
+    return () => void hintListeners.delete(fn);
+  },
+};
+
+/**
+ * Q e Ctrl+Q (start), W e Ctrl+W (end), e os botões Apagar antes/depois: apaga do começo do clipe até a agulha, ou
+ * da agulha até o fim. A Música fica inteira e no lugar (ver ripple.ts).
+ */
 export function trimToPlayhead(side: 'start' | 'end'): void {
   setCompare(false);
   const t = now();
