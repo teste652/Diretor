@@ -257,6 +257,12 @@
 /* O ajuste escrito numa parte do rascunho, embaixo do nome dela. */
 .step-wrap { display: flex; flex-direction: column; }
 .step-note { margin: 0 8px 2px 22px; font-size: 11.5px; color: var(--warn); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A caixa do cartão do rascunho: escrever o que quer diferente, sem achar a parte (a IA acha). */
+.draft-ask { flex: 1 1 100%; display: flex; align-items: flex-end; gap: 6px; }
+.draft-ask textarea.input { flex: 1; height: auto; min-height: 36px; max-height: 120px; field-sizing: content; resize: none; padding: 8px 10px; font-size: 13px; line-height: 1.35; }
+.draft-ask .btn.icon { flex: none; width: 36px; height: 36px; }
+.draft-ask .btn.icon svg { width: 16px; height: 16px; }
+.draft-ask-sent { flex: 1 1 100%; margin: 0; font-size: 11.5px; }
 .sb-parts-asks { list-style: none; margin: 6px 0 0; padding: 0; font-size: 11.5px; color: var(--warn); }
 .sb-parts-asks li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-frame.asked { outline: 2px solid var(--warn); outline-offset: -2px; }
