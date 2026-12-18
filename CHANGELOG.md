@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Grudar na cena: o texto fica preso num lugar do vídeo (a parede, o chão, uma placa) e anda junto com a câmera.** No título (ou imagem, forma) em cima de um vídeo, seção nova **Grudar na cena**:
+  - **Grudar na cena:** um clique segue o fundo que está embaixo do texto, em todo o tempo dele. Vira keyframes de posição (poucos, retos) no grupo Rastreio, que dá para ajustar na linha do tempo.
+  - **Marcar o lugar:** se embaixo do texto passa uma pessoa, arraste na prévia em volta de um pedaço do fundo com desenho (uma janela, uma mancha) e ele segue esse pedaço.
+  - **Tamanho junto com o zoom** (aparece quando o vídeo tem zoom animado): o texto cresce e encolhe junto com o zoom do vídeo, além de andar. **Soltar** tira o rastreio.
+  - A IA também sabe fazer (track_object no fundo + followTrack com size).
 - **Texto atrás da pessoa, com um clique.** Para o título (ou uma imagem, uma forma) passar por trás de alguém do vídeo:
   - No vídeo, seção **Máscara**: **Recortar pessoa** (ou **+ Pessoa**, se já tiver máscara). Clique em volta da pessoa na prévia, como no Desenhar por pontos. Essa máscara não esconde nada do vídeo: só marca onde a pessoa está (linha verde-água na prévia). Ela anima ponto por ponto igual às outras (◆ Animar a forma), para seguir a pessoa se mexendo. O botão **Pessoa** vira uma máscara que você já tinha em recorte da pessoa (e volta).
   - No título, seção nova **Atrás da pessoa**: um clique e ele passa por trás dela. **Ver através** (%) deixa um pouco do texto aparecendo por cima da pessoa (0 = some todo atrás dela; tem ◆ para animar). **Mexer na pessoa** leva aos pontos dela no vídeo; se o vídeo ainda não tem a pessoa marcada, **Marcar a pessoa** começa o contorno.

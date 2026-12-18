@@ -307,8 +307,31 @@ export function useMaskIndex(): number {
 export function useMaskDraw(): MaskDrawing | null {
   return useSyncExternalStore(maskEdit.subscribe, maskDraw.get);
 }
+/**
+ * Marcando na prévia o pedaço do fundo em que a camada `layerId` gruda (Grudar na cena), no vídeo `videoId`; `size`:
+ * o tamanho também acompanha o zoom do vídeo.
+ */
+export type ScenePick = { layerId: string; videoId: string; size: boolean };
+let scenePickState: ScenePick | null = null;
+const scenePickListeners = new Set<() => void>();
+export const scenePick = {
+  get: () => scenePickState,
+  set(v: ScenePick | null) {
+    if (v === scenePickState) return;
+    scenePickState = v;
+    for (const fn of scenePickListeners) fn();
+  },
+  subscribe(fn: () => void) {
+    scenePickListeners.add(fn);
+    return () => scenePickListeners.delete(fn);
+  },
+};
+export function useScenePick(): ScenePick | null {
+  return useSyncExternalStore(scenePick.subscribe, scenePick.get);
+}
 session.subscribe(() => {
   const sel = session.selection.clipIds[0];
+  if (scenePickState && sel !== scenePickState.layerId) scenePick.set(null);
   if (maskEditId && sel !== maskEditId) maskEdit.set(null);
   if (maskDrawState && sel !== maskDrawState.clipId) maskDraw.set(null);
   // A máscara escolhida saiu (desfazer, tirar): volta para a última que sobrou.

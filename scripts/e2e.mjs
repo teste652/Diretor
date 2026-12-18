@@ -6603,6 +6603,99 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
+// ---- Grudar na cena (no painel do título): com o vídeo dando zoom (1× → 1,2×), um clique gruda o título no pedaço do
+// vídeo embaixo dele (o quadrado): ele anda e cresce junto. Soltar tira; Marcar o lugar (arrastar na prévia) gruda de novo.
+const zoomOf = (t) => 1 + (0.2 * t) / 3;
+// Onde o meio do quadrado aparece no quadro (px do projeto, a partir do meio) com o zoom do vídeo.
+const sqScreen = (t) => ({ x: (sq(t).x - 320) * zoomOf(t), y: (sq(t).y - 180) * zoomOf(t) });
+await ev((at) => {
+  const s = window.__diretor.session;
+  s.dispatch([
+    ...s.project.clips.filter((c) => c.kind === 'title').map((c) => ({ op: 'removeClip', clipId: c.id })),
+    ...(s.project.clips.find((c) => c.id === 'mk1')?.mask ? [{ op: 'setMask', clipId: 'mk1', remove: true }] : []),
+    { op: 'setKeyframe', clipId: 'mk1', prop: 'scale', t: 0, v: 1, ease: 'linear' },
+    { op: 'setKeyframe', clipId: 'mk1', prop: 'scale', t: 3, v: 1.2, ease: 'linear' },
+    { op: 'addClip', clip: { kind: 'title', id: 'gr1', text: 'AQUI', start: 0, duration: 3, style: { fontSize: 36 } } },
+    { op: 'setProperty', clipId: 'gr1', prop: 'x', value: at.x },
+    { op: 'setProperty', clipId: 'gr1', prop: 'y', value: at.y },
+  ]);
+  s.setSelection({ clipIds: ['gr1'] });
+  window.__diretor.playback.seek(1);
+}, { x: Math.round(sqScreen(1).x), y: Math.round(sqScreen(1).y) });
+await settled();
+const grSection = await page.waitForSelector('[data-testid=stick-scene]', { timeout: 5000 }).then(() => true).catch(() => false);
+const grSize = await ev(() => document.querySelector('[data-testid=stick-scene-size]')?.checked ?? null);
+await page.click('[data-testid=stick-scene-start]').catch(() => undefined);
+const grDone = await untilMs(() => ev(() => !!window.__diretor.session.view.clips.find((x) => x.id === 'gr1')?.props.x?.keyframes.some((k) => k.group === 'rastreio')), 30_000);
+const grOf = () =>
+  ev(() => {
+    const s = window.__diretor.session;
+    const c = s.view.clips.find((x) => x.id === 'gr1');
+    const val = (prop, t) => {
+      const ap = c.props[prop];
+      const ks = ap?.keyframes ?? [];
+      if (!ks.length) return ap?.value ?? null;
+      if (t <= ks[0].t) return ks[0].v;
+      for (let i = 1; i < ks.length; i++) if (t <= ks[i].t) return ks[i - 1].v + ((ks[i].v - ks[i - 1].v) * (t - ks[i - 1].t)) / (ks[i].t - ks[i - 1].t);
+      return ks.at(-1).v;
+    };
+    return {
+      n: c.props.x.keyframes.length,
+      ns: c.props.scale?.keyframes.length ?? 0,
+      at: [0, 2, 2.9].map((t) => [val('x', t), val('y', t), val('scale', t)]),
+      label: s.past.at(-1)?.label,
+      result: document.querySelector('[data-testid=stick-scene-result]')?.textContent ?? null,
+    };
+  });
+const gr = await grOf();
+// O meio do título anda como o quadrado na tela (com o zoom) e o tamanho cresce com o zoom (1 no quadro marcado).
+const grErr = (g) =>
+  Math.max(
+    ...[0, 2, 2.9].map((t, i) =>
+      Math.max(Math.abs(g.at[i][0] - Math.round(sqScreen(1).x) - (sqScreen(t).x - sqScreen(1).x)), Math.abs(g.at[i][1] - Math.round(sqScreen(1).y) - (sqScreen(t).y - sqScreen(1).y))),
+    ),
+  );
+const grScaleErr = (g) => Math.max(...[0, 2, 2.9].map((t, i) => Math.abs(g.at[i][2] - zoomOf(t) / zoomOf(1))));
+await ev(() => window.__diretor.playback.seek(2.4));
+await settled();
+await shot('rastreio-5-grudar-na-cena');
+check(
+  'Grudar na cena: um clique gruda o título no fundo embaixo dele; com o zoom do vídeo ele anda e cresce junto',
+  grSection && grSize === true && grDone && grErr(gr) < 3 && grScaleErr(gr) < 0.01 && gr.n >= 2 && gr.n <= 12 && gr.ns >= 2 && gr.label === 'Grudado na cena' && /Grudado de/.test(gr.result ?? ''),
+  `erro ${grErr(gr).toFixed(2)} px, tamanho ${grScaleErr(gr).toFixed(4)} · ${JSON.stringify(gr)}`,
+);
+await page.click('[data-testid=stick-scene-release]').catch(() => undefined);
+const grFree = await ev(() => {
+  const c = window.__diretor.session.view.clips.find((x) => x.id === 'gr1');
+  return { x: c.props.x.keyframes.length, scale: c.props.scale?.keyframes.length ?? 0, label: window.__diretor.session.past.at(-1)?.label };
+});
+await ev(() => window.__diretor.playback.seek(1));
+await settled();
+await page.click('[data-testid=stick-scene-pick]').catch(() => undefined);
+const grPick = await page.waitForSelector('[data-testid=scene-pick]', { timeout: 3000 }).then(() => true).catch(() => false);
+const grCanvas = await page.locator('[data-testid=preview-canvas]').boundingBox();
+if (grPick && grCanvas) {
+  // Em volta do quadrado na tela (o zoom em 1 s), de um canto ao outro.
+  const at = (dx, dy) => [grCanvas.x + (grCanvas.width * (320 + sqScreen(1).x + dx)) / 640, grCanvas.y + (grCanvas.height * (180 + sqScreen(1).y + dy)) / 360];
+  const [ax, ay] = at(-44, -44);
+  const [bx, by] = at(44, 44);
+  await page.mouse.move(ax, ay);
+  await page.mouse.down();
+  await page.mouse.move((ax + bx) / 2, (ay + by) / 2, { steps: 4 });
+  await page.mouse.move(bx, by, { steps: 4 });
+  await page.mouse.up();
+}
+const grDone2 = await untilMs(() => ev(() => !!window.__diretor.session.view.clips.find((x) => x.id === 'gr1')?.props.x?.keyframes.some((k) => k.group === 'rastreio')), 30_000);
+const gr2 = await grOf();
+check(
+  'Soltar tira o rastreio; Marcar o lugar (arrastar na prévia em volta do pedaço) gruda de novo',
+  grFree.x === 0 && grFree.scale === 0 && grFree.label === 'Soltar da cena' && grPick && grDone2 && grErr(gr2) < 3 && gr2.label === 'Grudado na cena' && !(await page.locator('[data-testid=scene-pick]').count()),
+  `erro ${grErr(gr2).toFixed(2)} px · ${JSON.stringify({ grFree, gr2 })}`,
+);
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
 // ---------- Alças na prévia (tela Editar): tamanho pelos cantos, giro pela bolinha, Giro nas Propriedades e salvar quadro ----------
 // O vídeo do contador num projeto 1280x720 com um título no meio, escolhido.
 await ev(() => {

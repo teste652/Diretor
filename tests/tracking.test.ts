@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createProject } from '../src/core/model';
 import { applyOps } from '../src/core/operations';
 import { evalProp } from '../src/core/properties';
-import { downsample, followCandidates, followOps, type Gray, LOST_SCORE, objectOnScreen, reducePath, smoothPath, RegionTracker, type TrackData, trackAt, trackStore } from '../src/core/tracking';
+import { downsample, followCandidates, followOps, type Gray, LOST_SCORE, objectOnScreen, reducePath, regionOnVideo, smoothPath, RegionTracker, type TrackData, trackAt, trackStore } from '../src/core/tracking';
 import { OpValidationError, describeOp } from '../src/core/operations';
 import { clip } from './fixtures';
 
@@ -172,6 +172,53 @@ describe('rastreio: do caminho para pontos editáveis', () => {
     expect(evalProp(t.props.x, 2, 0)).toBeCloseTo(50 + 512, 3);
     expect(evalProp(t.props.y, 1, 0)).toBeCloseTo(0, 3);
     expect(t.props.x.keyframes.every((k) => k.t >= 0 && k.t <= 2)).toBe(true);
+  });
+
+  it('Grudar na cena: com o vídeo dando zoom, a camada anda e cresce junto (size), com poucos pontos', () => {
+    const { p: p0, tr } = setup();
+    // O vídeo vai de 1× a 1,5× no tempo dele (1 s a 5 s da linha do tempo); o título começa em 2 s com tamanho 0,8.
+    const p = applyOps(p0, [
+      { op: 'setKeyframe', clipId: 'v1', prop: 'scale', t: 0, v: 1, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'v1', prop: 'scale', t: 4, v: 1.5, ease: 'linear' },
+      { op: 'setProperty', clipId: 't1', prop: 'scale', value: 0.8 },
+    ]).project;
+    const tr2 = { ...tr, t0: 3 };
+    const r = applyOps(p, followOps(p, clip(p, 'v1') as never, tr2, 't1', { size: true })).project;
+    const t = clip(r, 't1');
+    // No quadro marcado (o começo do título, zoom 1,125) o tamanho fica o de agora; no fim (zoom 1,375), 0,8 × 1,375/1,125.
+    expect(evalProp(t.props.scale, 0, 1)).toBeCloseTo(0.8, 3);
+    expect(evalProp(t.props.scale, 2, 1)).toBeCloseTo((0.8 * 1.375) / 1.125, 3);
+    expect(t.props.scale.keyframes.every((k) => k.group === 'rastreio' && k.ease === 'linear')).toBe(true);
+    expect(t.props.scale.keyframes.length).toBeLessThan(8);
+    // A posição soma o zoom: o objeto (0,4 → 0,6 do quadro) visto pelo zoom de cada instante.
+    const screenX = (fx: number, z: number) => (fx - 0.5) * 1280 * z;
+    expect(evalProp(t.props.x, 2, 0) - evalProp(t.props.x, 0, 0)).toBeCloseTo(screenX(0.6, 1.375) - screenX(0.4, 1.125), 0);
+    // Sem size, o tamanho não ganha pontos; sem zoom no vídeo, size também não muda nada.
+    const noSize = clip(applyOps(p, followOps(p, clip(p, 'v1') as never, tr2, 't1')).project, 't1');
+    expect(noSize.props.scale.keyframes).toHaveLength(0);
+    const flat = clip(applyOps(p0, followOps(p0, clip(p0, 'v1') as never, tr2, 't1', { size: true })).project, 't1');
+    expect(flat.props.scale.keyframes).toHaveLength(0);
+    // Tolerância alta: menos pontos (ou iguais) no caminho.
+    const loose = clip(applyOps(p, followOps(p, clip(p, 'v1') as never, tr2, 't1', { size: true, tolerance: 12 })).project, 't1');
+    expect(loose.props.x.keyframes.length).toBeLessThanOrEqual(t.props.x.keyframes.length);
+  });
+
+  it('a região do vídeo embaixo de uma caixa da tela (com o zoom e a posição do vídeo)', () => {
+    const { p: p0 } = setup();
+    const p = applyOps(p0, [
+      { op: 'setProperty', clipId: 'v1', prop: 'scale', value: 2 },
+      { op: 'setProperty', clipId: 'v1', prop: 'x', value: 100 },
+    ]).project;
+    // O vídeo 2× cobre de x = −540 a 2020 (centro 740) e y = −360 a 1080. A caixa 640..840 × 260..460 px:
+    const r = regionOnVideo(p, clip(p, 'v1') as never, { x0: 640, y0: 260, x1: 840, y1: 460 }, 2)!;
+    expect(r.x).toBeCloseTo((740 - -540) / 2560, 3);
+    expect(r.y).toBeCloseTo((360 + 360) / 1440, 3);
+    expect(r.w).toBeCloseTo(200 / 2560, 3);
+    expect(r.h).toBeCloseTo(200 / 1440, 3);
+    // Pequena demais: cresce em volta do meio; fora do vídeo: nada.
+    const tiny = regionOnVideo(p, clip(p, 'v1') as never, { x0: 700, y0: 300, x1: 702, y1: 302 }, 2)!;
+    expect(tiny.w).toBeCloseTo(0.06, 4);
+    expect(regionOnVideo(p0, clip(p0, 'v1') as never, { x0: 1300, y0: 0, x1: 1400, y1: 100 }, 2)).toBeNull();
   });
 
   it('followTrack (a operação do painel e do Claude) dá os mesmos pontos, com as recusas claras', () => {

@@ -192,6 +192,11 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .mask-overlay .mask-onion.prev { stroke: #ff9ecf; }
 .mask-overlay .mask-onion.next { stroke: #8dffb0; }
 .mask-overlay .mask-draw-catcher { fill: transparent; pointer-events: all; cursor: crosshair; }
+/* Grudar na cena: marcando na prévia o pedaço do fundo a seguir. */
+.scene-pick { position: absolute; left: 0; top: 0; overflow: visible; z-index: 3; }
+.scene-pick .scene-pick-catcher { fill: rgba(0, 0, 0, 0.18); pointer-events: all; cursor: crosshair; }
+.scene-pick .scene-pick-box { fill: rgba(110, 240, 200, 0.12); stroke: #6ef0c8; stroke-width: 1.5; stroke-dasharray: 6 4; pointer-events: none; }
+.scene-pick .scene-pick-tip { fill: #fff; font-size: 13px; paint-order: stroke; stroke: rgba(0, 0, 0, 0.7); stroke-width: 3px; pointer-events: none; }
 .mask-overlay .mask-drawn polyline { fill: none; stroke: #ffd166; stroke-width: 1.5; stroke-dasharray: 5 4; }
 .mask-overlay .mask-drawn * { pointer-events: none; }
 .mask-draw-hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 10px; border-radius: 6px; background: rgba(16, 18, 22, 0.92); color: #f2f4f7; font-size: 12px; line-height: 1.35; text-align: center; pointer-events: none; z-index: 3; }

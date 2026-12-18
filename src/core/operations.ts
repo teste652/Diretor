@@ -159,7 +159,7 @@ import {
 } from './mask';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { type ClipSoundFx, isSoundFxPreset, mergeSoundFx, normalizeSoundFx, SOUND_FX_IDS, soundFxErrors, soundFxName, soundFxPreset } from './audio/soundFx';
-import { type FollowTarget, followOps, trackStore } from './tracking';
+import { FOLLOW_TOLERANCE_MAX, FOLLOW_TOLERANCE_MIN, type FollowTarget, followOps, trackStore } from './tracking';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, retimeKeyframes, sameGroup } from './keyframes';
 import { defaultProps, evalProp, evalShape, isShapeProp, isSpaceProp, keyframeAt, keyframeGroups, propDef, readShapePts, shapeMark, sortedKeyframes } from './properties';
 import { OVERLAP_SEAMS_MAX, OVERLAP_TAIL_MAX, type OverlapSeam, overlapSeamOps } from './overlapSeams';
@@ -619,7 +619,16 @@ export type Op =
    * vídeo `clipId`: "mask" (a máscara do próprio vídeo) ou o id de um título, imagem ou forma que aparece junto. Vira
    * pontos de animação comuns (x/y ou maskX/maskY, grupo "rastreio"), que a pessoa pode ajustar um a um.
    */
-  | { op: 'followTrack'; trackId: string; clipId: string; target: FollowTarget }
+  | {
+      op: 'followTrack';
+      trackId: string;
+      clipId: string;
+      target: FollowTarget;
+      /** Só camada: o tamanho também acompanha o zoom do vídeo (Grudar na cena). */
+      size?: boolean;
+      /** Erro aceito no caminho (px do projeto, padrão 1): mais alto, menos pontos de animação. */
+      tolerance?: number;
+    }
   /**
    * Macro do congelar quadro: no vídeo `clipId` (sem ele, o de cima na agulha), em `at` (segundos da linha do tempo),
    * entra um pedaço parado de `duration` s (padrão 3) com o quadro daquele instante; o vídeo é dividido ali e o que
@@ -798,7 +807,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addMaskPoint: ['clipId', 'index', 'after', 'x', 'y', 't', 'smooth'],
   removeMaskPoint: ['clipId', 'index', 'point'],
   setMatte: ['clipId', 'source', 'mode', 'invert', 'remove'],
-  followTrack: ['trackId', 'clipId', 'target'],
+  followTrack: ['trackId', 'clipId', 'target', 'size', 'tolerance'],
   freezeFrame: ['clipId', 'at', 'duration'],
   insertFreeze: ['clipId', 't', 'start', 'duration', 'newId'],
   pasteClips: ['clips', 'at'],
@@ -1945,7 +1954,11 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         else if (l.start >= c.start + c.duration - EPS || l.start + l.duration <= c.start + EPS) push('invalid_param', 'A camada não aparece junto com o vídeo.');
         else if (is3D(l)) push('invalid_param', 'Uma camada 3D não segue o objeto: desligue o 3D dela.');
       }
-      if (!e.length && !followOps(p, c, tr, o.target).length) push('invalid_param', 'O rastreio não cobre o trecho em que a camada aparece.');
+      if (o.size !== undefined && typeof o.size !== 'boolean') push('invalid_param', 'size deve ser true ou false.');
+      else if (o.size && o.target === 'mask') push('invalid_param', 'size vale só para uma camada (a máscara segue só a posição).');
+      if (o.tolerance !== undefined && (!isNum(o.tolerance) || o.tolerance < FOLLOW_TOLERANCE_MIN || o.tolerance > FOLLOW_TOLERANCE_MAX))
+        push('out_of_range', `tolerance vai de ${FOLLOW_TOLERANCE_MIN} a ${FOLLOW_TOLERANCE_MAX} px.`);
+      if (!e.length && !followOps(p, c, tr, o.target, { size: o.size, tolerance: o.tolerance }).length) push('invalid_param', 'O rastreio não cobre o trecho em que a camada aparece.');
       break;
     }
     case 'freezeFrame': {
@@ -2551,7 +2564,7 @@ export function expandOp(p: Project, o: Op): Op[] {
     if (o.colors !== undefined) pick.colors = o.colors.map((c) => c.trim());
     return [{ op: 'updateClip', clipId: o.clipId, set: { textFx: { [slot]: pick } } }];
   }
-  if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target);
+  if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target, { size: o.size, tolerance: o.tolerance });
   if (o.op === 'setMask') return setMaskOps(p, o);
   if (o.op === 'setMaskShape') return setMaskShapeOps(p, o);
   if (o.op === 'setMatte') {
