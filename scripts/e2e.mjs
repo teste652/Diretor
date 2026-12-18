@@ -2045,6 +2045,78 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
   });
 }
 
+// Caixa do cartão do rascunho: além de Aceitar, Descartar e Ajustar na linha do tempo, dá para escrever o que quer
+// diferente sem achar a parte. Enter manda para a IA, que refaz o rascunho (replaces) mudando só aquilo.
+{
+  await discardOpen();
+  const replies = () => ev(() => document.querySelectorAll('[data-testid=ai-msg-assistant]').length);
+  const made = await ev(() => {
+    const s = window.__diretor.session;
+    const title = (id, text, start) => ({ op: 'addClip', clip: { kind: 'title', id, text, start, duration: 1.5 } });
+    const r = s.propose({
+      baseRevision: s.project.revision,
+      title: 'Clipe com frases',
+      steps: [
+        { label: 'Frase do barco', ops: [title('cx_a', 'NO BARCO', 0.5)] },
+        { label: 'Frase da porta', ops: [title('cx_b', 'NA PORTA', 2.5)] },
+      ],
+    });
+    return r.ok ? r.proposal.id : JSON.stringify(r);
+  });
+  await page.waitForSelector('[data-testid=draft-ask-input]', { timeout: 5_000 }).catch(() => undefined);
+  await ev(() => window.__diretor.playback.seek(1));
+  const box = await ev(() => ({
+    caixa: !!document.querySelector('[data-testid=proposal-card] [data-testid=draft-ask-input]'),
+    placeholder: document.querySelector('[data-testid=draft-ask-input]')?.getAttribute('placeholder') ?? '',
+    vazioTravado: !!document.querySelector('[data-testid=draft-ask-send]')?.disabled,
+    botoes: [...document.querySelectorAll('[data-testid=proposal-card] .decision .btn.lg')].map((b) => b.textContent.trim()),
+  }));
+  await page.fill('[data-testid=draft-ask-input]', 'a frase do barco maior e amarela');
+  // As teclas da caixa não vão para os atalhos do editor (o Espaço não toca a prévia, Delete não apaga clipe).
+  await page.focus('[data-testid=draft-ask-input]');
+  await page.keyboard.press('Space');
+  const typing = await ev(() => ({ tocando: window.__diretor.playback.get().playing, texto: document.querySelector('[data-testid=draft-ask-input]')?.value ?? '' }));
+  await page.keyboard.press('Backspace');
+  await page.locator('[data-testid=proposal-card]').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await shot('rascunho-3-caixa-de-mudanca');
+  check(
+    'rascunho: o cartão tem uma caixa para escrever a mudança, embaixo de Aceitar, Descartar e Ajustar na linha do tempo (o botão de mandar só acende com texto)',
+    box.caixa && /Quer mudar algo/.test(box.placeholder) && box.vazioTravado && box.botoes.length === 3 && /Aceitar/.test(box.botoes[0]) && !typing.tocando && typing.texto.endsWith(' '),
+    JSON.stringify({ box, typing }),
+  );
+  const n1 = iaCalls().length;
+  const r1 = await replies();
+  await page.focus('[data-testid=draft-ask-input]');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction((k) => document.querySelectorAll('[data-testid=ai-msg-assistant]').length > k, r1, { timeout: 60_000 }).catch(() => undefined);
+  await page.waitForFunction(() => !document.querySelector('[data-testid=ai-thinking]'), null, { timeout: 30_000 }).catch(() => undefined);
+  const call = iaCalls()[n1];
+  const after = await ev((id) => {
+    const s = window.__diretor.session;
+    const p = s.openProposal;
+    return {
+      antiga: s.proposals.find((x) => x.id === id)?.status,
+      nova: !!p && p.id !== id,
+      etapas: p?.steps.map((x) => x.label),
+      mudou: !!p?.steps[0]?.ops.some((o) => o.op === 'addClip' && o.clip?.id === 'aj_caixa'),
+      caixa: document.querySelector('[data-testid=draft-ask-input]')?.value ?? null,
+      bolha: [...document.querySelectorAll('[data-testid=ai-msg-user]')].pop()?.textContent ?? '',
+    };
+  }, made);
+  check(
+    'rascunho: Enter na caixa manda o pedido para a IA (rascunho todo, com as partes e onde a prévia estava) e ela manda o rascunho de novo no lugar do antigo',
+    !!call && /^Ajustar o rascunho prop_/.test(call.text) && call.text.includes(`replaces="${made}"`) && call.text.includes('"a frase do barco maior e amarela" (a prévia estava em 0:01') &&
+      /Partes do rascunho: 1\. "Frase do barco" \(rascunho aberto, 0:00,5–0:02\); 2\. "Frase da porta" \(na fila, 0:02,5–0:04\)/.test(call.text) &&
+      after.antiga === 'superseded' && after.nova && JSON.stringify(after.etapas) === JSON.stringify(['Frase do barco', 'Frase da porta']) && after.mudou && after.caixa === '' && /Mudar o rascunho: a frase do barco maior e amarela/.test(after.bolha),
+    JSON.stringify({ texto: call?.text?.slice(0, 400), after }),
+  );
+  await ev(() => {
+    const s = window.__diretor.session;
+    if (s.openProposal) s.cancelProposal(s.openProposal.id);
+  });
+}
+
 // Prints dos momentos: o pedido da TV do Bruno (escura, ligando, ligada com a palavra). A IA manda o roteiro com as
 // etapas da edição; o Diretor monta numa cópia e mostra um print real de cada momento. A pessoa pede ajuste num print,
 // a IA refaz, e "Aprovar e montar" aplica na hora exatamente o que ela viu.
