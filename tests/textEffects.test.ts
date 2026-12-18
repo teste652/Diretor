@@ -139,9 +139,10 @@ describe('efeitos de texto: as contas de cada quadro', () => {
     expect(Object.keys(right!).sort()).toEqual(['look', 'loop', 'out']);
   });
 
-  it('vidro e vazado avisam que precisam ver o que está atrás', () => {
+  it('vidro, vazado e negativo avisam que precisam ver o que está atrás', () => {
     expect(needsBackdrop({ look: { effect: 'glass' } })).toBe(true);
     expect(needsBackdrop({ look: { effect: 'cutout' } })).toBe(true);
+    expect(needsBackdrop({ look: { effect: 'invert' } })).toBe(true);
     expect(needsBackdrop({ look: { effect: 'holo' } })).toBe(false);
     expect(needsBackdrop({ in: { effect: 'typewriter' } })).toBe(false);
   });
@@ -280,7 +281,7 @@ describe('fundos prontos (addBackground)', () => {
     expect(fails(p, [{ op: 'updateClip', clipId: 's', set: { shape: { pattern: { type: 'hex', color: '#fff' } } } } as unknown as Op])).toMatch(/grid/);
   });
 
-  it('o cache da prévia percebe o efeito e avisa que vidro e vazado pesam', () => {
+  it('o cache da prévia percebe o efeito e avisa que vidro, vazado e negativo pesam', () => {
     const p = base();
     const q = run(p, [{ op: 'textEffect', clipId: 't1', effect: 'glass' }]);
     expect(rangeKey(q, 0, 3)).not.toBe(rangeKey(p, 0, 3));
@@ -288,7 +289,9 @@ describe('fundos prontos (addBackground)', () => {
     const before = costOf(p, p.clips, size);
     const after = costOf(q, q.clips, size);
     expect(after.cost).toBeGreaterThan(before.cost);
-    expect(after.reasons).toContain('texto de vidro ou vazado');
+    expect(after.reasons).toContain('texto de vidro, vazado ou negativo');
+    const neg = run(p, [{ op: 'textEffect', clipId: 't1', effect: 'invert' }]);
+    expect(costOf(neg, neg.clips, size).reasons).toContain('texto de vidro, vazado ou negativo');
   });
 
   it('a IA consegue montar uma edição só com fundo e texto numa etapa', () => {

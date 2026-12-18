@@ -797,7 +797,7 @@ export class GLCompositor {
     gl.useProgram(this.prog);
     gl.uniform2f(this.loc.size, width, height);
     const items = drawItemsAt(p, t);
-    // Texto de vidro ou vazado precisa do que está atrás dele: este quadro fica com o canvas comum.
+    // Texto de vidro, vazado ou negativo precisa do que está atrás dele: este quadro fica com o canvas comum.
     if (items.some((l) => l.kind === 'clip' && (l.clip.kind === 'title' || l.clip.kind === 'caption') && needsBackdrop(l.clip.textFx))) return false;
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);

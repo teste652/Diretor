@@ -8509,6 +8509,41 @@ await ev(() => {
     return dark / (d.length / 4);
   });
   check('vazado: a tela fica coberta pela cor escura e o vídeo aparece só dentro das letras', cutPx > 0.6 && cutPx < 0.98, `${(cutPx * 100).toFixed(0)}% do quadro coberto`);
+  // Negativo (o efeito de vídeo de letra de música): onde a letra branca fica, o que está atrás aparece com a cor
+  // invertida. Texto preto no negativo não muda nada: é o quadro sem o texto, para conferir canal a canal.
+  const framePx = async () => {
+    await settled();
+    return ev(() => {
+      const c = document.querySelector('[data-testid=preview-canvas]');
+      const t = document.createElement('canvas');
+      t.width = c.width;
+      t.height = c.height;
+      const g = t.getContext('2d');
+      g.drawImage(c, 0, 0);
+      return Array.from(g.getImageData(0, 0, c.width, c.height).data);
+    });
+  };
+  await page.click('[data-testid=text-fx-invert]');
+  await prevAt(2.5, 'efeitos-previa-negativo');
+  const negWhite = await framePx();
+  await shot('efeitos-6-texto-negativo');
+  const fxColor = await ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id).style.color, fxTitle);
+  await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { style: { color: '#000000' } } }], 'Cor'), fxTitle);
+  const negBehind = await framePx();
+  await ev(([id, color]) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { style: { color } } }], 'Cor'), [fxTitle, fxColor]);
+  await page.click('[data-testid=text-fx-none-look]');
+  const negPlain = await framePx();
+  await page.click('[data-testid=text-fx-cutout]');
+  await settled();
+  let negN = 0;
+  let negOk = 0;
+  for (let i = 0; i < negPlain.length; i += 4) {
+    const white = negPlain[i] > 250 && negPlain[i + 1] > 250 && negPlain[i + 2] > 250;
+    if (!white || (negBehind[i] > 245 && negBehind[i + 1] > 245 && negBehind[i + 2] > 245)) continue;
+    negN++;
+    if ([0, 1, 2].every((ch) => Math.abs(negWhite[i + ch] - (255 - negBehind[i + ch])) <= 10)) negOk++;
+  }
+  check('negativo: as letras brancas mostram o que está atrás com a cor invertida', negN > 500 && negOk / negN > 0.9, `${negOk} de ${negN} pixels das letras invertidos`);
   // O MP4 sai igual à prévia (vazado no estilo, digitando na entrada).
   const fxMp4 = join(out, 'efeitos.mp4');
   const fxFrom = results.length;
