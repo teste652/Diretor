@@ -30,7 +30,10 @@ import {
   withIn,
   withOut,
   zoomBounds,
-  groupMoveDelta,
+  groupMagnet,
+  type MagnetHit,
+  MAGNET_PX,
+  MAGNET_STRONG_PX,
   pastClickSlop,
   closeGapOps,
   videoGaps,
@@ -90,9 +93,10 @@ type DragState = (
    * `y0`, `drow` e `behind`: o clipe segue o ponteiro para qualquer lado e, ao soltar, volta para a faixa dele. O vídeo
    * agarrado (`video`) cai na linha da faixa Vídeo que está debaixo do ponteiro (drow linhas acima; negativo, abaixo); a
    * imagem ou a forma agarrada (`graphic`) solta abaixo do meio da faixa Vídeo vai para o fundo (behind true) e acima,
-   * para a frente dele (sem o campo, fica onde está).
+   * para a frente dele (sem o campo, fica onde está). `stuck`: no mover, a borda onde o ímã encaixou (a agulha acende;
+   * outra ponta ganha a linha guia).
    */
-  | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; y0: number; dt: number; drow: number; video: boolean; graphic: boolean; behind?: boolean; moved: boolean; group: readonly string[]; needle?: NeedleHold }
+  | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; y0: number; dt: number; drow: number; video: boolean; graphic: boolean; behind?: boolean; moved: boolean; group: readonly string[]; needle?: NeedleHold; stuck?: { at: number; needle: boolean } }
   | { kind: 'kf'; clipId: string; t: number; x0: number; dt: number; moved: boolean }
   | { kind: 'seek'; x0: number; needle?: NeedleHold }
   /**
@@ -600,10 +604,12 @@ export function Timeline() {
       lane: pointer.hoverLane,
     }),
   );
-  // Ímã: ao mover, o clipe (ou as pontas do grupo) encaixa a uns 8 px de outro clipe, da agulha ou do zero (Alt solta
-  // o ímã). O grupo para no 0 s sem mudar a distância entre os clipes.
-  const magnet = (group: readonly string[], dt: number, free: boolean) =>
-    groupMoveDelta(view, new Set(group), dt, playback.get().time, 8 / pps, free);
+  // Ímã: ao mover, o clipe (ou as pontas do grupo) trava a 12 px da agulha ou da ponta de outro clipe da mesma faixa
+  // (continuando a arrastar, passa; o vídeo empurrado para dentro do outro vai para cima ou para baixo dele) e encaixa
+  // a 8 px do zero e das pontas das outras faixas. Alt solta o ímã. O grupo para no 0 s sem mudar a distância entre os
+  // clipes.
+  const magnet = (group: readonly string[], dt: number, free: boolean): MagnetHit =>
+    groupMagnet(view, new Set(group), dt, playback.get().time, MAGNET_PX / pps, free, MAGNET_STRONG_PX / pps);
 
   // Arrastando até a borda, a linha do tempo rola sozinha; o arrasto se refaz com o último ponto do ponteiro.
   const dragPtr = useRef<{ clientX: number; clientY: number; altKey: boolean } | null>(null);
@@ -615,23 +621,25 @@ export function Timeline() {
       if (needleStuck.current) edgeScroller.stop();
     },
   )).current;
-  // Mover: o bloco segue o ponteiro, solto para qualquer lado (um translate no próprio bloco, sem redesenhar a faixa);
-  // na faixa fica o contorno de onde ele vai cair. Medido ao apertar: onde cada bloco do grupo estava e o ponteiro.
-  const floatStart = useRef<{ x: number; y: number; at: Map<string, { left: number; top: number }> } | null>(null);
-  const floatClips = () => {
+  // Mover: o bloco segue o ponteiro, solto para cima e para baixo (um translate no próprio bloco, sem redesenhar a
+  // faixa); na faixa fica o contorno de onde ele vai cair. Para o lado, ele vai onde vai cair (no quadro, com o ímã):
+  // chegando na agulha, trava nela de verdade. Medido ao apertar: a altura de cada bloco do grupo e o ponteiro.
+  const floatStart = useRef<{ y: number; at: Map<string, { top: number }> } | null>(null);
+  /** O deslocamento (s) com que a faixa foi desenhada por último: o bloco já está lá; o translate cobre só a diferença. */
+  const paintedDt = useRef(0);
+  const floatClips = (dt: number) => {
     const root = scrollRef.current;
     const ptr = dragPtr.current;
     const f = floatStart.current;
     if (!root || !ptr || !f) return;
-    // Primeiro lê onde cada bloco está sem o translate (a faixa pode ter crescido ou rolado), depois escreve: ler e
-    // escrever alternados refariam o layout a cada bloco.
+    // Primeiro lê a altura de cada bloco sem o translate (a faixa pode ter crescido), depois escreve: ler e escrever
+    // alternados refariam o layout a cada bloco.
     const moves: { el: HTMLElement; tx: number; ty: number }[] = [];
     for (const el of root.querySelectorAll<HTMLElement>('.clip[data-clip]')) {
       const at = f.at.get(el.dataset.clip ?? '');
       if (!at) continue;
-      const b = el.getBoundingClientRect();
-      const tx = Math.round(at.left + ptr.clientX - f.x - (b.left - Number(el.dataset.fx ?? 0)));
-      const ty = Math.round(at.top + ptr.clientY - f.y - (b.top - Number(el.dataset.fy ?? 0)));
+      const tx = Math.round((dt - paintedDt.current) * pps);
+      const ty = Math.round(at.top + ptr.clientY - f.y - (el.getBoundingClientRect().top - Number(el.dataset.fy ?? 0)));
       moves.push({ el, tx, ty });
     }
     for (const { el, tx, ty } of moves) {
@@ -651,7 +659,9 @@ export function Timeline() {
   };
   // Depois de cada pintura no meio do arrasto (a faixa mudou, o bloco foi para outra linha), ele volta para o ponteiro.
   useLayoutEffect(() => {
-    if (drag?.kind === 'move' && drag.moved) floatClips();
+    if (drag?.kind !== 'move' || !drag.moved) return;
+    paintedDt.current = drag.dt;
+    floatClips(drag.dt);
   });
   /**
    * Onde o clipe agarrado cai, pela altura do ponteiro. Vídeo: a linha da faixa Vídeo debaixo dele (acima da faixa, a
@@ -706,14 +716,18 @@ export function Timeline() {
       const dy = drag.kind === 'move' ? clientY - drag.y0 : 0;
       // Até passar da folga do clique nada anda: um clique com a mão tremendo um pouco não apara nem move.
       const moved = pastClickSlop(drag.moved, Math.abs(dx) >= Math.abs(dy) ? dx : dy);
-      const dt = !moved ? 0 : drag.kind === 'move' ? magnet(drag.group, snap(dx / pps), altKey) : snap(dx / pps);
       if (drag.kind !== 'move') {
+        const dt = moved ? snap(dx / pps) : 0;
         if (dt !== drag.dt || moved !== drag.moved) setDrag({ ...drag, dt, moved });
         return;
       }
+      const hit = moved ? magnet(drag.group, snap(dx / pps), altKey) : null;
+      const dt = hit?.dt ?? 0;
+      const stuck = hit && hit.at !== null ? { at: hit.at, needle: hit.needle } : undefined;
       const { drow, behind } = moved ? dropLayer(drag, clientY) : { drow: 0, behind: undefined };
-      if (dt !== drag.dt || moved !== drag.moved || drow !== drag.drow || behind !== drag.behind) setDrag({ ...drag, dt, moved, drow, behind });
-      if (moved) floatClips();
+      const stuckSame = stuck?.at === drag.stuck?.at && stuck?.needle === drag.stuck?.needle;
+      if (dt !== drag.dt || moved !== drag.moved || drow !== drag.drow || behind !== drag.behind || !stuckSame) setDrag({ ...drag, dt, moved, drow, behind, stuck });
+      if (moved) floatClips(dt);
     };
     dragMove.current = apply;
     const move = (e: PointerEvent) => {
@@ -762,7 +776,7 @@ export function Timeline() {
         return playback.seek(snap(timeAt(e.clientX)));
       }
       if (drag.kind === 'seek') return;
-      const dt = drag.kind === 'move' ? magnet(drag.group, snap(dx / pps), e.altKey) : snap(dx / pps);
+      const dt = drag.kind === 'move' ? magnet(drag.group, snap(dx / pps), e.altKey).dt : snap(dx / pps);
       const drow = drag.kind === 'move' ? drag.drow : 0;
       const behind = drag.kind === 'move' ? drag.behind : undefined;
       if (!dt && !drow && behind === undefined) return;
@@ -906,14 +920,14 @@ export function Timeline() {
     setDrag({ kind, clipId, x0, y0: e.clientY, dt: 0, drow: 0, video, graphic, moved: false, group, needle, pointerId: e.pointerId });
     if (kind !== 'move') return;
     // Onde estavam os blocos do grupo que estão na tela (os de fora da janela desenhada não flutuam).
-    const at = new Map<string, { left: number; top: number }>();
+    const at = new Map<string, { top: number }>();
     const inGroupIds = new Set(group);
     for (const el of scrollRef.current?.querySelectorAll<HTMLElement>('.clip[data-clip]') ?? []) {
       if (!inGroupIds.has(el.dataset.clip ?? '')) continue;
-      const b = el.getBoundingClientRect();
-      at.set(el.dataset.clip!, { left: b.left, top: b.top });
+      at.set(el.dataset.clip!, { top: el.getBoundingClientRect().top });
     }
-    floatStart.current = { x: e.clientX, y: e.clientY, at };
+    floatStart.current = { y: e.clientY, at };
+    paintedDt.current = 0;
   }, []);
   const onKfDown = useCallback((clipId: string, t: number, prop: string, keyframeId: string, e: React.PointerEvent) => {
     e.stopPropagation();
@@ -1386,7 +1400,17 @@ export function Timeline() {
             )}
             <div ref={pointer.guide} className="tl-guide" data-testid="timeline-hover-guide" aria-hidden="true" hidden />
             <div ref={pointer.marquee} className="tl-marquee" data-testid="timeline-marquee" aria-hidden="true" hidden />
-            <Playhead pps={pps} scrollRef={scrollRef} follow={!drag} grabbed={drag?.kind === 'scrub' && drag.moved} />
+            {/* O clipe arrastado travou na ponta de outro (ou no zero): a linha guia mostra onde. Na agulha, ela acende. */}
+            {drag?.kind === 'move' && drag.moved && drag.stuck && !drag.stuck.needle && (
+              <div key={drag.stuck.at} className="tl-snap" style={{ left: drag.stuck.at * pps }} data-testid="snap-line" aria-hidden="true" />
+            )}
+            <Playhead
+              pps={pps}
+              scrollRef={scrollRef}
+              follow={!drag}
+              grabbed={drag?.kind === 'scrub' && drag.moved}
+              stuck={drag?.kind === 'move' && drag.moved && !!drag.stuck?.needle}
+            />
           </div>
         </div>
       </div>
@@ -1472,14 +1496,14 @@ function SeamMarks({ project, pps, t0, t1, draftIds, topOf }: { project: Project
  * da área (tocando, Fim, Início, setas), a linha do tempo rola atrás dela; só quando o tempo muda, então um zoom
  * ou o fim de um arrasto não fazem a rolagem pular.
  */
-function Playhead({ pps, scrollRef, follow, grabbed }: { pps: number; scrollRef: React.RefObject<HTMLDivElement>; follow: boolean; grabbed: boolean }) {
+function Playhead({ pps, scrollRef, follow, grabbed, stuck }: { pps: number; scrollRef: React.RefObject<HTMLDivElement>; follow: boolean; grabbed: boolean; stuck: boolean }) {
   const pb = usePlayback();
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el && follow) el.scrollLeft = followScroll(el.scrollLeft, el.clientWidth, pb.time * pps, pb.playing ? 16 : 0);
   }, [pb.time]);
-  // Arrastando, ela fica acesa, como com o mouse em cima dela.
-  return <div className={`playhead${grabbed ? ' grabbed' : ''}`} style={{ left: pb.time * pps }} data-testid="playhead" />;
+  // Arrastando, ela fica acesa, como com o mouse em cima dela. Um clipe arrastado que travou nela a faz piscar (stuck).
+  return <div className={`playhead${grabbed ? ' grabbed' : ''}${stuck ? ' stuck' : ''}`} style={{ left: pb.time * pps }} data-testid="playhead" />;
 }
 
 function moveKeyframesAt(c: Clip, t: number, dt: number) {
