@@ -267,7 +267,7 @@ describe('modelos de título (addTemplate)', () => {
     const s = new EditorSession();
     s.load(project(), null);
     const r = s.dispatch([{ op: 'addTemplate', template: 'nomeCargo', id: 'lt', at: 1 }]);
-    expect(r).toEqual({ ok: true, target: 'project' });
+    expect(r).toEqual({ ok: true });
     expect(s.project.clips.map((c) => c.id)).toEqual(['lt', 'lt_2']);
     expect(s.past.at(-1)!.label).toBe('Título pronto: Nome e cargo');
     s.undo();

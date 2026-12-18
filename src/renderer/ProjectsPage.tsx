@@ -411,17 +411,10 @@ export function SaveState() {
     };
   }, [open]);
   if (!st.open) return null;
-  const kind = s.draftEdits ? 'draft' : st.saveError ? 'error' : s.dirty || st.saving ? 'saving' : s.filePath ? 'saved' : 'saving';
-  const label = kind === 'draft' ? 'rascunho não salvo' : kind === 'error' ? 'não salvou' : kind === 'saving' ? 'salvando…' : 'salvo';
+  const kind = st.saveError ? 'error' : s.dirty || st.saving ? 'saving' : s.filePath ? 'saved' : 'saving';
+  const label = kind === 'error' ? 'não salvou' : kind === 'saving' ? 'salvando…' : 'salvo';
   const where = s.filePath ? `Salvo sozinho em ${s.filePath}` : 'O projeto ainda não tem arquivo.';
-  const title =
-    kind === 'draft'
-      ? 'Seus ajustes no rascunho do Claude só entram no projeto quando você aceitar o rascunho. O resto já está salvo.'
-      : kind === 'error'
-        ? `${st.saveError} O Diretor tenta de novo sozinho.`
-        : kind === 'saving'
-          ? 'Salvando as últimas mudanças…'
-          : `${where}. Cada mudança é salva sozinha.`;
+  const title = kind === 'error' ? `${st.saveError} O Diretor tenta de novo sozinho.` : kind === 'saving' ? 'Salvando as últimas mudanças…' : `${where}. Cada mudança é salva sozinha.`;
   const act = (fn: () => unknown) => () => {
     setOpen(false);
     fn();
@@ -434,7 +427,7 @@ export function SaveState() {
       </button>
       {open && (
         <div className="ctx-menu save-menu clip-menu" role="menu" data-testid="save-menu">
-          <div className={`save-where${kind === 'error' ? ' err' : ''}`}>{kind === 'error' ? st.saveError : kind === 'draft' ? title : where}</div>
+          <div className={`save-where${kind === 'error' ? ' err' : ''}`}>{kind === 'error' ? st.saveError : where}</div>
           <button type="button" role="menuitem" onClick={act(() => void saveNow())} data-testid="save-now">
             Salvar agora <kbd>Ctrl+S</kbd>
           </button>

@@ -1063,14 +1063,14 @@ export function Timeline() {
       <div className="tl-toolbar" ref={toolbarRef}>
         <button
           className="btn ghost icon"
-          title={s.activeStep ? 'Desfazer ajuste do rascunho (Ctrl+Z). Para desfazer o projeto, aceite ou descarte o rascunho.' : s.past.length ? `Desfazer: ${s.past[s.past.length - 1].label} (Ctrl+Z)` : 'Desfazer (Ctrl+Z)'}
+          title={s.past.length ? `Desfazer: ${s.past[s.past.length - 1].label} (Ctrl+Z)` : 'Desfazer (Ctrl+Z)'}
           disabled={!s.canUndo}
           onClick={() => s.undo()}
           data-testid="undo"
         >
           {Icon.undo}
         </button>
-        <button className="btn ghost icon" title={s.activeStep ? 'Refazer ajuste do rascunho (Ctrl+Y)' : 'Refazer (Ctrl+Y)'} disabled={!s.canRedo} onClick={() => s.redo()}>
+        <button className="btn ghost icon" title="Refazer (Ctrl+Y)" disabled={!s.canRedo} onClick={() => s.redo()}>
           {Icon.redo}
         </button>
         <span className="tl-sep" />
@@ -1138,7 +1138,7 @@ export function Timeline() {
         <SoundFxGallery anchor={sfxBtn} />
         <span style={{ flex: 1 }} />
         {s.activeStep && (
-          <span className="hint" title="Ctrl+Z desfaz só os seus ajustes no rascunho. Para desfazer o projeto, aceite ou descarte o rascunho.">
+          <span className="hint" title="Pode editar à vontade: o rascunho da IA entra no vídeo e a sua mudança vem por cima. Ctrl+Z desfaz.">
             Rascunho aberto
           </span>
         )}

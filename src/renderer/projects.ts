@@ -187,13 +187,9 @@ export async function refresh(): Promise<void> {
   }
 }
 
-/**
- * Antes de trocar de projeto: grava o que falta e pergunta só o que se perderia de verdade
- * (ajustes num rascunho do Claude ainda não aceito, ou uma gravação que falhou).
- */
+/** Antes de trocar de projeto: grava o que falta e pergunta só o que se perderia de verdade (uma gravação que falhou). */
 async function leaveCurrent(what: string): Promise<boolean> {
   if (!state.open) return true;
-  if (session.draftEdits && !confirm(`Seus ajustes no rascunho do Claude ainda não foram aceitos e vão se perder. ${what} mesmo assim?`)) return false;
   const ok = await flush();
   if (!ok && !confirm('Não consegui salvar as últimas mudanças deste projeto. Continuar mesmo assim? Elas se perdem.')) return false;
   void updateThumb(true);
@@ -367,7 +363,7 @@ export async function saveNow(): Promise<string | null> {
   if (!state.open) return null;
   const ok = await flush();
   if (!ok) return null;
-  showToast(session.draftEdits > 0 ? 'Projeto salvo. Seus ajustes no rascunho do Claude só entram no projeto quando você aceitar o rascunho.' : 'Projeto salvo.');
+  showToast('Projeto salvo.');
   return session.filePath;
 }
 

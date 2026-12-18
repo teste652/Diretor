@@ -207,15 +207,12 @@ export function App() {
     };
   }, []);
 
-  // Seleção ou "ajustar" levam ao painel de propriedades (escolher na aba Camadas fica nela).
+  // A seleção leva ao painel de propriedades (escolher na aba Camadas fica nela).
   const selKey = s.selection.clipIds.join(',');
   useEffect(() => {
     const fromLayers = layersPick.take();
     if (selKey && selKey !== fromLayers) setTab('props');
   }, [selKey]);
-  useEffect(() => {
-    if (s.adjustMode) setTab('props');
-  }, [s.adjustMode]);
   // Uma emenda selecionada (transição) também abre o painel de propriedades.
   const seam = useSeamSelection();
   useEffect(() => {
@@ -315,12 +312,12 @@ export function App() {
     };
   }, []);
 
-  // Fechar/recarregar com algo que se perderia (ajustes num rascunho do Claude, uma gravação que falhou) ou
+  // Fechar/recarregar com algo que se perderia (uma gravação que falhou) ou
   // exportando: o processo principal pergunta antes. Antes disso, ele já pediu para gravar o que faltava.
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       const unsaved = projects.isOpen() && session.dirty;
-      if (!unsaved && !session.draftEdits && !isExporting() && !exportQueue.busy() && !pendingCount()) return;
+      if (!unsaved && !isExporting() && !exportQueue.busy() && !pendingCount()) return;
       e.preventDefault();
       e.returnValue = '';
     };

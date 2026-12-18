@@ -193,9 +193,6 @@ async function addPhotoForChat(params: Record<string, unknown>): Promise<unknown
   const api = window.diretor;
   if (!api?.photosDownload) return { error: 'unavailable', message: 'Esta versão do Diretor não baixa fotos.' };
   if (typeof params.photoId !== 'string' || !params.photoId) return { error: 'invalid_param', message: 'Passe photoId: um id da resposta do search_photos.' };
-  // Rascunho aberto com ajustes do usuário: importar agora o descartaria sem aviso.
-  if (session.draftEdits)
-    return { error: 'draft_pending', message: 'O usuário ajustou à mão o rascunho aberto. Espere a decisão dele (aceitar ou descartar) antes de importar a foto.' };
   const r = await api.photosDownload(params.photoId);
   if ('error' in r) return r;
   // A mesma foto de novo: reaproveita a mídia já importada, sem duplicar.

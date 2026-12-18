@@ -7,6 +7,17 @@ import { evalClipProp, keyframeGroups } from '../src/core/properties';
 import type { TimeRange } from '../src/core/ripple';
 import { videos } from './fixtures';
 
+/**
+ * Deixa a proposta desatualizada: desfaz o projeto embaixo do rascunho até ele não caber mais (o título que ele anima
+ * sai) e refaz tudo. O projeto volta igual, e o rascunho fica desatualizado.
+ */
+function outdate(s: EditorSession, p: { status: string }) {
+  let n = 0;
+  while (p.status !== 'stale' && s.undo()) n++;
+  for (; n > 0; n--) s.redo();
+  expect(p.status).toBe('stale');
+}
+
 function setup() {
   const s = new EditorSession();
   s.dispatch([
@@ -66,7 +77,7 @@ describe('operações e histórico', () => {
 });
 
 describe('propostas em rascunho', () => {
-  it('mostra uma etapa por vez, ajuste manual vai para o rascunho e só grava ao aceitar', () => {
+  it('mostra uma etapa por vez; editar com o rascunho aberto aceita a etapa e a edição vem por cima', () => {
     const s = setup();
     const rev = s.project.revision;
     const r = s.propose(entradaSaida(rev));
@@ -77,29 +88,35 @@ describe('propostas em rascunho', () => {
     expect(evalClipProp(findClip(s.project, 't1')!, 'opacity', 0)).toBe(1);
     expect(s.activeStep?.label).toBe('Entrada');
 
-    // Ajuste à mão: duração da entrada 0.8 → 1.5 (vira ajuste do rascunho)
+    // Edição à mão: duração da entrada 0.8 → 1.5. A etapa entra e a edição vem por cima (duas entradas no histórico).
     const res = s.dispatch([{ op: 'retimeGroup', clipId: 't1', group: 'entrada', start: 0, duration: 1.5 }]);
-    expect(res).toEqual({ ok: true, target: 'draft' });
-    expect(s.project.revision).toBe(rev);
-
-    expect(s.acceptStep()).toBe(true);
-    expect(s.project.revision).toBe(rev + 1);
+    expect(res).toEqual({ ok: true });
+    expect(s.project.revision).toBe(rev + 2);
+    expect(s.past.slice(-2).map((e) => e.source)).toEqual(['ai', 'user']);
+    expect(s.past.at(-2)!.label).toBe('Claude: Entrada');
     const g = keyframeGroups(findClip(s.project, 't1')!);
     expect(g.find((x) => x.group === 'entrada')).toMatchObject({ start: 0, end: 1.5 });
+    if (!r.ok) throw new Error();
+    expect(r.proposal.steps[0].status).toBe('accepted');
+    expect(r.proposal.manualRevision).toBe(s.project.revision);
+    expect(s.editAccepted).toMatchObject({ proposalId: r.proposal.id, label: 'Entrada', title: 'Título sobe suavemente e desaparece' });
 
     // Próxima etapa (saída) vira rascunho; descartar não grava nada
     expect(s.activeStep?.label).toBe('Saída');
     expect(s.discardStep()).toBe(true);
-    expect(s.project.revision).toBe(rev + 1);
+    expect(s.project.revision).toBe(rev + 2);
     const t = findClip(s.project, 't1') as TitleClip;
     expect(keyframeGroups(t).map((x) => x.group)).toEqual(['entrada']);
     expect(s.openProposal).toBeUndefined();
 
-    // Desfazer a etapa aprovada separadamente
+    // Ctrl+Z desfaz a sua edição e, de novo, a etapa da IA
+    s.undo();
+    expect(keyframeGroups(findClip(s.project, 't1')!).find((x) => x.group === 'entrada')?.end).toBe(0.8);
     s.undo();
     expect(keyframeGroups(findClip(s.project, 't1')!)).toEqual([]);
     s.redo();
-    expect(keyframeGroups(findClip(s.project, 't1')!)).toHaveLength(1);
+    s.redo();
+    expect(keyframeGroups(findClip(s.project, 't1')!).find((x) => x.group === 'entrada')?.end).toBe(1.5);
   });
 
   it('chamada repetida devolve a mesma proposta sem duplicar', () => {
@@ -117,14 +134,22 @@ describe('propostas em rascunho', () => {
     expect(s.project.revision).toBe(rev + 1);
   });
 
-  it('marca como desatualizada quando o projeto ou a seleção mudam e permite refazer', async () => {
+  it('escolher outro clipe não mexe no rascunho; desfazer o que ele usa o desatualiza e permite refazer', async () => {
     const s = setup();
     const r = s.propose(entradaSaida(s.project.revision));
     if (!r.ok) throw new Error('falhou');
-    // edição manual fora do rascunho
-    s.dispatch([{ op: 'updateClip', clipId: 'c1', set: { text: 'Outra legenda' } }]);
+    s.setSelection({ clipIds: ['c1'] });
+    expect(r.proposal.status).toBe('active');
+    // Ctrl+Z da legenda (embaixo do rascunho): o rascunho, que só anima o título, continua por cima.
+    expect(s.undo()).toBe(true);
+    expect(findClip(s.project, 'c1')).toBeUndefined();
+    expect(r.proposal.status).toBe('active');
+    expect(evalClipProp(findClip(s.view, 't1')!, 'opacity', 0)).toBe(0);
+    // Ctrl+Z do título que ele anima: não cabe mais e fica desatualizado.
+    expect(s.undo()).toBe(true);
     expect(r.proposal.status).toBe('stale');
     expect(s.view).toBe(s.project);
+    s.redo();
     s.requestRedo();
     const st: any = await handleBridge(s, 'get_proposal', { proposalId: r.proposal.id });
     expect(st.status).toBe('stale');
@@ -134,9 +159,6 @@ describe('propostas em rascunho', () => {
     const r2 = s.propose({ ...entradaSaida(s.project.revision, 'req-2'), replaces: r.proposal.id });
     expect(r2.ok).toBe(true);
     expect(r.proposal.status).toBe('superseded');
-
-    s.setSelection({ clipIds: ['c1'] });
-    expect(r2.ok && r2.proposal.status).toBe('stale');
   });
 
   it('recusa revisão antiga e operações inválidas', () => {
@@ -228,22 +250,25 @@ describe('modo econômico', () => {
 });
 
 describe('ajustes e etapas incrementais', () => {
-  it('editar o clipe do rascunho ajusta o rascunho (inclusive arrastar na prévia)', () => {
+  it('editar com o rascunho aberto (inclusive arrastar na prévia) leva a etapa junto, e a próxima segue', () => {
     const s = setup();
     const rev = s.project.revision;
     s.propose(entradaSaida(rev));
     // arrastar o título na prévia: setProperty/setKeyframe sem id no clipe do rascunho
     const r = s.dispatch([{ op: 'setKeyframe', clipId: 't1', prop: 'y', t: 0.8, v: -40 }]);
-    expect(r).toEqual({ ok: true, target: 'draft' });
-    expect(s.project.revision).toBe(rev);
+    expect(r).toEqual({ ok: true });
+    expect(s.project.revision).toBe(rev + 2);
     expect(s.openProposal?.status).toBe('active');
-    // o ponto do rascunho no mesmo tempo foi atualizado, não duplicado
-    const y = findClip(s.view, 't1')!.props.y.keyframes;
+    expect(s.activeStep?.label).toBe('Saída');
+    // o ponto da entrada no mesmo tempo foi atualizado, não duplicado
+    const y = findClip(s.project, 't1')!.props.y.keyframes;
     expect(y.filter((k) => Math.abs(k.t - 0.8) < 1e-3)).toHaveLength(1);
-    expect(evalClipProp(findClip(s.view, 't1')!, 'y', 0.8)).toBe(-40);
-    // editar outro clipe grava no projeto e desatualiza o rascunho
-    expect(s.dispatch([{ op: 'updateClip', clipId: 'c1', set: { text: 'x' } }])).toEqual({ ok: true, target: 'project' });
-    expect(s.openProposal?.status).toBe('stale');
+    expect(evalClipProp(findClip(s.project, 't1')!, 'y', 0.8)).toBe(-40);
+    // editar outro clipe com a Saída aberta: ela também entra, sem nada desatualizado
+    expect(s.dispatch([{ op: 'updateClip', clipId: 'c1', set: { text: 'x' } }])).toEqual({ ok: true });
+    expect(s.openProposal).toBeUndefined();
+    expect(keyframeGroups(findClip(s.project, 't1')!)).toHaveLength(2);
+    expect((findClip(s.project, 'c1') as CaptionClip).text).toBe('x');
   });
 
   it('acrescenta etapas assim que ficam prontas, sem duplicar', () => {
@@ -275,7 +300,7 @@ describe('ajustes e etapas incrementais', () => {
     const rev = s.project.revision;
     const first = s.propose({ requestId: 'b1', baseRevision: rev, title: 'x', steps: [{ label: 'E', ops: [{ op: 'animate', clipId: 't1', preset: 'fadeIn' }] }] });
     if (!first.ok) throw new Error();
-    s.dispatch([{ op: 'updateClip', clipId: 'c1', set: { text: 'y' } }]);
+    outdate(s, first.proposal);
     const r = s.propose({ requestId: 'b2', baseRevision: rev, title: 'x', appendTo: first.proposal.id, steps: [{ label: 'S', ops: [{ op: 'animate', clipId: 't1', preset: 'fadeOut' }] }] });
     expect(r.ok === false && r.code).toBe('proposal_closed');
   });
@@ -325,27 +350,33 @@ describe('contexto', () => {
 });
 
 describe('rascunho: desfazer, pedidos repetidos e desatualização', () => {
-  it('Ctrl+Z com rascunho aberto desfaz só os ajustes do rascunho, sem mexer no projeto', () => {
+  it('Ctrl+Z com rascunho aberto desfaz o projeto embaixo dele, e o rascunho continua por cima', () => {
     const s = setup();
     const rev = s.project.revision;
     const pastLen = s.past.length;
     s.propose(entradaSaida(rev));
-    s.dispatch([{ op: 'retimeGroup', clipId: 't1', group: 'entrada', start: 0, duration: 1.5 }]);
-    expect(keyframeGroups(findClip(s.view, 't1')!).find((g) => g.group === 'entrada')?.end).toBe(1.5);
     expect(s.canUndo).toBe(true);
     expect(s.undo()).toBe(true);
-    expect(keyframeGroups(findClip(s.view, 't1')!).find((g) => g.group === 'entrada')?.end).toBe(0.8);
+    expect(findClip(s.project, 'c1')).toBeUndefined();
+    expect(s.past).toHaveLength(pastLen - 1);
     expect(s.openProposal?.status).toBe('active');
-    expect(s.project.revision).toBe(rev);
-    expect(s.past).toHaveLength(pastLen);
+    expect(s.activeStep?.label).toBe('Entrada');
+    expect(evalClipProp(findClip(s.view, 't1')!, 'opacity', 0)).toBe(0);
     expect(s.redo()).toBe(true);
-    expect(keyframeGroups(findClip(s.view, 't1')!).find((g) => g.group === 'entrada')?.end).toBe(1.5);
-    // Sem ajustes para desfazer: avisa e não toca no histórico do projeto.
-    s.undo();
-    expect(s.undo()).toBe(false);
-    expect(s.hint?.text).toMatch(/rascunho/);
     expect(findClip(s.project, 'c1')).toBeDefined();
     expect(s.openProposal?.status).toBe('active');
+    expect(s.acceptStep()).toBe(true);
+    expect(keyframeGroups(findClip(s.project, 't1')!).find((g) => g.group === 'entrada')?.end).toBe(0.8);
+  });
+
+  it('Ctrl+Z não leva um rascunho com tempos da linha do tempo para outra linha do tempo', () => {
+    const s = setup();
+    s.dispatch([{ op: 'removeRanges', ranges: [[4, 5]] }]);
+    const r = s.propose({ requestId: 'corte-depois', baseRevision: s.project.revision, title: 'Corte', steps: [{ label: 'Corte', ops: [{ op: 'removeRanges', ranges: [[1, 2]] }] }] });
+    if (!r.ok) throw new Error(r.message);
+    // Os tempos do corte eram da linha do tempo com o trecho [4, 5] já tirado: desfazer isso desatualiza o corte.
+    expect(s.undo()).toBe(true);
+    expect(r.proposal.status).toBe('stale');
   });
 
   it('mesmo requestId com outro conteúdo é conflito; o mesmo conteúdo é reaproveitado', () => {
@@ -365,7 +396,7 @@ describe('rascunho: desfazer, pedidos repetidos e desatualização', () => {
     const s = setup();
     const r = s.propose(entradaSaida(s.project.revision));
     if (!r.ok) throw new Error();
-    s.setSelection({ clipIds: ['c1'] });
+    outdate(s, r.proposal);
     const st: any = await handleBridge(s, 'get_proposal', { proposalId: r.proposal.id });
     expect(st.status).toBe('stale');
     expect(st.next).toMatch(/Não refaça/);
@@ -451,33 +482,48 @@ describe('segunda revisão: orientação ao Claude, notas e contexto', () => {
     expect(s.dirty).toBe(false);
   });
 
-  it('com "ajustar" ligado, renomear o projeto vai para o projeto, não para a etapa do Claude', () => {
+  it('renomear, importar mídia e travar faixa com o rascunho aberto vão para o projeto e o rascunho continua aberto', () => {
     const s = setup();
     const r = s.propose(entradaSaida(s.project.revision));
     if (!r.ok) throw new Error();
-    s.setAdjustMode(true);
-    expect(s.adjustMode).toBe(true);
-    expect(s.dispatch([{ op: 'renameProject', name: 'Meu vídeo' }])).toEqual({ ok: true, target: 'project' });
+    const media = { id: 'm2', path: 'C:/v/b.mp4', name: 'b.mp4', duration: 4, width: 1280, height: 720, hasAudio: false };
+    expect(s.dispatch([{ op: 'renameProject', name: 'Meu vídeo' }])).toEqual({ ok: true });
+    expect(s.dispatch([{ op: 'addMedia', media }])).toEqual({ ok: true });
+    expect(s.dispatch([{ op: 'updateTrack', trackId: 'trk_captions', set: { locked: true } }])).toEqual({ ok: true });
     expect(s.project.name).toBe('Meu vídeo');
-    // O projeto mudou fora do rascunho: ele fica desatualizado, e descartá-lo não leva o nome.
-    expect(r.proposal.status).toBe('stale');
+    expect(r.proposal.status).toBe('active');
+    expect(r.proposal.steps[0].status).toBe('draft');
+    expect(s.view.name).toBe('Meu vídeo');
+    expect(evalClipProp(findClip(s.view, 't1')!, 'opacity', 0)).toBe(0);
+    // Descartar não leva o nome nem a mídia.
     s.discardStep(r.proposal.id);
     expect(s.project.name).toBe('Meu vídeo');
+    expect(s.project.media.map((m) => m.id)).toContain('m2');
   });
 
-  it('com "ajustar" ligado e o rascunho ativo, importar mídia vai para o projeto, não para a etapa do Claude', () => {
+  it('pôr um vídeo na linha do tempo com o rascunho aberto leva a etapa junto', () => {
     const s = setup();
     const r = s.propose(entradaSaida(s.project.revision));
     if (!r.ok) throw new Error();
-    s.setAdjustMode(true);
-    expect(r.proposal.status).toBe('active');
     const media = { id: 'm2', path: 'C:/v/b.mp4', name: 'b.mp4', duration: 4, width: 1280, height: 720, hasAudio: false };
-    expect(s.dispatch([{ op: 'addMedia', media }, { op: 'addClip', clip: { kind: 'video', id: 'v2', mediaId: 'm2', start: 6 } }])).toEqual({ ok: true, target: 'project' });
-    expect(s.project.media.map((m) => m.id)).toContain('m2');
+    expect(s.dispatch([{ op: 'addMedia', media }, { op: 'addClip', clip: { kind: 'video', id: 'v2', mediaId: 'm2', start: 6 } }])).toEqual({ ok: true });
     expect(findClip(s.project, 'v2')).toBeDefined();
-    expect(r.proposal.steps.every((st) => st.manualOps.length === 0)).toBe(true);
+    expect(r.proposal.steps[0].status).toBe('accepted');
+    expect(s.past.at(-2)?.label).toBe('Claude: Entrada');
+    // A Saída abre por cima; descartá-la não tira o vídeo.
+    expect(s.activeStep?.label).toBe('Saída');
     s.discardStep(r.proposal.id);
     expect(findClip(s.project, 'v2')).toBeDefined();
+  });
+
+  it('uma edição recusada não aceita o rascunho', () => {
+    const s = setup();
+    const r = s.propose(entradaSaida(s.project.revision));
+    if (!r.ok) throw new Error();
+    const res = s.dispatch([{ op: 'removeClip', clipId: 'nao-existe' }]);
+    expect(res.ok).toBe(false);
+    expect(r.proposal.steps[0].status).toBe('draft');
+    expect(s.editAccepted).toBeNull();
   });
 
   it('acrescentar a uma proposta desatualizada ou descartada orienta o Claude a esperar, não a refazer', () => {
@@ -487,7 +533,7 @@ describe('segunda revisão: orientação ao Claude, notas e contexto', () => {
     if (!first.ok) throw new Error();
     const add = (requestId: string) =>
       s.propose({ requestId, baseRevision: rev, title: 'x', appendTo: first.proposal.id, steps: [{ label: 'S', ops: [{ op: 'animate', clipId: 't1', preset: 'fadeOut' }] }] });
-    s.setSelection({ clipIds: ['c1'] });
+    outdate(s, first.proposal);
     const stale = add('g2');
     expect(stale.ok === false && stale.code).toBe('proposal_closed');
     expect(stale.ok === false && stale.message).toMatch(/Não refaça/);
@@ -509,8 +555,7 @@ describe('segunda revisão: orientação ao Claude, notas e contexto', () => {
     expect(a.proposal.status).toBe('done');
     const b = s.propose({ requestId: 'B', baseRevision: s.project.revision, title: 'B', steps: [{ label: 'S', ops: [{ op: 'animate', clipId: 't1', preset: 'fadeOut' }] }] });
     if (!b.ok) throw new Error(b.message);
-    s.setSelection({ clipIds: ['c1'] });
-    expect(b.proposal.status).toBe('stale');
+    outdate(s, b.proposal);
     const r = s.propose({ requestId: 'A2', baseRevision: s.project.revision, title: 'A', appendTo: a.proposal.id, steps: [{ label: 'Z', ops: [{ op: 'animate', clipId: 't1', preset: 'slowZoom' }] }] });
     expect(r.ok === false && r.code).toBe('proposal_pending');
     expect(a.proposal.status).toBe('done');
@@ -558,7 +603,7 @@ describe('segunda revisão: orientação ao Claude, notas e contexto', () => {
     const s = setup();
     const r = s.propose(entradaSaida(s.project.revision));
     if (!r.ok) throw new Error();
-    s.setSelection({ clipIds: ['c1'] });
+    outdate(s, r.proposal);
     const a: any = await handleBridge(s, 'get_context', {});
     expect(a.pendingProposal).toMatchObject({ status: 'stale', redoRequested: false });
     s.requestRedo();
@@ -622,7 +667,7 @@ describe('cortes e rascunhos', () => {
     expect(s.project.clips).toEqual(before);
   });
 
-  it('corte da IA: emenda, ripple, pedaço que não é "clipe novo" e ajuste manual no rascunho', () => {
+  it('corte da IA: emenda, ripple, pedaço que não é "clipe novo" e um corte seu por cima', () => {
     const s = setup();
     const steps = [{ label: 'Corte', ops: [{ op: 'removeRanges' as const, ranges: [[1.5, 2.5]] as [number, number][] }] }];
     expect(s.propose({ requestId: 'corte', baseRevision: s.project.revision, title: 'Corte', steps }).ok).toBe(true);
@@ -635,15 +680,21 @@ describe('cortes e rascunhos', () => {
     expect(s.draftInfo).toBe(d);
     s.setSelection({ clipIds: [piece.id] });
     expect(s.openProposal!.status).toBe('active');
-    expect(s.dispatch([{ op: 'removeRanges', ranges: [[3, 3.5]] }])).toEqual({ ok: true, target: 'draft' });
-    expect(s.draftInfo.seams).toEqual([{ at: 1.5, removed: 1 }, { at: 3, removed: 0.5 }]);
+    // Os tempos do seu corte são os da tela (a do rascunho): o corte da IA entra e o seu vem por cima.
+    expect(s.dispatch([{ op: 'removeRanges', ranges: [[3, 3.5]] }])).toEqual({ ok: true });
+    expect(s.openProposal).toBeUndefined();
+    expect(projectDuration(s.project)).toBe(4.5);
+    s.undo();
+    expect(projectDuration(s.project)).toBe(5);
   });
 
-  it('dividir um clipe fora do rascunho grava no projeto e desatualiza a proposta', () => {
+  it('dividir um clipe fora do rascunho leva o rascunho junto e não desatualiza nada', () => {
     const s = setup();
     s.propose(entradaSaida(s.project.revision));
-    expect(s.dispatch([{ op: 'splitClip', clipId: 'v1', at: 3 }])).toEqual({ ok: true, target: 'project' });
-    expect(s.openProposal!.status).toBe('stale');
+    expect(s.dispatch([{ op: 'splitClip', clipId: 'v1', at: 3 }])).toEqual({ ok: true });
+    expect(s.openProposal!.status).toBe('active');
+    expect(s.activeStep?.label).toBe('Saída');
+    expect(s.project.clips.filter((c) => c.kind === 'video')).toHaveLength(2);
   });
 
   it('corte de 1 quadro ou maior: a emenda marca o lugar e o vídeo cortado fica fora da faixa do rascunho', () => {
@@ -765,7 +816,7 @@ function proposeCut(s: EditorSession, ranges: TimeRange[], label = 'Corte') {
   return r.proposal;
 }
 
-describe('ajustes seus no rascunho do Claude', () => {
+describe('editar com o rascunho da IA aberto', () => {
   /** v1 de 60 s, legendas c0 [1, 2) "começo" e c9 [40, 42) "fim"; o Claude propõe cortar [10, 13]. */
   const fixture = () => {
     const s = sixty([
@@ -775,63 +826,52 @@ describe('ajustes seus no rascunho do Claude', () => {
     proposeCut(s, [[10, 13]]);
     return s;
   };
-  /** Um corte seu de 0,4 s em 30 s do rascunho. */
+  /** Um corte seu de 0,4 s em 30 s do que aparece na tela (o rascunho). */
   const cut = (s: EditorSession) => s.dispatch([{ op: 'removeRanges', ranges: [[30, 30.4]] }]);
-  const textOf = (p: Project, id: string) => (findClip(p, id) as CaptionClip).text;
 
-  it('um corte seu vai para o rascunho e conta como ajuste', () => {
+  it('um corte seu usa os tempos da tela: o corte da IA entra e o seu vem por cima, e Ctrl+Z desfaz um de cada vez', () => {
     const s = fixture();
-    expect(cut(s)).toEqual({ ok: true, target: 'draft' });
-    expect(s.draftEdits).toBe(1);
-    expect(s.dirty).toBe(false);
+    expect(cut(s)).toEqual({ ok: true });
+    expect(s.openProposal).toBeUndefined();
+    expect(s.dirty).toBe(true);
+    expect(projectDuration(s.project)).toBeCloseTo(56.6, 6);
+    expect(findClip(s.project, 'c9')!.start).toBeCloseTo(36.6, 6);
+    expect(s.past.slice(-2).map((e) => e.label)).toEqual(['Claude: Corte', 'Apagar trecho']);
     s.undo();
-    expect(s.draftEdits).toBe(0);
-    s.redo();
-    expect(s.draftEdits).toBe(1);
+    expect(projectDuration(s.project)).toBe(57);
+    s.undo();
+    expect(projectDuration(s.project)).toBe(60);
   });
 
-  it('clicar em outro clipe não desatualiza um rascunho com ajustes', () => {
+  it('clicar em outro clipe não desatualiza o rascunho', () => {
     const s = fixture();
-    cut(s);
     s.setSelection({ clipIds: ['c0'] });
     expect(s.openProposal?.status).toBe('active');
-    expect(projectDuration(s.view)).toBeCloseTo(56.6, 6);
+    expect(projectDuration(s.view)).toBe(57);
   });
 
-  it('mudança que vai para o projeto pergunta antes de perder os ajustes', () => {
+  it('mudar um clipe que o rascunho não mexe também leva o rascunho junto, sem perguntar', () => {
     const s = fixture();
-    cut(s);
-    const edit: Op[] = [{ op: 'updateClip', clipId: 'c0', set: { text: 'x' } }];
-    expect(s.dispatch(edit, undefined, () => false)).toEqual({ ok: false, message: '' });
-    expect(s.openProposal?.status).toBe('active');
-    expect(textOf(s.project, 'c0')).toBe('começo');
-    expect(s.dispatch(edit, undefined, () => true)).toEqual({ ok: true, target: 'project' });
-    expect(s.openProposal?.status).toBe('stale');
+    expect(s.dispatch([{ op: 'updateClip', clipId: 'c0', set: { text: 'x' } }])).toEqual({ ok: true });
+    expect((findClip(s.project, 'c0') as CaptionClip).text).toBe('x');
+    expect(projectDuration(s.project)).toBe(57);
+    expect(s.openProposal).toBeUndefined();
   });
 
-  it('sem ajustes, não pergunta', () => {
+  it('o Claude troca o rascunho aberto com replaces, e depois de uma edição sua propõe com o contexto novo', () => {
     const s = fixture();
-    const ask = () => {
-      throw new Error('não devia perguntar');
-    };
-    expect(s.dispatch([{ op: 'updateClip', clipId: 'c0', set: { text: 'x' } }], undefined, ask)).toEqual({ ok: true, target: 'project' });
-  });
-
-  it('o Claude não substitui um rascunho com ajustes', () => {
-    const s = fixture();
-    cut(s);
     const open = s.openProposal!;
     const r = s.propose({ baseRevision: s.project.revision, title: 'Outro corte', replaces: open.id, steps: [{ label: 'Corte', ops: [{ op: 'removeRanges', ranges: [[20, 21]] }] }] });
-    expect(r.ok).toBe(false);
-    expect(r.ok === false && r.code).toBe('proposal_pending');
-    expect(r.ok === false && r.message).toMatch(/aceitar ou descartar/);
-    expect(r.ok === false && r.message).not.toMatch(/appendTo/);
-    expect(s.openProposal?.id).toBe(open.id);
-    expect(s.draftEdits).toBe(1);
+    expect(r.ok).toBe(true);
+    const old = s.project.revision;
+    cut(s);
+    const late = s.propose({ baseRevision: old, title: 'Mais um', steps: [{ label: 'Corte', ops: [{ op: 'removeRanges', ranges: [[5, 6]] }] }] });
+    expect(late.ok === false && late.code).toBe('stale_revision');
+    expect(s.propose({ baseRevision: s.project.revision, title: 'Mais um', steps: [{ label: 'Corte', ops: [{ op: 'removeRanges', ranges: [[5, 6]] }] }] }).ok).toBe(true);
   });
 });
 
-describe('rota com rascunho que não corta', () => {
+describe('editar com um rascunho que não corta', () => {
   /** Vídeos [id, início, duração, in] de uma mídia de 60 s e o título T em [t0, t1); o Claude propõe a entrada de T. */
   const fixture = (vids: [string, number, number, number][], [t0, t1]: [number, number]) => {
     const ops: Op[] = [{ op: 'addMedia', media: media(60) }];
@@ -844,25 +884,20 @@ describe('rota com rascunho que não corta', () => {
     return s;
   };
 
-  it('um corte antes do título vai para o projeto', () => {
+  it('um corte antes do título leva a entrada junto e empurra o título', () => {
     const s = fixture([['v1', 0, 60, 0]], [30, 33]);
-    expect(s.dispatch([{ op: 'removeRanges', ranges: [[5, 6]] }])).toEqual({ ok: true, target: 'project' });
-    expect(s.openProposal?.status).toBe('stale');
+    expect(s.dispatch([{ op: 'removeRanges', ranges: [[5, 6]] }])).toEqual({ ok: true });
+    expect(s.openProposal).toBeUndefined();
     expect(projectDuration(s.project)).toBe(59);
     expect(findClip(s.project, 'T')!.start).toBe(29);
-    expect(s.past.at(-1)!.label).toBe('Apagar trecho');
-    expect(s.discardStep()).toBe(true);
-    expect(projectDuration(s.project)).toBe(59);
+    expect(keyframeGroups(findClip(s.project, 'T')!)).toHaveLength(1);
+    expect(s.past.slice(-2).map((e) => e.label)).toEqual(['Claude: Entrada', 'Apagar trecho']);
   });
 
-  it('aparar o fim de v1 que só empurra o título vai para o projeto', () => {
+  it('aparar o fim de v1 que só empurra o título também', () => {
     const s = fixture([['v1', 0, 30, 0], ['v2', 30, 30, 30]], [40, 43]);
-    expect(s.dispatch([{ op: 'trimClip', clipId: 'v1', edge: 'end', delta: -1 }])).toEqual({ ok: true, target: 'project' });
-  });
-
-  it('um corte que atravessa o título vai para o rascunho', () => {
-    const s = fixture([['v1', 0, 60, 0]], [30, 33]);
-    expect(s.dispatch([{ op: 'removeRanges', ranges: [[31, 32]] }])).toEqual({ ok: true, target: 'draft' });
+    expect(s.dispatch([{ op: 'trimClip', clipId: 'v1', edge: 'end', delta: -1 }])).toEqual({ ok: true });
+    expect(findClip(s.project, 'T')!.start).toBe(39);
   });
 });
 
@@ -917,8 +952,8 @@ describe('etapas de corte seguidas', () => {
   it('um corte seu na primeira desatualiza a segunda', () => {
     const s = fixture();
     const p = proposeTwo(s);
-    expect(s.dispatch([{ op: 'removeRanges', ranges: [[0.5, 1]] }])).toEqual({ ok: true, target: 'draft' });
-    expect(s.acceptStep()).toBe(true);
+    expect(s.dispatch([{ op: 'removeRanges', ranges: [[0.5, 1]] }])).toEqual({ ok: true });
+    expect(p.steps[0].status).toBe('accepted');
     expect(p.status).toBe('stale');
     expect(findClip(s.project, 'alvo')).toBeDefined();
   });
@@ -931,35 +966,17 @@ describe('etapas de corte seguidas', () => {
     expect(s.activeStep?.label).toBe('Texto');
   });
 
-  it('o Claude não acrescenta etapas a um rascunho com ajustes seus', () => {
-    const s = fixture();
-    const first = s.propose({ baseRevision: s.project.revision, title: 'Cortes', steps: [cutStep('Primeiro', [[2, 3]])] });
-    if (!first.ok) throw new Error(first.message);
-    expect(s.dispatch([{ op: 'removeRanges', ranges: [[0.5, 1]] }])).toEqual({ ok: true, target: 'draft' });
-    // O Claude não vê o seu corte: a legenda que ele acha em 6 está em 5,5 no rascunho.
-    const more = s.propose({ baseRevision: s.project.revision, title: 'Cortes', appendTo: first.proposal.id, steps: [cutStep('Segundo', [[6, 7]])] });
-    expect(more.ok).toBe(false);
-    expect(more.ok === false && more.code).toBe('proposal_pending');
-    expect(more.ok === false && more.message).toMatch(/aceitar ou descartar/);
-    expect(first.proposal.steps).toHaveLength(1);
-    // Sem o ajuste (Ctrl+Z), o Claude volta a poder acrescentar.
-    s.undo();
-    expect(s.draftEdits).toBe(0);
-    expect(s.propose({ baseRevision: s.project.revision, title: 'Cortes', appendTo: first.proposal.id, steps: [cutStep('Segundo', [[6, 7]])] }).ok).toBe(true);
-  });
-
-  it('depois de aceitar um rascunho com ajustes seus, acrescentar pede o contexto novo', () => {
+  it('depois de uma edição sua com o rascunho aberto, acrescentar pede o contexto novo', () => {
     const s = fixture();
     const old = s.project.revision;
     const first = s.propose({ baseRevision: old, title: 'Cortes', steps: [cutStep('Primeiro', [[2, 3]])] });
     if (!first.ok) throw new Error(first.message);
     s.dispatch([{ op: 'removeRanges', ranges: [[0.5, 1]] }]);
-    expect(s.acceptStep()).toBe(true);
     expect(first.proposal.status).toBe('done');
     // Com a revisão de antes, o Claude ainda acha a legenda em 6.
     const stale = s.propose({ baseRevision: old, title: 'Cortes', appendTo: first.proposal.id, steps: [cutStep('Segundo', [[6, 7]])] });
     expect(stale.ok === false && stale.code).toBe('stale_revision');
-    expect(stale.ok === false && stale.message).toMatch(/ajustes feitos à mão/);
+    expect(stale.ok === false && stale.message).toMatch(/editou à mão/);
     // Com o contexto novo, a legenda está em 5,5.
     expect(findClip(s.project, 'alvo')!.start).toBe(5.5);
     const fresh = s.propose({ baseRevision: s.project.revision, title: 'Cortes', appendTo: first.proposal.id, steps: [cutStep('Segundo', [[5.5, 6.5]])] });
@@ -973,8 +990,7 @@ describe('etapas de corte seguidas', () => {
     const s = fixture();
     const p = proposeTwo(s);
     const piece = s.view.clips.find((c) => c.kind === 'video' && c.start <= 12 && 12 < c.start + c.duration)!;
-    expect(s.dispatch([{ op: 'splitClip', clipId: piece.id, at: 12 }])).toEqual({ ok: true, target: 'draft' });
-    expect(s.acceptStep()).toBe(true);
+    expect(s.dispatch([{ op: 'splitClip', clipId: piece.id, at: 12 }])).toEqual({ ok: true });
     expect(p.status).toBe('active');
     expect(s.activeStep?.label).toBe('Segundo');
     expect(s.acceptStep()).toBe(true);
@@ -1003,8 +1019,7 @@ describe('etapas de corte seguidas', () => {
         s.load(applyOps(s.project, layout.map((clip) => ({ op: 'addClip' as const, clip }))).project, null);
         const p = proposeTwo(s, cutStep('Segundo', [[15, 16]]));
         const piece = s.view.clips.filter((c) => c.kind === 'video' && c.start < 10 && 10 < c.start + c.duration)[k];
-        expect(s.dispatch([{ op: 'splitClip', clipId: piece.id, at: 10 }])).toEqual({ ok: true, target: 'draft' });
-        expect(s.acceptStep()).toBe(true);
+        expect(s.dispatch([{ op: 'splitClip', clipId: piece.id, at: 10 }])).toEqual({ ok: true });
         expect(p.status).toBe('active');
         expect(s.activeStep?.label).toBe('Segundo');
       }
@@ -1013,8 +1028,7 @@ describe('etapas de corte seguidas', () => {
     const s = fixture();
     s.load(applyOps(s.project, extra.map((clip) => ({ op: 'addClip' as const, clip }))).project, null);
     const p = proposeTwo(s, cutStep('Segundo', [[15, 16]]));
-    expect(s.dispatch([{ op: 'removeRanges', ranges: [[0.5, 1]] }])).toEqual({ ok: true, target: 'draft' });
-    expect(s.acceptStep()).toBe(true);
+    expect(s.dispatch([{ op: 'removeRanges', ranges: [[0.5, 1]] }])).toEqual({ ok: true });
     expect(p.status).toBe('stale');
   });
 
@@ -1032,8 +1046,7 @@ describe('etapas de corte seguidas', () => {
     s.load(old, null);
     const p = proposeTwo(s, cutStep('Segundo', [[15, 16]]));
     const piece = s.view.clips.find((c) => c.kind === 'video' && c.start < 1 && 1 < c.start + c.duration)!;
-    expect(s.dispatch([{ op: 'splitClip', clipId: piece.id, at: 1 }])).toEqual({ ok: true, target: 'draft' });
-    expect(s.acceptStep()).toBe(true);
+    expect(s.dispatch([{ op: 'splitClip', clipId: piece.id, at: 1 }])).toEqual({ ok: true });
     expect(p.status).toBe('active');
     expect(s.activeStep?.label).toBe('Segundo');
   });
@@ -1057,38 +1070,19 @@ describe('etapas de corte seguidas', () => {
       steps: [{ label: 'Entrada', ops: [{ op: 'animate', clipId: 'v1', preset: 'fadeIn' }] }, cutStep('Segundo', [[15, 16]])],
     });
     if (!q.ok) throw new Error(q.message);
-    expect(s.dispatch([{ op: 'splitClip', clipId: 'v1', at: 10 }])).toEqual({ ok: true, target: 'draft' });
-    expect(s.acceptStep()).toBe(true);
+    expect(s.dispatch([{ op: 'splitClip', clipId: 'v1', at: 10 }])).toEqual({ ok: true });
     expect(q.proposal.status).toBe('active');
     expect(s.activeStep?.label).toBe('Segundo');
   });
 
-  it('o Claude não acrescenta nem uma etapa que não corta a um rascunho com ajustes seus', () => {
-    const s = fixture();
-    const first = s.propose({ baseRevision: s.project.revision, title: 'Cortes', steps: [cutStep('Primeiro', [[2, 3]])] });
-    if (!first.ok) throw new Error(first.message);
-    s.dispatch([{ op: 'removeRanges', ranges: [[0.5, 1]] }]);
-    const more = s.propose({
-      baseRevision: s.project.revision,
-      title: 'Cortes',
-      appendTo: first.proposal.id,
-      steps: [{ label: 'Texto', ops: [{ op: 'updateClip', clipId: 'alvo', set: { text: 'novo' } }] }],
-    });
-    expect(more.ok === false && more.code).toBe('proposal_pending');
-    expect(first.proposal.steps).toHaveLength(1);
-  });
-
-  it('uma proposta nova, com um rascunho ajustado por você aberto, espera a sua decisão', () => {
+  it('uma proposta nova com um rascunho aberto pede replaces; depois de uma edição sua (o rascunho entrou), ela entra', () => {
     const s = fixture();
     const first = s.propose({ baseRevision: s.project.revision, title: 'Cortes', steps: [cutStep('Primeiro', [[2, 3]])] });
     if (!first.ok) throw new Error(first.message);
     const before = s.propose({ baseRevision: s.project.revision, title: 'Outra', steps: [cutStep('Outro', [[6, 7]])] });
     expect(before.ok === false && before.message).toMatch(/use replaces/);
     s.dispatch([{ op: 'removeRanges', ranges: [[0.5, 1]] }]);
-    const after = s.propose({ baseRevision: s.project.revision, title: 'Outra', steps: [cutStep('Outro', [[6, 7]])] });
-    expect(after.ok === false && after.code).toBe('proposal_pending');
-    expect(after.ok === false && after.message).toMatch(/aceitar ou descartar/);
-    expect(after.ok === false && after.message).not.toMatch(/use replaces/);
+    expect(s.propose({ baseRevision: s.project.revision, title: 'Outra', steps: [cutStep('Outro', [[6, 7]])] }).ok).toBe(true);
   });
 
   it('uma legenda posta pelo tempo depois de um corte seu fica desatualizada', () => {
@@ -1103,7 +1097,6 @@ describe('etapas de corte seguidas', () => {
     const s = fixture();
     const p = proposeTwo(s, nova);
     s.dispatch([{ op: 'removeRanges', ranges: [[0.5, 1]] }]);
-    expect(s.acceptStep()).toBe(true);
     expect(p.status).toBe('stale');
     expect(p.staleReason).toMatch(/etapa anterior/);
     expect(findClip(s.project, 'nova')).toBeUndefined();
@@ -1117,7 +1110,7 @@ describe('etapas de corte seguidas', () => {
     expect(findClip(s.project, 'alvo')!.start).toBe(7);
   });
 
-  it('get_proposal pede o contexto novo depois de aceitar uma etapa com ajustes seus', async () => {
+  it('get_proposal pede o contexto novo depois de uma edição sua com o rascunho aberto', async () => {
     const plain = fixture();
     const a = plain.propose({ baseRevision: plain.project.revision, title: 'Cortes', steps: [cutStep('Primeiro', [[2, 3]])] });
     if (!a.ok) throw new Error(a.message);
@@ -1127,10 +1120,9 @@ describe('etapas de corte seguidas', () => {
     const first = s.propose({ baseRevision: s.project.revision, title: 'Cortes', steps: [cutStep('Primeiro', [[2, 3]])] });
     if (!first.ok) throw new Error(first.message);
     s.dispatch([{ op: 'removeRanges', ranges: [[0.5, 1]] }]);
-    expect(s.acceptStep()).toBe(true);
     const out = (await handleBridge(s, 'get_proposal', { proposalId: first.proposal.id })) as { next: string };
     expect(out.next).toMatch(/^Nada pendente\./);
-    expect(out.next).toMatch(/ajustes feitos à mão/);
+    expect(out.next).toMatch(/editou à mão/);
     expect(out.next).toContain(`revisão ${s.project.revision}`);
     expect(out.next).toMatch(/get_context/);
   });

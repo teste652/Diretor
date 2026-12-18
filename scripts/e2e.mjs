@@ -979,29 +979,30 @@ await settled();
 await shot('1-rascunho-entrada');
 check('entrada aparece em rascunho sem gravar', p1.status === 'active' && (await ev((r) => window.__diretor.session.project.revision === r, ctx.revision)));
 
-// Ajuste manual da duração no rascunho (como no campo "Duração" do grupo Entrada)
-const routed = await ev(() => window.__diretor.session.dispatch([{ op: 'retimeGroup', clipId: 'ttl_e2e', group: 'entrada', start: 0, duration: 1.2 }]));
-check('ajuste manual vai para o rascunho', routed.target === 'draft');
-// Ctrl+Z com o rascunho aberto desfaz só o ajuste manual dele, sem mexer no projeto.
+// Editar com o rascunho aberto (como no campo "Duração" do grupo Entrada): a etapa entra no projeto e a edição vem
+// por cima; a próxima etapa abre como rascunho.
+const routed = await ev(() => {
+  const s = window.__diretor.session;
+  const r = s.dispatch([{ op: 'retimeGroup', clipId: 'ttl_e2e', group: 'entrada', start: 0, duration: 1.2 }]);
+  return { ok: r.ok, labels: s.past.slice(-2).map((e) => e.label), next: s.activeStep?.label ?? null };
+});
+check('editar com o rascunho aberto aceita a etapa e a edição vem por cima', routed.ok && routed.labels[0] === 'Claude: Entrada' && routed.next === 'Saída', JSON.stringify(routed));
+// Ctrl+Z desfaz a sua edição, e o rascunho da Saída continua aberto por cima.
 const draftUndo = await ev(() => {
   const s = window.__diretor.session;
   const span = () => {
-    const c = s.view.clips.find((x) => x.id === 'ttl_e2e');
+    const c = s.project.clips.find((x) => x.id === 'ttl_e2e');
     const ts = Object.values(c.props).flatMap((p) => p.keyframes.filter((k) => k.group === 'entrada').map((k) => k.t));
     return Math.round((Math.max(...ts) - Math.min(...ts)) * 1000) / 1000;
   };
-  const rev = s.project.revision;
-  const pastLen = s.past.length;
   const a = span();
   s.undo();
   const b = span();
-  const intact = !!s.activeStep && s.project.revision === rev && s.past.length === pastLen;
+  const open = s.activeStep?.label ?? null;
   s.redo();
-  return { a, b, c: span(), intact };
+  return { a, b, c: span(), open, after: s.activeStep?.label ?? null };
 });
-check('Ctrl+Z no rascunho desfaz só o ajuste manual', draftUndo.a === 1.2 && draftUndo.b === 0.8 && draftUndo.c === 1.2 && draftUndo.intact, JSON.stringify(draftUndo));
-await page.click('[data-testid=accept]');
-check('aceitar grava a entrada', await ev(() => window.__diretor.session.past.at(-1).label === 'Claude: Entrada'));
+check('Ctrl+Z desfaz a edição e o rascunho seguinte continua aberto', draftUndo.a === 1.2 && draftUndo.b === 0.8 && draftUndo.c === 1.2 && draftUndo.open === 'Saída' && draftUndo.after === 'Saída', JSON.stringify(draftUndo));
 await ev(() => window.__diretor.playback.seek(3.6));
 await settled();
 await shot('2-rascunho-saida');
@@ -1012,7 +1013,7 @@ const groups = await ev(() => {
 });
 check('descartar a saída mantém a entrada aprovada', JSON.stringify(groups) === '["entrada"]', JSON.stringify(groups));
 const st = await tool('get_proposal', { proposalId: p1.id });
-check('Claude vê a decisão (aceita, ajustada, descartada)', st.steps[0].status === 'accepted' && st.steps[0].adjustedByUser && st.steps[1].status === 'discarded');
+check('Claude vê a decisão (aceita, editada por cima, descartada)', st.steps[0].status === 'accepted' && /editou à mão/.test(st.next) && st.steps[1].status === 'discarded', st.next);
 
 // Chamada repetida e proposta desatualizada
 const again = await tool('propose_edit', proposal);
@@ -1020,20 +1021,32 @@ check('chamada repetida devolve o estado existente', again.id === p1.id && again
 const conflict = await tool('propose_edit', { ...proposal, title: 'Outra coisa com o mesmo requestId' });
 check('mesmo requestId com outro conteúdo é recusado', conflict.error === 'request_id_conflict', conflict.error);
 const ctx2 = await tool('get_context');
-const p2 = await tool('propose_edit', { requestId: 'e2e-2', baseRevision: ctx2.revision, title: 'Zoom lento', steps: [{ label: 'Zoom', ops: [{ op: 'animate', clipId: vid, preset: 'slowZoom' }] }] });
-await ev(() => {
-  const s = window.__diretor.session;
-  const cap = s.project.clips.find((c) => c.kind === 'caption');
-  s.dispatch([{ op: 'updateClip', clipId: cap.id, set: { preset: 'destaque' } }]);
+// Uma etapa com tempos da linha do tempo (o corte) era da linha de antes: um corte seu com a etapa anterior aberta a desatualiza.
+const p2 = await tool('propose_edit', {
+  requestId: 'e2e-2',
+  baseRevision: ctx2.revision,
+  title: 'Zoom lento e corte',
+  steps: [
+    { label: 'Zoom', ops: [{ op: 'animate', clipId: vid, preset: 'slowZoom' }] },
+    { label: 'Corte', ops: [{ op: 'removeRanges', ranges: [[3, 3.3]] }] },
+  ],
 });
+if (!p2.id) console.log('propose_edit e2e-2:', JSON.stringify(p2));
+const p2cut = await ev(() => window.__diretor.session.dispatch([{ op: 'removeRanges', ranges: [[0.2, 0.4]] }]).ok);
 await page.waitForTimeout(200);
 await shot('3-desatualizado');
 const p2s = await tool('get_proposal', { proposalId: p2.id });
-check('edição manual deixa a proposta desatualizada', p2s.status === 'stale');
+check('um corte seu desatualiza a etapa seguinte que tinha tempos da linha do tempo', p2cut && p2s.status === 'stale' && p2s.steps[0].status === 'accepted', JSON.stringify(p2s.steps));
 await ev(() => window.__diretor.session.requestRedo());
 const p2r = await tool('get_proposal', { proposalId: p2.id });
 check('"Refazer" devolve contexto atual ao Claude', p2r.redoRequested === true && p2r.context?.revision > ctx2.revision);
-await ev(() => window.__diretor.session.discardStep());
+await ev(() => {
+  const s = window.__diretor.session;
+  s.discardStep();
+  // Tira o seu corte e o zoom: o resto do roteiro usa o vídeo inteiro.
+  s.undo();
+  s.undo();
+});
 
 // O Claude desiste de esperar (botão parar no Claude Desktop): o editor para na hora e a nota do usuário fica para a próxima chamada.
 const ctx3 = await tool('get_context');
@@ -1514,8 +1527,6 @@ const guideNow = () =>
 const iaCalls = () => (existsSync(iaLog) ? readFileSync(iaLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const discardOpen = async () => {
   if (await ev(() => !!window.__diretor.session.openProposal)) {
-    // Com ajustes seus na etapa, Descartar pergunta antes (e o Playwright recusaria a pergunta sozinho).
-    if (await ev(() => (window.__diretor.session.activeStep?.manualMarks.length ?? 0) > 0)) page.once('dialog', (d) => d.accept());
     await page.click('[data-testid=discard]');
     await page.waitForFunction(() => !window.__diretor.session.openProposal, null, { timeout: 10_000 });
   }
@@ -2045,7 +2056,7 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
   });
 }
 
-// Caixa do cartão do rascunho: além de Aceitar, Descartar e Ajustar na linha do tempo, dá para escrever o que quer
+// Caixa do cartão do rascunho: além de Aceitar e Descartar (e de editar na linha do tempo), dá para escrever o que quer
 // diferente sem achar a parte. Enter manda para a IA, que refaz o rascunho (replaces) mudando só aquilo.
 {
   await discardOpen();
@@ -2070,6 +2081,7 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
     placeholder: document.querySelector('[data-testid=draft-ask-input]')?.getAttribute('placeholder') ?? '',
     vazioTravado: !!document.querySelector('[data-testid=draft-ask-send]')?.disabled,
     botoes: [...document.querySelectorAll('[data-testid=proposal-card] .decision .btn.lg')].map((b) => b.textContent.trim()),
+    dica: document.querySelector('[data-testid=proposal-card] [data-testid=draft-edit-hint]')?.textContent ?? '',
   }));
   await page.fill('[data-testid=draft-ask-input]', 'a frase do barco maior e amarela');
   // As teclas da caixa não vão para os atalhos do editor (o Espaço não toca a prévia, Delete não apaga clipe).
@@ -2081,8 +2093,8 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
   await page.waitForTimeout(300);
   await shot('rascunho-3-caixa-de-mudanca');
   check(
-    'rascunho: o cartão tem uma caixa para escrever a mudança, embaixo de Aceitar, Descartar e Ajustar na linha do tempo (o botão de mandar só acende com texto)',
-    box.caixa && /Quer mudar algo/.test(box.placeholder) && box.vazioTravado && box.botoes.length === 3 && /Aceitar/.test(box.botoes[0]) && !typing.tocando && typing.texto.endsWith(' '),
+    'rascunho: o cartão tem Aceitar, Descartar, a dica de editar na linha do tempo e uma caixa para escrever a mudança (o botão de mandar só acende com texto)',
+    box.caixa && /Quer mudar algo/.test(box.placeholder) && box.vazioTravado && box.botoes.length === 2 && /Aceitar/.test(box.botoes[0]) && /edite você mesmo na linha do tempo/.test(box.dica) && !typing.tocando && typing.texto.endsWith(' '),
     JSON.stringify({ box, typing }),
   );
   const n1 = iaCalls().length;
@@ -2471,25 +2483,26 @@ await page.keyboard.press('Control+B');
 const tcSplit = await page.textContent('[data-testid=timecode]');
 const splitAt2 = await ev(() => window.__diretor.session.view.clips.some((c) => c.kind === 'video' && Math.abs(c.start - 2) <= 0.001 && Math.abs(c.in - 2.5) <= 0.001));
 check('Ctrl+B no "Antes" volta para "Depois" e divide no mesmo ponto do vídeo', /\/ 0:05\.00/.test(tcSplit) && splitAt2, `${tcSplit}; pedaço em 2 s com in 2,5: ${splitAt2}`);
-// Essa divisão é um ajuste seu no rascunho: o salvar sozinho não a grava, então o alto diz "rascunho não salvo" e explica,
-// e Descartar pergunta antes de jogá-la fora (recusando, o rascunho continua aberto).
-const savedHint = await ev(() => {
-  const el = document.querySelector('[data-testid=save-state]');
-  return { text: el?.textContent ?? '', title: el?.getAttribute('title') ?? '' };
+// O Ctrl+B com o rascunho aberto levou o corte da IA junto (com um aviso curto), e o Ctrl+Z desfaz um de cada vez:
+// primeiro a divisão, depois o corte da IA.
+const afterSplit = await ev(() => ({
+  open: !!window.__diretor.session.openProposal,
+  labels: window.__diretor.session.past.slice(-2).map((e) => e.label),
+  toast: document.querySelector('.toast')?.textContent ?? '',
+  saved: document.querySelector('[data-testid=save-state]')?.textContent ?? '',
+}));
+const undoneSplit = await ev(() => {
+  const s = window.__diretor.session;
+  const dur = () => Math.round(Math.max(...s.project.clips.map((c) => c.start + c.duration)) * 1000) / 1000;
+  s.undo();
+  const d1 = dur();
+  s.undo();
+  return { d1, d2: dur() };
 });
-let discardMsg = '';
-const onDiscardDialog = (d) => {
-  discardMsg = d.message();
-  void d.dismiss();
-};
-page.once('dialog', onDiscardDialog);
-await page.click('[data-testid=discard]');
-page.off('dialog', onDiscardDialog);
-const keptOpen = await ev(() => !!window.__diretor.session.openProposal);
 check(
-  'ajuste seu no rascunho avisa e Descartar pergunta',
-  savedHint.text === 'rascunho não salvo' && /quando você aceitar o rascunho/.test(savedHint.title) && /ajuste/.test(discardMsg) && keptOpen,
-  JSON.stringify({ ...savedHint, pergunta: discardMsg, aberto: keptOpen }),
+  'Ctrl+B com o rascunho aberto leva o corte da IA junto, avisa, e Ctrl+Z desfaz um de cada vez',
+  !afterSplit.open && afterSplit.labels[0] === 'Claude: Corte' && /Rascunho da IA aceito/.test(afterSplit.toast) && afterSplit.saved !== 'rascunho não salvo' && undoneSplit.d1 === 5 && undoneSplit.d2 === 5.5,
+  JSON.stringify({ afterSplit, undoneSplit }),
 );
 await discardOpen();
 
@@ -2507,6 +2520,47 @@ const afterAccept = await ev(() => ({
   antes: !!document.querySelector('[data-testid=ab-before]'),
 }));
 check('aceitar no "Antes" leva a agulha ao mesmo ponto do vídeo', Math.abs(afterAccept.t - 2) <= 0.001 && /\/ 0:05\.00/.test(afterAccept.tc) && !afterAccept.antes, JSON.stringify(afterAccept));
+
+// Editar à vontade com a montagem da IA aberta (antes, apagar não funcionava direito): clicar noutro clipe não mexe no
+// rascunho, e clicar num pedaço e apertar Delete tira esse pedaço do que aparece na tela, com o rascunho entrando junto.
+{
+  const ctxM = await tool('get_context');
+  await tool('propose_edit', { requestId: 'e2e-montagem', baseRevision: ctxM.revision, title: 'Montagem', steps: [{ label: 'Cenas', ops: [{ op: 'removeRanges', ranges: [[0.5, 1], [3, 3.2]] }] }] });
+  await page.waitForSelector('.seam-chip');
+  const before = await ev(() => {
+    const s = window.__diretor.session;
+    const v = s.view.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start);
+    const total = Math.max(...s.view.clips.map((c) => c.start + c.duration));
+    return { id: v[1].id, dur: v[1].duration, n: v.length, total, other: s.view.clips.find((c) => c.kind === 'caption')?.id ?? null };
+  });
+  if (before.other) await ev((id) => window.__diretor.session.setSelection({ clipIds: [id] }), before.other);
+  const stillOpen = await ev(() => window.__diretor.session.openProposal?.status ?? null);
+  const box = await page.locator(`[data-clip="${before.id}"]`).first().boundingBox();
+  if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.press('Delete');
+  await page.waitForTimeout(200);
+  const after = await ev(() => {
+    const s = window.__diretor.session;
+    return {
+      open: !!s.openProposal,
+      n: s.project.clips.filter((c) => c.kind === 'video').length,
+      total: Math.max(...s.project.clips.map((c) => c.start + c.duration)),
+      labels: s.past.slice(-2).map((e) => e.label),
+    };
+  });
+  await shot('montagem-apagar-com-rascunho');
+  check(
+    'montagem aberta: escolher outro clipe não desatualiza, e Delete num pedaço apaga ele com o rascunho entrando junto',
+    stillOpen === 'active' && !!box && !after.open && after.n === before.n - 1 && Math.abs(after.total - (before.total - before.dur)) < 0.01 && after.labels[0] === 'Claude: Cenas',
+    JSON.stringify({ before, stillOpen, after }),
+  );
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.undo();
+    s.undo();
+    s.setSelection({ clipIds: [] });
+  });
+}
 
 // Marcas I e O são tempos deste projeto: abrir outro as apaga.
 await ev(() => window.__diretor.playback.seek(3));
@@ -5763,10 +5817,27 @@ await page.waitForTimeout(300);
 
 // Gizmo: arrastar a seta X anda o texto para a direita, num passo só de desfazer.
 const xBefore = await ev((id) => window.__diretor.session.view.clips.find((c) => c.id === id).props.x?.value ?? 0, textId);
-const arrow = await page.locator('[data-testid=gizmo-x] line.hit').boundingBox().catch(() => null);
+// A tela mede o quadro por ResizeObserver: depois de escolher o texto (o painel dele aparece) e mudar o Y, o gizmo ainda
+// pode andar um pouco no Windows do CI. Espera a seta parar no mesmo lugar antes de pegar nela.
+const stableBox = async (sel) => {
+  let prev = null;
+  for (let i = 0; i < 40; i++) {
+    const b = await page.locator(sel).boundingBox().catch(() => null);
+    if (b && prev && Math.abs(b.x - prev.x) < 0.5 && Math.abs(b.y - prev.y) < 0.5 && Math.abs(b.width - prev.width) < 0.5 && Math.abs(b.height - prev.height) < 0.5) return b;
+    prev = b;
+    await page.waitForTimeout(100);
+  }
+  return prev;
+};
+const arrow = await stableBox('[data-testid=gizmo-x] line.hit');
+let gizmoHit = null;
 if (arrow) {
   const sx = arrow.x + arrow.width * 0.7;
   const sy = arrow.y + arrow.height / 2;
+  gizmoHit = await ev(([x, y]) => {
+    const el = document.elementFromPoint(x, y);
+    return el ? `${el.tagName}.${el.getAttribute('class') ?? ''} em ${el.closest('[data-testid]')?.getAttribute('data-testid') ?? '?'}` : null;
+  }, [sx, sy]);
   await page.mouse.move(sx, sy);
   await page.mouse.down();
   await page.mouse.move(sx + 40, sy, { steps: 4 });
@@ -5774,7 +5845,7 @@ if (arrow) {
   await page.mouse.up();
 }
 const afterGizmo = await ev((id) => ({ x: window.__diretor.session.view.clips.find((c) => c.id === id).props.x?.value ?? 0, label: window.__diretor.session.past.at(-1)?.label }), textId);
-check('arrastar a seta X do gizmo anda o texto para a direita (um passo de desfazer)', !!arrow && afterGizmo.x - xBefore > 40 && afterGizmo.label === 'Mover no 3D', `${xBefore} → ${afterGizmo.x} (${afterGizmo.label})`);
+check('arrastar a seta X do gizmo anda o texto para a direita (um passo de desfazer)', !!arrow && afterGizmo.x - xBefore > 40 && afterGizmo.label === 'Mover no 3D', `${xBefore} → ${afterGizmo.x} (${afterGizmo.label}) · seta ${JSON.stringify(arrow)} · no ponto: ${gizmoHit}`);
 // O anel gira: para o lado gira no Y.
 const ring = await page.locator('[data-testid=gizmo-ring]').boundingBox().catch(() => null);
 if (ring) {

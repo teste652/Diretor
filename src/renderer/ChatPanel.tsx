@@ -1336,6 +1336,21 @@ const stepNotes = new Map<string, Record<string, string>>();
 /** O que a pessoa escreveu na caixa de cada rascunho (o rascunho todo), enquanto não manda. */
 const draftAsks = new Map<string, string>();
 
+// Uma etapa do Claude de fora que entrou porque a pessoa editou com ela aberta: ele fica sabendo pela caixa dele, como
+// no Aceitar, e lê o contexto de novo antes do próximo pedido (ele não viu a edição).
+let editAcceptSeen = session.editAccepted;
+session.subscribe(() => {
+  const e = session.editAccepted;
+  if (!e || e === editAcceptSeen) return;
+  editAcceptSeen = e;
+  if (!outside.owns(e.proposalId)) return;
+  outside.tell(
+    'proposal_accepted',
+    `O usuário começou a editar à mão com o rascunho aberto: a etapa "${e.label}" da proposta ${e.proposalId} ("${e.title}") entrou no projeto e a edição dele ("${e.edit}") veio por cima. Leia get_context antes do próximo pedido.`,
+    { proposalId: e.proposalId },
+  );
+});
+
 /** As partes do rascunho que dá para ver tocando: cada etapa no trecho dela (a da fila, como fica quando entrar). */
 function proposalParts(p: Proposal, view: Project, saved: Project): ViewerPart[] {
   const parts: ViewerPart[] = [];
@@ -1419,7 +1434,6 @@ function ProposalCard({ p, kind }: { p: Proposal; kind: AiKind }) {
   const adjust = async () => {
     const general = wish.trim();
     if (!asks.length && !general) return;
-    if (s.draftEdits > 0) return showToast('Você ajustou este rascunho à mão: aceite ou descarte esse ajuste antes de pedir para a IA mudar o rascunho.', true);
     const prompt = stepsChangePrompt(
       p,
       asks.map((a) => {
@@ -1495,7 +1509,6 @@ function ProposalCard({ p, kind }: { p: Proposal; kind: AiKind }) {
               >
                 <span>
                   {i + 1}. {st.label}
-                  {st.manualOps.length > 0 && ' (ajustada)'}
                 </span>
                 <span className="st">
                   {part && <span className="step-time">{fmtStepTime(part.start)}</span>}
@@ -1555,22 +1568,17 @@ function ProposalCard({ p, kind }: { p: Proposal; kind: AiKind }) {
             <button className={`btn lg ${asks.length ? '' : 'primary next-action'}`} disabled={locked} onClick={() => decide(true)} data-testid="accept">
               Aceitar
             </button>
-            <button
-              className="btn lg"
-              disabled={locked}
-              onClick={() => {
-                // Os ajustes à mão vão junto com o rascunho: pergunta antes.
-                const n = step.manualMarks.length;
-                if (n && !confirm(n === 1 ? 'Descartar também o seu ajuste neste rascunho?' : `Descartar também os seus ${n} ajustes neste rascunho?`)) return;
-                decide(false);
-              }}
-              data-testid="discard"
-            >
+            <button className="btn lg" disabled={locked} onClick={() => decide(false)} data-testid="discard">
               Descartar
             </button>
-            <button className={`btn lg ${s.adjustMode ? 'on' : 'outline-accent'}`} onClick={() => s.setAdjustMode(!s.adjustMode)} title="Edições à mão vão para o rascunho">
-              {Icon.sliders} {s.adjustMode ? 'Ajustando…' : 'Ajustar na linha do tempo'}
-            </button>
+            {/* Mexer você mesmo: qualquer mudança na linha do tempo aceita o rascunho e vem por cima (Ctrl+Z desfaz). */}
+            <p
+              className="hint draft-edit-hint"
+              title="Apague, corte, mova ou mude o que quiser na linha do tempo. O rascunho entra no vídeo e a sua mudança vem por cima. Ctrl+Z desfaz."
+              data-testid="draft-edit-hint"
+            >
+              Ou edite você mesmo na linha do tempo: o rascunho entra junto.
+            </p>
             {/* Ou escrever o que quer diferente, sem achar a parte: a IA refaz o rascunho mudando só aquilo. */}
             <div className="draft-ask" data-testid="draft-ask">
               <textarea

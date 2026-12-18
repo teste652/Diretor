@@ -83,17 +83,11 @@ export interface ProposalStep {
   requested: Op[];
   /** Operações preparadas quando a etapa vira rascunho (macros expandidas, ids fixos). */
   ops: Op[];
-  /** Ajustes feitos à mão sobre o rascunho, antes de aceitar. */
-  manualOps: Op[];
-  /** Onde começa cada ajuste em manualOps (Ctrl+Z desfaz um ajuste por vez). */
-  manualMarks: number[];
-  /** Ajustes desfeitos que Ctrl+Y pode refazer. */
-  manualRedo: Op[][];
   status: StepStatus;
   error?: string;
   /**
    * Impressão digital dos vídeos da linha do tempo em que o Claude escreveu os tempos da etapa (o projeto com as
-   * etapas anteriores aplicadas). Se uma anterior for descartada ou ajustada à mão, os tempos dela não valem mais.
+   * etapas anteriores aplicadas). Se uma anterior for descartada ou a linha do tempo for editada à mão, os tempos dela não valem mais.
    */
   timeBase?: string;
 }
@@ -126,7 +120,10 @@ export interface Proposal {
   fingerprint: string;
   /** Aumenta a cada mudança visível (para o Claude esperar decisões). */
   version: number;
-  /** Revisão do projeto logo depois de aceitar uma etapa com ajustes seus: o Claude não os vê, então precisa ler o contexto de novo. */
+  /**
+   * Revisão do projeto logo depois de uma edição sua por cima de uma etapa aceita ao editar: o Claude não a vê, então
+   * precisa ler o contexto de novo.
+   */
   manualRevision?: number;
 }
 
@@ -206,9 +203,6 @@ function newStep(s: ProposeInput['steps'][number], timeBase?: string): ProposalS
     summary: typeof s.summary === 'string' ? s.summary : '',
     requested: s.ops,
     ops: [],
-    manualOps: [],
-    manualMarks: [],
-    manualRedo: [],
     status: 'waiting',
     timeBase,
   };
@@ -262,10 +256,6 @@ function timeBaseKey(p: Project): string {
   return hashString(runs.sort().join('|'));
 }
 
-/** Resposta ao Claude quando o rascunho aberto tem ajustes seus, que ele não vê. */
-const WAIT_FOR_DECISION =
-  'O usuário ajustou à mão o rascunho aberto, e você não vê esses ajustes. Não acrescente nem substitua etapas agora: espere ele aceitar ou descartar (get_proposal com waitSeconds) e leia get_context de novo antes de continuar.';
-
 /** Operações com um tempo da linha do tempo (e não de dentro de um clipe): cortar, dividir, pôr ou mover um clipe num tempo. */
 const usesTimelineTime = (ops: Op[]) =>
   ops.some(
@@ -284,11 +274,18 @@ const usesTimelineTime = (ops: Op[]) =>
   );
 
 /**
- * As ops do rascunho sem as das etiquetas. Um corte da IA (ou seu, dentro do rascunho) leva junto as etiquetas da régua
- * que existiam quando ele foi feito; as gravadas depois (ou tiradas, ou movidas) ficariam de fora, e uma que saiu do
- * projeto quebraria o rascunho inteiro. A view põe as etiquetas de agora no lugar (placeDraftTags).
+ * As ops do rascunho sem as das etiquetas. Um corte da IA leva junto as etiquetas da régua que existiam quando ele foi
+ * feito; as gravadas depois (ou tiradas, ou movidas) ficariam de fora, e uma que saiu do projeto quebraria o rascunho
+ * inteiro. A view põe as etiquetas de agora no lugar (placeDraftTags).
  */
-const draftOps = (step: ProposalStep): Op[] => [...step.ops, ...step.manualOps].filter((o) => !TAG_OPS.includes(o.op));
+const draftOps = (step: ProposalStep): Op[] => step.ops.filter((o) => !TAG_OPS.includes(o.op));
+
+/**
+ * Edições que não mexem na linha do tempo (importar mídia, faixas, nome do projeto, LUT, etiquetas): com um rascunho da
+ * IA aberto, vão para o projeto e o rascunho continua aberto por cima. Qualquer outra entra com o rascunho junto.
+ */
+const KEEPS_DRAFT: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'renameProject', 'addLut', ...TAG_OPS];
+const keepsDraft = (ops: Op[]) => ops.every((o) => KEEPS_DRAFT.includes(o.op));
 
 export class EditorSession {
   project: Project;
@@ -297,7 +294,6 @@ export class EditorSession {
   selection: Selection = { clipIds: [] };
   playhead = 0;
   proposals: Proposal[] = [];
-  adjustMode = false;
   filePath: string | null = null;
   dirty = false;
   activity: ActivityEntry[] = [];
@@ -312,6 +308,8 @@ export class EditorSession {
   hint: { text: string; at: number } | null = null;
   /** Os clipes que a última etapa aplicada direto pela IA mexeu (a linha do tempo pisca neles). */
   lastAiChange: { clipIds: string[]; at: number } | null = null;
+  /** A última etapa da IA que entrou no projeto porque você editou com ela aberta (a interface avisa o Claude de fora). */
+  editAccepted: { proposalId: string; title: string; label: string; edit: string; at: number } | null = null;
   /** Aumenta a cada mudança de estado (para a interface re-renderizar). */
   version = 0;
   /** Aumenta a cada projeto carregado (abrir ou novo): a interface limpa o que valia só no anterior. */
@@ -380,11 +378,6 @@ export class EditorSession {
     if (!p || p.status !== 'active') return undefined;
     const s = p.steps[p.current];
     return s?.status === 'draft' ? s : undefined;
-  }
-
-  /** Quantos ajustes seus estão na etapa em rascunho: só entram no projeto quando você aceita a etapa. */
-  get draftEdits(): number {
-    return this.activeStep?.manualMarks.length ?? 0;
   }
 
   /** Projeto visto na prévia e na linha do tempo: gravado + rascunho atual. */
@@ -484,7 +477,7 @@ export class EditorSession {
 
   private computeDraftInfo(step: ProposalStep, view: Project): DraftInfo {
     const out = emptyDraftInfo();
-    const all = [...step.ops, ...step.manualOps];
+    const all = step.ops;
     for (const id of touchedClipIds(all)) out.clipIds.add(id);
     const inView = new Map(view.clips.map((c) => [c.id, c]));
     const inProject = new Set(this.project.clips.map((c) => c.id));
@@ -545,68 +538,41 @@ export class EditorSession {
 
   // ---------- edição ----------
   /**
-   * Ponto de entrada das edições manuais. Enquanto há uma etapa em rascunho,
-   * mexer num clipe que o rascunho mexe, ou em qualquer coisa com o modo
-   * "ajustar" ligado, vira ajuste do rascunho: você está editando o que vê na
-   * prévia. Com um rascunho que corta, um corte que divide ou empurra os pedaços
-   * dele também é ajuste; com um rascunho que não corta, só o que muda os
-   * próprios clipes dele. O resto é gravado no projeto (e desatualiza o
-   * rascunho). `confirmDrop` pergunta antes disso quando a etapa tem ajustes
-   * seus, que se perdem com o rascunho desatualizado: sem ela, não pergunta.
+   * Ponto de entrada das edições manuais. Com uma etapa da IA em rascunho, você edita o que vê na prévia e na linha do
+   * tempo: a etapa entra no projeto (como o Aceitar) e a sua mudança vem por cima, como uma edição comum (Ctrl+Z desfaz a
+   * sua e, depois, a da IA); as próximas etapas da proposta seguem como rascunho. O que não mexe na linha do tempo
+   * (importar mídia, faixas, etiquetas...) vai para o projeto e o rascunho continua aberto por cima.
    */
-  dispatch(ops: Op[], label?: string, confirmDrop?: () => boolean): { ok: true; target: 'draft' | 'project' } | { ok: false; message: string } {
-    // Nada a fazer (ex.: botão de áudio sem vídeos): sem histórico vazio e sem desatualizar o rascunho.
-    if (Array.isArray(ops) && ops.length === 0) return { ok: true, target: this.activeStep ? 'draft' : 'project' };
+  dispatch(ops: Op[], label?: string): { ok: true } | { ok: false; message: string } {
+    // Nada a fazer (ex.: botão de áudio sem vídeos): sem histórico vazio e sem mexer no rascunho.
+    if (Array.isArray(ops) && ops.length === 0) return { ok: true };
+    const name = label ?? (ops.length === 1 ? describeOp(ops[0]) : 'Edição');
     try {
-      // As ops aplicadas sobre a view uma vez só: para decidir a rota e para virar o ajuste do rascunho.
-      let onView: Op[] | undefined;
-      const applyOnView = () => (onView ??= applyOps(this.view, ops).applied);
-      if (this.shouldRouteToDraft(ops, applyOnView)) {
-        const p = this.openProposal!;
-        const step = this.activeStep!;
-        const applied = applyOnView();
-        step.manualMarks.push(step.manualOps.length);
-        step.manualOps.push(...applied);
-        step.manualRedo = [];
-        p.version++;
-        this.viewCache = null;
-        this.emit();
-        return { ok: true, target: 'draft' };
+      const p = this.openProposal;
+      const step = this.activeStep;
+      if (p && step && !keepsDraft(ops)) {
+        // Confere a edição no que você vê antes de aceitar: uma edição recusada não aceita nada.
+        applyOps(this.view, ops);
+        if (this.commitStep(p, step, 'edit')) {
+          this.commit(ops, name, 'user', {}, p.id);
+          // O Claude não viu esta edição: antes de propor ou acrescentar etapas, ele lê o contexto de novo.
+          p.manualRevision = this.project.revision;
+          this.editAccepted = { proposalId: p.id, title: p.title, label: step.label, edit: name, at: Date.now() };
+          this.advance(p);
+          return { ok: true };
+        }
+        // A etapa não se aplica mais (ficou desatualizada): a edição vai para o projeto como ele está.
       }
-      // Vai para o projeto e o rascunho fica desatualizado: os seus ajustes nele se perderiam sem aviso. As etiquetas
-      // não mexem em clipe nenhum: o rascunho continua valendo.
-      if (this.draftEdits && confirmDrop && !isTagOnly(ops) && !confirmDrop()) return { ok: false, message: '' };
-      this.commit(ops, label ?? (ops.length === 1 ? describeOp(ops[0]) : 'Edição'), 'user');
-      return { ok: true, target: 'project' };
+      this.commit(ops, name, 'user');
+      return { ok: true };
     } catch (e) {
       // Para a interface, só o texto de cada erro, sem o "#0 removeRanges:" que a IA recebe.
       return { ok: false, message: e instanceof OpValidationError ? e.errors.map((x) => x.message).join(' ') : e instanceof Error ? e.message : String(e) };
     }
   }
 
-  private shouldRouteToDraft(ops: Op[], applyOnView: () => Op[]): boolean {
-    const step = this.activeStep;
-    if (!step) return false;
-    // Importar mídia, faixas, nome e formato do projeto são do usuário: nunca entram na etapa do Claude.
-    if (ops.some((o) => USER_ONLY_OPS.includes(o.op) || o.op === 'renameProject' || o.op === 'setCanvas' || o.op === 'setFormat')) return false;
-    if (this.adjustMode) return true;
-    const d = this.draftInfo;
-    // Os clipes que a edição muda de fato no que você vê: um corte não tem clipId, mas divide e
-    // empurra pedaços do rascunho. Se as ops não se aplicam à view de um rascunho que não corta,
-    // vale o clipId de cada uma.
-    try {
-      const applied = applyOnView();
-      // Sem corte no rascunho, a view e o projeto têm os mesmos tempos: o que a sua edição só empurra (shiftClips) não é mexer no clipe do rascunho.
-      const reached = d.ripple ? applied : applied.filter((o) => o.op !== 'shiftClips');
-      return touchedClipIds(reached).some((id) => d.clipIds.has(id));
-    } catch (e) {
-      // Com corte no rascunho, os tempos são os da view: o erro na view é o erro da edição.
-      if (d.ripple) throw e;
-      return ops.some((o) => 'clipId' in o && typeof o.clipId === 'string' && d.clipIds.has(o.clipId));
-    }
-  }
-
-  private commit(ops: Op[], label: string, source: Source, meta: { proposalId?: string; stepId?: string; aiStep?: { title: string; label: string } } = {}): void {
+  /** `keepOpen`: a proposta que segue (a etapa dela acabou de entrar e a próxima ainda vai abrir): não fica desatualizada. */
+  private commit(ops: Op[], label: string, source: Source, meta: { proposalId?: string; stepId?: string; aiStep?: { title: string; label: string } } = {}, keepOpen?: string): void {
     const before = this.project;
     const { project } = applyOps(before, ops);
     project.revision = before.revision + 1;
@@ -622,7 +588,7 @@ export class EditorSession {
     this.viewCache = null;
     this.selection = this.cleanSelection(this.selection);
     if (tagOnly) this.keepDraftFresh(before.revision);
-    this.checkStale(meta.proposalId);
+    this.checkStale(meta.proposalId ?? keepOpen);
     this.emit();
   }
 
@@ -645,41 +611,12 @@ export class EditorSession {
     return true;
   }
 
-  /** Com um rascunho aberto, desfazer/refazer mexe só nos ajustes do rascunho. */
   get canUndo(): boolean {
-    const step = this.activeStep;
-    return step ? step.manualMarks.length > 0 : this.past.length > 0;
+    return this.past.length > 0;
   }
 
   get canRedo(): boolean {
-    const step = this.activeStep;
-    return step ? step.manualRedo.length > 0 : this.future.length > 0;
-  }
-
-  private draftHistoryMove(dir: 'undo' | 'redo'): boolean {
-    const p = this.openProposal!;
-    const step = this.activeStep!;
-    if (dir === 'undo') {
-      const from = step.manualMarks.pop();
-      if (from === undefined) {
-        this.setHint('O rascunho do Claude está aberto: Ctrl+Z desfaz só os seus ajustes nele. Aceite ou descarte o rascunho para desfazer o projeto.');
-        return false;
-      }
-      step.manualRedo.push(step.manualOps.splice(from));
-    } else {
-      const batch = step.manualRedo.pop();
-      if (!batch) {
-        this.setHint('Nada para refazer no rascunho.');
-        return false;
-      }
-      step.manualMarks.push(step.manualOps.length);
-      step.manualOps.push(...batch);
-    }
-    p.version++;
-    this.viewCache = null;
-    this.selection = this.cleanSelection(this.selection);
-    this.log('info', dir === 'undo' ? 'Ajuste do rascunho desfeito' : 'Ajuste do rascunho refeito');
-    return true;
+    return this.future.length > 0;
   }
 
   setHint(text: string): void {
@@ -687,8 +624,8 @@ export class EditorSession {
     this.emit();
   }
 
+  /** Com um rascunho da IA aberto, desfaz o projeto embaixo dele: o rascunho continua por cima se ainda couber (ver rebaseDraft). */
   undo(): boolean {
-    if (this.activeStep) return this.draftHistoryMove('undo');
     const e = this.past.pop();
     if (!e) return false;
     const from = this.project.revision;
@@ -700,7 +637,6 @@ export class EditorSession {
   }
 
   redo(): boolean {
-    if (this.activeStep) return this.draftHistoryMove('redo');
     const e = this.future.pop();
     if (!e) return false;
     const from = this.project.revision;
@@ -728,44 +664,51 @@ export class EditorSession {
     return { clipIds, keyframe };
   }
 
-  /** Marca como desatualizada a proposta cujo rascunho foi feito sobre outra revisão. */
+  /** O projeto mudou embaixo do rascunho aberto: ele continua por cima se ainda couber; senão, fica desatualizado. */
   private checkStale(exceptProposalId?: string): void {
     const p = this.openProposal;
     if (!p || p.status !== 'active' || p.id === exceptProposalId) return;
-    if (p.expectedRevision !== this.project.revision) {
+    if (p.expectedRevision !== this.project.revision && !this.rebaseDraft(p)) {
       this.markStale(p, `O projeto mudou (revisão ${p.expectedRevision} → ${this.project.revision}).`);
     }
+  }
+
+  /**
+   * Põe a etapa em rascunho por cima do projeto de agora (mudou embaixo dela: mídia importada, faixa travada, Ctrl+Z).
+   * Só se ela ainda se aplica e, quando tem tempos da linha do tempo (cortar, dividir, pôr num tempo), se a linha do
+   * tempo é a mesma em que a IA os escreveu: o mesmo segundo pode já ser outro trecho do vídeo.
+   */
+  private rebaseDraft(p: Proposal): boolean {
+    const s = p.steps[p.current];
+    if (!s || s.status !== 'draft') return false;
+    if (s.timeBase !== undefined && usesTimelineTime(s.requested) && timeBaseKey(this.project) !== s.timeBase) return false;
+    try {
+      applyOps(this.project, draftOps(s));
+    } catch {
+      return false;
+    }
+    p.expectedRevision = this.project.revision;
+    p.version++;
+    this.viewCache = null;
+    return true;
   }
 
   private markStale(p: Proposal, reason: string): void {
     p.status = 'stale';
     p.staleReason = reason;
     p.version++;
-    this.adjustMode = false;
     this.viewCache = null;
     this.log('proposal', `Rascunho desatualizado: ${reason}`);
   }
 
+  /** Escolher clipes não mexe no projeto: o rascunho aberto continua valendo. */
   setSelection(sel: Selection): void {
-    const next = this.cleanSelection(sel);
-    const p = this.openProposal;
-    if (p && p.status === 'active') {
-      const allowed = new Set([...p.targets, ...p.selection, ...this.draftInfo.createdClipIds]);
-      const changed = next.clipIds.some((id) => !allowed.has(id));
-      // Com ajustes seus no rascunho, clicar em outro clipe não joga esses ajustes fora.
-      if (changed && !this.draftEdits) this.markStale(p, 'A seleção mudou.');
-    }
-    this.selection = next;
+    this.selection = this.cleanSelection(sel);
     this.emit();
   }
 
   setPlayhead(t: number): void {
     this.playhead = Math.max(0, t);
-    this.emit();
-  }
-
-  setAdjustMode(on: boolean): void {
-    this.adjustMode = on && !!this.activeStep;
     this.emit();
   }
 
@@ -826,7 +769,6 @@ export class EditorSession {
       for (const s of p.steps) if (s.status === 'draft' || s.status === 'waiting') s.status = 'discarded';
       p.version++;
     }
-    this.adjustMode = false;
     this.filePath = filePath;
     this.dirty = false;
     this.viewCache = null;
@@ -866,7 +808,7 @@ export class EditorSession {
     const closed = own
       .filter((p) => p.status !== 'active' && p.status !== 'stale')
       .slice(-KEEP_CLOSED)
-      .map((p) => ({ ...p, steps: p.steps.map((st) => ({ ...st, requested: [], ops: [], manualRedo: [] })) }));
+      .map((p) => ({ ...p, steps: p.steps.map((st) => ({ ...st, requested: [], ops: [] })) }));
     return { revision: this.project.revision, disk: this.diskRevision, dirty: this.dirty, proposals: structuredClone([...closed, ...open]) };
   }
 
@@ -884,6 +826,13 @@ export class EditorSession {
       if (!raw || typeof raw.id !== 'string' || !Array.isArray(raw.steps) || this.proposals.some((p) => p.id === raw.id)) continue;
       const p = structuredClone(raw);
       p.version = (p.version ?? 0) + 1;
+      // Guardada por uma versão antiga, com ajustes à mão separados dentro do rascunho: eles passam a fazer parte dele.
+      for (const st of p.steps as (ProposalStep & { manualOps?: Op[]; manualMarks?: unknown; manualRedo?: unknown })[]) {
+        if (Array.isArray(st.manualOps) && st.manualOps.length) st.ops = [...(st.ops ?? []), ...st.manualOps];
+        delete st.manualOps;
+        delete st.manualMarks;
+        delete st.manualRedo;
+      }
       if (p.status === 'active' || p.status === 'stale') {
         // Uma proposta aberta só por vez: a que já está na tela fica.
         if (this.openProposal) continue;
@@ -962,12 +911,11 @@ export class EditorSession {
       };
     }
     const open = this.openProposal;
-    // Com ajustes seus no rascunho aberto, nem replaces vale: o Claude espera você aceitar ou descartar.
-    if (open && open.status === 'active' && (open.id !== input.replaces || this.draftEdits > 0)) {
+    if (open && open.status === 'active' && open.id !== input.replaces) {
       return {
         ok: false,
         code: 'proposal_pending',
-        message: this.draftEdits > 0 ? WAIT_FOR_DECISION : `Há uma proposta aguardando decisão (${open.id}). Espere a decisão ou use replaces.`,
+        message: `Há uma proposta aguardando decisão (${open.id}). Espere a decisão ou use replaces.`,
         details: { proposalId: open.id },
       };
     }
@@ -1051,12 +999,12 @@ export class EditorSession {
             : 'Esta proposta foi substituída por uma mais nova; continue por ela.';
       return { ok: false, code: 'proposal_closed', message, details: { status: p.status, redoRequested: p.redoRequested } };
     }
-    // Uma etapa aceita com ajustes seus mudou o projeto de um jeito que o Claude não viu.
+    // Uma edição sua por cima de uma etapa aceita ao editar mudou o projeto de um jeito que o Claude não viu.
     if (p.manualRevision !== undefined && baseRevision < p.manualRevision) {
       return {
         ok: false,
         code: 'stale_revision',
-        message: `O usuário aceitou um rascunho com ajustes feitos à mão: leia get_context de novo (revisão ${this.project.revision}) antes de acrescentar etapas.`,
+        message: `O usuário editou à mão por cima do rascunho (que entrou no projeto): leia get_context de novo (revisão ${this.project.revision}) antes de acrescentar etapas.`,
         details: { revision: this.project.revision },
       };
     }
@@ -1081,10 +1029,6 @@ export class EditorSession {
             : `Há uma proposta desatualizada aberta (${open.id}). Espere o usuário decidir (get_proposal com waitSeconds).`,
         details: { proposalId: open.id, status: open.status },
       };
-    }
-    // Os seus ajustes no rascunho aberto mudam os tempos que o Claude calculou: ele espera a sua decisão.
-    if (p.status === 'active' && open?.id === p.id && this.draftEdits > 0) {
-      return { ok: false, code: 'proposal_pending', message: WAIT_FOR_DECISION, details: { proposalId: p.id } };
     }
     // Base da simulação: projeto + rascunho atual + etapas ainda na fila.
     let project = this.view;
@@ -1125,15 +1069,14 @@ export class EditorSession {
 
   /** Prepara a próxima etapa pendente como rascunho. */
   private advance(p: Proposal): void {
-    this.adjustMode = false;
     for (let i = p.current + 1; i < p.steps.length; i++) {
       const s = p.steps[i];
       if (s.status !== 'waiting') continue;
       p.current = i;
       // Os tempos da linha do tempo desta etapa (cortes, divisões, o início de um clipe) eram da linha que as anteriores
-      // deixariam: uma anterior descartada ou ajustada à mão muda essa linha, e o mesmo segundo já é outro trecho do vídeo.
+      // deixariam: uma anterior descartada ou uma edição sua muda essa linha, e o mesmo segundo já é outro trecho do vídeo.
       if (s.timeBase !== undefined && usesTimelineTime(s.requested) && timeBaseKey(this.project) !== s.timeBase) {
-        this.markStale(p, `Uma etapa anterior foi descartada ou ajustada à mão, e os tempos da etapa "${s.label}" eram da linha do tempo de antes. Peça para refazer com o contexto atual.`);
+        this.markStale(p, `Uma etapa anterior foi descartada ou você editou a linha do tempo, e os tempos da etapa "${s.label}" eram da linha do tempo de antes. Peça para refazer com o contexto atual.`);
         this.emit();
         return;
       }
@@ -1170,6 +1113,16 @@ export class EditorSession {
     if (!p || p.status !== 'active') return false;
     const s = p.steps[p.current];
     if (!s || s.status !== 'draft') return false;
+    if (!this.commitStep(p, s, auto ? 'auto' : 'user')) return false;
+    this.advance(p);
+    return true;
+  }
+
+  /**
+   * Grava a etapa em rascunho no projeto (sem abrir a próxima): pelo Aceitar (`user`), pelo "aplicar direto" (`auto`)
+   * ou porque você editou com ela aberta (`edit`). Se ela não se aplica mais, a proposta fica desatualizada.
+   */
+  private commitStep(p: Proposal, s: ProposalStep, how: 'user' | 'auto' | 'edit'): boolean {
     try {
       // As etiquetas da régua vão para onde a view mostrou (o mesmo quadro de antes do corte).
       const placed = new Map((this.view.tags ?? []).map((t) => [t.id, t.at]));
@@ -1184,11 +1137,9 @@ export class EditorSession {
     }
     s.status = 'accepted';
     p.expectedRevision = this.project.revision;
-    if (s.manualOps.length) p.manualRevision = this.project.revision;
     p.version++;
-    if (auto) this.lastAiChange = { clipIds: touchedClipIds(s.ops), at: Date.now() };
-    this.log('decision', auto ? `Aplicado: ${s.label} (Ctrl+Z desfaz)` : `Aceito: ${s.label}${s.manualOps.length ? ' (com ajustes manuais)' : ''}`);
-    this.advance(p);
+    if (how === 'auto') this.lastAiChange = { clipIds: touchedClipIds(s.ops), at: Date.now() };
+    this.log('decision', how === 'auto' ? `Aplicado: ${s.label} (Ctrl+Z desfaz)` : how === 'edit' ? `Aceito ao editar: ${s.label}` : `Aceito: ${s.label}`);
     return true;
   }
 
@@ -1226,7 +1177,6 @@ export class EditorSession {
     p.status = 'cancelled';
     for (const s of p.steps) if (s.status === 'draft' || s.status === 'waiting') s.status = 'discarded';
     p.version++;
-    this.adjustMode = false;
     this.viewCache = null;
     this.log('proposal', `Proposta cancelada: ${p.title}`);
     return true;

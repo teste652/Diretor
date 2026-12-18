@@ -442,9 +442,6 @@ export async function addToProject(id: string): Promise<void> {
   const it = state.items.find((x) => x.id === id);
   if (!it?.path || it.mode !== 'video') return;
   if (session.project.media.some((m) => m.path === it.path)) return patchItem(id, { added: true, adding: false, addNote: null });
-  // Com um rascunho do Claude ajustado à mão, mexer no projeto perguntaria se pode descartar os ajustes:
-  // isso não aparece do nada no fim de um download. A pessoa põe no projeto quando quiser.
-  if (session.draftEdits > 0) return patchItem(id, { adding: false, addNote: 'Há um rascunho do Claude com ajustes seus: aceite ou descarte e use "Pôr no projeto".' });
   patchItem(id, { adding: true });
   const ok = await importPaths([it.path], { timeline: 'ifEmpty' });
   patchItem(id, ok ? { added: true, adding: false, addNote: null } : { adding: false, addNote: 'Não consegui pôr no projeto. Tente "Pôr no projeto" de novo.' });
