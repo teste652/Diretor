@@ -3,10 +3,10 @@
 
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
 import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx';
-import { evalProp, isSparseFor, PROPS, sortedKeyframes } from './properties';
+import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
-import { type ClipMask, type ClipMatte, isMaskKind, normalizeMask, normalizeMatte } from './mask';
+import { type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, normalizeMask, normalizeMatte } from './mask';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { normalizeSpeed } from './speed';
 import { normalizeTextFx, type TextFx } from './textFx';
@@ -82,7 +82,17 @@ export interface Keyframe {
   curve?: Curve;
   /** Agrupa pontos de uma mesma animação (ex.: "entrada", "saida"). */
   group?: string;
+  /**
+   * Só na forma de uma máscara por pontos (props maskPath, mask2Path...): os pontos da forma neste instante, [x, y]
+   * em % da caixa da máscara a partir do meio dela, na ordem do contorno. Entre dois pontos de animação, cada ponto
+   * da forma anda em linha reta, com a suavização do ponto da esquerda. `v` guarda só uma marca da forma (formas
+   * iguais, marcas iguais), para as contas genéricas de keyframes saberem quando a forma muda.
+   */
+  pts?: ShapePts;
 }
+
+/** Os pontos de uma forma: [x, y] de cada um, na ordem do contorno. */
+export type ShapePts = [number, number][];
 
 /** Propriedade animável: valor fixo ou pontos de animação. */
 export interface AnimProp {
@@ -945,6 +955,8 @@ export function parseProject(json: unknown): Project {
   // Seguir só vale para uma camada 3D (ou câmera) que existe, sem voltas: o resto solta.
   dropBrokenParents(project);
   dropBrokenMattes(project);
+  // A forma animada da máscara por pontos que não confere com a máscara (outro número de pontos) sai.
+  for (const c of project.clips) if (isMaskKind(c.kind)) dropBrokenShapes(c);
   return project;
 }
 
@@ -1021,6 +1033,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
             v: k.v,
             ...(k.ease === 'custom' ? (isCurve(k.curve) ? { ease: 'custom' as const, curve: [...k.curve] as Curve } : { ease: 'easeInOut' as const }) : { ease: EASINGS.includes(k.ease) ? k.ease : 'linear' }),
             ...(typeof k.group === 'string' && k.group ? { group: k.group } : {}),
+            ...(isShapeProp(name) ? readPts(k.pts) : {}),
           }))
       : [];
     // Projeto de antes do motor de áudio: o volume era um número de 0 a 1 no clipe.

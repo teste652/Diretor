@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fontsReady, onFontsLoaded } from './fonts';
-import { type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, findClip, in3D, projectDuration } from '../core/model';
+import { type AnimProp, type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, findClip, in3D, projectDuration } from '../core/model';
 import type { Op } from '../core/operations';
 import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
 import { evalClipProp, flatTurn } from '../core/properties';
@@ -44,7 +44,7 @@ export const previewPool: { current: VideoPool | null } = { current: null };
  * Máscara, tamanho ou giro sendo arrastados na prévia (ou a barrinha do Tamanho nas Propriedades, em liveProps): os
  * números novos valem na imagem até soltar (aí viram uma edição só).
  */
-let liveEdit: { clipId: string; values?: Partial<Record<string, number>>; mask?: ClipMask } | null = null;
+let liveEdit: { clipId: string; values?: Partial<Record<string, number>>; mask?: ClipMask; props?: Record<string, AnimProp> } | null = null;
 function withLiveEdit(p: Project): Project {
   const live: typeof liveEdit = liveEdit ?? liveProps.get();
   if (!live) return p;
@@ -54,6 +54,8 @@ function withLiveEdit(p: Project): Project {
       if (c.id !== live.clipId) return c;
       const props = { ...c.props };
       for (const [k, v] of Object.entries(live.values ?? {})) if (v !== undefined) props[k] = { value: v, keyframes: [] };
+      // A forma animada da máscara por pontos sendo arrastada: o ponto de animação da agulha com os pontos novos.
+      Object.assign(props, live.props ?? {});
       return { ...c, props, ...(live.mask ? { mask: live.mask } : {}) } as Clip;
     }),
   };

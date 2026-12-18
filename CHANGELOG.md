@@ -4,6 +4,13 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Máscara por pontos que se mexe ponto por ponto (para recortar uma pessoa, como no After Effects).** Na máscara por pontos, a linha nova **Animar a forma** tem o ◆:
+  - Ponha o ◆ (a forma de agora vira o 1º keyframe), ande com a agulha e **arraste os pontos na prévia**: cada lugar onde você mexe vira um keyframe da forma sozinho. Entre um keyframe e outro, cada ponto anda até o lugar dele no próximo, então a máscara vai seguindo o contorno (a cabeça, o cabelo, o corpo).
+  - **Shift+clique** escolhe vários pontos, que andam juntos. Com a forma animada, arrastar dentro da máscara leva a forma inteira (naquele instante).
+  - A forma do keyframe de antes (rosa) e a do de depois (verde) aparecem apagadinhas na prévia, para acompanhar o movimento.
+  - Ponto novo (dois cliques na linha) e ponto apagado (botão direito) entram e saem em todos os keyframes. Curva ou canto (dois cliques no ponto) vale em todos.
+  - Os keyframes da forma aparecem na linha do tempo e no Alt+K (dá para arrastar, copiar e colar), e as setinhas ◀ ▶ pulam entre eles. Entre os keyframes a forma anda em ritmo constante (sem parar em cada um); a curva de cada trecho dá para mudar no Alt+K.
+  - Igual na prévia, tocando e no vídeo exportado. Num vídeo com zoom ou movimento, os pontos andam junto com o vídeo. A IA também sabe fazer (setMaskShape).
 - **Esticar ou encolher um clipe pela ponta também dá a travadinha.** Antes, só o clipe arrastado inteiro travava; puxando a ponta (as alças das bordas) ela passava direto. Agora:
   - **Na agulha:** esticando (ou encolhendo) um vídeo, texto, legenda, imagem ou som pela ponta, quando ela chega perto da agulha (uns 12 px), trava ali e a agulha acende. Continue puxando e, passando uns 12 px do outro lado, ela solta e segue o mouse.
   - **Na ponta de outro clipe:** chegando no começo ou no fim de outro clipe da mesma faixa (inclusive o vídeo de cima ou de baixo), trava encostada certinho, com a linha amarela onde travou. As pontas das outras faixas (música, legendas...) puxam de leve (8 px). Segurando **Alt**, nada gruda.

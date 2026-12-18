@@ -22,13 +22,15 @@ import {
   maskCount,
   maskCoverage,
   maskItems,
+  maskPathProp,
   maskPropsOf,
   MATTE_MODE_LABEL,
   MATTE_MODES,
   MAX_MASKS,
 } from '../core/mask';
 import { type Op, planeAspect } from '../core/operations';
-import { propDef } from '../core/properties';
+import { clipLocalTime, keyframeAt, propDef } from '../core/properties';
+import { KeyframeNav } from './KeyframeNav';
 import { AnimationGallery } from './AnimationGallery';
 import { PropRow } from './Inspector';
 import { maskDraw, maskEdit, playback, session, useMaskDraw, useMaskEdit, useMaskIndex } from './store';
@@ -100,6 +102,41 @@ function TemplateTile({ tpl, aspect, onPick }: { tpl: MaskTemplate; aspect: numb
 }
 
 const SHAPE_LABEL: Record<MaskShape, string> = { rect: 'Retângulo', ellipse: 'Círculo', path: 'Pontos' };
+
+/**
+ * O ◆ da forma da máscara por pontos: liga a animação da forma (a forma de agora vira o 1º keyframe). Com ela ligada,
+ * arrastar pontos na prévia grava a forma no instante da agulha, e a forma anda de um keyframe ao outro.
+ */
+function ShapeKeyRow({ clip: c, index, time: t }: { clip: Clip; index: number; time: number }) {
+  const prop = maskPathProp(index);
+  const ap = c.props[prop];
+  const local = clipLocalTime(c, t);
+  const here = keyframeAt(ap, local);
+  const n = ap?.keyframes.length ?? 0;
+  return (
+    <div className="prop-row" data-testid="mask-shape-row">
+      <label title="Anima a forma ponto por ponto: ponha o ◆ aqui, ande com a agulha e arraste os pontos na prévia (cada lugar vira um keyframe)">Animar a forma</label>
+      <span className="hint" data-testid="mask-shape-count">
+        {n ? `${n} keyframe${n > 1 ? 's' : ''}` : 'parada'}
+      </span>
+      <KeyframeNav clip={c} props={[prop]} time={t} label="Forma dos pontos" testId="mask-shape-kf">
+        <button
+          className={`kf-btn ${here ? 'has' : n ? 'animated' : ''}`}
+          title={here ? 'Tirar o keyframe da forma neste tempo' : 'Keyframe da forma neste tempo (a forma de agora)'}
+          data-testid="mask-shape-kf"
+          onClick={() =>
+            run(
+              [here ? { op: 'removeKeyframe', clipId: c.id, prop, keyframeId: here.id } : { op: 'setKeyframe', clipId: c.id, prop, t: local, v: 0 }],
+              here ? 'Tirar keyframe da forma' : 'Keyframe da forma',
+            )
+          }
+        >
+          <span className="dia" />
+        </button>
+      </KeyframeNav>
+    </div>
+  );
+}
 const KEY_LABEL: Record<MaskKey, string> = { X: 'Posição X', Y: 'Posição Y', W: 'Largura', H: 'Altura', Radius: 'Cantos', Feather: 'Borda suave' };
 
 /** Começa a desenhar a máscara `index` por pontos na prévia (a agulha precisa estar em cima do clipe). */
@@ -262,6 +299,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
                   </div>
                 </div>
               )}
+              {it.shape === 'path' && <ShapeKeyRow clip={c} index={sel} time={t} />}
               {maskPropsOf(sel)
                 .filter((name, j) => MASK_KEYS[j] !== 'Radius' || it.shape !== 'ellipse')
                 .map((name, j) => {
@@ -286,7 +324,9 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
               </div>
               {editing && it.shape === 'path' && (
                 <p className="hint" data-testid="mask-points-hint">
-                  Arraste os pontos na prévia. Dois cliques num ponto: curva ou canto. Botão direito: apaga. Dois cliques na linha: ponto novo.
+                  {c.props[maskPathProp(sel)]?.keyframes.length
+                    ? 'Ande com a agulha e arraste os pontos: vira keyframe da forma.'
+                    : 'Arraste os pontos na prévia. Shift+clique escolhe vários.'}
                 </p>
               )}
             </>

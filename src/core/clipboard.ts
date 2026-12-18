@@ -109,7 +109,7 @@ export function withEffects(target: Clip, source: Clip): Clip {
 }
 
 /** O que um ponto de animação copiado leva: o valor e a curva de cada propriedade naquele instante. */
-export type KeyframeCopy = Record<string, Pick<Keyframe, 'v' | 'ease' | 'curve' | 'group'>>;
+export type KeyframeCopy = Record<string, Pick<Keyframe, 'v' | 'ease' | 'curve' | 'group' | 'pts'>>;
 
 /** Os pontos do clipe `c` no instante `t` (relativo ao clipe), um por propriedade; os do rastreio ficam de fora. */
 export function keyframesAt(c: Clip, t: number): KeyframeCopy {
@@ -122,6 +122,7 @@ export function keyframesAt(c: Clip, t: number): KeyframeCopy {
         ease: k.ease,
         ...(k.curve ? { curve: [...k.curve] as Keyframe['curve'] } : {}),
         ...(k.group ? { group: k.group } : {}),
+        ...(k.pts ? { pts: k.pts.map(([x, y]) => [x, y] as [number, number]) } : {}),
       };
   }
   return out;

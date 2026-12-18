@@ -137,6 +137,7 @@ import {
   matteSources,
   MATTE_MODES,
   type MatteMode,
+  MASK_POINT_LIMIT,
   MAX_MASK_POINTS,
   MAX_MASKS,
   MIN_MASK_POINTS,
@@ -144,12 +145,22 @@ import {
   normalizeMatte,
   pointsForShape,
   readMaskPoint,
+  dropBrokenShapes,
+  insertPt,
+  maskPathIndex,
+  maskPathProp,
+  pathPointsAt,
+  ptsOf,
+  shapeKeysWithout,
+  shapeKeysWithPoint,
+  sideFraction,
+  withPts,
 } from './mask';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { type ClipSoundFx, isSoundFxPreset, mergeSoundFx, normalizeSoundFx, SOUND_FX_IDS, soundFxErrors, soundFxName, soundFxPreset } from './audio/soundFx';
 import { type FollowTarget, followOps, trackStore } from './tracking';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, retimeKeyframes, sameGroup } from './keyframes';
-import { defaultProps, evalProp, isSpaceProp, keyframeGroups, propDef, sortedKeyframes } from './properties';
+import { defaultProps, evalProp, evalShape, isShapeProp, isSpaceProp, keyframeAt, keyframeGroups, propDef, readShapePts, shapeMark, sortedKeyframes } from './properties';
 import { OVERLAP_SEAMS_MAX, OVERLAP_TAIL_MAX, type OverlapSeam, overlapSeamOps } from './overlapSeams';
 import { MAX_RANGES, type RippleOptions, type TimeRange, planInsert, planRemoveRanges, speedRipple, trimRipple } from './ripple';
 import {
@@ -485,6 +496,12 @@ export type Op =
       group?: string;
       /** Se existir, edita esse ponto; senão cria um ponto com esse id. */
       keyframeId?: string;
+      /**
+       * Só na forma da máscara por pontos (maskPath, mask2Path...): os pontos da forma neste instante ([x, y] em % da
+       * caixa, tantos quantos a máscara tem). Sem eles, um ponto novo guarda a forma de agora e um que já existe fica
+       * com a dele. `v` não vale nessas propriedades.
+       */
+      pts?: ([number, number] | { x: number; y: number })[];
     }
   | { op: 'removeKeyframe'; clipId: string; prop: string; keyframeId: string }
   | { op: 'clearKeyframes'; clipId: string; prop?: string; group?: string }
@@ -562,6 +579,30 @@ export type Op =
       set?: Partial<Record<MaskProp, number>>;
       remove?: boolean;
     }
+  /**
+   * Macro da forma animada da máscara por pontos (rotoscopia): a forma da máscara `index` no instante `t` (segundos do
+   * clipe) vira um ponto de animação (o que já está ali é trocado). Entre dois pontos, cada ponto da forma anda em linha
+   * reta com a suavização `ease` (do ponto da esquerda). Os pontos são os mesmos da máscara, na mesma ordem e
+   * quantidade; [x, y, true] muda o ponto para curva (em todos os instantes). Sem máscara por pontos ainda, ela é
+   * posta com estes pontos.
+   */
+  | {
+      op: 'setMaskShape';
+      clipId: string;
+      index?: number;
+      t: number;
+      points: (MaskPoint | [number, number] | [number, number, boolean])[];
+      ease?: Easing;
+      curve?: Curve;
+    }
+  /**
+   * Ponto novo na máscara por pontos, depois do ponto `after` (no lado que vai dele ao seguinte), em (x, y) da forma
+   * no instante `t` (segundos do clipe; sem, 0). Na forma animada, entra em todos os pontos de animação, na mesma
+   * fração daquele lado (no de `t`, exatamente em x, y).
+   */
+  | { op: 'addMaskPoint'; clipId: string; index?: number; after: number; x: number; y: number; t?: number; smooth?: boolean }
+  /** Tira o ponto `point` da máscara por pontos (e de todos os pontos de animação da forma). Ficam pelo menos 3. */
+  | { op: 'removeMaskPoint'; clipId: string; index?: number; point: number }
   /**
    * Macro do recorte por outra camada (track matte): `source` vira o molde do clipe (e some da imagem). `mode` alpha
    * (onde a outra tem imagem) ou luma (onde ela é clara); `invert` mostra o contrário; `remove` tira.
@@ -726,7 +767,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   removeClip: ['clipId'],
   removeMedia: ['mediaId'],
   setProperty: ['clipId', 'prop', 'value'],
-  setKeyframe: ['clipId', 'prop', 't', 'v', 'ease', 'curve', 'group', 'keyframeId'],
+  setKeyframe: ['clipId', 'prop', 't', 'v', 'ease', 'curve', 'group', 'keyframeId', 'pts'],
   removeKeyframe: ['clipId', 'prop', 'keyframeId'],
   clearKeyframes: ['clipId', 'prop', 'group'],
   retimeGroup: ['clipId', 'group', 'start', 'duration'],
@@ -747,6 +788,9 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addLut: ['lut'],
   setTransition: ['clipId', 'at', 'type', 'duration', 'direction'],
   setMask: ['clipId', 'index', 'shape', 'invert', 'mode', 'points', 'template', 'set', 'remove'],
+  setMaskShape: ['clipId', 'index', 't', 'points', 'ease', 'curve'],
+  addMaskPoint: ['clipId', 'index', 'after', 'x', 'y', 't', 'smooth'],
+  removeMaskPoint: ['clipId', 'index', 'point'],
   setMatte: ['clipId', 'source', 'mode', 'invert', 'remove'],
   followTrack: ['trackId', 'clipId', 'target'],
   freezeFrame: ['clipId', 'at', 'duration'],
@@ -1567,9 +1611,24 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         const mi = maskIndexOfProp(d.name);
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && mi > 0 && mi >= maskCount(c))
           push('invalid_param', `${d.label} é da ${mi + 1}ª máscara, que este clipe não tem: ponha antes com {"op":"setMask","clipId":"${c.id}","index":${maskCount(c)},"shape":"rect"}.`);
+        if (d.shape) {
+          // A forma da máscara por pontos: os pontos de animação guardam pontos, não um número.
+          const pi = maskPathIndex(d.name);
+          const it = maskItems((c as Layer3DClip).mask)[pi];
+          if (o.op === 'setProperty') push('invalid_param', `${d.label} não é um número: use {"op":"setMaskShape","clipId":"${c.id}","index":${pi},"t",...,"points":[[x,y],...]} para a forma num instante.`);
+          else if (o.op === 'setKeyframe') {
+            const n = it?.shape === 'path' ? (it.points?.length ?? 0) : 0;
+            if (!n) push('invalid_param', `${d.label} é a forma de uma máscara por pontos: ponha antes {"op":"setMask","clipId":"${c.id}","index":${pi},"points":[[x,y],...]}.`);
+            else if (o.pts !== undefined) {
+              const pts = readShapePts(o.pts);
+              if (!Array.isArray(o.pts) || pts.length !== o.pts.length) push('invalid_param', 'pts deve ser uma lista de pontos [x, y] (em % da caixa da máscara).');
+              else if (pts.length !== n) push('invalid_param', `pts: a máscara tem ${n} pontos; mande ${n} (para pôr ou tirar ponto, addMaskPoint e removeMaskPoint).`);
+            }
+          }
+        } else if (o.op === 'setKeyframe' && o.pts !== undefined) push('invalid_param', 'pts só vale na forma da máscara por pontos (maskPath, mask2Path...).');
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && isSpaceProp(d.name) && c.kind !== 'camera' && !(c as Layer3DClip).threeD)
           push('invalid_param', `${d.label} só vale com o 3D da camada ligado: mande antes {"op":"updateClip","clipId":"${c.id}","set":{"threeD":true}}.`);
-        if (o.op === 'setProperty' || o.op === 'setKeyframe') {
+        if ((o.op === 'setProperty' || o.op === 'setKeyframe') && !d.shape) {
           const val = o.op === 'setProperty' ? o.value : o.v;
           const field = o.op === 'setProperty' ? 'value' : 'v';
           if (!isNum(val)) push('invalid_param', `${field} deve ser um número.`);
@@ -1765,6 +1824,50 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
             else if (!isNum(v)) push('invalid_param', `set.${k} deve ser um número.`);
             else if (v < d.min - EPS || v > d.max + EPS) push('out_of_range', `${k} vai de ${d.min} a ${d.max}.`);
           }
+      }
+      break;
+    }
+    case 'setMaskShape':
+    case 'addMaskPoint':
+    case 'removeMaskPoint': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (!isMaskKind(c.kind)) {
+        push('invalid_param', 'Máscara vale só para vídeo, título, imagem e forma (a legenda fica sempre inteira).');
+        break;
+      }
+      const items = maskItems((c as Layer3DClip).mask);
+      if (o.index !== undefined && (!Number.isInteger(o.index) || o.index < 0 || o.index >= MAX_MASKS)) {
+        push('invalid_param', `index vai de 0 a ${MAX_MASKS - 1} (0 = a 1ª máscara).`);
+        break;
+      }
+      const i = o.index ?? 0;
+      const it = items[i];
+      const n = it?.shape === 'path' ? (it.points?.length ?? 0) : 0;
+      if (o.op === 'setMaskShape') {
+        if (!isNum(o.t) || o.t < -EPS || o.t > c.duration + EPS) push('out_of_range', `t (relativo ao clipe) deve ficar entre 0 e ${c.duration.toFixed(3)}s.`);
+        if (i > items.length) push('invalid_param', items.length ? `Este clipe tem ${items.length} máscara${items.length > 1 ? 's' : ''}: index ${items.length} põe uma nova.` : 'Ponha antes a 1ª máscara (index 0).');
+        if (!Array.isArray(o.points)) push('invalid_param', 'points deve ser a lista dos pontos da forma: [[x, y], ...] (em % da caixa da máscara).');
+        else {
+          validatePoints(o.points, 'points', push);
+          if (n && o.points.length !== n) push('invalid_param', `points: a máscara ${i + 1} tem ${n} pontos; mande ${n} na mesma ordem (para pôr ou tirar ponto, addMaskPoint e removeMaskPoint; setMask com points recomeça a forma).`);
+        }
+        checkEase(o.ease, o.curve);
+        break;
+      }
+      if (!n) {
+        push('invalid_param', `A máscara ${i + 1} deste clipe não é por pontos: ponha antes {"op":"setMask","clipId":"${c.id}","index":${i},"points":[[x,y],...]}.`);
+        break;
+      }
+      if (o.op === 'addMaskPoint') {
+        if (!Number.isInteger(o.after) || o.after < 0 || o.after >= n) push('invalid_param', `after vai de 0 a ${n - 1} (o ponto novo entra depois dele).`);
+        if (!isNum(o.x) || !isNum(o.y)) push('invalid_param', 'x e y (em % da caixa da máscara) devem ser números.');
+        if (o.t !== undefined && (!isNum(o.t) || o.t < -EPS || o.t > c.duration + EPS)) push('out_of_range', `t (relativo ao clipe) deve ficar entre 0 e ${c.duration.toFixed(3)}s.`);
+        if (o.smooth !== undefined && typeof o.smooth !== 'boolean') push('invalid_param', 'smooth deve ser true ou false.');
+        if (n >= MAX_MASK_POINTS) push('out_of_range', `A máscara já tem ${MAX_MASK_POINTS} pontos (o máximo).`);
+      } else {
+        if (!Number.isInteger(o.point) || o.point < 0 || o.point >= n) push('invalid_param', `point vai de 0 a ${n - 1}.`);
+        if (n <= MIN_MASK_POINTS) push('out_of_range', `A máscara precisa de pelo menos ${MIN_MASK_POINTS} pontos.`);
       }
       break;
     }
@@ -2254,6 +2357,14 @@ function setMaskOps(p: Project, o: Extract<Op, { op: 'setMask' }>): Op[] {
     const rest = items.filter((_, j) => j !== i);
     // A que vira a 1ª deixa de ter modo (ela é a base).
     ops.push({ op: 'updateClip', clipId: c.id, set: { mask: fromMaskItems(rest) } });
+    // A forma animada das seguintes anda junto (depois da lista nova: os pontos de animação conferem com a máscara).
+    for (let j = i; j < items.length; j++) {
+      const to = maskPathProp(j);
+      const from = j + 1 < items.length ? c.props[maskPathProp(j + 1)] : undefined;
+      if (c.props[to]?.keyframes.length) ops.push({ op: 'clearKeyframes', clipId: c.id, prop: to });
+      for (const kf of from?.keyframes ?? [])
+        if (kf.pts) ops.push({ op: 'setKeyframe', clipId: c.id, prop: to, t: kf.t, v: kf.v, pts: kf.pts, ...(kf.ease === 'custom' && kf.curve ? { curve: kf.curve } : { ease: kf.ease }), keyframeId: newId('kf') });
+    }
     return ops;
   }
   const existing = items[i] as MaskItem | undefined;
@@ -2277,6 +2388,57 @@ function setMaskOps(p: Project, o: Extract<Op, { op: 'setMask' }>): Op[] {
   const ops: Op[] = [{ op: 'updateClip', clipId: c.id, set: { mask: fromMaskItems(next) } }];
   for (const [k, v] of Object.entries(values) as [MaskProp, number][]) ops.push(...fixedMaskValue(c, maskPropName(i, k.slice(4) as (typeof MASK_KEYS)[number]), v));
   return ops;
+}
+
+/**
+ * As primitivas do setMaskShape: a máscara por pontos (quando ainda não há; ou só o curva/canto dos pontos, quando
+ * mudou) e o ponto de animação da forma no instante.
+ */
+function setMaskShapeOps(p: Project, o: Extract<Op, { op: 'setMaskShape' }>): Op[] {
+  const c = findClip(p, o.clipId)!;
+  const i = o.index ?? 0;
+  const it = maskItems((c as Layer3DClip).mask)[i];
+  const given = o.points.map(readMaskPoint).filter((x): x is MaskPoint => !!x);
+  const ops: Op[] = [];
+  const cur = it?.shape === 'path' ? it.points : undefined;
+  if (!cur?.length) ops.push(...setMaskOps(p, { op: 'setMask', clipId: c.id, index: i, points: given }));
+  else if (given.some((q, j) => !!q.smooth !== !!cur[j]?.smooth))
+    ops.push({ op: 'updateClip', clipId: c.id, set: { mask: withItemAt(c, i, { ...it!, points: cur.map((q, j) => ({ x: q.x, y: q.y, ...(given[j]?.smooth ? { smooth: true } : {}) })) }) } });
+  const prop = maskPathProp(i);
+  const near = keyframeAt(c.props[prop], o.t, SAME_T);
+  ops.push({
+    op: 'setKeyframe',
+    clipId: c.id,
+    prop,
+    t: o.t,
+    v: 0,
+    pts: ptsOf(given),
+    ...(o.curve ? { curve: o.curve } : o.ease ? { ease: o.ease } : {}),
+    keyframeId: near?.id ?? newId('kf'),
+  });
+  return ops;
+}
+
+/** A forma de agora (no tempo `t` do clipe) da máscara da propriedade `prop`: a animada ou a parada. */
+function shapeNow(c: Clip, prop: string, t: number): [number, number][] {
+  const i = maskPathIndex(prop);
+  const pts = pathPointsAt(c, i, t) ?? [];
+  return pts.map((q) => [Math.round(q.x * 100) / 100, Math.round(q.y * 100) / 100]);
+}
+
+/** A forma da máscara da propriedade `prop` fica parada em `pts` (sem pontos de animação). */
+function settleShape(c: Clip, prop: string, pts: [number, number][]): void {
+  const i = maskPathIndex(prop);
+  const it = maskItems((c as Layer3DClip).mask)[i];
+  if (!it?.points || it.points.length !== pts.length) return;
+  (c as Layer3DClip).mask = withItemAt(c, i, { ...it, points: withPts(it.points, pts) });
+}
+
+/** As máscaras do clipe com a de `i` trocada (no formato guardado). */
+function withItemAt(c: Clip, i: number, it: MaskItem): ClipMask {
+  const items = maskItems((c as Layer3DClip).mask);
+  items[i] = it;
+  return fromMaskItems(items)!;
 }
 
 /** Transforma macros (animate) em operações primitivas e preenche ids. */
@@ -2357,6 +2519,7 @@ export function expandOp(p: Project, o: Op): Op[] {
   }
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target);
   if (o.op === 'setMask') return setMaskOps(p, o);
+  if (o.op === 'setMaskShape') return setMaskShapeOps(p, o);
   if (o.op === 'setMatte') {
     const c = findClip(p, o.clipId) as Layer3DClip;
     if (o.remove) return [{ op: 'updateClip', clipId: c.id, set: { matte: null } }];
@@ -3167,9 +3330,16 @@ function applyPrimitive(p: Project, o: Op): void {
       const c = findClip(p, o.clipId)!;
       const ap = (c.props[o.prop] ??= { value: propDef(o.prop)!.default, keyframes: [] });
       const existing = ap.keyframes.find((k) => k.id === o.keyframeId);
+      // A forma da máscara por pontos: o ponto guarda os pontos (os mandados, ou a forma de agora num ponto novo).
+      const shape = isShapeProp(o.prop);
+      const given = shape && o.pts !== undefined ? readShapePts(o.pts) : undefined;
       if (existing) {
         existing.t = o.t;
-        existing.v = o.v;
+        if (!shape) existing.v = o.v;
+        else if (given) {
+          existing.pts = given;
+          existing.v = shapeMark(given);
+        }
         if (o.curve) {
           existing.ease = 'custom';
           existing.curve = [...o.curve] as Curve;
@@ -3181,12 +3351,15 @@ function applyPrimitive(p: Project, o: Op): void {
       } else {
         // Um ponto por instante em cada grupo: substitui o do mesmo grupo nesse tempo.
         ap.keyframes = ap.keyframes.filter((k) => !(Math.abs(k.t - o.t) < SAME_T && sameGroup(k.group, o.group)));
+        const pts = shape ? (given ?? shapeNow(c, o.prop, o.t)) : undefined;
         ap.keyframes.push({
           id: o.keyframeId!,
           t: o.t,
-          v: o.v,
-          ...(o.curve ? { ease: 'custom' as const, curve: [...o.curve] as Curve } : { ease: o.ease ?? 'easeInOut' }),
+          v: pts ? shapeMark(pts) : o.v,
+          // A forma (rotoscopia) anda em ritmo constante entre os pontos: sem parar em cada um.
+          ...(o.curve ? { ease: 'custom' as const, curve: [...o.curve] as Curve } : { ease: o.ease ?? (shape ? 'linear' : 'easeInOut') }),
           ...(o.group ? { group: o.group } : {}),
+          ...(pts ? { pts } : {}),
         });
       }
       ap.keyframes = sortedKeyframes(ap.keyframes);
@@ -3196,9 +3369,11 @@ function applyPrimitive(p: Project, o: Op): void {
       const ap = findClip(p, o.clipId)!.props[o.prop];
       const removed = ap.keyframes.find((k) => k.id === o.keyframeId);
       ap.keyframes = sortedKeyframes(ap.keyframes.filter((k) => k.id !== o.keyframeId));
+      // A forma sem pontos de animação fica parada na forma do último ponto tirado.
+      if (ap.keyframes.length === 0 && removed?.pts) settleShape(findClip(p, o.clipId)!, o.prop, removed.pts);
       // Ponto feito à mão: o valor que ele tinha passa a ser o valor fixo. Pontos
       // de animação pronta (com grupo) não mexem no valor de repouso.
-      if (ap.keyframes.length === 0 && removed && !removed.group) ap.value = removed.v;
+      else if (ap.keyframes.length === 0 && removed && !removed.group) ap.value = removed.v;
       return;
     }
     case 'clearKeyframes': {
@@ -3206,8 +3381,39 @@ function applyPrimitive(p: Project, o: Op): void {
       const c = findClip(p, o.clipId)!;
       for (const [name, ap] of Object.entries(c.props)) {
         if (o.prop && name !== o.prop) continue;
+        const first = ap.keyframes.find((k) => k.pts);
         ap.keyframes = sortedKeyframes(ap.keyframes.filter((k) => (o.group ? k.group !== o.group : false)));
+        // A forma sem pontos de animação fica parada na forma do primeiro.
+        if (!ap.keyframes.length && first?.pts) settleShape(c, name, first.pts);
       }
+      return;
+    }
+    case 'addMaskPoint': {
+      const c = findClip(p, o.clipId)! as Layer3DClip;
+      const i = o.index ?? 0;
+      const it = maskItems(c.mask)[i];
+      const cur = it.points!;
+      const t = o.t ?? 0;
+      const ap = c.props[maskPathProp(i)];
+      const animated = !!ap?.keyframes.length;
+      const now = (animated ? evalShape(ap, t) : null) ?? ptsOf(cur);
+      const f = sideFraction(now, o.after, o.x, o.y);
+      const lim = (v: number) => Math.round(Math.min(MASK_POINT_LIMIT, Math.max(-MASK_POINT_LIMIT, v)) * 100) / 100;
+      const at: [number, number] = [lim(o.x), lim(o.y)];
+      const flags = cur.map((q) => !!q.smooth);
+      flags.splice(o.after + 1, 0, o.smooth === true);
+      const pts = insertPt(ptsOf(cur), o.after, f, animated ? undefined : at);
+      c.mask = withItemAt(c, i, { ...it, points: pts.map(([x, y], j) => ({ x, y, ...(flags[j] ? { smooth: true } : {}) })) });
+      if (animated) ap.keyframes = shapeKeysWithPoint(ap, o.after, f, t, at);
+      return;
+    }
+    case 'removeMaskPoint': {
+      const c = findClip(p, o.clipId)! as Layer3DClip;
+      const i = o.index ?? 0;
+      const it = maskItems(c.mask)[i];
+      c.mask = withItemAt(c, i, { ...it, points: it.points!.filter((_, j) => j !== o.point) });
+      const ap = c.props[maskPathProp(i)];
+      if (ap?.keyframes.length) ap.keyframes = shapeKeysWithout(ap, o.point);
       return;
     }
     case 'retimeGroup': {
@@ -3376,6 +3582,8 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
   dropBrokenParents(p);
   // O recorte por uma camada que saiu do projeto (ou que não vale mais) sai junto.
   dropBrokenMattes(p);
+  // A forma animada de uma máscara que não é mais por pontos (ou mudou o número de pontos) sai.
+  for (const c of p.clips) if (isMaskKind(c.kind)) dropBrokenShapes(c);
   // A etiqueta presa num clipe que saiu do projeto sai junto; a que passou do fim do clipe fica no fim.
   dropBrokenTags(p);
   return { project: p, applied };
@@ -3498,6 +3706,12 @@ export function describeOp(o: Op): string {
       if (o.template) return `Máscara: ${MASK_TEMPLATES.find((m) => m.id === o.template)?.label ?? o.template}`;
       if (o.points) return 'Máscara por pontos';
       return o.index ? `Máscara ${o.index + 1}` : 'Máscara';
+    case 'setMaskShape':
+      return `Forma da máscara em ${Number(o.t).toFixed(2)}s`;
+    case 'addMaskPoint':
+      return 'Novo ponto na máscara';
+    case 'removeMaskPoint':
+      return 'Apagar ponto da máscara';
     case 'setMatte':
       return o.remove ? 'Tirar o recorte' : 'Recorte por outra camada';
     case 'freezeFrame':

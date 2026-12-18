@@ -113,7 +113,7 @@ export function KeyframeArea() {
     const half = (win.t1 - win.t0) / 2;
     setWin({ t0: t - half, t1: t + half });
   };
-  const graphProp = graph && c?.props[graph]?.keyframes.length ? graph : null;
+  const graphProp = graph && c?.props[graph]?.keyframes.length && !propDef(graph)?.shape ? graph : null;
   const needle = c ? pb.time - c.start : 0;
   const zoomButtons = c && rows.length > 0 ? <ZoomButtons win={win} span={span} setWin={setWin} needle={needle} /> : null;
   const height = graphProp ? Math.max(chosen ?? GRAPH_H, GRAPH_MIN) : chosen;
@@ -124,7 +124,7 @@ export function KeyframeArea() {
         <KeyframeGraph
           clip={c}
           prop={graphProp}
-          props={rows.map(([p]) => p)}
+          props={rows.filter(([p]) => !propDef(p)?.shape).map(([p]) => p)}
           win={win}
           setWin={setWin}
           time={pb.time}
@@ -316,6 +316,8 @@ function Row({
   const kfs = ap.keyframes;
   // A curva de leve atrás dos pontos: o formato do movimento, da linha de baixo (menor valor) à de cima (maior).
   const mini = useMemo(() => {
+    // A forma da máscara por pontos não é um número: a linha fica reta.
+    if (def?.shape) return '0,50 1000,50';
     const n = 160;
     const pts: [number, number][] = [];
     for (let i = 0; i <= n; i++) {
@@ -366,10 +368,16 @@ function Row({
   };
   return (
     <div className="kf-area-row">
-      <button className="kf-prop" title={`Ver a curva de ${label}`} data-testid={`kf-area-prop-${prop}`} onClick={() => openGraph(c, prop)}>
-        <span className="kf-prop-name">{label}</span>
-        {graphIcon}
-      </button>
+      {def?.shape ? (
+        <span className="kf-prop" title={`${label}: cada ponto guarda a forma inteira (mexa nos pontos na prévia)`} data-testid={`kf-area-prop-${prop}`}>
+          <span className="kf-prop-name">{label}</span>
+        </span>
+      ) : (
+        <button className="kf-prop" title={`Ver a curva de ${label}`} data-testid={`kf-area-prop-${prop}`} onClick={() => openGraph(c, prop)}>
+          <span className="kf-prop-name">{label}</span>
+          {graphIcon}
+        </button>
+      )}
       <div
         className="key-track"
         onPointerDown={(e) => {
@@ -386,7 +394,7 @@ function Row({
             key={id}
             className={`key big ${selId === id ? 'sel' : ''}`}
             style={{ left: pct(t) }}
-            title={`${fmtNum(k.t, 3)} s · ${Math.round(k.v * 100) / 100}`}
+            title={def?.shape ? `${fmtNum(k.t, 3)} s · forma com ${k.pts?.length ?? 0} pontos` : `${fmtNum(k.t, 3)} s · ${Math.round(k.v * 100) / 100}`}
             data-testid="kf-area-key"
             data-id={id}
             onPointerDown={(e) => {
@@ -471,9 +479,15 @@ function SelectedPoint({ clip: c, only, reveal }: { clip: Clip; only: string | n
       <label>
         Tempo <NumberField value={k.t} min={0} max={c.duration} step={1 / 30} digits={3} onCommit={(t) => (upd({ t }), playback.seek(c.start + t))} testId="kf-area-time" />
       </label>
-      <label>
-        Valor <NumberField value={k.v} min={d?.min} max={d?.max} step={d?.step ?? 0.1} onCommit={(v) => upd({ v })} testId="kf-area-value" />
-      </label>
+      {d?.shape ? (
+        <span className="hint" data-testid="kf-area-shape">
+          Forma com {k.pts?.length ?? 0} pontos
+        </span>
+      ) : (
+        <label>
+          Valor <NumberField value={k.v} min={d?.min} max={d?.max} step={d?.step ?? 0.1} onCommit={(v) => upd({ v })} testId="kf-area-value" />
+        </label>
+      )}
       <SegmentCurvePicker clip={c} prop={sel.prop} keyframeId={k.id} up />
       <button
         className="btn ghost icon"
