@@ -179,6 +179,8 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .mask-overlay.editing .mask-shape.other { fill: transparent; cursor: pointer; }
 .mask-overlay .mask-shape.subtract { stroke: #ff8a80; }
 .mask-overlay .mask-shape.intersect { stroke: #80d8ff; }
+.mask-overlay .mask-shape.person { stroke: #6ef0c8; }
+.mask-overlay.editing .mask-shape.person.on { fill: rgba(110, 240, 200, 0.08); }
 .mask-overlay.drawing .mask-shape { pointer-events: none; }
 /* Pontos da máscara por pontos: vazado = canto, cheio = curva. */
 .mask-overlay .mask-point { fill: #1a1d22; stroke: #ffd166; stroke-width: 2; pointer-events: all; cursor: move; }

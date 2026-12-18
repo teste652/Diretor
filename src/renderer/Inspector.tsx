@@ -32,7 +32,7 @@ import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordC
 import { type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
 import { clipLocalTime, editorPropsForKind, keyframeGroups, type PropDef, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { isMaskKind } from '../core/mask';
-import { MaskSection, MatteSection } from './MaskPanel';
+import { BehindPersonSection, MaskSection, MatteSection } from './MaskPanel';
 import { pages } from './pages';
 import { draftTime, maskEdit, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
 import { ColorField, NumberField, TextField, run, showToast } from './ui';
@@ -282,6 +282,7 @@ export function Inspector() {
 
       {c.kind !== 'audio' && presetsFor(c).length > 0 && <PresetPicker clip={c} />}
 
+      {isMaskKind(c.kind) && <BehindPersonSection clip={c} time={t} />}
       {isMaskKind(c.kind) && <MaskSection clip={c} time={t} />}
       {isMaskKind(c.kind) && <MatteSection clip={c} />}
 

@@ -26,7 +26,7 @@ import {
   maskOutline,
   maskPathProp,
   maskPropName,
-  masksAt,
+  allMasksAt,
   MASK_POINT_LIMIT,
   pathPointsAt,
   ptsOf,
@@ -57,7 +57,7 @@ interface Props {
   height: number;
   editing: boolean;
   index: number;
-  drawing: { index: number; mode?: 'add' | 'subtract' | 'intersect' } | null;
+  drawing: { index: number; mode?: 'add' | 'subtract' | 'intersect'; person?: boolean } | null;
   locked: boolean;
   setLive: (live: MaskLive) => void;
   commitValues: (c: Clip, values: Record<string, number>, label: string) => void;
@@ -73,7 +73,9 @@ export function MaskOverlay(props: Props) {
   const { project: p, clip: c, time, map, k, offX, offY, editing, index, drawing, locked, setLive, commitValues } = props;
   const { pw, ph } = map;
   const items = maskItems((c as { mask?: ClipMask }).mask);
-  const set = masksAt(c, time);
+  // Todas as máscaras (as da pessoa também, que não recortam a camada mas se mexem igual).
+  const all = allMasksAt(c, time);
+  const set = all.length ? { items: all } : null;
   /** O instante do clipe na agulha (onde a forma animada ganha o ponto de animação). */
   const localT = Math.min(Math.max(time - c.start, 0), c.duration);
   /** Os pontos escolhidos (Shift+clique) da máscara por pontos que está sendo mexida. */
@@ -285,11 +287,19 @@ export function MaskOverlay(props: Props) {
     const ops: Op[] = [
       // Desenhar de novo recomeça a forma: a animação da antiga sai.
       ...(target?.shape === 'path' && shapeAnimated(c, drawing.index) ? [{ op: 'clearKeyframes' as const, clipId: c.id, prop: maskPathProp(drawing.index) }] : []),
-      { op: 'setMask', clipId: c.id, index: drawing.index, points, ...(drawing.index > 0 ? { mode: drawing.mode ?? target?.mode ?? 'add' } : {}) },
+      {
+        op: 'setMask',
+        clipId: c.id,
+        index: drawing.index,
+        points,
+        ...(drawing.index > 0 ? { mode: drawing.mode ?? target?.mode ?? 'add' } : {}),
+        ...(drawing.person && !target ? { person: true } : {}),
+      },
     ];
     maskDraw.set(null);
     setDrawn([]);
-    if (run(ops, target ? 'Máscara por pontos' : drawing.index > 0 ? `Máscara ${drawing.index + 1} por pontos` : 'Máscara por pontos')) maskEdit.set(c.id, drawing.index);
+    const label = drawing.person && !target ? 'Recorte da pessoa' : target ? 'Máscara por pontos' : drawing.index > 0 ? `Máscara ${drawing.index + 1} por pontos` : 'Máscara por pontos';
+    if (run(ops, label)) maskEdit.set(c.id, drawing.index);
   };
   useEffect(() => {
     if (!drawing) return;
@@ -389,7 +399,7 @@ export function MaskOverlay(props: Props) {
           return (
             <path
               key={i}
-              className={`mask-shape ${on ? 'on' : 'other'} ${gi.mode && gi.mode !== 'add' ? gi.mode : ''}`}
+              className={`mask-shape ${on ? 'on' : 'other'} ${gi.mode && gi.mode !== 'add' ? gi.mode : ''} ${items[i]?.person ? 'person' : ''}`}
               d={d}
               fillRule="evenodd"
               onPointerDown={editing && !drawing ? (e) => down(e, 'move', i) : undefined}
@@ -398,7 +408,7 @@ export function MaskOverlay(props: Props) {
               onDoubleClick={editing && !drawing && items[i]?.shape === 'path' ? (e) => insertPoint(e, i) : undefined}
               data-testid={on ? 'mask-body' : `mask-outline-${i}`}
             >
-              {set.items.length > 1 && <title>{`Máscara ${i + 1}${i > 0 ? ` (${MASK_MODE_LABEL[gi.mode ?? 'add']})` : ''}`}</title>}
+              {set.items.length > 1 && <title>{items[i]?.person ? `Pessoa (máscara ${i + 1})` : `Máscara ${i + 1}${i > 0 ? ` (${MASK_MODE_LABEL[gi.mode ?? 'add']})` : ''}`}</title>}
             </path>
           );
         })}

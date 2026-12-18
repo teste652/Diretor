@@ -118,6 +118,7 @@ import {
   fromMaskItems,
   genericMaskProp,
   isMaskKind,
+  canHavePerson,
   isMaskProp,
   MASK_KEYS,
   MASK_MODES,
@@ -577,6 +578,11 @@ export type Op =
       points?: (MaskPoint | [number, number] | [number, number, boolean])[];
       template?: string;
       set?: Partial<Record<MaskProp, number>>;
+      /**
+       * Recorte da pessoa (vídeo ou imagem): esta máscara não recorta o clipe; ela marca a pessoa, e quem está "Atrás
+       * da pessoa" (setMatte mode "person") some ali. false volta a ser máscara comum.
+       */
+      person?: boolean;
       remove?: boolean;
     }
   /**
@@ -752,8 +758,8 @@ const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style'
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx'];
 const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx'];
-const MASK_FIELDS = ['shape', 'invert', 'points', 'more'];
-const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode'];
+const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'more'];
+const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode', 'person'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
@@ -787,7 +793,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setClipColor: ['clipId', 'set', 'curves', 'look', 'reset'],
   addLut: ['lut'],
   setTransition: ['clipId', 'at', 'type', 'duration', 'direction'],
-  setMask: ['clipId', 'index', 'shape', 'invert', 'mode', 'points', 'template', 'set', 'remove'],
+  setMask: ['clipId', 'index', 'shape', 'invert', 'mode', 'points', 'template', 'set', 'person', 'remove'],
   setMaskShape: ['clipId', 'index', 't', 'points', 'ease', 'curve'],
   addMaskPoint: ['clipId', 'index', 'after', 'x', 'y', 't', 'smooth'],
   removeMaskPoint: ['clipId', 'index', 'point'],
@@ -1142,8 +1148,13 @@ function validateMaskItem(
   cur: MaskItem | undefined,
   push: (code: OpError['code'], m: string) => void,
   autoPoints = false,
+  kind?: ClipKind,
 ): void {
   if (v.shape !== undefined && !MASK_SHAPES.includes(v.shape as MaskShape)) push('invalid_param', `${where}shape: ${MASK_SHAPES.join(', ')}.`);
+  if (v.person !== undefined) {
+    if (typeof v.person !== 'boolean') push('invalid_param', `${where}person deve ser true ou false.`);
+    else if (v.person && kind && !canHavePerson(kind)) push('invalid_param', 'O recorte da pessoa vale só em vídeo e imagem (é onde a pessoa está).');
+  }
   if (v.invert !== undefined && typeof v.invert !== 'boolean') push('invalid_param', `${where}invert deve ser true ou false.`);
   if (v.points !== undefined) {
     validatePoints(v.points, `${where}points`, push);
@@ -1164,13 +1175,13 @@ function validateMask(kind: ClipKind, v: unknown, push: (code: OpError['code'], 
     if (!MASK_FIELDS.includes(k))
       push('invalid_param', `mask.${k} não existe (use shape, invert, points e more; os números são as props maskX, maskY, maskW, maskH, maskRadius e maskFeather).`);
   const curItems = maskItems(cur);
-  validateMaskItem(v, 'mask.', false, curItems[0], push);
+  validateMaskItem(v, 'mask.', false, curItems[0], push, false, kind);
   if (v.more !== undefined) {
     if (!Array.isArray(v.more) || v.more.length > MAX_MASKS - 1) return push('invalid_param', `mask.more deve ser uma lista de até ${MAX_MASKS - 1} máscaras {shape, invert?, points?, mode?}.`);
     v.more.forEach((it, i) => {
       if (!isObj(it)) return push('invalid_param', `mask.more[${i}] deve ser um objeto {shape, invert?, points?, mode?}.`);
-      for (const k of Object.keys(it)) if (!MASK_ITEM_FIELDS.includes(k)) push('invalid_param', `mask.more[${i}].${k} não existe (use shape, invert, points e mode).`);
-      validateMaskItem(it, `mask.more[${i}].`, true, curItems[i + 1], push);
+      for (const k of Object.keys(it)) if (!MASK_ITEM_FIELDS.includes(k)) push('invalid_param', `mask.more[${i}].${k} não existe (use shape, invert, points, mode e person).`);
+      validateMaskItem(it, `mask.more[${i}].`, true, curItems[i + 1], push, false, kind);
     });
   }
 }
@@ -1181,14 +1192,19 @@ function validateMatte(p: Project, c: { id?: string; kind: ClipKind }, v: unknow
   if (!isMaskKind(c.kind)) return push('invalid_param', 'O recorte por outra camada vale só para vídeo, título, imagem e forma.');
   if (!isObj(v)) return push('invalid_param', 'matte deve ser um objeto {clipId, mode?, invert?} ou null.');
   for (const k of Object.keys(v)) if (!MATTE_FIELDS.includes(k)) push('invalid_param', `matte.${k} não existe (use clipId, mode e invert).`);
-  if (v.mode !== undefined && !MATTE_MODES.includes(v.mode as MatteMode)) push('invalid_param', `matte.mode: ${MATTE_MODES.join(' ou ')} (alpha: onde a outra camada tem imagem; luma: onde ela é clara).`);
+  if (v.mode !== undefined && !MATTE_MODES.includes(v.mode as MatteMode))
+    push('invalid_param', `matte.mode: ${MATTE_MODES.join(', ')} (alpha: onde a outra camada tem imagem; luma: onde ela é clara; person: atrás da pessoa do vídeo).`);
   if (v.invert !== undefined && typeof v.invert !== 'boolean') push('invalid_param', 'matte.invert deve ser true ou false.');
+  const person = v.mode === 'person';
+  if (person && v.invert === true) push('invalid_param', 'O "Atrás da pessoa" não inverte (a camada some onde a pessoa está).');
   if (!isStr(v.clipId) || !v.clipId) return push('invalid_param', 'matte.clipId é o id da camada que recorta (vídeo, título, imagem ou forma).');
   const src = findClip(p, v.clipId);
   if (!src) return push('target_not_found', `Camada "${v.clipId}" não existe.`);
   if (c.id && src.id === c.id) return push('invalid_param', 'Uma camada não recorta a si mesma: escolha outra camada como molde.');
   if (!isMaskKind(src.kind)) return push('invalid_param', `Só vídeo, título, imagem ou forma recortam outra camada ("${src.id}" é ${src.kind}).`);
-  if ((src as Layer3DClip).matte) push('invalid_param', `A camada "${src.id}" já é recortada por outra: um molde não pode ter recorte (tire o dela antes).`);
+  if (person) {
+    if (!canHavePerson(src.kind)) return push('invalid_param', `A pessoa fica num vídeo ou numa imagem ("${src.id}" é ${src.kind}).`);
+  } else if ((src as Layer3DClip).matte) push('invalid_param', `A camada "${src.id}" já é recortada por outra: um molde não pode ter recorte (tire o dela antes).`);
   if (c.id && matteSources(p).has(c.id)) {
     const user = p.clips.find((x) => (x as Layer3DClip).matte?.clipId === c.id);
     push('invalid_param', `Esta camada já é o molde de "${user?.id ?? '?'}": um molde não pode ter recorte.`);
@@ -1802,7 +1818,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       const i = o.index ?? 0;
       if (o.remove !== undefined && o.remove !== true) push('invalid_param', 'remove deve ser true (ou omitido).');
       if (o.remove) {
-        if (o.shape !== undefined || o.invert !== undefined || o.template !== undefined || o.set !== undefined || o.mode !== undefined || o.points !== undefined)
+        if (o.shape !== undefined || o.invert !== undefined || o.template !== undefined || o.set !== undefined || o.mode !== undefined || o.points !== undefined || o.person !== undefined)
           push('invalid_param', 'remove tira a máscara: não mande outros campos junto.');
         if (!items.length) push('target_not_found', 'Este clipe não tem máscara.');
         else if (i >= items.length) push('target_not_found', `Este clipe tem ${items.length} máscara${items.length > 1 ? 's' : ''} (index de 0 a ${items.length - 1}).`);
@@ -1811,7 +1827,15 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (i > items.length)
         push('invalid_param', items.length ? `Este clipe tem ${items.length} máscara${items.length > 1 ? 's' : ''}: index ${items.length} põe uma nova.` : 'Ponha antes a 1ª máscara (index 0).');
       if (o.shape !== undefined && o.points !== undefined && o.shape !== 'path') push('invalid_param', 'points só vale com shape "path" (ou sem shape).');
-      validateMaskItem({ ...(o.shape !== undefined ? { shape: o.shape } : {}), ...(o.invert !== undefined ? { invert: o.invert } : {}), ...(o.mode !== undefined ? { mode: o.mode } : {}) }, '', i > 0, items[i], push, true);
+      validateMaskItem(
+        { ...(o.shape !== undefined ? { shape: o.shape } : {}), ...(o.invert !== undefined ? { invert: o.invert } : {}), ...(o.mode !== undefined ? { mode: o.mode } : {}), ...(o.person !== undefined ? { person: o.person } : {}) },
+        '',
+        i > 0,
+        items[i],
+        push,
+        true,
+        c.kind,
+      );
       if (o.points !== undefined) validatePoints(o.points, 'points', push);
       if (o.template !== undefined && !MASK_TEMPLATES.some((m) => m.id === o.template)) push('invalid_param', `template: ${MASK_TEMPLATES.map((m) => m.id).join(', ')}.`);
       if (o.set !== undefined) {
@@ -1885,7 +1909,10 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('invalid_param', 'source é o id da camada que recorta (vídeo, título, imagem ou forma).');
         break;
       }
-      validateMatte(p, c, { clipId: o.source ?? cur!.clipId, ...(o.mode !== undefined ? { mode: o.mode } : {}), ...(o.invert !== undefined ? { invert: o.invert } : {}) }, push);
+      const mode = o.mode ?? cur?.mode;
+      // Trocar para o modo pessoa deixa o inverter de antes para trás (ele não vale lá).
+      const invert = o.invert ?? (mode === 'person' ? undefined : cur?.invert);
+      validateMatte(p, c, { clipId: o.source ?? cur!.clipId, ...(mode !== undefined ? { mode } : {}), ...(invert !== undefined ? { invert } : {}) }, push);
       break;
     }
     case 'followTrack': {
@@ -2375,7 +2402,14 @@ function setMaskOps(p: Project, o: Extract<Op, { op: 'setMask' }>): Op[] {
   const wasPath = existing?.shape === 'path' && !!existing.points?.length;
   // Virar máscara por pontos sem dizer os pontos: os da forma de agora (a imagem não muda).
   const points = shape === 'path' ? (given ?? (wasPath ? existing!.points! : pointsForShape(existing?.shape ?? 'rect'))) : undefined;
-  const item: MaskItem = { shape, ...(invert ? { invert: true } : {}), ...(points ? { points } : {}), ...(i > 0 ? { mode: o.mode ?? existing?.mode ?? 'add' } : {}) };
+  const person = o.person ?? existing?.person === true;
+  const item: MaskItem = {
+    shape,
+    ...(invert ? { invert: true } : {}),
+    ...(points ? { points } : {}),
+    ...(i > 0 ? { mode: o.mode ?? existing?.mode ?? 'add' } : {}),
+    ...(person ? { person: true } : {}),
+  };
   const next = [...items];
   next[i] = item;
   const values: Partial<Record<MaskProp, number>> = {};
@@ -2524,7 +2558,8 @@ export function expandOp(p: Project, o: Op): Op[] {
     const c = findClip(p, o.clipId) as Layer3DClip;
     if (o.remove) return [{ op: 'updateClip', clipId: c.id, set: { matte: null } }];
     const cur = c.matte;
-    const matte: ClipMatte = { clipId: o.source ?? cur!.clipId, mode: o.mode ?? cur?.mode ?? 'alpha', ...((o.invert ?? cur?.invert) ? { invert: true } : {}) };
+    const mode = o.mode ?? cur?.mode ?? 'alpha';
+    const matte: ClipMatte = { clipId: o.source ?? cur!.clipId, mode, ...(mode !== 'person' && (o.invert ?? cur?.invert) ? { invert: true } : {}) };
     return [{ op: 'updateClip', clipId: c.id, set: { matte } }];
   }
   if (o.op === 'freezeFrame') {

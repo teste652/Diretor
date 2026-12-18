@@ -6,7 +6,7 @@ import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx
 import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
-import { type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, normalizeMask, normalizeMatte } from './mask';
+import { canHavePerson, type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, isPersonMatte, matteSources, normalizeMask, normalizeMatte } from './mask';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { normalizeSpeed } from './speed';
 import { normalizeTextFx, type TextFx } from './textFx';
@@ -1198,13 +1198,13 @@ export function dropBrokenMattes(p: Project): number {
     const f = c as Layer3DFields;
     if (!f.matte) continue;
     const src = p.clips.find((x) => x.id === f.matte!.clipId);
-    if (!src || src.id === c.id || !isMaskKind(src.kind) || !isMaskKind(c.kind)) {
+    if (!src || src.id === c.id || !isMaskKind(src.kind) || !isMaskKind(c.kind) || (isPersonMatte(f.matte) && !canHavePerson(src.kind))) {
       delete f.matte;
       n++;
     }
   }
-  // Um molde não tem recorte: quem é molde de alguém perde o próprio.
-  const sources = new Set(p.clips.map((c) => (c as Layer3DFields).matte?.clipId).filter(Boolean));
+  // Um molde não tem recorte: quem é molde de alguém perde o próprio (o vídeo do "Atrás da pessoa" não é molde).
+  const sources = matteSources(p);
   for (const c of p.clips) {
     const f = c as Layer3DFields;
     if (f.matte && sources.has(c.id)) {

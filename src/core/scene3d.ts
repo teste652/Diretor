@@ -188,9 +188,10 @@ export interface Node3D {
   opacity: number;
   /**
    * Recorte por outra camada (src/core/mask.ts): a imagem do quadro inteiro, do tamanho da cena desenhada, com o
-   * molde no alfa (a luz já virou alfa). `invert`: mostra onde o molde não cobre.
+   * molde no alfa (a luz já virou alfa). `invert`: mostra onde o molde não cobre. `strength` (só no inverter, o
+   * "Atrás da pessoa"): quanto o molde esconde (1 = tudo; sem ela, 1).
    */
-  matte?: { image: CanvasImageSource; invert: boolean };
+  matte?: { image: CanvasImageSource; invert: boolean; strength?: number };
 }
 
 export interface Scene3D {

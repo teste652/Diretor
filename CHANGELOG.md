@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Texto atrás da pessoa, com um clique.** Para o título (ou uma imagem, uma forma) passar por trás de alguém do vídeo:
+  - No vídeo, seção **Máscara**: **Recortar pessoa** (ou **+ Pessoa**, se já tiver máscara). Clique em volta da pessoa na prévia, como no Desenhar por pontos. Essa máscara não esconde nada do vídeo: só marca onde a pessoa está (linha verde-água na prévia). Ela anima ponto por ponto igual às outras (◆ Animar a forma), para seguir a pessoa se mexendo. O botão **Pessoa** vira uma máscara que você já tinha em recorte da pessoa (e volta).
+  - No título, seção nova **Atrás da pessoa**: um clique e ele passa por trás dela. **Ver através** (%) deixa um pouco do texto aparecendo por cima da pessoa (0 = some todo atrás dela; tem ◆ para animar). **Mexer na pessoa** leva aos pontos dela no vídeo; se o vídeo ainda não tem a pessoa marcada, **Marcar a pessoa** começa o contorno.
+  - Igual na prévia, tocando, no 3D e no vídeo exportado. A IA também sabe fazer (setMask com person e setMatte modo person).
 - **Máscara por pontos que se mexe ponto por ponto (para recortar uma pessoa, como no After Effects).** Na máscara por pontos, a linha nova **Animar a forma** tem o ◆:
   - Ponha o ◆ (a forma de agora vira o 1º keyframe), ande com a agulha e **arraste os pontos na prévia**: cada lugar onde você mexe vira um keyframe da forma sozinho. Entre um keyframe e outro, cada ponto anda até o lugar dele no próximo, então a máscara vai seguindo o contorno (a cabeça, o cabelo, o corpo).
   - **Shift+clique** escolhe vários pontos, que andam juntos. Com a forma animada, arrastar dentro da máscara leva a forma inteira (naquele instante).

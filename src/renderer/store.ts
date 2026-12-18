@@ -257,8 +257,12 @@ session.subscribe(() => {
  */
 let maskEditId: string | null = null;
 let maskIndex = 0;
-/** Desenhando uma máscara por pontos na prévia: o clipe, qual máscara (a de `index`, nova ou refeita) e o modo dela. */
-let maskDrawState: { clipId: string; index: number; mode?: 'add' | 'subtract' | 'intersect' } | null = null;
+/**
+ * Desenhando uma máscara por pontos na prévia: o clipe, qual máscara (a de `index`, nova ou refeita), o modo dela e se
+ * é o recorte da pessoa (`person`).
+ */
+export type MaskDrawing = { clipId: string; index: number; mode?: 'add' | 'subtract' | 'intersect'; person?: boolean };
+let maskDrawState: MaskDrawing | null = null;
 const maskEditListeners = new Set<() => void>();
 const maskEditChanged = () => {
   for (const fn of maskEditListeners) fn();
@@ -287,8 +291,9 @@ export const maskEdit = {
 };
 export const maskDraw = {
   get: () => maskDrawState,
-  set(v: { clipId: string; index: number; mode?: 'add' | 'subtract' | 'intersect' } | null) {
-    if (v === maskDrawState || (v && maskDrawState && v.clipId === maskDrawState.clipId && v.index === maskDrawState.index && v.mode === maskDrawState.mode)) return;
+  set(v: MaskDrawing | null) {
+    const same = (a: MaskDrawing, b: MaskDrawing) => a.clipId === b.clipId && a.index === b.index && a.mode === b.mode && !!a.person === !!b.person;
+    if (v === maskDrawState || (v && maskDrawState && same(v, maskDrawState))) return;
     maskDrawState = v;
     maskEditChanged();
   },
@@ -299,7 +304,7 @@ export function useMaskEdit(): string | null {
 export function useMaskIndex(): number {
   return useSyncExternalStore(maskEdit.subscribe, maskEdit.index);
 }
-export function useMaskDraw(): { clipId: string; index: number; mode?: 'add' | 'subtract' | 'intersect' } | null {
+export function useMaskDraw(): MaskDrawing | null {
   return useSyncExternalStore(maskEdit.subscribe, maskDraw.get);
 }
 session.subscribe(() => {

@@ -6371,6 +6371,143 @@ await ev(() => {
   s.setSelection({ clipIds: ['mk1'] });
 });
 
+// ---- Atrás da pessoa: "Recortar pessoa" no vídeo (a máscara não esconde nada dele) e uma forma branca por cima com
+// "Atrás da pessoa" some onde a pessoa está; o "Ver através" em 50% deixa metade dela por cima; placa = canvas = MP4.
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch([{ op: 'addClip', clip: { kind: 'shape', id: 'mk-atras', start: 0, duration: 3, shape: { type: 'rect', width: 400, height: 200, color: '#ffffff' } } }]);
+  s.setSelection({ clipIds: ['mk1'] });
+  window.__diretor.playback.seek(1);
+});
+await settled();
+await page.click('[data-testid=mask-person-new]', { timeout: 5000 }).catch(() => undefined);
+const bpCatcher = await page.waitForSelector('[data-testid=mask-draw]', { timeout: 3000 }).then(() => true).catch(() => false);
+const bpClicks = [[0.4, 0.3], [0.6, 0.3], [0.6, 0.7], [0.4, 0.7]];
+for (const [fx, fy] of [...bpClicks, bpClicks[0]]) {
+  const [x, y] = mpAt(fx, fy);
+  await page.mouse.click(x, y);
+  await page.waitForTimeout(60);
+}
+await settled();
+const bpCut = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'mk1');
+  return { mask: c.mask, label: s.past.at(-1)?.label, chip: document.querySelector('[data-testid=mask-item-0]')?.textContent ?? document.querySelector('[data-testid=mask-person]')?.getAttribute('aria-pressed') };
+});
+const bpInk0 = await mpInk();
+await shot('mascara-4b-recortar-pessoa');
+// O vídeo não é recortado: o canto continua com o fundo do vídeo, e o meio é a forma branca (ela ainda está na frente).
+check(
+  'Recortar pessoa: contornar na prévia marca a pessoa sem esconder nada do vídeo',
+  bpCatcher && bpCut.mask?.person === true && bpCut.mask.points?.length === 4 && bpCut.label === 'Recorte da pessoa' && bpInk0.corner > 60 && bpInk0.mid > 700,
+  JSON.stringify({ ...bpCut, bpInk0 }),
+);
+await ev(() => window.__diretor.session.setSelection({ clipIds: ['mk-atras'] }));
+await page.click('[data-testid=behind-person-toggle]', { timeout: 5000 }).catch(() => undefined);
+await settled();
+const bpOn = await ev(() => {
+  const s = window.__diretor.session;
+  return { matte: s.view.clips.find((x) => x.id === 'mk-atras').matte, label: s.past.at(-1)?.label, edit: !!document.querySelector('[data-testid=behind-person-edit]'), see: !!document.querySelector('[data-testid=behind-person-see]') };
+});
+const bpInk1 = await mpInk();
+// Ponto dentro da forma e fora da pessoa (x = 25% do quadro): continua branco.
+const bpSide = await ev(() => {
+  const c = document.querySelector('[data-testid=preview-canvas]');
+  const t = document.createElement('canvas');
+  t.width = 64;
+  t.height = 36;
+  const g = t.getContext('2d');
+  g.drawImage(c, 0, 0, 64, 36);
+  return Array.from(g.getImageData(16, 18, 1, 1).data.slice(0, 3)).reduce((a, b) => a + b, 0);
+});
+const bpBoth = await ev(() => window.__diretor.compareCompositors(1));
+let bpDb = 99;
+if (bpBoth) {
+  const glPng = join(out, 'atras-da-pessoa-placa.png');
+  const cpuPng = join(out, 'atras-da-pessoa-canvas.png');
+  writeFileSync(glPng, Buffer.from(bpBoth.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(bpBoth.cpu.split(',')[1], 'base64'));
+  bpDb = psnr(glPng, cpuPng);
+}
+await shot('mascara-5-atras-da-pessoa');
+check(
+  'Atrás da pessoa: a forma some onde a pessoa está e o vídeo aparece ali (igual na placa de vídeo)',
+  bpOn.matte?.clipId === 'mk1' && bpOn.matte.mode === 'person' && bpOn.label === 'Atrás da pessoa' && bpOn.edit && bpOn.see && bpInk1.mid > 60 && bpInk1.mid < 400 && bpSide > 700 && bpInk1.corner > 60 && bpDb > 33,
+  `${bpDb.toFixed(1)} dB · ${JSON.stringify({ ...bpOn, bpInk1, bpSide })}`,
+);
+const bpSee = page.locator('[data-testid=behind-person-see] input');
+await bpSee.click().catch(() => undefined);
+await bpSee.fill('50').catch(() => undefined);
+await page.keyboard.press('Enter');
+await settled();
+const bpHalf = await ev(() => {
+  const s = window.__diretor.session;
+  return { see: s.view.clips.find((x) => x.id === 'mk-atras').props.matteSee?.value, label: s.past.at(-1)?.label };
+});
+const bpInk2 = await mpInk();
+const bpBoth2 = await ev(() => window.__diretor.compareCompositors(1));
+let bpDb2 = 99;
+if (bpBoth2) {
+  const glPng = join(out, 'atras-da-pessoa-50-placa.png');
+  const cpuPng = join(out, 'atras-da-pessoa-50-canvas.png');
+  writeFileSync(glPng, Buffer.from(bpBoth2.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(bpBoth2.cpu.split(',')[1], 'base64'));
+  bpDb2 = psnr(glPng, cpuPng);
+}
+const bpPrev = join(out, 'atras-da-pessoa-previa.png');
+writeFileSync(bpPrev, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+const bpOut = join(out, 'atras da pessoa exportado.mp4');
+const bpExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), bpOut);
+const bpExpPng = join(out, 'atras-da-pessoa-exportado.png');
+if (bpExp?.ok !== false && existsSync(bpOut)) frameOf(bpOut, 30, bpExpPng);
+const bpDb3 = existsSync(bpExpPng) ? psnr(bpExpPng, bpPrev) : 0;
+// Meio a meio: metade do branco (765) com metade do fundo do vídeo (~158).
+check(
+  'Ver através 50%: metade da forma aparece por cima da pessoa (placa = canvas, e o MP4 sai igual à prévia)',
+  bpHalf.see === 50 && bpInk2.mid > 380 && bpInk2.mid < 560 && bpDb2 > 33 && bpDb3 > 30,
+  `${bpDb2.toFixed(1)} dB · MP4 ${bpDb3.toFixed(1)} dB · ${JSON.stringify({ ...bpHalf, bpInk2 })}`,
+);
+// No 3D (a forma no espaço da câmera), o mesmo recorte.
+await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'mk-atras', set: { threeD: true } }]));
+await settled();
+const bpInk3 = await mpInk();
+check('Atrás da pessoa no 3D: a forma 3D também some pela metade onde a pessoa está', bpInk3.mid > 380 && bpInk3.mid < 560 && bpInk3.corner > 60, JSON.stringify(bpInk3));
+// Um título de verdade atrás do quadrado que anda (a pessoa animada por keyframes da forma): o print para o Bruno.
+await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'mk1');
+  const pts = c.mask.points.map((q) => [q.x, q.y]);
+  // O quadrado do vídeo: 80 px em x = 100 + t·200/3, y = 140 + t·20 (quadro 640×360, a caixa é o quadro inteiro).
+  const box = (t) => {
+    const x0 = 100 + (t * 200) / 3;
+    const y0 = 140 + t * 20;
+    return [
+      [x0, y0],
+      [x0 + 80, y0],
+      [x0 + 80, y0 + 80],
+      [x0, y0 + 80],
+    ].map(([x, y]) => [Math.round((x / 640 - 0.5) * 10000) / 100, Math.round((y / 360 - 0.5) * 10000) / 100]);
+  };
+  s.dispatch([
+    { op: 'removeClip', clipId: 'mk-atras' },
+    { op: 'addClip', clip: { kind: 'title', id: 'mk-txt', text: 'ATRÁS', start: 0, duration: 3, style: { fontSize: 120 } } },
+    { op: 'setMatte', clipId: 'mk-txt', source: 'mk1', mode: 'person' },
+    { op: 'setProperty', clipId: 'mk-txt', prop: 'matteSee', value: 22 },
+    { op: 'setMaskShape', clipId: 'mk1', t: 0, points: box(0) },
+    { op: 'setMaskShape', clipId: 'mk1', t: 3, points: box(3) },
+  ]);
+  s.setSelection({ clipIds: ['mk-txt'] });
+  window.__diretor.playback.seek(1.2);
+  return pts.length;
+});
+await settled();
+await shot('mascara-6-titulo-atras-da-pessoa');
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch([{ op: 'removeClip', clipId: 'mk-txt' }, { op: 'setMask', clipId: 'mk1', remove: true }]);
+  s.setSelection({ clipIds: ['mk1'] });
+});
+
 // ---- Rastrear: a máscara em volta do quadrado no segundo 1; o botão segue ele pelo clipe todo.
 const pct = (t) => ({ maskX: ((sq(t).x / 640 - 0.5) * 100).toFixed(2), maskY: ((sq(t).y / 360 - 0.5) * 100).toFixed(2) });
 await ev(() => window.__diretor.session.dispatch([{ op: 'setMask', clipId: 'mk1', remove: true }]));

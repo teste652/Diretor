@@ -11,7 +11,7 @@
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type EffectClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
-import { clipFxAt, clipFxBox, drawItemsAt, drawText, effectAt, imageRect, layoutText, maskImage, maskImageKey, matteImage, matteOf, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
+import { clipFxAt, clipFxBox, drawItemsAt, drawText, effectAt, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
 import { masksAt } from '../core/mask';
@@ -49,6 +49,7 @@ uniform float u_invert;
 uniform float u_use_mask;
 uniform float u_use_matte;
 uniform float u_matte_invert;
+uniform float u_matte_k; // força do molde (o "Ver através" do Atrás da pessoa: 1 = esconde tudo)
 uniform float u_plane_turn; // a camada plana girada: a máscara gira junto, em volta do meio do plano (radianos)
 varying vec2 v_uv;
 void main() {
@@ -71,7 +72,7 @@ void main() {
   if (u_use_matte > 0.5) {
     float mt = texture2D(u_matte, v_uv).a;
     if (u_matte_invert > 0.5) mt = 1.0 - mt;
-    a *= mt;
+    a *= mix(1.0, mt, u_matte_k);
   }
   gl_FragColor = c * a;
 }`;
@@ -329,7 +330,7 @@ export class GLCompositor {
         const gl = this.gl;
         const prog = compileProgram(gl, QUAD_VERT, MASK_FRAG);
         const loc: Record<string, WebGLUniformLocation | null> = {};
-        for (const n of ['u_rect', 'u_size', 'u_tex', 'u_mask', 'u_matte', 'u_plane', 'u_invert', 'u_use_mask', 'u_use_matte', 'u_matte_invert', 'u_plane_turn'])
+        for (const n of ['u_rect', 'u_size', 'u_tex', 'u_mask', 'u_matte', 'u_plane', 'u_invert', 'u_use_mask', 'u_use_matte', 'u_matte_invert', 'u_matte_k', 'u_plane_turn'])
           loc[n] = gl.getUniformLocation(prog, n);
         this.maskProg = { prog, loc };
       } catch (e) {
@@ -348,7 +349,7 @@ export class GLCompositor {
    */
   private masked(p: Project, c: VideoClip | TitleClip | ImageClip | ShapeClip, t: number, opts: RenderOptions, k: number, width: number, height: number, draw: () => boolean): boolean {
     const set = masksAt(c, t);
-    const hasMatte = !!matteOf(p, c);
+    const hasMatte = !!matteAt(p, c, t);
     if (!set && !hasMatte) return draw();
     const pr = set ? planeRect(this.measure, p, c, t, opts) : null;
     if (set && !pr) return true;
@@ -402,6 +403,7 @@ export class GLCompositor {
     gl.uniform1f(mp.loc.u_use_mask, mk ? 1 : 0);
     gl.uniform1f(mp.loc.u_use_matte, matte ? 1 : 0);
     gl.uniform1f(mp.loc.u_matte_invert, matte?.invert ? 1 : 0);
+    gl.uniform1f(mp.loc.u_matte_k, matte?.strength ?? 1);
     if (pr) gl.uniform4f(mp.loc.u_plane, pr.x * k, pr.y * k, Math.max(1e-6, pr.w * k), Math.max(1e-6, pr.h * k));
     gl.uniform1f(mp.loc.u_invert, set?.cut ? 1 : 0);
     gl.uniform1f(mp.loc.u_plane_turn, (flatTurn(c, t) * Math.PI) / 180);
