@@ -28,6 +28,7 @@ import {
   proxySize,
 } from '../core/proxy';
 import { detectQsv } from './encoders';
+import { knownOriginals } from './knownOriginals';
 
 export type ProxyState = 'none' | 'queued' | 'working' | 'ready' | 'failed';
 
@@ -44,6 +45,8 @@ export interface ProxyStatus {
   width?: number;
   height?: number;
   error?: string;
+  /** O original sumiu do disco: a prévia usa o proxy feito antes (a exportação precisa do original). */
+  originalMissing?: boolean;
 }
 
 /** Teto da pasta de proxies, em bytes. */
@@ -93,6 +96,16 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
     }
   };
   const fileOf = (key: string) => join(deps.dir(), `${key}.mp4`);
+  /** O último proxy de cada original, guardado no disco: se o original sumir, a prévia ainda acha o proxy depois de reiniciar. */
+  const known = knownOriginals(deps.dir, (key) => existsSync(fileOf(key)));
+  /** Original que sumiu do disco: o último proxy feito dele, se ainda estiver lá. */
+  const lastProxy = (path: string): ProxyStatus | null => {
+    const key = known.get(path);
+    const file = key ? fileOf(key) : null;
+    if (!file || !existsSync(file)) return null;
+    touch(file);
+    return { path, state: 'ready', proxyPath: file, originalMissing: true };
+  };
 
   /** O que o `ffmpeg -i` escreve sobre o arquivo (null: sem ffmpeg). */
   const probe = (ff: string, path: string) =>
@@ -117,6 +130,8 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
   /** Proxy pronto ainda vale? (arquivo no lugar e o original igual ao de quando foi feito). */
   const stillReady = (st: ProxyStatus): boolean => {
     if (st.state !== 'ready' || !st.proxyPath) return false;
+    // Pelo proxy de um original que sumiu: vale enquanto o original não volta.
+    if (st.originalMissing) return keyOf(st.path) === null && existsSync(st.proxyPath);
     const key = keyOf(st.path);
     return !!key && keys.get(st.path) === key && existsSync(st.proxyPath);
   };
@@ -150,7 +165,7 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
       }
       const key = keyOf(path);
       if (!key) {
-        const st: ProxyStatus = { path, state: 'failed', error: 'arquivo não encontrado' };
+        const st: ProxyStatus = lastProxy(path) ?? { path, state: 'failed', error: 'arquivo não encontrado' };
         status.set(path, st);
         out.push(st);
         continue;
@@ -159,6 +174,7 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
       const file = fileOf(key);
       if (existsSync(file)) {
         touch(file);
+        known.set(path, key);
         const st: ProxyStatus = { path, state: 'ready', proxyPath: file };
         status.set(path, st);
         out.push(st);
@@ -284,6 +300,7 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
       send({ path, state: 'failed', error: e instanceof Error ? e.message : String(e) });
       return;
     }
+    known.set(path, key);
     send({ path, state: 'ready', proxyPath: out, ...size });
     evict();
   }

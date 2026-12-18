@@ -12,6 +12,7 @@ import { frameAt, playback, shownProject } from './store';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { showToast } from './ui';
+import { missingOriginalNote } from './proxies';
 import { seekExact, VideoPool } from './video';
 
 /** O quadro do instante `t` na qualidade da exportação (vídeos originais, tamanho do projeto), em PNG. */
@@ -25,7 +26,7 @@ export async function renderStill(project: Project, t: number): Promise<Blob> {
       const el = pool.element(clip, project, protect);
       if (el) await seekExact(el, src);
     }
-    if (pool.failed.size) throw new Error(`Não consegui abrir este vídeo: ${[...pool.failed.keys()].join(', ')}`);
+    if (pool.failed.size) throw new Error(`Não consegui abrir este vídeo: ${[...pool.failed.keys()].join(', ')}${missingOriginalNote(project)}`);
     const badImages = await imagePool.ready(project);
     if (badImages.length) throw new Error(`Não consegui abrir esta imagem:\n${badImages.join('\n')}`);
     // As fontes embutidas prontas: a imagem nunca sai com a fonte de reserva.
