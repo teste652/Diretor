@@ -7644,6 +7644,174 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   await ev(() => window.__diretor.session.undo());
 }
 
+// ---------- Esticar um clipe pela ponta: trava na agulha e na ponta de outro clipe; continuando, passa ----------
+{
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.playback.seek(0);
+  });
+  await ev((f) => window.__diretor.importPaths([f]), src);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  // O vídeo encolhido para [0, 2) (o arquivo tem 6 s: dá para esticar); na faixa Texto, os títulos [0, 1) e [2,5, 3,5).
+  const esV = await ev(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video').id);
+  await ev((id) => {
+    const d = window.__diretor;
+    d.session.dispatch(
+      [
+        { op: 'trimClip', clipId: id, edge: 'end', delta: -4 },
+        { op: 'addClip', clip: { kind: 'title', id: 'es-t1', text: 'A', start: 0, duration: 1 } },
+        { op: 'addClip', clip: { kind: 'title', id: 'es-t2', text: 'B', start: 2.5, duration: 1 } },
+      ],
+      'Preparar',
+    );
+    d.session.setSelection({ clipIds: [] });
+    d.playback.seek(2.5);
+  }, esV);
+  await page.waitForSelector('[data-clip="es-t2"]');
+  await page.waitForTimeout(100);
+  const esGeo = () =>
+    ev(() => {
+      const tick = [...document.querySelectorAll('.timeline .ruler .tick')].find((t) => /^0:0[1-9]$/.test(t.textContent));
+      const ruler = document.querySelector('.timeline .ruler').getBoundingClientRect();
+      const pps = (tick.getBoundingClientRect().x - ruler.x) / Number(tick.textContent.slice(-1));
+      return { pps, x0: ruler.x, ry: ruler.y + ruler.height / 2 };
+    });
+  /** A alça direita de um clipe: o meio dela. */
+  const handleR = (id) =>
+    ev((cid) => {
+      const r = document.querySelector(`[data-clip="${cid}"] .handle.r`).getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    }, id);
+  /** No meio do arrasto: onde o bloco termina, se a agulha acendeu e onde está a linha guia. */
+  const esMid = (id) =>
+    ev((cid) => {
+      const b = document.querySelector(`[data-clip="${cid}"]`).getBoundingClientRect();
+      const line = document.querySelector('[data-testid=snap-line]');
+      return {
+        right: b.right,
+        needleLit: document.querySelector('.timeline .playhead').classList.contains('stuck'),
+        line: line ? line.getBoundingClientRect().left + line.getBoundingClientRect().width / 2 : null,
+      };
+    }, id);
+  /** Aperta em (x, y) e devolve como levar o ponteiro (em passos, como a mão) até a ponta ficar no px `edgePx`. */
+  const grab = async (x, y, edge0) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    let last = x;
+    return async (edgePx) => {
+      const to = x + (edgePx - edge0);
+      for (let i = 1; i <= 6; i++) await page.mouse.move(last + ((to - last) * i) / 6, y);
+      last = to;
+      await page.waitForTimeout(80);
+    };
+  };
+  const dur = (id) => ev((cid) => window.__diretor.session.project.clips.find((c) => c.id === cid).duration, id);
+  let g = await esGeo();
+  const xAt = (t) => g.x0 + t * g.pps;
+  // O bloco desenha a uns px do fim do clipe (borda): a mesma diferença vale no meio do arrasto.
+  const vRight0 = (await esMid(esV)).right;
+  const vInset = xAt(2) - vRight0;
+
+  // O vídeo esticado pela alça direita: a 10 px da agulha (2,5 s), o fim trava nela e ela acende; 10 px depois,
+  // continua; 40 px depois, solta e segue o mouse. Voltando para 8 px depois dela e soltando: termina em 2,5 s.
+  let h = await handleR(esV);
+  let to = await grab(h.x, h.y, xAt(2));
+  await to(xAt(2.5) - 10);
+  const vBefore = await esMid(esV);
+  await to(xAt(2.5) + 10);
+  const vAfter = await esMid(esV);
+  await to(xAt(2.5) + 40);
+  const vPast = await esMid(esV);
+  await to(xAt(2.5) + 8);
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  const vDur = await dur(esV);
+  const onNeedle = (m) => m.needleLit && m.line === null && Math.abs(m.right + vInset - xAt(2.5)) < 1.5;
+  check(
+    'esticar um vídeo pela ponta: a 10 px da agulha o fim trava nela (ela acende); passando 30 px, solta; soltando perto, termina na agulha',
+    onNeedle(vBefore) && onNeedle(vAfter) && !vPast.needleLit && Math.abs(vPast.right + vInset - (xAt(2.5) + 40)) < 4 && vDur === 2.5,
+    JSON.stringify({ g, vInset, vBefore, vAfter, vPast, vDur }),
+  );
+  await ev(() => window.__diretor.session.undo());
+
+  // O título [0, 1) esticado até 10 px do começo do outro (2,5 s), na mesma faixa: trava encostado, com a linha guia
+  // ali (a agulha, longe, fica apagada). Com Alt, a ponta fica solta. Soltando sem Alt: termina certinho em 2,5 s.
+  await ev(() => window.__diretor.playback.seek(5));
+  await page.waitForTimeout(80);
+  g = await esGeo();
+  const tRight0 = (await esMid('es-t1')).right;
+  const tInset = xAt(1) - tRight0;
+  h = await handleR('es-t1');
+  to = await grab(h.x, h.y, xAt(1));
+  await to(xAt(2.5) - 10);
+  const tNear = await esMid('es-t1');
+  await page.keyboard.down('Alt');
+  await to(xAt(2.5) - 11);
+  const tAlt = await esMid('es-t1');
+  await page.keyboard.up('Alt');
+  await to(xAt(2.5) - 10);
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  const tDur = await dur('es-t1');
+  check(
+    'esticar um título até a ponta de outro da mesma faixa: trava encostado (linha guia) e termina nela; com Alt, fica solto',
+    !tNear.needleLit && tNear.line !== null && Math.abs(tNear.line - xAt(2.5)) < 2 && Math.abs(tNear.right + tInset - xAt(2.5)) < 1.5 &&
+      tAlt.line === null && Math.abs(tAlt.right + tInset - (xAt(2.5) - 11)) < 4 && tDur === 2.5,
+    JSON.stringify({ tInset, tNear, tAlt, tDur }),
+  );
+  await ev(() => window.__diretor.session.undo());
+
+  // A agulha arrastada pela régua: chegando a 10 px do fim do vídeo (2 s, ímã forte das pontas dos vídeos), trava ali e
+  // acende; longe de tudo, apagada.
+  await ev(() => window.__diretor.playback.seek(1.5));
+  await page.waitForTimeout(80);
+  g = await esGeo();
+  await page.mouse.move(xAt(1.5), g.ry);
+  await page.mouse.down();
+  for (let i = 1; i <= 6; i++) await page.mouse.move(xAt(1.5) + ((xAt(2) - 10 - xAt(1.5)) * i) / 6, g.ry);
+  await page.waitForTimeout(80);
+  const nNear = await ev(() => ({ t: window.__diretor.playback.get().time, lit: document.querySelector('.timeline .playhead').classList.contains('stuck') }));
+  for (let i = 1; i <= 4; i++) await page.mouse.move(xAt(2) - 10 + (((xAt(1.75) - (xAt(2) - 10)) * i) / 4), g.ry);
+  await page.waitForTimeout(80);
+  const nFar = await ev(() => ({ t: window.__diretor.playback.get().time, lit: document.querySelector('.timeline .playhead').classList.contains('stuck') }));
+  await page.mouse.up();
+  await page.waitForTimeout(60);
+  check(
+    'arrastando a agulha: a 10 px do fim de um vídeo ela trava nele e acende; longe das pontas, segue o mouse apagada',
+    nNear.t === 2 && nNear.lit && !nFar.lit && Math.abs(nFar.t - 1.75) < 0.05,
+    JSON.stringify({ nNear, nFar }),
+  );
+
+  // Os prints por último, sem conferir nada depois (no CI do Windows, a captura no meio do arrasto pode mandar um
+  // movimento do mouse fora do lugar).
+  await ev(() => window.__diretor.playback.seek(2.5));
+  await page.waitForTimeout(80);
+  g = await esGeo();
+  h = await handleR(esV);
+  to = await grab(h.x, h.y, xAt(2));
+  await to(xAt(2.5) - 8);
+  await shot('esticar-1-video-travou-na-agulha');
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  await ev(() => window.__diretor.session.undo());
+  await ev(() => window.__diretor.playback.seek(5));
+  await page.waitForTimeout(80);
+  h = await handleR('es-t1');
+  to = await grab(h.x, h.y, xAt(1));
+  await to(xAt(2.5) - 8);
+  await shot('esticar-2-titulo-encostou-no-outro');
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  await ev(() => window.__diretor.session.undo());
+}
+
 // ---------- Revisão de usabilidade: menu do botão direito, buracos, legenda dividida, transição em todas, fades, ímã ----------
 {
   await ev(() => {
@@ -9966,6 +10134,147 @@ dropIfOk(pedacos, pedOk);
     s.load(project, path);
     s.dirty = dirty;
   }, keepFora);
+}
+
+// ---------- Claude importa um arquivo do computador para a Mídia (import_media) ----------
+// O Bruno baixa um pedaço de vídeo (a logo brilhando, em pé e a 60 fps) e pede ao Claude de fora para usar. Antes,
+// importar do computador era só pelo botão: agora o Claude passa o caminho, o arquivo entra na Mídia como no Adicionar
+// mídia (com a cópia leve e a miniatura), sem duplicar, com uma linha no chat, e erros claros quando o caminho não serve.
+{
+  await discardOpen();
+  const keepImp = await ev(() => ({ project: structuredClone(window.__diretor.session.project), path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty }));
+  // Numa cópia do projeto (nada do projeto do teste muda).
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    const p = structuredClone(s.project);
+    p.name = 'Importar pelo Claude (cópia)';
+    s.load(p, null);
+  });
+  const downloadsImp = join(out, 'Downloads ação');
+  mkdirSync(downloadsImp, { recursive: true });
+  const logoImp = join(downloadsImp, 'Brilho logo VI (5,42 a 6,30).mp4');
+  // 1080x1920, 60 fps, 0,9 s (54 quadros), sem som: como o pedaço que o Bruno baixou.
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=60:duration=0.9', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', logoImp]);
+  const pngImp = join(downloadsImp, 'logo.png');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x22aa66:size=400x300', '-frames:v', '1', pngImp]);
+  const wavImp = join(downloadsImp, 'batida.wav');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=2', wavImp]);
+  const before = await ev(() => ({ media: window.__diretor.session.project.media.length, clips: window.__diretor.session.project.clips.length, revision: window.__diretor.session.revision }));
+  await ev(() => window.__diretor.pages.set('midia'));
+  const r1 = await tool('import_media', { path: logoImp });
+  const after1 = await ev((p) => {
+    const s = window.__diretor.session;
+    const m = s.project.media.find((x) => x.path === p);
+    const last = s.activity.at(-1);
+    // Uma linha só: a do passo ("Claude conferiu um arquivo...") não se repete logo depois.
+    return { media: s.project.media.length, clips: s.project.clips.length, m, line: last?.kind === 'info' ? last.text : '', toolLine: last?.kind === 'tool' ? last.text : null };
+  }, logoImp);
+  const card = await page.waitForSelector(`[data-media-id="${r1.mediaId}"]`, { timeout: 10_000 }).then(() => true).catch(() => false);
+  check(
+    'import_media: o vídeo em pé de 60 fps entra na Mídia (só na Mídia, não na linha do tempo) com tamanho, duração e FPS, e o Claude recebe o mediaId',
+    /^med_/.test(r1.mediaId ?? '') && r1.kind === 'video' && r1.w === 1080 && r1.h === 1920 && r1.fps === 60 && Math.abs(r1.duration - 0.9) < 0.05 && r1.hasAudio === false &&
+      r1.name === basename(logoImp) && /propose_edit/.test(r1.hint ?? '') && after1.media === before.media + 1 && after1.clips === before.clips && after1.m?.id === r1.mediaId && card,
+    JSON.stringify({ r1, after1, card }),
+  );
+  const chatLine = await page
+    .waitForFunction((name) => [...document.querySelectorAll('.chat-panel .item.info')].some((el) => el.textContent.includes(name)), basename(logoImp), { timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  check(
+    'import_media: uma linha no chat do Diretor diz o que o Claude Desktop importou (nome, tamanho e FPS)',
+    after1.line === `Claude Desktop importou na Mídia: ${basename(logoImp)} (vídeo de 0,9 s, 1080×1920, 60 fps)` && chatLine && !after1.toolLine,
+    JSON.stringify({ line: after1.line, chatLine, toolLine: after1.toolLine }),
+  );
+  // A cópia leve sai sozinha, como no botão Importar (o vídeo em pé passa de 720p).
+  const proxyImp = await page
+    .waitForFunction((p) => window.__diretor.proxies.status(p)?.state === 'ready', logoImp, { timeout: 90_000 })
+    .then(() => true)
+    .catch(() => false);
+  const thumbImp = await page
+    .waitForFunction((id) => {
+      // O cartão de vídeo mostra um quadro do próprio vídeo (o da cópia leve, quando pronta).
+      const v = document.querySelector(`[data-media-id="${id}"] video`);
+      return !!v && v.readyState >= 2 && v.videoWidth > 0;
+    }, r1.mediaId, { timeout: 15_000 })
+    .then(() => true)
+    .catch(() => false);
+  check('import_media: a cópia leve (prévia) e a miniatura saem sozinhas, como no Adicionar mídia', proxyImp && thumbImp, JSON.stringify({ proxy: await ev((p) => window.__diretor.proxies.status(p), logoImp), thumbImp }));
+  await page.evaluate((id) => document.querySelector(`[data-media-id="${id}"]`)?.scrollIntoView({ block: 'center' }), r1.mediaId);
+  await page.evaluate(() => {
+    const box = document.querySelector('.assist-scroll');
+    box?.scrollTo({ top: box.scrollHeight });
+  });
+  await page.waitForTimeout(400);
+  await shot('importar-pelo-claude-1-midia');
+  // O mesmo arquivo de novo (no Windows, escrito com outra barra e outras maiúsculas): devolve a mesma mídia, sem duplicar.
+  const again = process.platform === 'win32' ? logoImp.replace(/\\/g, '/').toUpperCase() : `"${logoImp}"`;
+  const r2 = await tool('import_media', { path: again });
+  const after2 = await ev(() => window.__diretor.session.project.media.length);
+  check(
+    'import_media: o mesmo arquivo de novo devolve o mediaId que já estava, sem duplicar',
+    r2.mediaId === r1.mediaId && r2.alreadyInMedia === true && after2 === after1.media,
+    JSON.stringify({ again, r2, after2 }),
+  );
+  await ev(() => window.__diretor.pages.set('editar'));
+  // Imagem (com o nome escolhido) e som também entram, e o mediaId serve para pôr na linha do tempo pelo propose_edit.
+  const r3 = await tool('import_media', { path: pngImp, name: 'Logo verde' });
+  const r4 = await tool('import_media', { path: wavImp });
+  // Ctrl+Z tira o que o Claude importou (cada arquivo é um passo): os dois últimos saem, o vídeo fica.
+  await ev(() => {
+    window.__diretor.session.undo();
+    window.__diretor.session.undo();
+  });
+  const undone = await ev((ids) => ids.map((id) => window.__diretor.session.project.media.some((m) => m.id === id)), [r1.mediaId, r3.mediaId, r4.mediaId]);
+  check('import_media: Ctrl+Z desfaz o que o Claude importou, um arquivo por vez', JSON.stringify(undone) === '[true,false,false]', JSON.stringify({ undone }));
+  const ctxImp = await tool('get_context');
+  const propImp = await tool('propose_edit', {
+    requestId: 'importar-logo',
+    baseRevision: ctxImp.revision,
+    title: 'Logo brilhando no começo',
+    steps: [{ label: 'Logo', ops: [{ op: 'addClip', clip: { kind: 'video', id: 'imp_logo', mediaId: r1.mediaId, start: 0, row: 1 } }] }],
+  });
+  const draftImp = await ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'imp_logo') ?? null);
+  await discardOpen();
+  check(
+    'import_media: imagem (com o nome pedido) e som entram com o tipo certo, e o vídeo importado vai para a linha do tempo pelo propose_edit',
+    r3.kind === 'image' && r3.w === 400 && r3.h === 300 && r3.name === 'Logo verde' && r4.kind === 'audio' && Math.abs(r4.duration - 2) < 0.1 &&
+      !!propImp.id && !propImp.error && draftImp?.mediaId === r1.mediaId,
+    JSON.stringify({ r3, r4, propImp, draftImp }),
+  );
+  // Caminhos que não servem: nada entra na Mídia e o erro diz o motivo.
+  const mkvImp = join(downloadsImp, 'outro.mkv');
+  writeFileSync(mkvImp, 'x');
+  const emptyImp = join(downloadsImp, 'baixando.mp4');
+  writeFileSync(emptyImp, '');
+  const brokenImp = join(downloadsImp, 'quebrado.mp4');
+  writeFileSync(brokenImp, Buffer.alloc(4096, 7));
+  const folderImp = join(downloadsImp, 'pasta.png');
+  mkdirSync(folderImp, { recursive: true });
+  const mediaBeforeBad = await ev(() => window.__diretor.session.project.media.length);
+  const bad = {
+    missing: await tool('import_media', { path: join(downloadsImp, 'não existe.mp4') }),
+    link: await tool('import_media', { path: 'https://www.youtube.com/watch?v=abc' }),
+    relative: await tool('import_media', { path: 'Downloads/video.mp4' }),
+    mkv: await tool('import_media', { path: mkvImp }),
+    empty: await tool('import_media', { path: emptyImp }),
+    broken: await tool('import_media', { path: brokenImp }),
+    folder: await tool('import_media', { path: folderImp }),
+  };
+  const mediaAfterBad = await ev(() => window.__diretor.session.project.media.length);
+  check(
+    'import_media: caminho que não existe, link, caminho incompleto, tipo que o Diretor não abre, arquivo vazio, quebrado ou pasta: erro claro e nada entra',
+    bad.missing.error === 'not_found' && /não existe\.mp4/.test(bad.missing.message) && bad.link.error === 'invalid_path' && /link/.test(bad.link.message) &&
+      bad.relative.error === 'invalid_path' && bad.mkv.error === 'unsupported_type' && /mp4/.test(bad.mkv.message) && bad.empty.error === 'empty_file' &&
+      bad.broken.error === 'unreadable' && bad.folder.error === 'not_a_file' && mediaAfterBad === mediaBeforeBad,
+    JSON.stringify(bad),
+  );
+  await ev(({ project, path, dirty }) => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty;
+  }, keepImp);
 }
 
 // ---------- Tela Projetos: lista com miniatura, busca, abrir, renomear, duplicar, tirar da lista e excluir ----------

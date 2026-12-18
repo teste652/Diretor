@@ -30,6 +30,7 @@ import { fmtClock, momentTime } from '../core/storyboard';
 import { MAX_WAIT_SECONDS } from '../shared/bridgeTimeouts';
 import { outside } from './outside';
 import { storyboards } from './storyboards';
+import { sameMediaPath } from '../shared/mediaFiles';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
 export const bridgeStats = { lastCallAt: 0, lastDesktopCallAt: 0 };
@@ -55,6 +56,7 @@ const LABEL: Record<string, string> = {
   inspect_stock_photos: 'comparou candidatas da busca de fotos',
   inspect_image_media: 'conferiu a transparência de uma imagem da Mídia',
   add_photo: 'baixou uma foto para a Mídia',
+  import_media: 'conferiu um arquivo do computador para a Mídia',
   propose_storyboard: 'mostrou o roteiro em quadros',
   get_user_messages: 'leu as suas mensagens do Diretor',
   get_chat_history: 'leu a conversa do chat',
@@ -221,6 +223,74 @@ async function addPhotoForChat(params: Record<string, unknown>): Promise<unknown
     photo: r.photo,
     hint: 'Foto na Mídia (o usuário desfaz com Ctrl+Z). Para pôr na linha do tempo: {"op":"addClip","clip":{"kind":"image","mediaId":"' + media.id + '","start":<segundos>,"duration":<segundos>}}.',
   };
+}
+
+const ptNumber = (n: number, digits: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: digits });
+
+/** O que a mídia é, para a linha do chat: "vídeo de 0,9 s, 1080×1920, 60 fps". */
+function mediaSummary(m: MediaItem, fps?: number): string {
+  if (m.still) return `imagem ${m.width}×${m.height}`;
+  if (!(m.width > 0)) return `som de ${ptNumber(m.duration, 1)} s`;
+  return `vídeo de ${ptNumber(m.duration, 1)} s, ${m.width}×${m.height}${fps ? `, ${ptNumber(fps, 2)} fps` : ''}`;
+}
+
+/** Como a IA põe a mídia na linha do tempo depois (o import_media só põe na Mídia). */
+function addClipHint(m: MediaItem): string {
+  if (m.still) return `{"op":"addClip","clip":{"kind":"image","mediaId":"${m.id}","start":<segundos>,"duration":<segundos>}}`;
+  if (!(m.width > 0)) return `{"op":"addClip","clip":{"kind":"audio","mediaId":"${m.id}","start":<segundos>}} (faixa Música)`;
+  return `{"op":"addClip","clip":{"kind":"video","mediaId":"${m.id}","start":<segundos>,"in"?,"duration"?,"row"?}} ("row":1 = por cima do vídeo que está embaixo)`;
+}
+
+const mediaAnswer = (m: MediaItem, fps?: number) => ({
+  mediaId: m.id,
+  name: m.name,
+  kind: m.still ? 'image' : m.width > 0 ? 'video' : 'audio',
+  duration: m.still ? 0 : Math.round(m.duration * 1000) / 1000,
+  w: m.width,
+  h: m.height,
+  ...(fps ? { fps } : {}),
+  ...(m.still ? {} : { hasAudio: m.hasAudio }),
+});
+
+/**
+ * Um arquivo que já está no computador vai para a Mídia, como o Adicionar mídia (sem entrar na linha do
+ * tempo; a prévia leve e a miniatura saem sozinhas). O processo principal confere o caminho; o mesmo
+ * arquivo de novo devolve a mídia que já estava. Uma linha no chat diz o que entrou.
+ */
+async function importMediaForChat(params: Record<string, unknown>, client: string | undefined): Promise<unknown> {
+  const api = window.diretor;
+  if (!api?.mediaCheckImport) return { error: 'unavailable', message: 'Esta versão do Diretor não importa arquivos pela IA.' };
+  if (typeof params.path !== 'string' || !params.path.trim()) return { error: 'invalid_param', message: 'Passe path: o caminho completo do arquivo no computador.' };
+  if (params.name !== undefined && (typeof params.name !== 'string' || params.name.length > 120))
+    return { error: 'invalid_param', message: 'name: o nome que aparece na Mídia (até 120 letras), ou sem name para usar o do arquivo.' };
+  const opened = session.loads;
+  const file = await api.mediaCheckImport(params.path);
+  if ('error' in file) return file;
+  const existing = session.project.media.find((m) => sameMediaPath(m.path, file.path));
+  if (existing)
+    return { ...mediaAnswer(existing), alreadyInMedia: true, hint: `Este arquivo já estava na Mídia (nada foi duplicado). Para pôr na linha do tempo, proponha com propose_edit: ${addClipHint(existing)}.` };
+  const base = file.path.split(/[\\/]/).pop() ?? file.path;
+  const name = typeof params.name === 'string' && params.name.trim() ? params.name.trim() : base;
+  let media: MediaItem;
+  let fps: number | undefined;
+  if (file.kind === 'image') {
+    const info = await imagePool.probe(file.path);
+    if ('error' in info) return { error: 'unreadable', message: `${base} não abriu como imagem (${info.error}).` };
+    media = { id: newId('med'), path: file.path, name, duration: 0, width: info.width, height: info.height, hasAudio: false, still: true };
+  } else {
+    const info = (await api.probeMedia(file.path)) as { duration: number; width: number; height: number; hasAudio: boolean; fps?: number } | { error: string } | null;
+    if (info && 'error' in info) return { error: 'unreadable', message: String(info.error) };
+    if (!info) return { error: 'unreadable', message: `Não consegui ler ${base}: o arquivo pode estar corrompido ou ainda sendo baixado.` };
+    media = { id: newId('med'), path: file.path, name, duration: info.duration, width: info.width, height: info.height, hasAudio: info.hasAudio };
+    fps = info.width > 0 ? info.fps : undefined;
+  }
+  // Outro projeto abriu enquanto o arquivo era lido: não importa no projeto errado.
+  if (session.loads !== opened || !projects.isOpen()) return { error: 'project_changed', message: 'O projeto aberto mudou enquanto o arquivo era lido. Chame de novo.' };
+  const ok = session.dispatch([{ op: 'addMedia', media }], `Importar ${media.name}`);
+  if (!ok.ok) return { error: 'import_failed', message: ok.message || `Não consegui importar ${base}.` };
+  const who = client === 'codex' ? 'Codex' : client ? 'Claude' : 'Claude Desktop';
+  session.log('info', `${who} importou na Mídia: ${media.name} (${mediaSummary(media, fps)})`);
+  return { ...mediaAnswer(media, fps), hint: `Na Mídia (o usuário desfaz com Ctrl+Z); ainda não está na linha do tempo. Para pôr, proponha com propose_edit: ${addClipHint(media)}.` };
 }
 
 /** Receitas já medidas nesta sessão, por mídia. */
@@ -557,6 +627,7 @@ export function connectBridge(): () => void {
       else if (method === 'inspect_stock_photos') result = await inspectStockPhotosForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'inspect_image_media') result = await inspectImageForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
       else if (method === 'add_photo') result = await addPhotoForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'import_media') result = await importMediaForChat((params ?? {}) as Record<string, unknown>, client);
       else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'analyze_reference_video') result = await analyzeReferenceForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
@@ -600,7 +671,9 @@ export function connectBridge(): () => void {
       if (client) chat.markProposal(applied, client);
       else outside.markProposal(applied);
     }
-    session.log('tool', `${client === 'codex' ? 'Codex' : 'Claude'} ${LABEL[method] ?? method}`);
+    // Arquivo importado: a linha do chat já diz qual (a do passo repetiria).
+    const imported = method === 'import_media' && !!result && typeof result === 'object' && 'mediaId' in result && !('alreadyInMedia' in result);
+    if (!imported) session.log('tool', `${client === 'codex' ? 'Codex' : 'Claude'} ${LABEL[method] ?? method}`);
     api.bridgeRespond(id, result);
   });
   return () => {

@@ -45,6 +45,11 @@ beforeAll(async () => {
       return { queued: true };
     }
     // Fotos da internet moram na interface (busca por IPC e importação): aqui só a forma do repasse.
+    // Importar do computador mora na interface (o processo principal confere o caminho): aqui só o repasse.
+    if (m === 'import_media') {
+      photoCalls.push({ m, p });
+      return { mediaId: 'med_logo', name: 'Brilho logo VI.mp4', kind: 'video', duration: 0.9, w: 1080, h: 1920, fps: 60, hasAudio: false };
+    }
     if (m === 'search_photos' || m === 'add_photo') {
       photoCalls.push({ m, p });
       return m === 'search_photos' ? { provider: 'openverse', photos: [] } : { mediaId: 'med_x', name: 'foto.jpg' };
@@ -109,7 +114,7 @@ describe('servidor MCP', () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'add_photo', 'analyze_reference_video', 'cancel_proposal', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
-      'find_breaths', 'get_chat_history', 'get_context', 'get_proposal', 'get_user_messages', 'inspect_color_key', 'inspect_image_media', 'inspect_reference_video', 'inspect_stock_photos',
+      'find_breaths', 'get_chat_history', 'get_context', 'get_proposal', 'get_user_messages', 'import_media', 'inspect_color_key', 'inspect_image_media', 'inspect_reference_video', 'inspect_stock_photos',
       'preview_visual_edit', 'propose_edit', 'propose_storyboard', 'render_draft', 'review_edit', 'search_photos', 'track_object',
     ]);
   });
@@ -279,6 +284,24 @@ describe('servidor MCP', () => {
     let refused = false;
     try {
       refused = !!((await client.callTool({ name: 'add_photo', arguments: {} })) as { isError?: boolean }).isError;
+    } catch {
+      refused = true;
+    }
+    expect(refused).toBe(true);
+    expect(photoCalls.length).toBe(n);
+  });
+
+  it('import_media: o caminho e o nome chegam ao editor como foram pedidos; sem caminho, nem chega', async () => {
+    const args = { path: 'C:\\Users\\Bruno\\Downloads\\Brilho logo VI (5,42 a 6,30).mp4', name: 'Brilho logo VI.mp4' };
+    expect(await tool('import_media', args)).toMatchObject({ mediaId: 'med_logo', kind: 'video', w: 1080, h: 1920, fps: 60 });
+    expect(photoCalls.at(-1)).toEqual({ m: 'import_media', p: args });
+    // As instruções ensinam a usar (o que era "só do usuário" virou ferramenta).
+    const { tools } = await client.listTools();
+    expect(tools.find((t) => t.name === 'import_media')?.description).toMatch(/Adicionar mídia.*mp4.*png.*mp3/);
+    const n = photoCalls.length;
+    let refused = false;
+    try {
+      refused = !!((await client.callTool({ name: 'import_media', arguments: { path: '' } })) as { isError?: boolean }).isError;
     } catch {
       refused = true;
     }

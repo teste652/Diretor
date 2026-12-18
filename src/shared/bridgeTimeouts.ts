@@ -17,6 +17,8 @@ const LONG = new Set([
   'render_draft',
   // Busca e download na internet: pode passar dos 20 s numa conexão lenta.
   'search_photos', 'inspect_stock_photos', 'add_photo',
+  // Ler um vídeo grande de um disco externo ou da rede (import_media) pode passar dos 15 s.
+  'import_media',
 ]);
 
 function waitSeconds(params: unknown): number {

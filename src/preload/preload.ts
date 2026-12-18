@@ -42,6 +42,8 @@ const api = {
   openCube: (): Promise<{ name: string; text: string } | { error: string } | null> => ipcRenderer.invoke('color:openCube'),
   probeMedia: (path: string) => ipcRenderer.invoke('media:probe', path),
   mediaExists: (path: string): Promise<boolean> => ipcRenderer.invoke('media:exists', path),
+  /** import_media: confere o caminho que a IA mandou (completo, tipo aceito, existe e abre) e devolve como o Diretor guarda. */
+  mediaCheckImport: (path: string): Promise<import('../main/importFile').ImportCheck> => ipcRenderer.invoke('media:checkImport', path),
   openProject: (path?: string): Promise<{ path: string; json: unknown } | { error: string } | null> => ipcRenderer.invoke('project:open', path),
   /** Salvar uma cópia (pergunta onde, sem `path`): a cópia leva o nome do arquivo e entra na tela Projetos. */
   saveProject: (project: unknown, path?: string): Promise<{ path: string } | { error: string } | null> => ipcRenderer.invoke('project:save', { project, path }),
