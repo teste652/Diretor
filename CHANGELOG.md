@@ -4,6 +4,9 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **O Claude pode pôr na Mídia um arquivo que já está no seu computador.** Diga a ele qual é (ex.: o vídeo que você baixou em Downloads) e ele importa sozinho, como o botão **Adicionar mídia**: o arquivo entra só na Mídia (não na linha do tempo), com a cópia leve e a miniatura, e uma linha no chat diz o que entrou, com o tamanho e o FPS. O mesmo arquivo de novo não duplica, e **Ctrl+Z** desfaz.
+  - Vale para vídeo (mp4, mov, webm, m4v), imagem (png, jpg, webp, gif, bmp) e som (mp3, wav, m4a, aac, flac, ogg, opus). Se o caminho não existir, for uma pasta, um link ou um tipo que o Diretor não abre, ele avisa o motivo e nada entra.
+  - O Claude Desktop (o de fora) precisa abrir de novo a conexão com o Diretor depois da atualização para ver a ferramenta nova.
 - **Esticar ou encolher um clipe pela ponta também dá a travadinha.** Antes, só o clipe arrastado inteiro travava; puxando a ponta (as alças das bordas) ela passava direto. Agora:
   - **Na agulha:** esticando (ou encolhendo) um vídeo, texto, legenda, imagem ou som pela ponta, quando ela chega perto da agulha (uns 12 px), trava ali e a agulha acende. Continue puxando e, passando uns 12 px do outro lado, ela solta e segue o mouse.
   - **Na ponta de outro clipe:** chegando no começo ou no fim de outro clipe da mesma faixa (inclusive o vídeo de cima ou de baixo), trava encostada certinho, com a linha amarela onde travou. As pontas das outras faixas (música, legendas...) puxam de leve (8 px). Segurando **Alt**, nada gruda.
