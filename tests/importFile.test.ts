@@ -43,30 +43,31 @@ describe('import_media: caminho do arquivo', () => {
   });
 });
 
+// No disco, com o sistema de verdade (no CI, o Windows: C:\...).
 describe('import_media: o arquivo no disco', () => {
   const dir = mkdtempSync(join(tmpdir(), 'diretor-import-'));
   const video = join(dir, 'Brilho logo VI (5,42 a 6,30).mp4');
   writeFileSync(video, Buffer.from('conteúdo'));
 
   it('arquivo que existe e abre: devolve o caminho, o tipo e o tamanho em bytes', () => {
-    expect(checkImportFile(video, 'linux')).toEqual({ path: video, kind: 'video', bytes: Buffer.byteLength('conteúdo') });
+    expect(checkImportFile(video)).toEqual({ path: video, kind: 'video', bytes: Buffer.byteLength('conteúdo') });
   });
 
   it('não existe, é pasta ou está vazio: erro claro com o nome do arquivo', () => {
-    expect(checkImportFile(join(dir, 'sumiu.mp4'), 'linux')).toMatchObject({ error: 'not_found', message: expect.stringMatching(/Não achei sumiu\.mp4/) });
-    expect(checkImportFile(join(dir, 'pasta', 'dentro.mp4'), 'linux')).toMatchObject({ error: 'not_found' });
+    expect(checkImportFile(join(dir, 'sumiu.mp4'))).toMatchObject({ error: 'not_found', message: expect.stringMatching(/Não achei sumiu\.mp4/) });
+    expect(checkImportFile(join(dir, 'pasta', 'dentro.mp4'))).toMatchObject({ error: 'not_found' });
     const folder = join(dir, 'fotos.png');
     mkdirSync(folder);
-    expect(checkImportFile(folder, 'linux')).toMatchObject({ error: 'not_a_file', message: expect.stringMatching(/pasta/) });
+    expect(checkImportFile(folder)).toMatchObject({ error: 'not_a_file', message: expect.stringMatching(/pasta/) });
     const empty = join(dir, 'baixando.mp4');
     writeFileSync(empty, '');
-    expect(checkImportFile(empty, 'linux')).toMatchObject({ error: 'empty_file', message: expect.stringMatching(/baixando\.mp4/) });
+    expect(checkImportFile(empty)).toMatchObject({ error: 'empty_file', message: expect.stringMatching(/baixando\.mp4/) });
   });
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('sem permissão de leitura: erro claro', () => {
     const locked = join(dir, 'trancado.mp3');
     writeFileSync(locked, 'x');
     chmodSync(locked, 0o000);
-    expect(checkImportFile(locked, 'linux')).toMatchObject({ error: 'unreadable', message: expect.stringMatching(/trancado\.mp3/) });
+    expect(checkImportFile(locked)).toMatchObject({ error: 'unreadable', message: expect.stringMatching(/trancado\.mp3/) });
   });
 });
