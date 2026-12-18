@@ -6,7 +6,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -10324,6 +10324,110 @@ await app.close();
     return window.__diretor.flushProjects();
   });
   await app5.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
+// ---------- Original apagado: depois de reiniciar, a prévia e os rascunhos da IA continuam pela cópia leve ----------
+// O Bruno apagou um vídeo de 6 GB para liberar espaço e seguiu editando (a prévia já estava no proxy). O Diretor atualizou,
+// reiniciou e a prévia ficou preta: o nome do proxy (e o do som guardado) vem do tamanho e da data do original, e sem o
+// original não dava mais para achar. Agora a lista fica no disco; só a exportação pede o original, e diz por quê.
+{
+  const launchApp = () =>
+    _electron.launch({
+      executablePath: installed ?? electronPath,
+      args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+      env: appEnv,
+    });
+  const gone = join(out, 'vai ser apagado.mp4');
+  const hidden = `${gone}.guardado`;
+  // Pesado (1080x1920): ganha proxy. Com som, para o som guardado também contar.
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=30:duration=2', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', gone]);
+  const appA = await launchApp();
+  const pageA = await appA.firstWindow();
+  await pageA.setViewportSize({ width: 1480, height: 920 }).catch(() => undefined);
+  await pageA.waitForFunction(() => !!window.__diretor);
+  await pageA.evaluate(() => window.__diretor.createNew(null, 30));
+  await pageA.waitForFunction(() => !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
+  await pageA.evaluate((p) => window.__diretor.importPaths([p]), gone);
+  await pageA.waitForFunction(() => window.__diretor.session.project.clips.length === 1, null, { timeout: 10_000 });
+  await pageA.waitForFunction((p) => ['ready', 'failed'].includes(window.__diretor.proxies.status(p)?.state) && ['ready', 'failed', 'none'].includes(window.__diretor.waves.status(p)?.state), gone, { timeout: 90_000 });
+  const before = await pageA.evaluate((p) => ({ proxy: window.__diretor.proxies.status(p), wave: window.__diretor.waves.status(p)?.state, file: window.__diretor.session.filePath }), gone);
+  await pageA.evaluate(() => window.__diretor.flushProjects());
+  await appA.close();
+
+  // O original some (aqui, guardado com outro nome para voltar no fim) e o Diretor abre de novo, como depois de atualizar.
+  rmSync(hidden, { force: true });
+  renameSync(gone, hidden);
+  const appB = await launchApp();
+  const pageB = await appB.firstWindow();
+  await pageB.setViewportSize({ width: 1480, height: 920 }).catch(() => undefined);
+  await pageB.waitForFunction(() => !!window.__diretor);
+  await pageB.evaluate((f) => window.__diretor.openProject(f), before.file);
+  await pageB.waitForFunction((f) => !window.__diretor.projects.isHome() && window.__diretor.session.filePath === f, before.file, { timeout: 15_000 });
+  await pageB.waitForFunction((p) => window.__diretor.proxies.status(p) && window.__diretor.waves.status(p) && !['queued', 'working'].includes(window.__diretor.waves.status(p).state), gone, { timeout: 15_000 }).catch(() => undefined);
+  const toastB = await pageB
+    .waitForFunction(() => /não está mais no computador/.test(document.querySelector('.toast')?.textContent ?? '') && document.querySelector('.toast').textContent, null, { timeout: 5000 })
+    .then((h) => h.jsonValue())
+    .catch(() => '');
+  await pageB.evaluate((t) => window.__diretor.playback.seek(t), 1);
+  await pageB.evaluate(() => window.__diretor.previewSettled());
+  const after = await pageB.evaluate(async (p) => {
+    const d = window.__diretor;
+    const media = d.session.project.media[0];
+    // Luz média do quadro da prévia (0 = preto).
+    const cv = document.querySelector('[data-testid=preview-canvas]');
+    const img = new Image();
+    img.src = cv.toDataURL('image/png');
+    await img.decode();
+    const small = document.createElement('canvas');
+    small.width = 32;
+    small.height = 32;
+    const g = small.getContext('2d');
+    g.drawImage(img, 0, 0, 32, 32);
+    const px = g.getImageData(0, 0, 32, 32).data;
+    let sum = 0;
+    for (let i = 0; i < px.length; i += 4) sum += (px[i] + px[i + 1] + px[i + 2]) / 3;
+    return { proxy: d.proxies.status(p), opened: d.previewPool.current.openedPath(media.id), light: sum / (px.length / 4), wave: d.waves.status(p)?.state, peaks: !!d.waves.peaks(p) };
+  }, gone);
+  await pageB.click('[data-testid=page-midia]');
+  const lineB = await pageB.waitForSelector('[data-testid=proxy-original-missing]', { timeout: 5000 }).then((el) => el.textContent()).catch(() => null);
+  await pageB.screenshot({ path: join(out, 'original-apagado-1-midia.png') });
+  await pageB.click('[data-testid=page-editar]');
+  check(
+    'original apagado e o Diretor reiniciado: a prévia abre a cópia leve feita antes (não fica preta), com o som guardado, e a Mídia e um aviso dizem que o original sumiu',
+    before.proxy?.state === 'ready' && before.wave === 'ready' && !existsSync(gone) &&
+      after.proxy?.state === 'ready' && after.proxy.originalMissing === true && samePath(after.proxy.proxyPath ?? '', before.proxy.proxyPath ?? '') &&
+      samePath(after.opened ?? '', before.proxy.proxyPath ?? '') && after.light > 30 && after.wave === 'ready' && after.peaks &&
+      /Original apagado/.test(lineB ?? '') && /não está mais no computador/.test(toastB ?? ''),
+    JSON.stringify({ before: { proxy: before.proxy?.state, wave: before.wave }, after: { ...after, proxy: after.proxy && { state: after.proxy.state, missing: after.proxy.originalMissing, error: after.proxy.error } }, lineB, toastB }),
+  );
+
+  // O rascunho da IA (render_draft) também sai da cópia leve; a exportação final pede o original e diz por quê.
+  const clientB = new Client({ name: 'e2e-original-apagado', version: '1' });
+  await clientB.connect(new StdioClientTransport({ command: claudeEntry.command, args: claudeEntry.args, env: { ...process.env, ...claudeEntry.env, DIRETOR_BRIDGE_FILE: bridgeFile } }));
+  let draftCall = await clientB.callTool({ name: 'render_draft', arguments: { end: 1 } });
+  for (let i = 0; i < 8 && JSON.parse(draftCall.content[0].text).state === 'pending'; i++)
+    draftCall = await clientB.callTool({ name: 'render_draft', arguments: { checkId: JSON.parse(draftCall.content[0].text).checkId } });
+  const draftB = JSON.parse(draftCall.content[0].text);
+  await clientB.close();
+  const goneOut = join(out, 'original-apagado-exportado.mp4');
+  const expB = await pageB.evaluate((o) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: o }), goneOut);
+  check(
+    'original apagado: o rascunho quadro a quadro da IA sai da cópia leve; exportar avisa que o vídeo final precisa do original',
+    draftB.state === 'done' && draftB.frames === 30 && !expB.ok && /vídeo final precisa do original/.test(expB.error ?? '') && !existsSync(goneOut),
+    JSON.stringify({ draft: { state: draftB.state, frames: draftB.frames, error: draftB.message }, export: expB.error }),
+  );
+
+  // O original volta (baixado de novo, HD ligado): voltando para o Diretor, ele confere e o aviso some.
+  renameSync(hidden, gone);
+  await pageB.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const back = await pageB
+    .waitForFunction((p) => window.__diretor.proxies.status(p)?.state === 'ready' && !window.__diretor.proxies.status(p).originalMissing, gone, { timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  check('o original voltou: voltando para o Diretor, a prévia sai do aviso e segue com o proxy dele', back, JSON.stringify(await pageB.evaluate((p) => window.__diretor.proxies.status(p), gone)));
+  await pageB.evaluate(() => window.__diretor.flushProjects());
+  await appB.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 

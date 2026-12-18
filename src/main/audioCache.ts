@@ -18,6 +18,7 @@ import { closeSync, openSync, readSync } from 'node:fs';
 import { splitTempo } from '../core/speed';
 import { ANALYSIS_VERSION, type AudioAnalysis, BreathAnalyzer } from '../core/audio/breaths';
 import { createReadStream } from 'node:fs';
+import { knownOriginals } from './knownOriginals';
 
 export type WaveState = 'queued' | 'working' | 'ready' | 'none' | 'failed';
 
@@ -78,6 +79,8 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
   const noneOf = (key: string) => join(deps.dir(), `${key}.semsom`);
   const pcmOf = (key: string) => join(deps.dir(), `${key}.pcm`);
   const fxOf = (key: string, chain: string) => join(deps.dir(), `${key}-${fxKey(chain)}.pcm`);
+  /** O último som decodificado de cada original, guardado no disco: se o original sumir, a prévia ainda tem o som depois de reiniciar. */
+  const known = knownOriginals(deps.dir, (key) => existsSync(pcmOf(key)) || existsSync(noneOf(key)));
   /** Voz recomendada: situação de cada som processado (por fonte "<caminho>#<cadeia>"). */
   const fxStatus = new Map<string, { path: string; chain: string; state: 'queued' | 'working' | 'ready' | 'failed'; error?: string }>();
   const fxQueue: string[] = [];
@@ -118,7 +121,12 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
         continue;
       }
       if (!key) {
-        const st: WaveStatus = { path, state: 'failed', error: 'arquivo não encontrado' };
+        // O original sumiu: o som decodificado dele, se ainda estiver no disco (a prévia e os rascunhos continuam com som).
+        const last = known.get(path);
+        let st: WaveStatus = { path, state: 'failed', error: 'arquivo não encontrado' };
+        if (last && existsSync(fileOf(last)) && existsSync(pcmOf(last))) st = { path, state: 'ready' };
+        else if (last && existsSync(noneOf(last))) st = { path, state: 'none' };
+        if (st.state !== 'failed') keys.set(path, last!);
         status.set(path, st);
         out.push(st);
         continue;
@@ -131,6 +139,7 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
         st = { path, state: 'queued' };
         queue.push(path);
       }
+      if (st.state !== 'queued') known.set(path, key);
       status.set(path, st);
       out.push(st);
     }
@@ -276,6 +285,7 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
       if (/matches no streams|does not contain any stream|Stream map '0:a:0'/i.test(err) || pb.frames === 0) {
         try {
           writeFileSync(noneOf(key), '');
+          known.set(path, key);
         } catch {
           /* só evita pedir de novo */
         }
@@ -295,6 +305,7 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
       send({ path, state: 'failed', error: e instanceof Error ? e.message : String(e) });
       return;
     }
+    known.set(path, key);
     send({ path, state: 'ready' });
     evict();
   }

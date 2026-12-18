@@ -400,7 +400,7 @@ export function MediaList() {
 function VisualMediaCard({ media, used, isNew }: { media: MediaItem; used: boolean; isNew: boolean }) {
   const [adding, setAdding] = useState(false);
   const previewing = useSourcePreview()?.id === media.id;
-  const src = mediaUrl(media.path);
+  const src = mediaUrl(media.still ? media.path : proxies.fallbackPath(media));
   const keepSpaceOnButton = (e: React.KeyboardEvent) => {
     if (e.code === 'Space') e.stopPropagation();
   };
@@ -456,6 +456,16 @@ function VisualMediaCard({ media, used, isNew }: { media: MediaItem; used: boole
 function ProxyLine({ path }: { path: string }) {
   const st = proxies.status(path);
   if (!st || st.state === 'none') return null;
+  if (st.state === 'ready' && st.originalMissing)
+    return (
+      <div
+        className="proxy-line missing"
+        title={`O arquivo original não está mais no computador (foi apagado ou movido): ${path}\nA prévia e as conferências da IA usam a cópia leve (540p). Para exportar o vídeo, ponha o arquivo de volta nesse lugar (ou baixe de novo com o mesmo nome).`}
+        data-testid="proxy-original-missing"
+      >
+        ⚠ Original apagado: prévia pela cópia leve
+      </div>
+    );
   if (st.state === 'ready')
     return (
       <div

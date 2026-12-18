@@ -1,6 +1,7 @@
 import type { ImageClip, MediaItem, Project } from '../core/model';
 import { type VideoFrame, videosToShow, visibleClipsAt } from '../core/render';
 import { imagePool } from './images';
+import { proxies } from './proxies';
 import { mediaUrl, SEEK_EPSILON, seekExact } from './video';
 
 /** Cada leitura (uma imagem ou um quadro de vídeo) tem este tempo. */
@@ -82,7 +83,8 @@ export function createVisualMediaReader(project: Project, expected: readonly str
     video.preload = 'auto';
     video.muted = true;
     video.crossOrigin = 'anonymous';
-    video.src = mediaUrl(media.path);
+    // Original apagado: o quadro sai da cópia leve que a prévia usa.
+    video.src = mediaUrl(proxies.fallbackPath(media));
     videos.set(media.id, video);
     return video;
   }
