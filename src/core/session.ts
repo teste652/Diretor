@@ -2,10 +2,10 @@
 // propostas do Claude em rascunho. É a única porta de entrada para mudar o
 // projeto, tanto pela interface quanto pelo MCP.
 
-import { type Op, OpValidationError, USER_ONLY_OPS, aiFpsChange, applyOps, describeOp, isTagOnly, touchedClipIds } from './operations';
-import { type Project, createProject, findClip } from './model';
-import { type Seam, draftSeams } from './pieces';
-import { SAME_T } from './time';
+import { type Op, OpValidationError, TAG_OPS, USER_ONLY_OPS, aiFpsChange, applyOps, describeOp, isTagOnly, touchedClipIds } from './operations';
+import { type Project, type TimelineTag, createProject, findClip } from './model';
+import { type Seam, draftSeams, mapTagTime } from './pieces';
+import { EPS, SAME_T, round } from './time';
 import { speedOf } from './speed';
 import { recordAiStep } from './layers';
 
@@ -283,6 +283,13 @@ const usesTimelineTime = (ops: Op[]) =>
       (o?.op === 'updateClip' && o.set?.start !== undefined),
   );
 
+/**
+ * As ops do rascunho sem as das etiquetas. Um corte da IA (ou seu, dentro do rascunho) leva junto as etiquetas da régua
+ * que existiam quando ele foi feito; as gravadas depois (ou tiradas, ou movidas) ficariam de fora, e uma que saiu do
+ * projeto quebraria o rascunho inteiro. A view põe as etiquetas de agora no lugar (placeDraftTags).
+ */
+const draftOps = (step: ProposalStep): Op[] => [...step.ops, ...step.manualOps].filter((o) => !TAG_OPS.includes(o.op));
+
 export class EditorSession {
   project: Project;
   past: HistoryEntry[] = [];
@@ -388,12 +395,75 @@ export class EditorSession {
     const key = `${this.project.revision}:${p.id}:${p.version}`;
     if (this.viewCache?.key === key) return this.viewCache.project;
     try {
-      const project = applyOps(this.project, [...step.ops, ...step.manualOps]).project;
+      const ops = draftOps(step);
+      const project = this.placeDraftTags(applyOps(this.project, ops).project, ops);
       this.viewCache = { key, project };
       return project;
     } catch {
       return this.project;
     }
+  }
+
+  /**
+   * As etiquetas da régua no rascunho: com um rascunho que corta ou empurra (os tempos da linha do tempo mudam), cada
+   * uma vai para onde está o quadro que ela aponta no projeto gravado. As presas num clipe já andam com ele.
+   */
+  private placeDraftTags(view: Project, ops: Op[]): Project {
+    if (!view.tags?.some((t) => !t.clipId)) return view;
+    if (!ops.some((o) => o.op === 'shiftClips') && !draftSeams(this.project, view).length) return view;
+    view.tags = view.tags.map((t) => (t.clipId ? t : { ...t, at: mapTagTime(this.project, view, t.at) }));
+    return view;
+  }
+
+  /**
+   * Um instante da linha do tempo na tela (a do rascunho, se ele corta) no projeto gravado: para gravar uma etiqueta da
+   * régua no quadro que a pessoa vê. Sem rascunho que corta, é o mesmo.
+   */
+  toProjectTime(t: number): number {
+    return this.draftInfo.ripple ? mapTagTime(this.view, this.project, t) : t;
+  }
+
+  /**
+   * O `at` no projeto gravado de uma etiqueta presa no clipe `clipId` que, na tela, aponta `at` segundos dentro dele.
+   * Sem rascunho é o mesmo. Um rascunho que mexe no tempo de dentro do clipe (aparar o começo, velocidade, dividir...)
+   * leva a etiqueta junto, então procura o quadro do clipe gravado que vai parar ali: põe uma etiqueta de teste em
+   * cada quadro e aplica o rascunho. null se nenhum vai (esse trecho do clipe só existe no rascunho).
+   */
+  clipTagAt(clipId: string, at: number): number | null {
+    const step = this.activeStep;
+    if (!step) return at;
+    const c = findClip(this.project, clipId);
+    if (!c) return null;
+    const frame = 1 / this.project.settings.fps;
+    const ops = draftOps(step);
+    const land = (ats: number[]): { p: number; v: number }[] => {
+      const probes: TimelineTag[] = ats.map((a, i) => ({ id: `probe_${i}`, n: i + 1, color: 'verde', at: a, clipId }));
+      try {
+        const out = applyOps({ ...this.project, tags: probes }, ops).project;
+        return (out.tags ?? []).filter((t) => t.clipId === clipId).map((t) => ({ p: ats[Number(t.id.slice(6))], v: t.at }));
+      } catch {
+        return [];
+      }
+    };
+    const grid = (a: number, b: number, dt: number) => {
+      const out: number[] = [];
+      for (let k = 0; a + k * dt <= b + EPS; k++) out.push(round(Math.min(b, a + k * dt)));
+      return out;
+    };
+    // Empate (a etiqueta que passou da ponta do clipe fica na ponta): no começo vale a mais tarde, no fim a mais cedo.
+    const early = at < (findClip(this.view, clipId)?.duration ?? c.duration) / 2;
+    const pick = (hits: { p: number; v: number }[], best?: { p: number; v: number }) => {
+      for (const h of hits) {
+        const d = Math.abs(h.v - at) - (best ? Math.abs(best.v - at) : Infinity);
+        if (d < -EPS || (Math.abs(d) <= EPS && best && (early ? h.p > best.p : h.p < best.p))) best = h;
+      }
+      return best;
+    };
+    // Um quadro por vez (até 1000 testes); num clipe mais longo, primeiro de longe e depois quadro a quadro em volta.
+    const dt = Math.max(frame, c.duration / 1000);
+    let best = pick(land([...(at >= 0 && at <= c.duration ? [at] : []), ...grid(0, c.duration, dt)]));
+    if (best && dt > frame && Math.abs(best.v - at) > frame / 2) best = pick(land(grid(Math.max(0, best.p - dt), Math.min(c.duration, best.p + dt), frame)), best);
+    return best && Math.abs(best.v - at) <= frame / 2 + EPS ? best.p : null;
   }
 
   /**
@@ -824,7 +894,7 @@ export class EditorSession {
           let ok = same;
           if (ok && step?.status === 'draft') {
             try {
-              applyOps(this.project, [...step.ops, ...step.manualOps]);
+              applyOps(this.project, draftOps(step));
             } catch {
               ok = false;
             }
@@ -1101,7 +1171,13 @@ export class EditorSession {
     const s = p.steps[p.current];
     if (!s || s.status !== 'draft') return false;
     try {
-      this.commit([...s.ops, ...s.manualOps], `Claude: ${s.label}`, 'ai', { proposalId: p.id, stepId: s.id, aiStep: { title: p.title, label: s.label } });
+      // As etiquetas da régua vão para onde a view mostrou (o mesmo quadro de antes do corte).
+      const placed = new Map((this.view.tags ?? []).map((t) => [t.id, t.at]));
+      const moved: Op[] = (this.project.tags ?? []).flatMap((t) => {
+        const at = placed.get(t.id);
+        return !t.clipId && at !== undefined && Math.abs(at - t.at) > EPS ? [{ op: 'updateTag' as const, tagId: t.id, set: { at } }] : [];
+      });
+      this.commit([...draftOps(s), ...moved], `Claude: ${s.label}`, 'ai', { proposalId: p.id, stepId: s.id, aiStep: { title: p.title, label: s.label } });
     } catch (e) {
       this.markStale(p, `O rascunho não se aplica mais: ${e instanceof Error ? e.message : e}`);
       return false;
