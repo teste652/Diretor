@@ -36,6 +36,8 @@ import {
   laneGapAt,
   closeGapOps,
   snapNeedle,
+  strongEditPoints,
+  trimMagnet,
 } from '../src/renderer/timelineLogic';
 import { base, clip, run, videos } from './fixtures';
 
@@ -501,6 +503,81 @@ describe('clipe trava na agulha e na ponta de outro ao arrastar', () => {
   it('com Alt anda livre e não para no 0 s nem passa dele', () => {
     expect(groupMagnet({ clips }, a, 3.8, 5, 0.1, true, 0.3)).toEqual({ dt: 3.8, at: null, needle: false });
     expect(groupMagnet({ clips }, a, -3, 5, 0.1, true, 0.3)).toEqual({ dt: -1, at: null, needle: false });
+  });
+});
+
+describe('esticar ou encolher um clipe pela ponta: trava na agulha e na ponta de outro', () => {
+  // Vídeo de 20 s. Linha de baixo: v1 [0, 4) e v2 [6, 9) (do 6 s do arquivo). Por cima (linha 1): ov [1, 5).
+  // Título t1 [2, 3), legenda c1 [6,5, 7,5) e música [0, 12).
+  const p = applyOps(createProject(), [
+    { op: 'addMedia', media: { id: 'm1', path: '/v/a.mp4', name: 'a.mp4', duration: 20, width: 64, height: 64, hasAudio: true } },
+    { op: 'addMedia', media: { id: 'mu', path: '/m/mu.mp3', name: 'mu.mp3', duration: 30, width: 0, height: 0, hasAudio: true } },
+    { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', start: 0, duration: 4 } },
+    { op: 'addClip', clip: { kind: 'video', id: 'v2', mediaId: 'm1', start: 6, in: 6, duration: 3 } },
+    { op: 'addClip', clip: { kind: 'video', id: 'ov', mediaId: 'm1', start: 1, duration: 4, row: 1 } },
+    { op: 'addClip', clip: { kind: 'title', id: 't1', text: 'A', start: 2, duration: 1 } },
+    { op: 'addClip', clip: { kind: 'caption', id: 'c1', text: 'oi', start: 6.5, duration: 1 } },
+    { op: 'addClip', clip: { kind: 'audio', id: 'mus', mediaId: 'mu', start: 0, duration: 12 } },
+  ]).project;
+  const tm = (id: string, edge: 'start' | 'end', dt: number, playhead = 15, free = false) => trimMagnet(p, id, edge, dt, playhead, 0.1, free, 0.3);
+
+  it('o fim esticado trava na agulha (ela acende) dos dois lados dela; passando do ímã, solta', () => {
+    // Agulha em 2,5 (encolhendo o fim de 4 s): ela puxa a 0,3 s; o título (2 e 3) só a 0,1 s.
+    for (const dt of [-1.75, -1.6, -1.5, -1.4, -1.25]) expect(tm('v1', 'end', dt, 2.5)).toEqual({ dt: -1.5, at: 2.5, needle: true });
+    expect(tm('v1', 'end', -1.85, 2.5)).toEqual({ dt: -1.85, at: null, needle: false });
+    // Esticando até perto dela (4,5 s), o mesmo.
+    expect(tm('v1', 'end', 0.3, 4.5)).toEqual({ dt: 0.5, at: 4.5, needle: true });
+  });
+  it('o fim trava na ponta de outro vídeo que fica parado (o de cima) com o ímã forte', () => {
+    expect(tm('v1', 'end', 0.8)).toEqual({ dt: 1, at: 5, needle: false });
+  });
+  it('na linha de baixo, o que vem depois anda junto ao esticar: as pontas dele não puxam; a música, que fica, puxa', () => {
+    // O começo de v2 (6) e o da legenda (6,5) andam junto com o fim de v1: nada trava.
+    expect(tm('v1', 'end', 1.95)).toEqual({ dt: 1.95, at: null, needle: false });
+    expect(tm('v1', 'end', 2.45).at).toBeNull();
+    // A música fica (12 s): esticando v2 até perto do fim dela, trava ali (ímã leve, outra faixa).
+    expect(tm('v2', 'end', 2.95)).toEqual({ dt: 3, at: 12, needle: false });
+  });
+  it('encolhendo pelo fim, trava na ponta de um clipe de outra faixa só com o ímã leve', () => {
+    expect(tm('v1', 'end', -0.8).at).toBeNull(); // 3,2: a 0,2 s do fim do título
+    expect(tm('v1', 'end', -0.95)).toEqual({ dt: -1, at: 3, needle: false });
+  });
+  it('pela alça esquerda de um vídeo da linha de baixo: trava na agulha (cortar o começo até ela)', () => {
+    expect(tm('v1', 'start', 2.8, 3)).toEqual({ dt: 3, at: 3, needle: true });
+    // O fim do título (3) anda junto (o começo cortado puxa tudo para trás): não puxa.
+    expect(tm('v1', 'start', 2.95).at).toBeNull();
+  });
+  it('fora da linha de baixo nada anda junto: a ponta do vídeo de cima trava nas pontas dos de baixo', () => {
+    expect(tm('ov', 'end', -0.9)).toEqual({ dt: -1, at: 4, needle: false });
+    expect(tm('ov', 'end', 0.8)).toEqual({ dt: 1, at: 6, needle: false });
+    // Um título: o começo dele anda com a alça esquerda e trava no começo do vídeo de cima (1 s, outra faixa, leve).
+    expect(tm('t1', 'start', -0.95)).toEqual({ dt: -1, at: 1, needle: false });
+  });
+  it('a borda onde a ponta já estava não prende o começo do arrasto (nem a agulha em cima dela)', () => {
+    // O fim do título (3) e a agulha nele: a ponta anda livre logo de cara.
+    expect(tm('t1', 'end', 0.05, 3)).toEqual({ dt: 0.05, at: null, needle: false });
+  });
+  it('não trava onde a ponta não chega (o arquivo acaba antes) e com Alt fica solta', () => {
+    // ov começa no 0 s do arquivo: a alça esquerda não volta. O começo de v1 (0) pediria 1 s antes do arquivo.
+    expect(trimMagnet(p, 'ov', 'start', -0.95, 15, 0.1, false, 2).at).toBeNull();
+    expect(tm('v1', 'end', 0.4, 4.5, true)).toEqual({ dt: 0.4, at: null, needle: false });
+  });
+});
+
+describe('agulha arrastada: travadinha forte nas pontas dos vídeos', () => {
+  // v1 [0,6), t1 [0,6), c1 [3,4): forte no 0 e no 6 (vídeo e fim); a legenda (3 e 4) com o ímã leve.
+  const { p } = ctrlB();
+  const pts = editPoints(p);
+  const strong = strongEditPoints(p);
+  it('as pontas fortes são o zero, as pontas dos vídeos e o fim', () => {
+    expect([...new Set(strong)].sort((a, b) => a - b)).toEqual([0, 6]);
+  });
+  it('perto de uma ponta de vídeo trava de mais longe; na da legenda, só de perto', () => {
+    // 5,86: a 0,14 s do fim (fora do leve de 0,1, dentro do forte de 0,15).
+    expect(snapNeedle(pts, 5.86, 0.1, 30).stuck).toBeNull();
+    expect(snapNeedle(pts, 5.86, 0.1, 30, false, strong, 0.15).stuck).toBe('end');
+    expect(snapNeedle(pts, 3.12, 0.1, 30, false, strong, 0.15).stuck).toBeNull();
+    expect(snapNeedle(pts, 3.08, 0.1, 30, false, strong, 0.15)).toEqual({ t: 3, stuck: 'edge' });
   });
 });
 
