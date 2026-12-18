@@ -8,13 +8,14 @@ import { findClip } from '../core/model';
 import { followCandidates } from '../core/tracking';
 import { playback } from './store';
 import { type TrackJob, coveredRange, tracking } from './tracking';
-import { referenceVideoInput, renderDraftInput, reviewEditInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
+import { colorKeyInput, referenceVideoInput, renderDraftInput, reviewEditInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
 import { draftJob, draftPlan, projectKey, startDraftCheck } from './draftRender';
 import { type MediaItem, newId } from '../core/model';
 import { imagePool } from './images';
 import { findReferenceVideo, inspectReferenceVideo } from './mediaReference';
 import { inspectImageMedia } from './imageInspection';
 import { makeVisualReference, previewVisualEdit, renderProjectSheet } from './visualReference';
+import { inspectColorKey } from './colorKeyTool';
 import { compactAnalysis, keyframeTimes, type ReferenceAnalysis } from '../core/referenceAnalysis';
 import { reviewEdit, type ReferenceTarget } from '../core/editReview';
 import { applyOps } from '../core/operations';
@@ -49,6 +50,7 @@ const LABEL: Record<string, string> = {
   analyze_reference_video: 'analisou o vídeo de referência (ritmo, transições, cor e batida)',
   review_edit: 'conferiu o ritmo e o resultado da edição',
   render_draft: 'conferiu o vídeo quadro a quadro',
+  inspect_color_key: 'conferiu a escolha por cor do brilho',
   search_photos: 'buscou fotos na internet',
   inspect_stock_photos: 'comparou candidatas da busca de fotos',
   inspect_image_media: 'conferiu a transparência de uma imagem da Mídia',
@@ -560,6 +562,10 @@ export function connectBridge(): () => void {
       else if (method === 'analyze_reference_video') result = await analyzeReferenceForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
       else if (method === 'review_edit') result = await reviewForChat(params, ctrl.signal);
       else if (method === 'render_draft') result = await renderDraftForChat(params, ctrl.signal);
+      else if (method === 'inspect_color_key') {
+        const input = colorKeyInput.safeParse(params);
+        result = input.success ? await inspectColorKey(session.view, input.data, ctrl.signal) : { error: 'invalid_param', message: input.error.message };
+      }
       else if (method === 'create_visual_reference' || method === 'preview_visual_edit' || method === 'inspect_reference_video')
         result = await renderVisualForChat(method, params, ctrl.signal);
       else result = await handleBridge(session, method, params, ctrl.signal);

@@ -1,7 +1,7 @@
 // Composição de um quadro. É o MESMO código na prévia e na exportação: o que
 // você vê é o que vai para o MP4 (enquadramento, tempo, legendas e animação).
 
-import { type CaptionClip, type Clip, canHaveVideoFx, counterText, type EffectClip, findClip, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
+import { BLEND_MODES, type CaptionClip, type Clip, type ClipColorKey, canHaveVideoFx, counterText, type EffectClip, findClip, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
 import { fxActiveAt, fxSpan } from './clipFx';
 import { evalClipProp, flatTurn } from './properties';
 import { hasColor } from './color/grade';
@@ -14,7 +14,9 @@ import { toSource } from './speed';
 import { type TextFxFrame, textFxFrame } from './textFx';
 import { drawTextFx } from './textFxRender';
 import { paintLights, paintPattern } from './backgrounds';
-import { drawCameraOsd, type EffectFrame, type EffectLook, effectLook } from './effects';
+import { drawCameraOsd, type EffectFrame, type EffectLook, effectLook, shineOf } from './effects';
+import { paintShine, shineArea, type ShineLook, type ShineResolved } from './shine';
+import { selectByColor } from './colorKey';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -71,12 +73,165 @@ export interface RenderOptions {
    * tamanho. Sem o gancho, ou se ele devolver null, a imagem fica como está (os letreiros da câmera entram igual).
    */
   effect?: (fr: EffectFrame, src: CanvasImageSource, x: number, y: number, width: number, height: number) => CanvasImageSource | null;
+  /**
+   * Ver a escolha por cor de um brilho (botão Ver máscara e a ferramenta da IA): `id` = o clipe (brilho dentro dele) ou
+   * o bloco do brilho. "mask": a área fica como é e o resto da camada escurece, sem a faixa; "plain": a camada sem a
+   * faixa (o conta-gotas pega a cor de verdade). `stats` recebe o tamanho da área (frações do quadro).
+   */
+  keyView?: KeyView | null;
+}
+
+/** O id do Ver máscara do Selecionar por cor do clipe (o do brilho é o id do próprio clipe). */
+export const colorKeyViewId = (clipId: string): string => `${clipId}#key`;
+
+export interface KeyView {
+  id: string;
+  mode: 'mask' | 'plain';
+  stats?: KeyViewStats | null;
+}
+
+export interface KeyViewStats {
+  /** Quanto do quadro a área cobre (0 a 1). */
+  fraction: number;
+  /** A caixa da área (frações do quadro, do canto de cima à esquerda); null: nada escolhido. */
+  box: { x: number; y: number; w: number; h: number } | null;
 }
 
 /** O que um bloco de efeito faz no instante `t`: o tratamento da imagem e os letreiros da câmera. null: nada (força 0). */
 export function effectAt(p: Project, c: EffectClip, t: number): EffectLook | null {
   // O tempo conta do começo do bloco: o mesmo bloco desenha o mesmo efeito onde quer que esteja.
-  return effectLook(c.effect, evalClipProp(c, 'amount', t) / 100, Math.max(0, t - c.start), p.settings.fps || 30);
+  return effectLook(c.effect, evalClipProp(c, 'amount', t) / 100, Math.max(0, t - c.start), p.settings.fps || 30, c.duration);
+}
+
+/** Rascunho da área do brilho (reaproveitado entre quadros). */
+let shineBuf: Float32Array | null = null;
+
+/**
+ * Pinta o brilho de metal na caixa (`x`, `y`, `w`×`h`, pixels do canvas) do contexto, no lugar: lê os pixels, acha a
+ * área (a camada toda ou a cor escolhida), passa a faixa e devolve. `k` = pixels do canvas por pixel do projeto;
+ * `refArea` = o tamanho do quadro do projeto em pixels do canvas (os pedaços pequenos da escolha por cor contam dele).
+ */
+export function drawShine(ctx: Ctx2D, look: ShineLook, x: number, y: number, w: number, h: number, k: number, refArea: number): void {
+  if (w < 1 || h < 1) return;
+  const img = ctx.getImageData(x, y, w, h);
+  const n = w * h;
+  if (!shineBuf || shineBuf.length < n) shineBuf = new Float32Array(n);
+  const area = shineArea(img.data, w, h, look.s, k, refArea, shineBuf);
+  if (paintShine(img.data, w, h, look, area, k)) ctx.putImageData(img, x, y);
+}
+
+/** O brilho de dentro do clipe, com todos os números (vale em qualquer instante: o Ver máscara não depende do trecho). */
+export function clipShineOf(c: Clip): ShineResolved | null {
+  return canHaveVideoFx(c) && c.videoFx ? shineOf(c.videoFx) : null;
+}
+
+/**
+ * Ver máscara: na caixa (pixels do canvas), a área do brilho fica como é e o resto escurece; `view.stats` recebe o
+ * tamanho dela. `cw`×`ch` = o quadro do projeto em pixels do canvas.
+ */
+function drawKeyView(ctx: Ctx2D, s: ShineResolved, view: KeyView, x: number, y: number, w: number, h: number, k: number, cw: number, ch: number): void {
+  if (w < 1 || h < 1) return;
+  const img = ctx.getImageData(x, y, w, h);
+  const n = w * h;
+  if (!shineBuf || shineBuf.length < n) shineBuf = new Float32Array(n);
+  const area = shineArea(img.data, w, h, s, k, cw * ch, shineBuf);
+  const px = img.data;
+  let sum = 0;
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let j = 0, i = 0; j < h; j++) {
+    for (let q = 0; q < w; q++, i++) {
+      const a = area[i];
+      const o = i * 4;
+      const al = px[o + 3] / 255;
+      // A área sem a transparência (a parte da camada que conta): fora dela, a camada fica a 22%.
+      const inside = al > 0 ? Math.min(1, a / al) : 0;
+      sum += a;
+      if (a >= 0.5) {
+        if (q < x0) x0 = q;
+        if (q > x1) x1 = q;
+        if (j < y0) y0 = j;
+        if (j > y1) y1 = j;
+      }
+      if (inside >= 1) continue;
+      const f = 0.22 + 0.78 * inside;
+      px[o] *= f;
+      px[o + 1] *= f;
+      px[o + 2] *= f;
+    }
+  }
+  ctx.putImageData(img, x, y);
+  view.stats = {
+    fraction: Math.round((sum / Math.max(1, cw * ch)) * 1e4) / 1e4,
+    box: x1 < 0 ? null : { x: (x + x0) / cw, y: (y + y0) / ch, w: (x1 - x0 + 1) / cw, h: (y1 - y0 + 1) / ch },
+  };
+}
+
+/**
+ * Selecionar por cor na caixa (pixels do canvas) da camada já desenhada: fica só onde tem as cores (com `invert`, só
+ * onde não tem). Com o Ver máscara (`view` "mask"), em vez de cortar, o resto escurece e `view.stats` recebe o tamanho.
+ */
+function applyColorKey(lc: Ctx2D, key: ClipColorKey, view: KeyView | null, x: number, y: number, w: number, h: number, k: number, cw: number, ch: number): void {
+  if (w < 1 || h < 1) return;
+  const img = lc.getImageData(x, y, w, h);
+  const n = w * h;
+  if (!shineBuf || shineBuf.length < n) shineBuf = new Float32Array(n);
+  const cov = selectByColor(img.data, w, h, key, k, shineBuf, cw * ch);
+  const px = img.data;
+  const showing = view?.mode === 'mask';
+  let sum = 0;
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let j = 0, i = 0; j < h; j++) {
+    for (let q = 0; q < w; q++, i++) {
+      const o = i * 4;
+      const a = key.invert ? 1 - cov[i] : cov[i];
+      if (showing) {
+        const al = px[o + 3] / 255;
+        sum += a * al;
+        if (a * al >= 0.5) {
+          if (q < x0) x0 = q;
+          if (q > x1) x1 = q;
+          if (j < y0) y0 = j;
+          if (j > y1) y1 = j;
+        }
+        if (a >= 1) continue;
+        const f = 0.22 + 0.78 * a;
+        px[o] *= f;
+        px[o + 1] *= f;
+        px[o + 2] *= f;
+      } else if (a < 1) px[o + 3] *= a;
+    }
+  }
+  lc.putImageData(img, x, y);
+  if (view && showing)
+    view.stats = {
+      fraction: Math.round((sum / Math.max(1, cw * ch)) * 1e4) / 1e4,
+      box: x1 < 0 ? null : { x: (x + x0) / cw, y: (y + y0) / ch, w: (x1 - x0 + 1) / cw, h: (y1 - y0 + 1) / ch },
+    };
+}
+
+/**
+ * O quadro precisa do canvas comum (pixels lidos e pintados aqui, não na placa de vídeo): o brilho de metal pinta nos
+ * pixels do quadro. A prévia tocando usa isto para desenhar esse quadro igual à exportação.
+ */
+export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = drawItemsAt(p, t), keyView?: KeyView | null): boolean {
+  if (keyView) return true;
+  for (const l of items) {
+    if (l.kind === 'effect') {
+      if (effectAt(p, l.clip, t)?.shine) return true;
+    } else if (l.kind === 'clip') {
+      if (clipFxAt(p, l.clip, t)?.shine) return true;
+      // Modo de mistura e Selecionar por cor: desenhados aqui como na exportação.
+      if (blendOp(l.clip)) return true;
+      if ('colorKey' in l.clip && l.clip.colorKey) return true;
+    }
+  }
+  return false;
 }
 
 /** O que se desenha, do fundo para a frente: as camadas planas, as transições e cada grupo seguido de camadas 3D. */
@@ -285,8 +440,42 @@ function drawImageClip(ctx: Ctx2D, p: Project, c: ImageClip, t: number, opts: Re
   ctx.restore();
 }
 
+/** O modo de mistura da camada para o canvas (null: normal). */
+export function blendOp(c: Clip): GlobalCompositeOperation | null {
+  const b = 'blend' in c ? c.blend : undefined;
+  return b ? (BLEND_MODES.find((m) => m.id === b)?.op ?? null) : null;
+}
+
 /** Uma camada plana (vídeo, título, legenda, imagem ou forma) no contexto já na escala do projeto. */
 export function drawFlat(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number): void {
+  const op = blendOp(c);
+  if (op && hasOffscreen()) {
+    // Modo de mistura: a camada inteira (com máscara, efeito, sombra e contorno) num canvas à parte, que entra no quadro
+    // misturada de uma vez (cada pedaço misturado sozinho, o contorno e a letra se misturariam entre si).
+    const { width: W, height: H } = p.settings;
+    const cw = Math.max(1, Math.round(W * k));
+    const ch = Math.max(1, Math.round(H * k));
+    const layer = scratch(cw, ch, 'blend');
+    const lc = layer.getContext('2d')!;
+    lc.setTransform(1, 0, 0, 1, 0, 0);
+    lc.globalCompositeOperation = 'source-over';
+    lc.globalAlpha = 1;
+    lc.filter = 'none';
+    lc.clearRect(0, 0, cw, ch);
+    lc.setTransform(k, 0, 0, k, 0, 0);
+    drawFlatPlain(lc, p, c, t, opts, k);
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.filter = 'none';
+    ctx.globalCompositeOperation = op;
+    ctx.drawImage(layer, 0, 0, W, H);
+    ctx.restore();
+    return;
+  }
+  drawFlatPlain(ctx, p, c, t, opts, k);
+}
+
+function drawFlatPlain(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number): void {
   if (drawWithClipFx(ctx, p, c, t, opts, k, (lc) => drawLayer(lc, p, c, t, opts, k, true))) return;
   drawLayer(ctx, p, c, t, opts, k, true);
 }
@@ -302,8 +491,8 @@ export function clipFxAt(p: Project, c: Clip, t: number): EffectLook | null {
   if (!fx) return null;
   const local = t - c.start;
   if (!fxActiveAt(fx, c.duration, local)) return null;
-  const [a] = fxSpan(fx, c.duration);
-  return effectLook(fx, fx.amount / 100, Math.max(0, local - a), p.settings.fps || 30);
+  const [a, b] = fxSpan(fx, c.duration);
+  return effectLook(fx, fx.amount / 100, Math.max(0, local - a), p.settings.fps || 30, b - a);
 }
 
 /**
@@ -360,8 +549,16 @@ export function clipFxBox(
  * chamou desenha como sempre).
  */
 function drawWithClipFx(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number, draw: (lc: Ctx2D) => void): boolean {
-  const e = clipFxAt(p, c, t);
-  if (!e || !hasOffscreen()) return false;
+  // Ver máscara (ou o conta-gotas) deste clipe: a camada sem a faixa, em qualquer instante.
+  const view = opts.keyView?.id === c.id ? opts.keyView : null;
+  const viewShine = view ? clipShineOf(c) : null;
+  if (view && !viewShine) return false;
+  if (view && view.mode === 'plain') {
+    draw(ctx);
+    return true;
+  }
+  const e = viewShine ? null : clipFxAt(p, c, t);
+  if ((!e && !viewShine) || !hasOffscreen()) return false;
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
@@ -377,7 +574,10 @@ function drawWithClipFx(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: 
   lc.setTransform(k, 0, 0, k, 0, 0);
   draw(lc);
   lc.setTransform(1, 0, 0, 1, 0, 0);
-  const img = e.frame && opts.effect ? opts.effect(e.frame, layer, box.x, box.y, box.w, box.h) : null;
+  // Brilho de metal: a faixa passa nos pixels do próprio clipe (fica só onde ele desenhou).
+  if (viewShine && view) drawKeyView(lc, viewShine, view, box.x, box.y, box.w, box.h, k, cw, ch);
+  else if (e?.shine) drawShine(lc, e.shine, box.x, box.y, box.w, box.h, k, cw * ch);
+  const img = e?.frame && opts.effect ? opts.effect(e.frame, layer, box.x, box.y, box.w, box.h) : null;
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
@@ -396,7 +596,7 @@ function drawWithClipFx(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: 
     cc.globalCompositeOperation = 'source-over';
     ctx.drawImage(cut, box.x, box.y, box.w, box.h, box.x / k, box.y / k, box.w / k, box.h / k);
   } else ctx.drawImage(layer, 0, 0, W, H);
-  if (e.osd) {
+  if (e?.osd) {
     // Os letreiros da câmera ficam dentro da caixa do clipe.
     const bw = box.w / k;
     const bh = box.h / k;
@@ -611,7 +811,10 @@ function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Rend
   if (c.kind === 'caption') return false;
   const set = masksAt(c, t);
   const hasMatte = withMatte && !!matteOf(p, c);
-  if ((!set && !hasMatte) || !hasOffscreen()) return false;
+  // Selecionar por cor (o Ver máscara dele; no conta-gotas, a camada inteira).
+  const view = opts.keyView?.id === colorKeyViewId(c.id) ? opts.keyView : null;
+  const ckey = 'colorKey' in c && c.colorKey && view?.mode !== 'plain' ? c.colorKey : null;
+  if ((!set && !hasMatte && !ckey) || !hasOffscreen()) return false;
   const pr = set ? planeRect(ctx, p, c, t, opts) : null;
   if (set && !pr) return true;
   // O molde primeiro: desenhar a outra camada usa os mesmos canvas de rascunho que esta vai usar.
@@ -627,6 +830,12 @@ function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Rend
   lc.clearRect(0, 0, cw, ch);
   lc.setTransform(k, 0, 0, k, 0, 0);
   draw(lc);
+  if (ckey) {
+    lc.setTransform(1, 0, 0, 1, 0, 0);
+    const box = clipFxBox(p, c, t, opts, k, cw, ch);
+    if (box) applyColorKey(lc, ckey, view, box.x, box.y, box.w, box.h, k, cw, ch);
+    lc.setTransform(k, 0, 0, k, 0, 0);
+  }
   const m = set && pr ? maskImage(set, pr.pw, pr.ph, k) : null;
   if (m && pr && set) {
     // A máscara gira junto com a camada (ela fica no espaço do próprio clipe).
@@ -1201,9 +1410,25 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
  * letreiros da câmera vêm por cima, no contexto na escala do projeto.
  */
 function drawEffect(ctx: Ctx2D, p: Project, c: EffectClip, t: number, opts: RenderOptions, k: number, ox: number, oy: number): void {
+  const { width: W, height: H } = p.settings;
+  const view = opts.keyView?.id === c.id ? opts.keyView : null;
+  const viewShine = view ? shineOf(c.effect) : null;
+  if (view && viewShine) {
+    // Ver máscara do brilho por fora: a área no quadro todo (o que já foi desenhado embaixo).
+    if (view.mode === 'plain') return;
+    const cw = Math.min(ctx.canvas.width - ox, Math.max(1, Math.round(W * k)));
+    const ch = Math.min(ctx.canvas.height - oy, Math.max(1, Math.round(H * k)));
+    drawKeyView(ctx, viewShine, view, ox, oy, cw, ch, k, cw, ch);
+    return;
+  }
   const e = effectAt(p, c, t);
   if (!e) return;
-  const { width: W, height: H } = p.settings;
+  if (e.shine) {
+    // Brilho por fora: a faixa passa em tudo o que já está no quadro (ou só na cor escolhida).
+    const cw = Math.min(ctx.canvas.width - ox, Math.max(1, Math.round(W * k)));
+    const ch = Math.min(ctx.canvas.height - oy, Math.max(1, Math.round(H * k)));
+    drawShine(ctx, e.shine, ox, oy, cw, ch, k, cw * ch);
+  }
   if (e.frame && opts.effect) {
     const cw = Math.max(1, Math.round(W * k));
     const ch = Math.max(1, Math.round(H * k));

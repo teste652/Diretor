@@ -1,6 +1,8 @@
 import { colorSummary } from '../core/color/grade';
 import { useDeferredValue, useEffect, useState } from 'react';
 import {
+  BLEND_MODES,
+  type BlendMode,
   canHaveVideoFx,
   type Clip,
   clipLabel,
@@ -10,6 +12,7 @@ import {
   type EffectClip,
   type ImageClip,
   type ImageFit,
+  type Layer3DClip,
   in3D,
   isLayer3DKind,
   isVoiceAudio,
@@ -36,6 +39,7 @@ import { MaskSection, MatteSection } from './MaskPanel';
 import { pages } from './pages';
 import { draftTime, maskEdit, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
 import { ColorField, NumberField, TextField, run, showToast } from './ui';
+import { ClipColorKeyField, ShineControls } from './ShinePanel';
 import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
 import { SegmentCurvePicker } from './CurvePicker';
@@ -264,6 +268,27 @@ export function Inspector() {
         </>
       )}
       {c.kind === 'effect' && <EffectSection clip={c} time={t} />}
+      {isLayer3DKind(c.kind) && (
+        <div className="field">
+          <label title="Como a camada se junta ao que está embaixo. Clarear e Somar: o preto some e o claro acende (luzes, brilhos). Multiplicar: o branco some. No 3D, a camada sai Normal.">Mistura</label>
+          <select
+            className="input"
+            value={(c as Layer3DClip).blend ?? 'normal'}
+            title={BLEND_MODES.find((b) => b.id === ((c as Layer3DClip).blend ?? 'normal'))?.hint}
+            onChange={(e) => run([{ op: 'updateClip', clipId: c.id, set: { blend: e.target.value as BlendMode } }], `Mistura: ${BLEND_MODES.find((b) => b.id === e.target.value)?.label}`)}
+            data-testid="clip-blend"
+          >
+            {BLEND_MODES.map((b) => (
+              <option key={b.id} value={b.id} title={b.hint}>
+                {b.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {(c.kind === 'video' || c.kind === 'image') && (
+        <ClipColorKeyField id={c.id} value={c.colorKey} onChange={(colorKey, label) => run([{ op: 'updateClip', clipId: c.id, set: { colorKey } }], label)} />
+      )}
       {canHaveVideoFx(c) && <VideoFxField clip={c} />}
       {c.kind === 'sfx' && <SfxBlockField clip={c} />}
       {(isLayer3DKind(c.kind) || c.kind === 'camera') && (
@@ -328,6 +353,7 @@ function EffectSection({ clip: c, time: t }: { clip: EffectClip; time: number })
         </button>
       </div>
       {amount && <PropRow clip={c} def={amount} time={t} label="Força (%)" testId="effect-amount" />}
+      {pr.type === 'shine' && <ShineControls id={c.id} preset={c.effect.preset} shine={c.effect.shine} onChange={(shine, label) => setFx({ shine }, label)} />}
       {cam && (
         <>
           <div className="field">
@@ -484,6 +510,25 @@ function VideoFxField({ clip: c }: { clip: VideoFxClip }) {
           <label title="Quanto do efeito (100 = o modelo como foi feito)">Força do efeito</label>
           <NumberField value={fx.amount} min={0} max={100} step={5} digits={0} onCommit={(v) => run([{ op: 'updateClip', clipId: c.id, set: { videoFx: { amount: Math.round(v) } } }], 'Força do efeito no clipe')} />
         </div>
+      )}
+      {fx && effectPreset(fx.preset)?.type === 'shine' && (
+        <>
+          <div className="fx-variants" role="group" aria-label="Modelos do brilho">
+            {EFFECT_PRESETS.filter((e) => e.type === 'shine').map((e) => (
+              <button
+                key={e.id}
+                className={`chip-btn ${e.id === fx.preset ? 'on' : ''}`}
+                aria-pressed={e.id === fx.preset}
+                title={e.hint}
+                onClick={() => e.id !== fx.preset && run([{ op: 'updateClip', clipId: c.id, set: { videoFx: { preset: e.id } } }], `Brilho: ${e.label}`)}
+                data-testid={`clip-shine-variant-${e.id}`}
+              >
+                {e.label}
+              </button>
+            ))}
+          </div>
+          <ShineControls id={c.id} preset={fx.preset} shine={fx.shine} onChange={(shine, label) => run([{ op: 'updateClip', clipId: c.id, set: { videoFx: { shine } } }], label)} />
+        </>
       )}
     </>
   );
