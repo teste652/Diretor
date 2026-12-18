@@ -204,6 +204,17 @@ if (exporting) {
   const p = await tool('propose_edit', { requestId: randomUUID(), baseRevision: ctx.revision, title: 'Partes ajustadas', replaces, steps });
   say(p.id ? 'Refiz só a parte que você pediu.' : `Não consegui: ${JSON.stringify(p)}`);
   finish(!!p.id, p.id ? undefined : 'proposta recusada');
+} else if (/^Ajustar o rascunho/.test(text)) {
+  // Pedido escrito na caixa do cartão (o rascunho todo): manda o rascunho de novo, com a etapa aberta mudada.
+  const replaces = text.match(/replaces="([^"]+)"/)?.[1];
+  const kept = JSON.parse(text.match(/as ops que você mandou\): (\[.*\])$/m)?.[1] ?? '[]');
+  const steps = kept.length ? kept : [{ label: 'Mudança pedida', ops: [] }];
+  steps[0] = { ...steps[0], ops: [...steps[0].ops, { op: 'addClip', clip: { kind: 'title', id: 'aj_caixa', text: 'MUDADO', start: 0.2, duration: 1 } }] };
+  await tool('create_visual_reference', { frames: [{ time: 0.5, layers: [] }] });
+  await tool('preview_visual_edit', { baseRevision: ctx.revision, times: [0.5], ops: steps.flatMap((st) => st.ops) });
+  const p = await tool('propose_edit', { requestId: randomUUID(), baseRevision: ctx.revision, title: 'Rascunho mudado', replaces, steps });
+  say(p.id ? 'Mudei o rascunho do jeito que você escreveu.' : `Não consegui: ${JSON.stringify(p)}`);
+  finish(!!p.id, p.id ? undefined : 'proposta recusada');
 } else if (/^Ajuste por trecho/.test(text)) {
   say('Ajustei só esse trecho.');
   finish(true);

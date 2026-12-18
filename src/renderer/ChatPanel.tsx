@@ -1333,6 +1333,8 @@ function fmtStepTime(t: number): string {
 
 /** Os ajustes escritos nas partes de cada rascunho (por etapa): ficam enquanto o Diretor estiver aberto. */
 const stepNotes = new Map<string, Record<string, string>>();
+/** O que a pessoa escreveu na caixa de cada rascunho (o rascunho todo), enquanto não manda. */
+const draftAsks = new Map<string, string>();
 
 /** As partes do rascunho que dá para ver tocando: cada etapa no trecho dela (a da fila, como fica quando entrar). */
 function proposalParts(p: Proposal, view: Project, saved: Project): ViewerPart[] {
@@ -1374,6 +1376,15 @@ function ProposalCard({ p, kind }: { p: Proposal; kind: AiKind }) {
     stepNotes.set(p.id, next);
     setNotesState(next);
   };
+  // A caixa do cartão: um pedido escrito para o rascunho todo, sem precisar achar a parte (a IA acha).
+  const [wish, setWishState] = useState(() => draftAsks.get(p.id) ?? '');
+  const setWish = (text: string) => {
+    if (text) draftAsks.set(p.id, text);
+    else draftAsks.delete(p.id);
+    setWishState(text);
+  };
+  // Para onde foi o último pedido da caixa (o aviso embaixo dela some quando a pessoa volta a escrever).
+  const [wishSent, setWishSent] = useState<'outside' | 'here' | null>(null);
   const view = s.view;
   const saved = s.project;
   const parts = useMemo(() => (stale ? [] : proposalParts(p, view, saved)), [p, p.version, view, saved, stale]);
@@ -1403,26 +1414,48 @@ function ProposalCard({ p, kind }: { p: Proposal; kind: AiKind }) {
         { proposalId: p.id },
       );
   };
-  // As partes com ajuste escrito vão para a IA num pedido só: ela manda o rascunho de novo, mudando só elas.
+  // As partes com ajuste escrito e o que foi escrito na caixa do cartão vão para a IA num pedido só: ela manda o
+  // rascunho de novo, mudando só o que foi pedido.
   const adjust = async () => {
-    if (!asks.length) return;
-    if (s.draftEdits > 0) return showToast('Você ajustou este rascunho à mão: aceite ou descarte esse ajuste antes de pedir para a IA refazer as partes.', true);
+    const general = wish.trim();
+    if (!asks.length && !general) return;
+    if (s.draftEdits > 0) return showToast('Você ajustou este rascunho à mão: aceite ou descarte esse ajuste antes de pedir para a IA mudar o rascunho.', true);
     const prompt = stepsChangePrompt(
       p,
       asks.map((a) => {
         const part = parts.find((x) => x.id === a.st.id);
         return { index: a.index, ask: a.ask, where: part ? { start: part.start, end: part.end } : null };
       }),
+      general
+        ? {
+            ask: general,
+            at: playback.get().time,
+            spans: p.steps.map((st) => {
+              const part = parts.find((x) => x.id === st.id);
+              return part ? { start: part.start, end: part.end } : null;
+            }),
+          }
+        : null,
     );
-    const shown = `Ajustar ${asks.length === 1 ? 'a parte' : `${asks.length} partes`} do rascunho: ${asks.map((a) => `${a.index + 1}. ${a.ask}`).join(' · ')}`;
+    const shown = [
+      general ? `Mudar o rascunho: ${general}` : '',
+      asks.length ? `Ajustar ${asks.length === 1 ? 'a parte' : `${asks.length} partes`} do rascunho: ${asks.map((a) => `${a.index + 1}. ${a.ask}`).join(' · ')}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
     const toOutside = fromOutside || (!chat.ownerOf(p.id) && kind === 'claude' && outside.goesOutside());
+    const sent = () => {
+      setNotes({});
+      setWish('');
+      if (general) setWishSent(toOutside ? 'outside' : 'here');
+    };
     if (toOutside) {
       outside.tell('proposal_adjust', prompt, { proposalId: p.id }, shown);
-      return setNotes({});
+      return sent();
     }
     if (!chat.get().cli[owner]) return showToast(`Instale o ${AI_APP[owner]} primeiro.`, true);
     if (busy) return showToast(`Espere o ${AI_LABEL[owner]} terminar a resposta.`);
-    if (await chat.send(owner, prompt, [], shown)) setNotes({});
+    if (await chat.send(owner, prompt, [], shown)) sent();
   };
   useEffect(() => {
     setLocked(true);
@@ -1538,6 +1571,42 @@ function ProposalCard({ p, kind }: { p: Proposal; kind: AiKind }) {
             <button className={`btn lg ${s.adjustMode ? 'on' : 'outline-accent'}`} onClick={() => s.setAdjustMode(!s.adjustMode)} title="Edições à mão vão para o rascunho">
               {Icon.sliders} {s.adjustMode ? 'Ajustando…' : 'Ajustar na linha do tempo'}
             </button>
+            {/* Ou escrever o que quer diferente, sem achar a parte: a IA refaz o rascunho mudando só aquilo. */}
+            <div className="draft-ask" data-testid="draft-ask">
+              <textarea
+                className="input"
+                rows={1}
+                placeholder="Quer mudar algo? Escreva aqui"
+                title="Escreva o que quer diferente no vídeo (ex.: “a frase do barco maior”). A IA refaz o rascunho mudando só isso. Enter manda."
+                value={wish}
+                onChange={(e) => {
+                  setWish(e.target.value);
+                  setWishSent(null);
+                }}
+                onKeyDown={(e) => {
+                  // Enter manda, Shift+Enter pula linha (como o chat).
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void adjust();
+                  }
+                }}
+                data-testid="draft-ask-input"
+              />
+              <button
+                className="btn primary icon"
+                disabled={!wish.trim() || busy}
+                onClick={() => void adjust()}
+                title={busy ? `Espere o ${AI_LABEL[owner]} terminar a resposta` : 'Mandar para a IA: ela refaz o rascunho com a sua mudança'}
+                data-testid="draft-ask-send"
+              >
+                {Icon.send}
+              </button>
+            </div>
+            {wishSent && (
+              <p className="hint draft-ask-sent" data-testid="draft-ask-sent">
+                {wishSent === 'outside' ? 'Pedido enviado ao Claude Desktop.' : 'Pedido enviado: a IA vai mandar o rascunho de novo.'}
+              </p>
+            )}
           </div>
         )
       )}

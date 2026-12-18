@@ -1,6 +1,7 @@
 // Ajustar partes do rascunho: a pessoa clica numa etapa da proposta (ex.: "1. Câmera chegando"), vê aquela parte
 // tocando em tela grande e escreve embaixo o que quer diferente, como nos prints do roteiro. A IA refaz só essas
 // partes e manda o rascunho de novo (replaces), com as outras etapas que ainda esperam decisão como estavam.
+// Ou escreve na caixa do cartão do rascunho, sem escolher a parte: a IA acha de qual ele fala e muda só aquilo.
 import type { Project } from './model';
 import { applyOps, describeOp, type Op } from './operations';
 import type { Proposal, ProposalStep } from './session';
@@ -71,35 +72,63 @@ export interface StepAsk {
   where?: Pick<StepFocus, 'start' | 'end'> | null;
 }
 
+/** O que a pessoa escreveu na caixa do cartão do rascunho, para o rascunho todo: a IA acha a parte de que ela fala. */
+export interface DraftAsk {
+  ask: string;
+  /** Onde a prévia estava quando ela escreveu (quase sempre fala do que está vendo). */
+  at?: number | null;
+  /** O trecho de cada etapa, na ordem de p.steps (para a IA achar a parte). */
+  spans?: (Pick<StepFocus, 'start' | 'end'> | null | undefined)[];
+}
+
+const spanText = (where?: Pick<StepFocus, 'start' | 'end'> | null) => (where ? `, ${fmtClock(where.start)}–${fmtClock(where.end)}` : '');
+
 /**
- * O pedido para a IA refazer partes do rascunho do jeito que a pessoa escreveu. Ela manda o rascunho de novo
- * (replaces): as partes já aceitas que mudaram viram etapas de correção; as que esperam decisão vêm na mesma ordem,
- * as pedidas refeitas e as outras como estavam.
+ * O pedido para a IA refazer o rascunho do jeito que a pessoa escreveu: nas partes (a nota embaixo de cada uma) e/ou
+ * no rascunho todo (a caixa do cartão). Ela manda o rascunho de novo (replaces): as partes já aceitas que mudaram
+ * viram etapas de correção; as que esperam decisão vêm na mesma ordem, as pedidas refeitas e as outras como estavam.
  */
-export function stepsChangePrompt(p: Proposal, asks: StepAsk[]): string {
+export function stepsChangePrompt(p: Proposal, asks: StepAsk[], whole?: DraftAsk | null): string {
   const list = asks.filter((a) => p.steps[a.index] && a.ask.trim()).sort((a, b) => a.index - b.index);
-  const lines = [
-    `Ajustar partes do rascunho ${p.id} (${quote(p.title)}): o usuário viu cada parte e escreveu o que quer diferente. Mude só estas:`,
-    ...list.map(({ index, ask, where }) => {
-      const st = p.steps[index];
-      const span = where ? `, ${fmtClock(where.start)}–${fmtClock(where.end)}` : '';
-      const does = stepDescription(st);
-      return `${index + 1}. ${quote(st.label)} (${STATUS_PT[st.status]}${span}): ${ask.trim()}${does ? `\n   Hoje ela faz: ${does}` : ''}`;
-    }),
-  ];
+  const general = whole?.ask.trim() ? whole : null;
+  const partLines = list.map(({ index, ask, where }) => {
+    const st = p.steps[index];
+    const does = stepDescription(st);
+    return `${index + 1}. ${quote(st.label)} (${STATUS_PT[st.status]}${spanText(where)}): ${ask.trim()}${does ? `\n   Hoje ela faz: ${does}` : ''}`;
+  });
+  const lines: string[] = [];
+  if (general) {
+    const at = general.at != null && general.at >= 0 ? ` (a prévia estava em ${fmtClock(general.at)} quando ele escreveu)` : '';
+    // As partes numa linha só: a IA acha de qual ele fala (e o "1." no começo da linha fica só para as pedidas).
+    const all = p.steps
+      .map((st, i) => (st.status === 'discarded' || st.status === 'invalid' ? '' : `${i + 1}. ${quote(st.label)} (${STATUS_PT[st.status]}${spanText(general.spans?.[i])})`))
+      .filter(Boolean);
+    lines.push(
+      `Ajustar o rascunho ${p.id} (${quote(p.title)}): o usuário viu o rascunho e escreveu o que quer diferente: ${quote(general.ask.trim())}${at}.`,
+      `Partes do rascunho: ${all.join('; ')}.`,
+    );
+    if (partLines.length) lines.push('Ele também escreveu nestas partes:', ...partLines);
+  } else lines.push(`Ajustar partes do rascunho ${p.id} (${quote(p.title)}): o usuário viu cada parte e escreveu o que quer diferente. Mude só estas:`, ...partLines);
   const fixes = list.some((a) => p.steps[a.index].status === 'accepted');
   const revived = list.some((a) => ['discarded', 'invalid'].includes(p.steps[a.index].status));
+  const accepted = p.steps.some((st) => st.status === 'accepted');
   const order = [
     fixes ? 'primeiro, uma etapa para cada parte já aceita que mudou, corrigindo o que ela deixou no projeto (com o mesmo nome)' : '',
+    !fixes && general && accepted ? 'se o pedido mexe numa parte já aceita, primeiro uma etapa que corrige o que ela deixou no projeto (com o mesmo nome)' : '',
     revived ? 'as partes descartadas que ele pediu de novo, no lugar delas e com o mesmo nome' : '',
-    p.steps.some(undecided) ? 'as etapas que ainda esperam decisão, na mesma ordem e com os mesmos nomes: as pedidas refeitas do jeito pedido e as outras como estavam' : '',
+    p.steps.some(undecided)
+      ? general
+        ? 'as etapas que ainda esperam decisão, na mesma ordem e com os mesmos nomes, mudando só o que ele pediu e as outras como estavam'
+        : 'as etapas que ainda esperam decisão, na mesma ordem e com os mesmos nomes: as pedidas refeitas do jeito pedido e as outras como estavam'
+      : '',
+    general ? 'se o pedido for algo novo, que nenhuma parte faz, uma etapa nova no fim' : '',
   ].filter(Boolean);
   lines.push(
-    `Leia get_context (include ["timeline"] e range de cada parte) e chame propose_edit com replaces="${p.id}" e um requestId novo, com: ${order.join('; depois, ')}.`,
-    'As etapas aceitas já estão no projeto: não repita. Não mude as outras partes. Termine com uma frase curta.',
+    `Leia get_context (include ["timeline"] e range de ${general ? 'cada parte de que ele fala' : 'cada parte'}) e chame propose_edit com replaces="${p.id}" e um requestId novo, com: ${order.join('; depois, ')}.`,
+    `As etapas aceitas já estão no projeto: não repita. Não mude ${general ? 'o que ele não pediu' : 'as outras partes'}. Termine com uma frase curta.`,
   );
   const keep = keepJson(p, new Set(list.map((a) => a.index)));
-  if (keep) lines.push(`Etapas que ficam como estavam (as ops que você mandou): ${keep}`);
+  if (keep) lines.push(`${general ? 'Etapas que esperam decisão, como estão agora' : 'Etapas que ficam como estavam'} (as ops que você mandou): ${keep}`);
   return lines.join('\n');
 }
 

@@ -84,6 +84,43 @@ describe('ajustar partes do rascunho', () => {
     expect(refused.error).toBe('proposal_pending');
   });
 
+  it('caixa do cartão: o pedido vale para o rascunho todo, com as partes e onde a prévia estava, e volta igual', () => {
+    const { s, p } = setup();
+    const spans = [
+      { start: 0.5, end: 2 },
+      { start: 2.5, end: 4 },
+      { start: 4.5, end: 6 },
+    ];
+    const text = stepsChangePrompt(p, [], { ask: 'o texto do meio "maior"', at: 3, spans });
+    expect(text).toMatch(/^Ajustar o rascunho prop_/);
+    expect(text).toContain(`escreveu o que quer diferente: "o texto do meio 'maior'" (a prévia estava em 0:03 quando ele escreveu).`);
+    expect(text).toContain('Partes do rascunho: 1. "Título de cima" (rascunho aberto, 0:00,5–0:02); 2. "Câmera chegando" (na fila, 0:02,5–0:04); 3. "Fecho" (na fila, 0:04,5–0:06).');
+    expect(text).toContain(`replaces="${p.id}"`);
+    expect(text).toContain('mudando só o que ele pediu e as outras como estavam');
+    expect(text).toContain('se o pedido for algo novo, que nenhuma parte faz, uma etapa nova no fim');
+    expect(text).not.toMatch(/parte já aceita/);
+    // Nenhuma parte foi escolhida: as ops de todas que esperam decisão vão juntas, e nenhuma linha começa com "1.".
+    expect(text).toMatch(/Etapas que esperam decisão, como estão agora \(as ops que você mandou\): .*"label":"Título de cima".*"label":"Câmera chegando".*"label":"Fecho"/);
+    expect(text).not.toMatch(/^\d+\. "/m);
+    const r = redoLikeTheTestAi(s, text);
+    expect(r.ok ? r.proposal.steps.map((x) => x.label) : r).toEqual(['Título de cima', 'Câmera chegando', 'Fecho']);
+    expect(p.status).toBe('superseded');
+  });
+
+  it('caixa do cartão junto com o ajuste de uma parte: vão no mesmo pedido', () => {
+    const { s, p } = setup();
+    s.acceptStep(p.id);
+    const text = stepsChangePrompt(p, [{ index: 2, ask: 'sem o fecho', where: { start: 4.5, end: 6 } }], { ask: 'tudo mais rápido', at: null });
+    expect(text).toMatch(/^Ajustar o rascunho prop_.*"tudo mais rápido"\.$/m);
+    expect(text).toContain('1. "Título de cima" (já aceita, está no projeto)');
+    expect(text).toContain('Ele também escreveu nestas partes:\n3. "Fecho" (na fila, 0:04,5–0:06): sem o fecho');
+    expect(text).toMatch(/se o pedido mexe numa parte já aceita, primeiro uma etapa que corrige/);
+    expect(text).toMatch(/"label":"Câmera chegando"/);
+    expect(text).not.toMatch(/"label":"Fecho"/);
+    // Só com a caixa vazia é o pedido das partes de antes.
+    expect(stepsChangePrompt(p, [{ index: 2, ask: 'sem o fecho' }], { ask: '   ' })).toMatch(/^Ajustar partes do rascunho prop_/);
+  });
+
   it('vários trechos do roteiro montado num pedido só, com a abertura do ajuste por trecho', () => {
     const one = segmentsPrompt([{ start: 3, end: 6, ask: 'uma batida', clips: [] }]);
     expect(one).toMatch(/^Ajuste por trecho: mexa só de 3 s a 6 s/);
