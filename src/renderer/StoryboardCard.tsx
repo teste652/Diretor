@@ -54,6 +54,7 @@ import { marks, playback, session, useMarks, useSession } from './store';
 import { renderStoryShots } from './storyboardShots';
 import { storyboards, useStoryboards } from './storyboards';
 import { clock, outside, useOutside } from './outside';
+import { proxies } from './proxies';
 import { thumbFor, useThumbs } from './thumbs';
 import { markedRange as markedPair } from './timelineLogic';
 import type { Marks } from './timelineLogic';
@@ -144,7 +145,7 @@ function SceneThumb({ scene, index, sb, live }: { scene: StoryScene; index: numb
     const m = sceneMedia(project, scene.media);
     if (m?.still) src = mediaUrl(m.path);
     else if (m) {
-      const c = thumbFor(m.path, Math.min(scene.mediaTime ?? Math.min(1, m.duration / 2), Math.max(0, m.duration - 0.1)));
+      const c = thumbFor(proxies.fallbackPath(m), Math.min(scene.mediaTime ?? Math.min(1, m.duration / 2), Math.max(0, m.duration - 0.1)));
       if (c) src = canvasUrl(c);
     }
   }

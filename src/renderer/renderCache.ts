@@ -36,10 +36,10 @@ const emit = () => {
   for (const fn of listeners) fn();
 };
 
-/** O tamanho do quadro que a prévia decodifica: o do proxy pronto (com o proxy ligado) ou o do original. */
+/** O tamanho do quadro que a prévia decodifica: o do proxy pronto (com o proxy ligado, ou com o original apagado) ou o do original. */
 export const decodeSize: DecodeSize = (m: MediaItem) => {
   const st = proxies.status(m.path);
-  if (proxies.enabled() && st?.state === 'ready' && proxies.pathFor(m) !== m.path) {
+  if (st?.state === 'ready' && proxies.pathFor(m) !== m.path) {
     if (st.width && st.height) return { width: st.width, height: st.height };
     return proxySize(m.width, m.height);
   }

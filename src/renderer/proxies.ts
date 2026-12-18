@@ -5,6 +5,7 @@ import type { MediaItem, Project } from '../core/model';
 import { isPreviewQuality, type PreviewQuality } from '../core/previewQuality';
 import type { ProxyStatus } from '../main/proxies';
 import { session } from './store';
+import { showToast } from './ui';
 
 const PROXY_KEY = 'diretor.previa.proxy';
 const QUALITY_KEY = 'diretor.previa.qualidade';
@@ -44,9 +45,24 @@ const RANK: Record<ProxyStatus['state'], number> = { queued: 0, working: 1, none
 
 function apply(st: ProxyStatus, fromList: boolean): void {
   const cur = byPath.get(st.path);
-  if (fromList && cur && RANK[cur.state] > RANK[st.state]) return;
+  // O original voltou (baixado de novo, HD ligado): o proxy dele recomeça, mesmo que o antigo estivesse pronto.
+  if (fromList && cur && RANK[cur.state] > RANK[st.state] && !cur.originalMissing) return;
   byPath.set(st.path, st);
+  if (st.originalMissing) warnMissing(st.path);
 }
+
+/** Avisados nesta sessão: um aviso por vídeo. */
+const warned = new Set<string>();
+/** O original sumiu: a prévia segue com a cópia leve, mas o vídeo final precisa dele. */
+function warnMissing(path: string): void {
+  if (warned.has(path)) return;
+  warned.add(path);
+  const name = session.project.media.find((m) => m.path === path)?.name;
+  showToast(`${name ? `"${name}"` : 'Um vídeo'} não está mais no computador: a prévia usa a cópia leve. Para exportar, ponha o vídeo de volta no mesmo lugar.`, false, { ms: 9000 });
+}
+
+/** A cópia leve pronta e que abre (ou undefined). */
+const usable = (st: ProxyStatus | undefined): string | undefined => (st?.state === 'ready' && st.proxyPath && !broken.has(st.proxyPath) ? st.proxyPath : undefined);
 
 export const proxies = {
   subscribe(fn: () => void): () => void {
@@ -70,16 +86,22 @@ export const proxies = {
     emit();
   },
   status: (path: string): ProxyStatus | undefined => byPath.get(path),
-  /** O arquivo que a prévia abre para este vídeo: o proxy pronto (com o proxy ligado) ou o original. */
+  /** O arquivo que a prévia abre para este vídeo: o proxy pronto (com o proxy ligado, ou se o original sumiu) ou o original. */
   pathFor(m: MediaItem): string {
     const st = byPath.get(m.path);
-    return enabled && st?.state === 'ready' && st.proxyPath && !broken.has(st.proxyPath) ? st.proxyPath : m.path;
+    return ((enabled || st?.originalMissing) && usable(st)) || m.path;
   },
   /** O proxy pronto, mesmo com a prévia no original (o cache de render parte dele: é mais rápido e sai em tamanho de prévia). */
   readyPath(m: MediaItem): string {
-    const st = byPath.get(m.path);
-    return st?.state === 'ready' && st.proxyPath && !broken.has(st.proxyPath) ? st.proxyPath : m.path;
+    return usable(byPath.get(m.path)) ?? m.path;
   },
+  /** O original; se ele sumiu do disco, o proxy feito antes (as conferências da IA e as miniaturas continuam). */
+  fallbackPath(m: MediaItem): string {
+    const st = byPath.get(m.path);
+    return (st?.originalMissing && usable(st)) || m.path;
+  },
+  /** O original deste vídeo sumiu e a prévia está na cópia leve? */
+  originalMissing: (path: string): boolean => !!byPath.get(path)?.originalMissing,
   /** Este arquivo é um proxy? */
   isProxyFile(path: string): boolean {
     for (const st of byPath.values()) if (st.proxyPath === path) return true;
@@ -110,6 +132,17 @@ export const proxies = {
     return { relevant, ready, working, progress };
   },
 };
+
+/**
+ * Para o erro da exportação (e do quadro salvo como imagem): algum vídeo da linha do tempo está na cópia leve
+ * porque o original sumiu? Explica por que a prévia mostra e o vídeo final não sai ('' se não).
+ */
+export function missingOriginalNote(p: Project): string {
+  const used = new Set(p.clips.filter((c) => c.kind === 'video').map((c) => c.mediaId));
+  return p.media.some((m) => used.has(m.id) && byPath.get(m.path)?.originalMissing)
+    ? '\nA prévia mostra a cópia leve (540p), mas o vídeo final precisa do original: ponha o arquivo de volta nesse lugar (ou baixe de novo com o mesmo nome).'
+    : '';
+}
 
 export function useProxies(): typeof proxies {
   useSyncExternalStore(proxies.subscribe, proxies.version);
@@ -149,4 +182,10 @@ export function initProxies(): void {
   });
   ensureFor(session.project);
   session.subscribe(() => ensureFor(session.project));
+  // Voltando para o Diretor (depois de baixar de novo ou ligar o HD): confere se o original que sumiu voltou.
+  window.addEventListener('focus', () => {
+    let again = false;
+    for (const st of byPath.values()) if (st.originalMissing && requested.delete(st.path)) again = true;
+    if (again) ensureFor(session.project);
+  });
 }

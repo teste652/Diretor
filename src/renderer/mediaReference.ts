@@ -1,5 +1,6 @@
 import type { MediaItem, Project } from '../core/model';
 import type { ReferenceVideoInput, ReferenceVideoSheet } from '../shared/visualReference';
+import { proxies } from './proxies';
 import { mediaUrl, SEEK_EPSILON } from './video';
 
 const MAX_FRAME_SIDE = 384;
@@ -107,7 +108,7 @@ export async function inspectReferenceVideo(
   video.preload = 'auto';
   video.muted = true;
   video.crossOrigin = 'anonymous';
-  video.src = mediaUrl(media.path);
+  video.src = mediaUrl(proxies.fallbackPath(media));
   try {
     if (video.readyState < HTMLMediaElement.HAVE_METADATA) await waitForVideo(video, 'loadedmetadata', signal);
     if (!video.videoWidth || !video.videoHeight) throw new Error('O arquivo não tem quadros de vídeo.');

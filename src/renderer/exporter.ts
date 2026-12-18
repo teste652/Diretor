@@ -11,6 +11,7 @@ import { imageGetter, imagePool, previewImageGetter } from './images';
 import { fontsReady } from './fonts';
 import { ExportVideos } from './exportVideos';
 import { ExportTimer } from './exportTimer';
+import { missingOriginalNote } from './proxies';
 
 export interface ExportProgress {
   frame: number;
@@ -112,7 +113,7 @@ export async function exportProject(
       progress?.({ frame: 0, total: 1, phase: 'checking' });
       const bad = await preflight(pool, project, me.abort.signal);
       if (signal.cancelled) return cancelled;
-      if (bad.length) return { ok: false, error: `Não consegui abrir estes vídeos:\n${bad.join('\n')}` };
+      if (bad.length) return { ok: false, error: `Não consegui abrir estes vídeos:\n${bad.join('\n')}${missingOriginalNote(project)}` };
       const badImages = await imagePool.ready(project, me.abort.signal);
       if (signal.cancelled) return cancelled;
       // As fontes embutidas prontas antes do primeiro quadro (o MP4 nunca sai com a fonte de reserva).
