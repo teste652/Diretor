@@ -4,6 +4,7 @@ import type { ImageClip, MediaItem, Project } from '../core/model';
 import { reducedStill, type VideoFrame } from '../core/render';
 import { alphaGridFromPixels, type ImageAlpha, imageAlphaChanged, OPAQUE_EXT, setImageAlphaSource } from '../core/coverage';
 import { mediaUrl } from './video';
+import { IMAGE_EXTENSIONS } from '../shared/mediaFiles';
 
 /** `alpha`: a transparência medida (src/core/coverage.ts), feita na primeira vez que alguém pergunta. */
 type Slot = { img: HTMLImageElement; ready: boolean; error: string | null; done: Promise<void>; alpha?: ImageAlpha };
@@ -12,7 +13,7 @@ type Slot = { img: HTMLImageElement; ready: boolean; error: string | null; done:
 const ALPHA_SIDE = 128;
 
 /** Extensões de imagem que entram como camada (o Chromium decodifica todas). */
-export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'];
+export { IMAGE_EXTENSIONS };
 export const isImagePath = (path: string) => IMAGE_EXTENSIONS.includes(path.split('.').pop()?.toLowerCase() ?? '');
 
 class ImagePool {

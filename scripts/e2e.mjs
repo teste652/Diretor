@@ -9968,6 +9968,147 @@ dropIfOk(pedacos, pedOk);
   }, keepFora);
 }
 
+// ---------- Claude importa um arquivo do computador para a Mídia (import_media) ----------
+// O Bruno baixa um pedaço de vídeo (a logo brilhando, em pé e a 60 fps) e pede ao Claude de fora para usar. Antes,
+// importar do computador era só pelo botão: agora o Claude passa o caminho, o arquivo entra na Mídia como no Adicionar
+// mídia (com a cópia leve e a miniatura), sem duplicar, com uma linha no chat, e erros claros quando o caminho não serve.
+{
+  await discardOpen();
+  const keepImp = await ev(() => ({ project: structuredClone(window.__diretor.session.project), path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty }));
+  // Numa cópia do projeto (nada do projeto do teste muda).
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    const p = structuredClone(s.project);
+    p.name = 'Importar pelo Claude (cópia)';
+    s.load(p, null);
+  });
+  const downloadsImp = join(out, 'Downloads ação');
+  mkdirSync(downloadsImp, { recursive: true });
+  const logoImp = join(downloadsImp, 'Brilho logo VI (5,42 a 6,30).mp4');
+  // 1080x1920, 60 fps, 0,9 s (54 quadros), sem som: como o pedaço que o Bruno baixou.
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=60:duration=0.9', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast', logoImp]);
+  const pngImp = join(downloadsImp, 'logo.png');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x22aa66:size=400x300', '-frames:v', '1', pngImp]);
+  const wavImp = join(downloadsImp, 'batida.wav');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=2', wavImp]);
+  const before = await ev(() => ({ media: window.__diretor.session.project.media.length, clips: window.__diretor.session.project.clips.length, revision: window.__diretor.session.revision }));
+  await ev(() => window.__diretor.pages.set('midia'));
+  const r1 = await tool('import_media', { path: logoImp });
+  const after1 = await ev((p) => {
+    const s = window.__diretor.session;
+    const m = s.project.media.find((x) => x.path === p);
+    const last = s.activity.at(-1);
+    // Uma linha só: a do passo ("Claude conferiu um arquivo...") não se repete logo depois.
+    return { media: s.project.media.length, clips: s.project.clips.length, m, line: last?.kind === 'info' ? last.text : '', toolLine: last?.kind === 'tool' ? last.text : null };
+  }, logoImp);
+  const card = await page.waitForSelector(`[data-media-id="${r1.mediaId}"]`, { timeout: 10_000 }).then(() => true).catch(() => false);
+  check(
+    'import_media: o vídeo em pé de 60 fps entra na Mídia (só na Mídia, não na linha do tempo) com tamanho, duração e FPS, e o Claude recebe o mediaId',
+    /^med_/.test(r1.mediaId ?? '') && r1.kind === 'video' && r1.w === 1080 && r1.h === 1920 && r1.fps === 60 && Math.abs(r1.duration - 0.9) < 0.05 && r1.hasAudio === false &&
+      r1.name === basename(logoImp) && /propose_edit/.test(r1.hint ?? '') && after1.media === before.media + 1 && after1.clips === before.clips && after1.m?.id === r1.mediaId && card,
+    JSON.stringify({ r1, after1, card }),
+  );
+  const chatLine = await page
+    .waitForFunction((name) => [...document.querySelectorAll('.chat-panel .item.info')].some((el) => el.textContent.includes(name)), basename(logoImp), { timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  check(
+    'import_media: uma linha no chat do Diretor diz o que o Claude Desktop importou (nome, tamanho e FPS)',
+    after1.line === `Claude Desktop importou na Mídia: ${basename(logoImp)} (vídeo de 0,9 s, 1080×1920, 60 fps)` && chatLine && !after1.toolLine,
+    JSON.stringify({ line: after1.line, chatLine, toolLine: after1.toolLine }),
+  );
+  // A cópia leve sai sozinha, como no botão Importar (o vídeo em pé passa de 720p).
+  const proxyImp = await page
+    .waitForFunction((p) => window.__diretor.proxies.status(p)?.state === 'ready', logoImp, { timeout: 90_000 })
+    .then(() => true)
+    .catch(() => false);
+  const thumbImp = await page
+    .waitForFunction((id) => {
+      // O cartão de vídeo mostra um quadro do próprio vídeo (o da cópia leve, quando pronta).
+      const v = document.querySelector(`[data-media-id="${id}"] video`);
+      return !!v && v.readyState >= 2 && v.videoWidth > 0;
+    }, r1.mediaId, { timeout: 15_000 })
+    .then(() => true)
+    .catch(() => false);
+  check('import_media: a cópia leve (prévia) e a miniatura saem sozinhas, como no Adicionar mídia', proxyImp && thumbImp, JSON.stringify({ proxy: await ev((p) => window.__diretor.proxies.status(p), logoImp), thumbImp }));
+  await page.evaluate((id) => document.querySelector(`[data-media-id="${id}"]`)?.scrollIntoView({ block: 'center' }), r1.mediaId);
+  await page.evaluate(() => {
+    const box = document.querySelector('.assist-scroll');
+    box?.scrollTo({ top: box.scrollHeight });
+  });
+  await page.waitForTimeout(400);
+  await shot('importar-pelo-claude-1-midia');
+  // O mesmo arquivo de novo (no Windows, escrito com outra barra e outras maiúsculas): devolve a mesma mídia, sem duplicar.
+  const again = process.platform === 'win32' ? logoImp.replace(/\\/g, '/').toUpperCase() : `"${logoImp}"`;
+  const r2 = await tool('import_media', { path: again });
+  const after2 = await ev(() => window.__diretor.session.project.media.length);
+  check(
+    'import_media: o mesmo arquivo de novo devolve o mediaId que já estava, sem duplicar',
+    r2.mediaId === r1.mediaId && r2.alreadyInMedia === true && after2 === after1.media,
+    JSON.stringify({ again, r2, after2 }),
+  );
+  await ev(() => window.__diretor.pages.set('editar'));
+  // Imagem (com o nome escolhido) e som também entram, e o mediaId serve para pôr na linha do tempo pelo propose_edit.
+  const r3 = await tool('import_media', { path: pngImp, name: 'Logo verde' });
+  const r4 = await tool('import_media', { path: wavImp });
+  // Ctrl+Z tira o que o Claude importou (cada arquivo é um passo): os dois últimos saem, o vídeo fica.
+  await ev(() => {
+    window.__diretor.session.undo();
+    window.__diretor.session.undo();
+  });
+  const undone = await ev((ids) => ids.map((id) => window.__diretor.session.project.media.some((m) => m.id === id)), [r1.mediaId, r3.mediaId, r4.mediaId]);
+  check('import_media: Ctrl+Z desfaz o que o Claude importou, um arquivo por vez', JSON.stringify(undone) === '[true,false,false]', JSON.stringify({ undone }));
+  const ctxImp = await tool('get_context');
+  const propImp = await tool('propose_edit', {
+    requestId: 'importar-logo',
+    baseRevision: ctxImp.revision,
+    title: 'Logo brilhando no começo',
+    steps: [{ label: 'Logo', ops: [{ op: 'addClip', clip: { kind: 'video', id: 'imp_logo', mediaId: r1.mediaId, start: 0, row: 1 } }] }],
+  });
+  const draftImp = await ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'imp_logo') ?? null);
+  await discardOpen();
+  check(
+    'import_media: imagem (com o nome pedido) e som entram com o tipo certo, e o vídeo importado vai para a linha do tempo pelo propose_edit',
+    r3.kind === 'image' && r3.w === 400 && r3.h === 300 && r3.name === 'Logo verde' && r4.kind === 'audio' && Math.abs(r4.duration - 2) < 0.1 &&
+      !!propImp.id && !propImp.error && draftImp?.mediaId === r1.mediaId,
+    JSON.stringify({ r3, r4, propImp, draftImp }),
+  );
+  // Caminhos que não servem: nada entra na Mídia e o erro diz o motivo.
+  const mkvImp = join(downloadsImp, 'outro.mkv');
+  writeFileSync(mkvImp, 'x');
+  const emptyImp = join(downloadsImp, 'baixando.mp4');
+  writeFileSync(emptyImp, '');
+  const brokenImp = join(downloadsImp, 'quebrado.mp4');
+  writeFileSync(brokenImp, Buffer.alloc(4096, 7));
+  const folderImp = join(downloadsImp, 'pasta.png');
+  mkdirSync(folderImp, { recursive: true });
+  const mediaBeforeBad = await ev(() => window.__diretor.session.project.media.length);
+  const bad = {
+    missing: await tool('import_media', { path: join(downloadsImp, 'não existe.mp4') }),
+    link: await tool('import_media', { path: 'https://www.youtube.com/watch?v=abc' }),
+    relative: await tool('import_media', { path: 'Downloads/video.mp4' }),
+    mkv: await tool('import_media', { path: mkvImp }),
+    empty: await tool('import_media', { path: emptyImp }),
+    broken: await tool('import_media', { path: brokenImp }),
+    folder: await tool('import_media', { path: folderImp }),
+  };
+  const mediaAfterBad = await ev(() => window.__diretor.session.project.media.length);
+  check(
+    'import_media: caminho que não existe, link, caminho incompleto, tipo que o Diretor não abre, arquivo vazio, quebrado ou pasta: erro claro e nada entra',
+    bad.missing.error === 'not_found' && /não existe\.mp4/.test(bad.missing.message) && bad.link.error === 'invalid_path' && /link/.test(bad.link.message) &&
+      bad.relative.error === 'invalid_path' && bad.mkv.error === 'unsupported_type' && /mp4/.test(bad.mkv.message) && bad.empty.error === 'empty_file' &&
+      bad.broken.error === 'unreadable' && bad.folder.error === 'not_a_file' && mediaAfterBad === mediaBeforeBad,
+    JSON.stringify(bad),
+  );
+  await ev(({ project, path, dirty }) => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty;
+  }, keepImp);
+}
+
 // ---------- Tela Projetos: lista com miniatura, busca, abrir, renomear, duplicar, tirar da lista e excluir ----------
 {
   const keep = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath }));
