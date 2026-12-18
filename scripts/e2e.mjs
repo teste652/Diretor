@@ -7644,6 +7644,174 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   await ev(() => window.__diretor.session.undo());
 }
 
+// ---------- Esticar um clipe pela ponta: trava na agulha e na ponta de outro clipe; continuando, passa ----------
+{
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.playback.seek(0);
+  });
+  await ev((f) => window.__diretor.importPaths([f]), src);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  // O vídeo encolhido para [0, 2) (o arquivo tem 6 s: dá para esticar); na faixa Texto, os títulos [0, 1) e [2,5, 3,5).
+  const esV = await ev(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video').id);
+  await ev((id) => {
+    const d = window.__diretor;
+    d.session.dispatch(
+      [
+        { op: 'trimClip', clipId: id, edge: 'end', delta: -4 },
+        { op: 'addClip', clip: { kind: 'title', id: 'es-t1', text: 'A', start: 0, duration: 1 } },
+        { op: 'addClip', clip: { kind: 'title', id: 'es-t2', text: 'B', start: 2.5, duration: 1 } },
+      ],
+      'Preparar',
+    );
+    d.session.setSelection({ clipIds: [] });
+    d.playback.seek(2.5);
+  }, esV);
+  await page.waitForSelector('[data-clip="es-t2"]');
+  await page.waitForTimeout(100);
+  const esGeo = () =>
+    ev(() => {
+      const tick = [...document.querySelectorAll('.timeline .ruler .tick')].find((t) => /^0:0[1-9]$/.test(t.textContent));
+      const ruler = document.querySelector('.timeline .ruler').getBoundingClientRect();
+      const pps = (tick.getBoundingClientRect().x - ruler.x) / Number(tick.textContent.slice(-1));
+      return { pps, x0: ruler.x, ry: ruler.y + ruler.height / 2 };
+    });
+  /** A alça direita de um clipe: o meio dela. */
+  const handleR = (id) =>
+    ev((cid) => {
+      const r = document.querySelector(`[data-clip="${cid}"] .handle.r`).getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    }, id);
+  /** No meio do arrasto: onde o bloco termina, se a agulha acendeu e onde está a linha guia. */
+  const esMid = (id) =>
+    ev((cid) => {
+      const b = document.querySelector(`[data-clip="${cid}"]`).getBoundingClientRect();
+      const line = document.querySelector('[data-testid=snap-line]');
+      return {
+        right: b.right,
+        needleLit: document.querySelector('.timeline .playhead').classList.contains('stuck'),
+        line: line ? line.getBoundingClientRect().left + line.getBoundingClientRect().width / 2 : null,
+      };
+    }, id);
+  /** Aperta em (x, y) e devolve como levar o ponteiro (em passos, como a mão) até a ponta ficar no px `edgePx`. */
+  const grab = async (x, y, edge0) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    let last = x;
+    return async (edgePx) => {
+      const to = x + (edgePx - edge0);
+      for (let i = 1; i <= 6; i++) await page.mouse.move(last + ((to - last) * i) / 6, y);
+      last = to;
+      await page.waitForTimeout(80);
+    };
+  };
+  const dur = (id) => ev((cid) => window.__diretor.session.project.clips.find((c) => c.id === cid).duration, id);
+  let g = await esGeo();
+  const xAt = (t) => g.x0 + t * g.pps;
+  // O bloco desenha a uns px do fim do clipe (borda): a mesma diferença vale no meio do arrasto.
+  const vRight0 = (await esMid(esV)).right;
+  const vInset = xAt(2) - vRight0;
+
+  // O vídeo esticado pela alça direita: a 10 px da agulha (2,5 s), o fim trava nela e ela acende; 10 px depois,
+  // continua; 40 px depois, solta e segue o mouse. Voltando para 8 px depois dela e soltando: termina em 2,5 s.
+  let h = await handleR(esV);
+  let to = await grab(h.x, h.y, xAt(2));
+  await to(xAt(2.5) - 10);
+  const vBefore = await esMid(esV);
+  await to(xAt(2.5) + 10);
+  const vAfter = await esMid(esV);
+  await to(xAt(2.5) + 40);
+  const vPast = await esMid(esV);
+  await to(xAt(2.5) + 8);
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  const vDur = await dur(esV);
+  const onNeedle = (m) => m.needleLit && m.line === null && Math.abs(m.right + vInset - xAt(2.5)) < 1.5;
+  check(
+    'esticar um vídeo pela ponta: a 10 px da agulha o fim trava nela (ela acende); passando 30 px, solta; soltando perto, termina na agulha',
+    onNeedle(vBefore) && onNeedle(vAfter) && !vPast.needleLit && Math.abs(vPast.right + vInset - (xAt(2.5) + 40)) < 4 && vDur === 2.5,
+    JSON.stringify({ g, vInset, vBefore, vAfter, vPast, vDur }),
+  );
+  await ev(() => window.__diretor.session.undo());
+
+  // O título [0, 1) esticado até 10 px do começo do outro (2,5 s), na mesma faixa: trava encostado, com a linha guia
+  // ali (a agulha, longe, fica apagada). Com Alt, a ponta fica solta. Soltando sem Alt: termina certinho em 2,5 s.
+  await ev(() => window.__diretor.playback.seek(5));
+  await page.waitForTimeout(80);
+  g = await esGeo();
+  const tRight0 = (await esMid('es-t1')).right;
+  const tInset = xAt(1) - tRight0;
+  h = await handleR('es-t1');
+  to = await grab(h.x, h.y, xAt(1));
+  await to(xAt(2.5) - 10);
+  const tNear = await esMid('es-t1');
+  await page.keyboard.down('Alt');
+  await to(xAt(2.5) - 11);
+  const tAlt = await esMid('es-t1');
+  await page.keyboard.up('Alt');
+  await to(xAt(2.5) - 10);
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  const tDur = await dur('es-t1');
+  check(
+    'esticar um título até a ponta de outro da mesma faixa: trava encostado (linha guia) e termina nela; com Alt, fica solto',
+    !tNear.needleLit && tNear.line !== null && Math.abs(tNear.line - xAt(2.5)) < 2 && Math.abs(tNear.right + tInset - xAt(2.5)) < 1.5 &&
+      tAlt.line === null && Math.abs(tAlt.right + tInset - (xAt(2.5) - 11)) < 4 && tDur === 2.5,
+    JSON.stringify({ tInset, tNear, tAlt, tDur }),
+  );
+  await ev(() => window.__diretor.session.undo());
+
+  // A agulha arrastada pela régua: chegando a 10 px do fim do vídeo (2 s, ímã forte das pontas dos vídeos), trava ali e
+  // acende; longe de tudo, apagada.
+  await ev(() => window.__diretor.playback.seek(1.5));
+  await page.waitForTimeout(80);
+  g = await esGeo();
+  await page.mouse.move(xAt(1.5), g.ry);
+  await page.mouse.down();
+  for (let i = 1; i <= 6; i++) await page.mouse.move(xAt(1.5) + ((xAt(2) - 10 - xAt(1.5)) * i) / 6, g.ry);
+  await page.waitForTimeout(80);
+  const nNear = await ev(() => ({ t: window.__diretor.playback.get().time, lit: document.querySelector('.timeline .playhead').classList.contains('stuck') }));
+  for (let i = 1; i <= 4; i++) await page.mouse.move(xAt(2) - 10 + (((xAt(1.75) - (xAt(2) - 10)) * i) / 4), g.ry);
+  await page.waitForTimeout(80);
+  const nFar = await ev(() => ({ t: window.__diretor.playback.get().time, lit: document.querySelector('.timeline .playhead').classList.contains('stuck') }));
+  await page.mouse.up();
+  await page.waitForTimeout(60);
+  check(
+    'arrastando a agulha: a 10 px do fim de um vídeo ela trava nele e acende; longe das pontas, segue o mouse apagada',
+    nNear.t === 2 && nNear.lit && !nFar.lit && Math.abs(nFar.t - 1.75) < 0.05,
+    JSON.stringify({ nNear, nFar }),
+  );
+
+  // Os prints por último, sem conferir nada depois (no CI do Windows, a captura no meio do arrasto pode mandar um
+  // movimento do mouse fora do lugar).
+  await ev(() => window.__diretor.playback.seek(2.5));
+  await page.waitForTimeout(80);
+  g = await esGeo();
+  h = await handleR(esV);
+  to = await grab(h.x, h.y, xAt(2));
+  await to(xAt(2.5) - 8);
+  await shot('esticar-1-video-travou-na-agulha');
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  await ev(() => window.__diretor.session.undo());
+  await ev(() => window.__diretor.playback.seek(5));
+  await page.waitForTimeout(80);
+  h = await handleR('es-t1');
+  to = await grab(h.x, h.y, xAt(1));
+  await to(xAt(2.5) - 8);
+  await shot('esticar-2-titulo-encostou-no-outro');
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  await ev(() => window.__diretor.session.undo());
+}
+
 // ---------- Revisão de usabilidade: menu do botão direito, buracos, legenda dividida, transição em todas, fades, ímã ----------
 {
   await ev(() => {

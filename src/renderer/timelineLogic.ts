@@ -4,7 +4,7 @@
 // os testes.
 
 import { type Clip, type Project, type VideoClip, isMusicClip, isVoiceAudio, videoRow } from '../core/model';
-import type { Op } from '../core/operations';
+import { type Op, type TrimEdge, trimLimits } from '../core/operations';
 import { MAX_RANGES, normalizeRanges, type TimeRange, tagShiftOps } from '../core/ripple';
 import { EPS, MIN_DURATION, SAME_T, round } from '../core/time';
 
@@ -377,18 +377,47 @@ export const NEEDLE_HEAD_PX = 7;
 
 /** Ímã da agulha (px): perto assim de uma ponta de clipe, ela gruda, como o ímã dos clipes. */
 export const NEEDLE_SNAP_PX = 8;
+/**
+ * Ímã forte da agulha (px), o mesmo do mover (MAGNET_STRONG_PX): nas pontas dos vídeos, no zero e no fim ela dá uma
+ * travadinha que se sente; nas pontas de legendas, textos e música, a de `NEEDLE_SNAP_PX`, para as legendas (cheias de
+ * pontas) não a prenderem o tempo todo.
+ */
+export const NEEDLE_STRONG_PX = 12;
+
+/** As pontas do ímã forte da agulha: o zero, as pontas dos clipes da faixa Vídeo (todas as linhas) e o fim do projeto. */
+export function strongEditPoints(view: Project): number[] {
+  const video = new Set(view.tracks.filter((t) => t.kind === 'video' && !t.hidden).map((t) => t.id));
+  const pts = [0];
+  for (const c of view.clips) if (video.has(c.trackId)) pts.push(round(c.start), round(c.start + c.duration));
+  const all = editPoints(view);
+  pts.push(all[all.length - 1]);
+  return pts;
+}
 
 /**
- * Onde a agulha arrastada para: perto (até `reach` s) de uma ponta de clipe (`editPoints`), gruda na mais perto
- * (`stuck` 'edge'); no fim do projeto, no último quadro, como o ↓ (o fim exato já é preto; `stuck` 'end'). Longe de
- * todas ou com `free` (Alt), no quadro (`stuck` null).
+ * Onde a agulha arrastada para: perto (até `reach` s; das pontas de `strong`, até `strongReach`) de uma ponta de clipe
+ * (`editPoints`), gruda na mais perto (`stuck` 'edge'); continuando a arrastar, passa. No fim do projeto, no último
+ * quadro, como o ↓ (o fim exato já é preto; `stuck` 'end'). Longe de todas ou com `free` (Alt), no quadro (`stuck`
+ * null).
  */
-export function snapNeedle(points: readonly number[], t: number, reach: number, fps: number, free = false): { t: number; stuck: 'edge' | 'end' | null } {
+export function snapNeedle(
+  points: readonly number[],
+  t: number,
+  reach: number,
+  fps: number,
+  free = false,
+  strong: readonly number[] = [],
+  strongReach = reach,
+): { t: number; stuck: 'edge' | 'end' | null } {
   const at = Math.max(0, t);
   const frame = { t: Math.round(at * fps) / fps, stuck: null };
   if (free || !points.length) return frame;
+  const isStrong = (p: number) => strong.some((s) => Math.abs(s - p) <= EPS);
   let best: number | null = null;
-  for (const p of points) if (Math.abs(p - at) <= reach + EPS && (best === null || Math.abs(p - at) < Math.abs(best - at))) best = p;
+  for (const p of points) {
+    const r = isStrong(p) ? strongReach : reach;
+    if (Math.abs(p - at) <= r + EPS && (best === null || Math.abs(p - at) < Math.abs(best - at))) best = p;
+  }
   if (best === null) return frame;
   const end = points[points.length - 1];
   return best >= end - EPS && end > 0 ? { t: Math.max(0, end - 1 / fps), stuck: 'end' } : { t: best, stuck: 'edge' };
@@ -472,6 +501,52 @@ export function groupMagnet(
   const hit = useStrong ? strong : light;
   if (hit.at === null || start + hit.dt < -1e-9) return { ...loose, dt: Math.max(-start, dt) };
   return { dt: hit.dt, at: hit.at, needle: useStrong && Math.abs(hit.at - playhead) < 1e-6 };
+}
+
+/**
+ * Ímã ao esticar ou encolher um clipe pela ponta (as alças de aparar), como o do mover: a ponta agarrada trava a
+ * `strongTol` da agulha e das pontas dos clipes da mesma faixa e a `tol` do zero e das outras faixas; continuando a
+ * arrastar, passa. A ponta é onde está o ponteiro: o fim novo (alça direita) ou o começo novo (alça esquerda; no
+ * vídeo e no áudio o clipe fica no lugar e o ponto é onde o conteúdo passa a começar, como o Ctrl+Q na agulha).
+ *
+ * Só puxam as bordas que ficam paradas enquanto a ponta anda: no vídeo da linha de baixo, aparar empurra (ou puxa) o
+ * que vem depois em todas as faixas menos a Música e o áudio separado, e essas bordas andam junto. Também não puxam a
+ * borda onde a ponta já estava (o arrasto começaria preso) nem uma que ela não alcança (o arquivo acaba antes, ou o
+ * clipe ficaria curto demais). `dt` é quanto a ponta andou (s); devolve o quanto fica e a borda usada.
+ */
+export function trimMagnet(p: Project, clipId: string, edge: TrimEdge, dt: number, playhead: number, tol: number, free: boolean, strongTol = tol): MagnetHit {
+  const loose: MagnetHit = { dt, at: null, needle: false };
+  const c = p.clips.find((x) => x.id === clipId);
+  if (!c || free) return loose;
+  const from = edge === 'end' ? c.start + c.duration : c.start;
+  const lim = trimLimits(p, c, edge);
+  const ripple = c.kind === 'video' && !videoRow(c);
+  /** A borda `e` do clipe `x` fica parada enquanto esta ponta anda. */
+  const stays = (x: Clip, e: number): boolean => {
+    if (!ripple || isMusicClip(p, x) || isVoiceAudio(p, x)) return true;
+    // Alça direita: o que começa a partir do fim anda junto. Alça esquerda: tudo depois do começo anda (ou é cortado).
+    return edge === 'end' ? x.start < from - SAME_T : e <= from + SAME_T;
+  };
+  const reachable = (e: number) => Math.abs(e - from) > SAME_T && e - from >= lim.min - EPS && e - from <= lim.max + EPS;
+  // A agulha primeiro: empatada com a ponta de um clipe, é ela que ganha.
+  const near = [playhead];
+  const far = [0];
+  for (const x of p.clips) {
+    if (x.id === c.id) continue;
+    for (const e of [x.start, x.start + x.duration]) if (stays(x, e)) (x.trackId === c.trackId ? near : far).push(e);
+  }
+  const at = from + dt;
+  const best = (edges: number[], reach: number): number | null => {
+    let b: number | null = null;
+    for (const e of edges) if (reachable(e) && Math.abs(e - at) <= reach + EPS && (b === null || Math.abs(e - at) < Math.abs(b - at) - 1e-9)) b = e;
+    return b;
+  };
+  const strong = best(near, strongTol);
+  const light = best(far, tol);
+  const useStrong = strong !== null && (light === null || Math.abs(strong - at) <= Math.abs(light - at) + 1e-9);
+  const hit = useStrong ? strong : light;
+  if (hit === null) return loose;
+  return { dt: round(hit - from), at: hit, needle: useStrong && Math.abs(hit - playhead) < 1e-6 };
 }
 
 /** As operações de mover o grupo: cada clipe anda o mesmo tanto (um passo só no Ctrl+Z). */
