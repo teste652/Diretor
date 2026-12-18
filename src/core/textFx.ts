@@ -1,6 +1,6 @@
 // Efeitos de texto próprios (galeria "Efeitos de texto", na tela Editar): animações letra a letra e visuais que o
 // keyframe sozinho não faz. Digitando, hacker, quicar letra a letra, glitch, onda, arco-íris, apagando, letras
-// caindo, texto de vidro, vazado, holográfico, cromado...
+// caindo, texto de vidro, vazado, negativo, holográfico, cromado...
 //
 // Cada título (ou legenda) tem até quatro escolhas, uma por lugar: a entrada (no começo do clipe), o "o tempo todo"
 // (o clipe inteiro), a saída (no fim) e o estilo (o visual das letras). Nada vira ponto de animação: o desenho é
@@ -51,6 +51,7 @@ export type TextEffectId =
   | 'chrome'
   | 'glass'
   | 'cutout'
+  | 'invert'
   | 'longShadow';
 
 export interface TextEffectDef {
@@ -69,7 +70,7 @@ export interface TextEffectDef {
   colors?: string[];
   /** Quantas cores o efeito usa (para a interface mostrar os seletores). */
   colorSlots?: string[];
-  /** Precisa ver o que está atrás do texto (vidro e vazado): a prévia tocando usa o canvas comum. */
+  /** Precisa ver o que está atrás do texto (vidro, vazado e negativo): a prévia tocando usa o canvas comum. */
   backdrop?: boolean;
 }
 
@@ -324,6 +325,14 @@ export const TEXT_EFFECTS: TextEffectDef[] = [
     backdrop: true,
   },
   {
+    id: 'invert',
+    slot: 'look',
+    label: 'Negativo',
+    hint: 'As letras ficam transparentes e mostram o vídeo de trás com a cor invertida: no escuro ficam claras, no claro a cor vira a oposta. A cor do texto dá o tom (branco inverte tudo).',
+    scenario: 'Vídeo de letra de música (lyrics): a palavra grande tem que mudar de cor sozinha conforme a cena passa atrás dela.',
+    backdrop: true,
+  },
+  {
     id: 'longShadow',
     slot: 'look',
     label: 'Sombra longa',
@@ -412,7 +421,7 @@ export function mergeTextFx(cur: TextFx | undefined, patch: Partial<Record<TextF
 /** O lugar de um efeito pelo id (o que a operação textEffect usa para saber onde pôr). */
 export const slotOf = (id: string): TextFxSlot | undefined => textEffect(id)?.slot;
 
-/** O efeito precisa ver o que está atrás do texto (vidro, vazado). */
+/** O efeito precisa ver o que está atrás do texto (vidro, vazado, negativo). */
 export const needsBackdrop = (fx: TextFx | undefined): boolean => !!fx?.look && !!textEffect(fx.look.effect)?.backdrop;
 
 /** Duração padrão de uma entrada ou saída para um texto com `chars` letras. */

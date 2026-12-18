@@ -1,6 +1,6 @@
 // Desenho dos efeitos de texto (src/core/textFx.ts): cada letra no lugar dela, com o deslocamento, o tamanho, o giro,
 // a opacidade, a troca de letra e a cor do instante; e os efeitos do texto inteiro (glitch, eco, brilho passando,
-// cursor, degradê, holográfico, cromado, vidro, vazado e sombra longa). Chamado pelo drawText (render.ts) quando o
+// cursor, degradê, holográfico, cromado, vidro, vazado, negativo e sombra longa). Chamado pelo drawText (render.ts) quando o
 // texto tem efeito naquele instante: a prévia, a placa de vídeo, o 3D e a exportação desenham igual.
 
 import type { CaptionClip, TextStyle, TitleClip } from './model';
@@ -146,6 +146,12 @@ type Paint = string | CanvasGradient;
  * a fonte e a caixa de fundo prontas; quem chama restaura o contexto depois.
  */
 export function drawTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: number, kit: FxKit): void {
+  if ((L.fx as TextFxFrame).look?.id === 'invert') drawInverted(ctx, kit, (g, gk) => paintTextFx(g, c, L, k, gk));
+  else paintTextFx(ctx, c, L, k, kit);
+}
+
+/** O texto com os efeitos dele, em `ctx` (o quadro ou, no negativo, um canvas à parte). */
+function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: number, kit: FxKit): void {
   const fr = L.fx as TextFxFrame;
   const s = c.style;
   const fs = s.fontSize;
@@ -351,6 +357,54 @@ type GlyphPainter = (g: Ctx2D, mode: 'fill' | 'stroke', ox?: number, oy?: number
 function copyFont(from: Ctx2D, to: Ctx2D): void {
   to.font = from.font;
   (to as { letterSpacing?: string }).letterSpacing = (from as { letterSpacing?: string }).letterSpacing ?? '0px';
+}
+
+/** A sombra do contexto (cor, desfoque e deslocamento) copiada para outro. */
+function copyShadow(from: Ctx2D, to: Ctx2D): void {
+  to.shadowColor = from.shadowColor;
+  to.shadowBlur = from.shadowBlur;
+  to.shadowOffsetX = from.shadowOffsetX;
+  to.shadowOffsetY = from.shadowOffsetY;
+}
+
+/**
+ * Negativo: o texto inteiro (com a entrada, o glitch, o contorno...) desenhado num canvas à parte e posto no quadro pela
+ * "diferença": onde a letra é branca, o que está atrás aparece com a cor invertida (no escuro fica quase branco, no claro
+ * vira a cor oposta); outra cor de texto muda o tom. À parte porque, direto no quadro, a letra pintada duas vezes (o
+ * brilho pinta duas) desinverteria. Atrás de nada (3D, máscara) sai o texto comum.
+ */
+function drawInverted(ctx: Ctx2D, kit: FxKit, paint: (g: Ctx2D, kit: FxKit) => void): void {
+  const cv = ctx.canvas as { width: number; height: number };
+  const layer = scratch(cv.width, cv.height, 'inv');
+  if (!layer) {
+    ctx.globalCompositeOperation = 'difference';
+    paint(ctx, kit);
+    return;
+  }
+  const lc = layer.getContext('2d')!;
+  lc.setTransform(1, 0, 0, 1, 0, 0);
+  lc.globalCompositeOperation = 'source-over';
+  lc.globalAlpha = 1;
+  lc.filter = 'none';
+  lc.clearRect(0, 0, cv.width, cv.height);
+  lc.setTransform(ctx.getTransform());
+  lc.globalAlpha = ctx.globalAlpha;
+  copyFont(ctx, lc);
+  copyShadow(ctx, lc);
+  // A sombra e o brilho que o drawText prepara no quadro vão para o canvas à parte.
+  const onLayer = (set: () => void) => () => {
+    set();
+    copyShadow(ctx, lc);
+  };
+  paint(lc, { ...kit, shadow: onLayer(kit.shadow), noShadow: onLayer(kit.noShadow), glow: onLayer(kit.glow) });
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.filter = 'none';
+  kit.noShadow();
+  ctx.globalCompositeOperation = 'difference';
+  ctx.drawImage(layer, 0, 0);
+  ctx.restore();
 }
 
 /**

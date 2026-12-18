@@ -13,6 +13,7 @@ import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, voiceClips } from './audio/plan';
 const easeKey = (kf: Keyframe): string => (kf.ease === 'custom' && kf.curve ? `custom:${kf.curve.map(r6).join(',')}` : kf.ease);
 import { type TransitionSpan, transitionSpans, visualExtent } from './transitions';
 import { shapeMoves } from './backgrounds';
+import { needsBackdrop } from './textFx';
 
 /** Muda quando o jeito de renderizar muda: os arquivos antigos deixam de valer. */
 export const RENDER_CACHE_VERSION = 1;
@@ -156,9 +157,9 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
       }
     } else if (c.kind === 'title' || c.kind === 'caption') {
       cost += 0.05;
-      // Efeitos de texto: a imagem do texto é refeita a cada quadro; vidro e vazado desenham o quadro sem a placa.
+      // Efeitos de texto: a imagem do texto é refeita a cada quadro; vidro, vazado e negativo desenham o quadro sem a placa.
       if (c.textFx) cost += 0.1;
-      if (c.textFx?.look && (c.textFx.look.effect === 'glass' || c.textFx.look.effect === 'cutout')) {
+      if (needsBackdrop(c.textFx)) {
         cost += 1;
         backdrop++;
       }
@@ -205,7 +206,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
   if (shadows > 2) reasons.push(`${shadows} textos com sombra`);
   if (layers3d) reasons.push(layers3d > 1 ? `${layers3d} camadas 3D` : 'camada 3D');
   if (effects) reasons.push(effects > 1 ? `${effects} efeitos de vídeo` : 'efeito de vídeo');
-  if (backdrop) reasons.push(backdrop > 1 ? `${backdrop} textos de vidro ou vazados` : 'texto de vidro ou vazado');
+  if (backdrop) reasons.push(backdrop > 1 ? `${backdrop} textos de vidro, vazados ou negativos` : 'texto de vidro, vazado ou negativo');
   return { cost: r6(cost), reasons };
 }
 
