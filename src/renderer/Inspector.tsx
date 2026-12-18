@@ -101,8 +101,8 @@ export function Inspector() {
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <strong>{isVoiceAudio(s.view, c) ? 'Áudio' : KIND_LABEL[c.kind]}</strong>
         {isDraft && (
-          <span className="badge" title="O que você mudar aqui entra no rascunho e só é gravado quando você aceitar.">
-            {s.adjustMode ? 'Ajustando rascunho' : 'No rascunho'}
+          <span className="badge" title="O rascunho da IA mexe aqui. Se você mudar algo, o rascunho entra no vídeo e a sua mudança vem por cima (Ctrl+Z desfaz).">
+            No rascunho
           </span>
         )}
       </div>

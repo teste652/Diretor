@@ -76,7 +76,6 @@
 .save-state > button svg { width: 14px; height: 14px; }
 .save-state.saved > button { color: var(--ok); }
 .save-state.error > button { color: var(--danger); border-color: rgba(255, 155, 155, 0.45); }
-.save-state.draft > button { color: var(--warn); }
 .save-menu { position: absolute; top: calc(100% + 6px); left: 0; min-width: 250px; z-index: 60; -webkit-app-region: no-drag; }
 @media (max-width: 880px) { .save-state.saved .save-label { display: none; } }
 .save-menu .save-where { padding: 6px 10px 8px; color: var(--muted); font-size: 12px; line-height: 1.4; max-width: 320px; overflow-wrap: anywhere; user-select: text; }

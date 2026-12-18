@@ -142,14 +142,14 @@ export function ToastHost() {
 }
 
 /**
- * Envia operações pela camada única de edição e avisa se o editor recusou. Uma mudança que iria para o projeto
- * com um rascunho do Claude ajustado à mão pergunta antes (o rascunho ficaria desatualizado e os ajustes, perdidos).
+ * Envia operações pela camada única de edição e avisa se o editor recusou. Com um rascunho da IA aberto, a mudança
+ * leva o rascunho junto para o projeto (ver EditorSession.dispatch): o aviso diz que ele entrou.
  */
 export function run(ops: Op[], label?: string): boolean {
-  const r = session.dispatch(ops, label, () =>
-    confirm('Esta mudança vai direto para o projeto e o rascunho do Claude fica desatualizado: os seus ajustes nele serão perdidos. Para guardá-los, cancele e aceite o rascunho antes. Continuar?'),
-  );
-  if (!r.ok && r.message) showToast(r.message, true);
+  const accepted = session.editAccepted;
+  const r = session.dispatch(ops, label);
+  if (!r.ok) showToast(r.message, true);
+  else if (session.editAccepted !== accepted) showToast('Rascunho da IA aceito junto com a sua mudança. Ctrl+Z desfaz.');
   if (r.ok && ops.some((o) => o.op === 'setKeyframe')) tipOnce('primeiro-ponto', 'Você criou um ponto de animação (◆): agora o valor muda com o tempo. Mexer no número com a agulha em outro lugar cria outro ponto. Alt+K mostra todos.');
   return r.ok;
 }

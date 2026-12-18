@@ -34,11 +34,9 @@ export function changeFormat(width: number, height: number, fit: ReframeFit): bo
   if (p.settings.width === width && p.settings.height === height) return true;
   const { ops, moved } = formatChangeOps(p, width, height, fit);
   const label = `Formato ${formatLabel(width, height)}`;
-  const r = session.dispatch(ops, label, () =>
-    confirm('Esta mudança vai direto para o projeto e o rascunho do Claude fica desatualizado: os seus ajustes nele serão perdidos. Para guardá-los, cancele e aceite o rascunho antes. Continuar?'),
-  );
+  const r = session.dispatch(ops, label);
   if (!r.ok) {
-    if (r.message) showToast(r.message, true);
+    showToast(r.message, true);
     return false;
   }
   showToast(`${label}.${movedText(moved, isTallFormat(width, height))} Ctrl+Z desfaz.`, false, { ms: 6000 });

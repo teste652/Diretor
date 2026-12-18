@@ -253,7 +253,6 @@ export function compactProposal(p: Proposal, revision: number): Record<string, u
     revision,
     steps: p.steps.map((s) => {
       const o: Record<string, unknown> = { label: s.label, status: s.status };
-      if (s.manualOps.length) o.adjustedByUser = true;
       if (s.error) o.error = s.error;
       return o;
     }),
@@ -274,9 +273,9 @@ export function compactProposal(p: Proposal, revision: number): Record<string, u
         : p.status === 'done' && applied
           ? 'Nada pendente. As etapas já estão aplicadas no projeto (o usuário desfaz com Ctrl+Z se quiser): não espere decisão.'
           : 'Nada pendente.';
-  // A revisão daqui não vem com o contexto: depois de ajustes à mão que o Claude não viu, ele precisa ler de novo.
+  // A revisão daqui não vem com o contexto: depois de uma edição à mão que o Claude não viu, ele precisa ler de novo.
   if (p.manualRevision !== undefined && p.status !== 'stale')
-    out.next += ` O usuário aceitou uma etapa com ajustes feitos à mão (revisão ${p.manualRevision}), que você não vê: antes de propor ou acrescentar etapas, leia get_context de novo se o seu é de antes dessa revisão.`;
+    out.next += ` O usuário editou à mão com o rascunho aberto: a etapa entrou no projeto e a edição dele veio por cima (revisão ${p.manualRevision}), e você não a vê. Antes de propor ou acrescentar etapas, leia get_context de novo se o seu é de antes dessa revisão.`;
   return out;
 }
 

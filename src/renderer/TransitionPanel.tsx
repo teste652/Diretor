@@ -46,7 +46,7 @@ export function TransitionPanel({ aId }: { aId: string }) {
     <div data-testid="transition-panel">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <strong>Transição</strong>
-        {isDraft && <span className="badge">{s.adjustMode ? 'Ajustando rascunho' : 'No rascunho'}</span>}
+        {isDraft && <span className="badge">No rascunho</span>}
       </div>
       <p className="hint">
         Entre “{a.name}” e “{b.name}”, no corte em {fmtTime(cut, view.settings.fps)}. Metade acontece antes do corte e metade depois: o vídeo não muda de tamanho.
