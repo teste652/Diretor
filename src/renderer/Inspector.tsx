@@ -44,6 +44,7 @@ import { TextEffectsSection } from './TextEffects';
 import { normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedLabel, speedOf } from '../core/speed';
 import { tipOnce } from './tips';
 import { ClipVolumeSlider } from './ClipVolume';
+import { KeyframeNav } from './KeyframeNav';
 import { cameraOf, EFFECT_PRESETS, effectName, effectPreset, effectTypeLabel, isEffectDate, isEffectTime } from '../core/effects';
 import { effectGallery } from './EffectGallery';
 import { fxSummary, soundFxGallery } from './soundFx';
@@ -608,7 +609,7 @@ function PlacementSection({ clip: c, props, time: t, local }: { clip: Clip; prop
           <SizeRow key={d.name} clip={c} time={t} />
         ) : (
           // O Giro Z é o "Giro" da tela (o mesmo da alça redonda na prévia; no 3D, o Giro Z da tela Motion 3D).
-          <PropRow key={d.name} clip={c} def={d} time={t} {...(d.name === 'rotZ' ? { label: 'Giro', testId: 'prop-turn' } : {})} />
+          <PropRow key={d.name} clip={c} def={d} time={t} {...(d.name === 'rotZ' ? { label: 'Giro', testId: 'prop-turn' } : { testId: `prop-${d.name}` })} />
         ),
       )}
       <p className="hint placement-hint" data-testid="placement-hint">
@@ -622,6 +623,8 @@ function PlacementSection({ clip: c, props, time: t, local }: { clip: Clip; prop
 const SIZE_SLIDER_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 /** A barrinha do Tamanho vai até 400% (o número aceita até 1000%). */
 const SIZE_SLIDER_MAX = 400;
+/** As setinhas ◀ ▶ do Tamanho pulam só entre os keyframes dele. */
+const SCALE_PROP = ['scale'];
 
 /**
  * O Tamanho em %: a barrinha (arrastando, a prévia já mostra o tamanho novo; ao soltar, vira uma edição só), o número
@@ -683,19 +686,21 @@ export function SizeRow({ clip: c, time: t }: { clip: Clip; time: number }) {
           <span>%</span>
         </div>
       </div>
-      <button
-        className={`kf-btn ${kfHere ? 'has' : animated ? 'animated' : ''}`}
-        title={kfHere ? 'Tirar o keyframe do tamanho neste tempo' : 'Marcar um keyframe do tamanho neste tempo (com dois, o tamanho muda de um para o outro)'}
-        data-testid="prop-size-kf"
-        onClick={() =>
-          run(
-            [kfHere ? { op: 'removeKeyframe', clipId: c.id, prop: 'scale', keyframeId: kfHere.id } : { op: 'setKeyframe', clipId: c.id, prop: 'scale', t: local, v: value, ease: 'easeInOut' }],
-            kfHere ? 'Remover ponto' : 'Adicionar ponto',
-          )
-        }
-      >
-        <span className="dia" />
-      </button>
+      <KeyframeNav clip={c} props={SCALE_PROP} time={t} label="Tamanho" testId="prop-size-kf">
+        <button
+          className={`kf-btn ${kfHere ? 'has' : animated ? 'animated' : ''}`}
+          title={kfHere ? 'Tirar o keyframe do tamanho neste tempo' : 'Marcar um keyframe do tamanho neste tempo (com dois, o tamanho muda de um para o outro)'}
+          data-testid="prop-size-kf"
+          onClick={() =>
+            run(
+              [kfHere ? { op: 'removeKeyframe', clipId: c.id, prop: 'scale', keyframeId: kfHere.id } : { op: 'setKeyframe', clipId: c.id, prop: 'scale', t: local, v: value, ease: 'easeInOut' }],
+              kfHere ? 'Remover ponto' : 'Adicionar ponto',
+            )
+          }
+        >
+          <span className="dia" />
+        </button>
+      </KeyframeNav>
     </div>
   );
 }
@@ -725,19 +730,21 @@ export function PropRow({ clip: c, def: d, time: t, label, testId }: { clip: Cli
           )
         }
       />
-      <button
-        className={`kf-btn ${kfHere ? 'has' : ap?.keyframes.length ? 'animated' : ''}`}
-        title={kfHere ? 'Remover ponto neste tempo' : 'Adicionar ponto neste tempo'}
-        data-testid={testId ? `${testId}-kf` : undefined}
-        onClick={() =>
-          run(
-            [kfHere ? { op: 'removeKeyframe', clipId: c.id, prop: d.name, keyframeId: kfHere.id } : { op: 'setKeyframe', clipId: c.id, prop: d.name, t: local, v: value, ease: 'easeInOut' }],
-            kfHere ? 'Remover ponto' : 'Adicionar ponto',
-          )
-        }
-      >
-        <span className="dia" />
-      </button>
+      <KeyframeNav clip={c} props={[d.name]} time={t} label={label ?? d.label} testId={testId ? `${testId}-kf` : undefined}>
+        <button
+          className={`kf-btn ${kfHere ? 'has' : ap?.keyframes.length ? 'animated' : ''}`}
+          title={kfHere ? 'Remover ponto neste tempo' : 'Adicionar ponto neste tempo'}
+          data-testid={testId ? `${testId}-kf` : undefined}
+          onClick={() =>
+            run(
+              [kfHere ? { op: 'removeKeyframe', clipId: c.id, prop: d.name, keyframeId: kfHere.id } : { op: 'setKeyframe', clipId: c.id, prop: d.name, t: local, v: value, ease: 'easeInOut' }],
+              kfHere ? 'Remover ponto' : 'Adicionar ponto',
+            )
+          }
+        >
+          <span className="dia" />
+        </button>
+      </KeyframeNav>
     </div>
   );
 }

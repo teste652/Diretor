@@ -70,6 +70,7 @@ import { ColorField, Icon, NumberField, TextField, run, showToast } from './ui';
 import { CurvePicker, SegmentCurvePicker } from './CurvePicker';
 import { AnimationGallery } from './AnimationGallery';
 import { tipOnce } from './tips';
+import { KeyframeNav } from './KeyframeNav';
 
 type Live = { clipId: string; values: Record<string, number> } | null;
 
@@ -350,22 +351,24 @@ function GroupDiamond({ clip: c, props, time: t, label }: { clip: Clip; props: s
   const state = groupKeyState(c, props, t);
   const local = Math.min(Math.max(t - c.start, 0), c.duration);
   return (
-    <button
-      className={`kf-btn ${state === 'all' ? 'has' : state === 'animated' ? 'animated' : ''}`}
-      title={state === 'all' ? `Tirar o ponto de ${label} neste tempo` : `Pôr um ponto de ${label} neste tempo (anima a partir daqui)`}
-      onClick={() => {
-        if (state === 'all') {
-          const ops = props.map((prop) => ({ op: 'removeKeyframe' as const, clipId: c.id, prop, keyframeId: keyframeAt(c.props[prop], local)!.id }));
-          run(ops, `Tirar ponto: ${label}`);
-        } else {
-          const ops = props.map((prop) => ({ op: 'setKeyframe' as const, clipId: c.id, prop, t: local, v: propAtPlayhead(c, prop, t).value, keyframeId: keyframeAt(c.props[prop], local)?.id, ease: 'easeInOut' as Easing }));
-          run(ops, `Ponto: ${label}`);
-        }
-      }}
-      data-testid={`kf-${props.join('-')}`}
-    >
-      <span className="dia" />
-    </button>
+    <KeyframeNav clip={c} props={props} time={t} label={label} testId={`kf-${props.join('-')}`}>
+      <button
+        className={`kf-btn ${state === 'all' ? 'has' : state === 'animated' ? 'animated' : ''}`}
+        title={state === 'all' ? `Tirar o ponto de ${label} neste tempo` : `Pôr um ponto de ${label} neste tempo (anima a partir daqui)`}
+        onClick={() => {
+          if (state === 'all') {
+            const ops = props.map((prop) => ({ op: 'removeKeyframe' as const, clipId: c.id, prop, keyframeId: keyframeAt(c.props[prop], local)!.id }));
+            run(ops, `Tirar ponto: ${label}`);
+          } else {
+            const ops = props.map((prop) => ({ op: 'setKeyframe' as const, clipId: c.id, prop, t: local, v: propAtPlayhead(c, prop, t).value, keyframeId: keyframeAt(c.props[prop], local)?.id, ease: 'easeInOut' as Easing }));
+            run(ops, `Ponto: ${label}`);
+          }
+        }}
+        data-testid={`kf-${props.join('-')}`}
+      >
+        <span className="dia" />
+      </button>
+    </KeyframeNav>
   );
 }
 

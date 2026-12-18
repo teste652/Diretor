@@ -37,7 +37,7 @@ import { maskCropping } from '../core/render';
 import { marks, playback, session, setCompare, useSeamSelection, useSession } from './store';
 import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtCursor, Timeline } from './Timeline';
 import { isTextEntry, withIn, withOut } from './timelineLogic';
-import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimAtCursor, zoomTimeline } from './editActions';
+import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, jumpKeyframe, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimAtCursor, zoomTimeline } from './editActions';
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
 import { FormatButton, NewProjectModal } from './FormatPicker';
 import { createNew, flush as flushProjects, initProjects, openProject, projects, refresh as refreshProjects, saveCopy, saveNow, showProjects, updateThumb, useProjects } from './projects';
@@ -99,6 +99,8 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   if (e.shiftKey && key === 'f') return freezeAtPlayhead(), true;
   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') return nudge((e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 : 1 / fps)), true;
   if (e.key === 'ArrowUp' || e.key === 'ArrowDown') return jumpEdit(e.key === 'ArrowUp' ? -1 : 1), true;
+  // [ e ]: o keyframe anterior ou o próximo do clipe escolhido (as setinhas ◀ ▶ do ◆ fazem isso por propriedade).
+  if (e.key === '[' || e.key === ']') return jumpKeyframe(e.key === '[' ? -1 : 1), true;
   if (e.key === 'Home') return playback.seek(0), true;
   if (e.key === 'End') return playback.seek(lastFrame()), true;
   if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') return zoomTimeline('in'), true;
@@ -274,6 +276,7 @@ export function App() {
         else if (mod && (key === 'y' || (e.shiftKey && key === 'z'))) (e.preventDefault(), session.redo());
         else if (e.key === 'ArrowRight') (e.preventDefault(), playback.seek(playback.get().time + 1 / session.view.settings.fps));
         else if (e.key === 'ArrowLeft') (e.preventDefault(), playback.seek(playback.get().time - 1 / session.view.settings.fps));
+        else if (!mod && (e.key === '[' || e.key === ']')) (e.preventDefault(), jumpKeyframe(e.key === '[' ? -1 : 1));
         return;
       }
       // Na tela Motion 3D: tocar, desfazer, refazer, andar um quadro e apagar o ponto ou a camada.
@@ -283,6 +286,7 @@ export function App() {
         else if (mod && (key === 'y' || (e.shiftKey && key === 'z'))) (e.preventDefault(), session.redo());
         else if (e.key === 'ArrowRight') (e.preventDefault(), playback.seek(playback.get().time + 1 / session.view.settings.fps));
         else if (e.key === 'ArrowLeft') (e.preventDefault(), playback.seek(playback.get().time - 1 / session.view.settings.fps));
+        else if (!mod && (e.key === '[' || e.key === ']')) (e.preventDefault(), jumpKeyframe(e.key === '[' ? -1 : 1));
         else if (e.key === 'Delete' || e.key === 'Backspace') {
           if (!motionDelete()) deleteSelectedKeyframeOrClip();
         }

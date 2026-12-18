@@ -1,5 +1,6 @@
 // Ações dos atalhos da linha do tempo (e dos botões que fazem o mesmo): copiar, recortar e colar clipes e pontos,
-// colar efeitos, escolher tudo, aparar até a agulha (Q e W, Ctrl+Q e Ctrl+P), congelar quadro (F), andar entre os cortes e o zoom.
+// colar efeitos, escolher tudo, aparar até a agulha (Q e W, Ctrl+Q e Ctrl+P), congelar quadro (F), andar entre os cortes
+// e os keyframes ([ e ]) e o zoom.
 // Inspirados no Premiere, no DaVinci Resolve e no CapCut. A tabela do cartão de atalhos fica em shortcuts.ts.
 
 import type { Clip } from '../core/model';
@@ -11,10 +12,12 @@ import { FREEZE_DEFAULT } from '../core/freeze';
 import { newId, projectDuration, VIDEO_ROW_MAX, videoRow } from '../core/model';
 import { freeVideoRow, insertUnder } from '../core/videoRows';
 import { snapToFrame } from '../core/time';
-import { marks, playback, seamSelection, session, setCompare } from './store';
+import { keyNeighbors } from '../core/keyframeJump';
+import { draftTime, marks, playback, seamSelection, session, setCompare } from './store';
 import { clipAtPlayhead, deleteOps, editPoints, nextEdit, prevEdit, trimToPlayheadPlan } from './timelineLogic';
 import { tagSelection } from './tags';
 import { timelineCursor } from './timelineCursor';
+import { goToKeyStop } from './KeyframeNav';
 import { run, showToast } from './ui';
 
 /** Área de transferência da linha do tempo (só dentro do Diretor): clipes inteiros ou os valores de um ponto. */
@@ -213,6 +216,21 @@ export function jumpEdit(dir: -1 | 1): void {
   const t = playback.get().time;
   const to = dir < 0 ? prevEdit(pts, t, fps()) : nextEdit(pts, t, fps());
   if (to !== null) playback.seek(Math.min(to, lastFrame()));
+}
+
+/**
+ * [ e ]: o keyframe anterior ou o próximo do clipe escolhido, de qualquer propriedade (sem nada escolhido, de todos os
+ * clipes). As setinhas ◀ ▶ ao lado de cada ◆ fazem o mesmo só com os pontos daquela propriedade (KeyframeNav.tsx).
+ */
+export function jumpKeyframe(dir: -1 | 1): void {
+  const sel = session.selection.clipIds;
+  const clips = sel.length ? view().clips.filter((c) => sel.includes(c.id)) : view().clips;
+  // A agulha no tempo do "Depois" (no "Antes" de um rascunho que corta, ela anda em outro tempo).
+  const n = keyNeighbors(clips, draftTime(playback.get().time));
+  const to = dir < 0 ? n.prev : n.next;
+  if (to !== undefined) return goToKeyStop(to);
+  const any = clips.some((c) => Object.values(c.props).some((ap) => ap.keyframes.length));
+  showToast(!any ? (sel.length ? 'Este clipe não tem keyframes.' : 'Nenhum clipe tem keyframes.') : `Nenhum keyframe ${dir < 0 ? 'antes' : 'depois'} da agulha.`);
 }
 
 /** O último quadro do projeto (o fim exato já é preto). */

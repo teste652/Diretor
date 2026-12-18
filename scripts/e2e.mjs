@@ -6552,6 +6552,64 @@ await ev(() => {
     anim.kfs.length === 2 && anim.kfs[0][0] === 0 && Math.abs(anim.kfs[0][1] - after.scale) < 1e-6 && anim.kfs[1][0] === 2 && anim.kfs[1][1] === 1 && Math.abs(Number(mid.value) - Math.round(((after.scale + 1) / 2) * 100)) <= 1 && /animated/.test(mid.kf ?? ''),
     JSON.stringify({ anim, mid }),
   );
+  // ◀ ▶ do Tamanho (pedido do Bruno: "ir para o keyframe inicial ou o final do tamanho"): com a agulha entre os dois,
+  // vão ao de 2 s e ao de 0 s, e o ◆ acende. Sem keyframes, as setinhas da Posição X ficam escondidas, guardando o
+  // lugar (os ◆ continuam alinhados). ] e [ fazem o mesmo com todos os keyframes do clipe escolhido.
+  const vStart = await ev((id) => window.__diretor.session.project.clips.find((x) => x.id === id).start, vid);
+  await ev((t) => window.__diretor.playback.seek(t), vStart + 1);
+  await settled();
+  const navState = () =>
+    ev(() => {
+      const q = (id) => document.querySelector(`[data-testid=${id}]`);
+      const vis = (el) => !!el && getComputedStyle(el).visibility === 'visible';
+      const on = (id) => vis(q(id)) && !q(id).disabled;
+      return {
+        t: window.__diretor.playback.get().time,
+        prev: on('prop-size-kf-prev'),
+        next: on('prop-size-kf-next'),
+        has: q('prop-size-kf')?.classList.contains('has') ?? false,
+        value: q('prop-size-value')?.value ?? null,
+        xArrows: vis(q('prop-x-kf-prev')) || vis(q('prop-x-kf-next')),
+        aligned: !!q('prop-x-kf') && Math.abs(q('prop-size-kf').getBoundingClientRect().left - q('prop-x-kf').getBoundingClientRect().left) < 0.5,
+      };
+    });
+  const atMid = await navState();
+  await page.getByTestId('prop-size-kf-next').click();
+  await settled();
+  const atNext = await navState();
+  await shot('keyframe-setinhas-no-segundo');
+  await page.getByTestId('prop-size-kf-prev').click();
+  await settled();
+  const atPrev = await navState();
+  check(
+    'as setinhas ◀ ▶ do Tamanho levam a agulha ao keyframe de antes e ao de depois (o ◆ acende); sem keyframes, as da Posição X somem e os ◆ ficam alinhados',
+    atMid.prev && atMid.next && !atMid.has && !atMid.xArrows && atMid.aligned &&
+      Math.abs(atNext.t - (vStart + 2)) < 1e-6 && atNext.has && atNext.value === '100' && atNext.prev && !atNext.next &&
+      Math.abs(atPrev.t - vStart) < 1e-6 && atPrev.has && !atPrev.prev && atPrev.next,
+    JSON.stringify({ vStart, atMid, atNext, atPrev }),
+  );
+  // ] e [: todos os keyframes do clipe (o esperado vem dos pontos de todas as propriedades dele).
+  const allStops = await ev((id) => {
+    const c = window.__diretor.session.project.clips.find((x) => x.id === id);
+    return [...new Set(Object.values(c.props).flatMap((ap) => ap.keyframes.map((k) => c.start + k.t)))].sort((a, b) => a - b);
+  }, vid);
+  await ev(() => document.activeElement?.blur?.());
+  const timeNow = () => ev(() => window.__diretor.playback.get().time);
+  const keys = [];
+  for (let i = 0; i < allStops.length; i++) {
+    await page.keyboard.press(']');
+    keys.push(await timeNow());
+  }
+  await page.keyboard.press(']');
+  const stay = { t: await timeNow(), toast: await ev(() => document.querySelector('.toast')?.textContent ?? '') };
+  await page.keyboard.press('[');
+  const back = await timeNow();
+  const want = allStops.filter((t) => t > vStart + 1e-4);
+  check(
+    '] e [ pulam de keyframe em keyframe do clipe escolhido; sem um depois, avisa e a agulha fica',
+    want.length > 0 && keys.slice(0, want.length).every((t, i) => Math.abs(t - want[i]) < 1e-6) && Math.abs(stay.t - want.at(-1)) < 1e-6 && /Nenhum keyframe depois/.test(stay.toast) && Math.abs(back - (want.at(-2) ?? vStart)) < 1e-6,
+    JSON.stringify({ allStops, keys, stay, back }),
+  );
   // A legenda: alças de tamanho nos cantos, sem a de giro; puxar o canto deixa ela maior.
   await ev(() => {
     const s = window.__diretor.session;
