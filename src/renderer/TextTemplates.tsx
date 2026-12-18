@@ -5,9 +5,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { type CaptionClip, type CaptionPreset, type Clip, captionStyleForPreset, createProject, type Project, type TextStyle } from '../core/model';
 import { CAPTION_TEMPLATES, captionWords, EMOJI_CHOICES, emphasisOf } from '../core/captions';
-import { FONTS, fontDef, fontWeight } from '../core/fonts';
+import { FONTS, fontDef, fontWeight, userFontList } from '../core/fonts';
 import { renderFrame } from '../core/render';
-import { fontsVersion, onFontsLoaded } from './fonts';
+import { addUserFonts, fontsVersion, onFontsLoaded } from './fonts';
 import { run, showToast } from './ui';
 
 /** Muda quando as fontes terminam de carregar (para a interface redesenhar os nomes e as prévias). */
@@ -23,8 +23,8 @@ function loadSystemFamilies(): Promise<string[] | null> {
   if (!q) return Promise.resolve(null);
   systemFamilies ??= q()
     .then((list) => {
-      const builtIn = new Set(FONTS.map((f) => f.family.toLowerCase()));
-      return [...new Set(list.map((f) => f.family))].filter((f) => !builtIn.has(f.toLowerCase())).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+      const listed = new Set([...FONTS, ...userFontList()].map((f) => f.family.toLowerCase()));
+      return [...new Set(list.map((f) => f.family))].filter((f) => !listed.has(f.toLowerCase())).sort((a, b) => a.localeCompare(b, 'pt-BR'));
     })
     .catch(() => {
       systemFamilies = null;
@@ -36,8 +36,9 @@ function loadSystemFamilies(): Promise<string[] | null> {
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 /**
- * Seletor de fonte: o nome de cada fonte escrito nela mesma, com busca. As embutidas vêm primeiro (saem iguais em
- * qualquer computador); embaixo, as fontes instaladas neste computador.
+ * Seletor de fonte: o nome de cada fonte escrito nela mesma, com busca. Primeiro as do usuário (as que ele adicionou:
+ * pasta Documentos/Diretor/Fontes), depois as embutidas (saem iguais em qualquer computador); embaixo, as fontes
+ * instaladas no Windows. "+ Adicionar fonte" copia uma fonte baixada para a pasta e já põe no texto.
  */
 export function FontPicker({ value, onPick }: { value: string; onPick: (family: string) => void }) {
   useFontsVersion();
@@ -51,8 +52,32 @@ export function FontPicker({ value, onPick }: { value: string; onPick: (family: 
     setQuery('');
     if ((cur?.family ?? value) !== family) onPick(family);
   };
+  const user = userFontList().filter((f) => match(f.family));
   const builtIn = FONTS.filter((f) => match(f.family));
   const sys = Array.isArray(system) ? system.filter(match) : [];
+  const add = async () => {
+    const r = await addUserFonts();
+    if (!r) return;
+    if ('error' in r) return showToast(r.error, true);
+    if (!r.families.length) {
+      showToast(r.added.length ? 'Essa fonte já estava no Diretor.' : 'Não achei fonte nesse arquivo (use .ttf, .otf, .woff ou o .zip da fonte).', !r.added.length);
+      return;
+    }
+    showToast(`Fonte adicionada: ${r.families.join(', ')}`);
+    // Uma fonte nova: já vai para o texto escolhido.
+    if (r.families.length === 1) pick(r.families[0]);
+  };
+  const item = (f: { family: string }) => (
+    <button
+      key={f.family}
+      className={`font-item ${cur?.family === f.family ? 'on' : ''}`}
+      style={{ fontFamily: `"${f.family}"`, fontWeight: fontWeight(f.family, 700) }}
+      onClick={() => pick(f.family)}
+      data-testid={`font-${f.family.replace(/\s+/g, '-')}`}
+    >
+      {f.family}
+    </button>
+  );
   return (
     <div className="font-picker">
       <button className={`font-btn ${open ? 'on' : ''}`} onClick={() => setOpen(!open)} title="Fonte" data-testid="font-picker">
@@ -70,39 +95,42 @@ export function FontPicker({ value, onPick }: { value: string; onPick: (family: 
             onKeyDown={(e) => {
               if (e.key === 'Escape') setOpen(false);
               if (e.key === 'Enter') {
-                const first = builtIn[0]?.family ?? sys[0];
+                const first = user[0]?.family ?? builtIn[0]?.family ?? sys[0];
                 if (first) pick(first);
               }
             }}
             data-testid="font-search"
           />
-          {builtIn.map((f) => (
+          {user.length > 0 && <span className="hint font-group">Suas fontes</span>}
+          {user.map(item)}
+          {user.length > 0 && builtIn.length > 0 && <span className="hint font-group">Do Diretor</span>}
+          {builtIn.map(item)}
+          <div className="font-actions">
             <button
-              key={f.family}
-              className={`font-item ${cur?.family === f.family ? 'on' : ''}`}
-              style={{ fontFamily: `"${f.family}"`, fontWeight: fontWeight(f.family, 700) }}
-              onClick={() => pick(f.family)}
-              data-testid={`font-${f.family.replace(/\s+/g, '-')}`}
+              className="btn ghost small font-action"
+              title="Uma fonte baixada da internet (.ttf, .otf, .woff ou o .zip dela). Ela fica em Documentos\Diretor\Fontes e vale na prévia, no 3D e no vídeo exportado deste computador."
+              onClick={() => void add()}
+              data-testid="font-add"
             >
-              {f.family}
+              + Adicionar fonte
             </button>
-          ))}
-          {system === null && (
-            <button
-              className="btn ghost small font-more"
-              title="As fontes instaladas no Windows. Elas saem certas no vídeo exportado deste computador; em outro computador, só se a fonte estiver instalada lá."
-              onClick={() => {
-                setSystem('loading');
-                void loadSystemFamilies().then((list) => {
-                  setSystem(list ?? []);
-                  if (!list) showToast('Não consegui ler as fontes deste computador.', true);
-                });
-              }}
-              data-testid="font-system"
-            >
-              + Fontes do computador
-            </button>
-          )}
+            {system === null && (
+              <button
+                className="btn ghost small font-action"
+                title="As fontes instaladas no Windows. Elas saem certas no vídeo exportado deste computador; em outro computador, só se a fonte estiver instalada lá."
+                onClick={() => {
+                  setSystem('loading');
+                  void loadSystemFamilies().then((list) => {
+                    setSystem(list ?? []);
+                    if (!list) showToast('Não consegui ler as fontes deste computador.', true);
+                  });
+                }}
+                data-testid="font-system"
+              >
+                + Fontes do computador
+              </button>
+            )}
+          </div>
           {system === 'loading' && <span className="hint font-more">Lendo as fontes…</span>}
           {Array.isArray(system) && sys.length > 0 && <span className="hint font-group">Do computador</span>}
           {sys.slice(0, 300).map((family) => (
@@ -110,7 +138,7 @@ export function FontPicker({ value, onPick }: { value: string; onPick: (family: 
               {family}
             </button>
           ))}
-          {!builtIn.length && !sys.length && <span className="hint font-more">Nenhuma fonte com esse nome.</span>}
+          {!user.length && !builtIn.length && !sys.length && <span className="hint font-more">Nenhuma fonte com esse nome.</span>}
         </div>
       )}
     </div>

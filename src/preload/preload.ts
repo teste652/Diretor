@@ -34,6 +34,10 @@ const api = {
       return '';
     }
   },
+  /** Fontes do usuário (Documentos/Diretor/Fontes): os arquivos, para carregar junto com as embutidas. */
+  userFontsList: (): Promise<{ file: string; data: Uint8Array }[]> => ipcRenderer.invoke('fonts:list'),
+  /** "+ Adicionar fonte": copia para a pasta (sem `paths`, pergunta quais: .ttf, .otf, .woff ou o .zip). null: cancelou. */
+  userFontsAdd: (paths?: string[]): Promise<import('../main/userFonts').AddFontsResult> => ipcRenderer.invoke('fonts:add', paths),
   /** Tela Cor: escolher um .cube. */
   openCube: (): Promise<{ name: string; text: string } | { error: string } | null> => ipcRenderer.invoke('color:openCube'),
   probeMedia: (path: string) => ipcRenderer.invoke('media:probe', path),

@@ -128,6 +128,8 @@ Object.assign(appEnv, {
   DIRETOR_STT_SIMULADO: vozSimulada,
   // Os projetos se salvam sozinhos: aqui, numa pasta do teste (no app de verdade, Documentos/Diretor/Projetos).
   DIRETOR_PROJECTS_DIR: join(out, 'projetos'),
+  // Fontes do usuário: uma pasta do teste, vazia (no app de verdade, Documentos/Diretor/Fontes).
+  DIRETOR_FONTS_DIR: join(out, 'fontes'),
   // Só um pedaço do vídeo: partes de 256 KB (no app, 10 MB), para o vídeo de teste ter várias.
   DIRETOR_PEDACO_PARTE: String(256 * 1024),
   CLAUDE_CONFIG_DIR: claudeConfigDir,
@@ -7989,6 +7991,133 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 dropIfOk(tplMp4, results.slice(tplFrom).every((r) => r.ok));
+}
+
+// ---------- Fontes do usuário (Documentos/Diretor/Fontes): + Adicionar fonte, prévia, MP4 e texto 3D ----------
+{
+// Uma fonte de teste feita aqui (licença nenhuma a respeitar): cada letra é um bloco largo, fácil de reconhecer.
+const opentype = require('opentype.js');
+const block = () => {
+  const p = new opentype.Path();
+  p.moveTo(60, 0);
+  p.lineTo(940, 0);
+  p.lineTo(940, 700);
+  p.lineTo(60, 700);
+  p.close();
+  return p;
+};
+const glyphs = [new opentype.Glyph({ name: '.notdef', advanceWidth: 600, path: new opentype.Path() }), new opentype.Glyph({ name: 'space', unicode: 32, advanceWidth: 400, path: new opentype.Path() })];
+for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZÃÇÉÕ') glyphs.push(new opentype.Glyph({ name: `u${ch.codePointAt(0).toString(16)}`, unicode: ch.codePointAt(0), advanceWidth: 1000, path: block() }));
+const testFont = new opentype.Font({ familyName: 'Fonte Teste Diretor', styleName: 'Regular', unitsPerEm: 1000, ascender: 800, descender: -200, weightClass: 900, glyphs });
+const baixada = join(out, 'fonte baixada');
+mkdirSync(baixada, { recursive: true });
+const fontFile = join(baixada, 'Fonte Teste Diretor.otf');
+writeFileSync(fontFile, Buffer.from(testFont.toArrayBuffer()));
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = [];
+  p.media = [];
+  p.luts = [];
+  p.settings = { width: 1280, height: 720, fps: 30 };
+  d.session.load(p, null);
+  d.pages.set('editar');
+  d.session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'ttl_user', text: 'MISSÃO GTA', start: 0, duration: 2, style: { fontSize: 110 } } }]);
+  d.session.setSelection({ clipIds: ['ttl_user'] });
+  d.playback.seek(0.5);
+});
+await page.waitForSelector('[data-testid=font-picker]');
+await app.evaluate(({ dialog }, file) => {
+  const open = dialog.showOpenDialog;
+  dialog.showOpenDialog = async () => {
+    dialog.showOpenDialog = open;
+    return { canceled: false, filePaths: [file] };
+  };
+}, fontFile);
+await page.click('[data-testid=font-picker]');
+await page.click('[data-testid=font-add]');
+await page.waitForFunction(() => window.__diretor.session.project.clips.find((c) => c.id === 'ttl_user')?.style.fontFamily === 'Fonte Teste Diretor', null, { timeout: 10000 }).catch(() => undefined);
+const userStyle = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'ttl_user').style);
+const copied = existsSync(join(appEnv.DIRETOR_FONTS_DIR, 'Fonte Teste Diretor.otf'));
+await page.click('[data-testid=font-picker]');
+await page.waitForSelector('[data-testid=font-list]');
+const userList = await ev(() => {
+  const g = document.createElement('canvas').getContext('2d');
+  // Com a fonte carregada, a reserva do fim (monospace ou serif) não muda a largura: 6 blocos de 80 px.
+  const w = (tail) => {
+    g.font = `900 80px "Fonte Teste Diretor", ${tail}`;
+    return Math.round(g.measureText('MISSAO').width);
+  };
+  return {
+    groups: [...document.querySelectorAll('[data-testid=font-list] .font-group')].map((x) => x.textContent),
+    first: document.querySelector('[data-testid=font-list] .font-item')?.textContent,
+    n: document.querySelectorAll('[data-testid=font-list] .font-item').length,
+    widths: [w('monospace'), w('serif')],
+  };
+});
+await shot('fonte-usuario-1-suas-fontes');
+await page.keyboard.press('Escape');
+check(
+  '+ Adicionar fonte: copia para a pasta Fontes, a fonte entra em "Suas fontes" (no começo da lista) e já vai para o texto escolhido, no peso que ela tem',
+  copied && userStyle.fontFamily === 'Fonte Teste Diretor' && userStyle.fontWeight === 900 && userList.first === 'Fonte Teste Diretor' && userList.n === 12 && userList.groups[0] === 'Suas fontes' && userList.widths.every((x) => Math.abs(x - 480) <= 2),
+  JSON.stringify({ copied, userStyle, userList }),
+);
+// Prévia × MP4 com a fonte do usuário.
+await settled();
+const ufPrev = join(out, 'fonte-usuario-previa.png');
+writeFileSync(ufPrev, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+const ufMp4 = join(out, 'fonte-usuario.mp4');
+const ufExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), ufMp4);
+let ufDb = 0;
+if (ufExp.ok) {
+  const ufPng = join(out, 'fonte-usuario-export.png');
+  frameOf(ufMp4, 15, ufPng);
+  ufDb = psnr(ufPrev, ufPng);
+}
+check('fonte do usuário: o título sai no MP4 igual à prévia', ufExp.ok && ufDb > 30, `${ufExp.error ?? ''} ${ufDb.toFixed(1)} dB`);
+// Texto 3D com volume na fonte do usuário: os blocos largos dela (o texto 3D lê o mesmo arquivo), não a Inter de reserva.
+const inkWidth = () =>
+  ev(() => {
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const t = document.createElement('canvas');
+    t.width = c.width;
+    t.height = c.height;
+    const g = t.getContext('2d');
+    g.drawImage(c, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let x0 = c.width;
+    let x1 = -1;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i] + d[i + 1] + d[i + 2] > 120) {
+        const x = (i / 4) % c.width;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+      }
+    }
+    return x1 >= x0 ? (x1 - x0 + 1) / c.width : 0;
+  });
+const flatW = await inkWidth();
+await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'ttl_user', set: { threeD: true, solid: { depth: 30 } } }]));
+await ev(() => window.__diretor.playback.seek(0.6));
+await settled();
+await page.waitForTimeout(300);
+await settled();
+const solidW = await inkWidth();
+await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'ttl_user', set: { style: { fontFamily: 'Inter', fontWeight: 900 } } }]));
+await ev(() => window.__diretor.playback.seek(0.5));
+await settled();
+await page.waitForTimeout(300);
+await settled();
+const interW = await inkWidth();
+check(
+  'texto 3D com volume na fonte do usuário: mesma largura do texto plano nela, bem mais largo que na Inter',
+  flatW > 0.6 && Math.abs(solidW - flatW) < 0.12 && solidW - interW > 0.15,
+  JSON.stringify({ flatW, solidW, interW }),
+);
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+dropIfOk(ufMp4, results.slice(-3).every((r) => r.ok));
 }
 
 // ---------- Modelos de título (tela Editar): galeria no botão Título e na tecla T, nome e cargo, contador, Claude ----------

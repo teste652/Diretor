@@ -1,7 +1,8 @@
 // Fontes embutidas no app (pacotes @fontsource, licença SIL Open Font License 1.1, a Permanent Marker Apache 2.0):
 // o texto sai igual em qualquer computador, na prévia, no MP4 e no texto 3D. Aqui só os nomes e os pesos (o
 // carregamento dos arquivos fica em src/renderer/fonts.ts). Um nome que não está na lista (uma fonte do sistema,
-// de um projeto antigo) continua valendo como está.
+// de um projeto antigo) continua valendo como está. As fontes do usuário (a pasta Fontes dele, src/main/userFonts.ts)
+// entram aqui quando carregam (setUserFonts) e valem como as embutidas neste computador.
 
 import type { TextStyle } from './model';
 
@@ -14,6 +15,8 @@ export interface FontDef {
   kind: FontKind;
   /** O pacote não traz os acentos raros (latin-ext): só o latin, que já tem os do português. */
   latinOnly?: boolean;
+  /** Fonte do usuário (um arquivo da pasta Fontes dele, só neste computador), não embutida. */
+  user?: boolean;
 }
 
 export const FONTS: FontDef[] = [
@@ -37,11 +40,29 @@ export const DEFAULT_FONT = 'Inter';
 
 const norm = (s: string) => s.trim().replace(/^["']|["']$/g, '').trim().toLowerCase();
 
-/** A fonte embutida com esse nome (sem diferença de maiúsculas e aspas). */
+let userFonts: FontDef[] = [];
+
+/** As fontes do usuário que carregaram (src/renderer/fonts.ts). Uma com o nome de uma embutida fica de fora. */
+export function setUserFonts(list: FontDef[]): void {
+  const taken = new Set(FONTS.map((f) => f.family.toLowerCase()));
+  userFonts = [];
+  for (const f of list) {
+    const k = f.family.toLowerCase();
+    if (!f.family.trim() || taken.has(k)) continue;
+    taken.add(k);
+    userFonts.push({ ...f, weights: [...new Set(f.weights)].sort((a, b) => a - b), user: true });
+  }
+  userFonts.sort((a, b) => a.family.localeCompare(b.family, 'pt-BR'));
+}
+
+/** As fontes do usuário, em ordem de nome. */
+export const userFontList = (): FontDef[] => userFonts;
+
+/** A fonte embutida (ou do usuário) com esse nome (sem diferença de maiúsculas e aspas). */
 export function fontDef(family: string | undefined): FontDef | undefined {
   if (!family) return undefined;
   const n = norm(family);
-  return FONTS.find((f) => f.family.toLowerCase() === n);
+  return FONTS.find((f) => f.family.toLowerCase() === n) ?? userFonts.find((f) => f.family.toLowerCase() === n);
 }
 
 /** O nome como está na lista (ex.: "bebas neue" → "Bebas Neue"); fora da lista, o nome como veio. */
