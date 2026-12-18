@@ -19,7 +19,7 @@ import {
   withOut,
   zoomBounds,
   CLICK_SLOP_PX,
-  groupMoveDelta,
+  groupMagnet,
   groupMoveOps,
   pastClickSlop,
   editPoints,
@@ -392,8 +392,15 @@ describe('ímã ao arrastar um clipe', () => {
   it('longe de tudo, fica como está', () => {
     expect(magnetMove(2, 2, 0.5, [0, 5], 0.1)).toEqual({ dt: 0.5, at: null });
   });
-  it('as bordas são as dos outros clipes, a agulha e o zero', () => {
-    expect(magnetEdges({ clips: [{ id: 'a', start: 1, duration: 2 }, { id: 'b', start: 4, duration: 1 }] }, 'a', 7).sort((x, y) => x - y)).toEqual([0, 4, 5, 7]);
+  it('as bordas são a agulha e as dos clipes da mesma faixa (ímã forte), o zero e as das outras faixas (leve)', () => {
+    const clips = [
+      { id: 'a', trackId: 'v', start: 1, duration: 2 },
+      { id: 'b', trackId: 'v', start: 4, duration: 1 },
+      { id: 'c', trackId: 'm', start: 6, duration: 3 },
+    ];
+    const e = magnetEdges({ clips }, new Set(['a']), 7);
+    expect([...e.near].sort((x, y) => x - y)).toEqual([4, 5, 7]);
+    expect([...e.far].sort((x, y) => x - y)).toEqual([0, 6, 9]);
   });
 });
 
@@ -433,7 +440,7 @@ describe('mover vários clipes juntos', () => {
   ];
   const all = new Set(['a', 'b', 'c']);
   it('o grupo inteiro anda o mesmo tanto', () => {
-    expect(groupMoveDelta({ clips }, all, 2.5, 0, 0.1, false)).toBe(2.5);
+    expect(groupMagnet({ clips }, all, 2.5, 0, 0.1, false).dt).toBe(2.5);
     expect(groupMoveOps({ clips }, all, 2.5)).toEqual([
       { op: 'updateClip', clipId: 'a', set: { start: 3.5 } },
       { op: 'updateClip', clipId: 'b', set: { start: 6.5 } },
@@ -441,18 +448,59 @@ describe('mover vários clipes juntos', () => {
     ]);
   });
   it('para no 0 s sem mudar a distância entre os clipes', () => {
-    const dt = groupMoveDelta({ clips }, all, -5, 0, 0.1, true);
+    const dt = groupMagnet({ clips }, all, -5, 0, 0.1, true).dt;
     expect(dt).toBe(-1);
     expect(groupMoveOps({ clips }, all, dt).map((o) => (o as { set: { start: number } }).set.start)).toEqual([0, 3, 7]);
   });
   it('o ímã encaixa as pontas do grupo, não os clipes de dentro', () => {
     // Só a e b andam; o fim de b (5) chega perto do começo de c (8) com +2,95 e encaixa em +3.
-    expect(groupMoveDelta({ clips }, new Set(['a', 'b']), 2.95, 0, 0.1, false)).toBe(3);
+    expect(groupMagnet({ clips }, new Set(['a', 'b']), 2.95, 0, 0.1, false).dt).toBe(3);
     // O começo de b encostaria no fim de a (3), mas a anda junto: não encaixa ali.
-    expect(groupMoveDelta({ clips }, new Set(['a', 'b']), -1.05, 20, 0.01, false)).toBe(-1);
+    expect(groupMagnet({ clips }, new Set(['a', 'b']), -1.05, 20, 0.01, false).dt).toBe(-1);
   });
   it('com Alt (sem ímã) o grupo anda livre', () => {
-    expect(groupMoveDelta({ clips }, new Set(['a', 'b']), 2.95, 0, 0.1, true)).toBe(2.95);
+    expect(groupMagnet({ clips }, new Set(['a', 'b']), 2.95, 0, 0.1, true).dt).toBe(2.95);
+  });
+});
+
+describe('clipe trava na agulha e na ponta de outro ao arrastar', () => {
+  const clips = [
+    { id: 'a', trackId: 'v', start: 1, duration: 2 },
+    { id: 'b', trackId: 'v', start: 8, duration: 2 },
+    { id: 't', trackId: 'txt', start: 12, duration: 1 },
+  ];
+  const a = new Set(['a']);
+  it('a agulha puxa de mais longe que as pontas de outras faixas: o começo ou o fim trava nela', () => {
+    // Agulha em 5. O começo de a (1 + 3,8 = 4,8) está a 0,2 s: fora do ímã leve (0,1), dentro do forte (0,3).
+    expect(groupMagnet({ clips }, a, 3.8, 5, 0.1, false, 0.3)).toEqual({ dt: 4, at: 5, needle: true });
+    // O fim de a (3 + 1,75 = 4,75) a 0,25 s antes da agulha também trava.
+    expect(groupMagnet({ clips }, a, 1.75, 5, 0.1, false, 0.3)).toEqual({ dt: 2, at: 5, needle: true });
+  });
+  it('dos dois lados da agulha ele fica parado nela, até passar do ímã (a travadinha)', () => {
+    for (const dt of [3.75, 3.9, 4, 4.1, 4.25]) expect(groupMagnet({ clips }, a, dt, 5, 0.1, false, 0.3).dt).toBe(4);
+    expect(groupMagnet({ clips }, a, 4.35, 5, 0.1, false, 0.3)).toEqual({ dt: 4.35, at: null, needle: false });
+  });
+  it('encostando em outro clipe da mesma faixa, trava na ponta dele com o ímã forte; empurrando mais, passa', () => {
+    // O fim de a chega a 7,75 (0,25 s antes do começo de b): trava em 8.
+    expect(groupMagnet({ clips }, a, 4.75, 0, 0.1, false, 0.3)).toEqual({ dt: 5, at: 8, needle: false });
+    // Empurrando para dentro de b até 0,25 s, continua encostado; passando do ímã, entra (e o mover leva para cima).
+    expect(groupMagnet({ clips }, a, 5.25, 0, 0.1, false, 0.3).dt).toBe(5);
+    expect(groupMagnet({ clips }, a, 5.4, 0, 0.1, false, 0.3).at).toBeNull();
+  });
+  it('a ponta de um clipe de outra faixa só puxa com o ímã leve', () => {
+    // O começo de a a 0,2 s do começo do título (12): longe para o ímã leve.
+    expect(groupMagnet({ clips }, a, 10.8, 0, 0.1, false, 0.3).at).toBeNull();
+    expect(groupMagnet({ clips }, a, 10.95, 0, 0.1, false, 0.3)).toEqual({ dt: 11, at: 12, needle: false });
+  });
+  it('a ponta mais perto ganha da agulha; empatado, a agulha', () => {
+    // Fim de a indo a 7,95: a ponta de b (8) está a 0,05 s; a agulha (7,7) a 0,25 s.
+    expect(groupMagnet({ clips }, a, 4.95, 7.7, 0.1, false, 0.3)).toEqual({ dt: 5, at: 8, needle: false });
+    // Agulha em cima da ponta de b: a agulha acende.
+    expect(groupMagnet({ clips }, a, 4.95, 8, 0.1, false, 0.3)).toEqual({ dt: 5, at: 8, needle: true });
+  });
+  it('com Alt anda livre e não para no 0 s nem passa dele', () => {
+    expect(groupMagnet({ clips }, a, 3.8, 5, 0.1, true, 0.3)).toEqual({ dt: 3.8, at: null, needle: false });
+    expect(groupMagnet({ clips }, a, -3, 5, 0.1, true, 0.3)).toEqual({ dt: -1, at: null, needle: false });
   });
 });
 

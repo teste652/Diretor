@@ -7506,6 +7506,144 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   );
 }
 
+// ---------- Arrastar um clipe: trava na agulha e na ponta de outro clipe; continuando, passa ----------
+{
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.playback.seek(0);
+  });
+  await ev((f) => window.__diretor.importPaths([f]), src);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  // O vídeo cortado em [0, 3) e [3, 6), o de depois afastado para 4,5 s; um título [0, 1) na faixa dele; agulha em 3 s.
+  const trV = await ev(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video').id);
+  await ev((id) => {
+    const d = window.__diretor;
+    d.session.dispatch(
+      [
+        { op: 'splitClip', clipId: id, at: 3, newId: 'tr-v2' },
+        { op: 'updateClip', clipId: 'tr-v2', set: { start: 4.5 } },
+        { op: 'addClip', clip: { kind: 'title', id: 'tr-t', text: 'A', start: 0, duration: 1 } },
+      ],
+      'Preparar',
+    );
+    d.session.setSelection({ clipIds: [] });
+    d.playback.seek(3);
+  }, trV);
+  await page.waitForSelector('[data-clip="tr-t"]');
+  await page.waitForTimeout(100);
+  const trGeo = () =>
+    ev(() => {
+      const tick = [...document.querySelectorAll('.timeline .ruler .tick')].find((t) => /^0:0[1-9]$/.test(t.textContent));
+      const ruler = document.querySelector('.timeline .ruler').getBoundingClientRect();
+      const pps = (tick.getBoundingClientRect().x - ruler.x) / Number(tick.textContent.slice(-1));
+      const box = (id) => document.querySelector(`[data-clip="${id}"]`).getBoundingClientRect();
+      return { pps, x0: ruler.x, t: box('tr-t'), v2: box('tr-v2') };
+    });
+  /** No meio do arrasto: onde o bloco está, se a agulha acendeu, a linha guia e o contorno de onde cai. */
+  const trMid = (id) =>
+    ev((cid) => {
+      const b = document.querySelector(`[data-clip="${cid}"]`);
+      const line = document.querySelector('[data-testid=snap-line]');
+      return {
+        left: b.getBoundingClientRect().left,
+        floating: b.hasAttribute('data-floating'),
+        needleLit: document.querySelector('.timeline .playhead').classList.contains('stuck'),
+        line: line ? line.getBoundingClientRect().left + line.getBoundingClientRect().width / 2 : null,
+      };
+    }, id);
+  /** Segura o mouse em (x, y) e devolve como levá-lo (em passos, como a mão) até o começo do bloco ficar em `startPx`. */
+  const hold = async (x, y, off) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    let last = x;
+    return async (startPx) => {
+      const to = startPx + off;
+      for (let i = 1; i <= 6; i++) await page.mouse.move(last + ((to - last) * i) / 6, y);
+      last = to;
+      await page.waitForTimeout(80);
+    };
+  };
+  const at = (id) => ev((cid) => { const c = window.__diretor.session.project.clips.find((x) => x.id === cid); return { start: c.start, row: c.row ?? 0 }; }, id);
+  let g = await trGeo();
+  const xAt = (t) => g.x0 + t * g.pps;
+  // O bloco desenha a uns px do começo do clipe (borda): a mesma diferença vale no meio do arrasto.
+  const tInset = g.t.left - xAt(0);
+  const vInset = g.v2.left - xAt(4.5);
+
+  // Título: apertado no meio e levado até o começo dele ficar a 10 px da agulha (fora do ímã leve de 8 px): trava nela,
+  // a agulha acende. Passando 30 px, ele solta e segue o mouse. Voltando para 10 px depois dela e soltando: começa em 3 s.
+  const ty = g.t.top + g.t.height / 2;
+  const tx = g.t.left + g.t.width / 2;
+  const to = await hold(tx, ty, tx - (g.t.left - tInset));
+  await to(xAt(3) - 10);
+  const before = await trMid('tr-t');
+  await shot('travar-1-titulo-travou-na-agulha');
+  await to(xAt(3) + 10);
+  const after = await trMid('tr-t');
+  await to(xAt(3) + 40);
+  const past = await trMid('tr-t');
+  await to(xAt(3) + 10);
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  const tEnd = await at('tr-t');
+  const lit = (m) => m.floating && m.needleLit && Math.abs(m.left - tInset - xAt(3)) < 1.5 && m.line === null;
+  check(
+    'arrastar um clipe: chegando a 10 px da agulha ele trava nela (o bloco para e a agulha acende); passando 30 px, solta; soltando perto, começa na agulha',
+    lit(before) && lit(after) && !past.needleLit && Math.abs(past.left - tInset - (xAt(3) + 40)) < 4 && tEnd.start === 3,
+    JSON.stringify({ g: { pps: g.pps, x0: g.x0 }, tInset, before, after, past, tEnd }),
+  );
+  await ev(() => window.__diretor.session.undo());
+
+  // O pedaço de depois [4,5, 7,5) arrastado para a esquerda até 10 px do fim do outro (3 s): trava encostado, com a linha
+  // guia ali, até empurrando 10 px para dentro dele. Soltando: encostado em 3 s. De novo, empurrando 40 px para dentro,
+  // passa: o contorno sobe uma linha e, solto, ele fica por cima do outro.
+  await ev(() => window.__diretor.playback.seek(5.5));
+  await page.waitForTimeout(80);
+  g = await trGeo();
+  const vy = g.v2.top + g.v2.height / 2;
+  const vx = g.v2.left + g.v2.width / 2;
+  const vto = await hold(vx, vy, vx - (g.v2.left - vInset));
+  await vto(xAt(3) + 10);
+  const near = await trMid('tr-v2');
+  await vto(xAt(3) - 10);
+  const pushed = await trMid('tr-v2');
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  const vEnd = await at('tr-v2');
+  await ev(() => window.__diretor.session.undo());
+  await page.waitForTimeout(80);
+  const vto2 = await hold(vx, vy, vx - (g.v2.left - vInset));
+  await vto2(xAt(3) - 40);
+  const over = { ...(await trMid('tr-v2')), ghostUp: await ev(() => { const gh = document.querySelector('[data-testid=drop-ghost]'); const v1 = document.querySelector('.timeline .lane[data-lane=video] .clip[data-clip]:not([data-floating])'); return gh && v1 ? gh.getBoundingClientRect().top < v1.getBoundingClientRect().top - 4 : null; }) };
+  await shot('travar-3-passou-vai-por-cima');
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  const vOver = await at('tr-v2');
+  await ev(() => window.__diretor.session.undo());
+  await page.waitForTimeout(80);
+  // O print do encostado por último, sem conferir nada depois: com a janela menor que a tela (o CI no Windows), a
+  // captura no meio do arrasto pode mandar um movimento do mouse fora do lugar, e o vídeo sobe uma linha.
+  const vto3 = await hold(vx, vy, vx - (g.v2.left - vInset));
+  await vto3(xAt(3) + 8);
+  await shot('travar-2-video-encostou-no-outro');
+  await page.mouse.up();
+  await page.waitForTimeout(80);
+  const touching = (m) => m.floating && !m.needleLit && Math.abs(m.left - vInset - xAt(3)) < 1.5 && m.line !== null && Math.abs(m.line - xAt(3)) < 2;
+  check(
+    'arrastar um vídeo até a ponta de outro: trava encostado (linha guia) e, solto, fica grudado; empurrando mais, passa para cima dele',
+    touching(near) && touching(pushed) && vEnd.start === 3 && vEnd.row === 0 && over.line === null && over.ghostUp === true && vOver.row === 1,
+    JSON.stringify({ vInset, near, pushed, vEnd, over, vOver }),
+  );
+  await ev(() => window.__diretor.session.undo());
+}
+
 // ---------- Revisão de usabilidade: menu do botão direito, buracos, legenda dividida, transição em todas, fades, ímã ----------
 {
   await ev(() => {
