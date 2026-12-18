@@ -5817,10 +5817,27 @@ await page.waitForTimeout(300);
 
 // Gizmo: arrastar a seta X anda o texto para a direita, num passo só de desfazer.
 const xBefore = await ev((id) => window.__diretor.session.view.clips.find((c) => c.id === id).props.x?.value ?? 0, textId);
-const arrow = await page.locator('[data-testid=gizmo-x] line.hit').boundingBox().catch(() => null);
+// A tela mede o quadro por ResizeObserver: depois de escolher o texto (o painel dele aparece) e mudar o Y, o gizmo ainda
+// pode andar um pouco no Windows do CI. Espera a seta parar no mesmo lugar antes de pegar nela.
+const stableBox = async (sel) => {
+  let prev = null;
+  for (let i = 0; i < 40; i++) {
+    const b = await page.locator(sel).boundingBox().catch(() => null);
+    if (b && prev && Math.abs(b.x - prev.x) < 0.5 && Math.abs(b.y - prev.y) < 0.5 && Math.abs(b.width - prev.width) < 0.5 && Math.abs(b.height - prev.height) < 0.5) return b;
+    prev = b;
+    await page.waitForTimeout(100);
+  }
+  return prev;
+};
+const arrow = await stableBox('[data-testid=gizmo-x] line.hit');
+let gizmoHit = null;
 if (arrow) {
   const sx = arrow.x + arrow.width * 0.7;
   const sy = arrow.y + arrow.height / 2;
+  gizmoHit = await ev(([x, y]) => {
+    const el = document.elementFromPoint(x, y);
+    return el ? `${el.tagName}.${el.getAttribute('class') ?? ''} em ${el.closest('[data-testid]')?.getAttribute('data-testid') ?? '?'}` : null;
+  }, [sx, sy]);
   await page.mouse.move(sx, sy);
   await page.mouse.down();
   await page.mouse.move(sx + 40, sy, { steps: 4 });
@@ -5828,7 +5845,7 @@ if (arrow) {
   await page.mouse.up();
 }
 const afterGizmo = await ev((id) => ({ x: window.__diretor.session.view.clips.find((c) => c.id === id).props.x?.value ?? 0, label: window.__diretor.session.past.at(-1)?.label }), textId);
-check('arrastar a seta X do gizmo anda o texto para a direita (um passo de desfazer)', !!arrow && afterGizmo.x - xBefore > 40 && afterGizmo.label === 'Mover no 3D', `${xBefore} → ${afterGizmo.x} (${afterGizmo.label})`);
+check('arrastar a seta X do gizmo anda o texto para a direita (um passo de desfazer)', !!arrow && afterGizmo.x - xBefore > 40 && afterGizmo.label === 'Mover no 3D', `${xBefore} → ${afterGizmo.x} (${afterGizmo.label}) · seta ${JSON.stringify(arrow)} · no ponto: ${gizmoHit}`);
 // O anel gira: para o lado gira no Y.
 const ring = await page.locator('[data-testid=gizmo-ring]').boundingBox().catch(() => null);
 if (ring) {
