@@ -7,6 +7,7 @@
 import { CAPTION_TALL_BASE } from './captions';
 import { SAFE_MARGIN, SAFE_ZONE_ALL, type SafeZone } from './exportSettings';
 import { type Clip, type Project, type VisualClip } from './model';
+import { matteSources } from './mask';
 import type { Op } from './operations';
 import { evalClipProp, propDef } from './properties';
 import { imageRect, layoutText, shapeRect, videoRect } from './render';
@@ -28,8 +29,8 @@ interface Box {
   y1: number;
 }
 
-/** A camada fica a uma camada de outra como molde (track matte): ela some da imagem. */
-const isMatteSource = (p: Project, id: string) => p.clips.some((c) => (c as { matte?: { clipId: string } }).matte?.clipId === id);
+/** A camada é molde de outra (track matte): ela some da imagem. O vídeo do "Atrás da pessoa" continua aparecendo. */
+const isMatteSource = (p: Project, id: string) => matteSources(p).has(id);
 
 /** A caixa (px do projeto) de uma camada no instante `t`, com o giro na tela; null: sem tamanho ou invisível. */
 function layerBox(ctx: Ctx2D, p: Project, c: VisualClip, t: number): Box | null {
