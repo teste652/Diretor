@@ -21,6 +21,7 @@ import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
 import { registerDownloader } from './downloader';
 import { registerPhotos } from './photos';
+import { registerUserFonts } from './userFonts';
 import { detectQsv } from './encoders';
 import { registerAudioCache } from './audioCache';
 import { registerProxies } from './proxies';
@@ -69,6 +70,8 @@ const downloader = registerDownloader({
 
 // Fotos da internet para o chat da IA (busca e download por id).
 registerPhotos();
+// Fontes do usuário (Documentos/Diretor/Fontes): carregadas junto com as embutidas; "+ Adicionar fonte" copia para lá.
+registerUserFonts(() => win);
 // Tela Projetos: lista, miniaturas e o salvar sozinho.
 registerProjects(ipcMain);
 

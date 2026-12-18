@@ -8,6 +8,7 @@ import { LOOKS } from './color/looks';
 import type { EditorSession, Proposal, ProposeInput } from './session';
 import { coverageWarnings } from './coverage';
 import { tagsForContext } from './tags';
+import { userFontList } from './fonts';
 
 export type BridgeMethod = 'status' | 'get_context' | 'propose_edit' | 'get_proposal' | 'cancel_proposal';
 
@@ -151,6 +152,9 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
   const tags = tagsForContext(p);
   if (tags.length) ctx.etiquetas = tags;
   if (notes) ctx.userNotes = notes;
+  // As fontes que o usuário adicionou (pasta Fontes dele): valem pelo nome, como as embutidas.
+  const userFonts = userFontList();
+  if (userFonts.length) ctx.userFonts = userFonts.map((f) => f.family);
   // Vídeo escondido atrás de imagens e faixa preta na borda: o que a IA precisa saber antes de mexer.
   const warnings = coverageWarnings(p);
   if (warnings.length) ctx.warnings = warnings;

@@ -1079,6 +1079,8 @@ button.link:hover { text-decoration: underline; }
 .font-list .font-search { grid-column: 1 / -1; height: 30px; }
 .font-list .font-more, .font-list .font-group { grid-column: 1 / -1; }
 .font-list .font-group { margin: 6px 2px 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+.font-list .font-actions { grid-column: 1 / -1; display: flex; gap: 4px; margin-top: 4px; }
+.font-list .font-action { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tpl-gallery { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 4px; }
 .tpl-gallery .anim-grid { width: 100%; }
 .anim-tile.on { border-color: var(--accent); color: var(--accent); }

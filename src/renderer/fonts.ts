@@ -2,9 +2,11 @@
 // código (base64, sem pedir arquivo ao disco, como a fonte do texto 3D) e vira um FontFace do documento, que o
 // canvas da prévia, da exportação e da placa usam. Os mesmos bytes servem para as letras do texto 3D (fonts3d.ts).
 // A exportação e a prévia parada esperam `fontsReady()` antes do primeiro quadro: o MP4 nunca sai com a fonte
-// de reserva.
+// de reserva. As fontes do usuário (Documentos/Diretor/Fontes, src/main/userFonts.ts) carregam junto e entram na
+// lista (setUserFonts): valem na prévia, no MP4 e no texto 3D deste computador.
 
-import { FONTS, type FontDef } from '../core/fonts';
+import type { Font } from 'opentype.js';
+import { FONTS, setUserFonts, type FontDef } from '../core/fonts';
 
 type Loader = () => Promise<{ default: string }>;
 
@@ -99,13 +101,100 @@ async function loadOne(key: string, load: Loader): Promise<void> {
   }
 }
 
+// ---------- fontes do usuário ----------
+
+/** Fontes do usuário por nome (minúsculo): a família e os pesos que carregaram. */
+const userDefs = new Map<string, FontDef>();
+const builtInNames = new Set(FONTS.map((f) => f.family.toLowerCase()));
+
+/** O nome de um arquivo de fonte: a família "de preferência" (sem o peso no nome), senão a comum; em inglês, se tiver. */
+function nameOf(names: Record<string, Record<string, Record<string, string>> | undefined>, key: string): string {
+  for (const platform of ['windows', 'macintosh', 'unicode']) {
+    const t = names[platform]?.[key];
+    const v = t && (t.en ?? Object.values(t)[0]);
+    if (v?.trim()) return v.trim();
+  }
+  return '';
+}
+
+/** Família, peso e se é itálico, lidos do próprio arquivo (já aberto pelo opentype.js). null: sem nome. */
+function describeFont(f: Font): { family: string; weight: number; italic: boolean } | null {
+  const family = nameOf(f.names, 'preferredFamily') || nameOf(f.names, 'fontFamily');
+  if (!family) return null;
+  let w = f.tables.os2?.usWeightClass ?? 400;
+  if (w > 0 && w < 10) w *= 100; // fontes antigas: 1 a 9
+  const weight = Math.min(900, Math.max(100, Math.round(w / 100) * 100 || 400));
+  return { family, weight, italic: !!((f.tables.os2?.fsSelection ?? 0) & 1) };
+}
+
+/** Lê os arquivos da pasta Fontes e carrega os que ainda não carregaram. Devolve as famílias novas (ou com peso novo). */
+async function loadUserFonts(): Promise<string[]> {
+  const list = typeof window === 'undefined' ? undefined : window.diretor?.userFontsList;
+  if (!list) return [];
+  let files: { file: string; data: Uint8Array }[];
+  try {
+    files = await list();
+  } catch (e) {
+    console.warn('Fontes do usuário indisponíveis:', e);
+    return [];
+  }
+  if (!files.length) return [];
+  const fresh = new Set<string>();
+  // O leitor de fontes só carrega quando há fonte do usuário (o começo do app fica igual sem elas).
+  const { parse } = await import('opentype.js');
+  for (const { file, data } of files) {
+    try {
+      const buf = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+      const d = describeFont(parse(buf));
+      // Itálico fica de fora (o Diretor não tem itálico); uma com o nome de uma embutida também.
+      if (!d || d.italic || builtInNames.has(d.family.toLowerCase())) continue;
+      const key = `${d.family}|${d.weight}|latin`;
+      if (bytes.has(key)) continue; // já carregou (ou o mesmo arquivo em duas pastas)
+      if (typeof FontFace !== 'undefined' && typeof document !== 'undefined') {
+        // Sem as letras emendadas (ligaduras "liga"; a Pricedown, a do GTA, emenda MI, MP, no...): o texto 3D monta
+        // letra por letra, e assim a tela, o MP4 e o 3D saem com as mesmas letras.
+        const face = new FontFace(d.family, buf.slice(0), { weight: String(d.weight), style: 'normal', featureSettings: '"liga" 0' });
+        await face.load();
+        document.fonts.add(face);
+      }
+      bytes.set(key, buf);
+      const k = d.family.toLowerCase();
+      const def = userDefs.get(k);
+      if (def) def.weights.push(d.weight);
+      else userDefs.set(k, { family: d.family, weights: [d.weight], kind: 'display', latinOnly: true, user: true });
+      fresh.add(userDefs.get(k)!.family);
+    } catch (e) {
+      console.warn(`Fonte ${file} ilegível:`, e);
+    }
+  }
+  setUserFonts([...userDefs.values()]);
+  return [...fresh];
+}
+
+function loaded(): void {
+  version++;
+  for (const fn of listeners) fn();
+}
+
 /** Começa a carregar todas as fontes (uma vez). Resolve quando todas estão prontas (as que falharem ficam na reserva). */
 export function loadFonts(): Promise<void> {
-  ready ??= Promise.all(Object.entries(FILES).map(([key, load]) => loadOne(key, load))).then(() => {
-    version++;
-    for (const fn of listeners) fn();
-  });
+  ready ??= Promise.all([...Object.entries(FILES).map(([key, load]) => loadOne(key, load)), loadUserFonts()]).then(loaded);
   return ready;
+}
+
+/**
+ * "+ Adicionar fonte": copia os arquivos para a pasta Fontes (sem `paths`, pergunta quais) e carrega os novos.
+ * Devolve as famílias novas ou com peso novo (vazio: nada novo), ou o erro; null: cancelou.
+ */
+export async function addUserFonts(paths?: string[]): Promise<{ families: string[]; added: string[]; skipped: string[] } | { error: string } | null> {
+  const add = window.diretor?.userFontsAdd;
+  if (!add) return { error: 'Adicionar fonte só funciona no app do Diretor.' };
+  const r = await add(paths);
+  if (!r || 'error' in r) return r;
+  await loadFonts();
+  const families = r.added.length ? await loadUserFonts() : [];
+  if (families.length) loaded();
+  return { families, added: r.added, skipped: r.skipped };
 }
 
 /** Espera as fontes (começa a carregar, se ainda não começou). */

@@ -28,6 +28,9 @@ declare module 'opentype.js' {
     descender: number;
     charToGlyph(ch: string): Glyph;
     getKerningValue(left: Glyph, right: Glyph): number;
+    /** Nomes do arquivo por plataforma (unicode, macintosh, windows) → nome (fontFamily...) → idioma → texto. */
+    names: Record<string, Record<string, Record<string, string>> | undefined>;
+    tables: { os2?: { usWeightClass?: number; fsSelection?: number } };
   }
   export function parse(buffer: ArrayBuffer): Font;
 }
