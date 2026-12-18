@@ -4,7 +4,7 @@ import { callTimeoutMs, editorTimeoutMs } from '../src/shared/bridgeTimeouts';
 describe('tempos limite das chamadas ao editor', () => {
   const methods = [
     'get_context', 'propose_edit', 'preview_visual_edit', 'propose_storyboard', 'review_edit', 'render_draft', 'analyze_reference_video',
-    'find_breaths', 'track_object', 'search_photos', 'inspect_stock_photos', 'add_photo',
+    'find_breaths', 'track_object', 'search_photos', 'inspect_stock_photos', 'add_photo', 'import_media',
   ];
 
   it('o editor sempre desiste antes do MCP, e o MCP antes dos ~60 s do Claude Desktop', () => {

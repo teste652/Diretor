@@ -37,6 +37,7 @@ import { maskCropping } from '../core/render';
 import { marks, playback, session, setCompare, useSeamSelection, useSession } from './store';
 import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtCursor, Timeline } from './Timeline';
 import { isTextEntry, withIn, withOut } from './timelineLogic';
+import { mediaFileKind } from '../shared/mediaFiles';
 import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, jumpKeyframe, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimAtCursor, zoomTimeline } from './editActions';
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
 import { FormatButton, NewProjectModal } from './FormatPicker';
@@ -125,8 +126,6 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   return false;
 }
 
-const MEDIA_DROP = /\.(mp4|m4v|mov|webm|mp3|m4a|aac|wav|flac|ogg|opus|png|jpe?g|webp|gif|bmp)$/i;
-
 export function App() {
   const s = useSession();
   const page = usePage();
@@ -188,7 +187,7 @@ export function App() {
       // Um projeto (.diretor.json) arrastado abre, como o Abrir arquivo.
       const proj = all.find((p) => /\.json$/i.test(p));
       if (proj) return void openProject(proj);
-      const paths = all.filter((p) => MEDIA_DROP.test(p));
+      const paths = all.filter((p) => mediaFileKind(p) !== null);
       if (!paths.length) return showToast('Arraste um vídeo, uma música, uma imagem ou um projeto do Diretor.', true);
       void (async () => {
         // Na tela Projetos, os arquivos arrastados começam um projeto novo (o tamanho segue o primeiro vídeo; o FPS é o último escolhido).
