@@ -4,7 +4,17 @@ import { createEdgeScroller } from './edgeScroll';
 import './timeline-pointer.css';
 
 type Point = { x: number; y: number };
-type Marquee = { pointerId: number; origin: Point; additive: boolean; moved: boolean };
+/** `needle`: o aperto foi em cima da agulha; arrastando para o lado, quem anda é ela (e não a caixa de seleção). */
+type Marquee = { pointerId: number; origin: Point; additive: boolean; moved: boolean; needle: boolean; clientX: number };
+
+/**
+ * A agulha na linha do tempo, para pegar pela linha dela: `near` diz se um x da tela está em cima dela (num lugar que
+ * não tem ação própria, como um losango ou uma setinha); `grab` começa a arrastá-la, com o x de onde foi o aperto.
+ */
+export interface NeedleGrip {
+  near: (clientX: number, target: EventTarget | null) => boolean;
+  grab: (pointerId: number, clientX: number) => void;
+}
 
 function contentPoint(inner: HTMLDivElement, clientX: number, clientY: number): Point {
   const bounds = inner.getBoundingClientRect();
@@ -35,7 +45,11 @@ function emptyLane(target: EventTarget | null): Element | null {
   return target.matches('.gap-mark') ? target.closest('.lane') : null;
 }
 
-export function useTimelinePointer(seek: (clientX: number) => void, emptyDouble?: (clientX: number, clientY: number, lane: HTMLElement) => void) {
+export function useTimelinePointer(
+  seek: (clientX: number) => void,
+  emptyDouble?: (clientX: number, clientY: number, lane: HTMLElement) => void,
+  needle?: NeedleGrip,
+) {
   const inner = useRef<HTMLDivElement>(null);
   /** A faixa vazia dos dois últimos apertos (null: o aperto foi num clipe ou noutra coisa) e se o último foi só um clique. */
   const downs = useRef<{ prev: Element | null; last: Element | null; click: boolean }>({ prev: null, last: null, click: false });
@@ -43,6 +57,8 @@ export function useTimelinePointer(seek: (clientX: number) => void, emptyDouble?
   const marquee = useRef<HTMLDivElement>(null);
   const gesture = useRef<Marquee | null>(null);
   const mouseX = useRef<number | null>(null);
+  /** O mouse está em cima da linha da agulha: a seta vira ↔ e ela fica acesa (pode pegar e arrastar). */
+  const onNeedle = useRef(false);
   /** A faixa (data-lane) debaixo do mouse: com ele na faixa Áudio, os atalhos de cortar só mexem no áudio. */
   const mouseLane = useRef<string | null>(null);
   /** Último ponto do ponteiro durante a seleção: a rolagem pela borda redesenha o retângulo com ele. */
@@ -81,9 +97,16 @@ export function useTimelinePointer(seek: (clientX: number) => void, emptyDouble?
     mouseX.current = null;
     updateGuide();
   };
+  const showNeedle = (on: boolean) => {
+    if (on === onNeedle.current || !inner.current) return;
+    onNeedle.current = on;
+    if (on) inner.current.dataset.needleHover = '';
+    else delete inner.current.dataset.needleHover;
+  };
   const leave = () => {
     mouseLane.current = null;
     hideGuide();
+    showNeedle(false);
   };
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -95,6 +118,8 @@ export function useTimelinePointer(seek: (clientX: number) => void, emptyDouble?
       origin: contentPoint(e.currentTarget, e.clientX, e.clientY),
       additive: e.ctrlKey || e.metaKey || e.shiftKey,
       moved: false,
+      needle: !!needle?.near(e.clientX, e.target),
+      clientX: e.clientX,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -102,6 +127,21 @@ export function useTimelinePointer(seek: (clientX: number) => void, emptyDouble?
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const start = gesture.current;
     if (start?.pointerId === e.pointerId && marquee.current) {
+      // Apertou em cima da agulha: passando da folga para o lado, ela é que anda; para cima ou para baixo, é a seleção.
+      if (start.needle && !start.moved && needle) {
+        const p = contentPoint(e.currentTarget, e.clientX, e.clientY);
+        const dx = p.x - start.origin.x;
+        const dy = p.y - start.origin.y;
+        if (Math.hypot(dx, dy) < 4) return;
+        start.needle = false;
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          gesture.current = null;
+          last.current = null;
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+          needle.grab(e.pointerId, start.clientX);
+          return;
+        }
+      }
       last.current = { x: e.clientX, y: e.clientY };
       drawMarquee(e.clientX, e.clientY);
       if (start.moved) scroller.update(e.clientX);
@@ -111,6 +151,7 @@ export function useTimelinePointer(seek: (clientX: number) => void, emptyDouble?
     mouseX.current = e.clientX;
     mouseLane.current = e.target instanceof Element ? (e.target.closest('[data-lane]')?.getAttribute('data-lane') ?? null) : null;
     updateGuide();
+    showNeedle(!!needle?.near(e.clientX, e.target));
   };
 
   const cancelMarquee = (e: PointerEvent<HTMLDivElement>) => {
