@@ -6,11 +6,14 @@ import type { MediaClip } from '../core/model';
 import { clipLocalTime } from '../core/properties';
 import { clampVolume, fmtVolume, VOLUME_MAX, VOLUME_MIN, VOLUME_STEP, volumeAt, volumeKeyframeOp, volumeOf, volumeOps, withVolumeAt } from '../core/audio/clipVolume';
 import { liveVolume, useLiveVolume } from './liveVolume';
+import { KeyframeNav } from './KeyframeNav';
 import { run } from './ui';
 import './clip-volume.css';
 
 /** As teclas que mexem na barrinha em foco: ficam com ela (não andam com a agulha nem mexem no clipe). */
 const SLIDER_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
+/** As setinhas ◀ ▶ do volume pulam só entre os pontos dele. */
+const VOLUME_PROP = ['volume'];
 
 /**
  * A barrinha (−60 "sem som" a +12 dB, passo 0,5; clique duplo volta a 0 dB), o valor e o ◆. Sem pontos, ela muda
@@ -71,14 +74,16 @@ export function ClipVolumeSlider({ clip: c, time, testId = 'clip-volume' }: { cl
       <span className={`clip-volume-value ${hot ? 'hot' : ''}`} data-testid={`${testId}-value`}>
         {fmtVolume(shown)}
       </span>
-      <button
-        className={`kf-btn ${stored.keyframe ? 'has' : animated ? 'animated' : ''}`}
-        title={stored.keyframe ? 'Remover o ponto do volume neste tempo' : 'Pôr um ponto do volume neste tempo (com dois pontos, o volume muda de um para o outro)'}
-        onClick={() => run([volumeKeyframeOp(c, local)], stored.keyframe ? 'Remover ponto do volume' : 'Ponto do volume')}
-        data-testid={`${testId}-kf`}
-      >
-        <span className="dia" />
-      </button>
+      <KeyframeNav clip={c} props={VOLUME_PROP} time={time} label="Volume" testId={`${testId}-kf`}>
+        <button
+          className={`kf-btn ${stored.keyframe ? 'has' : animated ? 'animated' : ''}`}
+          title={stored.keyframe ? 'Remover o ponto do volume neste tempo' : 'Pôr um ponto do volume neste tempo (com dois pontos, o volume muda de um para o outro)'}
+          onClick={() => run([volumeKeyframeOp(c, local)], stored.keyframe ? 'Remover ponto do volume' : 'Ponto do volume')}
+          data-testid={`${testId}-kf`}
+        >
+          <span className="dia" />
+        </button>
+      </KeyframeNav>
     </div>
   );
 }
