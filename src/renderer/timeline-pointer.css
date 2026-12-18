@@ -24,3 +24,21 @@
   border-radius: 3px;
   z-index: 4;
 }
+
+/* Em cima da linha da agulha: a seta vira ↔ e ela acende (dá para pegar e arrastar). A guia do mouse some para não
+   ficar uma linha dupla. Fica valendo enquanto arrasta, até o mouse andar solto de novo. */
+.tl-inner[data-needle-hover],
+.tl-inner[data-needle-hover] * {
+  cursor: col-resize !important;
+}
+
+.tl-inner[data-needle-hover] .tl-guide {
+  display: none;
+}
+
+.timeline .tl-inner[data-needle-hover] .playhead,
+.timeline .playhead.grabbed {
+  width: 3px;
+  margin-left: -1.5px;
+  box-shadow: 0 0 10px #a3bcffb0;
+}

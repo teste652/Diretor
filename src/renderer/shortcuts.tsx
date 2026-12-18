@@ -49,7 +49,12 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       { keys: ['Ctrl+clique'], label: 'Escolher vários', tip: 'Ctrl ou Shift + clique alterna a escolha. Também dá para arrastar uma caixa a partir de uma área vazia.' },
       { keys: ['Esc'], label: 'Soltar' },
       { keys: ['Botão direito'], label: 'Ações do clipe', tip: 'Copiar, colar efeitos, cortar, congelar, apagar... com o atalho de cada uma.' },
-      { keys: ['Alt+arrastar'], label: 'Mover sem ímã', tip: 'Sem o Alt, o clipe encaixa em outro clipe, na agulha ou no zero.' },
+      { keys: ['Alt+arrastar'], label: 'Mover sem ímã', tip: 'Sem o Alt, o clipe encaixa em outro clipe, na agulha ou no zero; a agulha arrastada gruda nas pontas dos clipes.' },
+      {
+        keys: ['Arrastar a agulha'],
+        label: 'Agulha junto com o mouse',
+        tip: 'Pegue em qualquer ponto da linha (a seta vira ↔) ou na régua e arraste: ela corre junto e gruda no começo e no fim dos clipes.',
+      },
       {
         keys: ['Dois cliques'],
         label: 'Fechar espaço vazio',

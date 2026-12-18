@@ -35,6 +35,7 @@ import {
   videoGaps,
   laneGapAt,
   closeGapOps,
+  snapNeedle,
 } from '../src/renderer/timelineLogic';
 import { base, clip, run, videos } from './fixtures';
 
@@ -546,5 +547,36 @@ describe('dois cliques no espaço vazio de uma faixa', () => {
     const p = story([{ op: 'addClip', clip: { kind: 'audio', id: 'mus2', mediaId: 'mu', start: 15, duration: 5 } }]);
     const q = close(p, 'audio', 13);
     expect([at(q, 'mus'), at(q, 'mus2'), at(q, 'v2')]).toEqual([0, 12, 6]);
+  });
+});
+
+describe('ímã da agulha arrastada', () => {
+  // v1 [0,6), t1 [0,6), c1 [3,4): pontas em 0, 3, 4 e 6 (o fim).
+  const pts = editPoints(ctrlB().p);
+  const reach = 8 / 80; // 8 px com 80 px por segundo
+
+  it('chegando perto da ponta de um clipe, gruda nela (antes ou depois dela)', () => {
+    expect(snapNeedle(pts, 2.95, reach, 30)).toEqual({ t: 3, stuck: 'edge' });
+    expect(snapNeedle(pts, 4.08, reach, 30)).toEqual({ t: 4, stuck: 'edge' });
+  });
+  it('no fim do projeto, gruda no último quadro (o fim exato já é preto)', () => {
+    for (const t of [5.95, 6.05]) {
+      const r = snapNeedle(pts, t, reach, 30);
+      expect(r.stuck).toBe('end');
+      expect(r.t).toBeCloseTo(6 - 1 / 30, 9);
+    }
+  });
+  it('longe das pontas ou com Alt, fica no quadro mais perto do ponteiro', () => {
+    const far = snapNeedle(pts, 2.51, reach, 30);
+    expect(far.stuck).toBeNull();
+    expect(far.t).toBeCloseTo(2.5, 9);
+    const alt = snapNeedle(pts, 2.94, reach, 30, true);
+    expect(alt.stuck).toBeNull();
+    expect(alt.t).toBeCloseTo(2.9333333, 6);
+    expect(snapNeedle(pts, -1, reach, 30).t).toBe(0);
+  });
+  it('entre duas pontas perto, gruda na mais perto', () => {
+    expect(snapNeedle([0, 1, 1.1, 5], 1.06, 0.1, 30).t).toBe(1.1);
+    expect(snapNeedle([0, 1, 1.1, 5], 1.04, 0.1, 30).t).toBe(1);
   });
 });

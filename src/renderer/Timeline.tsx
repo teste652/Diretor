@@ -35,6 +35,12 @@ import {
   closeGapOps,
   videoGaps,
   trimToPlayheadSpan,
+  CLICK_SLOP_PX,
+  editPoints,
+  NEEDLE_GRAB_PX,
+  NEEDLE_HEAD_PX,
+  NEEDLE_SNAP_PX,
+  snapNeedle,
 } from './timelineLogic';
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
@@ -69,6 +75,14 @@ import './auto-captions.css';
 import { ClipTagPins, RulerTagPins, TagMenu, type TagLive } from './TimelineTags';
 import { deleteSelectedTag, findTag, markWithTag, seekToTag, selectTag, tagMenu, updateTag, useTagSelection } from './tags';
 
+/**
+ * Aperto em cima da agulha (num clipe, numa borda dele ou numa faixa travada): ainda não se sabe se é um clique (que
+ * escolhe o clipe e leva a agulha, como sempre) ou se é para arrastar a agulha. Arrastando para o lado, vira `scrub`;
+ * para cima ou para baixo, o clipe anda como sempre. `off`: a distância (s) da agulha ao aperto, para ela não pular.
+ * `select`: a escolha que o aperto no clipe faria (fica para quando se sabe que é o clipe que anda).
+ */
+type NeedleHold = { off: number; clipId: string; select: string[] | null };
+
 type DragState = (
   /** `moved`: o ponteiro já passou da folga do clique (CLICK_SLOP_PX); antes disso, soltar é um clique que move a agulha. */
   /** `group`: os clipes que andam juntos ao mover (o clicado e, numa escolha de vários, os outros fora de faixa travada). */
@@ -78,10 +92,14 @@ type DragState = (
    * imagem ou a forma agarrada (`graphic`) solta abaixo do meio da faixa Vídeo vai para o fundo (behind true) e acima,
    * para a frente dele (sem o campo, fica onde está).
    */
-  | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; y0: number; dt: number; drow: number; video: boolean; graphic: boolean; behind?: boolean; moved: boolean; group: readonly string[] }
+  | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; y0: number; dt: number; drow: number; video: boolean; graphic: boolean; behind?: boolean; moved: boolean; group: readonly string[]; needle?: NeedleHold }
   | { kind: 'kf'; clipId: string; t: number; x0: number; dt: number; moved: boolean }
-  | { kind: 'seek'; x0: number }
-  | { kind: 'scrub' }
+  | { kind: 'seek'; x0: number; needle?: NeedleHold }
+  /**
+   * A agulha segue o ponteiro (pela régua ou pegando a linha dela), com ímã nas pontas dos clipes (Alt solta). `off`: a
+   * distância (s) da agulha ao ponteiro no aperto. Até passar da folga do clique (`moved`), nada anda.
+   */
+  | { kind: 'scrub'; x0: number; off: number; moved: boolean }
   /** Shift+arrastar na régua: marca o trecho entre o ponto de partida (t0) e o ponteiro. */
   | { kind: 'mark'; t0: number }
   /** A setinha de uma etiqueta: muda o quadro dela (`at0` + `dt`, sem passar de 0 nem de `max`: o fim do clipe ou do vídeo). */
@@ -102,6 +120,12 @@ function dragReach(p: Project, d: DragState | null): number {
   for (const c of p.clips) if (d.group.includes(c.id)) end = Math.max(end, Math.max(0, c.start + d.dt) + c.duration);
   return end;
 }
+
+/**
+ * Em cima da linha da agulha, o que tem ação própria continua com ela (não pega a agulha): losangos, setinhas, alças
+ * do efeito e do som, transições e o botão Renderizar.
+ */
+const NEEDLE_SKIP = '.kf, .tag-pin, .fx-zone, .fade-knob, .seam-add, .tr-bar, .seam-chip, .render-chip, button';
 
 /** O quadro de uma etiqueta enquanto é arrastada. */
 const tagDragAt = (d: Extract<DragState, { kind: 'tag' }>): number => Math.min(d.max, Math.max(0, d.at0 + d.dt));
@@ -522,11 +546,45 @@ export function Timeline() {
   };
   /** Posição x no conteúdo da linha do tempo (soma a rolagem): o arrasto continua certo quando ela rola. */
   const contentX = (clientX: number) => clientX + (scrollRef.current?.scrollLeft ?? 0);
+  /**
+   * Pegar a agulha pela linha: se o x da tela está em cima dela (até `reach` px), a distância (s) dela até ali; senão,
+   * null. Lida a cada aperto (a agulha anda tocando).
+   */
+  const needleOffset = (clientX: number, reach = NEEDLE_GRAB_PX): number | null => {
+    const el = scrollRef.current;
+    if (!el) return null;
+    const t = playback.get().time;
+    const x = el.getBoundingClientRect().left - el.scrollLeft + t * pps;
+    return Math.abs(clientX - x) <= reach ? t - timeAt(clientX) : null;
+  };
+  const needleAt = useRef(needleOffset);
+  needleAt.current = needleOffset;
+  /**
+   * A agulha segue o ponteiro, com ímã nas pontas dos clipes (Alt solta o ímã). Grudada no fim do projeto
+   * (`needleStuck`), a rolagem pela borda para: no zoom de caber tudo, o fim fica perto da borda e a linha do tempo
+   * rolaria, levando a agulha para depois do fim.
+   */
+  const needleStuck = useRef(false);
+  const scrubTo = (clientX: number, off: number, free: boolean) => {
+    const at = snapNeedle(editPoints(view), timeAt(clientX) + off, NEEDLE_SNAP_PX / pps, fps, free);
+    needleStuck.current = at.stuck === 'end';
+    playback.seek(at.t);
+  };
   /** Dois cliques no vazio de uma faixa: definido mais abaixo, onde as faixas desta pintura já existem. */
   const emptyDouble = useRef<(clientX: number, clientY: number, lane: HTMLElement) => void>(() => {});
   const pointer = useTimelinePointer(
     (clientX) => playback.seek(snap(timeAt(clientX))),
     (clientX, clientY, lane) => emptyDouble.current(clientX, clientY, lane),
+    {
+      // Em cima da linha da agulha, na régua ou numa faixa; o que tem ação própria (losango, setinha, alças do efeito e
+      // do som, transição) continua com ela.
+      near: (clientX, target) =>
+        target instanceof Element &&
+        !!target.closest('.ruler, .lane') &&
+        !target.closest(NEEDLE_SKIP) &&
+        needleOffset(clientX, target.closest('.ruler') ? NEEDLE_HEAD_PX : NEEDLE_GRAB_PX) !== null,
+      grab: (pointerId, clientX) => setDrag({ kind: 'scrub', x0: contentX(clientX), off: needleOffset(clientX) ?? 0, moved: true, pointerId }),
+    },
   );
   // Soltar um efeito arrastado da galeria: o tempo debaixo do ponteiro (fxDrag.ts).
   const timeAtRef = useRef(timeAt);
@@ -552,7 +610,10 @@ export function Timeline() {
   const dragMove = useRef<((clientX: number, altKey: boolean, clientY: number) => void) | null>(null);
   const edgeScroller = useRef(createEdgeScroller(
     () => scrollRef.current,
-    () => dragPtr.current && dragMove.current?.(dragPtr.current.clientX, dragPtr.current.altKey, dragPtr.current.clientY),
+    () => {
+      if (dragPtr.current) dragMove.current?.(dragPtr.current.clientX, dragPtr.current.altKey, dragPtr.current.clientY);
+      if (needleStuck.current) edgeScroller.stop();
+    },
   )).current;
   // Mover: o bloco segue o ponteiro, solto para qualquer lado (um translate no próprio bloco, sem redesenhar a faixa);
   // na faixa fica o contorno de onde ele vai cair. Medido ao apertar: onde cada bloco do grupo estava e o ponteiro.
@@ -610,12 +671,31 @@ export function Timeline() {
     if (!drag) {
       edgeScroller.stop();
       dragPtr.current = null;
+      needleStuck.current = false;
       unfloatClips();
       return;
     }
     const apply = (clientX: number, altKey: boolean, clientY: number) => {
+      if ((drag.kind === 'move' || drag.kind === 'trimL' || drag.kind === 'trimR' || drag.kind === 'seek') && drag.needle) {
+        // Apertou em cima da agulha: passando da folga para o lado, ela é que anda; para cima ou para baixo (o vídeo
+        // para outra linha, a imagem para o fundo), o clipe anda como sempre.
+        const dx = contentX(clientX) - drag.x0;
+        const dy = drag.kind === 'move' ? clientY - drag.y0 : 0;
+        if (Math.hypot(dx, dy) < CLICK_SLOP_PX) return;
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          setDrag({ kind: 'scrub', x0: drag.x0, off: drag.needle.off, moved: true, pointerId: drag.pointerId });
+          return scrubTo(clientX, drag.needle.off, altKey);
+        }
+        if (drag.needle.select) session.setSelection({ clipIds: drag.needle.select });
+        return setDrag({ ...drag, needle: undefined });
+      }
       if (drag.kind === 'seek') return;
-      if (drag.kind === 'scrub') return playback.seek(snap(timeAt(clientX)));
+      if (drag.kind === 'scrub') {
+        const moved = pastClickSlop(drag.moved, contentX(clientX) - drag.x0);
+        if (!moved) return;
+        if (!drag.moved) setDrag({ ...drag, moved });
+        return scrubTo(clientX, drag.off, altKey);
+      }
       if (drag.kind === 'mark') {
         // Para qualquer lado: a entrada é a menor das duas pontas.
         const t = snap(timeAt(clientX));
@@ -640,13 +720,24 @@ export function Timeline() {
       if (e.pointerId !== drag.pointerId) return;
       dragPtr.current = { clientX: e.clientX, clientY: e.clientY, altKey: e.altKey };
       apply(e.clientX, e.altKey, e.clientY);
-      if (drag.kind !== 'seek') edgeScroller.update(e.clientX);
+      if (drag.kind === 'scrub' && needleStuck.current) edgeScroller.stop();
+      else if (drag.kind !== 'seek') edgeScroller.update(e.clientX);
     };
     const up = (e: PointerEvent) => {
       if (e.pointerId !== drag.pointerId) return;
       unfloatClips();
       setDrag(null);
-      if (drag.kind === 'scrub' || drag.kind === 'mark') return;
+      if (drag.kind === 'mark') return;
+      if (drag.kind === 'scrub') {
+        // Um clique na cabeça da agulha não a tira do lugar; o resto da régua já a levou no aperto.
+        if (drag.moved) scrubTo(e.clientX, drag.off, e.altKey);
+        return;
+      }
+      if ((drag.kind === 'move' || drag.kind === 'trimL' || drag.kind === 'trimR' || drag.kind === 'seek') && drag.needle) {
+        // Em cima da agulha, sem arrastar: o clique de sempre (escolhe o clipe e leva a agulha até ali).
+        session.setSelection({ clipIds: [drag.needle.clipId] });
+        return playback.seek(snap(timeAt(e.clientX)));
+      }
       if (drag.kind === 'tag') {
         const tag = findTag(drag.tagId);
         if (!tag) return;
@@ -797,7 +888,10 @@ export function Timeline() {
     // juntos; os de faixa travada ficam no lugar.
     const sel = session.selection.clipIds;
     const inGroup = kind === 'move' && sel.length > 1 && sel.includes(clipId);
-    if (!inGroup) session.setSelection({ clipIds: [clipId] });
+    // Em cima da agulha, a escolha espera: arrastando para o lado é a agulha que anda, e o clipe não é escolhido.
+    const off = needleAt.current(e.clientX);
+    const needle: NeedleHold | undefined = off === null ? undefined : { off, clipId, select: inGroup ? null : [clipId] };
+    if (!inGroup && !needle) session.setSelection({ clipIds: [clipId] });
     const v = viewRef.current;
     const c = v.clips.find((x) => x.id === clipId);
     if (!c) return;
@@ -806,10 +900,10 @@ export function Timeline() {
     const chosen = new Set(sel);
     const group = inGroup ? v.clips.filter((x) => chosen.has(x.id) && !locked.has(x.trackId)).map((x) => x.id) : [clipId];
     // Numa faixa travada o clipe não sai do lugar, mas o clique (até na borda) ainda leva a agulha.
-    if (locked.has(c.trackId)) return setDrag({ kind: 'seek', x0, pointerId: e.pointerId });
+    if (locked.has(c.trackId)) return setDrag({ kind: 'seek', x0, needle, pointerId: e.pointerId });
     const video = kind === 'move' && c.kind === 'video';
     const graphic = kind === 'move' && (c.kind === 'image' || c.kind === 'shape');
-    setDrag({ kind, clipId, x0, y0: e.clientY, dt: 0, drow: 0, video, graphic, moved: false, group, pointerId: e.pointerId });
+    setDrag({ kind, clipId, x0, y0: e.clientY, dt: 0, drow: 0, video, graphic, moved: false, group, needle, pointerId: e.pointerId });
     if (kind !== 'move') return;
     // Onde estavam os blocos do grupo que estão na tela (os de fora da janela desenhada não flutuam).
     const at = new Map<string, { left: number; top: number }>();
@@ -1140,7 +1234,7 @@ export function Timeline() {
           <div className="tl-inner" style={timelineGridStyle} {...pointer.gridProps}>
             <div
               className="ruler"
-              title="Clique para mover a agulha. Shift+arrastar marca um trecho para apagar (ou use I e O)."
+              title="Clique para mover a agulha ou arraste para ela correr junto (gruda nas pontas dos clipes; com Alt, não gruda). Shift+arrastar marca um trecho para apagar (ou use I e O)."
               onPointerDown={(e) => {
                 if (!e.isPrimary || e.button !== 0) return;
                 const t = snap(timeAt(e.clientX));
@@ -1149,8 +1243,10 @@ export function Timeline() {
                   marks.set(withOut(withIn(marks.get(), t), t));
                   return setDrag({ kind: 'mark', t0: t, pointerId: e.pointerId });
                 }
-                playback.seek(t);
-                setDrag({ kind: 'scrub', pointerId: e.pointerId });
+                // Na cabeça da agulha, ela fica onde está até arrastar; no resto da régua, vai para o clique.
+                const off = needleOffset(e.clientX, NEEDLE_HEAD_PX);
+                if (off === null) playback.seek(t);
+                setDrag({ kind: 'scrub', x0: contentX(e.clientX), off: off ?? 0, moved: false, pointerId: e.pointerId });
               }}
             >
               {ticks.map((t) => (
@@ -1170,7 +1266,7 @@ export function Timeline() {
                   key={l.label}
                   data-lane={laneKey(l)}
                   style={{ height: laneH(l) }}
-                  title="Clique para mover a agulha ou arraste a área vazia para selecionar vários clipes. Dois cliques num espaço vazio entre dois clipes puxam o de depois para grudar no de antes."
+                  title="Clique para mover a agulha ou arraste a área vazia para selecionar vários clipes. Em cima da agulha, arraste para o lado e ela corre junto. Dois cliques num espaço vazio entre dois clipes puxam o de depois para grudar no de antes."
                 >
                   {l.kind === 'video' &&
                     gaps.map(([a, b]) => (
@@ -1290,7 +1386,7 @@ export function Timeline() {
             )}
             <div ref={pointer.guide} className="tl-guide" data-testid="timeline-hover-guide" aria-hidden="true" hidden />
             <div ref={pointer.marquee} className="tl-marquee" data-testid="timeline-marquee" aria-hidden="true" hidden />
-            <Playhead pps={pps} scrollRef={scrollRef} follow={!drag} />
+            <Playhead pps={pps} scrollRef={scrollRef} follow={!drag} grabbed={drag?.kind === 'scrub' && drag.moved} />
           </div>
         </div>
       </div>
@@ -1376,13 +1472,14 @@ function SeamMarks({ project, pps, t0, t1, draftIds, topOf }: { project: Project
  * da área (tocando, Fim, Início, setas), a linha do tempo rola atrás dela; só quando o tempo muda, então um zoom
  * ou o fim de um arrasto não fazem a rolagem pular.
  */
-function Playhead({ pps, scrollRef, follow }: { pps: number; scrollRef: React.RefObject<HTMLDivElement>; follow: boolean }) {
+function Playhead({ pps, scrollRef, follow, grabbed }: { pps: number; scrollRef: React.RefObject<HTMLDivElement>; follow: boolean; grabbed: boolean }) {
   const pb = usePlayback();
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el && follow) el.scrollLeft = followScroll(el.scrollLeft, el.clientWidth, pb.time * pps, pb.playing ? 16 : 0);
   }, [pb.time]);
-  return <div className="playhead" style={{ left: pb.time * pps }} />;
+  // Arrastando, ela fica acesa, como com o mouse em cima dela.
+  return <div className={`playhead${grabbed ? ' grabbed' : ''}`} style={{ left: pb.time * pps }} data-testid="playhead" />;
 }
 
 function moveKeyframesAt(c: Clip, t: number, dt: number) {
