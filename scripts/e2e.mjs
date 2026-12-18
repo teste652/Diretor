@@ -7313,6 +7313,126 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   });
 }
 
+// ---------- Pegar a agulha pela linha (não só pela cabeça) e arrastar; ímã nas pontas dos clipes ----------
+{
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.playback.seek(0);
+  });
+  await ev((f) => window.__diretor.importPaths([f]), src);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  // O vídeo [0, 6) e um título [0, 2,5): as pontas para o ímã são 0, 2,5 e 6 (o fim).
+  await ev(() => window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'ag-t1', text: 'A', start: 0, duration: 2.5 } }], 'Preparar'));
+  await page.waitForSelector('[data-clip="ag-t1"]');
+  const agVid = await ev(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video').id);
+  await ev(() => {
+    window.__diretor.session.setSelection({ clipIds: [] });
+    window.__diretor.playback.seek(1);
+  });
+  await page.waitForTimeout(100);
+  /** Onde estão as coisas na tela: px por segundo, o x do zero, a agulha e a altura do vídeo, da régua e da faixa do título. */
+  const agGeo = () =>
+    ev((vid) => {
+      const tick = [...document.querySelectorAll('.timeline .ruler .tick')].find((t) => /^0:0[1-9]$/.test(t.textContent));
+      const ruler = document.querySelector('.timeline .ruler').getBoundingClientRect();
+      const pps = (tick.getBoundingClientRect().x - ruler.x) / Number(tick.textContent.slice(-1));
+      const ph = document.querySelector('.timeline .playhead').getBoundingClientRect();
+      const v = document.querySelector(`[data-clip="${vid}"]`).getBoundingClientRect();
+      const t = document.querySelector('[data-clip="ag-t1"]').getBoundingClientRect();
+      return { pps, x0: ruler.x, needle: ph.x + ph.width / 2, vy: v.y + v.height / 2, ry: ruler.y + ruler.height / 2, ty: t.y + t.height / 2 };
+    }, agVid);
+  const agState = () =>
+    ev((vid) => {
+      const d = window.__diretor;
+      const v = d.session.project.clips.find((c) => c.id === vid);
+      return { t: d.playback.get().time, vStart: v.start, vDur: v.duration, vRow: v.row ?? 0, sel: d.session.selection.clipIds };
+    }, agVid);
+  /** Aperta em (x, y), arrasta até `toX` em passos (como a mão) e solta. */
+  const agDrag = async (x, y, toX, toY = y) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(x + ((toX - x) * i) / 8, y + ((toY - y) * i) / 8);
+    await page.mouse.up();
+    await page.waitForTimeout(60);
+  };
+  let g = await agGeo();
+  const xAt = (t) => g.x0 + t * g.pps;
+
+  // Com o mouse em cima da linha da agulha (no vídeo), ela acende e a seta vira ↔; longe dela, não.
+  await page.mouse.move(g.needle + 1, g.vy);
+  const hoverOn = await ev(([x, y]) => ({ on: document.querySelector('.tl-inner').hasAttribute('data-needle-hover'), cursor: getComputedStyle(document.elementFromPoint(x, y)).cursor }), [g.needle + 1, g.vy]);
+  await page.mouse.move(g.needle + 40, g.vy);
+  const hoverOff = await ev(() => document.querySelector('.tl-inner').hasAttribute('data-needle-hover'));
+
+  // Pegar a linha em cima do vídeo e arrastar: a agulha anda junto; o vídeo não sai do lugar nem fica escolhido.
+  await agDrag(g.needle + 1, g.vy, xAt(1.8) + 1);
+  const overClip = await agState();
+  check(
+    'agulha: em cima da linha dela (até no meio do vídeo), a seta vira ↔ e ela acende; arrastando, ela anda junto e o vídeo fica',
+    g.pps > 0 && hoverOn.on && hoverOn.cursor === 'col-resize' && !hoverOff && Math.abs(overClip.t - 1.8) < 0.05 && overClip.vStart === 0 && Math.abs(overClip.vDur - 6) < 0.002 && overClip.sel.length === 0,
+    JSON.stringify({ g, hoverOn, hoverOff, overClip }),
+  );
+
+  // Pela cabeça na régua, chegando perto (5 px) do fim do título: gruda certinho nele.
+  g = await agGeo();
+  await agDrag(g.needle, g.ry, xAt(2.5) + 5);
+  const snapTitle = (await agState()).t;
+  // Pela linha no vazio da faixa do título, até perto do fim do vídeo (o último): gruda no último quadro dele. No zoom de
+  // caber tudo, o fim fica perto da borda (onde a linha do tempo rola sozinha): parado ali, ela não rola e a agulha fica.
+  g = await agGeo();
+  const scroll0 = await ev(() => document.querySelector('.tl-scroll').scrollLeft);
+  await page.mouse.move(g.needle + 1, g.ty);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(g.needle + 1 + ((xAt(6) - 5 - g.needle - 1) * i) / 8, g.ty);
+  await page.waitForTimeout(500);
+  const held = { t: (await agState()).t, scroll: await ev(() => document.querySelector('.tl-scroll').scrollLeft) };
+  await page.mouse.up();
+  await page.waitForTimeout(60);
+  const snapEnd = { ...(await agState()), held, scroll0 };
+  await shot('agulha-grudou-no-fim');
+  check(
+    'agulha: chegando perto da ponta de um clipe ela gruda nela; no fim do vídeo, no último quadro (sem caixa de seleção)',
+    snapTitle === 2.5 && Math.abs(snapEnd.t - (6 - 1 / 30)) < 1e-6 && snapEnd.held.t === snapEnd.t && snapEnd.held.scroll === scroll0 && snapEnd.sel.length === 0,
+    JSON.stringify({ snapTitle, snapEnd }),
+  );
+
+  // Com Alt, o ímã solta: para onde o mouse soltou.
+  g = await agGeo();
+  await page.keyboard.down('Alt');
+  await agDrag(g.needle, g.ry, xAt(2.5) + 5);
+  await page.keyboard.up('Alt');
+  const freeT = (await agState()).t;
+  // Um clique (sem arrastar) em cima da linha, no vídeo: o de sempre (escolhe o vídeo e leva a agulha até ali).
+  g = await agGeo();
+  await page.mouse.click(g.needle + 2, g.vy);
+  await page.waitForTimeout(60);
+  const clicked = await agState();
+  // Para cima, a partir da linha em cima do vídeo: é o vídeo que vai junto com o mouse (a agulha fica).
+  g = await agGeo();
+  await page.mouse.move(g.needle + 1, g.vy);
+  await page.mouse.down();
+  for (let i = 1; i <= 6; i++) await page.mouse.move(g.needle + 1, g.vy - 10 * i);
+  const lifted = { ...(await agState()), floating: await ev((vid) => document.querySelector(`[data-clip="${vid}"]`).hasAttribute('data-floating'), agVid) };
+  await page.mouse.move(g.needle + 1, g.vy);
+  await page.mouse.up();
+  await page.waitForTimeout(60);
+  const back = await agState();
+  check(
+    'agulha: com Alt o ímã solta; um clique em cima dela no vídeo escolhe o vídeo; arrastando para cima, é o vídeo que vai com o mouse',
+    Math.abs(freeT - 2.5) > 0.01 && Math.abs(freeT - (2.5 + 5 / g.pps)) < 0.05 &&
+      clicked.sel.join() === agVid && Math.abs(clicked.t - freeT) < 0.05 && clicked.vStart === 0 &&
+      lifted.floating && Math.abs(lifted.t - clicked.t) < 1e-6 && back.vStart === 0 && back.vRow === 0,
+    JSON.stringify({ freeT, clicked, lifted, back }),
+  );
+}
+
 // ---------- Revisão de usabilidade: menu do botão direito, buracos, legenda dividida, transição em todas, fades, ímã ----------
 {
   await ev(() => {

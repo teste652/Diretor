@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Arrastar a agulha pela linha dela e grudar nas pontas.** Antes, para a agulha (a linha que marca onde o vídeo está) correr junto com o mouse, era preciso segurar a bolinha lá em cima. Agora:
+  - **Pegue em qualquer ponto da linha:** com o mouse em cima dela (na régua, numa faixa vazia ou em cima de um clipe), ela acende e a seta vira ↔. Aperte e arraste para a esquerda ou para a direita: ela corre junto com o mouse. Um clique só, sem arrastar, continua fazendo o de sempre (escolhe o clipe e leva a agulha até ali), e arrastar para cima ou para baixo em cima de um vídeo continua levando o vídeo.
+  - **Ela gruda nas pontas:** chegando perto (uns 8 px) do começo ou do fim de qualquer clipe, ela gruda certinho ali; solte e ela fica. No fim do vídeo (o fim do projeto), ela gruda no último quadro, que é o que a prévia mostra. Segurando **Alt** enquanto arrasta, ela não gruda. Vale também arrastando pela régua.
+  - Para mover um clipe para o lado, pegue-o um pouquinho ao lado da agulha.
 - **Pular de um keyframe para outro.** Ao lado de cada ◆ agora tem as setinhas **◀ ▶**: elas levam a agulha ao keyframe anterior ou ao próximo **só daquela propriedade** (ex.: o keyframe do começo e o do fim do Tamanho), e o ◆ acende quando a agulha está em cima dele, pronto para mudar o valor ali.
   - **Vale para tudo que tem ◆:** Tamanho, Posição X/Y, Giro e Opacidade (de vídeo, texto, legenda, imagem e forma), Volume (Propriedades e tela Áudio), Força do efeito, os números da máscara e as propriedades da tela Motion 3D.
   - **Teclas [ e ]:** pulam entre todos os keyframes do clipe escolhido, de qualquer propriedade (sem nada escolhido, de todos os clipes). Também nas telas Cor e Motion 3D.

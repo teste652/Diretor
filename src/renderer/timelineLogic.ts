@@ -369,6 +369,32 @@ export function pastClickSlop(moved: boolean, dxPx: number): boolean {
 }
 
 /**
+ * Pegar a agulha pela linha dela (px de cada lado): apertando aí, numa faixa ou num clipe, e arrastando para o lado,
+ * quem anda é a agulha. Na régua vale um pouco mais, a largura da cabeça dela.
+ */
+export const NEEDLE_GRAB_PX = 4;
+export const NEEDLE_HEAD_PX = 7;
+
+/** Ímã da agulha (px): perto assim de uma ponta de clipe, ela gruda, como o ímã dos clipes. */
+export const NEEDLE_SNAP_PX = 8;
+
+/**
+ * Onde a agulha arrastada para: perto (até `reach` s) de uma ponta de clipe (`editPoints`), gruda na mais perto
+ * (`stuck` 'edge'); no fim do projeto, no último quadro, como o ↓ (o fim exato já é preto; `stuck` 'end'). Longe de
+ * todas ou com `free` (Alt), no quadro (`stuck` null).
+ */
+export function snapNeedle(points: readonly number[], t: number, reach: number, fps: number, free = false): { t: number; stuck: 'edge' | 'end' | null } {
+  const at = Math.max(0, t);
+  const frame = { t: Math.round(at * fps) / fps, stuck: null };
+  if (free || !points.length) return frame;
+  let best: number | null = null;
+  for (const p of points) if (Math.abs(p - at) <= reach + EPS && (best === null || Math.abs(p - at) < Math.abs(best - at))) best = p;
+  if (best === null) return frame;
+  const end = points[points.length - 1];
+  return best >= end - EPS && end > 0 ? { t: Math.max(0, end - 1 / fps), stuck: 'end' } : { t: best, stuck: 'edge' };
+}
+
+/**
  * Ímã ao arrastar um clipe: se o começo ou o fim dele chega a menos de `tol` segundos de uma borda (outro clipe, a
  * agulha, o zero), o deslocamento encaixa nela. Devolve o deslocamento final e a borda usada (para a linha guia).
  */
