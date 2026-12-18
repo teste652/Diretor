@@ -31,6 +31,7 @@ import {
   withOut,
   zoomBounds,
   groupMagnet,
+  trimMagnet,
   type MagnetHit,
   MAGNET_PX,
   MAGNET_STRONG_PX,
@@ -43,7 +44,9 @@ import {
   NEEDLE_GRAB_PX,
   NEEDLE_HEAD_PX,
   NEEDLE_SNAP_PX,
+  NEEDLE_STRONG_PX,
   snapNeedle,
+  strongEditPoints,
 } from './timelineLogic';
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
@@ -93,8 +96,8 @@ type DragState = (
    * `y0`, `drow` e `behind`: o clipe segue o ponteiro para qualquer lado e, ao soltar, volta para a faixa dele. O vídeo
    * agarrado (`video`) cai na linha da faixa Vídeo que está debaixo do ponteiro (drow linhas acima; negativo, abaixo); a
    * imagem ou a forma agarrada (`graphic`) solta abaixo do meio da faixa Vídeo vai para o fundo (behind true) e acima,
-   * para a frente dele (sem o campo, fica onde está). `stuck`: no mover, a borda onde o ímã encaixou (a agulha acende;
-   * outra ponta ganha a linha guia).
+   * para a frente dele (sem o campo, fica onde está). `stuck`: no mover e no aparar, a borda onde o ímã encaixou (a
+   * agulha acende; outra ponta ganha a linha guia).
    */
   | { kind: 'move' | 'trimL' | 'trimR'; clipId: string; x0: number; y0: number; dt: number; drow: number; video: boolean; graphic: boolean; behind?: boolean; moved: boolean; group: readonly string[]; needle?: NeedleHold; stuck?: { at: number; needle: boolean } }
   | { kind: 'kf'; clipId: string; t: number; x0: number; dt: number; moved: boolean }
@@ -569,9 +572,12 @@ export function Timeline() {
    * rolaria, levando a agulha para depois do fim.
    */
   const needleStuck = useRef(false);
+  /** A agulha arrastada travou numa ponta (ou no fim): ela acende e dá uma piscada, como com o clipe que trava nela. */
+  const [needleLock, setNeedleLock] = useState(false);
   const scrubTo = (clientX: number, off: number, free: boolean) => {
-    const at = snapNeedle(editPoints(view), timeAt(clientX) + off, NEEDLE_SNAP_PX / pps, fps, free);
+    const at = snapNeedle(editPoints(view), timeAt(clientX) + off, NEEDLE_SNAP_PX / pps, fps, free, strongEditPoints(view), NEEDLE_STRONG_PX / pps);
     needleStuck.current = at.stuck === 'end';
+    setNeedleLock(at.stuck !== null);
     playback.seek(at.t);
   };
   /** Dois cliques no vazio de uma faixa: definido mais abaixo, onde as faixas desta pintura já existem. */
@@ -610,6 +616,10 @@ export function Timeline() {
   // clipes.
   const magnet = (group: readonly string[], dt: number, free: boolean): MagnetHit =>
     groupMagnet(view, new Set(group), dt, playback.get().time, MAGNET_PX / pps, free, MAGNET_STRONG_PX / pps);
+  // O mesmo ímã ao esticar ou encolher pela ponta: ela trava na agulha e nas pontas dos outros clipes (as que não andam
+  // junto) e, continuando a arrastar, passa.
+  const trimSnap = (d: { kind: string; clipId: string }, dt: number, free: boolean): MagnetHit =>
+    trimMagnet(view, d.clipId, d.kind === 'trimL' ? 'start' : 'end', dt, playback.get().time, MAGNET_PX / pps, free, MAGNET_STRONG_PX / pps);
 
   // Arrastando até a borda, a linha do tempo rola sozinha; o arrasto se refaz com o último ponto do ponteiro.
   const dragPtr = useRef<{ clientX: number; clientY: number; altKey: boolean } | null>(null);
@@ -682,6 +692,7 @@ export function Timeline() {
       edgeScroller.stop();
       dragPtr.current = null;
       needleStuck.current = false;
+      setNeedleLock(false);
       unfloatClips();
       return;
     }
@@ -716,6 +727,15 @@ export function Timeline() {
       const dy = drag.kind === 'move' ? clientY - drag.y0 : 0;
       // Até passar da folga do clique nada anda: um clique com a mão tremendo um pouco não apara nem move.
       const moved = pastClickSlop(drag.moved, Math.abs(dx) >= Math.abs(dy) ? dx : dy);
+      if (drag.kind === 'trimL' || drag.kind === 'trimR') {
+        // Esticando ou encolhendo pela ponta: o ímã do mover (agulha e pontas dos outros clipes), Alt solta.
+        const hit = moved ? trimSnap(drag, snap(dx / pps), altKey) : null;
+        const dt = hit?.dt ?? 0;
+        const stuck = hit && hit.at !== null ? { at: hit.at, needle: hit.needle } : undefined;
+        const stuckSame = stuck?.at === drag.stuck?.at && stuck?.needle === drag.stuck?.needle;
+        if (dt !== drag.dt || moved !== drag.moved || !stuckSame) setDrag({ ...drag, dt, moved, stuck });
+        return;
+      }
       if (drag.kind !== 'move') {
         const dt = moved ? snap(dx / pps) : 0;
         if (dt !== drag.dt || moved !== drag.moved) setDrag({ ...drag, dt, moved });
@@ -776,7 +796,12 @@ export function Timeline() {
         return playback.seek(snap(timeAt(e.clientX)));
       }
       if (drag.kind === 'seek') return;
-      const dt = drag.kind === 'move' ? magnet(drag.group, snap(dx / pps), e.altKey).dt : snap(dx / pps);
+      const dt =
+        drag.kind === 'move'
+          ? magnet(drag.group, snap(dx / pps), e.altKey).dt
+          : drag.kind === 'trimL' || drag.kind === 'trimR'
+            ? trimSnap(drag, snap(dx / pps), e.altKey).dt
+            : snap(dx / pps);
       const drow = drag.kind === 'move' ? drag.drow : 0;
       const behind = drag.kind === 'move' ? drag.behind : undefined;
       if (!dt && !drow && behind === undefined) return;
@@ -862,6 +887,8 @@ export function Timeline() {
   }, [view, trimId, trimEdge, trimDelta]);
   // Mover: o clipe arrastado (e, numa escolha de vários, os outros) anda junto com o ponteiro.
   const moved = drag?.kind === 'move' ? drag : null;
+  /** Onde o clipe arrastado (ou a ponta esticada) travou: a agulha acende; outra borda ganha a linha guia. */
+  const snapped = (drag?.kind === 'move' || drag?.kind === 'trimL' || drag?.kind === 'trimR') && drag.moved ? drag.stuck : undefined;
   const movingGroup = moved?.group;
   const moving = useMemo(() => new Set(movingGroup ?? []), [movingGroup]);
   // Onde o arrastado vai cair: a linha de cada vídeo (a pedida pelo ponteiro; ocupada, por cima ou por baixo do outro),
@@ -1400,16 +1427,17 @@ export function Timeline() {
             )}
             <div ref={pointer.guide} className="tl-guide" data-testid="timeline-hover-guide" aria-hidden="true" hidden />
             <div ref={pointer.marquee} className="tl-marquee" data-testid="timeline-marquee" aria-hidden="true" hidden />
-            {/* O clipe arrastado travou na ponta de outro (ou no zero): a linha guia mostra onde. Na agulha, ela acende. */}
-            {drag?.kind === 'move' && drag.moved && drag.stuck && !drag.stuck.needle && (
-              <div key={drag.stuck.at} className="tl-snap" style={{ left: drag.stuck.at * pps }} data-testid="snap-line" aria-hidden="true" />
+            {/* O clipe arrastado (ou a ponta esticada) travou na ponta de outro (ou no zero): a linha guia mostra onde. Na
+                agulha, ela acende. */}
+            {snapped && !snapped.needle && (
+              <div key={snapped.at} className="tl-snap" style={{ left: snapped.at * pps }} data-testid="snap-line" aria-hidden="true" />
             )}
             <Playhead
               pps={pps}
               scrollRef={scrollRef}
               follow={!drag}
               grabbed={drag?.kind === 'scrub' && drag.moved}
-              stuck={drag?.kind === 'move' && drag.moved && !!drag.stuck?.needle}
+              stuck={!!snapped?.needle || (drag?.kind === 'scrub' && drag.moved && needleLock)}
             />
           </div>
         </div>
