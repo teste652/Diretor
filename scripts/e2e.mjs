@@ -9109,6 +9109,40 @@ dropIfOk(pedacos, pedOk);
     JSON.stringify({ frame, seeked, afterDelete, noClip: noClip.map((t) => t.n), back: back.map((t) => t.n) }),
   );
 
+  // Com um rascunho da IA que corta aberto, a linha do tempo mostra os tempos do rascunho: a setinha marcada (M) aparece
+  // na agulha, e não no tempo de antes do corte (o Bruno marcava e não via a etiqueta). Aceitar leva a etiqueta junto.
+  const auto = await ev(() => window.__diretor.session.settings.autoApply);
+  const drafted = await ev(() => {
+    const d = window.__diretor;
+    d.session.updateSettings({ autoApply: false });
+    const r = d.session.propose({ baseRevision: d.session.project.revision, title: 'Corte', steps: [{ label: 'Corte', ops: [{ op: 'removeRanges', ranges: [[0.2, 1.2]] }] }] });
+    d.session.setSelection({ clipIds: [] });
+    d.playback.seek(2);
+    document.activeElement?.blur();
+    return r.ok ? d.session.draftInfo.ripple : r.message;
+  });
+  const beforeDraftTags = (await tagsNow()).map((t) => t.id);
+  await page.keyboard.press('m');
+  const inDraft = (await tagsNow()).find((t) => !beforeDraftTags.includes(t.id));
+  const draftPin = inDraft
+    ? await ev((id) => {
+        const r = document.querySelector('.timeline .ruler').getBoundingClientRect();
+        const tick = [...document.querySelectorAll('.timeline .ruler .tick')].find((t) => /^0:0[1-9]$/.test(t.textContent));
+        const pps = tick.offsetLeft / Number(tick.textContent.slice(-1));
+        const b = document.querySelector(`[data-tag="${id}"]`)?.getBoundingClientRect();
+        return b ? Math.round((b.x + b.width / 2 - r.x - 2 * pps) * 10) / 10 : null;
+      }, inDraft.id)
+    : null;
+  await shot('etiquetas-3-no-rascunho');
+  const accepted = await ev(() => window.__diretor.session.acceptStep());
+  const afterAccept = (await tagsNow()).find((t) => t.id === inDraft?.id);
+  check(
+    'etiquetas: no rascunho que corta, M põe a setinha na agulha (gravada no quadro de antes do corte) e aceitar o rascunho a leva junto',
+    drafted === true && !!inDraft && Math.abs(inDraft.at - 3) < 0.04 && draftPin !== null && Math.abs(draftPin) < 1.5 && accepted && Math.abs(afterAccept?.at - 2) < 0.04,
+    JSON.stringify({ drafted, inDraft, draftPin, accepted, afterAccept }),
+  );
+  await ev((a) => window.__diretor.session.updateSettings({ autoApply: a }), auto);
+
   // Volta o projeto de antes (o último teste exporta ele).
   await ev(({ project, path }) => {
     window.__diretor.session.load(project, path);
