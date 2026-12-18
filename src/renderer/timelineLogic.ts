@@ -410,27 +410,50 @@ export function magnetMove(start: number, duration: number, dt: number, edges: r
   return { dt: Math.round(best.dt * 1000) / 1000, at: best.at };
 }
 
-/** As bordas que o ímã usa para um clipe (ou um grupo andando junto): as dos outros clipes, a agulha e o zero. */
-export function magnetEdges(p: { clips: readonly { id: string; start: number; duration: number }[] }, moving: string | ReadonlySet<string>, playhead: number): number[] {
-  const out = [0, playhead];
-  const skip = typeof moving === 'string' ? (id: string) => id === moving : (id: string) => moving.has(id);
-  for (const c of p.clips) if (!skip(c.id)) out.push(c.start, c.start + c.duration);
-  return out;
+type MagnetClip = { id: string; start: number; duration: number; trackId?: string };
+
+/**
+ * As bordas que o ímã usa para um clipe (ou um grupo andando junto). `near` (ímã forte): a agulha e as pontas dos
+ * clipes da mesma faixa, onde ele encosta certinho; `far` (ímã leve): o zero e as pontas dos clipes das outras faixas.
+ */
+export function magnetEdges(p: { clips: readonly MagnetClip[] }, moving: ReadonlySet<string>, playhead: number): { near: number[]; far: number[] } {
+  const tracks = new Set(p.clips.filter((c) => moving.has(c.id)).map((c) => c.trackId));
+  const near = [playhead];
+  const far = [0];
+  for (const c of p.clips) if (!moving.has(c.id)) (tracks.has(c.trackId) ? near : far).push(c.start, c.start + c.duration);
+  return { near, far };
+}
+
+/** Ímã forte ao mover um clipe (px): na agulha e na ponta de outro clipe da mesma faixa ele dá uma travadinha. */
+export const MAGNET_STRONG_PX = 12;
+/** Ímã leve (px): o zero e as pontas dos clipes das outras faixas. */
+export const MAGNET_PX = 8;
+
+/** Onde o mover encaixou: o deslocamento final, a borda (para a linha guia; null, solto) e se foi na agulha. */
+export interface MagnetHit {
+  dt: number;
+  at: number | null;
+  needle: boolean;
 }
 
 /**
  * Mover vários clipes juntos (Ctrl+A, ou a caixa de seleção, e arrastar um deles): o deslocamento que vale para o
  * grupo inteiro. O ímã olha as pontas do grupo (o começo do primeiro e o fim do último), e o grupo para no 0 s sem
  * mudar a distância entre os clipes. Com um clipe só, é o mover de sempre.
+ *
+ * A agulha e as pontas dos clipes da mesma faixa puxam de mais longe (`strongTol`) que o zero e as outras faixas
+ * (`tol`): chegando perto, o clipe trava ali enquanto o ponteiro anda até `strongTol` do outro lado, e aí passa. A
+ * borda mais perto ganha; empate, o ímã forte (e, nele, a agulha, que acende).
  */
-export function groupMoveDelta(
-  p: { clips: readonly { id: string; start: number; duration: number }[] },
+export function groupMagnet(
+  p: { clips: readonly MagnetClip[] },
   ids: ReadonlySet<string>,
   dt: number,
   playhead: number,
   tol: number,
   free: boolean,
-): number {
+  strongTol = tol,
+): MagnetHit {
   let start = Infinity;
   let end = -Infinity;
   for (const c of p.clips) {
@@ -438,9 +461,17 @@ export function groupMoveDelta(
     start = Math.min(start, c.start);
     end = Math.max(end, c.start + c.duration);
   }
-  if (!Number.isFinite(start)) return dt;
-  const d = free ? dt : magnetMove(start, end - start, dt, magnetEdges(p, ids, playhead), tol).dt;
-  return Math.max(-start, d);
+  const loose = { dt, at: null, needle: false };
+  if (!Number.isFinite(start)) return loose;
+  if (free) return { ...loose, dt: Math.max(-start, dt) };
+  const { near, far } = magnetEdges(p, ids, playhead);
+  // A agulha primeiro na lista do forte: empatada com a ponta de um clipe, é ela que ganha.
+  const strong = magnetMove(start, end - start, dt, near, strongTol);
+  const light = magnetMove(start, end - start, dt, far, tol);
+  const useStrong = strong.at !== null && (light.at === null || Math.abs(strong.dt - dt) <= Math.abs(light.dt - dt) + 1e-9);
+  const hit = useStrong ? strong : light;
+  if (hit.at === null || start + hit.dt < -1e-9) return { ...loose, dt: Math.max(-start, dt) };
+  return { dt: hit.dt, at: hit.at, needle: useStrong && Math.abs(hit.at - playhead) < 1e-6 };
 }
 
 /** As operações de mover o grupo: cada clipe anda o mesmo tanto (um passo só no Ctrl+Z). */

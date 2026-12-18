@@ -42,3 +42,33 @@
   margin-left: -1.5px;
   box-shadow: 0 0 10px #a3bcffb0;
 }
+
+/* Arrastando um clipe: ele travou na agulha (ela acende e dá uma piscada) ou na ponta de outro clipe (linha guia). */
+.timeline .playhead.stuck {
+  width: 3px;
+  margin-left: -1.5px;
+  background: #fff;
+  box-shadow: 0 0 12px #ffffffc0, 0 0 4px #a3bcff;
+  animation: tl-stuck 220ms ease-out;
+}
+
+.tl-snap {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  margin-left: -1px;
+  border-left: 2px solid #ffd76a;
+  box-shadow: 0 0 8px #ffd76a90;
+  pointer-events: none;
+  z-index: 5;
+  animation: tl-stuck 220ms ease-out;
+}
+
+@keyframes tl-stuck {
+  from { box-shadow: 0 0 22px #fff, 0 0 8px #fff; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timeline .playhead.stuck,
+  .tl-snap { animation: none; }
+}
