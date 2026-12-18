@@ -3,7 +3,6 @@
 
 import { useSyncExternalStore } from 'react';
 import { type TagColor, type TimelineTag } from '../core/model';
-import { mapPlayhead } from '../core/pieces';
 import { tagLabel, tagTime } from '../core/tags';
 import { snapToFrame } from '../core/time';
 import { playback, session, setCompare } from './store';
@@ -47,14 +46,6 @@ session.subscribe(() => {
 
 export const findTag = (id: string): TimelineTag | undefined => session.view.tags?.find((t) => t.id === id);
 
-/**
- * Um tempo da tela no projeto gravado: com um rascunho da IA que corta aberto, a linha do tempo mostra os tempos do
- * rascunho, e a etiqueta é gravada no projeto.
- */
-export function toProjectTime(t: number): number {
-  return session.draftInfo.ripple ? mapPlayhead(session.view, session.project, t) : t;
-}
-
 /** Escolhe a etiqueta (solta os clipes escolhidos). */
 export function selectTag(id: string | null): void {
   if (id && session.selection.clipIds.length) session.setSelection({ clipIds: [] });
@@ -87,21 +78,30 @@ export function markWithTag(on?: { clipId: string; time: number }): void {
   const clip = on ? view.clips.find((c) => c.id === on.clipId) : session.selection.clipIds.map(inClip).find((c) => !!c);
   if (clip && !session.project.clips.some((c) => c.id === clip.id))
     return showToast('Este clipe ainda é rascunho da IA: aceite o rascunho antes de pôr etiqueta nele.');
-  const spec = clip ? { at: Math.min(clip.duration, Math.max(0, time - clip.start)), clipId: clip.id } : { at: Math.max(0, toProjectTime(time)) };
   // No mesmo quadro (e no mesmo lugar: régua ou o mesmo clipe), não põe outra: escolhe a que já está.
-  const same = view.tags?.find((t) => t.clipId === spec.clipId && Math.abs((tagTime(view, t) ?? -1) - time) < half);
+  const same = view.tags?.find((t) => t.clipId === clip?.id && Math.abs((tagTime(view, t) ?? -1) - time) < half);
   if (same) {
     selectTag(same.id);
     return showToast(`A ${tagLabel(same).toLowerCase()} já está neste quadro.`);
   }
-  addTag(spec);
+  // Com um rascunho aberto, a etiqueta é gravada no projeto no quadro que vai parar aqui na tela.
+  const at = clip ? session.clipTagAt(clip.id, Math.min(clip.duration, Math.max(0, time - clip.start))) : null;
+  if (clip && at === null) return showToast('Este pedaço do clipe ainda é rascunho da IA: aceite o rascunho antes de pôr etiqueta nele.');
+  addTag(clip ? { at: at!, clipId: clip.id } : { at: Math.max(0, session.toProjectTime(time)) });
 }
 
 /** Muda o nome, a cor ou o quadro de uma etiqueta (`at` da régua em tempo da tela; o de clipe, dentro do clipe). */
 export function updateTag(id: string, set: { name?: string; color?: TagColor; at?: number }): boolean {
   const out = { ...set };
   const tag = findTag(id);
-  if (out.at !== undefined && tag && !tag.clipId) out.at = Math.max(0, toProjectTime(out.at));
+  if (out.at !== undefined && tag) {
+    const at = tag.clipId ? session.clipTagAt(tag.clipId, out.at) : Math.max(0, session.toProjectTime(out.at));
+    if (at === null) {
+      showToast('Este pedaço do clipe ainda é rascunho da IA: aceite o rascunho antes de levar a etiqueta para lá.');
+      return false;
+    }
+    out.at = at;
+  }
   const label = set.at !== undefined ? 'Mover a etiqueta' : set.color !== undefined ? 'Cor da etiqueta' : 'Nome da etiqueta';
   return run([{ op: 'updateTag', tagId: id, set: out }], label);
 }

@@ -236,3 +236,18 @@ export function mapPlayhead(from: Project, to: Project, t: number): number {
   }
   return best ? best.image : limited();
 }
+
+/**
+ * Onde fica em `to` o instante `t` de `from` para uma etiqueta da régua (a linha do tempo inteira): no mesmo quadro do
+ * vídeo sob ela (mapPlayhead; num trecho cortado, no corte). Sem vídeo nesse instante (um buraco, só texto, depois do
+ * fim), anda junto com o último vídeo antes dele, como o resto da linha do tempo num corte.
+ */
+export function mapTagTime(from: Project, to: Project, t: number): number {
+  if (from.clips.some((c) => isVideo(c) && isActiveAt(c, t))) return round(mapPlayhead(from, to, t));
+  const end = (c: VideoClip) => c.start + c.duration;
+  const before = from.clips.filter((c): c is VideoClip => isVideo(c) && end(c) <= t + EPS).sort((a, b) => end(b) - end(a))[0];
+  if (!before) return t;
+  // O último quadro dele (um quadro antes do fim, para estar dentro do clipe).
+  const last = Math.max(before.start, end(before) - 1 / from.settings.fps);
+  return round(Math.max(0, t + mapPlayhead(from, to, last) - last));
+}

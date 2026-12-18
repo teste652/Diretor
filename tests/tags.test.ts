@@ -1,7 +1,7 @@
 // Etiquetas: setinhas num quadro (na régua ou presas num clipe), com número, cor e nome, para citar nos pedidos à IA.
 import { describe, expect, it } from 'vitest';
 import { parseProject } from '../src/core/model';
-import { applyOps } from '../src/core/operations';
+import { type Op, applyOps } from '../src/core/operations';
 import { EditorSession } from '../src/core/session';
 import { buildContext } from '../src/core/api';
 import { citedTags, nextTagNumber, tagNotes, tagTime, tagsByClip, withTagNotes } from '../src/core/tags';
@@ -188,6 +188,72 @@ describe('etiquetas e a IA', () => {
     const r = s.propose({ baseRevision: rev, title: 'Zoom', steps: [{ label: 'Zoom', ops: [{ op: 'setProperty', clipId: 't1', prop: 'scale', value: 1.2 }] }] });
     expect(r.ok).toBe(true);
     expect(s.project.tags).toHaveLength(1);
+  });
+});
+
+describe('etiquetas com um rascunho da IA aberto', () => {
+  /** v1 [0, 6) e v2 [6, 9); o rascunho corta [1, 3): o que estava em 5 aparece em 3 na tela. */
+  const cutting = (before: Op[] = []) => {
+    const s = new EditorSession(base());
+    s.updateSettings({ autoApply: false });
+    if (before.length) s.dispatch(before);
+    const r = s.propose({ baseRevision: s.project.revision, title: 'Corte', steps: [{ label: 'Corte', ops: [{ op: 'removeRanges', ranges: [[1, 3]] }] }] });
+    if (!r.ok) throw new Error(r.message);
+    expect(s.draftInfo.ripple).toBe(true);
+    return s;
+  };
+  const shown = (s: EditorSession) => (s.view.tags ?? []).map((t) => [t.n, tagTime(s.view, t)]);
+
+  it('a etiqueta marcada no rascunho que corta aparece onde a agulha estava (e fica no mesmo quadro do vídeo)', () => {
+    const s = cutting();
+    // A agulha em 3 na tela é o quadro de 5 s do vídeo gravado.
+    expect(s.toProjectTime(3)).toBe(5);
+    expect(s.dispatch([{ op: 'addTag', tag: { at: s.toProjectTime(3) } }]).ok).toBe(true);
+    expect(s.openProposal?.status).toBe('active');
+    expect(shown(s)).toEqual([[1, 3]]);
+    // Aceitar o rascunho leva a etiqueta junto com o corte: continua no mesmo quadro.
+    expect(s.acceptStep()).toBe(true);
+    expect(s.project.tags!.map((t) => t.at)).toEqual([3]);
+  });
+
+  it('as etiquetas de antes do rascunho também andam com o corte; tirar ou mover uma não quebra o rascunho', () => {
+    const s = cutting([
+      { op: 'addTag', tag: { at: 8 } },
+      { op: 'addTag', tag: { at: 7.5 } },
+    ]);
+    expect(shown(s)).toEqual([
+      [1, 6],
+      [2, 5.5],
+    ]);
+    const [a, b] = s.project.tags!;
+    expect(s.dispatch([{ op: 'removeTag', tagId: a.id }]).ok).toBe(true);
+    expect(s.dispatch([{ op: 'updateTag', tagId: b.id, set: { at: s.toProjectTime(4) } }]).ok).toBe(true);
+    // O rascunho continua na tela (com o corte) e a etiqueta movida fica onde foi solta.
+    expect(s.view.clips.length).toBeGreaterThan(s.project.clips.length);
+    expect(shown(s)).toEqual([[2, 4]]);
+    expect(s.acceptStep()).toBe(true);
+    expect(s.openProposal).toBeUndefined();
+    expect(s.project.tags!.map((t) => [t.n, t.at])).toEqual([[2, 4]]);
+  });
+
+  it('a etiqueta num buraco sem vídeo anda junto com o último vídeo antes dela', () => {
+    const s = cutting([{ op: 'addTag', tag: { at: 9.5 } }]);
+    expect(shown(s)).toEqual([[1, 7.5]]);
+  });
+
+  it('presa num clipe que o rascunho apara no começo: fica no quadro que a pessoa vê', () => {
+    const s = new EditorSession(base());
+    s.updateSettings({ autoApply: false });
+    const r = s.propose({ baseRevision: s.project.revision, title: 'Apara', steps: [{ label: 'Apara', ops: [{ op: 'trimClip', clipId: 'v2', edge: 'start', delta: 1 }] }] });
+    if (!r.ok) throw new Error(r.message);
+    const v2 = s.view.clips.find((c) => c.id === 'v2')!;
+    // Na tela, 0,5 s dentro do v2 aparado é 1,5 s dentro do v2 gravado.
+    const at = s.clipTagAt('v2', 0.5);
+    expect(at).toBe(1.5);
+    expect(s.dispatch([{ op: 'addTag', tag: { at: at!, clipId: 'v2' } }]).ok).toBe(true);
+    expect(shown(s)).toEqual([[1, v2.start + 0.5]]);
+    // Sem rascunho, é o mesmo instante.
+    expect(new EditorSession(base()).clipTagAt('v2', 0.5)).toBe(0.5);
   });
 });
 
