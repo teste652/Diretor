@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Pular de um keyframe para outro.** Ao lado de cada ◆ agora tem as setinhas **◀ ▶**: elas levam a agulha ao keyframe anterior ou ao próximo **só daquela propriedade** (ex.: o keyframe do começo e o do fim do Tamanho), e o ◆ acende quando a agulha está em cima dele, pronto para mudar o valor ali.
+  - **Vale para tudo que tem ◆:** Tamanho, Posição X/Y, Giro e Opacidade (de vídeo, texto, legenda, imagem e forma), Volume (Propriedades e tela Áudio), Força do efeito, os números da máscara e as propriedades da tela Motion 3D.
+  - **Teclas [ e ]:** pulam entre todos os keyframes do clipe escolhido, de qualquer propriedade (sem nada escolhido, de todos os clipes). Também nas telas Cor e Motion 3D.
+  - Sem keyframes, as setinhas ficam escondidas; o keyframe no fim exato do clipe para um tico antes, para a prévia ainda mostrar o clipe.
 - **Apagar depois/antes da agulha agora apaga de verdade, mesmo com o vídeo cortado em pedaços.** Antes, com o vídeo já cortado (pelo **Cortar**, **Ctrl+B** ou pela IA), o **Apagar depois** só apagava até o próximo corte e o resto do vídeo vinha para a agulha (parecia que só tinha cortado); com a agulha bem em cima de um corte, ele não apagava nada e o item do botão direito ficava apagado. Agora:
   - **Apagar depois** (botão, botão direito, **Ctrl+P** ou **W**) apaga da agulha até o fim do vídeo, com todos os pedaços dele (o quadro congelado e os pedaços acelerados também). **Apagar antes** (**Ctrl+Q** ou **Q**) apaga do começo do vídeo até a agulha.
   - **Agulha em cima de um corte:** apaga o pedaço inteiro daquele lado (e, na emenda com outro vídeo, o vídeo inteiro daquele lado).

@@ -79,6 +79,11 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
         label: 'Pular de corte',
         tip: 'Vai para o corte anterior (↑) ou o seguinte (↓).',
       },
+      {
+        keys: ['[', ']'],
+        label: 'Pular de keyframe',
+        tip: 'Vai para o keyframe anterior ([) ou o próximo (]) do clipe escolhido, de qualquer propriedade (sem nada escolhido, de todos os clipes). As setinhas ◀ ▶ ao lado de cada ◆ pulam só os daquela propriedade.',
+      },
       { keys: ['Home', 'End'], label: 'Começo / fim' },
     ],
   },
