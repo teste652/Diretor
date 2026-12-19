@@ -64,6 +64,7 @@ export function stepFocus(ops: Op[], project: Project, fallback?: Project): Step
         if (num(o.at)) add(o.at, o.at + (num(o.duration) ? o.duration : 0));
         break;
       case 'cameraPass':
+      case 'addShine':
         if (num(o.at)) add(o.at, o.at + (num(o.duration) ? o.duration : 0));
         break;
       default:

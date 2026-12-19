@@ -7,10 +7,14 @@
 // da câmera (REC, contador, data, bateria) com a letra de matriz de pontos das câmeras antigas. O desenho na placa de
 // vídeo fica em src/renderer/effectShader.ts. Os sorteios dependem só do quadro e da semente do efeito: a prévia e o
 // MP4 saem iguais, quadro a quadro.
+//
+// O Brilho de metal (tipo "shine") é diferente: não é um shader, é uma faixa de luz que passa na área escolhida (a
+// camada toda ou só uma cor dela), pintada nos pixels do quadro pelo mesmo código em todo lugar (src/core/shine.ts).
 
 import { cleanSpan } from './clipFx';
+import { mergeShine, normalizeShine, resolveShine, type ShineLook, type ShineSettings, shineAt } from './shine';
 
-export type EffectType = 'vhs' | 'retro' | 'glitch' | 'hacker' | 'film' | 'camera';
+export type EffectType = 'vhs' | 'retro' | 'glitch' | 'hacker' | 'film' | 'camera' | 'shine';
 
 /** Letreiros da câmera: gravando (visor da filmadora), fita tocando (videocassete) ou câmera de segurança. */
 export type CameraMode = 'rec' | 'play' | 'cctv';
@@ -37,6 +41,8 @@ export interface EffectSpec {
   seed: number;
   /** Letreiros da câmera (só no tipo câmera). */
   camera?: CameraFields;
+  /** Brilho (só no tipo brilho): o que muda da receita do modelo (área, ângulo, largura, risco...). */
+  shine?: ShineSettings;
 }
 
 /** Os números de um efeito (a receita). Cada tipo usa os seus; os que faltam valem o "limpo" do tipo. */
@@ -60,6 +66,7 @@ export const EFFECT_TYPES: { id: EffectType; label: string }[] = [
   { id: 'hacker', label: 'Hacker' },
   { id: 'film', label: 'Filme antigo' },
   { id: 'camera', label: 'Câmera' },
+  { id: 'shine', label: 'Brilho' },
 ];
 
 /**
@@ -154,6 +161,8 @@ const CLEAN: Record<EffectType, EffectParams> = {
     jump: 0,
   },
   camera: {},
+  // O brilho não passa pelo shader: a receita são os números dele (src/core/shine.ts).
+  shine: {},
 };
 /** O limpo de cada tipo (para os testes). */
 export const EFFECT_CLEAN: Readonly<typeof CLEAN> = CLEAN;
@@ -294,6 +303,28 @@ export const EFFECT_PRESETS: EffectPreset[] = [
     params: {},
     camera: { mode: 'cctv', base: { preset: 'cctv', amount: 1 } },
   },
+  // ---------- Brilho (src/core/shine.ts) ----------
+  {
+    id: 'brilho-metal',
+    type: 'shine',
+    label: 'Brilho de metal',
+    hint: 'Uma faixa de luz passa na diagonal, como o sol num metal polido, com um risco fino atrás; os detalhes escuros ficam em relevo.',
+    params: { angle: 28, width: 80, halo: 30, haloWidth: 350, streak: 85, streakGap: 95, streakWidth: 20, texture: 100, relief: 55 },
+  },
+  {
+    id: 'brilho-vidro',
+    type: 'shine',
+    label: 'Brilho de vidro',
+    hint: 'Um reflexo largo e macio passa na diagonal, como luz num vidro ou num plástico brilhante.',
+    params: { angle: 35, width: 170, halo: 22, haloWidth: 500, streak: 0, texture: 0, relief: 0 },
+  },
+  {
+    id: 'brilho-fino',
+    type: 'shine',
+    label: 'Reflexo fino',
+    hint: 'Um reflexo fino e forte, com um segundo risco colado: bom em letras e logos pequenas.',
+    params: { angle: 22, width: 34, halo: 15, haloWidth: 160, streak: 70, streakGap: 46, streakWidth: 10, texture: 45, relief: 25 },
+  },
 ];
 
 /** Receitas que só servem de base para a câmera (não aparecem na galeria). */
@@ -381,7 +412,7 @@ export interface FilmHair {
 
 /** Tudo o que o desenho de um quadro precisa: números já com a força aplicada e os sorteios do quadro. */
 export interface EffectFrame {
-  type: Exclude<EffectType, 'camera'>;
+  type: Exclude<EffectType, 'camera' | 'shine'>;
   /** Força (0 a 1). */
   amount: number;
   params: EffectParams;
@@ -401,7 +432,7 @@ export interface EffectFrame {
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 /** A receita com a força aplicada: cada número sai do "limpo" do tipo e vai até o da receita. */
-export function paramsAt(type: Exclude<EffectType, 'camera'>, recipe: EffectParams, amount: number): EffectParams {
+export function paramsAt(type: Exclude<EffectType, 'camera' | 'shine'>, recipe: EffectParams, amount: number): EffectParams {
   const clean = CLEAN[type];
   const out: EffectParams = { ...clean };
   const a = clamp01(amount);
@@ -419,7 +450,7 @@ export function paramsAt(type: Exclude<EffectType, 'camera'>, recipe: EffectPara
  */
 export function effectFrame(presetId: string, amount: number, frame: number, fps: number, seed: number): EffectFrame | null {
   const pr = effectPreset(presetId);
-  if (!pr || pr.type === 'camera') return null;
+  if (!pr || pr.type === 'camera' || pr.type === 'shine') return null;
   const type = pr.type;
   const params = paramsAt(type, pr.params, amount);
   const time = frame / fps;
@@ -849,8 +880,10 @@ export function normalizeEffect(e: unknown): EffectSpec | null {
   const o = e as Record<string, unknown>;
   if (!isEffectPreset(o.preset)) return null;
   const seed = typeof o.seed === 'number' && Number.isFinite(o.seed) ? Math.abs(Math.round(o.seed)) % 1_000_000 : 1;
-  const camera = effectPreset(o.preset)!.type === 'camera' ? normalizeCamera(o.camera) : undefined;
-  return { preset: o.preset, seed, ...(camera ? { camera } : {}) };
+  const type = effectPreset(o.preset)!.type;
+  const camera = type === 'camera' ? normalizeCamera(o.camera) : undefined;
+  const shine = type === 'shine' ? normalizeShine(o.shine) : undefined;
+  return { preset: o.preset, seed, ...(camera ? { camera } : {}), ...(shine ? { shine } : {}) };
 }
 
 /**
@@ -879,15 +912,29 @@ export function normalizeClipVideoFx(raw: unknown, duration: number): ClipVideoF
 export interface EffectLook {
   frame: EffectFrame | null;
   osd: { items: OsdItem[]; shapes: OsdShape[]; mode: CameraMode } | null;
+  /** Brilho de metal: a faixa de luz deste quadro (src/core/shine.ts). */
+  shine?: ShineLook;
+}
+
+/** O brilho do efeito, com a receita do modelo e o que foi mudado (null: o efeito não é um brilho). */
+export function shineOf(spec: EffectSpec) {
+  const pr = effectPreset(spec.preset);
+  return pr?.type === 'shine' ? resolveShine(pr.params, spec.shine) : null;
 }
 
 /**
  * O efeito `spec` com a força `amount` (0 a 1), `local` segundos depois do começo dele, num vídeo de `fps` quadros por
- * segundo. null: força zero (nada muda).
+ * segundo. `span`: quanto dura o trecho do efeito (s; o brilho atravessa a área nesse tempo). null: força zero (nada
+ * muda) ou um brilho fora da hora de passar.
  */
-export function effectLook(spec: EffectSpec, amount: number, local: number, fps: number): EffectLook | null {
+export function effectLook(spec: EffectSpec, amount: number, local: number, fps: number, span?: number): EffectLook | null {
   const a = clamp01(amount);
   if (a < 0.005) return null;
+  const sh = shineOf(spec);
+  if (sh) {
+    const look = shineAt(sh, a, local, span ?? EFFECT_DEFAULT_DURATION);
+    return look ? { frame: null, osd: null, shine: look } : null;
+  }
   const frame = Math.max(0, Math.floor(local * fps + 1e-6));
   const cam = cameraOf(spec);
   const base = cam ? cameraBase(spec.preset, a) : null;
@@ -918,6 +965,8 @@ export type AddEffectSpec = {
   /** Câmera: data (AAAA-MM-DD), hora no começo (HH:MM), número da câmera e mostrar a data. */
   camera?: CameraFields;
   seed?: number;
+  /** Brilho: área (a cor escolhida no quadro), ângulo, largura, risco... (src/core/shine.ts). */
+  shine?: ShineSettings;
 };
 
 /** Semente que sai do id do bloco (o mesmo efeito, o mesmo desenho, ao refazer). */
@@ -937,9 +986,25 @@ export function nowHm(d = new Date()): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/**
+ * O brilho de um efeito depois de uma mudança para o modelo `preset` (`prev`: o efeito de agora). Mesmo modelo: a
+ * mudança entra por cima do que já foi mexido. Outro modelo de brilho: ficam só a área e a cor escolhida (o "onde"), os
+ * números passam a ser os do modelo novo. undefined: o modelo não é de brilho, ou nada mudou do modelo.
+ */
+export function nextShine(prev: EffectSpec | undefined, preset: string, patch: Record<string, unknown> | null | undefined): ShineSettings | undefined {
+  if (effectPreset(preset)?.type !== 'shine') return undefined;
+  let base: ShineSettings | undefined;
+  if (prev?.shine) {
+    if (prev.preset === preset) base = prev.shine;
+    else if (effectPreset(prev.preset)?.type === 'shine') base = { ...(prev.shine.area ? { area: prev.shine.area } : {}), ...(prev.shine.key ? { key: prev.shine.key } : {}) };
+  }
+  return mergeShine(base, patch);
+}
+
 /** Os campos do bloco de efeito (sem o id e os tempos). A câmera ganha a data e a hora de agora, se faltarem. */
-export function effectSpecFor(preset: string, id: string, camera?: CameraFields, seed?: number): EffectSpec {
+export function effectSpecFor(preset: string, id: string, camera?: CameraFields, seed?: number, shine?: ShineSettings): EffectSpec {
   const pr = effectPreset(preset)!;
   const cam = pr.type === 'camera' ? { date: todayIso(), time: nowHm(), ...(normalizeCamera(camera) ?? {}) } : undefined;
-  return { preset, seed: seed ?? seedOf(id), ...(cam ? { camera: cam } : {}) };
+  const sh = pr.type === 'shine' ? normalizeShine(shine) : undefined;
+  return { preset, seed: seed ?? seedOf(id), ...(cam ? { camera: cam } : {}), ...(sh ? { shine: sh } : {}) };
 }

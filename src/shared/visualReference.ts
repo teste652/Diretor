@@ -67,6 +67,18 @@ export const referenceVideoInput = z.object({
   times: z.array(time).min(1).max(4).optional(),
 });
 
+export const colorKeyInput = z.object({
+  clipId: z.string().min(1).optional().describe('O vídeo, imagem ou forma com o brilho (ou o bloco do brilho na faixa Efeitos). Sem: o brilho que aparece no instante.'),
+  time: time.describe('O instante, em segundos da linha do tempo.'),
+  key: z.record(z.unknown()).optional().describe('Uma escolha por cor para testar sem mudar nada (colors, tolerance, hue, sat, val, smooth, minArea, fillHoles, grow, feather). Sem: a do brilho.'),
+  pick: z.array(z.object({ x: z.number().min(0).max(100), y: z.number().min(0).max(100) })).max(12).optional().describe('Pontos (% do quadro, 0,0 = canto de cima à esquerda) para ler a cor de verdade (o conta-gotas).'),
+  of: z
+    .enum(['shine', 'clip'])
+    .optional()
+    .describe('Qual escolha ver: "shine" = a do brilho; "clip" = o Selecionar por cor do vídeo/imagem (colorKey). Sem: a do brilho, se o clipe tiver um.'),
+});
+export type ColorKeyInput = z.infer<typeof colorKeyInput>;
+
 export type VisualReferenceFrame = z.infer<typeof visualReferenceInput>['frames'][number];
 export type VisualPreviewInput = z.infer<typeof visualPreviewInput>;
 export type ReferenceVideoInput = z.infer<typeof referenceVideoInput>;
@@ -86,11 +98,11 @@ export interface ReferenceVideoSheet extends VisualSheet {
 }
 
 const visualOperations = new Set([
-  'addBackground', 'addEffect', 'addTemplate', 'cameraPass', 'animate', 'followTrack', 'retimeGroup', 'setCanvas', 'setClipColor', 'setFormat',
+  'addBackground', 'addEffect', 'addShine', 'addTemplate', 'cameraPass', 'animate', 'followTrack', 'retimeGroup', 'setCanvas', 'setClipColor', 'setFormat',
   'setColor', 'setMask', 'setMatte', 'setTransition', 'styleCaptions', 'textEffect',
 ]);
 const visualClipChanges = new Set([
-  'anchor', 'behind', 'counter', 'effect', 'emoji', 'emphasis', 'mask', 'matte', 'parentId', 'preset', 'shape', 'solid', 'style', 'text', 'textFx', 'threeD',
+  'anchor', 'behind', 'counter', 'effect', 'emoji', 'emphasis', 'mask', 'matte', 'parentId', 'preset', 'shape', 'solid', 'style', 'text', 'textFx', 'threeD', 'videoFx', 'blend', 'colorKey',
 ]);
 
 /** Distingue criação e composição visual de operações como corte, áudio ou exclusão. */

@@ -43,7 +43,7 @@ function fakeCtx() {
 
 describe('efeitos de vídeo (addEffect)', () => {
   it('cada modelo entra na faixa Efeitos, com nome, semente do id e até o fim do vídeo', () => {
-    expect(EFFECT_TYPES.map((t) => t.id)).toEqual(['vhs', 'retro', 'glitch', 'hacker', 'film', 'camera']);
+    expect(EFFECT_TYPES.map((t) => t.id)).toEqual(['vhs', 'retro', 'glitch', 'hacker', 'film', 'camera', 'shine']);
     for (const t of EFFECT_TYPES) expect(EFFECT_PRESETS.filter((e) => e.type === t.id).length).toBe(3);
     for (const e of EFFECT_PRESETS) {
       const p = run(base(), [{ op: 'addEffect', effect: e.id, id: 'fx1' }]);
@@ -207,7 +207,7 @@ describe('efeito na composição do quadro', () => {
 describe('quadro a quadro', () => {
   it('força 0 é a imagem limpa; força 1 é o modelo', () => {
     for (const e of EFFECT_PRESETS) {
-      if (e.type === 'camera') continue;
+      if (e.type === 'camera' || e.type === 'shine') continue;
       const clean = paramsAt(e.type, e.params, 0);
       for (const [k, v] of Object.entries(EFFECT_CLEAN[e.type])) expect(clean[k]).toBe(['lines', 'blockSize', 'hue', 'grainSize', 'burst'].includes(k) ? (e.params[k] ?? v) : v);
       const full = paramsAt(e.type, e.params, 1);
@@ -217,7 +217,7 @@ describe('quadro a quadro', () => {
 
   it('o mesmo quadro desenha sempre igual; outra semente muda os sorteios', () => {
     for (const e of EFFECT_PRESETS) {
-      if (e.type === 'camera') continue;
+      if (e.type === 'camera' || e.type === 'shine') continue;
       expect(effectFrame(e.id, 1, 37, 30, 11)).toEqual(effectFrame(e.id, 1, 37, 30, 11));
     }
     const a = effectFrame('filme-pb', 1, 10, 30, 1)!.film!;

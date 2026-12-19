@@ -269,6 +269,7 @@ const usesTimelineTime = (ops: Op[]) =>
       (o?.op === 'addEffect' && o.at !== undefined) ||
       (o?.op === 'addSoundEffect' && o.at !== undefined) ||
       (o?.op === 'cameraPass' && o.at !== undefined) ||
+      (o?.op === 'addShine' && o.at !== undefined) ||
       (o?.op === 'addClip' && o.clip?.start !== undefined) ||
       (o?.op === 'updateClip' && o.set?.start !== undefined),
   );
