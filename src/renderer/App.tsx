@@ -153,8 +153,15 @@ export function App() {
   // Prévia leve: pede os proxies dos vídeos do projeto (e de cada vídeo que entrar).
   useEffect(() => initProxies(), []);
   useEffect(() => {
+    let lastProject = session.view;
+    let lastEdit = Date.now();
     const timer = window.setInterval(() => {
-      if (!playback.get().playing) renderCache.autoNext(session.view, playback.get().time);
+      const project = session.view;
+      if (project !== lastProject) {
+        lastProject = project;
+        lastEdit = Date.now();
+      }
+      if (!playback.get().playing && Date.now() - lastEdit >= 2000) renderCache.autoNext(project, playback.get().time);
     }, 1000);
     return () => window.clearInterval(timer);
   }, []);
