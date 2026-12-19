@@ -3749,20 +3749,19 @@ const chip0 = await page.textContent('[data-testid=render-chip]').catch(() => nu
 await shot('cache-1-pesado');
 await ev(() => window.__diretor.proxies.setEnabled(true));
 const withProxy = await page
-  .waitForFunction(() => window.__diretor.renderCache.ranges(window.__diretor.session.view).length === 0, null, { timeout: 60_000 })
+  .waitForFunction(() => window.__diretor.renderCache.ranges(window.__diretor.session.view).every((r) => !r.reasons.includes('2 vídeos ao mesmo tempo')), null, { timeout: 60_000 })
   .then(() => true)
   .catch(() => false);
 await ev(() => window.__diretor.proxies.setEnabled(false));
 check(
-  'trecho pesado: dois vídeos Full HD ao mesmo tempo, sem as cópias leves, ficam laranja com o botão Renderizar (com elas, não pesam)',
-  heavy0.length === 1 && heavy0[0].start === 1 && heavy0[0].end === 3 && heavy0[0].state === 'heavy' && heavy0[0].reasons.includes('2 vídeos ao mesmo tempo') && /Renderizar/.test(chip0 ?? '') && withProxy,
+  'trecho pesado: dois vídeos Full HD ao mesmo tempo são detectados e preparados automaticamente (com proxies, não pesam)',
+  heavy0.some((r) => r.start === 1 && r.end === 3 && r.reasons.includes('2 vídeos ao mesmo tempo')) && withProxy,
   JSON.stringify({ trechos: heavy0.map((r) => `${r.start}-${r.end} ${r.state} (${r.reasons.join(', ')})`), botao: chip0, comProxy: withProxy }),
 );
 
-// Renderizar: o trecho vira um MP4 leve (lado maior 960, com o som do trecho) na pasta dos proxies e fica verde.
+// A fila automática prepara o trecho como MP4 leve (lado maior 960, com o som do trecho).
 const cacheDir = join(out, 'perfil-electron', 'proxies');
 const tRender = Date.now();
-await page.click('[data-testid=render-chip]');
 const rendered = await page
   .waitForFunction(() => !!document.querySelector('[data-testid=cache-ready]'), null, { timeout: 120_000 })
   .then(() => true)
@@ -11390,3 +11389,4 @@ await app.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} verificações passaram.${skipped.length ? ` ${skipped.length} pulada(s) neste sistema: ${skipped.join('; ')}.` : ''}`);
 process.exit(failed.length ? 1 : 0);
+
