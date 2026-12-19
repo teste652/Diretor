@@ -97,6 +97,12 @@ export async function exportProject(
   const api = window.diretor;
   if (!api) return { ok: false, error: 'Exportação disponível apenas no aplicativo.' };
   if (project.clips.length === 0) return { ok: false, error: 'O projeto está vazio.' };
+  // O cache automático usa o mesmo exportador; uma exportação pedida pela pessoa tem prioridade.
+  if (current?.cache && !opts.cache) {
+    await cancelExport();
+    const deadline = Date.now() + 5_000;
+    while (current?.cache && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+  }
   if (current) return { ok: false, error: 'Já há uma exportação em andamento.' };
   const signal = opts.signal ?? { cancelled: false };
   const me = { jobId: null as number | null, scanId: null as number | null, signal, abort: new AbortController(), cache: !!opts.cache };
@@ -323,3 +329,4 @@ async function renderAndEncode(
     await videos.dispose();
   }
 }
+
