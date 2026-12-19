@@ -7,7 +7,7 @@
 import { type BrowserWindow, ipcMain } from 'electron';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { constants as osConstants, setPriority } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PeakBuilder, pcmDecodeArgs, WAVEFORM_VERSION } from '../core/waveform';
@@ -20,8 +20,23 @@ import { ANALYSIS_VERSION, type AudioAnalysis, BreathAnalyzer } from '../core/au
 import { createReadStream } from 'node:fs';
 import type { CacheOwner } from './cacheSpace';
 import { knownOriginals } from './knownOriginals';
+import { chainSpeed, covers, type FrameRange, sourceSpan, type VariantWindow, WINDOW_BLOCK, windowFileName, windowFor, windowOfFile } from '../core/audio/variantWindow';
 
 export type WaveState = 'queued' | 'working' | 'ready' | 'none' | 'failed';
+
+/** Um som processado (Voz recomendada, efeito, velocidade): o pedaço a fazer e, fazendo, um pedaço maior pedido no meio. */
+interface FxJob {
+  path: string;
+  chain: string;
+  state: 'queued' | 'working' | 'ready' | 'failed';
+  target: VariantWindow;
+  again?: VariantWindow;
+  error?: string;
+}
+
+const FULL: VariantWindow = { from: 0, to: Infinity };
+const isFull = (w: VariantWindow) => w.from === 0 && !Number.isFinite(w.to);
+const joinWindows = (a: VariantWindow | undefined, b: VariantWindow): VariantWindow => (a ? { from: Math.min(a.from, b.from), to: Math.max(a.to, b.to) } : b);
 
 export interface WaveStatus {
   path: string;
@@ -43,9 +58,9 @@ export interface AudioCacheApi {
   active: () => number;
   stopAll: () => Promise<void>;
   /** Arquivo PCM pronto de um vídeo, original ou com a cadeia da Voz recomendada (null: ainda não, sem som ou falhou). */
-  pcmFile: (path: string, chain?: string | null) => string | null;
+  pcmFile: (path: string, chain?: string | null, range?: FrameRange | null) => string | null;
   /** Espera o som destes vídeos (e o processado, quando há cadeia) ficar pronto, à frente da fila. Devolve os que falharam, com o motivo. */
-  waitReady: (items: { path: string; fx: string | null }[], signal?: AbortSignal) => Promise<{ failed: { path: string; error: string }[]; cancelled?: boolean }>;
+  waitReady: (items: { path: string; fx: string | null; range?: FrameRange }[], signal?: AbortSignal) => Promise<{ failed: { path: string; error: string }[]; cancelled?: boolean }>;
   /** Marcas e trechos de fala do arquivo (analisados uma vez e guardados). */
   analyze: (path: string) => Promise<import('../core/audio/breaths').AudioAnalysis | { error: string }>;
   /** O que a limpeza do cache precisa saber destes sons. */
@@ -80,11 +95,40 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
   const fileOf = (key: string) => join(deps.dir(), `${key}.picos`);
   const noneOf = (key: string) => join(deps.dir(), `${key}.semsom`);
   const pcmOf = (key: string) => join(deps.dir(), `${key}.pcm`);
-  const fxOf = (key: string, chain: string) => join(deps.dir(), `${key}-${fxKey(chain)}.pcm`);
+  /** Nome do som processado sem o pedaço: "<chave>-<cadeia>". */
+  const fxBase = (key: string, chain: string) => `${key}-${fxKey(chain)}`;
+  /** O arquivo do som processado que existe agora (null: nenhum). O pedaço que ele cobre vem no nome (variantWindow.ts). */
+  const fxFiles = new Map<string, string>();
+  const fxOf = (key: string, chain: string): string | null => {
+    const base = fxBase(key, chain);
+    const cur = fxFiles.get(base);
+    if (cur && existsSync(cur)) return cur;
+    fxFiles.delete(base);
+    let best: string | null = null;
+    try {
+      for (const f of readdirSync(deps.dir())) {
+        if (!f.startsWith(`${base}.`) || !f.endsWith('.pcm') || f.endsWith('.parte')) continue;
+        const w = windowOfFile(f);
+        // O que cobre mais (o arquivo inteiro, dos feitos antes, ganha de qualquer pedaço).
+        if (!best || w.to - w.from > windowOfFile(best).to - windowOfFile(best).from) best = f;
+      }
+    } catch {
+      /* pasta ainda não existe */
+    }
+    if (!best) return null;
+    const file = join(deps.dir(), best);
+    fxFiles.set(base, file);
+    return file;
+  };
+  /** Cobre o que os clipes leem? (sem `range`: precisa do som inteiro). */
+  const fxCovers = (file: string, range: FrameRange | null | undefined) => {
+    const w = windowOfFile(file);
+    return range ? covers(w, range) : w.from === 0 && !Number.isFinite(w.to);
+  };
   /** O último som decodificado de cada original, guardado no disco: se o original sumir, a prévia ainda tem o som depois de reiniciar. */
   const known = knownOriginals(deps.dir, (key) => existsSync(pcmOf(key)) || existsSync(noneOf(key)));
   /** Voz recomendada: situação de cada som processado (por fonte "<caminho>#<cadeia>"). */
-  const fxStatus = new Map<string, { path: string; chain: string; state: 'queued' | 'working' | 'ready' | 'failed'; error?: string }>();
+  const fxStatus = new Map<string, FxJob>();
   const fxQueue: string[] = [];
   const fxNotify = () => {
     for (const w of [...waiters]) w();
@@ -92,18 +136,31 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
     if (win && !win.isDestroyed()) win.webContents.send('audio:fx', [...fxStatus.entries()].map(([source, s]) => ({ source, path: s.path, state: s.state })));
   };
 
-  /** Pede o som processado (depois do original ficar pronto). */
-  function ensureFx(path: string, chain: string): void {
+  /**
+   * Pede o som processado (depois do original ficar pronto), só no pedaço `range` (amostras do som processado) com
+   * a folga. Sem `range`: o som inteiro. Um arquivo que não cobre o pedaço novo é refeito juntando os dois.
+   */
+  function ensureFx(path: string, chain: string, range?: FrameRange | null): void {
     const source = sourceOf(path, chain);
     const cur = fxStatus.get(source);
     const key = keys.get(path);
-    if (cur && (cur.state === 'queued' || cur.state === 'working')) return;
-    if (cur?.state === 'ready' && key && existsSync(fxOf(key, chain))) return;
-    if (key && status.get(path)?.state === 'ready' && existsSync(fxOf(key, chain))) {
-      fxStatus.set(source, { path, chain, state: 'ready' });
+    const want: VariantWindow = range ? windowFor(range) : FULL;
+    if (cur && (cur.state === 'queued' || cur.state === 'working')) {
+      const target = cur.again ? joinWindows(cur.target, cur.again) : cur.target;
+      if (range ? covers(target, range) : isFull(target)) return;
+      // Na fila: o pedaço cresce. Fazendo: refaz depois, com o pedaço maior.
+      if (cur.state === 'queued') cur.target = joinWindows(cur.target, want);
+      else cur.again = joinWindows(cur.again, want);
       return;
     }
-    fxStatus.set(source, { path, chain, state: 'queued' });
+    const have = key ? fxOf(key, chain) : null;
+    if (key && have && status.get(path)?.state === 'ready' && fxCovers(have, range)) {
+      if (cur?.state !== 'ready') fxStatus.set(source, { path, chain, state: 'ready', target: windowOfFile(have) });
+      return;
+    }
+    // Já tem um pedaço: o novo junta os dois (os clipes de antes continuam cobertos).
+    const prev = have ? windowOfFile(have) : undefined;
+    fxStatus.set(source, { path, chain, state: 'queued', target: joinWindows(prev, want) });
     fxQueue.push(source);
     pump();
   }
@@ -185,24 +242,47 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
         continue;
       }
       busy = true;
-      fxStatus.set(source, { ...job, state: 'working' });
+      const work: FxJob = { ...job, state: 'working', again: undefined };
+      fxStatus.set(source, work);
       fxNotify();
-      const out = fxOf(key, job.chain);
+      const name = windowFileName(fxBase(key, job.chain), job.target);
+      const out = join(deps.dir(), name);
       const part = `${out}.parte`;
       const ff = deps.ffmpegPath();
       void (async () => {
         try {
           if (!ff) throw new Error('sem o ffmpeg');
-          await processFx(ff, pcmOf(key), job.chain, part, (proc) => {
-            running = { proc, done: new Promise((r) => proc.on('close', r)) };
-            try {
-              if (proc.pid) setPriority(proc.pid, osConstants.priority.PRIORITY_BELOW_NORMAL);
-            } catch {
-              /* prioridade normal */
-            }
-          });
+          await processFx(
+            ff,
+            pcmOf(key),
+            job.chain,
+            part,
+            (proc) => {
+              running = { proc, done: new Promise((r) => proc.on('close', r)) };
+              try {
+                if (proc.pid) setPriority(proc.pid, osConstants.priority.PRIORITY_BELOW_NORMAL);
+              } catch {
+                /* prioridade normal */
+              }
+            },
+            // Só o pedaço (o som original anda mais rápido que o esticado, com velocidade).
+            sourceSpan(job.target, chainSpeed(job.chain)),
+          );
           renameSync(part, out);
-          fxStatus.set(source, { ...job, state: 'ready' });
+          // Os pedaços menores feitos antes saem (o novo cobre o que eles cobriam).
+          const base = fxBase(key, job.chain);
+          try {
+            for (const f of readdirSync(deps.dir())) if (f !== name && f.startsWith(`${base}.`) && f.endsWith('.pcm')) rmSync(join(deps.dir(), f), { force: true });
+          } catch {
+            /* em uso (Windows): a limpeza do cache tira depois */
+          }
+          fxFiles.set(base, out);
+          // Pediram um pedaço maior enquanto fazia: refaz juntando.
+          const again = fxStatus.get(source) === work ? work.again : undefined;
+          if (again && !covers(job.target, [again.from * WINDOW_BLOCK, Number.isFinite(again.to) ? again.to * WINDOW_BLOCK : Infinity])) {
+            fxStatus.set(source, { path: job.path, chain: job.chain, state: 'queued', target: joinWindows(job.target, again) });
+            fxQueue.push(source);
+          } else fxStatus.set(source, { path: job.path, chain: job.chain, state: 'ready', target: job.target });
         } catch (e) {
           rmSync(part, { force: true });
           const what = job.chain.includes(SOUND_FX_MARK) ? 'Efeito de som' : splitTempo(job.chain).base ? 'Voz recomendada' : 'Som na velocidade do clipe';
@@ -317,12 +397,14 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
     deps.changed?.();
   }
 
-  function pcmFile(path: string, chain?: string | null): string | null {
+  function pcmFile(path: string, chain?: string | null, range?: FrameRange | null): string | null {
     const key = keys.get(path);
     if (!key || status.get(path)?.state !== 'ready') return null;
     if (chain && fxStatus.get(sourceOf(path, chain))?.state !== 'ready') return null;
     const f = chain ? fxOf(key, chain) : pcmOf(key);
-    if (!existsSync(f)) return null;
+    if (!f || !existsSync(f)) return null;
+    // O som processado só vale se cobre o pedaço que os clipes leem.
+    if (chain && !fxCovers(f, range)) return null;
     try {
       const now = new Date();
       utimesSync(f, now, now);
@@ -332,11 +414,11 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
     return f;
   }
 
-  function waitReady(items: { path: string; fx: string | null }[], signal?: AbortSignal): ReturnType<AudioCacheApi['waitReady']> {
+  function waitReady(items: { path: string; fx: string | null; range?: FrameRange }[], signal?: AbortSignal): ReturnType<AudioCacheApi['waitReady']> {
     const want = [...new Set(items.map((x) => x.path))];
     ensure(want);
-    const fx = items.filter((x): x is { path: string; fx: string } => !!x.fx);
-    for (const x of fx) ensureFx(x.path, x.fx);
+    const fx = items.filter((x): x is { path: string; fx: string; range?: FrameRange } => !!x.fx);
+    for (const x of fx) ensureFx(x.path, x.fx, x.range);
     // Os processados pedidos agora passam à frente.
     for (const x of [...fx].reverse()) {
       const s = sourceOf(x.path, x.fx);
@@ -438,13 +520,20 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
    * Arquivo que a prévia lê. Com a Voz recomendada ainda sendo feita, devolve o som original
    * com `pending` (a prévia toca assim e pergunta de novo) e põe o processado na fila.
    */
-  ipcMain.handle('audio:pcmUrl', (_e, path: unknown, chain: unknown) => {
+  ipcMain.handle('audio:pcmUrl', (_e, path: unknown, chain: unknown, rawRange: unknown) => {
     if (typeof path !== 'string') return null;
     if (typeof chain !== 'string' || !chain) return { file: pcmFile(path), pending: false };
-    ensureFx(path, chain);
-    const done = pcmFile(path, chain);
+    // O pedaço que os clipes leem (sem ele, o som inteiro, como antes).
+    const range: FrameRange | null =
+      Array.isArray(rawRange) && rawRange.length === 2 && rawRange.every((x) => typeof x === 'number' && Number.isFinite(x) && x >= 0) && rawRange[1] >= rawRange[0] ? [rawRange[0], rawRange[1]] : null;
+    ensureFx(path, chain, range);
+    const done = pcmFile(path, chain, range);
     if (done) return { file: done, pending: false };
     const st = fxStatus.get(sourceOf(path, chain));
+    // Um pedaço feito antes, menor: toca com ele (o efeito continua no que ele cobre) até o maior ficar pronto.
+    const key = keys.get(path);
+    const partial = key && status.get(path)?.state === 'ready' && st?.state !== 'failed' ? fxOf(key, chain) : null;
+    if (partial) return { file: partial, pending: true, partial: true };
     return { file: pcmFile(path), pending: st?.state !== 'failed' };
   });
 

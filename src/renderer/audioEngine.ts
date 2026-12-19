@@ -13,6 +13,7 @@
 
 import { type AudioPlan, compileAudioPlan } from '../core/audio/plan';
 import { mixInto, type PcmReader } from '../core/audio/mix';
+import { covers, rangesBySource, windowOfFile } from '../core/audio/variantWindow';
 import type { Project } from '../core/model';
 import { SAMPLE_RATE } from '../core/time';
 import { mediaUrl } from './video';
@@ -114,19 +115,24 @@ class Engine {
     const api = window.diretor;
     if (!api?.audioPcmFile) return;
     const now = performance.now();
+    // O som processado é feito só no pedaço que os clipes leem: um clipe esticado pede o pedaço maior.
+    const ranges = rangesBySource(plan.segments);
     for (const s of plan.segments) {
       const cur = this.files.get(s.source);
       if (this.asking.has(s.source)) continue;
-      if (cur && cur.file && !cur.pending) continue;
+      const range = ranges.get(s.source) ?? null;
+      const covered = !range || !cur?.file || covers(windowOfFile(cur.file), range);
+      if (cur && cur.file && !cur.pending && covered) continue;
       if (cur && now - cur.at < 1500) continue;
       this.asking.add(s.source);
       // Com velocidade, o som original não serve enquanto o esticado é feito (as amostras não batem): sem arquivo, o
       // motor espera e a prévia toca o som dos próprios vídeos, que o Chromium estica sem mudar o tom.
       const stretched = s.speed !== 1;
       void api
-        .audioPcmFile(s.path, s.fx)
+        .audioPcmFile(s.path, s.fx, range)
         .then((r) => {
-          const file = r?.pending && stretched ? null : (r?.file ?? null);
+          // Um pedaço processado de antes (`partial`) serve enquanto o maior é feito, mesmo com velocidade.
+          const file = r?.pending && stretched && !r?.partial ? null : (r?.file ?? null);
           const was = this.files.get(s.source);
           // Tocando, o arquivo novo (o processado) só entra quando os blocos dele chegam (ver promote): sem buraco.
           if (this.run && was?.file && file && file !== was.file) this.files.set(s.source, { file: was.file, next: file, pending: !!r?.pending, at: performance.now() });
@@ -156,7 +162,13 @@ class Engine {
     const key = this.blockKey(file, b);
     if (this.blocks.has(key)) return;
     this.blocks.set(key, 'loading');
-    const a = b * BLOCK * 4;
+    // Som processado só num pedaço: o arquivo começa no bloco `first` (antes dele, silêncio).
+    const first = windowOfFile(file).from;
+    if (b < first) {
+      this.blocks.set(key, new Int16Array(0));
+      return;
+    }
+    const a = (b - first) * BLOCK * 4;
     void fetch(mediaUrl(file), { headers: { Range: `bytes=${a}-${a + BLOCK * 4 - 1}` } })
       .then(async (r) => {
         if (r.status === 416) return this.blocks.set(key, new Int16Array(0));

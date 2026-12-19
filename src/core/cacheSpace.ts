@@ -35,7 +35,7 @@ const HEX24 = '[0-9a-f]{24}';
 const PROXY = new RegExp(`^(${HEX24})\\.mp4$`);
 const RENDER = /^render-[0-9a-f]{32}\.mp4$/;
 const SOUND = new RegExp(`^(${HEX24})\\.(pcm|picos|semsom|marcas-[^/\\\\]+\\.json)$`);
-const VARIANT = new RegExp(`^((${HEX24})-[0-9a-f]{8})\\.pcm$`);
+const VARIANT = new RegExp(`^((${HEX24})-[0-9a-f]{8})(?:\\.b\\d+-\\d+)?\\.pcm$`);
 /** Cópia sendo feita (ou largada por um travamento). */
 const PART = /\.parte(\.mp4)?$/;
 
