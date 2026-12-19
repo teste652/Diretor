@@ -28,39 +28,28 @@ export interface ViewerPart {
 /** Numa parte curta, começa um pouco antes para ver a mudança chegando. */
 const LEAD = 0.4;
 
-/** Espelha o canvas da prévia num <video> (captureStream); sem isso, copia o canvas a cada quadro. */
-function useMirror(video: React.RefObject<HTMLVideoElement | null>, canvas: React.RefObject<HTMLCanvasElement | null>): void {
+/** Copia o mesmo quadro que aparece na prévia, inclusive quando captureStream não entrega imagem. */
+function useMirror(canvas: React.RefObject<HTMLCanvasElement | null>): void {
   useEffect(() => {
-    const src = document.querySelector<HTMLCanvasElement>('[data-testid=preview-canvas]');
-    const v = video.current;
-    if (!src || !v) return;
-    try {
-      const stream = src.captureStream();
-      v.srcObject = stream;
-      void v.play().catch(() => undefined);
-      return () => {
-        stream.getTracks().forEach((t) => t.stop());
-        v.srcObject = null;
-      };
-    } catch {
-      // Sem captureStream: desenha a prévia num canvas próprio.
-      v.hidden = true;
-      const out = canvas.current;
-      if (!out) return;
-      out.hidden = false;
-      let raf = 0;
-      const tick = () => {
+    const out = canvas.current;
+    if (!out) return;
+    const ctx = out.getContext('2d');
+    if (!ctx) return;
+    let raf = 0;
+    const tick = () => {
+      const src = document.querySelector<HTMLCanvasElement>('[data-testid=preview-canvas]');
+      if (src && src.width > 0 && src.height > 0) {
         if (out.width !== src.width || out.height !== src.height) {
           out.width = src.width;
           out.height = src.height;
         }
-        out.getContext('2d')?.drawImage(src, 0, 0);
-        raf = requestAnimationFrame(tick);
-      };
+        ctx.drawImage(src, 0, 0);
+      }
       raf = requestAnimationFrame(tick);
-      return () => cancelAnimationFrame(raf);
-    }
-  }, [video, canvas]);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [canvas]);
 }
 
 export function PartViewer({
@@ -89,7 +78,6 @@ export function PartViewer({
 }) {
   const i = Math.max(0, parts.findIndex((p) => p.id === id));
   const part = parts[i];
-  const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const noteRef = useRef<HTMLInputElement>(null);
   const [paused, setPaused] = useState(false);
@@ -98,7 +86,7 @@ export function PartViewer({
   const screenRef = useRef<HTMLDivElement>(null);
   // Zoom dentro do quadro; soltar depois de arrastar o vídeo aproximado não pausa.
   const z = useFrameZoom(screenRef);
-  useMirror(videoRef, canvasRef);
+  useMirror(canvasRef);
 
   const restart = () => {
     playback.set({ playing: false });
@@ -178,8 +166,7 @@ export function PartViewer({
           data-testid="part-screen"
         >
           <div className="zoom-layer" style={{ transform: z.transform }}>
-            <video ref={videoRef} muted playsInline data-testid="part-video" />
-            <canvas ref={canvasRef} hidden />
+            <canvas ref={canvasRef} data-testid="part-video" />
           </div>
           {paused && <span className="part-paused">{Icon.play}</span>}
           <ZoomControls zoom={z.zoom} onIn={() => z.by(ZOOM_STEP)} onOut={() => z.by(1 / ZOOM_STEP)} onReset={z.reset} />
@@ -224,3 +211,4 @@ export function PartViewer({
     document.body,
   );
 }
+
