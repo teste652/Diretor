@@ -92,6 +92,10 @@ describe('proxyArgs', () => {
     expect(a[a.indexOf('-fps_mode') + 1]).toBe('passthrough');
     expect(a[a.indexOf('-c:v') + 1]).toBe('libx264');
     expect(a[a.indexOf('-g') + 1]).toBe(String(PROXY_GOP));
+    expect(PROXY_GOP).toBe(30);
+    // Menor que o antigo (CRF 24 sem o filtro de blocos): CRF 27 com o filtro ligado.
+    expect(a[a.indexOf('-crf') + 1]).toBe('27');
+    expect(a).not.toContain('fastdecode');
     expect(a[a.indexOf('-c:a') + 1]).toBe('copy');
     expect(a[a.indexOf('-vf') + 1]).toBe('scale=540:960:flags=bicubic,setsar=1,format=yuv420p');
     expect(a).toContain('-progress');
@@ -99,6 +103,7 @@ describe('proxyArgs', () => {
   it('Quick Sync e sem áudio', () => {
     const a = proxyArgs({ ...o, audio: 'none', encoder: 'qsv' });
     expect(a[a.indexOf('-c:v') + 1]).toBe('h264_qsv');
+    expect(a[a.indexOf('-global_quality') + 1]).toBe('28');
     expect(a).toContain('-an');
     expect(a.join(' ')).not.toContain('0:a:0');
     expect(a[a.indexOf('-vf') + 1]).toContain('format=nv12');

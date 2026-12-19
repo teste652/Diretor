@@ -7,8 +7,18 @@ export const PROXY_SHORT_SIDE = 540;
 export const PROXY_VERSION = 1;
 /** Vídeos com o lado menor até este tamanho já são leves (até 720p) e ficam sem proxy, se forem H.264. */
 export const LIGHT_SHORT_SIDE = 720;
-/** Quadros entre dois quadros-chave do proxy: buscar um quadro qualquer fica rápido. */
-export const PROXY_GOP = 15;
+/**
+ * Quadros entre dois quadros-chave do proxy: buscar um quadro qualquer decodifica no máximo isso
+ * (em 540p, poucos milissegundos). Era 15: o dobro de quadros-chave deixava o proxy ~10% maior.
+ */
+export const PROXY_GOP = 30;
+/**
+ * Qualidade do proxy. x264: CRF 27 com o filtro de blocos ligado (sem -tune fastdecode) dá ~44% menos
+ * espaço que o antigo CRF 24 sem o filtro, com a imagem quase igual (SSIM 0,974 contra 0,982, medido em
+ * 540p). Quick Sync: a mesma ideia na escala dele (era 25). Proxies já feitos continuam valendo.
+ */
+export const PROXY_CRF = 27;
+export const PROXY_QSV_QUALITY = 28;
 
 export interface ProbeExtras {
   /** Codec do vídeo, como o ffmpeg escreve (h264, hevc, vp9, av1, prores...). */
@@ -75,8 +85,8 @@ export type ProxyEncoder = 'qsv' | 'x264';
 export function proxyArgs(o: { src: string; out: string; width: number; height: number; audio: 'copy' | 'aac' | 'none'; encoder: ProxyEncoder }): string[] {
   const qsv = o.encoder === 'qsv';
   const video = qsv
-    ? ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-global_quality', '25', '-g', String(PROXY_GOP), '-bf', '0']
-    : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-tune', 'fastdecode', '-g', String(PROXY_GOP), '-keyint_min', String(PROXY_GOP), '-sc_threshold', '0', '-bf', '0'];
+    ? ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-global_quality', String(PROXY_QSV_QUALITY), '-g', String(PROXY_GOP), '-bf', '0']
+    : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(PROXY_CRF), '-g', String(PROXY_GOP), '-keyint_min', String(PROXY_GOP), '-sc_threshold', '0', '-bf', '0'];
   const maps = ['-map', '0:v:0', ...(o.audio === 'none' ? [] : ['-map', '0:a:0'])];
   const audio = o.audio === 'none' ? ['-an'] : o.audio === 'copy' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '160k'];
   return [
