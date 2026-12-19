@@ -3968,7 +3968,7 @@ const fxReady = await page
   }, null, { timeout: 60_000, polling: 300 })
   .then(() => true)
   .catch(() => false);
-const fxFiles = existsSync(waveDir) ? readdirSync(waveDir).filter((f) => /^[0-9a-f]{24}-[0-9a-f]{8}\.pcm$/.test(f)) : [];
+const fxFiles = existsSync(waveDir) ? readdirSync(waveDir).filter((f) => /^[0-9a-f]{24}-[0-9a-f]{8}(\.b\d+-\d+)?\.pcm$/.test(f)) : [];
 const lufsVoiceOk = await page
   .waitForFunction((before) => {
     const t = document.querySelector('[data-testid=lufs-value]')?.textContent ?? '';
