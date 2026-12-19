@@ -146,7 +146,9 @@ export const renderCache = {
 
   /** Prepara a timeline aos poucos enquanto a edição está parada, começando perto da agulha. */
   autoNext(p: Project, time: number): void {
-    if (job || exporterBusy()) return;
+    // Deixa as cópias leves dos vídeos terminarem primeiro: o cache usa essas
+    // cópias e não deve competir com elas por CPU e disco.
+    if (job || exporterBusy() || proxies.summary(p).working > 0) return;
     const list = allOf(p);
     ask(list.map((r) => r.key));
     const readyHeavy = heavyOf(p).filter((r) => files.has(r.key));
