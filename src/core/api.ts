@@ -101,8 +101,12 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
   // mask* da 1ª, mask2* da 2ª...). Recorte por outra camada, e de quem esta camada é o molde (ela não aparece sozinha).
   if ('mask' in c && c.mask) out.mask = c.mask;
   if ('matte' in c && c.matte) out.matte = c.matte;
-  const moldOf = p ? p.clips.filter((x) => (x as { matte?: { clipId: string } }).matte?.clipId === c.id).map((x) => x.id) : [];
+  // O "Atrás da pessoa" (matte.mode person) não faz deste o molde: ele continua aparecendo; só diz quem fica atrás.
+  const users = p ? p.clips.filter((x) => (x as { matte?: { clipId: string } }).matte?.clipId === c.id) : [];
+  const moldOf = users.filter((x) => (x as { matte?: { mode?: string } }).matte?.mode !== 'person').map((x) => x.id);
   if (moldOf.length) out.matteFor = moldOf;
+  const behindOf = users.filter((x) => (x as { matte?: { mode?: string } }).matte?.mode === 'person').map((x) => x.id);
+  if (behindOf.length) out.behindPersonOf = behindOf;
   const props: Record<string, unknown> = {};
   for (const d of propsForKind(c.kind)) {
     const ap = c.props[d.name];

@@ -12,6 +12,7 @@
 // de desfazer; depois dá para mexer em tudo à mão.
 
 import { type Clip, findClip, findTrack, isBehind, isLayer3DKind, newId, type Project } from './model';
+import { matteSources } from './mask';
 import type { Op } from './operations';
 import { propDef } from './properties';
 import { cameraDistance } from './scene3d';
@@ -78,7 +79,7 @@ export const canLeadCameraPass = (c: Clip): boolean => isLayer3DKind(c.kind);
 export function cameraPassLayers(p: Project, s: CameraPassSpec): Clip[] {
   const { at, duration } = cameraPassRange(p, s);
   const end = at + duration;
-  const mattes = new Set(p.clips.map((c) => (c as { matte?: { clipId?: string } }).matte?.clipId).filter(Boolean));
+  const mattes = matteSources(p);
   const track = new Map(p.tracks.map((t, i) => [t.id, i]));
   const index = new Map(p.clips.map((c, i) => [c.id, i]));
   const key = (c: Clip) => (isBehind(c) ? 0 : 1) * 1e6 + (track.get(c.trackId) ?? 0) * 1e4 + (index.get(c.id) ?? 0);

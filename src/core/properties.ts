@@ -16,9 +16,10 @@ export interface PropDef {
   kinds: ClipKind[];
   /**
    * Grupo de controles: as de cor ficam na tela Cor, as de 3D na tela Motion 3D, as da máscara na seção Máscara e o
-   * número do contador na seção Contador (não na lista de Animação da tela Editar).
+   * número do contador na seção Contador e o "Ver através" na seção Atrás da pessoa (não na lista de Animação da tela
+   * Editar).
    */
-  group?: 'color' | '3d' | 'mask' | 'counter';
+  group?: 'color' | '3d' | 'mask' | 'counter' | 'matte';
   /** Guardada só quando muda (sem ela, vale o padrão): o clipe não carrega dezenas de zeros. */
   sparse?: boolean;
   /**
@@ -216,6 +217,9 @@ export const PROPS: PropDef[] = [
   ...maskSeries(1),
   ...maskSeries(2),
   ...maskSeries(3),
+  // Atrás da pessoa (recorte do modo pessoa, `matte.mode === 'person'`): quanto da camada ainda aparece por cima da
+  // pessoa. 0 = some toda atrás dela; 100 = como se não tivesse pessoa (fica por cima).
+  { name: 'matteSee', label: 'Ver através', unit: '%', min: 0, max: 100, default: 0, step: 1, kinds: ['video', 'title', 'image', 'shape'], group: 'matte', sparse: true },
   // Contador (título com `counter`): o número que entra no lugar do # do texto.
   { name: 'count', label: 'Número', unit: '', min: -1e9, max: 1e9, default: 0, step: 1, kinds: ['title'], group: 'counter', sparse: true },
   // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).

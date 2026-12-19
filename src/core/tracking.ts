@@ -410,13 +410,24 @@ export function smoothPath<T extends { t: number; x: number; y: number }>(pts: T
 
 const valAt = (c: Clip, prop: string, local: number) => evalProp(c.props[prop], local, propDef(prop)?.default ?? 0);
 
+/** Como seguir: `size` (só camada) muda o tamanho junto com o zoom do vídeo; `tolerance` é o erro aceito (px do projeto). */
+export interface FollowOptions {
+  size?: boolean;
+  tolerance?: number;
+}
+/** Faixa da tolerância (px do projeto): mais alta = menos pontos de animação, mais solto. */
+export const FOLLOW_TOLERANCE_MIN = 0.25;
+export const FOLLOW_TOLERANCE_MAX = 20;
+
 /**
  * Pontos de animação que fazem `target` seguir o objeto rastreado no vídeo `video`: a máscara do vídeo (maskX e maskY,
  * em % do quadro do vídeo) ou a posição (x e y) de uma camada que aparece junto. A posição de partida é a de agora
- * (onde a pessoa deixou a máscara ou a camada no quadro marcado): ela anda o quanto o objeto anda. Os pontos
- * substituem a animação que a propriedade tinha e ficam no grupo "rastreio", com a curva linear (o caminho é a curva).
+ * (onde a pessoa deixou a máscara ou a camada no quadro marcado): ela anda o quanto o objeto anda, somando a posição e
+ * o zoom do próprio vídeo naquele instante. Com `size`, a camada também cresce e encolhe com o zoom do vídeo (Grudar
+ * na cena). Os pontos substituem a animação que a propriedade tinha e ficam no grupo "rastreio", com a curva linear (o
+ * caminho é a curva).
  */
-export function followOps(p: Project, video: VideoClip, tr: TrackData, target: FollowTarget): Op[] {
+export function followOps(p: Project, video: VideoClip, tr: TrackData, target: FollowTarget, opt: FollowOptions = {}): Op[] {
   const media = p.media.find((m) => m.id === video.mediaId) as MediaItem | undefined;
   if (!media) return [];
   const fps = p.settings.fps;
@@ -452,6 +463,10 @@ export function followOps(p: Project, video: VideoClip, tr: TrackData, target: F
     };
   };
   const a0 = onScreen(anchorSrc, anchor);
+  const zoomAt = (src: number) => valAt(video, 'scale', toTimeline(video, src) - video.start);
+  const zoom0 = Math.max(1e-6, zoomAt(anchorSrc));
+  // O tamanho junto: o zoom do vídeo em cada instante, sobre o do quadro marcado (o tamanho de agora vale ali).
+  const sizes: { t: number; x: number; y: number }[] = [];
   for (let i = 0; i <= n; i++) {
     const src = Math.min(to, from + (i / fps) * sp);
     const q = trackAt(tr, src);
@@ -462,11 +477,14 @@ export function followOps(p: Project, video: VideoClip, tr: TrackData, target: F
       if (tl < layer.start - 1e-6 || tl > layer.start + layer.duration + 1e-6) continue;
       const s = onScreen(src, q);
       pts.push({ t: tl - layer.start, x: base.x + s.x - a0.x, y: base.y + s.y - a0.y });
+      // Na escala de meia largura do quadro: errar 0,01 no tamanho é errar ~1% da metade do quadro (o pior caso).
+      if (opt.size) sizes.push({ t: tl - layer.start, x: (zoomAt(src) / zoom0) * (p.settings.width / 2), y: 0 });
     }
   }
   if (pts.length < 2) return [];
+  const tolPx = Math.min(FOLLOW_TOLERANCE_MAX, Math.max(FOLLOW_TOLERANCE_MIN, opt.tolerance ?? FOLLOW_TOLERANCE));
   // Na máscara, a tolerância em % vem de meio pixel no tamanho em que o vídeo aparece.
-  const tol = isMask ? (FOLLOW_TOLERANCE / Math.max(1, Math.max(media.width, media.height) * fitK)) * 100 : FOLLOW_TOLERANCE;
+  const tol = isMask ? (tolPx / Math.max(1, Math.max(media.width, media.height) * fitK)) * 100 : tolPx;
   const kept = reducePath(smoothPath(pts), tol);
   const [px, py] = isMask ? ['maskX', 'maskY'] : ['x', 'y'];
   const ops: Op[] = [
@@ -484,7 +502,57 @@ export function followOps(p: Project, video: VideoClip, tr: TrackData, target: F
     ops.push({ op: 'setKeyframe', clipId: layer.id, prop: px, t, v: clampTo(px, k.x), ease: 'linear', group: 'rastreio', keyframeId: newId('kf') });
     ops.push({ op: 'setKeyframe', clipId: layer.id, prop: py, t, v: clampTo(py, k.y), ease: 'linear', group: 'rastreio', keyframeId: newId('kf') });
   }
+  // O tamanho só ganha pontos quando o zoom do vídeo muda no trecho (senão a camada fica como está).
+  const half = p.settings.width / 2;
+  if (!isMask && sizes.length >= 2 && sizes.some((q) => Math.abs(q.x / half - 1) > 0.002)) {
+    const s0 = valAt(layer, 'scale', anchorTimeline - layer.start);
+    ops.push({ op: 'clearKeyframes', clipId: layer.id, prop: 'scale' });
+    for (const k of reducePath(sizes, tolPx)) {
+      const t = Math.min(dur, Math.max(0, round(k.t)));
+      ops.push({ op: 'setKeyframe', clipId: layer.id, prop: 'scale', t, v: Math.round(s0 * (k.x / half) * 1e4) / 1e4, ease: 'linear', group: 'rastreio', keyframeId: newId('kf') });
+    }
+  }
   return ops;
+}
+
+/**
+ * A região do vídeo (frações do quadro do vídeo: centro, largura e altura) que fica embaixo da caixa `box` (px do
+ * projeto) no instante `t`, com a posição e o zoom do vídeo. Pequena demais, cresce em volta do meio até `min` (o
+ * rastreio precisa de desenho para seguir). null: a caixa não cai no vídeo.
+ */
+export function regionOnVideo(
+  p: Project,
+  video: VideoClip,
+  box: { x0: number; y0: number; x1: number; y1: number },
+  t: number,
+  min = 0.06,
+): { x: number; y: number; w: number; h: number } | null {
+  const media = p.media.find((m) => m.id === video.mediaId) as MediaItem | undefined;
+  if (!media || !(media.width > 0) || !(media.height > 0)) return null;
+  const local = t - video.start;
+  const fit = Math.min(p.settings.width / media.width, p.settings.height / media.height);
+  const sc = valAt(video, 'scale', local);
+  const w = media.width * fit * sc;
+  const h = media.height * fit * sc;
+  if (!(w > 0) || !(h > 0)) return null;
+  const left = p.settings.width / 2 + valAt(video, 'x', local) - w / 2;
+  const top = p.settings.height / 2 + valAt(video, 'y', local) - h / 2;
+  const fx = (x: number) => (x - left) / w;
+  const fy = (y: number) => (y - top) / h;
+  let x0 = Math.max(0, fx(Math.min(box.x0, box.x1)));
+  let x1 = Math.min(1, fx(Math.max(box.x0, box.x1)));
+  let y0 = Math.max(0, fy(Math.min(box.y0, box.y1)));
+  let y1 = Math.min(1, fy(Math.max(box.y0, box.y1)));
+  if (x1 <= x0 || y1 <= y0) return null;
+  const grow = (a: number, b: number): [number, number] => {
+    if (b - a >= min) return [a, b];
+    const mid = Math.min(1 - min / 2, Math.max(min / 2, (a + b) / 2));
+    return [mid - min / 2, mid + min / 2];
+  };
+  [x0, x1] = grow(x0, x1);
+  [y0, y1] = grow(y0, y1);
+  const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
+  return { x: r4((x0 + x1) / 2), y: r4((y0 + y1) / 2), w: r4(x1 - x0), h: r4(y1 - y0) };
 }
 
 /** Camadas que podem seguir um objeto do vídeo: título, imagem ou forma planos que aparecem junto com ele. */

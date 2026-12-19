@@ -7,7 +7,24 @@ import { evalClipProp, flatTurn } from './properties';
 import { hasColor } from './color/grade';
 import { type Layer, layersAt, type TransitionSpan, videosAt } from './transitions';
 import { cameraAt, insideQuad, projectedQuad, type Scene3D, sceneAt, worldMatrix } from './scene3d';
-import { type ClipMatte, fillMaskAlpha, isMaskKind, lumaToAlpha, type MaskGeom, type MaskRegion, type MaskSet, masksAt, maskImageSize, maskKey, maskShowBox, matteSources } from './mask';
+import {
+  canHavePerson,
+  type ClipMatte,
+  fillMaskAlpha,
+  hasPerson,
+  isMaskKind,
+  isPersonMatte,
+  lumaToAlpha,
+  type MaskGeom,
+  type MaskRegion,
+  type MaskSet,
+  masksAt,
+  maskImageSize,
+  maskKey,
+  maskShowBox,
+  matteSources,
+  personClone,
+} from './mask';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
@@ -750,7 +767,23 @@ export function matteOf(p: Project, c: Clip): (ClipMatte & { source: VisualClip 
   if (!m || !isMaskKind(c.kind)) return null;
   const src = findClip(p, m.clipId);
   if (!src || src.id === c.id || !isMaskKind(src.kind)) return null;
+  if (isPersonMatte(m) && !canHavePerson(src.kind)) return null;
   return { ...m, source: src as VisualClip };
+}
+
+/**
+ * O recorte que muda a camada no instante `t`. No "Atrás da pessoa", só quando o vídeo está no quadro, tem o recorte
+ * da pessoa e o "Ver através" não está em 100% (senão a camada sai inteira, como sem recorte).
+ */
+export function matteAt(p: Project, c: Clip, t: number): (ClipMatte & { source: VisualClip }) | null {
+  const m = matteOf(p, c);
+  if (!m || !isPersonMatte(m)) return m;
+  if (evalClipProp(c, 'matteSee', t) >= 100) return null;
+  if (isActiveAt(m.source, t)) return hasPerson(m.source) ? m : null;
+  // O vídeo cortado em pedaços: no pedaço de agora (o mesmo arquivo, com a pessoa marcada), a pessoa dele.
+  const media = (m.source as { mediaId?: string }).mediaId;
+  const part = media ? p.clips.find((x) => x.kind === m.source.kind && (x as { mediaId?: string }).mediaId === media && isActiveAt(x, t) && hasPerson(x)) : undefined;
+  return part ? { ...m, source: part as VisualClip } : null;
 }
 
 /** Canvas do recorte de cada camada (várias camadas 3D da mesma cena podem ter o seu ao mesmo tempo). */
@@ -761,9 +794,14 @@ const matteCanvases = new Map<string, OffscreenCanvas>();
  * apareceria (posição, escala, giro, máscaras, 3D pela câmera) e, no recorte por luz, a luz dela virada alfa. O
  * inverter fica para quem desenha. null: sem recorte (ou sem canvas).
  */
-export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, k: number): { image: OffscreenCanvas; invert: boolean } | null {
-  const m = matteOf(p, c);
+export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, k: number): MatteImage | null {
+  const m = matteAt(p, c, t);
   if (!m || !hasOffscreen()) return null;
+  const person = isPersonMatte(m);
+  // No "Atrás da pessoa", o molde é o vídeo só com a pessoa (sem a cor: só o formato importa).
+  const src = person ? personClone(m.source) : m.source;
+  if (!src) return null;
+  const o = person && opts.colorize ? { ...opts, colorize: undefined } : opts;
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
@@ -778,18 +816,19 @@ export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, 
   mc.globalCompositeOperation = 'source-over';
   mc.globalAlpha = 1;
   mc.clearRect(0, 0, cw, ch);
-  const src = m.source;
   if (isActiveAt(src, t)) {
     if (in3D(src)) {
-      const img = opts.scene3d?.(sceneAt(p, t, [src as Layer3DClip], undefined, opts.dragOffset), cw, ch, sceneSource(p, t, opts, k), k) ?? null;
+      // A cena do molde sozinho tem de ver o clone (com a pessoa como máscara), não o vídeo do projeto.
+      const q = person ? { ...p, clips: p.clips.map((x) => (x.id === src.id ? src : x)) } : p;
+      const img = o.scene3d?.(sceneAt(q, t, [src as Layer3DClip], undefined, o.dragOffset), cw, ch, sceneSource(q, t, o, k), k) ?? null;
       if (img) mc.drawImage(img, 0, 0, cw, ch);
       else {
         mc.setTransform(k, 0, 0, k, 0, 0);
-        drawLayer(mc, p, src, t, opts, k, false);
+        drawLayer(mc, p, src, t, o, k, false);
       }
     } else {
       mc.setTransform(k, 0, 0, k, 0, 0);
-      drawLayer(mc, p, src, t, opts, k, false);
+      drawLayer(mc, p, src, t, o, k, false);
     }
     if (m.mode === 'luma') {
       mc.setTransform(1, 0, 0, 1, 0, 0);
@@ -798,7 +837,19 @@ export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, 
       mc.putImageData(d, 0, 0);
     }
   }
+  // Atrás da pessoa: esconde onde a pessoa está, com o "Ver através" deixando um pouco da camada por cima dela.
+  if (person) return { image: cv, invert: true, strength: 1 - Math.min(100, Math.max(0, evalClipProp(c, 'matteSee', t))) / 100 };
   return { image: cv, invert: m.invert === true };
+}
+
+/**
+ * O molde pronto: a imagem do quadro inteiro, se inverte (a camada some onde o molde tem imagem) e a força do
+ * recorte (só no inverter: 1 = some toda ali; 0,7 = 30% da camada ainda aparece). Sem `strength`, 1.
+ */
+export interface MatteImage {
+  image: OffscreenCanvas;
+  invert: boolean;
+  strength?: number;
 }
 
 /**
@@ -810,7 +861,7 @@ export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, 
 function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number, draw: (lc: Ctx2D) => void, withMatte = true): boolean {
   if (c.kind === 'caption') return false;
   const set = masksAt(c, t);
-  const hasMatte = withMatte && !!matteOf(p, c);
+  const hasMatte = withMatte && !!matteAt(p, c, t);
   // Selecionar por cor (o Ver máscara dele; no conta-gotas, a camada inteira).
   const view = opts.keyView?.id === colorKeyViewId(c.id) ? opts.keyView : null;
   const ckey = 'colorKey' in c && c.colorKey && view?.mode !== 'plain' ? c.colorKey : null;
@@ -850,6 +901,8 @@ function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Rend
     lc.save();
     lc.setTransform(1, 0, 0, 1, 0, 0);
     lc.globalCompositeOperation = matte.invert ? 'destination-out' : 'destination-in';
+    // A força só vale no inverter (o "Atrás da pessoa"): o destination-out com alfa menor tira menos.
+    if (matte.invert && matte.strength !== undefined) lc.globalAlpha = Math.max(0, Math.min(1, matte.strength));
     lc.drawImage(matte.image, 0, 0, cw, ch);
     lc.restore();
     lc.globalCompositeOperation = 'source-over';
@@ -1052,7 +1105,7 @@ export function sceneWithMattes(p: Project, t: number, clips: Layer3DClip[], opt
   const scene = sceneAt(p, t, clips, undefined, opts.dragOffset);
   if (!opts.scene3d) return scene;
   for (const n of scene.nodes) {
-    if (!matteOf(p, n.clip)) continue;
+    if (!matteAt(p, n.clip, t)) continue;
     const m = matteImage(p, n.clip, t, opts, k);
     if (m) n.matte = m;
   }
@@ -1067,6 +1120,21 @@ function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts
   if (img) ctx.drawImage(img, 0, 0, W, H);
   else for (const c of clips) drawFlat(ctx, p, c, t, opts, k);
 }
+
+/**
+ * Os contornos das letras, de fora para dentro: o de fora (stroke2, em volta do primeiro) e o de sempre. `width` é a
+ * espessura do traço do canvas (o dobro do que passa da letra: metade fica escondida embaixo dela). Vazio: sem contorno.
+ */
+export function textOutlines(s: TextStyle): { color: string; width: number }[] {
+  const inner = s.stroke && (s.strokeWidth ?? 0) > 0 ? (s.strokeWidth ?? 0) : 0;
+  const out: { color: string; width: number }[] = [];
+  if (s.stroke2 && (s.stroke2Width ?? 0) > 0) out.push({ color: s.stroke2, width: (inner + (s.stroke2Width ?? 0)) * 2 });
+  if (inner) out.push({ color: s.stroke!, width: inner * 2 });
+  return out;
+}
+
+/** Quanto o contorno passa da letra (px do projeto): a folga em volta do texto. */
+export const textOutlineReach = (s: TextStyle): number => (textOutlines(s)[0]?.width ?? 0) / 2;
 
 /** O `font` do canvas para o estilo (a fonte embutida no peso que existe; uma do sistema como veio). */
 export function fontFor(style: TextStyle): string {
@@ -1248,7 +1316,7 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
     ctx.fill();
   }
   const lineY = (i: number) => top + L.lineHeight * (i + 0.5);
-  const stroke = s.stroke && (s.strokeWidth ?? 0) > 0 ? s.stroke : '';
+  const outlines = textOutlines(s);
   const shadow = () => {
     // A sombra não acompanha a escala do canvas: na prévia reduzida, encolhe junto à mão.
     // No texto girado, a sombra gira junto (como na prévia tocando e no 3D, onde ela vem pronta na imagem do texto).
@@ -1300,15 +1368,18 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
     }
     ctx.textAlign = 'left';
     const em = new Set(L.emphasis ?? []);
-    if (stroke) {
+    if (outlines.length) {
       if (s.glow) glow();
       else if (s.shadow) shadow();
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = (s.strokeWidth ?? 0) * 2;
       ctx.lineJoin = 'round';
       ctx.miterLimit = 2;
-      for (const w of words) ctx.strokeText(w.text, w.x, lineY(w.line));
-      noShadow();
+      for (const o of outlines) {
+        ctx.strokeStyle = o.color;
+        ctx.lineWidth = o.width;
+        for (const w of words) ctx.strokeText(w.text, w.x, lineY(w.line));
+        // A sombra vai só no de fora.
+        noShadow();
+      }
     } else if (s.shadow) shadow();
     lit(() => {
       for (const w of words) {
@@ -1321,16 +1392,18 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   }
   ctx.textAlign = s.align;
   const x = s.align === 'left' ? -tw / 2 : s.align === 'right' ? tw / 2 : 0;
-  if (stroke) {
-    // Contorno por baixo (metade dele fica escondida pela letra); a sombra vai no contorno, não duas vezes.
+  if (outlines.length) {
+    // Contorno por baixo (metade dele fica escondida pela letra); a sombra vai no de fora, não duas vezes.
     if (s.glow) glow();
     else if (s.shadow) shadow();
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = (s.strokeWidth ?? 0) * 2;
     ctx.lineJoin = 'round';
     ctx.miterLimit = 2;
-    L.lines.forEach((line, i) => ctx.strokeText(line, x, lineY(i)));
-    noShadow();
+    for (const o of outlines) {
+      ctx.strokeStyle = o.color;
+      ctx.lineWidth = o.width;
+      L.lines.forEach((line, i) => ctx.strokeText(line, x, lineY(i)));
+      noShadow();
+    }
   } else if (s.shadow) shadow();
   ctx.fillStyle = s.color;
   lit(() => L.lines.forEach((line, i) => ctx.fillText(line, x, lineY(i))));

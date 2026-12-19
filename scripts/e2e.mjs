@@ -6371,6 +6371,143 @@ await ev(() => {
   s.setSelection({ clipIds: ['mk1'] });
 });
 
+// ---- Atrás da pessoa: "Recortar pessoa" no vídeo (a máscara não esconde nada dele) e uma forma branca por cima com
+// "Atrás da pessoa" some onde a pessoa está; o "Ver através" em 50% deixa metade dela por cima; placa = canvas = MP4.
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch([{ op: 'addClip', clip: { kind: 'shape', id: 'mk-atras', start: 0, duration: 3, shape: { type: 'rect', width: 400, height: 200, color: '#ffffff' } } }]);
+  s.setSelection({ clipIds: ['mk1'] });
+  window.__diretor.playback.seek(1);
+});
+await settled();
+await page.click('[data-testid=mask-person-new]', { timeout: 5000 }).catch(() => undefined);
+const bpCatcher = await page.waitForSelector('[data-testid=mask-draw]', { timeout: 3000 }).then(() => true).catch(() => false);
+const bpClicks = [[0.4, 0.3], [0.6, 0.3], [0.6, 0.7], [0.4, 0.7]];
+for (const [fx, fy] of [...bpClicks, bpClicks[0]]) {
+  const [x, y] = mpAt(fx, fy);
+  await page.mouse.click(x, y);
+  await page.waitForTimeout(60);
+}
+await settled();
+const bpCut = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'mk1');
+  return { mask: c.mask, label: s.past.at(-1)?.label, chip: document.querySelector('[data-testid=mask-item-0]')?.textContent ?? document.querySelector('[data-testid=mask-person]')?.getAttribute('aria-pressed') };
+});
+const bpInk0 = await mpInk();
+await shot('mascara-4b-recortar-pessoa');
+// O vídeo não é recortado: o canto continua com o fundo do vídeo, e o meio é a forma branca (ela ainda está na frente).
+check(
+  'Recortar pessoa: contornar na prévia marca a pessoa sem esconder nada do vídeo',
+  bpCatcher && bpCut.mask?.person === true && bpCut.mask.points?.length === 4 && bpCut.label === 'Recorte da pessoa' && bpInk0.corner > 60 && bpInk0.mid > 700,
+  JSON.stringify({ ...bpCut, bpInk0 }),
+);
+await ev(() => window.__diretor.session.setSelection({ clipIds: ['mk-atras'] }));
+await page.click('[data-testid=behind-person-toggle]', { timeout: 5000 }).catch(() => undefined);
+await settled();
+const bpOn = await ev(() => {
+  const s = window.__diretor.session;
+  return { matte: s.view.clips.find((x) => x.id === 'mk-atras').matte, label: s.past.at(-1)?.label, edit: !!document.querySelector('[data-testid=behind-person-edit]'), see: !!document.querySelector('[data-testid=behind-person-see]') };
+});
+const bpInk1 = await mpInk();
+// Ponto dentro da forma e fora da pessoa (x = 25% do quadro): continua branco.
+const bpSide = await ev(() => {
+  const c = document.querySelector('[data-testid=preview-canvas]');
+  const t = document.createElement('canvas');
+  t.width = 64;
+  t.height = 36;
+  const g = t.getContext('2d');
+  g.drawImage(c, 0, 0, 64, 36);
+  return Array.from(g.getImageData(16, 18, 1, 1).data.slice(0, 3)).reduce((a, b) => a + b, 0);
+});
+const bpBoth = await ev(() => window.__diretor.compareCompositors(1));
+let bpDb = 99;
+if (bpBoth) {
+  const glPng = join(out, 'atras-da-pessoa-placa.png');
+  const cpuPng = join(out, 'atras-da-pessoa-canvas.png');
+  writeFileSync(glPng, Buffer.from(bpBoth.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(bpBoth.cpu.split(',')[1], 'base64'));
+  bpDb = psnr(glPng, cpuPng);
+}
+await shot('mascara-5-atras-da-pessoa');
+check(
+  'Atrás da pessoa: a forma some onde a pessoa está e o vídeo aparece ali (igual na placa de vídeo)',
+  bpOn.matte?.clipId === 'mk1' && bpOn.matte.mode === 'person' && bpOn.label === 'Atrás da pessoa' && bpOn.edit && bpOn.see && bpInk1.mid > 60 && bpInk1.mid < 400 && bpSide > 700 && bpInk1.corner > 60 && bpDb > 33,
+  `${bpDb.toFixed(1)} dB · ${JSON.stringify({ ...bpOn, bpInk1, bpSide })}`,
+);
+const bpSee = page.locator('[data-testid=behind-person-see] input');
+await bpSee.click().catch(() => undefined);
+await bpSee.fill('50').catch(() => undefined);
+await page.keyboard.press('Enter');
+await settled();
+const bpHalf = await ev(() => {
+  const s = window.__diretor.session;
+  return { see: s.view.clips.find((x) => x.id === 'mk-atras').props.matteSee?.value, label: s.past.at(-1)?.label };
+});
+const bpInk2 = await mpInk();
+const bpBoth2 = await ev(() => window.__diretor.compareCompositors(1));
+let bpDb2 = 99;
+if (bpBoth2) {
+  const glPng = join(out, 'atras-da-pessoa-50-placa.png');
+  const cpuPng = join(out, 'atras-da-pessoa-50-canvas.png');
+  writeFileSync(glPng, Buffer.from(bpBoth2.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(bpBoth2.cpu.split(',')[1], 'base64'));
+  bpDb2 = psnr(glPng, cpuPng);
+}
+const bpPrev = join(out, 'atras-da-pessoa-previa.png');
+writeFileSync(bpPrev, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+const bpOut = join(out, 'atras da pessoa exportado.mp4');
+const bpExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), bpOut);
+const bpExpPng = join(out, 'atras-da-pessoa-exportado.png');
+if (bpExp?.ok !== false && existsSync(bpOut)) frameOf(bpOut, 30, bpExpPng);
+const bpDb3 = existsSync(bpExpPng) ? psnr(bpExpPng, bpPrev) : 0;
+// Meio a meio: metade do branco (765) com metade do fundo do vídeo (~158).
+check(
+  'Ver através 50%: metade da forma aparece por cima da pessoa (placa = canvas, e o MP4 sai igual à prévia)',
+  bpHalf.see === 50 && bpInk2.mid > 380 && bpInk2.mid < 560 && bpDb2 > 33 && bpDb3 > 30,
+  `${bpDb2.toFixed(1)} dB · MP4 ${bpDb3.toFixed(1)} dB · ${JSON.stringify({ ...bpHalf, bpInk2 })}`,
+);
+// No 3D (a forma no espaço da câmera), o mesmo recorte.
+await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'mk-atras', set: { threeD: true } }]));
+await settled();
+const bpInk3 = await mpInk();
+check('Atrás da pessoa no 3D: a forma 3D também some pela metade onde a pessoa está', bpInk3.mid > 380 && bpInk3.mid < 560 && bpInk3.corner > 60, JSON.stringify(bpInk3));
+// Um título de verdade atrás do quadrado que anda (a pessoa animada por keyframes da forma): o print para o Bruno.
+await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'mk1');
+  const pts = c.mask.points.map((q) => [q.x, q.y]);
+  // O quadrado do vídeo: 80 px em x = 100 + t·200/3, y = 140 + t·20 (quadro 640×360, a caixa é o quadro inteiro).
+  const box = (t) => {
+    const x0 = 100 + (t * 200) / 3;
+    const y0 = 140 + t * 20;
+    return [
+      [x0, y0],
+      [x0 + 80, y0],
+      [x0 + 80, y0 + 80],
+      [x0, y0 + 80],
+    ].map(([x, y]) => [Math.round((x / 640 - 0.5) * 10000) / 100, Math.round((y / 360 - 0.5) * 10000) / 100]);
+  };
+  s.dispatch([
+    { op: 'removeClip', clipId: 'mk-atras' },
+    { op: 'addClip', clip: { kind: 'title', id: 'mk-txt', text: 'ATRÁS', start: 0, duration: 3, style: { fontSize: 120 } } },
+    { op: 'setMatte', clipId: 'mk-txt', source: 'mk1', mode: 'person' },
+    { op: 'setProperty', clipId: 'mk-txt', prop: 'matteSee', value: 22 },
+    { op: 'setMaskShape', clipId: 'mk1', t: 0, points: box(0) },
+    { op: 'setMaskShape', clipId: 'mk1', t: 3, points: box(3) },
+  ]);
+  s.setSelection({ clipIds: ['mk-txt'] });
+  window.__diretor.playback.seek(1.2);
+  return pts.length;
+});
+await settled();
+await shot('mascara-6-titulo-atras-da-pessoa');
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch([{ op: 'removeClip', clipId: 'mk-txt' }, { op: 'setMask', clipId: 'mk1', remove: true }]);
+  s.setSelection({ clipIds: ['mk1'] });
+});
+
 // ---- Rastrear: a máscara em volta do quadrado no segundo 1; o botão segue ele pelo clipe todo.
 const pct = (t) => ({ maskX: ((sq(t).x / 640 - 0.5) * 100).toFixed(2), maskY: ((sq(t).y / 360 - 0.5) * 100).toFixed(2) });
 await ev(() => window.__diretor.session.dispatch([{ op: 'setMask', clipId: 'mk1', remove: true }]));
@@ -6462,6 +6599,99 @@ check(
 await page.click('[data-testid=accept]').catch(() => undefined);
 const mkAccepted = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'mkT').props.x?.keyframes.every((k) => k.group === 'rastreio'));
 check('aceitar grava o título andando junto (pontos do grupo Rastreio)', mkAccepted === true, String(mkAccepted));
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+
+// ---- Grudar na cena (no painel do título): com o vídeo dando zoom (1× → 1,2×), um clique gruda o título no pedaço do
+// vídeo embaixo dele (o quadrado): ele anda e cresce junto. Soltar tira; Marcar o lugar (arrastar na prévia) gruda de novo.
+const zoomOf = (t) => 1 + (0.2 * t) / 3;
+// Onde o meio do quadrado aparece no quadro (px do projeto, a partir do meio) com o zoom do vídeo.
+const sqScreen = (t) => ({ x: (sq(t).x - 320) * zoomOf(t), y: (sq(t).y - 180) * zoomOf(t) });
+await ev((at) => {
+  const s = window.__diretor.session;
+  s.dispatch([
+    ...s.project.clips.filter((c) => c.kind === 'title').map((c) => ({ op: 'removeClip', clipId: c.id })),
+    ...(s.project.clips.find((c) => c.id === 'mk1')?.mask ? [{ op: 'setMask', clipId: 'mk1', remove: true }] : []),
+    { op: 'setKeyframe', clipId: 'mk1', prop: 'scale', t: 0, v: 1, ease: 'linear' },
+    { op: 'setKeyframe', clipId: 'mk1', prop: 'scale', t: 3, v: 1.2, ease: 'linear' },
+    { op: 'addClip', clip: { kind: 'title', id: 'gr1', text: 'AQUI', start: 0, duration: 3, style: { fontSize: 36 } } },
+    { op: 'setProperty', clipId: 'gr1', prop: 'x', value: at.x },
+    { op: 'setProperty', clipId: 'gr1', prop: 'y', value: at.y },
+  ]);
+  s.setSelection({ clipIds: ['gr1'] });
+  window.__diretor.playback.seek(1);
+}, { x: Math.round(sqScreen(1).x), y: Math.round(sqScreen(1).y) });
+await settled();
+const grSection = await page.waitForSelector('[data-testid=stick-scene]', { timeout: 5000 }).then(() => true).catch(() => false);
+const grSize = await ev(() => document.querySelector('[data-testid=stick-scene-size]')?.checked ?? null);
+await page.click('[data-testid=stick-scene-start]').catch(() => undefined);
+const grDone = await untilMs(() => ev(() => !!window.__diretor.session.view.clips.find((x) => x.id === 'gr1')?.props.x?.keyframes.some((k) => k.group === 'rastreio')), 30_000);
+const grOf = () =>
+  ev(() => {
+    const s = window.__diretor.session;
+    const c = s.view.clips.find((x) => x.id === 'gr1');
+    const val = (prop, t) => {
+      const ap = c.props[prop];
+      const ks = ap?.keyframes ?? [];
+      if (!ks.length) return ap?.value ?? null;
+      if (t <= ks[0].t) return ks[0].v;
+      for (let i = 1; i < ks.length; i++) if (t <= ks[i].t) return ks[i - 1].v + ((ks[i].v - ks[i - 1].v) * (t - ks[i - 1].t)) / (ks[i].t - ks[i - 1].t);
+      return ks.at(-1).v;
+    };
+    return {
+      n: c.props.x.keyframes.length,
+      ns: c.props.scale?.keyframes.length ?? 0,
+      at: [0, 2, 2.9].map((t) => [val('x', t), val('y', t), val('scale', t)]),
+      label: s.past.at(-1)?.label,
+      result: document.querySelector('[data-testid=stick-scene-result]')?.textContent ?? null,
+    };
+  });
+const gr = await grOf();
+// O meio do título anda como o quadrado na tela (com o zoom) e o tamanho cresce com o zoom (1 no quadro marcado).
+const grErr = (g) =>
+  Math.max(
+    ...[0, 2, 2.9].map((t, i) =>
+      Math.max(Math.abs(g.at[i][0] - Math.round(sqScreen(1).x) - (sqScreen(t).x - sqScreen(1).x)), Math.abs(g.at[i][1] - Math.round(sqScreen(1).y) - (sqScreen(t).y - sqScreen(1).y))),
+    ),
+  );
+const grScaleErr = (g) => Math.max(...[0, 2, 2.9].map((t, i) => Math.abs(g.at[i][2] - zoomOf(t) / zoomOf(1))));
+await ev(() => window.__diretor.playback.seek(2.4));
+await settled();
+await shot('rastreio-5-grudar-na-cena');
+check(
+  'Grudar na cena: um clique gruda o título no fundo embaixo dele; com o zoom do vídeo ele anda e cresce junto',
+  grSection && grSize === true && grDone && grErr(gr) < 3 && grScaleErr(gr) < 0.01 && gr.n >= 2 && gr.n <= 12 && gr.ns >= 2 && gr.label === 'Grudado na cena' && /Grudado de/.test(gr.result ?? ''),
+  `erro ${grErr(gr).toFixed(2)} px, tamanho ${grScaleErr(gr).toFixed(4)} · ${JSON.stringify(gr)}`,
+);
+await page.click('[data-testid=stick-scene-release]').catch(() => undefined);
+const grFree = await ev(() => {
+  const c = window.__diretor.session.view.clips.find((x) => x.id === 'gr1');
+  return { x: c.props.x.keyframes.length, scale: c.props.scale?.keyframes.length ?? 0, label: window.__diretor.session.past.at(-1)?.label };
+});
+await ev(() => window.__diretor.playback.seek(1));
+await settled();
+await page.click('[data-testid=stick-scene-pick]').catch(() => undefined);
+const grPick = await page.waitForSelector('[data-testid=scene-pick]', { timeout: 3000 }).then(() => true).catch(() => false);
+const grCanvas = await page.locator('[data-testid=preview-canvas]').boundingBox();
+if (grPick && grCanvas) {
+  // Em volta do quadrado na tela (o zoom em 1 s), de um canto ao outro.
+  const at = (dx, dy) => [grCanvas.x + (grCanvas.width * (320 + sqScreen(1).x + dx)) / 640, grCanvas.y + (grCanvas.height * (180 + sqScreen(1).y + dy)) / 360];
+  const [ax, ay] = at(-44, -44);
+  const [bx, by] = at(44, 44);
+  await page.mouse.move(ax, ay);
+  await page.mouse.down();
+  await page.mouse.move((ax + bx) / 2, (ay + by) / 2, { steps: 4 });
+  await page.mouse.move(bx, by, { steps: 4 });
+  await page.mouse.up();
+}
+const grDone2 = await untilMs(() => ev(() => !!window.__diretor.session.view.clips.find((x) => x.id === 'gr1')?.props.x?.keyframes.some((k) => k.group === 'rastreio')), 30_000);
+const gr2 = await grOf();
+check(
+  'Soltar tira o rastreio; Marcar o lugar (arrastar na prévia em volta do pedaço) gruda de novo',
+  grFree.x === 0 && grFree.scale === 0 && grFree.label === 'Soltar da cena' && grPick && grDone2 && grErr(gr2) < 3 && gr2.label === 'Grudado na cena' && !(await page.locator('[data-testid=scene-pick]').count()),
+  `erro ${grErr(gr2).toFixed(2)} px · ${JSON.stringify({ grFree, gr2 })}`,
+);
 await ev(() => {
   window.__diretor.session.dirty = false;
 });
@@ -8405,8 +8635,8 @@ const openByT = await ev(() => !!document.querySelector('[data-testid=title-gall
 await keyAt('t');
 const closedByT = await ev(() => !document.querySelector('[data-testid=title-gallery]'));
 check(
-  'galeria de títulos: o botão Título abre Texto e os 8 modelos se mexendo; T abre e fecha, Esc fecha',
-  JSON.stringify(tileIds) === JSON.stringify(['texto', 'chamada', 'nomeCargo', 'contador', 'etiqueta', 'inscrevase', 'faixa', 'palavras', 'letreiro']) &&
+  'galeria de títulos: o botão Título abre Texto e os 9 modelos se mexendo; T abre e fecha, Esc fecha',
+  JSON.stringify(tileIds) === JSON.stringify(['texto', 'chamada', 'nomeCargo', 'contador', 'etiqueta', 'inscrevase', 'faixa', 'palavras', 'letreiro', 'logoGta']) &&
     sumA.every((x) => x > 0) &&
     sumA.filter((x, i) => x !== sumB[i]).length >= 4 &&
     closedByEsc &&
@@ -8540,6 +8770,268 @@ check(
   'o Claude põe uma etiqueta e uma chamada pelos mesmos modelos, em rascunho, e aceitar grava as camadas comuns',
   ttlProp.status === 'active' && ttlDraft.saved === 4 && ttlDraft.draft.includes('NOVO') && ttlDraft.draft.includes('Fique até o fim') && ttlAccepted.some(([id]) => id === 'tag_claude') && ttlAccepted.length === 6,
   JSON.stringify({ status: ttlProp.status ?? ttlProp, ttlDraft, ttlAccepted }),
+);
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+}
+
+// ---------- Logo GTA VI (galeria de títulos): degradê de 4 cores, Suavizar cores, contorno duplo, prévia × placa × MP4 ----------
+{
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = p.clips.filter((c) => c.kind === 'video');
+  d.session.load(p, null);
+  d.pages.set('editar');
+  d.playback.seek(0);
+});
+await keyAt('Escape', 0.2);
+await page.click('[data-testid=add-title]');
+await page.click('[data-testid=title-tpl-logoGta]');
+const gtaId = await ev(() => window.__diretor.session.selection.clipIds[0]);
+const gtaClip = await ev((id) => {
+  const c = window.__diretor.session.project.clips.find((x) => x.id === id);
+  return { text: c.text, style: c.style, fx: c.textFx };
+}, gtaId);
+check(
+  'Logo GTA VI: um clique põe o "VI" com o degradê de 4 cores (Suavizar 82%), contorno fino claro e um grosso escuro por fora, subindo em curva letra a letra',
+  gtaClip.text === 'VI' &&
+    gtaClip.style.color === '#5b63ee' &&
+    gtaClip.style.stroke === '#ffb347' &&
+    gtaClip.style.stroke2 === '#2a0a3c' &&
+    gtaClip.style.stroke2Width > gtaClip.style.strokeWidth &&
+    gtaClip.fx?.in?.effect === 'letterCurve' &&
+    gtaClip.fx?.look?.effect === 'gradient' &&
+    JSON.stringify(gtaClip.fx.look.colors) === JSON.stringify(['#d43fd0', '#f0608e', '#ffad5e']) &&
+    gtaClip.fx.look.soft === 82,
+  JSON.stringify(gtaClip),
+);
+// Na prévia: o azul em cima, o laranja embaixo e o roxo escuro do contorno de fora em volta.
+const near = (d, i, [r, g, b], tol) => Math.abs(d[i] - r) <= tol && Math.abs(d[i + 1] - g) <= tol && Math.abs(d[i + 2] - b) <= tol;
+const gtaColors = async () => {
+  await settled();
+  return ev(() => {
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const t = document.createElement('canvas');
+    t.width = c.width;
+    t.height = c.height;
+    const g = t.getContext('2d');
+    g.drawImage(c, 0, 0);
+    return { w: c.width, h: c.height, d: Array.from(g.getImageData(0, 0, c.width, c.height).data) };
+  });
+};
+const colorStats = ({ w, d }) => {
+  const acc = { blue: [0, 0], orange: [0, 0], outer: [0, 0] };
+  for (let i = 0; i < d.length; i += 4) {
+    const y = Math.floor(i / 4 / w);
+    for (const [k, rgb, tol] of [
+      ['blue', [0x5b, 0x63, 0xee], 30],
+      ['orange', [0xff, 0xad, 0x5e], 30],
+      ['outer', [0x2a, 0x0a, 0x3c], 16],
+    ]) {
+      if (near(d, i, rgb, tol)) {
+        acc[k][0]++;
+        acc[k][1] += y;
+      }
+    }
+  }
+  // Pixels de uma das 4 cores puras: com Suavizar 0% (faixas) são muitos mais que na mistura.
+  let pure = 0;
+  for (let i = 0; i < d.length; i += 4) if ([[0x5b, 0x63, 0xee], [0xd4, 0x3f, 0xd0], [0xf0, 0x60, 0x8e], [0xff, 0xad, 0x5e]].some((rgb) => near(d, i, rgb, 6))) pure++;
+  return { ...Object.fromEntries(Object.entries(acc).map(([k, [n, sy]]) => [k, { n, y: n ? Math.round(sy / n) : -1 }])), pure };
+};
+await ev(() => window.__diretor.playback.seek(2));
+const gtaPrev = colorStats(await gtaColors());
+check(
+  'Logo GTA VI na prévia: azul em cima, laranja embaixo e o contorno roxo escuro em volta',
+  gtaPrev.blue.n > 200 && gtaPrev.orange.n > 200 && gtaPrev.outer.n > 200 && gtaPrev.blue.y < gtaPrev.orange.y,
+  JSON.stringify(gtaPrev),
+);
+// O painel: Contorno de fora em Mais, e no Estilo as cores do degradê (+ Cor, ×) e o Suavizar cores.
+await page.click('[data-testid=style-more]');
+await page.waitForSelector('[data-testid=text-stroke2]');
+const stroke2Btn = await ev(() => document.querySelector('[data-testid=text-stroke2]').textContent);
+await page.click('[data-testid=text-fx-tab-look]');
+await page.waitForSelector('[data-testid=text-fx-gradient]');
+const gradUi = async () =>
+  ev((id) => {
+    const look = window.__diretor.session.project.clips.find((x) => x.id === id).textFx?.look;
+    return { colors: look?.colors ?? null, soft: look?.soft ?? 100, slots: document.querySelectorAll('[data-testid=text-fx-gradient] input[type=color], [data-testid=text-fx-gradient] .color-field').length, softShown: document.querySelector('[data-testid=text-fx-soft]')?.value };
+  }, gtaId);
+const g0 = await gradUi();
+await page.click('[data-testid=text-fx-color-add]');
+const g1 = await gradUi();
+await page.click('[data-testid=text-fx-color-remove-3]');
+const g2 = await gradUi();
+await page.fill('[data-testid=text-fx-soft]', '0');
+await page.press('[data-testid=text-fx-soft]', 'Enter');
+await ev(() => document.activeElement?.blur());
+const g3 = await gradUi();
+const gtaHard = colorStats(await gtaColors());
+await keyAt('Control+z');
+const g4 = await gradUi();
+check(
+  'painel do logo: "Contorno de fora: Com"; + Cor põe a 4ª cor de baixo, × tira, Suavizar cores 0% faz faixas e Ctrl+Z volta para 82%',
+  stroke2Btn === 'Com' &&
+    g0.colors.length === 3 &&
+    g0.softShown === '82' &&
+    g1.colors.length === 4 &&
+    g2.colors.length === 3 &&
+    g3.soft === 0 &&
+    gtaHard.pure > gtaPrev.pure * 1.5 &&
+    g4.soft === 82,
+  JSON.stringify({ stroke2Btn, g0, g1, g2, g3, g4, faixas: gtaHard.pure, misturado: gtaPrev.pure }),
+);
+await ev(() => document.querySelector('[data-testid=text-fx-soft]')?.scrollIntoView({ block: 'end' }));
+await page.waitForTimeout(200);
+await shot('titulos-4-logo-gta-vi');
+// Subir em curva (a entrada do logo): altura, lado, tempo, ordem e os jeitos no painel, cada um editável.
+await page.click('[data-testid=text-fx-tab-in]');
+await page.waitForSelector('[data-testid=text-fx-curve]');
+const curveOf = () => ev((id) => window.__diretor.session.project.clips.find((x) => x.id === id).textFx?.in, gtaId);
+const speedHidden = await ev(() => document.querySelector('.text-fx .anim-speed')?.hidden === true);
+const riseShown = await ev(() => document.querySelector('[data-testid=text-fx-curve-rise]')?.value);
+await page.fill('[data-testid=text-fx-curve-rise]', '95');
+await page.press('[data-testid=text-fx-curve-rise]', 'Enter');
+await page.fill('[data-testid=text-fx-curve-side]', '28');
+await page.press('[data-testid=text-fx-curve-side]', 'Enter');
+await page.fill('[data-testid=text-fx-curve-each]', '0.6');
+await page.press('[data-testid=text-fx-curve-each]', 'Enter');
+await ev(() => document.activeElement?.blur());
+await page.selectOption('[data-testid=text-fx-curve-order]', 'middle');
+await page.click('[data-testid=text-fx-curve-overshoot]');
+const curveSet = await curveOf();
+// No meio da entrada as letras ainda estão embaixo do lugar (o pé do logo mais baixo que parado).
+const lowest = async (t) => {
+  await ev((x) => window.__diretor.playback.seek(x), t);
+  // A altura média do que não é o fundo (a letra surgindo mistura a cor com ele: não dá para procurar a cor exata).
+  const { w, d } = await gtaColors();
+  let n = 0;
+  let sy = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    if (Math.abs(d[i] - 0x22) + Math.abs(d[i + 1] - 0x30) + Math.abs(d[i + 2] - 0x3f) > 60) {
+      n++;
+      sy += Math.floor(i / 4 / w);
+    }
+  }
+  return n ? Math.round(sy / n) : -1;
+};
+const gtaStart = await ev((id) => window.__diretor.session.project.clips.find((x) => x.id === id).start, gtaId);
+const restY = await lowest(2);
+const midY = await lowest(gtaStart + 0.1);
+check(
+  'Subir em curva no painel: Altura, De lado, Cada letra, Ordem e Passar do ponto mudam a entrada; no meio dela as letras ainda estão mais embaixo',
+  speedHidden &&
+    Number(riseShown) > 0 &&
+    curveSet?.effect === 'letterCurve' &&
+    curveSet.rise === 95 &&
+    curveSet.side === 28 &&
+    curveSet.each === 0.6 &&
+    curveSet.order === 'middle' &&
+    curveSet.overshoot === true &&
+    curveSet.duration === undefined &&
+    midY > restY + 5,
+  JSON.stringify({ speedHidden, riseShown, curveSet, gtaStart, restY, midY }),
+);
+await ev((t) => window.__diretor.playback.seek(t), gtaStart + 0.1);
+await settled();
+await ev(() => document.querySelector('[data-testid=text-fx-curve]')?.scrollIntoView({ block: 'end' }));
+await page.waitForTimeout(200);
+await shot('titulos-5-subir-em-curva');
+await ev(() => window.__diretor.playback.seek(2));
+// A placa de vídeo e o MP4 desenham o mesmo logo (no meio da subida e parado).
+const gcG = await ev(() => window.__diretor.compareCompositors(0.5));
+if (!gcG) skip('placa de vídeo com o logo GTA VI', 'sem WebGL neste sistema');
+else {
+  const glPng = join(out, 'logo-gta-placa.png');
+  const cpuPng = join(out, 'logo-gta-canvas.png');
+  writeFileSync(glPng, Buffer.from(gcG.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(gcG.cpu.split(',')[1], 'base64'));
+  const db = psnr(glPng, cpuPng);
+  check('placa de vídeo com o logo GTA VI: o mesmo degradê e os dois contornos do canvas comum', db > 30, `${db.toFixed(1)} dB · ${gcG.gpu}`);
+}
+const gtaMp4 = join(out, 'logo-gta.mp4');
+const gtaFrom = results.length;
+const gtaExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), gtaMp4);
+check('exporta o MP4 com o logo GTA VI', gtaExp.ok, gtaExp.error ?? '');
+if (gtaExp.ok) {
+  for (const f of [15, 60]) {
+    await ev((t) => window.__diretor.playback.seek(t), f / 30);
+    await settled();
+    const prevPng = join(out, `logo-gta-previa-q${f}.png`);
+    writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+    const expPng = join(out, `logo-gta-export-q${f}.png`);
+    frameOf(gtaMp4, f, expPng);
+    const db = psnr(prevPng, expPng, '400:400:440:160');
+    check(`logo GTA VI, quadro ${f}: a prévia sai igual no MP4`, db > 28, `${db.toFixed(1)} dB`);
+  }
+}
+dropIfOk(gtaMp4, results.slice(gtaFrom).every((r) => r.ok));
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+}
+
+// ---------- Legenda em títulos (botão direito na legenda): uma palavra por vez, no tempo dela, no mesmo lugar ----------
+{
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = p.clips.filter((c) => c.kind === 'video');
+  d.session.load(p, null);
+  d.session.dispatch([{ op: 'addClip', clip: { kind: 'caption', id: 'cap_tt', text: 'ONLY LOVE CAN SAVE US', start: 0.5, duration: 2.5, preset: 'contorno' } }], 'Legenda');
+  d.session.setSelection({ clipIds: [] });
+});
+const whiteY = async (t) => {
+  await ev((x) => window.__diretor.playback.seek(x), t);
+  await settled();
+  return ev(() => {
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const t2 = document.createElement('canvas');
+    t2.width = c.width;
+    t2.height = c.height;
+    const g = t2.getContext('2d');
+    g.drawImage(c, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    let sy = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i] > 225 && d[i + 1] > 225 && d[i + 2] > 225) {
+        n++;
+        sy += Math.floor(i / 4 / c.width);
+      }
+    }
+    return { n, y: n ? sy / n / c.height : -1 };
+  });
+};
+const capBefore = await whiteY(1.2);
+await page.click('.lane[data-lane=captions] [data-clip="cap_tt"]', { button: 'right', position: { x: 20, y: 10 } });
+await page.waitForSelector('[data-testid=clip-menu-caption-words]', { timeout: 5000 });
+await page.click('[data-testid=clip-menu-caption-words]');
+const ctInfo = await ev(() => {
+  const s = window.__diretor.session;
+  const ts = s.project.clips.filter((c) => c.kind === 'title').sort((a, b) => a.start - b.start);
+  return { caps: s.project.clips.filter((c) => c.kind === 'caption').length, texts: ts.map((t) => t.text), sel: s.selection.clipIds.length, starts: ts.map((t) => t.start), ends: ts.map((t) => Math.round((t.start + t.duration) * 1000) / 1000) };
+});
+const capAfter = await whiteY(1.2);
+await shot('legenda-em-titulos');
+await keyAt('Control+z');
+const ctUndo = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'caption' || c.kind === 'title').map((c) => c.kind));
+check(
+  'legenda em títulos: o botão direito → "Virar títulos" põe uma palavra por título, uma depois da outra, na mesma altura da tela; Ctrl+Z volta a legenda',
+  ctInfo.caps === 0 &&
+    JSON.stringify(ctInfo.texts) === JSON.stringify(['ONLY', 'LOVE', 'CAN', 'SAVE', 'US']) &&
+    ctInfo.sel === 5 &&
+    ctInfo.starts[0] === 0.5 &&
+    ctInfo.ends[4] === 3 &&
+    ctInfo.starts.slice(1).every((s, i) => s === ctInfo.ends[i]) &&
+    capBefore.n > 100 &&
+    capAfter.n > 30 &&
+    capAfter.n < capBefore.n &&
+    Math.abs(capAfter.y - capBefore.y) < 0.02 &&
+    JSON.stringify(ctUndo) === JSON.stringify(['caption']),
+  JSON.stringify({ ctInfo, capBefore, capAfter, ctUndo }),
 );
 await ev(() => {
   window.__diretor.session.dirty = false;

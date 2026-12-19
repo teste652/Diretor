@@ -6,7 +6,7 @@ import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx
 import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
-import { type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, normalizeMask, normalizeMatte } from './mask';
+import { canHavePerson, type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, isPersonMatte, matteSources, normalizeMask, normalizeMatte } from './mask';
 import { type ColorKey, normalizeColorKey } from './colorKey';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { normalizeSpeed } from './speed';
@@ -132,6 +132,12 @@ export interface TextStyle {
   stroke?: string;
   /** Espessura do contorno (px do projeto). */
   strokeWidth?: number;
+  /**
+   * Contorno de fora (o 2º, em volta do primeiro, como no logo do GTA VI): a cor e quanto ele passa do 1º (px do
+   * projeto). Vazio ou sem = sem ele.
+   */
+  stroke2?: string;
+  stroke2Width?: number;
   /** CAIXA ALTA (o texto continua guardado como foi escrito). */
   caps?: boolean;
   /** Cor de destaque: as palavras destacadas e, no karaokê, a caixa da palavra da vez. */
@@ -868,6 +874,10 @@ function normalizeStyle(raw: unknown, base: TextStyle): TextStyle {
     out.stroke = has('stroke') ? str(s.stroke, '') : (base.stroke ?? '');
     out.strokeWidth = Math.min(STROKE_MAX, Math.max(0, num(s.strokeWidth, base.strokeWidth ?? 4)));
   }
+  if (has('stroke2') || base.stroke2 !== undefined) {
+    out.stroke2 = has('stroke2') ? str(s.stroke2, '') : (base.stroke2 ?? '');
+    out.stroke2Width = Math.min(STROKE_MAX, Math.max(0, num(s.stroke2Width, base.stroke2Width ?? 6)));
+  }
   if (has('caps') || base.caps !== undefined) out.caps = typeof s.caps === 'boolean' ? s.caps : base.caps === true;
   if (has('accent') || base.accent !== undefined) out.accent = has('accent') ? str(s.accent, '') : (base.accent ?? '');
   // Tipografia de motion (linha só, espaço entre letras, altura da linha e brilho): só quando usados.
@@ -1237,13 +1247,13 @@ export function dropBrokenMattes(p: Project): number {
     const f = c as Layer3DFields;
     if (!f.matte) continue;
     const src = p.clips.find((x) => x.id === f.matte!.clipId);
-    if (!src || src.id === c.id || !isMaskKind(src.kind) || !isMaskKind(c.kind)) {
+    if (!src || src.id === c.id || !isMaskKind(src.kind) || !isMaskKind(c.kind) || (isPersonMatte(f.matte) && !canHavePerson(src.kind))) {
       delete f.matte;
       n++;
     }
   }
-  // Um molde não tem recorte: quem é molde de alguém perde o próprio.
-  const sources = new Set(p.clips.map((c) => (c as Layer3DFields).matte?.clipId).filter(Boolean));
+  // Um molde não tem recorte: quem é molde de alguém perde o próprio (o vídeo do "Atrás da pessoa" não é molde).
+  const sources = matteSources(p);
   for (const c of p.clips) {
     const f = c as Layer3DFields;
     if (f.matte && sources.has(c.id)) {

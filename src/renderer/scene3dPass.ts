@@ -28,7 +28,7 @@ import { bleedColors, type Loop, sideWalls, traceAlpha } from '../core/alphaOutl
 import { shapeMoves } from '../core/backgrounds';
 import type { ImageClip, Layer3DClip, Material3D, ShapeClip, Solid3D, TitleClip, VideoClip } from '../core/model';
 import { type MaskSet, masksAt } from '../core/mask';
-import { contentStamp, drawText, imageFit, layoutText, maskImage, maskImageKey, paintShape, shapeBleed, type VideoFrame, videoFit } from '../core/render';
+import { contentStamp, drawText, imageFit, layoutText, maskImage, maskImageKey, paintShape, shapeBleed, textOutlineReach, type VideoFrame, videoFit } from '../core/render';
 import { type Camera3D, type Node3D, project, type Scene3D, apply } from '../core/scene3d';
 import { textShapes } from './fonts3d';
 import { fontsVersion } from './fonts';
@@ -74,6 +74,8 @@ interface Fx {
   fxMatte: { value: THREE.Texture | null };
   fxMatteOn: { value: number };
   fxMatteInv: { value: number };
+  /** Força do molde (o "Ver através" do Atrás da pessoa: 1 = esconde tudo). */
+  fxMatteK: { value: number };
   /** Tamanho da imagem desenhada (o molde do recorte é lido no pixel da tela). */
   fxSize: { value: THREE.Vector2 };
 }
@@ -86,6 +88,7 @@ uniform vec2 fxPlane;
 uniform sampler2D fxMatte;
 uniform float fxMatteOn;
 uniform float fxMatteInv;
+uniform float fxMatteK;
 uniform vec2 fxSize;
 varying vec2 vFxLocal;
 `;
@@ -99,7 +102,7 @@ const FX_APPLY = `#include <opaque_fragment>
     }
     if (fxMatteOn > 0.5) {
       float fxT = texture2D(fxMatte, gl_FragCoord.xy / fxSize).a;
-      fxA *= fxMatteInv > 0.5 ? 1.0 - fxT : fxT;
+      fxA *= mix(1.0, fxMatteInv > 0.5 ? 1.0 - fxT : fxT, fxMatteK);
     }
     if (fxA < 0.004) discard;
     gl_FragColor.a *= fxA;
@@ -118,6 +121,7 @@ function withFx<M extends THREE.Material>(m: M): M {
     fxMatte: { value: null },
     fxMatteOn: { value: 0 },
     fxMatteInv: { value: 0 },
+    fxMatteK: { value: 1 },
     fxSize: { value: new THREE.Vector2(1, 1) },
   };
   m.userData.fx = fx;
@@ -492,7 +496,7 @@ class Scene3DPass {
   private titleSprite(e: Entry, c: TitleClip, scene: Scene3D, q: number, k: number): THREE.Mesh | null {
     const L = layoutText(this.measure, sceneProject(scene), c, scene.time);
     const s = c.style;
-    const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + (s.stroke ? (s.strokeWidth ?? 0) : 0) + (L.fx?.pad ?? 0) * s.fontSize;
+    const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + textOutlineReach(s) + (L.fx?.pad ?? 0) * s.fontSize;
     const bw = L.width + margin * 2;
     const bh = L.height + margin * 2;
     const w = Math.max(1, Math.ceil(bw * q));
@@ -714,6 +718,7 @@ class Scene3DPass {
       fx.fxMatteOn.value = matte ? 1 : 0;
       fx.fxMatte.value = matte ? e.matteTex! : null;
       fx.fxMatteInv.value = matte?.invert ? 1 : 0;
+      fx.fxMatteK.value = matte?.strength ?? 1;
       fx.fxSize.value.set(cw, ch);
     }
     return maskOn || !!matte;

@@ -14,7 +14,7 @@ import { type Clip, type ImageClip, type MediaItem, type Project, type ShapeClip
 import { TRANSITION_MAX } from './transitions';
 import { evalClipProp, flatTurn } from './properties';
 import { imageFit, videoFit, visibleClipsAt } from './render';
-import { maskAlpha, maskAt } from './mask';
+import { maskSetAlpha, masksAt } from './mask';
 import { type Camera3D, cameraAt, projectedQuad, worldMatrix } from './scene3d';
 
 /**
@@ -237,7 +237,8 @@ export function layerCover(p: Project, c: VisualClip, t: number, opts: CoverageO
   if (!quad) return null;
   const map = quadMap(quad);
   if (!map) return null;
-  const g = maskAt(c, t);
+  // Todas as máscaras que recortam a camada (as da pessoa não recortam).
+  const g = masksAt(c, t);
   const box = { x0: Math.min(...quad.map((q) => q.x)), y0: Math.min(...quad.map((q) => q.y)), x1: Math.max(...quad.map((q) => q.x)), y1: Math.max(...quad.map((q) => q.y)) };
   return {
     clip: c,
@@ -250,7 +251,7 @@ export function layerCover(p: Project, c: VisualClip, t: number, opts: CoverageO
       const k = content(u, v);
       if (k === null) return null;
       if (k <= 0) return 0;
-      return opacity * k * (g ? maskAlpha(g, u * pw, v * ph, pw, ph) : 1);
+      return opacity * k * (g ? maskSetAlpha(g, u * pw, v * ph, pw, ph) : 1);
     },
   };
 }

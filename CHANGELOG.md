@@ -4,6 +4,22 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Legenda em títulos.** Botão direito numa legenda (ou em várias escolhidas): **Virar títulos (uma palavra por vez)** troca a legenda por um título para cada palavra, cada uma no tempo dela (o mesmo do karaokê), no mesmo lugar da tela e com a mesma letra, cor e efeitos. **Virar um título** troca por um título só, com a frase toda. Como título, cada palavra pode ir para qualquer lugar, ter keyframes, 3D, Atrás da pessoa e Grudar na cena (bom para vídeo de letra de música). Ctrl+Z volta a legenda. A IA também sabe fazer (captionToTitles).
+- **Logo GTA VI pronto, e as peças dele para usar em qualquer texto.** Na galeria do botão **Título**, o modelo novo **Logo GTA VI**: letras grandes com degradê roxo, rosa e laranja, um contorno fino claro e um grosso escuro por fora, subindo letra por letra. Usa a fonte Pricedown se ela estiver na sua pasta Fontes (senão a Anton). Tudo nele dá para mudar à mão:
+  - **Contorno de fora** (em Mais, embaixo do Contorno): um segundo contorno em volta do primeiro, com cor e espessura.
+  - **Degradê com mais cores:** em Efeitos de texto → Estilo → Degradê, **+ Cor** põe até 4 cores embaixo da cor do texto (× tira). A última cor agora chega mesmo no pé das letras.
+  - **Suavizar cores:** 100% mistura uma cor na outra (como antes); diminuindo, as cores ficam mais puras, até virarem faixas com corte seco em 0%.
+  - **Subir em curva** (entrada nova em Efeitos de texto → Entrada, e a do logo): cada letra sobe de baixo fazendo uma curva de lado, uma depois da outra. Dá para mudar a **Altura** e o **De lado** (px), o tempo **Entre letras** e de **Cada letra**, a **Ordem** (da esquerda, da direita ou do meio) e ligar **Passar do ponto** ou desligar **Surgir aos poucos**.
+  - A IA também sabe fazer (style.stroke2, textEffect gradient com até 4 cores e soft, textEffect letterCurve com as opções, addTemplate logoGta).
+- **Grudar na cena: o texto fica preso num lugar do vídeo (a parede, o chão, uma placa) e anda junto com a câmera.** No título (ou imagem, forma) em cima de um vídeo, seção nova **Grudar na cena**:
+  - **Grudar na cena:** um clique segue o fundo que está embaixo do texto, em todo o tempo dele. Vira keyframes de posição (poucos, retos) no grupo Rastreio, que dá para ajustar na linha do tempo.
+  - **Marcar o lugar:** se embaixo do texto passa uma pessoa, arraste na prévia em volta de um pedaço do fundo com desenho (uma janela, uma mancha) e ele segue esse pedaço.
+  - **Tamanho junto com o zoom** (aparece quando o vídeo tem zoom animado): o texto cresce e encolhe junto com o zoom do vídeo, além de andar. **Soltar** tira o rastreio.
+  - A IA também sabe fazer (track_object no fundo + followTrack com size).
+- **Texto atrás da pessoa, com um clique.** Para o título (ou uma imagem, uma forma) passar por trás de alguém do vídeo:
+  - No vídeo, seção **Máscara**: **Recortar pessoa** (ou **+ Pessoa**, se já tiver máscara). Clique em volta da pessoa na prévia, como no Desenhar por pontos. Essa máscara não esconde nada do vídeo: só marca onde a pessoa está (linha verde-água na prévia). Ela anima ponto por ponto igual às outras (◆ Animar a forma), para seguir a pessoa se mexendo. O botão **Pessoa** vira uma máscara que você já tinha em recorte da pessoa (e volta).
+  - No título, seção nova **Atrás da pessoa**: um clique e ele passa por trás dela. **Ver através** (%) deixa um pouco do texto aparecendo por cima da pessoa (0 = some todo atrás dela; tem ◆ para animar). **Mexer na pessoa** leva aos pontos dela no vídeo; se o vídeo ainda não tem a pessoa marcada, **Marcar a pessoa** começa o contorno.
+  - Igual na prévia, tocando, no 3D e no vídeo exportado. A IA também sabe fazer (setMask com person e setMatte modo person).
 - **Máscara por pontos que se mexe ponto por ponto (para recortar uma pessoa, como no After Effects).** Na máscara por pontos, a linha nova **Animar a forma** tem o ◆:
   - Ponha o ◆ (a forma de agora vira o 1º keyframe), ande com a agulha e **arraste os pontos na prévia**: cada lugar onde você mexe vira um keyframe da forma sozinho. Entre um keyframe e outro, cada ponto anda até o lugar dele no próximo, então a máscara vai seguindo o contorno (a cabeça, o cabelo, o corpo).
   - **Shift+clique** escolhe vários pontos, que andam juntos. Com a forma animada, arrastar dentro da máscara leva a forma inteira (naquele instante).

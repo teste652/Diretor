@@ -103,6 +103,12 @@ import {
   FX_COLORS_MAX,
   FX_DURATION_MAX,
   FX_DURATION_MIN,
+  FX_SOFT_MAX,
+  FX_SOFT_MIN,
+  CURVE,
+  CURVE_KEYS,
+  type LetterOrder,
+  LETTER_ORDERS,
   TEXT_FX_SLOTS,
   type TextFx,
   type TextFxPick,
@@ -114,7 +120,8 @@ import {
   textEffect,
 } from './textFx';
 import { type AddTemplateSpec, TEMPLATE_MAX_DURATION, TEMPLATE_MIN_DURATION, TITLE_TEMPLATE_IDS, templateIds, templateOps, titleTemplate } from './titles';
-import { captionTemplate, emojiError, emojiFor, tallCaptionY } from './captions';
+import { captionTemplate, captionWords, emojiError, emojiFor, tallCaptionY } from './captions';
+import { CAPTION_SPLITS, type CaptionSplit, captionTitleId, captionTitleOps } from './captionTitles';
 import { canonicalFamily } from './fonts';
 import { FREEZE_DEFAULT, FREEZE_MAX, freezePlacement, freezeTarget, isFrozen } from './freeze';
 import { clipsSpan, freshKeyframeIds, withEffects } from './clipboard';
@@ -127,6 +134,7 @@ import {
   fromMaskItems,
   genericMaskProp,
   isMaskKind,
+  canHavePerson,
   isMaskProp,
   MASK_KEYS,
   MASK_MODES,
@@ -167,7 +175,7 @@ import {
 } from './mask';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { type ClipSoundFx, isSoundFxPreset, mergeSoundFx, normalizeSoundFx, SOUND_FX_IDS, soundFxErrors, soundFxName, soundFxPreset } from './audio/soundFx';
-import { type FollowTarget, followOps, trackStore } from './tracking';
+import { FOLLOW_TOLERANCE_MAX, FOLLOW_TOLERANCE_MIN, type FollowTarget, followOps, trackStore } from './tracking';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, retimeKeyframes, sameGroup } from './keyframes';
 import { defaultProps, evalProp, evalShape, isShapeProp, isSpaceProp, keyframeAt, keyframeGroups, propDef, readShapePts, shapeMark, sortedKeyframes } from './properties';
 import { OVERLAP_SEAMS_MAX, OVERLAP_TAIL_MAX, type OverlapSeam, overlapSeamOps } from './overlapSeams';
@@ -606,6 +614,11 @@ export type Op =
       points?: (MaskPoint | [number, number] | [number, number, boolean])[];
       template?: string;
       set?: Partial<Record<MaskProp, number>>;
+      /**
+       * Recorte da pessoa (vídeo ou imagem): esta máscara não recorta o clipe; ela marca a pessoa, e quem está "Atrás
+       * da pessoa" (setMatte mode "person") some ali. false volta a ser máscara comum.
+       */
+      person?: boolean;
       remove?: boolean;
     }
   /**
@@ -642,7 +655,16 @@ export type Op =
    * vídeo `clipId`: "mask" (a máscara do próprio vídeo) ou o id de um título, imagem ou forma que aparece junto. Vira
    * pontos de animação comuns (x/y ou maskX/maskY, grupo "rastreio"), que a pessoa pode ajustar um a um.
    */
-  | { op: 'followTrack'; trackId: string; clipId: string; target: FollowTarget }
+  | {
+      op: 'followTrack';
+      trackId: string;
+      clipId: string;
+      target: FollowTarget;
+      /** Só camada: o tamanho também acompanha o zoom do vídeo (Grudar na cena). */
+      size?: boolean;
+      /** Erro aceito no caminho (px do projeto, padrão 1): mais alto, menos pontos de animação. */
+      tolerance?: number;
+    }
   /**
    * Macro do congelar quadro: no vídeo `clipId` (sem ele, o de cima na agulha), em `at` (segundos da linha do tempo),
    * entra um pedaço parado de `duration` s (padrão 3) com o quadro daquele instante; o vídeo é dividido ali e o que
@@ -667,6 +689,11 @@ export type Op =
    * legendas ("all" = todas). Vira uma updateClip por legenda; no modelo Emoji, cada uma ganha o emoji do texto dela.
    */
   | { op: 'styleCaptions'; clipIds: string[] | 'all'; preset?: CaptionPreset; style?: Partial<TextStyle> }
+  /**
+   * Legenda em títulos (src/core/captionTitles.ts): a legenda sai e entram títulos comuns no lugar dela, com o mesmo
+   * estilo e efeitos. `by` word (padrão): um título por palavra, no tempo dela; whole: um título com o texto todo.
+   */
+  | { op: 'captionToTitles'; clipId: string; by?: CaptionSplit; id?: string }
   /**
    * Macro dos modelos de título (src/core/titles.ts): chamada grande, nome e cargo, contador, etiqueta, inscreva-se e
    * faixa em `at`, como camadas comuns (títulos, forma, máscara e pontos de animação), num passo só de desfazer.
@@ -705,7 +732,7 @@ export type Op =
    * estilo) de um título ou legenda. `effect` null tira o efeito do lugar `slot` (sem slot: tira todos). Vira uma
    * updateClip com textFx.
    */
-  | { op: 'textEffect'; clipId: string; effect: string | null; slot?: TextFxSlot; duration?: number; amount?: number; colors?: string[] }
+  | ({ op: 'textEffect'; clipId: string; effect: string | null; slot?: TextFxSlot; duration?: number; amount?: number; colors?: string[]; soft?: number } & Pick<TextFxPick, (typeof CURVE_KEYS)[number]>)
   /**
    * Etiquetas (src/core/tags.ts): setinhas num quadro, na régua (`at` da linha do tempo) ou presas num clipe (`clipId`
    * e `at` dentro dele). São só da pessoa (USER_ONLY_OPS); apagar um trecho (removeRanges) leva as da régua junto com
@@ -782,17 +809,17 @@ const speedDuration = (c: Clip, sp: number): number => round((c.duration * speed
 const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
-const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
+const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
 const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx', 'blend', 'colorKey'];
 const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'colorKey'];
-const MASK_FIELDS = ['shape', 'invert', 'points', 'more'];
-const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode'];
+const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'more'];
+const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode', 'person'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
-const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors'];
+const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
@@ -822,12 +849,12 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setClipColor: ['clipId', 'set', 'curves', 'look', 'reset'],
   addLut: ['lut'],
   setTransition: ['clipId', 'at', 'type', 'duration', 'direction'],
-  setMask: ['clipId', 'index', 'shape', 'invert', 'mode', 'points', 'template', 'set', 'remove'],
+  setMask: ['clipId', 'index', 'shape', 'invert', 'mode', 'points', 'template', 'set', 'person', 'remove'],
   setMaskShape: ['clipId', 'index', 't', 'points', 'ease', 'curve'],
   addMaskPoint: ['clipId', 'index', 'after', 'x', 'y', 't', 'smooth'],
   removeMaskPoint: ['clipId', 'index', 'point'],
   setMatte: ['clipId', 'source', 'mode', 'invert', 'remove'],
-  followTrack: ['trackId', 'clipId', 'target'],
+  followTrack: ['trackId', 'clipId', 'target', 'size', 'tolerance'],
   freezeFrame: ['clipId', 'at', 'duration'],
   insertFreeze: ['clipId', 't', 'start', 'duration', 'newId'],
   pasteClips: ['clips', 'at'],
@@ -841,7 +868,8 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addShine: ADD_SHINE_KEYS,
   addSoundEffect: ['effect', 'at', 'duration', 'id', 'amount'],
   cameraPass: ['clipId', 'at', 'duration', 'x', 'y', 'id'],
-  textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors'],
+  textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS],
+  captionToTitles: ['clipId', 'by', 'id'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'curve', 'group'],
   addTag: ['tag'],
   updateTag: ['tagId', 'set'],
@@ -930,6 +958,10 @@ function validateStyle(style: unknown, push: (code: OpError['code'], m: string) 
   if (s.shadow !== undefined && typeof s.shadow !== 'boolean') push('invalid_param', 'style.shadow deve ser true ou false.');
   if (s.stroke !== undefined && (!isStr(s.stroke) || (s.stroke !== '' && !COLOR_RE.test(s.stroke.trim())))) push('invalid_param', 'style.stroke (contorno) deve ser uma cor CSS ou "" (sem contorno).');
   if (s.strokeWidth !== undefined && (!isNum(s.strokeWidth) || s.strokeWidth < 0 || s.strokeWidth > STROKE_MAX)) push('out_of_range', `style.strokeWidth (espessura do contorno) vai de 0 a ${STROKE_MAX} px.`);
+  if (s.stroke2 !== undefined && (!isStr(s.stroke2) || (s.stroke2 !== '' && !COLOR_RE.test(s.stroke2.trim()))))
+    push('invalid_param', 'style.stroke2 (contorno de fora) deve ser uma cor CSS ou "" (sem ele).');
+  if (s.stroke2Width !== undefined && (!isNum(s.stroke2Width) || s.stroke2Width < 0 || s.stroke2Width > STROKE_MAX))
+    push('out_of_range', `style.stroke2Width (espessura do contorno de fora) vai de 0 a ${STROKE_MAX} px.`);
   if (s.caps !== undefined && typeof s.caps !== 'boolean') push('invalid_param', 'style.caps (caixa alta) deve ser true ou false.');
   if (s.accent !== undefined && (!isStr(s.accent) || (s.accent !== '' && !COLOR_RE.test(s.accent.trim())))) push('invalid_param', 'style.accent (cor de destaque) deve ser uma cor CSS ou "".');
   if (s.wrap !== undefined && typeof s.wrap !== 'boolean') push('invalid_param', 'style.wrap deve ser true ou false (false = uma linha só).');
@@ -1138,10 +1170,29 @@ function validateFxPick(slot: TextFxSlot, v: unknown, push: (code: OpError['code
     push('invalid_param', other ? `O efeito "${String(f.effect)}" é de ${other}, não de ${slot}.` : `textFx.${slot}.effect: ${textEffectList(slot)}.`);
   }
   validateFxNumbers(slot, f, push, `textFx.${slot}.`);
+  if (f.soft !== undefined && isStr(f.effect) && f.effect !== 'gradient') push('invalid_param', `textFx.${slot}.soft (suavizar cores) vale só no Degradê (gradient).`);
+  validateCurve(isStr(f.effect) ? f.effect : undefined, f as Record<string, unknown>, push, `textFx.${slot}.`);
+}
+
+/** As opções do Subir em curva (letterCurve): só nele, cada uma no limite dela. `effect` sem: a mudança mantém o efeito. */
+function validateCurve(effect: string | undefined, f: Record<string, unknown>, push: (code: OpError['code'], m: string) => void, prefix = ''): void {
+  const used = CURVE_KEYS.filter((k) => f[k] !== undefined);
+  if (!used.length) return;
+  if (effect !== undefined && effect !== 'letterCurve') return push('invalid_param', `${prefix}${used.join(', ')} vale(m) só no Subir em curva (letterCurve).`);
+  const px = (k: 'rise' | 'side', lo: number) => {
+    const v = f[k];
+    if (v !== undefined && (!isNum(v) || v < lo || v > CURVE.RISE_MAX)) push('out_of_range', `${prefix}${k} vai de ${lo} a ${CURVE.RISE_MAX} px.`);
+  };
+  px('rise', 0);
+  px('side', -CURVE.RISE_MAX);
+  for (const k of ['overshoot', 'fade'] as const) if (f[k] !== undefined && typeof f[k] !== 'boolean') push('invalid_param', `${prefix}${k} deve ser true ou false.`);
+  if (f.gap !== undefined && (!isNum(f.gap) || f.gap < 0 || f.gap > CURVE.GAP_MAX)) push('out_of_range', `${prefix}gap (segundos entre uma letra e a próxima) vai de 0 a ${CURVE.GAP_MAX}.`);
+  if (f.each !== undefined && (!isNum(f.each) || f.each < CURVE.EACH_MIN || f.each > CURVE.EACH_MAX)) push('out_of_range', `${prefix}each (segundos de cada letra) vai de ${CURVE.EACH_MIN} a ${CURVE.EACH_MAX}.`);
+  if (f.order !== undefined && !LETTER_ORDERS.includes(f.order as LetterOrder)) push('invalid_param', `${prefix}order: ${LETTER_ORDERS.join(', ')}.`);
 }
 
 /** Duração, intensidade e cores de um efeito de texto (`prefix` para a mensagem). */
-function validateFxNumbers(slot: TextFxSlot | undefined, f: { duration?: unknown; amount?: unknown; colors?: unknown }, push: (code: OpError['code'], m: string) => void, prefix = ''): void {
+function validateFxNumbers(slot: TextFxSlot | undefined, f: { duration?: unknown; amount?: unknown; colors?: unknown; soft?: unknown }, push: (code: OpError['code'], m: string) => void, prefix = ''): void {
   if (f.duration !== undefined) {
     if (slot && slot !== 'in' && slot !== 'out') push('invalid_param', `${prefix}duration vale só para entrada e saída.`);
     else if (!isNum(f.duration) || f.duration < FX_DURATION_MIN || f.duration > FX_DURATION_MAX) push('out_of_range', `${prefix}duration vai de ${FX_DURATION_MIN} a ${FX_DURATION_MAX} s.`);
@@ -1149,6 +1200,7 @@ function validateFxNumbers(slot: TextFxSlot | undefined, f: { duration?: unknown
   if (f.amount !== undefined && (!isNum(f.amount) || f.amount < FX_AMOUNT_MIN || f.amount > FX_AMOUNT_MAX)) push('out_of_range', `${prefix}amount (intensidade) vai de ${FX_AMOUNT_MIN} a ${FX_AMOUNT_MAX} (1 = normal).`);
   if (f.colors !== undefined && (!Array.isArray(f.colors) || !f.colors.length || f.colors.length > FX_COLORS_MAX || !f.colors.every((c) => isStr(c) && COLOR_RE.test(c.trim()))))
     push('invalid_param', `${prefix}colors: de 1 a ${FX_COLORS_MAX} cores CSS.`);
+  if (f.soft !== undefined && (!isNum(f.soft) || f.soft < FX_SOFT_MIN || f.soft > FX_SOFT_MAX)) push('out_of_range', `${prefix}soft (suavizar cores) vai de ${FX_SOFT_MIN} a ${FX_SOFT_MAX} (%).`);
 }
 
 const textEffectList = (slot: TextFxSlot) => effectsFor(slot).map((d) => d.id).join(', ');
@@ -1204,8 +1256,13 @@ function validateMaskItem(
   cur: MaskItem | undefined,
   push: (code: OpError['code'], m: string) => void,
   autoPoints = false,
+  kind?: ClipKind,
 ): void {
   if (v.shape !== undefined && !MASK_SHAPES.includes(v.shape as MaskShape)) push('invalid_param', `${where}shape: ${MASK_SHAPES.join(', ')}.`);
+  if (v.person !== undefined) {
+    if (typeof v.person !== 'boolean') push('invalid_param', `${where}person deve ser true ou false.`);
+    else if (v.person && kind && !canHavePerson(kind)) push('invalid_param', 'O recorte da pessoa vale só em vídeo e imagem (é onde a pessoa está).');
+  }
   if (v.invert !== undefined && typeof v.invert !== 'boolean') push('invalid_param', `${where}invert deve ser true ou false.`);
   if (v.points !== undefined) {
     validatePoints(v.points, `${where}points`, push);
@@ -1226,13 +1283,13 @@ function validateMask(kind: ClipKind, v: unknown, push: (code: OpError['code'], 
     if (!MASK_FIELDS.includes(k))
       push('invalid_param', `mask.${k} não existe (use shape, invert, points e more; os números são as props maskX, maskY, maskW, maskH, maskRadius e maskFeather).`);
   const curItems = maskItems(cur);
-  validateMaskItem(v, 'mask.', false, curItems[0], push);
+  validateMaskItem(v, 'mask.', false, curItems[0], push, false, kind);
   if (v.more !== undefined) {
     if (!Array.isArray(v.more) || v.more.length > MAX_MASKS - 1) return push('invalid_param', `mask.more deve ser uma lista de até ${MAX_MASKS - 1} máscaras {shape, invert?, points?, mode?}.`);
     v.more.forEach((it, i) => {
       if (!isObj(it)) return push('invalid_param', `mask.more[${i}] deve ser um objeto {shape, invert?, points?, mode?}.`);
-      for (const k of Object.keys(it)) if (!MASK_ITEM_FIELDS.includes(k)) push('invalid_param', `mask.more[${i}].${k} não existe (use shape, invert, points e mode).`);
-      validateMaskItem(it, `mask.more[${i}].`, true, curItems[i + 1], push);
+      for (const k of Object.keys(it)) if (!MASK_ITEM_FIELDS.includes(k)) push('invalid_param', `mask.more[${i}].${k} não existe (use shape, invert, points, mode e person).`);
+      validateMaskItem(it, `mask.more[${i}].`, true, curItems[i + 1], push, false, kind);
     });
   }
 }
@@ -1243,14 +1300,19 @@ function validateMatte(p: Project, c: { id?: string; kind: ClipKind }, v: unknow
   if (!isMaskKind(c.kind)) return push('invalid_param', 'O recorte por outra camada vale só para vídeo, título, imagem e forma.');
   if (!isObj(v)) return push('invalid_param', 'matte deve ser um objeto {clipId, mode?, invert?} ou null.');
   for (const k of Object.keys(v)) if (!MATTE_FIELDS.includes(k)) push('invalid_param', `matte.${k} não existe (use clipId, mode e invert).`);
-  if (v.mode !== undefined && !MATTE_MODES.includes(v.mode as MatteMode)) push('invalid_param', `matte.mode: ${MATTE_MODES.join(' ou ')} (alpha: onde a outra camada tem imagem; luma: onde ela é clara).`);
+  if (v.mode !== undefined && !MATTE_MODES.includes(v.mode as MatteMode))
+    push('invalid_param', `matte.mode: ${MATTE_MODES.join(', ')} (alpha: onde a outra camada tem imagem; luma: onde ela é clara; person: atrás da pessoa do vídeo).`);
   if (v.invert !== undefined && typeof v.invert !== 'boolean') push('invalid_param', 'matte.invert deve ser true ou false.');
+  const person = v.mode === 'person';
+  if (person && v.invert === true) push('invalid_param', 'O "Atrás da pessoa" não inverte (a camada some onde a pessoa está).');
   if (!isStr(v.clipId) || !v.clipId) return push('invalid_param', 'matte.clipId é o id da camada que recorta (vídeo, título, imagem ou forma).');
   const src = findClip(p, v.clipId);
   if (!src) return push('target_not_found', `Camada "${v.clipId}" não existe.`);
   if (c.id && src.id === c.id) return push('invalid_param', 'Uma camada não recorta a si mesma: escolha outra camada como molde.');
   if (!isMaskKind(src.kind)) return push('invalid_param', `Só vídeo, título, imagem ou forma recortam outra camada ("${src.id}" é ${src.kind}).`);
-  if ((src as Layer3DClip).matte) push('invalid_param', `A camada "${src.id}" já é recortada por outra: um molde não pode ter recorte (tire o dela antes).`);
+  if (person) {
+    if (!canHavePerson(src.kind)) return push('invalid_param', `A pessoa fica num vídeo ou numa imagem ("${src.id}" é ${src.kind}).`);
+  } else if ((src as Layer3DClip).matte) push('invalid_param', `A camada "${src.id}" já é recortada por outra: um molde não pode ter recorte (tire o dela antes).`);
   if (c.id && matteSources(p).has(c.id)) {
     const user = p.clips.find((x) => (x as Layer3DClip).matte?.clipId === c.id);
     push('invalid_param', `Esta camada já é o molde de "${user?.id ?? '?'}": um molde não pode ter recorte.`);
@@ -1868,7 +1930,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       const i = o.index ?? 0;
       if (o.remove !== undefined && o.remove !== true) push('invalid_param', 'remove deve ser true (ou omitido).');
       if (o.remove) {
-        if (o.shape !== undefined || o.invert !== undefined || o.template !== undefined || o.set !== undefined || o.mode !== undefined || o.points !== undefined)
+        if (o.shape !== undefined || o.invert !== undefined || o.template !== undefined || o.set !== undefined || o.mode !== undefined || o.points !== undefined || o.person !== undefined)
           push('invalid_param', 'remove tira a máscara: não mande outros campos junto.');
         if (!items.length) push('target_not_found', 'Este clipe não tem máscara.');
         else if (i >= items.length) push('target_not_found', `Este clipe tem ${items.length} máscara${items.length > 1 ? 's' : ''} (index de 0 a ${items.length - 1}).`);
@@ -1877,7 +1939,15 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (i > items.length)
         push('invalid_param', items.length ? `Este clipe tem ${items.length} máscara${items.length > 1 ? 's' : ''}: index ${items.length} põe uma nova.` : 'Ponha antes a 1ª máscara (index 0).');
       if (o.shape !== undefined && o.points !== undefined && o.shape !== 'path') push('invalid_param', 'points só vale com shape "path" (ou sem shape).');
-      validateMaskItem({ ...(o.shape !== undefined ? { shape: o.shape } : {}), ...(o.invert !== undefined ? { invert: o.invert } : {}), ...(o.mode !== undefined ? { mode: o.mode } : {}) }, '', i > 0, items[i], push, true);
+      validateMaskItem(
+        { ...(o.shape !== undefined ? { shape: o.shape } : {}), ...(o.invert !== undefined ? { invert: o.invert } : {}), ...(o.mode !== undefined ? { mode: o.mode } : {}), ...(o.person !== undefined ? { person: o.person } : {}) },
+        '',
+        i > 0,
+        items[i],
+        push,
+        true,
+        c.kind,
+      );
       if (o.points !== undefined) validatePoints(o.points, 'points', push);
       if (o.template !== undefined && !MASK_TEMPLATES.some((m) => m.id === o.template)) push('invalid_param', `template: ${MASK_TEMPLATES.map((m) => m.id).join(', ')}.`);
       if (o.set !== undefined) {
@@ -1951,7 +2021,10 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('invalid_param', 'source é o id da camada que recorta (vídeo, título, imagem ou forma).');
         break;
       }
-      validateMatte(p, c, { clipId: o.source ?? cur!.clipId, ...(o.mode !== undefined ? { mode: o.mode } : {}), ...(o.invert !== undefined ? { invert: o.invert } : {}) }, push);
+      const mode = o.mode ?? cur?.mode;
+      // Trocar para o modo pessoa deixa o inverter de antes para trás (ele não vale lá).
+      const invert = o.invert ?? (mode === 'person' ? undefined : cur?.invert);
+      validateMatte(p, c, { clipId: o.source ?? cur!.clipId, ...(mode !== undefined ? { mode } : {}), ...(invert !== undefined ? { invert } : {}) }, push);
       break;
     }
     case 'followTrack': {
@@ -1984,7 +2057,11 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         else if (l.start >= c.start + c.duration - EPS || l.start + l.duration <= c.start + EPS) push('invalid_param', 'A camada não aparece junto com o vídeo.');
         else if (is3D(l)) push('invalid_param', 'Uma camada 3D não segue o objeto: desligue o 3D dela.');
       }
-      if (!e.length && !followOps(p, c, tr, o.target).length) push('invalid_param', 'O rastreio não cobre o trecho em que a camada aparece.');
+      if (o.size !== undefined && typeof o.size !== 'boolean') push('invalid_param', 'size deve ser true ou false.');
+      else if (o.size && o.target === 'mask') push('invalid_param', 'size vale só para uma camada (a máscara segue só a posição).');
+      if (o.tolerance !== undefined && (!isNum(o.tolerance) || o.tolerance < FOLLOW_TOLERANCE_MIN || o.tolerance > FOLLOW_TOLERANCE_MAX))
+        push('out_of_range', `tolerance vai de ${FOLLOW_TOLERANCE_MIN} a ${FOLLOW_TOLERANCE_MAX} px.`);
+      if (!e.length && !followOps(p, c, tr, o.target, { size: o.size, tolerance: o.tolerance }).length) push('invalid_param', 'O rastreio não cobre o trecho em que a camada aparece.');
       break;
     }
     case 'freezeFrame': {
@@ -2061,6 +2138,19 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (why) push('invalid_param', why);
       else if (['audio', 'camera', 'effect', 'sfx'].includes(c.kind) || ['audio', 'camera', 'effect', 'sfx'].includes((o.from as Clip).kind))
         push('invalid_param', 'Colar efeitos vale para vídeo, título, legenda, imagem e forma.');
+      break;
+    }
+    case 'captionToTitles': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (c.kind !== 'caption') push('invalid_param', `"${c.id}" não é uma legenda.`);
+      else if (trackLocked(p, c)) push('invalid_param', 'A faixa das legendas está travada.');
+      if (o.by !== undefined && !CAPTION_SPLITS.includes(o.by)) push('invalid_param', 'by: word (um título por palavra) ou whole (um título com a frase toda).');
+      if (o.id !== undefined) {
+        if (!isStr(o.id) || !o.id.trim() || o.id.length > 100) push('invalid_param', 'id deve ser um texto.');
+        else if (c?.kind === 'caption')
+          for (let i = 0; i < Math.max(1, captionWords(c.text).length); i++) if (findClip(p, captionTitleId(o.id, i))) push('invalid_param', `Já existe um clipe "${captionTitleId(o.id, i)}".`);
+      }
       break;
     }
     case 'styleCaptions': {
@@ -2223,7 +2313,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       if (o.slot !== undefined && !TEXT_FX_SLOTS.includes(o.slot)) push('invalid_param', 'slot: in (entrada), loop (o tempo todo), out (saída) ou look (estilo).');
       if (o.effect === null) {
-        if (o.duration !== undefined || o.amount !== undefined || o.colors !== undefined) push('invalid_param', 'Para tirar (effect null), mande só o slot (sem slot: tira todos).');
+        if (o.duration !== undefined || o.amount !== undefined || o.colors !== undefined || o.soft !== undefined || CURVE_KEYS.some((k) => o[k] !== undefined))
+          push('invalid_param', 'Para tirar (effect null), mande só o slot (sem slot: tira todos).');
         break;
       }
       const slot = isStr(o.effect) ? slotOf(o.effect) : undefined;
@@ -2233,6 +2324,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       if (o.slot !== undefined && o.slot !== slot) push('invalid_param', `O efeito "${o.effect}" é de ${slot}, não de ${o.slot}.`);
       validateFxNumbers(slot, o, push);
+      if (o.soft !== undefined && o.effect !== 'gradient') push('invalid_param', 'soft (suavizar cores) vale só no Degradê (gradient).');
+      validateCurve(o.effect, o as unknown as Record<string, unknown>, push);
       break;
     }
     case 'addTag': {
@@ -2452,7 +2545,14 @@ function setMaskOps(p: Project, o: Extract<Op, { op: 'setMask' }>): Op[] {
   const wasPath = existing?.shape === 'path' && !!existing.points?.length;
   // Virar máscara por pontos sem dizer os pontos: os da forma de agora (a imagem não muda).
   const points = shape === 'path' ? (given ?? (wasPath ? existing!.points! : pointsForShape(existing?.shape ?? 'rect'))) : undefined;
-  const item: MaskItem = { shape, ...(invert ? { invert: true } : {}), ...(points ? { points } : {}), ...(i > 0 ? { mode: o.mode ?? existing?.mode ?? 'add' } : {}) };
+  const person = o.person ?? existing?.person === true;
+  const item: MaskItem = {
+    shape,
+    ...(invert ? { invert: true } : {}),
+    ...(points ? { points } : {}),
+    ...(i > 0 ? { mode: o.mode ?? existing?.mode ?? 'add' } : {}),
+    ...(person ? { person: true } : {}),
+  };
   const next = [...items];
   next[i] = item;
   const values: Partial<Record<MaskProp, number>> = {};
@@ -2581,6 +2681,7 @@ export function expandOp(p: Project, o: Op): Op[] {
   }
   // Modelo de título: as operações do modelo já aplicadas (ids, máscara e pontos prontos), num passo só.
   if (o.op === 'addTemplate') return applyOps(p, templateOps(p, o)).applied;
+  if (o.op === 'captionToTitles') return applyOps(p, captionTitleOps(p, findClip(p, o.clipId) as CaptionClip, o.by, o.id)).applied;
   if (o.op === 'addBackground') return applyOps(p, backgroundOps(p, o)).applied;
   if (o.op === 'addEffect') return applyOps(p, effectOps(p, o)).applied;
   if (o.op === 'addSoundEffect') return applyOps(p, soundEffectOps(p, o)).applied;
@@ -2593,16 +2694,19 @@ export function expandOp(p: Project, o: Op): Op[] {
     if (o.duration !== undefined) pick.duration = o.duration;
     if (o.amount !== undefined) pick.amount = o.amount;
     if (o.colors !== undefined) pick.colors = o.colors.map((c) => c.trim());
+    if (o.soft !== undefined) pick.soft = o.soft;
+    for (const k of CURVE_KEYS) if (o[k] !== undefined) (pick as Record<string, unknown>)[k] = o[k];
     return [{ op: 'updateClip', clipId: o.clipId, set: { textFx: { [slot]: pick } } }];
   }
-  if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target);
+  if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target, { size: o.size, tolerance: o.tolerance });
   if (o.op === 'setMask') return setMaskOps(p, o);
   if (o.op === 'setMaskShape') return setMaskShapeOps(p, o);
   if (o.op === 'setMatte') {
     const c = findClip(p, o.clipId) as Layer3DClip;
     if (o.remove) return [{ op: 'updateClip', clipId: c.id, set: { matte: null } }];
     const cur = c.matte;
-    const matte: ClipMatte = { clipId: o.source ?? cur!.clipId, mode: o.mode ?? cur?.mode ?? 'alpha', ...((o.invert ?? cur?.invert) ? { invert: true } : {}) };
+    const mode = o.mode ?? cur?.mode ?? 'alpha';
+    const matte: ClipMatte = { clipId: o.source ?? cur!.clipId, mode, ...(mode !== 'person' && (o.invert ?? cur?.invert) ? { invert: true } : {}) };
     return [{ op: 'updateClip', clipId: c.id, set: { matte } }];
   }
   if (o.op === 'freezeFrame') {
@@ -2984,6 +3088,8 @@ function withStyle(base: TextStyle, patch: Partial<TextStyle> | undefined): Text
   // Contorno sem espessura: uma espessura boa para o tamanho da letra.
   if (out.stroke && out.strokeWidth === undefined) out.strokeWidth = Math.max(2, Math.round(out.fontSize * 0.08));
   if (out.strokeWidth !== undefined) out.strokeWidth = Math.round(out.strokeWidth * 10) / 10;
+  if (out.stroke2 && out.stroke2Width === undefined) out.stroke2Width = Math.max(2, Math.round(out.fontSize * 0.06));
+  if (out.stroke2Width !== undefined) out.stroke2Width = Math.round(out.stroke2Width * 10) / 10;
   return out;
 }
 
@@ -3831,6 +3937,8 @@ export function describeOp(o: Op): string {
     }
     case 'addTemplate':
       return `Título pronto: ${titleTemplate(o.template)?.label ?? o.template}`;
+    case 'captionToTitles':
+      return o.by === 'whole' ? 'Legenda em título' : 'Legenda em títulos (por palavra)';
     case 'addBackground':
       return `Fundo: ${backgroundDef(o.background)?.label ?? o.background}`;
     case 'addEffect':

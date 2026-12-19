@@ -25,8 +25,11 @@ import {
   maskPathProp,
   maskPropsOf,
   MATTE_MODE_LABEL,
-  MATTE_MODES,
   MAX_MASKS,
+  canHavePerson,
+  hasPerson,
+  isPersonMatte,
+  TRACK_MATTE_MODES,
 } from '../core/mask';
 import { type Op, planeAspect } from '../core/operations';
 import { clipLocalTime, keyframeAt, propDef } from '../core/properties';
@@ -139,13 +142,23 @@ function ShapeKeyRow({ clip: c, index, time: t }: { clip: Clip; index: number; t
 }
 const KEY_LABEL: Record<MaskKey, string> = { X: 'Posição X', Y: 'Posição Y', W: 'Largura', H: 'Altura', Radius: 'Cantos', Feather: 'Borda suave' };
 
-/** Começa a desenhar a máscara `index` por pontos na prévia (a agulha precisa estar em cima do clipe). */
-function startDrawing(c: Clip, t: number, index: number, mode?: MaskMode): void {
+/**
+ * Começa a desenhar a máscara `index` por pontos na prévia (a agulha precisa estar em cima do clipe). `person`: a nova
+ * é o recorte da pessoa.
+ */
+function startDrawing(c: Clip, t: number, index: number, mode?: MaskMode, person?: boolean): void {
   if (t < c.start || t >= c.start + c.duration) {
     playback.seek(Math.min(c.start + c.duration - 1 / 30, Math.max(c.start, t)));
   }
   maskEdit.set(c.id, Math.min(index, Math.max(0, maskCount(c) - 1)));
-  maskDraw.set({ clipId: c.id, index, ...(mode ? { mode } : {}) });
+  maskDraw.set({ clipId: c.id, index, ...(mode ? { mode } : {}), ...(person ? { person: true } : {}) });
+}
+
+/** Escolhe o vídeo (ou a imagem) e começa a contornar a pessoa nele, como uma máscara por pontos nova. */
+export function startPersonDrawing(src: Clip, t: number): void {
+  session.setSelection({ clipIds: [src.id] });
+  const n = maskCount(src);
+  startDrawing(src, t, n, n ? 'add' : undefined, true);
 }
 
 export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) {
@@ -163,6 +176,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
     if (run([{ op: 'setMask', clipId: c.id, template: tpl.id }], `Máscara: ${tpl.label}`)) maskEdit.set(c.id, 0);
   };
   const setThis = (o: Partial<Extract<Op, { op: 'setMask' }>>, label: string) => run([{ op: 'setMask', clipId: c.id, index: sel, ...o }], label);
+  const person = canHavePerson(c.kind);
   const add = (shape: MaskShape) => {
     const index = items.length;
     if (shape === 'path') return startDrawing(c, t, index, 'add');
@@ -185,8 +199,18 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
               onClick={() => (drawingHere ? maskDraw.set(null) : startDrawing(c, t, 0))}
               data-testid="mask-draw-new"
             >
-              {drawingHere ? 'Desenhando… (Esc cancela)' : 'Desenhar por pontos'}
+              {drawingHere && !drawingHere.person ? 'Desenhando… (Esc cancela)' : 'Desenhar por pontos'}
             </button>
+            {person && (
+              <button
+                className={`btn small ${drawingHere?.person ? 'on' : ''}`}
+                title="Contorne a pessoa clicando em volta dela na prévia. Ela não some: um texto com “Atrás da pessoa” passa por trás dela."
+                onClick={() => (drawingHere ? maskDraw.set(null) : startDrawing(c, t, 0, undefined, true))}
+                data-testid="mask-person-new"
+              >
+                {drawingHere?.person ? 'Contornando… (Esc cancela)' : 'Recortar pessoa'}
+              </button>
+            )}
           </div>
           <p className="hint">Clique numa forma pronta, ou desenhe a sua ponto por ponto na prévia.</p>
         </>
@@ -201,12 +225,18 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
                     key={i}
                     className={`btn small ${i === sel ? 'on' : ''}`}
                     aria-pressed={i === sel}
-                    title={i === 0 ? 'A 1ª máscara (a base)' : `${MASK_MODE_LABEL[m.mode ?? 'add']} com as de cima`}
+                    title={
+                      m.person
+                        ? 'O recorte da pessoa: não esconde nada do vídeo; o texto com “Atrás da pessoa” passa por trás dela'
+                        : i === 0
+                          ? 'A 1ª máscara (a base)'
+                          : `${MASK_MODE_LABEL[m.mode ?? 'add']} com as de cima`
+                    }
                     onClick={() => (editing ? maskEdit.set(c.id, i) : maskEdit.setIndex(i))}
                     data-testid={`mask-item-${i}`}
                   >
-                    {i + 1} · {SHAPE_LABEL[m.shape]}
-                    {i > 0 && <small> {MASK_MODE_LABEL[m.mode ?? 'add'].toLowerCase()}</small>}
+                    {i + 1} · {m.person ? 'Pessoa' : SHAPE_LABEL[m.shape]}
+                    {i > 0 && !m.person && <small> {MASK_MODE_LABEL[m.mode ?? 'add'].toLowerCase()}</small>}
                   </button>
                 ))}
                 {items.length < MAX_MASKS && (
@@ -220,6 +250,16 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
                     <button className="btn small" title="Mais uma máscara desenhada ponto por ponto na prévia" onClick={() => add('path')} data-testid="mask-add-path">
                       + Pontos
                     </button>
+                    {person && (
+                      <button
+                        className="btn small"
+                        title="Contorne a pessoa na prévia (ela não some): o texto com “Atrás da pessoa” passa por trás dela"
+                        onClick={() => startDrawing(c, t, items.length, 'add', true)}
+                        data-testid="mask-add-person"
+                      >
+                        + Pessoa
+                      </button>
+                    )}
                   </>
                 )}
               </div>
@@ -246,15 +286,32 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
                   >
                     Pontos
                   </button>
-                  <button
-                    className={`btn small ${it.invert ? 'on' : ''}`}
-                    aria-pressed={!!it.invert}
-                    title="Mostra o que fica fora da forma e esconde o de dentro"
-                    onClick={() => setThis({ invert: !it.invert }, it.invert ? 'Máscara normal' : 'Inverter a máscara')}
-                    data-testid="mask-invert"
-                  >
-                    Inverter
-                  </button>
+                  {!it.person && (
+                    <button
+                      className={`btn small ${it.invert ? 'on' : ''}`}
+                      aria-pressed={!!it.invert}
+                      title="Mostra o que fica fora da forma e esconde o de dentro"
+                      onClick={() => setThis({ invert: !it.invert }, it.invert ? 'Máscara normal' : 'Inverter a máscara')}
+                      data-testid="mask-invert"
+                    >
+                      Inverter
+                    </button>
+                  )}
+                  {person && (
+                    <button
+                      className={`btn small ${it.person ? 'on' : ''}`}
+                      aria-pressed={!!it.person}
+                      title={
+                        it.person
+                          ? 'Volta a ser uma máscara comum (recorta o vídeo)'
+                          : 'Esta máscara marca a pessoa: o vídeo fica inteiro, e o texto com “Atrás da pessoa” passa por trás dela'
+                      }
+                      onClick={() => setThis({ person: !it.person }, it.person ? 'Máscara comum' : 'Recorte da pessoa')}
+                      data-testid="mask-person"
+                    >
+                      Pessoa
+                    </button>
+                  )}
                   <button
                     className="btn small danger"
                     title={items.length > 1 ? `Tira a máscara ${sel + 1} (as outras ficam)` : 'Tira a máscara'}
@@ -265,9 +322,9 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
                   </button>
                 </div>
               </div>
-              {sel > 0 && (
+              {items.slice(0, sel).some((x) => !!x.person === !!it.person) && (
                 <div className="field">
-                  <label title="Como esta máscara entra nas de cima">Com as de cima</label>
+                  <label title={it.person ? 'Como esta entra no recorte da pessoa de cima' : 'Como esta máscara entra nas de cima'}>Com as de cima</label>
                   <div className="row" style={{ flexWrap: 'wrap' }}>
                     {MASK_MODES.map((m) => (
                       <button
@@ -293,7 +350,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
                       onClick={() => (drawingHere ? maskDraw.set(null) : startDrawing(c, t, sel))}
                       data-testid="mask-redraw"
                     >
-                      {drawingHere?.index === sel ? 'Desenhando… (Esc cancela)' : 'Desenhar de novo'}
+                      {drawingHere?.index === sel ? 'Desenhando… (Esc cancela)' : it.person ? 'Contornar de novo' : 'Desenhar de novo'}
                     </button>
                     <span className="hint">{it.points?.length ?? 0} pontos</span>
                   </div>
@@ -329,6 +386,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
                     : 'Arraste os pontos na prévia. Shift+clique escolhe vários.'}
                 </p>
               )}
+              {it.person && <PersonUsers clip={c} />}
             </>
           )}
           {sel === 0 && c.kind === 'video' && !c.freeze && !threeD && <TrackingBox clip={c as Layer3DClip & { kind: 'video' }} time={t} />}
@@ -351,7 +409,9 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
 export function MatteSection({ clip: c }: { clip: Clip }) {
   const view = session.view;
   const matte = (c as { matte?: ClipMatte }).matte;
-  const users = view.clips.filter((x) => (x as { matte?: ClipMatte }).matte?.clipId === c.id);
+  // Atrás da pessoa usa o mesmo recorte: a seção dele cuida (e o vídeo da pessoa não é molde).
+  if (isPersonMatte(matte)) return null;
+  const users = view.clips.filter((x) => (x as { matte?: ClipMatte }).matte?.clipId === c.id && !isPersonMatte((x as { matte?: ClipMatte }).matte));
   if (users.length) {
     return (
       <div className="section" data-testid="matte-section">
@@ -395,7 +455,7 @@ export function MatteSection({ clip: c }: { clip: Clip }) {
         <div className="field">
           <label>Mostrar</label>
           <div className="row" style={{ flexWrap: 'wrap' }}>
-            {MATTE_MODES.map((m) => (
+            {TRACK_MATTE_MODES.map((m) => (
               <button
                 key={m}
                 className={`btn small ${matte.mode === m ? 'on' : ''}`}
@@ -428,3 +488,109 @@ export function MatteSection({ clip: c }: { clip: Clip }) {
 }
 
 const KIND_LABEL: Partial<Record<Clip['kind'], string>> = { video: 'Vídeo', title: 'Título', image: 'Imagem', shape: 'Forma' };
+
+const nameOf = (x: Clip) => (clipLabel(x) || x.id).slice(0, 24);
+
+/** No recorte da pessoa: quem fica atrás dela (e leva até lá). */
+function PersonUsers({ clip: c }: { clip: Clip }) {
+  const users = session.view.clips.filter((x) => {
+    const m = (x as { matte?: ClipMatte }).matte;
+    return isPersonMatte(m) && m!.clipId === c.id;
+  });
+  if (!users.length)
+    return (
+      <p className="hint" data-testid="person-users" title="Escolha o título (ou a imagem, a forma) e ligue “Atrás da pessoa” nele">
+        Ninguém atrás da pessoa ainda.
+      </p>
+    );
+  return (
+    <div className="field" data-testid="person-users">
+      <label title="Estas camadas passam por trás da pessoa">Atrás dela</label>
+      <div className="row" style={{ flexWrap: 'wrap' }}>
+        {users.map((u) => (
+          <button key={u.id} className="btn small" onClick={() => session.setSelection({ clipIds: [u.id] })} data-testid={`person-goto-${u.id}`}>
+            {nameOf(u)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** O vídeo (ou imagem) que a camada deve usar ao ligar o "Atrás da pessoa": o que tem a pessoa e está na agulha. */
+function personSourceFor(c: Clip, t: number, list: Clip[]): Clip | undefined {
+  const at = (x: Clip) => t >= x.start && t < x.start + x.duration;
+  const over = (x: Clip) => at(x) || (x.start < c.start + c.duration && c.start < x.start + x.duration);
+  return list.find((x) => hasPerson(x) && at(x)) ?? list.find((x) => hasPerson(x) && over(x)) ?? list.find((x) => x.kind === 'video' && at(x)) ?? list.find(over) ?? list[0];
+}
+
+/**
+ * Atrás da pessoa: a camada some onde está a pessoa do vídeo (o recorte da pessoa, uma máscara por pontos marcada como
+ * pessoa), como se passasse por trás dela. O "Ver através" deixa um pouco dela por cima da pessoa (animável).
+ */
+export function BehindPersonSection({ clip: c, time: t }: { clip: Clip; time: number }) {
+  const view = session.view;
+  const matte = (c as { matte?: ClipMatte }).matte;
+  // Com o recorte por outra camada ligado, uma coisa ou outra (é o mesmo recorte).
+  if (matte && !isPersonMatte(matte)) return null;
+  // Quem é molde de outra camada não aparece sozinho: não faz sentido ficar atrás de alguém.
+  if (view.clips.some((x) => (x as { matte?: ClipMatte }).matte?.clipId === c.id && !isPersonMatte((x as { matte?: ClipMatte }).matte))) return null;
+  const list = view.clips.filter((x) => x.id !== c.id && canHavePerson(x.kind));
+  if (!list.length && !matte) return null;
+  const on = isPersonMatte(matte);
+  const src = on ? view.clips.find((x) => x.id === matte!.clipId) : undefined;
+  const turnOn = () => {
+    const pick = personSourceFor(c, t, list);
+    if (pick) run([{ op: 'setMatte', clipId: c.id, source: pick.id, mode: 'person' }], 'Atrás da pessoa');
+  };
+  const personIndex = src ? maskItems((src as { mask?: ClipMask }).mask).findIndex((x) => x.person) : -1;
+  return (
+    <div className="section" data-testid="behind-person">
+      <h4 title="A camada passa por trás da pessoa do vídeo: some onde ela está">Atrás da pessoa</h4>
+      <div className="row" style={{ flexWrap: 'wrap' }}>
+        <button
+          className={`btn small ${on ? 'on' : ''}`}
+          aria-pressed={on}
+          title={on ? 'Volta para a frente da pessoa' : 'Esta camada passa por trás da pessoa do vídeo'}
+          onClick={() => (on ? run([{ op: 'setMatte', clipId: c.id, remove: true }], 'Na frente da pessoa') : turnOn())}
+          data-testid="behind-person-toggle"
+        >
+          Atrás da pessoa
+        </button>
+        {on && src && personIndex < 0 && (
+          <button className="btn small" title="Contorne a pessoa no vídeo, clicando em volta dela na prévia" onClick={() => startPersonDrawing(src, t)} data-testid="behind-person-draw">
+            Marcar a pessoa
+          </button>
+        )}
+        {on && src && personIndex >= 0 && (
+          <button
+            className="btn small"
+            title="Vai para o vídeo com os pontos da pessoa ligados (ande com a agulha e arraste os pontos)"
+            onClick={() => {
+              session.setSelection({ clipIds: [src.id] });
+              maskEdit.set(src.id, personIndex);
+            }}
+            data-testid="behind-person-edit"
+          >
+            Mexer na pessoa
+          </button>
+        )}
+      </div>
+      {on && list.length > 1 && (
+        <div className="field">
+          <label title="O vídeo (ou a imagem) onde está a pessoa">Pessoa de</label>
+          <select className="input" value={matte!.clipId} onChange={(e) => run([{ op: 'setMatte', clipId: c.id, source: e.target.value }], 'Atrás da pessoa')} data-testid="behind-person-source">
+            {list.map((x) => (
+              <option key={x.id} value={x.id}>
+                {KIND_LABEL[x.kind] ?? x.kind}: {(clipLabel(x) || x.id).slice(0, 34)}
+                {hasPerson(x) ? '' : ' (sem pessoa)'}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {on && <PropRow clip={c} def={propDef('matteSee')!} time={t} label="Ver através" testId="behind-person-see" />}
+      {on && src && personIndex < 0 && <p className="hint">Falta marcar a pessoa no vídeo.</p>}
+    </div>
+  );
+}

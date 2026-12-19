@@ -53,6 +53,12 @@ export interface MaskItem {
   points?: MaskPoint[];
   /** Da 2ª máscara em diante: como ela entra nas de antes (padrão: somar). */
   mode?: MaskMode;
+  /**
+   * Recorte da pessoa: esta máscara não recorta a própria camada. Ela marca onde está a pessoa (ou o objeto) do vídeo,
+   * e um título, imagem ou forma com "Atrás da pessoa" (`behindPerson`) some ali, como se ficasse atrás dela. As
+   * máscaras de pessoa de uma camada se juntam entre elas (com o modo de cada uma, a 1ª delas é a base).
+   */
+  person?: boolean;
 }
 
 /** As máscaras de um clipe: a 1ª nos campos de cima (como sempre foi) e as outras em `more`. */
@@ -72,8 +78,14 @@ export function fromMaskItems(items: MaskItem[]): ClipMask | null {
   if (!items.length) return null;
   const [first, ...rest] = items;
   // Tudo dito (inverter e a lista das outras, mesmo vazia): quem recebe troca a máscara inteira, sem sobrar nada da antiga.
-  const item = (it: MaskItem) => ({ shape: it.shape, invert: it.invert === true, ...(it.shape === 'path' && it.points ? { points: it.points } : {}) });
-  return { ...item(first), more: rest.map((it) => ({ ...item(it), mode: it.mode ?? 'add' })) };
+  const item = (it: MaskItem) => ({
+    shape: it.shape,
+    invert: it.invert === true,
+    ...(it.shape === 'path' && it.points ? { points: it.points } : {}),
+    ...(it.person ? { person: true } : {}),
+  });
+  // A 1ª diz também que não é de pessoa (quem recebe junta os campos dela com os da antiga).
+  return { ...item(first), ...(first.person ? {} : { person: false }), more: rest.map((it) => ({ ...item(it), mode: it.mode ?? 'add' })) };
 }
 
 /** Quantas máscaras o clipe tem. */
@@ -252,7 +264,7 @@ function normalizeItem(raw: unknown, withMode: boolean): MaskItem | null {
     }
   }
   const mode: MaskMode = MASK_MODES.includes(r.mode as MaskMode) ? (r.mode as MaskMode) : 'add';
-  return { shape, ...(r.invert === true ? { invert: true } : {}), ...(points ? { points } : {}), ...(withMode ? { mode } : {}) };
+  return { shape, ...(r.invert === true ? { invert: true } : {}), ...(points ? { points } : {}), ...(withMode ? { mode } : {}), ...(r.person === true ? { person: true } : {}) };
 }
 
 export function normalizeMask(raw: unknown): ClipMask | null {
@@ -283,17 +295,23 @@ export function pointsForShape(shape: MaskShape): MaskPoint[] {
 
 // ---------- o recorte por outra camada (track matte) ----------
 
-/** Alfa: a camada aparece onde a outra tem imagem. Luz: onde a outra é clara (branco mostra, preto esconde). */
-export type MatteMode = 'alpha' | 'luma';
-export const MATTE_MODES: MatteMode[] = ['alpha', 'luma'];
-export const MATTE_MODE_LABEL: Record<MatteMode, string> = { alpha: 'Alfa', luma: 'Luz' };
+/**
+ * Alfa: a camada aparece onde a outra tem imagem. Luz: onde a outra é clara (branco mostra, preto esconde). Pessoa
+ * ("Atrás da pessoa"): a camada some onde está o recorte da pessoa do vídeo (as máscaras de pessoa dele), e o vídeo
+ * continua aparecendo.
+ */
+export type MatteMode = 'alpha' | 'luma' | 'person';
+export const MATTE_MODES: MatteMode[] = ['alpha', 'luma', 'person'];
+/** Os modos do recorte por outra camada (o de pessoa tem a seção dele, "Atrás da pessoa"). */
+export const TRACK_MATTE_MODES: MatteMode[] = ['alpha', 'luma'];
+export const MATTE_MODE_LABEL: Record<MatteMode, string> = { alpha: 'Alfa', luma: 'Luz', person: 'Pessoa' };
 
 /** O recorte de uma camada por outra: a outra some da imagem e vira o molde desta. */
 export interface ClipMatte {
-  /** A camada que recorta (vídeo, título, imagem ou forma). */
+  /** A camada que recorta (vídeo, título, imagem ou forma; no modo pessoa, o vídeo ou a imagem com a pessoa). */
   clipId: string;
   mode: MatteMode;
-  /** Mostra o contrário: onde a outra NÃO tem imagem (ou é escura). */
+  /** Mostra o contrário: onde a outra NÃO tem imagem (ou é escura). Não vale no modo pessoa. */
   invert?: boolean;
 }
 
@@ -302,17 +320,45 @@ export function normalizeMatte(raw: unknown): ClipMatte | null {
   const r = raw as Record<string, unknown>;
   if (typeof r.clipId !== 'string' || !r.clipId) return null;
   const mode: MatteMode = MATTE_MODES.includes(r.mode as MatteMode) ? (r.mode as MatteMode) : 'alpha';
-  return { clipId: r.clipId, mode, ...(r.invert === true ? { invert: true } : {}) };
+  return { clipId: r.clipId, mode, ...(r.invert === true && mode !== 'person' ? { invert: true } : {}) };
 }
 
-/** Os ids das camadas que servem de recorte para outra (essas não aparecem sozinhas na imagem). */
+/** O recorte é o "Atrás da pessoa" (a outra camada continua aparecendo). */
+export const isPersonMatte = (m: ClipMatte | null | undefined): boolean => m?.mode === 'person';
+
+/**
+ * Os ids das camadas que servem de molde para outra (essas não aparecem sozinhas na imagem). O vídeo do "Atrás da
+ * pessoa" continua aparecendo: só a pessoa dele recorta.
+ */
 export function matteSources(p: { clips: Clip[] }): Set<string> {
   const out = new Set<string>();
   for (const c of p.clips) {
     const m = (c as { matte?: ClipMatte }).matte;
-    if (m && isMaskKind(c.kind)) out.add(m.clipId);
+    if (m && isMaskKind(c.kind) && !isPersonMatte(m)) out.add(m.clipId);
   }
   return out;
+}
+
+/**
+ * O clipe só com o recorte da pessoa, como máscaras comuns (as de pessoa viram as 1ªs, na ordem, com os números e a
+ * forma animada delas): desenhado, ele mostra só a pessoa. null: o clipe não tem máscara de pessoa.
+ */
+export function personClone<C extends Clip>(c: C): C | null {
+  const all = maskItems((c as { mask?: ClipMask }).mask);
+  const keep = all.map((it, i) => ({ it, i })).filter((x) => x.it.person);
+  if (!keep.length || !isMaskKind(c.kind)) return null;
+  const props = { ...c.props };
+  for (const name of Object.keys(props)) if (maskIndexOfProp(name) >= 0 || maskPathIndex(name) >= 0) delete props[name];
+  keep.forEach(({ i }, j) => {
+    for (const key of MASK_KEYS) {
+      const ap = c.props[maskPropName(i, key)];
+      if (ap) props[maskPropName(j, key)] = ap;
+    }
+    const sh = c.props[maskPathProp(i)];
+    if (sh) props[maskPathProp(j)] = sh;
+  });
+  const mask = fromMaskItems(keep.map(({ it }, j) => ({ shape: it.shape, invert: it.invert, points: it.points, ...(j ? { mode: it.mode ?? 'add' } : {}) })));
+  return { ...c, props, mask } as C;
 }
 
 /** Luminância (0 a 1) de uma cor de 0 a 255 (Rec. 709, como o After Effects faz no recorte por luz). */
@@ -408,14 +454,47 @@ export function combine(a: number, v: number, mode: MaskMode): number {
   return a + v - a * v;
 }
 
-/** Todas as máscaras do clipe no tempo `t` (null: sem máscara). */
+/**
+ * As máscaras que recortam o clipe no tempo `t` (null: sem máscara). As de pessoa (recorte da pessoa) ficam de fora:
+ * elas não recortam a própria camada.
+ */
 export function masksAt(c: Clip, t: number): MaskSet | null {
-  const n = maskCount(c);
-  if (!n || !isMaskKind(c.kind)) return null;
+  return maskSetOf(c, t, false);
+}
+
+/** O recorte da pessoa do clipe no tempo `t`: as máscaras de pessoa juntas (null: o clipe não tem). */
+export function personMasksAt(c: Clip, t: number): MaskSet | null {
+  return maskSetOf(c, t, true);
+}
+
+function maskSetOf(c: Clip, t: number, person: boolean): MaskSet | null {
+  const all = maskItems((c as { mask?: ClipMask }).mask);
+  if (!all.length || !isMaskKind(c.kind)) return null;
   const items: MaskGeom[] = [];
-  for (let i = 0; i < n; i++) items.push(maskAt(c, t, i)!);
+  all.forEach((it, i) => {
+    if (!!it.person !== person) return;
+    const g = maskAt(c, t, i)!;
+    // A 1ª do conjunto é a base (sem modo), mesmo que não seja a 1ª da lista.
+    if (!items.length) delete g.mode;
+    else g.mode ??= 'add';
+    items.push(g);
+  });
+  if (!items.length) return null;
   return { items, cut: outsideValue(items) > 0.5 };
 }
+
+/** Todas as máscaras do clipe no tempo `t`, na ordem da lista (as de pessoa também): para desenhar na prévia. */
+export function allMasksAt(c: Clip, t: number): MaskGeom[] {
+  const n = maskCount(c);
+  if (!n || !isMaskKind(c.kind)) return [];
+  return Array.from({ length: n }, (_, i) => maskAt(c, t, i)!);
+}
+
+/** O clipe tem recorte da pessoa (uma máscara de pessoa)? */
+export const hasPerson = (c: Clip): boolean => isMaskKind(c.kind) && maskItems((c as { mask?: ClipMask }).mask).some((it) => it.person);
+
+/** Quem pode ter o recorte da pessoa: vídeo e imagem (uma foto). */
+export const canHavePerson = (k: ClipKind): boolean => k === 'video' || k === 'image';
 
 const toSet = (g: MaskGeom | MaskSet): MaskSet => ('items' in g ? g : { items: [g], cut: g.invert });
 

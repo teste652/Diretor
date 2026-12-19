@@ -329,6 +329,24 @@ function revealLane(kind: string): void {
   else if (l.top < b.top) body.scrollTop -= b.top - l.top;
 }
 
+/**
+ * Legenda em títulos (botão direito na legenda): as legendas escolhidas (ou só esta) viram títulos comuns, por palavra
+ * ou inteiras, num passo de desfazer; os títulos novos ficam escolhidos.
+ */
+export function captionToTitles(clipId: string, by: 'word' | 'whole'): boolean {
+  const sel = session.selection.clipIds;
+  const ids = (sel.includes(clipId) ? sel : [clipId]).filter((id) => view().clips.find((c) => c.id === id)?.kind === 'caption');
+  if (!ids.length) return false;
+  const firsts = ids.map(() => newId('ttl'));
+  const label = by === 'whole' ? (ids.length > 1 ? `${ids.length} legendas em títulos` : 'Legenda em título') : ids.length > 1 ? `${ids.length} legendas em títulos (por palavra)` : 'Legenda em títulos (por palavra)';
+  const before = new Set(view().clips.map((c) => c.id));
+  if (!run(ids.map((id, i): Op => ({ op: 'captionToTitles', clipId: id, by, id: firsts[i] })), label)) return false;
+  session.setSelection({ clipIds: view().clips.filter((c) => !before.has(c.id) && c.kind === 'title').map((c) => c.id) });
+  setTimeout(() => revealLane('text'), 60);
+  showToast(by === 'whole' ? 'A legenda virou um título (faixa Texto). Ctrl+Z volta.' : 'Cada palavra virou um título no tempo dela (faixa Texto). Ctrl+Z volta.', false, { ms: 5000, tip: true });
+  return true;
+}
+
 export function detachAudio(clipId: string): boolean {
   const sel = session.selection.clipIds;
   const ids = (sel.includes(clipId) ? sel : [clipId]).filter((id) => canDetachAudio(view().clips.find((c) => c.id === id)));

@@ -86,6 +86,8 @@ input, textarea, select, button { font: inherit; color: inherit; }
 textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .row { display: flex; gap: 6px; align-items: center; }
 .row.wrap { flex-wrap: wrap; row-gap: 5px; }
+/* Contorno do texto: cor, Com/Sem e a espessura; a espessura (2,9) cabe inteira no que sobra. */
+.row.stroke-row .input { padding: 0 4px; min-width: 40px; }
 .section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .section h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
 .prop-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 6px; align-items: center; margin: 6px 0; }
@@ -179,6 +181,8 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .mask-overlay.editing .mask-shape.other { fill: transparent; cursor: pointer; }
 .mask-overlay .mask-shape.subtract { stroke: #ff8a80; }
 .mask-overlay .mask-shape.intersect { stroke: #80d8ff; }
+.mask-overlay .mask-shape.person { stroke: #6ef0c8; }
+.mask-overlay.editing .mask-shape.person.on { fill: rgba(110, 240, 200, 0.08); }
 .mask-overlay.drawing .mask-shape { pointer-events: none; }
 /* Pontos da máscara por pontos: vazado = canto, cheio = curva. */
 .mask-overlay .mask-point { fill: #1a1d22; stroke: #ffd166; stroke-width: 2; pointer-events: all; cursor: move; }
@@ -190,6 +194,11 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .mask-overlay .mask-onion.prev { stroke: #ff9ecf; }
 .mask-overlay .mask-onion.next { stroke: #8dffb0; }
 .mask-overlay .mask-draw-catcher { fill: transparent; pointer-events: all; cursor: crosshair; }
+/* Grudar na cena: marcando na prévia o pedaço do fundo a seguir. */
+.scene-pick { position: absolute; left: 0; top: 0; overflow: visible; z-index: 3; }
+.scene-pick .scene-pick-catcher { fill: rgba(0, 0, 0, 0.18); pointer-events: all; cursor: crosshair; }
+.scene-pick .scene-pick-box { fill: rgba(110, 240, 200, 0.12); stroke: #6ef0c8; stroke-width: 1.5; stroke-dasharray: 6 4; pointer-events: none; }
+.scene-pick .scene-pick-tip { fill: #fff; font-size: 13px; paint-order: stroke; stroke: rgba(0, 0, 0, 0.7); stroke-width: 3px; pointer-events: none; }
 .mask-overlay .mask-drawn polyline { fill: none; stroke: #ffd166; stroke-width: 1.5; stroke-dasharray: 5 4; }
 .mask-overlay .mask-drawn * { pointer-events: none; }
 .mask-draw-hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 10px; border-radius: 6px; background: rgba(16, 18, 22, 0.92); color: #f2f4f7; font-size: 12px; line-height: 1.35; text-align: center; pointer-events: none; z-index: 3; }

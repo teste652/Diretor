@@ -18,6 +18,7 @@ import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { scene3d } from './scene3dPass';
 import { pages, usePage } from './pages';
+import { ScenePickOverlay } from './StickPanel';
 import { imageGetter, imagePool, previewImageGetter } from './images';
 import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
@@ -982,6 +983,7 @@ export function Preview() {
         {textEdit && box && selected?.id === textEdit && (selected.kind === 'title' || selected.kind === 'caption') && (
           <PreviewTextEdit key={selected.id} clipId={selected.id} text={selected.text} box={box} onClose={() => setTextEdit(null)} />
         )}
+        {!pb.playing && !before && <ScenePickOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} width={css.sw} height={css.sh} />}
         {maskMap && maskClip && (
           <MaskOverlay
             project={withLiveEdit(shownProject())}

@@ -35,7 +35,8 @@ import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordC
 import { type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
 import { clipLocalTime, editorPropsForKind, keyframeGroups, type PropDef, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { isMaskKind } from '../core/mask';
-import { MaskSection, MatteSection } from './MaskPanel';
+import { BehindPersonSection, MaskSection, MatteSection } from './MaskPanel';
+import { StickSection } from './StickPanel';
 import { pages } from './pages';
 import { draftTime, maskEdit, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
 import { ColorField, NumberField, TextField, run, showToast } from './ui';
@@ -307,6 +308,8 @@ export function Inspector() {
 
       {c.kind !== 'audio' && presetsFor(c).length > 0 && <PresetPicker clip={c} />}
 
+      {isMaskKind(c.kind) && <BehindPersonSection clip={c} time={t} />}
+      <StickSection clip={c} time={t} />
       {isMaskKind(c.kind) && <MaskSection clip={c} time={t} />}
       {isMaskKind(c.kind) && <MatteSection clip={c} />}
 
@@ -880,13 +883,29 @@ function StyleSection({ clip: c, set }: { clip: Extract<Clip, { kind: 'title' | 
           </div>
           <div className="field">
             <label>Contorno</label>
-            <div className="row">
+            <div className="row stroke-row">
               <ColorField value={toHex(st.stroke || '#000000')} onCommit={(v) => style({ stroke: v }, 'Contorno')} />
               <button className={`btn ${st.stroke ? 'on' : ''}`} onClick={() => style(st.stroke ? { stroke: '' } : { stroke: '#000000', strokeWidth: Math.max(2, Math.round(st.fontSize * 0.08)) }, 'Contorno')} data-testid="text-stroke">
                 {st.stroke ? 'Com' : 'Sem'}
               </button>
               {!!st.stroke && (
                 <NumberField value={st.strokeWidth ?? 0} min={0} max={40} step={0.5} digits={1} title="Espessura do contorno" onCommit={(v) => style({ strokeWidth: v }, 'Espessura do contorno')} />
+              )}
+            </div>
+          </div>
+          <div className="field" title="Um segundo contorno, em volta do primeiro (como no logo do GTA VI).">
+            <label>Contorno de fora</label>
+            <div className="row stroke-row">
+              <ColorField value={toHex(st.stroke2 || '#ffffff')} title="Cor do contorno de fora" onCommit={(v) => style({ stroke2: v }, 'Contorno de fora')} />
+              <button
+                className={`btn ${st.stroke2 ? 'on' : ''}`}
+                onClick={() => style(st.stroke2 ? { stroke2: '' } : { stroke2: '#ffffff', stroke2Width: Math.max(2, Math.round(st.fontSize * 0.06)) }, 'Contorno de fora')}
+                data-testid="text-stroke2"
+              >
+                {st.stroke2 ? 'Com' : 'Sem'}
+              </button>
+              {!!st.stroke2 && (
+                <NumberField value={st.stroke2Width ?? 0} min={0} max={40} step={0.5} digits={1} title="Espessura do contorno de fora" onCommit={(v) => style({ stroke2Width: v }, 'Espessura do contorno de fora')} />
               )}
             </div>
           </div>
