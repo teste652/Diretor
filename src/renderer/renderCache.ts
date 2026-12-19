@@ -207,6 +207,8 @@ export const renderCache = {
   async cancel(): Promise<void> {
     const j = job;
     if (!j) return;
+    // Respeita o cancelamento do usuário: a fila não deve reiniciar o mesmo trecho.
+    failedAuto.add(j.key);
     j.signal.cancelled = true;
     await cancelExport();
     await j.done;
