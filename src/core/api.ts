@@ -77,6 +77,8 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
     // Efeito de vídeo: o modelo e, na câmera, os letreiros (a força é a prop amount).
     out.effect = c.effect.preset;
     if (c.effect.camera) out.camera = c.effect.camera;
+    // Brilho: o que foi mexido do modelo (área, cor escolhida, ângulo...).
+    if (c.effect.shine) out.shine = c.effect.shine;
   } else if (c.kind === 'sfx') {
     // Bloco da faixa Efeitos de som: o efeito pega todos os sons do trecho.
     out.soundFx = c.soundFx;
@@ -86,6 +88,10 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
     const { seed: _seed, ...vfx } = c.videoFx;
     out.videoFx = vfx;
   }
+  // Modo de mistura (Clarear, Somar, Sobrepor, Luz suave, Multiplicar).
+  if ('blend' in c && c.blend) out.blend = c.blend;
+  // Selecionar por cor (vídeo e imagem): a camada fica só nas cores (invert: tira as cores).
+  if ('colorKey' in c && c.colorKey) out.colorKey = c.colorKey;
   // Fundo: imagem ou forma atrás de tudo, inclusive do vídeo.
   if ((c.kind === 'image' || c.kind === 'shape') && c.behind) out.behind = true;
   // Tela Motion 3D: camada no espaço 3D e a camada que ela segue.

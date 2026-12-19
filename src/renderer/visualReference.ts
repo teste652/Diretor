@@ -1,7 +1,7 @@
 import { cssFont, DEFAULT_FONT, fontDef } from '../core/fonts';
 import type { ImageClip, Project, VideoClip } from '../core/model';
 import { applyOps, OpValidationError, USER_ONLY_OPS, type Op } from '../core/operations';
-import { renderFrame, type VideoFrame } from '../core/render';
+import { type RenderOptions, renderFrame, type VideoFrame } from '../core/render';
 import type { VisualPreviewInput, VisualReferenceFrame, VisualSheet } from '../shared/visualReference';
 import { colorize } from './colorPass';
 import { fontsReady } from './fonts';
@@ -118,6 +118,7 @@ export async function renderProjectFrames(
   signal: AbortSignal,
   expected: readonly string[] = [],
   side = FRAME_SIDE,
+  extra: Pick<RenderOptions, 'keyView'> = {},
 ): Promise<{ frames: HTMLCanvasElement[]; mediaPlaceholders?: true; mediaUsed?: string[]; mediaErrors?: { id: string; message: string }[] }> {
   await fontsReady();
   signal.throwIfAborted();
@@ -142,7 +143,7 @@ export async function renderProjectFrames(
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(project.settings.width * scale));
       canvas.height = Math.max(1, Math.round(project.settings.height * scale));
-      renderFrame(canvas.getContext('2d')!, project, time, { getVideoFrame: getFrame, getImage: getFrame, colorize, scene3d, transition, effect, scale });
+      renderFrame(canvas.getContext('2d', { willReadFrequently: !!extra.keyView })!, project, time, { getVideoFrame: getFrame, getImage: getFrame, colorize, scene3d, transition, effect, scale, ...extra });
       frames.push(canvas);
     }
     return { frames, ...(hasPlaceholder ? { mediaPlaceholders: true as const } : {}), ...reader.summary() };

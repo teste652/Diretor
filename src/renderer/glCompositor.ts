@@ -11,7 +11,7 @@
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type EffectClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
-import { clipFxAt, clipFxBox, drawItemsAt, drawText, effectAt, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
+import { clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, drawText, effectAt, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
 import { masksAt } from '../core/mask';
@@ -801,6 +801,8 @@ export class GLCompositor {
     const items = drawItemsAt(p, t);
     // Texto de vidro, vazado ou negativo precisa do que está atrás dele: este quadro fica com o canvas comum.
     if (items.some((l) => l.kind === 'clip' && (l.clip.kind === 'title' || l.clip.kind === 'caption') && needsBackdrop(l.clip.textFx))) return false;
+    // Brilho de metal (pintado nos pixels): o canvas comum, o mesmo desenho da exportação.
+    if (needsCanvasFrame(p, t, items, opts.keyView)) return false;
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     for (const l of items) {

@@ -17,11 +17,12 @@ import { drawCameraOsd, EFFECT_PRESETS, EFFECT_TYPES, type EffectSpec, effectLoo
 import { CAMERA_PASS_DEFAULT, CAMERA_PASS_LABEL, canLeadCameraPass } from '../core/cameraPass';
 import { canHaveVideoFx, type Clip, createProject, type EffectClip, findClip, newId, type Project } from '../core/model';
 import { applyOps, type Op } from '../core/operations';
-import { renderFrame, visibleClipsAt } from '../core/render';
+import { drawShine, renderFrame, visibleClipsAt } from '../core/render';
 import { round } from '../core/time';
 import { colorize } from './colorPass';
 import { effectPass } from './effectPass';
-import { beginFxDrag, markedSpanIn, setClipVideoFx } from './fxDrag';
+import { beginFxDrag, isShinePreset, markedSpanIn, setClipVideoFx } from './fxDrag';
+import { SHINE_DEFAULT_DURATION } from '../core/shineOps';
 import { imageGetter } from './images';
 import { previewPool } from './Preview';
 import { scene3d } from './scene3dPass';
@@ -98,7 +99,9 @@ export function addEffectAtPlayhead(preset: string): boolean {
     return ok;
   }
   const id = newId('fx');
-  const { at, duration } = placeFor();
+  const place = placeFor();
+  // O brilho atravessa em 1 s a partir da agulha (no trecho marcado, nele).
+  const { at, duration } = isShinePreset(preset) && place.where !== 'marks' ? { at: round(playback.get().time), duration: SHINE_DEFAULT_DURATION } : place;
   const op: Op = { op: 'addEffect', effect: preset, at, id, ...(duration !== undefined ? { duration } : {}) };
   const ok = run([op], `Efeito: ${effectName(preset)}`);
   if (ok) session.setSelection({ clipIds: [id] });
@@ -343,9 +346,12 @@ function EffectPop({ anchor }: PopProps) {
       }
       const src = baseFor(W, H, now);
       const spec: EffectSpec = { preset: id, seed: 7, camera: today.current };
-      const look = effectLook(spec, 1, t, 30);
+      // O brilho passa a cada 2,2 s (1,6 s atravessando e uma pausa).
+      const shine = isShinePreset(id);
+      const look = effectLook(spec, 1, shine ? t % 2.2 : t, 30, shine ? 1.6 : undefined);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(look?.frame ? effectPass.apply(look.frame, src, 0, 0, W, H) : src, 0, 0, W, H);
+      if (look?.shine) drawShine(ctx, look.shine, 0, 0, W, H, H / 1080, W * H);
       if (look?.osd) drawCameraOsd(ctx, W, H, look.osd, look.osd.mode);
     }
   };
