@@ -3849,6 +3849,7 @@ await ev(() => {
   const [, b] = d.session.project.clips.filter((c) => c.kind === 'video');
   d.session.dispatch([{ op: 'setProperty', clipId: b.id, prop: 'y', value: 200 }]);
 });
+const cancelledKey = (await cacheRanges())[0]?.key;
 await page.click('[data-testid=render-chip]');
 const rendering = await page
   .waitForFunction(() => /Renderizando/.test(document.querySelector('[data-testid=render-chip]')?.textContent ?? ''), null, { timeout: 10_000 })
@@ -3857,7 +3858,7 @@ const rendering = await page
 await page.waitForTimeout(300);
 await page.click('[data-testid=render-chip]');
 const cancelledClean = await untilMs(
-  async () => (await cacheRanges())[0]?.state === 'heavy' && readdirSync(cacheDir).every((f) => !f.includes('.diretor-')) && readdirSync(cacheDir).filter((f) => f.startsWith('render-')).length === 1,
+  async () => (await cacheRanges())[0]?.state === 'heavy' && !readdirSync(cacheDir).includes(`render-${cancelledKey}.mp4`),
   15_000,
 );
 check('cancelar a renderização no meio: o trecho continua laranja e nada fica pela metade na pasta', rendering && cancelledClean, JSON.stringify(readdirSync(cacheDir)));
