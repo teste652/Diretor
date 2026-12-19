@@ -7,13 +7,14 @@
 // tudo o que está embaixo, textos e legendas também) ou na faixa Efeitos de som (pega todos os sons do trecho).
 
 import { soundFxName, soundFxPreset } from '../core/audio/soundFx';
-import { EFFECT_DEFAULT_DURATION, effectDurationAt, effectName } from '../core/effects';
+import { EFFECT_DEFAULT_DURATION, effectDurationAt, effectName, effectPreset } from '../core/effects';
+import { SHINE_DEFAULT_DURATION } from '../core/shineOps';
 import { canHaveVideoFx, type Clip, findClip, newId, projectDuration, type Project } from '../core/model';
 import type { Op } from '../core/operations';
 import { round, snapToFrame } from '../core/time';
 import { createEdgeScroller } from './edgeScroll';
 import { hasSound } from './soundFx';
-import { marks, session } from './store';
+import { marks, playback, session } from './store';
 import { timelineAt } from './timelineCursor';
 import { markedRange } from './timelineLogic';
 import { run } from './ui';
@@ -62,11 +63,24 @@ export function markedSpanIn(c: Clip): { from: number; to: number } | null {
   return { from: round(a), to: round(b) };
 }
 
+export const isShinePreset = (preset: string): boolean => effectPreset(preset)?.type === 'shine';
+
+/**
+ * O trecho do brilho novo dentro do clipe, sem trecho marcado: a luz atravessa em 1 s a partir da agulha (no clipe
+ * inteiro, ela passaria devagar demais). null: o clipe já tem brilho (fica o trecho dele).
+ */
+function shineSpanIn(c: Clip): { from: number; to: number } | null {
+  if (canHaveVideoFx(c) && c.videoFx && isShinePreset(c.videoFx.preset)) return null;
+  const len = Math.min(SHINE_DEFAULT_DURATION, c.duration);
+  const from = Math.min(Math.max(0, playback.get().time - c.start), c.duration - len);
+  return { from: round(from), to: round(from + len) };
+}
+
 /** Põe (ou troca) o efeito de vídeo dentro do clipe; com um trecho marcado em cima dele, só nesse trecho. */
 export function setClipVideoFx(clipId: string, preset: string): boolean {
   const c = findClip(session.view, clipId);
   if (!c || !canHaveVideoFx(c)) return false;
-  const span = markedSpanIn(c);
+  const span = markedSpanIn(c) ?? (isShinePreset(preset) ? shineSpanIn(c) : null);
   const ok = run([{ op: 'updateClip', clipId, set: { videoFx: { preset, ...(span ?? {}) } } }], `Efeito no clipe: ${effectName(preset)}`);
   if (ok) session.setSelection({ clipIds: [clipId] });
   return ok;
@@ -93,7 +107,7 @@ function drop(kind: FxKind, preset: string, d: Exclude<Drop, null>): boolean {
   const name = kind === 'video' ? effectName(preset) : soundFxName(preset);
   if ('at' in d) {
     const id = newId(kind === 'video' ? 'fx' : 'sfx');
-    const duration = dropDuration(p, d.at);
+    const duration = isShinePreset(preset) ? SHINE_DEFAULT_DURATION : dropDuration(p, d.at);
     const op: Op = kind === 'video' ? { op: 'addEffect', effect: preset, at: round(d.at), duration, id } : { op: 'addSoundEffect', effect: preset, at: round(d.at), duration, id };
     const ok = run([op], kind === 'video' ? `Efeito: ${name}` : `Efeito de som: ${name}`);
     if (ok) session.setSelection({ clipIds: [id] });
@@ -102,7 +116,7 @@ function drop(kind: FxKind, preset: string, d: Exclude<Drop, null>): boolean {
   const c = d.clip;
   let op: Op;
   if (d.mode === 'block') op = { op: 'updateClip', clipId: c.id, set: kind === 'video' ? { effect: { preset } } : { soundFx: { preset } } };
-  else op = { op: 'updateClip', clipId: c.id, set: kind === 'video' ? { videoFx: { preset } } : { soundFx: { preset } } };
+  else op = { op: 'updateClip', clipId: c.id, set: kind === 'video' ? { videoFx: { preset, ...((isShinePreset(preset) && shineSpanIn(c)) || {}) } } : { soundFx: { preset } } };
   const ok = run([op], d.mode === 'block' ? `Trocar efeito: ${name}` : kind === 'video' ? `Efeito no clipe: ${name}` : `Efeito de som: ${name}`);
   if (ok) session.setSelection({ clipIds: [c.id] });
   return ok;

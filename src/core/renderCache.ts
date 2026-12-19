@@ -14,6 +14,11 @@ const easeKey = (kf: Keyframe): string => (kf.ease === 'custom' && kf.curve ? `c
 import { type TransitionSpan, transitionSpans, visualExtent } from './transitions';
 import { shapeMoves } from './backgrounds';
 import { needsBackdrop } from './textFx';
+import { type EffectSpec, shineOf } from './effects';
+
+/** Brilho de metal: os pixels do quadro são lidos, a cor é escolhida e a faixa pintada na CPU (bem mais pesado). */
+const SHINE_COST = 2;
+const isShine = (spec: EffectSpec | undefined): boolean => !!spec && !!shineOf(spec);
 
 /** Muda quando o jeito de renderizar muda: os arquivos antigos deixam de valer. */
 export const RENDER_CACHE_VERSION = 1;
@@ -140,6 +145,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
   let layers3d = 0;
   let backdrop = 0;
   let effects = 0;
+  let shines = 0;
   for (const c of clips) {
     if (c.kind === 'video') {
       const m = media.get(c.mediaId);
@@ -154,6 +160,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
       if (c.videoFx) {
         cost += 0.3;
         effects++;
+        if (isShine(c.videoFx)) (cost += SHINE_COST), shines++;
       }
     } else if (c.kind === 'title' || c.kind === 'caption') {
       cost += 0.05;
@@ -172,12 +179,14 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
       // Efeito de vídeo: o quadro inteiro vai para a placa e volta (na prévia parada e na exportação).
       cost += 0.3;
       effects++;
+      if (isShine(c.effect)) (cost += SHINE_COST), shines++;
     } else if (c.kind === 'image' || c.kind === 'shape') {
       cost += c.kind === 'image' ? 0.08 : 0.03;
       if (c.videoFx) {
         // Efeito dentro da camada: ela vai para um quadro à parte, passa pelo efeito e volta.
         cost += 0.3;
         effects++;
+        if (isShine(c.videoFx)) (cost += SHINE_COST), shines++;
       }
       // Fundo que se mexe: a imagem da forma é refeita a cada quadro (do tamanho do quadro).
       if (c.kind === 'shape' && shapeMoves(c.shape)) cost += 0.15;
@@ -206,6 +215,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
   if (shadows > 2) reasons.push(`${shadows} textos com sombra`);
   if (layers3d) reasons.push(layers3d > 1 ? `${layers3d} camadas 3D` : 'camada 3D');
   if (effects) reasons.push(effects > 1 ? `${effects} efeitos de vídeo` : 'efeito de vídeo');
+  if (shines) reasons.push('brilho de metal');
   if (backdrop) reasons.push(backdrop > 1 ? `${backdrop} textos de vidro, vazados ou negativos` : 'texto de vidro, vazado ou negativo');
   return { cost: r6(cost), reasons };
 }
@@ -329,6 +339,9 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       ...('matte' in c && c.matte ? { mt: c.matte } : {}),
       // Fundo (atrás do vídeo): muda a ordem de desenho.
       ...('behind' in c && c.behind ? { bh: 1 } : {}),
+      // Modo de mistura (Clarear, Somar...) e Selecionar por cor.
+      ...('blend' in c && c.blend ? { bl: c.blend } : {}),
+      ...('colorKey' in c && c.colorKey ? { ck: c.colorKey } : {}),
       // Efeitos de texto (entrada, o tempo todo, saída e estilo).
       ...('textFx' in c && c.textFx ? { fx: c.textFx } : {}),
       // Efeito de vídeo dentro do clipe (o modelo, a força e o trecho).

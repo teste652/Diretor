@@ -37,6 +37,8 @@ import { speedOf, toTimeline } from '../core/speed';
 import { elementRate, nextShuttleRate, shuttleLabel } from './shuttle';
 import { saveFrameAndTell } from './frameImage';
 import { liveProps } from './liveProps';
+import { keyView } from './keyView';
+import { rgbHex } from '../core/colorKey';
 
 export const previewPool: { current: VideoPool | null } = { current: null };
 
@@ -309,8 +311,10 @@ export function Preview() {
       transition,
       scene3d,
       effect,
+      // Ver máscara do brilho (ou o conta-gotas: o clipe sem a luz).
+      keyView: keyView.forRender(),
     };
-    const cache = playing ? cached.current : null;
+    const cache = playing && !opts.keyView ? cached.current : null;
     if (cache && cache.el.readyState >= 2) {
       // Trecho renderizado: o quadro pronto, esticado para o tamanho da prévia.
       ctx.drawImage(cache.el, 0, 0, cw, ch);
@@ -677,6 +681,20 @@ export function Preview() {
   const onPointerDown = (e: React.PointerEvent) => {
     // No "Antes" só se olha: clicar não seleciona nem arrasta. O botão do meio é do zoom (arrasta a imagem).
     if (before || e.button === 1) return;
+    // Conta-gotas do brilho: o clique lê a cor do quadro (a prévia está sem a luz) e não seleciona nada.
+    if (keyView.get().picking && e.button === 0) {
+      const cv = canvasRef.current!;
+      const r = cv.getBoundingClientRect();
+      const px = Math.min(cv.width - 2, Math.max(1, Math.round(((e.clientX - r.left) / r.width) * cv.width)));
+      const py = Math.min(cv.height - 2, Math.max(1, Math.round(((e.clientY - r.top) / r.height) * cv.height)));
+      const d = cv.getContext('2d')!.getImageData(px - 1, py - 1, 3, 3).data;
+      let rr = 0;
+      let gg = 0;
+      let bb = 0;
+      for (let i = 0; i < 36; i += 4) (rr += d[i]), (gg += d[i + 1]), (bb += d[i + 2]);
+      keyView.pick(rgbHex(rr / 9, gg / 9, bb / 9));
+      return;
+    }
     const ctx = canvasRef.current!.getContext('2d')!;
     const { x, y } = toProject(e);
     const p = shownProject();
@@ -768,6 +786,30 @@ export function Preview() {
       }),
     [draw],
   );
+  // Ver máscara / conta-gotas do brilho: redesenha e, no conta-gotas, Esc cancela.
+  const [picking, setPicking] = useState(false);
+  const [masking, setMasking] = useState(false);
+  useEffect(
+    () =>
+      keyView.subscribe(() => {
+        const st = keyView.get();
+        setPicking(!!st.picking);
+        setMasking(st.view?.mode === 'mask');
+        draw();
+      }),
+    [draw],
+  );
+  useEffect(() => {
+    if (!picking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      keyView.cancelPick();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [picking]);
   const transformDrag = useRef<{
     clipId: string;
     mode: 'scale' | 'turn';
@@ -890,6 +932,7 @@ export function Preview() {
         {/* O tamanho em pixels do canvas é o do projeto vezes a escala da prévia: quem define é o draw(). */}
         <canvas
           ref={canvasRef}
+          className={picking ? 'picking' : undefined}
           style={{ width: css.w, height: css.h, transform: pz.transform }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -967,6 +1010,14 @@ export function Preview() {
         {readout && (
           <div className="transform-readout" style={{ left: readout.x, top: readout.y }} data-testid="transform-readout">
             {readout.text}
+          </div>
+        )}
+        {(masking || picking) && (
+          <div className="shine-flag" style={{ left: ox + 8, top: oy + 8 }} data-testid="shine-flag">
+            <span className="badge">{picking ? 'Conta-gotas: clique na cor (Esc cancela)' : 'Ver máscara: a área escolhida fica clara'}</span>
+            <button className="btn small" onClick={() => (picking ? keyView.cancelPick() : keyView.setMask(null))} title={picking ? 'Cancelar o conta-gotas' : 'Desligar o Ver máscara'} data-testid="shine-flag-off">
+              ✕
+            </button>
           </div>
         )}
         {zoomed && (

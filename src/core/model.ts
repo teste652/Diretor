@@ -7,6 +7,7 @@ import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } f
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
 import { type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, normalizeMask, normalizeMatte } from './mask';
+import { type ColorKey, normalizeColorKey } from './colorKey';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { normalizeSpeed } from './speed';
 import { normalizeTextFx, type TextFx } from './textFx';
@@ -217,7 +218,42 @@ export interface Solid3D {
 }
 
 /** Campos da tela Motion 3D numa camada que aparece na imagem (vídeo, título, imagem e forma). */
+/**
+ * Modo de mistura da camada (como ela se junta ao que está embaixo): Normal, Clarear (screen: só clareia, o preto some),
+ * Somar (add: soma a luz, estoura rápido), Sobrepor (overlay), Luz suave (soft light) e Multiplicar (só escurece, o
+ * branco some). Vale nas camadas planas (no 3D, a camada sai normal).
+ */
+export type BlendMode = 'normal' | 'screen' | 'add' | 'overlay' | 'softLight' | 'multiply';
+export const BLEND_MODES: { id: BlendMode; label: string; hint: string; op: GlobalCompositeOperation }[] = [
+  { id: 'normal', label: 'Normal', hint: 'A camada cobre o que está embaixo.', op: 'source-over' },
+  { id: 'screen', label: 'Clarear', hint: 'Só clareia: o preto da camada some e o claro acende o que está embaixo (luzes, brilhos, fumaça em fundo preto).', op: 'screen' },
+  { id: 'add', label: 'Somar', hint: 'Soma a luz da camada à de baixo: mais forte que Clarear, estoura para branco.', op: 'lighter' },
+  { id: 'overlay', label: 'Sobrepor', hint: 'Aumenta o contraste: o claro clareia e o escuro escurece o que está embaixo (texturas).', op: 'overlay' },
+  { id: 'softLight', label: 'Luz suave', hint: 'Como Sobrepor, mas mais leve.', op: 'soft-light' },
+  { id: 'multiply', label: 'Multiplicar', hint: 'Só escurece: o branco da camada some (sombras, papel, tinta).', op: 'multiply' },
+];
+export const isBlendMode = (v: unknown): v is BlendMode => BLEND_MODES.some((b) => b.id === v);
+
+/**
+ * Selecionar por cor (vídeo e imagem): a camada fica só onde tem estas cores (src/core/colorKey.ts), quadro a quadro,
+ * depois das máscaras de forma (as duas valem juntas). `invert`: tira as cores (fica o resto, como um chroma key).
+ */
+export type ClipColorKey = ColorKey & { invert?: boolean };
+export const canHaveColorKey = (c: Pick<Clip, 'kind'> | ClipKind): boolean => {
+  const k = typeof c === 'string' ? c : c.kind;
+  return k === 'video' || k === 'image';
+};
+export function normalizeClipColorKey(raw: unknown): ClipColorKey | null {
+  const k = normalizeColorKey(raw);
+  if (!k) return null;
+  return (raw as { invert?: unknown }).invert === true ? { ...k, invert: true } : k;
+}
+
 export interface Layer3DFields {
+  /** Vídeo e imagem: Selecionar por cor (sem o campo: a camada inteira). */
+  colorKey?: ClipColorKey;
+  /** Modo de mistura (sem o campo: Normal). */
+  blend?: Exclude<BlendMode, 'normal'>;
   /** A camada está no espaço 3D: ganha posição Z, giro X/Y/Z e passa a ser vista pela câmera. */
   threeD?: boolean;
   /** Segue outra camada 3D (ou uma câmera): a posição, o giro e o tamanho dela somam aos desta. */
@@ -1045,12 +1081,15 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   // Tela Motion 3D: camada no espaço 3D e a camada que ela segue (conferida depois, com todos os clipes lidos). E a máscara.
   const mask = isLayer3DKind(kind) ? normalizeMask(c.mask) : null;
   const matte = isLayer3DKind(kind) ? normalizeMatte(c.matte) : null;
+  const ckey = canHaveColorKey(kind) && c.colorKey ? normalizeClipColorKey(c.colorKey) : null;
   const l3d = isLayer3DKind(kind)
     ? {
         ...(c.threeD === true ? { threeD: true } : {}),
         ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}),
         ...(mask ? { mask } : {}),
         ...(matte ? { matte } : {}),
+        ...(isBlendMode(c.blend) && c.blend !== 'normal' ? { blend: c.blend } : {}),
+        ...(ckey ? { colorKey: ckey } : {}),
       }
     : {};
   if (kind === 'camera') return { ...base, kind, ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}) } satisfies CameraClip;

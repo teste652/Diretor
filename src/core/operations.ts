@@ -40,6 +40,12 @@ import {
   type ImageClip,
   type ImageFit,
   IMAGE_FITS,
+  BLEND_MODES,
+  type BlendMode,
+  isBlendMode,
+  canHaveColorKey,
+  type ClipColorKey,
+  normalizeClipColorKey,
   defaultImageFit,
   type ShapeClip,
   type CameraClip,
@@ -86,7 +92,10 @@ import {
 import { nextTagNumber, tagColorFor } from './tags';
 import { type AddBackgroundSpec, BACKGROUND_IDS, backgroundDef, backgroundOps } from './backgrounds';
 import { CAMERA_PASS_LABEL, CAMERA_PASS_MAX, CAMERA_PASS_MIN, type CameraPassSpec, cameraPassLayers, cameraPassOps, canLeadCameraPass } from './cameraPass';
-import { type AddEffectSpec, type CameraFields, type ClipVideoFx, EFFECT_DEFAULT_AMOUNT, EFFECT_PRESET_IDS, effectDurationAt, effectName, effectPreset, effectSpecFor, type EffectSpec, isEffectDate, isEffectPreset, isEffectTime, normalizeCamera, normalizeClipVideoFx } from './effects';
+import { type AddEffectSpec, type CameraFields, type ClipVideoFx, EFFECT_DEFAULT_AMOUNT, EFFECT_PRESET_IDS, effectDurationAt, effectName, effectPreset, effectSpecFor, type EffectSpec, isEffectDate, isEffectPreset, isEffectTime, nextShine, normalizeCamera, normalizeClipVideoFx } from './effects';
+import { shineErrors } from './shine';
+import { colorKeyErrors, mergeColorKey } from './colorKey';
+import { ADD_SHINE_KEYS, type AddShineSpec, addShineErrors, addShineOps } from './shineOps';
 import { eachInnerFx, fxActiveAt, retimeFx, spanErrors, splitFx } from './clipFx';
 import {
   FX_AMOUNT_MAX,
@@ -211,6 +220,13 @@ export type ClipChanges = {
   shape?: ShapeChanges;
   /** Imagem e forma: fundo (fica atrás de tudo, inclusive do vídeo). */
   behind?: boolean;
+  /** Vídeo, título, imagem e forma: o modo de mistura (BLEND_MODES; "normal" ou null volta ao normal). */
+  blend?: BlendMode | null;
+  /**
+   * Vídeo e imagem: Selecionar por cor (src/core/colorKey.ts: colors, tolerance, hue/sat/val, limpeza; invert tira as
+   * cores). Os campos mudados entram por cima dos de agora; null tira.
+   */
+  colorKey?: Record<string, unknown> | null;
   /** Título e legenda: efeitos de texto por lugar (in, loop, out, look); null num lugar tira, null no todo tira tudo. */
   textFx?: TextFxPatch | null;
   /** Máscaras: a forma, os pontos, o inverter e as outras (`more`); null tira as máscaras e os números delas. */
@@ -232,7 +248,7 @@ export type ClipChanges = {
   /** Vídeo: a linha na faixa Vídeo (0 = a de baixo, a principal; cada linha acima fica por cima na imagem). */
   row?: number;
   /** Efeito de vídeo: troca o modelo, a semente ou os letreiros da câmera (camera null tira os que foram mudados). */
-  effect?: { preset?: string; seed?: number; camera?: Partial<CameraFields> | null };
+  effect?: { preset?: string; seed?: number; camera?: Partial<CameraFields> | null; shine?: Record<string, unknown> | null };
   /**
    * Vídeo e música: o efeito de som do pedaço (eco, robô...); sem preset muda só a força; from/to (s do clipe) dizem o
    * trecho dentro dele (sem eles, fica o trecho de agora; 0 e a duração = o clipe inteiro); null tira. No bloco da
@@ -248,7 +264,16 @@ export type ClipChanges = {
 };
 
 /** Mudança no efeito de vídeo de dentro do clipe. */
-export type VideoFxPatch = { preset?: string; amount?: number; from?: number; to?: number; seed?: number; camera?: Partial<CameraFields> | null };
+export type VideoFxPatch = {
+  preset?: string;
+  amount?: number;
+  from?: number;
+  to?: number;
+  seed?: number;
+  camera?: Partial<CameraFields> | null;
+  /** Brilho de metal: os campos mudados (src/core/shine.ts; null num campo volta ao do modelo, null tudo volta ao modelo). */
+  shine?: Record<string, unknown> | null;
+};
 
 /** Mudança na forma: o quadriculado e as luzes mudam só o que vier (null tira). */
 export type ShapeChanges = Omit<Partial<ShapeSpec>, 'pattern' | 'lights'> & {
@@ -453,6 +478,10 @@ export type NewClipSpec = {
   anchor?: TextAnchor;
   /** Imagem e forma: fundo (atrás de tudo, inclusive do vídeo). */
   behind?: boolean;
+  /** Modo de mistura (vídeo, título, imagem, forma): BLEND_MODES. */
+  blend?: BlendMode;
+  /** Vídeo e imagem: Selecionar por cor. */
+  colorKey?: Record<string, unknown>;
   /** Título e legenda: efeitos de texto (src/core/textFx.ts). */
   textFx?: TextFx;
   /** Imagem: encaixe no quadro. Sem ele, Preencher quando a proporção bate com a do quadro; senão, Original. */
@@ -666,6 +695,12 @@ export type Op =
    */
   | ({ op: 'cameraPass' } & CameraPassSpec)
   /**
+   * Brilho de metal (src/core/shineOps.ts): uma faixa de luz atravessa a área na diagonal, no trecho pedido (at/duration
+   * ou duas etiquetas). Com clipId, dentro do clipe (só no que ele desenha, ou só na cor escolhida em key); sem, um
+   * bloco na faixa Efeitos. Vira updateClip com videoFx ou addEffect.
+   */
+  | ({ op: 'addShine' } & AddShineSpec)
+  /**
    * Macro dos efeitos de texto (src/core/textFx.ts): põe o efeito no lugar dele (entrada, o tempo todo, saída ou
    * estilo) de um título ou legenda. `effect` null tira o efeito do lugar `slot` (sem slot: tira todos). Vira uma
    * updateClip com textFx.
@@ -748,10 +783,10 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx'];
+const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx', 'blend', 'colorKey'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'colorKey'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'more'];
 const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
@@ -802,7 +837,8 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   styleCaptions: ['clipIds', 'preset', 'style'],
   addTemplate: ['template', 'at', 'id', 'text', 'text2', 'from', 'to', 'decimals', 'accent', 'duration', 'vertical'],
   addBackground: ['background', 'at', 'duration', 'id', 'colors'],
-  addEffect: ['effect', 'at', 'duration', 'id', 'amount', 'camera', 'seed'],
+  addEffect: ['effect', 'at', 'duration', 'id', 'amount', 'camera', 'seed', 'shine'],
+  addShine: ADD_SHINE_KEYS,
   addSoundEffect: ['effect', 'at', 'duration', 'id', 'amount'],
   cameraPass: ['clipId', 'at', 'duration', 'x', 'y', 'id'],
   textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors'],
@@ -929,8 +965,16 @@ function validateTitleExtras(kind: ClipKind, f: { counter?: unknown; anchor?: un
 }
 
 /** Os campos de um efeito de vídeo (semente e, na câmera, os letreiros), para o modelo `preset`. */
-function validateEffectChange(preset: string, v: { seed?: unknown; camera?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+function validateEffectChange(preset: string, v: { seed?: unknown; camera?: unknown; shine?: unknown }, push: (code: OpError['code'], m: string) => void, prev?: EffectSpec): void {
   if (v.seed !== undefined && (!isNum(v.seed) || v.seed < 0)) push('invalid_param', 'seed deve ser um número ≥ 0.');
+  if (v.shine !== undefined && v.shine !== null) {
+    if (effectPreset(preset)?.type !== 'shine') push('invalid_param', 'shine vale só para os efeitos de brilho (brilho-metal, brilho-vidro, brilho-fino).');
+    else {
+      // A escolha por cor que já existe continua (no mesmo modelo ou trocando entre os de brilho).
+      const hasKey = !!prev?.shine?.key && effectPreset(prev.preset)?.type === 'shine';
+      for (const m of shineErrors(v.shine, 'shine', hasKey)) push('invalid_param', m);
+    }
+  }
   if (v.camera === undefined || v.camera === null) return;
   if (effectPreset(preset)?.type !== 'camera') {
     push('invalid_param', 'camera (data, hora, número) vale só para os efeitos de câmera.');
@@ -954,7 +998,8 @@ export function effectOps(p: Project, s: AddEffectSpec): Op[] {
   const at = round(s.at ?? 0);
   const id = s.id ?? newId('fx');
   const duration = round(s.duration ?? effectDurationAt(projectDuration(p), at));
-  const ops: Op[] = [{ op: 'addClip', clip: { kind: 'effect', id, name: effectName(s.effect), start: at, duration, effect: effectSpecFor(s.effect, id, s.camera, s.seed) } }];
+  const shine = nextShine(undefined, s.effect, s.shine as Record<string, unknown> | undefined);
+  const ops: Op[] = [{ op: 'addClip', clip: { kind: 'effect', id, name: effectName(s.effect), start: at, duration, effect: effectSpecFor(s.effect, id, s.camera, s.seed, shine) } }];
   if (s.amount !== undefined && Math.round(s.amount) !== 100) ops.push({ op: 'setProperty', clipId: id, prop: 'amount', value: Math.round(s.amount) });
   return ops;
 }
@@ -985,12 +1030,12 @@ export function soundEffectOps(p: Project, s: AddSoundEffectSpec): Op[] {
 function videoFxErrors(raw: unknown, cur: ClipVideoFx | undefined, dur: number, push: (code: OpError['code'], m: string) => void): void {
   if (raw === null) return;
   if (!isObj(raw)) return push('invalid_param', 'videoFx deve ser um objeto {"preset","amount"?,"from"?,"to"?} ou null (tira o efeito).');
-  for (const k of Object.keys(raw)) if (!['preset', 'amount', 'from', 'to', 'seed', 'camera'].includes(k)) push('invalid_param', `videoFx: campo desconhecido ${k}.`);
+  for (const k of Object.keys(raw)) if (!['preset', 'amount', 'from', 'to', 'seed', 'camera', 'shine'].includes(k)) push('invalid_param', `videoFx: campo desconhecido ${k}.`);
   if (raw.preset !== undefined && !isEffectPreset(raw.preset)) return push('invalid_param', `videoFx.preset: ${EFFECT_PRESET_IDS.join(', ')}.`);
   const preset = (raw.preset as string | undefined) ?? cur?.preset;
   if (!preset) return push('invalid_param', 'videoFx.preset é obrigatório num clipe sem efeito.');
   if (raw.amount !== undefined && (!isNum(raw.amount) || raw.amount < 0 || raw.amount > 100)) push('out_of_range', 'videoFx.amount (força) vai de 0 a 100.');
-  validateEffectChange(preset, { camera: raw.camera, seed: raw.seed }, push);
+  validateEffectChange(preset, { camera: raw.camera, seed: raw.seed, shine: raw.shine }, push, cur);
   const span = { from: raw.from !== undefined ? raw.from : cur?.from, to: raw.to !== undefined ? raw.to : cur?.to };
   for (const m of spanErrors('videoFx', span, dur)) push('out_of_range', m);
 }
@@ -1003,7 +1048,7 @@ function mergeVideoFx(c: Clip, cur: ClipVideoFx | undefined, patch: VideoFxPatch
   // Câmera: os letreiros mudados entram por cima dos de agora (null volta ao padrão).
   const isCam = effectPreset(preset)?.type === 'camera';
   const cam = !isCam ? undefined : patch.camera === null ? undefined : normalizeCamera({ ...(same ? (cur?.camera ?? {}) : {}), ...(patch.camera ?? {}) });
-  const spec = effectSpecFor(preset, c.id, cam, patch.seed !== undefined ? Math.abs(Math.round(patch.seed)) % 1_000_000 : same ? cur!.seed : undefined);
+  const spec = effectSpecFor(preset, c.id, cam, patch.seed !== undefined ? Math.abs(Math.round(patch.seed)) % 1_000_000 : same ? cur!.seed : undefined, nextShine(cur, preset, patch.shine));
   const amount = patch.amount ?? (same ? cur!.amount : EFFECT_DEFAULT_AMOUNT);
   const from = patch.from !== undefined ? patch.from : cur?.from;
   const to = patch.to !== undefined ? patch.to : cur?.to;
@@ -1055,6 +1100,23 @@ function validatePattern(v: unknown, push: (code: OpError['code'], m: string) =>
   for (const k of ['moveX', 'moveY'] as const)
     if (pt[k] !== undefined && (!isNum(pt[k]) || Math.abs(pt[k] as number) > PATTERN_MOVE_MAX)) push('out_of_range', `shape.pattern.${k} (movimento, px por segundo) vai de −${PATTERN_MOVE_MAX} a ${PATTERN_MOVE_MAX}.`);
   if (pt.fade !== undefined && (!isNum(pt.fade) || pt.fade < 0 || pt.fade > 1)) push('out_of_range', 'shape.pattern.fade (sumir nas bordas) vai de 0 a 1.');
+}
+
+/** Modo de mistura: só nas camadas (vídeo, título, imagem, forma). */
+function validateBlend(kind: ClipKind, v: unknown, push: (code: OpError['code'], m: string) => void): void {
+  if (v === undefined || v === null) return;
+  if (!isBlendMode(v)) return push('invalid_param', `blend: ${BLEND_MODES.map((b) => `${b.id} (${b.label})`).join(', ')}.`);
+  if (!isLayer3DKind(kind)) push('invalid_param', 'blend (modo de mistura) vale para vídeo, título, imagem e forma.');
+}
+
+/** Selecionar por cor: só vídeo e imagem (`hasKey`: o clipe já tem uma, a mudança pode vir só com a tolerância). */
+function validateColorKey(kind: ClipKind, v: unknown, push: (code: OpError['code'], m: string) => void, hasKey = false): void {
+  if (v === undefined || v === null) return;
+  if (!canHaveColorKey(kind)) return push('invalid_param', 'colorKey (Selecionar por cor) vale para vídeo e imagem.');
+  if (!isObj(v)) return push('invalid_param', 'colorKey deve ser um objeto: {"colors":["#rrggbb",...],"tolerance"?,"invert"?} ou null (tira).');
+  const { invert, ...rest } = v;
+  if (invert !== undefined && invert !== null && typeof invert !== 'boolean') push('invalid_param', 'colorKey.invert deve ser true ou false.');
+  for (const m of colorKeyErrors(rest, 'colorKey', hasKey)) push('invalid_param', m);
 }
 
 /** Fundo (atrás do vídeo): só imagem e forma. */
@@ -1306,6 +1368,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateMask(c.kind, c.mask, push);
       validateMatte(p, { kind: c.kind, ...(isStr(c.id) ? { id: c.id } : {}) }, c.matte, push);
       validateBehind(c.kind, c.behind, push);
+      validateBlend(c.kind, c.blend, push);
+      validateColorKey(c.kind, c.colorKey, push);
       validateTextFx(c.kind, c.textFx, push);
       if (c.shape !== undefined && c.kind !== 'shape') push('invalid_param', 'shape vale só para kind "shape".');
       if (c.effect !== undefined && c.kind !== 'effect') push('invalid_param', 'effect vale só para kind "effect".');
@@ -1376,6 +1440,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateMask(c.kind, ch.mask, push, (c as Layer3DClip).mask);
       validateMatte(p, c, ch.matte, push);
       validateBehind(c.kind, ch.behind, push);
+      validateBlend(c.kind, ch.blend, push);
+      validateColorKey(c.kind, ch.colorKey, push, 'colorKey' in c && !!c.colorKey);
       validateTextFx(c.kind, ch.textFx, push, (c as { textFx?: TextFx }).textFx);
       if (ch.shape !== undefined) {
         if (c.kind !== 'shape') push('invalid_param', 'shape vale só para forma.');
@@ -1385,7 +1451,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (c.kind !== 'effect') push('invalid_param', 'effect vale só para um efeito de vídeo.');
         else if (!isObj(ch.effect)) push('invalid_param', 'effect deve ser um objeto (preset, seed, camera).');
         else if (ch.effect.preset !== undefined && !isEffectPreset(ch.effect.preset)) push('invalid_param', `effect.preset: ${EFFECT_PRESET_IDS.join(', ')}.`);
-        else validateEffectChange(ch.effect.preset ?? c.effect.preset, ch.effect, push);
+        else validateEffectChange(ch.effect.preset ?? c.effect.preset, ch.effect, push, c.effect);
       }
       if (ch.name !== undefined && (!isStr(ch.name) || ch.name.length > 200)) push('invalid_param', 'name deve ser um texto.');
       const start = ch.start ?? c.start;
@@ -2078,7 +2144,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (o.at !== undefined && (!isNum(o.at) || o.at < 0)) push('out_of_range', 'at deve ser um número ≥ 0 (segundos da linha do tempo).');
       if (o.duration !== undefined && (!isNum(o.duration) || o.duration < MIN_DURATION || o.duration > 36000)) push('out_of_range', `duration vai de ${MIN_DURATION} s a 10 horas.`);
       if (o.amount !== undefined && (!isNum(o.amount) || o.amount < 0 || o.amount > 100)) push('out_of_range', 'amount (força) vai de 0 a 100.');
-      validateEffectChange(o.effect, { camera: o.camera, seed: o.seed }, push);
+      validateEffectChange(o.effect, { camera: o.camera, seed: o.seed, shine: o.shine }, push);
       if (o.id !== undefined) {
         if (!isStr(o.id) || !o.id.trim() || o.id.length > 100) push('invalid_param', 'id deve ser um texto.');
         else if (findClip(p, o.id)) push('invalid_param', `Já existe um clipe "${o.id}".`);
@@ -2107,6 +2173,17 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (e.length) break;
       try {
         applyOps(p, soundEffectOps(p, o));
+      } catch (x) {
+        if (x instanceof OpValidationError) for (const er of x.errors) push(er.code, er.message);
+        else push('invalid_param', x instanceof Error ? x.message : String(x));
+      }
+      break;
+    }
+    case 'addShine': {
+      for (const er of addShineErrors(p, o)) push(er.code, er.message);
+      if (e.length) break;
+      try {
+        applyOps(p, addShineOps(p, o));
       } catch (x) {
         if (x instanceof OpValidationError) for (const er of x.errors) push(er.code, er.message);
         else push('invalid_param', x instanceof Error ? x.message : String(x));
@@ -2508,6 +2585,7 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'addEffect') return applyOps(p, effectOps(p, o)).applied;
   if (o.op === 'addSoundEffect') return applyOps(p, soundEffectOps(p, o)).applied;
   if (o.op === 'cameraPass') return applyOps(p, cameraPassOps(p, o)).applied;
+  if (o.op === 'addShine') return applyOps(p, addShineOps(p, o)).applied;
   if (o.op === 'textEffect') {
     if (o.effect === null) return [{ op: 'updateClip', clipId: o.clipId, set: { textFx: o.slot ? { [o.slot]: null } : null } }];
     const slot = slotOf(o.effect)!;
@@ -2868,6 +2946,21 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
     if (s.behind) c.behind = true;
     else delete c.behind;
   }
+  if (s.colorKey !== undefined && (c.kind === 'video' || c.kind === 'image')) {
+    if (s.colorKey === null) delete c.colorKey;
+    else {
+      const { invert, ...rest } = s.colorKey;
+      const next = Object.keys(rest).length ? mergeColorKey(c.colorKey, rest) : (c.colorKey ?? mergeColorKey(null, {}));
+      const inv = invert === undefined ? !!c.colorKey?.invert : invert === true;
+      const { invert: _old, ...keyOnly } = next as ClipColorKey;
+      c.colorKey = inv ? { ...keyOnly, invert: true } : keyOnly;
+    }
+  }
+  if (s.blend !== undefined && isLayer3DKind(c.kind)) {
+    const l = c as Layer3DClip;
+    if (s.blend && s.blend !== 'normal') l.blend = s.blend;
+    else delete l.blend;
+  }
   if (s.mask !== undefined && isMaskKind(c.kind)) {
     const l = c as Layer3DClip;
     const merged = s.mask === null ? null : normalizeMask({ ...(l.mask ?? { shape: 'rect' }), ...s.mask });
@@ -2927,6 +3020,8 @@ function applyPrimitive(p: Project, o: Op): void {
         ...(s.parentId ? { parentId: s.parentId } : {}),
         ...(s.mask && isMaskKind(s.kind) && normalizeMask(s.mask) ? { mask: normalizeMask(s.mask) as ClipMask } : {}),
         ...(s.matte && isMaskKind(s.kind) && normalizeMatte(s.matte) ? { matte: normalizeMatte(s.matte) as ClipMatte } : {}),
+        ...(s.blend && s.blend !== 'normal' && isLayer3DKind(s.kind) ? { blend: s.blend } : {}),
+        ...(s.colorKey && canHaveColorKey(s.kind) && normalizeClipColorKey(s.colorKey) ? { colorKey: normalizeClipColorKey(s.colorKey)! } : {}),
       };
       const dur = () => round(s.duration ?? defaultLayerDuration(p, s.kind, base.start));
       if (s.kind === 'image') {
@@ -2957,7 +3052,8 @@ function applyPrimitive(p: Project, o: Op): void {
         } satisfies ShapeClip;
       } else if (s.kind === 'effect') {
         const preset = s.effect!.preset!;
-        clip = { ...base, kind: 'effect', name: s.name ?? effectName(preset), duration: dur(), effect: effectSpecFor(preset, base.id, s.effect?.camera, s.effect?.seed) } satisfies EffectClip;
+        const shine = nextShine(undefined, preset, s.effect?.shine as Record<string, unknown> | undefined);
+        clip = { ...base, kind: 'effect', name: s.name ?? effectName(preset), duration: dur(), effect: effectSpecFor(preset, base.id, s.effect?.camera, s.effect?.seed, shine) } satisfies EffectClip;
       } else if (s.kind === 'sfx') {
         const fx = normalizeSoundFx(s.soundFx)!;
         clip = { ...base, kind: 'sfx', name: s.name ?? soundFxName(fx.preset), duration: dur(), soundFx: fx } satisfies SfxClip;
@@ -3070,7 +3166,7 @@ function applyPrimitive(p: Project, o: Op): void {
         // Letreiros: os mudados entram por cima dos de agora; null volta ao padrão; trocar para um efeito que não é
         // câmera tira os letreiros (e voltar para a câmera começa com a data de hoje).
         const cam = !isCam ? undefined : s.effect.camera === null ? undefined : normalizeCamera({ ...(c.effect.camera ?? {}), ...(s.effect.camera ?? {}) });
-        const next = effectSpecFor(preset, c.id, cam, s.effect.seed !== undefined ? Math.abs(Math.round(s.effect.seed)) % 1_000_000 : c.effect.seed);
+        const next = effectSpecFor(preset, c.id, cam, s.effect.seed !== undefined ? Math.abs(Math.round(s.effect.seed)) % 1_000_000 : c.effect.seed, nextShine(c.effect, preset, s.effect.shine));
         if (isCam && c.effect.camera && !s.effect.camera && s.effect.camera !== null) next.camera = { ...c.effect.camera };
         c.effect = next;
         if (s.effect.preset && s.name === undefined) c.name = effectName(preset);
@@ -3622,6 +3718,7 @@ export function touchedClipIds(ops: Op[]): string[] {
     if (o.op === 'addEffect' && isStr(o.id)) ids.add(o.id);
     if (o.op === 'addSoundEffect' && isStr(o.id)) ids.add(o.id);
     if (o.op === 'cameraPass' && isStr(o.id)) ids.add(o.id);
+    if (o.op === 'addShine' && isStr(o.id) && o.clipId === undefined) ids.add(o.id);
   }
   return [...ids];
 }
@@ -3648,6 +3745,8 @@ export function describeOp(o: Op): string {
       if (o.set.parentId !== undefined && Object.keys(o.set).length === 1) return o.set.parentId ? 'Seguir camada' : 'Soltar camada';
       if (o.set.solid !== undefined) return 'Volume 3D';
       if (o.set.textFx !== undefined) return o.set.textFx === null ? 'Tirar os efeitos de texto' : 'Efeito de texto';
+      if (o.set.colorKey !== undefined && Object.keys(o.set).length === 1) return o.set.colorKey === null ? 'Tirar Selecionar por cor' : 'Selecionar por cor';
+      if (o.set.blend !== undefined && Object.keys(o.set).length === 1) return `Mistura: ${BLEND_MODES.find((b) => b.id === (o.set.blend ?? 'normal'))?.label ?? 'Normal'}`;
       if (o.set.behind !== undefined && Object.keys(o.set).length === 1) return o.set.behind ? 'Mandar para trás do vídeo' : 'Trazer para a frente do vídeo';
       if (o.set.shape !== undefined) return 'Editar forma';
       if (o.set.effect !== undefined) return o.set.effect.preset ? `Trocar efeito: ${effectName(o.set.effect.preset)}` : o.set.effect.camera !== undefined ? 'Letreiros da câmera' : 'Editar efeito';
@@ -3740,6 +3839,8 @@ export function describeOp(o: Op): string {
       return `Efeito de som: ${soundFxName(o.effect)}`;
     case 'cameraPass':
       return CAMERA_PASS_LABEL;
+    case 'addShine':
+      return effectName(o.preset ?? 'brilho-metal');
     case 'textEffect':
       return o.effect === null ? 'Tirar efeito de texto' : `Efeito de texto: ${textEffect(o.effect)?.label ?? o.effect}`;
     case 'addTag':

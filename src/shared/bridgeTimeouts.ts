@@ -29,7 +29,7 @@ function waitSeconds(params: unknown): number {
 export function editorTimeoutMs(method: string, params: unknown): number {
   if (LONG.has(method)) return 50_000;
   // Lê todas as fotos e vídeos nos pixels reais (até 30 s) e monta a folha (no roteiro, os prints dos momentos).
-  if (method === 'preview_visual_edit' || method === 'propose_storyboard') return 40_000;
+  if (method === 'preview_visual_edit' || method === 'propose_storyboard' || method === 'inspect_color_key') return 40_000;
   if (WAITS.has(method)) return Math.min(55_000, (waitSeconds(params) + 8) * 1000);
   return 15_000;
 }
