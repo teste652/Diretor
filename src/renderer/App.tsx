@@ -152,6 +152,12 @@ export function App() {
   useEffect(() => initDownloads(), []);
   // Prévia leve: pede os proxies dos vídeos do projeto (e de cada vídeo que entrar).
   useEffect(() => initProxies(), []);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!playback.get().playing) renderCache.autoNext(session.view, playback.get().time);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   useEffect(() => initWaves(), []);
   // Ctrl+(+) e Ctrl+(−) também dão zoom na linha do tempo, como + e − sozinhos. O processo principal
   // intercepta essas teclas (senão o menu padrão do Electron daria zoom na página inteira) e avisa aqui;
@@ -474,3 +480,4 @@ function PageTabs() {
     </nav>
   );
 }
+
