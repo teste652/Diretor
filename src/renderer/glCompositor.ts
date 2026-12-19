@@ -11,7 +11,7 @@
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type EffectClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
-import { clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, drawText, effectAt, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, type TextLayout, videoRect } from '../core/render';
+import { clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, drawText, effectAt, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, textOutlineReach, type TextLayout, videoRect } from '../core/render';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
 import { masksAt } from '../core/mask';
@@ -123,7 +123,7 @@ export function spriteScale(s: number): number {
 function spriteBox(c: TitleClip | CaptionClip, L: TextLayout): { bw: number; bh: number } {
   const s = c.style;
   // Os efeitos de texto tiram letras do lugar (quicar, cair, eco): a imagem ganha a folga deles.
-  const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + (s.stroke ? (s.strokeWidth ?? 0) : 0) + (L.fx?.pad ?? 0) * s.fontSize;
+  const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + textOutlineReach(s) + (L.fx?.pad ?? 0) * s.fontSize;
   return { bw: L.width + margin * 2, bh: L.height + margin * 2 };
 }
 

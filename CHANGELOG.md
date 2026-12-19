@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Logo GTA VI pronto, e as peças dele para usar em qualquer texto.** Na galeria do botão **Título**, o modelo novo **Logo GTA VI**: letras grandes com degradê roxo, rosa e laranja, um contorno fino claro e um grosso escuro por fora, subindo letra por letra. Usa a fonte Pricedown se ela estiver na sua pasta Fontes (senão a Anton). Tudo nele dá para mudar à mão:
+  - **Contorno de fora** (em Mais, embaixo do Contorno): um segundo contorno em volta do primeiro, com cor e espessura.
+  - **Degradê com mais cores:** em Efeitos de texto → Estilo → Degradê, **+ Cor** põe até 4 cores embaixo da cor do texto (× tira). A última cor agora chega mesmo no pé das letras.
+  - **Suavizar cores:** 100% mistura uma cor na outra (como antes); diminuindo, as cores ficam mais puras, até virarem faixas com corte seco em 0%.
+  - A IA também sabe fazer (style.stroke2, textEffect gradient com até 4 cores e soft, addTemplate logoGta).
 - **Grudar na cena: o texto fica preso num lugar do vídeo (a parede, o chão, uma placa) e anda junto com a câmera.** No título (ou imagem, forma) em cima de um vídeo, seção nova **Grudar na cena**:
   - **Grudar na cena:** um clique segue o fundo que está embaixo do texto, em todo o tempo dele. Vira keyframes de posição (poucos, retos) no grupo Rastreio, que dá para ajustar na linha do tempo.
   - **Marcar o lugar:** se embaixo do texto passa uma pessoa, arraste na prévia em volta de um pedaço do fundo com desenho (uma janela, uma mancha) e ele segue esse pedaço.

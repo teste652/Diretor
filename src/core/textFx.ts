@@ -285,7 +285,7 @@ export const TEXT_EFFECTS: TextEffectDef[] = [
     id: 'gradient',
     slot: 'look',
     label: 'Degradê',
-    hint: 'As letras com degradê de cima para baixo: a cor do texto em cima, a outra embaixo.',
+    hint: 'As letras com degradê de cima para baixo: a cor do texto em cima e as outras (até 4) descendo. Suavizar cores: 100% mistura tudo, 0% faz faixas.',
     scenario: 'Capa de vídeo colorida: o título não pode ser de uma cor só.',
     colors: ['#ff4fa3'],
     colorSlots: ['Cor de baixo'],
@@ -356,6 +356,8 @@ export interface TextFxPick {
   amount?: number;
   /** Estilo: as cores do efeito (até 4). */
   colors?: string[];
+  /** Degradê: quanto as cores se misturam, 0 (faixas) a 100 (a mistura toda; sem: 100). */
+  soft?: number;
 }
 export type TextFx = Partial<Record<TextFxSlot, TextFxPick>>;
 
@@ -364,6 +366,8 @@ export const FX_DURATION_MAX = 30;
 export const FX_AMOUNT_MIN = 0.2;
 export const FX_AMOUNT_MAX = 3;
 export const FX_COLORS_MAX = 4;
+export const FX_SOFT_MIN = 0;
+export const FX_SOFT_MAX = 100;
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -381,6 +385,7 @@ export function normalizePick(raw: unknown, slot: TextFxSlot): TextFxPick | null
     const colors = r.colors.filter((c): c is string => typeof c === 'string' && !!c.trim() && c.length < 60).slice(0, FX_COLORS_MAX);
     if (colors.length) out.colors = colors.map((c) => c.trim());
   }
+  if (isNum(r.soft) && def.id === 'gradient' && r.soft < FX_SOFT_MAX) out.soft = Math.round(Math.max(FX_SOFT_MIN, r.soft));
   return out;
 }
 
@@ -499,7 +504,7 @@ export interface TextFxFrame {
   /** Brilho passando: onde está o reflexo (−0,3 a 1,3 da largura). */
   shine?: number;
   /** Estilo das letras. */
-  look?: { id: TextEffectId; colors: string[]; phase: number; amount: number };
+  look?: { id: TextEffectId; colors: string[]; phase: number; amount: number; soft?: number };
 }
 
 /** Embaralha (inteiro de 32 bits) e devolve um número de 0 a 1, sempre o mesmo para os mesmos números. */
@@ -880,9 +885,9 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
     const colors = fx.look.colors?.length ? fx.look.colors : (def?.colors ?? []);
     const animated = fx.look.effect === 'holo' || fx.look.effect === 'chrome';
     const phase = animated ? local * 0.35 * a : 0;
-    look = { id: fx.look.effect, colors, phase, amount: a };
+    look = { id: fx.look.effect, colors, phase, amount: a, ...(fx.look.soft !== undefined ? { soft: fx.look.soft } : {}) };
     if (fx.look.effect === 'longShadow') pad = Math.max(pad, 0.5 * a);
-    keys.push(`l:${fx.look.effect}:${colors.join(',')}:${a}${animated ? `:${Math.round(local * 60)}` : ''}`);
+    keys.push(`l:${fx.look.effect}:${colors.join(',')}:${a}${fx.look.soft !== undefined ? `:s${fx.look.soft}` : ''}${animated ? `:${Math.round(local * 60)}` : ''}`);
   }
 
   const glyph = (g: GlyphInfo): GlyphFx | null => {

@@ -132,6 +132,12 @@ export interface TextStyle {
   stroke?: string;
   /** Espessura do contorno (px do projeto). */
   strokeWidth?: number;
+  /**
+   * Contorno de fora (o 2º, em volta do primeiro, como no logo do GTA VI): a cor e quanto ele passa do 1º (px do
+   * projeto). Vazio ou sem = sem ele.
+   */
+  stroke2?: string;
+  stroke2Width?: number;
   /** CAIXA ALTA (o texto continua guardado como foi escrito). */
   caps?: boolean;
   /** Cor de destaque: as palavras destacadas e, no karaokê, a caixa da palavra da vez. */
@@ -867,6 +873,10 @@ function normalizeStyle(raw: unknown, base: TextStyle): TextStyle {
   if (has('stroke') || base.stroke !== undefined) {
     out.stroke = has('stroke') ? str(s.stroke, '') : (base.stroke ?? '');
     out.strokeWidth = Math.min(STROKE_MAX, Math.max(0, num(s.strokeWidth, base.strokeWidth ?? 4)));
+  }
+  if (has('stroke2') || base.stroke2 !== undefined) {
+    out.stroke2 = has('stroke2') ? str(s.stroke2, '') : (base.stroke2 ?? '');
+    out.stroke2Width = Math.min(STROKE_MAX, Math.max(0, num(s.stroke2Width, base.stroke2Width ?? 6)));
   }
   if (has('caps') || base.caps !== undefined) out.caps = typeof s.caps === 'boolean' ? s.caps : base.caps === true;
   if (has('accent') || base.accent !== undefined) out.accent = has('accent') ? str(s.accent, '') : (base.accent ?? '');

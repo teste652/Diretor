@@ -76,7 +76,13 @@ function demoProject(id: TileId): { p: Project; dur: number } | null {
 }
 
 const demos = new Map<TileId, { p: Project; dur: number } | null>();
+/** As fontes de quando os quadrinhos foram montados (uma fonte do usuário que chega depois muda o logo). */
+let demosFonts = -1;
 const demoOf = (id: TileId) => {
+  if (demosFonts !== fontsVersion()) {
+    demos.clear();
+    demosFonts = fontsVersion();
+  }
   if (!demos.has(id)) demos.set(id, demoProject(id));
   return demos.get(id)!;
 };
@@ -95,6 +101,7 @@ const FOCUS: Record<TileId, [number, number, number]> = {
   faixa: [1.5, 0, 0.28],
   palavras: [1.2, 0, 0],
   letreiro: [1, 0, 0],
+  logoGta: [1.3, 0, 0],
 };
 
 /** A escala e o deslocamento do desenho para o quadrinho de `w` px mostrar o foco dele (sem sair do quadro). */

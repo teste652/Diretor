@@ -5,9 +5,10 @@
 // pixels do projeto a partir do centro, como nos outros títulos.
 
 import type { NewClipSpec, Op } from './operations';
+import { userFontList } from './fonts';
 import { type Project, type TextStyle, newId, STROKE_MAX, textScale } from './model';
 
-export type TitleTemplateId = 'chamada' | 'nomeCargo' | 'contador' | 'etiqueta' | 'inscrevase' | 'faixa' | 'palavras' | 'letreiro';
+export type TitleTemplateId = 'chamada' | 'nomeCargo' | 'contador' | 'etiqueta' | 'inscrevase' | 'faixa' | 'palavras' | 'letreiro' | 'logoGta';
 
 export interface TitleTemplateDef {
   id: TitleTemplateId;
@@ -33,7 +34,17 @@ export const TITLE_TEMPLATES: TitleTemplateDef[] = [
   { id: 'faixa', label: 'Faixa', hint: 'Faixa de ponta a ponta com o texto, abrindo da esquerda.', text: 'FIQUE ATÉ O FIM', accent: '#e11d48', duration: 4 },
   { id: 'palavras', label: 'Palavra por palavra', hint: 'Tipografia cinética: uma palavra de cada vez, grande, no ritmo (cortes secos com batida).', text: 'ISSO VAI MUDAR TUDO', accent: '#ffd400', duration: 2.4 },
   { id: 'letreiro', label: 'Letreiro', hint: 'Fileiras de texto correndo em sentidos opostos, sem parar (vertical: colunas nas laterais).', text: 'EDITA • ANIMA • POSTA', text2: 'CRIA • CORTA • BRILHA', accent: '#ffffff', duration: 4 },
+  { id: 'logoGta', label: 'Logo GTA VI', hint: 'Letras grandes com degradê roxo, rosa e laranja e contorno duplo, subindo letra por letra.', text: 'VI', accent: '#5b63ee', duration: 3 },
 ];
+
+/** Logo GTA VI: as cores de baixo do degradê (a de cima é a cor do modelo), a mistura e os dois contornos. */
+export const GTA_LOGO = { colors: ['#d43fd0', '#f0608e', '#ffad5e'], soft: 82, inner: '#ffb347', outer: '#2a0a3c' };
+
+/** A fonte do logo: a Pricedown, quando o usuário tem ela na pasta Fontes; senão a Anton (embutida). */
+function logoFont(): { fontFamily: string; fontWeight: number } {
+  const f = userFontList().find((d) => /^pricedown/i.test(d.family));
+  return f ? { fontFamily: f.family, fontWeight: f.weights[f.weights.length - 1] ?? 900 } : { fontFamily: 'Anton', fontWeight: 400 };
+}
 export const TITLE_TEMPLATE_IDS = TITLE_TEMPLATES.map((t) => t.id);
 export const titleTemplate = (id: string): TitleTemplateDef | undefined => TITLE_TEMPLATES.find((t) => t.id === id);
 
@@ -241,6 +252,25 @@ export function templateOps(p: Project, s: AddTemplateSpec): Op[] {
           anim(id, i % 2 ? 'driftRight' : 'driftLeft', 0, dur);
         }
       });
+      break;
+    }
+    case 'logoGta': {
+      // Degradê de quatro cores de cima para baixo, contorno fino claro e um grosso escuro por fora; as letras sobem.
+      const size = fs(260);
+      const style: TextStyle = {
+        ...base,
+        ...logoFont(),
+        fontSize: size,
+        color: accent,
+        caps: true,
+        wrap: false,
+        stroke: GTA_LOGO.inner,
+        strokeWidth: Math.min(STROKE_MAX, Math.max(1, r1(size * 0.011))),
+        stroke2: GTA_LOGO.outer,
+        stroke2Width: Math.min(STROKE_MAX, Math.max(1, r1(size * 0.028))),
+      };
+      title(ids.main, text, style, 0, 0, { textFx: { in: { effect: 'letterRise' }, look: { effect: 'gradient', colors: GTA_LOGO.colors, soft: GTA_LOGO.soft } } });
+      anim(ids.main, 'fadeOut', undefined, 0.4);
       break;
     }
   }

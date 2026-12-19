@@ -1121,6 +1121,21 @@ function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts
   else for (const c of clips) drawFlat(ctx, p, c, t, opts, k);
 }
 
+/**
+ * Os contornos das letras, de fora para dentro: o de fora (stroke2, em volta do primeiro) e o de sempre. `width` é a
+ * espessura do traço do canvas (o dobro do que passa da letra: metade fica escondida embaixo dela). Vazio: sem contorno.
+ */
+export function textOutlines(s: TextStyle): { color: string; width: number }[] {
+  const inner = s.stroke && (s.strokeWidth ?? 0) > 0 ? (s.strokeWidth ?? 0) : 0;
+  const out: { color: string; width: number }[] = [];
+  if (s.stroke2 && (s.stroke2Width ?? 0) > 0) out.push({ color: s.stroke2, width: (inner + (s.stroke2Width ?? 0)) * 2 });
+  if (inner) out.push({ color: s.stroke!, width: inner * 2 });
+  return out;
+}
+
+/** Quanto o contorno passa da letra (px do projeto): a folga em volta do texto. */
+export const textOutlineReach = (s: TextStyle): number => (textOutlines(s)[0]?.width ?? 0) / 2;
+
 /** O `font` do canvas para o estilo (a fonte embutida no peso que existe; uma do sistema como veio). */
 export function fontFor(style: TextStyle): string {
   return cssFont(style);
@@ -1301,7 +1316,7 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
     ctx.fill();
   }
   const lineY = (i: number) => top + L.lineHeight * (i + 0.5);
-  const stroke = s.stroke && (s.strokeWidth ?? 0) > 0 ? s.stroke : '';
+  const outlines = textOutlines(s);
   const shadow = () => {
     // A sombra não acompanha a escala do canvas: na prévia reduzida, encolhe junto à mão.
     // No texto girado, a sombra gira junto (como na prévia tocando e no 3D, onde ela vem pronta na imagem do texto).
@@ -1353,15 +1368,18 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
     }
     ctx.textAlign = 'left';
     const em = new Set(L.emphasis ?? []);
-    if (stroke) {
+    if (outlines.length) {
       if (s.glow) glow();
       else if (s.shadow) shadow();
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = (s.strokeWidth ?? 0) * 2;
       ctx.lineJoin = 'round';
       ctx.miterLimit = 2;
-      for (const w of words) ctx.strokeText(w.text, w.x, lineY(w.line));
-      noShadow();
+      for (const o of outlines) {
+        ctx.strokeStyle = o.color;
+        ctx.lineWidth = o.width;
+        for (const w of words) ctx.strokeText(w.text, w.x, lineY(w.line));
+        // A sombra vai só no de fora.
+        noShadow();
+      }
     } else if (s.shadow) shadow();
     lit(() => {
       for (const w of words) {
@@ -1374,16 +1392,18 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   }
   ctx.textAlign = s.align;
   const x = s.align === 'left' ? -tw / 2 : s.align === 'right' ? tw / 2 : 0;
-  if (stroke) {
-    // Contorno por baixo (metade dele fica escondida pela letra); a sombra vai no contorno, não duas vezes.
+  if (outlines.length) {
+    // Contorno por baixo (metade dele fica escondida pela letra); a sombra vai no de fora, não duas vezes.
     if (s.glow) glow();
     else if (s.shadow) shadow();
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = (s.strokeWidth ?? 0) * 2;
     ctx.lineJoin = 'round';
     ctx.miterLimit = 2;
-    L.lines.forEach((line, i) => ctx.strokeText(line, x, lineY(i)));
-    noShadow();
+    for (const o of outlines) {
+      ctx.strokeStyle = o.color;
+      ctx.lineWidth = o.width;
+      L.lines.forEach((line, i) => ctx.strokeText(line, x, lineY(i)));
+      noShadow();
+    }
   } else if (s.shadow) shadow();
   ctx.fillStyle = s.color;
   lit(() => L.lines.forEach((line, i) => ctx.fillText(line, x, lineY(i))));

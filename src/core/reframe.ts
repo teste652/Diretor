@@ -150,6 +150,7 @@ function scaleStyle(c: TitleClip | CaptionClip, u: number): void {
   const st = c.style;
   st.fontSize = Math.min(400, Math.max(6, round1(st.fontSize * u)));
   if (st.strokeWidth) st.strokeWidth = Math.min(STROKE_MAX, round1(st.strokeWidth * u));
+  if (st.stroke2Width) st.stroke2Width = Math.min(STROKE_MAX, round1(st.stroke2Width * u));
   if (st.letterSpacing) st.letterSpacing = round1(st.letterSpacing * u);
 }
 

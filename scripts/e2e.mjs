@@ -8635,8 +8635,8 @@ const openByT = await ev(() => !!document.querySelector('[data-testid=title-gall
 await keyAt('t');
 const closedByT = await ev(() => !document.querySelector('[data-testid=title-gallery]'));
 check(
-  'galeria de títulos: o botão Título abre Texto e os 8 modelos se mexendo; T abre e fecha, Esc fecha',
-  JSON.stringify(tileIds) === JSON.stringify(['texto', 'chamada', 'nomeCargo', 'contador', 'etiqueta', 'inscrevase', 'faixa', 'palavras', 'letreiro']) &&
+  'galeria de títulos: o botão Título abre Texto e os 9 modelos se mexendo; T abre e fecha, Esc fecha',
+  JSON.stringify(tileIds) === JSON.stringify(['texto', 'chamada', 'nomeCargo', 'contador', 'etiqueta', 'inscrevase', 'faixa', 'palavras', 'letreiro', 'logoGta']) &&
     sumA.every((x) => x > 0) &&
     sumA.filter((x, i) => x !== sumB[i]).length >= 4 &&
     closedByEsc &&
@@ -8771,6 +8771,149 @@ check(
   ttlProp.status === 'active' && ttlDraft.saved === 4 && ttlDraft.draft.includes('NOVO') && ttlDraft.draft.includes('Fique até o fim') && ttlAccepted.some(([id]) => id === 'tag_claude') && ttlAccepted.length === 6,
   JSON.stringify({ status: ttlProp.status ?? ttlProp, ttlDraft, ttlAccepted }),
 );
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+}
+
+// ---------- Logo GTA VI (galeria de títulos): degradê de 4 cores, Suavizar cores, contorno duplo, prévia × placa × MP4 ----------
+{
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = p.clips.filter((c) => c.kind === 'video');
+  d.session.load(p, null);
+  d.pages.set('editar');
+  d.playback.seek(0);
+});
+await keyAt('Escape', 0.2);
+await page.click('[data-testid=add-title]');
+await page.click('[data-testid=title-tpl-logoGta]');
+const gtaId = await ev(() => window.__diretor.session.selection.clipIds[0]);
+const gtaClip = await ev((id) => {
+  const c = window.__diretor.session.project.clips.find((x) => x.id === id);
+  return { text: c.text, style: c.style, fx: c.textFx };
+}, gtaId);
+check(
+  'Logo GTA VI: um clique põe o "VI" com o degradê de 4 cores (Suavizar 82%), contorno fino claro e um grosso escuro por fora, subindo letra a letra',
+  gtaClip.text === 'VI' &&
+    gtaClip.style.color === '#5b63ee' &&
+    gtaClip.style.stroke === '#ffb347' &&
+    gtaClip.style.stroke2 === '#2a0a3c' &&
+    gtaClip.style.stroke2Width > gtaClip.style.strokeWidth &&
+    gtaClip.fx?.in?.effect === 'letterRise' &&
+    gtaClip.fx?.look?.effect === 'gradient' &&
+    JSON.stringify(gtaClip.fx.look.colors) === JSON.stringify(['#d43fd0', '#f0608e', '#ffad5e']) &&
+    gtaClip.fx.look.soft === 82,
+  JSON.stringify(gtaClip),
+);
+// Na prévia: o azul em cima, o laranja embaixo e o roxo escuro do contorno de fora em volta.
+const near = (d, i, [r, g, b], tol) => Math.abs(d[i] - r) <= tol && Math.abs(d[i + 1] - g) <= tol && Math.abs(d[i + 2] - b) <= tol;
+const gtaColors = async () => {
+  await settled();
+  return ev(() => {
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const t = document.createElement('canvas');
+    t.width = c.width;
+    t.height = c.height;
+    const g = t.getContext('2d');
+    g.drawImage(c, 0, 0);
+    return { w: c.width, h: c.height, d: Array.from(g.getImageData(0, 0, c.width, c.height).data) };
+  });
+};
+const colorStats = ({ w, d }) => {
+  const acc = { blue: [0, 0], orange: [0, 0], outer: [0, 0] };
+  for (let i = 0; i < d.length; i += 4) {
+    const y = Math.floor(i / 4 / w);
+    for (const [k, rgb, tol] of [
+      ['blue', [0x5b, 0x63, 0xee], 30],
+      ['orange', [0xff, 0xad, 0x5e], 30],
+      ['outer', [0x2a, 0x0a, 0x3c], 16],
+    ]) {
+      if (near(d, i, rgb, tol)) {
+        acc[k][0]++;
+        acc[k][1] += y;
+      }
+    }
+  }
+  // Pixels de uma das 4 cores puras: com Suavizar 0% (faixas) são muitos mais que na mistura.
+  let pure = 0;
+  for (let i = 0; i < d.length; i += 4) if ([[0x5b, 0x63, 0xee], [0xd4, 0x3f, 0xd0], [0xf0, 0x60, 0x8e], [0xff, 0xad, 0x5e]].some((rgb) => near(d, i, rgb, 6))) pure++;
+  return { ...Object.fromEntries(Object.entries(acc).map(([k, [n, sy]]) => [k, { n, y: n ? Math.round(sy / n) : -1 }])), pure };
+};
+await ev(() => window.__diretor.playback.seek(2));
+const gtaPrev = colorStats(await gtaColors());
+check(
+  'Logo GTA VI na prévia: azul em cima, laranja embaixo e o contorno roxo escuro em volta',
+  gtaPrev.blue.n > 200 && gtaPrev.orange.n > 200 && gtaPrev.outer.n > 200 && gtaPrev.blue.y < gtaPrev.orange.y,
+  JSON.stringify(gtaPrev),
+);
+// O painel: Contorno de fora em Mais, e no Estilo as cores do degradê (+ Cor, ×) e o Suavizar cores.
+await page.click('[data-testid=style-more]');
+await page.waitForSelector('[data-testid=text-stroke2]');
+const stroke2Btn = await ev(() => document.querySelector('[data-testid=text-stroke2]').textContent);
+await page.click('[data-testid=text-fx-tab-look]');
+await page.waitForSelector('[data-testid=text-fx-gradient]');
+const gradUi = async () =>
+  ev((id) => {
+    const look = window.__diretor.session.project.clips.find((x) => x.id === id).textFx?.look;
+    return { colors: look?.colors ?? null, soft: look?.soft ?? 100, slots: document.querySelectorAll('[data-testid=text-fx-gradient] input[type=color], [data-testid=text-fx-gradient] .color-field').length, softShown: document.querySelector('[data-testid=text-fx-soft]')?.value };
+  }, gtaId);
+const g0 = await gradUi();
+await page.click('[data-testid=text-fx-color-add]');
+const g1 = await gradUi();
+await page.click('[data-testid=text-fx-color-remove-3]');
+const g2 = await gradUi();
+await page.fill('[data-testid=text-fx-soft]', '0');
+await page.press('[data-testid=text-fx-soft]', 'Enter');
+await ev(() => document.activeElement?.blur());
+const g3 = await gradUi();
+const gtaHard = colorStats(await gtaColors());
+await keyAt('Control+z');
+const g4 = await gradUi();
+check(
+  'painel do logo: "Contorno de fora: Com"; + Cor põe a 4ª cor de baixo, × tira, Suavizar cores 0% faz faixas e Ctrl+Z volta para 82%',
+  stroke2Btn === 'Com' &&
+    g0.colors.length === 3 &&
+    g0.softShown === '82' &&
+    g1.colors.length === 4 &&
+    g2.colors.length === 3 &&
+    g3.soft === 0 &&
+    gtaHard.pure > gtaPrev.pure * 1.5 &&
+    g4.soft === 82,
+  JSON.stringify({ stroke2Btn, g0, g1, g2, g3, g4, faixas: gtaHard.pure, misturado: gtaPrev.pure }),
+);
+await ev(() => document.querySelector('[data-testid=text-fx-soft]')?.scrollIntoView({ block: 'end' }));
+await page.waitForTimeout(200);
+await shot('titulos-4-logo-gta-vi');
+// A placa de vídeo e o MP4 desenham o mesmo logo (no meio da subida e parado).
+const gcG = await ev(() => window.__diretor.compareCompositors(0.5));
+if (!gcG) skip('placa de vídeo com o logo GTA VI', 'sem WebGL neste sistema');
+else {
+  const glPng = join(out, 'logo-gta-placa.png');
+  const cpuPng = join(out, 'logo-gta-canvas.png');
+  writeFileSync(glPng, Buffer.from(gcG.gl.split(',')[1], 'base64'));
+  writeFileSync(cpuPng, Buffer.from(gcG.cpu.split(',')[1], 'base64'));
+  const db = psnr(glPng, cpuPng);
+  check('placa de vídeo com o logo GTA VI: o mesmo degradê e os dois contornos do canvas comum', db > 30, `${db.toFixed(1)} dB · ${gcG.gpu}`);
+}
+const gtaMp4 = join(out, 'logo-gta.mp4');
+const gtaFrom = results.length;
+const gtaExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), gtaMp4);
+check('exporta o MP4 com o logo GTA VI', gtaExp.ok, gtaExp.error ?? '');
+if (gtaExp.ok) {
+  for (const f of [15, 60]) {
+    await ev((t) => window.__diretor.playback.seek(t), f / 30);
+    await settled();
+    const prevPng = join(out, `logo-gta-previa-q${f}.png`);
+    writeFileSync(prevPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+    const expPng = join(out, `logo-gta-export-q${f}.png`);
+    frameOf(gtaMp4, f, expPng);
+    const db = psnr(prevPng, expPng, '400:400:440:160');
+    check(`logo GTA VI, quadro ${f}: a prévia sai igual no MP4`, db > 28, `${db.toFixed(1)} dB`);
+  }
+}
+dropIfOk(gtaMp4, results.slice(gtaFrom).every((r) => r.ok));
 await ev(() => {
   window.__diretor.session.dirty = false;
 });

@@ -28,7 +28,7 @@ import { bleedColors, type Loop, sideWalls, traceAlpha } from '../core/alphaOutl
 import { shapeMoves } from '../core/backgrounds';
 import type { ImageClip, Layer3DClip, Material3D, ShapeClip, Solid3D, TitleClip, VideoClip } from '../core/model';
 import { type MaskSet, masksAt } from '../core/mask';
-import { contentStamp, drawText, imageFit, layoutText, maskImage, maskImageKey, paintShape, shapeBleed, type VideoFrame, videoFit } from '../core/render';
+import { contentStamp, drawText, imageFit, layoutText, maskImage, maskImageKey, paintShape, shapeBleed, textOutlineReach, type VideoFrame, videoFit } from '../core/render';
 import { type Camera3D, type Node3D, project, type Scene3D, apply } from '../core/scene3d';
 import { textShapes } from './fonts3d';
 import { fontsVersion } from './fonts';
@@ -496,7 +496,7 @@ class Scene3DPass {
   private titleSprite(e: Entry, c: TitleClip, scene: Scene3D, q: number, k: number): THREE.Mesh | null {
     const L = layoutText(this.measure, sceneProject(scene), c, scene.time);
     const s = c.style;
-    const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + (s.stroke ? (s.strokeWidth ?? 0) : 0) + (L.fx?.pad ?? 0) * s.fontSize;
+    const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + textOutlineReach(s) + (L.fx?.pad ?? 0) * s.fontSize;
     const bw = L.width + margin * 2;
     const bh = L.height + margin * 2;
     const w = Math.max(1, Math.ceil(bw * q));

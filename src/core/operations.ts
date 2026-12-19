@@ -103,6 +103,8 @@ import {
   FX_COLORS_MAX,
   FX_DURATION_MAX,
   FX_DURATION_MIN,
+  FX_SOFT_MAX,
+  FX_SOFT_MIN,
   TEXT_FX_SLOTS,
   type TextFx,
   type TextFxPick,
@@ -720,7 +722,7 @@ export type Op =
    * estilo) de um título ou legenda. `effect` null tira o efeito do lugar `slot` (sem slot: tira todos). Vira uma
    * updateClip com textFx.
    */
-  | { op: 'textEffect'; clipId: string; effect: string | null; slot?: TextFxSlot; duration?: number; amount?: number; colors?: string[] }
+  | { op: 'textEffect'; clipId: string; effect: string | null; slot?: TextFxSlot; duration?: number; amount?: number; colors?: string[]; soft?: number }
   /**
    * Etiquetas (src/core/tags.ts): setinhas num quadro, na régua (`at` da linha do tempo) ou presas num clipe (`clipId`
    * e `at` dentro dele). São só da pessoa (USER_ONLY_OPS); apagar um trecho (removeRanges) leva as da régua junto com
@@ -797,7 +799,7 @@ const speedDuration = (c: Clip, sp: number): number => round((c.duration * speed
 const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
-const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
+const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
 const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx', 'blend', 'colorKey'];
@@ -807,7 +809,7 @@ const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode', 'person'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
-const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors'];
+const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft'];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
@@ -856,7 +858,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addShine: ADD_SHINE_KEYS,
   addSoundEffect: ['effect', 'at', 'duration', 'id', 'amount'],
   cameraPass: ['clipId', 'at', 'duration', 'x', 'y', 'id'],
-  textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors'],
+  textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors', 'soft'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'curve', 'group'],
   addTag: ['tag'],
   updateTag: ['tagId', 'set'],
@@ -945,6 +947,10 @@ function validateStyle(style: unknown, push: (code: OpError['code'], m: string) 
   if (s.shadow !== undefined && typeof s.shadow !== 'boolean') push('invalid_param', 'style.shadow deve ser true ou false.');
   if (s.stroke !== undefined && (!isStr(s.stroke) || (s.stroke !== '' && !COLOR_RE.test(s.stroke.trim())))) push('invalid_param', 'style.stroke (contorno) deve ser uma cor CSS ou "" (sem contorno).');
   if (s.strokeWidth !== undefined && (!isNum(s.strokeWidth) || s.strokeWidth < 0 || s.strokeWidth > STROKE_MAX)) push('out_of_range', `style.strokeWidth (espessura do contorno) vai de 0 a ${STROKE_MAX} px.`);
+  if (s.stroke2 !== undefined && (!isStr(s.stroke2) || (s.stroke2 !== '' && !COLOR_RE.test(s.stroke2.trim()))))
+    push('invalid_param', 'style.stroke2 (contorno de fora) deve ser uma cor CSS ou "" (sem ele).');
+  if (s.stroke2Width !== undefined && (!isNum(s.stroke2Width) || s.stroke2Width < 0 || s.stroke2Width > STROKE_MAX))
+    push('out_of_range', `style.stroke2Width (espessura do contorno de fora) vai de 0 a ${STROKE_MAX} px.`);
   if (s.caps !== undefined && typeof s.caps !== 'boolean') push('invalid_param', 'style.caps (caixa alta) deve ser true ou false.');
   if (s.accent !== undefined && (!isStr(s.accent) || (s.accent !== '' && !COLOR_RE.test(s.accent.trim())))) push('invalid_param', 'style.accent (cor de destaque) deve ser uma cor CSS ou "".');
   if (s.wrap !== undefined && typeof s.wrap !== 'boolean') push('invalid_param', 'style.wrap deve ser true ou false (false = uma linha só).');
@@ -1153,10 +1159,11 @@ function validateFxPick(slot: TextFxSlot, v: unknown, push: (code: OpError['code
     push('invalid_param', other ? `O efeito "${String(f.effect)}" é de ${other}, não de ${slot}.` : `textFx.${slot}.effect: ${textEffectList(slot)}.`);
   }
   validateFxNumbers(slot, f, push, `textFx.${slot}.`);
+  if (f.soft !== undefined && isStr(f.effect) && f.effect !== 'gradient') push('invalid_param', `textFx.${slot}.soft (suavizar cores) vale só no Degradê (gradient).`);
 }
 
 /** Duração, intensidade e cores de um efeito de texto (`prefix` para a mensagem). */
-function validateFxNumbers(slot: TextFxSlot | undefined, f: { duration?: unknown; amount?: unknown; colors?: unknown }, push: (code: OpError['code'], m: string) => void, prefix = ''): void {
+function validateFxNumbers(slot: TextFxSlot | undefined, f: { duration?: unknown; amount?: unknown; colors?: unknown; soft?: unknown }, push: (code: OpError['code'], m: string) => void, prefix = ''): void {
   if (f.duration !== undefined) {
     if (slot && slot !== 'in' && slot !== 'out') push('invalid_param', `${prefix}duration vale só para entrada e saída.`);
     else if (!isNum(f.duration) || f.duration < FX_DURATION_MIN || f.duration > FX_DURATION_MAX) push('out_of_range', `${prefix}duration vai de ${FX_DURATION_MIN} a ${FX_DURATION_MAX} s.`);
@@ -1164,6 +1171,7 @@ function validateFxNumbers(slot: TextFxSlot | undefined, f: { duration?: unknown
   if (f.amount !== undefined && (!isNum(f.amount) || f.amount < FX_AMOUNT_MIN || f.amount > FX_AMOUNT_MAX)) push('out_of_range', `${prefix}amount (intensidade) vai de ${FX_AMOUNT_MIN} a ${FX_AMOUNT_MAX} (1 = normal).`);
   if (f.colors !== undefined && (!Array.isArray(f.colors) || !f.colors.length || f.colors.length > FX_COLORS_MAX || !f.colors.every((c) => isStr(c) && COLOR_RE.test(c.trim()))))
     push('invalid_param', `${prefix}colors: de 1 a ${FX_COLORS_MAX} cores CSS.`);
+  if (f.soft !== undefined && (!isNum(f.soft) || f.soft < FX_SOFT_MIN || f.soft > FX_SOFT_MAX)) push('out_of_range', `${prefix}soft (suavizar cores) vai de ${FX_SOFT_MIN} a ${FX_SOFT_MAX} (%).`);
 }
 
 const textEffectList = (slot: TextFxSlot) => effectsFor(slot).map((d) => d.id).join(', ');
@@ -2263,7 +2271,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       if (o.slot !== undefined && !TEXT_FX_SLOTS.includes(o.slot)) push('invalid_param', 'slot: in (entrada), loop (o tempo todo), out (saída) ou look (estilo).');
       if (o.effect === null) {
-        if (o.duration !== undefined || o.amount !== undefined || o.colors !== undefined) push('invalid_param', 'Para tirar (effect null), mande só o slot (sem slot: tira todos).');
+        if (o.duration !== undefined || o.amount !== undefined || o.colors !== undefined || o.soft !== undefined) push('invalid_param', 'Para tirar (effect null), mande só o slot (sem slot: tira todos).');
         break;
       }
       const slot = isStr(o.effect) ? slotOf(o.effect) : undefined;
@@ -2273,6 +2281,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       if (o.slot !== undefined && o.slot !== slot) push('invalid_param', `O efeito "${o.effect}" é de ${slot}, não de ${o.slot}.`);
       validateFxNumbers(slot, o, push);
+      if (o.soft !== undefined && o.effect !== 'gradient') push('invalid_param', 'soft (suavizar cores) vale só no Degradê (gradient).');
       break;
     }
     case 'addTag': {
@@ -2640,6 +2649,7 @@ export function expandOp(p: Project, o: Op): Op[] {
     if (o.duration !== undefined) pick.duration = o.duration;
     if (o.amount !== undefined) pick.amount = o.amount;
     if (o.colors !== undefined) pick.colors = o.colors.map((c) => c.trim());
+    if (o.soft !== undefined) pick.soft = o.soft;
     return [{ op: 'updateClip', clipId: o.clipId, set: { textFx: { [slot]: pick } } }];
   }
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target, { size: o.size, tolerance: o.tolerance });
@@ -3032,6 +3042,8 @@ function withStyle(base: TextStyle, patch: Partial<TextStyle> | undefined): Text
   // Contorno sem espessura: uma espessura boa para o tamanho da letra.
   if (out.stroke && out.strokeWidth === undefined) out.strokeWidth = Math.max(2, Math.round(out.fontSize * 0.08));
   if (out.strokeWidth !== undefined) out.strokeWidth = Math.round(out.strokeWidth * 10) / 10;
+  if (out.stroke2 && out.stroke2Width === undefined) out.stroke2Width = Math.max(2, Math.round(out.fontSize * 0.06));
+  if (out.stroke2Width !== undefined) out.stroke2Width = Math.round(out.stroke2Width * 10) / 10;
   return out;
 }
 

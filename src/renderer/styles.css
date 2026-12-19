@@ -86,6 +86,8 @@ input, textarea, select, button { font: inherit; color: inherit; }
 textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .row { display: flex; gap: 6px; align-items: center; }
 .row.wrap { flex-wrap: wrap; row-gap: 5px; }
+/* Contorno do texto: cor, Com/Sem e a espessura; a espessura (2,9) cabe inteira no que sobra. */
+.row.stroke-row .input { padding: 0 4px; min-width: 40px; }
 .section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .section h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
 .prop-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 6px; align-items: center; margin: 6px 0; }

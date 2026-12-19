@@ -8,8 +8,8 @@ import { backgroundOps } from '../core/backgrounds';
 import { type Clip, createProject, type Project } from '../core/model';
 import { applyOps, type Op } from '../core/operations';
 import { renderFrame } from '../core/render';
-import { effectsFor, fxDuration, type TextFxSlot, TEXT_FX_SLOT_LABEL, textEffect } from '../core/textFx';
-import { ColorField, run } from './ui';
+import { effectsFor, FX_COLORS_MAX, fxDuration, type TextFxPick, type TextFxSlot, TEXT_FX_SLOT_LABEL, textEffect } from '../core/textFx';
+import { ColorField, NumberField, run } from './ui';
 
 type TextClip = Extract<Clip, { kind: 'title' | 'caption' }>;
 const TABS: TextFxSlot[] = ['in', 'loop', 'out', 'look'];
@@ -89,6 +89,83 @@ function usePreviewLoop(canvases: React.MutableRefObject<Map<string, HTMLCanvasE
 
 // ---------- painel ----------
 
+/** Cores para a cor nova do degradê (a primeira que ainda não está nele). */
+const GRADIENT_NEXT = ['#ffad5e', '#d43fd0', '#5b63ee', '#38d6ff', '#ffd400'];
+
+/** Degradê: as cores de baixo (até 4, a de cima é a cor do texto) e o Suavizar cores. */
+function GradientFields({ pick, save }: { pick: TextFxPick; save: (colors: string[], soft: number) => void }) {
+  const colors = pick.colors?.length ? pick.colors : (textEffect('gradient')?.colors ?? ['#ff4fa3']);
+  const soft = pick.soft ?? 100;
+  const [drag, setDrag] = useState<number | null>(null);
+  const shown = drag ?? soft;
+  const commit = () => {
+    if (drag !== null && drag !== soft) save(colors, drag);
+    setDrag(null);
+  };
+  const add = () => save([...colors, GRADIENT_NEXT.find((c) => !colors.includes(c)) ?? colors[colors.length - 1]!], soft);
+  return (
+    <div className="text-fx-colors" data-testid="text-fx-gradient">
+      {colors.map((col, i) => {
+        const label = colors.length === 1 ? 'Cor de baixo' : `Cor ${i + 2}`;
+        return (
+          <div key={i} className="field" title="A Cor 1, em cima, é a cor do texto (no Estilo).">
+            <label>{label}</label>
+            <div className="row">
+              <ColorField
+                value={col}
+                title={label}
+                onCommit={(v) => {
+                  const next = [...colors];
+                  next[i] = v;
+                  save(next, soft);
+                }}
+              />
+              {colors.length > 1 && (
+                <button className="btn" title="Tirar esta cor do degradê" onClick={() => save(colors.filter((_, j) => j !== i), soft)} data-testid={`text-fx-color-remove-${i}`}>
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+      {colors.length < FX_COLORS_MAX && (
+        <button className="btn" title="Mais uma cor no degradê, embaixo das outras" onClick={add} data-testid="text-fx-color-add">
+          + Cor
+        </button>
+      )}
+      {colors.length > 0 && (
+        <div className="field" title="Quanto uma cor se mistura com a outra: 100% é a mistura toda, 0% faz faixas de corte seco.">
+          <label>Suavizar cores</label>
+          <div className="size-field">
+            <input
+              className="size-range"
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={shown}
+              aria-label="Suavizar cores"
+              style={{ '--fill': shown / 100 } as React.CSSProperties}
+              onChange={(e) => setDrag(Number(e.target.value))}
+              onPointerUp={commit}
+              onPointerCancel={commit}
+              onKeyUp={commit}
+              onBlur={commit}
+              onKeyDown={(e) => e.key.startsWith('Arrow') && e.stopPropagation()}
+              data-testid="text-fx-soft-range"
+            />
+            <div className="unit-field size-number">
+              <NumberField value={shown} min={0} max={100} step={1} digits={0} onCommit={(v) => save(colors, Math.round(v))} testId="text-fx-soft" />
+              <span>%</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const charsOf = (text: string) => [...text.replace(/\s+/g, '')].length;
 
 export function TextEffectsSection({ clip: c }: { clip: TextClip }) {
@@ -104,7 +181,7 @@ export function TextEffectsSection({ clip: c }: { clip: TextClip }) {
   const timed = tab === 'in' || tab === 'out';
 
   /** Aplica o efeito no lugar dele (com a velocidade ou a intensidade escolhidas). */
-  const apply = (effect: string, opts: { speed?: number; amount?: number; colors?: string[] } = {}) => {
+  const apply = (effect: string, opts: { speed?: number; amount?: number; colors?: string[]; soft?: number } = {}) => {
     const def = textEffect(effect);
     if (!def) return;
     const cur = fx[def.slot];
@@ -115,6 +192,7 @@ export function TextEffectsSection({ clip: c }: { clip: TextClip }) {
       if (sp !== 1 || cur?.effect === effect) op.duration = Math.round(fxDuration({ effect: def.id }, charsOf(c.text)) * sp * 100) / 100;
     } else op.amount = opts.amount ?? amount;
     if (opts.colors) op.colors = opts.colors;
+    if (opts.soft !== undefined) op.soft = opts.soft;
     run([op], `Efeito de texto: ${def.label}`);
   };
   const remove = (slot: TextFxSlot) => run([{ op: 'textEffect', clipId: c.id, effect: null, slot }], `Tirar efeito de texto (${TEXT_FX_SLOT_LABEL[slot]})`);
@@ -176,7 +254,9 @@ export function TextEffectsSection({ clip: c }: { clip: TextClip }) {
           );
         })}
       </div>
-      {lookDef?.colorSlots && (
+      {lookDef?.id === 'gradient' && active ? (
+        <GradientFields pick={active} save={(colors, soft) => apply('gradient', { colors, soft, amount: active.amount ?? 1 })} />
+      ) : lookDef?.colorSlots && (
         <div className="text-fx-colors">
           {lookDef.colorSlots.map((label, i) => {
             const colors = lookDef.colorSlots!.map((_, j) => active?.colors?.[j] ?? lookDef.colors?.[j] ?? '#ffffff');

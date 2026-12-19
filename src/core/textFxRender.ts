@@ -4,7 +4,7 @@
 // texto tem efeito naquele instante: a prévia, a placa de vídeo, o 3D e a exportação desenham igual.
 
 import type { CaptionClip, TextStyle, TitleClip } from './model';
-import type { TextLayout } from './render';
+import { textOutlines, type TextLayout } from './render';
 import type { GlyphFx, TextFxFrame } from './textFx';
 import { HOLO_COLORS } from './textFx';
 
@@ -150,6 +150,41 @@ export function drawTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout
   else paintTextFx(ctx, c, L, k, kit);
 }
 
+/**
+ * As paradas do degradê de cima para baixo: cada cor pura no seu lugar (a primeira no topo, a última embaixo) e a troca
+ * entre duas vizinhas ocupando `soft`% do caminho entre elas (100 ou sem: a mistura toda; 0: faixas de corte seco).
+ */
+export function gradientStops(colors: string[], soft = 100): [number, string][] {
+  if (colors.length < 2) return colors.length ? [[0, colors[0]!]] : [];
+  const d = 1 / (colors.length - 1);
+  const hold = ((1 - Math.max(0, Math.min(100, soft)) / 100) * d) / 2;
+  const out: [number, string][] = [];
+  colors.forEach((c, i) => {
+    const at = i * d;
+    if (hold > 0 && i > 0) out.push([Math.max(0, at - hold), c]);
+    out.push([at, c]);
+    if (hold > 0 && i < colors.length - 1) out.push([Math.min(1, at + hold), c]);
+  });
+  return out;
+}
+
+/** De onde a tinta das letras começa (a primeira linha) até onde termina (a última), em px do texto; null sem a medida. */
+function inkSpan(ctx: Ctx2D, lines: string[], lineY: (i: number) => number): [number, number] | null {
+  const first = lines.findIndex((l) => l.trim());
+  if (first < 0) return null;
+  let last = lines.length - 1;
+  while (last > first && !lines[last]!.trim()) last--;
+  const base = ctx.textBaseline;
+  ctx.textBaseline = 'middle';
+  const a = ctx.measureText(lines[first]!).actualBoundingBoxAscent;
+  const d = ctx.measureText(lines[last]!).actualBoundingBoxDescent;
+  ctx.textBaseline = base;
+  if (!Number.isFinite(a) || !Number.isFinite(d)) return null;
+  const y0 = lineY(first) - a;
+  const y1 = lineY(last) + d;
+  return y1 - y0 > 1 ? [y0, y1] : null;
+}
+
 /** O texto com os efeitos dele, em `ctx` (o quadro ou, no negativo, um canvas à parte). */
 function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: number, kit: FxKit): void {
   const fr = L.fx as TextFxFrame;
@@ -180,9 +215,11 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
     const x0 = -tw / 2;
     const x1 = tw / 2;
     if (look.id === 'gradient') {
-      const g = ctx.createLinearGradient(0, top, 0, top + th);
-      g.addColorStop(0, s.color);
-      g.addColorStop(1, look.colors[0] ?? accent);
+      // Do alto das letras da primeira linha ao pé das da última (não a caixa da linha, que sobra embaixo):
+      // a última cor aparece de verdade no pé das letras.
+      const ink = inkSpan(ctx, L.lines, lineY);
+      const g = ctx.createLinearGradient(0, ink?.[0] ?? top, 0, ink?.[1] ?? top + th);
+      for (const [at, color] of gradientStops([s.color, ...(look.colors.length ? look.colors : [accent])], look.soft)) g.addColorStop(at, color);
       lookFill = g;
     } else if (look.id === 'holo') {
       // Na diagonal, como a luz batendo num adesivo holográfico.
@@ -275,17 +312,21 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
     }
   }
 
-  /** O desenho de sempre (contorno com sombra, letra com brilho), com as letras deslocadas em (ox, oy). */
+  /** O desenho de sempre (contornos com sombra, letra com brilho), com as letras deslocadas em (ox, oy). */
   const main = (ox: number, oy: number) => {
-    if (stroke) {
+    const outlines = textOutlines(s);
+    if (outlines.length) {
       if (s.glow) kit.glow();
       else if (s.shadow) kit.shadow();
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = (s.strokeWidth ?? 0) * 2;
       ctx.lineJoin = 'round';
       ctx.miterLimit = 2;
-      paintGlyphs(ctx, 'stroke', ox, oy);
-      kit.noShadow();
+      for (const o of outlines) {
+        ctx.strokeStyle = o.color;
+        ctx.lineWidth = o.width;
+        paintGlyphs(ctx, 'stroke', ox, oy);
+        // A sombra vai só no de fora.
+        kit.noShadow();
+      }
     } else if (s.shadow && !s.glow) kit.shadow();
     if (s.glow) {
       kit.glow();
