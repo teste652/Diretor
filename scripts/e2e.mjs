@@ -8795,13 +8795,13 @@ const gtaClip = await ev((id) => {
   return { text: c.text, style: c.style, fx: c.textFx };
 }, gtaId);
 check(
-  'Logo GTA VI: um clique põe o "VI" com o degradê de 4 cores (Suavizar 82%), contorno fino claro e um grosso escuro por fora, subindo letra a letra',
+  'Logo GTA VI: um clique põe o "VI" com o degradê de 4 cores (Suavizar 82%), contorno fino claro e um grosso escuro por fora, subindo em curva letra a letra',
   gtaClip.text === 'VI' &&
     gtaClip.style.color === '#5b63ee' &&
     gtaClip.style.stroke === '#ffb347' &&
     gtaClip.style.stroke2 === '#2a0a3c' &&
     gtaClip.style.stroke2Width > gtaClip.style.strokeWidth &&
-    gtaClip.fx?.in?.effect === 'letterRise' &&
+    gtaClip.fx?.in?.effect === 'letterCurve' &&
     gtaClip.fx?.look?.effect === 'gradient' &&
     JSON.stringify(gtaClip.fx.look.colors) === JSON.stringify(['#d43fd0', '#f0608e', '#ffad5e']) &&
     gtaClip.fx.look.soft === 82,
@@ -8886,6 +8886,50 @@ check(
 await ev(() => document.querySelector('[data-testid=text-fx-soft]')?.scrollIntoView({ block: 'end' }));
 await page.waitForTimeout(200);
 await shot('titulos-4-logo-gta-vi');
+// Subir em curva (a entrada do logo): altura, lado, tempo, ordem e os jeitos no painel, cada um editável.
+await page.click('[data-testid=text-fx-tab-in]');
+await page.waitForSelector('[data-testid=text-fx-curve]');
+const curveOf = () => ev((id) => window.__diretor.session.project.clips.find((x) => x.id === id).textFx?.in, gtaId);
+const speedHidden = await ev(() => document.querySelector('.text-fx .anim-speed')?.hidden === true);
+const riseShown = await ev(() => document.querySelector('[data-testid=text-fx-curve-rise]')?.value);
+await page.fill('[data-testid=text-fx-curve-rise]', '95');
+await page.press('[data-testid=text-fx-curve-rise]', 'Enter');
+await page.fill('[data-testid=text-fx-curve-side]', '28');
+await page.press('[data-testid=text-fx-curve-side]', 'Enter');
+await page.fill('[data-testid=text-fx-curve-each]', '0.6');
+await page.press('[data-testid=text-fx-curve-each]', 'Enter');
+await ev(() => document.activeElement?.blur());
+await page.selectOption('[data-testid=text-fx-curve-order]', 'middle');
+await page.click('[data-testid=text-fx-curve-overshoot]');
+const curveSet = await curveOf();
+// No meio da entrada as letras ainda estão embaixo do lugar (o pé do logo mais baixo que parado).
+const lowest = async (t) => {
+  await ev((x) => window.__diretor.playback.seek(x), t);
+  const st = colorStats(await gtaColors());
+  return st.outer.y;
+};
+const restY = await lowest(2);
+const midY = await lowest(0.2);
+check(
+  'Subir em curva no painel: Altura, De lado, Cada letra, Ordem e Passar do ponto mudam a entrada; no meio dela as letras ainda estão mais embaixo',
+  speedHidden &&
+    Number(riseShown) > 0 &&
+    curveSet?.effect === 'letterCurve' &&
+    curveSet.rise === 95 &&
+    curveSet.side === 28 &&
+    curveSet.each === 0.6 &&
+    curveSet.order === 'middle' &&
+    curveSet.overshoot === true &&
+    curveSet.duration === undefined &&
+    midY > restY + 5,
+  JSON.stringify({ speedHidden, riseShown, curveSet, restY, midY }),
+);
+await ev(() => window.__diretor.playback.seek(0.2));
+await settled();
+await ev(() => document.querySelector('[data-testid=text-fx-curve]')?.scrollIntoView({ block: 'end' }));
+await page.waitForTimeout(200);
+await shot('titulos-5-subir-em-curva');
+await ev(() => window.__diretor.playback.seek(2));
 // A placa de vídeo e o MP4 desenham o mesmo logo (no meio da subida e parado).
 const gcG = await ev(() => window.__diretor.compareCompositors(0.5));
 if (!gcG) skip('placa de vídeo com o logo GTA VI', 'sem WebGL neste sistema');

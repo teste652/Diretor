@@ -105,6 +105,10 @@ import {
   FX_DURATION_MIN,
   FX_SOFT_MAX,
   FX_SOFT_MIN,
+  CURVE,
+  CURVE_KEYS,
+  type LetterOrder,
+  LETTER_ORDERS,
   TEXT_FX_SLOTS,
   type TextFx,
   type TextFxPick,
@@ -722,7 +726,7 @@ export type Op =
    * estilo) de um título ou legenda. `effect` null tira o efeito do lugar `slot` (sem slot: tira todos). Vira uma
    * updateClip com textFx.
    */
-  | { op: 'textEffect'; clipId: string; effect: string | null; slot?: TextFxSlot; duration?: number; amount?: number; colors?: string[]; soft?: number }
+  | ({ op: 'textEffect'; clipId: string; effect: string | null; slot?: TextFxSlot; duration?: number; amount?: number; colors?: string[]; soft?: number } & Pick<TextFxPick, (typeof CURVE_KEYS)[number]>)
   /**
    * Etiquetas (src/core/tags.ts): setinhas num quadro, na régua (`at` da linha do tempo) ou presas num clipe (`clipId`
    * e `at` dentro dele). São só da pessoa (USER_ONLY_OPS); apagar um trecho (removeRanges) leva as da régua junto com
@@ -809,7 +813,7 @@ const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode', 'person'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
-const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft'];
+const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
@@ -858,7 +862,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addShine: ADD_SHINE_KEYS,
   addSoundEffect: ['effect', 'at', 'duration', 'id', 'amount'],
   cameraPass: ['clipId', 'at', 'duration', 'x', 'y', 'id'],
-  textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors', 'soft'],
+  textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'curve', 'group'],
   addTag: ['tag'],
   updateTag: ['tagId', 'set'],
@@ -1160,6 +1164,24 @@ function validateFxPick(slot: TextFxSlot, v: unknown, push: (code: OpError['code
   }
   validateFxNumbers(slot, f, push, `textFx.${slot}.`);
   if (f.soft !== undefined && isStr(f.effect) && f.effect !== 'gradient') push('invalid_param', `textFx.${slot}.soft (suavizar cores) vale só no Degradê (gradient).`);
+  validateCurve(isStr(f.effect) ? f.effect : undefined, f as Record<string, unknown>, push, `textFx.${slot}.`);
+}
+
+/** As opções do Subir em curva (letterCurve): só nele, cada uma no limite dela. `effect` sem: a mudança mantém o efeito. */
+function validateCurve(effect: string | undefined, f: Record<string, unknown>, push: (code: OpError['code'], m: string) => void, prefix = ''): void {
+  const used = CURVE_KEYS.filter((k) => f[k] !== undefined);
+  if (!used.length) return;
+  if (effect !== undefined && effect !== 'letterCurve') return push('invalid_param', `${prefix}${used.join(', ')} vale(m) só no Subir em curva (letterCurve).`);
+  const px = (k: 'rise' | 'side', lo: number) => {
+    const v = f[k];
+    if (v !== undefined && (!isNum(v) || v < lo || v > CURVE.RISE_MAX)) push('out_of_range', `${prefix}${k} vai de ${lo} a ${CURVE.RISE_MAX} px.`);
+  };
+  px('rise', 0);
+  px('side', -CURVE.RISE_MAX);
+  for (const k of ['overshoot', 'fade'] as const) if (f[k] !== undefined && typeof f[k] !== 'boolean') push('invalid_param', `${prefix}${k} deve ser true ou false.`);
+  if (f.gap !== undefined && (!isNum(f.gap) || f.gap < 0 || f.gap > CURVE.GAP_MAX)) push('out_of_range', `${prefix}gap (segundos entre uma letra e a próxima) vai de 0 a ${CURVE.GAP_MAX}.`);
+  if (f.each !== undefined && (!isNum(f.each) || f.each < CURVE.EACH_MIN || f.each > CURVE.EACH_MAX)) push('out_of_range', `${prefix}each (segundos de cada letra) vai de ${CURVE.EACH_MIN} a ${CURVE.EACH_MAX}.`);
+  if (f.order !== undefined && !LETTER_ORDERS.includes(f.order as LetterOrder)) push('invalid_param', `${prefix}order: ${LETTER_ORDERS.join(', ')}.`);
 }
 
 /** Duração, intensidade e cores de um efeito de texto (`prefix` para a mensagem). */
@@ -2271,7 +2293,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       if (o.slot !== undefined && !TEXT_FX_SLOTS.includes(o.slot)) push('invalid_param', 'slot: in (entrada), loop (o tempo todo), out (saída) ou look (estilo).');
       if (o.effect === null) {
-        if (o.duration !== undefined || o.amount !== undefined || o.colors !== undefined || o.soft !== undefined) push('invalid_param', 'Para tirar (effect null), mande só o slot (sem slot: tira todos).');
+        if (o.duration !== undefined || o.amount !== undefined || o.colors !== undefined || o.soft !== undefined || CURVE_KEYS.some((k) => o[k] !== undefined))
+          push('invalid_param', 'Para tirar (effect null), mande só o slot (sem slot: tira todos).');
         break;
       }
       const slot = isStr(o.effect) ? slotOf(o.effect) : undefined;
@@ -2282,6 +2305,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (o.slot !== undefined && o.slot !== slot) push('invalid_param', `O efeito "${o.effect}" é de ${slot}, não de ${o.slot}.`);
       validateFxNumbers(slot, o, push);
       if (o.soft !== undefined && o.effect !== 'gradient') push('invalid_param', 'soft (suavizar cores) vale só no Degradê (gradient).');
+      validateCurve(o.effect, o as unknown as Record<string, unknown>, push);
       break;
     }
     case 'addTag': {
@@ -2650,6 +2674,7 @@ export function expandOp(p: Project, o: Op): Op[] {
     if (o.amount !== undefined) pick.amount = o.amount;
     if (o.colors !== undefined) pick.colors = o.colors.map((c) => c.trim());
     if (o.soft !== undefined) pick.soft = o.soft;
+    for (const k of CURVE_KEYS) if (o[k] !== undefined) (pick as Record<string, unknown>)[k] = o[k];
     return [{ op: 'updateClip', clipId: o.clipId, set: { textFx: { [slot]: pick } } }];
   }
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target, { size: o.size, tolerance: o.tolerance });

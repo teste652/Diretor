@@ -22,6 +22,7 @@ export type TextEffectId =
   | 'letterFade'
   | 'letterBounce'
   | 'letterRise'
+  | 'letterCurve'
   | 'letterPop'
   | 'blurIn'
   | 'glitchIn'
@@ -117,6 +118,13 @@ export const TEXT_EFFECTS: TextEffectDef[] = [
     hint: 'As letras sobem de baixo, passam um pouco e voltam, em sequência.',
     scenario: 'Abertura de vídeo de lifestyle: título elegante que sobe letra por letra.',
     dur: 0.9,
+  },
+  {
+    id: 'letterCurve',
+    slot: 'in',
+    label: 'Subir em curva',
+    hint: 'Cada letra sobe de baixo fazendo uma curva de lado, uma depois da outra. Dá para mudar a altura, o lado, o tempo de cada letra e a ordem.',
+    scenario: 'Abertura com logo de jogo: as letras sobem uma a uma, em curva, até o lugar.',
   },
   {
     id: 'letterPop',
@@ -358,7 +366,39 @@ export interface TextFxPick {
   colors?: string[];
   /** Degradê: quanto as cores se misturam, 0 (faixas) a 100 (a mistura toda; sem: 100). */
   soft?: number;
+  /** Subir em curva: de quantos px abaixo a letra sai (sem: 45% da letra). */
+  rise?: number;
+  /** Subir em curva: quantos px de lado (+ vem da esquerda, − da direita; sem: 13% da letra). */
+  side?: number;
+  /** Subir em curva: passa um pouco do lugar e volta (sem: não). */
+  overshoot?: boolean;
+  /** Subir em curva: a letra surge aos poucos enquanto sobe (sem: sim). */
+  fade?: boolean;
+  /** Subir em curva: segundos entre uma letra e a próxima (sem: 0,07). */
+  gap?: number;
+  /** Subir em curva: segundos de cada letra (sem: 0,38). */
+  each?: number;
+  /** Subir em curva: quem sobe primeiro (sem: da esquerda). */
+  order?: LetterOrder;
 }
+
+/** A ordem das letras no Subir em curva: da esquerda, da direita ou do meio para as pontas. */
+export type LetterOrder = 'left' | 'right' | 'middle';
+export const LETTER_ORDERS: LetterOrder[] = ['left', 'right', 'middle'];
+export const LETTER_ORDER_LABEL: Record<LetterOrder, string> = { left: 'Da esquerda', right: 'Da direita', middle: 'Do meio' };
+/** Subir em curva: o padrão e os limites de cada opção. */
+export const CURVE = {
+  rise: 0.45,
+  side: 0.13,
+  gap: 0.07,
+  each: 0.38,
+  RISE_MAX: 2000,
+  GAP_MAX: 2,
+  EACH_MIN: 0.05,
+  EACH_MAX: 5,
+} as const;
+/** Os campos que só o Subir em curva usa. */
+export const CURVE_KEYS = ['rise', 'side', 'overshoot', 'fade', 'gap', 'each', 'order'] as const;
 export type TextFx = Partial<Record<TextFxSlot, TextFxPick>>;
 
 export const FX_DURATION_MIN = 0.1;
@@ -386,6 +426,16 @@ export function normalizePick(raw: unknown, slot: TextFxSlot): TextFxPick | null
     if (colors.length) out.colors = colors.map((c) => c.trim());
   }
   if (isNum(r.soft) && def.id === 'gradient' && r.soft < FX_SOFT_MAX) out.soft = Math.round(Math.max(FX_SOFT_MIN, r.soft));
+  if (def.id === 'letterCurve') {
+    const px = (v: number, lo: number) => Math.round(Math.min(CURVE.RISE_MAX, Math.max(lo, v)) * 10) / 10;
+    if (isNum(r.rise)) out.rise = px(r.rise, 0);
+    if (isNum(r.side)) out.side = px(r.side, -CURVE.RISE_MAX);
+    if (r.overshoot === true) out.overshoot = true;
+    if (r.fade === false) out.fade = false;
+    if (isNum(r.gap)) out.gap = r3(Math.min(CURVE.GAP_MAX, Math.max(0, r.gap)));
+    if (isNum(r.each)) out.each = r3(Math.min(CURVE.EACH_MAX, Math.max(CURVE.EACH_MIN, r.each)));
+    if (typeof r.order === 'string' && LETTER_ORDERS.includes(r.order as LetterOrder) && r.order !== 'left') out.order = r.order as LetterOrder;
+  }
   return out;
 }
 
@@ -432,12 +482,27 @@ export const needsBackdrop = (fx: TextFx | undefined): boolean => !!fx?.look && 
 /** Duração padrão de uma entrada ou saída para um texto com `chars` letras. */
 export function fxDuration(pick: TextFxPick, chars: number): number {
   if (pick.duration !== undefined) return pick.duration;
+  if (pick.effect === 'letterCurve') return r3(curveNatural(pick, chars));
   const def = textEffect(pick.effect);
   if (def?.perChar) {
     const [each, min, max] = def.perChar;
     return r3(Math.min(max, Math.max(min, each * Math.max(1, chars))));
   }
   return def?.dur ?? 0.8;
+}
+
+/** A vez de cada letra no Subir em curva (0 = a primeira a subir; letras na mesma distância do meio sobem juntas). */
+export function curveRank(order: LetterOrder | undefined, i: number, n: number): number {
+  if (order === 'right') return n - 1 - i;
+  if (order === 'middle') return Math.floor(Math.abs(i - (n - 1) / 2));
+  return i;
+}
+
+/** Quanto o Subir em curva leva com `chars` letras: a última começa depois das outras e leva o tempo dela. */
+export function curveNatural(pick: TextFxPick, chars: number): number {
+  const n = Math.max(1, chars);
+  const last = curveRank(pick.order, pick.order === 'right' ? 0 : n - 1, n);
+  return (pick.each ?? CURVE.each) + (pick.gap ?? CURVE.gap) * last;
 }
 
 /** Entrada e saída dividem o clipe quando as duas não cabem (cada uma encolhe na proporção). */
@@ -678,6 +743,28 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
           return { ...idle(), dy: (1 - ease('backOut', lu)) * 0.8 * fs, alpha: easeOut(lu) };
         });
         break;
+      case 'letterCurve': {
+        // Cada letra na vez dela (Entre letras), pelo tempo dela (Cada letra), com o andamento que desacelera no fim.
+        // Sobe em linha (altura) e chega de lado mais cedo (o lado vai com o quadrado): o caminho vira uma curva.
+        const pk = fx.in;
+        const rise = pk.rise ?? CURVE.rise * fs;
+        const side = pk.side ?? CURVE.side * fs;
+        const natural = curveNatural(pk, chars);
+        const k = natural > 0 ? inDur / natural : 1;
+        const gap = (pk.gap ?? CURVE.gap) * k;
+        const each = Math.max(1e-3, (pk.each ?? CURVE.each) * k);
+        const t = u * inDur;
+        pad = Math.max(pad, (rise + Math.abs(side)) / Math.max(1, fs) + 0.3);
+        keys.push(`c:${rise}:${side}:${pk.overshoot ? 1 : 0}:${pk.fade === false ? 0 : 1}:${gap}:${each}:${pk.order ?? 'left'}`);
+        fns.push((g) => {
+          const lu = clamp01((t - curveRank(pk.order, g.i, g.n) * gap) / each);
+          if (lu <= 0) return null;
+          const e = pk.overshoot ? ease('backOut', lu) : easeOut(lu);
+          const left = 1 - e;
+          return { ...idle(), dx: -side * left * Math.abs(left), dy: rise * left, alpha: pk.fade === false ? 1 : clamp01(lu * 2.5) };
+        });
+        break;
+      }
       case 'letterPop':
         pad = Math.max(pad, 0.4);
         fns.push((g) => {

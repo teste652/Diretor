@@ -145,7 +145,7 @@ describe('modelo Logo GTA VI', () => {
     expect(c.text).toBe('VI');
     expect(c.style).toMatchObject({ fontFamily: 'Anton', color: '#5b63ee', caps: true, stroke: GTA_LOGO.inner, stroke2: GTA_LOGO.outer });
     expect(c.style.stroke2Width!).toBeGreaterThan(c.style.strokeWidth!);
-    expect(c.textFx).toEqual({ in: { effect: 'letterRise' }, look: { effect: 'gradient', colors: GTA_LOGO.colors, soft: GTA_LOGO.soft } });
+    expect(c.textFx).toEqual({ in: { effect: 'letterCurve' }, look: { effect: 'gradient', colors: GTA_LOGO.colors, soft: GTA_LOGO.soft } });
     // A cor do modelo é a de cima; o texto pedido vale.
     const q = run(base(), [{ op: 'addTemplate', template: 'logoGta', id: 'gta', text: 'Vice', accent: '#ff0000' }]);
     expect(title(q, 'gta')).toMatchObject({ text: 'Vice', style: { color: '#ff0000' } });

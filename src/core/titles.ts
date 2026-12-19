@@ -34,7 +34,7 @@ export const TITLE_TEMPLATES: TitleTemplateDef[] = [
   { id: 'faixa', label: 'Faixa', hint: 'Faixa de ponta a ponta com o texto, abrindo da esquerda.', text: 'FIQUE ATÉ O FIM', accent: '#e11d48', duration: 4 },
   { id: 'palavras', label: 'Palavra por palavra', hint: 'Tipografia cinética: uma palavra de cada vez, grande, no ritmo (cortes secos com batida).', text: 'ISSO VAI MUDAR TUDO', accent: '#ffd400', duration: 2.4 },
   { id: 'letreiro', label: 'Letreiro', hint: 'Fileiras de texto correndo em sentidos opostos, sem parar (vertical: colunas nas laterais).', text: 'EDITA • ANIMA • POSTA', text2: 'CRIA • CORTA • BRILHA', accent: '#ffffff', duration: 4 },
-  { id: 'logoGta', label: 'Logo GTA VI', hint: 'Letras grandes com degradê roxo, rosa e laranja e contorno duplo, subindo letra por letra.', text: 'VI', accent: '#5b63ee', duration: 3 },
+  { id: 'logoGta', label: 'Logo GTA VI', hint: 'Letras grandes com degradê roxo, rosa e laranja e contorno duplo, subindo em curva letra por letra.', text: 'VI', accent: '#5b63ee', duration: 3 },
 ];
 
 /** Logo GTA VI: as cores de baixo do degradê (a de cima é a cor do modelo), a mistura e os dois contornos. */
@@ -269,7 +269,7 @@ export function templateOps(p: Project, s: AddTemplateSpec): Op[] {
         stroke2: GTA_LOGO.outer,
         stroke2Width: Math.min(STROKE_MAX, Math.max(1, r1(size * 0.028))),
       };
-      title(ids.main, text, style, 0, 0, { textFx: { in: { effect: 'letterRise' }, look: { effect: 'gradient', colors: GTA_LOGO.colors, soft: GTA_LOGO.soft } } });
+      title(ids.main, text, style, 0, 0, { textFx: { in: { effect: 'letterCurve' }, look: { effect: 'gradient', colors: GTA_LOGO.colors, soft: GTA_LOGO.soft } } });
       anim(ids.main, 'fadeOut', undefined, 0.4);
       break;
     }
