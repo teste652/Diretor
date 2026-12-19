@@ -7,17 +7,20 @@ import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { type AudioPlan } from '../core/audio/plan';
 import { interleave, mixInto, type PcmReader } from '../core/audio/mix';
+import { fileOffset } from '../core/audio/variantWindow';
 
 /** Leitor de PCM dos arquivos do cache (caminho da mídia → arquivo .pcm). Fora do arquivo: zero. */
 export function fileReader(files: Map<string, string>): { read: PcmReader; close: () => void } {
-  const fds = new Map<string, { fd: number; frames: number }>();
+  const fds = new Map<string, { fd: number; frames: number; offset: number }>();
   const open = (path: string) => {
     let h = fds.get(path);
     if (h) return h;
     const file = files.get(path);
     if (!file) return null;
     const fd = openSync(file, 'r');
-    h = { fd, frames: Math.floor(fstatSync(fd).size / 4) };
+    // Som processado só num pedaço: o arquivo começa em `offset` (variantWindow.ts).
+    const offset = fileOffset(file);
+    h = { fd, frames: offset + Math.floor(fstatSync(fd).size / 4), offset };
     fds.set(path, h);
     return h;
   };
@@ -25,11 +28,11 @@ export function fileReader(files: Map<string, string>): { read: PcmReader; close
     const out = new Int16Array(n * 2);
     const h = open(path);
     if (!h) return out;
-    const a = Math.max(0, frame);
+    const a = Math.max(h.offset, frame);
     const b = Math.min(h.frames, frame + n);
     if (b <= a) return out;
     const buf = Buffer.from(out.buffer, (a - frame) * 4, (b - a) * 4);
-    readSync(h.fd, buf, 0, buf.length, a * 4);
+    readSync(h.fd, buf, 0, buf.length, (a - h.offset) * 4);
     return out;
   };
   return {

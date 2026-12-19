@@ -3,6 +3,7 @@
 // de áudio (src/core/audio, o mesmo da prévia), num FLAC temporário. O grafo de
 // filtros vai num arquivo de script, ao lado da saída.
 
+import { type FrameRange, rangesBySource } from './audio/variantWindow';
 import { compileAudioPlan } from './audio/plan';
 import { type Project, projectDuration } from './model';
 import { SAMPLE_RATE } from './time';
@@ -140,9 +141,12 @@ export function hasAudio(p: Project): boolean {
 }
 
 /** O som que entra na mixagem: cada vídeo, com a cadeia da Voz recomendada quando ligada (uma vez por fonte). */
-export function audioSources(p: Project): { source: string; path: string; fx: string | null }[] {
-  const out = new Map<string, { source: string; path: string; fx: string | null }>();
-  for (const s of compileAudioPlan(p).segments) if (!out.has(s.source)) out.set(s.source, { source: s.source, path: s.path, fx: s.fx });
+export function audioSources(p: Project): { source: string; path: string; fx: string | null; range?: FrameRange }[] {
+  const out = new Map<string, { source: string; path: string; fx: string | null; range?: FrameRange }>();
+  const segs = compileAudioPlan(p).segments;
+  // O som processado só é feito no pedaço que os clipes leem (variantWindow.ts).
+  const ranges = rangesBySource(segs);
+  for (const s of segs) if (!out.has(s.source)) out.set(s.source, { source: s.source, path: s.path, fx: s.fx, ...(s.fx ? { range: ranges.get(s.source) } : {}) });
   return [...out.values()];
 }
 

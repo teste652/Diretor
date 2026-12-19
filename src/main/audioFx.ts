@@ -5,6 +5,7 @@
 // som de teste e descontado, para a fala continuar em cima da boca.
 
 import { type ChildProcess, spawn } from 'node:child_process';
+import { createReadStream } from 'node:fs';
 import { splitTempo } from '../core/speed';
 import { SOUND_FX_MARK } from '../core/audio/soundFx';
 
@@ -161,13 +162,26 @@ export function fxArgs(input: string, chain: string, latency: number): string[] 
   return ['-hide_banner', '-nostdin', '-loglevel', 'error', '-f', 's16le', '-ar', '48000', '-ac', '2', '-i', input, '-af', af, '-f', 's16le', '-y'];
 }
 
-/** Processa e grava em `out` (o chamador cuida do nome temporário). `onProc` recebe o processo (para cancelar). */
-export async function processFx(ff: string, input: string, chain: string, out: string, onProc?: (p: ChildProcess) => void): Promise<void> {
+/**
+ * Processa e grava em `out` (o chamador cuida do nome temporário). `onProc` recebe o processo (para cancelar).
+ * `span`: só as amostras [start, end) do PCM de entrada (end null: até o fim), passadas pela entrada padrão.
+ */
+export async function processFx(ff: string, input: string, chain: string, out: string, onProc?: (p: ChildProcess) => void, span?: { start: number; end: number | null }): Promise<void> {
   const { base } = splitTempo(chain);
   const latency = base ? await fxLatency(ff, base) : 0;
+  const piece = !!span && (span.start > 0 || span.end !== null);
   await new Promise<void>((resolve, reject) => {
-    const p = spawn(ff, [...fxArgs(input, chain, latency), out], { windowsHide: true });
+    const p = spawn(ff, [...fxArgs(piece ? 'pipe:0' : input, chain, latency), out], { windowsHide: true, stdio: [piece ? 'pipe' : 'ignore', 'ignore', 'pipe'] });
     onProc?.(p);
+    if (piece && p.stdin) {
+      const rs = createReadStream(input, { start: span!.start * 4, ...(span!.end !== null ? { end: Math.max(span!.start * 4, span!.end * 4 - 1) } : {}) });
+      rs.on('error', (e) => {
+        p.kill();
+        reject(e);
+      });
+      p.stdin.on('error', () => undefined);
+      rs.pipe(p.stdin);
+    }
     let err = '';
     p.stderr?.on('data', (d) => (err = (err + d).slice(-4000)));
     p.on('error', reject);

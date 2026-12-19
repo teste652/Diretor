@@ -46,7 +46,8 @@ describe('Voz recomendada: a cadeia', () => {
     const seg = compileAudioPlan(on).segments[0];
     expect(seg.fx).toBe(voiceChain(on.audio.voice));
     expect(seg.source).toBe(`/a.mp4#${fxKey(seg.fx!)}`);
-    expect(audioSources(on)).toEqual([{ source: seg.source, path: '/a.mp4', fx: seg.fx }]);
+    // Com o pedaço que os clipes leem: o som processado é feito só nele (variantWindow.ts).
+    expect(audioSources(on)).toEqual([{ source: seg.source, path: '/a.mp4', fx: seg.fx, range: [Math.max(0, seg.src0 - seg.pre), seg.src0 + seg.n + seg.post] }]);
   });
 });
 

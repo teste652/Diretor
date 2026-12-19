@@ -251,7 +251,8 @@ const api = {
   /** Os picos da forma de onda (pares mínimo/máximo, int8), ou null. */
   audioPeaks: (path: string): Promise<Uint8Array | null> => ipcRenderer.invoke('audio:peaks', path),
   /** O arquivo do som decodificado (PCM) de um vídeo pronto, que o motor de áudio da prévia lê. */
-  audioPcmFile: (path: string, chain?: string | null): Promise<{ file: string | null; pending: boolean } | null> => ipcRenderer.invoke('audio:pcmUrl', path, chain ?? null),
+  audioPcmFile: (path: string, chain?: string | null, range?: [number, number] | null): Promise<{ file: string | null; pending: boolean; partial?: boolean } | null> =>
+    ipcRenderer.invoke('audio:pcmUrl', path, chain ?? null, range ?? null),
   /** Respirações e pausas de um vídeo (segundos do arquivo). */
   /** "Ouvir" um efeito de som: um pedacinho do arquivo (segundos do arquivo) pela cadeia, na hora. */
   audioFxSample: (path: string, from: number, dur: number, chain: string): Promise<{ pcm?: Uint8Array | null; error?: string }> =>

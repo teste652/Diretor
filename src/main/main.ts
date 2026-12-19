@@ -152,7 +152,7 @@ async function audioFilesFor(project: Project, signal?: AbortSignal): Promise<{ 
     if (r.failed.length) return { error: `Não consegui ler o som de: ${r.failed.map((f) => `${basename(f.path)} (${f.error})`).join(', ')}.` };
     const files = new Map<string, string>();
     for (const it of items) {
-      const f = audioCache.pcmFile(it.path, it.fx);
+      const f = audioCache.pcmFile(it.path, it.fx, it.range);
       if (f) files.set(it.source, f);
     }
     // Música que abaixa quando a pessoa fala: a fala de cada vídeo (análise guardada; sem ela, a música não abaixa ali).
