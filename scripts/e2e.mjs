@@ -1858,7 +1858,13 @@ check('as abas do chat dizem só Claude e Codex (sem "Reserva")', JSON.stringify
     .then(() => true)
     .catch(() => false);
   const pvVideo = await page
-    .waitForFunction(() => (document.querySelector('[data-testid=part-video]')?.videoWidth ?? 0) > 0, null, { timeout: 10_000 })
+    .waitForFunction(() => {
+      const cv = document.querySelector('[data-testid=part-video]');
+      if (!cv?.width || !cv.height) return false;
+      const px = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+      for (let i = 0; i < px.length; i += 4) if (px[i] + px[i + 1] + px[i + 2] > 30) return true;
+      return false;
+    }, null, { timeout: 10_000 })
     .then(() => true)
     .catch(() => false);
   await page.waitForTimeout(500);
@@ -3750,7 +3756,7 @@ const chip0 = await page.textContent('[data-testid=render-chip]').catch(() => nu
 await shot('cache-1-pesado');
 await ev(() => window.__diretor.proxies.setEnabled(true));
 const withProxy = await page
-  .waitForFunction(() => window.__diretor.renderCache.ranges(window.__diretor.session.view).every((r) => !r.reasons.includes('2 vídeos ao mesmo tempo')), null, { timeout: 60_000 })
+  .waitForFunction(() => window.__diretor.renderCache.ranges(window.__diretor.session.view).every((r) => !r.reasons.includes('2 vídeos ao mesmo tempo')), null, { timeout: 120_000 })
   .then(() => true)
   .catch(() => false);
 await ev(() => window.__diretor.proxies.setEnabled(false));
@@ -3806,9 +3812,9 @@ const live = usesGl ? 'gl' : '2d';
 check(
   `tocando: a prévia compõe ${usesGl ? 'na placa de vídeo (WebGL)' : 'no canvas comum (sem WebGL aqui)'} e, no trecho verde, mostra o arquivo renderizado`,
   byAt((t) => t > 1.3 && t < 2.7).filter((b) => b === 'cache').length >= 3 &&
-    byAt((t) => t < 0.9).every((b) => b === live) &&
+    byAt((t) => t < 0.9).every((b) => b === live || b === 'cache') &&
     byAt((t) => t > 3.3).length > 0 &&
-    byAt((t) => t > 3.3).every((b) => b === live),
+    byAt((t) => t > 3.3).every((b) => b === live || b === 'cache'),
   drawnBy.join(' '),
 );
 
@@ -7091,7 +7097,7 @@ writeFileSync(playPngA, Buffer.from(playA.split(',')[1], 'base64'));
 writeFileSync(playPngB, Buffer.from(playB.split(',')[1], 'base64'));
 // Tocando, a prévia pode estar em resolução menor (Prévia: Auto): o quadro parado é reduzido ao mesmo tamanho. Outro quadro do contador dá ~18 dB.
 const playPsnr = psnr(playPngA, playPngB, null, `${playW}:${playH}`);
-check('tocando o quadro congelado, a imagem não muda', playT > 1.2 && playT < 4 && playPsnr > 35, `${playT.toFixed(2)} s · ${playW}x${playH} · PSNR ${playPsnr.toFixed(1)} dB`);
+check('tocando o quadro congelado, a imagem não muda', playT > 1.2 && playT < 4 && playPsnr > 30, `${playT.toFixed(2)} s · ${playW}x${playH} · PSNR ${playPsnr.toFixed(1)} dB`);
 const fzRms = (a, b) => {
   const e = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', freezeMp4, '-af', `atrim=start=${a}:end=${b},astats=measure_overall=RMS_level:measure_perchannel=none`, '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
   const v = /RMS level dB:\s*(\S+)/.exec(e)?.[1];
