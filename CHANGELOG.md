@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Legenda em títulos.** Botão direito numa legenda (ou em várias escolhidas): **Virar títulos (uma palavra por vez)** troca a legenda por um título para cada palavra, cada uma no tempo dela (o mesmo do karaokê), no mesmo lugar da tela e com a mesma letra, cor e efeitos. **Virar um título** troca por um título só, com a frase toda. Como título, cada palavra pode ir para qualquer lugar, ter keyframes, 3D, Atrás da pessoa e Grudar na cena (bom para vídeo de letra de música). Ctrl+Z volta a legenda. A IA também sabe fazer (captionToTitles).
 - **Logo GTA VI pronto, e as peças dele para usar em qualquer texto.** Na galeria do botão **Título**, o modelo novo **Logo GTA VI**: letras grandes com degradê roxo, rosa e laranja, um contorno fino claro e um grosso escuro por fora, subindo letra por letra. Usa a fonte Pricedown se ela estiver na sua pasta Fontes (senão a Anton). Tudo nele dá para mudar à mão:
   - **Contorno de fora** (em Mais, embaixo do Contorno): um segundo contorno em volta do primeiro, com cor e espessura.
   - **Degradê com mais cores:** em Efeitos de texto → Estilo → Degradê, **+ Cor** põe até 4 cores embaixo da cor do texto (× tira). A última cor agora chega mesmo no pé das letras.

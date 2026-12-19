@@ -8905,11 +8905,21 @@ const curveSet = await curveOf();
 // No meio da entrada as letras ainda estão embaixo do lugar (o pé do logo mais baixo que parado).
 const lowest = async (t) => {
   await ev((x) => window.__diretor.playback.seek(x), t);
-  const st = colorStats(await gtaColors());
-  return st.outer.y;
+  // A altura média do que não é o fundo (a letra surgindo mistura a cor com ele: não dá para procurar a cor exata).
+  const { w, d } = await gtaColors();
+  let n = 0;
+  let sy = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    if (Math.abs(d[i] - 0x22) + Math.abs(d[i + 1] - 0x30) + Math.abs(d[i + 2] - 0x3f) > 60) {
+      n++;
+      sy += Math.floor(i / 4 / w);
+    }
+  }
+  return n ? Math.round(sy / n) : -1;
 };
+const gtaStart = await ev((id) => window.__diretor.session.project.clips.find((x) => x.id === id).start, gtaId);
 const restY = await lowest(2);
-const midY = await lowest(0.2);
+const midY = await lowest(gtaStart + 0.1);
 check(
   'Subir em curva no painel: Altura, De lado, Cada letra, Ordem e Passar do ponto mudam a entrada; no meio dela as letras ainda estão mais embaixo',
   speedHidden &&
@@ -8922,9 +8932,9 @@ check(
     curveSet.overshoot === true &&
     curveSet.duration === undefined &&
     midY > restY + 5,
-  JSON.stringify({ speedHidden, riseShown, curveSet, restY, midY }),
+  JSON.stringify({ speedHidden, riseShown, curveSet, gtaStart, restY, midY }),
 );
-await ev(() => window.__diretor.playback.seek(0.2));
+await ev((t) => window.__diretor.playback.seek(t), gtaStart + 0.1);
 await settled();
 await ev(() => document.querySelector('[data-testid=text-fx-curve]')?.scrollIntoView({ block: 'end' }));
 await page.waitForTimeout(200);
@@ -8958,6 +8968,71 @@ if (gtaExp.ok) {
   }
 }
 dropIfOk(gtaMp4, results.slice(gtaFrom).every((r) => r.ok));
+await ev(() => {
+  window.__diretor.session.dirty = false;
+});
+}
+
+// ---------- Legenda em títulos (botão direito na legenda): uma palavra por vez, no tempo dela, no mesmo lugar ----------
+{
+await ev(() => {
+  const d = window.__diretor;
+  const p = structuredClone(d.session.project);
+  p.clips = p.clips.filter((c) => c.kind === 'video');
+  d.session.load(p, null);
+  d.session.dispatch([{ op: 'addClip', clip: { kind: 'caption', id: 'cap_tt', text: 'ONLY LOVE CAN SAVE US', start: 0.5, duration: 2.5, preset: 'contorno' } }], 'Legenda');
+  d.session.setSelection({ clipIds: [] });
+});
+const whiteY = async (t) => {
+  await ev((x) => window.__diretor.playback.seek(x), t);
+  await settled();
+  return ev(() => {
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const t2 = document.createElement('canvas');
+    t2.width = c.width;
+    t2.height = c.height;
+    const g = t2.getContext('2d');
+    g.drawImage(c, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    let sy = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i] > 225 && d[i + 1] > 225 && d[i + 2] > 225) {
+        n++;
+        sy += Math.floor(i / 4 / c.width);
+      }
+    }
+    return { n, y: n ? sy / n / c.height : -1 };
+  });
+};
+const capBefore = await whiteY(1.2);
+await page.click('.lane[data-lane=captions] [data-clip="cap_tt"]', { button: 'right', position: { x: 20, y: 10 } });
+await page.waitForSelector('[data-testid=clip-menu-caption-words]', { timeout: 5000 });
+await page.click('[data-testid=clip-menu-caption-words]');
+const ctInfo = await ev(() => {
+  const s = window.__diretor.session;
+  const ts = s.project.clips.filter((c) => c.kind === 'title').sort((a, b) => a.start - b.start);
+  return { caps: s.project.clips.filter((c) => c.kind === 'caption').length, texts: ts.map((t) => t.text), sel: s.selection.clipIds.length, starts: ts.map((t) => t.start), ends: ts.map((t) => Math.round((t.start + t.duration) * 1000) / 1000) };
+});
+const capAfter = await whiteY(1.2);
+await shot('legenda-em-titulos');
+await keyAt('Control+z');
+const ctUndo = await ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'caption' || c.kind === 'title').map((c) => c.kind));
+check(
+  'legenda em títulos: o botão direito → "Virar títulos" põe uma palavra por título, uma depois da outra, na mesma altura da tela; Ctrl+Z volta a legenda',
+  ctInfo.caps === 0 &&
+    JSON.stringify(ctInfo.texts) === JSON.stringify(['ONLY', 'LOVE', 'CAN', 'SAVE', 'US']) &&
+    ctInfo.sel === 5 &&
+    ctInfo.starts[0] === 0.5 &&
+    ctInfo.ends[4] === 3 &&
+    ctInfo.starts.slice(1).every((s, i) => s === ctInfo.ends[i]) &&
+    capBefore.n > 100 &&
+    capAfter.n > 30 &&
+    capAfter.n < capBefore.n &&
+    Math.abs(capAfter.y - capBefore.y) < 0.02 &&
+    JSON.stringify(ctUndo) === JSON.stringify(['caption']),
+  JSON.stringify({ ctInfo, capBefore, capAfter, ctUndo }),
+);
 await ev(() => {
   window.__diretor.session.dirty = false;
 });

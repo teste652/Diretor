@@ -120,7 +120,8 @@ import {
   textEffect,
 } from './textFx';
 import { type AddTemplateSpec, TEMPLATE_MAX_DURATION, TEMPLATE_MIN_DURATION, TITLE_TEMPLATE_IDS, templateIds, templateOps, titleTemplate } from './titles';
-import { captionTemplate, emojiError, emojiFor, tallCaptionY } from './captions';
+import { captionTemplate, captionWords, emojiError, emojiFor, tallCaptionY } from './captions';
+import { CAPTION_SPLITS, type CaptionSplit, captionTitleId, captionTitleOps } from './captionTitles';
 import { canonicalFamily } from './fonts';
 import { FREEZE_DEFAULT, FREEZE_MAX, freezePlacement, freezeTarget, isFrozen } from './freeze';
 import { clipsSpan, freshKeyframeIds, withEffects } from './clipboard';
@@ -689,6 +690,11 @@ export type Op =
    */
   | { op: 'styleCaptions'; clipIds: string[] | 'all'; preset?: CaptionPreset; style?: Partial<TextStyle> }
   /**
+   * Legenda em títulos (src/core/captionTitles.ts): a legenda sai e entram títulos comuns no lugar dela, com o mesmo
+   * estilo e efeitos. `by` word (padrão): um título por palavra, no tempo dela; whole: um título com o texto todo.
+   */
+  | { op: 'captionToTitles'; clipId: string; by?: CaptionSplit; id?: string }
+  /**
    * Macro dos modelos de título (src/core/titles.ts): chamada grande, nome e cargo, contador, etiqueta, inscreva-se e
    * faixa em `at`, como camadas comuns (títulos, forma, máscara e pontos de animação), num passo só de desfazer.
    */
@@ -863,6 +869,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addSoundEffect: ['effect', 'at', 'duration', 'id', 'amount'],
   cameraPass: ['clipId', 'at', 'duration', 'x', 'y', 'id'],
   textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS],
+  captionToTitles: ['clipId', 'by', 'id'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'curve', 'group'],
   addTag: ['tag'],
   updateTag: ['tagId', 'set'],
@@ -2133,6 +2140,19 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('invalid_param', 'Colar efeitos vale para vídeo, título, legenda, imagem e forma.');
       break;
     }
+    case 'captionToTitles': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (c.kind !== 'caption') push('invalid_param', `"${c.id}" não é uma legenda.`);
+      else if (trackLocked(p, c)) push('invalid_param', 'A faixa das legendas está travada.');
+      if (o.by !== undefined && !CAPTION_SPLITS.includes(o.by)) push('invalid_param', 'by: word (um título por palavra) ou whole (um título com a frase toda).');
+      if (o.id !== undefined) {
+        if (!isStr(o.id) || !o.id.trim() || o.id.length > 100) push('invalid_param', 'id deve ser um texto.');
+        else if (c?.kind === 'caption')
+          for (let i = 0; i < Math.max(1, captionWords(c.text).length); i++) if (findClip(p, captionTitleId(o.id, i))) push('invalid_param', `Já existe um clipe "${captionTitleId(o.id, i)}".`);
+      }
+      break;
+    }
     case 'styleCaptions': {
       if (o.clipIds !== 'all' && (!Array.isArray(o.clipIds) || !o.clipIds.length || !o.clipIds.every((id) => isStr(id) && id))) {
         push('invalid_param', 'clipIds: lista de ids de legendas ou "all" (todas).');
@@ -2661,6 +2681,7 @@ export function expandOp(p: Project, o: Op): Op[] {
   }
   // Modelo de título: as operações do modelo já aplicadas (ids, máscara e pontos prontos), num passo só.
   if (o.op === 'addTemplate') return applyOps(p, templateOps(p, o)).applied;
+  if (o.op === 'captionToTitles') return applyOps(p, captionTitleOps(p, findClip(p, o.clipId) as CaptionClip, o.by, o.id)).applied;
   if (o.op === 'addBackground') return applyOps(p, backgroundOps(p, o)).applied;
   if (o.op === 'addEffect') return applyOps(p, effectOps(p, o)).applied;
   if (o.op === 'addSoundEffect') return applyOps(p, soundEffectOps(p, o)).applied;
@@ -3916,6 +3937,8 @@ export function describeOp(o: Op): string {
     }
     case 'addTemplate':
       return `Título pronto: ${titleTemplate(o.template)?.label ?? o.template}`;
+    case 'captionToTitles':
+      return o.by === 'whole' ? 'Legenda em título' : 'Legenda em títulos (por palavra)';
     case 'addBackground':
       return `Fundo: ${backgroundDef(o.background)?.label ?? o.background}`;
     case 'addEffect':
