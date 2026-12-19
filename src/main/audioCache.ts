@@ -3,11 +3,11 @@
 // Diretor (audio-cache/): o PCM 48 kHz estéreo que o motor de áudio toca e exporta
 // (<chave>.pcm, ~0,7 GB por hora) e a forma de onda, na mesma passada (<chave>.picos).
 // O nome vem do caminho, do tamanho e da data do original: se ele mudar, tudo é
-// refeito. Passando de 10 GB, os PCM usados há mais tempo saem primeiro.
+// refeito. Entra no teto do cache (cacheSpace.ts): passando dele, saem as cópias usadas há mais tempo.
 import { type BrowserWindow, ipcMain } from 'electron';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { constants as osConstants, setPriority } from 'node:os';
 import { join, resolve } from 'node:path';
 import { PeakBuilder, pcmDecodeArgs, WAVEFORM_VERSION } from '../core/waveform';
@@ -18,6 +18,7 @@ import { closeSync, openSync, readSync } from 'node:fs';
 import { splitTempo } from '../core/speed';
 import { ANALYSIS_VERSION, type AudioAnalysis, BreathAnalyzer } from '../core/audio/breaths';
 import { createReadStream } from 'node:fs';
+import type { CacheOwner } from './cacheSpace';
 import { knownOriginals } from './knownOriginals';
 
 export type WaveState = 'queued' | 'working' | 'ready' | 'none' | 'failed';
@@ -34,10 +35,9 @@ interface Deps {
   ffmpegPath: () => string | null;
   getWindow: () => BrowserWindow | null;
   dir: () => string;
+  /** Um som novo ficou pronto (a limpeza do cache confere o teto). */
+  changed?: () => void;
 }
-
-/** Teto do PCM no disco. */
-const PCM_CAP_BYTES = 10 * 1024 ** 3;
 
 export interface AudioCacheApi {
   active: () => number;
@@ -48,6 +48,8 @@ export interface AudioCacheApi {
   waitReady: (items: { path: string; fx: string | null }[], signal?: AbortSignal) => Promise<{ failed: { path: string; error: string }[]; cancelled?: boolean }>;
   /** Marcas e trechos de fala do arquivo (analisados uma vez e guardados). */
   analyze: (path: string) => Promise<import('../core/audio/breaths').AudioAnalysis | { error: string }>;
+  /** O que a limpeza do cache precisa saber destes sons. */
+  owner: CacheOwner;
 }
 
 export function registerAudioCache(deps: Deps): AudioCacheApi {
@@ -310,28 +312,9 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
     evict();
   }
 
-  /** Passou do teto: apaga os PCM usados há mais tempo (nunca os dos vídeos pedidos nesta sessão que estão prontos agora). */
+  /** Uma cópia nova entrou: a limpeza do cache (cacheSpace.ts) confere o teto e o que sobrou. */
   function evict(): void {
-    try {
-      const keep = new Set([...keys.values()]);
-      const files = readdirSync(deps.dir())
-        .filter((f) => f.endsWith('.pcm'))
-        .map((f) => {
-          const st = statSync(join(deps.dir(), f));
-          return { f, size: st.size, at: st.mtimeMs, key: f.slice(0, 24), base: f.length === 28 };
-        })
-        .sort((a, b) => a.at - b.at);
-      let total = files.reduce((s, x) => s + x.size, 0);
-      for (const x of files) {
-        if (total <= PCM_CAP_BYTES) break;
-        if (keep.has(x.key)) continue;
-        rmSync(join(deps.dir(), x.f), { force: true });
-        if (x.base) rmSync(join(deps.dir(), `${x.key}.picos`), { force: true });
-        total -= x.size;
-      }
-    } catch {
-      /* limpeza é só economia de disco */
-    }
+    deps.changed?.();
   }
 
   function pcmFile(path: string, chain?: string | null): string | null {
@@ -500,6 +483,7 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
     pcmFile,
     waitReady,
     analyze,
+    owner: { keyOf, knownKey: (path) => known.get(path), sessionKeys: () => new Set(keys.values()) },
     active: () => (stopped ? 0 : (busy ? 1 : 0) + queue.length),
     stopAll: async () => {
       stopped = true;

@@ -96,3 +96,19 @@ body:has(.projects-home) .toast { bottom: 28px; }
 .ph-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .btn.danger-fill { background: #e5484d; border-color: #e5484d; color: #fff; font-weight: 650; }
 .btn.danger-fill:hover { background: #f2555a; }
+
+/* ---------- Espaço usado (cópias da prévia e do som) ---------- */
+.ph-space-btn { -webkit-app-region: no-drag; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); border-radius: 99px; padding: 4px 12px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.ph-space-btn:hover { color: var(--text); border-color: var(--accent); }
+.cs-dialog { width: min(600px, calc(100vw - 24px)); }
+.cs-rows { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.cs-row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.cs-row span { color: var(--muted); }
+.cs-row strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.cs-total span { color: var(--text); font-weight: 650; }
+.cs-total { border-bottom: 0; }
+.cs-note { font-size: 12.5px !important; }
+.cs-limit { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 13.5px; }
+.cs-limit .input { width: 130px; }
+.cs-done { color: var(--accent) !important; font-weight: 600; }
+.cs-actions { flex-wrap: wrap; }

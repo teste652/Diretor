@@ -11,6 +11,7 @@ import { backToEditor, deleteCard, duplicateCard, isCurrent, openCard, openProje
 import { useSession } from './store';
 import { Icon } from './ui';
 import { UpdateButton } from './UpdateButton';
+import { CacheSpaceButton } from './CacheSpace';
 import { mediaUrl } from './video';
 
 /** Caixinha na proporção do projeto, no lugar da miniatura que ainda não existe. */
@@ -296,6 +297,7 @@ export function ProjectsPage({ version }: { version: string | null }) {
         <UpdateButton place="home" />
         <span className="spacer" />
         <Activity />
+        <CacheSpaceButton />
       </header>
       <div className="ph-scroll">
         <div className="ph-head">

@@ -26,12 +26,13 @@ import { registerUserFonts } from './userFonts';
 import { detectQsv } from './encoders';
 import { registerAudioCache } from './audioCache';
 import { registerProxies } from './proxies';
+import { registerCacheSpace } from './cacheSpace';
 import { registerFrameReaders } from './frameReader';
 import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAnalyzer';
 import { registerTracker, type TrackRequest } from './tracker';
 import { type MoveResult, moveIntoPlace } from './replace';
 import { fechamentoCancelado, iniciarAtualizacao } from './updater';
-import { registerProject, registerProjects, writeProjectFile } from './projects';
+import { knownProjectFiles, registerProject, registerProjects, writeProjectFile } from './projects';
 import { VOICE_MODEL_FILE, ensureVoiceModel, removeOldVoiceModels, voiceModelRoot } from './voiceModel';
 import { ParakeetEngine, parakeetExe } from './parakeet';
 import { extractSpeechPcm } from './speechAudio';
@@ -82,6 +83,7 @@ const proxies = registerProxies({
   ffmpegPath,
   getWindow: () => win,
   dir: proxiesDir,
+  changed: () => cacheSpace.auto(),
 });
 
 // Exportação: os quadros de cada vídeo em sequência, por um ffmpeg (em vez de posicionar o <video> quadro a quadro).
@@ -95,10 +97,21 @@ const audioCache = registerAudioCache({
   },
   getWindow: () => win,
   dir: () => audioCacheDir(),
+  changed: () => cacheSpace.auto(),
 });
 function audioCacheDir(): string {
   return join(app.getPath('userData'), 'audio-cache');
 }
+
+// Espaço das cópias (proxies e som): um teto só para as duas pastas, o que nenhum projeto usa sai sozinho.
+const cacheSpace = registerCacheSpace({
+  dataDir: () => app.getPath('userData'),
+  proxiesDir,
+  audioDir: audioCacheDir,
+  proxies: proxies.owner,
+  audio: audioCache.owner,
+  projectFiles: knownProjectFiles,
+});
 
 // Rastreio de objetos (máscara e camadas seguindo um objeto): tarefa em segundo plano, um quadro por vez.
 const tracker = registerTracker({
@@ -842,7 +855,7 @@ ipcMain.handle('export:finish', async (_e, jobId: number, abandon?: boolean) => 
     return { ok: false, cancelled: true };
   }
   jobs.delete(jobId);
-  if (job.cache) proxies.evict();
+  if (job.cache) cacheSpace.auto();
   const name = basename(job.outPath);
   const what = job.audioOnly ? 'O áudio' : 'O vídeo';
   if ('error' in moved) {
@@ -1421,6 +1434,8 @@ app.whenReady().then(async () => {
   protocol.handle('media', serveMedia);
   createWindow();
   clearAiImages();
+  // A limpeza do cache espera o projeto abrir (as cópias dele ficam protegidas) e a prévia começar.
+  setTimeout(() => cacheSpace.auto(), Number(process.env.DIRETOR_CACHE_CLEAN_MS) >= 0 && process.env.DIRETOR_CACHE_CLEAN_MS ? Number(process.env.DIRETOR_CACHE_CLEAN_MS) : 30_000);
   iniciarAtualizacao({
     janela: () => win,
     // O que um reinício sozinho (para atualizar) interromperia, do lado do processo principal.
