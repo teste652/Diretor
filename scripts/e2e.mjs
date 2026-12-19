@@ -2425,14 +2425,14 @@ await ev(() => {
   window.__diretor.playback.set({ playing: true });
   requestAnimationFrame(tick);
 });
-// Até passar das duas emendas, por no máximo 3,2 s (o dobro de 1,6 s): o CI do Windows é mais lento.
-await page.waitForFunction(() => window.__diretor.playback.get().time > 3.1, null, { timeout: 3200 }).catch(() => undefined);
+// Sob carga de renderização em segundo plano, a prévia pode avançar mais devagar no CI.
+await page.waitForFunction(() => window.__diretor.playback.get().time > 3.1, null, { timeout: 8000 }).catch(() => undefined);
 await ev(() => window.__diretor.playback.set({ playing: false }));
 const lum = await ev(() => window.__lum);
 check(
   'a reprodução passa pelas emendas (2 s e 3 s) sem quadro preto',
   lum.length > 10 && lum.some(([t]) => t > 3.05) && lum.every(([, l]) => l > 10),
-  `${lum.length} quadros, luz mínima ${Math.min(...lum.map(([, l]) => l)).toFixed(0)}`,
+  `${lum.length} quadros, até ${Math.max(...lum.map(([t]) => t)).toFixed(2)} s, luz mínima ${Math.min(...lum.map(([, l]) => l)).toFixed(0)}`,
 );
 
 // Caixa de seleção ao pular para um pedaço sem elemento: em 2,5 s, B (que continua A) fica com o
