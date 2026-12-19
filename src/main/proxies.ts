@@ -2,22 +2,26 @@
 // pelo ffmpeg, uma de cada vez e com prioridade baixa (a edição continua leve
 // enquanto isso). A exportação usa sempre o original.
 //
-// Ficam na pasta de dados do Diretor (proxies/), com nome tirado do caminho, do
-// tamanho e da data do original: se o original mudar, o proxy é refeito. A pasta
-// tem um teto (10 GB); passando dele, saem os proxies usados há mais tempo.
+// Ficam na pasta de dados do Diretor (proxies/), com nome tirado do tamanho e de
+// pedaços do conteúdo do original (começo, meio e fim): se o original mudar, o
+// proxy é refeito; se só a data mudar (o mesmo vídeo baixado de novo, copiado), o
+// proxy continua valendo. Um proxy de antes (nome antigo, com o caminho e a data)
+// é reaproveitado quando o vídeo confere (duração e miniaturas). A pasta tem um
+// teto (10 GB); passando dele, saem os proxies usados há mais tempo.
 //
 // Codificador: o Quick Sync (h264_qsv, o do processador Intel), se o ffmpeg e o
 // computador tiverem (encoders.ts); senão, o x264. Testes: DIRETOR_PROXY_ENCODER=x264 força o x264.
 import { type BrowserWindow, ipcMain } from 'electron';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { constants as osConstants, setPriority } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseFfmpegProbe } from '../core/export';
 import {
   type CacheFile,
   evictionList,
+  fingerprintRanges,
   needsProxy,
   parseProbeExtras,
   progressFromLine,
@@ -26,6 +30,9 @@ import {
   proxyAudio,
   type ProxyEncoder,
   proxySize,
+  sameVideo,
+  THUMB_SIDE,
+  thumbTimes,
 } from '../core/proxy';
 import { detectQsv } from './encoders';
 import { knownOriginals } from './knownOriginals';
@@ -86,13 +93,53 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
     if (w && !w.isDestroyed()) w.webContents.send('proxy:event', st);
   };
 
+  /** A chave já calculada de cada original, enquanto o tamanho e a data dele não mudam (não relê o arquivo). */
+  const memo = new Map<string, { stamp: string; key: string }>();
+  /** Chave do original: o tamanho e pedaços do conteúdo (o mesmo vídeo com outra data ou noutra pasta dá a mesma). */
   const keyOf = (path: string): string | null => {
+    try {
+      const st = statSync(path);
+      if (!st.isFile()) return null;
+      const id = resolve(path);
+      const stamp = `${st.size}|${Math.round(st.mtimeMs)}`;
+      const m = memo.get(id);
+      if (m?.stamp === stamp) return m.key;
+      const h = createHash('sha1').update(`${PROXY_VERSION}|${st.size}|`);
+      const fd = openSync(path, 'r');
+      try {
+        for (const r of fingerprintRanges(st.size)) {
+          const b = Buffer.alloc(r.len);
+          const n = readSync(fd, b, 0, r.len, r.at);
+          h.update(b.subarray(0, n));
+        }
+      } finally {
+        closeSync(fd);
+      }
+      const key = h.digest('hex').slice(0, 24);
+      memo.set(id, { stamp, key });
+      return key;
+    } catch {
+      return null;
+    }
+  };
+  /** O nome que o proxy tinha antes (caminho, tamanho e data do original). */
+  const legacyKeyOf = (path: string): string | null => {
     try {
       const st = statSync(path);
       if (!st.isFile()) return null;
       return createHash('sha1').update(`${PROXY_VERSION}|${resolve(path)}|${st.size}|${Math.round(st.mtimeMs)}`).digest('hex').slice(0, 24);
     } catch {
       return null;
+    }
+  };
+  /** Proxy com o nome antigo deste mesmo original (mesma data): passa para o nome novo, sem refazer. */
+  const adoptLegacy = (path: string, key: string): void => {
+    const old = legacyKeyOf(path);
+    if (!old || old === key || existsSync(fileOf(key)) || !existsSync(fileOf(old))) return;
+    try {
+      renameSync(fileOf(old), fileOf(key));
+    } catch {
+      /* em uso: fica para a próxima abertura */
     }
   };
   const fileOf = (key: string) => join(deps.dir(), `${key}.mp4`);
@@ -171,6 +218,7 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
         continue;
       }
       keys.set(path, key);
+      adoptLegacy(path, key);
       const file = fileOf(key);
       if (existsSync(file)) {
         touch(file);
@@ -277,6 +325,14 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
       return;
     }
     const size = proxySize(info.width, info.height);
+    // O proxy de antes deste original (a data mudou: baixado de novo, por exemplo) ainda no disco e do mesmo vídeo:
+    // vale o mesmo, sem horas de ffmpeg de novo.
+    if (await reuse(ff, path, key, info.duration, size)) {
+      known.set(path, key);
+      send({ path, state: 'ready', proxyPath: out, ...size });
+      return;
+    }
+    if (stopped) return;
     const audio = proxyAudio(src);
     const enc = await pickEncoder(ff);
     if (stopped) return;
@@ -303,6 +359,75 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
     known.set(path, key);
     send({ path, state: 'ready', proxyPath: out, ...size });
     evict();
+  }
+
+  /** Miniatura cinza (16×16) do quadro em `at` segundos; null se o ffmpeg não conseguiu. */
+  const thumb = (ff: string, file: string, at: number) =>
+    new Promise<Uint8Array | null>((done) => {
+      let p: ChildProcess;
+      try {
+        p = spawn(
+          ff,
+          ['-hide_banner', '-nostdin', '-loglevel', 'error', '-ss', String(at), '-i', file, '-map', '0:v:0', '-frames:v', '1', '-vf', `scale=${THUMB_SIDE}:${THUMB_SIDE}:flags=area,format=gray`, '-f', 'rawvideo', 'pipe:1'],
+          { windowsHide: true },
+        );
+      } catch {
+        done(null);
+        return;
+      }
+      const parts: Buffer[] = [];
+      p.stdout?.on('data', (d: Buffer) => parts.push(d));
+      p.on('error', () => done(null));
+      p.on('close', (code) => {
+        const b = Buffer.concat(parts);
+        done(code === 0 && b.length === THUMB_SIDE * THUMB_SIDE ? new Uint8Array(b) : null);
+      });
+    });
+
+  /**
+   * O último proxy feito deste original (outra chave: a data ou o conteúdo de começo/fim mudou) ainda está no disco e
+   * mostra o mesmo vídeo (duração, tamanho e miniaturas em 3 pontos)? Então passa a valer com a chave nova.
+   */
+  async function reuse(ff: string, path: string, key: string, duration: number, size: { width: number; height: number }): Promise<boolean> {
+    const prev = known.get(path);
+    if (!prev || prev === key) return false;
+    const old = fileOf(prev);
+    if (!existsSync(old)) return false;
+    const text = await probe(ff, old);
+    const pinfo = text ? parseFfmpegProbe(text) : null;
+    if (!pinfo || stopped) return false;
+    const times = thumbTimes(duration);
+    const a = { duration, ...size, thumbs: [] as (Uint8Array | null)[] };
+    const b = { duration: pinfo.duration, width: pinfo.width, height: pinfo.height, thumbs: [] as (Uint8Array | null)[] };
+    // Antes das miniaturas (que buscam no original), o que é de graça.
+    if (Math.abs(duration - pinfo.duration) > 0.05 || pinfo.width !== size.width || pinfo.height !== size.height) return false;
+    for (const t of times) {
+      a.thumbs.push(await thumb(ff, path, t));
+      b.thumbs.push(await thumb(ff, old, t));
+      if (stopped) return false;
+    }
+    if (!sameVideo(a, b)) return false;
+    // Outro vídeo aberto pode usar o mesmo proxy (uma cópia dele noutra pasta): o nome antigo fica para ele.
+    const shared = [...status.values()].some((st) => st.path !== path && st.state === 'ready' && st.proxyPath === old);
+    try {
+      // Um segundo nome para o mesmo arquivo (instantâneo e sem ocupar mais disco); sem isso, renomeia.
+      linkSync(old, fileOf(key));
+    } catch {
+      if (shared) return false;
+      try {
+        renameSync(old, fileOf(key));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    if (!shared)
+      try {
+        rmSync(old, { force: true });
+      } catch {
+        /* aberto (Windows): o nome antigo sai na limpeza da pasta */
+      }
+    return true;
   }
 
   /** Passou do teto: apaga os proxies e os trechos renderizados usados há mais tempo (nunca um proxy deste projeto aberto). */

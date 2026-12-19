@@ -6,7 +6,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -3229,6 +3229,52 @@ check(
   samePath(openedProxy ?? '', proxyFile) && proxyFrames.every((x) => x.ok),
   proxyFrames.map((x) => `q${x.f} ${x.pv.map((v) => v.toFixed(0)).join('/')}`).join(', '),
 );
+
+// O mesmo vídeo baixado de novo (outra data), noutra pasta ou remontado (outros bytes, mesmos quadros) não refaz o
+// proxy: no PC do Bruno, um vídeo de 4 h baixado de novo refazia do zero uma cópia leve de 3 h (e a prévia travava).
+// Outro vídeo no mesmo arquivo refaz.
+{
+  await ev(() => {
+    window.__pxLog = [];
+    window.diretor.onProxyEvent((st) => window.__pxLog.push([st.path, st.state]));
+  });
+  const again = join(out, 'baixado de novo.mp4');
+  const ensureReady = async (file) => {
+    for (let i = 0; i < 300; i++) {
+      const st = await ev((f) => window.diretor.proxyEnsure([f]).then((r) => r[0]), file);
+      if (st && ['ready', 'failed', 'none'].includes(st.state)) return st;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return null;
+  };
+  const worked = (file) => ev((f) => window.__pxLog.some(([p, st]) => p === f && st === 'working'), file);
+  copyFileSync(tall, again);
+  const pxCopy = await ensureReady(again);
+  const pxCopyWork = await worked(again);
+  utimesSync(again, new Date(2020, 0, 1), new Date(2020, 0, 1));
+  const pxDate = await ensureReady(again);
+  const pxDateWork = await worked(again);
+  // Remontado: os mesmos quadros e o mesmo som, com outro título no arquivo (outros bytes no começo).
+  rmSync(again, { force: true });
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', tall, '-map', '0', '-c', 'copy', '-metadata', 'title=baixado de novo', again]);
+  const pxRemux = await ensureReady(again);
+  const pxRemuxWork = await worked(again);
+  const tallStill = await ev((p) => window.diretor.proxyEnsure([p]).then((r) => r[0]), tall);
+  // Outro vídeo (o mesmo tamanho e duração, a imagem ao contrário) no mesmo arquivo: refaz.
+  rmSync(again, { force: true });
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', tall, '-map', '0', '-vf', 'negate', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'copy', again]);
+  const pxOther = await ensureReady(again);
+  const pxOtherWork = await worked(again);
+  check(
+    'mesmo vídeo noutra pasta, com outra data ou remontado usa o proxy que já existe; outro vídeo no mesmo arquivo refaz',
+    pxCopy?.state === 'ready' && samePath(pxCopy.proxyPath ?? '', proxyFile) && !pxCopyWork &&
+      pxDate?.state === 'ready' && samePath(pxDate.proxyPath ?? '', proxyFile) && !pxDateWork &&
+      pxRemux?.state === 'ready' && !!pxRemux.proxyPath && !samePath(pxRemux.proxyPath, proxyFile) && existsSync(pxRemux.proxyPath) && !pxRemuxWork &&
+      tallStill?.state === 'ready' && samePath(tallStill.proxyPath ?? '', proxyFile) && existsSync(proxyFile) &&
+      pxOther?.state === 'ready' && !!pxOther.proxyPath && !samePath(pxOther.proxyPath, pxRemux.proxyPath) && pxOtherWork,
+    JSON.stringify({ pxCopy: [pxCopy?.state, pxCopyWork], pxDate: [pxDate?.state, pxDateWork], pxRemux: [pxRemux?.state, pxRemuxWork, pxRemux?.proxyPath?.split(/[\\/]/).pop()], tallStill: tallStill?.state, pxOther: [pxOther?.state, pxOtherWork] }),
+  );
+}
 
 // Tocando, a prévia desenha em menos pixels: Automática começa em 1/2 (e pode descer para 1/4 numa máquina
 // lenta); Cheia e 1/4 obedecem. O medidor mostra quantos quadros por segundo a prévia consegue mostrar.

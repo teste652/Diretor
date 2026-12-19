@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   evictionList,
+  FINGERPRINT_CHUNK,
+  fingerprintRanges,
   fmtBytes,
   needsProxy,
   parseProbeExtras,
@@ -9,6 +11,9 @@ import {
   proxyArgs,
   proxyAudio,
   proxySize,
+  sameVideo,
+  THUMB_SIDE,
+  thumbTimes,
 } from '../src/core/proxy';
 
 const probeText = (video: string, audio = 'aac (LC) (mp4a / 0x6134706D), 44100 Hz, mono, fltp, 69 kb/s (default)', start = '0.000000') =>
@@ -141,5 +146,45 @@ describe('fmtBytes', () => {
     expect(fmtBytes(2048)).toBe('2 KB');
     expect(fmtBytes(850 * 1024 ** 2)).toBe('850 MB');
     expect(fmtBytes(1.25 * 1024 ** 3)).toBe('1,3 GB');
+  });
+});
+
+describe('fingerprintRanges (nome do proxy pelo conteúdo, não pela data)', () => {
+  it('arquivo grande: começo, meio e fim, sem passar do fim', () => {
+    const size = 6.1 * 1024 ** 3;
+    const r = fingerprintRanges(size);
+    expect(r).toHaveLength(3);
+    expect(r[0]).toEqual({ at: 0, len: FINGERPRINT_CHUNK });
+    expect(r[2].at + r[2].len).toBe(size);
+    expect(r[1].at).toBeGreaterThan(r[0].len);
+    expect(r[1].at + r[1].len).toBeLessThanOrEqual(r[2].at);
+  });
+  it('arquivo pequeno: ele inteiro; vazio: nada', () => {
+    expect(fingerprintRanges(1000)).toEqual([{ at: 0, len: 1000 }]);
+    expect(fingerprintRanges(0)).toEqual([]);
+  });
+});
+
+describe('sameVideo (proxy de antes do mesmo vídeo baixado de novo)', () => {
+  const n = THUMB_SIDE * THUMB_SIDE;
+  const img = (f: (i: number) => number) => Uint8Array.from({ length: n }, (_, i) => Math.max(0, Math.min(255, Math.round(f(i)))));
+  const scene = (i: number) => (i % 16) * 12 + Math.floor(i / 16) * 3;
+  const orig = { duration: 14400.02, width: 540, height: 960, thumbs: [img(scene), img((i) => 255 - scene(i)), img(() => 90)] };
+  it('a cópia leve (pequenas diferenças de compressão) confere', () => {
+    const proxy = { ...orig, duration: 14400.0, thumbs: orig.thumbs.map((t) => img((i) => t[i] + ((i * 7) % 5) - 2)) };
+    expect(sameVideo(orig, proxy)).toBe(true);
+  });
+  it('outra duração, outro tamanho ou outra imagem: não', () => {
+    expect(sameVideo(orig, { ...orig, duration: 14399.5 })).toBe(false);
+    expect(sameVideo(orig, { ...orig, width: 960, height: 540 })).toBe(false);
+    expect(sameVideo(orig, { ...orig, thumbs: [orig.thumbs[0], img(scene), orig.thumbs[2]] })).toBe(false);
+    // Só um pedaço do quadro mudou (uma legenda nova, um logo): não.
+    expect(sameVideo(orig, { ...orig, thumbs: [img((i) => (i < 20 ? 255 : scene(i))), orig.thumbs[1], orig.thumbs[2]] })).toBe(false);
+  });
+  it('miniatura que não saiu (ffmpeg falhou): não', () => {
+    expect(sameVideo(orig, { ...orig, thumbs: [orig.thumbs[0], null, orig.thumbs[2]] })).toBe(false);
+  });
+  it('pontos de comparação dentro do vídeo', () => {
+    expect(thumbTimes(10)).toEqual([2, 5, 8]);
   });
 });

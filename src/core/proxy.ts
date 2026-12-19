@@ -143,3 +143,58 @@ export function evictionList(files: readonly CacheFile[], limit: number, keep: R
   }
   return out;
 }
+
+/** Tamanho de cada pedaço lido do original para reconhecer o conteúdo dele (começo, meio e fim). */
+export const FINGERPRINT_CHUNK = 64 * 1024;
+
+/**
+ * Pedaços do arquivo que dão o nome do proxy: o começo, o meio e o fim (onde ficam o índice do MP4 e os primeiros e
+ * últimos quadros). O nome sai do conteúdo, não da data: baixar o mesmo vídeo de novo, copiar ou mudar a data não
+ * refaz um proxy de horas. Arquivo pequeno: ele inteiro.
+ */
+export function fingerprintRanges(size: number, chunk = FINGERPRINT_CHUNK): { at: number; len: number }[] {
+  if (!(size > 0)) return [];
+  if (size <= chunk * 3) return [{ at: 0, len: size }];
+  return [
+    { at: 0, len: chunk },
+    { at: Math.floor((size - chunk) / 2), len: chunk },
+    { at: size - chunk, len: chunk },
+  ];
+}
+
+/** Lado da miniatura cinza usada para conferir se um proxy antigo é do mesmo vídeo. */
+export const THUMB_SIDE = 16;
+
+/** Pontos do vídeo (s) em que o proxy antigo e o original são comparados. */
+export const thumbTimes = (duration: number): number[] => [0.2, 0.5, 0.8].map((f) => Math.round(duration * f * 1000) / 1000);
+
+/**
+ * O proxy antigo (feito antes de o original mudar de data, por exemplo baixado de novo) é do mesmo vídeo? Mesma
+ * duração (até 0,05 s de diferença), o tamanho de proxy que este original teria e as
+ * miniaturas cinzas (16×16) quase iguais nos pontos de `thumbTimes`: a cópia leve tem quase a mesma média por bloco;
+ * outro vídeo do mesmo tamanho fica bem longe.
+ */
+export function sameVideo(
+  a: { duration: number; width: number; height: number; thumbs: (Uint8Array | null)[] },
+  b: { duration: number; width: number; height: number; thumbs: (Uint8Array | null)[] },
+): boolean {
+  if (!(a.duration > 0) || Math.abs(a.duration - b.duration) > 0.05) return false;
+  if (a.width !== b.width || a.height !== b.height) return false;
+  if (!a.thumbs.length || a.thumbs.length !== b.thumbs.length) return false;
+  const n = THUMB_SIDE * THUMB_SIDE;
+  for (let i = 0; i < a.thumbs.length; i++) {
+    const x = a.thumbs[i];
+    const y = b.thumbs[i];
+    if (!x || !y || x.length !== n || y.length !== n) return false;
+    let sum = 0;
+    let worst = 0;
+    for (let j = 0; j < n; j++) {
+      const d = Math.abs(x[j] - y[j]);
+      sum += d;
+      if (d > worst) worst = d;
+    }
+    // Média por bloco até 6 níveis (de 255) e nenhum bloco muito diferente.
+    if (sum / n > 6 || worst > 48) return false;
+  }
+  return true;
+}
