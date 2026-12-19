@@ -131,6 +131,9 @@ const cachePlayer = {
   open(path: string): HTMLVideoElement {
     if (!this.el) {
       this.el = document.createElement('video');
+      // O arquivo do cache usa media://. Sem CORS, desenhá-lo contamina o canvas
+      // e impede salvar/comparar um quadro da prévia durante o play.
+      this.el.crossOrigin = 'anonymous';
       this.el.preload = 'auto';
       this.el.playsInline = true;
     }
@@ -1304,3 +1307,4 @@ function PreviewTextEdit({ clipId, text, box, onClose }: { clipId: string; text:
     />
   );
 }
+
