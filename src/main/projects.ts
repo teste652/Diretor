@@ -153,6 +153,15 @@ function managedFiles(): string[] {
   }
 }
 
+/** Todos os arquivos de projeto que o Diretor conhece (também os tirados da lista): a limpeza do cache não apaga o que eles usam. */
+export function knownProjectFiles(): string[] {
+  const out = new Map<string, string>();
+  for (const e of loadRegistry().items) out.set(keyOf(e.path), e.path);
+  const dir = projectsDir();
+  for (const f of managedFiles()) out.set(keyOf(join(dir, f)), join(dir, f));
+  return [...out.values()];
+}
+
 /** A lista para a tela Projetos (mais recentes primeiro). */
 export function listProjects(): ProjectCard[] {
   const r = loadRegistry();

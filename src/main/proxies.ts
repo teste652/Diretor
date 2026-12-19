@@ -6,21 +6,19 @@
 // pedaços do conteúdo do original (começo, meio e fim): se o original mudar, o
 // proxy é refeito; se só a data mudar (o mesmo vídeo baixado de novo, copiado), o
 // proxy continua valendo. Um proxy de antes (nome antigo, com o caminho e a data)
-// é reaproveitado quando o vídeo confere (duração e miniaturas). A pasta tem um
-// teto (10 GB); passando dele, saem os proxies usados há mais tempo.
+// é reaproveitado quando o vídeo confere (duração e miniaturas). A pasta entra
+// no teto do cache (cacheSpace.ts): passando dele, saem as cópias usadas há mais tempo.
 //
 // Codificador: o Quick Sync (h264_qsv, o do processador Intel), se o ffmpeg e o
 // computador tiverem (encoders.ts); senão, o x264. Testes: DIRETOR_PROXY_ENCODER=x264 força o x264.
 import { type BrowserWindow, ipcMain } from 'electron';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { constants as osConstants, setPriority } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseFfmpegProbe } from '../core/export';
 import {
-  type CacheFile,
-  evictionList,
   fingerprintRanges,
   needsProxy,
   parseProbeExtras,
@@ -35,6 +33,7 @@ import {
   thumbTimes,
 } from '../core/proxy';
 import { detectQsv } from './encoders';
+import type { CacheOwner } from './cacheSpace';
 import { knownOriginals } from './knownOriginals';
 
 export type ProxyState = 'none' | 'queued' | 'working' | 'ready' | 'failed';
@@ -56,15 +55,14 @@ export interface ProxyStatus {
   originalMissing?: boolean;
 }
 
-/** Teto da pasta de proxies, em bytes. */
-export const PROXY_LIMIT = 10 * 1024 ** 3;
-
 interface Deps {
   /** null: sem ffmpeg. */
   ffmpegPath: () => string | null;
   getWindow: () => BrowserWindow | null;
   /** Pasta dos proxies (lida na hora: nos testes, a pasta de dados muda depois de abrir). */
   dir: () => string;
+  /** Um proxy novo ficou pronto (a limpeza do cache confere o teto). */
+  changed?: () => void;
 }
 
 interface Running {
@@ -77,7 +75,7 @@ interface Running {
 
 const PART = '.parte.mp4';
 
-export function registerProxies(deps: Deps): { active: () => number; stopAll: () => Promise<void>; evict: () => void } {
+export function registerProxies(deps: Deps): { active: () => number; stopAll: () => Promise<void>; evict: () => void; owner: CacheOwner } {
   const status = new Map<string, ProxyStatus>();
   /** Chave do original com que cada proxy pronto foi feito (o original mudou: refaz). */
   const keys = new Map<string, string>();
@@ -430,36 +428,28 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
     return true;
   }
 
-  /** Passou do teto: apaga os proxies e os trechos renderizados usados há mais tempo (nunca um proxy deste projeto aberto). */
+  /** Uma cópia nova entrou: a limpeza do cache (cacheSpace.ts) confere o teto e o que sobrou. */
   function evict(): void {
-    const dir = deps.dir();
-    const limit = Number(process.env.DIRETOR_PROXY_LIMIT) > 0 ? Number(process.env.DIRETOR_PROXY_LIMIT) : PROXY_LIMIT;
-    let files: CacheFile[];
-    try {
-      files = readdirSync(dir)
-        .filter((n) => n.endsWith('.mp4') && !n.endsWith(PART))
-        .map((name) => {
-          const st = statSync(join(dir, name));
-          return { name, size: st.size, used: st.mtimeMs };
-        });
-    } catch {
-      return;
-    }
-    const keep = new Set<string>();
-    for (const st of status.values()) if (st.state === 'ready' && st.proxyPath) keep.add(st.proxyPath.split(/[\\/]/).pop()!);
-    for (const name of evictionList(files, limit, keep)) {
-      try {
-        rmSync(join(dir, name), { force: true });
-      } catch {
-        /* em uso (Windows): fica para a próxima */
-      }
-    }
+    deps.changed?.();
   }
+
+  /** O que a limpeza do cache precisa saber destes proxies. */
+  const owner: CacheOwner = {
+    keyOf,
+    knownKey: (path) => known.get(path),
+    sessionKeys: () => {
+      const out = new Set(keys.values());
+      // O proxy de um original que sumiu (a chave não está em `keys`): pelo nome do arquivo.
+      for (const st of status.values()) if (st.proxyPath) out.add(st.proxyPath.split(/[\\/]/).pop()!.replace(/\.mp4$/, ''));
+      return out;
+    },
+  };
 
   ipcMain.handle('proxy:ensure', (_e, paths: unknown) => ensure(Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []));
 
   return {
     evict: () => evict(),
+    owner,
     active: () => (stopped ? 0 : (busy ? 1 : 0) + queue.length),
     stopAll: async () => {
       stopped = true;
