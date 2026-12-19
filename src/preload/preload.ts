@@ -231,6 +231,11 @@ const api = {
     return () => ipcRenderer.removeListener('download:tool', h);
   },
 
+  // ---------- espaço do cache (src/main/cacheSpace.ts) ----------
+  cacheInfo: (): Promise<import('../main/cacheSpace').CacheInfo> => ipcRenderer.invoke('cache:info'),
+  cacheClean: (mode: 'orphans' | 'all'): Promise<{ freed: number; info: import('../main/cacheSpace').CacheInfo } | { error: string }> => ipcRenderer.invoke('cache:clean', mode),
+  cacheSetLimit: (gb: number | null): Promise<import('../main/cacheSpace').CacheInfo> => ipcRenderer.invoke('cache:setLimit', gb),
+
   // ---------- prévia leve ----------
   /** Pede os proxies destes vídeos (os que faltam entram na fila) e devolve a situação de cada um. */
   proxyEnsure: (paths: string[]): Promise<ProxyStatus[]> => ipcRenderer.invoke('proxy:ensure', paths),
