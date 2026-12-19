@@ -2,24 +2,44 @@
 //
 // - o contorno de cada máscara (a escolhida mais forte; clicar no contorno de outra escolhe ela);
 // - mexendo na máscara: arrastar dentro dela move a máscara (não o clipe); retângulo e elipse têm as quatro alças
-//   dos cantos; a máscara por pontos tem um ponto para cada canto ou curva: arrastar move o ponto, dois cliques no
-//   ponto trocam canto por curva, botão direito apaga, dois cliques na linha põem um ponto novo;
+//   dos cantos; a máscara por pontos tem um ponto para cada canto ou curva: arrastar move o ponto (Shift+clique
+//   escolhe vários, que andam juntos), dois cliques no ponto trocam canto por curva, botão direito apaga, dois cliques
+//   na linha põem um ponto novo;
+// - com a forma animada (o ◆ da forma), arrastar pontos (ou a forma inteira) grava a forma no instante da agulha: um
+//   ponto de animação novo ali, ou o que já estava. A forma do ponto de animação de antes e a do de depois aparecem
+//   apagadinhas, para seguir o movimento (rotoscopia);
 // - desenhando: cada clique põe um ponto (Shift: em curva) e clicar no primeiro (ou Enter) fecha a forma.
 //
 // Tudo é feito no plano da camada (src/core/maskView.ts): o arraste na tela vira o arraste no plano, girado ou em
 // perspectiva. Cada arraste vira uma edição só ao soltar (os números no instante da agulha; os pontos, na máscara).
 
 import { useEffect, useRef, useState } from 'react';
-import type { Clip, Project } from '../core/model';
-import { type ClipMask, type MaskItem, type MaskKey, type MaskPoint, MASK_MODE_LABEL, maskAt, maskItems, maskOutline, maskPropName, masksAt, MASK_POINT_LIMIT } from '../core/mask';
+import type { AnimProp, Clip, Keyframe, Project } from '../core/model';
+import {
+  type ClipMask,
+  type MaskItem,
+  type MaskKey,
+  type MaskPoint,
+  MASK_MODE_LABEL,
+  maskAt,
+  maskItems,
+  maskOutline,
+  maskPathProp,
+  maskPropName,
+  masksAt,
+  MASK_POINT_LIMIT,
+  pathPointsAt,
+  ptsOf,
+  shapeAnimated,
+} from '../core/mask';
 import type { PlaneMap } from '../core/maskView';
 import type { Op } from '../core/operations';
-import { propDef } from '../core/properties';
+import { keyframeAt, propDef, shapeMark, sortedKeyframes } from '../core/properties';
 import { maskDraw, maskEdit } from './store';
 import { run } from './ui';
 
 /** O que vale na imagem enquanto se arrasta (até soltar): números de propriedades e/ou as máscaras. */
-export type MaskLive = { clipId: string; values?: Record<string, number>; mask?: ClipMask } | null;
+export type MaskLive = { clipId: string; values?: Record<string, number>; mask?: ClipMask; props?: Record<string, AnimProp> } | null;
 
 type Corner = 'nw' | 'ne' | 'sw' | 'se';
 const CORNERS: Corner[] = ['nw', 'ne', 'sw', 'se'];
@@ -54,6 +74,11 @@ export function MaskOverlay(props: Props) {
   const { pw, ph } = map;
   const items = maskItems((c as { mask?: ClipMask }).mask);
   const set = masksAt(c, time);
+  /** O instante do clipe na agulha (onde a forma animada ganha o ponto de animação). */
+  const localT = Math.min(Math.max(time - c.start, 0), c.duration);
+  /** Os pontos escolhidos (Shift+clique) da máscara por pontos que está sendo mexida. */
+  const [picked, setPicked] = useState<number[]>([]);
+  useEffect(() => setPicked([]), [c.id, index]);
   const toScreen = (u: number, v: number) => {
     const q = map.toFrame(u, v);
     return q ? { x: offX + q.x * k, y: offY + q.y * k } : null;
@@ -82,7 +107,10 @@ export function MaskOverlay(props: Props) {
   const drag = useRef<{
     mode: 'move' | Corner | 'point';
     i: number;
-    point?: number;
+    /** Os pontos que andam (arrastando pontos, ou a forma animada inteira). */
+    points?: number[];
+    /** Os pontos da forma no começo do arraste (em % da caixa). */
+    fromPts?: MaskPoint[];
     start: { u: number; v: number };
     from: Record<MaskKey, number>;
     moved: boolean;
@@ -99,8 +127,35 @@ export function MaskOverlay(props: Props) {
     if (i !== index) maskEdit.set(c.id, i);
     const at = planeAt(e);
     if (!at) return;
-    drag.current = { mode, i, point, start: at, from: boxOf(i), moved: false };
+    const fromPts = pathPointsAt(c, i, localT);
+    let points: number[] | undefined;
+    if (mode === 'point' && point !== undefined) {
+      // Shift+clique: escolhe (ou tira da escolha) sem arrastar.
+      if (e.shiftKey) {
+        setPicked((cur) => (cur.includes(point) ? cur.filter((j) => j !== point) : [...cur, point]));
+        return;
+      }
+      points = i === index && picked.includes(point) ? picked : [point];
+      if (!(i === index && picked.includes(point))) setPicked([point]);
+    } else if (mode === 'move' && fromPts && shapeAnimated(c, i)) {
+      // A forma animada: arrastar dentro anda com todos os pontos (um ponto de animação da forma na agulha).
+      mode = 'point';
+      points = fromPts.map((_, j) => j);
+    }
+    drag.current = { mode, i, points, fromPts, start: at, from: boxOf(i), moved: false };
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  };
+  /** A forma `points` da máscara `i` ao vivo: na animada, no ponto de animação da agulha; na parada, nos pontos dela. */
+  const liveShape = (i: number, it: MaskItem, points: MaskPoint[]): MaskLive => {
+    if (!shapeAnimated(c, i)) return { clipId: c.id, mask: withItem(c, i, { ...it, points }) };
+    const prop = maskPathProp(i);
+    const ap = c.props[prop];
+    const pts = ptsOf(points);
+    const here = keyframeAt(ap, localT);
+    const keyframes: Keyframe[] = here
+      ? ap.keyframes.map((k) => (k === here ? { ...k, pts, v: shapeMark(pts) } : k))
+      : sortedKeyframes([...ap.keyframes, { id: 'ao-vivo', t: localT, v: shapeMark(pts), ease: 'linear', pts }]);
+    return { clipId: c.id, props: { [prop]: { ...ap, keyframes } } };
   };
   const move = (e: React.PointerEvent) => {
     const d = drag.current;
@@ -111,14 +166,15 @@ export function MaskOverlay(props: Props) {
     const name = (key: MaskKey) => maskPropName(d.i, key);
     if (d.mode === 'point') {
       const it = items[d.i];
-      if (!it?.points || d.point === undefined) return;
+      if (!it?.points || !d.points || !d.fromPts) return;
       const bw = Math.max(1e-6, (f.W / 100) * pw);
       const bh = Math.max(1e-6, (f.H / 100) * ph);
-      const bx = pw / 2 + (f.X / 100) * pw;
-      const by = ph / 2 + (f.Y / 100) * ph;
-      const points = it.points.map((pt, j) => (j === d.point ? { ...pt, x: pct(((at.u - bx) / bw) * 100), y: pct(((at.v - by) / bh) * 100) } : pt));
-      d.moved = true;
-      pushLive({ clipId: c.id, mask: withItem(c, d.i, { ...it, points }) });
+      // Os pontos andam o quanto o mouse andou (o ponto pego não pula para a ponta do mouse).
+      const du = ((at.u - d.start.u) / bw) * 100;
+      const dv = ((at.v - d.start.v) / bh) * 100;
+      if (Math.abs(du) + Math.abs(dv) > 0.01) d.moved = true;
+      const points = d.fromPts.map((pt, j) => (d.points!.includes(j) ? { ...pt, x: pct(pt.x + du), y: pct(pt.y + dv) } : pt));
+      pushLive(liveShape(d.i, it, points));
       return;
     }
     const du = ((at.u - d.start.u) / pw) * 100;
@@ -149,6 +205,12 @@ export function MaskOverlay(props: Props) {
     const live = liveNow.current;
     pushLive(null);
     if (!d.moved || !live) return;
+    if (d.mode === 'point' && live.props) {
+      const pts = Object.values(live.props)[0]?.keyframes.find((k) => Math.abs(k.t - localT) < 1e-3)?.pts;
+      // Sem keyframeId: o ponto de animação que já está neste instante é editado; sem um, entra um novo.
+      if (pts) run([{ op: 'setKeyframe', clipId: c.id, prop: maskPathProp(d.i), t: localT, v: 0, pts }], 'Forma da máscara neste instante');
+      return;
+    }
     if (d.mode === 'point' && live.mask) {
       const it = maskItems(live.mask)[d.i];
       if (it?.points) run([{ op: 'setMask', clipId: c.id, index: d.i, points: it.points }], 'Mover ponto da máscara');
@@ -171,11 +233,8 @@ export function MaskOverlay(props: Props) {
   const removePoint = (i: number, j: number) => {
     const it = items[i];
     if (!it?.points || locked || it.points.length <= 3) return;
-    editPoints(
-      i,
-      it.points.filter((_, n) => n !== j),
-      'Apagar ponto da máscara',
-    );
+    // Sai de todos os instantes da forma animada também.
+    if (run([{ op: 'removeMaskPoint', clipId: c.id, index: i, point: j }], 'Apagar ponto da máscara')) setPicked([]);
   };
   /** Dois cliques na linha da máscara por pontos: um ponto novo no lado mais perto. */
   const insertPoint = (e: React.MouseEvent, i: number) => {
@@ -187,7 +246,7 @@ export function MaskOverlay(props: Props) {
     const bh = Math.max(1e-6, g.h * ph);
     const bx = pw / 2 + g.cx * pw;
     const by = ph / 2 + g.cy * ph;
-    const P = it.points.map((pt) => ({ u: bx + (pt.x / 100) * bw, v: by + (pt.y / 100) * bh }));
+    const P = (pathPointsAt(c, i, localT) ?? it.points).map((pt) => ({ u: bx + (pt.x / 100) * bw, v: by + (pt.y / 100) * bh }));
     let best = 0;
     let bestD = Infinity;
     for (let j = 0; j < P.length; j++) {
@@ -203,8 +262,8 @@ export function MaskOverlay(props: Props) {
         best = j;
       }
     }
-    const np = { x: pct(((at.u - bx) / bw) * 100), y: pct(((at.v - by) / bh) * 100) };
-    editPoints(i, [...it.points.slice(0, best + 1), np, ...it.points.slice(best + 1)], 'Novo ponto na máscara');
+    // Entra em todos os instantes da forma animada (na mesma fração daquele lado); aqui, onde clicou.
+    if (run([{ op: 'addMaskPoint', clipId: c.id, index: i, after: best, x: pct(((at.u - bx) / bw) * 100), y: pct(((at.v - by) / bh) * 100), t: localT }], 'Novo ponto na máscara')) setPicked([]);
   };
 
   // ---------- desenhar ----------
@@ -223,7 +282,11 @@ export function MaskOverlay(props: Props) {
     const bx = g ? pw / 2 + g.cx * pw : pw / 2;
     const by = g ? ph / 2 + g.cy * ph : ph / 2;
     const points = pts.map((q) => ({ x: pct(((q.u - bx) / bw) * 100), y: pct(((q.v - by) / bh) * 100), ...(q.smooth ? { smooth: true } : {}) }));
-    const ops: Op[] = [{ op: 'setMask', clipId: c.id, index: drawing.index, points, ...(drawing.index > 0 ? { mode: drawing.mode ?? target?.mode ?? 'add' } : {}) }];
+    const ops: Op[] = [
+      // Desenhar de novo recomeça a forma: a animação da antiga sai.
+      ...(target?.shape === 'path' && shapeAnimated(c, drawing.index) ? [{ op: 'clearKeyframes' as const, clipId: c.id, prop: maskPathProp(drawing.index) }] : []),
+      { op: 'setMask', clipId: c.id, index: drawing.index, points, ...(drawing.index > 0 ? { mode: drawing.mode ?? target?.mode ?? 'add' } : {}) },
+    ];
     maskDraw.set(null);
     setDrawn([]);
     if (run(ops, target ? 'Máscara por pontos' : drawing.index > 0 ? `Máscara ${drawing.index + 1} por pontos` : 'Máscara por pontos')) maskEdit.set(c.id, drawing.index);
@@ -273,10 +336,23 @@ export function MaskOverlay(props: Props) {
   const selItem = sel >= 0 ? items[sel] : undefined;
   const g = sel >= 0 ? set!.items[sel] : null;
   const box = g ? { l: pw / 2 + (g.cx - g.w / 2) * pw, r: pw / 2 + (g.cx + g.w / 2) * pw, t: ph / 2 + (g.cy - g.h / 2) * ph, b: ph / 2 + (g.cy + g.h / 2) * ph } : null;
-  const pointsOnScreen =
-    g && selItem?.shape === 'path' && selItem.points
-      ? selItem.points.map((pt) => toScreen(pw / 2 + g.cx * pw + (pt.x / 100) * g.w * pw, ph / 2 + g.cy * ph + (pt.y / 100) * g.h * ph))
-      : [];
+  const shownPoints = g && selItem?.shape === 'path' ? (g.points ?? []) : [];
+  const pointsOnScreen = g ? shownPoints.map((pt) => toScreen(pw / 2 + g.cx * pw + (pt.x / 100) * g.w * pw, ph / 2 + g.cy * ph + (pt.y / 100) * g.h * ph)) : [];
+  // A forma animada: a do ponto de animação de antes e a do de depois, apagadinhas (para seguir o movimento).
+  const onion: { d: string; side: 'prev' | 'next' }[] = [];
+  if (editing && !drawing && sel >= 0 && selItem?.shape === 'path' && shapeAnimated(c, sel)) {
+    const keys = sortedKeyframes(c.props[maskPathProp(sel)].keyframes);
+    const prev = keys.filter((k) => k.t < localT - 1e-3).at(-1);
+    const next = keys.find((k) => k.t > localT + 1e-3);
+    for (const [k, side] of [
+      [prev, 'prev'],
+      [next, 'next'],
+    ] as const) {
+      const gk = k && maskAt(c, c.start + k.t, sel);
+      const d = gk ? pathD(maskOutline(gk, pw, ph)) : '';
+      if (d) onion.push({ d, side });
+    }
+  }
   const drawnScreen = drawn.map((q) => toScreen(q.u, q.v));
 
   return (
@@ -303,6 +379,9 @@ export function MaskOverlay(props: Props) {
             data-testid="mask-draw"
           />
         )}
+        {onion.map((o) => (
+          <path key={o.side} className={`mask-onion ${o.side}`} d={o.d} data-testid={`mask-onion-${o.side}`} />
+        ))}
         {set?.items.map((gi, i) => {
           const d = pathD(maskOutline(gi, pw, ph));
           if (!d) return null;
@@ -349,7 +428,7 @@ export function MaskOverlay(props: Props) {
             q ? (
               <circle
                 key={j}
-                className={`mask-point ${selItem?.points?.[j]?.smooth ? 'smooth' : ''}`}
+                className={`mask-point ${selItem?.points?.[j]?.smooth ? 'smooth' : ''} ${picked.includes(j) && picked.length > 1 ? 'picked' : ''}`}
                 cx={q.x}
                 cy={q.y}
                 r={selItem?.points?.[j]?.smooth ? 6 : 5}
@@ -367,7 +446,7 @@ export function MaskOverlay(props: Props) {
                 }}
                 data-testid={`mask-point-${j}`}
               >
-                <title>Arraste para mover · dois cliques: curva ou canto · botão direito: apagar</title>
+                <title>Arraste para mover · Shift+clique: escolher vários · dois cliques: curva ou canto · botão direito: apagar</title>
               </circle>
             ) : null,
           )}

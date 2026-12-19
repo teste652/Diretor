@@ -184,6 +184,11 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .mask-overlay .mask-point { fill: #1a1d22; stroke: #ffd166; stroke-width: 2; pointer-events: all; cursor: move; }
 .mask-overlay .mask-point.smooth { fill: #ffd166; stroke: #1a1d22; }
 .mask-overlay .mask-point.close { stroke: #7cff9b; }
+.mask-overlay .mask-point.picked { stroke: #7cd4ff; stroke-width: 3; }
+/* A forma do keyframe de antes (rosa) e a do de depois (verde), apagadinhas: para seguir o movimento. */
+.mask-overlay .mask-onion { fill: none; stroke-width: 1.2; stroke-dasharray: 2 3; pointer-events: none; opacity: 0.75; }
+.mask-overlay .mask-onion.prev { stroke: #ff9ecf; }
+.mask-overlay .mask-onion.next { stroke: #8dffb0; }
 .mask-overlay .mask-draw-catcher { fill: transparent; pointer-events: all; cursor: crosshair; }
 .mask-overlay .mask-drawn polyline { fill: none; stroke: #ffd166; stroke-width: 1.5; stroke-dasharray: 5 4; }
 .mask-overlay .mask-drawn * { pointer-events: none; }

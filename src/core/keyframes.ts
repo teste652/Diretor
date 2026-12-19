@@ -1,7 +1,7 @@
 // Keyframes de um clipe: remapear, limitar, repartir (dividir) e cortar (apagar trecho).
 
 import { easeOf, withEase, type AnimProp, type Clip, type Keyframe } from './model';
-import { evalProp, keyframeGroups, sortedKeyframes } from './properties';
+import { evalProp, keyframeGroups, shapeValueAt, sortedKeyframes } from './properties';
 import { EPS, SAME_T, round } from './time';
 
 export const sameGroup = (a: string | undefined, b: string | undefined) => (a ?? '') === (b ?? '');
@@ -76,7 +76,8 @@ export function clampKeyframes(kfs: Keyframe[], dur: number, value: number): Key
     const curve = { value, keyframes: own };
     const addEdge = (src: Keyframe | undefined, t: number) => {
       if (!src || inside.some((k) => Math.abs(k.t - t) < SAME_T && sameGroup(k.group, src.group))) return;
-      inside.push({ ...src, t, v: evalProp(curve, t, value) });
+      // Na forma da máscara por pontos, o ponto da borda leva a forma daquele instante (não a do vizinho).
+      inside.push({ ...src, t, v: evalProp(curve, t, value), ...shapeValueAt(curve, t) });
     };
     addEdge(own.filter((k) => k.t < -EPS).at(-1), 0);
     addEdge(own.find((k) => k.t > dur + EPS), dur);
@@ -118,9 +119,11 @@ export function partitionKeyframes(c: Clip, at: number): { left: Record<string, 
       const vL = evalProp(ap, tA - 1e-9, ap.value);
       const vR = evalProp(ap, tB, ap.value);
       const E = s.filter((k) => k.t <= tB + EPS).at(-1);
+      const sL = shapeValueAt(ap, tA - 1e-9);
+      const sR = shapeValueAt(ap, tB);
       for (const k of border) {
-        L.push({ ...k, t: at, v: vL });
-        R.push(withEase({ ...k, t: 0, v: vR }, E));
+        L.push({ ...k, t: at, v: vL, ...sL });
+        R.push(withEase({ ...k, t: 0, v: vR, ...sR }, E));
       }
     } else {
       // Um ponto só existe quando a emenda cairia numa curva diferente da original.
@@ -129,9 +132,9 @@ export function partitionKeyframes(c: Clip, at: number): { left: Record<string, 
       const vL = evalProp(ap, at - 1e-9, ap.value);
       const vR = evalProp(ap, at, ap.value);
       if (rq && ((!lp && Math.abs(rq.v - ap.value) > EPS) || (lp && Math.abs(lp.v - rq.v) > EPS && lp.ease !== 'hold')))
-        L.push({ id: rq.id, t: at, v: vL, ...easeOf(rq), ...group });
+        L.push({ id: rq.id, t: at, v: vL, ...easeOf(rq), ...group, ...shapeValueAt(ap, at - 1e-9) });
       if (lp && ((!rq && Math.abs(lp.v - ap.value) > EPS) || (rq && Math.abs(lp.v - rq.v) > EPS)))
-        R.push({ id: lp.id, t: 0, v: vR, ...easeOf(lp), ...group });
+        R.push({ id: lp.id, t: 0, v: vR, ...easeOf(lp), ...group, ...shapeValueAt(ap, at) });
     }
     for (const k of rights) R.push({ ...k, t: round(k.t - at) });
     left[name].keyframes = sortedKeyframes(L);
@@ -200,13 +203,18 @@ export function cutKeyframes(c: Clip, t0: number, t1: number): Record<string, An
     const idL = () => (W.length ? W[0].id : novoId(`${name}@${ms}<`));
     const idR = () => (W.length >= 2 ? W.at(-1)!.id : novoId(`${name}@${ms}>`));
     const junction: Keyframe[] = [];
+    // Na forma da máscara por pontos, cada ponto da emenda leva a forma daquele lado.
+    const sL = shapeValueAt(ap, tA - 1e-9);
+    const sR = shapeValueAt(ap, tR);
+    const shapeL = sL.v ?? vL;
+    const shapeR = sR.v ?? vR;
     if (flat) {
-      if (!p && !q && Math.abs(vL - ap.value) > EPS) junction.push({ id: idL(), t: t0, v: vL, ...easeOf(E) });
-    } else if (Math.abs(vL - vR) <= EPS) {
-      junction.push({ id: idL(), t: t0, v: vL, ...easeOf(E) });
+      if (!p && !q && Math.abs(vL - ap.value) > EPS) junction.push({ id: idL(), t: t0, v: vL, ...easeOf(E), ...sL });
+    } else if (Math.abs(shapeL - shapeR) <= EPS) {
+      junction.push({ id: idL(), t: t0, v: vL, ...easeOf(E), ...sL });
     } else {
-      junction.push({ id: idL(), t: t0, v: vL, ease: 'linear' });
-      junction.push({ id: idR(), t: t0, v: vR, ...easeOf(E) });
+      junction.push({ id: idL(), t: t0, v: vL, ease: 'linear', ...sL });
+      junction.push({ id: idR(), t: t0, v: vR, ...easeOf(E), ...sR });
     }
     out[name].keyframes = sortedKeyframes([...kept, ...junction, ...moved]);
   }

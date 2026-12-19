@@ -3,7 +3,7 @@
 // operações, a validação, o painel de propriedades e as ferramentas MCP são
 // genéricos e passam a aceitar a nova propriedade.
 
-import type { AnimProp, Clip, ClipKind, Curve, Easing, Keyframe } from './model';
+import type { AnimProp, Clip, ClipKind, Curve, Easing, Keyframe, ShapePts } from './model';
 
 export interface PropDef {
   name: string;
@@ -26,6 +26,11 @@ export interface PropDef {
    * era (a chave dos trechos renderizados não muda).
    */
   sparseIn?: ClipKind[];
+  /**
+   * A forma de uma máscara por pontos: cada ponto de animação guarda os pontos da forma (`Keyframe.pts`), não um
+   * número. Os painéis de números (valor, gráfico da curva) não valem para ela.
+   */
+  shape?: boolean;
 }
 
 /** A propriedade só é guardada no clipe desse tipo quando muda. */
@@ -91,7 +96,100 @@ function maskSeries(index: number): PropDef[] {
     mask(`${p}H`, `${n}${index ? 'altura' : 'Altura'}`, { min: 0, max: 400, default: 60 }),
     mask(`${p}Radius`, `${n}${index ? 'cantos' : 'Cantos'}`, { min: 0, max: 50, step: 1 }),
     mask(`${p}Feather`, `${n}${index ? 'borda suave' : 'Borda suave'}`, { unit: 'px', min: 0, max: 1000, step: 1 }),
+    // A forma da máscara por pontos (os pontos em cada ponto de animação; `v` é só a marca da forma).
+    mask(`${p}Path`, `${n}${index ? 'forma dos pontos' : 'Forma dos pontos'}`, { unit: '', min: 0, max: SHAPE_MARK_MAX, step: 1, shape: true }),
   ];
+}
+
+// ---------- a forma da máscara por pontos (pontos de animação com `pts`) ----------
+
+/** Maior marca de forma (o `v` de um ponto de animação da forma). */
+export const SHAPE_MARK_MAX = 2 ** 31;
+/** Até onde um ponto da forma pode ir (em % da caixa da máscara, a partir do meio). */
+export const SHAPE_POINT_LIMIT = 400;
+
+/** A propriedade é a forma de uma máscara por pontos (pontos de animação com `pts`)? */
+export const isShapeProp = (name: string): boolean => !!propDef(name)?.shape;
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Os pontos de uma forma lidos de qualquer jeito razoável ([x, y] ou {x, y}); vazio: não é uma forma. */
+export function readShapePts(raw: unknown): ShapePts {
+  if (!Array.isArray(raw)) return [];
+  const out: ShapePts = [];
+  for (const q of raw) {
+    let x: unknown;
+    let y: unknown;
+    if (Array.isArray(q)) [x, y] = q;
+    else if (q && typeof q === 'object') ({ x, y } = q as Record<string, unknown>);
+    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return [];
+    const lim = (v: number) => r2(Math.min(SHAPE_POINT_LIMIT, Math.max(-SHAPE_POINT_LIMIT, v)));
+    out.push([lim(x), lim(y)]);
+  }
+  return out;
+}
+
+/** `{ pts }` para um ponto de animação lido do disco (sem uma forma de 3 pontos ou mais, nada). */
+export function readPts(raw: unknown): { pts?: ShapePts } {
+  const pts = readShapePts(raw);
+  return pts.length >= 3 ? { pts } : {};
+}
+
+/** A marca de uma forma (o `v` do ponto de animação): formas iguais têm a mesma marca, de 1 a SHAPE_MARK_MAX. */
+export function shapeMark(pts: ShapePts): number {
+  let h = 0x811c9dc5;
+  const mix = (n: number) => {
+    h ^= n & 0xffff;
+    h = Math.imul(h, 0x01000193) >>> 0;
+    h ^= (n >>> 16) & 0xffff;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  };
+  mix(pts.length);
+  for (const [x, y] of pts) {
+    mix(Math.round(x * 100) | 0);
+    mix(Math.round(y * 100) | 0);
+  }
+  return (h % (SHAPE_MARK_MAX - 1)) + 1;
+}
+
+/**
+ * A forma no tempo `t` (segundos do clipe) pelos pontos de animação de `p`: antes do primeiro, a do primeiro; depois do
+ * último, a do último; entre dois, cada ponto anda em linha reta com a suavização do da esquerda (Mola e Elástico
+ * passam do ponto e voltam). null: sem pontos de animação com forma.
+ */
+export function evalShape(p: AnimProp | undefined, t: number): ShapePts | null {
+  const kfs = p?.keyframes;
+  if (!kfs?.length) return null;
+  const s = (isTimeSorted(kfs) ? kfs : sortedKeyframes(kfs)).filter((k) => k.pts && k.pts.length >= 3);
+  if (!s.length) return null;
+  let j = -1;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i].t <= t) j = i;
+    else break;
+  }
+  if (j < 0) return s[0].pts!;
+  if (j === s.length - 1) return s[j].pts!;
+  const a = s[j];
+  const b = s[j + 1];
+  const A = a.pts!;
+  const B = b.pts!;
+  // Formas com números de pontos diferentes não se misturam (não deveria acontecer): fica a da esquerda.
+  if (A.length !== B.length) return A;
+  const span = b.t - a.t;
+  const u = span <= 0 ? 1 : (t - a.t) / span;
+  const e = ease(a.ease, u, a.curve);
+  if (e === 0) return A;
+  return A.map(([x, y], i) => [x + (B[i][0] - x) * e, y + (B[i][1] - y) * e]);
+}
+
+/**
+ * Para as contas genéricas de keyframes (aparar, dividir, apagar trecho): na propriedade da forma, os pontos e a marca
+ * da forma no tempo `t`, para um ponto de animação novo nesse instante; nas outras, nada.
+ */
+export function shapeValueAt(p: AnimProp | undefined, t: number): { pts?: ShapePts; v?: number } {
+  if (!p?.keyframes.some((k) => k.pts)) return {};
+  const pts = evalShape(p, t);
+  return pts ? { pts: pts.map(([x, y]) => [r2(x), r2(y)] as [number, number]), v: shapeMark(pts) } : {};
 }
 
 export const PROPS: PropDef[] = [

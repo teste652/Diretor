@@ -16,6 +16,7 @@ export type BridgeMethod = 'status' | 'get_context' | 'propose_edit' | 'get_prop
 export const MAX_WAIT_SECONDS = 45;
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
+const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export function byteSize(v: unknown): number {
   return new TextEncoder().encode(JSON.stringify(v)).length;
@@ -106,6 +107,14 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
   for (const d of propsForKind(c.kind)) {
     const ap = c.props[d.name];
     if (!ap) continue;
+    // A forma da máscara por pontos: cada ponto de animação com os pontos da forma (em % da caixa).
+    if (d.shape) {
+      if (ap.keyframes.length)
+        props[d.name] = {
+          shapes: ap.keyframes.map((k) => ({ id: k.id, t: r3(k.t), ease: k.ease, ...(k.ease === 'custom' && k.curve ? { curve: k.curve.map(r3) } : {}), points: (k.pts ?? []).map(([x, y]) => [r2(x), r2(y)]) })),
+        };
+      continue;
+    }
     if (ap.keyframes.length) props[d.name] = { kf: ap.keyframes.map((k) => [k.id, r3(k.t), r3(k.v), k.ease, k.group ?? null, ...(k.ease === 'custom' && k.curve ? [k.curve.map(r3)] : [])]) };
     else if (!economy || ap.value !== d.default) props[d.name] = r3(ap.value);
   }

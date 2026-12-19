@@ -5,7 +5,7 @@
 
 import type { Clip } from '../core/model';
 import { type KeyframeCopy, keyframesAt, snapshotClips } from '../core/clipboard';
-import { isMaskKind, maskCount, maskIndexOfProp } from '../core/mask';
+import { type ClipMask, isMaskKind, maskCount, maskIndexOfProp, maskItems, maskPathIndex } from '../core/mask';
 import type { Op } from '../core/operations';
 import { isSpaceProp, propDef } from '../core/properties';
 import { FREEZE_DEFAULT } from '../core/freeze';
@@ -95,6 +95,11 @@ function pasteKeyframe(values: KeyframeCopy, t: number): void {
     if (!d?.kinds.includes(c.kind)) continue;
     if (isSpaceProp(prop) && c.kind !== 'camera' && !(c as { threeD?: boolean }).threeD) continue;
     if (d.group === 'mask' && !(isMaskKind(c.kind) && maskIndexOfProp(prop) < maskCount(c))) continue;
+    // A forma da máscara por pontos só cola numa máscara por pontos com o mesmo número de pontos.
+    if (d.shape) {
+      const it = maskItems((c as { mask?: ClipMask }).mask)[maskPathIndex(prop)];
+      if (!k.pts || it?.shape !== 'path' || it.points?.length !== k.pts.length) continue;
+    }
     ops.push({
       op: 'setKeyframe',
       clipId: c.id,
@@ -103,6 +108,7 @@ function pasteKeyframe(values: KeyframeCopy, t: number): void {
       v: Math.min(d.max, Math.max(d.min, k.v)),
       ...(k.curve ? { curve: k.curve } : { ease: k.ease }),
       ...(k.group ? { group: k.group } : {}),
+      ...(d.shape && k.pts ? { pts: k.pts } : {}),
     });
   }
   if (!ops.length) return void showToast('Esse ponto não serve para este clipe.');

@@ -4,6 +4,13 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Máscara por pontos que se mexe ponto por ponto (para recortar uma pessoa, como no After Effects).** Na máscara por pontos, a linha nova **Animar a forma** tem o ◆:
+  - Ponha o ◆ (a forma de agora vira o 1º keyframe), ande com a agulha e **arraste os pontos na prévia**: cada lugar onde você mexe vira um keyframe da forma sozinho. Entre um keyframe e outro, cada ponto anda até o lugar dele no próximo, então a máscara vai seguindo o contorno (a cabeça, o cabelo, o corpo).
+  - **Shift+clique** escolhe vários pontos, que andam juntos. Com a forma animada, arrastar dentro da máscara leva a forma inteira (naquele instante).
+  - A forma do keyframe de antes (rosa) e a do de depois (verde) aparecem apagadinhas na prévia, para acompanhar o movimento.
+  - Ponto novo (dois cliques na linha) e ponto apagado (botão direito) entram e saem em todos os keyframes. Curva ou canto (dois cliques no ponto) vale em todos.
+  - Os keyframes da forma aparecem na linha do tempo e no Alt+K (dá para arrastar, copiar e colar), e as setinhas ◀ ▶ pulam entre eles. Entre os keyframes a forma anda em ritmo constante (sem parar em cada um); a curva de cada trecho dá para mudar no Alt+K.
+  - Igual na prévia, tocando e no vídeo exportado. Num vídeo com zoom ou movimento, os pontos andam junto com o vídeo. A IA também sabe fazer (setMaskShape).
 - **O Claude pode pôr na Mídia um arquivo que já está no seu computador.** Diga a ele qual é (ex.: o vídeo que você baixou em Downloads) e ele importa sozinho, como o botão **Adicionar mídia**: o arquivo entra só na Mídia (não na linha do tempo), com a cópia leve e a miniatura, e uma linha no chat diz o que entrou, com o tamanho e o FPS. O mesmo arquivo de novo não duplica, e **Ctrl+Z** desfaz.
   - Vale para vídeo (mp4, mov, webm, m4v), imagem (png, jpg, webp, gif, bmp) e som (mp3, wav, m4a, aac, flac, ogg, opus). Se o caminho não existir, for uma pasta, um link ou um tipo que o Diretor não abre, ele avisa o motivo e nada entra.
   - O Claude Desktop (o de fora) precisa abrir de novo a conexão com o Diretor depois da atualização para ver a ferramenta nova.

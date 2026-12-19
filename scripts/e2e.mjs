@@ -6234,6 +6234,80 @@ const mpDragged = await ev(() => {
   return { p0: pts[0], p1: pts[1], label: s.past.at(-1)?.label };
 });
 check('arrastar um ponto da máscara na prévia mexe só nele', !!mpPoint && mpDragged.p1?.x > 28 && mpDragged.p0?.x === -20 && mpDragged.label === 'Mover ponto da máscara', JSON.stringify(mpDragged));
+// Forma animada (rotoscopia): o ◆ "Animar a forma" em 1 s grava a forma; em 2 s, arrastar o ponto 0 vira o 2º keyframe
+// (sem apertar mais nada); em 1,5 s a forma está no meio do caminho, igual na prévia e no MP4.
+await page.click('[data-testid=mask-shape-kf]').catch(() => undefined);
+await settled();
+const asOne = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'mk1');
+  return { n: c.props.maskPath?.keyframes.length ?? 0, label: s.past.at(-1)?.label, count: document.querySelector('[data-testid=mask-shape-count]')?.textContent };
+});
+const asCenter = async () => {
+  const b = await page.locator('[data-testid=mask-point-0]').boundingBox();
+  return b ? [b.x + b.width / 2, b.y + b.height / 2] : null;
+};
+await ev(() => window.__diretor.playback.seek(2));
+await settled();
+const asFrom = await asCenter();
+if (asFrom) {
+  await page.mouse.move(asFrom[0], asFrom[1]);
+  await page.mouse.down();
+  await page.mouse.move(asFrom[0] + 30, asFrom[1] + 15, { steps: 4 });
+  await page.mouse.move(asFrom[0] + 60, asFrom[1] + 30, { steps: 4 });
+  await page.mouse.up();
+}
+await settled();
+const asTwo = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'mk1');
+  return {
+    ks: (c.props.maskPath?.keyframes ?? []).map((k) => [k.t, k.pts?.[0], k.ease]),
+    label: s.past.at(-1)?.label,
+    onion: !!document.querySelector('[data-testid=mask-onion-prev]'),
+    count: document.querySelector('[data-testid=mask-shape-count]')?.textContent,
+  };
+});
+const asTo = await asCenter();
+await shot('mascara-2b-forma-animada');
+check(
+  'Animar a forma: o ◆ grava a forma em 1 s e arrastar o ponto em 2 s vira o 2º keyframe (a forma de antes aparece apagadinha)',
+  asOne.n === 1 &&
+    asOne.label === 'Keyframe da forma' &&
+    asTwo.ks.length === 2 &&
+    asTwo.ks[0][0] === 1 &&
+    Math.abs(asTwo.ks[1][0] - 2) < 1e-6 &&
+    asTwo.ks[1][1]?.[0] > asTwo.ks[0][1]?.[0] + 5 &&
+    asTwo.ks[0][2] === 'linear' &&
+    asTwo.label === 'Forma da máscara neste instante' &&
+    asTwo.onion &&
+    asTwo.count === '2 keyframes' &&
+    !!asTo &&
+    Math.abs(asTo[0] - asFrom[0] - 60) < 3,
+  JSON.stringify({ asOne, asTwo, asFrom, asTo }),
+);
+await ev(() => window.__diretor.playback.seek(1.5));
+await settled();
+const asMid = await asCenter();
+const asPrev = join(out, 'forma-animada-previa.png');
+writeFileSync(asPrev, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+const asOut = join(out, 'forma animada exportada.mp4');
+const asExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), asOut);
+const asExpPng = join(out, 'forma-animada-exportada.png');
+if (asExp?.ok !== false && existsSync(asOut)) frameOf(asOut, 45, asExpPng);
+const asDb = existsSync(asExpPng) ? psnr(asExpPng, asPrev) : 0;
+check(
+  'Animar a forma: no meio dos dois keyframes o ponto está no meio do caminho, e o MP4 sai igual à prévia',
+  !!asMid && !!asFrom && !!asTo && Math.abs(asMid[0] - (asFrom[0] + asTo[0]) / 2) < 3 && Math.abs(asMid[1] - (asFrom[1] + asTo[1]) / 2) < 3 && asDb > 30,
+  `${asDb.toFixed(1)} dB · ${JSON.stringify({ asFrom, asMid, asTo })}`,
+);
+// Tira a animação da forma (fica a de 1 s, como antes) para os testes seguintes.
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch([{ op: 'clearKeyframes', clipId: 'mk1', prop: 'maskPath' }]);
+  window.__diretor.playback.seek(1);
+});
+await settled();
 // + Círculo subtraindo: um furo no meio da forma, igual na placa de vídeo.
 await page.click('[data-testid=mask-add-ellipse]').catch(() => undefined);
 await page.click('[data-testid=mask-mode-subtract]').catch(() => undefined);

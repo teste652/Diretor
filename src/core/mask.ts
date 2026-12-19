@@ -18,8 +18,8 @@
 // Puro (sem DOM): a prévia, a exportação, o compositor da placa de vídeo e o 3D pintam a mesma imagem da máscara
 // (`fillMaskAlpha`), então todos os caminhos recortam igual.
 
-import type { Clip, ClipKind } from './model';
-import { evalProp, propDef } from './properties';
+import type { AnimProp, Clip, ClipKind, Keyframe, ShapePts } from './model';
+import { evalProp, evalShape, propDef, shapeMark, sortedKeyframes } from './properties';
 
 export type MaskShape = 'rect' | 'ellipse' | 'path';
 export const MASK_SHAPES: MaskShape[] = ['rect', 'ellipse', 'path'];
@@ -108,6 +108,112 @@ export function maskIndexOfProp(name: string): number {
   const i = m[1] === undefined ? 0 : Number(m[1]) - 1;
   return i < MAX_MASKS ? i : -1;
 }
+// ---------- a forma animada da máscara por pontos ----------
+//
+// A forma de uma máscara por pontos anima como uma propriedade: maskPath (1ª máscara), mask2Path (2ª)... Cada ponto de
+// animação dela guarda TODOS os pontos da forma naquele instante (`Keyframe.pts`, em % da caixa). Entre dois, cada
+// ponto anda em linha reta com a suavização do da esquerda: a forma "segue" uma pessoa ponto por ponto (rotoscopia).
+// Todos os pontos de animação têm o mesmo número de pontos que `points` da máscara; o "curva ou canto" de cada ponto
+// (smooth) é da máscara (vale em todos). Sem pontos de animação, vale `points`.
+
+/** A propriedade da forma da máscara `index` (0 = a 1ª: maskPath; 1 = a 2ª: mask2Path...). */
+export const maskPathProp = (index: number): string => (index === 0 ? 'maskPath' : `mask${index + 1}Path`);
+const MASK_PATH_RE = /^mask([2-9])?Path$/;
+/** De qual máscara é a forma `name` (0 = a 1ª); −1: não é a forma de uma máscara. */
+export function maskPathIndex(name: string): number {
+  const m = MASK_PATH_RE.exec(name);
+  if (!m) return -1;
+  const i = m[1] === undefined ? 0 : Number(m[1]) - 1;
+  return i < MAX_MASKS ? i : -1;
+}
+
+/** Os pontos [x, y] da máscara (o formato dos pontos de animação da forma). */
+export const ptsOf = (points: MaskPoint[]): ShapePts => points.map((q) => [q.x, q.y]);
+
+/** Os pontos da máscara com as posições `pts` (o curva/canto de cada ponto continua o da máscara). */
+export const withPts = (points: MaskPoint[], pts: ShapePts): MaskPoint[] =>
+  points.map((q, i) => ({ x: r2(pts[i]?.[0] ?? q.x), y: r2(pts[i]?.[1] ?? q.y), ...(q.smooth ? { smooth: true } : {}) }));
+
+/** A forma da máscara `index` está animada (tem pontos de animação)? */
+export const shapeAnimated = (c: Clip, index = 0): boolean => !!c.props[maskPathProp(index)]?.keyframes.length;
+
+/**
+ * Os pontos da máscara `index` no tempo `local` (segundos do clipe): os da forma animada, ou `points` da máscara.
+ * undefined: a máscara não é por pontos.
+ */
+export function pathPointsAt(c: Clip, index: number, local: number): MaskPoint[] | undefined {
+  const it = maskItems((c as { mask?: ClipMask }).mask)[index];
+  if (!it || it.shape !== 'path' || !it.points) return undefined;
+  const pts = evalShape(c.props[maskPathProp(index)], local);
+  if (!pts || pts.length !== it.points.length) return it.points;
+  return it.points.map((q, i) => ({ x: pts[i][0], y: pts[i][1], ...(q.smooth ? { smooth: true } : {}) }));
+}
+
+/**
+ * Tira os pontos de animação de forma que não valem mais: a máscara não existe, não é por pontos, ou o número de pontos
+ * não bate com o dela. Muda `c`. Devolve quantas propriedades saíram.
+ */
+export function dropBrokenShapes(c: Clip): number {
+  let n = 0;
+  const items = maskItems((c as { mask?: ClipMask }).mask);
+  for (const name of Object.keys(c.props)) {
+    const i = maskPathIndex(name);
+    if (i < 0) continue;
+    const it = items[i];
+    const count = it?.shape === 'path' ? (it.points?.length ?? 0) : 0;
+    const ap = c.props[name];
+    const ok = ap.keyframes.filter((k) => k.pts?.length === count && count >= MIN_MASK_POINTS);
+    if (ok.length === ap.keyframes.length && ok.length) continue;
+    if (ok.length) ap.keyframes = ok;
+    else delete c.props[name];
+    n++;
+  }
+  return n;
+}
+
+/**
+ * Onde fica (0 a 1) o ponto mais perto de (x, y) no lado que vai do ponto `after` ao seguinte, na forma `pts`: o
+ * ponto novo entra nessa mesma fração em cada ponto de animação da forma.
+ */
+export function sideFraction(pts: ShapePts, after: number, x: number, y: number): number {
+  const a = pts[after];
+  const b = pts[(after + 1) % pts.length];
+  if (!a || !b) return 0.5;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const l2 = dx * dx + dy * dy;
+  if (l2 < 1e-12) return 0.5;
+  return Math.min(1, Math.max(0, ((x - a[0]) * dx + (y - a[1]) * dy) / l2));
+}
+
+/** A forma com um ponto novo depois de `after`, na fração `f` do lado (ou em `at`, quando dado). */
+export function insertPt(pts: ShapePts, after: number, f: number, at?: [number, number]): ShapePts {
+  const a = pts[after];
+  const b = pts[(after + 1) % pts.length];
+  const q: [number, number] = at ?? [r2(a[0] + (b[0] - a[0]) * f), r2(a[1] + (b[1] - a[1]) * f)];
+  return [...pts.slice(0, after + 1), q, ...pts.slice(after + 1)];
+}
+
+/** Os pontos de animação da forma com o ponto novo (o do instante `t` fica com `at` exato; os outros, na fração). */
+export function shapeKeysWithPoint(ap: AnimProp, after: number, f: number, t: number, at: [number, number]): Keyframe[] {
+  return sortedKeyframes(
+    ap.keyframes.map((k) => {
+      if (!k.pts) return k;
+      const pts = insertPt(k.pts, after, f, Math.abs(k.t - t) < 1e-3 ? at : undefined);
+      return { ...k, pts, v: shapeMark(pts) };
+    }),
+  );
+}
+
+/** Os pontos de animação da forma sem o ponto `j`. */
+export function shapeKeysWithout(ap: AnimProp, j: number): Keyframe[] {
+  return ap.keyframes.map((k) => {
+    if (!k.pts) return k;
+    const pts = k.pts.filter((_, n) => n !== j);
+    return { ...k, pts, v: shapeMark(pts) };
+  });
+}
+
 /** A propriedade no nome da 1ª máscara (mask2X → maskX). */
 export function genericMaskProp(name: string): MaskProp | null {
   const m = MASK_PROP_RE.exec(name);
@@ -281,7 +387,7 @@ export function maskAt(c: Clip, t: number, index = 0): MaskGeom | null {
     h: Math.max(0, val('H') / 100),
     radius: Math.min(0.5, Math.max(0, val('Radius') / 100)),
     feather: Math.max(0, val('Feather')),
-    ...(it.shape === 'path' && it.points ? { points: it.points } : {}),
+    ...(it.shape === 'path' && it.points ? { points: pathPointsAt(c, index, local) ?? it.points } : {}),
   };
 }
 
