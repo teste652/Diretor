@@ -132,6 +132,10 @@ export interface ActivityEntry {
   time: number;
   kind: 'tool' | 'proposal' | 'decision' | 'note' | 'info';
   text: string;
+  /** Proposta que originou esta linha; a interface a mostra só na conversa da IA responsável. */
+  proposalId?: string;
+  /** Ferramenta chamada pelo chat interno. */
+  origin?: 'claude' | 'codex';
 }
 
 export interface UserNote {
@@ -699,7 +703,7 @@ export class EditorSession {
     p.staleReason = reason;
     p.version++;
     this.viewCache = null;
-    this.log('proposal', `Rascunho desatualizado: ${reason}`);
+    this.log('proposal', `Rascunho desatualizado: ${reason}`, { proposalId: p.id });
   }
 
   /** Escolher clipes não mexe no projeto: o rascunho aberto continua valendo. */
@@ -859,7 +863,7 @@ export class EditorSession {
     if (n) {
       this.viewCache = null;
       const open = this.openProposal;
-      if (open && this.ownIds.has(open.id)) this.log('proposal', `Rascunho de volta: ${open.title}`);
+      if (open && this.ownIds.has(open.id)) this.log('proposal', `Rascunho de volta: ${open.title}`, { proposalId: open.id });
       else this.emit();
     }
     return n;
@@ -954,7 +958,7 @@ export class EditorSession {
     this.proposals.push(proposal);
     this.ownIds.add(proposal.id);
     this.requestLog.set(requestId, { proposalId: proposal.id, fingerprint });
-    this.log('proposal', `Proposta: ${proposal.title} (${proposal.steps.length} etapa${proposal.steps.length > 1 ? 's' : ''})`);
+    this.log('proposal', `Proposta: ${proposal.title} (${proposal.steps.length} etapa${proposal.steps.length > 1 ? 's' : ''})`, { proposalId: proposal.id });
     this.advance(proposal);
     return { ok: true, proposal, reused: false };
   }
@@ -1059,7 +1063,7 @@ export class EditorSession {
     p.steps.push(...input.steps.map((st, i) => newStep(st, simulated.bases[i])));
     p.appendedRequestIds.push(requestId);
     p.version++;
-    this.log('proposal', `Mais ${input.steps.length} etapa${input.steps.length > 1 ? 's' : ''} em: ${p.title}`);
+    this.log('proposal', `Mais ${input.steps.length} etapa${input.steps.length > 1 ? 's' : ''} em: ${p.title}`, { proposalId: p.id });
     if (p.status === 'done') {
       p.status = 'active';
       p.current = firstNew - 1;
@@ -1099,14 +1103,14 @@ export class EditorSession {
       } catch (e) {
         s.status = 'invalid';
         s.error = e instanceof Error ? e.message : String(e);
-        this.log('proposal', `Etapa "${s.label}" não pode ser aplicada: ${s.error}`);
+        this.log('proposal', `Etapa "${s.label}" não pode ser aplicada: ${s.error}`, { proposalId: p.id });
       }
     }
     p.current = p.steps.length;
     p.status = 'done';
     p.version++;
     this.viewCache = null;
-    this.log('proposal', `Proposta concluída: ${p.title}`);
+    this.log('proposal', `Proposta concluída: ${p.title}`, { proposalId: p.id });
   }
 
   acceptStep(proposalId?: string, auto = false): boolean {
@@ -1140,7 +1144,7 @@ export class EditorSession {
     p.expectedRevision = this.project.revision;
     p.version++;
     if (how === 'auto') this.lastAiChange = { clipIds: touchedClipIds(s.ops), at: Date.now() };
-    this.log('decision', how === 'auto' ? `Aplicado: ${s.label} (Ctrl+Z desfaz)` : how === 'edit' ? `Aceito ao editar: ${s.label}` : `Aceito: ${s.label}`);
+    this.log('decision', how === 'auto' ? `Aplicado: ${s.label} (Ctrl+Z desfaz)` : how === 'edit' ? `Aceito ao editar: ${s.label}` : `Aceito: ${s.label}`, { proposalId: p.id });
     return true;
   }
 
@@ -1151,14 +1155,14 @@ export class EditorSession {
       p.status = 'cancelled';
       for (const s of p.steps) if (s.status === 'draft' || s.status === 'waiting') s.status = 'discarded';
       p.version++;
-      this.log('decision', `Proposta descartada: ${p.title}`);
+      this.log('decision', `Proposta descartada: ${p.title}`, { proposalId: p.id });
       return true;
     }
     const s = p.steps[p.current];
     if (!s || s.status !== 'draft') return false;
     s.status = 'discarded';
     p.version++;
-    this.log('decision', `Descartado: ${s.label}`);
+    this.log('decision', `Descartado: ${s.label}`, { proposalId: p.id });
     this.advance(p);
     return true;
   }
@@ -1168,7 +1172,7 @@ export class EditorSession {
     if (!p || p.status !== 'stale') return false;
     p.redoRequested = true;
     p.version++;
-    this.log('decision', 'Pedido ao Claude: refazer a proposta com o contexto atual.');
+    this.log('decision', 'Pedido à IA: refazer a proposta com o contexto atual.', { proposalId: p.id });
     return true;
   }
 
@@ -1179,7 +1183,7 @@ export class EditorSession {
     for (const s of p.steps) if (s.status === 'draft' || s.status === 'waiting') s.status = 'discarded';
     p.version++;
     this.viewCache = null;
-    this.log('proposal', `Proposta cancelada: ${p.title}`);
+    this.log('proposal', `Proposta cancelada: ${p.title}`, { proposalId: p.id });
     return true;
   }
 

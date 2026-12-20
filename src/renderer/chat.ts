@@ -234,7 +234,7 @@ export const chat = {
     owners.delete(proposalId);
     owners.set(proposalId, kind);
     while (owners.size > MAX_OWNERS) owners.delete(owners.keys().next().value!);
-    save();
+    changed();
   },
   async refresh(): Promise<void> {
     wire();

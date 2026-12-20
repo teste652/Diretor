@@ -32,7 +32,7 @@ import {
   TRACK_MATTE_MODES,
 } from '../core/mask';
 import { type Op, planeAspect } from '../core/operations';
-import { clipLocalTime, keyframeAt, propDef } from '../core/properties';
+import { clipLocalTime, evalClipProp, keyframeAt, propDef } from '../core/properties';
 import { KeyframeNav } from './KeyframeNav';
 import { AnimationGallery } from './AnimationGallery';
 import { PropRow } from './Inspector';
@@ -389,7 +389,17 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
               {it.person && sel === items.findIndex((x) => x.person) && (
                 <div data-testid="person-edge-feather">
                   <PropRow clip={c} def={propDef('personEdgeFeather')!} time={t} label="Degradê atrás" testId="person-edge-feather-value" />
-                  <p className="hint">Aumenta a transição de opacidade só do texto, imagem ou vídeo atrás da pessoa. Zero mantém o resultado atual; o cabelo não perde opacidade.</p>
+                  <p className="hint">Só a camada atrás perde opacidade. O cabelo continua opaco. Com o tamanho atual, a faixa extra mede cerca de {(evalClipProp(c, 'personEdgeFeather', t) * evalClipProp(c, 'scale', t)).toFixed(1)} px no vídeo final.</p>
+                  {it.shape === 'path' && (
+                    <details data-testid="person-edge-regions">
+                      <summary>Ajustar encontro com a letra</summary>
+                      <p className="hint">Números positivos escondem mais da letra; negativos a aproximam do cabelo. Os pontos rastreados permanecem editáveis.</p>
+                      <PropRow clip={c} def={propDef('personEdgeOffset')!} time={t} label="Contorno geral" testId="person-edge-offset" />
+                      <PropRow clip={c} def={propDef('personEdgeLeft')!} time={t} label="Lado esquerdo" testId="person-edge-left" />
+                      <PropRow clip={c} def={propDef('personEdgeTop')!} time={t} label="Topo" testId="person-edge-top" />
+                      <PropRow clip={c} def={propDef('personEdgeRight')!} time={t} label="Lado direito" testId="person-edge-right" />
+                    </details>
+                  )}
                 </div>
               )}
               {it.person && <PersonUsers clip={c} />}
