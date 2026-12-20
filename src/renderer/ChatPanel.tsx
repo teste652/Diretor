@@ -109,7 +109,7 @@ export function ChatPanel() {
   const lastEntry = convo.entries[convo.entries.length - 1]?.id ?? 0;
   const open = s.openProposal;
   // A proposta pertence ao chat que a enviou (ou ao Claude Desktop, dentro da aba Claude).
-  const owners = { ownerOf: chat.ownerOf, outsideOwns: outside.owns };
+  const owners = { ownerOf: chat.ownerOf };
   const p = open && proposalInTab(open.id, tab, owners) ? open : undefined;
   const req = s.contextRequest;
 
