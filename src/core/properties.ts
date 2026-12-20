@@ -220,6 +220,8 @@ export const PROPS: PropDef[] = [
   // Atrás da pessoa (recorte do modo pessoa, `matte.mode === 'person'`): quanto da camada ainda aparece por cima da
   // pessoa. 0 = some toda atrás dela; 100 = como se não tivesse pessoa (fica por cima).
   { name: 'matteSee', label: 'Ver através', unit: '%', min: 0, max: 100, default: 0, step: 1, kinds: ['video', 'title', 'image', 'shape'], group: 'matte', sparse: true },
+  // Soma suavidade apenas ao molde usado pelas camadas "Atrás da pessoa". O vídeo da pessoa mantém a própria borda.
+  { name: 'personEdgeFeather', label: 'Degradê atrás', unit: 'px', min: 0, max: 80, default: 0, step: 0.5, kinds: ['video', 'image'], group: 'mask', sparse: true },
   // Contador (título com `counter`): o número que entra no lugar do # do texto.
   { name: 'count', label: 'Número', unit: '', min: -1e9, max: 1e9, default: 0, step: 1, kinds: ['title'], group: 'counter', sparse: true },
   // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).

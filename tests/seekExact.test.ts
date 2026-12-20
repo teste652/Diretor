@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { seekExact } from '../src/renderer/video';
+import { frameReadyAt, seekExact } from '../src/renderer/video';
 
 /** Um <video> de mentira: buscar põe `seeking`; quem termina a busca é o teste (como o Chromium, com o evento depois). */
 class FakeVideo extends EventTarget {
@@ -25,6 +25,20 @@ class FakeVideo extends EventTarget {
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 
 describe('seekExact', () => {
+  it('não libera o desenho parcial enquanto um dos vídeos ainda está no quadro antigo', () => {
+    const lucia = new FakeVideo();
+    const background = new FakeVideo();
+    lucia.currentTime = 1.0001;
+    lucia.finishSeek()();
+    background.currentTime = 0.9001;
+    background.finishSeek()();
+    const ready = () => [lucia, background].every((v) => frameReadyAt(v as unknown as HTMLVideoElement, 1));
+    expect(ready()).toBe(false);
+    background.currentTime = 1.0001;
+    expect(ready()).toBe(false);
+    background.finishSeek()();
+    expect(ready()).toBe(true);
+  });
   it('não termina com o "seeked" atrasado de uma busca anterior: espera a busca dela acabar', async () => {
     const v = new FakeVideo();
     const el = v as unknown as HTMLVideoElement;

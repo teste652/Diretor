@@ -216,6 +216,14 @@ function once(el: HTMLVideoElement, evs: string[], timeoutMs: number, abort?: Ab
  */
 export const SEEK_EPSILON = 1e-4;
 
+/** O quadro parado só pode ser composto depois que cada vídeo chegou ao tempo pedido. */
+export function frameReadyAt(el: HTMLVideoElement, time: number): boolean {
+  if (el.error) return true;
+  if (el.readyState < 2 || el.seeking) return false;
+  const target = Math.min(Math.max(0, time + SEEK_EPSILON), Math.max(0, (el.duration || time) - 0.001));
+  return Math.abs(el.currentTime - target) < 1e-3;
+}
+
 /** Posiciona o vídeo no quadro do tempo `time` e espera o quadro estar pronto. */
 export async function seekExact(el: HTMLVideoElement, time: number, abort?: AbortSignal): Promise<void> {
   if (el.error || abort?.aborted) return;
