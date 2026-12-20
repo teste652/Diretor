@@ -3,14 +3,15 @@ import type { AiKind } from './chat';
 
 export interface ChatOwners {
   ownerOf(id: string): AiKind | undefined;
-  outsideOwns(id: string): boolean;
 }
 
 /** Uma proposta do Codex não deve abrir o cartão de Aceitar na aba Claude, e vice-versa. */
 export function proposalInTab(id: string, tab: AiKind, owners: ChatOwners): boolean {
   const owner = owners.ownerOf(id);
   if (owner) return owner === tab;
-  return tab === 'claude' && owners.outsideOwns(id);
+  // Rascunhos antigos e os criados diretamente no editor não registravam origem.
+  // Mantém o lugar onde já apareciam; propostas identificadas do Codex nunca caem aqui.
+  return tab === 'claude';
 }
 
 /** O histórico global do editor continua útil, mas cada linha de uma IA aparece só na conversa dela. */
