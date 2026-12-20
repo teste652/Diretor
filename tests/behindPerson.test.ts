@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseProject } from '../src/core/model';
-import { allMasksAt, type ClipMask, hasPerson, masksAt, matteSources, personClone, personMasksAt, personMatteClone } from '../src/core/mask';
+import { allMasksAt, type ClipMask, hasPerson, maskCoverage, masksAt, matteSources, personClone, personMasksAt, personMatteClone } from '../src/core/mask';
 import { compactClip } from '../src/core/api';
 import { drawItemsAt, matteAt } from '../src/core/render';
 import { rangeKey } from '../src/core/renderCache';
@@ -21,6 +21,14 @@ const behind = () =>
   ]);
 
 describe('atrás da pessoa', () => {
+  it('o degradê extra reduz a letra junto ao contorno sem deixá-la entrar mais no cabelo', () => {
+    const base = { shape: 'rect' as const, invert: false, cx: 0, cy: 0, w: 0.5, h: 0.5, radius: 0, feather: 4 };
+    const outer = { ...base, feather: 7, outerFeather: 3 };
+    // Borda direita em x=75: dentro, a cobertura da pessoa aumenta; fora, a letra desaparece aos poucos.
+    expect(maskCoverage(outer, 74, 50, 100, 100)).toBeGreaterThan(maskCoverage(base, 74, 50, 100, 100));
+    expect(maskCoverage(outer, 77, 50, 100, 100)).toBeGreaterThan(maskCoverage(base, 77, 50, 100, 100));
+    expect(maskCoverage(outer, 85, 50, 100, 100)).toBe(0);
+  });
   it('degradê extra afeta só o molde das camadas atrás, mantendo a pessoa opaca', () => {
     const source = run(behind(), [{ op: 'setProperty', clipId: 'v1', prop: 'maskFeather', value: 4 }]);
     const p = run(source, [{ op: 'setProperty', clipId: 'v1', prop: 'personEdgeFeather', value: 3 }]);
@@ -29,7 +37,8 @@ describe('atrás da pessoa', () => {
     expect(v.props.maskFeather.value).toBe(4);
     const matte = personMatteClone(v, 1)!;
     expect(masksAt(matte, 1)?.items[0].feather).toBe(7);
-    expect(matte.props.maskFeather.value).toBe(7);
+    expect(masksAt(matte, 1)?.items[0].outerFeather).toBe(3);
+    expect(matte.props.maskFeather.value).toBe(4);
     expect(rangeKey(p, 0, 2)).not.toBe(rangeKey(source, 0, 2));
     const unchanged = personMatteClone(clip(behind(), 'v1'), 1)!;
     expect(masksAt(unchanged, 1)?.items[0].feather).toBe(0);
