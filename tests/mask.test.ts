@@ -255,6 +255,16 @@ describe('máscara por pontos e várias máscaras', () => {
     expect(Math.abs(area(a) - area(b))).toBeLessThan(30);
   });
 
+  it('o degradê extra do matte por pontos acompanha a rampa deslocada para fora', () => {
+    const g = pathGeom(pointsForShape('rect'), { w: 0.5, h: 0.5, feather: 7, outerFeather: 3 });
+    const data = new Uint8ClampedArray(100 * 100 * 4);
+    fillMaskAlpha(data, 100, 100, g, 100, 100);
+    for (const x of [72, 74, 75, 77, 79, 82]) {
+      const actual = data[(50 * 100 + x) * 4 + 3] / 255;
+      expect(actual).toBeCloseTo(maskCoverage(g, x + 0.5, 50.5, 100, 100), 2);
+    }
+  });
+
   it('somar, tirar e cruzar combinam as máscaras na ordem', () => {
     const left = geom({ cx: -0.15, w: 0.4, h: 0.4 });
     const right = geom({ cx: 0.15, w: 0.4, h: 0.4 });

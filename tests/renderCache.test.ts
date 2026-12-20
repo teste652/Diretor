@@ -70,6 +70,16 @@ describe('cache de render: trechos pesados', () => {
 });
 
 describe('cache de render: chave do trecho', () => {
+  it('muda quando os pontos reais da máscara mudam, mesmo com a marca antiga', () => {
+    const a = run(base(), [{ op: 'setMask', clipId: 'v1', points: [[-20, -20], [20, -20], [0, 20]], person: true },
+      { op: 'setMaskShape', clipId: 'v1', t: 1, points: [[-20, -20], [20, -20], [0, 20]] }]);
+    const b = structuredClone(a);
+    const kf = b.clips.find((c) => c.id === 'v1')!.props.maskPath.keyframes[0];
+    kf.pts![0][0] += 2;
+    expect(kf.v).toBe(a.clips.find((c) => c.id === 'v1')!.props.maskPath.keyframes[0].v);
+    expect(rangeKey(b, 0, 3)).not.toBe(rangeKey(a, 0, 3));
+  });
+
   it('muda quando algo do trecho muda e não muda com mudanças fora dele', () => {
     const p = base();
     const k = rangeKey(p, 0, 3);

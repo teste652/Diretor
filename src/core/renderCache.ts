@@ -317,7 +317,9 @@ export function rangeSignature(p: Project, a: number, b: number): string {
         props: Object.fromEntries(
           Object.entries(c.props)
             .sort(([x], [y]) => (x < y ? -1 : 1))
-            .map(([k, v]) => [k, [r6(v.value), v.keyframes.map((kf) => [r6(kf.t), r6(kf.v), easeKey(kf)])]]),
+            // A forma animada usa `pts` para desenhar. Arquivos antigos podem conservar `v` mesmo após um ajuste dos
+            // pontos; nesse caso o cache em MP4 ficava com a máscara velha enquanto o quadro parado mostrava a nova.
+            .map(([k, v]) => [k, [r6(v.value), v.keyframes.map((kf) => [r6(kf.t), kf.pts ?? r6(kf.v), easeKey(kf)])]]),
         ),
         // Tela Motion 3D: o 3D ligado, a camada seguida (com as propriedades dela, que movem esta) e o volume.
         par: parentChain(p, c),
