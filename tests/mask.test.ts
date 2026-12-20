@@ -265,6 +265,18 @@ describe('máscara por pontos e várias máscaras', () => {
     }
   });
 
+  it('o deslocamento positivo ou negativo do contorno mantém a prévia e o raster iguais', () => {
+    for (const edgeOffset of [-8, 6]) {
+      const g = pathGeom(pointsForShape('rect'), { w: 0.5, h: 0.5, feather: 5, outerFeather: 3, edgeOffset });
+      const data = new Uint8ClampedArray(100 * 100 * 4);
+      fillMaskAlpha(data, 100, 100, g, 100, 100);
+      for (const x of [63, 68, 73, 76, 81, 85]) {
+        const actual = data[(50 * 100 + x) * 4 + 3] / 255;
+        expect(actual).toBeCloseTo(maskCoverage(g, x + 0.5, 50.5, 100, 100), 2);
+      }
+    }
+  });
+
   it('somar, tirar e cruzar combinam as máscaras na ordem', () => {
     const left = geom({ cx: -0.15, w: 0.4, h: 0.4 });
     const right = geom({ cx: 0.15, w: 0.4, h: 0.4 });

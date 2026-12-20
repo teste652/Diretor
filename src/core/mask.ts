@@ -365,9 +365,15 @@ export function personClone<C extends Clip>(c: C): C | null {
 export function personMatteClone<C extends Clip>(c: C, timelineT: number): C | null {
   const clone = personClone(c);
   if (!clone) return null;
-  const extra = evalClipProp(c, 'personEdgeFeather', timelineT);
-  if (extra <= 0) return clone;
-  return { ...clone, matteOuterFeather: extra } as C;
+  const tuning = {
+    feather: evalClipProp(c, 'personEdgeFeather', timelineT),
+    offset: evalClipProp(c, 'personEdgeOffset', timelineT),
+    left: evalClipProp(c, 'personEdgeLeft', timelineT),
+    top: evalClipProp(c, 'personEdgeTop', timelineT),
+    right: evalClipProp(c, 'personEdgeRight', timelineT),
+  };
+  if (Object.values(tuning).every((v) => v === 0)) return clone;
+  return { ...clone, matteTuning: tuning } as C;
 }
 
 /** Luminância (0 a 1) de uma cor de 0 a 255 (Rec. 709, como o After Effects faz no recorte por luz). */
@@ -408,6 +414,11 @@ export interface MaskGeom {
   feather: number;
   /** Só no molde das camadas atrás da pessoa: parte extra da borda suave fica fora do contorno. */
   outerFeather?: number;
+  /** Deslocamento do recorte usado apenas nas camadas atrás da pessoa, em pixels do plano. */
+  edgeOffset?: number;
+  edgeLeft?: number;
+  edgeTop?: number;
+  edgeRight?: number;
   /** Forma por pontos: os pontos em % da caixa. */
   points?: MaskPoint[];
 }
@@ -434,7 +445,8 @@ export function maskAt(c: Clip, t: number, index = 0): MaskGeom | null {
     const name = maskPropName(index, key);
     return evalProp(c.props[name], local, propDef(name)?.default ?? 0);
   };
-  const outerFeather = Math.max(0, (c as Clip & { matteOuterFeather?: number }).matteOuterFeather ?? 0);
+  const tuning = (c as Clip & { matteTuning?: { feather: number; offset: number; left: number; top: number; right: number } }).matteTuning;
+  const outerFeather = Math.max(0, tuning?.feather ?? 0);
   return {
     shape: it.shape,
     invert: it.invert === true,
@@ -446,6 +458,10 @@ export function maskAt(c: Clip, t: number, index = 0): MaskGeom | null {
     radius: Math.min(0.5, Math.max(0, val('Radius') / 100)),
     feather: Math.max(0, val('Feather')) + outerFeather,
     ...(outerFeather ? { outerFeather } : {}),
+    ...(tuning?.offset ? { edgeOffset: tuning.offset } : {}),
+    ...(tuning?.left ? { edgeLeft: tuning.left } : {}),
+    ...(tuning?.top ? { edgeTop: tuning.top } : {}),
+    ...(tuning?.right ? { edgeRight: tuning.right } : {}),
     ...(it.shape === 'path' && it.points ? { points: pathPointsAt(c, index, local) ?? it.points } : {}),
   };
 }
@@ -536,7 +552,7 @@ const KAPPA = 0.5523;
  * as curvas (pontos `smooth`, pela curva que passa por todos, Catmull-Rom) e os cantos arredondados (o raio da
  * máscara) achatados. [x0, y0, x1, y1, ...]; vazio com menos de 3 pontos.
  */
-export function pathPolygon(g: Pick<MaskGeom, 'cx' | 'cy' | 'w' | 'h' | 'radius' | 'points'>, pw: number, ph: number): number[] {
+export function pathPolygon(g: Pick<MaskGeom, 'cx' | 'cy' | 'w' | 'h' | 'radius' | 'points' | 'edgeLeft' | 'edgeTop' | 'edgeRight'>, pw: number, ph: number): number[] {
   const src = g.points ?? [];
   const n = src.length;
   if (n < MIN_MASK_POINTS) return [];
@@ -546,6 +562,21 @@ export function pathPolygon(g: Pick<MaskGeom, 'cx' | 'cy' | 'w' | 'h' | 'radius'
   const bh = g.h * ph;
   const xs = src.map((p) => bx + (p.x / 100) * bw);
   const ys = src.map((p) => by + (p.y / 100) * bh);
+  // Corrige uma região sem reescrever os keyframes rastreados. A influência cai suavemente até o lado oposto.
+  if (g.edgeLeft || g.edgeRight || g.edgeTop) {
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    const spanX = Math.max(1, maxX - minX);
+    const spanY = Math.max(1, maxY - minY);
+    for (let i = 0; i < n; i++) {
+      const u = (xs[i] - minX) / spanX;
+      const v = (ys[i] - minY) / spanY;
+      xs[i] += (g.edgeRight ?? 0) * u - (g.edgeLeft ?? 0) * (1 - u);
+      ys[i] -= (g.edgeTop ?? 0) * (1 - v);
+    }
+  }
   const r = g.radius > 0 ? g.radius * Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) : 0;
   // Para cada ponto: onde a forma chega nele (entry), de onde ela sai (exit) e as alças das retas/curvas vizinhas.
   const entry: [number, number][] = [];
@@ -706,7 +737,7 @@ function soft(d: number, ramp: number): number {
 export function maskCoverage(g: MaskGeom, x: number, y: number, pw: number, ph: number, pixel = 1): number {
   const d = maskDistance(g, x, y, pw, ph);
   if (d === Infinity) return 0;
-  return soft(d - (g.outerFeather ?? 0) / 2, Math.max(g.feather, pixel));
+  return soft(d - (g.outerFeather ?? 0) / 2 - (g.edgeOffset ?? 0), Math.max(g.feather, pixel));
 }
 
 /** O que vale na imagem: a cobertura, ou o contrário dela com o inverter. */
@@ -742,7 +773,7 @@ function coverBox(g: MaskGeom, iw: number, ih: number, pw: number, ph: number): 
   const sx = pw / iw;
   const sy = ph / ih;
   const pixel = Math.max(sx, sy);
-  const pad = Math.max(g.feather, pixel) / 2 + (g.outerFeather ?? 0) / 2 + pixel;
+  const pad = Math.max(g.feather, pixel) / 2 + (g.outerFeather ?? 0) / 2 + Math.abs(g.edgeOffset ?? 0) + pixel;
   let l: number;
   let r: number;
   let t: number;
@@ -832,8 +863,8 @@ function coverInto(buf: Float32Array, iw: number, ih: number, g: MaskGeom, pw: n
   const poly = cachedPolygon(g, pw, ph);
   const n = poly.length / 2;
   const ramp = Math.max(g.feather, pixel);
-  const shift = (g.outerFeather ?? 0) / 2;
-  const R = ramp / 2 + shift;
+  const shift = (g.outerFeather ?? 0) / 2 + (g.edgeOffset ?? 0);
+  const R = ramp / 2 + Math.abs(shift);
   const dist = new Float64Array(x1 - x0);
   const xs: number[] = [];
   for (let j = y0; j < y1; j++) {
@@ -927,7 +958,7 @@ const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
 export function maskKey(gs: MaskGeom | MaskSet, iw: number, ih: number, pw: number, ph: number): string {
   const set = toSet(gs);
   const parts = set.items.map((g) =>
-    [g.shape, set.items.length > 1 ? `${g.invert ? 'i' : ''}${g.mode ?? ''}` : '', r4(g.cx), r4(g.cy), r4(g.w), r4(g.h), r4(g.radius), r4(g.feather), r4(g.outerFeather ?? 0), g.points ? JSON.stringify(g.points) : ''].join(','),
+    [g.shape, set.items.length > 1 ? `${g.invert ? 'i' : ''}${g.mode ?? ''}` : '', r4(g.cx), r4(g.cy), r4(g.w), r4(g.h), r4(g.radius), r4(g.feather), r4(g.outerFeather ?? 0), r4(g.edgeOffset ?? 0), r4(g.edgeLeft ?? 0), r4(g.edgeTop ?? 0), r4(g.edgeRight ?? 0), g.points ? JSON.stringify(g.points) : ''].join(','),
   );
   return [...parts, set.items.length > 1 && set.cut ? 'cut' : '', iw, ih, r4(pw), r4(ph)].join('|');
 }

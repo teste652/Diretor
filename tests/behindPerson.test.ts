@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseProject } from '../src/core/model';
-import { allMasksAt, type ClipMask, hasPerson, maskCoverage, masksAt, matteSources, personClone, personMasksAt, personMatteClone } from '../src/core/mask';
+import { allMasksAt, type ClipMask, hasPerson, maskCoverage, maskOutline, masksAt, matteSources, personClone, personMasksAt, personMatteClone } from '../src/core/mask';
 import { compactClip } from '../src/core/api';
 import { drawItemsAt, matteAt } from '../src/core/render';
 import { rangeKey } from '../src/core/renderCache';
@@ -42,6 +42,30 @@ describe('atrás da pessoa', () => {
     expect(rangeKey(p, 0, 2)).not.toBe(rangeKey(source, 0, 2));
     const unchanged = personMatteClone(clip(behind(), 'v1'), 1)!;
     expect(masksAt(unchanged, 1)?.items[0].feather).toBe(0);
+  });
+  it('contorno geral e regiões corrigem só a letra atrás sem reescrever os pontos da pessoa', () => {
+    const original = behind();
+    const p = run(original, [
+      { op: 'setProperty', clipId: 'v1', prop: 'personEdgeOffset', value: -2 },
+      { op: 'setProperty', clipId: 'v1', prop: 'personEdgeLeft', value: 2 },
+      { op: 'setProperty', clipId: 'v1', prop: 'personEdgeTop', value: 3 },
+      { op: 'setProperty', clipId: 'v1', prop: 'personEdgeRight', value: 4 },
+    ]);
+    const source = clip(p, 'v1');
+    const normal = personMasksAt(source, 1)!.items[0];
+    const adjusted = masksAt(personMatteClone(source, 1)!, 1)!.items[0];
+    const bounds = (g: typeof normal) => {
+      const pts = maskOutline(g, 100, 100);
+      return { left: Math.min(...pts.filter((_, i) => i % 2 === 0)), right: Math.max(...pts.filter((_, i) => i % 2 === 0)), top: Math.min(...pts.filter((_, i) => i % 2 === 1)) };
+    };
+    const a = bounds(normal);
+    const b = bounds(adjusted);
+    expect(b.left).toBeCloseTo(a.left - 2, 2);
+    expect(b.right).toBeCloseTo(a.right + 4, 2);
+    expect(b.top).toBeCloseTo(a.top - 3, 2);
+    expect(maskCoverage(adjusted, 65, 50, 100, 100)).toBeLessThan(maskCoverage({ ...adjusted, edgeOffset: 0 }, 65, 50, 100, 100));
+    expect((source as { mask?: ClipMask }).mask).toEqual((clip(original, 'v1') as { mask?: ClipMask }).mask);
+    expect(rangeKey(p, 0, 2)).not.toBe(rangeKey(original, 0, 2));
   });
   it('a máscara de pessoa não recorta o vídeo: só marca onde ela está', () => {
     const p = behind();

@@ -289,7 +289,7 @@ async function importMediaForChat(params: Record<string, unknown>, client: strin
   const ok = session.dispatch([{ op: 'addMedia', media }], `Importar ${media.name}`);
   if (!ok.ok) return { error: 'import_failed', message: ok.message || `Não consegui importar ${base}.` };
   const who = client === 'codex' ? 'Codex' : client ? 'Claude' : 'Claude Desktop';
-  session.log('info', `${who} importou na Mídia: ${media.name} (${mediaSummary(media, fps)})`);
+  session.log('info', `${who} importou na Mídia: ${media.name} (${mediaSummary(media, fps)})`, client === 'codex' || client === 'claude' ? { origin: client } : {});
   return { ...mediaAnswer(media, fps), hint: `Na Mídia (o usuário desfaz com Ctrl+Z); ainda não está na linha do tempo. Para pôr, proponha com propose_edit: ${addClipHint(media)}.` };
 }
 
@@ -673,7 +673,7 @@ export function connectBridge(): () => void {
     }
     // Arquivo importado: a linha do chat já diz qual (a do passo repetiria).
     const imported = method === 'import_media' && !!result && typeof result === 'object' && 'mediaId' in result && !('alreadyInMedia' in result);
-    if (!imported) session.log('tool', `${client === 'codex' ? 'Codex' : 'Claude'} ${LABEL[method] ?? method}`);
+    if (!imported) session.log('tool', `${client === 'codex' ? 'Codex' : 'Claude'} ${LABEL[method] ?? method}`, client ? { origin: client } : {});
     api.bridgeRespond(id, result);
   });
   return () => {

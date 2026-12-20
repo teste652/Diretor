@@ -222,6 +222,11 @@ export const PROPS: PropDef[] = [
   { name: 'matteSee', label: 'Ver através', unit: '%', min: 0, max: 100, default: 0, step: 1, kinds: ['video', 'title', 'image', 'shape'], group: 'matte', sparse: true },
   // Soma suavidade apenas ao molde usado pelas camadas "Atrás da pessoa". O vídeo da pessoa mantém a própria borda.
   { name: 'personEdgeFeather', label: 'Degradê atrás', unit: 'px', min: 0, max: 80, default: 0, step: 0.5, kinds: ['video', 'image'], group: 'mask', sparse: true },
+  // Ajustes não destrutivos do molde da pessoa: não movem os pontos rastreados nem alteram o vídeo.
+  { name: 'personEdgeOffset', label: 'Contorno geral', unit: 'px', min: -30, max: 30, default: 0, step: 0.5, kinds: ['video', 'image'], group: 'mask', sparse: true },
+  { name: 'personEdgeLeft', label: 'Lado esquerdo', unit: 'px', min: -30, max: 30, default: 0, step: 0.5, kinds: ['video', 'image'], group: 'mask', sparse: true },
+  { name: 'personEdgeTop', label: 'Topo', unit: 'px', min: -30, max: 30, default: 0, step: 0.5, kinds: ['video', 'image'], group: 'mask', sparse: true },
+  { name: 'personEdgeRight', label: 'Lado direito', unit: 'px', min: -30, max: 30, default: 0, step: 0.5, kinds: ['video', 'image'], group: 'mask', sparse: true },
   // Contador (título com `counter`): o número que entra no lugar do # do texto.
   { name: 'count', label: 'Número', unit: '', min: -1e9, max: 1e9, default: 0, step: 1, kinds: ['title'], group: 'counter', sparse: true },
   // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).

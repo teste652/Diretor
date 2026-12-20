@@ -6,6 +6,7 @@ import { describeOp } from '../core/operations';
 import type { Proposal } from '../core/session';
 import { tagNotes, withTagNotes } from '../core/tags';
 import { type Project, projectDuration } from '../core/model';
+import { activityInTab, proposalInTab } from './chatScope';
 import { peekProject, stepsChangePrompt, stepWhere } from '../core/stepChange';
 import { PartViewer, type ViewerPart } from './PartViewer';
 import { bridgeStats } from './bridgeClient';
@@ -106,7 +107,10 @@ export function ChatPanel() {
   const running = !!convo.runId;
   const lastActivity = s.activity[s.activity.length - 1]?.id ?? 0;
   const lastEntry = convo.entries[convo.entries.length - 1]?.id ?? 0;
-  const p = s.openProposal;
+  const open = s.openProposal;
+  // A proposta pertence ao chat que a enviou (ou ao Claude Desktop, dentro da aba Claude).
+  const owners = { ownerOf: chat.ownerOf, outsideOwns: outside.owns };
+  const p = open && proposalInTab(open.id, tab, owners) ? open : undefined;
   const req = s.contextRequest;
 
   // Pedido de vídeo novo em andamento (por conversa): guia as etapas e diz o que fazer agora.
@@ -312,6 +316,7 @@ export function ChatPanel() {
     toolRun = [];
   };
   for (const a of s.activity.slice(-60)) {
+    if (!activityInTab(a, tab, owners)) continue;
     if (a.kind === 'tool') {
       toolRun.push(a);
       continue;
