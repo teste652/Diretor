@@ -19,7 +19,7 @@
 // (`fillMaskAlpha`), então todos os caminhos recortam igual.
 
 import type { AnimProp, Clip, ClipKind, Keyframe, ShapePts } from './model';
-import { evalProp, evalShape, propDef, shapeMark, sortedKeyframes } from './properties';
+import { evalClipProp, evalProp, evalShape, propDef, shapeMark, sortedKeyframes } from './properties';
 
 export type MaskShape = 'rect' | 'ellipse' | 'path';
 export const MASK_SHAPES: MaskShape[] = ['rect', 'ellipse', 'path'];
@@ -359,6 +359,20 @@ export function personClone<C extends Clip>(c: C): C | null {
   });
   const mask = fromMaskItems(keep.map(({ it }, j) => ({ shape: it.shape, invert: it.invert, points: it.points, ...(j ? { mode: it.mode ?? 'add' } : {}) })));
   return { ...c, props, mask } as C;
+}
+
+/** Molde da pessoa para camadas atrás: o degradê extra altera só o alfa delas, nunca o vídeo da pessoa. */
+export function personMatteClone<C extends Clip>(c: C, timelineT: number): C | null {
+  const clone = personClone(c);
+  if (!clone) return null;
+  const extra = evalClipProp(c, 'personEdgeFeather', timelineT);
+  if (extra <= 0) return clone;
+  const props = { ...clone.props };
+  maskItems((clone as { mask?: ClipMask }).mask).forEach((_, i) => {
+    const name = maskPropName(i, 'Feather');
+    props[name] = { value: evalClipProp(clone, name, timelineT) + extra, keyframes: [] };
+  });
+  return { ...clone, props };
 }
 
 /** Luminância (0 a 1) de uma cor de 0 a 255 (Rec. 709, como o After Effects faz no recorte por luz). */

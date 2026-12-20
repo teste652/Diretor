@@ -23,7 +23,7 @@ import {
   maskKey,
   maskShowBox,
   matteSources,
-  personClone,
+  personMatteClone,
 } from './mask';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
@@ -799,7 +799,7 @@ export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, 
   if (!m || !hasOffscreen()) return null;
   const person = isPersonMatte(m);
   // No "Atrás da pessoa", o molde é o vídeo só com a pessoa (sem a cor: só o formato importa).
-  const src = person ? personClone(m.source) : m.source;
+  const src = person ? personMatteClone(m.source, t) : m.source;
   if (!src) return null;
   const o = person && opts.colorize ? { ...opts, colorize: undefined } : opts;
   const { width: W, height: H } = p.settings;

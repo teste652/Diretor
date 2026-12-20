@@ -386,6 +386,12 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
                     : 'Arraste os pontos na prévia. Shift+clique escolhe vários.'}
                 </p>
               )}
+              {it.person && sel === items.findIndex((x) => x.person) && (
+                <div className="field" data-testid="person-edge-feather">
+                  <PropRow clip={c} def={propDef('personEdgeFeather')!} time={t} label="Degradê atrás" testId="person-edge-feather-value" />
+                  <p className="hint">Aumenta a transição de opacidade só do texto, imagem ou vídeo atrás da pessoa. Zero mantém o resultado atual; o cabelo não perde opacidade.</p>
+                </div>
+              )}
               {it.person && <PersonUsers clip={c} />}
             </>
           )}

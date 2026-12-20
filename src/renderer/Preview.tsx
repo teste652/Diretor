@@ -26,7 +26,7 @@ import { proxies, useProxies } from './proxies';
 import { type CacheRange, renderCache } from './renderCache';
 import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompare, useMaskDraw, useMaskEdit, useMaskIndex, usePeek, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
-import { mediaUrl, SEEK_EPSILON, VideoPool, seekExact } from './video';
+import { frameReadyAt, mediaUrl, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
 import { ZOOM_STEP, ZoomControls, useFrameZoom } from './frameZoom';
 import { SafeGuide, SafeGuideButton } from './SafeGuide';
@@ -290,6 +290,12 @@ export function Preview() {
     if (!cv || !pool) return;
     const p = withLiveEdit(shownProject());
     const { time, playing } = playback.get();
+    // Uma busca de vídeo pode terminar depois de outra seta já ter pedido o quadro seguinte. Enquanto qualquer
+    // vídeo visível ainda está no quadro antigo, conserva o último canvas completo (inclusive a pessoa do matte).
+    if (!playing && !videosToShow(p, time).every(({ clip, src }) => {
+      const el = pool.peek(clip);
+      return el ? frameReadyAt(el, src) : !p.media.some((m) => m.id === clip.mediaId);
+    })) return;
     // Tocando na tela Motion 3D, quem desenha é a vista dela (a prévia escondida só leva os vídeos).
     if (playing && pages.get() === 'motion') return;
     // Na tela Áudio a prévia fica escondida e ninguém usa o quadro dela: desenhar o projeto inteiro a cada quadro (ou a
@@ -408,7 +414,7 @@ export function Preview() {
     const shown = videosToShow(view, t);
     const protect = new Set(shown.map((x) => x.clip.id));
     const els = shown.map((x) => ({ src: x.src, el: pool.element(x.clip, view, protect) })).filter((x): x is { src: number; el: HTMLVideoElement } => !!x.el);
-    const settled = els.every(({ src, el }) => !!el.error || (el.readyState >= 2 && !el.seeking && Math.abs(el.currentTime - (src + SEEK_EPSILON)) < 1e-3));
+    const settled = els.every(({ src, el }) => frameReadyAt(el, src));
     const seeks = Promise.all(els.map(({ src, el }) => seekExact(el, src)));
     // Só desenha já se nenhum vídeo precisa buscar quadro: durante a busca o canvas continua mostrando o quadro
     // anterior (sem piscar preto). Uma vez só: já desenhado, o fim da busca não desenha o mesmo quadro de novo (num

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseProject } from '../src/core/model';
-import { allMasksAt, type ClipMask, hasPerson, masksAt, matteSources, personClone, personMasksAt } from '../src/core/mask';
+import { allMasksAt, type ClipMask, hasPerson, masksAt, matteSources, personClone, personMasksAt, personMatteClone } from '../src/core/mask';
 import { compactClip } from '../src/core/api';
 import { drawItemsAt, matteAt } from '../src/core/render';
 import { rangeKey } from '../src/core/renderCache';
@@ -21,6 +21,19 @@ const behind = () =>
   ]);
 
 describe('atrás da pessoa', () => {
+  it('degradê extra afeta só o molde das camadas atrás, mantendo a pessoa opaca', () => {
+    const source = run(behind(), [{ op: 'setProperty', clipId: 'v1', prop: 'maskFeather', value: 4 }]);
+    const p = run(source, [{ op: 'setProperty', clipId: 'v1', prop: 'personEdgeFeather', value: 3 }]);
+    const v = clip(p, 'v1');
+    expect(masksAt(v, 1)).toBeNull();
+    expect(v.props.maskFeather.value).toBe(4);
+    const matte = personMatteClone(v, 1)!;
+    expect(masksAt(matte, 1)?.items[0].feather).toBe(7);
+    expect(matte.props.maskFeather.value).toBe(7);
+    expect(rangeKey(p, 0, 2)).not.toBe(rangeKey(source, 0, 2));
+    const unchanged = personMatteClone(clip(behind(), 'v1'), 1)!;
+    expect(masksAt(unchanged, 1)?.items[0].feather).toBe(0);
+  });
   it('a máscara de pessoa não recorta o vídeo: só marca onde ela está', () => {
     const p = behind();
     const v = clip(p, 'v1');
