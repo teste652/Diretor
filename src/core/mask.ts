@@ -696,9 +696,16 @@ interface PathShape {
  * suave a mais em cada vértice (dos ajustes de suavizar).
  */
 function pathShape(g: PathGeom, pw: number, ph: number): PathShape {
+  const { poly, where, n } = basePath(g, pw, ph);
+  if (!g.edits?.length || n < MIN_MASK_POINTS) return { poly, soft: null };
+  return applyEdgeEdits(poly, where, n, g.edits);
+}
+
+/** O contorno achatado sem os ajustes locais, com o lugar (ponto + fração) de cada vértice. */
+function basePath(g: PathGeom, pw: number, ph: number): { poly: number[]; where: number[]; n: number } {
   const src = g.points ?? [];
   const n = src.length;
-  if (n < MIN_MASK_POINTS) return { poly: [], soft: null };
+  if (n < MIN_MASK_POINTS) return { poly: [], where: [], n };
   const bx = pw / 2 + g.cx * pw;
   const by = ph / 2 + g.cy * ph;
   const bw = g.w * pw;
@@ -797,8 +804,58 @@ function pathShape(g: PathGeom, pw: number, ph: number): PathShape {
       }
     }
   }
-  if (!g.edits?.length) return { poly: out, soft: null };
-  return applyEdgeEdits(out, where, n, g.edits);
+  return { poly: out, where, n };
+}
+
+/** O contorno da forma por pontos (sem os ajustes locais) para achar lugares nele: vértices, lugares e comprimentos. */
+export interface ContourPlaces {
+  poly: number[];
+  where: number[];
+  /** Comprimento ao longo do contorno até cada vértice (px do plano); o último é o contorno inteiro. */
+  cum: number[];
+  n: number;
+}
+
+export function contourPlaces(g: MaskGeom, pw: number, ph: number): ContourPlaces {
+  const { poly, where, n } = basePath(g, pw, ph);
+  const m = poly.length / 2;
+  const cum = [0];
+  for (let k = 0; k < m; k++) {
+    const kn = (k + 1) % m;
+    cum.push(cum[k] + Math.hypot(poly[kn * 2] - poly[k * 2], poly[kn * 2 + 1] - poly[k * 2 + 1]));
+  }
+  return { poly, where, cum, n };
+}
+
+/** O lugar do contorno mais perto do ponto (x, y) (px do plano): o lugar (ponto + fração), o comprimento até ali e a distância. */
+export function placeNear(cp: ContourPlaces, x: number, y: number): { at: number; arc: number; dist: number } | null {
+  const m = cp.poly.length / 2;
+  if (m < 3) return null;
+  let best = { at: 0, arc: 0, dist: Infinity };
+  for (let k = 0; k < m; k++) {
+    const kn = (k + 1) % m;
+    const d = segDist(x, y, cp.poly[k * 2], cp.poly[k * 2 + 1], cp.poly[kn * 2], cp.poly[kn * 2 + 1]);
+    if (d < best.dist) {
+      const pa = cp.where[k];
+      const pb = kn === 0 ? cp.n : cp.where[kn];
+      best = { at: (pa + (pb - pa) * segU) % cp.n, arc: cp.cum[k] + (cp.cum[k + 1] - cp.cum[k]) * segU, dist: d };
+    }
+  }
+  return best;
+}
+
+/** O lugar (ponto + fração) a `arc` px do começo, ao longo do contorno (dá a volta). */
+export function placeAtArc(cp: ContourPlaces, arc: number): number {
+  const m = cp.poly.length / 2;
+  const L = cp.cum[m];
+  if (!(L > 0)) return 0;
+  const a = ((arc % L) + L) % L;
+  let k = 0;
+  while (k < m - 1 && cp.cum[k + 1] < a) k++;
+  const u = cp.cum[k + 1] > cp.cum[k] ? (a - cp.cum[k]) / (cp.cum[k + 1] - cp.cum[k]) : 0;
+  const pa = cp.where[k];
+  const pb = k + 1 < m ? cp.where[k + 1] : cp.n;
+  return (pa + (pb - pa) * u) % cp.n;
 }
 
 /**

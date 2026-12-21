@@ -31,11 +31,17 @@ import {
   pathPointsAt,
   ptsOf,
   shapeAnimated,
+  contourPlaces,
+  placeAtArc,
+  placeNear,
 } from '../core/mask';
+import { type EdgeEdit, edgeEditWeight, edgeFalloff } from '../core/maskEdges';
+import { EDGE_LOW } from '../core/edgeFollow';
+import { edgeTracking, useEdgeTracking } from './edgeTracking';
 import type { PlaneMap } from '../core/maskView';
 import type { Op } from '../core/operations';
 import { keyframeAt, propDef, shapeMark, sortedKeyframes } from '../core/properties';
-import { maskDraw, maskEdit } from './store';
+import { maskBrush, maskDraw, maskEdit, useEdgeFocus, useMaskBrush } from './store';
 import { run } from './ui';
 
 /** O que vale na imagem enquanto se arrasta (até soltar): números de propriedades e/ou as máscaras. */
@@ -81,6 +87,11 @@ export function MaskOverlay(props: Props) {
   /** Os pontos escolhidos (Shift+clique) da máscara por pontos que está sendo mexida. */
   const [picked, setPicked] = useState<number[]>([]);
   useEffect(() => setPicked([]), [c.id, index]);
+  // O painel (Seguir a borda) usa os pontos escolhidos.
+  useEffect(() => maskBrush.setPicked({ clipId: c.id, index, points: picked }), [picked, c.id, index]);
+  const brushState = useMaskBrush();
+  const focusEdit = useEdgeFocus();
+  useEdgeTracking();
   const toScreen = (u: number, v: number) => {
     const q = map.toFrame(u, v);
     return q ? { x: offX + q.x * k, y: offY + q.y * k } : null;
@@ -268,6 +279,87 @@ export function MaskOverlay(props: Props) {
     if (run([{ op: 'addMaskPoint', clipId: c.id, index: i, after: best, x: pct(((at.u - bx) / bw) * 100), y: pct(((at.v - by) / bh) * 100), t: localT }], 'Novo ponto na máscara')) setPicked([]);
   };
 
+  // ---------- pincel da borda ----------
+  const brushItem = items[index];
+  const brush = editing && !drawing && !locked && brushState && brushState.clipId === c.id && brushState.index === index && brushItem?.shape === 'path' ? brushState : null;
+  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
+  const stroke = useRef<{ arcs: number[]; L: number } | null>(null);
+  /** O ajuste que o traço de agora vira (null: o traço não passou perto da borda). */
+  const strokeEdit = (): EdgeEdit | null => {
+    const st = stroke.current;
+    const g = maskAt(c, time, index);
+    if (!st || !st.arcs.length || !g || !brush) return null;
+    const cp = contourPlaces(g, pw, ph);
+    const a0 = st.arcs[0];
+    // Desenrola a volta: cada comprimento fica a menos de meio contorno do primeiro.
+    const un = st.arcs.map((a) => a0 + ((((a - a0) % st.L) + st.L * 1.5) % st.L) - st.L / 2);
+    const lo = Math.min(...un);
+    const hi = Math.max(...un);
+    const size = brush.size;
+    const r1 = (v: number) => Math.round(v * 1000) / 1000;
+    const when =
+      brush.when === 'all'
+        ? {}
+        : brush.when === 'frame'
+          ? { from: r1(localT), to: r1(localT) }
+          : { from: r1(Math.max(0, localT - 0.25)), to: r1(Math.min(c.duration, localT + 0.25)), fade: 0.12 };
+    return {
+      id: 'ao-vivo',
+      at: r1(placeAtArc(cp, (lo + hi) / 2)),
+      span: r1((hi - lo) / 2),
+      blend: r1(Math.max(1, size)),
+      push: brush.mode === 'hide' ? brush.strength : brush.mode === 'show' ? -brush.strength : 0,
+      soft: brush.mode === 'soft' ? brush.strength : 0,
+      ...when,
+    };
+  };
+  const brushSample = (e: React.PointerEvent): boolean => {
+    const at = planeAt(e);
+    const g = maskAt(c, time, index);
+    if (!at || !g || !brush) return false;
+    const cp = contourPlaces(g, pw, ph);
+    const q = placeNear(cp, at.u, at.v);
+    if (!q || q.dist > brush.size * 1.5 + 4) return false;
+    const L = cp.cum[cp.cum.length - 1];
+    if (!stroke.current) stroke.current = { arcs: [], L };
+    stroke.current.arcs.push(q.arc);
+    return true;
+  };
+  const brushLive = () => {
+    const e = strokeEdit();
+    if (!e || !brushItem) return;
+    pushLive({ clipId: c.id, mask: withItem(c, index, { ...brushItem, edits: [...(brushItem.edits ?? []), e] }) });
+  };
+  const brushDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    stroke.current = null;
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    if (brushSample(e)) brushLive();
+    else stroke.current = { arcs: [], L: 1 };
+  };
+  const brushMove = (e: React.PointerEvent) => {
+    setCursor(local(e));
+    if (!stroke.current) return;
+    if (brushSample(e)) brushLive();
+  };
+  const brushUp = () => {
+    const ed = strokeEdit();
+    stroke.current = null;
+    pushLive(null);
+    if (!ed) return;
+    const { id: _id, ...edit } = ed;
+    const label = edit.push > 0 ? 'Pincel da borda: esconder mais' : edit.push < 0 ? 'Pincel da borda: mostrar mais' : 'Pincel da borda: suavizar';
+    run([{ op: 'setEdgeEdit', clipId: c.id, index, edit }], label);
+  };
+  /** Quantos px da tela vale 1 px do plano (perto do meio da máscara). */
+  const screenPerPlane = (() => {
+    const a = toScreen(pw / 2, ph / 2);
+    const b = toScreen(pw / 2 + 10, ph / 2);
+    return a && b ? Math.hypot(b.x - a.x, b.y - a.y) / 10 : k;
+  })();
+
   // ---------- desenhar ----------
   const [drawn, setDrawn] = useState<{ u: number; v: number; smooth: boolean }[]>([]);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
@@ -364,6 +456,20 @@ export function MaskOverlay(props: Props) {
     }
   }
   const drawnScreen = drawn.map((q) => toScreen(q.u, q.v));
+  // Seguir a borda pronto: a confiança de cada ponto neste quadro (vermelho: perdendo precisão; amarelo: atenção).
+  const edgeJob = sel >= 0 ? edgeTracking.forMask(c.id, sel) : undefined;
+  const edgeFrame = (() => {
+    const tr = edgeJob?.state === 'done' ? edgeJob.track : undefined;
+    if (!tr || tr.count !== shownPoints.length) return null;
+    let best = -1;
+    for (let f = 0; f < tr.frames.length; f++) if (best < 0 || Math.abs(tr.frames[f].t - localT) < Math.abs(tr.frames[best].t - localT)) best = f;
+    return best >= 0 && Math.abs(tr.frames[best].t - localT) < 0.6 / Math.max(1, p.settings.fps) ? { conf: tr.conf[best], active: tr.active } : null;
+  })();
+  const confClass = (j: number) => {
+    if (!edgeFrame || !edgeFrame.active[j]) return '';
+    const v = edgeFrame.conf[j] ?? 1;
+    return v < EDGE_LOW ? 'edge-low' : v < 0.7 ? 'edge-mid' : 'edge-ok';
+  };
 
   return (
     <>
@@ -438,7 +544,7 @@ export function MaskOverlay(props: Props) {
             q ? (
               <circle
                 key={j}
-                className={`mask-point ${selItem?.points?.[j]?.smooth ? 'smooth' : ''} ${picked.includes(j) && picked.length > 1 ? 'picked' : ''}`}
+                className={`mask-point ${selItem?.points?.[j]?.smooth ? 'smooth' : ''} ${picked.includes(j) && picked.length > 1 ? 'picked' : ''} ${confClass(j)}`}
                 cx={q.x}
                 cy={q.y}
                 r={selItem?.points?.[j]?.smooth ? 6 : 5}
@@ -460,6 +566,26 @@ export function MaskOverlay(props: Props) {
               </circle>
             ) : null,
           )}
+        {editing && !drawing && sel >= 0 && selItem?.shape === 'path' && (selItem.edits?.length ?? 0) > 0 && g && (
+          <EditMarks g={g} edits={selItem.edits!} localT={localT} focus={focusEdit} pw={pw} ph={ph} toScreen={toScreen} />
+        )}
+        {brush && (
+          <rect
+            className="mask-brush-catcher"
+            x={0}
+            y={0}
+            width={props.width}
+            height={props.height}
+            onPointerDown={brushDown}
+            onPointerMove={brushMove}
+            onPointerUp={brushUp}
+            onPointerLeave={() => setCursor(null)}
+            data-testid="mask-brush"
+          />
+        )}
+        {brush && cursor && (
+          <circle className={`mask-brush-cursor ${brush.mode}`} cx={cursor.x} cy={cursor.y} r={Math.max(3, brush.size * screenPerPlane)} pointerEvents="none" data-testid="mask-brush-cursor" />
+        )}
         {drawing && (
           <g className="mask-drawn">
             {drawnScreen.length > 0 && (
@@ -482,6 +608,60 @@ export function MaskOverlay(props: Props) {
         </div>
       )}
     </>
+  );
+}
+
+/** Os trechos da borda com ajuste local, por cima do contorno: o escolhido no painel mais forte. */
+function EditMarks(props: {
+  g: NonNullable<ReturnType<typeof maskAt>>;
+  edits: EdgeEdit[];
+  localT: number;
+  focus: string | null;
+  pw: number;
+  ph: number;
+  toScreen: (u: number, v: number) => { x: number; y: number } | null;
+}) {
+  const { g, edits, localT, focus, pw, ph, toScreen } = props;
+  const cp = contourPlaces(g, pw, ph);
+  const m = cp.poly.length / 2;
+  const L = cp.cum[m];
+  if (!(L > 0)) return null;
+  return (
+    <g className="mask-edge-edits" pointerEvents="none">
+      {edits.map((e) => {
+        const now = edgeEditWeight(e, localT);
+        if (now <= 0 && e.id !== focus) return null;
+        // O comprimento do meio do ajuste e os vértices onde ele tem força.
+        const center = (() => {
+          let best = 0;
+          let bd = Infinity;
+          for (let k = 0; k < m; k++) {
+            const d = Math.abs(cp.where[k] - e.at);
+            if (d < bd) {
+              bd = d;
+              best = k;
+            }
+          }
+          return cp.cum[best];
+        })();
+        let d = '';
+        for (let k = 0; k <= m; k++) {
+          const kk = k % m;
+          let dist = Math.abs(cp.cum[kk] - center);
+          dist = Math.min(dist, L - dist);
+          const w = edgeFalloff(dist, e.span, e.blend);
+          const q = w > 0.05 ? toScreen(cp.poly[kk * 2], cp.poly[kk * 2 + 1]) : null;
+          if (!q) {
+            if (d && !d.endsWith(' ')) d += ' ';
+            continue;
+          }
+          d += `${d && !d.endsWith(' ') ? 'L' : 'M'}${q.x.toFixed(1)},${q.y.toFixed(1)}`;
+        }
+        if (!d.trim()) return null;
+        const kind = e.push > 0 ? 'hide' : e.push < 0 ? 'show' : 'soft';
+        return <path key={e.id} className={`mask-edge-edit ${kind} ${e.id === focus ? 'focus' : ''} ${now <= 0 ? 'off' : ''}`} d={d.trim()} data-testid={`mask-edge-edit-${e.id}`} />;
+      })}
+    </g>
   );
 }
 
