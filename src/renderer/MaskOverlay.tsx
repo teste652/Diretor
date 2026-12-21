@@ -301,7 +301,9 @@ export function MaskOverlay(props: Props) {
     const when =
       brush.when === 'all'
         ? {}
-        : brush.when === 'frame'
+        : brush.when === 'range' && brush.from !== undefined && brush.to !== undefined
+          ? { from: r1(Math.max(0, Math.min(brush.from, brush.to) - c.start)), to: r1(Math.min(c.duration, Math.max(brush.from, brush.to) - c.start)) }
+          : brush.when === 'frame' || brush.when === 'range'
           ? { from: r1(localT), to: r1(localT) }
           : { from: r1(Math.max(0, localT - 0.25)), to: r1(Math.min(c.duration, localT + 0.25)), fade: 0.12 };
     return {

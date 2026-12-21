@@ -629,6 +629,10 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .transport { flex-wrap: wrap; row-gap: 4px; }
 .transport > .btn { flex: none; }
 .transport .frame-no { white-space: nowrap; margin: 0; }
+/* O tempo e o quadro da agulha: parecem texto, clique vira campo para digitar onde ir. */
+.playhead-field { all: unset; cursor: text; border-radius: 4px; padding: 0 2px; font: inherit; color: inherit; }
+.playhead-field:hover, .playhead-field:focus-visible { background: rgba(255, 255, 255, 0.08); outline: 1px solid var(--line, #3a4048); }
+.playhead-input { display: inline-block; width: auto; padding: 0 4px; height: 20px; font: inherit; font-variant-numeric: tabular-nums; }
 /* Velocidade do clipe (painel): o número e os atalhos 0,25× a 4×. */
 .speed-row .input { width: 76px; }
 .speed-row .speed-unit { margin: 0; }

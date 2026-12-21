@@ -411,8 +411,7 @@ async function sheet(p: Project, frames: EdgeCheckFrameOut[], crop: { x: number;
     c.restore();
     c.fillStyle = '#e8edf3';
     const what = [f.gaps ? `vão ${f.gaps} px` : '', f.over ? `letra no cabelo ${f.over} px` : '', f.jump ? `salto ${f.shift} px` : ''].filter(Boolean).join(' · ');
-    c.fillText(`${fmt(f.t)}  ${what}`, x + 2, y + 13);
+    c.fillText(`${fmt(f.t)} · quadro ${Math.round(f.t * p.settings.fps)}  ${what}`, x + 2, y + 13);
   }
-  void p;
   return out.toDataURL('image/png').slice('data:image/png;base64,'.length);
 }

@@ -13,12 +13,11 @@ import { type EdgeEdit, EDGE_PUSH_MAX, EDGE_SOFT_MAX, edgeEditWeight } from '../
 import type { Clip } from '../core/model';
 import { EDGE_BAND, edgeTracking, useEdgeTracking } from './edgeTracking';
 import { type EdgeCheckFrameOut, type EdgeCheckJob, edgeChecks, frameBad, frameWarn, offsetOps, startEdgeCheck, TRY_OFFSETS, useEdgeChecks } from './edgeCheckJob';
-import { type MaskBrush, maskBrush, maskEdit, playback, session, useEdgeFocus, useMaskBrush, useMaskPicked } from './store';
+import { fmtTime, frameAt, parseTimeOrFrame, type MaskBrush, maskBrush, maskEdit, playback, session, useEdgeFocus, useMaskBrush, useMaskPicked } from './store';
 import { clock } from './TrackingPanel';
 import { NumberField, run, showToast } from './ui';
 
 const H4 = { margin: '12px 0 6px', fontSize: 12, color: 'var(--muted)' } as const;
-const secs = (v: number) => `${String(Math.round(v * 100) / 100).replace('.', ',')} s`;
 
 /** Uma faixa com um quadradinho por quadro (a cor diz como ficou); clicar leva a agulha até ele. */
 export function FrameStrip({ cells, now, onPick, testId }: { cells: { t: number; cls: string; title?: string }[]; now: number; onPick: (t: number) => void; testId?: string }) {
@@ -55,7 +54,46 @@ const BRUSH_TIP: Record<MaskBrush['mode'], string> = {
   show: 'Empurra a borda para dentro: a máscara encolhe ali e a letra chega mais perto do cabelo (fecha o vão com o fundo aparecendo).',
   soft: 'Só deixa a borda mais macia ali (1 a 2 px tiram o serrilhado sem halo).',
 };
-const WHEN_LABEL: Record<MaskBrush['when'], string> = { frame: 'Só este quadro', near: 'Perto daqui (±0,25 s)', all: 'O clipe todo' };
+const WHEN_LABEL: Record<MaskBrush['when'], string> = { frame: 'Só este quadro', near: 'Perto daqui (±0,25 s)', range: 'De… até… (digitar)', all: 'O clipe todo' };
+
+/**
+ * Um tempo da linha do tempo para digitar: aceita "8,47", "0:08.47" ou o quadro ("q508"). Enter ou sair do campo
+ * grava (no quadro mais perto); Esc desiste. Mostra o tempo e o quadro.
+ */
+function TimeInput({ value, fps, min, max, onCommit, testId }: { value: number; fps: number; min: number; max: number; onCommit: (t: number) => void; testId: string }) {
+  const shown = `${fmtTime(value, fps).replace('.', ',')}`;
+  const [text, setText] = useState<string | null>(null);
+  const commit = () => {
+    if (text === null) return;
+    const t = parseTimeOrFrame(text, fps);
+    setText(null);
+    if (t === null) return showToast('Não entendi: digite o tempo (8,47 ou 0:08.47) ou o quadro (q508).', true);
+    onCommit(Math.min(max, Math.max(min, Math.round(t * fps) / fps)));
+  };
+  return (
+    <span className="row" style={{ gap: 4, alignItems: 'center' }}>
+      <input
+        className="input"
+        style={{ width: 82 }}
+        value={text ?? shown}
+        title="O tempo (8,47 ou 0:08.47) ou o quadro (q508). Enter grava."
+        onFocus={(e) => {
+          setText(shown);
+          e.target.select();
+        }}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+          if (e.key === 'Escape') setText(null);
+        }}
+        data-testid={testId}
+      />
+      <span className="hint" style={{ margin: 0 }}>q{frameAt(value, fps)}</span>
+    </span>
+  );
+}
 
 /** O pincel da borda e a lista de ajustes da máscara por pontos `index`. */
 export function EdgeBrushBox({ clip: c, index, time }: { clip: Clip; index: number; time: number }) {
@@ -67,11 +105,16 @@ export function EdgeBrushBox({ clip: c, index, time }: { clip: Clip; index: numb
   const last = (window as { __diretorBrush?: Omit<MaskBrush, 'clipId' | 'index'> }).__diretorBrush;
   const set = (patch: Partial<MaskBrush>) => {
     const next = { clipId: c.id, index, mode: 'hide', size: 10, strength: 2, when: 'near', ...last, ...(on ?? {}), ...patch } as MaskBrush;
+    if (next.when === 'range' && (next.from === undefined || next.to === undefined)) {
+      next.from = time;
+      next.to = Math.min(c.start + c.duration, time + 0.5);
+    }
     (window as { __diretorBrush?: unknown }).__diretorBrush = { mode: next.mode, size: next.size, strength: next.strength, when: next.when };
     maskEdit.set(c.id, index);
     maskBrush.set(next);
   };
   const local = time - c.start;
+  const fps = session.view.settings.fps;
   const edits = it.edits ?? [];
   const change = (e: EdgeEdit, patch: Partial<EdgeEdit> | Record<string, null>, label: string) => run([{ op: 'setEdgeEdit', clipId: c.id, index, edit: { id: e.id, ...patch } as Partial<EdgeEdit> }], label);
   return (
@@ -110,14 +153,35 @@ export function EdgeBrushBox({ clip: c, index, time }: { clip: Clip; index: numb
           </div>
           <div className="field">
             <label title="Quanto tempo o ajuste vale, em volta da agulha">Vale</label>
-            <select className="input" value={on.when} onChange={(e) => set({ when: e.target.value as MaskBrush['when'] })} data-testid="edge-brush-when">
-              {(['frame', 'near', 'all'] as const).map((w) => (
+            <select
+              className="input"
+              value={on.when}
+              onChange={(e) => {
+                const when = e.target.value as MaskBrush['when'];
+                // De… até…: começa da agulha até meio segundo depois (dentro do clipe), para digitar por cima.
+                set(when === 'range' && (on.from === undefined || on.to === undefined) ? { when, from: time, to: Math.min(c.start + c.duration, time + 0.5) } : { when });
+              }}
+              data-testid="edge-brush-when"
+            >
+              {(['frame', 'near', 'range', 'all'] as const).map((w) => (
                 <option key={w} value={w}>
                   {WHEN_LABEL[w]}
                 </option>
               ))}
             </select>
           </div>
+          {on.when === 'range' && on.from !== undefined && on.to !== undefined && (
+            <>
+              <div className="prop-row">
+                <label title="Começo do trecho (s da linha do tempo, ou o quadro com q)">De</label>
+                <TimeInput value={on.from} fps={fps} min={c.start} max={c.start + c.duration} onCommit={(v) => set({ from: v, to: Math.max(v, on.to!) })} testId="edge-brush-from" />
+              </div>
+              <div className="prop-row">
+                <label title="Fim do trecho (s da linha do tempo, ou o quadro com q)">Até</label>
+                <TimeInput value={on.to} fps={fps} min={c.start} max={c.start + c.duration} onCommit={(v) => set({ to: v, from: Math.min(v, on.from!) })} testId="edge-brush-to" />
+              </div>
+            </>
+          )}
           <p className="hint" data-testid="edge-brush-hint">
             Passe o pincel em cima da borda, na prévia. Cada traço vira um ajuste na lista.
           </p>
@@ -129,7 +193,9 @@ export function EdgeBrushBox({ clip: c, index, time }: { clip: Clip; index: numb
             const w = edgeEditWeight(e, local);
             const kind = e.push > 0 ? `esconde ${secsPx(e.push)}` : e.push < 0 ? `mostra ${secsPx(-e.push)}` : '';
             const soft = e.soft ? `suaviza ${secsPx(e.soft)}` : '';
-            const span = e.from === undefined ? 'clipe todo' : e.from === e.to ? `só ${secs(e.from)}` : `${secs(e.from)} a ${secs(e.to!)}`;
+            // Em tempo da linha do tempo (o mesmo da agulha), não do clipe.
+            const tl = (v: number) => fmtTime(c.start + v, fps).replace('.', ',');
+            const span = e.from === undefined ? 'clipe todo' : e.from === e.to ? `só ${tl(e.from)}` : `${tl(e.from)} a ${tl(e.to!)}`;
             return (
               <div key={e.id} className={`edge-row ${focus === e.id ? 'focus' : ''}`} data-testid={`edge-edit-${i}`}>
                 <button
@@ -159,6 +225,28 @@ export function EdgeBrushBox({ clip: c, index, time }: { clip: Clip; index: numb
                     <div className="prop-row">
                       <label title="Meia largura do trecho com força cheia (px)">Largura (px)</label>
                       <NumberField value={e.span} min={0} max={4000} step={1} onCommit={(v) => change(e, { span: v }, 'Ajuste da borda')} testId="edge-edit-span" />
+                    </div>
+                    <div className="prop-row">
+                      <label title="Começo (s da linha do tempo, ou o quadro com q)">De</label>
+                      <TimeInput
+                        value={c.start + (e.from ?? 0)}
+                        fps={fps}
+                        min={c.start}
+                        max={c.start + c.duration}
+                        onCommit={(v) => change(e, { from: v - c.start, to: Math.max(v - c.start, e.to ?? c.duration) }, 'Ajuste da borda: começo')}
+                        testId="edge-edit-from"
+                      />
+                    </div>
+                    <div className="prop-row">
+                      <label title="Fim (s da linha do tempo, ou o quadro com q)">Até</label>
+                      <TimeInput
+                        value={c.start + (e.to ?? c.duration)}
+                        fps={fps}
+                        min={c.start}
+                        max={c.start + c.duration}
+                        onCommit={(v) => change(e, { from: Math.min(e.from ?? 0, v - c.start), to: v - c.start }, 'Ajuste da borda: fim')}
+                        testId="edge-edit-to"
+                      />
                     </div>
                     <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
                       <button
@@ -474,8 +562,8 @@ export function EdgeCheckBox({ layer, time }: { layer: Clip; time: number }) {
   );
 }
 
-export function describe(f: EdgeCheckFrameOut): string {
-  const parts = [clock(f.t)];
+export function describe(f: EdgeCheckFrameOut, fps = session.view.settings.fps): string {
+  const parts = [`${fmtTime(f.t, fps).replace('.', ',')} (quadro ${frameAt(f.t, fps)})`];
   if (f.noEdge) parts.push('a letra não encosta na pessoa');
   if (f.gaps) parts.push(`vão de ${f.gaps} px`);
   if (f.over) parts.push(`letra sobre a pessoa: ${f.over} px`);

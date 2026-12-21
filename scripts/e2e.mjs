@@ -6613,6 +6613,22 @@ check(
   ecStart && ecDone && ec1.bad + ec1.warn >= 60 && ec1.overlay && /vão/.test(ec1.flag),
   JSON.stringify(ec1),
 );
+// A agulha pelo número: clique no "quadro N" e no tempo, digite e Enter (vai ao quadro mais perto); a lista dos
+// problemas diz o quadro junto do tempo (o tempo da prévia arredonda os centésimos, como a IA lê).
+await page.click('[data-testid=frame-no]').catch(() => undefined);
+await page.fill('[data-testid=frame-no-input]', '315').catch(() => undefined);
+await page.press('[data-testid=frame-no-input]', 'Enter').catch(() => undefined);
+const byFrame = await ev(() => Math.round(window.__diretor.playback.get().time * window.__diretor.session.view.settings.fps));
+await page.click('[data-testid=timecode-now]').catch(() => undefined);
+await page.fill('[data-testid=timecode-now-input]', '0:11,23').catch(() => undefined);
+await page.press('[data-testid=timecode-now-input]', 'Enter').catch(() => undefined);
+const byTime = await ev(() => ({ t: window.__diretor.playback.get().time, tc: document.querySelector('[data-testid=timecode]')?.textContent ?? '', frame: document.querySelector('[data-testid=frame-no]')?.textContent ?? '' }));
+check(
+  'Agulha: digitar o quadro (315) ou o tempo (0:11,23) leva ao quadro mais perto; o Conferir diz o quadro de cada problema',
+  byFrame === 315 && Math.abs(byTime.t - 337 / 30) < 1e-6 && /^0:11\.23/.test(byTime.tc) && byTime.frame === '337' && ec1.titles.every((x) => /quadro \d+/.test(x)),
+  JSON.stringify({ byFrame, byTime, title: ec1.titles[0] }),
+);
+await ev(() => window.__diretor.playback.seek(11.2));
 // Ajustar contorno sozinho: com a forma 4 px maior (vão), o melhor dos contornos testados é o que mais aproxima (−1,5
 // px do vídeo final); ele entra num passo do desfazer e a conferência roda de novo sozinha com ele.
 await page.click('[data-testid=edge-check-tune]').catch(() => undefined);
@@ -6734,6 +6750,29 @@ check(
   'Pincel da borda: o traço em cima do alto do quadrado vira um ajuste só daquele pedaço (aparece na lista e na prévia)',
   brLive && br.edits?.length === 1 && br.ids.length === 1 && br.edits[0].push > 0 && br.edits[0].from === undefined && br.edits[0].span > 5 && br.edits[0].span < 60 && br.label === 'Pincel da borda: esconder mais' && br.mark === 1 && br.rows === 1,
   JSON.stringify(br),
+);
+// De… até… digitados (tempo ou quadro), sem mexer a agulha: no ajuste aberto e no pincel.
+const typeIn = async (id, v) => {
+  await page.fill(`[data-testid=${id}]`, v).catch(() => undefined);
+  await page.press(`[data-testid=${id}]`, 'Enter').catch(() => undefined);
+};
+await typeIn('edge-edit-from', 'q310');
+await typeIn('edge-edit-to', '10,8');
+const typedEdit = await ev(() => ({ e: window.__diretor.session.view.clips.find((x) => x.id === 'bd1').mask.edits?.[0], t: window.__diretor.playback.get().time }));
+await page.click('[data-testid=edge-edit-remove-0]').catch(() => undefined);
+await page.selectOption('[data-testid=edge-brush-when]', 'range').catch(() => undefined);
+await typeIn('edge-brush-from', 'q306');
+await typeIn('edge-brush-to', '0:10,6');
+await page.mouse.move(...at(left + 22, topY));
+await page.mouse.down();
+for (let i = 1; i <= 8; i++) await page.mouse.move(...at(left + 22 + i * 5, topY), { steps: 2 });
+await page.mouse.up();
+await settled();
+const typedBrush = await ev(() => ({ e: window.__diretor.session.view.clips.find((x) => x.id === 'bd1').mask.edits?.[0], t: window.__diretor.playback.get().time }));
+check(
+  'Pincel da borda: De/Até digitados (quadro q310 ou tempo 10,8) no ajuste e no "Vale: De… até…" do pincel, sem mexer a agulha',
+  Math.abs((typedEdit.e?.from ?? -1) - 1 / 3) < 0.002 && Math.abs((typedEdit.e?.to ?? -1) - 0.8) < 0.002 && Math.abs((typedBrush.e?.from ?? -1) - 0.2) < 0.002 && Math.abs((typedBrush.e?.to ?? -1) - 0.6) < 0.002 && Math.abs(typedBrush.t - 11.2) < 0.02,
+  JSON.stringify({ typedEdit, typedBrush }),
 );
 await page.click('[data-testid=edge-edit-remove-0]').catch(() => undefined);
 await page.click('[data-testid=edge-brush-hide]').catch(() => undefined);

@@ -209,14 +209,43 @@ session.subscribe(() => {
 export function fmtTime(t: number, fps?: number): string {
   // Com fps, tudo sai do tempo alinhado ao quadro (senão 1,0 s apareceria como 0:00.99).
   const s = fps ? Math.round(Math.max(0, t) * fps) / fps : Math.max(0, t);
-  const whole = Math.floor(s + 1e-6);
+  if (!fps) {
+    const whole = Math.floor(s + 1e-6);
+    return `${Math.floor(whole / 60)}:${(whole % 60).toString().padStart(2, '0')}`;
+  }
+  // Centésimos ARREDONDADOS (não cortados): o quadro 508 a 60 fps (8,4667 s) aparece 8,47, o tempo que a pessoa (e a
+  // IA) digitam e leem para esse quadro. A 60 fps cada quadro continua com um tempo diferente.
+  const all = Math.round(s * 100);
+  const whole = Math.floor(all / 100);
   const m = Math.floor(whole / 60);
   const sec = whole % 60;
-  const base = `${m}:${sec.toString().padStart(2, '0')}`;
-  if (!fps) return base;
-  const cs = Math.min(99, Math.floor((s - whole) * 100 + 1e-6));
-  return `${base}.${Math.max(0, cs).toString().padStart(2, '0')}`;
+  return `${m}:${sec.toString().padStart(2, '0')}.${(all % 100).toString().padStart(2, '0')}`;
 }
+
+/**
+ * Lê um tempo digitado na agulha: "8,47", "8.47", "0:08.47", "1:02,5" (s ou m:s). null: não é um tempo. Quem usa leva
+ * ao quadro mais perto.
+ */
+export function parseClock(text: string): number | null {
+  const v = text.trim().replace(/\s+/g, '').replace(/s$/i, '').replace(',', '.');
+  const m = /^(?:(\d+):)?(\d+(?:\.\d*)?|\.\d+)$/.exec(v);
+  if (!m) return null;
+  const t = (m[1] ? Number(m[1]) * 60 : 0) + Number(m[2]);
+  return Number.isFinite(t) ? t : null;
+}
+
+/** Lê um tempo ("8,47", "0:08.47") ou um quadro ("q508", "quadro 508") digitado; devolve em s. null: não entendi. */
+export function parseTimeOrFrame(text: string, fps: number): number | null {
+  const q = /^\s*(?:q|quadro)\s*(\d+)\s*$/i.exec(text);
+  if (q) return Number(q[1]) / fps;
+  return parseClock(text);
+}
+
+/** O tempo do quadro mais perto de `t`, dentro do vídeo (o último quadro começa 1 quadro antes do fim). */
+export const nearestFrameTime = (t: number, fps: number, total: number): number => {
+  const last = Math.max(0, Math.ceil(total * fps - 1e-6) - 1);
+  return Math.min(last, Math.max(0, Math.round(t * fps))) / fps;
+};
 
 /** Número do quadro (a partir de 0) no tempo `t`. */
 export const frameAt = (t: number, fps: number) => Math.round(Math.max(0, t) * fps);
@@ -313,7 +342,8 @@ export function useMaskDraw(): MaskDrawing | null {
  * mais da letra), show (para dentro: mostra mais) ou soft (só suaviza); `size` (px do plano) a largura do pincel,
  * `strength` os px que a borda anda (ou de borda suave) e `when` quanto tempo o ajuste vale em volta da agulha.
  */
-export type MaskBrush = { clipId: string; index: number; mode: 'hide' | 'show' | 'soft'; size: number; strength: number; when: 'frame' | 'near' | 'all' };
+/** `when: 'range'`: o ajuste vale de `from` a `to` (s da linha do tempo), digitados no painel (sem mover a agulha). */
+export type MaskBrush = { clipId: string; index: number; mode: 'hide' | 'show' | 'soft'; size: number; strength: number; when: 'frame' | 'near' | 'all' | 'range'; from?: number; to?: number };
 let maskBrushState: MaskBrush | null = null;
 /** Os ajustes da borda que o painel destaca na prévia (o escolhido na lista). */
 let edgeEditFocus: string | null = null;

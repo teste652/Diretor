@@ -25,7 +25,7 @@ import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
 import { proxies, useProxies } from './proxies';
 import { type CacheRange, renderCache } from './renderCache';
-import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompare, useMaskDraw, useMaskEdit, useMaskIndex, usePeek, usePlayback, useSession } from './store';
+import { fmtTime, frameAt, nearestFrameTime, parseClock, playback, session, setCompare, shownProject, useCompare, useMaskDraw, useMaskEdit, useMaskIndex, usePeek, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { frameReadyAt, mediaUrl, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
@@ -1066,7 +1066,14 @@ export function Preview() {
       <div className="transport transport-centered" hidden={!!source || fullscreen}>
         <div className="transport-left">
           <span className="time" data-testid="timecode">
-            {fmtTime(pb.time, fps)} / {fmtTime(total, fps)}
+            <PlayheadField
+              text={fmtTime(pb.time, fps)}
+              title="Clique e digite um tempo (ex.: 8,47 ou 0:08.47): a agulha vai ao quadro mais perto"
+              parse={(v) => parseClock(v)}
+              onGo={(t) => playback.seek(nearestFrameTime(t, fps, total))}
+              testId="timecode-now"
+            />{' '}
+            / {fmtTime(total, fps)}
           </span>
           {pb.playing && pb.rate !== 1 && (
             <span
@@ -1077,8 +1084,15 @@ export function Preview() {
               {shuttleLabel(pb.rate)}
             </span>
           )}
-          <span className="hint frame-no" title="Número do quadro (a partir de 0), útil para pedir “do quadro 15 ao 45”">
-            quadro {frameAt(pb.time, fps)}
+          <span className="hint frame-no" title="Número do quadro (a partir de 0), útil para pedir “do quadro 15 ao 45”. Clique e digite um quadro para ir até ele.">
+            quadro{' '}
+            <PlayheadField
+              text={String(frameAt(pb.time, fps))}
+              title="Clique e digite o número do quadro"
+              parse={(v) => (/^\d+$/.test(v.trim()) ? Number(v.trim()) / fps : null)}
+              onGo={(t) => playback.seek(nearestFrameTime(t, fps, total))}
+              testId="frame-no"
+            />
           </span>
         </div>
         {/* Os botões de tocar ficam no meio, como num player: início, −10 s, tocar/pausar, +10 s, fim. */}
@@ -1118,6 +1132,44 @@ export function Preview() {
 }
 
 /** Salvar o quadro da agulha como imagem (PNG ou JPG), na qualidade da exportação: a capa do vídeo. */
+/**
+ * O tempo (ou o quadro) da agulha que vira um campo ao clicar: Enter leva a agulha ao que foi digitado (o quadro mais
+ * perto), Esc ou sair do campo desiste.
+ */
+function PlayheadField({ text, title, parse, onGo, testId }: { text: string; title: string; parse: (v: string) => number | null; onGo: (t: number) => void; testId: string }) {
+  const [edit, setEdit] = useState<string | null>(null);
+  if (edit === null)
+    return (
+      <button type="button" className="playhead-field" title={title} onClick={() => setEdit(text)} data-testid={testId}>
+        {text}
+      </button>
+    );
+  return (
+    <input
+      className="input playhead-input"
+      autoFocus
+      value={edit}
+      size={Math.max(3, edit.length + 1)}
+      onChange={(e) => setEdit(e.target.value)}
+      onFocus={(e) => e.target.select()}
+      onBlur={() => setEdit(null)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') setEdit(null);
+        if (e.key !== 'Enter') return;
+        const t = parse(edit);
+        if (t === null) {
+          showToast('Não entendi esse tempo: use 8,47 ou 0:08.47 (ou o número do quadro).', true);
+          return;
+        }
+        onGo(t);
+        setEdit(null);
+      }}
+      data-testid={`${testId}-input`}
+    />
+  );
+}
+
 function SaveFrameButton({ disabled }: { disabled: boolean }) {
   const [busy, setBusy] = useState(false);
   return (

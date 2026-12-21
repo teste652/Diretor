@@ -107,6 +107,7 @@ export async function checkBehindPersonForChat(
   // Cada quadro com problema: "tempo:vão px/invasão px[:salto px]" e a maior mancha em % do quadro do projeto.
   const W = session.view.settings.width;
   const H = session.view.settings.height;
+  const fps = session.view.settings.fps;
   const issues = [...bad, ...warn]
     .sort((a, b) => a.t - b.t)
     .slice(0, 80)
@@ -114,6 +115,8 @@ export async function checkBehindPersonForChat(
       const b = f.blobs[0];
       return {
         t: r2(f.t),
+        // O número do quadro (a partir de 0, como o "quadro N" da prévia): o t é arredondado em 2 casas.
+        frame: Math.round(f.t * fps),
         gap: f.gaps,
         over: f.over,
         ...(f.jump ? { jump: f.shift } : {}),
@@ -130,7 +133,7 @@ export async function checkBehindPersonForChat(
     warn: warn.length,
     noEdge: job.frames.filter((f) => f.noEdge).length,
     issues,
-    ...(job.sheetTimes?.length ? { sheetTimes: job.sheetTimes.map(r2), image: 'Os piores quadros (no tamanho do vídeo): ciano = vão (fundo aparecendo entre a letra e a pessoa), vermelho = letra por cima da pessoa.' } : {}),
+    ...(job.sheetTimes?.length ? { sheetTimes: job.sheetTimes.map(r2), sheetFrames: job.sheetTimes.map((t) => Math.round(t * fps)), image: 'Os piores quadros (no tamanho do vídeo): ciano = vão (fundo aparecendo entre a letra e a pessoa), vermelho = letra por cima da pessoa.' } : {}),
     ...(job.png ? { png: job.png } : {}),
     ...(job.tries && job.best
       ? {
