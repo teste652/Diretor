@@ -111,6 +111,8 @@ export function EdgeBrushBox({ clip: c, index, time }: { clip: Clip; index: numb
     }
     (window as { __diretorBrush?: unknown }).__diretorBrush = { mode: next.mode, size: next.size, strength: next.strength, when: next.when };
     maskEdit.set(c.id, index);
+    // O pincel pinta a borda no quadro da agulha: fora do clipe, leva a agulha para dentro dele.
+    if (!on && (time < c.start || time >= c.start + c.duration)) playback.seek(c.start + Math.min(c.duration / 2, 0.5));
     maskBrush.set(next);
   };
   const local = time - c.start;
@@ -182,9 +184,14 @@ export function EdgeBrushBox({ clip: c, index, time }: { clip: Clip; index: numb
               </div>
             </>
           )}
-          <p className="hint" data-testid="edge-brush-hint">
-            Passe o pincel em cima da borda, na prévia. Cada traço vira um ajuste na lista.
-          </p>
+          <div className="row" style={{ alignItems: 'center', gap: 8 }}>
+            <p className="hint" style={{ margin: 0, flex: 1 }} data-testid="edge-brush-hint" title="Com o pincel ligado, o mouse vira um círculo do tamanho do pincel na prévia e nenhuma camada se move. Passe em cima da linha tracejada da máscara: cada traço vira um ajuste na lista.">
+              Pincel ligado: passe o círculo em cima da linha tracejada, na prévia.
+            </p>
+            <button className="btn small" onClick={() => maskBrush.set(null)} title="Desliga o pincel (Esc)" data-testid="edge-brush-off">
+              Desligar (Esc)
+            </button>
+          </div>
         </>
       )}
       {edits.length > 0 && (

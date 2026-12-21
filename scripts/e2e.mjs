@@ -6774,8 +6774,29 @@ check(
   Math.abs((typedEdit.e?.from ?? -1) - 1 / 3) < 0.002 && Math.abs((typedEdit.e?.to ?? -1) - 0.8) < 0.002 && Math.abs((typedBrush.e?.from ?? -1) - 0.2) < 0.002 && Math.abs((typedBrush.e?.to ?? -1) - 0.6) < 0.002 && Math.abs(typedBrush.t - 11.2) < 0.02,
   JSON.stringify({ typedEdit, typedBrush }),
 );
+// Pincel ligado é um modo: aviso em cima da prévia, clicar longe da borda (em cima da letra) não escolhe nem arrasta
+// nada (avisa que ficou longe) e Esc desliga.
+const txtX0 = await ev(() => window.__diretor.session.view.clips.find((x) => x.id === 'bd-txt').props.x?.value ?? 0);
+const banner = await ev(() => document.querySelector('[data-testid=brush-banner]')?.textContent ?? '');
+await page.mouse.move(...at(480, 180));
+await page.mouse.down();
+await page.mouse.move(...at(500, 190), { steps: 4 });
+await page.mouse.up();
+await settled();
+const farClick = await ev(() => ({
+  sel: window.__diretor.session.selection.clipIds,
+  x: window.__diretor.session.view.clips.find((x) => x.id === 'bd-txt').props.x?.value ?? 0,
+  edits: window.__diretor.session.view.clips.find((x) => x.id === 'bd1').mask.edits?.length ?? 0,
+  toast: document.querySelector('.toast')?.textContent ?? '',
+}));
+await page.keyboard.press('Escape');
+const afterEsc = await ev(() => ({ banner: !!document.querySelector('[data-testid=brush-banner]'), catcher: !!document.querySelector('[data-testid=mask-brush]'), sel: window.__diretor.session.selection.clipIds }));
+check(
+  'Pincel ligado é um modo: aviso na prévia, clicar em cima da letra não escolhe nem arrasta (avisa "longe da borda") e Esc desliga',
+  /Pincel da borda ligado/.test(banner) && farClick.sel.join() === 'bd1' && farClick.x === txtX0 && farClick.edits === 1 && /longe da borda/.test(farClick.toast) && !afterEsc.banner && !afterEsc.catcher && afterEsc.sel.join() === 'bd1',
+  JSON.stringify({ banner, farClick, afterEsc }),
+);
 await page.click('[data-testid=edge-edit-remove-0]').catch(() => undefined);
-await page.click('[data-testid=edge-brush-hide]').catch(() => undefined);
 const brGone = await ev(() => ({ edits: window.__diretor.session.view.clips.find((x) => x.id === 'bd1').mask.edits?.length ?? 0, brush: !!document.querySelector('[data-testid=mask-brush]') }));
 check('Apagar o ajuste da borda e desligar o pincel', brGone.edits === 0 && !brGone.brush, JSON.stringify(brGone));
 await ev(() => {

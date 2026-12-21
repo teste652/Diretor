@@ -42,7 +42,7 @@ import type { PlaneMap } from '../core/maskView';
 import type { Op } from '../core/operations';
 import { keyframeAt, propDef, shapeMark, sortedKeyframes } from '../core/properties';
 import { maskBrush, maskDraw, maskEdit, useEdgeFocus, useMaskBrush } from './store';
-import { run } from './ui';
+import { run, showToast } from './ui';
 
 /** O que vale na imagem enquanto se arrasta (até soltar): números de propriedades e/ou as máscaras. */
 export type MaskLive = { clipId: string; values?: Record<string, number>; mask?: ClipMask; props?: Record<string, AnimProp> } | null;
@@ -282,7 +282,8 @@ export function MaskOverlay(props: Props) {
   // ---------- pincel da borda ----------
   const LIVE_ID = 'pincel-ao-vivo';
   const brushItem = items[index];
-  const brush = editing && !drawing && !locked && brushState && brushState.clipId === c.id && brushState.index === index && brushItem?.shape === 'path' ? brushState : null;
+  // O pincel vale mesmo com a faixa travada: ele não move o vídeo, só põe um ajuste na borda (escolhido no painel).
+  const brush = editing && !drawing && brushState && brushState.clipId === c.id && brushState.index === index && brushItem?.shape === 'path' ? brushState : null;
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const stroke = useRef<{ arcs: number[]; L: number } | null>(null);
   /** O ajuste que o traço de agora vira (null: o traço não passou perto da borda). */
@@ -349,10 +350,14 @@ export function MaskOverlay(props: Props) {
     if (brushSample(e)) brushLive();
   };
   const brushUp = () => {
+    const was = stroke.current;
     const ed = strokeEdit();
     stroke.current = null;
     pushLive(null);
-    if (!ed) return;
+    if (!ed) {
+      if (was) showToast('O traço ficou longe da borda: passe o pincel em cima da linha tracejada da máscara.', true);
+      return;
+    }
     const { id: _id, ...edit } = ed;
     const label = edit.push > 0 ? 'Pincel da borda: esconder mais' : edit.push < 0 ? 'Pincel da borda: mostrar mais' : 'Pincel da borda: suavizar';
     run([{ op: 'setEdgeEdit', clipId: c.id, index, edit }], label);
