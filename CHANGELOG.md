@@ -4,6 +4,9 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Arrastar a prévia com zoom pelo mouse.** Com zoom na prévia (roda ou pinça), dá para segurar e arrastar com o botão esquerdo para chegar no detalhe (o olho de alguém, por exemplo):
+  - **Na tela Editar:** clique e arraste no vazio ou no vídeo de fundo e a imagem anda junto. Só o que está de fato embaixo do mouse (texto, legenda, logo, vídeo por cima) é pego e movido; a seleção que você tinha não se perde. Um clique parado no vídeo de fundo ainda escolhe ele, como antes. O botão do meio continua arrastando em qualquer lugar.
+  - **Na tela cheia (F):** o botão esquerdo arrasta a imagem em qualquer lugar, e dois cliques aproximam ali ou voltam ao quadro inteiro.
 - **Borda da pessoa para o texto atrás dela.** Na máscara por pontos (e no recorte da pessoa do **Atrás da pessoa**), três ferramentas novas:
   - **Pincel da borda:** **Esconder mais**, **Mostrar mais** ou **Suavizar**, passando o pincel na prévia em cima da borda. Mexe só naquele pedaço (por exemplo, o cabelo acima do Y), sem mexer nos pontos nem no resto do contorno. Tamanho, força e quanto tempo vale (só este quadro, perto daqui ou o clipe todo). Cada traço vira um ajuste na lista, que dá para mudar (empurrar, suavizar, largura, começa/termina aqui) ou apagar, e aparece marcado na borda.
   - **Seguir a borda:** **Mais pontos na borda** põe pontos a cada ~12 px, e **Seguir a borda** faz a forma grudar na borda de verdade do vídeo, quadro a quadro, no arquivo original. Uma faixa mostra a confiança de cada quadro (vermelho = perdeu precisão, com **Próximo a conferir**) e os pontos ficam verdes, amarelos ou vermelhos na prévia. **Usar na máscara** grava (um passo do desfazer). Shift+clique em dois pontos segue só o trecho entre eles.
