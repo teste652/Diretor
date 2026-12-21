@@ -67,6 +67,8 @@ export interface EdgeOptions {
   to?: number;
   /** Até onde cada ponto anda (px do arquivo). */
   band?: number;
+  /** Borda borrada (px do arquivo): segue o meio do degradê entre a cor da pessoa e a do fundo. */
+  soft?: number;
   /** Só estes pontos andam (sem: todos). */
   points?: number[];
 }
@@ -122,7 +124,7 @@ export const edgeTracking = {
     const old = this.forMask(clipId, index);
     if (old?.state === 'running') this.cancel(old.id);
     job.finished = api
-      .edgeStart(id, { path: media.path, width: media.width, height: media.height, start, fps, guesses, active, band: opt.band ?? EDGE_BAND })
+      .edgeStart(id, { path: media.path, width: media.width, height: media.height, start, fps, guesses, active, band: opt.band ?? EDGE_BAND, ...(opt.soft ? { soft: opt.soft } : {}) })
       .then((res) => {
         if (job.state !== 'running') return job;
         if ('cancelled' in res) return finish(job, 'cancelled');

@@ -25,8 +25,9 @@ import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
 import { proxies, useProxies } from './proxies';
 import { type CacheRange, renderCache } from './renderCache';
-import { fmtTime, frameAt, playback, session, setCompare, shownProject, useCompare, useMaskDraw, useMaskEdit, useMaskIndex, usePeek, usePlayback, useSession } from './store';
+import { fmtTime, frameAt, maskBrush, maskEdit, nearestFrameTime, parseClock, playback, session, setCompare, shownProject, useCompare, useMaskBrush, useMaskDraw, useMaskEdit, useMaskIndex, usePeek, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
+import { isTextEntry } from './timelineLogic';
 import { frameReadyAt, mediaUrl, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
 import { ZOOM_STEP, ZoomControls, useFrameZoom } from './frameZoom';
@@ -694,6 +695,12 @@ export function Preview() {
   const onPointerDown = (e: React.PointerEvent) => {
     // No "Antes" só se olha: clicar não seleciona nem arrasta. O botão do meio é do zoom (arrasta a imagem).
     if (before || e.button === 1) return;
+    // Pincel da borda ligado: a prévia é só do pincel (nenhuma camada é escolhida nem arrastada). Se o clique chegou
+    // aqui, o pincel não está na tela (o vídeo dele não está na agulha): o aviso em cima da prévia diz o que fazer.
+    if (maskBrush.get()) {
+      e.preventDefault();
+      return;
+    }
     // Conta-gotas do brilho: o clique lê a cor do quadro (a prévia está sem a luz) e não seleciona nada.
     if (keyView.get().picking && e.button === 0) {
       const cv = canvasRef.current!;
@@ -738,7 +745,7 @@ export function Preview() {
   };
   /** Clique duplo num título ou legenda: edita o texto ali mesmo, na caixa da prévia. */
   const onDoubleClick = (e: React.MouseEvent) => {
-    if (before) return;
+    if (before || maskBrush.get()) return;
     const ctx = canvasRef.current!.getContext('2d')!;
     const { x, y } = toProject(e);
     const p = shownProject();
@@ -778,6 +785,19 @@ export function Preview() {
 
   // ---------- máscara na prévia (MaskOverlay.tsx) ----------
   const editingMask = useMaskEdit();
+  const brushOn = useMaskBrush();
+  // Esc desliga o pincel da borda (antes de qualquer outro atalho do Esc, como tirar a seleção).
+  useEffect(() => {
+    if (!brushOn) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !maskBrush.get() || isTextEntry(document.activeElement as HTMLInputElement | null)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      maskBrush.set(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [brushOn]);
   const maskIndex = useMaskIndex();
   const drawingMask = useMaskDraw();
   const [, setMaskTick] = useState(0);
@@ -941,6 +961,9 @@ export function Preview() {
       ? layerPlaneMap(canvasRef.current!.getContext('2d')!, withLiveEdit(shownProject()), maskClip, pb.time, (v: VideoClip) => (previewPool.current?.frame(v) ?? previewPool.current?.videoSize(v) ?? null) as never, imageGetter(shownProject()))
       : null;
   const editMask = !!maskMap && (editingMask === maskClip!.id || !!maskDrawing);
+  // Pincel da borda ligado: pronto quando o vídeo dele está escolhido, na agulha e com a máscara na tela.
+  const brushClip = brushOn ? findClip(shownProject(), brushOn.clipId) : undefined;
+  const brushReady = !!brushOn && editMask && maskClip?.id === brushOn.clipId;
   // As alças: camada plana parada, fora do "Antes", sem a máscara nem o texto em edição por cima e com a faixa destravada.
   const handles =
     !!box?.handles && !before && !pb.playing && !editMask && !textEdit && !s.view.tracks.find((tr) => tr.id === selected?.trackId)?.locked;
@@ -961,7 +984,7 @@ export function Preview() {
         {/* O tamanho em pixels do canvas é o do projeto vezes a escala da prévia: quem define é o draw(). */}
         <canvas
           ref={canvasRef}
-          className={picking ? 'picking' : undefined}
+          className={picking ? 'picking' : brushOn ? 'brushing' : undefined}
           style={{ width: css.w, height: css.h, transform: pz.transform }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -1013,6 +1036,38 @@ export function Preview() {
         )}
         {!pb.playing && !before && <EdgeCheckOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} />}
         {!pb.playing && !before && <ScenePickOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} width={css.sw} height={css.sh} />}
+        {brushOn && !before && (
+          <div className={`brush-banner ${brushReady ? '' : 'warn'}`} data-testid="brush-banner">
+            {brushReady ? (
+              <span>Pincel da borda ligado: passe em cima da linha tracejada. Nada se move.</span>
+            ) : !brushClip ? (
+              <span>O vídeo do pincel não está mais no projeto.</span>
+            ) : !isActiveAt(brushClip, pb.time) ? (
+              <span>Pincel ligado, mas o vídeo dele não está na agulha.</span>
+            ) : pb.playing ? (
+              <span>Pare o vídeo para usar o pincel.</span>
+            ) : (
+              <span>Pincel ligado: escolha o vídeo dele para pintar.</span>
+            )}
+            {brushClip && !brushReady && (
+              <button
+                className="btn small"
+                onClick={() => {
+                  playback.set({ playing: false });
+                  if (!isActiveAt(brushClip, playback.get().time)) playback.seek(brushClip.start + Math.min(brushClip.duration / 2, 0.5));
+                  session.setSelection({ clipIds: [brushClip.id] });
+                  maskEdit.set(brushClip.id, brushOn.index);
+                }}
+                data-testid="brush-banner-go"
+              >
+                Ir para o vídeo
+              </button>
+            )}
+            <button className="btn small" onClick={() => maskBrush.set(null)} title="Desliga o pincel (Esc)" data-testid="brush-banner-off">
+              Desligar (Esc)
+            </button>
+          </div>
+        )}
         {maskMap && maskClip && (
           <MaskOverlay
             project={withLiveEdit(shownProject())}
@@ -1084,7 +1139,14 @@ export function Preview() {
       <div className="transport transport-centered" hidden={!!source || fullscreen}>
         <div className="transport-left">
           <span className="time" data-testid="timecode">
-            {fmtTime(pb.time, fps)} / {fmtTime(total, fps)}
+            <PlayheadField
+              text={fmtTime(pb.time, fps)}
+              title="Clique e digite um tempo (ex.: 8,47 ou 0:08.47): a agulha vai ao quadro mais perto"
+              parse={(v) => parseClock(v)}
+              onGo={(t) => playback.seek(nearestFrameTime(t, fps, total))}
+              testId="timecode-now"
+            />{' '}
+            / {fmtTime(total, fps)}
           </span>
           {pb.playing && pb.rate !== 1 && (
             <span
@@ -1095,8 +1157,15 @@ export function Preview() {
               {shuttleLabel(pb.rate)}
             </span>
           )}
-          <span className="hint frame-no" title="Número do quadro (a partir de 0), útil para pedir “do quadro 15 ao 45”">
-            quadro {frameAt(pb.time, fps)}
+          <span className="hint frame-no" title="Número do quadro (a partir de 0), útil para pedir “do quadro 15 ao 45”. Clique e digite um quadro para ir até ele.">
+            quadro{' '}
+            <PlayheadField
+              text={String(frameAt(pb.time, fps))}
+              title="Clique e digite o número do quadro"
+              parse={(v) => (/^\d+$/.test(v.trim()) ? Number(v.trim()) / fps : null)}
+              onGo={(t) => playback.seek(nearestFrameTime(t, fps, total))}
+              testId="frame-no"
+            />
           </span>
         </div>
         {/* Os botões de tocar ficam no meio, como num player: início, −10 s, tocar/pausar, +10 s, fim. */}
@@ -1136,6 +1205,44 @@ export function Preview() {
 }
 
 /** Salvar o quadro da agulha como imagem (PNG ou JPG), na qualidade da exportação: a capa do vídeo. */
+/**
+ * O tempo (ou o quadro) da agulha que vira um campo ao clicar: Enter leva a agulha ao que foi digitado (o quadro mais
+ * perto), Esc ou sair do campo desiste.
+ */
+function PlayheadField({ text, title, parse, onGo, testId }: { text: string; title: string; parse: (v: string) => number | null; onGo: (t: number) => void; testId: string }) {
+  const [edit, setEdit] = useState<string | null>(null);
+  if (edit === null)
+    return (
+      <button type="button" className="playhead-field" title={title} onClick={() => setEdit(text)} data-testid={testId}>
+        {text}
+      </button>
+    );
+  return (
+    <input
+      className="input playhead-input"
+      autoFocus
+      value={edit}
+      size={Math.max(3, edit.length + 1)}
+      onChange={(e) => setEdit(e.target.value)}
+      onFocus={(e) => e.target.select()}
+      onBlur={() => setEdit(null)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') setEdit(null);
+        if (e.key !== 'Enter') return;
+        const t = parse(edit);
+        if (t === null) {
+          showToast('Não entendi esse tempo: use 8,47 ou 0:08.47 (ou o número do quadro).', true);
+          return;
+        }
+        onGo(t);
+        setEdit(null);
+      }}
+      data-testid={`${testId}-input`}
+    />
+  );
+}
+
 function SaveFrameButton({ disabled }: { disabled: boolean }) {
   const [busy, setBusy] = useState(false);
   return (

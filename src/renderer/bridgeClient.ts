@@ -344,12 +344,21 @@ function targetOf(name: string, a: ReferenceAnalysis): ReferenceTarget {
 }
 
 /** O projeto como vai ficar: gravado + rascunho + etapas que ainda esperam na fila da proposta. */
-function projectForReview(proposalId: string | undefined): Project | { error: string; message: string } {
+/**
+ * O projeto como vai ficar com a proposta: o que a tela mostra mais as etapas que ainda esperam. `step` (1 = a 1ª
+ * etapa): só até ela (as etapas depois dela ficam de fora).
+ */
+export function projectForReview(proposalId: string | undefined, step?: number): Project | { error: string; message: string } {
   const p = proposalId ? session.proposals.find((x) => x.id === proposalId) : session.openProposal;
   if (proposalId && !p) return { error: 'not_found', message: `Proposta "${proposalId}" não encontrada.` };
+  if (step !== undefined && (!p || p.status !== 'active')) return { error: 'invalid_param', message: 'step só vale com uma proposta aberta (proposalId).' };
   if (!p || p.status !== 'active') return session.project;
-  let project = session.view;
-  for (const s of p.steps) {
+  if (step !== undefined && (!Number.isInteger(step) || step < 1 || step > p.steps.length))
+    return { error: 'invalid_param', message: `step vai de 1 a ${p.steps.length} (a proposta tem ${p.steps.length} etapa${p.steps.length === 1 ? '' : 's'}).` };
+  // Uma etapa antes da que está na tela: só o que já foi aceito (a da tela fica de fora).
+  let project = step !== undefined && step - 1 < p.current ? session.project : session.view;
+  for (const [i, s] of p.steps.entries()) {
+    if (step !== undefined && i >= step) break;
     if (s.status !== 'waiting') continue;
     try {
       project = applyOps(project, s.requested).project;
@@ -634,7 +643,7 @@ export function connectBridge(): () => void {
       else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'track_mask_edge') result = await trackMaskEdgeForChat((params ?? {}) as Record<string, unknown>);
-      else if (method === 'check_behind_person') result = await checkBehindPersonForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'check_behind_person') result = await checkBehindPersonForChat((params ?? {}) as Record<string, unknown>, projectForReview);
       else if (method === 'analyze_reference_video') result = await analyzeReferenceForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
       else if (method === 'review_edit') result = await reviewForChat(params, ctrl.signal);
       else if (method === 'render_draft') result = await renderDraftForChat(params, ctrl.signal);

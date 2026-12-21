@@ -390,11 +390,19 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
               {it.person && sel === items.findIndex((x) => x.person) && (
                 <div data-testid="person-edge-feather">
                   <PropRow clip={c} def={propDef('personEdgeFeather')!} time={t} label="Degradê atrás" testId="person-edge-feather-value" />
-                  <p className="hint">Só a camada atrás perde opacidade. O cabelo continua opaco. Com o tamanho atual, a faixa extra mede cerca de {(evalClipProp(c, 'personEdgeFeather', t) * evalClipProp(c, 'scale', t)).toFixed(1)} px no vídeo final.</p>
+                  <p className="hint" title="Os números da borda são px do vídeo final, com qualquer zoom no vídeo: 1 a 2 px tiram o serrilhado sem halo.">
+                    Só a letra atrás perde opacidade. Em px do vídeo final.
+                  </p>
                   {it.shape === 'path' && (
                     <details data-testid="person-edge-regions">
                       <summary>Ajustar encontro com a letra</summary>
-                      <p className="hint">Números positivos escondem mais da letra; negativos a aproximam do cabelo. Os pontos rastreados permanecem editáveis.</p>
+                      <p
+                        className="hint"
+                        data-testid="person-edge-regions-hint"
+                        title="Em px do vídeo final. Contorno geral anda a borda inteira. Lado esquerdo, Lado direito e Topo esticam a forma inteira: puxam com força cheia na beirada daquele lado e caem em linha reta até zero no lado oposto da caixa da forma. Para corrigir só um trecho (o alto do Y), use o Pincel da borda."
+                      >
+                        + esconde mais da letra, − aproxima do cabelo. Lados e Topo esticam a forma inteira.
+                      </p>
                       <PropRow clip={c} def={propDef('personEdgeOffset')!} time={t} label="Contorno geral" testId="person-edge-offset" />
                       <PropRow clip={c} def={propDef('personEdgeLeft')!} time={t} label="Lado esquerdo" testId="person-edge-left" />
                       <PropRow clip={c} def={propDef('personEdgeTop')!} time={t} label="Topo" testId="person-edge-top" />

@@ -31,7 +31,16 @@ export interface EdgeFollowOptions {
   smooth?: number;
   /** Peso de ficar onde estava no quadro anterior (0 a ~2). */
   steady?: number;
+  /**
+   * Borda borrada (px do quadro analisado, 0 = borda nítida): a cor da pessoa e a do fundo são medidas a `soft / 2`
+   * de cada lado, fora da faixa borrada, e a borda fica no MEIO do degradê entre as duas (onde a cor está a meio
+   * caminho), em vez de onde a cor muda mais (que, num cabelo borrado de ~10 px, é um platô e faz a borda tremer).
+   */
+  soft?: number;
 }
+
+/** Maior borda borrada aceita (px do quadro analisado). */
+export const EDGE_SOFT_MAX = 30;
 
 export interface EdgeFrame {
   /** Os pontos (px do quadro analisado), na ordem da forma. */
@@ -103,11 +112,13 @@ export class EdgeFollower {
   private readonly band: number;
   private readonly smooth: number;
   private readonly steady: number;
+  private readonly soft: number;
 
   constructor(opts: EdgeFollowOptions) {
     this.band = Math.max(1, Math.min(40, opts.band));
     this.smooth = opts.smooth ?? 0.8;
     this.steady = opts.steady ?? 0.6;
+    this.soft = Math.max(0, Math.min(EDGE_SOFT_MAX, opts.soft ?? 0));
   }
 
   next(f: Rgb, guess: [number, number][], active: readonly boolean[]): EdgeFrame {
@@ -116,8 +127,11 @@ export class EdgeFollower {
     const S = Math.round((2 * B) / STEP) + 1;
     const off = (s: number) => -B + s * STEP;
     const normals = outwardNormals(guess);
-    // Perfil de cor ao longo da normal de cada ponto: de −B−SIDE a B+SIDE, no passo STEP.
-    const extra = Math.round(SIDE / STEP);
+    // Perfil de cor ao longo da normal de cada ponto: de −B−gap−SIDE a B+gap+SIDE, no passo STEP. `side` amostras de
+    // cada lado medem a cor; `gap` amostras (meia borda borrada) ficam de fora entre a posição e cada lado.
+    const side = Math.round(SIDE / STEP);
+    const gap = Math.round(this.soft / 2 / STEP);
+    const extra = side + gap;
     const P = S + 2 * extra;
     const col = new Float32Array(P * 3);
     const edge = new Float32Array(n * S);
@@ -129,7 +143,7 @@ export class EdgeFollower {
       const [x, y] = guess[i];
       const [nx, ny] = normals[i];
       for (let k = 0; k < P; k++) {
-        const o = -B - SIDE + k * STEP;
+        const o = -B - extra * STEP + k * STEP;
         sample(f, x + nx * o, y + ny * o, col, k * 3);
       }
       // Somas acumuladas para as médias de cada lado.
@@ -138,17 +152,25 @@ export class EdgeFollower {
       for (let k = 0; k < P; k++) for (let c = 0; c < 3; c++) acc[(k + 1) * 3 + c] = acc[k * 3 + c] + col[k * 3 + c];
       let best = 0;
       for (let s = 0; s < S; s++) {
-        // A borda na posição s: dentro = as amostras de antes (até SIDE), fora = as de depois.
+        // A borda na posição s: dentro = as `side` amostras antes da meia borda borrada, fora = as depois dela.
         const k = s + extra;
-        const a0 = k - extra;
-        const b1 = k + extra + 1;
+        const a0 = k - gap - side;
+        const a1 = k - gap;
+        const b0 = k + gap + 1;
+        const b1 = b0 + side;
         let e = 0;
+        let mid = 0;
         for (let c = 0; c < 3; c++) {
-          const inn = (acc[k * 3 + c] - acc[a0 * 3 + c]) / extra;
-          const out = (acc[b1 * 3 + c] - acc[(k + 1) * 3 + c]) / extra;
+          const inn = (acc[a1 * 3 + c] - acc[a0 * 3 + c]) / side;
+          const out = (acc[b1 * 3 + c] - acc[b0 * 3 + c]) / side;
           e += (inn - out) * (inn - out);
+          // Borda borrada: a cor aqui tem de estar no meio do caminho entre a da pessoa e a do fundo.
+          if (gap) {
+            const m = col[k * 3 + c] - (inn + out) / 2;
+            mid += m * m;
+          }
         }
-        const v = Math.sqrt(e);
+        const v = Math.max(0, Math.sqrt(e) - 2 * Math.sqrt(mid));
         edge[i * S + s] = v;
         if (v > best) best = v;
       }
@@ -247,15 +269,16 @@ export class EdgeFollower {
       const acc = sums[i];
       const sideAt = (k: number): [number[], number[]] => {
         const kk = k + extra;
-        const inn = [0, 1, 2].map((c) => (acc[kk * 3 + c] - acc[(kk - extra) * 3 + c]) / extra);
-        const out = [0, 1, 2].map((c) => (acc[(kk + extra + 1) * 3 + c] - acc[(kk + 1) * 3 + c]) / extra);
+        const inn = [0, 1, 2].map((c) => (acc[(kk - gap) * 3 + c] - acc[(kk - gap - side) * 3 + c]) / side);
+        const out = [0, 1, 2].map((c) => (acc[(kk + gap + 1 + side) * 3 + c] - acc[(kk + gap + 1) * 3 + c]) / side);
         return [inn, out];
       };
       const [inS, outS] = sideAt(s);
       const cd = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
       let other = 0;
       for (let k = 0; k < S; k++) {
-        if (Math.abs(k - s) * STEP < 3) continue;
+        // Dentro da mesma borda borrada não é outra borda.
+        if (Math.abs(k - s) * STEP < Math.max(3, this.soft / 2 + 1)) continue;
         const [inK, outK] = sideAt(k);
         const like = Math.max(0, 1 - (cd(inK, inS) + cd(outK, outS)) / Math.max(1e-6, here));
         other = Math.max(other, e(k) * like);

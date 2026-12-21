@@ -6678,6 +6678,39 @@ check(
   ecStart && ecDone && ec1.bad + ec1.warn >= 60 && ec1.overlay && /vão/.test(ec1.flag),
   JSON.stringify(ec1),
 );
+// A agulha pelo número: clique no "quadro N" e no tempo, digite e Enter (vai ao quadro mais perto); a lista dos
+// problemas diz o quadro junto do tempo (o tempo da prévia arredonda os centésimos, como a IA lê).
+await page.click('[data-testid=frame-no]').catch(() => undefined);
+await page.fill('[data-testid=frame-no-input]', '315').catch(() => undefined);
+await page.press('[data-testid=frame-no-input]', 'Enter').catch(() => undefined);
+const byFrame = await ev(() => Math.round(window.__diretor.playback.get().time * window.__diretor.session.view.settings.fps));
+await page.click('[data-testid=timecode-now]').catch(() => undefined);
+await page.fill('[data-testid=timecode-now-input]', '0:11,23').catch(() => undefined);
+await page.press('[data-testid=timecode-now-input]', 'Enter').catch(() => undefined);
+const byTime = await ev(() => ({ t: window.__diretor.playback.get().time, tc: document.querySelector('[data-testid=timecode]')?.textContent ?? '', frame: document.querySelector('[data-testid=frame-no]')?.textContent ?? '' }));
+check(
+  'Agulha: digitar o quadro (315) ou o tempo (0:11,23) leva ao quadro mais perto; o Conferir diz o quadro de cada problema',
+  byFrame === 315 && Math.abs(byTime.t - 337 / 30) < 1e-6 && /^0:11\.23/.test(byTime.tc) && byTime.frame === '337' && ec1.titles.every((x) => /quadro \d+/.test(x)),
+  JSON.stringify({ byFrame, byTime, title: ec1.titles[0] }),
+);
+await ev(() => window.__diretor.playback.seek(11.2));
+// Ajustar contorno sozinho: com a forma 4 px maior (vão), o melhor dos contornos testados é o que mais aproxima (−1,5
+// px do vídeo final); ele entra num passo do desfazer e a conferência roda de novo sozinha com ele.
+await page.click('[data-testid=edge-check-tune]').catch(() => undefined);
+const tuneDone = await untilMs(() => ev(() => !!document.querySelector('[data-testid=edge-check-tuned]') && !!document.querySelector('[data-testid=edge-check-result]')), 180_000);
+const tune = await ev(() => {
+  const s = window.__diretor.session;
+  const v = s.view.clips.find((x) => x.id === 'bd1');
+  const job = window.__diretor.edgeChecks.forLayer('bd-txt');
+  return { text: document.querySelector('[data-testid=edge-check-tuned]')?.textContent ?? '', offset: v.props.personEdgeOffset?.value, label: s.past.at(-1)?.label, fresh: job?.tries === undefined && job?.state === 'done' };
+});
+await shot('borda-1b-ajustar-contorno-sozinho');
+check(
+  'Ajustar contorno sozinho: testa os contornos, põe o melhor (−1,5 px) num passo do desfazer e confere de novo',
+  tuneDone && tune.offset === -1.5 && tune.label === 'Ajustar contorno sozinho' && /−1,5 px|-1,5 px/.test(tune.text) && tune.fresh,
+  JSON.stringify(tune),
+);
+await ev(() => window.__diretor.session.undo());
 // Mais pontos na borda e Seguir a borda: a forma gruda no quadrado e o vão some.
 await ev(() => {
   window.__diretor.session.setSelection({ clipIds: ['bd1'] });
@@ -6735,6 +6768,24 @@ check(
   mcpEdge?.state === 'done' && mcpEdge.frames === 90 && mcpEdge.lowSpans?.length === 0 && /followEdge/.test(mcpEdge.hint ?? '') && mcpCheck?.state === 'done' && mcpCheck.frames === 90 && mcpCheck.bad === 0,
   JSON.stringify({ mcpEdge: { ...mcpEdge, hint: undefined }, mcpCheck: { ...mcpCheck, png: mcpCheck?.png?.length, hint: undefined } }).slice(0, 900),
 );
+// A IA: testar contornos (tryOffsets), step sem proposta (recusa), seguir com borda borrada (soft) e o pincel por x/y.
+const mcpTune = await untilDone('check_behind_person', { layerId: 'bd-txt', tryOffsets: [-0.5, 0, 0.5] }, 'checkId');
+const mcpStep = await bridgeCall('check_behind_person', { layerId: 'bd-txt', step: 1 });
+const mcpSoft = await untilDone('track_mask_edge', { clipId: 'bd1', soft: 4 }, 'edgeTrackId');
+const xyEdit = await ev(() => {
+  const s = window.__diretor.session;
+  // O meio do lado de cima do quadrado em 11,2 s: x = 102 + 1,2 × 60 + 40 = 214 px de 640, y = 140 de 360.
+  const r = s.dispatch([{ op: 'setEdgeEdit', clipId: 'bd1', edit: { id: 'xy-e2e', x: (214 / 640) * 100, y: (140 / 360) * 100, time: 11.2, push: 1 } }], 'x/y');
+  const c = s.view.clips.find((x) => x.id === 'bd1');
+  const e = c.mask.edits?.find((x) => x.id === 'xy-e2e');
+  if (r.ok) s.undo();
+  return { ok: r.ok, at: e?.at, n: c.mask.points.length };
+});
+check(
+  'IA: check_behind_person testa contornos (tryOffsets) e recusa step sem proposta; track_mask_edge com soft; setEdgeEdit por x/y',
+  mcpTune?.state === 'done' && mcpTune.tries?.length === 3 && typeof mcpTune.best?.offset === 'number' && Array.isArray(mcpTune.applyBest) && mcpStep?.error === 'invalid_param' && mcpSoft?.state === 'done' && mcpSoft.lowSpans?.length === 0 && xyEdit.ok && typeof xyEdit.at === 'number',
+  JSON.stringify({ tries: mcpTune?.tries, best: mcpTune?.best, step: mcpStep, soft: { state: mcpSoft?.state, low: mcpSoft?.lowSpans, score: mcpSoft?.score }, xyEdit }).slice(0, 900),
+);
 // O pincel: "Esconder mais" passado no alto do quadrado vira um ajuste só daquele pedaço da borda.
 await ev(() => window.__diretor.session.setSelection({ clipIds: ['bd1'] }));
 await page.waitForSelector('[data-testid=edge-brush-hide]', { timeout: 5000 }).catch(() => undefined);
@@ -6765,8 +6816,52 @@ check(
   brLive && br.edits?.length === 1 && br.ids.length === 1 && br.edits[0].push > 0 && br.edits[0].from === undefined && br.edits[0].span > 5 && br.edits[0].span < 60 && br.label === 'Pincel da borda: esconder mais' && br.mark === 1 && br.rows === 1,
   JSON.stringify(br),
 );
+// De… até… digitados (tempo ou quadro), sem mexer a agulha: no ajuste aberto e no pincel.
+const typeIn = async (id, v) => {
+  await page.fill(`[data-testid=${id}]`, v).catch(() => undefined);
+  await page.press(`[data-testid=${id}]`, 'Enter').catch(() => undefined);
+};
+await typeIn('edge-edit-from', 'q310');
+await typeIn('edge-edit-to', '10,8');
+const typedEdit = await ev(() => ({ e: window.__diretor.session.view.clips.find((x) => x.id === 'bd1').mask.edits?.[0], t: window.__diretor.playback.get().time }));
 await page.click('[data-testid=edge-edit-remove-0]').catch(() => undefined);
-await page.click('[data-testid=edge-brush-hide]').catch(() => undefined);
+await page.selectOption('[data-testid=edge-brush-when]', 'range').catch(() => undefined);
+await typeIn('edge-brush-from', 'q306');
+await typeIn('edge-brush-to', '0:10,6');
+await page.mouse.move(...at(left + 22, topY));
+await page.mouse.down();
+for (let i = 1; i <= 8; i++) await page.mouse.move(...at(left + 22 + i * 5, topY), { steps: 2 });
+await page.mouse.up();
+await settled();
+const typedBrush = await ev(() => ({ e: window.__diretor.session.view.clips.find((x) => x.id === 'bd1').mask.edits?.[0], t: window.__diretor.playback.get().time }));
+check(
+  'Pincel da borda: De/Até digitados (quadro q310 ou tempo 10,8) no ajuste e no "Vale: De… até…" do pincel, sem mexer a agulha',
+  Math.abs((typedEdit.e?.from ?? -1) - 1 / 3) < 0.002 && Math.abs((typedEdit.e?.to ?? -1) - 0.8) < 0.002 && Math.abs((typedBrush.e?.from ?? -1) - 0.2) < 0.002 && Math.abs((typedBrush.e?.to ?? -1) - 0.6) < 0.002 && Math.abs(typedBrush.t - 11.2) < 0.02,
+  JSON.stringify({ typedEdit, typedBrush }),
+);
+// Pincel ligado é um modo: aviso em cima da prévia, clicar longe da borda (em cima da letra) não escolhe nem arrasta
+// nada (avisa que ficou longe) e Esc desliga.
+const txtX0 = await ev(() => window.__diretor.session.view.clips.find((x) => x.id === 'bd-txt').props.x?.value ?? 0);
+const banner = await ev(() => document.querySelector('[data-testid=brush-banner]')?.textContent ?? '');
+await page.mouse.move(...at(480, 180));
+await page.mouse.down();
+await page.mouse.move(...at(500, 190), { steps: 4 });
+await page.mouse.up();
+await settled();
+const farClick = await ev(() => ({
+  sel: window.__diretor.session.selection.clipIds,
+  x: window.__diretor.session.view.clips.find((x) => x.id === 'bd-txt').props.x?.value ?? 0,
+  edits: window.__diretor.session.view.clips.find((x) => x.id === 'bd1').mask.edits?.length ?? 0,
+  toast: document.querySelector('.toast')?.textContent ?? '',
+}));
+await page.keyboard.press('Escape');
+const afterEsc = await ev(() => ({ banner: !!document.querySelector('[data-testid=brush-banner]'), catcher: !!document.querySelector('[data-testid=mask-brush]'), sel: window.__diretor.session.selection.clipIds }));
+check(
+  'Pincel ligado é um modo: aviso na prévia, clicar em cima da letra não escolhe nem arrasta (avisa "longe da borda") e Esc desliga',
+  /Pincel da borda ligado/.test(banner) && farClick.sel.join() === 'bd1' && farClick.x === txtX0 && farClick.edits === 1 && /longe da borda/.test(farClick.toast) && !afterEsc.banner && !afterEsc.catcher && afterEsc.sel.join() === 'bd1',
+  JSON.stringify({ banner, farClick, afterEsc }),
+);
+await page.click('[data-testid=edge-edit-remove-0]').catch(() => undefined);
 const brGone = await ev(() => ({ edits: window.__diretor.session.view.clips.find((x) => x.id === 'bd1').mask.edits?.length ?? 0, brush: !!document.querySelector('[data-testid=mask-brush]') }));
 check('Apagar o ajuste da borda e desligar o pincel', brGone.edits === 0 && !brGone.brush, JSON.stringify(brGone));
 await ev(() => {

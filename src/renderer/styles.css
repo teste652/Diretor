@@ -195,6 +195,9 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .mask-overlay .mask-onion.next { stroke: #8dffb0; }
 .mask-overlay .mask-draw-catcher { fill: transparent; pointer-events: all; cursor: crosshair; }
 /* Pincel da borda: o círculo do pincel e os trechos com ajuste (laranja esconde, azul mostra, lilás suaviza). */
+.brush-banner { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; gap: 8px; align-items: center; padding: 4px 6px 4px 10px; border-radius: 8px; background: rgba(20, 24, 30, 0.92); border: 1px solid #ffb347; color: #ffe2b8; font-size: 12px; white-space: nowrap; }
+.brush-banner.warn { border-color: #ff6b6b; color: #ffd0d0; }
+canvas.brushing { cursor: not-allowed; }
 .mask-overlay .mask-brush-catcher { fill: transparent; pointer-events: all; cursor: none; }
 .mask-overlay .mask-brush-cursor { fill: rgba(255, 255, 255, 0.06); stroke: #ffb347; stroke-width: 1.5; stroke-dasharray: 3 2; }
 .mask-overlay .mask-brush-cursor.show { stroke: #7cd4ff; }
@@ -629,6 +632,10 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .transport { flex-wrap: wrap; row-gap: 4px; }
 .transport > .btn { flex: none; }
 .transport .frame-no { white-space: nowrap; margin: 0; }
+/* O tempo e o quadro da agulha: parecem texto, clique vira campo para digitar onde ir. */
+.playhead-field { all: unset; cursor: text; border-radius: 4px; padding: 0 2px; font: inherit; color: inherit; }
+.playhead-field:hover, .playhead-field:focus-visible { background: rgba(255, 255, 255, 0.08); outline: 1px solid var(--line, #3a4048); }
+.playhead-input { display: inline-block; width: auto; padding: 0 4px; height: 20px; font: inherit; font-variant-numeric: tabular-nums; }
 /* Velocidade do clipe (painel): o número e os atalhos 0,25× a 4×. */
 .speed-row .input { width: 76px; }
 .speed-row .speed-unit { margin: 0; }

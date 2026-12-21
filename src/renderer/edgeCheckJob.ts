@@ -6,9 +6,11 @@
 
 import { useSyncExternalStore } from 'react';
 import { checkEdgeFrame, type EdgeIssueKind, edgeShift, jumpFrames } from '../core/edgeCheck';
-import { type ClipMatte, isPersonMatte } from '../core/mask';
+import { type ClipMatte, hasPerson, isPersonMatte } from '../core/mask';
 import { type Clip, type ImageClip, newId, type Project, type VideoClip, type VisualClip, findClip } from '../core/model';
 import { drawFlat, isActiveAt, matteAt, matteImage, renderFrame } from '../core/render';
+import { evalClipProp } from '../core/properties';
+import type { Op } from '../core/operations';
 import { toSource } from '../core/speed';
 import { colorize } from './colorPass';
 import { effect } from './effectPass';
@@ -22,6 +24,43 @@ import { preflight, VideoPool } from './video';
 /** Folga (px do projeto) em volta da letra no pedaço conferido. */
 const PAD = 24;
 const MAX_FRAMES = 1200;
+
+/** "Ajustar contorno sozinho": os Contornos gerais testados (px do vídeo final), do que mostra mais ao que esconde mais. */
+export const TRY_OFFSETS = [-1.5, -1.25, -1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75];
+
+/** O resultado de um Contorno geral testado no trecho todo: px de vão e de letra sobre a pessoa somados, e quadros ruins. */
+export interface OffsetTry {
+  offset: number;
+  gaps: number;
+  over: number;
+  bad: number;
+}
+
+/** O melhor Contorno geral: o que tem menos vão + letra sobre a pessoa (empate: o mais perto de 0). */
+export function bestOffset(tries: readonly OffsetTry[]): OffsetTry | null {
+  let best: OffsetTry | null = null;
+  for (const t of tries) {
+    if (!best) best = t;
+    const a = t.gaps + t.over;
+    const b = best.gaps + best.over;
+    if (a < b || (a === b && Math.abs(t.offset) < Math.abs(best.offset))) best = t;
+  }
+  return best;
+}
+
+/** As ops que deixam o Contorno geral do vídeo `videoId` parado em `offset` (tira os pontos de animação dele). */
+export function offsetOps(p: Project, videoId: string, offset: number): Op[] {
+  const v = findClip(p, videoId);
+  return [
+    ...(v?.props.personEdgeOffset?.keyframes.length ? [{ op: 'clearKeyframes', clipId: videoId, prop: 'personEdgeOffset' } as Op] : []),
+    { op: 'setProperty', clipId: videoId, prop: 'personEdgeOffset', value: offset },
+  ];
+}
+
+/** O projeto com o Contorno geral `offset` parado (sem os pontos de animação dele) em todo vídeo com pessoa marcada. */
+export function withEdgeOffset(p: Project, offset: number): Project {
+  return { ...p, clips: p.clips.map((c) => (hasPerson(c) ? ({ ...c, props: { ...c.props, personEdgeOffset: { value: offset, keyframes: [] } } } as Clip) : c)) };
+}
 
 export interface EdgeCheckBlobOut {
   kind: EdgeIssueKind;
@@ -63,6 +102,11 @@ export interface EdgeCheckJob {
   png?: string;
   /** Os tempos dos quadros da folha. */
   sheetTimes?: number[];
+  /** Com tryOffsets: cada Contorno geral testado e o melhor (o que a tela aplica no "Ajustar contorno sozinho"). */
+  tries?: OffsetTry[];
+  best?: OffsetTry;
+  /** O vídeo da pessoa (onde fica o Contorno geral) e o Contorno geral de quando a conferência começou. */
+  offsetNow?: number;
   seconds?: number;
   finished: Promise<void>;
   abort: AbortController;
@@ -127,7 +171,7 @@ export function checkRange(p: Project, layer: Clip, from?: number, to?: number):
   return { start: a, end: b, video: v as VideoClip };
 }
 
-export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number; to?: number } = {}): EdgeCheckJob | { error: string } {
+export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number; to?: number; tryOffsets?: number[]; onDone?: (job: EdgeCheckJob) => void } = {}): EdgeCheckJob | { error: string } {
   const layer = findClip(p, layerId);
   if (!layer) return { error: `Camada ${layerId} não encontrada.` };
   const r = checkRange(p, layer, opt.from, opt.to);
@@ -150,10 +194,13 @@ export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number
     finished: Promise.resolve(),
     abort: new AbortController(),
   };
-  job.finished = run(job, p, times).then(
+  const tries = opt.tryOffsets?.length ? [...new Set(opt.tryOffsets.map((v) => Math.round(Math.min(120, Math.max(-120, v)) * 100) / 100))].slice(0, 16) : undefined;
+  if (tries) job.offsetNow = Math.round(evalClipProp(r.video, 'personEdgeOffset', r.start) * 100) / 100;
+  job.finished = run(job, p, times, tries).then(
     () => {
       job.state = 'done';
       emit();
+      opt.onDone?.(job);
     },
     (e: unknown) => {
       job.state = job.abort.signal.aborted ? 'cancelled' : 'failed';
@@ -169,7 +216,7 @@ export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number
 
 const yieldToUi = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-async function run(job: EdgeCheckJob, p: Project, times: number[]): Promise<void> {
+async function run(job: EdgeCheckJob, p: Project, times: number[], tries?: number[]): Promise<void> {
   const signal = job.abort.signal;
   const t0 = performance.now();
   const { width: W, height: H } = p.settings;
@@ -239,6 +286,8 @@ async function run(job: EdgeCheckJob, p: Project, times: number[]): Promise<void
     };
     let prevPerson: Uint8ClampedArray | null = null;
     const shifts: (number | null)[] = [];
+    // Ajustar contorno sozinho: o mesmo quadro (o vídeo lido uma vez só) com cada Contorno geral.
+    const variants = (tries ?? []).map((offset) => ({ p: withEdgeOffset(p, offset), out: { offset, gaps: 0, over: 0, bad: 0 } as OffsetTry }));
     for (let i = 0; i < times.length; i++) {
       signal.throwIfAborted();
       const t = times[i];
@@ -265,6 +314,16 @@ async function run(job: EdgeCheckJob, p: Project, times: number[]): Promise<void
       });
       const ink = grab(() => drawFlat(ctx, p, bare, t, opts, 1));
       const res = checkEdgeFrame({ w: crop.w, h: crop.h, video, person, ink });
+      for (const vr of variants) {
+        const alt = grab(() => {
+          const mi = matteImage(vr.p, layer, t, opts, 1);
+          if (mi) ctx.drawImage(mi.image, 0, 0, W, H);
+        });
+        const r2 = checkEdgeFrame({ w: crop.w, h: crop.h, video, person: alt, ink });
+        vr.out.gaps += r2.gaps;
+        vr.out.over += r2.over;
+        if (r2.gaps + r2.over >= 6) vr.out.bad++;
+      }
       const shift = prevPerson ? edgeShift(prevPerson, person, ink, crop.w, crop.h) : null;
       shifts.push(shift);
       prevPerson = person;
@@ -280,12 +339,16 @@ async function run(job: EdgeCheckJob, p: Project, times: number[]): Promise<void
       if (res.blobs.length) out.pix = { vao: res.blobs.filter((b) => b.kind === 'vao').flatMap((b) => b.pix), invasao: res.blobs.filter((b) => b.kind === 'invasao').flatMap((b) => b.pix) };
       job.frames.push(out);
       job.done = i + 1;
-      if (i % 3 === 2) {
+      if (variants.length || i % 3 === 2) {
         emit();
         await yieldToUi();
       }
     }
     jumpFrames(shifts).forEach((j, i) => (job.frames[i].jump = j));
+    if (variants.length) {
+      job.tries = variants.map((v) => v.out);
+      job.best = bestOffset(job.tries) ?? undefined;
+    }
 
     // 3) A folha dos piores quadros (o vídeo final no pedaço, com as marcas), para a IA e para a pessoa.
     const worst = job.frames
@@ -348,8 +411,7 @@ async function sheet(p: Project, frames: EdgeCheckFrameOut[], crop: { x: number;
     c.restore();
     c.fillStyle = '#e8edf3';
     const what = [f.gaps ? `vão ${f.gaps} px` : '', f.over ? `letra no cabelo ${f.over} px` : '', f.jump ? `salto ${f.shift} px` : ''].filter(Boolean).join(' · ');
-    c.fillText(`${fmt(f.t)}  ${what}`, x + 2, y + 13);
+    c.fillText(`${fmt(f.t)} · quadro ${Math.round(f.t * p.settings.fps)}  ${what}`, x + 2, y + 13);
   }
-  void p;
   return out.toDataURL('image/png').slice('data:image/png;base64,'.length);
 }

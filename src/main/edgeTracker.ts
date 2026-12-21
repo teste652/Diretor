@@ -26,6 +26,8 @@ export interface EdgeRequest {
   active: boolean[];
   /** Até onde cada ponto pode andar (px do arquivo). */
   band: number;
+  /** Borda borrada (px do arquivo, 0 = nítida): segue o meio do degradê entre a cor da pessoa e a do fundo. */
+  soft?: number;
 }
 
 export interface EdgeResult {
@@ -41,7 +43,7 @@ const tick = () => new Promise<void>((r) => setImmediate(r));
 const even = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
 
 /** O pedaço do quadro (px do arquivo) que cobre todos os palpites com a faixa e uma folga. */
-export function cropFor(req: Pick<EdgeRequest, 'width' | 'height' | 'guesses' | 'band'>): { x: number; y: number; w: number; h: number } | null {
+export function cropFor(req: Pick<EdgeRequest, 'width' | 'height' | 'guesses' | 'band' | 'soft'>): { x: number; y: number; w: number; h: number } | null {
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
@@ -54,7 +56,7 @@ export function cropFor(req: Pick<EdgeRequest, 'width' | 'height' | 'guesses' | 
       y1 = Math.max(y1, v * req.height);
     }
   if (!Number.isFinite(x0)) return null;
-  const pad = req.band + 8;
+  const pad = req.band + (req.soft ?? 0) / 2 + 8;
   const X0 = Math.max(0, Math.floor((x0 - pad) / 2) * 2);
   const Y0 = Math.max(0, Math.floor((y0 - pad) / 2) * 2);
   const X1 = Math.min(req.width, Math.ceil(x1 + pad));
@@ -84,7 +86,7 @@ export function registerEdgeTracker(deps: Deps) {
     const ac = new AbortController();
     running.set(id, ac);
     let proc: ChildProcess | null = null;
-    const follower = new EdgeFollower({ band: Math.max(1, req.band * Math.min(sx, sy)) });
+    const follower = new EdgeFollower({ band: Math.max(1, req.band * Math.min(sx, sy)), soft: Math.max(0, (req.soft ?? 0) * Math.min(sx, sy)) });
     const found: [number, number][][] = [];
     const conf: number[][] = [];
     const score: number[] = [];

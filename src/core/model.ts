@@ -6,7 +6,7 @@ import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx
 import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
-import { canHavePerson, type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, isPersonMatte, matteSources, normalizeMask, normalizeMatte } from './mask';
+import { canHavePerson, type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, isPersonMatte, matteSources, normalizeMask, normalizeMatte, personEdgeToFinalPx } from './mask';
 import { type ColorKey, normalizeColorKey } from './colorKey';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { normalizeSpeed } from './speed';
@@ -630,6 +630,12 @@ export interface Project {
    * travado, e importar vídeo ou a IA não o trocam. Sem ele (projeto antigo, "Auto"), o FPS segue o primeiro vídeo.
    */
   fpsChosen?: boolean;
+  /**
+   * Os ajustes da borda do "Atrás da pessoa" (Degradê atrás, Contorno geral, lados e Topo) estão em px do vídeo final.
+   * Sem ele (projeto de antes de 21/dez/2026), estavam em px da camada: ao abrir, viram px do vídeo final (vezes o
+   * Tamanho do vídeo), sem mudar o que aparece.
+   */
+  edgePx?: 'final';
   media: MediaItem[];
   /** Ordem de desenho: do fundo (índice 0) para a frente. */
   tracks: Track[];
@@ -724,6 +730,7 @@ export function createProject(name = 'Sem título', format?: { width: number; he
     settings: { ...size, fps: fps ?? format?.fps ?? 30 },
     ...(format ? { formatChosen: true } : {}),
     ...(fps ? { fpsChosen: true } : {}),
+    edgePx: 'final',
     media: [],
     tracks: [
       { id: 'trk_video', kind: 'video', name: 'Vídeo', hidden: false, locked: false, gainDb: 0, muted: false },
@@ -978,6 +985,7 @@ export function parseProject(json: unknown): Project {
     settings,
     ...(p.formatChosen === true ? { formatChosen: true } : {}),
     ...(p.fpsChosen === true && (settings.fps === 30 || settings.fps === 60) ? { fpsChosen: true } : {}),
+    edgePx: 'final',
     media,
     tracks,
     clips,
@@ -1003,6 +1011,7 @@ export function parseProject(json: unknown): Project {
   dropBrokenMattes(project);
   // A forma animada da máscara por pontos que não confere com a máscara (outro número de pontos) sai.
   for (const c of project.clips) if (isMaskKind(c.kind)) dropBrokenShapes(c);
+  if (p.edgePx !== 'final') for (const c of project.clips) personEdgeToFinalPx(c);
   return project;
 }
 
