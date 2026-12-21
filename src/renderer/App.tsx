@@ -23,6 +23,8 @@ import { imagePool } from './images';
 import { transitionPass } from './transitionPass';
 import { effectPass } from './effectPass';
 import { tracking } from './tracking';
+import { edgeTracking } from './edgeTracking';
+import { edgeChecks } from './edgeCheckJob';
 import { ExportPage, queueExport } from './ExportPage';
 import { exportQueue, useExportQueue } from './exportQueue';
 import { MediaPage } from './MediaPage';
@@ -453,7 +455,7 @@ export function App() {
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, maskCropping, saveFrameImage, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, maskCropping, saveFrameImage, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, edgeTracking, edgeChecks, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {

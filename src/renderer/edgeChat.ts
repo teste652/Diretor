@@ -1,0 +1,128 @@
+// A borda da pessoa pelo Claude (ponte do MCP): seguir a borda da máscara por pontos (track_mask_edge) e conferir
+// quadro a quadro uma camada "Atrás da pessoa" (check_behind_person). As duas tarefas são as mesmas dos botões do
+// painel (andamento na tela do usuário); o resultado vira ops que o Claude propõe (followEdge, setEdgeEdit...).
+
+import { EDGE_LOW, lowSpans } from '../core/edgeFollow';
+import { type ClipMask, maskItems } from '../core/mask';
+import { findClip } from '../core/model';
+import { type EdgeCheckJob, edgeChecks, frameBad, frameWarn, startEdgeCheck } from './edgeCheckJob';
+import { type EdgeJob, edgeTracking } from './edgeTracking';
+import { session } from './store';
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const WAIT_MS = 40_000;
+
+async function settle<T extends { finished: Promise<unknown> }>(job: T): Promise<boolean> {
+  return Promise.race([job.finished.then(() => true), new Promise<boolean>((res) => setTimeout(() => res(false), WAIT_MS))]);
+}
+
+/** Seguir a borda: começa (ou acompanha pelo edgeTrackId) e, pronto, devolve a confiança e como aplicar. */
+export async function trackMaskEdgeForChat(params: Record<string, unknown>): Promise<unknown> {
+  let job: EdgeJob | undefined;
+  if (typeof params.edgeTrackId === 'string') {
+    job = edgeTracking.get(params.edgeTrackId);
+    if (!job) return { error: 'not_found', message: `Borda ${params.edgeTrackId} não encontrada: chame de novo com clipId.` };
+  } else {
+    if (typeof params.clipId !== 'string') return { error: 'invalid_param', message: 'Passe clipId (o vídeo com a máscara por pontos) ou edgeTrackId.' };
+    const p = session.view;
+    const c = findClip(p, params.clipId);
+    if (!c) return { error: 'not_found', message: `Clipe ${params.clipId} não encontrado.` };
+    const items = maskItems((c as { mask?: ClipMask }).mask);
+    const index = typeof params.index === 'number' ? params.index : Math.max(0, items.findIndex((x) => x.person));
+    const num = (k: string) => (typeof params[k] === 'number' ? (params[k] as number) : undefined);
+    const from = num('from');
+    const to = num('to');
+    const pts = Array.isArray(params.points) ? (params.points as unknown[]).filter((x): x is number => Number.isInteger(x)) : undefined;
+    const r = edgeTracking.start(p, c.id, index, {
+      ...(from !== undefined ? { from: from - c.start } : {}),
+      ...(to !== undefined ? { to: to - c.start } : {}),
+      ...(num('band') !== undefined ? { band: Math.max(2, Math.min(30, num('band')!)) } : {}),
+      ...(pts?.length ? { points: pts } : {}),
+    });
+    if ('error' in r) return { error: 'invalid_param', message: r.error };
+    job = r;
+  }
+  if (!(await settle(job)) || job.state === 'running')
+    return { state: 'pending', edgeTrackId: job.id, progress: Math.round(job.done * 100), retryAfterSeconds: 10, message: 'Ainda seguindo a borda; chame de novo com este edgeTrackId.' };
+  if (job.state !== 'done' || !job.track) return { error: 'edge_failed', edgeTrackId: job.id, message: job.message ?? 'Seguir a borda foi cancelado.' };
+  const tr = job.track;
+  const c = findClip(session.view, tr.clipId);
+  const start = c?.start ?? 0;
+  const scores = tr.frames.map((f) => f.score);
+  const low = lowSpans(tr);
+  // Os pontos de menor confiança no conjunto (para olhar ou deixar parados com "points").
+  const per = Array.from({ length: tr.count }, (_, i) => tr.conf.reduce((a, row) => a + (row[i] ?? 1), 0) / Math.max(1, tr.conf.length));
+  const weak = per
+    .map((v, i) => [i, v] as const)
+    .filter(([i, v]) => tr.active[i] && v < 0.6)
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, 12)
+    .map(([i, v]) => `${i}:${r2(v)}`);
+  return {
+    state: 'done',
+    edgeTrackId: tr.id,
+    clipId: tr.clipId,
+    index: tr.index,
+    points: tr.count,
+    frames: tr.frames.length,
+    from: r2(start + tr.frames[0].t),
+    to: r2(start + tr.frames.at(-1)!.t),
+    score: { min: r2(Math.min(...scores)), mean: r2(scores.reduce((a, b) => a + b, 0) / Math.max(1, scores.length)), low: EDGE_LOW },
+    // Trechos (s da linha do tempo) em que a borda perdeu precisão: confira esses quadros (render_draft) antes de aplicar.
+    lowSpans: low.map(([a, b]) => [r2(start + a), r2(start + b)]),
+    ...(weak.length ? { weakPoints: weak } : {}),
+    hint: `Para a forma seguir a borda achada: {"op":"followEdge","edgeTrackId":"${tr.id}"} (troca os pontos de animação da forma no trecho por quadros que bastam; "tolerance" px, padrão 0,35). Nos lowSpans, prefira corrigir à mão (setMaskShape) ou com setEdgeEdit. Depois confira com check_behind_person.`,
+  };
+}
+
+/** Conferir quadro a quadro: começa (ou acompanha pelo checkId) e devolve os quadros com problema e a folha PNG. */
+export async function checkBehindPersonForChat(params: Record<string, unknown>): Promise<unknown> {
+  let job: EdgeCheckJob | undefined;
+  if (typeof params.checkId === 'string') {
+    job = edgeChecks.get(params.checkId);
+    if (!job) return { error: 'not_found', message: `Conferência ${params.checkId} não encontrada: chame de novo com layerId.` };
+  } else {
+    if (typeof params.layerId !== 'string') return { error: 'invalid_param', message: 'Passe layerId (a camada com "Atrás da pessoa") ou checkId.' };
+    const r = startEdgeCheck(session.view, params.layerId, {
+      ...(typeof params.from === 'number' ? { from: params.from } : {}),
+      ...(typeof params.to === 'number' ? { to: params.to } : {}),
+    });
+    if (!('abort' in r)) return { error: 'invalid_param', message: r.error };
+    job = r;
+  }
+  if (!(await settle(job)) || job.state === 'running')
+    return { state: 'pending', checkId: job.id, progress: Math.round((job.done / Math.max(1, job.total)) * 100), retryAfterSeconds: 10, message: 'Ainda conferindo; chame de novo com este checkId.' };
+  if (job.state !== 'done') return { error: 'check_failed', checkId: job.id, message: job.error ?? 'A conferência foi cancelada.' };
+  const bad = job.frames.filter(frameBad);
+  const warn = job.frames.filter(frameWarn);
+  // Cada quadro com problema: "tempo:vão px/invasão px[:salto px]" e a maior mancha em % do quadro do projeto.
+  const W = session.view.settings.width;
+  const H = session.view.settings.height;
+  const issues = [...bad, ...warn]
+    .sort((a, b) => a.t - b.t)
+    .slice(0, 80)
+    .map((f) => {
+      const b = f.blobs[0];
+      return {
+        t: r2(f.t),
+        gap: f.gaps,
+        over: f.over,
+        ...(f.jump ? { jump: f.shift } : {}),
+        ...(b ? { worst: { kind: b.kind, x: r2(((b.x + b.w / 2) / W) * 100), y: r2(((b.y + b.h / 2) / H) * 100), w: r2((b.w / W) * 100), h: r2((b.h / H) * 100) } } : {}),
+      };
+    });
+  return {
+    state: 'done',
+    checkId: job.id,
+    layerId: job.layerId,
+    videoId: job.videoId,
+    frames: job.frames.length,
+    bad: bad.length,
+    warn: warn.length,
+    noEdge: job.frames.filter((f) => f.noEdge).length,
+    issues,
+    ...(job.sheetTimes?.length ? { sheetTimes: job.sheetTimes.map(r2), image: 'Os piores quadros (no tamanho do vídeo): ciano = vão (fundo aparecendo entre a letra e a pessoa), vermelho = letra por cima da pessoa.' } : {}),
+    ...(job.png ? { png: job.png } : {}),
+    hint: 'vão (gap) = a máscara da pessoa está grande demais ali: setEdgeEdit com push negativo (mostra mais a letra) no lugar; invasão (over) = pequena demais: push positivo. Salto (jump) = a borda pulou nesse quadro: corrija o ponto de animação da forma. É conferência por cor (cabelo e fundo da mesma cor confundem): olhe a folha antes de mexer.',
+  };
+}

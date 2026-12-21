@@ -280,6 +280,7 @@ export function MaskOverlay(props: Props) {
   };
 
   // ---------- pincel da borda ----------
+  const LIVE_ID = 'pincel-ao-vivo';
   const brushItem = items[index];
   const brush = editing && !drawing && !locked && brushState && brushState.clipId === c.id && brushState.index === index && brushItem?.shape === 'path' ? brushState : null;
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
@@ -304,7 +305,7 @@ export function MaskOverlay(props: Props) {
           ? { from: r1(localT), to: r1(localT) }
           : { from: r1(Math.max(0, localT - 0.25)), to: r1(Math.min(c.duration, localT + 0.25)), fade: 0.12 };
     return {
-      id: 'ao-vivo',
+      id: LIVE_ID,
       at: r1(placeAtArc(cp, (lo + hi) / 2)),
       span: r1((hi - lo) / 2),
       blend: r1(Math.max(1, size)),
@@ -328,7 +329,8 @@ export function MaskOverlay(props: Props) {
   const brushLive = () => {
     const e = strokeEdit();
     if (!e || !brushItem) return;
-    pushLive({ clipId: c.id, mask: withItem(c, index, { ...brushItem, edits: [...(brushItem.edits ?? []), e] }) });
+    // O clipe daqui já vem com o traço ao vivo anterior: troca ele pelo de agora.
+    pushLive({ clipId: c.id, mask: withItem(c, index, { ...brushItem, edits: [...(brushItem.edits ?? []).filter((x) => x.id !== LIVE_ID), e] }) });
   };
   const brushDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;

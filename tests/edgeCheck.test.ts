@@ -43,6 +43,12 @@ describe('conferir atrás da pessoa', () => {
     expect(res.blobs[0].kind).toBe('invasao');
   });
 
+  it('um pixel a mais ou a menos (o serrilhado da borda) não conta; dois já contam', () => {
+    expect(checkEdgeFrame({ w: W, h: H, video, person: mask(41), ink }).blobs).toEqual([]);
+    expect(checkEdgeFrame({ w: W, h: H, video, person: mask(39), ink }).blobs).toEqual([]);
+    expect(checkEdgeFrame({ w: W, h: H, video, person: mask(42.5), ink }).gaps).toBeGreaterThan(20);
+  });
+
   it('sem letra perto da borda, não confere nada', () => {
     const far = img((x, y) => (x > 120 && y < 20 ? [255, 0, 255, 255] : [0, 0, 0, 0]));
     const res = checkEdgeFrame({ w: W, h: H, video, person: mask(46), ink: far });

@@ -46,15 +46,18 @@ export interface EdgeFrame {
 const STEP = 0.5;
 /** Lado (px) de cada lado da borda usado para medir a cor. */
 const SIDE = 2.5;
+/** Diferença (px) entre a borda de dois pontos vizinhos que não custa nada. */
+const FREE = 1;
 /** Diferença de cor (RGB, 0 a 441) de uma borda clara. */
 const CLEAR_EDGE = 70;
 /** Abaixo disto, o quadro está perdendo precisão. */
 export const EDGE_LOW = 0.45;
 
-/** A cor (r, g, b) no ponto (x, y) com mistura dos quatro vizinhos; fora do quadro, a da beirada. */
+/** A cor (r, g, b) no ponto (x, y) (px, com o pixel 0 de 0 a 1) com mistura dos quatro vizinhos; fora do quadro, a da beirada. */
 function sample(f: Rgb, x: number, y: number, out: Float32Array, o: number): void {
-  const X = Math.min(f.w - 1.001, Math.max(0, x));
-  const Y = Math.min(f.h - 1.001, Math.max(0, y));
+  // O pixel i cobre de i a i + 1: a cor dele vale no meio (i + 0,5).
+  const X = Math.min(f.w - 1.001, Math.max(0, x - 0.5));
+  const Y = Math.min(f.h - 1.001, Math.max(0, y - 0.5));
   const x0 = Math.floor(X);
   const y0 = Math.floor(Y);
   const fx = X - x0;
@@ -121,6 +124,7 @@ export class EdgeFollower {
     const strongest = new Float32Array(n);
     const idx: number[] = [];
     for (let i = 0; i < n; i++) if (active[i]) idx.push(i);
+    const sums: Float32Array[] = [];
     for (const i of idx) {
       const [x, y] = guess[i];
       const [nx, ny] = normals[i];
@@ -130,6 +134,7 @@ export class EdgeFollower {
       }
       // Somas acumuladas para as médias de cada lado.
       const acc = new Float32Array((P + 1) * 3);
+      sums[i] = acc;
       for (let k = 0; k < P; k++) for (let c = 0; c < 3; c++) acc[(k + 1) * 3 + c] = acc[k * 3 + c] + col[k * 3 + c];
       let best = 0;
       for (let s = 0; s < S; s++) {
@@ -198,8 +203,9 @@ export class EdgeFollower {
           let bestC = Infinity;
           let bestS = 0;
           for (let r = 0; r < S; r++) {
-            const d = ((s - r) * STEP) / B;
-            const c = cost[(k - 1) * S + r] + lam * Math.abs(d) * 2;
+            // Até FREE px de diferença entre vizinhos é de graça (canto, curva do cabelo); passou disso, custa.
+            const d = Math.max(0, Math.abs(s - r) * STEP - FREE) / B;
+            const c = cost[(k - 1) * S + r] + lam * d * 2;
             if (c < bestC) {
               bestC = c;
               bestS = r;
@@ -233,14 +239,31 @@ export class EdgeFollower {
       }
       offs[i] = o;
       pts[i] = [guess[i][0] + normals[i][0] * o, guess[i][1] + normals[i][1] * o];
-      // Confiança: borda clara, sem outra parecida longe dali, e não encostada no fim da faixa.
+      // Confiança: borda clara, sem outra parecida longe dali, e não encostada no fim da faixa. Outra borda forte perto
+      // (desenho dentro da roupa, fios do cabelo) só deixa em amarelo: vermelho é borda fraca ou presa no fim da faixa.
       const here = e(s);
+      // Outra borda só concorre se separa as mesmas duas cores (a mesma pessoa do mesmo fundo): um desenho dentro da
+      // roupa ou um fio dentro do cabelo tem a cor da pessoa dos dois lados e não confunde.
+      const acc = sums[i];
+      const sideAt = (k: number): [number[], number[]] => {
+        const kk = k + extra;
+        const inn = [0, 1, 2].map((c) => (acc[kk * 3 + c] - acc[(kk - extra) * 3 + c]) / extra);
+        const out = [0, 1, 2].map((c) => (acc[(kk + extra + 1) * 3 + c] - acc[(kk + 1) * 3 + c]) / extra);
+        return [inn, out];
+      };
+      const [inS, outS] = sideAt(s);
+      const cd = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
       let other = 0;
-      for (let k = 0; k < S; k++) if (Math.abs(k - s) * STEP >= 3) other = Math.max(other, e(k));
+      for (let k = 0; k < S; k++) {
+        if (Math.abs(k - s) * STEP < 3) continue;
+        const [inK, outK] = sideAt(k);
+        const like = Math.max(0, 1 - (cd(inK, inS) + cd(outK, outS)) / Math.max(1e-6, here));
+        other = Math.max(other, e(k) * like);
+      }
       const clear = Math.min(1, here / CLEAR_EDGE);
       const unique = here > 1e-6 ? Math.min(1, Math.max(0, (1 - other / here) / 0.35)) : 0;
       const inside = Math.abs(o) >= B - STEP ? 0.4 : 1;
-      conf[i] = Math.round(clear * (0.4 + 0.6 * unique) * inside * 1000) / 1000;
+      conf[i] = Math.round(clear * (0.6 + 0.4 * unique) * inside * 1000) / 1000;
     }
     this.prev = offs;
     const worst = idx.map((i) => conf[i]).sort((a, b) => a - b);

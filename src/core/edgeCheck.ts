@@ -63,6 +63,8 @@ const SAMPLES_PER_CELL = 40;
 const MARGIN = 14;
 /** Mancha menor que isso (px) não conta. */
 export const MIN_BLOB = 4;
+/** Mancha que não passa disso (px, distância de chanfro) da borda é o serrilhado de 1 px, não vão nem invasão. */
+export const TOLERANCE = 1.5;
 
 /** Distância (aprox. euclidiana, chanfro 3-4) de cada pixel até o pixel mais perto com `inside[i]` falso, até `max`. */
 function chamfer(inside: Uint8Array, w: number, h: number, max: number): Float32Array {
@@ -193,6 +195,7 @@ export function checkEdgeFrame(f: EdgeCheckInput): EdgeCheckFrame {
     const kind = mark[i0];
     const pix: number[] = [];
     let touches = false;
+    let deep = 0;
     stack.push(i0);
     done[i0] = 1;
     let x0 = w;
@@ -208,7 +211,9 @@ export function checkEdgeFrame(f: EdgeCheckInput): EdgeCheckFrame {
       x1 = Math.max(x1, x);
       y0 = Math.min(y0, y);
       y1 = Math.max(y1, y);
-      if ((kind === 1 ? dIn[i] : dOut[i]) <= 1.5) touches = true;
+      const d = kind === 1 ? dIn[i] : dOut[i];
+      if (d <= 1.5) touches = true;
+      if (d > deep) deep = d;
       for (let dy = -1; dy <= 1; dy++)
         for (let dx = -1; dx <= 1; dx++) {
           const xx = x + dx;
@@ -221,7 +226,8 @@ export function checkEdgeFrame(f: EdgeCheckInput): EdgeCheckFrame {
           }
         }
     }
-    if (pix.length < MIN_BLOB || !touches) continue;
+    // Só a primeira fileira de pixels (até TOLERANCE px da borda) é o serrilhado/meio pixel da borda: não conta.
+    if (pix.length < MIN_BLOB || !touches || deep <= TOLERANCE) continue;
     if (kind === 1) gaps += pix.length;
     else over += pix.length;
     blobs.push({ kind: kind === 1 ? 'vao' : 'invasao', x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1, px: pix.length, pix });
