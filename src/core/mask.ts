@@ -484,16 +484,44 @@ export function personClone<C extends Clip>(c: C): C | null {
   return { ...c, props, mask } as C;
 }
 
-/** Molde da pessoa para camadas atrás: o degradê extra cresce para fora, nunca para dentro do cabelo. */
+/** Os ajustes da borda do "Atrás da pessoa" (no vídeo da pessoa), em px do vídeo final. */
+export const PERSON_EDGE_PROPS = ['personEdgeFeather', 'personEdgeOffset', 'personEdgeLeft', 'personEdgeTop', 'personEdgeRight'] as const;
+
+/**
+ * Quantos px do vídeo final vale 1 px do plano da camada no instante (o Tamanho dela). Na camada 3D é só uma
+ * aproximação (a câmera também muda o tamanho).
+ */
+export const finalPxPerPlanePx = (c: Clip, timelineT: number): number => Math.max(0.01, evalClipProp(c, 'scale', timelineT));
+
+/**
+ * Projeto de antes de 21/dez/2026: os ajustes da borda estavam em px do plano (o vídeo com zoom 4,7× multiplicava o
+ * degradê por 4,7). Passa para px do vídeo final sem mudar o que aparece: cada valor vezes o Tamanho daquele instante.
+ */
+export function personEdgeToFinalPx(c: Clip): void {
+  const sc = c.props.scale;
+  const at = (local: number) => Math.max(0.01, evalProp(sc, local, 1));
+  for (const name of PERSON_EDGE_PROPS) {
+    const ap = c.props[name];
+    if (!ap) continue;
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    c.props[name] = { ...ap, value: r2(ap.value * at(0)), keyframes: ap.keyframes.map((k) => ({ ...k, v: r2(k.v * at(k.t)) })) };
+  }
+}
+
+/**
+ * Molde da pessoa para camadas atrás: o degradê extra cresce para fora, nunca para dentro do cabelo. Os ajustes estão
+ * em px do vídeo final; o desenho da máscara trabalha em px do plano (antes do Tamanho), então divide pelo Tamanho.
+ */
 export function personMatteClone<C extends Clip>(c: C, timelineT: number): C | null {
   const clone = personClone(c);
   if (!clone) return null;
+  const k = finalPxPerPlanePx(c, timelineT);
   const tuning = {
-    feather: evalClipProp(c, 'personEdgeFeather', timelineT),
-    offset: evalClipProp(c, 'personEdgeOffset', timelineT),
-    left: evalClipProp(c, 'personEdgeLeft', timelineT),
-    top: evalClipProp(c, 'personEdgeTop', timelineT),
-    right: evalClipProp(c, 'personEdgeRight', timelineT),
+    feather: evalClipProp(c, 'personEdgeFeather', timelineT) / k,
+    offset: evalClipProp(c, 'personEdgeOffset', timelineT) / k,
+    left: evalClipProp(c, 'personEdgeLeft', timelineT) / k,
+    top: evalClipProp(c, 'personEdgeTop', timelineT) / k,
+    right: evalClipProp(c, 'personEdgeRight', timelineT) / k,
   };
   if (Object.values(tuning).every((v) => v === 0)) return clone;
   return { ...clone, matteTuning: tuning } as C;

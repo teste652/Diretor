@@ -67,6 +67,44 @@ describe('atrás da pessoa', () => {
     expect((source as { mask?: ClipMask }).mask).toEqual((clip(original, 'v1') as { mask?: ClipMask }).mask);
     expect(rangeKey(p, 0, 2)).not.toBe(rangeKey(original, 0, 2));
   });
+  it('os ajustes da borda são px do vídeo final: com zoom, o desenho divide pelo Tamanho', () => {
+    const p = run(behind(), [
+      { op: 'setProperty', clipId: 'v1', prop: 'scale', value: 4 },
+      { op: 'setProperty', clipId: 'v1', prop: 'personEdgeFeather', value: 1.5 },
+      { op: 'setProperty', clipId: 'v1', prop: 'personEdgeOffset', value: -1 },
+      { op: 'setProperty', clipId: 'v1', prop: 'personEdgeTop', value: 2 },
+    ]);
+    const g = masksAt(personMatteClone(clip(p, 'v1'), 1)!, 1)!.items[0];
+    // 1,5 px no MP4 = 0,375 px do plano com zoom 4× (antes: 1,5 × 4 = 6 px no MP4).
+    expect(g.outerFeather).toBeCloseTo(0.375, 5);
+    expect(g.edgeOffset).toBeCloseTo(-0.25, 5);
+    expect(g.edgeTop).toBeCloseTo(0.5, 5);
+  });
+  it('projeto antigo (borda em px da camada) abre convertido, sem mudar o que aparece', () => {
+    const p = run(behind(), [
+      { op: 'setProperty', clipId: 'v1', prop: 'scale', value: 4.7 },
+      { op: 'setProperty', clipId: 'v1', prop: 'personEdgeFeather', value: 1.5 },
+      { op: 'setKeyframe', clipId: 'v1', prop: 'personEdgeOffset', t: 0, v: -1 },
+      { op: 'setKeyframe', clipId: 'v1', prop: 'personEdgeOffset', t: 2, v: 0.5 },
+    ]);
+    const before = masksAt(personMatteClone(clip(p, 'v1'), 1)!, 1)!.items[0];
+    const legacy = JSON.parse(JSON.stringify(p));
+    delete legacy.edgePx;
+    // No arquivo antigo os números eram px do plano: 1,5 px do plano (com 4,7×) = 7,05 px no vídeo final.
+    const plane = legacy.clips.find((c: { id: string }) => c.id === 'v1');
+    plane.props.personEdgeFeather.value = 1.5 / 4.7;
+    plane.props.personEdgeOffset.keyframes.forEach((k: { v: number }) => (k.v /= 4.7));
+    const opened = parseProject(legacy);
+    expect(opened.edgePx).toBe('final');
+    const v = clip(opened, 'v1');
+    expect(v.props.personEdgeFeather.value).toBeCloseTo(1.5, 2);
+    expect(v.props.personEdgeOffset.keyframes.map((k) => k.v)).toEqual([-1, 0.5]);
+    const after = masksAt(personMatteClone(v, 1)!, 1)!.items[0];
+    expect(after.outerFeather).toBeCloseTo(before.outerFeather!, 3);
+    expect(after.edgeOffset).toBeCloseTo(before.edgeOffset!, 3);
+    // Aberto de novo (já em px do vídeo final): não converte outra vez.
+    expect(clip(parseProject(JSON.parse(JSON.stringify(opened))), 'v1').props.personEdgeFeather.value).toBeCloseTo(1.5, 2);
+  });
   it('a máscara de pessoa não recorta o vídeo: só marca onde ela está', () => {
     const p = behind();
     const v = clip(p, 'v1');

@@ -7,12 +7,12 @@
 // - Conferir quadro a quadro: acha vãos, letra sobre o cabelo/rosto e saltos da borda, e marca na prévia.
 
 import { useLayoutEffect, useRef, useState } from 'react';
-import { type EdgeTrackData, EDGE_LOW, lowSpans } from '../core/edgeFollow';
+import { type EdgeTrackData, EDGE_LOW, EDGE_SOFT_MAX as FOLLOW_SOFT_MAX, lowSpans } from '../core/edgeFollow';
 import { type ClipMask, maskItems } from '../core/mask';
 import { type EdgeEdit, EDGE_PUSH_MAX, EDGE_SOFT_MAX, edgeEditWeight } from '../core/maskEdges';
 import type { Clip } from '../core/model';
 import { EDGE_BAND, edgeTracking, useEdgeTracking } from './edgeTracking';
-import { type EdgeCheckFrameOut, edgeChecks, frameBad, frameWarn, startEdgeCheck, useEdgeChecks } from './edgeCheckJob';
+import { type EdgeCheckFrameOut, type EdgeCheckJob, edgeChecks, frameBad, frameWarn, offsetOps, startEdgeCheck, TRY_OFFSETS, useEdgeChecks } from './edgeCheckJob';
 import { type MaskBrush, maskBrush, maskEdit, playback, session, useEdgeFocus, useMaskBrush, useMaskPicked } from './store';
 import { clock } from './TrackingPanel';
 import { NumberField, run, showToast } from './ui';
@@ -193,6 +193,7 @@ export function EdgeFollowBox({ clip: c, index, time }: { clip: Clip; index: num
   useEdgeTracking();
   const picked = useMaskPicked();
   const [band, setBand] = useState(EDGE_BAND);
+  const [soft, setSoft] = useState(0);
   const [range, setRange] = useState<[number, number] | null>(null);
   const it = maskItems((c as { mask?: ClipMask }).mask)[index];
   if (c.kind !== 'video' || it?.shape !== 'path' || c.freeze) return null;
@@ -200,7 +201,7 @@ export function EdgeFollowBox({ clip: c, index, time }: { clip: Clip; index: num
   const points = picked && picked.clipId === c.id && picked.index === index ? picked.points : [];
   const local = Math.min(c.duration, Math.max(0, time - c.start));
   const start = () => {
-    const r = edgeTracking.start(session.view, c.id, index, { band, ...(range ? { from: range[0], to: range[1] } : {}), ...(points.length >= 2 ? { points: span(points, it.points!.length) } : {}) });
+    const r = edgeTracking.start(session.view, c.id, index, { band, ...(soft ? { soft } : {}), ...(range ? { from: range[0], to: range[1] } : {}), ...(points.length >= 2 ? { points: span(points, it.points!.length) } : {}) });
     if ('error' in r) showToast(r.error, true);
   };
   const densify = () => {
@@ -227,6 +228,10 @@ export function EdgeFollowBox({ clip: c, index, time }: { clip: Clip; index: num
           onCommit={setBand}
           testId="edge-band"
         />
+      </div>
+      <div className="prop-row">
+        <label title="Cabelo borrado: a largura (px do vídeo original) do degradê entre a pessoa e o fundo. A borda vai para o meio dele, a meio caminho entre a cor da pessoa e a do fundo. 0 = borda nítida.">Borda borrada (px)</label>
+        <NumberField value={soft} min={0} max={FOLLOW_SOFT_MAX} step={1} digits={0} onCommit={setSoft} testId="edge-soft" />
       </div>
       <div className="field">
         <label>Trecho</label>
@@ -342,14 +347,60 @@ function EdgeFollowDone({ track: tr, clip: c, time, onRedo }: { track: EdgeTrack
 
 const nextAfter = (ts: number[], now: number): number => ts.find((t) => t > now + 1e-3) ?? ts[0] ?? now;
 
+const pxText = (v: number) => `${v > 0 ? '+' : ''}${String(Math.round(v * 100) / 100).replace('.', ',').replace('-', '−')} px`;
+/** O resumo do último "Ajustar contorno sozinho" de cada camada (fica até conferir de novo à mão). */
+const tuned = new Map<string, string>();
+
+/**
+ * Ajustar contorno sozinho: testa o Contorno geral (TRY_OFFSETS, px do vídeo final) no trecho todo, põe o que deixa
+ * menos vão + letra sobre a pessoa (um passo do desfazer) e confere de novo com ele.
+ */
+function autoTune(layerId: string): void {
+  const r = startEdgeCheck(session.view, layerId, {
+    tryOffsets: TRY_OFFSETS,
+    onDone: (job: EdgeCheckJob) => {
+      const best = job.best;
+      if (!best || !job.tries) return;
+      const before = job.frames.reduce((a, f) => a + f.gaps + f.over, 0);
+      const now = job.offsetNow ?? 0;
+      if (Math.abs(best.offset - now) > 1e-6 && !run(offsetOps(session.view, job.videoId, best.offset), 'Ajustar contorno sozinho')) return;
+      tuned.set(
+        layerId,
+        Math.abs(best.offset - now) > 1e-6
+          ? `Contorno geral: ${pxText(now)} → ${pxText(best.offset)}. Vão + letra no cabelo: ${before} → ${best.gaps + best.over} px.`
+          : `O Contorno geral de agora (${pxText(now)}) já é o melhor entre ${pxText(job.tries[0].offset)} e ${pxText(job.tries.at(-1)!.offset)}.`,
+      );
+      const again = startEdgeCheck(session.view, layerId);
+      if (!('abort' in again)) showToast(again.error, true);
+    },
+  });
+  if (!('abort' in r)) showToast(r.error, true);
+}
+
 /** Conferir quadro a quadro a camada de trás `layer` (título, imagem ou forma com "Atrás da pessoa"). */
 export function EdgeCheckBox({ layer, time }: { layer: Clip; time: number }) {
   useEdgeChecks();
   const job = edgeChecks.forLayer(layer.id);
   const start = () => {
+    tuned.delete(layer.id);
     const r = startEdgeCheck(session.view, layer.id);
     if (!('abort' in r)) showToast(r.error, true);
   };
+  const tune = () => {
+    tuned.delete(layer.id);
+    autoTune(layer.id);
+  };
+  const tuneBtn = (
+    <button
+      className="btn small"
+      onClick={tune}
+      title={`Testa o Contorno geral de ${pxText(TRY_OFFSETS[0])} a ${pxText(TRY_OFFSETS.at(-1)!)} (px do vídeo final) em todos os quadros e põe o que deixa menos vão e menos letra no cabelo (Ctrl+Z desfaz). O que sobrar, corrija com o Pincel da borda.`}
+      data-testid="edge-check-tune"
+    >
+      Ajustar contorno sozinho
+    </button>
+  );
+  const tunedText = tuned.get(layer.id);
   const bad = job?.frames.filter(frameBad) ?? [];
   const warn = job?.frames.filter(frameWarn) ?? [];
   const cells =
@@ -366,9 +417,12 @@ export function EdgeCheckBox({ layer, time }: { layer: Clip; time: number }) {
       </h4>
       {!job || job.state === 'cancelled' || job.state === 'failed' ? (
         <>
-          <button className="btn small primary" onClick={start} data-testid="edge-check-start">
-            Conferir a borda
-          </button>
+          <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+            <button className="btn small primary" onClick={start} data-testid="edge-check-start">
+              Conferir a borda
+            </button>
+            {tuneBtn}
+          </div>
           {job?.state === 'failed' && (
             <p className="hint" style={{ color: 'var(--danger, #ff6b6b)' }} data-testid="edge-check-error">
               {job.error}
@@ -383,7 +437,7 @@ export function EdgeCheckBox({ layer, time }: { layer: Clip; time: number }) {
           </div>
           <div className="row" style={{ alignItems: 'center', gap: 8 }}>
             <span className="hint" style={{ margin: 0 }}>
-              Conferindo… {job.done} de {job.total} quadros
+              {job.offsetNow !== undefined ? 'Testando contornos…' : 'Conferindo…'} {job.done} de {job.total} quadros
             </span>
             <button className="btn small" onClick={() => edgeChecks.cancel(job.id)} data-testid="edge-check-cancel">
               Cancelar
@@ -393,6 +447,11 @@ export function EdgeCheckBox({ layer, time }: { layer: Clip; time: number }) {
       ) : (
         <>
           <FrameStrip cells={cells} now={time} onPick={(t) => playback.seek(t)} testId="edge-check-strip" />
+          {tunedText && (
+            <p className="hint" data-testid="edge-check-tuned">
+              {tunedText}
+            </p>
+          )}
           <p className="hint" data-testid="edge-check-result">
             {bad.length + warn.length === 0
               ? `Nenhum vão nem letra sobre a pessoa em ${job.frames.length} quadros.`
@@ -407,6 +466,7 @@ export function EdgeCheckBox({ layer, time }: { layer: Clip; time: number }) {
             <button className="btn small" onClick={start} title="Confere de novo (depois de corrigir)" data-testid="edge-check-redo">
               Conferir de novo
             </button>
+            {tuneBtn}
           </div>
         </>
       )}

@@ -221,12 +221,15 @@ export const PROPS: PropDef[] = [
   // pessoa. 0 = some toda atrás dela; 100 = como se não tivesse pessoa (fica por cima).
   { name: 'matteSee', label: 'Ver através', unit: '%', min: 0, max: 100, default: 0, step: 1, kinds: ['video', 'title', 'image', 'shape'], group: 'matte', sparse: true },
   // Soma suavidade apenas ao molde usado pelas camadas "Atrás da pessoa". O vídeo da pessoa mantém a própria borda.
-  { name: 'personEdgeFeather', label: 'Degradê atrás', unit: 'px', min: 0, max: 80, default: 0, step: 0.5, kinds: ['video', 'image'], group: 'mask', sparse: true },
-  // Ajustes não destrutivos do molde da pessoa: não movem os pontos rastreados nem alteram o vídeo.
-  { name: 'personEdgeOffset', label: 'Contorno geral', unit: 'px', min: -30, max: 30, default: 0, step: 0.5, kinds: ['video', 'image'], group: 'mask', sparse: true },
-  { name: 'personEdgeLeft', label: 'Lado esquerdo', unit: 'px', min: -30, max: 30, default: 0, step: 0.5, kinds: ['video', 'image'], group: 'mask', sparse: true },
-  { name: 'personEdgeTop', label: 'Topo', unit: 'px', min: -30, max: 30, default: 0, step: 0.5, kinds: ['video', 'image'], group: 'mask', sparse: true },
-  { name: 'personEdgeRight', label: 'Lado direito', unit: 'px', min: -30, max: 30, default: 0, step: 0.5, kinds: ['video', 'image'], group: 'mask', sparse: true },
+  // Os cinco ajustes da borda estão em px do VÍDEO FINAL (o desenho divide pelo Tamanho do vídeo: com zoom 4,7×, 1,5 px
+  // continua 1,5 px no MP4). Projeto antigo (em px da camada) é convertido ao abrir (personEdgeToFinalPx).
+  { name: 'personEdgeFeather', label: 'Degradê atrás', unit: 'px', min: 0, max: 200, default: 0, step: 0.25, kinds: ['video', 'image'], group: 'mask', sparse: true },
+  // Ajustes não destrutivos do molde da pessoa: não movem os pontos rastreados nem alteram o vídeo. Lados e Topo puxam
+  // os pontos com força cheia na beirada daquele lado e caem em linha reta até zero no lado oposto da caixa da forma.
+  { name: 'personEdgeOffset', label: 'Contorno geral', unit: 'px', min: -120, max: 120, default: 0, step: 0.25, kinds: ['video', 'image'], group: 'mask', sparse: true },
+  { name: 'personEdgeLeft', label: 'Lado esquerdo', unit: 'px', min: -120, max: 120, default: 0, step: 0.25, kinds: ['video', 'image'], group: 'mask', sparse: true },
+  { name: 'personEdgeTop', label: 'Topo', unit: 'px', min: -120, max: 120, default: 0, step: 0.25, kinds: ['video', 'image'], group: 'mask', sparse: true },
+  { name: 'personEdgeRight', label: 'Lado direito', unit: 'px', min: -120, max: 120, default: 0, step: 0.25, kinds: ['video', 'image'], group: 'mask', sparse: true },
   // Contador (título com `counter`): o número que entra no lugar do # do texto.
   { name: 'count', label: 'Número', unit: '', min: -1e9, max: 1e9, default: 0, step: 1, kinds: ['title'], group: 'counter', sparse: true },
   // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).

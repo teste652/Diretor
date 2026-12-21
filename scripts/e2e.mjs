@@ -6613,6 +6613,23 @@ check(
   ecStart && ecDone && ec1.bad + ec1.warn >= 60 && ec1.overlay && /vão/.test(ec1.flag),
   JSON.stringify(ec1),
 );
+// Ajustar contorno sozinho: com a forma 4 px maior (vão), o melhor dos contornos testados é o que mais aproxima (−1,5
+// px do vídeo final); ele entra num passo do desfazer e a conferência roda de novo sozinha com ele.
+await page.click('[data-testid=edge-check-tune]').catch(() => undefined);
+const tuneDone = await untilMs(() => ev(() => !!document.querySelector('[data-testid=edge-check-tuned]') && !!document.querySelector('[data-testid=edge-check-result]')), 180_000);
+const tune = await ev(() => {
+  const s = window.__diretor.session;
+  const v = s.view.clips.find((x) => x.id === 'bd1');
+  const job = window.__diretor.edgeChecks.forLayer('bd-txt');
+  return { text: document.querySelector('[data-testid=edge-check-tuned]')?.textContent ?? '', offset: v.props.personEdgeOffset?.value, label: s.past.at(-1)?.label, fresh: job?.tries === undefined && job?.state === 'done' };
+});
+await shot('borda-1b-ajustar-contorno-sozinho');
+check(
+  'Ajustar contorno sozinho: testa os contornos, põe o melhor (−1,5 px) num passo do desfazer e confere de novo',
+  tuneDone && tune.offset === -1.5 && tune.label === 'Ajustar contorno sozinho' && /−1,5 px|-1,5 px/.test(tune.text) && tune.fresh,
+  JSON.stringify(tune),
+);
+await ev(() => window.__diretor.session.undo());
 // Mais pontos na borda e Seguir a borda: a forma gruda no quadrado e o vão some.
 await ev(() => {
   window.__diretor.session.setSelection({ clipIds: ['bd1'] });
@@ -6669,6 +6686,24 @@ check(
   'IA: track_mask_edge segue a borda com boa confiança e check_behind_person confere os 90 quadros sem vão',
   mcpEdge?.state === 'done' && mcpEdge.frames === 90 && mcpEdge.lowSpans?.length === 0 && /followEdge/.test(mcpEdge.hint ?? '') && mcpCheck?.state === 'done' && mcpCheck.frames === 90 && mcpCheck.bad === 0,
   JSON.stringify({ mcpEdge: { ...mcpEdge, hint: undefined }, mcpCheck: { ...mcpCheck, png: mcpCheck?.png?.length, hint: undefined } }).slice(0, 900),
+);
+// A IA: testar contornos (tryOffsets), step sem proposta (recusa), seguir com borda borrada (soft) e o pincel por x/y.
+const mcpTune = await untilDone('check_behind_person', { layerId: 'bd-txt', tryOffsets: [-0.5, 0, 0.5] }, 'checkId');
+const mcpStep = await bridgeCall('check_behind_person', { layerId: 'bd-txt', step: 1 });
+const mcpSoft = await untilDone('track_mask_edge', { clipId: 'bd1', soft: 4 }, 'edgeTrackId');
+const xyEdit = await ev(() => {
+  const s = window.__diretor.session;
+  // O meio do lado de cima do quadrado em 11,2 s: x = 102 + 1,2 × 60 + 40 = 214 px de 640, y = 140 de 360.
+  const r = s.dispatch([{ op: 'setEdgeEdit', clipId: 'bd1', edit: { id: 'xy-e2e', x: (214 / 640) * 100, y: (140 / 360) * 100, time: 11.2, push: 1 } }], 'x/y');
+  const c = s.view.clips.find((x) => x.id === 'bd1');
+  const e = c.mask.edits?.find((x) => x.id === 'xy-e2e');
+  if (r.ok) s.undo();
+  return { ok: r.ok, at: e?.at, n: c.mask.points.length };
+});
+check(
+  'IA: check_behind_person testa contornos (tryOffsets) e recusa step sem proposta; track_mask_edge com soft; setEdgeEdit por x/y',
+  mcpTune?.state === 'done' && mcpTune.tries?.length === 3 && typeof mcpTune.best?.offset === 'number' && Array.isArray(mcpTune.applyBest) && mcpStep?.error === 'invalid_param' && mcpSoft?.state === 'done' && mcpSoft.lowSpans?.length === 0 && xyEdit.ok && typeof xyEdit.at === 'number',
+  JSON.stringify({ tries: mcpTune?.tries, best: mcpTune?.best, step: mcpStep, soft: { state: mcpSoft?.state, low: mcpSoft?.lowSpans, score: mcpSoft?.score }, xyEdit }).slice(0, 900),
 );
 // O pincel: "Esconder mais" passado no alto do quadrado vira um ajuste só daquele pedaço da borda.
 await ev(() => window.__diretor.session.setSelection({ clipIds: ['bd1'] }));

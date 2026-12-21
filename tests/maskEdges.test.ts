@@ -127,6 +127,23 @@ describe('ajustes da borda pelas operações', () => {
     expect(edits(clip(p, 'v1'))).toEqual([]);
   });
 
+  it('setEdgeEdit aceita o lugar na tela (x/y em % do quadro, no instante time) e guarda como at', () => {
+    // O lado 1 (de (10,-40) a (15,40)) passa no meio em x = 12,5% da caixa: no quadro 1280×720, x = 800 px (62,5%).
+    let p = run(behind(), [{ op: 'setEdgeEdit', clipId: 'v1', edit: { id: 'xy', x: 62.5, y: 50, push: 1 } }]);
+    expect(edits(clip(p, 'v1'))[0].at).toBeCloseTo(1.5, 2);
+    expect(edits(clip(p, 'v1'))[0]).not.toHaveProperty('x');
+    // Com zoom 2× no vídeo, o mesmo pedaço da borda aparece em x = 640 + 160 × 2 = 960 px (75%).
+    p = run(behind(), [
+      { op: 'setProperty', clipId: 'v1', prop: 'scale', value: 2 },
+      { op: 'setEdgeEdit', clipId: 'v1', edit: { x: 75, y: 50, time: 1, push: 1 } },
+    ]);
+    expect(edits(clip(p, 'v1'))[0].at).toBeCloseTo(1.5, 2);
+    // Longe da borda, ou at e x/y juntos: recusa.
+    expect(fails(behind(), [{ op: 'setEdgeEdit', clipId: 'v1', edit: { x: 5, y: 5, push: 1 } }])).toMatch(/px da borda/);
+    expect(fails(behind(), [{ op: 'setEdgeEdit', clipId: 'v1', edit: { at: 1, x: 62.5, y: 50, push: 1 } }])).toMatch(/at OU x\/y/);
+    expect(fails(behind(), [{ op: 'setEdgeEdit', clipId: 'v1', edit: { x: 62.5, y: 50, time: 99, push: 1 } }])).toMatch(/fora do clipe/);
+  });
+
   it('recusa o que não faz sentido', () => {
     const p = behind();
     expect(fails(p, [{ op: 'setEdgeEdit', clipId: 'v1', edit: { at: 1, push: 0, soft: 0 } }])).toMatch(/push|soft/);

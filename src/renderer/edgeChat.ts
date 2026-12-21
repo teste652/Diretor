@@ -2,10 +2,10 @@
 // quadro a quadro uma camada "Atrás da pessoa" (check_behind_person). As duas tarefas são as mesmas dos botões do
 // painel (andamento na tela do usuário); o resultado vira ops que o Claude propõe (followEdge, setEdgeEdit...).
 
-import { EDGE_LOW, lowSpans } from '../core/edgeFollow';
+import { EDGE_LOW, EDGE_SOFT_MAX, lowSpans } from '../core/edgeFollow';
 import { type ClipMask, maskItems } from '../core/mask';
-import { findClip } from '../core/model';
-import { type EdgeCheckJob, edgeChecks, frameBad, frameWarn, startEdgeCheck } from './edgeCheckJob';
+import { findClip, type Project } from '../core/model';
+import { type EdgeCheckJob, edgeChecks, frameBad, frameWarn, offsetOps, startEdgeCheck, TRY_OFFSETS } from './edgeCheckJob';
 import { type EdgeJob, edgeTracking } from './edgeTracking';
 import { session } from './store';
 
@@ -37,6 +37,7 @@ export async function trackMaskEdgeForChat(params: Record<string, unknown>): Pro
       ...(from !== undefined ? { from: from - c.start } : {}),
       ...(to !== undefined ? { to: to - c.start } : {}),
       ...(num('band') !== undefined ? { band: Math.max(2, Math.min(30, num('band')!)) } : {}),
+      ...(num('soft') ? { soft: Math.max(0, Math.min(EDGE_SOFT_MAX, num('soft')!)) } : {}),
       ...(pts?.length ? { points: pts } : {}),
     });
     if ('error' in r) return { error: 'invalid_param', message: r.error };
@@ -76,16 +77,24 @@ export async function trackMaskEdgeForChat(params: Record<string, unknown>): Pro
 }
 
 /** Conferir quadro a quadro: começa (ou acompanha pelo checkId) e devolve os quadros com problema e a folha PNG. */
-export async function checkBehindPersonForChat(params: Record<string, unknown>): Promise<unknown> {
+export async function checkBehindPersonForChat(
+  params: Record<string, unknown>,
+  projectFor: (proposalId: string | undefined, step?: number) => Project | { error: string; message: string },
+): Promise<unknown> {
   let job: EdgeCheckJob | undefined;
   if (typeof params.checkId === 'string') {
     job = edgeChecks.get(params.checkId);
     if (!job) return { error: 'not_found', message: `Conferência ${params.checkId} não encontrada: chame de novo com layerId.` };
   } else {
     if (typeof params.layerId !== 'string') return { error: 'invalid_param', message: 'Passe layerId (a camada com "Atrás da pessoa") ou checkId.' };
-    const r = startEdgeCheck(session.view, params.layerId, {
+    // Como no render_draft: a proposta (a aberta, sem proposalId) com as etapas que ainda esperam; step = só até ela.
+    const project = projectFor(typeof params.proposalId === 'string' ? params.proposalId : undefined, typeof params.step === 'number' ? params.step : undefined);
+    if ('error' in project) return project;
+    const tryOffsets = params.tryOffsets === true ? TRY_OFFSETS : Array.isArray(params.tryOffsets) ? (params.tryOffsets as unknown[]).filter((x): x is number => typeof x === 'number' && Number.isFinite(x)) : undefined;
+    const r = startEdgeCheck(project, params.layerId, {
       ...(typeof params.from === 'number' ? { from: params.from } : {}),
       ...(typeof params.to === 'number' ? { to: params.to } : {}),
+      ...(tryOffsets?.length ? { tryOffsets } : {}),
     });
     if (!('abort' in r)) return { error: 'invalid_param', message: r.error };
     job = r;
@@ -123,6 +132,15 @@ export async function checkBehindPersonForChat(params: Record<string, unknown>):
     issues,
     ...(job.sheetTimes?.length ? { sheetTimes: job.sheetTimes.map(r2), image: 'Os piores quadros (no tamanho do vídeo): ciano = vão (fundo aparecendo entre a letra e a pessoa), vermelho = letra por cima da pessoa.' } : {}),
     ...(job.png ? { png: job.png } : {}),
+    ...(job.tries && job.best
+      ? {
+          offsetNow: job.offsetNow,
+          tries: job.tries,
+          best: job.best,
+          applyBest: offsetOps(session.view, job.videoId, job.best.offset),
+          tryHint: `Contorno geral (px do vídeo final) testado de ${job.tries[0].offset} a ${job.tries.at(-1)!.offset}: o melhor é ${job.best.offset} (vão ${job.best.gaps} px + letra sobre a pessoa ${job.best.over} px no trecho; issues e a folha acima são do valor atual, ${job.offsetNow}). Aplique as ops de applyBest numa proposta (tiram os pontos de animação do Contorno geral) e corrija o que sobrar com setEdgeEdit no lugar.`,
+        }
+      : {}),
     hint: 'vão (gap) = a máscara da pessoa está grande demais ali: setEdgeEdit com push negativo (mostra mais a letra) no lugar; invasão (over) = pequena demais: push positivo. Salto (jump) = a borda pulou nesse quadro: corrija o ponto de animação da forma. É conferência por cor (cabelo e fundo da mesma cor confundem): olhe a folha antes de mexer.',
   };
 }

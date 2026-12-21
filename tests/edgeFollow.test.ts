@@ -22,6 +22,23 @@ const circle = (cx: number, cy: number, r: number, n = 32): [number, number][] =
   Array.from({ length: n }, (_, i) => [cx + r * Math.cos((i / n) * Math.PI * 2), cy + r * Math.sin((i / n) * Math.PI * 2)] as [number, number]);
 const err = (pts: [number, number][], cx: number, cy: number, r: number) => Math.max(...pts.map(([x, y]) => Math.abs(Math.hypot(x - cx, y - cy) - r)));
 
+/** O disco com a borda BORRADA (degradê linear de `ramp` px, como cabelo fora de foco) e um chiado de vídeo. */
+function blurred(w: number, h: number, cx: number, cy: number, r: number, ramp: number, seed: number): Rgb {
+  const data = new Uint8Array(w * h * 3);
+  let s = seed;
+  const rnd = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff) - 0.5;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 3;
+      const a = Math.min(1, Math.max(0, 0.5 - (Math.hypot(x + 0.5 - cx, y + 0.5 - cy) - r) / ramp));
+      const n = rnd() * 16;
+      const bg = [90, 170, 80];
+      const fg = [35, 28, 24];
+      for (let c = 0; c < 3; c++) data[o + c] = Math.max(0, Math.min(255, Math.round(fg[c] * a + bg[c] * (1 - a) + n)));
+    }
+  return { w, h, data };
+}
+
 describe('seguir a borda', () => {
   it('gruda na borda de verdade quadro a quadro, mesmo com o palpite errando alguns px', () => {
     const f = new EdgeFollower({ band: 8 });
@@ -34,6 +51,28 @@ describe('seguir a borda', () => {
       expect(err(res.pts, cx, 100, r)).toBeLessThan(1);
       expect(res.score).toBeGreaterThan(0.6);
     }
+  });
+
+  it('borda borrada (~10 px): com soft, cada ponto vai para o meio do degradê e não pula pelo platô', () => {
+    const run = (soft: number) => {
+      const f = new EdgeFollower({ band: 8, soft });
+      let worst = 0;
+      let bias = 0;
+      for (let k = 0; k < 8; k++) {
+        const cx = 100 + k;
+        const res = f.next(blurred(220, 200, cx, 100, 50, 10, k + 1), circle(cx - 3, 100, 53), new Array(32).fill(true));
+        const ds = res.pts.map(([x, y]) => Math.hypot(x - cx, y - 100) - 50);
+        worst = Math.max(worst, ...ds.map(Math.abs));
+        bias = Math.max(bias, Math.abs(ds.reduce((a, b) => a + b, 0) / ds.length));
+      }
+      return { worst, bias };
+    };
+    const sharp = run(0);
+    const soft = run(10);
+    // Medido: sem soft até ~3,5 px de erro; com soft, menos de 1 px e sem puxar para um lado.
+    expect(sharp.worst).toBeGreaterThan(2);
+    expect(soft.worst).toBeLessThan(1.2);
+    expect(soft.bias).toBeLessThan(0.3);
   });
 
   it('só os pontos escolhidos andam; os outros ficam no palpite', () => {

@@ -179,6 +179,7 @@ import {
   sidesBetween,
 } from './mask';
 import { edgeTrackStore, followEdgeOps } from './edgeFollow';
+import { edgePlaceAt } from './render';
 import {
   type EdgeEdit,
   EDGE_BLEND_MAX,
@@ -684,7 +685,7 @@ export type Op =
    * suaviza só ali (px), `span`/`blend` a largura (px ao longo do contorno) e `from`/`to`/`fade` o trecho do tempo (s do
    * clipe). Vira updateClip com a máscara.
    */
-  | { op: 'setEdgeEdit'; clipId: string; index?: number; edit: Partial<EdgeEdit> }
+  | { op: 'setEdgeEdit'; clipId: string; index?: number; edit: Partial<EdgeEdit> & { x?: number; y?: number; time?: number } }
   /** Tira um ajuste local da borda (pelo id) ou todos (`all`). */
   | { op: 'removeEdgeEdit'; clipId: string; index?: number; id?: string; all?: boolean }
   /**
@@ -2117,11 +2118,27 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         break;
       }
       for (const k of Object.keys(e))
-        if (!['id', 'at', 'span', 'blend', 'push', 'soft', 'from', 'to', 'fade'].includes(k)) push('invalid_param', `edit.${k} não existe (use at, push, soft, span, blend, from, to, fade e id).`);
+        if (!['id', 'at', 'x', 'y', 'time', 'span', 'blend', 'push', 'soft', 'from', 'to', 'fade'].includes(k))
+          push('invalid_param', `edit.${k} não existe (use at ou x/y/time, push, soft, span, blend, from, to, fade e id).`);
       const cur = isStr(e.id) ? edits.find((x) => x.id === e.id) : undefined;
       if (e.id !== undefined && !isStr(e.id)) push('invalid_param', 'edit.id deve ser um texto.');
       if (!cur && edits.length >= EDGE_EDIT_MAX) push('out_of_range', `A máscara já tem ${EDGE_EDIT_MAX} ajustes da borda (o máximo): junte ou tire alguns.`);
-      if (!cur && e.at === undefined) push('invalid_param', `edit.at (o lugar no contorno: ponto + fração, de 0 a ${n}) é obrigatório num ajuste novo.`);
+      const byXY = e.x !== undefined || e.y !== undefined || e.time !== undefined;
+      if (byXY) {
+        // O lugar pela tela: x/y em % do quadro, no instante time (s da linha do tempo).
+        if (e.at !== undefined) push('invalid_param', 'Mande at OU x/y (o lugar na tela), não os dois.');
+        else if (!isNum(e.x) || !isNum(e.y)) push('invalid_param', 'edit.x e edit.y (% do quadro, 0,0 = canto de cima à esquerda) vão juntos.');
+        else if (e.time !== undefined && !isNum(e.time)) push('invalid_param', 'edit.time (s da linha do tempo) deve ser um número.');
+        else {
+          const when = edgeXYTime(c, e);
+          if (when < c.start - EPS || when > c.start + c.duration + EPS) push('out_of_range', `edit.time (${round(when)} s) fica fora do clipe (${round(c.start)} a ${round(c.start + c.duration)} s da linha do tempo).`);
+          else {
+            const q = edgePlaceAt(p, c, i, when, e.x as number, e.y as number);
+            if ('error' in q) push('invalid_param', q.error);
+            else if (q.dist > EDGE_XY_NEAR) push('out_of_range', `O ponto (${e.x}%, ${e.y}%) fica a ${q.dist} px da borda da máscara em ${round(when)} s: mande um ponto em cima da borda (até ${EDGE_XY_NEAR} px).`);
+          }
+        }
+      } else if (!cur && e.at === undefined) push('invalid_param', `edit.at (o lugar no contorno: ponto + fração, de 0 a ${n}) ou edit.x/edit.y (o lugar na tela) é obrigatório num ajuste novo.`);
       const num = (k: string, a: number, b: number, what: string) => {
         if (e[k] === undefined) return;
         if (!isNum(e[k])) push('invalid_param', `edit.${k} deve ser um número.`);
@@ -2747,6 +2764,16 @@ function retimeEdges(c: Clip, newDur: number, map: (t: number) => number | null)
   l.mask = fromMaskItems(items.map((it) => (it.edits?.length ? { ...it, edits: retimeEdgeEdits(it.edits, newDur, map) } : it)))!;
 }
 
+/** Até onde (px do vídeo final) o ponto x/y de um setEdgeEdit pode ficar da borda da máscara. */
+const EDGE_XY_NEAR = 40;
+
+/** O instante (s da linha do tempo) do x/y de um setEdgeEdit: time, ou o começo do trecho (from), ou o do clipe. */
+function edgeXYTime(c: Clip, e: Record<string, unknown>): number {
+  if (isNum(e.time)) return e.time;
+  if (isNum(e.from)) return c.start + e.from;
+  return c.start;
+}
+
 /** As primitivas do pincel da borda: a máscara com o ajuste posto, mudado ou tirado. */
 function edgeEditOps(p: Project, o: Extract<Op, { op: 'setEdgeEdit' } | { op: 'removeEdgeEdit' }>): Op[] {
   const c = findClip(p, o.clipId)!;
@@ -2758,7 +2785,15 @@ function edgeEditOps(p: Project, o: Extract<Op, { op: 'setEdgeEdit' } | { op: 'r
     const next = o.all ? [] : edits.filter((e) => e.id !== o.id);
     return [{ op: 'updateClip', clipId: c.id, set: { mask: withItemAt(c, i, { ...it, edits: next }) } }];
   }
-  const raw = o.edit as Record<string, unknown>;
+  const raw = { ...(o.edit as Record<string, unknown>) };
+  // O lugar pela tela vira o lugar no contorno (o que fica guardado: anda junto com a borda na forma animada).
+  if (isNum(raw.x) && isNum(raw.y)) {
+    const q = edgePlaceAt(p, c, i, edgeXYTime(c, raw), raw.x, raw.y);
+    if ('at' in q) raw.at = q.at;
+  }
+  delete raw.x;
+  delete raw.y;
+  delete raw.time;
   const at = edits.findIndex((e) => e.id === raw.id);
   const base: Partial<EdgeEdit> = at >= 0 ? { ...edits[at] } : {};
   const merged: Record<string, unknown> = { ...base, ...raw };

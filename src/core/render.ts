@@ -10,6 +10,7 @@ import { cameraAt, insideQuad, projectedQuad, type Scene3D, sceneAt, worldMatrix
 import {
   canHavePerson,
   type ClipMatte,
+  contourPlaces,
   fillMaskAlpha,
   hasPerson,
   isMaskKind,
@@ -18,12 +19,14 @@ import {
   type MaskGeom,
   type MaskRegion,
   type MaskSet,
+  maskAt,
   masksAt,
   maskImageSize,
   maskKey,
   maskShowBox,
   matteSources,
   personMatteClone,
+  placeNear,
 } from './mask';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
@@ -668,6 +671,28 @@ export function planeRect(
   const pw = L.width + c.style.fontSize * 0.9;
   const ph = L.height + c.style.fontSize * 0.4;
   return { x: L.cx - (pw * L.scale) / 2, y: L.cy - (ph * L.scale) / 2, w: pw * L.scale, h: ph * L.scale, pw, ph };
+}
+
+/**
+ * O lugar no contorno (ponto + fração, o `at` do pincel da borda) da máscara por pontos `index` de um vídeo ou imagem
+ * mais perto do ponto (`x`, `y`) DO QUADRO (% do quadro do projeto, 0,0 = canto de cima à esquerda) no instante `t`
+ * (s da linha do tempo), e a distância dele até a borda (px do vídeo final). Sem quadro de vídeo: o tamanho vem do
+ * arquivo (a mídia do projeto).
+ */
+export function edgePlaceAt(p: Project, c: Clip, index: number, t: number, x: number, y: number): { at: number; dist: number } | { error: string } {
+  if (c.kind !== 'video' && c.kind !== 'image') return { error: 'x/y valem na máscara de um vídeo ou imagem (num título ou forma, use at).' };
+  if (in3D(c)) return { error: 'Numa camada 3D, use at (o lugar no contorno).' };
+  const m = p.media.find((it) => it.id === (c as VideoClip | ImageClip).mediaId);
+  if (!m || !(m.width > 0) || !(m.height > 0)) return { error: 'O tamanho do arquivo deste clipe não é conhecido: use at.' };
+  const fit = c.kind === 'video' ? videoFit(p, m) : imageFit(p, m, (c as ImageClip).fit);
+  const r = c.kind === 'video' ? videoRect(p, c as VideoClip, m, t) : imageRect(p, c as ImageClip, m, t);
+  const g = maskAt(c, t, index);
+  if (!g || g.shape !== 'path') return { error: `A máscara ${index + 1} não é por pontos.` };
+  const q = unturn((x / 100) * p.settings.width, (y / 100) * p.settings.height, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
+  const k = r.w / Math.max(1e-9, fit.w);
+  const near = placeNear(contourPlaces(g, fit.w, fit.h), (q.x - r.x) / Math.max(1e-9, k), (q.y - r.y) / Math.max(1e-9, r.h / Math.max(1e-9, fit.h)));
+  if (!near) return { error: `A máscara ${index + 1} tem pontos de menos.` };
+  return { at: Math.round(near.at * 1000) / 1000, dist: Math.round(near.dist * k * 100) / 100 };
 }
 
 const hasOffscreen = () => typeof OffscreenCanvas !== 'undefined';
