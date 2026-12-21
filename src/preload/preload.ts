@@ -275,6 +275,15 @@ const api = {
   trackStart: (id: string, req: import('../main/tracker').TrackRequest): Promise<import('../main/tracker').TrackResult | { error: string } | { cancelled: true }> =>
     ipcRenderer.invoke('track:start', id, req),
   trackCancel: (id: string): Promise<boolean> => ipcRenderer.invoke('track:cancel', id),
+  /** Segue a borda da máscara quadro a quadro (no processo principal); o andamento chega por onEdgeProgress. */
+  edgeStart: (id: string, req: import('../main/edgeTracker').EdgeRequest): Promise<import('../main/edgeTracker').EdgeResult | { error: string } | { cancelled: true }> =>
+    ipcRenderer.invoke('edge:start', id, req),
+  edgeCancel: (id: string): Promise<boolean> => ipcRenderer.invoke('edge:cancel', id),
+  onEdgeProgress: (fn: (p: { id: string; done: number }) => void) => {
+    const h = (_e: unknown, p: { id: string; done: number }) => fn(p);
+    ipcRenderer.on('edge:progress', h);
+    return () => ipcRenderer.removeListener('edge:progress', h);
+  },
   onTrackProgress: (fn: (p: { id: string; done: number }) => void) => {
     const h = (_e: unknown, p: { id: string; done: number }) => fn(p);
     ipcRenderer.on('track:progress', h);

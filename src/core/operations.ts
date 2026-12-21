@@ -178,6 +178,7 @@ import {
   densifyPts,
   sidesBetween,
 } from './mask';
+import { edgeTrackStore, followEdgeOps } from './edgeFollow';
 import {
   type EdgeEdit,
   EDGE_BLEND_MAX,
@@ -693,6 +694,12 @@ export type Op =
    */
   | { op: 'densifyMask'; clipId: string; index?: number; spacing: number; from?: number; to?: number }
   /**
+   * Macro do Seguir a borda: a forma da máscara por pontos passa a seguir a borda achada quadro a quadro
+   * (`edgeTrackId`, do botão Seguir a borda ou de track_mask_edge). Os pontos de animação da forma no trecho seguido
+   * saem e entram os quadros que bastam (erro de até `tolerance` px, padrão 0,35).
+   */
+  | { op: 'followEdge'; edgeTrackId: string; tolerance?: number }
+  /**
    * Macro do recorte por outra camada (track matte): `source` vira o molde do clipe (e some da imagem). `mode` alpha
    * (onde a outra tem imagem) ou luma (onde ela é clara); `invert` mostra o contrário; `remove` tira.
    */
@@ -903,6 +910,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setEdgeEdit: ['clipId', 'index', 'edit'],
   removeEdgeEdit: ['clipId', 'index', 'id', 'all'],
   densifyMask: ['clipId', 'index', 'spacing', 'from', 'to'],
+  followEdge: ['edgeTrackId', 'tolerance'],
   setMatte: ['clipId', 'source', 'mode', 'invert', 'remove'],
   followTrack: ['trackId', 'clipId', 'target', 'size', 'tolerance'],
   freezeFrame: ['clipId', 'at', 'duration'],
@@ -2066,6 +2074,21 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       break;
     }
+    case 'followEdge': {
+      const tr = isStr(o.edgeTrackId) ? edgeTrackStore.get(o.edgeTrackId) : undefined;
+      if (!tr) {
+        push('target_not_found', `Borda seguida "${String(o.edgeTrackId)}" não encontrada: siga a borda de novo (track_mask_edge).`);
+        break;
+      }
+      const c = need(tr.clipId);
+      if (!c) break;
+      const it = maskItems((c as Layer3DClip).mask)[tr.index];
+      if (it?.shape !== 'path' || it.points?.length !== tr.count)
+        push('invalid_param', `A máscara ${tr.index + 1} mudou de pontos depois de seguir a borda (tinha ${tr.count}): siga a borda de novo.`);
+      if (o.tolerance !== undefined && (!isNum(o.tolerance) || o.tolerance < 0.05 - EPS || o.tolerance > 10 + EPS)) push('out_of_range', 'tolerance (px) vai de 0,05 a 10.');
+      if (tr.frames.some((f) => f.t > c.duration + 1e-3)) push('invalid_param', 'O clipe ficou mais curto que o trecho seguido: siga a borda de novo.');
+      break;
+    }
     case 'setEdgeEdit':
     case 'removeEdgeEdit': {
       const c = need(o.clipId);
@@ -2858,6 +2881,13 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'setMask') return setMaskOps(p, o);
   if (o.op === 'setMaskShape') return setMaskShapeOps(p, o);
   if (o.op === 'setEdgeEdit' || o.op === 'removeEdgeEdit') return edgeEditOps(p, o);
+  if (o.op === 'followEdge') {
+    const tr = edgeTrackStore.get(o.edgeTrackId)!;
+    const c = findClip(p, tr.clipId)!;
+    const plane = planePx(p, c);
+    const box = (k: 'W' | 'H') => evalProp(c.props[maskPropName(tr.index, k)], tr.frames[0].t, propDef(maskPropName(tr.index, k))!.default) / 100;
+    return applyOps(p, followEdgeOps(p, tr, box('W') * plane.w, box('H') * plane.h, o.tolerance)).applied;
+  }
   if (o.op === 'setMatte') {
     const c = findClip(p, o.clipId) as Layer3DClip;
     if (o.remove) return [{ op: 'updateClip', clipId: c.id, set: { matte: null } }];
@@ -4122,6 +4152,8 @@ export function describeOp(o: Op): string {
       return o.all ? 'Tirar os ajustes da borda' : 'Tirar ajuste da borda';
     case 'densifyMask':
       return 'Mais pontos na borda da máscara';
+    case 'followEdge':
+      return 'Máscara seguindo a borda';
     case 'setMatte':
       return o.remove ? 'Tirar o recorte' : 'Recorte por outra camada';
     case 'freezeFrame':

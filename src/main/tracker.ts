@@ -47,6 +47,24 @@ type Deps = { ffmpegPath: () => string | null; dir: () => string };
 
 /** Lê os quadros em cinza de [start, start + dur) do arquivo, na taxa `fps`, no tamanho w×h. */
 async function* grayFrames(ff: string, path: string, start: number, dur: number, fps: number, w: number, h: number, signal: AbortSignal, onProc: (p: ChildProcess) => void): AsyncGenerator<Gray> {
+  for await (const data of rawFrames(ff, path, start, dur, `fps=${fps},scale=${w}:${h}:flags=area,format=gray`, 'gray', w * h, signal, onProc)) yield { w, h, data };
+}
+
+/**
+ * Lê os quadros de [start, start + dur) do arquivo pelo filtro `vf` do ffmpeg, cada um com `size` bytes no formato
+ * `pixFmt` (gray, rgb24...), um por vez (o ffmpeg espera quem lê).
+ */
+export async function* rawFrames(
+  ff: string,
+  path: string,
+  start: number,
+  dur: number,
+  vf: string,
+  pixFmt: string,
+  size: number,
+  signal: AbortSignal,
+  onProc: (p: ChildProcess) => void,
+): AsyncGenerator<Uint8Array> {
   const args = [
     '-hide_banner',
     '-nostdin',
@@ -61,11 +79,11 @@ async function* grayFrames(ff: string, path: string, start: number, dur: number,
     '-an',
     '-sn',
     '-vf',
-    `fps=${fps},scale=${w}:${h}:flags=area,format=gray`,
+    vf,
     '-f',
     'rawvideo',
     '-pix_fmt',
-    'gray',
+    pixFmt,
     'pipe:1',
   ];
   const proc = spawn(ff, args, { windowsHide: true });
@@ -75,8 +93,7 @@ async function* grayFrames(ff: string, path: string, start: number, dur: number,
   } catch {
     /* prioridade normal */
   }
-  const size = w * h;
-  const queue: Gray[] = [];
+  const queue: Uint8Array[] = [];
   let pending: Buffer = Buffer.alloc(0);
   let ended = false;
   let error = '';
@@ -89,7 +106,7 @@ async function* grayFrames(ff: string, path: string, start: number, dur: number,
   proc.stdout!.on('data', (chunk: Buffer) => {
     pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
     while (pending.length >= size) {
-      queue.push({ w, h, data: new Uint8Array(pending.subarray(0, size)) });
+      queue.push(new Uint8Array(pending.subarray(0, size)));
       pending = pending.subarray(size);
     }
     // Não deixa acumular: espera o rastreador.

@@ -7,7 +7,7 @@ const sq = pointsForShape('rect');
 const geom = (g: Partial<MaskGeom> = {}): MaskGeom => ({ shape: 'path', invert: false, cx: 0, cy: 0, w: 0.5, h: 0.5, radius: 0, feather: 0, points: sq, ...g });
 // Plano 100×100: o quadrado vai de 25 a 75. O lado 1 (do ponto 1, canto de cima à direita, ao 2) é a borda direita x = 75.
 
-const edits = (c: { mask?: ClipMask }) => maskItems(c.mask)[0]?.edits ?? [];
+const edits = (c: object) => maskItems((c as { mask?: ClipMask }).mask)[0]?.edits ?? [];
 
 describe('ajustes locais da borda (pincel)', () => {
   it('empurrar para fora cresce só o trecho do ajuste; o resto da borda não anda', () => {
@@ -145,7 +145,7 @@ describe('ajustes da borda pelas operações', () => {
     expect(edits(clip(p, 'v1'))[0].at).toBeCloseTo(1.5, 5);
     p = run(p, [{ op: 'densifyMask', clipId: 'v1', spacing: 20 }]);
     const v = clip(p, 'v1');
-    const it = maskItems(v.mask)[0];
+    const it = maskItems((v as { mask?: ClipMask }).mask)[0];
     expect(it.points!.length).toBeGreaterThan(4);
     // O ajuste continua no meio do lado direito (entre os pontos que eram 1 e 2).
     const n = it.points!.length;
@@ -167,7 +167,7 @@ describe('ajustes da borda pelas operações', () => {
     const before = clip(p, 'v1');
     p = run(p, [{ op: 'densifyMask', clipId: 'v1', spacing: 12 }]);
     const after = clip(p, 'v1');
-    const n = maskItems(after.mask)[0].points!.length;
+    const n = maskItems((after as { mask?: ClipMask }).mask)[0].points!.length;
     expect(n).toBeGreaterThan(8);
     for (const k of after.props.maskPath.keyframes) expect(k.pts!.length).toBe(n);
     // A borda fica quase no mesmo lugar (a curva por mais pontos é quase a mesma).
