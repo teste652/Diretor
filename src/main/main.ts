@@ -30,6 +30,7 @@ import { registerCacheSpace } from './cacheSpace';
 import { registerFrameReaders } from './frameReader';
 import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAnalyzer';
 import { registerTracker, type TrackRequest } from './tracker';
+import { type EdgeRequest, registerEdgeTracker } from './edgeTracker';
 import { type MoveResult, moveIntoPlace } from './replace';
 import { fechamentoCancelado, iniciarAtualizacao } from './updater';
 import { knownProjectFiles, registerProject, registerProjects, writeProjectFile } from './projects';
@@ -124,6 +125,15 @@ ipcMain.handle('track:start', async (e, id: string, req: TrackRequest) =>
   }),
 );
 ipcMain.handle('track:cancel', (_e, id: string) => tracker.cancel(String(id)));
+
+// Seguir a borda (a máscara da pessoa grudando na borda de verdade, quadro a quadro): tarefa em segundo plano.
+const edgeTracker = registerEdgeTracker({ ffmpegPath: () => ffmpegPath() || null });
+ipcMain.handle('edge:start', async (e, id: string, req: EdgeRequest) =>
+  edgeTracker.follow(String(id), req, (done) => {
+    if (!e.sender.isDestroyed()) e.sender.send('edge:progress', { id, done });
+  }),
+);
+ipcMain.handle('edge:cancel', (_e, id: string) => edgeTracker.cancel(String(id)));
 
 // Vídeo de referência: o ritmo, as transições, a cor e a batida viram uma receita para a IA.
 const referenceAnalyzer = registerReferenceAnalyzer({
@@ -1473,6 +1483,7 @@ app.on('will-quit', (event) => {
   for (const scan of scans.values()) scan.cancel();
   scans.clear();
   tracker.stopAll();
+  edgeTracker.stopAll();
   if (!jobs.size && !downloader.active() && !proxies.active() && !audioCache.active()) return;
   event.preventDefault();
   void Promise.all([abortAllExports(), downloader.stopAll(), proxies.stopAll(), audioCache.stopAll()]).finally(() => app.quit());

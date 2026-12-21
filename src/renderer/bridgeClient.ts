@@ -1,4 +1,5 @@
 import { handleBridge } from '../core/api';
+import { checkBehindPersonForChat, trackMaskEdgeForChat } from './edgeChat';
 import { chat } from './chat';
 import { exportFromChat, exportStatusForChat } from './ExportPage';
 import { session } from './store';
@@ -45,6 +46,8 @@ const LABEL: Record<string, string> = {
   export_status: 'conferiu a fila de exportação',
   find_breaths: 'analisou o áudio',
   track_object: 'rastreou um objeto do vídeo',
+  track_mask_edge: 'seguiu a borda da máscara da pessoa',
+  check_behind_person: 'conferiu quadro a quadro o texto atrás da pessoa',
   create_visual_reference: 'montou a referência visual',
   preview_visual_edit: 'conferiu a composição da edição',
   inspect_reference_video: 'conferiu quadros do vídeo de referência',
@@ -630,6 +633,8 @@ export function connectBridge(): () => void {
       else if (method === 'import_media') result = await importMediaForChat((params ?? {}) as Record<string, unknown>, client);
       else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'track_mask_edge') result = await trackMaskEdgeForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'check_behind_person') result = await checkBehindPersonForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'analyze_reference_video') result = await analyzeReferenceForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
       else if (method === 'review_edit') result = await reviewForChat(params, ctrl.signal);
       else if (method === 'render_draft') result = await renderDraftForChat(params, ctrl.signal);

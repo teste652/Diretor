@@ -20,6 +20,7 @@
 
 import type { AnimProp, Clip, ClipKind, Keyframe, ShapePts } from './model';
 import { evalClipProp, evalProp, evalShape, propDef, shapeMark, sortedKeyframes } from './properties';
+import { type EdgeEdit, type EdgeEditNow, applyEdgeEdits, edgeEditsAt, readEdgeEdits } from './maskEdges';
 
 export type MaskShape = 'rect' | 'ellipse' | 'path';
 export const MASK_SHAPES: MaskShape[] = ['rect', 'ellipse', 'path'];
@@ -33,7 +34,7 @@ export const MASK_MODE_LABEL: Record<MaskMode, string> = { add: 'Somar', subtrac
 export const MAX_MASKS = 4;
 /** Pontos de uma máscara por pontos. */
 export const MIN_MASK_POINTS = 3;
-export const MAX_MASK_POINTS = 100;
+export const MAX_MASK_POINTS = 240;
 /** Até onde um ponto pode ir (em % da caixa, a partir do meio). */
 export const MASK_POINT_LIMIT = 400;
 
@@ -59,6 +60,11 @@ export interface MaskItem {
    * máscaras de pessoa de uma camada se juntam entre elas (com o modo de cada uma, a 1ª delas é a base).
    */
   person?: boolean;
+  /**
+   * Só na forma por pontos: ajustes locais da borda (o pincel da borda), presos a um lugar do contorno. Empurram um
+   * trecho para fora ou para dentro e/ou suavizam só ali, sem mexer nos pontos (src/core/maskEdges.ts).
+   */
+  edits?: EdgeEdit[];
 }
 
 /** As máscaras de um clipe: a 1ª nos campos de cima (como sempre foi) e as outras em `more`. */
@@ -83,9 +89,16 @@ export function fromMaskItems(items: MaskItem[]): ClipMask | null {
     invert: it.invert === true,
     ...(it.shape === 'path' && it.points ? { points: it.points } : {}),
     ...(it.person ? { person: true } : {}),
+    ...(it.shape === 'path' && it.edits?.length ? { edits: it.edits } : {}),
   });
   // A 1ª diz também que não é de pessoa (quem recebe junta os campos dela com os da antiga).
-  return { ...item(first), ...(first.person ? {} : { person: false }), more: rest.map((it) => ({ ...item(it), mode: it.mode ?? 'add' })) };
+  // E que não tem ajustes da borda (senão os da antiga ficariam).
+  return {
+    ...item(first),
+    ...(first.person ? {} : { person: false }),
+    ...(first.shape === 'path' && !first.edits?.length ? { edits: [] } : {}),
+    more: rest.map((it) => ({ ...item(it), mode: it.mode ?? 'add' })),
+  };
 }
 
 /** Quantas máscaras o clipe tem. */
@@ -226,6 +239,108 @@ export function shapeKeysWithout(ap: AnimProp, j: number): Keyframe[] {
   });
 }
 
+// ---------- mais pontos na borda (para seguir o contorno de perto) ----------
+
+/**
+ * O ponto da forma no lado que vai do ponto `j` ao seguinte, na fração `u` (0 a 1): na reta, ou na curva que a forma
+ * desenha ali (as mesmas alças de pathPolygon). Pontos em % da caixa; a conta não depende do tamanho da caixa.
+ */
+export function sidePoint(pts: ShapePts, smooth: readonly boolean[], j: number, u: number): [number, number] {
+  const n = pts.length;
+  const a = pts[j];
+  const b = pts[(j + 1) % n];
+  const pa = pts[(j + n - 1) % n];
+  const nb = pts[(j + 2) % n];
+  const h1 = smooth[j] ? [(b[0] - pa[0]) / 6, (b[1] - pa[1]) / 6] : [0, 0];
+  const h2 = smooth[(j + 1) % n] ? [-(nb[0] - a[0]) / 6, -(nb[1] - a[1]) / 6] : [0, 0];
+  const v = 1 - u;
+  const k0 = v * v * v;
+  const k1 = 3 * v * v * u;
+  const k2 = 3 * v * u * u;
+  const k3 = u * u * u;
+  return [
+    r2(k0 * a[0] + k1 * (a[0] + h1[0]) + k2 * (b[0] + h2[0]) + k3 * b[0]),
+    r2(k0 * a[1] + k1 * (a[1] + h1[1]) + k2 * (b[1] + h2[1]) + k3 * b[1]),
+  ];
+}
+
+/** Lados (j, do ponto j ao seguinte) entre os pontos `from` e `to`, andando para a frente; sem os dois: todos. */
+export function sidesBetween(n: number, from?: number, to?: number): number[] {
+  if (from === undefined || to === undefined || from === to) return Array.from({ length: n }, (_, j) => j);
+  const out: number[] = [];
+  for (let j = from; j !== to; j = (j + 1) % n) out.push(j);
+  return out;
+}
+
+/**
+ * Quantos pontos novos entram em cada lado para nenhum lado passar de `spacing` px em nenhuma das formas `shapes`
+ * (cada forma em % da caixa; `bw` e `bh` = o tamanho da caixa em px). Só nos lados `sides`; sem passar de `max`
+ * pontos no total.
+ */
+export function densifyCounts(shapes: ShapePts[], smooth: readonly boolean[], bw: number, bh: number, spacing: number, sides: number[], max = MAX_MASK_POINTS): number[] {
+  const n = shapes[0]?.length ?? 0;
+  const counts = new Array(n).fill(0);
+  if (n < MIN_MASK_POINTS || !(spacing > 0)) return counts;
+  const px = (q: [number, number]) => [(q[0] / 100) * bw, (q[1] / 100) * bh];
+  for (const j of sides) {
+    let len = 0;
+    for (const pts of shapes) {
+      // O comprimento do lado na forma (curva: em 8 pedaços).
+      let l = 0;
+      let prev = px(pts[j]);
+      for (let s = 1; s <= 8; s++) {
+        const q = px(sidePoint(pts, smooth, j, s / 8));
+        l += Math.hypot(q[0] - prev[0], q[1] - prev[1]);
+        prev = q;
+      }
+      len = Math.max(len, l);
+    }
+    counts[j] = Math.max(0, Math.ceil(len / spacing) - 1);
+  }
+  // Teto: corta proporcionalmente.
+  const total = counts.reduce((a, b) => a + b, 0);
+  const room = Math.max(0, max - n);
+  if (total > room) {
+    const k = room / total;
+    for (let j = 0; j < n; j++) counts[j] = Math.floor(counts[j] * k);
+  }
+  return counts;
+}
+
+/** A forma com `counts[j]` pontos novos igualmente espaçados em cada lado j (na curva). */
+export function densifyPts(pts: ShapePts, smooth: readonly boolean[], counts: readonly number[]): ShapePts {
+  const out: ShapePts = [];
+  for (let j = 0; j < pts.length; j++) {
+    out.push(pts[j]);
+    const k = counts[j] ?? 0;
+    for (let s = 1; s <= k; s++) out.push(sidePoint(pts, smooth, j, s / (k + 1)));
+  }
+  return out;
+}
+
+/** O curva/canto dos pontos depois de densifyPts: um ponto novo é curva se o lado era curva numa das pontas. */
+export function densifyFlags(smooth: readonly boolean[], counts: readonly number[]): boolean[] {
+  const n = smooth.length;
+  const out: boolean[] = [];
+  for (let j = 0; j < n; j++) {
+    out.push(smooth[j]);
+    const s = smooth[j] || smooth[(j + 1) % n];
+    for (let k = 0; k < (counts[j] ?? 0); k++) out.push(s);
+  }
+  return out;
+}
+
+/** O lugar no contorno (ponto + fração) depois de densifyPts. */
+export function densifyAt(at: number, counts: readonly number[]): number {
+  const n = counts.length;
+  const a = ((at % n) + n) % n;
+  const side = Math.floor(a);
+  const u = a - side;
+  let before = 0;
+  for (let j = 0; j < side; j++) before += counts[j] + 1;
+  return before + u * (counts[side] + 1);
+}
+
 /** A propriedade no nome da 1ª máscara (mask2X → maskX). */
 export function genericMaskProp(name: string): MaskProp | null {
   const m = MASK_PROP_RE.exec(name);
@@ -264,7 +379,15 @@ function normalizeItem(raw: unknown, withMode: boolean): MaskItem | null {
     }
   }
   const mode: MaskMode = MASK_MODES.includes(r.mode as MaskMode) ? (r.mode as MaskMode) : 'add';
-  return { shape, ...(r.invert === true ? { invert: true } : {}), ...(points ? { points } : {}), ...(withMode ? { mode } : {}), ...(r.person === true ? { person: true } : {}) };
+  const edits = points ? readEdgeEdits(r.edits, points.length) : [];
+  return {
+    shape,
+    ...(r.invert === true ? { invert: true } : {}),
+    ...(points ? { points } : {}),
+    ...(withMode ? { mode } : {}),
+    ...(r.person === true ? { person: true } : {}),
+    ...(edits.length ? { edits } : {}),
+  };
 }
 
 export function normalizeMask(raw: unknown): ClipMask | null {
@@ -357,7 +480,7 @@ export function personClone<C extends Clip>(c: C): C | null {
     const sh = c.props[maskPathProp(i)];
     if (sh) props[maskPathProp(j)] = sh;
   });
-  const mask = fromMaskItems(keep.map(({ it }, j) => ({ shape: it.shape, invert: it.invert, points: it.points, ...(j ? { mode: it.mode ?? 'add' } : {}) })));
+  const mask = fromMaskItems(keep.map(({ it }, j) => ({ shape: it.shape, invert: it.invert, points: it.points, ...(it.edits ? { edits: it.edits } : {}), ...(j ? { mode: it.mode ?? 'add' } : {}) })));
   return { ...c, props, mask } as C;
 }
 
@@ -421,6 +544,8 @@ export interface MaskGeom {
   edgeRight?: number;
   /** Forma por pontos: os pontos em % da caixa. */
   points?: MaskPoint[];
+  /** Forma por pontos: os ajustes locais da borda que valem neste instante (com a força do instante). */
+  edits?: EdgeEditNow[];
 }
 
 /** Todas as máscaras de um clipe num instante, e o que a imagem da máscara guarda. */
@@ -447,6 +572,7 @@ export function maskAt(c: Clip, t: number, index = 0): MaskGeom | null {
   };
   const tuning = (c as Clip & { matteTuning?: { feather: number; offset: number; left: number; top: number; right: number } }).matteTuning;
   const outerFeather = Math.max(0, tuning?.feather ?? 0);
+  const edits = it.shape === 'path' && it.points ? edgeEditsAt(it.edits, local) : [];
   return {
     shape: it.shape,
     invert: it.invert === true,
@@ -463,6 +589,7 @@ export function maskAt(c: Clip, t: number, index = 0): MaskGeom | null {
     ...(tuning?.top ? { edgeTop: tuning.top } : {}),
     ...(tuning?.right ? { edgeRight: tuning.right } : {}),
     ...(it.shape === 'path' && it.points ? { points: pathPointsAt(c, index, local) ?? it.points } : {}),
+    ...(edits.length ? { edits } : {}),
   };
 }
 
@@ -552,10 +679,33 @@ const KAPPA = 0.5523;
  * as curvas (pontos `smooth`, pela curva que passa por todos, Catmull-Rom) e os cantos arredondados (o raio da
  * máscara) achatados. [x0, y0, x1, y1, ...]; vazio com menos de 3 pontos.
  */
-export function pathPolygon(g: Pick<MaskGeom, 'cx' | 'cy' | 'w' | 'h' | 'radius' | 'points' | 'edgeLeft' | 'edgeTop' | 'edgeRight'>, pw: number, ph: number): number[] {
+export function pathPolygon(g: PathGeom, pw: number, ph: number): number[] {
+  return pathShape(g, pw, ph).poly;
+}
+
+type PathGeom = Pick<MaskGeom, 'cx' | 'cy' | 'w' | 'h' | 'radius' | 'points' | 'edgeLeft' | 'edgeTop' | 'edgeRight' | 'edits'>;
+
+/** O contorno achatado e, com ajustes de suavizar, a borda suave a mais de cada vértice (px do plano). */
+interface PathShape {
+  poly: number[];
+  soft: Float32Array | null;
+}
+
+/**
+ * O contorno achatado da forma por pontos (o de `pathPolygon`) com os ajustes locais da borda já aplicados, e a borda
+ * suave a mais em cada vértice (dos ajustes de suavizar).
+ */
+function pathShape(g: PathGeom, pw: number, ph: number): PathShape {
+  const { poly, where, n } = basePath(g, pw, ph);
+  if (!g.edits?.length || n < MIN_MASK_POINTS) return { poly, soft: null };
+  return applyEdgeEdits(poly, where, n, g.edits);
+}
+
+/** O contorno achatado sem os ajustes locais, com o lugar (ponto + fração) de cada vértice. */
+function basePath(g: PathGeom, pw: number, ph: number): { poly: number[]; where: number[]; n: number } {
   const src = g.points ?? [];
   const n = src.length;
-  if (n < MIN_MASK_POINTS) return [];
+  if (n < MIN_MASK_POINTS) return { poly: [], where: [], n };
   const bx = pw / 2 + g.cx * pw;
   const by = ph / 2 + g.cy * ph;
   const bw = g.w * pw;
@@ -619,23 +769,93 @@ export function pathPolygon(g: Pick<MaskGeom, 'cx' | 'cy' | 'w' | 'h' | 'radius'
     }
   }
   const out: number[] = [];
+  // O lugar de cada vértice no contorno (número do ponto + fração do lado): os ajustes locais da borda se prendem nele.
+  const where: number[] = [];
+  const mark = (from: number, to: number) => {
+    const added = out.length / 2 - where.length;
+    for (let k = 1; k <= added; k++) where.push(from + ((to - from) * k) / added);
+  };
   for (let i = 0; i < n; i++) {
     const ni = (i + 1) % n;
-    if (i === 0) out.push(entry[0][0], entry[0][1]);
+    if (i === 0) {
+      out.push(entry[0][0], entry[0][1]);
+      where.push(0);
+    }
     const arc = corner[i];
-    if (arc) out.push(...arc);
+    if (arc) {
+      out.push(...arc);
+      mark(i, i);
+    }
     const [ax, ay] = exit[i];
     const [bx2, by2] = entry[ni];
     const straight = !hout[i][0] && !hout[i][1] && !hin[ni][0] && !hin[ni][1];
     if (straight) {
-      if (ni !== 0) out.push(bx2, by2);
+      if (ni !== 0) {
+        out.push(bx2, by2);
+        mark(i, i + 1);
+      }
     } else {
       flatten(out, ax, ay, ax + hout[i][0], ay + hout[i][1], bx2 + hin[ni][0], by2 + hin[ni][1], bx2, by2);
+      mark(i, i + 1);
       // A volta para o primeiro ponto já está no começo.
-      if (ni === 0) out.length -= 2;
+      if (ni === 0) {
+        out.length -= 2;
+        where.length -= 1;
+      }
     }
   }
-  return out;
+  return { poly: out, where, n };
+}
+
+/** O contorno da forma por pontos (sem os ajustes locais) para achar lugares nele: vértices, lugares e comprimentos. */
+export interface ContourPlaces {
+  poly: number[];
+  where: number[];
+  /** Comprimento ao longo do contorno até cada vértice (px do plano); o último é o contorno inteiro. */
+  cum: number[];
+  n: number;
+}
+
+export function contourPlaces(g: MaskGeom, pw: number, ph: number): ContourPlaces {
+  const { poly, where, n } = basePath(g, pw, ph);
+  const m = poly.length / 2;
+  const cum = [0];
+  for (let k = 0; k < m; k++) {
+    const kn = (k + 1) % m;
+    cum.push(cum[k] + Math.hypot(poly[kn * 2] - poly[k * 2], poly[kn * 2 + 1] - poly[k * 2 + 1]));
+  }
+  return { poly, where, cum, n };
+}
+
+/** O lugar do contorno mais perto do ponto (x, y) (px do plano): o lugar (ponto + fração), o comprimento até ali e a distância. */
+export function placeNear(cp: ContourPlaces, x: number, y: number): { at: number; arc: number; dist: number } | null {
+  const m = cp.poly.length / 2;
+  if (m < 3) return null;
+  let best = { at: 0, arc: 0, dist: Infinity };
+  for (let k = 0; k < m; k++) {
+    const kn = (k + 1) % m;
+    const d = segDist(x, y, cp.poly[k * 2], cp.poly[k * 2 + 1], cp.poly[kn * 2], cp.poly[kn * 2 + 1]);
+    if (d < best.dist) {
+      const pa = cp.where[k];
+      const pb = kn === 0 ? cp.n : cp.where[kn];
+      best = { at: (pa + (pb - pa) * segU) % cp.n, arc: cp.cum[k] + (cp.cum[k + 1] - cp.cum[k]) * segU, dist: d };
+    }
+  }
+  return best;
+}
+
+/** O lugar (ponto + fração) a `arc` px do começo, ao longo do contorno (dá a volta). */
+export function placeAtArc(cp: ContourPlaces, arc: number): number {
+  const m = cp.poly.length / 2;
+  const L = cp.cum[m];
+  if (!(L > 0)) return 0;
+  const a = ((arc % L) + L) % L;
+  let k = 0;
+  while (k < m - 1 && cp.cum[k + 1] < a) k++;
+  const u = cp.cum[k + 1] > cp.cum[k] ? (a - cp.cum[k]) / (cp.cum[k + 1] - cp.cum[k]) : 0;
+  const pa = cp.where[k];
+  const pb = k + 1 < m ? cp.where[k + 1] : cp.n;
+  return (pa + (pb - pa) * u) % cp.n;
 }
 
 /**
@@ -659,15 +879,21 @@ export function maskOutline(g: MaskGeom, pw: number, ph: number): number[] {
   return pathPolygon({ cx: g.cx, cy: g.cy, w: g.w, h: g.h, radius: g.radius, points: pointsForShape('rect') }, pw, ph);
 }
 
-const polyCache = new WeakMap<MaskGeom, { pw: number; ph: number; poly: number[] }>();
-function cachedPolygon(g: MaskGeom, pw: number, ph: number): number[] {
+const polyCache = new WeakMap<MaskGeom, { pw: number; ph: number; shape: PathShape }>();
+function cachedShape(g: MaskGeom, pw: number, ph: number): PathShape {
   const hit = polyCache.get(g);
-  if (hit && hit.pw === pw && hit.ph === ph) return hit.poly;
-  const poly = pathPolygon(g, pw, ph);
-  polyCache.set(g, { pw, ph, poly });
-  return poly;
+  if (hit && hit.pw === pw && hit.ph === ph) return hit.shape;
+  const shape = pathShape(g, pw, ph);
+  polyCache.set(g, { pw, ph, shape });
+  return shape;
 }
+const cachedPolygon = (g: MaskGeom, pw: number, ph: number): number[] => cachedShape(g, pw, ph).poly;
 
+/** A maior borda suave a mais dos ajustes locais (px do plano). */
+const maxEditSoft = (g: MaskGeom): number => (g.edits?.length ? Math.max(0, ...g.edits.map((e) => e.soft)) : 0);
+
+/** Onde (0 a 1) caiu, no segmento, o ponto mais perto da última conta de segDist. */
+let segU = 0;
 /** Distância do ponto (px, py) ao segmento (ax, ay)–(bx, by). */
 function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
   const dx = bx - ax;
@@ -675,7 +901,25 @@ function segDist(px: number, py: number, ax: number, ay: number, bx: number, by:
   const l2 = dx * dx + dy * dy;
   let u = l2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
   u = u < 0 ? 0 : u > 1 ? 1 : u;
+  segU = u;
   return Math.hypot(px - (ax + u * dx), py - (ay + u * dy));
+}
+
+/** A distância com sinal até a borda da forma por pontos e a borda suave a mais do ajuste local mais perto. */
+function pathDistance(g: MaskGeom, x: number, y: number, pw: number, ph: number): { d: number; soft: number } {
+  const { poly, soft } = cachedShape(g, pw, ph);
+  const n = poly.length / 2;
+  if (n < 3) return { d: Infinity, soft: 0 };
+  let d = Infinity;
+  let sf = 0;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const v = segDist(x, y, poly[j * 2], poly[j * 2 + 1], poly[i * 2], poly[i * 2 + 1]);
+    if (v < d) {
+      d = v;
+      if (soft) sf = soft[j] + (soft[i] - soft[j]) * segU;
+    }
+  }
+  return { d: insidePoly(poly, x, y) ? -d : d, soft: sf };
 }
 
 /** O ponto está dentro do polígono (regra par-ímpar)? */
@@ -698,14 +942,7 @@ function insidePoly(poly: number[], x: number, y: number): boolean {
  * eixos e boa o bastante para a borda suave).
  */
 export function maskDistance(g: MaskGeom, x: number, y: number, pw: number, ph: number): number {
-  if (g.shape === 'path') {
-    const poly = cachedPolygon(g, pw, ph);
-    const n = poly.length / 2;
-    if (n < 3) return Infinity;
-    let d = Infinity;
-    for (let i = 0, j = n - 1; i < n; j = i++) d = Math.min(d, segDist(x, y, poly[j * 2], poly[j * 2 + 1], poly[i * 2], poly[i * 2 + 1]));
-    return insidePoly(poly, x, y) ? -d : d;
-  }
+  if (g.shape === 'path') return pathDistance(g, x, y, pw, ph).d;
   const hw = (g.w * pw) / 2;
   const hh = (g.h * ph) / 2;
   if (hw <= 0 || hh <= 0) return Infinity;
@@ -735,9 +972,10 @@ function soft(d: number, ramp: number): number {
  * sem borda suave, a borda ainda fica lisa nessa largura.
  */
 export function maskCoverage(g: MaskGeom, x: number, y: number, pw: number, ph: number, pixel = 1): number {
-  const d = maskDistance(g, x, y, pw, ph);
+  // A borda suave a mais de um ajuste local (o pincel de suavizar) soma à da máscara, só perto dele.
+  const { d, soft: extra } = g.shape === 'path' ? pathDistance(g, x, y, pw, ph) : { d: maskDistance(g, x, y, pw, ph), soft: 0 };
   if (d === Infinity) return 0;
-  return soft(d - (g.outerFeather ?? 0) / 2 - (g.edgeOffset ?? 0), Math.max(g.feather, pixel));
+  return soft(d - (g.outerFeather ?? 0) / 2 - (g.edgeOffset ?? 0), Math.max(g.feather, pixel) + extra);
 }
 
 /** O que vale na imagem: a cobertura, ou o contrário dela com o inverter. */
@@ -773,7 +1011,7 @@ function coverBox(g: MaskGeom, iw: number, ih: number, pw: number, ph: number): 
   const sx = pw / iw;
   const sy = ph / ih;
   const pixel = Math.max(sx, sy);
-  const pad = Math.max(g.feather, pixel) / 2 + (g.outerFeather ?? 0) / 2 + Math.abs(g.edgeOffset ?? 0) + pixel;
+  const pad = (Math.max(g.feather, pixel) + maxEditSoft(g)) / 2 + (g.outerFeather ?? 0) / 2 + Math.abs(g.edgeOffset ?? 0) + pixel;
   let l: number;
   let r: number;
   let t: number;
@@ -860,12 +1098,14 @@ function coverInto(buf: Float32Array, iw: number, ih: number, g: MaskGeom, pw: n
     }
     return;
   }
-  const poly = cachedPolygon(g, pw, ph);
+  const { poly, soft: vsoft } = cachedShape(g, pw, ph);
   const n = poly.length / 2;
   const ramp = Math.max(g.feather, pixel);
   const shift = (g.outerFeather ?? 0) / 2 + (g.edgeOffset ?? 0);
-  const R = ramp / 2 + Math.abs(shift);
+  const R = (ramp + (vsoft ? maxEditSoft(g) : 0)) / 2 + Math.abs(shift);
   const dist = new Float64Array(x1 - x0);
+  // A borda suave a mais do segmento mais perto de cada pixel (ajustes locais de suavizar).
+  const dsoft = vsoft ? new Float32Array(x1 - x0) : null;
   const xs: number[] = [];
   for (let j = y0; j < y1; j++) {
     const y = (j + 0.5) * sy;
@@ -898,7 +1138,11 @@ function coverInto(buf: Float32Array, iw: number, ih: number, g: MaskGeom, pw: n
       const i1 = Math.min(x1, Math.ceil((ex1 + R) / sx));
       for (let i = i0; i < i1; i++) {
         const d = segDist((i + 0.5) * sx, y, ax, ay, bx, by);
-        if (d < dist[i - x0]) dist[i - x0] = d;
+        if (d < dist[i - x0]) {
+          dist[i - x0] = d;
+          // O segmento vai de b (o de antes) até a: segU conta a partir de a.
+          if (dsoft) dsoft[i - x0] = vsoft![a] + (vsoft![b] - vsoft![a]) * segU;
+        }
       }
     }
     xs.sort((p, q) => p - q);
@@ -911,7 +1155,7 @@ function coverInto(buf: Float32Array, iw: number, ih: number, g: MaskGeom, pw: n
         k++;
       }
       const d = dist[i - x0];
-      buf[o] = d >= R ? (inside ? 1 : 0) : soft((inside ? -d : d) - shift, ramp);
+      buf[o] = d >= R ? (inside ? 1 : 0) : soft((inside ? -d : d) - shift, dsoft ? ramp + dsoft[i - x0] : ramp);
     }
   }
 }
@@ -958,7 +1202,7 @@ const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
 export function maskKey(gs: MaskGeom | MaskSet, iw: number, ih: number, pw: number, ph: number): string {
   const set = toSet(gs);
   const parts = set.items.map((g) =>
-    [g.shape, set.items.length > 1 ? `${g.invert ? 'i' : ''}${g.mode ?? ''}` : '', r4(g.cx), r4(g.cy), r4(g.w), r4(g.h), r4(g.radius), r4(g.feather), r4(g.outerFeather ?? 0), r4(g.edgeOffset ?? 0), r4(g.edgeLeft ?? 0), r4(g.edgeTop ?? 0), r4(g.edgeRight ?? 0), g.points ? JSON.stringify(g.points) : ''].join(','),
+    [g.shape, set.items.length > 1 ? `${g.invert ? 'i' : ''}${g.mode ?? ''}` : '', r4(g.cx), r4(g.cy), r4(g.w), r4(g.h), r4(g.radius), r4(g.feather), r4(g.outerFeather ?? 0), r4(g.edgeOffset ?? 0), r4(g.edgeLeft ?? 0), r4(g.edgeTop ?? 0), r4(g.edgeRight ?? 0), g.points ? JSON.stringify(g.points) : '', g.edits?.length ? JSON.stringify(g.edits.map((e) => [r4(e.at), r4(e.span), r4(e.blend), r4(e.push), r4(e.soft)])) : ''].join(','),
   );
   return [...parts, set.items.length > 1 && set.cut ? 'cut' : '', iw, ih, r4(pw), r4(ph)].join('|');
 }

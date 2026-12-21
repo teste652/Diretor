@@ -6561,6 +6561,158 @@ await ev(() => {
   s.setSelection({ clipIds: ['mk1'] });
 });
 
+// ---- Borda da pessoa (pedido "ONLY atrás da Lucia"): conferir quadro a quadro, mais pontos, seguir a borda e o pincel.
+// A forma da pessoa fica 4 px maior que o quadrado em todo o clipe: o fundo aparece entre a letra e ele (o vão).
+// Vídeo próprio: um quadrado laranja liso que anda 2 px por quadro (posição par: no yuv420p sai exata; o 1º quadro já
+// vem em x = 102), no segundo 10 da linha do tempo.
+const bdVideo = join(out, 'borda quadrado.mp4');
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x2a3440:s=640x360:r=30:d=3', '-f', 'lavfi', '-i', 'color=c=0xe8a050:s=80x80:r=30:d=3', '-filter_complex', "[0][1]overlay=x='100+n*2':y=140", '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-t', '3', bdVideo]);
+await ev((f) => window.__diretor.importPaths(f), [bdVideo]);
+await ev(() => {
+  const s = window.__diretor.session;
+  const media = s.project.media.find((m) => /borda quadrado/.test(m.path ?? m.name ?? ''));
+  const box = (t, g) => {
+    const x0 = 102 + t * 60 - g;
+    const y0 = 140 - g;
+    const e = 80 + 2 * g;
+    return [[x0, y0], [x0 + e, y0], [x0 + e, y0 + e], [x0, y0 + e]].map(([x, y]) => [Math.round((x / 640 - 0.5) * 10000) / 100, Math.round((y / 360 - 0.5) * 10000) / 100]);
+  };
+  s.dispatch([
+    { op: 'addClip', clip: { kind: 'video', id: 'bd1', mediaId: media.id, start: 10, in: 0, duration: 3 } },
+    { op: 'setMask', clipId: 'bd1', points: box(0, 4), set: {} },
+  ]);
+  const c = s.view.clips.find((x) => x.id === 'bd1');
+  s.dispatch([
+    { op: 'updateClip', clipId: 'bd1', set: { mask: { ...c.mask, person: true } } },
+    // A pessoa 4 px maior que o quadrado em todo o clipe: o fundo aparece entre a letra e ele (o vão).
+    { op: 'setMaskShape', clipId: 'bd1', t: 0, points: box(0, 4) },
+    { op: 'setMaskShape', clipId: 'bd1', t: 3, points: box(3, 4) },
+    { op: 'addClip', clip: { kind: 'title', id: 'bd-txt', text: 'ATRÁS', start: 10, duration: 3, style: { fontSize: 150, color: '#ffffff' } } },
+    { op: 'setMatte', clipId: 'bd-txt', source: 'bd1', mode: 'person' },
+  ]);
+  s.setSelection({ clipIds: ['bd-txt'] });
+  window.__diretor.playback.seek(11.2);
+});
+await settled();
+const ecStart = await page.waitForSelector('[data-testid=edge-check-start]', { timeout: 5000 }).then(() => true).catch(() => false);
+await page.click('[data-testid=edge-check-start]').catch(() => undefined);
+const ecDone = await untilMs(() => ev(() => !!document.querySelector('[data-testid=edge-check-result]')), 90_000);
+const ecRead = () =>
+  ev(() => {
+    const d = document.querySelector('[data-testid=edge-check-result]')?.textContent ?? document.querySelector('[data-testid=edge-check-error]')?.textContent ?? '';
+    const cells = [...document.querySelectorAll('[data-testid=edge-check-strip] rect')].map((r) => r.getAttribute('class'));
+    const titles = [...document.querySelectorAll('[data-testid=edge-check-strip] rect.bad title')].slice(0, 6).map((x) => x.textContent);
+    return { titles, text: d, bad: cells.filter((c) => c === 'bad').length, warn: cells.filter((c) => c === 'warn').length, ok: cells.filter((c) => c === 'ok').length, none: cells.filter((c) => c === 'none').length, overlay: !!document.querySelector('[data-testid=edge-check-overlay]'), flag: document.querySelector('[data-testid=edge-check-flag]')?.textContent ?? '' };
+  });
+await ev(() => window.__diretor.playback.seek(11.2));
+await settled();
+const ec1 = await ecRead();
+await shot('borda-1-conferir-vaos');
+check(
+  'Conferir quadro a quadro: acha o vão (fundo entre a letra e a pessoa) e marca na prévia',
+  ecStart && ecDone && ec1.bad + ec1.warn >= 60 && ec1.overlay && /vão/.test(ec1.flag),
+  JSON.stringify(ec1),
+);
+// Mais pontos na borda e Seguir a borda: a forma gruda no quadrado e o vão some.
+await ev(() => {
+  window.__diretor.session.setSelection({ clipIds: ['bd1'] });
+});
+await page.waitForSelector('[data-testid=mask-edit]', { timeout: 5000 }).catch(() => undefined);
+await page.click('[data-testid=mask-edit]').catch(() => undefined);
+await page.waitForSelector('[data-testid=edge-densify]', { timeout: 5000 }).catch(() => undefined);
+await page.click('[data-testid=edge-densify]').catch(() => undefined);
+const efDense = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'bd1');
+  return { n: c.mask.points.length, kf: c.props.maskPath?.keyframes.map((k) => k.pts.length), label: s.past.at(-1)?.label };
+});
+await page.click('[data-testid=edge-follow-start]').catch(() => undefined);
+const efDone = await untilMs(() => ev(() => !!document.querySelector('[data-testid=edge-follow-result]') || !!document.querySelector('[data-testid=edge-follow-error]')), 60_000);
+const ef = await ev(() => ({
+  text: document.querySelector('[data-testid=edge-follow-result]')?.textContent ?? document.querySelector('[data-testid=edge-follow-error]')?.textContent,
+  cells: document.querySelectorAll('[data-testid=edge-follow-strip] rect.ok').length,
+  low: document.querySelectorAll('[data-testid=edge-follow-strip] rect.bad').length,
+  pts: document.querySelectorAll('[data-testid=mask-overlay] .edge-ok').length,
+}));
+await shot('borda-2-seguir-a-borda');
+await page.click('[data-testid=edge-follow-apply]').catch(() => undefined);
+await settled();
+const efApplied = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'bd1');
+  return { label: s.past.at(-1)?.label, kf: c.props.maskPath?.keyframes.length };
+});
+check(
+  'Mais pontos na borda e Seguir a borda: a forma acompanha o quadrado quadro a quadro com boa confiança',
+  efDense.n >= 20 && efDense.kf?.every((k) => k === efDense.n) && efDense.label === 'Mais pontos na borda da máscara' && efDone && ef.low === 0 && ef.pts > 0 && efApplied.label === 'Máscara seguindo a borda' && efApplied.kf >= 2,
+  JSON.stringify({ efDense, ef, efApplied }),
+);
+await ev(() => window.__diretor.session.setSelection({ clipIds: ['bd-txt'] }));
+await page.waitForSelector('[data-testid=edge-check-redo]', { timeout: 5000 }).catch(() => undefined);
+await page.click('[data-testid=edge-check-redo]').catch(() => undefined);
+await untilMs(() => ev(() => !!document.querySelector('[data-testid=edge-check-progress]')), 3000);
+await untilMs(() => ev(() => !!document.querySelector('[data-testid=edge-check-result]')), 90_000);
+await ev(() => window.__diretor.playback.seek(11.2));
+await settled();
+const ec2 = await ecRead();
+await shot('borda-3-conferir-depois');
+check('Conferir de novo depois de seguir a borda: o vão sumiu', ec2.bad <= 3 && ec2.ok >= 80, JSON.stringify(ec2));
+// A IA faz o mesmo pela ponte do MCP: seguir a borda e conferir quadro a quadro (com a folha dos piores quadros).
+const untilDone = async (method, params, idKey) => {
+  let r = await bridgeCall(method, params);
+  for (let i = 0; i < 20 && r?.state === 'pending'; i++) r = await bridgeCall(method, { [idKey]: r[idKey] });
+  return r;
+};
+const mcpEdge = await untilDone('track_mask_edge', { clipId: 'bd1' }, 'edgeTrackId');
+const mcpCheck = await untilDone('check_behind_person', { layerId: 'bd-txt' }, 'checkId');
+check(
+  'IA: track_mask_edge segue a borda com boa confiança e check_behind_person confere os 90 quadros sem vão',
+  mcpEdge?.state === 'done' && mcpEdge.frames === 90 && mcpEdge.lowSpans?.length === 0 && /followEdge/.test(mcpEdge.hint ?? '') && mcpCheck?.state === 'done' && mcpCheck.frames === 90 && mcpCheck.bad === 0,
+  JSON.stringify({ mcpEdge: { ...mcpEdge, hint: undefined }, mcpCheck: { ...mcpCheck, png: mcpCheck?.png?.length, hint: undefined } }).slice(0, 900),
+);
+// O pincel: "Esconder mais" passado no alto do quadrado vira um ajuste só daquele pedaço da borda.
+await ev(() => window.__diretor.session.setSelection({ clipIds: ['bd1'] }));
+await page.waitForSelector('[data-testid=edge-brush-hide]', { timeout: 5000 }).catch(() => undefined);
+if (!(await page.locator('[data-testid=mask-overlay] [data-testid^=mask-point-]').count())) await page.click('[data-testid=mask-edit]').catch(() => undefined);
+await page.click('[data-testid=edge-brush-hide]').catch(() => undefined);
+await page.selectOption('[data-testid=edge-brush-when]', 'all').catch(() => undefined);
+const bc = await page.locator('[data-testid=preview-canvas]').boundingBox();
+const at = (x, y) => [bc.x + (bc.width * x) / 640, bc.y + (bc.height * y) / 360];
+const topY = 140;
+const left = 102 + 1.2 * 60;
+await page.mouse.move(...at(left + 22, topY));
+await page.mouse.down();
+for (let i = 1; i <= 8; i++) await page.mouse.move(...at(left + 22 + i * 5, topY), { steps: 2 });
+const brLive = await ev(() => !!document.querySelector('[data-testid=mask-brush-cursor]'));
+await page.mouse.up();
+await settled();
+const br = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'bd1');
+  return { edits: c.mask.edits, label: s.past.at(-1)?.label, mark: document.querySelectorAll('[data-testid^=mask-edge-edit-]').length, ids: [...document.querySelectorAll('[data-testid^=mask-edge-edit-]')].map((x) => x.getAttribute('data-testid')), rows: document.querySelectorAll('[data-testid^=edge-edit-remove-]').length };
+});
+await shot('borda-4-pincel');
+await page.click('[data-testid=edge-edit-0] button.what').catch(() => undefined);
+await page.waitForSelector('[data-testid=edge-edit-push]', { timeout: 3000 }).catch(() => undefined);
+await shot('borda-5-ajuste-aberto');
+check(
+  'Pincel da borda: o traço em cima do alto do quadrado vira um ajuste só daquele pedaço (aparece na lista e na prévia)',
+  brLive && br.edits?.length === 1 && br.ids.length === 1 && br.edits[0].push > 0 && br.edits[0].from === undefined && br.edits[0].span > 5 && br.edits[0].span < 60 && br.label === 'Pincel da borda: esconder mais' && br.mark === 1 && br.rows === 1,
+  JSON.stringify(br),
+);
+await page.click('[data-testid=edge-edit-remove-0]').catch(() => undefined);
+await page.click('[data-testid=edge-brush-hide]').catch(() => undefined);
+const brGone = await ev(() => ({ edits: window.__diretor.session.view.clips.find((x) => x.id === 'bd1').mask.edits?.length ?? 0, brush: !!document.querySelector('[data-testid=mask-brush]') }));
+check('Apagar o ajuste da borda e desligar o pincel', brGone.edits === 0 && !brGone.brush, JSON.stringify(brGone));
+await ev(() => {
+  const s = window.__diretor.session;
+  const media = s.project.media.find((m) => /borda quadrado/.test(m.path ?? m.name ?? ''));
+  s.dispatch([{ op: 'removeClip', clipId: 'bd-txt' }, { op: 'removeClip', clipId: 'bd1' }, ...(media ? [{ op: 'removeMedia', mediaId: media.id }] : [])]);
+  s.setSelection({ clipIds: ['mk1'] });
+  window.__diretor.playback.seek(1);
+});
+await settled();
+
 // ---- Rastrear: a máscara em volta do quadrado no segundo 1; o botão segue ele pelo clipe todo.
 const pct = (t) => ({ maskX: ((sq(t).x / 640 - 0.5) * 100).toFixed(2), maskY: ((sq(t).y / 360 - 0.5) * 100).toFixed(2) });
 await ev(() => window.__diretor.session.dispatch([{ op: 'setMask', clipId: 'mk1', remove: true }]));

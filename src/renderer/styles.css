@@ -194,6 +194,34 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .mask-overlay .mask-onion.prev { stroke: #ff9ecf; }
 .mask-overlay .mask-onion.next { stroke: #8dffb0; }
 .mask-overlay .mask-draw-catcher { fill: transparent; pointer-events: all; cursor: crosshair; }
+/* Pincel da borda: o círculo do pincel e os trechos com ajuste (laranja esconde, azul mostra, lilás suaviza). */
+.mask-overlay .mask-brush-catcher { fill: transparent; pointer-events: all; cursor: none; }
+.mask-overlay .mask-brush-cursor { fill: rgba(255, 255, 255, 0.06); stroke: #ffb347; stroke-width: 1.5; stroke-dasharray: 3 2; }
+.mask-overlay .mask-brush-cursor.show { stroke: #7cd4ff; }
+.mask-overlay .mask-brush-cursor.soft { stroke: #d7a6ff; }
+.mask-overlay .mask-edge-edit { fill: none; stroke-width: 3; stroke-linecap: round; opacity: 0.75; }
+.mask-overlay .mask-edge-edit.hide { stroke: #ffb347; }
+.mask-overlay .mask-edge-edit.show { stroke: #7cd4ff; }
+.mask-overlay .mask-edge-edit.soft { stroke: #d7a6ff; }
+.mask-overlay .mask-edge-edit.focus { stroke-width: 5; opacity: 1; }
+.mask-overlay .mask-edge-edit.off { stroke-dasharray: 3 4; opacity: 0.45; }
+/* Seguir a borda: a confiança de cada ponto no quadro da agulha. */
+.mask-overlay .mask-point.edge-low { stroke: #ff4d4d; stroke-width: 3; }
+.mask-overlay .mask-point.edge-mid { stroke: #ffd23f; }
+.mask-overlay .mask-point.edge-ok { stroke: #6ee787; }
+/* Conferir quadro a quadro: a faixa dos quadros (verde ok, amarelo atenção, vermelho problema) e as marcas na prévia. */
+.edge-strip { display: block; width: 100%; height: 16px; border-radius: 4px; background: var(--panel-3); cursor: pointer; margin: 6px 0 2px; }
+.edge-strip rect.ok { fill: #3fae62; }
+.edge-strip rect.warn { fill: #e0b52a; }
+.edge-strip rect.bad { fill: #e5484d; }
+.edge-strip rect.none { fill: #4a4f57; }
+.edge-strip rect.now { fill: none; stroke: #fff; stroke-width: 1.5; }
+.edge-check-overlay { position: absolute; pointer-events: none; image-rendering: pixelated; z-index: 2; }
+.edge-check-flag { position: absolute; left: 8px; top: 8px; z-index: 2; pointer-events: none; padding: 3px 8px; border-radius: 6px; font-size: 12px; background: rgba(10, 12, 18, 0.82); color: #fff; border: 1px solid rgba(255, 255, 255, 0.15); }
+.edge-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.edge-list .edge-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; padding: 4px 6px; border-radius: 6px; background: var(--panel-2); }
+.edge-list .edge-row.focus { outline: 1.5px solid #ffb347; }
+.edge-list .edge-row .what { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Grudar na cena: marcando na prévia o pedaço do fundo a seguir. */
 .scene-pick { position: absolute; left: 0; top: 0; overflow: visible; z-index: 3; }
 .scene-pick .scene-pick-catcher { fill: rgba(0, 0, 0, 0.18); pointer-events: all; cursor: crosshair; }

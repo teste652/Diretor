@@ -307,6 +307,48 @@ export function useMaskIndex(): number {
 export function useMaskDraw(): MaskDrawing | null {
   return useSyncExternalStore(maskEdit.subscribe, maskDraw.get);
 }
+
+/**
+ * O pincel da borda ligado na máscara por pontos `index` do clipe: `mode` hide (empurra a borda para fora: esconde
+ * mais da letra), show (para dentro: mostra mais) ou soft (só suaviza); `size` (px do plano) a largura do pincel,
+ * `strength` os px que a borda anda (ou de borda suave) e `when` quanto tempo o ajuste vale em volta da agulha.
+ */
+export type MaskBrush = { clipId: string; index: number; mode: 'hide' | 'show' | 'soft'; size: number; strength: number; when: 'frame' | 'near' | 'all' };
+let maskBrushState: MaskBrush | null = null;
+/** Os ajustes da borda que o painel destaca na prévia (o escolhido na lista). */
+let edgeEditFocus: string | null = null;
+/** Os pontos escolhidos (Shift+clique) na máscara que está sendo mexida: clipe, máscara e os números. */
+let maskPickedState: { clipId: string; index: number; points: number[] } | null = null;
+export const maskBrush = {
+  get: () => maskBrushState,
+  set(v: MaskBrush | null) {
+    if (v === maskBrushState) return;
+    maskBrushState = v;
+    maskEditChanged();
+  },
+  focus: () => edgeEditFocus,
+  setFocus(id: string | null) {
+    if (id === edgeEditFocus) return;
+    edgeEditFocus = id;
+    maskEditChanged();
+  },
+  picked: () => maskPickedState,
+  setPicked(v: { clipId: string; index: number; points: number[] } | null) {
+    const same = (a: typeof v, b: typeof v) => !!a && !!b && a.clipId === b.clipId && a.index === b.index && a.points.join() === b.points.join();
+    if (v === maskPickedState || same(v, maskPickedState) || (!v?.points.length && !maskPickedState)) return;
+    maskPickedState = v && v.points.length ? v : null;
+    maskEditChanged();
+  },
+};
+export function useMaskBrush(): MaskBrush | null {
+  return useSyncExternalStore(maskEdit.subscribe, maskBrush.get);
+}
+export function useEdgeFocus(): string | null {
+  return useSyncExternalStore(maskEdit.subscribe, maskBrush.focus);
+}
+export function useMaskPicked(): { clipId: string; index: number; points: number[] } | null {
+  return useSyncExternalStore(maskEdit.subscribe, maskBrush.picked);
+}
 /**
  * Marcando na prévia o pedaço do fundo em que a camada `layerId` gruda (Grudar na cena), no vídeo `videoId`; `size`:
  * o tamanho também acompanha o zoom do vídeo.

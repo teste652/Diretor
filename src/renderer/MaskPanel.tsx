@@ -5,6 +5,7 @@
 // camada 3D. E a seção do recorte por outra camada (track matte).
 
 import { useEffect, useRef } from 'react';
+import { EdgeBrushBox, EdgeCheckBox, EdgeFollowBox } from './EdgeTools';
 import { type Clip, clipLabel, type Layer3DClip, in3D } from '../core/model';
 import {
   type ClipMask,
@@ -402,6 +403,12 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
                   )}
                 </div>
               )}
+              {it.shape === 'path' && !threeD && (
+                <>
+                  <EdgeBrushBox clip={c} index={sel} time={t} />
+                  <EdgeFollowBox clip={c} index={sel} time={t} />
+                </>
+              )}
               {it.person && <PersonUsers clip={c} />}
             </>
           )}
@@ -607,6 +614,7 @@ export function BehindPersonSection({ clip: c, time: t }: { clip: Clip; time: nu
       )}
       {on && <PropRow clip={c} def={propDef('matteSee')!} time={t} label="Ver através" testId="behind-person-see" />}
       {on && src && personIndex < 0 && <p className="hint">Falta marcar a pessoa no vídeo.</p>}
+      {on && src && personIndex >= 0 && <EdgeCheckBox layer={c} time={t} />}
     </div>
   );
 }

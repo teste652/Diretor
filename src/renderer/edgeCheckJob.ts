@@ -1,0 +1,355 @@
+// Conferir o "Atrás da pessoa" quadro a quadro (src/core/edgeCheck.ts) na interface: para a camada de trás (título,
+// imagem ou forma com "Atrás da pessoa"), em cada quadro do trecho, desenha no tamanho do vídeo final, só no pedaço
+// em volta da letra: o vídeo sozinho, o molde da pessoa (o mesmo que a camada usa) e a letra sem o recorte. Os vídeos
+// vêm do original, em sequência, pelo ffmpeg (como na exportação). Nada é gravado: o resultado fica na memória para a
+// prévia marcar os pixels e para a IA ler (com uma folha dos piores quadros).
+
+import { useSyncExternalStore } from 'react';
+import { checkEdgeFrame, type EdgeIssueKind, edgeShift, jumpFrames } from '../core/edgeCheck';
+import { type ClipMatte, isPersonMatte } from '../core/mask';
+import { type Clip, type ImageClip, newId, type Project, type VideoClip, type VisualClip, findClip } from '../core/model';
+import { drawFlat, isActiveAt, matteAt, matteImage, renderFrame } from '../core/render';
+import { toSource } from '../core/speed';
+import { colorize } from './colorPass';
+import { effect } from './effectPass';
+import { ExportVideos } from './exportVideos';
+import { fontsReady } from './fonts';
+import { imageGetter, imagePool } from './images';
+import { scene3d } from './scene3dPass';
+import { transition } from './transitionPass';
+import { preflight, VideoPool } from './video';
+
+/** Folga (px do projeto) em volta da letra no pedaço conferido. */
+const PAD = 24;
+const MAX_FRAMES = 1200;
+
+export interface EdgeCheckBlobOut {
+  kind: EdgeIssueKind;
+  /** Caixa (px do projeto). */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  px: number;
+}
+
+export interface EdgeCheckFrameOut {
+  /** Tempo na linha do tempo (s). */
+  t: number;
+  gaps: number;
+  over: number;
+  /** Quanto a borda andou desde o quadro anterior (px, onde há letra); null: sem borda para medir. */
+  shift: number | null;
+  jump: boolean;
+  blobs: EdgeCheckBlobOut[];
+  /** Pixels marcados (para a prévia): índices no pedaço `crop`, por tipo. */
+  pix?: { vao: number[]; invasao: number[] };
+  /** A letra não encosta na pessoa neste quadro. */
+  noEdge?: boolean;
+}
+
+export interface EdgeCheckJob {
+  id: string;
+  layerId: string;
+  videoId: string;
+  state: 'running' | 'done' | 'failed' | 'cancelled';
+  done: number;
+  total: number;
+  error?: string;
+  /** O pedaço do quadro conferido (px do projeto). */
+  crop?: { x: number; y: number; w: number; h: number };
+  frames: EdgeCheckFrameOut[];
+  /** PNG em base64: os piores quadros, com os vãos (ciano) e as invasões (vermelho) marcados. */
+  png?: string;
+  /** Os tempos dos quadros da folha. */
+  sheetTimes?: number[];
+  seconds?: number;
+  finished: Promise<void>;
+  abort: AbortController;
+}
+
+/** Um quadro "ruim": mancha de vão ou invasão que conta, ou um salto. */
+export const frameBad = (f: EdgeCheckFrameOut): boolean => f.gaps + f.over >= 6 || f.jump;
+/** Um quadro "atenção": alguma mancha pequena. */
+export const frameWarn = (f: EdgeCheckFrameOut): boolean => !frameBad(f) && f.gaps + f.over > 0;
+
+const jobs: EdgeCheckJob[] = [];
+let version = 0;
+const listeners = new Set<() => void>();
+const emit = () => {
+  version++;
+  for (const fn of listeners) fn();
+};
+
+export const edgeChecks = {
+  subscribe(fn: () => void): () => void {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  },
+  version: () => version,
+  get: (id: string) => jobs.find((j) => j.id === id),
+  /** A última conferência da camada. */
+  forLayer: (layerId: string) => [...jobs].reverse().find((j) => j.layerId === layerId),
+  /** A conferência pronta que tem o quadro do instante `t` (para a prévia marcar). */
+  frameAt(layerId: string, t: number): { job: EdgeCheckJob; frame: EdgeCheckFrameOut } | null {
+    const job = this.forLayer(layerId);
+    if (!job || !job.frames.length) return null;
+    let best: EdgeCheckFrameOut | null = null;
+    for (const f of job.frames) if (!best || Math.abs(f.t - t) < Math.abs(best.t - t)) best = f;
+    if (!best || Math.abs(best.t - t) > 0.6 / 60) return null;
+    return { job, frame: best };
+  },
+  cancel(id: string): void {
+    const j = jobs.find((x) => x.id === id);
+    if (j?.state === 'running') j.abort.abort();
+  },
+};
+
+export function useEdgeChecks(): typeof edgeChecks {
+  useSyncExternalStore(edgeChecks.subscribe, edgeChecks.version);
+  return edgeChecks;
+}
+
+/** As camadas com "Atrás da pessoa" (as que dá para conferir). */
+export function behindLayers(p: Project): Clip[] {
+  return p.clips.filter((c) => isPersonMatte((c as { matte?: ClipMatte }).matte));
+}
+
+/** O trecho a conferir (s da linha do tempo): onde a camada e o vídeo da pessoa aparecem juntos. */
+export function checkRange(p: Project, layer: Clip, from?: number, to?: number): { start: number; end: number; video: VideoClip } | { error: string } {
+  const m = (layer as { matte?: ClipMatte }).matte;
+  const v = m ? findClip(p, m.clipId) : undefined;
+  if (!m || !isPersonMatte(m) || !v) return { error: 'Esta camada não está "Atrás da pessoa".' };
+  if (v.kind !== 'video' && v.kind !== 'image') return { error: 'A pessoa tem de estar num vídeo ou numa imagem.' };
+  const a = Math.max(layer.start, v.start, from ?? -Infinity);
+  const b = Math.min(layer.start + layer.duration, v.start + v.duration, to ?? Infinity);
+  if (!(b - a > 1e-3)) return { error: 'A camada e o vídeo da pessoa não aparecem juntos nesse trecho.' };
+  return { start: a, end: b, video: v as VideoClip };
+}
+
+export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number; to?: number } = {}): EdgeCheckJob | { error: string } {
+  const layer = findClip(p, layerId);
+  if (!layer) return { error: `Camada ${layerId} não encontrada.` };
+  const r = checkRange(p, layer, opt.from, opt.to);
+  if ('error' in r) return r;
+  const fps = p.settings.fps;
+  const times: number[] = [];
+  // Os quadros do projeto que caem no trecho (o mesmo que a exportação desenha).
+  for (let f = Math.ceil(r.start * fps - 1e-6); f / fps < r.end - 1e-6; f++) times.push(Math.round((f / fps) * 1e6) / 1e6);
+  if (!times.length) return { error: 'O trecho não tem nenhum quadro.' };
+  if (times.length > MAX_FRAMES) return { error: `Trecho longo demais (${times.length} quadros): confira em pedaços de até ${MAX_FRAMES}.` };
+  for (const j of jobs) if (j.state === 'running' && j.layerId === layerId) j.abort.abort();
+  const job: EdgeCheckJob = {
+    id: newId('conf'),
+    layerId,
+    videoId: r.video.id,
+    state: 'running',
+    done: 0,
+    total: times.length,
+    frames: [],
+    finished: Promise.resolve(),
+    abort: new AbortController(),
+  };
+  job.finished = run(job, p, times).then(
+    () => {
+      job.state = 'done';
+      emit();
+    },
+    (e: unknown) => {
+      job.state = job.abort.signal.aborted ? 'cancelled' : 'failed';
+      job.error = job.state === 'cancelled' ? 'Conferência cancelada.' : e instanceof Error ? e.message : String(e);
+      emit();
+    },
+  );
+  jobs.push(job);
+  while (jobs.length > 6) jobs.shift();
+  emit();
+  return job;
+}
+
+const yieldToUi = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+async function run(job: EdgeCheckJob, p: Project, times: number[]): Promise<void> {
+  const signal = job.abort.signal;
+  const t0 = performance.now();
+  const { width: W, height: H } = p.settings;
+  const layer = findClip(p, job.layerId) as VisualClip;
+  // A letra sem o recorte e o vídeo sem máscara (o que está de verdade embaixo da letra).
+  const bare = { ...layer, matte: undefined } as VisualClip;
+  const pool = new VideoPool(() => undefined, false);
+  const videos = new ExportVideos(pool, (m) => m.path, true);
+  try {
+    const bad = await preflight(pool, p, signal);
+    signal.throwIfAborted();
+    if (bad.length) throw new Error(`Não consegui abrir estes vídeos:\n${bad.join('\n')}`);
+    const badImages = await imagePool.ready(p, signal);
+    signal.throwIfAborted();
+    if (badImages.length) throw new Error(`Não consegui abrir estas imagens:\n${badImages.join('\n')}`);
+    await fontsReady();
+    const images = imageGetter(p);
+    const opts = { getVideoFrame: (c: VideoClip) => videos.frame(c) ?? pool.frame(c), getImage: images as (c: ImageClip) => never, colorize, transition, scene3d, effect };
+
+    // 1) Onde a letra passa no trecho todo (em tamanho pequeno): o pedaço conferido é um só, para comparar quadros.
+    const k = 0.25;
+    const small = new OffscreenCanvas(Math.max(1, Math.round(W * k)), Math.max(1, Math.round(H * k)));
+    const sctx = small.getContext('2d', { willReadFrequently: true })!;
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const t of times) {
+      if (!isActiveAt(layer, t)) continue;
+      sctx.setTransform(1, 0, 0, 1, 0, 0);
+      sctx.clearRect(0, 0, small.width, small.height);
+      sctx.setTransform(k, 0, 0, k, 0, 0);
+      drawFlat(sctx, p, bare, t, opts, k);
+      const d = sctx.getImageData(0, 0, small.width, small.height).data;
+      for (let y = 0; y < small.height; y++)
+        for (let x = 0; x < small.width; x++)
+          if (d[(y * small.width + x) * 4 + 3] > 8) {
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+          }
+    }
+    if (!Number.isFinite(x0)) throw new Error('A camada não aparece no trecho (sem nada para conferir).');
+    const crop = {
+      x: Math.max(0, Math.floor(x0 / k - PAD)),
+      y: Math.max(0, Math.floor(y0 / k - PAD)),
+      w: 0,
+      h: 0,
+    };
+    crop.w = Math.min(W, Math.ceil((x1 + 1) / k + PAD)) - crop.x;
+    crop.h = Math.min(H, Math.ceil((y1 + 1) / k + PAD)) - crop.y;
+    job.crop = crop;
+
+    // 2) Cada quadro: o vídeo, o molde da pessoa e a letra no pedaço.
+    const cv = new OffscreenCanvas(crop.w, crop.h);
+    const ctx = cv.getContext('2d', { willReadFrequently: true })!;
+    const grab = (paint: () => void): Uint8ClampedArray => {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.clearRect(0, 0, crop.w, crop.h);
+      ctx.setTransform(1, 0, 0, 1, -crop.x, -crop.y);
+      paint();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      return ctx.getImageData(0, 0, crop.w, crop.h).data;
+    };
+    let prevPerson: Uint8ClampedArray | null = null;
+    const shifts: (number | null)[] = [];
+    for (let i = 0; i < times.length; i++) {
+      signal.throwIfAborted();
+      const t = times[i];
+      const m = matteAt(p, layer, t);
+      const v = m?.source;
+      if (!m || !v || !isActiveAt(layer, t)) {
+        job.frames.push({ t, gaps: 0, over: 0, shift: null, jump: false, blobs: [], noEdge: true });
+        shifts.push(null);
+        prevPerson = null;
+        job.done = i + 1;
+        continue;
+      }
+      if (v.kind === 'video') {
+        const protect = new Set([v.id]);
+        await videos.prepare(v as VideoClip, p, toSource(v as VideoClip, t), protect);
+        videos.release(protect);
+        if (pool.failed.size) throw new Error(`Um vídeo parou de abrir: ${[...pool.failed.keys()].join(', ')}`);
+      }
+      const plain = { ...v, mask: undefined } as VisualClip;
+      const video = grab(() => drawFlat(ctx, p, plain, t, opts, 1));
+      const person = grab(() => {
+        const mi = matteImage(p, layer, t, opts, 1);
+        if (mi) ctx.drawImage(mi.image, 0, 0, W, H);
+      });
+      const ink = grab(() => drawFlat(ctx, p, bare, t, opts, 1));
+      const res = checkEdgeFrame({ w: crop.w, h: crop.h, video, person, ink });
+      const shift = prevPerson ? edgeShift(prevPerson, person, ink, crop.w, crop.h) : null;
+      shifts.push(shift);
+      prevPerson = person;
+      const out: EdgeCheckFrameOut = {
+        t,
+        gaps: res.gaps,
+        over: res.over,
+        shift: shift === null ? null : Math.round(shift * 100) / 100,
+        jump: false,
+        blobs: res.blobs.map((b) => ({ kind: b.kind, x: b.x + crop.x, y: b.y + crop.y, w: b.w, h: b.h, px: b.px })),
+        ...(res.edge === 0 ? { noEdge: true } : {}),
+      };
+      if (res.blobs.length) out.pix = { vao: res.blobs.filter((b) => b.kind === 'vao').flatMap((b) => b.pix), invasao: res.blobs.filter((b) => b.kind === 'invasao').flatMap((b) => b.pix) };
+      job.frames.push(out);
+      job.done = i + 1;
+      if (i % 3 === 2) {
+        emit();
+        await yieldToUi();
+      }
+    }
+    jumpFrames(shifts).forEach((j, i) => (job.frames[i].jump = j));
+
+    // 3) A folha dos piores quadros (o vídeo final no pedaço, com as marcas), para a IA e para a pessoa.
+    const worst = job.frames
+      .map((f, i) => ({ f, i, w: f.gaps + f.over + (f.jump ? 50 : 0) }))
+      .filter((x) => x.w > 0)
+      .sort((a, b) => b.w - a.w)
+      .slice(0, 6)
+      .sort((a, b) => a.i - b.i);
+    if (worst.length) {
+      job.sheetTimes = worst.map((x) => x.f.t);
+      job.png = await sheet(p, worst.map((x) => x.f), crop, async (t) => {
+        const v = matteAt(p, layer, t)?.source;
+        if (v?.kind === 'video') await videos.prepare(v as VideoClip, p, toSource(v as VideoClip, t), new Set([v.id]));
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        renderFrame(ctx, p, t, { ...opts, offset: { x: -crop.x, y: -crop.y } });
+        return cv;
+      });
+    }
+    job.seconds = Math.round((performance.now() - t0) / 100) / 10;
+  } finally {
+    await videos.dispose();
+    pool.dispose();
+  }
+}
+
+const fmt = (t: number) => `${String(Math.round(t * 100) / 100).replace('.', ',')} s`;
+
+/** Os quadros lado a lado (no máximo 3 por linha), cada um com os pixels de vão (ciano) e invasão (vermelho). */
+async function sheet(p: Project, frames: EdgeCheckFrameOut[], crop: { x: number; y: number; w: number; h: number }, render: (t: number) => Promise<OffscreenCanvas>): Promise<string> {
+  const long = 420;
+  const s = Math.min(2, long / Math.max(crop.w, crop.h));
+  const w = Math.max(1, Math.round(crop.w * s));
+  const h = Math.max(1, Math.round(crop.h * s));
+  const cols = Math.min(3, frames.length);
+  const rows = Math.ceil(frames.length / cols);
+  const G = 6;
+  const L = 18;
+  const out = document.createElement('canvas');
+  out.width = cols * (w + G) + G;
+  out.height = rows * (h + L + G) + G;
+  const c = out.getContext('2d')!;
+  c.fillStyle = '#22262c';
+  c.fillRect(0, 0, out.width, out.height);
+  c.font = '12px sans-serif';
+  for (const [n, f] of frames.entries()) {
+    const x = G + (n % cols) * (w + G);
+    const y = G + Math.floor(n / cols) * (h + L + G);
+    const img = await render(f.t);
+    c.drawImage(img, 0, 0, crop.w, crop.h, x, y + L, w, h);
+    c.save();
+    c.translate(x, y + L);
+    c.scale(s, s);
+    for (const [kind, color] of [
+      ['vao', 'rgba(0, 220, 255, 0.85)'],
+      ['invasao', 'rgba(255, 40, 40, 0.85)'],
+    ] as const) {
+      c.fillStyle = color;
+      for (const i of f.pix?.[kind] ?? []) c.fillRect(i % crop.w, Math.floor(i / crop.w), 1, 1);
+    }
+    c.restore();
+    c.fillStyle = '#e8edf3';
+    const what = [f.gaps ? `vão ${f.gaps} px` : '', f.over ? `letra no cabelo ${f.over} px` : '', f.jump ? `salto ${f.shift} px` : ''].filter(Boolean).join(' · ');
+    c.fillText(`${fmt(f.t)}  ${what}`, x + 2, y + 13);
+  }
+  void p;
+  return out.toDataURL('image/png').slice('data:image/png;base64,'.length);
+}

@@ -172,7 +172,27 @@ import {
   shapeKeysWithPoint,
   sideFraction,
   withPts,
+  densifyAt,
+  densifyCounts,
+  densifyFlags,
+  densifyPts,
+  sidesBetween,
 } from './mask';
+import { edgeTrackStore, followEdgeOps } from './edgeFollow';
+import {
+  type EdgeEdit,
+  EDGE_BLEND_MAX,
+  EDGE_BLEND_MIN,
+  EDGE_EDIT_MAX,
+  EDGE_PUSH_MAX,
+  EDGE_SOFT_MAX,
+  EDGE_SPAN_MAX,
+  readEdgeEdit,
+  remapAtInsert,
+  remapAtRemove,
+  remapEdgeEdits,
+  retimeEdgeEdits,
+} from './maskEdges';
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { type ClipSoundFx, isSoundFxPreset, mergeSoundFx, normalizeSoundFx, SOUND_FX_IDS, soundFxErrors, soundFxName, soundFxPreset } from './audio/soundFx';
 import { FOLLOW_TOLERANCE_MAX, FOLLOW_TOLERANCE_MIN, type FollowTarget, followOps, trackStore } from './tracking';
@@ -437,6 +457,19 @@ export function maskPresetsFor(c: Clip): AnimationPresetDef[] {
 }
 
 /** Proporção (largura ÷ altura) do plano de uma camada, para as máscaras prontas (o texto é uma estimativa). */
+/** O tamanho aproximado do plano da camada em px do projeto (vídeo e imagem encaixados; forma; o resto, o quadro). */
+export function planePx(p: Project, c: Clip): { w: number; h: number } {
+  if (c.kind === 'video' || c.kind === 'image') {
+    const m = p.media.find((x) => x.id === c.mediaId);
+    if (m && m.width > 0 && m.height > 0) {
+      const k = Math.min(p.settings.width / m.width, p.settings.height / m.height);
+      return { w: m.width * k, h: m.height * k };
+    }
+  }
+  if (c.kind === 'shape') return { w: c.shape.width, h: c.shape.height };
+  return { w: p.settings.width, h: p.settings.height };
+}
+
 export function planeAspect(p: Project, c: Clip): number {
   if (c.kind === 'video' || c.kind === 'image') {
     const m = p.media.find((x) => x.id === c.mediaId);
@@ -646,6 +679,27 @@ export type Op =
   /** Tira o ponto `point` da máscara por pontos (e de todos os pontos de animação da forma). Ficam pelo menos 3. */
   | { op: 'removeMaskPoint'; clipId: string; index?: number; point: number }
   /**
+   * Macro do pincel da borda: põe (ou muda, pelo id) um ajuste local da borda na máscara por pontos `index`. `at` é o
+   * lugar no contorno (ponto + fração do lado), `push` empurra a borda (px: + cresce a máscara, − encolhe), `soft`
+   * suaviza só ali (px), `span`/`blend` a largura (px ao longo do contorno) e `from`/`to`/`fade` o trecho do tempo (s do
+   * clipe). Vira updateClip com a máscara.
+   */
+  | { op: 'setEdgeEdit'; clipId: string; index?: number; edit: Partial<EdgeEdit> }
+  /** Tira um ajuste local da borda (pelo id) ou todos (`all`). */
+  | { op: 'removeEdgeEdit'; clipId: string; index?: number; id?: string; all?: boolean }
+  /**
+   * Mais pontos na máscara por pontos `index`: cada lado (entre os pontos `from` e `to`, andando para a frente; sem
+   * eles, todos) ganha pontos novos em cima da própria borda até nenhum lado passar de `spacing` px, em todos os
+   * pontos de animação da forma. A imagem não muda; a borda fica com pontos para seguir o contorno de perto.
+   */
+  | { op: 'densifyMask'; clipId: string; index?: number; spacing: number; from?: number; to?: number }
+  /**
+   * Macro do Seguir a borda: a forma da máscara por pontos passa a seguir a borda achada quadro a quadro
+   * (`edgeTrackId`, do botão Seguir a borda ou de track_mask_edge). Os pontos de animação da forma no trecho seguido
+   * saem e entram os quadros que bastam (erro de até `tolerance` px, padrão 0,35).
+   */
+  | { op: 'followEdge'; edgeTrackId: string; tolerance?: number }
+  /**
    * Macro do recorte por outra camada (track matte): `source` vira o molde do clipe (e some da imagem). `mode` alpha
    * (onde a outra tem imagem) ou luma (onde ela é clara); `invert` mostra o contrário; `remove` tira.
    */
@@ -814,8 +868,8 @@ const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style'
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx', 'blend', 'colorKey'];
 const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'colorKey'];
-const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'more'];
-const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode', 'person'];
+const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'edits', 'more'];
+const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
@@ -853,6 +907,10 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setMaskShape: ['clipId', 'index', 't', 'points', 'ease', 'curve'],
   addMaskPoint: ['clipId', 'index', 'after', 'x', 'y', 't', 'smooth'],
   removeMaskPoint: ['clipId', 'index', 'point'],
+  setEdgeEdit: ['clipId', 'index', 'edit'],
+  removeEdgeEdit: ['clipId', 'index', 'id', 'all'],
+  densifyMask: ['clipId', 'index', 'spacing', 'from', 'to'],
+  followEdge: ['edgeTrackId', 'tolerance'],
   setMatte: ['clipId', 'source', 'mode', 'invert', 'remove'],
   followTrack: ['trackId', 'clipId', 'target', 'size', 'tolerance'],
   freezeFrame: ['clipId', 'at', 'duration'],
@@ -1965,6 +2023,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     }
     case 'setMaskShape':
     case 'addMaskPoint':
+    case 'densifyMask':
     case 'removeMaskPoint': {
       const c = need(o.clipId);
       if (!c) break;
@@ -1995,6 +2054,14 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('invalid_param', `A máscara ${i + 1} deste clipe não é por pontos: ponha antes {"op":"setMask","clipId":"${c.id}","index":${i},"points":[[x,y],...]}.`);
         break;
       }
+      if (o.op === 'densifyMask') {
+        if (!isNum(o.spacing) || o.spacing < 2 - EPS || o.spacing > 400 + EPS) push('out_of_range', 'spacing (px entre os pontos) vai de 2 a 400.');
+        for (const k of ['from', 'to'] as const)
+          if (o[k] !== undefined && (!Number.isInteger(o[k]) || o[k]! < 0 || o[k]! >= n)) push('invalid_param', `${k} é o número de um ponto, de 0 a ${n - 1}.`);
+        if ((o.from === undefined) !== (o.to === undefined)) push('invalid_param', 'from e to vão juntos (os pontos do trecho); sem os dois, a borda inteira.');
+        if (n >= MAX_MASK_POINTS) push('out_of_range', `A máscara já tem ${MAX_MASK_POINTS} pontos (o máximo).`);
+        break;
+      }
       if (o.op === 'addMaskPoint') {
         if (!Number.isInteger(o.after) || o.after < 0 || o.after >= n) push('invalid_param', `after vai de 0 a ${n - 1} (o ponto novo entra depois dele).`);
         if (!isNum(o.x) || !isNum(o.y)) push('invalid_param', 'x e y (em % da caixa da máscara) devem ser números.');
@@ -2005,6 +2072,80 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (!Number.isInteger(o.point) || o.point < 0 || o.point >= n) push('invalid_param', `point vai de 0 a ${n - 1}.`);
         if (n <= MIN_MASK_POINTS) push('out_of_range', `A máscara precisa de pelo menos ${MIN_MASK_POINTS} pontos.`);
       }
+      break;
+    }
+    case 'followEdge': {
+      const tr = isStr(o.edgeTrackId) ? edgeTrackStore.get(o.edgeTrackId) : undefined;
+      if (!tr) {
+        push('target_not_found', `Borda seguida "${String(o.edgeTrackId)}" não encontrada: siga a borda de novo (track_mask_edge).`);
+        break;
+      }
+      const c = need(tr.clipId);
+      if (!c) break;
+      const it = maskItems((c as Layer3DClip).mask)[tr.index];
+      if (it?.shape !== 'path' || it.points?.length !== tr.count)
+        push('invalid_param', `A máscara ${tr.index + 1} mudou de pontos depois de seguir a borda (tinha ${tr.count}): siga a borda de novo.`);
+      if (o.tolerance !== undefined && (!isNum(o.tolerance) || o.tolerance < 0.05 - EPS || o.tolerance > 10 + EPS)) push('out_of_range', 'tolerance (px) vai de 0,05 a 10.');
+      if (tr.frames.some((f) => f.t > c.duration + 1e-3)) push('invalid_param', 'O clipe ficou mais curto que o trecho seguido: siga a borda de novo.');
+      break;
+    }
+    case 'setEdgeEdit':
+    case 'removeEdgeEdit': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (o.index !== undefined && (!Number.isInteger(o.index) || o.index < 0 || o.index >= MAX_MASKS)) {
+        push('invalid_param', `index vai de 0 a ${MAX_MASKS - 1} (0 = a 1ª máscara).`);
+        break;
+      }
+      const i = o.index ?? 0;
+      const it = maskItems((c as Layer3DClip).mask)[i];
+      const n = it?.shape === 'path' ? (it.points?.length ?? 0) : 0;
+      if (!n) {
+        push('invalid_param', `O ajuste da borda vale só numa máscara por pontos: a máscara ${i + 1} deste clipe não é (ponha antes setMask com points).`);
+        break;
+      }
+      const edits = it!.edits ?? [];
+      if (o.op === 'removeEdgeEdit') {
+        if (o.all !== undefined && o.all !== true) push('invalid_param', 'all deve ser true (ou omitido).');
+        if (!o.all && !isStr(o.id)) push('invalid_param', 'Passe id (o ajuste a tirar) ou all:true (todos).');
+        else if (!o.all && !edits.some((e) => e.id === o.id)) push('target_not_found', `A máscara ${i + 1} não tem o ajuste "${String(o.id)}".`);
+        break;
+      }
+      const e = o.edit as Record<string, unknown> | undefined;
+      if (!isObj(e)) {
+        push('invalid_param', 'edit deve ser {"at","push"?,"soft"?,"span"?,"blend"?,"from"?,"to"?,"fade"?,"id"?}.');
+        break;
+      }
+      for (const k of Object.keys(e))
+        if (!['id', 'at', 'span', 'blend', 'push', 'soft', 'from', 'to', 'fade'].includes(k)) push('invalid_param', `edit.${k} não existe (use at, push, soft, span, blend, from, to, fade e id).`);
+      const cur = isStr(e.id) ? edits.find((x) => x.id === e.id) : undefined;
+      if (e.id !== undefined && !isStr(e.id)) push('invalid_param', 'edit.id deve ser um texto.');
+      if (!cur && edits.length >= EDGE_EDIT_MAX) push('out_of_range', `A máscara já tem ${EDGE_EDIT_MAX} ajustes da borda (o máximo): junte ou tire alguns.`);
+      if (!cur && e.at === undefined) push('invalid_param', `edit.at (o lugar no contorno: ponto + fração, de 0 a ${n}) é obrigatório num ajuste novo.`);
+      const num = (k: string, a: number, b: number, what: string) => {
+        if (e[k] === undefined) return;
+        if (!isNum(e[k])) push('invalid_param', `edit.${k} deve ser um número.`);
+        else if ((e[k] as number) < a - EPS || (e[k] as number) > b + EPS) push('out_of_range', `edit.${k} (${what}) vai de ${a} a ${b}.`);
+      };
+      num('at', 0, n, 'lugar no contorno: o ponto mais a fração do lado');
+      num('push', -EDGE_PUSH_MAX, EDGE_PUSH_MAX, 'px; + cresce a máscara, − encolhe');
+      num('soft', 0, EDGE_SOFT_MAX, 'px de borda suave só ali');
+      num('span', 0, EDGE_SPAN_MAX, 'px de meia largura ao longo do contorno');
+      num('blend', EDGE_BLEND_MIN, EDGE_BLEND_MAX, 'px em que a força cai');
+      num('fade', 0, 10, 's de entrada e saída');
+      const from = e.from ?? cur?.from;
+      const to = e.to ?? cur?.to;
+      if ((e.from === null) !== (e.to === null)) push('invalid_param', 'Para valer no clipe todo, mande from e to null juntos.');
+      else if (e.from !== null) {
+        if ((from === undefined) !== (to === undefined)) push('invalid_param', 'from e to vão juntos (s do clipe); sem os dois, vale no clipe todo.');
+        else if (from !== undefined) {
+          if (!isNum(from) || !isNum(to)) push('invalid_param', 'from e to devem ser números (s do clipe).');
+          else if (from < -EPS || to > c.duration + EPS || to < from - EPS) push('out_of_range', `from e to (s do clipe) ficam entre 0 e ${c.duration.toFixed(3)}, com to ≥ from.`);
+        }
+      }
+      const push0 = e.push ?? cur?.push ?? 0;
+      const soft0 = e.soft ?? cur?.soft ?? 0;
+      if (isNum(push0) && isNum(soft0) && !push0 && !soft0) push('invalid_param', 'O ajuste precisa de push (empurrar a borda) ou soft (suavizar): com os dois em 0 ele não faz nada (para tirar, removeEdgeEdit).');
       break;
     }
     case 'setMatte': {
@@ -2552,6 +2693,8 @@ function setMaskOps(p: Project, o: Extract<Op, { op: 'setMask' }>): Op[] {
     ...(points ? { points } : {}),
     ...(i > 0 ? { mode: o.mode ?? existing?.mode ?? 'add' } : {}),
     ...(person ? { person: true } : {}),
+    // Os ajustes da borda ficam enquanto o número de pontos não muda (com outro número, a forma recomeça).
+    ...(points && existing?.edits?.length && existing.points?.length === points.length ? { edits: existing.edits } : {}),
   };
   const next = [...items];
   next[i] = item;
@@ -2594,6 +2737,42 @@ function setMaskShapeOps(p: Project, o: Extract<Op, { op: 'setMaskShape' }>): Op
     keyframeId: near?.id ?? newId('kf'),
   });
   return ops;
+}
+
+/** Os ajustes da borda (com trecho no tempo) depois de o tempo do clipe mudar; `map`: instante de antes → de agora. */
+function retimeEdges(c: Clip, newDur: number, map: (t: number) => number | null): void {
+  const l = c as Layer3DClip;
+  const items = maskItems(l.mask);
+  if (!items.some((it) => it.edits?.some((e) => e.from !== undefined))) return;
+  l.mask = fromMaskItems(items.map((it) => (it.edits?.length ? { ...it, edits: retimeEdgeEdits(it.edits, newDur, map) } : it)))!;
+}
+
+/** As primitivas do pincel da borda: a máscara com o ajuste posto, mudado ou tirado. */
+function edgeEditOps(p: Project, o: Extract<Op, { op: 'setEdgeEdit' } | { op: 'removeEdgeEdit' }>): Op[] {
+  const c = findClip(p, o.clipId)!;
+  const i = o.index ?? 0;
+  const it = maskItems((c as Layer3DClip).mask)[i];
+  const n = it.points!.length;
+  const edits = [...(it.edits ?? [])];
+  if (o.op === 'removeEdgeEdit') {
+    const next = o.all ? [] : edits.filter((e) => e.id !== o.id);
+    return [{ op: 'updateClip', clipId: c.id, set: { mask: withItemAt(c, i, { ...it, edits: next }) } }];
+  }
+  const raw = o.edit as Record<string, unknown>;
+  const at = edits.findIndex((e) => e.id === raw.id);
+  const base: Partial<EdgeEdit> = at >= 0 ? { ...edits[at] } : {};
+  const merged: Record<string, unknown> = { ...base, ...raw };
+  // null nos dois: vale no clipe todo.
+  if (raw.from === null || raw.to === null) {
+    delete merged.from;
+    delete merged.to;
+    delete merged.fade;
+  }
+  const ed = readEdgeEdit(merged, n, typeof raw.id === 'string' && raw.id ? raw.id : newId('borda'));
+  if (!ed) return [];
+  if (at >= 0) edits[at] = ed;
+  else edits.push(ed);
+  return [{ op: 'updateClip', clipId: c.id, set: { mask: withItemAt(c, i, { ...it, edits }) } }];
 }
 
 /** A forma de agora (no tempo `t` do clipe) da máscara da propriedade `prop`: a animada ou a parada. */
@@ -2701,6 +2880,14 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target, { size: o.size, tolerance: o.tolerance });
   if (o.op === 'setMask') return setMaskOps(p, o);
   if (o.op === 'setMaskShape') return setMaskShapeOps(p, o);
+  if (o.op === 'setEdgeEdit' || o.op === 'removeEdgeEdit') return edgeEditOps(p, o);
+  if (o.op === 'followEdge') {
+    const tr = edgeTrackStore.get(o.edgeTrackId)!;
+    const c = findClip(p, tr.clipId)!;
+    const plane = planePx(p, c);
+    const box = (k: 'W' | 'H') => evalProp(c.props[maskPropName(tr.index, k)], tr.frames[0].t, propDef(maskPropName(tr.index, k))!.default) / 100;
+    return applyOps(p, followEdgeOps(p, tr, box('W') * plane.w, box('H') * plane.h, o.tolerance)).applied;
+  }
   if (o.op === 'setMatte') {
     const c = findClip(p, o.clipId) as Layer3DClip;
     if (o.remove) return [{ op: 'updateClip', clipId: c.id, set: { matte: null } }];
@@ -3235,6 +3422,7 @@ function applyPrimitive(p: Project, o: Op): void {
         retimeKeyframes(c, scaled, ratio);
         retimeClipTags(p, c.id, (at) => at * ratio);
         eachInnerFx(c, (fx) => retimeFx(fx, c.duration, scaled, (t) => t * ratio));
+        retimeEdges(c, scaled, (t) => t * ratio);
         c.duration = scaled;
         if (sp === 1) delete c.speed;
         else c.speed = sp;
@@ -3250,7 +3438,10 @@ function applyPrimitive(p: Project, o: Op): void {
       // O conteúdo anda na tela 1/speed segundos para cada segundo do arquivo.
       const shift = isMediaClip(c) && newIn !== undefined ? -(newIn - c.in) / speedOf(c) : 0;
       remapKeyframes(c, newDur, shift);
-      if (Math.abs(newDur - c.duration) > EPS || Math.abs(shift) > EPS) eachInnerFx(c, (fx) => retimeFx(fx, c.duration, newDur, (t) => t + shift));
+      if (Math.abs(newDur - c.duration) > EPS || Math.abs(shift) > EPS) {
+        eachInnerFx(c, (fx) => retimeFx(fx, c.duration, newDur, (t) => t + shift));
+        retimeEdges(c, newDur, (t) => (t + shift < -EPS || t + shift > newDur + EPS ? null : t + shift));
+      }
       if (s.name !== undefined) c.name = s.name;
       if (s.start !== undefined) c.start = round(s.start);
       c.duration = newDur;
@@ -3350,6 +3541,7 @@ function applyPrimitive(p: Project, o: Op): void {
         const nd = round(c.duration + d);
         remapKeyframes(c, nd, 0);
         eachInnerFx(c, (fx) => retimeFx(fx, c.duration, nd, (t) => t));
+        retimeEdges(c, nd, (t) => (t > nd + EPS ? null : t));
         c.duration = nd;
         return;
       }
@@ -3359,6 +3551,7 @@ function applyPrimitive(p: Project, o: Op): void {
       remapKeyframes(c, nd, -d);
       retimeClipTags(p, c.id, (at) => at - d);
       eachInnerFx(c, (fx) => retimeFx(fx, c.duration, nd, (t) => t - d));
+      retimeEdges(c, nd, (t) => (t - d < -EPS ? null : t - d));
       c.duration = nd;
       // O quadro parado não anda no arquivo: o mesmo quadro continua.
       if (isFrozen(c)) return;
@@ -3391,6 +3584,8 @@ function applyPrimitive(p: Project, o: Op): void {
       const D = c.duration;
       eachInnerFx(c, (fx) => splitFx(fx, D, L).left);
       eachInnerFx(piece, (fx) => splitFx(fx, D, L).right);
+      retimeEdges(c, L, (t) => (t > L + EPS ? null : t));
+      retimeEdges(piece, round(D - L), (t) => (t < L - EPS ? null : t - L));
       c.duration = L;
       c.props = left;
       // Efeitos de texto: a entrada fica no primeiro pedaço e a saída no último.
@@ -3419,6 +3614,7 @@ function applyPrimitive(p: Project, o: Op): void {
       c.props = cutKeyframes(c, o.t0, o.t1);
       const cutD = round(o.t1 - o.t0);
       eachInnerFx(c, (fx) => retimeFx(fx, c.duration, round(c.duration - cutD), (t) => (t <= o.t0 ? t : t >= o.t1 ? t - cutD : o.t0)));
+      retimeEdges(c, round(c.duration - cutD), (t) => (t <= o.t0 ? t : t >= o.t1 ? t - cutD : o.t0));
       c.duration = round(c.duration - round(o.t1 - o.t0));
       // A etiqueta no pedaço cortado vai para o corte; a de depois anda junto (a música só acaba antes: fica onde está).
       if (c.kind !== 'audio') retimeClipTags(p, c.id, (at) => (at <= o.t0 ? at : at >= o.t1 ? at - (o.t1 - o.t0) : o.t0));
@@ -3605,15 +3801,43 @@ function applyPrimitive(p: Project, o: Op): void {
       const flags = cur.map((q) => !!q.smooth);
       flags.splice(o.after + 1, 0, o.smooth === true);
       const pts = insertPt(ptsOf(cur), o.after, f, animated ? undefined : at);
-      c.mask = withItemAt(c, i, { ...it, points: pts.map(([x, y], j) => ({ x, y, ...(flags[j] ? { smooth: true } : {}) })) });
+      const edits = remapEdgeEdits(it.edits, (a) => remapAtInsert(a, o.after, f, cur.length));
+      c.mask = withItemAt(c, i, { ...it, points: pts.map(([x, y], j) => ({ x, y, ...(flags[j] ? { smooth: true } : {}) })), ...(edits ? { edits } : {}) });
       if (animated) ap.keyframes = shapeKeysWithPoint(ap, o.after, f, t, at);
+      return;
+    }
+    case 'densifyMask': {
+      const c = findClip(p, o.clipId)! as Layer3DClip;
+      const i = o.index ?? 0;
+      const it = maskItems(c.mask)[i];
+      const cur = it.points!;
+      const flags = cur.map((q) => !!q.smooth);
+      const ap = c.props[maskPathProp(i)];
+      const shapes = [ptsOf(cur), ...(ap?.keyframes ?? []).filter((k) => k.pts?.length === cur.length).map((k) => k.pts!)];
+      const plane = planePx(p, c);
+      const local = 0;
+      const bw = Math.max(1, (evalProp(c.props[maskPropName(i, 'W')], local, propDef(maskPropName(i, 'W'))!.default) / 100) * plane.w);
+      const bh = Math.max(1, (evalProp(c.props[maskPropName(i, 'H')], local, propDef(maskPropName(i, 'H'))!.default) / 100) * plane.h);
+      const counts = densifyCounts(shapes, flags, bw, bh, o.spacing, sidesBetween(cur.length, o.from, o.to));
+      if (!counts.some((k) => k > 0)) return;
+      const nextFlags = densifyFlags(flags, counts);
+      const pts = densifyPts(ptsOf(cur), flags, counts);
+      const edits = remapEdgeEdits(it.edits, (a) => densifyAt(a, counts));
+      c.mask = withItemAt(c, i, { ...it, points: pts.map(([x, y], j) => ({ x, y, ...(nextFlags[j] ? { smooth: true } : {}) })), ...(edits ? { edits } : {}) });
+      if (ap?.keyframes.length)
+        ap.keyframes = ap.keyframes.map((k) => {
+          if (k.pts?.length !== cur.length) return k;
+          const q = densifyPts(k.pts, flags, counts);
+          return { ...k, pts: q, v: shapeMark(q) };
+        });
       return;
     }
     case 'removeMaskPoint': {
       const c = findClip(p, o.clipId)! as Layer3DClip;
       const i = o.index ?? 0;
       const it = maskItems(c.mask)[i];
-      c.mask = withItemAt(c, i, { ...it, points: it.points!.filter((_, j) => j !== o.point) });
+      const edits = remapEdgeEdits(it.edits, (a) => remapAtRemove(a, o.point, it.points!.length));
+      c.mask = withItemAt(c, i, { ...it, points: it.points!.filter((_, j) => j !== o.point), ...(edits ? { edits } : {}) });
       const ap = c.props[maskPathProp(i)];
       if (ap?.keyframes.length) ap.keyframes = shapeKeysWithout(ap, o.point);
       return;
@@ -3917,6 +4141,19 @@ export function describeOp(o: Op): string {
       return 'Novo ponto na máscara';
     case 'removeMaskPoint':
       return 'Apagar ponto da máscara';
+    case 'setEdgeEdit': {
+      const e = o.edit;
+      const push = typeof e.push === 'number' ? e.push : 0;
+      if (push > 0) return 'Pincel da borda: esconder mais';
+      if (push < 0) return 'Pincel da borda: mostrar mais';
+      return e.soft ? 'Pincel da borda: suavizar' : 'Ajuste da borda';
+    }
+    case 'removeEdgeEdit':
+      return o.all ? 'Tirar os ajustes da borda' : 'Tirar ajuste da borda';
+    case 'densifyMask':
+      return 'Mais pontos na borda da máscara';
+    case 'followEdge':
+      return 'Máscara seguindo a borda';
     case 'setMatte':
       return o.remove ? 'Tirar o recorte' : 'Recorte por outra camada';
     case 'freezeFrame':

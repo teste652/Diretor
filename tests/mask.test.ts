@@ -460,7 +460,7 @@ describe('máscara por pontos e várias máscaras: operações', () => {
     expect(fails(one, [{ op: 'setMask', clipId: 'v1', index: 4, shape: 'rect' }])).toMatch(/index vai de 0 a 3/);
     expect(fails(one, [{ op: 'setMask', clipId: 'v1', mode: 'subtract' }])).toMatch(/2ª máscara em diante/);
     expect(fails(one, [{ op: 'setMask', clipId: 'v1', index: 1, mode: 'xor' as never }])).toMatch(/mode: add, subtract, intersect/);
-    expect(fails(one, [{ op: 'setMask', clipId: 'v1', points: [[0, 0], [10, 0]] }])).toMatch(/de 3 a 100 pontos/);
+    expect(fails(one, [{ op: 'setMask', clipId: 'v1', points: [[0, 0], [10, 0]] }])).toMatch(/de 3 a 240 pontos/);
     expect(fails(one, [{ op: 'setMask', clipId: 'v1', shape: 'rect', points: tv }])).toMatch(/points só vale/);
     expect(fails(one, [{ op: 'setMask', clipId: 'v1', points: [[0, 0], [10, 0], { x: 5, y: 'a' } as never] }])).toMatch(/points\[2\]/);
     expect(fails(one, [{ op: 'updateClip', clipId: 'v1', set: { mask: { shape: 'path' } } }])).toMatch(/precisa de points/);
