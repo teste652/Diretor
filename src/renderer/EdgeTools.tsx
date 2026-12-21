@@ -8,8 +8,8 @@
 
 import { useLayoutEffect, useRef, useState } from 'react';
 import { type EdgeTrackData, EDGE_LOW, EDGE_SOFT_MAX as FOLLOW_SOFT_MAX, lowSpans } from '../core/edgeFollow';
-import { type ClipMask, maskItems } from '../core/mask';
-import { type EdgeEdit, EDGE_PUSH_MAX, EDGE_SOFT_MAX, edgeEditWeight } from '../core/maskEdges';
+import { type ClipMask, finalPxPerPlanePx, maskItems } from '../core/mask';
+import { type EdgeEdit, EDGE_PUSH_MAX, EDGE_SOFT_MAX, edgeEditToFinal, edgeEditWeight } from '../core/maskEdges';
 import type { Clip } from '../core/model';
 import { EDGE_BAND, edgeTracking, useEdgeTracking } from './edgeTracking';
 import { type EdgeCheckFrameOut, type EdgeCheckJob, edgeChecks, frameBad, frameWarn, offsetOps, startEdgeCheck, TRY_OFFSETS, useEdgeChecks } from './edgeCheckJob';
@@ -139,16 +139,16 @@ export function EdgeBrushBox({ clip: c, index, time }: { clip: Clip; index: numb
       {on && (
         <>
           <div className="prop-row">
-            <label title="Largura do pincel (px do vídeo)">Tamanho</label>
+            <label title="Largura do pincel (px do vídeo final, com qualquer zoom no vídeo)">Tamanho</label>
             <NumberField value={on.size} min={1} max={200} step={1} digits={0} onCommit={(v) => set({ size: v })} testId="edge-brush-size" />
           </div>
           <div className="prop-row">
-            <label title={on.mode === 'soft' ? 'Borda macia a mais (px)' : 'Quanto a borda anda (px)'}>{on.mode === 'soft' ? 'Suavizar (px)' : 'Força (px)'}</label>
+            <label title={on.mode === 'soft' ? 'Borda macia a mais (px do vídeo final)' : 'Quanto a borda anda (px do vídeo final, com qualquer zoom no vídeo)'}>{on.mode === 'soft' ? 'Suavizar (px)' : 'Força (px)'}</label>
             <NumberField
               value={on.strength}
-              min={0.25}
+              min={0.1}
               max={on.mode === 'soft' ? EDGE_SOFT_MAX : EDGE_PUSH_MAX}
-              step={0.25}
+              step={0.1}
               onCommit={(v) => set({ strength: v })}
               testId="edge-brush-strength"
             />
@@ -196,8 +196,10 @@ export function EdgeBrushBox({ clip: c, index, time }: { clip: Clip; index: numb
       )}
       {edits.length > 0 && (
         <div className="edge-list" data-testid="edge-edits">
-          {edits.map((e, i) => {
-            const w = edgeEditWeight(e, local);
+          {edits.map((e0, i) => {
+            const w = edgeEditWeight(e0, local);
+            // Tudo em px do vídeo final; um traço antigo (px do plano) é mostrado já convertido (muda ao editar).
+            const e = edgeEditToFinal(e0, finalPxPerPlanePx(c, c.start + (e0.from !== undefined && e0.to !== undefined ? (e0.from + e0.to) / 2 : 0)));
             const kind = e.push > 0 ? `esconde ${secsPx(e.push)}` : e.push < 0 ? `mostra ${secsPx(-e.push)}` : '';
             const soft = e.soft ? `suaviza ${secsPx(e.soft)}` : '';
             // Em tempo da linha do tempo (o mesmo da agulha), não do clipe.
@@ -223,11 +225,11 @@ export function EdgeBrushBox({ clip: c, index, time }: { clip: Clip; index: numb
                   <div style={{ gridColumn: '1 / -1' }}>
                     <div className="prop-row">
                       <label>Empurrar (px)</label>
-                      <NumberField value={e.push} min={-EDGE_PUSH_MAX} max={EDGE_PUSH_MAX} step={0.25} onCommit={(v) => (v || e.soft ? change(e, { push: v }, 'Ajuste da borda') : undefined)} title="+ esconde mais da letra, − mostra mais" testId="edge-edit-push" />
+                      <NumberField value={e.push} min={-EDGE_PUSH_MAX} max={EDGE_PUSH_MAX} step={0.1} onCommit={(v) => (v || e.soft ? change(e, { push: v }, 'Ajuste da borda') : undefined)} title="+ esconde mais da letra, − mostra mais" testId="edge-edit-push" />
                     </div>
                     <div className="prop-row">
                       <label>Suavizar (px)</label>
-                      <NumberField value={e.soft} min={0} max={EDGE_SOFT_MAX} step={0.25} onCommit={(v) => (v || e.push ? change(e, { soft: v }, 'Ajuste da borda') : undefined)} testId="edge-edit-soft" />
+                      <NumberField value={e.soft} min={0} max={EDGE_SOFT_MAX} step={0.1} onCommit={(v) => (v || e.push ? change(e, { soft: v }, 'Ajuste da borda') : undefined)} testId="edge-edit-soft" />
                     </div>
                     <div className="prop-row">
                       <label title="Meia largura do trecho com força cheia (px)">Largura (px)</label>

@@ -112,7 +112,7 @@ describe('ajustes da borda pelas operações', () => {
 
   it('setEdgeEdit põe, muda pelo id e removeEdgeEdit tira; o molde das camadas atrás recebe', () => {
     let p = run(behind(), [{ op: 'setEdgeEdit', clipId: 'v1', edit: { id: 'y', at: 1.5, push: 2, soft: 1.5, span: 10, from: 0.5, to: 1.5, fade: 0.2 } }]);
-    expect(edits(clip(p, 'v1'))).toEqual([{ id: 'y', at: 1.5, span: 10, blend: 8, push: 2, soft: 1.5, from: 0.5, to: 1.5, fade: 0.2 }]);
+    expect(edits(clip(p, 'v1'))).toEqual([{ id: 'y', at: 1.5, span: 10, blend: 8, push: 2, soft: 1.5, from: 0.5, to: 1.5, fade: 0.2, px: 'final' }]);
     p = run(p, [{ op: 'setEdgeEdit', clipId: 'v1', edit: { id: 'y', push: -3 } }]);
     expect(edits(clip(p, 'v1'))[0].push).toBe(-3);
     expect(edits(clip(p, 'v1'))[0].from).toBe(0.5);
@@ -125,6 +125,32 @@ describe('ajustes da borda pelas operações', () => {
     expect(edits(clip(p, 'v1'))[0].from).toBeUndefined();
     p = run(p, [{ op: 'removeEdgeEdit', clipId: 'v1', id: 'y' }]);
     expect(edits(clip(p, 'v1'))).toEqual([]);
+  });
+
+  it('com zoom no vídeo, push/span/soft são px do vídeo final; traço antigo (px do plano) fica igual até mudar', () => {
+    let p = run(behind(), [{ op: 'setProperty', clipId: 'v1', prop: 'scale', value: 4 }]);
+    p = run(p, [{ op: 'setEdgeEdit', clipId: 'v1', edit: { id: 'n', at: 1.5, push: 2, soft: 1, span: 40, blend: 8 } }]);
+    const v = clip(p, 'v1');
+    const now = maskAt(v, v.start + 1)!.edits![0];
+    // Zoom 4×: 2 px no vídeo final = 0,5 px do plano.
+    expect(now.push).toBeCloseTo(0.5, 6);
+    expect(now.soft).toBeCloseTo(0.25, 6);
+    expect(now.span).toBeCloseTo(10, 6);
+    expect(now.blend).toBeCloseTo(2, 6);
+    // Traço de antes (sem px): continua em px do plano.
+    const old = { id: 'o', at: 2.5, span: 10, blend: 8, push: 2, soft: 0 };
+    const items = maskItems((v as { mask?: ClipMask }).mask);
+    const legacy = { ...v, mask: { ...(v as { mask: ClipMask }).mask, ...items[0], edits: [old] } } as typeof v;
+    expect(maskAt(legacy, v.start + 1)!.edits![0].push).toBe(2);
+    const before = maskAt(legacy, v.start + 1)!;
+    // Mudar só o trecho dele: passa para px do vídeo final (×4) e o desenho fica o mesmo.
+    p = { ...p, clips: p.clips.map((c) => (c.id === 'v1' ? legacy : c)) };
+    p = run(p, [{ op: 'setEdgeEdit', clipId: 'v1', edit: { id: 'o', from: 0, to: 2 } }]);
+    const conv = edits(clip(p, 'v1'))[0];
+    expect(conv).toMatchObject({ push: 8, span: 40, blend: 32, px: 'final' });
+    const after = maskAt(clip(p, 'v1'), v.start + 1)!.edits![0];
+    expect(after.push).toBeCloseTo(before.edits![0].push, 6);
+    expect(after.span).toBeCloseTo(before.edits![0].span, 6);
   });
 
   it('setEdgeEdit aceita o lugar na tela (x/y em % do quadro, no instante time) e guarda como at', () => {

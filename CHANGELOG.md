@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Pincel da borda em px do vídeo final.** Força, Suavizar, Tamanho do pincel e Largura dos ajustes agora são px do **vídeo final**, com qualquer zoom no vídeo, como o Contorno geral (antes, num vídeo com zoom 4,7×, Força 2 andava uns 9 px no MP4). Os traços já feitos continuam iguais; quando um deles é mudado, passa sozinho para a unidade nova sem mudar o que aparece. Força e Suavizar vão de 0,1 em 0,1 (mínimo 0,1).
 - **Borda do texto atrás da pessoa: números em px do vídeo final e ajuste sozinho.**
   - **Degradê atrás, Contorno geral, Lado esquerdo, Lado direito e Topo** agora são px do **vídeo final**, com qualquer zoom no vídeo: 1,5 é 1,5 px no MP4 (antes, num vídeo com zoom 4,7×, 1,5 virava uns 7 px). Projeto já salvo abre convertido, sem mudar o que aparece. A dica diz que Lados e Topo esticam a forma inteira (em linha reta até o lado oposto): para um trecho só, o Pincel da borda.
   - **Ajustar contorno sozinho** (em Conferir quadro a quadro, na camada de trás): testa o Contorno geral de −1,5 a +0,75 px em todos os quadros, põe o que deixa menos vão e menos letra no cabelo (Ctrl+Z desfaz) e confere de novo com ele.

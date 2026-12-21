@@ -17,11 +17,11 @@ export interface EdgeEdit {
   id: string;
   /** Lugar no contorno: o ponto (0 = o 1º) mais a fração do lado até o seguinte. */
   at: number;
-  /** Meia largura do trecho com a força cheia, ao longo do contorno (px do plano). */
+  /** Meia largura do trecho com a força cheia, ao longo do contorno (px, ver `px`). */
   span: number;
   /** Faixa (px) em que a força cai até zero, de cada lado do trecho. */
   blend: number;
-  /** Quanto a borda anda (px do plano): positivo cresce a máscara, negativo encolhe. */
+  /** Quanto a borda anda (px, ver `px`): positivo cresce a máscara, negativo encolhe. */
   push: number;
   /** Borda suave a mais só neste trecho (px), dividida igual para os dois lados da borda. */
   soft: number;
@@ -30,6 +30,11 @@ export interface EdgeEdit {
   to?: number;
   /** Entrada antes de `from` e saída depois de `to` (s). */
   fade?: number;
+  /**
+   * 'final' (desde 21/dez/2026): span, blend, push e soft são px do VÍDEO FINAL (o desenho divide pelo Tamanho do
+   * clipe, como a borda da pessoa). Sem o campo (traços de antes): px do plano da camada, que o zoom multiplica.
+   */
+  px?: 'final';
 }
 
 /** O ajuste num instante: a força já multiplicada pela entrada/saída no tempo. */
@@ -76,7 +81,21 @@ export function readEdgeEdit(raw: unknown, n: number, fallbackId: string): EdgeE
     out.to = r3(Math.max(out.from, r.to));
     if (fin(r.fade) && r.fade > 0) out.fade = r3(Math.min(10, r.fade));
   }
+  if (r.px === 'final') out.px = 'final';
   return out;
+}
+
+/** O ajuste em px do plano (o que o desenho usa), com `k` = px do vídeo final por px do plano (o Tamanho do clipe). */
+export function edgeEditInPlane<E extends Pick<EdgeEdit, 'span' | 'blend' | 'push' | 'soft' | 'px'>>(e: E, k: number): E {
+  if (e.px !== 'final' || !(k > 0) || k === 1) return e;
+  return { ...e, span: e.span / k, blend: e.blend / k, push: e.push / k, soft: e.soft / k };
+}
+
+/** Um ajuste antigo (px do plano) passado para px do vídeo final sem mudar o que aparece com o Tamanho `k`. */
+export function edgeEditToFinal(e: EdgeEdit, k: number): EdgeEdit {
+  if (e.px === 'final') return e;
+  const kk = k > 0 ? k : 1;
+  return { ...e, span: r3(e.span * kk), blend: r3(e.blend * kk), push: r3(e.push * kk), soft: r3(e.soft * kk), px: 'final' };
 }
 
 /** Os ajustes guardados de uma máscara de `n` pontos (os que não valem saem). */
@@ -107,13 +126,17 @@ export function edgeEditWeight(e: Pick<EdgeEdit, 'from' | 'to' | 'fade'>, local:
   return u * u * (3 - 2 * u);
 }
 
-/** Os ajustes que valem no instante `local`, com a força do instante. */
-export function edgeEditsAt(edits: readonly EdgeEdit[] | undefined, local: number): EdgeEditNow[] {
+/**
+ * Os ajustes que valem no instante `local`, com a força do instante, em px do plano. `k` = px do vídeo final por px do
+ * plano nesse instante (o Tamanho do clipe): divide os ajustes guardados em px do vídeo final.
+ */
+export function edgeEditsAt(edits: readonly EdgeEdit[] | undefined, local: number, k = 1): EdgeEditNow[] {
   if (!edits?.length) return [];
   const out: EdgeEditNow[] = [];
-  for (const e of edits) {
-    const w = edgeEditWeight(e, local);
+  for (const e0 of edits) {
+    const w = edgeEditWeight(e0, local);
     if (w <= 0) continue;
+    const e = edgeEditInPlane(e0, k);
     out.push({ at: e.at, span: e.span, blend: e.blend, push: e.push * w, soft: e.soft * w });
   }
   return out;

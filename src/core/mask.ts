@@ -600,7 +600,7 @@ export function maskAt(c: Clip, t: number, index = 0): MaskGeom | null {
   };
   const tuning = (c as Clip & { matteTuning?: { feather: number; offset: number; left: number; top: number; right: number } }).matteTuning;
   const outerFeather = Math.max(0, tuning?.feather ?? 0);
-  const edits = it.shape === 'path' && it.points ? edgeEditsAt(it.edits, local) : [];
+  const edits = it.shape === 'path' && it.points ? edgeEditsAt(it.edits, local, finalPxPerPlanePx(c, t)) : [];
   return {
     shape: it.shape,
     invert: it.invert === true,
