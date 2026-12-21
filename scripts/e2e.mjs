@@ -831,6 +831,36 @@ check(
   await page.mouse.up({ button: 'middle' });
   await page.waitForTimeout(150);
   const z2 = await pv();
+  // O esquerdo no vídeo de fundo, longe do título: arrasta a imagem e não pega nem o título selecionado nem o vídeo.
+  // Um clique parado ali ainda escolhe o vídeo de fundo.
+  const corner = await ev(() => {
+    const st = document.querySelector('[data-testid=preview-panel] .stage').getBoundingClientRect();
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const ox = (st.width - parseFloat(c.style.width)) / 2;
+    const oy = (st.height - parseFloat(c.style.height)) / 2;
+    return { x: Math.round(st.left + ox + 30), y: Math.round(st.top + oy + 30) };
+  });
+  const allJson = () => ev(() => JSON.stringify(window.__diretor.session.project.clips));
+  const before = await allJson();
+  await page.mouse.move(corner.x, corner.y);
+  await page.mouse.down();
+  await page.mouse.move(corner.x + 60, corner.y + 50, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  const zL = await pv();
+  const leftPanSame = (await allJson()) === before;
+  await page.mouse.click(corner.x, corner.y);
+  await page.waitForTimeout(150);
+  const clickedBack = await ev(() => {
+    const id = window.__diretor.session.selection.clipIds[0];
+    return window.__diretor.session.project.clips.find((c) => c.id === id)?.kind ?? null;
+  });
+  check(
+    'prévia com zoom: o esquerdo no vazio/vídeo de fundo arrasta a imagem sem mover nada nem perder a seleção; clique parado escolhe o fundo',
+    zL.tf !== z2.tf && /scale\(1\.5625/.test(zL.tf) && leftPanSame && zL.sel === 'ttl_e2e' && clickedBack === 'video',
+    JSON.stringify({ corner, z2: z2.tf, zL: zL.tf, leftPanSame, sel: zL.sel, clickedBack }),
+  );
+  await ev(() => window.__diretor.session.setSelection({ clipIds: ['ttl_e2e'] }));
   await page.click('.pv-zoom-ctl [data-testid=zoom-pct]').catch(() => undefined);
   await page.waitForTimeout(150);
   const z3 = await pv();
@@ -840,6 +870,41 @@ check(
       Math.abs(z1.box.w - z0.box.w * 1.5625) < 4 && Math.abs(z1.box.x - z0.box.x) < 4 && Math.abs(z1.box.y - z0.box.y) < 4 &&
       pickedZoomed === 'ttl_e2e' && z2.tf !== z1.tf && /scale\(1\.5625/.test(z2.tf) && z2.clipJson === z0.clipJson && z2.sel === 'ttl_e2e' && !z3.tf && !z3.clip && z3.pct === null,
     JSON.stringify({ z0: { ...z0, clipJson: undefined }, z1: { ...z1, clipJson: undefined }, pickedZoomed, z2: { tf: z2.tf, sel: z2.sel, same: z2.clipJson === z0.clipJson }, z3: { tf: z3.tf, clip: z3.clip, pct: z3.pct } }),
+  );
+  // Tela cheia (F): com zoom, o botão esquerdo arrasta a imagem; dois cliques voltam ao quadro inteiro.
+  await page.getByTestId('preview-fullscreen-enter').click();
+  const fsOn = await page
+    .waitForFunction(() => document.fullscreenElement?.matches('[data-testid=preview-panel]'), null, { timeout: 5_000 })
+    .then(() => true)
+    .catch(() => false);
+  await page.waitForTimeout(300);
+  const mid = await ev(() => {
+    const r = document.querySelector('[data-testid=preview-panel] .stage').getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  });
+  await page.mouse.move(mid.x, mid.y);
+  await page.mouse.wheel(0, -300);
+  await page.waitForTimeout(120);
+  await page.mouse.wheel(0, -300);
+  await page.waitForTimeout(250);
+  const f1 = await pv();
+  const fsBefore = await allJson();
+  await page.mouse.down();
+  await page.mouse.move(mid.x - 90, mid.y - 60, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  const f2 = await pv();
+  const fsSame = (await allJson()) === fsBefore;
+  await shot('3d-zoom-tela-cheia-arrastado');
+  await page.mouse.dblclick(mid.x, mid.y);
+  await page.waitForTimeout(150);
+  const f3 = await pv();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.fullscreenElement, null, { timeout: 5_000 }).catch(() => undefined);
+  check(
+    'tela cheia (F) com zoom: o botão esquerdo arrasta a imagem sem mexer em nada e dois cliques voltam ao inteiro',
+    fsOn && /scale\(1\.5625/.test(f1.tf) && f2.tf !== f1.tf && /scale\(1\.5625/.test(f2.tf) && fsSame && !f3.tf,
+    JSON.stringify({ fsOn, f1: f1.tf, f2: f2.tf, fsSame, f3: f3.tf }),
   );
 }
 await ev(() => {

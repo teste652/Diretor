@@ -1607,6 +1607,22 @@ export function hitTest(
   frames: (c: VideoClip) => VideoFrame | null,
   images?: (c: ImageClip) => VideoFrame | null,
 ): Clip | null {
+  return hitTestAll(ctx, p, t, x, y, frames, images, true)[0] ?? null;
+}
+
+/** Todos os clipes visuais sob o ponto, do topo para o fundo (`first`: para no primeiro). */
+export function hitTestAll(
+  ctx: Ctx2D,
+  p: Project,
+  t: number,
+  x: number,
+  y: number,
+  frames: (c: VideoClip) => VideoFrame | null,
+  images?: (c: ImageClip) => VideoFrame | null,
+  first = false,
+): Clip[] {
+  const hits: Clip[] = [];
+  const hit = (c: Clip) => (hits.push(c), first);
   const clips = visibleClipsAt(p, t).reverse();
   const { width: W, height: H } = p.settings;
   let cam: ReturnType<typeof cameraAt> | undefined;
@@ -1616,7 +1632,7 @@ export function hitTest(
       if (!sz) continue;
       cam ??= cameraAt(p, t);
       const q = projectedQuad(cam, W, H, worldMatrix(p, c as Layer3DClip, t), sz.w, sz.h);
-      if (q && insideQuad(q, x, y)) return c;
+      if (q && insideQuad(q, x, y) && hit(c)) break;
       continue;
     }
     // Camada girada: o ponto entra no espaço dela (sem o giro) e o teste é o do retângulo de sempre.
@@ -1627,15 +1643,36 @@ export function hitTest(
     if (c.kind === 'video' || c.kind === 'image') {
       const f = c.kind === 'video' ? frames(c) : images?.(c);
       if (!f) continue;
-      if (inside(c.kind === 'video' ? videoRect(p, c, f, t) : imageRect(p, c, f, t))) return c;
+      if (inside(c.kind === 'video' ? videoRect(p, c, f, t) : imageRect(p, c, f, t)) && hit(c)) break;
     } else if (c.kind === 'shape') {
-      if (inside(shapeRect(p, c, t))) return c;
+      if (inside(shapeRect(p, c, t)) && hit(c)) break;
     } else {
       const L = layoutText(ctx, p, c, t);
       const hw = (L.width / 2 + c.style.fontSize * 0.45) * L.scale;
       const hh = (L.height / 2 + c.style.fontSize * 0.2) * L.scale;
-      if (inside({ x: L.cx - hw, y: L.cy - hh, w: hw * 2, h: hh * 2 })) return c;
+      if (inside({ x: L.cx - hw, y: L.cy - hh, w: hw * 2, h: hh * 2 }) && hit(c)) break;
     }
   }
-  return null;
+  return hits;
+}
+
+/**
+ * O "fundo" da prévia: o vídeo da linha de baixo da faixa Vídeo, ou vídeo/imagem que cobre o quadro inteiro sem giro.
+ * Com zoom, arrastar em cima dele move a imagem aproximada (a pessoa quer ver um detalhe, não tirar o vídeo do lugar).
+ */
+export function isBackdrop(
+  p: Project,
+  c: Clip,
+  t: number,
+  frames: (c: VideoClip) => VideoFrame | null,
+  images?: (c: ImageClip) => VideoFrame | null,
+): boolean {
+  if ((c.kind !== 'video' && c.kind !== 'image') || in3D(c)) return false;
+  if (c.kind === 'video' && (c.row ?? 0) === 0) return true;
+  if (Math.abs(flatTurn(c, t)) % 360 > 0.01) return false;
+  const f = c.kind === 'video' ? frames(c) : images?.(c);
+  if (!f || !f.width || !f.height) return false;
+  const r = c.kind === 'video' ? videoRect(p, c, f, t) : imageRect(p, c, f, t);
+  const { width: W, height: H } = p.settings;
+  return r.x <= 1 && r.y <= 1 && r.x + r.w >= W - 1 && r.y + r.h >= H - 1;
 }

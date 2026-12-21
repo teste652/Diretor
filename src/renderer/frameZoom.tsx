@@ -71,6 +71,8 @@ export interface FrameZoomOptions {
   frameRect?: () => FrameRect | null;
   /** Botão que arrasta a imagem aproximada: 0 = o esquerdo; 1 = o do meio (na prévia, o esquerdo edita). */
   panButton?: 0 | 1;
+  /** No lugar do panButton: qual botão arrasta agora (na prévia, o esquerdo também, na tela cheia). */
+  canPan?: (button: number) => boolean;
   /** Ctrl + (+/−) vem para este quadro enquanto ele está aberto (só nas telas por cima de tudo). */
   keys?: boolean;
 }
@@ -145,17 +147,19 @@ export function useFrameZoom(frameRef: RefObject<HTMLElement | null>, opts: Fram
     };
   }, [frameRef, rectOf, setZoom]);
 
-  // Arrastar com o zoom ligado move a imagem.
-  const onPointerDown = useCallback(
-    (e: React.PointerEvent<HTMLElement>) => {
+  /**
+   * Começa a arrastar a imagem aproximada com este ponteiro (sem olhar o botão). `onEnd(moved)` chega ao soltar:
+   * na prévia, um clique parado no vazio ainda escolhe a camada de baixo (ou limpa a seleção). false: sem zoom.
+   */
+  const startPan = useCallback(
+    (e: React.PointerEvent, onEnd?: (moved: boolean) => void): boolean => {
       movedRef.current = false;
       const el = frameRef.current;
-      const button = optsRef.current.panButton ?? 0;
-      if (e.button !== button || !el || zoomRef.current.s <= 1) return;
+      if (!el || zoomRef.current.s <= 1) return false;
       const r = rectOf();
-      if (!r) return;
+      if (!r) return false;
       // O botão do meio não liga a rolagem automática do navegador.
-      if (button === 1) e.preventDefault();
+      if (e.button === 1) e.preventDefault();
       const start = { x: e.clientX, y: e.clientY, z: zoomRef.current };
       const id = e.pointerId;
       el.setPointerCapture?.(id);
@@ -174,12 +178,25 @@ export function useFrameZoom(frameRef: RefObject<HTMLElement | null>, opts: Fram
         el.removeEventListener('pointermove', move);
         el.removeEventListener('pointerup', up);
         el.removeEventListener('pointercancel', up);
+        onEnd?.(movedRef.current);
       };
       el.addEventListener('pointermove', move);
       el.addEventListener('pointerup', up);
       el.addEventListener('pointercancel', up);
+      return true;
     },
     [frameRef, rectOf, setZoom],
+  );
+
+  // Arrastar com o zoom ligado move a imagem (com o botão de arrastar deste quadro).
+  const onPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      movedRef.current = false;
+      const o = optsRef.current;
+      if (!(o.canPan ? o.canPan(e.button) : e.button === (o.panButton ?? 0))) return;
+      startPan(e);
+    },
+    [startPan],
   );
 
   /** Duplo clique: aproxima 2,5× ali, ou volta ao quadro inteiro. */
@@ -192,7 +209,7 @@ export function useFrameZoom(frameRef: RefObject<HTMLElement | null>, opts: Fram
     [rectOf, by, reset],
   );
 
-  return { zoom, transform: zoomTransform(zoom), by, reset, key, onPointerDown, onDoubleClick, moved: () => movedRef.current };
+  return { zoom, transform: zoomTransform(zoom), by, reset, key, startPan, onPointerDown, onDoubleClick, moved: () => movedRef.current };
 }
 
 /** − 100% + no canto do quadro: aparece com o mouse em cima e fica enquanto está aproximado. O 100% volta ao inteiro. */

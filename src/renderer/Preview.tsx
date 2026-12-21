@@ -4,7 +4,7 @@ import { type AnimProp, type Clip, type ImageClip, type Layer3DClip, type Projec
 import type { Op } from '../core/operations';
 import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
 import { evalClipProp, flatTurn } from '../core/properties';
-import { hitTest, imageRect, isActiveAt, layoutText, planeRect, planeSize, renderFrame, shapeRect, sourceTime, videoRect, videosToShow } from '../core/render';
+import { hitTest, hitTestAll, imageRect, isBackdrop, isActiveAt, layoutText, planeRect, planeSize, renderFrame, shapeRect, sourceTime, videoRect, videosToShow } from '../core/render';
 import { type ClipMask, isMaskKind, maskCount } from '../core/mask';
 import { layerPlaneMap } from '../core/maskView';
 import { type MaskLive, MaskOverlay } from './MaskOverlay';
@@ -34,7 +34,7 @@ import { ZOOM_STEP, ZoomControls, useFrameZoom } from './frameZoom';
 import { SafeGuide, SafeGuideButton } from './SafeGuide';
 import { type SourcePlayback, seekSourceVideo, shuttleSourceVideo, SourceVideoPreview, toggleSourceVideo } from './SourceVideoPreview';
 import { sourcePreview, useSourcePreview } from './sourcePreview';
-import { FullscreenButton, FullscreenTransport, PlayerButtons, usePreviewFullscreen } from './FullscreenPreview';
+import { FullscreenButton, FullscreenTransport, PlayerButtons, isPreviewFullscreen, usePreviewFullscreen } from './FullscreenPreview';
 import { nextToPrefetch, PREFETCH_SECONDS } from './videoSlots';
 import { speedOf, toTimeline } from '../core/speed';
 import { elementRate, nextShuttleRate, shuttleLabel } from './shuttle';
@@ -234,11 +234,13 @@ export function Preview() {
   const cssRef = useRef(css);
   cssRef.current = css;
   // Zoom dentro do quadro: roda do mouse ou pinça em cima da prévia aproximam onde está o cursor, e o quadro fica do
-  // mesmo tamanho. O botão do meio arrasta a imagem aproximada (o esquerdo continua escolhendo e mexendo nas camadas).
+  // mesmo tamanho. Arrastam a imagem aproximada: o botão do meio, o esquerdo no vazio ou no vídeo de fundo (o que está
+  // embaixo do mouse continua sendo escolhido e movido) e, na tela cheia (F), o esquerdo em qualquer lugar.
   const zoomRef = useRef<HTMLDivElement>(null);
   const pz = useFrameZoom(zoomRef, {
     keys: false,
-    panButton: 1,
+    // O botão do meio sempre arrasta; na tela cheia (F) não se edita, então o esquerdo também.
+    canPan: (button) => button === 1 || (button === 0 && isPreviewFullscreen()),
     frameRect: () => {
       const st = stageRef.current?.getBoundingClientRect();
       const c = cssRef.current;
@@ -716,7 +718,22 @@ export function Preview() {
     const ctx = canvasRef.current!.getContext('2d')!;
     const { x, y } = toProject(e);
     const p = shownProject();
-    const hit = hitTest(ctx, p, playback.get().time, x, y, (c) => previewPool.current!.frame(c), imageGetter(p));
+    const t = playback.get().time;
+    const frames = (c: VideoClip) => previewPool.current!.frame(c);
+    const images = imageGetter(p);
+    let hit: Clip | null;
+    if (e.button === 0 && pz.zoom.s > 1) {
+      // Com zoom, o vídeo de fundo (e o vazio) é a "tela": arrastar ali move a imagem aproximada, e só o que está de
+      // fato embaixo do mouse (texto, legenda, logo, vídeo por cima) é pego. Um clique parado escolhe como sempre.
+      const hits = hitTestAll(ctx, p, t, x, y, frames, images);
+      hit = hits.find((c) => !isBackdrop(p, c, t, frames, images)) ?? null;
+      if (!hit) {
+        pz.startPan(e, (moved) => {
+          if (!moved) session.setSelection({ clipIds: hits[0] ? [hits[0].id] : [] });
+        });
+        return;
+      }
+    } else hit = hitTest(ctx, p, t, x, y, frames, images);
     if (!hit) {
       session.setSelection({ clipIds: [] });
       return;
@@ -961,6 +978,7 @@ export function Preview() {
           className={`pv-zoom ${zoomed ? 'zoomed' : ''}`}
           style={zoomed ? { clipPath: `inset(${oy}px ${ox}px ${oy}px ${ox}px round 6px)` } : undefined}
           onPointerDown={pz.onPointerDown}
+          onDoubleClick={fullscreen ? pz.onDoubleClick : undefined}
           data-testid="preview-zoom"
         >
         {/* O tamanho em pixels do canvas é o do projeto vezes a escala da prévia: quem define é o draw(). */}

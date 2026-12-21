@@ -55,3 +55,6 @@
   cursor: pointer;
 }
 .fullscreen-transport > .transport { padding: 0; }
+
+/* Na tela cheia, com zoom, o esquerdo arrasta a imagem aproximada. */
+.preview:fullscreen .pv-zoom.zoomed { cursor: grab; }
