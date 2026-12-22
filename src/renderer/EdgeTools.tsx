@@ -560,6 +560,16 @@ export function EdgeCheckBox({ layer, time }: { layer: Clip; time: number }) {
                 Próximo problema
               </button>
             )}
+            {problems.length > 0 && (
+              <button
+                className="btn small"
+                onClick={() => edgeChecks.setMarksHidden(!edgeChecks.marksHidden())}
+                title="Esconde ou mostra na prévia as marcas ciano (vão) e vermelha (letra sobre a pessoa)"
+                data-testid="edge-check-marks"
+              >
+                {edgeChecks.marksHidden() ? 'Mostrar marcas' : 'Esconder marcas'}
+              </button>
+            )}
             <button className="btn small" onClick={start} title="Confere de novo (depois de corrigir)" data-testid="edge-check-redo">
               Conferir de novo
             </button>
@@ -608,6 +618,12 @@ export function EdgeCheckOverlay({ project: p, time, k, offX, offY }: { project:
     ctx.putImageData(img, 0, 0);
   }, [crop, pix]);
   if (!hit || !crop || !pix) return null;
+  if (edgeChecks.marksHidden())
+    return (
+      <button className="edge-check-flag hidden" onClick={() => edgeChecks.setMarksHidden(false)} title="Mostra de novo os vãos (ciano) e a letra sobre a pessoa (vermelho)" data-testid="edge-check-show">
+        Mostrar marcas
+      </button>
+    );
   return (
     <>
       <canvas
@@ -617,7 +633,10 @@ export function EdgeCheckOverlay({ project: p, time, k, offX, offY }: { project:
         data-testid="edge-check-overlay"
       />
       <div className="edge-check-flag" data-testid="edge-check-flag">
-        {describe(hit.frame)}
+        <span>{describe(hit.frame)}</span>
+        <button onClick={() => edgeChecks.setMarksHidden(true)} title="Esconde as marcas para ver a imagem limpa (o resultado da conferência continua no painel)" data-testid="edge-check-hide">
+          Esconder marcas
+        </button>
       </div>
     </>
   );

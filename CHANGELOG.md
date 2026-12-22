@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Esconder as marcas da conferência da borda.** Com o vídeo parado, o aviso da conferência na prévia tem **Esconder marcas**, para ver a imagem limpa sem o ciano e o vermelho; **Mostrar marcas** traz de volta (também no painel Conferir quadro a quadro). Conferir de novo mostra as marcas outra vez.
 - **Pincel da borda em px do vídeo final.** Força, Suavizar, Tamanho do pincel e Largura dos ajustes agora são px do **vídeo final**, com qualquer zoom no vídeo, como o Contorno geral (antes, num vídeo com zoom 4,7×, Força 2 andava uns 9 px no MP4). Os traços já feitos continuam iguais; quando um deles é mudado, passa sozinho para a unidade nova sem mudar o que aparece. Força e Suavizar vão de 0,1 em 0,1 (mínimo 0,1).
 - **Borda do texto atrás da pessoa: números em px do vídeo final e ajuste sozinho.**
   - **Degradê atrás, Contorno geral, Lado esquerdo, Lado direito e Topo** agora são px do **vídeo final**, com qualquer zoom no vídeo: 1,5 é 1,5 px no MP4 (antes, num vídeo com zoom 4,7×, 1,5 virava uns 7 px). Projeto já salvo abre convertido, sem mudar o que aparece. A dica diz que Lados e Topo esticam a forma inteira (em linha reta até o lado oposto): para um trecho só, o Pincel da borda.

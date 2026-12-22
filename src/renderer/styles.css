@@ -220,7 +220,11 @@ canvas.brushing { cursor: not-allowed; }
 .edge-strip rect.none { fill: #4a4f57; }
 .edge-strip rect.now { fill: none; stroke: #fff; stroke-width: 1.5; }
 .edge-check-overlay { position: absolute; pointer-events: none; image-rendering: pixelated; z-index: 2; }
-.edge-check-flag { position: absolute; left: 8px; top: 8px; z-index: 2; pointer-events: none; padding: 3px 8px; border-radius: 6px; font-size: 12px; background: rgba(10, 12, 18, 0.82); color: #fff; border: 1px solid rgba(255, 255, 255, 0.15); }
+.edge-check-flag { position: absolute; left: 8px; top: 8px; z-index: 4; display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-radius: 6px; font-size: 12px; background: rgba(10, 12, 18, 0.82); color: #fff; border: 1px solid rgba(255, 255, 255, 0.15); }
+.edge-check-flag button { pointer-events: auto; font: inherit; font-size: 11px; color: #fff; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 4px; padding: 1px 6px; cursor: pointer; }
+.edge-check-flag button:hover { background: rgba(255, 255, 255, 0.22); }
+.edge-check-flag.hidden { cursor: pointer; opacity: 0.75; font-size: 11px; }
+.edge-check-flag.hidden:hover { opacity: 1; }
 .edge-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
 .edge-list .edge-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; padding: 4px 6px; border-radius: 6px; background: var(--panel-2); }
 .edge-list .edge-row.focus { outline: 1.5px solid #ffb347; }

@@ -119,6 +119,8 @@ export const frameWarn = (f: EdgeCheckFrameOut): boolean => !frameBad(f) && f.ga
 
 const jobs: EdgeCheckJob[] = [];
 let version = 0;
+/** As marcas (ciano/vermelho) da conferência escondidas na prévia, para ver a imagem limpa. Conferência nova mostra de novo. */
+let marksHidden = false;
 const listeners = new Set<() => void>();
 const emit = () => {
   version++;
@@ -131,6 +133,12 @@ export const edgeChecks = {
     return () => listeners.delete(fn);
   },
   version: () => version,
+  marksHidden: () => marksHidden,
+  setMarksHidden(on: boolean): void {
+    if (marksHidden === on) return;
+    marksHidden = on;
+    emit();
+  },
   get: (id: string) => jobs.find((j) => j.id === id),
   /** A última conferência da camada. */
   forLayer: (layerId: string) => [...jobs].reverse().find((j) => j.layerId === layerId),
@@ -209,6 +217,7 @@ export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number
     },
   );
   jobs.push(job);
+  marksHidden = false;
   while (jobs.length > 6) jobs.shift();
   emit();
   return job;
