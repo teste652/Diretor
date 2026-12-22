@@ -65,6 +65,8 @@ export function requiredChecks(p: Project, ops: Op[]): AiCheck[] {
 export function gradeCheck(tool: CheckTool, result: Record<string, unknown>): { key: string; ok: boolean; found: string } | null {
   if (result.error || (result.state !== undefined && result.state !== 'done')) return null;
   if (tool === 'check_behind_person') {
+    // "Corrigir a pior mancha" (fixWorst) só testou uma correção: a conferência de verdade vem depois dela.
+    if (result.spot) return null;
     const frames = Number(result.frames) || 0;
     const bad = Number(result.bad) || 0;
     return { key: `atras:${String(result.layerId)}`, ok: bad <= Math.floor(frames * BEHIND_ENOUGH), found: `${bad} de ${frames} quadros com problema` };

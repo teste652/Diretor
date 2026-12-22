@@ -63,11 +63,11 @@ No Linux (nesta entrega) e no Windows pelo GitHub Actions (`.github/workflows/ci
    - Abra os dois: o do YouTube tem faixas pretas dos lados, e o volume fica parecido com o de outros vídeos do feed.
    - Compare o tempo estimado com o real e exporte de novo: a estimativa deve ficar mais certa.
    - No chat, peça “exporta para o TikTok e para o YouTube”: os dois entram na fila.
-20. **Trechos pesados e Renderizar:** importe dois vídeos 1080p ou 4K e ponha um por cima do outro por alguns segundos (arraste o segundo para cima do primeiro na faixa Vídeo e diminua a Escala dele em Propriedades). Clique em **Proxy 540p** para ver o **Original**.
-   - Embaixo da régua, o trecho em que os dois aparecem fica **laranja**, com o botão **Renderizar**. Pare o mouse na faixa laranja: a dica diz por que pesa.
-   - Toque passando pelo trecho: o medidor deve cair ali. Clique em **Renderizar**: o botão vira “Renderizando N%” e você continua editando. Quando acabar, o trecho fica **verde**. Toque de novo: o trecho verde passa liso, com o medidor verde, e o som continua.
-   - Mude algo dentro do trecho (a posição do vídeo de cima): ele volta a laranja. Ctrl+Z: verde de novo, sem renderizar.
-   - Renderize e clique no andamento para cancelar: o trecho continua laranja.
+20. **Trechos pesados:** importe dois vídeos 1080p ou 4K e ponha um por cima do outro por alguns segundos (arraste o segundo para cima do primeiro na faixa Vídeo e diminua a Escala dele em Propriedades). Clique em **Proxy 540p** para ver o **Original**.
+   - Embaixo da régua, o trecho em que os dois aparecem fica **laranja**. Pare o mouse nele: a dica diz por que pesa.
+   - Não clique em nada: em uns 2 segundos começa **Preparando N%**, e depois o trecho fica **verde**. Toque: ele passa liso e o som continua.
+   - Mude algo dentro do trecho (a posição do vídeo de cima): ele volta a laranja e se prepara de novo. Ctrl+Z: verde na hora.
+   - Dê play durante o **Preparando**: ele espera e continua depois. Clique no andamento para cancelar: o trecho continua laranja.
    - Volte para **Proxy 540p**: com as cópias leves, o mesmo trecho pode deixar de pesar e a faixa some.
    - Se a prévia engasgar num trecho que o Diretor não marcou, mesmo em Leve, ele passa a ficar laranja depois de tocar por ali.
    - Exporte: o MP4 sai do original, como antes (o cache só serve para a prévia). Os trechos renderizados ficam na pasta dos proxies (`%APPDATA%\Diretor\proxies`, arquivos `render-….mp4`), dentro do mesmo teto de 10 GB.

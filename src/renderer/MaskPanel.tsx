@@ -736,7 +736,7 @@ export function BehindPersonSection({ clip: c, time: t }: { clip: Clip; time: nu
       {on && <PropRow clip={c} def={propDef('matteSee')!} time={t} label="Ver através" testId="behind-person-see" />}
       {on && auto && <CutoutBox clip={src} time={t} />}
       {on && src && !auto && personIndex < 0 && <p className="hint">Falta marcar a pessoa no vídeo.</p>}
-      {on && src && (auto || personIndex >= 0) && <EdgeCheckBox layer={c} time={t} />}
+      {on && src && (auto || personIndex >= 0) && <EdgeCheckBox layer={c} time={t} brush={!auto} />}
     </div>
   );
 }

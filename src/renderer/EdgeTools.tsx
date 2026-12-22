@@ -11,8 +11,9 @@ import { type EdgeTrackData, EDGE_LOW, EDGE_SOFT_MAX as FOLLOW_SOFT_MAX, lowSpan
 import { type ClipMask, finalPxPerPlanePx, maskItems } from '../core/mask';
 import { type EdgeEdit, EDGE_PUSH_MAX, EDGE_SOFT_MAX, edgeEditToFinal, edgeEditWeight } from '../core/maskEdges';
 import type { Clip } from '../core/model';
+import type { Spot } from '../core/edgeFix';
 import { EDGE_BAND, edgeTracking, useEdgeTracking } from './edgeTracking';
-import { type EdgeCheckFrameOut, type EdgeCheckJob, edgeChecks, frameBad, frameWarn, offsetOps, startEdgeCheck, TRY_OFFSETS, useEdgeChecks } from './edgeCheckJob';
+import { type EdgeCheckFrameOut, type EdgeCheckJob, edgeChecks, frameBad, frameWarn, offsetOps, startEdgeCheck, startEdgeFix, TRY_OFFSETS, useEdgeChecks } from './edgeCheckJob';
 import { fmtTime, frameAt, parseTimeOrFrame, type MaskBrush, maskBrush, maskEdit, playback, session, useEdgeFocus, useMaskBrush, useMaskPicked } from './store';
 import { clock } from './TrackingPanel';
 import { NumberField, run, showToast } from './ui';
@@ -474,17 +475,45 @@ function autoTune(layerId: string): void {
   if (!('abort' in r)) showToast(r.error, true);
 }
 
+/** As manchas em que nenhuma força ajudou, por camada: o próximo clique vai para a seguinte. */
+const gaveUp = new Map<string, Spot[]>();
+const sameSpot = (a: Spot, b: Spot) => a.kind === b.kind && Math.abs(a.t - b.t) < 0.2 && Math.abs(a.box.x - b.box.x) < 24 && Math.abs(a.box.y - b.box.y) < 24;
+
+/** Corrigir a pior mancha: põe o traço do pincel no lugar dela com a força que deixa menos mancha e confere de novo. */
+function fixWorst(layerId: string, done: EdgeCheckJob): void {
+  const skipped = gaveUp.get(layerId) ?? [];
+  const r = startEdgeFix(session.view, done, {
+    skip: (s) => skipped.some((x) => sameSpot(x, s)),
+    onDone: (job) => {
+      const fix = job.fix;
+      if (!fix) return;
+      const when = fmtTime(fix.plan.spot.t, session.view.settings.fps).replace('.', ',');
+      const what = fix.plan.spot.kind === 'vao' ? 'vão' : 'letra sobre a pessoa';
+      if (!fix.best) {
+        gaveUp.set(layerId, [...skipped, fix.plan.spot]);
+        tuned.set(layerId, `O pincel não melhora a mancha de ${when} (${what}). Nada mudou: ali é melhor corrigir a forma.`);
+      } else if (!run(fix.best.ops, 'Corrigir a pior mancha')) return;
+      else tuned.set(layerId, `Traço posto em ${when} (${what}), força ${pxText(fix.best.push)}: a mancha foi de ${fix.before} para ${fix.best.px} px.`);
+      const again = startEdgeCheck(session.view, layerId);
+      if (!('abort' in again)) showToast(again.error, true);
+    },
+  });
+  if (!('abort' in r)) showToast(r.error, true);
+}
+
 /** Conferir quadro a quadro a camada de trás `layer` (título, imagem ou forma com "Atrás da pessoa"). */
-export function EdgeCheckBox({ layer, time }: { layer: Clip; time: number }) {
+export function EdgeCheckBox({ layer, time, brush = true }: { layer: Clip; time: number; brush?: boolean }) {
   useEdgeChecks();
   const job = edgeChecks.forLayer(layer.id);
   const start = () => {
     tuned.delete(layer.id);
+    gaveUp.delete(layer.id);
     const r = startEdgeCheck(session.view, layer.id);
     if (!('abort' in r)) showToast(r.error, true);
   };
   const tune = () => {
     tuned.delete(layer.id);
+    gaveUp.delete(layer.id);
     autoTune(layer.id);
   };
   const tuneBtn = (
@@ -534,7 +563,7 @@ export function EdgeCheckBox({ layer, time }: { layer: Clip; time: number }) {
           </div>
           <div className="row" style={{ alignItems: 'center', gap: 8 }}>
             <span className="hint" style={{ margin: 0 }}>
-              {job.offsetNow !== undefined ? 'Testando contornos…' : 'Conferindo…'} {job.done} de {job.total} quadros
+              {job.fix ? 'Testando as forças do pincel…' : job.offsetNow !== undefined ? 'Testando contornos…' : 'Conferindo…'} {job.done} de {job.total} quadros
             </span>
             <button className="btn small" onClick={() => edgeChecks.cancel(job.id)} data-testid="edge-check-cancel">
               Cancelar
@@ -555,6 +584,16 @@ export function EdgeCheckBox({ layer, time }: { layer: Clip; time: number }) {
               : `${bad.length} quadro${bad.length === 1 ? '' : 's'} com problema e ${warn.length} para olhar, de ${job.frames.length}. Na prévia: ciano = vão (fundo aparecendo), vermelho = letra sobre a pessoa.`}
           </p>
           <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+            {problems.length > 0 && brush && job.frames.some((f) => f.blobs.length) && (
+              <button
+                className="btn small primary"
+                onClick={() => fixWorst(layer.id, job)}
+                title="Acha a mancha que mais aparece, põe um traço do Pincel da borda bem nela, testa as forças nos quadros de verdade e fica com a melhor (Ctrl+Z desfaz). Clique de novo para a próxima."
+                data-testid="edge-check-fix"
+              >
+                Corrigir a pior mancha
+              </button>
+            )}
             {problems.length > 0 && (
               <button className="btn small" onClick={() => playback.seek(nextAfter(problems, time))} data-testid="edge-check-next">
                 Próximo problema
