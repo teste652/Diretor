@@ -13,6 +13,8 @@ import {
   contourPlaces,
   fillMaskAlpha,
   hasPerson,
+  finalPxPerPlanePx,
+  maskItems,
   isMaskKind,
   isPersonMatte,
   lumaToAlpha,
@@ -28,11 +30,13 @@ import {
   personMatteClone,
   placeNear,
 } from './mask';
+import { growShifts } from './cutout';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
-import { type TextFxFrame, textFxFrame } from './textFx';
+import { needsBackdrop, type TextFxFrame, textFxFrame } from './textFx';
 import { drawTextFx } from './textFxRender';
+import { drawNeon, type NeonPass, neonReach } from './neon';
 import { paintLights, paintPattern } from './backgrounds';
 import { drawCameraOsd, type EffectFrame, type EffectLook, effectLook, shineOf } from './effects';
 import { paintShine, shineArea, type ShineLook, type ShineResolved } from './shine';
@@ -99,6 +103,9 @@ export interface RenderOptions {
    * faixa (o conta-gotas pega a cor de verdade). `stats` recebe o tamanho da área (frações do quadro).
    */
   keyView?: KeyView | null;
+  /** Texto em neon: a parte dele que está sendo desenhada (a luz ou o tubo) e o molde já pronto das duas. */
+  neonPass?: NeonPass;
+  matte?: MatteImage;
 }
 
 /** O id do Ver máscara do Selecionar por cor do clipe (o do brilho é o id do próprio clipe). */
@@ -492,6 +499,17 @@ export function drawFlat(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts:
     ctx.restore();
     return;
   }
+  if ((c.kind === 'title' || c.kind === 'caption') && c.style.neon && !opts.neonPass && hasOffscreen()) {
+    // Neon: primeiro a luz (somada ao que já está no quadro), depois o tubo por cima.
+    const matte = matteAt(p, c, t) ? matteImage(p, c, t, opts, k) : null;
+    for (const neonPass of ['light', 'tube'] as const) {
+      ctx.save();
+      if (neonPass === 'light') ctx.globalCompositeOperation = 'screen';
+      drawFlatPlain(ctx, p, c, t, { ...opts, neonPass, ...(matte ? { matte: neonMatte(matte, neonPass) } : {}) }, k);
+      ctx.restore();
+    }
+    return;
+  }
   drawFlatPlain(ctx, p, c, t, opts, k);
 }
 
@@ -640,7 +658,7 @@ function drawFlatBare(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Re
   if (c.kind === 'video') drawVideoBare(ctx, p, c, t, opts, k);
   else if (c.kind === 'image') drawImageClip(ctx, p, c, t, opts);
   else if (c.kind === 'shape') drawShape(ctx, p, c, t, opts);
-  else drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset), k);
+  else drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset), k, opts.neonPass);
 }
 
 // ---------- máscara (src/core/mask.ts) ----------
@@ -811,6 +829,100 @@ export function matteAt(p: Project, c: Clip, t: number): (ClipMatte & { source: 
   return part ? { ...m, source: part as VisualClip } : null;
 }
 
+/**
+ * O recorte automático da pessoa num instante do vídeo: uma imagem branca com a pessoa na transparência, do quadro
+ * inteiro do arquivo. A interface liga a fonte uma vez (src/renderer/cutouts.ts), e a prévia, a exportação e as
+ * conferências usam a mesma. null: ainda não está pronto.
+ */
+export type CutoutSource = (p: Project, c: VideoClip, t: number) => VideoFrame | null;
+let cutoutSource: CutoutSource = () => null;
+export function setCutoutSource(fn: CutoutSource): void {
+  cutoutSource = fn;
+}
+
+/** O recorte automático retocado: os ajustes da borda (px do vídeo final) e as máscaras de pessoa. */
+const cutoutCanvases = new Map<string, OffscreenCanvas>();
+function retouchedCutout(p: Project, c: VideoClip, t: number, auto: VideoFrame): VideoFrame {
+  const hand = maskItems(c.mask).map((it, i) => ({ i, mode: it.person ? it.retouch : undefined })).filter((x) => x.mode);
+  const plane = videoFit(p, auto);
+  const iw = sourceWidth(auto.image, auto.width);
+  const ih = sourceHeight(auto.image, auto.height);
+  // Um px do vídeo final, em px desta imagem.
+  const px = iw / Math.max(1e-6, plane.w * finalPxPerPlanePx(c, t));
+  const val = (name: string) => evalClipProp(c, name, t) * px;
+  const moves: [number, 'left' | 'top' | 'right' | undefined][] = [
+    [val('personEdgeOffset'), undefined],
+    [val('personEdgeLeft'), 'left'],
+    [val('personEdgeTop'), 'top'],
+    [val('personEdgeRight'), 'right'],
+  ];
+  const feather = val('personEdgeFeather');
+  if (!hand.length && feather <= 0 && moves.every(([v]) => Math.abs(v) < 0.01)) return auto;
+  let cv = cutoutCanvases.get(c.id);
+  if (!cv || cv.width !== iw || cv.height !== ih) {
+    if (cutoutCanvases.size > 4) cutoutCanvases.clear();
+    cv = new OffscreenCanvas(iw, ih);
+    cutoutCanvases.set(c.id, cv);
+  }
+  const g = cv.getContext('2d')!;
+  const reset = (x: Ctx2D) => {
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    x.globalAlpha = 1;
+    x.filter = 'none';
+    x.globalCompositeOperation = 'source-over';
+  };
+  reset(g);
+  g.clearRect(0, 0, iw, ih);
+  g.drawImage(auto.image, 0, 0, iw, ih);
+  for (const [v, side] of moves) {
+    if (Math.abs(v) < 0.01) continue;
+    const from = scratch(iw, ih, 'cutout');
+    const fc = from.getContext('2d')!;
+    reset(fc);
+    fc.globalCompositeOperation = 'copy';
+    fc.drawImage(cv, 0, 0);
+    if (v > 0) for (const [dx, dy] of growShifts(v, side)) g.drawImage(from, dx, dy);
+    else {
+      // Encolher é tirar o avesso do recorte, deslocado para dentro.
+      fc.globalCompositeOperation = 'source-out';
+      fc.fillStyle = '#fff';
+      fc.fillRect(0, 0, iw, ih);
+      g.globalCompositeOperation = 'destination-out';
+      // Um lado só encolhe para o lado contrário do que cresceria (a borda esquerda entra para a direita).
+      for (const [dx, dy] of growShifts(-v, side)) g.drawImage(from, side ? -dx : dx, side ? -dy : dy);
+      g.globalCompositeOperation = 'source-over';
+    }
+  }
+  if (feather > 0) {
+    const from = scratch(iw, ih, 'cutout');
+    const fc = from.getContext('2d')!;
+    reset(fc);
+    fc.globalCompositeOperation = 'copy';
+    fc.drawImage(cv, 0, 0);
+    g.globalCompositeOperation = 'copy';
+    g.filter = `blur(${(feather / 2).toFixed(2)}px)`;
+    g.drawImage(from, 0, 0);
+    reset(g);
+  }
+  // Os retoques à mão: somam, tiram ou cercam (fora da cerca, nada é pessoa).
+  for (const { i, mode } of hand) {
+    const geom = { ...maskAt(c, t, i)! };
+    delete geom.mode;
+    const m = maskImage({ ...geom, invert: false }, plane.w, plane.h, iw / plane.w);
+    if (!m) continue;
+    g.globalCompositeOperation = mode === 'add' ? 'source-over' : mode === 'subtract' ? 'destination-out' : 'destination-in';
+    g.drawImage(m.image, 0, 0, iw, ih);
+  }
+  reset(g);
+  return { image: cv, width: auto.width, height: auto.height };
+}
+
+/**
+ * O molde na parte da luz do neon: atrás da pessoa, um pouco da luz passa para a frente (como a lente vê uma luz forte
+ * atrás de alguém).
+ */
+export const neonMatte = (m: MatteImage, pass: NeonPass | undefined): MatteImage => (pass === 'light' && m.strength !== undefined ? { ...m, strength: m.strength * 0.88 } : m);
+
 /** Canvas do recorte de cada camada (várias camadas 3D da mesma cena podem ter o seu ao mesmo tempo). */
 const matteCanvases = new Map<string, OffscreenCanvas>();
 
@@ -824,9 +936,14 @@ export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, 
   if (!m || !hasOffscreen()) return null;
   const person = isPersonMatte(m);
   // No "Atrás da pessoa", o molde é o vídeo só com a pessoa (sem a cor: só o formato importa).
-  const src = person ? personMatteClone(m.source, t) : m.source;
+  const clip = m.source;
+  const found = person && clip.kind === 'video' && clip.cutout ? cutoutSource(p, clip, t) : null;
+  // Recorte automático: o "vídeo" desenhado no molde é o próprio recorte. Enquanto ele não fica pronto, vale o
+  // contorno à mão, se houver.
+  const auto = found && retouchedCutout(p, clip as VideoClip, t, found);
+  const src = !person ? clip : auto ? ({ ...clip, mask: undefined, videoFx: undefined, colorKey: undefined } as VisualClip) : personMatteClone(clip, t);
   if (!src) return null;
-  const o = person && opts.colorize ? { ...opts, colorize: undefined } : opts;
+  const o = person ? { ...opts, colorize: undefined, ...(auto ? { getVideoFrame: () => auto } : {}) } : opts;
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
@@ -894,7 +1011,7 @@ function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Rend
   const pr = set ? planeRect(ctx, p, c, t, opts) : null;
   if (set && !pr) return true;
   // O molde primeiro: desenhar a outra camada usa os mesmos canvas de rascunho que esta vai usar.
-  const matte = hasMatte ? matteImage(p, c, t, opts, k) : null;
+  const matte = hasMatte ? (opts.matte ?? matteImage(p, c, t, opts, k)) : null;
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
@@ -1158,8 +1275,8 @@ export function textOutlines(s: TextStyle): { color: string; width: number }[] {
   return out;
 }
 
-/** Quanto o contorno passa da letra (px do projeto): a folga em volta do texto. */
-export const textOutlineReach = (s: TextStyle): number => (textOutlines(s)[0]?.width ?? 0) / 2;
+/** Quanto o contorno (ou a luz do neon) passa da letra (px do projeto): a folga em volta do texto. */
+export const textOutlineReach = (s: TextStyle): number => (s.neon ? neonReach(s) * s.fontSize : (textOutlines(s)[0]?.width ?? 0) / 2);
 
 /** O `font` do canvas para o estilo (a fonte embutida no peso que existe; uma do sistema como veio). */
 export function fontFor(style: TextStyle): string {
@@ -1310,9 +1427,12 @@ function wordBoxes(ctx: Ctx2D, L: TextLayout, align: TextStyle['align']): { line
   return out;
 }
 
-export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k = 1): void {
+export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k = 1, neonPass?: NeonPass): void {
   if (L.opacity <= 0 || L.scale <= 0) return;
   const s = c.style;
+  // O vidro, o vazado e o negativo já são um acabamento da letra inteira: neles o neon não entra.
+  if (s.neon && hasOffscreen() && !needsBackdrop(c.textFx)) return drawNeon(ctx, c, L, k, neonPass);
+  if (neonPass === 'light') return;
   ctx.save();
   ctx.globalAlpha = Math.min(1, Math.max(0, L.opacity));
   // O vazado cobre o quadro inteiro: guarda a transformação do quadro antes de ir para o meio do texto.

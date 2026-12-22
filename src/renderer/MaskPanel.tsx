@@ -5,6 +5,7 @@
 // camada 3D. E a seção do recorte por outra camada (track matte).
 
 import { useEffect, useRef } from 'react';
+import { cutouts, useCutouts } from './cutouts';
 import { EdgeBrushBox, EdgeCheckBox, EdgeFollowBox } from './EdgeTools';
 import { type Clip, clipLabel, type Layer3DClip, in3D } from '../core/model';
 import {
@@ -147,12 +148,12 @@ const KEY_LABEL: Record<MaskKey, string> = { X: 'Posição X', Y: 'Posição Y',
  * Começa a desenhar a máscara `index` por pontos na prévia (a agulha precisa estar em cima do clipe). `person`: a nova
  * é o recorte da pessoa.
  */
-function startDrawing(c: Clip, t: number, index: number, mode?: MaskMode, person?: boolean): void {
+function startDrawing(c: Clip, t: number, index: number, mode?: MaskMode, person?: boolean, retouch?: MaskMode): void {
   if (t < c.start || t >= c.start + c.duration) {
     playback.seek(Math.min(c.start + c.duration - 1 / 30, Math.max(c.start, t)));
   }
   maskEdit.set(c.id, Math.min(index, Math.max(0, maskCount(c) - 1)));
-  maskDraw.set({ clipId: c.id, index, ...(mode ? { mode } : {}), ...(person ? { person: true } : {}) });
+  maskDraw.set({ clipId: c.id, index, ...(mode ? { mode } : {}), ...(person ? { person: true } : {}), ...(retouch ? { retouch } : {}) });
 }
 
 /** Escolhe o vídeo (ou a imagem) e começa a contornar a pessoa nele, como uma máscara por pontos nova. */
@@ -160,6 +161,13 @@ export function startPersonDrawing(src: Clip, t: number): void {
   session.setSelection({ clipIds: [src.id] });
   const n = maskCount(src);
   startDrawing(src, t, n, n ? 'add' : undefined, true);
+}
+
+/** Começa um retoque do recorte automático: um contorno que soma, tira ou cerca o que a IA achou. */
+function startRetouch(src: Clip, t: number, retouch: MaskMode): void {
+  session.setSelection({ clipIds: [src.id] });
+  const n = maskCount(src);
+  startDrawing(src, t, n, n ? 'add' : undefined, true, retouch);
 }
 
 export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) {
@@ -236,7 +244,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
                     onClick={() => (editing ? maskEdit.set(c.id, i) : maskEdit.setIndex(i))}
                     data-testid={`mask-item-${i}`}
                   >
-                    {i + 1} · {m.person ? 'Pessoa' : SHAPE_LABEL[m.shape]}
+                    {i + 1} · {m.retouch ? RETOUCH_NAME[m.retouch] : m.person ? 'Pessoa' : SHAPE_LABEL[m.shape]}
                     {i > 0 && !m.person && <small> {MASK_MODE_LABEL[m.mode ?? 'add'].toLowerCase()}</small>}
                   </button>
                 ))}
@@ -298,7 +306,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
                       Inverter
                     </button>
                   )}
-                  {person && (
+                  {person && !it.retouch && (
                     <button
                       className={`btn small ${it.person ? 'on' : ''}`}
                       aria-pressed={!!it.person}
@@ -323,7 +331,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
                   </button>
                 </div>
               </div>
-              {items.slice(0, sel).some((x) => !!x.person === !!it.person) && (
+              {!it.retouch && items.slice(0, sel).some((x) => !!x.person === !!it.person && !x.retouch) && (
                 <div className="field">
                   <label title={it.person ? 'Como esta entra no recorte da pessoa de cima' : 'Como esta máscara entra nas de cima'}>Com as de cima</label>
                   <div className="row" style={{ flexWrap: 'wrap' }}>
@@ -387,7 +395,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
                     : 'Arraste os pontos na prévia. Shift+clique escolhe vários.'}
                 </p>
               )}
-              {it.person && sel === items.findIndex((x) => x.person) && (
+              {it.person && !it.retouch && sel === items.findIndex((x) => x.person && !x.retouch) && (
                 <div data-testid="person-edge-feather">
                   <PropRow clip={c} def={propDef('personEdgeFeather')!} time={t} label="Degradê atrás" testId="person-edge-feather-value" />
                   <p className="hint" title="Os números da borda são px do vídeo final, com qualquer zoom no vídeo: 1 a 2 px tiram o serrilhado sem halo.">
@@ -548,6 +556,97 @@ function PersonUsers({ clip: c }: { clip: Clip }) {
   );
 }
 
+const cutoutOps = (c: Clip, on: boolean): Op[] => [{ op: 'updateClip', clipId: c.id, set: { cutout: on } }];
+
+const RETOUCH: { mode: MaskMode; label: string; tip: string }[] = [
+  { mode: 'add', label: '+ Pôr', tip: 'Contorne na prévia o que a IA deixou de fora (a mão, um objeto na mão)' },
+  { mode: 'subtract', label: '− Tirar', tip: 'Contorne na prévia o que a IA pegou a mais (uma sombra)' },
+  { mode: 'intersect', label: 'Cercar', tip: 'Faça uma cerca folgada em volta da pessoa certa: fora dela, ninguém conta' },
+];
+const RETOUCH_NAME: Record<MaskMode, string> = { add: 'É pessoa', subtract: 'Não é pessoa', intersect: 'Cerca' };
+
+/** O recorte automático do vídeo da pessoa: como ele está, a borda e os retoques. */
+function CutoutBox({ clip: c, time: t }: { clip: Clip & { kind: 'video' }; time: number }) {
+  useCutouts();
+  const drawing = useMaskDraw();
+  const st = cutouts.state(session.view, c);
+  const items = maskItems(c.mask);
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  const retry = (label: string) => (
+    <button className="btn small" onClick={() => cutouts.retry(session.view)} data-testid="cutout-retry">
+      {label}
+    </button>
+  );
+  return (
+    <div data-testid="cutout-box">
+      {st && st.phase !== 'ready' && (
+        <div className="field">
+          <span className={st.phase === 'failed' ? 'hint bad' : 'hint'} title={st.phase === 'failed' ? st.error : undefined} data-testid="cutout-state">
+            {st.phase === 'download'
+              ? `Baixando a IA ${pct(st.progress)} (só na primeira vez)`
+              : st.phase === 'working'
+                ? `Recortando a pessoa ${pct(st.progress)}`
+                : st.phase === 'cancelled'
+                  ? 'Recorte parado.'
+                  : `Não deu certo: ${st.error}`}
+          </span>
+          {st.phase === 'download' || st.phase === 'working' ? (
+            <button className="btn small" onClick={() => cutouts.cancel()} data-testid="cutout-cancel">
+              Parar
+            </button>
+          ) : (
+            retry(st.phase === 'failed' ? 'Tentar de novo' : 'Continuar')
+          )}
+        </div>
+      )}
+      {st?.phase === 'ready' && (
+        <p className="hint" title="IA: Robust Video Matting, de Shanchuan Lin (licença GPL-3.0), rodando neste computador" data-testid="cutout-state">
+          Pessoa recortada pela IA.
+        </p>
+      )}
+      <PropRow clip={c} def={propDef('personEdgeOffset')!} time={t} label="Contorno" testId="cutout-offset" />
+      <PropRow clip={c} def={propDef('personEdgeFeather')!} time={t} label="Borda suave" testId="cutout-feather" />
+      <div className="field">
+        <label title="Corrija só onde a IA errou, desenhando em volta na prévia">Retocar</label>
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          {items.length < MAX_MASKS &&
+            RETOUCH.map((r) => {
+              const on = drawing?.clipId === c.id && drawing.retouch === r.mode;
+              return (
+                <button
+                  key={r.mode}
+                  className={`btn small ${on ? 'on' : ''}`}
+                  title={r.tip}
+                  onClick={() => (on ? maskDraw.set(null) : startRetouch(c, t, r.mode))}
+                  data-testid={`cutout-retouch-${r.mode}`}
+                >
+                  {on ? 'Desenhando… (Esc cancela)' : r.label}
+                </button>
+              );
+            })}
+          {items.map(
+            (m, i) =>
+              m.retouch && (
+                <button
+                  key={i}
+                  className="btn small"
+                  title="Mexer neste retoque (os pontos aparecem na prévia)"
+                  onClick={() => {
+                    session.setSelection({ clipIds: [c.id] });
+                    maskEdit.set(c.id, i);
+                  }}
+                  data-testid={`cutout-retouch-item-${i}`}
+                >
+                  {i + 1} · {RETOUCH_NAME[m.retouch]}
+                </button>
+              ),
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** O vídeo (ou imagem) que a camada deve usar ao ligar o "Atrás da pessoa": o que tem a pessoa e está na agulha. */
 function personSourceFor(c: Clip, t: number, list: Clip[]): Clip | undefined {
   const at = (x: Clip) => t >= x.start && t < x.start + x.duration;
@@ -570,11 +669,14 @@ export function BehindPersonSection({ clip: c, time: t }: { clip: Clip; time: nu
   if (!list.length && !matte) return null;
   const on = isPersonMatte(matte);
   const src = on ? view.clips.find((x) => x.id === matte!.clipId) : undefined;
+  // Um clique só: num vídeo em que ninguém marcou a pessoa, a IA acha sozinha.
   const turnOn = () => {
     const pick = personSourceFor(c, t, list);
-    if (pick) run([{ op: 'setMatte', clipId: c.id, source: pick.id, mode: 'person' }], 'Atrás da pessoa');
+    if (!pick) return;
+    run([...(pick.kind === 'video' && !hasPerson(pick) ? cutoutOps(pick, true) : []), { op: 'setMatte', clipId: c.id, source: pick.id, mode: 'person' }], 'Atrás da pessoa');
   };
-  const personIndex = src ? maskItems((src as { mask?: ClipMask }).mask).findIndex((x) => x.person) : -1;
+  const auto = src?.kind === 'video' && !!src.cutout;
+  const personIndex = src ? maskItems((src as { mask?: ClipMask }).mask).findIndex((x) => x.person && !x.retouch) : -1;
   return (
     <div className="section" data-testid="behind-person">
       <h4 title="A camada passa por trás da pessoa do vídeo: some onde ela está">Atrás da pessoa</h4>
@@ -588,12 +690,23 @@ export function BehindPersonSection({ clip: c, time: t }: { clip: Clip; time: nu
         >
           Atrás da pessoa
         </button>
-        {on && src && personIndex < 0 && (
+        {on && src?.kind === 'video' && (
+          <button
+            className={`btn small ${auto ? 'on' : ''}`}
+            aria-pressed={auto}
+            title={auto ? 'Volta para o contorno feito à mão' : 'A IA acha a pessoa em cada quadro, com os fios do cabelo. Na primeira vez, o Diretor baixa a IA (15 MB)'}
+            onClick={() => run(cutoutOps(src, !auto), auto ? 'Contorno à mão' : 'Recortar a pessoa sozinho')}
+            data-testid="behind-person-auto"
+          >
+            Recortar sozinho
+          </button>
+        )}
+        {on && src && !auto && personIndex < 0 && (
           <button className="btn small" title="Contorne a pessoa no vídeo, clicando em volta dela na prévia" onClick={() => startPersonDrawing(src, t)} data-testid="behind-person-draw">
             Marcar a pessoa
           </button>
         )}
-        {on && src && personIndex >= 0 && (
+        {on && src && !auto && personIndex >= 0 && (
           <button
             className="btn small"
             title="Vai para o vídeo com os pontos da pessoa ligados (ande com a agulha e arraste os pontos)"
@@ -621,8 +734,9 @@ export function BehindPersonSection({ clip: c, time: t }: { clip: Clip; time: nu
         </div>
       )}
       {on && <PropRow clip={c} def={propDef('matteSee')!} time={t} label="Ver através" testId="behind-person-see" />}
-      {on && src && personIndex < 0 && <p className="hint">Falta marcar a pessoa no vídeo.</p>}
-      {on && src && personIndex >= 0 && <EdgeCheckBox layer={c} time={t} />}
+      {on && auto && <CutoutBox clip={src} time={t} />}
+      {on && src && !auto && personIndex < 0 && <p className="hint">Falta marcar a pessoa no vídeo.</p>}
+      {on && src && (auto || personIndex >= 0) && <EdgeCheckBox layer={c} time={t} brush={!auto} />}
     </div>
   );
 }

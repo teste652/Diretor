@@ -64,7 +64,7 @@ interface Props {
   height: number;
   editing: boolean;
   index: number;
-  drawing: { index: number; mode?: 'add' | 'subtract' | 'intersect'; person?: boolean } | null;
+  drawing: { index: number; mode?: 'add' | 'subtract' | 'intersect'; person?: boolean; retouch?: 'add' | 'subtract' | 'intersect' } | null;
   locked: boolean;
   setLive: (live: MaskLive) => void;
   commitValues: (c: Clip, values: Record<string, number>, label: string) => void;
@@ -400,6 +400,7 @@ export function MaskOverlay(props: Props) {
         points,
         ...(drawing.index > 0 ? { mode: drawing.mode ?? target?.mode ?? 'add' } : {}),
         ...(drawing.person && !target ? { person: true } : {}),
+        ...(drawing.retouch && !target ? { retouch: drawing.retouch } : {}),
       },
     ];
     maskDraw.set(null);

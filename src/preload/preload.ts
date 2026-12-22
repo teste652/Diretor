@@ -290,6 +290,20 @@ const api = {
     return () => ipcRenderer.removeListener('track:progress', h);
   },
 
+  // ---------- recorte automático da pessoa ----------
+  /** Os blocos do recorte que já existem e os quadros por segundo do original. */
+  cutoutInfo: (path: string): Promise<import('../main/cutouts').CutoutInfo | { error: string }> => ipcRenderer.invoke('cutout:info', path),
+  /** O arquivo de um bloco (src/core/cutout.ts sabe abrir). */
+  cutoutRead: (path: string, block: number): Promise<Uint8Array | null> => ipcRenderer.invoke('cutout:read', path, block),
+  /** Recorta os blocos pedidos (baixa a IA na primeira vez); o andamento chega por onCutout. */
+  cutoutRun: (path: string, blocks: number[]): Promise<{ ok: true } | { error: string } | { cancelled: true }> => ipcRenderer.invoke('cutout:run', path, blocks),
+  cutoutCancel: (): Promise<void> => ipcRenderer.invoke('cutout:cancel'),
+  onCutout: (fn: (e: import('../main/cutouts').CutoutEvent) => void) => {
+    const h = (_e: unknown, e: import('../main/cutouts').CutoutEvent) => fn(e);
+    ipcRenderer.on('cutout:event', h);
+    return () => ipcRenderer.removeListener('cutout:event', h);
+  },
+
   // ---------- vídeo de referência (receita para a IA) ----------
   /** Mede o vídeo inteiro (ritmo dos cortes, transições, movimento, cor, batida) no processo principal. */
   referenceAnalyze: (req: import('../main/referenceAnalyzer').ReferenceRequest): Promise<import('../core/referenceAnalysis').ReferenceAnalysis | { error: string }> =>

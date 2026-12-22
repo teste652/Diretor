@@ -14,6 +14,7 @@ const easeKey = (kf: Keyframe): string => (kf.ease === 'custom' && kf.curve ? `c
 import { type TransitionSpan, transitionSpans, visualExtent } from './transitions';
 import { shapeMoves } from './backgrounds';
 import { needsBackdrop } from './textFx';
+import { CUTOUT_VERSION } from './cutout';
 import { type EffectSpec, shineOf } from './effects';
 
 /** Brilho de metal: os pixels do quadro são lidos, a cor é escolhida e a faixa pintada na CPU (bem mais pesado). */
@@ -54,6 +55,15 @@ export interface HeavyRange {
   key: string;
   /** Pedaços (chaves) que formam o trecho. */
   pieces: string[];
+  /** Os mesmos pedaços, com onde cada um fica: o preparo é feito pedaço por pedaço. */
+  parts: PiecePart[];
+}
+
+/** Um pedaço (até PIECE_SECONDS) de um trecho pesado: um arquivo renderizado. */
+export interface PiecePart {
+  key: string;
+  start: number;
+  end: number;
 }
 
 const EPS = 1e-6;
@@ -166,6 +176,8 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
       cost += 0.05;
       // Efeitos de texto: a imagem do texto é refeita a cada quadro; vidro, vazado e negativo desenham o quadro sem a placa.
       if (c.textFx) cost += 0.1;
+      // Neon: os halos só pesam quando a imagem do texto é refeita a cada quadro.
+      if (c.style.neon) cost += c.textFx || (c.props.scale?.keyframes.length ?? 0) > 0 ? 0.4 : 0.1;
       if (needsBackdrop(c.textFx)) {
         cost += 1;
         backdrop++;
@@ -287,8 +299,9 @@ export function heavyRanges(p: Project, decode: DecodeSize, slow: ReadonlySet<st
       cur.cost = Math.max(cur.cost, pc.cost);
       for (const r of reasons) if (!cur.reasons.includes(r)) cur.reasons.push(r);
       cur.pieces.push(pc.key);
+      cur.parts.push({ key: pc.key, start: pc.start, end: pc.end });
     } else {
-      cur = { start: pc.start, end: pc.end, cost: pc.cost, reasons: [...reasons], key: '', pieces: [pc.key] };
+      cur = { start: pc.start, end: pc.end, cost: pc.cost, reasons: [...reasons], key: '', pieces: [pc.key], parts: [{ key: pc.key, start: pc.start, end: pc.end }] };
       out.push(cur);
     }
   }
@@ -372,6 +385,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       if (c.kind === 'video' && c.freeze) Object.assign(col, { fz: 1 });
       // Na frente das imagens: muda a ordem de desenho.
       if (c.kind === 'video' && c.front) Object.assign(col, { fr: 1 });
+      // Recorte automático da pessoa: muda quem fica na frente das camadas "Atrás da pessoa".
+      if (c.kind === 'video' && c.cutout) Object.assign(col, { ct: CUTOUT_VERSION });
       // A linha na faixa Vídeo (por cima ou por baixo de outro vídeo): muda a ordem de desenho.
       if (c.kind === 'video' && c.row) Object.assign(col, { rw: c.row });
       // A velocidade muda que quadro (e que som) aparece em cada instante do trecho.
@@ -465,3 +480,43 @@ export function readyRangeAt<T extends { start: number; end: number }>(ranges: r
   return ranges.find((r) => t >= r.start - EPS && t < r.end - EPS);
 }
 
+
+/**
+ * O próximo pedaço a preparar: o da agulha, depois os que vêm adiante (é para onde o play vai) e, por último, os que
+ * ficaram para trás, do mais perto ao mais longe.
+ */
+export function nextPart<T extends PiecePart>(missing: readonly T[], time: number): T | undefined {
+  const cost = (x: T) => (x.end <= time + EPS ? BEHIND + (time - x.end) : Math.max(0, x.start - time));
+  let best: T | undefined;
+  for (const x of missing) if (!best || cost(x) < cost(best) - EPS) best = x;
+  return best;
+}
+/** Qualquer pedaço adiante vem antes dos que ficaram para trás. */
+const BEHIND = 1e9;
+
+export type BarState = 'heavy' | 'rendering' | 'ready';
+
+export interface Bar {
+  start: number;
+  end: number;
+  state: BarState;
+  parts: PiecePart[];
+}
+
+/**
+ * As barras de um trecho pesado: cada pedaço pronto é uma (é um arquivo) e os que faltam, seguidos, viram uma só,
+ * com o andamento do que está sendo feito. Assim o trecho vai ficando verde aos poucos, até sumir o laranja.
+ */
+export function rangeBars(parts: readonly PiecePart[], isReady: (key: string) => boolean, rendering: string | null): Bar[] {
+  const out: Bar[] = [];
+  for (const x of parts) {
+    const ready = isReady(x.key);
+    const last = out[out.length - 1];
+    if (!ready && last && last.state !== 'ready') {
+      last.end = x.end;
+      last.parts.push(x);
+      if (x.key === rendering) last.state = 'rendering';
+    } else out.push({ start: x.start, end: x.end, state: ready ? 'ready' : x.key === rendering ? 'rendering' : 'heavy', parts: [x] });
+  }
+  return out;
+}

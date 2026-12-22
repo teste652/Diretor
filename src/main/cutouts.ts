@@ -1,0 +1,144 @@
+// Recorte automático da pessoa no processo principal: baixa a IA na primeira vez, faz os blocos que faltam num processo
+// à parte (cutoutWorker.ts) e guarda cada um na pasta das cópias, com a chave do conteúdo do vídeo (a mesma do proxy).
+//
+// A IA é o Robust Video Matting (Shanchuan Lin e colaboradores, 2021), licença GPL-3.0. Ela não vem no Diretor nem no instalador: é baixada
+// da página oficial do projeto dela, no computador da pessoa, só quando o recorte é usado (15 MB).
+import { app, type BrowserWindow, ipcMain, net, utilityProcess, type UtilityProcess } from 'electron';
+import { readdirSync, readFileSync, utimesSync } from 'node:fs';
+import { join } from 'node:path';
+import { cutoutFileName, cutoutSize, parseCutoutFile } from '../core/cutout';
+import type { CutoutJob } from './cutoutRun';
+import { ensureModelFile } from './modelFile';
+
+export const CUTOUT_MODEL_URL = 'https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx';
+const MODEL_CHECK = { bytes: 14_975_696, sha256: '88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828' };
+
+/** O que já existe do recorte de um vídeo. */
+export interface CutoutInfo {
+  fps: number;
+  /** Blocos prontos. */
+  blocks: number[];
+}
+
+export type CutoutEvent =
+  /** Baixando a IA (bytes). */
+  | { path: string; phase: 'download'; got: number; total: number }
+  /** Um quadro pronto; `block`: um bloco inteiro ficou pronto. */
+  | { path: string; phase: 'frames'; frames: number; block?: number };
+
+interface Deps {
+  ffmpegPath: () => string | null;
+  getWindow: () => BrowserWindow | null;
+  /** A pasta das cópias (proxies/). */
+  dir: () => string;
+  keyOf: (path: string) => string | null;
+  probe: (path: string) => Promise<{ fps?: number; width: number; height: number } | { error: string } | null>;
+  changed: () => void;
+}
+
+export function registerCutouts(deps: Deps) {
+  let child: UtilityProcess | null = null;
+  let cancelled = false;
+  const fpsOf = new Map<string, number>();
+
+  const send = (e: CutoutEvent) => {
+    const w = deps.getWindow();
+    if (w && !w.isDestroyed()) w.webContents.send('cutout:event', e);
+  };
+
+  /** Os quadros por segundo do original (o recorte vale por quadro do arquivo). */
+  async function fps(path: string, key: string): Promise<number> {
+    const known = fpsOf.get(key);
+    if (known) return known;
+    const p = await deps.probe(path);
+    const v = p && !('error' in p) && p.fps ? p.fps : 30;
+    if (p && !('error' in p)) fpsOf.set(key, v);
+    return v;
+  }
+
+  async function info(path: string): Promise<CutoutInfo | { error: string }> {
+    const key = deps.keyOf(path);
+    if (!key) return { error: 'O arquivo original deste vídeo não está no disco.' };
+    const blocks: number[] = [];
+    const now = new Date();
+    try {
+      for (const name of readdirSync(deps.dir())) {
+        const f = parseCutoutFile(name);
+        if (f?.key !== key) continue;
+        blocks.push(f.block);
+        // Em uso: a limpeza do teto apaga primeiro os esquecidos.
+        utimesSync(join(deps.dir(), name), now, now);
+      }
+    } catch {
+      /* pasta ainda não existe */
+    }
+    return { fps: await fps(path, key), blocks: blocks.sort((a, b) => a - b) };
+  }
+
+  function read(path: string, block: number): Uint8Array | null {
+    const key = deps.keyOf(path);
+    if (!key || !Number.isInteger(block)) return null;
+    try {
+      return readFileSync(join(deps.dir(), cutoutFileName(key, block)));
+    } catch {
+      return null;
+    }
+  }
+
+  async function model(path: string): Promise<{ file: string } | { error: string }> {
+    // Testes: um modelo de mentira, com as mesmas entradas e saídas.
+    if (process.env.DIRETOR_CUTOUT_MODEL) return { file: process.env.DIRETOR_CUTOUT_MODEL };
+    const file = join(app.getPath('userData'), 'modelos', 'recorte', 'rvm_mobilenetv3_fp32.onnx');
+    const r = await ensureModelFile(file, CUTOUT_MODEL_URL, 'a IA do recorte', (u, init) => net.fetch(u, { redirect: 'follow', ...init }), (got, total) => send({ path, phase: 'download', got, total }), MODEL_CHECK);
+    return r.ok ? { file } : { error: r.error };
+  }
+
+  /** Faz os blocos pedidos de um vídeo (um pedido por vez; a interface faz a fila). */
+  async function run(path: string, blocks: number[]): Promise<{ ok: true } | { error: string } | { cancelled: true }> {
+    if (child) return { error: 'Outro recorte já está em andamento.' };
+    cancelled = false;
+    const ffmpeg = deps.ffmpegPath();
+    if (!ffmpeg) return { error: 'O ffmpeg do Diretor não foi encontrado.' };
+    const key = deps.keyOf(path);
+    if (!key) return { error: 'O arquivo original deste vídeo não está no disco.' };
+    const p = await deps.probe(path);
+    if (!p || 'error' in p || !(p.width > 0)) return { error: 'Não consegui ler este vídeo.' };
+    const m = await model(path);
+    if (cancelled) return { cancelled: true };
+    if ('error' in m) return m;
+    const { w, h } = cutoutSize(p.width, p.height);
+    const job: CutoutJob = { ffmpeg, model: m.file, path, fps: await fps(path, key), w, h, blocks: blocks.map((block) => ({ block, file: join(deps.dir(), cutoutFileName(key, block)) })) };
+    const result = await new Promise<{ ok: true } | { error: string } | { cancelled: true }>((resolve) => {
+      const c = utilityProcess.fork(join(__dirname, 'cutout-worker.cjs'), [], { serviceName: 'Recorte da pessoa', stdio: 'pipe' });
+      child = c;
+      let err = '';
+      let end: { ok: true } | { error: string } | null = null;
+      c.stderr?.on('data', (d: Buffer) => (err = (err + d.toString()).slice(-1000)));
+      c.on('message', (msg: { frames?: number; block?: number; done?: true; error?: string }) => {
+        if (msg.done) end = { ok: true };
+        else if (msg.error) end = { error: `O recorte parou: ${msg.error}` };
+        else send({ path, phase: 'frames', frames: msg.frames ?? 0, ...(msg.block !== undefined ? { block: msg.block } : {}) });
+        if (end) c.kill();
+      });
+      c.on('exit', () => {
+        child = null;
+        resolve(cancelled ? { cancelled: true } : (end ?? { error: `O motor do recorte fechou sozinho${err ? `: ${err.trim().split('\n').pop()}` : ''}.` }));
+      });
+      c.postMessage(job);
+    });
+    deps.changed();
+    return result;
+  }
+
+  function cancel(): void {
+    cancelled = true;
+    child?.kill();
+  }
+
+  ipcMain.handle('cutout:info', (_e, path: unknown) => info(String(path)));
+  ipcMain.handle('cutout:read', (_e, path: unknown, block: unknown) => read(String(path), Number(block)));
+  ipcMain.handle('cutout:run', (_e, path: unknown, blocks: unknown) => (Array.isArray(blocks) && blocks.length && blocks.every((b) => Number.isInteger(b) && b >= 0) ? run(String(path), blocks as number[]) : { error: 'Pedido de recorte inválido.' }));
+  ipcMain.handle('cutout:cancel', () => cancel());
+
+  return { stopAll: cancel };
+}

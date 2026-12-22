@@ -123,6 +123,7 @@ import { type AddTemplateSpec, TEMPLATE_MAX_DURATION, TEMPLATE_MIN_DURATION, TIT
 import { captionTemplate, captionWords, emojiError, emojiFor, tallCaptionY } from './captions';
 import { CAPTION_SPLITS, type CaptionSplit, captionTitleId, captionTitleOps } from './captionTitles';
 import { canonicalFamily } from './fonts';
+import { NEON_LIMITS, normalizeNeon } from './neon';
 import { FREEZE_DEFAULT, FREEZE_MAX, freezePlacement, freezeTarget, isFrozen } from './freeze';
 import { clipsSpan, freshKeyframeIds, withEffects } from './clipboard';
 import { COLOR_PROPS, isColorProp } from './color/grade';
@@ -276,6 +277,8 @@ export type ClipChanges = {
   fit?: ImageFit;
   /** Vídeo: na frente das imagens e formas (false volta para trás delas). */
   front?: boolean;
+  /** Vídeo: recorte automático da pessoa, para as camadas "Atrás da pessoa" (false tira). */
+  cutout?: boolean;
   /** Vídeo: a linha na faixa Vídeo (0 = a de baixo, a principal; cada linha acima fica por cima na imagem). */
   row?: number;
   /** Efeito de vídeo: troca o modelo, a semente ou os letreiros da câmera (camera null tira os que foram mudados). */
@@ -532,6 +535,8 @@ export type NewClipSpec = {
   fit?: ImageFit;
   /** Vídeo: na frente das imagens e formas. */
   front?: boolean;
+  /** Vídeo: recorte automático da pessoa. */
+  cutout?: boolean;
   /** Vídeo: a linha na faixa Vídeo (sem ela, 0 = a de baixo; 1 = por cima da de baixo, 2 = por cima da 1...). */
   row?: number;
   /** Efeito de vídeo (kind "effect"): o modelo e, na câmera, os letreiros. */
@@ -655,6 +660,8 @@ export type Op =
        * da pessoa" (setMatte mode "person") some ali. false volta a ser máscara comum.
        */
       person?: boolean;
+      /** Retoque do recorte automático (cutout): soma, tira ou cerca o que a IA achou. Já vale como person. */
+      retouch?: MaskMode;
       remove?: boolean;
     }
   /**
@@ -866,12 +873,12 @@ const speedDuration = (c: Clip, sp: number): number => round((c.duration * speed
 const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
-const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'colorKey'];
+const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow', 'neon'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx', 'blend', 'colorKey'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'colorKey'];
-const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'edits', 'more'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'colorKey'];
+const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights'];
@@ -906,7 +913,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setClipColor: ['clipId', 'set', 'curves', 'look', 'reset'],
   addLut: ['lut'],
   setTransition: ['clipId', 'at', 'type', 'duration', 'direction'],
-  setMask: ['clipId', 'index', 'shape', 'invert', 'mode', 'points', 'template', 'set', 'person', 'remove'],
+  setMask: ['clipId', 'index', 'shape', 'invert', 'mode', 'points', 'template', 'set', 'person', 'retouch', 'remove'],
   setMaskShape: ['clipId', 'index', 't', 'points', 'ease', 'curve'],
   addMaskPoint: ['clipId', 'index', 'after', 'x', 'y', 't', 'smooth'],
   removeMaskPoint: ['clipId', 'index', 'point'],
@@ -1029,6 +1036,21 @@ function validateStyle(style: unknown, push: (code: OpError['code'], m: string) 
   if (s.letterSpacing !== undefined && (!isNum(s.letterSpacing) || s.letterSpacing < -50 || s.letterSpacing > 200)) push('out_of_range', 'style.letterSpacing vai de −50 a 200 px.');
   if (s.lineHeight !== undefined && (!isNum(s.lineHeight) || s.lineHeight < 0.6 || s.lineHeight > 3)) push('out_of_range', 'style.lineHeight vai de 0,6 a 3.');
   if (s.glow !== undefined && (!isStr(s.glow) || (s.glow !== '' && !COLOR_RE.test(s.glow.trim())))) push('invalid_param', 'style.glow (brilho) deve ser uma cor CSS ou "".');
+  if (s.neon !== undefined && s.neon !== null && s.neon !== '') {
+    if (isStr(s.neon)) {
+      if (!COLOR_RE.test(s.neon.trim())) push('invalid_param', 'style.neon deve ser uma cor CSS, {"color","power"?,"size"?,"tube"?} ou "" (tira).');
+    } else if (!isObj(s.neon)) push('invalid_param', 'style.neon deve ser uma cor CSS, {"color","power"?,"size"?,"tube"?} ou "" (tira).');
+    else {
+      const n = s.neon as Record<string, unknown>;
+      for (const k of Object.keys(n)) if (!['color', 'power', 'size', 'tube'].includes(k)) push('invalid_param', `style.neon.${k} não existe (use color, power, size, tube).`);
+      if (n.color !== undefined && (!isStr(n.color) || !COLOR_RE.test(n.color.trim()))) push('invalid_param', 'style.neon.color deve ser uma cor CSS (ex.: #ff2bd6).');
+      for (const k of ['power', 'size'] as const) {
+        const [lo, hi] = NEON_LIMITS[k];
+        if (n[k] !== undefined && (!isNum(n[k]) || (n[k] as number) < lo || (n[k] as number) > hi)) push('out_of_range', `style.neon.${k} vai de ${lo} a ${hi}.`);
+      }
+      if (n.tube !== undefined && typeof n.tube !== 'boolean') push('invalid_param', 'style.neon.tube deve ser true ou false.');
+    }
+  }
 }
 
 /** Palavras destacadas e emoji de uma legenda nova ou mudada. */
@@ -1324,6 +1346,10 @@ function validateMaskItem(
     if (typeof v.person !== 'boolean') push('invalid_param', `${where}person deve ser true ou false.`);
     else if (v.person && kind && !canHavePerson(kind)) push('invalid_param', 'O recorte da pessoa vale só em vídeo e imagem (é onde a pessoa está).');
   }
+  if (v.retouch !== undefined) {
+    if (!MASK_MODES.includes(v.retouch as MaskMode)) push('invalid_param', `${where}retouch: ${MASK_MODES.join(', ')} (o que esta forma faz no recorte automático da pessoa).`);
+    else if (kind && kind !== 'video') push('invalid_param', 'retouch vale só em vídeo (o retoque do recorte automático da pessoa).');
+  }
   if (v.invert !== undefined && typeof v.invert !== 'boolean') push('invalid_param', `${where}invert deve ser true ou false.`);
   if (v.points !== undefined) {
     validatePoints(v.points, `${where}points`, push);
@@ -1381,8 +1407,8 @@ function validateMatte(p: Project, c: { id?: string; kind: ClipKind }, v: unknow
 }
 
 /** threeD, parentId e solid de um clipe novo ou mudado (`c` é o clipe; num clipe novo, o tipo e o id dele). */
-/** O encaixe da imagem (fit), o vídeo na frente das imagens (front) e a linha do vídeo na faixa Vídeo (row). */
-function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown; row?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+/** O encaixe da imagem (fit), o vídeo na frente das imagens (front), o recorte automático da pessoa (cutout) e a linha do vídeo na faixa Vídeo (row). */
+function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown; cutout?: unknown; row?: unknown }, push: (code: OpError['code'], m: string) => void): void {
   if (f.row !== undefined) {
     if (kind !== 'video') push('invalid_param', 'row vale só para vídeo (a linha na faixa Vídeo, para pôr um vídeo por cima de outro).');
     else if (!isVideoRow(f.row)) push('invalid_param', `row deve ser um inteiro de 0 a ${VIDEO_ROW_MAX} (0 = a linha de baixo; cada linha acima fica por cima).`);
@@ -1394,6 +1420,10 @@ function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown;
   if (f.front !== undefined) {
     if (kind !== 'video') push('invalid_param', 'front vale só para vídeo (o vídeo na frente das imagens e formas).');
     else if (typeof f.front !== 'boolean') push('invalid_param', 'front deve ser true ou false.');
+  }
+  if (f.cutout !== undefined) {
+    if (kind !== 'video') push('invalid_param', 'cutout vale só para vídeo (o recorte automático da pessoa).');
+    else if (typeof f.cutout !== 'boolean') push('invalid_param', 'cutout deve ser true ou false.');
   }
 }
 
@@ -1991,7 +2021,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       const i = o.index ?? 0;
       if (o.remove !== undefined && o.remove !== true) push('invalid_param', 'remove deve ser true (ou omitido).');
       if (o.remove) {
-        if (o.shape !== undefined || o.invert !== undefined || o.template !== undefined || o.set !== undefined || o.mode !== undefined || o.points !== undefined || o.person !== undefined)
+        if (o.shape !== undefined || o.invert !== undefined || o.template !== undefined || o.set !== undefined || o.mode !== undefined || o.points !== undefined || o.person !== undefined || o.retouch !== undefined)
           push('invalid_param', 'remove tira a máscara: não mande outros campos junto.');
         if (!items.length) push('target_not_found', 'Este clipe não tem máscara.');
         else if (i >= items.length) push('target_not_found', `Este clipe tem ${items.length} máscara${items.length > 1 ? 's' : ''} (index de 0 a ${items.length - 1}).`);
@@ -2001,7 +2031,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('invalid_param', items.length ? `Este clipe tem ${items.length} máscara${items.length > 1 ? 's' : ''}: index ${items.length} põe uma nova.` : 'Ponha antes a 1ª máscara (index 0).');
       if (o.shape !== undefined && o.points !== undefined && o.shape !== 'path') push('invalid_param', 'points só vale com shape "path" (ou sem shape).');
       validateMaskItem(
-        { ...(o.shape !== undefined ? { shape: o.shape } : {}), ...(o.invert !== undefined ? { invert: o.invert } : {}), ...(o.mode !== undefined ? { mode: o.mode } : {}), ...(o.person !== undefined ? { person: o.person } : {}) },
+        { ...(o.shape !== undefined ? { shape: o.shape } : {}), ...(o.invert !== undefined ? { invert: o.invert } : {}), ...(o.mode !== undefined ? { mode: o.mode } : {}), ...(o.person !== undefined ? { person: o.person } : {}), ...(o.retouch !== undefined ? { retouch: o.retouch } : {}) },
         '',
         i > 0,
         items[i],
@@ -2705,13 +2735,15 @@ function setMaskOps(p: Project, o: Extract<Op, { op: 'setMask' }>): Op[] {
   const wasPath = existing?.shape === 'path' && !!existing.points?.length;
   // Virar máscara por pontos sem dizer os pontos: os da forma de agora (a imagem não muda).
   const points = shape === 'path' ? (given ?? (wasPath ? existing!.points! : pointsForShape(existing?.shape ?? 'rect'))) : undefined;
-  const person = o.person ?? existing?.person === true;
+  const retouch = o.retouch ?? (o.person === false ? undefined : existing?.retouch);
+  const person = retouch !== undefined || (o.person ?? existing?.person === true);
   const item: MaskItem = {
     shape,
     ...(invert ? { invert: true } : {}),
     ...(points ? { points } : {}),
     ...(i > 0 ? { mode: o.mode ?? existing?.mode ?? 'add' } : {}),
     ...(person ? { person: true } : {}),
+    ...(retouch ? { retouch } : {}),
     // Os ajustes da borda ficam enquanto o número de pontos não muda (com outro número, a forma recomeça).
     ...(points && existing?.edits?.length && existing.points?.length === points.length ? { edits: existing.edits } : {}),
   };
@@ -3314,6 +3346,11 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
 function withStyle(base: TextStyle, patch: Partial<TextStyle> | undefined): TextStyle {
   const out: TextStyle = { ...base, ...(patch ?? {}) };
   out.fontFamily = canonicalFamily(out.fontFamily);
+  if (patch && 'neon' in patch) {
+    const neon = normalizeNeon(patch.neon, base.neon);
+    if (neon) out.neon = neon;
+    else delete out.neon;
+  }
   // Contorno sem espessura: uma espessura boa para o tamanho da letra.
   if (out.stroke && out.strokeWidth === undefined) out.strokeWidth = Math.max(2, Math.round(out.fontSize * 0.08));
   if (out.strokeWidth !== undefined) out.strokeWidth = Math.round(out.strokeWidth * 10) / 10;
@@ -3412,7 +3449,7 @@ function applyPrimitive(p: Project, o: Op): void {
         };
         clip =
           s.kind === 'video'
-            ? ({ ...mc, kind: 'video', ...l3d, ...(s.front ? { front: true } : {}), ...(s.row ? { row: s.row } : {}) } satisfies VideoClip)
+            ? ({ ...mc, kind: 'video', ...l3d, ...(s.front ? { front: true } : {}), ...(s.cutout ? { cutout: true } : {}), ...(s.row ? { row: s.row } : {}) } satisfies VideoClip)
             : ({ ...mc, kind: 'audio' } satisfies AudioClip);
       } else if (s.kind === 'title') {
         clip = {
@@ -3498,6 +3535,10 @@ function applyPrimitive(p: Project, o: Op): void {
       if (c.kind === 'video' && s.front !== undefined) {
         if (s.front) c.front = true;
         else delete c.front;
+      }
+      if (c.kind === 'video' && s.cutout !== undefined) {
+        if (s.cutout) c.cutout = true;
+        else delete c.cutout;
       }
       if (c.kind === 'effect' && s.effect) {
         const preset = s.effect.preset ?? c.effect.preset;

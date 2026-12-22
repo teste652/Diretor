@@ -62,6 +62,7 @@ import { colorize } from './colorPass';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { scene3d, scene3dPass } from './scene3dPass';
+import { useCutouts } from './cutouts';
 import { imageGetter, imagePool, isImagePath } from './images';
 import { importImage, importPaths } from './MediaPanel';
 import { onPreviewDrawn, previewPool, togglePlay } from './Preview';
@@ -684,6 +685,7 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
   const [no3d, setNo3d] = useState(false);
   useEffect(() => onPreviewDrawn(() => setTick((n) => n + 1)), []);
   useEffect(() => imagePool.onLoad(() => setTick((n) => n + 1)), []);
+  useCutouts();
   // Tocando: redesenha a cada quadro da tela (os vídeos andam pela prévia escondida).
   useEffect(() => {
     if (!playing) return;

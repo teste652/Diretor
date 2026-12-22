@@ -4,6 +4,18 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **As partes laranja se preparam sozinhas.** Não precisa mais clicar uma por uma: quando você para de mexer, o Diretor vai preparando os trechos pesados, um atrás do outro, até ficarem verdes. Ao dar play ou editar, ele espera e volta depois. Trecho comprido também fica verde (antes, os de mais de 4 s nunca ficavam). Na régua, **Preparando 40%** (clique para cancelar aquele) e **Pesado** (clique para ele passar na frente).
+- **Prévia sem trancos, com o motivo na tela.** Entrar e sair de um trecho pronto não dá mais tranco, e o salvar sozinho não segura mais a janela. Quando a prévia não acompanha, a barra dela diz por quê (preparando a cópia leve, trecho pesado, exportando...).
+- **Atrás da pessoa com um clique, sem contornar nada.** A IA acha a pessoa em cada quadro, com os fios do cabelo. Na primeira vez, o Diretor baixa essa IA (15 MB); depois funciona sem internet, no seu computador. Na seção **Atrás da pessoa**:
+  - **Recortar sozinho** liga e desliga a IA (desligado, vale o contorno feito à mão, como antes).
+  - Retoques por cima do recorte: tirar um pedaço, somar um pedaço ou valer só dentro de uma área. **Contorno** e **Borda suave** acertam a borda.
+  - Os vídeos que já tinham contorno à mão continuam iguais.
+- **Neon de verdade no texto.** Nas Propriedades do texto, **Neon**: sete cores, com a luz saindo da letra em camadas e clareando o vídeo em volta, também com o texto atrás da pessoa. **Só o tubo** desenha só o contorno aceso, como um letreiro. Dá para mudar a **Força** e o **Alcance** da luz, e ligar **Ao acender** e **Mau contato**.
+- **Seis efeitos de luz no vídeo** (**Efeitos → Luz**): Brilho suave, Luz vazando, Raios de sol, Reflexo de cinema, Noite neon e Polícia.
+- **Camadas invisíveis esquecidas.** A aba **Camadas** avisa quando há camadas que nunca aparecem (opacidade 0 do começo ao fim) e **Limpar…** apaga todas de uma vez, depois de confirmar (Ctrl+Z traz de volta).
+- **A IA confere antes de entregar.** Texto atrás da pessoa e montagem com várias camadas agora obrigam a IA a olhar o resultado quadro a quadro e corrigir, até três vezes, antes de dizer que terminou. Se sobrar defeito, ela conta qual.
+- **Corrigir a pior mancha** (em Conferir quadro a quadro, no contorno feito à mão): acha a mancha que mais aparece, põe um traço do pincel bem nela, testa dez forças nos quadros de verdade e fica com a melhor. Se nenhuma ajudar, nada muda. Clique de novo para a próxima.
+- **Esconder as marcas da conferência da borda.** Com o vídeo parado, o aviso da conferência na prévia tem **Esconder marcas**, para ver a imagem limpa sem o ciano e o vermelho; **Mostrar marcas** traz de volta (também no painel Conferir quadro a quadro). Conferir de novo mostra as marcas outra vez.
 - **Pincel da borda em px do vídeo final.** Força, Suavizar, Tamanho do pincel e Largura dos ajustes agora são px do **vídeo final**, com qualquer zoom no vídeo, como o Contorno geral (antes, num vídeo com zoom 4,7×, Força 2 andava uns 9 px no MP4). Os traços já feitos continuam iguais; quando um deles é mudado, passa sozinho para a unidade nova sem mudar o que aparece. Força e Suavizar vão de 0,1 em 0,1 (mínimo 0,1).
 - **Borda do texto atrás da pessoa: números em px do vídeo final e ajuste sozinho.**
   - **Degradê atrás, Contorno geral, Lado esquerdo, Lado direito e Topo** agora são px do **vídeo final**, com qualquer zoom no vídeo: 1,5 é 1,5 px no MP4 (antes, num vídeo com zoom 4,7×, 1,5 virava uns 7 px). Projeto já salvo abre convertido, sem mudar o que aparece. A dica diz que Lados e Topo esticam a forma inteira (em linha reta até o lado oposto): para um trecho só, o Pincel da borda.

@@ -155,7 +155,7 @@ export const TEXT_EFFECTS: TextEffectDef[] = [
     slot: 'in',
     label: 'Neon acendendo',
     hint: 'O texto pisca algumas vezes, como uma placa de neon ligando, e fica aceso.',
-    scenario: 'Vídeo noturno ou de bar: a placa de neon tem que acender piscando (combina com o Brilho do estilo).',
+    scenario: 'Vídeo noturno ou de bar: a placa de neon tem que acender piscando (combina com o Neon do estilo).',
     dur: 1.1,
   },
   {

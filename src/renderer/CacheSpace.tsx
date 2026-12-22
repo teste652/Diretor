@@ -107,6 +107,7 @@ function CacheDialog({ info, onInfo, onClose }: { info: CacheInfo | null; onInfo
               {row('Som dos vídeos', info.sound, 'O som de cada vídeo, sem perda, que a prévia toca e a exportação usa.', 'cache-sound')}
               {row('Som com efeito, voz ou velocidade', info.variants, 'Cópias do som com Voz recomendada, efeitos de som ou outra velocidade.', 'cache-variants')}
               {row('Trechos renderizados', info.render + info.parts, 'Pedaços pesados da linha do tempo já prontos para a prévia tocar liso.', 'cache-render')}
+              {info.cutouts > 0 && row('Recortes da pessoa', info.cutouts, 'O contorno da pessoa, quadro a quadro, para o texto passar por trás dela. Se sair, é refeito quando precisar.', 'cache-cutouts')}
               <div className="cs-row cs-total" data-testid="cache-total">
                 <span>Total</span>
                 <strong>{fmtBytes(info.total)}</strong>

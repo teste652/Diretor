@@ -19,7 +19,7 @@ import { makeVisualReference, previewVisualEdit, renderProjectSheet } from './vi
 import { inspectColorKey } from './colorKeyTool';
 import { compactAnalysis, keyframeTimes, type ReferenceAnalysis } from '../core/referenceAnalysis';
 import { reviewEdit, type ReferenceTarget } from '../core/editReview';
-import { applyOps } from '../core/operations';
+import { applyOps, type Op } from '../core/operations';
 import type { Project } from '../core/model';
 import { toTimeline } from '../core/speed';
 import { proposeStoryboardForChat } from './storyboardShots';
@@ -32,6 +32,8 @@ import { MAX_WAIT_SECONDS } from '../shared/bridgeTimeouts';
 import { outside } from './outside';
 import { storyboards } from './storyboards';
 import { sameMediaPath } from '../shared/mediaFiles';
+import { checksForAi, requiredChecks } from '../core/aiChecks';
+import { aiChecks } from './aiChecks';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
 export const bridgeStats = { lastCallAt: 0, lastDesktopCallAt: 0 };
@@ -606,6 +608,27 @@ async function proposalForOutside(params: Record<string, unknown>, signal: Abort
 /** Respostas do Claude de fora que levam junto as mensagens que a pessoa mandou para ele no Diretor. */
 const CARRIES_MESSAGES = new Set(['status', 'get_context', 'get_proposal']);
 
+/**
+ * A conferência obrigatória: a proposta aceita pelo editor leva o que falta conferir, e a conferência que termina leva
+ * a nota (bom o bastante, corrigir e conferir de novo, ou parar e contar o que sobrou).
+ */
+function withChecks(method: string, params: unknown, client: string | null | undefined, result: unknown): unknown {
+  if (!result || typeof result !== 'object' || 'error' in result) return result;
+  const r = result as Record<string, unknown>;
+  if (method === 'propose_edit' && typeof r.id === 'string' && !r.reused) {
+    const project = projectForReview(r.id);
+    if ('error' in project) return result;
+    const steps = (params as { steps?: { ops?: Op[] }[] } | null)?.steps ?? [];
+    const owed = aiChecks.of(client).add(requiredChecks(project, steps.flatMap((s) => s.ops ?? [])));
+    return owed.length ? { ...r, ...checksForAi(owed) } : result;
+  }
+  if (method === 'check_behind_person' || method === 'render_draft') {
+    const grade = aiChecks.of(client).done(method, r);
+    return grade ? { ...r, conferencia: grade } : result;
+  }
+  return result;
+}
+
 /** Atende as chamadas do servidor MCP usando a mesma sessão da interface. */
 export function connectBridge(): () => void {
   const api = window.diretor;
@@ -659,6 +682,7 @@ export function connectBridge(): () => void {
     } finally {
       inflight.delete(id);
     }
+    result = withChecks(method, params, client, result);
     // Ninguém espera mais esta resposta (as mensagens do Claude de fora continuam esperando ele).
     if (ctrl.signal.aborted) return;
     // O Claude de fora recebe junto o que a pessoa mandou para ele no Diretor, mesmo sem perguntar.

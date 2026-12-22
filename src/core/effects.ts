@@ -14,7 +14,7 @@
 import { cleanSpan } from './clipFx';
 import { mergeShine, normalizeShine, resolveShine, type ShineLook, type ShineSettings, shineAt } from './shine';
 
-export type EffectType = 'vhs' | 'retro' | 'glitch' | 'hacker' | 'film' | 'camera' | 'shine';
+export type EffectType = 'vhs' | 'retro' | 'glitch' | 'hacker' | 'film' | 'camera' | 'light' | 'shine';
 
 /** Letreiros da câmera: gravando (visor da filmadora), fita tocando (videocassete) ou câmera de segurança. */
 export type CameraMode = 'rec' | 'play' | 'cctv';
@@ -66,6 +66,7 @@ export const EFFECT_TYPES: { id: EffectType; label: string }[] = [
   { id: 'hacker', label: 'Hacker' },
   { id: 'film', label: 'Filme antigo' },
   { id: 'camera', label: 'Câmera' },
+  { id: 'light', label: 'Luz' },
   { id: 'shine', label: 'Brilho' },
 ];
 
@@ -161,6 +162,20 @@ const CLEAN: Record<EffectType, EffectParams> = {
     jump: 0,
   },
   camera: {},
+  light: {
+    bloom: 0, // brilho colado em volta do que é claro
+    haze: 0, // névoa larga de luz (filtro de lente "mist")
+    streak: 0, // risco azul na horizontal em volta das luzes (lente anamórfica)
+    rays: 0, // raios saindo do que é claro, na direção contrária à fonte de luz
+    leak: 0, // luz vazando pelos cantos do filme
+    duo: 0, // duas luzes coloridas, uma de cada lado
+    police: 0, // giroflex: vermelho e azul piscando, um de cada lado
+    dark: 0, // cena escurecida (para as luzes aparecerem)
+    sat: 1,
+    contrast: 1,
+    warm: 0,
+    vignette: 0,
+  },
   // O brilho não passa pelo shader: a receita são os números dele (src/core/shine.ts).
   shine: {},
 };
@@ -302,6 +317,49 @@ export const EFFECT_PRESETS: EffectPreset[] = [
     hint: 'Câmera de vigilância: CAM 01, data e hora com segundos, imagem cinza com lente curva, linhas e chuvisco.',
     params: {},
     camera: { mode: 'cctv', base: { preset: 'cctv', amount: 1 } },
+  },
+  // ---------- Luz ----------
+  {
+    id: 'luz-suave',
+    type: 'light',
+    label: 'Brilho suave',
+    hint: 'Filtro de lente de cinema: as luzes ganham um halo macio e a imagem fica com ar de sonho.',
+    params: { bloom: 0.8, haze: 0.7, sat: 1.05, contrast: 1.04, warm: 0.12, vignette: 0.15 },
+  },
+  {
+    id: 'luz-vazando',
+    type: 'light',
+    label: 'Luz vazando',
+    hint: 'Luz laranja e rosa entrando pelos cantos e andando devagar, como em filme de rolo com a câmera entreaberta.',
+    params: { leak: 0.85, bloom: 0.25, haze: 0.2, warm: 0.3, sat: 1.06 },
+  },
+  {
+    id: 'luz-raios',
+    type: 'light',
+    label: 'Raios de sol',
+    hint: 'Raios de luz descem do que é claro no alto da imagem, como sol passando por janela ou árvores.',
+    params: { rays: 0.9, haze: 0.25, warm: 0.4, contrast: 1.05, vignette: 0.2 },
+  },
+  {
+    id: 'luz-cinema',
+    type: 'light',
+    label: 'Reflexo de cinema',
+    hint: 'Risco azul na horizontal saindo das luzes, como na lente anamórfica dos filmes de ação.',
+    params: { streak: 0.9, bloom: 0.3, contrast: 1.08, sat: 1.04, warm: -0.12, vignette: 0.25 },
+  },
+  {
+    id: 'luz-noite-neon',
+    type: 'light',
+    label: 'Noite neon',
+    hint: 'Escurece a cena e banha a imagem de rosa de um lado e azul do outro, como rua de letreiros. Combina com texto em neon.',
+    params: { duo: 0.8, dark: 0.45, bloom: 0.6, haze: 0.35, contrast: 1.1, sat: 1.1, vignette: 0.45 },
+  },
+  {
+    id: 'luz-policia',
+    type: 'light',
+    label: 'Polícia',
+    hint: 'Giroflex: luz vermelha e azul piscando, uma de cada lado, com a cena mais escura.',
+    params: { police: 1, dark: 0.35, bloom: 0.4, haze: 0.2, contrast: 1.08, vignette: 0.35 },
   },
   // ---------- Brilho (src/core/shine.ts) ----------
   {

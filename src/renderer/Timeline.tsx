@@ -1682,8 +1682,8 @@ const ClipBlock = memo(function ClipBlock(props: {
 
 /**
  * Faixas do cache de render, embaixo da régua: verde é trecho já renderizado (a
- * prévia toca o arquivo pronto, liso); laranja é trecho pesado, com o botão
- * Renderizar (ou o andamento, que cancela num clique).
+ * prévia toca o arquivo pronto, liso); laranja é trecho pesado, que o Diretor
+ * prepara sozinho (o andamento cancela num clique; o clique no laranja passa ele na frente).
  */
 function CacheBars({ project, pps, t0, t1 }: { project: Project; pps: number; t0: number; t1: number }) {
   const rc = useRenderCache();
@@ -1696,19 +1696,21 @@ function CacheBars({ project, pps, t0, t1 }: { project: Project; pps: number; t0
         const width = Math.max(3, (r.end - r.start) * pps);
         const title =
           r.state === 'ready'
-            ? 'Trecho renderizado: tocando, a prévia mostra o arquivo pronto, liso. O vídeo exportado continua saindo do original.'
-            : `Trecho pesado${why(r)}: a prévia pode engasgar aqui. Renderizar prepara o trecho em segundo plano, no SSD.`;
+            ? 'Trecho pronto: tocando, a prévia mostra o arquivo dele, liso. O vídeo exportado continua saindo do original.'
+            : r.state === 'rendering'
+              ? `Preparando o trecho${why(r)}. Espera sozinho quando você dá play ou edita. Clique para cancelar.`
+              : `Trecho pesado${why(r)}. O Diretor prepara sozinho quando você para de mexer. Clique para este passar na frente.`;
         return (
           <div key={r.key} className={`cache-bar ${r.state}`} style={{ left, width }} title={title} data-testid={`cache-${r.state}`}>
             {r.state !== 'ready' && (
               <button
                 className="render-chip"
-                title={r.state === 'rendering' ? 'Renderizando o trecho. Clique para cancelar.' : title}
+                title={title}
                 data-testid="render-chip"
                 onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => (r.state === 'rendering' ? void renderCache.cancel() : void renderCache.render(project, r.key))}
+                onClick={() => (r.state === 'rendering' ? void renderCache.skip(project) : renderCache.request(project, r.key))}
               >
-                {r.state === 'rendering' ? `Renderizando ${Math.round((r.progress ?? 0) * 100)}%` : <>{Icon.play} Renderizar</>}
+                {r.state === 'rendering' ? `Preparando ${Math.round((r.progress ?? 0) * 100)}%` : 'Pesado'}
               </button>
             )}
           </div>

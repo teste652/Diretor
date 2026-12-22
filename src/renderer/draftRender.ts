@@ -12,6 +12,7 @@ import { renderFrame, videosToShow } from '../core/render';
 import { colorize } from './colorPass';
 import { fontsReady } from './fonts';
 import { imageGetter, imagePool } from './images';
+import { cutouts } from './cutouts';
 import { proxies } from './proxies';
 import { scene3d } from './scene3dPass';
 import { transition } from './transitionPass';
@@ -163,6 +164,9 @@ async function run(job: DraftJob, p: Project, times: number[]): Promise<DraftChe
     const badImages = await imagePool.ready(p, signal);
     signal.throwIfAborted();
     if (badImages.length) throw new Error(`Não consegui abrir estas imagens:\n${badImages.join('\n')}`);
+    const badCuts = await cutouts.ready(p, signal);
+    signal.throwIfAborted();
+    if (badCuts.length) throw new Error(`Não consegui recortar a pessoa:\n${badCuts.join('\n')}`);
     await fontsReady();
     const images = imageGetter(p);
 
@@ -173,6 +177,7 @@ async function run(job: DraftJob, p: Project, times: number[]): Promise<DraftChe
         const el = pool.element(clip, p, protect);
         if (el) await seekExact(el, src, signal);
       }
+      await cutouts.open(p, t);
       signal.throwIfAborted();
       if (pool.failed.size) throw new Error(`Um vídeo parou de abrir: ${[...pool.failed.keys()].join(', ')}`);
       renderFrame(ctx, p, t, { getVideoFrame: (c) => pool.frame(c), getImage: images, colorize, transition, scene3d, effect, scale });

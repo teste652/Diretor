@@ -133,6 +133,8 @@ Object.assign(appEnv, {
   DIRETOR_FONTS_DIR: join(out, 'fontes'),
   // Só um pedaço do vídeo: partes de 256 KB (no app, 10 MB), para o vídeo de teste ter várias.
   DIRETOR_PEDACO_PARTE: String(256 * 1024),
+  // Recortar sozinho: um modelo de mentira (o que é vermelho é pessoa), sem baixar a IA.
+  DIRETOR_CUTOUT_MODEL: resolve('tests', 'modelos', 'recorte-de-mentira.onnx'),
   CLAUDE_CONFIG_DIR: claudeConfigDir,
   CODEX_HOME: codexHome,
 });
@@ -3786,7 +3788,7 @@ await ev((p) => window.__diretor.session.load(p, null), beforeDownloads);
 
 // ---------- Cache de render e compositor na placa de vídeo ----------
 // Dois vídeos Full HD, um por cima do outro de 1 s a 3 s (picture-in-picture), com um título. Sem os proxies,
-// o trecho é pesado: fica laranja na régua, com o botão Renderizar.
+// o trecho é pesado: fica laranja na régua, com o aviso Pesado, e o app prepara sozinho.
 const fhdA = join(out, 'cache fundo.mp4');
 const fhdB = join(out, 'cache janela.mp4');
 execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=30:duration=5', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=5', '-shortest', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', fhdA]);
@@ -3845,7 +3847,7 @@ const cacheProbe = probeOf(cacheFile);
 const cacheDur = /Duration: 00:00:(\d+\.\d+)/.exec(cacheProbe)?.[1];
 await shot('cache-2-pronto');
 check(
-  'Renderizar: o trecho vira um MP4 leve na pasta dos proxies (960×540, com som, 2 s) e fica verde na régua',
+  'trecho pesado preparado sozinho: vira um MP4 leve na pasta dos proxies (960×540, com som, 2 s) e fica verde na régua',
   rendered &&
     ready1[0]?.state === 'ready' &&
     samePath(join(cacheFile, '..'), cacheDir) &&
@@ -3923,7 +3925,7 @@ await ev(() => {
 const cancelledKey = (await cacheRanges())[0]?.key;
 await page.click('[data-testid=render-chip]');
 const rendering = await page
-  .waitForFunction(() => /Renderizando/.test(document.querySelector('[data-testid=render-chip]')?.textContent ?? ''), null, { timeout: 10_000 })
+  .waitForFunction(() => /Preparando/.test(document.querySelector('[data-testid=render-chip]')?.textContent ?? ''), null, { timeout: 10_000 })
   .then(() => true)
   .catch(() => false);
 await page.waitForTimeout(300);
@@ -5568,6 +5570,20 @@ await ev(() => {
 });
 const passFlat0 = await fxSample(0);
 const passFlat15 = await fxSample(1.5);
+// A aba Luz: seis efeitos de luz; um clique põe na linha do tempo e muda a imagem.
+await page.click('[data-testid=add-effect]');
+await page.waitForSelector('[data-testid=effect-gallery]');
+await page.click('[data-testid=fx-tab-light]');
+await page.waitForSelector('[data-testid=fx-luz-vazando]');
+const lightCount = await ev(() => document.querySelectorAll('[data-testid^=fx-luz-]').length);
+await page.waitForTimeout(500);
+await shot('efeitos-luz-galeria');
+await page.click('[data-testid=fx-luz-vazando]');
+const lightAdded = await ev(() => { const c = window.__diretor.session.project.clips.find((x) => x.kind === 'effect' && /^luz-/.test(x.effect.preset)); return c && { id: c.id, preset: c.effect.preset }; });
+const lightDiff = meanDiff(await fxSample(1.5), passFlat15);
+check('Efeitos → Luz: seis efeitos, e um clique ilumina o vídeo', lightCount === 6 && lightAdded?.preset === 'luz-vazando' && lightDiff > 2, JSON.stringify({ lightCount, lightAdded, lightDiff }));
+await ev((id) => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: id }]), lightAdded?.id);
+await ev(() => window.__diretor.session.setSelection({ clipIds: ['passMain'] }));
 await page.click('[data-testid=add-effect]');
 await page.waitForSelector('[data-testid=effect-gallery]');
 await page.click('[data-testid=fx-tab-pass]');
@@ -6678,6 +6694,30 @@ check(
   ecStart && ecDone && ec1.bad + ec1.warn >= 60 && ec1.overlay && /vão/.test(ec1.flag),
   JSON.stringify(ec1),
 );
+// Esconder as marcas da conferência na prévia (a imagem limpa) e mostrar de novo.
+await page.click('[data-testid=edge-check-hide]').catch(() => undefined);
+const mkHid = await ev(() => ({ overlay: !!document.querySelector('[data-testid=edge-check-overlay]'), show: !!document.querySelector('[data-testid=edge-check-show]') }));
+await page.click('[data-testid=edge-check-show]').catch(() => undefined);
+const mkBack = await ev(() => !!document.querySelector('[data-testid=edge-check-overlay]'));
+check('Esconder marcas tira o ciano e o vermelho da prévia; Mostrar marcas traz de volta', !mkHid.overlay && mkHid.show && mkBack, JSON.stringify({ mkHid, mkBack }));
+// Corrigir a pior mancha: um traço do pincel no lugar do vão, encolhendo a máscara, com a melhor das forças testadas
+// (a forma está 4 px maior: forte demais seria a letra em cima do quadrado).
+const fixPx = () => ev(() => window.__diretor.edgeChecks.forLayer('bd-txt').frames.reduce((a, f) => a + f.gaps + f.over, 0));
+const fixPx0 = await fixPx();
+await page.click('[data-testid=edge-check-fix]').catch(() => undefined);
+const fixDone = await untilMs(() => ev(() => !!document.querySelector('[data-testid=edge-check-tuned]') && !!document.querySelector('[data-testid=edge-check-result]')), 180_000);
+const fixPx1 = await fixPx();
+const worstFixed = await ev(() => {
+  const s = window.__diretor.session;
+  return { toast: document.querySelector('.toast')?.textContent ?? '', text: document.querySelector('[data-testid=edge-check-tuned]')?.textContent ?? '', edits: s.view.clips.find((x) => x.id === 'bd1').mask.edits, label: s.past.at(-1)?.label };
+});
+await shot('borda-1c-corrigir-a-pior-mancha');
+check(
+  'Corrigir a pior mancha: põe um traço do pincel no vão com a melhor força (um passo do desfazer) e confere de novo',
+  fixDone && worstFixed.edits?.length === 1 && worstFixed.edits[0].push <= -3 && worstFixed.edits[0].push >= -8 && worstFixed.label === 'Corrigir a pior mancha' && /Traço posto/.test(worstFixed.text) && fixPx1 < fixPx0 * 0.9,
+  JSON.stringify({ fixPx0, fixPx1, worstFixed }),
+);
+if (worstFixed.label === 'Corrigir a pior mancha') await ev(() => window.__diretor.session.undo());
 // A agulha pelo número: clique no "quadro N" e no tempo, digite e Enter (vai ao quadro mais perto); a lista dos
 // problemas diz o quadro junto do tempo (o tempo da prévia arredonda os centésimos, como a IA lê).
 await page.click('[data-testid=frame-no]').catch(() => undefined);
@@ -6868,6 +6908,122 @@ await ev(() => {
   const s = window.__diretor.session;
   const media = s.project.media.find((m) => /borda quadrado/.test(m.path ?? m.name ?? ''));
   s.dispatch([{ op: 'removeClip', clipId: 'bd-txt' }, { op: 'removeClip', clipId: 'bd1' }, ...(media ? [{ op: 'removeMedia', mediaId: media.id }] : [])]);
+  s.setSelection({ clipIds: ['mk1'] });
+  window.__diretor.playback.seek(1);
+});
+await settled();
+
+// ---- Recortar sozinho, neon e camadas esquecidas. A "IA" do recorte é um modelo de mentira (tests/modelos): o que é
+// vermelho é pessoa. No app instalado, isto confere também que o onnxruntime foi junto e abre.
+const rcVideo = join(out, 'recorte vermelho.mp4');
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x101418:s=640x360:r=30:d=2', '-f', 'lavfi', '-i', 'color=c=red:s=120x360:r=30:d=2', '-filter_complex', '[0][1]overlay=x=260:y=0', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', rcVideo]);
+await ev((f) => window.__diretor.importPaths(f), [rcVideo]);
+await ev(() => {
+  const s = window.__diretor.session;
+  const media = s.project.media.find((m) => /recorte vermelho/.test(m.path ?? m.name ?? ''));
+  s.dispatch([
+    { op: 'addClip', clip: { kind: 'video', id: 'rc1', mediaId: media.id, start: 10, in: 0, duration: 2 } },
+    { op: 'addClip', clip: { kind: 'title', id: 'rc-txt', text: 'MMMM', start: 10, duration: 2, style: { fontSize: 150, color: '#ffffff' } } },
+  ]);
+  s.setSelection({ clipIds: ['rc-txt'] });
+  window.__diretor.playback.seek(11);
+});
+await settled();
+/** Cores do quadro (0 a 1 da largura e da altura) na prévia parada. */
+const pxAt = (list) =>
+  ev((pts) => {
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const t = document.createElement('canvas');
+    t.width = 640;
+    t.height = 360;
+    const x = t.getContext('2d');
+    x.drawImage(c, 0, 0, 640, 360);
+    return pts.map(([a, b]) => [...x.getImageData(Math.round(a), Math.round(b), 1, 1).data].slice(0, 3));
+  }, list);
+/** Quantos pixels claros (letra) há dentro da faixa da "pessoa" e fora dela. */
+const inkIn = () =>
+  ev(() => {
+    const c = document.querySelector('[data-testid=preview-canvas]');
+    const t = document.createElement('canvas');
+    t.width = 640;
+    t.height = 360;
+    const x = t.getContext('2d');
+    x.drawImage(c, 0, 0, 640, 360);
+    const d = x.getImageData(0, 0, 640, 360).data;
+    const n = { person: 0, out: 0 };
+    for (let i = 0; i < d.length; i += 4) {
+      const px = (i / 4) % 640;
+      if (d[i + 1] < 160) continue;
+      if (px > 268 && px < 372) n.person++;
+      else if (px < 252 || px > 388) n.out++;
+    }
+    return n;
+  });
+const rcInk0 = await inkIn();
+await page.click('[data-testid=behind-person-toggle]', { timeout: 5000 }).catch(() => undefined);
+const rcReady = await untilMs(() => ev(() => { const d = window.__diretor; return d.cutouts.state(d.session.view, d.session.view.clips.find((c) => c.id === 'rc1'))?.phase === 'ready'; }), 90_000);
+await untilMs(async () => (await inkIn()).person === 0, 10_000);
+const rcInk1 = await inkIn();
+const rc = await ev(() => {
+  const d = window.__diretor;
+  const s = d.session;
+  return { cutout: s.view.clips.find((c) => c.id === 'rc1').cutout, mode: s.view.clips.find((c) => c.id === 'rc-txt').matte?.mode, state: d.cutouts.state(s.view, s.view.clips.find((c) => c.id === 'rc1')), box: document.querySelector('[data-testid=cutout-box]')?.textContent };
+});
+await shot('recorte-sozinho');
+check(
+  'Atrás da pessoa sem ninguém marcado: a IA recorta sozinha e a letra passa por trás, com um clique',
+  rcReady && rc.cutout === true && rc.mode === 'person' && rcInk0.person > 500 && rcInk1.person === 0 && rcInk1.out > 1000,
+  JSON.stringify({ rcInk0, rcInk1, rc }),
+);
+// Neon: um clique na cor, e a luz sai da letra e clareia o fundo em volta; a prévia tocando desenha igual à parada.
+await ev(() => window.__diretor.session.dispatch([{ op: 'setMatte', clipId: 'rc-txt', remove: true }]));
+await settled();
+const nearText = [[60, 100], [120, 260], [560, 100]];
+const neon0 = await pxAt(nearText);
+await page.click('[data-testid=neon-rosa]', { timeout: 5000 }).catch(() => undefined);
+await settled();
+const neon1 = await pxAt(nearText);
+const neonOn = await ev(() => ({ neon: window.__diretor.session.view.clips.find((c) => c.id === 'rc-txt').style.neon, label: window.__diretor.session.past.at(-1)?.label }));
+await shot('neon');
+const neonCmp = await ev(() => window.__diretor.compareCompositors(1));
+let neonDb = null;
+if (neonCmp) {
+  writeFileSync(join(out, 'neon-placa.png'), Buffer.from(neonCmp.gl.split(',')[1], 'base64'));
+  writeFileSync(join(out, 'neon-canvas.png'), Buffer.from(neonCmp.cpu.split(',')[1], 'base64'));
+  neonDb = psnr(join(out, 'neon-placa.png'), join(out, 'neon-canvas.png'));
+}
+await page.click('[data-testid=neon-off]').catch(() => undefined);
+await settled();
+const neon2 = await pxAt(nearText);
+const lit = (a, b) => a.reduce((n, c, i) => n + Math.max(0, c[0] - b[i][0]), 0) / a.length;
+check(
+  'Neon: um clique acende a luz em volta da letra (igual tocando e parada) e Sem neon apaga',
+  !!neonOn.neon && lit(neon1, neon0) > 8 && Math.abs(lit(neon2, neon0)) < 1 && (neonDb === null || neonDb > 33),
+  JSON.stringify({ neonOn, antes: neon0, neon: neon1, depois: neon2, dB: neonDb }),
+);
+// Camadas que nunca aparecem: a aba Camadas conta e apaga de uma vez, depois de confirmar (Ctrl+Z traz de volta).
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch(['es1', 'es2'].flatMap((id) => [{ op: 'addClip', clip: { kind: 'title', id, text: 'esquecida', start: 10, duration: 1 } }, { op: 'setProperty', clipId: id, prop: 'opacity', value: 0 }]));
+  s.setSelection({ clipIds: [] });
+});
+await page.click('[data-testid=tab-layers]').catch(() => undefined);
+await page.waitForSelector('[data-testid=layers-lost]', { timeout: 5000 }).catch(() => undefined);
+const lostText = await ev(() => document.querySelector('[data-testid=layers-lost]')?.textContent ?? '');
+await page.click('[data-testid=layers-lost-clean]').catch(() => undefined);
+await shot('camadas-esquecidas');
+const lostAsk = await ev(() => window.__diretor.session.project.clips.filter((c) => /^es/.test(c.id)).length);
+await page.click('[data-testid=layers-lost-yes]').catch(() => undefined);
+const lostGone = await ev(() => ({ ids: window.__diretor.session.project.clips.map((c) => c.id), label: window.__diretor.session.past.at(-1)?.label, note: !!document.querySelector('[data-testid=layers-lost]') }));
+check(
+  'Camadas invisíveis esquecidas: a aba Camadas avisa, pergunta e apaga só elas num passo',
+  /2 camadas que nunca aparecem/.test(lostText) && lostAsk === 2 && !lostGone.ids.some((x) => /^es/.test(x)) && lostGone.ids.includes('rc-txt') && lostGone.label === 'Apagar camadas invisíveis' && !lostGone.note,
+  JSON.stringify({ lostText, lostAsk, lostGone }),
+);
+await ev(() => {
+  const s = window.__diretor.session;
+  const media = s.project.media.find((m) => /recorte vermelho/.test(m.path ?? m.name ?? ''));
+  s.dispatch([{ op: 'removeClip', clipId: 'rc-txt' }, { op: 'removeClip', clipId: 'rc1' }, { op: 'removeMedia', mediaId: media.id }]);
   s.setSelection({ clipIds: ['mk1'] });
   window.__diretor.playback.seek(1);
 });

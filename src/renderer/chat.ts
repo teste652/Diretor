@@ -6,6 +6,9 @@ import { useSyncExternalStore } from 'react';
 import type { AiEvent, AiImage, AiKind } from '../main/assistant';
 import { cleanPref, codexOptions, isCodexModelId, type ModelPref } from '../shared/aiModels';
 import { contextForDiretor, withContext } from '../core/chatShare';
+import { checkReminder } from '../core/aiChecks';
+import { aiChecks } from './aiChecks';
+import { session } from './store';
 
 export type { AiKind };
 
@@ -37,6 +40,8 @@ interface Convo {
   sessionIds?: string[];
   /** Mensagem sendo respondida agora. */
   runId?: string;
+  /** Não cobrar a conferência ao terminar: deu erro, a pessoa parou, ou já é a resposta do lembrete. */
+  quiet?: boolean;
   /**
    * Até quando o programa já viu o chat: o que a pessoa escreveu ao Claude Desktop depois disso vai junto
    * da próxima mensagem (ele não passa por aqui, e sem isso o Claude do Diretor parecia começar do zero).
@@ -203,14 +208,32 @@ function onEvent(id: string, ev: AiEvent): void {
         void start(kind, text, images, false, entryId);
         return;
       }
+      c.quiet = true;
       push(kind, { role: 'error', text: ev.message, login: ev.login, git: ev.fix === 'git', updateCodex: ev.fix === 'update_codex' });
       break;
     case 'done':
       c.runId = undefined;
       runPrefs.delete(id);
+      remindChecks(kind);
       break;
   }
   changed();
+}
+
+/**
+ * A IA terminou sem conferir o que devia: o chat pede uma vez, sozinho. Não depois de um erro, do botão parar ou do
+ * próprio lembrete (uma cobrança por pedido, para não gastar à toa).
+ */
+function remindChecks(kind: AiKind): void {
+  const c = state.convos[kind];
+  const ledger = aiChecks.of(kind);
+  const due = c.quiet ? [] : ledger.due(session.view);
+  ledger.drop();
+  if (!due.length) return;
+  const text = checkReminder(due);
+  const entryId = push(kind, { role: 'info', text: 'Conferindo o resultado quadro a quadro antes de entregar.' });
+  c.quiet = true;
+  void start(kind, text, [], true, entryId);
 }
 
 let wired = false;
@@ -261,10 +284,13 @@ export const chat = {
     const t = text.trim();
     if ((!t && !images.length) || state.convos[kind].runId) return false;
     const entryId = push(kind, { role: 'user', text: shown?.trim() || t, images: images.map((i) => i.url) });
+    state.convos[kind].quiet = false;
+    aiChecks.of(kind).begin();
     return start(kind, t, images, true, entryId);
   },
   stop(kind: AiKind): void {
     const id = state.convos[kind].runId;
+    state.convos[kind].quiet = true;
     if (id) void window.diretor?.aiStop(id);
   },
   /** Nova conversa: a antiga é apagada de verdade, também do computador (o projeto continua o mesmo). */

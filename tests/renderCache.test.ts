@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { exportAudioFrames, buildFfmpegArgs } from '../src/core/export';
 import { createProject } from '../src/core/model';
 import { type Op, applyOps } from '../src/core/operations';
-import { HEAVY_COST, heavyRanges, pieceAt, pieces, rangeKey, readyRangeAt, renderSize, costOf } from '../src/core/renderCache';
+import { HEAVY_COST, heavyRanges, nextPart, pieceAt, pieces, rangeBars, rangeKey, readyRangeAt, renderSize, costOf } from '../src/core/renderCache';
 import { base, run, videos } from './fixtures';
 
 const fullHd = () => ({ width: 1920, height: 1080 });
@@ -167,5 +167,36 @@ describe('cache de render: o som e o ffmpeg de um trecho', () => {
     expect(script).not.toContain('[aout]');
     const withSound = buildFfmpegArgs(p, '/tmp/o.mp4', '/tmp/o.filtro', { range: { start: 6, end: 8 }, audioFile: '/tmp/o.som' });
     expect(withSound.script).toMatch(/\[1:a\]apad=whole_len=96000\[aout\]/);
+  });
+});
+
+describe('cache de render: o preparo automático', () => {
+  const parts = [0, 4, 8, 12].map((start) => ({ key: `k${start}`, start, end: start + 4 }));
+
+  it('começa pela agulha, segue adiante e só depois volta para trás', () => {
+    const order: string[] = [];
+    let left = parts;
+    while (left.length) {
+      const x = nextPart(left, 9)!;
+      order.push(x.key);
+      left = left.filter((y) => y !== x);
+    }
+    expect(order).toEqual(['k8', 'k12', 'k4', 'k0']);
+    expect(nextPart([], 3)).toBeUndefined();
+  });
+
+  it('um trecho comprido fica verde pedaço por pedaço, sem sobrar laranja no fim', () => {
+    const bars = (ready: string[], now: string | null = null) => rangeBars(parts, (k) => ready.includes(k), now).map((b) => `${b.start}-${b.end} ${b.state}`);
+    expect(bars([])).toEqual(['0-16 heavy']);
+    expect(bars(['k4'], 'k12')).toEqual(['0-4 heavy', '4-8 ready', '8-16 rendering']);
+    expect(bars(['k0', 'k4', 'k8', 'k12'])).toEqual(['0-4 ready', '4-8 ready', '8-12 ready', '12-16 ready']);
+  });
+
+  it('os pedaços de um trecho pesado têm a chave e o lugar de cada arquivo', () => {
+    const p = videos([['v1', 0, 6, 0]]);
+    const [r] = heavyRanges(p, () => ({ width: 3840, height: 2160 }));
+    expect(r.parts.map((x) => [x.start, x.end])).toEqual([[0, 3], [3, 6]]);
+    expect(r.parts.map((x) => x.key)).toEqual(r.pieces);
+    expect(r.parts[0].key).toBe(rangeKey(p, 0, 3));
   });
 });

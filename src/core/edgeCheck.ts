@@ -102,22 +102,11 @@ function chamfer(inside: Uint8Array, w: number, h: number, max: number): Float32
   return d;
 }
 
-/** Confere um quadro (o vídeo, a máscara da pessoa e a letra no mesmo pedaço). */
-export function checkEdgeFrame(f: EdgeCheckInput): EdgeCheckFrame {
-  const { w, h } = f;
-  const N = w * h;
-  const inP = new Uint8Array(N);
-  const outP = new Uint8Array(N);
-  const ink = new Uint8Array(N);
-  for (let i = 0; i < N; i++) {
-    const a = f.person[i * 4 + 3];
-    inP[i] = a >= 128 ? 1 : 0;
-    outP[i] = a >= 128 ? 0 : 1;
-    ink[i] = f.ink[i * 4 + 3] >= 128 ? 1 : 0;
-  }
-  // Distância até a borda: dentro (para os pixels cobertos) e fora (para os descobertos).
-  const dIn = chamfer(inP, w, h, PERSON_TO + 2);
-  const dOut = chamfer(outP, w, h, BG_TO + 2);
+/**
+ * De que lado cada pixel parece estar pela cor (1 = pessoa, 2 = fundo, 0 = não dá para dizer), comparando com as
+ * amostras de dentro da pessoa e do fundo na vizinhança dele. `inP`, `dIn` e `dOut` dizem onde pegar as amostras.
+ */
+function sideByColor(video: ArrayLike<number>, w: number, h: number, inP: Uint8Array, dIn: Float32Array, dOut: Float32Array): (x: number, y: number) => 0 | 1 | 2 {
   // Amostras de cor por casa: pessoa e fundo.
   const cols = Math.ceil(w / CELL);
   const rows = Math.ceil(h / CELL);
@@ -128,7 +117,7 @@ export function checkEdgeFrame(f: EdgeCheckInput): EdgeCheckFrame {
     for (let x = y % 2; x < w; x += 3) {
       const i = y * w + x;
       const cell = Math.floor(y / CELL) * cols + Math.floor(x / CELL);
-      const v = f.video;
+      const v = video;
       const list = inP[i] ? (dIn[i] >= PERSON_FROM && dIn[i] <= PERSON_TO ? person[cell] : null) : dOut[i] >= BG_FROM && dOut[i] <= BG_TO ? bg[cell] : null;
       if (list && list.length < SAMPLES_PER_CELL * 3) list.push(v[i * 4], v[i * 4 + 1], v[i * 4 + 2]);
     }
@@ -158,6 +147,40 @@ export function checkEdgeFrame(f: EdgeCheckInput): EdgeCheckFrame {
     const arr = scratch.subarray(0, m).sort();
     return Math.sqrt(arr[Math.min(m - 1, Math.max(2, Math.ceil(m * 0.2) - 1))]);
   };
+  return (x, y) => {
+    const cx = Math.floor(x / CELL);
+    const cy = Math.floor(y / CELL);
+    const cell = cy * cols + cx;
+    let s = cache.get(cell);
+    if (!s) {
+      s = { p: near(person, cx, cy), b: near(bg, cx, cy) };
+      cache.set(cell, s);
+    }
+    if (s.p.length < 9 || s.b.length < 9) return 0;
+    const i = (y * w + x) * 4;
+    const dp = dist(s.p, video[i], video[i + 1], video[i + 2]);
+    const db = dist(s.b, video[i], video[i + 1], video[i + 2]);
+    return db + MARGIN < dp ? 2 : dp + MARGIN < db ? 1 : 0;
+  };
+}
+
+/** Confere um quadro (o vídeo, a máscara da pessoa e a letra no mesmo pedaço). */
+export function checkEdgeFrame(f: EdgeCheckInput): EdgeCheckFrame {
+  const { w, h } = f;
+  const N = w * h;
+  const inP = new Uint8Array(N);
+  const outP = new Uint8Array(N);
+  const ink = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    const a = f.person[i * 4 + 3];
+    inP[i] = a >= 128 ? 1 : 0;
+    outP[i] = a >= 128 ? 0 : 1;
+    ink[i] = f.ink[i * 4 + 3] >= 128 ? 1 : 0;
+  }
+  // Distância até a borda: dentro (para os pixels cobertos) e fora (para os descobertos).
+  const dIn = chamfer(inP, w, h, PERSON_TO + 2);
+  const dOut = chamfer(outP, w, h, BG_TO + 2);
+  const sideOf = sideByColor(f.video, w, h, inP, dIn, dOut);
   // 0 = nada, 1 = vão, 2 = invasão.
   const mark = new Uint8Array(N);
   let edge = 0;
@@ -169,20 +192,9 @@ export function checkEdgeFrame(f: EdgeCheckInput): EdgeCheckFrame {
       const d = covered ? dIn[i] : dOut[i];
       if (d > NEAR) continue;
       edge++;
-      const cell = Math.floor(y / CELL) * cols + Math.floor(x / CELL);
-      let s = cache.get(cell);
-      if (!s) {
-        s = { p: near(person, Math.floor(x / CELL), Math.floor(y / CELL)), b: near(bg, Math.floor(x / CELL), Math.floor(y / CELL)) };
-        cache.set(cell, s);
-      }
-      if (s.p.length < 9 || s.b.length < 9) continue;
-      const r = f.video[i * 4];
-      const g = f.video[i * 4 + 1];
-      const b = f.video[i * 4 + 2];
-      const dp = dist(s.p, r, g, b);
-      const db = dist(s.b, r, g, b);
-      if (covered && db + MARGIN < dp) mark[i] = 1;
-      else if (!covered && dp + MARGIN < db) mark[i] = 2;
+      const side = sideOf(x, y);
+      if (covered && side === 2) mark[i] = 1;
+      else if (!covered && side === 1) mark[i] = 2;
     }
   // Manchas (vizinhos de 8 lados): ficam as que têm tamanho e encostam na borda da máscara.
   const blobs: EdgeBlob[] = [];
@@ -234,6 +246,80 @@ export function checkEdgeFrame(f: EdgeCheckInput): EdgeCheckFrame {
   }
   blobs.sort((a, b) => b.px - a.px);
   return { blobs, gaps, over, edge };
+}
+
+/**
+ * Para comparar várias bordas no mesmo quadro: de que lado cada pixel com letra perto da borda de agora parece estar.
+ * A cor é medida uma vez só, em volta da borda de agora. (Medindo de novo em cada borda testada, uma empurrada para
+ * bem dentro da pessoa pegaria a própria pessoa como "fundo" e pareceria certa.)
+ */
+export function edgeTruth(f: EdgeCheckInput, reach: number): Uint8Array {
+  const { w, h } = f;
+  const N = w * h;
+  const inP = new Uint8Array(N);
+  const outP = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    inP[i] = f.person[i * 4 + 3] >= 128 ? 1 : 0;
+    outP[i] = 1 - inP[i];
+  }
+  const far = Math.max(PERSON_TO, BG_TO, reach) + 2;
+  const dIn = chamfer(inP, w, h, far);
+  const dOut = chamfer(outP, w, h, far);
+  const sideOf = sideByColor(f.video, w, h, inP, dIn, dOut);
+  const out = new Uint8Array(N);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (f.ink[i * 4 + 3] >= 128 && (inP[i] ? dIn[i] : dOut[i]) <= reach) out[i] = sideOf(x, y);
+    }
+  return out;
+}
+
+/** Quantos px de vão e de letra sobre a pessoa a borda `person` deixa, por `truth` (sem contar o serrilhado da borda). */
+export function edgeMiss(truth: Uint8Array, person: ArrayLike<number>, w: number, h: number): { gaps: number; over: number } {
+  const N = w * h;
+  const inP = new Uint8Array(N);
+  const outP = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    inP[i] = person[i * 4 + 3] >= 128 ? 1 : 0;
+    outP[i] = 1 - inP[i];
+  }
+  const dIn = chamfer(inP, w, h, 3);
+  const dOut = chamfer(outP, w, h, 3);
+  let gaps = 0;
+  let over = 0;
+  for (let i = 0; i < N; i++) {
+    if (truth[i] === 2 && inP[i] && dIn[i] > TOLERANCE) gaps++;
+    else if (truth[i] === 1 && !inP[i] && dOut[i] > TOLERANCE) over++;
+  }
+  return { gaps, over };
+}
+
+/**
+ * Um ponto em cima da mancha, o mais perto do meio dela. O meio da caixa não serve: numa mancha em volta de um canto
+ * (ou da pessoa inteira) ele cai dentro da pessoa, longe da borda.
+ */
+export function blobPoint(pix: readonly number[], w: number): { x: number; y: number } {
+  let sx = 0;
+  let sy = 0;
+  for (const i of pix) {
+    sx += i % w;
+    sy += Math.floor(i / w);
+  }
+  const mx = sx / Math.max(1, pix.length);
+  const my = sy / Math.max(1, pix.length);
+  let best = { x: mx, y: my };
+  let d = Infinity;
+  for (const i of pix) {
+    const x = i % w;
+    const y = Math.floor(i / w);
+    const e = (x - mx) ** 2 + (y - my) ** 2;
+    if (e < d) {
+      d = e;
+      best = { x, y };
+    }
+  }
+  return best;
 }
 
 /**

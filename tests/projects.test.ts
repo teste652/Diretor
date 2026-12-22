@@ -104,6 +104,16 @@ describe('salvar sozinho e a lista (processo principal)', () => {
 
   const named = (name: string, format?: { width: number; height: number }) => ({ ...createProject(name, format) });
 
+  it('salvar sozinho grava sem travar, no mesmo arquivo, e não deixa temporário', async () => {
+    const { path } = await store.autosaveProject(named('Praia'), null);
+    const again = await store.autosaveProject({ ...named('Praia'), clips: [] }, path);
+    expect(again.path).toBe(path);
+    expect(JSON.parse(readFileSync(path, 'utf8')).name).toBe('Praia');
+    const moved = await store.autosaveProject(named('Praia 2'), path);
+    expect(moved.path).not.toBe(path);
+    expect(readdirSync(projectsDir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  });
+
   it('projeto novo nasce em Documentos/Diretor/Projetos e aparece na lista', () => {
     const p = named('Projeto 1', { width: 1080, height: 1920 });
     const { path } = store.saveProjectFile(p, null);

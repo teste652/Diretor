@@ -9,6 +9,7 @@ import { dropOrphanTransitions, normalizeTransition, type Transition } from './t
 import { canHavePerson, type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, isPersonMatte, matteSources, normalizeMask, normalizeMatte, personEdgeToFinalPx } from './mask';
 import { type ColorKey, normalizeColorKey } from './colorKey';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
+import { type NeonStyle, normalizeNeon } from './neon';
 import { normalizeSpeed } from './speed';
 import { normalizeTextFx, type TextFx } from './textFx';
 import { type ClipVideoFx, type EffectSpec, effectName, normalizeClipVideoFx, normalizeEffect } from './effects';
@@ -150,6 +151,8 @@ export interface TextStyle {
   lineHeight?: number;
   /** Brilho (neon) em volta das letras, nesta cor; vazio ou sem = sem brilho. */
   glow?: string;
+  /** Neon: a letra vira um tubo de luz que ilumina o vídeo em volta (src/core/neon.ts). Sem = desligado. */
+  neon?: NeonStyle;
 }
 
 /**
@@ -285,6 +288,12 @@ export interface VideoClip extends MediaClipBase, Layer3DFields {
    * dos títulos e legendas). Sem o campo, o vídeo fica atrás dos gráficos, como sempre.
    */
   front?: boolean;
+  /**
+   * Recorte automático da pessoa (IA): as camadas "Atrás da pessoa" deste vídeo usam o contorno que a IA achou em cada
+   * quadro. As máscaras de pessoa, se houver, retocam: a base cerca (fora dela, nada é pessoa) e as outras somam ou
+   * tiram. O recorte em si fica no cache (src/core/cutout.ts).
+   */
+  cutout?: boolean;
   /**
    * Linha na faixa Vídeo (vídeo por cima de vídeo): sem o campo, a linha de baixo (a principal, a do ripple); cada
    * linha acima é desenhada POR CIMA das de baixo. Um vídeo numa linha de cima não empurra nada ao aparar ou mudar a
@@ -892,6 +901,8 @@ function normalizeStyle(raw: unknown, base: TextStyle): TextStyle {
   if (has('letterSpacing')) out.letterSpacing = Math.min(200, Math.max(-50, num(s.letterSpacing, 0)));
   if (has('lineHeight')) out.lineHeight = Math.min(3, Math.max(0.6, num(s.lineHeight, 1.2)));
   if (has('glow')) out.glow = str(s.glow, '');
+  const neon = normalizeNeon(s.neon);
+  if (neon) out.neon = neon;
   return out;
 }
 
@@ -1162,6 +1173,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(tr ? { transitionOut: tr } : {}),
       ...(c.freeze === true ? { freeze: true } : {}),
       ...(c.front === true ? { front: true } : {}),
+      ...(kind === 'video' && c.cutout === true ? { cutout: true } : {}),
       ...(isVideoRow(c.row) && c.row > 0 ? { row: c.row } : {}),
       ...(c.detachedAudio === true && c.freeze !== true ? { detachedAudio: true } : {}),
       ...l3d,

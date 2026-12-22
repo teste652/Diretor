@@ -3,6 +3,10 @@
 .layers { display: flex; flex-direction: column; gap: 10px; }
 .layers-hint { margin: 0; }
 .layers-search { width: 100%; }
+/* Camadas que nunca aparecem: o aviso e o Limpar. */
+.layers-lost { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.layers-lost-text { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.layers-lost .btn { flex: none; }
 
 .layer-group { display: flex; flex-direction: column; gap: 2px; }
 .layer-group-head {

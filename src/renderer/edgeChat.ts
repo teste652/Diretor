@@ -5,7 +5,7 @@
 import { EDGE_LOW, EDGE_SOFT_MAX, lowSpans } from '../core/edgeFollow';
 import { type ClipMask, maskItems } from '../core/mask';
 import { findClip, type Project } from '../core/model';
-import { type EdgeCheckJob, edgeChecks, frameBad, frameWarn, offsetOps, startEdgeCheck, TRY_OFFSETS } from './edgeCheckJob';
+import { type EdgeCheckJob, edgeChecks, frameBad, frameWarn, offsetOps, startEdgeCheck, startEdgeFix, TRY_OFFSETS } from './edgeCheckJob';
 import { type EdgeJob, edgeTracking } from './edgeTracking';
 import { session } from './store';
 
@@ -85,6 +85,12 @@ export async function checkBehindPersonForChat(
   if (typeof params.checkId === 'string') {
     job = edgeChecks.get(params.checkId);
     if (!job) return { error: 'not_found', message: `Conferência ${params.checkId} não encontrada: chame de novo com layerId.` };
+    // Corrigir a pior mancha: testa as forças do pincel em cima da conferência que já está pronta.
+    if (params.fixWorst === true && job.state === 'done' && !job.fix) {
+      const r = startEdgeFix(job.project, job);
+      if (!('abort' in r)) return { error: 'invalid_param', message: r.error };
+      job = r;
+    }
   } else {
     if (typeof params.layerId !== 'string') return { error: 'invalid_param', message: 'Passe layerId (a camada com "Atrás da pessoa") ou checkId.' };
     // Como no render_draft: a proposta (a aberta, sem proposalId) com as etapas que ainda esperam; step = só até ela.
@@ -102,6 +108,23 @@ export async function checkBehindPersonForChat(
   if (!(await settle(job)) || job.state === 'running')
     return { state: 'pending', checkId: job.id, progress: Math.round((job.done / Math.max(1, job.total)) * 100), retryAfterSeconds: 10, message: 'Ainda conferindo; chame de novo com este checkId.' };
   if (job.state !== 'done') return { error: 'check_failed', checkId: job.id, message: job.error ?? 'A conferência foi cancelada.' };
+  if (job.fix) {
+    const { plan, before, tries, best } = job.fix;
+    const s = plan.spot;
+    return {
+      state: 'done',
+      checkId: job.id,
+      layerId: job.layerId,
+      videoId: job.videoId,
+      spot: { kind: s.kind, t: r2(s.t), from: r2(s.from), to: r2(s.to), frames: s.frames },
+      before,
+      tries,
+      ...(best ? { best: { push: best.push, px: best.px }, applyBest: best.ops } : {}),
+      hint: best
+        ? `O traço do pincel com push ${best.push} deixa a mancha em ${best.px} px (era ${before}). Proponha as ops de applyBest e confira de novo.`
+        : 'Nenhuma força do pincel melhora esta mancha: corrija a forma ali (setMaskShape, track_mask_edge) ou use o recorte automático.',
+    };
+  }
   const bad = job.frames.filter(frameBad);
   const warn = job.frames.filter(frameWarn);
   // Cada quadro com problema: "tempo:vão px/invasão px[:salto px]" e a maior mancha em % do quadro do projeto.

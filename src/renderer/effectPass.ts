@@ -140,6 +140,7 @@ function simpleEffect(o: OffscreenCanvasRenderingContext2D, src: OffscreenCanvas
   else if (fr.type === 'retro') f.push(`saturate(${P.sat})`, `contrast(${P.contrast})`, `blur(${P.soft * ref}px)`);
   else if (fr.type === 'hacker') f.push(`grayscale(${P.mono})`, `brightness(${1 - P.darken * 0.5})`, `contrast(1.2)`);
   else if (fr.type === 'film') f.push(`grayscale(${P.bw})`, `sepia(${P.sepia})`, `contrast(${P.contrast})`, `blur(${P.soft * ref}px)`);
+  else if (fr.type === 'light') f.push(`brightness(${1 - P.dark * 0.7})`, `saturate(${P.sat})`, `contrast(${P.contrast})`);
   o.save();
   o.globalCompositeOperation = 'copy';
   o.filter = f.join(' ') || 'none';

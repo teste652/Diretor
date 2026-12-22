@@ -5,17 +5,19 @@
 // prévia marcar os pixels e para a IA ler (com uma folha dos piores quadros).
 
 import { useSyncExternalStore } from 'react';
-import { checkEdgeFrame, type EdgeIssueKind, edgeShift, jumpFrames } from '../core/edgeCheck';
+import { blobPoint, checkEdgeFrame, type EdgeIssueKind, edgeMiss, edgeShift, edgeTruth, jumpFrames } from '../core/edgeCheck';
 import { type ClipMatte, hasPerson, isPersonMatte } from '../core/mask';
 import { type Clip, type ImageClip, newId, type Project, type VideoClip, type VisualClip, findClip } from '../core/model';
 import { drawFlat, isActiveAt, matteAt, matteImage, renderFrame } from '../core/render';
 import { evalClipProp } from '../core/properties';
-import type { Op } from '../core/operations';
+import { applyOps, type Op } from '../core/operations';
 import { toSource } from '../core/speed';
 import { colorize } from './colorPass';
 import { effect } from './effectPass';
 import { ExportVideos } from './exportVideos';
 import { fontsReady } from './fonts';
+import { cutouts } from './cutouts';
+import { FIX_PUSHES, type FixPlan, fixHelps, pickPush, planFix, type Spot, spots } from '../core/edgeFix';
 import { imageGetter, imagePool } from './images';
 import { scene3d } from './scene3dPass';
 import { transition } from './transitionPass';
@@ -70,6 +72,8 @@ export interface EdgeCheckBlobOut {
   w: number;
   h: number;
   px: number;
+  /** Um ponto em cima da mancha (px do projeto). */
+  at: { x: number; y: number };
 }
 
 export interface EdgeCheckFrameOut {
@@ -108,8 +112,20 @@ export interface EdgeCheckJob {
   /** O vídeo da pessoa (onde fica o Contorno geral) e o Contorno geral de quando a conferência começou. */
   offsetNow?: number;
   seconds?: number;
+  /** Corrigir a pior mancha: a mancha, os traços testados (px = vão + letra sobre a pessoa no trecho dela) e o melhor. */
+  fix?: EdgeFix;
+  /** O projeto conferido. */
+  project: Project;
   finished: Promise<void>;
   abort: AbortController;
+}
+
+export interface EdgeFix {
+  plan: FixPlan;
+  before?: number;
+  tries?: { push: number; px: number }[];
+  /** O traço que deixa menos mancha; null: nenhum melhora de verdade. */
+  best?: { push: number; px: number; ops: Op[] } | null;
 }
 
 /** Um quadro "ruim": mancha de vão ou invasão que conta, ou um salto. */
@@ -119,6 +135,8 @@ export const frameWarn = (f: EdgeCheckFrameOut): boolean => !frameBad(f) && f.ga
 
 const jobs: EdgeCheckJob[] = [];
 let version = 0;
+/** As marcas (ciano/vermelho) da conferência escondidas na prévia, para ver a imagem limpa. Conferência nova mostra de novo. */
+let marksHidden = false;
 const listeners = new Set<() => void>();
 const emit = () => {
   version++;
@@ -131,6 +149,12 @@ export const edgeChecks = {
     return () => listeners.delete(fn);
   },
   version: () => version,
+  marksHidden: () => marksHidden,
+  setMarksHidden(on: boolean): void {
+    if (marksHidden === on) return;
+    marksHidden = on;
+    emit();
+  },
   get: (id: string) => jobs.find((j) => j.id === id),
   /** A última conferência da camada. */
   forLayer: (layerId: string) => [...jobs].reverse().find((j) => j.layerId === layerId),
@@ -171,7 +195,7 @@ export function checkRange(p: Project, layer: Clip, from?: number, to?: number):
   return { start: a, end: b, video: v as VideoClip };
 }
 
-export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number; to?: number; tryOffsets?: number[]; onDone?: (job: EdgeCheckJob) => void } = {}): EdgeCheckJob | { error: string } {
+export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number; to?: number; tryOffsets?: number[]; fix?: FixPlan; onDone?: (job: EdgeCheckJob) => void } = {}): EdgeCheckJob | { error: string } {
   const layer = findClip(p, layerId);
   if (!layer) return { error: `Camada ${layerId} não encontrada.` };
   const r = checkRange(p, layer, opt.from, opt.to);
@@ -191,12 +215,15 @@ export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number
     done: 0,
     total: times.length,
     frames: [],
+    project: p,
+    ...(opt.fix ? { fix: { plan: opt.fix } } : {}),
     finished: Promise.resolve(),
     abort: new AbortController(),
   };
   const tries = opt.tryOffsets?.length ? [...new Set(opt.tryOffsets.map((v) => Math.round(Math.min(120, Math.max(-120, v)) * 100) / 100))].slice(0, 16) : undefined;
   if (tries) job.offsetNow = Math.round(evalClipProp(r.video, 'personEdgeOffset', r.start) * 100) / 100;
-  job.finished = run(job, p, times, tries).then(
+  const variants: Variant[] = opt.fix ? opt.fix.tries.map((x) => ({ key: x.push, p: applyOps(p, x.ops).project })) : (tries ?? []).map((offset) => ({ key: offset, p: withEdgeOffset(p, offset) }));
+  job.finished = run(job, p, times, variants).then(
     () => {
       job.state = 'done';
       emit();
@@ -209,6 +236,7 @@ export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number
     },
   );
   jobs.push(job);
+  marksHidden = false;
   while (jobs.length > 6) jobs.shift();
   emit();
   return job;
@@ -216,7 +244,25 @@ export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number
 
 const yieldToUi = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-async function run(job: EdgeCheckJob, p: Project, times: number[], tries?: number[]): Promise<void> {
+/** Um jeito de deixar a borda a testar no mesmo passe: o projeto com ele e o número dele (Contorno geral ou força). */
+interface Variant {
+  key: number;
+  p: Project;
+}
+
+/**
+ * Corrigir a pior mancha da conferência `done`: monta os traços do pincel na mancha que mais aparece (pulando as de
+ * `skip`) e testa as forças só nos quadros dela. O resultado fica em `fix` (quem chamou aplica `fix.best.ops`).
+ */
+export function startEdgeFix(p: Project, done: EdgeCheckJob, opt: { skip?: (s: Spot) => boolean; onDone?: (job: EdgeCheckJob) => void } = {}): EdgeCheckJob | { error: string } {
+  const spot = spots(done.frames).find((s) => !opt.skip?.(s));
+  if (!spot) return { error: 'Não sobrou mancha para corrigir.' };
+  const plan = planFix(p, done.videoId, spot, newId('borda'));
+  if ('error' in plan) return plan;
+  return startEdgeCheck(p, done.layerId, { from: plan.from, to: plan.to, fix: plan, onDone: opt.onDone });
+}
+
+async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: Variant[]): Promise<void> {
   const signal = job.abort.signal;
   const t0 = performance.now();
   const { width: W, height: H } = p.settings;
@@ -232,6 +278,9 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], tries?: numbe
     const badImages = await imagePool.ready(p, signal);
     signal.throwIfAborted();
     if (badImages.length) throw new Error(`Não consegui abrir estas imagens:\n${badImages.join('\n')}`);
+    const badCuts = await cutouts.ready(p, signal);
+    signal.throwIfAborted();
+    if (badCuts.length) throw new Error(`Não consegui recortar a pessoa:\n${badCuts.join('\n')}`);
     await fontsReady();
     const images = imageGetter(p);
     const opts = { getVideoFrame: (c: VideoClip) => videos.frame(c) ?? pool.frame(c), getImage: images as (c: ImageClip) => never, colorize, transition, scene3d, effect };
@@ -286,8 +335,9 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], tries?: numbe
     };
     let prevPerson: Uint8ClampedArray | null = null;
     const shifts: (number | null)[] = [];
+    let fixBefore = 0;
     // Ajustar contorno sozinho: o mesmo quadro (o vídeo lido uma vez só) com cada Contorno geral.
-    const variants = (tries ?? []).map((offset) => ({ p: withEdgeOffset(p, offset), out: { offset, gaps: 0, over: 0, bad: 0 } as OffsetTry }));
+    const variants = variantsIn.map((v) => ({ p: v.p, out: { offset: v.key, gaps: 0, over: 0, bad: 0 } as OffsetTry }));
     for (let i = 0; i < times.length; i++) {
       signal.throwIfAborted();
       const t = times[i];
@@ -300,6 +350,7 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], tries?: numbe
         job.done = i + 1;
         continue;
       }
+      await cutouts.open(p, t);
       if (v.kind === 'video') {
         const protect = new Set([v.id]);
         await videos.prepare(v as VideoClip, p, toSource(v as VideoClip, t), protect);
@@ -314,12 +365,17 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], tries?: numbe
       });
       const ink = grab(() => drawFlat(ctx, p, bare, t, opts, 1));
       const res = checkEdgeFrame({ w: crop.w, h: crop.h, video, person, ink });
+      const truth = job.fix ? edgeTruth({ w: crop.w, h: crop.h, video, person, ink }, Math.max(...FIX_PUSHES) + 4) : null;
+      if (truth) {
+        const now = edgeMiss(truth, person, crop.w, crop.h);
+        fixBefore += now.gaps + now.over;
+      }
       for (const vr of variants) {
         const alt = grab(() => {
           const mi = matteImage(vr.p, layer, t, opts, 1);
           if (mi) ctx.drawImage(mi.image, 0, 0, W, H);
         });
-        const r2 = checkEdgeFrame({ w: crop.w, h: crop.h, video, person: alt, ink });
+        const r2 = truth ? edgeMiss(truth, alt, crop.w, crop.h) : checkEdgeFrame({ w: crop.w, h: crop.h, video, person: alt, ink });
         vr.out.gaps += r2.gaps;
         vr.out.over += r2.over;
         if (r2.gaps + r2.over >= 6) vr.out.bad++;
@@ -333,7 +389,10 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], tries?: numbe
         over: res.over,
         shift: shift === null ? null : Math.round(shift * 100) / 100,
         jump: false,
-        blobs: res.blobs.map((b) => ({ kind: b.kind, x: b.x + crop.x, y: b.y + crop.y, w: b.w, h: b.h, px: b.px })),
+        blobs: res.blobs.map((b) => {
+          const q = blobPoint(b.pix, crop.w);
+          return { kind: b.kind, x: b.x + crop.x, y: b.y + crop.y, w: b.w, h: b.h, px: b.px, at: { x: q.x + crop.x, y: q.y + crop.y } };
+        }),
         ...(res.edge === 0 ? { noEdge: true } : {}),
       };
       if (res.blobs.length) out.pix = { vao: res.blobs.filter((b) => b.kind === 'vao').flatMap((b) => b.pix), invasao: res.blobs.filter((b) => b.kind === 'invasao').flatMap((b) => b.pix) };
@@ -345,11 +404,17 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], tries?: numbe
       }
     }
     jumpFrames(shifts).forEach((j, i) => (job.frames[i].jump = j));
-    if (variants.length) {
+    if (job.fix) {
+      const before = fixBefore;
+      const tried = variants.map((v) => ({ push: v.out.offset, px: v.out.gaps + v.out.over }));
+      const i = pickPush(before, tried);
+      job.fix = { ...job.fix, before, tries: tried, best: tried[i] && fixHelps(before, tried[i].px) ? { ...tried[i], ops: job.fix.plan.tries[i].ops } : null };
+    } else if (variants.length) {
       job.tries = variants.map((v) => v.out);
       job.best = bestOffset(job.tries) ?? undefined;
     }
 
+    if (job.fix) return;
     // 3) A folha dos piores quadros (o vídeo final no pedaço, com as marcas), para a IA e para a pessoa.
     const worst = job.frames
       .map((f, i) => ({ f, i, w: f.gaps + f.over + (f.jump ? 50 : 0) }))
@@ -360,6 +425,7 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], tries?: numbe
     if (worst.length) {
       job.sheetTimes = worst.map((x) => x.f.t);
       job.png = await sheet(p, worst.map((x) => x.f), crop, async (t) => {
+        await cutouts.open(p, t);
         const v = matteAt(p, layer, t)?.source;
         if (v?.kind === 'video') await videos.prepare(v as VideoClip, p, toSource(v as VideoClip, t), new Set([v.id]));
         ctx.setTransform(1, 0, 0, 1, 0, 0);

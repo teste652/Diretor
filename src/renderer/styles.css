@@ -88,6 +88,10 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .row.wrap { flex-wrap: wrap; row-gap: 5px; }
 /* Contorno do texto: cor, Com/Sem e a espessura; a espessura (2,9) cabe inteira no que sobra. */
 .row.stroke-row .input { padding: 0 4px; min-width: 40px; }
+/* Cores prontas do neon: bolinhas acesas (um clique liga). */
+.row.neon-row { flex-wrap: wrap; gap: 7px; }
+.neon-dot { width: 20px; height: 20px; flex: none; padding: 0; border-radius: 50%; border: 2px solid var(--neon); background: radial-gradient(circle, #fff 12%, var(--neon) 78%); box-shadow: 0 0 6px color-mix(in srgb, var(--neon) 70%, transparent); cursor: pointer; }
+.neon-dot.on { outline: 2px solid var(--text); outline-offset: 2px; }
 .section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .section h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
 .prop-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 6px; align-items: center; margin: 6px 0; }
@@ -220,7 +224,11 @@ canvas.brushing { cursor: not-allowed; }
 .edge-strip rect.none { fill: #4a4f57; }
 .edge-strip rect.now { fill: none; stroke: #fff; stroke-width: 1.5; }
 .edge-check-overlay { position: absolute; pointer-events: none; image-rendering: pixelated; z-index: 2; }
-.edge-check-flag { position: absolute; left: 8px; top: 8px; z-index: 2; pointer-events: none; padding: 3px 8px; border-radius: 6px; font-size: 12px; background: rgba(10, 12, 18, 0.82); color: #fff; border: 1px solid rgba(255, 255, 255, 0.15); }
+.edge-check-flag { position: absolute; left: 8px; top: 8px; z-index: 4; display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-radius: 6px; font-size: 12px; background: rgba(10, 12, 18, 0.82); color: #fff; border: 1px solid rgba(255, 255, 255, 0.15); }
+.edge-check-flag button { pointer-events: auto; font: inherit; font-size: 11px; color: #fff; background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 4px; padding: 1px 6px; cursor: pointer; }
+.edge-check-flag button:hover { background: rgba(255, 255, 255, 0.22); }
+.edge-check-flag.hidden { cursor: pointer; opacity: 0.75; font-size: 11px; }
+.edge-check-flag.hidden:hover { opacity: 1; }
 .edge-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
 .edge-list .edge-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; padding: 4px 6px; border-radius: 6px; background: var(--panel-2); }
 .edge-list .edge-row.focus { outline: 1.5px solid #ffb347; }
@@ -619,6 +627,14 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .chip-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .mini-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; flex: none; }
 .mini-field select { height: 26px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px; padding: 0 4px; }
+/* A frase que diz se a prévia está lisa e, se não, por quê */
+.preview-status { min-width: 0; flex: 0 1 auto; height: 26px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--panel-2); color: var(--muted); font: inherit; font-size: 12px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.preview-status:not(:disabled) { cursor: pointer; }
+.preview-status:not(:disabled):hover { color: var(--text); }
+.preview-status.good { color: var(--ok); }
+.preview-status.work { color: #ffb36e; }
+.preview-status.warn { color: var(--warn); }
+.preview-status.bad { color: var(--danger); }
 .fps-meter { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 54px; flex: none; }
 .fps-meter i { width: 8px; height: 8px; border-radius: 50%; background: var(--panel-3); flex: none; }
 .fps-meter.good { color: var(--ok); }
