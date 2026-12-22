@@ -34,8 +34,9 @@ import {
   contourPlaces,
   placeAtArc,
   placeNear,
+  finalPxPerPlanePx,
 } from '../core/mask';
-import { type EdgeEdit, edgeEditWeight, edgeFalloff } from '../core/maskEdges';
+import { type EdgeEdit, edgeEditInPlane, edgeEditWeight, edgeFalloff } from '../core/maskEdges';
 import { EDGE_LOW } from '../core/edgeFollow';
 import { edgeTracking, useEdgeTracking } from './edgeTracking';
 import type { PlaneMap } from '../core/maskView';
@@ -299,6 +300,8 @@ export function MaskOverlay(props: Props) {
     const hi = Math.max(...un);
     const size = brush.size;
     const r1 = (v: number) => Math.round(v * 1000) / 1000;
+    // O traço guarda px do vídeo final (como o painel mostra): o comprimento do contorno vem em px do plano.
+    const kf = finalPxPerPlanePx(c, time);
     const when =
       brush.when === 'all'
         ? {}
@@ -310,11 +313,12 @@ export function MaskOverlay(props: Props) {
     return {
       id: LIVE_ID,
       at: r1(placeAtArc(cp, (lo + hi) / 2)),
-      span: r1((hi - lo) / 2),
+      span: r1(((hi - lo) / 2) * kf),
       blend: r1(Math.max(1, size)),
       push: brush.mode === 'hide' ? brush.strength : brush.mode === 'show' ? -brush.strength : 0,
       soft: brush.mode === 'soft' ? brush.strength : 0,
       ...when,
+      px: 'final',
     };
   };
   const brushSample = (e: React.PointerEvent): boolean => {
@@ -323,7 +327,8 @@ export function MaskOverlay(props: Props) {
     if (!at || !g || !brush) return false;
     const cp = contourPlaces(g, pw, ph);
     const q = placeNear(cp, at.u, at.v);
-    if (!q || q.dist > brush.size * 1.5 + 4) return false;
+    // Tamanho do pincel em px do vídeo final; a distância vem em px do plano.
+    if (!q || q.dist * finalPxPerPlanePx(c, time) > brush.size * 1.5 + 4) return false;
     const L = cp.cum[cp.cum.length - 1];
     if (!stroke.current) stroke.current = { arcs: [], L };
     stroke.current.arcs.push(q.arc);
@@ -358,7 +363,7 @@ export function MaskOverlay(props: Props) {
       if (was) showToast('O traço ficou longe da borda: passe o pincel em cima da linha tracejada da máscara.', true);
       return;
     }
-    const { id: _id, ...edit } = ed;
+    const { id: _id, px: _px, ...edit } = ed;
     const label = edit.push > 0 ? 'Pincel da borda: esconder mais' : edit.push < 0 ? 'Pincel da borda: mostrar mais' : 'Pincel da borda: suavizar';
     run([{ op: 'setEdgeEdit', clipId: c.id, index, edit }], label);
   };
@@ -576,7 +581,7 @@ export function MaskOverlay(props: Props) {
             ) : null,
           )}
         {editing && !drawing && sel >= 0 && selItem?.shape === 'path' && (selItem.edits?.length ?? 0) > 0 && g && (
-          <EditMarks g={g} edits={selItem.edits!} localT={localT} focus={focusEdit} pw={pw} ph={ph} toScreen={toScreen} />
+          <EditMarks g={g} edits={selItem.edits!.map((e) => edgeEditInPlane(e, finalPxPerPlanePx(c, time)))} localT={localT} focus={focusEdit} pw={pw} ph={ph} toScreen={toScreen} />
         )}
         {brush && (
           <rect
@@ -593,7 +598,7 @@ export function MaskOverlay(props: Props) {
           />
         )}
         {brush && cursor && (
-          <circle className={`mask-brush-cursor ${brush.mode}`} cx={cursor.x} cy={cursor.y} r={Math.max(3, brush.size * screenPerPlane)} pointerEvents="none" data-testid="mask-brush-cursor" />
+          <circle className={`mask-brush-cursor ${brush.mode}`} cx={cursor.x} cy={cursor.y} r={Math.max(3, (brush.size / finalPxPerPlanePx(c, time)) * screenPerPlane)} pointerEvents="none" data-testid="mask-brush-cursor" />
         )}
         {drawing && (
           <g className="mask-drawn">

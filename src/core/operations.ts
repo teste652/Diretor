@@ -177,6 +177,7 @@ import {
   densifyFlags,
   densifyPts,
   sidesBetween,
+  finalPxPerPlanePx,
 } from './mask';
 import { edgeTrackStore, followEdgeOps } from './edgeFollow';
 import { edgePlaceAt } from './render';
@@ -188,6 +189,7 @@ import {
   EDGE_PUSH_MAX,
   EDGE_SOFT_MAX,
   EDGE_SPAN_MAX,
+  edgeEditToFinal,
   readEdgeEdit,
   remapAtInsert,
   remapAtRemove,
@@ -2145,9 +2147,9 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         else if ((e[k] as number) < a - EPS || (e[k] as number) > b + EPS) push('out_of_range', `edit.${k} (${what}) vai de ${a} a ${b}.`);
       };
       num('at', 0, n, 'lugar no contorno: o ponto mais a fração do lado');
-      num('push', -EDGE_PUSH_MAX, EDGE_PUSH_MAX, 'px; + cresce a máscara, − encolhe');
-      num('soft', 0, EDGE_SOFT_MAX, 'px de borda suave só ali');
-      num('span', 0, EDGE_SPAN_MAX, 'px de meia largura ao longo do contorno');
+      num('push', -EDGE_PUSH_MAX, EDGE_PUSH_MAX, 'px do vídeo final; + cresce a máscara, − encolhe');
+      num('soft', 0, EDGE_SOFT_MAX, 'px do vídeo final de borda suave só ali');
+      num('span', 0, EDGE_SPAN_MAX, 'px do vídeo final de meia largura ao longo do contorno');
       num('blend', EDGE_BLEND_MIN, EDGE_BLEND_MAX, 'px em que a força cai');
       num('fade', 0, 10, 's de entrada e saída');
       const from = e.from ?? cur?.from;
@@ -2774,6 +2776,9 @@ function edgeXYTime(c: Clip, e: Record<string, unknown>): number {
   return c.start;
 }
 
+/** O meio do trecho de um ajuste da borda (s do clipe); 0 no do clipe todo. */
+const edgeEditMid = (e: EdgeEdit): number => (e.from !== undefined && e.to !== undefined ? (e.from + e.to) / 2 : 0);
+
 /** As primitivas do pincel da borda: a máscara com o ajuste posto, mudado ou tirado. */
 function edgeEditOps(p: Project, o: Extract<Op, { op: 'setEdgeEdit' } | { op: 'removeEdgeEdit' }>): Op[] {
   const c = findClip(p, o.clipId)!;
@@ -2795,8 +2800,10 @@ function edgeEditOps(p: Project, o: Extract<Op, { op: 'setEdgeEdit' } | { op: 'r
   delete raw.y;
   delete raw.time;
   const at = edits.findIndex((e) => e.id === raw.id);
-  const base: Partial<EdgeEdit> = at >= 0 ? { ...edits[at] } : {};
-  const merged: Record<string, unknown> = { ...base, ...raw };
+  // Os números que chegam são px do vídeo final. Um traço antigo (px do plano) passa para px do vídeo final antes de
+  // juntar, sem mudar o que aparece (com o Tamanho do meio do trecho dele).
+  const base: Partial<EdgeEdit> = at >= 0 ? edgeEditToFinal(edits[at], finalPxPerPlanePx(c, c.start + edgeEditMid(edits[at]))) : {};
+  const merged: Record<string, unknown> = { ...base, ...raw, px: 'final' };
   // null nos dois: vale no clipe todo.
   if (raw.from === null || raw.to === null) {
     delete merged.from;
