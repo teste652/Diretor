@@ -623,6 +623,14 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .chip-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .mini-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; flex: none; }
 .mini-field select { height: 26px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px; padding: 0 4px; }
+/* A frase que diz se a prévia está lisa e, se não, por quê */
+.preview-status { min-width: 0; flex: 0 1 auto; height: 26px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--panel-2); color: var(--muted); font: inherit; font-size: 12px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.preview-status:not(:disabled) { cursor: pointer; }
+.preview-status:not(:disabled):hover { color: var(--text); }
+.preview-status.good { color: var(--ok); }
+.preview-status.work { color: #ffb36e; }
+.preview-status.warn { color: var(--warn); }
+.preview-status.bad { color: var(--danger); }
 .fps-meter { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 54px; flex: none; }
 .fps-meter i { width: 8px; height: 8px; border-radius: 50%; background: var(--panel-3); flex: none; }
 .fps-meter.good { color: var(--ok); }

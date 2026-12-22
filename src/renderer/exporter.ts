@@ -73,6 +73,11 @@ export interface CacheTarget {
   range: { start: number; end: number };
   /** O arquivo que a prévia abre para cada vídeo (o proxy, quando pronto). */
   resolve: (m: MediaItem) => string;
+  /**
+   * Chamado antes de cada quadro: uma promessa segura o preparo até ela resolver (a pessoa deu play ou voltou a
+   * editar; os quadros são desenhados nesta mesma janela). null: segue.
+   */
+  hold?: () => Promise<void> | null;
 }
 
 export async function cancelExport(): Promise<void> {
@@ -273,6 +278,7 @@ async function renderAndEncode(
   const timed3d: typeof scene3d = (...a) => timer.time('scene3d', () => scene3d(...a));
   try {
     for (let f = 0; f < total; f++) {
+      for (let wait = cache?.hold?.(); wait && !signal.cancelled; wait = cache?.hold?.()) await wait;
       if (signal.cancelled) return await stop('Cancelado.');
       const t = from + f / fps;
       timer.frame(t);

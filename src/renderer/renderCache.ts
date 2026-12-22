@@ -2,23 +2,55 @@
 // os já renderizados (verde), o trecho sendo renderizado e onde a prévia tocando
 // tropeçou. Renderizar usa a mesma exportação (mesmo compositor, mesmo som), só
 // do trecho, em tamanho de prévia e a partir dos proxies; o arquivo vai para a
-// pasta dos proxies (teto de 10 GB junto com eles). O vídeo exportado nunca usa o cache.
+// pasta dos proxies (teto de espaço junto com eles). O vídeo exportado nunca usa o cache.
+//
+// O preparo é automático: com a pessoa parada, um pedaço pesado de cada vez, do mais perto da agulha para a frente. Os
+// quadros são desenhados nesta janela, então ele espera (sem perder o que fez) quando alguém dá play ou mexe.
 import { useSyncExternalStore } from 'react';
 import type { MediaItem, Project } from '../core/model';
 import { proxySize } from '../core/proxy';
-import { type DecodeSize, type HeavyRange, heavyRanges, pieceAt, pieces, RENDER_BITRATE, readyRangeAt, renderSize } from '../core/renderCache';
+import {
+  type BarState,
+  type DecodeSize,
+  type HeavyRange,
+  heavyRanges,
+  nextPart,
+  pieceAt,
+  pieces,
+  type PiecePart,
+  rangeBars,
+  RENDER_BITRATE,
+  readyRangeAt,
+  renderSize,
+} from '../core/renderCache';
+import { activity } from './activity';
 import { cancelExport, exporterBusy, exportProject } from './exporter';
 import { proxies } from './proxies';
+import { playback, session } from './store';
 import { showToast } from './ui';
 
-export type RangeState = 'heavy' | 'rendering' | 'ready';
+export type RangeState = BarState;
 
 export interface CacheRange extends HeavyRange {
   state: RangeState;
-  /** Andamento da renderização (0 a 1), em `rendering`. */
+  /** Andamento do que falta neste trecho (0 a 1), em `rendering`. */
   progress?: number;
   /** O arquivo, em `ready`. */
   path?: string;
+}
+
+/** Como anda o preparo do projeto (para a frase embaixo da prévia). */
+export interface Preparing {
+  /** Pedaços pesados do projeto, os já prontos e os que esperam (a cópia leve do vídeo ainda está sendo feita). */
+  total: number;
+  done: number;
+  waitingProxy: number;
+  /** Os que falharam três vezes ou que a pessoa cancelou. */
+  given: number;
+  /** Um pedaço está sendo feito agora (parado enquanto a pessoa mexe: `held`). */
+  running: boolean;
+  held: boolean;
+  progress: number;
 }
 
 /** Chave → arquivo dos trechos que existem no disco. */
@@ -27,8 +59,25 @@ const files = new Map<string, string>();
 const asked = new Set<string>();
 /** Pedaços (chaves) em que a prévia tocando não acompanhou, nesta sessão. */
 const slow = new Set<string>();
-const failedAuto = new Set<string>();
-let job: { key: string; progress: number; signal: { cancelled: boolean }; done: Promise<void> } | null = null;
+/** Pedaços que falharam: quantas vezes e quando tentar de novo. */
+const failed = new Map<string, { times: number; at: number }>();
+const MAX_TRIES = 3;
+const RETRY_MS = 30_000;
+/** Pedaços que a pessoa cancelou clicando no andamento: só voltam se ela pedir. */
+const skipped = new Set<string>();
+/** Pedaços que a pessoa pediu primeiro (clicando no trecho). */
+let first: string[] = [];
+let job: { key: string; part: PiecePart; progress: number; held: boolean; signal: { cancelled: boolean }; done: Promise<void> } | null = null;
+
+const AUTO_KEY = 'diretor.prepararSozinho';
+let auto = readAuto();
+function readAuto(): boolean {
+  try {
+    return localStorage.getItem(AUTO_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
 
 let version = 0;
 const listeners = new Set<() => void>();
@@ -47,19 +96,24 @@ export const decodeSize: DecodeSize = (m: MediaItem) => {
   return { width: m.width, height: m.height };
 };
 
+/** O tamanho que a prévia vai decodificar quando as cópias leves que estão na fila ficarem prontas. */
+const futureSize: DecodeSize = (m) => {
+  const st = proxies.status(m.path);
+  return proxies.enabled() && (st?.state === 'queued' || st?.state === 'working') ? proxySize(m.width, m.height) : decodeSize(m);
+};
+
 let slowVersion = 0;
 let memo: { p: Project; pv: number; v: number; list: HeavyRange[] } | null = null;
-let allMemo: { p: Project; pv: number; list: HeavyRange[] } | null = null;
+let futureMemo: { p: Project; pv: number; v: number; keys: Set<string> } | null = null;
+let rangesMemo: { p: Project; v: number; list: CacheRange[] } | null = null;
 
-/** Pedaços de até quatro segundos, inclusive os leves: a fila automática cobre o vídeo inteiro. */
-function allOf(p: Project): HeavyRange[] {
+/** Os pedaços que continuam pesados com as cópias leves prontas: só esses valem o preparo antes delas. */
+function heavyLater(p: Project): Set<string> {
   const pv = proxies.version();
-  if (allMemo?.p === p && allMemo.pv === pv) return allMemo.list;
-  const list = pieces(p, decodeSize).map((pc) => ({
-    start: pc.start, end: pc.end, cost: pc.cost, reasons: pc.reasons, key: pc.key, pieces: [pc.key],
-  }));
-  allMemo = { p, pv, list };
-  return list;
+  if (futureMemo?.p === p && futureMemo.pv === pv && futureMemo.v === slowVersion) return futureMemo.keys;
+  const keys = new Set(heavyRanges(p, futureSize, slow).flatMap((r) => r.pieces));
+  futureMemo = { p, pv, v: slowVersion, keys };
+  return keys;
 }
 
 function heavyOf(p: Project): HeavyRange[] {
@@ -100,17 +154,22 @@ export const renderCache = {
   },
   version: () => version,
 
-  /** Os trechos pesados do projeto, cada um com a situação dele. */
+  /**
+   * Os trechos pesados do projeto, cada pedaço pronto por si (é um arquivo) e o que falta de cada trecho numa barra só.
+   */
   ranges(p: Project): CacheRange[] {
+    if (rangesMemo?.p === p && rangesMemo.v === version) return rangesMemo.list;
     const heavy = heavyOf(p);
-    const heavyKeys = new Set(heavy.map((r) => r.key));
-    const list = [...heavy, ...allOf(p).filter((r) => !heavyKeys.has(r.key) && (files.has(r.key) || job?.key === r.key))];
-    ask(allOf(p).map((r) => r.key));
-    return list.map((r) => {
-      if (job?.key === r.key) return { ...r, state: 'rendering', progress: job.progress };
-      const path = files.get(r.key);
-      return path ? { ...r, state: 'ready', path } : { ...r, state: 'heavy' };
-    });
+    ask(heavy.flatMap((r) => r.pieces));
+    const list = heavy.flatMap((r) =>
+      rangeBars(r.parts, (k) => files.has(k), job?.key ?? null).map((b): CacheRange => {
+        const base = { start: b.start, end: b.end, cost: r.cost, reasons: r.reasons, key: b.parts[0].key, pieces: b.parts.map((x) => x.key), parts: b.parts, state: b.state };
+        if (b.state === 'ready') return { ...base, path: files.get(b.parts[0].key) };
+        return b.state === 'rendering' ? { ...base, progress: (job?.progress ?? 0) / b.parts.length } : base;
+      }),
+    );
+    rangesMemo = { p, v: version, list };
+    return list;
   },
 
   /** Trecho renderizado que contém `t`: a prévia tocando mostra o arquivo dele. */
@@ -124,6 +183,12 @@ export const renderCache = {
   /** Próximo trecho renderizado que começa em até `within` segundos (para deixar o arquivo pronto antes). */
   nextReady(p: Project, t: number, within: number): CacheRange | undefined {
     return renderCache.ranges(p).find((r) => r.state === 'ready' && r.start > t && r.start - t <= within);
+  },
+
+  /** Por que o instante `t` pesa (null: não pesa, ou já está pronto). */
+  heavyAt(p: Project, t: number): string[] | null {
+    const r = renderCache.ranges(p).find((x) => x.state !== 'ready' && t >= x.start && t < x.end);
+    return r ? r.reasons : null;
   },
 
   /** A prévia tocando não acompanhou no instante `t`: o pedaço vira trecho pesado. */
@@ -144,78 +209,168 @@ export const renderCache = {
 
   rendering: () => job?.key ?? null,
 
-  /** Prepara a timeline aos poucos enquanto a edição está parada, começando perto da agulha. */
-  autoNext(p: Project, time: number): void {
-    // Deixa as cópias leves dos vídeos terminarem primeiro: o cache usa essas
-    // cópias e não deve competir com elas por CPU e disco.
-    if (job || exporterBusy() || proxies.summary(p).working > 0) return;
-    const list = allOf(p);
-    ask(list.map((r) => r.key));
-    const readyHeavy = heavyOf(p).filter((r) => files.has(r.key));
-    const missing = list.filter((r) => !files.has(r.key) && !failedAuto.has(r.key) && !readyHeavy.some((h) => h.start <= r.start && h.end >= r.end));
-    if (!missing.length) return;
-    missing.sort((a, b) => Math.abs(a.start - time) - Math.abs(b.start - time));
-    const key = missing[0].key;
-    void renderCache.render(p, key, true).then((ok) => { if (!ok) failedAuto.add(key); });
-  },
-
-  /** Renderiza um trecho pesado. Devolve true se ficou pronto. */
-  async render(p: Project, key: string, quiet = false): Promise<boolean> {
-    const r = [...heavyOf(p), ...allOf(p)].find((x) => x.key === key);
-    if (!r) return false;
-    if (job) {
-      if (!quiet) showToast('Já há um trecho sendo renderizado.');
-      return false;
-    }
-    if (exporterBusy()) {
-      if (!quiet) showToast('Espere a exportação terminar para renderizar o trecho.');
-      return false;
-    }
-    const signal = { cancelled: false };
-    const size = renderSize(p.settings.width, p.settings.height);
-    let resolveDone!: () => void;
-    const done = new Promise<void>((res) => (resolveDone = res));
-    job = { key, progress: 0, signal, done };
-    emit();
+  /** O app prepara os trechos pesados sozinho? */
+  auto: () => auto,
+  setAuto(v: boolean): void {
+    if (v === auto) return;
+    auto = v;
     try {
-      const res = await exportProject(p, {
-        signal,
-        output: { ...size, fps: p.settings.fps, videoBitrate: RENDER_BITRATE, audioBitrate: 160_000, quickSync: true, volume: 'original' },
-        cache: { key, range: { start: r.start, end: r.end }, resolve: (m) => proxies.readyPath(m) },
-        onProgress: (pr) => {
-          if (!job || pr.phase !== 'frames') return;
-          const v = pr.total ? pr.frame / pr.total : 0;
-          if (Math.floor(v * 100) !== Math.floor(job.progress * 100)) {
-            job.progress = v;
-            emit();
-          }
-        },
-      });
-      if (res.ok && res.outPath) {
-        files.set(key, res.outPath);
-        asked.add(key);
-        return true;
-      }
-      if (!quiet && !res.cancelled && !signal.cancelled) showToast(`Não consegui renderizar o trecho: ${res.error ?? 'erro desconhecido'}`, true);
-      return false;
-    } finally {
-      job = null;
-      resolveDone();
-      emit();
+      localStorage.setItem(AUTO_KEY, v ? 'on' : 'off');
+    } catch {
+      /* sem armazenamento: vale só nesta sessão */
     }
+    if (!v) void renderCache.cancel();
+    emit();
   },
 
-  /** Para a renderização em andamento (o arquivo pela metade some). */
+  /** Como anda o preparo do projeto. */
+  preparing(p: Project): Preparing {
+    const parts = heavyOf(p).flatMap((r) => r.parts);
+    const later = heavyLater(p);
+    const missing = parts.filter((x) => !files.has(x.key));
+    return {
+      total: parts.length,
+      done: parts.length - missing.length,
+      waitingProxy: missing.filter((x) => !later.has(x.key)).length,
+      given: missing.filter((x) => skipped.has(x.key) || (failed.get(x.key)?.times ?? 0) >= MAX_TRIES).length,
+      running: !!job,
+      held: !!job?.held,
+      progress: job?.progress ?? 0,
+    };
+  },
+
+  /**
+   * Prepara os trechos pesados sozinho, um pedaço de cada vez, começando pela agulha. Chamado de tempos em tempos: só
+   * começa com a pessoa parada. Um pedaço que só pesa enquanto a cópia leve do vídeo não fica pronta espera por ela.
+   */
+  autoNext(p: Project, time: number): void {
+    if (job || exporterBusy() || !activity.idle()) return;
+    const now = Date.now();
+    const parts = heavyOf(p).flatMap((r) => r.parts);
+    ask(parts.map((x) => x.key));
+    const missing = parts.filter((x) => !files.has(x.key));
+    first = first.filter((k) => missing.some((x) => x.key === k));
+    const wanted = missing.find((x) => x.key === first[0]);
+    if (!wanted && !auto) return;
+    const later = heavyLater(p);
+    const next =
+      wanted ??
+      nextPart(
+        missing.filter((x) => {
+          const f = failed.get(x.key);
+          return later.has(x.key) && !skipped.has(x.key) && !(f && (f.times >= MAX_TRIES || now < f.at));
+        }),
+        time,
+      );
+    if (next) void renderPart(p, next);
+  },
+
+  /** A pessoa pediu este trecho (a chave de uma barra): os pedaços dele passam na frente. */
+  request(p: Project, key: string): void {
+    const r = renderCache.ranges(p).find((x) => x.key === key);
+    if (!r || r.state === 'ready') return;
+    for (const k of r.pieces) {
+      skipped.delete(k);
+      failed.delete(k);
+    }
+    first = [...r.pieces, ...first.filter((k) => !r.pieces.includes(k))];
+    emit();
+    if (exporterBusy() === 'export') showToast('O trecho vai ser preparado quando a exportação terminar.');
+  },
+
+  /** A pessoa cancelou o trecho que está sendo feito: ele não recomeça sozinho. */
+  async skip(p: Project): Promise<void> {
+    const key = job?.key;
+    if (!key) return;
+    const r = renderCache.ranges(p).find((x) => x.pieces.includes(key));
+    for (const k of r?.pieces ?? [key]) skipped.add(k);
+    first = first.filter((k) => !skipped.has(k));
+    await renderCache.cancel();
+  },
+
+  /** O projeto mudou: o pedaço que está sendo feito só continua se ainda é o mesmo. */
+  dropStale(p: Project): void {
+    if (job && !heavyOf(p).some((r) => r.pieces.includes(job!.key))) void renderCache.cancel();
+  },
+
+  /** Para a renderização em andamento (o arquivo pela metade some). Ela recomeça sozinha depois. */
   async cancel(): Promise<void> {
     const j = job;
     if (!j) return;
-    // Respeita o cancelamento do usuário: a fila não deve reiniciar o mesmo trecho.
-    failedAuto.add(j.key);
     j.signal.cancelled = true;
     await cancelExport();
     await j.done;
   },
 };
+
+/** Enquanto a pessoa mexe ou a prévia toca, o preparo espera (olha de novo daqui a pouco). */
+function hold(): Promise<void> | null {
+  const held = !activity.idle();
+  if (job && job.held !== held) {
+    job.held = held;
+    emit();
+  }
+  return held ? new Promise((r) => setTimeout(r, 150)) : null;
+}
+
+/** Renderiza um pedaço. Devolve true se ficou pronto. */
+async function renderPart(p: Project, part: PiecePart): Promise<boolean> {
+  const { key } = part;
+  const signal = { cancelled: false };
+  const size = renderSize(p.settings.width, p.settings.height);
+  let resolveDone!: () => void;
+  const done = new Promise<void>((res) => (resolveDone = res));
+  job = { key, part, progress: 0, held: false, signal, done };
+  emit();
+  try {
+    const res = await exportProject(p, {
+      signal,
+      output: { ...size, fps: p.settings.fps, videoBitrate: RENDER_BITRATE, audioBitrate: 160_000, quickSync: true, volume: 'original' },
+      cache: { key, range: { start: part.start, end: part.end }, resolve: (m) => proxies.readyPath(m), hold },
+      onProgress: (pr) => {
+        if (!job || pr.phase !== 'frames') return;
+        const v = pr.total ? pr.frame / pr.total : 0;
+        if (Math.floor(v * 100) !== Math.floor(job.progress * 100)) {
+          job.progress = v;
+          emit();
+        }
+      },
+    });
+    if (res.ok && res.outPath) {
+      files.set(key, res.outPath);
+      asked.add(key);
+      failed.delete(key);
+      return true;
+    }
+    if (!res.cancelled && !signal.cancelled) {
+      const times = (failed.get(key)?.times ?? 0) + 1;
+      failed.set(key, { times, at: Date.now() + RETRY_MS });
+      const asking = first.includes(key);
+      first = first.filter((k) => k !== key);
+      if (asking || times === MAX_TRIES) showToast(`Não consegui preparar o trecho: ${res.error ?? 'erro desconhecido'}`, true);
+    }
+    return false;
+  } finally {
+    job = null;
+    resolveDone();
+    emit();
+  }
+}
+
+/** Liga o preparo automático. Devolve como desligar. */
+export function initRenderCache(): () => void {
+  let seen = session.view;
+  const off = session.subscribe(() => {
+    if (session.view === seen) return;
+    seen = session.view;
+    renderCache.dropStale(seen);
+  });
+  const timer = window.setInterval(() => renderCache.autoNext(session.view, playback.get().time), 500);
+  return () => {
+    off();
+    window.clearInterval(timer);
+  };
+}
 
 export function useRenderCache(): typeof renderCache {
   useSyncExternalStore(renderCache.subscribe, renderCache.version);

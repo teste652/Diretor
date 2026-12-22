@@ -24,7 +24,9 @@ import { imageGetter, imagePool, previewImageGetter } from './images';
 import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
 import { proxies, useProxies } from './proxies';
-import { type CacheRange, renderCache } from './renderCache';
+import { type CacheRange, renderCache, useRenderCache } from './renderCache';
+import { previewStatus } from '../core/previewStatus';
+import { useExportQueue } from './exportQueue';
 import { fmtTime, frameAt, maskBrush, maskEdit, nearestFrameTime, parseClock, playback, session, setCompare, shownProject, useCompare, useMaskBrush, useMaskDraw, useMaskEdit, useMaskIndex, usePeek, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { isTextEntry } from './timelineLogic';
@@ -126,27 +128,51 @@ export const previewState: {
   usesGl: () => !!glCompositor(),
 };
 
-/** O vídeo de um trecho renderizado (um elemento só; trocar de trecho troca o arquivo). */
+/**
+ * O vídeo dos trechos renderizados: dois elementos que se revezam. Enquanto um toca, o outro já abre o trecho seguinte
+ * no primeiro quadro; com um só, trocar de trecho abria o arquivo na hora e a imagem congelava em cada emenda.
+ */
+type CacheSlot = { el: HTMLVideoElement; path: string };
 const cachePlayer = {
-  el: null as HTMLVideoElement | null,
-  path: '',
-  open(path: string): HTMLVideoElement {
-    if (!this.el) {
-      this.el = document.createElement('video');
+  slots: [] as CacheSlot[],
+  current: null as CacheSlot | null,
+  load(path: string): CacheSlot {
+    const have = this.slots.find((x) => x.path === path);
+    if (have) return have;
+    let slot = this.slots.find((x) => x !== this.current);
+    if (!slot) {
+      const el = document.createElement('video');
       // O arquivo do cache usa media://. Sem CORS, desenhá-lo contamina o canvas
       // e impede salvar/comparar um quadro da prévia durante o play.
-      this.el.crossOrigin = 'anonymous';
-      this.el.preload = 'auto';
-      this.el.playsInline = true;
+      el.crossOrigin = 'anonymous';
+      el.preload = 'auto';
+      el.playsInline = true;
+      slot = { el, path: '' };
+      this.slots.push(slot);
     }
-    if (this.path !== path) {
-      this.path = path;
-      this.el.src = mediaUrl(path);
-    }
-    return this.el;
+    slot.el.pause();
+    slot.path = path;
+    slot.el.src = mediaUrl(path);
+    return slot;
+  },
+  /** O trecho que toca agora (o anterior para). */
+  open(path: string): HTMLVideoElement {
+    const slot = this.load(path);
+    if (this.current && this.current !== slot) this.current.el.pause();
+    this.current = slot;
+    return slot.el;
+  },
+  /** Abre o trecho seguinte, parado no começo, sem mexer no que está tocando. */
+  prepare(path: string): void {
+    const slot = this.load(path);
+    if (slot === this.current && !slot.el.paused) return;
+    if (slot.el.paused && !slot.el.seeking && slot.el.currentTime > 0.05) slot.el.currentTime = 0;
   },
   pause(): void {
-    if (this.el && !this.el.paused) this.el.pause();
+    for (const { el } of this.slots) {
+      if (!el.paused) el.pause();
+      el.playbackRate = 1;
+    }
   },
 };
 
@@ -174,6 +200,10 @@ export function compareCompositors(k = 0.5): { gl: string; cpu: string; gpu: str
   renderFrame(b.getContext('2d')!, p, t, opts);
   return { gl: a.toDataURL('image/png'), cpu: b.toDataURL('image/png'), gpu: g.renderer };
 }
+
+const NOT_LIVE = { waiting: false, fromCache: false };
+/** Tocando sem desenhar nada por este tanto (ms): a imagem está congelada, esperando um vídeo. */
+const STUCK_MS = 300;
 
 /** Quem quer saber que a prévia desenhou um quadro novo (a tela Cor redesenha o Antes e o Depois). */
 const drawnListeners = new Set<() => void>();
@@ -221,6 +251,8 @@ export function Preview() {
   const onAudioPage = usePage() === 'audio';
   /** Quadros por segundo da prévia tocando (null: parada ou medindo ainda). */
   const [liveFps, setLiveFps] = useState<number | null>(null);
+  /** Tocando: a imagem espera um vídeo abrir, ou vem de um trecho pronto (para a frase embaixo da prévia). */
+  const [live, setLive] = useState(NOT_LIVE);
   const [level, setLevel] = useState<AutoLevel>(autoLevel);
   // O projeto que a prévia mostra: a view ou, no "Antes", o projeto gravado.
   const view = shownProject();
@@ -447,6 +479,7 @@ export function Preview() {
     let stopped = false;
     meter.reset(performance.now());
     let lastMeasure = performance.now();
+    let lastDrawn = lastMeasure;
     let measuringHidden = false;
     // O som pelo motor de áudio (o mesmo da exportação) quando todo o som do projeto já foi preparado. Mais rápido, o
     // som vem dos próprios vídeos (o Chromium acelera sem mudar o tom); ao contrário, a prévia fica muda.
@@ -582,8 +615,12 @@ export function Preview() {
             anchor = { wall: now, t };
           }
         }
-        // Perto do fim do trecho, os vídeos de depois já esperam no quadro certo.
-        if (cr.end - t < 1) prepareAt(p, cr.end);
+        // Perto do fim do trecho, o que vem depois já espera no quadro certo: o arquivo do trecho seguinte ou os vídeos.
+        if (cr.end - t < 1.5) {
+          const after = renderCache.readyAt(p, cr.end + 1e-4);
+          if (after?.path) cachePlayer.prepare(after.path);
+          else prepareAt(p, cr.end);
+        }
       } else {
         if (cached.current) {
           // Saiu do trecho renderizado: volta a compor ao vivo, dos vídeos já posicionados.
@@ -598,10 +635,7 @@ export function Preview() {
         }
         // O próximo trecho renderizado: o arquivo já aberto no começo, para entrar sem esperar.
         const nx = renderCache.nextReady(p, t, 1.5);
-        if (nx?.path) {
-          const el = cachePlayer.open(nx.path);
-          if (el.paused && !el.seeking && el.currentTime > 0.05) el.currentTime = 0;
-        }
+        if (nx?.path) cachePlayer.prepare(nx.path);
       }
       const last = Math.max(0, projectDuration(p) - 1 / p.settings.fps);
       if (t >= last) {
@@ -616,11 +650,10 @@ export function Preview() {
       }
       playback.set({ time: t });
       const cache = cached.current;
-      if (cache) {
-        if (cache.el.readyState >= 2 && !cache.el.seeking) draw();
-      } else {
-        sync(p, t, false);
-        if (framesReady(p, t)) draw();
+      if (!cache) sync(p, t, false);
+      if (cache ? cache.el.readyState >= 2 && !cache.el.seeking : framesReady(p, t)) {
+        draw();
+        lastDrawn = now;
       }
       // Prévia escondida (tela Áudio, ou Motion 3D tocando): nada é desenhado, então não há o que medir; ao voltar, a
       // medida recomeça (senão contava como prévia travando: o Automático baixava a qualidade e a régua ficava laranja).
@@ -645,6 +678,8 @@ export function Preview() {
         const target = p.settings.fps;
         const shown = drawn === null ? null : Math.min(drawn, target) * (1 - droppedRatio(master));
         setLiveFps(shown);
+        const waiting = now - lastDrawn > STUCK_MS;
+        setLive((l) => (l.waiting === waiting && l.fromCache === !!cache ? l : { waiting, fromCache: !!cache }));
         // Acelerada ou ao contrário, a prévia não serve de medida: a qualidade automática e o laranja da régua só
         // valem tocando em 1×.
         if (rate === 1 && proxies.quality() === 'auto') {
@@ -680,10 +715,10 @@ export function Preview() {
         el.playbackRate = 1;
       }
       cachePlayer.pause();
-      if (cachePlayer.el) cachePlayer.el.playbackRate = 1;
       cached.current = null;
       session.setPlayhead(playback.get().time);
       setLiveFps(null);
+      setLive(NOT_LIVE);
     };
   }, [pb.playing, pb.rate, draw]);
 
@@ -1167,6 +1202,7 @@ export function Preview() {
               testId="frame-no"
             />
           </span>
+          <PreviewStatusLine playing={pb.playing} liveFps={liveFps} live={live} />
         </div>
         {/* Os botões de tocar ficam no meio, como num player: início, −10 s, tocar/pausar, +10 s, fim. */}
         <PlayerButtons
@@ -1263,6 +1299,50 @@ function SaveFrameButton({ disabled }: { disabled: boolean }) {
 
 const QUALITY_TEXT: Record<PreviewQuality, string> = { auto: 'Auto', full: 'Máxima', half: 'Média', quarter: 'Leve' };
 
+/** A frase que diz como a prévia está e, se trava, por quê. O clique liga e desliga o preparo automático. */
+function PreviewStatusLine({ playing, liveFps, live }: { playing: boolean; liveFps: number | null; live: typeof NOT_LIVE }) {
+  const rc = useRenderCache();
+  const queue = useExportQueue();
+  const p = shownProject();
+  const time = playback.get().time;
+  const sum = proxies.summary(p);
+  const running = queue.running();
+  const st = previewStatus({
+    playing,
+    shown: liveFps,
+    target: p.settings.fps,
+    waiting: live.waiting,
+    fromCache: live.fromCache,
+    heavy: playing ? rc.heavyAt(p, time) : null,
+    proxies: proxies.enabled() ? sum.working : 0,
+    proxyProgress: sum.progress ?? 0,
+    proxyHere:
+      playing &&
+      proxies.enabled() &&
+      videosToShow(p, time).some(({ clip }) => {
+        const m = p.media.find((x) => x.id === clip.mediaId);
+        const s = m && proxies.status(m.path)?.state;
+        return s === 'queued' || s === 'working';
+      }),
+    exporting: running ? running.frame / Math.max(1, running.total) : null,
+    prep: rc.preparing(p),
+    auto: rc.auto(),
+  });
+  // Tocando, a frase não troca a cada meio segundo: um aviso fica pelo menos dois segundos na tela.
+  const kept = useRef({ at: 0, st });
+  const now = performance.now();
+  const alert = (t: string) => t === 'bad' || t === 'warn';
+  if (!playing || alert(st.tone) || !alert(kept.current.st.tone) || now - kept.current.at > 2000) kept.current = { at: now, st };
+  const show = kept.current.st;
+  if (!show.text) return null;
+  const toggles = !playing && (show.tone === 'work' || show.text === 'Preparo desligado');
+  return (
+    <button type="button" className={`preview-status ${show.tone}`} title={show.hint} data-testid="preview-status" disabled={!toggles} onClick={() => rc.setAuto(!rc.auto())}>
+      {show.text}
+    </button>
+  );
+}
+
 /** Proxy, qualidade da prévia e medidor de quadros por segundo, na barra de baixo da prévia. */
 function PreviewTools({ playing, liveFps, level, quality }: { playing: boolean; liveFps: number | null; level: AutoLevel; quality: PreviewQuality }) {
   const p = shownProject();
@@ -1295,7 +1375,7 @@ function PreviewTools({ playing, liveFps, level, quality }: { playing: boolean; 
       )}
       <label
         className="mini-field"
-        title={`Qualidade da prévia enquanto toca. Leve: menos pixels e cópias leves das imagens grandes, para tocar mais liso. Média: o meio-termo. Máxima: tudo inteiro. Auto: começa em Média e passa para Leve se travar. Parada, a prévia mostra sempre a qualidade máxima, e o vídeo exportado não muda. Se ainda travar, use Renderizar no trecho laranja da linha do tempo. Projeto: ${W}×${H}, ${fpsText} fps.`}
+        title={`Qualidade da prévia enquanto toca. Leve: menos pixels e cópias leves das imagens grandes, para tocar mais liso. Média: o meio-termo. Máxima: tudo inteiro. Auto: começa em Média e passa para Leve se travar. Parada, a prévia mostra sempre a qualidade máxima, e o vídeo exportado não muda. Os trechos pesados (laranja na linha do tempo) são preparados sozinhos. Projeto: ${W}×${H}, ${fpsText} fps.`}
       >
         <span>Prévia</span>
         <select value={quality} onChange={(e) => proxies.setQuality(e.target.value as PreviewQuality)} data-testid="preview-quality">

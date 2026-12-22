@@ -6,6 +6,7 @@
 import { app, shell, type IpcMain } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseProject, type Project } from '../core/model';
 import { PROJECT_EXT, type ProjectCard, type ProjectMeta, copyName, fileMatchesName, freeFileName, projectMeta, sortCards } from '../core/projectList';
@@ -93,6 +94,30 @@ export function writeAtomic(file: string, text: string): void {
 export function writeProjectFile(file: string, project: unknown): void {
   mkdirSync(dirname(file), { recursive: true });
   writeAtomic(file, JSON.stringify(project, null, 2));
+}
+
+/**
+ * O mesmo que writeAtomic, sem segurar o processo principal: é ele que entrega o mouse à janela, e uma gravação demorada
+ * (OneDrive, antivírus) congelava o Diretor inteiro por um instante a cada salvar sozinho.
+ */
+export async function writeAtomicAsync(file: string, text: string): Promise<void> {
+  const tmp = `${file}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`;
+  try {
+    await writeFile(tmp, text, 'utf8');
+    for (let i = 0; ; i++) {
+      try {
+        await rename(tmp, file);
+        return;
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (i >= 4 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw e;
+        await new Promise((r) => setTimeout(r, 40 * (i + 1)));
+      }
+    }
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw e;
+  }
 }
 
 const newEntryId = () => `p${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
@@ -243,6 +268,17 @@ export function saveProjectFile(project: Project, path?: string | null): { path:
   return { path: file };
 }
 
+/** O salvar sozinho: o projeto que já tem arquivo e não mudou de nome é gravado sem travar a janela. */
+export async function autosaveProject(project: Project, path?: string | null): Promise<{ path: string }> {
+  if (!path || (isManaged(path) && !fileMatchesName(basename(path), project.name || 'Sem título'))) return saveProjectFile(project, path);
+  await mkdir(dirname(path), { recursive: true });
+  await writeAtomicAsync(path, JSON.stringify(project, null, 2));
+  const r = loadRegistry();
+  upsert(r, path, projectMeta(project));
+  saveRegistry(r);
+  return { path };
+}
+
 /** Projeto aberto (ou salvo como cópia) de qualquer pasta: entra na lista. */
 export function registerProject(path: string, json: unknown): void {
   const r = loadRegistry();
@@ -349,9 +385,9 @@ export function registerProjects(ipc: IpcMain): void {
       return { dir: projectsDir(), items: [], error: errorOf(e) };
     }
   });
-  ipc.handle('projects:save', (_e, { project, path }: { project: Project; path?: string | null }) => {
+  ipc.handle('projects:save', async (_e, { project, path }: { project: Project; path?: string | null }) => {
     try {
-      return saveProjectFile(project, path);
+      return await autosaveProject(project, path);
     } catch (e) {
       return { error: `Não consegui salvar o projeto: ${errorOf(e)}` };
     }

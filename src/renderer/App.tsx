@@ -34,7 +34,8 @@ import { PAGES, pages, usePage } from './pages';
 import { compareCompositors, Preview, previewPool, previewSettled, previewState, shuttle, togglePlay } from './Preview';
 import { isPreviewFullscreen } from './FullscreenPreview';
 import { frameZoomKey } from './frameZoom';
-import { renderCache } from './renderCache';
+import { initRenderCache, renderCache } from './renderCache';
+import { watchActivity } from './activity';
 import { maskCropping } from '../core/render';
 import { marks, playback, session, setCompare, useSeamSelection, useSession } from './store';
 import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtCursor, Timeline } from './Timeline';
@@ -154,19 +155,9 @@ export function App() {
   useEffect(() => initDownloads(), []);
   // Prévia leve: pede os proxies dos vídeos do projeto (e de cada vídeo que entrar).
   useEffect(() => initProxies(), []);
-  useEffect(() => {
-    let lastProject = session.view;
-    let lastEdit = Date.now();
-    const timer = window.setInterval(() => {
-      const project = session.view;
-      if (project !== lastProject) {
-        lastProject = project;
-        lastEdit = Date.now();
-      }
-      if (!playback.get().playing && Date.now() - lastEdit >= 2000) renderCache.autoNext(project, playback.get().time);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+  // Trechos pesados: preparados sozinhos, com a pessoa parada (o play e a edição fazem o preparo esperar).
+  useEffect(() => watchActivity(), []);
+  useEffect(() => initRenderCache(), []);
   useEffect(() => initWaves(), []);
   // Ctrl+(+) e Ctrl+(−) também dão zoom na linha do tempo, como + e − sozinhos. O processo principal
   // intercepta essas teclas (senão o menu padrão do Electron daria zoom na página inteira) e avisa aqui;
