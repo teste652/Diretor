@@ -25,13 +25,16 @@ export interface SpotBlob {
   w: number;
   h: number;
   px: number;
+  /** Um ponto em cima da mancha (px do projeto). */
+  at: { x: number; y: number };
 }
 
 /** Uma mancha seguida no tempo. */
 export interface Spot {
   kind: EdgeIssueKind;
-  /** O quadro em que ela é maior, e a caixa dela nele (px do projeto). */
+  /** O quadro em que ela é maior, um ponto em cima dela e a caixa dela nele (px do projeto). */
   t: number;
+  at: { x: number; y: number };
   box: { x: number; y: number; w: number; h: number };
   /** O primeiro e o último quadro dela (s da linha do tempo), em quantos quadros aparece e a soma dos px. */
   from: number;
@@ -50,7 +53,7 @@ export function spots(frames: readonly { t: number; blobs: readonly SpotBlob[] }
     for (const b of [...f.blobs].sort((x, y) => y.px - x.px)) {
       const o = open.find((x) => i - x.last <= HOLE && (x.last === i || !used.has(x)) && touches(x.blob, b));
       if (!o) {
-        const spot: Spot = { kind: b.kind, t: f.t, box: { x: b.x, y: b.y, w: b.w, h: b.h }, from: f.t, to: f.t, frames: 1, px: b.px };
+        const spot: Spot = { kind: b.kind, t: f.t, at: b.at, box: { x: b.x, y: b.y, w: b.w, h: b.h }, from: f.t, to: f.t, frames: 1, px: b.px };
         const n = { last: i, blob: b, spot, peak: b.px };
         used.add(n);
         open.push(n);
@@ -67,6 +70,7 @@ export function spots(frames: readonly { t: number; blobs: readonly SpotBlob[] }
       if (b.px > o.peak) {
         o.peak = b.px;
         o.spot.t = f.t;
+        o.spot.at = b.at;
         o.spot.box = { x: b.x, y: b.y, w: b.w, h: b.h };
       }
     }
@@ -89,10 +93,8 @@ export interface FixPlan {
 export function planFix(p: Project, videoId: string, spot: Spot, editId: string): FixPlan | { error: string } {
   const v = findClip(p, videoId) as Clip | undefined;
   if (!v || !hasPerson(v)) return { error: 'O vídeo da pessoa não está mais no projeto.' };
-  const cx = spot.box.x + spot.box.w / 2;
-  const cy = spot.box.y + spot.box.h / 2;
-  const x = (cx / p.settings.width) * 100;
-  const y = (cy / p.settings.height) * 100;
+  const x = ((spot.at.x + 0.5) / p.settings.width) * 100;
+  const y = ((spot.at.y + 0.5) / p.settings.height) * 100;
   let near: { index: number; at: number; dist: number } | null = null;
   let why = '';
   maskItems((v as { mask?: ClipMask }).mask).forEach((it, index) => {

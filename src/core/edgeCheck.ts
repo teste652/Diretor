@@ -296,6 +296,33 @@ export function edgeMiss(truth: Uint8Array, person: ArrayLike<number>, w: number
 }
 
 /**
+ * Um ponto em cima da mancha, o mais perto do meio dela. O meio da caixa não serve: numa mancha em volta de um canto
+ * (ou da pessoa inteira) ele cai dentro da pessoa, longe da borda.
+ */
+export function blobPoint(pix: readonly number[], w: number): { x: number; y: number } {
+  let sx = 0;
+  let sy = 0;
+  for (const i of pix) {
+    sx += i % w;
+    sy += Math.floor(i / w);
+  }
+  const mx = sx / Math.max(1, pix.length);
+  const my = sy / Math.max(1, pix.length);
+  let best = { x: mx, y: my };
+  let d = Infinity;
+  for (const i of pix) {
+    const x = i % w;
+    const y = Math.floor(i / w);
+    const e = (x - mx) ** 2 + (y - my) ** 2;
+    if (e < d) {
+      d = e;
+      best = { x, y };
+    }
+  }
+  return best;
+}
+
+/**
  * Quanto a borda da máscara andou (px, em média) de um quadro para o outro, só onde há letra: os pixels que mudaram de
  * lado divididos pelo tamanho da borda ali. null: a letra não encosta na borda.
  */

@@ -5,7 +5,7 @@
 // prévia marcar os pixels e para a IA ler (com uma folha dos piores quadros).
 
 import { useSyncExternalStore } from 'react';
-import { checkEdgeFrame, type EdgeIssueKind, edgeMiss, edgeShift, edgeTruth, jumpFrames } from '../core/edgeCheck';
+import { blobPoint, checkEdgeFrame, type EdgeIssueKind, edgeMiss, edgeShift, edgeTruth, jumpFrames } from '../core/edgeCheck';
 import { type ClipMatte, hasPerson, isPersonMatte } from '../core/mask';
 import { type Clip, type ImageClip, newId, type Project, type VideoClip, type VisualClip, findClip } from '../core/model';
 import { drawFlat, isActiveAt, matteAt, matteImage, renderFrame } from '../core/render';
@@ -72,6 +72,8 @@ export interface EdgeCheckBlobOut {
   w: number;
   h: number;
   px: number;
+  /** Um ponto em cima da mancha (px do projeto). */
+  at: { x: number; y: number };
 }
 
 export interface EdgeCheckFrameOut {
@@ -387,7 +389,10 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
         over: res.over,
         shift: shift === null ? null : Math.round(shift * 100) / 100,
         jump: false,
-        blobs: res.blobs.map((b) => ({ kind: b.kind, x: b.x + crop.x, y: b.y + crop.y, w: b.w, h: b.h, px: b.px })),
+        blobs: res.blobs.map((b) => {
+          const q = blobPoint(b.pix, crop.w);
+          return { kind: b.kind, x: b.x + crop.x, y: b.y + crop.y, w: b.w, h: b.h, px: b.px, at: { x: q.x + crop.x, y: q.y + crop.y } };
+        }),
         ...(res.edge === 0 ? { noEdge: true } : {}),
       };
       if (res.blobs.length) out.pix = { vao: res.blobs.filter((b) => b.kind === 'vao').flatMap((b) => b.pix), invasao: res.blobs.filter((b) => b.kind === 'invasao').flatMap((b) => b.pix) };

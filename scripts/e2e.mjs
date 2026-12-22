@@ -6709,7 +6709,7 @@ const fixDone = await untilMs(() => ev(() => !!document.querySelector('[data-tes
 const fixPx1 = await fixPx();
 const worstFixed = await ev(() => {
   const s = window.__diretor.session;
-  return { text: document.querySelector('[data-testid=edge-check-tuned]')?.textContent ?? '', edits: s.view.clips.find((x) => x.id === 'bd1').mask.edits, label: s.past.at(-1)?.label };
+  return { toast: document.querySelector('.toast')?.textContent ?? '', text: document.querySelector('[data-testid=edge-check-tuned]')?.textContent ?? '', edits: s.view.clips.find((x) => x.id === 'bd1').mask.edits, label: s.past.at(-1)?.label };
 });
 await shot('borda-1c-corrigir-a-pior-mancha');
 check(
@@ -6717,7 +6717,7 @@ check(
   fixDone && worstFixed.edits?.length === 1 && worstFixed.edits[0].push <= -3 && worstFixed.edits[0].push >= -8 && worstFixed.label === 'Corrigir a pior mancha' && /Traço posto/.test(worstFixed.text) && fixPx1 < fixPx0 * 0.9,
   JSON.stringify({ fixPx0, fixPx1, worstFixed }),
 );
-await ev(() => window.__diretor.session.undo());
+if (worstFixed.label === 'Corrigir a pior mancha') await ev(() => window.__diretor.session.undo());
 // A agulha pelo número: clique no "quadro N" e no tempo, digite e Enter (vai ao quadro mais perto); a lista dos
 // problemas diz o quadro junto do tempo (o tempo da prévia arredonda os centésimos, como a IA lê).
 await page.click('[data-testid=frame-no]').catch(() => undefined);

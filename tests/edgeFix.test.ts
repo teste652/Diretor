@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { FIX_PUSHES, fixHelps, pickPush, planFix, type SpotBlob, spots } from '../src/core/edgeFix';
+import { blobPoint } from '../src/core/edgeCheck';
 import { applyOps, type Op } from '../src/core/operations';
 import { createProject } from '../src/core/model';
 import { run } from './fixtures';
 
-const blob = (kind: SpotBlob['kind'], x: number, y: number, px: number, w = 20, h = 6): SpotBlob => ({ kind, x, y, w, h, px });
+const blob = (kind: SpotBlob['kind'], x: number, y: number, px: number, w = 20, h = 6): SpotBlob => ({ kind, x, y, w, h, px, at: { x: x + w / 2, y: y + h / 2 } });
 
 function person() {
   const p = applyOps(createProject(), [
@@ -47,6 +48,19 @@ describe('Corrigir a pior mancha', () => {
     const over = planFix(p, 'v1', at('invasao'), 'e1');
     if ('error' in over) throw new Error(over.error);
     expect(over.tries[0].push).toBe(FIX_PUSHES[0]);
+  });
+
+  it('mancha em volta da pessoa toda: o traço vai para um ponto em cima da mancha, não para o meio da caixa', () => {
+    // Um anel de 1 px num pedaço de 101 × 101: o meio da caixa (50, 50) fica longe dele.
+    const pix: number[] = [];
+    for (let i = 0; i <= 100; i++) pix.push(i, 100 * 101 + i, i * 101, i * 101 + 100);
+    const q = blobPoint(pix, 101);
+    expect(Math.min(q.x, q.y, 100 - q.x, 100 - q.y)).toBe(0);
+    const p = person();
+    const { width: W, height: H } = p.settings;
+    const top = H / 2 - (0.2 * W * 9) / 16;
+    const s = spots([{ t: 3, blobs: [{ kind: 'vao', x: W * 0.3, y: top - 5, w: W * 0.4, h: H * 0.4, px: 900, at: { x: W / 2, y: top - 3 } }] }])[0];
+    expect(planFix(p, 'v1', s, 'e1')).not.toHaveProperty('error');
   });
 
   it('longe da borda ou sem contorno por pontos: diz o motivo; só vale quando melhora de verdade', () => {
