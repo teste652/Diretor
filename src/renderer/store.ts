@@ -290,7 +290,7 @@ let maskIndex = 0;
  * Desenhando uma máscara por pontos na prévia: o clipe, qual máscara (a de `index`, nova ou refeita), o modo dela e se
  * é o recorte da pessoa (`person`).
  */
-export type MaskDrawing = { clipId: string; index: number; mode?: 'add' | 'subtract' | 'intersect'; person?: boolean };
+export type MaskDrawing = { clipId: string; index: number; mode?: 'add' | 'subtract' | 'intersect'; person?: boolean; retouch?: 'add' | 'subtract' | 'intersect' };
 let maskDrawState: MaskDrawing | null = null;
 const maskEditListeners = new Set<() => void>();
 const maskEditChanged = () => {
@@ -321,7 +321,7 @@ export const maskEdit = {
 export const maskDraw = {
   get: () => maskDrawState,
   set(v: MaskDrawing | null) {
-    const same = (a: MaskDrawing, b: MaskDrawing) => a.clipId === b.clipId && a.index === b.index && a.mode === b.mode && !!a.person === !!b.person;
+    const same = (a: MaskDrawing, b: MaskDrawing) => a.clipId === b.clipId && a.index === b.index && a.mode === b.mode && !!a.person === !!b.person && a.retouch === b.retouch;
     if (v === maskDrawState || (v && maskDrawState && same(v, maskDrawState))) return;
     maskDrawState = v;
     maskEditChanged();

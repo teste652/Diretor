@@ -27,6 +27,7 @@ import { detectQsv } from './encoders';
 import { registerAudioCache } from './audioCache';
 import { registerProxies } from './proxies';
 import { registerCacheSpace } from './cacheSpace';
+import { registerCutouts } from './cutouts';
 import { registerFrameReaders } from './frameReader';
 import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAnalyzer';
 import { registerTracker, type TrackRequest } from './tracker';
@@ -112,6 +113,16 @@ const cacheSpace = registerCacheSpace({
   proxies: proxies.owner,
   audio: audioCache.owner,
   projectFiles: knownProjectFiles,
+});
+
+// Recorte automático da pessoa (texto atrás dela): a IA roda num processo à parte; o recorte fica com as cópias dos vídeos.
+const cutouts = registerCutouts({
+  ffmpegPath: () => ffmpegPath() || null,
+  getWindow: () => win,
+  dir: proxiesDir,
+  keyOf: proxies.owner.keyOf,
+  probe,
+  changed: () => cacheSpace.auto(),
 });
 
 // Rastreio de objetos (máscara e camadas seguindo um objeto): tarefa em segundo plano, um quadro por vez.
@@ -1484,6 +1495,7 @@ app.on('will-quit', (event) => {
   scans.clear();
   tracker.stopAll();
   edgeTracker.stopAll();
+  cutouts.stopAll();
   if (!jobs.size && !downloader.active() && !proxies.active() && !audioCache.active()) return;
   event.preventDefault();
   void Promise.all([abortAllExports(), downloader.stopAll(), proxies.stopAll(), audioCache.stopAll()]).finally(() => app.quit());

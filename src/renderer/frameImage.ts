@@ -12,6 +12,7 @@ import { frameAt, playback, shownProject } from './store';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { showToast } from './ui';
+import { cutouts } from './cutouts';
 import { missingOriginalNote } from './proxies';
 import { seekExact, VideoPool } from './video';
 
@@ -29,6 +30,9 @@ export async function renderStill(project: Project, t: number): Promise<Blob> {
     if (pool.failed.size) throw new Error(`Não consegui abrir este vídeo: ${[...pool.failed.keys()].join(', ')}${missingOriginalNote(project)}`);
     const badImages = await imagePool.ready(project);
     if (badImages.length) throw new Error(`Não consegui abrir esta imagem:\n${badImages.join('\n')}`);
+    const badCuts = await cutouts.ready(project);
+    if (badCuts.length) throw new Error(`Não consegui recortar a pessoa:\n${badCuts.join('\n')}`);
+    await cutouts.open(project, t);
     // As fontes embutidas prontas: a imagem nunca sai com a fonte de reserva.
     await fontsReady();
     const { width: W, height: H } = project.settings;

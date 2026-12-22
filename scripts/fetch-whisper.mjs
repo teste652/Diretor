@@ -9,6 +9,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { peImports } from './pe-imports.mjs';
+import { vcRedistDirs } from './vc-redist.mjs';
 
 // Os binários do Windows saem nas versões "bNNNN" do whisper.cpp (b5907: 20/11/2026, entre a v1.9.5 e a v1.9.6).
 export const WHISPER_TAG = 'b5907';
@@ -75,25 +76,6 @@ if (!want.has('parakeet-cli.exe')) throw new Error('fetch-whisper: o zip não te
 const needs = new Set([...want].flatMap((n) => peImports(readFileSync(files.get(n)))));
 console.log(`fetch-whisper: as DLLs de sistema que o motor usa: ${[...needs].filter((d) => !want.has(d)).sort().join(', ')}`);
 
-// As DLLs do Visual C++: as do Windows que gera o instalador (as mesmas com que o motor foi testado no CI,
-// instaladas pelo Visual C++ Redistributable); sem elas, as da pasta Redist do Visual Studio.
-function vcRedistDirs() {
-  const dirs = [join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')];
-  try {
-    const vswhere = join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
-    const vs = execFileSync(vswhere, ['-latest', '-products', '*', '-property', 'installationPath'], { encoding: 'utf8' }).trim();
-    const msvc = join(vs, 'VC', 'Redist', 'MSVC');
-    for (const ver of readdirSync(msvc).filter((v) => /^\d+\./.test(v)).sort().reverse()) {
-      const x64 = join(msvc, ver, 'x64');
-      if (!existsSync(x64)) continue;
-      for (const d of readdirSync(x64)) if (/^Microsoft\.VC\d+\.(CRT|OpenMP)$/i.test(d)) dirs.push(join(x64, d));
-      if (dirs.length) break;
-    }
-  } catch {
-    /* sem Visual Studio */
-  }
-  return dirs;
-}
 const redist = vcRedistDirs();
 for (const dll of VC_DLLS.filter((d) => needs.has(d))) {
   const from = redist.map((d) => join(d, dll)).find((p) => existsSync(p));

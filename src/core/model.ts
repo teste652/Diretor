@@ -286,6 +286,12 @@ export interface VideoClip extends MediaClipBase, Layer3DFields {
    */
   front?: boolean;
   /**
+   * Recorte automático da pessoa (IA): as camadas "Atrás da pessoa" deste vídeo usam o contorno que a IA achou em cada
+   * quadro. As máscaras de pessoa, se houver, retocam: a base cerca (fora dela, nada é pessoa) e as outras somam ou
+   * tiram. O recorte em si fica no cache (src/core/cutout.ts).
+   */
+  cutout?: boolean;
+  /**
    * Linha na faixa Vídeo (vídeo por cima de vídeo): sem o campo, a linha de baixo (a principal, a do ripple); cada
    * linha acima é desenhada POR CIMA das de baixo. Um vídeo numa linha de cima não empurra nada ao aparar ou mudar a
    * velocidade (é uma camada, como um texto).
@@ -1162,6 +1168,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(tr ? { transitionOut: tr } : {}),
       ...(c.freeze === true ? { freeze: true } : {}),
       ...(c.front === true ? { front: true } : {}),
+      ...(kind === 'video' && c.cutout === true ? { cutout: true } : {}),
       ...(isVideoRow(c.row) && c.row > 0 ? { row: c.row } : {}),
       ...(c.detachedAudio === true && c.freeze !== true ? { detachedAudio: true } : {}),
       ...l3d,

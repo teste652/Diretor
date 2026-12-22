@@ -6,6 +6,7 @@ import type { VisualPreviewInput, VisualReferenceFrame, VisualSheet } from '../s
 import { colorize } from './colorPass';
 import { fontsReady } from './fonts';
 import { scene3d } from './scene3dPass';
+import { cutouts } from './cutouts';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { createVisualMediaReader } from './visualMedia';
@@ -84,6 +85,9 @@ export async function makeVisualReference(project: Project, frames: VisualRefere
   });
 }
 
+/** Quanto um quadro de conferência espera pelo recorte automático da pessoa. */
+const CUTOUT_WAIT_MS = 8_000;
+
 /** Cartão no lugar de uma mídia que não abriu a tempo: mantém o enquadramento e a máscara, e a falha vem em mediaErrors. */
 function mediaPlaceholders(project: Project) {
   const byMedia = new Map<string, VideoFrame>();
@@ -127,9 +131,13 @@ export async function renderProjectFrames(
   const scale = side / Math.max(project.settings.width, project.settings.height);
   let hasPlaceholder = false;
   try {
+    // O recorte da pessoa pode levar mais que o tempo da ferramenta: ele continua em segundo plano, e o aviso vai junto.
+    const cut = await Promise.race([cutouts.ready(project, signal), new Promise<null>((r) => setTimeout(() => r(null), CUTOUT_WAIT_MS))]);
+    const cutError = cut === null ? 'O recorte da pessoa ainda está sendo feito: nesta imagem a camada aparece NA FRENTE dela. Confira de novo em um minuto.' : cut.join(' ');
     const frames: HTMLCanvasElement[] = [];
     for (const time of times) {
       const samples = await reader.framesAt(time);
+      if (!cutError) await cutouts.open(project, time);
       signal.throwIfAborted();
       const getFrame = (clip: VideoClip | ImageClip) => {
         const frame = clip.kind === 'video' ? samples.videoClips.get(clip.id) : samples.images.get(clip.mediaId);
@@ -146,7 +154,13 @@ export async function renderProjectFrames(
       renderFrame(canvas.getContext('2d', { willReadFrequently: !!extra.keyView })!, project, time, { getVideoFrame: getFrame, getImage: getFrame, colorize, scene3d, transition, effect, scale, ...extra });
       frames.push(canvas);
     }
-    return { frames, ...(hasPlaceholder ? { mediaPlaceholders: true as const } : {}), ...reader.summary() };
+    const summary = reader.summary();
+    return {
+      frames,
+      ...(hasPlaceholder ? { mediaPlaceholders: true as const } : {}),
+      ...summary,
+      ...(cutError ? { mediaErrors: [...summary.mediaErrors, { id: 'recorte-da-pessoa', message: cutError }] } : {}),
+    };
   } finally {
     reader.close();
   }

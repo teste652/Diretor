@@ -14,6 +14,7 @@ const easeKey = (kf: Keyframe): string => (kf.ease === 'custom' && kf.curve ? `c
 import { type TransitionSpan, transitionSpans, visualExtent } from './transitions';
 import { shapeMoves } from './backgrounds';
 import { needsBackdrop } from './textFx';
+import { CUTOUT_VERSION } from './cutout';
 import { type EffectSpec, shineOf } from './effects';
 
 /** Brilho de metal: os pixels do quadro são lidos, a cor é escolhida e a faixa pintada na CPU (bem mais pesado). */
@@ -382,6 +383,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       if (c.kind === 'video' && c.freeze) Object.assign(col, { fz: 1 });
       // Na frente das imagens: muda a ordem de desenho.
       if (c.kind === 'video' && c.front) Object.assign(col, { fr: 1 });
+      // Recorte automático da pessoa: muda quem fica na frente das camadas "Atrás da pessoa".
+      if (c.kind === 'video' && c.cutout) Object.assign(col, { ct: CUTOUT_VERSION });
       // A linha na faixa Vídeo (por cima ou por baixo de outro vídeo): muda a ordem de desenho.
       if (c.kind === 'video' && c.row) Object.assign(col, { rw: c.row });
       // A velocidade muda que quadro (e que som) aparece em cada instante do trecho.

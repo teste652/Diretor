@@ -61,6 +61,12 @@ export interface MaskItem {
    */
   person?: boolean;
   /**
+   * Só na máscara de pessoa: retoque do recorte automático (`cutout` do vídeo). Soma (é pessoa), tira (não é pessoa) ou
+   * cruza (só vale aqui dentro) o que a IA achou. Sem o recorte automático ligado, o retoque não faz nada; e com ele
+   * ligado, o contorno à mão (sem `retouch`) fica guardado, sem valer.
+   */
+  retouch?: MaskMode;
+  /**
    * Só na forma por pontos: ajustes locais da borda (o pincel da borda), presos a um lugar do contorno. Empurram um
    * trecho para fora ou para dentro e/ou suavizam só ali, sem mexer nos pontos (src/core/maskEdges.ts).
    */
@@ -89,6 +95,7 @@ export function fromMaskItems(items: MaskItem[]): ClipMask | null {
     invert: it.invert === true,
     ...(it.shape === 'path' && it.points ? { points: it.points } : {}),
     ...(it.person ? { person: true } : {}),
+    ...(it.person && it.retouch ? { retouch: it.retouch } : {}),
     ...(it.shape === 'path' && it.edits?.length ? { edits: it.edits } : {}),
   });
   // A 1ª diz também que não é de pessoa (quem recebe junta os campos dela com os da antiga).
@@ -97,6 +104,7 @@ export function fromMaskItems(items: MaskItem[]): ClipMask | null {
     ...item(first),
     ...(first.person ? {} : { person: false }),
     ...(first.shape === 'path' && !first.edits?.length ? { edits: [] } : {}),
+    ...(first.person && !first.retouch ? { retouch: undefined } : {}),
     more: rest.map((it) => ({ ...item(it), mode: it.mode ?? 'add' })),
   };
 }
@@ -386,6 +394,7 @@ function normalizeItem(raw: unknown, withMode: boolean): MaskItem | null {
     ...(points ? { points } : {}),
     ...(withMode ? { mode } : {}),
     ...(r.person === true ? { person: true } : {}),
+    ...(r.person === true && MASK_MODES.includes(r.retouch as MaskMode) ? { retouch: r.retouch as MaskMode } : {}),
     ...(edits.length ? { edits } : {}),
   };
 }
@@ -468,7 +477,7 @@ export function matteSources(p: { clips: Clip[] }): Set<string> {
  */
 export function personClone<C extends Clip>(c: C): C | null {
   const all = maskItems((c as { mask?: ClipMask }).mask);
-  const keep = all.map((it, i) => ({ it, i })).filter((x) => x.it.person);
+  const keep = all.map((it, i) => ({ it, i })).filter((x) => x.it.person && !x.it.retouch);
   if (!keep.length || !isMaskKind(c.kind)) return null;
   const props = { ...c.props };
   for (const name of Object.keys(props)) if (maskIndexOfProp(name) >= 0 || maskPathIndex(name) >= 0) delete props[name];
@@ -656,7 +665,7 @@ function maskSetOf(c: Clip, t: number, person: boolean): MaskSet | null {
   if (!all.length || !isMaskKind(c.kind)) return null;
   const items: MaskGeom[] = [];
   all.forEach((it, i) => {
-    if (!!it.person !== person) return;
+    if (!!it.person !== person || it.retouch) return;
     const g = maskAt(c, t, i)!;
     // A 1ª do conjunto é a base (sem modo), mesmo que não seja a 1ª da lista.
     if (!items.length) delete g.mode;
@@ -674,8 +683,11 @@ export function allMasksAt(c: Clip, t: number): MaskGeom[] {
   return Array.from({ length: n }, (_, i) => maskAt(c, t, i)!);
 }
 
-/** O clipe tem recorte da pessoa (uma máscara de pessoa)? */
-export const hasPerson = (c: Clip): boolean => isMaskKind(c.kind) && maskItems((c as { mask?: ClipMask }).mask).some((it) => it.person);
+/** A pessoa foi contornada à mão neste clipe (uma máscara de pessoa)? */
+export const hasPersonMask = (c: Clip): boolean => isMaskKind(c.kind) && maskItems((c as { mask?: ClipMask }).mask).some((it) => it.person && !it.retouch);
+
+/** O clipe tem recorte da pessoa (automático ou contornado à mão)? */
+export const hasPerson = (c: Clip): boolean => (c.kind === 'video' && c.cutout === true) || hasPersonMask(c);
 
 /** Quem pode ter o recorte da pessoa: vídeo e imagem (uma foto). */
 export const canHavePerson = (k: ClipKind): boolean => k === 'video' || k === 'image';

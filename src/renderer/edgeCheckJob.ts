@@ -16,6 +16,7 @@ import { colorize } from './colorPass';
 import { effect } from './effectPass';
 import { ExportVideos } from './exportVideos';
 import { fontsReady } from './fonts';
+import { cutouts } from './cutouts';
 import { imageGetter, imagePool } from './images';
 import { scene3d } from './scene3dPass';
 import { transition } from './transitionPass';
@@ -241,6 +242,9 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], tries?: numbe
     const badImages = await imagePool.ready(p, signal);
     signal.throwIfAborted();
     if (badImages.length) throw new Error(`Não consegui abrir estas imagens:\n${badImages.join('\n')}`);
+    const badCuts = await cutouts.ready(p, signal);
+    signal.throwIfAborted();
+    if (badCuts.length) throw new Error(`Não consegui recortar a pessoa:\n${badCuts.join('\n')}`);
     await fontsReady();
     const images = imageGetter(p);
     const opts = { getVideoFrame: (c: VideoClip) => videos.frame(c) ?? pool.frame(c), getImage: images as (c: ImageClip) => never, colorize, transition, scene3d, effect };
@@ -309,6 +313,7 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], tries?: numbe
         job.done = i + 1;
         continue;
       }
+      await cutouts.open(p, t);
       if (v.kind === 'video') {
         const protect = new Set([v.id]);
         await videos.prepare(v as VideoClip, p, toSource(v as VideoClip, t), protect);
@@ -369,6 +374,7 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], tries?: numbe
     if (worst.length) {
       job.sheetTimes = worst.map((x) => x.f.t);
       job.png = await sheet(p, worst.map((x) => x.f), crop, async (t) => {
+        await cutouts.open(p, t);
         const v = matteAt(p, layer, t)?.source;
         if (v?.kind === 'video') await videos.prepare(v as VideoClip, p, toSource(v as VideoClip, t), new Set([v.id]));
         ctx.setTransform(1, 0, 0, 1, 0, 0);

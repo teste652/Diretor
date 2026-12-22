@@ -25,6 +25,7 @@ import {
 } from '../core/renderCache';
 import { activity } from './activity';
 import { cancelExport, exporterBusy, exportProject } from './exporter';
+import { cutouts } from './cutouts';
 import { proxies } from './proxies';
 import { playback, session } from './store';
 import { showToast } from './ui';
@@ -244,7 +245,8 @@ export const renderCache = {
    * começa com a pessoa parada. Um pedaço que só pesa enquanto a cópia leve do vídeo não fica pronta espera por ela.
    */
   autoNext(p: Project, time: number): void {
-    if (job || exporterBusy() || !activity.idle()) return;
+    // O recorte da pessoa usa o processador inteiro (e o trecho precisa dele pronto).
+    if (job || exporterBusy() || cutouts.busy() || !activity.idle()) return;
     const now = Date.now();
     const parts = heavyOf(p).flatMap((r) => r.parts);
     ask(parts.map((x) => x.key));

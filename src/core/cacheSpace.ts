@@ -6,7 +6,7 @@
 // sumiu enquanto algum projeto ainda usa esse vídeo (a prévia desse projeto depende dela).
 
 /** O que é cada grupo de arquivos. */
-export type CacheKind = 'proxy' | 'sound' | 'variant' | 'render' | 'part';
+export type CacheKind = 'proxy' | 'sound' | 'variant' | 'render' | 'cutout' | 'part';
 
 export interface CacheEntry {
   /** Pasta (proxies ou audio-cache). */
@@ -33,6 +33,8 @@ export interface CacheGroup {
 
 const HEX24 = '[0-9a-f]{24}';
 const PROXY = new RegExp(`^(${HEX24})\\.mp4$`);
+/** Recorte automático da pessoa (cutout.ts), qualquer versão: um arquivo por bloco de quadros, todos do mesmo vídeo juntos. */
+const CUTOUT = new RegExp(`^(${HEX24})\\.recorte\\d+-\\d+\\.bin$`);
 const RENDER = /^render-[0-9a-f]{32}\.mp4$/;
 const SOUND = new RegExp(`^(${HEX24})\\.(pcm|picos|semsom|marcas-[^/\\\\]+\\.json)$`);
 const VARIANT = new RegExp(`^((${HEX24})-[0-9a-f]{8})(?:\\.b\\d+-\\d+)?\\.pcm$`);
@@ -56,6 +58,7 @@ export function groupCache(entries: readonly CacheEntry[]): CacheGroup[] {
     let m: RegExpExecArray | null;
     if (PART.test(e.name)) add(`part:${e.dir}:${e.name}`, 'part', e);
     else if (e.dir === 'proxies' && (m = PROXY.exec(e.name))) add(`proxy:${m[1]}`, 'proxy', e, { key: m[1] });
+    else if (e.dir === 'proxies' && (m = CUTOUT.exec(e.name))) add(`cutout:${m[1]}`, 'cutout', e, { key: m[1] });
     else if (e.dir === 'proxies' && RENDER.test(e.name)) add(`render:${e.name}`, 'render', e);
     else if (e.dir === 'audio' && (m = VARIANT.exec(e.name))) add(`variant:${m[1]}`, 'variant', e, { key: m[2], variant: m[1] });
     else if (e.dir === 'audio' && (m = SOUND.exec(e.name))) add(`sound:${m[1]}`, 'sound', e, { key: m[1] });
@@ -90,17 +93,17 @@ export const RENDER_AGE_MS = 7 * 24 * 3600_000;
 export const PART_AGE_MS = 24 * 3600_000;
 
 const inSession = (g: CacheGroup, u: CacheUse): boolean => {
-  if (g.kind === 'proxy') return u.sessionProxy.has(g.key!);
+  if (g.kind === 'proxy' || g.kind === 'cutout') return u.sessionProxy.has(g.key!);
   if (g.kind === 'sound' || g.kind === 'variant') return u.sessionSound.has(g.key!);
   if (g.kind === 'render') return g.used >= u.startedAt;
   return false;
 };
 
 /** O original sumiu e um projeto usa o vídeo: só esta cópia sobrou. */
-const isMissingCopy = (g: CacheGroup, u: CacheUse): boolean => (g.kind === 'proxy' || g.kind === 'sound' || g.kind === 'variant') && !!g.key && u.missing.has(g.key) && inProjects(g, u);
+const isMissingCopy = (g: CacheGroup, u: CacheUse): boolean => (g.kind === 'proxy' || g.kind === 'cutout' || g.kind === 'sound' || g.kind === 'variant') && !!g.key && u.missing.has(g.key) && inProjects(g, u);
 
 const inProjects = (g: CacheGroup, u: CacheUse): boolean => {
-  if (g.kind === 'proxy') return u.proxyKeys.has(g.key!);
+  if (g.kind === 'proxy' || g.kind === 'cutout') return u.proxyKeys.has(g.key!);
   if (g.kind === 'sound') return u.soundKeys.has(g.key!);
   if (g.kind === 'variant') return u.variants.has(g.variant!);
   return false;
@@ -166,6 +169,8 @@ export interface CacheSummary {
   /** Variações do som (Voz recomendada, velocidade, efeitos). */
   variants: number;
   render: number;
+  /** Recortes automáticos da pessoa. */
+  cutouts: number;
   parts: number;
   /** Cópias de originais apagados que algum projeto usa (não saem com os botões). */
   missing: number;
@@ -174,13 +179,14 @@ export interface CacheSummary {
 }
 
 export function summarize(groups: readonly CacheGroup[], use: CacheUse, now: number): CacheSummary {
-  const s: CacheSummary = { total: 0, proxies: 0, sound: 0, variants: 0, render: 0, parts: 0, missing: 0, orphans: 0 };
+  const s: CacheSummary = { total: 0, proxies: 0, sound: 0, variants: 0, render: 0, cutouts: 0, parts: 0, missing: 0, orphans: 0 };
   for (const g of groups) {
     s.total += g.size;
     if (g.kind === 'proxy') s.proxies += g.size;
     else if (g.kind === 'sound') s.sound += g.size;
     else if (g.kind === 'variant') s.variants += g.size;
     else if (g.kind === 'render') s.render += g.size;
+    else if (g.kind === 'cutout') s.cutouts += g.size;
     else s.parts += g.size;
     if (isMissingCopy(g, use)) s.missing += g.size;
   }

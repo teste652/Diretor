@@ -20,6 +20,7 @@ import { scene3d } from './scene3dPass';
 import { pages, usePage } from './pages';
 import { ScenePickOverlay } from './StickPanel';
 import { EdgeCheckOverlay } from './EdgeTools';
+import { cutouts } from './cutouts';
 import { imageGetter, imagePool, previewImageGetter } from './images';
 import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
@@ -432,6 +433,15 @@ export function Preview() {
   useEffect(
     () =>
       imagePool.onLoad(() => {
+        if (!playback.get().playing) draw();
+      }),
+    [draw],
+  );
+
+  // O recorte automático da pessoa ficou pronto (ou abriu): redesenha parado.
+  useEffect(
+    () =>
+      cutouts.subscribe(() => {
         if (!playback.get().playing) draw();
       }),
     [draw],

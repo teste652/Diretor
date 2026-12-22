@@ -7,6 +7,7 @@ import { colorize } from './colorPass';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { scene3d } from './scene3dPass';
+import { cutouts } from './cutouts';
 import { imageGetter, imagePool, previewImageGetter } from './images';
 import { fontsReady } from './fonts';
 import { ExportVideos } from './exportVideos';
@@ -131,6 +132,10 @@ export async function exportProject(
       await fontsReady();
       if (signal.cancelled) return cancelled;
       if (badImages.length) return { ok: false, error: `Não consegui abrir estas imagens:\n${badImages.join('\n')}` };
+      // O recorte automático da pessoa pronto no projeto todo (o vídeo nunca sai com o texto na frente dela por engano).
+      const badCuts = await cutouts.ready(project, me.abort.signal);
+      if (signal.cancelled) return cancelled;
+      if (badCuts.length) return { ok: false, error: `Não consegui recortar a pessoa:\n${badCuts.join('\n')}` };
     }
     const fps = out?.fps ?? project.settings.fps;
     // Volume (Confortável ou das redes): mede o som antes (primeira passada) e a exportação aplica um ganho só.
@@ -291,6 +296,7 @@ async function renderAndEncode(
         videos.release(protect);
       });
       if (pool.failed.size) return await stop(`Um vídeo parou de abrir durante a exportação: ${[...pool.failed.keys()].join(', ')}`);
+      await cutouts.open(project, t);
       timer.time('render', () =>
         renderFrame(ctx, project, t, {
           getVideoFrame: (c) => videos.frame(c) ?? pool.frame(c),
