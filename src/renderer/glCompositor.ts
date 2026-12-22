@@ -11,13 +11,14 @@
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type EffectClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
-import { clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, drawText, effectAt, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, textOutlineReach, type TextLayout, videoRect } from '../core/render';
+import { clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, drawText, effectAt, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, neonMatte, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, textOutlineReach, type TextLayout, videoRect } from '../core/render';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
 import { masksAt } from '../core/mask';
 import type { TransitionSpan } from '../core/transitions';
 import { compileProgram, GradeProgram, QUAD_VERT, type Turn } from './colorShader';
 import { needsBackdrop } from '../core/textFx';
+import type { NeonPass } from '../core/neon';
 import { shapeMoves } from '../core/backgrounds';
 import { TransitionProgram } from './transitionShader';
 import { EffectRenderer } from './effectShader';
@@ -171,6 +172,8 @@ export class GLCompositor {
   private fxCut: { prog: WebGLProgram; loc: Record<string, WebGLUniformLocation | null> } | null | undefined;
   /** Onde a camada atual vai parar: o canvas (null) ou o quadro fora da tela de um lado de transição. */
   private target: WebGLFramebuffer | null = null;
+  /** Desenhando dentro do quadro à parte de uma camada com máscara. */
+  private inMask = false;
   private sprites = new Map<string, Sprite>();
   private scratch = new OffscreenCanvas(1, 1);
   private measure = new OffscreenCanvas(1, 1).getContext('2d')!;
@@ -245,9 +248,9 @@ export class GLCompositor {
    * A imagem do texto, desenhada pelo mesmo drawText do canvas comum, na escala `q`. A chave tem o que muda o desenho
    * (as linhas, o estilo, a palavra da vez do karaokê, o destaque, o emoji e a versão das fontes).
    */
-  private sprite(c: TitleClip | CaptionClip, L: TextLayout, q: number, k: number, fx = 0, fy = 0): Sprite | null {
+  private sprite(c: TitleClip | CaptionClip, L: TextLayout, q: number, k: number, fx = 0, fy = 0, neonPass?: NeonPass): Sprite | null {
     const s = c.style;
-    const key = JSON.stringify([L.lines, s, q, k, L.active ?? null, L.emphasis ?? null, L.emoji ?? null, L.width, L.height, fx, fy, fontsVersion(), L.fx?.key ?? null]);
+    const key = JSON.stringify([L.lines, s, q, k, L.active ?? null, L.emphasis ?? null, L.emoji ?? null, L.width, L.height, fx, fy, fontsVersion(), L.fx?.key ?? null, neonPass ?? null]);
     const hit = this.sprites.get(key);
     if (hit) {
       hit.used = ++this.stamp;
@@ -267,7 +270,7 @@ export class GLCompositor {
     const ox = bw / 2 + fx / q;
     const oy = bh / 2 + fy / q;
     // A imagem sai sem giro: quem gira é o retângulo na placa.
-    drawText(g, c, { ...L, cx: ox, cy: oy, scale: 1, opacity: 1, turn: 0 }, k);
+    drawText(g, c, { ...L, cx: ox, cy: oy, scale: 1, opacity: 1, turn: 0 }, k, neonPass);
     const gl = this.gl;
     const tex = this.newTexture();
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
@@ -356,7 +359,7 @@ export class GLCompositor {
     // A chave da máscara sem pintá-la: a imagem só é pedida quando a textura na placa é de outra máscara.
     const mk = set && pr ? maskImageKey(set, pr.pw, pr.ph, k) : null;
     // O molde sai do canvas comum (a outra camada desenhada como ela aparece), do tamanho deste quadro.
-    const matte = hasMatte ? matteImage(p, c, t, opts, k) : null;
+    const matte = hasMatte ? (opts.matte ?? matteImage(p, c, t, opts, k)) : null;
     const mp = this.maskProgram();
     const l = this.layer(2, width, height);
     if ((set && !mk) || (hasMatte && !matte) || !mp || !l) return false;
@@ -367,7 +370,10 @@ export class GLCompositor {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     this.target = l.fb;
+    const inMask = this.inMask;
+    this.inMask = true;
     const ok = draw();
+    this.inMask = inMask;
     this.target = outer;
     gl.bindFramebuffer(gl.FRAMEBUFFER, outer);
     gl.viewport(0, 0, width, height);
@@ -407,7 +413,9 @@ export class GLCompositor {
     if (pr) gl.uniform4f(mp.loc.u_plane, pr.x * k, pr.y * k, Math.max(1e-6, pr.w * k), Math.max(1e-6, pr.h * k));
     gl.uniform1f(mp.loc.u_invert, set?.cut ? 1 : 0);
     gl.uniform1f(mp.loc.u_plane_turn, (flatTurn(c, t) * Math.PI) / 180);
+    this.addLight(opts.neonPass === 'light');
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    this.addLight(false);
     gl.useProgram(this.prog);
     gl.uniform2f(this.loc.size, width, height);
     return true;
@@ -625,7 +633,8 @@ export class GLCompositor {
     const gl = this.gl;
     const L = layoutText(this.measure, p, c, t, opts.dragOffset);
     if (L.opacity <= 0 || L.scale <= 0) return;
-    const q = spriteScale(L.scale * k);
+    // A luz do neon é só desfoque: uma imagem menor dá no mesmo e pesa bem menos.
+    const q = spriteScale(L.scale * k * (opts.neonPass === 'light' ? 0.5 : 1));
     const s = (L.scale * k) / q;
     // Sem esticar (o comum), a imagem cai em pixels inteiros da tela e o texto vai desenhado dentro dela no mesmo
     // meio-pixel em que o canvas comum o desenharia: nada de borrar a letra nem de pular um pixel (em quartos de pixel,
@@ -637,12 +646,20 @@ export class GLCompositor {
       fx = quarterFrac(L.cx * k - (bw / 2) * q);
       fy = quarterFrac(L.cy * k - (bh / 2) * q);
     }
-    const sp = this.sprite(c, L, q, k, fx, fy);
+    const sp = this.sprite(c, L, q, k, fx, fy, opts.neonPass);
     if (!sp) return;
     gl.bindTexture(gl.TEXTURE_2D, sp.tex);
+    // Num quadro à parte (com máscara ou atrás da pessoa) a luz entra comum; ela soma quando ele volta para o vídeo.
+    this.addLight(opts.neonPass === 'light' && !this.inMask);
     // A imagem foi desenhada na escala q; na tela ela fica na escala do instante (L.scale × k).
     const turn = L.turn ? { x: L.cx * k, y: L.cy * k, a: (L.turn * Math.PI) / 180 } : undefined;
     this.quad(L.cx * k - sp.ox * L.scale * k, L.cy * k - sp.oy * L.scale * k, sp.w * s, sp.h * s, L.opacity, turn);
+    this.addLight(false);
+  }
+
+  /** Liga a soma de luz (o "screen" do canvas comum) para o próximo desenho; desligada, a mistura de sempre. */
+  private addLight(on: boolean): void {
+    this.gl.blendFunc(this.gl.ONE, on ? this.gl.ONE_MINUS_SRC_COLOR : this.gl.ONE_MINUS_SRC_ALPHA);
   }
 
   /**
@@ -670,6 +687,13 @@ export class GLCompositor {
   /** Uma camada plana. false: a cor não compilou nesta placa. */
   private drawFlat(p: Project, c: TitleClip | CaptionClip | VideoClip | ImageClip | ShapeClip, t: number, opts: RenderOptions, k: number, width: number, height: number): boolean {
     if (c.kind === 'video') return this.drawVideo(p, c, t, opts, k, width, height);
+    if ((c.kind === 'title' || c.kind === 'caption') && c.style.neon && !opts.neonPass) {
+      // Neon: a luz somada ao que já está no quadro e o tubo por cima (como no canvas comum).
+      const matte = matteAt(p, c, t) ? matteImage(p, c, t, opts, k) : null;
+      for (const neonPass of ['light', 'tube'] as const)
+        if (!this.drawFlat(p, c, t, { ...opts, neonPass, ...(matte ? { matte: neonMatte(matte, neonPass) } : {}) }, k, width, height)) return false;
+      return true;
+    }
     if (c.kind === 'caption') {
       this.drawTextLayer(p, c, t, opts, k);
       return true;

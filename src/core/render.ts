@@ -34,8 +34,9 @@ import { growShifts } from './cutout';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
-import { type TextFxFrame, textFxFrame } from './textFx';
+import { needsBackdrop, type TextFxFrame, textFxFrame } from './textFx';
 import { drawTextFx } from './textFxRender';
+import { drawNeon, type NeonPass, neonReach } from './neon';
 import { paintLights, paintPattern } from './backgrounds';
 import { drawCameraOsd, type EffectFrame, type EffectLook, effectLook, shineOf } from './effects';
 import { paintShine, shineArea, type ShineLook, type ShineResolved } from './shine';
@@ -102,6 +103,9 @@ export interface RenderOptions {
    * faixa (o conta-gotas pega a cor de verdade). `stats` recebe o tamanho da área (frações do quadro).
    */
   keyView?: KeyView | null;
+  /** Texto em neon: a parte dele que está sendo desenhada (a luz ou o tubo) e o molde já pronto das duas. */
+  neonPass?: NeonPass;
+  matte?: MatteImage;
 }
 
 /** O id do Ver máscara do Selecionar por cor do clipe (o do brilho é o id do próprio clipe). */
@@ -495,6 +499,17 @@ export function drawFlat(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts:
     ctx.restore();
     return;
   }
+  if ((c.kind === 'title' || c.kind === 'caption') && c.style.neon && !opts.neonPass && hasOffscreen()) {
+    // Neon: primeiro a luz (somada ao que já está no quadro), depois o tubo por cima.
+    const matte = matteAt(p, c, t) ? matteImage(p, c, t, opts, k) : null;
+    for (const neonPass of ['light', 'tube'] as const) {
+      ctx.save();
+      if (neonPass === 'light') ctx.globalCompositeOperation = 'screen';
+      drawFlatPlain(ctx, p, c, t, { ...opts, neonPass, ...(matte ? { matte: neonMatte(matte, neonPass) } : {}) }, k);
+      ctx.restore();
+    }
+    return;
+  }
   drawFlatPlain(ctx, p, c, t, opts, k);
 }
 
@@ -643,7 +658,7 @@ function drawFlatBare(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Re
   if (c.kind === 'video') drawVideoBare(ctx, p, c, t, opts, k);
   else if (c.kind === 'image') drawImageClip(ctx, p, c, t, opts);
   else if (c.kind === 'shape') drawShape(ctx, p, c, t, opts);
-  else drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset), k);
+  else drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset), k, opts.neonPass);
 }
 
 // ---------- máscara (src/core/mask.ts) ----------
@@ -902,6 +917,12 @@ function retouchedCutout(p: Project, c: VideoClip, t: number, auto: VideoFrame):
   return { image: cv, width: auto.width, height: auto.height };
 }
 
+/**
+ * O molde na parte da luz do neon: atrás da pessoa, um pouco da luz passa para a frente (como a lente vê uma luz forte
+ * atrás de alguém).
+ */
+export const neonMatte = (m: MatteImage, pass: NeonPass | undefined): MatteImage => (pass === 'light' && m.strength !== undefined ? { ...m, strength: m.strength * 0.88 } : m);
+
 /** Canvas do recorte de cada camada (várias camadas 3D da mesma cena podem ter o seu ao mesmo tempo). */
 const matteCanvases = new Map<string, OffscreenCanvas>();
 
@@ -990,7 +1011,7 @@ function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Rend
   const pr = set ? planeRect(ctx, p, c, t, opts) : null;
   if (set && !pr) return true;
   // O molde primeiro: desenhar a outra camada usa os mesmos canvas de rascunho que esta vai usar.
-  const matte = hasMatte ? matteImage(p, c, t, opts, k) : null;
+  const matte = hasMatte ? (opts.matte ?? matteImage(p, c, t, opts, k)) : null;
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
@@ -1254,8 +1275,8 @@ export function textOutlines(s: TextStyle): { color: string; width: number }[] {
   return out;
 }
 
-/** Quanto o contorno passa da letra (px do projeto): a folga em volta do texto. */
-export const textOutlineReach = (s: TextStyle): number => (textOutlines(s)[0]?.width ?? 0) / 2;
+/** Quanto o contorno (ou a luz do neon) passa da letra (px do projeto): a folga em volta do texto. */
+export const textOutlineReach = (s: TextStyle): number => (s.neon ? neonReach(s) * s.fontSize : (textOutlines(s)[0]?.width ?? 0) / 2);
 
 /** O `font` do canvas para o estilo (a fonte embutida no peso que existe; uma do sistema como veio). */
 export function fontFor(style: TextStyle): string {
@@ -1406,9 +1427,12 @@ function wordBoxes(ctx: Ctx2D, L: TextLayout, align: TextStyle['align']): { line
   return out;
 }
 
-export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k = 1): void {
+export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k = 1, neonPass?: NeonPass): void {
   if (L.opacity <= 0 || L.scale <= 0) return;
   const s = c.style;
+  // O vidro, o vazado e o negativo já são um acabamento da letra inteira: neles o neon não entra.
+  if (s.neon && hasOffscreen() && !needsBackdrop(c.textFx)) return drawNeon(ctx, c, L, k, neonPass);
+  if (neonPass === 'light') return;
   ctx.save();
   ctx.globalAlpha = Math.min(1, Math.max(0, L.opacity));
   // O vazado cobre o quadro inteiro: guarda a transformação do quadro antes de ir para o meio do texto.

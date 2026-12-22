@@ -123,6 +123,7 @@ import { type AddTemplateSpec, TEMPLATE_MAX_DURATION, TEMPLATE_MIN_DURATION, TIT
 import { captionTemplate, captionWords, emojiError, emojiFor, tallCaptionY } from './captions';
 import { CAPTION_SPLITS, type CaptionSplit, captionTitleId, captionTitleOps } from './captionTitles';
 import { canonicalFamily } from './fonts';
+import { NEON_LIMITS, normalizeNeon } from './neon';
 import { FREEZE_DEFAULT, FREEZE_MAX, freezePlacement, freezeTarget, isFrozen } from './freeze';
 import { clipsSpan, freshKeyframeIds, withEffects } from './clipboard';
 import { COLOR_PROPS, isColorProp } from './color/grade';
@@ -872,7 +873,7 @@ const speedDuration = (c: Clip, sp: number): number => round((c.duration * speed
 const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
-const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow'];
+const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow', 'neon'];
 const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx', 'blend', 'colorKey'];
@@ -1035,6 +1036,21 @@ function validateStyle(style: unknown, push: (code: OpError['code'], m: string) 
   if (s.letterSpacing !== undefined && (!isNum(s.letterSpacing) || s.letterSpacing < -50 || s.letterSpacing > 200)) push('out_of_range', 'style.letterSpacing vai de −50 a 200 px.');
   if (s.lineHeight !== undefined && (!isNum(s.lineHeight) || s.lineHeight < 0.6 || s.lineHeight > 3)) push('out_of_range', 'style.lineHeight vai de 0,6 a 3.');
   if (s.glow !== undefined && (!isStr(s.glow) || (s.glow !== '' && !COLOR_RE.test(s.glow.trim())))) push('invalid_param', 'style.glow (brilho) deve ser uma cor CSS ou "".');
+  if (s.neon !== undefined && s.neon !== null && s.neon !== '') {
+    if (isStr(s.neon)) {
+      if (!COLOR_RE.test(s.neon.trim())) push('invalid_param', 'style.neon deve ser uma cor CSS, {"color","power"?,"size"?,"tube"?} ou "" (tira).');
+    } else if (!isObj(s.neon)) push('invalid_param', 'style.neon deve ser uma cor CSS, {"color","power"?,"size"?,"tube"?} ou "" (tira).');
+    else {
+      const n = s.neon as Record<string, unknown>;
+      for (const k of Object.keys(n)) if (!['color', 'power', 'size', 'tube'].includes(k)) push('invalid_param', `style.neon.${k} não existe (use color, power, size, tube).`);
+      if (n.color !== undefined && (!isStr(n.color) || !COLOR_RE.test(n.color.trim()))) push('invalid_param', 'style.neon.color deve ser uma cor CSS (ex.: #ff2bd6).');
+      for (const k of ['power', 'size'] as const) {
+        const [lo, hi] = NEON_LIMITS[k];
+        if (n[k] !== undefined && (!isNum(n[k]) || (n[k] as number) < lo || (n[k] as number) > hi)) push('out_of_range', `style.neon.${k} vai de ${lo} a ${hi}.`);
+      }
+      if (n.tube !== undefined && typeof n.tube !== 'boolean') push('invalid_param', 'style.neon.tube deve ser true ou false.');
+    }
+  }
 }
 
 /** Palavras destacadas e emoji de uma legenda nova ou mudada. */
@@ -3330,6 +3346,11 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
 function withStyle(base: TextStyle, patch: Partial<TextStyle> | undefined): TextStyle {
   const out: TextStyle = { ...base, ...(patch ?? {}) };
   out.fontFamily = canonicalFamily(out.fontFamily);
+  if (patch && 'neon' in patch) {
+    const neon = normalizeNeon(patch.neon, base.neon);
+    if (neon) out.neon = neon;
+    else delete out.neon;
+  }
   // Contorno sem espessura: uma espessura boa para o tamanho da letra.
   if (out.stroke && out.strokeWidth === undefined) out.strokeWidth = Math.max(2, Math.round(out.fontSize * 0.08));
   if (out.strokeWidth !== undefined) out.strokeWidth = Math.round(out.strokeWidth * 10) / 10;

@@ -1,5 +1,5 @@
 import { colorSummary } from '../core/color/grade';
-import { useDeferredValue, useEffect, useState } from 'react';
+import { type CSSProperties, useDeferredValue, useEffect, useState } from 'react';
 import {
   BLEND_MODES,
   type BlendMode,
@@ -31,6 +31,7 @@ import {
 import { COVERED_WHOLE, coverageReport, noticeableCovered } from '../core/coverage';
 import { canDetachAudio, detachAudio, setVideosFront } from './editActions';
 import { fontWeight } from '../core/fonts';
+import { NEON_COLORS, NEON_LIMITS, type NeonStyle } from '../core/neon';
 import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordChips } from './TextTemplates';
 import { type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
 import { clipLocalTime, editorPropsForKind, keyframeGroups, type PropDef, propAtPlayhead, propDef, propsForKind } from '../core/properties';
@@ -40,7 +41,7 @@ import { StickSection } from './StickPanel';
 import { pages } from './pages';
 import { draftTime, maskEdit, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
 import { ColorField, NumberField, TextField, run, showToast } from './ui';
-import { ClipColorKeyField, ShineControls } from './ShinePanel';
+import { ClipColorKeyField, ShineControls, Slider } from './ShinePanel';
 import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
 import { SegmentCurvePicker } from './CurvePicker';
@@ -861,6 +862,7 @@ function StyleSection({ clip: c, set }: { clip: Extract<Clip, { kind: 'title' | 
           ))}
         </div>
       </div>
+      <NeonFields clip={c} style={style} set={set} />
       {accentOn && (
         <div className="field">
           <label>Destaque</label>
@@ -912,6 +914,76 @@ function StyleSection({ clip: c, set }: { clip: Extract<Clip, { kind: 'title' | 
         </>
       )}
     </div>
+  );
+}
+
+/** Neon do texto: um clique numa cor liga; ligado, aparecem o tubo, a força, o alcance e o acender piscando. */
+function NeonFields({
+  clip: c,
+  style,
+  set,
+}: {
+  clip: Extract<Clip, { kind: 'title' | 'caption' }>;
+  style: (patch: Partial<TextStyle>, label: string) => void;
+  set: (ch: Record<string, unknown>, l?: string) => void;
+}) {
+  const n = c.style.neon;
+  const neon = (patch: Partial<NeonStyle>, label: string) => style({ neon: { color: NEON_COLORS[0].color, ...n, ...patch } }, label);
+  const fx = c.textFx;
+  const fxBtn = (slot: 'in' | 'loop', effect: string, label: string, title: string) => {
+    const on = fx?.[slot]?.effect === effect;
+    return (
+      <button className={`btn small ${on ? 'on' : ''}`} title={title} aria-pressed={on} onClick={() => set({ textFx: { [slot]: on ? null : { effect } } }, `Neon: ${label.toLowerCase()}`)} data-testid={`neon-${slot}`}>
+        {label}
+      </button>
+    );
+  };
+  return (
+    <>
+      <div className="field">
+        <label title="A letra vira um tubo de luz que ilumina o vídeo em volta. Com o neon ligado, a sombra e o contorno do texto não aparecem.">Neon</label>
+        <div className="row neon-row">
+          {NEON_COLORS.map((x) => (
+            <button
+              key={x.id}
+              className={`neon-dot ${n?.color.toLowerCase() === x.color ? 'on' : ''}`}
+              style={{ '--neon': x.color } as CSSProperties}
+              title={`Neon ${x.label.toLowerCase()}`}
+              aria-label={`Neon ${x.label.toLowerCase()}`}
+              onClick={() => neon({ color: x.color }, `Neon ${x.label.toLowerCase()}`)}
+              data-testid={`neon-${x.id}`}
+            />
+          ))}
+          {n && (
+            <button className="btn small" title="Tira o neon do texto" onClick={() => set({ style: { neon: '' } }, 'Tirar o neon')} data-testid="neon-off">
+              Tirar
+            </button>
+          )}
+        </div>
+      </div>
+      {n && (
+        <>
+          <div className="field">
+            <label>Cor da luz</label>
+            <div className="row">
+              <ColorField value={toHex(n.color)} title="Cor da luz do neon" onCommit={(v) => neon({ color: v }, 'Cor do neon')} />
+              <button className={`btn small ${n.tube ? 'on' : ''}`} aria-pressed={!!n.tube} title="Só o tubo em volta das letras, com o meio vazado, como numa placa de bar" onClick={() => neon({ tube: !n.tube }, 'Neon só no contorno')} data-testid="neon-tube">
+                Só o tubo
+              </button>
+            </div>
+          </div>
+          <Slider label="Força" help="Quanto a luz ilumina em volta das letras." value={n.power ?? 100} min={NEON_LIMITS.power[0]} max={NEON_LIMITS.power[1]} unit="%" onCommit={(v) => neon({ power: Math.round(v) }, 'Força do neon')} testId="neon-power" />
+          <Slider label="Alcance" help="Até onde a luz chega." value={n.size ?? 100} min={NEON_LIMITS.size[0]} max={NEON_LIMITS.size[1]} unit="%" onCommit={(v) => neon({ size: Math.round(v) }, 'Alcance do neon')} testId="neon-size" />
+          <div className="field">
+            <label>Piscar</label>
+            <div className="row wrap">
+              {fxBtn('in', 'neonOn', 'Ao acender', 'O letreiro pisca algumas vezes antes de firmar')}
+              {fxBtn('loop', 'flicker', 'Mau contato', 'De vez em quando uma letra falha')}
+            </div>
+          </div>
+        </>
+      )}
+    </>
   );
 }
 

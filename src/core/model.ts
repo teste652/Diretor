@@ -9,6 +9,7 @@ import { dropOrphanTransitions, normalizeTransition, type Transition } from './t
 import { canHavePerson, type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, isPersonMatte, matteSources, normalizeMask, normalizeMatte, personEdgeToFinalPx } from './mask';
 import { type ColorKey, normalizeColorKey } from './colorKey';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
+import { type NeonStyle, normalizeNeon } from './neon';
 import { normalizeSpeed } from './speed';
 import { normalizeTextFx, type TextFx } from './textFx';
 import { type ClipVideoFx, type EffectSpec, effectName, normalizeClipVideoFx, normalizeEffect } from './effects';
@@ -150,6 +151,8 @@ export interface TextStyle {
   lineHeight?: number;
   /** Brilho (neon) em volta das letras, nesta cor; vazio ou sem = sem brilho. */
   glow?: string;
+  /** Neon: a letra vira um tubo de luz que ilumina o vídeo em volta (src/core/neon.ts). Sem = desligado. */
+  neon?: NeonStyle;
 }
 
 /**
@@ -898,6 +901,8 @@ function normalizeStyle(raw: unknown, base: TextStyle): TextStyle {
   if (has('letterSpacing')) out.letterSpacing = Math.min(200, Math.max(-50, num(s.letterSpacing, 0)));
   if (has('lineHeight')) out.lineHeight = Math.min(3, Math.max(0.6, num(s.lineHeight, 1.2)));
   if (has('glow')) out.glow = str(s.glow, '');
+  const neon = normalizeNeon(s.neon);
+  if (neon) out.neon = neon;
   return out;
 }
 

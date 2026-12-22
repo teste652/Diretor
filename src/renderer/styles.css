@@ -88,6 +88,10 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .row.wrap { flex-wrap: wrap; row-gap: 5px; }
 /* Contorno do texto: cor, Com/Sem e a espessura; a espessura (2,9) cabe inteira no que sobra. */
 .row.stroke-row .input { padding: 0 4px; min-width: 40px; }
+/* Cores prontas do neon: bolinhas acesas (um clique liga). */
+.row.neon-row { flex-wrap: wrap; gap: 7px; }
+.neon-dot { width: 20px; height: 20px; flex: none; padding: 0; border-radius: 50%; border: 2px solid var(--neon); background: radial-gradient(circle, #fff 12%, var(--neon) 78%); box-shadow: 0 0 6px color-mix(in srgb, var(--neon) 70%, transparent); cursor: pointer; }
+.neon-dot.on { outline: 2px solid var(--text); outline-offset: 2px; }
 .section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .section h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
 .prop-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 6px; align-items: center; margin: 6px 0; }

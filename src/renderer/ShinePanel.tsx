@@ -15,7 +15,7 @@ import './sound-fx.css';
 type Change = (patch: Record<string, unknown>, label: string) => void;
 
 /** Uma linha com barra e número: muda ao soltar (um passo de desfazer); clique duplo volta ao do modelo. */
-function Slider(props: {
+export function Slider(props: {
   label: string;
   help: string;
   value: number;

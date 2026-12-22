@@ -43,8 +43,8 @@ function fakeCtx() {
 
 describe('efeitos de vídeo (addEffect)', () => {
   it('cada modelo entra na faixa Efeitos, com nome, semente do id e até o fim do vídeo', () => {
-    expect(EFFECT_TYPES.map((t) => t.id)).toEqual(['vhs', 'retro', 'glitch', 'hacker', 'film', 'camera', 'shine']);
-    for (const t of EFFECT_TYPES) expect(EFFECT_PRESETS.filter((e) => e.type === t.id).length).toBe(3);
+    expect(EFFECT_TYPES.map((t) => t.id)).toEqual(['vhs', 'retro', 'glitch', 'hacker', 'film', 'camera', 'light', 'shine']);
+    for (const t of EFFECT_TYPES) expect(EFFECT_PRESETS.filter((e) => e.type === t.id).length).toBe(t.id === 'light' ? 6 : 3);
     for (const e of EFFECT_PRESETS) {
       const p = run(base(), [{ op: 'addEffect', effect: e.id, id: 'fx1' }]);
       const c = fx(p, 'fx1');

@@ -176,6 +176,8 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
       cost += 0.05;
       // Efeitos de texto: a imagem do texto é refeita a cada quadro; vidro, vazado e negativo desenham o quadro sem a placa.
       if (c.textFx) cost += 0.1;
+      // Neon: os halos só pesam quando a imagem do texto é refeita a cada quadro.
+      if (c.style.neon) cost += c.textFx || (c.props.scale?.keyframes.length ?? 0) > 0 ? 0.4 : 0.1;
       if (needsBackdrop(c.textFx)) {
         cost += 1;
         backdrop++;

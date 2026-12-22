@@ -13,6 +13,8 @@
 // - Hacker: fósforo monocromático, código caindo em colunas (letras de um atlas), brilho e falhas.
 // - Filme: balanço na janela do projetor, grão que muda a cada quadro e segue a luz, poeira, riscos, cabelos, luz
 //   piscando, vinheta (ou a janela arredondada do Super 8) e o brilho vermelho em volta das luzes.
+// - Luz: brilho e névoa em volta do que é claro, risco de lente anamórfica, raios de sol, luz vazando pelos cantos,
+//   duas luzes coloridas e giroflex.
 //
 // Os tamanhos são em "pontos de um quadro de 1080 no lado menor": a prévia em 1/2 ou 1/4 e o MP4 em 4K mostram o
 // mesmo desenho.
@@ -648,6 +650,142 @@ void main() {
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`;
 
+// ---------------------------------------------------------------------------------------------------------- Luz
+
+const LIGHT_FRAG = `${COMMON}
+uniform vec4 u_l0; // brilho colado, névoa, risco, raios
+uniform vec4 u_l1; // luz vazando, duas cores, polícia, escurecer
+uniform vec4 u_l2; // saturação, contraste, quente, vinheta
+uniform float u_grain;
+uniform sampler2D u_glow;
+uniform float u_useGlow;
+
+vec3 glowAt(vec2 uv) {
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec3(0.0);
+  return texture2D(u_glow, uv).rgb;
+}
+// Soma de luz: clareia sem estourar de uma vez.
+vec3 addLight(vec3 c, vec3 l) { return 1.0 - (1.0 - clamp(c, 0.0, 1.0)) * (1.0 - clamp(l, 0.0, 1.0)); }
+// O giroflex: dois lampejos seguidos e uma pausa (0 a 1), com a lâmpada apagando aos poucos.
+float beacon(float t) {
+  float p = fract(t);
+  float a = exp(-pow((p - 0.10) / 0.055, 2.0));
+  float b = exp(-pow((p - 0.27) / 0.055, 2.0));
+  return max(a, b) + 0.18 * exp(-pow((p - 0.2) / 0.16, 2.0));
+}
+
+void main() {
+  float S = min(u_res.x, u_res.y);
+  vec2 asp = u_res / S;
+  vec2 uv = v_uv;
+  vec3 col = src(uv);
+  // Cor: escurecer (puxa mais os meios-tons que os claros), contraste, saturação e quente.
+  col *= 1.0 - u_l1.w * (1.0 - 0.45 * smoothstep(0.5, 1.0, luma(col)));
+  col = (col - 0.5) * u_l2.y + 0.5;
+  col = mix(vec3(luma(col)), col, u_l2.x);
+  col += vec3(0.05, 0.012, -0.05) * u_l2.z;
+  col = clamp(col, 0.0, 1.0);
+
+  // Duas luzes coloridas: rosa de um lado e azul do outro, na luz que a cena já tem (a sombra continua sombra).
+  if (u_l1.y > 0.0) {
+    float sway = (vnoise(vec2(u_time * 0.35 + u_seed, 1.7)) - 0.5) * 0.22;
+    float x = smoothstep(0.12, 0.88, uv.x + sway + (uv.y - 0.5) * 0.18);
+    vec3 tint = mix(vec3(1.0, 0.16, 0.72), vec3(0.10, 0.46, 1.0), x);
+    float Y = luma(col);
+    vec3 lit = tint * (Y * 1.75 + 0.035);
+    lit = mix(lit, vec3(1.0), smoothstep(0.62, 1.15, Y) * 0.6);
+    // O que já é luz colorida e viva (um letreiro, o texto em neon) fica na cor dele.
+    float mx = max(col.r, max(col.g, col.b));
+    float vivid = (mx - min(col.r, min(col.g, col.b))) / max(mx, 0.001);
+    float keep = smoothstep(0.35, 0.75, vivid) * smoothstep(0.35, 0.6, mx);
+    col = mix(col, lit, u_l1.y * 0.72 * (1.0 - keep));
+  }
+  // Giroflex: cada lado pisca na sua vez.
+  if (u_l1.z > 0.0) {
+    float t = u_time * 1.55;
+    float red = beacon(t);
+    float blue = beacon(t + 0.5);
+    float left = smoothstep(1.05, 0.0, uv.x);
+    float right = smoothstep(-0.05, 1.0, uv.x);
+    float Y = luma(col);
+    vec3 r = vec3(1.0, 0.07, 0.06) * red * left;
+    vec3 b = vec3(0.08, 0.22, 1.0) * blue * right;
+    col += (r + b) * (Y * 1.5 + 0.09) * u_l1.z;
+  }
+
+  if (u_useGlow > 0.5) {
+    if (u_l0.x > 0.0) col = addLight(col, glowAt(uv) * u_l0.x * 0.75);
+    // Névoa: o brilho espalhado longe, em três voltas (cada pixel começa num ângulo próprio, sem desenhar círculos).
+    if (u_l0.y > 0.0) {
+      vec3 h = vec3(0.0);
+      float wsum = 0.0;
+      float a0 = hash12(gl_FragCoord.xy) * 6.2832;
+      for (int i = 0; i < 21; i++) {
+        float f = (float(i) + 0.5) / 21.0;
+        float a = a0 + float(i) * 2.39996;
+        float w = 1.0 - f * 0.75;
+        h += glowAt(uv + vec2(cos(a), sin(a)) * sqrt(f) * 0.17 / asp) * w;
+        wsum += w;
+      }
+      col = addLight(col, h / wsum * u_l0.y * 0.85);
+    }
+    // Risco da lente anamórfica: só o que é bem claro, espalhado na horizontal, azul.
+    if (u_l0.z > 0.0) {
+      float streak = 0.0;
+      float j = hash12(gl_FragCoord.xy + 3.0) - 0.5;
+      for (int i = -16; i <= 16; i++) {
+        float f = (float(i) + j) / 16.0;
+        float w = exp(-abs(f) * 3.2);
+        vec2 q = uv + vec2(f * 0.46, 0.0);
+        // Só a luz pequena risca (farol, lâmpada): numa parede clara, o que está em cima e embaixo é igual e se anula.
+        float around = 0.5 * (luma(glowAt(q + vec2(0.0, 0.055))) + luma(glowAt(q - vec2(0.0, 0.055))));
+        streak += max(0.0, luma(glowAt(q)) - around) * w;
+      }
+      col = addLight(col, (1.0 - exp(-streak * 0.75)) * vec3(0.22, 0.5, 1.0) * u_l0.z);
+    }
+    // Raios: a luz caminha do que é claro para longe da fonte, no alto (que anda devagar).
+    if (u_l0.w > 0.0) {
+      vec2 sun = vec2(0.5 + 0.32 * sin(u_time * 0.11 + u_seed), -0.18);
+      vec2 dir = (sun - uv) * 0.72;
+      vec3 r = vec3(0.0);
+      float j = hash12(gl_FragCoord.xy + 9.0);
+      for (int i = 0; i < 28; i++) {
+        float f = (float(i) + j) / 28.0;
+        r += glowAt(uv + dir * f) * (1.0 - f * 0.65);
+      }
+      // Feixes: a luz não chega por igual em todos os ângulos.
+      vec2 d = (uv - sun) * asp;
+      float ang = atan(d.x, d.y);
+      float beams = 0.45 + 0.55 * vnoise(vec2(ang * 13.0 + u_seed, u_time * 0.25)) + 0.35 * vnoise(vec2(ang * 34.0, u_time * 0.4 + 7.0));
+      col = addLight(col, r / 28.0 * beams * vec3(1.0, 0.9, 0.7) * u_l0.w * 1.35);
+    }
+  }
+  // Luz vazando: manchas quentes que entram pelos lados, andam e mudam de tamanho.
+  if (u_l1.x > 0.0) {
+    vec2 q = (uv - 0.5) * asp;
+    vec3 leak = vec3(0.0);
+    for (int i = 0; i < 3; i++) {
+      float fi = float(i);
+      float side = i == 1 ? 1.0 : -1.0;
+      float t = u_time * (0.22 + 0.07 * fi) + u_seed * 0.37 + fi * 11.3;
+      vec2 c = vec2(side * asp.x * (0.62 - 0.22 * vnoise(vec2(t, fi))), (vnoise(vec2(t * 0.8, fi + 5.0)) - 0.5) * asp.y * 1.5);
+      vec2 e = (q - c) * vec2(1.5, 0.8);
+      float wob = vnoise(q * 2.2 + vec2(t * 0.9, fi * 3.0)) * 0.22;
+      float m = smoothstep(0.62, 0.0, length(e) - wob);
+      vec3 tint = i == 0 ? vec3(1.0, 0.42, 0.08) : i == 1 ? vec3(1.0, 0.18, 0.30) : vec3(1.0, 0.72, 0.28);
+      leak += tint * m * m * (0.55 + 0.6 * vnoise(vec2(t * 1.7, fi + 9.0)));
+    }
+    col = addLight(col, leak * u_l1.x * 0.85);
+  }
+  if (u_l2.w > 0.0) {
+    vec2 cc = (uv - 0.5) * asp / length(asp * 0.5);
+    col *= 1.0 - u_l2.w * smoothstep(0.35, 1.15, length(cc)) * 0.85;
+  }
+  // Um grão mínimo: degradê largo de luz sem faixas.
+  col += (hash12(gl_FragCoord.xy + u_frame * 1.7) - 0.5) / 255.0 * u_grain;
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
+
 // ---------------------------------------------------------------------------------------------- brilho (2 passos)
 
 /** Passo 1: em 1/4 do tamanho, só o que é claro, espalhado na horizontal. */
@@ -695,7 +833,7 @@ void main() {
 
 type Prog = { prog: WebGLProgram; loc: Map<string, WebGLUniformLocation | null> };
 
-const FRAGS = { vhs: VHS_FRAG, retro: RETRO_FRAG, glitch: GLITCH_FRAG, hacker: HACKER_FRAG, film: FILM_FRAG } as const;
+const FRAGS = { vhs: VHS_FRAG, retro: RETRO_FRAG, glitch: GLITCH_FRAG, hacker: HACKER_FRAG, film: FILM_FRAG, light: LIGHT_FRAG } as const;
 
 /** As letras da chuva de código (números, hexadecimal e símbolos). */
 const GLYPH_CHARS = '0123456789ABCDEF<>/=+*#%$&@?!:;{';
@@ -838,7 +976,7 @@ export class EffectRenderer {
     const P = fr.params;
     const ref = Math.min(w, h) / 1080;
     // Brilho (antes do passo principal, que lê o resultado).
-    const glowAmt = fr.type === 'retro' ? P.bloom : fr.type === 'hacker' ? P.glow : fr.type === 'film' ? P.halation : 0;
+    const glowAmt = fr.type === 'retro' ? P.bloom : fr.type === 'hacker' ? P.glow : fr.type === 'film' ? P.halation : fr.type === 'light' ? P.bloom + P.haze + P.streak + P.rays : 0;
     const glowTex = glowAmt > 0.001 ? this.glow(src, flip, w, h, fr.type === 'film' ? 0.62 : fr.type === 'hacker' ? 0.35 : 0.55, outFb, vpi) : null;
 
     const p = this.program(fr.type, QUAD_VERT, FRAGS[fr.type]);
@@ -900,6 +1038,11 @@ export class EffectRenderer {
       gl.bindTexture(gl.TEXTURE_2D, this.glyphs());
       gl.activeTexture(gl.TEXTURE0);
       gl.uniform1i(this.u(p, 'u_glyphs'), 2);
+    } else if (fr.type === 'light') {
+      v4('u_l0', P.bloom, P.haze, P.streak, P.rays);
+      v4('u_l1', P.leak, P.duo, P.police, P.dark);
+      v4('u_l2', P.sat, P.contrast, P.warm, P.vignette);
+      gl.uniform1f(this.u(p, 'u_grain'), fr.amount > 0 ? 1.5 : 0);
     } else if (fr.type === 'film') {
       const f = fr.film!;
       v4('u_f0', P.grain, P.grainSize, P.bw, P.sepia);
