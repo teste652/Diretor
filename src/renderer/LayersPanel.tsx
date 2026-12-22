@@ -4,11 +4,12 @@
 
 import { useMemo, useState } from 'react';
 import { type Clip, clipLabel, findClip } from '../core/model';
+import { forgottenLayers } from '../core/forgotten';
 import { type LayerGroup, layerFeatures, layerGroups, timeToShow } from '../core/layers';
 import { kfArea } from './KeyframeArea';
 import { pages } from './pages';
 import { maskEdit, playback, session, useSession } from './store';
-import { Icon } from './ui';
+import { Icon, run } from './ui';
 import './layers.css';
 
 /**
@@ -118,6 +119,7 @@ export function LayersPanel({ openProps }: { openProps: () => void }) {
     .filter((x) => x.clips.length);
   return (
     <div className="layers" data-testid="layers-panel">
+      <ForgottenNote />
       {!hasAi && <p className="hint layers-hint">O que a IA fizer aparece aqui, por etapa.</p>}
       {total > 8 && (
         <input
@@ -147,6 +149,44 @@ export function LayersPanel({ openProps }: { openProps: () => void }) {
           ))}
         </section>
       ))}
+    </div>
+  );
+}
+
+/** Camadas que nunca aparecem e nada usa: quais são, e apagar de uma vez (depois de confirmar; Ctrl+Z traz de volta). */
+function ForgottenNote() {
+  const s = useSession();
+  const lost = useMemo(() => forgottenLayers(s.view), [s.view]);
+  const [asking, setAsking] = useState(false);
+  if (!lost.length) return null;
+  const many = lost.length > 1;
+  const names = lost.map((c) => clipLabel(c) || KIND_WORD[c.kind]);
+  return (
+    <div className="layers-lost" data-testid="layers-lost">
+      <button type="button" className="layers-lost-text" title={`${names.join('\n')}\nOpacidade em 0 do começo ao fim: não aparecem, mas pesam. Clique para escolher na linha do tempo.`} onClick={() => pick(lost.map((c) => c.id))}>
+        {asking ? `Apagar ${many ? `estas ${lost.length}` : 'esta'}? ${names.slice(0, 3).join(', ')}${lost.length > 3 ? '…' : ''}` : `${lost.length} camada${many ? 's' : ''} que nunca aparece${many ? 'm' : ''}`}
+      </button>
+      {asking ? (
+        <span className="row">
+          <button
+            className="btn small danger"
+            onClick={() => {
+              setAsking(false);
+              run(lost.map((c) => ({ op: 'removeClip', clipId: c.id })), many ? 'Apagar camadas invisíveis' : 'Apagar camada invisível');
+            }}
+            data-testid="layers-lost-yes"
+          >
+            Apagar
+          </button>
+          <button className="btn small" onClick={() => setAsking(false)} data-testid="layers-lost-no">
+            Não
+          </button>
+        </span>
+      ) : (
+        <button className="btn small" onClick={() => (pick(lost.map((c) => c.id)), setAsking(true))} data-testid="layers-lost-clean">
+          Limpar…
+        </button>
+      )}
     </div>
   );
 }

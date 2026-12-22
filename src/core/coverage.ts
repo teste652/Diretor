@@ -10,6 +10,7 @@
 //
 // A linha do tempo (a faixa listrada no clipe), o get_context e a conferência da edição (review_edit) leem daqui.
 
+import { forgottenLayers } from './forgotten';
 import { type Clip, type ImageClip, type MediaItem, type Project, type ShapeClip, type VideoClip, type VisualClip, in3D, type Layer3DClip } from './model';
 import { TRANSITION_MAX } from './transitions';
 import { evalClipProp, flatTurn } from './properties';
@@ -579,6 +580,14 @@ export function coverageWarnings(p: Project, opts: CoverageOptions = {}): Record
       edges: b.edges,
       clipIds: b.clipIds,
       fix: borderFix(p, b),
+    });
+  const lost = forgottenLayers(p);
+  if (lost.length)
+    out.push({
+      kind: 'camadasInvisiveis',
+      count: lost.length,
+      clipIds: lost.slice(0, 20).map((c) => c.id),
+      fix: 'Camadas com Opacidade fixa em 0 que nada usa: pesam e nunca aparecem. As que você mesmo criou e não usa mais, tire com removeClip. As outras são da pessoa: avise e só tire se ela pedir (na aba Camadas ela apaga todas num clique).',
     });
   return out;
 }
