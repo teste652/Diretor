@@ -6700,7 +6700,8 @@ const mkHid = await ev(() => ({ overlay: !!document.querySelector('[data-testid=
 await page.click('[data-testid=edge-check-show]').catch(() => undefined);
 const mkBack = await ev(() => !!document.querySelector('[data-testid=edge-check-overlay]'));
 check('Esconder marcas tira o ciano e o vermelho da prévia; Mostrar marcas traz de volta', !mkHid.overlay && mkHid.show && mkBack, JSON.stringify({ mkHid, mkBack }));
-// Corrigir a pior mancha: um traço do pincel no lugar do vão, encolhendo a máscara, com a melhor das forças testadas.
+// Corrigir a pior mancha: um traço do pincel no lugar do vão, encolhendo a máscara, com a melhor das forças testadas
+// (a forma está 4 px maior: forte demais seria a letra em cima do quadrado).
 const fixPx = () => ev(() => window.__diretor.edgeChecks.forLayer('bd-txt').frames.reduce((a, f) => a + f.gaps + f.over, 0));
 const fixPx0 = await fixPx();
 await page.click('[data-testid=edge-check-fix]').catch(() => undefined);
@@ -6713,7 +6714,7 @@ const worstFixed = await ev(() => {
 await shot('borda-1c-corrigir-a-pior-mancha');
 check(
   'Corrigir a pior mancha: põe um traço do pincel no vão com a melhor força (um passo do desfazer) e confere de novo',
-  fixDone && worstFixed.edits?.length === 1 && worstFixed.edits[0].push < 0 && worstFixed.label === 'Corrigir a pior mancha' && /Traço posto/.test(worstFixed.text) && fixPx1 < fixPx0 * 0.9,
+  fixDone && worstFixed.edits?.length === 1 && worstFixed.edits[0].push <= -3 && worstFixed.edits[0].push >= -8 && worstFixed.label === 'Corrigir a pior mancha' && /Traço posto/.test(worstFixed.text) && fixPx1 < fixPx0 * 0.9,
   JSON.stringify({ fixPx0, fixPx1, worstFixed }),
 );
 await ev(() => window.__diretor.session.undo());

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkEdgeFrame, edgeShift, jumpFrames } from '../src/core/edgeCheck';
+import { checkEdgeFrame, edgeMiss, edgeShift, edgeTruth, jumpFrames } from '../src/core/edgeCheck';
 
 const W = 140;
 const H = 120;
@@ -47,6 +47,17 @@ describe('conferir atrás da pessoa', () => {
     expect(checkEdgeFrame({ w: W, h: H, video, person: mask(41), ink }).blobs).toEqual([]);
     expect(checkEdgeFrame({ w: W, h: H, video, person: mask(39), ink }).blobs).toEqual([]);
     expect(checkEdgeFrame({ w: W, h: H, video, person: mask(42.5), ink }).gaps).toBeGreaterThan(20);
+  });
+
+  it('comparar várias bordas: ganha a certa, e empurrar para bem dentro da pessoa conta como letra em cima dela', () => {
+    const truth = edgeTruth({ w: W, h: H, video, person: mask(45), ink }, 19);
+    const miss = (r: number) => edgeMiss(truth, mask(r), W, H);
+    const sum = (r: number) => miss(r).gaps + miss(r).over;
+    expect(sum(40)).toBeLessThanOrEqual(2);
+    expect(miss(45).gaps).toBeGreaterThan(100);
+    expect(sum(43)).toBeLessThan(sum(45));
+    expect(miss(30).over).toBeGreaterThan(300);
+    expect(sum(30)).toBeGreaterThan(sum(35));
   });
 
   it('sem letra perto da borda, não confere nada', () => {

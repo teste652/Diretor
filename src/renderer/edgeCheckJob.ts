@@ -5,7 +5,7 @@
 // prévia marcar os pixels e para a IA ler (com uma folha dos piores quadros).
 
 import { useSyncExternalStore } from 'react';
-import { checkEdgeFrame, type EdgeIssueKind, edgeShift, jumpFrames } from '../core/edgeCheck';
+import { checkEdgeFrame, type EdgeIssueKind, edgeMiss, edgeShift, edgeTruth, jumpFrames } from '../core/edgeCheck';
 import { type ClipMatte, hasPerson, isPersonMatte } from '../core/mask';
 import { type Clip, type ImageClip, newId, type Project, type VideoClip, type VisualClip, findClip } from '../core/model';
 import { drawFlat, isActiveAt, matteAt, matteImage, renderFrame } from '../core/render';
@@ -17,7 +17,7 @@ import { effect } from './effectPass';
 import { ExportVideos } from './exportVideos';
 import { fontsReady } from './fonts';
 import { cutouts } from './cutouts';
-import { type FixPlan, fixHelps, planFix, type Spot, spots } from '../core/edgeFix';
+import { FIX_PUSHES, type FixPlan, fixHelps, pickPush, planFix, type Spot, spots } from '../core/edgeFix';
 import { imageGetter, imagePool } from './images';
 import { scene3d } from './scene3dPass';
 import { transition } from './transitionPass';
@@ -333,6 +333,7 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
     };
     let prevPerson: Uint8ClampedArray | null = null;
     const shifts: (number | null)[] = [];
+    let fixBefore = 0;
     // Ajustar contorno sozinho: o mesmo quadro (o vídeo lido uma vez só) com cada Contorno geral.
     const variants = variantsIn.map((v) => ({ p: v.p, out: { offset: v.key, gaps: 0, over: 0, bad: 0 } as OffsetTry }));
     for (let i = 0; i < times.length; i++) {
@@ -362,12 +363,17 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
       });
       const ink = grab(() => drawFlat(ctx, p, bare, t, opts, 1));
       const res = checkEdgeFrame({ w: crop.w, h: crop.h, video, person, ink });
+      const truth = job.fix ? edgeTruth({ w: crop.w, h: crop.h, video, person, ink }, Math.max(...FIX_PUSHES) + 4) : null;
+      if (truth) {
+        const now = edgeMiss(truth, person, crop.w, crop.h);
+        fixBefore += now.gaps + now.over;
+      }
       for (const vr of variants) {
         const alt = grab(() => {
           const mi = matteImage(vr.p, layer, t, opts, 1);
           if (mi) ctx.drawImage(mi.image, 0, 0, W, H);
         });
-        const r2 = checkEdgeFrame({ w: crop.w, h: crop.h, video, person: alt, ink });
+        const r2 = truth ? edgeMiss(truth, alt, crop.w, crop.h) : checkEdgeFrame({ w: crop.w, h: crop.h, video, person: alt, ink });
         vr.out.gaps += r2.gaps;
         vr.out.over += r2.over;
         if (r2.gaps + r2.over >= 6) vr.out.bad++;
@@ -394,10 +400,9 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
     }
     jumpFrames(shifts).forEach((j, i) => (job.frames[i].jump = j));
     if (job.fix) {
-      const before = job.frames.reduce((a, f) => a + f.gaps + f.over, 0);
+      const before = fixBefore;
       const tried = variants.map((v) => ({ push: v.out.offset, px: v.out.gaps + v.out.over }));
-      // Empate: a força menor (a lista vem da menor para a maior).
-      const i = tried.reduce((b, x, n) => (x.px < tried[b].px ? n : b), 0);
+      const i = pickPush(before, tried);
       job.fix = { ...job.fix, before, tries: tried, best: tried[i] && fixHelps(before, tried[i].px) ? { ...tried[i], ops: job.fix.plan.tries[i].ops } : null };
     } else if (variants.length) {
       job.tries = variants.map((v) => v.out);
