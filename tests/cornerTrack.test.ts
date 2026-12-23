@@ -5,6 +5,7 @@ import { type Layer3DClip, type Project, type VideoClip, createProject, parsePro
 import { applyOps, validateOp } from '../src/core/operations';
 import { rangeSignature } from '../src/core/renderCache';
 import { apply, cameraAt, project, sceneAt, worldMatrix } from '../src/core/scene3d';
+import { PLANE_FOCAL } from '../src/core/solve3d';
 import { clip } from './fixtures';
 
 const W = 1080;
@@ -128,6 +129,60 @@ describe('4 cantos prontos, quadro a quadro', () => {
     expect(solveCorners(p, v, 'x', [{ time: 1.5, points: foot(corners(0)) as Pt[] }])).toHaveProperty('error');
     expect(validateOp(p, { op: 'glue3d', clipId: 's', solveId: 'nada' }).length).toBeGreaterThan(0);
     expect(validateOp(p, { op: 'glue3d', clipId: 's', box: [0, 0, 0, 0] }).length).toBeGreaterThan(0);
+  });
+});
+
+describe('volume preso nos cantos', () => {
+  /** Uma placa de 4×1 girando em volta do eixo vertical na frente de uma lente de `f` larguras do vídeo (1280×720). */
+  const board = (f: number, turn: (i: number) => number) =>
+    Array.from({ length: N }, (_, i) => {
+      const a = turn(i);
+      const see = (x: number, y: number, z = 0): Pt => {
+        const X = x * Math.cos(a) - z * Math.sin(a);
+        const Z = 14 * f + x * Math.sin(a) + z * Math.cos(a);
+        return [540 + 1080 * f * (X / Z), 960 + 1080 * f * ((y - 0.6) / Z)];
+      };
+      return { time: at(i), points: [see(-2, -0.5), see(2, -0.5), see(2, 0.5), see(-2, 0.5)], see };
+    });
+  const place = () => {
+    const { p } = setup();
+    const q = applyOps(p, ['scale', 'x'].map((prop) => ({ op: 'clearKeyframes' as const, clipId: 'v', prop }))).project;
+    return applyOps(q, [{ op: 'setProperty', clipId: 'v', prop: 'scale', value: 1 }, { op: 'setProperty', clipId: 'v', prop: 'x', value: 0 }]).project;
+  };
+
+  it('acha a lente pelos próprios cantos, e a espessura vai para trás da letra, no lugar certo', () => {
+    const p = place();
+    for (const lens of [1.1, 3, 6.5]) {
+      const rows = board(lens, (i) => -0.2 + (i / N) * 1.4);
+      const s = solveCorners(p, clip(p, 'v') as VideoClip, `c4_${lens}`, rows);
+      if ('error' in s) throw new Error(s.error);
+      expect(Math.abs(s.focal / lens - 1)).toBeLessThan(0.04);
+      solveStore.set(s.id, s);
+      const q = applyOps(p, [{ op: 'glue3d', clipId: 's', solveId: s.id }]).project;
+      // A camada tem 400×90 px para uma placa de 4×1: o px médio dá a profundidade.
+      const px = Math.sqrt((4 / 400) * (1 / 90));
+      for (const i of [5, 30, 55]) {
+        const m = worldMatrix(q, clip(q, 's') as Layer3DClip, at(i));
+        const back = project(cameraAt(q, at(i)), W, H, apply(m, [-200, 45, -60]))!;
+        const want = rows[i].see(-2, -0.5, 60 * px);
+        expect(Math.hypot(back.x - want[0], back.y - want[1])).toBeLessThan(2.5);
+        expect(back.depth).toBeGreaterThan(project(cameraAt(q, at(i)), W, H, apply(m, [-200, 45, 0]))!.depth);
+      }
+    }
+  });
+
+  it('sem giro que diga a lente, vale a suposta', () => {
+    const p = place();
+    const s = solveCorners(p, clip(p, 'v') as VideoClip, 'c4_reto', board(5, () => 0));
+    expect('focal' in s && s.focal).toBe(PLANE_FOCAL);
+  });
+
+  it('solid.drawn: guarda, valida e muda a chave do cache', () => {
+    const p = applyOps(setup().p, [{ op: 'addClip', clip: { kind: 'title', id: 't', text: 'FLOWER', start: 1, duration: 2, threeD: true, solid: { depth: 50 } } }]).project;
+    const q = applyOps(p, [{ op: 'updateClip', clipId: 't', set: { solid: { drawn: true } } }]).project;
+    expect((clip(parseProject(JSON.parse(JSON.stringify(q))), 't') as { solid?: object }).solid).toMatchObject({ depth: 50, drawn: true });
+    expect(rangeSignature(p, 1, 2)).not.toBe(rangeSignature(q, 1, 2));
+    expect(validateOp(p, { op: 'updateClip', clipId: 't', set: { solid: { drawn: 1 } } } as never).length).toBeGreaterThan(0);
   });
 });
 

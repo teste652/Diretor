@@ -7595,6 +7595,63 @@ await ev(() => {
   const bent = await seen(30);
   check('Arco (Motion 3D): o meio do texto sobe e as pontas ficam no lugar', Math.abs(flat.foot - bent.foot - 40) < 3 && Math.abs(flat.y0 - bent.y0) < 6 && Math.abs(flat.x0 - bent.x0) < 2, JSON.stringify({ flat, bent }));
 
+  // Volume que mantém o desenho do texto (pela tela): virado, aparece a lateral e a frente continua com o contorno dela.
+  await ev(() => {
+    const D = window.__diretor;
+    D.session.dispatch([
+      { op: 'setProperty', clipId: 'c4t', prop: 'arc', value: 0 },
+      { op: 'setProperty', clipId: 'c4t', prop: 'rotY', value: 50 },
+      { op: 'updateClip', clipId: 'c4t', set: { style: { stroke: '#0000ff', strokeWidth: 5 } } },
+    ]);
+    D.session.setSelection({ clipIds: ['c4t'] });
+  });
+  const inks = () =>
+    ev(async () => {
+      const D = window.__diretor;
+      D.playback.seek(0.51);
+      await D.previewSettled();
+      const c = document.createElement('canvas');
+      c.width = 640;
+      c.height = 360;
+      const g = c.getContext('2d');
+      g.drawImage(document.querySelector('[data-testid=preview-canvas]'), 0, 0, 640, 360);
+      const d = g.getImageData(0, 0, 640, 360).data;
+      const o = { green: 0, blue: 0, red: 0 };
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 1] > 200 && d[i] < 60 && d[i + 2] < 60) o.green++;
+        else if (d[i + 2] > 200 && d[i] < 60 && d[i + 1] < 60) o.blue++;
+        else if (d[i] > 60 && d[i + 1] < d[i] * 0.45 && d[i + 2] < d[i] * 0.45) o.red++;
+      }
+      return o;
+    });
+  const thin = await inks();
+  await ev(() => window.__diretor.pages.set('motion'));
+  await page.click('[data-testid=solid-drawn]');
+  await page.fill('[data-testid=solid-depth]', '60');
+  await page.press('[data-testid=solid-depth]', 'Enter');
+  await ev(() => {
+    window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'c4t', set: { solid: { side: '#ff0000', material: 'fosco' } } }]);
+    window.__diretor.pages.set('editar');
+  });
+  await page.waitForSelector('[data-testid=preview-canvas]');
+  const thick = await inks();
+  await shot('prender-3d-5-volume');
+  const solidNow = await ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'c4t').solid);
+  // E com um molde: some inteiro onde o molde tapa (a frente e a lateral).
+  await ev(() => {
+    window.__diretor.session.dispatch([
+      { op: 'addClip', clip: { kind: 'shape', id: 'c4b', start: 0, duration: 4, shape: { type: 'rect', width: 640, height: 360, color: '#ffffff' } } },
+      { op: 'setMatte', clipId: 'c4t', source: 'c4b', mode: 'luma', invert: true },
+    ]);
+  });
+  const hidden = await inks();
+  await ev(() => window.__diretor.session.dispatch([{ op: 'setMatte', clipId: 'c4t', remove: true }, { op: 'removeClip', clipId: 'c4b' }]));
+  check(
+    'volume mantendo as cores do texto: virado, aparece a lateral e a frente fica igual (cor e contorno); o molde esconde os dois',
+    solidNow?.drawn === true && solidNow.depth === 60 && thin.red < 20 && thick.red > 300 && thick.green > thin.green * 0.9 && thick.blue > thin.blue * 0.6 && hidden.green + hidden.red + hidden.blue < 20,
+    JSON.stringify({ thin, thick, hidden, solidNow }),
+  );
+
   // O molde é outro vídeo, com a mesma barra: tocando, o buraco não pode escorregar do lugar da barra branca.
   await ev(() => {
     const s = window.__diretor.session;

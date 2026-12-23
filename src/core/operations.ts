@@ -912,7 +912,7 @@ const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS];
-const SOLID_KEYS = ['depth', 'bevel', 'material', 'side'];
+const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'drawn'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
   addMedia: ['media'],
@@ -1335,11 +1335,12 @@ function validateTextFx(kind: ClipKind, v: unknown, push: (code: OpError['code']
 
 function validateSolid(v: unknown, push: (code: OpError['code'], m: string) => void): void {
   if (v === undefined || v === null) return;
-  if (!isObj(v)) return push('invalid_param', 'solid deve ser um objeto {depth?, bevel?, material?, side?} ou null.');
+  if (!isObj(v)) return push('invalid_param', 'solid deve ser um objeto {depth?, bevel?, material?, side?, drawn?} ou null.');
   for (const k of Object.keys(v)) if (!SOLID_KEYS.includes(k)) push('invalid_param', `solid.${k} não existe (use ${SOLID_KEYS.join(', ')}).`);
   const so = v as Partial<Record<keyof Solid3D, unknown>>;
   if (so.depth !== undefined && (!isNum(so.depth) || so.depth < 0 || so.depth > SOLID_DEPTH_MAX)) push('out_of_range', `solid.depth (profundidade) vai de 0 a ${SOLID_DEPTH_MAX} px.`);
   if (so.bevel !== undefined && (!isNum(so.bevel) || so.bevel < 0 || so.bevel > SOLID_BEVEL_MAX)) push('out_of_range', `solid.bevel (chanfro) vai de 0 a ${SOLID_BEVEL_MAX} px.`);
+  if (so.drawn !== undefined && typeof so.drawn !== 'boolean') push('invalid_param', 'solid.drawn (manter o desenho do texto) deve ser true ou false.');
   if (so.material !== undefined && !MATERIALS_3D.includes(so.material as Solid3D['material'])) push('invalid_param', `solid.material: ${MATERIALS_3D.join(', ')}.`);
   if (so.side !== undefined && (!isStr(so.side) || (so.side !== '' && !COLOR_RE.test(so.side.trim())))) push('invalid_param', 'solid.side (cor da lateral) deve ser uma cor CSS ou "" (automática).');
 }
@@ -3435,7 +3436,7 @@ function withStyle(base: TextStyle, patch: Partial<TextStyle> | undefined): Text
   return out;
 }
 
-const roundSolid = (v: Solid3D): Solid3D => ({ depth: Math.round(v.depth * 10) / 10, bevel: Math.round(v.bevel * 10) / 10, material: v.material, ...(v.side ? { side: v.side } : {}) });
+const roundSolid = (v: Solid3D): Solid3D => ({ depth: Math.round(v.depth * 10) / 10, bevel: Math.round(v.bevel * 10) / 10, material: v.material, ...(v.side ? { side: v.side } : {}), ...(v.drawn ? { drawn: true } : {}) });
 /** Os tipos de clipe que ganham volume 3D. */
 const isSolidKind = (k: ClipKind) => k === 'title' || k === 'shape' || k === 'image';
 const roundShape = (v: ShapeSpec): ShapeSpec => ({ ...v, width: Math.round(v.width), height: Math.round(v.height), radius: Math.round(v.radius), color: v.color.trim() });

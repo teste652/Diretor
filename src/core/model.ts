@@ -225,6 +225,11 @@ export interface Solid3D {
   material: Material3D;
   /** Cor da lateral. Sem ela: a cor da frente mais escura (texto e forma) ou a cor da beirada da imagem. */
   side?: string;
+  /**
+   * Só no título: a frente continua com o desenho do texto (degradê, contornos, letras entrando uma a uma) e o volume sai
+   * do contorno dele. Sem isto, as letras viram uma peça de uma cor só, com chanfro.
+   */
+  drawn?: boolean;
 }
 
 /** Campos da tela Motion 3D numa camada que aparece na imagem (vídeo, título, imagem e forma). */
@@ -1310,6 +1315,7 @@ export function normalizeSolid(raw: unknown): Solid3D | null {
     material: MATERIALS_3D.includes(r.material as Material3D) ? (r.material as Material3D) : DEFAULT_SOLID.material,
     // Cor da lateral só quando escolhida ("" volta para a automática).
     ...(str(r.side, '').trim() ? { side: str(r.side, '').trim() } : {}),
+    ...(r.drawn === true ? { drawn: true } : {}),
   };
 }
 

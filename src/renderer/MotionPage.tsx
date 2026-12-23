@@ -498,13 +498,26 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                   <span>Profund.</span>
                   <NumberField value={solid?.depth ?? 0} min={0} max={1000} step={1} digits={0} onCommit={(depth) => setSolid({ depth }, 'Profundidade')} testId="solid-depth" />
                 </div>
-                {c.kind !== 'image' && (
+                {c.kind !== 'image' && !(c.kind === 'title' && solid?.drawn) && (
                   <div className="unit-field labeled" title="Borda arredondada do volume">
                     <span>Chanfro</span>
                     <NumberField value={solid?.bevel ?? 0} min={0} max={60} step={1} digits={0} onCommit={(bevel) => setSolid({ bevel }, 'Chanfro')} />
                   </div>
                 )}
               </div>
+              {c.kind === 'title' && (
+                <label className="row" style={{ gap: 6, margin: '6px 0', alignItems: 'center' }} title="A frente continua com o degradê, o contorno e a animação das letras; o volume sai do contorno. Desligado, a letra vira uma cor só, com chanfro.">
+                  <input
+                    type="checkbox"
+                    checked={!!solid?.drawn}
+                    onChange={(e) => setSolid({ drawn: e.target.checked, depth: solid && solid.depth > 0 ? solid.depth : DEFAULT_SOLID.depth }, e.target.checked ? 'Volume com as cores do texto' : 'Volume de uma cor só')}
+                    data-testid="solid-drawn"
+                  />
+                  <span className="hint" style={{ margin: 0 }}>
+                    Manter as cores e o contorno do texto
+                  </span>
+                </label>
+              )}
               <div className="axis-row solid-side" title={c.kind === 'image' ? 'Cor da lateral. Auto: a cor da beirada da imagem, um pouco mais escura' : 'Cor da lateral. Auto: a cor da frente, um pouco mais escura'}>
                 <span className="solid-side-label">Lateral</span>
                 <button

@@ -135,6 +135,42 @@ function convex(q: Pt[]): boolean {
   });
 }
 
+/**
+ * A lente (em larguras do vídeo) que explica os cantos: a superfície é um retângulo que gira na frente da câmera, então
+ * os dois lados dela continuam perpendiculares e com a mesma proporção em todos os quadros. É o que dá a profundidade de
+ * uma letra com volume. Sem giro que baste para saber, a suposta (PLANE_FOCAL).
+ */
+export function cornerLens(rows: { H: number[]; area: number }[]): number {
+  const cost = (f: number) => {
+    let sum = 0;
+    let all = 0;
+    const ratio: [number, number][] = [];
+    for (const { H, area } of rows) {
+      const x = [H[0] / f, H[3] / f, H[6]];
+      const y = [H[1] / f, H[4] / f, H[7]];
+      const [lx, ly] = [Math.hypot(...x), Math.hypot(...y)];
+      const c = (x[0] * y[0] + x[1] * y[1] + x[2] * y[2]) / (lx * ly);
+      const k = Math.sqrt(area);
+      sum += k * c * c;
+      all += k;
+      ratio.push([Math.log(lx / ly), k]);
+    }
+    const mean = ratio.reduce((s, [r, k]) => s + r * k, 0) / all;
+    return (sum + ratio.reduce((s, [r, k]) => s + k * (r - mean) ** 2, 0)) / all;
+  };
+  const base = cost(PLANE_FOCAL);
+  let best = PLANE_FOCAL;
+  let least = base;
+  let most = base;
+  for (let f = 0.4; f < 12; f *= 1.02) {
+    const c = cost(f);
+    if (c < least) [best, least] = [f, c];
+    most = Math.max(most, c);
+  }
+  // Todas as lentes explicam quase igual (ela não gira): não dá para saber.
+  return most < 1e-4 || least > most * 0.5 || best < 0.41 || best > 11.5 ? PLANE_FOCAL : best;
+}
+
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 /** Os cantos de uma camada, presos no vídeo `v`: um 3D "plane" que o glue3d usa sem precisar de marcas. */
@@ -171,11 +207,13 @@ export function solveCorners(p: Project, v: VideoClip, id: string, frames: Corne
   const [a, b, c, d] = ref.q;
   const w = (dist(a, b) + dist(d, c)) / 2;
   const h = (dist(a, d) + dist(b, c)) / 2;
-  const f = PLANE_FOCAL;
-  const m = rows.map((r) => {
-    // A escala da homografia é livre: a distância do meio sai do tamanho (metade do tamanho, o dobro da distância).
-    const H0 = rectTo(r.q, w, h);
-    const s = Math.sqrt(ref.area / r.area) / H0[8];
+  // A escala da homografia é livre: a distância do meio sai do tamanho dos lados, já com a lente.
+  const Hs = rows.map((r) => ({ H: rectTo(r.q, w, h), area: r.area }));
+  const f = cornerLens(Hs);
+  const side = (H: number[]) => Math.sqrt(Math.hypot(H[0] / f, H[3] / f, H[6]) * Math.hypot(H[1] / f, H[4] / f, H[7])) / H[8];
+  const side0 = side(Hs[rows.indexOf(ref)].H);
+  const m = Hs.map(({ H: H0 }) => {
+    const s = side0 / side(H0) / H0[8];
     const H = H0.map((x) => x * s);
     // A direção para fora da superfície, com a lente suposta.
     const x = [H[0] / f, H[3] / f, H[6]];
