@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { cutKeyframes, partitionKeyframes } from '../src/core/keyframes';
 import { type AnimProp, type Clip, createProject, findClip } from '../src/core/model';
 import { applyOps } from '../src/core/operations';
-import { evalProp, sortedKeyframes } from '../src/core/properties';
+import { evalClipProp, evalProp, sortedKeyframes } from '../src/core/properties';
+import { isActiveAt } from '../src/core/render';
 import { round, snapToFrame } from '../src/core/time';
 
 type O = Parameters<typeof applyOps>[1][number];
@@ -216,5 +217,19 @@ describe('tempo', () => {
   it('em ms e quadro mais próximo', () => {
     expect(round(1.23456)).toBe(1.235);
     expect(snapToFrame(2.01, 30)).toBeCloseTo(2, 9);
+  });
+});
+
+describe('camada e ponto postos na agulha valem já naquele quadro', () => {
+  it('a 60 fps, em qualquer quadro (o tempo é guardado em milésimos)', () => {
+    for (let n = 0; n < 240; n++) {
+      const T = n / 60;
+      const start = Math.round(T * 1000) / 1000;
+      const c = { id: 't', kind: 'title', trackId: 'x', name: '', start, duration: 2, props: { x: { value: 0, keyframes: [{ id: 'a', t: 0, v: 5, ease: 'hold' }, { id: 'b', t: Math.round((T + 0.5 - start) * 1000) / 1000, v: 9, ease: 'hold' }] } } } as unknown as Clip;
+      expect(isActiveAt(c, T)).toBe(true);
+      expect(isActiveAt(c, T - 1 / 60)).toBe(false);
+      expect(evalClipProp(c, 'x', T + 0.5 - 1 / 60)).toBe(5);
+      expect(evalClipProp(c, 'x', T + 0.5)).toBe(9);
+    }
   });
 });

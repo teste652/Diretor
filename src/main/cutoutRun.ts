@@ -8,7 +8,7 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { InferenceSession, Tensor } from 'onnxruntime-common';
 import { CUTOUT_BLOCK, encodeMatte, packBlock } from '../core/cutout';
-import { rawFrames } from './tracker';
+import { rawFrames } from './rawFrames';
 
 /** Quadros que a IA vê antes do primeiro que vale (a memória dela). */
 const WARM = 12;
@@ -67,9 +67,7 @@ export async function runCutout(ort: Ort, job: CutoutJob, signal: AbortSignal, o
         frames = [];
         onProgress(0, b.block);
       };
-      // Meio quadro antes: o primeiro que sai é sempre o quadro `from`.
-      const start = Math.max(0, (from - 0.5) / fps);
-      const vf = `fps=${fps},scale=${w}:${h}:flags=bicubic,format=rgb24`;
+      const vf = `scale=${w}:${h}:flags=bicubic,format=rgb24`;
       // Enquanto a IA olha um quadro, este lado prepara o próximo e guarda o anterior (a conta dela é fora daqui).
       type Out = Awaited<ReturnType<InferenceSession['run']>>;
       let running: Promise<Out> | null = null;
@@ -90,7 +88,7 @@ export async function runCutout(ort: Ort, job: CutoutJob, signal: AbortSignal, o
         if (frames.length === CUTOUT_BLOCK) save();
       };
       let flip = 0;
-      for await (const rgb of rawFrames(job.ffmpeg, job.path, start, (total + 1) / fps, vf, 'rgb24', size * 3, signal, onProc)) {
+      for await (const rgb of rawFrames({ ffmpeg: job.ffmpeg, path: job.path, start: from / fps, fps, count: total, vf, pixFmt: 'rgb24', size: size * 3 }, signal, onProc)) {
         if (signal.aborted || at >= run.length) break;
         const src = input[(flip ^= 1)];
         for (let i = 0, o = 0; i < size; i++, o += 3) {

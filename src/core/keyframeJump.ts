@@ -9,7 +9,7 @@ import { SAME_T } from './time';
  * antes, porque no fim exato a prévia já mostra o que vem depois (e o ◆ continua aceso: keyframeAt aceita até SAME_T).
  */
 export function keyStop(c: Clip, t: number): number {
-  return c.start + Math.max(0, Math.min(t, c.duration - SAME_T / 2));
+  return c.start + Math.max(0, Math.min(t, c.duration - 0.8 * SAME_T));
 }
 
 /** Folga para "a agulha já está neste ponto" (s): bem menor que o recuo do ponto do fim, para não juntar os dois. */

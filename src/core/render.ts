@@ -34,6 +34,7 @@ import { growShifts } from './cutout';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
+import { FRAME_SLACK } from './time';
 import { applySceneLight, type SceneLight } from './sceneLight';
 import { needsBackdrop, type TextFxFrame, textFxFrame } from './textFx';
 import { drawTextFx } from './textFxRender';
@@ -300,14 +301,20 @@ export function colorSize(r: { w: number; h: number }, f: { width: number; heigh
 }
 
 /**
- * Folga de `isActiveAt` (s): só absorve o ruído do ponto flutuante nas pontas do
+ * Folga de `isActiveAt` (s) nos vídeos: só absorve o ruído do ponto flutuante nas pontas do
  * clipe. Quem precisa decidir do mesmo jeito qual trecho mostra um instante (a
  * agulha do Antes/Depois, os testes) usa esta constante, não o número solto.
  */
 export const ACTIVE_EPS = 1e-9;
 
+/**
+ * O clipe aparece no instante `t`? Uma camada (título, imagem, forma...) criada na agulha aparece já naquele quadro: o
+ * começo dela é guardado em milésimos e pode ficar um pouco depois do quadro (a 60 fps, 0,017 s contra 0,01667 s). As
+ * duas pontas têm a mesma folga: camadas em seguida não se sobrepõem nem deixam buraco.
+ */
 export function isActiveAt(c: Clip, t: number): boolean {
-  return t >= c.start - ACTIVE_EPS && t < c.start + c.duration - ACTIVE_EPS;
+  const slack = c.kind === 'video' ? ACTIVE_EPS : FRAME_SLACK;
+  return t >= c.start - slack && t < c.start + c.duration - slack;
 }
 
 /** Tempo no arquivo original para o tempo `t` da linha do tempo. */

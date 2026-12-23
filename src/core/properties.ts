@@ -3,6 +3,7 @@
 // operações, a validação, o painel de propriedades e as ferramentas MCP são
 // genéricos e passam a aceitar a nova propriedade.
 
+import { FRAME_SLACK } from './time';
 import type { AnimProp, Clip, ClipKind, Curve, Easing, Keyframe, ShapePts } from './model';
 
 export interface PropDef {
@@ -531,9 +532,20 @@ export function propAtPlayhead(clip: Clip, name: string, timelineT: number): { l
   return { local, value: evalProp(ap, local, propDef(name)?.default ?? 0), keyframe: keyframeAt(ap, local) };
 }
 
+/**
+ * O valor desenhado no instante `timelineT`. Um ponto de animação posto num quadro já vale nesse quadro: o tempo dele é
+ * guardado em milésimos e pode ficar um pouco depois do quadro (com a curva Segurar, o valor novo atrasava um quadro).
+ */
 export function evalClipProp(clip: Clip, name: string, timelineT: number): number {
-  const def = propDef(name);
-  return evalProp(clip.props[name], timelineT - clip.start, def?.default ?? 0);
+  const ap = clip.props[name];
+  const t = timelineT - clip.start;
+  return evalProp(ap, onKeyframe(ap, t), propDef(name)?.default ?? 0);
+}
+
+/** `t`, ou o tempo do ponto de animação que está logo depois dele (dentro da folga do arredondamento). */
+export function onKeyframe(ap: AnimProp | undefined, t: number): number {
+  for (const k of ap?.keyframes ?? []) if (k.t > t && k.t - t < FRAME_SLACK) return k.t;
+  return t;
 }
 
 /** Lista de grupos de animação (entrada, saída...) de um clipe, com seu intervalo. */

@@ -15,7 +15,7 @@ export const CUTOUT_BLOCK = 64;
 /** Lado maior do recorte (px): um vídeo maior que isso é recortado neste tamanho. */
 export const CUTOUT_SIDE = 1920;
 /** Muda quando o jeito de recortar muda: os arquivos antigos deixam de valer. */
-export const CUTOUT_VERSION = 1;
+export const CUTOUT_VERSION = 2;
 
 /** Nome do arquivo de um bloco (`key`: a chave do conteúdo do original, a mesma do proxy). */
 export const cutoutFileName = (key: string, block: number): string => `${key}.recorte${CUTOUT_VERSION}-${block}.bin`;
