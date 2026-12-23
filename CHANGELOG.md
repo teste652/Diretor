@@ -17,6 +17,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Cor exata** (ao lado de Fosco, Brilho e Metal): a lateral sai na cor que você escolheu, sem a luz clarear.
   - **Fundo:** a cor da lateral lá atrás. Ela vai em degradê da frente até o fundo.
   - Texto preso nos 4 cantos antes de o volume existir: ligar o volume não tira mais a letra do lugar.
+  - Letra entrando ou saindo, ou camada meio transparente: a lateral clareia junto com a frente (antes, a letra ficava escura por 2 ou 3 quadros).
 - **Recorte por outro vídeo:** tocando a prévia, o molde podia andar uns quadros fora do vídeo. Agora os dois ficam sempre no mesmo quadro.
 - **Preso no 3D, o texto não treme na prévia.** Ele segue o quadro do vídeo que está na tela, e não o relógio.
 - **Texto em 3D atrás da pessoa:** tocando, o recorte ficava velho ou fora do lugar, e a letra passava na frente. Agora acompanha a pessoa.

@@ -7683,6 +7683,51 @@ await ev(() => {
     plain.one > 1000 && faded.one < 20 && faded.front > 200 && faded.middle > plain.middle + 200 && faded.back > plain.back + 200 && sideNow.material === 'cor' && !sideNow.sideBack,
     JSON.stringify({ plain, faded, sideNow }),
   );
+  // A letra entrando: a lateral clareia junto com a frente (antes, aparecia inteira de uma vez), e não se vê por dentro dela.
+  const dim = (t) =>
+    ev(async (t) => {
+      const D = window.__diretor;
+      D.playback.seek(t);
+      await D.previewSettled();
+      const cv = document.querySelector('[data-testid=preview-canvas]');
+      const c = document.createElement('canvas');
+      c.width = cv.width;
+      c.height = cv.height;
+      const g = c.getContext('2d');
+      g.drawImage(cv, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      const front = [];
+      const side = [];
+      for (let i = 0; i < d.length; i += 4) {
+        const [r, gg, b] = [d[i], d[i + 1], d[i + 2]];
+        if (gg > 20 && r < 4 && b < 4) front.push(gg / 255);
+        else if (b > 12 && Math.abs(r - b * 0.573) < 4 && Math.abs(gg - b * 0.32) < 4) side.push(b / 150);
+      }
+      const mid = (l) => (l.sort((x, y) => x - y), l.length ? Math.round(l[l.length >> 1] * 100) / 100 : 0);
+      return { front: mid(front), side: mid(side), n: [front.length, side.length] };
+    }, t);
+  await ev(() =>
+    window.__diretor.session.dispatch([
+      { op: 'setProperty', clipId: 'c4v', prop: 'opacity', value: 0 },
+      { op: 'updateClip', clipId: 'c4t', set: { text: 'H', textFx: { in: { effect: 'letterRise', duration: 1 } } } },
+    ]),
+  );
+  const coming = [];
+  for (const f of [8, 14, 20, 26, 32, 38, 90]) coming.push(await dim(f / 60 + 0.001));
+  await ev(() => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 'c4t', prop: 'opacity', value: 0.5 }]));
+  const halfway = await dim(1.5);
+  await ev(() =>
+    window.__diretor.session.dispatch([
+      { op: 'setProperty', clipId: 'c4t', prop: 'opacity', value: 1 },
+      { op: 'updateClip', clipId: 'c4t', set: { text: 'HHHHH', textFx: null } },
+      { op: 'setProperty', clipId: 'c4v', prop: 'opacity', value: 1 },
+    ]),
+  );
+  check(
+    'volume: na letra entrando e na camada meio transparente, a lateral tem a mesma opacidade da frente',
+    [...coming, halfway].every((x) => Math.abs(x.front - x.side) < 0.06 && x.n[1] > 200) && coming[0].front < 0.8 && coming.at(-1).front === 1 && Math.abs(halfway.front - 0.5) < 0.03,
+    JSON.stringify({ coming, halfway }),
+  );
   // E com um molde: some inteiro onde o molde tapa (a frente e a lateral).
   await ev(() => {
     window.__diretor.session.dispatch([

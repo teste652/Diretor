@@ -1320,6 +1320,8 @@ export interface TextLayout {
   emoji?: { char: string; size: number };
   /** Efeitos de texto (src/core/textFx.ts) neste instante: sem, o texto sai pelo caminho comum. */
   fx?: TextFxFrame;
+  /** As letras que aparecem, todas opacas (o molde do volume: a opacidade de cada uma vai à parte). */
+  whole?: boolean;
   /** Tamanho do quadro do projeto (o vazado cobre o quadro inteiro). */
   frame?: { w: number; h: number };
 }
