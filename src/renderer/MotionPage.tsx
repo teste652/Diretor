@@ -637,10 +637,12 @@ function ShapeFields({ clip: c }: { clip: ShapeClip }) {
 
 // ---------- 2 e 3. vistas e gizmo ----------
 
-type Drag =
+/** `now`: os números do último movimento (soltar pode vir antes de a tela redesenhar com eles). */
+type Drag = { now?: Record<string, number> } & (
   | { mode: 'axis'; axis: 'x' | 'y' | 'z'; clipId: string; sx: number; sy: number; g: Gizmo; base: Record<string, number> }
   | { mode: 'ring'; clipId: string; sx: number; sy: number; ppd: number; base: Record<string, number> }
-  | { mode: 'body'; clipId: string; sx: number; sy: number; ppu: number; flat: boolean; base: Record<string, number> };
+  | { mode: 'body'; clipId: string; sx: number; sy: number; ppu: number; flat: boolean; base: Record<string, number> }
+);
 
 function useFit(ref: React.RefObject<HTMLElement>, aspect: number): { w: number; h: number } {
   const [box, setBox] = useState({ w: 320, h: 180 });
@@ -818,11 +820,15 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
     const dy = pt.y - d.sy;
     const c = findClip(base, d.clipId);
     if (!c) return;
+    const move = (values: Record<string, number>) => {
+      d.now = values;
+      setLive({ clipId: c.id, values });
+    };
     if (d.mode === 'ring') {
       const r = ringRotation(dx, dy, d.ppd);
-      return setLive({ clipId: c.id, values: { rotY: Math.round(d.base.rotY + r.rotY), rotX: Math.round(d.base.rotX + r.rotX) } });
+      return move({ rotY: Math.round(d.base.rotY + r.rotY), rotX: Math.round(d.base.rotX + r.rotX) });
     }
-    if (d.mode === 'body' && d.flat) return setLive({ clipId: c.id, values: { x: Math.round(d.base.x + dx / k), y: Math.round(d.base.y + dy / k) } });
+    if (d.mode === 'body' && d.flat) return move({ x: Math.round(d.base.x + dx / k), y: Math.round(d.base.y + dy / k) });
     let world: Vec3;
     if (d.mode === 'axis') {
       const tip = d.g.axes[d.axis];
@@ -831,7 +837,7 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
       world = d.axis === 'x' ? [a, 0, 0] : d.axis === 'y' ? [0, a, 0] : [0, 0, a];
     } else world = screenDragDelta(view, d.ppu, dx, dy);
     const pd = worldToPropDelta(base, c as Layer3DClip | CameraClip, t, world);
-    setLive({ clipId: c.id, values: { x: Math.round(d.base.x + pd.x), y: Math.round(d.base.y + pd.y), z: Math.round(d.base.z + pd.z) } });
+    move({ x: Math.round(d.base.x + pd.x), y: Math.round(d.base.y + pd.y), z: Math.round(d.base.z + pd.z) });
   };
 
   const onUp = () => {
@@ -839,14 +845,9 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
     drag.current = null;
     if (!d) return;
     const c = findClip(base, d.clipId);
-    const cur = c && findClip(p, d.clipId);
-    if (!c || !cur) return setLive(null);
-    const props = Object.keys(d.base);
+    if (!c) return setLive(null);
     const values: Record<string, number> = {};
-    for (const n of props) {
-      const now = evalClipProp(cur, n, t);
-      if (Math.abs(now - d.base[n]) > 1e-6) values[n] = now;
-    }
+    for (const [n, now] of Object.entries(d.now ?? {})) if (Math.abs(now - d.base[n]) > 1e-6) values[n] = now;
     if (!Object.keys(values).length) return setLive(null);
     // O sparse "z" só vale com o 3D ligado (a camada plana não tem Z).
     if (!isSpatial(c)) delete values.z;

@@ -5982,6 +5982,21 @@ if (arrow) {
 }
 const afterGizmo = await ev((id) => ({ x: window.__diretor.session.view.clips.find((c) => c.id === id).props.x?.value ?? 0, label: window.__diretor.session.past.at(-1)?.label }), textId);
 check('arrastar a seta X do gizmo anda o texto para a direita (um passo de desfazer)', !!arrow && afterGizmo.x - xBefore > 40 && afterGizmo.label === 'Mover no 3D', `${xBefore} → ${afterGizmo.x} (${afterGizmo.label}) · seta ${JSON.stringify(arrow)} · no ponto: ${gizmoHit}`);
+// Soltar logo depois de mover, antes de a tela redesenhar (computador ocupado): o movimento não se perde.
+if (arrow) {
+  const from = afterGizmo.x;
+  const now = await stableBox('[data-testid=gizmo-x] line.hit');
+  const at = [now.x + now.width * 0.7, now.y + now.height / 2];
+  await page.mouse.move(...at);
+  await page.mouse.down();
+  await ev(([x, y]) => {
+    const el = document.elementFromPoint(x, y);
+    for (const [type, dx] of [['pointermove', -30], ['pointermove', -60], ['pointerup', -60]]) el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, clientX: x + dx, clientY: y }));
+  }, at);
+  await page.mouse.up();
+  const quick = await ev((id) => window.__diretor.session.view.clips.find((c) => c.id === id).props.x?.value ?? 0, textId);
+  check('gizmo: arrastar e soltar bem rápido também anda o texto', from - quick > 30, `${from} → ${quick}`);
+}
 // O anel gira: para o lado gira no Y.
 const ring = await page.locator('[data-testid=gizmo-ring]').boundingBox().catch(() => null);
 if (ring) {
