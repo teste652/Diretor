@@ -30,6 +30,7 @@ import { registerCacheSpace } from './cacheSpace';
 import { registerCutouts } from './cutouts';
 import { registerFrameReaders } from './frameReader';
 import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAnalyzer';
+import { type SolveRequest, registerSolver } from './solver';
 import { registerTracker, type TrackRequest } from './tracker';
 import { type EdgeRequest, registerEdgeTracker } from './edgeTracker';
 import { type MoveResult, moveIntoPlace } from './replace';
@@ -136,6 +137,18 @@ ipcMain.handle('track:start', async (e, id: string, req: TrackRequest) =>
   }),
 );
 ipcMain.handle('track:cancel', (_e, id: string) => tracker.cancel(String(id)));
+
+// Achar o 3D de um objeto do vídeo (Prender no 3D do vídeo): conta pesada, num processo à parte.
+const solver = registerSolver({
+  ffmpegPath: () => ffmpegPath() || null,
+  dir: () => join(app.getPath('userData'), 'tracks'),
+});
+ipcMain.handle('solve:start', async (e, id: string, req: SolveRequest) =>
+  solver.solve(String(id), req, (done) => {
+    if (!e.sender.isDestroyed()) e.sender.send('solve:progress', { id, done });
+  }),
+);
+ipcMain.handle('solve:cancel', (_e, id: string) => solver.cancel(String(id)));
 
 // Seguir a borda (a máscara da pessoa grudando na borda de verdade, quadro a quadro): tarefa em segundo plano.
 const edgeTracker = registerEdgeTracker({ ffmpegPath: () => ffmpegPath() || null });
@@ -1495,6 +1508,7 @@ app.on('will-quit', (event) => {
   scans.clear();
   tracker.stopAll();
   edgeTracker.stopAll();
+  solver.stopAll();
   cutouts.stopAll();
   if (!jobs.size && !downloader.active() && !proxies.active() && !audioCache.active()) return;
   event.preventDefault();

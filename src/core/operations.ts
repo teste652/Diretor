@@ -2,6 +2,8 @@
 // exatamente estas operações: o editor valida alvo, parâmetros e intervalo antes
 // de aplicar qualquer uma delas.
 
+import { type ClipGlue, type GlueMark, normalizeGlue } from './glue';
+import { glueOps, planGlueOp } from './glueOps';
 import {
   type CaptionClip,
   type CaptionPreset,
@@ -730,6 +732,29 @@ export type Op =
       tolerance?: number;
     }
   /**
+   * Macro do Prender no 3D do vídeo: a camada `clipId` (título, imagem ou forma) vira parte de um objeto do vídeo, com a
+   * perspectiva dele em cada quadro. `solveId` vem de track_scene3d (ou do painel); `marks` diz onde, em px do projeto:
+   * 1 ponto (fica como está na tela nesse quadro), 2 pontos (a linha em que ela se apoia) ou 4 cantos (a superfície). O
+   * mesmo lugar marcado em dois quadros de ângulos diferentes fica exato. `turn` e `size` (0 a 100): quanto ela vira e
+   * muda de tamanho com o objeto. `inside`: só aparece dentro dos 4 cantos. `x`, `y` e `scale`: ajuste a partir do ponto
+   * preso. Sem `marks`, muda só os ajustes de uma camada já presa. `remove` solta.
+   */
+  | {
+      op: 'glue3d';
+      clipId: string;
+      solveId?: string;
+      marks?: GlueMark[];
+      turn?: number;
+      size?: number;
+      inside?: { radius?: number; feather?: number } | null;
+      x?: number;
+      y?: number;
+      scale?: number;
+      remove?: boolean;
+    }
+  /** Primitiva do Prender no 3D: o lugar da camada no objeto (null solta). */
+  | { op: 'setGlue'; clipId: string; glue: ClipGlue | null }
+  /**
    * Macro do congelar quadro: no vídeo `clipId` (sem ele, o de cima na agulha), em `at` (segundos da linha do tempo),
    * entra um pedaço parado de `duration` s (padrão 3) com o quadro daquele instante; o vídeo é dividido ali e o que
    * vem depois anda para a direita em todas as faixas. O pedaço parado mantém a cor, a posição, a máscara e o 3D.
@@ -833,7 +858,7 @@ export const TAG_OPS: Op['op'][] = ['addTag', 'updateTag', 'removeTag'];
 export const isTagOnly = (ops: Op[]): boolean => ops.length > 0 && ops.every((o) => TAG_OPS.includes(o.op));
 
 /** Operações que só a interface usa (o Claude não importa arquivos, não trava/esconde faixas nem mexe nas etiquetas). */
-export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'addLut', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps', ...TAG_OPS];
+export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'addLut', 'setGlue', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps', ...TAG_OPS];
 
 /**
  * O FPS do projeto é só da pessoa: a IA não o troca (nem num projeto antigo em "Auto"). Devolve a mensagem
@@ -923,6 +948,8 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   followEdge: ['edgeTrackId', 'tolerance'],
   setMatte: ['clipId', 'source', 'mode', 'invert', 'remove'],
   followTrack: ['trackId', 'clipId', 'target', 'size', 'tolerance'],
+  glue3d: ['clipId', 'solveId', 'marks', 'turn', 'size', 'inside', 'x', 'y', 'scale', 'remove'],
+  setGlue: ['clipId', 'glue'],
   freezeFrame: ['clipId', 'at', 'duration'],
   insertFreeze: ['clipId', 't', 'start', 'duration', 'newId'],
   pasteClips: ['clips', 'at'],
@@ -1405,6 +1432,9 @@ function validateMatte(p: Project, c: { id?: string; kind: ClipKind }, v: unknow
     push('invalid_param', `Esta camada já é o molde de "${user?.id ?? '?'}": um molde não pode ter recorte.`);
   }
 }
+
+/** Camada que pode se prender no 3D do vídeo. */
+const isGlueKind = (c: Clip): c is TitleClip | ImageClip | ShapeClip => c.kind === 'title' || c.kind === 'image' || c.kind === 'shape';
 
 /** threeD, parentId e solid de um clipe novo ou mudado (`c` é o clipe; num clipe novo, o tipo e o id dele). */
 /** O encaixe da imagem (fit), o vídeo na frente das imagens (front), o recorte automático da pessoa (cutout) e a linha do vídeo na faixa Vídeo (row). */
@@ -2254,6 +2284,41 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (!e.length && !followOps(p, c, tr, o.target, { size: o.size, tolerance: o.tolerance }).length) push('invalid_param', 'O rastreio não cobre o trecho em que a camada aparece.');
       break;
     }
+    case 'setGlue': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (!isGlueKind(c)) push('invalid_param', 'Só título, imagem ou forma se prendem no 3D do vídeo.');
+      else if (o.glue !== null && !normalizeGlue(o.glue)) push('invalid_param', 'glue inválido.');
+      else if (o.glue !== null && !is3D(c)) push('invalid_param', 'Ligue o 3D da camada antes.');
+      break;
+    }
+    case 'glue3d': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (!isGlueKind(c)) {
+        push('invalid_param', 'Só título, imagem ou forma se prendem no 3D do vídeo.');
+        break;
+      }
+      if (o.remove !== undefined) {
+        if (o.remove !== true) push('invalid_param', 'remove deve ser true (ou omitido).');
+        else if (Object.keys(o).length > 3) push('invalid_param', 'remove solta a camada: não mande outros campos junto.');
+        else if (!c.glue) push('target_not_found', 'Esta camada não está presa no 3D do vídeo.');
+        break;
+      }
+      for (const k of ['turn', 'size'] as const) if (o[k] !== undefined && (!isNum(o[k]) || o[k] < 0 || o[k] > 100)) push('out_of_range', `${k} vai de 0 a 100 (100 = acompanha o objeto de verdade).`);
+      for (const k of ['x', 'y', 'scale'] as const) {
+        const d = propDef(k)!;
+        if (o[k] !== undefined && (!isNum(o[k]) || o[k] < d.min || o[k] > d.max)) push('out_of_range', `${k} vai de ${d.min} a ${d.max}.`);
+      }
+      if (o.inside !== undefined && o.inside !== null && (!isObj(o.inside) || Object.entries(o.inside).some(([k, v]) => !['radius', 'feather'].includes(k) || !isNum(v) || v < 0)))
+        push('invalid_param', 'inside deve ser {"radius"?,"feather"?} em px (ou null para aparecer inteira).');
+      if (o.marks !== undefined && !(Array.isArray(o.marks) && o.marks.length > 0 && o.marks.length <= 24 && o.marks.every((m) => isObj(m) && isNum(m.time) && Array.isArray(m.points) && m.points.every((q) => Array.isArray(q) && q.length === 2 && q.every(isNum)))))
+        push('invalid_param', 'marks: [{"time": s da linha do tempo, "points": [[x, y], ...]}] em px do projeto a partir do canto de cima à esquerda (1 ponto, 2 da linha ou 4 cantos).');
+      if (e.length) break;
+      const plan = planGlueOp(p, o);
+      if ('error' in plan) push('invalid_param', plan.error);
+      break;
+    }
     case 'freezeFrame': {
       if (!isNum(o.at) || o.at < 0) {
         push('invalid_param', 'at deve ser um número ≥ 0 (segundos da linha do tempo).');
@@ -2952,6 +3017,7 @@ export function expandOp(p: Project, o: Op): Op[] {
     return [{ op: 'updateClip', clipId: o.clipId, set: { textFx: { [slot]: pick } } }];
   }
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target, { size: o.size, tolerance: o.tolerance });
+  if (o.op === 'glue3d') return glueOps(p, o);
   if (o.op === 'setMask') return setMaskOps(p, o);
   if (o.op === 'setMaskShape') return setMaskShapeOps(p, o);
   if (o.op === 'setEdgeEdit' || o.op === 'removeEdgeEdit') return edgeEditOps(p, o);
@@ -3289,7 +3355,11 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
   if (s.threeD !== undefined && isLayer3DKind(c.kind)) {
     const l = c as Layer3DClip;
     if (s.threeD) l.threeD = true;
-    else delete l.threeD;
+    else {
+      delete l.threeD;
+      // Plana, a camada não tem como ficar presa no 3D do vídeo.
+      delete l.glue;
+    }
   }
   if (s.parentId !== undefined && (isLayer3DKind(c.kind) || c.kind === 'camera')) {
     const l = c as Layer3DClip | CameraClip;
@@ -3991,6 +4061,14 @@ function applyPrimitive(p: Project, o: Op): void {
       if (c.color && !c.color.curves && !c.color.look) delete c.color;
       return;
     }
+    case 'setGlue': {
+      const c = findClip(p, o.clipId) as Layer3DClip;
+      if (o.glue) c.glue = o.glue;
+      else delete c.glue;
+      return;
+    }
+    case 'glue3d':
+      throw new Error('glue3d deve ser expandida antes de aplicar');
     case 'addLut':
       p.luts = [...(p.luts ?? []), { ...o.lut }];
       return;
@@ -4211,6 +4289,10 @@ export function describeOp(o: Op): string {
       return `Importar LUT ${o.lut.name}`;
     case 'setTransition':
       return o.type === null ? 'Tirar transição' : `Transição ${o.duration !== undefined ? transitionLabel({ type: o.type, duration: o.duration, direction: o.direction }) : (transitionDef(o.type)?.label ?? o.type)}`;
+    case 'glue3d':
+      return o.remove ? 'Soltar do 3D do vídeo' : 'Prender no 3D do vídeo';
+    case 'setGlue':
+      return o.glue ? 'Prender no 3D do vídeo' : 'Soltar do 3D do vídeo';
     case 'followTrack':
       return o.target === 'mask' ? 'Máscara seguindo o objeto' : 'Camada seguindo o objeto';
     case 'setMask':

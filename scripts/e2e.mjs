@@ -7217,6 +7217,264 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
+// ---- Prender no 3D do vídeo: uma parede com desenho andando aos trancos (30 q/s num projeto de 60), com um quadrado
+// vermelho nela. Pela tela: marcar a coisa plana, clicar o lugar, corrigir noutro quadro. Tocando, a camada não treme.
+{
+  const vel = 1.1; // a parede é um pouco maior que o quadro
+  const wall = join(out, 'parede.mp4');
+  execFileSync(FFMPEG, [
+    '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', "nullsrc=s=80x45:r=30:d=4,format=gray,geq=lum='40+random(1)*170*eq(N,0)+if(gt(N,0),lum(X,Y),0)',trim=end_frame=1,scale=1280:720:flags=bicubic,format=yuv444p,drawbox=x=620:y=340:w=40:h=40:color=red:t=fill,loop=loop=119:size=1:start=0,setpts=N/30/TB",
+    '-vf', "scale=1408:792,crop=1280:720:'64+60*sin(n*0.35)':'36+30*cos(n*0.27)',scale=640:360", '-frames:v', '120', '-r', '30', '-c:v', 'libx264', '-crf', '14', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', wall,
+  ]);
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    Object.assign(p, { clips: [], media: [], luts: [], settings: { width: 640, height: 360, fps: 60 } });
+    d.session.load(p, null);
+    d.pages.set('editar');
+  });
+  await ev((f) => window.__diretor.importPaths([f]), wall);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  // O meio do quadrado vermelho no quadro da tela, no instante t.
+  const red = (t) => {
+    const n = Math.floor(t * 30 + 1e-3);
+    return [320 * vel - 32 - 30 * Math.sin(n * 0.35), 180 * vel - 18 - 15 * Math.cos(n * 0.27)];
+  };
+  const wallClip = await ev(() => {
+    const s = window.__diretor.session;
+    const v = s.project.clips[0].id;
+    s.dispatch([
+      { op: 'updateClip', clipId: v, set: { muted: true } },
+      { op: 'addClip', clip: { kind: 'shape', id: 'g3q', start: 0, duration: 3.9, shape: { type: 'rect', width: 30, height: 30, color: '#00ff00' } } },
+    ]);
+    s.setSelection({ clipIds: ['g3q'] });
+    return v;
+  });
+  const goTo = async (t) => {
+    await ev((x) => window.__diretor.playback.seek(x), t);
+    await settled();
+  };
+  const cv = page.locator('[data-testid=preview-canvas]');
+  const onScreen = async ([x, y]) => {
+    const b = await cv.boundingBox();
+    return [b.x + (x * b.width) / 640, b.y + (y * b.height) / 360];
+  };
+  const dragTo = async (a, b) => {
+    await page.mouse.move(...a);
+    await page.mouse.down();
+    await page.mouse.move((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, { steps: 3 });
+    await page.mouse.move(...b, { steps: 3 });
+    await page.mouse.up();
+  };
+  await goTo(1.01);
+  await page.waitForSelector('[data-testid=glue-area-plane]', { timeout: 5000 }).catch(() => undefined);
+  await page.click('[data-testid=glue-area-plane]', { timeout: 5000 }).catch(() => undefined);
+  await dragTo(await onScreen([50, 30]), await onScreen([590, 330]));
+  const g3Found = await page.waitForSelector('[data-testid=glue-ready]', { timeout: 30_000 }).then(() => true).catch(() => false);
+  await page.click('[data-testid=glue-place-1]', { timeout: 5000 }).catch(() => undefined);
+  await page.waitForSelector('[data-testid=glue-pick]', { timeout: 5000 }).catch(() => undefined);
+  await page.mouse.click(...(await onScreen(red(1.01))));
+  const g3Dot = await page.waitForSelector('[data-testid=glue-dot-0]', { timeout: 5000 }).then(() => true).catch(() => false);
+  await shot('prender-3d-1-marcado');
+  // Noutro quadro, a alça aparece onde o 3D diz: em cima do quadrado.
+  await goTo(2.21);
+  const g3At = await page.locator('[data-testid=glue-dot-0]').boundingBox().catch(() => null);
+  const want = await onScreen(red(2.21));
+  const g3Off = g3At ? Math.hypot(g3At.x + g3At.width / 2 - want[0], g3At.y + g3At.height / 2 - want[1]) : 99;
+  await dragTo(await onScreen(red(2.21)), await onScreen(red(2.21).map((v, i) => v + (i ? 0 : 0.6))));
+  const g3Marks = await ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'g3q')?.glue?.marks.length ?? 0);
+  await page.click('[data-testid=glue-adjust]', { timeout: 5000 }).catch(() => undefined);
+  check('Prender no 3D do vídeo: marcar algo plano, clicar o lugar e corrigir noutro quadro, tudo na prévia', g3Found && g3Dot && g3Off < 4 && g3Marks === 2, JSON.stringify({ g3Found, g3Dot, g3Off, g3Marks }));
+
+  /** A distância entre o quadrado do vídeo e a camada, em cada desenho da prévia (parada em vários quadros, ou tocando). */
+  const gaps = (play) =>
+    ev(async (play) => {
+      const D = window.__diretor;
+      const src = document.querySelector('[data-testid=preview-canvas]');
+      const c = document.createElement('canvas');
+      c.width = 640;
+      c.height = 360;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      const got = [];
+      const measure = () => {
+        g.drawImage(src, 0, 0, 640, 360);
+        const d = g.getImageData(0, 0, 640, 360).data;
+        const a = [0, 0, 0];
+        const b = [0, 0, 0];
+        for (let i = 0; i < d.length; i += 4) {
+          const to = d[i] > 150 && d[i + 1] < 90 && d[i + 2] < 90 ? a : d[i + 1] > 170 && d[i] < 90 && d[i + 2] < 90 ? b : null;
+          if (!to) continue;
+          to[0] += (i / 4) % 640;
+          to[1] += Math.floor(i / 2560);
+          to[2]++;
+        }
+        if (a[2] && b[2]) got.push([a[0] / a[2] - b[0] / b[2], a[1] / a[2] - b[1] / b[2]]);
+      };
+      if (play) {
+        let last = -1;
+        D.playback.seek(0);
+        D.playback.set({ playing: true });
+        await new Promise((done) => {
+          const step = () => {
+            if (D.previewState.draws !== last) {
+              last = D.previewState.draws;
+              measure();
+            }
+            const p = D.playback.get();
+            if (p.playing && p.time < 3.4) requestAnimationFrame(step);
+            else done();
+          };
+          requestAnimationFrame(step);
+        });
+        D.playback.set({ playing: false });
+      } else
+        for (let i = 0; i < 16; i++) {
+          D.playback.seek((i * 13 + 0.3) / 60);
+          await D.previewSettled();
+          measure();
+        }
+      const mid = [0, 1].map((k) => got.map((q) => q[k]).sort((x, y) => x - y)[got.length >> 1]);
+      const off = got.map((q) => Math.hypot(q[0] - mid[0], q[1] - mid[1]));
+      return { n: got.length, mid, max: Math.max(...off), shaky: off.filter((v) => v > 2).length };
+    }, play);
+  // Ao lado do quadrado (40 px acima), para medir os dois.
+  await ev(() => window.__diretor.session.dispatch([{ op: 'glue3d', clipId: 'g3q', x: 0, y: -40 }]));
+  const g3Still = await gaps(false);
+  const g3Play = await gaps(true);
+  check('Preso no 3D do vídeo: parada, a camada fica no lugar em todos os quadros', g3Still.n === 16 && g3Still.max < 1.5 && Math.abs(g3Still.mid[1] - 40) < 2, JSON.stringify(g3Still));
+  check('Preso no 3D do vídeo: tocando, a camada segue o quadro que está na tela e não treme', g3Play.n > 20 && g3Play.shaky === 0, JSON.stringify(g3Play));
+
+  // Pela IA: track_scene3d + glue3d em rascunho, só dentro de uma superfície.
+  const r0 = red(1.01);
+  const box3 = [[-60, -35], [60, -35], [60, 35], [-60, 35]].map(([x, y]) => [r0[0] + x, r0[1] + y]);
+  let g3Mcp = await tool('track_scene3d', { clipId: wallClip, time: 1.01, kind: 'plane', area: [[50, 30], [590, 330]] });
+  for (let i = 0; i < 5 && g3Mcp.state === 'pending'; i++) g3Mcp = await tool('track_scene3d', { solveId: g3Mcp.solveId });
+  const g3Ctx = await tool('get_context');
+  const g3Prop = await tool('propose_edit', {
+    requestId: 'e2e-prender-3d',
+    baseRevision: g3Ctx.revision,
+    title: 'Só dentro do vidro',
+    steps: [{ label: 'Prender', ops: [{ op: 'updateClip', clipId: 'g3q', set: { shape: { width: 400, height: 300 } } }, { op: 'glue3d', clipId: 'g3q', solveId: g3Mcp.solveId, marks: [{ time: 1.01, points: box3 }], inside: { radius: 8 }, x: 0, y: 0 }] }],
+  });
+  await goTo(2.21);
+  const area = (color) =>
+    ev((green) => {
+      const c = document.createElement('canvas');
+      c.width = 640;
+      c.height = 360;
+      const g = c.getContext('2d');
+      g.drawImage(document.querySelector('[data-testid=preview-canvas]'), 0, 0, 640, 360);
+      const d = g.getImageData(0, 0, 640, 360).data;
+      const o = { n: 0, x0: 999, x1: 0, y0: 999, y1: 0, hole: 0 };
+      for (let i = 0; i < d.length; i += 4) {
+        const x = (i / 4) % 640;
+        const y = Math.floor(i / 2560);
+        const on = green ? d[i + 1] > 170 && d[i] < 90 && d[i + 2] < 90 : d[i + 2] > 170 && d[i] < 90 && d[i + 1] < 90;
+        if (!on) continue;
+        o.n++;
+        if (x > 264 && x < 316) o.hole++;
+        Object.assign(o, { x0: Math.min(o.x0, x), x1: Math.max(o.x1, x), y0: Math.min(o.y0, y), y1: Math.max(o.y1, y) });
+      }
+      return o;
+    }, color === 'green');
+  const g3In = await area('green');
+  const r2 = red(2.21);
+  await shot('prender-3d-2-so-dentro');
+  check(
+    'a IA acha o 3D (track_scene3d) e propõe a camada aparecendo só dentro da superfície (glue3d com inside)',
+    g3Mcp.state === 'done' && (g3Prop.status === 'active' || g3Prop.status === 'done') && Math.abs(g3In.x0 - (r2[0] - 60)) < 3 && Math.abs(g3In.x1 - (r2[0] + 60)) < 3 && Math.abs(g3In.y0 - (r2[1] - 35)) < 3 && Math.abs(g3In.y1 - (r2[1] + 35)) < 3,
+    JSON.stringify({ g3Mcp, status: g3Prop.status, g3In, r2 }),
+  );
+  await page.click('[data-testid=discard]').catch(() => undefined);
+
+  // Atrás da pessoa com o 3D ligado: tocando a prévia fica menor e parada fica inteira; o buraco tem de continuar no lugar.
+  await ev((v) => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      { op: 'removeClip', clipId: 'g3q' },
+      { op: 'setMask', clipId: v, points: [[-5, -50], [5, -50], [5, 50], [-5, 50]], person: true },
+      // A "pessoa" anda da esquerda para a direita: em 1,5 s o meio dela está em x = 290.
+      { op: 'setKeyframe', clipId: v, prop: 'maskX', t: 0, v: -20, ease: 'linear' },
+      { op: 'setKeyframe', clipId: v, prop: 'maskX', t: 3.9, v: 20, ease: 'linear' },
+      { op: 'addClip', clip: { kind: 'title', id: 'g3t', text: 'MMMMMM', start: 0, duration: 3.9, style: { fontSize: 130, color: '#00ff00' } } },
+      { op: 'updateClip', clipId: 'g3t', set: { threeD: true } },
+      { op: 'setMatte', clipId: 'g3t', source: v, mode: 'person' },
+    ]);
+    window.__diretor.proxies.setQuality('half');
+  }, wallClip);
+  await goTo(0.2);
+  // Quantos pontos do título caem no miolo da "pessoa", no pior desenho tocando.
+  const g3Hole = await ev(async () => {
+    const D = window.__diretor;
+    const src = document.querySelector('[data-testid=preview-canvas]');
+    const c = document.createElement('canvas');
+    c.width = 640;
+    c.height = 360;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    const o = { draws: 0, over: 0, ink: 1e9, width: 0 };
+    let last = -1;
+    D.playback.set({ playing: true });
+    await new Promise((done) => {
+      const step = () => {
+        const p = D.playback.get();
+        if (D.previewState.draws !== last) {
+          last = D.previewState.draws;
+          g.drawImage(src, 0, 0, 640, 360);
+          const d = g.getImageData(0, 0, 640, 360).data;
+          const mid = 320 + 6.4 * (-20 + (40 * p.time) / 3.9);
+          let over = 0;
+          let ink = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            if (!(d[i + 1] > 170 && d[i] < 90 && d[i + 2] < 90)) continue;
+            ink++;
+            if (Math.abs(((i / 4) % 640) - mid) < 24) over++;
+          }
+          Object.assign(o, { draws: o.draws + 1, over: Math.max(o.over, over), ink: Math.min(o.ink, ink), width: src.width });
+        }
+        if (p.playing && p.time < 1.5) requestAnimationFrame(step);
+        else done();
+      };
+      requestAnimationFrame(step);
+    });
+    D.playback.set({ playing: false });
+    return o;
+  });
+  await goTo(1.5);
+  const g3Rest = await area('green');
+  await shot('prender-3d-3-atras-da-pessoa');
+  check(
+    'título em 3D atrás da pessoa: o recorte fica no lugar dela tocando (prévia menor) e parada',
+    g3Hole.draws > 5 && g3Hole.width < 640 && g3Hole.over === 0 && g3Hole.ink > 8000 && g3Rest.n > 8000 && g3Rest.hole === 0,
+    JSON.stringify({ g3Hole, g3Rest }),
+  );
+
+  // Dois títulos em 3D no mesmo plano, com as caixas uma por cima da outra: nenhum esconde o outro.
+  const inkOf = async (ids) => {
+    await ev((ids) => window.__diretor.session.dispatch(ids.map(([id, opacity]) => ({ op: 'setProperty', clipId: id, prop: 'opacity', value: opacity }))), ids);
+    await settled();
+    return { green: (await area('green')).n, blue: (await area('blue')).n };
+  };
+  await ev(() => {
+    window.__diretor.session.dispatch([
+      { op: 'setMatte', clipId: 'g3t', remove: true },
+      { op: 'updateClip', clipId: 'g3t', set: { text: 'LIKE A\n\u00a0', style: { fontSize: 60 } } },
+      { op: 'addClip', clip: { kind: 'title', id: 'g3u', text: '\u00a0\nFLOWER', start: 0, duration: 3.9, style: { fontSize: 60, color: '#0000ff' } } },
+      { op: 'updateClip', clipId: 'g3u', set: { threeD: true } },
+      // Mais para o fundo, mas no mesmo plano inclinado: ela é desenhada antes da outra, apesar de estar por cima.
+      { op: 'setProperty', clipId: 'g3u', prop: 'x', value: 40 * Math.cos((25 * Math.PI) / 180) },
+      { op: 'setProperty', clipId: 'g3u', prop: 'z', value: -40 * Math.sin((25 * Math.PI) / 180) },
+      ...['g3t', 'g3u'].map((clipId) => ({ op: 'setProperty', clipId, prop: 'rotY', value: 25 })),
+    ]);
+  });
+  const alone = [await inkOf([['g3t', 1], ['g3u', 0]]), await inkOf([['g3t', 0], ['g3u', 1]])];
+  const both = await inkOf([['g3t', 1], ['g3u', 1]]);
+  check('dois títulos 3D no mesmo plano: as duas palavras aparecem inteiras', alone[0].green > 500 && alone[1].blue > 500 && both.green > alone[0].green * 0.99 && both.blue > alone[1].blue * 0.99, JSON.stringify({ alone, both }));
+  await ev(() => {
+    window.__diretor.proxies.setQuality('auto');
+    window.__diretor.session.dirty = false;
+  });
+}
+
 // ---------- Alças na prévia (tela Editar): tamanho pelos cantos, giro pela bolinha, Giro nas Propriedades e salvar quadro ----------
 // O vídeo do contador num projeto 1280x720 com um título no meio, escolhido.
 await ev(() => {

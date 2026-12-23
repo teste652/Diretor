@@ -13,6 +13,7 @@
 // instante é o último que começa até ele: a mesma regra do <video>.
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { ipcMain } from 'electron';
+import { showinfoTime } from './showinfo';
 
 /** Bytes de um quadro YUV 4:2:0 de `w`×`h` (os dois planos de cor com metade da largura e da altura). */
 export function i420Size(w: number, h: number): number {
@@ -57,14 +58,7 @@ export function decoderArgs(path: string, from: number, w: number, h: number): s
   ];
 }
 
-/** O tempo (s) de uma linha do showinfo, ou null se a linha não é de um quadro. */
-export function showinfoTime(line: string): number | null {
-  if (!line.includes('Parsed_showinfo') || !/\sn:\s*\d+/.test(line)) return null;
-  const m = /pts_time:\s*(\S+)/.exec(line);
-  if (!m) return null;
-  const v = Number(m[1]);
-  return Number.isFinite(v) ? v : Number.NaN;
-}
+export { showinfoTime };
 
 export interface DecodedFrame {
   data: Buffer;

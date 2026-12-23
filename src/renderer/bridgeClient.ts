@@ -8,6 +8,7 @@ import { compactItems, cutRanges, removeOps, savedSeconds, zigzagPlan } from '..
 import { findClip } from '../core/model';
 import { followCandidates } from '../core/tracking';
 import { playback } from './store';
+import { type SolveJob, solvedSpan, solving } from './solving';
 import { type TrackJob, coveredRange, tracking } from './tracking';
 import { colorKeyInput, referenceVideoInput, renderDraftInput, reviewEditInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
 import { draftJob, draftPlan, projectKey, startDraftCheck } from './draftRender';
@@ -48,6 +49,7 @@ const LABEL: Record<string, string> = {
   export_status: 'conferiu a fila de exportação',
   find_breaths: 'analisou o áudio',
   track_object: 'rastreou um objeto do vídeo',
+  track_scene3d: 'achou o 3D de um objeto do vídeo',
   track_mask_edge: 'seguiu a borda da máscara da pessoa',
   check_behind_person: 'conferiu quadro a quadro o texto atrás da pessoa',
   create_visual_reference: 'montou a referência visual',
@@ -111,6 +113,45 @@ async function trackForChat(params: Record<string, unknown>): Promise<unknown> {
     path,
     canFollow: followCandidates(p, v).map((c) => c.id),
     hint: `Para a máscara do vídeo seguir: {"op":"followTrack","trackId":"${job.id}","clipId":"${v.id}","target":"mask"}. Para um título, imagem ou forma seguir: target = id dela (ela anda o quanto o objeto anda, a partir de onde está no quadro marcado). Fora do trecho "followed" o objeto não foi achado.`,
+  };
+}
+
+/** O 3D de um objeto do vídeo para o Claude: começa (ou acompanha) a conta e, pronta, diz onde vale e como prender. */
+async function solveForChat(params: Record<string, unknown>): Promise<unknown> {
+  let job: SolveJob | undefined;
+  if (typeof params.solveId === 'string') {
+    job = solving.get(params.solveId);
+    if (!job) return { error: 'not_found', message: `3D ${params.solveId} não encontrado: chame de novo com clipId, time e area.` };
+  } else {
+    if (typeof params.clipId !== 'string') return { error: 'invalid_param', message: 'Passe clipId (o vídeo), time e area; ou solveId (uma conta em andamento).' };
+    const raw = params.area;
+    const pts = Array.isArray(raw) && raw.every((q) => Array.isArray(q) && q.length === 2 && q.every((v) => typeof v === 'number' && Number.isFinite(v))) ? (raw as [number, number][]) : null;
+    if (!pts || pts.length < 2) return { error: 'invalid_param', message: 'area: dois cantos opostos [[x0,y0],[x1,y1]] ou o contorno do objeto [[x,y],...] em px do projeto, do canto de cima à esquerda.' };
+    const area: [number, number][] = pts.length > 2 ? pts : [pts[0], [pts[1][0], pts[0][1]], pts[1], [pts[0][0], pts[1][1]]];
+    const p = session.view;
+    const c = findClip(p, params.clipId);
+    const time = typeof params.time === 'number' ? params.time : playback.get().time;
+    const span = c && (typeof params.from === 'number' || typeof params.to === 'number') ? { start: typeof params.from === 'number' ? params.from : c.start, end: typeof params.to === 'number' ? params.to : c.start + c.duration } : undefined;
+    const r = solving.start(p, params.clipId, time, area, params.kind === 'plane' ? 'plane' : 'object', span);
+    if ('error' in r) return { error: 'invalid_param', message: r.error };
+    job = r;
+  }
+  const done = await Promise.race([job.finished.then(() => true), new Promise<boolean>((res) => setTimeout(() => res(false), 40_000))]);
+  if (!done || job.state === 'running') return { state: 'pending', solveId: job.id, progress: Math.round(job.done * 100), retryAfterSeconds: 8, message: 'Ainda achando o 3D; chame de novo com este solveId.' };
+  if (job.state !== 'done' || !job.solve) return { error: 'solve_failed', solveId: job.id, message: job.message ?? 'Cancelado.' };
+  const v = findClip(session.view, job.clipId);
+  if (!v || v.kind !== 'video') return { error: 'not_found', message: 'O vídeo saiu do projeto.' };
+  const span = solvedSpan(v, job.solve);
+  return {
+    state: 'done',
+    solveId: job.id,
+    kind: job.solve.kind,
+    clipId: v.id,
+    /** Onde o 3D vale (s da linha do tempo). */
+    solved: { start: r2(span.start), end: r2(span.end), frames: job.solve.t.length },
+    errorPx: r2(job.solve.miss),
+    ...(job.solve.kind === 'object' ? { orbitDegrees: Math.round(job.solve.orbit), points: job.solve.points.length } : {}),
+    hint: `Prenda com {"op":"glue3d","clipId":"<título>","solveId":"${job.id}","marks":[{"time":<s>,"points":[...]}]} no propose_edit. Marque o MESMO lugar em 2 ou 3 quadros de ângulos bem diferentes (dá a distância exata) e confira com preview_visual_edit no começo, no meio e no fim. Bom: errorPx até ~2.`,
   };
 }
 
@@ -665,6 +706,7 @@ export function connectBridge(): () => void {
       else if (method === 'import_media') result = await importMediaForChat((params ?? {}) as Record<string, unknown>, client);
       else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'track_scene3d') result = await solveForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'track_mask_edge') result = await trackMaskEdgeForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'check_behind_person') result = await checkBehindPersonForChat((params ?? {}) as Record<string, unknown>, projectForReview);
       else if (method === 'analyze_reference_video') result = await analyzeReferenceForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);

@@ -65,7 +65,7 @@ import { scene3d, scene3dPass } from './scene3dPass';
 import { useCutouts } from './cutouts';
 import { imageGetter, imagePool, isImagePath } from './images';
 import { importImage, importPaths } from './MediaPanel';
-import { onPreviewDrawn, previewPool, togglePlay } from './Preview';
+import { onPreviewDrawn, previewPool, togglePlay, liveFrames } from './Preview';
 import { fmtTime, playback, session, usePlayback, useSession } from './store';
 import { ColorField, Icon, NumberField, TextField, run, showToast } from './ui';
 import { CurvePicker, SegmentCurvePicker } from './CurvePicker';
@@ -708,16 +708,18 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
     }
     const ctx = cv.getContext('2d')!;
     const time = playing ? playback.get().time : t;
-    const opts = { getVideoFrame: (c: VideoClip) => pool.frame(c), getImage: imageGetter(p), scale: k, colorize, transition, scene3d, effect };
+    const { close, ...frames } = playing ? liveFrames(pool, p, time) : { getVideoFrame: (c: VideoClip) => pool.frame(c), close: () => undefined, shownTime: undefined };
+    const opts = { ...frames, getImage: imageGetter(p), scale: k, colorize, transition, scene3d, effect };
     if (view.kind === 'camera') {
       renderFrame(ctx, p, time, opts);
+      close();
       setNo3d(layers3D(p, time).length > 0 && !scene3dPass.available());
       return;
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#12151a';
     ctx.fillRect(0, 0, cw, ch);
-    const img = scene3dPass.render(sceneAt(p, time, layers3D(p, time)), cw, ch, sceneSource(p, time, opts, k), k, {
+    const img = scene3dPass.render(sceneAt(p, time, layers3D(p, time), undefined, null, opts.shownTime), cw, ch, sceneSource(p, time, opts, k), k, {
       camera: view.camera,
       orthoHeight: view.orthoHeight,
       grid: true,
@@ -726,6 +728,7 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
       background: ORTHO_BG,
     });
     if (img) ctx.drawImage(img, 0, 0);
+    close();
     setNo3d(!img);
   });
   void tick;

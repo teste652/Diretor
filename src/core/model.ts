@@ -1,6 +1,7 @@
 // Modelo de dados do projeto. Tudo aqui é JSON puro: é o que vai para o arquivo
 // .diretor.json, para o histórico de desfazer e (resumido) para o Claude.
 
+import { type ClipGlue, normalizeGlue } from './glue';
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
 import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx';
 import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } from './properties';
@@ -271,6 +272,8 @@ export interface Layer3DFields {
   mask?: ClipMask;
   /** Recorte por outra camada (track matte): a outra some da imagem e vira o molde desta. */
   matte?: ClipMatte;
+  /** Presa no 3D do vídeo (src/core/glue.ts): as propriedades de lugar contam a partir do ponto preso. */
+  glue?: ClipGlue;
 }
 
 export interface VideoClip extends MediaClipBase, Layer3DFields {
@@ -1111,6 +1114,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   // Tela Motion 3D: camada no espaço 3D e a camada que ela segue (conferida depois, com todos os clipes lidos). E a máscara.
   const mask = isLayer3DKind(kind) ? normalizeMask(c.mask) : null;
   const matte = isLayer3DKind(kind) ? normalizeMatte(c.matte) : null;
+  const glue = isLayer3DKind(kind) && kind !== 'video' ? normalizeGlue(c.glue) : null;
   const ckey = canHaveColorKey(kind) && c.colorKey ? normalizeClipColorKey(c.colorKey) : null;
   const l3d = isLayer3DKind(kind)
     ? {
@@ -1120,6 +1124,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
         ...(matte ? { matte } : {}),
         ...(isBlendMode(c.blend) && c.blend !== 'normal' ? { blend: c.blend } : {}),
         ...(ckey ? { colorKey: ckey } : {}),
+        ...(glue && c.threeD === true ? { glue } : {}),
       }
     : {};
   if (kind === 'camera') return { ...base, kind, ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}) } satisfies CameraClip;

@@ -4,12 +4,12 @@ import { type AnimProp, type Clip, type ImageClip, type Layer3DClip, type Projec
 import type { Op } from '../core/operations';
 import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
 import { evalClipProp, flatTurn } from '../core/properties';
-import { hitTest, hitTestAll, imageRect, isBackdrop, isActiveAt, layoutText, planeRect, planeSize, renderFrame, shapeRect, sourceTime, videoRect, videosToShow } from '../core/render';
+import { type RenderOptions, hitTest, hitTestAll, imageRect, isBackdrop, isActiveAt, layoutText, planeRect, planeSize, renderFrame, shapeRect, sourceTime, videoRect, videosToShow } from '../core/render';
 import { type ClipMask, isMaskKind, maskCount } from '../core/mask';
 import { layerPlaneMap } from '../core/maskView';
 import { type MaskLive, MaskOverlay } from './MaskOverlay';
 import { propDef } from '../core/properties';
-import { cameraAt, projectedQuad, worldMatrix } from '../core/scene3d';
+import { cameraAt, glueShift, projectedQuad, worldMatrix } from '../core/scene3d';
 import { heldSourceTime, transitionSpans } from '../core/transitions';
 import { snapToFrame } from '../core/time';
 import { GLCompositor } from './glCompositor';
@@ -18,6 +18,8 @@ import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { scene3d } from './scene3dPass';
 import { pages, usePage } from './pages';
+import { glueVideo } from '../core/glue';
+import { GlueOverlay } from './GluePanel';
 import { ScenePickOverlay } from './StickPanel';
 import { EdgeCheckOverlay } from './EdgeTools';
 import { cutouts } from './cutouts';
@@ -202,6 +204,30 @@ export function compareCompositors(k = 0.5): { gl: string; cpu: string; gpu: str
   return { gl: a.toDataURL('image/png'), cpu: b.toDataURL('image/png'), gpu: g.renderer };
 }
 
+/**
+ * Os quadros da prévia tocando. O vídeo que segura uma camada presa no 3D dele vai congelado, com o tempo exato do
+ * quadro: a camada segue o quadro que está na tela, não o relógio (sem isso, ela treme). `close` depois de desenhar.
+ */
+export function liveFrames(pool: VideoPool, p: Project, t: number): Pick<RenderOptions, 'getVideoFrame' | 'shownTime'> & { close: () => void } {
+  const holding = new Set<string>();
+  for (const c of p.clips) {
+    const g = 'glue' in c ? c.glue : undefined;
+    const v = g && isActiveAt(c, t) ? glueVideo(p, g, t) : null;
+    if (v) holding.add(v.id);
+  }
+  const taken = new Map<string, ReturnType<VideoPool['snapshot']>>();
+  const take = (c: VideoClip) => {
+    if (!holding.has(c.id)) return null;
+    if (!taken.has(c.id)) taken.set(c.id, pool.snapshot(c));
+    return taken.get(c.id)!;
+  };
+  return {
+    getVideoFrame: (c) => take(c)?.frame ?? pool.frame(c),
+    ...(holding.size ? { shownTime: (c: VideoClip) => take(c)?.time ?? null } : {}),
+    close: () => taken.forEach((f) => f?.close()),
+  };
+}
+
 const NOT_LIVE = { waiting: false, fromCache: false };
 /** Tocando sem desenhar nada por este tanto (ms): a imagem está congelada, esperando um vídeo. */
 const STUCK_MS = 300;
@@ -348,8 +374,9 @@ export function Preview() {
       cv.height = ch;
     }
     const ctx = cv.getContext('2d')!;
+    const { close, ...frames } = playing ? liveFrames(pool, p, time) : { getVideoFrame: (c: VideoClip) => pool.frame(c), close: () => undefined };
     const opts = {
-      getVideoFrame: (c: VideoClip) => pool.frame(c),
+      ...frames,
       // Tocando em Média ou Leve, as imagens grandes vão como cópia leve (como o proxy dos vídeos).
       getImage: previewImageGetter(p, k),
       dragOffset: drag.current ? { clipId: drag.current.clipId, dx: drag.current.dx, dy: drag.current.dy } : null,
@@ -379,6 +406,7 @@ export function Preview() {
       }
       previewState.cacheKey = null;
     }
+    close();
     if (playing) meter.frame(performance.now(), Math.round(time * p.settings.fps));
     else for (const fn of drawnListeners) fn();
   }, []);
@@ -817,10 +845,14 @@ export function Preview() {
     if (!c) return;
     const t = playback.get().time - c.start;
     const ops: Op[] = [];
+    // Presa no 3D do vídeo: a posição dela conta na superfície, que pode estar de lado.
+    const glued = in3D(c) && !!(c as Layer3DClip).glue;
+    const by = glued ? glueShift(session.view, c as Layer3DClip, playback.get().time, d.dx, d.dy) : { x: d.dx, y: d.dy };
     // A legenda fica sempre centralizada: arrastar só muda a altura dela.
-    for (const [prop, delta] of [['x', c.kind === 'caption' ? 0 : d.dx], ['y', d.dy]] as const) {
+    for (const [prop, delta] of [['x', c.kind === 'caption' ? 0 : by.x], ['y', by.y]] as const) {
       if (!delta) continue;
-      const v = Math.round(evalClipProp(c, prop, playback.get().time) + delta);
+      const q = glued ? 100 : 1;
+      const v = Math.round((evalClipProp(c, prop, playback.get().time) + delta) * q) / q;
       if (c.props[prop]?.keyframes.length) ops.push({ op: 'setKeyframe', clipId: c.id, prop, t: Math.min(Math.max(t, 0), c.duration), v });
       else ops.push({ op: 'setProperty', clipId: c.id, prop, value: v });
     }
@@ -1081,6 +1113,7 @@ export function Preview() {
         )}
         {!pb.playing && !before && <EdgeCheckOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} />}
         {!pb.playing && !before && <ScenePickOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} width={css.sw} height={css.sh} />}
+        {!pb.playing && !before && <GlueOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} width={css.sw} height={css.sh} />}
         {brushOn && !before && (
           <div className={`brush-banner ${brushReady ? '' : 'warn'}`} data-testid="brush-banner">
             {brushReady ? (
@@ -1453,7 +1486,7 @@ function resizeCursor(corner: (typeof CORNERS)[number], turn: number): string {
 /**
  * A caixa em volta da camada escolhida. Camada plana: o retângulo dela sem o giro (a tela gira a caixa) e as alças de
  * tamanho e giro (a legenda só tem as de tamanho). No 3D: a caixa em volta do que a câmera mostra, sem alças (o gizmo
- * fica na tela Motion 3D).
+ * fica na tela Motion 3D); presa no 3D do vídeo, com as de tamanho.
  */
 function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasElement, k: number, offX: number, offY: number): SelBox | null {
   const c = findClip(p, id);
@@ -1478,7 +1511,7 @@ function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasEl
     if (!q) return null;
     const xs = q.map((v) => v.x);
     const ys = q.map((v) => v.y);
-    return box({ x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) });
+    return box({ x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }, 0, !!(c as Layer3DClip).glue, false);
   }
   const turn = flatTurn(c, time);
   if (c.kind === 'video') {

@@ -6,7 +6,7 @@ import { fxActiveAt, fxSpan } from './clipFx';
 import { evalClipProp, flatTurn } from './properties';
 import { hasColor } from './color/grade';
 import { type Layer, layersAt, type TransitionSpan, videosAt } from './transitions';
-import { cameraAt, insideQuad, projectedQuad, type Scene3D, sceneAt, worldMatrix } from './scene3d';
+import { cameraAt, insideQuad, projectedQuad, type Scene3D, sceneAt, type ShownTime, worldMatrix } from './scene3d';
 import {
   canHavePerson,
   type ClipMatte,
@@ -103,6 +103,8 @@ export interface RenderOptions {
    * faixa (o conta-gotas pega a cor de verdade). `stats` recebe o tamanho da área (frações do quadro).
    */
   keyView?: KeyView | null;
+  /** O tempo no arquivo do quadro de cada vídeo na tela agora (a prévia): quem está preso no 3D do vídeo anda com o quadro, não com o relógio. */
+  shownTime?: ShownTime;
   /** Texto em neon: a parte dele que está sendo desenhada (a luz ou o tubo) e o molde já pronto das duas. */
   neonPass?: NeonPass;
   matte?: MatteImage;
@@ -962,7 +964,7 @@ export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, 
     if (in3D(src)) {
       // A cena do molde sozinho tem de ver o clone (com a pessoa como máscara), não o vídeo do projeto.
       const q = person ? { ...p, clips: p.clips.map((x) => (x.id === src.id ? src : x)) } : p;
-      const img = o.scene3d?.(sceneAt(q, t, [src as Layer3DClip], undefined, o.dragOffset), cw, ch, sceneSource(q, t, o, k), k) ?? null;
+      const img = o.scene3d?.(sceneAt(q, t, [src as Layer3DClip], undefined, o.dragOffset, o.shownTime), cw, ch, sceneSource(q, t, o, k), k) ?? null;
       if (img) mc.drawImage(img, 0, 0, cw, ch);
       else {
         mc.setTransform(k, 0, 0, k, 0, 0);
@@ -1207,12 +1209,12 @@ function maskedSource(c: VideoClip | ImageClip, f: VideoFrame, plane: { w: numbe
 
 /** Largura real da imagem (o canvas da cor pode ser menor que o vídeo). */
 function sourceWidth(img: CanvasImageSource, fallback: number): number {
-  const v = img as { videoWidth?: number; naturalWidth?: number; width?: number | SVGAnimatedLength };
-  return v.videoWidth || v.naturalWidth || (typeof v.width === 'number' ? v.width : 0) || fallback;
+  const v = img as { videoWidth?: number; naturalWidth?: number; displayWidth?: number; width?: number | SVGAnimatedLength };
+  return v.videoWidth || v.naturalWidth || v.displayWidth || (typeof v.width === 'number' ? v.width : 0) || fallback;
 }
 function sourceHeight(img: CanvasImageSource, fallback: number): number {
-  const v = img as { videoHeight?: number; naturalHeight?: number; height?: number | SVGAnimatedLength };
-  return v.videoHeight || v.naturalHeight || (typeof v.height === 'number' ? v.height : 0) || fallback;
+  const v = img as { videoHeight?: number; naturalHeight?: number; displayHeight?: number; height?: number | SVGAnimatedLength };
+  return v.videoHeight || v.naturalHeight || v.displayHeight || (typeof v.height === 'number' ? v.height : 0) || fallback;
 }
 
 /** O quadro de um vídeo (com a cor do clipe, no tamanho em que aparece) ou a imagem de um clipe, para a cena 3D. */
@@ -1244,7 +1246,7 @@ export function sceneSource(p: Project, t: number, opts: RenderOptions, k: numbe
  * cena, `k` pixels do canvas por pixel do projeto).
  */
 export function sceneWithMattes(p: Project, t: number, clips: Layer3DClip[], opts: RenderOptions, k: number): Scene3D {
-  const scene = sceneAt(p, t, clips, undefined, opts.dragOffset);
+  const scene = sceneAt(p, t, clips, undefined, opts.dragOffset, opts.shownTime);
   if (!opts.scene3d) return scene;
   for (const n of scene.nodes) {
     if (!matteAt(p, n.clip, t)) continue;

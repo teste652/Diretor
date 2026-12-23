@@ -238,6 +238,11 @@ canvas.brushing { cursor: not-allowed; }
 .scene-pick .scene-pick-catcher { fill: rgba(0, 0, 0, 0.18); pointer-events: all; cursor: crosshair; }
 .scene-pick .scene-pick-box { fill: rgba(110, 240, 200, 0.12); stroke: #6ef0c8; stroke-width: 1.5; stroke-dasharray: 6 4; pointer-events: none; }
 .scene-pick .scene-pick-tip { fill: #fff; font-size: 13px; paint-order: stroke; stroke: rgba(0, 0, 0, 0.7); stroke-width: 3px; pointer-events: none; }
+.glue-pick.adjust { pointer-events: none; }
+.glue-pick .glue-line { fill: rgba(110, 240, 200, 0.08); stroke: #6ef0c8; stroke-width: 1.5; pointer-events: none; }
+.glue-pick .glue-dot { fill: #12151a; stroke: #6ef0c8; stroke-width: 2; pointer-events: none; }
+.glue-pick .glue-dot.on { fill: #6ef0c8; }
+.glue-pick .glue-grab { fill: transparent; pointer-events: all; cursor: move; }
 .mask-overlay .mask-drawn polyline { fill: none; stroke: #ffd166; stroke-width: 1.5; stroke-dasharray: 5 4; }
 .mask-overlay .mask-drawn * { pointer-events: none; }
 .mask-draw-hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 10px; border-radius: 6px; background: rgba(16, 18, 22, 0.92); color: #f2f4f7; font-size: 12px; line-height: 1.35; text-align: center; pointer-events: none; z-index: 3; }
