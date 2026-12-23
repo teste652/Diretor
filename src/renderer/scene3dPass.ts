@@ -107,7 +107,9 @@ const FX_ARC = `#include <begin_vertex>
   vFxWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`;
 const FX_LINE = `#include <project_vertex>
   if (fxLine.z != 0.0) {
-    float fxV = (gl_Position.x / gl_Position.w - fxLine.x) / (fxLine.y - fxLine.x);
+    // O fundo do volume sobe o mesmo que a frente dele: a lateral continua reta para trás.
+    vec4 fxF = projectionMatrix * modelViewMatrix * vec4(transformed.xy, 0.0, 1.0);
+    float fxV = (fxF.x / fxF.w - fxLine.x) / (fxLine.y - fxLine.x);
     gl_Position.y += fxLine.z * 4.0 * fxV * (1.0 - fxV) * gl_Position.w;
   }`;
 const FX_FRAG = `uniform sampler2D fxMask;
