@@ -12,6 +12,7 @@
 import { type Clip, type MediaItem, type Project, type VideoClip, findClip, in3D } from './model';
 import { evalClipProp, flatTurn } from './properties';
 import { sourceEnd, toSource, toTimeline } from './speed';
+import { renewCorners } from './cornerLens';
 import { median, triangulate } from './solve3d';
 
 /** O 3D de um objeto (ou o plano de uma coisa plana), quadro a quadro. */
@@ -509,10 +510,13 @@ export function normalizeGlue(v: unknown): ClipGlue | null {
   const pair = (q: unknown): q is [number, number] => nums(q, 2);
   if (!Array.isArray(g.spots) || ![1, 2, 4].includes(g.spots.length) || !g.spots.every(pair)) return null;
   const marks = (Array.isArray(g.marks) ? g.marks : []).filter((m) => m && Number.isFinite(m.src) && Array.isArray(m.points) && m.points.length === g.spots.length && m.points.every(pair)).map((m) => ({ src: m.src, points: m.points }));
+  // Cantos presos antes do volume (o eixo z para o outro lado): a espessura empurrava a letra para a frente.
+  const old = !!s.corners && g.base[10] > 0;
+  const { focal, m } = old ? renewCorners(s.m, s.corners as [number, number], Math.max(0, s.t.indexOf(s.t0))) : s;
   return {
-    solve: { id: s.id, mediaId: s.mediaId, kind: s.kind, t: s.t, m: s.m, focal: s.focal, t0: s.t0, miss: s.miss, orbit: s.orbit, ...(s.corners ? { corners: s.corners } : {}), ...(s.line ? { line: s.line } : {}) },
+    solve: { id: s.id, mediaId: s.mediaId, kind: s.kind, t: s.t, m, focal, t0: s.t0, miss: s.miss, orbit: s.orbit, ...(s.corners ? { corners: s.corners } : {}), ...(s.line ? { line: s.line } : {}) },
     videoId: g.videoId,
-    base: g.base,
+    base: old ? g.base.map((x, i) => (i === 10 ? -x : x)) : g.base,
     ref: g.ref,
     turn: clamp(g.turn, 0, 100),
     size: clamp(g.size, 0, 100),

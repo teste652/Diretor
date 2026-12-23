@@ -7637,6 +7637,52 @@ await ev(() => {
   const thick = await inks();
   await shot('prender-3d-5-volume');
   const solidNow = await ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'c4t').solid);
+  // "Cor exata" (pela tela) com degradê até o fundo: as duas pontas saem nas cores escolhidas, sem a luz por cima.
+  const sides = () =>
+    ev(async () => {
+      const D = window.__diretor;
+      D.playback.seek(0.51);
+      await D.previewSettled();
+      const cv = document.querySelector('[data-testid=preview-canvas]');
+      const c = document.createElement('canvas');
+      c.width = cv.width;
+      c.height = cv.height;
+      const g = c.getContext('2d');
+      g.drawImage(cv, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      const near = (i, r, gg, b, tol) => Math.abs(d[i] - r) <= tol && Math.abs(d[i + 1] - gg) <= tol && Math.abs(d[i + 2] - b) <= tol;
+      const o = { one: 0, front: 0, middle: 0, back: 0 };
+      for (let i = 0; i < d.length; i += 4) {
+        if (near(i, 86, 48, 150, 2)) o.one++;
+        if (near(i, 86, 48, 150, 8)) o.front++;
+        if (near(i, 65, 32, 114, 8)) o.middle++;
+        if (near(i, 44, 16, 78, 8)) o.back++;
+      }
+      return o;
+    });
+  await ev(() => {
+    window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'c4t', set: { solid: { side: '#563096' } } }]);
+    window.__diretor.pages.set('motion');
+  });
+  await page.click('[data-testid=material-cor]');
+  await shot('prender-3d-6-lateral');
+  await ev(() => window.__diretor.pages.set('editar'));
+  await page.waitForSelector('[data-testid=preview-canvas]');
+  const plain = await sides();
+  await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'c4t', set: { solid: { sideBack: '#2c104e' } } }]));
+  const faded = await sides();
+  await ev(() => window.__diretor.pages.set('motion'));
+  await page.click('[data-testid=solid-back-same]');
+  const sideNow = await ev(() => {
+    window.__diretor.pages.set('editar');
+    return window.__diretor.session.view.clips.find((c) => c.id === 'c4t').solid;
+  });
+  await page.waitForSelector('[data-testid=preview-canvas]');
+  check(
+    'lateral na cor exata, e em degradê até a cor do fundo',
+    plain.one > 1000 && faded.one < 20 && faded.front > 200 && faded.middle > plain.middle + 200 && faded.back > plain.back + 200 && sideNow.material === 'cor' && !sideNow.sideBack,
+    JSON.stringify({ plain, faded, sideNow }),
+  );
   // E com um molde: some inteiro onde o molde tapa (a frente e a lateral).
   await ev(() => {
     window.__diretor.session.dispatch([

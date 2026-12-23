@@ -91,9 +91,11 @@ interface Fx {
   fxArc: { value: THREE.Vector2 };
   /** A curva dos cantos prontos na tela (−1 a 1): x do começo, x do fim e altura (0 = reta). */
   fxLine: { value: THREE.Vector3 };
+  /** O degradê da lateral: a cor lá no fundo e a espessura (0 = uma cor só). */
+  fxBack: { value: THREE.Vector4 };
 }
 
-const FX_VERT = 'varying vec2 vFxLocal;\nvarying vec3 vFxWorld;\nuniform vec2 fxArc;\nuniform vec3 fxLine;\n';
+const FX_VERT = 'varying vec2 vFxLocal;\nvarying float vFxZ;\nvarying vec3 vFxWorld;\nuniform vec2 fxArc;\nuniform vec3 fxLine;\n';
 /** Cada coluna sobe altura·4u(1−u): as pontas ficam no lugar, o meio sobe e as letras continuam em pé. */
 const FX_ARC = `#include <begin_vertex>
   if (fxArc.y != 0.0) {
@@ -101,10 +103,13 @@ const FX_ARC = `#include <begin_vertex>
     transformed.y += fxArc.y * (1.0 - fxU * fxU);
   }
   vFxLocal = position.xy;
+  vFxZ = position.z;
   vFxWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`;
 const FX_LINE = `#include <project_vertex>
   if (fxLine.z != 0.0) {
-    float fxV = (gl_Position.x / gl_Position.w - fxLine.x) / (fxLine.y - fxLine.x);
+    // O fundo do volume sobe o mesmo que a frente dele: a lateral continua reta para trás.
+    vec4 fxF = projectionMatrix * modelViewMatrix * vec4(transformed.xy, 0.0, 1.0);
+    float fxV = (fxF.x / fxF.w - fxLine.x) / (fxLine.y - fxLine.x);
     gl_Position.y += fxLine.z * 4.0 * fxV * (1.0 - fxV) * gl_Position.w;
   }`;
 const FX_FRAG = `uniform sampler2D fxMask;
@@ -121,7 +126,9 @@ uniform float fxInOn;
 uniform mat4 fxIn;
 uniform vec2 fxInQuad[4];
 uniform vec2 fxInEdge;
+uniform vec4 fxBack;
 varying vec2 vFxLocal;
+varying float vFxZ;
 varying vec3 vFxWorld;
 // Quanto o ponto (nos eixos da superfície) está dentro dos quatro cantos, com eles arredondados.
 float fxInside(vec2 p) {
@@ -140,6 +147,12 @@ float fxInside(vec2 p) {
   return clamp(0.5 - sd / max(fxInEdge.y, fwidth(sd)), 0.0, 1.0);
 }
 `;
+/** A mistura é feita perto dos números da tela (raiz): o meio do degradê fica no meio das duas cores. */
+const FX_COLOR = `#include <color_fragment>
+  if (fxBack.w > 0.0) {
+    vec3 fxC = mix(sqrt(max(diffuseColor.rgb, 0.0)), sqrt(fxBack.rgb), clamp(-vFxZ / fxBack.w, 0.0, 1.0));
+    diffuseColor.rgb = fxC * fxC;
+  }`;
 const FX_APPLY = `#include <opaque_fragment>
   {
     float fxA = 1.0;
@@ -183,12 +196,13 @@ function withFx<M extends THREE.Material>(m: M): M {
     fxInEdge: { value: new THREE.Vector2(0, 1) },
     fxArc: { value: new THREE.Vector2(1, 0) },
     fxLine: { value: new THREE.Vector3(0, 1, 0) },
+    fxBack: { value: new THREE.Vector4(0, 0, 0, 0) },
   };
   m.userData.fx = fx;
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, fx);
     shader.vertexShader = FX_VERT + shader.vertexShader.replace('#include <begin_vertex>', FX_ARC).replace('#include <project_vertex>', FX_LINE);
-    shader.fragmentShader = FX_FRAG + shader.fragmentShader.replace('#include <opaque_fragment>', FX_APPLY);
+    shader.fragmentShader = FX_FRAG + shader.fragmentShader.replace('#include <color_fragment>', FX_COLOR).replace('#include <opaque_fragment>', FX_APPLY);
   };
   m.customProgramCacheKey = () => 'diretor-fx';
   return m;
@@ -303,7 +317,7 @@ const FACE_SHADE = 0.3;
 /** Quanto a lateral automática escurece a cor da frente (ou da beirada da imagem). */
 const sideShade = (m: Material3D) => (m === 'metal' ? 0.8 : 0.62);
 
-const MATERIAL: Record<Material3D, { roughness: number; metalness: number; clearcoat?: number }> = {
+const MATERIAL: Record<Exclude<Material3D, 'cor'>, { roughness: number; metalness: number; clearcoat?: number }> = {
   fosco: { roughness: 0.85, metalness: 0 },
   brilho: { roughness: 0.28, metalness: 0, clearcoat: 1 },
   metal: { roughness: 0.3, metalness: 1 },
@@ -438,7 +452,7 @@ class Scene3DPass {
   private imageBody(e: Entry, image: TexImageSource | OffscreenCanvas, fit: { w: number; h: number }, solid: Solid3D, text?: string): Body | null {
     const outline = this.outlineFor(e, image, text);
     if (!outline || !outline.loops.length) return null;
-    const key = JSON.stringify([outline.id, fit.w, fit.h, solid.depth, solid.material, solid.side ?? '']);
+    const key = JSON.stringify([outline.id, fit.w, fit.h, solid.depth, solid.material, solid.side ?? '', solid.sideBack ?? '']);
     let b = e.body;
     if (!b || b.key !== key) {
       const m = sideWalls(outline.loops, fit.w, fit.h, solid.depth);
@@ -457,7 +471,7 @@ class Scene3DPass {
       }
       // A lateral: a cor escolhida, ou a da beirada da imagem um pouco mais escura (como a do texto 3D).
       const mat = solid.side ? this.lit(new THREE.Color(solid.side), solid.material) : this.lit(new THREE.Color(1, 1, 1).multiplyScalar(sideShade(solid.material)), solid.material, sideTex);
-      const walls = new THREE.Mesh(geo, mat);
+      const walls = new THREE.Mesh(geo, this.fade(mat, solid));
       const back = new THREE.Mesh(this.plane, withFx(new THREE.MeshBasicMaterial({ map: e.tex, side: THREE.BackSide, transparent: true })));
       b = { key, walls, back, sideTex, outline };
       this.setBody(e, b);
@@ -626,8 +640,13 @@ class Scene3DPass {
     return this.texturedPlane(e, key, cv, w / q, h / q);
   }
 
-  /** Material com luz (fosco, brilho ou metal) na cor `c`, com a textura `map` (multiplicada pela cor). */
+  /** Material do volume (fosco, brilho e metal com luz; `cor` sem) na cor `c`, com a textura `map` (multiplicada pela cor). */
   private lit(c: THREE.Color, material: Material3D, map: THREE.Texture | null = null): THREE.Material {
+    if (material === 'cor') {
+      const plain = withFx(new THREE.MeshBasicMaterial({ color: c, map }));
+      plain.userData.volume = true;
+      return plain;
+    }
     const m = MATERIAL[material];
     return withFx(
       m.clearcoat
@@ -636,16 +655,26 @@ class Scene3DPass {
     );
   }
 
+  /** A lateral em degradê até a cor do fundo, se escolhida. */
+  private fade(m: THREE.Material, solid: Solid3D): THREE.Material {
+    if (solid.sideBack) {
+      const c = new THREE.Color(solid.sideBack);
+      fxOf(m)!.fxBack.value.set(c.r, c.g, c.b, solid.depth);
+    }
+    return m;
+  }
+
   /** [frente, lateral] de um texto ou forma com volume: a lateral na cor escolhida ou na da frente, mais escura. */
-  private solidMaterials(color: string, material: Material3D, sideColor?: string): THREE.Material[] {
+  private solidMaterials(color: string, solid: Solid3D): THREE.Material[] {
     const face = new THREE.Color(color);
     // As laterais um pouco mais escuras: o volume aparece mesmo com a luz de frente.
-    const side = sideColor ? new THREE.Color(sideColor) : face.clone().multiplyScalar(sideShade(material));
-    return [this.lit(face, material), this.lit(side, material)];
+    const { material } = solid;
+    const side = solid.side ? new THREE.Color(solid.side) : face.clone().multiplyScalar(sideShade(material));
+    return [this.lit(face, material), this.fade(this.lit(side, material), solid)];
   }
 
   private extrude(e: Entry, key: string, shapes: THREE.Shape[], solid: Solid3D, color: string, maxBevel: number): THREE.Mesh {
-    const { depth, bevel, material } = solid;
+    const { depth, bevel } = solid;
     if (e.mesh && e.key === key) return e.mesh;
     const b = Math.max(0, Math.min(bevel, maxBevel));
     const geo = new THREE.ExtrudeGeometry(shapes, {
@@ -659,7 +688,7 @@ class Scene3DPass {
     });
     // A frente fica no plano da camada (onde o texto plano estaria) e o volume vai para trás.
     geo.translate(0, 0, -(Math.max(0.01, depth - b * 2) + b));
-    const mesh = new THREE.Mesh(geo, this.solidMaterials(color, material, solid.side));
+    const mesh = new THREE.Mesh(geo, this.solidMaterials(color, solid));
     this.setMesh(e, mesh, key);
     return mesh;
   }
@@ -926,7 +955,7 @@ class Scene3DPass {
         for (const part of meshes) part.userData.order = i;
         for (const m of meshes.flatMap((part) => [part.material].flat())) {
           m.opacity = n.opacity;
-          const basic = m instanceof THREE.MeshBasicMaterial;
+          const basic = m instanceof THREE.MeshBasicMaterial && !m.userData.volume;
           // Plano com textura ou forma plana: transparente (bordas do texto, opacidade); volume: só com opacidade.
           m.transparent = basic || n.opacity < 1 || fx;
           m.depthWrite = !basic || n.opacity >= 1;
