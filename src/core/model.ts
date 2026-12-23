@@ -8,6 +8,7 @@ import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx
 import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
+import { type CutoutTune, normalizeTune } from './cutoutTune';
 import { canHavePerson, type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, isPersonMatte, matteSources, normalizeMask, normalizeMatte, personEdgeToFinalPx } from './mask';
 import { type ColorKey, normalizeColorKey } from './colorKey';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
@@ -309,6 +310,8 @@ export interface VideoClip extends MediaClipBase, Layer3DFields {
    * tiram. O recorte em si fica no cache (src/core/cutout.ts).
    */
   cutout?: boolean;
+  /** Como a IA olha o vídeo e como a borda do recorte é tratada (src/core/cutoutTune.ts). */
+  cutoutTune?: CutoutTune;
   /**
    * Linha na faixa Vídeo (vídeo por cima de vídeo): sem o campo, a linha de baixo (a principal, a do ripple); cada
    * linha acima é desenhada POR CIMA das de baixo. Um vídeo numa linha de cima não empurra nada ao aparar ou mudar a
@@ -1185,6 +1188,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     if (kind === 'audio') return { ...mc, kind } satisfies AudioClip;
     const color = normalizeColor(c.color);
     const tr = normalizeTransition(c.transitionOut);
+    const tune = normalizeTune(c.cutoutTune);
     return {
       ...mc,
       kind,
@@ -1192,7 +1196,8 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(tr ? { transitionOut: tr } : {}),
       ...(c.freeze === true ? { freeze: true } : {}),
       ...(c.front === true ? { front: true } : {}),
-      ...(kind === 'video' && c.cutout === true ? { cutout: true } : {}),
+      ...(c.cutout === true ? { cutout: true } : {}),
+      ...(tune ? { cutoutTune: tune } : {}),
       ...(isVideoRow(c.row) && c.row > 0 ? { row: c.row } : {}),
       ...(c.detachedAudio === true && c.freeze !== true ? { detachedAudio: true } : {}),
       ...l3d,

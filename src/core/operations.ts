@@ -183,6 +183,7 @@ import {
   sidesBetween,
   finalPxPerPlanePx,
 } from './mask';
+import { type CutoutTune, mergeTune, normalizeTune, tuneError } from './cutoutTune';
 import { edgeTrackStore, followEdgeOps } from './edgeFollow';
 import { edgePlaceAt } from './render';
 import {
@@ -286,6 +287,8 @@ export type ClipChanges = {
   front?: boolean;
   /** Vídeo: recorte automático da pessoa, para as camadas "Atrás da pessoa" (false tira). */
   cutout?: boolean;
+  /** Vídeo: como a IA olha o vídeo e como a borda do recorte é tratada (null num campo tira ele; null aqui tira todos). */
+  cutoutTune?: { [K in keyof CutoutTune]?: CutoutTune[K] | null } | null;
   /** Vídeo: a linha na faixa Vídeo (0 = a de baixo, a principal; cada linha acima fica por cima na imagem). */
   row?: number;
   /** Efeito de vídeo: troca o modelo, a semente ou os letreiros da câmera (camera null tira os que foram mudados). */
@@ -547,6 +550,8 @@ export type NewClipSpec = {
   front?: boolean;
   /** Vídeo: recorte automático da pessoa. */
   cutout?: boolean;
+  /** Vídeo: como a IA olha o vídeo e como a borda do recorte é tratada (null num campo tira ele; null aqui tira todos). */
+  cutoutTune?: { [K in keyof CutoutTune]?: CutoutTune[K] | null } | null;
   /** Vídeo: a linha na faixa Vídeo (sem ela, 0 = a de baixo; 1 = por cima da de baixo, 2 = por cima da 1...). */
   row?: number;
   /** Efeito de vídeo (kind "effect"): o modelo e, na câmera, os letreiros. */
@@ -910,10 +915,10 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow', 'neon'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
@@ -1463,7 +1468,7 @@ const isGlueKind = (c: Clip): c is TitleClip | ImageClip | ShapeClip => c.kind =
 
 /** threeD, parentId e solid de um clipe novo ou mudado (`c` é o clipe; num clipe novo, o tipo e o id dele). */
 /** O encaixe da imagem (fit), o vídeo na frente das imagens (front), o recorte automático da pessoa (cutout) e a linha do vídeo na faixa Vídeo (row). */
-function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown; cutout?: unknown; row?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown; cutout?: unknown; cutoutTune?: unknown; row?: unknown }, push: (code: OpError['code'], m: string) => void): void {
   if (f.row !== undefined) {
     if (kind !== 'video') push('invalid_param', 'row vale só para vídeo (a linha na faixa Vídeo, para pôr um vídeo por cima de outro).');
     else if (!isVideoRow(f.row)) push('invalid_param', `row deve ser um inteiro de 0 a ${VIDEO_ROW_MAX} (0 = a linha de baixo; cada linha acima fica por cima).`);
@@ -1479,6 +1484,10 @@ function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown;
   if (f.cutout !== undefined) {
     if (kind !== 'video') push('invalid_param', 'cutout vale só para vídeo (o recorte automático da pessoa).');
     else if (typeof f.cutout !== 'boolean') push('invalid_param', 'cutout deve ser true ou false.');
+  }
+  if (f.cutoutTune !== undefined) {
+    const bad = kind !== 'video' ? 'cutoutTune vale só para vídeo (o recorte automático da pessoa).' : tuneError(f.cutoutTune);
+    if (bad) push('invalid_param', bad);
   }
 }
 
@@ -3549,6 +3558,7 @@ function applyPrimitive(p: Project, o: Op): void {
         const m = p.media.find((x) => x.id === s.mediaId)!;
         const inn = round(s.in ?? 0);
         const sp = normalizeSpeed(s.speed ?? 1);
+        const tune = s.cutoutTune ? normalizeTune(s.cutoutTune) : undefined;
         const mc = {
           ...base,
           name: s.name ?? m.name,
@@ -3562,7 +3572,7 @@ function applyPrimitive(p: Project, o: Op): void {
         };
         clip =
           s.kind === 'video'
-            ? ({ ...mc, kind: 'video', ...l3d, ...(s.front ? { front: true } : {}), ...(s.cutout ? { cutout: true } : {}), ...(s.row ? { row: s.row } : {}) } satisfies VideoClip)
+            ? ({ ...mc, kind: 'video', ...l3d, ...(s.front ? { front: true } : {}), ...(s.cutout ? { cutout: true } : {}), ...(tune ? { cutoutTune: tune } : {}), ...(s.row ? { row: s.row } : {}) } satisfies VideoClip)
             : ({ ...mc, kind: 'audio' } satisfies AudioClip);
       } else if (s.kind === 'title') {
         clip = {
@@ -3652,6 +3662,11 @@ function applyPrimitive(p: Project, o: Op): void {
       if (c.kind === 'video' && s.cutout !== undefined) {
         if (s.cutout) c.cutout = true;
         else delete c.cutout;
+      }
+      if (c.kind === 'video' && s.cutoutTune !== undefined) {
+        const tune = mergeTune(c.cutoutTune, s.cutoutTune);
+        if (tune) c.cutoutTune = tune;
+        else delete c.cutoutTune;
       }
       if (c.kind === 'effect' && s.effect) {
         const preset = s.effect.preset ?? c.effect.preset;

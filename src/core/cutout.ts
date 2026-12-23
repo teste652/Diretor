@@ -17,13 +17,24 @@ export const CUTOUT_SIDE = 1920;
 /** Muda quando o jeito de recortar muda: os arquivos antigos deixam de valer. */
 export const CUTOUT_VERSION = 2;
 
+/**
+ * Um bloco do recorte: o número dele e, se o recorte tem ajustes que mudam a conta da IA, a variante
+ * (src/core/cutoutVariant.ts): "12" ou "12-f0_0_64_64_15_0".
+ */
+export const cutoutId = (block: number, tag = ''): string => (tag ? `${block}-${tag}` : `${block}`);
+const ID = /^(\d{1,7})(?:-([a-z0-9_]{1,40}))?$/;
+export function parseCutoutId(id: string): { block: number; tag: string } | null {
+  const m = ID.exec(id);
+  return m ? { block: Number(m[1]), tag: m[2] ?? '' } : null;
+}
+
 /** Nome do arquivo de um bloco (`key`: a chave do conteúdo do original, a mesma do proxy). */
-export const cutoutFileName = (key: string, block: number): string => `${key}.recorte${CUTOUT_VERSION}-${block}.bin`;
-const FILE = new RegExp(`^([0-9a-f]{24})\\.recorte${CUTOUT_VERSION}-(\\d+)\\.bin$`);
+export const cutoutFileName = (key: string, id: string): string => `${key}.recorte${CUTOUT_VERSION}-${id}.bin`;
+const FILE = new RegExp(`^([0-9a-f]{24})\\.recorte${CUTOUT_VERSION}-(\\d{1,7}(?:-[a-z0-9_]{1,40})?)\\.bin$`);
 /** A chave e o bloco de um arquivo do cache (null: não é um recorte desta versão). */
-export function parseCutoutFile(name: string): { key: string; block: number } | null {
+export function parseCutoutFile(name: string): { key: string; id: string } | null {
   const m = FILE.exec(name);
-  return m ? { key: m[1], block: Number(m[2]) } : null;
+  return m ? { key: m[1], id: m[2] } : null;
 }
 
 /** O tamanho em que o vídeo é recortado (lados pares, até CUTOUT_SIDE). */
@@ -220,28 +231,4 @@ export function unpackBlock(data: Uint8Array): CutoutBlockData | null {
   const at = Array.from({ length: n + 1 }, (_, i) => v.getUint32(16 + i * 4, true));
   if (at[n] !== data.length || at.some((o, i) => i > 0 && o < at[i - 1] + 8)) return null;
   return { w: v.getUint32(4, true), h: v.getUint32(8, true), frames: at.slice(0, n).map((o, i) => data.subarray(o, at[i + 1])) };
-}
-
-// ---------- os ajustes da borda ----------
-
-/**
- * Os deslocamentos (px) das cópias que engordam a borda `px` para os lados pedidos: em volta (8 direções) ou só para um
- * lado. Quem encolhe usa os mesmos no avesso do recorte.
- */
-export function growShifts(px: number, side?: 'left' | 'top' | 'right'): [number, number][] {
-  if (!(px > 0)) return [];
-  if (side === 'left') return [[-px, 0]];
-  if (side === 'right') return [[px, 0]];
-  if (side === 'top') return [[0, -px]];
-  const d = px * Math.SQRT1_2;
-  return [
-    [px, 0],
-    [-px, 0],
-    [0, px],
-    [0, -px],
-    [d, d],
-    [d, -d],
-    [-d, d],
-    [-d, -d],
-  ];
 }

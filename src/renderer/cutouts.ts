@@ -2,9 +2,11 @@
 // "Atrás da pessoa" aparece), pede um de cada vez ao processo principal e entrega o recorte de cada quadro para o
 // desenho. O recorte vale por quadro do arquivo: a prévia, a exportação e as conferências usam o mesmo.
 import { useSyncExternalStore } from 'react';
-import { cutoutBlock, type CutoutBlockData, cutoutFrame, cutoutSpans, decodeMatte, matteBox, spanBlocks, unpackBlock } from '../core/cutout';
+import { cutoutBlock, type CutoutBlockData, cutoutFrame, cutoutId, cutoutSpans, decodeMatte, matteBox, parseCutoutId, spanBlocks, unpackBlock } from '../core/cutout';
+import { cutoutTag, parseVariant, variantFrame } from '../core/cutoutVariant';
 import type { Project, VideoClip } from '../core/model';
 import { setCutoutSource, sourceTime, type VideoFrame } from '../core/render';
+import './matteEdgePass';
 import { session } from './store';
 
 export type CutoutState =
@@ -17,7 +19,8 @@ export type CutoutState =
 
 interface Source {
   fps: number;
-  blocks: Set<number>;
+  /** Blocos prontos (cutoutId: o número e a variante). */
+  blocks: Set<string>;
 }
 interface Loaded {
   data: CutoutBlockData;
@@ -45,7 +48,7 @@ const emit = () => {
 };
 
 /** O pedido em andamento. */
-let job: { path: string; blocks: number[]; frames: number; total: number; download: number | null; done: Promise<void> } | null = null;
+let job: { path: string; blocks: string[]; frames: number; total: number; download: number | null; done: Promise<void> } | null = null;
 
 const mediaOf = (p: Project, c: VideoClip) => p.media.find((m) => m.id === c.mediaId);
 
@@ -72,22 +75,23 @@ function source(path: string): Promise<Source> {
 }
 
 /** Os blocos de cada vídeo que o projeto precisa. */
-async function needed(p: Project): Promise<Map<string, Set<number>>> {
-  const out = new Map<string, Set<number>>();
+async function needed(p: Project): Promise<Map<string, Set<string>>> {
+  const out = new Map<string, Set<string>>();
   for (const s of cutoutSpans(p)) {
     const m = mediaOf(p, s.clip);
     if (!m || m.still) continue;
     const src = await source(m.path);
-    const set = out.get(m.path) ?? new Set<number>();
-    for (const b of spanBlocks(s, src.fps, m.duration)) set.add(b);
+    const set = out.get(m.path) ?? new Set<string>();
+    const tag = cutoutTag(p, s.clip);
+    for (const b of spanBlocks(s, src.fps, m.duration)) set.add(cutoutId(b, tag));
     out.set(m.path, set);
   }
   return out;
 }
 
-const missingOf = (path: string, blocks: Iterable<number>) => [...blocks].filter((b) => !sources.get(path)?.blocks.has(b)).sort((a, b) => a - b);
+const missingOf = (path: string, blocks: Iterable<string>) => [...blocks].filter((b) => !sources.get(path)?.blocks.has(b));
 
-async function runJob(path: string, blocks: number[]): Promise<void> {
+async function runJob(path: string, blocks: string[]): Promise<void> {
   const api = window.diretor!;
   const src = await source(path);
   let finish = () => {};
@@ -134,7 +138,7 @@ function complete(p: Project, stop: () => boolean = () => false): Promise<string
   listen();
   const mine = turn.then(async () => {
     const errors: string[] = [];
-    let need: Map<string, Set<number>>;
+    let need: Map<string, Set<string>>;
     try {
       need = await needed(p);
     } catch (e) {
@@ -166,7 +170,7 @@ function keep(key: string, data: CutoutBlockData, size: number): void {
 }
 
 /** Abre um bloco pronto (false: não existe ou está estragado). */
-function load(path: string, block: number): Promise<boolean> {
+function load(path: string, block: string): Promise<boolean> {
   const key = `${path}|${block}`;
   if (loaded.has(key)) return Promise.resolve(true);
   let l = loading.get(key);
@@ -190,31 +194,41 @@ function load(path: string, block: number): Promise<boolean> {
   return l;
 }
 
-/** Onde o recorte do clipe está no instante `t`. */
-function placeOf(p: Project, c: VideoClip, t: number): { path: string; block: number; index: number } | null {
+/** Onde o recorte do clipe está no instante `src` do arquivo. */
+function placeOf(p: Project, c: VideoClip, srcT: number): { path: string; block: number; id: string; index: number; media: { width: number; height: number } } | null {
   const m = mediaOf(p, c);
   const src = m && sources.get(m.path);
   if (!m || !src) {
     if (m && !m.still && !failed.has(m.path) && window.diretor?.cutoutInfo) void source(m.path).catch(() => undefined);
     return null;
   }
-  const f = cutoutFrame(Math.min(sourceTime(c, t), Math.max(0, m.duration - 0.5 / src.fps)), src.fps);
+  const f = cutoutFrame(Math.min(srcT, Math.max(0, m.duration - 0.5 / src.fps)), src.fps);
   const block = cutoutBlock(f);
-  return { path: m.path, block, index: f - block * 64 };
+  return { path: m.path, block, id: cutoutId(block, cutoutTag(p, c)), index: f - block * 64, media: m };
 }
 
-/** O recorte no instante `t`, na hora (null: ainda não; pede o arquivo, e a prévia redesenha quando ele abre). */
-function frameAt(p: Project, c: VideoClip, t: number): VideoFrame | null {
-  const at = placeOf(p, c, t);
+/** Outro recorte já pronto do mesmo bloco, para a prévia não ficar sem pessoa enquanto o pedido novo não termina. */
+function standIn(has: Set<string>, block: number): string | null {
+  if (has.has(cutoutId(block))) return cutoutId(block);
+  for (const id of has) if (parseCutoutId(id)?.block === block) return id;
+  return null;
+}
+
+/** O recorte no instante `src` do arquivo, na hora (null: ainda não; pede o arquivo, e a prévia redesenha quando ele abre). */
+function frameAt(p: Project, c: VideoClip, srcT: number): VideoFrame | null {
+  const at = placeOf(p, c, srcT);
   if (!at) return null;
   const has = sources.get(at.path)!.blocks;
-  if (!has.has(at.block)) return null;
-  const key = `${at.path}|${at.block}`;
+  const use = has.has(at.id) ? at.id : standIn(has, at.block);
+  if (!use) return null;
+  const tag = parseCutoutId(use)!.tag;
+  const key = `${at.path}|${use}`;
   const hit = loaded.get(key);
   // O próximo bloco abre antes de a agulha chegar nele.
-  if (at.index >= 24 && has.has(at.block + 1) && !loaded.has(`${at.path}|${at.block + 1}`)) void load(at.path, at.block + 1);
+  const next = cutoutId(at.block + 1, tag);
+  if (at.index >= 24 && has.has(next) && !loaded.has(`${at.path}|${next}`)) void load(at.path, next);
   if (!hit) {
-    void load(at.path, at.block);
+    void load(at.path, use);
     return null;
   }
   loaded.delete(key);
@@ -244,7 +258,10 @@ function frameAt(p: Project, c: VideoClip, t: number): VideoFrame | null {
     decodeMatte(frames[index], px.data);
     g.putImageData(px, box.x, box.y);
   }
-  const frame = { image: canvas, width: w, height: h };
+  // O Capricho é só um pedaço do quadro: diz onde ele fica.
+  const cut = tag ? variantFrame(parseVariant(tag), at.media.width, at.media.height).src : undefined;
+  const { width: mw, height: mh } = at.media;
+  const frame: VideoFrame = cut ? { image: canvas, width: mw, height: mh, crop: { x: cut.x / mw, y: cut.y / mh, w: cut.w / mw, h: cut.h / mh } } : { image: canvas, width: w, height: h };
   images.set(id, { canvas, frame });
   return frame;
 }
@@ -275,8 +292,8 @@ export const cutouts = {
       const m = mediaOf(p, s.clip);
       if (!m || m.still) continue;
       await source(m.path);
-      const at = placeOf(p, s.clip, t)!;
-      if (!(await load(at.path, at.block))) throw new Error('O recorte da pessoa não está pronto neste trecho.');
+      const at = placeOf(p, s.clip, sourceTime(s.clip, t))!;
+      if (!(await load(at.path, at.id))) throw new Error('O recorte da pessoa não está pronto neste trecho.');
     }
   },
   /** Como está o recorte deste vídeo no projeto (null: nenhuma camada precisa dele). */
@@ -289,7 +306,7 @@ export const cutouts = {
     if (job?.path === m.path) return job.download !== null ? { phase: 'download', progress: job.download } : { phase: 'working', progress: Math.min(1, job.frames / job.total) };
     if (cancelledPaths.has(m.path)) return { phase: 'cancelled' };
     const src = sources.get(m.path);
-    if (!src || spans.some((s) => spanBlocks(s, src.fps, m.duration).some((b) => !src.blocks.has(b)))) return { phase: 'working', progress: 0 };
+    if (!src || spans.some((s) => spanBlocks(s, src.fps, m.duration).some((b) => !src.blocks.has(cutoutId(b, cutoutTag(p, s.clip)))))) return { phase: 'working', progress: 0 };
     return { phase: 'ready' };
   },
   cancel(): void {

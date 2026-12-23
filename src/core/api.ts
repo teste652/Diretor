@@ -49,6 +49,7 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
     // Na frente das imagens (sem isto, a faixa Vídeo fica por baixo da Gráficos).
     if (c.kind === 'video' && c.front) out.front = true;
     if (c.kind === 'video' && c.cutout) out.cutout = true;
+    if (c.kind === 'video' && c.cutoutTune) out.cutoutTune = c.cutoutTune;
     // Linha na faixa Vídeo (vídeo por cima de vídeo): sem isto, a de baixo; cada linha acima fica por cima.
     if (c.kind === 'video' && c.row) out.row = c.row;
   } else if (c.kind === 'title' || c.kind === 'caption') {

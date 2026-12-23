@@ -30,7 +30,8 @@ import {
   personMatteClone,
   placeNear,
 } from './mask';
-import { growShifts } from './cutout';
+import type { TuneColor } from './cutoutTune';
+import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from './matteEdge';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
@@ -916,33 +917,52 @@ export function matteAt(p: Project, c: Clip, t: number): (ClipMatte & { source: 
 
 /**
  * O recorte automático da pessoa num instante do vídeo: uma imagem branca com a pessoa na transparência, do quadro
- * inteiro do arquivo. A interface liga a fonte uma vez (src/renderer/cutouts.ts), e a prévia, a exportação e as
+ * inteiro do arquivo (ou de um pedaço dele, `crop`) no instante `src` do arquivo. A interface liga a fonte uma vez (src/renderer/cutouts.ts), e a prévia, a exportação e as
  * conferências usam a mesma. null: ainda não está pronto.
  */
-export type CutoutSource = (p: Project, c: VideoClip, t: number) => VideoFrame | null;
+export type CutoutSource = (p: Project, c: VideoClip, src: number) => VideoFrame | null;
 let cutoutSource: CutoutSource = () => null;
 export function setCutoutSource(fn: CutoutSource): void {
   cutoutSource = fn;
 }
 
-/** O recorte automático retocado: os ajustes da borda (px do vídeo final) e as máscaras de pessoa. */
+/**
+ * Trata a borda do recorte (src/core/matteEdge.ts) na placa de vídeo (src/renderer/matteEdgePass.ts). `video`: o quadro do
+ * vídeo no mesmo pedaço, só quando há regra de cor. Devolve um canvas do tamanho pedido, ou null (sem placa).
+ */
+export type MatteEdgePass = (matte: CanvasImageSource, w: number, h: number, e: MatteEdge, video: CanvasImageSource | null) => CanvasImageSource | null;
+let matteEdgePass: MatteEdgePass = () => null;
+export function setMatteEdgePass(fn: MatteEdgePass): void {
+  matteEdgePass = fn;
+}
+
+const tuneColor = (c: TuneColor | undefined) => (c ? { rgb: [1, 3, 5].map((i) => parseInt(c.color.slice(i, i + 2), 16) / 255) as [number, number, number], tol: c.tol / 100 } : undefined);
+
+/** O recorte automático retocado: a borda (px do vídeo final) e as máscaras de pessoa. */
 const cutoutCanvases = new Map<string, OffscreenCanvas>();
-function retouchedCutout(p: Project, c: VideoClip, t: number, auto: VideoFrame): VideoFrame {
+function retouchedCutout(p: Project, c: VideoClip, t: number, auto: VideoFrame, opts: RenderOptions): VideoFrame {
   const hand = maskItems(c.mask).map((it, i) => ({ i, mode: it.person ? it.retouch : undefined })).filter((x) => x.mode);
   const plane = videoFit(p, auto);
   const iw = sourceWidth(auto.image, auto.width);
   const ih = sourceHeight(auto.image, auto.height);
+  const crop = auto.crop ?? { x: 0, y: 0, w: 1, h: 1 };
   // Um px do vídeo final, em px desta imagem.
-  const px = iw / Math.max(1e-6, plane.w * finalPxPerPlanePx(c, t));
+  const px = iw / Math.max(1e-6, plane.w * crop.w * finalPxPerPlanePx(c, t));
   const val = (name: string) => evalClipProp(c, name, t) * px;
-  const moves: [number, 'left' | 'top' | 'right' | undefined][] = [
-    [val('personEdgeOffset'), undefined],
-    [val('personEdgeLeft'), 'left'],
-    [val('personEdgeTop'), 'top'],
-    [val('personEdgeRight'), 'right'],
-  ];
+  const tune = c.cutoutTune;
+  const edge: MatteEdge = {
+    offset: val('personEdgeOffset'),
+    left: val('personEdgeLeft'),
+    top: val('personEdgeTop'),
+    right: val('personEdgeRight'),
+    firm: (tune?.firm ?? 0) / 100,
+    fill: ((tune?.fill ?? 0) / 2) * px,
+    hair: tuneColor(tune?.hair),
+    skip: tuneColor(tune?.skip),
+  };
   const feather = val('personEdgeFeather');
-  if (!hand.length && feather <= 0 && moves.every(([v]) => Math.abs(v) < 0.01)) return auto;
+  const idle = matteEdgeIdle(edge);
+  if (!hand.length && feather <= 0 && idle) return auto;
   let cv = cutoutCanvases.get(c.id);
   if (!cv || cv.width !== iw || cv.height !== ih) {
     if (cutoutCanvases.size > 4) cutoutCanvases.clear();
@@ -958,26 +978,7 @@ function retouchedCutout(p: Project, c: VideoClip, t: number, auto: VideoFrame):
   };
   reset(g);
   g.clearRect(0, 0, iw, ih);
-  g.drawImage(auto.image, 0, 0, iw, ih);
-  for (const [v, side] of moves) {
-    if (Math.abs(v) < 0.01) continue;
-    const from = scratch(iw, ih, 'cutout');
-    const fc = from.getContext('2d')!;
-    reset(fc);
-    fc.globalCompositeOperation = 'copy';
-    fc.drawImage(cv, 0, 0);
-    if (v > 0) for (const [dx, dy] of growShifts(v, side)) g.drawImage(from, dx, dy);
-    else {
-      // Encolher é tirar o avesso do recorte, deslocado para dentro.
-      fc.globalCompositeOperation = 'source-out';
-      fc.fillStyle = '#fff';
-      fc.fillRect(0, 0, iw, ih);
-      g.globalCompositeOperation = 'destination-out';
-      // Um lado só encolhe para o lado contrário do que cresceria (a borda esquerda entra para a direita).
-      for (const [dx, dy] of growShifts(-v, side)) g.drawImage(from, side ? -dx : dx, side ? -dy : dy);
-      g.globalCompositeOperation = 'source-over';
-    }
-  }
+  g.drawImage(idle ? auto.image : edgedMatte(auto.image, iw, ih, edge, c, crop, opts), 0, 0, iw, ih);
   if (feather > 0) {
     const from = scratch(iw, ih, 'cutout');
     const fc = from.getContext('2d')!;
@@ -993,13 +994,41 @@ function retouchedCutout(p: Project, c: VideoClip, t: number, auto: VideoFrame):
   for (const { i, mode } of hand) {
     const geom = { ...maskAt(c, t, i)! };
     delete geom.mode;
-    const m = maskImage({ ...geom, invert: false }, plane.w, plane.h, iw / plane.w);
+    const m = maskImage({ ...geom, invert: false }, plane.w, plane.h, Math.min(iw / (plane.w * crop.w), 4096 / Math.max(plane.w, plane.h)));
     if (!m) continue;
     g.globalCompositeOperation = mode === 'add' ? 'source-over' : mode === 'subtract' ? 'destination-out' : 'destination-in';
-    g.drawImage(m.image, 0, 0, iw, ih);
+    g.drawImage(m.image, (-crop.x / crop.w) * iw, (-crop.y / crop.h) * ih, iw / crop.w, ih / crop.h);
   }
   reset(g);
-  return { image: cv, width: auto.width, height: auto.height };
+  return { image: cv, width: auto.width, height: auto.height, ...(auto.crop ? { crop: auto.crop } : {}) };
+}
+
+/** A borda tratada; as regras de cor olham o quadro do vídeo que está na tela. */
+function edgedMatte(matte: CanvasImageSource, w: number, h: number, e: MatteEdge, c: VideoClip, crop: NonNullable<VideoFrame['crop']>, opts: RenderOptions): CanvasImageSource {
+  let video: OffscreenCanvas | null = null;
+  const f = e.hair || e.skip ? opts.getVideoFrame(c) : null;
+  if (f) {
+    video = scratch(w, h, 'cutoutVideo');
+    const vc = video.getContext('2d')!;
+    const fw = sourceWidth(f.image, f.width);
+    const fh = sourceHeight(f.image, f.height);
+    vc.globalCompositeOperation = 'copy';
+    vc.drawImage(f.image, crop.x * fw, crop.y * fh, crop.w * fw, crop.h * fh, 0, 0, w, h);
+  }
+  const done = matteEdgePass(matte, w, h, e, video);
+  if (done) return done;
+  const cv = scratch(w, h, 'cutout');
+  const cc = cv.getContext('2d')!;
+  cc.setTransform(1, 0, 0, 1, 0, 0);
+  cc.globalCompositeOperation = 'copy';
+  cc.drawImage(matte, 0, 0, w, h);
+  const d = cc.getImageData(0, 0, w, h);
+  const alpha = new Uint8Array(w * h);
+  for (let i = 0; i < alpha.length; i++) alpha[i] = d.data[i * 4 + 3];
+  const out = matteEdgeCpu(alpha, w, h, e, video?.getContext('2d')!.getImageData(0, 0, w, h).data);
+  for (let i = 0; i < alpha.length; i++) d.data.set([255, 255, 255, out[i]], i * 4);
+  cc.putImageData(d, 0, 0);
+  return cv;
 }
 
 /**
@@ -1022,11 +1051,13 @@ export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, 
   const person = isPersonMatte(m);
   // No "Atrás da pessoa", o molde é o vídeo só com a pessoa (sem a cor: só o formato importa).
   const clip = m.source;
-  const found = person && clip.kind === 'video' && clip.cutout ? cutoutSource(p, clip, t) : null;
+  const found = person && clip.kind === 'video' && clip.cutout ? cutoutSource(p, clip, opts.shownTime?.(clip) ?? sourceTime(clip, t)) : null;
   // Recorte automático: o "vídeo" desenhado no molde é o próprio recorte. Enquanto ele não fica pronto, vale o
   // contorno à mão, se houver.
-  const auto = found && retouchedCutout(p, clip as VideoClip, t, found);
-  const src = !person ? clip : auto ? ({ ...clip, mask: undefined, videoFx: undefined, colorKey: undefined } as VisualClip) : personMatteClone(clip, t);
+  const auto = found && retouchedCutout(p, clip as VideoClip, t, found, opts);
+  const shape = !person ? clip : auto ? ({ ...clip, mask: undefined, videoFx: undefined, colorKey: undefined } as VisualClip) : personMatteClone(clip, t);
+  // Só o formato da pessoa importa: um vídeo quase transparente (ou uma cópia escondida, só de molde) recorta igual.
+  const src = person && shape?.props.opacity ? ({ ...shape, props: { ...shape.props, opacity: { value: 1, keyframes: [] } } } as VisualClip) : shape;
   if (!src) return null;
   const o = person ? { ...opts, colorize: undefined, ...(auto ? { getVideoFrame: () => auto } : {}) } : opts;
   const { width: W, height: H } = p.settings;
@@ -1777,7 +1808,9 @@ function drawVideoBare(ctx: Ctx2D, p: Project, c: VideoClip, t: number, opts: Re
   ctx.save();
   turnAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
   ctx.globalAlpha = Math.min(1, r.opacity);
-  ctx.drawImage(img, r.x, r.y, r.w, r.h);
+  const q = f.crop;
+  if (q) ctx.drawImage(img, r.x + r.w * q.x, r.y + r.h * q.y, r.w * q.w, r.h * q.h);
+  else ctx.drawImage(img, r.x, r.y, r.w, r.h);
   ctx.restore();
 }
 
