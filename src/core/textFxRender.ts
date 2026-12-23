@@ -197,7 +197,8 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
   const tfs: (GlyphFx | null)[] = glyphs.map((g) =>
     g.space ? null : fr.glyph({ i: g.i, n, word: g.word, words, ch: g.ch, x: g.x + g.w / 2, y: lineY(g.line) }),
   );
-  const baseAlpha = ctx.globalAlpha * Math.max(0, Math.min(1, fr.alpha));
+  fr.faded = fr.alpha < 1 || tfs.some((t) => t && t.alpha < 1);
+  const baseAlpha = ctx.globalAlpha * (L.whole ? 1 : Math.max(0, Math.min(1, fr.alpha)));
   if (baseAlpha <= 0) return;
   ctx.globalAlpha = baseAlpha;
   // Desfoque do texto inteiro: o filtro é em pixels do canvas (a escala do contexto não chega nele).
@@ -247,7 +248,7 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
       const ch = t.ch ?? gl.ch;
       const cx = gl.x + gl.w / 2 + t.dx + ox;
       const cy = lineY(gl.line) + t.dy + oy;
-      g.globalAlpha = a0 * Math.min(1, t.alpha) * alphaMul;
+      g.globalAlpha = a0 * (L.whole ? 1 : Math.min(1, t.alpha)) * alphaMul;
       if (mode === 'fill') g.fillStyle = paint ?? colorOf(gl, t);
       const moved = t.rot !== 0 || t.scale !== 1 || t.scaleY !== 1;
       if (moved) {

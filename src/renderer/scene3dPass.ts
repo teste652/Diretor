@@ -95,7 +95,7 @@ interface Fx {
   fxBack: { value: THREE.Vector4 };
 }
 
-const FX_VERT = 'varying vec2 vFxLocal;\nvarying float vFxZ;\nvarying vec3 vFxWorld;\nuniform vec2 fxArc;\nuniform vec3 fxLine;\n';
+const FX_VERT = 'attribute float fxFade;\nvarying float vFxFade;\nvarying vec2 vFxLocal;\nvarying float vFxZ;\nvarying vec3 vFxWorld;\nuniform vec2 fxArc;\nuniform vec3 fxLine;\n';
 /** Cada coluna sobe altura·4u(1−u): as pontas ficam no lugar, o meio sobe e as letras continuam em pé. */
 const FX_ARC = `#include <begin_vertex>
   if (fxArc.y != 0.0) {
@@ -104,6 +104,7 @@ const FX_ARC = `#include <begin_vertex>
   }
   vFxLocal = position.xy;
   vFxZ = position.z;
+  vFxFade = fxFade;
   vFxWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`;
 const FX_LINE = `#include <project_vertex>
   if (fxLine.z != 0.0) {
@@ -129,6 +130,7 @@ uniform vec2 fxInEdge;
 uniform vec4 fxBack;
 varying vec2 vFxLocal;
 varying float vFxZ;
+varying float vFxFade;
 varying vec3 vFxWorld;
 // Quanto o ponto (nos eixos da superfície) está dentro dos quatro cantos, com eles arredondados.
 float fxInside(vec2 p) {
@@ -155,7 +157,7 @@ const FX_COLOR = `#include <color_fragment>
   }`;
 const FX_APPLY = `#include <opaque_fragment>
   {
-    float fxA = 1.0;
+    float fxA = 1.0 - vFxFade;
     if (fxClear > 0.5 && gl_FragColor.a < 0.004) discard;
     if (fxInOn > 0.5) {
       vec4 fxP = fxIn * vec4(vFxWorld, 1.0);
@@ -217,6 +219,10 @@ interface Outline {
   side: OffscreenCanvas;
   /** Impressão digital do alfa lido (imagem recortada pela máscara: refaz só quando muda). */
   hash: number;
+  /** Texto com letras entrando ou saindo: quanto falta para cada ponto dos contornos ficar opaco (0 a 1). */
+  fades?: Float32Array[];
+  /** Só no texto: onde a frente tapa a lateral (alfa: letra inteira 60%, letra meio transparente 100%). */
+  veil?: OffscreenCanvas;
 }
 
 /** O volume de uma imagem 3D: a lateral e a imagem espelhada atrás. */
@@ -224,6 +230,10 @@ interface Body {
   key: string;
   walls: THREE.Mesh;
   back: THREE.Mesh;
+  /** A lateral das letras meio transparentes. */
+  soft?: THREE.Mesh;
+  /** Só no texto: a frente e as laterais só na profundidade, para a letra sumir por igual, sem se ver por dentro. */
+  veils?: { face: THREE.Mesh; walls: THREE.Mesh; soft?: THREE.Mesh };
   sideTex: THREE.Texture | null;
   outline: Outline;
 }
@@ -249,6 +259,8 @@ interface Entry {
   /** O contorno lido da imagem recortada pela máscara, com o carimbo dela (igual, não lê de novo). */
   outlineOf?: { image: object; stamp: number | string; outline: Outline | null };
   sprite: OffscreenCanvas | null;
+  /** O texto com volume e letras meio transparentes: o mesmo desenho com todas opacas (null: já estão). */
+  whole?: OffscreenCanvas | null;
   used: number;
   /** O desenho (render) em que a camada apareceu pela última vez. */
   usedIn: number;
@@ -278,26 +290,62 @@ const outlines = new Map<string, Outline>();
 let outlineSeq = 0;
 
 /** Lê o alfa e as cores da imagem num tamanho pequeno e acha o contorno (null: não deu para ler). */
-function readOutline(image: TexImageSource | OffscreenCanvas, w: number, h: number, maxSide: number, reuse?: Outline | null, threshold?: number): Outline | null {
+/** Quanto falta para a letra do ponto (px) ficar opaca. Na beirada há uma camada só de tinta: lá o alfa é o da letra. */
+function fadeAt(whole: Uint8Array, real: Uint8ClampedArray, w: number, h: number, x: number, y: number): number {
+  let best = 0;
+  let at = 0;
+  for (let j = Math.max(0, Math.round(y - 1.5)); j <= Math.min(h - 1, Math.round(y + 0.5)); j++)
+    for (let i = Math.max(0, Math.round(x - 1.5)); i <= Math.min(w - 1, Math.round(x + 0.5)); i++) {
+      const k = j * w + i;
+      if (whole[k] > best) [best, at] = [whole[k], k];
+    }
+  const f = best ? 1 - real[at * 4 + 3] / best : 0;
+  return f < 0.02 ? 0 : f;
+}
+
+/** Onde a frente do texto tapa a lateral, e se a letra ali está meio transparente. */
+function veilOf(whole: Uint8Array, real: Uint8ClampedArray | null, w: number, h: number): OffscreenCanvas {
+  const cv = new OffscreenCanvas(w, h);
+  const g = cv.getContext('2d')!;
+  const d = g.createImageData(w, h);
+  for (let i = 0; i < whole.length; i++) if (whole[i] >= 128) d.data[i * 4 + 3] = real && real[i * 4 + 3] < whole[i] * 0.98 ? 255 : 153;
+  g.putImageData(d, 0, 0);
+  return cv;
+}
+
+function readOutline(image: TexImageSource | OffscreenCanvas, w: number, h: number, maxSide: number, reuse?: Outline | null, text?: { whole?: OffscreenCanvas | null }): Outline | null {
   const k = Math.min(1, maxSide / Math.max(w, h));
   const tw = Math.max(1, Math.round(w * k));
   const th = Math.max(1, Math.round(h * k));
   try {
     const cv = new OffscreenCanvas(tw, th);
     const g = cv.getContext('2d', { willReadFrequently: true })!;
-    g.drawImage(image as CanvasImageSource, 0, 0, tw, th);
-    const data = g.getImageData(0, 0, tw, th);
+    const read = (src: CanvasImageSource) => {
+      g.clearRect(0, 0, tw, th);
+      g.drawImage(src, 0, 0, tw, th);
+      return g.getImageData(0, 0, tw, th);
+    };
+    // Letras meio transparentes: o contorno sai do desenho com todas opacas, e a opacidade de cada uma, do de verdade.
+    const real = text?.whole ? read(image as CanvasImageSource).data : null;
+    const data = read((text?.whole ?? image) as CanvasImageSource);
     const alpha = new Uint8Array(tw * th);
     let hash = 2166136261 ^ tw ^ (th << 16);
     for (let i = 0; i < alpha.length; i++) {
       alpha[i] = data.data[i * 4 + 3];
       hash = Math.imul(hash ^ alpha[i], 16777619);
+      if (real) hash = Math.imul(hash ^ real[i * 4 + 3], 16777619);
     }
     if (reuse && reuse.hash === hash && reuse.side.width === tw && reuse.side.height === th) return reuse;
-    const loops = traceAlpha(alpha, tw, th, threshold ? { threshold } : {});
+    const loops = traceAlpha(alpha, tw, th, text ? { threshold: SOLID_ALPHA } : {});
+    let fades: Float32Array[] | undefined;
+    if (real) {
+      const all = loops.map((l) => Float32Array.from({ length: l.length / 2 }, (_, i) => fadeAt(alpha, real, tw, th, l[i * 2] * tw, l[i * 2 + 1] * th)));
+      if (all.some((f) => f.some((x) => x > 0))) fades = all;
+    }
+    const veil = text ? veilOf(alpha, real, tw, th) : undefined;
     bleedColors(data.data, tw, th);
     g.putImageData(data, 0, 0);
-    return { id: ++outlineSeq, loops, side: cv, hash };
+    return { id: ++outlineSeq, loops, side: cv, hash, ...(fades ? { fades } : {}), ...(veil ? { veil } : {}) };
   } catch (e) {
     console.warn('Contorno da imagem 3D não saiu:', e);
     return null;
@@ -322,6 +370,9 @@ const MATERIAL: Record<Exclude<Material3D, 'cor'>, { roughness: number; metalnes
   brilho: { roughness: 0.28, metalness: 0, clearcoat: 1 },
   metal: { roughness: 0.3, metalness: 1 },
 };
+
+/** As peças do volume, além da frente. */
+const bodyParts = (b: Body): THREE.Mesh[] => [b.walls, b.back, b.soft, b.veils?.face, b.veils?.walls, b.veils?.soft].filter((m): m is THREE.Mesh => !!m);
 
 class Scene3DPass {
   private canvas: OffscreenCanvas | null = null;
@@ -414,13 +465,16 @@ class Scene3DPass {
     const old = e.body;
     if (old === b) return;
     if (old) {
-      e.group.remove(old.walls, old.back);
-      old.walls.geometry.dispose();
-      for (const m of [old.walls.material, old.back.material].flat()) m.dispose();
+      for (const part of bodyParts(old)) {
+        e.group.remove(part);
+        if (part.geometry !== this.plane && part.geometry !== this.strips) part.geometry.dispose();
+        for (const m of [part.material].flat()) m.dispose();
+      }
+      (old.veils?.face.material as THREE.MeshBasicMaterial | undefined)?.map?.dispose();
       old.sideTex?.dispose();
     }
     e.body = b;
-    if (b) e.group.add(b.walls, b.back);
+    if (b) e.group.add(...bodyParts(b));
   }
 
   /** O contorno da imagem: o do arquivo é lido uma vez; o recortado pela máscara, de novo só quando o recorte muda. */
@@ -443,7 +497,7 @@ class Scene3DPass {
     const stamp = text ?? contentStamp(image);
     const was = e.outlineOf;
     if (stamp !== null && was && was.image === image && was.stamp === stamp) return was.outline;
-    const o = readOutline(image, w, h, text ? OUTLINE_SIZE_TEXT : OUTLINE_SIZE_MASKED, e.body?.outline, text ? SOLID_ALPHA : undefined);
+    const o = readOutline(image, w, h, text ? OUTLINE_SIZE_TEXT : OUTLINE_SIZE_MASKED, e.body?.outline, text ? { whole: e.whole } : undefined);
     e.outlineOf = stamp === null ? undefined : { image, stamp, outline: o };
     return o;
   }
@@ -455,11 +509,18 @@ class Scene3DPass {
     const key = JSON.stringify([outline.id, fit.w, fit.h, solid.depth, solid.material, solid.side ?? '', solid.sideBack ?? '']);
     let b = e.body;
     if (!b || b.key !== key) {
-      const m = sideWalls(outline.loops, fit.w, fit.h, solid.depth);
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(m.position, 3));
-      geo.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3));
-      geo.setAttribute('uv', new THREE.BufferAttribute(m.uv, 2));
+      const fades = outline.fades;
+      const wallsOf = (soft: boolean) => {
+        const pick = outline.loops.map((_, i) => i).filter((i) => !!fades?.[i].some((x) => x > 0) === soft);
+        const m = sideWalls(pick.map((i) => outline.loops[i]), fit.w, fit.h, solid.depth);
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(m.position, 3));
+        geo.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3));
+        geo.setAttribute('uv', new THREE.BufferAttribute(m.uv, 2));
+        // Cada parede são 6 vértices: a, b, b, a, b, a (alphaOutline.ts).
+        if (soft) geo.setAttribute('fxFade', new THREE.BufferAttribute(Float32Array.from(pick.flatMap((i) => [...fades![i]].flatMap((a, k, f) => { const n = f[(k + 1) % f.length]; return [a, n, n, a, n, a]; }))), 1));
+        return geo;
+      };
       let sideTex: THREE.Texture | null = null;
       if (!solid.side) {
         sideTex = new THREE.Texture(outline.side as never);
@@ -470,10 +531,20 @@ class Scene3DPass {
         sideTex.needsUpdate = true;
       }
       // A lateral: a cor escolhida, ou a da beirada da imagem um pouco mais escura (como a do texto 3D).
-      const mat = solid.side ? this.lit(new THREE.Color(solid.side), solid.material) : this.lit(new THREE.Color(1, 1, 1).multiplyScalar(sideShade(solid.material)), solid.material, sideTex);
-      const walls = new THREE.Mesh(geo, this.fade(mat, solid));
+      const mat = () => this.fade(solid.side ? this.lit(new THREE.Color(solid.side), solid.material) : this.lit(new THREE.Color(1, 1, 1).multiplyScalar(sideShade(solid.material)), solid.material, sideTex), solid);
+      const walls = new THREE.Mesh(wallsOf(false), mat());
+      const soft = fades ? new THREE.Mesh(wallsOf(true), mat()) : undefined;
+      let veils: Body['veils'];
+      if (outline.veil) {
+        const veil = (geo: THREE.BufferGeometry, map: THREE.Texture | null = null) => new THREE.Mesh(geo, withFx(new THREE.MeshBasicMaterial({ map, colorWrite: false, alphaTest: map ? 0.5 : 0 })));
+        const map = new THREE.Texture(outline.veil as never);
+        map.generateMipmaps = false;
+        map.minFilter = THREE.LinearFilter;
+        map.needsUpdate = true;
+        veils = { face: veil(this.plane, map), walls: veil(walls.geometry), ...(soft ? { soft: veil(soft.geometry) } : {}) };
+      }
       const back = new THREE.Mesh(this.plane, withFx(new THREE.MeshBasicMaterial({ map: e.tex, side: THREE.BackSide, transparent: true })));
-      b = { key, walls, back, sideTex, outline };
+      b = { key, walls, back, sideTex, outline, ...(soft ? { soft } : {}), ...(veils ? { veils } : {}) };
       this.setBody(e, b);
     }
     // O verso é a mesma imagem (a textura pode ter sido trocada por outra de outro tamanho), atrás da espessura.
@@ -484,6 +555,7 @@ class Scene3DPass {
     }
     b.back.scale.set(fit.w, fit.h, 1);
     b.back.position.z = -solid.depth;
+    b.veils?.face.scale.set(fit.w, fit.h, 1);
     return b;
   }
 
@@ -573,7 +645,7 @@ class Scene3DPass {
     return e.mesh!;
   }
 
-  private titleSprite(e: Entry, c: TitleClip, scene: Scene3D, q: number, k: number): THREE.Mesh | null {
+  private titleSprite(e: Entry, c: TitleClip, scene: Scene3D, q: number, k: number, solid = false): THREE.Mesh | null {
     const L = layoutText(this.measure, sceneProject(scene), c, scene.time);
     const s = c.style;
     const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + textOutlineReach(s) + (L.fx?.pad ?? 0) * s.fontSize;
@@ -596,14 +668,19 @@ class Scene3DPass {
     const m = set ? maskImage(set, pw, ph, q) : null;
     const cv = e.sprite && e.sprite.width === w && e.sprite.height === h ? e.sprite : new OffscreenCanvas(w, h);
     e.sprite = cv;
-    const g = cv.getContext('2d')!;
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, w, h);
-    g.setTransform(q, 0, 0, q, 0, 0);
-    // No 3D o giro vem da matriz da camada: a imagem do texto sai sem giro.
-    // No 3D não há o que está atrás do texto: o vazado sai como texto comum (sem o quadro).
-    drawText(g, c, { ...L, cx: bw / 2, cy: bh / 2, scale: 1, opacity: 1, turn: 0, frame: undefined }, k);
-    if (set) cutSprite(g, set, m, (bw - pw) / 2, (bh - ph) / 2, pw, ph);
+    const paint = (to: OffscreenCanvas, whole: boolean) => {
+      const g = to.getContext('2d')!;
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, w, h);
+      g.setTransform(q, 0, 0, q, 0, 0);
+      // No 3D o giro vem da matriz da camada: a imagem do texto sai sem giro.
+      // No 3D não há o que está atrás do texto: o vazado sai como texto comum (sem o quadro).
+      drawText(g, c, { ...L, cx: bw / 2, cy: bh / 2, scale: 1, opacity: 1, turn: 0, frame: undefined, whole }, k);
+      if (set) cutSprite(g, set, m, (bw - pw) / 2, (bh - ph) / 2, pw, ph);
+    };
+    paint(cv, false);
+    e.whole = null;
+    if (solid && L.fx?.faded) paint((e.whole = new OffscreenCanvas(w, h)), true);
     // A imagem é um canvas guardado: troca a chave antes de subir (o plano é refeito com a textura nova).
     e.key = '';
     return this.texturedPlane(e, key, cv, w / q, h / q);
@@ -753,7 +830,7 @@ class Scene3DPass {
     if (solid?.drawn) {
       // Com volume e o próprio desenho: a imagem do texto na frente e a lateral no contorno dela. Sem a sombra, que
       // entraria no contorno.
-      const front = this.titleSprite(e, { ...c, style: { ...c.style, shadow: false } }, scene, q(), k);
+      const front = this.titleSprite(e, { ...c, style: { ...c.style, shadow: false } }, scene, q(), k, true);
       this.setBody(e, front && e.sprite ? this.imageBody(e, e.sprite, { w: front.scale.x, h: front.scale.y }, solid, e.key) : null);
       const mat = front?.material as THREE.MeshBasicMaterial | undefined;
       const face = e.body ? THREE.FrontSide : THREE.DoubleSide;
@@ -944,7 +1021,7 @@ class Scene3DPass {
         e.group.matrix.fromArray(n.world);
         e.group.matrixWorldNeedsUpdate = true;
         e.group.visible = true;
-        const meshes = e.body ? [mesh, e.body.walls, e.body.back] : [mesh];
+        const meshes = e.body ? [mesh, ...bodyParts(e.body)] : [mesh];
         const fx = this.setFx(e, meshes, n, scene, k, width, height, view);
         if (e.body) {
           // Virando de lado, a frente e o verso escurecem um pouco (de frente, ficam exatamente como a imagem plana).
@@ -952,13 +1029,30 @@ class Scene3DPass {
           (mesh.material as THREE.MeshBasicMaterial).color.setScalar(shade);
           (e.body.back.material as THREE.MeshBasicMaterial).color.setScalar(shade);
         }
-        for (const part of meshes) part.userData.order = i;
+        const veils = e.body?.veils;
+        const soft = e.body?.soft;
+        const veiled = new Set<THREE.Material>();
+        meshes.forEach((part) => (part.userData.order = i));
+        if (veils) {
+          // A camada inteira ou só algumas letras meio transparentes. No mesmo plano: a profundidade antes da lateral, e a
+          // frente por último.
+          const all = n.opacity < 1;
+          veils.face.visible = all || !!soft;
+          veils.walls.visible = all;
+          (veils.face.material as THREE.MeshBasicMaterial).alphaTest = all ? 0.3 : 0.8;
+          [veils.face, veils.walls, veils.soft, e.body!.walls, soft, mesh].forEach((part, step) => part && (part.userData.order = i + step / 10));
+          for (const v of [veils.face, veils.walls, veils.soft]) if (v) veiled.add(v.material as THREE.Material);
+        }
         for (const m of meshes.flatMap((part) => [part.material].flat())) {
           m.opacity = n.opacity;
           const basic = m instanceof THREE.MeshBasicMaterial && !m.userData.volume;
           // Plano com textura ou forma plana: transparente (bordas do texto, opacidade); volume: só com opacidade.
-          m.transparent = basic || n.opacity < 1 || fx;
-          m.depthWrite = !basic || n.opacity >= 1;
+          const clear = basic || n.opacity < 1 || fx || m === soft?.material;
+          if (m.transparent !== clear) {
+            m.transparent = clear;
+            m.needsUpdate = true;
+          }
+          m.depthWrite = !basic || n.opacity >= 1 || veiled.has(m);
           // Camadas no mesmo plano: a de cima ganha (sem piscar entre as duas).
           m.polygonOffset = true;
           m.polygonOffsetFactor = 0;

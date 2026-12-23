@@ -570,6 +570,8 @@ export interface TextFxFrame {
   shine?: number;
   /** Estilo das letras. */
   look?: { id: TextEffectId; colors: string[]; phase: number; amount: number; soft?: number };
+  /** Anotado ao desenhar: alguma letra está meio transparente (entrando ou saindo). */
+  faded?: boolean;
 }
 
 /** Embaralha (inteiro de 32 bits) e devolve um número de 0 a 1, sempre o mesmo para os mesmos números. */
