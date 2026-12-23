@@ -210,9 +210,9 @@ export interface ClipColor {
   look?: { id: string; amount: number };
 }
 
-/** Material de um objeto com volume (texto, forma e imagem 3D). */
-export type Material3D = 'fosco' | 'brilho' | 'metal';
-export const MATERIALS_3D: Material3D[] = ['fosco', 'brilho', 'metal'];
+/** Material de um objeto com volume (texto, forma e imagem 3D). `cor`: sem luz, a cor sai exatamente a escolhida. */
+export type Material3D = 'fosco' | 'brilho' | 'metal' | 'cor';
+export const MATERIALS_3D: Material3D[] = ['fosco', 'brilho', 'metal', 'cor'];
 
 /**
  * Volume de um texto, forma ou imagem 3D: profundidade e chanfro em pixels do projeto (profundidade 0 = plano). Na
@@ -225,6 +225,8 @@ export interface Solid3D {
   material: Material3D;
   /** Cor da lateral. Sem ela: a cor da frente mais escura (texto e forma) ou a cor da beirada da imagem. */
   side?: string;
+  /** Cor da lateral lá no fundo: ela vai em degradê da cor junto da frente até esta. Sem ela, uma cor só. */
+  sideBack?: string;
   /**
    * Só no título: a frente continua com o desenho do texto (degradê, contornos, letras entrando uma a uma) e o volume sai
    * do contorno dele. Sem isto, as letras viram uma peça de uma cor só, com chanfro.
@@ -1315,6 +1317,7 @@ export function normalizeSolid(raw: unknown): Solid3D | null {
     material: MATERIALS_3D.includes(r.material as Material3D) ? (r.material as Material3D) : DEFAULT_SOLID.material,
     // Cor da lateral só quando escolhida ("" volta para a automática).
     ...(str(r.side, '').trim() ? { side: str(r.side, '').trim() } : {}),
+    ...(str(r.sideBack, '').trim() ? { sideBack: str(r.sideBack, '').trim() } : {}),
     ...(r.drawn === true ? { drawn: true } : {}),
   };
 }

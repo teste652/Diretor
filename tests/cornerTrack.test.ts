@@ -177,6 +177,38 @@ describe('volume preso nos cantos', () => {
     expect('focal' in s && s.focal).toBe(PLANE_FOCAL);
   });
 
+  it('preso na versão de antes do volume: ao abrir, fica igual ao preso agora', () => {
+    const p = place();
+    const s = solveCorners(p, clip(p, 'v') as VideoClip, 'c4_velho', board(6.5, (i) => -0.2 + (i / N) * 1.4));
+    if ('error' in s) throw new Error(s.error);
+    solveStore.set(s.id, s);
+    const now = (clip(applyOps(p, [{ op: 'glue3d', clipId: 's', solveId: s.id }]).project, 's') as Layer3DClip).glue!;
+    // Como a 0.1.465 gravava: a lente suposta, outra escala em cada quadro, a normal dela e o eixo z para a frente.
+    const old = structuredClone(now);
+    old.solve.focal = PLANE_FOCAL;
+    old.solve.m = old.solve.m.map((r, i) => r.map((x, j) => (j % 4 === 2 ? 0.5 : x * (i === old.solve.t.indexOf(old.solve.t0) ? 1 : 1.1 + i / 100))));
+    old.base[10] *= -1;
+    const got = normalizeGlue(JSON.parse(JSON.stringify(old)))!;
+    expect(got.base).toEqual(now.base);
+    expect(got.solve.focal).toBeCloseTo(now.solve.focal, 6);
+    got.solve.m.forEach((r, i) => r.forEach((x, j) => expect(x).toBeCloseTo(now.solve.m[i][j], 6)));
+    // Um rascunho daquela versão, aceito agora; e o de agora não muda ao reabrir.
+    const q = applyOps(applyOps(p, [{ op: 'updateClip', clipId: 's', set: { threeD: true } }]).project, [{ op: 'setGlue', clipId: 's', glue: old } as never]).project;
+    expect((clip(q, 's') as Layer3DClip).glue!.base).toEqual(now.base);
+    const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
+    expect(plain(normalizeGlue(plain(now)))).toEqual(plain(now));
+  });
+
+  it('lateral na cor exata e em degradê: guarda, valida, tira e muda a chave do cache', () => {
+    const p = applyOps(setup().p, [{ op: 'addClip', clip: { kind: 'title', id: 't', text: 'FLOWER', start: 1, duration: 2, threeD: true, solid: { depth: 50, side: '#563096' } } }]).project;
+    const q = applyOps(p, [{ op: 'updateClip', clipId: 't', set: { solid: { material: 'cor', sideBack: '#2c104e' } } }]).project;
+    expect((clip(parseProject(JSON.parse(JSON.stringify(q))), 't') as { solid?: object }).solid).toMatchObject({ material: 'cor', side: '#563096', sideBack: '#2c104e' });
+    expect(rangeSignature(p, 1, 2)).not.toBe(rangeSignature(q, 1, 2));
+    const r = applyOps(q, [{ op: 'updateClip', clipId: 't', set: { solid: { sideBack: '' } } }]).project;
+    expect((clip(r, 't') as { solid?: object }).solid).not.toHaveProperty('sideBack');
+    expect(validateOp(p, { op: 'updateClip', clipId: 't', set: { solid: { sideBack: 'roxo escuro' } } } as never).length).toBeGreaterThan(0);
+  });
+
   it('solid.drawn: guarda, valida e muda a chave do cache', () => {
     const p = applyOps(setup().p, [{ op: 'addClip', clip: { kind: 'title', id: 't', text: 'FLOWER', start: 1, duration: 2, threeD: true, solid: { depth: 50 } } }]).project;
     const q = applyOps(p, [{ op: 'updateClip', clipId: 't', set: { solid: { drawn: true } } }]).project;

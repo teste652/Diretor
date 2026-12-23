@@ -373,7 +373,8 @@ function GroupDiamond({ clip: c, props, time: t, label }: { clip: Clip; props: s
   );
 }
 
-const MATERIAL_LABEL: Record<Material3D, string> = { fosco: 'Fosco', brilho: 'Brilho', metal: 'Metal' };
+const MATERIAL_LABEL: Record<Material3D, string> = { fosco: 'Fosco', brilho: 'Brilho', metal: 'Metal', cor: 'Cor exata' };
+const MATERIAL_TITLE: Partial<Record<Material3D, string>> = { cor: 'Sem luz: a lateral sai exatamente na cor escolhida' };
 
 let hexCtx: CanvasRenderingContext2D | null = null;
 /** Qualquer cor CSS ("gold", rgb(...)) como #rrggbb, para o seletor de cor. */
@@ -533,14 +534,24 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                   onCommit={(side) => setSolid({ side, depth: solid && solid.depth > 0 ? solid.depth : DEFAULT_SOLID.depth }, 'Cor da lateral')}
                 />
               </div>
-              <div className="axis-row">
+              <div className="axis-row solid-side" title="A cor da lateral lá no fundo: ela vai em degradê da cor junto da frente até esta">
+                <span className="solid-side-label">Fundo</span>
+                <button className={`btn small ${solid && solid.depth > 0 && !solid.sideBack ? 'on' : ''}`} onClick={() => setSolid({ sideBack: '' }, 'Lateral de uma cor só')} data-testid="solid-back-same">
+                  Igual
+                </button>
+                <ColorField
+                  value={cssHex(solid?.sideBack ?? solid?.side ?? (c.kind === 'title' ? c.style.color : c.kind === 'shape' ? c.shape.color : '#9aa3ad'))}
+                  title="Escolher a cor do fundo da lateral"
+                  onCommit={(sideBack) => setSolid({ sideBack, depth: solid && solid.depth > 0 ? solid.depth : DEFAULT_SOLID.depth }, 'Degradê da lateral')}
+                />
+              </div>
+              <div className="axis-row" style={{ flexWrap: 'wrap', rowGap: 6 }}>
                 {MATERIALS_3D.map((m) => (
-                  <button key={m} className={`btn small ${solid && solid.depth > 0 && solid.material === m ? 'on' : ''}`} onClick={() => setSolid({ material: m, depth: solid && solid.depth > 0 ? solid.depth : DEFAULT_SOLID.depth }, MATERIAL_LABEL[m])} data-testid={`material-${m}`}>
+                  <button key={m} className={`btn small ${solid && solid.depth > 0 && solid.material === m ? 'on' : ''}`} onClick={() => setSolid({ material: m, depth: solid && solid.depth > 0 ? solid.depth : DEFAULT_SOLID.depth }, MATERIAL_LABEL[m])} title={MATERIAL_TITLE[m]} data-testid={`material-${m}`}>
                     {MATERIAL_LABEL[m]}
                   </button>
                 ))}
-                <span className="grow" />
-                <button className={`btn small ghost ${more ? 'on' : ''}`} onClick={() => setMore(!more)} data-testid="props-more">
+                <button className={`btn small ghost ${more ? 'on' : ''}`} style={{ marginLeft: 'auto' }} onClick={() => setMore(!more)} data-testid="props-more">
                   Mais {more ? '▾' : '▸'}
                 </button>
               </div>
