@@ -20,7 +20,7 @@ export interface SceneSolve {
   id: string;
   mediaId: string;
   /** "object": o 3D de verdade; "plane": uma coisa plana (espelho, placa, tela). */
-  kind: 'object' | 'plane';
+  kind: 'object' | 'plane' | 'surface';
   /** Tempo de cada quadro no arquivo (s): um quadro vale do tempo dele até o do próximo. */
   t: number[];
   /** Matriz 3×4 (linhas primeiro) de cada quadro: do objeto para a imagem, em larguras do vídeo a partir do meio dele. */
@@ -49,6 +49,12 @@ export interface SceneSolve {
 export interface SolveData extends SceneSolve {
   /** [x, y, z, primeiro quadro, último quadro] de cada ponto. */
   points: number[][];
+  /** Só no "surface": a semelhança de cada quadro (0 a 1) e onde a cena muda ou o pedaço some (s, no arquivo). */
+  like?: number[];
+  cutBefore?: number;
+  cutAfter?: number;
+  lostBefore?: number;
+  lostAfter?: number;
 }
 
 /** Os 3D prontos nesta sessão (a interface põe aqui; a operação glue3d lê daqui). */
