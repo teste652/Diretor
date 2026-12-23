@@ -1006,7 +1006,7 @@ function fitPlane(pairs: Pair[], model: PlaneModel, s: number, start?: number[])
 }
 
 /** Lente suposta (larguras do quadro) para dar profundidade a uma coisa plana: só muda quem sai do plano. */
-const PLANE_FOCAL = 1.4;
+export const PLANE_FOCAL = 1.4;
 
 /**
  * Segue uma coisa plana (um espelho, uma placa, uma tela): a perspectiva dela em cada quadro, a partir do quadro `ref`,

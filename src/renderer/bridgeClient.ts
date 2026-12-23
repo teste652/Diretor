@@ -12,7 +12,8 @@ import { type SolveJob, solvedSpan, solving } from './solving';
 import { type TrackJob, coveredRange, tracking } from './tracking';
 import { colorKeyInput, referenceVideoInput, renderDraftInput, reviewEditInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
 import { draftJob, draftPlan, projectKey, startDraftCheck } from './draftRender';
-import { type MediaItem, newId } from '../core/model';
+import { type MediaItem, newId, type VideoClip } from '../core/model';
+import { parseCorners } from '../core/cornerTrack';
 import { imagePool } from './images';
 import { findReferenceVideo, inspectReferenceVideo } from './mediaReference';
 import { inspectImageMedia } from './imageInspection';
@@ -50,6 +51,7 @@ const LABEL: Record<string, string> = {
   find_breaths: 'analisou o áudio',
   track_object: 'rastreou um objeto do vídeo',
   track_scene3d: 'achou o 3D de um objeto do vídeo',
+  load_corners: 'leu os 4 cantos de um arquivo',
   track_mask_edge: 'seguiu a borda da máscara da pessoa',
   check_behind_person: 'conferiu quadro a quadro o texto atrás da pessoa',
   create_visual_reference: 'montou a referência visual',
@@ -70,6 +72,7 @@ const LABEL: Record<string, string> = {
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /** Rastreio para o Claude: começa (ou acompanha) a tarefa e, pronta, devolve o caminho resumido e como usar. */
 async function trackForChat(params: Record<string, unknown>): Promise<unknown> {
@@ -152,6 +155,37 @@ async function solveForChat(params: Record<string, unknown>): Promise<unknown> {
     errorPx: r2(job.solve.miss),
     ...(job.solve.kind === 'object' ? { orbitDegrees: Math.round(job.solve.orbit), points: job.solve.points.length } : {}),
     hint: `Prenda com {"op":"glue3d","clipId":"<título>","solveId":"${job.id}","marks":[{"time":<s>,"points":[...]}]} no propose_edit. Marque o MESMO lugar em 2 ou 3 quadros de ângulos bem diferentes (dá a distância exata) e confira com preview_visual_edit no começo, no meio e no fim. Bom: errorPx até ~2.`,
+  };
+}
+
+/** Os 4 cantos por quadro de um arquivo do computador, para o Claude prender cada camada neles (glue3d). */
+async function loadCornersForChat(params: Record<string, unknown>): Promise<unknown> {
+  const api = window.diretor;
+  if (!api?.readNumbersFile) return { error: 'unavailable', message: 'Esta versão do Diretor não lê arquivos pela IA.' };
+  if (typeof params.clipId !== 'string' || typeof params.path !== 'string') return { error: 'invalid_param', message: 'Passe clipId (o vídeo) e path (o arquivo .json ou .csv com os cantos).' };
+  const read = await api.readNumbersFile(params.path);
+  if ('error' in read) return read;
+  const file = parseCorners(read.text, params.order === 'top' || params.order === 'foot' ? params.order : undefined);
+  if ('error' in file) return { error: 'invalid_file', message: file.error };
+  const made = solving.load(session.view, params.clipId, file, Array.isArray(params.curved) ? params.curved.map(String) : undefined);
+  if ('error' in made) return { error: 'invalid_file', message: made.error };
+  const v = findClip(session.view, params.clipId) as VideoClip;
+  return {
+    clipId: v.id,
+    corners: made.map(({ name, job }) => {
+      const s = job.solve!;
+      const frames = file.tracks.find((t) => t.name === name)!.frames.length;
+      return {
+        ...(name ? { name } : {}),
+        solveId: job.id,
+        from: r3(toTimeline(v, s.t[0])),
+        to: r3(toTimeline(v, s.t.at(-1)!)),
+        frames: s.t.length,
+        ...(frames > s.t.length ? { outOfClip: frames - s.t.length } : {}),
+        curved: s.line?.filter((l) => l).length ?? 0,
+      };
+    }),
+    hint: 'Prenda cada camada com {"op":"glue3d","clipId":"<título>","solveId":"..."} (sem marks): ela cai exatamente nos cantos de cada quadro. Fora de from–to, vale o quadro mais perto.',
   };
 }
 
@@ -706,6 +740,7 @@ export function connectBridge(): () => void {
       else if (method === 'import_media') result = await importMediaForChat((params ?? {}) as Record<string, unknown>, client);
       else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'load_corners') result = await loadCornersForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'track_scene3d') result = await solveForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'track_mask_edge') result = await trackMaskEdgeForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'check_behind_person') result = await checkBehindPersonForChat((params ?? {}) as Record<string, unknown>, projectForReview);

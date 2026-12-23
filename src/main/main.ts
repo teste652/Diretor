@@ -21,7 +21,7 @@ import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
 import { registerDownloader } from './downloader';
 import { registerPhotos } from './photos';
-import { checkImportFile } from './importFile';
+import { checkImportFile, readNumbersFile } from './importFile';
 import { registerUserFonts } from './userFonts';
 import { detectQsv } from './encoders';
 import { registerAudioCache } from './audioCache';
@@ -528,6 +528,8 @@ ipcMain.handle('media:exists', (_e, path: string) => {
 
 /** O arquivo que a IA pediu para pôr na Mídia (import_media): caminho completo, tipo aceito, existe e abre. */
 ipcMain.handle('media:checkImport', (_e, path: string) => checkImportFile(String(path ?? '')));
+/** O arquivo com os 4 cantos por quadro (load_corners). */
+ipcMain.handle('media:readNumbers', (_e, path: string) => readNumbersFile(String(path ?? '')));
 
 ipcMain.handle('media:probe', async (_e, path: string) => {
   const info = await probe(path);

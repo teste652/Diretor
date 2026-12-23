@@ -2,7 +2,7 @@
 // aqui, no processo principal, antes de a janela abrir o arquivo. Só caminho completo de um arquivo
 // que existe, abre para leitura e é de um tipo que o Diretor importa.
 
-import { closeSync, openSync, readSync, statSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import { ACCEPTED_MEDIA, type MediaFileKind, mediaFileKind } from '../shared/mediaFiles';
 
@@ -15,6 +15,31 @@ export type ImportCheck =
  * no Windows, o /c/Users/... do Git Bash (é assim que o Claude Code vê os arquivos lá).
  */
 export function localMediaPath(raw: string, platform: string): Exclude<ImportCheck, { bytes: number }> | { path: string; kind: MediaFileKind } {
+  const p = localPath(raw, platform);
+  if (typeof p !== 'string') return p;
+  const kind = mediaFileKind(p);
+  if (!kind) return { error: 'unsupported_type', message: `O Diretor não importa este tipo de arquivo. Aceita ${ACCEPTED_MEDIA}.` };
+  return { path: p, kind };
+}
+
+/** Um arquivo de números (os 4 cantos por quadro) que a IA pede para ler: só .json, .csv ou .txt, até 20 MB. */
+export function readNumbersFile(raw: string, platform: string = process.platform): { text: string } | { error: string; message: string } {
+  const p = localPath(raw, platform);
+  if (typeof p !== 'string') return p;
+  if (!/\.(json|csv|txt)$/i.test(p)) return { error: 'unsupported_type', message: 'Os cantos vêm num arquivo .json ou .csv.' };
+  try {
+    const st = statSync(p);
+    if (!st.isFile()) return { error: 'not_a_file', message: `${p} não é um arquivo.` };
+    if (st.size > 20e6) return { error: 'too_big', message: 'O arquivo passa de 20 MB.' };
+    return { text: readFileSync(p, 'utf8') };
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' ? { error: 'not_found', message: `Não achei ${p}. Confira o caminho.` } : { error: 'unreadable', message: `Não consegui abrir ${p} (${code ?? 'erro'}).` };
+  }
+}
+
+/** O caminho completo, limpo (ou o que está errado nele). */
+function localPath(raw: string, platform: string): string | { error: 'invalid_path'; message: string } {
   let p = raw.trim();
   if (p.length >= 2 && /^(["']).*\1$/.test(p)) p = p.slice(1, -1).trim();
   if (!p) return { error: 'invalid_path', message: 'Passe o caminho completo do arquivo no computador.' };
@@ -32,9 +57,7 @@ export function localMediaPath(raw: string, platform: string): Exclude<ImportChe
     if (!posix.isAbsolute(p)) return { error: 'invalid_path', message: `Passe o caminho completo, começando por / (ex.: /Users/nome/Downloads/video.mp4). Recebi: ${raw}` };
     p = posix.normalize(p);
   }
-  const kind = mediaFileKind(p);
-  if (!kind) return { error: 'unsupported_type', message: `O Diretor não importa este tipo de arquivo. Aceita ${ACCEPTED_MEDIA}.` };
-  return { path: p, kind };
+  return p;
 }
 
 /** O arquivo existe, é um arquivo (não uma pasta), tem conteúdo e abre para leitura? */
