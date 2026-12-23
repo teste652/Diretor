@@ -7803,6 +7803,118 @@ await ev(() => {
   });
 }
 
+// ---- Luz da cena e Desfoque: a camada pega a luz e a cor do que está atrás, igual plana, no 3D e no vídeo exportado ----
+{
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    Object.assign(p, { clips: [], media: [], luts: [], settings: { width: 640, height: 360, fps: 30 } });
+    d.session.load(p, null);
+    d.pages.set('editar');
+    const rect = (id, color) => ({ op: 'addClip', clip: { kind: 'shape', id, start: 0, duration: 1, shape: { type: 'rect', width: 320, height: 360, color } } });
+    d.session.dispatch([
+      rect('lzA', '#181c20'),
+      rect('lzB', '#8c6440'),
+      { op: 'setProperty', clipId: 'lzA', prop: 'x', value: -160 },
+      { op: 'setProperty', clipId: 'lzB', prop: 'x', value: 160 },
+      { op: 'addClip', clip: { kind: 'title', id: 'lzT', text: 'HHHHH', start: 0, duration: 1, style: { fontSize: 200, fontFamily: 'Anton', color: '#a040c8', shadow: false, wrap: false } } },
+    ]);
+    d.session.setSelection({ clipIds: ['lzT'] });
+  });
+  const pixels = async (t = 0.5) => {
+    await ev((t) => window.__diretor.playback.seek(t), t);
+    await settled();
+    return ev(() => {
+      const c = document.createElement('canvas');
+      c.width = 640;
+      c.height = 360;
+      const g = c.getContext('2d');
+      g.drawImage(document.querySelector('[data-testid=preview-canvas]'), 0, 0, 640, 360);
+      return [...g.getImageData(0, 0, 640, 360).data];
+    });
+  };
+  const INK = [160, 64, 200];
+  const BACK = { esquerda: [24, 28, 32], direita: [140, 100, 64] };
+  /** Diferença entre as letras e a conta da luz (a opacidade de cada ponto sai do quadro sem ela), longe da emenda dos dois fundos. */
+  const compare = (plain, lit, s, w = 4) => {
+    const out = { n: 0, worst: 0, mean: 0, back: 0 };
+    for (let y = 2; y < 358; y++)
+      for (let x = 2; x < 638; x++) {
+        if (Math.abs(x - 320) < 40) continue;
+        const b = x < 320 ? BACK.esquerda : BACK.direita;
+        const i = (y * 640 + x) * 4;
+        const j = (y * 640 + x) * w;
+        const a = (plain[i + 2] - b[2]) / (INK[2] - b[2]);
+        const m = s.ambient + (s.gain * (0.2126 * b[0] + 0.7152 * b[1] + 0.0722 * b[2])) / 255;
+        const off = Math.max(...b.map((v, k) => Math.abs(lit[j + k] - (a * Math.min(255, INK[k] * m + s.tint * v) + (1 - a) * v))));
+        if (a > 0.3) {
+          out.n++;
+          out.worst = Math.max(out.worst, off);
+          out.mean += off;
+        } else if (Math.abs(a) < 0.01 && x > 60 && x < 580 && y > 60 && y < 300) out.back = Math.max(out.back, off);
+      }
+    return { n: out.n, worst: Math.round(out.worst * 10) / 10, mean: Math.round((out.mean / out.n) * 100) / 100, back: Math.round(out.back * 10) / 10 };
+  };
+  const plain = await pixels();
+  // Pela tela: liga a luz e muda a força.
+  await page.click('[data-testid=scene-light]');
+  await page.fill('[data-testid=light-gain]', '120');
+  await page.press('[data-testid=light-gain]', 'Enter');
+  const s = await ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'lzT').sceneLight);
+  await page.locator('[data-testid=light-radius]').scrollIntoViewIfNeeded();
+  const flat = await pixels();
+  await shot('luz-da-cena');
+  await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'lzT', set: { threeD: true } }]));
+  const deep = await pixels();
+  const light = (v) => ev((sceneLight) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'lzT', set: { sceneLight } }]), v);
+  await light(null);
+  const plain3d = await pixels();
+  await light(s);
+  const mp4 = join(out, 'luz.mp4');
+  await ev((f) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: f }), mp4);
+  const file = execFileSync(FFMPEG, ['-v', 'error', '-ss', '0.5', '-i', mp4, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1 << 24 });
+  const res = { flat: compare(plain, flat, s), deep: compare(plain3d, deep, s), file: compare(plain3d, file, s, 3) };
+  check(
+    'Luz da cena: cada letra sai com a luz e a cor do fundo dela, igual plana, no 3D e no vídeo exportado, sem mexer no fundo',
+    s.gain === 1.2 && s.radius === 9 && res.flat.n > 5000 && [res.flat, res.deep].every((r) => r.worst <= 4 && r.back <= 2) && res.file.mean < 6,
+    JSON.stringify({ s, ...res }),
+  );
+
+  // Desfoque pela tela: a borda fica macia, plana e no 3D; com máscara e entrada letra a letra continua valendo a luz.
+  const soft = (d) => {
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 75 && d[i + 2] < 180) n++;
+    return n;
+  };
+  await light(null);
+  const sharp3d = soft(await pixels());
+  await page.fill('[data-testid=layer-blur]', '4');
+  await page.press('[data-testid=layer-blur]', 'Enter');
+  const soft3d = soft(await pixels());
+  await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'lzT', set: { threeD: false } }]));
+  const soft2d = soft(await pixels());
+  const blurNow = await ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'lzT').blur);
+  await ev(() =>
+    window.__diretor.session.dispatch([
+      { op: 'updateClip', clipId: 'lzT', set: { blur: 0, textFx: { in: { effect: 'letterRise', duration: 0.6 } } } },
+      { op: 'setMask', clipId: 'lzT', template: 'rect', set: { maskW: 50, maskH: 90 } },
+    ]),
+  );
+  const cut = await pixels(0.8);
+  const coming = await pixels(0.2);
+  await light(s);
+  const masked = compare(cut, await pixels(0.8), s);
+  const entering = compare(coming, await pixels(0.2), s);
+  check(
+    'Desfoque no título (plano e no 3D), e a luz junto com máscara e entrada letra a letra',
+    blurNow === 4 && soft3d > sharp3d * 2 && Math.abs(soft2d / soft3d - 1) < 0.1 && masked.n > 1000 && masked.n < res.flat.n * 0.8 && [masked, entering].every((r) => r.worst <= 4 && r.back <= 2) && entering.n > 500 && entering.n < masked.n * 0.8,
+    JSON.stringify({ blurNow, sharp3d, soft3d, soft2d, masked, entering }),
+  );
+  await ev(() => {
+    window.__diretor.session.dirty = false;
+  });
+}
+
 // ---------- Alças na prévia (tela Editar): tamanho pelos cantos, giro pela bolinha, Giro nas Propriedades e salvar quadro ----------
 // O vídeo do contador num projeto 1280x720 com um título no meio, escolhido.
 await ev(() => {

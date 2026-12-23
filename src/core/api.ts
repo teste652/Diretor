@@ -92,6 +92,9 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
   }
   // Modo de mistura (Clarear, Somar, Sobrepor, Luz suave, Multiplicar).
   if ('blend' in c && c.blend) out.blend = c.blend;
+  // Desfoque da camada e luz da cena.
+  if ('blur' in c && c.blur) out.blur = c.blur;
+  if ('sceneLight' in c && c.sceneLight) out.sceneLight = c.sceneLight;
   // Selecionar por cor (vídeo e imagem): a camada fica só nas cores (invert: tira as cores).
   if ('colorKey' in c && c.colorKey) out.colorKey = c.colorKey;
   // Fundo: imagem ou forma atrás de tudo, inclusive do vídeo.

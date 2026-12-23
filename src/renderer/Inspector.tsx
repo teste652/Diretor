@@ -42,6 +42,7 @@ import { StickSection } from './StickPanel';
 import { pages } from './pages';
 import { draftTime, maskEdit, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
 import { ColorField, NumberField, TextField, run, showToast } from './ui';
+import { DEFAULT_SCENE_LIGHT, LAYER_BLUR_MAX, SCENE_LIGHT_LIMITS, type SceneLight } from '../core/sceneLight';
 import { ClipColorKeyField, ShineControls, Slider } from './ShinePanel';
 import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
@@ -289,6 +290,7 @@ export function Inspector() {
           </select>
         </div>
       )}
+      {(c.kind === 'title' || c.kind === 'image' || c.kind === 'shape') && <SceneLightFields clip={c} />}
       {(c.kind === 'video' || c.kind === 'image') && (
         <ClipColorKeyField id={c.id} value={c.colorKey} onChange={(colorKey, label) => run([{ op: 'updateClip', clipId: c.id, set: { colorKey } }], label)} />
       )}
@@ -1057,6 +1059,56 @@ function keepAlpha(old: string, v: string): string {
  * O resto da forma (fundos prontos usam tudo isso): degradê, quadriculado (grid, pontos, xadrez...), andando ou parado,
  * e "atrás do vídeo" (embaixo de tudo, um fundo).
  */
+/** Desfoque da camada e Luz da cena: a camada pega a luz e a cor do que está atrás, como escrita num vidro. */
+function SceneLightFields({ clip: c }: { clip: Extract<Clip, { kind: 'title' | 'image' | 'shape' }> }) {
+  const light = c.sceneLight;
+  const set = (ch: Partial<SceneLight> | null, label: string) => run([{ op: 'updateClip', clipId: c.id, set: { sceneLight: ch } }], label);
+  const row = (key: keyof SceneLight, label: string, help: string, unit?: string) => (
+    <Slider
+      label={label}
+      help={help}
+      value={unit ? light![key] : Math.round(light![key] * 100)}
+      min={SCENE_LIGHT_LIMITS[key][0]}
+      max={unit ? SCENE_LIGHT_LIMITS[key][1] : SCENE_LIGHT_LIMITS[key][1] * 100}
+      unit={unit ?? '%'}
+      onCommit={(v) => set({ [key]: unit ? v : v / 100 }, label)}
+      onReset={() => set({ [key]: DEFAULT_SCENE_LIGHT[key] }, label)}
+      testId={`light-${key}`}
+    />
+  );
+  return (
+    <>
+      {c.kind !== 'shape' && (
+        <Slider
+          label="Desfoque"
+          help="Deixa a borda macia como a do vídeo (perto de 1 px) ou a camada toda desfocada."
+          value={c.blur ?? 0}
+          min={0}
+          max={LAYER_BLUR_MAX}
+          step={0.1}
+          unit="px"
+          onCommit={(blur) => run([{ op: 'updateClip', clipId: c.id, set: { blur } }], 'Desfoque')}
+          testId="layer-blur"
+        />
+      )}
+      <div className="field">
+        <label title="A camada pega a luz e a cor do que está atrás dela, como tinta escrita num vidro, espelho ou parede.">Luz da cena</label>
+        <button className={`btn small ${light ? 'on' : ''}`} aria-pressed={!!light} onClick={() => set(light ? null : {}, light ? 'Tirar a luz da cena' : 'Luz da cena')} data-testid="scene-light">
+          {light ? 'Ligada' : 'Desligada'}
+        </button>
+      </div>
+      {light && (
+        <>
+          {row('ambient', 'Luz ambiente', 'A luz que a camada tem mesmo onde o fundo é escuro.')}
+          {row('gain', 'Força', 'Quanto o brilho do fundo ilumina a camada.')}
+          {row('tint', 'Cor do fundo', 'Quanto da cor do fundo entra na camada.')}
+          {row('radius', 'Raio', 'Pequeno: segue cada reflexo. Grande: só a luz geral.', 'px')}
+        </>
+      )}
+    </>
+  );
+}
+
 function ShapeExtras({ clip: c, set }: { clip: Extract<Clip, { kind: 'shape' }>; set: (ch: Record<string, unknown>, l?: string) => void }) {
   const sh = c.shape;
   const pt = sh.pattern;

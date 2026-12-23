@@ -2,6 +2,7 @@
 // .diretor.json, para o histórico de desfazer e (resumido) para o Claude.
 
 import { type ClipGlue, normalizeGlue } from './glue';
+import { canHaveLayerBlur, canHaveSceneLight, normalizeLayerBlur, normalizeSceneLight, type SceneLight } from './sceneLight';
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
 import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx';
 import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } from './properties';
@@ -271,6 +272,10 @@ export interface Layer3DFields {
   colorKey?: ClipColorKey;
   /** Modo de mistura (sem o campo: Normal). */
   blend?: Exclude<BlendMode, 'normal'>;
+  /** Título e imagem: desfoque da camada (px do projeto; sem o campo: nítida). */
+  blur?: number;
+  /** Título, imagem e forma: pega a luz e a cor do que está atrás (src/core/sceneLight.ts). */
+  sceneLight?: SceneLight;
   /** A camada está no espaço 3D: ganha posição Z, giro X/Y/Z e passa a ser vista pela câmera. */
   threeD?: boolean;
   /** Segue outra camada 3D (ou uma câmera): a posição, o giro e o tamanho dela somam aos desta. */
@@ -1130,6 +1135,8 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
         ...(mask ? { mask } : {}),
         ...(matte ? { matte } : {}),
         ...(isBlendMode(c.blend) && c.blend !== 'normal' ? { blend: c.blend } : {}),
+        ...(canHaveLayerBlur(kind) && normalizeLayerBlur(c.blur) ? { blur: normalizeLayerBlur(c.blur) } : {}),
+        ...(canHaveSceneLight(kind) && normalizeSceneLight(c.sceneLight) ? { sceneLight: normalizeSceneLight(c.sceneLight)! } : {}),
         ...(ckey ? { colorKey: ckey } : {}),
         ...(glue && c.threeD === true ? { glue } : {}),
       }
