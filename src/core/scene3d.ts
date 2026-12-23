@@ -10,7 +10,8 @@
 // Câmera padrão: o plano z = 0 aparece pixel por pixel como na tela Editar. Ligar
 // o 3D de uma camada não muda nada na imagem até ela andar em Z ou girar.
 
-import { type CameraClip, type Clip, type Layer3DClip, type Project, is3D, isSpatial, parentOf } from './model';
+import { type CameraClip, type Clip, type Layer3DClip, type Project, type VideoClip, is3D, isSpatial, parentOf } from './model';
+import { type ClipGlue, glueCameraMatrix } from './glue';
 import { evalClipProp } from './properties';
 
 /** Matriz 4×4 em colunas (como Matrix4.elements do three.js). */
@@ -133,8 +134,35 @@ function rotationAt(c: Clip, t: number): Vec3 {
   return [evalClipProp(c, 'rotX', t) * DEG, evalClipProp(c, 'rotY', t) * DEG, -evalClipProp(c, 'rotZ', t) * DEG];
 }
 
-/** Matriz própria (sem a camada seguida) de uma camada 3D ou câmera no instante `t`. */
-export function localMatrix(p: Project, c: Layer3DClip | CameraClip, t: number): Mat4 {
+/**
+ * O tempo no arquivo do quadro de cada vídeo que está na tela agora (a prévia tocando pode mostrar um quadro que não é
+ * o do relógio); null: o do instante pedido.
+ */
+export type ShownTime = (v: VideoClip) => number | null;
+
+/** Onde fica a superfície do vídeo em que a camada está presa (src/core/glue.ts), na frente da câmera que vale. */
+function glueMatrix(p: Project, c: Layer3DClip, t: number, shown?: ShownTime): Mat4 | null {
+  if (!c.glue) return null;
+  // A câmera que segue esta camada não pode dizer onde ela está (uma pergunta chamaria a outra sem fim): vale a padrão.
+  let clip = activeCamera(p, t);
+  const seen = new Set<string>();
+  for (let x: Clip | undefined = clip ?? undefined; x && !seen.has(x.id); x = parentOf(p, x)) {
+    seen.add(x.id);
+    if (x !== clip && (x as Layer3DClip).glue) clip = null;
+  }
+  const cam = cameraAt(p, t, clip);
+  const m = glueCameraMatrix(p, c.glue, t, cam.focal, cameraDistance(p.settings.width, p.settings.height), shown);
+  return m && multiply(cam.world, m);
+}
+
+/** Matriz própria (sem a camada seguida) de uma camada 3D ou câmera no instante `t`. Presa no vídeo, a partir do ponto preso. */
+export function localMatrix(p: Project, c: Layer3DClip | CameraClip, t: number, shown?: ShownTime): Mat4 {
+  const glued = c.kind !== 'camera' && glueMatrix(p, c, t, shown);
+  if (glued) return multiply(glued, freeMatrix(p, c, t));
+  return freeMatrix(p, c, t);
+}
+
+function freeMatrix(p: Project, c: Layer3DClip | CameraClip, t: number): Mat4 {
   const pos: Vec3 = [evalClipProp(c, 'x', t), -evalClipProp(c, 'y', t), evalClipProp(c, 'z', t)];
   if (c.kind === 'camera') {
     // A câmera gira em volta do ponto para onde olha (órbita), a uma distância fixa na frente dela.
@@ -146,14 +174,14 @@ export function localMatrix(p: Project, c: Layer3DClip | CameraClip, t: number):
 }
 
 /** Matriz no espaço 3D: a própria vezes a da camada seguida (e a dela, até o fim da corrente). */
-export function worldMatrix(p: Project, c: Layer3DClip | CameraClip, t: number): Mat4 {
-  let m = localMatrix(p, c, t);
+export function worldMatrix(p: Project, c: Layer3DClip | CameraClip, t: number, shown?: ShownTime): Mat4 {
+  let m = localMatrix(p, c, t, shown);
   const seen = new Set([c.id]);
   let par = parentOf(p, c);
   while (par && !seen.has(par.id)) {
     seen.add(par.id);
     // Seguir uma câmera é seguir o ponto para onde ela olha (não o corpo dela, que fica longe).
-    const pm = par.kind === 'camera' ? multiply(localMatrix(p, par, t), translation([0, 0, -cameraDistance(p.settings.width, p.settings.height)])) : localMatrix(p, par, t);
+    const pm = par.kind === 'camera' ? multiply(localMatrix(p, par, t), translation([0, 0, -cameraDistance(p.settings.width, p.settings.height)])) : localMatrix(p, par, t, shown);
     m = multiply(pm, m);
     par = parentOf(p, par);
   }
@@ -192,6 +220,8 @@ export interface Node3D {
    * "Atrás da pessoa"): quanto o molde esconde (1 = tudo; sem ela, 1).
    */
   matte?: { image: CanvasImageSource; invert: boolean; strength?: number };
+  /** Presa numa superfície do vídeo e só aparecendo dentro dela: do espaço 3D para os eixos da superfície, e a área. */
+  inside?: { toSurface: Mat4; corners: [number, number][]; radius: number; feather: number };
 }
 
 export interface Scene3D {
@@ -212,6 +242,7 @@ export function sceneAt(
   clips: Layer3DClip[],
   camera: Camera3D = cameraAt(p, t),
   drag?: { clipId: string; dx: number; dy: number } | null,
+  shown?: ShownTime,
 ): Scene3D {
   // Arrastando na prévia: a camada (e quem a segue) anda no plano da tela, na hora.
   const moved = drag && (drag.dx || drag.dy) ? new Set([drag.clipId, ...followers(p, drag.clipId).map((c) => c.id)]) : null;
@@ -223,8 +254,15 @@ export function sceneAt(
     time: t,
     camera,
     nodes: clips.map((c) => {
-      const world = worldMatrix(p, c, t);
-      return { clip: c, world: moved?.has(c.id) && shift ? multiply(shift, world) : world, opacity: Math.min(1, Math.max(0, evalClipProp(c, 'opacity', t))) };
+      const world = worldMatrix(p, c, t, shown);
+      const g = c.glue;
+      const surface = g?.inside ? glueMatrix(p, c, t, shown) : null;
+      return {
+        clip: c,
+        world: moved?.has(c.id) && shift ? multiply(shift, world) : world,
+        opacity: Math.min(1, Math.max(0, evalClipProp(c, 'opacity', t))),
+        ...(surface ? { inside: { toSurface: invert(surface), corners: g!.spots, ...g!.inside! } } : {}),
+      };
     }),
   };
 }
@@ -238,6 +276,48 @@ export function project(cam: Camera3D, W: number, H: number, pt: Vec3): { x: num
   const depth = -v[2];
   if (depth <= 1e-6) return null;
   return { x: W / 2 + (cam.focal * v[0]) / depth, y: H / 2 - (cam.focal * v[1]) / depth, depth };
+}
+
+/** Onde os lugares marcados da camada presa no 3D do vídeo aparecem no instante `t` (px do projeto), sem o ajuste de virar e de tamanho. */
+export function glueOnScreen(p: Project, g: ClipGlue, t: number): { x: number; y: number }[] | null {
+  const { width: W, height: H } = p.settings;
+  const cam = cameraAt(p, t, null);
+  const m = glueCameraMatrix(p, { ...g, turn: 100, size: 100 }, t, cam.focal, cameraDistance(W, H));
+  if (!m) return null;
+  const world = multiply(cam.world, m);
+  const out = g.spots.map(([x, y]) => project(cam, W, H, apply(world, [x, -y, 0])));
+  return out.every((q) => q) ? (out as { x: number; y: number }[]) : null;
+}
+
+/**
+ * A camada presa anda (dx, dy) px na tela: quanto isso é nos eixos da superfície dela (x e y das propriedades). Numa
+ * superfície de lado, 10 px na tela são mais que 10 px da camada.
+ */
+export function glueShift(p: Project, c: Layer3DClip, t: number, dx: number, dy: number): { x: number; y: number } {
+  const { width: W, height: H } = p.settings;
+  const cam = cameraAt(p, t);
+  const surface = glueMatrix(p, c, t);
+  const z = evalClipProp(c, 'z', t);
+  const see = (x: number, y: number) => surface && project(cam, W, H, apply(surface, [x, -y, z]));
+  const x0 = evalClipProp(c, 'x', t);
+  const y0 = evalClipProp(c, 'y', t);
+  let [x, y] = [x0, y0];
+  const from = see(x, y);
+  if (!from) return { x: dx, y: dy };
+  for (let i = 0; i < 8; i++) {
+    const at = see(x, y);
+    const ax = see(x + 1, y);
+    const ay = see(x, y + 1);
+    if (!at || !ax || !ay) return { x: dx, y: dy };
+    const [a, b, c2, d] = [ax.x - at.x, ay.x - at.x, ax.y - at.y, ay.y - at.y];
+    const det = a * d - b * c2;
+    if (Math.abs(det) < 1e-9) return { x: dx, y: dy };
+    const ex = from.x + dx - at.x;
+    const ey = from.y + dy - at.y;
+    x += (d * ex - b * ey) / det;
+    y += (a * ey - c2 * ex) / det;
+  }
+  return { x: x - x0, y: y - y0 };
 }
 
 /** Os quatro cantos (na tela) de um plano `w`×`h` centrado na origem da camada, ou null se algum fica atrás da câmera. */

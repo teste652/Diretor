@@ -15,6 +15,7 @@ import { type TransitionSpan, transitionSpans, visualExtent } from './transition
 import { shapeMoves } from './backgrounds';
 import { needsBackdrop } from './textFx';
 import { CUTOUT_VERSION } from './cutout';
+import { glueKey } from './glue';
 import { type EffectSpec, shineOf } from './effects';
 
 /** Brilho de metal: os pixels do quadro são lidos, a cor é escolhida e a faixa pintada na CPU (bem mais pesado). */
@@ -352,6 +353,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       ...('mask' in c && c.mask ? { mk: c.mask } : {}),
       // O recorte por outra camada (a outra entra no trecho como uma camada comum).
       ...('matte' in c && c.matte ? { mt: c.matte } : {}),
+      // Presa no 3D do vídeo: o lugar dela em cada quadro.
+      ...('glue' in c && c.glue ? { gl: glueKey(c.glue) } : {}),
       // Fundo (atrás do vídeo): muda a ordem de desenho.
       ...('behind' in c && c.behind ? { bh: 1 } : {}),
       // Modo de mistura (Clarear, Somar...) e Selecionar por cor.
@@ -428,6 +431,7 @@ function parentChain(p: Project, c: Clip): unknown[] {
       par.kind,
       'threeD' in par && par.threeD ? 1 : 0,
       r6(par.start),
+      ...('glue' in par && par.glue ? [glueKey(par.glue)] : []),
       Object.entries(par.props)
         .sort(([x], [y]) => (x < y ? -1 : 1))
         .map(([k, v]) => [k, r6(v.value), v.keyframes.map((kf) => [r6(kf.t), r6(kf.v), easeKey(kf)])]),

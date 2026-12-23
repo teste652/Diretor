@@ -78,9 +78,17 @@ interface Fx {
   fxMatteK: { value: number };
   /** Tamanho da imagem desenhada (o molde do recorte é lido no pixel da tela). */
   fxSize: { value: THREE.Vector2 };
+  /** O vazio em volta das letras (e da forma) não conta: sem isto, ele escondia a outra camada do mesmo plano. */
+  fxClear: { value: number };
+  /** Presa no 3D do vídeo, só aparecendo dentro da superfície: do espaço 3D para os eixos dela e os quatro cantos. */
+  fxInOn: { value: number };
+  fxIn: { value: THREE.Matrix4 };
+  fxInQuad: { value: THREE.Vector2[] };
+  /** Cantos arredondados e borda suave (px da superfície). */
+  fxInEdge: { value: THREE.Vector2 };
 }
 
-const FX_VERT = 'varying vec2 vFxLocal;\n';
+const FX_VERT = 'varying vec2 vFxLocal;\nvarying vec3 vFxWorld;\n';
 const FX_FRAG = `uniform sampler2D fxMask;
 uniform float fxMaskOn;
 uniform float fxMaskCut;
@@ -90,15 +98,42 @@ uniform float fxMatteOn;
 uniform float fxMatteInv;
 uniform float fxMatteK;
 uniform vec2 fxSize;
+uniform float fxClear;
+uniform float fxInOn;
+uniform mat4 fxIn;
+uniform vec2 fxInQuad[4];
+uniform vec2 fxInEdge;
 varying vec2 vFxLocal;
+varying vec3 vFxWorld;
+// Quanto o ponto (nos eixos da superfície) está dentro dos quatro cantos, com eles arredondados.
+float fxInside(vec2 p) {
+  vec2 d1 = fxInQuad[1] - fxInQuad[0];
+  vec2 d2 = fxInQuad[3] - fxInQuad[0];
+  float turn = d1.x * d2.y - d1.y * d2.x < 0.0 ? -1.0 : 1.0;
+  vec4 q;
+  for (int i = 0; i < 4; i++) {
+    vec2 a = fxInQuad[i];
+    vec2 e = normalize((i == 3 ? fxInQuad[0] : i == 2 ? fxInQuad[3] : i == 1 ? fxInQuad[2] : fxInQuad[1]) - a);
+    float d = fxInEdge.x - turn * dot(p - a, vec2(-e.y, e.x));
+    if (i == 0) q.x = d; else if (i == 1) q.y = d; else if (i == 2) q.z = d; else q.w = d;
+  }
+  float out0 = max(max(q.x, q.y), max(q.z, q.w));
+  float sd = min(out0, 0.0) + length(max(q, 0.0)) - fxInEdge.x;
+  return clamp(0.5 - sd / max(fxInEdge.y, fwidth(sd)), 0.0, 1.0);
+}
 `;
 const FX_APPLY = `#include <opaque_fragment>
   {
     float fxA = 1.0;
+    if (fxClear > 0.5 && gl_FragColor.a < 0.004) discard;
+    if (fxInOn > 0.5) {
+      vec4 fxP = fxIn * vec4(vFxWorld, 1.0);
+      fxA *= fxInside(vec2(fxP.x, -fxP.y));
+    }
     if (fxMaskOn > 0.5) {
       vec2 fxUv = vFxLocal / fxPlane + 0.5;
       float fxM = (fxUv.x >= 0.0 && fxUv.x <= 1.0 && fxUv.y >= 0.0 && fxUv.y <= 1.0) ? texture2D(fxMask, fxUv).a : 0.0;
-      fxA = fxMaskCut > 0.5 ? 1.0 - fxM : fxM;
+      fxA *= fxMaskCut > 0.5 ? 1.0 - fxM : fxM;
     }
     if (fxMatteOn > 0.5) {
       float fxT = texture2D(fxMatte, gl_FragCoord.xy / fxSize).a;
@@ -123,11 +158,16 @@ function withFx<M extends THREE.Material>(m: M): M {
     fxMatteInv: { value: 0 },
     fxMatteK: { value: 1 },
     fxSize: { value: new THREE.Vector2(1, 1) },
+    fxClear: { value: 0 },
+    fxInOn: { value: 0 },
+    fxIn: { value: new THREE.Matrix4() },
+    fxInQuad: { value: [new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2()] },
+    fxInEdge: { value: new THREE.Vector2(0, 1) },
   };
   m.userData.fx = fx;
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, fx);
-    shader.vertexShader = FX_VERT + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFxLocal = position.xy;');
+    shader.vertexShader = FX_VERT + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFxLocal = position.xy;\n  vFxWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = FX_FRAG + shader.fragmentShader.replace('#include <opaque_fragment>', FX_APPLY);
   };
   m.customProgramCacheKey = () => 'diretor-fx';
@@ -690,9 +730,7 @@ class Scene3DPass {
         // A imagem da máscara só é pedida quando muda (a textura já na placa vale enquanto a chave for a mesma).
         const m = mk && e.maskKey !== mk ? maskImage(set, plane[0], plane[1], mq) : null;
         if (m) {
-          const tex = (e.maskTex ??= newCanvasTexture());
-          tex.image = m.image as never;
-          tex.needsUpdate = true;
+          e.maskTex = canvasTexture(e.maskTex, m.image);
           e.maskKey = m.key;
         }
         if (mk && e.maskKey === mk && e.maskTex) {
@@ -703,11 +741,12 @@ class Scene3DPass {
     }
     // O molde vale na câmera da cena (nas vistas de edição da tela Motion 3D, a camada aparece inteira).
     const matte = !view ? n.matte : undefined;
-    if (matte) {
-      const tex = (e.matteTex ??= newCanvasTexture());
-      tex.image = matte.image as never;
-      tex.needsUpdate = true;
-    }
+    if (matte) e.matteTex = canvasTexture(e.matteTex, matte.image);
+    // O texto e a forma planos são uma imagem com vazio em volta: só o que se vê conta para esconder quem está atrás.
+    const clear = !solid && (c.kind === 'title' || c.kind === 'shape');
+    const inside = !view ? n.inside : undefined;
+    // O raio não passa do meio do lado menor.
+    const short = inside ? Math.min(...inside.corners.map((a, i) => Math.hypot(a[0] - inside.corners[(i + 1) % 4][0], a[1] - inside.corners[(i + 1) % 4][1]))) / 2 : 0;
     for (const m of meshes.flatMap((part) => [part.material].flat())) {
       const fx = fxOf(m);
       if (!fx) continue;
@@ -720,8 +759,15 @@ class Scene3DPass {
       fx.fxMatteInv.value = matte?.invert ? 1 : 0;
       fx.fxMatteK.value = matte?.strength ?? 1;
       fx.fxSize.value.set(cw, ch);
+      fx.fxClear.value = clear ? 1 : 0;
+      fx.fxInOn.value = inside ? 1 : 0;
+      if (inside) {
+        fx.fxIn.value.fromArray(inside.toSurface);
+        inside.corners.forEach(([x, y], i) => fx.fxInQuad.value[i].set(x, y));
+        fx.fxInEdge.value.set(Math.min(inside.radius, short), inside.feather);
+      }
     }
-    return maskOn || !!matte;
+    return maskOn || !!matte || !!inside;
   }
 
   private setCamera(cam: Camera3D, aspect: number, orthoHeight?: number): THREE.Camera {
@@ -873,12 +919,24 @@ function sourceSize(img: TexImageSource | OffscreenCanvas): { w: number; h: numb
   return { w: o.width, h: o.height };
 }
 
-/** Uma textura para um canvas que muda (sem mipmaps, como as outras imagens daqui). */
-function newCanvasTexture(): THREE.Texture {
-  const tex = new THREE.Texture();
-  tex.generateMipmaps = false;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
+/**
+ * A textura de um canvas que muda (sem mipmaps, como as outras imagens daqui). O three.js reserva a textura no tamanho
+ * da primeira imagem: com outro tamanho (a janela ou a qualidade da prévia mudou), a antiga não aceita a nova e ficava
+ * com o desenho velho (o texto aparecia na frente da pessoa, ou com o buraco fora do lugar). Aí entra outra textura.
+ */
+function canvasTexture(old: THREE.Texture | undefined, image: CanvasImageSource): THREE.Texture {
+  const { width, height } = image as OffscreenCanvas;
+  let tex = old;
+  if (!tex || tex.userData.w !== width || tex.userData.h !== height) {
+    tex?.dispose();
+    tex = new THREE.Texture();
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.userData = { w: width, h: height };
+  }
+  tex.image = image as never;
+  tex.needsUpdate = true;
   return tex;
 }
 

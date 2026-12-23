@@ -37,6 +37,7 @@ import { type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
 import { clipLocalTime, editorPropsForKind, keyframeGroups, type PropDef, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { isMaskKind } from '../core/mask';
 import { BehindPersonSection, MaskSection, MatteSection } from './MaskPanel';
+import { GlueSection } from './GluePanel';
 import { StickSection } from './StickPanel';
 import { pages } from './pages';
 import { draftTime, maskEdit, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
@@ -311,6 +312,7 @@ export function Inspector() {
 
       {isMaskKind(c.kind) && <BehindPersonSection clip={c} time={t} />}
       <StickSection clip={c} time={t} />
+      <GlueSection clip={c} time={t} />
       {isMaskKind(c.kind) && <MaskSection clip={c} time={t} />}
       {isMaskKind(c.kind) && <MatteSection clip={c} />}
 

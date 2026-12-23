@@ -391,6 +391,7 @@ export const scenePick = {
   set(v: ScenePick | null) {
     if (v === scenePickState) return;
     scenePickState = v;
+    if (v) gluePick.set(null);
     for (const fn of scenePickListeners) fn();
   },
   subscribe(fn: () => void) {
@@ -401,8 +402,35 @@ export const scenePick = {
 export function useScenePick(): ScenePick | null {
   return useSyncExternalStore(scenePick.subscribe, scenePick.get);
 }
+/**
+ * Prender no 3D do vídeo, na prévia. "area": arrastar em volta do objeto no vídeo `videoId`; "points": clicar os `count`
+ * lugares do 3D `solveId`; "adjust": as marcas da camada com alças, para corrigir em qualquer quadro.
+ */
+export type GluePick =
+  | { layerId: string; mode: 'area'; videoId: string; kind: 'object' | 'plane' }
+  | { layerId: string; mode: 'points'; solveId: string; count: 1 | 2 | 4 }
+  | { layerId: string; mode: 'adjust' };
+let gluePickState: GluePick | null = null;
+const gluePickListeners = new Set<() => void>();
+export const gluePick = {
+  get: () => gluePickState,
+  set(v: GluePick | null) {
+    if (v === gluePickState) return;
+    gluePickState = v;
+    if (v) scenePick.set(null);
+    for (const fn of gluePickListeners) fn();
+  },
+  subscribe(fn: () => void) {
+    gluePickListeners.add(fn);
+    return () => gluePickListeners.delete(fn);
+  },
+};
+export function useGluePick(): GluePick | null {
+  return useSyncExternalStore(gluePick.subscribe, gluePick.get);
+}
 session.subscribe(() => {
   const sel = session.selection.clipIds[0];
+  if (gluePickState && sel !== gluePickState.layerId) gluePick.set(null);
   if (scenePickState && sel !== scenePickState.layerId) scenePick.set(null);
   if (maskEditId && sel !== maskEditId) maskEdit.set(null);
   if (maskDrawState && sel !== maskDrawState.clipId) maskDraw.set(null);

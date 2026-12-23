@@ -4,6 +4,17 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Prender no 3D do vídeo.** O texto (imagem ou forma) fica preso num carro, num prédio ou num espelho como se fosse parte dele: a câmera gira e ele acompanha, com a perspectiva certa e sem keyframes. Nas Propriedades, seção **Prender no 3D do vídeo**:
+  - **Marcar objeto:** arraste na prévia em volta dele (**Com volume**, como um carro; **Plano**, como um espelho). O Diretor acha o 3D sozinho em alguns segundos.
+  - **Prender em:** clique um **Ponto**, uma **Linha** em que o texto se apoia ou os quatro cantos de uma **Superfície**.
+  - **Corrigir as marcas:** se escorregar, vá a outro quadro e arraste a marca. Com dois quadros de ângulos diferentes, fica exato.
+  - **Virar junto** e **Tamanho junto:** em 0, o texto anda com o objeto sem virar e sem mudar de tamanho.
+  - **Aparecer só dentro da superfície:** o texto some fora do vidro do espelho.
+  - A IA também sabe fazer (track_scene3d + glue3d).
+- **Preso no 3D, o texto não treme na prévia.** Ele segue o quadro do vídeo que está na tela, e não o relógio.
+- **Texto em 3D atrás da pessoa:** tocando, o recorte ficava velho ou fora do lugar, e a letra passava na frente. Agora acompanha a pessoa.
+- **Duas palavras em 3D no mesmo plano** não se escondem mais.
+- **Motion 3D:** arrastar a seta (ou a camada) e soltar bem rápido às vezes não movia nada. Agora sempre vale.
 - **As partes laranja se preparam sozinhas.** Não precisa mais clicar uma por uma: quando você para de mexer, o Diretor vai preparando os trechos pesados, um atrás do outro, até ficarem verdes. Ao dar play ou editar, ele espera e volta depois. Trecho comprido também fica verde (antes, os de mais de 4 s nunca ficavam). Na régua, **Preparando 40%** (clique para cancelar aquele) e **Pesado** (clique para ele passar na frente).
 - **Prévia sem trancos, com o motivo na tela.** Entrar e sair de um trecho pronto não dá mais tranco, e o salvar sozinho não segura mais a janela. Quando a prévia não acompanha, a barra dela diz por quê (preparando a cópia leve, trecho pesado, exportando...).
 - **Atrás da pessoa com um clique, sem contornar nada.** A IA acha a pessoa em cada quadro, com os fios do cabelo. Na primeira vez, o Diretor baixa essa IA (15 MB); depois funciona sem internet, no seu computador. Na seção **Atrás da pessoa**:

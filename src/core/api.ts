@@ -1,6 +1,7 @@
 // API que o servidor MCP chama (via ponte local). Respostas curtas, contexto
 // mínimo e teto de tamanho: o "modo econômico".
 
+import { glueSummary } from './glue';
 import { type Clip, type Project, findClip, isVoiceAudio, projectDuration } from './model';
 import { ANIMATION_PRESETS } from './operations';
 import { propDef, propsForKind } from './properties';
@@ -97,6 +98,8 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
   if ((c.kind === 'image' || c.kind === 'shape') && c.behind) out.behind = true;
   // Tela Motion 3D: camada no espaço 3D e a camada que ela segue.
   if ('threeD' in c && c.threeD) out.threeD = true;
+  // Presa no 3D do vídeo (sem as matrizes): x, y, z, giro e tamanho contam a partir do ponto preso.
+  if ('glue' in c && c.glue) out.glue = glueSummary(c.glue, p);
   if ('parentId' in c && c.parentId) out.parentId = c.parentId;
   // Máscaras: a forma, os pontos, o inverter e as outras em `more` (posição, tamanho, cantos e borda são as props
   // mask* da 1ª, mask2* da 2ª...). Recorte por outra camada, e de quem esta camada é o molde (ela não aparece sozinha).

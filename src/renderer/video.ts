@@ -115,6 +115,22 @@ export class VideoPool {
     return { image: el, width: size?.width ?? el.videoWidth, height: size?.height ?? el.videoHeight };
   }
 
+  /**
+   * O quadro que o elemento do clipe mostra AGORA, congelado, com o tempo dele no arquivo. Tocando, o vídeo anda atrás
+   * ou na frente do relógio e pode trocar de quadro entre ler o tempo e desenhar: o que está preso no vídeo precisa do
+   * tempo do quadro que foi mesmo desenhado. Quem pede fecha (close).
+   */
+  snapshot(clip: VideoClip): { frame: VideoFrame; time: number; close: () => void } | null {
+    const live = this.frame(clip);
+    if (!live) return null;
+    try {
+      const f = new window.VideoFrame(live.image as HTMLVideoElement);
+      return { frame: { ...live, image: f }, time: f.timestamp / 1e6, close: () => f.close() };
+    } catch {
+      return null;
+    }
+  }
+
   /** Largura e altura do vídeo da mídia do clipe, de qualquer elemento dela que já leu o arquivo (o pedaço pode ainda não ter elemento). */
   videoSize(clip: VideoClip): { width: number; height: number } | null {
     const el = this.byMedia.get(clip.mediaId)?.find((s) => s.el.readyState >= 1 && s.el.videoWidth > 0 && s.el.videoHeight > 0)?.el;

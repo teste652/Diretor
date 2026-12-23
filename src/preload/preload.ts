@@ -290,6 +290,16 @@ const api = {
     return () => ipcRenderer.removeListener('track:progress', h);
   },
 
+  /** Acha o 3D de um objeto do vídeo (num processo à parte); o andamento chega por onSolveProgress. */
+  solveStart: (id: string, req: import('../main/solver').SolveRequest): Promise<import('../main/solver').SolveResult | { error: string } | { cancelled: true }> =>
+    ipcRenderer.invoke('solve:start', id, req),
+  solveCancel: (id: string): Promise<boolean> => ipcRenderer.invoke('solve:cancel', id),
+  onSolveProgress: (fn: (p: { id: string; done: number }) => void) => {
+    const h = (_e: unknown, p: { id: string; done: number }) => fn(p);
+    ipcRenderer.on('solve:progress', h);
+    return () => ipcRenderer.removeListener('solve:progress', h);
+  },
+
   // ---------- recorte automático da pessoa ----------
   /** Os blocos do recorte que já existem e os quadros por segundo do original. */
   cutoutInfo: (path: string): Promise<import('../main/cutouts').CutoutInfo | { error: string }> => ipcRenderer.invoke('cutout:info', path),
