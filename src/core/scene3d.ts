@@ -11,7 +11,7 @@
 // o 3D de uma camada não muda nada na imagem até ela andar em Z ou girar.
 
 import { type CameraClip, type Clip, type Layer3DClip, type Project, type VideoClip, is3D, isSpatial, parentOf } from './model';
-import { type ClipGlue, glueCameraMatrix } from './glue';
+import { type ClipGlue, glueCameraMatrix, glueLine } from './glue';
 import { evalClipProp } from './properties';
 
 /** Matriz 4×4 em colunas (como Matrix4.elements do three.js). */
@@ -222,6 +222,10 @@ export interface Node3D {
   matte?: { image: CanvasImageSource; invert: boolean; strength?: number };
   /** Presa numa superfície do vídeo e só aparecendo dentro dela: do espaço 3D para os eixos da superfície, e a área. */
   inside?: { toSurface: Mat4; corners: [number, number][]; radius: number; feather: number };
+  /** Arco do título: quanto o meio dele sobe (px da camada). */
+  arc?: number;
+  /** A curva dos cantos prontos: cada coluna x da imagem sobe altura·4u(1−u) (px do projeto: começo, fim, altura). */
+  line?: [number, number, number];
 }
 
 export interface Scene3D {
@@ -256,11 +260,15 @@ export function sceneAt(
     nodes: clips.map((c) => {
       const world = worldMatrix(p, c, t, shown);
       const g = c.glue;
+      const arc = c.kind === 'title' ? evalClipProp(c, 'arc', t) : 0;
+      const line = g && glueLine(p, g, t, shown);
       const surface = g?.inside ? glueMatrix(p, c, t, shown) : null;
       return {
         clip: c,
         world: moved?.has(c.id) && shift ? multiply(shift, world) : world,
         opacity: Math.min(1, Math.max(0, evalClipProp(c, 'opacity', t))),
+        ...(arc ? { arc } : {}),
+        ...(line && line[2] ? { line } : {}),
         ...(surface ? { inside: { toSurface: invert(surface), corners: g!.spots, ...g!.inside! } } : {}),
       };
     }),

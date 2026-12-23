@@ -449,6 +449,20 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
             <ResetButton clip={c} values={spatial ? { rotX: 0, rotY: 0, rotZ: 0 } : { rotZ: 0 }} time={t} label="o giro" />
             <GroupDiamond clip={c} props={spatial ? ['rotX', 'rotY', 'rotZ'] : ['rotZ']} time={t} label="giro" />
           </div>
+          {c.kind === 'title' && spatial && (
+            <>
+              <h4 className="motion-sub" title="O meio do texto sobe e as pontas ficam no lugar, com as letras em pé. Negativo: o meio desce.">Arco</h4>
+              <div className="axis-row" data-testid="arc-field">
+                <div className="unit-field">
+                  <NumberField value={v('arc')} min={-2000} max={2000} step={1} digits={0} onCommit={(arc) => put({ arc }, 'Arco')} />
+                  <span>px</span>
+                </div>
+                <span className="grow" />
+                <ResetButton clip={c} values={{ arc: 0 }} time={t} label="o arco" />
+                <GroupDiamond clip={c} props={['arc']} time={t} label="arco" />
+              </div>
+            </>
+          )}
           {c.kind === 'camera' ? (
             <>
               <h4 className="motion-sub">Zoom da lente</h4>

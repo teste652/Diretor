@@ -208,6 +208,9 @@ export const PROPS: PropDef[] = [
   // O Giro Z é o giro na tela: vale também na camada plana (o "Giro" da tela Editar e a alça redonda da prévia).
   // Positivo gira no sentido horário, no plano e no 3D (ligar o 3D não muda a imagem).
   space('rotZ', 'Giro Z', { group: undefined }),
+  // Arco do título no 3D: quanto o meio do texto sobe (px, no Tamanho 100%), com as pontas no lugar e as letras em pé.
+  // Acompanha uma curva do vídeo (a barra de um para-brisa). Negativo: o meio desce.
+  space('arc', 'Arco', { unit: 'px', min: -2000, max: 2000, kinds: ['title'] }),
   // Zoom da lente da câmera: 100 = normal, 200 = duas vezes mais perto (sem andar com a câmera).
   space('zoom', 'Zoom', { unit: '%', min: 10, max: 1000, default: 100, kinds: ['camera'] }),
   // Máscara: centro (a partir do meio da camada) e tamanho em % da camada; cantos em % do lado menor (50 = pílula);
@@ -278,7 +281,7 @@ export function flatTurn(clip: Clip, timelineT: number): number {
 }
 
 /** Propriedades do espaço 3D (tela Motion 3D). */
-export const SPACE_PROPS = ['z', 'rotX', 'rotY', 'rotZ', 'zoom'];
+export const SPACE_PROPS = ['z', 'rotX', 'rotY', 'rotZ', 'arc', 'zoom'];
 export const isSpaceProp = (name: string): boolean => propDef(name)?.group === '3d';
 
 export function defaultProps(kind: ClipKind): Record<string, AnimProp> {

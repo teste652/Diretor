@@ -4,8 +4,8 @@ import { type AnimProp, type Clip, type ImageClip, type Layer3DClip, type Projec
 import type { Op } from '../core/operations';
 import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
 import { evalClipProp, flatTurn } from '../core/properties';
-import { type RenderOptions, hitTest, hitTestAll, imageRect, isBackdrop, isActiveAt, layoutText, planeRect, planeSize, renderFrame, shapeRect, sourceTime, videoRect, videosToShow } from '../core/render';
-import { type ClipMask, isMaskKind, maskCount } from '../core/mask';
+import { type RenderOptions, hitTest, hitTestAll, imageRect, isBackdrop, isActiveAt, layoutText, matteAt, planeRect, planeSize, renderFrame, shapeRect, sourceTime, videoRect, videosToShow } from '../core/render';
+import { type ClipMask, isMaskKind, isPersonMatte, maskCount } from '../core/mask';
 import { layerPlaneMap } from '../core/maskView';
 import { type MaskLive, MaskOverlay } from './MaskOverlay';
 import { propDef } from '../core/properties';
@@ -204,6 +204,12 @@ export function compareCompositors(k = 0.5): { gl: string; cpu: string; gpu: str
   return { gl: a.toDataURL('image/png'), cpu: b.toDataURL('image/png'), gpu: g.renderer };
 }
 
+/** A camada é recortada, neste instante, por outro vídeo (o molde pela luz ou pela transparência dele)? */
+function isMatteVideo(p: Project, c: Clip, t: number): boolean {
+  const m = matteAt(p, c, t);
+  return !!m && !isPersonMatte(m) && m.source.kind === 'video';
+}
+
 /**
  * Os quadros da prévia tocando. O vídeo que segura uma camada presa no 3D dele vai congelado, com o tempo exato do
  * quadro: a camada segue o quadro que está na tela, não o relógio (sem isso, ela treme). `close` depois de desenhar.
@@ -215,6 +221,10 @@ export function liveFrames(pool: VideoPool, p: Project, t: number): Pick<RenderO
     const v = g && isActiveAt(c, t) ? glueVideo(p, g, t) : null;
     if (v) holding.add(v.id);
   }
+  // Recorte por outro vídeo (o molde): os dois no mesmo instante, senão o recorte escorrega tocando.
+  const cut = p.clips.some((c) => isActiveAt(c, t) && isMatteVideo(p, c, t));
+  const playing = cut ? videosToShow(p, t).filter((x) => !x.hold && !x.clip.freeze && pool.peek(x.clip)?.paused === false).map((x) => x.clip) : [];
+  const same = playing.length > 1 ? pool.matched(playing, toTimeline) : null;
   const taken = new Map<string, ReturnType<VideoPool['snapshot']>>();
   const take = (c: VideoClip) => {
     if (!holding.has(c.id)) return null;
@@ -222,8 +232,8 @@ export function liveFrames(pool: VideoPool, p: Project, t: number): Pick<RenderO
     return taken.get(c.id)!;
   };
   return {
-    getVideoFrame: (c) => take(c)?.frame ?? pool.frame(c),
-    ...(holding.size ? { shownTime: (c: VideoClip) => take(c)?.time ?? null } : {}),
+    getVideoFrame: (c) => same?.get(c.id)?.frame ?? take(c)?.frame ?? pool.frame(c),
+    ...(holding.size ? { shownTime: (c: VideoClip) => same?.get(c.id)?.time ?? take(c)?.time ?? null } : {}),
     close: () => taken.forEach((f) => f?.close()),
   };
 }

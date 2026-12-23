@@ -126,20 +126,20 @@ export function GlueSection({ clip: c, time: t }: { clip: Clip; time: number }) 
       {g && (
         <>
           <div className="row" style={{ flexWrap: 'wrap', gap: 6, margin: '6px 0' }}>
-            <button
+            {!g.solve.corners && <button
               className={`btn small ${picking?.mode === 'adjust' ? 'on' : ''}`}
               title="Mostra as marcas na prévia: vá a outro quadro e arraste a que escorregou. Marcar em 2 quadros de ângulos diferentes deixa exato."
               onClick={() => gluePick.set(picking?.mode === 'adjust' ? null : { layerId: c.id, mode: 'adjust' })}
               data-testid="glue-adjust"
             >
               {picking?.mode === 'adjust' ? 'Pronto' : 'Corrigir as marcas'}
-            </button>
+            </button>}
             <button className="btn small" title="A camada volta a ser plana, no lugar em que está no quadro marcado" onClick={() => change({ remove: true }, 'Soltar do 3D do vídeo')} data-testid="glue-release">
               Soltar
             </button>
           </div>
           <p className="hint" data-testid="glue-marks">
-            Marcado em {glueMarks(p, g).map((m) => clock(m.time)).join(' e ') || 'um trecho cortado'}.
+            {g.solve.corners ? 'Preso pelos 4 cantos, quadro a quadro, de um arquivo.' : `Marcado em ${glueMarks(p, g).map((m) => clock(m.time)).join(' e ') || 'um trecho cortado'}.`}
           </p>
           <Slider label="Virar junto" help="100: vira com o objeto, como se fosse parte dele. 0: sempre no ângulo do quadro marcado." value={g.turn} min={0} max={100} unit="%" onCommit={(turn) => change({ turn }, 'Virar junto')} onReset={() => change({ turn: 100 }, 'Virar junto')} testId="glue-turn" />
           <Slider label="Tamanho junto" help="100: cresce e encolhe com a distância. 0: sempre do mesmo tamanho." value={g.size} min={0} max={100} unit="%" onCommit={(size) => change({ size }, 'Tamanho junto')} onReset={() => change({ size: 100 }, 'Tamanho junto')} testId="glue-size" />

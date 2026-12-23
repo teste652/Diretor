@@ -7490,6 +7490,171 @@ await ev(() => {
   });
 }
 
+// ---- Os 4 cantos prontos de um arquivo (load_corners + glue3d) e o molde por outro vídeo tocando ----
+{
+  const mk = (name, bg, bar) =>
+    execFileSync(FFMPEG, [
+      '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `color=${bg}:s=640x360:r=30:d=5`, '-f', 'lavfi', '-i', `color=${bar}:s=100x360:r=30:d=5`,
+      '-filter_complex', "[0][1]overlay=x='40+t*110'", '-g', '15', '-c:v', 'libx264', '-crf', '8', '-pix_fmt', 'yuv420p', join(out, name),
+    ]);
+  mk('barra.mp4', 'black', 'white');
+  mk('molde.mp4', 'white', 'black');
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    Object.assign(p, { clips: [], media: [], luts: [], settings: { width: 640, height: 360, fps: 60 } });
+    d.session.load(p, null);
+    d.pages.set('editar');
+  });
+  await ev((f) => window.__diretor.importPaths(f), [join(out, 'barra.mp4'), join(out, 'molde.mp4')]);
+  await page.waitForFunction(() => window.__diretor.session.project.media.length === 2);
+  await ev(() => {
+    const s = window.__diretor.session;
+    const [b, m] = ['barra', 'molde'].map((n) => s.project.media.find((x) => x.name.includes(n)).id);
+    s.dispatch([
+      ...s.project.clips.map((c) => ({ op: 'removeClip', clipId: c.id })),
+      { op: 'addClip', clip: { kind: 'video', id: 'c4v', mediaId: b, start: 0, duration: 4.5 } },
+      { op: 'setKeyframe', clipId: 'c4v', prop: 'scale', t: 0, v: 1, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'c4v', prop: 'scale', t: 4, v: 1.6, ease: 'linear' },
+      { op: 'addClip', clip: { kind: 'title', id: 'c4t', text: 'HHHHH', start: 0, duration: 4, style: { fontSize: 200, fontFamily: 'Anton', color: '#00ff00', shadow: false, wrap: false } } },
+    ]);
+  });
+  // Os cantos de cada quadro do projeto, no formato da simulação: o pé primeiro, 4 casas no tempo.
+  const quad = (i) => [[100 + i, 100 + i / 3], [420 + i * 0.6, 80 + i / 2], [424 + i * 0.6, 170 + i / 2], [104 + i, 210 + i / 4]];
+  const file = join(out, 'cantos.json');
+  const arco = 24;
+  writeFileSync(
+    file,
+    JSON.stringify({
+      quadros: Array.from({ length: 180 }, (_, i) => {
+        const [a, b, c, d] = quad(i);
+        return { i, t: Number((i / 60).toFixed(4)), cantos: { HHHHH: [d, c, b, a] }, ...(i >= 90 ? { linha: { a: d, b: c, arco } } : {}) };
+      }),
+    }),
+  );
+  const c4 = await tool('load_corners', { clipId: 'c4v', path: file });
+  const bad = await tool('load_corners', { clipId: 'c4v', path: join(out, 'nao-existe.json') });
+  const c4Prop = await tool('propose_edit', {
+    requestId: 'e2e-cantos',
+    baseRevision: (await tool('get_context')).revision,
+    title: 'Presa nos cantos',
+    steps: [{ label: 'Prender', ops: [{ op: 'glue3d', clipId: 'c4t', solveId: c4.corners?.[0]?.solveId }] }],
+  });
+  const seen = async (i) => {
+    await ev((t) => window.__diretor.playback.seek(t), (i + 0.2) / 60);
+    await settled();
+    return ev(() => {
+      const src = document.querySelector('[data-testid=preview-canvas]');
+      const c = document.createElement('canvas');
+      c.width = 640;
+      c.height = 360;
+      const g = c.getContext('2d');
+      g.drawImage(src, 0, 0, 640, 360);
+      const d = g.getImageData(0, 0, 640, 360).data;
+      const on = (x, y) => d[(y * 640 + x) * 4 + 1] > 128 && d[(y * 640 + x) * 4] < 128;
+      const cols = [];
+      for (let x = 0; x < 640; x++) for (let y = 0; y < 360; y++) if (on(x, y)) { cols.push([x, y]); break; }
+      let foot = 0;
+      const mid = Math.round((cols[0][0] + cols.at(-1)[0]) / 2);
+      for (let x = mid - 25; x < mid + 25; x++) for (let y = 359; y > foot; y--) if (on(x, y)) foot = y;
+      return { x0: cols[0][0], y0: cols[0][1], x1: cols.at(-1)[0] + 1, y1: cols.at(-9)[1], mid, foot: foot + 1 };
+    });
+  };
+  // O lado das letras fica uns px para dentro da largura do texto; o topo e o pé são os dos cantos.
+  const ok4 = (r, i, arc) => {
+    const [a, b, c, d] = quad(i);
+    const foot = d[1] + ((r.mid - d[0]) / (c[0] - d[0])) * (c[1] - d[1]) - arc;
+    return Math.abs(r.x0 - a[0]) < 9 && Math.abs(r.x1 - b[0]) < 9 && Math.abs(r.y0 - a[1]) < 4 && Math.abs(r.y1 - b[1]) < 7 && Math.abs(r.foot - foot) < 3;
+  };
+  const c4See = [await seen(10), await seen(80), await seen(150)];
+  await shot('prender-3d-4-cantos');
+  check(
+    'cantos prontos de um arquivo (load_corners): o texto cai neles em cada quadro, com a curva da linha, mesmo com o zoom do vídeo mudando',
+    c4.corners?.length === 1 && c4.corners[0].frames === 180 && c4.corners[0].curved === 90 && bad.error === 'not_found' && ok4(c4See[0], 10, 0) && ok4(c4See[1], 80, 0) && ok4(c4See[2], 150, arco),
+    JSON.stringify({ c4, bad: bad.error, status: c4Prop.status, c4See }),
+  );
+  await page.click('[data-testid=discard]').catch(() => undefined);
+
+  // Arco pela tela Motion 3D: o meio das letras sobe, as pontas ficam.
+  await ev(() => {
+    const D = window.__diretor;
+    D.session.dispatch([
+      { op: 'removeClip', clipId: 'c4t' },
+      { op: 'addClip', clip: { kind: 'title', id: 'c4t', text: 'HHHHH', start: 0, duration: 4, style: { fontSize: 120, fontFamily: 'Anton', color: '#00ff00', shadow: false, wrap: false } } },
+      { op: 'updateClip', clipId: 'c4t', set: { threeD: true } },
+    ]);
+    D.session.setSelection({ clipIds: ['c4t'] });
+  });
+  const flat = await seen(30);
+  await ev(() => window.__diretor.pages.set('motion'));
+  const field = page.locator('[data-testid=arc-field] input');
+  await field.fill('40');
+  await field.press('Enter');
+  await ev(() => window.__diretor.pages.set('editar'));
+  await page.waitForSelector('[data-testid=preview-canvas]');
+  const bent = await seen(30);
+  check('Arco (Motion 3D): o meio do texto sobe e as pontas ficam no lugar', Math.abs(flat.foot - bent.foot - 40) < 3 && Math.abs(flat.y0 - bent.y0) < 6 && Math.abs(flat.x0 - bent.x0) < 2, JSON.stringify({ flat, bent }));
+
+  // O molde é outro vídeo, com a mesma barra: tocando, o buraco não pode escorregar do lugar da barra branca.
+  await ev(() => {
+    const s = window.__diretor.session;
+    const m = s.project.media.find((x) => x.name.includes('molde')).id;
+    s.dispatch([
+      { op: 'removeClip', clipId: 'c4t' },
+      { op: 'clearKeyframes', clipId: 'c4v', prop: 'scale' },
+      { op: 'setProperty', clipId: 'c4v', prop: 'scale', value: 1 },
+      { op: 'addClip', clip: { kind: 'video', id: 'c4m', mediaId: m, start: 0, duration: 4.5, row: 1 } },
+      { op: 'addClip', clip: { kind: 'shape', id: 'c4s', start: 0, duration: 4.5, shape: { type: 'rect', width: 640, height: 360, color: '#00ff00' } } },
+      { op: 'updateClip', clipId: 'c4s', set: { threeD: true } },
+      { op: 'setMatte', clipId: 'c4s', source: 'c4m', mode: 'luma' },
+    ]);
+  });
+  const slip = await ev(async () => {
+    const D = window.__diretor;
+    D.playback.seek(0.1);
+    await D.previewSettled();
+    const src = document.querySelector('[data-testid=preview-canvas]');
+    const c = document.createElement('canvas');
+    c.width = 640;
+    c.height = 1;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    const got = [];
+    let last = D.previewState.draws;
+    // Um dos vídeos sai atrasado de propósito, como num computador ocupado.
+    D.playback.set({ playing: true });
+    let pushed = false;
+    await new Promise((done) => {
+      const step = () => {
+        const p = D.playback.get();
+        if (!pushed && p.time > 0.8) {
+          pushed = true;
+          const el = D.previewPool.current.peek(D.session.view.clips.find((x) => x.id === 'c4m'));
+          el.pause();
+          setTimeout(() => void el.play(), 70);
+        }
+        if (D.previewState.draws !== last) {
+          last = D.previewState.draws;
+          g.drawImage(src, 0, src.height / 2, src.width, 1, 0, 0, 640, 1);
+          const d = g.getImageData(0, 0, 640, 1).data;
+          let dark = 0;
+          for (let i = 0; i < d.length; i += 4) if (d[i] < 90 && d[i + 1] < 90) dark++;
+          got.push(dark);
+        }
+        if (p.playing && p.time < 3) requestAnimationFrame(step);
+        else done();
+      };
+      requestAnimationFrame(step);
+    });
+    D.playback.set({ playing: false });
+    const rest = got.slice(8);
+    return { n: got.length, max: Math.max(...rest), slipped: rest.filter((v) => v > 2).length };
+  });
+  check('recorte por outro vídeo: tocando, o molde anda junto com o vídeo (os dois no mesmo quadro)', slip.n > 15 && slip.slipped <= Math.ceil(slip.n * 0.04), JSON.stringify(slip));
+  await ev(() => {
+    window.__diretor.session.dirty = false;
+  });
+}
+
 // ---------- Alças na prévia (tela Editar): tamanho pelos cantos, giro pela bolinha, Giro nas Propriedades e salvar quadro ----------
 // O vídeo do contador num projeto 1280x720 com um título no meio, escolhido.
 await ev(() => {

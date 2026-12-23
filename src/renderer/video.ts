@@ -15,6 +15,9 @@ function close(el: HTMLVideoElement): void {
   el.load();
 }
 
+/** Quantos quadros mostrados ficam guardados por vídeo (~0,2 s): o quanto um molde pode estar fora do passo do vídeo. */
+const TRAIL = 8;
+
 /**
  * Até 3 <video> por mídia (MAX_SLOTS_PER_MEDIA), repartidos entre os pedaços
  * dela por `pickSlot`: o pedaço que continua o anterior sem emenda segue no
@@ -129,6 +132,51 @@ export class VideoPool {
     } catch {
       return null;
     }
+  }
+
+  /** Os últimos quadros mostrados por vídeo, com o tempo de cada um no arquivo (`matched`). */
+  private trails = new Map<string, { el: HTMLVideoElement; shots: { time: number; cv: OffscreenCanvas }[]; step: number }>();
+
+  /**
+   * Os quadros destes vídeos num MESMO instante da linha do tempo. Tocando, cada <video> anda por si e um pode estar
+   * uns quadros na frente do outro: o molde de um recorte escorregava em cima do vídeo. Quem está na frente volta para
+   * o quadro que o mais atrasado já mostrou. `time`: o tempo do quadro no arquivo.
+   */
+  matched(clips: VideoClip[], timeline: (c: VideoClip, src: number) => number): Map<string, { frame: VideoFrame; time: number }> {
+    const out = new Map<string, { frame: VideoFrame; time: number }>();
+    const rows: { clip: VideoClip; live: VideoFrame; trail: { shots: { time: number; cv: OffscreenCanvas }[]; step: number } }[] = [];
+    for (const clip of clips) {
+      const live = this.frame(clip);
+      const el = live?.image as HTMLVideoElement | undefined;
+      const shot = live && this.snapshot(clip);
+      if (!live || !el || !shot) continue;
+      let tr = this.trails.get(clip.id);
+      if (!tr || tr.el !== el) this.trails.set(clip.id, (tr = { el, shots: [], step: Infinity }));
+      const { shots } = tr;
+      const last = shots.at(-1);
+      if (!last || Math.abs(shot.time - last.time) > 1e-4) {
+        // Voltou ou pulou: os de antes não servem mais.
+        if (last && (shot.time < last.time || shot.time > last.time + 1)) shots.length = 0;
+        else if (last) tr.step = Math.min(tr.step, shot.time - last.time);
+        const w = el.videoWidth;
+        const h = el.videoHeight;
+        const old = shots.length >= TRAIL ? shots.shift()!.cv : null;
+        const cv = old && old.width === w && old.height === h ? old : new OffscreenCanvas(w, h);
+        cv.getContext('2d', { alpha: false })!.drawImage(shot.frame.image, 0, 0, w, h);
+        shots.push({ time: shot.time, cv });
+      }
+      shot.close();
+      rows.push({ clip, live, trail: tr });
+    }
+    for (const id of this.trails.keys()) if (!clips.some((c) => c.id === id)) this.trails.delete(id);
+    if (!rows.length) return out;
+    // Um quadro vale do tempo dele até o do próximo: o instante é o fim do quadro do mais atrasado.
+    const at = Math.min(...rows.map(({ clip, trail: { shots, step } }) => timeline(clip, shots.at(-1)!.time + (Number.isFinite(step) ? step : 0)))) - 1e-3;
+    for (const { clip, live, trail } of rows) {
+      const shot = [...trail.shots].reverse().find((s) => timeline(clip, s.time) <= at + (Number.isFinite(trail.step) ? 0 : 2e-3)) ?? trail.shots[0];
+      out.set(clip.id, { frame: { ...live, image: shot.cv }, time: shot.time });
+    }
+    return out;
   }
 
   /** Largura e altura do vídeo da mídia do clipe, de qualquer elemento dela que já leu o arquivo (o pedaço pode ainda não ter elemento). */

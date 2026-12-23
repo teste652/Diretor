@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest';
+import { parseCorners, solveCorners } from '../src/core/cornerTrack';
+import { glueLine, normalizeGlue, solveStore } from '../src/core/glue';
+import { type Layer3DClip, type Project, type VideoClip, createProject, parseProject } from '../src/core/model';
+import { applyOps, validateOp } from '../src/core/operations';
+import { rangeSignature } from '../src/core/renderCache';
+import { apply, cameraAt, project, sceneAt, worldMatrix } from '../src/core/scene3d';
+import { clip } from './fixtures';
+
+const W = 1080;
+const H = 1920;
+const N = 60;
+type Pt = [number, number];
+
+/** Os cantos do quadro `i` (cima à esquerda, cima à direita, baixo à direita, baixo à esquerda): andam, encolhem e viram. */
+const corners = (i: number): Pt[] => [
+  [200 + i * 2.3, 500 + i],
+  [760 - i * 3.1, 480 + i * 3],
+  [765 - i * 3, 650 + i * 1.5],
+  [205 + i * 2.3, 640 + i * 0.4],
+];
+const foot = (q: Pt[]) => [q[3], q[2], q[1], q[0]];
+const at = (i: number) => (90 + i) / 60;
+/** Como a simulação escreve: tempo com 4 casas e o pé primeiro. */
+const json = (extra: (i: number) => object = () => ({})) => JSON.stringify({ quadros: Array.from({ length: N }, (_, i) => ({ i, t: Number(at(i).toFixed(4)), cantos: { A: foot(corners(i)), B: foot(corners(i)) }, ...extra(i) })) });
+
+function setup(): { p: Project; v: VideoClip } {
+  const p = applyOps(createProject(), [
+    { op: 'setCanvas', width: W, height: H, fps: 60 },
+    { op: 'addMedia', media: { id: 'm1', path: '/v.mp4', name: 'v.mp4', duration: 20, width: 1280, height: 720, hasAudio: false } },
+    // 30 quadros por segundo no arquivo e o zoom do clipe mudando a cada quadro do projeto.
+    { op: 'addClip', clip: { kind: 'video', id: 'v', mediaId: 'm1', start: 1, duration: 4, in: 0.71 } },
+    { op: 'setKeyframe', clipId: 'v', prop: 'scale', t: 0, v: 3, ease: 'linear' },
+    { op: 'setKeyframe', clipId: 'v', prop: 'scale', t: 3, v: 3.8, ease: 'linear' },
+    { op: 'setKeyframe', clipId: 'v', prop: 'x', t: 0, v: -30, ease: 'linear' },
+    { op: 'setKeyframe', clipId: 'v', prop: 'x', t: 3, v: 90, ease: 'linear' },
+    { op: 'addClip', clip: { kind: 'shape', id: 's', start: 1.2, duration: 3, shape: { type: 'rect', width: 400, height: 90, color: '#00ff00' } } },
+  ]).project;
+  return { p, v: clip(p, 'v') as VideoClip };
+}
+
+/** Os cantos da camada na tela no instante `t`. */
+const seen = (p: Project, t: number, shown?: (v: VideoClip) => number | null) => {
+  const m = worldMatrix(p, clip(p, 's') as Layer3DClip, t, shown);
+  return ([[-200, 45], [200, 45], [200, -45], [-200, -45]] as Pt[]).map(([x, y]) => project(cameraAt(p, t), W, H, apply(m, [x, y, 0]))!);
+};
+const far = (a: { x: number; y: number }[], b: Pt[]) => Math.max(...a.map((q, k) => Math.hypot(q.x - b[k][0], q.y - b[k][1])));
+
+function glued(extra?: (i: number) => object) {
+  const { p, v } = setup();
+  const file = parseCorners(json(extra));
+  if ('error' in file) throw new Error(file.error);
+  const s = solveCorners(p, v, 'c4_t', file.tracks[0].frames, file.lines);
+  if ('error' in s) throw new Error(s.error);
+  solveStore.set(s.id, s);
+  expect(validateOp(p, { op: 'glue3d', clipId: 's', solveId: s.id })).toEqual([]);
+  return { p, v, s, q: applyOps(p, [{ op: 'glue3d', clipId: 's', solveId: s.id }]).project };
+}
+
+describe('4 cantos prontos, quadro a quadro', () => {
+  it('a camada cai nos cantos do arquivo em todos os quadros do projeto, com o zoom do vídeo mudando', () => {
+    const { q } = glued();
+    for (let i = 0; i < N; i++) expect(far(seen(q, at(i)), corners(i))).toBeLessThan(0.02);
+    // Fora do trecho, o quadro mais perto: nada some nem pula para outro lugar.
+    expect(seen(q, 3.5).every((c) => Number.isFinite(c.x))).toBe(true);
+  });
+
+  it('tocando, usa os cantos do quadro que o vídeo mostra, não os do anterior', () => {
+    const { q } = glued();
+    // Quadros de 1/30 s do arquivo: o que está na tela em at(i) começou um pouco antes.
+    for (let i = 4; i < N; i += 7) {
+      const src = 0.71 + at(i) - 1;
+      const pts = Math.floor(src * 30 + 1e-6) / 30;
+      expect(far(seen(q, at(i), () => pts), corners(i))).toBeLessThan(12);
+      const first = Array.from({ length: N }, (_, k) => k).find((k) => 0.71 + at(k) - 1 >= pts - 1e-4)!;
+      const exact = far(seen(q, at(first), () => pts), corners(first));
+      expect(exact).toBeLessThan(0.02);
+    }
+  });
+
+  it('a curva da linha vai para a cena em px da tela, e some onde o arquivo não tem', () => {
+    const line = (i: number) => (i < 10 ? {} : { linha: { a: [200, 700], b: [900, 720], arco: 15 + i / 10 } });
+    const { q } = glued(line);
+    const node = (i: number) => sceneAt(q, at(i), [clip(q, 's') as Layer3DClip]).nodes[0];
+    expect(node(5).line).toBeUndefined();
+    const l = node(40).line!;
+    expect(l[0]).toBeCloseTo(200, 3);
+    expect(l[1]).toBeCloseTo(900, 3);
+    expect(l[2]).toBeCloseTo(19, 3);
+  });
+
+  it('salva e abre com os cantos; tamanho 1,2 cresce a partir do meio; muda a chave do cache', () => {
+    const { p, q } = glued(() => ({ linha: { a: [0, 0], b: [100, 0], arco: 5 } }));
+    const g = (clip(q, 's') as Layer3DClip).glue!;
+    expect(normalizeGlue(JSON.parse(JSON.stringify(g)))).toEqual(g);
+    const back = parseProject(JSON.parse(JSON.stringify(q)));
+    expect(far(seen(back, at(30)), corners(30))).toBeLessThan(0.02);
+    expect(glueLine(back, (clip(back, 's') as Layer3DClip).glue!, at(30))![2]).toBeCloseTo(5, 3);
+    expect(rangeSignature(p, 1.5, 2)).not.toBe(rangeSignature(q, 1.5, 2));
+    const big = applyOps(q, [{ op: 'glue3d', clipId: 's', scale: 1.2 }]).project;
+    const [a, b] = [seen(q, at(0)), seen(big, at(0))];
+    expect(Math.hypot(b[1].x - b[0].x, b[1].y - b[0].y) / Math.hypot(a[1].x - a[0].x, a[1].y - a[0].y)).toBeCloseTo(1.2, 1);
+    const loose = applyOps(q, [{ op: 'glue3d', clipId: 's', remove: true }]).project;
+    expect((clip(loose, 's') as Layer3DClip).glue).toBeUndefined();
+  });
+
+  it('lê CSV (também o do Excel em português) e a lista direta; a ordem sai dos números ou do pedido', () => {
+    const row = (i: number) => [at(i).toFixed(4), ...corners(i).flat()];
+    const comma = parseCorners(`t,x1,y1,x2,y2,x3,y3,x4,y4\n${[0, 1].map((i) => row(i).join(',')).join('\n')}\n`);
+    const pt = parseCorners([0, 1].map((i) => row(i).map((v) => String(v).replace('.', ',')).join(';')).join('\r\n'));
+    const direct = parseCorners(JSON.stringify([0, 1].map((i) => ({ time: Number(at(i).toFixed(4)), points: corners(i) }))));
+    expect(comma).toEqual(pt);
+    expect(comma).toEqual(direct);
+    const byFoot = parseCorners(json());
+    expect('tracks' in byFoot && byFoot.tracks[0].frames[0].points).toEqual(corners(0));
+    const forced = parseCorners(json(), 'top');
+    expect('tracks' in forced && forced.tracks[0].frames[0].points).toEqual(foot(corners(0)));
+  });
+
+  it('recusas claras', () => {
+    const { p, v } = setup();
+    expect(parseCorners('')).toHaveProperty('error');
+    expect(parseCorners('{"a":1}')).toHaveProperty('error');
+    expect(parseCorners('{"quadros":[{"cantos":[[0,0]]}]}')).toHaveProperty('error');
+    expect(parseCorners('{"quadros":[{"t":1,"cantos":{"A":[[0,0],[1,0]]}}]}')).toEqual({ error: 'Quadro 0, "A": são 4 cantos [x, y].' });
+    expect(parseCorners('t,x\n1,2')).toHaveProperty('error');
+    expect(solveCorners(p, v, 'x', [{ time: 50, points: corners(0) }])).toHaveProperty('error');
+    expect(solveCorners(p, v, 'x', [{ time: 1.5, points: foot(corners(0)) as Pt[] }])).toHaveProperty('error');
+    expect(validateOp(p, { op: 'glue3d', clipId: 's', solveId: 'nada' }).length).toBeGreaterThan(0);
+    expect(validateOp(p, { op: 'glue3d', clipId: 's', box: [0, 0, 0, 0] }).length).toBeGreaterThan(0);
+  });
+});
+
+describe('arco do título', () => {
+  it('só com o 3D ligado, com keyframe, e vai para a cena', () => {
+    const p = applyOps(setup().p, [{ op: 'addClip', clip: { kind: 'title', id: 't', text: 'IN A', start: 1, duration: 2 } }]).project;
+    expect(validateOp(p, { op: 'setProperty', clipId: 't', prop: 'arc', value: 30 })[0].message).toContain('3D');
+    const q = applyOps(p, [{ op: 'updateClip', clipId: 't', set: { threeD: true } }, { op: 'setKeyframe', clipId: 't', prop: 'arc', t: 0, v: 0, ease: 'linear' }, { op: 'setKeyframe', clipId: 't', prop: 'arc', t: 1, v: 40, ease: 'linear' }]).project;
+    const arc = (time: number) => sceneAt(q, time, [clip(q, 't') as Layer3DClip]).nodes[0].arc;
+    expect(arc(1)).toBeUndefined();
+    expect(arc(1.5)).toBeCloseTo(20, 5);
+    expect(validateOp(q, { op: 'setProperty', clipId: 's', prop: 'arc', value: 3 }).length).toBeGreaterThan(0);
+  });
+});

@@ -738,6 +738,8 @@ export type Op =
    * mesmo lugar marcado em dois quadros de ângulos diferentes fica exato. `turn` e `size` (0 a 100): quanto ela vira e
    * muda de tamanho com o objeto. `inside`: só aparece dentro dos 4 cantos. `x`, `y` e `scale`: ajuste a partir do ponto
    * preso. Sem `marks`, muda só os ajustes de uma camada já presa. `remove` solta.
+   * Com os 4 cantos prontos de um arquivo (load_corners), só `solveId`: a camada cai exatamente neles. `box` diz qual
+   * retângulo dela (esquerda, topo, direita, pé, px do meio dela) os cantos mostram; sem ele, a largura e as letras.
    */
   | {
       op: 'glue3d';
@@ -750,6 +752,7 @@ export type Op =
       x?: number;
       y?: number;
       scale?: number;
+      box?: [number, number, number, number];
       remove?: boolean;
     }
   /** Primitiva do Prender no 3D: o lugar da camada no objeto (null solta). */
@@ -948,7 +951,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   followEdge: ['edgeTrackId', 'tolerance'],
   setMatte: ['clipId', 'source', 'mode', 'invert', 'remove'],
   followTrack: ['trackId', 'clipId', 'target', 'size', 'tolerance'],
-  glue3d: ['clipId', 'solveId', 'marks', 'turn', 'size', 'inside', 'x', 'y', 'scale', 'remove'],
+  glue3d: ['clipId', 'solveId', 'marks', 'turn', 'size', 'inside', 'x', 'y', 'scale', 'box', 'remove'],
   setGlue: ['clipId', 'glue'],
   freezeFrame: ['clipId', 'at', 'duration'],
   insertFreeze: ['clipId', 't', 'start', 'duration', 'newId'],
@@ -2312,6 +2315,9 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       if (o.inside !== undefined && o.inside !== null && (!isObj(o.inside) || Object.entries(o.inside).some(([k, v]) => !['radius', 'feather'].includes(k) || !isNum(v) || v < 0)))
         push('invalid_param', 'inside deve ser {"radius"?,"feather"?} em px (ou null para aparecer inteira).');
+      if (o.box !== undefined && !(Array.isArray(o.box) && o.box.length === 4 && o.box.every(isNum) && o.box[2] - o.box[0] >= 1 && o.box[3] - o.box[1] >= 1))
+        push('invalid_param', 'box: [esquerda, topo, direita, pé] em px a partir do meio da camada (y para baixo).');
+      if (o.box !== undefined && o.marks !== undefined) push('invalid_param', 'box vai com os cantos prontos (load_corners), sem marks.');
       if (o.marks !== undefined && !(Array.isArray(o.marks) && o.marks.length > 0 && o.marks.length <= 24 && o.marks.every((m) => isObj(m) && isNum(m.time) && Array.isArray(m.points) && m.points.every((q) => Array.isArray(q) && q.length === 2 && q.every(isNum)))))
         push('invalid_param', 'marks: [{"time": s da linha do tempo, "points": [[x, y], ...]}] em px do projeto a partir do canto de cima à esquerda (1 ponto, 2 da linha ou 4 cantos).');
       if (e.length) break;

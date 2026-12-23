@@ -4,6 +4,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { type SolveData, areaOnVideo, solveStore } from '../core/glue';
+import { type CornerFile, solveCorners } from '../core/cornerTrack';
 import { type MediaItem, type Project, type VideoClip, findClip, in3D } from '../core/model';
 import { sourceEnd, toSource, toTimeline } from '../core/speed';
 
@@ -110,6 +111,26 @@ export const solving = {
     jobs.set(id, job);
     emit();
     return job;
+  },
+
+  /** Os 4 cantos prontos de um arquivo viram um 3D por camada (uma palavra cada), na hora. */
+  load(p: Project, clipId: string, file: CornerFile, curved?: string[]): { name: string; job: SolveJob }[] | { error: string } {
+    const c = findClip(p, clipId);
+    if (!c || c.kind !== 'video') return { error: 'Escolha o clipe de vídeo em que os cantos valem.' };
+    if (in3D(c)) return { error: 'O vídeo está com o 3D ligado: desligue o 3D dele para prender camadas nele.' };
+    const missing = curved?.find((n) => !file.tracks.some((t) => t.name === n));
+    if (missing !== undefined) return { error: `Não há "${missing}" no arquivo (há: ${file.tracks.map((t) => t.name).join(', ')}).` };
+    const out: { name: string; job: SolveJob }[] = [];
+    for (const { name, frames } of file.tracks) {
+      const id = `c4_${Date.now().toString(36)}${(++seq).toString(36)}`;
+      const solve = solveCorners(p, c, id, frames, !curved || curved.includes(name) ? file.lines : undefined);
+      if ('error' in solve) return { error: name ? `"${name}": ${solve.error}` : solve.error };
+      const job = { id, clipId, mediaId: c.mediaId, kind: 'plane', key: id, state: 'done', done: 1, solve } as SolveJob;
+      job.finished = Promise.resolve(job);
+      out.push({ name, job });
+    }
+    for (const { job } of out) solveStore.set(job.id, job.solve!);
+    return out;
   },
 
   cancel(id: string): void {

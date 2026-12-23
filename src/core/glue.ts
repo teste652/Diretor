@@ -32,6 +32,16 @@ export interface SceneSolve {
   miss: number;
   /** Quanto a câmera gira em volta (graus). */
   orbit: number;
+  /**
+   * Os 4 cantos vieram prontos, quadro a quadro (src/core/cornerTrack.ts): largura e altura do retângulo que os cantos
+   * mostram, em larguras do vídeo, com o meio na origem da superfície.
+   */
+  corners?: [number, number];
+  /**
+   * Com os cantos, a curva de cada quadro: [x do começo, x do fim, altura], em larguras do vídeo a partir do meio dele.
+   * Depois da perspectiva, cada coluna da imagem sobe altura·4u(1−u), com as letras em pé.
+   */
+  line?: ([number, number, number] | null)[];
 }
 
 /** O 3D com os pontos achados no objeto: só nesta sessão (servem para achar a distância de um lugar marcado). */
@@ -95,6 +105,16 @@ export function frameIndex(s: SceneSolve, src: number): number {
   return lo;
 }
 
+/**
+ * O quadro do 3D para o instante `src` do arquivo; `shown`: é o tempo do quadro que o <video> mostra. Os cantos prontos
+ * têm um valor por quadro do PROJETO, que cai um pouco depois do começo do quadro do vídeo: vale o primeiro a partir
+ * dele (o de antes seria do quadro anterior).
+ */
+function solveFrame(s: SceneSolve, src: number, shown: boolean): number {
+  const i = frameIndex(s, src);
+  return shown && s.corners && s.t[i] < src - 1e-4 ? Math.min(s.t.length - 1, i + 1) : i;
+}
+
 /** O vídeo que segura a camada no instante `t`: o marcado, ou outro pedaço do mesmo arquivo que esteja na agulha. */
 export function glueVideo(p: Project, g: ClipGlue, t: number): VideoClip | null {
   const on = (c: Clip) => t >= c.start - 1e-6 && t < c.start + c.duration - 1e-6;
@@ -106,7 +126,7 @@ export function glueVideo(p: Project, g: ClipGlue, t: number): VideoClip | null 
 }
 
 /** Como o vídeo está na tela: a largura e a altura, onde o meio dele fica (a partir do meio do quadro, px do projeto) e o giro. */
-interface VideoPlace {
+export interface VideoPlace {
   w: number;
   h: number;
   x: number;
@@ -115,7 +135,7 @@ interface VideoPlace {
   sin: number;
 }
 
-function videoPlace(p: Project, v: VideoClip, t: number): VideoPlace | null {
+export function videoPlace(p: Project, v: VideoClip, t: number): VideoPlace | null {
   const m = p.media.find((x) => x.id === v.mediaId) as MediaItem | undefined;
   if (!m || !(m.width > 0) || !(m.height > 0)) return null;
   const k = Math.min(p.settings.width / m.width, p.settings.height / m.height) * evalClipProp(v, 'scale', t);
@@ -124,7 +144,7 @@ function videoPlace(p: Project, v: VideoClip, t: number): VideoPlace | null {
 }
 
 /** Do quadro do projeto (px, do canto de cima à esquerda) para o vídeo, em larguras dele a partir do meio. */
-function toVideo(p: Project, q: VideoPlace, [x, y]: readonly [number, number]): [number, number] {
+export function toVideo(p: Project, q: VideoPlace, [x, y]: readonly [number, number]): [number, number] {
   const dx = x - p.settings.width / 2 - q.x;
   const dy = y - p.settings.height / 2 - q.y;
   return [(q.cos * dx + q.sin * dy) / q.w, (q.cos * dy - q.sin * dx) / q.w];
@@ -237,6 +257,22 @@ export function glueView(g: ClipGlue, i: number): M34 {
   return [0, 1, 2].flatMap((r) => [...X.map((v) => v[r] * k * (r < 2 ? f : 1)), Q[r * 4 + 3]]);
 }
 
+function frameAt(g: ClipGlue, v: VideoClip, at: number, shown?: (v: VideoClip) => number | null): number {
+  const live = shown?.(v) ?? null;
+  return solveFrame(g.solve, live ?? clamp(toSource(v, at), v.in, sourceEnd(v)), live !== null);
+}
+
+/** A curva da linha neste instante (só dos cantos prontos): x do começo e do fim e a altura, em px do projeto. */
+export function glueLine(p: Project, g: ClipGlue, t: number, shown?: (v: VideoClip) => number | null): [number, number, number] | null {
+  const v = g.solve.line ? glueVideo(p, g, t) : null;
+  const at = v && clamp(t, v.start, v.start + v.duration);
+  const place = v && videoPlace(p, v, at!);
+  const l = place && g.solve.line![frameAt(g, v, at!, shown)];
+  if (!l) return null;
+  const x = (q: number) => p.settings.width / 2 + place.x + q * place.w;
+  return [x(l[0]), x(l[1]), l[2] * place.w];
+}
+
 /**
  * A matriz (4×4 em colunas, eixos do three.js) da superfície na frente da câmera do Diretor, com `focal` px de lente e
  * o plano do quadro à distância `D`. `shown`: o tempo no arquivo do quadro que está na tela (a prévia tocando pode
@@ -248,8 +284,7 @@ export function glueCameraMatrix(p: Project, g: ClipGlue, t: number, focal: numb
   const at = clamp(t, v.start, v.start + v.duration);
   const place = videoPlace(p, v, at);
   if (!place) return null;
-  const src = shown?.(v) ?? clamp(toSource(v, at), v.in, sourceEnd(v));
-  const Q = glueView(g, frameIndex(g.solve, src));
+  const Q = glueView(g, frameAt(g, v, at, shown));
   // Sempre a mesma escala de profundidade: no quadro marcado, o ponto preso fica no plano do quadro.
   const d0 = chain(g.solve.m[frameIndex(g.solve, g.ref)], g.base)[11];
   const k = D / (d0 > 1e-9 ? d0 : 1);
@@ -425,6 +460,30 @@ export function planGlue(p: Project, r: GlueRequest): GluePlan | { error: string
   };
 }
 
+/**
+ * A camada presa pelos cantos prontos do 3D: `box` (esquerda, topo, direita e pé dela, em px da camada em tamanho 1) cai
+ * exatamente nos 4 cantos de cada quadro.
+ */
+export function planCorners(s: SolveData, video: VideoClip, box: [number, number, number, number], r: { turn?: number; size?: number; inside?: GlueInside } = {}): ClipGlue {
+  const [w, h] = s.corners!;
+  const [x0, y0, x1, y1] = box;
+  const kx = w / (x1 - x0);
+  const ky = h / (y1 - y0);
+  const { points: _p, ...solve } = s;
+  return {
+    solve,
+    videoId: video.id,
+    // Os eixos x, y e z e a origem da camada (o meio do texto), que não é o meio da caixa das letras.
+    base: [kx, 0, 0, -w / 2 - x0 * kx, 0, ky, 0, -h / 2 - y0 * ky, 0, 0, Math.sqrt(kx * ky), 0],
+    ref: s.t0,
+    turn: clamp(r.turn ?? 100, 0, 100),
+    size: clamp(r.size ?? 100, 0, 100),
+    spots: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]): [number, number] => [round2(x), round2(y)]),
+    ...(r.inside ? { inside: r.inside } : {}),
+    marks: [],
+  };
+}
+
 const round2 = (v: number) => Math.round(v * 100) / 100;
 const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
 
@@ -443,12 +502,14 @@ export function normalizeGlue(v: unknown): ClipGlue | null {
   if (typeof s.id !== 'string' || typeof s.mediaId !== 'string' || !(s.kind === 'object' || s.kind === 'plane') || typeof g.videoId !== 'string') return null;
   if (!Array.isArray(s.t) || !s.t.length || !nums(s.t, s.t.length) || s.t.some((x, i) => i > 0 && x <= s.t[i - 1])) return null;
   if (!Array.isArray(s.m) || s.m.length !== s.t.length || !s.m.every((m) => nums(m, 12)) || !nums(g.base, 12)) return null;
+  if (s.corners !== undefined && !(nums(s.corners, 2) && s.corners.every((x) => x > 0))) return null;
+  if (s.line !== undefined && !(Array.isArray(s.line) && s.line.length === s.t.length && s.line.every((l) => l === null || nums(l, 3)))) return null;
   if (![s.focal, s.t0, s.miss, s.orbit, g.ref, g.turn, g.size].every((x) => typeof x === 'number' && Number.isFinite(x)) || !(s.focal > 0)) return null;
   const pair = (q: unknown): q is [number, number] => nums(q, 2);
   if (!Array.isArray(g.spots) || ![1, 2, 4].includes(g.spots.length) || !g.spots.every(pair)) return null;
   const marks = (Array.isArray(g.marks) ? g.marks : []).filter((m) => m && Number.isFinite(m.src) && Array.isArray(m.points) && m.points.length === g.spots.length && m.points.every(pair)).map((m) => ({ src: m.src, points: m.points }));
   return {
-    solve: { id: s.id, mediaId: s.mediaId, kind: s.kind, t: s.t, m: s.m, focal: s.focal, t0: s.t0, miss: s.miss, orbit: s.orbit },
+    solve: { id: s.id, mediaId: s.mediaId, kind: s.kind, t: s.t, m: s.m, focal: s.focal, t0: s.t0, miss: s.miss, orbit: s.orbit, ...(s.corners ? { corners: s.corners } : {}), ...(s.line ? { line: s.line } : {}) },
     videoId: g.videoId,
     base: g.base,
     ref: g.ref,
@@ -471,6 +532,6 @@ export const glueSummary = (g: ClipGlue, p?: Project) => ({
   turn: g.turn,
   size: g.size,
   /** Em px do projeto a partir do canto de cima à esquerda, como o glue3d recebe. */
-  marks: p ? glueMarks(p, g) : g.marks.length,
+  ...(g.solve.corners ? { corners: 'de arquivo' } : { marks: p ? glueMarks(p, g) : g.marks.length }),
   ...(g.inside ? { inside: g.inside } : {}),
 });

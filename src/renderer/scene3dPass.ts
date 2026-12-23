@@ -86,9 +86,26 @@ interface Fx {
   fxInQuad: { value: THREE.Vector2[] };
   /** Cantos arredondados e borda suave (px da superfície). */
   fxInEdge: { value: THREE.Vector2 };
+  /** Arco do título nos números da malha: meia largura do texto e quanto o meio sobe (0 = reto). */
+  fxArc: { value: THREE.Vector2 };
+  /** A curva dos cantos prontos na tela (−1 a 1): x do começo, x do fim e altura (0 = reta). */
+  fxLine: { value: THREE.Vector3 };
 }
 
-const FX_VERT = 'varying vec2 vFxLocal;\nvarying vec3 vFxWorld;\n';
+const FX_VERT = 'varying vec2 vFxLocal;\nvarying vec3 vFxWorld;\nuniform vec2 fxArc;\nuniform vec3 fxLine;\n';
+/** Cada coluna sobe altura·4u(1−u): as pontas ficam no lugar, o meio sobe e as letras continuam em pé. */
+const FX_ARC = `#include <begin_vertex>
+  if (fxArc.y != 0.0) {
+    float fxU = transformed.x / fxArc.x;
+    transformed.y += fxArc.y * (1.0 - fxU * fxU);
+  }
+  vFxLocal = position.xy;
+  vFxWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`;
+const FX_LINE = `#include <project_vertex>
+  if (fxLine.z != 0.0) {
+    float fxV = (gl_Position.x / gl_Position.w - fxLine.x) / (fxLine.y - fxLine.x);
+    gl_Position.y += fxLine.z * 4.0 * fxV * (1.0 - fxV) * gl_Position.w;
+  }`;
 const FX_FRAG = `uniform sampler2D fxMask;
 uniform float fxMaskOn;
 uniform float fxMaskCut;
@@ -163,11 +180,13 @@ function withFx<M extends THREE.Material>(m: M): M {
     fxIn: { value: new THREE.Matrix4() },
     fxInQuad: { value: [new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2(), new THREE.Vector2()] },
     fxInEdge: { value: new THREE.Vector2(0, 1) },
+    fxArc: { value: new THREE.Vector2(1, 0) },
+    fxLine: { value: new THREE.Vector3(0, 1, 0) },
   };
   m.userData.fx = fx;
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, fx);
-    shader.vertexShader = FX_VERT + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vFxLocal = position.xy;\n  vFxWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.vertexShader = FX_VERT + shader.vertexShader.replace('#include <begin_vertex>', FX_ARC).replace('#include <project_vertex>', FX_LINE);
     shader.fragmentShader = FX_FRAG + shader.fragmentShader.replace('#include <opaque_fragment>', FX_APPLY);
   };
   m.customProgramCacheKey = () => 'diretor-fx';
@@ -294,6 +313,8 @@ class Scene3DPass {
   private ortho = new THREE.OrthographicCamera();
   private entries = new Map<string, Entry>();
   private plane = new THREE.PlaneGeometry(1, 1);
+  /** O plano em faixas, para o texto que faz curva. */
+  private strips = new THREE.PlaneGeometry(1, 1, 128, 1);
   private measure = new OffscreenCanvas(1, 1).getContext('2d')!;
   private guides = new THREE.Group();
   private guideKey = '';
@@ -359,7 +380,7 @@ class Scene3DPass {
   private drop(e: Entry): void {
     this.scene.remove(e.group);
     if (e.mesh) {
-      if (e.mesh.geometry !== this.plane) e.mesh.geometry.dispose();
+      if (e.mesh.geometry !== this.plane && e.mesh.geometry !== this.strips) e.mesh.geometry.dispose();
       for (const m of [e.mesh.material].flat()) m.dispose();
     }
     this.setBody(e, null);
@@ -464,7 +485,7 @@ class Scene3DPass {
   private setMesh(e: Entry, mesh: THREE.Mesh, key: string): void {
     if (e.mesh) {
       e.group.remove(e.mesh);
-      if (e.mesh.geometry !== this.plane) e.mesh.geometry.dispose();
+      if (e.mesh.geometry !== this.plane && e.mesh.geometry !== this.strips) e.mesh.geometry.dispose();
       for (const m of [e.mesh.material].flat()) m.dispose();
     }
     e.mesh = mesh;
@@ -745,6 +766,11 @@ class Scene3DPass {
     // O texto e a forma planos são uma imagem com vazio em volta: só o que se vê conta para esconder quem está atrás.
     const clear = !solid && (c.kind === 'title' || c.kind === 'shape');
     const inside = !view ? n.inside : undefined;
+    // O arco vale em qualquer vista; a curva dos cantos prontos é da imagem, só na câmera da cena.
+    const flat = mesh.geometry === this.plane || mesh.geometry === this.strips;
+    const line = !view ? n.line : undefined;
+    if (flat) mesh.geometry = n.arc || line ? this.strips : this.plane;
+    const half = n.arc && c.kind === 'title' ? layoutText(this.measure, sceneProject(scene), { ...c, textFx: undefined }, scene.time).width / 2 : 1;
     // O raio não passa do meio do lado menor.
     const short = inside ? Math.min(...inside.corners.map((a, i) => Math.hypot(a[0] - inside.corners[(i + 1) % 4][0], a[1] - inside.corners[(i + 1) % 4][1]))) / 2 : 0;
     for (const m of meshes.flatMap((part) => [part.material].flat())) {
@@ -761,6 +787,9 @@ class Scene3DPass {
       fx.fxSize.value.set(cw, ch);
       fx.fxClear.value = clear ? 1 : 0;
       fx.fxInOn.value = inside ? 1 : 0;
+      fx.fxArc.value.set(half / (flat ? mesh.scale.x : 1), (n.arc ?? 0) / (flat ? mesh.scale.y : 1));
+      if (line) fx.fxLine.value.set((line[0] / scene.width) * 2 - 1, (line[1] / scene.width) * 2 - 1, (line[2] / scene.height) * 2);
+      else fx.fxLine.value.set(0, 1, 0);
       if (inside) {
         fx.fxIn.value.fromArray(inside.toSurface);
         inside.corners.forEach(([x, y], i) => fx.fxInQuad.value[i].set(x, y));
@@ -955,7 +984,7 @@ function cutSprite(g: OffscreenCanvasRenderingContext2D, set: MaskSet, m: { imag
 
 /** Quanto a camada aparece aumentada na tela: o tamanho dela vezes o da distância da câmera. */
 function layerMag(world: number[], scene: Scene3D): number {
-  const sx = Math.hypot(world[0], world[1], world[2]);
+  const sx = Math.max(Math.hypot(world[0], world[1], world[2]), Math.hypot(world[4], world[5], world[6]));
   const o = project(scene.camera, scene.width, scene.height, apply(world, [0, 0, 0]));
   return sx * (o ? Math.min(4, Math.max(0.25, scene.camera.focal / o.depth)) : 1);
 }

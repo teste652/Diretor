@@ -11,6 +11,9 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Virar junto** e **Tamanho junto:** em 0, o texto anda com o objeto sem virar e sem mudar de tamanho.
   - **Aparecer só dentro da superfície:** o texto some fora do vidro do espelho.
   - A IA também sabe fazer (track_scene3d + glue3d).
+- **Preso nos 4 cantos, quadro a quadro.** A IA lê um arquivo com os cantos de cada quadro (de uma simulação) e o texto cai exatamente neles, sem suavizar, com quantas palavras precisar (load_corners + glue3d). Aceita também a curva de uma linha.
+- **Arco no texto 3D** (tela Motion 3D): o meio sobe e as letras continuam em pé, para acompanhar a curva de um para-brisa. Tem keyframe.
+- **Recorte por outro vídeo:** tocando a prévia, o molde podia andar uns quadros fora do vídeo. Agora os dois ficam sempre no mesmo quadro.
 - **Preso no 3D, o texto não treme na prévia.** Ele segue o quadro do vídeo que está na tela, e não o relógio.
 - **Texto em 3D atrás da pessoa:** tocando, o recorte ficava velho ou fora do lugar, e a letra passava na frente. Agora acompanha a pessoa.
 - **Duas palavras em 3D no mesmo plano** não se escondem mais.

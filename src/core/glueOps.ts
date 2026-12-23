@@ -1,12 +1,13 @@
 // As operações do Prender no 3D do vídeo (glue3d): do pedido (o 3D achado e o que foi marcado) para as mudanças na
 // camada. A conta do lugar fica no src/core/glue.ts.
 
-import { type ClipGlue, type GlueMark, type GluePlan, type SolveData, glueCameraMatrix, gluePoints, glueTime, glueVideo, insideOf, planGlue, solveStore } from './glue';
+import { type ClipGlue, type GlueMark, type GluePlan, type SolveData, glueCameraMatrix, gluePoints, glueTime, glueVideo, insideOf, planCorners, planGlue, solveStore } from './glue';
 import { type Layer3DClip, type Project, type VideoClip, findClip, in3D } from './model';
 import type { Op } from './operations';
 import { evalClipProp } from './properties';
 import { imageFit, layoutText, textOutlineReach } from './render';
 import { apply, cameraAt, project } from './scene3d';
+import { toTimeline } from './speed';
 
 export type GlueOp = Extract<Op, { op: 'glue3d' }>;
 
@@ -34,6 +35,38 @@ export function layerFoot(p: Project, c: Layer3DClip, t: number): number {
   return foot + textOutlineReach(s);
 }
 
+/**
+ * O retângulo da camada que os 4 cantos prontos mostram (esquerda, topo, direita e pé, px em tamanho 1, do meio dela):
+ * no título, a largura do texto e do topo ao pé das letras, sem o contorno; nas outras, a camada inteira.
+ */
+export function layerBox(p: Project, c: Layer3DClip): [number, number, number, number] {
+  if (c.kind !== 'title') {
+    const m = c.kind === 'image' ? p.media.find((x) => x.id === c.mediaId) : undefined;
+    const { w, h } = c.kind === 'shape' ? { w: c.shape.width, h: c.shape.height } : c.kind === 'image' && m && m.width > 0 ? imageFit(p, m, c.fit) : { w: p.settings.width, h: p.settings.height };
+    return [-w / 2, -h / 2, w / 2, h / 2];
+  }
+  // Sem a animação das letras: vale o texto inteiro, já formado.
+  const still = { ...c, textFx: undefined };
+  const s = c.style;
+  const lh = s.fontSize * (s.lineHeight ?? 1.2);
+  if (typeof OffscreenCanvas === 'undefined') {
+    const rows = c.text.split('\n');
+    const half = (Math.max(1, ...rows.map((l) => l.length)) * s.fontSize) / 4;
+    const tall = ((rows.length - 1) * lh) / 2 + s.fontSize * 0.36;
+    return [-half, -tall, half, tall];
+  }
+  const ctx = new OffscreenCanvas(1, 1).getContext('2d')!;
+  const L = layoutText(ctx, p, still, c.start);
+  ctx.textBaseline = 'middle';
+  const rows = L.lines.flatMap((line, i) => {
+    const y = (i - (L.lines.length - 1) / 2) * lh;
+    const m = ctx.measureText(line);
+    return line.trim() ? [[y - m.actualBoundingBoxAscent, y + m.actualBoundingBoxDescent]] : [];
+  });
+  if (!rows.length) return [-L.width / 2, -L.height / 2, L.width / 2, L.height / 2];
+  return [-L.width / 2, Math.min(...rows.map((r) => r[0])), L.width / 2, Math.max(...rows.map((r) => r[1]))];
+}
+
 /** O 3D pedido: um desta sessão, o que já está na camada ou o de outra camada do projeto. */
 export function glueSolve(p: Project, c: Layer3DClip, id: string | undefined): SolveData | undefined {
   if (id !== undefined && solveStore.has(id)) return solveStore.get(id);
@@ -48,8 +81,17 @@ export function glueSolve(p: Project, c: Layer3DClip, id: string | undefined): S
 }
 
 /** O que o pedido vira (o lugar no objeto), ou o que está errado nele. Sem `marks`, o lugar de agora com os ajustes novos. */
-export function planGlueOp(p: Project, o: GlueOp): GluePlan | { glue: ClipGlue } | { error: string } {
+export function planGlueOp(p: Project, o: GlueOp): GluePlan | { glue: ClipGlue; placed?: true } | { error: string } {
   const c = findClip(p, o.clipId) as Layer3DClip;
+  const ready = !o.marks && (o.solveId !== undefined || o.box) ? glueSolve(p, c, o.solveId) : undefined;
+  if (ready?.corners) {
+    const start = ready.t[0];
+    const video = [findClip(p, c.glue?.videoId ?? ''), ...p.clips].find((v): v is VideoClip => v?.kind === 'video' && v.mediaId === ready.mediaId && !in3D(v) && isOn(toTimeline(v, start), v));
+    if (!video) return { error: 'O vídeo destes cantos não está na linha do tempo (ou está com o 3D ligado).' };
+    const inside = o.inside === undefined ? c.glue?.inside : o.inside === null ? undefined : insideOf(o.inside);
+    return { glue: planCorners(ready, video, o.box ?? layerBox(p, c), { turn: o.turn, size: o.size, inside }), placed: true };
+  }
+  if (o.box) return { error: 'box só vale com os cantos prontos (load_corners).' };
   if (!o.marks) {
     const cur = c.glue;
     if (!cur) return { error: 'Mande solveId e marks (onde a camada fica no objeto).' };
@@ -68,6 +110,8 @@ export function planGlueOp(p: Project, o: GlueOp): GluePlan | { glue: ClipGlue }
   return planGlue(p, { solve, video, marks: o.marks, turn: o.turn ?? cur?.turn, size: o.size ?? cur?.size, inside: o.inside === undefined ? cur?.inside : o.inside });
 }
 
+const isOn = (t: number, v: VideoClip) => t >= v.start - 1e-3 && t <= v.start + v.duration + 1e-3;
+
 function glueSource(p: Project, solve: SolveData, marks: GlueMark[]): VideoClip | undefined {
   const t = marks[0]?.time;
   return p.clips.find((c): c is VideoClip => c.kind === 'video' && c.mediaId === solve.mediaId && !in3D(c) && t >= c.start - 1e-3 && t <= c.start + c.duration + 1e-3);
@@ -83,6 +127,12 @@ export function glueOps(p: Project, o: GlueOp): Op[] {
   const plan = planGlueOp(p, o);
   if ('error' in plan) return [];
   const only = (['x', 'y', 'scale'] as const).filter((k) => o[k] !== undefined).map((k) => set(k, o[k]!));
+  const free: Op[] = [
+    ...(in3D(c) ? [] : [{ op: 'updateClip', clipId: c.id, set: { threeD: true } } as Op]),
+    ...(c.parentId ? [{ op: 'updateClip', clipId: c.id, set: { parentId: null } } as Op] : []),
+  ];
+  // Os cantos prontos já dizem o lugar e o tamanho: a camada cai neles, sem ajuste nenhum (a não ser o pedido).
+  if ('placed' in plan) return [...free, ...place({ x: o.x ?? 0, y: o.y ?? 0, z: 0, rotX: 0, rotY: 0, rotZ: 0, scale: o.scale ?? 1 }), { op: 'setGlue', clipId: c.id, glue: plan.glue }];
   if (!('origin' in plan)) return [{ op: 'setGlue', clipId: c.id, glue: plan.glue }, ...only];
   const mark = o.marks![0];
   const n = mark.points.length;
@@ -99,8 +149,7 @@ export function glueOps(p: Project, o: GlueOp): Op[] {
     turn = now.rotZ;
   } else auto = [0, n === 2 ? -layerFoot(p, c, t) * scale : 0];
   return [
-    ...(in3D(c) ? [] : [{ op: 'updateClip', clipId: c.id, set: { threeD: true } } as Op]),
-    ...(c.parentId ? [{ op: 'updateClip', clipId: c.id, set: { parentId: null } } as Op] : []),
+    ...free,
     ...place({ x: r2(o.x ?? auto[0]), y: r2(o.y ?? auto[1]), z: 0, rotX: 0, rotY: 0, rotZ: r2(turn), scale: Math.round(scale * 1e4) / 1e4 }),
     { op: 'setGlue', clipId: c.id, glue: plan.glue },
   ];
