@@ -9,6 +9,7 @@
 // - A legenda acompanha a altura. Levar textos para a área livre do celular é com a tela (src/renderer/formatChange.ts),
 //   que mede o texto de verdade.
 
+import { normalizeLayerBlur, normalizeSceneLight } from './sceneLight';
 import { type AnimProp, type CaptionClip, type Clip, type ImageClip, type ImageFit, type MediaItem, type Project, type ShapeClip, type TitleClip, type VideoClip, STROKE_MAX, SHAPE_SIZE_MAX, PATTERN_SIZE_MAX, PATTERN_MOVE_MAX } from './model';
 import { propDef } from './properties';
 
@@ -201,6 +202,9 @@ export function reframeProject(p: Project, width: number, height: number, fit: R
   const u = Math.min(width, height) / Math.min(W, H);
   const media = new Map(p.media.map((m) => [m.id, m]));
   for (const c of p.clips) {
+    // O desfoque da camada e o da luz da cena são em px: crescem com o resto.
+    if ('blur' in c && c.blur) c.blur = normalizeLayerBlur(c.blur * u);
+    if ('sceneLight' in c && c.sceneLight) c.sceneLight = normalizeSceneLight({ radius: c.sceneLight.radius * u }, c.sceneLight)!;
     // Quem segue outra camada anda e cresce com ela: a posição dele é a partir dela.
     if ((c as { parentId?: string }).parentId) continue;
     if (c.kind === 'video' || c.kind === 'image') {

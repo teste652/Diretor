@@ -3,6 +3,7 @@
 // de aplicar qualquer uma delas.
 
 import { type ClipGlue, type GlueMark, normalizeGlue } from './glue';
+import { canHaveLayerBlur, canHaveSceneLight, LAYER_BLUR_MAX, normalizeLayerBlur, normalizeSceneLight, type SceneLight, sceneLightErrors } from './sceneLight';
 import { glueOps, planGlueOp } from './glueOps';
 import {
   type CaptionClip,
@@ -256,6 +257,10 @@ export type ClipChanges = {
   behind?: boolean;
   /** Vídeo, título, imagem e forma: o modo de mistura (BLEND_MODES; "normal" ou null volta ao normal). */
   blend?: BlendMode | null;
+  /** Título e imagem: desfoque da camada em px do projeto (0 ou null tira). */
+  blur?: number | null;
+  /** Título, imagem e forma: luz da cena (os números mudados entram por cima dos de agora; null tira). */
+  sceneLight?: Partial<SceneLight> | null;
   /**
    * Vídeo e imagem: Selecionar por cor (src/core/colorKey.ts: colors, tolerance, hue/sat/val, limpeza; invert tira as
    * cores). Os campos mudados entram por cima dos de agora; null tira.
@@ -529,6 +534,9 @@ export type NewClipSpec = {
   behind?: boolean;
   /** Modo de mistura (vídeo, título, imagem, forma): BLEND_MODES. */
   blend?: BlendMode;
+  /** Título e imagem: desfoque (px). Título, imagem e forma: luz da cena. */
+  blur?: number;
+  sceneLight?: Partial<SceneLight>;
   /** Vídeo e imagem: Selecionar por cor. */
   colorKey?: Record<string, unknown>;
   /** Título e legenda: efeitos de texto (src/core/textFx.ts). */
@@ -902,10 +910,10 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow', 'neon'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'colorKey'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx', 'blend', 'colorKey'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'colorKey'];
+const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
@@ -1254,6 +1262,18 @@ function validateBlend(kind: ClipKind, v: unknown, push: (code: OpError['code'],
   if (!isLayer3DKind(kind)) push('invalid_param', 'blend (modo de mistura) vale para vídeo, título, imagem e forma.');
 }
 
+/** Desfoque da camada e luz da cena. */
+function validateSoft(kind: ClipKind, ch: { blur?: unknown; sceneLight?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+  if (ch.blur !== undefined && ch.blur !== null) {
+    if (!canHaveLayerBlur(kind)) push('invalid_param', 'blur (desfoque da camada) vale para título e imagem; na forma, use shape.blur.');
+    else if (!isNum(ch.blur) || ch.blur < 0 || ch.blur > LAYER_BLUR_MAX) push('out_of_range', `blur (desfoque) vai de 0 a ${LAYER_BLUR_MAX} px.`);
+  }
+  if (ch.sceneLight !== undefined && ch.sceneLight !== null) {
+    if (!canHaveSceneLight(kind)) push('invalid_param', 'sceneLight (luz da cena) vale para título, imagem e forma.');
+    else for (const e of sceneLightErrors(ch.sceneLight)) push('invalid_param', e);
+  }
+}
+
 /** Selecionar por cor: só vídeo e imagem (`hasKey`: o clipe já tem uma, a mudança pode vir só com a tolerância). */
 function validateColorKey(kind: ClipKind, v: unknown, push: (code: OpError['code'], m: string) => void, hasKey = false): void {
   if (v === undefined || v === null) return;
@@ -1557,6 +1577,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateMatte(p, { kind: c.kind, ...(isStr(c.id) ? { id: c.id } : {}) }, c.matte, push);
       validateBehind(c.kind, c.behind, push);
       validateBlend(c.kind, c.blend, push);
+      validateSoft(c.kind, c, push);
       validateColorKey(c.kind, c.colorKey, push);
       validateTextFx(c.kind, c.textFx, push);
       if (c.shape !== undefined && c.kind !== 'shape') push('invalid_param', 'shape vale só para kind "shape".');
@@ -1629,6 +1650,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateMatte(p, c, ch.matte, push);
       validateBehind(c.kind, ch.behind, push);
       validateBlend(c.kind, ch.blend, push);
+      validateSoft(c.kind, ch, push);
       validateColorKey(c.kind, ch.colorKey, push, 'colorKey' in c && !!c.colorKey);
       validateTextFx(c.kind, ch.textFx, push, (c as { textFx?: TextFx }).textFx);
       if (ch.shape !== undefined) {
@@ -3404,6 +3426,17 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
     if (s.blend && s.blend !== 'normal') l.blend = s.blend;
     else delete l.blend;
   }
+  if (s.blur !== undefined && canHaveLayerBlur(c.kind)) {
+    const l = c as Layer3DClip;
+    if (normalizeLayerBlur(s.blur)) l.blur = normalizeLayerBlur(s.blur);
+    else delete l.blur;
+  }
+  if (s.sceneLight !== undefined && canHaveSceneLight(c.kind)) {
+    const l = c as Layer3DClip;
+    const light = normalizeSceneLight(s.sceneLight, l.sceneLight);
+    if (light) l.sceneLight = light;
+    else delete l.sceneLight;
+  }
   if (s.mask !== undefined && isMaskKind(c.kind)) {
     const l = c as Layer3DClip;
     const merged = s.mask === null ? null : normalizeMask({ ...(l.mask ?? { shape: 'rect' }), ...s.mask });
@@ -3471,6 +3504,8 @@ function applyPrimitive(p: Project, o: Op): void {
         ...(s.mask && isMaskKind(s.kind) && normalizeMask(s.mask) ? { mask: normalizeMask(s.mask) as ClipMask } : {}),
         ...(s.matte && isMaskKind(s.kind) && normalizeMatte(s.matte) ? { matte: normalizeMatte(s.matte) as ClipMatte } : {}),
         ...(s.blend && s.blend !== 'normal' && isLayer3DKind(s.kind) ? { blend: s.blend } : {}),
+        ...(canHaveLayerBlur(s.kind) && normalizeLayerBlur(s.blur) ? { blur: normalizeLayerBlur(s.blur) } : {}),
+        ...(s.sceneLight && canHaveSceneLight(s.kind) ? { sceneLight: normalizeSceneLight(s.sceneLight)! } : {}),
         ...(s.colorKey && canHaveColorKey(s.kind) && normalizeClipColorKey(s.colorKey) ? { colorKey: normalizeClipColorKey(s.colorKey)! } : {}),
       };
       const dur = () => round(s.duration ?? defaultLayerDuration(p, s.kind, base.start));
@@ -4248,6 +4283,8 @@ export function describeOp(o: Op): string {
       if (o.set.textFx !== undefined) return o.set.textFx === null ? 'Tirar os efeitos de texto' : 'Efeito de texto';
       if (o.set.colorKey !== undefined && Object.keys(o.set).length === 1) return o.set.colorKey === null ? 'Tirar Selecionar por cor' : 'Selecionar por cor';
       if (o.set.blend !== undefined && Object.keys(o.set).length === 1) return `Mistura: ${BLEND_MODES.find((b) => b.id === (o.set.blend ?? 'normal'))?.label ?? 'Normal'}`;
+      if (o.set.sceneLight !== undefined && Object.keys(o.set).length === 1) return o.set.sceneLight === null ? 'Tirar a luz da cena' : 'Luz da cena';
+      if (o.set.blur !== undefined && Object.keys(o.set).length === 1) return o.set.blur ? 'Desfoque' : 'Tirar o desfoque';
       if (o.set.behind !== undefined && Object.keys(o.set).length === 1) return o.set.behind ? 'Mandar para trás do vídeo' : 'Trazer para a frente do vídeo';
       if (o.set.shape !== undefined) return 'Editar forma';
       if (o.set.effect !== undefined) return o.set.effect.preset ? `Trocar efeito: ${effectName(o.set.effect.preset)}` : o.set.effect.camera !== undefined ? 'Letreiros da câmera' : 'Editar efeito';

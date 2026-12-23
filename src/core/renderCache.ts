@@ -208,6 +208,9 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
     // Máscara: a camada passa por um quadro à parte (e a imagem da máscara é refeita a cada quadro quando anda).
     if ('mask' in c && c.mask) cost += 0.1 + (Object.entries(c.props).some(([k, v]) => k.startsWith('mask') && v.keyframes.length) ? 0.1 : 0);
     // Recorte por outra camada: a outra é desenhada num quadro à parte (no recorte por luz, lida pixel a pixel).
+    // Luz da cena: o fundo desfocado e os pixels da camada, sem a placa de vídeo. O desfoque só passa por um quadro à parte.
+    if ('sceneLight' in c && c.sceneLight) cost += 0.5;
+    if ('blur' in c && c.blur) cost += 0.2;
     if ('matte' in c && c.matte) cost += c.matte.mode === 'luma' ? 0.3 : 0.15;
     // Espaço 3D: a cena é desenhada pela placa de vídeo à parte e volta como imagem; volume (texto, forma e imagem 3D) pesa mais.
     if (is3D(c)) {
@@ -359,6 +362,9 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       ...('behind' in c && c.behind ? { bh: 1 } : {}),
       // Modo de mistura (Clarear, Somar...) e Selecionar por cor.
       ...('blend' in c && c.blend ? { bl: c.blend } : {}),
+      // Desfoque da camada e luz da cena (o que está atrás já entra como camada).
+      ...('blur' in c && c.blur ? { bu: c.blur } : {}),
+      ...('sceneLight' in c && c.sceneLight ? { sl: c.sceneLight } : {}),
       ...('colorKey' in c && c.colorKey ? { ck: c.colorKey } : {}),
       // Efeitos de texto (entrada, o tempo todo, saída e estilo).
       ...('textFx' in c && c.textFx ? { fx: c.textFx } : {}),

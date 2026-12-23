@@ -24,7 +24,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 75 # Máquina lenta do GitHub já levou mais de 45 (o roteiro inteiro roda duas vezes).
     env:
       VERSAO: 0.1.${{ github.run_number }}
       # Nos testes, o Diretor não procura versão nova (o teste da atualização liga de novo).

@@ -206,6 +206,8 @@ const touches = (a: LayerCover['box'], b: LayerCover['box']) => a.x0 < b.x1 && b
 /** A camada como tampa a tela no instante `t` (títulos e legendas não servem de fundo nem cobrem: null). */
 export function layerCover(p: Project, c: VisualClip, t: number, opts: CoverageOptions = {}, cam?: () => Camera3D): LayerCover | null {
   if (c.kind !== 'video' && c.kind !== 'image' && c.kind !== 'shape') return null;
+  // Com a luz da cena, o vídeo de trás aparece nela.
+  if (c.kind !== 'video' && c.sceneLight) return null;
   const { width: W, height: H } = p.settings;
   let pw: number;
   let ph: number;

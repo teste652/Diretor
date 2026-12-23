@@ -34,6 +34,7 @@ import { growShifts } from './cutout';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
+import { applySceneLight, type SceneLight } from './sceneLight';
 import { needsBackdrop, type TextFxFrame, textFxFrame } from './textFx';
 import { drawTextFx } from './textFxRender';
 import { drawNeon, type NeonPass, neonReach } from './neon';
@@ -253,10 +254,12 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
   for (const l of items) {
     if (l.kind === 'effect') {
       if (effectAt(p, l.clip, t)?.shine) return true;
+    } else if (l.kind === 'scene') {
+      if (l.soft) return true;
     } else if (l.kind === 'clip') {
       if (clipFxAt(p, l.clip, t)?.shine) return true;
       // Modo de mistura e Selecionar por cor: desenhados aqui como na exportação.
-      if (blendOp(l.clip)) return true;
+      if (blendOp(l.clip) || softClip(l.clip)) return true;
       if ('colorKey' in l.clip && l.clip.colorKey) return true;
     }
   }
@@ -264,7 +267,10 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
 }
 
 /** O que se desenha, do fundo para a frente: as camadas planas, as transições e cada grupo seguido de camadas 3D. */
-export type DrawItem = Layer | { kind: 'scene'; clips: Layer3DClip[] };
+export type DrawItem = Layer | { kind: 'scene'; clips: Layer3DClip[]; /** Uma camada só, com luz da cena ou desfoque. */ soft?: boolean };
+
+/** A camada tem luz da cena ou desfoque: desenhada à parte, inteira, e só então posta no quadro. */
+const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight);
 
 /**
  * As camadas do instante `t` com as 3D seguidas (na ordem de desenho) juntas numa cena só: dentro dela, quem está
@@ -278,7 +284,8 @@ export function drawItemsAt(p: Project, t: number): DrawItem[] {
     if (l.kind === 'clip' && mattes.has(l.clip.id)) continue;
     if (l.kind === 'clip' && is3D(l.clip)) {
       const last = out.at(-1);
-      if (last?.kind === 'scene') last.clips.push(l.clip);
+      if (softClip(l.clip)) out.push({ kind: 'scene', clips: [l.clip], soft: true });
+      else if (last?.kind === 'scene' && !last.soft) last.clips.push(l.clip);
       else out.push({ kind: 'scene', clips: [l.clip] });
     } else out.push(l);
   }
@@ -475,32 +482,101 @@ export function blendOp(c: Clip): GlobalCompositeOperation | null {
   return b ? (BLEND_MODES.find((m) => m.id === b)?.op ?? null) : null;
 }
 
+/**
+ * A camada inteira (com máscara, efeito, sombra e contorno, desenhada por `draw`) num canvas à parte, que entra no quadro
+ * de uma vez: com o modo de mistura (cada pedaço misturado sozinho, o contorno e a letra se misturariam entre si), o
+ * desfoque e a luz da cena.
+ */
+function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, k: number, op: GlobalCompositeOperation, draw: (lc: Ctx2D) => void): void {
+  const { width: W, height: H } = p.settings;
+  const cw = Math.max(1, Math.round(W * k));
+  const ch = Math.max(1, Math.round(H * k));
+  const clean = (tag: string) => {
+    const cv = scratch(cw, ch, tag);
+    const g = cv.getContext('2d')!;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.filter = 'none';
+    g.clearRect(0, 0, cw, ch);
+    return { cv, g };
+  };
+  let layer = clean('blend');
+  layer.g.setTransform(k, 0, 0, k, 0, 0);
+  draw(layer.g);
+  layer.g.setTransform(1, 0, 0, 1, 0, 0);
+  const blur = 'blur' in c ? (c.blur ?? 0) * k : 0;
+  if (blur > 0.05) {
+    const soft = clean('soft');
+    soft.g.filter = `blur(${blur.toFixed(3)}px)`;
+    soft.g.drawImage(layer.cv, 0, 0);
+    soft.g.filter = 'none';
+    layer = soft;
+  }
+  const light = 'sceneLight' in c ? c.sceneLight : undefined;
+  if (light) lightLayer(ctx, layer.cv, layer.g, light, k);
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.filter = 'none';
+  ctx.globalCompositeOperation = op;
+  ctx.drawImage(layer.cv, 0, 0, W, H);
+  ctx.restore();
+}
+
+/** Onde a camada tem algum pixel (px do canvas), com folga: lido numa cópia 8 vezes menor. null: vazia. */
+function inkBox(cv: OffscreenCanvas): { x: number; y: number; w: number; h: number } | null {
+  const w = Math.ceil(cv.width / 8);
+  const h = Math.ceil(cv.height / 8);
+  const s = scratch(w, h, 'ink');
+  const g = s.getContext('2d', { willReadFrequently: true })!;
+  g.clearRect(0, 0, w, h);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(cv, 0, 0, cv.width / 8, cv.height / 8);
+  const d = g.getImageData(0, 0, w, h).data;
+  let [x0, y0, x1, y1] = [w, h, -1, -1];
+  for (let j = 0, i = 3; j < h; j++)
+    for (let q = 0; q < w; q++, i += 4)
+      if (d[i]) {
+        if (q < x0) x0 = q;
+        if (q > x1) x1 = q;
+        if (j < y0) y0 = j;
+        y1 = j;
+      }
+  if (x1 < 0) return null;
+  const x = Math.max(0, (x0 - 2) * 8);
+  const y = Math.max(0, (y0 - 2) * 8);
+  return { x, y, w: Math.min(cv.width, (x1 + 3) * 8) - x, h: Math.min(cv.height, (y1 + 3) * 8) - y };
+}
+
+/** A luz da cena na camada `cv` (do tamanho do quadro), com o que já está desenhado em `ctx`. */
+function lightLayer(ctx: Ctx2D, cv: OffscreenCanvas, g: OffscreenCanvasRenderingContext2D, light: SceneLight, k: number): void {
+  const b = inkBox(cv);
+  if (!b) return;
+  // O quadro no canvas pode ter faixas pretas em volta.
+  const m = ctx.getTransform();
+  const sigma = light.radius * k;
+  const pad = Math.ceil(sigma * 3) + 1;
+  const back = scratch(cv.width, cv.height, 'light');
+  const bg = back.getContext('2d')!;
+  bg.setTransform(1, 0, 0, 1, 0, 0);
+  bg.clearRect(0, 0, back.width, back.height);
+  bg.filter = sigma > 0.05 ? `blur(${sigma.toFixed(3)}px)` : 'none';
+  const x = Math.max(0, b.x - pad);
+  const y = Math.max(0, b.y - pad);
+  const w = Math.min(cv.width, b.x + b.w + pad) - x;
+  const h = Math.min(cv.height, b.y + b.h + pad) - y;
+  bg.drawImage(ctx.canvas, x + m.e, y + m.f, w, h, x, y, w, h);
+  bg.filter = 'none';
+  const img = g.getImageData(b.x, b.y, b.w, b.h);
+  // Na beirada do quadro o desfoque mistura com o vazio de fora: a leitura já devolve a cor sem a transparência.
+  applySceneLight(img.data, bg.getImageData(b.x, b.y, b.w, b.h).data, light);
+  g.putImageData(img, b.x, b.y);
+}
+
 /** Uma camada plana (vídeo, título, legenda, imagem ou forma) no contexto já na escala do projeto. */
 export function drawFlat(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number): void {
   const op = blendOp(c);
-  if (op && hasOffscreen()) {
-    // Modo de mistura: a camada inteira (com máscara, efeito, sombra e contorno) num canvas à parte, que entra no quadro
-    // misturada de uma vez (cada pedaço misturado sozinho, o contorno e a letra se misturariam entre si).
-    const { width: W, height: H } = p.settings;
-    const cw = Math.max(1, Math.round(W * k));
-    const ch = Math.max(1, Math.round(H * k));
-    const layer = scratch(cw, ch, 'blend');
-    const lc = layer.getContext('2d')!;
-    lc.setTransform(1, 0, 0, 1, 0, 0);
-    lc.globalCompositeOperation = 'source-over';
-    lc.globalAlpha = 1;
-    lc.filter = 'none';
-    lc.clearRect(0, 0, cw, ch);
-    lc.setTransform(k, 0, 0, k, 0, 0);
-    drawFlatPlain(lc, p, c, t, opts, k);
-    ctx.save();
-    ctx.globalAlpha = 1;
-    ctx.filter = 'none';
-    ctx.globalCompositeOperation = op;
-    ctx.drawImage(layer, 0, 0, W, H);
-    ctx.restore();
-    return;
-  }
+  if ((op || softClip(c)) && hasOffscreen()) return drawApart(ctx, p, c, k, op ?? 'source-over', (lc) => drawFlatPlain(lc, p, c, t, opts, k));
   if ((c.kind === 'title' || c.kind === 'caption') && c.style.neon && !opts.neonPass && hasOffscreen()) {
     // Neon: primeiro a luz (somada ao que já está no quadro), depois o tubo por cima.
     const matte = matteAt(p, c, t) ? matteImage(p, c, t, opts, k) : null;
@@ -723,7 +799,7 @@ function scratch(w: number, h: number, tag = ''): OffscreenCanvas {
   const key = `${tag}${w}x${h}`;
   let cv = scratchPool.get(key);
   if (!cv) {
-    if (scratchPool.size > 8) scratchPool.clear();
+    if (scratchPool.size > 12) scratchPool.clear();
     cv = new OffscreenCanvas(w, h);
     scratchPool.set(key, cv);
   }
@@ -1260,8 +1336,10 @@ function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
+  const soft = clips.length === 1 && softClip(clips[0]) && !!opts.scene3d && hasOffscreen();
   const img = opts.scene3d?.(sceneWithMattes(p, t, clips, opts, k), cw, ch, sceneSource(p, t, opts, k), k) ?? null;
-  if (img) ctx.drawImage(img, 0, 0, W, H);
+  if (img && soft) drawApart(ctx, p, clips[0], k, 'source-over', (lc) => lc.drawImage(img, 0, 0, W, H));
+  else if (img) ctx.drawImage(img, 0, 0, W, H);
   else for (const c of clips) drawFlat(ctx, p, c, t, opts, k);
 }
 

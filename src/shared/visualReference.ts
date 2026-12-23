@@ -102,7 +102,7 @@ const visualOperations = new Set([
   'setColor', 'setMask', 'setMaskShape', 'addMaskPoint', 'removeMaskPoint', 'setEdgeEdit', 'removeEdgeEdit', 'densifyMask', 'followEdge', 'setMatte', 'setTransition', 'styleCaptions', 'captionToTitles', 'textEffect',
 ]);
 const visualClipChanges = new Set([
-  'anchor', 'behind', 'counter', 'effect', 'emoji', 'emphasis', 'mask', 'matte', 'parentId', 'preset', 'shape', 'solid', 'style', 'text', 'textFx', 'threeD', 'videoFx', 'blend', 'colorKey',
+  'anchor', 'behind', 'counter', 'effect', 'emoji', 'emphasis', 'mask', 'matte', 'parentId', 'preset', 'shape', 'solid', 'style', 'text', 'textFx', 'threeD', 'videoFx', 'blend', 'blur', 'sceneLight', 'colorKey',
 ]);
 
 /** Distingue criação e composição visual de operações como corte, áudio ou exclusão. */
