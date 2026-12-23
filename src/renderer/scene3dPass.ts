@@ -7,7 +7,8 @@
 // - vídeo e imagem: um plano com o quadro (já com a cor do clipe) como textura;
 // - imagem com volume: o mesmo plano na frente, a imagem espelhada atrás e, entre
 //   os dois, a lateral no contorno da parte visível (src/core/alphaOutline.ts),
-//   com a cor da beirada (ou a escolhida) e luz: um logo vira uma peça recortada;
+//   com a cor da beirada (ou a escolhida) e luz: um logo vira uma peça recortada. O título com volume que mantém o
+//   próprio desenho (degradê, contornos) é feito do mesmo jeito;
 // - título plano: o mesmo desenho do canvas comum (drawText) como textura;
 // - texto 3D e forma 3D: o contorno com volume (ExtrudeGeometry), com material
 //   fosco, brilho ou metal e uma luz de estúdio (RoomEnvironment);
@@ -232,7 +233,7 @@ interface Entry {
    */
   spare?: { tex: THREE.Texture; w: number; h: number; stamp: number | null | undefined };
   /** O contorno lido da imagem recortada pela máscara, com o carimbo dela (igual, não lê de novo). */
-  outlineOf?: { image: object; stamp: number; outline: Outline | null };
+  outlineOf?: { image: object; stamp: number | string; outline: Outline | null };
   sprite: OffscreenCanvas | null;
   used: number;
   /** O desenho (render) em que a camada apareceu pela última vez. */
@@ -254,12 +255,16 @@ const KEEP_RENDERS = 16;
 /** Lado maior da imagem lida para achar o contorno: a do arquivo (uma vez só) e a recortada pela máscara (a cada mudança). */
 const OUTLINE_SIZE = 768;
 const OUTLINE_SIZE_MASKED = 256;
+/** O texto com volume e o próprio desenho: um pouco maior, que as letras têm quinas. */
+const OUTLINE_SIZE_TEXT = 1024;
+/** No texto, só a letra já opaca tem lateral: na que ainda está aparecendo, ela se veria por dentro, através da frente. */
+const SOLID_ALPHA = 245;
 /** Contornos já lidos, por arquivo de imagem. */
 const outlines = new Map<string, Outline>();
 let outlineSeq = 0;
 
 /** Lê o alfa e as cores da imagem num tamanho pequeno e acha o contorno (null: não deu para ler). */
-function readOutline(image: TexImageSource | OffscreenCanvas, w: number, h: number, maxSide: number, reuse?: Outline | null): Outline | null {
+function readOutline(image: TexImageSource | OffscreenCanvas, w: number, h: number, maxSide: number, reuse?: Outline | null, threshold?: number): Outline | null {
   const k = Math.min(1, maxSide / Math.max(w, h));
   const tw = Math.max(1, Math.round(w * k));
   const th = Math.max(1, Math.round(h * k));
@@ -275,7 +280,7 @@ function readOutline(image: TexImageSource | OffscreenCanvas, w: number, h: numb
       hash = Math.imul(hash ^ alpha[i], 16777619);
     }
     if (reuse && reuse.hash === hash && reuse.side.width === tw && reuse.side.height === th) return reuse;
-    const loops = traceAlpha(alpha, tw, th);
+    const loops = traceAlpha(alpha, tw, th, threshold ? { threshold } : {});
     bleedColors(data.data, tw, th);
     g.putImageData(data, 0, 0);
     return { id: ++outlineSeq, loops, side: cv, hash };
@@ -405,7 +410,7 @@ class Scene3DPass {
   }
 
   /** O contorno da imagem: o do arquivo é lido uma vez; o recortado pela máscara, de novo só quando o recorte muda. */
-  private outlineFor(e: Entry, image: TexImageSource | OffscreenCanvas): Outline | null {
+  private outlineFor(e: Entry, image: TexImageSource | OffscreenCanvas, text?: string): Outline | null {
     const { w, h } = sourceSize(image);
     if (!w || !h) return null;
     if (typeof HTMLImageElement !== 'undefined' && image instanceof HTMLImageElement) {
@@ -421,17 +426,17 @@ class Scene3DPass {
       return o;
     }
     // Recortada pela máscara: lida de novo só quando o recorte muda (o mesmo canvas com o mesmo carimbo é o mesmo desenho).
-    const stamp = contentStamp(image);
+    const stamp = text ?? contentStamp(image);
     const was = e.outlineOf;
     if (stamp !== null && was && was.image === image && was.stamp === stamp) return was.outline;
-    const o = readOutline(image, w, h, OUTLINE_SIZE_MASKED, e.body?.outline);
+    const o = readOutline(image, w, h, text ? OUTLINE_SIZE_TEXT : OUTLINE_SIZE_MASKED, e.body?.outline, text ? SOLID_ALPHA : undefined);
     e.outlineOf = stamp === null ? undefined : { image, stamp, outline: o };
     return o;
   }
 
-  /** O volume de uma imagem 3D de `fit.w`×`fit.h` px (null: a imagem não tem parte visível). */
-  private imageBody(e: Entry, image: TexImageSource | OffscreenCanvas, fit: { w: number; h: number }, solid: Solid3D): Body | null {
-    const outline = this.outlineFor(e, image);
+  /** O volume de uma imagem 3D de `fit.w`×`fit.h` px (null: a imagem não tem parte visível). `text`: a chave do desenho de um texto. */
+  private imageBody(e: Entry, image: TexImageSource | OffscreenCanvas, fit: { w: number; h: number }, solid: Solid3D, text?: string): Body | null {
+    const outline = this.outlineFor(e, image, text);
     if (!outline || !outline.loops.length) return null;
     const key = JSON.stringify([outline.id, fit.w, fit.h, solid.depth, solid.material, solid.side ?? '']);
     let b = e.body;
@@ -715,6 +720,21 @@ class Scene3DPass {
     }
     // Título: com volume, as letras da fonte embutida; plano, a imagem do mesmo desenho da tela Editar.
     const solid = c.solid && c.solid.depth > 0 ? c.solid : null;
+    const q = () => sceneSpriteScale(Math.max(0.05, layerMag(world, scene) * k), k);
+    if (solid?.drawn) {
+      // Com volume e o próprio desenho: a imagem do texto na frente e a lateral no contorno dela. Sem a sombra, que
+      // entraria no contorno.
+      const front = this.titleSprite(e, { ...c, style: { ...c.style, shadow: false } }, scene, q(), k);
+      this.setBody(e, front && e.sprite ? this.imageBody(e, e.sprite, { w: front.scale.x, h: front.scale.y }, solid, e.key) : null);
+      const mat = front?.material as THREE.MeshBasicMaterial | undefined;
+      const face = e.body ? THREE.FrontSide : THREE.DoubleSide;
+      if (mat && mat.side !== face) {
+        mat.side = face;
+        mat.needsUpdate = true;
+      }
+      return front;
+    }
+    this.setBody(e, null);
     if (solid) {
       const L = layoutText(this.measure, sceneProject(scene), c, scene.time);
       const key = JSON.stringify(['x', L.lines, c.style.fontSize, c.style.align, c.style.color, c.style.fontFamily, c.style.fontWeight, solid, fontsVersion()]);
@@ -723,7 +743,14 @@ class Scene3DPass {
       if (ts) return this.extrude(e, key, ts.shapes, solid, c.style.color, c.style.fontSize * 0.05);
     }
     // Escala da imagem do texto: o tamanho em que ele aparece na tela (com a distância da câmera), sem borrar.
-    return this.titleSprite(e, c, scene, sceneSpriteScale(Math.max(0.05, layerMag(world, scene) * k), k), k);
+    const flat = this.titleSprite(e, c, scene, q(), k);
+    // O material pode ser o do texto com volume, que só tem a frente.
+    const mat = flat?.material as THREE.MeshBasicMaterial | undefined;
+    if (mat && mat.side !== THREE.DoubleSide) {
+      mat.side = THREE.DoubleSide;
+      mat.needsUpdate = true;
+    }
+    return flat;
   }
 
   /**
@@ -767,13 +794,13 @@ class Scene3DPass {
     const clear = !solid && (c.kind === 'title' || c.kind === 'shape');
     const inside = !view ? n.inside : undefined;
     // O arco vale em qualquer vista; a curva dos cantos prontos é da imagem, só na câmera da cena.
-    const flat = mesh.geometry === this.plane || mesh.geometry === this.strips;
     const line = !view ? n.line : undefined;
-    if (flat) mesh.geometry = n.arc || line ? this.strips : this.plane;
+    const flat = (part: THREE.Mesh) => part.geometry === this.plane || part.geometry === this.strips;
+    for (const part of meshes) if (flat(part)) part.geometry = n.arc || line ? this.strips : this.plane;
     const half = n.arc && c.kind === 'title' ? layoutText(this.measure, sceneProject(scene), { ...c, textFx: undefined }, scene.time).width / 2 : 1;
     // O raio não passa do meio do lado menor.
     const short = inside ? Math.min(...inside.corners.map((a, i) => Math.hypot(a[0] - inside.corners[(i + 1) % 4][0], a[1] - inside.corners[(i + 1) % 4][1]))) / 2 : 0;
-    for (const m of meshes.flatMap((part) => [part.material].flat())) {
+    for (const [m, part] of meshes.flatMap((part) => [part.material].flat().map((m) => [m, part] as const))) {
       const fx = fxOf(m);
       if (!fx) continue;
       fx.fxMaskOn.value = maskOn ? 1 : 0;
@@ -787,7 +814,8 @@ class Scene3DPass {
       fx.fxSize.value.set(cw, ch);
       fx.fxClear.value = clear ? 1 : 0;
       fx.fxInOn.value = inside ? 1 : 0;
-      fx.fxArc.value.set(half / (flat ? mesh.scale.x : 1), (n.arc ?? 0) / (flat ? mesh.scale.y : 1));
+      const unit = flat(part);
+      fx.fxArc.value.set(half / (unit ? part.scale.x : 1), (n.arc ?? 0) / (unit ? part.scale.y : 1));
       if (line) fx.fxLine.value.set((line[0] / scene.width) * 2 - 1, (line[1] / scene.width) * 2 - 1, (line[2] / scene.height) * 2);
       else fx.fxLine.value.set(0, 1, 0);
       if (inside) {
@@ -891,7 +919,7 @@ class Scene3DPass {
         const fx = this.setFx(e, meshes, n, scene, k, width, height, view);
         if (e.body) {
           // Virando de lado, a frente e o verso escurecem um pouco (de frente, ficam exatamente como a imagem plana).
-          const shade = 1 - FACE_SHADE * (1 - facing(n.world, cam.world));
+          const shade = n.clip.kind === 'title' ? 1 : 1 - FACE_SHADE * (1 - facing(n.world, cam.world));
           (mesh.material as THREE.MeshBasicMaterial).color.setScalar(shade);
           (e.body.back.material as THREE.MeshBasicMaterial).color.setScalar(shade);
         }

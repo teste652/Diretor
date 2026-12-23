@@ -473,8 +473,9 @@ export function planCorners(s: SolveData, video: VideoClip, box: [number, number
   return {
     solve,
     videoId: video.id,
-    // Os eixos x, y e z e a origem da camada (o meio do texto), que não é o meio da caixa das letras.
-    base: [kx, 0, 0, -w / 2 - x0 * kx, 0, ky, 0, -h / 2 - y0 * ky, 0, 0, Math.sqrt(kx * ky), 0],
+    // Os eixos x, y e z (para fora, na direção de quem olha) e a origem da camada (o meio do texto), que não é o meio da
+    // caixa das letras.
+    base: [kx, 0, 0, -w / 2 - x0 * kx, 0, ky, 0, -h / 2 - y0 * ky, 0, 0, -Math.sqrt(kx * ky), 0],
     ref: s.t0,
     turn: clamp(r.turn ?? 100, 0, 100),
     size: clamp(r.size ?? 100, 0, 100),
