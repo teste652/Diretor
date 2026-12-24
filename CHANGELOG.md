@@ -19,6 +19,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Neblina** com a cor que você escolher.
   - Movimentos prontos novos: afastar, andar de lado, subir, descer, câmera na mão e vertigem.
 - **Texto que sai de trás de uma linha**, palavra por palavra ou letra por letra (entrada e saída). No **Subir letra a letra**, agora dá para escolher o tempo entre as letras e o de cada uma, e tirar o pulinho do fim.
+- **Pinça no touchpad** na linha do tempo e na tela Áudio: com o app ocupado, uma parte do gesto se perdia e o zoom ficava pela metade.
 - **Prender no vídeo** (no lugar do Grudar na cena). Escolha um título, imagem, forma ou grupo e clique no lugar do vídeo em que ele deve ficar preso (o peito, a parede, o carro). Ele anda com o vídeo sem criar keyframes, então a posição, o tamanho e as animações dele continuam livres:
   - **Suavidade**, **Tamanho junto** e **Giro junto**, para mexer depois sem refazer nada.
   - **De** e **Até:** fica parado na tela e só depois passa a andar com o vídeo.

@@ -446,7 +446,10 @@ function VoiceLane({ project, selected }: { project: Project; selected: string[]
     const next = Math.min(64, Math.max(1, cur.zoom * factor));
     if (next === cur.zoom) return;
     const x = Math.min(el.clientWidth, Math.max(0, clientX - el.getBoundingClientRect().left));
-    zoomScroll.current = cursorAnchoredScroll(el.scrollLeft, x, cur.pps, (cur.pps * next) / cur.zoom);
+    const pps = (cur.pps * next) / cur.zoom;
+    zoomScroll.current = cursorAnchoredScroll(zoomScroll.current ?? el.scrollLeft, x, cur.pps, pps);
+    // O próximo pedaço do gesto parte deste zoom, mesmo antes de a tela pintar.
+    pinch.current = { zoom: next, pps };
     setZoom(next);
   });
   useLayoutEffect(() => {

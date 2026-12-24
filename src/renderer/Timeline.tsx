@@ -523,7 +523,10 @@ export function Timeline() {
     const next = Math.min(lim.max, Math.max(lim.min, cur * factor));
     if (next === cur) return;
     const x = Math.min(el.clientWidth, Math.max(0, clientX - el.getBoundingClientRect().left));
-    pendingScroll.current = cursorAnchoredScroll(el.scrollLeft, x, cur, next);
+    // Com a tela ocupada, o próximo pedaço do gesto chega antes de esta pintura sair: ele parte do zoom e da rolagem já
+    // pedidos (senão, um pedaço da pinça se perde).
+    pendingScroll.current = cursorAnchoredScroll(pendingScroll.current ?? el.scrollLeft, x, cur, next);
+    zoomRef.current = { ...zoomRef.current, pps: next };
     setPps(next);
   });
   useLayoutEffect(() => {
