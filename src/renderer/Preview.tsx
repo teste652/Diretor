@@ -1,3 +1,4 @@
+import { dragToOwn, groupMembers, groupOf, isGroup, settled } from '../core/attach';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fontsReady, onFontsLoaded } from './fonts';
 import { type AnimProp, type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, findClip, in3D, projectDuration } from '../core/model';
@@ -821,8 +822,10 @@ export function Preview() {
       session.setSelection({ clipIds: [] });
       return;
     }
+    hit = groupToPick(p, hit);
     session.setSelection({ clipIds: [hit.id] });
-    if (session.view.tracks.find((t) => t.id === hit.trackId)?.locked) return;
+    const track = hit.trackId;
+    if (session.view.tracks.find((t) => t.id === track)?.locked) return;
     drag.current = { clipId: hit.id, sx: x, sy: y, dx: 0, dy: 0 };
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
   };
@@ -833,7 +836,12 @@ export function Preview() {
     const { x, y } = toProject(e);
     const p = shownProject();
     const hit = hitTest(ctx, p, playback.get().time, x, y, (c) => previewPool.current!.frame(c), imageGetter(p));
-    if (!hit || (hit.kind !== 'title' && hit.kind !== 'caption')) return;
+    if (!hit) return;
+    // Numa camada de um grupo, os dois cliques entram no grupo e escolhem a camada.
+    if (hit.kind !== 'title' && hit.kind !== 'caption') {
+      if (groupOf(p, hit)) session.setSelection({ clipIds: [hit.id] });
+      return;
+    }
     if (session.view.tracks.find((t) => t.id === hit.trackId)?.locked) return;
     drag.current = null;
     playback.set({ playing: false });
@@ -857,11 +865,12 @@ export function Preview() {
     const ops: Op[] = [];
     // Presa no 3D do vídeo: a posição dela conta na superfície, que pode estar de lado.
     const glued = in3D(c) && !!(c as Layer3DClip).glue;
-    const by = glued ? glueShift(session.view, c as Layer3DClip, playback.get().time, d.dx, d.dy) : { x: d.dx, y: d.dy };
+    const by = glued ? glueShift(session.view, c as Layer3DClip, playback.get().time, d.dx, d.dy) : dragToOwn(session.view, c, playback.get().time, d.dx, d.dy);
+    const attached = !!(c as Layer3DClip).pin || !!groupOf(session.view, c);
     // A legenda fica sempre centralizada: arrastar só muda a altura dela.
     for (const [prop, delta] of [['x', c.kind === 'caption' ? 0 : by.x], ['y', by.y]] as const) {
       if (!delta) continue;
-      const q = glued ? 100 : 1;
+      const q = glued || attached ? 100 : 1;
       const v = Math.round((evalClipProp(c, prop, playback.get().time) + delta) * q) / q;
       if (c.props[prop]?.keyframes.length) ops.push({ op: 'setKeyframe', clipId: c.id, prop, t: Math.min(Math.max(t, 0), c.duration), v });
       else ops.push({ op: 'setProperty', clipId: c.id, prop, value: v });
@@ -1494,18 +1503,42 @@ function resizeCursor(corner: (typeof CORNERS)[number], turn: number): string {
 }
 
 /**
+ * Clicar numa camada de um grupo escolhe o grupo inteiro; com ele (ou uma camada dele) já escolhido, o clique pega a
+ * própria camada só se a pessoa já estava dentro dele (dois cliques entram).
+ */
+function groupToPick(p: Project, hit: Clip): Clip {
+  let top: Clip | undefined;
+  for (let g = groupOf(p, hit); g && g !== top; g = groupOf(p, g)) top = g;
+  if (!top) return hit;
+  const inside = new Set(groupMembers(p, top.id).map((c) => c.id));
+  return session.selection.clipIds.some((id) => inside.has(id)) ? hit : top;
+}
+
+/**
  * A caixa em volta da camada escolhida. Camada plana: o retângulo dela sem o giro (a tela gira a caixa) e as alças de
  * tamanho e giro (a legenda só tem as de tamanho). No 3D: a caixa em volta do que a câmera mostra, sem alças (o gizmo
  * fica na tela Motion 3D); presa no 3D do vídeo, com as de tamanho.
  */
 function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasElement, k: number, offX: number, offY: number): SelBox | null {
-  const c = findClip(p, id);
+  let c = findClip(p, id);
   if (!c || c.kind === 'audio' || c.kind === 'camera' || c.kind === 'effect' || c.kind === 'sfx' || !isActiveAt(c, time)) return null;
   const ctx = canvas.getContext('2d')!;
   const frames = (v: VideoClip) => previewPool.current?.frame(v) ?? previewPool.current?.videoSize(v) ?? null;
   const images = imageGetter(p);
+  if (isGroup(c)) {
+    // Grupo: a caixa em volta de todas as camadas dele que estão na tela.
+    const all = groupMembers(p, c.id).flatMap((m) => {
+      const b = selectionBox(p, m.id, time, canvas, k, offX, offY);
+      return b ? [boxAround(b)] : [];
+    });
+    if (!all.length) return null;
+    const x0 = Math.min(...all.map((b) => b.x0));
+    const y0 = Math.min(...all.map((b) => b.y0));
+    return { clipId: c.id, left: x0, top: y0, w: Math.max(...all.map((b) => b.x1)) - x0, h: Math.max(...all.map((b) => b.y1)) - y0, turn: 0, handles: true, canTurn: true };
+  }
+  ({ p, c } = settled(p, c, time));
   const box = (r: { x: number; y: number; w: number; h: number }, turn = 0, handles = false, canTurn = handles): SelBox => ({
-    clipId: c.id,
+    clipId: id,
     left: offX + r.x * k,
     top: offY + r.y * k,
     w: r.w * k,
@@ -1538,6 +1571,16 @@ function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasEl
   const h = (L.height + c.style.fontSize * 0.4) * L.scale;
   // A legenda muda de tamanho pelos cantos, mas não gira.
   return box({ x: L.cx - w / 2, y: L.cy - h / 2, w, h }, L.turn ?? 0, true, c.kind === 'title');
+}
+
+/** A caixa reta em volta de uma caixa girada. */
+function boxAround(b: SelBox): { x0: number; y0: number; x1: number; y1: number } {
+  const a = (b.turn * Math.PI) / 180;
+  const cx = b.left + b.w / 2;
+  const cy = b.top + b.h / 2;
+  const ex = (Math.abs(Math.cos(a)) * b.w + Math.abs(Math.sin(a)) * b.h) / 2;
+  const ey = (Math.abs(Math.sin(a)) * b.w + Math.abs(Math.cos(a)) * b.h) / 2;
+  return { x0: cx - ex, y0: cy - ey, x1: cx + ex, y1: cy + ey };
 }
 
 /** Edita o texto de um título ou legenda ali mesmo, por cima da prévia. Enter aplica, Shift+Enter quebra a linha, Esc cancela. */

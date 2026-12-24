@@ -43,18 +43,20 @@ export interface SceneSolve {
    * Depois da perspectiva, cada coluna da imagem sobe altura·4u(1−u), com as letras em pé.
    */
   line?: ([number, number, number] | null)[];
+  /** Só no "surface": o meio do pedaço no quadro marcado (larguras do vídeo) e onde a cena muda ou ele some (s, no arquivo). */
+  center?: [number, number];
+  cutBefore?: number;
+  cutAfter?: number;
+  lostBefore?: number;
+  lostAfter?: number;
 }
 
 /** O 3D com os pontos achados no objeto: só nesta sessão (servem para achar a distância de um lugar marcado). */
 export interface SolveData extends SceneSolve {
   /** [x, y, z, primeiro quadro, último quadro] de cada ponto. */
   points: number[][];
-  /** Só no "surface": a semelhança de cada quadro (0 a 1) e onde a cena muda ou o pedaço some (s, no arquivo). */
+  /** Só no "surface": a semelhança de cada quadro (0 a 1). */
   like?: number[];
-  cutBefore?: number;
-  cutAfter?: number;
-  lostBefore?: number;
-  lostAfter?: number;
 }
 
 /** Os 3D prontos nesta sessão (a interface põe aqui; a operação glue3d lê daqui). */
@@ -123,7 +125,7 @@ function solveFrame(s: SceneSolve, src: number, shown: boolean): number {
 }
 
 /** O vídeo que segura a camada no instante `t`: o marcado, ou outro pedaço do mesmo arquivo que esteja na agulha. */
-export function glueVideo(p: Project, g: ClipGlue, t: number): VideoClip | null {
+export function glueVideo(p: Project, g: { solve: SceneSolve; videoId: string }, t: number): VideoClip | null {
   const on = (c: Clip) => t >= c.start - 1e-6 && t < c.start + c.duration - 1e-6;
   const own = findClip(p, g.videoId);
   const v = own?.kind === 'video' && own.mediaId === g.solve.mediaId ? own : null;

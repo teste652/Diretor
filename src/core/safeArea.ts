@@ -4,6 +4,7 @@
 // o que está na faixa de cima ou de baixo, e puxa para a esquerda (diminuindo, se não couber) o que fica embaixo dos
 // botões. O vídeo principal, as fotos de fundo e os fundos prontos (o que atravessa o quadro) não mudam.
 
+import { settled } from './attach';
 import { CAPTION_TALL_BASE } from './captions';
 import { SAFE_MARGIN, SAFE_ZONE_ALL, type SafeZone } from './exportSettings';
 import { type Clip, type Project, type VisualClip } from './model';
@@ -34,6 +35,7 @@ const isMatteSource = (p: Project, id: string) => matteSources(p).has(id);
 
 /** A caixa (px do projeto) de uma camada no instante `t`, com o giro na tela; null: sem tamanho ou invisível. */
 function layerBox(ctx: Ctx2D, p: Project, c: VisualClip, t: number): Box | null {
+  ({ p, c } = settled(p, c, t));
   let cx: number;
   let cy: number;
   let hw: number;

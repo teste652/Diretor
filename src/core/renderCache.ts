@@ -16,6 +16,7 @@ import { shapeMoves } from './backgrounds';
 import { needsBackdrop } from './textFx';
 import { CUTOUT_VERSION } from './cutout';
 import { glueKey } from './glue';
+import { pinKey } from './attach';
 import { type EffectSpec, shineOf } from './effects';
 
 /** Brilho de metal: os pixels do quadro são lidos, a cor é escolhida e a faixa pintada na CPU (bem mais pesado). */
@@ -358,6 +359,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       ...('matte' in c && c.matte ? { mt: c.matte } : {}),
       // Presa no 3D do vídeo: o lugar dela em cada quadro.
       ...('glue' in c && c.glue ? { gl: glueKey(c.glue) } : {}),
+      ...('pin' in c && c.pin ? { pn: pinKey(c.pin) } : {}),
       // Fundo (atrás do vídeo): muda a ordem de desenho.
       ...('behind' in c && c.behind ? { bh: 1 } : {}),
       // Modo de mistura (Clarear, Somar...) e Selecionar por cor.
@@ -438,6 +440,8 @@ function parentChain(p: Project, c: Clip): unknown[] {
       'threeD' in par && par.threeD ? 1 : 0,
       r6(par.start),
       ...('glue' in par && par.glue ? [glueKey(par.glue)] : []),
+      ...('pin' in par && par.pin ? [pinKey(par.pin)] : []),
+      ...('group' in par && par.group ? [[par.group.x, par.group.y]] : []),
       Object.entries(par.props)
         .sort(([x], [y]) => (x < y ? -1 : 1))
         .map(([k, v]) => [k, r6(v.value), v.keyframes.map((kf) => [r6(kf.t), r6(kf.v), easeKey(kf)])]),

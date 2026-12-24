@@ -4,6 +4,7 @@
 // resultado vira pontos de animação comuns de posição (e de tamanho, com o zoom do próprio vídeo), no grupo Rastreio.
 
 import { useEffect, useRef, useState } from 'react';
+import { settled } from '../core/attach';
 import { type Clip, findClip, in3D, type Project, type VideoClip } from '../core/model';
 import type { Op } from '../core/operations';
 import { isActiveAt, planeRect, visibleClipsAt } from '../core/render';
@@ -34,6 +35,7 @@ function layerBox(p: Project, c: Clip, t: number): { x0: number; y0: number; x1:
   if (!isStickKind(c)) return null;
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return null;
+  ({ p, c } = settled(p, c, t));
   const r = planeRect(ctx, p, c as never, t, { getVideoFrame: () => null, getImage: imageGetter(p) });
   return r ? { x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h } : null;
 }

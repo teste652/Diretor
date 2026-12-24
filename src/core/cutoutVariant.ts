@@ -3,7 +3,8 @@
 
 import { cutoutSize, type CutoutSpan, cutoutSpans } from './cutout';
 import { videoPlace } from './glue';
-import { type Project, type VideoClip, in3D } from './model';
+import { rootProject, settleClip } from './attach';
+import { type Project, type VideoClip, findClip, in3D } from './model';
 
 /** Como a IA olha o vídeo: o pedaço do quadro (frações), o tamanho do recorte, a luz e se vai e volta no tempo. */
 export interface CutoutVariant {
@@ -66,7 +67,8 @@ function fineVariant(p: Project, clip: VideoClip, spans: readonly CutoutSpan[], 
   for (const s of spans) {
     const n = Math.min(400, Math.max(1, Math.ceil((s.to - s.from) / 0.05)));
     for (let i = 0; i <= n; i++) {
-      const q = videoPlace(p, clip, s.from + ((s.to - s.from) * i) / n);
+      const at = s.from + ((s.to - s.from) * i) / n;
+      const q = videoPlace(p, settleClip(p, clip, at), at);
       if (!q) return full;
       w = Math.max(w, q.w);
       h = Math.max(h, q.h);
@@ -102,6 +104,9 @@ const tags = new WeakMap<Project, Map<string, string>>();
 export function cutoutTag(p: Project, clip: VideoClip): string {
   const t = clip.cutoutTune;
   if (!t?.fine && !t?.light) return '';
+  // Num projeto do instante (camadas presas e grupos), vale o vídeo de verdade.
+  p = rootProject(p);
+  clip = (findClip(p, clip.id) as VideoClip | undefined) ?? clip;
   let m = tags.get(p);
   if (!m) tags.set(p, (m = new Map()));
   let tag = m.get(clip.id);

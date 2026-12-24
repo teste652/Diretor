@@ -35,6 +35,7 @@ import {
   parentLoops,
   projectDuration,
 } from '../core/model';
+import { settled } from '../core/attach';
 import { presetsFor } from '../core/operations';
 import { evalClipProp, flatTurn, handlesOf, keyframeAt, keyframeSegment, propAtPlayhead, propDef, sortedKeyframes } from '../core/properties';
 import { hitTest, imageRect, isActiveAt, layoutText, planeSize, renderFrame, sceneSource, shapeRect, type VideoFrame, videoRect, visibleClipsAt } from '../core/render';
@@ -122,6 +123,7 @@ function quadIn(p: Project, c: Layer3DClip, t: number, proj: Projector): { x: nu
   const { frames, images } = sources(p);
   const sz = planeSize(measureCtx(), p, c, t, frames, images);
   if (!sz) return null;
+  ({ p, c } = settled(p, c, t));
   const w = worldMatrix(p, c, t);
   const out = [];
   for (const [x, y] of [
@@ -140,6 +142,7 @@ function quadIn(p: Project, c: Layer3DClip, t: number, proj: Projector): { x: nu
 /** Retângulo (pixels do projeto) de uma camada plana, como a tela Editar mostra. */
 function flatRect(p: Project, c: Clip, t: number): { x: number; y: number; w: number; h: number } | null {
   const { frames, images } = sources(p);
+  ({ p, c } = settled(p, c, t));
   if (c.kind === 'video') {
     const f = frames(c);
     return f ? videoRect(p, c, f, t) : null;
@@ -786,7 +789,7 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
     } else if (kind === 'camera') {
       const r = flatRect(p, selected, t);
       // A camada plana girada (Giro da tela Editar): o contorno gira junto, em volta do meio dela.
-      const turn = (flatTurn(selected, t) * Math.PI) / 180;
+      const turn = (flatTurn(settled(p, selected, t).c, t) * Math.PI) / 180;
       const corner = (x: number, y: number) => {
         const dx = x - (r!.x + r!.w / 2);
         const dy = y - (r!.y + r!.h / 2);

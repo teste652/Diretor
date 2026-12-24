@@ -32,6 +32,7 @@ import {
 } from './mask';
 import type { TuneColor } from './cutoutTune';
 import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from './matteEdge';
+import { settle } from './attach';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
@@ -1510,8 +1511,11 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
   }
   // Com a âncora, a Posição X é a borda do texto (ele cresce para um lado só).
   const anchor = c.kind === 'title' && c.anchor ? (c.anchor === 'left' ? width / 2 : -width / 2) : 0;
-  let cx = W / 2 + evalClipProp(c, 'x', t) + anchor;
-  let cy = H / 2 + evalClipProp(c, 'y', t);
+  // Dentro de um grupo que gira ou cresce, o texto sai da borda dele já virado (src/core/attach.ts).
+  const out = anchor ? anchor * (c.props.outerSize?.value ?? 1) : 0;
+  const tilt = c.props.outerTurn?.value ?? 0;
+  let cx = W / 2 + evalClipProp(c, 'x', t) + out * Math.cos(tilt);
+  let cy = H / 2 + evalClipProp(c, 'y', t) + out * Math.sin(tilt);
   if (drag && drag.clipId === c.id) (cx += drag.dx), (cy += drag.dy);
   const turn = flatTurn(c, t);
   // Título de duas cores: as palavras escolhidas na cor de destaque.
@@ -1693,6 +1697,7 @@ export function videoRect(p: Project, c: VideoClip, f: { width: number; height: 
  * projeto vezes `opts.scale` (a prévia usa CSS para encaixar o canvas na tela).
  */
 export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptions): void {
+  p = settle(p, t, opts.shownTime, opts.dragOffset);
   const { width: W, height: H } = p.settings;
   const k = opts.scale ?? 1;
   const ox = opts.offset?.x ?? 0;
@@ -1864,7 +1869,9 @@ export function hitTestAll(
   first = false,
 ): Clip[] {
   const hits: Clip[] = [];
-  const hit = (c: Clip) => (hits.push(c), first);
+  const real = p;
+  p = settle(p, t);
+  const hit = (c: Clip) => (hits.push(real === p ? c : findClip(real, c.id)!), first);
   const clips = visibleClipsAt(p, t).reverse();
   const { width: W, height: H } = p.settings;
   let cam: ReturnType<typeof cameraAt> | undefined;

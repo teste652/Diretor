@@ -2,6 +2,7 @@
 // .diretor.json, para o histórico de desfazer e (resumido) para o Claude.
 
 import { type ClipGlue, normalizeGlue } from './glue';
+import { type ClipPin, normalizePin } from './attach';
 import { canHaveLayerBlur, canHaveSceneLight, normalizeLayerBlur, normalizeSceneLight, type SceneLight } from './sceneLight';
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
 import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx';
@@ -287,6 +288,8 @@ export interface Layer3DFields {
   matte?: ClipMatte;
   /** Presa no 3D do vídeo (src/core/glue.ts): as propriedades de lugar contam a partir do ponto preso. */
   glue?: ClipGlue;
+  /** Presa num pedaço do vídeo (src/core/attach.ts): o movimento dele soma ao da camada, sem virar keyframe. */
+  pin?: ClipPin;
 }
 
 export interface VideoClip extends MediaClipBase, Layer3DFields {
@@ -509,6 +512,11 @@ export interface ShapeClip extends ClipBase, Layer3DFields {
   behind?: boolean;
   /** Efeito de vídeo dentro da forma (só nela), num trecho dela. */
   videoFx?: ClipVideoFx;
+  /**
+   * É um grupo (src/core/attach.ts): não aparece; a posição, o tamanho, o giro e a opacidade dele valem para as camadas
+   * com `parentId` dele, em volta deste ponto (px, a partir do meio do quadro).
+   */
+  group?: { x: number; y: number };
 }
 
 /** Imagem ou forma que pode ir para trás do vídeo (fundo). */
@@ -1130,6 +1138,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   const mask = isLayer3DKind(kind) ? normalizeMask(c.mask) : null;
   const matte = isLayer3DKind(kind) ? normalizeMatte(c.matte) : null;
   const glue = isLayer3DKind(kind) && kind !== 'video' ? normalizeGlue(c.glue) : null;
+  const pin = isLayer3DKind(kind) && kind !== 'video' && !(glue && c.threeD === true) ? normalizePin(c.pin) : null;
   const ckey = canHaveColorKey(kind) && c.colorKey ? normalizeClipColorKey(c.colorKey) : null;
   const l3d = isLayer3DKind(kind)
     ? {
@@ -1142,6 +1151,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
         ...(canHaveSceneLight(kind) && normalizeSceneLight(c.sceneLight) ? { sceneLight: normalizeSceneLight(c.sceneLight)! } : {}),
         ...(ckey ? { colorKey: ckey } : {}),
         ...(glue && c.threeD === true ? { glue } : {}),
+        ...(pin ? { pin } : {}),
       }
     : {};
   if (kind === 'camera') return { ...base, kind, ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}) } satisfies CameraClip;
@@ -1167,7 +1177,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   }
   if (kind === 'shape') {
     const solid = normalizeSolid(c.solid);
-    return { ...base, kind, shape: normalizeShape(c.shape), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ShapeClip;
+    return { ...base, kind, shape: normalizeShape(c.shape), ...(c.group && typeof c.group === 'object' ? { group: { x: num(c.group.x, 0), y: num(c.group.y, 0) } } : {}), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ShapeClip;
   }
   if (kind === 'video' || kind === 'audio') {
     if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);

@@ -10,6 +10,7 @@
 //
 // A linha do tempo (a faixa listrada no clipe), o get_context e a conferência da edição (review_edit) leem daqui.
 
+import { settle } from './attach';
 import { forgottenLayers } from './forgotten';
 import { type Clip, type ImageClip, type MediaItem, type Project, type ShapeClip, type VideoClip, type VisualClip, in3D, type Layer3DClip } from './model';
 import { TRANSITION_MAX } from './transitions';
@@ -423,7 +424,7 @@ function computeReport(p: Project, opts: CoverageOptions): CoverageReport {
 
   const at = activeAt(p);
   for (const t of times) {
-    const clips = visibleClipsAt(at(t), t);
+    const clips = visibleClipsAt(settle(at(t), t), t);
     let cam: Camera3D | undefined;
     const camera = () => (cam ??= cameraAt(p, t));
     const covers: LayerCover[] = [];

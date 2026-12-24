@@ -275,7 +275,7 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
     // Música, câmera e efeitos de som não aparecem na imagem.
     if (!tr.hidden && !isOffImageTrack(tr.kind)) {
       for (const c of ordered) {
-        if (c.trackId !== tr.id || c.kind === 'audio' || c.kind === 'camera' || c.kind === 'sfx' || behind(c)) continue;
+        if (c.trackId !== tr.id || (c.kind === 'shape' && c.group) || c.kind === 'audio' || c.kind === 'camera' || c.kind === 'sfx' || behind(c)) continue;
         if (c.kind === 'effect') {
           if (isActive(c, t)) out.push({ kind: 'effect', clip: c });
           continue;

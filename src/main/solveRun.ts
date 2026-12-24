@@ -242,10 +242,13 @@ async function runSurface(ffmpeg: string, req: SolveRequest, w: number, h: numbe
   const fy = (h * req.width) / (w * req.height);
   const toPx = [w, 0, w / 2 - 0.5, 0, w * fy, h / 2 - 0.5, 0, 0, 1];
   const toUnit = inv33(toPx)!;
+  const xs = req.area.map((q) => q[0]);
+  const ys = req.area.map((q) => q[1]);
+  const middle: [number, number] = [r((Math.min(...xs) + Math.max(...xs)) / 2 - 0.5, 6), r((((Math.min(...ys) + Math.max(...ys)) / 2 - 0.5) * req.height) / req.width, 6)];
   const m = found.map((f) => {
     const q = mul33(mul33(toUnit, f.M), toPx);
     const k = q[8] || 1;
     return [q[0], q[1], 0, q[2], q[3], q[4], 0, q[5], q[6], q[7], 0, q[8]].map((v) => r(v / k, 7));
   });
-  return { kind: 'surface', t: found.map((f) => r(f.t, 9)), m, focal: PLANE_FOCAL, t0: r(start.t, 9), miss: 0, orbit: 0, points: [], like: found.map((f) => r(f.like, 3)), ...Object.fromEntries(Object.entries(out).map(([k, v]) => [k, r(v as number, 9)])) };
+  return { kind: 'surface', t: found.map((f) => r(f.t, 9)), m, focal: PLANE_FOCAL, t0: r(start.t, 9), miss: 0, orbit: 0, points: [], center: middle, like: found.map((f) => r(f.like, 3)), ...Object.fromEntries(Object.entries(out).map(([k, v]) => [k, r(v as number, 9)])) };
 }
