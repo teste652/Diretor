@@ -2,7 +2,7 @@
 // continua sendo voz (Voz recomendada, fader Voz, faz a música abaixar). E os sons sobrepostos tocam juntos.
 import { describe, expect, it } from 'vitest';
 import { mixInto, type PcmReader } from '../src/core/audio/mix';
-import { compileAudioPlan, speechOnTimeline, type SpeechMap } from '../src/core/audio/plan';
+import { compileAudioPlan, quietMusicTrack, speechOnTimeline, type SpeechMap } from '../src/core/audio/plan';
 import { type AudioClip, type Project, type VideoClip, createProject, isVoiceAudio, parseProject } from '../src/core/model';
 import { type Op, applyOps, validateOp } from '../src/core/operations';
 import { clipAtPlayhead, deleteOps, splitTargets } from '../src/renderer/timelineLogic';
@@ -219,6 +219,23 @@ describe('separar áudio', () => {
     expect(clipAtPlayhead(p, [], 6)?.id).toBe('v1');
     // Na faixa Áudio, num lugar sem áudio: nada (não apara o vídeo).
     expect(clipAtPlayhead(p, [], 12, false, 'voice')).toBeUndefined();
+  });
+});
+
+describe('música abaixada sem voz no projeto', () => {
+  it('oferece 0 dB só quando nenhuma voz soa e a faixa ainda está baixa', () => {
+    const p = project([{ op: 'addClip', clip: { kind: 'audio', id: 'm1', mediaId: 'mu', start: 0, duration: 10 } }]);
+    expect(quietMusicTrack(p)).toBe(null);
+    const mute = applyOps(p, [{ op: 'updateClip', clipId: 'v1', set: { muted: true } }]).project;
+    expect(quietMusicTrack(mute)?.gainDb).toBe(-12);
+    // A IA também mexe no fader, pela proposta.
+    const op: Op = { op: 'setAudio', set: { musicDb: 0 } };
+    expect(validateOp(mute, op)).toEqual([]);
+    expect(validateOp(mute, { op: 'setAudio', set: { musicDb: 20 } })).not.toEqual([]);
+    expect(applyOps(mute, [op]).project.tracks.find((t) => t.kind === 'audio')?.gainDb).toBe(0);
+    // O clipe já em +12 dB compensa a faixa: não oferece somar de novo.
+    expect(quietMusicTrack(applyOps(mute, [{ op: 'setProperty', clipId: 'm1', prop: 'volume', value: 12 }]).project)).toBe(null);
+    expect(quietMusicTrack(applyOps(mute, [{ op: 'updateTrack', trackId: 'trk_music', set: { gainDb: 0 } }]).project)).toBe(null);
   });
 });
 

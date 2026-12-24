@@ -5,6 +5,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 ## Ainda não publicado
 
 - **Volume Alto** (Exportar e tela Áudio), agora o padrão: −9 LUFS, o nível das músicas lançadas, 5 dB acima do Redes e 7 dB acima do Confortável. Um limitador segura os picos para não distorcer. Quem usava Confortável ou Redes passa para o Alto uma vez; dá para voltar.
+- **Música baixa sem motivo:** a faixa Música começa em −12 dB, para dar lugar à voz. Num projeto sem voz, a tela Áudio mostra isso e põe em 0 dB com um clique. A IA também pode mexer nos faders Música e Voz.
 - **Volumes altos no editor não estouram mais o som do vídeo exportado:** quando a soma dos sons passava do máximo, os picos eram achatados antes de o volume ser acertado.
 - **Exportar mais rápido em PC com placa de vídeo:** o quadro agora é montado na placa. Antes ele era montado na memória e cada efeito, 3D e transição precisava ser copiado da placa de volta, o que tomava quase um terço do tempo. O Diretor compara o primeiro quadro com o jeito antigo e, se não bater, volta sozinho para ele. O arquivo `exportacao.log` diz qual dos dois foi usado.
 - **Vídeo de 30 fps em projeto de 60:** ao exportar, o quadro que se repete não é mais buscado e desenhado de novo.

@@ -210,6 +210,10 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
     fps: p.settings.fps,
     size: [p.settings.width, p.settings.height],
     duration: r3(projectDuration(p)),
+    // Os faders do mixer (a Música começa em −12 dB): sem isso, a IA não sabe por que a música soa baixa.
+    ...(p.media.some((m) => m.hasAudio)
+      ? { mixer: { masterDb: p.audio?.masterDb ?? 0, voiceDb: p.tracks.find((t) => t.kind === 'video')?.gainDb ?? 0, musicDb: p.tracks.find((t) => t.kind === 'audio')?.gainDb ?? 0 } }
+      : {}),
     playhead: r3(s.playhead),
     selection: selected.map((c) => compactClip(c, economy, p, !!params.include?.includes('letters'))),
   };
