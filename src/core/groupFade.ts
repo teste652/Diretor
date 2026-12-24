@@ -3,12 +3,40 @@
 // sozinha) e leva junto quanto veio de cada um; quem desenha tira essa parte das camadas que se juntam, desenha o
 // conjunto num canvas à parte e põe tudo no quadro de uma vez, com a opacidade do grupo (`drawItemsAt`, render.ts).
 
-import type { Clip } from './model';
+//
+// O mesmo vale para o resto do visual de um grupo (`wrap`): máscara, molde, desfoque, sombra, mistura, efeito de vídeo,
+// luz da cena e o recorte por uma forma de dentro. Com um deles ligado, as camadas do grupo sempre se juntam.
+
+import type { Clip, ShapeClip } from './model';
+import type { ClipMask, ClipMatte } from './mask';
 
 /** Quanto da opacidade da camada veio de um grupo. `id`: o grupo (e qual das cópias dele). */
 export interface GroupFade {
   id: string;
   opacity: number;
+  /** O grupo vale como uma peça só também no visual (não só na opacidade). */
+  wrap?: GroupWrap;
+}
+
+/** O grupo como uma peça só, no instante: o próprio grupo (com o visual da hora) e onde fica o plano dele. */
+export interface GroupWrap {
+  /** O grupo no instante `t` (o visual animado já no valor da hora). */
+  g: ShapeClip;
+  t: number;
+  /** Grupo plano: o que leva o quadro parado do grupo para a tela (posição, tamanho e giro dele e dos de fora). */
+  sim?: { k: number; a: number; x: number; y: number };
+  /** Grupo 3D com camadas 3D: o plano dele é o do espaço 3D. */
+  space?: boolean;
+}
+
+/**
+ * O grupo tem alguma coisa que só vale para ele inteiro? (A opacidade não conta aqui: uma camada sozinha já a leva.)
+ * O desfoque de movimento também não: cada camada de dentro o recebe (src/core/attach.ts).
+ */
+export function wrapsGroup(g: Clip): g is ShapeClip {
+  if (g.kind !== 'shape' || !g.group) return false;
+  const x = g as ShapeClip & { mask?: ClipMask; matte?: ClipMatte };
+  return !!(x.mask || x.matte || x.blend || x.videoFx || x.sceneLight || g.group.clipBy || x.shape.blur || x.props.shapeBlur?.keyframes.length || x.shadow);
 }
 /** Os grupos meio transparentes da camada, do de dentro para o de fora, e os que já saíram da opacidade dela. */
 type Faded = { fades?: GroupFade[]; lifted?: string[] };

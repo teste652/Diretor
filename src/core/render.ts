@@ -7,7 +7,7 @@ import { fxActiveAt, fxSpan } from './clipFx';
 import { evalClipProp, flatTurn, stretchOf } from './properties';
 import { hasColor } from './color/grade';
 import { heldSourceTime, type Layer, layersAt, rampAt, type TransitionSpan, transitionSpans, videosAt } from './transitions';
-import { cameraAt, insideQuad, planeMatrix, projectedQuad, type Scene3D, sceneAt, type ShownTime } from './scene3d';
+import { apply, cameraAt, insideQuad, type Mat4, paintOrder, planeMatrix, projectedQuad, type Scene3D, sceneAt, type ShownTime, type Vec3, worldMatrix } from './scene3d';
 import {
   canHavePerson,
   type ClipMatte,
@@ -37,8 +37,8 @@ import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from './matteEdge';
 import { groupMembers, isGroup, rootProject, settle } from './attach';
 import { blurSamples, originalId } from './layerExtras';
 import { setLinkQuad } from './link';
-import { fadesOf, type GroupFade, liftLike, liftOuter } from './groupFade';
-import { cameraDepth, type Fogged, type Lens, lensAt, lensLook, type LensLook, throughLens } from './lens';
+import { fadesOf, type GroupFade, type GroupWrap, liftLike, liftOuter } from './groupFade';
+import { type Fogged, type Lens, lensAt, lensLook, type LensLook, throughLens } from './lens';
 import { drawnLine, lineReach, polysD, shapePolys, tipD, tipSize } from './shapePath';
 import type { P2, Poly } from './svgPath';
 import { cssFont } from './fonts';
@@ -299,8 +299,12 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
 export type DrawItem =
   | Layer
   | { kind: 'scene'; clips: Layer3DClip[]; /** Uma camada só, com mistura, luz da cena ou desfoque. */ soft?: boolean }
-  /** Um grupo meio transparente: as camadas dele se juntam à parte e entram no quadro de uma vez. */
-  | { kind: 'group'; opacity: number; items: DrawItem[] };
+  /**
+   * Um grupo que vale como uma peça só: as camadas dele se juntam à parte e entram no quadro de uma vez, com a opacidade
+   * do grupo e, com `wrap`, a máscara, o molde, o desfoque, a sombra, a mistura e o efeito dele.
+   */
+  | GroupItem;
+export type GroupItem = { kind: 'group'; /** O grupo (e qual das cópias dele). */ id: string; opacity: number; items: DrawItem[]; wrap?: GroupWrap };
 
 /** A camada tem sombra, luz da cena ou desfoque: desenhada à parte, inteira, e só então posta no quadro. */
 const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight) || ('shadow' in c && !!c.shadow?.power) || !!(c as Fogged).fog;
@@ -313,28 +317,67 @@ const apartIn3D = (c: Clip): boolean => softClip(c) || !!blendOp(c);
  */
 export function drawItemsAt(p: Project, t: number): DrawItem[] {
   // A camada que serve de recorte para outra não aparece sozinha (como no After Effects).
-  const mattes = matteSources(p);
+  const mattes = hiddenAsMatte(p);
   return itemsOf(
     p,
     t,
-    layersAt(p, t, isActiveAt).filter((l) => l.kind !== 'clip' || !mattes.has(l.clip.id)),
+    layersAt(p, t, isActiveAt).filter((l) => l.kind !== 'clip' || !mattes.has(originalId(l.clip.id))),
     lensAt(p, t),
   );
+}
+
+/** As camadas que não aparecem sozinhas por serem o molde de outra: a própria e, se o molde é um grupo, as de dentro dele. */
+function hiddenAsMatte(p: Project): Set<string> {
+  const out = matteSources(p);
+  if (!out.size) return out;
+  for (const id of [...out]) {
+    const g = findClip(p, id);
+    if (g && isGroup(g)) for (const m of groupMembers(p, id)) out.add(m.id);
+  }
+  return out;
+}
+
+/** As camadas de dentro do grupo `id` no instante, já juntas como se desenham (para o grupo que serve de molde). */
+function groupItemsAt(p: Project, t: number, id: string, copy?: string): DrawItem[] {
+  const inside = new Set(groupMembers(p, id).map((m) => m.id));
+  // Aqui o grupo é só o desenho dele: sem a opacidade e o visual dele mesmo (e dos de fora).
+  const place = (c: VisualClip): number => fadesOf(c).findIndex((x) => (copy ? x.id === copy : originalId(x.id) === id));
+  const bare = (c: VisualClip): VisualClip => {
+    const at = place(c);
+    if (at < 0) return c;
+    let out = c;
+    for (let i = fadesOf(c).length - 1; i >= at; i--) out = liftOuter(out);
+    return out;
+  };
+  // `copy`: só as camadas desta cópia do grupo (o nome que a cópia leva na opacidade delas).
+  const layers = layersAt(p, t, isActiveAt).flatMap((l): Layer[] => (l.kind === 'clip' && inside.has(originalId(l.clip.id)) && (!copy || place(l.clip) >= 0) ? [{ kind: 'clip', clip: bare(l.clip) }] : []));
+  return itemsOf(p, t, layers, lensAt(p, t));
+}
+
+/** Todas as camadas de dentro de uma lista de coisas a desenhar (as dos grupos e das cenas também). */
+function leafClips(items: readonly DrawItem[]): VisualClip[] {
+  return items.flatMap((l) => (l.kind === 'clip' ? [l.clip] : l.kind === 'scene' ? (l.clips as VisualClip[]) : l.kind === 'group' ? leafClips(l.items) : []));
 }
 
 /** O grupo de fora que some junto com a camada. undefined: nenhum, ou a camada precisa do que está atrás do grupo. */
 function fadeOf(c: Clip): GroupFade | undefined {
   const f = fadesOf(c).at(-1);
-  if (!f || f.opacity <= 0 || blendOp(c) || ('sceneLight' in c && c.sceneLight)) return undefined;
+  if (!f || f.opacity <= 0) return undefined;
+  // O grupo com máscara, sombra ou outro visual de peça só leva todas as camadas dele.
+  if (f.wrap) return f;
+  if (blendOp(c) || ('sceneLight' in c && c.sceneLight)) return undefined;
   return (c.kind === 'title' || c.kind === 'caption') && (c.style.neon || needsBackdrop(c.textFx)) ? undefined : f;
 }
 
 /** Junta as camadas de cada grupo meio transparente. Uma camada sozinha não precisa: a opacidade já está nela. */
-function fadeGroups(p: Project, t: number, layers: Layer[], lens: Lens | null): (Layer | (DrawItem & { kind: 'group' }))[] {
+function fadeGroups(p: Project, t: number, layers: Layer[], lens: Lens | null): (Layer | GroupItem)[] {
   const clips = (id: string) => layers.flatMap((l) => (l.kind === 'clip' && fadeOf(l.clip)?.id === id ? [l.clip] : []));
   const ids = new Set(layers.flatMap((l) => (l.kind === 'clip' && fadeOf(l.clip)?.id) || []));
   // O grupo todo em 3D entra na cena pela distância até a câmera (`itemsOf`).
-  for (const id of ids) if (clips(id).length < 2 || clips(id).every(is3D)) ids.delete(id);
+  for (const id of ids) {
+    const list = clips(id);
+    if ((list.length < 2 && !fadeOf(list[0])?.wrap) || list.every(is3D)) ids.delete(id);
+  }
   if (!ids.size) return layers;
   const out: { id?: string; fade?: GroupFade; layers: Layer[] }[] = [];
   const box = (l: Layer): { x: number; y: number; w: number; h: number } | null => {
@@ -359,9 +402,33 @@ function fadeGroups(p: Project, t: number, layers: Layer[], lens: Lens | null): 
     if (at >= 0 && out.slice(at + 1).every((x) => x.layers.every((o) => apart(o, l)))) out[at].layers.push(l);
     else out.push({ id: fade.id, fade, layers: [l] });
   }
-  return out.flatMap<Layer | (DrawItem & { kind: 'group' })>((x) => (x.fade && x.layers.length > 1 ? [{ kind: 'group' as const, opacity: x.fade.opacity, items: itemsOf(p, t, x.layers.map(lifted), lens) }] : x.layers));
+  return out.flatMap<Layer | GroupItem>((x) => (x.fade && (x.layers.length > 1 || x.fade.wrap) ? [groupItem(x.fade, itemsOf(p, t, x.layers.map(lifted), lens))] : x.layers));
 }
 const lifted = (l: Layer): Layer => (l.kind === 'clip' ? { ...l, clip: liftOuter(l.clip) } : l);
+const groupItem = (f: GroupFade, items: DrawItem[]): GroupItem => ({ kind: 'group', id: f.id, opacity: f.opacity, items, ...(f.wrap ? { wrap: f.wrap } : {}) });
+
+/**
+ * Os quatro cantos de uma camada 3D no espaço (null: sem tamanho conhecido). Para a ordem de desenho entre as camadas
+ * e os grupos que entram como uma peça só.
+ */
+function spaceQuad(p: Project, c: Layer3DClip, t: number): [Vec3, Vec3, Vec3, Vec3] | null {
+  let size: { w: number; h: number } | null = null;
+  if (c.kind === 'video' || c.kind === 'image') {
+    const m = p.media.find((x) => x.id === c.mediaId);
+    if (m && m.width > 0 && m.height > 0) size = c.kind === 'video' ? videoFit(p, m) : imageFit(p, m, c.fit);
+  } else if (c.kind === 'shape') size = { w: c.shape.width, h: c.shape.height };
+  else {
+    const g = measureCtx();
+    if (g) {
+      const L = layoutText(g, p, c, t);
+      size = { w: L.width, h: L.height };
+    } else size = { w: Math.max(...c.text.split('\n').map((x) => x.length)) * c.style.fontSize * 0.55, h: c.text.split('\n').length * c.style.fontSize * 1.2 };
+  }
+  if (!size) return null;
+  const m = planeMatrix(p, c, t);
+  const [w, h] = [size.w / 2, size.h / 2];
+  return [apply(m, [-w, -h, 0]), apply(m, [w, -h, 0]), apply(m, [w, h, 0]), apply(m, [-w, h, 0])];
+}
 
 function itemsOf(p: Project, t: number, layers: Layer[], lens: Lens | null): DrawItem[] {
   const out: DrawItem[] = [];
@@ -386,8 +453,9 @@ function itemsOf(p: Project, t: number, layers: Layer[], lens: Lens | null): Dra
       if (id) sets.set(id, [...(sets.get(id) ?? []), c]);
     }
     const together = (c: Layer3DClip) => {
-      const s = sets.get(fadeOf(c)?.id ?? '');
-      return s && s.length > 1 ? s : null;
+      const f = fadeOf(c);
+      const s = sets.get(f?.id ?? '');
+      return s && (s.length > 1 || f?.wrap) ? s : null;
     };
     if (!list.some(together)) {
       for (const c of list) {
@@ -396,14 +464,29 @@ function itemsOf(p: Project, t: number, layers: Layer[], lens: Lens | null): Dra
       }
       return flush();
     }
-    const far = cameraDepth(p, t);
-    const units = list.filter((c) => !together(c) || together(c)![0] === c).map((c) => {
-      const of = together(c);
-      return { c, of, z: Math.round((of ?? [c]).reduce((n, x) => n + far(x), 0) / (of?.length ?? 1)) };
+    // A ordem é a da cena inteira (quem está na frente do plano da outra vem depois; no mesmo plano, a ordem das
+    // camadas): ordenar pela distância do meio escondia a camada do mesmo plano que ficava mais longe da câmera.
+    const cam = cameraAt(p, t);
+    const quads = list.map((c) => {
+      const q = spaceQuad(p, c, t);
+      if (q) return q;
+      const o = apply(planeMatrix(p, c, t), [0, 0, 0]);
+      return [o, o, o, o] as [Vec3, Vec3, Vec3, Vec3];
     });
-    for (const u of units.sort((a, b) => b.z - a.z)) {
-      if (u.of) out.push({ kind: 'group', opacity: fadeOf(u.c)!.opacity, items: itemsOf(p, t, u.of.map((clip) => ({ kind: 'clip', clip: liftOuter(clip) })), lens) });
-      else put(lens ? throughLens(u.c, lensLook(p, u.c, t, lens)) : u.c);
+    // Entre as que tanto faz (não se cobrem), as do mesmo grupo ficam seguidas e as soltas vêm antes de abrir um grupo:
+    // menos pedaços para juntar.
+    const setOf = (i: number) => (together(list[i]) ? fadeOf(list[i])!.id : null);
+    const rank = paintOrder(quads, cam, p.settings.width, p.settings.height, (i, last) => (last !== null && setOf(i) && setOf(i) === setOf(last) ? 2 : setOf(i) ? 0 : 1));
+    const sorted = list.map((c, i) => ({ c, r: rank[i] })).sort((a, b) => a.r - b.r);
+    // Cada pedaço seguido (as soltas, ou as de um grupo) volta à ordem das camadas: dentro dele, a cena decide quem
+    // fica na frente, e no mesmo plano vale a ordem das camadas.
+    for (let i = 0; i < sorted.length; ) {
+      const id = setOf(list.indexOf(sorted[i].c));
+      const run: Layer3DClip[] = [];
+      while (i < sorted.length && setOf(list.indexOf(sorted[i].c)) === id) run.push(sorted[i++].c);
+      const inside = list.filter((x) => run.includes(x));
+      if (id) out.push(groupItem(fadeOf(inside[0])!, itemsOf(p, t, inside.map((clip) => ({ kind: 'clip', clip: liftOuter(clip) })), lens)));
+      else for (const c of inside) put(lens ? throughLens(c, lensLook(p, c, t, lens)) : c);
     }
   };
   let in3D: Layer3DClip[] = [];
@@ -616,8 +699,12 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
       const cx = x + w / 2;
       const cy = y + h / 2;
       let g: CanvasGradient;
-      if (sh.radial) g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(w, h) / 2);
-      else {
+      if (sh.radial) {
+        // O centro sai do meio da forma e o alcance é em px da forma (sem ele: até a borda do lado maior).
+        const gx = cx + (sh.radialX ?? 0) * sc;
+        const gy = cy + (sh.radialY ?? 0) * (h / Math.max(1e-6, sh.height));
+        g = ctx.createRadialGradient(gx, gy, 0, gx, gy, sh.radialReach ? sh.radialReach * sc : Math.max(w, h) / 2);
+      } else {
         const a = (((sh.angle ?? 90) + (sh.spin ?? 0) * local) * Math.PI) / 180;
         const dx = Math.cos(a);
         const dy = Math.sin(a);
@@ -625,7 +712,7 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
         g = ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
       }
       g.addColorStop(0, sh.color);
-      if (sh.color3) g.addColorStop(0.5, sh.color3);
+      if (sh.color3) g.addColorStop(Math.min(1, Math.max(0, (sh.color3At ?? 50) / 100)), sh.color3);
       g.addColorStop(1, sh.color2);
       ctx.fillStyle = g;
     } else ctx.fillStyle = sh.color;
@@ -685,7 +772,7 @@ export function blendOp(c: Clip): GlobalCompositeOperation | null {
  * de uma vez: com o modo de mistura (cada pedaço misturado sozinho, o contorno e a letra se misturariam entre si), o
  * desfoque e a luz da cena.
  */
-function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, t: number, k: number, op: GlobalCompositeOperation, shots: Shot[] | null, draw: (lc: Ctx2D, shot?: Shot) => void): void {
+function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, t: number, k: number, op: GlobalCompositeOperation, shots: Shot[] | null, draw: (lc: Ctx2D, shot?: Shot) => void, alpha = 1): void {
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
@@ -719,7 +806,7 @@ function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, t: number, k: number, 
     const light = 'sceneLight' in c ? c.sceneLight : undefined;
     if (light) span('luz da cena', () => lightLayer(ctx, layer.cv, layer.g, light, k));
     ctx.save();
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = alpha;
     ctx.filter = 'none';
     ctx.globalCompositeOperation = op;
     const sh = 'shadow' in c ? c.shadow : undefined;
@@ -1275,6 +1362,8 @@ export function matteOf(p: Project, c: Clip): (ClipMatte & { source: VisualClip 
   const src = findClip(p, m.clipId);
   if (!src || src.id === c.id || !isMaskKind(src.kind)) return null;
   if (isPersonMatte(m) && !canHavePerson(src.kind)) return null;
+  // Um grupo como molde: nunca o grupo em que a própria camada está (um desenharia o outro sem fim).
+  if (isGroup(src) && (isPersonMatte(m) || groupMembers(p, src.id).some((x) => x.id === originalId(c.id)))) return null;
   return { ...m, source: src as VisualClip };
 }
 
@@ -1563,7 +1652,35 @@ function matteImageOf(p: Project, c: Clip, t: number, opts: RenderOptions, k: nu
   mc.globalCompositeOperation = 'source-over';
   mc.globalAlpha = 1;
   mc.clearRect(0, 0, cw, ch);
-  if (isActiveAt(drawn, t)) {
+  /** No recorte por luz: a luz do que foi desenhado vira a transparência. */
+  const lumaInPlace = (): void => {
+    mc.setTransform(1, 0, 0, 1, 0, 0);
+    const done = pass ? span('molde: luz virada transparência na placa', () => pass.run(cv, cw, ch), cw * ch) : null;
+    if (done) {
+      mc.globalCompositeOperation = 'copy';
+      mc.drawImage(done, 0, 0);
+      mc.globalCompositeOperation = 'source-over';
+      lumaMatte.onGpu++;
+    } else {
+      // (Se a placa falhou no meio do caminho, a conta do processador vale neste canvas mesmo.)
+      span(
+        'molde: luz virada transparência',
+        () => {
+          const d = mc.getImageData(0, 0, cw, ch);
+          lumaToAlpha(d.data);
+          mc.putImageData(d, 0, 0);
+        },
+        cw * ch,
+      );
+      lumaMatte.onCpu++;
+    }
+  };
+  if (isGroup(drawn)) {
+    // O molde é um grupo: tudo o que está dentro dele, como apareceria.
+    mc.setTransform(k, 0, 0, k, 0, 0);
+    drawItems(mc, p, groupItemsAt(p, t, drawn.id), t, o, k, 8);
+    if (luma) lumaInPlace();
+  } else if (isActiveAt(drawn, t)) {
     if (in3D(drawn)) {
       // A cena do molde sozinho tem de ver o clone (com a pessoa como máscara), não o vídeo do projeto.
       const q = person ? { ...p, clips: p.clips.map((x) => (x.id === drawn.id ? drawn : x)) } : p;
@@ -1577,28 +1694,7 @@ function matteImageOf(p: Project, c: Clip, t: number, opts: RenderOptions, k: nu
       mc.setTransform(k, 0, 0, k, 0, 0);
       drawLayer(mc, p, drawn, t, o, k, false);
     }
-    if (luma) {
-      mc.setTransform(1, 0, 0, 1, 0, 0);
-      const done = pass ? span('molde: luz virada transparência na placa', () => pass.run(cv, cw, ch), cw * ch) : null;
-      if (done) {
-        mc.globalCompositeOperation = 'copy';
-        mc.drawImage(done, 0, 0);
-        mc.globalCompositeOperation = 'source-over';
-        lumaMatte.onGpu++;
-      } else {
-        // (Se a placa falhou no meio do caminho, a conta do processador vale neste canvas mesmo.)
-        span(
-          'molde: luz virada transparência',
-          () => {
-            const d = mc.getImageData(0, 0, cw, ch);
-            lumaToAlpha(d.data);
-            mc.putImageData(d, 0, 0);
-          },
-          cw * ch,
-        );
-        lumaMatte.onCpu++;
-      }
-    }
+    if (luma) lumaInPlace();
   }
   if (person) return { image: cv, invert: true, strength };
   return { image: cv, invert: m.invert === true };
@@ -2341,27 +2437,11 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
   ctx.fillRect(0, 0, W, H);
   // Um lado de transição no 3D: a cena só com ele (o vídeo continua onde a câmera o vê durante a troca).
   const side = (lc: Ctx2D, c: VideoClip) => (is3D(c) ? drawScene(lc, p, [c], t, opts, k) : drawVideo(lc, p, c, t, opts, k));
-  // Um grupo meio transparente: as camadas dele num canvas à parte, que entra no quadro de uma vez.
-  const drawGroup = (to: Ctx2D, items: DrawItem[], opacity: number, level: number): void => {
-    const all = hasOffscreen() ? clean(Math.max(1, Math.round(W * k)), Math.max(1, Math.round(H * k)), `group${level}`) : null;
-    const g = all?.g ?? to;
-    if (all) g.setTransform(k, 0, 0, k, 0, 0);
-    for (const l of items) {
-      if (l.kind === 'group') drawGroup(g, l.items, l.opacity, level + 1);
-      else if (l.kind === 'scene') drawScene(g, p, l.clips, t, opts, k);
-      else if (l.kind === 'clip') drawFlat(g, p, l.clip, t, opts, k);
-    }
-    if (!all) return;
-    to.save();
-    to.globalAlpha = opacity;
-    to.drawImage(all.cv, 0, 0, W, H);
-    to.restore();
-  };
   opts.probe?.('preparo', 0);
   for (const l of drawItemsAt(p, t)) {
     if (l.kind === 'group') {
-      drawGroup(ctx, l.items, l.opacity, 0);
-      opts.probe?.('grupo meio transparente', l.items.length);
+      drawGroup(ctx, p, l, t, opts, k, 0);
+      opts.probe?.(l.wrap ? 'grupo como peça só' : 'grupo meio transparente', l.items.length);
       continue;
     }
     if (l.kind === 'scene') {
@@ -2393,6 +2473,187 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
     opts.probe?.(probeKind(l.clip));
   }
   ctx.restore();
+}
+
+/** O que está dentro de um grupo (ou de um molde que é um grupo), no contexto já na escala do projeto. */
+function drawItems(g: Ctx2D, p: Project, items: DrawItem[], t: number, opts: RenderOptions, k: number, level: number): void {
+  for (const l of items) {
+    if (l.kind === 'group') drawGroup(g, p, l, t, opts, k, level + 1);
+    else if (l.kind === 'scene') drawScene(g, p, l.clips, t, opts, k);
+    else if (l.kind === 'clip') drawFlat(g, p, l.clip, t, opts, k);
+  }
+}
+
+/**
+ * Um grupo que vale como uma peça só: as camadas dele num canvas à parte, que entra no quadro de uma vez. Só com a
+ * opacidade, é isso. Com o visual do grupo (`wrap`), na ordem: o que está dentro, o recorte pela forma, o efeito de
+ * vídeo, a máscara e o molde, o desfoque, a luz da cena, a sombra e por fim a opacidade e a mistura.
+ */
+function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: RenderOptions, k: number, level: number): void {
+  if (!hasOffscreen()) return drawItems(to, p, item.items, t, opts, k, level);
+  const { width: W, height: H } = p.settings;
+  const cw = Math.max(1, Math.round(W * k));
+  const ch = Math.max(1, Math.round(H * k));
+  const w = item.wrap;
+  if (!w) {
+    const all = clean(cw, ch, `group${level}`);
+    all.g.setTransform(k, 0, 0, k, 0, 0);
+    drawItems(all.g, p, item.items, t, opts, k, level);
+    to.save();
+    to.globalAlpha = item.opacity;
+    to.drawImage(all.cv, 0, 0, W, H);
+    to.restore();
+    return;
+  }
+  const g = w.g;
+  // O molde primeiro: desenhar a outra camada usa canvas de rascunho que o grupo também usa.
+  const matte = matteAt(p, g, t) ? matteImage(p, g, t, opts, k) : null;
+  const still = (value: number) => ({ value, keyframes: [] });
+  // Para o desenho à parte, o grupo é uma camada com desfoque, luz e sombra; a sombra cresce com o tamanho dele.
+  const as = { kind: 'shape', id: g.id, props: { scale: still(w.sim?.k ?? 1) }, blur: g.shape.blur ?? 0, shadow: g.shadow, sceneLight: g.sceneLight } as unknown as VisualClip;
+  // O rastro do grupo que é uma peça só vale para o desenho inteiro (com a máscara e o recorte andando junto): o grupo
+  // é desenhado em cada instante de dentro do quadro e as camadas de dentro não fazem o rastro delas de novo.
+  const leaves = g.motionBlur ? leafClips(item.items) : [];
+  const shots = leaves.length ? motionSamples(p, leaves, t, k, opts) : null;
+  const inner = g.motionBlur ? { ...opts, trail: false } : opts;
+  drawApart(
+    to,
+    p,
+    as,
+    t,
+    k,
+    blendOp(g) ?? 'source-over',
+    shots,
+    (lc, s) => {
+      // Num instante de dentro do quadro: o grupo, as camadas e o plano da máscara daquele instante.
+      const then = s && fadesOf(s.p.clips.find((c) => c.id === leaves[0].id) ?? leaves[0]).find((f) => f.id === item.id)?.wrap;
+      if (s && !then) return;
+      const [q, at, wr, list] = s && then ? [s.p, s.t, then, groupItemsAt(s.p, s.t, originalId(g.id), item.id)] : [p, t, w, item.items];
+      drawItems(lc, q, list, at, inner, k, level);
+      const cv = lc.canvas as OffscreenCanvas;
+      lc.save();
+      lc.globalAlpha = 1;
+      lc.filter = 'none';
+      clipByShape(lc, cv, q, wr.g, at, inner, k, level);
+      groupFx(lc, cv, q, wr.g, at, opts, k);
+      groupMask(lc, q, wr, at, opts, k, cw, ch);
+      if (matte) {
+        lc.setTransform(1, 0, 0, 1, 0, 0);
+        lc.globalCompositeOperation = matte.invert ? 'destination-out' : 'destination-in';
+        lc.drawImage(matte.image, 0, 0, cw, ch);
+      }
+      lc.restore();
+    },
+    item.opacity,
+  );
+}
+
+/** A forma `c` como um molde cheio: branca, sem contorno, sem sombra e sem transparência (só o formato dela conta). */
+function silhouette(c: ShapeClip): ShapeClip {
+  const { color2: _2, color3: _3, stroke: _s, strokeWidth: _w, pattern: _p, lights: _l, ...shape } = c.shape;
+  const out = { ...c, id: `${c.id}~forma`, shape: { ...shape, color: '#ffffff', hollow: false, blur: 0 }, props: { ...c.props, opacity: { value: 1, keyframes: [] } } } as ShapeClip & { fades?: unknown; lifted?: unknown };
+  for (const key of ['shadow', 'blend', 'matte', 'videoFx', 'sceneLight', 'motionBlur', 'solid', 'fades', 'lifted'] as const) delete (out as unknown as Record<string, unknown>)[key];
+  return out;
+}
+
+/** Uma camada sozinha no canvas `g` (px do canvas): a 3D pela câmera, a plana no lugar dela. */
+function drawAlone(g: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number, cw: number, ch: number): void {
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  const img = in3D(c) ? (opts.scene3d?.(sceneAt(p, t, [c as Layer3DClip], undefined, opts.dragOffset, opts.shownTime), cw, ch, sceneSource(p, t, opts, k), k) ?? null) : null;
+  if (img) return void g.drawImage(img, 0, 0, cw, ch);
+  g.setTransform(k, 0, 0, k, 0, 0);
+  drawLayer(g, p, c, t, opts, k, false);
+}
+
+/**
+ * Recortar pela forma: o que está no grupo só aparece dentro da forma escolhida (o formato dela cheio). O que a própria
+ * forma tem para fora dele (o contorno, a sombra dela) continua aparecendo, por baixo.
+ */
+function clipByShape(lc: Ctx2D, cv: OffscreenCanvas, p: Project, g: ShapeClip, t: number, opts: RenderOptions, k: number, level: number): void {
+  const by = g.group?.clipBy ? p.clips.find((c) => c.id === g.group!.clipBy) : undefined;
+  if (!by || by.kind !== 'shape' || isGroup(by) || !isActiveAt(by, t)) return;
+  const [cw, ch] = [cv.width, cv.height];
+  const hole = clean(cw, ch, `clipby${level}`);
+  drawAlone(hole.g, p, silhouette(by), t, opts, k, cw, ch);
+  lc.setTransform(1, 0, 0, 1, 0, 0);
+  lc.globalCompositeOperation = 'destination-in';
+  lc.drawImage(hole.cv, 0, 0);
+  // A forma inteira (sem a opacidade do grupo, que vale para o conjunto), só no que passa do formato dela.
+  let whole = by as VisualClip;
+  while (fadesOf(whole).length && liftOuter(whole) !== whole) whole = liftOuter(whole);
+  const rest = clean(cw, ch, `clipby-rest${level}`);
+  rest.g.setTransform(k, 0, 0, k, 0, 0);
+  if (in3D(whole)) drawScene(rest.g, p, [whole as Layer3DClip], t, opts, k);
+  else drawFlat(rest.g, p, whole, t, opts, k);
+  rest.g.setTransform(1, 0, 0, 1, 0, 0);
+  rest.g.globalCompositeOperation = 'destination-out';
+  rest.g.drawImage(hole.cv, 0, 0);
+  rest.g.globalCompositeOperation = 'source-over';
+  lc.globalCompositeOperation = 'destination-over';
+  lc.drawImage(rest.cv, 0, 0);
+  lc.globalCompositeOperation = 'source-over';
+}
+
+/** O efeito de vídeo do grupo, no quadro inteiro, só onde o grupo desenhou. */
+function groupFx(lc: Ctx2D, cv: OffscreenCanvas, p: Project, g: ShapeClip, t: number, opts: RenderOptions, k: number): void {
+  const e = clipFxAt(p, g, t);
+  if (!e) return;
+  const [cw, ch] = [cv.width, cv.height];
+  lc.setTransform(1, 0, 0, 1, 0, 0);
+  lc.globalCompositeOperation = 'source-over';
+  if (e.shine) drawShine(lc, e.shine, 0, 0, cw, ch, k, cw * ch);
+  const img = e.frame && opts.effect ? opts.effect(e.frame, cv, 0, 0, cw, ch) : null;
+  if (img) {
+    // O efeito sai sem transparência: fica só onde o grupo desenhou.
+    const cut = scratch(cw, ch, 'groupfx-cut');
+    const cc = cut.getContext('2d')!;
+    cc.setTransform(1, 0, 0, 1, 0, 0);
+    cc.globalAlpha = 1;
+    cc.globalCompositeOperation = 'copy';
+    cc.drawImage(img, 0, 0, cw, ch);
+    cc.globalCompositeOperation = 'destination-in';
+    cc.drawImage(cv, 0, 0);
+    cc.globalCompositeOperation = 'source-over';
+    lc.globalCompositeOperation = 'copy';
+    lc.drawImage(cut, 0, 0);
+    lc.globalCompositeOperation = 'source-over';
+  }
+  if (e.osd) {
+    lc.setTransform(k, 0, 0, k, 0, 0);
+    drawCameraOsd(lc, p.settings.width, p.settings.height, e.osd, e.osd.mode);
+  }
+}
+
+/** Uma imagem de mentira no lugar do plano do grupo 3D: a máscara dele vista pela câmera. */
+const maskPlane = (id: string): ImageClip => ({ kind: 'image', id: `${id}~mascara`, trackId: '', name: '', start: 0, duration: 1e9, mediaId: '', props: {}, threeD: true }) as unknown as ImageClip;
+
+/**
+ * As máscaras do grupo no que já está desenhado em `lc`. O plano delas é o quadro inteiro com o grupo parado, e anda,
+ * cresce e gira com o grupo (no 3D, inclina com ele): mexer numa camada de dentro não mexe a máscara.
+ */
+function groupMask(lc: Ctx2D, p: Project, w: GroupWrap, t: number, opts: RenderOptions, k: number, cw: number, ch: number): void {
+  const set = masksAt(w.g, w.t);
+  if (!set) return;
+  const { width: W, height: H } = p.settings;
+  const m = maskImage(set, W, H, k);
+  if (!m) return;
+  lc.globalCompositeOperation = set.cut ? 'destination-out' : 'destination-in';
+  const live = w.space ? p.clips.find((c) => c.id === originalId(w.g.id)) : undefined;
+  if (live && is3D(live) && opts.scene3d) {
+    const scene: Scene3D = { project: p, width: W, height: H, time: t, camera: cameraAt(p, t), nodes: [{ clip: maskPlane(w.g.id) as unknown as Layer3DClip, world: worldMatrix(p, live as Layer3DClip, t, opts.shownTime), opacity: 1 }] };
+    const img = opts.scene3d(scene, cw, ch, () => ({ image: m.image, width: W, height: H }), k);
+    lc.setTransform(1, 0, 0, 1, 0, 0);
+    if (img) lc.drawImage(img, 0, 0, cw, ch);
+    else if (!set.cut) lc.clearRect(0, 0, cw, ch);
+  } else {
+    const s = w.sim ?? { k: 1, a: 0, x: 0, y: 0 };
+    const [c, n] = [Math.cos(s.a) * s.k, Math.sin(s.a) * s.k];
+    lc.setTransform(k, 0, 0, k, 0, 0);
+    lc.translate(W / 2, H / 2);
+    lc.transform(c, n, -n, c, s.x, s.y);
+    lc.drawImage(m.image, -W / 2, -H / 2, W, H);
+  }
+  lc.globalCompositeOperation = 'source-over';
 }
 
 /** O tipo da camada plana para o registro da exportação: o que ela é e o que a faz custar mais. */

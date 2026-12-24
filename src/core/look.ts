@@ -31,6 +31,8 @@ export function hasLook(c: Clip, prop: string): boolean {
   if (prop === 'shapeStroke' || prop === 'drawFrom' || prop === 'drawTo') return c.kind === 'shape' && !!c.shape.stroke;
   if (prop === 'lineBend') return c.kind === 'shape' && c.shape.points?.length === 2;
   if (prop === 'shapeAngle') return c.kind === 'shape' && !!c.shape.color2;
+  if (prop === 'shapeRadialX' || prop === 'shapeRadialY' || prop === 'shapeRadialReach') return c.kind === 'shape' && !!c.shape.color2 && !!c.shape.radial;
+  if (prop === 'shapeColor3At') return c.kind === 'shape' && !!c.shape.color2 && !!c.shape.color3;
   if (prop === 'textStroke') return c.kind === 'title' && !!c.style.stroke;
   return d.rgb ? !!get(c, d.look) : true;
 }
@@ -54,6 +56,8 @@ export function lookHint(prop: string): string {
   if (prop === 'textStroke') return '{"style":{"stroke":"#000000"}}';
   if (prop === 'lineBend') return '{"shape":{"points":[[-200,0],[200,0]]}} (uma linha de 2 pontos)';
   if (prop === 'shapeAngle' || prop === 'shapeColor2') return '{"shape":{"color2":"#rrggbb"}}';
+  if (prop.startsWith('shapeRadial')) return '{"shape":{"color2":"#rrggbb","radial":true}}';
+  if (prop === 'shapeColor3At') return '{"shape":{"color2":"#rrggbb","color3":"#rrggbb"}}';
   return '{"shape":{"stroke":"#ffffff","strokeWidth":8}}';
 }
 

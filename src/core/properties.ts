@@ -49,24 +49,38 @@ export interface PropDef {
 export const COLOR_BASE = 2 ** 40;
 const HEX_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
-/** "#rrggbb" (ou #rgb) no número de um ponto de animação. null: não é uma cor assim. */
+/** Acima dos 24 bits da cor fica o quanto ela é transparente (0 = opaca: a cor sem transparência guarda o número de sempre). */
+const CLEAR = 2 ** 24;
+/** O maior número de cor: branco, todo transparente. */
+export const COLOR_MAX = COLOR_BASE + 255 * CLEAR + 0xffffff;
+
+/** "#rrggbb", "#rrggbbaa" (com transparência) ou #rgb no número de um ponto de animação. null: não é uma cor assim. */
 export function colorToNum(hex: unknown): number | null {
   if (typeof hex !== 'string' || !HEX_RE.test(hex.trim())) return null;
   const h = hex.trim().slice(1);
-  return COLOR_BASE + parseInt(h.length === 3 ? [...h].map((x) => x + x).join('') : h.slice(0, 6), 16);
+  const clear = h.length === 8 ? 255 - parseInt(h.slice(6), 16) : 0;
+  return COLOR_BASE + clear * CLEAR + parseInt(h.length === 3 ? [...h].map((x) => x + x).join('') : h.slice(0, 6), 16);
 }
-export const numToColor = (v: number): string => `#${(Math.min(0xffffff, Math.max(0, Math.round(v - COLOR_BASE))) >>> 0).toString(16).padStart(6, '0')}`;
+/** As partes de um número de cor: os 24 bits da cor e a opacidade (0 a 255). */
+function colorParts(v: number): [rgb: number, alpha: number] {
+  const n = Math.min(COLOR_MAX - COLOR_BASE, Math.max(0, Math.round(v - COLOR_BASE)));
+  return [n % CLEAR, 255 - Math.floor(n / CLEAR)];
+}
+/** A cor de um ponto de animação como texto: "#rrggbb" ou, com transparência, "#rrggbbaa". */
+export const numToColor = (v: number): string => {
+  const [rgb, alpha] = colorParts(v);
+  return `#${rgb.toString(16).padStart(6, '0')}${alpha < 255 ? alpha.toString(16).padStart(2, '0') : ''}`;
+};
 export const isColorNum = (v: number): boolean => v >= COLOR_BASE;
 export const isRgbProp = (name: string): boolean => !!propDef(name)?.rgb;
 
 function mixColor(a: number, b: number, k: number): number {
-  const [x, y] = [a - COLOR_BASE, b - COLOR_BASE];
+  const [[x, xa], [y, ya]] = [colorParts(a), colorParts(b)];
+  const mix = (p: number, q: number) => Math.min(255, Math.max(0, Math.round(p + (q - p) * k)));
   let out = 0;
-  for (const s of [16, 8, 0]) {
-    const [p, q] = [(x >> s) & 255, (y >> s) & 255];
-    out |= Math.min(255, Math.max(0, Math.round(p + (q - p) * k))) << s;
-  }
-  return COLOR_BASE + out;
+  for (const s of [16, 8, 0]) out |= mix((x >> s) & 255, (y >> s) & 255) << s;
+  // A transparência mistura junto: de opaca para transparente, a cor some aos poucos.
+  return COLOR_BASE + (255 - mix(xa, ya)) * CLEAR + out;
 }
 
 /** A propriedade só é guardada no clipe desse tipo quando muda. */
@@ -137,7 +151,7 @@ const look = (name: string, label: string, kinds: ClipKind[], path: string, extr
   ...extra,
 });
 const lookColor = (name: string, label: string, kinds: ClipKind[], path: string): PropDef =>
-  look(name, label, kinds, path, { unit: '', min: COLOR_BASE, max: COLOR_BASE + 0xffffff, default: COLOR_BASE, rgb: true });
+  look(name, label, kinds, path, { unit: '', min: COLOR_BASE, max: COLOR_MAX, default: COLOR_BASE, rgb: true });
 const LAYERS: ClipKind[] = ['video', 'title', 'image', 'shape'];
 
 /** Os números de uma máscara (`index` 0 = a 1ª: maskX...; 1 = a 2ª: mask2X...). */
@@ -307,6 +321,10 @@ export const PROPS: PropDef[] = [
   look('shapeStroke', 'Espessura do contorno', ['shape'], 'shape.strokeWidth', { max: 200, step: 0.5 }),
   look('shapeBlur', 'Desfoque da forma', ['shape'], 'shape.blur', { step: 0.5 }),
   look('shapeAngle', 'Direção do degradê', ['shape'], 'shape.angle', { unit: '°', min: -360, max: 360 }),
+  look('shapeRadialX', 'Centro do degradê X', ['shape'], 'shape.radialX', { min: -5000, max: 5000 }),
+  look('shapeRadialY', 'Centro do degradê Y', ['shape'], 'shape.radialY', { min: -5000, max: 5000 }),
+  look('shapeRadialReach', 'Alcance do degradê', ['shape'], 'shape.radialReach', { max: 10_000 }),
+  look('shapeColor3At', 'Lugar da cor do meio', ['shape'], 'shape.color3At', { unit: '%', max: 100, default: 50 }),
   look('lineBend', 'Curva da linha', ['shape'], 'shape.bend', { unit: '%', min: -200, max: 200 }),
   look('drawFrom', 'Desenhar de', ['shape'], 'shape.from', { unit: '%', max: 100, step: 0.5 }),
   look('drawTo', 'Desenhar até', ['shape'], 'shape.to', { unit: '%', max: 100, default: 100, step: 0.5 }),
@@ -603,7 +621,9 @@ export function evalProp(p: AnimProp | undefined, t: number, fallback: number): 
   const u = span <= 0 ? 1 : (t - a.t) / span;
   if (a.v >= COLOR_BASE && b.v >= COLOR_BASE) return mixColor(a.v, b.v, ease(a.ease, u, a.curve));
   // Zoom constante: a cada instante, a mesma porcentagem a mais (só faz sentido com os dois valores acima de zero).
+  // Sozinho, em linha reta; ligado num trecho com outra curva, no ritmo dela.
   if (a.ease === 'zoomEven' && a.v > 0 && b.v > 0) return a.v * Math.pow(b.v / a.v, Math.min(1, u));
+  if (a.even && a.v > 0 && b.v > 0) return a.v * Math.pow(b.v / a.v, ease(a.ease, u, a.curve));
   return a.v + (b.v - a.v) * ease(a.ease, u, a.curve);
 }
 
@@ -653,11 +673,11 @@ export function evalClipProp(clip: Clip, name: string, timelineT: number): numbe
  */
 function evalWith(clip: Clip, name: string, t: number): number {
   const ap = clip.props[name];
-  if ((name === 'x' || name === 'y') && ap?.keyframes.some((k) => k.ease === 'zoomEven')) {
+  if ((name === 'x' || name === 'y') && ap?.keyframes.some(evenZoom)) {
     const at = (p: AnimProp | undefined) => {
       const s = sortedKeyframes(p?.keyframes ?? []);
       const j = s.findIndex((k, i) => k.t <= t && t < (s[i + 1]?.t ?? -Infinity));
-      return j < 0 || s[j].ease !== 'zoomEven' ? null : [s[j], s[j + 1]];
+      return j < 0 || !evenZoom(s[j]) ? null : [s[j], s[j + 1]];
     };
     const [own, size] = [at(ap), at(clip.props.scale)];
     if (own && size && Math.abs(own[0].t - size[0].t) < 2e-3 && Math.abs(own[1].t - size[1].t) < 2e-3 && Math.abs(size[1].v - size[0].v) > 1e-6)
@@ -665,6 +685,9 @@ function evalWith(clip: Clip, name: string, t: number): number {
   }
   return evalProp(ap, t, propDef(name)?.default ?? 0);
 }
+
+/** O trecho que sai deste ponto é de zoom constante (a curva 'zoomEven', ou o botão ligado junto de outra curva). */
+export const evenZoom = (k: { ease: Easing; even?: boolean }): boolean => k.ease === 'zoomEven' || !!k.even;
 
 /** `t`, ou o tempo do ponto de animação que está logo depois dele (dentro da folga do arredondamento). */
 export function onKeyframe(ap: AnimProp | undefined, t: number): number {

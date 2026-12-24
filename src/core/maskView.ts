@@ -3,11 +3,11 @@
 // contrário. Na camada plana é o retângulo dela com o giro; na camada 3D é a projeção pela câmera da cena (um plano
 // visto em perspectiva), e o caminho de volta é o raio da câmera cruzando o plano da camada.
 
-import { settled } from './attach';
+import { applySim, groupPlaneSim, settled } from './attach';
 import { type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, in3D } from './model';
 import { flatTurn } from './properties';
 import { planeRect, planeSize, type VideoFrame } from './render';
-import { apply, type Camera3D, cameraAt, invert, planeMatrix, project, type Vec3, type Mat4 } from './scene3d';
+import { apply, type Camera3D, cameraAt, invert, planeMatrix, project, type Vec3, type Mat4, worldMatrix } from './scene3d';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -38,6 +38,45 @@ export function unprojectToPlane(cam: Camera3D, W: number, H: number, world: Mat
   return { x: ol[0] + s * d[0], y: ol[1] + s * d[1] };
 }
 
+/**
+ * O plano de um grupo é o quadro inteiro, levado junto com o grupo: o lugar, o tamanho e o giro dele (e dos grupos de
+ * fora) ou, no espaço 3D, a matriz dele vista pela câmera.
+ */
+function groupPlaneMap(p: Project, g: Extract<Clip, { kind: 'shape' }>, t: number): PlaneMap | null {
+  const { width: W, height: H } = p.settings;
+  const sim = groupPlaneSim(p, g, t);
+  if (sim) {
+    const k = sim.k || 1e-9;
+    const back = { k: 1 / k, a: -sim.a, x: 0, y: 0 };
+    return {
+      pw: W,
+      ph: H,
+      toFrame: (u, v) => {
+        const [x, y] = applySim(sim, u - W / 2, v - H / 2);
+        return { x: x + W / 2, y: y + H / 2 };
+      },
+      fromFrame: (x, y) => {
+        const [u, v] = applySim(back, x - W / 2 - sim.x, y - H / 2 - sim.y);
+        return { u: u + W / 2, v: v + H / 2 };
+      },
+    };
+  }
+  const world = worldMatrix(p, g as Layer3DClip, t);
+  const cam = cameraAt(p, t);
+  return {
+    pw: W,
+    ph: H,
+    toFrame: (u, v) => {
+      const q = project(cam, W, H, apply(world, [u - W / 2, H / 2 - v, 0]));
+      return q ? { x: q.x, y: q.y } : null;
+    },
+    fromFrame: (x, y) => {
+      const l = unprojectToPlane(cam, W, H, world, x, y);
+      return l ? { u: l.x + W / 2, v: H / 2 - l.y } : null;
+    },
+  };
+}
+
 /** O mapa do plano da camada `c` no instante `t` (null: ainda sem quadro ou imagem). */
 export function layerPlaneMap(
   ctx: Ctx2D,
@@ -48,6 +87,7 @@ export function layerPlaneMap(
   images?: (c: ImageClip) => VideoFrame | null,
 ): PlaneMap | null {
   if (c.kind !== 'video' && c.kind !== 'title' && c.kind !== 'image' && c.kind !== 'shape') return null;
+  if (c.kind === 'shape' && c.group) return groupPlaneMap(p, c, t);
   ({ p, c } = settled(p, c, t));
   const { width: W, height: H } = p.settings;
   if (in3D(c)) {

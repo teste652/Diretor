@@ -409,7 +409,14 @@ const SAME_PLANE = 0.75;
  * colado num cartão girado tem o meio mais longe que o do cartão e mesmo assim fica por cima. Aqui, quem está do lado
  * da câmera do plano da outra vem depois; no mesmo plano, vale a ordem das camadas; atravessadas, a distância do meio.
  */
-export function paintOrder(quads: readonly (readonly [Vec3, Vec3, Vec3, Vec3])[], cam: Camera3D, W: number, H: number): number[] {
+export function paintOrder(
+  quads: readonly (readonly [Vec3, Vec3, Vec3, Vec3])[],
+  cam: Camera3D,
+  W: number,
+  H: number,
+  /** Entre as que já podem entrar, qual vem antes (maior primeiro), dada a que entrou por último. Sem ele: a mais longe. */
+  prefer?: (i: number, last: number | null) => number,
+): number[] {
   const n = quads.length;
   const eye = apply(cam.world, [0, 0, 0]);
   const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -457,6 +464,7 @@ export function paintOrder(quads: readonly (readonly [Vec3, Vec3, Vec3, Vec3])[]
       wait[next]++;
     }
   const rank = new Array<number>(n).fill(-1);
+  let last: number | null = null;
   for (let k = 0; k < n; k++) {
     let best = -1;
     for (let i = 0; i < n; i++) {
@@ -467,9 +475,11 @@ export function paintOrder(quads: readonly (readonly [Vec3, Vec3, Vec3, Vec3])[]
       }
       // Livres primeiro; entre elas (ou se todas se prendem numa volta), a mais longe.
       const free = Number(wait[i] === 0) - Number(wait[best] === 0);
-      if (free > 0 || (free === 0 && info[i].depth > info[best].depth + 1e-3)) best = i;
+      const liked = free === 0 && prefer ? prefer(i, last) - prefer(best, last) : 0;
+      if (free > 0 || liked > 0 || (free === 0 && liked === 0 && info[i].depth > info[best].depth + 1e-3)) best = i;
     }
     rank[best] = k;
+    last = best;
     for (const j of after[best]) wait[j]--;
   }
   return rank;

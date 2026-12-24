@@ -213,7 +213,11 @@ export async function openProject(path?: string): Promise<boolean> {
     return false;
   }
   try {
-    session.load(parseProject(r.json), r.path);
+    const opened = parseProject(r.json);
+    session.load(opened, r.path);
+    // Projeto de antes: o que estava guardado nos grupos e nunca apareceu continua desligado, e a pessoa fica sabendo.
+    const kept = opened.clips.filter((c) => c.kind === 'shape' && c.group?.unused).length;
+    if (kept) showToast(`${kept === 1 ? 'Um grupo deste projeto tinha' : `${kept} grupos deste projeto tinham`} máscara, sombra ou efeito que nunca apareceram no vídeo. Para o vídeo não mudar, continuam desligados: escolha o grupo e use Ligar ou Apagar.`, false, { ms: 12000 });
     // O rascunho da IA que esperava o Aceitar (antes de reiniciar ou de abrir outro projeto) volta junto.
     restoreSavedProposals();
   } catch (e) {
