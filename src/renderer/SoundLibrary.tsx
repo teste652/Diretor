@@ -1,5 +1,5 @@
 // As duas primeiras abas da galeria de som: os sons prontos (feitos pelo app, src/core/audio/sounds.ts) e a busca de músicas
-// e efeitos livres na internet. Um clique ouve; o + põe na faixa Música, na agulha.
+// e efeitos livres na internet. Um clique ouve; o + põe na agulha: música na faixa Música, o resto na Sons.
 import { type FormEvent, useEffect, useState } from 'react';
 import { READY_SOUNDS, SOUND_GROUPS } from '../core/audio/sounds';
 import type { SoundResult, StockSoundKind } from '../core/stockSounds';

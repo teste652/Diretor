@@ -173,6 +173,7 @@ const ALL_LANES: Lane[] = [
   { label: 'Fundo', kind: 'graphics', back: true },
   { label: 'Efeitos de som', kind: 'sfx' },
   { label: 'Áudio', kind: 'voice' },
+  { label: 'Sons', kind: 'sounds' },
   { label: 'Música', kind: 'audio' },
 ];
 /** O nome da faixa no data-lane (a Fundo tem o seu: as duas são da faixa Gráficos do projeto). */
@@ -182,12 +183,12 @@ const laneKey = (l: Lane): string => (l.back ? 'back' : l.kind);
  * também com a galeria delas aberta (e arrastando um efeito dela): o lugar de soltar já está à vista antes do arrasto,
  * sem as faixas pularem debaixo do ponteiro.
  */
-const OPTIONAL: Track['kind'][] = ['camera', 'graphics', 'effects', 'sfx', 'voice'];
+const OPTIONAL: Track['kind'][] = ['camera', 'graphics', 'effects', 'sfx', 'voice', 'sounds'];
 /**
  * Faixas onde clipes sobrepostos descem para uma linha de baixo (ver clipRows), e a altura de cada linha a mais. Nas
  * de som, um áudio por cima de outro fica à vista (os dois tocam juntos).
  */
-const STACKED: Lane['kind'][] = ['camera', 'captions', 'text', 'effects', 'graphics', 'sfx', 'voice', 'audio'];
+const STACKED: Lane['kind'][] = ['camera', 'captions', 'text', 'effects', 'graphics', 'sfx', 'voice', 'sounds', 'audio'];
 const ROW_H = 42;
 /** Faixas baixas (timelineView.dense): as de texto, legenda, imagem, forma e efeito ficam com quase metade da altura. */
 const DENSE_ROW_H = 22;

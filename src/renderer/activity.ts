@@ -15,6 +15,8 @@ export const activity = {
   },
   /** Nada tocando, nada sendo arrastado e ninguém mexendo há um tempinho. */
   idle: (): boolean => !playback.get().playing && !dragging && Date.now() >= busyUntil,
+  /** Parado há pelo menos `ms` (o preparo da prévia pede mais sossego quando cada quadro dele prende a tela). */
+  idleFor: (ms: number): boolean => !playback.get().playing && !dragging && Date.now() >= busyUntil - IDLE_MS + ms,
 };
 
 /** Liga os avisos de uso da janela. Devolve como desligar. */
@@ -35,6 +37,8 @@ export function watchActivity(): () => void {
     ['blur', up],
     ['keydown', activity.touch],
     ['wheel', activity.touch],
+    // O mouse andando: a pessoa voltou e vai clicar em algo (sem isto, o preparo pesado só parava depois do clique).
+    ['pointermove', activity.touch],
   ];
   for (const [name, fn] of on) window.addEventListener(name, fn, { capture: true, passive: true });
   let seen = session.view;

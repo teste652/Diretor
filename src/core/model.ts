@@ -119,17 +119,17 @@ export interface AnimProp {
 export type ClipKind = 'video' | 'title' | 'caption' | 'audio' | 'image' | 'shape' | 'camera' | 'effect' | 'sfx';
 /**
  * Faixas: Vídeo, Gráficos (imagens e formas), Texto, Legendas, Efeitos, Câmera (tela Motion 3D), Efeitos de som (kind
- * "sfx"), Áudio (o som separado dos vídeos, kind "voice") e Música.
+ * "sfx"), Áudio (o som separado dos vídeos, kind "voice"), Sons (sons prontos e efeitos, kind "sounds") e Música.
  */
-export type TrackKind = 'video' | 'graphics' | 'effects' | 'text' | 'captions' | 'camera' | 'sfx' | 'voice' | 'audio';
+export type TrackKind = 'video' | 'graphics' | 'effects' | 'text' | 'captions' | 'camera' | 'sfx' | 'voice' | 'sounds' | 'audio';
 /** Ordem das faixas no projeto (do fundo para a frente; câmera, efeitos de som e música não aparecem na imagem). */
 /**
  * Os efeitos (VHS, filme...) da faixa Efeitos mudam tudo o que está embaixo deles: vídeo, imagens, formas, textos e
  * legendas. Para mudar um clipe só, o efeito vai dentro dele (videoFx).
  */
-export const TRACK_ORDER: TrackKind[] = ['video', 'graphics', 'text', 'captions', 'effects', 'camera', 'sfx', 'voice', 'audio'];
-/** Faixa só de som (não aparece na imagem): Áudio (o som separado dos vídeos) e Música. */
-export const isSoundTrack = (k: TrackKind): boolean => k === 'voice' || k === 'audio';
+export const TRACK_ORDER: TrackKind[] = ['video', 'graphics', 'text', 'captions', 'effects', 'camera', 'sfx', 'voice', 'sounds', 'audio'];
+/** Faixa só de som (não aparece na imagem): Áudio (o som separado dos vídeos), Sons e Música. */
+export const isSoundTrack = (k: TrackKind): boolean => k === 'voice' || k === 'sounds' || k === 'audio';
 /** Faixa que não aparece na imagem: as de som, a Câmera (tela Motion 3D) e a Efeitos de som. */
 export const isOffImageTrack = (k: TrackKind): boolean => isSoundTrack(k) || k === 'camera' || k === 'sfx';
 
@@ -850,6 +850,7 @@ export function createProject(name = 'Sem título', format?: { width: number; he
       { id: 'trk_camera', kind: 'camera', name: 'Câmera', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_sfx', kind: 'sfx', name: 'Efeitos de som', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_voice', kind: 'voice', name: 'Áudio', hidden: false, locked: false, gainDb: 0, muted: false },
+      { id: 'trk_sounds', kind: 'sounds', name: 'Sons', hidden: false, locked: false, gainDb: 0, muted: false },
       { id: 'trk_music', kind: 'audio', name: 'Música', hidden: false, locked: false, gainDb: -12, muted: false },
     ],
     clips: [],
@@ -878,15 +879,20 @@ export function trackForKind(p: Project, kind: ClipKind): Track | undefined {
 const TRACK_OF: Record<ClipKind, TrackKind> = { video: 'video', image: 'graphics', shape: 'graphics', effect: 'effects', title: 'text', caption: 'captions', camera: 'camera', audio: 'audio', sfx: 'sfx' };
 /** A faixa padrão do tipo de clipe (o áudio vai para a Música; o som separado de um vídeo, para a faixa Áudio). */
 export const trackKindOf = (kind: ClipKind): TrackKind => TRACK_OF[kind];
-/** O clipe pode ficar numa faixa desse tipo: a do tipo dele, ou a faixa Áudio para um clipe de áudio. */
-export const fitsTrack = (kind: ClipKind, track: TrackKind): boolean => track === TRACK_OF[kind] || (kind === 'audio' && track === 'voice');
+/** O clipe pode ficar numa faixa desse tipo: a do tipo dele, ou as faixas Áudio e Sons para um clipe de áudio. */
+export const fitsTrack = (kind: ClipKind, track: TrackKind): boolean => track === TRACK_OF[kind] || (kind === 'audio' && (track === 'voice' || track === 'sounds'));
+
+/** Clipe de áudio na faixa Sons (som pronto ou efeito): não abaixa na fala e tem o próprio fader. */
+export function isSoundClip(p: Pick<Project, 'tracks'>, c: Clip): c is AudioClip {
+  return c.kind === 'audio' && p.tracks.find((t) => t.id === c.trackId)?.kind === 'sounds';
+}
 
 /** Clipe de áudio na faixa Áudio: o som separado de um vídeo (conta como voz, não como música). */
 export function isVoiceAudio(p: Pick<Project, 'tracks'>, c: Clip): c is AudioClip {
   return c.kind === 'audio' && p.tracks.find((t) => t.id === c.trackId)?.kind === 'voice';
 }
 
-/** Clipe de áudio na faixa Música. */
+/** Clipe de áudio na faixa Música ou na Sons: os dois ficam no lugar quando o vídeo é cortado. */
 export function isMusicClip(p: Pick<Project, 'tracks'>, c: Clip): c is AudioClip {
   return c.kind === 'audio' && !isVoiceAudio(p, c);
 }

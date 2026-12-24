@@ -19,6 +19,7 @@ import {
   type Layer3DClip,
   in3D,
   isLayer3DKind,
+  isSoundClip,
   isVoiceAudio,
   PATTERN_LABEL,
   PATTERN_SIZE_MAX,
@@ -171,7 +172,7 @@ function InspectorBody() {
         </button>
       )}
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <strong>{isVoiceAudio(s.view, c) ? 'Áudio' : KIND_LABEL[c.kind]}</strong>
+        <strong>{isVoiceAudio(s.view, c) ? 'Áudio' : isSoundClip(s.view, c) ? 'Som' : KIND_LABEL[c.kind]}</strong>
         {isDraft && (
           <span className="badge" title="O rascunho da IA mexe aqui. Se você mudar algo, o rascunho entra no vídeo e a sua mudança vem por cima (Ctrl+Z desfaz).">
             No rascunho

@@ -142,7 +142,7 @@ async function addToQueue(opts: {
   const q = s.quality;
   const folder = opts.dir || exportQueue.prefs().dir || (await getDefaultDir());
   if (!folder) return { error: `Escolha a pasta onde salvar ${content === 'audio' ? 'o áudio' : 'o vídeo'}.` };
-  const base = safeFileName(opts.name || p.name);
+  const base = safeFileName(opts.name || p.name) + (s.draft && content !== 'audio' ? ' (rascunho)' : '');
   const ext = fileExtension(content, s.audioFormat);
   const format = content === 'audio' ? audioFormatName(s.audioFormat) : formatName(s.preset, opts.platform, fmt.width, fmt.height);
   // Nome repetido: "Vídeo (TikTok sem som).mp4" no Só o vídeo; no Só o áudio, "Vídeo (2).mp3", como no Windows.
@@ -164,6 +164,7 @@ async function addToQueue(opts: {
       volume: sound ? s.volume : 'original',
       content,
       audioFormat: s.audioFormat,
+      ...(s.draft && content !== 'audio' ? { draft: true } : {}),
     },
     estimate:
       content === 'audio'
@@ -220,7 +221,7 @@ export async function exportFromChat(params: Record<string, unknown>, by: 'claud
   } else if (params.width !== undefined || params.height !== undefined) {
     return invalid('width e height só valem com format "custom".');
   }
-  for (const k of ['loudness', 'quickSync'] as const) if (params[k] !== undefined && typeof params[k] !== 'boolean') return invalid(`${k} deve ser true ou false.`);
+  for (const k of ['loudness', 'quickSync', 'draft'] as const) if (params[k] !== undefined && typeof params[k] !== 'boolean') return invalid(`${k} deve ser true ou false.`);
   if (params.name !== undefined && (typeof params.name !== 'string' || !params.name.trim())) return invalid('name deve ser um texto (sem extensão).');
   const prefs = exportQueue.prefs();
   // loudness (antigo): true = o volume das redes; false = como está.
@@ -233,6 +234,7 @@ export async function exportFromChat(params: Record<string, unknown>, by: 'claud
     quality: quality ?? prefs.quality,
     quickSync: (params.quickSync as boolean | undefined) ?? prefs.quickSync,
     volume: volume ?? legacy ?? prefs.volume,
+    draft: params.draft === true,
   };
   const r = await queueExport({ project: p, settings, platform: platform ?? prefs.platform, name: (params.name as string | undefined) ?? p.name, by });
   if ('error' in r) return { error: 'export_failed', message: r.error };
@@ -299,7 +301,9 @@ export function ExportPage() {
   const [onlyRange, setOnlyRange] = useState(false);
   const useRange = onlyRange && !!range;
   const toExport = useMemo(() => (useRange && range ? projectRange(project, range[0], range[1]) : project), [project, useRange, range?.[0], range?.[1]]);
-  const settings: ExportSettings = { ...prefs, preset };
+  // Rascunho rápido: vale só para este clique (não fica guardado, para um vídeo de publicar nunca sair em rascunho sem querer).
+  const [draft, setDraft] = useState(false);
+  const settings: ExportSettings = { ...prefs, preset, draft: draft && prefs.content !== 'audio' };
   const content = prefs.content;
   const audioOnly = content === 'audio';
   const fmt = outputFormat(project, settings);
@@ -490,6 +494,15 @@ export function ExportPage() {
             note={range ? 'Bom para mandar um pedaço para aprovar. O projeto não muda.' : 'Marque o trecho na tela Editar (I e O, ou Shift+arrastar na régua) para exportar só ele.'}
             testId="export-range"
           />
+          {!audioOnly && (
+            <Switch
+              on={draft}
+              onChange={setDraft}
+              label="Rascunho rápido"
+              note="Para conferir a montagem, não para publicar: sai em 720p, com metade dos quadros por segundo e sem o Rastro ao andar. Bem mais rápido em projeto pesado."
+              testId="export-draft"
+            />
+          )}
           {!audioOnly && (
             <Switch
               on={prefs.quickSync && qsv !== false}

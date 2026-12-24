@@ -5,6 +5,7 @@ import { useSyncExternalStore } from 'react';
 import { VOLUME_MODES } from '../core/export';
 import { blendSpeed, DEFAULT_EXPORT_SETTINGS, type ExportSettings, type Platform } from '../core/exportSettings';
 import type { Project } from '../core/model';
+import { remainingByWork } from '../core/exportWork';
 import { cancelExport, type ExportOutput, type ExportProgress, type ExportResult, exporterBusy, exportProject, isExporting } from './exporter';
 import { renderCache } from './renderCache';
 import { showToast } from './ui';
@@ -24,6 +25,8 @@ export interface QueueItem {
   total: number;
   /** Quando os quadros começaram (para o "falta ~1 min"). */
   framesSince?: number;
+  /** Parte do trabalho dos quadros já feita (0 a 1). */
+  work?: number;
   /** Estimativa feita ao entrar na fila. */
   estimate: { seconds: number; bytes: number };
   result?: ExportResult;
@@ -192,7 +195,7 @@ async function run(it: QueueItem): Promise<void> {
       signal,
       onProgress: (p) => {
         const cur = items.find((x) => x.id === it.id);
-        const patch: Partial<QueueItem> = { frame: p.frame, total: p.total, phase: p.phase };
+        const patch: Partial<QueueItem> = { frame: p.frame, total: p.total, phase: p.phase, work: p.work };
         if (p.phase === 'frames' && !cur?.framesSince) patch.framesSince = performance.now();
         // Um aviso por quadro seria demais para a tela: só quando muda o ponto percentual ou a fase.
         if (!cur || cur.phase !== p.phase || Math.floor((p.frame / p.total) * 100) !== Math.floor((cur.frame / cur.total) * 100)) update(it.id, patch);
@@ -228,5 +231,6 @@ export function remainingSeconds(it: QueueItem, now = performance.now()): number
   if (it.state !== 'running' || !it.framesSince || it.frame < 3) return null;
   const elapsed = (now - it.framesSince) / 1000;
   if (elapsed < 1) return null;
-  return ((it.total - it.frame) * elapsed) / it.frame;
+  // Pelo trabalho de cada quadro quando a exportação diz (um trecho leve no começo não promete um fim rápido).
+  return (it.work ? remainingByWork(elapsed, it.work) : null) ?? ((it.total - it.frame) * elapsed) / it.frame;
 }

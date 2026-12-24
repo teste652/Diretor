@@ -122,8 +122,9 @@ function indexOf(p: Project): ProjectIndex {
   // número das outras, e as chaves de antes continuam valendo.
   const trackIndex = new Map<string, number>();
   let n = 0;
-  // A faixa Áudio (som separado dos vídeos) e a Efeitos de som também vieram depois: o mesmo meio número.
-  for (const t of p.tracks) trackIndex.set(t.id, t.kind === 'effects' || t.kind === 'voice' || t.kind === 'sfx' ? n - 0.5 : n++);
+  // A faixa Áudio (som separado dos vídeos) e a Efeitos de som também vieram depois: o mesmo meio número. A Sons, um
+  // número só dela: o mesmo som ali não abaixa na fala nem passa pela limpeza da voz.
+  for (const t of p.tracks) trackIndex.set(t.id, t.kind === 'effects' || t.kind === 'voice' || t.kind === 'sfx' ? n - 0.5 : t.kind === 'sounds' ? n - 0.25 : n++);
   const ix: ProjectIndex = {
     visible,
     media: new Map(p.media.map((m) => [m.id, m])),
@@ -512,6 +513,13 @@ export function renderSize(width: number, height: number): { width: number; heig
 
 /** Taxa de bits do vídeo renderizado: leve para tocar, sem artefato visível na prévia. */
 export const RENDER_BITRATE = 4_000_000;
+
+/**
+ * Quanto tempo (ms) a pessoa precisa estar parada para o preparo da prévia seguir. Cada quadro dele prende a tela
+ * enquanto desenha: com quadro leve, o sossego de sempre (`base`); com quadro pesado, oito vezes o que ele demora (até
+ * 20 s), para a tela não prender a cada pausa curta de quem está editando.
+ */
+export const calmFor = (lastFrameMs: number, base: number): number => Math.max(base, Math.min(20_000, lastFrameMs * 8));
 
 /** Trecho pronto que contém `t` (o arquivo dele existe). */
 export function readyRangeAt<T extends { start: number; end: number }>(ranges: readonly T[], t: number): T | undefined {

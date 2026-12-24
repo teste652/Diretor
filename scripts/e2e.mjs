@@ -3762,6 +3762,39 @@ check(
   JSON.stringify({ arquivo: mutedIt && `${basename(mutedIt.out)}: ${mutedIt.state} ${mutedIt.error ?? ''}`, video: /Video: .*/.exec(mutedProbe)?.[0] ?? 'sem vídeo', som: /Audio: .*/.exec(mutedProbe)?.[0] ?? 'sem som', ui: videoUi }),
 );
 for (const it of soEnd) dropIfOk(it.out, it.state === 'done');
+// Rascunho rápido: 720p, metade dos quadros por segundo acima de 30 e sem rastro; o nome diz que é rascunho, e a chave
+// vale só para aquele clique (não fica guardada).
+{
+  const before = await ev(() => document.querySelector('[data-testid=export-summary]')?.textContent ?? '');
+  const n = await ev(() => window.__diretor.exportQueue.items().length);
+  await page.click('[data-testid=export-draft]');
+  await page.waitForTimeout(80);
+  const summary = await ev(() => document.querySelector('[data-testid=export-summary]')?.textContent ?? '');
+  await page.click('[data-testid=export-go]');
+  await page.waitForFunction((n) => ['done', 'failed', 'cancelled'].includes(window.__diretor.exportQueue.items()[n]?.state), n, { timeout: 120_000 });
+  const it = await ev((n) => {
+    const d = window.__diretor;
+    const x = d.exportQueue.items()[n];
+    return { state: x.state, out: x.outPath, error: x.result?.error ?? null, draft: x.output.draft === true, w: x.output.width, h: x.output.height, fps: x.output.fps, projectFps: d.session.project.settings.fps, saved: d.exportQueue.prefs().draft ?? null };
+  }, n);
+  await page.click('[data-testid=export-draft]');
+  const probe = probeOf(it.out);
+  check(
+    'Rascunho rápido: sai em 720p com metade dos quadros por segundo (acima de 30), o nome diz "(rascunho)" e a chave não fica guardada',
+    it.state === 'done' &&
+      it.draft &&
+      Math.min(it.w, it.h) === 720 &&
+      it.fps === (it.projectFps > 30 ? it.projectFps / 2 : it.projectFps) &&
+      /\(rascunho\)/.test(basename(it.out)) &&
+      new RegExp(`Video: h264.* ${it.w}x${it.h}`).test(probe) &&
+      new RegExp(`${it.fps} fps`).test(probe) &&
+      summary !== before &&
+      summary.includes(`${it.w}×${it.h}`) &&
+      it.saved === null,
+    JSON.stringify({ it, summary, video: /Video: .*/.exec(probe)?.[0] ?? 'sem vídeo' }),
+  );
+  dropIfOk(it.out, it.state === 'done');
+}
 await ev(() => window.__diretor.exportQueue.clearFinished());
 
 // Quick Sync que falha (driver, placa ocupada, ou um computador sem ele, como o do CI): o vídeo sai pelo processador, sozinho.
@@ -12457,7 +12490,7 @@ dropIfOk(pedacos, pedOk);
     d.pages.set('editar');
     d.playback.seek(0);
   });
-  const clipsB3 = (kind) => ev((k) => window.__diretor.session.project.clips.filter((c) => c.kind === k).map((c) => ({ id: c.id, name: c.name, start: c.start, duration: c.duration })), kind);
+  const clipsB3 = (kind) => ev((k) => window.__diretor.session.project.clips.filter((c) => c.kind === k).map((c) => ({ id: c.id, trackId: c.trackId, name: c.name, start: c.start, duration: c.duration })), kind);
 
   // Um som pronto: o + põe na faixa Música, na agulha.
   await ev(() => window.__diretor.playback.seek(1));
@@ -12467,7 +12500,7 @@ dropIfOk(pedacos, pedOk);
   await untilMs(async () => (await clipsB3('audio')).length === 1, 15_000);
   const sndB3 = await clipsB3('audio');
   await shot('sons-1-prontos');
-  check('Sons prontos: o + põe o som na linha do tempo, em volta da agulha', sndB3.length === 1 && sndB3[0].start <= 1.01 && sndB3[0].start + sndB3[0].duration > 1, JSON.stringify(sndB3));
+  check('Sons prontos: o + põe o som na faixa Sons, em volta da agulha', sndB3.length === 1 && sndB3[0].trackId === 'trk_sounds' && sndB3[0].start <= 1.01 && sndB3[0].start + sndB3[0].duration > 1, JSON.stringify(sndB3));
   // A busca acha sem acento e pelo que o som é ("dinheiro" acha a caixa registradora e a moeda); o achado entra na agulha.
   await page.getByTestId('ready-sounds-search').fill('dinheiro');
   const foundB3 = await ev(() => [...document.querySelectorAll('[data-testid=ready-sounds] .sfx-tile')].map((b) => b.getAttribute('data-testid')));

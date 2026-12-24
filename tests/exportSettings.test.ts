@@ -51,6 +51,7 @@ import {
   fmtFps,
   fmtSize,
   hasAudio,
+  draftFormat,
   outputFormat,
   presetFor,
   SAFE_MARGIN,
@@ -89,6 +90,16 @@ describe('formatos da exportação', () => {
     expect(presetFor(proj(1280, 720))).toBe('youtube');
     expect(presetFor(proj(3840, 2160))).toBe('youtube4k');
     expect(presetFor(proj(1080, 1080))).toBe('custom');
+  });
+
+  it('rascunho rápido: lado menor em 720 (nunca aumenta), e metade dos quadros por segundo acima de 30', () => {
+    expect(draftFormat({ width: 1080, height: 1920, fps: 60 })).toEqual({ width: 720, height: 1280, fps: 30 });
+    expect(draftFormat({ width: 1920, height: 1080, fps: 30 })).toEqual({ width: 1280, height: 720, fps: 30 });
+    expect(draftFormat({ width: 3840, height: 2160, fps: 50 })).toEqual({ width: 1280, height: 720, fps: 25 });
+    expect(draftFormat({ width: 640, height: 360, fps: 24 })).toEqual({ width: 640, height: 360, fps: 24 });
+    expect(outputFormat(proj(1920, 1080, 60), settings({ preset: 'youtube', draft: true }))).toEqual({ width: 1280, height: 720, fps: 30 });
+    expect(outputFormat(proj(1080, 1920, 60), settings({ preset: 'vertical', draft: true }))).toEqual({ width: 720, height: 1280, fps: 30 });
+    expect(outputFormat(proj(1080, 1920, 60), settings({ preset: 'vertical' }))).toEqual({ width: 1080, height: 1920, fps: 60 });
   });
 
   it('tamanho e fps de saída: sempre o fps do projeto (até 60) em todo formato; personalizado par, com o do projeto quando vazio', () => {
@@ -487,7 +498,7 @@ describe('volume no padrão das redes (ffmpeg)', () => {
     expect(await fitLimiter(m, LOUD_LUFS, same)).toMatchObject({ limitGain: 11, target: LOUD_LUFS });
     expect(scans).toBe(0);
     expect((await fitLimiter({ ...m, input_tp: 0 }, LOUD_LUFS, same)).limitGain).toBe(11 + LOUD_MAX_EXTRA_DB);
-    expect(LOUD_PEAK_DB).toBeLessThan(-1);
+    expect(LOUD_PEAK_DB).toBeLessThanOrEqual(-2.5); // o AAC passou de 0 dBTP com −1,5
   });
 
   it('projeto sem som: nada a medir', () => {
