@@ -10949,6 +10949,8 @@ dropIfOk(pedacos, pedOk);
   await page.mouse.dblclick(bg.x + bg.width * 0.75, bg.y + bg.height / 2);
   const added = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'kf_e2e').props.y.keyframes.length);
   await shot('kf-grafico');
+  // A área de transferência é a do PC: sem limpar, o texto de uma rodada anterior passaria pelo que o app copiou agora.
+  await app.evaluate(({ clipboard }) => clipboard.clear());
   await page.getByTestId('kf-copy-keys').click();
   await untilMs(() => app.evaluate(async ({ clipboard }) => (await clipboard.readText()).split('\n').length === 3), 3000);
   const keysCopied = await app.evaluate(({ clipboard }) => clipboard.readText());
