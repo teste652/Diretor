@@ -34,8 +34,12 @@ interface ClipState {
   height: number;
   cs?: VideoColorSpaceInit;
   canvas: OffscreenCanvas | null;
+  /** O canvas foi criado para a placa de vídeo (true) ou para a memória (false). */
+  canvasGpu?: boolean;
   /** Último instante pedido (no arquivo). */
   last: number;
+  /** O tempo, no arquivo, do quadro que está no canvas (null: nenhum ainda, ou o canvas mudou). */
+  pts: number | null;
   restarts: number;
 }
 
@@ -45,13 +49,15 @@ export interface VideoStats {
   element: number;
   /** Por que algum clipe voltou ao <video> (para o registro). */
   notes: string[];
+  /** Quadros que repetiram o anterior e não precisaram vir de novo (30 fps numa linha de 60, câmera lenta). */
+  repeated: number;
 }
 
 export class ExportVideos {
   private clips = new Map<string, ClipState>();
   /** Leitores que estão fechando (o dispose espera os ffmpeg saírem). */
   private closing: Promise<boolean>[] = [];
-  readonly stats: VideoStats = { reader: 0, element: 0, notes: [] };
+  readonly stats: VideoStats = { reader: 0, element: 0, notes: [], repeated: 0 };
   private probe: OffscreenCanvasRenderingContext2D | null = null;
   /** Arquivos já conferidos com o <video>: o tamanho e as cores (os outros pedaços do mesmo arquivo não conferem de novo). */
   private files = new Map<string, { w: number; h: number; width: number; height: number; cs: VideoColorSpaceInit }>();
@@ -61,7 +67,22 @@ export class ExportVideos {
     private resolve: (m: MediaItem) => string,
     /** false: sempre o <video> (como antes). */
     private enabled = true,
+    /**
+     * O quadro da exportação é montado na placa de vídeo: o quadro de cada vídeo também fica nela (a placa converte as
+     * cores e o quadro entra na imagem sem passar pela memória). false: na memória, como o quadro da exportação.
+     */
+    private gpu = false,
   ) {}
+
+  /** A exportação mudou de lugar (da placa para o processador): os próximos quadros dos vídeos acompanham. */
+  setGpu(gpu: boolean): void {
+    this.gpu = gpu;
+  }
+
+  /** O clipe já foi aberto (o primeiro quadro dele já passou por aqui). */
+  isOpen(clipId: string): boolean {
+    return this.clips.has(clipId);
+  }
 
   /** Deixa pronto o quadro do clipe no instante `src` do arquivo (pelo ffmpeg ou posicionando o <video>). */
   async prepare(clip: VideoClip, project: Project, src: number, protect: ReadonlySet<string>): Promise<void> {
@@ -120,6 +141,7 @@ export class ExportVideos {
       this.stats.element++;
     }
     st.canvas = null;
+    st.pts = null;
     if (why) this.stats.notes.push(`${clip.id}: ${why}`);
   }
 
@@ -135,10 +157,18 @@ export class ExportVideos {
         st.id = r.id;
       }
       if (st.id === null) return false;
-      const r = await api.framesGet(st.id, src);
+      // O canvas tem de ser do lugar certo (placa ou memória) para valer como "já tenho este quadro".
+      const have = st.canvas && st.canvasGpu === this.gpu ? st.pts : null;
+      const r = await api.framesGet(st.id, src, have ?? undefined);
       if ('error' in r) return false;
       st.last = src;
+      // O mesmo quadro de antes (30 fps numa linha de 60, câmera lenta): já está desenhado.
+      if ('same' in r) {
+        this.stats.repeated++;
+        return true;
+      }
       this.draw(st, r.data);
+      st.pts = r.pts;
       return true;
     } catch {
       return false;
@@ -146,9 +176,12 @@ export class ExportVideos {
   }
 
   private draw(st: ClipState, data: Uint8Array): void {
-    if (!st.canvas) st.canvas = new OffscreenCanvas(st.w, st.h);
-    // Na memória, como o canvas da exportação: sem ida e volta à placa de vídeo a cada quadro.
-    const g = st.canvas.getContext('2d', { willReadFrequently: true })!;
+    if (!st.canvas || st.canvasGpu !== this.gpu) {
+      st.canvas = new OffscreenCanvas(st.w, st.h);
+      st.canvasGpu = this.gpu;
+    }
+    // No mesmo lugar do canvas da exportação (a memória ou a placa): sem ida e volta à placa de vídeo a cada quadro.
+    const g = st.canvas.getContext('2d', { willReadFrequently: !this.gpu })!;
     const vf = new VideoFrame(data, { format: 'I420', codedWidth: st.w, codedHeight: st.h, timestamp: 0, ...(st.cs ? { colorSpace: st.cs } : {}) });
     try {
       g.drawImage(vf, 0, 0);
@@ -164,7 +197,7 @@ export class ExportVideos {
    */
   private async open(clip: VideoClip, project: Project, src: number, protect: ReadonlySet<string>): Promise<ClipState> {
     const media = project.media.find((m) => m.id === clip.mediaId);
-    const st: ClipState = { mode: 'element', id: null, path: '', w: 0, h: 0, width: 0, height: 0, canvas: null, last: src, restarts: 0 };
+    const st: ClipState = { mode: 'element', id: null, path: '', w: 0, h: 0, width: 0, height: 0, canvas: null, last: src, pts: null, restarts: 0 };
     const api = window.diretor;
     const usable = this.enabled && !!media && !!api?.framesOpen && typeof VideoFrame !== 'undefined';
     const path = media ? this.resolve(media) : '';
@@ -223,11 +256,12 @@ export class ExportVideos {
       }
       st.id = opened.id;
       const got = await api.framesGet(st.id, src);
-      if ('error' in got) {
+      if ('error' in got || 'same' in got) {
         this.closeReader(st);
-        this.lastError = got.error;
+        this.lastError = 'error' in got ? got.error : 'sem quadro';
         return null;
       }
+      st.pts = got.pts;
       return got.data;
     } catch (e) {
       this.closeReader(st);

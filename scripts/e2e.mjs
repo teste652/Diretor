@@ -1206,6 +1206,22 @@ const lastExportLog = () => {
   check('exportação lê o vídeo em sequência (ffmpeg), sem posicionar quadro a quadro', info?.videos?.reader >= 1 && info?.videos?.element === 0, JSON.stringify(info?.videos ?? null));
   check('registro da exportação tem o tempo de cada etapa', info && info.ok === true && info.msTotal && typeof info.msTotal.render === 'number' && info.porSegundo?.length >= 4, JSON.stringify(info?.msTotal ?? null));
 }
+// Onde o quadro é montado: sem placa de vídeo de verdade (como aqui), no processador. Pedindo a placa, o Diretor
+// confere o primeiro quadro com o do processador antes de seguir, e o vídeo sai igual.
+{
+  const onCpu = lastExportLog()?.quadro;
+  const mp4Gpu = join(out, 'exportado-placa.mp4');
+  await ev(() => (window.__diretorExportCanvas = 'placa'));
+  const expGpu = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), mp4Gpu);
+  await ev(() => delete window.__diretorExportCanvas);
+  const info = lastExportLog();
+  const same = expGpu.ok ? psnr(mp4, mp4Gpu) : 0;
+  check(
+    'exportação: quadro montado no processador sem placa de verdade; pedindo a placa, confere o primeiro quadro e o vídeo sai igual',
+    onCpu === 'processador' && expGpu.ok && info?.quadro === 'placa' && !info?.quadroNota && same > 40,
+    JSON.stringify({ onCpu, quadro: info?.quadro, nota: info?.quadroNota ?? null, same, error: expGpu.error ?? null }),
+  );
+}
 const probe = spawnSync(FFMPEG, ['-hide_banner', '-i', mp4], { encoding: 'utf8' }).stderr;
 const dur = /Duration: (\d+):(\d+):([\d.]+)/.exec(probe);
 const seconds = dur ? Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]) : 0;

@@ -66,8 +66,8 @@ import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { No3DNote, useNo3D } from './No3DNote';
 import { scene3d, scene3dPass } from './scene3dPass';
-import { useCutouts } from './cutouts';
-import { useErases } from './erases';
+import { useCutoutImages } from './cutouts';
+import { useEraseImages } from './erases';
 import { imageGetter, imagePool, isImagePath } from './images';
 import { importImage, importPaths } from './MediaPanel';
 import { onPreviewDrawn, previewPool, togglePlay, liveFrames } from './Preview';
@@ -697,8 +697,8 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
   useEffect(() => onPreviewDrawn(() => setTick((n) => n + 1)), []);
   useEffect(() => imagePool.onLoad(() => setTick((n) => n + 1)), []);
   useNo3D();
-  useCutouts();
-  useErases();
+  useCutoutImages();
+  useEraseImages();
   // Tocando: redesenha a cada quadro da tela (os vídeos andam pela prévia escondida).
   useEffect(() => {
     if (!playing) return;

@@ -4,6 +4,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Exportar mais rápido em PC com placa de vídeo:** o quadro agora é montado na placa. Antes ele era montado na memória e cada efeito, 3D e transição precisava ser copiado da placa de volta, o que tomava quase um terço do tempo. O Diretor compara o primeiro quadro com o jeito antigo e, se não bater, volta sozinho para ele. O arquivo `exportacao.log` diz qual dos dois foi usado.
+- **Vídeo de 30 fps em projeto de 60:** ao exportar, o quadro que se repete não é mais buscado e desenhado de novo.
+- **Prévia parada mais leve:** enquanto o app recortava a pessoa, apagava um risco ou preparava um vídeo mais leve, a prévia era refeita várias vezes por segundo sem nada ter mudado, e cada clique demorava. Agora ela só é refeita quando chega uma imagem que faltava.
+- **Prévia depois do conta-gotas:** pegar uma cor da prévia não deixa mais a prévia lenta até reabrir o app.
 - **Tirar franja** (recorte da pessoa): some o véu meio transparente em volta do cabelo solto, e a letra de trás chega até o cabelo. Antes ela sumia alguns pixels antes.
 - **Conferir quadro a quadro** e **Ajustar contorno sozinho** acertam no cabelo solto: o fio que é meio cabelo, meio fundo não conta mais como erro, e o ajuste não escolhe mais uma borda que come o cabelo.
 - **Exportação no quadro certo:** depois de uns 100 segundos de um vídeo, 1 em cada 3 quadros podia sair repetido. Vídeos que não começam exatamente no zero também saíam 1 quadro fora da prévia, no vídeo, no recorte e no que foi apagado. Os pedaços já preparados são refeitos.
