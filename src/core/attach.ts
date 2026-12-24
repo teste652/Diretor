@@ -217,6 +217,16 @@ export function groupMembers(p: Project, id: string): Clip[] {
   return out;
 }
 
+/** Os ids com as camadas de dentro dos grupos que estão entre eles. */
+export function withMembers(p: Project, ids: readonly string[]): string[] {
+  const out = new Set(ids);
+  for (const id of ids) {
+    const c = findClip(p, id);
+    if (c && isGroup(c)) for (const m of groupMembers(p, id)) out.add(m.id);
+  }
+  return [...out];
+}
+
 function groupSim(p: Project, g: ShapeClip, t: number): Sim {
   const { x, y } = g.group!;
   return about(x, y, x + evalClipProp(g, 'x', t), y + evalClipProp(g, 'y', t), Math.max(1e-6, evalClipProp(g, 'scale', t)), (evalClipProp(g, 'rotZ', t) * Math.PI) / 180);

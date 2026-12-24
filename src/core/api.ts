@@ -105,6 +105,14 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
   // Presa no 3D do vídeo (sem as matrizes): x, y, z, giro e tamanho contam a partir do ponto preso.
   if ('glue' in c && c.glue) out.glue = glueSummary(c.glue, p);
   if ('parentId' in c && c.parentId) out.parentId = c.parentId;
+  if ('group' in c && c.group) {
+    out.group = c.group;
+    delete out.shape;
+  }
+  if ('pin' in c && c.pin) {
+    const g = c.pin;
+    out.pin = { solveId: g.solve.id, videoId: g.videoId, size: g.size, turn: g.turn, smooth: g.smooth, sourceFrom: r3(g.solve.t[0]), sourceTo: r3(g.solve.t.at(-1)!), ...(g.fix ? { fixes: g.fix.length } : {}) };
+  }
   // Máscaras: a forma, os pontos, o inverter e as outras em `more` (posição, tamanho, cantos e borda são as props
   // mask* da 1ª, mask2* da 2ª...). Recorte por outra camada, e de quem esta camada é o molde (ela não aparece sozinha).
   if ('mask' in c && c.mask) out.mask = c.mask;

@@ -3,6 +3,8 @@
 // e os keyframes ([ e ]) e o zoom.
 // Inspirados no Premiere, no DaVinci Resolve e no CapCut. A tabela do cartão de atalhos fica em shortcuts.ts.
 
+import { groupMembers, isGroup, withMembers } from '../core/attach';
+import { groupBlock } from '../core/attachOps';
 import type { Clip } from '../core/model';
 import { type KeyframeCopy, keyframesAt, snapshotClips } from '../core/clipboard';
 import { type ClipMask, isMaskKind, maskCount, maskIndexOfProp, maskItems, maskPathIndex } from '../core/mask';
@@ -45,7 +47,7 @@ export function copySelection(): boolean {
       return true;
     }
   }
-  const clips = snapshotClips(view(), sel.clipIds);
+  const clips = snapshotClips(view(), withMembers(view(), sel.clipIds));
   if (!clips.length) {
     showToast('Escolha um clipe (ou um ponto) para copiar.');
     return false;
@@ -55,11 +57,31 @@ export function copySelection(): boolean {
   return true;
 }
 
+/** Ctrl+G: as camadas escolhidas viram um grupo, com posição, tamanho, giro e opacidade próprios. */
+export function groupSelection(): void {
+  const ids = session.selection.clipIds;
+  const inside = new Set(ids.flatMap((id) => groupMembers(view(), id).map((m) => m.id)));
+  const list = ids.filter((id) => !inside.has(id));
+  if (list.length < 2) return void showToast('Escolha duas camadas ou mais (Ctrl + clique) para agrupar.');
+  const why = groupBlock(view(), list);
+  if (why) return void showToast(why, true);
+  const id = newId('grp');
+  if (run([{ op: 'group', clipIds: list, id }], `Agrupar ${list.length} camadas`)) session.setSelection({ clipIds: [id] });
+}
+
+/** Ctrl+Shift+G: desfaz os grupos escolhidos; cada camada fica onde está. */
+export function ungroupSelection(): void {
+  const groups = session.selection.clipIds.filter((id) => view().clips.some((c) => c.id === id && isGroup(c)));
+  if (!groups.length) return void showToast('Escolha um grupo para desagrupar.');
+  const kids = groups.flatMap((id) => view().clips.filter((c) => (c as { parentId?: string }).parentId === id).map((c) => c.id));
+  if (run(groups.map((clipId): Op => ({ op: 'ungroup', clipId })), 'Desagrupar')) session.setSelection({ clipIds: kids });
+}
+
 /** Ctrl+X: copia os clipes escolhidos e tira (o vídeo sai sem deixar buraco, como o Delete). */
 export function cutSelection(): void {
   const ids = session.selection.clipIds;
   if (!ids.length) return void showToast('Escolha um clipe para recortar.');
-  const clips = snapshotClips(view(), ids);
+  const clips = snapshotClips(view(), withMembers(view(), ids));
   const ops = deleteOps(view(), ids);
   if (!ops.length || !run(ops, 'Recortar')) return;
   board = { kind: 'clips', clips };

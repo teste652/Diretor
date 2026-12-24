@@ -1,4 +1,6 @@
 import { colorSummary } from '../core/color/grade';
+import { groupMembers, groupOf, isGroup } from '../core/attach';
+import { ungroupSelection } from './editActions';
 import { type CSSProperties, useDeferredValue, useEffect, useState } from 'react';
 import {
   BLEND_MODES,
@@ -105,8 +107,45 @@ export function Inspector() {
   // A Força do efeito fica na seção dele (com o losango): não repete na Animação à mão.
   const animProps = editorPropsForKind(c.kind).filter((d) => !(c.kind === 'effect' && d.name === 'amount'));
 
+  if (isGroup(c))
+    return (
+      <div>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <strong>Grupo</strong>
+          <button className="btn small" title="As camadas voltam a ser soltas e ficam onde estão (Ctrl+Shift+G)" onClick={ungroupSelection} data-testid="ungroup">
+            Desagrupar
+          </button>
+        </div>
+        <div className="field">
+          <label>Nome</label>
+          <TextField value={c.name} onCommit={(v) => v.trim() && set({ name: v.trim() }, 'Nome do grupo')} testId="group-name" />
+        </div>
+        <div className="group-members" data-testid="group-members">
+          {groupMembers(s.view, c.id).map((m) => (
+            <button key={m.id} className="btn small" title="Escolher só esta camada" onClick={() => session.setSelection({ clipIds: [m.id] })}>
+              {clipLabel(m) || KIND_LABEL[m.kind]}
+            </button>
+          ))}
+        </div>
+        <PlacementSection clip={c} props={animProps} time={t} local={local} />
+        <StickSection clip={c} time={t} />
+        {(keyframeGroups(c).length > 0 || s.selection.keyframe?.clipId === c.id) && (
+          <div className="section">
+            <h4 title="As animações do grupo e o ponto ◆ escolhido na linha do tempo">Animação à mão</h4>
+            <Groups clip={c} />
+            <SelectedKeyframe clip={c} />
+          </div>
+        )}
+      </div>
+    );
+  const inGroup = groupOf(s.view, c);
   return (
     <div>
+      {inGroup && (
+        <button className="btn small group-up" title="Escolher o grupo inteiro" onClick={() => session.setSelection({ clipIds: [inGroup.id] })} data-testid="group-up">
+          ↑ {clipLabel(inGroup)}
+        </button>
+      )}
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <strong>{isVoiceAudio(s.view, c) ? 'Áudio' : KIND_LABEL[c.kind]}</strong>
         {isDraft && (

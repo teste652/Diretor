@@ -3,6 +3,7 @@
 // régua, os limites e a âncora do zoom e as teclas. Sem DOM e sem o store, para
 // os testes.
 
+import { groupMembers, isGroup, withMembers } from '../core/attach';
 import { type Clip, type Project, type VideoClip, isMusicClip, isVoiceAudio, videoRow } from '../core/model';
 import { type Op, type TrimEdge, trimLimits } from '../core/operations';
 import { MAX_RANGES, normalizeRanges, type TimeRange, tagShiftOps } from '../core/ripple';
@@ -45,8 +46,9 @@ export const VOICE_LANE = 'voice';
 export function splitTargets(view: Project, selection: string[], t: number, lane: string | null = null): string[] {
   const at = round(t);
   const unlocked = new Set(view.tracks.filter((tr) => !tr.locked).map((tr) => tr.id));
-  const fits = (c: Clip) => unlocked.has(c.trackId) && at >= c.start + MIN_DURATION - EPS && at <= c.start + c.duration - MIN_DURATION + EPS;
-  const selected = new Set(selection);
+  // Um grupo não se divide: as camadas dele, sim.
+  const fits = (c: Clip) => !isGroup(c) && unlocked.has(c.trackId) && at >= c.start + MIN_DURATION - EPS && at <= c.start + c.duration - MIN_DURATION + EPS;
+  const selected = new Set(withMembers(view, selection));
   const chosen = view.clips.filter((c) => selected.has(c.id) && fits(c));
   if (chosen.length) return chosen.map((c) => c.id);
   const onVoice = lane === VOICE_LANE;
@@ -70,7 +72,9 @@ export function lockedSplitTrack(view: Project, selection: string[], t: number, 
  * valeria para o outro também.
  */
 export function deleteOps(view: Project, selection: string[]): Op[] {
-  const selected = new Set(selection);
+  // Apagar um grupo já apaga as camadas dele.
+  const inside = new Set(view.clips.filter((c) => selection.includes(c.id) && isGroup(c)).flatMap((g) => groupMembers(view, g.id).map((m) => m.id)));
+  const selected = new Set(selection.filter((id) => !inside.has(id)));
   const sel = view.clips.filter((c) => selected.has(c.id));
   const otherVideos = view.clips.filter((c) => c.kind === 'video' && !selected.has(c.id));
   const ops: Op[] = sel.filter((c) => c.kind !== 'video').map((c): Op => ({ op: 'removeClip', clipId: c.id }));

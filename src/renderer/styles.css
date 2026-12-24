@@ -366,6 +366,7 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .clip.caption { background: #2c4157; color: #e6f3ff; }
 .clip.image { background: linear-gradient(180deg, #2f5a4a, #234537); color: #dcfff0; }
 .clip.shape { background: linear-gradient(180deg, #4a4a6b, #34344f); color: #ecebff; }
+.clip.shape.group { background: repeating-linear-gradient(135deg, #3d5568 0 8px, #354b5c 8px 16px); color: #e2f3ff; }
 .clip.camera { background: linear-gradient(180deg, #5c4a2a, #45371f); color: #fff1d6; }
 /* Efeito de vídeo: muda tudo o que está embaixo dele no trecho. */
 .clip.effect { background: linear-gradient(180deg, #5a3470, #432653); color: #f6e6ff; }
@@ -1275,3 +1276,6 @@ button.link:hover { text-decoration: underline; }
 .text-fx { display: flex; flex-direction: column; gap: 8px; }
 .text-fx > .hint { margin: 0; font-size: 11.5px; }
 .text-fx .anim-tile canvas { background: #0f1216; }
+.group-members { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.group-members .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-up { margin-bottom: 8px; }

@@ -43,7 +43,7 @@ import { marks, playback, session, setCompare, useSeamSelection, useSession } fr
 import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtCursor, Timeline } from './Timeline';
 import { isTextEntry, withIn, withOut } from './timelineLogic';
 import { mediaFileKind } from '../shared/mediaFiles';
-import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, jumpKeyframe, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimAtCursor, zoomTimeline } from './editActions';
+import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, jumpKeyframe, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimAtCursor, zoomTimeline, groupSelection, ungroupSelection } from './editActions';
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
 import { FormatButton, NewProjectModal } from './FormatPicker';
 import { createNew, flush as flushProjects, initProjects, openProject, projects, refresh as refreshProjects, saveCopy, saveNow, showProjects, updateThumb, useProjects } from './projects';
@@ -80,6 +80,7 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
     if (key === 'x') return cutSelection(), true;
     if (key === 'v') return pasteAtPlayhead(), true;
     if (key === 'a') return selectAll(), true;
+    if (key === 'g') return e.shiftKey ? ungroupSelection() : groupSelection(), true;
     // Ctrl+Q (apagar antes) e Ctrl+P (apagar depois): nas duas pontas da fileira de letras, longe uma da outra para
     // não trocar sem querer (o Bruno achou Ctrl+Q e Ctrl+W perto demais). Esquerda = antes, direita = depois. Segurar
     // a tecla não apaga de novo.

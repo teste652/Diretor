@@ -1,4 +1,5 @@
 import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { isGroup, withMembers } from '../core/attach';
 import { type Clip, type Project, type Track, type MediaClip, type MediaItem, type TimelineTag, type VideoClip, VIDEO_ROW_MAX, canHaveVideoFx, clipLabel, in3D, isBehind, isMediaClip, isProjectFps, isSoundTrack, newId, projectDuration, videoRow } from '../core/model';
 import { liftedByPlan, plannedMove, plannedMoveOps, videoRowCount } from '../core/videoRows';
 import { tagHex, tagTime, tagsByClip } from '../core/tags';
@@ -51,7 +52,7 @@ import {
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
 import { chooseProjectFps } from './projectFps';
-import { canDetachAudio, captionToTitles, copySelection, cutSelection, detachAudio, freezeAtPlayhead, moveVideoRow, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard, trimHint, trimToPlayhead } from './editActions';
+import { canDetachAudio, captionToTitles, copySelection, cutSelection, detachAudio, freezeAtPlayhead, moveVideoRow, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard, trimHint, trimToPlayhead, groupSelection, ungroupSelection } from './editActions';
 import { shortcutsCard } from './shortcuts';
 import { timelineAt, timelineCursor } from './timelineCursor';
 import { fxDrag, type FxKind } from './fxDrag';
@@ -939,11 +940,11 @@ export function Timeline() {
     const x0 = e.clientX + (scrollRef.current?.scrollLeft ?? 0);
     const locked = new Set(v.tracks.filter((tr) => tr.locked).map((tr) => tr.id));
     const chosen = new Set(sel);
-    const group = inGroup ? v.clips.filter((x) => chosen.has(x.id) && !locked.has(x.trackId)).map((x) => x.id) : [clipId];
+    const group = kind === 'move' ? withMembers(v, inGroup ? v.clips.filter((x) => chosen.has(x.id) && !locked.has(x.trackId)).map((x) => x.id) : [clipId]) : [clipId];
     // Numa faixa travada o clipe não sai do lugar, mas o clique (até na borda) ainda leva a agulha.
     if (locked.has(c.trackId)) return setDrag({ kind: 'seek', x0, needle, pointerId: e.pointerId });
     const video = kind === 'move' && c.kind === 'video';
-    const graphic = kind === 'move' && (c.kind === 'image' || c.kind === 'shape');
+    const graphic = kind === 'move' && (c.kind === 'image' || c.kind === 'shape') && !isGroup(c);
     setDrag({ kind, clipId, x0, y0: e.clientY, dt: 0, drow: 0, video, graphic, moved: false, group, needle, pointerId: e.pointerId });
     if (kind !== 'move') return;
     // Onde estavam os blocos do grupo que estão na tela (os de fora da janela desenhada não flutuam).
@@ -1607,7 +1608,7 @@ const ClipBlock = memo(function ClipBlock(props: {
   return (
     <>
       <div
-        className={`clip ${c.kind === 'audio' ? (props.voice ? 'music voice-audio' : 'music') : c.kind} ${c.kind === 'video' && c.freeze ? 'freeze' : ''} ${c.kind === 'video' && hasClipWave(c, props.videoMedia) ? 'with-wave' : ''} ${props.selected ? 'selected' : ''} ${props.isNewDraft ? 'draft-new' : ''}`}
+        className={`clip ${c.kind === 'audio' ? (props.voice ? 'music voice-audio' : 'music') : c.kind} ${c.kind === 'video' && c.freeze ? 'freeze' : ''} ${c.kind === 'video' && hasClipWave(c, props.videoMedia) ? 'with-wave' : ''} ${props.selected ? 'selected' : ''} ${isGroup(c) ? 'group' : ''} ${props.isNewDraft ? 'draft-new' : ''}`}
         title={c.kind === 'video' && c.freeze
           ? 'Quadro parado. Estique a borda para durar mais. Ctrl ou Shift + clique seleciona vários clipes.'
           : 'Ctrl ou Shift + clique seleciona vários clipes.'}
@@ -1643,6 +1644,7 @@ const ClipBlock = memo(function ClipBlock(props: {
         <span className="label">
           {props.isNewDraft ? 'Rascunho da IA · ' : ''}
           {in3D(c) && <i className="d3">3D</i>}
+          {isGroup(c) && <i className="d3">grupo</i>}
           {c.kind === 'video' && c.freeze && <i className="fz">{Icon.freeze}</i>}
           {c.kind === 'effect' && <i className="fz">{Icon.fx}</i>}
           {c.kind === 'sfx' && <i className="fz sfx-ico-tl">{soundFxPreset(c.soundFx.preset)?.icon}</i>}
@@ -1941,6 +1943,8 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
       {hasSound(session.view, c) && item(c.soundFx ? 'Trocar o efeito de som…' : 'Efeito de som (só neste som)…', '', () => soundFxGallery.set(true), 'clip-menu-soundfx')}
       {isMediaClip(c) && c.soundFx && item('Tirar o efeito de som', '', () => run([{ op: 'updateClip', clipId: c.id, set: { soundFx: null } }], 'Tirar o efeito de som'), 'clip-menu-soundfx-off')}
       {Object.values(c.props).some((ap) => ap.keyframes.length) && item('Ver os pontos de animação', 'Alt+K', () => kfArea.set(true), 'clip-menu-keys')}
+      {session.selection.clipIds.length > 1 && item('Agrupar', 'Ctrl+G', groupSelection, 'clip-menu-group')}
+      {isGroup(c) && item('Desagrupar', 'Ctrl+Shift+G', ungroupSelection, 'clip-menu-ungroup')}
       <hr />
       {item('Marcar com etiqueta aqui', '', () => markWithTag({ clipId: c.id, time: menu.t }), 'clip-menu-tag')}
       {(session.view.tags ?? [])

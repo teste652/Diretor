@@ -379,11 +379,8 @@ export function useEdgeFocus(): string | null {
 export function useMaskPicked(): { clipId: string; index: number; points: number[] } | null {
   return useSyncExternalStore(maskEdit.subscribe, maskBrush.picked);
 }
-/**
- * Marcando na prévia o pedaço do fundo em que a camada `layerId` gruda (Grudar na cena), no vídeo `videoId`; `size`:
- * o tamanho também acompanha o zoom do vídeo.
- */
-export type ScenePick = { layerId: string; videoId: string; size: boolean };
+/** Marcando na prévia o pedaço do vídeo `videoId` em que a camada `layerId` fica presa (Prender no vídeo). */
+export type ScenePick = { layerId: string; videoId: string };
 let scenePickState: ScenePick | null = null;
 const scenePickListeners = new Set<() => void>();
 export const scenePick = {
@@ -402,6 +399,22 @@ export const scenePick = {
 export function useScenePick(): ScenePick | null {
   return useSyncExternalStore(scenePick.subscribe, scenePick.get);
 }
+/** Corrigir o lugar de uma camada presa no vídeo: arrastar ela na prévia muda o caminho neste quadro, não a posição. */
+let pinFixId: string | null = null;
+const pinFixListeners = new Set<() => void>();
+export const pinFix = {
+  get: () => pinFixId,
+  set(id: string | null) {
+    if (id === pinFixId) return;
+    pinFixId = id;
+    for (const fn of pinFixListeners) fn();
+  },
+  subscribe(fn: () => void) {
+    pinFixListeners.add(fn);
+    return () => pinFixListeners.delete(fn);
+  },
+};
+export const usePinFix = (): string | null => useSyncExternalStore(pinFix.subscribe, pinFix.get);
 /**
  * Prender no 3D do vídeo, na prévia. "area": arrastar em volta do objeto no vídeo `videoId`; "points": clicar os `count`
  * lugares do 3D `solveId`; "adjust": as marcas da camada com alças, para corrigir em qualquer quadro.
@@ -432,6 +445,7 @@ session.subscribe(() => {
   const sel = session.selection.clipIds[0];
   if (gluePickState && sel !== gluePickState.layerId) gluePick.set(null);
   if (scenePickState && sel !== scenePickState.layerId) scenePick.set(null);
+  if (pinFixId && (sel !== pinFixId || !session.view.clips.some((c) => c.id === pinFixId && 'pin' in c && c.pin))) pinFix.set(null);
   if (maskEditId && sel !== maskEditId) maskEdit.set(null);
   if (maskDrawState && sel !== maskDrawState.clipId) maskDraw.set(null);
   // A máscara escolhida saiu (desfazer, tirar): volta para a última que sobrou.

@@ -4,6 +4,7 @@
 // atrás do outro na mesma linha: soltar um vídeo em cima de outro o leva para a
 // primeira linha livre acima, e a faixa cresce.
 
+import { groupOf } from './attach';
 import { type Clip, type Project, VIDEO_ROW_MAX, videoRow } from './model';
 import type { Op } from './operations';
 import { round } from './time';
@@ -118,7 +119,9 @@ export function plannedMoveOps(p: Pick<Project, 'clips'>, plan: ReadonlyMap<stri
     const to = plan.get(c.id);
     if (!to) continue;
     const set: { start?: number; row?: number; behind?: boolean } = {};
-    if (Math.abs(to.start - c.start) > 1e-9) set.start = to.start;
+    // O grupo de camadas leva as de dentro com ele.
+    const byGroup = plan.has((c as { parentId?: string }).parentId ?? '') && !!groupOf(p as Project, c);
+    if (!byGroup && Math.abs(to.start - c.start) > 1e-9) set.start = to.start;
     if (to.row !== undefined && to.row !== videoRow(c)) set.row = to.row;
     if (to.behind !== undefined && (c.kind === 'image' || c.kind === 'shape') && to.behind !== (c.behind === true)) set.behind = to.behind;
     if (Object.keys(set).length) ops.push({ op: 'updateClip', clipId: c.id, set });

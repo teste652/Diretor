@@ -31,7 +31,7 @@ import { proxies, useProxies } from './proxies';
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { previewStatus } from '../core/previewStatus';
 import { useExportQueue } from './exportQueue';
-import { fmtTime, frameAt, maskBrush, maskEdit, nearestFrameTime, parseClock, playback, session, setCompare, shownProject, useCompare, useMaskBrush, useMaskDraw, useMaskEdit, useMaskIndex, usePeek, usePlayback, useSession } from './store';
+import { fmtTime, frameAt, maskBrush, maskEdit, nearestFrameTime, parseClock, pinFix, playback, session, setCompare, shownProject, useCompare, useMaskBrush, useMaskDraw, useMaskEdit, useMaskIndex, usePeek, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { isTextEntry } from './timelineLogic';
 import { frameReadyAt, mediaUrl, VideoPool, seekExact } from './video';
@@ -861,6 +861,10 @@ export function Preview() {
     if (!d || (d.dx === 0 && d.dy === 0)) return draw();
     const c = findClip(session.view, d.clipId);
     if (!c) return;
+    if (pinFix.get() === c.id && (c as Layer3DClip).pin) {
+      if (!run([{ op: 'pin', clipId: c.id, fix: { time: playback.get().time, dx: d.dx, dy: d.dy } }], 'Corrigir o lugar no vídeo')) draw();
+      return;
+    }
     const t = playback.get().time - c.start;
     const ops: Op[] = [];
     // Presa no 3D do vídeo: a posição dela conta na superfície, que pode estar de lado.
