@@ -33,7 +33,12 @@ import {
 import { paintAt, paintOn } from './cutoutPaint';
 import type { TuneColor } from './cutoutTune';
 import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from './matteEdge';
-import { settle } from './attach';
+import { groupMembers, isGroup, rootProject, settle } from './attach';
+import { blurSamples, originalId } from './layerExtras';
+import { setLinkQuad } from './link';
+import { type Fogged, lensAt, lensLook, type LensLook, throughLens } from './lens';
+import { drawnLine, lineReach, polysD, shapePolys, tipD, tipSize } from './shapePath';
+import type { P2, Poly } from './svgPath';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
@@ -259,11 +264,11 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
     if (l.kind === 'effect') {
       if (effectAt(p, l.clip, t)?.shine) return true;
     } else if (l.kind === 'scene') {
-      if (l.soft) return true;
+      if (l.soft || motionSamples(p, l.clips, t)) return true;
     } else if (l.kind === 'clip') {
       if (clipFxAt(p, l.clip, t)?.shine) return true;
       // Modo de mistura e Selecionar por cor: desenhados aqui como na exportação.
-      if (blendOp(l.clip) || softClip(l.clip)) return true;
+      if (blendOp(l.clip) || softClip(l.clip) || motionSamples(p, [l.clip], t)) return true;
       if ('colorKey' in l.clip && l.clip.colorKey) return true;
     }
   }
@@ -273,9 +278,9 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
 /** O que se desenha, do fundo para a frente: as camadas planas, as transições e cada grupo seguido de camadas 3D. */
 export type DrawItem = Layer | { kind: 'scene'; clips: Layer3DClip[]; /** Uma camada só, com mistura, luz da cena ou desfoque. */ soft?: boolean };
 
-/** A camada tem luz da cena ou desfoque: desenhada à parte, inteira, e só então posta no quadro. */
-const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight);
-/** Numa cena 3D, a camada com mistura, luz da cena ou desfoque também entra sozinha. */
+/** A camada tem sombra, luz da cena ou desfoque: desenhada à parte, inteira, e só então posta no quadro. */
+const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight) || ('shadow' in c && !!c.shadow?.power) || !!(c as Fogged).fog;
+/** Numa cena 3D, a camada com mistura, sombra, luz da cena ou desfoque também entra sozinha. */
 const apartIn3D = (c: Clip): boolean => softClip(c) || !!blendOp(c);
 
 /**
@@ -286,15 +291,31 @@ export function drawItemsAt(p: Project, t: number): DrawItem[] {
   const out: DrawItem[] = [];
   // A camada que serve de recorte para outra não aparece sozinha (como no After Effects).
   const mattes = matteSources(p);
+  const lens = lensAt(p, t);
+  const put = (c: Layer3DClip) => {
+    const last = out.at(-1);
+    if (apartIn3D(c)) out.push({ kind: 'scene', clips: [c], soft: true });
+    else if (last?.kind === 'scene' && !last.soft) last.clips.push(c);
+    else out.push({ kind: 'scene', clips: [c] });
+  };
+  // Com foco ou neblina na câmera, as camadas 3D seguidas entram da mais longe para a mais perto: as desfocadas são
+  // desenhadas uma a uma, e a ordem entre elas é a distância (não a das faixas).
+  let run: { c: Layer3DClip; look: LensLook }[] = [];
+  const flush = () => {
+    for (const r of run.sort((a, b) => b.look.depth - a.look.depth)) put(throughLens(r.c, r.look));
+    run = [];
+  };
   for (const l of layersAt(p, t, isActiveAt)) {
     if (l.kind === 'clip' && mattes.has(l.clip.id)) continue;
     if (l.kind === 'clip' && is3D(l.clip)) {
-      const last = out.at(-1);
-      if (apartIn3D(l.clip)) out.push({ kind: 'scene', clips: [l.clip], soft: true });
-      else if (last?.kind === 'scene' && !last.soft) last.clips.push(l.clip);
-      else out.push({ kind: 'scene', clips: [l.clip] });
-    } else out.push(l);
+      if (lens) run.push({ c: l.clip, look: lensLook(p, l.clip, t, lens) });
+      else put(l.clip);
+    } else {
+      flush();
+      out.push(l);
+    }
   }
+  flush();
   return out;
 }
 
@@ -400,22 +421,69 @@ export function shapeRect(p: Project, c: ShapeClip, t: number, drag?: RenderOpti
   return boxRect(p, c, c.shape.width, c.shape.height, t, drag);
 }
 
-/** O contorno da forma, num retângulo (x, y, w, h). */
-export function shapePath(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number): void {
+/** O contorno da forma, num retângulo (x, y, w, h). `k`: quanto o canvas ainda amplia (para a curva do traçado sair lisa). */
+export function shapePath(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, k = 1): void {
   ctx.beginPath();
   if (c.shape.type === 'ellipse') {
     ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
     return;
   }
-  const k = w / Math.max(1e-6, c.shape.width);
-  const r = Math.max(0, Math.min(c.shape.radius * k, w / 2, h / 2));
+  const sc = w / Math.max(1e-6, c.shape.width);
+  if (c.shape.type === 'path') return addPolys(ctx, shapePolys(c.shape, sc * k), x + w / 2, y + h / 2, sc);
+  const r = Math.max(0, Math.min(c.shape.radius * sc, w / 2, h / 2));
   if (r <= 0) ctx.rect(x, y, w, h);
   else roundRect(ctx, x, y, w, h, r);
 }
 
-/** Folga (px da forma) que o desfoque e o contorno passam da borda: a imagem pronta da forma precisa caber isso. */
+function addPolys(ctx: Ctx2D, polys: readonly Poly[], x: number, y: number, sc: number): void {
+  for (const l of polys) {
+    l.pts.forEach(([a, b], i) => (i ? ctx.lineTo(x + a * sc, y + b * sc) : ctx.moveTo(x + a * sc, y + b * sc)));
+    if (l.closed) ctx.closePath();
+  }
+}
+
+/** Folga (px da forma) que o desfoque, o contorno e as pontas passam da borda: a imagem pronta da forma precisa caber isso. */
 export function shapeBleed(c: ShapeClip): number {
-  return (c.shape.blur ?? 0) * 2.5 + (c.shape.stroke ? (c.shape.strokeWidth ?? 0) / 2 : 0);
+  return (c.shape.blur ?? 0) * 2.5 + lineReach(c.shape);
+}
+
+/** O contorno: inteiro ou só um pedaço (a linha que se desenha), tracejado ou não, com as pontas. */
+function strokeShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, sc: number, k: number, local: number): void {
+  const sh = c.shape;
+  const color = sh.stroke!;
+  const line = sh.type === 'path' || sh.from || sh.to !== undefined || sh.tip || sh.tail ? drawnLine(sh, sc * k) : null;
+  ctx.save();
+  if (line) {
+    ctx.beginPath();
+    addPolys(ctx, line.polys, x + w / 2, y + h / 2, sc);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+  }
+  if (sh.dash) {
+    ctx.setLineDash([sh.dash * sc, (sh.gap ?? sh.dash) * sc]);
+    ctx.lineDashOffset = -(sh.dashMove ?? 0) * local * sc;
+    // Traço curto com ponta redonda vira bolinha; no comprido, a ponta redonda comeria o vão.
+    ctx.lineCap = sh.dash <= (sh.strokeWidth ?? 0) * 0.5 ? 'round' : 'butt';
+  }
+  ctx.strokeStyle = color;
+  ctx.lineWidth = (sh.strokeWidth ?? 0) * sc;
+  ctx.stroke();
+  if (line) {
+    ctx.fillStyle = color;
+    const s = tipSize(sh) * sc;
+    for (const [kind, at, back] of [
+      [sh.tail, line.start, Math.PI],
+      [sh.tip, line.end, 0],
+    ] as const) {
+      if (!kind || !at) continue;
+      ctx.save();
+      ctx.translate(x + w / 2 + at.at[0] * sc, y + h / 2 + at.at[1] * sc);
+      ctx.rotate(at.angle + back);
+      ctx.fill(new Path2D(tipD(kind, s)));
+      ctx.restore();
+    }
+  }
+  ctx.restore();
 }
 
 /**
@@ -428,7 +496,8 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
   const sc = w / Math.max(1e-6, sh.width);
   const blur = (sh.blur ?? 0) * sc * k;
   if (blur > 0.01) ctx.filter = `blur(${Math.round(blur * 100) / 100}px)`;
-  shapePath(ctx, c, x, y, w, h);
+  shapePath(ctx, c, x, y, w, h, k);
+  const rule = sh.evenodd ? 'evenodd' : 'nonzero';
   if (!sh.hollow) {
     if (sh.color2) {
       const cx = x + w / 2;
@@ -447,22 +516,18 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
       g.addColorStop(1, sh.color2);
       ctx.fillStyle = g;
     } else ctx.fillStyle = sh.color;
-    ctx.fill();
+    ctx.fill(rule);
     if (sh.lights || sh.pattern) {
       // Fundo: as luzes e o quadriculado por cima da cor, só dentro da forma.
       ctx.save();
-      ctx.clip();
+      ctx.clip(rule);
       if (sh.lights) paintLights(ctx, sh, x, y, w, h, local);
       if (sh.pattern) paintPattern(ctx, sh.pattern, x, y, w, h, sc, local);
       ctx.restore();
-      shapePath(ctx, c, x, y, w, h);
+      shapePath(ctx, c, x, y, w, h, k);
     }
   }
-  if (sh.stroke && (sh.strokeWidth ?? 0) > 0) {
-    ctx.strokeStyle = sh.stroke;
-    ctx.lineWidth = (sh.strokeWidth ?? 0) * sc;
-    ctx.stroke();
-  }
+  if (sh.stroke && (sh.strokeWidth ?? 0) > 0) strokeShape(ctx, c, x, y, w, h, sc, k, local);
   if (blur > 0.01) ctx.filter = 'none';
 }
 
@@ -499,40 +564,181 @@ export function blendOp(c: Clip): GlobalCompositeOperation | null {
  * de uma vez: com o modo de mistura (cada pedaço misturado sozinho, o contorno e a letra se misturariam entre si), o
  * desfoque e a luz da cena.
  */
-function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, k: number, op: GlobalCompositeOperation, draw: (lc: Ctx2D) => void): void {
+function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, t: number, k: number, op: GlobalCompositeOperation, shots: Shot[] | null, draw: (lc: Ctx2D, shot?: Shot) => void): void {
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
-  const clean = (tag: string) => {
-    const cv = scratch(cw, ch, tag);
-    const g = cv.getContext('2d')!;
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.globalCompositeOperation = 'source-over';
-    g.globalAlpha = 1;
-    g.filter = 'none';
-    g.clearRect(0, 0, cw, ch);
-    return { cv, g };
-  };
-  let layer = clean('blend');
-  layer.g.setTransform(k, 0, 0, k, 0, 0);
-  draw(layer.g);
-  layer.g.setTransform(1, 0, 0, 1, 0, 0);
-  const blur = 'blur' in c ? (c.blur ?? 0) * k : 0;
-  if (blur > 0.05) {
-    const soft = clean('soft');
-    soft.g.filter = `blur(${blur.toFixed(3)}px)`;
-    soft.g.drawImage(layer.cv, 0, 0);
-    soft.g.filter = 'none';
-    layer = soft;
+  // Uma camada à parte pode precisar de outra (o molde dela, com desfoque): cada nível tem os canvas dele.
+  const level = apartLevel++;
+  try {
+    let layer = clean(cw, ch, `blend${level}`);
+    if (shots) averageShots(layer.g, shots, cw, ch, k, level, draw);
+    else {
+      layer.g.setTransform(k, 0, 0, k, 0, 0);
+      draw(layer.g);
+      layer.g.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    const fog = (c as Fogged).fog;
+    if (fog) {
+      layer.g.globalCompositeOperation = 'source-atop';
+      layer.g.globalAlpha = fog.amount;
+      layer.g.fillStyle = fog.color;
+      layer.g.fillRect(0, 0, cw, ch);
+      layer.g.globalCompositeOperation = 'source-over';
+      layer.g.globalAlpha = 1;
+    }
+    const blur = 'blur' in c ? (c.blur ?? 0) * k : 0;
+    if (blur > 0.05) {
+      const soft = clean(cw, ch, `soft${level}`);
+      soft.g.filter = `blur(${blur.toFixed(3)}px)`;
+      soft.g.drawImage(layer.cv, 0, 0);
+      soft.g.filter = 'none';
+      layer = soft;
+    }
+    const light = 'sceneLight' in c ? c.sceneLight : undefined;
+    if (light) lightLayer(ctx, layer.cv, layer.g, light, k);
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.filter = 'none';
+    ctx.globalCompositeOperation = op;
+    const sh = 'shadow' in c ? c.shadow : undefined;
+    if (sh?.power) {
+      // A sombra cresce com a camada, mas cai sempre para o mesmo lado da tela (a luz não gira com ela).
+      const s = k * Math.max(0, evalClipProp(c, 'scale', t));
+      ctx.shadowColor = withAlpha(sh.color, sh.power / 100);
+      ctx.shadowBlur = sh.blur * s;
+      ctx.shadowOffsetX = sh.x * s;
+      ctx.shadowOffsetY = sh.y * s;
+    }
+    ctx.drawImage(layer.cv, 0, 0, W, H);
+    ctx.restore();
+  } finally {
+    apartLevel--;
   }
-  const light = 'sceneLight' in c ? c.sceneLight : undefined;
-  if (light) lightLayer(ctx, layer.cv, layer.g, light, k);
-  ctx.save();
-  ctx.globalAlpha = 1;
-  ctx.filter = 'none';
-  ctx.globalCompositeOperation = op;
-  ctx.drawImage(layer.cv, 0, 0, W, H);
-  ctx.restore();
+}
+let apartLevel = 0;
+
+/** Um canvas de trabalho do tamanho do quadro, limpo. */
+function clean(cw: number, ch: number, tag: string): { cv: OffscreenCanvas; g: OffscreenCanvasRenderingContext2D } {
+  const cv = scratch(cw, ch, tag);
+  const g = cv.getContext('2d')!;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = 'source-over';
+  g.globalAlpha = 1;
+  g.filter = 'none';
+  g.clearRect(0, 0, cw, ch);
+  return { cv, g };
+}
+
+/** A cor "#rrggbb" com a força (0 a 1). */
+const withAlpha = (hex: string, power: number): string => `${hex}${Math.round(Math.min(1, Math.max(0, power)) * 255).toString(16).padStart(2, '0')}`;
+
+// ---------- desfoque de movimento ----------
+
+/** A camada (ou as da cena 3D) num instante de dentro do quadro. */
+interface Shot {
+  p: Project;
+  clips: VisualClip[];
+  t: number;
+}
+/** Os projetos dos instantes de dentro do quadro, guardados enquanto o quadro é o mesmo: todas as camadas dele usam. */
+const shotCache = new WeakMap<Project, Map<number, Project>>();
+
+/** Os quatro cantos de uma camada na tela (px do projeto, a partir do meio do quadro). null: sem tamanho conhecido. */
+export function layerQuad(p: Project, c: Clip, t: number): P2[] | null {
+  const { width: W, height: H } = p.settings;
+  // Um grupo: a caixa em volta das camadas dele.
+  if (isGroup(c)) {
+    const pts = groupMembers(p, c.id).flatMap((m) => (isGroup(m) || !isActiveAt(m, t) ? [] : (layerQuad(p, m, t) ?? [])));
+    if (!pts.length) return null;
+    const [xs, ys] = [pts.map((q) => q[0]), pts.map((q) => q[1])];
+    const [l, r, a, b] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    return [[l, a], [r, a], [r, b], [l, b]];
+  }
+  let size: { w: number; h: number } | null = null;
+  if (c.kind === 'video' || c.kind === 'image') {
+    const m = p.media.find((x) => x.id === c.mediaId);
+    if (m && m.width > 0 && m.height > 0) size = c.kind === 'video' ? videoFit(p, m) : imageFit(p, m, c.fit);
+  } else if (c.kind === 'shape') size = { w: c.shape.width, h: c.shape.height };
+  else if (c.kind === 'title' || c.kind === 'caption') {
+    const g = measureCtx();
+    if (g) {
+      const L = layoutText(g, p, c, t);
+      if (!in3D(c)) {
+        const [hw, hh] = [(L.width / 2 + c.style.fontSize * 0.45) * L.scale, (L.height / 2 + c.style.fontSize * 0.2) * L.scale];
+        return spin(L.cx - W / 2, L.cy - H / 2, hw, hh, flatTurn(c, t));
+      }
+      size = { w: L.width, h: L.height };
+    } else size = { w: Math.max(...c.text.split('\n').map((x) => x.length)) * c.style.fontSize * 0.55, h: c.text.split('\n').length * c.style.fontSize * 1.2 };
+  }
+  if (!size) return null;
+  if (in3D(c)) {
+    const q = projectedQuad(cameraAt(p, t), W, H, worldMatrix(p, c as Layer3DClip, t), size.w, size.h);
+    return q && q.map((o): P2 => [o.x - W / 2, o.y - H / 2]);
+  }
+  const sc = evalClipProp(c, 'scale', t);
+  return spin(evalClipProp(c, 'x', t), evalClipProp(c, 'y', t), (size.w * sc) / 2, (size.h * sc) / 2, flatTurn(c, t));
+}
+function spin(cx: number, cy: number, hw: number, hh: number, deg: number): P2[] {
+  const [c, n] = [Math.cos(deg * DEG), Math.sin(deg * DEG)];
+  return ([[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]] as P2[]).map(([x, y]) => [cx + x * c - y * n, cy + x * n + y * c]);
+}
+let measuring: OffscreenCanvasRenderingContext2D | null | undefined;
+const measureCtx = () => (measuring ??= typeof OffscreenCanvas === 'undefined' ? null : new OffscreenCanvas(8, 8).getContext('2d'));
+setLinkQuad(layerQuad);
+
+/**
+ * Os instantes em que desenhar as camadas `clips` para o rastro sair liso (null: nenhuma tem desfoque de movimento, ou
+ * nada anda o bastante neste quadro). O quadro do vídeo continua o de agora: só o lugar das camadas muda.
+ */
+export function motionSamples(p: Project, clips: readonly Clip[], t: number, k = 1, opts?: Pick<RenderOptions, 'shownTime' | 'dragOffset'>): Shot[] | null {
+  const power = Math.max(0, ...clips.map((c) => ('motionBlur' in c && c.motionBlur) || 0));
+  if (!power) return null;
+  const root = rootProject(p);
+  const open = power / 100 / p.settings.fps;
+  let cache = shotCache.get(p);
+  if (!cache) shotCache.set(p, (cache = new Map()));
+  const at = (time: number): Shot | null => {
+    let q = cache!.get(time);
+    if (!q) cache!.set(time, (q = settle(root, time, opts?.shownTime, opts?.dragOffset)));
+    const list = clips.map((c) => q!.clips.find((x) => x.id === c.id));
+    return list.every((c) => c && time >= c.start && time <= c.start + c.duration) ? { p: q, clips: list as VisualClip[], t: time } : null;
+  };
+  // Na entrada e na saída, só a parte do quadro em que a camada existe.
+  const from = Math.max(t - open / 2, ...clips.map((c) => c.start));
+  const to = Math.min(t + open / 2, ...clips.map((c) => c.start + c.duration));
+  const [a, b] = [at(from), at(to)];
+  if (!(to > from) || !a || !b) return null;
+  let far = 0;
+  clips.forEach((c, i) => {
+    if (!('motionBlur' in c && c.motionBlur)) return;
+    const [qa, qb] = [layerQuad(a.p, a.clips[i], from), layerQuad(b.p, b.clips[i], to)];
+    if (qa && qb) qa.forEach((v, j) => (far = Math.max(far, Math.hypot(v[0] - qb[j][0], v[1] - qb[j][1]))));
+  });
+  const n = blurSamples(far * k);
+  if (n < 2) return null;
+  const out = Array.from({ length: n }, (_, i) => at(from + ((to - from) * (i + 0.5)) / n)).filter((s): s is Shot => !!s);
+  return out.length > 1 ? out : null;
+}
+
+/** A média dos instantes em `g`: cada um entra com 1/n do peso (com a transparência certa nas bordas do rastro). */
+function averageShots(g: OffscreenCanvasRenderingContext2D, shots: Shot[], cw: number, ch: number, k: number, level: number, draw: (lc: Ctx2D, shot: Shot) => void): void {
+  shots.forEach((shot, i) => {
+    const one = clean(cw, ch, `shot${level}`);
+    one.g.setTransform(k, 0, 0, k, 0, 0);
+    draw(one.g, shot);
+    const a = 1 / (i + 1);
+    g.globalAlpha = a;
+    if (i) {
+      g.globalCompositeOperation = 'destination-out';
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, cw, ch);
+      g.globalCompositeOperation = 'lighter';
+    }
+    g.drawImage(one.cv, 0, 0);
+  });
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = 'source-over';
 }
 
 /** Onde a camada tem algum pixel (px do canvas), com folga: lido numa cópia 8 vezes menor. null: vazia. */
@@ -588,7 +794,12 @@ function lightLayer(ctx: Ctx2D, cv: OffscreenCanvas, g: OffscreenCanvasRendering
 /** Uma camada plana (vídeo, título, legenda, imagem ou forma) no contexto já na escala do projeto. */
 export function drawFlat(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number): void {
   const op = blendOp(c);
-  if ((op || softClip(c)) && hasOffscreen()) return drawApart(ctx, p, c, k, op ?? 'source-over', (lc) => drawFlatPlain(lc, p, c, t, opts, k));
+  const shots = hasOffscreen() ? motionSamples(p, [c], t, k, opts) : null;
+  if ((op || shots || softClip(c)) && hasOffscreen()) {
+    // O molde é o do quadro: só a camada anda dentro dele.
+    const o = shots && matteAt(p, c, t) ? { ...opts, matte: matteImage(p, c, t, opts, k) ?? undefined } : opts;
+    return drawApart(ctx, p, c, t, k, op ?? 'source-over', shots, (lc, s) => drawFlatPlain(lc, s?.p ?? p, s?.clips[0] ?? c, s?.t ?? t, o, k));
+  }
   if ((c.kind === 'title' || c.kind === 'caption') && c.style.neon && !opts.neonPass && hasOffscreen()) {
     // Neon: primeiro a luz (somada ao que já está no quadro), depois o tubo por cima.
     const matte = matteAt(p, c, t) ? matteImage(p, c, t, opts, k) : null;
@@ -1396,13 +1607,29 @@ export function sceneWithMattes(p: Project, t: number, clips: Layer3DClip[], opt
   return scene;
 }
 
+/** Uma cena com várias camadas entra inteira no quadro: sem sombra, desfoque nem luz de uma delas. */
+const SCENE = { kind: 'shape', props: {} } as unknown as ShapeClip;
+
 function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts: RenderOptions, k: number): void {
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
-  const soft = clips.length === 1 && apartIn3D(clips[0]) && !!opts.scene3d && hasOffscreen();
-  const img = opts.scene3d?.(sceneWithMattes(p, t, clips, opts, k), cw, ch, sceneSource(p, t, opts, k), k) ?? null;
-  if (img && soft) drawApart(ctx, p, clips[0], k, blendOp(clips[0]) ?? 'source-over', (lc) => lc.drawImage(img, 0, 0, W, H));
+  const shoot = (s?: Shot) => {
+    const at = s ? { p: s.p, t: s.t, clips: s.clips as Layer3DClip[] } : { p, t, clips };
+    return opts.scene3d?.(sceneWithMattes(at.p, at.t, at.clips, opts, k), cw, ch, sceneSource(p, t, opts, k), k) ?? null;
+  };
+  const apart = !!opts.scene3d && hasOffscreen();
+  const soft = apart && clips.length === 1 && apartIn3D(clips[0]);
+  // No 3D o desfoque de movimento vale para a cena: as camadas que se cobrem andam juntas.
+  const shots = apart ? motionSamples(p, clips, t, k, opts) : null;
+  const img = shots ? null : shoot();
+  if (shots) {
+    const op = soft ? (blendOp(clips[0]) ?? 'source-over') : 'source-over';
+    drawApart(ctx, p, soft ? clips[0] : SCENE, t, k, op, shots, (lc, s) => {
+      const one = shoot(s);
+      if (one) lc.drawImage(one, 0, 0, W, H);
+    });
+  } else if (img && soft) drawApart(ctx, p, clips[0], t, k, blendOp(clips[0]) ?? 'source-over', null, (lc) => lc.drawImage(img, 0, 0, W, H));
   else if (img) ctx.drawImage(img, 0, 0, W, H);
   else for (const c of clips) drawFlat(ctx, p, c, t, opts, k);
 }
@@ -1742,7 +1969,26 @@ export function videoRect(p: Project, c: VideoClip, f: { width: number; height: 
  * Desenha o quadro do tempo `t` em `ctx`, cujo tamanho em pixels deve ser o do
  * projeto vezes `opts.scale` (a prévia usa CSS para encaixar o canvas na tela).
  */
+/** Quem tem os pedaços refeitos do Apagar do vídeo (src/renderer/erases.ts): o quadro com eles por cima. */
+export type EraseSource = (p: Project, clip: VideoClip, src: number, frame: VideoFrame) => VideoFrame;
+let eraseSource: EraseSource | null = null;
+export const setEraseSource = (f: EraseSource | null): void => void (eraseSource = f);
+
+/** As mesmas opções, com o que foi apagado do vídeo já fora de cada quadro. */
+export function withErased(p: Project, t: number, opts: RenderOptions): RenderOptions {
+  const from = eraseSource;
+  if (!from || !p.clips.some((c) => c.kind === 'video' && c.erase?.length)) return opts;
+  return {
+    ...opts,
+    getVideoFrame: (c) => {
+      const f = opts.getVideoFrame(c);
+      return f && c.erase?.length ? from(p, c, opts.shownTime?.(c) ?? sourceTime(c, t), f) : f;
+    },
+  };
+}
+
 export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptions): void {
+  opts = withErased(p, t, opts);
   p = settle(p, t, opts.shownTime, opts.dragOffset);
   const { width: W, height: H } = p.settings;
   const k = opts.scale ?? 1;
@@ -1890,6 +2136,25 @@ export function planeSize(
   return { w: L.width + c.style.fontSize * 0.9, h: L.height + c.style.fontSize * 0.4 };
 }
 
+/** O ponto da tela está em cima do traço de uma linha (com folga: uma linha fina também se pega)? */
+function nearLine(p: Project, c: ShapeClip, t: number, x: number, y: number): boolean {
+  const r = shapeRect(p, c, t);
+  const sc = r.w / Math.max(1e-6, c.shape.width);
+  const [cx, cy] = [r.x + r.w / 2, r.y + r.h / 2];
+  const q = unturn(x, y, cx, cy, flatTurn(c, t));
+  const [px, py] = [(q.x - cx) / sc, (q.y - cy) / sc];
+  const reach = (c.shape.strokeWidth ?? 0) / 2 + Math.max(10, p.settings.height / 120) / sc;
+  return shapePolys(c.shape, sc).some((l) =>
+    l.pts.some((b, i) => {
+      if (!i) return false;
+      const a = l.pts[i - 1];
+      const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+      const u = Math.min(1, Math.max(0, ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(px - a[0] - dx * u, py - a[1] - dy * u) <= reach;
+    }),
+  );
+}
+
 /** Clipe visual sob o ponto (pixels do projeto), do topo para o fundo. Uma camada 3D vale onde a câmera a mostra. */
 export function hitTest(
   ctx: Ctx2D,
@@ -1917,7 +2182,11 @@ export function hitTestAll(
   const hits: Clip[] = [];
   const real = p;
   p = settle(p, t);
-  const hit = (c: Clip) => (hits.push(real === p ? c : findClip(real, c.id)!), first);
+  const hit = (c: Clip) => {
+    const own = real === p ? c : findClip(real, originalId(c.id))!;
+    if (!hits.includes(own)) hits.push(own);
+    return first;
+  };
   const clips = visibleClipsAt(p, t).reverse();
   const { width: W, height: H } = p.settings;
   let cam: ReturnType<typeof cameraAt> | undefined;
@@ -1940,7 +2209,7 @@ export function hitTestAll(
       if (!f) continue;
       if (inside(c.kind === 'video' ? videoRect(p, c, f, t) : imageRect(p, c, f, t)) && hit(c)) break;
     } else if (c.kind === 'shape') {
-      if (inside(shapeRect(p, c, t)) && hit(c)) break;
+      if ((c.shape.type === 'path' && c.shape.hollow ? nearLine(p, c, t, x, y) : inside(shapeRect(p, c, t))) && hit(c)) break;
     } else {
       const L = layoutText(ctx, p, c, t);
       const hw = (L.width / 2 + c.style.fontSize * 0.45) * L.scale;

@@ -8,7 +8,7 @@ import { backgroundOps } from '../core/backgrounds';
 import { type Clip, createProject, type Project } from '../core/model';
 import { applyOps, type Op } from '../core/operations';
 import { renderFrame } from '../core/render';
-import { CURVE, effectsFor, FX_COLORS_MAX, fxDuration, type LetterOrder, LETTER_ORDER_LABEL, LETTER_ORDERS, type TextFxPick, type TextFxSlot, TEXT_FX_SLOT_LABEL, textEffect } from '../core/textFx';
+import { CURVE, effectsFor, FX_COLORS_MAX, fxDuration, LETTER_TIMED, type LetterOrder, LETTER_ORDER_LABEL, LETTER_ORDERS, type TextFxPick, type TextFxSlot, TEXT_FX_SLOT_LABEL, textEffect } from '../core/textFx';
 import { ColorField, NumberField, run } from './ui';
 
 type TextClip = Extract<Clip, { kind: 'title' | 'caption' }>;
@@ -89,18 +89,20 @@ function usePreviewLoop(canvases: React.MutableRefObject<Map<string, HTMLCanvasE
 
 // ---------- painel ----------
 
-/** Subir em curva: a altura e o lado de onde a letra vem, o tempo entre as letras e de cada uma, a ordem e os jeitos. */
+/** Os que sobem com o tempo de cada letra à mostra (Subir em curva, Subir letra a letra, Sair de trás da linha): a altura e o lado de onde a letra vem, o tempo entre as letras e de cada uma, a ordem e os jeitos. */
 function CurveFields({ clip: c, pick }: { clip: TextClip; pick: TextFxPick }) {
   const fs = c.style.fontSize;
-  const rise = pick.rise ?? Math.round(CURVE.rise * fs);
-  const side = pick.side ?? Math.round(CURVE.side * fs);
+  const own = LETTER_TIMED[pick.effect]!;
+  const rise = pick.rise ?? Math.round(own.rise * fs);
+  const side = pick.side ?? Math.round(own.side * fs);
+  const word = (pick.by ?? own.by) === 'word';
   const save = (patch: Partial<TextFxPick>, label: string) => {
     // Uma duração guardada (vinda da IA) esticaria o tempo: mexendo aqui, valem os segundos mostrados.
     const ops: Op[] =
       pick.duration !== undefined
-        ? [{ op: 'textEffect', clipId: c.id, effect: null, slot: 'in' }, { op: 'textEffect', clipId: c.id, effect: 'letterCurve', ...withoutDuration(pick), ...patch }]
-        : [{ op: 'textEffect', clipId: c.id, effect: 'letterCurve', ...patch }];
-    run(ops, `Subir em curva: ${label}`);
+        ? [{ op: 'textEffect', clipId: c.id, effect: null, slot: 'in' }, { op: 'textEffect', clipId: c.id, effect: pick.effect, ...withoutDuration(pick), ...patch }]
+        : [{ op: 'textEffect', clipId: c.id, effect: pick.effect, ...patch }];
+    run(ops, `${textEffect(pick.effect)!.label}: ${label}`);
   };
   const num = (label: string, value: number, unit: string, min: number, max: number, step: number, digits: number, key: 'rise' | 'side' | 'gap' | 'each', title: string) => (
     <div className="field" title={title}>
@@ -111,7 +113,7 @@ function CurveFields({ clip: c, pick }: { clip: TextClip; pick: TextFxPick }) {
       </div>
     </div>
   );
-  const check = (label: string, on: boolean, key: 'overshoot' | 'fade', title: string) => (
+  const check = (label: string, on: boolean, key: 'overshoot' | 'fade' | 'cut', title: string) => (
     <label className="row" style={{ gap: 6, alignItems: 'center' }} title={title}>
       <input type="checkbox" checked={on} onChange={(e) => save({ [key]: e.target.checked }, label)} data-testid={`text-fx-curve-${key}`} />
       <span className="hint" style={{ margin: 0 }}>
@@ -123,8 +125,15 @@ function CurveFields({ clip: c, pick }: { clip: TextClip; pick: TextFxPick }) {
     <div className="text-fx-curve" data-testid="text-fx-curve">
       {num('Altura', rise, 'px', 0, CURVE.RISE_MAX, 1, 0, 'rise', 'De quantos px abaixo do lugar cada letra sai.')}
       {num('De lado', side, 'px', -CURVE.RISE_MAX, CURVE.RISE_MAX, 1, 0, 'side', 'Quantos px de lado a letra vem: + da esquerda, − da direita, 0 sobe reto.')}
-      {num('Entre letras', pick.gap ?? CURVE.gap, 's', 0, CURVE.GAP_MAX, 0.01, 2, 'gap', 'Quanto tempo uma letra espera a outra para sair.')}
-      {num('Cada letra', pick.each ?? CURVE.each, 's', CURVE.EACH_MIN, CURVE.EACH_MAX, 0.01, 2, 'each', 'Quanto tempo cada letra leva para chegar.')}
+      <div className="field" title="Uma letra de cada vez ou a palavra inteira junta.">
+        <label>Sobe</label>
+        <select className="input" value={word ? 'word' : 'letter'} onChange={(e) => save({ by: e.target.value as 'letter' | 'word' }, 'Letra ou palavra')} data-testid="text-fx-curve-by">
+          <option value="letter">Letra por letra</option>
+          <option value="word">Palavra por palavra</option>
+        </select>
+      </div>
+      {num(word ? 'Entre palavras' : 'Entre letras', pick.gap ?? own.gap, 's', 0, CURVE.GAP_MAX, 0.01, 2, 'gap', 'Quanto tempo uma letra espera a outra para sair.')}
+      {num(word ? 'Cada palavra' : 'Cada letra', pick.each ?? own.each, 's', CURVE.EACH_MIN, CURVE.EACH_MAX, 0.01, 2, 'each', 'Quanto tempo cada letra leva para chegar.')}
       <div className="field" title="Qual letra sobe primeiro.">
         <label>Ordem</label>
         <select className="input" value={pick.order ?? 'left'} onChange={(e) => save({ order: e.target.value as LetterOrder }, 'Ordem')} data-testid="text-fx-curve-order">
@@ -135,9 +144,10 @@ function CurveFields({ clip: c, pick }: { clip: TextClip; pick: TextFxPick }) {
           ))}
         </select>
       </div>
-      <div className="row" style={{ gap: 14, margin: '4px 0 6px' }}>
-        {check('Passar do ponto', pick.overshoot === true, 'overshoot', 'A letra passa um pouco do lugar e volta.')}
-        {check('Surgir aos poucos', pick.fade !== false, 'fade', 'A letra aparece aos poucos enquanto sobe (desligado: já sai inteira).')}
+      <div className="row wrap" style={{ gap: 14, margin: '4px 0 6px' }}>
+        {check('Sair de trás da linha', pick.cut ?? own.cut, 'cut', 'A parte que ainda está embaixo da linha do texto fica escondida.')}
+        {check('Passar do ponto', pick.overshoot ?? own.overshoot, 'overshoot', 'A letra passa um pouco do lugar e volta.')}
+        {check('Surgir aos poucos', pick.fade ?? own.fade, 'fade', 'A letra aparece aos poucos enquanto sobe (desligado: já sai inteira).')}
       </div>
     </div>
   );
@@ -248,7 +258,7 @@ export function TextEffectsSection({ clip: c }: { clip: TextClip }) {
     const op: Op & { op: 'textEffect' } = { op: 'textEffect', clipId: c.id, effect };
     const sp = opts.speed ?? speed;
     // Subir em curva: o tempo vem de Entre letras e Cada letra (sem duração guardada).
-    if (timed && def.id !== 'letterCurve') {
+    if (timed && !LETTER_TIMED[def.id]) {
       // Normal sem duração guardada: o padrão do efeito (o digitando acompanha o tamanho do texto).
       if (sp !== 1 || cur?.effect === effect) op.duration = Math.round(fxDuration({ effect: def.id }, charsOf(c.text)) * sp * 100) / 100;
     } else op.amount = opts.amount ?? amount;
@@ -295,8 +305,8 @@ export function TextEffectsSection({ clip: c }: { clip: TextClip }) {
           );
         })}
       </div>
-      {tab === 'in' && active?.effect === 'letterCurve' && <CurveFields clip={c} pick={active} />}
-      <div className="anim-speed" hidden={tab === 'in' && active?.effect === 'letterCurve'}>
+      {tab === 'in' && active && LETTER_TIMED[active.effect] && <CurveFields clip={c} pick={active} />}
+      <div className="anim-speed" hidden={tab === 'in' && !!active && !!LETTER_TIMED[active.effect]}>
         <span className="hint">{timed ? 'Velocidade:' : 'Intensidade:'}</span>
         {(timed ? SPEEDS : AMOUNTS).map(([label, k]) => {
           const on = timed ? speed === k : (active ? (active.amount ?? 1) : amount) === k;

@@ -251,6 +251,14 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
       g.globalAlpha = a0 * (L.whole ? 1 : Math.min(1, t.alpha)) * alphaMul;
       if (mode === 'fill') g.fillStyle = paint ?? colorOf(gl, t);
       const moved = t.rot !== 0 || t.scale !== 1 || t.scaleY !== 1;
+      if (t.cut) {
+        // Escondida embaixo da linha: o corte fica logo depois da perna das letras (g, p, q).
+        g.save();
+        g.beginPath();
+        const foot = lineY(gl.line) + oy + fs * 0.6;
+        g.rect(cx - fs * 4, foot - fs * 8, fs * 8, fs * 8);
+        g.clip();
+      }
       if (moved) {
         g.save();
         g.translate(cx, cy);
@@ -261,6 +269,7 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
         g.restore();
       } else if (mode === 'fill') g.fillText(ch, cx, cy);
       else g.strokeText(ch, cx, cy);
+      if (t.cut) g.restore();
     });
     g.globalAlpha = a0;
   };

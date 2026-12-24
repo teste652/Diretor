@@ -5,6 +5,7 @@ import { type ClipPin, groupMembers, groupOf, isGroup, outerOf, pinSigma, settle
 import { type SceneSolve, type SolveData, frameIndex, glueVideo, solveStore, toVideo, videoPlace } from './glue';
 import { layerBox } from './glueOps';
 import { type Clip, type Layer3DClip, type Layer3DFields, type Project, type VideoClip, findClip, in3D, isLayer3DKind, newId, parentOf } from './model';
+import { lookNow } from './look';
 import type { Op } from './operations';
 import { evalClipProp, evalProp, flatTurn, propDef } from './properties';
 import { sourceEnd, toSource, toTimeline } from './speed';
@@ -173,7 +174,7 @@ export function moveAll(c: Clip, prop: string, by: number, times = false): Op[] 
   const d = propDef(prop);
   const put = (v: number) => clamp(r3(times ? v * by : v + by), d?.min ?? -Infinity, d?.max ?? Infinity);
   const ap = c.props[prop];
-  if (!ap?.keyframes.length) return [{ op: 'setProperty', clipId: c.id, prop, value: put(ap?.value ?? d?.default ?? 0) }];
+  if (!ap?.keyframes.length) return [{ op: 'setProperty', clipId: c.id, prop, value: put((d?.look ? lookNow(c, prop, c.start) : ap?.value) ?? d?.default ?? 0) }];
   return ap.keyframes.map((k): Op => ({ op: 'setKeyframe', clipId: c.id, prop, t: k.t, v: put(k.v), keyframeId: k.id }));
 }
 

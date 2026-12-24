@@ -272,6 +272,8 @@ const usesTimelineTime = (ops: Op[]) =>
       o?.op === 'freezeFrame' ||
       (o?.op === 'addTemplate' && o.at !== undefined) ||
       (o?.op === 'addBackground' && o.at !== undefined) ||
+      (o?.op === 'addPiece' && o.at !== undefined) ||
+      o?.op === 'click' ||
       (o?.op === 'addEffect' && o.at !== undefined) ||
       (o?.op === 'addSoundEffect' && o.at !== undefined) ||
       (o?.op === 'cameraPass' && o.at !== undefined) ||

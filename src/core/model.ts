@@ -3,6 +3,8 @@
 
 import { type ClipGlue, normalizeGlue } from './glue';
 import { type ClipPin, normalizePin } from './attach';
+import { type LayerExtras, readExtras } from './layerExtras';
+import { flattenPath } from './svgPath';
 import { canHaveLayerBlur, canHaveSceneLight, normalizeLayerBlur, normalizeSceneLight, type SceneLight } from './sceneLight';
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
 import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx';
@@ -10,6 +12,7 @@ import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } f
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
 import { type PaintStroke, normalizePaint } from './cutoutPaint';
+import { type EraseItem, normalizeErase } from './erase';
 import { type CutoutTune, normalizeTune } from './cutoutTune';
 import { canHavePerson, type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, isPersonMatte, matteSources, normalizeMask, normalizeMatte, personEdgeToFinalPx } from './mask';
 import { type ColorKey, normalizeColorKey } from './colorKey';
@@ -270,7 +273,7 @@ export function normalizeClipColorKey(raw: unknown): ClipColorKey | null {
   return (raw as { invert?: unknown }).invert === true ? { ...k, invert: true } : k;
 }
 
-export interface Layer3DFields {
+export interface Layer3DFields extends LayerExtras {
   /** Vídeo e imagem: Selecionar por cor (sem o campo: a camada inteira). */
   colorKey?: ClipColorKey;
   /** Modo de mistura (sem o campo: Normal). */
@@ -318,6 +321,8 @@ export interface VideoClip extends MediaClipBase, Layer3DFields {
   cutoutTune?: CutoutTune;
   /** Os traços do pincel do recorte: "é pessoa" / "é fundo" (src/core/cutoutPaint.ts). */
   cutoutPaint?: PaintStroke[];
+  /** Riscos e manchas apagados do vídeo, refeitos com os quadros limpos de antes e depois (src/core/erase.ts). */
+  erase?: EraseItem[];
   /**
    * Linha na faixa Vídeo (vídeo por cima de vídeo): sem o campo, a linha de baixo (a principal, a do ripple); cada
    * linha acima é desenhada POR CIMA das de baixo. Um vídeo numa linha de cima não empurra nada ao aparar ou mudar a
@@ -439,8 +444,18 @@ export function defaultImageFit(p: Project, m: { width: number; height: number }
   return sameAspect(p, m) ? 'fill' : 'original';
 }
 
-export type ShapeType = 'rect' | 'ellipse';
-export const SHAPE_TYPES: ShapeType[] = ['rect', 'ellipse'];
+export type ShapeType = 'rect' | 'ellipse' | 'path';
+export const SHAPE_TYPES: ShapeType[] = ['rect', 'ellipse', 'path'];
+export type LineTip = 'arrow' | 'dot';
+export const LINE_TIPS: LineTip[] = ['arrow', 'dot'];
+export const LINE_POINTS_MAX = 200;
+/** De que lado de uma camada uma ligação sai. `auto`: o mais perto da outra ponta. */
+export type LinkSide = 'auto' | 'center' | 'left' | 'right' | 'top' | 'bottom';
+export const LINK_SIDES: LinkSide[] = ['auto', 'center', 'left', 'right', 'top', 'bottom'];
+export interface LineLink {
+  clipId: string;
+  side: LinkSide;
+}
 
 /** Forma desenhada pelo editor: retângulo (com cantos arredondados) ou elipse, numa cor. */
 export interface ShapeSpec {
@@ -472,6 +487,29 @@ export interface ShapeSpec {
   pattern?: ShapePattern;
   /** Luzes suaves de cor passeando dentro da forma (fundo aurora), na velocidade `speed` (1 = normal). */
   lights?: { colors: string[]; speed: number };
+  /** Só no traçado (`path`), um dos dois: os pontos de uma linha (px, em volta do meio da forma)... */
+  points?: [number, number][];
+  /** ... ligados em curva suave, ... */
+  smooth?: boolean;
+  /** ... ou, com dois pontos, arqueados para um lado (% do tamanho da linha). */
+  bend?: number;
+  /** Ou um desenho no formato do SVG, na unidade dele: ele é esticado até a largura e a altura da forma. */
+  d?: string;
+  /** O desenho tem furos pela regra par/ímpar do SVG (fill-rule="evenodd"). */
+  evenodd?: boolean;
+  /** O pedaço do contorno que aparece (0 a 100 %): de 0 a 100 animado, a linha se desenha sozinha. */
+  from?: number;
+  to?: number;
+  /** O que fica no fim e no começo da linha. */
+  tip?: LineTip;
+  tail?: LineTip;
+  /** Contorno tracejado: o traço, o vão (px) e quanto ele anda (px por segundo). */
+  dash?: number;
+  gap?: number;
+  dashMove?: number;
+  /** As pontas de uma linha de 2 pontos presas em camadas (src/core/link.ts). */
+  linkA?: LineLink;
+  linkB?: LineLink;
 }
 
 /** Tipos de quadriculado: grade, linhas (de TV), pontos, cruzes, xadrez, listras na diagonal e grade retrô (chão em perspectiva). */
@@ -531,6 +569,8 @@ export const isBehind = (c: Clip): boolean => (c.kind === 'image' || c.kind === 
 export interface CameraClip extends ClipBase {
   kind: 'camera';
   parentId?: string;
+  /** A cor da neblina (src/core/lens.ts). */
+  fogColor?: string;
 }
 
 export interface CaptionClip extends ClipBase {
@@ -579,13 +619,15 @@ export const is3D = (c: Clip): c is Layer3DClip => isLayer3DKind(c.kind) && (c a
 export const in3D = (c: Clip): boolean => is3D(c);
 /** Título ou legenda (os clipes com texto e estilo). */
 export const isTextClip = (c: Clip): c is TitleClip | CaptionClip => c.kind === 'title' || c.kind === 'caption';
-const SHAPE_NAME: Record<ShapeType, string> = { rect: 'Retângulo', ellipse: 'Círculo' };
+const SHAPE_NAME: Record<ShapeType, string> = { rect: 'Retângulo', ellipse: 'Círculo', path: 'Desenho' };
+/** O nome comum de uma forma: a linha por pontos é uma Linha; o traçado importado, um Desenho. */
+export const shapeName = (sh: ShapeSpec): string => (sh.points ? (sh.linkA || sh.linkB ? 'Ligação' : 'Linha') : SHAPE_NAME[sh.type]);
 /** Nome curto do clipe para a interface (linha do tempo, camadas, cartões). */
 export function clipLabel(c: Clip): string {
   // O contador mostra o número em que ele termina.
   if (c.kind === 'title' && c.counter) return counterText(c, c.duration);
   if (c.kind === 'title' || c.kind === 'caption') return c.text;
-  if (c.kind === 'shape') return c.name || SHAPE_NAME[c.shape.type];
+  if (c.kind === 'shape') return c.name || shapeName(c.shape);
   if (c.kind === 'camera') return c.name || 'Câmera';
   if (c.kind === 'effect') return c.name || effectName(c.effect.preset);
   if (c.kind === 'sfx') return c.name || soundFxName(c.soundFx.preset);
@@ -1153,11 +1195,12 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
         ...(canHaveLayerBlur(kind) && normalizeLayerBlur(c.blur) ? { blur: normalizeLayerBlur(c.blur) } : {}),
         ...(canHaveSceneLight(kind) && normalizeSceneLight(c.sceneLight) ? { sceneLight: normalizeSceneLight(c.sceneLight)! } : {}),
         ...(ckey ? { colorKey: ckey } : {}),
+        ...readExtras(kind, c),
         ...(glue && c.threeD === true ? { glue } : {}),
         ...(pin ? { pin } : {}),
       }
     : {};
-  if (kind === 'camera') return { ...base, kind, ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}) } satisfies CameraClip;
+  if (kind === 'camera') return { ...base, kind, ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}), ...(typeof c.fogColor === 'string' && /^#[0-9a-f]{6}$/i.test(c.fogColor) ? { fogColor: c.fogColor } : {}) } satisfies CameraClip;
   if (kind === 'effect') {
     const effect = normalizeEffect(c.effect);
     if (!effect) bad(`o efeito "${c.id}" não tem um modelo conhecido.`);
@@ -1203,6 +1246,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     const tr = normalizeTransition(c.transitionOut);
     const tune = normalizeTune(c.cutoutTune);
     const paint = normalizePaint(c.cutoutPaint);
+    const erase = normalizeErase(c.erase);
     return {
       ...mc,
       kind,
@@ -1213,6 +1257,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(c.cutout === true ? { cutout: true } : {}),
       ...(tune ? { cutoutTune: tune } : {}),
       ...(paint ? { cutoutPaint: paint } : {}),
+      ...(erase ? { erase } : {}),
       ...(isVideoRow(c.row) && c.row > 0 ? { row: c.row } : {}),
       ...(c.detachedAudio === true && c.freeze !== true ? { detachedAudio: true } : {}),
       ...l3d,
@@ -1373,7 +1418,49 @@ export function normalizeShape(raw: unknown): ShapeSpec {
     ...(str(r.color2, '') && num(r.spin, 0) !== 0 ? { spin: Math.max(-SPIN_MAX, Math.min(SPIN_MAX, num(r.spin, 0))) } : {}),
     ...(normalizePattern(r.pattern) ? { pattern: normalizePattern(r.pattern)! } : {}),
     ...(normalizeLights(r.lights) ? { lights: normalizeLights(r.lights)! } : {}),
+    ...normalizeLine(r),
   };
+}
+
+const linePoints = (v: unknown): [number, number][] | null =>
+  Array.isArray(v) && v.length >= 2 && v.length <= LINE_POINTS_MAX && v.every((q) => Array.isArray(q) && q.length === 2 && q.every((x) => Number.isFinite(x))) ? v.map((q) => [q[0], q[1]]) : null;
+
+const lineLink = (v: unknown): LineLink | null => {
+  const l = v as LineLink | null;
+  return l && typeof l === 'object' && typeof l.clipId === 'string' && l.clipId ? { clipId: l.clipId, side: LINK_SIDES.includes(l.side) ? l.side : 'auto' } : null;
+};
+
+/** O traçado (linha por pontos ou desenho do SVG), o pedaço do contorno que aparece, as pontas e o tracejado. */
+function normalizeLine(r: Record<string, unknown>): Partial<ShapeSpec> {
+  const out: Partial<ShapeSpec> = {};
+  if (r.type === 'path') {
+    const points = linePoints(r.points);
+    if (points) {
+      out.points = points;
+      if (r.smooth === true) out.smooth = true;
+      if (points.length === 2) {
+        if (num(r.bend, 0)) out.bend = Math.max(-200, Math.min(200, num(r.bend, 0)));
+        const [a, b] = [lineLink(r.linkA), lineLink(r.linkB)];
+        if (a) out.linkA = a;
+        if (b) out.linkB = b;
+      }
+    } else if (typeof r.d === 'string' && flattenPath(r.d, 1e9).length) {
+      out.d = r.d;
+      if (r.evenodd === true) out.evenodd = true;
+      // Sem ponto nem traçado que se leia: vira um retângulo.
+    } else out.type = 'rect';
+  }
+  const pct = (v: unknown, d: number) => Math.max(0, Math.min(100, num(v, d)));
+  if (pct(r.from, 0) > 0) out.from = pct(r.from, 0);
+  if (pct(r.to, 100) < 100) out.to = pct(r.to, 100);
+  if (LINE_TIPS.includes(r.tip as LineTip)) out.tip = r.tip as LineTip;
+  if (LINE_TIPS.includes(r.tail as LineTip)) out.tail = r.tail as LineTip;
+  if (num(r.dash, 0) > 0) {
+    out.dash = Math.min(2000, num(r.dash, 0));
+    out.gap = Math.max(0.5, Math.min(2000, num(r.gap, num(r.dash, 0))));
+    if (num(r.dashMove, 0)) out.dashMove = Math.max(-5000, Math.min(5000, num(r.dashMove, 0)));
+  }
+  return out;
 }
 
 /** O quadriculado lido do disco (ou pedido): tipo e cor válidos; o resto recebe o padrão e fica nos limites. */

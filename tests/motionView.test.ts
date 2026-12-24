@@ -144,7 +144,7 @@ describe('tela Motion 3D: valores e losangos', () => {
   it('as animações prontas de cada camada: 3D só com o 3D ligado, câmera só as dela', () => {
     const p = run(scene(), [{ op: 'addClip', clip: { kind: 'camera', id: 'c1', start: 0 } }]);
     const names = (id: string) => presetsFor(clipOf(p, id)).map((x) => x.name);
-    expect(names('c1')).toEqual(['pushIn', 'orbit']);
+    expect(names('c1')).toEqual(['pushIn', 'orbit', 'pullOut', 'truckLeft', 'truckRight', 'craneUp', 'craneDown', 'handheld', 'vertigo']);
     expect(names('t1')).toContain('spinIn');
     expect(names('s1')).not.toContain('spinIn');
     expect(names('s1')).toContain('popIn');

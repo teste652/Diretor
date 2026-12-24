@@ -8,6 +8,9 @@
 
 import { type SceneSolve, frameIndex, glueVideo, videoPlace } from './glue';
 import { type AnimProp, type Clip, type Layer3DFields, type Project, type ShapeClip, type VideoClip, findClip, in3D } from './model';
+import { copyId, repeatCopies } from './layerExtras';
+import { isLinked, resolveLink } from './link';
+import { hasLookMotion, lookClip } from './look';
 import { evalClipProp } from './properties';
 import type { ShownTime } from './scene3d';
 import { toSource, toTimeline } from './speed';
@@ -236,11 +239,13 @@ function groupSim(p: Project, g: ShapeClip, t: number): Sim {
  * Tudo o que a camada recebe de fora (o vídeo em que está presa e os grupos) e a opacidade dos grupos. null: nada.
  * `only`: só até este (o id da própria camada: só o vídeo; o de um grupo: até ele).
  */
-export function outerOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?: Drag, only?: string): { sim: Sim; opacity: number } | null {
+export function outerOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?: Drag, only?: string, copy?: CopySim): { sim: Sim; opacity: number } | null {
   let sim: Sim | null = null;
   let opacity = 1;
+  if (copy) sim = copy(c.id, STILL);
   const pin = (c as Layer3DFields).pin;
-  if (pin) sim = pinSim(p, pin, t, shown);
+  const held = pin && pinSim(p, pin, t, shown);
+  if (held) sim = sim ? join(held, sim) : held;
   const seen = new Set([c.id]);
   for (let g = only === c.id ? undefined : groupOf(p, c); g && !seen.has(g.id); g = g.id === only ? undefined : groupOf(p, g)) {
     seen.add(g.id);
@@ -250,17 +255,22 @@ export function outerOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?
     if (held) sim = join(held, sim);
     // Arrastando o grupo na prévia: as camadas dele andam na hora.
     if (drag && drag.clipId === g.id) sim = { ...sim, x: sim.x + drag.dx, y: sim.y + drag.dy };
+    if (copy) sim = copy(g.id, sim);
   }
   return sim ? { sim, opacity } : null;
 }
+
+/** Junta o lugar de uma cópia (da camada ou do grupo `id`) ao que ela já recebe. */
+type CopySim = (id: string, sim: Sim) => Sim;
 
 type Drag = { clipId: string; dx: number; dy: number } | null;
 
 const still = (value: number): AnimProp => ({ value, keyframes: [] });
 
 /** A camada no instante `t` já com o que ela recebe de fora (a mesma, se não recebe nada). */
-export function settleClip<C extends Clip>(p: Project, c: C, t: number, shown?: ShownTime, drag?: Drag, only?: string): C {
-  const o = outerOf(p, c, t, shown, drag, only);
+export function settleClip<C extends Clip>(p: Project, own: C, t: number, shown?: ShownTime, drag?: Drag, only?: string, copy?: CopySim): C {
+  const c = lookClip(own, t);
+  const o = outerOf(p, c, t, shown, drag, only, copy);
   if (!o) return c;
   const [x, y] = applySim(o.sim, evalClipProp(c, 'x', t), evalClipProp(c, 'y', t));
   return {
@@ -284,19 +294,85 @@ export const rootProject = (p: Project): Project => roots.get(p) ?? p;
 
 /** O projeto tem camada presa ou grupo? (Sem guardar: durante uma edição os clipes mudam no lugar.) */
 export const hasAttached = (p: Project): boolean => p.clips.some((c) => !!(c as Layer3DFields).pin || isGroup(c));
+/** Alguma coisa muda a camada antes de desenhar: presa, em grupo, com o visual animado, com cópias ou ligada a outra. */
+const needsSettle = (p: Project): boolean => p.clips.some((c) => !!(c as Layer3DFields).pin || isGroup(c) || !!(c as Layer3DFields).repeat || isLinked(c)) || hasLookMotion(p);
 
-/** O projeto no instante `t` com as camadas presas e agrupadas já no lugar delas. Sem nenhuma, o próprio projeto. */
+/** Quem repete a camada, de dentro para fora: ela mesma e os grupos em que está. */
+function repeaters(p: Project, c: Clip): { id: string; sim: (i: number, t: number) => Sim; n: number; delay: number; fade: (i: number) => number }[] {
+  const out: ReturnType<typeof repeaters> = [];
+  const seen = new Set<string>();
+  for (let x: Clip | undefined = c; x && !seen.has(x.id); x = groupOf(p, x)) {
+    seen.add(x.id);
+    const r = (x as Layer3DFields).repeat;
+    if (!r) continue;
+    const list = repeatCopies(r);
+    const at = x;
+    out.push({
+      id: x.id,
+      n: list.length,
+      delay: r.delay,
+      fade: (i) => list[i].opacity,
+      // Em volta do meio da camada (ou do grupo), no tamanho e no giro dela: a fila cresce e gira junto.
+      sim: (i, t) => {
+        const q = list[i];
+        const g = at.kind === 'shape' ? at.group : undefined;
+        const [x0, y0] = [(g?.x ?? 0) + evalClipProp(at, 'x', t), (g?.y ?? 0) + evalClipProp(at, 'y', t)];
+        const k = evalClipProp(at, 'scale', t);
+        const [dx, dy] = applySim({ k, a: (evalClipProp(at, 'rotZ', t) * Math.PI) / 180, x: 0, y: 0 }, q.x, q.y);
+        return about(x0, y0, x0 + dx, y0 + dy, q.scale, (q.turn * Math.PI) / 180);
+      },
+    });
+  }
+  return out;
+}
+
+/** As cópias da camada (a primeira é ela). Cada uma é a camada andada, girada e mais tarde: quem desenha não sabe delas. */
+function copiesOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?: Drag): Clip[] {
+  const reps = repeaters(p, c);
+  if (!reps.length) return [settleClip(p, c, t, shown, drag)];
+  const out: Clip[] = [];
+  const pick = (level: number, at: number[]): void => {
+    if (level < reps.length) {
+      for (let i = 0; i < reps[level].n; i++) pick(level + 1, [...at, i]);
+      return;
+    }
+    if (out.length >= COPIES_MAX) return;
+    if (!at.some((i) => i > 0)) return void out.push(settleClip(p, c, t, shown, drag));
+    // A cópia que começa depois vive no passado da camada: o mesmo desenho de tantos segundos atrás. (Presa no vídeo,
+    // todas andam com ele agora.)
+    const late = (c as Layer3DFields).pin ? 0 : at.reduce((n, i, j) => n + i * reps[j].delay, 0);
+    const then = t - late;
+    if (late && then < c.start) return;
+    let q: Clip = settleClip(p, c, then, shown, drag, undefined, (id, sim) => {
+      const j = reps.findIndex((r) => r.id === id);
+      return j < 0 || !at[j] ? sim : join(reps[j].sim(at[j], then), sim);
+    });
+    const fade = at.reduce((n, i, j) => n * reps[j].fade(i), 1);
+    // Os keyframes que sobraram na camada (e o efeito de entrada) contam o tempo a partir do começo dela.
+    q = { ...q, id: at.reduce((id, i) => copyId(id, i), c.id), start: c.start + late, duration: Math.max(0.001, c.duration - late) };
+    if (fade < 1) q.props = { ...q.props, opacity: still(evalClipProp(q, 'opacity', t) * fade) };
+    // Arrastando a camada na prévia, as cópias vão junto (a primeira, quem desenha já leva).
+    if (drag && drag.clipId === c.id) q.props = { ...q.props, x: still(evalClipProp(q, 'x', t) + drag.dx), y: still(evalClipProp(q, 'y', t) + drag.dy) };
+    out.push(q);
+  };
+  pick(0, []);
+  return out;
+}
+const COPIES_MAX = 600;
+
+/** O projeto no instante `t` com cada camada já no lugar, no visual e nas cópias da hora. Sem nada disso, o próprio projeto. */
 export function settle(p: Project, t: number, shown?: ShownTime, drag?: Drag): Project {
-  if (roots.has(p) || !hasAttached(p)) return p;
+  if (roots.has(p) || !needsSettle(p)) return p;
   const q: Project = {
     ...p,
-    clips: p.clips.map((c) => {
-      const f = c as Layer3DFields;
-      if ((!f.pin && !f.parentId) || t < c.start - 0.5 || t > c.start + c.duration + 0.5) return c;
-      return settleClip(p, c, t, shown, drag);
+    clips: p.clips.flatMap((c) => {
+      if (t < c.start - 0.5 || t > c.start + c.duration + 0.5) return [c];
+      return copiesOf(p, c, t, shown, drag);
     }),
   };
   roots.set(q, p);
+  // Por fim as linhas ligadas: as camadas em que elas se prendem já estão no lugar.
+  if (q.clips.some(isLinked)) q.clips = q.clips.map((c) => (isLinked(c) && t >= c.start - 0.5 && t <= c.start + c.duration + 0.5 ? resolveLink(q, c, t, drag) : c));
   return q;
 }
 

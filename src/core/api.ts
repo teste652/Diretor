@@ -53,6 +53,7 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
     if (c.kind === 'video' && c.cutout) out.cutout = true;
     if (c.kind === 'video' && c.cutoutTune) out.cutoutTune = c.cutoutTune;
     if (c.kind === 'video' && c.cutoutPaint) out.cutoutPaint = c.cutoutPaint.map((s) => ({ id: s.id, mode: s.mode, soft: s.soft, ...(s.from !== undefined ? { from: toTimeline(c, s.from) } : {}), ...(s.to !== undefined ? { to: toTimeline(c, s.to) } : {}), follows: !!s.path }));
+    if (c.kind === 'video' && c.erase) out.erase = c.erase.map((e) => ({ id: e.id, at: toTimeline(c, e.from), to: toTimeline(c, e.to), ...(e.off ? { off: true } : {}) }));
     // Linha na faixa Vídeo (vídeo por cima de vídeo): sem isto, a de baixo; cada linha acima fica por cima.
     if (c.kind === 'video' && c.row) out.row = c.row;
   } else if (c.kind === 'title' || c.kind === 'caption') {
@@ -104,6 +105,12 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
   // Desfoque da camada e luz da cena.
   if ('blur' in c && c.blur) out.blur = c.blur;
   if ('sceneLight' in c && c.sceneLight) out.sceneLight = c.sceneLight;
+  // Sombra, cópias e desfoque de movimento.
+  if ('shadow' in c && c.shadow) out.shadow = c.shadow;
+  if ('repeat' in c && c.repeat) out.repeat = c.repeat;
+  if ('motionBlur' in c && c.motionBlur) out.motionBlur = c.motionBlur;
+  if ('level' in c && c.level) out.level = c.level;
+  if (c.kind === 'camera' && c.fogColor) out.fogColor = c.fogColor;
   // Selecionar por cor (vídeo e imagem): a camada fica só nas cores (invert: tira as cores).
   if ('colorKey' in c && c.colorKey) out.colorKey = c.colorKey;
   // Fundo: imagem ou forma atrás de tudo, inclusive do vídeo.

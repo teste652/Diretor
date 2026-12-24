@@ -301,6 +301,18 @@ const api = {
     return () => ipcRenderer.removeListener('solve:progress', h);
   },
 
+  // ---------- apagar do vídeo (riscos e manchas) ----------
+  /** O pedaço refeito de uma área (src/core/erase.ts sabe abrir), pronto ou feito agora. */
+  eraseMake: (id: string, path: string, item: import('../core/erase').EraseItem): Promise<Uint8Array | { error: string } | { cancelled: true }> => ipcRenderer.invoke('erase:make', id, path, item),
+  /** Os riscos que piscam num trecho do arquivo (s). */
+  eraseFlashes: (id: string, path: string, from: number, to: number): Promise<{ fps: number; flashes: import('../core/erase').Flash[] } | { error: string } | { cancelled: true }> => ipcRenderer.invoke('erase:flashes', id, path, from, to),
+  eraseCancel: (id: string): Promise<boolean> => ipcRenderer.invoke('erase:cancel', id),
+  onEraseProgress: (fn: (e: { id: string; done: number }) => void) => {
+    const h = (_e: unknown, e: { id: string; done: number }) => fn(e);
+    ipcRenderer.on('erase:progress', h);
+    return () => ipcRenderer.removeListener('erase:progress', h);
+  },
+
   // ---------- recorte automático da pessoa ----------
   /** Os blocos do recorte que já existem e os quadros por segundo do original. */
   cutoutInfo: (path: string): Promise<import('../main/cutouts').CutoutInfo | { error: string }> => ipcRenderer.invoke('cutout:info', path),

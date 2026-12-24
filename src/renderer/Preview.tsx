@@ -1,7 +1,7 @@
 import { dragToOwn, groupMembers, groupOf, isGroup, settled } from '../core/attach';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { fontsReady, onFontsLoaded } from './fonts';
-import { type AnimProp, type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, findClip, in3D, projectDuration } from '../core/model';
+import { isLayer3DKind, type AnimProp, type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, findClip, in3D, projectDuration } from '../core/model';
 import type { Op } from '../core/operations';
 import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
 import { evalClipProp, flatTurn } from '../core/properties';
@@ -24,7 +24,9 @@ import { GlueOverlay } from './GluePanel';
 import { CutoutBrushOverlay } from './CutoutBrush';
 import { ScenePickOverlay } from './StickPanel';
 import { EdgeCheckOverlay } from './EdgeTools';
+import { chosenLine, LineOverlay } from './LineOverlay';
 import { cutouts } from './cutouts';
+import { erases } from './erases';
 import { imageGetter, imagePool, previewImageGetter } from './images';
 import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
@@ -222,6 +224,8 @@ export function liveFrames(pool: VideoPool, p: Project, t: number): Pick<RenderO
     const g = 'glue' in c ? c.glue : undefined;
     const v = g && isActiveAt(c, t) ? glueVideo(p, g, t) : null;
     if (v) holding.add(v.id);
+    // Um risco apagado vale num quadro certo do arquivo.
+    if (c.kind === 'video' && c.erase && isActiveAt(c, t) && erases.near(c, sourceTime(c, t))) holding.add(c.id);
   }
   // Recorte por outro vídeo (o molde): os dois no mesmo instante, senão o recorte escorrega tocando.
   const cut = p.clips.some((c) => isActiveAt(c, t) && isMatteVideo(p, c, t));
@@ -482,6 +486,14 @@ export function Preview() {
   useEffect(
     () =>
       cutouts.subscribe(() => {
+        if (!playback.get().playing) draw();
+      }),
+    [draw],
+  );
+  // O mesmo para um pedaço apagado do vídeo que acabou de ser refeito.
+  useEffect(
+    () =>
+      erases.subscribe(() => {
         if (!playback.get().playing) draw();
       }),
     [draw],
@@ -1065,9 +1077,11 @@ export function Preview() {
   // Pincel da borda ligado: pronto quando o vídeo dele está escolhido, na agulha e com a máscara na tela.
   const brushClip = brushOn ? findClip(shownProject(), brushOn.clipId) : undefined;
   const brushReady = !!brushOn && editMask && maskClip?.id === brushOn.clipId;
+  // Uma linha se mexe pelos pontos dela, no lugar das alças.
+  const line = !pb.playing && !before && !editMask && !brushOn && !source ? chosenLine(shownProject()) : null;
   // As alças: camada plana parada, fora do "Antes", sem a máscara nem o texto em edição por cima e com a faixa destravada.
   const handles =
-    !!box?.handles && !before && !pb.playing && !editMask && !textEdit && !s.view.tracks.find((tr) => tr.id === selected?.trackId)?.locked;
+    !!box?.handles && !line && !before && !pb.playing && !editMask && !textEdit && !s.view.tracks.find((tr) => tr.id === selected?.trackId)?.locked;
   const readout = transformDrag.current?.readout ?? null;
 
   return (
@@ -1094,7 +1108,7 @@ export function Preview() {
           data-testid="preview-canvas"
         />
         {!source && <SafeGuide width={css.w * pz.zoom.s} height={css.h * pz.zoom.s} left={zx} top={zy} frameW={W} frameH={H} />}
-        {box && (
+        {box && !line && (
           <div
             className={`sel-box ${draft.clipIds.has(selected!.id) ? 'draft' : ''} ${handles ? 'with-handles' : ''}`}
             style={{ left: box.left, top: box.top, width: box.w, height: box.h, transform: box.turn ? `rotate(${box.turn}deg)` : undefined }}
@@ -1138,6 +1152,25 @@ export function Preview() {
         {!pb.playing && !before && <EdgeCheckOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} />}
         {!pb.playing && !before && <ScenePickOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} width={css.sw} height={css.sh} />}
         {!pb.playing && !before && <CutoutBrushOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} width={css.sw} height={css.sh} />}
+        {line && (
+          <LineOverlay
+            key={line.id}
+            project={shownProject()}
+            clip={line}
+            time={pb.time}
+            k={zk}
+            offX={zx}
+            offY={zy}
+            width={css.sw}
+            height={css.sh}
+            layerAt={(x, y) => {
+              const p = shownProject();
+              const frames = (v: VideoClip) => previewPool.current?.frame(v) ?? null;
+              const images = imageGetter(p);
+              return hitTestAll(canvasRef.current!.getContext('2d')!, p, pb.time, x, y, frames, images).find((c) => c.id !== line.id && canLink(p, c, pb.time, frames, images)) ?? null;
+            }}
+          />
+        )}
         {!pb.playing && !before && <GlueOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} width={css.sw} height={css.sh} />}
         {brushOn && !before && (
           <div className={`brush-banner ${brushReady ? '' : 'warn'}`} data-testid="brush-banner">
@@ -1497,6 +1530,14 @@ export function togglePlay() {
 }
 
 /** A caixa da camada escolhida na prévia (pixels da tela), sem o giro, e o giro dela (graus) em volta do meio. */
+/** A linha se prende numa camada de verdade: nem o fundo do quadro, nem legenda, nem outra linha. */
+function canLink(p: Project, c: Clip, t: number, frames: Parameters<typeof isBackdrop>[3], images: Parameters<typeof isBackdrop>[4]): boolean {
+  if (!isLayer3DKind(c.kind) || isBackdrop(p, c, t, frames, images)) return false;
+  if (c.kind !== 'shape') return true;
+  const full = c.shape.width * evalClipProp(c, 'scale', t) >= p.settings.width * 0.95 && c.shape.height * evalClipProp(c, 'scale', t) >= p.settings.height * 0.95;
+  return !c.behind && !full && !c.shape.points;
+}
+
 type SelBox = { clipId: string; left: number; top: number; w: number; h: number; turn: number; handles: boolean; canTurn: boolean };
 
 const CORNERS = ['nw', 'ne', 'sw', 'se'] as const;

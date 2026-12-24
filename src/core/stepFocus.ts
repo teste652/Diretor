@@ -57,6 +57,8 @@ export function stepFocus(ops: Op[], project: Project, fallback?: Project): Step
         break;
       case 'addTemplate':
       case 'addBackground':
+      case 'addPiece':
+      case 'click':
         if (num(o.at)) add(o.at);
         break;
       case 'addEffect':

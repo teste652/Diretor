@@ -26,6 +26,7 @@ import {
 import { activity } from './activity';
 import { cancelExport, exporterBusy, exportProject } from './exporter';
 import { cutouts } from './cutouts';
+import { erases } from './erases';
 import { proxies } from './proxies';
 import { playback, session } from './store';
 import { showToast } from './ui';
@@ -246,7 +247,7 @@ export const renderCache = {
    */
   autoNext(p: Project, time: number): void {
     // O recorte da pessoa usa o processador inteiro (e o trecho precisa dele pronto).
-    if (job || exporterBusy() || cutouts.busy() || !activity.idle()) return;
+    if (job || exporterBusy() || cutouts.busy() || erases.busy() || !activity.idle()) return;
     const now = Date.now();
     const parts = heavyOf(p).flatMap((r) => r.parts);
     ask(parts.map((x) => x.key));

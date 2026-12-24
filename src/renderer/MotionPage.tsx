@@ -11,6 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FontPicker, fontChange } from './TextTemplates';
 import {
+  is3D,
   type CameraClip,
   type Clip,
   type Curve,
@@ -35,9 +36,10 @@ import {
   parentLoops,
   projectDuration,
 } from '../core/model';
-import { settled } from '../core/attach';
+import { isGroup, settled } from '../core/attach';
 import { presetsFor } from '../core/operations';
-import { evalClipProp, flatTurn, handlesOf, keyframeAt, keyframeSegment, propAtPlayhead, propDef, sortedKeyframes } from '../core/properties';
+import { DEFAULT_FOG_COLOR, focusFor } from '../core/lens';
+import { evalClipProp, flatTurn, handlesOf, keyframeAt, keyframeSegment, numToColor, propAtPlayhead, propDef, sortedKeyframes } from '../core/properties';
 import { hitTest, imageRect, isActiveAt, layoutText, planeSize, renderFrame, sceneSource, shapeRect, type VideoFrame, videoRect, visibleClipsAt } from '../core/render';
 import { type Vec3, apply, cameraAt, insideQuad, sceneAt, worldMatrix } from '../core/scene3d';
 import {
@@ -64,10 +66,12 @@ import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { scene3d, scene3dPass } from './scene3dPass';
 import { useCutouts } from './cutouts';
+import { useErases } from './erases';
 import { imageGetter, imagePool, isImagePath } from './images';
 import { importImage, importPaths } from './MediaPanel';
 import { onPreviewDrawn, previewPool, togglePlay, liveFrames } from './Preview';
 import { fmtTime, playback, session, usePlayback, useSession } from './store';
+import { LookRow, ShapeSection } from './LookPanel';
 import { ColorField, Icon, NumberField, TextField, run, showToast } from './ui';
 import { CurvePicker, SegmentCurvePicker } from './CurvePicker';
 import { AnimationGallery } from './AnimationGallery';
@@ -479,6 +483,7 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                 <ResetButton clip={c} values={{ zoom: 100 }} time={t} label="o zoom" />
                 <GroupDiamond clip={c} props={['zoom']} time={t} label="zoom" />
               </div>
+              <LensFields clip={c} time={t} put={put} />
             </>
           ) : (
             <>
@@ -598,7 +603,7 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                   </div>
                 </>
               )}
-              {c.kind === 'shape' && <ShapeFields clip={c} />}
+              {c.kind === 'shape' && <ShapeSection clip={c} time={t} project={session.view} />}
               {spatial && (
                 <div className="field">
                   <label title="A camada anda e gira junto com a outra (como pendurada nela)">Seguir</label>
@@ -636,43 +641,6 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
         </>
       )}
     </div>
-  );
-}
-
-function ShapeFields({ clip: c }: { clip: ShapeClip }) {
-  const set = (shape: Partial<ShapeClip['shape']>, label: string) => run([{ op: 'updateClip', clipId: c.id, set: { shape } }], label);
-  return (
-    <>
-      <div className="field">
-        <label>Forma</label>
-        <div className="row">
-          <button className={`btn small ${c.shape.type === 'rect' ? 'on' : ''}`} onClick={() => set({ type: 'rect' }, 'Retângulo')}>
-            Retângulo
-          </button>
-          <button className={`btn small ${c.shape.type === 'ellipse' ? 'on' : ''}`} onClick={() => set({ type: 'ellipse' }, 'Círculo')}>
-            Círculo
-          </button>
-        </div>
-      </div>
-      <div className="field">
-        <label>Largura</label>
-        <NumberField value={c.shape.width} min={1} max={8000} step={1} digits={0} onCommit={(width) => set({ width }, 'Largura da forma')} />
-      </div>
-      <div className="field">
-        <label>Altura</label>
-        <NumberField value={c.shape.height} min={1} max={8000} step={1} digits={0} onCommit={(height) => set({ height }, 'Altura da forma')} />
-      </div>
-      {c.shape.type === 'rect' && (
-        <div className="field">
-          <label>Cantos</label>
-          <NumberField value={c.shape.radius} min={0} max={4000} step={1} digits={0} onCommit={(radius) => set({ radius }, 'Cantos da forma')} />
-        </div>
-      )}
-      <div className="field">
-        <label>Cor</label>
-        <ColorField value={c.shape.color} onCommit={(color) => set({ color }, 'Cor da forma')} />
-      </div>
-    </>
   );
 }
 
@@ -729,6 +697,7 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
   useEffect(() => onPreviewDrawn(() => setTick((n) => n + 1)), []);
   useEffect(() => imagePool.onLoad(() => setTick((n) => n + 1)), []);
   useCutouts();
+  useErases();
   // Tocando: redesenha a cada quadro da tela (os vídeos andam pela prévia escondida).
   useEffect(() => {
     if (!playing) return;
@@ -1093,7 +1062,7 @@ function KeyframesPanel({ project: p, clip: c, time: t }: { project: Project; cl
       ) : mode === 'lista' ? (
         <KeyList project={p} rows={rows} range={range} time={t} />
       ) : (
-        <KeyCurves project={p} rows={rows} range={range} time={t} />
+        <KeyCurves project={p} rows={rows.filter((r) => !propDef(r.prop)?.rgb)} range={range} time={t} />
       )}
     </section>
   );
@@ -1168,7 +1137,7 @@ function KeyList({ project: p, rows, range, time }: { project: Project; rows: Ro
                     key={k.id}
                     className={`key ${sel ? 'sel' : ''}`}
                     style={{ left: pct(at(k)) }}
-                    title={`${fmtTime(r.clip.start + k.t)} · ${Math.round(k.v * 100) / 100}`}
+                    title={`${fmtTime(r.clip.start + k.t)} · ${propDef(r.prop)?.rgb ? numToColor(k.v) : Math.round(k.v * 100) / 100}`}
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       const track = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
@@ -1413,3 +1382,73 @@ export const motionActions = {
 };
 
 export type { ImageClip };
+
+/** A lente da câmera: o que fica nítido, quanto o resto desfoca, e a neblina que cobre o que está longe. */
+function LensFields({ clip: c, time: t, put }: { clip: CameraClip; time: number; put: (values: Record<string, number>, label: string) => void }) {
+  const p = session.view;
+  const v = (k: string) => evalClipProp(c, k, t);
+  const layers = p.clips.filter((x): x is Layer3DClip => is3D(x) && !isGroup(x) && t >= x.start && t < x.start + x.duration);
+  const row = (k: 'focus' | 'focusBlur' | 'fog' | 'fogFrom' | 'fogTo', label: string, unit: string, min: number, max: number, reset: number, title: string) => (
+    <div className="axis-row lens-row" title={title}>
+      <label>{label}</label>
+      <div className="unit-field">
+        <NumberField value={v(k)} min={min} max={max} step={1} digits={0} onCommit={(x) => put({ [k]: x }, label)} testId={`lens-${k}`} />
+        <span>{unit}</span>
+      </div>
+      <ResetButton clip={c} values={{ [k]: reset }} time={t} label={label.toLowerCase()} />
+      <GroupDiamond clip={c} props={[k]} time={t} label={label.toLowerCase()} />
+    </div>
+  );
+  const blurOn = v('focusBlur') > 0 || !!c.props.focusBlur?.keyframes.length;
+  const fogOn = v('fog') > 0 || !!c.props.fog?.keyframes.length;
+  return (
+    <>
+      <h4 className="motion-sub" title="Como numa câmera de verdade: a camada na distância do foco fica nítida, e as mais perto ou mais longe desfocam">
+        Foco
+      </h4>
+      {row('focusBlur', 'Desfoque', '%', 0, 300, 0, 'Quanto o que está fora do foco desfoca (0 = tudo nítido)')}
+      {blurOn && (
+        <>
+          {row('focus', 'Foco no Z', 'px', -20000, 20000, 0, 'O Z que fica nítido')}
+          {layers.length > 0 && (
+            <select
+              className="input"
+              value=""
+              title="Põe o foco na distância desta camada, na agulha. Com o ◆ do Foco ligado, vira um ponto: em outro tempo, escolha outra camada e o foco passa de uma para a outra."
+              onChange={(e) => {
+                const l = layers.find((x) => x.id === e.target.value);
+                if (l) put({ focus: Math.round(focusFor(p, l, t)) }, `Focar em ${clipLabel(l) || 'camada'}`);
+              }}
+              data-testid="lens-focus-on"
+            >
+              <option value="">Focar numa camada...</option>
+              {layers.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {clipLabel(l) || l.id}
+                </option>
+              ))}
+            </select>
+          )}
+        </>
+      )}
+      <h4 className="motion-sub" title="Cobre com uma cor as camadas 3D que estão longe da câmera">
+        Neblina
+      </h4>
+      {row('fog', 'Força', '%', 0, 100, 0, 'Quanto a neblina cobre a camada mais longe (0 = sem neblina)')}
+      {fogOn && (
+        <>
+          {row('fogFrom', 'Começa no Z', 'px', -20000, 20000, 0, 'Mais perto que isto, sem neblina')}
+          {row('fogTo', 'Cheia no Z', 'px', -20000, 20000, -3000, 'Daqui para longe, a neblina está inteira')}
+          {c.fogColor ? (
+            <LookRow clip={c} prop="fogColor" time={t} label="Cor" testId="look-fogColor" />
+          ) : (
+            <div className="axis-row lens-row">
+              <label>Cor</label>
+              <ColorField value={DEFAULT_FOG_COLOR} onCommit={(fogColor) => run([{ op: 'updateClip', clipId: c.id, set: { fogColor } }], 'Cor da neblina')} />
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}

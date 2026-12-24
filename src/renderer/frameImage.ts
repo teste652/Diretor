@@ -13,6 +13,7 @@ import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { showToast } from './ui';
 import { cutouts } from './cutouts';
+import { erases } from './erases';
 import { missingOriginalNote } from './proxies';
 import { seekExact, VideoPool } from './video';
 
@@ -32,7 +33,10 @@ export async function renderStill(project: Project, t: number): Promise<Blob> {
     if (badImages.length) throw new Error(`Não consegui abrir esta imagem:\n${badImages.join('\n')}`);
     const badCuts = await cutouts.ready(project);
     if (badCuts.length) throw new Error(`Não consegui recortar a pessoa:\n${badCuts.join('\n')}`);
+    const badErases = await erases.ready(project);
+    if (badErases.length) throw new Error(badErases.join('\n'));
     await cutouts.open(project, t);
+    await erases.open(project, t);
     // As fontes embutidas prontas: a imagem nunca sai com a fonte de reserva.
     await fontsReady();
     const { width: W, height: H } = project.settings;

@@ -2,6 +2,7 @@
 // Aqui fica só a conta (sem React): registrar a etapa da IA no projeto e montar os grupos da lista.
 
 import { AI_STEPS_MAX, type AiStepRecord, type Clip, type Project, is3D, isSoundTrack } from './model';
+import { comparePaths, levelPath } from './stack';
 import { type Op, touchedClipIds } from './operations';
 
 /**
@@ -42,7 +43,11 @@ export function layerOrder(p: Project): (a: Clip, b: Clip) => number {
   p.tracks.filter((t) => isSoundTrack(t.kind)).forEach((t, i) => rank.set(t.id, visual.length + i));
   // Um fundo ("atrás do vídeo") é desenhado embaixo de todas as faixas: fica por último entre as camadas de imagem.
   const of = (c: Clip) => ((c.kind === 'shape' || c.kind === 'image') && c.behind ? visual.length - 0.5 : (rank.get(c.trackId) ?? 99));
-  return (a, b) => of(a) - of(b) || a.start - b.start || a.id.localeCompare(b.id);
+  // Quem tem nível na frente vem antes das faixas dos textos e formas, o maior primeiro (as legendas e os efeitos continuam em cima).
+  const pathOf = levelPath(p);
+  const under = visual.length - 1 - visual.findIndex((t) => t.kind === 'captions');
+  const rankOf = (c: Clip) => (pathOf(c) && of(c) > under ? under + 0.5 : of(c));
+  return (a, b) => rankOf(a) - rankOf(b) || (rankOf(a) === under + 0.5 ? comparePaths(pathOf(b)!, pathOf(a)!) : 0) || a.start - b.start || a.id.localeCompare(b.id);
 }
 
 /**

@@ -379,8 +379,11 @@ export function useEdgeFocus(): string | null {
 export function useMaskPicked(): { clipId: string; index: number; points: number[] } | null {
   return useSyncExternalStore(maskEdit.subscribe, maskBrush.picked);
 }
-/** Marcando na prévia o pedaço do vídeo `videoId` em que a camada `layerId` fica presa (Prender no vídeo). */
-export type ScenePick = { layerId: string; videoId: string };
+/**
+ * Marcando na prévia o pedaço do vídeo `videoId` em que a camada `layerId` fica presa (Prender no vídeo), ou o que
+ * apagar dele (`erase`: "nova" ou o id da área que muda de lugar; a camada é o próprio vídeo).
+ */
+export type ScenePick = { layerId: string; videoId: string; erase?: string };
 let scenePickState: ScenePick | null = null;
 const scenePickListeners = new Set<() => void>();
 export const scenePick = {
