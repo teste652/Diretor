@@ -98,6 +98,8 @@ export function proxyArgs(o: { src: string; out: string; width: number; height: 
     '-progress',
     'pipe:1',
     '-nostats',
+    // O tempo escrito no arquivo, sem descontar o começo dele: o mesmo quadro no mesmo tempo do original.
+    '-copyts',
     '-i',
     o.src,
     ...maps,

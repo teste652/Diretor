@@ -1172,6 +1172,7 @@ function retouchedCutout(p: Project, c: VideoClip, t: number, src: number, auto:
     top: val('personEdgeTop'),
     right: val('personEdgeRight'),
     firm: (tune?.firm ?? 0) / 100,
+    trim: (tune?.trim ?? 0) / 100,
     fill: ((tune?.fill ?? 0) / 2) * px,
     hair: tuneColor(tune?.hair),
     skip: tuneColor(tune?.skip),
@@ -1255,7 +1256,7 @@ function retouchedCutout(p: Project, c: VideoClip, t: number, src: number, auto:
   return { image: cv, width: auto.width, height: auto.height, ...(auto.crop ? { crop: auto.crop } : {}) };
 }
 
-const PLAIN_EDGE: MatteEdge = { offset: 0, left: 0, top: 0, right: 0, firm: 0, fill: 0 };
+const PLAIN_EDGE: MatteEdge = { offset: 0, left: 0, top: 0, right: 0, firm: 0, trim: 0, fill: 0 };
 
 /** A borda tratada; as regras de cor olham o quadro do vídeo que está na tela. */
 function edgedMatte(matte: CanvasImageSource, w: number, h: number, e: MatteEdge, c: VideoClip, crop: NonNullable<VideoFrame['crop']>, opts: RenderOptions): CanvasImageSource {

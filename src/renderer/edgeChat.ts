@@ -171,7 +171,7 @@ export async function checkBehindPersonForChat(
         }
       : {}),
     hint: autoCut
-      ? 'vão (gap) = o recorte pegou fundo: {"op":"paintCutout","mode":"back"} ali; invasão (over) = a IA deixou pessoa de fora: mode "person". fixWorst: true acha a pior mancha e testa o traço. Borda toda dura, larga ou com franja: cutoutTune (firm, fine) e personEdgeOffset. É conferência por cor: olhe a folha antes de mexer.'
+      ? 'vão (gap) = o recorte pegou fundo: {"op":"paintCutout","mode":"back"} ali; invasão (over) = a IA deixou pessoa de fora: mode "person". fixWorst: true acha a pior mancha e testa o traço. Borda toda dura, larga ou com franja: cutoutTune (trim tira a franja do cabelo solto, firm, fine) e personEdgeOffset. O fio solto, em que a IA vê meio cabelo e meio fundo, não entra na conta: ali, olhe a folha.'
       : 'vão (gap) = a máscara da pessoa está grande demais ali: setEdgeEdit com push negativo (mostra mais a letra) no lugar; invasão (over) = pequena demais: push positivo. Salto (jump) = a borda pulou nesse quadro: corrija o ponto de animação da forma. É conferência por cor (cabelo e fundo da mesma cor confundem): olhe a folha antes de mexer.',
   };
 }

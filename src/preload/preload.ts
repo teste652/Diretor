@@ -222,9 +222,9 @@ const api = {
   photosDownload: (photoId: string): Promise<{ path: string; name: string; photo: Record<string, unknown> } | { error: string }> =>
     ipcRenderer.invoke('photos:download', photoId),
   // ---------- sons prontos, sons da internet e batidas ----------
-  /** Compara dois vídeos quadro a quadro (src/main/compareVideos.ts). `offset`: onde o primeiro começa no segundo (s). */
-  videosCompare: (a: import('../main/compareVideos').CompareInput, b: import('../main/compareVideos').CompareInput, fps: number, offset?: number): Promise<(import('../core/compareVideos').VideoComparison & { error?: undefined }) | { error: string }> =>
-    ipcRenderer.invoke('videos:compare', a, b, fps, offset),
+  /** Compara dois vídeos quadro a quadro (src/main/compareVideos.ts). `opts`: onde o primeiro começa no segundo, o trecho e se é de perto. */
+  videosCompare: (a: import('../main/compareVideos').CompareInput, b: import('../main/compareVideos').CompareInput, fps: number, opts?: import('../main/compareVideos').CompareOptions): Promise<(import('../core/compareVideos').VideoComparison & { error?: undefined }) | { error: string }> =>
+    ipcRenderer.invoke('videos:compare', a, b, fps, opts),
   onCompareProgress: (fn: (u: number) => void) => {
     const h = (_e: unknown, u: number) => fn(u);
     ipcRenderer.on('videos:compare:progress', h);
@@ -337,7 +337,7 @@ const api = {
   /** O pedaço refeito de uma área (src/core/erase.ts sabe abrir), pronto ou feito agora. */
   eraseMake: (id: string, path: string, item: import('../core/erase').EraseItem): Promise<Uint8Array | { error: string } | { cancelled: true }> => ipcRenderer.invoke('erase:make', id, path, item),
   /** Os riscos que piscam num trecho do arquivo (s). */
-  eraseFlashes: (id: string, path: string, from: number, to: number): Promise<{ fps: number; flashes: import('../core/erase').Flash[] } | { error: string } | { cancelled: true }> => ipcRenderer.invoke('erase:flashes', id, path, from, to),
+  eraseFlashes: (id: string, path: string, from: number, to: number): Promise<{ fps: number; phase: number; flashes: import('../core/erase').Flash[] } | { error: string } | { cancelled: true }> => ipcRenderer.invoke('erase:flashes', id, path, from, to),
   eraseCancel: (id: string): Promise<boolean> => ipcRenderer.invoke('erase:cancel', id),
   onEraseProgress: (fn: (e: { id: string; done: number }) => void) => {
     const h = (_e: unknown, e: { id: string; done: number }) => fn(e);

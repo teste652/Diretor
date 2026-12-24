@@ -7,6 +7,7 @@ import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { InferenceSession, Tensor } from 'onnxruntime-common';
+import { gridLate, gridTime } from '../core/frameGrid';
 import { CUTOUT_BLOCK, encodeMatte, packBlock } from '../core/cutout';
 import { rawFrames } from './rawFrames';
 
@@ -23,6 +24,8 @@ export interface CutoutJob {
   model: string;
   path: string;
   fps: number;
+  /** Quanto depois de N/fps os quadros do arquivo começam (src/core/frameGrid.ts). */
+  phase: number;
   groups: CutoutGroup[];
 }
 
@@ -67,7 +70,6 @@ export async function runCutout(ort: Ort, job: CutoutJob, signal: AbortSignal, o
 
 async function runGroup(ort: Ort, session: InferenceSession, job: CutoutJob, g: CutoutGroup, signal: AbortSignal, onProgress: (frames: number, id?: string) => void, onProc: (p: ChildProcess) => void): Promise<void> {
   const { w, h } = g;
-  const { fps } = job;
   const size = w * h;
   const input = [new Float32Array(size * 3), new Float32Array(size * 3)];
   const level = Float32Array.from({ length: 256 }, (_, v) => Math.min(1, (v / 255) * (g.gain ?? 1)));
@@ -155,7 +157,7 @@ async function runGroup(ort: Ort, session: InferenceSession, job: CutoutJob, g: 
       rec = memory(r.out);
       return r;
     };
-    for await (const rgb of rawFrames({ ffmpeg: job.ffmpeg, path: job.path, start: from / fps, fps, count: total, vf, pixFmt: 'rgb24', size: size * 3 }, signal, onProc)) {
+    for await (const rgb of rawFrames({ ffmpeg: job.ffmpeg, path: job.path, start: gridTime(from, job), fps: job.fps, late: gridLate(job), count: total, vf, pixFmt: 'rgb24', size: size * 3 }, signal, onProc)) {
       if (signal.aborted || at >= run.length) break;
       if (g.fine) {
         const out = await look(rgb, () => rec)();

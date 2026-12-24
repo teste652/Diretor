@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SHOWN_SLACK } from '../src/core/time';
 import { frameReadyAt, seekExact } from '../src/renderer/video';
 
 /** Um <video> de mentira: buscar põe `seeking`; quem termina a busca é o teste (como o Chromium, com o evento depois). */
@@ -60,7 +61,7 @@ describe('seekExact', () => {
     await flush();
     expect(secondDone).toBe(true);
     expect(firstDone).toBe(true);
-    expect(v.currentTime).toBeCloseTo(1, 3);
+    expect(v.currentTime).toBeCloseTo(1 + SHOWN_SLACK, 6);
   });
 
   it('uma busca só termina no "seeked" dela', async () => {

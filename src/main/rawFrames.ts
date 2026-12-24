@@ -5,23 +5,28 @@
 // arquivo são arredondados (webm e mkv, como os do YouTube, guardam milésimos) ou quando o vídeo tem outro FPS.
 //
 // Sem Electron: roda também nos processos à parte e nos testes.
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type ChildProcess, execFile, spawn } from 'node:child_process';
+import { gridPhase } from '../core/frameGrid';
 import { constants as osConstants, setPriority } from 'node:os';
-import { showinfoTime } from './showinfo';
+import { SHOWN_SLACK } from '../core/time';
+import { FILE_CLOCK, showinfoTimes } from './showinfo';
 
 /** Quanto antes do 1º instante a leitura guarda quadros (s): o que está na tela ali pode ter começado antes. */
 const LEAD = 0.5;
-/** Folga (em quadros pedidos) para o tempo arredondado do arquivo: o quadro que começa até aqui depois já vale. */
-const LATE = 0.25;
 
 export interface RawFramesRequest {
   ffmpeg: string;
   path: string;
-  /** Primeiro instante (s do arquivo, contado do começo dele) e o passo. */
+  /** Primeiro instante (s do arquivo, no relógio do <video>) e o passo. */
   start: number;
   fps: number;
   /** Quantos instantes. */
   count: number;
+  /**
+   * Até quanto depois do instante (s) um quadro ainda pode começar para valer. Quem pede os quadros do arquivo um a um
+   * (os instantes caem no começo de cada um) dá uma folga maior; o normal é a mesma da tela.
+   */
+  late?: number;
   /** Filtros do ffmpeg (o tamanho e o recorte), sem o fps. */
   vf: string;
   pixFmt: string;
@@ -34,11 +39,11 @@ export interface RawFramesRequest {
  * a mesma memória: não escreva nela. Acaba antes de `count` se o arquivo acabar.
  */
 export async function* rawFrames(r: RawFramesRequest, signal: AbortSignal, onProc: (p: ChildProcess) => void = () => undefined): AsyncGenerator<Uint8Array> {
-  const { fps, count, size } = r;
+  const { fps, count, size, late = SHOWN_SLACK } = r;
   const start = Math.max(0, r.start);
   if (!(count > 0)) return;
   const first = Math.max(0, start - LEAD);
-  const args = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-noaccurate_seek', '-ss', first.toFixed(6), '-copyts', '-start_at_zero', '-i', r.path];
+  const args = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-noaccurate_seek', ...FILE_CLOCK, '-ss', first.toFixed(6), '-i', r.path];
   args.push('-map', '0:v:0', '-an', '-sn', '-dn', '-vf', `select=gte(t\\,${first.toFixed(6)}),showinfo=checksum=0,${r.vf}`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', r.pixFmt, 'pipe:1');
   const proc = spawn(r.ffmpeg, args, { windowsHide: true });
   onProc(proc);
@@ -49,6 +54,7 @@ export async function* rawFrames(r: RawFramesRequest, signal: AbortSignal, onPro
   }
   const frames: Uint8Array[] = [];
   const times: number[] = [];
+  const timeOf = showinfoTimes();
   let parts: Buffer[] = [];
   let got = 0;
   let text = '';
@@ -79,7 +85,7 @@ export async function* rawFrames(r: RawFramesRequest, signal: AbortSignal, onPro
     const lines = text.split(/\r?\n/);
     text = lines.pop() ?? '';
     for (const l of lines) {
-      const t = showinfoTime(l);
+      const t = timeOf(l);
       if (t !== null) times.push(t);
       else tail = (tail + l + '\n').slice(-2000);
     }
@@ -123,7 +129,7 @@ export async function* rawFrames(r: RawFramesRequest, signal: AbortSignal, onPro
     let after = now && (await next());
     let gap = 1 / fps;
     for (let k = 0; k < count && now; k++) {
-      const at = start + (k + LATE) / fps;
+      const at = start + k / fps + late;
       while (after && !(after.t > at)) {
         if (after.t > now.t) gap = after.t - now.t;
         now = after;
@@ -140,4 +146,19 @@ export async function* rawFrames(r: RawFramesRequest, signal: AbortSignal, onPro
     signal.removeEventListener('abort', stop);
     stop();
   }
+}
+
+/** Quanto depois de N/fps os quadros do arquivo começam (s), pelos primeiros dele (src/core/frameGrid.ts). */
+export function filePhase(ffmpeg: string, path: string, fps: number): Promise<number> {
+  const args = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', ...FILE_CLOCK, '-i', path, '-map', '0:v:0', '-an', '-sn', '-dn', '-vf', 'showinfo=checksum=0', '-frames:v', '24', '-fps_mode', 'passthrough', '-f', 'null', '-'];
+  return new Promise((done) => {
+    execFile(ffmpeg, args, { windowsHide: true, timeout: 30_000, maxBuffer: 1 << 24 }, (_e, _out, err) => {
+      const timeOf = showinfoTimes();
+      const times = String(err).split(/\r?\n/).flatMap((l) => {
+        const t = timeOf(l);
+        return t !== null && Number.isFinite(t) ? [t] : [];
+      });
+      done(gridPhase(times, fps));
+    });
+  });
 }

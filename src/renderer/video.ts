@@ -1,5 +1,6 @@
 import { type MediaItem, type Project, type VideoClip, findClip } from '../core/model';
 import type { VideoFrame } from '../core/render';
+import { SHOWN_SLACK } from '../core/time';
 import { type SlotState, pickSlot, slotsToRelease } from './videoSlots';
 
 export const mediaUrl = (path: string) => `media://local/${encodeURIComponent(path)}`;
@@ -274,11 +275,11 @@ function once(el: HTMLVideoElement, evs: string[], timeoutMs: number, abort?: Ab
 }
 
 /**
- * Margem para cair DENTRO do quadro pedido. O Chromium trunca o tempo em
- * microssegundos e, exatamente na borda (ex.: 2/30 s), mostraria o quadro
- * anterior em 1 de cada 3 quadros.
+ * Margem para cair DENTRO do quadro pedido, a mesma da exportação: o Chromium trunca o tempo em
+ * microssegundos e muitos arquivos guardam milésimos; exatamente na borda (ex.: 2/30 s), apareceria o
+ * quadro anterior em 1 de cada 3 quadros.
  */
-export const SEEK_EPSILON = 1e-4;
+export const SEEK_EPSILON = SHOWN_SLACK;
 
 /** O quadro parado só pode ser composto depois que cada vídeo chegou ao tempo pedido. */
 export function frameReadyAt(el: HTMLVideoElement, time: number): boolean {

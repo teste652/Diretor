@@ -14,6 +14,8 @@ export interface MatteEdge {
   right: number;
   /** 0 a 1. */
   firm: number;
+  /** Tirar franja, 0 a 1: quanto de transparência já conta como fundo. */
+  trim: number;
   /** Raio dos vãos que fecham. */
   fill: number;
   hair?: MatteColor;
@@ -28,7 +30,10 @@ export interface MatteColor {
   tol: number;
 }
 
-export const matteEdgeIdle = (e: MatteEdge): boolean => [e.offset, e.left, e.top, e.right].every((v) => Math.abs(v) < 0.01) && e.firm <= 0 && e.fill < 0.05 && !e.hair && !e.skip && !e.only;
+export const matteEdgeIdle = (e: MatteEdge): boolean => [e.offset, e.left, e.top, e.right].every((v) => Math.abs(v) < 0.01) && e.firm <= 0 && e.trim <= 0 && e.fill < 0.05 && !e.hair && !e.skip && !e.only;
+
+/** Com a franja toda tirada, só fica o que a IA vê como 90% pessoa ou mais. */
+export const TRIM_MAX = 0.9;
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smooth = (a: number, b: number, v: number) => {
@@ -54,6 +59,9 @@ export function matteLevel(a: number, e: MatteEdge, rgb?: readonly [number, numb
   if (rgb && e.skip) v *= 1 - colorClose(...rgb, e.skip) * (1 - smooth(0.7, 0.95, a));
   // O fio que a IA mal viu, mas é da cor do cabelo, conta como cabelo.
   if (rgb && e.hair) v = Math.max(v, smooth(0.06, 0.22, a) * colorClose(...rgb, e.hair));
+  // A franja sai só do lado do fundo: o que é pessoa inteira não muda.
+  const cut = TRIM_MAX * e.trim;
+  v = Math.max(0, (v - cut) / (1 - cut));
   const lo = 0.45 * e.firm;
   return clamp01((v - lo) / (1 - 2 * lo));
 }

@@ -59,6 +59,12 @@ export function readMarker(m: UpdateMarker | null, current: string, now: number)
   return none;
 }
 
+/** O Claude de fora pensa e confere entre uma chamada e outra: só depois deste tempo quieto ele não está mais no meio de um trabalho. */
+export const OUTSIDE_WORK_MS = 10 * 60_000;
+/** Chamadas que só olham ou esperam: um Claude de fora parado na escuta não segura a atualização. */
+const NOT_WORK = new Set(['get_user_messages', 'get_chat_history', 'status', 'export_status']);
+export const isWorkCall = (method: string): boolean => !NOT_WORK.has(method);
+
 /** O que a interface sabe na hora em que a versão nova fica pronta. */
 export interface ReadyContext {
   /** A tela Projetos está à vista. */

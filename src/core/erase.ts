@@ -1,9 +1,11 @@
 // Apagar do vídeo (riscos, manchas, uma linha que pisca): a lista de áreas do clipe, em que quadros cada uma vale e o
 // arquivo com o pedaço refeito. A conta que refaz a imagem está em eraseFill.ts.
 import { settled } from './attach';
+import { type FrameGrid, gridFrame, gridTime } from './frameGrid';
 import { areaOnVideo } from './glue';
 import { findClip, in3D, type Project, type VideoClip } from './model';
 import { toSource } from './speed';
+import { SHOWN_SLACK } from './time';
 
 /** A área, em frações do quadro do arquivo de vídeo: 2 pontos = os cantos de um retângulo; 3 ou mais = o contorno. */
 export type EraseArea = [number, number][];
@@ -29,7 +31,7 @@ export const ERASE_MAX_SECONDS = 3;
 export const ERASE_POINTS_MAX = 60;
 
 /** Muda quando a conta muda: os pedaços guardados deixam de valer. */
-export const ERASE_VERSION = 1;
+export const ERASE_VERSION = 2;
 
 const r4 = (n: number) => Math.round(n * 1e4) / 1e4;
 const r5 = (n: number) => Math.round(n * 1e5) / 1e5;
@@ -38,26 +40,26 @@ const r5 = (n: number) => Math.round(n * 1e5) / 1e5;
 export const areaPoly = (a: EraseArea): EraseArea => (a.length === 2 ? [a[0], [a[1][0], a[0][1]], a[1], [a[0][0], a[1][1]]] : a);
 
 /** Os quadros do arquivo que a área pega: o primeiro e quantos. */
-export function eraseFrames(e: Pick<EraseItem, 'from' | 'to'>, fps: number): { first: number; count: number } {
+export function eraseFrames(e: Pick<EraseItem, 'from' | 'to'>, g: FrameGrid): { first: number; count: number } {
   // O quadro na tela em `from` até o último que aparece antes de `to` (com a folga do tempo arredondado).
-  const first = Math.max(0, Math.floor(e.from * fps + 0.02));
-  return { first, count: Math.max(1, Math.ceil(e.to * fps - 0.02) - first) };
+  const first = gridFrame(e.from, g);
+  return { first, count: Math.max(1, Math.ceil((e.to - g.phase - SHOWN_SLACK) * g.fps) - first) };
 }
 
 /** O nome do pedaço pronto (o resto da chave é o arquivo do vídeo). */
-export function eraseKey(e: EraseItem, fps: number): string {
-  const { first, count } = eraseFrames(e, fps);
+export function eraseKey(e: EraseItem, g: FrameGrid): string {
+  const { first, count } = eraseFrames(e, g);
   return JSON.stringify([ERASE_VERSION, first, count, e.soft ?? ERASE_SOFT, e.area.map((q) => q.map(r4))]);
 }
 
 /** As áreas ligadas do clipe que valem neste tempo do arquivo, com a conta do quadro. */
-export function erasesAt(c: VideoClip, src: number, fps: number): { item: EraseItem; index: number }[] {
+export function erasesAt(c: VideoClip, src: number, g: FrameGrid): { item: EraseItem; index: number }[] {
   if (!c.erase?.length) return [];
-  const n = Math.floor(src * fps + 0.02);
+  const n = gridFrame(src, g);
   const out: { item: EraseItem; index: number }[] = [];
   for (const item of c.erase) {
     if (item.off) continue;
-    const { first, count } = eraseFrames(item, fps);
+    const { first, count } = eraseFrames(item, g);
     if (n >= first && n < first + count) out.push({ item, index: n - first });
   }
   return out;
@@ -138,10 +140,10 @@ export function planErase(p: Project, o: EraseOp, id: string): { items: EraseIte
 }
 
 /** Um risco achado na busca, como área do clipe. */
-export const flashItem = (f: Flash, fps: number, id: string): EraseItem => ({
+export const flashItem = (f: Flash, g: FrameGrid, id: string): EraseItem => ({
   id,
-  from: r5(f.first / fps),
-  to: r5((f.first + f.count) / fps),
+  from: r5(Math.max(0, gridTime(f.first, g))),
+  to: r5(gridTime(f.first + f.count, g)),
   area: f.across ? [[0, r5(f.from)], [1, r5(f.to)]] : [[r5(f.from), 0], [r5(f.to), 1]],
 });
 
@@ -212,14 +214,13 @@ export function eraseMask(area: EraseArea, b: EraseBox, width: number, height: n
   return { dirty, alpha };
 }
 
-export interface EraseHead {
+export interface EraseHead extends FrameGrid {
   /** Onde o pedaço fica (px do arquivo) e o tamanho. */
   x: number;
   y: number;
   w: number;
   h: number;
   first: number;
-  fps: number;
   /** Quantos lados tinham quadro limpo (0: completou só com o que está em volta). */
   clean: number;
 }

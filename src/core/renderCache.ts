@@ -27,7 +27,7 @@ const SHINE_COST = 2;
 const isShine = (spec: EffectSpec | undefined): boolean => !!spec && !!shineOf(spec);
 
 /** Muda quando o jeito de renderizar muda: os arquivos antigos deixam de valer. */
-export const RENDER_CACHE_VERSION = 1;
+export const RENDER_CACHE_VERSION = 2;
 
 /** Pedaço máximo (s) para julgar um trecho longo sem mudar de clipe (um tropeço não marca o vídeo inteiro). */
 export const PIECE_SECONDS = 4;

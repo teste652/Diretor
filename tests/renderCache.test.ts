@@ -120,13 +120,13 @@ describe('cache de render: chave do trecho', () => {
   });
 
   it('as chaves não mudam de uma versão para outra (os trechos já renderizados continuam valendo)', () => {
-    // Valores da versão de antes da linha do tempo mais rápida: mudar a chave sem querer joga fora o que a pessoa renderizou.
+    // Valores da RENDER_CACHE_VERSION 2 (os trechos de antes tinham quadros repetidos): mudar a chave sem querer joga fora o que a pessoa renderizou.
     const p = base();
     const q = run(p, [{ op: 'setTransition', clipId: 'v1', type: 'dissolve', duration: 1 }]);
     expect([rangeKey(p, 0, 3), rangeKey(p, 2, 9), rangeKey(q, 5, 7)]).toEqual([
-      'c8a991bb1555bcbf92e60593ef22891f',
-      'b2021554e8b2d42b07a38c9fd0e2a01c',
-      '667d194f5bf909492f5f9205c8171a50',
+      '17a85bb625add41acedc0bd25f0696b1',
+      '4c247f72643bc4734e890e1b7eb04aac',
+      'a5cd546164d3f7b8385bc74085abd5b1',
     ]);
   });
 

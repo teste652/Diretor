@@ -6,6 +6,7 @@
 // O recorte vale por quadro do ARQUIVO (não da linha do tempo): aparar, mover ou mudar a velocidade do clipe não
 // refaz nada. Ele é feito em blocos de CUTOUT_BLOCK quadros, sempre nos mesmos pontos do arquivo.
 
+import { type FrameGrid, gridFrame } from './frameGrid';
 import { type ClipMatte, isPersonMatte } from './mask';
 import type { Project, VideoClip } from './model';
 import { toSource } from './speed';
@@ -15,7 +16,7 @@ export const CUTOUT_BLOCK = 64;
 /** Lado maior do recorte (px): um vídeo maior que isso é recortado neste tamanho. */
 export const CUTOUT_SIDE = 1920;
 /** Muda quando o jeito de recortar muda: os arquivos antigos deixam de valer. */
-export const CUTOUT_VERSION = 2;
+export const CUTOUT_VERSION = 3;
 
 /**
  * Um bloco do recorte: o número dele e, se o recorte tem ajustes que mudam a conta da IA, a variante
@@ -44,8 +45,6 @@ export function cutoutSize(width: number, height: number): { w: number; h: numbe
   return { w: even(width), h: even(height) };
 }
 
-/** O quadro do arquivo que aparece no instante `src` (s do arquivo). A folga absorve o ruído das contas com o fps. */
-export const cutoutFrame = (src: number, fps: number): number => Math.max(0, Math.floor(src * fps + 0.02));
 export const cutoutBlock = (frame: number): number => Math.floor(frame / CUTOUT_BLOCK);
 
 /** Um pedaço de um vídeo em que alguma camada passa por trás da pessoa (s da linha do tempo). */
@@ -77,8 +76,8 @@ export function cutoutSpans(p: Project): CutoutSpan[] {
 }
 
 /** Os blocos que cobrem um trecho do vídeo. */
-export function spanBlocks(s: CutoutSpan, fps: number, duration = Infinity): number[] {
-  const at = (t: number) => cutoutFrame(Math.min(Math.max(0, toSource(s.clip, t)), Math.max(0, duration - 0.5 / fps)), fps);
+export function spanBlocks(s: CutoutSpan, g: FrameGrid, duration = Infinity): number[] {
+  const at = (t: number) => gridFrame(Math.min(Math.max(0, toSource(s.clip, t)), Math.max(0, duration - 0.5 / g.fps)), g);
   const a = cutoutBlock(at(s.from));
   const b = cutoutBlock(at(Math.max(s.from, s.to - 1e-6)));
   return Array.from({ length: b - a + 1 }, (_, i) => a + i);

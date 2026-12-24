@@ -12,6 +12,8 @@ import { rangeSignature } from '../src/core/renderCache';
 import { runErase, runFlashes } from '../src/main/eraseRun';
 import { FFMPEG } from './audioHelpers';
 
+/** 30 quadros por segundo, começando no zero. */
+const G = { fps: 30, phase: 0 };
 const base = (): Project =>
   applyOps(
     { ...createProject('t', { width: 1080, height: 1920, fps: 30 }), media: ['m', 'n'].map((id) => ({ id, path: `/${id}.mp4`, name: `${id}.mp4`, duration: 10, width: 1080, height: 1920, hasAudio: false })) } as Project,
@@ -39,7 +41,7 @@ describe('apagar do vídeo: a área no projeto', () => {
     // Com zoom de 2×, a tela mostra o meio do vídeo.
     expect(e.area).toEqual([[0.25, 0.5], [0.75, 0.525]]);
     expect([e.from, e.to]).toEqual([3, 3.1]);
-    expect(eraseFrames(e, 60)).toEqual({ first: 180, count: 6 });
+    expect(eraseFrames(e, { fps: 60, phase: 0 })).toEqual({ first: 180, count: 6 });
     const moved = run(p, [{ op: 'updateClip', clipId: 'v', set: { start: 5 } }, { op: 'setProperty', clipId: 'v', prop: 'scale', value: 1 }]);
     expect(items(moved)).toEqual([e]);
     // Salvo e aberto de novo, igual.
@@ -52,9 +54,9 @@ describe('apagar do vídeo: a área no projeto', () => {
     expect(items(p)[0].to).toBeCloseTo(3 + 1 / 30, 4);
     p = run(p, [{ op: 'erase', clipId: 'v', id, to: 2.2, soft: 20, off: true }]);
     expect(items(p)[0]).toMatchObject({ from: 3, to: 3.2, soft: 20, off: true });
-    expect(erasesAt(p.clips.find((c) => c.id === 'v') as VideoClip, 3.05, 30)).toEqual([]);
+    expect(erasesAt(p.clips.find((c) => c.id === 'v') as VideoClip, 3.05, G)).toEqual([]);
     p = run(p, [{ op: 'erase', clipId: 'v', id, off: false }]);
-    expect(erasesAt(p.clips.find((c) => c.id === 'v') as VideoClip, 3.05, 30)).toMatchObject([{ index: 1 }]);
+    expect(erasesAt(p.clips.find((c) => c.id === 'v') as VideoClip, 3.05, G)).toMatchObject([{ index: 1 }]);
     expect(items(run(p, [{ op: 'erase', clipId: 'v', id, remove: true }]))).toEqual([]);
     expect(items(run(p, [{ op: 'swapMedia', clipId: 'v', mediaId: 'n' }]))).toEqual([]);
   });
@@ -77,11 +79,11 @@ describe('apagar do vídeo: a área no projeto', () => {
   });
 
   it('dois achados no mesmo lugar e tempo são o mesmo risco', () => {
-    const a = flashItem({ across: true, from: 0.3, to: 0.35, first: 10, count: 2 }, 30, 'a');
+    const a = flashItem({ across: true, from: 0.3, to: 0.35, first: 10, count: 2 }, G, 'a');
     expect(a.area).toEqual([[0, 0.3], [1, 0.35]]);
-    expect(sameSpot(a, flashItem({ across: true, from: 0.34, to: 0.4, first: 11, count: 1 }, 30, 'b'))).toBe(true);
-    expect(sameSpot(a, flashItem({ across: true, from: 0.34, to: 0.4, first: 12, count: 1 }, 30, 'c'))).toBe(false);
-    expect(sameSpot(a, flashItem({ across: true, from: 0.4, to: 0.5, first: 10, count: 1 }, 30, 'd'))).toBe(false);
+    expect(sameSpot(a, flashItem({ across: true, from: 0.34, to: 0.4, first: 11, count: 1 }, G, 'b'))).toBe(true);
+    expect(sameSpot(a, flashItem({ across: true, from: 0.34, to: 0.4, first: 12, count: 1 }, G, 'c'))).toBe(false);
+    expect(sameSpot(a, flashItem({ across: true, from: 0.4, to: 0.5, first: 10, count: 1 }, G, 'd'))).toBe(false);
   });
 });
 
@@ -148,7 +150,7 @@ describe('apagar do vídeo: no arquivo', () => {
     const vf = (extra: string) => ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'mandelbrot=s=800x360:rate=30:start_scale=0.4:end_scale=0.4', '-frames:v', '45', '-vf', `crop=640:360:n*2:0${extra}`, '-c:v', 'libx264', '-crf', '12', '-pix_fmt', 'yuv420p'];
     execFileSync(FFMPEG, [...vf(''), clean]);
     execFileSync(FFMPEG, [...vf(",drawbox=x=0:y=200:w=640:h=4:color=white:t=fill:enable='between(n,20,22)'"), bad]);
-    const size = { fps: 30, width: 640, height: 360 };
+    const size = { ...G, width: 640, height: 360 };
     expect(await runFlashes(FFMPEG, { path: clean, ...size, from: 0, to: 1.5 }, () => undefined)).toEqual([]);
     const found = await runFlashes(FFMPEG, { path: bad, ...size, from: 0, to: 1.5 }, () => undefined);
     expect(found).toMatchObject([{ across: true, first: 20, count: 3 }]);
@@ -157,8 +159,8 @@ describe('apagar do vídeo: no arquivo', () => {
     expect(found[0].to * 360).toBeGreaterThanOrEqual(204);
     expect(found[0].to * 360).toBeLessThan(225);
 
-    const item = flashItem(found[0], 30, 'a');
-    const r = await runErase(FFMPEG, { path: bad, ...size, ...eraseFrames(item, 30), area: item.area, soft: 3 }, () => undefined);
+    const item = flashItem(found[0], G, 'a');
+    const r = await runErase(FFMPEG, { path: bad, ...size, ...eraseFrames(item, G), area: item.area, soft: 3 }, () => undefined);
     if ('error' in r) throw new Error(r.error);
     const { head, frames } = unpackErase(r)!;
     expect(head).toMatchObject({ x: 0, w: 640, first: 20, clean: 2 });

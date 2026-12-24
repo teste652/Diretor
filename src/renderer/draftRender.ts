@@ -19,6 +19,7 @@ import { scene3d, sure3d } from './scene3dPass';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { preflight, seekExact, VideoPool } from './video';
+import { letVisualPass } from './visualGate';
 
 /** Lado maior do quadro analisado (px). */
 const ANALYSIS_LONG = 256;
@@ -99,6 +100,8 @@ export function projectKey(p: Project, opts: { fps: number; start: number; end: 
 export function draftJob(id: string): DraftJob | undefined {
   return jobs.find((j) => j.id === id);
 }
+
+export const draftRunning = (): boolean => jobs.some((j) => j.state === 'running');
 
 /** Trecho e fps da conferência (o vídeo inteiro, no fps do projeto até 900 quadros). */
 export function draftPlan(p: Project, opts: DraftCheckOptions): { fps: number; start: number; end: number } | { error: string } {
@@ -195,6 +198,7 @@ async function run(job: DraftJob, p: Project, times: number[]): Promise<DraftChe
     const contact = contactSheet(p, times);
     const samples: FrameSample[] = [];
     for (let i = 0; i < times.length; i++) {
+      await letVisualPass();
       signal.throwIfAborted();
       await draw(ctx, times[i], a.k);
       samples.push({ t: times[i], sig: frameSignature(ctx.getImageData(0, 0, a.w, a.h).data, a.w, a.h) });

@@ -6,17 +6,18 @@
 import { app, type BrowserWindow, ipcMain, net, utilityProcess, type UtilityProcess } from 'electron';
 import { readdirSync, readFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
+import type { FrameGrid } from '../core/frameGrid';
 import { cutoutFileName, parseCutoutFile, parseCutoutId } from '../core/cutout';
 import { lightGain, parseVariant, variantFrame } from '../core/cutoutVariant';
 import type { CutoutGroup, CutoutJob } from './cutoutRun';
 import { ensureModelFile } from './modelFile';
+import { filePhase } from './rawFrames';
 
 export const CUTOUT_MODEL_URL = 'https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx';
 const MODEL_CHECK = { bytes: 14_975_696, sha256: '88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828' };
 
 /** O que já existe do recorte de um vídeo. */
-export interface CutoutInfo {
-  fps: number;
+export interface CutoutInfo extends FrameGrid {
   /** Blocos prontos (cutoutId). */
   blocks: string[];
 }
@@ -40,21 +41,23 @@ interface Deps {
 export function registerCutouts(deps: Deps) {
   let child: UtilityProcess | null = null;
   let cancelled = false;
-  const fpsOf = new Map<string, number>();
+  const grids = new Map<string, FrameGrid>();
 
   const send = (e: CutoutEvent) => {
     const w = deps.getWindow();
     if (w && !w.isDestroyed()) w.webContents.send('cutout:event', e);
   };
 
-  /** Os quadros por segundo do original (o recorte vale por quadro do arquivo). */
-  async function fps(path: string, key: string): Promise<number> {
-    const known = fpsOf.get(key);
+  /** O ritmo dos quadros do original (o recorte vale por quadro do arquivo). */
+  async function grid(path: string, key: string): Promise<FrameGrid> {
+    const known = grids.get(key);
     if (known) return known;
     const p = await deps.probe(path);
-    const v = p && !('error' in p) && p.fps ? p.fps : 30;
-    if (p && !('error' in p)) fpsOf.set(key, v);
-    return v;
+    const fps = p && !('error' in p) && p.fps ? p.fps : 30;
+    const ffmpeg = deps.ffmpegPath();
+    const g = { fps, phase: ffmpeg ? await filePhase(ffmpeg, path, fps) : 0 };
+    if (p && !('error' in p)) grids.set(key, g);
+    return g;
   }
 
   async function info(path: string): Promise<CutoutInfo | { error: string }> {
@@ -73,7 +76,7 @@ export function registerCutouts(deps: Deps) {
     } catch {
       /* pasta ainda não existe */
     }
-    return { fps: await fps(path, key), blocks };
+    return { ...(await grid(path, key)), blocks };
   }
 
   function read(path: string, block: string): Uint8Array | null {
@@ -116,7 +119,7 @@ export function registerCutouts(deps: Deps) {
       if (!g) groups.set(tag, (g = { ...variantFrame(v, p.width, p.height), ...(v ? { gain: lightGain(v.light), fine: v.fine } : {}), blocks: [] }));
       g.blocks.push({ block, id, file: join(deps.dir(), cutoutFileName(key, id)) });
     }
-    const job: CutoutJob = { ffmpeg, model: m.file, path, fps: await fps(path, key), groups: [...groups.values()] };
+    const job: CutoutJob = { ffmpeg, model: m.file, path, ...(await grid(path, key)), groups: [...groups.values()] };
     const result = await new Promise<{ ok: true } | { error: string } | { cancelled: true }>((resolve) => {
       const c = utilityProcess.fork(join(__dirname, 'cutout-worker.cjs'), [], { serviceName: 'Recorte da pessoa', stdio: 'pipe' });
       child = c;

@@ -2,6 +2,7 @@
 // dele. O pedaço vale por quadro do arquivo: a prévia, a exportação e as conferências usam o mesmo.
 import { useSyncExternalStore } from 'react';
 import { type EraseHead, type EraseItem, flashItem, sameSpot, unpackErase } from '../core/erase';
+import { gridFrame } from '../core/frameGrid';
 import { newId, type Project, type VideoClip } from '../core/model';
 import { setEraseSource, sourceTime, type VideoFrame } from '../core/render';
 import { sourceEnd } from '../core/speed';
@@ -153,7 +154,7 @@ function at(p: Project, c: VideoClip, src: number): { key: string; entry: Extrac
     const key = keyOf(path, item);
     const entry = entries.get(key);
     if (entry?.phase !== 'ready') continue;
-    const index = Math.floor(src * entry.head.fps + 0.02) - entry.head.first;
+    const index = gridFrame(src, entry.head) - entry.head.first;
     // Um pouco antes, já abre: tocando, o quadro chega com a imagem pronta.
     if (index >= -12 && index < 0) void decode(key, entry, 0);
     if (index < 0 || index >= entry.frames.length) continue;
@@ -219,7 +220,7 @@ async function search(p: Project, c: VideoClip): Promise<EraseItem[] | { error: 
     const r = await window.diretor.eraseFlashes(id, path, Math.max(0, c.in), sourceEnd(c));
     if ('cancelled' in r) return end(null), null;
     if ('error' in r) return end({ state: 'error', message: r.error }), { error: r.error };
-    const list = r.flashes.map((f) => flashItem(f, r.fps, newId('apg')));
+    const list = r.flashes.map((f) => flashItem(f, r, newId('apg')));
     const fresh = list.filter((x) => !(c.erase ?? []).some((o) => sameSpot(o, x)));
     end({ state: 'done', found: fresh.length });
     return fresh;

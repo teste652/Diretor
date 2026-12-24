@@ -12,6 +12,7 @@
 import { type Clip, type MediaItem, type Project, type VideoClip, findClip, in3D } from './model';
 import { evalClipProp, flatTurn } from './properties';
 import { sourceEnd, toSource, toTimeline } from './speed';
+import { SHOWN_SLACK } from './time';
 import { renewCorners } from './cornerLens';
 import { median, triangulate } from './solve3d';
 
@@ -110,7 +111,7 @@ export function frameIndex(s: Pick<SceneSolve, 't'>, src: number): number {
   let hi = s.t.length - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if (s.t[mid] <= src + 1e-4) lo = mid;
+    if (s.t[mid] <= src + SHOWN_SLACK) lo = mid;
     else hi = mid - 1;
   }
   return lo;

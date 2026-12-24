@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { diffSegments, frameDiff } from '../src/core/compareVideos';
+import { diffBox, diffSegments, frameDiff } from '../src/core/compareVideos';
 
 vi.mock('electron', () => ({ ipcMain: { handle: () => {} } }));
 const { compareVideos } = await import('../src/main/compareVideos');
@@ -47,8 +47,22 @@ describe('comparar vídeos', () => {
     // 160×90 de 640×360 = 6,25% da tela.
     expect(other.segments[0].percent).toBeGreaterThan(4);
     expect(other.segments[0].percent).toBeLessThan(8);
+    // E onde: x 100, y 100, 160 por 90.
+    const box = other.segments[0].box!;
+    [15.6, 27.8, 25, 25].forEach((v, i) => expect(Math.abs(box[i] - v)).toBeLessThan(1.5));
     expect(other.sheet?.png.length).toBeGreaterThan(1000);
-    const late = await compareVideos(FFMPEG, { ...a, duration: 1 }, a, 30, 1);
+    // De perto e só no trecho: uma borda de 4 px que o tamanho pequeno não vê.
+    const thin = make('borda.mp4', "drawbox=x=300:y=60:w=4:h=120:color=black:t=fill:enable='between(n,36,41)'");
+    const far = await compareVideos(FFMPEG, a, thin, 30);
+    const near = await compareVideos(FFMPEG, a, thin, 30, { start: 1, end: 1.8, close: true });
+    if ('error' in far || 'error' in near) throw new Error('não comparou');
+    expect(far.segments).toEqual([]);
+    expect(near.frames).toBe(24);
+    expect(near.segments).toHaveLength(1);
+    expect(near.segments[0].start).toBeCloseTo(1.2, 2);
+    expect(near.segments[0].end).toBeCloseTo(1.4, 2);
+    expect(near.segments[0].box![0]).toBeCloseTo(46.9, 0);
+    const late = await compareVideos(FFMPEG, { ...a, duration: 1 }, a, 30, { offset: 1 });
     expect('error' in late ? late.error : late.segments.length).toBeGreaterThan(0);
   });
 });

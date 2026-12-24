@@ -8,16 +8,23 @@
 // As regras estão em src/shared/update.ts; o download e o reinício, em src/main/updater.ts.
 
 import { useSyncExternalStore } from 'react';
-import { type UpdateSpot, type UpdateState, readyDecision } from '../shared/update';
+import { OUTSIDE_WORK_MS, type UpdateSpot, type UpdateState, readyDecision } from '../shared/update';
 import { autoCaptions } from './autoCaptions';
+import { bridgeStats } from './bridgeClient';
 import { chat } from './chat';
+import { cutouts } from './cutouts';
 import { pendingCount } from './downloads';
+import { draftRunning } from './draftRender';
+import { edgeChecks } from './edgeCheckJob';
+import { erases } from './erases';
 import { isExporting } from './exporter';
 import { exportQueue } from './exportQueue';
 import { newProjectModal } from './FormatPicker';
 import { type PageId, PAGES, pages } from './pages';
 import { openProject, projects } from './projects';
+import { solving } from './solving';
 import { playback, session } from './store';
+import { tracking } from './tracking';
 import { showToast } from './ui';
 import { voice } from './voice';
 
@@ -60,6 +67,12 @@ export async function busyReason(): Promise<string | null> {
   if (autoCaptions.busy()) return 'Legendando pela fala';
   if (voice.get().phase !== 'idle') return 'Gravando a sua voz';
   if (chat.running('claude') || chat.running('codex')) return 'A IA está respondendo';
+  if (cutouts.busy()) return 'Recortando a pessoa';
+  if (erases.busy()) return 'Apagando do vídeo';
+  if (tracking.running().length || solving.running()) return 'Seguindo um objeto no vídeo';
+  if (draftRunning() || edgeChecks.running()) return 'Conferindo o vídeo quadro a quadro';
+  // Entre uma chamada e outra ele está pensando ou conferindo: reiniciar aqui perderia o que ele fazia.
+  if (projects.isOpen() && Date.now() - bridgeStats.lastDesktopWorkAt < OUTSIDE_WORK_MS) return 'O Claude está trabalhando neste projeto';
   if (projects.isOpen() && session.openProposal) return 'Um rascunho da IA espera você aceitar ou descartar';
   if (playback.get().playing) return 'O vídeo está tocando';
   if (newProjectModal.get()) return 'Escolhendo o formato do projeto novo';

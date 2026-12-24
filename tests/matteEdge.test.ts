@@ -7,7 +7,7 @@ import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from '../src/core/matteEd
 import type { VideoClip } from '../src/core/model';
 import { base as fixture } from './fixtures';
 
-const none: MatteEdge = { offset: 0, left: 0, top: 0, right: 0, firm: 0, fill: 0 };
+const none: MatteEdge = { offset: 0, left: 0, top: 0, right: 0, firm: 0, trim: 0, fill: 0 };
 const W = 80;
 const H = 40;
 /** Uma faixa de pessoa entre x0 e x1, com degradê de 8 px em cada borda. */
@@ -40,6 +40,13 @@ describe('borda do recorte', () => {
     const e = edges(matteEdgeCpu(a, W, H, { ...none, firm: 0.8 }));
     expect(e.l).toBe(now.l);
     expect(e.soft).toBeLessThan(now.soft / 2);
+  });
+  it('tirar franja: some o véu do lado do fundo e a pessoa inteira não muda', () => {
+    const e = edges(matteEdgeCpu(a, W, H, { ...none, trim: 0.9 }));
+    expect(e.l).toBeGreaterThan(now.l);
+    expect(e.soft).toBeLessThan(now.soft / 2);
+    const flat = (v: number) => matteEdgeCpu(new Uint8Array(W * H).fill(v), W, H, { ...none, trim: 1 })[100];
+    expect([flat(255), flat(200), flat(60)]).toEqual([255, 0, 0]);
   });
   it('fecha um vão pequeno sem mexer na borda de fora', () => {
     const hole = a.map((v, i) => (Math.abs((i % W) - 40) <= 1 ? 0 : v));

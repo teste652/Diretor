@@ -26,6 +26,7 @@ import { solving } from './solving';
 import { imageGetter, imagePool } from './images';
 import { scene3d, sure3d } from './scene3dPass';
 import { transition } from './transitionPass';
+import { letVisualPass } from './visualGate';
 import { preflight, VideoPool } from './video';
 
 /** Folga (px do projeto) em volta da letra no pedaço conferido. */
@@ -67,6 +68,20 @@ export function offsetOps(p: Project, videoId: string, offset: number): Op[] {
 /** O projeto com o Contorno geral `offset` parado (sem os pontos de animação dele) em todo vídeo com pessoa marcada. */
 export function withEdgeOffset(p: Project, offset: number): Project {
   return { ...p, clips: p.clips.map((c) => (hasPerson(c) ? ({ ...c, props: { ...c.props, personEdgeOffset: { value: offset, keyframes: [] } } } as Clip) : c)) };
+}
+
+/** Só o recorte como a IA viu (com o pincel e os retoques): sem o Contorno, os lados, a Borda suave e o trato da borda. */
+export function withRawCutout(p: Project, videoId: string): Project {
+  const zero = { value: 0, keyframes: [] };
+  const flat = Object.fromEntries(['personEdgeOffset', 'personEdgeLeft', 'personEdgeRight', 'personEdgeTop', 'personEdgeFeather'].map((k) => [k, zero]));
+  return {
+    ...p,
+    clips: p.clips.map((c) => {
+      if (c.id !== videoId || c.kind !== 'video') return c;
+      const { fine, light } = c.cutoutTune ?? {};
+      return { ...c, props: { ...c.props, ...flat }, cutoutTune: { ...(fine ? { fine } : {}), ...(light ? { light } : {}) } } as Clip;
+    }),
+  };
 }
 
 export interface EdgeCheckBlobOut {
@@ -160,6 +175,7 @@ export const edgeChecks = {
     marksHidden = on;
     emit();
   },
+  running: () => jobs.some((j) => j.state === 'running'),
   get: (id: string) => jobs.find((j) => j.id === id),
   /** A última conferência da camada. */
   forLayer: (layerId: string) => [...jobs].reverse().find((j) => j.layerId === layerId),
@@ -306,6 +322,9 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
   const layer = findClip(p, job.layerId) as VisualClip;
   // A letra sem o recorte e o vídeo sem máscara (o que está de verdade embaixo da letra).
   const bare = { ...layer, matte: undefined } as VisualClip;
+  // Recorte automático: o que a IA viu, sem os ajustes da borda, diz o que é fio solto (não dá para julgar pela cor).
+  const auto = findClip(p, job.videoId);
+  const rawP = auto?.kind === 'video' && auto.cutout ? withRawCutout(p, auto.id) : null;
   const pool = new VideoPool(() => undefined, false);
   const videos = new ExportVideos(pool, (m) => m.path, true);
   try {
@@ -379,6 +398,7 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
     // Ajustar contorno sozinho: o mesmo quadro (o vídeo lido uma vez só) com cada Contorno geral.
     const variants = variantsIn.map((v) => ({ p: v.p, out: { offset: v.key, gaps: 0, over: 0, bad: 0 } as OffsetTry }));
     for (let i = 0; i < times.length; i++) {
+      await letVisualPass();
       signal.throwIfAborted();
       const t = times[i];
       const m = matteAt(p, layer, t);
@@ -401,22 +421,25 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
       // Uma cópia escondida (só fonte do recorte) também mostra o vídeo de verdade aqui.
       const plain = { ...v, mask: undefined, blend: undefined, props: { ...v.props, opacity: { value: 1, keyframes: [] } } } as VisualClip;
       const video = grab(() => drawFlat(ctx, p, plain, t, opts, 1));
-      const person = grab(() => {
-        const mi = matteImage(p, layer, t, opts, 1);
-        if (mi) ctx.drawImage(mi.image, 0, 0, W, H);
-      });
+      const molde = (from: Project) =>
+        grab(() => {
+          const mi = matteImage(from, layer, t, opts, 1);
+          if (mi) ctx.drawImage(mi.image, 0, 0, W, H);
+        });
+      const person = molde(p);
+      const raw = rawP ? molde(rawP) : undefined;
       const ink = grab(() => drawFlat(ctx, p, bare, t, opts, 1));
-      const res = checkEdgeFrame({ w: crop.w, h: crop.h, video, person, ink });
-      const truth = job.fix ? edgeTruth({ w: crop.w, h: crop.h, video, person, ink }, Math.max(...FIX_PUSHES) + 4) : null;
-      if (truth) {
+      const res = checkEdgeFrame({ w: crop.w, h: crop.h, video, person, ink, raw });
+      // No recorte automático, as bordas testadas são medidas pela da IA: medindo em volta de cada uma, a que entra
+      // bem para dentro do cabelo pega o próprio cabelo como fundo e parece certa.
+      const reach = Math.max(...(job.fix ? FIX_PUSHES : variants.map((v) => Math.abs(v.out.offset))), 0) + 4;
+      const truth = job.fix || (raw && variants.length) ? edgeTruth({ w: crop.w, h: crop.h, video, person: job.fix || !raw ? person : raw, ink, raw }, reach) : null;
+      if (truth && job.fix) {
         const now = edgeMiss(truth, person, crop.w, crop.h);
         fixBefore += now.gaps + now.over;
       }
       for (const vr of variants) {
-        const alt = grab(() => {
-          const mi = matteImage(vr.p, layer, t, opts, 1);
-          if (mi) ctx.drawImage(mi.image, 0, 0, W, H);
-        });
+        const alt = molde(vr.p);
         const r2 = truth ? edgeMiss(truth, alt, crop.w, crop.h) : checkEdgeFrame({ w: crop.w, h: crop.h, video, person: alt, ink });
         vr.out.gaps += r2.gaps;
         vr.out.over += r2.over;

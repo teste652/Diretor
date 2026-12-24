@@ -5,7 +5,9 @@ import { mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from '
 import { join } from 'node:path';
 import { ipcMain, type UtilityProcess, utilityProcess, type WebContents } from 'electron';
 import { ERASE_MAX_SECONDS, ERASE_POINTS_MAX, ERASE_SOFT, ERASE_VERSION, type EraseItem, eraseFrames, eraseKey, type Flash } from '../core/erase';
+import type { FrameGrid } from '../core/frameGrid';
 import type { EraseJob, EraseResult } from './eraseWorker';
+import { filePhase } from './rawFrames';
 
 interface Deps {
   ffmpegPath: () => string | null;
@@ -16,7 +18,7 @@ interface Deps {
   changed: () => void;
 }
 
-type Size = { fps: number; width: number; height: number };
+type Size = FrameGrid & { width: number; height: number };
 
 export function registerErases(deps: Deps) {
   const running = new Map<string, UtilityProcess>();
@@ -27,7 +29,9 @@ export function registerErases(deps: Deps) {
     if (known) return known;
     const p = await deps.probe(path);
     if (!p || 'error' in p || !(p.width > 0) || !(p.height > 0)) return { error: 'Não consegui ler este vídeo.' };
-    const s = { fps: p.fps || 30, width: p.width, height: p.height };
+    const fps = p.fps || 30;
+    const ffmpeg = deps.ffmpegPath();
+    const s = { fps, phase: ffmpeg ? await filePhase(ffmpeg, path, fps) : 0, width: p.width, height: p.height };
     sizes.set(key, s);
     return s;
   }
@@ -64,7 +68,7 @@ export function registerErases(deps: Deps) {
     if (!key) return { error: 'O arquivo original deste vídeo não está no disco.' };
     const size = await sizeOf(path, key);
     if ('error' in size) return size;
-    const file = join(deps.dir(), `${key}.apagar${ERASE_VERSION}-${createHash('sha1').update(eraseKey(item, size.fps)).digest('hex').slice(0, 24)}.bin`);
+    const file = join(deps.dir(), `${key}.apagar${ERASE_VERSION}-${createHash('sha1').update(eraseKey(item, size)).digest('hex').slice(0, 24)}.bin`);
     try {
       const data = readFileSync(file);
       const now = new Date();
@@ -76,7 +80,7 @@ export function registerErases(deps: Deps) {
     }
     const ffmpeg = deps.ffmpegPath();
     if (!ffmpeg) return { error: 'O ffmpeg do Diretor não foi encontrado.' };
-    const r = await work(id, { ffmpeg, erase: { path, ...size, ...eraseFrames(item, size.fps), area: item.area, soft: ((item.soft ?? ERASE_SOFT) / 1000) * size.height } }, sender);
+    const r = await work(id, { ffmpeg, erase: { path, ...size, ...eraseFrames(item, size), area: item.area, soft: ((item.soft ?? ERASE_SOFT) / 1000) * size.height } }, sender);
     if (!('data' in r)) return 'flashes' in r ? { error: 'Pedido inválido.' } : r;
     try {
       mkdirSync(deps.dir(), { recursive: true });
@@ -90,7 +94,7 @@ export function registerErases(deps: Deps) {
   }
 
   /** Os riscos que piscam num trecho do arquivo, já em segundos dele. */
-  async function flashes(sender: WebContents, id: string, path: string, from: number, to: number): Promise<{ fps: number; flashes: Flash[] } | { error: string } | { cancelled: true }> {
+  async function flashes(sender: WebContents, id: string, path: string, from: number, to: number): Promise<(FrameGrid & { flashes: Flash[] }) | { error: string } | { cancelled: true }> {
     const ffmpeg = deps.ffmpegPath();
     if (!ffmpeg) return { error: 'O ffmpeg do Diretor não foi encontrado.' };
     const key = deps.keyOf(path);
@@ -99,7 +103,7 @@ export function registerErases(deps: Deps) {
     const size = await sizeOf(path, key);
     if ('error' in size) return size;
     const r = await work(id, { ffmpeg, flashes: { path, ...size, from, to } }, sender);
-    if ('flashes' in r) return { fps: size.fps, flashes: r.flashes };
+    if ('flashes' in r) return { fps: size.fps, phase: size.phase, flashes: r.flashes };
     return 'data' in r ? { error: 'Pedido inválido.' } : r;
   }
 

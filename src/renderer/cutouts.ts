@@ -2,8 +2,9 @@
 // "Atrás da pessoa" aparece), pede um de cada vez ao processo principal e entrega o recorte de cada quadro para o
 // desenho. O recorte vale por quadro do arquivo: a prévia, a exportação e as conferências usam o mesmo.
 import { useSyncExternalStore } from 'react';
-import { cutoutBlock, type CutoutBlockData, cutoutFrame, cutoutId, cutoutSpans, decodeMatte, matteBox, parseCutoutId, spanBlocks, unpackBlock } from '../core/cutout';
+import { cutoutBlock, type CutoutBlockData, cutoutId, cutoutSpans, decodeMatte, matteBox, parseCutoutId, spanBlocks, unpackBlock } from '../core/cutout';
 import { cutoutTag, parseVariant, variantFrame } from '../core/cutoutVariant';
+import { type FrameGrid, gridFrame } from '../core/frameGrid';
 import type { Project, VideoClip } from '../core/model';
 import { setCutoutSource, sourceTime, type VideoFrame } from '../core/render';
 import './matteEdgePass';
@@ -17,8 +18,7 @@ export type CutoutState =
   | { phase: 'cancelled' }
   | { phase: 'ready' };
 
-interface Source {
-  fps: number;
+interface Source extends FrameGrid {
   /** Blocos prontos (cutoutId: o número e a variante). */
   blocks: Set<string>;
 }
@@ -59,7 +59,7 @@ function source(path: string): Promise<Source> {
     s = (async () => {
       const r = await window.diretor!.cutoutInfo(path);
       if ('error' in r) throw new Error(r.error);
-      const src = { fps: r.fps, blocks: new Set(r.blocks) };
+      const src = { fps: r.fps, phase: r.phase, blocks: new Set(r.blocks) };
       sources.set(path, src);
       emit();
       return src;
@@ -83,7 +83,7 @@ async function needed(p: Project): Promise<Map<string, Set<string>>> {
     const src = await source(m.path);
     const set = out.get(m.path) ?? new Set<string>();
     const tag = cutoutTag(p, s.clip);
-    for (const b of spanBlocks(s, src.fps, m.duration)) set.add(cutoutId(b, tag));
+    for (const b of spanBlocks(s, src, m.duration)) set.add(cutoutId(b, tag));
     out.set(m.path, set);
   }
   return out;
@@ -202,7 +202,7 @@ function placeOf(p: Project, c: VideoClip, srcT: number): { path: string; block:
     if (m && !m.still && !failed.has(m.path) && window.diretor?.cutoutInfo) void source(m.path).catch(() => undefined);
     return null;
   }
-  const f = cutoutFrame(Math.min(srcT, Math.max(0, m.duration - 0.5 / src.fps)), src.fps);
+  const f = gridFrame(Math.min(srcT, Math.max(0, m.duration - 0.5 / src.fps)), src);
   const block = cutoutBlock(f);
   return { path: m.path, block, id: cutoutId(block, cutoutTag(p, c)), index: f - block * 64, media: m };
 }
@@ -306,7 +306,7 @@ export const cutouts = {
     if (job?.path === m.path) return job.download !== null ? { phase: 'download', progress: job.download } : { phase: 'working', progress: Math.min(1, job.frames / job.total) };
     if (cancelledPaths.has(m.path)) return { phase: 'cancelled' };
     const src = sources.get(m.path);
-    if (!src || spans.some((s) => spanBlocks(s, src.fps, m.duration).some((b) => !src.blocks.has(cutoutId(b, cutoutTag(p, s.clip)))))) return { phase: 'working', progress: 0 };
+    if (!src || spans.some((s) => spanBlocks(s, src, m.duration).some((b) => !src.blocks.has(cutoutId(b, cutoutTag(p, s.clip)))))) return { phase: 'working', progress: 0 };
     return { phase: 'ready' };
   },
   cancel(): void {
