@@ -102,6 +102,8 @@ export interface RenderOptions {
    * gancho, as camadas saem planas, como na tela Editar; se ele devolver null (o 3D parou), só as soltas.
    */
   scene3d?: (scene: Scene3D, width: number, height: number, source: (clip: VideoClip | ImageClip) => VideoFrame | null, k: number) => CanvasImageSource | null;
+  /** false: sem o Rastro ao andar (exportação de rascunho): cada camada é desenhada uma vez só. */
+  trail?: boolean;
   /**
    * Efeito de vídeo (src/core/effects.ts): recebe o quadro do efeito e o canvas já com tudo o que fica embaixo dele;
    * o quadro do projeto está em (`x`, `y`) com `width`×`height` pixels do canvas. Devolve a imagem com o efeito nesse
@@ -692,7 +694,22 @@ setLinkQuad(layerQuad);
  * Os instantes em que desenhar as camadas `clips` para o rastro sair liso (null: nenhuma tem desfoque de movimento, ou
  * nada anda o bastante neste quadro). O quadro do vídeo continua o de agora: só o lugar das camadas muda.
  */
-export function motionSamples(p: Project, clips: readonly Clip[], t: number, k = 1, opts?: Pick<RenderOptions, 'shownTime' | 'dragOffset'>): Shot[] | null {
+export function motionSamples(p: Project, clips: readonly Clip[], t: number, k = 1, opts?: TrailOptions): Shot[] | null {
+  const span = trailSpan(p, clips, t, k, opts);
+  if (!span) return null;
+  const { at, from, to, n } = span;
+  const out = Array.from({ length: n }, (_, i) => at(from + ((to - from) * (i + 0.5)) / n)).filter((s): s is Shot => !!s);
+  return out.length > 1 ? out : null;
+}
+
+/** Quantas vezes o rastro faz desenhar as camadas `clips` neste quadro (1: sem rastro). Para a previsão de tempo. */
+export const trailShots = (p: Project, clips: readonly Clip[], t: number, k = 1, opts?: TrailOptions): number => trailSpan(p, clips, t, k, opts)?.n ?? 1;
+
+type TrailOptions = Pick<RenderOptions, 'shownTime' | 'dragOffset' | 'trail'>;
+
+/** O intervalo do quadro em que as camadas andam e em quantos instantes dividir (null: sem rastro neste quadro). */
+function trailSpan(p: Project, clips: readonly Clip[], t: number, k: number, opts?: TrailOptions): { at: (time: number) => Shot | null; from: number; to: number; n: number } | null {
+  if (opts?.trail === false) return null;
   const power = Math.max(0, ...clips.map((c) => ('motionBlur' in c && c.motionBlur) || 0));
   if (!power) return null;
   const root = rootProject(p);
@@ -717,9 +734,7 @@ export function motionSamples(p: Project, clips: readonly Clip[], t: number, k =
     if (qa && qb) qa.forEach((v, j) => (far = Math.max(far, Math.hypot(v[0] - qb[j][0], v[1] - qb[j][1]))));
   });
   const n = blurSamples(far * k);
-  if (n < 2) return null;
-  const out = Array.from({ length: n }, (_, i) => at(from + ((to - from) * (i + 0.5)) / n)).filter((s): s is Shot => !!s);
-  return out.length > 1 ? out : null;
+  return n < 2 ? null : { at, from, to, n };
 }
 
 /** A média dos instantes em `g`: cada um entra com 1/n do peso (com a transparência certa nas bordas do rastro). */

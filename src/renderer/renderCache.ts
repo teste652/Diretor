@@ -11,6 +11,7 @@ import type { MediaItem, Project } from '../core/model';
 import { proxySize } from '../core/proxy';
 import {
   type BarState,
+  calmFor,
   type DecodeSize,
   type HeavyRange,
   heavyRanges,
@@ -23,7 +24,7 @@ import {
   readyRangeAt,
   renderSize,
 } from '../core/renderCache';
-import { activity } from './activity';
+import { activity, IDLE_MS } from './activity';
 import { cancelExport, exporterBusy, exportProject } from './exporter';
 import { cutouts } from './cutouts';
 import { erases } from './erases';
@@ -307,8 +308,8 @@ export const renderCache = {
 };
 
 /** Enquanto a pessoa mexe ou a prévia toca, o preparo espera (olha de novo daqui a pouco). */
-function hold(): Promise<void> | null {
-  const held = !activity.idle();
+function hold(lastFrameMs = 0): Promise<void> | null {
+  const held = !activity.idleFor(calmFor(lastFrameMs, IDLE_MS));
   if (job && job.held !== held) {
     job.held = held;
     emit();

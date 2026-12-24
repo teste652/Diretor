@@ -30,6 +30,8 @@ export interface ExportSettings {
   quickSync: boolean;
   /** Volume: como está, Confortável (−16 LUFS, sobe no máximo 10 dB), o das redes (−14 LUFS) ou Alto (−9 LUFS, com limitador). */
   volume: VolumeMode;
+  /** Rascunho rápido, para conferir a montagem: 720p, metade dos quadros por segundo e sem o Rastro ao andar. */
+  draft?: boolean;
 }
 
 export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
@@ -75,18 +77,25 @@ export function presetFor(p: Project): ExportPreset {
 /** O FPS do vídeo que sai: sempre o do projeto (o mesmo da linha do tempo), em todos os formatos. */
 export const outputFps = (p: Project): number => Math.min(p.settings.fps, MAX_FPS);
 
+/** Lado menor do vídeo de rascunho (720p). */
+export const DRAFT_SIDE = 720;
+/** O rascunho sai com metade dos quadros por segundo quando o projeto passa disto (60 vira 30; 30 e 24 ficam). */
+export const DRAFT_MAX_FPS = 30;
+
+/** Tamanho e fps do rascunho: o lado menor em 720 (nunca maior que o pedido) e, acima de 30 fps, a metade. */
+export function draftFormat(f: { width: number; height: number; fps: number }): { width: number; height: number; fps: number } {
+  const k = Math.min(1, DRAFT_SIDE / Math.min(f.width, f.height));
+  return { width: even(f.width * k), height: even(f.height * k), fps: f.fps > DRAFT_MAX_FPS ? f.fps / 2 : f.fps };
+}
+
 /** Tamanho e fps do vídeo que sai. Tamanho sempre par (o H.264 em 4:2:0 exige). */
 export function outputFormat(p: Project, s: ExportSettings): { width: number; height: number; fps: number } {
   const fps = outputFps(p);
-  if (s.preset === 'custom') {
-    return {
-      width: even(s.width > 0 ? s.width : p.settings.width),
-      height: even(s.height > 0 ? s.height : p.settings.height),
-      fps,
-    };
-  }
-  const pr = PRESETS[s.preset];
-  return { width: pr.width, height: pr.height, fps };
+  const pr = s.preset === 'custom' ? null : PRESETS[s.preset];
+  const full = pr
+    ? { width: pr.width, height: pr.height, fps }
+    : { width: even(s.width > 0 ? s.width : p.settings.width), height: even(s.height > 0 ? s.height : p.settings.height), fps };
+  return s.draft ? draftFormat(full) : full;
 }
 
 /**

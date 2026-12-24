@@ -512,6 +512,13 @@ export function renderSize(width: number, height: number): { width: number; heig
 /** Taxa de bits do vídeo renderizado: leve para tocar, sem artefato visível na prévia. */
 export const RENDER_BITRATE = 4_000_000;
 
+/**
+ * Quanto tempo (ms) a pessoa precisa estar parada para o preparo da prévia seguir. Cada quadro dele prende a tela
+ * enquanto desenha: com quadro leve, o sossego de sempre (`base`); com quadro pesado, oito vezes o que ele demora (até
+ * 20 s), para a tela não prender a cada pausa curta de quem está editando.
+ */
+export const calmFor = (lastFrameMs: number, base: number): number => Math.max(base, Math.min(20_000, lastFrameMs * 8));
+
 /** Trecho pronto que contém `t` (o arquivo dele existe). */
 export function readyRangeAt<T extends { start: number; end: number }>(ranges: readonly T[], t: number): T | undefined {
   return ranges.find((r) => t >= r.start - EPS && t < r.end - EPS);

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { exportAudioFrames, buildFfmpegArgs } from '../src/core/export';
 import { createProject } from '../src/core/model';
 import { type Op, applyOps } from '../src/core/operations';
-import { HEAVY_COST, heavyRanges, nextPart, pieceAt, pieces, rangeBars, rangeKey, readyRangeAt, renderSize, costOf } from '../src/core/renderCache';
+import { calmFor, HEAVY_COST, heavyRanges, nextPart, pieceAt, pieces, rangeBars, rangeKey, readyRangeAt, renderSize, costOf } from '../src/core/renderCache';
 import { base, run, videos } from './fixtures';
 
 const fullHd = () => ({ width: 1920, height: 1080 });
@@ -198,5 +198,14 @@ describe('cache de render: o preparo automático', () => {
     expect(r.parts.map((x) => [x.start, x.end])).toEqual([[0, 3], [3, 6]]);
     expect(r.parts.map((x) => x.key)).toEqual(r.pieces);
     expect(r.parts[0].key).toBe(rangeKey(p, 0, 3));
+  });
+});
+
+describe('sossego para o preparo seguir', () => {
+  it('quadro leve: o de sempre; quadro pesado: oito vezes o que ele demora, até 20 s', () => {
+    expect(calmFor(0, 2000)).toBe(2000);
+    expect(calmFor(200, 2000)).toBe(2000);
+    expect(calmFor(1000, 2000)).toBe(8000);
+    expect(calmFor(5000, 2000)).toBe(20_000);
   });
 });
