@@ -12223,6 +12223,176 @@ dropIfOk(pedacos, pedOk);
   }, keepNav);
 }
 
+// ---------- Para quem faz motion: ímã ao arrastar na prévia, Duplicar no lugar e Repetir o trecho ----------
+// Três coisas que um editor faz o tempo todo e o Diretor não deixava: pôr a camada bem no meio sem digitar número,
+// fazer outra igual por cima (com as mesmas animações) e ficar vendo um trecho tocar de novo enquanto acerta.
+{
+  const keepMo = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty }));
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1920, height: 1080, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.session.dispatch(
+      [
+        { op: 'addClip', clip: { kind: 'title', id: 'mo-1', text: 'MOTION', start: 0, duration: 6 } },
+        { op: 'setProperty', clipId: 'mo-1', prop: 'x', value: 300 },
+        { op: 'setKeyframe', clipId: 'mo-1', prop: 'opacity', t: 0, v: 0 },
+        { op: 'setKeyframe', clipId: 'mo-1', prop: 'opacity', t: 0.5, v: 1 },
+      ],
+      'título fora do meio',
+    );
+    d.playback.seek(1);
+    d.session.setSelection({ clipIds: ['mo-1'] });
+  });
+  await settled();
+  const moX = () => ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'mo-1').props.x?.value ?? 0);
+  const moY = () => ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'mo-1').props.y?.value ?? 0);
+  const selMid = async () => {
+    const b = await page.locator('[data-testid=sel-box]').boundingBox();
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  };
+  const moCanvas = await page.locator('[data-testid=preview-canvas]').boundingBox();
+  const moK = moCanvas.width / 1920;
+  // Arrasta o título para a esquerda e solta 5 px (da tela) antes do meio: o ímã leva até o meio e mostra a linha guia.
+  const dragBy = async (dx, dy, mod) => {
+    const [mx, my] = await selMid();
+    if (mod) await page.keyboard.down(mod);
+    await page.mouse.move(mx, my);
+    await page.mouse.down();
+    await page.mouse.move(mx + dx / 2, my + dy / 2, { steps: 4 });
+    await page.mouse.move(mx + dx, my + dy, { steps: 4 });
+    const guide = { x: await page.locator('[data-testid=snap-guide-x]').count(), y: await page.locator('[data-testid=snap-guide-y]').count() };
+    if (!mod) await page.screenshot({ path: join(out, 'motion-1-ima.png') });
+    await page.mouse.up();
+    if (mod) await page.keyboard.up(mod);
+    await settled();
+    return guide;
+  };
+  const yStart = await moY();
+  const nearMid = -300 * moK + 5;
+  const gSnap = await dragBy(nearMid, 0);
+  const snapped = { x: await moX(), y: await moY(), label: await ev(() => window.__diretor.session.past.at(-1)?.label), guideLeft: await page.locator('[data-testid=snap-guide-x]').count() };
+  check(
+    'ímã na prévia: soltar a camada perto do meio do quadro leva ao meio certinho, com linha guia enquanto arrasta',
+    gSnap.x === 1 && gSnap.y === 0 && Math.abs(snapped.x) <= 1 && snapped.y === yStart && snapped.label === 'Mover na prévia' && snapped.guideLeft === 0,
+    JSON.stringify({ gSnap, snapped, yStart, k: moK }),
+  );
+  await ev(() => void window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 'mo-1', prop: 'x', value: 300 }]));
+  await settled();
+  const gAlt = await dragBy(nearMid, 0, 'Alt');
+  const free = await moX();
+  check('ímã na prévia: com Alt apertado a camada fica onde foi solta (sem ímã, sem linha)', gAlt.x === 0 && Math.abs(free - 5 / moK) <= 2, JSON.stringify({ gAlt, free, esperado: 5 / moK }));
+  // Shift: o mouse anda de lado e um pouco para baixo; a camada só anda de lado.
+  const xShift0 = await moX();
+  await dragBy(120, 30, 'Shift');
+  const shifted = { x: await moX(), y: await moY() };
+  check('arrastar com Shift na prévia: só na horizontal (ou só na vertical)', shifted.x - xShift0 > 100 && shifted.y === yStart, JSON.stringify({ xShift0, shifted, yStart }));
+
+  // Duplicar (Ctrl+J): outra igual por cima, no mesmo tempo e lugar, com as animações, e já escolhida.
+  await ev(() => {
+    document.activeElement?.blur?.();
+    window.__diretor.session.setSelection({ clipIds: ['mo-1'] });
+  });
+  await page.keyboard.press('Control+j');
+  const dup = await ev(() => {
+    const s = window.__diretor.session;
+    const titles = s.view.clips.filter((c) => c.kind === 'title');
+    const a = titles.find((c) => c.id === 'mo-1');
+    const b = titles.find((c) => c.id !== 'mo-1');
+    return {
+      n: titles.length,
+      same: !!b && b.start === a.start && b.duration === a.duration && b.text === a.text && (b.props.x?.value ?? 0) === (a.props.x?.value ?? 0),
+      keys: b?.props.opacity?.keyframes.length,
+      freshIds: !!b && b.props.opacity.keyframes.every((k) => !a.props.opacity.keyframes.some((o) => o.id === k.id)),
+      chosen: s.selection.clipIds.length === 1 && s.selection.clipIds[0] === b?.id,
+      label: s.past.at(-1)?.label,
+    };
+  });
+  check(
+    'Duplicar (Ctrl+J): outra camada igual por cima, no mesmo tempo e lugar, com as animações, já escolhida e num passo só',
+    dup.n === 2 && dup.same && dup.keys === 2 && dup.freshIds && dup.chosen && dup.label === 'Duplicar',
+    JSON.stringify(dup),
+  );
+  await page.locator('[data-clip=mo-1]').first().click({ button: 'right', position: { x: 12, y: 6 } });
+  const menuHas = await page.locator('[data-testid=clip-menu-duplicate]').count();
+  await page.keyboard.press('Escape');
+  check('Duplicar também está no botão direito do clipe', menuHas === 1, String(menuHas));
+
+  // Repetir: com o trecho marcado (I e O) de 1 a 2 s, tocar fica dando voltas nele.
+  await ev(() => {
+    document.activeElement?.blur?.();
+    window.__diretor.marks.set({ in: 1, out: 2 });
+    window.__diretor.playback.seek(4);
+  });
+  await page.click('[data-testid=preview-loop]');
+  await page.screenshot({ path: join(out, 'motion-2-repetir.png') });
+  await page.click('[data-testid=preview-play]');
+  const lap = [];
+  for (let i = 0; i < 28; i++) {
+    await page.waitForTimeout(100);
+    lap.push(await ev(() => Math.round(window.__diretor.playback.get().time * 100) / 100));
+  }
+  const stillPlaying = await ev(() => window.__diretor.playback.get().playing);
+  await page.click('[data-testid=preview-play]');
+  const wraps = lap.filter((t, i) => i > 0 && t < lap[i - 1] - 0.3).length;
+  check(
+    'Repetir: com um trecho marcado, tocar começa nele e volta ao começo dele ao chegar no fim, sem parar',
+    stillPlaying && wraps >= 1 && lap.every((t) => t >= 0.99 && t <= 2.1),
+    JSON.stringify({ wraps, stillPlaying, lap }),
+  );
+  // Desligado, toca até o fim do trecho e passa direto.
+  await page.click('[data-testid=preview-loop]');
+  await ev(() => window.__diretor.playback.seek(1.6));
+  await page.click('[data-testid=preview-play]');
+  await page.waitForTimeout(900);
+  const past = await ev(() => window.__diretor.playback.get().time);
+  await page.click('[data-testid=preview-play]');
+  check('Repetir desligado: a agulha passa do fim do trecho marcado', past > 2.05 && !(await ev(() => window.__diretor.loopPlay.get())), String(past));
+  // Seções do painel de Propriedades: clicar no nome fecha (o painel encurta), continua fechada em outro clipe e abre
+  // de novo com outro clique.
+  await ev(() => window.__diretor.session.setSelection({ clipIds: ['mo-1'] }));
+  await page.waitForSelector('.inspector .section > h4');
+  const fold = () =>
+    ev(() => {
+      const h = [...document.querySelectorAll('.inspector .section > h4:first-child')].find((x) => x.textContent.trim() === 'Estilo');
+      return { closed: h?.parentElement.hasAttribute('data-closed'), shown: h ? [...h.parentElement.children].filter((c) => c !== h && c.getClientRects().length).length : -1, height: document.querySelector('.inspector').scrollHeight };
+    });
+  const foldOpen = await fold();
+  await page.screenshot({ path: join(out, 'motion-3-secoes-abertas.png') });
+  await page.locator('.inspector .section > h4:first-child', { hasText: /^Estilo$/ }).click();
+  const foldShut = await fold();
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.setSelection({ clipIds: [s.view.clips.find((c) => c.kind === 'title' && c.id !== 'mo-1').id] });
+  });
+  await page.waitForTimeout(150);
+  const foldOther = await fold();
+  for (const name of ['Tamanho e posição', 'Efeitos de texto']) await page.locator('.inspector .section > h4:first-child', { hasText: name }).first().click();
+  await page.screenshot({ path: join(out, 'motion-4-secoes-fechadas.png') });
+  for (const name of ['Tamanho e posição', 'Efeitos de texto', 'Estilo']) await page.locator('.inspector .section > h4:first-child', { hasText: name }).first().click();
+  const foldBack = await fold();
+  check(
+    'Propriedades: clicar no nome da seção fecha (o painel encurta), fica fechada ao escolher outro clipe e abre de novo',
+    foldOpen.closed === false && foldOpen.shown > 0 && foldShut.closed === true && foldShut.shown === 0 && foldShut.height < foldOpen.height - 100 && foldOther.closed === true && foldBack.closed === false && foldBack.shown > 0,
+    JSON.stringify({ foldOpen, foldShut, foldOther, foldBack }),
+  );
+  await ev(({ project, path, dirty }) => {
+    const d = window.__diretor;
+    localStorage.removeItem('diretor.secoes');
+    d.marks.set({ in: null, out: null });
+    d.loopPlay.set(false);
+    const s = d.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty;
+  }, keepMo);
+}
+
 // ---------- Sons prontos, batidas, equalizador, neon escrito, palavras, desenho SVG, comparar vídeos e gravar a tela ----------
 // O que faltava para refazer dentro do app o que as threads de vídeo faziam por fora: som, letra e conferência.
 {

@@ -56,7 +56,7 @@ import {
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
 import { chooseProjectFps } from './projectFps';
-import { canDetachAudio, captionToTitles, copySelection, cutSelection, detachAudio, freezeAtPlayhead, moveVideoRow, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard, trimHint, trimToPlayhead, groupSelection, ungroupSelection, zoomTimeline } from './editActions';
+import { canDetachAudio, captionToTitles, copySelection, cutSelection, detachAudio, duplicateSelection, freezeAtPlayhead, moveVideoRow, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard, trimHint, trimToPlayhead, groupSelection, ungroupSelection, zoomTimeline } from './editActions';
 import { areaSizes } from './areaSizes';
 import { shortcutsCard } from './shortcuts';
 import { timelineAt, timelineCursor } from './timelineCursor';
@@ -2070,6 +2070,7 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
     <div ref={box} className="ctx-menu clip-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()} data-testid="clip-menu">
       {item('Copiar', 'Ctrl+C', () => void copySelection(), 'clip-menu-copy')}
       {item('Recortar', 'Ctrl+X', cutSelection, 'clip-menu-cut')}
+      {item('Duplicar', 'Ctrl+J', duplicateSelection, 'clip-menu-duplicate')}
       {item('Colar na agulha', 'Ctrl+V', pasteAtPlayhead, 'clip-menu-paste', !board)}
       {item('Colar efeitos', 'Ctrl+Alt+V', pasteEffects, 'clip-menu-effects', !canEffects)}
       <hr />

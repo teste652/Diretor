@@ -43,12 +43,12 @@ import { watchActivity } from './activity';
 import { cutouts, initCutouts } from './cutouts';
 import { erases, initErases } from './erases';
 import { maskCropping } from '../core/render';
-import { marks, playback, session, setCompare, useSeamSelection, useSession } from './store';
+import { loopPlay, marks, playback, session, setCompare, useSeamSelection, useSession } from './store';
 import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtCursor, Timeline } from './Timeline';
 import { isTextEntry, withIn, withOut } from './timelineLogic';
 import { mediaFileKind } from '../shared/mediaFiles';
 import { isDrawingPath } from './drawings';
-import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, jumpKeyframe, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimAtCursor, zoomTimeline, groupSelection, ungroupSelection } from './editActions';
+import { clearSelectionAndMarks, copySelection, cutSelection, duplicateSelection, freezeAtPlayhead, jumpEdit, jumpKeyframe, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimAtCursor, zoomTimeline, groupSelection, ungroupSelection } from './editActions';
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
 import { ScreenRecorder } from './ScreenRecorder';
 import { CompareVideos } from './CompareVideos';
@@ -87,6 +87,7 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
     if (key === 'c') return copySelection(), true;
     if (key === 'x') return cutSelection(), true;
     if (key === 'v') return pasteAtPlayhead(), true;
+    if (key === 'j') return e.repeat || duplicateSelection(), true;
     if (key === 'a') return selectAll(), true;
     if (key === 'g') return e.shiftKey ? ungroupSelection() : groupSelection(), true;
     // Ctrl+Q (apagar antes) e Ctrl+P (apagar depois): nas duas pontas da fileira de letras, longe uma da outra para
@@ -469,7 +470,7 @@ const placeOnScreen = (id: string, t: number) => {
   const c = settled(p, findClip(p, id)!, t).c;
   return { x: evalClipProp(c, 'x', t), y: evalClipProp(c, 'y', t), scale: evalClipProp(c, 'scale', t), rotZ: evalClipProp(c, 'rotZ', t) };
 };
-window.__diretor = { session, playback, placeOnScreen, maskCropping, saveFrameImage, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, placeOnScreen, maskCropping, saveFrameImage, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, marks, loopPlay, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {

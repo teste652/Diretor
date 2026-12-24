@@ -4,6 +4,9 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Ímã ao arrastar na prévia:** arrastando um título, imagem ou forma, o meio dele gruda no meio do quadro e as bordas grudam nas bordas do quadro, com uma linha amarela mostrando onde encostou. Segurando **Alt** não gruda; segurando **Shift** a camada só anda de lado ou só para cima e para baixo.
+- **Duplicar (Ctrl+J, ou botão direito no clipe):** faz outra camada igual, com as mesmas animações. Título, imagem e forma ficam por cima, no mesmo tempo e lugar, já escolhidos para mover; vídeo, som e legenda entram logo depois. O que estava copiado com Ctrl+C continua guardado.
+- **Repetir** (botão novo ao lado da prévia): ao chegar no fim, toca de novo. Com um trecho marcado (teclas I e O), fica repetindo só o trecho, bom para acertar uma animação olhando ela tocar.
 - **Transição Giro** (Premium): a cena antiga sai girando cada vez mais rápido e a nova chega girando e freia, com rastro. O sentido (horário ou anti-horário) se escolhe no painel.
 - **Transição Rampa de velocidade** (Premium): o vídeo acelera até 4 vezes ao chegar no corte e a cena nova começa rápida e freia. O som segue normal. Usa um pouco de sobra do arquivo depois do corte e antes dele; sem sobra, o painel avisa quanto o quadro fica parado.
 - **Zoom em todos os cortes** (painel da emenda, em Zoom que atravessa o corte): **Pôr em todos os cortes** repete o zoom deste corte nos outros, e **Em todos, alternando** faz um aproximar e o seguinte afastar. Um Ctrl+Z desfaz tudo.

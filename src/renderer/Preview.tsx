@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { fontsReady, onFontsLoaded } from './fonts';
 import { isLayer3DKind, type AnimProp, type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, findClip, in3D, projectDuration } from '../core/model';
 import type { Op } from '../core/operations';
+import { lockAxis, SNAP_SCREEN_PX, snapAxis } from '../core/previewSnap';
 import { AUTO_SETTLE_MS, type AutoLevel, EXACT_AFTER_MS, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, quickScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
 import { evalClipProp, flatTurn } from '../core/properties';
 import { type RenderOptions, hitTest, hitTestAll, imageRect, isBackdrop, isActiveAt, layoutText, matteAt, planeRect, planeSize, renderFrame, shapeRect, sourceTime, videoRect, videosToShow } from '../core/render';
@@ -36,9 +37,9 @@ import { useSettled } from './settled';
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { previewStatus } from '../core/previewStatus';
 import { useExportQueue } from './exportQueue';
-import { fmtTime, frameAt, maskBrush, maskEdit, nearestFrameTime, parseClock, pinFix, playback, session, setCompare, shownProject, useCompare, useMaskBrush, useMaskDraw, useMaskEdit, useMaskIndex, usePeek, usePlayback, useSession } from './store';
+import { fmtTime, frameAt, loopPlay, marks, maskBrush, maskEdit, nearestFrameTime, parseClock, pinFix, playback, session, setCompare, shownProject, useCompare, useMaskBrush, useMaskDraw, useMaskEdit, useMaskIndex, useLoopPlay, usePeek, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
-import { isTextEntry } from './timelineLogic';
+import { isTextEntry, loopRange } from './timelineLogic';
 import { frameReadyAt, mediaUrl, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
 import { ZOOM_STEP, ZoomControls, useFrameZoom } from './frameZoom';
@@ -302,6 +303,10 @@ function jumpFullscreen(delta: number): void {
 export function Preview() {
   const s = useSession();
   const pb = usePlayback();
+  const loop = useLoopPlay();
+  // Linhas guia do ímã, enquanto uma camada é arrastada na prévia (px do projeto).
+  const [guides, setGuides] = useState(NO_GUIDES);
+  const selBoxRef = useRef<HTMLDivElement>(null);
   const source = useSourcePreview();
   const [sourcePlayback, setSourcePlayback] = useState<SourcePlayback | null>(null);
   const { panel, fullscreen, enter, exit } = usePreviewFullscreen(togglePlay, jumpFullscreen, shuttle);
@@ -371,7 +376,7 @@ export function Preview() {
     audioEngine.setMonitor(v);
     setVolumeState(v);
   };
-  const drag = useRef<{ clipId: string; sx: number; sy: number; dx: number; dy: number } | null>(null);
+  const drag = useRef<{ clipId: string; sx: number; sy: number; dx: number; dy: number; snap?: DragSnap | null } | null>(null);
   /** Texto sendo editado direto na prévia (clique duplo num título ou legenda). */
   const [textEdit, setTextEdit] = useState<string | null>(null);
   // O editor fecha se o clipe sair da seleção (outro clique, Delete, Ctrl+Z...).
@@ -813,6 +818,13 @@ export function Preview() {
         if (nx?.path) cachePlayer.prepare(nx.path);
       }
       const last = Math.max(0, projectDuration(p) - 1 / p.settings.fps);
+      // Repetir: no fim do trecho marcado (sem marcas, do vídeo) a agulha volta para o começo dele e segue tocando.
+      const lp = !reverse && loopPlay.get() ? loopRange(marks.get(), last, p.settings.fps) : null;
+      if (lp && t >= lp[1]) {
+        playback.seek(lp[0]);
+        raf.current = requestAnimationFrame(tick);
+        return;
+      }
       if (t >= last) {
         playback.set({ playing: false });
         playback.seek(last); // para no último quadro (não num quadro preto depois do fim)
@@ -952,7 +964,7 @@ export function Preview() {
     session.setSelection({ clipIds: [hit.id] });
     const track = hit.trackId;
     if (session.view.tracks.find((t) => t.id === track)?.locked) return;
-    drag.current = { clipId: hit.id, sx: x, sy: y, dx: 0, dy: 0 };
+    drag.current = { clipId: hit.id, sx: x, sy: y, dx: 0, dy: 0, snap: snapBase(p, hit, t) };
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
   };
   /** Clique duplo num título ou legenda: edita o texto ali mesmo, na caixa da prévia. */
@@ -974,16 +986,44 @@ export function Preview() {
     session.setSelection({ clipIds: [hit.id] });
     setTextEdit(hit.id);
   };
+  /**
+   * De onde o ímã do arraste mede: o meio e a metade do tamanho da camada (px do projeto) quando o arraste começa.
+   * Só camada plana e solta: no 3D, presa num lugar do vídeo ou dentro de um grupo, o arraste não anda igual ao mouse.
+   */
+  const snapBase = (p: Project, c: Clip, t: number): DragSnap | null => {
+    if (in3D(c) || (c as Layer3DClip).pin || groupOf(p, c) || pinFix.get() === c.id) return null;
+    const b = selectionBox(p, c.id, t, canvasRef.current!, 1, 0, 0);
+    if (!b) return null;
+    const flat = Math.abs(b.turn % 180) < 0.01;
+    return { cx: b.left + b.w / 2, cy: b.top + b.h / 2, hw: flat ? b.w / 2 : null, hh: flat ? b.h / 2 : null, moveX: c.kind !== 'caption' };
+  };
   const onPointerMove = (e: React.PointerEvent) => {
-    if (!drag.current) return;
+    const d = drag.current;
+    if (!d) return;
     const { x, y } = toProject(e);
-    drag.current.dx = Math.round(x - drag.current.sx);
-    drag.current.dy = Math.round(y - drag.current.sy);
+    // Shift: só na horizontal ou só na vertical. Alt: sem ímã.
+    let { dx, dy } = e.shiftKey ? lockAxis(x - d.sx, y - d.sy) : { dx: x - d.sx, dy: y - d.sy };
+    let gx: number | null = null;
+    let gy: number | null = null;
+    if (d.snap && !e.altKey) {
+      const tol = SNAP_SCREEN_PX / zk;
+      const sx = d.snap.moveX && dx !== 0 ? snapAxis(d.snap.cx + dx, d.snap.hw, W, tol) : null;
+      const sy = dy !== 0 ? snapAxis(d.snap.cy + dy, d.snap.hh, H, tol) : null;
+      if (sx) (dx += sx.delta), (gx = sx.guide);
+      if (sy) (dy += sy.delta), (gy = sy.guide);
+    }
+    d.dx = Math.round(dx);
+    d.dy = Math.round(dy);
+    // A caixa da seleção anda junto com a camada (direto no estilo: nada de renderizar a prévia a cada passo do mouse).
+    if (d.snap && selBoxRef.current) selBoxRef.current.style.translate = `${(d.snap.moveX ? d.dx : 0) * zk}px ${d.dy * zk}px`;
+    setGuides((g) => (g.x === gx && g.y === gy ? g : { x: gx, y: gy }));
     draw();
   };
   const onPointerUp = () => {
     const d = drag.current;
     drag.current = null;
+    setGuides((g) => (g.x === null && g.y === null ? g : NO_GUIDES));
+    if (selBoxRef.current) selBoxRef.current.style.translate = '';
     if (!d || (d.dx === 0 && d.dy === 0)) return draw();
     const c = findClip(session.view, d.clipId);
     if (!c) return;
@@ -1221,9 +1261,12 @@ export function Preview() {
           data-testid="preview-canvas"
         />
         {!source && <SafeGuide width={css.w * pz.zoom.s} height={css.h * pz.zoom.s} left={zx} top={zy} frameW={W} frameH={H} />}
+        {guides.x !== null && <div className="snap-guide" style={{ left: zx + guides.x * zk - 0.5, top: zy, width: 1, height: H * zk }} data-testid="snap-guide-x" />}
+        {guides.y !== null && <div className="snap-guide" style={{ left: zx, top: zy + guides.y * zk - 0.5, width: W * zk, height: 1 }} data-testid="snap-guide-y" />}
         {box && !line && (
           <div
             className={`sel-box ${draft.clipIds.has(selected!.id) ? 'draft' : ''} ${handles ? 'with-handles' : ''}`}
+            ref={selBoxRef}
             style={{ left: box.left, top: box.top, width: box.w, height: box.h, transform: box.turn ? `rotate(${box.turn}deg)` : undefined }}
             data-testid="sel-box"
           >
@@ -1429,6 +1472,17 @@ export function Preview() {
         />
         {/* Proxy, qualidade, medidor e volume andam juntos: sem espaço, descem juntos para uma segunda linha. */}
         <div className="transport-right">
+          <button
+            type="button"
+            className={`btn ghost icon${loop ? ' on' : ''}`}
+            aria-pressed={loop}
+            aria-label="Repetir"
+            title="Repetir: ao chegar no fim, toca de novo. Com um trecho marcado (teclas I e O), repete só o trecho: bom para acertar uma animação."
+            data-testid="preview-loop"
+            onClick={() => loopPlay.set(!loop)}
+          >
+            {Icon.loop}
+          </button>
           <SafeGuideButton frameW={W} frameH={H} />
           <FullscreenButton onClick={enter} />
           <SaveFrameButton disabled={view.clips.length === 0} />
@@ -1454,6 +1508,18 @@ export function Preview() {
     </div>
   );
 }
+
+/** O ímã de um arraste na prévia: meio e metade do tamanho da camada no começo (px do projeto; metade null = girada). */
+interface DragSnap {
+  cx: number;
+  cy: number;
+  hw: number | null;
+  hh: number | null;
+  /** A legenda só muda de altura: o ímã não mexe nela de lado. */
+  moveX: boolean;
+}
+
+const NO_GUIDES: { x: number | null; y: number | null } = { x: null, y: null };
 
 /** Salvar o quadro da agulha como imagem (PNG ou JPG), na qualidade da exportação: a capa do vídeo. */
 /**
@@ -1641,7 +1707,11 @@ export function togglePlay() {
   const { playing, time } = playback.get();
   const p = shownProject();
   const end = projectDuration(p);
-  if (!playing && time >= end - 1.5 / p.settings.fps) playback.seek(0);
+  const fps = p.settings.fps;
+  // Com o Repetir ligado, tocar começa dentro do trecho que repete (a agulha fora dele vai para o começo).
+  const lp = !playing && loopPlay.get() ? loopRange(marks.get(), Math.max(0, end - 1 / fps), fps) : null;
+  if (lp && (time < lp[0] || time >= lp[1] - 0.5 / fps)) playback.seek(lp[0]);
+  else if (!playing && time >= end - 1.5 / fps) playback.seek(0);
   playback.set({ playing: !playing && end > 0 });
 }
 

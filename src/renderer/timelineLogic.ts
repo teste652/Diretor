@@ -34,6 +34,17 @@ export function markedRange(m: Marks): [number, number] | null {
   return [m.in, m.out];
 }
 
+/**
+ * O trecho que o Repetir toca: o marcado (cortado no último quadro do vídeo) ou, sem marcas, o vídeo inteiro. Nada
+ * quando não sobra pelo menos 2 quadros para tocar.
+ */
+export function loopRange(m: Marks, last: number, fps: number): [number, number] | null {
+  const r = markedRange(m);
+  const a = r ? Math.min(r[0], last) : 0;
+  const b = r ? Math.min(r[1], last) : last;
+  return b - a >= 2 / fps - EPS ? [a, b] : null;
+}
+
 /** O data-lane da faixa Áudio (o som separado dos vídeos) na linha do tempo. */
 export const VOICE_LANE = 'voice';
 

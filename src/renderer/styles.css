@@ -94,6 +94,13 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .neon-dot.on { outline: 2px solid var(--text); outline-offset: 2px; }
 .section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .section h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
+/* Painel de Propriedades: clicar no nome da seção fecha e abre (sectionFold.ts); a setinha mostra o estado. */
+.inspector .section > h4:first-child { position: relative; padding-right: 18px; cursor: pointer; user-select: none; }
+.inspector .section > h4:first-child:hover { color: var(--text); }
+.inspector .section > h4:first-child::after { content: ''; position: absolute; right: 4px; top: 50%; width: 6px; height: 6px; margin-top: -5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); opacity: 0.7; }
+.inspector .section[data-closed] > h4:first-child { margin-bottom: 0; }
+.inspector .section[data-closed] > h4:first-child::after { transform: rotate(-45deg); margin-top: -3px; }
+.inspector .section[data-closed] > :not(h4:first-child) { display: none; }
 .prop-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 6px; align-items: center; margin: 6px 0; }
 .prop-row label { color: var(--muted); font-size: 12px; }
 .kf-btn { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); cursor: pointer; display: grid; place-items: center; }
@@ -154,6 +161,8 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 /* Editor de texto por cima da prévia (clique duplo num título ou legenda). */
 textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize: none; font-size: 15px; line-height: 1.35; border-color: var(--accent); background: rgba(27, 30, 35, 0.92); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35); }
 .sel-box.draft { border-style: dashed; }
+/* Linha guia do ímã ao arrastar uma camada na prévia (meio ou borda do quadro). */
+.snap-guide { position: absolute; z-index: 3; background: #ffd24a; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.55); pointer-events: none; }
 .sel-box::before, .sel-box::after { content: ''; position: absolute; width: 8px; height: 8px; background: var(--accent); border-radius: 2px; }
 .sel-box::before { left: -5px; top: -5px; }
 .sel-box::after { right: -5px; bottom: -5px; }
