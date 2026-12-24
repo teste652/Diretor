@@ -578,7 +578,7 @@ function TuneControls({ clip: c }: { clip: Clip & { kind: 'video' } }) {
   useEffect(() => () => keyView.release(id), [id]);
   const tune = c.cutoutTune ?? {};
   const set = (change: { [K in keyof CutoutTune]?: CutoutTune[K] | null }, label: string) => run([{ op: 'updateClip', clipId: c.id, set: { cutoutTune: change } }], label);
-  const slider = (key: 'light' | 'firm' | 'fill', label: string, help: string, max: number, unit: string, step = 1) => (
+  const slider = (key: 'light' | 'firm' | 'trim' | 'fill', label: string, help: string, max: number, unit: string, step = 1) => (
     <Slider label={label} help={help} value={tune[key] ?? 0} min={0} max={max} step={step} unit={unit} onCommit={(v) => set({ [key]: v }, label)} onReset={() => set({ [key]: null }, label)} testId={`cutout-${key}`} />
   );
   const color = (key: 'hair' | 'skip', label: string, help: string) => {
@@ -623,6 +623,7 @@ function TuneControls({ clip: c }: { clip: Clip & { kind: 'video' } }) {
         </button>
       </div>
       {slider('firm', 'Borda firme', 'Tira o meio-termo transparente da borda. Use quando a letra aparece por cima do cabelo.', 100, '%')}
+      {slider('trim', 'Tirar franja', 'Tira o véu meio transparente em volta do cabelo solto: a letra chega mais perto do cabelo. Use quando a letra some antes de encostar nele.', 100, '%')}
       {slider('fill', 'Fechar vãos', 'Fecha buracos pequenos no meio do cabelo (px do vídeo final).', TUNE_FILL_MAX, 'px', 0.5)}
       <details open={!!(tune.light || tune.hair || tune.skip) || undefined}>
         <summary>Cena escura e cor da borda</summary>

@@ -225,6 +225,7 @@ function InspectorBody() {
       {(c.kind === 'video' || c.kind === 'audio') && !(c.kind === 'video' && c.freeze) && (
         <>
           <SpeedField clip={c} />
+          <SlipField clip={c} />
           <div className="field">
             <label>Som</label>
             <div className="row">
@@ -692,6 +693,22 @@ function SpeedField({ clip: c }: { clip: Extract<Clip, { kind: 'video' | 'audio'
         </p>
       )}
     </>
+  );
+}
+
+/** Deslizar o conteúdo: outro pedaço do arquivo no mesmo lugar da linha do tempo, sem mexer na animação do clipe. */
+function SlipField({ clip: c }: { clip: Extract<Clip, { kind: 'video' | 'audio' }> }) {
+  const media = session.view.media.find((m) => m.id === c.mediaId);
+  if (!media || media.still) return null;
+  const last = Math.max(0, Math.floor((media.duration - c.duration * speedOf(c)) * 1000) / 1000);
+  return (
+    <div className="field">
+      <label title="Em que segundo do arquivo o clipe começa. O clipe fica no mesmo lugar e com a mesma duração, e os keyframes não andam: só o conteúdo desliza.">Começo no arquivo</label>
+      <div className="row speed-row">
+        <NumberField value={c.in} min={0} max={last} step={1 / session.view.settings.fps} digits={2} title={`De 0 a ${last.toFixed(2).replace('.', ',')} s`} onCommit={(v) => Math.abs(v - c.in) > 5e-4 && run([{ op: 'updateClip', clipId: c.id, set: { in: v }, slip: true }], 'Deslizar o conteúdo')} testId="clip-slip" />
+        <span className="hint speed-unit">s</span>
+      </div>
+    </div>
   );
 }
 

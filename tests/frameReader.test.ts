@@ -5,7 +5,8 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { decoderArgs, i420Size, SequentialDecoder, showinfoTime } from '../src/main/frameReader';
+import { decoderArgs, i420Size, SequentialDecoder } from '../src/main/frameReader';
+import { showinfoTimes } from '../src/main/showinfo';
 
 const FFMPEG: string =
   process.env.DIRETOR_FFMPEG ??
@@ -33,10 +34,19 @@ beforeAll(() => {
 
 describe('leitura dos quadros em sequência', () => {
   it('lê o tempo das linhas do showinfo e ignora o resto', () => {
+    const showinfoTime = showinfoTimes();
     expect(showinfoTime('[Parsed_showinfo_0 @ 0x55] n:  12 pts:   6144 pts_time:0.4     duration:   512 duration_time:0.0333333 fmt:yuv420p')).toBe(0.4);
     expect(showinfoTime('[Parsed_showinfo_0 @ 0x55] color_range:tv color_space:unknown')).toBeNull();
     expect(showinfoTime('Stream #0:0: Video: h264, yuv420p, 320x180')).toBeNull();
     expect(showinfoTime('[Parsed_showinfo_0 @ 0x55] n:   3 pts: NOPTS pts_time:NOPTS')).toBeNaN();
+  });
+
+  it('longe do começo, o tempo vem inteiro (o pts_time do ffmpeg 6 tem só 6 algarismos)', () => {
+    const time = showinfoTimes();
+    expect(time('[Parsed_showinfo_0 @ 0x55] config in time_base: 1/15360, frame_rate: 60/1')).toBeNull();
+    // O quadro 25045 de um vídeo de 60 fps: 417,41667 s. O texto diz 417,417, depois do instante em que ele aparece.
+    expect(time('[Parsed_showinfo_0 @ 0x55] n:   1 pts:6411520 pts_time:417.417 duration:    256 duration_time:0.0166667 fmt:yuv420p')).toBeCloseTo(25045 / 60, 6);
+    expect(time('[Parsed_showinfo_0 @ 0x55] n:   2 pts:-256 pts_time:-0.0166667 duration:    256 fmt:yuv420p')).toBeCloseTo(-1 / 60, 6);
   });
 
   it('tamanho do quadro YUV 4:2:0', () => {

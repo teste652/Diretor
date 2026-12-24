@@ -13,15 +13,14 @@
 // instante é o último que começa até ele: a mesma regra do <video>.
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { ipcMain } from 'electron';
-import { showinfoTime } from './showinfo';
+import { SHOWN_SLACK } from '../core/time';
+import { FILE_CLOCK, showinfoTimes } from './showinfo';
 
 /** Bytes de um quadro YUV 4:2:0 de `w`×`h` (os dois planos de cor com metade da largura e da altura). */
 export function i420Size(w: number, h: number): number {
   return w * h + 2 * Math.ceil(w / 2) * Math.ceil(h / 2);
 }
 
-/** A mesma folga do seekExact (src/renderer/video.ts): cair DENTRO do quadro pedido. */
-const EPS = 1e-4;
 /** Quadros já decodificados à espera (o ffmpeg para quando chega aqui e volta quando um sai). */
 const AHEAD = 4;
 /** Um quadro que não chega em tanto tempo: o ffmpeg travou; quem pediu volta ao <video>. */
@@ -36,11 +35,10 @@ export function decoderArgs(path: string, from: number, w: number, h: number): s
     'info',
     // Começa no quadro-chave antes de `from` e não corta nada: os quadros de antes são descartados aqui, pelo tempo.
     '-noaccurate_seek',
+    // O tempo de cada quadro no arquivo: o currentTime do <video>.
+    ...FILE_CLOCK,
     '-ss',
     Math.max(0, from).toFixed(6),
-    // O tempo de cada quadro no arquivo, contado do começo dele (o currentTime do <video>).
-    '-copyts',
-    '-start_at_zero',
     '-i',
     path,
     '-map',
@@ -58,8 +56,6 @@ export function decoderArgs(path: string, from: number, w: number, h: number): s
   ];
 }
 
-export { showinfoTime };
-
 export interface DecodedFrame {
   data: Buffer;
   pts: number;
@@ -73,6 +69,7 @@ export class SequentialDecoder {
   private readonly size: number;
   private frames: Buffer[] = [];
   private times: number[] = [];
+  private readonly timeOf = showinfoTimes();
   private part: Buffer;
   private fill = 0;
   private text = '';
@@ -157,7 +154,7 @@ export class SequentialDecoder {
     const lines = this.text.split(/\r?\n/);
     this.text = lines.pop() ?? '';
     for (const line of lines) {
-      const t = showinfoTime(line);
+      const t = this.timeOf(line);
       if (t === null) continue;
       if (Number.isNaN(t)) {
         this.error ??= 'quadro sem tempo no vídeo';
@@ -198,7 +195,7 @@ export class SequentialDecoder {
       if (this.error) return null;
       if (this.times.length) {
         // O tempo do próximo quadro já é conhecido (o showinfo fala antes de o quadro sair).
-        if (this.times[0] <= t + EPS || !this.current) {
+        if (this.times[0] <= t + SHOWN_SLACK || !this.current) {
           if (!this.frames.length) {
             if (this.ended) return this.current;
             if (!(await this.wait(deadline - Date.now()))) return this.timeout();

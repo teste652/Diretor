@@ -8813,6 +8813,18 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   const field = await ev(() => document.querySelector('[data-testid=clip-speed]')?.value ?? '');
   check('Velocidade 2× pelo painel: o vídeo de 6 s vira 3 s e a linha do tempo mostra "2×"', v2.duration === 3 && v2.in === 0 && tag === '2×' && field === '2', JSON.stringify({ dur: v2.duration, tag, field }));
   await shot('velocidade-1-painel-2x');
+  // Deslizar o conteúdo: o clipe e os keyframes ficam, só o pedaço do arquivo muda.
+  await ev(() => {
+    const s = window.__diretor.session;
+    const id = s.project.clips.find((c) => c.kind === 'video').id;
+    s.dispatch([{ op: 'updateClip', clipId: id, set: { duration: 2 }, ripple: false }, { op: 'setKeyframes', clipId: id, prop: 'x', keys: [[0.5, 0], [1.5, 40]] }]);
+  });
+  await page.fill('[data-testid=clip-slip]', '1');
+  await page.press('[data-testid=clip-slip]', 'Enter');
+  await page.waitForFunction(() => window.__diretor.session.project.clips.find((c) => c.kind === 'video')?.in === 1, null, { timeout: 5000 }).catch(() => undefined);
+  const slid = await vid();
+  check('Começo no arquivo: o conteúdo desliza e o clipe e os keyframes ficam no lugar', slid.in === 1 && slid.start === v2.start && slid.duration === 2 && slid.props.x.keyframes.map((k) => k.t).join() === '0.5,1.5', JSON.stringify({ in: slid.in, start: slid.start, dur: slid.duration, x: slid.props.x }));
+  await ev(() => (window.__diretor.session.undo(), window.__diretor.session.undo()));
   // Prévia parada = quadro 2n do original.
   for (const [f, n] of [[15, 30], [45, 90], [75, 150]]) {
     await ev((tt) => window.__diretor.playback.seek(tt), f / 30);
@@ -11881,7 +11893,9 @@ dropIfOk(pedacos, pedOk);
     });
   };
   const doneErasing = () => page.waitForFunction(() => !window.__diretor.erases.busy(), null, { timeout: 60_000 }).then(() => page.waitForTimeout(700)).then(() => page.waitForFunction(() => !window.__diretor.erases.busy(), null, { timeout: 60_000 }));
-  const whiteBefore = await white();
+  // O vídeo acabou de entrar: a primeira imagem dele pode demorar um pouco.
+  let whiteBefore = await white();
+  await untilMs(async () => (whiteBefore = await white()) > 0.9, 10_000);
   await page.locator('[data-testid=erase-section]').scrollIntoViewIfNeeded();
   await page.click('[data-testid=erase-find]');
   await page.waitForSelector('[data-testid=erase-item]', { timeout: 60_000 });
@@ -12108,6 +12122,14 @@ dropIfOk(pedacos, pedOk);
     'Comparar vídeos: iguais não acusam nada; um pedaço mudado aparece com o começo e o fim certos',
     madeB3.ok && cmpSame.different === 0 && cmpDiff.segments?.length === 1 && Math.abs(cmpDiff.segments[0].start - 1) < 0.07 && Math.abs(cmpDiff.segments[0].end - 1.93) < 0.1,
     JSON.stringify({ madeB3: madeB3.ok, same: cmpSame.different, cmpDiff }),
+  );
+  const cmpNear = await tool('compare_videos', { video: cmpA, reference: cmpB, start: 1.2, end: 1.6, close: true });
+  const boxB3 = cmpNear.segments?.[0]?.box ?? [];
+  const sizeB3 = await ev(() => window.__diretor.session.project.settings);
+  check(
+    'Comparar só um trecho, de perto: o começo e o fim do trecho e o lugar que mudou',
+    cmpNear.segments?.length === 1 && cmpNear.segments[0].start === 1.2 && Math.abs(cmpNear.segments[0].end - 1.6) < 0.04 && [300 / sizeB3.width, 200 / sizeB3.height, 300 / sizeB3.width, 200 / sizeB3.height].every((v, i) => Math.abs(boxB3[i] - v * 100) < 2),
+    JSON.stringify(cmpNear.segments ?? cmpNear),
   );
 
   // Gravar a tela: escolher o monitor, contar, parar pelo quadradinho e o MP4 cair na Mídia. A imagem aqui é a de mentira

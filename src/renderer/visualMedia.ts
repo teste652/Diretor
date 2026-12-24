@@ -4,8 +4,9 @@ import { imagePool } from './images';
 import { proxies } from './proxies';
 import { mediaUrl, SEEK_EPSILON, seekExact } from './video';
 
-/** Cada leitura (uma imagem ou um quadro de vídeo) tem este tempo. */
+/** Cada leitura (uma imagem ou um quadro de vídeo) tem este tempo; abrir um arquivo de horas pela primeira vez leva mais. */
 const STEP_TIMEOUT_MS = 8_000;
+const OPEN_TIMEOUT_MS = 20_000;
 /** A folha inteira: passou disso, o que faltar vira cartão (e entra em mediaErrors), sem estourar o tempo da ferramenta. */
 const BUDGET_MS = 30_000;
 const MAX_VIDEO_FRAMES_PER_TIME = 24;
@@ -19,11 +20,13 @@ function compactFrame(source: CanvasImageSource, width: number, height: number, 
   return { image: canvas, width, height };
 }
 
+const CANT_OPEN = 'Não consegui abrir o vídeo.';
+
 async function captureVideo(video: HTMLVideoElement, time: number, maxSide: number, signal: AbortSignal): Promise<VideoFrame> {
   signal.throwIfAborted();
   await seekExact(video, time, signal);
   signal.throwIfAborted();
-  if (video.error || !video.videoWidth || !video.videoHeight) throw new Error('Não consegui abrir o vídeo.');
+  if (video.error || !video.videoWidth || !video.videoHeight) throw new Error(CANT_OPEN);
   if (Number.isFinite(video.duration) && time > video.duration + 0.001) throw new Error('O vídeo não contém o instante solicitado.');
   const end = Math.max(0, (video.duration || time) - 0.001);
   const target = Math.min(time + SEEK_EPSILON, end);
@@ -90,7 +93,28 @@ export function createVisualMediaReader(project: Project, expected: readonly str
   }
 
   /** Cada leitura tem o seu tempo; o orçamento da folha vale para todas. */
-  const stepSignal = () => AbortSignal.any([signal, budget, AbortSignal.timeout(STEP_TIMEOUT_MS)]);
+  const stepSignal = (ms = STEP_TIMEOUT_MS) => AbortSignal.any([signal, budget, AbortSignal.timeout(ms)]);
+
+  function dropVideo(id: string): void {
+    const video = videos.get(id);
+    videos.delete(id);
+    video?.removeAttribute('src');
+    video?.load();
+  }
+
+  /** O quadro do vídeo. Sem decodificador livre (outra leitura estava saindo), o vídeo abre de novo, uma vez. */
+  async function readVideo(media: MediaItem, src: number): Promise<VideoFrame> {
+    for (let again = true; ; again = false) {
+      const video = videoOf(media);
+      try {
+        return await captureVideo(video, src, maxSide, stepSignal(video.readyState < HTMLMediaElement.HAVE_METADATA ? OPEN_TIMEOUT_MS : STEP_TIMEOUT_MS));
+      } catch (error) {
+        if (!again || signal.aborted || budget.aborted || !(error instanceof Error) || error.message !== CANT_OPEN) throw error;
+        dropVideo(media.id);
+        await new Promise((ok) => setTimeout(ok, 400));
+      }
+    }
+  }
 
   function recordError(id: string, error: unknown) {
     signal.throwIfAborted();
@@ -133,7 +157,7 @@ export function createVisualMediaReader(project: Project, expected: readonly str
           }
           try {
             if (budget.aborted) throw budget.reason;
-            frame = await captureVideo(videoOf(media), src, maxSide, stepSignal());
+            frame = await readVideo(media, src);
             frames.set(src, frame);
             decodedFrames++;
           } catch (error) {
@@ -156,11 +180,7 @@ export function createVisualMediaReader(project: Project, expected: readonly str
       };
     },
     close() {
-      for (const video of videos.values()) {
-        video.removeAttribute('src');
-        video.load();
-      }
-      videos.clear();
+      for (const id of [...videos.keys()]) dropVideo(id);
       images.clear();
     },
   };

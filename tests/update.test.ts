@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { REOPEN_WINDOW_MS, type ReadyContext, type UpdateMarker, readMarker, readyDecision, updateErrorText } from '../src/shared/update';
+import { isWorkCall, REOPEN_WINDOW_MS, type ReadyContext, type UpdateMarker, readMarker, readyDecision, updateErrorText } from '../src/shared/update';
 
 const ctx = (c: Partial<ReadyContext> = {}): ReadyContext => ({ home: false, projectOpen: true, untouched: false, busy: null, auto: true, ...c });
 
@@ -67,5 +67,12 @@ describe('updateErrorText', () => {
     expect(updateErrorText(new Error('HttpError: 404 Not Found'))).toMatch(/GitHub/);
     expect(updateErrorText(new Error('sha512 checksum mismatch'))).toMatch(/defeito/);
     expect(updateErrorText('???')).toMatch(/Tente de novo/);
+  });
+});
+
+describe('isWorkCall (o Claude de fora no meio de um trabalho segura a atualização)', () => {
+  it('editar e conferir contam; ficar na escuta, não', () => {
+    expect(['propose_edit', 'preview_visual_edit', 'check_behind_person', 'get_context'].map(isWorkCall)).toEqual([true, true, true, true]);
+    expect(['get_user_messages', 'get_chat_history', 'status', 'export_status'].map(isWorkCall)).toEqual([false, false, false, false]);
   });
 });

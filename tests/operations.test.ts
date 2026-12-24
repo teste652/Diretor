@@ -265,6 +265,15 @@ describe('aparar', () => {
     expect(clip(p, 'v2').start).toBe(5); // sem buraco entre os vídeos
   });
 
+  it('mudar só o in leva os keyframes com o conteúdo; com slip, só o conteúdo desliza', () => {
+    const p = run(base(), [{ op: 'updateClip', clipId: 'v2', set: { in: 2, speed: 0.5, duration: 3 } }, { op: 'setKeyframes', clipId: 'v2', prop: 'x', keys: [[1, 0], [2, 90]] }]);
+    const times = (q: Project) => kfs(clip(q, 'v2'), 'x').map((k) => k[0]);
+    expect(times(run(p, [{ op: 'updateClip', clipId: 'v2', set: { in: 1.9 } }]))).toEqual([1.2, 2.2]);
+    const slid = run(p, [{ op: 'updateClip', clipId: 'v2', set: { in: 1.9 }, slip: true }]);
+    expect(times(slid)).toEqual([1, 2]);
+    expect(clip(slid, 'v2')).toMatchObject({ start: 6, in: 1.9, duration: 3 });
+    expect(fails(p, [{ op: 'updateClip', clipId: 'v2', set: { name: 'x' }, slip: true }])).toMatch(/mande junto o in/);
+  });
   it('início do título: o fim fica no lugar e a saída continua tocando', () => {
     const p = run(animated(), [{ op: 'trimClip', clipId: 't1', edge: 'start', delta: 1 }]);
     const t = clip(p, 't1');

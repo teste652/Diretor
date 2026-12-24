@@ -216,8 +216,8 @@ function isMatteVideo(p: Project, c: Clip, t: number): boolean {
 }
 
 /**
- * Os quadros da prévia tocando. O vídeo que segura uma camada presa no 3D dele vai congelado, com o tempo exato do
- * quadro: a camada segue o quadro que está na tela, não o relógio (sem isso, ela treme). `close` depois de desenhar.
+ * Os quadros da prévia tocando. O vídeo que segura uma camada presa nele, ou que tem uma camada atrás da pessoa, vai
+ * congelado, com o tempo exato do quadro: a camada e o recorte seguem o quadro que está na tela, não o relógio (sem isso, ela treme). `close` depois de desenhar.
  */
 export function liveFrames(pool: VideoPool, p: Project, t: number): Pick<RenderOptions, 'getVideoFrame' | 'shownTime'> & { close: () => void } {
   const holding = new Set<string>();
@@ -225,6 +225,12 @@ export function liveFrames(pool: VideoPool, p: Project, t: number): Pick<RenderO
     const g = 'glue' in c ? c.glue : undefined;
     const v = g && isActiveAt(c, t) ? glueVideo(p, g, t) : null;
     if (v) holding.add(v.id);
+    const pin = (c as Layer3DClip).pin;
+    const w = pin && !pin.solve.frame && isActiveAt(c, t) ? glueVideo(p, pin, t) : null;
+    if (w) holding.add(w.id);
+    // Atrás da pessoa: o recorte do quadro que está na tela.
+    const m = isActiveAt(c, t) ? matteAt(p, c, t) : null;
+    if (m && isPersonMatte(m) && m.source.kind === 'video') holding.add(m.source.id);
     // Um risco apagado vale num quadro certo do arquivo.
     if (c.kind === 'video' && c.erase && isActiveAt(c, t) && erases.near(c, sourceTime(c, t))) holding.add(c.id);
   }

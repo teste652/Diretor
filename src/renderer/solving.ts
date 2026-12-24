@@ -49,6 +49,7 @@ export const solving = {
     return () => listeners.delete(fn);
   },
   version: () => version,
+  running: (): boolean => [...jobs.values()].some((j) => j.state === 'running'),
   get: (id: string): SolveJob | undefined => jobs.get(id),
 
   /**

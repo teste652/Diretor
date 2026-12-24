@@ -7,7 +7,8 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import type { SolveData } from '../core/glue';
 import { type Area, PLANE_FOCAL, PointTracker, solveObject, solvePlane } from '../core/solve3d';
 import { inv33, isCut, mul33, SURFACE_GAP, surfaceImage, type SurfaceModel, SurfaceTracker, thumb } from '../core/surface';
-import { showinfoTime } from './showinfo';
+import { SHOWN_SLACK } from '../core/time';
+import { FILE_CLOCK, showinfoTimes } from './showinfo';
 
 export interface SolveRequest {
   /** Arquivo do vídeo (o original) e o tamanho do quadro dele. */
@@ -43,13 +44,14 @@ export function solveSize(width: number, height: number): { w: number; h: number
 
 /** Os quadros do trecho em cinza, com o tempo de cada um, na ordem. */
 async function readFrames(ffmpeg: string, req: Pick<SolveRequest, 'path' | 'from' | 'to'>, w: number, h: number, onProc: (p: ChildProcess) => void, each: (g: Uint8Array, t: number) => void): Promise<void> {
-  // Mesma leitura da exportação (frameReader.ts): o tempo do showinfo, contado do começo do arquivo.
-  const args = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-noaccurate_seek', '-ss', Math.max(0, req.from).toFixed(6), '-copyts', '-start_at_zero', '-i', req.path];
+  // Mesma leitura da exportação (frameReader.ts): o tempo do showinfo, no relógio do <video>.
+  const args = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-noaccurate_seek', ...FILE_CLOCK, '-ss', Math.max(0, req.from).toFixed(6), '-i', req.path];
   args.push('-map', '0:v:0', '-an', '-sn', '-dn', '-vf', `showinfo=checksum=0,scale=${w}:${h}:flags=area,format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1');
   const proc = spawn(ffmpeg, args, { windowsHide: true });
   onProc(proc);
   const size = w * h;
   const times: number[] = [];
+  const timeOf = showinfoTimes();
   const frames: Uint8Array[] = [];
   let pending: Buffer = Buffer.alloc(0);
   let text = '';
@@ -61,12 +63,12 @@ async function readFrames(ffmpeg: string, req: Pick<SolveRequest, 'path' | 'from
     while (!end && frames.length && times.length) {
       const g = frames.shift()!;
       const t = times.shift()!;
-      if (t > req.to + 1e-4) {
+      if (t > req.to + SHOWN_SLACK) {
         end = true;
         proc.kill('SIGKILL');
         break;
       }
-      if (t <= req.from + 1e-4) {
+      if (t <= req.from + SHOWN_SLACK) {
         held = { g, t };
         continue;
       }
@@ -82,7 +84,7 @@ async function readFrames(ffmpeg: string, req: Pick<SolveRequest, 'path' | 'from
       const lines = text.split(/\r?\n/);
       text = lines.pop() ?? '';
       for (const l of lines) {
-        const t = showinfoTime(l);
+        const t = timeOf(l);
         if (t !== null && Number.isFinite(t)) times.push(t);
         else if (t === null) tail = (tail + l + '\n').slice(-600);
       }
@@ -120,7 +122,7 @@ export async function runSolve(ffmpeg: string, req: SolveRequest, progress: (don
   });
   if (t.length < 3) return { error: 'O trecho é curto demais: preciso de alguns quadros com o objeto se mexendo.' };
   let ref = 0;
-  while (ref < t.length - 1 && t[ref + 1] <= req.t0 + 1e-4) ref++;
+  while (ref < t.length - 1 && t[ref + 1] <= req.t0 + SHOWN_SLACK) ref++;
   const area: Area = req.area.map(([x, y]) => ({ x: x * w - 0.5, y: y * h - 0.5 }));
   const s = req.kind === 'plane' ? solvePlane(tracker.tracks, t.length, w, h, ref, area) : solveObject(tracker.tracks, t.length, w, h, ref, area);
   if ('error' in s) return s;

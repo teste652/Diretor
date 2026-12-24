@@ -4,6 +4,13 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Tirar franja** (recorte da pessoa): some o véu meio transparente em volta do cabelo solto, e a letra de trás chega até o cabelo. Antes ela sumia alguns pixels antes.
+- **Conferir quadro a quadro** e **Ajustar contorno sozinho** acertam no cabelo solto: o fio que é meio cabelo, meio fundo não conta mais como erro, e o ajuste não escolhe mais uma borda que come o cabelo.
+- **Exportação no quadro certo:** depois de uns 100 segundos de um vídeo, 1 em cada 3 quadros podia sair repetido. Vídeos que não começam exatamente no zero também saíam 1 quadro fora da prévia, no vídeo, no recorte e no que foi apagado. Os pedaços já preparados são refeitos.
+- **Começo no arquivo** (Propriedades do vídeo e do som): desliza o conteúdo do clipe sem mexer no lugar, na duração nem na animação dele.
+- **Comparar vídeos › Olhar de perto:** acha uma borda que mudou poucos pixels e mostra só aquele lugar, ampliado.
+- **Atualização:** o Diretor espera a IA (a de dentro e a de fora) terminar o trabalho antes de reiniciar sozinho.
+- **Imagens pedidas pela IA** saem uma de cada vez: duas juntas podiam falhar com "Não consegui abrir o vídeo".
 - **Zoom da cena** (Propriedades de um vídeo ou imagem): **Aproximar** e **Afastar**, com o tamanho do começo e do fim, o ponto da imagem que o zoom mira (um clique na prévia) e a curva. O ponto não sai do lugar em nenhum quadro. Os títulos, imagens e formas daquele vídeo vão junto; dá para desligar.
 - **Zoom que atravessa o corte** (clique na emenda entre dois vídeos): os dois lados aproximam ou afastam sem parar no corte, com força e tempo de cada lado.
 - **Borda preta:** o **Tamanho** mostra o menor valor que ainda cobre a tela, contando a faixa preta que já vem gravada no vídeo. Se o preto aparece, um clique corrige. Os zooms novos nunca passam desse limite.

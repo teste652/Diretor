@@ -60,6 +60,22 @@ describe('conferir atrás da pessoa', () => {
     expect(sum(30)).toBeGreaterThan(sum(35));
   });
 
+  it('recorte automático: o fio solto não conta, e comer o cabelo não parece certo', () => {
+    // O que a IA viu: a cabeça até 40, e daí até 46 o véu do cabelo solto (meio cabelo, meio fundo), pelo qual passa o verde.
+    const raw = img((x, y) => (inDisk(x, y, 40) ? [255, 255, 255, 255] : inDisk(x, y, 46) ? [255, 255, 255, 150] : [0, 0, 0, 0]));
+    // Com o véu contando como pessoa, só a cor acusa um vão; com o que a IA viu, nada.
+    expect(checkEdgeFrame({ w: W, h: H, video, person: raw, ink }).gaps).toBeGreaterThan(60);
+    expect(checkEdgeFrame({ w: W, h: H, video, person: raw, ink, raw }).blobs).toEqual([]);
+    // O fundo que a IA jurou ser pessoa continua sendo vão.
+    const wrong = mask(46);
+    expect(checkEdgeFrame({ w: W, h: H, video, person: wrong, ink, raw: wrong }).gaps).toBeGreaterThan(60);
+    // Bordas testadas: encolher 14 px come o cabelo e perde para a borda da IA.
+    const truth = edgeTruth({ w: W, h: H, video, person: raw, ink, raw }, 18);
+    const sum = (r: number) => ((m) => m.gaps + m.over)(edgeMiss(truth, mask(r), W, H));
+    expect(sum(40)).toBeLessThanOrEqual(2);
+    expect(sum(26)).toBeGreaterThan(300);
+  });
+
   it('sem letra perto da borda, não confere nada', () => {
     const far = img((x, y) => (x > 120 && y < 20 ? [255, 0, 255, 255] : [0, 0, 0, 0]));
     const res = checkEdgeFrame({ w: W, h: H, video, person: mask(46), ink: far });

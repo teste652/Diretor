@@ -16,6 +16,8 @@ export interface CutoutTune {
   light?: number;
   /** Borda firme (0 a 100): o meio-termo entre pessoa e fundo vira um ou outro. */
   firm?: number;
+  /** Tirar franja (0 a 100): o véu meio transparente em volta do cabelo solto deixa de ser pessoa; o que é firme fica. */
+  trim?: number;
   /** Fechar vãos (px do vídeo final): buracos pequenos dentro do cabelo. */
   fill?: number;
   /** Perto da borda, esta cor é pessoa (o cabelo). */
@@ -24,7 +26,7 @@ export interface CutoutTune {
   skip?: TuneColor;
 }
 
-export const TUNE_KEYS = ['fine', 'light', 'firm', 'fill', 'hair', 'skip'] as const;
+export const TUNE_KEYS = ['fine', 'light', 'firm', 'trim', 'fill', 'hair', 'skip'] as const;
 export const TUNE_FILL_MAX = 30;
 const HEX = /^#[0-9a-f]{6}$/i;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -39,6 +41,7 @@ export function normalizeTune(v: unknown): CutoutTune | undefined {
   if (o.fine === true) out.fine = true;
   if (isNum(o.light) && o.light > 0) out.light = Math.round(clamp(o.light, 0, 100));
   if (isNum(o.firm) && o.firm > 0) out.firm = Math.round(clamp(o.firm, 0, 100));
+  if (isNum(o.trim) && o.trim > 0) out.trim = Math.round(clamp(o.trim, 0, 100));
   if (isNum(o.fill) && o.fill > 0) out.fill = r1(clamp(o.fill, 0, TUNE_FILL_MAX));
   for (const k of ['hair', 'skip'] as const) {
     const c = o[k] as { color?: unknown; tol?: unknown } | null | undefined;
@@ -50,12 +53,12 @@ export function normalizeTune(v: unknown): CutoutTune | undefined {
 /** O que está errado num `cutoutTune` de operação (null: tudo certo). */
 export function tuneError(v: unknown): string | null {
   if (v === null) return null;
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return 'cutoutTune deve ser {"fine"?, "light"?, "firm"?, "fill"?, "hair"?, "skip"?} ou null (tira todos).';
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return 'cutoutTune deve ser {"fine"?, "light"?, "firm"?, "trim"?, "fill"?, "hair"?, "skip"?} ou null (tira todos).';
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
     if (!(TUNE_KEYS as readonly string[]).includes(k)) return `cutoutTune.${k} não existe (use ${TUNE_KEYS.join(', ')}).`;
     if (x === null) continue;
     if (k === 'fine' && typeof x !== 'boolean') return 'cutoutTune.fine deve ser true ou false.';
-    if ((k === 'light' || k === 'firm') && !(isNum(x) && x >= 0 && x <= 100)) return `cutoutTune.${k} vai de 0 a 100.`;
+    if ((k === 'light' || k === 'firm' || k === 'trim') && !(isNum(x) && x >= 0 && x <= 100)) return `cutoutTune.${k} vai de 0 a 100.`;
     if (k === 'fill' && !(isNum(x) && x >= 0 && x <= TUNE_FILL_MAX)) return `cutoutTune.fill vai de 0 a ${TUNE_FILL_MAX} (px do vídeo final).`;
     if (k === 'hair' || k === 'skip') {
       const c = x as { color?: unknown; tol?: unknown };

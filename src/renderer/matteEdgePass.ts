@@ -1,6 +1,6 @@
 // A borda do recorte automático na placa de vídeo: a mesma conta de src/core/matteEdge.ts (matteEdgeCpu), rápida o
 // bastante para a prévia tocando. Sem placa, quem desenha usa a conta do processador.
-import { type MatteEdge, mattePasses, passSteps } from '../core/matteEdge';
+import { type MatteEdge, mattePasses, passSteps, TRIM_MAX } from '../core/matteEdge';
 import { setMatteEdgePass } from '../core/render';
 
 const VERT = `attribute vec2 p; varying vec2 v; void main() { v = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
@@ -9,7 +9,7 @@ const LEVEL = `precision highp float;
 varying vec2 v;
 uniform sampler2D matte, video;
 uniform vec4 hair, skip, only; // rgb, tolerância (negativa: sem a regra)
-uniform float firm;
+uniform float firm, cut;
 float near(vec3 c, vec4 k) {
   vec3 d = c - k.rgb;
   float y = dot(d, vec3(0.299, 0.587, 0.114));
@@ -23,6 +23,7 @@ void main() {
   if (only.a >= 0.0) o *= near(c, only);
   if (skip.a >= 0.0) o *= 1.0 - near(c, skip) * (1.0 - smoothstep(0.7, 0.95, a));
   if (hair.a >= 0.0) o = max(o, smoothstep(0.06, 0.22, a) * near(c, hair));
+  o = max(0.0, (o - cut) / (1.0 - cut));
   float lo = 0.45 * firm;
   gl_FragColor = vec4(clamp((o - lo) / (1.0 - 2.0 * lo), 0.0, 1.0));
 }`;
@@ -157,6 +158,7 @@ export function matteEdgeGl(matte: CanvasImageSource, w: number, h: number, e: M
   gl.uniform4f(k.level.u('skip'), ...(e.skip?.rgb ?? ([0, 0, 0] as const)), video && e.skip ? e.skip.tol : -1);
   gl.uniform4f(k.level.u('only'), ...(e.only?.rgb ?? ([0, 0, 0] as const)), video && e.only ? e.only.tol : -1);
   gl.uniform1f(k.level.u('firm'), e.firm);
+  gl.uniform1f(k.level.u('cut'), TRIM_MAX * e.trim);
   target(0);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 

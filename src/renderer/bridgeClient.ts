@@ -32,6 +32,8 @@ import { toTimeline } from '../core/speed';
 import { proposeStoryboardForChat } from './storyboardShots';
 import { importDrawing } from './drawings';
 import { bytesToBase64, compareFiles } from './CompareVideos';
+import { visualTurn } from './visualGate';
+import { isWorkCall } from '../shared/update';
 import { exportQueue } from './exportQueue';
 import { projects } from './projects';
 import { noProject } from '../core/projectList';
@@ -46,7 +48,7 @@ import { checksForAi, requiredChecks } from '../core/aiChecks';
 import { aiChecks } from './aiChecks';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
-export const bridgeStats = { lastCallAt: 0, lastDesktopCallAt: 0 };
+export const bridgeStats = { lastCallAt: 0, lastDesktopCallAt: 0, /** A última chamada de trabalho do Claude de fora (não as de escuta). */ lastDesktopWorkAt: 0 };
 
 const LABEL: Record<string, string> = {
   status: 'conferiu o editor',
@@ -545,9 +547,11 @@ async function compareForChat(params: Record<string, unknown>): Promise<unknown>
   const b = await pathOf(params.reference);
   if ('error' in b) return b;
   const offset = typeof params.offset === 'number' && params.offset > 0 ? params.offset : 0;
-  const key = JSON.stringify([a.path, b.path, offset]);
+  const num = (v: unknown) => (typeof v === 'number' && v > 0 ? v : undefined);
+  const opts = { offset, start: num(params.start), end: num(params.end), close: params.close === true };
+  const key = JSON.stringify([a.path, b.path, opts]);
   if (comparing?.key !== key) {
-    const job = compareFiles(a.path, b.path, { offset });
+    const job = compareFiles(a.path, b.path, opts);
     comparing = { key, job };
     void job.finally(() => setTimeout(() => comparing?.job === job && (comparing = null), 60_000));
   }
@@ -959,7 +963,7 @@ export function connectBridge(): () => void {
         result = input.success ? await inspectColorKey(session.view, input.data, ctrl.signal) : { error: 'invalid_param', message: input.error.message };
       }
       else if (method === 'create_visual_reference' || method === 'preview_visual_edit' || method === 'inspect_reference_video')
-        result = await renderVisualForChat(method, params, ctrl.signal);
+        result = await visualTurn(ctrl.signal, () => renderVisualForChat(method, params, ctrl.signal));
       else result = await handleBridge(session, method, params, ctrl.signal);
     } catch (e) {
       result = { error: 'internal', message: e instanceof Error ? e.message : String(e) };
@@ -981,6 +985,7 @@ export function connectBridge(): () => void {
     for (const fn of after) fn();
     bridgeStats.lastCallAt = Date.now();
     if (!client) bridgeStats.lastDesktopCallAt = Date.now();
+    if (!client && isWorkCall(method)) bridgeStats.lastDesktopWorkAt = Date.now();
     // Quem fez cada proposta: o "Refazer" pede a ele, e só a ele.
     const pid = (result as { id?: unknown } | null)?.id;
     if (method === 'propose_edit' && typeof pid === 'string') {

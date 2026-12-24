@@ -9,11 +9,11 @@ import { type ChildProcess, execFile } from 'node:child_process';
 import { deflateSync } from 'node:zlib';
 import { type EraseArea, eraseBox, eraseMask, type EraseBox, type Flash, flashRows, glowReach, linkFlashes, packErase } from '../core/erase';
 import { type CleanFrame, fillFrame, sceneChange } from '../core/eraseFill';
+import { type FrameGrid, gridFrame, gridLate, gridTime } from '../core/frameGrid';
 import { rawFrames } from './rawFrames';
 
-export interface EraseRequest {
+export interface EraseRequest extends FrameGrid {
   path: string;
-  fps: number;
   width: number;
   height: number;
   /** Primeiro quadro do arquivo a refazer e quantos. */
@@ -25,9 +25,8 @@ export interface EraseRequest {
   soft: number;
 }
 
-export interface FlashRequest {
+export interface FlashRequest extends FrameGrid {
   path: string;
-  fps: number;
   width: number;
   height: number;
   /** Trecho do arquivo (s). */
@@ -58,7 +57,7 @@ export async function runErase(ffmpeg: string, r: EraseRequest, onProgress: (don
   const vf = `crop=${box.w}:${box.h}:${box.x}:${box.y}:exact=1,${await colorIn(ffmpeg, r.path, r.height)}`;
   const lead = r.first > 0 ? 1 : 0;
   const frames: Uint8Array[] = [];
-  for await (const f of rawFrames({ ffmpeg, path: r.path, start: (r.first - lead) / r.fps, fps: r.fps, count: r.count + lead + 1, vf, pixFmt: 'rgb24', size: box.w * box.h * 3 }, new AbortController().signal, onProc)) {
+  for await (const f of rawFrames({ ffmpeg, path: r.path, start: gridTime(r.first - lead, r), fps: r.fps, late: gridLate(r), count: r.count + lead + 1, vf, pixFmt: 'rgb24', size: box.w * box.h * 3 }, new AbortController().signal, onProc)) {
     frames.push(f);
     onProgress((0.2 * frames.length) / (r.count + 2));
   }
@@ -79,7 +78,7 @@ export async function runErase(ffmpeg: string, r: EraseRequest, onProgress: (don
     chunks.push(deflateSync(cutOut(rgb, mask.alpha, box), { level: 6 }));
     onProgress(0.2 + (0.8 * (i + 1)) / dirty.length);
   }
-  return packErase({ x: box.x + box.px, y: box.y + box.py, w: box.pw, h: box.ph, first: r.first, fps: r.fps, clean: (before ? 1 : 0) + (after ? 1 : 0) }, chunks);
+  return packErase({ x: box.x + box.px, y: box.y + box.py, w: box.pw, h: box.ph, first: r.first, fps: r.fps, phase: r.phase, clean: (before ? 1 : 0) + (after ? 1 : 0) }, chunks);
 }
 
 /** Só o pedaço que aparece (a área e a emenda), com a transparência. */
@@ -101,17 +100,18 @@ const STRIPS = 48;
 
 /** Os riscos que piscam num trecho: linhas deitadas ou em pé, de um lado ao outro, por poucos quadros. */
 export async function runFlashes(ffmpeg: string, r: FlashRequest, onProgress: (done: number) => void, onProc: OnProc = () => undefined): Promise<Flash[]> {
+  const start = gridFrame(r.from, r);
   const count = Math.max(1, Math.round((r.to - r.from) * r.fps));
   const found: Flash[] = [];
   for (const [k, down] of [true, false].entries()) {
     const len = Math.min(1080, down ? r.height : r.width);
     const [w, h] = down ? [STRIPS, len] : [len, STRIPS];
     const rows: Float32Array[] = [];
-    for await (const f of rawFrames({ ffmpeg, path: r.path, start: r.from, fps: r.fps, count, vf: `scale=${w}:${h}:flags=area`, pixFmt: 'gray', size: w * h }, new AbortController().signal, onProc)) {
+    for await (const f of rawFrames({ ffmpeg, path: r.path, start: gridTime(start, r), fps: r.fps, late: gridLate(r), count, vf: `scale=${w}:${h}:flags=area`, pixFmt: 'gray', size: w * h }, new AbortController().signal, onProc)) {
       rows.push(flashRows(f, w, h, down));
       if (!(rows.length % 10)) onProgress((k + rows.length / count) / 2);
     }
-    found.push(...linkFlashes(rows, down, Math.round(r.from * r.fps)));
+    found.push(...linkFlashes(rows, down, start));
   }
   // O brilho em volta do risco também sai: mede até onde ele vai no quadro mais forte.
   for (const f of found) {
@@ -119,7 +119,7 @@ export async function runFlashes(ffmpeg: string, r: FlashRequest, onProgress: (d
     const [w, h] = f.across ? [STRIPS, len] : [len, STRIPS];
     const lead = f.first > 0 ? 1 : 0;
     const got: Uint8Array[] = [];
-    for await (const x of rawFrames({ ffmpeg, path: r.path, start: (f.first - lead) / r.fps, fps: r.fps, count: f.count + lead + 1, vf: `scale=${w}:${h}:flags=area`, pixFmt: 'rgb24', size: w * h * 3 }, new AbortController().signal, onProc)) got.push(x);
+    for await (const x of rawFrames({ ffmpeg, path: r.path, start: gridTime(f.first - lead, r), fps: r.fps, late: gridLate(r), count: f.count + lead + 1, vf: `scale=${w}:${h}:flags=area`, pixFmt: 'rgb24', size: w * h * 3 }, new AbortController().signal, onProc)) got.push(x);
     let [a, b] = [Math.round(f.from * len), Math.round(f.to * len)];
     const [a0, b0] = [a, b];
     for (let i = lead; i < Math.min(got.length, lead + f.count); i++) {

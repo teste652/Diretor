@@ -23,6 +23,12 @@ export interface EdgeCheckInput {
   person: ArrayLike<number>;
   /** A letra sem o recorte: o alfa (RGBA). */
   ink: ArrayLike<number>;
+  /**
+   * Recorte automático: a pessoa como a IA achou, sem os ajustes da borda (o alfa, RGBA). No meio-termo dela (o fio
+   * solto, onde cabelo e fundo dividem o mesmo pixel) a cor não decide nada: não conta. No resto, vale o que a IA viu,
+   * a não ser que a cor diga claramente o contrário.
+   */
+  raw?: ArrayLike<number>;
 }
 
 export type EdgeIssueKind = 'vao' | 'invasao';
@@ -61,6 +67,9 @@ const CELL = 24;
 const SAMPLES_PER_CELL = 40;
 /** Folga de cor (RGB) para um pixel contar como do outro lado. */
 const MARGIN = 14;
+/** Entre estes valores do recorte da IA (0 a 255) o pixel é meio cabelo, meio fundo. */
+const RAW_LOW = 40;
+const RAW_HIGH = 243;
 /** Mancha menor que isso (px) não conta: não se vê no vídeo. */
 export const MIN_BLOB = 5;
 /** Mancha que não passa disso (px, distância de chanfro) da borda é o serrilhado de 1 px, não vão nem invasão. */
@@ -164,6 +173,16 @@ function sideByColor(video: ArrayLike<number>, w: number, h: number, inP: Uint8A
   };
 }
 
+/** De que lado o pixel está: pela cor e, no recorte automático, pelo que a IA viu (`raw`). */
+function withRaw(byColor: (x: number, y: number) => 0 | 1 | 2, raw: ArrayLike<number> | undefined, w: number): (x: number, y: number) => 0 | 1 | 2 {
+  if (!raw) return byColor;
+  return (x, y) => {
+    const a = raw[(y * w + x) * 4 + 3];
+    if (a > RAW_LOW && a < RAW_HIGH) return 0;
+    return byColor(x, y) || (a >= RAW_HIGH ? 1 : 2);
+  };
+}
+
 /** Confere um quadro (o vídeo, a máscara da pessoa e a letra no mesmo pedaço). */
 export function checkEdgeFrame(f: EdgeCheckInput): EdgeCheckFrame {
   const { w, h } = f;
@@ -180,7 +199,7 @@ export function checkEdgeFrame(f: EdgeCheckInput): EdgeCheckFrame {
   // Distância até a borda: dentro (para os pixels cobertos) e fora (para os descobertos).
   const dIn = chamfer(inP, w, h, PERSON_TO + 2);
   const dOut = chamfer(outP, w, h, BG_TO + 2);
-  const sideOf = sideByColor(f.video, w, h, inP, dIn, dOut);
+  const sideOf = withRaw(sideByColor(f.video, w, h, inP, dIn, dOut), f.raw, w);
   // 0 = nada, 1 = vão, 2 = invasão.
   const mark = new Uint8Array(N);
   let edge = 0;
@@ -265,7 +284,7 @@ export function edgeTruth(f: EdgeCheckInput, reach: number): Uint8Array {
   const far = Math.max(PERSON_TO, BG_TO, reach) + 2;
   const dIn = chamfer(inP, w, h, far);
   const dOut = chamfer(outP, w, h, far);
-  const sideOf = sideByColor(f.video, w, h, inP, dIn, dOut);
+  const sideOf = withRaw(sideByColor(f.video, w, h, inP, dIn, dOut), f.raw, w);
   const out = new Uint8Array(N);
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {

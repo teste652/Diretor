@@ -647,7 +647,8 @@ export type Op =
   | { op: 'addMedia'; media: MediaItem }
   | { op: 'addClip'; clip: NewClipSpec }
   /** Com `set.speed` num vídeo, o que vem depois anda junto e as legendas de dentro acompanham (ripple: false não mexe). */
-  | { op: 'updateClip'; clipId: string; set: ClipChanges; ripple?: boolean }
+  /** `slip`: com `set.in`, desliza só o conteúdo (keyframes, máscara animada e efeitos ficam onde estão na linha do tempo). */
+  | { op: 'updateClip'; clipId: string; set: ClipChanges; ripple?: boolean; slip?: boolean }
   | { op: 'removeClip'; clipId: string }
   /** Tira um arquivo da Mídia do projeto e os clipes que usam ele (o arquivo no computador continua lá). */
   | { op: 'removeMedia'; mediaId: string }
@@ -1081,7 +1082,7 @@ const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn'];
 const OP_KEYS: Record<Op['op'], string[]> = {
   addMedia: ['media'],
   addClip: ['clip'],
-  updateClip: ['clipId', 'set', 'ripple'],
+  updateClip: ['clipId', 'set', 'ripple', 'slip'],
   removeClip: ['clipId'],
   removeMedia: ['mediaId'],
   setProperty: ['clipId', 'prop', 'value'],
@@ -1979,6 +1980,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateCaptionExtras(c.kind, ch, push);
       validateTitleExtras(c.kind, ch, push);
       validateLayerOrder(c.kind, ch, push);
+      if (o.slip !== undefined && typeof o.slip !== 'boolean') push('invalid_param', 'slip deve ser true ou false.');
+      else if (o.slip && o.set.in === undefined) push('invalid_param', 'slip desliza o conteúdo: mande junto o in novo em set.');
       if (o.ripple !== undefined && typeof o.ripple !== 'boolean') push('invalid_param', 'ripple deve ser true ou false.');
       if (!e.length) {
         const locked = lockedTrackError(p, speedRippleOps(p, o));
@@ -4307,7 +4310,7 @@ function applyPrimitive(p: Project, o: Op): void {
       const newDur = s.duration !== undefined ? round(s.duration) : c.duration;
       const newIn = isMediaClip(c) && s.in !== undefined ? round(s.in) : undefined;
       // O conteúdo anda na tela 1/speed segundos para cada segundo do arquivo.
-      const shift = isMediaClip(c) && newIn !== undefined ? -(newIn - c.in) / speedOf(c) : 0;
+      const shift = isMediaClip(c) && newIn !== undefined && !o.slip ? -(newIn - c.in) / speedOf(c) : 0;
       remapKeyframes(c, newDur, shift);
       if (Math.abs(newDur - c.duration) > EPS || Math.abs(shift) > EPS) {
         eachInnerFx(c, (fx) => retimeFx(fx, c.duration, newDur, (t) => t + shift));
