@@ -6875,6 +6875,36 @@ await ev(() => {
 });
 await settled();
 await shot('mascara-6-titulo-atras-da-pessoa');
+// Dois textos atrás da mesma pessoa: o molde dela é montado uma vez no quadro e o segundo texto reaproveita; a imagem
+// é a mesma de montar um molde para cada um.
+{
+  const share = await ev(() => {
+    const d = window.__diretor;
+    d.session.dispatch([
+      { op: 'addClip', clip: { kind: 'title', id: 'mk-txt2', text: 'OUTRO', start: 0, duration: 3, style: { fontSize: 90 } } },
+      { op: 'setMatte', clipId: 'mk-txt2', source: 'mk1', mode: 'person' },
+    ]);
+    const m = d.matteSharing;
+    m.built = m.reused = 0;
+    const together = d.colorActions.frame(1);
+    const counted = { built: m.built, reused: m.reused };
+    m.enabled = false;
+    let apart = null;
+    try {
+      apart = d.colorActions.frame(1);
+    } finally {
+      m.enabled = true;
+    }
+    const mattes = d.session.view.clips.filter((c) => c.matte?.mode === 'person').map((c) => c.id);
+    d.session.dispatch([{ op: 'removeClip', clipId: 'mk-txt2' }]);
+    return { same: !!together && together === apart, size: together?.length ?? 0, mattes, ...counted };
+  });
+  check(
+    'dois textos atrás da mesma pessoa: o molde é montado uma vez por quadro e a imagem fica igual',
+    share.same && share.size > 1000 && share.mattes.length === 2 && share.built === 1 && share.reused === 1,
+    JSON.stringify({ ...share, size: share.size }),
+  );
+}
 await ev(() => {
   const s = window.__diretor.session;
   s.dispatch([{ op: 'removeClip', clipId: 'mk-txt' }, { op: 'setMask', clipId: 'mk1', remove: true }]);

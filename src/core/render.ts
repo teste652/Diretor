@@ -129,6 +129,8 @@ export interface RenderOptions {
   /** Texto em neon: a parte dele que está sendo desenhada (a luz ou o tubo) e o molde já pronto das duas. */
   neonPass?: NeonPass;
   matte?: MatteImage;
+  /** O quadro que está sendo montado (posto pelo `renderFrame`): o que é igual para várias camadas do mesmo quadro é feito uma vez. */
+  frame?: object;
 }
 
 /** O id do Ver máscara do Selecionar por cor do clipe (o do brilho é o id do próprio clipe). */
@@ -1464,6 +1466,24 @@ export const neonMatte = (m: MatteImage, pass: NeonPass | undefined): MatteImage
 const matteCanvases = new Map<string, OffscreenCanvas>();
 
 /**
+ * Vários textos atrás da mesma pessoa no mesmo quadro usam o mesmo molde (a pessoa não muda de uma camada para a outra):
+ * ele é montado uma vez por quadro, e as outras camadas reaproveitam. `enabled`: para o teste de ponta a ponta comparar
+ * a imagem com e sem; `built` e `reused` contam as vezes.
+ */
+export const matteSharing = { enabled: true, built: 0, reused: 0 };
+/** O que está em cada canvas de molde da pessoa: o quadro, o projeto, o vídeo, o instante e as opções em que foi montado. */
+const matteDrawn = new WeakMap<OffscreenCanvas, { frame: object; p: Project; clip: VisualClip; t: number; k: number; opts: RenderOptions }>();
+
+/** As mesmas opções para montar um molde (fora o molde pronto e a medida da amostra, que não mudam o desenho dele). */
+function sameMatteOptions(a: RenderOptions, b: RenderOptions): boolean {
+  if (a === b) return true;
+  const skip = (key: string) => key === 'matte' || key === 'probe';
+  const ka = Object.keys(a).filter((x) => !skip(x)) as (keyof RenderOptions)[];
+  const kb = Object.keys(b).filter((x) => !skip(x)) as (keyof RenderOptions)[];
+  return ka.length === kb.length && ka.every((x) => a[x] === b[x]);
+}
+
+/**
  * A imagem do quadro inteiro (`cw`×`ch` pixels do canvas) com o molde que recorta `c`: a outra camada desenhada como
  * apareceria (posição, escala, giro, máscaras, 3D pela câmera) e, no recorte por luz, a luz dela virada alfa. O
  * inverter fica para quem desenha. null: sem recorte (ou sem canvas).
@@ -1479,6 +1499,27 @@ function matteImageOf(p: Project, c: Clip, t: number, opts: RenderOptions, k: nu
   const person = isPersonMatte(m);
   // No "Atrás da pessoa", o molde é o vídeo só com a pessoa (sem a cor: só o formato importa).
   const clip = m.source;
+  const { width: W, height: H } = p.settings;
+  const cw = Math.max(1, Math.round(W * k));
+  const ch = Math.max(1, Math.round(H * k));
+  // A pessoa é a mesma para todas as camadas atrás dela: um canvas por vídeo (e não por camada) dentro de um quadro.
+  const frame = person && matteSharing.enabled ? opts.frame : undefined;
+  const slot = frame ? `pessoa|${clip.id}` : c.id;
+  let cv = matteCanvases.get(slot);
+  if (!cv || cv.width !== cw || cv.height !== ch) {
+    if (matteCanvases.size > 16) matteCanvases.clear();
+    cv = new OffscreenCanvas(cw, ch);
+    matteCanvases.set(slot, cv);
+  }
+  // Atrás da pessoa: esconde onde a pessoa está, com o "Ver através" deixando um pouco da camada por cima dela.
+  const strength = person ? 1 - Math.min(100, Math.max(0, evalClipProp(c, 'matteSee', t))) / 100 : 1;
+  const drawnBefore = matteDrawn.get(cv);
+  if (frame && drawnBefore && drawnBefore.frame === frame && drawnBefore.p === p && drawnBefore.clip === clip && drawnBefore.t === t && drawnBefore.k === k && sameMatteOptions(drawnBefore.opts, opts)) {
+    // Já montado neste quadro para outra camada atrás da mesma pessoa.
+    matteSharing.reused++;
+    return { image: cv, invert: true, strength };
+  }
+  matteDrawn.delete(cv);
   const src = clip.kind === 'video' ? (opts.shownTime?.(clip) ?? sourceTime(clip, t)) : 0;
   const found = person && clip.kind === 'video' && clip.cutout ? cutoutSource(p, clip, src) : null;
   // Recorte automático: o "vídeo" desenhado no molde é o próprio recorte. Enquanto ele não fica pronto, vale o
@@ -1489,14 +1530,9 @@ function matteImageOf(p: Project, c: Clip, t: number, opts: RenderOptions, k: nu
   const drawn = person && shape?.props.opacity ? ({ ...shape, props: { ...shape.props, opacity: { value: 1, keyframes: [] } } } as VisualClip) : shape;
   if (!drawn) return null;
   const o = person ? { ...opts, colorize: undefined, ...(auto ? { getVideoFrame: () => auto } : {}) } : opts;
-  const { width: W, height: H } = p.settings;
-  const cw = Math.max(1, Math.round(W * k));
-  const ch = Math.max(1, Math.round(H * k));
-  let cv = matteCanvases.get(c.id);
-  if (!cv || cv.width !== cw || cv.height !== ch) {
-    if (matteCanvases.size > 16) matteCanvases.clear();
-    cv = new OffscreenCanvas(cw, ch);
-    matteCanvases.set(c.id, cv);
+  if (frame) {
+    matteDrawn.set(cv, { frame, p, clip, t, k, opts });
+    matteSharing.built++;
   }
   const mc = cv.getContext('2d', { willReadFrequently: m.mode === 'luma' })!;
   mc.setTransform(1, 0, 0, 1, 0, 0);
@@ -1529,8 +1565,7 @@ function matteImageOf(p: Project, c: Clip, t: number, opts: RenderOptions, k: nu
         cw * ch,
       );
   }
-  // Atrás da pessoa: esconde onde a pessoa está, com o "Ver através" deixando um pouco da camada por cima dela.
-  if (person) return { image: cv, invert: true, strength: 1 - Math.min(100, Math.max(0, evalClipProp(c, 'matteSee', t))) / 100 };
+  if (person) return { image: cv, invert: true, strength };
   return { image: cv, invert: m.invert === true };
 }
 
@@ -2248,7 +2283,7 @@ export function withRamp(p: Project, t: number, opts: RenderOptions): RenderOpti
 }
 
 export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptions): void {
-  opts = withErased(p, t, withRamp(p, t, opts));
+  opts = { ...withErased(p, t, withRamp(p, t, opts)), frame: {} };
   p = settle(p, t, opts.shownTime, opts.dragOffset);
   const { width: W, height: H } = p.settings;
   const k = opts.scale ?? 1;
