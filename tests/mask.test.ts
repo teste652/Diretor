@@ -255,6 +255,41 @@ describe('máscara por pontos e várias máscaras', () => {
     expect(Math.abs(area(a) - area(b))).toBeLessThan(30);
   });
 
+  it('o miolo do retângulo pintado sem conta dá os mesmos pixels que a conta ponto a ponto', () => {
+    // Números fixos espalhados (sem sorteio): tamanhos, cantos, bordas, deslocamentos e imagem menor que o plano.
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let n = 0; n < 60; n++) {
+      const iw = 40 + Math.floor(rnd() * 120);
+      const ih = 30 + Math.floor(rnd() * 90);
+      const pw = iw * (1 + Math.floor(rnd() * 3) * 0.5);
+      const ph = ih * (pw / iw);
+      const g = geom({
+        cx: rnd() * 0.8 - 0.4,
+        cy: rnd() * 0.8 - 0.4,
+        w: rnd() * 1.4,
+        h: rnd() * 1.4,
+        radius: n % 3 === 0 ? 0 : rnd() * 0.5,
+        feather: n % 4 === 0 ? 0 : rnd() * 60,
+        ...(n % 5 === 0 ? { outerFeather: rnd() * 10, edgeOffset: rnd() * 8 - 4 } : {}),
+      });
+      const data = new Uint8ClampedArray(iw * ih * 4);
+      fillMaskAlpha(data, iw, ih, g, pw, ph);
+      const pixel = pw / iw;
+      let wrong = 0;
+      let ones = 0;
+      for (let j = 0; j < ih; j++)
+        for (let i = 0; i < iw; i++) {
+          const want = Math.round(Math.min(1, Math.fround(maskCoverage(g, (i + 0.5) * pixel, (j + 0.5) * (ph / ih), pw, ph, pixel))) * 255);
+          if (data[(j * iw + i) * 4 + 3] !== want) wrong++;
+          if (want === 255) ones++;
+        }
+      expect(wrong, `caso ${n}`).toBe(0);
+      // Os casos precisam ter miolo de verdade em boa parte das vezes (senão o atalho não foi testado).
+      if (n === 1) expect(ones).toBeGreaterThan(0);
+    }
+  });
+
   it('o degradê extra do matte por pontos acompanha a rampa deslocada para fora', () => {
     const g = pathGeom(pointsForShape('rect'), { w: 0.5, h: 0.5, feather: 7, outerFeather: 3 });
     const data = new Uint8ClampedArray(100 * 100 * 4);

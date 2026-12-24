@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from 'react';
 import { cutoutBlock, type CutoutBlockData, cutoutId, cutoutSpans, decodeMatte, matteBox, parseCutoutId, spanBlocks, unpackBlock } from '../core/cutout';
 import { cutoutTag, parseVariant, variantFrame } from '../core/cutoutVariant';
+import { span } from '../core/exportProbe';
 import { type FrameGrid, gridFrame } from '../core/frameGrid';
 import type { Project, VideoClip } from '../core/model';
 import { setCutoutSource, sourceTime, type VideoFrame } from '../core/render';
@@ -288,11 +289,16 @@ function frameAt(p: Project, c: VideoClip, srcT: number): VideoFrame | null {
   const g = canvas.getContext('2d')!;
   g.clearRect(0, 0, w, h);
   const box = matteBox(frames[index]);
-  if (box) {
-    const px = g.createImageData(box.w, box.h);
-    decodeMatte(frames[index], px.data);
-    g.putImageData(px, box.x, box.y);
-  }
+  if (box)
+    span(
+      'abrir o recorte da pessoa',
+      () => {
+        const px = g.createImageData(box.w, box.h);
+        decodeMatte(frames[index], px.data);
+        g.putImageData(px, box.x, box.y);
+      },
+      box.w * box.h,
+    );
   // O Capricho é só um pedaço do quadro: diz onde ele fica.
   const cut = tag ? variantFrame(parseVariant(tag), at.media.width, at.media.height).src : undefined;
   const { width: mw, height: mh } = at.media;

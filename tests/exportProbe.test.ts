@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ExportProbe, isProbeFrame, PROBE_EVERY, PROBE_FIRST } from '../src/core/exportProbe';
+import { ExportProbe, firstInFrame, isProbeFrame, PROBE_EVERY, PROBE_FIRST, span } from '../src/core/exportProbe';
 
 describe('quadros de amostra da exportação', () => {
   it('um quadro a cada tantos, nunca o primeiro', () => {
@@ -37,11 +37,61 @@ describe('quadros de amostra da exportação', () => {
     expect(probe.report()).toEqual({
       quadros: 2,
       porTipo: [
-        { tipo: 'cena 3D com rastro', ms: 100, porQuadro: 1, desenhos: 320 },
-        { tipo: 'video', ms: 10, porQuadro: 1, desenhos: 1 },
-        { tipo: 'title', ms: 10, porQuadro: 2, desenhos: 2 },
-        { tipo: 'preparo', ms: 3, porQuadro: 1, desenhos: 0 },
+        { tipo: 'cena 3D com rastro', ms: 100, placa: 1, porQuadro: 1, desenhos: 320 },
+        { tipo: 'video', ms: 10, placa: 1, porQuadro: 1, desenhos: 1 },
+        { tipo: 'title', ms: 10, placa: 2, porQuadro: 2, desenhos: 2 },
+        { tipo: 'preparo', ms: 3, placa: 1, porQuadro: 1, desenhos: 0 },
       ],
+      partes: [],
     });
+  });
+
+  it('as partes marcadas só são medidas dentro de um quadro de amostra, com o tempo do processador, as vezes e o tamanho', () => {
+    let clock = 0;
+    const probe = new ExportProbe(() => clock);
+    const work = (ms: number) => () => {
+      clock += ms;
+      return ms;
+    };
+    // Fora da amostra: só roda, e toda chave é a primeira.
+    expect(span('pintar máscara', work(50), 1000)).toBe(50);
+    expect(firstInFrame('a')).toBe(true);
+    expect(firstInFrame('a')).toBe(true);
+    for (let frame = 0; frame < 2; frame++) {
+      const got = probe.sample(
+        () => (clock += 1),
+        (mark) => {
+          span('pintar máscara', work(30), 200_000);
+          // Uma parte dentro da outra: cada uma conta o seu tempo inteiro.
+          span('molde', () => span('getImageData', work(8)));
+          mark('title com máscara');
+          // A mesma chave duas vezes no quadro: a segunda é trabalho repetido.
+          expect(firstInFrame('molde|v1')).toBe(true);
+          expect(firstInFrame('molde|v1')).toBe(false);
+          span('pintar máscara', work(10), 100_000);
+          mark('title com máscara');
+          return 'pronto';
+        },
+      );
+      expect(got).toBe('pronto');
+      probe.read(40 + frame * 4);
+      clock += 500;
+    }
+    // Um erro no desenho não deixa a amostra ligada.
+    expect(() => probe.sample(() => undefined, () => span('quebrou', () => {
+      throw new Error('x');
+    }))).toThrow('x');
+    expect(span('pintar máscara', work(5))).toBe(5);
+    const r = probe.report()!;
+    expect(r.quadros).toBe(3);
+    expect(r.leitura).toBe(42);
+    expect(r.porTipo).toEqual([{ tipo: 'title com máscara', ms: 33.3, placa: 1.3, porQuadro: 1.3, desenhos: 1.3 }]);
+    expect(r.partes).toEqual([
+      { nome: 'pintar máscara', ms: 26.7, vezes: 1.3, milPx: 150 },
+      // Empate: a de dentro termina primeiro.
+      { nome: 'getImageData', ms: 5.3, vezes: 0.7 },
+      { nome: 'molde', ms: 5.3, vezes: 0.7 },
+      { nome: 'quebrou', ms: 0, vezes: 0.3 },
+    ]);
   });
 });
