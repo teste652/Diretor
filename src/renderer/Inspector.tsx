@@ -33,8 +33,9 @@ import {
 import { COVERED_WHOLE, coverageReport, noticeableCovered } from '../core/coverage';
 import { canDetachAudio, detachAudio, setVideosFront } from './editActions';
 import { fontWeight } from '../core/fonts';
+import { FX_EXTRAS, hasExtra } from '../core/textFx';
 import { NEON_COLORS, NEON_LIMITS, type NeonStyle } from '../core/neon';
-import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordChips } from './TextTemplates';
+import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordChips, WordStyles } from './TextTemplates';
 import { type TrimEdge, clampTrimDelta, presetsFor, swapFits } from '../core/operations';
 import { clipLocalTime, colorToNum, editorPropsForKind, keyframeGroups, numToColor, type PropDef, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { isMaskKind } from '../core/mask';
@@ -43,7 +44,7 @@ import { GlueSection } from './GluePanel';
 import { StickSection } from './StickPanel';
 import { pages } from './pages';
 import { draftTime, maskEdit, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
-import { ColorField, NumberField, TextField, run, showToast } from './ui';
+import { ColorField, NumberField, TextField, run, showToast, toHex } from './ui';
 import { DEFAULT_SCENE_LIGHT, SCENE_LIGHT_LIMITS, type SceneLight } from '../core/sceneLight';
 import { ClipColorKeyField, ShineControls, Slider } from './ShinePanel';
 import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
@@ -59,6 +60,8 @@ import { cameraOf, EFFECT_PRESETS, effectName, effectPreset, effectTypeLabel, is
 import { effectGallery } from './EffectGallery';
 import { ClickSection, ExtrasSection, LookRow, ShapeSection } from './LookPanel';
 import { EraseSection } from './ErasePanel';
+import { ToneField } from './TonePanel';
+import { BeatsField } from './BeatsPanel';
 import { MultiPanel } from './MultiPanel';
 import { fxSummary, soundFxGallery } from './soundFx';
 import { liveProps } from './liveProps';
@@ -252,6 +255,8 @@ function InspectorBody() {
             <NumberField value={c.fadeOut} min={0} max={Math.min(10, c.duration - c.fadeIn)} step={0.1} digits={2} onCommit={(v) => set({ fadeOut: v }, 'Som saindo')} />
           </div>
           {s.view.media.find((m) => m.id === c.mediaId)?.hasAudio && <SoundFxField clip={c} />}
+          {s.view.media.find((m) => m.id === c.mediaId)?.hasAudio && <ToneField clip={c} />}
+          {(c.kind === 'audio' || s.view.media.find((m) => m.id === c.mediaId)?.beats) && <BeatsField clip={c} />}
         </>
       )}
       {c.kind === 'video' && (
@@ -893,6 +898,7 @@ function StyleSection({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: '
           </button>
         </div>
       </div>
+      {c.kind === 'title' && <WordStyles key={c.id} clip={c} />}
       <div className="field">
         <label title="Faz diferença com o texto em mais de uma linha">Alinhar</label>
         <div className="row">
@@ -1002,10 +1008,10 @@ function NeonFields({
   const n = c.style.neon;
   const neon = (patch: Partial<NeonStyle>, label: string) => style({ neon: { color: NEON_COLORS[0].color, ...n, ...patch } }, label);
   const fx = c.textFx;
-  const fxBtn = (slot: 'in' | 'loop', effect: string, label: string, title: string) => {
+  const fxBtn = (slot: 'in' | 'loop', effect: string, label: string, title: string, testId = `neon-${slot}`) => {
     const on = fx?.[slot]?.effect === effect;
     return (
-      <button className={`btn small ${on ? 'on' : ''}`} title={title} aria-pressed={on} onClick={() => set({ textFx: { [slot]: on ? null : { effect } } }, `Neon: ${label.toLowerCase()}`)} data-testid={`neon-${slot}`}>
+      <button className={`btn small ${on ? 'on' : ''}`} title={title} aria-pressed={on} onClick={() => set({ textFx: { [slot]: on ? null : { effect } } }, `Neon: ${label.toLowerCase()}`)} data-testid={testId}>
         {label}
       </button>
     );
@@ -1044,6 +1050,14 @@ function NeonFields({
               </button>
             </div>
           </div>
+          <div className="field" title="O meio da letra acesa: quase branco como num tubo de verdade, só a cor da luz ou a cor (ou o degradê) do próprio texto.">
+            <label>Miolo</label>
+            <select className="input" value={n.fill ?? 'white'} onChange={(e) => neon({ fill: e.target.value as NeonStyle['fill'] }, 'Miolo do neon')} data-testid="neon-fill">
+              <option value="white">Branco</option>
+              <option value="color">Cor da luz</option>
+              <option value="text">Cor do texto</option>
+            </select>
+          </div>
           {c.kind === 'title' ? (
             <>
               <LookRow clip={c} prop="neonPower" time={t} label="Força (%)" help="Quanto a luz ilumina em volta das letras. Com o ◆, ela muda no tempo: o neon pulsando no ritmo." testId="look-neonPower" />
@@ -1056,12 +1070,25 @@ function NeonFields({
             </>
           )}
           <div className="field">
-            <label>Piscar</label>
+            <label>Acender</label>
             <div className="row wrap">
               {fxBtn('in', 'neonOn', 'Ao acender', 'O letreiro pisca algumas vezes antes de firmar')}
+              {fxBtn('in', 'neonWrite', 'Escrever', 'Uma linha de luz desenha cada letra e ela acende', 'neon-write')}
               {fxBtn('loop', 'flicker', 'Mau contato', 'De vez em quando uma letra falha')}
+              <button className={`btn small ${n.unlit ? 'on' : ''}`} aria-pressed={!!n.unlit} title="Mostra o tubo escuro enquanto a luz não chega: antes de acender, nas piscadas e enquanto é escrito" onClick={() => neon({ unlit: !n.unlit }, 'Tubo apagado do neon')} data-testid="neon-unlit">
+                Tubo apagado
+              </button>
             </div>
           </div>
+          {hasExtra(fx?.in?.effect, 'wait') && (
+            <div className="field" title="Quantos segundos depois do começo do texto a luz chega. Com o Tubo apagado ligado, o letreiro escuro aparece antes.">
+              <label>Acender em</label>
+              <div className="unit-field">
+                <NumberField value={fx!.in!.wait ?? 0} min={0} max={FX_EXTRAS.wait.max} step={0.05} digits={2} onCommit={(v) => set({ textFx: { in: { wait: v } } }, 'Acender em')} testId="neon-wait" />
+                <span>s</span>
+              </div>
+            </div>
+          )}
         </>
       )}
     </>
@@ -1116,14 +1143,6 @@ function CounterSection({ clip: c }: { clip: Extract<Clip, { kind: 'title' }> })
       </div>
     </div>
   );
-}
-
-function toHex(color: string): string {
-  if (/^#[0-9a-f]{6}$/i.test(color)) return color;
-  if (/^#[0-9a-f]{8}$/i.test(color)) return color.slice(0, 7);
-  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(color);
-  if (!m) return '#000000';
-  return '#' + [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, '0')).join('');
 }
 
 /** A cor nova escolhida no seletor (sem transparência) com a transparência que a antiga tinha (#rrggbbaa). */

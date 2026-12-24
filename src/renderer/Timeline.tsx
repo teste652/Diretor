@@ -41,6 +41,7 @@ import {
   videoGaps,
   trimToPlayheadSpan,
   CLICK_SLOP_PX,
+  beatEdges,
   editPoints,
   NEEDLE_GRAB_PX,
   NEEDLE_HEAD_PX,
@@ -82,6 +83,9 @@ import { imagePool } from './images';
 import './auto-captions.css';
 import { ClipTagPins, RulerTagPins, TagMenu, type TagLive } from './TimelineTags';
 import { deleteSelectedTag, findTag, markWithTag, seekToTag, selectTag, tagMenu, updateTag, useTagSelection } from './tags';
+
+/** Nenhum clipe andando: a agulha usa todas as batidas. */
+const NONE: ReadonlySet<string> = new Set();
 
 /**
  * Aperto em cima da agulha (num clipe, numa borda dele ou numa faixa travada): ainda não se sabe se é um clique (que
@@ -590,7 +594,7 @@ export function Timeline() {
   /** A agulha arrastada travou numa ponta (ou no fim): ela acende e dá uma piscada, como com o clipe que trava nela. */
   const [needleLock, setNeedleLock] = useState(false);
   const scrubTo = (clientX: number, off: number, free: boolean) => {
-    const at = snapNeedle(editPoints(view), timeAt(clientX) + off, NEEDLE_SNAP_PX / pps, fps, free, strongEditPoints(view), NEEDLE_STRONG_PX / pps);
+    const at = snapNeedle(editPoints(view), timeAt(clientX) + off, NEEDLE_SNAP_PX / pps, fps, free, strongEditPoints(view), NEEDLE_STRONG_PX / pps, beatEdges(view, NONE, pps));
     needleStuck.current = at.stuck === 'end';
     setNeedleLock(at.stuck !== null);
     playback.seek(at.t);
@@ -630,11 +634,11 @@ export function Timeline() {
   // a 8 px do zero e das pontas das outras faixas. Alt solta o ímã. O grupo para no 0 s sem mudar a distância entre os
   // clipes.
   const magnet = (group: readonly string[], dt: number, free: boolean): MagnetHit =>
-    groupMagnet(view, new Set(group), dt, playback.get().time, MAGNET_PX / pps, free, MAGNET_STRONG_PX / pps);
+    groupMagnet(view, new Set(group), dt, playback.get().time, MAGNET_PX / pps, free, MAGNET_STRONG_PX / pps, beatEdges(view, new Set(group), pps));
   // O mesmo ímã ao esticar ou encolher pela ponta: ela trava na agulha e nas pontas dos outros clipes (as que não andam
   // junto) e, continuando a arrastar, passa.
   const trimSnap = (d: { kind: string; clipId: string }, dt: number, free: boolean): MagnetHit =>
-    trimMagnet(view, d.clipId, d.kind === 'trimL' ? 'start' : 'end', dt, playback.get().time, MAGNET_PX / pps, free, MAGNET_STRONG_PX / pps);
+    trimMagnet(view, d.clipId, d.kind === 'trimL' ? 'start' : 'end', dt, playback.get().time, MAGNET_PX / pps, free, MAGNET_STRONG_PX / pps, beatEdges(view, new Set([d.clipId]), pps));
 
   // Arrastando até a borda, a linha do tempo rola sozinha; o arrasto se refaz com o último ponto do ponteiro.
   const dragPtr = useRef<{ clientX: number; clientY: number; altKey: boolean } | null>(null);
@@ -1349,6 +1353,7 @@ export function Timeline() {
                         {musicPath && c.kind === 'audio' && (
                           <AudioClipWave clip={c} path={musicPath} left={g.left} width={g.width} top={top} pps={pps} t0={t0} t1={t1} voice={l.kind === 'voice'} />
                         )}
+                        {isMediaClip(c) && !(c.kind === 'video' && c.freeze) && <BeatMarks clip={c} beats={view.media.find((m) => m.id === c.mediaId)?.beats} left={g.left} width={g.width} top={top} pps={pps} t0={t0} t1={t1} />}
                         {/* Arrastando: o bloco segue o ponteiro e aqui fica o contorno de onde ele vai cair. */}
                         {moving0 && moving.has(c.id) && (
                           <div className="drop-ghost" style={{ left: g.left + (g.width > 12 ? 2 : 0), width: g.width - (g.width > 12 ? 4 : 0), marginTop: top }} data-testid="drop-ghost" aria-hidden="true" />
@@ -1838,6 +1843,29 @@ const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, 
           <BarsCanvas bars={bars} height={AUDIO_BARS_H} color={off ? OFF_BARS : voice ? '#8fd0ff' : '#c2b6ff'} piece={piece} />
         </div>
       )}
+    </div>
+  );
+});
+
+/** As batidas da música (src/core/beats.ts) em risquinhos no alto do bloco, só na parte à vista; longe demais, uma a cada 2, 4... */
+const BeatMarks = memo(function BeatMarks({ clip: c, beats, left, width, top, pps, t0, t1 }: { clip: MediaClip; beats?: number[]; left: number; width: number; top: number; pps: number; t0: number; t1: number }) {
+  if (!beats?.length) return null;
+  const sp = speedOf(c);
+  const gap = beats.length > 1 ? ((beats[beats.length - 1] - beats[0]) / (beats.length - 1) / sp) * pps : Infinity;
+  let every = 1;
+  while (gap * every < 5 && every < 64) every *= 2;
+  const shown: { x: number; strong: boolean }[] = [];
+  beats.forEach((b, i) => {
+    if (i % every) return;
+    const t = c.start + (b - c.in) / sp;
+    if (t < Math.max(c.start, t0) || t > Math.min(c.start + c.duration, t1)) return;
+    shown.push({ x: (t - c.start) * pps, strong: i % (every * 4) === 0 });
+  });
+  return (
+    <div className="beat-marks" style={{ left, width, marginTop: top }} data-testid="beat-marks" aria-hidden="true">
+      {shown.map((m) => (
+        <i key={m.x} className={m.strong ? 'strong' : ''} style={{ left: m.x }} />
+      ))}
     </div>
   );
 });

@@ -18,7 +18,11 @@ const LONG = new Set([
   // Renderizar o rascunho quadro a quadro.
   'render_draft',
   // Busca e download na internet: pode passar dos 20 s numa conexão lenta.
-  'search_photos', 'inspect_stock_photos', 'add_photo',
+  'search_photos', 'inspect_stock_photos', 'add_photo', 'search_sounds', 'add_sound',
+  // Achar as batidas de uma música: o ffmpeg lê o arquivo inteiro.
+  'find_beats',
+  // Comparar dois vídeos inteiros, quadro a quadro.
+  'compare_videos',
   // Ler um vídeo grande de um disco externo ou da rede (import_media) pode passar dos 15 s.
   'import_media',
 ]);

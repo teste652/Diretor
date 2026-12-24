@@ -10,8 +10,12 @@ import { fmtTime, playback, session, setCompare, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { mediaUrl } from './video';
 import { imagePool, isImagePath } from './images';
+import { addDrawingFile, isDrawingPath } from './drawings';
 import { LayersPanel } from './LayersPanel';
 import { revealClip, scrollToShow } from './reveal';
+import { soundFxGallery } from './soundFx';
+import { openScreenRecorder } from './ScreenRecorder';
+import { addSoundOf } from './sounds';
 import './media-workflow.css';
 
 /** A imagem (PNG, JPG...) como item da Mídia, com o tamanho dela; null (com aviso) se não abrir. */
@@ -45,6 +49,11 @@ export async function importPaths(paths: string[], opts: { timeline?: 'always' |
   if (!api) return false;
   let all = true;
   for (const path of paths) {
+    // Um desenho não tem lugar na Mídia: entra na linha do tempo em camadas.
+    if (isDrawingPath(path)) {
+      if (!(await addDrawingFile(path))) all = false;
+      continue;
+    }
     if (isImagePath(path)) {
       if (opts.timeline === 'never') {
         const media = await imageMedia(path);
@@ -202,6 +211,12 @@ function RemoveMediaButton({ media }: { media: MediaItem }) {
   );
 }
 
+/** A galeria de sons abre no botão da linha do tempo: na tela Mídia, vai antes para o Editar. */
+function openSounds() {
+  if (pages.get() === 'midia') pages.set('editar');
+  requestAnimationFrame(() => soundFxGallery.openAt('prontos'));
+}
+
 /** Depois do +: a agulha no começo do clipe novo, no Editar, com a linha do tempo rolada até a faixa dele. */
 function showAddedClip(start: number, clipId: string) {
   sourcePreview.close();
@@ -322,6 +337,12 @@ export function MediaList() {
         data-testid="media-import"
       >
         {Icon.plus} Adicionar mídia
+      </button>
+      <button className="btn media-sounds" title="Sons prontos (batida, vento, clique, chiado de TV...) e músicas livres da internet" onClick={openSounds} data-testid="media-sounds">
+        {Icon.music} Sons e músicas
+      </button>
+      <button className="btn media-sounds" title="Grava a tela inteira ou uma janela, com o som do computador e o microfone. O vídeo entra aqui na Mídia." onClick={openScreenRecorder} data-testid="media-record">
+        {Icon.rec} Gravar a tela
       </button>
       {(mixed || all.length > 6) && (
         <div className="media-tools">
@@ -446,6 +467,22 @@ function VisualMediaCard({ media, used, isNew }: { media: MediaItem; used: boole
       >
         {Icon.plus}
       </button>
+      {media.hasAudio && (
+        <button
+          type="button"
+          className="btn icon media-remove-button media-sound-button"
+          title="Só o som deste vídeo, na faixa Música, a partir da agulha"
+          aria-label={`Só o som de ${media.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            addSoundOf(media);
+          }}
+          onKeyDown={keepSpaceOnButton}
+          data-testid="media-sound-only"
+        >
+          {Icon.music}
+        </button>
+      )}
       <RemoveMediaButton media={media} />
       {!media.still && <ProxyLine path={media.path} />}
     </div>

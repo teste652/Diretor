@@ -14,7 +14,7 @@ import { round } from '../core/time';
 import { KeyframeNav } from './KeyframeNav';
 import { Slider } from './ShinePanel';
 import { session } from './store';
-import { ColorField, NumberField, run } from './ui';
+import { ColorField, NumberField, run, toHex } from './ui';
 
 const SAME = 1e-3;
 
@@ -22,12 +22,6 @@ const SAME = 1e-3;
 function keepAlpha(old: string, v: string): string {
   const a = /^#[0-9a-f]{6}([0-9a-f]{2})$/i.exec(old)?.[1];
   return a ? v + a : v;
-}
-function toHex(color: string): string {
-  if (/^#[0-9a-f]{3}$/i.test(color)) return `#${[...color.slice(1)].map((x) => x + x).join('')}`;
-  if (/^#[0-9a-f]{6}/i.test(color)) return color.slice(0, 7);
-  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(color);
-  return m ? '#' + [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, '0')).join('') : '#000000';
 }
 
 /**

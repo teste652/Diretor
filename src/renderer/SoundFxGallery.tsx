@@ -1,4 +1,5 @@
-// Galeria de efeitos de som (botão "Efeitos de som" da linha do tempo e da tela Áudio, e "Escolher" em
+// Galeria de som. Duas abas trazem sons novos (os prontos e os da internet, SoundLibrary.tsx); as outras são os efeitos de
+// som (botão "Efeitos de som" da linha do tempo e da tela Áudio, e "Escolher" em
 // Propriedades): três abas (Vozes, Lugares, Distorção). Um clique põe o efeito dentro do pedaço escolhido (com um
 // trecho marcado, só nele) ou, sem nada escolhido, num bloco da faixa Efeitos de som que pega todos os sons (ver
 // soundTargets), e já toca uns segundos com ele. Arrastar um cartão até a linha do tempo põe onde soltar (fxDrag.ts).
@@ -8,10 +9,13 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 import { SOUND_FX, SOUND_FX_GROUPS, type SoundFxGroup, soundFxPreset } from '../core/audio/soundFx';
 import { beginFxDrag } from './fxDrag';
 import { applySoundFx, commonFx, listenSoundFx, soundFxGallery, soundTargets, soundUnder, stopSample, useFxBusy, useSampleState } from './soundFx';
+import { ReadySounds, WebSounds } from './SoundLibrary';
 import { fmtTime, useSession } from './store';
 import './sound-fx.css';
 
-let lastTab: SoundFxGroup = 'vozes';
+type Tab = SoundFxGroup | 'prontos' | 'internet';
+let lastTab: Tab = 'vozes';
+const TABS: ({ id: Tab; label: string } | null)[] = [{ id: 'prontos', label: 'Sons prontos' }, { id: 'internet', label: 'Da internet' }, null, ...SOUND_FX_GROUPS];
 
 export function SoundFxGallery({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
   const isOpen = useSyncExternalStore(soundFxGallery.subscribe, soundFxGallery.get);
@@ -25,7 +29,8 @@ function SoundFxPop({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
   const box = useRef<HTMLDivElement>(null);
   const { clips, range, block, lane } = soundTargets(s.view);
   const cur = block ? block.soundFx : commonFx(clips);
-  const [tab, setTab] = useState<SoundFxGroup>(() => soundFxPreset(cur?.preset)?.group ?? lastTab);
+  const [tab, setTab] = useState<Tab>(() => soundFxGallery.wanted() ?? soundFxPreset(cur?.preset)?.group ?? lastTab);
+  const sounds = tab === 'prontos' || tab === 'internet';
   const [amount, setAmount] = useState<number | null>(null);
   const [pos, setPos] = useState<{ left: number; bottom?: number; top?: number } | null>(null);
   const busy = useFxBusy(s.view, clips, block);
@@ -43,7 +48,7 @@ function SoundFxPop({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
     place();
     window.addEventListener('resize', place);
     return () => window.removeEventListener('resize', place);
-  }, [anchor]);
+  }, [anchor, tab]);
   useEffect(() => {
     const down = (e: PointerEvent) => {
       const t = e.target as Node;
@@ -94,87 +99,101 @@ function SoundFxPop({ anchor }: { anchor: RefObject<HTMLElement | null> }) {
   return (
     <div className="title-pop sfx-pop" ref={box} style={pos ? pos : { visibility: 'hidden' }} data-testid="sound-fx-gallery">
       <div className="anim-tabs">
-        {SOUND_FX_GROUPS.map((g) => (
-          <button
-            key={g.id}
-            className={`chip-btn ${tab === g.id ? 'on' : ''}`}
-            onClick={() => {
-              lastTab = g.id;
-              setTab(g.id);
-            }}
-            data-testid={`sfx-tab-${g.id}`}
-          >
-            {g.label}
-          </button>
-        ))}
-        <span className="hint sfx-where" title={where} data-testid="sfx-where">
-          {where}
-        </span>
-      </div>
-      <div className="sfx-grid">
-        <button
-          className={`sfx-tile ${clips.length && cur === undefined ? 'on' : ''}`}
-          disabled={!clips.length && !block}
-          title={block ? 'Apaga este bloco de efeito.' : 'O som como foi gravado.'}
-          onClick={() => pick(null)}
-          data-testid="sfx-none"
-        >
-          <i className="sfx-ico none">∅</i>
-          <span>Sem efeito</span>
-        </button>
-        {SOUND_FX.filter((x) => x.group === tab).map((x) => (
-          <button
-            key={x.id}
-            className={`sfx-tile ${cur?.preset === x.id ? 'on' : ''}`}
-            title={`${x.hint}\nArraste para a linha do tempo: em cima de um som, só nele; na faixa Efeitos de som, em todos.`}
-            onClick={() => pick(x.id)}
-            onPointerDown={(e) => beginFxDrag(e, 'sound', x.id, () => soundFxGallery.set(false))}
-            data-testid={`sfx-${x.id}`}
-          >
-            <i className="sfx-ico">{x.icon}</i>
-            <span>{x.label}</span>
-          </button>
-        ))}
-      </div>
-      <div className="sfx-foot">
-        {d ? (
-          <>
-            <label className="sfx-amount" title={`Quanto de ${d.label.toLowerCase()} (solte para ouvir)`}>
-              <span>Força</span>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={5}
-                value={shown}
-                onChange={(e) => setAmount(Number(e.currentTarget.value))}
-                onPointerUp={(e) => commitAmount(Number(e.currentTarget.value))}
-                onKeyUp={(e) => commitAmount(Number(e.currentTarget.value))}
-                data-testid="sfx-amount"
-              />
-              <b>{shown}%</b>
-            </label>
-            <span className="hint sfx-desc">{d.hint}</span>
-          </>
-        ) : (
-          <span className="hint sfx-desc">{cur === null ? 'Os pedaços escolhidos têm efeitos diferentes.' : 'Clique num efeito para pôr e ouvir.'}</span>
+        {TABS.map((g) =>
+          g === null ? (
+            <i key="gap" className="tab-gap" />
+          ) : (
+            <button
+              key={g.id}
+              className={`chip-btn ${tab === g.id ? 'on' : ''}`}
+              onClick={() => {
+                lastTab = g.id;
+                setTab(g.id);
+              }}
+              data-testid={`sfx-tab-${g.id}`}
+            >
+              {g.label}
+            </button>
+          ),
         )}
-        <span style={{ flex: 1 }} />
-        {busy > 0 && (
-          <span className="hint sfx-busy" title="Enquanto isso, a prévia toca o som original; a exportação espera ficar pronto." data-testid="sfx-busy">
-            Preparando o efeito…
+        {!sounds && (
+          <span className="hint sfx-where" title={where} data-testid="sfx-where">
+            {where}
           </span>
         )}
-        <button
-          className="btn small"
-          disabled={!listenClip}
-          title="Toca uns segundos do pedaço com o efeito (a partir da agulha, se ela está nele)"
-          onClick={() => (sample === 'idle' ? listenClip && void listenSoundFx(listenClip.id, listenFx) : stopSample())}
-          data-testid="sfx-listen"
-        >
-          {sample === 'loading' ? 'Preparando…' : sample === 'playing' ? '■ Parar' : '▶ Ouvir'}
-        </button>
       </div>
+      {tab === 'prontos' ? (
+        <ReadySounds />
+      ) : tab === 'internet' ? (
+        <WebSounds />
+      ) : (
+        <>
+          <div className="sfx-grid">
+            <button
+              className={`sfx-tile ${clips.length && cur === undefined ? 'on' : ''}`}
+              disabled={!clips.length && !block}
+              title={block ? 'Apaga este bloco de efeito.' : 'O som como foi gravado.'}
+              onClick={() => pick(null)}
+              data-testid="sfx-none"
+            >
+              <i className="sfx-ico none">∅</i>
+              <span>Sem efeito</span>
+            </button>
+            {SOUND_FX.filter((x) => x.group === tab).map((x) => (
+              <button
+                key={x.id}
+                className={`sfx-tile ${cur?.preset === x.id ? 'on' : ''}`}
+                title={`${x.hint}\nArraste para a linha do tempo: em cima de um som, só nele; na faixa Efeitos de som, em todos.`}
+                onClick={() => pick(x.id)}
+                onPointerDown={(e) => beginFxDrag(e, 'sound', x.id, () => soundFxGallery.set(false))}
+                data-testid={`sfx-${x.id}`}
+              >
+                <i className="sfx-ico">{x.icon}</i>
+                <span>{x.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className="sfx-foot">
+            {d ? (
+              <>
+                <label className="sfx-amount" title={`Quanto de ${d.label.toLowerCase()} (solte para ouvir)`}>
+                  <span>Força</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={shown}
+                    onChange={(e) => setAmount(Number(e.currentTarget.value))}
+                    onPointerUp={(e) => commitAmount(Number(e.currentTarget.value))}
+                    onKeyUp={(e) => commitAmount(Number(e.currentTarget.value))}
+                    data-testid="sfx-amount"
+                  />
+                  <b>{shown}%</b>
+                </label>
+                <span className="hint sfx-desc">{d.hint}</span>
+              </>
+            ) : (
+              <span className="hint sfx-desc">{cur === null ? 'Os pedaços escolhidos têm efeitos diferentes.' : 'Clique num efeito para pôr e ouvir.'}</span>
+            )}
+            <span style={{ flex: 1 }} />
+            {busy > 0 && (
+              <span className="hint sfx-busy" title="Enquanto isso, a prévia toca o som original; a exportação espera ficar pronto." data-testid="sfx-busy">
+                Preparando o efeito…
+              </span>
+            )}
+            <button
+              className="btn small"
+              disabled={!listenClip}
+              title="Toca uns segundos do pedaço com o efeito (a partir da agulha, se ela está nele)"
+              onClick={() => (sample === 'idle' ? listenClip && void listenSoundFx(listenClip.id, listenFx) : stopSample())}
+              data-testid="sfx-listen"
+            >
+              {sample === 'loading' ? 'Preparando…' : sample === 'playing' ? '■ Parar' : '▶ Ouvir'}
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

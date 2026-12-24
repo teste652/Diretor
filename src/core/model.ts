@@ -1,6 +1,7 @@
 // Modelo de dados do projeto. Tudo aqui é JSON puro: é o que vai para o arquivo
 // .diretor.json, para o histórico de desfazer e (resumido) para o Claude.
 
+import { normalizeWords, type WordStyle } from './words';
 import { type ClipGlue, normalizeGlue } from './glue';
 import { type ClipPin, normalizePin } from './attach';
 import { type LayerExtras, readExtras } from './layerExtras';
@@ -8,6 +9,8 @@ import { flattenPath } from './svgPath';
 import { canHaveLayerBlur, canHaveSceneLight, normalizeLayerBlur, normalizeSceneLight, type SceneLight } from './sceneLight';
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
 import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx';
+import { normalizeTone, type SoundTone } from './audio/tone';
+import { normalizeBeats } from './beats';
 import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
@@ -25,7 +28,7 @@ import { type ClipVideoFx, type EffectSpec, effectName, normalizeClipVideoFx, no
 /**
  * Suavização (curva) de um trecho de animação. Mola passa um pouco do ponto e volta; Pulo quica no fim;
  * Elástico balança mais vezes; backOut passa e volta (uma vez), backIn recua antes de ir, backInOut faz os
- * dois; strongInOut é um S mais forte; custom é uma curva de Bézier própria (`Keyframe.curve`).
+ * dois; strongInOut é um S mais forte; softLand arranca e chega bem devagar; custom é uma curva de Bézier própria (`Keyframe.curve`).
  */
 export type Easing =
   | 'linear'
@@ -36,12 +39,13 @@ export type Easing =
   | 'spring'
   | 'bounce'
   | 'strongInOut'
+  | 'softLand'
   | 'backOut'
   | 'backIn'
   | 'backInOut'
   | 'elastic'
   | 'custom';
-export const EASINGS: Easing[] = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'hold', 'spring', 'bounce', 'strongInOut', 'backOut', 'backIn', 'backInOut', 'elastic', 'custom'];
+export const EASINGS: Easing[] = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'hold', 'spring', 'bounce', 'strongInOut', 'softLand', 'backOut', 'backIn', 'backInOut', 'elastic', 'custom'];
 
 /**
  * Curva própria de um trecho, como o cubic-bezier do CSS: os dois pontos de controle (x1, y1) e (x2, y2) do
@@ -200,6 +204,8 @@ interface MediaClipBase extends ClipBase {
   speed?: number;
   /** Efeito de som do pedaço (eco, robô, esquilo...: src/core/audio/soundFx.ts). Sem o campo, o som como é. */
   soundFx?: ClipSoundFx;
+  /** Equalizador e tom do pedaço (src/core/audio/tone.ts). Sem o campo, normal. */
+  tone?: SoundTone;
 }
 
 /** Ponto de uma curva de cor: [entrada, saída], de 0 a 1. */
@@ -375,6 +381,8 @@ export interface TitleClip extends ClipBase, Layer3DFields {
   anchor?: TextAnchor;
   /** Palavras na cor de destaque (style.accent), pela posição no texto (0 = a primeira): título de duas cores. */
   emphasis?: number[];
+  /** Palavras com cor ou peso próprios (src/core/words.ts). */
+  words?: WordStyle[];
   /** Efeitos de texto (src/core/textFx.ts): entrada, o tempo todo, saída e estilo. */
   textFx?: TextFx;
 }
@@ -647,6 +655,10 @@ export interface MediaItem {
   hasAudio: boolean;
   /** Imagem parada (PNG, JPG, WebP): vira camada de imagem, sem duração própria. */
   still?: boolean;
+  /** Crédito que a licença pede (som ou foto baixados da internet): vai na descrição do vídeo. */
+  credit?: string;
+  /** Onde cai cada batida da música (s do arquivo, src/core/beats.ts). */
+  beats?: number[];
 }
 
 /** LUT 3D importada de um .cube (o arquivo não é preciso depois: a grade fica no projeto). */
@@ -1002,6 +1014,7 @@ export function parseProject(json: unknown): Project {
     // Uma imagem não tem duração; vídeo e música têm.
     if (!m || typeof m.id !== 'string' || typeof m.path !== 'string' || (!still && !(num(m.duration, 0) > 0))) bad(`mídia ${i + 1} sem id, caminho ou duração.`);
     if (still && !(num(m.width, 0) > 0 && num(m.height, 0) > 0)) bad(`a imagem ${i + 1} não tem tamanho.`);
+    const beats = still ? null : normalizeBeats(m.beats, m.duration);
     return {
       id: m.id,
       path: m.path,
@@ -1011,6 +1024,8 @@ export function parseProject(json: unknown): Project {
       height: num(m.height, 0),
       hasAudio: !still && m.hasAudio === true,
       ...(still ? { still: true } : {}),
+      ...(typeof m.credit === 'string' && m.credit.trim() ? { credit: m.credit.trim().slice(0, 500) } : {}),
+      ...(beats ? { beats } : {}),
     };
   });
 
@@ -1231,6 +1246,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     // Velocidade só fora de 1× (um projeto antigo fica igual); o quadro parado não anda no arquivo.
     const speed = c.freeze === true && kind === 'video' ? 1 : normalizeSpeed(c.speed ?? 1);
     const soundFx = normalizeSoundFx(c.soundFx, duration);
+    const tone = normalizeTone(c.tone);
     const mc = {
       ...base,
       mediaId: c.mediaId as string,
@@ -1240,6 +1256,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       fadeOut: fade(c.fadeOut),
       ...(speed !== 1 ? { speed } : {}),
       ...(soundFx ? { soundFx } : {}),
+      ...(tone ? { tone } : {}),
     };
     if (kind === 'audio') return { ...mc, kind } satisfies AudioClip;
     const color = normalizeColor(c.color);
@@ -1281,6 +1298,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(solid ? { solid } : {}),
       ...(counter ? { counter } : {}),
       ...(titleEmphasis(c.emphasis).length ? { emphasis: titleEmphasis(c.emphasis) } : {}),
+      ...(normalizeWords(c.words) ? { words: normalizeWords(c.words)! } : {}),
       ...(anchor ? { anchor } : {}),
       ...(textFx ? { textFx } : {}),
     } satisfies TitleClip;

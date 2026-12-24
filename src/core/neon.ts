@@ -20,7 +20,14 @@ export interface NeonStyle {
   size?: number;
   /** Só o tubo em volta das letras (o meio fica vazado), como numa placa de bar. */
   tube?: boolean;
+  /** O miolo da letra acesa: quase branco (sem), só a cor da luz ou a cor (ou o degradê) do próprio texto. */
+  fill?: 'color' | 'text';
+  /** Mostra o tubo apagado enquanto a luz não chega: antes de acender, nas piscadas e enquanto é escrito. */
+  unlit?: boolean;
 }
+
+export const NEON_KEYS = ['color', 'power', 'size', 'tube', 'fill', 'unlit'] as const;
+export const NEON_FILLS = ['white', 'color', 'text'] as const;
 
 export const NEON_LIMITS = { power: [0, 200], size: [25, 300] } as const;
 
@@ -46,7 +53,7 @@ export function normalizeNeon(raw: unknown, base?: NeonStyle): NeonStyle | undef
   const color = typeof r.color === 'string' && r.color.trim() ? r.color.trim() : NEON_COLORS[0].color;
   const power = Math.round(clamp(numOr(r.power, 100), ...NEON_LIMITS.power));
   const size = Math.round(clamp(numOr(r.size, 100), ...NEON_LIMITS.size));
-  return { color, ...(power !== 100 ? { power } : {}), ...(size !== 100 ? { size } : {}), ...(r.tube === true ? { tube: true } : {}) };
+  return { color, ...(power !== 100 ? { power } : {}), ...(size !== 100 ? { size } : {}), ...(r.tube === true ? { tube: true } : {}), ...(r.fill === 'color' || r.fill === 'text' ? { fill: r.fill } : {}), ...(r.unlit === true ? { unlit: true } : {}) };
 }
 
 /** Os halos: desfoque (sigma) em relação ao tamanho da letra e a força de cada um. */
@@ -139,17 +146,25 @@ export function drawNeon(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   }
   const tube = !!neon.tube && !flat.emphasis?.length;
   const place = (g: OffscreenCanvasRenderingContext2D) => g.setTransform(m.a, m.b, m.c, m.d, m.e - x0, m.f - y0);
-  const letters = work('letters', w, h);
-  place(letters);
-  if (tube) {
-    // O tubo: a letra engordada menos a letra.
-    const ring = s.fontSize * TUBE;
-    drawText(letters, { ...c, style: letterStyle(s, neon.color, ring) }, flat, k);
-    letters.globalCompositeOperation = 'destination-out';
-    drawText(letters, { ...c, style: letterStyle(s, '#000000') }, flat, k);
-  } else drawText(letters, { ...c, style: letterStyle(s, neon.color) }, flat, k);
+  /** As letras (ou só o tubo em volta delas) numa cor, numa imagem à parte. */
+  const letterImage = (tag: string, color: string, from: TextLayout, part: 'lit' | 'solid') => {
+    const g = work(tag, w, h);
+    place(g);
+    if (tube) {
+      // O tubo: a letra engordada menos a letra.
+      drawText(g, { ...c, style: letterStyle(s, color, s.fontSize * TUBE) }, { ...from, part }, k);
+      g.globalCompositeOperation = 'destination-out';
+      drawText(g, { ...c, style: letterStyle(s, '#000000') }, { ...from, part: 'solid' }, k);
+    } else drawText(g, { ...c, style: letterStyle(s, color) }, { ...from, part }, k);
+    g.globalCompositeOperation = 'source-over';
+    return g;
+  };
+  // Com o miolo na cor do texto, o degradê é do miolo: a luz fica na cor do neon.
+  const plain: TextLayout = neon.fill !== 'text' ? flat : { ...flat, ...(flat.fx?.look ? { fx: { ...flat.fx, look: undefined } } : {}), ...(flat.words ? { words: flat.words.map(({ i, weight }) => ({ i, weight })) } : {}) };
+  const letters = letterImage('letters', neon.color, plain, 'lit');
+  const trace = flat.fx?.trace;
+  if (trace) drawText(letters, { ...c, style: letterStyle(s, trace.color ?? neon.color) }, { ...plain, part: 'trace' }, k);
   letters.setTransform(1, 0, 0, 1, 0, 0);
-  letters.globalCompositeOperation = 'source-over';
   const src = letters.canvas;
 
   ctx.save();
@@ -209,17 +224,40 @@ export function drawNeon(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
+    // O tubo apagado, embaixo da luz: vidro escuro com um fundo da cor dele e um reflexo fino.
+    if (neon.unlit && flat.fx?.dims) {
+      const off = letterImage('unlit', neon.color, plain, 'solid');
+      off.setTransform(1, 0, 0, 1, 0, 0);
+      off.globalCompositeOperation = 'source-atop';
+      off.fillStyle = 'rgba(24,26,34,0.76)';
+      off.fillRect(0, 0, w, h);
+      const glassy = work('soft', w, h);
+      glassy.filter = `blur(${Math.max(0.4, (tube ? 0.01 : 0.03) * px).toFixed(2)}px)`;
+      glassy.drawImage(off.canvas, 0, 0, w, h, 0, 0, w, h);
+      glassy.filter = 'none';
+      glassy.globalCompositeOperation = 'source-in';
+      glassy.fillStyle = 'rgba(214,224,255,0.2)';
+      glassy.fillRect(0, 0, w, h);
+      off.drawImage(glassy.canvas, 0, 0, w, h, 0, 0, w, h);
+      ctx.globalAlpha = alpha * 0.92;
+      ctx.drawImage(off.canvas, 0, 0, w, h, x0, y0, w, h);
+    }
     // Um halo colado que cobre um pouco o fundo: num vídeo claro, a luz sozinha sumiria.
     if (pass) {
       halo(Math.max(0.6, 0.05 * px), 0.55 * Math.min(1, power));
       shine();
     }
-    // O miolo quase branco, que some antes de chegar na borda (a borda fica na cor forte).
-    const core = work('core', w, h);
-    core.drawImage(src, 0, 0, w, h, 0, 0, w, h);
-    core.globalCompositeOperation = 'source-atop';
-    core.fillStyle = `rgba(255,255,255,${tube ? 0.9 : 0.84})`;
-    core.fillRect(0, 0, w, h);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(src, 0, 0, w, h, x0, y0, w, h);
+    // O miolo quase branco (ou na cor do texto), que some antes de chegar na borda (a borda fica na cor forte).
+    const core = neon.fill === 'text' ? letterImage('core', s.color, flat, 'lit') : work('core', w, h);
+    core.setTransform(1, 0, 0, 1, 0, 0);
+    if (neon.fill !== 'text') {
+      core.drawImage(src, 0, 0, w, h, 0, 0, w, h);
+      core.globalCompositeOperation = 'source-atop';
+      core.fillStyle = `rgba(255,255,255,${neon.fill === 'color' ? 0 : tube ? 0.9 : 0.84})`;
+      core.fillRect(0, 0, w, h);
+    }
     const soft = work('soft', w, h);
     soft.filter = `blur(${Math.max(0.4, (tube ? 0.012 : 0.026) * px).toFixed(2)}px)`;
     soft.drawImage(src, 0, 0, w, h, 0, 0, w, h);
@@ -228,7 +266,6 @@ export function drawNeon(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
     core.drawImage(soft.canvas, 0, 0, w, h, 0, 0, w, h);
     core.drawImage(soft.canvas, 0, 0, w, h, 0, 0, w, h);
     ctx.globalAlpha = alpha;
-    ctx.drawImage(src, 0, 0, w, h, x0, y0, w, h);
     ctx.drawImage(core.canvas, 0, 0, w, h, x0, y0, w, h);
   }
   ctx.restore();

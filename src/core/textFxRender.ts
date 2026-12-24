@@ -4,8 +4,9 @@
 // texto tem efeito naquele instante: a prévia, a placa de vídeo, o 3D e a exportação desenham igual.
 
 import type { CaptionClip, TextStyle, TitleClip } from './model';
-import { textOutlines, type TextLayout } from './render';
+import { inWord, setTextFont, textOutlines, type TextLayout } from './render';
 import type { GlyphFx, TextFxFrame } from './textFx';
+import type { WordStyle } from './words';
 import { HOLO_COLORS } from './textFx';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -54,14 +55,34 @@ function prefixWidths(ctx: Ctx2D, chars: string[]): number[] {
   return out;
 }
 
+/** O mesmo, com o peso próprio de cada palavra (`before`: a posição da última palavra das linhas de cima). */
+function weightedWidths(ctx: Ctx2D, chars: string[], style: TextStyle, words: WordStyle[], before: number): number[] {
+  const out = [0];
+  let word = before;
+  let at = 0;
+  while (at < chars.length) {
+    const space = /\s/.test(chars[at]);
+    let end = at + 1;
+    while (end < chars.length && /\s/.test(chars[end]) === space) end++;
+    if (!space) word++;
+    const x = out[out.length - 1];
+    const part = chars.slice(at, end);
+    const pre = space ? prefixWidths(ctx, part) : inWord(ctx, style, words, word, () => prefixWidths(ctx, part));
+    for (const w of pre.slice(1)) out.push(x + w);
+    at = end;
+  }
+  return out;
+}
+
 /** Onde fica cada letra de cada linha (a mesma conta do alinhamento do drawText). */
-export function layoutGlyphs(ctx: Ctx2D, lines: string[], align: TextStyle['align'], tw: number): Glyph[] {
+export function layoutGlyphs(ctx: Ctx2D, lines: string[], style: TextStyle, tw: number, words?: WordStyle[]): Glyph[] {
+  const { align } = style;
   const out: Glyph[] = [];
   let vi = 0;
   let word = -1;
   lines.forEach((line, li) => {
     const chars = Array.from(line);
-    const pre = prefixWidths(ctx, chars);
+    const pre = words?.some((w) => w.weight) ? weightedWidths(ctx, chars, style, words, word) : prefixWidths(ctx, chars);
     const lw = pre[pre.length - 1];
     const x0 = align === 'left' ? -tw / 2 : align === 'right' ? tw / 2 - lw : -lw / 2;
     let prevSpace = true;
@@ -146,9 +167,60 @@ type Paint = string | CanvasGradient;
  * a fonte e a caixa de fundo prontas; quem chama restaura o contexto depois.
  */
 export function drawTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: number, kit: FxKit): void {
-  if ((L.fx as TextFxFrame).look?.id === 'invert') drawInverted(ctx, kit, (g, gk) => paintTextFx(g, c, L, k, gk));
-  else paintTextFx(ctx, c, L, k, kit);
+  const fr = L.fx as TextFxFrame;
+  const paint = (g: Ctx2D, gk: FxKit) => (fr.sweep && L.part !== 'solid' ? drawSwept(g, gk, fr.sweep, (h, hk) => paintTextFx(h, c, L, k, hk)) : paintTextFx(g, c, L, k, gk));
+  if (fr.look?.id === 'invert') drawInverted(ctx, kit, paint);
+  else paint(ctx, kit);
 }
+
+// ---------- a linha que escreve ----------
+
+const lengthCache = new Map<string, number>();
+/**
+ * O comprimento do contorno mais longo da letra (px do texto, na fonte do contexto). O canvas não diz: mede com um traço
+ * que vai crescendo até a letra parar de ganhar tinta. Uma vez por letra e por fonte.
+ */
+export function outlineLength(ctx: Ctx2D, ch: string, fs: number): number {
+  const M = 64;
+  const font = ctx.font.replace(/(\d+(?:\.\d+)?)px/, `${M}px`);
+  const key = `${font}|${ch}`;
+  const hit = lengthCache.get(key);
+  if (hit !== undefined) return hit * fs;
+  let len = 6;
+  if (hasOffscreen()) {
+    const g = new OffscreenCanvas(M * 3, M * 3).getContext('2d', { willReadFrequently: true })!;
+    g.font = font;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineWidth = 2;
+    const ink = (dash: number[]) => {
+      g.clearRect(0, 0, M * 3, M * 3);
+      g.setLineDash(dash);
+      g.strokeText(ch, M * 1.5, M * 1.5);
+      const d = g.getImageData(0, 0, M * 3, M * 3).data;
+      let sum = 0;
+      for (let i = 3; i < d.length; i += 4) sum += d[i];
+      return sum;
+    };
+    const full = ink([]) * 0.998;
+    if (full > 0) {
+      let lo = 0;
+      let hi = M * 24;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) / 2;
+        if (ink([mid, 1e5]) >= full) hi = mid;
+        else lo = mid;
+      }
+      len = hi / M;
+    }
+  }
+  if (lengthCache.size > 600) lengthCache.clear();
+  lengthCache.set(key, len);
+  return len * fs;
+}
+
+/** O que o texto desenha neste momento: tudo, só as letras acesas, as letras inteiras (o tubo apagado) ou só a linha. */
+export type TextPart = 'lit' | 'solid' | 'trace';
 
 /**
  * As paradas do degradê de cima para baixo: cada cor pura no seu lugar (a primeira no topo, a última embaixo) e a troca
@@ -191,14 +263,17 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
   const s = c.style;
   const fs = s.fontSize;
   const { top, tw, th, lineY } = kit;
-  const glyphs = layoutGlyphs(ctx, L.lines, s.align, tw);
+  const glyphs = layoutGlyphs(ctx, L.lines, s, tw, L.words);
   const n = glyphs.reduce((m, g) => (g.space ? m : m + 1), 0);
   const words = glyphs.reduce((m, g) => Math.max(m, g.word + 1), 0);
   const tfs: (GlyphFx | null)[] = glyphs.map((g) =>
     g.space ? null : fr.glyph({ i: g.i, n, word: g.word, words, ch: g.ch, x: g.x + g.w / 2, y: lineY(g.line) }),
   );
-  fr.faded = fr.alpha < 1 || tfs.some((t) => t && t.alpha < 1);
-  const baseAlpha = ctx.globalAlpha * (L.whole ? 1 : Math.max(0, Math.min(1, fr.alpha)));
+  // Apagada é só transparente, a não ser no tubo apagado do neon, que mostra a letra inteira.
+  const lit = L.part === 'solid' ? () => 1 : (t: GlyphFx) => t.light ?? 1;
+  const shine0 = L.part === 'solid' ? 1 : fr.light;
+  fr.faded = fr.alpha * fr.light < 1 || tfs.some((t) => t && (t.alpha * (t.light ?? 1) < 1 || t.trace));
+  const baseAlpha = ctx.globalAlpha * (L.whole ? 1 : Math.max(0, Math.min(1, fr.alpha * shine0)));
   if (baseAlpha <= 0) return;
   ctx.globalAlpha = baseAlpha;
   // Desfoque do texto inteiro: o filtro é em pixels do canvas (a escala do contexto não chega nele).
@@ -235,20 +310,25 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
       lookFill = g;
     }
   }
-  const colorOf = (g: Glyph, t: GlyphFx): Paint => t.color ?? lookFill ?? (em.has(g.word) && g.word !== L.active ? accent : s.color);
+  const own = new Map((L.words ?? []).map((w) => [w.i, w]));
+  const colorOf = (g: Glyph, t: GlyphFx): Paint => t.color ?? own.get(g.word)?.color ?? lookFill ?? (em.has(g.word) && g.word !== L.active ? accent : s.color);
 
   /** Cada letra no lugar do instante, em `g` (o próprio contexto ou um canvas à parte), com `paint` ou a cor dela. */
+  const weighted = !!L.words?.some((w) => w.weight);
+  /** A fonte da letra `gl` em `g` (o peso próprio da palavra dela). */
+  const fontOf = (g: Ctx2D, gl: Glyph) => weighted && setTextFont(g, { ...s, fontWeight: own.get(gl.word)?.weight ?? s.fontWeight });
   const paintGlyphs = (g: Ctx2D, mode: 'fill' | 'stroke', ox = 0, oy = 0, paint?: Paint, alphaMul = 1) => {
     const a0 = g.globalAlpha;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     glyphs.forEach((gl, idx) => {
       const t = tfs[idx];
-      if (!t || t.alpha <= 0) return;
+      if (!t || t.alpha * lit(t) <= 0) return;
       const ch = t.ch ?? gl.ch;
+      fontOf(g, gl);
       const cx = gl.x + gl.w / 2 + t.dx + ox;
       const cy = lineY(gl.line) + t.dy + oy;
-      g.globalAlpha = a0 * (L.whole ? 1 : Math.min(1, t.alpha)) * alphaMul;
+      g.globalAlpha = a0 * (L.whole ? 1 : Math.min(1, t.alpha * lit(t))) * alphaMul;
       if (mode === 'fill') g.fillStyle = paint ?? colorOf(gl, t);
       const moved = t.rot !== 0 || t.scale !== 1 || t.scaleY !== 1;
       if (t.cut) {
@@ -273,6 +353,56 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
     });
     g.globalAlpha = a0;
   };
+
+  /** Escrever em luz: a linha que já andou no contorno de cada letra e o ponto aceso na ponta dela. */
+  const drawTrace = () => {
+    if (!fr.trace || L.part === 'solid' || L.part === 'lit') return;
+    const { thick, dot } = fr.trace;
+    // No neon, quem chama já manda a cor da linha como a cor do texto.
+    const color = L.part ? s.color : (fr.trace.color ?? s.color);
+    const a0 = ctx.globalAlpha;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = color;
+    glyphs.forEach((gl, idx) => {
+      const t = tfs[idx];
+      if (!t?.trace || t.trace.a <= 0 || t.trace.p <= 0) return;
+      const ch = t.ch ?? gl.ch;
+      fontOf(ctx, gl);
+      const len = outlineLength(ctx, ch, fs);
+      const at = t.trace.p * len;
+      const rest = len * 2 + fs;
+      const cx = gl.x + gl.w / 2 + t.dx;
+      const cy = lineY(gl.line) + t.dy;
+      ctx.globalAlpha = a0 * Math.min(1, t.alpha * t.trace.a);
+      ctx.lineWidth = thick;
+      ctx.lineDashOffset = 0;
+      ctx.setLineDash(t.trace.p >= 1 ? [] : [Math.max(0.01, at), rest]);
+      ctx.strokeText(ch, cx, cy);
+      if (!dot || t.trace.p >= 1) return;
+      // O ponto: um traço de comprimento quase zero, com a ponta redonda, na posição em que a linha está.
+      ctx.setLineDash([0.01, rest]);
+      ctx.lineDashOffset = -at;
+      ctx.lineWidth = thick * 2.6;
+      if (!L.part) {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = thick * 5 * devScale;
+        ctx.strokeStyle = '#ffffff';
+      }
+      ctx.strokeText(ch, cx, cy);
+      ctx.strokeStyle = color;
+      kit.noShadow();
+    });
+    ctx.restore();
+  };
+  if (L.part === 'trace') {
+    drawTrace();
+    ctx.filter = 'none';
+    return;
+  }
 
   // Karaokê: a caixa da palavra da vez, atrás das letras.
   if (L.active !== undefined && L.active >= 0) {
@@ -373,6 +503,7 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
     });
   } else main(0, 0);
 
+  drawTrace();
   drawCursor();
   ctx.filter = 'none';
 
@@ -425,13 +556,73 @@ function copyShadow(from: Ctx2D, to: Ctx2D): void {
  * brilho pinta duas) desinverteria. Atrás de nada (3D, máscara) sai o texto comum.
  */
 function drawInverted(ctx: Ctx2D, kit: FxKit, paint: (g: Ctx2D, kit: FxKit) => void): void {
-  const cv = ctx.canvas as { width: number; height: number };
-  const layer = scratch(cv.width, cv.height, 'inv');
+  const layer = paintApart(ctx, kit, 'inv', paint);
   if (!layer) {
     ctx.globalCompositeOperation = 'difference';
     paint(ctx, kit);
     return;
   }
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.filter = 'none';
+  kit.noShadow();
+  ctx.globalCompositeOperation = 'difference';
+  ctx.drawImage(layer, 0, 0);
+  ctx.restore();
+}
+
+/**
+ * Revelar na diagonal: o texto num canvas à parte, apagado do lado de lá de uma borda macia e inclinada que atravessa o
+ * texto inteiro no tempo da entrada. Sem canvas à parte, sai o texto comum (só com as letras subindo).
+ */
+function drawSwept(ctx: Ctx2D, kit: FxKit, sw: NonNullable<TextFxFrame['sweep']>, paint: (g: Ctx2D, kit: FxKit) => void): void {
+  const layer = paintApart(ctx, kit, 'sweep', paint);
+  if (!layer) return paint(ctx, kit);
+  const lc = layer.getContext('2d')!;
+  const a = (sw.angle * Math.PI) / 180;
+  const dx = Math.cos(a) * (sw.back ? -1 : 1);
+  const dy = Math.sin(a);
+  // Metade do texto medida na direção em que a borda anda, com a folga das letras que ainda estão subindo.
+  const half = (Math.abs(dx) * kit.tw + Math.abs(dy) * kit.th) / 2 + kit.th * 0.2;
+  const edge = Math.max(0.5, sw.edge);
+  const front = -half + (half * 2 + edge) * sw.p;
+  const cy = kit.top + kit.th / 2;
+  const at = (d: number): [number, number] => [dx * d, cy + dy * d];
+  const g = lc.createLinearGradient(...at(front - edge), ...at(front));
+  // A borda desce em curva (sem quina no começo nem no fim).
+  for (let i = 0; i <= 8; i++) {
+    const u = i / 8;
+    g.addColorStop(u, `rgba(0,0,0,${Math.round((1 - u * u * (3 - 2 * u)) * 1000) / 1000})`);
+  }
+  lc.setTransform(1, 0, 0, 1, 0, 0);
+  lc.shadowColor = 'rgba(0,0,0,0)';
+  lc.filter = 'none';
+  lc.globalAlpha = 1;
+  lc.globalCompositeOperation = 'destination-in';
+  const T = ctx.getTransform();
+  lc.setTransform(T);
+  lc.fillStyle = g;
+  const inv = T.inverse();
+  const corners = [[0, 0], [layer.width, 0], [0, layer.height], [layer.width, layer.height]].map(([x, y]) => [inv.a * x + inv.c * y + inv.e, inv.b * x + inv.d * y + inv.f]);
+  const x0 = Math.min(...corners.map((q) => q[0]));
+  const y0 = Math.min(...corners.map((q) => q[1]));
+  lc.fillRect(x0, y0, Math.max(...corners.map((q) => q[0])) - x0, Math.max(...corners.map((q) => q[1])) - y0);
+  lc.globalCompositeOperation = 'source-over';
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.filter = 'none';
+  kit.noShadow();
+  ctx.drawImage(layer, 0, 0);
+  ctx.restore();
+}
+
+/** O texto num canvas à parte do tamanho do quadro, com a mesma fonte, opacidade e sombra. null: sem canvas à parte. */
+function paintApart(ctx: Ctx2D, kit: FxKit, tag: string, paint: (g: Ctx2D, kit: FxKit) => void): OffscreenCanvas | null {
+  const cv = ctx.canvas as { width: number; height: number };
+  const layer = scratch(cv.width, cv.height, tag);
+  if (!layer) return null;
   const lc = layer.getContext('2d')!;
   lc.setTransform(1, 0, 0, 1, 0, 0);
   lc.globalCompositeOperation = 'source-over';
@@ -448,14 +639,7 @@ function drawInverted(ctx: Ctx2D, kit: FxKit, paint: (g: Ctx2D, kit: FxKit) => v
     copyShadow(ctx, lc);
   };
   paint(lc, { ...kit, shadow: onLayer(kit.shadow), noShadow: onLayer(kit.noShadow), glow: onLayer(kit.glow) });
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.globalAlpha = 1;
-  ctx.filter = 'none';
-  kit.noShadow();
-  ctx.globalCompositeOperation = 'difference';
-  ctx.drawImage(layer, 0, 0);
-  ctx.restore();
+  return layer;
 }
 
 /**

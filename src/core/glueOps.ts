@@ -4,7 +4,7 @@
 import { type ClipGlue, type GlueMark, type GluePlan, type SolveData, glueCameraMatrix, gluePoints, glueTime, glueVideo, insideOf, planCorners, planGlue, solveStore } from './glue';
 import { type Layer3DClip, type Project, type VideoClip, findClip, in3D } from './model';
 import type { Op } from './operations';
-import { evalClipProp } from './properties';
+import { evalClipProp, propDef } from './properties';
 import { imageFit, layoutText, textOutlineReach } from './render';
 import { apply, cameraAt, project } from './scene3d';
 import { toTimeline } from './speed';
@@ -117,6 +117,19 @@ function glueSource(p: Project, solve: SolveData, marks: GlueMark[]): VideoClip 
   return p.clips.find((c): c is VideoClip => c.kind === 'video' && c.mediaId === solve.mediaId && !in3D(c) && t >= c.start - 1e-3 && t <= c.start + c.duration + 1e-3);
 }
 
+/** O maior tamanho em que a camada cabe na superfície marcada (4 cantos), no meio dela. */
+function fillIn(p: Project, c: Layer3DClip, g: ClipGlue): { x: number; y: number; scale: number } {
+  const xs = g.spots.map((q) => q[0]);
+  const ys = g.spots.map((q) => q[1]);
+  // Lado médio, e não a caixa em volta: a área marcada à mão nunca é um retângulo perfeito.
+  const side = (a: number, b: number) => Math.hypot(g.spots[a][0] - g.spots[b][0], g.spots[a][1] - g.spots[b][1]);
+  const [x0, y0, x1, y1] = layerBox(p, c);
+  const top = propDef('scale')!.max;
+  const scale = Math.min(top, (side(0, 1) + side(2, 3)) / 2 / Math.max(1, x1 - x0), (side(1, 2) + side(3, 0)) / 2 / Math.max(1, y1 - y0));
+  const mid = (v: number[]) => v.reduce((q, w) => q + w, 0) / v.length;
+  return { x: r2(mid(xs) - ((x0 + x1) / 2) * scale), y: r2(mid(ys) - ((y0 + y1) / 2) * scale), scale: Math.round(scale * 1e4) / 1e4 };
+}
+
 /** As operações do glue3d (já conferido). */
 export function glueOps(p: Project, o: GlueOp): Op[] {
   const c = findClip(p, o.clipId) as Layer3DClip;
@@ -126,7 +139,8 @@ export function glueOps(p: Project, o: GlueOp): Op[] {
   if (o.remove) return [...place(looseAt(p, c)), { op: 'setGlue', clipId: c.id, glue: null }, { op: 'updateClip', clipId: c.id, set: { threeD: false } }];
   const plan = planGlueOp(p, o);
   if ('error' in plan) return [];
-  const only = (['x', 'y', 'scale'] as const).filter((k) => o[k] !== undefined).map((k) => set(k, o[k]!));
+  if (o.fill) o = { ...o, ...fillIn(p, c, plan.glue) };
+  const only = (['x', 'y', 'scale'] as const).filter((k) => o[k] !== undefined).flatMap((k) => [...(o.fill && c.props[k]?.keyframes.length ? [{ op: 'clearKeyframes', clipId: c.id, prop: k } as Op] : []), set(k, o[k]!)]);
   const free: Op[] = [
     ...(in3D(c) ? [] : [{ op: 'updateClip', clipId: c.id, set: { threeD: true } } as Op]),
     ...(c.parentId ? [{ op: 'updateClip', clipId: c.id, set: { parentId: null } } as Op] : []),

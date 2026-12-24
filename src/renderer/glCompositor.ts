@@ -251,7 +251,7 @@ export class GLCompositor {
    */
   private sprite(c: TitleClip | CaptionClip, L: TextLayout, q: number, k: number, fx = 0, fy = 0, neonPass?: NeonPass): Sprite | null {
     const s = c.style;
-    const key = JSON.stringify([L.lines, s, q, k, L.active ?? null, L.emphasis ?? null, L.emoji ?? null, L.width, L.height, fx, fy, fontsVersion(), L.fx?.key ?? null, neonPass ?? null, L.glide ?? null]);
+    const key = JSON.stringify([L.lines, s, q, k, L.active ?? null, L.emphasis ?? null, L.words ?? null, L.emoji ?? null, L.width, L.height, fx, fy, fontsVersion(), L.fx?.key ?? null, neonPass ?? null, L.glide ?? null]);
     const hit = this.sprites.get(key);
     if (hit) {
       hit.used = ++this.stamp;

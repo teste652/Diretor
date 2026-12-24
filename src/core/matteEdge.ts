@@ -18,6 +18,8 @@ export interface MatteEdge {
   fill: number;
   hair?: MatteColor;
   skip?: MatteColor;
+  /** Só o que tem esta cor fica (o traço do pincel com cor). */
+  only?: MatteColor;
 }
 export interface MatteColor {
   /** 0 a 1. */
@@ -26,7 +28,7 @@ export interface MatteColor {
   tol: number;
 }
 
-export const matteEdgeIdle = (e: MatteEdge): boolean => [e.offset, e.left, e.top, e.right].every((v) => Math.abs(v) < 0.01) && e.firm <= 0 && e.fill < 0.05 && !e.hair && !e.skip;
+export const matteEdgeIdle = (e: MatteEdge): boolean => [e.offset, e.left, e.top, e.right].every((v) => Math.abs(v) < 0.01) && e.firm <= 0 && e.fill < 0.05 && !e.hair && !e.skip && !e.only;
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smooth = (a: number, b: number, v: number) => {
@@ -48,6 +50,7 @@ export function colorClose(r: number, g: number, b: number, c: MatteColor): numb
 /** O ponto do recorte depois de firmar e olhar a cor. */
 export function matteLevel(a: number, e: MatteEdge, rgb?: readonly [number, number, number]): number {
   let v = a;
+  if (rgb && e.only) v *= colorClose(...rgb, e.only);
   if (rgb && e.skip) v *= 1 - colorClose(...rgb, e.skip) * (1 - smooth(0.7, 0.95, a));
   // O fio que a IA mal viu, mas é da cor do cabelo, conta como cabelo.
   if (rgb && e.hair) v = Math.max(v, smooth(0.06, 0.22, a) * colorClose(...rgb, e.hair));

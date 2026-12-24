@@ -10,6 +10,7 @@ import { transitionSpans } from '../transitions';
 import { evalProp } from '../properties';
 import { sourceOf, voiceChain } from './voice';
 import { type ClipSoundFx, soundFxChain, soundFxChains } from './soundFx';
+import { toneChain, toneThenFx } from './tone';
 import { sourceEnd, speedOf, tempoFilter, toTimeline } from '../speed';
 
 /** Borda sem vizinho (começo ou fim de som ao lado do silêncio): rampa curtinha contra estalo. */
@@ -178,12 +179,12 @@ const silent = (ap: AnimProp | undefined) => !!ap && ap.keyframes.length === 0 &
 
 /**
  * A cadeia do ffmpeg do som de um pedaço (null: o som original). A Voz recomendada vale para o som dos vídeos (a
- * faixa Voz); o efeito de som do pedaço vem depois dela (limpa antes, e o eco não é "limpo"). Com velocidade, o som
+ * faixa Voz); o equalizador e o efeito de som do pedaço vêm depois dela (limpa antes, e o eco não é "limpo"). Com velocidade, o som
  * esticado vem no fim: as amostras do arquivo processado andam junto com a linha do tempo (uma por uma), começando em
  * in / speed.
  */
 export function clipFxChain(c: MediaClip, voiceFx: string | null): string | null {
-  return [voiceFx, soundFxChain(c.soundFx), tempoFilter(speedOf(c))].filter(Boolean).join(',') || null;
+  return [voiceFx, toneThenFx(toneChain(c.tone), soundFxChain(c.soundFx)), tempoFilter(speedOf(c))].filter(Boolean).join(',') || null;
 }
 
 /** A cadeia de um pedaço no projeto (com a Voz recomendada, se ele é voz: o som de um vídeo, junto ou separado). */
@@ -268,9 +269,10 @@ export function compileAudioPlan(p: Project, speech?: SpeechMap): AudioPlan {
     if (n <= 0) continue;
     const speed = speedOf(c);
     const vfx = isVoiceClip(p, c) ? voiceFx : null;
+    const tone = toneChain(c.tone);
     let prev: PlanSegment | null = null;
     for (const part of clipFxParts(c, blocks)) {
-      const fx = [vfx, soundFxChains(part.fx), tempoFilter(speed)].filter(Boolean).join(',') || null;
+      const fx = [vfx, toneThenFx(tone, soundFxChains(part.fx)), tempoFilter(speed)].filter(Boolean).join(',') || null;
       const seg: PlanSegment = {
         clipId: c.id,
         track: track.id,

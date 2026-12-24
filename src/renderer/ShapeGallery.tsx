@@ -9,7 +9,8 @@ import { applyOps, type Op } from '../core/operations';
 import { renderFrame } from '../core/render';
 import { round } from '../core/time';
 import { playback, session } from './store';
-import { run } from './ui';
+import { Icon, run } from './ui';
+import { addDrawingFile } from './drawings';
 
 let open = false;
 const listeners = new Set<() => void>();
@@ -91,6 +92,41 @@ export function ShapeGallery(props: PopProps) {
   const isOpen = useSyncExternalStore(shapeGallery.subscribe, shapeGallery.get);
   return isOpen ? <ShapePop {...props} /> : null;
 }
+
+/** Um desenho do computador (.svg), em camadas; com a marca, os contornos se desenham sozinhos. */
+function ImportDrawing() {
+  const [draw, setDraw] = useState(drawOn);
+  return (
+    <>
+      <button
+        className="chip-btn"
+        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+        title="Logo, ícone ou ilustração em .svg: cada pedaço vira uma camada com a cor e o contorno dela"
+        onClick={async () => {
+          const paths = (await window.diretor?.openMediaDialog('drawing')) ?? [];
+          if (paths.length) shapeGallery.set(false);
+          for (const path of paths) await addDrawingFile(path, draw ? { draw: 2 } : {});
+        }}
+        data-testid="shape-import"
+      >
+        {Icon.plus} Importar SVG
+      </button>
+      <label className="row" style={{ gap: 6, alignItems: 'center' }} title="Os contornos aparecem se desenhando, um depois do outro, em 2 segundos">
+        <input
+          type="checkbox"
+          checked={draw}
+          onChange={(e) => {
+            drawOn = e.target.checked;
+            setDraw(drawOn);
+          }}
+          data-testid="shape-import-draw"
+        />
+        Desenhar sozinho
+      </label>
+    </>
+  );
+}
+let drawOn = false;
 
 let lastTab: PieceGroup = 'formas';
 
@@ -176,6 +212,7 @@ function ShapePop({ anchor }: PopProps) {
             {g.label}
           </button>
         ))}
+        {tab === 'desenhos' && <ImportDrawing />}
         <span className="hint">{tab === 'pecas' ? 'Cada peça é um grupo: dê dois cliques nela para mexer num pedaço.' : 'Entra na agulha, no meio do quadro.'}</span>
       </div>
       <div className="anim-grid bg-grid">

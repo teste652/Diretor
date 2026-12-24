@@ -7,6 +7,7 @@
 
 import { settled } from './attach';
 import { type SceneSolve, frameIndex, solveStore, toVideo, videoPlace } from './glue';
+import type { TuneColor } from './cutoutTune';
 import { type Project, type VideoClip, findClip, in3D } from './model';
 import { sourceEnd, toSource } from './speed';
 import { inv33, mul33 } from './surface';
@@ -20,6 +21,8 @@ export interface PaintStroke {
   size: number;
   /** Borda macia, 0 a 100% do pincel. */
   soft: number;
+  /** Só o que tem esta cor debaixo do traço (a moldura escura do para-brisa, o fio de cabelo). Sem ela, o traço todo. */
+  pick?: TuneColor;
   /** O quadro pintado e o trecho em que o traço vale (s, no arquivo). Sem trecho, o clipe todo. */
   src: number;
   from?: number;
@@ -33,6 +36,10 @@ const POINTS_MAX = 400;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const r5 = (v: number) => Math.round(v * 1e5) / 1e5;
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
+
+const HEX = /^#[0-9a-f]{6}$/i;
+const okPick = (v: unknown): v is TuneColor => !!v && typeof v === 'object' && typeof (v as TuneColor).color === 'string' && HEX.test((v as TuneColor).color);
+const tidyPick = (v: Partial<TuneColor> & { color: string }): TuneColor => ({ color: v.color.toLowerCase(), tol: Math.round(Math.min(100, Math.max(1, isNum(v.tol) ? v.tol : 25))) });
 
 /** Arruma o que veio do projeto (undefined: nenhum traço). */
 export function normalizePaint(v: unknown): PaintStroke[] | undefined {
@@ -50,6 +57,7 @@ export function normalizePaint(v: unknown): PaintStroke[] | undefined {
       pts,
       size: Math.min(1, Math.max(0.0005, o.size)),
       soft: isNum(o.soft) ? Math.min(100, Math.max(0, o.soft)) : 0,
+      ...(okPick(o.pick) ? { pick: tidyPick(o.pick) } : {}),
       src: o.src,
       ...(isNum(o.from) ? { from: o.from } : {}),
       ...(isNum(o.to) ? { to: o.to } : {}),
@@ -99,6 +107,8 @@ export type PaintOp = {
   /** px do vídeo final. */
   size?: number;
   soft?: number;
+  /** Só esta cor debaixo do traço ({"color":"#rrggbb","tol"?: 1 a 100}); null: o traço todo. */
+  pick?: { color: string; tol?: number } | null;
   /** s da linha do tempo; null: desde o começo (até o fim) do clipe. */
   from?: number | null;
   to?: number | null;
@@ -135,6 +145,8 @@ export function planPaint(p: Project, o: PaintOp, id: string): { strokes: PaintS
   }
   if (o.size !== undefined || !old) next.size = r5((o.size ?? 20) / q.w);
   if (o.soft !== undefined) next.soft = Math.round(o.soft);
+  if (o.pick === null) delete next.pick;
+  else if (o.pick) next.pick = tidyPick(o.pick);
   const edge = (v: number | null | undefined, key: 'from' | 'to') => {
     if (v === undefined) return;
     if (v === null) delete next[key];

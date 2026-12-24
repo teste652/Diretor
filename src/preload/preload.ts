@@ -25,7 +25,7 @@ export interface EncodeRequest {
 }
 
 const api = {
-  openMediaDialog: (): Promise<string[]> => ipcRenderer.invoke('media:openDialog'),
+  openMediaDialog: (only?: 'drawing' | 'video'): Promise<string[]> => ipcRenderer.invoke('media:openDialog', only),
   /** O caminho de um arquivo arrastado do Explorer ('' se não for um arquivo do disco). */
   pathForFile: (file: File): string => {
     try {
@@ -221,6 +221,34 @@ const api = {
     ipcRenderer.invoke('photos:inspect', photoIds),
   photosDownload: (photoId: string): Promise<{ path: string; name: string; photo: Record<string, unknown> } | { error: string }> =>
     ipcRenderer.invoke('photos:download', photoId),
+  // ---------- sons prontos, sons da internet e batidas ----------
+  /** Compara dois vídeos quadro a quadro (src/main/compareVideos.ts). `offset`: onde o primeiro começa no segundo (s). */
+  videosCompare: (a: import('../main/compareVideos').CompareInput, b: import('../main/compareVideos').CompareInput, fps: number, offset?: number): Promise<(import('../core/compareVideos').VideoComparison & { error?: undefined }) | { error: string }> =>
+    ipcRenderer.invoke('videos:compare', a, b, fps, offset),
+  onCompareProgress: (fn: (u: number) => void) => {
+    const h = (_e: unknown, u: number) => fn(u);
+    ipcRenderer.on('videos:compare:progress', h);
+    return () => ipcRenderer.removeListener('videos:compare:progress', h);
+  },
+  // ---------- gravar a tela (src/main/screenRecord.ts) ----------
+  screenSources: (): Promise<import('../main/screenRecord').ScreenSource[] | { error: string }> => ipcRenderer.invoke('screen:sources'),
+  /** A tela que o próximo getDisplayMedia vai receber. */
+  screenChoose: (id: string, sound: boolean): Promise<{ error?: string }> => ipcRenderer.invoke('screen:choose', id, sound),
+  screenStart: (): Promise<{ error?: string }> => ipcRenderer.invoke('screen:start'),
+  screenChunk: (data: Uint8Array): Promise<boolean> => ipcRenderer.invoke('screen:chunk', data),
+  screenFinish: (fps: number): Promise<{ path: string } | { error: string }> => ipcRenderer.invoke('screen:finish', fps),
+  screenCancel: (): Promise<void> => ipcRenderer.invoke('screen:cancel'),
+  onScreenStop: (fn: () => void) => {
+    const h = () => fn();
+    ipcRenderer.on('screen:stop', h);
+    return () => ipcRenderer.removeListener('screen:stop', h);
+  },
+  /** Um som pronto (src/core/audio/sounds.ts) como arquivo WAV na pasta Música/Diretor. */
+  soundReady: (id: string): Promise<import('../main/sounds').SoundFile | { error: string }> => ipcRenderer.invoke('sounds:ready', id),
+  soundsSearch: (o: { query: string; kind?: import('../core/stockSounds').StockSoundKind }): Promise<{ sounds: import('../core/stockSounds').SoundResult[] } | { error: string }> => ipcRenderer.invoke('sounds:search', o),
+  soundDownload: (id: string): Promise<import('../main/sounds').SoundFile | { error: string }> => ipcRenderer.invoke('sounds:download', id),
+  /** O andamento e o tempo de cada batida (s do arquivo); null: sem batida clara. */
+  findBeats: (path: string): Promise<import('../core/beats').Beats | null | { error: string }> => ipcRenderer.invoke('beats:find', path),
   onDownloadEvent: (fn: (msg: { id: string; ev: DownloadEvent }) => void) => {
     const h = (_e: unknown, msg: { id: string; ev: DownloadEvent }) => fn(msg);
     ipcRenderer.on('download:event', h);

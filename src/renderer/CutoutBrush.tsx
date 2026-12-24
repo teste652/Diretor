@@ -2,12 +2,13 @@
 // traço segue o movimento sozinho até a cena mudar (src/core/cutoutPaint.ts). Cada traço fica na lista: dá para mudar
 // tamanho, borda e trecho, ou apagar.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { type PaintStroke, paintArea, paintAt, paintOn } from '../core/cutoutPaint';
 import { settled } from '../core/attach';
 import { videoPlace } from '../core/glue';
 import { type Clip, type Project, type VideoClip, findClip } from '../core/model';
 import { toSource, toTimeline } from '../core/speed';
+import { keyView } from './keyView';
 import { Slider } from './ShinePanel';
 import { type SolveJob, solving, useSolving } from './solving';
 import { type CutoutBrush, cutoutBrush, playback, session, useCutoutBrush } from './store';
@@ -66,6 +67,11 @@ export function CutoutBrushBox({ clip: c, time: t }: { clip: VideoClip; time: nu
   useSolving();
   const brush = useCutoutBrush();
   const [open, setOpen] = useState<string | null>(null);
+  // O conta-gotas dos traços é um só: `picking` diz de qual deles.
+  const kv = useSyncExternalStore(keyView.subscribe, keyView.get);
+  const pickId = `${c.id}#traco`;
+  const [picking, setPicking] = useState<string | null>(null);
+  useEffect(() => () => keyView.release(pickId), [pickId]);
   const on = brush?.clipId === c.id ? brush : null;
   const set = (patch: Partial<CutoutBrush>) => {
     const next: CutoutBrush = { clipId: c.id, layerId: session.selection.clipIds[0] ?? c.id, mode: 'person', ...last, ...(on ?? {}), ...patch };
@@ -76,7 +82,8 @@ export function CutoutBrushBox({ clip: c, time: t }: { clip: VideoClip; time: nu
     cutoutBrush.set(next);
   };
   const strokes = c.cutoutPaint ?? [];
-  const change = (s: PaintStroke, patch: { mode?: PaintStroke['mode']; size?: number; soft?: number; from?: number | null; to?: number | null; solveId?: null }) => run([{ op: 'paintCutout', clipId: c.id, id: s.id, ...patch }]);
+  const choosing = (s: PaintStroke) => kv.picking?.id === pickId && picking === s.id;
+  const change = (s: PaintStroke, patch: { mode?: PaintStroke['mode']; size?: number; soft?: number; pick?: PaintStroke['pick'] | null; from?: number | null; to?: number | null; solveId?: null }) => run([{ op: 'paintCutout', clipId: c.id, id: s.id, ...patch }]);
   const wide = videoPlace(session.view, c, Math.min(c.start + c.duration, Math.max(c.start, t)))?.w ?? 1;
   const src = toSource(c, t);
   return (
@@ -134,7 +141,8 @@ export function CutoutBrushBox({ clip: c, time: t }: { clip: VideoClip; time: nu
                     if (!live) playback.seek(Math.min(b, Math.max(a, toTimeline(c, s.src))));
                   }}
                 >
-                  {NAME[s.mode]} · {span}
+                  {NAME[s.mode]}
+                  {s.pick ? ' (cor)' : ''} · {span}
                   {job?.state === 'running' ? ` · seguindo ${Math.round(job.done * 100)}%` : s.path ? ' · segue' : ''}
                 </button>
                 <button
@@ -154,6 +162,32 @@ export function CutoutBrushBox({ clip: c, time: t }: { clip: VideoClip; time: nu
                   <div style={{ gridColumn: '1 / -1' }}>
                     <Slider label="Tamanho" help="Largura do traço, em px do vídeo final" value={Math.round(s.size * wide)} min={1} max={300} onCommit={(size) => change(s, { size: Math.max(1, size) })} testId="cutout-stroke-size" />
                     <Slider label="Borda macia" help="Quanto a borda do traço some aos poucos" value={s.soft} min={0} max={100} unit="%" onCommit={(soft) => change(s, { soft })} testId="cutout-stroke-soft" />
+                    <div className="field">
+                      <label title="Passe um traço largo e escolha a cor: só o que tem essa cor debaixo dele conta">Só uma cor</label>
+                      <div className="shine-colors">
+                        {s.pick && (
+                          <span className="shine-swatch" style={{ background: s.pick.color }} title={s.pick.color}>
+                            <button aria-label="Tirar a cor" onClick={() => change(s, { pick: null })} data-testid="cutout-stroke-pick-remove">
+                              ×
+                            </button>
+                          </span>
+                        )}
+                        <button
+                          className={`btn small ${choosing(s) ? 'on' : ''}`}
+                          title="Conta-gotas: clique aqui e depois na cor, na prévia. Esc cancela."
+                          onClick={() => {
+                            if (choosing(s)) return keyView.cancelPick();
+                            cutoutBrush.set(null);
+                            setPicking(s.id);
+                            keyView.startPick(pickId, (hex) => change(s, { pick: { color: hex, tol: s.pick?.tol ?? 25 } }));
+                          }}
+                          data-testid="cutout-stroke-pick"
+                        >
+                          {choosing(s) ? 'Clique na prévia…' : s.pick ? 'Trocar' : 'Escolher'}
+                        </button>
+                      </div>
+                    </div>
+                    {s.pick && <Slider label="Tolerância" help="Quanto a cor pode mudar e ainda contar." value={s.pick.tol} min={1} max={100} onCommit={(tol) => change(s, { pick: { color: s.pick!.color, tol: Math.round(tol) } })} testId="cutout-stroke-pick-tol" />}
                     <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
                       <button className="btn small" title="Troca entre “é pessoa” e “é fundo”" onClick={() => change(s, { mode: s.mode === 'person' ? 'back' : 'person' })} data-testid="cutout-stroke-mode">
                         Virar “{NAME[s.mode === 'person' ? 'back' : 'person'].toLowerCase()}”

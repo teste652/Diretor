@@ -28,6 +28,8 @@ export type TextEffectId =
   | 'blurIn'
   | 'glitchIn'
   | 'neonOn'
+  | 'neonWrite'
+  | 'diagonalReveal'
   | 'wordByWord'
   | 'spreadIn'
   // O tempo todo
@@ -166,6 +168,20 @@ export const TEXT_EFFECTS: TextEffectDef[] = [
     hint: 'O texto pisca algumas vezes, como uma placa de neon ligando, e fica aceso.',
     scenario: 'Vídeo noturno ou de bar: a placa de neon tem que acender piscando (combina com o Neon do estilo).',
     dur: 1.1,
+  },
+  {
+    id: 'neonWrite',
+    slot: 'in',
+    label: 'Escrever em luz',
+    hint: 'Uma linha acesa percorre o contorno de cada letra, com um ponto brilhante na ponta, e a letra acende. Dá para mudar a cor, a espessura, o tempo e a ordem.',
+    scenario: 'Vídeo de noite ou letra de música: o nome tem que ser desenhado no ar como um letreiro de neon.',
+  },
+  {
+    id: 'diagonalReveal',
+    slot: 'in',
+    label: 'Revelar na diagonal',
+    hint: 'As letras sobem uma a uma enquanto o texto surge de um canto ao outro, com a borda macia e inclinada.',
+    scenario: 'Vídeo de letra de música: a palavra tem que se formar suave, na diagonal, no ritmo da voz.',
   },
   {
     id: 'wordByWord',
@@ -402,6 +418,18 @@ export interface TextFxPick {
   cut?: boolean;
   /** Sobe letra por letra ou palavra por palavra. */
   by?: 'letter' | 'word';
+  /** Neon acendendo e Escrever em luz: segundos apagado antes de começar. */
+  wait?: number;
+  // Escrever em luz:
+  /** Espessura da linha (px do projeto; sem: acompanha o tamanho da letra). */
+  thick?: number;
+  /** false: sem o ponto brilhante na ponta da linha. */
+  dot?: boolean;
+  // Revelar na diagonal:
+  /** Inclinação da borda em graus: 0 é em pé (da esquerda para a direita), 90 deitada (de cima para baixo). */
+  angle?: number;
+  /** O tamanho da borda macia (px do projeto; sem: acompanha o tamanho da letra). */
+  edge?: number;
 }
 
 /** A ordem das letras no Subir em curva: da esquerda, da direita ou do meio para as pontas. */
@@ -419,6 +447,17 @@ export const CURVE = {
   EACH_MIN: 0.05,
   EACH_MAX: 5,
 } as const;
+/** As opções que só alguns efeitos têm: em quais valem, o de fábrica (`fs`: × o tamanho da letra) e os limites. */
+export const FX_EXTRAS = {
+  wait: { in: ['neonOn', 'neonWrite'], def: 0, min: 0, max: 20 },
+  thick: { in: ['neonWrite'], def: 0.045, fs: true, min: 0.5, max: 60 },
+  dot: { in: ['neonWrite'], def: true },
+  angle: { in: ['diagonalReveal'], def: 30, min: -90, max: 90 },
+  edge: { in: ['diagonalReveal'], def: 0.65, fs: true, min: 0, max: 2000 },
+} as const;
+export type FxExtra = keyof typeof FX_EXTRAS;
+export const FX_EXTRA_KEYS = Object.keys(FX_EXTRAS) as FxExtra[];
+export const hasExtra = (effect: string | undefined, k: FxExtra): boolean => (FX_EXTRAS[k].in as readonly string[]).includes(effect ?? '');
 /** Os campos dos efeitos com o tempo de cada letra à mostra. */
 export const CURVE_KEYS = ['rise', 'side', 'overshoot', 'fade', 'gap', 'each', 'order', 'cut', 'by'] as const;
 type Timed = { rise: number; side: number; gap: number; each: number; overshoot: boolean; fade: boolean; cut: boolean; by: 'letter' | 'word' };
@@ -427,9 +466,13 @@ export const LETTER_TIMED: Partial<Record<TextEffectId, Timed>> = {
   letterCurve: { rise: CURVE.rise, side: CURVE.side, gap: CURVE.gap, each: CURVE.each, overshoot: false, fade: true, cut: false, by: 'letter' },
   letterRise: { rise: 0.8, side: 0, gap: 0.06, each: 0.38, overshoot: true, fade: true, cut: false, by: 'letter' },
   lineRise: { rise: 1.15, side: 0, gap: 0.1, each: 0.6, overshoot: false, fade: false, cut: true, by: 'word' },
+  letterFade: { rise: 0, side: 0, gap: 0.06, each: 0.4, overshoot: false, fade: true, cut: false, by: 'letter' },
+  neonWrite: { rise: 0, side: 0, gap: 0.3, each: 1.1, overshoot: false, fade: true, cut: false, by: 'letter' },
+  diagonalReveal: { rise: 0.55, side: 0, gap: 0.07, each: 0.55, overshoot: false, fade: true, cut: false, by: 'letter' },
 };
-/** O Subir letra a letra sem nenhuma opção mexida continua com a conta de sempre (a duração dele é a do efeito todo). */
-const timedOf = (pick: TextFxPick): Timed | undefined => (pick.effect === 'letterRise' && !CURVE_KEYS.some((k) => pick[k] !== undefined) ? undefined : LETTER_TIMED[pick.effect]);
+/** Estes dois, sem nenhuma opção mexida, continuam com a conta de sempre (a duração deles é a do efeito todo). */
+const timedOf = (pick: TextFxPick): Timed | undefined =>
+  (pick.effect === 'letterRise' || pick.effect === 'letterFade') && !CURVE_KEYS.some((k) => pick[k] !== undefined) ? undefined : LETTER_TIMED[pick.effect];
 export const wordsOf = (text: string): number => Math.max(1, text.trim().split(/\s+/).length);
 export type TextFx = Partial<Record<TextFxSlot, TextFxPick>>;
 
@@ -468,6 +511,17 @@ export function normalizePick(raw: unknown, slot: TextFxSlot): TextFxPick | null
     if (isNum(r.gap)) out.gap = r3(Math.min(CURVE.GAP_MAX, Math.max(0, r.gap)));
     if (isNum(r.each)) out.each = r3(Math.min(CURVE.EACH_MAX, Math.max(CURVE.EACH_MIN, r.each)));
     if (typeof r.order === 'string' && LETTER_ORDERS.includes(r.order as LetterOrder) && r.order !== 'left') out.order = r.order as LetterOrder;
+  }
+  for (const k of FX_EXTRA_KEYS) {
+    if (!hasExtra(def.id, k)) continue;
+    const x = FX_EXTRAS[k];
+    if (k === 'dot') {
+      if (r.dot === false) out.dot = false;
+      continue;
+    }
+    const v = r[k];
+    if (!isNum(v) || !('min' in x) || (v === x.def && !('fs' in x))) continue;
+    out[k] = Math.round(Math.min(x.max, Math.max(x.min, v)) * (k === 'wait' ? 1000 : 10)) / (k === 'wait' ? 1000 : 10);
   }
   return out;
 }
@@ -514,6 +568,8 @@ export const needsBackdrop = (fx: TextFx | undefined): boolean => !!fx?.look && 
 
 /** Duração padrão de uma entrada ou saída para um texto com `chars` letras. */
 export function fxDuration(pick: TextFxPick, chars: number, words = 1): number {
+  // O tempo apagado antes de acender não conta na velocidade do efeito: soma na frente.
+  if (pick.wait) return r3(pick.wait + fxDuration({ ...pick, wait: undefined }, chars, words));
   if (pick.duration !== undefined) return pick.duration;
   if (timedOf(pick)) return r3(curveNatural(pick, chars, words));
   const def = textEffect(pick.effect);
@@ -569,6 +625,10 @@ export interface GlyphFx {
   color?: string;
   /** Só aparece acima da linha do texto (o que está embaixo dela fica escondido). */
   cut?: boolean;
+  /** Quanto a letra está acesa (neon piscando, sendo escrita). Sem: 1. Apagada, some, ou mostra o tubo (neon.unlit). */
+  light?: number;
+  /** Sendo escrita: até onde a linha já andou no contorno (0 a 1) e a opacidade dela. */
+  trace?: { p: number; a: number };
 }
 
 /** O que a conta de uma letra recebe: a posição dela entre as letras e as palavras, a letra e o meio dela. */
@@ -592,6 +652,14 @@ export interface TextFxFrame {
   pad: number;
   /** Opacidade do texto inteiro (neon acendendo, piscando). */
   alpha: number;
+  /** Quanto o texto inteiro está aceso (como o `light` de cada letra). */
+  light: number;
+  /** Neste instante alguma letra pode estar apagada: é quando o tubo apagado do neon aparece. */
+  dims?: boolean;
+  /** Escrevendo: a linha que percorre o contorno. */
+  trace?: { thick: number; dot: boolean; color?: string };
+  /** Revelando na diagonal: o andamento (0 a 1), a inclinação (graus), a borda macia (px) e se vem da direita. */
+  sweep?: { p: number; angle: number; edge: number; back: boolean };
   /** Desfoque do texto inteiro (× tamanho da letra). */
   blur: number;
   /** A conta de cada letra (null: a letra não aparece). */
@@ -635,6 +703,7 @@ export const randomGlyph = (seed: number, i: number, bucket: number) => GLYPHS[M
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const easeOut = (u: number) => ease('easeOut', u);
 const easeIn = (u: number) => ease('easeIn', u);
+const easeInOut = (u: number) => ease('easeInOut', u);
 
 /** Andamento de cada letra numa animação letra a letra: as letras começam espalhadas em `spread` do tempo. */
 export function letterU(u: number, i: number, n: number, spread = 0.6): number {
@@ -657,6 +726,8 @@ function combine(a: GlyphFx, b: GlyphFx): GlyphFx {
     ...(a.ch ?? b.ch ? { ch: a.ch ?? b.ch } : {}),
     ...(a.color ?? b.color ? { color: a.color ?? b.color } : {}),
     ...(a.cut || b.cut ? { cut: true } : {}),
+    ...(a.light !== undefined || b.light !== undefined ? { light: (a.light ?? 1) * (b.light ?? 1) } : {}),
+    ...(a.trace ?? b.trace ? { trace: a.trace ?? b.trace } : {}),
   };
 }
 
@@ -716,7 +787,10 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
   const D = c.duration;
   const words = wordsOf(c.text ?? '');
   const { inDur, outDur } = fxSpans(fx, D, chars, words);
-  const inU = fx.in && inDur > 0 && local < inDur ? clamp01(local / inDur) : null;
+  // O tempo apagado antes de começar encolhe junto quando a entrada não cabe no clipe.
+  const wait = fx.in?.wait ? (fx.in.wait / fxDuration(fx.in, chars, words)) * inDur : 0;
+  const inSpan = inDur - wait;
+  const inU = fx.in && inDur > 0 && local < inDur ? clamp01((local - wait) / inSpan) : null;
   const outStart = D - outDur;
   const outU = fx.out && outDur > 0 && local >= outStart ? clamp01((local - outStart) / outDur) : null;
   // Digitando: o cursor ainda pisca um pouco depois da última letra.
@@ -727,6 +801,10 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
   const keys: string[] = [];
   let pad = 0;
   let alpha = 1;
+  let light = 1;
+  let dims = false;
+  let trace: TextFxFrame['trace'];
+  let sweep: TextFxFrame['sweep'];
   let blur = 0;
   let cursor: TextFxFrame['cursor'];
   let glitch: TextFxFrame['glitch'];
@@ -744,20 +822,25 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
     const rise = pk.rise ?? own.rise * fs;
     const side = pk.side ?? own.side * fs;
     const natural = curveNatural(pk, chars, words);
-    const k = natural > 0 ? inDur / natural : 1;
+    const k = natural > 0 ? inSpan / natural : 1;
     const gap = (pk.gap ?? own.gap) * k;
     const each = Math.max(1e-3, (pk.each ?? own.each) * k);
     const [over, fade, cut, by] = [pk.overshoot ?? own.overshoot, pk.fade ?? own.fade, pk.cut ?? own.cut, pk.by ?? own.by];
-    const t = u * inDur;
+    const t = u * inSpan;
     pad = Math.max(pad, (rise + Math.abs(side)) / Math.max(1, fs) + 0.3);
     keys.push(`c:${rise}:${side}:${over ? 1 : 0}:${fade ? 1 : 0}:${cut ? 1 : 0}:${by}:${gap}:${each}:${pk.order ?? 'left'}`);
     fns.push((g) => {
       const [i, n] = by === 'word' ? [g.word, g.words] : [g.i, g.n];
       const lu = clamp01((t - curveRank(pk.order, i, n) * gap) / each);
+      if (pk.effect === 'neonWrite') {
+        // A linha dá a volta no contorno e, no fim dela, a letra acende e a linha se apaga.
+        return { ...idle(), light: easeInOut(clamp01((lu - 0.66) / 0.34)), ...(lu > 0 && lu < 1 ? { trace: { p: easeInOut(clamp01(lu / 0.8)), a: 1 - clamp01((lu - 0.82) / 0.18) } } : {}) };
+      }
       if (lu <= 0) return null;
       const e = over ? ease('backOut', lu) : easeOut(lu);
       const left = 1 - e;
-      return { ...idle(), dx: -side * left * Math.abs(left), dy: rise * left, alpha: fade ? clamp01(lu * 2.5) : 1, ...(cut ? { cut: true } : {}) };
+      const shown = pk.effect === 'letterFade' && !rise && !side ? easeOut(lu) : clamp01(lu * 2.5);
+      return { ...idle(), dx: -side * left * Math.abs(left), dy: rise * left, alpha: fade ? shown : 1, ...(cut ? { cut: true } : {}) };
     });
   };
 
@@ -789,6 +872,10 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
         break;
       }
       case 'letterFade':
+        if (timedOf(fx.in)) {
+          riseTimed(fx.in, u);
+          break;
+        }
         fns.push((g) => {
           const lu = letterU(u, g.i, g.n, 0.7);
           return lu <= 0 ? null : { ...idle(), alpha: easeOut(lu) };
@@ -818,6 +905,18 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
       case 'lineRise':
         riseTimed(fx.in, u);
         break;
+      case 'neonWrite':
+        riseTimed(fx.in, u);
+        dims = true;
+        trace = { thick: fx.in.thick ?? FX_EXTRAS.thick.def * fs, dot: fx.in.dot ?? true, ...(fx.in.colors?.[0] ? { color: fx.in.colors[0] } : {}) };
+        pad = Math.max(pad, (trace.thick * 2) / Math.max(1, fs));
+        keys.push(`t:${trace.thick}:${trace.dot ? 1 : 0}:${trace.color ?? ''}`);
+        break;
+      case 'diagonalReveal':
+        riseTimed(fx.in, u);
+        sweep = { p: u, angle: fx.in.angle ?? FX_EXTRAS.angle.def, edge: fx.in.edge ?? FX_EXTRAS.edge.def * fs, back: fx.in.order === 'right' };
+        keys.push(`d:${sweep.angle}:${sweep.edge}`);
+        break;
       case 'letterPop':
         pad = Math.max(pad, 0.4);
         fns.push((g) => {
@@ -846,9 +945,10 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
         break;
       }
       case 'neonOn': {
-        alpha *= neonAt(u);
+        light *= neonAt(u);
+        dims = true;
         // Uma letra ou outra demora um pouco mais para acender.
-        fns.push((g) => (rnd(seed, g.i, 77) < 0.25 && u < 0.75 && u > 0.1 && neonAt(Math.min(1, u * 1.3 - 0.1)) < 0.5 ? { ...idle(), alpha: 0.2 } : idle()));
+        fns.push((g) => (rnd(seed, g.i, 77) < 0.25 && u < 0.75 && u > 0.1 && neonAt(Math.min(1, u * 1.3 - 0.1)) < 0.5 ? { ...idle(), light: 0.2 } : idle()));
         break;
       }
       case 'wordByWord':
@@ -996,8 +1096,9 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
       case 'flicker': {
         const b = bucket(10);
         keys.push(`f${b}`);
-        if (rnd(seed, b, 21) < 0.09 * a) alpha *= rnd(seed, b, 22) < 0.5 ? 0.12 : 0.45;
-        fns.push((g) => (rnd(seed, g.i, b + 700) < 0.035 * a ? { ...idle(), alpha: 0.15 } : idle()));
+        dims = true;
+        if (rnd(seed, b, 21) < 0.09 * a) light *= rnd(seed, b, 22) < 0.5 ? 0.12 : 0.45;
+        fns.push((g) => (rnd(seed, g.i, b + 700) < 0.035 * a ? { ...idle(), light: 0.15 } : idle()));
         break;
       }
       case 'shine': {
@@ -1050,8 +1151,12 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
     key: keys.join('|'),
     pad,
     alpha,
+    light,
     blur,
     glyph,
+    ...(dims ? { dims } : {}),
+    ...(trace ? { trace } : {}),
+    ...(sweep ? { sweep } : {}),
     ...(cursor ? { cursor } : {}),
     ...(glitch ? { glitch } : {}),
     ...(echo ? { echo } : {}),

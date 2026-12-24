@@ -45,7 +45,8 @@ import { toSource } from './speed';
 import { FRAME_SLACK } from './time';
 import { applySceneLight, type SceneLight } from './sceneLight';
 import { needsBackdrop, type TextFxFrame, textFxFrame } from './textFx';
-import { drawTextFx } from './textFxRender';
+import { drawTextFx, type TextPart } from './textFxRender';
+import { textWords, type WordStyle } from './words';
 import { drawNeon, type NeonPass, neonReach } from './neon';
 import { paintLights, paintPattern } from './backgrounds';
 import { drawCameraOsd, type EffectFrame, type EffectLook, effectLook, shineOf } from './effects';
@@ -1214,16 +1215,31 @@ function retouchedCutout(p: Project, c: VideoClip, t: number, src: number, auto:
     const at = ([x, y]: [number, number]): [number, number] => [(x + 0.5) * wide - (crop.x / crop.w) * iw, y * wide + ((0.5 - crop.y) / crop.h) * ih];
     const size = Math.max(0.5, s.size * k * wide);
     const blur = (s.soft / 100) * size * 0.25;
-    g.globalCompositeOperation = s.mode === 'person' ? 'source-over' : 'destination-out';
-    g.filter = blur > 0.2 ? `blur(${blur.toFixed(2)}px)` : 'none';
-    g.strokeStyle = '#fff';
-    g.lineCap = g.lineJoin = 'round';
-    g.lineWidth = Math.max(0.5, size - blur * 2);
-    g.beginPath();
-    pts.forEach((q, i) => (i ? g.lineTo(...at(q)) : g.moveTo(...at(q))));
+    // Só uma cor: o traço vai para um canvas à parte, fica só onde o vídeo tem a cor e aí entra no recorte.
+    const alone = s.pick ? scratch(iw, ih, 'cutoutStroke') : null;
+    const d = alone ? alone.getContext('2d')! : g;
+    if (alone) {
+      reset(d);
+      d.clearRect(0, 0, iw, ih);
+    }
+    const mix = s.mode === 'person' ? 'source-over' : 'destination-out';
+    d.globalCompositeOperation = alone ? 'source-over' : mix;
+    d.filter = blur > 0.2 ? `blur(${blur.toFixed(2)}px)` : 'none';
+    d.strokeStyle = '#fff';
+    d.lineCap = d.lineJoin = 'round';
+    d.lineWidth = Math.max(0.5, size - blur * 2);
+    d.beginPath();
+    pts.forEach((q, i) => (i ? d.lineTo(...at(q)) : d.moveTo(...at(q))));
     // Um toque só: um ponto redondo.
-    if (pts.length === 1) g.lineTo(at(pts[0])[0] + 0.01, at(pts[0])[1]);
-    g.stroke();
+    if (pts.length === 1) d.lineTo(at(pts[0])[0] + 0.01, at(pts[0])[1]);
+    d.stroke();
+    if (!alone) continue;
+    reset(d);
+    const kept = edgedMatte(alone, iw, ih, { ...PLAIN_EDGE, only: tuneColor(s.pick) }, c, crop, opts);
+    g.globalCompositeOperation = mix;
+    // O chuvisco do vídeo não vira furinho: a cor escolhida entra com a borda de 1 px do vídeo final.
+    g.filter = `blur(${Math.max(0.3, px * 0.7).toFixed(2)}px)`;
+    g.drawImage(kept, 0, 0, iw, ih);
   }
   reset(g);
   // Os retoques à mão: somam, tiram ou cercam (fora da cerca, nada é pessoa).
@@ -1239,10 +1255,12 @@ function retouchedCutout(p: Project, c: VideoClip, t: number, src: number, auto:
   return { image: cv, width: auto.width, height: auto.height, ...(auto.crop ? { crop: auto.crop } : {}) };
 }
 
+const PLAIN_EDGE: MatteEdge = { offset: 0, left: 0, top: 0, right: 0, firm: 0, fill: 0 };
+
 /** A borda tratada; as regras de cor olham o quadro do vídeo que está na tela. */
 function edgedMatte(matte: CanvasImageSource, w: number, h: number, e: MatteEdge, c: VideoClip, crop: NonNullable<VideoFrame['crop']>, opts: RenderOptions): CanvasImageSource {
   let video: OffscreenCanvas | null = null;
-  const f = e.hair || e.skip ? opts.getVideoFrame(c) : null;
+  const f = e.hair || e.skip || e.only ? opts.getVideoFrame(c) : null;
   if (f) {
     video = scratch(w, h, 'cutoutVideo');
     const vc = video.getContext('2d')!;
@@ -1691,20 +1709,51 @@ export interface TextLayout {
   active?: number;
   /** Palavras na cor de destaque (posição no texto). */
   emphasis?: number[];
+  /** Palavras com cor ou peso próprios (src/core/words.ts). */
+  words?: WordStyle[];
   /** Emoji grande em cima do texto e o tamanho dele (px). */
   emoji?: { char: string; size: number };
   /** Efeitos de texto (src/core/textFx.ts) neste instante: sem, o texto sai pelo caminho comum. */
   fx?: TextFxFrame;
   /** As letras que aparecem, todas opacas (o molde do volume: a opacidade de cada uma vai à parte). */
   whole?: boolean;
+  /** No neon, o texto sai em partes: as letras acesas, as letras inteiras (o tubo apagado) e a linha que as escreve. */
+  part?: TextPart;
   /** Tamanho do quadro do projeto (o vazado cobre o quadro inteiro). */
   frame?: { w: number; h: number };
   /** O texto anda ou cresce na tela: anda em fração de pixel também na vertical (`glideText`). */
   glide?: boolean;
 }
 
-function wrap(ctx: Ctx2D, text: string, maxWidth: number): string[] {
+/**
+ * A largura de uma linha (ou pedaço dela), com o peso próprio de cada palavra; `first`: a posição da primeira palavra no
+ * texto. A fonte do contexto volta a ser a do texto.
+ */
+function measureWords(ctx: Ctx2D, style: TextStyle, words: WordStyle[] | undefined, text: string, first: number): number {
+  if (!words?.some((w) => w.weight)) return ctx.measureText(text).width;
+  let i = first;
+  let sum = 0;
+  for (const part of text.split(/(\s+)/)) {
+    if (!part) continue;
+    if (/\s/.test(part)) sum += ctx.measureText(part).width;
+    else sum += inWord(ctx, style, words, i++, () => ctx.measureText(part).width);
+  }
+  return sum;
+}
+
+/** Faz `draw` com o peso da palavra `i` na fonte do contexto (sem peso próprio, na do texto). */
+export function inWord<T>(ctx: Ctx2D, style: TextStyle, words: WordStyle[] | undefined, i: number, draw: () => T): T {
+  const weight = words?.find((w) => w.i === i)?.weight;
+  if (!weight) return draw();
+  setTextFont(ctx, { ...style, fontWeight: weight });
+  const r = draw();
+  setTextFont(ctx, style);
+  return r;
+}
+
+function wrap(ctx: Ctx2D, text: string, maxWidth: number, measure: (text: string, first: number) => number = (s) => ctx.measureText(s).width): string[] {
   const out: string[] = [];
+  let first = 0;
   for (const para of text.split('\n')) {
     const words = para.split(/\s+/).filter(Boolean);
     if (!words.length) {
@@ -1714,12 +1763,14 @@ function wrap(ctx: Ctx2D, text: string, maxWidth: number): string[] {
     let line = words[0];
     for (let i = 1; i < words.length; i++) {
       const test = `${line} ${words[i]}`;
-      if (ctx.measureText(test).width > maxWidth) {
+      if (measure(test, first) > maxWidth) {
         out.push(line);
+        first += line.split(' ').length;
         line = words[i];
       } else line = test;
     }
     out.push(line);
+    first += line.split(' ').length;
   }
   return out;
 }
@@ -1756,14 +1807,17 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
   // A legenda do vídeo em pé (Shorts, Reels, TikTok) quebra a linha antes dos botões da direita, com a caixa de fundo.
   const maxW =
     c.kind !== 'caption' ? W * 0.9 : H / W >= 1.6 ? 2 * CAPTION_TALL_HALF * W - (c.style.background ? 0.9 * c.style.fontSize : 0) : W * 0.8;
+  const own = c.kind === 'title' ? c.words : undefined;
   // Linha só (letreiro): quebra apenas onde o texto tem Enter.
-  const lines = c.style.wrap === false && c.kind === 'title' ? shownText(c, t).split('\n') : wrap(ctx, shownText(c, t), maxW);
+  const lines = c.style.wrap === false && c.kind === 'title' ? shownText(c, t).split('\n') : wrap(ctx, shownText(c, t), maxW, (s, first) => measureWords(ctx, c.style, own, s, first));
   const lineHeight = c.style.fontSize * (c.style.lineHeight ?? 1.2);
-  const textWidth = Math.max(1, ...lines.map((l) => ctx.measureText(l).width));
+  let seen = 0;
+  const textWidth = Math.max(1, ...lines.map((l) => measureWords(ctx, c.style, own, l, (seen += textWords(l).length) - textWords(l).length)));
   const textHeight = lineHeight * lines.length;
   const opacity = evalClipProp(c, 'opacity', t);
   const extra: Partial<TextLayout> = {};
   if (moves(c)) extra.glide = true;
+  if (own) extra.words = own;
   if (c.textFx) {
     const chars = Array.from(lines.join('')).filter((ch) => !/\s/.test(ch)).length;
     const fx = textFxFrame(c, t - c.start, chars, c.style.fontSize);
@@ -1812,16 +1866,17 @@ function roundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: nu
 }
 
 /** Onde cada palavra de cada linha fica (x da esquerda e largura), para colorir uma a uma. */
-function wordBoxes(ctx: Ctx2D, L: TextLayout, align: TextStyle['align']): { line: number; x: number; w: number; text: string; index: number }[] {
+function wordBoxes(ctx: Ctx2D, L: TextLayout, style: TextStyle): { line: number; x: number; w: number; text: string; index: number }[] {
   const out: { line: number; x: number; w: number; text: string; index: number }[] = [];
+  const { align } = style;
   const block = L.textWidth ?? L.width;
   const space = ctx.measureText(' ').width;
   let index = 0;
   L.lines.forEach((line, i) => {
-    const lw = ctx.measureText(line).width;
+    const lw = measureWords(ctx, style, L.words, line, index);
     let x = align === 'left' ? -block / 2 : align === 'right' ? block / 2 - lw : -lw / 2;
     for (const word of line.split(' ').filter(Boolean)) {
-      const w = ctx.measureText(word).width;
+      const w = inWord(ctx, style, L.words, index, () => ctx.measureText(word).width);
       out.push({ line: i, x, w, text: word, index: index++ });
       x += w + space;
     }
@@ -1899,10 +1954,11 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
     ctx.restore();
     return;
   }
-  const perWord = L.active !== undefined || !!L.emphasis?.length;
+  const perWord = L.active !== undefined || !!L.emphasis?.length || !!L.words;
+  const own = new Map((L.words ?? []).map((w) => [w.i, w]));
   if (perWord) {
     // Karaokê e palavra destacada: cada palavra no lugar dela, com a cor (ou a caixa) da vez.
-    const words = wordBoxes(ctx, L, s.align);
+    const words = wordBoxes(ctx, L, s);
     const accent = s.accent || '#ffd400';
     if (L.active !== undefined && L.active >= 0) {
       const b = words.find((w) => w.index === L.active);
@@ -1924,15 +1980,18 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
       for (const o of outlines) {
         ctx.strokeStyle = o.color;
         ctx.lineWidth = o.width;
-        for (const w of words) ctx.strokeText(w.text, w.x, lineY(w.line));
+        for (const w of words) inWord(ctx, s, L.words, w.index, () => ctx.strokeText(w.text, w.x, lineY(w.line)));
         // A sombra vai só no de fora.
         noShadow();
       }
     } else if (s.shadow) shadow();
     lit(() => {
       for (const w of words) {
-        ctx.fillStyle = em.has(w.index) && w.index !== L.active ? accent : s.color;
-        ctx.fillText(w.text, w.x, lineY(w.line));
+        const color = own.get(w.index)?.color ?? (em.has(w.index) && w.index !== L.active ? accent : s.color);
+        inWord(ctx, s, L.words, w.index, () => {
+          ctx.fillStyle = color;
+          ctx.fillText(w.text, w.x, lineY(w.line));
+        });
       }
     });
     ctx.restore();

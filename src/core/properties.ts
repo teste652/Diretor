@@ -390,6 +390,9 @@ export function ease(kind: Easing, u: number, curve?: Curve): number {
       return 1 - Math.pow(1 - x, 3);
     case 'easeInOut':
       return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+    case 'softLand':
+      // Ganha velocidade logo (o máximo em 1/3 do caminho) e chega sem tranco nenhum: boa para a câmera com só 2 pontos.
+      return x * x * (6 - 8 * x + 3 * x * x);
     case 'hold':
       return 0;
     case 'spring':
@@ -421,6 +424,7 @@ export const CURVE_POINTS: Partial<Record<Easing, Curve>> = {
   easeOut: [0.33, 1, 0.68, 1],
   easeInOut: [0.65, 0, 0.35, 1],
   strongInOut: [0.87, 0, 0.13, 1],
+  softLand: [0.28, 0, 0.4, 1],
   backOut: [0.34, 1.56, 0.64, 1],
   backIn: [0.36, 0, 0.66, -0.56],
   backInOut: [0.68, -0.6, 0.32, 1.6],

@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { groupMembers } from '../core/attach';
 import type { AlignSide, ArrangeSpec } from '../core/arrange';
+import { beatsOnTimeline } from '../core/beats';
 import { frontLevel } from '../core/stack';
 import { type Clip, findClip, isLayer3DKind } from '../core/model';
 import { type Op, presetsFor } from '../core/operations';
@@ -107,6 +108,18 @@ export function MultiPanel() {
           </button>
         </div>
       </div>
+      {beatsOnTimeline(session.view).length > 0 && (
+        <div className="field">
+          <label title="Cada camada começa numa batida da música, na ordem em que você escolheu, a partir da batida mais perto da primeira.">Na batida</label>
+          <div className="row wrap">
+            {[1, 2, 4].map((n) => (
+              <button key={n} className="btn small" title={n === 1 ? 'Uma camada em cada batida' : `Uma camada a cada ${n} batidas`} onClick={() => arrange({ beats: n }, 'Na batida da música')} data-testid={`multi-beat-${n}`}>
+                {n === 1 ? 'Todas' : `${n} em ${n}`}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="field">
         <label title="Quem acaba antes estica até o fim da última">Fim</label>
         <button className="btn small" onClick={() => arrange({ sameEnd: true }, 'Acabar juntas')} data-testid="multi-end">

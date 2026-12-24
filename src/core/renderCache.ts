@@ -423,10 +423,11 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       if (c.speed && c.speed !== 1) Object.assign(col, { sp: c.speed });
       // O efeito de som muda o som do trecho.
       if (c.soundFx) Object.assign(col, { sfx: c.soundFx });
+      if (c.tone) Object.assign(col, { eq: c.tone });
       return { ...base, in: r6(c.in), m: m ? [m.path, r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };
     }
     // O contador (o número está nas props) e a âncora mudam o desenho do título.
-    const extra = c.kind === 'title' ? { ...(c.solid ? { solid: c.solid } : {}), ...(c.counter ? { ct: c.counter } : {}), ...(c.anchor ? { an: c.anchor } : {}) } : {};
+    const extra = c.kind === 'title' ? { ...(c.solid ? { solid: c.solid } : {}), ...(c.counter ? { ct: c.counter } : {}), ...(c.anchor ? { an: c.anchor } : {}), ...(c.words ? { wd: c.words } : {}) } : {};
     // As palavras em destaque (cor e fundo delas).
     if ('emphasis' in c && c.emphasis?.length) Object.assign(extra, { em: c.emphasis });
     return { ...base, text: c.text, style: c.style, ...extra };

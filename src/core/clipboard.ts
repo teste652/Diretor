@@ -86,9 +86,11 @@ export function withEffects(target: Clip, source: Clip): Clip {
   // Efeito de som (eco, robô...): passa entre pedaços com som (vídeo e música).
   // O trecho de dentro do clipe não passa (os clipes têm tempos diferentes): o efeito colado pega o clipe inteiro.
   if (isMediaClip(target) && isMediaClip(source)) {
-    const o = out as typeof out & { soundFx?: unknown };
+    const o = out as typeof out & { soundFx?: unknown; tone?: unknown };
     if (source.soundFx) o.soundFx = { preset: source.soundFx.preset, amount: source.soundFx.amount };
     else delete o.soundFx;
+    if (source.tone) o.tone = { ...source.tone };
+    else delete o.tone;
   }
   // Efeito de vídeo dentro do clipe: passa entre vídeo, imagem e forma.
   if (canHaveVideoFx(target) && canHaveVideoFx(source)) {
