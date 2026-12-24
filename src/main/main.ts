@@ -5,9 +5,9 @@ import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileS
 import { constants as osConstants, setPriority } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
-import { audioOnlyArgs, audioSources, buildFfmpegArgs, exportAudioFrames, type LoudnessMeasure, loudnessScanArgs, parseFfmpegProbe, parseLoudness, safeTarget } from '../core/export';
+import { audioOnlyArgs, audioSources, buildFfmpegArgs, exportAudioFrames, fitLimiter, limiterScanArgs, type LoudnessMeasure, loudnessScanArgs, parseFfmpegProbe, parseLoudness, safeTarget } from '../core/export';
 import { type SpeechMap, compileAudioPlan, duckPaths } from '../core/audio/plan';
-import { mixToFfmpeg, type MixRun } from './audioMix';
+import { mixFileArgs, mixToFfmpeg, type MixRun } from './audioMix';
 import { candidateName } from '../core/exportSettings';
 import { isRenderKey, renderFileName } from '../core/renderCache';
 import type { Project } from '../core/model';
@@ -229,9 +229,9 @@ async function audioFilesFor(project: Project, signal?: AbortSignal): Promise<{ 
   }
 }
 
-/** Grava o som mixado de [frame0, frame0 + frames) num FLAC (24 bits). */
-async function mixToFlac(project: Project, files: Map<string, string>, speech: SpeechMap, frame0: number, frames: number, out: string): Promise<{ ok: true } | { error: string } | { cancelled: true }> {
-  const run = mixToFfmpeg(ffmpegPath(), compileAudioPlan(project, speech), files, frame0, frames, ['-c:a', 'flac', '-sample_fmt', 's32', '-y', '-f', 'flac', out]);
+/** Grava o som mixado de [frame0, frame0 + frames) num WAV temporário. */
+async function mixToFile(project: Project, files: Map<string, string>, speech: SpeechMap, frame0: number, frames: number, out: string, raw: boolean): Promise<{ ok: true } | { error: string } | { cancelled: true }> {
+  const run = mixToFfmpeg(ffmpegPath(), compileAudioPlan(project, speech), files, frame0, frames, mixFileArgs(out), raw);
   mixes.add(run);
   const r = await run.done;
   mixes.delete(run);
@@ -643,7 +643,7 @@ type ExportJob = {
   noReplace?: boolean;
   /** Trecho do cache de render da prévia (fechar o Diretor não pergunta por ele). */
   cache?: boolean;
-  /** O som mixado (FLAC temporário ao lado). */
+  /** O som mixado (WAV temporário ao lado). */
   audioPath?: string;
   /** Só o áudio: o próprio mixer escreve o som no ffmpeg e fecha a entrada quando acaba. */
   audioOnly?: boolean;
@@ -776,7 +776,7 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache }: {
     removeQuietly(audioPath);
     return { error };
   };
-  // O som: o motor de áudio mistura tudo (o mesmo que a prévia toca) num FLAC ao lado.
+  // O som: o motor de áudio mistura tudo (o mesmo que a prévia toca) num WAV ao lado.
   const fpsOut = encode?.fps ?? project.settings.fps;
   const span = exportAudioFrames(project, fpsOut, cache?.range);
   // Só o áudio: o mixer manda o som direto ao ffmpeg, que grava o MP3 ou o WAV (sem quadros).
@@ -788,7 +788,7 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache }: {
     const loud = encode?.loudness ?? null;
     let mix: MixRun;
     try {
-      mix = mixToFfmpeg(ffmpegPath(), compileAudioPlan(project, af.speech), af.files, span.frame0, span.frames, audioOnlyArgs(tmpPath, audioFormat, encode?.audioBitrate ?? 320_000, loud));
+      mix = mixToFfmpeg(ffmpegPath(), compileAudioPlan(project, af.speech), af.files, span.frame0, span.frames, audioOnlyArgs(tmpPath, audioFormat, encode?.audioBitrate ?? 320_000, loud), !!loud);
     } catch (e) {
       return fail(`Não consegui iniciar o ffmpeg: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -808,7 +808,7 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache }: {
     const af = await audioFilesFor(project);
     if ('cancelled' in af) return fail('Cancelado.');
     if ('error' in af) return fail(af.error);
-    const m = await mixToFlac(project, af.files, af.speech, span.frame0, span.frames, audioPath);
+    const m = await mixToFile(project, af.files, af.speech, span.frame0, span.frames, audioPath, !!encode?.loudness);
     if ('cancelled' in m) return fail('Cancelado.');
     if ('error' in m) return fail(m.error);
     withAudio = true;
@@ -1056,10 +1056,10 @@ ipcMain.handle('export:freePath', (_e, dir: string, name: string, taken: string[
 
 /**
  * Primeira passada do volume (−14 LUFS das redes ou −16 do Confortável): mede o som que a
- * exportação vai ter. Cancelável pelo mesmo número do pedido. { measure: null } = sem som para ajustar.
+ * exportação vai ter. `limiter` (Alto): acha também o ganho que chega ao alvo com os picos segurados. Cancelável pelo mesmo número do pedido. { measure: null } = sem som para ajustar.
  */
 const scans = new Map<number, { cancel: () => void }>();
-ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fps: number, target?: number) => {
+ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fps: number, target?: number, limiter?: boolean) => {
   const goal = safeTarget(target);
   if (!audioSources(project).length) return { measure: null };
   let cancelled = false;
@@ -1070,14 +1070,24 @@ ipcMain.handle('export:loudness', async (_e, reqId: number, project: Project, fp
     if (cancelled || 'cancelled' in af) return { cancelled: true };
     if ('error' in af) return { error: af.error };
     const span = exportAudioFrames(project, fps);
-    const run = mixToFfmpeg(ffmpegPath(), compileAudioPlan(project, af.speech), af.files, span.frame0, span.frames, loudnessScanArgs(goal));
-    mixes.add(run);
-    scans.set(reqId, { cancel: () => ((cancelled = true), run.cancel()) });
-    const r = await run.done;
-    mixes.delete(run);
-    if (cancelled || r.code === -2) return { cancelled: true };
-    if (r.code !== 0) return { error: `Não consegui medir o volume: ${r.stderr.trim().split('\n').slice(-3).join(' ')}` };
-    return { measure: parseLoudness(r.stderr, goal) };
+    const plan = compileAudioPlan(project, af.speech);
+    let failed = '';
+    const scan = async (args: string[]) => {
+      if (cancelled) return null;
+      const run = mixToFfmpeg(ffmpegPath(), plan, af.files, span.frame0, span.frames, args, target !== undefined);
+      mixes.add(run);
+      scans.set(reqId, { cancel: () => ((cancelled = true), run.cancel()) });
+      const r = await run.done;
+      mixes.delete(run);
+      if (r.code === -2) cancelled = true;
+      else if (r.code !== 0) failed = `Não consegui medir o volume: ${r.stderr.trim().split('\n').slice(-3).join(' ')}`;
+      return r.code === 0 ? parseLoudness(r.stderr, goal) : null;
+    };
+    let measure = await scan(loudnessScanArgs(goal));
+    if (measure && limiter) measure = await fitLimiter(measure, goal, (gain) => scan(limiterScanArgs(gain)));
+    if (cancelled) return { cancelled: true };
+    if (failed) return { error: failed };
+    return { measure };
   } finally {
     scans.delete(reqId);
   }

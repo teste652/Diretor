@@ -1,12 +1,12 @@
 // Exportação nos testes como no app: o som de cada vídeo decodificado para o PCM
-// do cache, mixado pelo motor de áudio num FLAC e juntado aos quadros pelo ffmpeg.
+// do cache, mixado pelo motor de áudio num arquivo e juntado aos quadros pelo ffmpeg.
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import { compileAudioPlan } from '../src/core/audio/plan';
 import { audioSources, buildFfmpegArgs, type EncodeOptions, exportAudioFrames, frameCount } from '../src/core/export';
 import type { Project } from '../src/core/model';
 import { pcmDecodeArgs } from '../src/core/waveform';
-import { mixToFfmpeg } from '../src/main/audioMix';
+import { mixFileArgs, mixToFfmpeg } from '../src/main/audioMix';
 import { processFx } from '../src/main/audioFx';
 import { fxKey } from '../src/core/audio/voice';
 
@@ -48,12 +48,12 @@ export async function sourceFiles(p: Project): Promise<Map<string, string>> {
   return files;
 }
 
-/** Mixa o som do projeto num FLAC (como a exportação). null: sem som. */
-export async function mixFlac(p: Project, out: string, fps = p.settings.fps, range?: { start: number; end: number }): Promise<string | null> {
+/** Mixa o som do projeto num arquivo (como a exportação). null: sem som. */
+export async function mixFile(p: Project, out: string, fps = p.settings.fps, range?: { start: number; end: number }, raw = false): Promise<string | null> {
   if (!audioSources(p).length) return null;
   const files = await sourceFiles(p);
   const span = exportAudioFrames(p, fps, range);
-  const r = await mixToFfmpeg(FFMPEG, compileAudioPlan(p), files, span.frame0, span.frames, ['-c:a', 'flac', '-sample_fmt', 's32', '-y', '-f', 'flac', out]).done;
+  const r = await mixToFfmpeg(FFMPEG, compileAudioPlan(p), files, span.frame0, span.frames, mixFileArgs(out), raw).done;
   if (r.code !== 0) throw new Error(r.stderr);
   return out;
 }
@@ -62,13 +62,13 @@ export async function mixFlac(p: Project, out: string, fps = p.settings.fps, ran
 export async function scanLoudness(p: Project, outArgs: string[]): Promise<string> {
   const files = await sourceFiles(p);
   const span = exportAudioFrames(p, p.settings.fps);
-  const r = await mixToFfmpeg(FFMPEG, compileAudioPlan(p), files, span.frame0, span.frames, outArgs).done;
+  const r = await mixToFfmpeg(FFMPEG, compileAudioPlan(p), files, span.frame0, span.frames, outArgs, true).done;
   return r.stderr;
 }
 
 /** Exporta com quadros iguais; devolve o stderr do ffmpeg e o código. */
 export async function exportWithAudio(p: Project, out: string, frame: Buffer, enc: EncodeOptions = {}): Promise<{ code: unknown; err: string }> {
-  const audioFile = (await mixFlac(p, `${out}.som`, enc.fps ?? p.settings.fps, enc.range)) ?? undefined;
+  const audioFile = (await mixFile(p, `${out}.som`, enc.fps ?? p.settings.fps, enc.range, !!enc.loudness)) ?? undefined;
   const { args, script } = buildFfmpegArgs(p, out, `${out}.filtro`, { ...enc, ...(audioFile ? { audioFile } : {}) });
   writeFileSync(`${out}.filtro`, script);
   const proc = spawn(FFMPEG, args);

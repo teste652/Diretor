@@ -3,7 +3,7 @@
 // que a interface de cada rede cobre.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { saveFrameAndTell } from './frameImage';
-import { AUDIO_FORMATS, type AudioFormat, COMFORT_LUFS, COMFORT_MAX_BOOST_DB, exportDuration, frameCount, LOUDNESS_TARGET, VOLUME_MODES, type VolumeMode } from '../core/export';
+import { AUDIO_FORMATS, type AudioFormat, COMFORT_LUFS, COMFORT_MAX_BOOST_DB, exportDuration, frameCount, LOUD_LUFS, LOUDNESS_TARGET, VOLUME_MODES, type VolumeMode } from '../core/export';
 import {
   aspectMismatch,
   AUDIO_BITRATE,
@@ -83,6 +83,10 @@ export const VOLUME_CHOICES: Record<VolumeMode, { label: string; note: string }>
   redes: {
     label: 'Redes',
     note: `−${Math.abs(LOUDNESS_TARGET.I)} LUFS, o volume dos vídeos do TikTok, Reels e YouTube. Som baixo sobe, e um chiado de fundo sobe junto.`,
+  },
+  alto: {
+    label: 'Alto',
+    note: `−${Math.abs(LOUD_LUFS)} LUFS, alto como uma música lançada: o melhor para ouvir no celular. Os picos são segurados para não distorcer.`,
   },
 };
 

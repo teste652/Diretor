@@ -4,6 +4,8 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Volume Alto** (Exportar e tela Áudio), agora o padrão: −9 LUFS, o nível das músicas lançadas, 5 dB acima do Redes e 7 dB acima do Confortável. Um limitador segura os picos para não distorcer. Quem usava Confortável ou Redes passa para o Alto uma vez; dá para voltar.
+- **Volumes altos no editor não estouram mais o som do vídeo exportado:** quando a soma dos sons passava do máximo, os picos eram achatados antes de o volume ser acertado.
 - **Tirar franja** (recorte da pessoa): some o véu meio transparente em volta do cabelo solto, e a letra de trás chega até o cabelo. Antes ela sumia alguns pixels antes.
 - **Conferir quadro a quadro** e **Ajustar contorno sozinho** acertam no cabelo solto: o fio que é meio cabelo, meio fundo não conta mais como erro, e o ajuste não escolhe mais uma borda que come o cabelo.
 - **Exportação no quadro certo:** depois de uns 100 segundos de um vídeo, 1 em cada 3 quadros podia sair repetido. Vídeos que não começam exatamente no zero também saíam 1 quadro fora da prévia, no vídeo, no recorte e no que foi apagado. Os pedaços já preparados são refeitos.

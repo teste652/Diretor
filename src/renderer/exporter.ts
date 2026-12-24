@@ -30,7 +30,7 @@ export interface ExportOutput {
   videoBitrate: number;
   audioBitrate: number;
   quickSync: boolean;
-  /** Volume: como está, Confortável (−16 LUFS, sobe no máximo 10 dB) ou o das redes (−14 LUFS). */
+  /** Volume: como está, Confortável (−16 LUFS, sobe no máximo 10 dB), o das redes (−14 LUFS) ou Alto (−9 LUFS, com limitador). */
   volume: VolumeMode;
   /** Vídeo e áudio (padrão), só o vídeo (MP4 sem som) ou só o áudio (MP3 ou WAV). */
   content?: ExportContent;
@@ -143,7 +143,7 @@ export async function exportProject(
       if (badErases.length) return { ok: false, error: badErases.join('\n') };
     }
     const fps = out?.fps ?? project.settings.fps;
-    // Volume (Confortável ou das redes): mede o som antes (primeira passada) e a exportação aplica um ganho só.
+    // Volume: mede o som antes (primeira passada) e a exportação aplica um ganho só (no Alto, com limitador).
     // Só o vídeo sai sem som: nada a medir.
     const mode: VolumeMode = out && out.content !== 'video' ? out.volume : 'original';
     const target = volumeTarget(mode);
@@ -152,7 +152,7 @@ export async function exportProject(
     if (target !== null) {
       progress?.({ frame: 0, total: 1, phase: 'measuring' });
       me.scanId = ++scanSeq;
-      const r = await api.exportLoudness(me.scanId, project, fps, target);
+      const r = await api.exportLoudness(me.scanId, project, fps, target, mode === 'alto');
       me.scanId = null;
       if (signal.cancelled || 'cancelled' in r) return cancelled;
       if ('error' in r) loudWarning = `${r.error} ${audioOnly ? 'O áudio' : 'O vídeo'} saiu com o volume original.`;
