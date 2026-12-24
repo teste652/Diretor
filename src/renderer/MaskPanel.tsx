@@ -44,7 +44,7 @@ import { AnimationGallery } from './AnimationGallery';
 import { PropRow } from './Inspector';
 import { maskDraw, maskEdit, playback, session, useMaskDraw, useMaskEdit, useMaskIndex } from './store';
 import { run } from './ui';
-import { TrackingBox } from './TrackingPanel';
+import { ShapeFollowBox, TrackingBox } from './TrackingPanel';
 
 /** Desenha a máscara pronta num quadrinho: a camada (um degradê) recortada pela forma, e o resto escuro. */
 function drawTemplate(cv: HTMLCanvasElement, tpl: MaskTemplate, aspect: number): void {
@@ -425,6 +425,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
               )}
               {it.shape === 'path' && !threeD && (
                 <>
+                  {c.kind === 'video' && !c.freeze && <ShapeFollowBox clip={c} index={sel} time={t} />}
                   <EdgeBrushBox clip={c} index={sel} time={t} />
                   <EdgeFollowBox clip={c} index={sel} time={t} />
                 </>
@@ -432,7 +433,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
               {it.person && <PersonUsers clip={c} />}
             </>
           )}
-          {sel === 0 && c.kind === 'video' && !c.freeze && !threeD && <TrackingBox clip={c as Layer3DClip & { kind: 'video' }} time={t} />}
+          {sel === 0 && it?.shape !== 'path' && c.kind === 'video' && !c.freeze && !threeD && <TrackingBox clip={c as Layer3DClip & { kind: 'video' }} time={t} />}
           {sel === 0 && (
             <>
               <h4 style={{ margin: '12px 0 6px', fontSize: 12, color: 'var(--muted)' }}>ANIMAR A MÁSCARA</h4>

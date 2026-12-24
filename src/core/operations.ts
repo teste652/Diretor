@@ -188,6 +188,9 @@ import {
 import { type PaintOp, type PaintStroke, normalizePaint, planPaint } from './cutoutPaint';
 import { type CutoutTune, mergeTune, normalizeTune, tuneError } from './cutoutTune';
 import { edgeTrackStore, followEdgeOps } from './edgeFollow';
+import { solveStore } from './glue';
+import { followShapeOps } from './maskFollow';
+import { toTimeline } from './speed';
 import { edgePlaceAt } from './render';
 import {
   type EdgeEdit,
@@ -729,6 +732,8 @@ export type Op =
    * saem e entram os quadros que bastam (erro de até `tolerance` px, padrão 0,35).
    */
   | { op: 'followEdge'; edgeTrackId: string; tolerance?: number }
+  /** A máscara por pontos `index` anda, cresce e gira com o objeto (solveId do track_point); `time`: o quadro em que ela está certa. */
+  | { op: 'followShape'; clipId: string; index?: number; solveId: string; time?: number; tolerance?: number }
   /**
    * Macro do recorte por outra camada (track matte): `source` vira o molde do clipe (e some da imagem). `mode` alpha
    * (onde a outra tem imagem) ou luma (onde ela é clara); `invert` mostra o contrário; `remove` tira.
@@ -1008,6 +1013,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   removeEdgeEdit: ['clipId', 'index', 'id', 'all'],
   densifyMask: ['clipId', 'index', 'spacing', 'from', 'to'],
   followEdge: ['edgeTrackId', 'tolerance'],
+  followShape: ['clipId', 'index', 'solveId', 'time', 'tolerance'],
   setMatte: ['clipId', 'source', 'mode', 'invert', 'remove'],
   followTrack: ['trackId', 'clipId', 'target', 'size', 'tolerance'],
   glue3d: ['clipId', 'solveId', 'marks', 'turn', 'size', 'inside', 'x', 'y', 'scale', 'box', 'remove'],
@@ -2232,6 +2238,16 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       break;
     }
+    case 'followShape': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (o.time !== undefined && !isNum(o.time)) push('invalid_param', 'time deve ser um número (segundos da linha do tempo).');
+      if (o.tolerance !== undefined && (!isNum(o.tolerance) || o.tolerance < 0.05 || o.tolerance > FOLLOW_TOLERANCE_MAX)) push('out_of_range', `tolerance vai de 0.05 a ${FOLLOW_TOLERANCE_MAX} px.`);
+      if (e.length) break;
+      const plan = shapeFollow(p, o);
+      if ('error' in plan) push('invalid_param', plan.error);
+      break;
+    }
     case 'followEdge': {
       const tr = isStr(o.edgeTrackId) ? edgeTrackStore.get(o.edgeTrackId) : undefined;
       if (!tr) {
@@ -3044,6 +3060,17 @@ function retimeEdges(c: Clip, newDur: number, map: (t: number) => number | null)
   l.mask = fromMaskItems(items.map((it) => (it.edits?.length ? { ...it, edits: retimeEdgeEdits(it.edits, newDur, map) } : it)))!;
 }
 
+/** Os pontos de animação do followShape. */
+function shapeFollow(p: Project, o: Extract<Op, { op: 'followShape' }>): Op[] | { error: string } {
+  const c = findClip(p, o.clipId);
+  if (c?.kind !== 'video') return { error: 'followShape vale para a máscara por pontos de um vídeo.' };
+  if (c.threeD) return { error: 'Com o 3D ligado, a máscara não segue o objeto (desligue o 3D do vídeo).' };
+  const s = solveStore.get(o.solveId);
+  if (!s) return { error: `O caminho "${o.solveId}" não existe mais: use track_point de novo.` };
+  if (s.mediaId !== c.mediaId || s.kind !== 'surface') return { error: 'Use o solveId do track_point feito neste vídeo.' };
+  return followShapeOps(p, c, o.index ?? 0, s, o.time ?? toTimeline(c, s.t0), planePx(p, c), o.tolerance);
+}
+
 /** Até onde (px do vídeo final) o ponto x/y de um setEdgeEdit pode ficar da borda da máscara. */
 const EDGE_XY_NEAR = 40;
 
@@ -3229,6 +3256,11 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'setMask') return setMaskOps(p, o);
   if (o.op === 'setMaskShape') return setMaskShapeOps(p, o);
   if (o.op === 'setEdgeEdit' || o.op === 'removeEdgeEdit') return edgeEditOps(p, o);
+  if (o.op === 'followShape') {
+    const ops = shapeFollow(p, o);
+    if ('error' in ops) throw new Error(ops.error);
+    return applyOps(p, ops).applied;
+  }
   if (o.op === 'followEdge') {
     const tr = edgeTrackStore.get(o.edgeTrackId)!;
     const c = findClip(p, tr.clipId)!;
@@ -4589,6 +4621,8 @@ export function describeOp(o: Op): string {
       return o.all ? 'Tirar os ajustes da borda' : 'Tirar ajuste da borda';
     case 'densifyMask':
       return 'Mais pontos na borda da máscara';
+    case 'followShape':
+      return 'Máscara seguindo o objeto';
     case 'followEdge':
       return 'Máscara seguindo a borda';
     case 'setMatte':
