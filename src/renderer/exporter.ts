@@ -403,6 +403,7 @@ async function renderAndEncode(
                 ? probe.sample(
                     () => waitGpu(on.ctx),
                     (mark) => watchNatives(() => draw(on, mark)),
+                    t,
                   )
                 : draw(on),
             ),
@@ -456,7 +457,7 @@ async function renderAndEncode(
     if (signal.cancelled) return await stop('Cancelado.');
     const res = await api.exportFinish(jobId);
     void api.exportLog?.(
-      timer.report({ kind: cache ? 'trecho' : 'video', ok: res.ok, encoder, size: `${outW}x${outH}`, fps, frames: total, seconds, videos: videos.stats, quadro: surface.gpu ? 'placa' : 'processador', placa: gpuRenderer().slice(0, 80), amostra: probe.report(), ...(surfaceNote ? { quadroNota: surfaceNote } : {}) }),
+      timer.report({ kind: cache ? 'trecho' : 'video', ok: res.ok, encoder, size: `${outW}x${outH}`, fps, frames: total, seconds, videos: videos.report(), quadro: surface.gpu ? 'placa' : 'processador', placa: gpuRenderer().slice(0, 80), amostra: probe.report(), ...(surfaceNote ? { quadroNota: surfaceNote } : {}) }),
     );
     if (res.ok) return { ok: true, outPath: res.outPath ?? outPath, warning: res.warning, encoder, frames: total, seconds };
     // Cancelar enquanto o ffmpeg finaliza é cancelamento, não "Falha na exportação".

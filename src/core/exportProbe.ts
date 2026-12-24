@@ -56,14 +56,26 @@ export class ExportProbe {
   private last = 0;
   private readMs = 0;
   private reads = 0;
+  /** Por segundo do vídeo: os quadros de amostra dele e o tempo de cada tipo neles. */
+  private seconds = new Map<number, { frames: number; kinds: Map<string, number> }>();
 
   constructor(private readonly now: () => number = () => performance.now()) {}
 
-  /** Começa um quadro de amostra. Devolve o gancho `probe` do desenho; `flush` espera o que foi pedido ficar pronto. */
-  frame(flush: () => void): (kind: string, draws?: number) => void {
+  /**
+   * Começa um quadro de amostra. Devolve o gancho `probe` do desenho; `flush` espera o que foi pedido ficar pronto.
+   * `t`: o instante do quadro no vídeo, para o registro dizer também o que pesa em cada segundo.
+   */
+  frame(flush: () => void, t?: number): (kind: string, draws?: number) => void {
     this.frames++;
     this.last = this.now();
     let waits = 0;
+    let sec: { frames: number; kinds: Map<string, number> } | undefined;
+    if (t !== undefined) {
+      const s = Math.floor(t + 1e-9);
+      sec = this.seconds.get(s);
+      if (!sec) this.seconds.set(s, (sec = { frames: 0, kinds: new Map() }));
+      sec.frames++;
+    }
     return (kind, draws = 1) => {
       // Projeto com centenas de camadas soltas: depois de tantas esperas no quadro, o resto fica sem esperar a placa
       // (o tempo delas cai em quem vier depois), para a amostra não pesar na exportação.
@@ -73,6 +85,7 @@ export class ExportProbe {
       let k = this.kinds.get(kind);
       if (!k) this.kinds.set(kind, (k = { ms: 0, wait: 0, items: 0, draws: 0 }));
       k.ms += n - this.last;
+      sec?.kinds.set(kind, (sec.kinds.get(kind) ?? 0) + n - this.last);
       k.wait += n - asked;
       k.items++;
       k.draws += draws;
@@ -84,8 +97,8 @@ export class ExportProbe {
    * Um quadro de amostra inteiro: `run` desenha com o gancho `probe`, e as partes marcadas com `span` no caminho
    * (pintar máscara, recorte da pessoa, leituras de pixels) são medidas enquanto ele roda.
    */
-  sample<T>(flush: () => void, run: (probe: (kind: string, draws?: number) => void) => T): T {
-    const mark = this.frame(flush);
+  sample<T>(flush: () => void, run: (probe: (kind: string, draws?: number) => void) => T, t?: number): T {
+    const mark = this.frame(flush, t);
     const before = active;
     active = { parts: this.parts, seen: new Set(), now: this.now };
     try {
@@ -105,13 +118,15 @@ export class ExportProbe {
    * Para o registro, por quadro de amostra. `porTipo`: do mais pesado para o mais leve, o tempo (ms), quanto dele foi
    * esperando a placa terminar (`placa`), quantas dessas coisas há por quadro e quantos desenhos de camada elas dão.
    * `partes`: o tempo do processador em cada parte medida (`vezes` por quadro; `milPx`: tamanho médio de cada vez).
-   * `leitura`: trazer o quadro pronto da placa. null: nenhum quadro de amostra.
+   * `leitura`: trazer o quadro pronto da placa. `porSegundo`: em cada segundo do vídeo, os tipos que mais pesam (ms por
+   * quadro de amostra daquele segundo; só os de 2 ms para cima, no máximo 5). null: nenhum quadro de amostra.
    */
   report(): {
     quadros: number;
     porTipo: { tipo: string; ms: number; placa: number; porQuadro: number; desenhos: number }[];
     partes: { nome: string; ms: number; vezes: number; milPx?: number }[];
     leitura?: number;
+    porSegundo?: { s: number; tipos: Record<string, number> }[];
   } | null {
     if (!this.frames) return null;
     const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -123,6 +138,18 @@ export class ExportProbe {
       .map(([nome, x]) => ({ nome, ms: r1(x.ms / this.frames), vezes: r1(x.n / this.frames), ...(x.px ? { milPx: Math.round(x.px / x.n / 1000) } : {}) }))
       .sort((a, b) => b.ms - a.ms)
       .slice(0, 24);
-    return { quadros: this.frames, porTipo, partes, ...(this.reads ? { leitura: r1(this.readMs / this.reads) } : {}) };
+    const porSegundo = [...this.seconds.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([s, x]) => ({
+        s,
+        tipos: Object.fromEntries(
+          [...x.kinds.entries()]
+            .map(([tipo, ms]) => [tipo, Math.round(ms / x.frames)] as const)
+            .filter(([, ms]) => ms >= 2)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 5),
+        ),
+      }));
+    return { quadros: this.frames, porTipo, partes, ...(this.reads ? { leitura: r1(this.readMs / this.reads) } : {}), ...(porSegundo.length ? { porSegundo } : {}) };
   }
 }

@@ -1462,16 +1462,36 @@ function edgedMatte(matte: CanvasImageSource, w: number, h: number, e: MatteEdge
  */
 export const neonMatte = (m: MatteImage, pass: NeonPass | undefined): MatteImage => (pass === 'light' && m.strength !== undefined ? { ...m, strength: m.strength * 0.88 } : m);
 
-/** Canvas do recorte de cada camada (várias camadas 3D da mesma cena podem ter o seu ao mesmo tempo). */
+/** Canvas do recorte de cada fonte (várias camadas 3D da mesma cena podem ter o seu ao mesmo tempo). */
 const matteCanvases = new Map<string, OffscreenCanvas>();
 
 /**
- * Vários textos atrás da mesma pessoa no mesmo quadro usam o mesmo molde (a pessoa não muda de uma camada para a outra):
- * ele é montado uma vez por quadro, e as outras camadas reaproveitam. `enabled`: para o teste de ponta a ponta comparar
- * a imagem com e sem; `built` e `reused` contam as vezes.
+ * Várias camadas recortadas pela mesma fonte no mesmo quadro (textos atrás da mesma pessoa, ou pelo mesmo vídeo preto e
+ * branco) usam o mesmo molde: ele só depende da fonte, não de quem é recortado. É montado uma vez por quadro, e as
+ * outras camadas reaproveitam. `enabled`: para o teste de ponta a ponta comparar a imagem com e sem; `built` e `reused`
+ * contam as vezes.
  */
 export const matteSharing = { enabled: true, built: 0, reused: 0 };
-/** O que está em cada canvas de molde da pessoa: o quadro, o projeto, o vídeo, o instante e as opções em que foi montado. */
+
+/**
+ * O recorte pela luz na placa de vídeo (src/renderer/lumaPass.ts). `ready`: há placa de verdade para isso; `run`: um
+ * canvas do tamanho pedido com a luz da imagem virada transparência, ou null (a placa falhou).
+ */
+export interface LumaPass {
+  ready: () => boolean;
+  run: (image: CanvasImageSource, w: number, h: number) => CanvasImageSource | null;
+}
+let lumaPass: LumaPass | null = null;
+export function setLumaPass(pass: LumaPass | null): void {
+  lumaPass = pass;
+}
+/**
+ * Para o teste de ponta a ponta: `gpu` desligado compara com a conta do processador; `emulated` deixa usar a placa
+ * simulada pelo processador (sem isso, só a de verdade); `onGpu` e `onCpu` contam as vezes.
+ */
+export const lumaMatte = { gpu: true, emulated: false, onGpu: 0, onCpu: 0 };
+
+/** O que está em cada canvas de molde: o quadro, o projeto, a fonte, o instante e as opções em que foi montado. */
 const matteDrawn = new WeakMap<OffscreenCanvas, { frame: object; p: Project; clip: VisualClip; t: number; k: number; opts: RenderOptions }>();
 
 /** As mesmas opções para montar um molde (fora o molde pronto e a medida da amostra, que não mudam o desenho dele). */
@@ -1502,9 +1522,13 @@ function matteImageOf(p: Project, c: Clip, t: number, opts: RenderOptions, k: nu
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
-  // A pessoa é a mesma para todas as camadas atrás dela: um canvas por vídeo (e não por camada) dentro de um quadro.
-  const frame = person && matteSharing.enabled ? opts.frame : undefined;
-  const slot = frame ? `pessoa|${clip.id}` : c.id;
+  // O molde é o mesmo para todas as camadas recortadas pela mesma fonte: um canvas por fonte (e não por camada) dentro
+  // de um quadro.
+  const frame = matteSharing.enabled ? opts.frame : undefined;
+  const luma = !person && m.mode === 'luma';
+  // Pela luz: na placa quando há; sem ela o canvas fica no processador, onde a conta é feita.
+  const pass = luma && lumaMatte.gpu && lumaPass?.ready() ? lumaPass : null;
+  const slot = `${frame ? (person ? 'pessoa' : luma ? 'luz' : 'forma') : 'camada'}|${frame ? clip.id : c.id}|${pass ? 'placa' : ''}`;
   let cv = matteCanvases.get(slot);
   if (!cv || cv.width !== cw || cv.height !== ch) {
     if (matteCanvases.size > 16) matteCanvases.clear();
@@ -1515,9 +1539,9 @@ function matteImageOf(p: Project, c: Clip, t: number, opts: RenderOptions, k: nu
   const strength = person ? 1 - Math.min(100, Math.max(0, evalClipProp(c, 'matteSee', t))) / 100 : 1;
   const drawnBefore = matteDrawn.get(cv);
   if (frame && drawnBefore && drawnBefore.frame === frame && drawnBefore.p === p && drawnBefore.clip === clip && drawnBefore.t === t && drawnBefore.k === k && sameMatteOptions(drawnBefore.opts, opts)) {
-    // Já montado neste quadro para outra camada atrás da mesma pessoa.
+    // Já montado neste quadro para outra camada recortada pela mesma fonte.
     matteSharing.reused++;
-    return { image: cv, invert: true, strength };
+    return person ? { image: cv, invert: true, strength } : { image: cv, invert: m.invert === true };
   }
   matteDrawn.delete(cv);
   const src = clip.kind === 'video' ? (opts.shownTime?.(clip) ?? sourceTime(clip, t)) : 0;
@@ -1534,7 +1558,7 @@ function matteImageOf(p: Project, c: Clip, t: number, opts: RenderOptions, k: nu
     matteDrawn.set(cv, { frame, p, clip, t, k, opts });
     matteSharing.built++;
   }
-  const mc = cv.getContext('2d', { willReadFrequently: m.mode === 'luma' })!;
+  const mc = cv.getContext('2d', { willReadFrequently: luma && !pass })!;
   mc.setTransform(1, 0, 0, 1, 0, 0);
   mc.globalCompositeOperation = 'source-over';
   mc.globalAlpha = 1;
@@ -1553,17 +1577,28 @@ function matteImageOf(p: Project, c: Clip, t: number, opts: RenderOptions, k: nu
       mc.setTransform(k, 0, 0, k, 0, 0);
       drawLayer(mc, p, drawn, t, o, k, false);
     }
-    if (m.mode === 'luma')
-      span(
-        'molde: luz virada transparência',
-        () => {
-          mc.setTransform(1, 0, 0, 1, 0, 0);
-          const d = mc.getImageData(0, 0, cw, ch);
-          lumaToAlpha(d.data);
-          mc.putImageData(d, 0, 0);
-        },
-        cw * ch,
-      );
+    if (luma) {
+      mc.setTransform(1, 0, 0, 1, 0, 0);
+      const done = pass ? span('molde: luz virada transparência na placa', () => pass.run(cv, cw, ch), cw * ch) : null;
+      if (done) {
+        mc.globalCompositeOperation = 'copy';
+        mc.drawImage(done, 0, 0);
+        mc.globalCompositeOperation = 'source-over';
+        lumaMatte.onGpu++;
+      } else {
+        // (Se a placa falhou no meio do caminho, a conta do processador vale neste canvas mesmo.)
+        span(
+          'molde: luz virada transparência',
+          () => {
+            const d = mc.getImageData(0, 0, cw, ch);
+            lumaToAlpha(d.data);
+            mc.putImageData(d, 0, 0);
+          },
+          cw * ch,
+        );
+        lumaMatte.onCpu++;
+      }
+    }
   }
   if (person) return { image: cv, invert: true, strength };
   return { image: cv, invert: m.invert === true };
