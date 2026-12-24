@@ -2,7 +2,7 @@ import { cssFont, DEFAULT_FONT, fontDef } from '../core/fonts';
 import type { ImageClip, Project, VideoClip } from '../core/model';
 import { applyOps, OpValidationError, USER_ONLY_OPS, type Op } from '../core/operations';
 import { type RenderOptions, renderFrame, type VideoFrame } from '../core/render';
-import type { VisualPreviewInput, VisualReferenceFrame, VisualSheet } from '../shared/visualReference';
+import type { VisualPreviewInput, SheetRegion, VisualReferenceFrame, VisualSheet } from '../shared/visualReference';
 import { colorize } from './colorPass';
 import { fontsReady } from './fonts';
 import { scene3d } from './scene3dPass';
@@ -21,9 +21,10 @@ async function makeSheet(
   times: number[],
   draw: (frame: HTMLCanvasElement, time: number, index: number) => void | Promise<void>,
   labels?: string[],
+  cell: { width: number; height: number; side: number } = { ...project.settings, side: FRAME_SIDE },
 ): Promise<VisualSheet> {
-  const { width, height } = project.settings;
-  const scale = FRAME_SIDE / Math.max(width, height);
+  const { width, height } = cell;
+  const scale = cell.side / Math.max(width, height);
   const frame = document.createElement('canvas');
   frame.width = Math.max(1, Math.round(width * scale));
   frame.height = Math.max(1, Math.round(height * scale));
@@ -182,9 +183,35 @@ export async function renderProjectSheet(
   times: number[],
   signal: AbortSignal,
   expected: readonly string[] = [],
+  region?: SheetRegion,
 ): Promise<VisualSheet> {
-  const { frames, ...rest } = await renderProjectFrames(project, times, signal, expected, FRAME_SIDE);
-  return { ...(await sheetOf(project, times, frames)), ...rest };
+  if (!region) {
+    const { frames, ...rest } = await renderProjectFrames(project, times, signal, expected, FRAME_SIDE);
+    return { ...(await sheetOf(project, times, frames)), ...rest };
+  }
+  const { width: W, height: H } = project.settings;
+  const x = Math.max(0, Math.min(W - 16, Math.round(region[0])));
+  const y = Math.max(0, Math.min(H - 16, Math.round(region[1])));
+  const w = Math.max(16, Math.min(W - x, Math.round(region[2])));
+  const h = Math.max(16, Math.min(H - y, Math.round(region[3])));
+  // Um quadro só sai maior; a folha inteira tem de caber no que a IA consegue ver.
+  const zoom = Math.min(4, (times.length === 1 ? 1400 : 760) / Math.max(w, h));
+  const k = Math.min(1, zoom);
+  const { frames, ...rest } = await renderProjectFrames(project, times, signal, expected, Math.round(Math.max(W, H) * k));
+  const sheet = await makeSheet(
+    project,
+    times,
+    (canvas, _time, index) => {
+      const f = frames[index];
+      const [sx, sy] = [f.width / W, f.height / H];
+      const ctx = canvas.getContext('2d')!;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(f, x * sx, y * sy, w * sx, h * sy, 0, 0, canvas.width, canvas.height);
+    },
+    undefined,
+    { width: w, height: h, side: Math.max(w, h) * zoom },
+  );
+  return { ...sheet, region: [x, y, w, h], zoom: Math.round(zoom * 100) / 100, ...rest };
 }
 
 /** Simula as operações na cópia e usa a mesma composição que a exportação. */
@@ -199,5 +226,5 @@ export async function previewVisualEdit(project: Project, input: VisualPreviewIn
     if (error instanceof OpValidationError) return { error: 'invalid_ops', message: error.message, details: error.errors };
     throw error;
   }
-  return renderProjectSheet(candidate, input.times, signal, input.mediaIds);
+  return renderProjectSheet(candidate, input.times, signal, input.mediaIds, input.region);
 }

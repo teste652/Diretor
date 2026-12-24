@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CUTOUT_BLOCK, cutoutFileName, cutoutFrame, cutoutSize, cutoutSpans, decodeMatte, encodeMatte, matteBox, packBlock, parseCutoutFile, spanBlocks, unpackBlock } from '../src/core/cutout';
+import { CUTOUT_BLOCK, cutoutFileName, cutoutFrame, cutoutId, parseCutoutId, cutoutSize, cutoutSpans, decodeMatte, encodeMatte, matteBox, packBlock, parseCutoutFile, spanBlocks, unpackBlock } from '../src/core/cutout';
 import { groupCache } from '../src/core/cacheSpace';
 import { compactClip } from '../src/core/api';
 import { hasPerson, hasPersonMask, masksAt, maskItems, personClone } from '../src/core/mask';
@@ -124,9 +124,12 @@ describe('arquivo do recorte', () => {
   });
   it('o nome diz de que vídeo e bloco é, e a limpeza do cache junta os blocos', () => {
     const key = 'a'.repeat(24);
-    expect(parseCutoutFile(cutoutFileName(key, 7))).toEqual({ key, block: 7 });
+    expect(parseCutoutFile(cutoutFileName(key, '7'))).toEqual({ key, id: '7' });
+    expect(parseCutoutFile(cutoutFileName(key, cutoutId(7, 'f0_0_64_64_15_0')))).toEqual({ key, id: '7-f0_0_64_64_15_0' });
+    expect(parseCutoutId('7-f0_0_64_64_15_0')).toEqual({ block: 7, tag: 'f0_0_64_64_15_0' });
+    expect(parseCutoutId('7/../x')).toBeNull();
     expect(parseCutoutFile(`${key}.mp4`)).toBeNull();
-    const g = groupCache([1, 2].map((n) => ({ dir: 'proxies' as const, name: cutoutFileName(key, n), size: 10, mtime: n })));
+    const g = groupCache(['1', '2-f0_0_64_64_15_0'].map((id, n) => ({ dir: 'proxies' as const, name: cutoutFileName(key, id), size: 10, mtime: n })));
     expect(g).toMatchObject([{ kind: 'cutout', key, size: 20 }]);
   });
   it('conta o quadro do arquivo e o tamanho', () => {
@@ -146,7 +149,7 @@ describe('o caminho inteiro (ffmpeg + motor da IA)', () => {
     const ort = require('onnxruntime-node');
     const file = join(dir, 'b1');
     let frames = 0;
-    await runCutout(ort, { ffmpeg: FFMPEG, model: join(__dirname, 'modelos', 'recorte-de-mentira.onnx'), path: video, fps: 30, w: 320, h: 180, blocks: [{ block: 1, file }] }, new AbortController().signal, (n) => (frames += n));
+    await runCutout(ort, { ffmpeg: FFMPEG, model: join(__dirname, 'modelos', 'recorte-de-mentira.onnx'), path: video, fps: 30, groups: [{ w: 320, h: 180, blocks: [{ block: 1, id: '1', file }] }] }, new AbortController().signal, (n) => (frames += n));
     const b = unpackBlock(new Uint8Array(readFileSync(file)))!;
     expect(frames).toBe(90 - CUTOUT_BLOCK);
     expect(b.frames).toHaveLength(90 - CUTOUT_BLOCK);
@@ -160,6 +163,18 @@ describe('o caminho inteiro (ffmpeg + motor da IA)', () => {
       const box = matteBox(b.frames[i])!;
       expect(Math.abs(box.x + box.w / 2 - middle(CUTOUT_BLOCK + i))).toBeLessThan(1);
       expect(Math.abs(box.w - 40)).toBeLessThanOrEqual(3);
+    }
+
+    // Capricho: só um pedaço do quadro, ampliado, indo e voltando. O mesmo lugar, na escala do pedaço.
+    const src = { x: 100, y: 40, w: 160, h: 90 };
+    const fine = join(dir, 'b0f');
+    await runCutout(ort, { ffmpeg: FFMPEG, model: join(__dirname, 'modelos', 'recorte-de-mentira.onnx'), path: video, fps: 30, groups: [{ w: 320, h: 180, src, fine: true, gain: 1.5, blocks: [{ block: 0, id: 'x', file: fine }] }] }, new AbortController().signal, () => undefined);
+    const f = unpackBlock(new Uint8Array(readFileSync(fine)))!;
+    expect(f.frames).toHaveLength(CUTOUT_BLOCK);
+    for (const i of [50, 63]) {
+      const box = matteBox(f.frames[i])!;
+      expect(Math.abs((box.x + box.w / 2) / 2 + src.x - middle(i))).toBeLessThan(1);
+      expect(Math.abs(box.y / 2 + src.y - 60)).toBeLessThan(1.5);
     }
   });
 });

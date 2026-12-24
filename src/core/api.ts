@@ -2,6 +2,7 @@
 // mínimo e teto de tamanho: o "modo econômico".
 
 import { glueSummary } from './glue';
+import { toTimeline } from './speed';
 import { type Clip, type Project, findClip, isVoiceAudio, projectDuration } from './model';
 import { ANIMATION_PRESETS } from './operations';
 import { propDef, propsForKind } from './properties';
@@ -10,6 +11,7 @@ import type { EditorSession, Proposal, ProposeInput } from './session';
 import { coverageWarnings } from './coverage';
 import { tagsForContext } from './tags';
 import { userFontList } from './fonts';
+import { layoutText } from './render';
 
 export type BridgeMethod = 'status' | 'get_context' | 'propose_edit' | 'get_proposal' | 'cancel_proposal';
 
@@ -49,6 +51,8 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
     // Na frente das imagens (sem isto, a faixa Vídeo fica por baixo da Gráficos).
     if (c.kind === 'video' && c.front) out.front = true;
     if (c.kind === 'video' && c.cutout) out.cutout = true;
+    if (c.kind === 'video' && c.cutoutTune) out.cutoutTune = c.cutoutTune;
+    if (c.kind === 'video' && c.cutoutPaint) out.cutoutPaint = c.cutoutPaint.map((s) => ({ id: s.id, mode: s.mode, soft: s.soft, ...(s.from !== undefined ? { from: toTimeline(c, s.from) } : {}), ...(s.to !== undefined ? { to: toTimeline(c, s.to) } : {}), follows: !!s.path }));
     // Linha na faixa Vídeo (vídeo por cima de vídeo): sem isto, a de baixo; cada linha acima fica por cima.
     if (c.kind === 'video' && c.row) out.row = c.row;
   } else if (c.kind === 'title' || c.kind === 'caption') {
@@ -59,6 +63,11 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
       out.preset = c.preset;
       if (c.emphasis?.length) out.emphasis = c.emphasis;
       if (c.emoji) out.emoji = c.emoji;
+    }
+    // A largura e a altura do texto em Tamanho 1 (px), com a fonte de verdade: para encaixar numa superfície ou num espaço.
+    if (c.kind === 'title' && p && !economy && typeof OffscreenCanvas !== 'undefined') {
+      const L = layoutText(new OffscreenCanvas(1, 1).getContext('2d')!, p, { ...c, textFx: undefined }, c.start);
+      out.textSize = [Math.round(L.width * 10) / 10, Math.round(L.height * 10) / 10];
     }
     if (c.kind === 'title' && c.solid) out.solid = c.solid;
     // Contador (o # do texto vira a prop count) e a âncora da Posição X.
@@ -104,6 +113,14 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
   // Presa no 3D do vídeo (sem as matrizes): x, y, z, giro e tamanho contam a partir do ponto preso.
   if ('glue' in c && c.glue) out.glue = glueSummary(c.glue, p);
   if ('parentId' in c && c.parentId) out.parentId = c.parentId;
+  if ('group' in c && c.group) {
+    out.group = c.group;
+    delete out.shape;
+  }
+  if ('pin' in c && c.pin) {
+    const g = c.pin;
+    out.pin = { solveId: g.solve.id, videoId: g.videoId, size: g.size, turn: g.turn, smooth: g.smooth, sourceFrom: r3(g.solve.t[0]), sourceTo: r3(g.solve.t.at(-1)!), ...(g.fix ? { fixes: g.fix.length } : {}) };
+  }
   // Máscaras: a forma, os pontos, o inverter e as outras em `more` (posição, tamanho, cantos e borda são as props
   // mask* da 1ª, mask2* da 2ª...). Recorte por outra camada, e de quem esta camada é o molde (ela não aparece sozinha).
   if ('mask' in c && c.mask) out.mask = c.mask;

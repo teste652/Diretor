@@ -34,7 +34,7 @@ export interface CacheGroup {
 const HEX24 = '[0-9a-f]{24}';
 const PROXY = new RegExp(`^(${HEX24})\\.mp4$`);
 /** Recorte automático da pessoa (cutout.ts), qualquer versão: um arquivo por bloco de quadros, todos do mesmo vídeo juntos. */
-const CUTOUT = new RegExp(`^(${HEX24})\\.recorte\\d+-\\d+\\.bin$`);
+const CUTOUT = new RegExp(`^(${HEX24})\\.recorte\\d+-\\d+(?:-[a-z0-9_]+)?\\.bin$`);
 const RENDER = /^render-[0-9a-f]{32}\.mp4$/;
 const SOUND = new RegExp(`^(${HEX24})\\.(pcm|picos|semsom|marcas-[^/\\\\]+\\.json)$`);
 const VARIANT = new RegExp(`^((${HEX24})-[0-9a-f]{8})(?:\\.b\\d+-\\d+)?\\.pcm$`);

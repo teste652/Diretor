@@ -186,6 +186,8 @@ export interface ProposeInput {
   replaces?: string;
   /** Acrescenta as etapas a uma proposta existente (mostrar cada etapa assim que fica pronta). */
   appendTo?: string;
+  /** Com appendTo: o número (a partir de 1) da etapa que ainda espera decisão e dá lugar às etapas deste pedido. */
+  replaceStep?: number;
 }
 
 export type ProposeResult =
@@ -576,6 +578,21 @@ export class EditorSession {
     }
   }
 
+  /**
+   * O resto de uma edição que ficou pronto depois (o caminho de um traço do pincel): se nada mudou desde o passo `step`
+   * do desfazer, entra nele, e um Ctrl+Z só desfaz os dois.
+   */
+  finishStep(step: string, ops: Op[], label?: string): { ok: true } | { ok: false; message: string } {
+    const same = this.past.at(-1)?.id === step && !this.openProposal;
+    const r = this.dispatch(ops, label);
+    const last = this.past.at(-1);
+    if (r.ok && same && last && this.past.at(-2)?.id === step) {
+      this.past.pop();
+      this.past[this.past.length - 1] = { ...this.past.at(-1)!, after: last.after };
+    }
+    return r;
+  }
+
   /** `keepOpen`: a proposta que segue (a etapa dela acabou de entrar e a próxima ainda vai abrir): não fica desatualizada. */
   private commit(ops: Op[], label: string, source: Source, meta: { proposalId?: string; stepId?: string; aiStep?: { title: string; label: string } } = {}, keepOpen?: string): void {
     const before = this.project;
@@ -874,7 +891,7 @@ export class EditorSession {
     if (!input || !Array.isArray(input.steps) || input.steps.length === 0 || !input.title) {
       return { ok: false, code: 'bad_request', message: 'Informe title e pelo menos uma etapa (steps) com ops.' };
     }
-    const fingerprint = hashString(JSON.stringify([input.baseRevision, input.title, input.steps, input.replaces ?? null, input.appendTo ?? null]));
+    const fingerprint = hashString(JSON.stringify([input.baseRevision, input.title, input.steps, input.replaces ?? null, input.appendTo ?? null, ...(input.replaceStep !== undefined ? [input.replaceStep] : [])]));
     const requestId = (typeof input.requestId === 'string' && input.requestId.trim()) || `h_${fingerprint}`;
     const seen = this.requestLog.get(requestId);
     if (seen) {
@@ -901,6 +918,7 @@ export class EditorSession {
       const fps = aiFpsChange(st.ops, this.project);
       if (fps) return { ok: false, code: 'invalid_ops', message: `Etapa ${i + 1}: ${fps}`, details: { step: i + 1 } };
     }
+    if (input.replaceStep !== undefined && !input.appendTo) return { ok: false, code: 'bad_request', message: 'replaceStep vale com appendTo (o id da proposta em que a etapa está).' };
     if (input.appendTo) {
       const r = this.appendSteps(input, input.appendTo, requestId);
       if (r.ok) this.requestLog.set(requestId, { proposalId: r.proposal.id, fingerprint });
@@ -989,7 +1007,7 @@ export class EditorSession {
   }
 
   /** Base para simular ou conferir privadamente etapas que serão acrescentadas à proposta. */
-  proposalAppendBase(appendTo: string, baseRevision: number): { ok: true; proposal: Proposal; project: Project } | Extract<ProposeResult, { ok: false }> {
+  proposalAppendBase(appendTo: string, baseRevision: number, replaceStep?: number): { ok: true; proposal: Proposal; project: Project } | Extract<ProposeResult, { ok: false }> {
     const p = this.proposals.find((x) => x.id === appendTo);
     if (!p) return { ok: false, code: 'bad_request', message: `Proposta "${appendTo}" não encontrada.` };
     if (p.status !== 'active' && p.status !== 'done') {
@@ -1035,10 +1053,17 @@ export class EditorSession {
         details: { proposalId: open.id, status: open.status },
       };
     }
-    // Base da simulação: projeto + rascunho atual + etapas ainda na fila.
-    let project = this.view;
-    for (const s of p.steps) {
-      if (s.status !== 'waiting') continue;
+    if (replaceStep !== undefined) {
+      const s = p.steps[replaceStep - 1];
+      if (!Number.isInteger(replaceStep) || !s) return { ok: false, code: 'bad_request', message: `replaceStep: esta proposta tem etapas de 1 a ${p.steps.length}.` };
+      if (s.status !== 'waiting' && s.status !== 'draft')
+        return { ok: false, code: 'bad_request', message: `A etapa ${replaceStep} ("${s.label}") já foi decidida (${s.status}): mande a correção como etapa nova (appendTo sem replaceStep).`, details: { step: replaceStep, status: s.status } };
+    }
+    // Base da simulação: projeto + rascunho atual + etapas ainda na fila (trocando uma etapa, só as de antes dela).
+    let project = replaceStep === undefined ? this.view : this.project;
+    for (const [i, s] of p.steps.entries()) {
+      if (replaceStep !== undefined && i >= replaceStep - 1) break;
+      if (s.status !== 'waiting' && !(replaceStep !== undefined && s.status === 'draft')) continue;
       try {
         project = applyOps(project, s.requested).project;
       } catch {
@@ -1053,9 +1078,10 @@ export class EditorSession {
    * assim que ela fica pronta e as seguintes depois.
    */
   private appendSteps(input: ProposeInput, appendTo: string, requestId: string): ProposeResult {
-    const base = this.proposalAppendBase(appendTo, input.baseRevision);
+    const base = this.proposalAppendBase(appendTo, input.baseRevision, input.replaceStep);
     if (!base.ok) return base;
     const p = base.proposal;
+    if (input.replaceStep !== undefined) return this.replaceStep(p, base.project, input, input.replaceStep - 1, requestId);
     const simulated = this.simulateSteps(base.project, input.steps, p.steps.length);
     if (!simulated.ok) return simulated;
     for (const id of simulated.targets) if (!p.targets.includes(id)) p.targets.push(id);
@@ -1067,6 +1093,30 @@ export class EditorSession {
     if (p.status === 'done') {
       p.status = 'active';
       p.current = firstNew - 1;
+      this.advance(p);
+    } else this.emit();
+    return { ok: true, proposal: p, reused: false };
+  }
+
+  /** Troca uma etapa que ainda espera (as outras ficam como estão, se ainda valerem depois da troca). */
+  private replaceStep(p: Proposal, before: Project, input: ProposeInput, at: number, requestId: string): ProposeResult {
+    const rest = p.steps.slice(at + 1);
+    const fresh = this.simulateSteps(before, input.steps, at);
+    if (!fresh.ok) return fresh;
+    const all = this.simulateSteps(before, [...input.steps, ...rest.map((s) => ({ label: s.label, ops: s.requested }))], at);
+    if (!all.ok) return { ...all, message: `Com a etapa trocada, uma seguinte deixa de valer. ${all.message}` };
+    const was = p.steps[at];
+    p.steps.splice(at, 1, ...input.steps.map((st, i) => newStep(st, all.bases[i])));
+    rest.forEach((s, i) => {
+      if (s.timeBase !== undefined) s.timeBase = all.bases[input.steps.length + i];
+    });
+    for (const id of all.targets) if (!p.targets.includes(id)) p.targets.push(id);
+    p.appendedRequestIds.push(requestId);
+    p.version++;
+    this.viewCache = null;
+    this.log('proposal', `Etapa "${was.label}" trocada em: ${p.title}`, { proposalId: p.id });
+    if (was.status === 'draft') {
+      p.current = at - 1;
       this.advance(p);
     } else this.emit();
     return { ok: true, proposal: p, reused: false };

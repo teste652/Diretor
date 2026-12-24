@@ -30,7 +30,7 @@ import { shapeMoves } from '../core/backgrounds';
 import type { ImageClip, Layer3DClip, Material3D, ShapeClip, Solid3D, TitleClip, VideoClip } from '../core/model';
 import { type MaskSet, masksAt } from '../core/mask';
 import { contentStamp, drawText, imageFit, layoutText, maskImage, maskImageKey, paintShape, shapeBleed, textOutlineReach, type VideoFrame, videoFit } from '../core/render';
-import { type Camera3D, type Node3D, project, type Scene3D, apply } from '../core/scene3d';
+import { type Camera3D, type Node3D, type Vec3, project, type Scene3D, apply, multiply, paintOrder } from '../core/scene3d';
 import { textShapes } from './fonts3d';
 import { fontsVersion } from './fonts';
 
@@ -675,7 +675,7 @@ class Scene3DPass {
       g.setTransform(q, 0, 0, q, 0, 0);
       // No 3D o giro vem da matriz da camada: a imagem do texto sai sem giro.
       // No 3D não há o que está atrás do texto: o vazado sai como texto comum (sem o quadro).
-      drawText(g, c, { ...L, cx: bw / 2, cy: bh / 2, scale: 1, opacity: 1, turn: 0, frame: undefined, whole }, k);
+      drawText(g, c, { ...L, cx: bw / 2, cy: bh / 2, scale: 1, opacity: 1, turn: 0, frame: undefined, glide: false, whole }, k);
       if (set) cutSprite(g, set, m, (bw - pw) / 2, (bh - ph) / 2, pw, ph);
     };
     paint(cv, false);
@@ -896,8 +896,8 @@ class Scene3DPass {
     // O molde vale na câmera da cena (nas vistas de edição da tela Motion 3D, a camada aparece inteira).
     const matte = !view ? n.matte : undefined;
     if (matte) e.matteTex = canvasTexture(e.matteTex, matte.image);
-    // O texto e a forma planos são uma imagem com vazio em volta: só o que se vê conta para esconder quem está atrás.
-    const clear = !solid && (c.kind === 'title' || c.kind === 'shape');
+    // Texto, forma, foto com fundo transparente: são uma imagem com vazio em volta, e só o que se vê esconde quem está atrás.
+    const clear = !solid;
     const inside = !view ? n.inside : undefined;
     // O arco vale em qualquer vista; a curva dos cantos prontos é da imagem, só na câmera da cena.
     const line = !view ? n.line : undefined;
@@ -1012,6 +1012,7 @@ class Scene3DPass {
       r.setSize(width, height, false);
       const shown = new Set<string>();
       const cam = view?.camera ?? scene.camera;
+      const drawn: { i: number; parts: THREE.Mesh[]; quad: [Vec3, Vec3, Vec3, Vec3] }[] = [];
       scene.nodes.forEach((n, i) => {
         if (n.opacity <= 0) return;
         const mesh = this.meshFor(n.clip, scene, source, k, n.world);
@@ -1043,6 +1044,16 @@ class Scene3DPass {
           [veils.face, veils.walls, veils.soft, e.body!.walls, soft, mesh].forEach((part, step) => part && (part.userData.order = i + step / 10));
           for (const v of [veils.face, veils.walls, veils.soft]) if (v) veiled.add(v.material as THREE.Material);
         }
+        // Os cantos da frente da camada, na cena.
+        mesh.updateMatrix();
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        const bb = mesh.geometry.boundingBox!;
+        const place = multiply(n.world, mesh.matrix.elements);
+        drawn.push({
+          i,
+          parts: [...meshes, ...(veils ? [veils.face, veils.walls, veils.soft] : [])].filter((x): x is THREE.Mesh => !!x),
+          quad: [apply(place, [bb.min.x, bb.min.y, bb.max.z]), apply(place, [bb.max.x, bb.min.y, bb.max.z]), apply(place, [bb.max.x, bb.max.y, bb.max.z]), apply(place, [bb.min.x, bb.max.y, bb.max.z])],
+        });
         for (const m of meshes.flatMap((part) => [part.material].flat())) {
           m.opacity = n.opacity;
           const basic = m instanceof THREE.MeshBasicMaterial && !m.userData.volume;
@@ -1059,6 +1070,8 @@ class Scene3DPass {
           m.polygonOffsetUnits = -i * 4;
         }
       });
+      const rank = paintOrder(drawn.map((x) => x.quad), cam, scene.width, scene.height);
+      drawn.forEach((x, k) => x.parts.forEach((part) => (part.renderOrder = rank[k])));
       for (const [id, e] of this.entries) if (!shown.has(id)) e.group.visible = false;
       this.setGuides(scene, view);
       this.scene.background = view?.background !== undefined ? new THREE.Color(view.background) : null;

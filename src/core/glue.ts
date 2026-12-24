@@ -20,7 +20,7 @@ export interface SceneSolve {
   id: string;
   mediaId: string;
   /** "object": o 3D de verdade; "plane": uma coisa plana (espelho, placa, tela). */
-  kind: 'object' | 'plane';
+  kind: 'object' | 'plane' | 'surface';
   /** Tempo de cada quadro no arquivo (s): um quadro vale do tempo dele até o do próximo. */
   t: number[];
   /** Matriz 3×4 (linhas primeiro) de cada quadro: do objeto para a imagem, em larguras do vídeo a partir do meio dele. */
@@ -43,12 +43,20 @@ export interface SceneSolve {
    * Depois da perspectiva, cada coluna da imagem sobe altura·4u(1−u), com as letras em pé.
    */
   line?: ([number, number, number] | null)[];
+  /** Só no "surface": o meio do pedaço no quadro marcado (larguras do vídeo) e onde a cena muda ou ele some (s, no arquivo). */
+  center?: [number, number];
+  cutBefore?: number;
+  cutAfter?: number;
+  lostBefore?: number;
+  lostAfter?: number;
 }
 
 /** O 3D com os pontos achados no objeto: só nesta sessão (servem para achar a distância de um lugar marcado). */
 export interface SolveData extends SceneSolve {
   /** [x, y, z, primeiro quadro, último quadro] de cada ponto. */
   points: number[][];
+  /** Só no "surface": a semelhança de cada quadro (0 a 1). */
+  like?: number[];
 }
 
 /** Os 3D prontos nesta sessão (a interface põe aqui; a operação glue3d lê daqui). */
@@ -95,7 +103,7 @@ type M34 = number[];
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 /** Índice do quadro na tela no instante `src` do arquivo: o último que começa até ele (a regra do <video>). */
-export function frameIndex(s: SceneSolve, src: number): number {
+export function frameIndex(s: Pick<SceneSolve, 't'>, src: number): number {
   let lo = 0;
   let hi = s.t.length - 1;
   while (lo < hi) {
@@ -117,7 +125,7 @@ function solveFrame(s: SceneSolve, src: number, shown: boolean): number {
 }
 
 /** O vídeo que segura a camada no instante `t`: o marcado, ou outro pedaço do mesmo arquivo que esteja na agulha. */
-export function glueVideo(p: Project, g: ClipGlue, t: number): VideoClip | null {
+export function glueVideo(p: Project, g: { solve: SceneSolve; videoId: string }, t: number): VideoClip | null {
   const on = (c: Clip) => t >= c.start - 1e-6 && t < c.start + c.duration - 1e-6;
   const own = findClip(p, g.videoId);
   const v = own?.kind === 'video' && own.mediaId === g.solve.mediaId ? own : null;

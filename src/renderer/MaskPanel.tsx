@@ -4,7 +4,7 @@
 // Na prévia, as máscaras do clipe escolhido aparecem com alças e pontos para arrastar (MaskOverlay.tsx), também numa
 // camada 3D. E a seção do recorte por outra camada (track matte).
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { cutouts, useCutouts } from './cutouts';
 import { EdgeBrushBox, EdgeCheckBox, EdgeFollowBox } from './EdgeTools';
 import { type Clip, clipLabel, type Layer3DClip, in3D } from '../core/model';
@@ -35,12 +35,16 @@ import {
 } from '../core/mask';
 import { type Op, planeAspect } from '../core/operations';
 import { clipLocalTime, evalClipProp, keyframeAt, propDef } from '../core/properties';
+import { CutoutBrushBox } from './CutoutBrush';
+import { type CutoutTune, TUNE_FILL_MAX } from '../core/cutoutTune';
+import { keyView } from './keyView';
+import { Slider } from './ShinePanel';
 import { KeyframeNav } from './KeyframeNav';
 import { AnimationGallery } from './AnimationGallery';
 import { PropRow } from './Inspector';
 import { maskDraw, maskEdit, playback, session, useMaskDraw, useMaskEdit, useMaskIndex } from './store';
 import { run } from './ui';
-import { TrackingBox } from './TrackingPanel';
+import { ShapeFollowBox, TrackingBox } from './TrackingPanel';
 
 /** Desenha a máscara pronta num quadrinho: a camada (um degradê) recortada pela forma, e o resto escuro. */
 function drawTemplate(cv: HTMLCanvasElement, tpl: MaskTemplate, aspect: number): void {
@@ -421,6 +425,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
               )}
               {it.shape === 'path' && !threeD && (
                 <>
+                  {c.kind === 'video' && !c.freeze && <ShapeFollowBox clip={c} index={sel} time={t} />}
                   <EdgeBrushBox clip={c} index={sel} time={t} />
                   <EdgeFollowBox clip={c} index={sel} time={t} />
                 </>
@@ -428,7 +433,7 @@ export function MaskSection({ clip: c, time: t }: { clip: Clip; time: number }) 
               {it.person && <PersonUsers clip={c} />}
             </>
           )}
-          {sel === 0 && c.kind === 'video' && !c.freeze && !threeD && <TrackingBox clip={c as Layer3DClip & { kind: 'video' }} time={t} />}
+          {sel === 0 && it?.shape !== 'path' && c.kind === 'video' && !c.freeze && !threeD && <TrackingBox clip={c as Layer3DClip & { kind: 'video' }} time={t} />}
           {sel === 0 && (
             <>
               <h4 style={{ margin: '12px 0 6px', fontSize: 12, color: 'var(--muted)' }}>ANIMAR A MÁSCARA</h4>
@@ -565,6 +570,70 @@ const RETOUCH: { mode: MaskMode; label: string; tip: string }[] = [
 ];
 const RETOUCH_NAME: Record<MaskMode, string> = { add: 'É pessoa', subtract: 'Não é pessoa', intersect: 'Cerca' };
 
+/** Como a IA olha o vídeo e como a borda é tratada (src/core/cutoutTune.ts). */
+function TuneControls({ clip: c }: { clip: Clip & { kind: 'video' } }) {
+  const id = `${c.id}#recorte`;
+  const kv = useSyncExternalStore(keyView.subscribe, keyView.get);
+  const [picking, setPicking] = useState<'hair' | 'skip' | null>(null);
+  useEffect(() => () => keyView.release(id), [id]);
+  const tune = c.cutoutTune ?? {};
+  const set = (change: { [K in keyof CutoutTune]?: CutoutTune[K] | null }, label: string) => run([{ op: 'updateClip', clipId: c.id, set: { cutoutTune: change } }], label);
+  const slider = (key: 'light' | 'firm' | 'fill', label: string, help: string, max: number, unit: string, step = 1) => (
+    <Slider label={label} help={help} value={tune[key] ?? 0} min={0} max={max} step={step} unit={unit} onCommit={(v) => set({ [key]: v }, label)} onReset={() => set({ [key]: null }, label)} testId={`cutout-${key}`} />
+  );
+  const color = (key: 'hair' | 'skip', label: string, help: string) => {
+    const cur = tune[key];
+    const on = kv.picking?.id === id && picking === key;
+    return (
+      <>
+        <div className="field">
+          <label title={help}>{label}</label>
+          <div className="shine-colors">
+            {cur && (
+              <span className="shine-swatch" style={{ background: cur.color }} title={cur.color}>
+                <button aria-label={`Tirar ${label}`} onClick={() => set({ [key]: null }, `Tirar ${label.toLowerCase()}`)} data-testid={`cutout-${key}-remove`}>
+                  ×
+                </button>
+              </span>
+            )}
+            <button
+              className={`btn small ${on ? 'on' : ''}`}
+              title="Conta-gotas: clique aqui e depois na cor, na prévia. Esc cancela."
+              onClick={() => {
+                if (on) return keyView.cancelPick();
+                setPicking(key);
+                keyView.startPick(id, (hex) => set({ [key]: { color: hex, tol: cur?.tol ?? 25 } }, label));
+              }}
+              data-testid={`cutout-${key}-pick`}
+            >
+              {on ? 'Clique na prévia…' : cur ? 'Trocar' : 'Escolher'}
+            </button>
+          </div>
+        </div>
+        {cur && <Slider label="Tolerância" help="Quanto a cor pode mudar e ainda contar." value={cur.tol} min={1} max={100} onCommit={(v) => set({ [key]: { color: cur.color, tol: Math.round(v) } }, 'Tolerância da cor')} testId={`cutout-${key}-tol`} />}
+      </>
+    );
+  };
+  return (
+    <>
+      <div className="field">
+        <label title="A IA olha só o pedaço que aparece, no tamanho do vídeo final, indo e voltando no tempo. O cabelo sai fio a fio, mesmo com muito zoom. Demora mais para preparar (uma vez só).">Capricho</label>
+        <button className={`btn small ${tune.fine ? 'on' : ''}`} aria-pressed={!!tune.fine} onClick={() => set({ fine: !tune.fine }, tune.fine ? 'Recorte normal' : 'Recorte no capricho')} data-testid="cutout-fine">
+          {tune.fine ? 'Ligado' : 'Desligado'}
+        </button>
+      </div>
+      {slider('firm', 'Borda firme', 'Tira o meio-termo transparente da borda. Use quando a letra aparece por cima do cabelo.', 100, '%')}
+      {slider('fill', 'Fechar vãos', 'Fecha buracos pequenos no meio do cabelo (px do vídeo final).', TUNE_FILL_MAX, 'px', 0.5)}
+      <details open={!!(tune.light || tune.hair || tune.skip) || undefined}>
+        <summary>Cena escura e cor da borda</summary>
+        {slider('light', 'Clarear só para a IA', 'Para cena escura: a IA vê o vídeo mais claro e acha melhor a pessoa. O vídeo final não muda.', 100, '%')}
+        {color('hair', 'Cor do cabelo', 'Perto da borda, esta cor conta como pessoa: segura os fios que a IA quase não viu.')}
+        {color('skip', 'Cor do fundo', 'Perto da borda, esta cor não conta como pessoa: tira a franja da parede ou das folhas.')}
+      </details>
+    </>
+  );
+}
+
 /** O recorte automático do vídeo da pessoa: como ele está, a borda e os retoques. */
 function CutoutBox({ clip: c, time: t }: { clip: Clip & { kind: 'video' }; time: number }) {
   useCutouts();
@@ -606,8 +675,10 @@ function CutoutBox({ clip: c, time: t }: { clip: Clip & { kind: 'video' }; time:
       )}
       <PropRow clip={c} def={propDef('personEdgeOffset')!} time={t} label="Contorno" testId="cutout-offset" />
       <PropRow clip={c} def={propDef('personEdgeFeather')!} time={t} label="Borda suave" testId="cutout-feather" />
+      <CutoutBrushBox clip={c} time={t} />
+      <TuneControls clip={c} />
       <div className="field">
-        <label title="Corrija só onde a IA errou, desenhando em volta na prévia">Retocar</label>
+        <label title="Para um pedaço grande: contorne com pontos na prévia">Contornar</label>
         <div className="row" style={{ flexWrap: 'wrap' }}>
           {items.length < MAX_MASKS &&
             RETOUCH.map((r) => {
@@ -736,7 +807,7 @@ export function BehindPersonSection({ clip: c, time: t }: { clip: Clip; time: nu
       {on && <PropRow clip={c} def={propDef('matteSee')!} time={t} label="Ver através" testId="behind-person-see" />}
       {on && auto && <CutoutBox clip={src} time={t} />}
       {on && src && !auto && personIndex < 0 && <p className="hint">Falta marcar a pessoa no vídeo.</p>}
-      {on && src && (auto || personIndex >= 0) && <EdgeCheckBox layer={c} time={t} brush={!auto} />}
+      {on && src && (auto || personIndex >= 0) && <EdgeCheckBox layer={c} time={t} />}
     </div>
   );
 }

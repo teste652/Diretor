@@ -6,7 +6,7 @@
 
 import type { ChildProcess } from 'node:child_process';
 import { EdgeFollower, smoothFrames } from '../core/edgeFollow';
-import { rawFrames } from './tracker';
+import { rawFrames } from './rawFrames';
 
 /** Lado máximo do pedaço analisado (px): maior que isso, o pedaço é reduzido (a faixa encolhe junto). */
 const MAX_SIDE = 1800;
@@ -92,9 +92,8 @@ export function registerEdgeTracker(deps: Deps) {
     const score: number[] = [];
     let last = 0;
     try {
-      const vf = `fps=${req.fps},crop=${crop.w}:${crop.h}:${crop.x}:${crop.y}${k < 1 ? `,scale=${w}:${h}:flags=area` : ''},format=rgb24`;
-      const dur = (F - 0.5) / req.fps;
-      for await (const data of rawFrames(ff, req.path, req.start, dur + 0.5 / req.fps, vf, 'rgb24', w * h * 3, ac.signal, (p) => (proc = p))) {
+      const vf = `crop=${crop.w}:${crop.h}:${crop.x}:${crop.y}${k < 1 ? `,scale=${w}:${h}:flags=area` : ''},format=rgb24`;
+      for await (const data of rawFrames({ ffmpeg: ff, path: req.path, start: req.start, fps: req.fps, count: F, vf, pixFmt: 'rgb24', size: w * h * 3 }, ac.signal, (p) => (proc = p))) {
         const f = found.length;
         if (f >= F) break;
         // Do quadro do vídeo (frações) para o pedaço analisado (px) e de volta.

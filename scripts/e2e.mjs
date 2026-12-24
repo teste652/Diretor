@@ -6990,6 +6990,43 @@ check(
   rcReady && rc.cutout === true && rc.mode === 'person' && rcInk0.person > 500 && rcInk1.person === 0 && rcInk1.out > 1000,
   JSON.stringify({ rcInk0, rcInk1, rc }),
 );
+// Pincel do recorte: "É fundo" devolve a letra naquele pedaço da pessoa; um Ctrl+Z tira.
+await page.locator('[data-testid=cutout-brush]').scrollIntoViewIfNeeded();
+await page.click('[data-testid=cutout-brush-back]');
+const rcBox = await page.locator('[data-testid=preview-canvas]').boundingBox();
+await page.mouse.move(rcBox.x + rcBox.width * 0.5, rcBox.y + rcBox.height * 0.46);
+await page.mouse.down();
+await page.mouse.move(rcBox.x + rcBox.width * 0.5, rcBox.y + rcBox.height * 0.54, { steps: 5 });
+await page.mouse.up();
+const rcPainted = await untilMs(async () => (await inkIn()).person > 50, 15_000);
+const rcPaint = await ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'rc1').cutoutPaint?.map((x) => x.mode));
+// O traço procura o movimento da imagem depois de pronto: espera acabar, para o desfazer pegar tudo junto.
+await untilMs(() => ev(() => !/procurando|seguindo/i.test(document.querySelector('[data-testid=cutout-strokes]')?.textContent ?? '')), 20_000);
+await shot('recorte-pincel');
+await page.click('[data-testid=cutout-brush-back]');
+await ev(() => window.__diretor.session.undo());
+const rcBack = await untilMs(async () => (await inkIn()).person === 0, 10_000);
+check('Pincel do recorte: pintar "É fundo" mostra a letra naquele lugar, e um Ctrl+Z desfaz', rcPainted && rcPaint?.join() === 'back' && rcBack, JSON.stringify({ rcPainted, rcPaint, rcBack, now: await inkIn() }));
+// Trocar a mídia: o arquivo muda e o resto do clipe fica.
+await ev(() => {
+  const s = window.__diretor.session;
+  const own = s.project.media.find((m) => m.id === s.project.clips.find((c) => c.id === 'rc1').mediaId);
+  s.dispatch([{ op: 'addMedia', media: { ...own, id: 'rc-outro', name: 'outro.mp4' } }, { op: 'setKeyframes', clipId: 'rc1', prop: 'scale', keys: [[0, 1], [1, 1.2]] }]);
+  s.setSelection({ clipIds: ['rc1'] });
+});
+await page.selectOption('[data-testid=swap-media]', 'rc-outro');
+const swapped = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'rc1');
+  return { media: c.mediaId, start: c.start, keys: c.props.scale.keyframes.length, cutout: c.cutout, label: s.past.at(-1)?.label };
+});
+check('Trocar o arquivo do clipe mantém lugar, keyframes e recorte', swapped.media === 'rc-outro' && swapped.start === 10 && swapped.keys === 2 && swapped.cutout === true && swapped.label === 'Trocar a mídia', JSON.stringify(swapped));
+await ev(() => {
+  const s = window.__diretor.session;
+  s.undo();
+  s.undo();
+  s.setSelection({ clipIds: ['rc-txt'] });
+});
 // Neon: um clique na cor, e a luz sai da letra e clareia o fundo em volta; a prévia tocando desenha igual à parada.
 await ev(() => window.__diretor.session.dispatch([{ op: 'setMatte', clipId: 'rc-txt', remove: true }]));
 await settled();
@@ -7139,8 +7176,8 @@ await ev(() => {
   window.__diretor.session.dirty = false;
 });
 
-// ---- Grudar na cena (no painel do título): com o vídeo dando zoom (1× → 1,2×), um clique gruda o título no pedaço do
-// vídeo embaixo dele (o quadrado): ele anda e cresce junto. Soltar tira; Marcar o lugar (arrastar na prévia) gruda de novo.
+// ---- Prender no vídeo (no painel do título): com o vídeo dando zoom (1× → 1,2×), um clique prende o título no pedaço do
+// vídeo embaixo dele (o quadrado): ele anda e cresce junto, sem keyframes. Soltar tira; Marcar o lugar (arrastar na prévia) prende de novo.
 const zoomOf = (t) => 1 + (0.2 * t) / 3;
 // Onde o meio do quadrado aparece no quadro (px do projeto, a partir do meio) com o zoom do vídeo.
 const sqScreen = (t) => ({ x: (sq(t).x - 320) * zoomOf(t), y: (sq(t).y - 180) * zoomOf(t) });
@@ -7160,29 +7197,20 @@ await ev((at) => {
 }, { x: Math.round(sqScreen(1).x), y: Math.round(sqScreen(1).y) });
 await settled();
 const grSection = await page.waitForSelector('[data-testid=stick-scene]', { timeout: 5000 }).then(() => true).catch(() => false);
-const grSize = await ev(() => document.querySelector('[data-testid=stick-scene-size]')?.checked ?? null);
 await page.click('[data-testid=stick-scene-start]').catch(() => undefined);
-const grDone = await untilMs(() => ev(() => !!window.__diretor.session.view.clips.find((x) => x.id === 'gr1')?.props.x?.keyframes.some((k) => k.group === 'rastreio')), 30_000);
+const grDone = await untilMs(() => ev(() => !!window.__diretor.session.view.clips.find((x) => x.id === 'gr1')?.pin), 30_000);
 const grOf = () =>
   ev(() => {
     const s = window.__diretor.session;
     const c = s.view.clips.find((x) => x.id === 'gr1');
-    const val = (prop, t) => {
-      const ap = c.props[prop];
-      const ks = ap?.keyframes ?? [];
-      if (!ks.length) return ap?.value ?? null;
-      if (t <= ks[0].t) return ks[0].v;
-      for (let i = 1; i < ks.length; i++) if (t <= ks[i].t) return ks[i - 1].v + ((ks[i].v - ks[i - 1].v) * (t - ks[i - 1].t)) / (ks[i].t - ks[i - 1].t);
-      return ks.at(-1).v;
-    };
     return {
-      n: c.props.x.keyframes.length,
-      ns: c.props.scale?.keyframes.length ?? 0,
-      at: [0, 2, 2.9].map((t) => [val('x', t), val('y', t), val('scale', t)]),
+      n: c.props.x.keyframes.length + (c.props.scale?.keyframes.length ?? 0),
+      at: [0, 2, 2.9].map((t) => { const q = window.__diretor.placeOnScreen('gr1', t); return [q.x, q.y, q.scale]; }),
       label: s.past.at(-1)?.label,
       result: document.querySelector('[data-testid=stick-scene-result]')?.textContent ?? null,
     };
   });
+const grSize = await ev(() => !!document.querySelector('[data-testid=stick-scene-size]'));
 const gr = await grOf();
 // O meio do título anda como o quadrado na tela (com o zoom) e o tamanho cresce com o zoom (1 no quadro marcado).
 const grErr = (g) =>
@@ -7194,17 +7222,27 @@ const grErr = (g) =>
 const grScaleErr = (g) => Math.max(...[0, 2, 2.9].map((t, i) => Math.abs(g.at[i][2] - zoomOf(t) / zoomOf(1))));
 await ev(() => window.__diretor.playback.seek(2.4));
 await settled();
-await shot('rastreio-5-grudar-na-cena');
+await shot('rastreio-5-prender-no-video');
 check(
-  'Grudar na cena: um clique gruda o título no fundo embaixo dele; com o zoom do vídeo ele anda e cresce junto',
-  grSection && grSize === true && grDone && grErr(gr) < 3 && grScaleErr(gr) < 0.01 && gr.n >= 2 && gr.n <= 12 && gr.ns >= 2 && gr.label === 'Grudado na cena' && /Grudado de/.test(gr.result ?? ''),
+  'Prender no vídeo: um clique prende o título no fundo embaixo dele; com o zoom do vídeo ele anda e cresce junto, sem keyframes',
+  grSection && grSize === true && grDone && grErr(gr) < 3 && grScaleErr(gr) < 0.02 && gr.n === 0 && gr.label === 'Prender no vídeo' && /Presa de/.test(gr.result ?? ''),
   `erro ${grErr(gr).toFixed(2)} px, tamanho ${grScaleErr(gr).toFixed(4)} · ${JSON.stringify(gr)}`,
 );
+await page.click('[data-testid=stick-scene-bake]').catch(() => undefined);
+const grBake = await grOf();
+check(
+  'Virar keyframes: a camada presa vira keyframes editáveis e continua no mesmo lugar',
+  grBake.n >= 4 && grBake.n <= 60 && grBake.at.every((q, k) => Math.abs(q[0] - gr.at[k][0]) < 0.6 && Math.abs(q[1] - gr.at[k][1]) < 0.6 && Math.abs(q[2] - gr.at[k][2]) < 0.01),
+  JSON.stringify(grBake),
+);
+await page.keyboard.press('Control+z');
 await page.click('[data-testid=stick-scene-release]').catch(() => undefined);
 const grFree = await ev(() => {
   const c = window.__diretor.session.view.clips.find((x) => x.id === 'gr1');
-  return { x: c.props.x.keyframes.length, scale: c.props.scale?.keyframes.length ?? 0, label: window.__diretor.session.past.at(-1)?.label };
+  return { pin: !!c.pin, x: c.props.x.keyframes.length, label: window.__diretor.session.past.at(-1)?.label };
 });
+// Solta, ela fica onde estava na agulha: volta para cima do quadrado antes de prender de novo.
+await ev((at) => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 'gr1', prop: 'x', value: at.x }, { op: 'setProperty', clipId: 'gr1', prop: 'y', value: at.y }]), { x: Math.round(sqScreen(1).x), y: Math.round(sqScreen(1).y) });
 await ev(() => window.__diretor.playback.seek(1));
 await settled();
 await page.click('[data-testid=stick-scene-pick]').catch(() => undefined);
@@ -7221,12 +7259,37 @@ if (grPick && grCanvas) {
   await page.mouse.move(bx, by, { steps: 4 });
   await page.mouse.up();
 }
-const grDone2 = await untilMs(() => ev(() => !!window.__diretor.session.view.clips.find((x) => x.id === 'gr1')?.props.x?.keyframes.some((k) => k.group === 'rastreio')), 30_000);
+const grDone2 = await untilMs(() => ev(() => !!window.__diretor.session.view.clips.find((x) => x.id === 'gr1')?.pin), 30_000);
 const gr2 = await grOf();
 check(
-  'Soltar tira o rastreio; Marcar o lugar (arrastar na prévia em volta do pedaço) gruda de novo',
-  grFree.x === 0 && grFree.scale === 0 && grFree.label === 'Soltar da cena' && grPick && grDone2 && grErr(gr2) < 3 && gr2.label === 'Grudado na cena' && !(await page.locator('[data-testid=scene-pick]').count()),
+  'Soltar deixa a camada livre; Marcar o lugar (arrastar na prévia em volta do pedaço) prende de novo',
+  !grFree.pin && grFree.x === 0 && grFree.label === 'Soltar do vídeo' && grPick && grDone2 && grErr(gr2) < 3 && gr2.label === 'Prender no vídeo' && !(await page.locator('[data-testid=scene-pick]').count()),
   `erro ${grErr(gr2).toFixed(2)} px · ${JSON.stringify({ grFree, gr2 })}`,
+);
+// ---- Grupo (Ctrl+G): o título preso e uma forma viram um grupo; o tamanho e o giro dele valem para os dois em volta do
+// meio, e Ctrl+Shift+G desfaz o grupo com tudo no mesmo lugar.
+await ev(() => {
+  const s = window.__diretor.session;
+  s.dispatch([{ op: 'addClip', clip: { kind: 'shape', id: 'gr2', start: 0, duration: 3, shape: { type: 'rect', width: 80, height: 30, radius: 6, color: '#d43f6f' } } }, { op: 'setProperty', clipId: 'gr2', prop: 'y', value: -120 }]);
+  s.setSelection({ clipIds: ['gr1', 'gr2'] });
+});
+const place2 = () => ev(() => ['gr1', 'gr2'].map((id) => { const q = window.__diretor.placeOnScreen(id, 1); return [q.x, q.y, q.scale, q.rotZ]; }));
+const same = (a, b) => a.every((q, k) => q.every((v, m) => Math.abs(v - b[k][m]) < 0.6));
+const grp0 = await place2();
+await page.keyboard.press('Control+g');
+const grpId = await ev(() => window.__diretor.session.view.clips.find((c) => c.group)?.id ?? null);
+const grp1 = await place2();
+await ev((id) => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: id, prop: 'scale', value: 1.5 }, { op: 'setProperty', clipId: id, prop: 'rotZ', value: 90 }]), grpId);
+await settled();
+await shot('grupo-1');
+const grp2 = await place2();
+await page.keyboard.press('Control+Shift+g');
+const grp3 = await place2();
+const gap = (q) => Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]);
+check(
+  'Grupo (Ctrl+G): nada sai do lugar ao agrupar; tamanho e giro valem para todos em volta do meio; Ctrl+Shift+G solta tudo onde está',
+  !!grpId && same(grp0, grp1) && Math.abs(gap(grp2) - 1.5 * gap(grp0)) < 1 && Math.abs(grp2[1][3] - 90) < 0.1 && same(grp2, grp3) && !(await ev(() => window.__diretor.session.view.clips.some((c) => c.group || c.parentId))),
+  JSON.stringify({ grpId, grp0, grp1, grp2, grp3 }),
 );
 await ev(() => {
   window.__diretor.session.dirty = false;
@@ -10886,6 +10949,22 @@ dropIfOk(pedacos, pedOk);
   await page.mouse.dblclick(bg.x + bg.width * 0.75, bg.y + bg.height / 2);
   const added = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'kf_e2e').props.y.keyframes.length);
   await shot('kf-grafico');
+  // A área de transferência é a do PC: sem limpar, o texto de uma rodada anterior passaria pelo que o app copiou agora.
+  await app.evaluate(({ clipboard }) => clipboard.clear());
+  await page.getByTestId('kf-copy-keys').click();
+  await untilMs(() => app.evaluate(async ({ clipboard }) => (await clipboard.readText()).split('\n').length === 3), 3000);
+  const keysCopied = await app.evaluate(({ clipboard }) => clipboard.readText());
+  await app.evaluate(({ clipboard }) => clipboard.writeText('tempo;valor\n0;-100\n0,5;25,5'));
+  await page.getByTestId('kf-paste-keys').click();
+  const keysOf = () => ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'kf_e2e').props.y.keyframes.map((k) => [k.t, k.v]));
+  await untilMs(async () => (await keysOf()).length === 2, 3000);
+  const keysPasted = await keysOf();
+  await ev(() => window.__diretor.session.undo());
+  check(
+    'Copiar e Colar pontos: a curva sai como texto e uma lista de uma planilha entra no lugar dela',
+    keysCopied.split('\n').length === 3 && /^\d[\d.]*\t-?\d/.test(keysCopied) && JSON.stringify(keysPasted) === '[[0,-100],[0.5,25.5]]',
+    JSON.stringify({ keysCopied, keysPasted }),
+  );
   await page.keyboard.press('Escape');
   const escBack = await ev(() => ({ graph: !!document.querySelector('[data-testid=kf-graph]'), area: !!document.querySelector('[data-testid=kf-area]') }));
   await page.keyboard.press('Escape');

@@ -3,16 +3,17 @@
 // o lê para prender uma camada. As contas ficam em src/core/solve3d.ts e src/core/glue.ts.
 
 import { useSyncExternalStore } from 'react';
-import { type SolveData, areaOnVideo, solveStore } from '../core/glue';
+import { type SceneSolve, type SolveData, areaOnVideo, solveStore } from '../core/glue';
 import { type CornerFile, solveCorners } from '../core/cornerTrack';
 import { type MediaItem, type Project, type VideoClip, findClip, in3D } from '../core/model';
+import type { SurfaceModel } from '../core/surface';
 import { sourceEnd, toSource, toTimeline } from '../core/speed';
 
 export interface SolveJob {
   id: string;
   clipId: string;
   mediaId: string;
-  kind: 'object' | 'plane';
+  kind: SceneSolve['kind'];
   key: string;
   state: 'running' | 'done' | 'error' | 'cancelled';
   /** De 0 a 1. */
@@ -54,7 +55,7 @@ export const solving = {
    * Acha o 3D do que está dentro de `area` (px do projeto, do canto de cima à esquerda) no vídeo `clipId`, no instante
    * `t`. `span`: só este trecho da linha do tempo (sem ele, o clipe). Um pedido igual devolve a mesma tarefa.
    */
-  start(p: Project, clipId: string, t: number, area: [number, number][], kind: 'object' | 'plane', span?: { start: number; end: number }): SolveJob | { error: string } {
+  start(p: Project, clipId: string, t: number, area: [number, number][], kind: SceneSolve['kind'], span?: { start: number; end: number }, model?: SurfaceModel): SolveJob | { error: string } {
     const api = window.diretor;
     if (!api?.solveStart) return { error: 'Só funciona no aplicativo.' };
     const c = findClip(p, clipId);
@@ -82,7 +83,7 @@ export const solving = {
       to = from + SOLVE_MAX_SECONDS;
     }
     const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
-    const req = { path: media.path, width: media.width, height: media.height, t0: r6(t0), from: r6(from), to: r6(to), area: part, kind };
+    const req = { path: media.path, width: media.width, height: media.height, t0: r6(t0), from: r6(from), to: r6(to), area: part, kind, ...(kind === 'surface' ? { model: model ?? 'turn' } : {}) };
     const key = JSON.stringify(req);
     const same = [...jobs.values()].find((j) => j.key === key && j.clipId === clipId && (j.state === 'running' || j.state === 'done'));
     if (same) return same;

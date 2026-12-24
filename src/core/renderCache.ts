@@ -16,6 +16,7 @@ import { shapeMoves } from './backgrounds';
 import { needsBackdrop } from './textFx';
 import { CUTOUT_VERSION } from './cutout';
 import { glueKey } from './glue';
+import { pinKey } from './attach';
 import { type EffectSpec, shineOf } from './effects';
 
 /** Brilho de metal: os pixels do quadro são lidos, a cor é escolhida e a faixa pintada na CPU (bem mais pesado). */
@@ -358,6 +359,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       ...('matte' in c && c.matte ? { mt: c.matte } : {}),
       // Presa no 3D do vídeo: o lugar dela em cada quadro.
       ...('glue' in c && c.glue ? { gl: glueKey(c.glue) } : {}),
+      ...('pin' in c && c.pin ? { pn: pinKey(c.pin) } : {}),
       // Fundo (atrás do vídeo): muda a ordem de desenho.
       ...('behind' in c && c.behind ? { bh: 1 } : {}),
       // Modo de mistura (Clarear, Somar...) e Selecionar por cor.
@@ -395,7 +397,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       // Na frente das imagens: muda a ordem de desenho.
       if (c.kind === 'video' && c.front) Object.assign(col, { fr: 1 });
       // Recorte automático da pessoa: muda quem fica na frente das camadas "Atrás da pessoa".
-      if (c.kind === 'video' && c.cutout) Object.assign(col, { ct: CUTOUT_VERSION });
+      if (c.kind === 'video' && c.cutout) Object.assign(col, { ct: CUTOUT_VERSION, ...(c.cutoutTune ? { ctt: c.cutoutTune } : {}), ...(c.cutoutPaint ? { cpt: c.cutoutPaint } : {}) });
       // A linha na faixa Vídeo (por cima ou por baixo de outro vídeo): muda a ordem de desenho.
       if (c.kind === 'video' && c.row) Object.assign(col, { rw: c.row });
       // A velocidade muda que quadro (e que som) aparece em cada instante do trecho.
@@ -438,6 +440,8 @@ function parentChain(p: Project, c: Clip): unknown[] {
       'threeD' in par && par.threeD ? 1 : 0,
       r6(par.start),
       ...('glue' in par && par.glue ? [glueKey(par.glue)] : []),
+      ...('pin' in par && par.pin ? [pinKey(par.pin)] : []),
+      ...('group' in par && par.group ? [[par.group.x, par.group.y]] : []),
       Object.entries(par.props)
         .sort(([x], [y]) => (x < y ? -1 : 1))
         .map(([k, v]) => [k, r6(v.value), v.keyframes.map((kf) => [r6(kf.t), r6(kf.v), easeKey(kf)])]),

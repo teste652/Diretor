@@ -5,7 +5,7 @@ import { ANIMATION_PRESETS, applyOps, describeOp } from '../src/core/operations'
 import { bounce, ease, evalProp, spring } from '../src/core/properties';
 import { drawItemsAt, renderFrame } from '../src/core/render';
 import { rangeSignature } from '../src/core/renderCache';
-import { activeCamera, apply, cameraAt, cameraDistance, compose, followers, invert, multiply, project, projectedQuad, worldMatrix } from '../src/core/scene3d';
+import { activeCamera, apply, cameraAt, cameraDistance, compose, followers, invert, multiply, paintOrder, project, projectedQuad, worldMatrix } from '../src/core/scene3d';
 import { clip, fails, run } from './fixtures';
 
 const W = 1280;
@@ -358,5 +358,50 @@ describe('desenho no canvas comum', () => {
       },
     });
     expect(seen).toBe(1);
+  });
+});
+
+describe('ordem de pintura das camadas 3D', () => {
+  type V = [number, number, number];
+  /** Um cartão w × h no espaço (px), girado em Y. */
+  const card = (x: number, y: number, z: number, w: number, h: number, rotY = 0) => {
+    const m = compose([x, y, z], [0, (rotY * Math.PI) / 180, 0], [1, 1, 1]);
+    return ([[-w / 2, h / 2, 0], [w / 2, h / 2, 0], [w / 2, -h / 2, 0], [-w / 2, -h / 2, 0]] as V[]).map((c) => apply(m, c)) as unknown as readonly [V, V, V, V];
+  };
+  const order = (...quads: ReturnType<typeof card>[]) => paintOrder(quads, cameraAt(scene(), 1), W, H);
+
+  it('no mesmo plano vale a ordem das camadas; em planos paralelos, a mais perto fica na frente', () => {
+    expect(order(card(0, 0, 0, 400, 400), card(100, 0, 0, 100, 50))).toEqual([0, 1]);
+    expect(order(card(0, 0, 50, 100, 50), card(0, 0, 0, 400, 400))).toEqual([1, 0]);
+  });
+
+  it('o texto colado num cartão girado fica na frente dele, mesmo no lado que vai para longe', () => {
+    // O meio do texto está mais longe da câmera que o meio do cartão: pelo meio, ele sumiria atrás.
+    const m = compose([0, 0, 0], [0, Math.PI / 4, 0], [1, 1, 1]);
+    const at = (x: number) => apply(m, [x, 0, 2]);
+    for (const x of [-180, 180]) {
+      const [px, py, pz] = at(x);
+      expect(order(card(0, 0, 0, 500, 300, 45), card(px, py, pz, 100, 40, 45))).toEqual([0, 1]);
+      expect(order(card(px, py, pz, 100, 40, 45), card(0, 0, 0, 500, 300, 45))).toEqual([1, 0]);
+    }
+  });
+
+  it('toda camada tem um lugar, mesmo quando se atravessam', () => {
+    const r = order(card(0, 0, 0, 300, 300, 60), card(0, 0, 0, 300, 300, -60), card(0, 0, 10, 300, 300, 0));
+    expect([...r].sort()).toEqual([0, 1, 2]);
+  });
+});
+
+describe('mistura numa camada 3D', () => {
+  it('vira cena própria, para se misturar com o que está atrás', () => {
+    const p = run(scene(), [
+      { op: 'updateClip', clipId: 't1', set: { threeD: true } },
+      { op: 'updateClip', clipId: 's1', set: { threeD: true } },
+    ]);
+    expect(drawItemsAt(p, 1).filter((l) => l.kind === 'scene')).toHaveLength(1);
+    const q = run(p, [{ op: 'updateClip', clipId: 't1', set: { blend: 'multiply' } }]);
+    const scenes = drawItemsAt(q, 1).filter((l) => l.kind === 'scene');
+    expect(scenes).toHaveLength(2);
+    expect(scenes.find((l) => l.clips[0].id === 't1')?.soft).toBe(true);
   });
 });

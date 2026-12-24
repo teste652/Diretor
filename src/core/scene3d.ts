@@ -378,3 +378,78 @@ export const has3D = (p: Project): boolean => p.clips.some(is3D);
 
 /** O clipe existe no espaço 3D? (reexportado para quem só importa daqui) */
 export { isSpatial };
+
+/** Afastado menos que isso (px do projeto) do plano da outra, a camada está no mesmo plano: vale a ordem das camadas. */
+const SAME_PLANE = 0.75;
+
+/**
+ * A ordem de desenho das camadas da cena, da de trás para a da frente (a posição de cada uma na fila). `quads`: os 4
+ * cantos de cada camada, na ordem das camadas. Comparar só a distância do meio erra quando elas estão viradas: o texto
+ * colado num cartão girado tem o meio mais longe que o do cartão e mesmo assim fica por cima. Aqui, quem está do lado
+ * da câmera do plano da outra vem depois; no mesmo plano, vale a ordem das camadas; atravessadas, a distância do meio.
+ */
+export function paintOrder(quads: readonly (readonly [Vec3, Vec3, Vec3, Vec3])[], cam: Camera3D, W: number, H: number): number[] {
+  const n = quads.length;
+  const eye = apply(cam.world, [0, 0, 0]);
+  const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const inv = invert(cam.world);
+  const info = quads.map((q) => {
+    const u = sub(q[1], q[0]);
+    const v = sub(q[3], q[0]);
+    let normal: Vec3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const len = Math.hypot(...normal);
+    // Virada para a câmera; de perfil (ou sem tamanho), o plano dela não diz nada.
+    const side = len > 1e-9 ? dot(normal, sub(eye, q[0])) / len : 0;
+    const flat = Math.abs(side) > 1e-3;
+    normal = normal.map((k) => (k / (len || 1)) * (side < 0 ? -1 : 1)) as Vec3;
+    const depth = q.reduce((s, c) => s - apply(inv, c)[2], 0) / 4;
+    const at = q.map((c) => project(cam, W, H, c));
+    const box = at.every(Boolean) ? [Math.min(...at.map((c) => c!.x)), Math.min(...at.map((c) => c!.y)), Math.max(...at.map((c) => c!.x)), Math.max(...at.map((c) => c!.y))] : null;
+    return { q, normal, flat, depth, box };
+  });
+  /** De que lado de `a` está `b`: 1 na frente (do lado da câmera), −1 atrás, 0 no mesmo plano, null atravessada. */
+  const side = (a: (typeof info)[number], b: (typeof info)[number]): 1 | 0 | -1 | null => {
+    if (!a.flat) return null;
+    const d = b.q.map((c) => dot(a.normal, sub(c, a.q[0])));
+    const lo = Math.min(...d);
+    const hi = Math.max(...d);
+    if (lo > -SAME_PLANE && hi < SAME_PLANE) return 0;
+    return lo > -SAME_PLANE ? 1 : hi < SAME_PLANE ? -1 : null;
+  };
+  // after[i]: as que têm de vir depois de i. `wait`: quantas ainda faltam antes de cada uma.
+  const after: number[][] = info.map(() => []);
+  const wait = new Array<number>(n).fill(0);
+  for (let i = 0; i < n; i++)
+    for (let j = i + 1; j < n; j++) {
+      const a = info[i];
+      const b = info[j];
+      if (a.box && b.box && (a.box[0] > b.box[2] || b.box[0] > a.box[2] || a.box[1] > b.box[3] || b.box[1] > a.box[3])) continue;
+      let front: number | null = side(a, b);
+      if (front === null || front === 0) {
+        const back = side(b, a);
+        front = back === null ? front : back === 0 ? 0 : -back;
+      }
+      const first = front === null ? (a.depth >= b.depth - 1e-3 ? i : j) : front >= 0 ? i : j;
+      const next = first === i ? j : i;
+      after[first].push(next);
+      wait[next]++;
+    }
+  const rank = new Array<number>(n).fill(-1);
+  for (let k = 0; k < n; k++) {
+    let best = -1;
+    for (let i = 0; i < n; i++) {
+      if (rank[i] >= 0) continue;
+      if (best < 0) {
+        best = i;
+        continue;
+      }
+      // Livres primeiro; entre elas (ou se todas se prendem numa volta), a mais longe.
+      const free = Number(wait[i] === 0) - Number(wait[best] === 0);
+      if (free > 0 || (free === 0 && info[i].depth > info[best].depth + 1e-3)) best = i;
+    }
+    rank[best] = k;
+    for (const j of after[best]) wait[j]--;
+  }
+  return rank;
+}

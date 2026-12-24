@@ -4,6 +4,31 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Prender no vídeo** (no lugar do Grudar na cena). Escolha um título, imagem, forma ou grupo e clique no lugar do vídeo em que ele deve ficar preso (o peito, a parede, o carro). Ele anda com o vídeo sem criar keyframes, então a posição, o tamanho e as animações dele continuam livres:
+  - **Suavidade**, **Tamanho junto** e **Giro junto**, para mexer depois sem refazer nada.
+  - **De** e **Até:** fica parado na tela e só depois passa a andar com o vídeo.
+  - Se escorregar, corrija o quadro errado: o resto do caminho se ajusta.
+  - Para sozinho no corte de cena e diz onde. O que já estava grudado com keyframes continua valendo.
+- **Grupo (Ctrl+G):** várias camadas andam, crescem, giram e somem juntas, com keyframes do grupo. Ctrl+Shift+G solta e deixa tudo no lugar.
+- **Recorte da pessoa mais fino** (seção Atrás da pessoa):
+  - O recorte saía um quadro atrasado. Agora sai no quadro certo.
+  - **Contorno** e **Borda suave** não deixam mais a borda serrilhada.
+  - **Capricho:** para vídeo com zoom, a IA olha só o pedaço que aparece, no tamanho final. Demora mais e pega fio de cabelo.
+  - **Clarear só para a IA** (cena escura), **Borda firme**, **Fechar vãos**, **Cor do cabelo** e **Cor do fundo**.
+  - **Pincel:** pinte "É pessoa" ou "É fundo" onde a IA errou, e o traço anda junto com a imagem.
+  - **Corrigir a pior mancha** e a conferência quadro a quadro valem também no recorte da IA, e avisam quando não dá para conferir.
+- **Máscara por pontos que segue um objeto** (carro, avião, janela): desenhe num quadro e clique em **Seguir o objeto**. Ela anda, cresce, gira e inclina com ele, em poucos keyframes para ajustar.
+- **Simplificar** no painel de keyframes: o mesmo movimento com menos pontos.
+- **Copiar pontos** e **Colar pontos** no gráfico da curva: leva a animação para outra camada, ou traz uma lista de segundos e valores de uma planilha.
+- **Trocar o arquivo de um clipe** nas Propriedades, em **Arquivo**: mantém posição, keyframes, máscara, cor e efeitos.
+- **Motion 3D:**
+  - Texto ou imagem em cima de um cartão girado não some mais atrás dele.
+  - A parte transparente de uma imagem não esconde mais o que está atrás.
+  - A **Mistura** (Multiplicar, Clarear...) funciona também em camada com 3D.
+  - Os números de X, Y e Z aparecem inteiros.
+- **Título subindo ou descendo devagar** anda liso, sem degraus, na prévia e no MP4.
+- **Camada e keyframe criados na agulha** valem já naquele quadro (antes, às vezes, só no seguinte).
+- **IA:** troca só uma etapa da proposta sem refazer as outras, confere um pedaço do quadro no tamanho real, não importa o mesmo arquivo duas vezes durante uma exportação e não diz mais que o projeto mudou quando ele não mudou.
 - **Prender no 3D do vídeo.** O texto (imagem ou forma) fica preso num carro, num prédio ou num espelho como se fosse parte dele: a câmera gira e ele acompanha, com a perspectiva certa e sem keyframes. Nas Propriedades, seção **Prender no 3D do vídeo**:
   - **Marcar objeto:** arraste na prévia em volta dele (**Com volume**, como um carro; **Plano**, como um espelho). O Diretor acha o 3D sozinho em alguns segundos.
   - **Prender em:** clique um **Ponto**, uma **Linha** em que o texto se apoia ou os quatro cantos de uma **Superfície**.

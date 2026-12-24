@@ -3,6 +3,8 @@
 // de aplicar qualquer uma delas.
 
 import { type ClipGlue, type GlueMark, normalizeGlue } from './glue';
+import { type ClipPin, groupMembers, isGroup, normalizePin } from './attach';
+import { groupBlock, groupOps, moveAll, pinBlock, pinOps, planPin, simplifyOps, SMOOTH_PROPS, ungroupOps } from './attachOps';
 import { canHaveLayerBlur, canHaveSceneLight, LAYER_BLUR_MAX, normalizeLayerBlur, normalizeSceneLight, type SceneLight, sceneLightErrors } from './sceneLight';
 import { glueOps, planGlueOp } from './glueOps';
 import {
@@ -183,7 +185,13 @@ import {
   sidesBetween,
   finalPxPerPlanePx,
 } from './mask';
+import { type PaintOp, type PaintStroke, normalizePaint, planPaint } from './cutoutPaint';
+import { type CutoutTune, mergeTune, normalizeTune, tuneError } from './cutoutTune';
 import { edgeTrackStore, followEdgeOps } from './edgeFollow';
+import { solveStore } from './glue';
+import { followShapeOps } from './maskFollow';
+import { KEYS_MAX } from './keyText';
+import { toTimeline } from './speed';
 import { edgePlaceAt } from './render';
 import {
   type EdgeEdit,
@@ -286,6 +294,8 @@ export type ClipChanges = {
   front?: boolean;
   /** Vídeo: recorte automático da pessoa, para as camadas "Atrás da pessoa" (false tira). */
   cutout?: boolean;
+  /** Vídeo: como a IA olha o vídeo e como a borda do recorte é tratada (null num campo tira ele; null aqui tira todos). */
+  cutoutTune?: { [K in keyof CutoutTune]?: CutoutTune[K] | null } | null;
   /** Vídeo: a linha na faixa Vídeo (0 = a de baixo, a principal; cada linha acima fica por cima na imagem). */
   row?: number;
   /** Efeito de vídeo: troca o modelo, a semente ou os letreiros da câmera (camera null tira os que foram mudados). */
@@ -522,6 +532,8 @@ export type NewClipSpec = {
   threeD?: boolean;
   /** Segue esta camada 3D ou câmera. */
   parentId?: string;
+  /** Só na forma: é um grupo (invisível), com o ponto do meio (px, a partir do meio do quadro). Use a operação group. */
+  group?: { x: number; y: number };
   /** Volume (título, forma e imagem 3D). */
   solid?: Partial<Solid3D>;
   /** Legenda: palavras destacadas e o emoji em cima. */
@@ -547,6 +559,8 @@ export type NewClipSpec = {
   front?: boolean;
   /** Vídeo: recorte automático da pessoa. */
   cutout?: boolean;
+  /** Vídeo: como a IA olha o vídeo e como a borda do recorte é tratada (null num campo tira ele; null aqui tira todos). */
+  cutoutTune?: { [K in keyof CutoutTune]?: CutoutTune[K] | null } | null;
   /** Vídeo: a linha na faixa Vídeo (sem ela, 0 = a de baixo; 1 = por cima da de baixo, 2 = por cima da 1...). */
   row?: number;
   /** Efeito de vídeo (kind "effect"): o modelo e, na câmera, os letreiros. */
@@ -719,6 +733,15 @@ export type Op =
    * saem e entram os quadros que bastam (erro de até `tolerance` px, padrão 0,35).
    */
   | { op: 'followEdge'; edgeTrackId: string; tolerance?: number }
+  /** A máscara por pontos `index` anda, cresce e gira com o objeto (solveId do track_point); `time`: o quadro em que ela está certa. */
+  /**
+   * Muitos pontos de uma vez numa propriedade: [segundos do clipe, valor]. Com `replace` (o comum), os de antes saem.
+   * `ease`: a curva de todos (sem: linear, que é o certo para um movimento medido quadro a quadro).
+   */
+  | { op: 'setKeyframes'; clipId: string; prop: string; keys: [number, number][]; ease?: Easing; replace?: boolean; group?: string }
+  /** Troca o arquivo do clipe por outro da Mídia, do mesmo tipo: fica tudo o que foi feito nele (posição, keyframes, máscara, cor). */
+  | { op: 'swapMedia'; clipId: string; mediaId: string; in?: number }
+  | { op: 'followShape'; clipId: string; index?: number; solveId: string; time?: number; tolerance?: number }
   /**
    * Macro do recorte por outra camada (track matte): `source` vira o molde do clipe (e some da imagem). `mode` alpha
    * (onde a outra tem imagem) ou luma (onde ela é clara); `invert` mostra o contrário; `remove` tira.
@@ -765,6 +788,47 @@ export type Op =
     }
   /** Primitiva do Prender no 3D: o lugar da camada no objeto (null solta). */
   | { op: 'setGlue'; clipId: string; glue: ClipGlue | null }
+  /**
+   * Prender no vídeo: título, imagem, forma ou grupo anda com um ponto seguido do vídeo (`solveId` de track_point), sem
+   * keyframe nenhum. A posição da camada continua dela: mexer em x/y muda o lugar sem mexer no caminho. `at` (px do
+   * projeto): o ponto preso, no instante `time` (nele a camada fica onde está); sem ele, o meio do pedaço marcado.
+   * `size` e `turn` (0 a 100): quanto cresce e gira junto (padrão 100 e 0). `smooth` (0 a 100, padrão 20): 0 colado, mais
+   * é mais macio. `from`/`to` (s; null tira): só anda com o vídeo nesse trecho e fica parada fora dele. `fix`: neste
+   * instante, sair do caminho em dx, dy px (null apaga as correções). `clear`: tira os keyframes de posição que a camada
+   * tinha. `remove`: solta (fica onde está em `time`); com `keyframes`, o caminho vira poucos keyframes editáveis.
+   */
+  | {
+      op: 'pin';
+      clipId: string;
+      solveId?: string;
+      at?: [number, number];
+      time?: number;
+      size?: number;
+      turn?: number;
+      smooth?: number;
+      from?: number | null;
+      to?: number | null;
+      fix?: { time: number; dx: number; dy: number } | null;
+      clear?: boolean;
+      remove?: boolean;
+      keyframes?: boolean;
+      tolerance?: number;
+    }
+  | { op: 'setPin'; clipId: string; pin: ClipPin | null }
+  /** Pincel do recorte automático: "é pessoa" / "é fundo" (src/core/cutoutPaint.ts). */
+  | PaintOp
+  /** O resultado do paintCutout (só a interface e as macros usam). */
+  | { op: 'setPaint'; clipId: string; strokes: PaintStroke[] | null }
+  /**
+   * Agrupar: as camadas passam a ter um dono invisível (`id`) com posição, tamanho, giro e opacidade próprios, em volta
+   * do meio delas. Os keyframes do grupo valem para todas; cada uma guarda os seus. Desagrupar deixa tudo onde está.
+   */
+  | { op: 'group'; clipIds: string[]; id?: string; name?: string }
+  | { op: 'ungroup'; clipId: string }
+  /** Menos keyframes para o mesmo movimento (erro até `tolerance` px, padrão 0,5) e, com `smooth` (0 a 100), mais macio. */
+  | { op: 'simplifyKeyframes'; clipId: string; props?: string[]; tolerance?: number; smooth?: number }
+  /** Soma `by` ao valor fixo ou a todos os keyframes da propriedade, sem mudar as curvas (o caminho inteiro anda). */
+  | { op: 'offsetProperty'; clipId: string; prop: string; by: number }
   /**
    * Macro do congelar quadro: no vídeo `clipId` (sem ele, o de cima na agulha), em `at` (segundos da linha do tempo),
    * entra um pedaço parado de `duration` s (padrão 3) com o quadro daquele instante; o vídeo é dividido ali e o que
@@ -869,7 +933,7 @@ export const TAG_OPS: Op['op'][] = ['addTag', 'updateTag', 'removeTag'];
 export const isTagOnly = (ops: Op[]): boolean => ops.length > 0 && ops.every((o) => TAG_OPS.includes(o.op));
 
 /** Operações que só a interface usa (o Claude não importa arquivos, não trava/esconde faixas nem mexe nas etiquetas). */
-export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'addLut', 'setGlue', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps', ...TAG_OPS];
+export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'addLut', 'setGlue', 'setPin', 'setPaint', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps', ...TAG_OPS];
 
 /**
  * O FPS do projeto é só da pessoa: a IA não o troca (nem num projeto antigo em "Auto"). Devolve a mensagem
@@ -910,12 +974,12 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow', 'neon'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
-const MASK_ITEM_FIELDS = ['shape', 'invert', 'points', 'mode', 'person', 'edits'];
+const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
@@ -957,10 +1021,21 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   removeEdgeEdit: ['clipId', 'index', 'id', 'all'],
   densifyMask: ['clipId', 'index', 'spacing', 'from', 'to'],
   followEdge: ['edgeTrackId', 'tolerance'],
+  setKeyframes: ['clipId', 'prop', 'keys', 'ease', 'replace', 'group'],
+  swapMedia: ['clipId', 'mediaId', 'in'],
+  followShape: ['clipId', 'index', 'solveId', 'time', 'tolerance'],
   setMatte: ['clipId', 'source', 'mode', 'invert', 'remove'],
   followTrack: ['trackId', 'clipId', 'target', 'size', 'tolerance'],
   glue3d: ['clipId', 'solveId', 'marks', 'turn', 'size', 'inside', 'x', 'y', 'scale', 'box', 'remove'],
   setGlue: ['clipId', 'glue'],
+  pin: ['clipId', 'solveId', 'at', 'time', 'size', 'turn', 'smooth', 'from', 'to', 'fix', 'clear', 'remove', 'keyframes', 'tolerance'],
+  setPin: ['clipId', 'pin'],
+  paintCutout: ['clipId', 'id', 'mode', 'points', 'time', 'size', 'soft', 'from', 'to', 'solveId', 'remove'],
+  setPaint: ['clipId', 'strokes'],
+  group: ['clipIds', 'id', 'name'],
+  ungroup: ['clipId'],
+  simplifyKeyframes: ['clipId', 'props', 'tolerance', 'smooth'],
+  offsetProperty: ['clipId', 'prop', 'by'],
   freezeFrame: ['clipId', 'at', 'duration'],
   insertFreeze: ['clipId', 't', 'start', 'duration', 'newId'],
   pasteClips: ['clips', 'at'],
@@ -1463,7 +1538,7 @@ const isGlueKind = (c: Clip): c is TitleClip | ImageClip | ShapeClip => c.kind =
 
 /** threeD, parentId e solid de um clipe novo ou mudado (`c` é o clipe; num clipe novo, o tipo e o id dele). */
 /** O encaixe da imagem (fit), o vídeo na frente das imagens (front), o recorte automático da pessoa (cutout) e a linha do vídeo na faixa Vídeo (row). */
-function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown; cutout?: unknown; row?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown; cutout?: unknown; cutoutTune?: unknown; row?: unknown }, push: (code: OpError['code'], m: string) => void): void {
   if (f.row !== undefined) {
     if (kind !== 'video') push('invalid_param', 'row vale só para vídeo (a linha na faixa Vídeo, para pôr um vídeo por cima de outro).');
     else if (!isVideoRow(f.row)) push('invalid_param', `row deve ser um inteiro de 0 a ${VIDEO_ROW_MAX} (0 = a linha de baixo; cada linha acima fica por cima).`);
@@ -1479,6 +1554,10 @@ function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown;
   if (f.cutout !== undefined) {
     if (kind !== 'video') push('invalid_param', 'cutout vale só para vídeo (o recorte automático da pessoa).');
     else if (typeof f.cutout !== 'boolean') push('invalid_param', 'cutout deve ser true ou false.');
+  }
+  if (f.cutoutTune !== undefined) {
+    const bad = kind !== 'video' ? 'cutoutTune vale só para vídeo (o recorte automático da pessoa).' : tuneError(f.cutoutTune);
+    if (bad) push('invalid_param', bad);
   }
 }
 
@@ -1581,6 +1660,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateColorKey(c.kind, c.colorKey, push);
       validateTextFx(c.kind, c.textFx, push);
       if (c.shape !== undefined && c.kind !== 'shape') push('invalid_param', 'shape vale só para kind "shape".');
+      if (c.group !== undefined && (c.kind !== 'shape' || !isObj(c.group) || !isNum(c.group.x) || !isNum(c.group.y))) push('invalid_param', 'group vale só para kind "shape", com {x, y} (use a operação group).');
       if (c.effect !== undefined && c.kind !== 'effect') push('invalid_param', 'effect vale só para kind "effect".');
       if (c.kind === 'effect') {
         if (!isObj(c.effect) || !isEffectPreset(c.effect.preset)) push('invalid_param', `effect.preset: ${EFFECT_PRESET_IDS.join(', ')}.`);
@@ -1767,6 +1847,10 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     }
     case 'splitClip': {
       const c = need(o.clipId);
+      if (c && isGroup(c)) {
+        push('invalid_param', 'Um grupo não se divide: divida as camadas de dentro.');
+        break;
+      }
       if (!c) break;
       if (!isNum(o.at)) push('invalid_param', 'at deve ser um número (segundos da linha do tempo).');
       else {
@@ -2164,6 +2248,44 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       break;
     }
+    case 'setKeyframes': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (!Array.isArray(o.keys) || !o.keys.length || o.keys.length > KEYS_MAX || !o.keys.every((k) => Array.isArray(k) && k.length === 2 && k.every(isNum))) {
+        push('invalid_param', `keys: de 1 a ${KEYS_MAX} pontos [segundos desde o começo do clipe, valor].`);
+        break;
+      }
+      if (o.replace !== undefined && typeof o.replace !== 'boolean') push('invalid_param', 'replace deve ser true ou false.');
+      if (isStr(o.prop) && isShapeProp(o.prop)) push('invalid_param', 'A forma da máscara não é um número: use setMaskShape em cada instante.');
+      if (e.length) break;
+      try {
+        applyOps(p, keysOps(p, o));
+      } catch (err) {
+        if (!(err instanceof OpValidationError)) throw err;
+        push(err.errors[0].code, err.errors[0].message);
+      }
+      break;
+    }
+    case 'swapMedia': {
+      const c = need(o.clipId);
+      if (!c) break;
+      const m = p.media.find((x) => x.id === o.mediaId);
+      if (c.kind !== 'video' && c.kind !== 'audio' && c.kind !== 'image') push('invalid_param', 'swapMedia vale para vídeo, imagem e áudio.');
+      else if (!m) push('target_not_found', `Mídia "${String(o.mediaId)}" não existe.`);
+      else if (!swapFits(c, m)) push('invalid_param', `Troque ${c.kind === 'image' ? 'uma imagem por outra imagem' : c.kind === 'video' ? 'um vídeo por outro vídeo' : 'um áudio por outro arquivo com som'}.`);
+      else if (o.in !== undefined && (!isNum(o.in) || o.in < 0 || o.in > m.duration - MIN_DURATION)) push('out_of_range', `in vai de 0 a ${(m.duration - MIN_DURATION).toFixed(2)} s neste arquivo.`);
+      break;
+    }
+    case 'followShape': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (o.time !== undefined && !isNum(o.time)) push('invalid_param', 'time deve ser um número (segundos da linha do tempo).');
+      if (o.tolerance !== undefined && (!isNum(o.tolerance) || o.tolerance < 0.05 || o.tolerance > FOLLOW_TOLERANCE_MAX)) push('out_of_range', `tolerance vai de 0.05 a ${FOLLOW_TOLERANCE_MAX} px.`);
+      if (e.length) break;
+      const plan = shapeFollow(p, o);
+      if ('error' in plan) push('invalid_param', plan.error);
+      break;
+    }
     case 'followEdge': {
       const tr = isStr(o.edgeTrackId) ? edgeTrackStore.get(o.edgeTrackId) : undefined;
       if (!tr) {
@@ -2317,6 +2439,89 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (!isGlueKind(c)) push('invalid_param', 'Só título, imagem ou forma se prendem no 3D do vídeo.');
       else if (o.glue !== null && !normalizeGlue(o.glue)) push('invalid_param', 'glue inválido.');
       else if (o.glue !== null && !is3D(c)) push('invalid_param', 'Ligue o 3D da camada antes.');
+      break;
+    }
+    case 'setPin': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (!isGlueKind(c)) push('invalid_param', 'Só título, imagem, forma ou grupo se prende num ponto do vídeo.');
+      else if (o.pin !== null && !normalizePin(o.pin)) push('invalid_param', 'pin inválido.');
+      break;
+    }
+    case 'setPaint':
+      need(o.clipId);
+      break;
+    case 'paintCutout': {
+      if (!need(o.clipId)) break;
+      for (const k of ['time', 'from', 'to'] as const) if (o[k] !== undefined && !(o[k] === null && k !== 'time') && !isNum(o[k])) push('invalid_param', `${k} deve ser um número (segundos da linha do tempo).`);
+      if (o.mode !== undefined && o.mode !== 'person' && o.mode !== 'back') push('invalid_param', 'mode deve ser "person" (é pessoa) ou "back" (é fundo).');
+      if (o.size !== undefined && (!isNum(o.size) || o.size < 1 || o.size > 600)) push('out_of_range', 'size (px do vídeo final) vai de 1 a 600.');
+      if (o.soft !== undefined && (!isNum(o.soft) || o.soft < 0 || o.soft > 100)) push('out_of_range', 'soft vai de 0 a 100.');
+      if (o.points !== undefined && (!Array.isArray(o.points) || !o.points.every((q) => Array.isArray(q) && q.length === 2 && q.every(isNum)))) push('invalid_param', 'points deve ser [[x, y], ...] em px do projeto.');
+      if (o.remove !== undefined && typeof o.remove !== 'boolean') push('invalid_param', 'remove deve ser true ou false.');
+      if (e.length) break;
+      const plan = planPaint(p, o, 'novo');
+      if ('error' in plan) push('invalid_param', plan.error);
+      break;
+    }
+    case 'pin': {
+      const c = need(o.clipId);
+      if (!c) break;
+      const block = pinBlock(p, c);
+      if (block) {
+        push('invalid_param', block);
+        break;
+      }
+      for (const k of ['clear', 'remove', 'keyframes'] as const) if (o[k] !== undefined && typeof o[k] !== 'boolean') push('invalid_param', `${k} deve ser true ou false.`);
+      if (o.time !== undefined && !isNum(o.time)) push('invalid_param', 'time deve ser um número (segundos da linha do tempo).');
+      if (o.tolerance !== undefined && (!isNum(o.tolerance) || o.tolerance < 0.05 || o.tolerance > FOLLOW_TOLERANCE_MAX)) push('out_of_range', `tolerance vai de 0.05 a ${FOLLOW_TOLERANCE_MAX} px.`);
+      if (o.remove) {
+        if (!(c as Layer3DClip).pin) push('target_not_found', 'Esta camada não está presa num ponto do vídeo.');
+        break;
+      }
+      if (o.keyframes) push('invalid_param', 'keyframes vale com remove: true (solta e grava o caminho).');
+      for (const k of ['size', 'turn', 'smooth'] as const) if (o[k] !== undefined && (!isNum(o[k]) || o[k] < 0 || o[k] > 100)) push('out_of_range', `${k} vai de 0 a 100.`);
+      for (const k of ['from', 'to'] as const) if (o[k] !== undefined && o[k] !== null && !isNum(o[k])) push('invalid_param', `${k} deve ser um número (segundos da linha do tempo) ou null.`);
+      if (o.at !== undefined && (!Array.isArray(o.at) || o.at.length !== 2 || !o.at.every(isNum))) push('invalid_param', 'at deve ser [x, y] em px do projeto.');
+      if (o.fix !== undefined && o.fix !== null && (!isObj(o.fix) || ![o.fix.time, o.fix.dx, o.fix.dy].every(isNum))) push('invalid_param', 'fix deve ser {time, dx, dy} (ou null para apagar as correções).');
+      if (e.length) break;
+      const plan = planPin(p, o);
+      if ('error' in plan) push('invalid_param', plan.error);
+      break;
+    }
+    case 'group': {
+      if (!Array.isArray(o.clipIds) || !o.clipIds.length || !o.clipIds.every(isStr) || new Set(o.clipIds).size < o.clipIds.length) {
+        push('invalid_param', 'clipIds deve ser uma lista de ids, sem repetir.');
+        break;
+      }
+      if (o.clipIds.map((id) => need(id)).includes(undefined as never)) break;
+      if (e.length) break;
+      if (o.id !== undefined && (!isStr(o.id) || !o.id || findClip(p, o.id))) push('invalid_param', 'id deve ser um id novo.');
+      if (o.name !== undefined && !isStr(o.name)) push('invalid_param', 'name deve ser texto.');
+      const block = groupBlock(p, o.clipIds);
+      if (block) push('invalid_param', block);
+      break;
+    }
+    case 'ungroup': {
+      const c = need(o.clipId);
+      if (c && !isGroup(c)) push('invalid_param', 'Esta camada não é um grupo.');
+      break;
+    }
+    case 'simplifyKeyframes': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (o.props !== undefined && (!Array.isArray(o.props) || !o.props.every((k) => isStr(k) && propDef(k)?.kinds.includes(c.kind)))) push('invalid_param', 'props deve ser uma lista de propriedades desta camada.');
+      if (o.tolerance !== undefined && (!isNum(o.tolerance) || o.tolerance < 0.05 || o.tolerance > FOLLOW_TOLERANCE_MAX)) push('out_of_range', `tolerance vai de 0.05 a ${FOLLOW_TOLERANCE_MAX} px.`);
+      if (o.smooth !== undefined && (!isNum(o.smooth) || o.smooth < 0 || o.smooth > 100)) push('out_of_range', 'smooth vai de 0 a 100.');
+      if (!e.length && !(o.props ?? SMOOTH_PROPS).some((k) => (c.props[k]?.keyframes.length ?? 0) > 2)) push('invalid_param', 'Não há keyframes para simplificar (são precisos 3 ou mais numa propriedade).');
+      break;
+    }
+    case 'offsetProperty': {
+      const c = need(o.clipId);
+      if (!c) break;
+      const d = propDef(o.prop);
+      if (!d || !d.kinds.includes(c.kind)) push('invalid_param', `Propriedade "${String(o.prop)}" não existe nesta camada.`);
+      if (!isNum(o.by)) push('invalid_param', 'by deve ser um número.');
       break;
     }
     case 'glue3d': {
@@ -2893,6 +3098,34 @@ function retimeEdges(c: Clip, newDur: number, map: (t: number) => number | null)
   l.mask = fromMaskItems(items.map((it) => (it.edits?.length ? { ...it, edits: retimeEdgeEdits(it.edits, newDur, map) } : it)))!;
 }
 
+/** O arquivo serve no lugar do que o clipe usa? */
+export function swapFits(c: Clip, m: MediaItem): boolean {
+  if (c.kind === 'image') return !!m.still;
+  if (c.kind === 'video') return !m.still && m.width > 0;
+  return c.kind === 'audio' && !m.still && m.hasAudio;
+}
+
+/** Os pontos do setKeyframes, um por um. */
+function keysOps(p: Project, o: Extract<Op, { op: 'setKeyframes' }>): Op[] {
+  const c = findClip(p, o.clipId)!;
+  const clear = o.replace !== false && !!c.props[o.prop]?.keyframes.length;
+  return [
+    ...(clear ? [{ op: 'clearKeyframes' as const, clipId: c.id, prop: o.prop, ...(o.group !== undefined ? { group: o.group } : {}) }] : []),
+    ...o.keys.map(([t, v]): Op => ({ op: 'setKeyframe', clipId: c.id, prop: o.prop, t: round(t), v, ease: o.ease ?? 'linear', ...(o.group !== undefined ? { group: o.group } : {}) })),
+  ];
+}
+
+/** Os pontos de animação do followShape. */
+function shapeFollow(p: Project, o: Extract<Op, { op: 'followShape' }>): Op[] | { error: string } {
+  const c = findClip(p, o.clipId);
+  if (c?.kind !== 'video') return { error: 'followShape vale para a máscara por pontos de um vídeo.' };
+  if (c.threeD) return { error: 'Com o 3D ligado, a máscara não segue o objeto (desligue o 3D do vídeo).' };
+  const s = solveStore.get(o.solveId);
+  if (!s) return { error: `O caminho "${o.solveId}" não existe mais: use track_point de novo.` };
+  if (s.mediaId !== c.mediaId || s.kind !== 'surface') return { error: 'Use o solveId do track_point feito neste vídeo.' };
+  return followShapeOps(p, c, o.index ?? 0, s, o.time ?? toTimeline(c, s.t0), planePx(p, c), o.tolerance);
+}
+
 /** Até onde (px do vídeo final) o ponto x/y de um setEdgeEdit pode ficar da borda da máscara. */
 const EDGE_XY_NEAR = 40;
 
@@ -3048,9 +3281,50 @@ export function expandOp(p: Project, o: Op): Op[] {
   }
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target, { size: o.size, tolerance: o.tolerance });
   if (o.op === 'glue3d') return glueOps(p, o);
+  if (o.op === 'pin') return applyOps(p, pinOps(p, o)).applied;
+  if (o.op === 'paintCutout') {
+    const plan = planPaint(p, o, newId('trc'));
+    if ('error' in plan) throw new Error(plan.error);
+    return [{ op: 'setPaint', clipId: o.clipId, strokes: plan.strokes.length ? plan.strokes : null }];
+  }
+  if (o.op === 'group') return applyOps(p, groupOps(p, o)).applied;
+  if (o.op === 'ungroup') return applyOps(p, ungroupOps(p, o.clipId)).applied;
+  if (o.op === 'offsetProperty') return applyOps(p, moveAll(findClip(p, o.clipId)!, o.prop, o.by)).applied;
+  if (o.op === 'simplifyKeyframes') return applyOps(p, simplifyOps(p, findClip(p, o.clipId)!, o.props ?? SMOOTH_PROPS, o.tolerance ?? 0.5, o.smooth ?? 0)).applied;
+  if (o.op === 'removeClip') {
+    // Apagar um grupo apaga o que está dentro (Desagrupar solta).
+    const c = findClip(p, o.clipId)!;
+    return isGroup(c) ? [...groupMembers(p, c.id).map((m): Op => ({ op: 'removeClip', clipId: m.id })), o] : [o];
+  }
+  if (o.op === 'shiftClips') {
+    // Um grupo anda no tempo com as camadas dele.
+    const ids = new Set(o.clipIds);
+    for (const id of o.clipIds) if (isGroup(findClip(p, id)!)) for (const m of groupMembers(p, id)) ids.add(m.id);
+    return [ids.size === o.clipIds.length ? o : { ...o, clipIds: [...ids] }];
+  }
+  if (o.op === 'updateClip' && o.set.start !== undefined && isGroup(findClip(p, o.clipId)!)) {
+    const c = findClip(p, o.clipId)!;
+    const delta = round(o.set.start - c.start);
+    const inside = groupMembers(p, c.id).map((m) => m.id);
+    if (inside.length && Math.abs(delta) > EPS) return [o, { op: 'shiftClips', clipIds: inside, delta }];
+  }
   if (o.op === 'setMask') return setMaskOps(p, o);
   if (o.op === 'setMaskShape') return setMaskShapeOps(p, o);
   if (o.op === 'setEdgeEdit' || o.op === 'removeEdgeEdit') return edgeEditOps(p, o);
+  if (o.op === 'setKeyframes') return applyOps(p, keysOps(p, o)).applied;
+  if (o.op === 'swapMedia' && o.in === undefined) {
+    const c = findClip(p, o.clipId)!;
+    if (!isMediaClip(c)) return [{ ...o, in: 0 }];
+    // Arquivo mais curto: começa antes e, se nem assim couber, o clipe encurta.
+    const m = p.media.find((x) => x.id === o.mediaId)!;
+    const need = isFrozen(c) ? 0 : c.duration * speedOf(c);
+    return [{ ...o, in: round(Math.max(0, Math.min(c.in, m.duration - Math.max(need, MIN_DURATION)))) }];
+  }
+  if (o.op === 'followShape') {
+    const ops = shapeFollow(p, o);
+    if ('error' in ops) throw new Error(ops.error);
+    return applyOps(p, ops).applied;
+  }
   if (o.op === 'followEdge') {
     const tr = edgeTrackStore.get(o.edgeTrackId)!;
     const c = findClip(p, tr.clipId)!;
@@ -3086,8 +3360,11 @@ export function expandOp(p: Project, o: Op): Op[] {
       at = ins.at;
       ops.push(...ins.ops);
     }
+    // Um grupo colado leva as camadas copiadas junto com ele.
+    const ids = new Map(clips.map((c) => [c.id, newId(ID_PREFIX[c.kind])]));
     for (const c of clips) {
-      const clip = { ...c, id: newId(ID_PREFIX[c.kind]), start: round(at + (c.start - origin)), props: freshKeyframeIds(c.props) };
+      const par = (c as Layer3DClip).parentId;
+      const clip = { ...c, id: ids.get(c.id)!, ...(par && ids.has(par) ? { parentId: ids.get(par)! } : {}), start: round(at + (c.start - origin)), props: freshKeyframeIds(c.props) };
       ops.push({ op: 'insertClip', clip });
     }
     return ops;
@@ -3531,6 +3808,7 @@ function applyPrimitive(p: Project, o: Op): void {
           name: s.name ?? '',
           duration: dur(),
           shape: roundShape(normalizeShape({ ...DEFAULT_SHAPE, ...(s.shape ?? {}) })),
+          ...(s.group ? { group: { x: s.group.x, y: s.group.y } } : {}),
           ...l3d,
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
           ...(s.behind ? { behind: true } : {}),
@@ -3549,6 +3827,7 @@ function applyPrimitive(p: Project, o: Op): void {
         const m = p.media.find((x) => x.id === s.mediaId)!;
         const inn = round(s.in ?? 0);
         const sp = normalizeSpeed(s.speed ?? 1);
+        const tune = s.cutoutTune ? normalizeTune(s.cutoutTune) : undefined;
         const mc = {
           ...base,
           name: s.name ?? m.name,
@@ -3562,7 +3841,7 @@ function applyPrimitive(p: Project, o: Op): void {
         };
         clip =
           s.kind === 'video'
-            ? ({ ...mc, kind: 'video', ...l3d, ...(s.front ? { front: true } : {}), ...(s.cutout ? { cutout: true } : {}), ...(s.row ? { row: s.row } : {}) } satisfies VideoClip)
+            ? ({ ...mc, kind: 'video', ...l3d, ...(s.front ? { front: true } : {}), ...(s.cutout ? { cutout: true } : {}), ...(tune ? { cutoutTune: tune } : {}), ...(s.row ? { row: s.row } : {}) } satisfies VideoClip)
             : ({ ...mc, kind: 'audio' } satisfies AudioClip);
       } else if (s.kind === 'title') {
         clip = {
@@ -3600,6 +3879,21 @@ function applyPrimitive(p: Project, o: Op): void {
         } satisfies CaptionClip;
       }
       p.clips.push(clip);
+      return;
+    }
+    case 'swapMedia': {
+      const c = findClip(p, o.clipId) as VideoClip | AudioClip | ImageClip;
+      const old = p.media.find((x) => x.id === c.mediaId);
+      const m = p.media.find((x) => x.id === o.mediaId)!;
+      if (!c.name || c.name === old?.name) c.name = m.name;
+      c.mediaId = m.id;
+      if (!isMediaClip(c)) return;
+      const inn = round(o.in ?? 0);
+      const fits = isFrozen(c) ? c.duration : Math.max(MIN_DURATION, Math.floor(((m.duration - inn) / speedOf(c)) * 1000) / 1000);
+      c.in = inn;
+      if (fits < c.duration) applyPrimitive(p, { op: 'updateClip', clipId: c.id, set: { duration: fits } });
+      // Os traços do pincel do recorte eram da imagem antiga.
+      if (c.kind === 'video') delete c.cutoutPaint;
       return;
     }
     case 'updateClip': {
@@ -3652,6 +3946,11 @@ function applyPrimitive(p: Project, o: Op): void {
       if (c.kind === 'video' && s.cutout !== undefined) {
         if (s.cutout) c.cutout = true;
         else delete c.cutout;
+      }
+      if (c.kind === 'video' && s.cutoutTune !== undefined) {
+        const tune = mergeTune(c.cutoutTune, s.cutoutTune);
+        if (tune) c.cutoutTune = tune;
+        else delete c.cutoutTune;
       }
       if (c.kind === 'effect' && s.effect) {
         const preset = s.effect.preset ?? c.effect.preset;
@@ -4112,6 +4411,27 @@ function applyPrimitive(p: Project, o: Op): void {
       else delete c.glue;
       return;
     }
+    case 'setPin': {
+      const c = findClip(p, o.clipId) as Layer3DClip;
+      const pin = o.pin && normalizePin(o.pin);
+      if (pin) c.pin = pin;
+      else delete c.pin;
+      return;
+    }
+    case 'setPaint': {
+      const c = findClip(p, o.clipId) as VideoClip;
+      const strokes = normalizePaint(o.strokes);
+      if (strokes) c.cutoutPaint = strokes;
+      else delete c.cutoutPaint;
+      return;
+    }
+    case 'paintCutout':
+    case 'pin':
+    case 'group':
+    case 'ungroup':
+    case 'simplifyKeyframes':
+    case 'offsetProperty':
+      throw new Error(`${o.op} deve ser expandida antes de aplicar`);
     case 'glue3d':
       throw new Error('glue3d deve ser expandida antes de aplicar');
     case 'addLut':
@@ -4336,6 +4656,22 @@ export function describeOp(o: Op): string {
       return `Importar LUT ${o.lut.name}`;
     case 'setTransition':
       return o.type === null ? 'Tirar transição' : `Transição ${o.duration !== undefined ? transitionLabel({ type: o.type, duration: o.duration, direction: o.direction }) : (transitionDef(o.type)?.label ?? o.type)}`;
+    case 'paintCutout':
+      return o.remove ? 'Tirar traço do recorte' : o.id && !o.points ? 'Ajuste do traço do recorte' : o.mode === 'back' ? 'Pincel do recorte: é fundo' : 'Pincel do recorte: é pessoa';
+    case 'setPaint':
+      return 'Pincel do recorte';
+    case 'pin':
+      return o.remove ? (o.keyframes ? 'Prender no vídeo: virar keyframes' : 'Soltar do vídeo') : o.fix ? 'Corrigir o lugar no vídeo' : 'Prender no vídeo';
+    case 'setPin':
+      return o.pin ? 'Prender no vídeo' : 'Soltar do vídeo';
+    case 'group':
+      return `Agrupar ${o.clipIds.length} camadas`;
+    case 'ungroup':
+      return 'Desagrupar';
+    case 'simplifyKeyframes':
+      return 'Simplificar keyframes';
+    case 'offsetProperty':
+      return `Mover toda a animação de ${propDef(o.prop)?.label ?? o.prop}`;
     case 'glue3d':
       return o.remove ? 'Soltar do 3D do vídeo' : 'Prender no 3D do vídeo';
     case 'setGlue':
@@ -4364,6 +4700,12 @@ export function describeOp(o: Op): string {
       return o.all ? 'Tirar os ajustes da borda' : 'Tirar ajuste da borda';
     case 'densifyMask':
       return 'Mais pontos na borda da máscara';
+    case 'setKeyframes':
+      return `${o.keys.length} pontos em ${propDef(o.prop)?.label ?? o.prop}`;
+    case 'swapMedia':
+      return 'Trocar a mídia';
+    case 'followShape':
+      return 'Máscara seguindo o objeto';
     case 'followEdge':
       return 'Máscara seguindo a borda';
     case 'setMatte':

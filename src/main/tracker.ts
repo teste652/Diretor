@@ -5,15 +5,15 @@
 //
 // Roda como tarefa em segundo plano: um quadro por vez (a janela continua respondendo), com o andamento e o cancelar.
 
-import { type ChildProcess, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { constants as osConstants, setPriority } from 'node:os';
 import { join } from 'node:path';
+import { rawFrames } from './rawFrames';
 import { type Gray, LOST_SCORE, MAX_LOST, RegionTracker, type TrackSample } from '../core/tracking';
 
 /** Muda quando o rastreador muda: os caminhos guardados deixam de valer. */
-const TRACK_VERSION = 1;
+const TRACK_VERSION = 2;
 /** Largura máxima dos quadros analisados. */
 const ANALYSIS_WIDTH = 640;
 /** Para trás, o vídeo é lido em pedaços deste tamanho (s), do fim para o começo. */
@@ -45,111 +45,9 @@ export interface TrackResult {
 
 type Deps = { ffmpegPath: () => string | null; dir: () => string };
 
-/** Lê os quadros em cinza de [start, start + dur) do arquivo, na taxa `fps`, no tamanho w×h. */
-async function* grayFrames(ff: string, path: string, start: number, dur: number, fps: number, w: number, h: number, signal: AbortSignal, onProc: (p: ChildProcess) => void): AsyncGenerator<Gray> {
-  for await (const data of rawFrames(ff, path, start, dur, `fps=${fps},scale=${w}:${h}:flags=area,format=gray`, 'gray', w * h, signal, onProc)) yield { w, h, data };
-}
-
-/**
- * Lê os quadros de [start, start + dur) do arquivo pelo filtro `vf` do ffmpeg, cada um com `size` bytes no formato
- * `pixFmt` (gray, rgb24...), um por vez (o ffmpeg espera quem lê).
- */
-export async function* rawFrames(
-  ff: string,
-  path: string,
-  start: number,
-  dur: number,
-  vf: string,
-  pixFmt: string,
-  size: number,
-  signal: AbortSignal,
-  onProc: (p: ChildProcess) => void,
-): AsyncGenerator<Uint8Array> {
-  const args = [
-    '-hide_banner',
-    '-nostdin',
-    '-loglevel',
-    'error',
-    '-ss',
-    start.toFixed(6),
-    '-i',
-    path,
-    '-t',
-    dur.toFixed(6),
-    '-an',
-    '-sn',
-    '-vf',
-    vf,
-    '-f',
-    'rawvideo',
-    '-pix_fmt',
-    pixFmt,
-    'pipe:1',
-  ];
-  const proc = spawn(ff, args, { windowsHide: true });
-  onProc(proc);
-  try {
-    if (proc.pid) setPriority(proc.pid, osConstants.priority.PRIORITY_BELOW_NORMAL);
-  } catch {
-    /* prioridade normal */
-  }
-  const queue: Uint8Array[] = [];
-  let pending: Buffer = Buffer.alloc(0);
-  let ended = false;
-  let error = '';
-  let wake: (() => void) | null = null;
-  const poke = () => {
-    const fn = wake;
-    wake = null;
-    fn?.();
-  };
-  proc.stdout!.on('data', (chunk: Buffer) => {
-    pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-    while (pending.length >= size) {
-      queue.push(new Uint8Array(pending.subarray(0, size)));
-      pending = pending.subarray(size);
-    }
-    // Não deixa acumular: espera o rastreador.
-    if (queue.length > 8) proc.stdout!.pause();
-    poke();
-  });
-  proc.stderr!.on('data', (d: Buffer) => {
-    error = (error + d.toString()).slice(-2000);
-  });
-  proc.on('close', () => {
-    ended = true;
-    poke();
-  });
-  proc.on('error', (e) => {
-    error = e.message;
-    ended = true;
-    poke();
-  });
-  const stop = () => {
-    try {
-      proc.kill('SIGKILL');
-    } catch {
-      /* já saiu */
-    }
-  };
-  signal.addEventListener('abort', stop, { once: true });
-  try {
-    for (;;) {
-      if (signal.aborted) return;
-      if (queue.length) {
-        const g = queue.shift()!;
-        if (queue.length < 4 && proc.stdout!.isPaused()) proc.stdout!.resume();
-        yield g;
-        continue;
-      }
-      if (ended) break;
-      await new Promise<void>((r) => (wake = r));
-    }
-    if (!signal.aborted && proc.exitCode && proc.exitCode !== 0) throw new Error(error.trim().split('\n').pop() || `ffmpeg saiu com ${proc.exitCode}`);
-  } finally {
-    signal.removeEventListener('abort', stop);
-    stop();
-  }
+/** O que está na tela em `count` instantes a partir de `start` (s do arquivo), em cinza, no tamanho w×h. */
+async function* grayFrames(ffmpeg: string, path: string, start: number, count: number, fps: number, w: number, h: number, signal: AbortSignal, onProc: (p: ChildProcess) => void): AsyncGenerator<Gray> {
+  for await (const data of rawFrames({ ffmpeg, path, start, fps, count, vf: `scale=${w}:${h}:flags=area,format=gray`, pixFmt: 'gray', size: w * h }, signal, onProc)) yield { w, h, data };
 }
 
 const tick = () => new Promise<void>((r) => setImmediate(r));
@@ -212,7 +110,7 @@ export function registerTracker(deps: Deps) {
       let first: Gray | null = null;
       let tr: RegionTracker | null = null;
       let i = 0;
-      for await (const g of grayFrames(ff, req.path, req.t0, req.to - req.t0 + 0.5 / fps, fps, w, h, ac.signal, (p) => (proc = p))) {
+      for await (const g of grayFrames(ff, req.path, req.t0, Math.floor((req.to - req.t0) * fps + 0.5) + 1, fps, w, h, ac.signal, (p) => (proc = p))) {
         const t = req.t0 + i / fps;
         i++;
         if (t > req.to + 1e-6) break;
@@ -249,7 +147,7 @@ export function registerTracker(deps: Deps) {
         const start = Math.max(req.from, end - BACK_CHUNK);
         const chunk: { t: number; g: Gray }[] = [];
         let j = 0;
-        for await (const g of grayFrames(ff, req.path, start, end - start, fps, w, h, ac.signal, (p) => (proc = p))) {
+        for await (const g of grayFrames(ff, req.path, start, Math.ceil((end - start) * fps - 0.5), fps, w, h, ac.signal, (p) => (proc = p))) {
           const t = start + j / fps;
           j++;
           if (t < end - 0.5 / fps) chunk.push({ t, g });

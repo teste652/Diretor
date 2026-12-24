@@ -128,6 +128,8 @@ textarea.input { height: 64px; padding: 6px 8px; resize: vertical; }
 .size-field .size-number { width: auto; min-width: 0; height: 30px; padding-right: 7px; }
 .size-field .size-number .input { flex: 1 1 0; width: 0; padding: 0 2px 0 7px; }
 /* Sem as setinhas do campo: o número inteiro (até 1000) cabe. */
+.axis-field .input::-webkit-inner-spin-button,
+.axis-field .input::-webkit-outer-spin-button,
 .size-field .size-number .input::-webkit-inner-spin-button,
 .size-field .size-number .input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .placement-hint { margin: 4px 0 0; font-size: 11px; }
@@ -236,6 +238,12 @@ canvas.brushing { cursor: not-allowed; }
 /* Grudar na cena: marcando na prévia o pedaço do fundo a seguir. */
 .scene-pick { position: absolute; left: 0; top: 0; overflow: visible; z-index: 3; }
 .scene-pick .scene-pick-catcher { fill: rgba(0, 0, 0, 0.18); pointer-events: all; cursor: crosshair; }
+.scene-pick .scene-pick-catcher.clear { fill: transparent; cursor: none; }
+.cutout-stroke { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke: #6ef0c8; opacity: 0.28; pointer-events: none; }
+.cutout-stroke.back { stroke: #ff5a6a; }
+.cutout-stroke.now { opacity: 0.55; }
+.cutout-cursor { fill: none; stroke: #6ef0c8; stroke-width: 1.5; pointer-events: none; }
+.cutout-cursor.back { stroke: #ff5a6a; }
 .scene-pick .scene-pick-box { fill: rgba(110, 240, 200, 0.12); stroke: #6ef0c8; stroke-width: 1.5; stroke-dasharray: 6 4; pointer-events: none; }
 .scene-pick .scene-pick-tip { fill: #fff; font-size: 13px; paint-order: stroke; stroke: rgba(0, 0, 0, 0.7); stroke-width: 3px; pointer-events: none; }
 .glue-pick.adjust { pointer-events: none; }
@@ -366,6 +374,7 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .clip.caption { background: #2c4157; color: #e6f3ff; }
 .clip.image { background: linear-gradient(180deg, #2f5a4a, #234537); color: #dcfff0; }
 .clip.shape { background: linear-gradient(180deg, #4a4a6b, #34344f); color: #ecebff; }
+.clip.shape.group { background: repeating-linear-gradient(135deg, #3d5568 0 8px, #354b5c 8px 16px); color: #e2f3ff; }
 .clip.camera { background: linear-gradient(180deg, #5c4a2a, #45371f); color: #fff1d6; }
 /* Efeito de vídeo: muda tudo o que está embaixo dele no trecho. */
 .clip.effect { background: linear-gradient(180deg, #5a3470, #432653); color: #f6e6ff; }
@@ -999,8 +1008,13 @@ button.link:hover { text-decoration: underline; }
 .motion-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .axis-row { display: flex; gap: 6px; align-items: center; }
 .axis-row .grow, .motion-viewbar .grow { flex: 1; }
-.axis-field { flex: 1; min-width: 0; display: flex; align-items: center; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); padding-left: 8px; }
+.axis-field { flex: 1; min-width: 0; display: flex; align-items: center; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); padding-left: 6px; }
 .axis-field > span { font-size: 11px; font-weight: 800; }
+/* Os três números cabem inteiros (-1234): o vão antes do losango e a folga dentro do campo cedem o lugar. */
+.axis-row:has(> .axis-field) { gap: 4px; }
+.axis-row:has(> .axis-field) > .grow { flex: 0; margin-left: -4px; }
+.axis-row > .axis-field .input { padding: 0 2px 0 4px; font-size: 12px; }
+.axis-row:has(> .axis-field) > .btn { flex: none; padding-left: 8px; padding-right: 8px; }
 .axis-field.ax-x > span { color: #ff6b6b; }
 .axis-field.ax-y > span { color: #5ad17a; }
 .axis-field.ax-z > span { color: #5aa8ff; }
@@ -1275,3 +1289,6 @@ button.link:hover { text-decoration: underline; }
 .text-fx { display: flex; flex-direction: column; gap: 8px; }
 .text-fx > .hint { margin: 0; font-size: 11.5px; }
 .text-fx .anim-tile canvas { background: #0f1216; }
+.group-members { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.group-members .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-up { margin-bottom: 8px; }

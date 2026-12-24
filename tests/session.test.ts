@@ -295,6 +295,30 @@ describe('ajustes e etapas incrementais', () => {
     expect(s.activeStep?.label).toBe('Zoom');
   });
 
+  it('troca só uma etapa que ainda espera (replaceStep), sem mexer nas outras', () => {
+    const s = setup();
+    const rev = s.project.revision;
+    const step = (label: string, preset: 'slideUpIn' | 'fadeOut' | 'slowZoom' | 'fadeIn') => ({ label, ops: [{ op: 'animate' as const, clipId: 't1', preset }] });
+    const first = s.propose({ requestId: 'r1', baseRevision: rev, title: 'T', steps: [step('Entrada', 'slideUpIn'), step('Zoom', 'slowZoom'), step('Saída', 'fadeOut')] });
+    if (!first.ok) throw new Error(first.message);
+    const id = first.proposal.id;
+    const swap = (requestId: string, n: number, label: string) => s.propose({ requestId, baseRevision: rev, title: 'T', appendTo: id, replaceStep: n, steps: [step(label, 'fadeIn')] });
+    // A que ainda está na fila e a que está na tela.
+    expect(swap('r2', 2, 'Aparecer').ok).toBe(true);
+    expect(first.proposal.steps.map((x) => x.label)).toEqual(['Entrada', 'Aparecer', 'Saída']);
+    expect(s.activeStep?.label).toBe('Entrada');
+    expect(swap('r3', 1, 'Entrada nova').ok).toBe(true);
+    expect(s.activeStep?.label).toBe('Entrada nova');
+    s.acceptStep();
+    expect(s.activeStep?.label).toBe('Aparecer');
+    // Já aceita, ou que não existe: diz o que fazer.
+    expect(swap('r4', 1, 'x')).toMatchObject({ ok: false, message: expect.stringContaining('já foi decidida') });
+    expect(swap('r5', 9, 'x')).toMatchObject({ ok: false, message: expect.stringContaining('de 1 a 3') });
+    s.acceptStep();
+    s.acceptStep();
+    expect(first.proposal.status).toBe('done');
+  });
+
   it('recusa acrescentar a uma proposta desatualizada ou com revisão de fora', () => {
     const s = setup();
     const rev = s.project.revision;

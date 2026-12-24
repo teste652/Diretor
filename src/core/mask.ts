@@ -19,7 +19,7 @@
 // (`fillMaskAlpha`), então todos os caminhos recortam igual.
 
 import type { AnimProp, Clip, ClipKind, Keyframe, ShapePts } from './model';
-import { evalClipProp, evalProp, evalShape, propDef, shapeMark, sortedKeyframes } from './properties';
+import { evalClipProp, evalProp, evalShape, onKeyframe, propDef, shapeMark, sortedKeyframes } from './properties';
 import { type EdgeEdit, type EdgeEditNow, applyEdgeEdits, edgeEditsAt, readEdgeEdits } from './maskEdges';
 
 export type MaskShape = 'rect' | 'ellipse' | 'path';
@@ -177,7 +177,8 @@ export const shapeAnimated = (c: Clip, index = 0): boolean => !!c.props[maskPath
 export function pathPointsAt(c: Clip, index: number, local: number): MaskPoint[] | undefined {
   const it = maskItems((c as { mask?: ClipMask }).mask)[index];
   if (!it || it.shape !== 'path' || !it.points) return undefined;
-  const pts = evalShape(c.props[maskPathProp(index)], local);
+  const path = c.props[maskPathProp(index)];
+  const pts = evalShape(path, onKeyframe(path, local));
   if (!pts || pts.length !== it.points.length) return it.points;
   return it.points.map((q, i) => ({ x: pts[i][0], y: pts[i][1], ...(q.smooth ? { smooth: true } : {}) }));
 }

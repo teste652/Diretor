@@ -1,20 +1,25 @@
-// Grudar na cena: um título, imagem ou forma fica preso num lugar do vídeo (a parede, o chão, uma placa) e anda junto
-// quando a câmera do vídeo mexe. Um clique segue o fundo que está embaixo da camada; "Marcar o lugar" deixa arrastar na
-// prévia o pedaço do fundo a seguir. O rastreio é o mesmo do "Seguir um objeto" (em segundo plano, com andamento) e o
-// resultado vira pontos de animação comuns de posição (e de tamanho, com o zoom do próprio vídeo), no grupo Rastreio.
+// Prender no vídeo: um título, imagem, forma ou grupo fica preso num ponto do vídeo (o peito de alguém, uma parede, uma
+// placa) e anda junto, com o zoom e a posição do vídeo. Um clique segue o que está embaixo da camada; "Marcar o lugar"
+// deixa clicar ou arrastar na prévia. O caminho (src/core/surface.ts) não vira keyframe: a posição da camada continua
+// só dela, e Suavidade, Tamanho, Giro, De/Até e as correções podem mudar depois. "Virar keyframes" grava o caminho em
+// poucos pontos, para quem quer mexer nele à mão.
 
 import { useEffect, useRef, useState } from 'react';
-import { type Clip, findClip, in3D, type Project, type VideoClip } from '../core/model';
+import { type ClipPin, groupMembers, isGroup, settled } from '../core/attach';
+import { pinBlock } from '../core/attachOps';
+import { glueVideo } from '../core/glue';
+import { type Clip, findClip, in3D, type Layer3DClip, type Project, type VideoClip } from '../core/model';
 import type { Op } from '../core/operations';
 import { isActiveAt, planeRect, visibleClipsAt } from '../core/render';
-import { regionOnVideo } from '../core/tracking';
+import { toTimeline } from '../core/speed';
 import { imageGetter } from './images';
-import { scenePick, session, useScenePick } from './store';
+import { Slider } from './ShinePanel';
+import { solvedSpan, solving, useSolving } from './solving';
+import { pinFix, scenePick, session, usePinFix, useScenePick } from './store';
 import { clock } from './TrackingPanel';
-import { coveredRange, type Region, tracking, useTracking } from './tracking';
 import { run, showToast } from './ui';
 
-/** O rastreio de cada camada grudada (o último pedido). */
+/** O último caminho pedido por camada. */
 const stickJobs = new Map<string, string>();
 
 const isStickKind = (c: Clip) => c.kind === 'title' || c.kind === 'image' || c.kind === 'shape';
@@ -32,32 +37,46 @@ export function videoUnder(p: Project, c: Clip, t: number): VideoClip | undefine
 /** A caixa da camada no quadro (px do projeto) no instante `t`. */
 function layerBox(p: Project, c: Clip, t: number): { x0: number; y0: number; x1: number; y1: number } | null {
   if (!isStickKind(c)) return null;
+  if (isGroup(c)) {
+    const all = groupMembers(p, c.id).flatMap((m) => (isActiveAt(m, t) ? (layerBox(p, m, t) ?? []) : []));
+    return all.length ? { x0: Math.min(...all.map((b) => b.x0)), y0: Math.min(...all.map((b) => b.y0)), x1: Math.max(...all.map((b) => b.x1)), y1: Math.max(...all.map((b) => b.y1)) } : null;
+  }
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return null;
+  ({ p, c } = settled(p, c, t));
   const r = planeRect(ctx, p, c as never, t, { getVideoFrame: () => null, getImage: imageGetter(p) });
   return r ? { x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h } : null;
 }
 
+/** Pedaço mínimo a seguir (px do projeto): menor que isso não tem desenho que chegue. */
+const MIN_AREA = 0.09;
+
 /**
- * Rastreia o fundo (a região `region` do vídeo, ou o que está embaixo da camada) e, pronto, faz a camada andar junto
- * (um passo do desfazer).
+ * Segue o pedaço `area` do vídeo (ou o que está embaixo da camada) e, pronto, prende a camada nele: ela fica onde está
+ * neste instante. Um passo do desfazer.
  */
-export function startStick(layerId: string, videoId: string, t: number, size: boolean, region?: Region): void {
+export function startStick(layerId: string, videoId: string, t: number, area?: { x0: number; y0: number; x1: number; y1: number }): void {
   const p = session.view;
   const c = findClip(p, layerId);
   const v = findClip(p, videoId);
-  if (!c || !v || v.kind !== 'video') return;
+  if (!c || v?.kind !== 'video') return;
   const at = inside(v, inside(c, t, p.settings.fps), p.settings.fps);
-  let r = region;
-  if (!r) {
-    const box = layerBox(p, c, at);
-    r = (box && regionOnVideo(p, v, box, at)) ?? undefined;
-  }
-  if (!r) {
-    showToast('A camada não está em cima do vídeo neste instante.', true);
+  let b = area ?? layerBox(p, c, at);
+  if (!b) {
+    showToast('A camada não aparece neste instante.', true);
     return;
   }
-  const job = tracking.start(p, v.id, at, r);
+  // Clique ou caixa pequena: um quadrado em volta.
+  const least = MIN_AREA * Math.min(p.settings.width, p.settings.height);
+  const grow = (lo: number, hi: number): [number, number] => (hi - lo >= least ? [lo, hi] : [(lo + hi - least) / 2, (lo + hi + least) / 2]);
+  const [x0, x1] = grow(b.x0, b.x1);
+  const [y0, y1] = grow(b.y0, b.y1);
+  b = { x0: Math.max(0, x0), y0: Math.max(0, y0), x1: Math.min(p.settings.width, x1), y1: Math.min(p.settings.height, y1) };
+  if (b.x1 - b.x0 < 8 || b.y1 - b.y0 < 8) {
+    showToast('Marque um pedaço dentro do quadro.', true);
+    return;
+  }
+  const job = solving.start(p, v.id, at, [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]], 'surface', { start: c.start - 0.5, end: c.start + c.duration + 0.5 }); // prettier-ignore
   if ('error' in job) {
     showToast(job.error, true);
     return;
@@ -65,34 +84,62 @@ export function startStick(layerId: string, videoId: string, t: number, size: bo
   stickJobs.set(c.id, job.id);
   void job.finished.then((j) => {
     if (j.state !== 'done' || stickJobs.get(layerId) !== j.id) return;
-    run([{ op: 'followTrack', trackId: j.id, clipId: videoId, target: layerId, ...(size ? { size: true } : {}) }], 'Grudado na cena');
+    const now = findClip(session.view, layerId);
+    // Já presa: troca o caminho e guarda os ajustes. Senão, os keyframes de posição de antes saem (o caminho faz o papel deles).
+    run([{ op: 'pin', clipId: layerId, solveId: j.id, time: at, ...(now && !(now as Layer3DClip).pin && hasPath(now) ? { clear: true } : {}) }], 'Prender no vídeo');
   });
 }
 
-/** A camada já anda pelo rastreio (pontos de posição do grupo Rastreio). */
-const stuck = (c: Clip) => ['x', 'y'].some((k) => c.props[k]?.keyframes.some((kf) => kf.group === 'rastreio'));
+/** A posição da camada já anda por um rastreio antigo (o Grudar na cena de antes punha um keyframe a cada pedaço). */
+const hasPath = (c: Clip) => ['x', 'y'].some((k) => c.props[k]?.keyframes.some((kf) => kf.group === 'rastreio' || kf.group === 'preso'));
+
+/** Onde o caminho acaba antes da camada, em palavras. */
+function limits(v: VideoClip, c: Clip, pin: ClipPin): string[] {
+  const s = pin.solve;
+  const out: string[] = [];
+  const say = (src: number | undefined, text: (at: string) => string) => {
+    if (src === undefined) return;
+    const t = toTimeline(v, src);
+    if (t > c.start + 0.02 && t < c.start + c.duration - 0.02) out.push(text(clock(t)));
+  };
+  say(s.cutBefore, (at) => `A cena muda em ${at}: antes disso a camada fica parada.`);
+  say(s.cutAfter, (at) => `A cena muda em ${at}: segui só até ali.`);
+  say(s.lostBefore, (at) => `Antes de ${at} o lugar não aparece: a camada fica parada.`);
+  say(s.lostAfter, (at) => `O lugar some em ${at}: dali em diante a camada fica parada.`);
+  return out;
+}
 
 export function StickSection({ clip: c, time: t }: { clip: Clip; time: number }) {
-  useTracking();
+  useSolving();
   const pick = useScenePick();
-  const [size, setSize] = useState(true);
-  if (!isStickKind(c) || in3D(c)) return null;
+  const fixing = usePinFix() === c.id;
+  if (!isStickKind(c)) return null;
   const p = session.view;
-  const v = videoUnder(p, c, t);
-  if (!v) return null;
+  const pin = (c as Layer3DClip).pin;
+  if (!pin && (in3D(c) || pinBlock(p, c))) return null;
+  const v = (pin && glueVideo(p, pin, t)) || videoUnder(p, c, t);
+  if (!v && !pin) return null;
   const id = stickJobs.get(c.id);
-  const job = id ? tracking.get(id) : undefined;
+  const job = id ? solving.get(id) : undefined;
   const picking = pick?.layerId === c.id;
-  // O tamanho junto só importa quando o vídeo dá zoom no tempo da camada.
-  const zooms = (v.props.scale?.keyframes.length ?? 0) > 1;
-  const range = job?.state === 'done' && job.track ? coveredRange(v, job.track) : null;
-  const release = () => {
-    const ops: Op[] = ['x', 'y', 'scale'].filter((k) => c.props[k]?.keyframes.some((kf) => kf.group === 'rastreio')).map((prop) => ({ op: 'clearKeyframes', clipId: c.id, prop }));
-    if (ops.length) run(ops, 'Soltar da cena');
+  const change = (o: Omit<Extract<Op, { op: 'pin' }>, 'op' | 'clipId'>, label: string) => run([{ op: 'pin', clipId: c.id, ...o }], label);
+  const span = pin && v ? solvedSpan(v, pin.solve) : null;
+  const edge = (k: 'from' | 'to', label: string, help: string) => {
+    const src = pin?.[k];
+    return (
+      <button
+        className={`btn small ${src !== undefined ? 'on' : ''}`}
+        title={src === undefined ? help : 'Clique para tirar'}
+        onClick={() => change({ [k]: src === undefined ? t : null }, label)}
+        data-testid={`stick-scene-${k}`}
+      >
+        {src !== undefined && v ? `${label} ${clock(toTimeline(v, src))} ×` : `${label} aqui`}
+      </button>
+    );
   };
   return (
     <div className="section" data-testid="stick-scene">
-      <h4 title="A camada fica presa num lugar do vídeo e anda junto quando a câmera mexe">Grudar na cena</h4>
+      <h4 title="A camada fica presa num lugar do vídeo e anda junto quando a câmera ou a pessoa mexe">Prender no vídeo</h4>
       {job?.state === 'running' ? (
         <>
           <div className="progress" style={{ margin: '6px 0' }} data-testid="stick-scene-progress">
@@ -100,56 +147,70 @@ export function StickSection({ clip: c, time: t }: { clip: Clip; time: number })
           </div>
           <div className="row" style={{ alignItems: 'center', gap: 8 }}>
             <span className="hint" style={{ margin: 0 }}>
-              Seguindo o fundo… {Math.round(job.done * 100)}%
+              Seguindo o lugar… {Math.round(job.done * 100)}%
             </span>
-            <button className="btn small" onClick={() => tracking.cancel(job.id)} data-testid="stick-scene-cancel">
+            <button className="btn small" onClick={() => solving.cancel(job.id)} data-testid="stick-scene-cancel">
               Cancelar
             </button>
           </div>
         </>
       ) : (
-        <>
+        v && (
           <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
-            <button
-              className="btn small primary"
-              title="Segue o fundo que está embaixo da camada (a parede, o chão, uma placa). Troca a animação de posição dela."
-              onClick={() => startStick(c.id, v.id, t, size && zooms)}
-              data-testid="stick-scene-start"
-            >
-              {stuck(c) ? 'Grudar de novo' : 'Grudar na cena'}
+            <button className={`btn small ${pin ? '' : 'primary'}`} title="Segue o que está embaixo da camada agora (a roupa, a parede, uma placa)" onClick={() => startStick(c.id, v.id, t)} data-testid="stick-scene-start">
+              {pin ? 'Prender de novo aqui' : 'Prender aqui'}
             </button>
             <button
               className={`btn small ${picking ? 'on' : ''}`}
-              title="Arraste na prévia um pedaço do fundo com desenho (uma janela, uma placa, uma mancha) para a camada seguir"
-              onClick={() => scenePick.set(picking ? null : { layerId: c.id, videoId: v.id, size: size && zooms })}
+              title="Clique na prévia no lugar que a camada deve seguir, ou arraste em volta dele"
+              onClick={() => scenePick.set(picking ? null : { layerId: c.id, videoId: v.id })}
               data-testid="stick-scene-pick"
             >
-              {picking ? 'Arraste na prévia… (Esc)' : 'Marcar o lugar'}
+              {picking ? 'Clique na prévia… (Esc)' : 'Marcar o lugar'}
             </button>
-            {stuck(c) && (
-              <button className="btn small" title="Tira os pontos do rastreio: a camada para de andar com a cena" onClick={release} data-testid="stick-scene-release">
-                Soltar
+          </div>
+        )
+      )}
+      {job?.state === 'error' && (
+        <p className="hint" style={{ color: 'var(--danger, #ff6b6b)' }} data-testid="stick-scene-error">
+          {job.message}
+        </p>
+      )}
+      {pin && (
+        <>
+          {span && v && (
+            <p className="hint" data-testid="stick-scene-result">
+              {[`Presa de ${clock(Math.max(span.start, c.start))} a ${clock(Math.min(span.end, c.start + c.duration))}.`, ...limits(v, c, pin)].join(' ')}
+            </p>
+          )}
+          <Slider label="Suavidade" help="0: colada no vídeo, com o tremido dele. Mais: anda macia, como estabilizada, e pode escorregar um pouco." value={pin.smooth} min={0} max={100} onCommit={(smooth) => change({ smooth }, 'Suavidade')} onReset={() => change({ smooth: 20 }, 'Suavidade')} testId="stick-scene-smooth" />
+          <Slider label="Tamanho junto" help="100: cresce e encolhe com o vídeo. 0: sempre do mesmo tamanho." value={pin.size} min={0} max={100} unit="%" onCommit={(size) => change({ size }, 'Tamanho junto')} onReset={() => change({ size: 100 }, 'Tamanho junto')} testId="stick-scene-size" />
+          <Slider label="Giro junto" help="100: gira com o lugar marcado. 0: fica reta." value={pin.turn} min={0} max={100} unit="%" onCommit={(turn) => change({ turn }, 'Giro junto')} onReset={() => change({ turn: 0 }, 'Giro junto')} testId="stick-scene-turn" />
+          <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+            {edge('from', 'Começa a andar', 'Antes deste instante a camada fica parada na tela; daqui em diante, presa')}
+            {edge('to', 'Para', 'Deste instante em diante a camada fica parada na tela')}
+          </div>
+          <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+            <button
+              className={`btn small ${fixing ? 'on' : ''}`}
+              title="Vá ao quadro em que a camada escorregou, ligue aqui e arraste ela na prévia para o lugar certo: o resto do caminho se ajusta"
+              onClick={() => pinFix.set(fixing ? null : c.id)}
+              data-testid="stick-scene-fix"
+            >
+              {fixing ? 'Arraste a camada… (pronto)' : 'Corrigir neste quadro'}
+            </button>
+            {pin.fix && (
+              <button className="btn small" title="Volta ao caminho que o Diretor seguiu" onClick={() => change({ fix: null }, 'Tirar as correções')} data-testid="stick-scene-unfix">
+                Tirar correções
               </button>
             )}
+            <button className="btn small" title="O caminho vira poucos keyframes da camada, para mexer neles e nas curvas" onClick={() => change({ remove: true, keyframes: true }, 'Prender no vídeo: virar keyframes')} data-testid="stick-scene-bake">
+              Virar keyframes
+            </button>
+            <button className="btn small" title="A camada para de andar com o vídeo e fica onde está agora" onClick={() => change({ remove: true, time: t }, 'Soltar do vídeo')} data-testid="stick-scene-release">
+              Soltar
+            </button>
           </div>
-          {zooms && (
-            <label className="row" style={{ gap: 6, marginTop: 6, alignItems: 'center' }} title="Com o zoom do vídeo, a camada cresce e encolhe junto">
-              <input type="checkbox" checked={size} onChange={(e) => setSize(e.target.checked)} data-testid="stick-scene-size" />
-              <span className="hint" style={{ margin: 0 }}>
-                Tamanho junto com o zoom
-              </span>
-            </label>
-          )}
-          {job?.state === 'error' && (
-            <p className="hint" style={{ color: 'var(--danger, #ff6b6b)' }} data-testid="stick-scene-error">
-              {job.message}
-            </p>
-          )}
-          {range && stuck(c) && (
-            <p className="hint" data-testid="stick-scene-result">
-              Grudado de {clock(range.start)} a {clock(range.end)}.
-            </p>
-          )}
         </>
       )}
     </div>
@@ -157,7 +218,7 @@ export function StickSection({ clip: c, time: t }: { clip: Clip; time: number })
 }
 
 /**
- * Na prévia, marcando o lugar: arrastar desenha a caixa do pedaço do fundo; soltar começa o rastreio. Esc cancela.
+ * Na prévia, marcando o lugar: um clique escolhe o ponto, arrastar desenha a caixa do pedaço; soltar começa a seguir. Esc cancela.
  */
 export function ScenePickOverlay(props: { project: Project; time: number; k: number; offX: number; offY: number; width: number; height: number }) {
   const pick = useScenePick();
@@ -190,18 +251,12 @@ export function ScenePickOverlay(props: { project: Project; time: number; k: num
     start.current = null;
     setBox(null);
     if (!b) return;
-    // Da tela para os px do projeto.
+    // Da tela para os px do projeto. Um clique vale um quadrado em volta do ponto.
     const toP = (x: number, y: number) => ({ x: (x - props.offX) / props.k, y: (y - props.offY) / props.k });
     const a = toP(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
     const z = toP(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
-    if (z.x - a.x < 4 || z.y - a.y < 4) return;
-    const r = regionOnVideo(props.project, v, { x0: a.x, y0: a.y, x1: z.x, y1: z.y }, props.time);
     scenePick.set(null);
-    if (!r) {
-      showToast('Marque um pedaço em cima do vídeo.', true);
-      return;
-    }
-    startStick(pick.layerId, pick.videoId, props.time, pick.size, r);
+    startStick(pick.layerId, pick.videoId, props.time, { x0: a.x, y0: a.y, x1: z.x, y1: z.y });
   };
   return (
     <svg
@@ -236,7 +291,7 @@ export function ScenePickOverlay(props: { project: Project; time: number; k: num
       )}
       {!box && (
         <text x={props.width / 2} y={24} textAnchor="middle" className="scene-pick-tip">
-          Arraste em volta de um pedaço do fundo
+          Clique no lugar ou arraste em volta dele
         </text>
       )}
     </svg>

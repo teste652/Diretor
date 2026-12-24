@@ -61,8 +61,8 @@ const CELL = 24;
 const SAMPLES_PER_CELL = 40;
 /** Folga de cor (RGB) para um pixel contar como do outro lado. */
 const MARGIN = 14;
-/** Mancha menor que isso (px) não conta. */
-export const MIN_BLOB = 4;
+/** Mancha menor que isso (px) não conta: não se vê no vídeo. */
+export const MIN_BLOB = 5;
 /** Mancha que não passa disso (px, distância de chanfro) da borda é o serrilhado de 1 px, não vão nem invasão. */
 export const TOLERANCE = 1.5;
 

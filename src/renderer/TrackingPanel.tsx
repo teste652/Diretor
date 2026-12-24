@@ -7,8 +7,11 @@ import { type Clip, type Layer3DClip, type VideoClip, findClip, newId } from '..
 import { followCandidates, objectOnScreen } from '../core/tracking';
 import type { Op } from '../core/operations';
 import { round } from '../core/time';
+import { settled } from '../core/attach';
+import { shapeOnScreen } from '../core/maskFollow';
 import { session } from './store';
 import { type TrackJob, coveredRange, tracking, useTracking } from './tracking';
+import { solvedSpan, solving, useSolving } from './solving';
 import { run, showToast } from './ui';
 import { toTimeline } from '../core/speed';
 
@@ -168,5 +171,66 @@ function TrackDone({ job, video, onRedo }: { job: TrackJob; video: VideoClip; on
         </p>
       )}
     </>
+  );
+}
+
+/** O último caminho pedido por máscara. */
+const shapeJobs = new Map<string, string>();
+
+/** Seguir o objeto com a forma inteira (só a máscara por pontos): lugar, tamanho, giro e inclinação. */
+export function ShapeFollowBox({ clip: c, index, time }: { clip: VideoClip; index: number; time: number }) {
+  useSolving();
+  const key = `${c.id}#${index}`;
+  const job = solving.get(shapeJobs.get(key) ?? '');
+  const start = () => {
+    const p = session.view;
+    const t = Math.min(c.start + Math.max(0, c.duration - 1 / p.settings.fps), Math.max(c.start, time));
+    const s = settled(p, c, t);
+    const area = shapeOnScreen(s.p, s.c, index, t);
+    if (!area) return;
+    const r = solving.start(s.p, c.id, t, area, 'surface', { start: c.start, end: c.start + c.duration }, 'bend');
+    if ('error' in r) return showToast(r.error, true);
+    shapeJobs.set(key, r.id);
+    void r.finished.then((j) => {
+      if (j.state === 'done' && shapeJobs.get(key) === j.id) run([{ op: 'followShape', clipId: c.id, index, solveId: j.id, time: t }], 'Máscara seguindo o objeto');
+    });
+  };
+  const span = job?.state === 'done' && job.solve ? solvedSpan(c, job.solve) : null;
+  const early = span && span.end < c.start + c.duration - 0.05 && (job!.solve!.cutAfter !== undefined || job!.solve!.lostAfter !== undefined);
+  return (
+    <div className="track-box" data-testid="shape-follow">
+      <h4 style={{ margin: '12px 0 6px', fontSize: 12, color: 'var(--muted)' }}>SEGUIR O OBJETO</h4>
+      {job?.state === 'running' ? (
+        <>
+          <div className="progress" style={{ margin: '6px 0' }} data-testid="shape-follow-progress">
+            <div style={{ width: `${Math.round(job.done * 100)}%` }} />
+          </div>
+          <button className="btn small" onClick={() => solving.cancel(job.id)} data-testid="shape-follow-cancel">
+            Cancelar
+          </button>
+        </>
+      ) : (
+        <button
+          className="btn small primary"
+          title="A forma anda, cresce, gira e inclina com o que está dentro dela. Se escorregar, corrija os pontos nesse quadro e clique de novo: a correção fica."
+          onClick={start}
+          data-testid="shape-follow-start"
+        >
+          {span ? 'Seguir de novo' : 'Seguir o objeto'}
+        </button>
+      )}
+      {job?.state === 'error' && (
+        <p className="hint" style={{ color: 'var(--danger, #ff6b6b)' }} data-testid="shape-follow-error">
+          {job.message}
+        </p>
+      )}
+      {span ? (
+        <p className="hint" data-testid="shape-follow-result">
+          Seguida de {clock(span.start)} a {clock(span.end)}.{early ? (job!.solve!.cutAfter !== undefined ? ' A cena muda ali.' : ' O objeto some ali.') : ''} Escorregou? Corrija os pontos no quadro e siga de novo.
+        </p>
+      ) : (
+        job?.state !== 'running' && <p className="hint">Contorne o objeto num quadro e clique: a forma inteira anda com ele.</p>
+      )}
+    </div>
   );
 }

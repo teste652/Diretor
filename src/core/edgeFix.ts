@@ -87,6 +87,8 @@ export interface FixPlan {
   to: number;
   /** O traço de cada força testada, na ordem de FIX_PUSHES. */
   tries: { push: number; ops: Op[] }[];
+  /** No recorte automático: o traço pinta a mancha (push é o tamanho do pincel, em px). */
+  paint?: boolean;
 }
 
 /** Os traços a testar na mancha: vão encolhe a máscara ali (mostra mais a letra); letra sobre a pessoa cresce. */
@@ -128,6 +130,57 @@ export function planFix(p: Project, videoId: string, spot: Spot, editId: string)
     from: spot.from - fade - frame / 4,
     to: spot.to + fade + frame + frame / 4,
     tries: FIX_PUSHES.map((f) => ({ push: sign * f, ops: [{ op: 'setEdgeEdit', clipId: videoId, index: hit.index, edit: { ...base, push: sign * f } } as Op] })),
+  };
+}
+
+/** Os tamanhos do pincel testados no recorte automático, em vezes a grossura da mancha. */
+const PAINT_SIZES = [0.8, 1.1, 1.5, 2, 2.8, 4];
+
+/** O meio da mancha de ponta a ponta (no lado comprido dela) e a grossura típica. `pix`: os pontos dela (px do projeto). */
+export function blobLine(pix: readonly (readonly [number, number])[]): { pts: [number, number][]; thick: number } {
+  const xs = pix.map((q) => q[0]);
+  const ys = pix.map((q) => q[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const tall = y1 - y0 > x1 - x0;
+  const [lo, hi] = tall ? [y0, y1] : [x0, x1];
+  const n = Math.max(1, Math.min(24, Math.round((hi - lo + 1) / 4)));
+  const sum = Array.from({ length: n }, () => [0, 0, 0]);
+  for (const [x, y] of pix) {
+    const b = sum[Math.min(n - 1, Math.floor((((tall ? y : x) - lo) / (hi - lo + 1)) * n))];
+    b[0] += x;
+    b[1] += y;
+    b[2]++;
+  }
+  const pts = sum.filter((b) => b[2]).map((b): [number, number] => [b[0] / b[2] + 0.5, b[1] / b[2] + 0.5]);
+  return { pts, thick: Math.max(1.5, pix.length / (hi - lo + 1)) };
+}
+
+/**
+ * No recorte automático não há contorno para empurrar: o traço pinta a mancha ("é fundo" no vão, "é pessoa" na letra
+ * que passou por cima), seguindo o movimento com `solveId`. Os tamanhos testados vão na ordem de PAINT_SIZES.
+ */
+export function planPaintFix(p: Project, videoId: string, spot: Spot, pix: readonly (readonly [number, number])[], solveId?: string): FixPlan | { error: string } {
+  const v = findClip(p, videoId);
+  if (v?.kind !== 'video' || !v.cutout) return { error: 'O vídeo da pessoa não está mais no projeto.' };
+  if (!pix.length) return { error: 'Não achei a mancha neste quadro: confira de novo.' };
+  const frame = 1 / p.settings.fps;
+  const { pts, thick } = blobLine(pix);
+  const from = spot.from - frame * 0.45;
+  const to = spot.to + frame * 0.45;
+  return {
+    spot,
+    videoId,
+    index: -1,
+    from: spot.from - frame / 4,
+    to: spot.to + frame + frame / 4,
+    tries: PAINT_SIZES.map((k) => {
+      const size = Math.round(Math.min(300, Math.max(2, thick * k + 1)) * 10) / 10;
+      return {
+        push: spot.kind === 'vao' ? -size : size,
+        ops: [{ op: 'paintCutout', clipId: videoId, mode: spot.kind === 'vao' ? 'back' : 'person', points: pts, time: spot.t, size, soft: 20, from, to, ...(solveId ? { solveId } : {}) } as Op],
+      };
+    }),
+    paint: true,
   };
 }
 

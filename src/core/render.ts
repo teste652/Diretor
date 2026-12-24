@@ -30,10 +30,14 @@ import {
   personMatteClone,
   placeNear,
 } from './mask';
-import { growShifts } from './cutout';
+import { paintAt, paintOn } from './cutoutPaint';
+import type { TuneColor } from './cutoutTune';
+import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from './matteEdge';
+import { settle } from './attach';
 import { cssFont } from './fonts';
 import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
+import { FRAME_SLACK } from './time';
 import { applySceneLight, type SceneLight } from './sceneLight';
 import { needsBackdrop, type TextFxFrame, textFxFrame } from './textFx';
 import { drawTextFx } from './textFxRender';
@@ -267,10 +271,12 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
 }
 
 /** O que se desenha, do fundo para a frente: as camadas planas, as transições e cada grupo seguido de camadas 3D. */
-export type DrawItem = Layer | { kind: 'scene'; clips: Layer3DClip[]; /** Uma camada só, com luz da cena ou desfoque. */ soft?: boolean };
+export type DrawItem = Layer | { kind: 'scene'; clips: Layer3DClip[]; /** Uma camada só, com mistura, luz da cena ou desfoque. */ soft?: boolean };
 
 /** A camada tem luz da cena ou desfoque: desenhada à parte, inteira, e só então posta no quadro. */
 const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight);
+/** Numa cena 3D, a camada com mistura, luz da cena ou desfoque também entra sozinha. */
+const apartIn3D = (c: Clip): boolean => softClip(c) || !!blendOp(c);
 
 /**
  * As camadas do instante `t` com as 3D seguidas (na ordem de desenho) juntas numa cena só: dentro dela, quem está
@@ -284,7 +290,7 @@ export function drawItemsAt(p: Project, t: number): DrawItem[] {
     if (l.kind === 'clip' && mattes.has(l.clip.id)) continue;
     if (l.kind === 'clip' && is3D(l.clip)) {
       const last = out.at(-1);
-      if (softClip(l.clip)) out.push({ kind: 'scene', clips: [l.clip], soft: true });
+      if (apartIn3D(l.clip)) out.push({ kind: 'scene', clips: [l.clip], soft: true });
       else if (last?.kind === 'scene' && !last.soft) last.clips.push(l.clip);
       else out.push({ kind: 'scene', clips: [l.clip] });
     } else out.push(l);
@@ -300,14 +306,20 @@ export function colorSize(r: { w: number; h: number }, f: { width: number; heigh
 }
 
 /**
- * Folga de `isActiveAt` (s): só absorve o ruído do ponto flutuante nas pontas do
+ * Folga de `isActiveAt` (s) nos vídeos: só absorve o ruído do ponto flutuante nas pontas do
  * clipe. Quem precisa decidir do mesmo jeito qual trecho mostra um instante (a
  * agulha do Antes/Depois, os testes) usa esta constante, não o número solto.
  */
 export const ACTIVE_EPS = 1e-9;
 
+/**
+ * O clipe aparece no instante `t`? Uma camada (título, imagem, forma...) criada na agulha aparece já naquele quadro: o
+ * começo dela é guardado em milésimos e pode ficar um pouco depois do quadro (a 60 fps, 0,017 s contra 0,01667 s). As
+ * duas pontas têm a mesma folga: camadas em seguida não se sobrepõem nem deixam buraco.
+ */
 export function isActiveAt(c: Clip, t: number): boolean {
-  return t >= c.start - ACTIVE_EPS && t < c.start + c.duration - ACTIVE_EPS;
+  const slack = c.kind === 'video' ? ACTIVE_EPS : FRAME_SLACK;
+  return t >= c.start - slack && t < c.start + c.duration - slack;
 }
 
 /** Tempo no arquivo original para o tempo `t` da linha do tempo. */
@@ -909,33 +921,53 @@ export function matteAt(p: Project, c: Clip, t: number): (ClipMatte & { source: 
 
 /**
  * O recorte automático da pessoa num instante do vídeo: uma imagem branca com a pessoa na transparência, do quadro
- * inteiro do arquivo. A interface liga a fonte uma vez (src/renderer/cutouts.ts), e a prévia, a exportação e as
+ * inteiro do arquivo (ou de um pedaço dele, `crop`) no instante `src` do arquivo. A interface liga a fonte uma vez (src/renderer/cutouts.ts), e a prévia, a exportação e as
  * conferências usam a mesma. null: ainda não está pronto.
  */
-export type CutoutSource = (p: Project, c: VideoClip, t: number) => VideoFrame | null;
+export type CutoutSource = (p: Project, c: VideoClip, src: number) => VideoFrame | null;
 let cutoutSource: CutoutSource = () => null;
 export function setCutoutSource(fn: CutoutSource): void {
   cutoutSource = fn;
 }
 
-/** O recorte automático retocado: os ajustes da borda (px do vídeo final) e as máscaras de pessoa. */
+/**
+ * Trata a borda do recorte (src/core/matteEdge.ts) na placa de vídeo (src/renderer/matteEdgePass.ts). `video`: o quadro do
+ * vídeo no mesmo pedaço, só quando há regra de cor. Devolve um canvas do tamanho pedido, ou null (sem placa).
+ */
+export type MatteEdgePass = (matte: CanvasImageSource, w: number, h: number, e: MatteEdge, video: CanvasImageSource | null) => CanvasImageSource | null;
+let matteEdgePass: MatteEdgePass = () => null;
+export function setMatteEdgePass(fn: MatteEdgePass): void {
+  matteEdgePass = fn;
+}
+
+const tuneColor = (c: TuneColor | undefined) => (c ? { rgb: [1, 3, 5].map((i) => parseInt(c.color.slice(i, i + 2), 16) / 255) as [number, number, number], tol: c.tol / 100 } : undefined);
+
+/** O recorte automático retocado: a borda (px do vídeo final) e as máscaras de pessoa. */
 const cutoutCanvases = new Map<string, OffscreenCanvas>();
-function retouchedCutout(p: Project, c: VideoClip, t: number, auto: VideoFrame): VideoFrame {
+function retouchedCutout(p: Project, c: VideoClip, t: number, src: number, auto: VideoFrame, opts: RenderOptions): VideoFrame {
   const hand = maskItems(c.mask).map((it, i) => ({ i, mode: it.person ? it.retouch : undefined })).filter((x) => x.mode);
   const plane = videoFit(p, auto);
   const iw = sourceWidth(auto.image, auto.width);
   const ih = sourceHeight(auto.image, auto.height);
+  const crop = auto.crop ?? { x: 0, y: 0, w: 1, h: 1 };
   // Um px do vídeo final, em px desta imagem.
-  const px = iw / Math.max(1e-6, plane.w * finalPxPerPlanePx(c, t));
+  const px = iw / Math.max(1e-6, plane.w * crop.w * finalPxPerPlanePx(c, t));
   const val = (name: string) => evalClipProp(c, name, t) * px;
-  const moves: [number, 'left' | 'top' | 'right' | undefined][] = [
-    [val('personEdgeOffset'), undefined],
-    [val('personEdgeLeft'), 'left'],
-    [val('personEdgeTop'), 'top'],
-    [val('personEdgeRight'), 'right'],
-  ];
+  const tune = c.cutoutTune;
+  const edge: MatteEdge = {
+    offset: val('personEdgeOffset'),
+    left: val('personEdgeLeft'),
+    top: val('personEdgeTop'),
+    right: val('personEdgeRight'),
+    firm: (tune?.firm ?? 0) / 100,
+    fill: ((tune?.fill ?? 0) / 2) * px,
+    hair: tuneColor(tune?.hair),
+    skip: tuneColor(tune?.skip),
+  };
   const feather = val('personEdgeFeather');
-  if (!hand.length && feather <= 0 && moves.every(([v]) => Math.abs(v) < 0.01)) return auto;
+  const idle = matteEdgeIdle(edge);
+  const paint = (c.cutoutPaint ?? []).filter((s) => paintOn(s, src));
+  if (!hand.length && !paint.length && feather <= 0 && idle) return auto;
   let cv = cutoutCanvases.get(c.id);
   if (!cv || cv.width !== iw || cv.height !== ih) {
     if (cutoutCanvases.size > 4) cutoutCanvases.clear();
@@ -951,26 +983,7 @@ function retouchedCutout(p: Project, c: VideoClip, t: number, auto: VideoFrame):
   };
   reset(g);
   g.clearRect(0, 0, iw, ih);
-  g.drawImage(auto.image, 0, 0, iw, ih);
-  for (const [v, side] of moves) {
-    if (Math.abs(v) < 0.01) continue;
-    const from = scratch(iw, ih, 'cutout');
-    const fc = from.getContext('2d')!;
-    reset(fc);
-    fc.globalCompositeOperation = 'copy';
-    fc.drawImage(cv, 0, 0);
-    if (v > 0) for (const [dx, dy] of growShifts(v, side)) g.drawImage(from, dx, dy);
-    else {
-      // Encolher é tirar o avesso do recorte, deslocado para dentro.
-      fc.globalCompositeOperation = 'source-out';
-      fc.fillStyle = '#fff';
-      fc.fillRect(0, 0, iw, ih);
-      g.globalCompositeOperation = 'destination-out';
-      // Um lado só encolhe para o lado contrário do que cresceria (a borda esquerda entra para a direita).
-      for (const [dx, dy] of growShifts(-v, side)) g.drawImage(from, side ? -dx : dx, side ? -dy : dy);
-      g.globalCompositeOperation = 'source-over';
-    }
-  }
+  g.drawImage(idle ? auto.image : edgedMatte(auto.image, iw, ih, edge, c, crop, opts), 0, 0, iw, ih);
   if (feather > 0) {
     const from = scratch(iw, ih, 'cutout');
     const fc = from.getContext('2d')!;
@@ -982,17 +995,65 @@ function retouchedCutout(p: Project, c: VideoClip, t: number, auto: VideoFrame):
     g.drawImage(from, 0, 0);
     reset(g);
   }
+  // O pincel: "é pessoa" pinta, "é fundo" apaga, na ordem em que os traços foram feitos.
+  for (const s of paint) {
+    const { pts, k } = paintAt(s, src);
+    // Larguras do vídeo, a partir do meio, para px desta imagem.
+    const wide = iw / crop.w;
+    const at = ([x, y]: [number, number]): [number, number] => [(x + 0.5) * wide - (crop.x / crop.w) * iw, y * wide + ((0.5 - crop.y) / crop.h) * ih];
+    const size = Math.max(0.5, s.size * k * wide);
+    const blur = (s.soft / 100) * size * 0.25;
+    g.globalCompositeOperation = s.mode === 'person' ? 'source-over' : 'destination-out';
+    g.filter = blur > 0.2 ? `blur(${blur.toFixed(2)}px)` : 'none';
+    g.strokeStyle = '#fff';
+    g.lineCap = g.lineJoin = 'round';
+    g.lineWidth = Math.max(0.5, size - blur * 2);
+    g.beginPath();
+    pts.forEach((q, i) => (i ? g.lineTo(...at(q)) : g.moveTo(...at(q))));
+    // Um toque só: um ponto redondo.
+    if (pts.length === 1) g.lineTo(at(pts[0])[0] + 0.01, at(pts[0])[1]);
+    g.stroke();
+  }
+  reset(g);
   // Os retoques à mão: somam, tiram ou cercam (fora da cerca, nada é pessoa).
   for (const { i, mode } of hand) {
     const geom = { ...maskAt(c, t, i)! };
     delete geom.mode;
-    const m = maskImage({ ...geom, invert: false }, plane.w, plane.h, iw / plane.w);
+    const m = maskImage({ ...geom, invert: false }, plane.w, plane.h, Math.min(iw / (plane.w * crop.w), 4096 / Math.max(plane.w, plane.h)));
     if (!m) continue;
     g.globalCompositeOperation = mode === 'add' ? 'source-over' : mode === 'subtract' ? 'destination-out' : 'destination-in';
-    g.drawImage(m.image, 0, 0, iw, ih);
+    g.drawImage(m.image, (-crop.x / crop.w) * iw, (-crop.y / crop.h) * ih, iw / crop.w, ih / crop.h);
   }
   reset(g);
-  return { image: cv, width: auto.width, height: auto.height };
+  return { image: cv, width: auto.width, height: auto.height, ...(auto.crop ? { crop: auto.crop } : {}) };
+}
+
+/** A borda tratada; as regras de cor olham o quadro do vídeo que está na tela. */
+function edgedMatte(matte: CanvasImageSource, w: number, h: number, e: MatteEdge, c: VideoClip, crop: NonNullable<VideoFrame['crop']>, opts: RenderOptions): CanvasImageSource {
+  let video: OffscreenCanvas | null = null;
+  const f = e.hair || e.skip ? opts.getVideoFrame(c) : null;
+  if (f) {
+    video = scratch(w, h, 'cutoutVideo');
+    const vc = video.getContext('2d')!;
+    const fw = sourceWidth(f.image, f.width);
+    const fh = sourceHeight(f.image, f.height);
+    vc.globalCompositeOperation = 'copy';
+    vc.drawImage(f.image, crop.x * fw, crop.y * fh, crop.w * fw, crop.h * fh, 0, 0, w, h);
+  }
+  const done = matteEdgePass(matte, w, h, e, video);
+  if (done) return done;
+  const cv = scratch(w, h, 'cutout');
+  const cc = cv.getContext('2d')!;
+  cc.setTransform(1, 0, 0, 1, 0, 0);
+  cc.globalCompositeOperation = 'copy';
+  cc.drawImage(matte, 0, 0, w, h);
+  const d = cc.getImageData(0, 0, w, h);
+  const alpha = new Uint8Array(w * h);
+  for (let i = 0; i < alpha.length; i++) alpha[i] = d.data[i * 4 + 3];
+  const out = matteEdgeCpu(alpha, w, h, e, video?.getContext('2d')!.getImageData(0, 0, w, h).data);
+  for (let i = 0; i < alpha.length; i++) d.data.set([255, 255, 255, out[i]], i * 4);
+  cc.putImageData(d, 0, 0);
+  return cv;
 }
 
 /**
@@ -1015,12 +1076,15 @@ export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, 
   const person = isPersonMatte(m);
   // No "Atrás da pessoa", o molde é o vídeo só com a pessoa (sem a cor: só o formato importa).
   const clip = m.source;
-  const found = person && clip.kind === 'video' && clip.cutout ? cutoutSource(p, clip, t) : null;
+  const src = clip.kind === 'video' ? (opts.shownTime?.(clip) ?? sourceTime(clip, t)) : 0;
+  const found = person && clip.kind === 'video' && clip.cutout ? cutoutSource(p, clip, src) : null;
   // Recorte automático: o "vídeo" desenhado no molde é o próprio recorte. Enquanto ele não fica pronto, vale o
   // contorno à mão, se houver.
-  const auto = found && retouchedCutout(p, clip as VideoClip, t, found);
-  const src = !person ? clip : auto ? ({ ...clip, mask: undefined, videoFx: undefined, colorKey: undefined } as VisualClip) : personMatteClone(clip, t);
-  if (!src) return null;
+  const auto = found && retouchedCutout(p, clip as VideoClip, t, src, found, opts);
+  const shape = !person ? clip : auto ? ({ ...clip, mask: undefined, videoFx: undefined, colorKey: undefined } as VisualClip) : personMatteClone(clip, t);
+  // Só o formato da pessoa importa: um vídeo quase transparente (ou uma cópia escondida, só de molde) recorta igual.
+  const drawn = person && shape?.props.opacity ? ({ ...shape, props: { ...shape.props, opacity: { value: 1, keyframes: [] } } } as VisualClip) : shape;
+  if (!drawn) return null;
   const o = person ? { ...opts, colorize: undefined, ...(auto ? { getVideoFrame: () => auto } : {}) } : opts;
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
@@ -1036,19 +1100,19 @@ export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, 
   mc.globalCompositeOperation = 'source-over';
   mc.globalAlpha = 1;
   mc.clearRect(0, 0, cw, ch);
-  if (isActiveAt(src, t)) {
-    if (in3D(src)) {
+  if (isActiveAt(drawn, t)) {
+    if (in3D(drawn)) {
       // A cena do molde sozinho tem de ver o clone (com a pessoa como máscara), não o vídeo do projeto.
-      const q = person ? { ...p, clips: p.clips.map((x) => (x.id === src.id ? src : x)) } : p;
-      const img = o.scene3d?.(sceneAt(q, t, [src as Layer3DClip], undefined, o.dragOffset, o.shownTime), cw, ch, sceneSource(q, t, o, k), k) ?? null;
+      const q = person ? { ...p, clips: p.clips.map((x) => (x.id === drawn.id ? drawn : x)) } : p;
+      const img = o.scene3d?.(sceneAt(q, t, [drawn as Layer3DClip], undefined, o.dragOffset, o.shownTime), cw, ch, sceneSource(q, t, o, k), k) ?? null;
       if (img) mc.drawImage(img, 0, 0, cw, ch);
       else {
         mc.setTransform(k, 0, 0, k, 0, 0);
-        drawLayer(mc, p, src, t, o, k, false);
+        drawLayer(mc, p, drawn, t, o, k, false);
       }
     } else {
       mc.setTransform(k, 0, 0, k, 0, 0);
-      drawLayer(mc, p, src, t, o, k, false);
+      drawLayer(mc, p, drawn, t, o, k, false);
     }
     if (m.mode === 'luma') {
       mc.setTransform(1, 0, 0, 1, 0, 0);
@@ -1336,9 +1400,9 @@ function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
-  const soft = clips.length === 1 && softClip(clips[0]) && !!opts.scene3d && hasOffscreen();
+  const soft = clips.length === 1 && apartIn3D(clips[0]) && !!opts.scene3d && hasOffscreen();
   const img = opts.scene3d?.(sceneWithMattes(p, t, clips, opts, k), cw, ch, sceneSource(p, t, opts, k), k) ?? null;
-  if (img && soft) drawApart(ctx, p, clips[0], k, 'source-over', (lc) => lc.drawImage(img, 0, 0, W, H));
+  if (img && soft) drawApart(ctx, p, clips[0], k, blendOp(clips[0]) ?? 'source-over', (lc) => lc.drawImage(img, 0, 0, W, H));
   else if (img) ctx.drawImage(img, 0, 0, W, H);
   else for (const c of clips) drawFlat(ctx, p, c, t, opts, k);
 }
@@ -1402,6 +1466,8 @@ export interface TextLayout {
   whole?: boolean;
   /** Tamanho do quadro do projeto (o vazado cobre o quadro inteiro). */
   frame?: { w: number; h: number };
+  /** O texto anda ou cresce na tela: anda em fração de pixel também na vertical (`glideText`). */
+  glide?: boolean;
 }
 
 function wrap(ctx: Ctx2D, text: string, maxWidth: number): string[] {
@@ -1434,6 +1500,23 @@ export function shownText(c: TitleClip | CaptionClip, t: number): string {
 /** Meia largura da legenda no vídeo em pé: até 2% antes dos botões da direita (SAFE_ZONE_ALL.rail.x0, em safeArea.ts). */
 export const CAPTION_TALL_HALF = 0.33;
 
+/** O texto muda de lugar ou de tamanho ao longo do clipe (pontos de animação, grupo ou preso no vídeo). */
+function moves(c: TitleClip | CaptionClip): boolean {
+  if (c.kind === 'title' && (c.pin || c.parentId)) return true;
+  return (c.props.y?.keyframes.length ?? 0) > 1 || (c.props.scale?.keyframes.length ?? 0) > 1;
+}
+
+/**
+ * O navegador encaixa a linha de base de um texto reto num pixel inteiro: subindo devagar, ele anda em degraus. Uma
+ * inclinação que não se vê (menos de 1 px na largura do quadro) tira esse encaixe. O navegador arredonda a inclinação
+ * em 1/1024: abaixo de meio passo, ela some e o encaixe volta.
+ */
+function glideText(ctx: Ctx2D): void {
+  const m = ctx.getTransform();
+  if (m.b || m.c || !m.a) return;
+  ctx.transform(1, 0.75 / 1024 / Math.abs(m.d || m.a), 0, 1, 0, 0);
+}
+
 export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t: number, drag?: RenderOptions['dragOffset']): TextLayout {
   const { width: W, height: H } = p.settings;
   setTextFont(ctx, c.style);
@@ -1447,6 +1530,7 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
   const textHeight = lineHeight * lines.length;
   const opacity = evalClipProp(c, 'opacity', t);
   const extra: Partial<TextLayout> = {};
+  if (moves(c)) extra.glide = true;
   if (c.textFx) {
     const chars = Array.from(lines.join('')).filter((ch) => !/\s/.test(ch)).length;
     const fx = textFxFrame(c, t - c.start, chars, c.style.fontSize);
@@ -1472,8 +1556,11 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
   }
   // Com a âncora, a Posição X é a borda do texto (ele cresce para um lado só).
   const anchor = c.kind === 'title' && c.anchor ? (c.anchor === 'left' ? width / 2 : -width / 2) : 0;
-  let cx = W / 2 + evalClipProp(c, 'x', t) + anchor;
-  let cy = H / 2 + evalClipProp(c, 'y', t);
+  // Dentro de um grupo que gira ou cresce, o texto sai da borda dele já virado (src/core/attach.ts).
+  const out = anchor ? anchor * (c.props.outerSize?.value ?? 1) : 0;
+  const tilt = c.props.outerTurn?.value ?? 0;
+  let cx = W / 2 + evalClipProp(c, 'x', t) + out * Math.cos(tilt);
+  let cy = H / 2 + evalClipProp(c, 'y', t) + out * Math.sin(tilt);
   if (drag && drag.clipId === c.id) (cx += drag.dx), (cy += drag.dy);
   const turn = flatTurn(c, t);
   // Título de duas cores: as palavras escolhidas na cor de destaque.
@@ -1523,6 +1610,7 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   const turn = (L.turn ?? 0) * DEG;
   if (turn) ctx.rotate(turn);
   ctx.scale(L.scale, L.scale);
+  if (L.glide) glideText(ctx);
   ctx.textBaseline = 'middle';
   const padX = s.fontSize * 0.45;
   const padY = s.fontSize * 0.2;
@@ -1655,6 +1743,7 @@ export function videoRect(p: Project, c: VideoClip, f: { width: number; height: 
  * projeto vezes `opts.scale` (a prévia usa CSS para encaixar o canvas na tela).
  */
 export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptions): void {
+  p = settle(p, t, opts.shownTime, opts.dragOffset);
   const { width: W, height: H } = p.settings;
   const k = opts.scale ?? 1;
   const ox = opts.offset?.x ?? 0;
@@ -1770,7 +1859,9 @@ function drawVideoBare(ctx: Ctx2D, p: Project, c: VideoClip, t: number, opts: Re
   ctx.save();
   turnAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
   ctx.globalAlpha = Math.min(1, r.opacity);
-  ctx.drawImage(img, r.x, r.y, r.w, r.h);
+  const q = f.crop;
+  if (q) ctx.drawImage(img, r.x + r.w * q.x, r.y + r.h * q.y, r.w * q.w, r.h * q.h);
+  else ctx.drawImage(img, r.x, r.y, r.w, r.h);
   ctx.restore();
 }
 
@@ -1824,7 +1915,9 @@ export function hitTestAll(
   first = false,
 ): Clip[] {
   const hits: Clip[] = [];
-  const hit = (c: Clip) => (hits.push(c), first);
+  const real = p;
+  p = settle(p, t);
+  const hit = (c: Clip) => (hits.push(real === p ? c : findClip(real, c.id)!), first);
   const clips = visibleClipsAt(p, t).reverse();
   const { width: W, height: H } = p.settings;
   let cam: ReturnType<typeof cameraAt> | undefined;

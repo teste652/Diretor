@@ -19,7 +19,7 @@ export function registerSolver(deps: { ffmpegPath: () => string | null; dir: () 
     try {
       const st = statSync(req.path);
       const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
-      const sig = JSON.stringify(['3d', SOLVE_VERSION, req.path, st.size, Math.round(st.mtimeMs), req.kind, r6(req.t0), r6(req.from), r6(req.to), req.area.map((q) => q.map(r6))]);
+      const sig = JSON.stringify(['3d', SOLVE_VERSION, req.path, st.size, Math.round(st.mtimeMs), req.kind, r6(req.t0), r6(req.from), r6(req.to), req.area.map((q) => q.map(r6)), ...(req.kind === 'surface' ? [req.model ?? 'turn'] : [])]);
       return join(deps.dir(), `3d-${createHash('sha1').update(sig).digest('hex').slice(0, 32)}.json`);
     } catch {
       return null;
@@ -30,7 +30,7 @@ export function registerSolver(deps: { ffmpegPath: () => string | null; dir: () 
     const ffmpeg = deps.ffmpegPath();
     if (!ffmpeg) return { error: 'O ffmpeg do Diretor não foi encontrado.' };
     const area = Array.isArray(req.area) && req.area.length >= 3 && req.area.length <= 200 && req.area.every((q) => Array.isArray(q) && q.length === 2 && q.every(Number.isFinite));
-    if (!(req.width > 0 && req.height > 0) || !(req.to > req.from) || !Number.isFinite(req.t0) || !area || (req.kind !== 'object' && req.kind !== 'plane')) return { error: 'Pedido inválido.' };
+    if (!(req.width > 0 && req.height > 0) || !(req.to > req.from) || !Number.isFinite(req.t0) || !area || !['object', 'plane', 'surface'].includes(req.kind)) return { error: 'Pedido inválido.' };
     const file = fileOf(req);
     if (!file) return { error: 'O arquivo original deste vídeo não está no disco.' };
     if (existsSync(file)) {

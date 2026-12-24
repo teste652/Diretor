@@ -6,8 +6,9 @@
 import { app, type BrowserWindow, ipcMain, net, utilityProcess, type UtilityProcess } from 'electron';
 import { readdirSync, readFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
-import { cutoutFileName, cutoutSize, parseCutoutFile } from '../core/cutout';
-import type { CutoutJob } from './cutoutRun';
+import { cutoutFileName, parseCutoutFile, parseCutoutId } from '../core/cutout';
+import { lightGain, parseVariant, variantFrame } from '../core/cutoutVariant';
+import type { CutoutGroup, CutoutJob } from './cutoutRun';
 import { ensureModelFile } from './modelFile';
 
 export const CUTOUT_MODEL_URL = 'https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx';
@@ -16,15 +17,15 @@ const MODEL_CHECK = { bytes: 14_975_696, sha256: '88d4531297118f595bf2fd60f6f566
 /** O que já existe do recorte de um vídeo. */
 export interface CutoutInfo {
   fps: number;
-  /** Blocos prontos. */
-  blocks: number[];
+  /** Blocos prontos (cutoutId). */
+  blocks: string[];
 }
 
 export type CutoutEvent =
   /** Baixando a IA (bytes). */
   | { path: string; phase: 'download'; got: number; total: number }
   /** Um quadro pronto; `block`: um bloco inteiro ficou pronto. */
-  | { path: string; phase: 'frames'; frames: number; block?: number };
+  | { path: string; phase: 'frames'; frames: number; block?: string };
 
 interface Deps {
   ffmpegPath: () => string | null;
@@ -59,25 +60,25 @@ export function registerCutouts(deps: Deps) {
   async function info(path: string): Promise<CutoutInfo | { error: string }> {
     const key = deps.keyOf(path);
     if (!key) return { error: 'O arquivo original deste vídeo não está no disco.' };
-    const blocks: number[] = [];
+    const blocks: string[] = [];
     const now = new Date();
     try {
       for (const name of readdirSync(deps.dir())) {
         const f = parseCutoutFile(name);
         if (f?.key !== key) continue;
-        blocks.push(f.block);
+        blocks.push(f.id);
         // Em uso: a limpeza do teto apaga primeiro os esquecidos.
         utimesSync(join(deps.dir(), name), now, now);
       }
     } catch {
       /* pasta ainda não existe */
     }
-    return { fps: await fps(path, key), blocks: blocks.sort((a, b) => a - b) };
+    return { fps: await fps(path, key), blocks };
   }
 
-  function read(path: string, block: number): Uint8Array | null {
+  function read(path: string, block: string): Uint8Array | null {
     const key = deps.keyOf(path);
-    if (!key || !Number.isInteger(block)) return null;
+    if (!key || !parseCutoutId(block)) return null;
     try {
       return readFileSync(join(deps.dir(), cutoutFileName(key, block)));
     } catch {
@@ -94,7 +95,7 @@ export function registerCutouts(deps: Deps) {
   }
 
   /** Faz os blocos pedidos de um vídeo (um pedido por vez; a interface faz a fila). */
-  async function run(path: string, blocks: number[]): Promise<{ ok: true } | { error: string } | { cancelled: true }> {
+  async function run(path: string, blocks: string[]): Promise<{ ok: true } | { error: string } | { cancelled: true }> {
     if (child) return { error: 'Outro recorte já está em andamento.' };
     cancelled = false;
     const ffmpeg = deps.ffmpegPath();
@@ -106,15 +107,23 @@ export function registerCutouts(deps: Deps) {
     const m = await model(path);
     if (cancelled) return { cancelled: true };
     if ('error' in m) return m;
-    const { w, h } = cutoutSize(p.width, p.height);
-    const job: CutoutJob = { ffmpeg, model: m.file, path, fps: await fps(path, key), w, h, blocks: blocks.map((block) => ({ block, file: join(deps.dir(), cutoutFileName(key, block)) })) };
+    const groups = new Map<string, CutoutGroup>();
+    for (const id of blocks) {
+      const { block, tag } = parseCutoutId(id)!;
+      const v = tag ? parseVariant(tag) : null;
+      if (tag && !v) return { error: 'Pedido de recorte inválido.' };
+      let g = groups.get(tag);
+      if (!g) groups.set(tag, (g = { ...variantFrame(v, p.width, p.height), ...(v ? { gain: lightGain(v.light), fine: v.fine } : {}), blocks: [] }));
+      g.blocks.push({ block, id, file: join(deps.dir(), cutoutFileName(key, id)) });
+    }
+    const job: CutoutJob = { ffmpeg, model: m.file, path, fps: await fps(path, key), groups: [...groups.values()] };
     const result = await new Promise<{ ok: true } | { error: string } | { cancelled: true }>((resolve) => {
       const c = utilityProcess.fork(join(__dirname, 'cutout-worker.cjs'), [], { serviceName: 'Recorte da pessoa', stdio: 'pipe' });
       child = c;
       let err = '';
       let end: { ok: true } | { error: string } | null = null;
       c.stderr?.on('data', (d: Buffer) => (err = (err + d.toString()).slice(-1000)));
-      c.on('message', (msg: { frames?: number; block?: number; done?: true; error?: string }) => {
+      c.on('message', (msg: { frames?: number; block?: string; done?: true; error?: string }) => {
         if (msg.done) end = { ok: true };
         else if (msg.error) end = { error: `O recorte parou: ${msg.error}` };
         else send({ path, phase: 'frames', frames: msg.frames ?? 0, ...(msg.block !== undefined ? { block: msg.block } : {}) });
@@ -136,8 +145,8 @@ export function registerCutouts(deps: Deps) {
   }
 
   ipcMain.handle('cutout:info', (_e, path: unknown) => info(String(path)));
-  ipcMain.handle('cutout:read', (_e, path: unknown, block: unknown) => read(String(path), Number(block)));
-  ipcMain.handle('cutout:run', (_e, path: unknown, blocks: unknown) => (Array.isArray(blocks) && blocks.length && blocks.every((b) => Number.isInteger(b) && b >= 0) ? run(String(path), blocks as number[]) : { error: 'Pedido de recorte inválido.' }));
+  ipcMain.handle('cutout:read', (_e, path: unknown, block: unknown) => read(String(path), String(block)));
+  ipcMain.handle('cutout:run', (_e, path: unknown, blocks: unknown) => (Array.isArray(blocks) && blocks.length && blocks.every((b) => typeof b === 'string' && parseCutoutId(b)) ? run(String(path), blocks as string[]) : { error: 'Pedido de recorte inválido.' }));
   ipcMain.handle('cutout:cancel', () => cancel());
 
   return { stopAll: cancel };

@@ -3,6 +3,7 @@
 // contrário. Na camada plana é o retângulo dela com o giro; na camada 3D é a projeção pela câmera da cena (um plano
 // visto em perspectiva), e o caminho de volta é o raio da câmera cruzando o plano da camada.
 
+import { settled } from './attach';
 import { type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, in3D } from './model';
 import { flatTurn } from './properties';
 import { planeRect, planeSize, type VideoFrame } from './render';
@@ -47,6 +48,7 @@ export function layerPlaneMap(
   images?: (c: ImageClip) => VideoFrame | null,
 ): PlaneMap | null {
   if (c.kind !== 'video' && c.kind !== 'title' && c.kind !== 'image' && c.kind !== 'shape') return null;
+  ({ p, c } = settled(p, c, t));
   const { width: W, height: H } = p.settings;
   if (in3D(c)) {
     const sz = planeSize(ctx, p, c, t, frames, images);

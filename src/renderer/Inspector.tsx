@@ -1,4 +1,6 @@
 import { colorSummary } from '../core/color/grade';
+import { groupMembers, groupOf, isGroup } from '../core/attach';
+import { ungroupSelection } from './editActions';
 import { type CSSProperties, useDeferredValue, useEffect, useState } from 'react';
 import {
   BLEND_MODES,
@@ -33,7 +35,7 @@ import { canDetachAudio, detachAudio, setVideosFront } from './editActions';
 import { fontWeight } from '../core/fonts';
 import { NEON_COLORS, NEON_LIMITS, type NeonStyle } from '../core/neon';
 import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordChips } from './TextTemplates';
-import { type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
+import { type TrimEdge, clampTrimDelta, presetsFor, swapFits } from '../core/operations';
 import { clipLocalTime, editorPropsForKind, keyframeGroups, type PropDef, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { isMaskKind } from '../core/mask';
 import { BehindPersonSection, MaskSection, MatteSection } from './MaskPanel';
@@ -105,8 +107,45 @@ export function Inspector() {
   // A Força do efeito fica na seção dele (com o losango): não repete na Animação à mão.
   const animProps = editorPropsForKind(c.kind).filter((d) => !(c.kind === 'effect' && d.name === 'amount'));
 
+  if (isGroup(c))
+    return (
+      <div>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <strong>Grupo</strong>
+          <button className="btn small" title="As camadas voltam a ser soltas e ficam onde estão (Ctrl+Shift+G)" onClick={ungroupSelection} data-testid="ungroup">
+            Desagrupar
+          </button>
+        </div>
+        <div className="field">
+          <label>Nome</label>
+          <TextField value={c.name} onCommit={(v) => v.trim() && set({ name: v.trim() }, 'Nome do grupo')} testId="group-name" />
+        </div>
+        <div className="group-members" data-testid="group-members">
+          {groupMembers(s.view, c.id).map((m) => (
+            <button key={m.id} className="btn small" title="Escolher só esta camada" onClick={() => session.setSelection({ clipIds: [m.id] })}>
+              {clipLabel(m) || KIND_LABEL[m.kind]}
+            </button>
+          ))}
+        </div>
+        <PlacementSection clip={c} props={animProps} time={t} local={local} />
+        <StickSection clip={c} time={t} />
+        {(keyframeGroups(c).length > 0 || s.selection.keyframe?.clipId === c.id) && (
+          <div className="section">
+            <h4 title="As animações do grupo e o ponto ◆ escolhido na linha do tempo">Animação à mão</h4>
+            <Groups clip={c} />
+            <SelectedKeyframe clip={c} />
+          </div>
+        )}
+      </div>
+    );
+  const inGroup = groupOf(s.view, c);
   return (
     <div>
+      {inGroup && (
+        <button className="btn small group-up" title="Escolher o grupo inteiro" onClick={() => session.setSelection({ clipIds: [inGroup.id] })} data-testid="group-up">
+          ↑ {clipLabel(inGroup)}
+        </button>
+      )}
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <strong>{isVoiceAudio(s.view, c) ? 'Áudio' : KIND_LABEL[c.kind]}</strong>
         {isDraft && (
@@ -121,6 +160,7 @@ export function Inspector() {
           <TextField multiline value={c.text} onCommit={(v) => set({ text: v }, 'Editar texto')} testId="clip-text" />
         </div>
       )}
+      <SwapMedia clip={c} />
       <div className="field">
         <label>Início (s)</label>
         <NumberField value={c.start} min={0} step={1 / 30} digits={3} onCommit={(v) => set({ start: v }, 'Mover clipe')} />
@@ -1249,6 +1289,26 @@ function PresetPicker({ clip: c }: { clip: Clip }) {
     <div className="section" data-testid="inspector-presets">
       <h4 title="Um clique anima (entrada, saída ou o tempo todo). Depois dá para ajustar o tempo em Animação à mão.">Animar</h4>
       <AnimationGallery clip={c} />
+    </div>
+  );
+}
+
+/** O arquivo do clipe, com a troca por outro da Mídia do mesmo tipo (fica tudo o que foi feito no clipe). */
+function SwapMedia({ clip: c }: { clip: Clip }) {
+  const s = useSession();
+  if (c.kind !== 'video' && c.kind !== 'image' && c.kind !== 'audio') return null;
+  const list = s.view.media.filter((m) => m.id === c.mediaId || swapFits(c, m));
+  if (list.length < 2) return null;
+  return (
+    <div className="field">
+      <label title="Troca o arquivo e mantém posição, keyframes, máscara, cor e efeitos">Arquivo</label>
+      <select className="input" value={c.mediaId} onChange={(e) => run([{ op: 'swapMedia', clipId: c.id, mediaId: e.target.value }], 'Trocar a mídia')} data-testid="swap-media">
+        {list.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.name}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }

@@ -46,6 +46,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
         tip: 'Cor, máscara, 3D e animações do clipe copiado, sem o texto nem o vídeo.',
       },
       { keys: ['Ctrl+A'], label: 'Escolher tudo' },
+      { keys: ['Ctrl+G'], label: 'Agrupar', tip: 'As camadas escolhidas andam, crescem, giram e somem juntas. Ctrl+Shift+G desagrupa. Na prévia, um clique pega o grupo e dois cliques pegam a camada de dentro.' },
       { keys: ['Ctrl+clique'], label: 'Escolher vários', tip: 'Ctrl ou Shift + clique alterna a escolha. Também dá para arrastar uma caixa a partir de uma área vazia.' },
       { keys: ['Esc'], label: 'Soltar' },
       { keys: ['Botão direito'], label: 'Ações do clipe', tip: 'Copiar, colar efeitos, cortar, congelar, apagar... com o atalho de cada uma.' },

@@ -115,7 +115,7 @@ describe('servidor MCP', () => {
     expect(tools.map((t) => t.name).sort()).toEqual([
       'add_photo', 'analyze_reference_video', 'cancel_proposal', 'check_behind_person', 'create_visual_reference', 'editor_status', 'export_status', 'export_video',
       'find_breaths', 'get_chat_history', 'get_context', 'get_proposal', 'get_user_messages', 'import_media', 'inspect_color_key', 'inspect_image_media', 'inspect_reference_video', 'inspect_stock_photos', 'load_corners',
-      'preview_visual_edit', 'propose_edit', 'propose_storyboard', 'render_draft', 'review_edit', 'search_photos', 'track_mask_edge', 'track_object', 'track_scene3d',
+      'preview_visual_edit', 'propose_edit', 'propose_storyboard', 'render_draft', 'review_edit', 'search_photos', 'track_mask_edge', 'track_object', 'track_point', 'track_scene3d',
     ]);
   });
 

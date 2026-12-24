@@ -121,7 +121,7 @@ export async function checkBehindPersonForChat(
       tries,
       ...(best ? { best: { push: best.push, px: best.px }, applyBest: best.ops } : {}),
       hint: best
-        ? `O traço do pincel com push ${best.push} deixa a mancha em ${best.px} px (era ${before}). Proponha as ops de applyBest e confira de novo.`
+        ? `O traço do pincel ${plan.paint ? `com ${Math.abs(best.push)} px` : `com push ${best.push}`} deixa a mancha em ${best.px} px (era ${before}). Proponha as ops de applyBest e confira de novo.`
         : 'Nenhuma força do pincel melhora esta mancha: corrija a forma ali (setMaskShape, track_mask_edge) ou use o recorte automático.',
     };
   }
@@ -131,6 +131,8 @@ export async function checkBehindPersonForChat(
   const W = session.view.settings.width;
   const H = session.view.settings.height;
   const fps = session.view.settings.fps;
+  const source = findClip(job.project, job.videoId);
+  const autoCut = source?.kind === 'video' && !!source.cutout;
   const issues = [...bad, ...warn]
     .sort((a, b) => a.t - b.t)
     .slice(0, 80)
@@ -155,6 +157,7 @@ export async function checkBehindPersonForChat(
     bad: bad.length,
     warn: warn.length,
     noEdge: job.frames.filter((f) => f.noEdge).length,
+    ...(job.frames.every((f) => f.noEdge) ? { checked: false, message: 'Não deu para conferir: a letra não encosta na borda da pessoa em nenhum quadro do trecho. Isto NÃO quer dizer que está certo: olhe um quadro (render_draft).' } : {}),
     issues,
     ...(job.sheetTimes?.length ? { sheetTimes: job.sheetTimes.map(r2), sheetFrames: job.sheetTimes.map((t) => Math.round(t * fps)), image: 'Os piores quadros (no tamanho do vídeo): ciano = vão (fundo aparecendo entre a letra e a pessoa), vermelho = letra por cima da pessoa.' } : {}),
     ...(job.png ? { png: job.png } : {}),
@@ -167,6 +170,8 @@ export async function checkBehindPersonForChat(
           tryHint: `Contorno geral (px do vídeo final) testado de ${job.tries[0].offset} a ${job.tries.at(-1)!.offset}: o melhor é ${job.best.offset} (vão ${job.best.gaps} px + letra sobre a pessoa ${job.best.over} px no trecho; issues e a folha acima são do valor atual, ${job.offsetNow}). Aplique as ops de applyBest numa proposta (tiram os pontos de animação do Contorno geral) e corrija o que sobrar com setEdgeEdit no lugar.`,
         }
       : {}),
-    hint: 'vão (gap) = a máscara da pessoa está grande demais ali: setEdgeEdit com push negativo (mostra mais a letra) no lugar; invasão (over) = pequena demais: push positivo. Salto (jump) = a borda pulou nesse quadro: corrija o ponto de animação da forma. É conferência por cor (cabelo e fundo da mesma cor confundem): olhe a folha antes de mexer.',
+    hint: autoCut
+      ? 'vão (gap) = o recorte pegou fundo: {"op":"paintCutout","mode":"back"} ali; invasão (over) = a IA deixou pessoa de fora: mode "person". fixWorst: true acha a pior mancha e testa o traço. Borda toda dura, larga ou com franja: cutoutTune (firm, fine) e personEdgeOffset. É conferência por cor: olhe a folha antes de mexer.'
+      : 'vão (gap) = a máscara da pessoa está grande demais ali: setEdgeEdit com push negativo (mostra mais a letra) no lugar; invasão (over) = pequena demais: push positivo. Salto (jump) = a borda pulou nesse quadro: corrija o ponto de animação da forma. É conferência por cor (cabelo e fundo da mesma cor confundem): olhe a folha antes de mexer.',
   };
 }

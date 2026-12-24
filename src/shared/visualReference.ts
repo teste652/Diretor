@@ -37,11 +37,20 @@ export const visualReferenceInput = z.object({
   })).min(1).max(4),
 });
 
+/** Um pedaço do quadro, em pixels do vídeo (0,0 = canto de cima à esquerda): sai no tamanho real ou ampliado. */
+export type SheetRegion = readonly [number, number, number, number];
+const region = z
+  .tuple([z.number(), z.number(), z.number().min(16), z.number().min(16)])
+  .optional()
+  .describe('[x, y, largura, altura] em px do vídeo, 0,0 = canto de cima à esquerda: mostra só esse pedaço, no tamanho real (ou ampliado até 4x), para conferir borda, encaixe e poucos pixels. O quadro inteiro, ex. [0,0,1080,1920], sai em tamanho grande. Sem: o quadro inteiro em miniatura.');
+
 export const visualPreviewInput = z.object({
   baseRevision: z.number().int().min(0),
   times,
   ops: z.array(z.record(z.unknown())).min(1),
   appendTo: z.string().min(1).optional(),
+  replaceStep: z.number().int().min(1).optional(),
+  region,
   mediaIds: mediaIds.optional().describe('Opcional. Todas as mídias já aparecem com os pixels reais; as mídias indicadas aqui são cobradas: se não aparecerem nos quadros, vêm em mediaErrors.'),
 });
 
@@ -50,6 +59,7 @@ export const reviewEditInput = z.object({
   reference: z.string().trim().min(1).max(512).optional(),
   maxStillSeconds: z.number().min(1).max(30).optional(),
   times: times.optional().describe('Momentos específicos da edição para conferir na folha de quadros.'),
+  region: visualPreviewInput.shape.region,
   mediaIds: visualPreviewInput.shape.mediaIds,
   singleShot: z.boolean().optional().describe('true quando o pedido é uma cena num plano só, sem cortes: o ritmo vem do movimento dentro dela.'),
 });
@@ -88,6 +98,9 @@ export interface VisualSheet {
   times: number[];
   /** Base64 de um PNG produzido em memória, sem arquivo nem anexo no chat do editor. */
   png: string;
+  /** O pedaço mostrado (px do vídeo) e quantas vezes ele foi ampliado (1 = tamanho real). */
+  region?: number[];
+  zoom?: number;
   mediaPlaceholders?: boolean;
   mediaUsed?: string[];
   mediaErrors?: { id: string; message: string }[];
@@ -98,7 +111,7 @@ export interface ReferenceVideoSheet extends VisualSheet {
 }
 
 const visualOperations = new Set([
-  'addBackground', 'addEffect', 'addShine', 'addTemplate', 'cameraPass', 'animate', 'followTrack', 'glue3d', 'retimeGroup', 'setCanvas', 'setClipColor', 'setFormat',
+  'addBackground', 'addEffect', 'addShine', 'addTemplate', 'cameraPass', 'animate', 'followTrack', 'glue3d', 'pin', 'group', 'ungroup', 'simplifyKeyframes', 'offsetProperty', 'setKeyframes', 'swapMedia', 'followShape', 'paintCutout', 'retimeGroup', 'setCanvas', 'setClipColor', 'setFormat',
   'setColor', 'setMask', 'setMaskShape', 'addMaskPoint', 'removeMaskPoint', 'setEdgeEdit', 'removeEdgeEdit', 'densifyMask', 'followEdge', 'setMatte', 'setTransition', 'styleCaptions', 'captionToTitles', 'textEffect',
 ]);
 const visualClipChanges = new Set([

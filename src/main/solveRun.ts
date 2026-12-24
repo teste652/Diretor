@@ -5,7 +5,8 @@
 // Sem Electron: roda no processo à parte (solveWorker.ts) e nos testes.
 import { type ChildProcess, spawn } from 'node:child_process';
 import type { SolveData } from '../core/glue';
-import { type Area, PointTracker, solveObject, solvePlane } from '../core/solve3d';
+import { type Area, PLANE_FOCAL, PointTracker, solveObject, solvePlane } from '../core/solve3d';
+import { inv33, isCut, mul33, SURFACE_GAP, surfaceImage, type SurfaceModel, SurfaceTracker, thumb } from '../core/surface';
 import { showinfoTime } from './showinfo';
 
 export interface SolveRequest {
@@ -19,7 +20,10 @@ export interface SolveRequest {
   to: number;
   /** A área do objeto no quadro marcado: um polígono em frações do quadro do vídeo (pode passar da borda). */
   area: [number, number][];
-  kind: 'object' | 'plane';
+  /** "object": o 3D; "plane": uma coisa plana; "surface": o lugar, o tamanho e o giro de um pedaço (Prender no vídeo). */
+  kind: 'object' | 'plane' | 'surface';
+  /** Só no "surface": o que pode mudar no pedaço. */
+  model?: SurfaceModel;
 }
 
 export type SolveResult = Omit<SolveData, 'id' | 'mediaId'>;
@@ -38,7 +42,7 @@ export function solveSize(width: number, height: number): { w: number; h: number
 }
 
 /** Os quadros do trecho em cinza, com o tempo de cada um, na ordem. */
-async function readFrames(ffmpeg: string, req: SolveRequest, w: number, h: number, onProc: (p: ChildProcess) => void, each: (g: Uint8Array, t: number) => void): Promise<void> {
+async function readFrames(ffmpeg: string, req: Pick<SolveRequest, 'path' | 'from' | 'to'>, w: number, h: number, onProc: (p: ChildProcess) => void, each: (g: Uint8Array, t: number) => void): Promise<void> {
   // Mesma leitura da exportação (frameReader.ts): o tempo do showinfo, contado do começo do arquivo.
   const args = ['-hide_banner', '-nostdin', '-nostats', '-loglevel', 'info', '-noaccurate_seek', '-ss', Math.max(0, req.from).toFixed(6), '-copyts', '-start_at_zero', '-i', req.path];
   args.push('-map', '0:v:0', '-an', '-sn', '-dn', '-vf', `showinfo=checksum=0,scale=${w}:${h}:flags=area,format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1');
@@ -103,6 +107,7 @@ async function readFrames(ffmpeg: string, req: SolveRequest, w: number, h: numbe
 
 export async function runSolve(ffmpeg: string, req: SolveRequest, progress: (done: number) => void = () => undefined, onProc: (p: ChildProcess) => void = () => undefined): Promise<SolveResult | { error: string }> {
   const { w, h } = solveSize(req.width, req.height);
+  if (req.kind === 'surface') return runSurface(ffmpeg, req, w, h, progress, onProc);
   const tracker = new PointTracker();
   const t: number[] = [];
   const span = Math.max(1e-3, req.to - req.from);
@@ -132,4 +137,118 @@ export async function runSolve(ffmpeg: string, req: SolveRequest, progress: (don
     orbit: r(s.orbit, 3),
     points: s.points.slice(0, 1500).map((p) => [...p.X.map((v) => r(v, 5)), p.from - s.from, p.to - s.from]),
   };
+}
+
+/** Para trás, o vídeo é lido em pedaços deste tamanho (s), do fim para o começo. */
+const BACK_CHUNK = 1.5;
+
+/**
+ * Segue um pedaço do vídeo (src/core/surface.ts) do quadro marcado para a frente e para trás, até o fim do trecho, um
+ * corte de cena ou o pedaço sumir. Quadros em que algo passou na frente saem do meio dos dois lados.
+ */
+async function runSurface(ffmpeg: string, req: SolveRequest, w: number, h: number, progress: (done: number) => void, onProc: (p: ChildProcess) => void): Promise<SolveResult | { error: string }> {
+  const area: Area = req.area.map(([x, y]) => ({ x: x * w - 0.5, y: y * h - 0.5 }));
+  const model = req.model ?? 'turn';
+  const span = Math.max(1e-3, req.to - req.from);
+  const found: { t: number; M: number[]; like: number }[] = [];
+  const out: { cutBefore?: number; cutAfter?: number; lostBefore?: number; lostAfter?: number } = {};
+  let first: { g: Uint8Array; t: number } | null = null;
+  let flat = false;
+  /** Um lado: recebe os quadros na ordem em que devem ser seguidos. */
+  const side = (back: boolean) => {
+    let tr: SurfaceTracker | null = null;
+    let small: Float32Array | null = null;
+    let usual = 2;
+    let last = 0;
+    let stop = false;
+    return {
+      stopped: () => stop,
+      push(data: Uint8Array, t: number): void {
+        if (stop) return;
+        const g = { w, h, data };
+        const s = thumb(g);
+        if (small) {
+          const c = isCut(small, s, usual);
+          if (c.cut) {
+            stop = true;
+            // O corte é o começo do quadro novo; para trás, o do último quadro desta cena.
+            if (back) out.cutBefore = last;
+            else out.cutAfter = t;
+            return;
+          }
+          usual = usual * 0.8 + c.diff * 0.2;
+        }
+        small = s;
+        const img = surfaceImage(g);
+        if (!tr) {
+          tr = new SurfaceTracker(img, area, model);
+          if (tr.flat) flat = stop = true;
+          else if (!back) found.push({ t, M: [1, 0, 0, 0, 1, 0, 0, 0, 1], like: 1 });
+          last = t;
+          return;
+        }
+        const r = tr.next(img);
+        if (r) {
+          found.push({ t, ...r });
+          last = t;
+        } else if (tr.lost >= SURFACE_GAP) {
+          stop = true;
+          if (back) out.lostBefore = last;
+          else out.lostAfter = last;
+        }
+        progress(Math.min(0.99, back ? 1 - (t - req.from) / span : (t - req.t0) / span));
+      },
+      end: () => {
+        // O trecho acabou com o pedaço ainda sumido.
+        if (tr && tr.lost && !stop) {
+          if (back) out.lostBefore = last;
+          else out.lostAfter = last;
+        }
+      },
+    };
+  };
+  const ahead = side(false);
+  let proc: ChildProcess | null = null;
+  const track = (p: ChildProcess) => {
+    proc = p;
+    onProc(p);
+  };
+  await readFrames(ffmpeg, { path: req.path, from: req.t0, to: req.to }, w, h, track, (g, t) => {
+    first ??= { g, t };
+    ahead.push(g, t);
+    if (ahead.stopped()) proc?.kill('SIGKILL');
+  });
+  if (!first) return { error: 'Não consegui ler o quadro marcado deste vídeo.' };
+  if (flat) return { error: 'Este pedaço é liso demais para seguir. Marque um lugar com desenho: uma borda, uma dobra da roupa, uma placa.' };
+  ahead.end();
+  const start = first as { g: Uint8Array; t: number };
+  const behind = side(true);
+  behind.push(start.g, start.t);
+  for (let end = start.t; end > req.from + 1e-4 && !behind.stopped(); ) {
+    const from = Math.max(req.from, end - BACK_CHUNK);
+    const chunk: { g: Uint8Array; t: number }[] = [];
+    await readFrames(ffmpeg, { path: req.path, from, to: end }, w, h, track, (g, t) => {
+      if (t < end - 1e-4) chunk.push({ g, t });
+    });
+    for (const f of chunk.reverse()) behind.push(f.g, f.t);
+    if (!chunk.length) break;
+    end = Math.min(from, chunk.at(-1)!.t);
+  }
+  behind.end();
+  found.sort((a, b) => a.t - b.t);
+  if (found.length < 2) return { error: 'Não achei este pedaço nos outros quadros. Marque um lugar um pouco maior, com mais desenho.' };
+  progress(1);
+  // Do pixel analisado para larguras do vídeo, a partir do meio dele.
+  const fy = (h * req.width) / (w * req.height);
+  const toPx = [w, 0, w / 2 - 0.5, 0, w * fy, h / 2 - 0.5, 0, 0, 1];
+  const toUnit = inv33(toPx)!;
+  const xs = req.area.map((q) => q[0]);
+  const ys = req.area.map((q) => q[1]);
+  const middle: [number, number] = [r((Math.min(...xs) + Math.max(...xs)) / 2 - 0.5, 6), r((((Math.min(...ys) + Math.max(...ys)) / 2 - 0.5) * req.height) / req.width, 6)];
+  const m = found.map((f) => {
+    const q = mul33(mul33(toUnit, f.M), toPx);
+    const k = q[8] || 1;
+    return [q[0], q[1], 0, q[2], q[3], q[4], 0, q[5], q[6], q[7], 0, q[8]].map((v) => r(v / k, 7));
+  });
+  return { kind: 'surface', t: found.map((f) => r(f.t, 9)), m, focal: PLANE_FOCAL, t0: r(start.t, 9), miss: 0, orbit: 0, points: [], center: middle, like: found.map((f) => r(f.like, 3)), ...Object.fromEntries(Object.entries(out).map(([k, v]) => [k, r(v as number, 9)])) };
 }

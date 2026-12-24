@@ -11,6 +11,7 @@
 // exato). As próximas etapas (cor, transições, 3D) entram aqui como shaders.
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type EffectClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
+import { settle } from '../core/attach';
 import { clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, drawText, effectAt, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, neonMatte, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, textOutlineReach, type TextLayout, videoRect } from '../core/render';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
@@ -250,7 +251,7 @@ export class GLCompositor {
    */
   private sprite(c: TitleClip | CaptionClip, L: TextLayout, q: number, k: number, fx = 0, fy = 0, neonPass?: NeonPass): Sprite | null {
     const s = c.style;
-    const key = JSON.stringify([L.lines, s, q, k, L.active ?? null, L.emphasis ?? null, L.emoji ?? null, L.width, L.height, fx, fy, fontsVersion(), L.fx?.key ?? null, neonPass ?? null]);
+    const key = JSON.stringify([L.lines, s, q, k, L.active ?? null, L.emphasis ?? null, L.emoji ?? null, L.width, L.height, fx, fy, fontsVersion(), L.fx?.key ?? null, neonPass ?? null, L.glide ?? null]);
     const hit = this.sprites.get(key);
     if (hit) {
       hit.used = ++this.stamp;
@@ -811,6 +812,7 @@ export class GLCompositor {
       this.lost = true;
       return false;
     }
+    p = settle(p, t, opts.shownTime, opts.dragOffset);
     const gl = this.gl;
     const k = opts.scale ?? 1;
     if (this.canvas.width !== width || this.canvas.height !== height) {

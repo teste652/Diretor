@@ -2,12 +2,15 @@
 // .diretor.json, para o histórico de desfazer e (resumido) para o Claude.
 
 import { type ClipGlue, normalizeGlue } from './glue';
+import { type ClipPin, normalizePin } from './attach';
 import { canHaveLayerBlur, canHaveSceneLight, normalizeLayerBlur, normalizeSceneLight, type SceneLight } from './sceneLight';
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
 import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx';
 import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
+import { type PaintStroke, normalizePaint } from './cutoutPaint';
+import { type CutoutTune, normalizeTune } from './cutoutTune';
 import { canHavePerson, type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, isPersonMatte, matteSources, normalizeMask, normalizeMatte, personEdgeToFinalPx } from './mask';
 import { type ColorKey, normalizeColorKey } from './colorKey';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
@@ -286,6 +289,8 @@ export interface Layer3DFields {
   matte?: ClipMatte;
   /** Presa no 3D do vídeo (src/core/glue.ts): as propriedades de lugar contam a partir do ponto preso. */
   glue?: ClipGlue;
+  /** Presa num pedaço do vídeo (src/core/attach.ts): o movimento dele soma ao da camada, sem virar keyframe. */
+  pin?: ClipPin;
 }
 
 export interface VideoClip extends MediaClipBase, Layer3DFields {
@@ -309,6 +314,10 @@ export interface VideoClip extends MediaClipBase, Layer3DFields {
    * tiram. O recorte em si fica no cache (src/core/cutout.ts).
    */
   cutout?: boolean;
+  /** Como a IA olha o vídeo e como a borda do recorte é tratada (src/core/cutoutTune.ts). */
+  cutoutTune?: CutoutTune;
+  /** Os traços do pincel do recorte: "é pessoa" / "é fundo" (src/core/cutoutPaint.ts). */
+  cutoutPaint?: PaintStroke[];
   /**
    * Linha na faixa Vídeo (vídeo por cima de vídeo): sem o campo, a linha de baixo (a principal, a do ripple); cada
    * linha acima é desenhada POR CIMA das de baixo. Um vídeo numa linha de cima não empurra nada ao aparar ou mudar a
@@ -506,6 +515,11 @@ export interface ShapeClip extends ClipBase, Layer3DFields {
   behind?: boolean;
   /** Efeito de vídeo dentro da forma (só nela), num trecho dela. */
   videoFx?: ClipVideoFx;
+  /**
+   * É um grupo (src/core/attach.ts): não aparece; a posição, o tamanho, o giro e a opacidade dele valem para as camadas
+   * com `parentId` dele, em volta deste ponto (px, a partir do meio do quadro).
+   */
+  group?: { x: number; y: number };
 }
 
 /** Imagem ou forma que pode ir para trás do vídeo (fundo). */
@@ -1127,6 +1141,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   const mask = isLayer3DKind(kind) ? normalizeMask(c.mask) : null;
   const matte = isLayer3DKind(kind) ? normalizeMatte(c.matte) : null;
   const glue = isLayer3DKind(kind) && kind !== 'video' ? normalizeGlue(c.glue) : null;
+  const pin = isLayer3DKind(kind) && kind !== 'video' && !(glue && c.threeD === true) ? normalizePin(c.pin) : null;
   const ckey = canHaveColorKey(kind) && c.colorKey ? normalizeClipColorKey(c.colorKey) : null;
   const l3d = isLayer3DKind(kind)
     ? {
@@ -1139,6 +1154,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
         ...(canHaveSceneLight(kind) && normalizeSceneLight(c.sceneLight) ? { sceneLight: normalizeSceneLight(c.sceneLight)! } : {}),
         ...(ckey ? { colorKey: ckey } : {}),
         ...(glue && c.threeD === true ? { glue } : {}),
+        ...(pin ? { pin } : {}),
       }
     : {};
   if (kind === 'camera') return { ...base, kind, ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}) } satisfies CameraClip;
@@ -1164,7 +1180,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   }
   if (kind === 'shape') {
     const solid = normalizeSolid(c.solid);
-    return { ...base, kind, shape: normalizeShape(c.shape), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ShapeClip;
+    return { ...base, kind, shape: normalizeShape(c.shape), ...(c.group && typeof c.group === 'object' ? { group: { x: num(c.group.x, 0), y: num(c.group.y, 0) } } : {}), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ShapeClip;
   }
   if (kind === 'video' || kind === 'audio') {
     if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);
@@ -1185,6 +1201,8 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     if (kind === 'audio') return { ...mc, kind } satisfies AudioClip;
     const color = normalizeColor(c.color);
     const tr = normalizeTransition(c.transitionOut);
+    const tune = normalizeTune(c.cutoutTune);
+    const paint = normalizePaint(c.cutoutPaint);
     return {
       ...mc,
       kind,
@@ -1192,7 +1210,9 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(tr ? { transitionOut: tr } : {}),
       ...(c.freeze === true ? { freeze: true } : {}),
       ...(c.front === true ? { front: true } : {}),
-      ...(kind === 'video' && c.cutout === true ? { cutout: true } : {}),
+      ...(c.cutout === true ? { cutout: true } : {}),
+      ...(tune ? { cutoutTune: tune } : {}),
+      ...(paint ? { cutoutPaint: paint } : {}),
       ...(isVideoRow(c.row) && c.row > 0 ? { row: c.row } : {}),
       ...(c.detachedAudio === true && c.freeze !== true ? { detachedAudio: true } : {}),
       ...l3d,
