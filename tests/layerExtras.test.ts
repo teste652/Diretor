@@ -3,7 +3,8 @@ import { settle } from '../src/core/attach';
 import { createProject, parseProject, type Project, type ShapeClip, type TitleClip } from '../src/core/model';
 import { applyOps, OpValidationError, type Op } from '../src/core/operations';
 import { colorToNum, evalClipProp } from '../src/core/properties';
-import { layerQuad, motionSamples } from '../src/core/render';
+import { frameWork, remainingByWork, workAt, WORK_BASE } from '../src/core/exportWork';
+import { layerQuad, motionSamples, trailShots } from '../src/core/render';
 import { reframeProject } from '../src/core/reframe';
 import { rangeSignature } from '../src/core/renderCache';
 import { lookClip, lookNow } from '../src/core/look';
@@ -206,6 +207,35 @@ describe('desfoque de movimento', () => {
     expect(xs.at(-1)! - xs[0]).toBeLessThan(40);
     expect(xs.reduce((a, b) => a + b) / xs.length).toBeCloseTo(0, 0);
     expect(at(2)).toBeNull();
+  });
+  it('rascunho (trail: false) sai sem rastro, e a conta do trabalho de cada quadro segue o rastro', () => {
+    const p = moving();
+    const q = settle(p, 1.25);
+    const n = motionSamples(q, [clip(q, 's')], 1.25)!.length;
+    expect(motionSamples(q, [clip(q, 's')], 1.25, 1, { trail: false })).toBeNull();
+    expect(trailShots(q, [clip(q, 's')], 1.25)).toBe(n);
+    expect(trailShots(q, [clip(q, 's')], 1.25, 1, { trail: false })).toBe(1);
+    expect(trailShots(q, [clip(q, 's')], 2)).toBe(1);
+    // O quadro com rastro pesa as vezes que a camada é desenhada; parado ou em rascunho, uma vez só.
+    expect(workAt(p, 1.25) - workAt(p, 1.25, 1, false)).toBe(n - 1);
+    expect(workAt(p, 2)).toBe(workAt(p, 2, 1, false));
+    expect(workAt(p, 2)).toBeGreaterThan(WORK_BASE);
+    // Acumulado: cresce sempre, e o trecho em que a camada anda leva a maior parte do trabalho.
+    const fps = p.settings.fps;
+    const total = Math.round(2.5 * fps);
+    const w = frameWork(p, fps, total);
+    expect(w).toHaveLength(total + 1);
+    expect(w[0]).toBe(0);
+    for (let f = 0; f < total; f++) expect(w[f + 1]).toBeGreaterThan(w[f]);
+    const one = (t: number) => w[Math.round(t * fps) + 1] - w[Math.round(t * fps)];
+    expect(Math.abs(one(1.25) - workAt(p, 1.25))).toBeLessThan(2);
+    expect(one(1.25)).toBeGreaterThan(one(2.2) + 10);
+    const flat = frameWork(p, fps, total, 0, 1, false);
+    expect(flat[total]).toBeLessThan(w[total] - 100);
+    // A previsão: com 1/4 do trabalho feito em 10 s, faltam 30 s (e não o que a conta de quadros iguais diria).
+    expect(remainingByWork(10, 0.25)).toBeCloseTo(30);
+    expect(remainingByWork(10, 0)).toBeNull();
+    expect(remainingByWork(0, 0.5)).toBeNull();
   });
   it('o canto que gira conta', () => {
     const p = run(base(), [

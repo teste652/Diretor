@@ -14,13 +14,29 @@ import { fontsReady } from './fonts';
 import { ExportVideos } from './exportVideos';
 import { ExportTimer } from './exportTimer';
 import { framesAgree, hasPicture, isRealGpu } from '../core/exportSurface';
+import { frameWork } from '../core/exportWork';
 import { missingOriginalNote } from './proxies';
+
+/** Quadro do preparo da prévia que passa disto prende a tela a ponto de se notar. */
+const SLOW_FRAME_MS = 100;
+
+/** O trabalho acumulado dos quadros (ver frameWork). null: não deu para contar, e a previsão conta os quadros iguais. */
+function workOf(project: Project, fps: number, total: number, from: number, k: number, trail: boolean): Float64Array | null {
+  try {
+    const w = frameWork(project, fps, total, from, k, trail);
+    return w[total] > 0 ? w : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface ExportProgress {
   frame: number;
   total: number;
   /** Conferindo os vídeos, medindo o volume, gerando os quadros, finalizando o MP4 ou gravando o som (Só o áudio). */
   phase?: 'checking' | 'measuring' | 'frames' | 'finishing' | 'audio';
+  /** Parte do trabalho dos quadros já feita (0 a 1), contando que uns quadros pesam mais que outros. */
+  work?: number;
 }
 
 /** O vídeo que sai (tela Exportar). Sem: o tamanho e o fps do projeto, em qualidade constante, como antes. */
@@ -36,6 +52,8 @@ export interface ExportOutput {
   /** Vídeo e áudio (padrão), só o vídeo (MP4 sem som) ou só o áudio (MP3 ou WAV). */
   content?: ExportContent;
   audioFormat?: AudioFormat;
+  /** Rascunho rápido: sem o Rastro ao andar (o tamanho e o fps menores já vêm em width, height e fps). */
+  draft?: boolean;
 }
 
 export type ExportResult = {
@@ -80,7 +98,7 @@ export interface CacheTarget {
    * Chamado antes de cada quadro: uma promessa segura o preparo até ela resolver (a pessoa deu play ou voltou a
    * editar; os quadros são desenhados nesta mesma janela). null: segue.
    */
-  hold?: () => Promise<void> | null;
+  hold?: (lastFrameMs: number) => Promise<void> | null;
 }
 
 export async function cancelExport(): Promise<void> {
@@ -311,6 +329,8 @@ async function renderAndEncode(
   const from = cache?.range.start ?? 0;
   // Trecho renderizado (prévia leve): as imagens grandes vão como cópia leve, do tamanho do vídeo dele.
   const images = cache && fitted ? previewImageGetter(project, fit.scale) : imageGetter(project);
+  // Quanto cada quadro pesa, para a previsão do tempo que falta (o preparo da prévia não mostra previsão).
+  const work = cache ? null : workOf(project, fps, total, from, fit.scale, !out?.draft);
   const t0 = performance.now();
   // Os vídeos em sequência pelo ffmpeg (cada clipe confere o 1º quadro com o <video>; o que não bate é posicionado como antes).
   const videos = new ExportVideos(pool, cache?.resolve ?? ((m) => m.path), !(window as { __diretorSeekVideos?: boolean }).__diretorSeekVideos, surface.gpu);
@@ -331,8 +351,13 @@ async function renderAndEncode(
   // O 3D conta à parte no registro (é o que mais pesa num projeto com muitas camadas 3D).
   const timed3d: typeof scene3d = (...a) => timer.time('scene3d', () => scene3d(...a));
   try {
+    // Quanto o último quadro do preparo demorou (ele trava a tela enquanto desenha: quadro pesado pede mais sossego).
+    let lastMs = 0;
     for (let f = 0; f < total; f++) {
-      for (let wait = cache?.hold?.(); wait && !signal.cancelled; wait = cache?.hold?.()) await wait;
+      // Depois de um quadro demorado, a vez é dos cliques e do mouse que ficaram esperando: só então olha se a pessoa mexeu.
+      if (cache?.hold && lastMs > SLOW_FRAME_MS) await new Promise((r) => setTimeout(r, 0));
+      for (let wait = cache?.hold?.(lastMs); wait && !signal.cancelled; wait = cache?.hold?.(lastMs)) await wait;
+      const began = performance.now();
       if (signal.cancelled) return await stop('Cancelado.');
       const t = from + f / fps;
       timer.frame(t);
@@ -362,6 +387,7 @@ async function renderAndEncode(
                 transition,
                 scene3d: timed3d,
                 effect,
+                ...(out?.draft ? { trail: false } : {}),
                 ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}),
               }),
             ),
@@ -394,7 +420,8 @@ async function renderAndEncode(
         if (!accepted) return await stop('O ffmpeg parou antes do fim da exportação.');
       }
       sending = api.exportFrame(jobId, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-      opts.onProgress?.({ frame: f + 1, total, phase: f + 1 >= total ? 'finishing' : 'frames' });
+      lastMs = performance.now() - began;
+      opts.onProgress?.({ frame: f + 1, total, phase: f + 1 >= total ? 'finishing' : 'frames', ...(work ? { work: work[f + 1] / work[total] } : {}) });
     }
     if (sending) {
       const accepted = await timer.timeAsync('encode', () => sending!);
