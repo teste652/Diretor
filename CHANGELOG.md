@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Registro da exportação diz o que pesa:** em alguns quadros de amostra (um a cada 24), o Diretor mede o tempo de cada tipo de camada (vídeo, título, cena 3D, rastro, efeito, transição) e anota no registro, junto com o nome da placa de vídeo. Serve para descobrir, a partir de uma exportação normal, o que deixa um projeto lento naquele computador.
 - **Copiar e colar entre projetos** leva tudo: o arquivo dos sons, vídeos e imagens, o recorte de uma camada pela outra e as pontas da linha presas nas camadas. Dá para colar até 5.000 camadas de uma vez.
 - **Copiar pontos ◆** funciona entre cores (da forma para o texto, por exemplo) e pula só o que está desligado na outra camada.
 - **Buscar camadas** procura no nome e no texto; o tipo (texto, forma, som) só vale com a palavra inteira.

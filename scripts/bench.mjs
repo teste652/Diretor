@@ -300,6 +300,17 @@ if (process.env.BENCH_DESENHOS)
         const o = (seen[key] ??= { n: 0, ms: 0 });
         o.n++;
         o.ms += ms;
+        // No rastro, a mesma imagem copiada de novo para um canvas à toa: só a cópia, sem o desenho que a primeira espera.
+        if (who.includes('averageShots') && !window.__copiando) {
+          window.__copiando = true;
+          const junk = (window.__lixo ??= new OffscreenCanvas(this.canvas.width, this.canvas.height).getContext('2d'));
+          const s2 = performance.now();
+          junk.drawImage(src, ...rest);
+          const again = (seen[`SÓ A CÓPIA, de novo | ${key}`] ??= { n: 0, ms: 0 });
+          again.n++;
+          again.ms += performance.now() - s2;
+          window.__copiando = false;
+        }
         return r;
       };
     }
@@ -613,7 +624,7 @@ if (!only || only === 'export') {
       const line = await lastLine();
       frames += r.frames ?? 0;
       seconds += r.seconds ?? 0;
-      const one = { de: start, ate: end, ok: r.ok, erro: r.error, quadros: r.frames, msPorQuadro: r.frames ? Math.round((r.seconds * 1000) / r.frames) : null, etapasMsPorQuadro: perFrame(line), quadro: line?.quadro, nota: line?.quadroNota };
+      const one = { de: start, ate: end, ok: r.ok, erro: r.error, quadros: r.frames, msPorQuadro: r.frames ? Math.round((r.seconds * 1000) / r.frames) : null, etapasMsPorQuadro: perFrame(line), quadro: line?.quadro, nota: line?.quadroNota, amostra: line?.amostra };
       result.trechos.push(one);
       console.log('trecho:', JSON.stringify(one));
       if (process.env.BENCH_GUARDAR && r.outPath) execFileSync('cp', [r.outPath, join(out, `trecho-${i}${name ? '-' + name : ''}.mp4`)]);
