@@ -310,7 +310,14 @@ export function Preview() {
   const before = !peeking && comparing && s.draftInfo.ripple;
   const { width: W, height: H, fps } = view.settings;
   const stageRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // O canvas da prévia fica na placa de vídeo, sempre. Sem dizer nada, o Chromium passa o canvas para a memória na
+  // segunda leitura de pixels (o conta-gotas lê a cor do quadro): daí em diante, cada passe da placa (cor, efeito,
+  // 3D) tinha de ser lido de volta para entrar no quadro, e a prévia ficava lenta até fechar o app.
+  const holdCanvas = useCallback((el: HTMLCanvasElement | null) => {
+    canvasRef.current = el;
+    el?.getContext('2d', { willReadFrequently: false });
+  }, []);
   // Tamanho do canvas na tela e do palco (o canvas fica no meio dele).
   const [css, setCss] = useState({ w: 640, h: 360, sw: 640, sh: 360 });
   const cssRef = useRef(css);
@@ -498,21 +505,22 @@ export function Preview() {
     [drawSoon],
   );
 
-  // O recorte automático da pessoa ficou pronto (ou abriu): redesenha parado.
+  // Chegou o recorte da pessoa que o quadro parado esperava: redesenha (uma vez, no próximo quadro da tela). O
+  // andamento do recorte não redesenha nada: num projeto pesado, cada aviso travava o app por um instante.
   useEffect(
     () =>
-      cutouts.subscribe(() => {
-        if (!playback.get().playing) draw();
+      cutouts.onImage(() => {
+        if (!playback.get().playing) drawSoon();
       }),
-    [draw],
+    [drawSoon],
   );
   // O mesmo para um pedaço apagado do vídeo que acabou de ser refeito.
   useEffect(
     () =>
-      erases.subscribe(() => {
-        if (!playback.get().playing) draw();
+      erases.onImage(() => {
+        if (!playback.get().playing) drawSoon();
       }),
-    [draw],
+    [drawSoon],
   );
 
   // Parado: posiciona cada vídeo ativo no quadro exato e redesenha.
@@ -542,7 +550,7 @@ export function Preview() {
         // Arrastando a agulha, várias buscas terminam juntas: um desenho só, no próximo quadro da tela.
         if (!playback.get().playing) drawSoon();
       });
-  }, [view, pb.time, pb.playing, draw, drawSoon, px.version(), onAudioPage]);
+  }, [view, pb.time, pb.playing, draw, drawSoon, px.sourceVersion(), onAudioPage]);
 
   // Reprodução: o vídeo que está tocando é o relógio (títulos e animação
   // acompanham a imagem e o som); sem vídeo ativo, o relógio do sistema.
@@ -1114,7 +1122,7 @@ export function Preview() {
         >
         {/* O tamanho em pixels do canvas é o do projeto vezes a escala da prévia: quem define é o draw(). */}
         <canvas
-          ref={canvasRef}
+          ref={holdCanvas}
           className={picking ? 'picking' : brushOn ? 'brushing' : undefined}
           style={{ width: css.w, height: css.h, transform: pz.transform }}
           onPointerDown={onPointerDown}

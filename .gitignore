@@ -15,3 +15,4 @@ vendor/
 *.pfx
 *.p12
 bridge.json
+.bench-output/

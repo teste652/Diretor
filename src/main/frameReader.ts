@@ -56,6 +56,9 @@ export function decoderArgs(path: string, from: number, w: number, h: number): s
   ];
 }
 
+/** O quadro de tempo `pts` é o que quem pede já tem (`have`)? */
+export const sameFrame = (pts: number, have: unknown): boolean => typeof have === 'number' && Number.isFinite(have) && have === pts;
+
 export interface DecodedFrame {
   data: Buffer;
   pts: number;
@@ -250,11 +253,14 @@ export function registerFrameReaders(deps: { ffmpegPath: () => string }) {
     return { id };
   });
 
-  ipcMain.handle('frames:get', async (_e, id: number, t: number) => {
+  ipcMain.handle('frames:get', async (_e, id: number, t: number, have?: number) => {
     const r = readers.get(id);
     if (!r || !Number.isFinite(t)) return { error: 'Leitor fechado.' };
     const f = await r.frameAt(t);
     if (!f) return { error: r.error ?? 'sem quadro' };
+    // O quadro que a janela já tem (um vídeo de 30 fps numa linha de 60, câmera lenta, quadro parado): só o aviso,
+    // sem mandar de novo os megabytes do mesmo quadro.
+    if (sameFrame(f.pts, have)) return { same: true as const, pts: f.pts };
     return { data: f.data, pts: f.pts };
   });
 

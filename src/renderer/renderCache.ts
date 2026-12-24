@@ -111,7 +111,7 @@ let rangesMemo: { p: Project; v: number; list: CacheRange[] } | null = null;
 
 /** Os pedaços que continuam pesados com as cópias leves prontas: só esses valem o preparo antes delas. */
 function heavyLater(p: Project): Set<string> {
-  const pv = proxies.version();
+  const pv = proxies.stateVersion();
   if (futureMemo?.p === p && futureMemo.pv === pv && futureMemo.v === slowVersion) return futureMemo.keys;
   const keys = new Set(heavyRanges(p, futureSize, slow).flatMap((r) => r.pieces));
   futureMemo = { p, pv, v: slowVersion, keys };
@@ -119,7 +119,7 @@ function heavyLater(p: Project): Set<string> {
 }
 
 function heavyOf(p: Project): HeavyRange[] {
-  const pv = proxies.version();
+  const pv = proxies.stateVersion();
   if (memo && memo.p === p && memo.pv === pv && memo.v === slowVersion) return memo.list;
   const list = heavyRanges(p, decodeSize, slow);
   memo = { p, pv, v: slowVersion, list };

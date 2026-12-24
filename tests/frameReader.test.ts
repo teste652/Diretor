@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { decoderArgs, i420Size, SequentialDecoder } from '../src/main/frameReader';
+import { decoderArgs, i420Size, sameFrame, SequentialDecoder } from '../src/main/frameReader';
 import { showinfoTimes } from '../src/main/showinfo';
 
 const FFMPEG: string =
@@ -33,6 +33,16 @@ beforeAll(() => {
 });
 
 describe('leitura dos quadros em sequência', () => {
+  it('só avisa "o mesmo quadro" quando quem pede já tem exatamente aquele quadro', () => {
+    expect(sameFrame(0.4, 0.4)).toBe(true);
+    expect(sameFrame(0.4, 0.433333)).toBe(false);
+    // Sem quadro nenhum ainda (ou um pedido antigo, sem o campo): o quadro vai inteiro.
+    expect(sameFrame(0.4, undefined)).toBe(false);
+    expect(sameFrame(0.4, null)).toBe(false);
+    expect(sameFrame(0, 0)).toBe(true);
+    expect(sameFrame(Number.NaN, Number.NaN)).toBe(false);
+  });
+
   it('lê o tempo das linhas do showinfo e ignora o resto', () => {
     const showinfoTime = showinfoTimes();
     expect(showinfoTime('[Parsed_showinfo_0 @ 0x55] n:  12 pts:   6144 pts_time:0.4     duration:   512 duration_time:0.0333333 fmt:yuv420p')).toBe(0.4);
