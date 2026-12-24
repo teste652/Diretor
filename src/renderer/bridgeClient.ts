@@ -565,9 +565,9 @@ async function renderVisualForChat(method: 'create_visual_reference' | 'preview_
   }
   const input = visualPreviewInput.safeParse(params);
   if (!input.success) return { error: 'invalid_param', message: input.error.message };
-  const { appendTo, baseRevision } = input.data;
+  const { appendTo, baseRevision, replaceStep } = input.data;
   if (appendTo) {
-    const base = session.proposalAppendBase(appendTo, baseRevision);
+    const base = session.proposalAppendBase(appendTo, baseRevision, replaceStep);
     if (!base.ok) return { error: base.code, message: base.message, details: base.details };
     return previewVisualEdit(base.project, input.data, signal);
   }

@@ -42,6 +42,7 @@ export const visualPreviewInput = z.object({
   times,
   ops: z.array(z.record(z.unknown())).min(1),
   appendTo: z.string().min(1).optional(),
+  replaceStep: z.number().int().min(1).optional(),
   mediaIds: mediaIds.optional().describe('Opcional. Todas as mídias já aparecem com os pixels reais; as mídias indicadas aqui são cobradas: se não aparecerem nos quadros, vêm em mediaErrors.'),
 });
 

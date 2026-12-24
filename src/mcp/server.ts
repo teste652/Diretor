@@ -113,8 +113,8 @@ function withPhotoPreviews(result: unknown) {
   };
 }
 
-const operationKey = (revision: number, ops: Record<string, unknown>[], appendTo?: string) =>
-  JSON.stringify([revision, ops, appendTo], (_key, value) =>
+const operationKey = (revision: number, ops: Record<string, unknown>[], appendTo?: string, replaceStep?: number) =>
+  JSON.stringify([revision, ops, appendTo, replaceStep], (_key, value) =>
     value && typeof value === 'object' && !Array.isArray(value)
       ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
       : value,
@@ -251,7 +251,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'preview_visual_edit',
-    'Testa as operações de propose_edit em cópia do projeto. Use a revisão atual, os mesmos tempos de create_visual_reference e o mesmo appendTo do rascunho. Todas as fotos e vídeos aparecem com os pixels reais; passe em mediaIds as mídias que o pedido exige ver, e confira mediaUsed e mediaErrors. Compare composição e poses, ajuste as operações e só então envie as conferidas ao propose_edit. A revisão, a seleção, a agulha e a prévia da pessoa ficam intactas.',
+    'Testa as operações de propose_edit em cópia do projeto. Use a revisão atual, os mesmos tempos de create_visual_reference e o mesmo appendTo (e replaceStep) do rascunho. Todas as fotos e vídeos aparecem com os pixels reais; passe em mediaIds as mídias que o pedido exige ver, e confira mediaUsed e mediaErrors. Compare composição e poses, ajuste as operações e só então envie as conferidas ao propose_edit. A revisão, a seleção, a agulha e a prévia da pessoa ficam intactas.',
     visualPreviewInput.shape,
     async (args, extra) => {
       const reference = referenceTimes;
@@ -263,7 +263,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       if (reference === referenceTimes) {
         const wanted = new Set(args.mediaIds ?? []);
         verifiedOperations = response.content.some(({ type }) => type === 'image') && !(sheet as Partial<ReferenceVideoSheet> | null)?.mediaErrors?.some(({ id }) => wanted.has(id))
-          ? operationKey(args.baseRevision, args.ops, args.appendTo)
+          ? operationKey(args.baseRevision, args.ops, args.appendTo, args.replaceStep)
           : null;
       }
       return response;
@@ -272,7 +272,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'propose_edit',
-    `Propõe uma edição como RASCUNHO no editor. O usuário vê cada etapa na prévia e na linha do tempo e aceita ou descarta; só então ela é gravada. Se ele editar a linha do tempo com o rascunho aberto, a etapa entra no projeto (como aceita) e a edição dele vem por cima: depois disso, leia get_context de novo antes de propor. Divida em etapas pequenas e com nome (ex.: "Entrada", "Saída"); uma etapa é mostrada por vez, na ordem. Para o usuário ver o trabalho assim que cada parte fica pronta, envie a primeira etapa logo e acrescente as seguintes com appendTo=<id da proposta>. Use baseRevision do get_context e um requestId novo para cada pedido (reenviar exatamente a mesma chamada com o mesmo requestId devolve o estado existente, sem duplicar; o mesmo requestId com outro conteúdo é recusado com request_id_conflict). Use animate se o preset atender ao movimento e passe ease ou curve se a curva foi pedida. Use setKeyframe para editar um trecho específico, colocando a curva no ponto da esquerda. Confira o estado da etapa e, se aplicada, leia a curva no get_context antes de dizer que a aplicou.\n${OPS_HELP}`,
+    `Propõe uma edição como RASCUNHO no editor. O usuário vê cada etapa na prévia e na linha do tempo e aceita ou descarta; só então ela é gravada. Se ele editar a linha do tempo com o rascunho aberto, a etapa entra no projeto (como aceita) e a edição dele vem por cima: depois disso, leia get_context de novo antes de propor. Divida em etapas pequenas e com nome (ex.: "Entrada", "Saída"); uma etapa é mostrada por vez, na ordem. Para o usuário ver o trabalho assim que cada parte fica pronta, envie a primeira etapa logo e acrescente as seguintes com appendTo=<id da proposta>. Para corrigir só uma etapa que ainda espera decisão, mande appendTo e replaceStep=<número dela, a partir de 1>: as outras ficam. Use baseRevision do get_context e um requestId novo para cada pedido (reenviar exatamente a mesma chamada com o mesmo requestId devolve o estado existente, sem duplicar; o mesmo requestId com outro conteúdo é recusado com request_id_conflict). Use animate se o preset atender ao movimento e passe ease ou curve se a curva foi pedida. Use setKeyframe para editar um trecho específico, colocando a curva no ponto da esquerda. Confira o estado da etapa e, se aplicada, leia a curva no get_context antes de dizer que a aplicou.\n${OPS_HELP}`,
     {
       requestId: z.string().min(1),
       baseRevision: z.number().int(),
@@ -283,10 +283,11 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
         .min(1),
       replaces: z.string().optional(),
       appendTo: z.string().optional(),
+      replaceStep: z.number().int().min(1).optional(),
     },
     async (args, extra) => {
       const ops = args.steps.flatMap((step) => step.ops);
-      if (enforceVisual && changesComposition(ops) && verifiedOperations !== operationKey(args.baseRevision, ops, args.appendTo)) {
+      if (enforceVisual && changesComposition(ops) && verifiedOperations !== operationKey(args.baseRevision, ops, args.appendTo, args.replaceStep)) {
         return text({ error: 'visual_preview_required', message: 'Crie a referência visual e confira estas mesmas operações, na mesma ordem, revisão e appendTo, com preview_visual_edit antes de propor.' });
       }
       return text(await call('propose_edit', args, extra.signal));

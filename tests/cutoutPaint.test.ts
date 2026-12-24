@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normalizePaint, paintAt, paintOn, type PaintStroke } from '../src/core/cutoutPaint';
+import { maskItems } from '../src/core/mask';
 import { solveStore } from '../src/core/glue';
 import { createProject, type Project, type VideoClip } from '../src/core/model';
 import { applyOps, type Op, OpValidationError } from '../src/core/operations';
@@ -61,6 +62,13 @@ describe('pincel do recorte automático', () => {
     expect(far.pts[0][0]).toBeCloseTo((-0.1 / 1.1) * 1.2 + 0.2, 4);
     expect(paintOn(s, 4.2)).toBe(false);
     expect(strokes(run(p, [{ op: 'paintCutout', clipId: 'v', id: s.id, solveId: null }]))[0].path).toBeUndefined();
+  });
+
+  it('o retoque por contorno vale em qualquer máscara, não só na primeira', () => {
+    const pts = [{ x: -10, y: -10 }, { x: 10, y: -10 }, { x: 0, y: 10 }];
+    let p = base();
+    for (const [index, retouch] of ['add', 'subtract', 'intersect'].entries()) p = run(p, [{ op: 'setMask', clipId: 'v', index, points: pts, retouch }]);
+    expect(maskItems((p.clips[0] as VideoClip).mask).map((m) => m.retouch)).toEqual(['add', 'subtract', 'intersect']);
   });
 
   it('erros dizem o que falta', () => {
