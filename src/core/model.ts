@@ -659,6 +659,8 @@ export interface MediaItem {
   credit?: string;
   /** Onde cai cada batida da música (s do arquivo, src/core/beats.ts). */
   beats?: number[];
+  /** Onde começa cada palavra falada ou cantada, pelo som (s do arquivo, src/core/beats.ts). */
+  wordStarts?: number[];
 }
 
 /** LUT 3D importada de um .cube (o arquivo não é preciso depois: a grade fica no projeto). */
@@ -1015,6 +1017,7 @@ export function parseProject(json: unknown): Project {
     if (!m || typeof m.id !== 'string' || typeof m.path !== 'string' || (!still && !(num(m.duration, 0) > 0))) bad(`mídia ${i + 1} sem id, caminho ou duração.`);
     if (still && !(num(m.width, 0) > 0 && num(m.height, 0) > 0)) bad(`a imagem ${i + 1} não tem tamanho.`);
     const beats = still ? null : normalizeBeats(m.beats, m.duration);
+    const wordStarts = still ? null : normalizeBeats(m.wordStarts, m.duration);
     return {
       id: m.id,
       path: m.path,
@@ -1026,6 +1029,7 @@ export function parseProject(json: unknown): Project {
       ...(still ? { still: true } : {}),
       ...(typeof m.credit === 'string' && m.credit.trim() ? { credit: m.credit.trim().slice(0, 500) } : {}),
       ...(beats ? { beats } : {}),
+      ...(wordStarts ? { wordStarts } : {}),
     };
   });
 

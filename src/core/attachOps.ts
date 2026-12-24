@@ -2,13 +2,15 @@
 // e as duas que arrumam keyframes que já existem (simplificar e mover todos juntos). As contas ficam em attach.ts.
 
 import { type ClipPin, groupMembers, groupOf, isGroup, outerOf, pinSigma, settled, settleClip, smoothSeries } from './attach';
-import { type SceneSolve, type SolveData, frameIndex, glueVideo, solveStore, toVideo, videoPlace } from './glue';
+import { type SceneSolve, type SolveData, frameIndex, fromVideo, glueVideo, solveStore, toVideo, videoPlace } from './glue';
 import { layerBox } from './glueOps';
 import { type Clip, type Layer3DClip, type Layer3DFields, type Project, type VideoClip, findClip, in3D, isLayer3DKind, newId, parentOf } from './model';
 import { lookNow } from './look';
 import type { Op } from './operations';
 import { evalClipProp, evalProp, flatTurn, propDef } from './properties';
+import { framePin } from './sceneZoom';
 import { sourceEnd, toSource, toTimeline } from './speed';
+import { inv33, mul33 } from './surface';
 import { round } from './time';
 import { reducePath } from './tracking';
 
@@ -49,9 +51,19 @@ export function pinBlock(p: Project, c: Clip): string | null {
 /** O que o pedido vira na camada, ou o que está errado nele. */
 export function planPin(p: Project, o: PinOp): ClipPin | { error: string } {
   const c = findClip(p, o.clipId) as Layer3DClip;
-  const cur = c.pin;
-  const solve = pinSolve(p, c, o.solveId);
-  if (!solve) return { error: o.solveId === undefined ? 'Mande solveId (de track_point).' : `Caminho "${o.solveId}" não encontrado: siga o ponto de novo (track_point).` };
+  let cur = c.pin;
+  if (o.videoId !== undefined) {
+    // Só com o quadro do vídeo: o zoom, a posição e o giro dele.
+    const v = findClip(p, o.videoId);
+    if (v?.kind !== 'video' || in3D(v)) return { error: 'videoId deve ser um vídeo da linha do tempo (sem 3D).' };
+    if (o.solveId !== undefined || o.at || o.fix) return { error: 'Com videoId a camada só acompanha o quadro do vídeo: sem solveId, at e fix.' };
+    const pin = framePin(p, c, v, o.time ?? c.start);
+    if (!pin) return { error: 'Não sei o tamanho deste vídeo.' };
+    cur = pin;
+    o = { ...o, videoId: undefined, time: undefined };
+  }
+  const solve = cur && o.solveId === undefined ? cur.solve : pinSolve(p, c, o.solveId);
+  if (!solve) return { error: o.solveId === undefined ? 'Mande solveId (de track_point), ou videoId para só acompanhar o zoom e a posição do vídeo.' : `Caminho "${o.solveId}" não encontrado: siga o ponto de novo (track_point).` };
   if (solve.kind !== 'surface') return { error: 'Este solveId é de um 3D (track_scene3d): use glue3d, ou siga o ponto com track_point.' };
   const fresh = !cur || solve.id !== cur.solve.id || !!o.at || o.time !== undefined;
   let base: ClipPin;
@@ -85,7 +97,7 @@ export function planPin(p: Project, o: PinOp): ClipPin | { error: string } {
       ...(cur?.from !== undefined ? { from: cur.from } : {}),
       ...(cur?.to !== undefined ? { to: cur.to } : {}),
     };
-  } else base = { ...cur };
+  } else base = { ...cur! };
   for (const k of ['size', 'turn', 'smooth'] as const) if (o[k] !== undefined) base[k] = o[k]!;
   const video = findClip(p, base.videoId) as VideoClip | undefined;
   for (const k of ['from', 'to'] as const) {
@@ -132,6 +144,78 @@ function backTo(s: SceneSolve, src: number, [X, Y]: [number, number]): [number, 
   const [c, d, f] = [q[4] - Y * q[8], q[5] - Y * q[9], Y * q[11] - q[7]];
   const det = a * d - b * c;
   return Math.abs(det) > 1e-9 ? [(e * d - b * f) / det, (a * f - e * c) / det] : null;
+}
+
+/**
+ * O caminho `a` com o de `b` emendado antes ou depois: os dois passam pelo mesmo quadro da ponta de `a`, e o pedaço novo
+ * é contado a partir dali. null: `b` não passa por essa ponta.
+ */
+export function joinPaths(a: SceneSolve, b: SceneSolve, side: 'before' | 'after', id: string): SceneSolve | null {
+  const edge = side === 'before' ? 0 : a.t.length - 1;
+  const te = a.t[edge];
+  const step = a.t.length > 1 ? (a.t.at(-1)! - a.t[0]) / (a.t.length - 1) : 1 / 30;
+  if (!b.t.length || te < b.t[0] - step || te > b.t.at(-1)! + step) return null;
+  const flat = (m: number[]) => [m[0], m[1], m[3], m[4], m[5], m[7], m[8], m[9], m[11]];
+  const back = inv33(flat(b.m[frameIndex(b, te)]));
+  if (!back) return null;
+  const link = mul33(back, flat(a.m[edge]));
+  const keep = b.t.map((_, i) => i).filter((i) => (side === 'before' ? b.t[i] < te - step / 2 : b.t[i] > te + step / 2));
+  const m = keep.map((i) => {
+    const q = mul33(flat(b.m[i]), link);
+    const [x0, x1, x2, y0, y1, y2, w0, w1, w2] = q.map((v) => Math.round((v / q[8]) * 1e7) / 1e7);
+    return [x0, x1, 0, x2, y0, y1, 0, y2, w0, w1, 0, w2];
+  });
+  const t = keep.map((i) => b.t[i]);
+  const { cutBefore, lostBefore, cutAfter, lostAfter, ...rest } = a;
+  const ends = side === 'before' ? { cutBefore: b.cutBefore, lostBefore: b.lostBefore, cutAfter, lostAfter } : { cutBefore, lostBefore, cutAfter: b.cutAfter, lostAfter: b.lostAfter };
+  return {
+    ...rest,
+    id,
+    t: side === 'before' ? [...t, ...a.t] : [...a.t, ...t],
+    m: side === 'before' ? [...m, ...a.m] : [...a.m, ...m],
+    miss: Math.max(a.miss, b.miss),
+    ...Object.fromEntries(Object.entries(ends).filter(([, v]) => v !== undefined)),
+  };
+}
+
+/** Onde o ponto preso está no quadro (px do projeto), no instante `t` do vídeo `v`. */
+export function pinnedAt(p: Project, pin: ClipPin, v: VideoClip, t: number): [number, number] | null {
+  const q = videoPlace(p, settled(p, v, t).c, t);
+  const m = pin.solve.m[frameIndex(pin.solve, toSource(v, t))];
+  if (!q || !m) return null;
+  const [x, y] = pin.at;
+  const w = m[8] * x + m[9] * y + m[11];
+  return fromVideo(p, q, [(m[0] * x + m[1] * y + m[3]) / w, (m[4] * x + m[5] * y + m[7]) / w]);
+}
+
+/**
+ * O pedaço da linha do tempo em que a camada presa aparece e o caminho não chega (o clipe foi esticado depois de
+ * prender). Onde a cena muda ou o lugar some não falta nada: não há o que seguir. `at`: a ponta do caminho.
+ */
+export function pathGaps(p: Project, c: Clip): { side: 'before' | 'after'; video: VideoClip; at: number; start: number; end: number }[] {
+  const pin = (c as Layer3DClip).pin;
+  if (!pin || !pin.solve.t.length) return [];
+  const s = pin.solve;
+  const last = s.t.at(-1)!;
+  const step = s.t.length > 1 ? (last - s.t[0]) / (s.t.length - 1) : 1 / 30;
+  const slack = Math.max(2 * step, 2 / p.settings.fps);
+  const out: ReturnType<typeof pathGaps> = [];
+  const over = (src: number) => p.clips.find((v): v is VideoClip => v.kind === 'video' && v.mediaId === s.mediaId && !in3D(v) && !v.freeze && src >= v.in - 1e-3 && src <= sourceEnd(v) + 1e-3);
+  if (s.cutBefore === undefined && s.lostBefore === undefined) {
+    const v = over(s.t[0]);
+    if (v) {
+      const from = Math.max(toSource(v, Math.max(v.start, c.start)), pin.from ?? -Infinity);
+      if (from < s.t[0] - slack) out.push({ side: 'before', video: v, at: toTimeline(v, s.t[0]), start: toTimeline(v, from), end: toTimeline(v, s.t[0]) });
+    }
+  }
+  if (s.cutAfter === undefined && s.lostAfter === undefined) {
+    const v = over(last);
+    if (v) {
+      const to = Math.min(toSource(v, Math.min(v.start + v.duration, c.start + c.duration)), pin.to ?? Infinity);
+      if (to > last + slack) out.push({ side: 'after', video: v, at: toTimeline(v, last), start: toTimeline(v, last), end: toTimeline(v, to) });
+    }
+  }
+  return out;
 }
 
 function videoOf(p: Project, s: SceneSolve, time: number | undefined, id: string | undefined): VideoClip | undefined {

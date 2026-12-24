@@ -12,6 +12,7 @@ import type { EditorSession, Proposal, ProposeInput } from './session';
 import { coverageWarnings } from './coverage';
 import { tagsForContext } from './tags';
 import { userFontList } from './fonts';
+import { pathGaps } from './attachOps';
 import { layoutText, setTextFont } from './render';
 import { layoutGlyphs } from './textFxRender';
 
@@ -139,7 +140,9 @@ export function compactClip(c: Clip, economy: boolean, p?: Project, letters = fa
   }
   if ('pin' in c && c.pin) {
     const g = c.pin;
-    out.pin = { solveId: g.solve.id, videoId: g.videoId, size: g.size, turn: g.turn, smooth: g.smooth, sourceFrom: r3(g.solve.t[0]), sourceTo: r3(g.solve.t.at(-1)!), ...(g.fix ? { fixes: g.fix.length } : {}) };
+    const missing = p ? pathGaps(p, c).map((x) => [r3(x.start), r3(x.end)]) : [];
+    if (g.solve.frame) out.pin = { videoId: g.videoId, frame: true, ...(g.size < 100 ? { size: g.size } : {}), ...(g.turn < 100 ? { turn: g.turn } : {}) };
+    else out.pin = { solveId: g.solve.id, videoId: g.videoId, size: g.size, turn: g.turn, smooth: g.smooth, sourceFrom: r3(g.solve.t[0]), sourceTo: r3(g.solve.t.at(-1)!), ...(g.fix ? { fixes: g.fix.length } : {}), ...(missing.length ? { missing } : {}) };
   }
   // Máscaras: a forma, os pontos, o inverter e as outras em `more` (posição, tamanho, cantos e borda são as props
   // mask* da 1ª, mask2* da 2ª...). Recorte por outra camada, e de quem esta camada é o molde (ela não aparece sozinha).

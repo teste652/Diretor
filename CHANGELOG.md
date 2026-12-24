@@ -4,6 +4,14 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Zoom da cena** (Propriedades de um vídeo ou imagem): **Aproximar** e **Afastar**, com o tamanho do começo e do fim, o ponto da imagem que o zoom mira (um clique na prévia) e a curva. O ponto não sai do lugar em nenhum quadro. Os títulos, imagens e formas daquele vídeo vão junto; dá para desligar.
+- **Zoom que atravessa o corte** (clique na emenda entre dois vídeos): os dois lados aproximam ou afastam sem parar no corte, com força e tempo de cada lado.
+- **Borda preta:** o **Tamanho** mostra o menor valor que ainda cobre a tela, contando a faixa preta que já vem gravada no vídeo. Se o preto aparece, um clique corrige. Os zooms novos nunca passam desse limite.
+- **Começo das palavras** (Propriedades de um som): marca, só pelo som, onde cada palavra falada ou cantada começa. Com vários títulos escolhidos, **Acertar** põe cada um na palavra dele, um pouco antes da voz. Com música alta por cima, algumas marcas são da música.
+- **Prender no vídeo › Só com o zoom:** a camada acompanha o zoom e a posição do vídeo, sem seguir nada dentro dele.
+- **Esticar uma camada presa:** o Diretor continua seguindo o mesmo lugar no trecho novo, sozinho. Antes ela ficava parada ali.
+- **Trocar o formato do projeto** (16:9 para 9:16, por exemplo) não tira mais do lugar uma camada presa no vídeo.
+- **Aparar um título com entrada ou saída feita à mão:** os keyframes da entrada andam com o começo, e os da saída com o fim.
 - **Sons prontos** (botão **Som** e, na Mídia, **Sons e músicas**): batida grave, subida, vento, estalo, chiado de TV, jato, trovão e outros, feitos pelo próprio app, sem direito autoral. Um clique ouve e o **+** põe na agulha.
 - **Da internet:** procura músicas e efeitos livres para usar em vídeo. Quando o autor pede crédito, o app guarda o texto pronto e mostra em **Copiar créditos** na hora de exportar.
 - **Batidas da música:** nas Propriedades de um som, **Achar batidas** marca cada batida na linha do tempo. A agulha e os clipes grudam nelas, e várias camadas escolhidas podem entrar uma em cada batida.

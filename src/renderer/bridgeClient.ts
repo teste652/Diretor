@@ -6,9 +6,9 @@ import { session } from './store';
 import { breaths } from './breaths';
 import { compactItems, cutRanges, removeOps, savedSeconds, zigzagPlan } from '../core/audio/breathCuts';
 import { readySound } from '../core/audio/sounds';
-import { beatsOnTimeline } from '../core/beats';
+import { beatsOnTimeline, wordsOnTimeline } from '../core/beats';
 import { findClip } from '../core/model';
-import { importSound, markBeats } from './sounds';
+import { importSound, markBeats, markWords } from './sounds';
 import { followCandidates } from '../core/tracking';
 import { playback } from './store';
 import { erases } from './erases';
@@ -404,8 +404,18 @@ async function findBeatsForChat(params: Record<string, unknown>): Promise<unknow
   const id = clip && 'mediaId' in clip ? clip.mediaId : params.mediaId;
   const media = session.project.media.find((m) => m.id === id);
   if (!media?.hasAudio) return { error: 'target_not_found', message: 'Passe clipId (música ou vídeo com som) ou mediaId de uma mídia com som.' };
-  const r = await markBeats(media);
   const onClips = new Set(session.project.clips.flatMap((c) => ('mediaId' in c && c.mediaId === media.id ? [c.id] : [])));
+  if (params.words === true) {
+    const w = await markWords(media);
+    if ('error' in w) return { error: 'no_words', message: w.error };
+    return {
+      mediaId: media.id,
+      count: w.length,
+      timeline: wordsOnTimeline(session.project).filter((b) => onClips.has(b.clipId)).map((b) => r3(b.t)),
+      hint: 'Onde o som da voz começa (não é transcrição: com música, algumas marcas são de instrumento). Para pôr cada título na palavra mais perto, entrando antes da voz: {"op":"arrange","clipIds":[...],"words":0.3,"lead":0.2}.',
+    };
+  }
+  const r = await markBeats(media);
   if ('error' in r) return { error: 'no_beats', message: r.error };
   return {
     mediaId: media.id,

@@ -12144,6 +12144,180 @@ dropIfOk(pedacos, pedOk);
   }, keepB3);
 }
 
+// ---------- Zoom da cena, zoom que atravessa o corte, borda preta, começo das palavras e camada presa esticada ----------
+{
+  const keepB4 = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty }));
+  // Uma textura parada passando de lado (dá para seguir), com faixa preta gravada em cima e embaixo; e uma "voz" a cada 0,8 s.
+  const vidB4 = join(out, 'filme com faixa.mp4');
+  const vozB4 = join(out, 'voz de teste.wav');
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=gray:s=1600x280:r=30:d=6,format=yuv420p,noise=alls=100:all_seed=3,boxblur=4:2,eq=contrast=3', '-vf', "crop=640:280:x='60*t':y=0,pad=640:360:0:40:black", '-c:v', 'libx264', '-crf', '12', '-pix_fmt', 'yuv420p', vidB4]);
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', "aevalsrc='0.2*(sin(2*PI*220*t)+sin(2*PI*660*t)+sin(2*PI*1540*t))*between(mod(t,0.8),0.3,0.62)*min(1,(mod(t,0.8)-0.3)/0.02)':s=44100:d=6", vozB4]);
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 360, height: 640, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.playback.seek(0);
+  });
+  await ev((f) => window.__diretor.importPaths(f, { timeline: 'never' }), [vidB4, vozB4]);
+  await untilMs(() => ev(() => window.__diretor.session.project.media.length === 2), 20_000);
+  await ev(() => {
+    const s = window.__diretor.session;
+    const m = (re) => s.project.media.find((x) => re.test(x.path)).id;
+    s.dispatch([
+      { op: 'addClip', clip: { kind: 'video', id: 'z1', mediaId: m(/faixa/), start: 0, duration: 3 } },
+      { op: 'addClip', clip: { kind: 'video', id: 'z2', mediaId: m(/faixa/), start: 3, in: 3, duration: 3 } },
+      ...['z1', 'z2'].map((id) => ({ op: 'setProperty', clipId: id, prop: 'scale', value: 3.2 })),
+      { op: 'addClip', clip: { kind: 'title', id: 'zt', text: 'AQUI', start: 0.5, duration: 1, style: { fontSize: 40 } } },
+      { op: 'setProperty', clipId: 'zt', prop: 'x', value: -72 },
+      { op: 'setProperty', clipId: 'zt', prop: 'y', value: -64 },
+    ]);
+    s.setSelection({ clipIds: ['z1'] });
+    window.__diretor.playback.seek(0.6);
+  });
+  await page.getByTestId('tab-props').click();
+
+  // A faixa preta do arquivo aparece na borda: o painel diz, e um clique põe o menor tamanho que cobre a tela.
+  const warnB4 = await page.waitForSelector('[data-testid=size-limit-use]', { timeout: 20_000 }).then((e) => e.textContent()).catch(() => null);
+  /** Quanto a primeira e a última linha da prévia têm de imagem (0: preto). */
+  const edgesB4 = () =>
+    ev(() => {
+      const c = document.querySelector('[data-testid=preview-canvas]');
+      const x = new OffscreenCanvas(90, 160);
+      const g = x.getContext('2d');
+      g.drawImage(c, 0, 0, 90, 160);
+      const light = (y) => Math.max(...g.getImageData(0, y, 90, 1).data.filter((_, i) => i % 4 === 0));
+      return [light(1), light(158)];
+    });
+  await settled();
+  const darkB4 = await edgesB4();
+  await shot('zoom-1-borda-preta');
+  await page.getByTestId('size-limit-use').click().catch(() => undefined);
+  await settled();
+  const litB4 = await edgesB4();
+  const leastB4 = await ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'z1').props.scale.value);
+  check('Tamanho: avisa da faixa preta gravada no arquivo, e um clique põe o menor tamanho que cobre a tela', /Usar 4\d\d%/.test(warnB4 ?? '') && leastB4 > 4 && leastB4 < 4.2 && Math.max(...darkB4) < 30 && Math.min(...litB4) > 50, JSON.stringify({ warnB4, leastB4, darkB4, litB4 }));
+
+  // Aproximar, e o ponto focal marcado em cima do título: ele só cresce, sem sair do lugar.
+  await page.getByTestId('scene-zoom-in').click();
+  await page.getByTestId('scene-zoom-pick').click();
+  const cvB4 = await page.getByTestId('preview-canvas').boundingBox();
+  await page.mouse.click(cvB4.x + cvB4.width * 0.3, cvB4.y + cvB4.height * 0.4);
+  await page.getByTestId('scene-zoom-to').fill('600').catch(() => undefined);
+  await page.keyboard.press('Enter');
+  await settled();
+  const zoomB4 = await ev(() => {
+    const s = window.__diretor.session;
+    const c = s.view.clips.find((x) => x.id === 'z1');
+    const t = s.view.clips.find((x) => x.id === 'zt');
+    return {
+      keys: ['scale', 'x', 'y'].map((k) => c.props[k].keyframes.length),
+      eases: [...new Set(['scale', 'x', 'y'].map((k) => c.props[k].keyframes[0].ease))],
+      to: c.props.scale.keyframes[1].v,
+      titleKeys: Object.values(t.props).reduce((n, a) => n + a.keyframes.length, 0),
+      at: [0.5, 1, 1.49].map((q) => { const w = window.__diretor.placeOnScreen('zt', q); return [w.x, w.y, w.scale]; }),
+    };
+  });
+  await shot('zoom-2-cena');
+  check(
+    'Zoom da cena: dois keyframes por propriedade com a mesma curva; o ponto marcado não sai do lugar e o título vai junto sem keyframe',
+    zoomB4.keys.every((n) => n === 2) && zoomB4.eases.length === 1 && Math.abs(zoomB4.to - 6) < 0.01 && zoomB4.titleKeys === 0 && zoomB4.at.every((q) => Math.hypot(q[0] - zoomB4.at[0][0], q[1] - zoomB4.at[0][1]) < 1.5) && zoomB4.at[2][2] > zoomB4.at[0][2] * 1.1,
+    JSON.stringify(zoomB4),
+  );
+  await page.getByTestId('scene-zoom-carry').click();
+  const looseB4 = await ev(() => [0.5, 1.49].map((q) => window.__diretor.placeOnScreen('zt', q).scale));
+  await page.getByTestId('scene-zoom-remove').click();
+  const backB4 = await ev(() => { const c = window.__diretor.session.view.clips.find((x) => x.id === 'z1'); return { keys: Object.values(c.props).reduce((n, a) => n + a.keyframes.length, 0), scale: c.props.scale.value }; });
+  check('Zoom da cena: desligar “Levar junto” solta o título, e Tirar volta o vídeo ao que era', looseB4[0] === 1 && looseB4[1] === 1 && backB4.keys === 0 && backB4.scale === leastB4, JSON.stringify({ looseB4, backB4 }));
+
+  // Na emenda: os dois lados crescem sem parar no corte.
+  await ev((v) => { const s = window.__diretor.session; s.dispatch([{ op: 'setProperty', clipId: 'z2', prop: 'scale', value: v }]); s.setSelection({ clipIds: [] }); window.__diretor.playback.seek(2.5); }, leastB4);
+  await page.locator('[data-testid=seam-add]').first().click({ force: true });
+  await page.getByTestId('cut-zoom-in').click();
+  await page.getByTestId('cut-zoom-power').fill('50').catch(() => undefined);
+  await page.keyboard.press('Enter');
+  const cutB4 = await ev(() => {
+    const s = window.__diretor.session;
+    const keys = (id) => s.view.clips.find((x) => x.id === id).props.scale.keyframes.map((k) => [k.t, k.v, k.ease]);
+    return { a: keys('z1'), b: keys('z2'), label: s.past.at(-1)?.label };
+  });
+  await page.getByTestId('cut-zoom').scrollIntoViewIfNeeded();
+  await shot('zoom-3-corte');
+  check(
+    'Zoom que atravessa o corte: o vídeo de antes acelera até o corte e o de depois continua e freia',
+    cutB4.a.length === 2 && cutB4.b.length === 2 && cutB4.a[0][2] === 'easeIn' && cutB4.b[0][2] === 'easeOut' && Math.abs(cutB4.a[1][1] / cutB4.a[0][1] - 1.5) < 0.01 && cutB4.a[1][0] === 3 && cutB4.b[0][0] === 0 && cutB4.b[1][1] > cutB4.b[0][1] * 1.2,
+    JSON.stringify(cutB4),
+  );
+  await page.getByTestId('cut-zoom-remove').click();
+
+  // O começo de cada palavra: marcas no clipe, e três títulos acertados 0,1 s antes da voz.
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      { op: 'removeClip', clipId: 'zt' },
+      { op: 'addClip', clip: { kind: 'audio', id: 'zv', mediaId: s.project.media.find((x) => /voz/.test(x.path)).id, start: 0 } },
+      ...[0.45, 1.2, 1.8].map((start, i) => ({ op: 'addClip', clip: { kind: 'title', id: `zw${i}`, text: `P${i}`, start, duration: 0.5 } })),
+    ]);
+    s.setSelection({ clipIds: ['zv'] });
+  });
+  await page.getByTestId('words-find').scrollIntoViewIfNeeded();
+  await page.getByTestId('words-find').click();
+  await page.getByTestId('words-summary').waitFor({ timeout: 30_000 });
+  const marksB4 = await page.locator('[data-testid=word-marks] i').count();
+  await ev(() => window.__diretor.session.setSelection({ clipIds: ['zw0', 'zw1', 'zw2'] }));
+  await page.getByTestId('multi-lead').fill('0.1');
+  await page.keyboard.press('Enter');
+  await page.getByTestId('multi-words').click();
+  const wordsB4 = await ev(() => ({ marks: window.__diretor.session.view.media.find((x) => /voz/.test(x.path)).wordStarts, at: [0, 1, 2].map((i) => window.__diretor.session.view.clips.find((c) => c.id === `zw${i}`).start) }));
+  await shot('zoom-4-palavras');
+  check(
+    'Começo das palavras: marca cada uma pelo som, e “Acertar” põe os títulos um pouco antes da voz',
+    wordsB4.marks.length === 8 && marksB4 === 8 && wordsB4.marks.every((t, i) => Math.abs(t - 0.3 - i * 0.8) < 0.04) && wordsB4.at.every((t, i) => Math.abs(t - 0.2 - i * 0.8) < 0.05),
+    JSON.stringify({ marksB4, wordsB4 }),
+  );
+
+  // Camada presa e depois esticada: o caminho continua sozinho no trecho novo.
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      ...['zw0', 'zw1', 'zw2'].map((clipId) => ({ op: 'removeClip', clipId })),
+      { op: 'addClip', clip: { kind: 'title', id: 'zp', text: 'PRESO', start: 0.3, duration: 0.7, style: { fontSize: 40 } } },
+    ]);
+    s.setSelection({ clipIds: ['zp'] });
+    window.__diretor.playback.seek(0.5);
+  });
+  await settled();
+  await page.getByTestId('stick-scene-start').scrollIntoViewIfNeeded();
+  await page.getByTestId('stick-scene-start').click();
+  await untilMs(() => ev(() => !!window.__diretor.session.view.clips.find((c) => c.id === 'zp').pin), 30_000);
+  const pathB4 = () => ev(() => { const c = window.__diretor.session.view.clips.find((x) => x.id === 'zp'); return { to: c.pin.solve.t.at(-1), end: c.start + c.duration, x: [0.5, 1, 2.4].map((t) => window.__diretor.placeOnScreen('zp', t)?.x), steps: window.__diretor.session.past.length }; });
+  const shortB4 = await pathB4();
+  const endB4 = page.locator('.field', { hasText: 'Fim (s)' }).locator('input').first();
+  await endB4.scrollIntoViewIfNeeded();
+  await endB4.fill('2.7');
+  await page.keyboard.press('Enter');
+  await untilMs(() => ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'zp').pin.solve.t.at(-1) > 2.6), 40_000);
+  const longB4 = await pathB4();
+  // A textura anda 60 px do arquivo por segundo: na tela, 60 × (360/640) × o tamanho.
+  const perSec = -60 * (360 / 640) * leastB4;
+  await shot('zoom-5-esticada');
+  check(
+    'Camada presa: esticar o clipe continua o caminho sozinho no trecho novo, num passo só do desfazer',
+    shortB4.to < 2 && longB4.to > 2.6 && Math.abs(longB4.x[1] - longB4.x[0] - 0.5 * perSec) < 4 && Math.abs(longB4.x[2] - longB4.x[1] - 1.4 * perSec) < 8 && Math.abs(longB4.x[0] - shortB4.x[0]) < 0.6 && longB4.steps === shortB4.steps + 1,
+    JSON.stringify({ perSec, shortB4, longB4 }),
+  );
+  await ev(({ project, path, dirty }) => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty;
+  }, keepB4);
+}
+
 // ---------- Rolar sozinha na borda: segurando um clipe perto da borda, a linha do tempo corre para aquele lado ----------
 // O Bruno quer levar um som para o começo (ou para depois do fim) arrastando: chegando na borda da linha do tempo, ela
 // corre para o lado em que ele está indo, e o bloco segurado continua debaixo do ponteiro (antes ele sumia quando a

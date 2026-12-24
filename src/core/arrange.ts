@@ -3,7 +3,7 @@
 
 import { dragToOwn, groupMembers, settled } from './attach';
 import { moveAll } from './attachOps';
-import { beatsOnTimeline } from './beats';
+import { beatsOnTimeline, wordsOnTimeline } from './beats';
 import { type Clip, type Project, findClip, isLayer3DKind } from './model';
 import type { Op } from './operations';
 import { layerQuad } from './render';
@@ -25,12 +25,16 @@ export type ArrangeSpec = {
   stagger?: number;
   /** Uma em cada batida da música marcada (a cada `beats` batidas), a partir da batida mais perto do começo da primeira. */
   beats?: number;
+  /** Cada uma no começo de palavra mais perto dela, até esta distância (s); as outras ficam onde estão. */
+  words?: number;
+  /** Com `words`: quanto a camada entra antes da voz (s). */
+  lead?: number;
   /** Todas acabam junto com a que acaba por último (a duração muda). */
   sameEnd?: boolean;
   /** O instante em que o lugar é medido (s; sem: quando a última começa). */
   at?: number;
 };
-export const ARRANGE_KEYS = ['clipIds', 'align', 'to', 'distribute', 'gap', 'stagger', 'beats', 'sameEnd', 'at'];
+export const ARRANGE_KEYS = ['clipIds', 'align', 'to', 'distribute', 'gap', 'stagger', 'beats', 'words', 'lead', 'sameEnd', 'at'];
 
 interface Box {
   c: Clip;
@@ -58,6 +62,26 @@ function beatStarts(p: Project, clips: Clip[], every: number): number[] | null {
   for (let i = 1; i < ts.length; i++) if (Math.abs(ts[i] - clips[0].start) < Math.abs(ts[k] - clips[0].start)) k = i;
   const out = clips.map((_, i) => ts[k + i * every]);
   return out.every((t) => t !== undefined) ? out : null;
+}
+
+/** Camadas que se encostam (uma palavra depois da outra) continuam se encostando (s). */
+const TOUCH = 0.02;
+
+/** O começo novo de cada camada pela voz: o de palavra mais perto, um para cada, na ordem do tempo. */
+function wordTimes(p: Project, clips: Clip[], reach: number, lead: number): Map<string, number> {
+  const ts = wordsOnTimeline(p).map((b) => b.t).sort((a, b) => a - b);
+  const out = new Map<string, number>();
+  let last = -Infinity;
+  for (const c of [...clips].sort((a, b) => a.start - b.start)) {
+    let best: number | null = null;
+    // Já adiantada por este mesmo pedido: conta a distância até a palavra dela, e aplicar de novo não anda nada.
+    const far = (t: number) => Math.min(Math.abs(t - c.start), Math.abs(t - lead - c.start));
+    for (const t of ts) if (t > last && far(t) <= reach + 1e-6 && (best === null || far(t) < far(best))) best = t;
+    if (best === null) continue;
+    last = best;
+    out.set(c.id, round(Math.max(0, best - lead)));
+  }
+  return out;
 }
 
 export function arrangeOps(p: Project, o: ArrangeSpec): Op[] {
@@ -104,6 +128,19 @@ export function arrangeOps(p: Project, o: ArrangeSpec): Op[] {
       starts.set(c.id, start);
       if (Math.abs(start - c.start) > 1e-6) ops.push({ op: 'updateClip', clipId: c.id, set: { start } });
     });
+  if (o.words !== undefined) {
+    const to = wordTimes(p, clips, o.words, o.lead ?? 0);
+    const inTime = [...clips].sort((a, b) => a.start - b.start);
+    inTime.forEach((c, i) => {
+      const next = inTime[i + 1];
+      const start = to.get(c.id) ?? c.start;
+      starts.set(c.id, start);
+      const meets = next && Math.abs(next.start - c.start - c.duration) <= TOUCH;
+      const duration = meets ? round((to.get(next.id) ?? next.start) - start) : c.duration;
+      const set = { ...(Math.abs(start - c.start) > 1e-6 ? { start } : {}), ...(duration >= 0.05 && Math.abs(duration - c.duration) > 1e-6 ? { duration } : {}) };
+      if (Object.keys(set).length) ops.push({ op: 'updateClip', clipId: c.id, set });
+    });
+  }
   if (o.sameEnd) {
     const end = Math.max(...clips.map((c) => starts.get(c.id)! + c.duration));
     for (const c of clips) {
@@ -139,12 +176,18 @@ export function arrangeErrors(p: Project, o: Record<string, unknown>): string[] 
   num('stagger', 0, 60);
   num('beats', 1, 32);
   if (o.beats !== undefined && o.stagger !== undefined) out.push('Use stagger ou beats, não os dois.');
+  num('words', 0.02, 5);
+  num('lead', 0, 2);
+  if (o.words !== undefined && (o.stagger !== undefined || o.beats !== undefined)) out.push('Use words, stagger ou beats, um só.');
+  if (o.lead !== undefined && o.words === undefined) out.push('lead vale com words (quanto a camada entra antes da voz).');
+  if (typeof o.words === 'number' && !out.length && !wordTimes(p, ids.map((id) => findClip(p, id as string)!), o.words, typeof o.lead === 'number' ? o.lead : 0).size)
+    out.push(wordsOnTimeline(p).length ? 'Nenhuma palavra começa perto destas camadas: aumente words (s) ou ponha as camadas mais perto da voz.' : 'O começo das palavras ainda não foi marcado: ache antes (find_beats com words: true).');
   if (typeof o.beats === 'number' && !out.length) {
     if (!Number.isInteger(o.beats)) out.push('beats: de quantas em quantas batidas (número inteiro).');
     else if (!beatStarts(p, ids.map((id) => findClip(p, id as string)!), o.beats)) out.push(beatsOnTimeline(p).length ? 'Faltam batidas da música para todas estas camadas a partir daqui.' : 'Nenhuma música com batidas marcadas na linha do tempo (clique em Achar batidas na música, ou use find_beats).');
   }
   num('at', 0, 36_000);
-  if (['align', 'distribute', 'stagger', 'beats', 'sameEnd'].every((k) => o[k] === undefined)) out.push('Diga o que arrumar: align, distribute, stagger, beats ou sameEnd.');
+  if (['align', 'distribute', 'stagger', 'beats', 'words', 'sameEnd'].every((k) => o[k] === undefined)) out.push('Diga o que arrumar: align, distribute, stagger, beats, words ou sameEnd.');
   if (ids.length < 2 && (o.distribute || o.stagger !== undefined || o.beats !== undefined || (o.align && o.to !== 'frame'))) out.push('Escolha duas camadas ou mais (uma só se alinha com to "frame").');
   return out;
 }

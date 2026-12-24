@@ -43,6 +43,8 @@ export interface SceneSolve {
    * Depois da perspectiva, cada coluna da imagem sobe altura·4u(1−u), com as letras em pé.
    */
   line?: ([number, number, number] | null)[];
+  /** O quadro do vídeo inteiro: nada se mexe dentro dele (a camada só acompanha o zoom, a posição e o giro do clipe). */
+  frame?: boolean;
   /** Só no "surface": o meio do pedaço no quadro marcado (larguras do vídeo) e onde a cena muda ou ele some (s, no arquivo). */
   center?: [number, number];
   cutBefore?: number;
@@ -160,7 +162,7 @@ export function toVideo(p: Project, q: VideoPlace, [x, y]: readonly [number, num
 }
 
 /** O contrário. */
-function fromVideo(p: Project, q: VideoPlace, [x, y]: readonly [number, number]): [number, number] {
+export function fromVideo(p: Project, q: VideoPlace, [x, y]: readonly [number, number]): [number, number] {
   return [p.settings.width / 2 + q.x + (q.cos * x - q.sin * y) * q.w, p.settings.height / 2 + q.y + (q.sin * x + q.cos * y) * q.w];
 }
 

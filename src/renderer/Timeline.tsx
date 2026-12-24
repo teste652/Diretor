@@ -64,6 +64,7 @@ import { BackgroundGallery, backgroundGallery } from './BackgroundGallery';
 import { ShapeGallery, shapeGallery } from './ShapeGallery';
 import { EffectGallery, effectGallery } from './EffectGallery';
 import { SoundFxGallery } from './SoundFxGallery';
+import { followTrim } from './StickPanel';
 import { hasSound, soundFxGallery } from './soundFx';
 import { soundFxName, soundFxPreset } from '../core/audio/soundFx';
 import { kfArea } from './KeyframeArea';
@@ -862,7 +863,7 @@ export function Timeline() {
         // fim, e o resto da animação acompanha o conteúdo (ver trimClip).
         const edge = drag.kind === 'trimL' ? 'start' : 'end';
         const d = clampTrimDelta(view, c, edge, dt);
-        if (Math.abs(d) > 1e-6) run([{ op: 'trimClip', clipId: c.id, edge, delta: d }], edge === 'start' ? 'Aparar início' : 'Aparar fim');
+        if (Math.abs(d) > 1e-6 && run([{ op: 'trimClip', clipId: c.id, edge, delta: d }], edge === 'start' ? 'Aparar início' : 'Aparar fim')) followTrim(c.id);
       }
       if (drag.kind === 'kf') moveKeyframesAt(c, drag.t, dt);
     };
@@ -1354,6 +1355,7 @@ export function Timeline() {
                           <AudioClipWave clip={c} path={musicPath} left={g.left} width={g.width} top={top} pps={pps} t0={t0} t1={t1} voice={l.kind === 'voice'} />
                         )}
                         {isMediaClip(c) && !(c.kind === 'video' && c.freeze) && <BeatMarks clip={c} beats={view.media.find((m) => m.id === c.mediaId)?.beats} left={g.left} width={g.width} top={top} pps={pps} t0={t0} t1={t1} />}
+                        {isMediaClip(c) && !(c.kind === 'video' && c.freeze) && <BeatMarks clip={c} beats={view.media.find((m) => m.id === c.mediaId)?.wordStarts} words left={g.left} width={g.width} top={top} pps={pps} t0={t0} t1={t1} />}
                         {/* Arrastando: o bloco segue o ponteiro e aqui fica o contorno de onde ele vai cair. */}
                         {moving0 && moving.has(c.id) && (
                           <div className="drop-ghost" style={{ left: g.left + (g.width > 12 ? 2 : 0), width: g.width - (g.width > 12 ? 4 : 0), marginTop: top }} data-testid="drop-ghost" aria-hidden="true" />
@@ -1848,7 +1850,7 @@ const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, 
 });
 
 /** As batidas da música (src/core/beats.ts) em risquinhos no alto do bloco, só na parte à vista; longe demais, uma a cada 2, 4... */
-const BeatMarks = memo(function BeatMarks({ clip: c, beats, left, width, top, pps, t0, t1 }: { clip: MediaClip; beats?: number[]; left: number; width: number; top: number; pps: number; t0: number; t1: number }) {
+const BeatMarks = memo(function BeatMarks({ clip: c, beats, words, left, width, top, pps, t0, t1 }: { clip: MediaClip; beats?: number[]; words?: boolean; left: number; width: number; top: number; pps: number; t0: number; t1: number }) {
   if (!beats?.length) return null;
   const sp = speedOf(c);
   const gap = beats.length > 1 ? ((beats[beats.length - 1] - beats[0]) / (beats.length - 1) / sp) * pps : Infinity;
@@ -1859,10 +1861,10 @@ const BeatMarks = memo(function BeatMarks({ clip: c, beats, left, width, top, pp
     if (i % every) return;
     const t = c.start + (b - c.in) / sp;
     if (t < Math.max(c.start, t0) || t > Math.min(c.start + c.duration, t1)) return;
-    shown.push({ x: (t - c.start) * pps, strong: i % (every * 4) === 0 });
+    shown.push({ x: (t - c.start) * pps, strong: !words && i % (every * 4) === 0 });
   });
   return (
-    <div className="beat-marks" style={{ left, width, marginTop: top }} data-testid="beat-marks" aria-hidden="true">
+    <div className={`beat-marks ${words ? 'words' : ''}`} style={{ left, width, marginTop: top }} data-testid={words ? 'word-marks' : 'beat-marks'} aria-hidden="true">
       {shown.map((m) => (
         <i key={m.x} className={m.strong ? 'strong' : ''} style={{ left: m.x }} />
       ))}

@@ -381,9 +381,10 @@ export function useMaskPicked(): { clipId: string; index: number; points: number
 }
 /**
  * Marcando na prévia o pedaço do vídeo `videoId` em que a camada `layerId` fica presa (Prender no vídeo), ou o que
- * apagar dele (`erase`: "nova" ou o id da área que muda de lugar; a camada é o próprio vídeo).
+ * apagar dele (`erase`: "nova" ou o id da área que muda de lugar; a camada é o próprio vídeo), ou o ponto focal do zoom
+ * da cena (`focus`: a camada é o próprio clipe).
  */
-export type ScenePick = { layerId: string; videoId: string; erase?: string };
+export type ScenePick = { layerId: string; videoId: string; erase?: string; focus?: boolean };
 let scenePickState: ScenePick | null = null;
 const scenePickListeners = new Set<() => void>();
 export const scenePick = {

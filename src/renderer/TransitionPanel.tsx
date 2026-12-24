@@ -6,6 +6,7 @@ import { DIRECTIONS, maxTransitionDuration, seamAfter, spanForClip, TRANSITION_G
 import type { Op } from '../core/operations';
 import { fmtTime, playback, seamSelection, session, useSession } from './store';
 import { NumberField, run, showToast } from './ui';
+import { CutZoomSection } from './ZoomPanel';
 
 const A = '#3b6e9c';
 const B = '#d0904e';
@@ -152,6 +153,7 @@ export function TransitionPanel({ aId }: { aId: string }) {
       ) : (
         <p className="hint">Escolha uma transição acima. O som também cruza na emenda, com a mesma duração.</p>
       )}
+      <CutZoomSection a={a} b={b} view={view} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
         <button className="btn ghost small" onClick={() => seamSelection.set(null)}>
           Fechar

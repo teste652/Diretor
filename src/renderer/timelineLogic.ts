@@ -4,7 +4,7 @@
 // os testes.
 
 import { groupMembers, isGroup, withMembers } from '../core/attach';
-import { beatsOnTimeline } from '../core/beats';
+import { beatsOnTimeline, wordsOnTimeline } from '../core/beats';
 import { type Clip, type Project, type VideoClip, isMusicClip, isVoiceAudio, videoRow } from '../core/model';
 import { type Op, type TrimEdge, trimLimits } from '../core/operations';
 import { MAX_RANGES, normalizeRanges, type TimeRange, tagShiftOps } from '../core/ripple';
@@ -447,12 +447,16 @@ function nearest(list: readonly number[], t: number, reach: number): number | nu
   return best;
 }
 
-/** As batidas que o ímã usa: as da linha do tempo, menos as dos clipes que andam junto (`moving`) e as grudadas demais na tela. */
+/** As batidas e os começos de palavra que o ímã usa: os da linha do tempo, menos os dos clipes que andam junto (`moving`) e os grudados demais na tela. */
 export function beatEdges(view: Project, moving: ReadonlySet<string>, pps: number): number[] {
-  const out: number[] = [];
-  for (const b of beatsOnTimeline(view)) if (!moving.has(b.clipId) && (!out.length || (b.t - out[out.length - 1]) * pps >= 1)) out.push(b.t);
-  const gap = out.length > 1 ? ((out[out.length - 1] - out[0]) / (out.length - 1)) * pps : Infinity;
-  return gap >= 20 ? out : [];
+  const wide = (marks: { t: number; clipId: string }[]): number[] => {
+    const out: number[] = [];
+    for (const b of marks) if (!moving.has(b.clipId) && (!out.length || (b.t - out[out.length - 1]) * pps >= 1)) out.push(b.t);
+    const gap = out.length > 1 ? ((out[out.length - 1] - out[0]) / (out.length - 1)) * pps : Infinity;
+    return gap >= 20 ? out : [];
+  };
+  const [beats, words] = [wide(beatsOnTimeline(view)), wide(wordsOnTimeline(view))];
+  return words.length ? [...beats, ...words].sort((a, b) => a - b) : beats;
 }
 
 /**

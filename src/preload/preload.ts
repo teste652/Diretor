@@ -248,6 +248,10 @@ const api = {
   soundsSearch: (o: { query: string; kind?: import('../core/stockSounds').StockSoundKind }): Promise<{ sounds: import('../core/stockSounds').SoundResult[] } | { error: string }> => ipcRenderer.invoke('sounds:search', o),
   soundDownload: (id: string): Promise<import('../main/sounds').SoundFile | { error: string }> => ipcRenderer.invoke('sounds:download', id),
   /** O andamento e o tempo de cada batida (s do arquivo); null: sem batida clara. */
+  /** Onde começa cada palavra, pelo som (s do arquivo). */
+  findWords: (path: string): Promise<number[] | { error: string }> => ipcRenderer.invoke('beats:words', path),
+  /** Quanto de cada lado do quadro é faixa preta gravada no arquivo, em cada instante (null: quadro escuro demais). */
+  readBars: (path: string, width: number, height: number, times: number[]): Promise<(import('../core/bars').Bars | null)[]> => ipcRenderer.invoke('bars:read', path, width, height, times),
   findBeats: (path: string): Promise<import('../core/beats').Beats | null | { error: string }> => ipcRenderer.invoke('beats:find', path),
   onDownloadEvent: (fn: (msg: { id: string; ev: DownloadEvent }) => void) => {
     const h = (_e: unknown, msg: { id: string; ev: DownloadEvent }) => fn(msg);

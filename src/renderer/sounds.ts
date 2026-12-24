@@ -158,3 +158,19 @@ export async function findBeatsOf(clipId: string): Promise<void> {
   const r = m && (await markBeats(m));
   if (r && 'error' in r) showToast(r.error, true);
 }
+
+/** Acha onde começa cada palavra, pelo som, e marca (um passo de desfazer). */
+export async function markWords(m: MediaItem): Promise<number[] | { error: string }> {
+  const r = await window.diretor?.findWords(m.path);
+  if (r === undefined) return { error: 'Esta versão do Diretor não acha o começo das palavras.' };
+  if ('error' in r) return r;
+  if (!r.length) return { error: 'Não achei nenhuma palavra começando neste som.' };
+  return run([{ op: 'setWordStarts', mediaId: m.id, words: r }], 'Achar o começo das palavras') ? r : { error: 'O projeto não aceitou as marcas.' };
+}
+
+export async function findWordsOf(clipId: string): Promise<void> {
+  const c = findClip(session.project, clipId) as AudioClip | undefined;
+  const m = session.project.media.find((x) => x.id === c?.mediaId);
+  const r = m && (await markWords(m));
+  if (r && 'error' in r) showToast(r.error, true);
+}

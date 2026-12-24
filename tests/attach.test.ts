@@ -1,6 +1,7 @@
 // Prender no vídeo e grupos (src/core/attach.ts e attachOps.ts).
 import { afterEach, describe, expect, it } from 'vitest';
 import { groupMembers, outerOf, settle, settleClip, smoothSeries } from '../src/core/attach';
+import { joinPaths, pathGaps } from '../src/core/attachOps';
 import { type SolveData, solveStore } from '../src/core/glue';
 import { type Clip, type Layer3DClip, type Project, parseProject } from '../src/core/model';
 import type { Op } from '../src/core/operations';
@@ -43,6 +44,38 @@ describe('prender no vídeo', () => {
     expect(clip(p, 't1').props.x.keyframes).toHaveLength(0);
     p = run(p, place('t1', 0, 0));
     expect(at(p, 't1', 2).x).toBeCloseTo(0.2 * W, 1);
+  });
+
+  it('esticar a camada para além do caminho: diz o que falta, e o pedaço novo emenda sem mexer no que já estava', () => {
+    const all = solve('todo', { x: 0.1, k: 0.1, a: 0.2 });
+    // O caminho de 1 a 2 s, e outro de 0 a 1 s que nasceu do quadro de 1 s (com outra origem e outra escala).
+    const cut = (id: string, a: number, b: number, own = false): SolveData => {
+      const t = all.t.slice(a, b + 1);
+      const m = all.m.slice(a, b + 1);
+      // Outro quadro de partida: o mesmo lugar, medido por outros eixos (meio tamanho, meio de lado).
+      const s = { ...all, id, t, m: own ? m.map((q) => [q[0] * 2, q[1] * 2, 0, q[3] + q[0] * 0.3, q[4] * 2, q[5] * 2, 0, q[7] + q[4] * 0.3, 0, 0, 0, 1]) : m, t0: t[0] };
+      solveStore.set(id, s);
+      return s;
+    };
+    const mid = cut('meio', 30, 60);
+    const before = cut('antes', 0, 30, true);
+    let p = run(base(), [{ op: 'updateClip', clipId: 't1', set: { start: 1, duration: 1 } }, { op: 'pin', clipId: 't1', solveId: 'meio', smooth: 0 }]);
+    expect(pathGaps(p, clip(p, 't1'))).toEqual([]);
+    const was = at(p, 't1', 1.5);
+    p = run(p, [{ op: 'trimClip', clipId: 't1', edge: 'start', delta: -1 }]);
+    const gaps = pathGaps(p, clip(p, 't1'));
+    expect(gaps.map((g) => [g.side, g.at, g.start, g.end])).toEqual([['before', 1, 0, 1]]);
+    // Sem caminho, a camada ficava parada no trecho novo.
+    expect(at(p, 't1', 0.2).x).toBeCloseTo(at(p, 't1', 1).x, 3);
+    const pin = (clip(p, 't1') as Layer3DClip).pin!;
+    const joined = joinPaths(pin.solve, before, 'before', 'junto')!;
+    expect(joined.t).toHaveLength(61);
+    joined.m.forEach((q, i) => q.forEach((v, k) => expect(v).toBeCloseTo(all.m[i][k], 4)));
+    p = run(p, [{ op: 'setPin', clipId: 't1', pin: { ...pin, solve: joined } }]);
+    expect(pathGaps(p, clip(p, 't1'))).toEqual([]);
+    expect(at(p, 't1', 1.5)).toEqual(was);
+    expect(at(p, 't1', 0.2).x).toBeLessThan(at(p, 't1', 1).x - 0.05 * W);
+    expect(joinPaths(mid, cut('longe', 70, 80), 'after', 'x')).toBeNull();
   });
 
   it('segue o zoom, a posição e a velocidade do vídeo depois de presa', () => {

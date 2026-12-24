@@ -1,16 +1,48 @@
 // Keyframes de um clipe: remapear, limitar, repartir (dividir) e cortar (apagar trecho).
 
-import { easeOf, withEase, type AnimProp, type Clip, type Keyframe } from './model';
+import { easeOf, isMediaClip, withEase, type AnimProp, type Clip, type Keyframe } from './model';
 import { evalProp, keyframeGroups, shapeValueAt, sortedKeyframes } from './properties';
 import { EPS, SAME_T, round } from './time';
 
 export const sameGroup = (a: string | undefined, b: string | undefined) => (a ?? '') === (b ?? '');
 
+/** O caminho de um rastreio (posição, tamanho, máscara): anda com a imagem, nunca com as pontas do clipe. */
+const onPath = (k: Keyframe) => k.group === 'rastreio' || k.group === 'preso';
+
+/** Até onde do começo (ou do fim) um ponto feito à mão ainda conta como "na ponta" (s). */
+const AT_EDGE = 0.05;
+
+/**
+ * A entrada e a saída feitas à mão (sem grupo) numa propriedade: o que acontece antes e depois do maior tempo parado,
+ * quando ele é pelo menos um terço do clipe e o movimento começa na ponta. Sem um descanso assim (um título que
+ * acompanha alguém o clipe todo), nada é entrada nem saída.
+ */
+export function handEdges(kfs: Keyframe[], dur: number): { in: ReadonlySet<Keyframe>; out: ReadonlySet<Keyframe> } {
+  const own = sortedKeyframes(kfs.filter((k) => !k.group));
+  const none = { in: new Set<Keyframe>(), out: new Set<Keyframe>() };
+  // Um ponto só não é movimento: é um valor.
+  if (own.length < 2) return none;
+  const starts = own[0].t <= AT_EDGE;
+  const ends = own[own.length - 1].t >= dur - AT_EDGE;
+  // [quantos pontos ficam antes do descanso, quanto ele dura]
+  let best: [number, number] = [0, 0];
+  const rest = (n: number, secs: number) => {
+    if (secs > best[1]) best = [n, secs];
+  };
+  if (ends) rest(0, own[0].t);
+  if (starts) rest(own.length, dur - own[own.length - 1].t);
+  for (let i = 1; i < own.length; i++) if (own[i].v === own[i - 1].v) rest(i, own[i].t - own[i - 1].t);
+  const [n, secs] = best;
+  if (secs < dur / 3) return none;
+  return { in: new Set(starts && n > 1 ? own.slice(0, n) : []), out: new Set(ends && own.length - n > 1 ? own.slice(n) : []) };
+}
+
 /**
  * Reposiciona os pontos quando a duração do clipe muda (aparar). Grupos que
  * ocupam o clipe inteiro esticam; grupos presos ao fim (saída) acompanham o fim;
  * grupos presos ao começo (entrada) ficam; o resto acompanha o conteúdo
- * (`contentShift`). Pontos que saem do clipe viram um ponto na borda com o
+ * (`contentShift`). No texto, na imagem e na forma, a entrada e a saída feitas à
+ * mão (`handEdges`) contam como presas às pontas. Pontos que saem do clipe viram um ponto na borda com o
  * valor que a animação tinha ali. Com `only`, só essas propriedades mudam (os
  * grupos continuam medidos no clipe inteiro).
  */
@@ -21,10 +53,11 @@ export function remapKeyframes(c: Clip, newDur: number, contentShift: number, on
   const snap = (t: number) => (Math.abs(t) < SAME_T ? 0 : Math.abs(t - newDur) < SAME_T ? newDur : round(t));
   for (const [name, ap] of Object.entries(c.props)) {
     if (!ap.keyframes.length || (only && !only.has(name))) continue;
+    const hand = isMediaClip(c) ? null : handEdges(ap.keyframes, D);
     const mapped = ap.keyframes.map((k) => {
-      const g = k.group ? groups.get(k.group) : undefined;
-      const atStart = !!g && g.start <= SAME_T;
-      const atEnd = !!g && g.end >= D - SAME_T;
+      const g = k.group && !onPath(k) ? groups.get(k.group) : undefined;
+      const atStart = g ? g.start <= SAME_T : !!hand?.in.has(k);
+      const atEnd = g ? g.end >= D - SAME_T : !!hand?.out.has(k);
       let t: number;
       if (atStart && atEnd) t = D > SAME_T ? (k.t / D) * newDur : k.t;
       else if (atEnd) t = k.t + (newDur - D);
@@ -50,7 +83,7 @@ export function retimeKeyframes(c: Clip, newDur: number, ratio: number): void {
   for (const ap of Object.values(c.props)) {
     if (!ap.keyframes.length) continue;
     const mapped = ap.keyframes.map((k) => {
-      const g = k.group && k.group !== 'rastreio' ? groups.get(k.group) : undefined;
+      const g = k.group && !onPath(k) ? groups.get(k.group) : undefined;
       const atStart = !!g && g.start <= SAME_T;
       const atEnd = !!g && g.end >= D - SAME_T;
       let t: number;
