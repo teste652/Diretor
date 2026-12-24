@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { groupMembers } from '../core/attach';
 import type { AlignSide, ArrangeSpec } from '../core/arrange';
-import { beatsOnTimeline } from '../core/beats';
+import { beatsOnTimeline, wordsOnTimeline } from '../core/beats';
 import { frontLevel } from '../core/stack';
 import { type Clip, findClip, isLayer3DKind } from '../core/model';
 import { type Op, presetsFor } from '../core/operations';
@@ -33,6 +33,9 @@ const recolor = (c: Clip, color: string): Op => ({
   set: c.kind === 'title' ? { style: { color } } : { shape: c.kind === 'shape' && (c.shape.hollow || c.shape.points) ? { stroke: color } : { color } },
 });
 
+/** Até onde uma camada anda para achar a palavra dela (s). */
+const WORD_REACH = 0.35;
+
 const SIDES: [AlignSide, string, string][] = [
   ['left', 'Esquerda', 'As bordas da esquerda ficam na mesma linha'],
   ['center', 'Meio', 'Uma embaixo da outra, pelo meio'],
@@ -46,6 +49,7 @@ export function MultiPanel() {
   useSession();
   const [frame, setFrame] = useState(false);
   const [gap, setGap] = useState(0.1);
+  const [lead, setLead] = useState(0.2);
   const list = chosenLayers();
   if (list.length < 2) return null;
   const clipIds = list.map((c) => c.id);
@@ -117,6 +121,17 @@ export function MultiPanel() {
                 {n === 1 ? 'Todas' : `${n} em ${n}`}
               </button>
             ))}
+          </div>
+        </div>
+      )}
+      {wordsOnTimeline(session.view).length > 0 && (
+        <div className="field">
+          <label title="Cada camada começa na palavra mais perto dela, este tanto antes da voz. As que estão longe de qualquer palavra não andam.">Na voz, antes (s)</label>
+          <div className="row">
+            <NumberField value={lead} min={0} max={2} step={0.05} digits={2} onCommit={setLead} testId="multi-lead" />
+            <button className="btn small" onClick={() => arrange({ words: WORD_REACH, lead }, 'Acertar na voz')} data-testid="multi-words">
+              Acertar
+            </button>
           </div>
         </div>
       )}

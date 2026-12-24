@@ -6,10 +6,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { type ClipPin, groupMembers, isGroup, settled } from '../core/attach';
-import { pinBlock } from '../core/attachOps';
-import { glueVideo } from '../core/glue';
+import { joinPaths, pathGaps, pinBlock, pinnedAt } from '../core/attachOps';
+import { glueVideo, solveStore } from '../core/glue';
 import { type Clip, findClip, in3D, type Layer3DClip, type Project, type VideoClip } from '../core/model';
 import type { Op } from '../core/operations';
+import { isFramePin } from '../core/sceneZoom';
 import { isActiveAt, planeRect, visibleClipsAt } from '../core/render';
 import { toTimeline } from '../core/speed';
 import { eraseBoxAt } from './ErasePanel';
@@ -19,6 +20,7 @@ import { solvedSpan, solving, useSolving } from './solving';
 import { pinFix, scenePick, session, usePinFix, useScenePick } from './store';
 import { clock } from './TrackingPanel';
 import { run, showToast } from './ui';
+import { focusZoomAt } from './ZoomPanel';
 
 /** O último caminho pedido por camada. */
 const stickJobs = new Map<string, string>();
@@ -91,6 +93,50 @@ export function startStick(layerId: string, videoId: string, t: number, area?: {
   });
 }
 
+/** Lado do pedaço que se segue ao continuar um caminho (fração do menor lado do quadro). */
+const MORE_AREA = 0.18;
+
+/**
+ * A camada presa foi esticada para além do caminho: segue o mesmo lugar no trecho novo e emenda, sem mexer no que já
+ * estava pronto. `step`: o passo do desfazer que esticou (o caminho novo entra nele).
+ */
+export function extendStick(layerId: string, step?: string): void {
+  const p = session.view;
+  const c = findClip(p, layerId) as Layer3DClip | undefined;
+  const pin = c?.pin;
+  const gap = c && pathGaps(p, c)[0];
+  if (!pin || !gap) return;
+  const spot = pinnedAt(p, pin, gap.video, gap.at);
+  if (!spot) return;
+  const h = (MORE_AREA * Math.min(p.settings.width, p.settings.height)) / 2;
+  // A área inteira dentro do quadro: na beirada ela só anda para dentro.
+  const cx = Math.min(p.settings.width - h, Math.max(h, spot[0]));
+  const cy = Math.min(p.settings.height - h, Math.max(h, spot[1]));
+  const job = solving.start(p, gap.video.id, gap.at, [[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]], 'surface', { start: gap.start, end: gap.end }); // prettier-ignore
+  if ('error' in job) return showToast(job.error, true);
+  stickJobs.set(layerId, job.id);
+  void job.finished.then((j) => {
+    if (j.state !== 'done' || !j.solve || stickJobs.get(layerId) !== j.id) return;
+    const now = (findClip(session.view, layerId) as Layer3DClip | undefined)?.pin;
+    // Presa em outro lugar enquanto isso: o caminho novo não serve mais.
+    if (now?.solve.id !== pin.solve.id) return;
+    const { points: _p, like: _l, ...more } = j.solve;
+    const solve = joinPaths(now.solve, more, gap.side, `${j.id}m`);
+    if (!solve) return showToast('Não consegui continuar o caminho no trecho novo. Use “Prender de novo aqui”.', true);
+    solveStore.set(solve.id, { ...solve, points: [] });
+    const ops: Op[] = [{ op: 'setPin', clipId: layerId, pin: { ...now, solve } }];
+    const r = step ? session.finishStep(step, ops, 'Seguir o trecho novo') : session.dispatch(ops, 'Seguir o trecho novo');
+    if (!r.ok) return showToast(r.message, true);
+    // O outro lado também pode ter ficado sem caminho.
+    extendStick(layerId, step);
+  });
+}
+
+/** Depois de aparar: a camada presa continua presa no pedaço que apareceu. */
+export function followTrim(clipId: string): void {
+  extendStick(clipId, session.past.at(-1)?.id);
+}
+
 /** A posição da camada já anda por um rastreio antigo (o Grudar na cena de antes punha um keyframe a cada pedaço). */
 const hasPath = (c: Clip) => ['x', 'y'].some((k) => c.props[k]?.keyframes.some((kf) => kf.group === 'rastreio' || kf.group === 'preso'));
 
@@ -123,6 +169,8 @@ export function StickSection({ clip: c, time: t }: { clip: Clip; time: number })
   const id = stickJobs.get(c.id);
   const job = id ? solving.get(id) : undefined;
   const picking = pick?.layerId === c.id;
+  // Presa só no quadro do vídeo: nada foi seguido, então não há o que suavizar nem corrigir.
+  const framed = isFramePin(pin);
   const change = (o: Omit<Extract<Op, { op: 'pin' }>, 'op' | 'clipId'>, label: string) => run([{ op: 'pin', clipId: c.id, ...o }], label);
   const span = pin && v ? solvedSpan(v, pin.solve) : null;
   const edge = (k: 'from' | 'to', label: string, help: string) => {
@@ -169,6 +217,11 @@ export function StickSection({ clip: c, time: t }: { clip: Clip; time: number })
             >
               {picking ? 'Clique na prévia… (Esc)' : 'Marcar o lugar'}
             </button>
+            {!pin && (
+              <button className="btn small" title="Acompanha só o zoom e a posição do vídeo, sem seguir nada dentro dele" onClick={() => run([{ op: 'pin', clipId: c.id, videoId: v.id, time: inside(c, t, p.settings.fps) }], 'Andar com o zoom do vídeo')} data-testid="stick-scene-frame">
+                Só com o zoom
+              </button>
+            )}
           </div>
         )
       )}
@@ -179,12 +232,24 @@ export function StickSection({ clip: c, time: t }: { clip: Clip; time: number })
       )}
       {pin && (
         <>
-          {span && v && (
+          {framed && (
+            <p className="hint" data-testid="stick-scene-framed">
+              Anda com o zoom e a posição do vídeo.
+            </p>
+          )}
+          {span && v && !framed && (
             <p className="hint" data-testid="stick-scene-result">
               {[`Presa de ${clock(Math.max(span.start, c.start))} a ${clock(Math.min(span.end, c.start + c.duration))}.`, ...limits(v, c, pin)].join(' ')}
             </p>
           )}
-          <Slider label="Suavidade" help="0: colada no vídeo, com o tremido dele. Mais: anda macia, como estabilizada, e pode escorregar um pouco." value={pin.smooth} min={0} max={100} onCommit={(smooth) => change({ smooth }, 'Suavidade')} onReset={() => change({ smooth: 20 }, 'Suavidade')} testId="stick-scene-smooth" />
+          {job?.state !== 'running' && pathGaps(p, c).length > 0 && (
+            <button className="btn small" title="O clipe foi esticado e o caminho não chega até lá: segue o mesmo lugar no trecho novo, sem mudar o resto" onClick={() => extendStick(c.id)} data-testid="stick-scene-more">
+              Seguir o trecho novo
+            </button>
+          )}
+          {!framed && (
+            <Slider label="Suavidade" help="0: colada no vídeo, com o tremido dele. Mais: anda macia, como estabilizada, e pode escorregar um pouco." value={pin.smooth} min={0} max={100} onCommit={(smooth) => change({ smooth }, 'Suavidade')} onReset={() => change({ smooth: 20 }, 'Suavidade')} testId="stick-scene-smooth" />
+          )}
           <Slider label="Tamanho junto" help="100: cresce e encolhe com o vídeo. 0: sempre do mesmo tamanho." value={pin.size} min={0} max={100} unit="%" onCommit={(size) => change({ size }, 'Tamanho junto')} onReset={() => change({ size: 100 }, 'Tamanho junto')} testId="stick-scene-size" />
           <Slider label="Giro junto" help="100: gira com o lugar marcado. 0: fica reta." value={pin.turn} min={0} max={100} unit="%" onCommit={(turn) => change({ turn }, 'Giro junto')} onReset={() => change({ turn: 0 }, 'Giro junto')} testId="stick-scene-turn" />
           <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
@@ -192,14 +257,16 @@ export function StickSection({ clip: c, time: t }: { clip: Clip; time: number })
             {edge('to', 'Para', 'Deste instante em diante a camada fica parada na tela')}
           </div>
           <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-            <button
-              className={`btn small ${fixing ? 'on' : ''}`}
-              title="Vá ao quadro em que a camada escorregou, ligue aqui e arraste ela na prévia para o lugar certo: o resto do caminho se ajusta"
-              onClick={() => pinFix.set(fixing ? null : c.id)}
-              data-testid="stick-scene-fix"
-            >
-              {fixing ? 'Arraste a camada… (pronto)' : 'Corrigir neste quadro'}
-            </button>
+            {!framed && (
+              <button
+                className={`btn small ${fixing ? 'on' : ''}`}
+                title="Vá ao quadro em que a camada escorregou, ligue aqui e arraste ela na prévia para o lugar certo: o resto do caminho se ajusta"
+                onClick={() => pinFix.set(fixing ? null : c.id)}
+                data-testid="stick-scene-fix"
+              >
+                {fixing ? 'Arraste a camada… (pronto)' : 'Corrigir neste quadro'}
+              </button>
+            )}
             {pin.fix && (
               <button className="btn small" title="Volta ao caminho que o Diretor seguiu" onClick={() => change({ fix: null }, 'Tirar as correções')} data-testid="stick-scene-unfix">
                 Tirar correções
@@ -240,7 +307,7 @@ export function ScenePickOverlay(props: { project: Project; time: number; k: num
   }, [pick]);
   if (!pick) return null;
   const v = findClip(props.project, pick.videoId);
-  if (!v || v.kind !== 'video' || !isActiveAt(v, props.time)) return null;
+  if (!v || (v.kind !== 'video' && !(pick.focus && v.kind === 'image')) || !isActiveAt(v, props.time)) return null;
   const local = (e: { clientX: number; clientY: number }) => {
     const r = svgRef.current!.getBoundingClientRect();
     const sx = r.width / Math.max(1, props.width) || 1;
@@ -257,6 +324,7 @@ export function ScenePickOverlay(props: { project: Project; time: number; k: num
     const a = toP(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
     const z = toP(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
     scenePick.set(null);
+    if (pick.focus) return focusZoomAt(pick.videoId, [(a.x + z.x) / 2, (a.y + z.y) / 2], props.time);
     if (pick.erase) return eraseBoxAt(pick.videoId, pick.erase, props.time, a, z);
     startStick(pick.layerId, pick.videoId, props.time, { x0: a.x, y0: a.y, x1: z.x, y1: z.y });
   };
@@ -293,7 +361,7 @@ export function ScenePickOverlay(props: { project: Project; time: number; k: num
       )}
       {!box && (
         <text x={props.width / 2} y={24} textAnchor="middle" className="scene-pick-tip">
-          {pick.erase ? 'Arraste em volta do que apagar' : 'Clique no lugar ou arraste em volta dele'}
+          {pick.focus ? 'Clique no lugar que o zoom deve mirar' : pick.erase ? 'Arraste em volta do que apagar' : 'Clique no lugar ou arraste em volta dele'}
         </text>
       )}
     </svg>

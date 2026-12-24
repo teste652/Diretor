@@ -4,6 +4,7 @@
 
 import { type ClipGlue, type GlueMark, normalizeGlue } from './glue';
 import { type ClipPin, groupMembers, isGroup, normalizePin } from './attach';
+import { CUT_ZOOM_MAX, cutZoomOps, type CutZoomOp, planCutZoom, planSceneZoom, sceneZoomOps, type SceneZoomOp } from './sceneZoom';
 import { groupBlock, groupOps, moveAll, pinBlock, pinOps, planPin, simplifyOps, SMOOTH_PROPS, ungroupOps } from './attachOps';
 import { ARRANGE_KEYS, type ArrangeSpec, arrangeErrors, arrangeOps } from './arrange';
 import { ADD_DRAWING_KEYS, type AddDrawingSpec, drawingErrors, drawingOps } from './svgImport';
@@ -869,6 +870,8 @@ export type Op =
       op: 'pin';
       clipId: string;
       solveId?: string;
+      /** No lugar de solveId: o vídeo cujo quadro a camada acompanha (zoom, posição e giro), sem seguir nada dentro dele. */
+      videoId?: string;
       at?: [number, number];
       time?: number;
       size?: number;
@@ -883,6 +886,9 @@ export type Op =
       tolerance?: number;
     }
   | { op: 'setPin'; clipId: string; pin: ClipPin | null }
+  /** Macros: o zoom da cena e o zoom que atravessa o corte viram keyframes de Tamanho e Posição (src/core/sceneZoom.ts). */
+  | SceneZoomOp
+  | CutZoomOp
   /** Pincel do recorte automático: "é pessoa" / "é fundo" (src/core/cutoutPaint.ts). */
   | PaintOp
   /** O resultado do paintCutout (só a interface e as macros usam). */
@@ -893,6 +899,8 @@ export type Op =
   | { op: 'setErase'; clipId: string; items: EraseItem[] | null }
   /** Batidas de um arquivo da Mídia (s do arquivo): marcam a música na linha do tempo e puxam o ímã. null tira. */
   | { op: 'setBeats'; mediaId: string; beats: number[] | null }
+  /** O começo de cada palavra (s do arquivo), achado pelo som: marca o clipe e acerta os títulos na voz. null tira. */
+  | { op: 'setWordStarts'; mediaId: string; words: number[] | null }
   /**
    * Agrupar: as camadas passam a ter um dono invisível (`id`) com posição, tamanho, giro e opacidade próprios, em volta
    * do meio delas. Os keyframes do grupo valem para todas; cada uma guarda os seus. Desagrupar deixa tudo onde está.
@@ -1112,13 +1120,16 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   followTrack: ['trackId', 'clipId', 'target', 'size', 'tolerance'],
   glue3d: ['clipId', 'solveId', 'marks', 'turn', 'size', 'inside', 'fill', 'x', 'y', 'scale', 'box', 'remove'],
   setGlue: ['clipId', 'glue'],
-  pin: ['clipId', 'solveId', 'at', 'time', 'size', 'turn', 'smooth', 'from', 'to', 'fix', 'clear', 'remove', 'keyframes', 'tolerance'],
+  pin: ['clipId', 'solveId', 'videoId', 'at', 'time', 'size', 'turn', 'smooth', 'from', 'to', 'fix', 'clear', 'remove', 'keyframes', 'tolerance'],
   setPin: ['clipId', 'pin'],
+  sceneZoom: ['clipId', 'from', 'to', 'start', 'end', 'at', 'time', 'center', 'ease', 'curve', 'carry', 'bars', 'remove'],
+  cutZoom: ['clipId', 'dir', 'zoom', 'zoomAfter', 'before', 'after', 'at', 'carry', 'remove'],
   paintCutout: ['clipId', 'id', 'mode', 'points', 'time', 'size', 'soft', 'pick', 'from', 'to', 'solveId', 'remove'],
   setPaint: ['clipId', 'strokes'],
   erase: ['clipId', 'id', 'at', 'to', 'area', 'soft', 'off', 'remove'],
   setErase: ['clipId', 'items'],
   setBeats: ['mediaId', 'beats'],
+  setWordStarts: ['mediaId', 'words'],
   group: ['clipIds', 'id', 'name'],
   ungroup: ['clipId'],
   simplifyKeyframes: ['clipId', 'props', 'tolerance', 'smooth'],
@@ -2616,6 +2627,12 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       else if (o.pin !== null && !normalizePin(o.pin)) push('invalid_param', 'pin inválido.');
       break;
     }
+    case 'setWordStarts': {
+      const m = p.media.find((x) => x.id === o.mediaId);
+      if (!m || !m.hasAudio) push('target_not_found', `A mídia "${String(o.mediaId)}" não existe ou não tem som.`);
+      else if (o.words !== null && !normalizeBeats(o.words, m.duration)) push('invalid_param', 'words: a lista de onde começa cada palavra (segundos do arquivo), ou null para tirar.');
+      break;
+    }
     case 'setBeats': {
       const m = p.media.find((x) => x.id === o.mediaId);
       if (!m || !m.hasAudio) push('target_not_found', `A mídia "${String(o.mediaId)}" não existe ou não tem som.`);
@@ -2673,6 +2690,31 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (o.fix !== undefined && o.fix !== null && (!isObj(o.fix) || ![o.fix.time, o.fix.dx, o.fix.dy].every(isNum))) push('invalid_param', 'fix deve ser {time, dx, dy} (ou null para apagar as correções).');
       if (e.length) break;
       const plan = planPin(p, o);
+      if ('error' in plan) push('invalid_param', plan.error);
+      break;
+    }
+    case 'sceneZoom':
+    case 'cutZoom': {
+      const c = need(o.clipId);
+      if (!c) break;
+      const size = (k: string, v: unknown, lo: number, hi: number) => v !== undefined && (!isNum(v) || v < lo || v > hi) && push('out_of_range', `${k} vai de ${lo} a ${hi}.`);
+      if (o.at !== undefined && (!Array.isArray(o.at) || o.at.length !== 2 || !o.at.every(isNum))) push('invalid_param', 'at deve ser [x, y] em px do projeto.');
+      for (const k of ['carry', 'remove'] as const) if (o[k] !== undefined && typeof o[k] !== 'boolean') push('invalid_param', `${k} deve ser true ou false.`);
+      if (o.op === 'sceneZoom') {
+        size('from', o.from, 0.05, 10);
+        size('to', o.to, 0.05, 10);
+        for (const k of ['start', 'end', 'time'] as const) if (o[k] !== undefined && !isNum(o[k])) push('invalid_param', `${k} deve ser um número (segundos da linha do tempo).`);
+        for (const k of ['center', 'bars'] as const) if (o[k] !== undefined && typeof o[k] !== 'boolean') push('invalid_param', `${k} deve ser true ou false.`);
+        checkEase(o.ease, o.curve);
+      } else {
+        if (o.dir !== undefined && o.dir !== 'in' && o.dir !== 'out') push('invalid_param', 'dir: in (aproximar) ou out (afastar).');
+        size('zoom', o.zoom, 1.01, CUT_ZOOM_MAX);
+        size('zoomAfter', o.zoomAfter, 1.01, CUT_ZOOM_MAX);
+        size('before', o.before, 0.05, 5);
+        size('after', o.after, 0.05, 5);
+      }
+      if (e.length) break;
+      const plan = o.op === 'sceneZoom' ? planSceneZoom(p, o) : planCutZoom(p, o);
       if ('error' in plan) push('invalid_param', plan.error);
       break;
     }
@@ -3495,6 +3537,8 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target, { size: o.size, tolerance: o.tolerance });
   if (o.op === 'glue3d') return glueOps(p, o);
   if (o.op === 'pin') return applyOps(p, pinOps(p, o)).applied;
+  if (o.op === 'sceneZoom') return sceneZoomOps(p, o, applyOps);
+  if (o.op === 'cutZoom') return cutZoomOps(p, o, applyOps);
   if (o.op === 'paintCutout') {
     const plan = planPaint(p, o, newId('trc'));
     if ('error' in plan) throw new Error(plan.error);
@@ -4783,6 +4827,13 @@ function applyPrimitive(p: Project, o: Op): void {
       else delete c.cutoutPaint;
       return;
     }
+    case 'setWordStarts': {
+      const m = p.media.find((x) => x.id === o.mediaId)!;
+      const words = normalizeBeats(o.words, m.duration);
+      if (words) m.wordStarts = words;
+      else delete m.wordStarts;
+      return;
+    }
     case 'setBeats': {
       const m = p.media.find((x) => x.id === o.mediaId)!;
       const beats = normalizeBeats(o.beats, m.duration);
@@ -4800,6 +4851,8 @@ function applyPrimitive(p: Project, o: Op): void {
     case 'paintCutout':
     case 'erase':
     case 'pin':
+    case 'sceneZoom':
+    case 'cutZoom':
     case 'group':
     case 'ungroup':
     case 'simplifyKeyframes':
@@ -5047,10 +5100,16 @@ export function describeOp(o: Op): string {
       return 'Apagar do vídeo';
     case 'setBeats':
       return o.beats === null ? 'Tirar as batidas' : 'Batidas da música';
+    case 'setWordStarts':
+      return o.words === null ? 'Tirar o começo das palavras' : 'Começo das palavras';
     case 'pin':
       return o.remove ? (o.keyframes ? 'Prender no vídeo: virar keyframes' : 'Soltar do vídeo') : o.fix ? 'Corrigir o lugar no vídeo' : 'Prender no vídeo';
     case 'setPin':
       return o.pin ? 'Prender no vídeo' : 'Soltar do vídeo';
+    case 'sceneZoom':
+      return o.remove ? 'Tirar o zoom da cena' : 'Zoom da cena';
+    case 'cutZoom':
+      return o.remove ? 'Tirar o zoom do corte' : 'Zoom no corte';
     case 'group':
       return `Agrupar ${o.clipIds.length} camadas`;
     case 'ungroup':
@@ -5124,7 +5183,7 @@ export function describeOp(o: Op): string {
     case 'addDrawing':
       return o.name ? `Desenho: ${o.name}` : 'Desenho';
     case 'arrange':
-      return o.beats ? 'Na batida da música' : o.align ? 'Alinhar camadas' : o.distribute ? 'Distribuir camadas' : o.stagger !== undefined ? 'Uma depois da outra' : 'Acabar juntas';
+      return o.words !== undefined ? 'Acertar na voz' : o.beats ? 'Na batida da música' : o.align ? 'Alinhar camadas' : o.distribute ? 'Distribuir camadas' : o.stagger !== undefined ? 'Uma depois da outra' : 'Acabar juntas';
     case 'click':
       return 'Clique';
     case 'addEffect':

@@ -41,7 +41,7 @@ import { clipLocalTime, colorToNum, editorPropsForKind, keyframeGroups, numToCol
 import { isMaskKind } from '../core/mask';
 import { BehindPersonSection, MaskSection, MatteSection } from './MaskPanel';
 import { GlueSection } from './GluePanel';
-import { StickSection } from './StickPanel';
+import { StickSection, followTrim } from './StickPanel';
 import { pages } from './pages';
 import { draftTime, maskEdit, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
 import { ColorField, NumberField, TextField, run, showToast, toHex } from './ui';
@@ -61,7 +61,8 @@ import { effectGallery } from './EffectGallery';
 import { ClickSection, ExtrasSection, LookRow, ShapeSection } from './LookPanel';
 import { EraseSection } from './ErasePanel';
 import { ToneField } from './TonePanel';
-import { BeatsField } from './BeatsPanel';
+import { BeatsField, WordStartsField } from './BeatsPanel';
+import { SceneZoomSection, SizeLimit } from './ZoomPanel';
 import { MultiPanel } from './MultiPanel';
 import { fxSummary, soundFxGallery } from './soundFx';
 import { liveProps } from './liveProps';
@@ -113,7 +114,7 @@ function InspectorBody() {
     const cur = findClip(session.view, c.id);
     if (!cur) return;
     const d = clampTrimDelta(session.view, cur, edge, delta);
-    if (Math.abs(d) > 1e-6) run([{ op: 'trimClip', clipId: c.id, edge, delta: d }], label);
+    if (Math.abs(d) > 1e-6 && run([{ op: 'trimClip', clipId: c.id, edge, delta: d }], label)) followTrim(c.id);
   };
   // No "Antes" de um rascunho que corta, a agulha está no projeto gravado; o clipe é o do rascunho.
   const t = draftTime(pb.time);
@@ -219,6 +220,7 @@ function InspectorBody() {
       )}
 
       {animProps.length > 0 && <PlacementSection clip={c} props={animProps} time={t} local={local} />}
+      <SceneZoomSection clip={c} time={t} />
 
       {(c.kind === 'video' || c.kind === 'audio') && !(c.kind === 'video' && c.freeze) && (
         <>
@@ -257,6 +259,7 @@ function InspectorBody() {
           {s.view.media.find((m) => m.id === c.mediaId)?.hasAudio && <SoundFxField clip={c} />}
           {s.view.media.find((m) => m.id === c.mediaId)?.hasAudio && <ToneField clip={c} />}
           {(c.kind === 'audio' || s.view.media.find((m) => m.id === c.mediaId)?.beats) && <BeatsField clip={c} />}
+          <WordStartsField clip={c} />
         </>
       )}
       {c.kind === 'video' && (
@@ -707,7 +710,19 @@ function PlacementSection({ clip: c, props, time: t, local }: { clip: Clip; prop
       </h4>
       {rows.map((d) =>
         d.name === 'scale' ? (
-          <SizeRow key={d.name} clip={c} time={t} />
+          <div key={d.name}>
+            <SizeRow clip={c} time={t} />
+            {(c.kind === 'video' || c.kind === 'image') && (
+              <SizeLimit
+                clip={c}
+                time={t}
+                onUse={(v) => {
+                  const { keyframe } = propAtPlayhead(c, 'scale', t);
+                  run([c.props.scale?.keyframes.length ? { op: 'setKeyframe', clipId: c.id, prop: 'scale', t: local, v, keyframeId: keyframe?.id } : { op: 'setProperty', clipId: c.id, prop: 'scale', value: v }], 'Tamanho sem borda preta');
+                }}
+              />
+            )}
+          </div>
         ) : (
           // O Giro Z é o "Giro" da tela (o mesmo da alça redonda na prévia; no 3D, o Giro Z da tela Motion 3D).
           <PropRow key={d.name} clip={c} def={d} time={t} {...(d.name === 'rotZ' ? { label: 'Giro', testId: 'prop-turn' } : { testId: `prop-${d.name}` })} />

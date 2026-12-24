@@ -23,6 +23,7 @@ import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, r
 import { registerDownloader } from './downloader';
 import { registerPhotos } from './photos';
 import { registerSounds } from './sounds';
+import { registerBars } from './bars';
 import { registerBeats } from './beats';
 import { registerCompareVideos } from './compareVideos';
 import { registerScreenRecord } from './screenRecord';
@@ -146,6 +147,7 @@ const erases = registerErases({
 });
 
 // Batidas da música (andamento e onde cai cada uma).
+registerBars({ ffmpegPath: () => ffmpegPath() || null, keyOf: proxies.owner.keyOf });
 registerBeats({ ffmpegPath: () => ffmpegPath() || null, keyOf: proxies.owner.keyOf });
 registerCompareVideos({ ffmpegPath: () => ffmpegPath() || null });
 const screenRecord = registerScreenRecord({ ffmpegPath: () => ffmpegPath() || null, window: () => win });

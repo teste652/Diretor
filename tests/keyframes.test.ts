@@ -233,3 +233,39 @@ describe('camada e ponto postos na agulha valem já naquele quadro', () => {
     }
   });
 });
+
+describe('aparar um título com a entrada e a saída feitas à mão', () => {
+  const trim = (c: Clip, edge: 'start' | 'end', delta: number) => {
+    const base = projetoCom(c);
+    // Com folga antes do título, para esticar para trás.
+    const p = applyOps(base, [{ op: 'updateClip', clipId: 't', set: { start: 2 } }, { op: 'trimClip', clipId: 't', edge, delta }]).project;
+    return findClip(p, 't')!;
+  };
+  const ts = (c: Clip, prop: string) => c.props[prop].keyframes.map((k) => k.t);
+
+  it('esticar o começo para trás leva a entrada junto (a máscara que revela o texto)', () => {
+    const c = clip(kf('maskX', 0, -100, 'linear'), kf('maskX', 0.6, 100, 'linear'));
+    const longer = trim(c, 'start', -1);
+    expect([longer.start, longer.duration]).toEqual([1, 5]);
+    expect(ts(longer, 'maskX')).toEqual([0, 0.6]);
+    expect(ts(trim(c, 'start', 1), 'maskX')).toEqual([0, 0.6]);
+    expect(ts(trim(c, 'end', 1), 'maskX')).toEqual([0, 0.6]);
+  });
+
+  it('a saída vai com o fim; o que acontece no meio e o que dura o clipe todo acompanham o conteúdo', () => {
+    const io = clip(kf('opacity', 0, 0, 'linear'), kf('opacity', 0.5, 1, 'linear'), kf('opacity', 3.6, 1, 'linear'), kf('opacity', 4, 0, 'linear'));
+    expect(ts(trim(io, 'end', 2), 'opacity')).toEqual([0, 0.5, 5.6, 6]);
+    expect(ts(trim(io, 'start', -1), 'opacity')).toEqual([0, 0.5, 4.6, 5]);
+    // Seguindo alguém do começo ao fim: esticar para trás não pode deslocar o caminho.
+    const follow = clip(...[0, 1, 2, 3, 4].map((t) => kf('x', t, t * 50, 'linear')));
+    expect(ts(trim(follow, 'start', -1), 'x')).toEqual([1, 2, 3, 4, 5]);
+    const middle = clip(kf('scale', 1, 1, 'linear'), kf('scale', 1.4, 1.5, 'linear'));
+    expect(ts(trim(middle, 'start', -1), 'scale')).toEqual([2, 2.4]);
+  });
+
+  it('o caminho de um rastreio nunca estica: cada ponto continua no quadro em que foi medido', () => {
+    const c = clip(...[0, 1, 2, 3, 4].map((t) => kf('x', t, t * 50, 'linear', { group: 'rastreio' })));
+    expect(ts(trim(c, 'start', -1), 'x')).toEqual([1, 2, 3, 4, 5]);
+    expect(ts(trim(c, 'end', 2), 'x')).toEqual([0, 1, 2, 3, 4]);
+  });
+});

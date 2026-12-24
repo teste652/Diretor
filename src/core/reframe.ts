@@ -9,11 +9,14 @@
 // - A legenda acompanha a altura. Levar textos para a área livre do celular é com a tela (src/renderer/formatChange.ts),
 //   que mede o texto de verdade.
 
+import type { ClipPin } from './attach';
+import { videoPlace } from './glue';
 import { normalizeLayerBlur, normalizeSceneLight } from './sceneLight';
-import { type AnimProp, type CaptionClip, type Clip, type ImageClip, type ImageFit, type MediaItem, type Project, type ShapeClip, type TitleClip, type VideoClip, STROKE_MAX, SHAPE_SIZE_MAX, PATTERN_SIZE_MAX, PATTERN_MOVE_MAX } from './model';
+import { type AnimProp, type CaptionClip, type Clip, type ImageClip, type ImageFit, type MediaItem, type Project, type ShapeClip, type TitleClip, type VideoClip, findClip, STROKE_MAX, SHAPE_SIZE_MAX, PATTERN_SIZE_MAX, PATTERN_MOVE_MAX } from './model';
 import { normalizeRepeat, normalizeShadow } from './layerExtras';
 import { LOOK_PROPS } from './look';
 import { propDef } from './properties';
+import { toTimeline } from './speed';
 
 /** Como o vídeo e as fotos de tela cheia entram no formato novo: Preencher (cobre, corta as sobras) ou Ajustar (inteiros). */
 export type ReframeFit = 'fill' | 'fit';
@@ -217,6 +220,7 @@ export function reframeProject(p: Project, width: number, height: number, fit: R
   if (W === width && H === height) return;
   const u = Math.min(width, height) / Math.min(W, H);
   const media = new Map(p.media.map((m) => [m.id, m]));
+  const pins = pinnedHomes({ ...p, settings: { ...p.settings, width: W, height: H } });
   for (const c of p.clips) {
     // O desfoque da camada e o da luz da cena são em px: crescem com o resto.
     if ('blur' in c && c.blur) c.blur = normalizeLayerBlur(c.blur * u);
@@ -235,4 +239,29 @@ export function reframeProject(p: Project, width: number, height: number, fit: R
       mapProp(c, 'y', (v) => v * (height / H));
     }
   }
+  for (const fix of pins) fix(p);
+}
+
+/**
+ * Camadas presas no vídeo: elas guardam como ele estava na tela quando foram presas. No formato novo ele tem outro
+ * tamanho e outro lugar, e a lembrança muda igual (senão a camada pularia). Chamar antes de mudar; o resultado, depois.
+ */
+function pinnedHomes(p: Project): ((next: Project) => void)[] {
+  return p.clips.flatMap((c) => {
+    const pin = (c as { pin?: ClipPin }).pin;
+    const v = pin && findClip(p, pin.videoId);
+    if (!pin || v?.kind !== 'video') return [];
+    const at = Math.min(v.start + v.duration, Math.max(v.start, toTimeline(v, pin.ref)));
+    const was = videoPlace(p, v, at);
+    if (!was) return [];
+    return [
+      (next: Project) => {
+        const now = videoPlace(next, findClip(next, v.id) as VideoClip, at);
+        if (!now) return;
+        const k = now.w / was.w;
+        const h = pin.home;
+        (c as { pin?: ClipPin }).pin = { ...pin, home: { ...h, w: h.w * k, x: now.x + (h.x - was.x) * k, y: now.y + (h.y - was.y) * k } };
+      },
+    ];
+  });
 }

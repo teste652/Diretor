@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { doubleBeats, halveBeats, tempoOf } from '../core/beats';
 import type { AudioClip, VideoClip } from '../core/model';
-import { findBeatsOf } from './sounds';
+import { findBeatsOf, findWordsOf } from './sounds';
 import { session } from './store';
 import { Icon, run } from './ui';
 
@@ -56,6 +56,43 @@ export function BeatsField({ clip: c }: { clip: AudioClip | VideoClip }) {
           data-testid="beats-find"
         >
           {busy ? 'Ouvindo a música…' : 'Achar batidas'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Onde começa cada palavra da voz: marca no clipe, puxa o ímã e deixa acertar os títulos (várias camadas escolhidas). */
+export function WordStartsField({ clip: c }: { clip: AudioClip | VideoClip }) {
+  const [busy, setBusy] = useState(false);
+  const m = session.view.media.find((x) => x.id === c.mediaId);
+  if (!m?.hasAudio) return null;
+  const words = m.wordStarts;
+  return (
+    <div className="field sfx-field" data-testid="words-field">
+      <label title="Marca onde cada palavra começa, só pelo som (não escreve o texto). Com música alta por cima, algumas marcas são da música. A agulha e os títulos grudam nelas.">Palavras</label>
+      {words ? (
+        <div className="row">
+          <span className="hint" data-testid="words-summary">
+            {words.length} {words.length === 1 ? 'começo marcado' : 'começos marcados'}
+          </span>
+          <button className="btn small icon" title="Tirar as marcas das palavras" aria-label="Tirar as marcas das palavras" onClick={() => run([{ op: 'setWordStarts', mediaId: m.id, words: null }], 'Tirar o começo das palavras')} data-testid="words-remove">
+            {Icon.trash}
+          </button>
+        </div>
+      ) : (
+        <button
+          className="btn small"
+          disabled={busy}
+          title="Ouve o som inteiro e marca onde cada palavra começa"
+          onClick={async () => {
+            setBusy(true);
+            await findWordsOf(c.id);
+            setBusy(false);
+          }}
+          data-testid="words-find"
+        >
+          {busy ? 'Ouvindo…' : 'Achar o começo das palavras'}
         </button>
       )}
     </div>

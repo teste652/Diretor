@@ -27,6 +27,8 @@ export class BeatFinder {
   private fill = FFT / 2;
   private prev = new Float32Array(BANDS);
   private readonly env: number[] = [];
+  /** Quanto som há na faixa, por quadro (log). */
+  private readonly level: number[] = [];
   private readonly win = new Float32Array(FFT);
   private readonly cos = new Float32Array(FFT / 2);
   private readonly sin = new Float32Array(FFT / 2);
@@ -35,15 +37,16 @@ export class BeatFinder {
   /** Já tem som no começo do arquivo. */
   private loud = false;
 
-  constructor() {
+  /** De que faixa do som vêm os ataques (Hz): para as batidas, tudo; para a voz, `VOICE_BAND`. */
+  constructor(band: readonly [number, number] = [30, 5000]) {
     for (let i = 0; i < FFT; i++) this.win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / FFT);
     for (let i = 0; i < FFT / 2; i++) {
       this.cos[i] = Math.cos((2 * Math.PI * i) / FFT);
       this.sin[i] = -Math.sin((2 * Math.PI * i) / FFT);
     }
-    // Faixas na escala do ouvido, de 30 a 5 000 Hz.
+    // Faixas na escala do ouvido.
     const mel = (hz: number) => 1127 * Math.log(1 + hz / 700);
-    const [a, b] = [mel(30), mel(5000)];
+    const [a, b] = band.map(mel);
     for (let k = 0; k <= BANDS; k++) this.edge.push(((700 * (Math.exp((a + ((b - a) * k) / BANDS) / 1127) - 1)) * FFT) / BEAT_RATE);
   }
 
@@ -93,19 +96,27 @@ export class BeatFinder {
     }
     let flux = 0;
     let level = 0;
+    let power = 0;
     for (let b = 0; b < BANDS; b++) {
       const lo = Math.max(1, Math.floor(this.edge[b]));
       const hi = Math.max(lo + 1, Math.ceil(this.edge[b + 1]));
       let p = 0;
       for (let k = lo; k < hi; k++) p += re[k] * re[k] + im[k] * im[k];
+      power += p;
       const v = Math.log10(1e-4 + p / (hi - lo));
       if (!this.first) flux += Math.max(0, v - this.prev[b]);
       this.prev[b] = v;
       level += v / BANDS;
     }
     this.env.push(this.first ? 0 : flux / BANDS);
+    this.level.push(Math.log10(1e-3 + power));
     if (this.first) this.loud = level > -3.5;
     this.first = false;
+  }
+
+  /** Onde a voz (ou outro som nessa faixa) ataca: o começo provável de cada palavra ou sílaba (s do arquivo). */
+  attacks(): number[] {
+    return pickAttacks(this.env, this.level);
   }
 
   /** O resultado, ou null quando não há batida clara (silêncio, fala, som contínuo). */
@@ -128,6 +139,41 @@ export class BeatFinder {
     if (this.loud && Math.abs(lead) <= 0.04) times.unshift(Math.max(0, round(lead)));
     return { bpm: tempoOf(times), times: times.filter((t, i) => i === 0 || t > times[i - 1]).slice(0, BEATS_MAX) };
   }
+}
+
+/** Onde mora a voz: o bumbo e o baixo ficam embaixo, os pratos em cima. */
+export const VOICE_BAND = [220, 3600] as const;
+/** Duas palavras não começam mais perto que isto (s). */
+const WORD_GAP = 0.11;
+
+/** Os ataques que passam do normal em volta deles (1 s para cada lado: um trecho baixo conta tanto quanto um alto). */
+function pickAttacks(env: readonly number[], level: readonly number[]): number[] {
+  const n = env.length;
+  const w = Math.round(FPS);
+  const near = Math.round(FPS * 0.05);
+  const gap = Math.round(FPS * WORD_GAP);
+  const found: { i: number; v: number }[] = [];
+  for (let i = 1; i < n; i++) {
+    const v = env[i];
+    if (v < 0.06) continue;
+    let top = true;
+    for (let j = Math.max(0, i - near); top && j <= Math.min(n - 1, i + near); j++) if (env[j] > v || (env[j] === v && j < i)) top = false;
+    if (!top) continue;
+    const around = env.slice(Math.max(0, i - w), i + w + 1).sort((a, b) => a - b);
+    const mid = around[around.length >> 1];
+    const spread = around[Math.floor(around.length * 0.8)] - mid;
+    if (v < mid + 1.6 * spread + 0.03) continue;
+    // O fim de uma palavra também muda o som: só conta quando ele cresce.
+    if (Math.max(...level.slice(i, i + 9)) < Math.min(...level.slice(Math.max(0, i - 8), i + 1)) + 0.08) continue;
+    // Volta até a metade da subida: é onde a palavra começa a se ouvir.
+    let a = i;
+    while (a > 0 && i - a < near && env[a - 1] > mid + (v - mid) * 0.5) a--;
+    const last = found.at(-1);
+    if (last && a - last.i < gap) {
+      if (v > last.v) found[found.length - 1] = { i: a, v };
+    } else found.push({ i: a, v });
+  }
+  return found.slice(0, BEATS_MAX).map((q) => Math.max(0, round(q.i / FPS + LEAD)));
 }
 
 /** Tira o nível médio em volta (0,5 s), fica só com o que passa dele e põe na mesma escala. null: quase nada ataca. */
@@ -264,12 +310,16 @@ export function normalizeBeats(raw: unknown, duration = Infinity): number[] | nu
 }
 
 /** As batidas na linha do tempo (s), com o clipe de onde vêm: as que caem dentro dos clipes que têm som. */
-export function beatsOnTimeline(p: Project): { t: number; clipId: string }[] {
+export const beatsOnTimeline = (p: Project): { t: number; clipId: string }[] => marksOnTimeline(p, 'beats');
+/** O começo de cada palavra na linha do tempo. */
+export const wordsOnTimeline = (p: Project): { t: number; clipId: string }[] => marksOnTimeline(p, 'wordStarts');
+
+function marksOnTimeline(p: Project, key: 'beats' | 'wordStarts'): { t: number; clipId: string }[] {
   const hidden = new Set(p.tracks.filter((t) => t.hidden || t.muted).map((t) => t.id));
   const out: { t: number; clipId: string }[] = [];
   for (const c of p.clips) {
     if ((c.kind !== 'audio' && c.kind !== 'video') || c.muted || hidden.has(c.trackId) || (c.kind === 'video' && c.freeze)) continue;
-    const beats = p.media.find((m) => m.id === c.mediaId)?.beats;
+    const beats = p.media.find((m) => m.id === c.mediaId)?.[key];
     if (!beats) continue;
     const sp = c.speed ?? 1;
     for (const b of beats) {

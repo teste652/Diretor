@@ -11,6 +11,7 @@
 // A linha do tempo (a faixa listrada no clipe), o get_context e a conferência da edição (review_edit) leem daqui.
 
 import { settle } from './attach';
+import { clipBars, NO_BARS, zoomLimit } from './bars';
 import { forgottenLayers } from './forgotten';
 import { type Clip, type ImageClip, type MediaItem, type Project, type ShapeClip, type VideoClip, type VisualClip, in3D, type Layer3DClip } from './model';
 import { TRANSITION_MAX } from './transitions';
@@ -223,8 +224,11 @@ export function layerCover(p: Project, c: VisualClip, t: number, opts: CoverageO
     const fit = c.kind === 'video' ? videoFit(p, m) : imageFit(p, m, (c as ImageClip).fit);
     pw = fit.w;
     ph = fit.h;
-    if (c.kind === 'video') content = () => 1;
-    else {
+    if (c.kind === 'video') {
+      // A faixa preta gravada no arquivo também é preto na tela; no tamanho de fábrica, inteiro no quadro, ela é do vídeo.
+      const b = evalClipProp(c, 'scale', t) > 1.02 || in3D(c) ? clipBars(p, c) : NO_BARS;
+      content = b === NO_BARS ? () => 1 : (u, v) => (u >= b.l && u <= 1 - b.r && v >= b.t && v <= 1 - b.b ? 1 : 0);
+    } else {
       const a = imageAlpha(m, opts);
       content = (u, v) => gridContent(a, u, v);
     }
@@ -602,7 +606,14 @@ export function borderFix(p: Project, b: EmptyBorder): string {
   const images = clips.filter((c): c is ImageClip => c.kind === 'image' && c.fit !== 'fill');
   if (images.length) tips.push(`imagem preenchendo o quadro: ${images.map((c) => `updateClip "${c.id}" set {"fit":"fill"}`).join('; ')}`);
   if (clips.some(in3D)) tips.push('no 3D, a câmera que anda ou gira mostra além da camada: aumente o scale das camadas do fundo (ou ponha-as mais longe, com scale maior) até cobrir o quadro no movimento todo');
-  else tips.push('aumente o scale da camada do fundo (ou tire o zoom para fora e o movimento que a afasta da borda)');
+  else {
+    tips.push('aumente o scale da camada do fundo (ou tire o zoom para fora e o movimento que a afasta da borda)');
+    const least = clips.flatMap((c) => {
+      const z = (c.kind === 'video' || c.kind === 'image') && zoomLimit(p, c, Math.min(c.start + c.duration, Math.max(c.start, (b.start + b.end) / 2)));
+      return z ? [`"${c.id}" cobre a tela com scale ${z.least} ou mais${z.why === 'faixa' ? ' (o arquivo já tem faixa preta gravada, descontada aqui)' : ''}`] : [];
+    });
+    if (least.length) tips.push(least.join('; '));
+  }
   tips.push('ou ponha atrás um fundo que cubra o quadro todo (forma retangular do tamanho do quadro, ou o mesmo vídeo desfocado)');
   return `${tips.join('; ')}. Se a faixa preta for de propósito, ignore.`;
 }
