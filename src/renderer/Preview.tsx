@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { fontsReady, onFontsLoaded } from './fonts';
 import { isLayer3DKind, type AnimProp, type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, findClip, in3D, projectDuration } from '../core/model';
 import type { Op } from '../core/operations';
-import { AUTO_SETTLE_MS, type AutoLevel, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
+import { AUTO_SETTLE_MS, type AutoLevel, EXACT_AFTER_MS, FpsMeter, fpsGrade, nextAutoLevel, type PreviewQuality, previewScale, quickScale, scaleLabel, TOO_SLOW } from '../core/previewQuality';
 import { evalClipProp, flatTurn } from '../core/properties';
 import { type RenderOptions, hitTest, hitTestAll, imageRect, isBackdrop, isActiveAt, layoutText, matteAt, planeRect, planeSize, renderFrame, shapeRect, sourceTime, videoRect, videosToShow } from '../core/render';
 import { type ClipMask, isMaskKind, isPersonMatte, maskCount } from '../core/mask';
@@ -11,7 +11,7 @@ import { layerPlaneMap } from '../core/maskView';
 import { type MaskLive, MaskOverlay } from './MaskOverlay';
 import { propDef } from '../core/properties';
 import { cameraAt, glueShift, projectedQuad, worldMatrix } from '../core/scene3d';
-import { heldSourceTime, transitionSpans } from '../core/transitions';
+import { heldSourceTime, rampAt, transitionSpans } from '../core/transitions';
 import { snapToFrame } from '../core/time';
 import { GLCompositor } from './glCompositor';
 import { colorize } from './colorPass';
@@ -32,6 +32,7 @@ import { imageGetter, imagePool, previewImageGetter } from './images';
 import { audioEngine } from './audioEngine';
 import { clipGain } from '../core/audio/plan';
 import { proxies, useProxies } from './proxies';
+import { useSettled } from './settled';
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { previewStatus } from '../core/previewStatus';
 import { useExportQueue } from './exportQueue';
@@ -126,9 +127,17 @@ export const previewState: {
   engine: typeof audioEngine;
   /** Quadros desenhados na prévia (conta para o teste: a tela Áudio não desenha a prévia escondida). */
   draws: number;
+  /** Pixels do canvas por pixel do projeto no último desenho (parada: menos que 1 enquanto a pessoa mexe). */
+  scale: number;
+  /** Quanto o último desenho levou (ms) e os últimos 40, com a escala de cada um (para medir). */
+  ms: number;
+  log: { scale: number; ms: number; by: string }[];
 } = {
   audio: null,
   draws: 0,
+  scale: 1,
+  ms: 0,
+  log: [],
   engine: audioEngine,
   drawnBy: '2d',
   cacheKey: null,
@@ -266,13 +275,17 @@ export function onPreviewDrawn(fn: () => void): () => void {
 let lastSync: Promise<void> = Promise.resolve();
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
-/** Resolve quando a prévia mostra o quadro do playhead atual (usado pelo teste de ponta a ponta). */
+/** Faz já o quadro inteiro que a prévia parada deixou para quando a pessoa parasse de mexer (true: havia um). */
+let flushExact: (() => boolean) | null = null;
+
+/** Resolve quando a prévia mostra o quadro do playhead atual, inteiro (usado pelo teste de ponta a ponta). */
 export async function previewSettled(): Promise<void> {
   await fontsReady();
   await nextFrame();
   await nextFrame();
   await lastSync;
   await nextFrame();
+  if (flushExact?.()) await nextFrame();
 }
 
 function seekFullscreen(time: number): void {
@@ -340,6 +353,9 @@ export function Preview() {
   const resetZoom = pz.reset;
   useEffect(() => resetZoom(), [W, H, s.project.id, resetZoom]);
   const zoomed = pz.zoom.s > 1;
+  /** Largura do quadro na tela, em pixels do CSS (com o zoom dentro do quadro): de quantos pixels a prévia precisa. */
+  const shownW = useRef(0);
+  shownW.current = css.w * pz.zoom.s;
   // O quadro com o zoom, no palco: pixels da tela por pixel do projeto e o canto de cima à esquerda. Seleção,
   // alças, máscara e guia saem destes números (ficam no lugar certo e do tamanho de sempre, sem engrossar).
   const ox = (css.sw - css.w) / 2;
@@ -370,6 +386,12 @@ export function Preview() {
   /** Tocando dentro de um trecho renderizado: o vídeo dele (o quadro já vem composto). */
   const cached = useRef<{ el: HTMLVideoElement; range: CacheRange } | null>(null);
 
+  /**
+   * Parada, a prévia desenha primeiro só os pixels que cabem nela na tela (rápido: a agulha, o número e o arrasto
+   * respondem na hora) e, sem ninguém mexer por um instante, o quadro inteiro (`pending`: ele ainda está devendo).
+   * `want`: este desenho é o inteiro. `held`: um botão do mouse está apertado (no meio de um arrasto, não refaz).
+   */
+  const exact = useRef({ want: false, pending: false, timer: 0, held: false });
   /** Um redesenho pedido para o próximo quadro da tela (0: nenhum). */
   const drawReq = useRef(0);
   const draw = useCallback(() => {
@@ -395,8 +417,16 @@ export function Preview() {
     // cada clique na onda) só tirava a vez do som. Ao voltar para a tela Editar, o quadro é desenhado de novo.
     if (pages.get() === 'audio') return;
     previewState.draws++;
-    // Tocando, desenha em menos pixels (qualidade da prévia); parada, sempre o quadro inteiro.
-    const k = previewScale(proxies.quality(), playing, autoLevel);
+    // Tocando, desenha em menos pixels (qualidade da prévia). Parada, primeiro os pixels que cabem na tela e, parou
+    // de mexer, o quadro inteiro (refine, logo abaixo).
+    let k = previewScale(proxies.quality(), playing, autoLevel);
+    const ex = exact.current;
+    window.clearTimeout(ex.timer);
+    ex.timer = 0;
+    ex.pending = false;
+    if (!playing && !ex.want) k = quickScale(shownW.current * window.devicePixelRatio, p.settings.width);
+    previewState.scale = k;
+    const began = performance.now();
     const cw = Math.max(1, Math.round(p.settings.width * k));
     const ch = Math.max(1, Math.round(p.settings.height * k));
     if (cv.width !== cw || cv.height !== ch) {
@@ -437,8 +467,64 @@ export function Preview() {
       previewState.cacheKey = null;
     }
     close();
+    previewState.ms = performance.now() - began;
+    if (!playing) {
+      // O quadro inteiro fica para quando a pessoa parar: o tempo conta do fim deste desenho (num quadro pesado, contar
+      // do começo faria o inteiro sair logo atrás de cada desenho rápido).
+      if (k < 1) {
+        ex.pending = true;
+        ex.timer = window.setTimeout(refine.current, EXACT_AFTER_MS);
+      }
+      previewState.log.push({ scale: k, ms: Math.round(previewState.ms), by: previewState.drawnBy });
+      if (previewState.log.length > 40) previewState.log.shift();
+    }
     if (playing) meter.frame(performance.now(), Math.round(time * p.settings.fps));
     else for (const fn of drawnListeners) fn();
+  }, []);
+
+  /** O quadro inteiro, depois que a pessoa parou de mexer (ou já, para quem vai ler o quadro: `now`). */
+  const refine = useRef((now = false): boolean => {
+    const ex = exact.current;
+    window.clearTimeout(ex.timer);
+    ex.timer = 0;
+    if (!ex.pending) return false;
+    if (playback.get().playing) return (ex.pending = false);
+    // No meio de um arrasto (agulha, controle, camada na prévia), o quadro inteiro só atrapalharia o próximo passo.
+    if (ex.held && !now) {
+      ex.timer = window.setTimeout(refine.current, EXACT_AFTER_MS);
+      return false;
+    }
+    ex.want = true;
+    try {
+      draw();
+    } finally {
+      ex.want = false;
+    }
+    return true;
+  });
+  useEffect(() => {
+    const ex = exact.current;
+    const down = () => (ex.held = true);
+    const up = () => (ex.held = false);
+    // Soltou fora da janela: o próximo movimento sem botão desfaz.
+    const move = (e: PointerEvent) => {
+      if (!e.buttons) ex.held = false;
+    };
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    window.addEventListener('blur', up);
+    flushExact = () => refine.current(true);
+    return () => {
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      window.removeEventListener('blur', up);
+      window.clearTimeout(ex.timer);
+      flushExact = null;
+    };
   }, []);
 
   /**
@@ -579,7 +665,7 @@ export function Preview() {
       const active = shown.map((x) => x.clip);
       const protect = new Set(active.map((c) => c.id));
       const playing = new Set<HTMLVideoElement>();
-      for (const { clip: c, src, hold } of shown) {
+      for (const { clip: c, src, hold, rate: ramp } of shown) {
         const el = pool.element(c, p, protect);
         if (!el) continue;
         playing.add(el);
@@ -604,7 +690,8 @@ export function Preview() {
           el.muted = !inside || c.muted || !!videoTrack?.hidden || !!videoTrack?.muted;
         }
         // O arquivo anda `speed` segundos por segundo da linha do tempo (velocidade do clipe), vezes a da prévia.
-        const base = elementRate(speedOf(c), rate);
+        // Numa rampa de velocidade, vezes a velocidade dela naquele instante.
+        const base = elementRate(speedOf(c) * (ramp ?? 1), rate);
         const want = src;
         const diff = want - el.currentTime;
         const off = Math.abs(diff);
@@ -623,15 +710,17 @@ export function Preview() {
       // O lado de depois de uma transição é buscado no ponto em que ele aparece (antes do corte), logo abaixo.
       if (next && !spans.some((sp) => sp.b.id === next.id)) pool.prefetch(next, p, protect);
       for (const sp of spans) {
-        if (sp.t0 <= t || sp.t0 > t + PREFETCH_SECONDS || protect.has(sp.b.id)) continue;
-        pool.prefetch(sp.b, p, protect, heldSourceTime(p, sp.b, sp.t0).src);
+        // Na rampa de velocidade o vídeo de depois só aparece no corte (as outras mostram os dois lados desde o começo).
+        const at = sp.type === 'speedRamp' ? sp.cut : sp.t0;
+        if (at <= t || at > t + PREFETCH_SECONDS || protect.has(sp.b.id)) continue;
+        pool.prefetch(sp.b, p, protect, heldSourceTime(p, sp.b, at).src);
       }
       for (const el of pool.all()) if (!playing.has(el) && !el.paused) el.pause();
     };
     const masterTime = (p: typeof view, t: number): number | null => {
       for (const c of activeVideos(p, t)) {
-        // O quadro parado não anda: não serve de relógio.
-        if (c.freeze) continue;
+        // O quadro parado não anda, e na rampa de velocidade o arquivo corre mais que o relógio: não servem de relógio.
+        if (c.freeze || rampAt(p, c, t)) continue;
         const el = pool.peek(c);
         // Um pedaço que continua o anterior no mesmo elemento pode estar uns milissegundos antes da
         // emenda: o relógio não volta para o pedaço anterior, que já entregou o elemento.
@@ -1430,6 +1519,8 @@ function PreviewStatusLine({ playing, liveFps, live }: { playing: boolean; liveF
   const rc = useRenderCache();
   const queue = useExportQueue();
   const p = shownProject();
+  // O que falta preparar percorre o projeto inteiro: só depois de a pessoa parar de mexer.
+  const settledP = useSettled(p);
   const time = playback.get().time;
   const sum = proxies.summary(p);
   const running = queue.running();
@@ -1451,7 +1542,7 @@ function PreviewStatusLine({ playing, liveFps, live }: { playing: boolean; liveF
         return s === 'queued' || s === 'working';
       }),
     exporting: running ? running.frame / Math.max(1, running.total) : null,
-    prep: rc.preparing(p),
+    prep: rc.preparing(settledP),
     auto: rc.auto(),
   });
   // Tocando, a frase não troca a cada meio segundo: um aviso fica pelo menos dois segundos na tela.

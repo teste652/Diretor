@@ -1,6 +1,7 @@
 // Qualidade da prévia: em quantos pixels a prévia desenha enquanto toca, e o
-// medidor de quadros por segundo. Parada, a prévia sempre desenha o quadro
-// inteiro (é quando se olha o detalhe). Puro: a prévia só executa.
+// medidor de quadros por segundo. Parada, a prévia termina sempre no quadro
+// inteiro (é quando se olha o detalhe); enquanto a pessoa mexe, desenha só os
+// pixels que cabem nela na tela (quickScale). Puro: a prévia só executa.
 
 export type PreviewQuality = 'auto' | 'full' | 'half' | 'quarter';
 
@@ -17,6 +18,21 @@ export function previewScale(q: PreviewQuality, playing: boolean, auto: AutoLeve
   if (q === 'half') return 0.5;
   if (q === 'quarter') return 0.25;
   return auto;
+}
+
+/** Parada e sem ninguém mexer por este tempo (ms), a prévia refaz o quadro inteiro. */
+export const EXACT_AFTER_MS = 220;
+
+/**
+ * Parada, enquanto a pessoa mexe (agulha, número, arrasto): a menor escala (1/4, 1/2 ou inteira) que ainda enche a
+ * prévia na tela. `shownPx` são os pixels da tela que a largura do quadro ocupa (com o zoom e a escala do monitor).
+ * A prévia quase sempre aparece menor que o projeto: desenhar 1080×1920 para mostrar em 375 px era 8 vezes o trabalho
+ * a cada passo. A folga de 10% não se vê.
+ */
+export function quickScale(shownPx: number, projectPx: number): number {
+  if (!(shownPx > 0) || !(projectPx > 0)) return 1;
+  const need = shownPx / projectPx;
+  return need <= 0.275 ? 0.25 : need <= 0.55 ? 0.5 : 1;
 }
 
 /** Nome da qualidade em palavras do dia a dia: Máxima (inteira), Média (1/2), Leve (1/4). */

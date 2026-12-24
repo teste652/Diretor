@@ -5,7 +5,7 @@ import { BLEND_MODES, type CaptionClip, type Clip, type ClipColorKey, canHaveVid
 import { fxActiveAt, fxSpan } from './clipFx';
 import { evalClipProp, flatTurn } from './properties';
 import { hasColor } from './color/grade';
-import { type Layer, layersAt, type TransitionSpan, videosAt } from './transitions';
+import { heldSourceTime, type Layer, layersAt, rampAt, type TransitionSpan, transitionSpans, videosAt } from './transitions';
 import { cameraAt, insideQuad, projectedQuad, type Scene3D, sceneAt, type ShownTime, worldMatrix } from './scene3d';
 import {
   canHavePerson,
@@ -2053,8 +2053,18 @@ export function withErased(p: Project, t: number, opts: RenderOptions): RenderOp
   };
 }
 
+/**
+ * As mesmas opções, com o ponto do arquivo que cada vídeo mostra de fato numa rampa de velocidade: o recorte da pessoa,
+ * o que foi apagado e as camadas presas ao vídeo acompanham a imagem, não o relógio.
+ */
+export function withRamp(p: Project, t: number, opts: RenderOptions): RenderOptions {
+  if (!transitionSpans(p).some((s) => s.type === 'speedRamp' && t >= s.t0 - 1e-9 && t < s.t1)) return opts;
+  const own = opts.shownTime;
+  return { ...opts, shownTime: (c) => own?.(c) ?? (rampAt(p, c, t) ? heldSourceTime(p, c, t).src : null) };
+}
+
 export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptions): void {
-  opts = withErased(p, t, opts);
+  opts = withErased(p, t, withRamp(p, t, opts));
   p = settle(p, t, opts.shownTime, opts.dragOffset);
   const { width: W, height: H } = p.settings;
   const k = opts.scale ?? 1;

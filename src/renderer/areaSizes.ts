@@ -111,6 +111,8 @@ export type TimelineMetrics = {
   ruler: number;
   /** O que a área de cima gasta fora da imagem do vídeo: botões de tocar, margens. */
   previewChrome: number;
+  /** Altura do mapa da linha do tempo, com a margem dele (0: escondido). Ele ganha espaço próprio, sem tirar faixa. */
+  map?: number;
 };
 
 /** Antes de medir (primeiro quadro), valores parecidos com os de uma janela comum. */
@@ -130,9 +132,10 @@ export type Limits = { min: number; max: number; standard: number };
  * dois, a linha do tempo fica no mínimo dela (sem a barra e duas faixas ela não dá para usar).
  */
 export function timelineLimits(m: TimelineMetrics): Limits {
-  const min = Math.round(m.timelineChrome + m.ruler + 2 * LANE_HEIGHT + SCROLLBAR);
+  const map = m.map ?? 0;
+  const min = Math.round(m.timelineChrome + m.ruler + 2 * LANE_HEIGHT + SCROLLBAR + map);
   const max = Math.max(min, Math.floor(Math.min(m.windowHeight * TIMELINE_MAX_SHARE, m.available - m.previewChrome - PREVIEW_MIN)));
-  const standard = clampSize(Math.min(m.windowHeight * TIMELINE_DEFAULT_SHARE, TIMELINE_DEFAULT_MAX), min, max);
+  const standard = clampSize(Math.min(m.windowHeight * TIMELINE_DEFAULT_SHARE, TIMELINE_DEFAULT_MAX) + map, min, max);
   return { min, max, standard };
 }
 

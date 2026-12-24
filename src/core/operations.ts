@@ -2324,6 +2324,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       } else if (max < TRANSITION_MIN - EPS) push('out_of_range', `Os vídeos desta emenda são curtos demais para uma transição (mínimo ${TRANSITION_MIN} s).`);
       if (o.direction !== undefined) {
         if (!isDirection(o.direction)) push('invalid_param', `direction: ${DIRECTIONS.map((d) => d.id).join(', ')}.`);
+        else if (transitionDef(o.type)!.turns && o.direction !== 'left' && o.direction !== 'right') push('invalid_param', 'direction do giro: right (horário) ou left (anti-horário).');
         else if (!transitionDef(o.type)!.directional)
           push('invalid_param', `direction só vale para ${TRANSITIONS.filter((d) => d.directional).map((d) => d.id).join(', ')}.`);
       }
@@ -3484,7 +3485,11 @@ export function expandOp(p: Project, o: Op): Op[] {
     const cur = a.transitionOut;
     const duration = round(Math.max(TRANSITION_MIN, Math.min(o.duration ?? cur?.duration ?? def.duration, maxTransitionDuration(a, b))));
     const prim: Op = { op: 'setTransition', clipId: a.id, type: o.type, duration };
-    if (def.directional) prim.direction = o.direction ?? cur?.direction ?? 'left';
+    if (def.directional) {
+      // A direção que estava continua, menos entre andar e girar (o giro só tem dois sentidos; novo, começa no horário).
+      const kept = cur && !!transitionDef(cur.type)?.turns === !!def.turns ? cur.direction : undefined;
+      prim.direction = o.direction ?? kept ?? (def.turns ? 'right' : 'left');
+    }
     return [prim];
   }
   if (o.op === 'setColor') {

@@ -7,16 +7,37 @@ import { addSound, copyCredits, creditsOf, listen, stopListening, useListening }
 import { useSession } from './store';
 import { Icon } from './ui';
 
+/** Sem acento e em minúsculas: "notificacao" acha "Notificação". */
+const plain = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+let lastReady = '';
+
 export function ReadySounds() {
   const on = useListening();
+  const [query, setQuery] = useState(lastReady);
   useEffect(() => stopListening, []);
+  const q = plain(query.trim());
+  const match = (x: (typeof READY_SOUNDS)[number]) => !q || plain(`${x.label} ${x.hint} ${x.id}`).includes(q);
+  const groups = SOUND_GROUPS.map((g) => ({ ...g, list: READY_SOUNDS.filter((x) => x.group === g.id && match(x)) })).filter((g) => g.list.length);
   return (
     <div className="snd-scroll" data-testid="ready-sounds">
-      {SOUND_GROUPS.map((g) => (
+      <input
+        className="input snd-search"
+        type="search"
+        placeholder={`Procurar entre os ${READY_SOUNDS.length} sons (foto, dinheiro, falha...)`}
+        value={query}
+        onChange={(e) => {
+          lastReady = e.target.value;
+          setQuery(e.target.value);
+        }}
+        onKeyDown={(e) => e.key !== 'Escape' && e.stopPropagation()}
+        data-testid="ready-sounds-search"
+      />
+      {!groups.length && <p className="hint">Nenhum som pronto com esse nome. A aba da internet tem mais.</p>}
+      {groups.map((g) => (
         <section key={g.id}>
           <h5>{g.label}</h5>
           <div className="sfx-grid">
-            {READY_SOUNDS.filter((x) => x.group === g.id).map((x) => (
+            {g.list.map((x) => (
               <div key={x.id} className={`snd-tile ${on?.id === x.id ? 'on' : ''}`}>
                 <button className="sfx-tile" title={`${x.hint}\nClique para ouvir; dois cliques põem na agulha.`} onClick={(e) => e.detail < 2 && void listen(x.id)} onDoubleClick={() => void addSound(x)} data-testid={`snd-${x.id}`}>
                   <i className="sfx-ico">{x.icon}</i>

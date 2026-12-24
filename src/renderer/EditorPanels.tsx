@@ -9,6 +9,7 @@ import {
   type TimelineMetrics,
   type Widths,
 } from './areaSizes';
+import { timelineView } from './timelineView';
 
 export type CompactPanel = 'library' | 'chat' | null;
 
@@ -170,6 +171,8 @@ function measure(app: HTMLElement): TimelineMetrics | null {
   // Tudo o que vem antes das faixas (margem, barra de ferramentas) e depois delas (margem, bordas).
   const timelineChrome =
     body.getBoundingClientRect().top - tl.getBoundingClientRect().top + px(tlStyle.paddingBottom) + px(tlStyle.borderBottomWidth) + (body.offsetHeight - body.clientHeight);
+  const mapEl = tl.querySelector<HTMLElement>(':scope > .tl-map');
+  const map = mapEl ? mapEl.offsetHeight + px(getComputedStyle(mapEl).marginTop) : 0;
   const ruler = tl.querySelector<HTMLElement>('.ruler')?.offsetHeight || 28;
   const stage = main.querySelector<HTMLElement>(':scope > .preview .stage');
   const previewChrome = stage?.getClientRects().length ? Math.min(400, Math.max(0, mainRect.height - stage.getBoundingClientRect().height)) : 72;
@@ -179,11 +182,12 @@ function measure(app: HTMLElement): TimelineMetrics | null {
     timelineChrome: Math.round(timelineChrome),
     ruler,
     previewChrome: Math.round(previewChrome),
+    map: Math.round(map),
   };
 }
 
 const sameMetrics = (a: TimelineMetrics, b: TimelineMetrics) =>
-  a.windowHeight === b.windowHeight && a.available === b.available && a.timelineChrome === b.timelineChrome && a.ruler === b.ruler && a.previewChrome === b.previewChrome;
+  a.windowHeight === b.windowHeight && a.available === b.available && a.timelineChrome === b.timelineChrome && a.ruler === b.ruler && a.previewChrome === b.previewChrome && (a.map ?? 0) === (b.map ?? 0);
 
 /**
  * A divisória de cima da linha do tempo (tela Editar). Arrastar muda a altura da linha do tempo, com
@@ -194,6 +198,8 @@ export function TimelineDivider() {
   const ref = useRef<HTMLDivElement>(null);
   const chosen = useSyncExternalStore(areaSizes.subscribe, () => areaSizes.get().timeline);
   const [metrics, setMetrics] = useState(() => fallbackMetrics(window.innerHeight));
+  // O mapa da linha do tempo aparece ou some: a altura dela acompanha (ele não tira faixa).
+  const mapShown = useSyncExternalStore(timelineView.subscribe, timelineView.map);
 
   useLayoutEffect(() => {
     const app = ref.current?.parentElement;
@@ -217,7 +223,7 @@ export function TimelineDivider() {
       window.removeEventListener('resize', update);
       document.removeEventListener('fullscreenchange', update);
     };
-  }, []);
+  }, [mapShown]);
 
   const { min, max, standard } = timelineLimits(metrics);
   const height = timelineHeight(chosen, { min, max, standard });

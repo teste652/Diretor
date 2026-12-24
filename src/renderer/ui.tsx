@@ -239,6 +239,13 @@ export const Icon = {
   // Atalhos: o teclado.
   keyboard: I(<><rect x="2.5" y="6" width="19" height="12" rx="2" /><path d="M6 10h0M9.5 10h0M13 10h0M16.5 10h0M6 13.5h0M18 13.5h0M9 14.5h6" strokeWidth="2.2" /></>),
   // Zoom da linha do tempo: a lupa.
+  /** Ver tudo: o projeto inteiro entre as duas bordas. */
+  fitAll: I(<><path d="M4 5v14M20 5v14" /><path d="M8 12h8" /><path d="m10.5 9.5-2.5 2.5 2.5 2.5M13.5 9.5l2.5 2.5-2.5 2.5" /></>),
+  /** Faixas baixas: mais linhas na mesma altura. */
+  rows: I(<path d="M4 6h16M4 10h16M4 14h16M4 18h16" />),
+  /** Linha do tempo alta: a área de baixo cresce para cima. */
+  map: I(<><rect x="3.5" y="14" width="17" height="6" rx="1.5" /><rect x="8" y="14" width="6" height="6" rx="1" /><path d="M4 5h16M4 9h10" /></>),
+  tall: I(<><rect x="3.5" y="4" width="17" height="16" rx="2" /><path d="M3.5 10h17" /><path d="m9.5 16.5 2.5-2.5 2.5 2.5" /></>),
   zoom: I(<><circle cx="10.5" cy="10.5" r="6" /><path d="m15 15 5.5 5.5" /></>),
   copy: I(<><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>),
   paste: I(<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4V3h6v1M9 10h6M9 14h4" /></>),
