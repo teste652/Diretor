@@ -76,14 +76,14 @@ export function isCurve(c: unknown): c is Curve {
 }
 
 /** A suavização de um ponto para copiar para outro (com a curva própria, quando houver). */
-export function easeOf(k: { ease: Easing; curve?: Curve } | undefined): { ease: Easing; curve?: Curve } {
+export function easeOf(k: { ease: Easing; curve?: Curve; even?: boolean } | undefined): { ease: Easing; curve?: Curve; even?: true } {
   if (!k) return { ease: 'linear' };
-  return k.ease === 'custom' && k.curve ? { ease: 'custom', curve: [...k.curve] as Curve } : { ease: k.ease };
+  return { ...(k.ease === 'custom' && k.curve ? { ease: 'custom', curve: [...k.curve] as Curve } : { ease: k.ease }), ...(k.even ? { even: true } : {}) };
 }
 
 /** O ponto `k` com a suavização (e a curva, se houver) de `from`. */
-export function withEase(k: Keyframe, from: { ease: Easing; curve?: Curve } | undefined): Keyframe {
-  const { curve: _drop, ...rest } = k;
+export function withEase(k: Keyframe, from: { ease: Easing; curve?: Curve; even?: boolean } | undefined): Keyframe {
+  const { curve: _drop, even: _even, ...rest } = k;
   return { ...rest, ...easeOf(from) };
 }
 
@@ -96,6 +96,11 @@ export interface Keyframe {
   ease: Easing;
   /** Só com `ease: 'custom'`: a curva própria do trecho. */
   curve?: Curve;
+  /**
+   * Zoom constante junto com a curva do trecho: o valor cresce na mesma porcentagem a cada passo da curva
+   * (A × (B ÷ A) ^ curva), e a Posição com o mesmo trecho acompanha o Tamanho. (A curva 'zoomEven' é isto em linha reta.)
+   */
+  even?: true;
   /** Agrupa pontos de uma mesma animação (ex.: "entrada", "saida"). */
   group?: string;
   /**
@@ -294,6 +299,8 @@ export interface Layer3DFields extends LayerExtras {
   sceneLight?: SceneLight;
   /** A camada está no espaço 3D: ganha posição Z, giro X/Y/Z e passa a ser vista pela câmera. */
   threeD?: boolean;
+  /** Ficou 3D por estar num grupo 3D: ao sair dele, volta a ser plana. */
+  flatOutside?: boolean;
   /** Segue outra camada 3D (ou uma câmera): a posição, o giro e o tamanho dela somam aos desta. */
   parentId?: string;
   /** Máscaras (src/core/mask.ts): a forma, os pontos e o inverter; os números são as propriedades mask* do clipe. */
@@ -489,6 +496,12 @@ export interface ShapeSpec {
   angle?: number;
   /** Degradê "radial": do meio para fora (color no meio, color2 na borda). */
   radial?: boolean;
+  /** Degradê redondo: onde fica o centro dele (px, a partir do meio da forma) e até onde vai (px; sem: até a borda). */
+  radialX?: number;
+  radialY?: number;
+  radialReach?: number;
+  /** Onde a cor do meio (color3) fica no degradê (0 a 100 %; sem: 50). */
+  color3At?: number;
   /** Só o contorno (cor e espessura em px): um anel, uma moldura. Sem cor de dentro quando hollow. */
   stroke?: string;
   strokeWidth?: number;
@@ -580,7 +593,62 @@ export interface ShapeClip extends ClipBase, Layer3DFields {
    * É um grupo (src/core/attach.ts): não aparece; a posição, o tamanho, o giro e a opacidade dele valem para as camadas
    * com `parentId` dele, em volta deste ponto (px, a partir do meio do quadro).
    */
-  group?: { x: number; y: number };
+  group?: GroupSpec;
+}
+
+/** Um grupo: o ponto central e o que vale só para ele. */
+export interface GroupSpec {
+  x: number;
+  y: number;
+  /**
+   * Recortar pela forma: o id de uma forma de dentro do grupo. Ela continua aparecendo e o resto do grupo só aparece
+   * dentro dela (a janela, o celular, o cartão).
+   */
+  clipBy?: string;
+  /**
+   * Projeto de antes do grupo valer como uma peça só: máscara, molde, sombra, desfoque, mistura, efeito e luz que
+   * estavam guardados no grupo e nunca apareceram. Ficam aqui, desligados, para o vídeo abrir igual; o painel do grupo
+   * oferece ligar.
+   */
+  unused?: Record<string, unknown>;
+}
+
+/** O que um grupo guardava e não aparecia antes de ele valer como uma peça só (`GroupSpec.unused`). */
+export const GROUP_LOOK_KEYS = ['mask', 'matte', 'shadow', 'blend', 'videoFx', 'sceneLight', 'motionBlur', 'blur'] as const;
+export type GroupLookKey = (typeof GROUP_LOOK_KEYS)[number];
+export const GROUP_LOOK_LABEL: Record<GroupLookKey, string> = { mask: 'máscara', matte: 'molde', shadow: 'sombra', blend: 'mistura', videoFx: 'efeito de vídeo', sceneLight: 'luz da cena', motionBlur: 'rastro ao andar', blur: 'desfoque' };
+
+function normalizeGroup(raw: any): GroupSpec {
+  const unused: Record<string, unknown> = {};
+  if (raw.unused && typeof raw.unused === 'object') for (const k of GROUP_LOOK_KEYS) if (raw.unused[k] !== undefined && raw.unused[k] !== null) unused[k] = raw.unused[k];
+  return { x: num(raw.x, 0), y: num(raw.y, 0), ...(typeof raw.clipBy === 'string' && raw.clipBy ? { clipBy: raw.clipBy } : {}), ...(Object.keys(unused).length ? { unused } : {}) };
+}
+
+/**
+ * Projeto de antes do grupo valer como uma peça só: o que estava guardado no grupo e nunca apareceu (máscara, molde,
+ * sombra, desfoque, mistura, efeito, luz, rastro) sai do lugar e fica em `group.unused`, desligado. O vídeo abre
+ * igual, e o painel do grupo oferece ligar. Devolve quantos grupos tinham algo guardado.
+ */
+export function stashGroupLook(p: Project): number {
+  let n = 0;
+  for (const c of p.clips) {
+    if (c.kind !== 'shape' || !c.group) continue;
+    const from = c as unknown as Record<string, unknown>;
+    const unused: Record<string, unknown> = { ...c.group.unused };
+    for (const k of GROUP_LOOK_KEYS) {
+      if (k === 'blur') {
+        if (c.shape.blur) unused.blur = c.shape.blur;
+        delete c.shape.blur;
+      } else if (from[k] !== undefined) {
+        unused[k] = from[k];
+        delete from[k];
+      }
+    }
+    if (!Object.keys(unused).length) continue;
+    c.group = { ...c.group, unused };
+    n++;
+  }
+  return n;
 }
 
 /** Imagem ou forma que pode ir para trás do vídeo (fundo). */
@@ -745,6 +813,12 @@ export interface Project {
    * Tamanho do vídeo), sem mudar o que aparece.
    */
   edgePx?: 'final';
+  /**
+   * O grupo vale como uma peça só também na máscara, no molde, na sombra, no desfoque, na mistura e no efeito. Sem ele
+   * (projeto de antes), o que estava guardado num grupo e não aparecia é desligado ao abrir (`stashGroupLook`), para o
+   * vídeo continuar igual.
+   */
+  groupPiece?: true;
   media: MediaItem[];
   /** Ordem de desenho: do fundo (índice 0) para a frente. */
   tracks: Track[];
@@ -840,6 +914,7 @@ export function createProject(name = 'Sem título', format?: { width: number; he
     ...(format ? { formatChosen: true } : {}),
     ...(fps ? { fpsChosen: true } : {}),
     edgePx: 'final',
+    groupPiece: true,
     media: [],
     tracks: [
       { id: 'trk_video', kind: 'video', name: 'Vídeo', hidden: false, locked: false, gainDb: 0, muted: false },
@@ -1109,6 +1184,7 @@ export function parseProject(json: unknown): Project {
     ...(p.formatChosen === true ? { formatChosen: true } : {}),
     ...(p.fpsChosen === true && (settings.fps === 30 || settings.fps === 60) ? { fpsChosen: true } : {}),
     edgePx: 'final',
+    groupPiece: true,
     media,
     tracks,
     clips,
@@ -1135,6 +1211,7 @@ export function parseProject(json: unknown): Project {
   // A forma animada da máscara por pontos que não confere com a máscara (outro número de pontos) sai.
   for (const c of project.clips) if (isMaskKind(c.kind)) dropBrokenShapes(c);
   if (p.edgePx !== 'final') for (const c of project.clips) personEdgeToFinalPx(c);
+  if (p.groupPiece !== true) stashGroupLook(project);
   return project;
 }
 
@@ -1210,6 +1287,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
             t: k.t,
             v: k.v,
             ...(k.ease === 'custom' ? (isCurve(k.curve) ? { ease: 'custom' as const, curve: [...k.curve] as Curve } : { ease: 'easeInOut' as const }) : { ease: EASINGS.includes(k.ease) ? k.ease : 'linear' }),
+            ...(k.even === true && k.ease !== 'zoomEven' && k.ease !== 'hold' ? { even: true as const } : {}),
             ...(typeof k.group === 'string' && k.group ? { group: k.group } : {}),
             ...(isShapeProp(name) ? readPts(k.pts) : {}),
           }))
@@ -1229,6 +1307,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   const l3d = isLayer3DKind(kind)
     ? {
         ...(c.threeD === true ? { threeD: true } : {}),
+        ...(c.threeD === true && c.flatOutside === true && typeof c.parentId === 'string' && c.parentId ? { flatOutside: true } : {}),
         ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}),
         ...(mask ? { mask } : {}),
         ...(matte ? { matte } : {}),
@@ -1266,7 +1345,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     const solid = normalizeSolid(c.solid);
     const shape = normalizeShape(c.shape);
     const anchor = SHAPE_ANCHORS.includes(c.anchor) && shape.type !== 'path' && !c.group ? { anchor: c.anchor as ShapeAnchor } : {};
-    return { ...base, kind, shape, ...anchor, ...(c.group && typeof c.group === 'object' ? { group: { x: num(c.group.x, 0), y: num(c.group.y, 0) } } : {}), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ShapeClip;
+    return { ...base, kind, shape, ...anchor, ...(c.group && typeof c.group === 'object' ? { group: normalizeGroup(c.group) } : {}), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ShapeClip;
   }
   if (kind === 'video' || kind === 'audio') {
     if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);
@@ -1443,6 +1522,10 @@ export function normalizeSolid(raw: unknown): Solid3D | null {
 export const DEFAULT_SHAPE: ShapeSpec = { type: 'rect', width: 480, height: 270, radius: 36, color: '#7cc4ff' };
 export const SHAPE_SIZE_MAX = 8000;
 
+/** Degradê redondo: até onde o centro sai do meio da forma e até onde o degradê vai (px). */
+export const RADIAL_MAX = 5000;
+export const RADIAL_REACH_MAX = 10_000;
+
 export function normalizeShape(raw: unknown): ShapeSpec {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const width = Math.min(SHAPE_SIZE_MAX, Math.max(1, num(r.width, DEFAULT_SHAPE.width)));
@@ -1456,6 +1539,10 @@ export function normalizeShape(raw: unknown): ShapeSpec {
     // Degradê, contorno e desfoque: só quando usados (uma forma antiga fica igual). "" tira.
     ...(str(r.color2, '') ? { color2: str(r.color2, ''), angle: Math.max(-360, Math.min(360, num(r.angle, 90))) } : {}),
     ...(str(r.color2, '') && r.radial === true ? { radial: true } : {}),
+    ...(str(r.color2, '') && r.radial === true && num(r.radialX, 0) ? { radialX: Math.max(-RADIAL_MAX, Math.min(RADIAL_MAX, num(r.radialX, 0))) } : {}),
+    ...(str(r.color2, '') && r.radial === true && num(r.radialY, 0) ? { radialY: Math.max(-RADIAL_MAX, Math.min(RADIAL_MAX, num(r.radialY, 0))) } : {}),
+    ...(str(r.color2, '') && r.radial === true && num(r.radialReach, 0) > 0 ? { radialReach: Math.min(RADIAL_REACH_MAX, num(r.radialReach, 0)) } : {}),
+    ...(str(r.color2, '') && str(r.color3, '') && typeof r.color3At === 'number' && Number.isFinite(r.color3At) && r.color3At !== 50 ? { color3At: Math.max(0, Math.min(100, r.color3At)) } : {}),
     ...(str(r.stroke, '') && num(r.strokeWidth, 8) > 0 ? { stroke: str(r.stroke, ''), strokeWidth: Math.min(200, num(r.strokeWidth, 8)) } : {}),
     ...(r.hollow === true ? { hollow: true } : {}),
     ...(num(r.blur, 0) > 0 ? { blur: Math.min(400, num(r.blur, 0)) } : {}),

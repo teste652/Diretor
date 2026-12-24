@@ -6,11 +6,12 @@
 // lugar, giro e tamanho: `settle` devolve o projeto do instante já assim, e quem desenha (prévia, exportação, máscara,
 // recorte, clique na tela) não precisa saber de nada.
 
-import type { GroupFade } from './groupFade';
+import { type GroupFade, type GroupWrap, wrapsGroup } from './groupFade';
 import { type SceneSolve, frameIndex, glueVideo, videoPlace } from './glue';
 import { type AnimProp, type Clip, type Layer3DFields, type Project, type ShapeClip, type VideoClip, findClip, in3D, is3D } from './model';
 import { copyId, repeatCopies } from './layerExtras';
 import { isLinked, resolveLink } from './link';
+import { isMaskKind } from './mask';
 import { hasLookMotion, lookClip } from './look';
 import { evalClipProp } from './properties';
 import type { ShownTime } from './scene3d';
@@ -240,10 +241,12 @@ function groupSim(p: Project, g: ShapeClip, t: number): Sim {
  * Tudo o que a camada recebe de fora (o vídeo em que está presa e os grupos) e a opacidade dos grupos. null: nada.
  * `only`: só até este (o id da própria camada: só o vídeo; o de um grupo: até ele).
  */
-export function outerOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?: Drag, only?: string, copy?: CopyAt): { sim: Sim; opacity: number; fades: GroupFade[] } | null {
+export function outerOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?: Drag, only?: string, copy?: CopyAt): { sim: Sim; opacity: number; fades: GroupFade[]; blur?: number } | null {
   let sim: Sim | null = null;
   let opacity = 1;
   const fades: GroupFade[] = [];
+  /** O desfoque de movimento do grupo mais de dentro que tem: vale para a camada que não tem o dela. */
+  let blur: number | undefined;
   if (copy) sim = copy.join(c.id, STILL);
   const pin = (c as Layer3DFields).pin;
   const held = pin && pinSim(p, pin, t, shown);
@@ -259,14 +262,30 @@ export function outerOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?
     inner = g;
     const fade = clamp(evalClipProp(g, 'opacity', own), 0, 1) * (copy?.fade(g.id) ?? 1);
     opacity *= fade;
-    if (fade < 1) fades.push({ id: copy?.key(g.id) ?? g.id, opacity: fade });
+    // O grupo como uma peça só: o plano dele começa parado e recebe tudo o que o grupo (e os de fora) recebem.
+    const wrap: GroupWrap | undefined = wrapsGroup(g) ? { g: lookClip(g, own), t: own, ...(space ? { space: true } : { sim: STILL }) } : undefined;
+    if (fade < 1 || wrap) fades.push({ id: copy?.key(g.id) ?? g.id, opacity: fade, ...(wrap ? { wrap } : {}) });
+    if (blur === undefined && g.motionBlur) blur = g.motionBlur;
+    const steps: Sim[] = space ? [] : [groupSim(p, g, own)];
     const held = g.pin && pinSim(p, g.pin, t, shown);
-    if (held) sim = join(held, sim);
+    if (held) {
+      sim = join(held, sim);
+      steps.push(held);
+    }
     // Arrastando o grupo na prévia: as camadas dele andam na hora.
-    if (drag && drag.clipId === g.id && !space) sim = { ...sim, x: sim.x + drag.dx, y: sim.y + drag.dy };
+    if (drag && drag.clipId === g.id && !space) {
+      sim = { ...sim, x: sim.x + drag.dx, y: sim.y + drag.dy };
+      steps.push({ k: 1, a: 0, x: drag.dx, y: drag.dy });
+    }
     if (copy) sim = copy.join(g.id, sim);
+    for (const f of fades) {
+      if (!f.wrap?.sim) continue;
+      let at = f.wrap.sim;
+      for (const s of steps) at = join(s, at);
+      f.wrap.sim = copy ? copy.join(g.id, at) : at;
+    }
   }
-  return sim ? { sim, opacity, fades } : null;
+  return sim ? { sim, opacity, fades, ...(blur ? { blur } : {}) } : null;
 }
 
 /**
@@ -305,6 +324,7 @@ export function settleClip<C extends Clip>(p: Project, own: C, t: number, shown?
       ...(o.opacity < 1 ? { opacity: still(evalClipProp(c, 'opacity', t) * o.opacity) } : {}),
     },
     ...(o.fades.length ? { fades: o.fades } : {}),
+    ...(o.blur && isMaskKind(c.kind) && !isGroup(c) && !(c as Layer3DFields).motionBlur ? { motionBlur: o.blur } : {}),
   };
 }
 

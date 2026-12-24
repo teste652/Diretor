@@ -85,6 +85,8 @@ import {
   isLayer3DKind,
   is3D,
   normalizeShape,
+  RADIAL_MAX,
+  RADIAL_REACH_MAX,
   normalizeSolid,
   parentLoops,
   projectDuration,
@@ -668,6 +670,11 @@ export type Op =
       ease?: Easing;
       /** Com ease 'custom' (ou sem ease): a curva própria [x1, y1, x2, y2] do trecho até o próximo ponto. */
       curve?: Curve;
+      /**
+       * Zoom constante junto com a curva do trecho (qualquer uma, menos hold): o valor cresce na mesma porcentagem a
+       * cada passo da curva. Ligue no Tamanho e, com os mesmos tempos, na Posição X e Y: o ponto do zoom não escorrega.
+       */
+      even?: boolean;
       group?: string;
       /** Se existir, edita esse ponto; senão cria um ponto com esse id. */
       keyframeId?: string;
@@ -811,7 +818,7 @@ export type Op =
    * Muitos pontos de uma vez numa propriedade: [segundos do clipe, valor]. Com `replace` (o comum), os de antes saem.
    * `ease`: a curva de todos (sem: linear, que é o certo para um movimento medido quadro a quadro).
    */
-  | { op: 'setKeyframes'; clipId: string; prop: string; keys: [number, number][]; ease?: Easing; replace?: boolean; group?: string }
+  | { op: 'setKeyframes'; clipId: string; prop: string; keys: [number, number][]; ease?: Easing; replace?: boolean; group?: string; even?: boolean }
   /** Troca o arquivo do clipe por outro da Mídia, do mesmo tipo: fica tudo o que foi feito nele (posição, keyframes, máscara, cor). */
   | { op: 'swapMedia'; clipId: string; mediaId: string; in?: number }
   | { op: 'followShape'; clipId: string; index?: number; solveId: string; time?: number; tolerance?: number }
@@ -913,6 +920,13 @@ export type Op =
    */
   | { op: 'group'; clipIds: string[]; id?: string; name?: string }
   | { op: 'ungroup'; clipId: string }
+  /**
+   * O que vale só para o grupo. `clipBy`: Recortar pela forma (o id de uma forma de dentro do grupo; null tira): ela
+   * continua aparecendo e o resto do grupo só aparece dentro dela. `restore`: num projeto antigo, o que estava guardado
+   * no grupo e não aparecia ("on" liga, "drop" apaga). Máscara, molde, sombra, desfoque (shape.blur), mistura, efeito
+   * de vídeo e rastro do grupo são os mesmos campos de qualquer camada (updateClip, setMatte...).
+   */
+  | { op: 'setGroupLook'; clipId: string; clipBy?: string | null; restore?: 'on' | 'drop' }
   /** Menos keyframes para o mesmo movimento (erro até `tolerance` px, padrão 0,5) e, com `smooth` (0 a 100), mais macio. */
   | { op: 'simplifyKeyframes'; clipId: string; props?: string[]; tolerance?: number; smooth?: number }
   /** Soma `by` ao valor fixo ou a todos os keyframes da propriedade, sem mudar as curvas (o caminho inteiro anda). */
@@ -1081,7 +1095,7 @@ const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'tex
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
-const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
+const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn'];
@@ -1093,7 +1107,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   removeClip: ['clipId'],
   removeMedia: ['mediaId'],
   setProperty: ['clipId', 'prop', 'value'],
-  setKeyframe: ['clipId', 'prop', 't', 'v', 'ease', 'curve', 'group', 'keyframeId', 'pts'],
+  setKeyframe: ['clipId', 'prop', 't', 'v', 'ease', 'curve', 'even', 'group', 'keyframeId', 'pts'],
   removeKeyframe: ['clipId', 'prop', 'keyframeId'],
   clearKeyframes: ['clipId', 'prop', 'group'],
   retimeGroup: ['clipId', 'group', 'start', 'duration'],
@@ -1121,7 +1135,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   removeEdgeEdit: ['clipId', 'index', 'id', 'all'],
   densifyMask: ['clipId', 'index', 'spacing', 'from', 'to'],
   followEdge: ['edgeTrackId', 'tolerance'],
-  setKeyframes: ['clipId', 'prop', 'keys', 'ease', 'replace', 'group'],
+  setKeyframes: ['clipId', 'prop', 'keys', 'ease', 'replace', 'group', 'even'],
   swapMedia: ['clipId', 'mediaId', 'in'],
   followShape: ['clipId', 'index', 'solveId', 'time', 'tolerance'],
   setMatte: ['clipId', 'source', 'mode', 'invert', 'remove'],
@@ -1140,6 +1154,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setWordStarts: ['mediaId', 'words'],
   group: ['clipIds', 'id', 'name'],
   ungroup: ['clipId'],
+  setGroupLook: ['clipId', 'clipBy', 'restore'],
   simplifyKeyframes: ['clipId', 'props', 'tolerance', 'smooth'],
   offsetProperty: ['clipId', 'prop', 'by'],
   freezeFrame: ['clipId', 'at', 'duration'],
@@ -1417,6 +1432,20 @@ function validateShape(p: Project, id: string | undefined, v: unknown, push: (co
   for (const k of ['color2', 'stroke'] as const)
     if (sh[k] !== undefined && (!isStr(sh[k]) || (sh[k] !== '' && !COLOR_RE.test((sh[k] as string).trim())))) push('invalid_param', `shape.${k} deve ser uma cor CSS ou "" (tira).`);
   if (sh.angle !== undefined && (!isNum(sh.angle) || sh.angle < -360 || sh.angle > 360)) push('out_of_range', 'shape.angle (direção do degradê) vai de −360 a 360 graus.');
+  const round = sh.radial ?? cur?.radial;
+  for (const k of ['radialX', 'radialY'] as const) {
+    if (sh[k] === undefined) continue;
+    if (!isNum(sh[k]) || Math.abs(sh[k] as number) > RADIAL_MAX) push('out_of_range', `shape.${k} (centro do degradê redondo, px a partir do meio da forma) vai de −${RADIAL_MAX} a ${RADIAL_MAX}.`);
+    else if (!round) push('invalid_param', `shape.${k} vale só no degradê redondo: mande junto "radial": true e "color2".`);
+  }
+  if (sh.radialReach !== undefined) {
+    if (!isNum(sh.radialReach) || sh.radialReach < 0 || sh.radialReach > RADIAL_REACH_MAX) push('out_of_range', `shape.radialReach (até onde o degradê redondo vai, px) vai de 1 a ${RADIAL_REACH_MAX}; 0 = automático (até a borda).`);
+    else if (!round) push('invalid_param', 'shape.radialReach vale só no degradê redondo: mande junto "radial": true e "color2".');
+  }
+  if (sh.color3At !== undefined) {
+    if (!isNum(sh.color3At) || sh.color3At < 0 || sh.color3At > 100) push('out_of_range', 'shape.color3At (lugar da cor do meio no degradê) vai de 0 a 100 %.');
+    else if (!(sh.color3 ?? cur?.color3)) push('invalid_param', 'shape.color3At vale só com a cor do meio: mande junto "color3".');
+  }
   if (sh.strokeWidth !== undefined && (!isNum(sh.strokeWidth) || sh.strokeWidth < 0 || sh.strokeWidth > 200)) push('out_of_range', 'shape.strokeWidth (contorno) vai de 0 a 200 px.');
   if (sh.blur !== undefined && (!isNum(sh.blur) || sh.blur < 0 || sh.blur > 400)) push('out_of_range', 'shape.blur (desfoque) vai de 0 a 400 px.');
   for (const k of ['radial', 'hollow'] as const) if (sh[k] !== undefined && typeof sh[k] !== 'boolean') push('invalid_param', `shape.${k} deve ser true ou false.`);
@@ -1503,6 +1532,20 @@ function validateSoft(kind: ClipKind, ch: { blur?: unknown; sceneLight?: unknown
     if (!canHaveSceneLight(kind)) push('invalid_param', 'sceneLight (luz da cena) vale para título, imagem e forma.');
     else for (const e of sceneLightErrors(ch.sceneLight)) push('invalid_param', e);
   }
+}
+
+/**
+ * Um grupo não tem desenho próprio: o que só mudaria a forma dele (e não apareceria) é recusado. O que vale para o
+ * grupo inteiro (máscara, molde, sombra, desfoque, mistura, efeito, rastro, cópias, nível) passa.
+ */
+function validateGroupChange(ch: ClipChanges, push: (code: OpError['code'], m: string) => void): void {
+  const no = 'Um grupo não tem desenho próprio: mude isso nas camadas de dentro. No grupo valem posição, tamanho, giro, opacidade, máscara, molde (matte), sombra, desfoque (shape.blur), mistura, efeito de vídeo, rastro, cópias e nível.';
+  if (isObj(ch.shape)) {
+    const keys = Object.keys(ch.shape).filter((k) => k !== 'blur');
+    if (keys.length) push('invalid_param', `shape.${keys[0]} não vale num grupo. ${no}`);
+  }
+  for (const k of ['solid', 'behind', 'anchor'] as const) if (ch[k] !== undefined && ch[k] !== null && ch[k] !== false) push('invalid_param', `${k} não vale num grupo. ${no}`);
+  if (isObj(ch.mask) && (ch.mask as { person?: unknown }).person) push('invalid_param', 'A máscara de pessoa vale só no vídeo e na imagem, não num grupo.');
 }
 
 /** Selecionar por cor: só vídeo e imagem (`hasKey`: o clipe já tem uma, a mudança pode vir só com a tolerância). */
@@ -1914,6 +1957,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       if (e.length) break;
       const ch = o.set;
+      if (isGroup(c)) validateGroupChange(ch, push);
       validate3dFields(p, c, ch, push);
       validateMask(c.kind, ch.mask, push, (c as Layer3DClip).mask);
       validateMatte(p, c, ch.matte, push);
@@ -2197,6 +2241,12 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         }
         if (o.op === 'setProperty' && c.props[d.name]?.keyframes.length)
           push('invalid_param', `${d.label} tem pontos de animação: use setKeyframe para mudar um ponto, ou clearKeyframes antes de fixar um valor.`);
+      }
+      if (o.op === 'setKeyframe' && o.even !== undefined) {
+        const d = isStr(o.prop) ? propDef(o.prop) : undefined;
+        if (typeof o.even !== 'boolean') push('invalid_param', 'even (zoom constante junto com a curva) deve ser true ou false.');
+        else if (o.even && (d?.rgb || d?.shape)) push('invalid_param', 'even (zoom constante) vale para números, como o Tamanho e a Posição.');
+        else if (o.even && o.ease === 'hold') push('invalid_param', 'even (zoom constante) não combina com a curva hold.');
       }
       if (o.op === 'setKeyframe') {
         const existing = isStr(o.keyframeId) ? c.props[o.prop]?.keyframes.find((k) => k.id === o.keyframeId) : undefined;
@@ -2758,6 +2808,27 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     case 'ungroup': {
       const c = need(o.clipId);
       if (c && !isGroup(c)) push('invalid_param', 'Esta camada não é um grupo.');
+      break;
+    }
+    case 'setGroupLook': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (c.kind !== 'shape' || !c.group) {
+        push('invalid_param', 'Esta camada não é um grupo.');
+        break;
+      }
+      for (const k of Object.keys(o)) if (!['op', 'clipId', 'clipBy', 'restore'].includes(k)) push('invalid_param', `Campo desconhecido: ${k} (use clipBy e restore).`);
+      if (o.clipBy === undefined && o.restore === undefined) push('invalid_param', 'Diga o que mudar: clipBy (o id de uma forma de dentro do grupo, ou null) ou restore ("on" ou "drop").');
+      if (o.clipBy !== undefined && o.clipBy !== null) {
+        const by = isStr(o.clipBy) ? findClip(p, o.clipBy) : undefined;
+        if (!by) push('target_not_found', `Camada "${String(o.clipBy)}" não existe.`);
+        else if (by.kind !== 'shape' || isGroup(by)) push('invalid_param', 'Recortar pela forma: clipBy é uma forma (retângulo, elipse ou desenho) de dentro do grupo.');
+        else if (!groupMembers(p, c.id).some((m) => m.id === by.id)) push('invalid_param', `A forma "${by.id}" não está dentro deste grupo: ponha a forma no grupo antes.`);
+      }
+      if (o.restore !== undefined) {
+        if (o.restore !== 'on' && o.restore !== 'drop') push('invalid_param', 'restore: "on" (liga o que estava guardado no grupo) ou "drop" (apaga).');
+        else if (!c.group.unused) push('target_not_found', 'Este grupo não tem nada guardado de antes.');
+      }
       break;
     }
     case 'simplifyKeyframes': {
@@ -3394,7 +3465,7 @@ function keysOps(p: Project, o: Extract<Op, { op: 'setKeyframes' }>): Op[] {
   const clear = o.replace !== false && !!c.props[o.prop]?.keyframes.length;
   return [
     ...(clear ? [{ op: 'clearKeyframes' as const, clipId: c.id, prop: o.prop, ...(o.group !== undefined ? { group: o.group } : {}) }] : []),
-    ...o.keys.map(([t, v]): Op => ({ op: 'setKeyframe', clipId: c.id, prop: o.prop, t: round(t), v, ease: o.ease ?? 'linear', ...(o.group !== undefined ? { group: o.group } : {}) })),
+    ...o.keys.map(([t, v]): Op => ({ op: 'setKeyframe', clipId: c.id, prop: o.prop, t: round(t), v, ease: o.ease ?? 'linear', ...(o.even ? { even: true } : {}), ...(o.group !== undefined ? { group: o.group } : {}) })),
   ];
 }
 
@@ -4087,6 +4158,39 @@ function moveOwn(c: Clip, dx: number, dy: number): void {
 }
 
 /** Os campos da tela Motion 3D de updateClip (3D, seguir, volume e forma). */
+/**
+ * A camada acompanha o 3D do grupo em que está: ao entrar num grupo 3D ela vai para o espaço dele (senão ficava
+ * chapada na frente das outras), e ao sair volta a ser plana, se era plana antes de entrar (`flatOutside`).
+ * `flat`: ela era plana antes desta mudança.
+ */
+function follow3dGroup(p: Project, c: Clip, s: Pick<ClipChanges, 'threeD' | 'parentId'>, flat: boolean): void {
+  if (!isLayer3DKind(c.kind)) return;
+  const l = c as Layer3DClip;
+  const par = l.parentId ? findClip(p, l.parentId) : undefined;
+  const inSpace = !!par && isGroup(par) && is3D(par);
+  const all = (on: boolean) => {
+    for (const x of [c, ...(isGroup(c) ? groupMembers(p, c.id) : [])] as Layer3DClip[]) {
+      if (!isLayer3DKind(x.kind) || is3D(x) === on) continue;
+      if (on) (x.threeD = true), (x.flatOutside = true);
+      else {
+        delete x.threeD;
+        delete x.glue;
+        delete x.flatOutside;
+      }
+    }
+  };
+  if (s.threeD !== undefined) {
+    // Ligado à mão, o 3D é da camada. Ligado porque o grupo dela foi para o 3D, ela volta a ser plana ao sair dele.
+    if (s.threeD && flat && inSpace) l.flatOutside = true;
+    else delete l.flatOutside;
+    return;
+  }
+  if (s.parentId === undefined) return;
+  if (inSpace) {
+    if (flat) all(true);
+  } else if (l.flatOutside) all(false);
+}
+
 function apply3dChanges(c: Clip, s: ClipChanges): void {
   if (s.threeD !== undefined && isLayer3DKind(c.kind)) {
     const l = c as Layer3DClip;
@@ -4331,6 +4435,8 @@ function applyPrimitive(p: Project, o: Op): void {
         } satisfies CaptionClip;
       }
       p.clips.push(clip);
+      // Criada dentro de um grupo 3D sem dizer se é 3D: entra no espaço dele.
+      if (s.threeD === undefined && s.parentId) follow3dGroup(p, clip, { parentId: s.parentId }, true);
       return;
     }
     case 'swapMedia': {
@@ -4491,7 +4597,9 @@ function applyPrimitive(p: Project, o: Op): void {
         if (fx) c.videoFx = fx;
         else delete c.videoFx;
       }
+      const flat = !is3D(c);
       apply3dChanges(c, s);
+      follow3dGroup(p, c, s, flat);
       return;
     }
     case 'trimClip': {
@@ -4705,6 +4813,12 @@ function applyPrimitive(p: Project, o: Op): void {
           existing.curve = [...o.curve] as Curve;
         } else if (o.ease) existing.ease = o.ease;
         if (existing.ease !== 'custom') delete existing.curve;
+        if (o.even !== undefined) {
+          if (o.even) existing.even = true;
+          else delete existing.even;
+        }
+        // O zoom constante sozinho e o Segurar não combinam com o botão.
+        if (existing.ease === 'zoomEven' || existing.ease === 'hold') delete existing.even;
         if (o.group !== undefined) existing.group = o.group;
         // Arrastar um ponto para cima de outro do mesmo grupo junta os dois.
         ap.keyframes = ap.keyframes.filter((k) => k === existing || !(Math.abs(k.t - o.t) < SAME_T && sameGroup(k.group, existing.group)));
@@ -4718,6 +4832,7 @@ function applyPrimitive(p: Project, o: Op): void {
           v: pts ? shapeMark(pts) : o.v,
           // A forma (rotoscopia) anda em ritmo constante entre os pontos: sem parar em cada um.
           ...(o.curve ? { ease: 'custom' as const, curve: [...o.curve] as Curve } : { ease: o.ease ?? (shape ? 'linear' : 'easeInOut') }),
+          ...(o.even && o.ease !== 'zoomEven' && o.ease !== 'hold' ? { even: true as const } : {}),
           ...(o.group ? { group: o.group } : {}),
           ...(pts ? { pts } : {}),
         });
@@ -4886,6 +5001,24 @@ function applyPrimitive(p: Project, o: Op): void {
       const glue = o.glue && normalizeGlue(o.glue);
       if (glue) c.glue = glue;
       else delete c.glue;
+      return;
+    }
+    case 'setGroupLook': {
+      const c = findClip(p, o.clipId) as ShapeClip;
+      const g = { ...c.group! };
+      if (o.clipBy !== undefined) {
+        if (o.clipBy) g.clipBy = o.clipBy;
+        else delete g.clipBy;
+      }
+      const kept = o.restore ? g.unused : undefined;
+      if (o.restore) delete g.unused;
+      c.group = g;
+      if (o.restore === 'on' && kept) {
+        // O que estava guardado volta pelos mesmos caminhos de sempre (cada campo é conferido e arrumado).
+        const { blur, ...rest } = kept;
+        const set = { ...rest, ...(isNum(blur) && blur > 0 ? { shape: { blur: Math.min(400, blur) } } : {}) } as ClipChanges;
+        if (Object.keys(set).length) applyPrimitive(p, { op: 'updateClip', clipId: c.id, set });
+      }
       return;
     }
     case 'setPin': {
@@ -5189,6 +5322,8 @@ export function describeOp(o: Op): string {
       return `Agrupar ${o.clipIds.length} camadas`;
     case 'ungroup':
       return 'Desagrupar';
+    case 'setGroupLook':
+      return o.restore === 'on' ? 'Ligar o visual do grupo' : o.restore === 'drop' ? 'Apagar o visual antigo do grupo' : o.clipBy ? 'Recortar pela forma' : 'Tirar o recorte pela forma';
     case 'simplifyKeyframes':
       return 'Simplificar keyframes';
     case 'offsetProperty':

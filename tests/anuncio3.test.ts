@@ -1,0 +1,250 @@
+import { describe, expect, it } from 'vitest';
+import { settle } from '../src/core/attach';
+import { createProject, type Layer3DClip, parseProject, type Project, type ShapeClip } from '../src/core/model';
+import { applyOps, OpValidationError, type Op } from '../src/core/operations';
+import { colorToNum, evalClipProp, evalProp, numToColor } from '../src/core/properties';
+import { type DrawItem, drawItemsAt } from '../src/core/render';
+import { rangeSignature } from '../src/core/renderCache';
+import { lookClip } from '../src/core/look';
+
+const run = (p: Project, ops: Op[]) => applyOps(p, ops).project;
+const fails = (p: Project, op: Op) => {
+  try {
+    applyOps(p, [op]);
+  } catch (e) {
+    return (e as OpValidationError).errors.map((x) => x.message).join(' | ');
+  }
+  return '';
+};
+const clip = (p: Project, id: string) => p.clips.find((c) => c.id === id)! as Layer3DClip;
+const box = (id: string, extra: object = {}, w = 200, h = 100): Op => ({ op: 'addClip', clip: { kind: 'shape', id, start: 0, duration: 4, shape: { type: 'rect', width: w, height: h, color: '#ff0000' }, ...extra } }) as Op;
+const set = (clipId: string, prop: string, value: number): Op => ({ op: 'setProperty', clipId, prop, value });
+const upd = (clipId: string, s: object): Op => ({ op: 'updateClip', clipId, set: s }) as Op;
+const group = (ids: string[], groupId: string): Op => ({ op: 'group', clipIds: ids, id: groupId }) as Op;
+const items = (p: Project, t = 1) => drawItemsAt(settle(p, t), t);
+/** O que se desenha: cada grupo que entra como peça só vira { g(id): [...] } (com * quando leva o visual dele). */
+const show = (list: DrawItem[]): unknown[] =>
+  list.map((l) => (l.kind === 'group' ? { [`${l.wrap ? '*' : ''}${l.opacity}`]: show(l.items) } : l.kind === 'scene' ? l.clips.map((c) => c.id) : l.kind === 'clip' ? l.clip.id : l.kind));
+
+describe('pedido 1: o grupo como uma peça só', () => {
+  const base = run(createProject(), [box('fundo'), box('a'), box('b'), group(['a', 'b'], 'g')]);
+
+  it('sem nada ligado, o grupo desenha como sempre (camada por camada)', () => {
+    expect(show(items(base))).toEqual(['fundo', 'a', 'b']);
+  });
+  it('máscara, molde, sombra, desfoque, mistura e efeito juntam as camadas do grupo', () => {
+    for (const s of [{ mask: { shape: 'ellipse' } }, { shadow: {} }, { shape: { blur: 12 } }, { blend: 'screen' }, { videoFx: { preset: 'vhs-caseira' } }]) {
+      expect(show(items(run(base, [upd('g', s)]))), JSON.stringify(s)).toEqual(['fundo', { '*1': ['a', 'b'] }]);
+    }
+    const molde = run(base, [box('m'), { op: 'setMatte', clipId: 'g', source: 'm' }]);
+    // O molde some da imagem e o grupo entra recortado por ele.
+    expect(show(items(molde))).toEqual(['fundo', { '*1': ['a', 'b'] }]);
+  });
+  it('uma camada só também entra pelo grupo, e a mistura de dentro não escapa da máscara', () => {
+    const p = run(createProject(), [box('a'), box('b', { blend: 'screen' }), group(['a', 'b'], 'g'), upd('g', { mask: { shape: 'rect' } }), { op: 'removeClip', clipId: 'a' }]);
+    expect(show(items(p))).toEqual([{ '*1': ['b'] }]);
+  });
+  it('grupo dentro de grupo, e a opacidade junto com a máscara', () => {
+    const p = run(base, [box('c'), group(['g', 'c'], 'h'), upd('g', { mask: { shape: 'ellipse' } }), upd('h', { shadow: {} }), set('h', 'opacity', 0.5)]);
+    expect(show(items(p))).toEqual(['fundo', { '*0.5': [{ '*1': ['a', 'b'] }, 'c'] }]);
+  });
+  it('o plano da máscara anda, cresce e gira com o grupo e com o grupo de fora', () => {
+    const p = run(base, [box('c'), group(['g', 'c'], 'h'), upd('g', { mask: { shape: 'ellipse' } }), set('g', 'x', 100), set('h', 'scale', 2), set('h', 'y', 30)]);
+    const g = items(p).find((l) => l.kind === 'group' && l.wrap) as Extract<DrawItem, { kind: 'group' }>;
+    // O ponto do meio do grupo g fica no meio do quadro (as caixas estão todas lá): 100 px para o lado, em dobro, e 30 abaixo.
+    expect(g.wrap!.sim).toMatchObject({ k: 2, a: 0 });
+    expect(g.wrap!.sim!.x).toBeCloseTo(200);
+    expect(g.wrap!.sim!.y).toBeCloseTo(30);
+  });
+  it('no 3D, o grupo com máscara entra na cena como uma peça', () => {
+    const d = { threeD: true };
+    const p = run(createProject(), [box('a', d), box('b', d), group(['a', 'b'], 'g'), upd('g', { mask: { shape: 'ellipse' } }), set('g', 'rotY', 25)]);
+    const list = items(p);
+    expect(show(list)).toEqual([{ '*1': [['a', 'b']] }]);
+    expect((list[0] as Extract<DrawItem, { kind: 'group' }>).wrap!.space).toBe(true);
+  });
+  it('o rastro do grupo vale para as camadas de dentro que não têm o delas', () => {
+    const p = run(base, [upd('g', { motionBlur: 55 }), upd('b', { motionBlur: 20 })]);
+    const q = settle(p, 1);
+    expect(clip(q, 'a').motionBlur).toBe(55);
+    expect(clip(q, 'b').motionBlur).toBe(20);
+    expect(clip(q, 'fundo').motionBlur).toBeUndefined();
+  });
+  it('Recortar pela forma: só uma forma de dentro do grupo', () => {
+    expect(fails(base, { op: 'setGroupLook', clipId: 'g', clipBy: 'fundo' })).toMatch(/não está dentro deste grupo/);
+    expect(fails(base, { op: 'setGroupLook', clipId: 'a', clipBy: 'b' })).toMatch(/não é um grupo/);
+    expect(fails(base, { op: 'setGroupLook', clipId: 'g' })).toMatch(/Diga o que mudar/);
+    const p = run(base, [{ op: 'setGroupLook', clipId: 'g', clipBy: 'a' }]);
+    expect((clip(p, 'g') as ShapeClip).group).toMatchObject({ clipBy: 'a' });
+    expect(show(items(p))).toEqual(['fundo', { '*1': ['a', 'b'] }]);
+    expect(rangeSignature(p, 0, 1)).not.toBe(rangeSignature(base, 0, 1));
+    const off = run(p, [{ op: 'setGroupLook', clipId: 'g', clipBy: null }]);
+    expect((clip(off, 'g') as ShapeClip).group!.clipBy).toBeUndefined();
+  });
+  it('um grupo como molde de outra camada: as camadas dele somem da imagem', () => {
+    const p = run(base, [box('c'), { op: 'setMatte', clipId: 'c', source: 'g' }]);
+    expect(show(items(p))).toEqual(['fundo', 'c']);
+  });
+  it('o que não vale num grupo é recusado com o motivo', () => {
+    expect(fails(base, upd('g', { shape: { color: '#00ff00' } }))).toMatch(/shape\.color não vale num grupo/);
+    expect(fails(base, upd('g', { solid: { depth: 20 } }))).toMatch(/solid não vale num grupo/);
+    expect(fails(base, upd('g', { shape: { blur: 20 } }))).toBe('');
+  });
+  it('projeto antigo: o que estava guardado no grupo e não aparecia abre desligado, e dá para ligar ou apagar', () => {
+    const saved = JSON.parse(JSON.stringify(run(base, [upd('g', { mask: { shape: 'ellipse' }, shadow: { power: 60 }, shape: { blur: 9 } })])));
+    delete saved.groupPiece;
+    const old = parseProject(saved);
+    const g = clip(old, 'g') as ShapeClip;
+    expect(g.mask).toBeUndefined();
+    expect(g.shadow).toBeUndefined();
+    expect(g.shape.blur).toBeUndefined();
+    expect(Object.keys(g.group!.unused!).sort()).toEqual(['blur', 'mask', 'shadow']);
+    // O vídeo abre igual: o grupo continua camada por camada.
+    expect(show(items(old))).toEqual(['fundo', 'a', 'b']);
+    // Salvo de novo, continua desligado (não é desligado duas vezes).
+    const again = parseProject(JSON.parse(JSON.stringify(old)));
+    expect(Object.keys((clip(again, 'g') as ShapeClip).group!.unused!).sort()).toEqual(['blur', 'mask', 'shadow']);
+    const on = run(old, [{ op: 'setGroupLook', clipId: 'g', restore: 'on' }]);
+    const back = clip(on, 'g') as ShapeClip;
+    expect(back.group!.unused).toBeUndefined();
+    expect(back.mask?.shape).toBe('ellipse');
+    expect(back.shadow?.power).toBe(60);
+    expect(back.shape.blur).toBe(9);
+    expect(show(items(on))).toEqual(['fundo', { '*1': ['a', 'b'] }]);
+    const drop = run(old, [{ op: 'setGroupLook', clipId: 'g', restore: 'drop' }]);
+    expect((clip(drop, 'g') as ShapeClip).group!.unused).toBeUndefined();
+    expect(show(items(drop))).toEqual(['fundo', 'a', 'b']);
+    expect(fails(drop, { op: 'setGroupLook', clipId: 'g', restore: 'on' })).toMatch(/nada guardado/);
+  });
+});
+
+describe('pedido 3: os três consertos no 3D', () => {
+  const sq = (id: string, x: number, y: number, w = 250, h = 250): Op[] => [box(id, {}, w, h), set(id, 'x', x), set(id, 'y', y)];
+  // O caso do pedido: G com o fundo e dois quadrados; dentro dele, H com um retângulo e dois quadrados.
+  const scene = (rotY: number, opacity: number) =>
+    run(createProject('teste', { width: 1080, height: 1920 }), [
+      ...sq('fundo', 0, 0, 900, 1500),
+      ...sq('q1', -250, -550),
+      ...sq('q2', 250, -550),
+      ...sq('r', 0, 100, 700, 900),
+      ...sq('h1', -180, 0),
+      ...sq('h2', 180, 200),
+      group(['r', 'h1', 'h2'], 'H'),
+      group(['fundo', 'q1', 'q2', 'H'], 'G'),
+      upd('G', { threeD: true }),
+      set('G', 'rotY', rotY),
+      set('H', 'opacity', opacity),
+    ]);
+
+  it('3.1: o subgrupo meio transparente não esconde as camadas do mesmo plano', () => {
+    for (const rotY of [25, -25, 0]) {
+      // Tudo no mesmo plano: vale a ordem das camadas, com o grupo H entrando depois do fundo e dos quadrados.
+      expect(show(items(scene(rotY, 0.8))), `rotY ${rotY}`).toEqual([['fundo', 'q1', 'q2'], { 0.8: [['r', 'h1', 'h2']] }]);
+      expect(show(items(scene(rotY, 1))), `rotY ${rotY} inteiro`).toEqual([['fundo', 'q1', 'q2', 'r', 'h1', 'h2']]);
+    }
+  });
+  it('3.1: a distância manda quando a peça tem Z próprio', () => {
+    // O quadrado da direita desce para cima do subgrupo: atrás dele entra antes, na frente dele entra depois.
+    const back = run(scene(25, 0.8), [set('q2', 'y', 0), set('q2', 'z', -40)]);
+    expect(show(items(back))).toEqual([['fundo', 'q1', 'q2'], { 0.8: [['r', 'h1', 'h2']] }]);
+    const front = run(scene(25, 0.8), [set('q2', 'y', 0), set('q2', 'z', 40)]);
+    expect(show(items(front))).toEqual([['fundo', 'q1'], { 0.8: [['r', 'h1', 'h2']] }, ['q2']]);
+  });
+  it('3.2: a camada que entra num grupo 3D vai para o espaço dele, e ao sair volta a ser plana', () => {
+    const p = run(scene(25, 1), [box('nova')]);
+    expect(clip(p, 'nova').threeD).toBeUndefined();
+    const inside = run(p, [upd('nova', { parentId: 'G' })]);
+    expect(clip(inside, 'nova').threeD).toBe(true);
+    const out = run(inside, [upd('nova', { parentId: null })]);
+    expect(clip(out, 'nova').threeD).toBeUndefined();
+    expect(clip(out, 'nova').flatOutside).toBeUndefined();
+    // Criada já dentro do grupo 3D.
+    const born = run(scene(25, 1), [box('filha', { parentId: 'G' })]);
+    expect(clip(born, 'filha').threeD).toBe(true);
+    // A que já era 3D antes de entrar continua 3D ao sair.
+    const own = run(scene(25, 1), [box('minha', { threeD: true }), upd('minha', { parentId: 'G' }), upd('minha', { parentId: null })]);
+    expect(clip(own, 'minha').threeD).toBe(true);
+    // Um grupo plano que entra leva as camadas dele junto.
+    const sub = run(scene(25, 1), [box('x1'), box('x2'), group(['x1', 'x2'], 'X'), upd('X', { parentId: 'G' })]);
+    expect([clip(sub, 'X').threeD, clip(sub, 'x1').threeD, clip(sub, 'x2').threeD]).toEqual([true, true, true]);
+    // O 3D do grupo ligado depois: as camadas que eram planas voltam a ser planas ao sair.
+    const later = run(createProject(), [box('a'), box('b'), group(['a', 'b'], 'g'), upd('g', { threeD: true }), upd('a', { parentId: null })]);
+    expect(clip(later, 'a').threeD).toBeUndefined();
+    expect(clip(later, 'b').threeD).toBe(true);
+  });
+  it('3.3: a cor com transparência guarda a transparência e mistura entre dois pontos', () => {
+    expect(numToColor(colorToNum('#ff000040')!)).toBe('#ff000040');
+    expect(numToColor(colorToNum('#ff0000')!)).toBe('#ff0000');
+    // A cor sem transparência guarda o mesmo número de antes (os projetos salvos continuam valendo).
+    expect(colorToNum('#ff8000')).toBe(2 ** 40 + 0xff8000);
+    const p = run(createProject(), [
+      box('a'),
+      { op: 'setKeyframe', clipId: 'a', prop: 'shapeColor', t: 0, v: colorToNum('#ff000040')!, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'a', prop: 'shapeColor', t: 2, v: colorToNum('#0000ff')!, ease: 'linear' },
+    ]);
+    const at = (t: number) => (lookClip(clip(p, 'a'), t) as ShapeClip).shape.color;
+    expect(at(0)).toBe('#ff000040');
+    expect(at(1)).toBe('#800080a0');
+    expect(at(2)).toBe('#0000ff');
+  });
+});
+
+describe('pedido 7: centro e alcance do degradê redondo', () => {
+  const p = run(createProject(), [box('a', { shape: { type: 'rect', width: 1080, height: 1920, color: '#5a50e0', color2: '#1d1953', color3: '#3a31ab', radial: true } })]);
+  it('guarda o centro, o alcance e o lugar da cor do meio, e recusa fora do degradê redondo', () => {
+    const q = run(p, [upd('a', { shape: { radialX: 0, radialY: -320, radialReach: 1500, color3At: 40 } })]);
+    expect((clip(q, 'a') as ShapeClip).shape).toMatchObject({ radialY: -320, radialReach: 1500, color3At: 40 });
+    expect(rangeSignature(q, 0, 1)).not.toBe(rangeSignature(p, 0, 1));
+    expect(fails(p, upd('a', { shape: { radialReach: 20_000 } }))).toMatch(/radialReach/);
+    const flat = run(createProject(), [box('b')]);
+    expect(fails(flat, upd('b', { shape: { radialX: 10 } }))).toMatch(/só no degradê redondo/);
+    expect(fails(flat, upd('b', { shape: { color3At: 10 } }))).toMatch(/cor do meio/);
+  });
+  it('os três números aceitam pontos de animação', () => {
+    const q = run(p, [
+      { op: 'setKeyframe', clipId: 'a', prop: 'shapeRadialY', t: 0, v: -320, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'a', prop: 'shapeRadialY', t: 2, v: 320, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'a', prop: 'shapeRadialReach', t: 0, v: 500, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'a', prop: 'shapeRadialReach', t: 2, v: 1500, ease: 'linear' },
+    ]);
+    expect((lookClip(clip(q, 'a'), 1) as ShapeClip).shape).toMatchObject({ radialY: 0, radialReach: 1000 });
+  });
+});
+
+describe('pedido 8: zoom constante junto com qualquer curva', () => {
+  const keys = (extra: object): Op[] => [
+    { op: 'setKeyframe', clipId: 'a', prop: 'scale', t: 0, v: 7.35, ...extra } as Op,
+    { op: 'setKeyframe', clipId: 'a', prop: 'scale', t: 1.4, v: 1.8, ease: 'linear' },
+    { op: 'setKeyframe', clipId: 'a', prop: 'x', t: 0, v: -900, ...extra } as Op,
+    { op: 'setKeyframe', clipId: 'a', prop: 'x', t: 1.4, v: 100, ease: 'linear' },
+  ];
+  const curve: [number, number, number, number] = [0.83, 0, 0.17, 1];
+  it('o tamanho segue A × (B ÷ A) ^ curva', () => {
+    const p = run(createProject(), [box('a'), ...keys({ curve, even: true })]);
+    const straight = run(createProject(), [box('a'), ...keys({ curve })]);
+    for (const t of [0.35, 0.7, 1.05]) {
+      // O quanto a curva andou, tirado do mesmo trecho sem o zoom constante.
+      const w = (evalProp(clip(straight, 'a').props.scale, t, 1) - 7.35) / (1.8 - 7.35);
+      expect(evalProp(clip(p, 'a').props.scale, t, 1)).toBeCloseTo(7.35 * (1.8 / 7.35) ** w, 6);
+    }
+    expect(evalProp(clip(p, 'a').props.scale, 0.7, 1)).toBeCloseTo(Math.sqrt(7.35 * 1.8), 3);
+  });
+  it('a posição acompanha o tamanho: o ponto do zoom não escorrega', () => {
+    const p = run(createProject(), [box('a'), ...keys({ curve, even: true })]);
+    // O ponto que fica parado: onde a reta (tamanho, posição) cruza o tamanho zero.
+    const fixed = -900 - ((100 - -900) / (1.8 - 7.35)) * 7.35;
+    for (const t of [0.2, 0.65, 0.9, 1.15]) {
+      const [s, x] = [evalClipProp(clip(p, 'a'), 'scale', t), evalClipProp(clip(p, 'a'), 'x', t)];
+      expect((x - fixed) / s).toBeCloseTo((-900 - fixed) / 7.35, 6);
+    }
+  });
+  it('o zoom constante sozinho continua igual, e não combina com hold', () => {
+    const p = run(createProject(), [box('a'), ...keys({ ease: 'zoomEven' })]);
+    expect(evalProp(clip(p, 'a').props.scale, 0.7, 1)).toBeCloseTo(Math.sqrt(7.35 * 1.8), 6);
+    expect(fails(run(createProject(), [box('a')]), { op: 'setKeyframe', clipId: 'a', prop: 'scale', t: 0, v: 2, ease: 'hold', even: true })).toMatch(/hold/);
+    const q = run(createProject(), [box('a'), ...keys({ curve, even: true })]);
+    expect(rangeSignature(q, 0, 1)).not.toBe(rangeSignature(run(createProject(), [box('a'), ...keys({ curve })]), 0, 1));
+    // Vai e volta no arquivo.
+    expect(clip(parseProject(JSON.parse(JSON.stringify(q))), 'a').props.scale.keyframes[0].even).toBe(true);
+  });
+});
