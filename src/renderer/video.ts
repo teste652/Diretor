@@ -289,16 +289,26 @@ export function frameReadyAt(el: HTMLVideoElement, time: number): boolean {
   return Math.abs(el.currentTime - target) < 1e-3;
 }
 
+/** A busca mais nova pedida para cada elemento (ver seekExact). */
+const seekTurn = new WeakMap<HTMLVideoElement, number>();
+
 /** Posiciona o vídeo no quadro do tempo `time` e espera o quadro estar pronto. */
 export async function seekExact(el: HTMLVideoElement, time: number, abort?: AbortSignal): Promise<void> {
   if (el.error || abort?.aborted) return;
+  const turn = (seekTurn.get(el) ?? 0) + 1;
+  seekTurn.set(el, turn);
   if (el.readyState < 1) await once(el, ['loadedmetadata'], 10_000, abort);
   if (el.error || el.readyState < 1 || abort?.aborted) return;
-  const target = Math.min(Math.max(0, time + SEEK_EPSILON), Math.max(0, (el.duration || time) - 0.001));
-  if (Math.abs(el.currentTime - target) < 1e-5 && el.readyState >= 2 && !el.seeking) return;
-  const p = once(el, ['seeked'], 10_000, abort);
-  el.currentTime = target;
-  await p;
+  // Outra busca foi pedida para este elemento enquanto esta esperava o arquivo abrir: vale a mais nova. Sem isto, a
+  // antiga acordava depois e levava o vídeo de volta ao ponto antigo (vídeo recém-importado e um clique logo em
+  // seguida na linha do tempo: a prévia ficava no começo do vídeo). Esta só espera a outra acabar.
+  if (seekTurn.get(el) === turn) {
+    const target = Math.min(Math.max(0, time + SEEK_EPSILON), Math.max(0, (el.duration || time) - 0.001));
+    if (Math.abs(el.currentTime - target) < 1e-5 && el.readyState >= 2 && !el.seeking) return;
+    const p = once(el, ['seeked'], 10_000, abort);
+    el.currentTime = target;
+    await p;
+  }
   // O 'seeked' pode ser o de uma busca anterior que acabou logo antes desta (ex.: mudou a velocidade e a agulha em
   // seguida): com o vídeo ainda buscando, o quadro é o velho. Espera a busca acabar de verdade.
   // ('emptied': o elemento foi fechado no meio da busca e o 'seeked' não vem mais.)
