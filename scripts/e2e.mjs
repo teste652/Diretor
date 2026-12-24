@@ -6990,6 +6990,43 @@ check(
   rcReady && rc.cutout === true && rc.mode === 'person' && rcInk0.person > 500 && rcInk1.person === 0 && rcInk1.out > 1000,
   JSON.stringify({ rcInk0, rcInk1, rc }),
 );
+// Pincel do recorte: "É fundo" devolve a letra naquele pedaço da pessoa; um Ctrl+Z tira.
+await page.locator('[data-testid=cutout-brush]').scrollIntoViewIfNeeded();
+await page.click('[data-testid=cutout-brush-back]');
+const rcBox = await page.locator('[data-testid=preview-canvas]').boundingBox();
+await page.mouse.move(rcBox.x + rcBox.width * 0.5, rcBox.y + rcBox.height * 0.46);
+await page.mouse.down();
+await page.mouse.move(rcBox.x + rcBox.width * 0.5, rcBox.y + rcBox.height * 0.54, { steps: 5 });
+await page.mouse.up();
+const rcPainted = await untilMs(async () => (await inkIn()).person > 50, 15_000);
+const rcPaint = await ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'rc1').cutoutPaint?.map((x) => x.mode));
+// O traço procura o movimento da imagem depois de pronto: espera acabar, para o desfazer pegar tudo junto.
+await untilMs(() => ev(() => !/procurando|seguindo/i.test(document.querySelector('[data-testid=cutout-strokes]')?.textContent ?? '')), 20_000);
+await shot('recorte-pincel');
+await page.click('[data-testid=cutout-brush-back]');
+await ev(() => window.__diretor.session.undo());
+const rcBack = await untilMs(async () => (await inkIn()).person === 0, 10_000);
+check('Pincel do recorte: pintar "É fundo" mostra a letra naquele lugar, e um Ctrl+Z desfaz', rcPainted && rcPaint?.join() === 'back' && rcBack, JSON.stringify({ rcPainted, rcPaint, rcBack, now: await inkIn() }));
+// Trocar a mídia: o arquivo muda e o resto do clipe fica.
+await ev(() => {
+  const s = window.__diretor.session;
+  const own = s.project.media.find((m) => m.id === s.project.clips.find((c) => c.id === 'rc1').mediaId);
+  s.dispatch([{ op: 'addMedia', media: { ...own, id: 'rc-outro', name: 'outro.mp4' } }, { op: 'setKeyframes', clipId: 'rc1', prop: 'scale', keys: [[0, 1], [1, 1.2]] }]);
+  s.setSelection({ clipIds: ['rc1'] });
+});
+await page.selectOption('[data-testid=swap-media]', 'rc-outro');
+const swapped = await ev(() => {
+  const s = window.__diretor.session;
+  const c = s.view.clips.find((x) => x.id === 'rc1');
+  return { media: c.mediaId, start: c.start, keys: c.props.scale.keyframes.length, cutout: c.cutout, label: s.past.at(-1)?.label };
+});
+check('Trocar o arquivo do clipe mantém lugar, keyframes e recorte', swapped.media === 'rc-outro' && swapped.start === 10 && swapped.keys === 2 && swapped.cutout === true && swapped.label === 'Trocar a mídia', JSON.stringify(swapped));
+await ev(() => {
+  const s = window.__diretor.session;
+  s.undo();
+  s.undo();
+  s.setSelection({ clipIds: ['rc-txt'] });
+});
 // Neon: um clique na cor, e a luz sai da letra e clareia o fundo em volta; a prévia tocando desenha igual à parada.
 await ev(() => window.__diretor.session.dispatch([{ op: 'setMatte', clipId: 'rc-txt', remove: true }]));
 await settled();
@@ -10912,6 +10949,20 @@ dropIfOk(pedacos, pedOk);
   await page.mouse.dblclick(bg.x + bg.width * 0.75, bg.y + bg.height / 2);
   const added = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'kf_e2e').props.y.keyframes.length);
   await shot('kf-grafico');
+  await page.getByTestId('kf-copy-keys').click();
+  await untilMs(() => app.evaluate(async ({ clipboard }) => (await clipboard.readText()).split('\n').length === 3), 3000);
+  const keysCopied = await app.evaluate(({ clipboard }) => clipboard.readText());
+  await app.evaluate(({ clipboard }) => clipboard.writeText('tempo;valor\n0;-100\n0,5;25,5'));
+  await page.getByTestId('kf-paste-keys').click();
+  const keysOf = () => ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'kf_e2e').props.y.keyframes.map((k) => [k.t, k.v]));
+  await untilMs(async () => (await keysOf()).length === 2, 3000);
+  const keysPasted = await keysOf();
+  await ev(() => window.__diretor.session.undo());
+  check(
+    'Copiar e Colar pontos: a curva sai como texto e uma lista de uma planilha entra no lugar dela',
+    keysCopied.split('\n').length === 3 && /^\d[\d.]*\t-?\d/.test(keysCopied) && JSON.stringify(keysPasted) === '[[0,-100],[0.5,25.5]]',
+    JSON.stringify({ keysCopied, keysPasted }),
+  );
   await page.keyboard.press('Escape');
   const escBack = await ev(() => ({ graph: !!document.querySelector('[data-testid=kf-graph]'), area: !!document.querySelector('[data-testid=kf-area]') }));
   await page.keyboard.press('Escape');

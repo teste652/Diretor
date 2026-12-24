@@ -1,7 +1,7 @@
 // Legenda em títulos (botão direito na legenda → Virar títulos): a legenda sai e no lugar dela entram títulos comuns,
 // com a mesma letra, cor, contorno, caixa e efeitos de texto, no mesmo lugar da tela. Por palavra, cada uma vira um
 // título no tempo dela (o mesmo do karaokê: as palavras longas levam mais); inteira, um título com a frase toda.
-// Como título, a palavra ganha o que a legenda não tem: posição livre, 3D, Atrás da pessoa, Grudar na cena e keyframes.
+// Como título, a palavra ganha o que a legenda não tem: posição livre, 3D, Atrás da pessoa, Prender no vídeo e keyframes.
 
 import { captionWords, emphasisOf, karaokeTimes } from './captions';
 import { type CaptionClip, newId, type Project, type TextStyle, type TitleClip } from './model';
