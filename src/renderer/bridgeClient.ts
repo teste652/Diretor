@@ -365,7 +365,29 @@ const mediaAnswer = (m: MediaItem, fps?: number) => ({
  * tempo; a prévia leve e a miniatura saem sozinhas). O processo principal confere o caminho; o mesmo
  * arquivo de novo devolve a mídia que já estava. Uma linha no chat diz o que entrou.
  */
+const importing = new Map<string, Promise<unknown>>();
+
+/**
+ * Durante uma exportação, ler o arquivo pode demorar mais que a espera da IA. Ela chama de novo e recebe a mesma
+ * importação, sem o arquivo entrar duas vezes.
+ */
 async function importMediaForChat(params: Record<string, unknown>, client: string | undefined): Promise<unknown> {
+  const path = typeof params.path === 'string' ? params.path.trim() : '';
+  const key = path.replace(/\\/g, '/').toLowerCase();
+  let job = path ? importing.get(key) : undefined;
+  if (!job) {
+    job = importMedia(params, client);
+    if (path) {
+      importing.set(key, job);
+      const over = () => void importing.delete(key);
+      job.then(over, over);
+    }
+  }
+  const pending = { state: 'pending', retryAfterSeconds: 5, message: 'Ainda lendo o arquivo (o computador está ocupado, talvez exportando). Chame import_media de novo com o mesmo path: ele não entra duas vezes.' };
+  return Promise.race([job, new Promise((done) => setTimeout(() => done(pending), 40_000))]);
+}
+
+async function importMedia(params: Record<string, unknown>, client: string | undefined): Promise<unknown> {
   const api = window.diretor;
   if (!api?.mediaCheckImport) return { error: 'unavailable', message: 'Esta versão do Diretor não importa arquivos pela IA.' };
   if (typeof params.path !== 'string' || !params.path.trim()) return { error: 'invalid_param', message: 'Passe path: o caminho completo do arquivo no computador.' };
@@ -394,6 +416,9 @@ async function importMediaForChat(params: Record<string, unknown>, client: strin
   }
   // Outro projeto abriu enquanto o arquivo era lido: não importa no projeto errado.
   if (session.loads !== opened || !projects.isOpen()) return { error: 'project_changed', message: 'O projeto aberto mudou enquanto o arquivo era lido. Chame de novo.' };
+  // O usuário importou o mesmo arquivo enquanto ele era lido.
+  const same = session.project.media.find((m) => sameMediaPath(m.path, file.path));
+  if (same) return { ...mediaAnswer(same), alreadyInMedia: true, hint: `Este arquivo já estava na Mídia (nada foi duplicado). Para pôr na linha do tempo, proponha com propose_edit: ${addClipHint(same)}.` };
   const ok = session.dispatch([{ op: 'addMedia', media }], `Importar ${media.name}`);
   if (!ok.ok) return { error: 'import_failed', message: ok.message || `Não consegui importar ${base}.` };
   const who = client === 'codex' ? 'Codex' : client ? 'Claude' : 'Claude Desktop';
@@ -460,6 +485,10 @@ export function projectForReview(proposalId: string | undefined, step?: number):
   if (!p || p.status !== 'active') return session.project;
   if (step !== undefined && (!Number.isInteger(step) || step < 1 || step > p.steps.length))
     return { error: 'invalid_param', message: `step vai de 1 a ${p.steps.length} (a proposta tem ${p.steps.length} etapa${p.steps.length === 1 ? '' : 's'}).` };
+  // As etapas que esperam ganham ids novos a cada conta: o mesmo estado tem de devolver o mesmo projeto, senão a
+  // conferência do rascunho diria sempre que o projeto mudou.
+  const key = `${session.loads}:${session.project.revision}:${p.id}:${p.version}:${step ?? ''}`;
+  if (reviewed?.key === key) return reviewed.project;
   // Uma etapa antes da que está na tela: só o que já foi aceito (a da tela fica de fora).
   let project = step !== undefined && step - 1 < p.current ? session.project : session.view;
   for (const [i, s] of p.steps.entries()) {
@@ -471,8 +500,10 @@ export function projectForReview(proposalId: string | undefined, step?: number):
       /* a etapa inválida aparece quando chegar a vez dela */
     }
   }
+  reviewed = { key, project };
   return project;
 }
+let reviewed: { key: string; project: Project } | null = null;
 
 /** Autoavaliação: momentos, trechos parados, comparação com a referência e os quadros dos trechos ruins. */
 async function reviewForChat(params: unknown, signal: AbortSignal): Promise<unknown> {

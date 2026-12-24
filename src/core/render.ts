@@ -271,10 +271,12 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
 }
 
 /** O que se desenha, do fundo para a frente: as camadas planas, as transições e cada grupo seguido de camadas 3D. */
-export type DrawItem = Layer | { kind: 'scene'; clips: Layer3DClip[]; /** Uma camada só, com luz da cena ou desfoque. */ soft?: boolean };
+export type DrawItem = Layer | { kind: 'scene'; clips: Layer3DClip[]; /** Uma camada só, com mistura, luz da cena ou desfoque. */ soft?: boolean };
 
 /** A camada tem luz da cena ou desfoque: desenhada à parte, inteira, e só então posta no quadro. */
 const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight);
+/** Numa cena 3D, a camada com mistura, luz da cena ou desfoque também entra sozinha. */
+const apartIn3D = (c: Clip): boolean => softClip(c) || !!blendOp(c);
 
 /**
  * As camadas do instante `t` com as 3D seguidas (na ordem de desenho) juntas numa cena só: dentro dela, quem está
@@ -288,7 +290,7 @@ export function drawItemsAt(p: Project, t: number): DrawItem[] {
     if (l.kind === 'clip' && mattes.has(l.clip.id)) continue;
     if (l.kind === 'clip' && is3D(l.clip)) {
       const last = out.at(-1);
-      if (softClip(l.clip)) out.push({ kind: 'scene', clips: [l.clip], soft: true });
+      if (apartIn3D(l.clip)) out.push({ kind: 'scene', clips: [l.clip], soft: true });
       else if (last?.kind === 'scene' && !last.soft) last.clips.push(l.clip);
       else out.push({ kind: 'scene', clips: [l.clip] });
     } else out.push(l);
@@ -1398,9 +1400,9 @@ function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
-  const soft = clips.length === 1 && softClip(clips[0]) && !!opts.scene3d && hasOffscreen();
+  const soft = clips.length === 1 && apartIn3D(clips[0]) && !!opts.scene3d && hasOffscreen();
   const img = opts.scene3d?.(sceneWithMattes(p, t, clips, opts, k), cw, ch, sceneSource(p, t, opts, k), k) ?? null;
-  if (img && soft) drawApart(ctx, p, clips[0], k, 'source-over', (lc) => lc.drawImage(img, 0, 0, W, H));
+  if (img && soft) drawApart(ctx, p, clips[0], k, blendOp(clips[0]) ?? 'source-over', (lc) => lc.drawImage(img, 0, 0, W, H));
   else if (img) ctx.drawImage(img, 0, 0, W, H);
   else for (const c of clips) drawFlat(ctx, p, c, t, opts, k);
 }
@@ -1464,6 +1466,8 @@ export interface TextLayout {
   whole?: boolean;
   /** Tamanho do quadro do projeto (o vazado cobre o quadro inteiro). */
   frame?: { w: number; h: number };
+  /** O texto anda ou cresce na tela: anda em fração de pixel também na vertical (`glideText`). */
+  glide?: boolean;
 }
 
 function wrap(ctx: Ctx2D, text: string, maxWidth: number): string[] {
@@ -1496,6 +1500,23 @@ export function shownText(c: TitleClip | CaptionClip, t: number): string {
 /** Meia largura da legenda no vídeo em pé: até 2% antes dos botões da direita (SAFE_ZONE_ALL.rail.x0, em safeArea.ts). */
 export const CAPTION_TALL_HALF = 0.33;
 
+/** O texto muda de lugar ou de tamanho ao longo do clipe (pontos de animação, grupo ou preso no vídeo). */
+function moves(c: TitleClip | CaptionClip): boolean {
+  if (c.kind === 'title' && (c.pin || c.parentId)) return true;
+  return (c.props.y?.keyframes.length ?? 0) > 1 || (c.props.scale?.keyframes.length ?? 0) > 1;
+}
+
+/**
+ * O navegador encaixa a linha de base de um texto reto num pixel inteiro: subindo devagar, ele anda em degraus. Uma
+ * inclinação que não se vê (menos de 1 px na largura do quadro) tira esse encaixe. O navegador arredonda a inclinação
+ * em 1/1024: abaixo de meio passo, ela some e o encaixe volta.
+ */
+function glideText(ctx: Ctx2D): void {
+  const m = ctx.getTransform();
+  if (m.b || m.c || !m.a) return;
+  ctx.transform(1, 0.75 / 1024 / Math.abs(m.d || m.a), 0, 1, 0, 0);
+}
+
 export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t: number, drag?: RenderOptions['dragOffset']): TextLayout {
   const { width: W, height: H } = p.settings;
   setTextFont(ctx, c.style);
@@ -1509,6 +1530,7 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
   const textHeight = lineHeight * lines.length;
   const opacity = evalClipProp(c, 'opacity', t);
   const extra: Partial<TextLayout> = {};
+  if (moves(c)) extra.glide = true;
   if (c.textFx) {
     const chars = Array.from(lines.join('')).filter((ch) => !/\s/.test(ch)).length;
     const fx = textFxFrame(c, t - c.start, chars, c.style.fontSize);
@@ -1588,6 +1610,7 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   const turn = (L.turn ?? 0) * DEG;
   if (turn) ctx.rotate(turn);
   ctx.scale(L.scale, L.scale);
+  if (L.glide) glideText(ctx);
   ctx.textBaseline = 'middle';
   const padX = s.fontSize * 0.45;
   const padY = s.fontSize * 0.2;
