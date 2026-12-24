@@ -569,6 +569,8 @@ export function planeAspect(p: Project, c: Clip): number {
 }
 
 export type NewClipSpec = {
+  /** Áudio: "sounds" põe na faixa Sons (efeitos, em 0 dB); sem ele, na Música. */
+  track?: 'sounds';
   kind: ClipKind;
   id?: string;
   name?: string;
@@ -705,7 +707,7 @@ export type Op =
   | { op: 'overlapSeams'; seams: OverlapSeam[] }
   | { op: 'updateTrack'; trackId: string; set: { hidden?: boolean; locked?: boolean; gainDb?: number; muted?: boolean } }
   /** Som do projeto: fader Geral (dB) e o som cruzado nas emendas (ms). */
-  | { op: 'setAudio'; set: { masterDb?: number; musicDb?: number; voiceDb?: number; crossfadeMs?: number; voice?: Partial<VoiceSettings>; duck?: { on?: boolean; depthDb?: number } } }
+  | { op: 'setAudio'; set: { masterDb?: number; musicDb?: number; voiceDb?: number; soundsDb?: number; crossfadeMs?: number; voice?: Partial<VoiceSettings>; duck?: { on?: boolean; depthDb?: number } } }
   | { op: 'renameProject'; name: string }
   | { op: 'setCanvas'; width: number; height: number; fps?: number; /** O formato foi escolha da pessoa: o primeiro vídeo importado não o troca. */ chosen?: boolean }
   | { op: 'setTimelineFps'; fps: 30 | 60 }
@@ -1070,7 +1072,9 @@ const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background
 const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+/** A faixa do clipe novo: a Sons, quando pedida, ou a do tipo dele. */
+const specTrack = (p: Project, s: Pick<NewClipSpec, 'kind' | 'track'>) => (s.track === 'sounds' ? p.tracks.find((t) => t.kind === 'sounds') : trackForKind(p, s.kind));
+const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
@@ -1818,7 +1822,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (c.name !== undefined && (!isStr(c.name) || c.name.length > 200)) push('invalid_param', 'name deve ser um texto.');
       if (c.start !== undefined && (!isNum(c.start) || c.start < 0)) push('out_of_range', 'start deve ser um número ≥ 0.');
       if (c.duration !== undefined && (!isNum(c.duration) || c.duration < MIN_DURATION)) push('out_of_range', `duration deve ser ≥ ${MIN_DURATION}s.`);
-      const tr = trackForKind(p, c.kind);
+      if (c.track !== undefined && (c.kind !== 'audio' || c.track !== 'sounds')) push('invalid_param', 'track vale só para kind "audio", com "sounds" (a faixa Sons).');
+      const tr = specTrack(p, c as NewClipSpec);
       if (!tr) push('target_not_found', 'Não há faixa para esse tipo de clipe.');
       else if (tr.locked) push('locked', `A faixa "${tr.name}" está travada.`);
       validate3dFields(p, { kind: c.kind }, c, push);
@@ -2237,9 +2242,9 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       break;
     case 'setAudio':
       if (!isObj(o.set)) push('invalid_param', 'set deve ser um objeto.');
-      else if (Object.keys(o.set).some((k) => !['masterDb', 'musicDb', 'voiceDb', 'crossfadeMs', 'voice', 'duck'].includes(k))) push('invalid_param', 'set do som aceita só masterDb, musicDb, voiceDb, crossfadeMs, voice e duck.');
+      else if (Object.keys(o.set).some((k) => !['masterDb', 'musicDb', 'voiceDb', 'soundsDb', 'crossfadeMs', 'voice', 'duck'].includes(k))) push('invalid_param', 'set do som aceita só masterDb, musicDb, voiceDb, soundsDb, crossfadeMs, voice e duck.');
       else {
-        for (const k of ['masterDb', 'musicDb', 'voiceDb'] as const) if (o.set[k] !== undefined && (!isNum(o.set[k]) || o.set[k] < GAIN_MIN_DB || o.set[k] > GAIN_MAX_DB)) push('out_of_range', `${k} vai de −60 a +12.`);
+        for (const k of ['masterDb', 'musicDb', 'voiceDb', 'soundsDb'] as const) if (o.set[k] !== undefined && (!isNum(o.set[k]) || o.set[k] < GAIN_MIN_DB || o.set[k] > GAIN_MAX_DB)) push('out_of_range', `${k} vai de −60 a +12.`);
         if (o.set.crossfadeMs !== undefined && (!isNum(o.set.crossfadeMs) || o.set.crossfadeMs < 0 || o.set.crossfadeMs > CROSSFADE_MAX_MS)) push('out_of_range', 'crossfadeMs vai de 0 a 150.');
         if (o.set.voice !== undefined) for (const m of voiceErrors(o.set.voice)) push('invalid_param', m);
         const dk = o.set.duck as Record<string, unknown> | undefined;
@@ -4150,7 +4155,7 @@ function applyPrimitive(p: Project, o: Op): void {
       return;
     case 'addClip': {
       const s = o.clip;
-      const track = trackForKind(p, s.kind)!;
+      const track = specTrack(p, s)!;
       // Tempos no milissegundo, como os que o corte e a divisão gravam: um início de 0,0666… (o passo
       // de 1/30 do campo "Início") faria cada Ctrl+B deixar um vão de quadro preto entre os pedaços.
       const base = {
@@ -4774,8 +4779,8 @@ function applyPrimitive(p: Project, o: Op): void {
     case 'setAudio':
       p.audio = { ...(p.audio ?? DEFAULT_AUDIO) };
       if (o.set.masterDb !== undefined) p.audio.masterDb = Math.round(o.set.masterDb * 10) / 10;
-      // Os faders Música e Voz do mixer moram nas faixas.
-      for (const [db, kind] of [[o.set.musicDb, 'audio'], [o.set.voiceDb, 'video']] as const) {
+      // Os faders Música, Voz e Sons do mixer moram nas faixas.
+      for (const [db, kind] of [[o.set.musicDb, 'audio'], [o.set.voiceDb, 'video'], [o.set.soundsDb, 'sounds']] as const) {
         const t = db === undefined ? undefined : p.tracks.find((x) => x.kind === kind);
         if (t) t.gainDb = Math.round(db! * 10) / 10;
       }
@@ -5089,7 +5094,7 @@ export function describeOp(o: Op): string {
     case 'updateTrack':
       return 'Editar faixa';
     case 'setAudio':
-      return o.set.duck ? (o.set.duck.on === false ? 'Música sem abaixar' : 'Abaixar a música na fala') : o.set.voice ? 'Voz recomendada' : o.set.crossfadeMs !== undefined ? `Som cruzado nas emendas: ${o.set.crossfadeMs} ms` : o.set.musicDb !== undefined ? 'Volume da música' : o.set.voiceDb !== undefined ? 'Volume da voz' : 'Volume geral';
+      return o.set.duck ? (o.set.duck.on === false ? 'Música sem abaixar' : 'Abaixar a música na fala') : o.set.voice ? 'Voz recomendada' : o.set.crossfadeMs !== undefined ? `Som cruzado nas emendas: ${o.set.crossfadeMs} ms` : o.set.musicDb !== undefined ? 'Volume da música' : o.set.voiceDb !== undefined ? 'Volume da voz' : o.set.soundsDb !== undefined ? 'Volume dos sons' : 'Volume geral';
     case 'setColor':
     case 'setClipColor': {
       const look = o.look ? LOOKS.find((l) => l.id === o.look!.id) : undefined;

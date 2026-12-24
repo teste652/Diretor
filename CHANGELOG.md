@@ -5,6 +5,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 ## Ainda não publicado
 
 - **Volume Alto** (Exportar e tela Áudio), agora o padrão: −9 LUFS, o nível das músicas lançadas, 5 dB acima do Redes e 7 dB acima do Confortável. Um limitador segura os picos para não distorcer. Quem usava Confortável ou Redes passa para o Alto uma vez; dá para voltar.
+- **Faixa Sons:** os sons prontos e os efeitos da internet entram numa faixa própria, em 0 dB, com fader no mixer, e não abaixam quando alguém fala. Antes iam para a faixa Música, que começa em −12 dB, e um vídeo só com eles saía quase mudo. Projetos já feitos ficam como estão.
 - **Música baixa sem motivo:** a faixa Música começa em −12 dB, para dar lugar à voz. Num projeto sem voz, a tela Áudio mostra isso e põe em 0 dB com um clique. A IA também pode mexer nos faders Música e Voz.
 - **Volumes altos no editor não estouram mais o som do vídeo exportado:** quando a soma dos sons passava do máximo, os picos eram achatados antes de o volume ser acertado.
 - **Prévia no começo do vídeo depois de importar:** com um vídeo recém-colocado na linha do tempo, clicar logo em outro ponto às vezes deixava a prévia mostrando o começo do vídeo até o clique seguinte. Corrigido.

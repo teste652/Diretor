@@ -3,7 +3,7 @@
 // o mixer. As próximas partes desta etapa (motor de áudio, Voz recomendada,
 // cortar respirações, música) entram nesta mesma tela.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { type AnimProp, type AudioClip, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MAX_DB, GAIN_MIN_DB, isMusicClip, isVoiceAudio, newId, type Project, projectDuration, type VideoClip } from '../core/model';
+import { type AnimProp, type AudioClip, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MAX_DB, GAIN_MIN_DB, isMusicClip, isSoundClip, isVoiceAudio, newId, type Project, projectDuration, type VideoClip } from '../core/model';
 
 /** Os pedaços da faixa Voz: o som dos vídeos (menos os parados e os de som separado) e o áudio separado deles. */
 const voicePieces = (p: Project) => p.clips.filter((c): c is VideoClip | AudioClip => (c.kind === 'video' && !c.freeze && !c.detachedAudio) || isVoiceAudio(p, c));
@@ -265,7 +265,9 @@ function MixerPanel({ project, selected }: { project: Project; selected: string[
   const hasSound = voicePieces(project).some((c) => project.media.find((m) => m.id === c.mediaId)?.hasAudio);
   const audio = project.audio ?? DEFAULT_AUDIO;
   const music = project.tracks.find((t) => t.kind === 'audio');
-  const hasMusicClips = project.clips.some((c) => isMusicClip(project, c));
+  const hasMusicClips = project.clips.some((c) => isMusicClip(project, c) && !isSoundClip(project, c));
+  const sounds = project.tracks.find((t) => t.kind === 'sounds');
+  const hasSounds = project.clips.some((c) => isSoundClip(project, c));
   const quiet = quietMusicTrack(project);
   return (
     <section className="panel audio-mixer">
@@ -289,12 +291,22 @@ function MixerPanel({ project, selected }: { project: Project; selected: string[
           onDb={(v) => music && run([{ op: 'updateTrack', trackId: music.id, set: { gainDb: v } }], 'Volume da música')}
           onMute={() => music && run([{ op: 'updateTrack', trackId: music.id, set: { muted: !music.muted } }], music.muted ? 'Ativar música' : 'Silenciar música')}
         />
+        {sounds && hasSounds && (
+          <Strip
+            name="Sons"
+            testId="sons"
+            db={sounds.gainDb}
+            muted={sounds.muted}
+            onDb={(v) => run([{ op: 'updateTrack', trackId: sounds.id, set: { gainDb: v } }], 'Volume dos sons')}
+            onMute={() => run([{ op: 'updateTrack', trackId: sounds.id, set: { muted: !sounds.muted } }], sounds.muted ? 'Ativar sons' : 'Silenciar sons')}
+          />
+        )}
         <Strip
           name="Geral"
           testId="geral"
           db={audio.masterDb}
           muted={audio.masterDb <= GAIN_MIN_DB}
-          disabled={!hasSound && !hasMusicClips}
+          disabled={!hasSound && !hasMusicClips && !hasSounds}
           onDb={(v) => run([{ op: 'setAudio', set: { masterDb: v } }], 'Volume geral')}
           onMute={() => run([{ op: 'setAudio', set: { masterDb: audio.masterDb <= GAIN_MIN_DB ? 0 : GAIN_MIN_DB } }], 'Volume geral')}
         />
@@ -372,7 +384,7 @@ function PieceVolume({ project, selected }: { project: Project; selected: string
     <div className="clip-volume-block" data-testid="piece-volume-block">
       <h4 title="Só este pedaço. É o mesmo volume da linha amarela e do Volume em Propriedades (tela Editar).">Volume do pedaço</h4>
       <p className="clip-volume-name" title={c.name}>
-        {c.kind === 'video' ? 'Vídeo' : isVoiceAudio(project, c) ? 'Áudio' : 'Música'}: {c.name}
+        {c.kind === 'video' ? 'Vídeo' : isVoiceAudio(project, c) ? 'Áudio' : isSoundClip(project, c) ? 'Som' : 'Música'}: {c.name}
         {pts > 0 ? ` · ${pts} ${pts === 1 ? 'ponto' : 'pontos'} (valor no tempo da agulha)` : ''}
       </p>
       <ClipVolumeSlider clip={c} time={pb.time} testId="piece-volume" />

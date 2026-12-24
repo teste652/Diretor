@@ -4,7 +4,7 @@
 import { glueSummary } from './glue';
 import { toTimeline } from './speed';
 import { tempoOf } from './beats';
-import { type Clip, type Project, findClip, isVoiceAudio, projectDuration } from './model';
+import { type Clip, type Project, findClip, isSoundClip, isVoiceAudio, projectDuration } from './model';
 import { ANIMATION_PRESETS } from './operations';
 import { propDef, propsForKind } from './properties';
 import { LOOKS } from './color/looks';
@@ -53,6 +53,7 @@ export function compactClip(c: Clip, economy: boolean, p?: Project, letters = fa
     if (c.kind === 'video' && c.detachedAudio) out.detachedAudio = true;
     // Áudio na faixa Áudio: o som separado de um vídeo (é voz, não música).
     if (c.kind === 'audio' && p && isVoiceAudio(p, c)) out.track = 'voice';
+    else if (c.kind === 'audio' && p && isSoundClip(p, c)) out.track = 'sounds';
     // Na frente das imagens (sem isto, a faixa Vídeo fica por baixo da Gráficos).
     if (c.kind === 'video' && c.front) out.front = true;
     if (c.kind === 'video' && c.cutout) out.cutout = true;
@@ -212,7 +213,7 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
     duration: r3(projectDuration(p)),
     // Os faders do mixer (a Música começa em −12 dB): sem isso, a IA não sabe por que a música soa baixa.
     ...(p.media.some((m) => m.hasAudio)
-      ? { mixer: { masterDb: p.audio?.masterDb ?? 0, voiceDb: p.tracks.find((t) => t.kind === 'video')?.gainDb ?? 0, musicDb: p.tracks.find((t) => t.kind === 'audio')?.gainDb ?? 0 } }
+      ? { mixer: { masterDb: p.audio?.masterDb ?? 0, voiceDb: p.tracks.find((t) => t.kind === 'video')?.gainDb ?? 0, musicDb: p.tracks.find((t) => t.kind === 'audio')?.gainDb ?? 0, soundsDb: p.tracks.find((t) => t.kind === 'sounds')?.gainDb ?? 0 } }
       : {}),
     playhead: r3(s.playhead),
     selection: selected.map((c) => compactClip(c, economy, p, !!params.include?.includes('letters'))),

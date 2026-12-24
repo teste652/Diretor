@@ -108,7 +108,7 @@ const show = (id: string) => {
   revealClip(id);
 };
 
-/** Põe o som na faixa Música, na agulha (num som pronto, o momento forte dele cai na agulha), e escolhe ele. */
+/** Põe o som na agulha: música na faixa Música, som pronto e efeito na Sons, em 0 dB (num som pronto, o momento forte dele cai na agulha), e escolhe ele. */
 export async function addSound(s: ReadySound | SoundResult): Promise<boolean> {
   const t = playback.get().time;
   const f = await fileOf(s.id);
@@ -117,7 +117,8 @@ export async function addSound(s: ReadySound | SoundResult): Promise<boolean> {
   stopListening();
   const id = newId('mus');
   const name = 'label' in s ? s.label : s.title;
-  const ok = run([...m.ops, { op: 'addClip', clip: { kind: 'audio', id, mediaId: m.media.id, name, ...soundStart(t, 'hit' in s ? s.hit : 0) } }], `Som: ${name}`);
+  const music = !('label' in s) && s.kind === 'music';
+  const ok = run([...m.ops, { op: 'addClip', clip: { kind: 'audio', ...(music ? {} : { track: 'sounds' as const }), id, mediaId: m.media.id, name, ...soundStart(t, 'hit' in s ? s.hit : 0) } }], `Som: ${name}`);
   if (ok) show(id);
   return ok;
 }
