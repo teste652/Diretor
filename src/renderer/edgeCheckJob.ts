@@ -12,12 +12,16 @@ import { drawFlat, isActiveAt, matteAt, matteImage, renderFrame } from '../core/
 import { evalClipProp } from '../core/properties';
 import { applyOps, type Op } from '../core/operations';
 import { toSource } from '../core/speed';
+import { videosAt } from '../core/transitions';
 import { colorize } from './colorPass';
 import { effect } from './effectPass';
 import { ExportVideos } from './exportVideos';
 import { fontsReady } from './fonts';
 import { cutouts } from './cutouts';
-import { FIX_PUSHES, type FixPlan, fixHelps, pickPush, planFix, type Spot, spots } from '../core/edgeFix';
+import { settled } from '../core/attach';
+import { paintArea } from '../core/cutoutPaint';
+import { blobLine, FIX_PUSHES, type FixPlan, fixHelps, pickPush, planFix, planPaintFix, type Spot, spots } from '../core/edgeFix';
+import { solving } from './solving';
 import { imageGetter, imagePool } from './images';
 import { scene3d } from './scene3dPass';
 import { transition } from './transitionPass';
@@ -195,7 +199,7 @@ export function checkRange(p: Project, layer: Clip, from?: number, to?: number):
   return { start: a, end: b, video: v as VideoClip };
 }
 
-export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number; to?: number; tryOffsets?: number[]; fix?: FixPlan; onDone?: (job: EdgeCheckJob) => void } = {}): EdgeCheckJob | { error: string } {
+export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number; to?: number; tryOffsets?: number[]; fix?: FixPlan; prepare?: () => Promise<FixPlan>; onDone?: (job: EdgeCheckJob) => void } = {}): EdgeCheckJob | { error: string } {
   const layer = findClip(p, layerId);
   if (!layer) return { error: `Camada ${layerId} não encontrada.` };
   const r = checkRange(p, layer, opt.from, opt.to);
@@ -222,8 +226,17 @@ export function startEdgeCheck(p: Project, layerId: string, opt: { from?: number
   };
   const tries = opt.tryOffsets?.length ? [...new Set(opt.tryOffsets.map((v) => Math.round(Math.min(120, Math.max(-120, v)) * 100) / 100))].slice(0, 16) : undefined;
   if (tries) job.offsetNow = Math.round(evalClipProp(r.video, 'personEdgeOffset', r.start) * 100) / 100;
-  const variants: Variant[] = opt.fix ? opt.fix.tries.map((x) => ({ key: x.push, p: applyOps(p, x.ops).project })) : (tries ?? []).map((offset) => ({ key: offset, p: withEdgeOffset(p, offset) }));
-  job.finished = run(job, p, times, variants).then(
+  const fixVariants = (plan: FixPlan): Variant[] => plan.tries.map((x) => ({ key: x.push, p: applyOps(p, x.ops).project }));
+  const variants: Variant[] = opt.fix ? (opt.prepare ? [] : fixVariants(opt.fix)) : (tries ?? []).map((offset) => ({ key: offset, p: withEdgeOffset(p, offset) }));
+  // O caminho do traço (recorte automático) fica pronto antes de testar os tamanhos.
+  const ready = async () => {
+    if (!opt.prepare) return variants;
+    const plan = await opt.prepare();
+    job.abort.signal.throwIfAborted();
+    job.fix = { plan };
+    return fixVariants(plan);
+  };
+  job.finished = ready().then((list) => run(job, p, times, list)).then(
     () => {
       job.state = 'done';
       emit();
@@ -257,9 +270,32 @@ interface Variant {
 export function startEdgeFix(p: Project, done: EdgeCheckJob, opt: { skip?: (s: Spot) => boolean; onDone?: (job: EdgeCheckJob) => void } = {}): EdgeCheckJob | { error: string } {
   const spot = spots(done.frames).find((s) => !opt.skip?.(s));
   if (!spot) return { error: 'Não sobrou mancha para corrigir.' };
+  const v = findClip(p, done.videoId);
+  if (v?.kind === 'video' && v.cutout) return startPaintFix(p, done, v, spot, opt.onDone);
   const plan = planFix(p, done.videoId, spot, newId('borda'));
   if ('error' in plan) return plan;
   return startEdgeCheck(p, done.layerId, { from: plan.from, to: plan.to, fix: plan, onDone: opt.onDone });
+}
+
+/** A pior mancha do recorte automático: um traço do pincel em cima dela, seguindo o movimento, em vários tamanhos. */
+function startPaintFix(p: Project, done: EdgeCheckJob, v: VideoClip, spot: Spot, onDone?: (job: EdgeCheckJob) => void): EdgeCheckJob | { error: string } {
+  const f = done.frames.find((x) => x.t === spot.t);
+  const { crop } = done;
+  if (!f?.pix || !crop) return { error: 'Confira a borda de novo antes de corrigir.' };
+  const b = spot.box;
+  const pix = f.pix[spot.kind].map((i): [number, number] => [(i % crop.w) + crop.x, Math.floor(i / crop.w) + crop.y]).filter(([x, y]) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h);
+  const plan = planPaintFix(p, v.id, spot, pix);
+  if ('error' in plan) return plan;
+  const prepare = async (): Promise<FixPlan> => {
+    if (spot.frames < 2) return plan;
+    const area = paintArea(settled(p, v, spot.t).p, v, blobLine(pix).pts, 20, spot.t);
+    const job = area && solving.start(p, v.id, spot.t, area, 'surface', { start: plan.from, end: plan.to });
+    if (!job || 'error' in job) return plan;
+    const r = await job.finished;
+    const moving = r.state === 'done' ? planPaintFix(p, v.id, spot, pix, r.id) : plan;
+    return 'error' in moving ? plan : moving;
+  };
+  return startEdgeCheck(p, done.layerId, { from: plan.from, to: plan.to, fix: plan, prepare, onDone });
 }
 
 async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: Variant[]): Promise<void> {
@@ -357,7 +393,8 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
         videos.release(protect);
         if (pool.failed.size) throw new Error(`Um vídeo parou de abrir: ${[...pool.failed.keys()].join(', ')}`);
       }
-      const plain = { ...v, mask: undefined } as VisualClip;
+      // Uma cópia escondida (só fonte do recorte) também mostra o vídeo de verdade aqui.
+      const plain = { ...v, mask: undefined, blend: undefined, props: { ...v.props, opacity: { value: 1, keyframes: [] } } } as VisualClip;
       const video = grab(() => drawFlat(ctx, p, plain, t, opts, 1));
       const person = grab(() => {
         const mi = matteImage(p, layer, t, opts, 1);
@@ -426,8 +463,13 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
       job.sheetTimes = worst.map((x) => x.f.t);
       job.png = await sheet(p, worst.map((x) => x.f), crop, async (t) => {
         await cutouts.open(p, t);
+        // Todos os vídeos que aparecem no quadro (dois clipes do mesmo arquivo não podem trocar de cena).
         const v = matteAt(p, layer, t)?.source;
-        if (v?.kind === 'video') await videos.prepare(v as VideoClip, p, toSource(v as VideoClip, t), new Set([v.id]));
+        const shown = videosAt(p, t, isActiveAt).map((x) => ({ clip: x.clip, src: x.src }));
+        if (v?.kind === 'video' && !shown.some((x) => x.clip.id === v.id)) shown.push({ clip: v as VideoClip, src: toSource(v as VideoClip, t) });
+        const protect = new Set(shown.map((x) => x.clip.id));
+        for (const { clip, src } of shown) await videos.prepare(clip, p, src, protect);
+        videos.release(protect);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         renderFrame(ctx, p, t, { ...opts, offset: { x: -crop.x, y: -crop.y } });
         return cv;

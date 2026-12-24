@@ -491,9 +491,9 @@ function fixWorst(layerId: string, done: EdgeCheckJob): void {
       const what = fix.plan.spot.kind === 'vao' ? 'vão' : 'letra sobre a pessoa';
       if (!fix.best) {
         gaveUp.set(layerId, [...skipped, fix.plan.spot]);
-        tuned.set(layerId, `O pincel não melhora a mancha de ${when} (${what}). Nada mudou: ali é melhor corrigir a forma.`);
+        tuned.set(layerId, `O pincel não melhora a mancha de ${when} (${what}). Nada mudou: ali é melhor ${fix.plan.paint ? 'pintar à mão com o Pincel do recorte' : 'corrigir a forma'}.`);
       } else if (!run(fix.best.ops, 'Corrigir a pior mancha')) return;
-      else tuned.set(layerId, `Traço posto em ${when} (${what}), força ${pxText(fix.best.push)}: a mancha foi de ${fix.before} para ${fix.best.px} px.`);
+      else tuned.set(layerId, `Traço posto em ${when} (${what}), ${fix.plan.paint ? 'tamanho' : 'força'} ${pxText(fix.plan.paint ? Math.abs(fix.best.push) : fix.best.push)}: a mancha foi de ${fix.before} para ${fix.best.px} px.`);
       const again = startEdgeCheck(session.view, layerId);
       if (!('abort' in again)) showToast(again.error, true);
     },
@@ -502,7 +502,7 @@ function fixWorst(layerId: string, done: EdgeCheckJob): void {
 }
 
 /** Conferir quadro a quadro a camada de trás `layer` (título, imagem ou forma com "Atrás da pessoa"). */
-export function EdgeCheckBox({ layer, time, brush = true }: { layer: Clip; time: number; brush?: boolean }) {
+export function EdgeCheckBox({ layer, time }: { layer: Clip; time: number }) {
   useEdgeChecks();
   const job = edgeChecks.forLayer(layer.id);
   const start = () => {
@@ -563,7 +563,7 @@ export function EdgeCheckBox({ layer, time, brush = true }: { layer: Clip; time:
           </div>
           <div className="row" style={{ alignItems: 'center', gap: 8 }}>
             <span className="hint" style={{ margin: 0 }}>
-              {job.fix ? 'Testando as forças do pincel…' : job.offsetNow !== undefined ? 'Testando contornos…' : 'Conferindo…'} {job.done} de {job.total} quadros
+              {job.fix ? (job.fix.plan.paint ? 'Testando tamanhos do pincel…' : 'Testando as forças do pincel…') : job.offsetNow !== undefined ? 'Testando contornos…' : 'Conferindo…'} {job.done} de {job.total} quadros
             </span>
             <button className="btn small" onClick={() => edgeChecks.cancel(job.id)} data-testid="edge-check-cancel">
               Cancelar
@@ -579,12 +579,14 @@ export function EdgeCheckBox({ layer, time, brush = true }: { layer: Clip; time:
             </p>
           )}
           <p className="hint" data-testid="edge-check-result">
-            {bad.length + warn.length === 0
+            {job.frames.every((f) => f.noEdge)
+              ? 'Não deu para conferir: a letra não encosta na pessoa em nenhum quadro.'
+              : bad.length + warn.length === 0
               ? `Nenhum vão nem letra sobre a pessoa em ${job.frames.length} quadros.`
               : `${bad.length} quadro${bad.length === 1 ? '' : 's'} com problema e ${warn.length} para olhar, de ${job.frames.length}. Na prévia: ciano = vão (fundo aparecendo), vermelho = letra sobre a pessoa.`}
           </p>
           <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
-            {problems.length > 0 && brush && job.frames.some((f) => f.blobs.length) && (
+            {problems.length > 0 && job.frames.some((f) => f.blobs.length) && (
               <button
                 className="btn small primary"
                 onClick={() => fixWorst(layer.id, job)}

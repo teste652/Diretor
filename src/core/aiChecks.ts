@@ -69,6 +69,7 @@ export function gradeCheck(tool: CheckTool, result: Record<string, unknown>): { 
     if (result.spot) return null;
     const frames = Number(result.frames) || 0;
     const bad = Number(result.bad) || 0;
+    if (result.checked === false) return { key: `atras:${String(result.layerId)}`, ok: true, found: 'não deu para conferir: a letra não encosta na pessoa' };
     return { key: `atras:${String(result.layerId)}`, ok: bad <= Math.floor(frames * BEHIND_ENOUGH), found: `${bad} de ${frames} quadros com problema` };
   }
   const issues = Array.isArray(result.issues) ? (result.issues as { kind?: string }[]) : [];

@@ -50,7 +50,7 @@ describe('pincel do recorte automático', () => {
       const k = 1 + 0.1 * (v - 2);
       return [k, 0, 0, 0.1 * (v - 2), 0, k, 0, 0, 0, 0, 0, 1];
     });
-    solveStore.set('sg', { id: 'sg', mediaId: 'm', kind: 'surface', t, m, focal: 1, t0: 2, miss: 0, orbit: 0 });
+    solveStore.set('sg', { id: 'sg', mediaId: 'm', kind: 'surface', t, m, focal: 1, t0: 2, miss: 0, orbit: 0, points: [] });
     const p = run(base(), [put({ solveId: 'sg' })]);
     const [s] = strokes(p);
     expect([s.from, s.to]).toEqual([2, 4]);

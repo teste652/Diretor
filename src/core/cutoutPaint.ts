@@ -5,6 +5,7 @@
 // Tudo é guardado em larguras do vídeo, a partir do meio dele, e em tempo do arquivo: zoom, posição, velocidade e corte
 // do clipe podem mudar depois sem tirar o traço do lugar.
 
+import { settled } from './attach';
 import { type SceneSolve, frameIndex, solveStore, toVideo, videoPlace } from './glue';
 import { type Project, type VideoClip, findClip, in3D } from './model';
 import { sourceEnd, toSource } from './speed';
@@ -122,7 +123,8 @@ export function planPaint(p: Project, o: PaintOp, id: string): { strokes: PaintS
   const end = c.start + c.duration;
   const t = o.time ?? c.start;
   if (o.points && (t < c.start - 1e-6 || t > end + 1e-6)) return { error: 'time fica fora do clipe.' };
-  const q = videoPlace(p, c, Math.min(end, Math.max(c.start, t)));
+  const at = Math.min(end, Math.max(c.start, t));
+  const q = videoPlace(p, settled(p, c, at).c, at);
   if (!q) return { error: 'O arquivo deste vídeo não está no projeto.' };
   const next: PaintStroke = old ? { ...old } : { id, mode: o.mode!, pts: [], size: 0, soft: 30, src: 0 };
   if (o.mode) next.mode = o.mode;
