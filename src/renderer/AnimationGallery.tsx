@@ -2,6 +2,7 @@
 // animação de verdade, calculada pelas mesmas operações que vão para o projeto). Usada no painel da tela
 // Editar e no "Mais" da tela Motion 3D. Um clique aplica (vira pontos editáveis, num passo de desfazer).
 
+import { createTileWatch } from './quietLoop';
 import { useEffect, useRef, useState } from 'react';
 import { type Clip, createProject } from '../core/model';
 import { type AnimationPreset, type AnimationPresetDef, type Op, animateRange, applyOps, maskPresetsFor, presetsFor } from '../core/operations';
@@ -141,12 +142,18 @@ function usePreviewLoop(canvases: React.MutableRefObject<Map<AnimationPreset, HT
   const key = list.map((p) => p.name).join(',');
   useEffect(() => {
     let raf = 0;
-    const tick = () => {
+    let last = 0;
+    const watch = createTileWatch();
+    const tick = (stamp: number) => {
+      raf = requestAnimationFrame(tick);
+      // 30 quadros por segundo bastam para o quadrinho, e só os que estão à vista, com ninguém mexendo (quietLoop.ts).
+      if (stamp - last < 33) return;
+      last = stamp;
       const now = (performance.now() - T0) / 1000;
       for (const pr of current.current) {
         const cv = canvases.current.get(pr.name);
         const c = demoClip(pr);
-        if (!cv || !c) continue;
+        if (!cv || !c || !watch.ready(cv)) continue;
         const ctx = cv.getContext('2d');
         if (!ctx) continue;
         const [a, b] = loopOf(pr, c);
@@ -159,10 +166,12 @@ function usePreviewLoop(canvases: React.MutableRefObject<Map<AnimationPreset, HT
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         drawPreview(ctx, w, h, pr, c, t);
       }
-      raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      watch.dispose();
+    };
   }, [canvases, key]);
 }
 

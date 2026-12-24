@@ -1,7 +1,8 @@
 import { colorSummary } from '../core/color/grade';
 import { groupMembers, groupOf, isGroup } from '../core/attach';
 import { ungroupSelection } from './editActions';
-import { type CSSProperties, useDeferredValue, useEffect, useState } from 'react';
+import { type CSSProperties, useDeferredValue, useEffect, useRef, useState } from 'react';
+import { useSectionFold } from './sectionFold';
 import {
   BLEND_MODES,
   type BlendMode,
@@ -71,11 +72,13 @@ const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Mús
 
 
 export function Inspector() {
+  const root = useRef<HTMLDivElement>(null);
+  useSectionFold(root);
   return (
-    <>
+    <div className="inspector" ref={root}>
       <MultiPanel />
       <InspectorBody />
-    </>
+    </div>
   );
 }
 

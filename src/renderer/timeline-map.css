@@ -1,0 +1,42 @@
+/* A régua dos tempos (e o canto dela, com o botão Etiqueta, e a cabeça da agulha) fica à vista quando a linha do tempo
+   rola para baixo. Quem rola é a área das faixas inteira (.tl-body), e a régua mora dentro da área que rola para os
+   lados: o "sticky" do CSS não alcança. A animação abaixo é ligada à rolagem (o navegador move a régua no mesmo
+   instante da rolagem, sem conta nossa a cada quadro); --tl-max-y é o quanto dá para rolar (Timeline.tsx). */
+/* scroll-padding: quem rola até um clipe (clique na aba Camadas, na prévia) para abaixo da régua, não atrás dela. */
+.timeline .tl-body { scroll-timeline: --tl-y block; scroll-padding-top: 30px; }
+@keyframes tl-stay-on-top {
+  from { transform: translateY(0); }
+  to { transform: translateY(var(--tl-max-y, 0px)); }
+}
+.timeline .ruler,
+.timeline .tl-corner,
+.timeline .playhead::before {
+  animation: tl-stay-on-top linear both;
+  animation-timeline: --tl-y;
+}
+.timeline .ruler { z-index: 4; }
+.timeline .tl-corner { z-index: 4; background: #1b1e27; }
+
+/* Faixas baixas: títulos, legendas, imagens, formas e efeitos com quase metade da altura (a Vídeo e as de som não). */
+.timeline .lane.low { --clip-top: 3px; --clip-height: 18px; --clip-center: 12px; }
+.timeline .lane.low .kf { width: 8px; height: 8px; }
+.timeline .lane.low .clip[data-clip] { border-radius: 5px; padding-inline: 6px; font-size: 10.5px; box-shadow: none; }
+.timeline .lane.low .clip[data-clip] svg { width: 11px; height: 11px; }
+.timeline .tl-head.low { min-height: 0; }
+.timeline .tl-head.low .mini { width: 22px; height: 22px; }
+
+/* O mapa: o projeto inteiro numa tira, embaixo das faixas. */
+.timeline .tl-map { display: grid; grid-template-columns: 150px 1fr; height: 26px; margin-top: 4px; flex: none; }
+.timeline .tl-map-side { display: flex; align-items: center; padding-left: 8px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #8e97ab; }
+.timeline .tl-map-area { position: relative; border: 1px solid #303443; border-radius: 6px; background: #12141a; overflow: hidden; cursor: pointer; touch-action: none; }
+.timeline .tl-map-area canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.timeline .tl-map-view { position: absolute; min-width: 6px; min-height: 5px; border: 1px solid #b4c9ff; border-radius: 3px; background: #b4c9ff26; pointer-events: none; box-sizing: border-box; }
+.timeline .tl-map-needle { position: absolute; top: 0; bottom: 0; width: 1px; background: #fff; pointer-events: none; }
+
+/* Faixa com várias linhas: o nome e os botões dela ficam na primeira linha e descem junto com a rolagem, para a
+   pessoa saber em que faixa está mesmo no meio de uma faixa alta. */
+.timeline .tl-head.multi { align-items: flex-start; }
+.timeline .tl-head.multi > * { position: sticky; top: 38px; margin-top: 10px; }
+.timeline .tl-head.multi.low > * { top: 31px; margin-top: 2px; }
+.timeline .tl-head.multi .name { line-height: 26px; }
+.timeline .tl-head.multi.low .name { line-height: 22px; }

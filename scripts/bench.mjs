@@ -82,7 +82,7 @@ await page.waitForFunction(() => window.__diretor.session.project.clips.some((c)
 await ev((files) => window.__diretor.importPaths(files, { timeline: 'never' }), [pip, logo, musica]);
 await page.waitForFunction(() => window.__diretor.session.project.media.length === 4);
 
-const built = await ev((D) => {
+const built = await ev(([D, G]) => {
   const s = window.__diretor.session;
   const p = () => s.project;
   const med = (n) => p().media.find((m) => m.name.startsWith(n) || m.path.includes(n))?.id;
@@ -180,8 +180,51 @@ const built = await ev((D) => {
   for (let t = 0; t < D; t += 1.25) caps.push({ op: 'addClip', clip: { kind: 'caption', text: 'legenda de teste falando sem parar', start: t, duration: 1.25, preset: 'karaoke' } });
   run(caps, 'legendas');
   run([{ op: 'addClip', clip: { kind: 'audio', mediaId: med('musica'), start: 0, duration: D } }], 'música');
+  // BENCH_GRANDE=110: mais 110 s de vídeo cortado, legendas, títulos animados e imagens 3D, para medir a linha do tempo
+  // num projeto comprido (o do Bruno tem dezenas de camadas com keyframes).
+  for (let t0 = D; t0 < D + G; t0 += 10) {
+    const id = `v-${t0}`;
+    run([{ op: 'addClip', clip: { kind: 'video', id, mediaId: med('fundo'), start: t0, duration: 10 } }], 'vídeo a mais');
+    for (const at of [7.5, 5, 2.5]) run([{ op: 'splitClip', clipId: id, at: t0 + at }], 'corte a mais');
+    const more = [];
+    for (let t = t0; t < t0 + 10; t += 1.25) more.push({ op: 'addClip', clip: { kind: 'caption', text: 'legenda de teste falando sem parar', start: t, duration: 1.25, preset: 'karaoke' } });
+    for (let t = t0, i = 0; t < t0 + 10; t += 2, i++) {
+      const tid = `t-${t}`;
+      more.push(title(tid, `TÍTULO ${t}`, t, 3, 0, { color: '#ffffff', stroke: '#000000', strokeWidth: 8 }));
+      for (const [prop, v0, v1] of [['x', -300, 300], ['y', -600 + i * 200, -500 + i * 200], ['scale', 0.6, 1.1], ['rotZ', -8, 8]]) {
+        more.push({ op: 'setKeyframe', clipId: tid, prop, t: 0, v: v0, ease: 'easeOut' });
+        more.push({ op: 'setKeyframe', clipId: tid, prop, t: 1.5, v: v1, ease: 'easeInOut' });
+        more.push({ op: 'setKeyframe', clipId: tid, prop, t: 3, v: v0, ease: 'easeOut' });
+      }
+    }
+    for (const at of [0, 5]) {
+      const iid = `i-${t0 + at}`;
+      more.push({ op: 'addClip', clip: { kind: 'image', id: iid, mediaId: med('logo'), start: t0 + at, duration: 4.5, threeD: true } });
+      more.push({ op: 'setProperty', clipId: iid, prop: 'scale', value: 0.25 });
+      more.push({ op: 'setKeyframe', clipId: iid, prop: 'rotY', t: 0, v: -60, ease: 'easeOut' });
+      more.push({ op: 'setKeyframe', clipId: iid, prop: 'rotY', t: 4, v: 60, ease: 'easeOut' });
+    }
+    more.push({ op: 'addEffect', effect: t0 % 20 ? 'glitch-digital' : 'vhs-caseira', at: t0 + 3, duration: 3 });
+    run(more, 'camadas a mais');
+  }
   return { fails, clips: p().clips.length, kinds: p().clips.reduce((a, c) => ((a[c.kind] = (a[c.kind] ?? 0) + 1), a), {}) };
-}, SECONDS);
+}, [SECONDS, Number(process.env.BENCH_GRANDE ?? 0)]);
+// BENCH_PROJETO=<arquivo .diretor.json>: mede um projeto de verdade no lugar do de teste (sem os sons: a mídia deles
+// não vem junto, e o que se mede aqui é o desenho).
+if (process.env.BENCH_PROJETO) {
+  const real = JSON.parse(readFileSync(process.env.BENCH_PROJETO, 'utf8'));
+  real.clips = real.clips.filter((c) => c.kind !== 'audio');
+  real.media = [];
+  real.audio = undefined;
+  Object.assign(
+    built,
+    await ev((proj) => {
+      const s = window.__diretor.session;
+      s.load(proj, null);
+      return { fails: [], clips: s.project.clips.length, kinds: s.project.clips.reduce((a, c) => ((a[c.kind] = (a[c.kind] ?? 0) + 1), a), {}), real: proj.name };
+    }, real),
+  );
+}
 console.log('projeto:', JSON.stringify(built));
 
 // BENCH_QUADRO=placa|processador: onde a exportação monta o quadro (sem isto, o app escolhe pela placa que achou).
@@ -239,10 +282,11 @@ await page.screenshot({ path: join(out, `projeto${name ? '-' + name : ''}.png`),
 
 // BENCH_PERFIL=1: grava o perfil de CPU da janela durante as medidas (abre no DevTools, aba Performance).
 const cdp = process.env.BENCH_PERFIL ? await page.context().newCDPSession(page) : null;
+// Na medida da linha do tempo, um perfil para cada gesto (perfil-linha-<gesto>.cpuprofile).
 if (cdp) {
   await cdp.send('Profiler.enable');
   await cdp.send('Profiler.setSamplingInterval', { interval: 500 });
-  await cdp.send('Profiler.start');
+  if (only !== 'linha') await cdp.send('Profiler.start');
 }
 
 if (!only || only === 'edicao') {
@@ -268,6 +312,162 @@ if (!only || only === 'edicao') {
   const mid = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
   result.parado = { cliqueMs: seek, cliqueMediana: mid(seek), edicaoMs: edit, edicaoMediana: mid(edit) };
   console.log('parado:', JSON.stringify(result.parado));
+}
+
+// Quanto custa cada desenho da prévia parada, o rápido e o inteiro, num trecho pesado (BENCH_SO=desenhos: só isto).
+const drawCosts = async () => {
+  await ev(() => window.__diretor.playback.seek(3));
+  await settle();
+  await ev(() => (window.__diretor.previewState.log.length = 0));
+  for (let i = 0; i < 4; i++) {
+    await ev((i) => void window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 't-neon', prop: 'x', value: i * 9 }]), i);
+    await settle();
+  }
+  // Mexendo sem parar (um número arrastado): só desenhos rápidos, um atrás do outro.
+  for (let i = 0; i < 6; i++) {
+    await ev(async (i) => {
+      window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 't-neon', prop: 'x', value: 40 + i * 9 }]);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }, i);
+  }
+  await settle();
+  result.desenhos = await ev(() => window.__diretor.previewState.log);
+  console.log('desenhos (trecho pesado):', JSON.stringify(result.desenhos));
+};
+if (only === 'desenhos') await drawCosts();
+
+// BENCH_SO=fotos: fotos da linha do tempo (rolada para baixo, faixas baixas, alta, mapa), em .bench-output/foto-*.png.
+if (only === 'fotos') {
+  const foto = async (n) => {
+    await ev(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await page.screenshot({ path: join(out, `foto-${n}.png`), timeout: 30_000 }).catch((e) => console.log('sem foto', n, String(e).split('\n')[0]));
+  };
+  await ev(() => window.__diretor.renderCache.setAuto(false));
+  await ev(() => window.__diretor.playback.seek(12));
+  await settle();
+  await foto('1-normal');
+  await ev(() => (document.querySelector('.tl-body').scrollTop = 260));
+  await foto('2-rolada');
+  await page.click('[data-testid=timeline-dense]');
+  await ev(() => (document.querySelector('.tl-body').scrollTop = 0));
+  await foto('3-baixas');
+  await page.click('[data-testid=timeline-tall]');
+  await foto('4-alta');
+  const map = await page.locator('[data-testid=timeline-map] .tl-map-area').boundingBox();
+  if (map) await page.mouse.click(map.x + map.width * 0.6, map.y + map.height * 0.8);
+  await foto('5-mapa');
+  await page.click('[data-testid=timeline-fit]');
+  await foto('6-tudo');
+  console.log('mapa:', JSON.stringify(map), JSON.stringify(await ev(() => ({ top: document.querySelector('.tl-body').scrollTop, left: document.querySelector('.tl-scroll').scrollLeft, maxY: document.querySelector('.tl-body').style.getPropertyValue('--tl-max-y'), ruler: document.querySelector('.tl-scroll .ruler').getBoundingClientRect().top, body: document.querySelector('.tl-body').getBoundingClientRect().top }))));
+}
+
+if (only === 'linha') {
+  // A linha do tempo com o mouse de verdade: cada passo espera a tela pintar, então "msPorPasso" é o tempo que a
+  // pessoa espera a cada movimento (16,7 = liso em 60 Hz). As outras colunas dizem onde o tempo foi.
+  const m = await page.context().newCDPSession(page);
+  await m.send('Performance.enable');
+  const metrics = async () => Object.fromEntries((await m.send('Performance.getMetrics')).metrics.map((x) => [x.name, x.value]));
+  const frame = () => ev(() => new Promise((r) => requestAnimationFrame(() => r())));
+  const box = async (sel) => {
+    const b = await page.locator(sel).first().boundingBox();
+    if (!b) throw new Error(`não achei ${sel}`);
+    return b;
+  };
+  result.linha = {};
+  const measure = async (label, steps, step, before, after) => {
+    await settle();
+    await before?.();
+    const draws0 = await ev(() => window.__diretor.previewState.draws);
+    const m0 = await metrics();
+    if (cdp) await cdp.send('Profiler.start');
+    // BENCH_TRACO=1: o rastro do navegador (pintura, layout, estilo) de cada gesto, em traco-linha-<gesto>.json.
+    const traced = process.env.BENCH_TRACO ? [] : null;
+    if (traced) {
+      m.on('Tracing.dataCollected', (d) => traced.push(...d.value));
+      await m.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'cc', 'blink'] } });
+    }
+    const times = [];
+    for (let i = 0; i < steps; i++) {
+      const s = Date.now();
+      await step(i);
+      await frame();
+      times.push(Date.now() - s);
+    }
+    const m1 = await metrics();
+    if (traced) {
+      const done = new Promise((r) => m.once('Tracing.tracingComplete', r));
+      await m.send('Tracing.end');
+      await done;
+      m.removeAllListeners('Tracing.dataCollected');
+      writeFileSync(join(out, `traco-linha-${label}.json`), JSON.stringify(traced));
+    }
+    if (cdp) writeFileSync(join(out, `perfil-linha-${label}.cpuprofile`), JSON.stringify((await cdp.send('Profiler.stop')).profile));
+    await after?.();
+    const sorted = [...times].sort((a, b) => a - b);
+    const per = (k) => Math.round(((m1[k] - m0[k]) * 1000 * 10) / steps) / 10;
+    const r = {
+      msPorPasso: Math.round((times.reduce((a, b) => a + b, 0) / steps) * 10) / 10,
+      pior: sorted[sorted.length - 1],
+      script: per('ScriptDuration'),
+      estilo: per('RecalcStyleDuration'),
+      layout: per('LayoutDuration'),
+      tarefa: per('TaskDuration'),
+      desenhosDaPrevia: (await ev(() => window.__diretor.previewState.draws)) - draws0,
+      escalaDaPrevia: await ev(() => window.__diretor.previewState.scale ?? 1),
+    };
+    result.linha[label] = r;
+    console.log(`linha ${label}:`, JSON.stringify(r));
+  };
+  const N = 30;
+  const scroll = await box('.tl-scroll');
+  const ruler = await box('.tl-scroll .ruler');
+  const y0 = ruler.y + ruler.height / 2;
+  const xa = scroll.x + 60;
+  const xb = scroll.x + scroll.width - 80;
+  const lerp = (i) => xa + ((xb - xa) * (i + 1)) / N;
+  await page.screenshot({ path: join(out, `linha${name ? '-' + name : ''}.png`), timeout: 20_000 }).catch(() => {});
+  // 1) Passar o mouse por cima das faixas (a linha que segue o mouse).
+  const lane = await box('.tl-scroll .lane');
+  await measure('passarOMouse', N, (i) => page.mouse.move(lerp(i), lane.y + 10));
+  // 2) Arrastar a agulha pela régua.
+  await measure('arrastarAgulha', N, (i) => page.mouse.move(lerp(i), y0), async () => { await page.mouse.move(xa, y0); await page.mouse.down(); }, () => page.mouse.up());
+  // 3) Mover um título para o lado e soltar; 4) esticar a ponta dele.
+  const pick = await ev(() => {
+    const el = [...document.querySelectorAll('.tl-scroll .clip[data-clip]')].find((e) => /^t-/.test(e.dataset.clip) && e.getBoundingClientRect().width > 60);
+    return el?.dataset.clip ?? null;
+  });
+  if (pick) {
+    // As faixas de baixo ficam fora da área: rola até o título aparecer.
+    await ev((id) => document.querySelector(`.tl-scroll .clip[data-clip="${id}"]`).scrollIntoView({ block: 'center' }), pick);
+    await frame();
+    const c = await box(`.tl-scroll .clip[data-clip="${pick}"]`);
+    const cy = c.y + c.height / 2;
+    await measure('moverClipe', N, (i) => page.mouse.move(c.x + c.width / 2 + (i + 1) * 6, cy), async () => { await page.mouse.move(c.x + c.width / 2, cy); await page.mouse.down(); }, () => page.mouse.up());
+    const where = (id) => ev((id) => { const c = window.__diretor.session.project.clips.find((x) => x.id === id); return [c.start, c.duration]; }, id);
+    console.log('  movido:', pick, JSON.stringify(await where(pick)));
+    await ev(() => window.__diretor.session.undo());
+    console.log('  desfeito:', JSON.stringify(await where(pick)));
+    const c2 = await box(`.tl-scroll .clip[data-clip="${pick}"]`);
+    await measure('esticarPonta', N, (i) => page.mouse.move(c2.x + c2.width - 2 + (i + 1) * 3, cy), async () => { await page.mouse.move(c2.x + c2.width - 2, cy); await page.mouse.down(); }, () => page.mouse.up());
+    console.log('  esticado:', JSON.stringify(await where(pick)));
+    await ev(() => window.__diretor.session.undo());
+    // 5) Clicar em clipes diferentes (trocar a seleção e o painel de propriedades).
+    const ids = await ev(() => [...document.querySelectorAll('.tl-scroll .clip[data-clip]')].filter((e) => e.getBoundingClientRect().width > 30).slice(0, 40).map((e) => e.dataset.clip));
+    await measure('selecionar', Math.min(12, ids.length), async (i) => {
+      const b = await page.locator(`.tl-scroll .clip[data-clip="${ids[(i * 3) % ids.length]}"]`).first().boundingBox();
+      if (b) await page.mouse.click(b.x + Math.min(20, b.width / 2), b.y + b.height / 2);
+    });
+  }
+  // 6) Rolar para o lado e 7) zoom com Ctrl + roda.
+  await page.mouse.move(scroll.x + scroll.width / 2, lane.y + 10);
+  await measure('zoom', 12, (i) => { return (async () => { await page.keyboard.down('Control'); await page.mouse.wheel(0, i < 6 ? -120 : 120); await page.keyboard.up('Control'); })(); });
+  await measure('rolarParaOLado', N, (i) => page.mouse.wheel(i < N / 2 ? 240 : -240, 0));
+  await drawCosts();
+  // 8) Uma edição pelo painel (mudar um número) com a agulha num trecho leve e num pesado.
+  for (const [label, t] of [['editarTrechoPesado', 3], ['editarTrechoLeve', SECONDS + 4]]) {
+    await ev((t) => window.__diretor.playback.seek(t), t);
+    await measure(label, 10, (i) => ev((i) => void window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 't-onda', prop: 'x', value: i * 7 }]), i));
+  }
 }
 
 if (!only || only === 'previa') {
@@ -400,7 +600,7 @@ if (!only || only === 'export') {
   }
 }
 
-if (cdp) writeFileSync(join(out, `perfil${name ? '-' + name : ''}.cpuprofile`), JSON.stringify((await cdp.send('Profiler.stop')).profile));
+if (cdp && only !== 'linha') writeFileSync(join(out, `perfil${name ? '-' + name : ''}.cpuprofile`), JSON.stringify((await cdp.send('Profiler.stop')).profile));
 if (errors.length) result.erros = errors.slice(0, 10);
 writeFileSync(join(out, `resultado${name ? '-' + name : ''}.json`), JSON.stringify(result, null, 2));
 await app.close();

@@ -8,11 +8,12 @@ export const SOUND_RATE = 48000;
 /** Muda quando um som muda: o arquivo é feito de novo com outro nome. */
 export const SOUNDS_VERSION = 1;
 
-export type SoundGroup = 'transicao' | 'impacto' | 'toque' | 'fundo';
+export type SoundGroup = 'transicao' | 'impacto' | 'toque' | 'graca' | 'fundo';
 export const SOUND_GROUPS: { id: SoundGroup; label: string }[] = [
   { id: 'transicao', label: 'Transições' },
   { id: 'impacto', label: 'Impactos' },
   { id: 'toque', label: 'Toques' },
+  { id: 'graca', label: 'Engraçados' },
   { id: 'fundo', label: 'Fundo' },
 ];
 
@@ -555,12 +556,261 @@ export const READY_SOUNDS: ReadySound[] = [
       crackle(s, 420, 0.7, 1800, 7500);
     },
   },
+  // Mais transições
+  {
+    id: 'rebobinar',
+    label: 'Rebobinar',
+    group: 'transicao',
+    icon: '⏪',
+    hint: 'Fita voltando: antes de mostrar de novo ou de voltar no tempo.',
+    secs: 1.2,
+    make: (s) => {
+      // Fita correndo ao contrário: um tom agudo que sobe tremendo, com chiado por cima, e o clique da parada.
+      let ph = 0;
+      const f = new Filter();
+      const n = new Filter();
+      s.add((t, u) => {
+        const hz = glide(500, 2600, u) * (1 + 0.22 * Math.sin(TAU * (14 + 22 * u) * t));
+        ph += hz / SOUND_RATE;
+        const e = Math.min(1, t / 0.03, (1 - u) / 0.05);
+        const tone = f.run((ph % 1) * 2 - 1, hz * 1.5, 2.5).band * 0.5;
+        const hiss = n.run(s.noise(), glide(2500, 7000, u), 1.2).band * 0.35 * (0.6 + 0.4 * Math.sin(TAU * 31 * t));
+        return (tone + hiss) * e;
+      });
+      tick(s, 1.13, 1500, 0.02, 1.2);
+    },
+  },
+  {
+    id: 'risco',
+    label: 'Risco de disco',
+    group: 'transicao',
+    icon: '💿',
+    hint: 'DJ arranhando o disco: corte brusco, cena que para de repente.',
+    secs: 0.5,
+    make: (s) => {
+      const f = new Filter();
+      let ph = 0;
+      s.add((_, u) => {
+        // O disco vai e volta: a velocidade dele é o tom e o volume.
+        const v = u < 0.45 ? Math.sin((Math.PI * u) / 0.45) : u >= 0.5 && u < 0.95 ? 0.9 * Math.sin((Math.PI * (u - 0.5)) / 0.45) : 0;
+        const hz = 300 + 2600 * v;
+        ph += hz / SOUND_RATE;
+        return f.run(((ph % 1) * 2 - 1) * 0.5 + s.noise() * 0.6, hz * 1.2, 1.6).band * v * 0.9;
+      });
+    },
+  },
+  // Mais impactos
+  {
+    id: 'explosao',
+    label: 'Explosão',
+    group: 'impacto',
+    icon: '🧨',
+    hint: 'Estouro grande: ação, revelação exagerada, piada.',
+    secs: 3,
+    make: (s) => {
+      thump(s, 0, { from: 140, to: 32, fall: 0.09, secs: 1.4, gain: 1.1, click: 1.5 });
+      const n = wide(s, 0.5);
+      const fl = new Filter();
+      const fr = new Filter();
+      s.add((t) => {
+        const [a, b] = n();
+        const hz = 180 + 5200 * Math.exp(-t / 0.22);
+        const e = decay(t, 2.2) * Math.min(1, t / 0.003) * 1.4;
+        return [fl.run(a, hz, 0.6).low * e, fr.run(b, hz, 0.6).low * e];
+      });
+      s.room(1.6, 0.25, 1800);
+    },
+  },
+  // Mais toques
+  {
+    id: 'caixa',
+    label: 'Caixa registradora',
+    group: 'toque',
+    icon: '💰',
+    hint: 'Venda, dinheiro entrando, preço aparecendo.',
+    secs: 1.3,
+    hit: 0.2,
+    make: (s) => {
+      // "Ca": a tecla e a gaveta. "Tchim": o sininho, com umas moedas depois.
+      tick(s, 0, 1800, 0.012, 3);
+      tick(s, 0.02, 700, 0.03, 2.4);
+      const f = new Filter();
+      s.hit(0.05, 0.14, (t) => f.run(s.noise(), 1100, 0.8).band * 1.2 * decay(t, 0.12));
+      bell(s, 0.18, 2093, 1, 0.6, [[1, 1, 1], [2.4, 0.4, 0.6], [4.1, 0.2, 0.3]]);
+      bell(s, 0.2, 2637, 0.9, 0.4);
+      for (let j = 0; j < 5; j++) bell(s, 0.34 + j * 0.055 + 0.02 * s.rnd(), 3300 + 1500 * s.rnd(), 0.09, 0.1, [[1, 1, 1]], s.rnd() - 0.5);
+      s.room(0.5, 0.12);
+    },
+  },
+  {
+    id: 'bip',
+    label: 'Bip de censura',
+    group: 'toque',
+    icon: '🙊',
+    hint: 'Cobre um palavrão ou um nome: estique ou apare no tamanho da palavra.',
+    secs: 0.6,
+    make: (s) => s.add((t) => Math.sin(TAU * 1000 * t) * 0.5 * Math.min(1, t / 0.004, (0.6 - t) / 0.004)),
+  },
+  {
+    id: 'enviada',
+    label: 'Mensagem enviada',
+    group: 'toque',
+    icon: '📨',
+    hint: 'Mensagem saindo, item enviado, tela que desliza.',
+    secs: 0.35,
+    make: (s) => {
+      let ph = 0;
+      s.hit(0, 0.2, (t) => {
+        ph += glide(420, 1500, t / 0.16) / SOUND_RATE;
+        return Math.sin(TAU * ph) * 0.5 * hill(t / 0.2, 0.35);
+      });
+      const f = new Filter();
+      s.hit(0, 0.22, (t) => f.run(s.noise(), glide(900, 4200, t / 0.2), 1.2).band * 0.25 * hill(t / 0.22, 0.5));
+    },
+  },
+  {
+    id: 'vibrar',
+    label: 'Celular vibrando',
+    group: 'toque',
+    icon: '📳',
+    hint: 'Celular vibrando na mesa: ligação ou mensagem chegando.',
+    secs: 1.5,
+    make: (s) => {
+      for (const at of [0, 0.75]) {
+        const f = new Filter();
+        let ph = 0;
+        s.hit(at, 0.5, (t) => {
+          ph += 155 / SOUND_RATE;
+          const x = (ph % 1 < 0.5 ? 1 : -1) * (0.75 + 0.25 * Math.sin(TAU * 27 * t));
+          return f.run(x, 620, 0.9).low * 0.5 * Math.min(1, t / 0.01, (0.5 - t) / 0.02);
+        });
+      }
+    },
+  },
+  // Engraçados
+  {
+    id: 'buzina',
+    label: 'Buzina de festa',
+    group: 'graca',
+    icon: '📣',
+    hint: 'Comemoração exagerada, meme, virada de jogo.',
+    secs: 1.5,
+    make: (s) => {
+      // Três cornetas juntas, um pouco desafinadas: duas curtas e uma longa.
+      const blast = (at: number, len: number) => {
+        const f = new Filter();
+        const ph = [0, 0, 0];
+        s.hit(at, len, (t) => {
+          let x = 0;
+          [392, 466, 587].forEach((hz, j) => {
+            ph[j] += (hz * (1 + 0.012 * Math.sin(TAU * 6 * t + j)) * (1 - 0.04 * Math.exp(-t / 0.03))) / SOUND_RATE;
+            x += ((ph[j] % 1) * 2 - 1) / 3;
+          });
+          return f.run(soft(x * 2.2), 2600, 0.8).low * 0.8 * Math.min(1, t / 0.012, (len - t) / 0.03);
+        });
+      };
+      blast(0, 0.16);
+      blast(0.22, 0.16);
+      blast(0.44, 0.95);
+      s.room(0.5, 0.12);
+    },
+  },
+  {
+    id: 'piada',
+    label: 'Ba dum tss',
+    group: 'graca',
+    icon: '🥁',
+    hint: 'Logo depois de uma piada: dois tambores e o prato.',
+    secs: 1.8,
+    hit: 0.43,
+    make: (s) => {
+      thump(s, 0, { from: 210, to: 120, fall: 0.03, secs: 0.2, gain: 0.45, click: 0.5 });
+      thump(s, 0.17, { from: 160, to: 90, fall: 0.03, secs: 0.24, gain: 0.5, click: 0.5 });
+      thump(s, 0.4, { from: 120, to: 55, fall: 0.03, secs: 0.3, gain: 0.8 });
+      const n = wide(s, 0.6);
+      const fl = new Filter();
+      const fr = new Filter();
+      s.add((t) => {
+        const x = t - 0.4;
+        if (x < 0) return 0;
+        const [a, b] = n();
+        const e = decay(x, 1.3) * Math.min(1, x / 0.002) * 1.1;
+        return [fl.run(a, 6500, 0.7).high * e, fr.run(b, 6500, 0.7).high * e];
+      });
+    },
+  },
+  {
+    id: 'mola',
+    label: 'Mola',
+    group: 'graca',
+    icon: '🌀',
+    hint: 'Boing: algo pulando, queda engraçada, susto de desenho.',
+    secs: 0.8,
+    make: (s) => {
+      let ph = 0;
+      s.hit(0, 0.78, (t) => {
+        const hz = 150 * (1 + 0.9 * Math.exp(-t / 0.25) * Math.sin(TAU * (9 + 14 * t) * t)) + 60 * Math.exp(-t / 0.08);
+        ph += hz / SOUND_RATE;
+        return (Math.sin(TAU * ph) + 0.3 * Math.sin(TAU * ph * 2)) * 0.6 * decay(t, 0.9) * Math.min(1, t / 0.003);
+      });
+    },
+  },
+  {
+    id: 'laser',
+    label: 'Laser',
+    group: 'graca',
+    icon: '🔫',
+    hint: 'Tiro de raio: destaque rápido, jogo, piada.',
+    secs: 0.4,
+    make: (s) => {
+      let ph = 0;
+      s.hit(0, 0.33, (t) => {
+        ph += glide(2800, 240, t / 0.3) / SOUND_RATE;
+        return (Math.sin(TAU * ph) + 0.35 * Math.sin(TAU * ph * 2)) * 0.5 * decay(t, 0.4) * Math.min(1, t / 0.002, (0.33 - t) / 0.01);
+      });
+      s.room(0.3, 0.12);
+    },
+  },
+  // Mais fundos
+  {
+    id: 'coracao',
+    label: 'Coração batendo',
+    group: 'fundo',
+    icon: '❤️',
+    hint: 'Tensão, suspense, o momento antes da revelação.',
+    secs: 3.6,
+    loop: true,
+    make: (s) => {
+      // Quatro batidas de duas pancadas; longe da emenda, para um depois do outro não mudar o passo.
+      for (let k = 0; k < 4; k++) {
+        thump(s, 0.5 + k * 0.9, { from: 95, to: 48, fall: 0.03, secs: 0.22, gain: 0.9 });
+        thump(s, 0.74 + k * 0.9, { from: 80, to: 42, fall: 0.03, secs: 0.26, gain: 0.65 });
+      }
+    },
+  },
+  {
+    id: 'relogio',
+    label: 'Tique-taque',
+    group: 'fundo',
+    icon: '⏱️',
+    hint: 'Tempo passando, contagem, espera.',
+    secs: 4,
+    loop: true,
+    make: (s) => {
+      for (let k = 0; k < 4; k++) {
+        tick(s, 0.5 + k, 3200, 0.012, 1.2);
+        tick(s, 0.5 + k, 900, 0.02, 0.6);
+        tick(s, 1 + k, 2400, 0.014, 1.1);
+        tick(s, 1 + k, 700, 0.024, 0.6);
+      }
+    },
+  },
 ];
 
 const byId = new Map(READY_SOUNDS.map((x) => [x.id, x]));
 export const readySound = (id: string): ReadySound | undefined => byId.get(id);
 /** Volume de cada um: o trecho mais forte (média de 0,1 s) vai para este nível (dB). Os de fundo ficam mais baixos. */
-const LEVEL_DB: Record<SoundGroup, number> = { transicao: -15, impacto: -12, toque: -19, fundo: -25 };
+const LEVEL_DB: Record<SoundGroup, number> = { transicao: -15, impacto: -12, toque: -19, graca: -16, fundo: -25 };
 /** Daqui para cima o pico é arredondado: nada passa de −1 dB. */
 const KNEE = 0.6;
 const CEIL = 0.89;

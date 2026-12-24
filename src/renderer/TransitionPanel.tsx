@@ -2,7 +2,7 @@
 // direção, ver os avisos de sobra e tirar. Tudo pela operação setTransition, então
 // desfazer, rascunho do Claude e salvar funcionam igual às outras edições.
 import type { CSSProperties } from 'react';
-import { DIRECTIONS, maxTransitionDuration, seamAfter, spanForClip, TRANSITION_GROUPS, TRANSITION_MIN, TRANSITIONS, type TransitionType, transitionDef, videoSeams } from '../core/transitions';
+import { DIRECTIONS, TURNS, maxTransitionDuration, seamAfter, spanForClip, TRANSITION_GROUPS, TRANSITION_MIN, TRANSITIONS, type TransitionType, transitionDef, videoSeams } from '../core/transitions';
 import type { Op } from '../core/operations';
 import { fmtTime, playback, seamSelection, session, useSession } from './store';
 import { NumberField, run, showToast } from './ui';
@@ -25,6 +25,8 @@ const SWATCH: Record<TransitionType, CSSProperties> = {
   zoomBlur: { background: `repeating-radial-gradient(circle, ${A} 0 3px, ${B} 3px 7px)`, filter: 'blur(0.8px)' },
   lightLeak: { background: `linear-gradient(90deg, ${A}, #ff9a3d 45%, #ffd27a 55%, ${B})` },
   filmBurn: { background: `radial-gradient(circle at 25% 50%, #fff7e0, #ff7a1a 35%, ${B} 75%)` },
+  spin: { background: `conic-gradient(from 20deg, ${A}, ${B}, ${A}, ${B}, ${A})`, filter: 'blur(0.8px)' },
+  speedRamp: { background: `repeating-linear-gradient(90deg, ${A} 0 2px, transparent 2px 5px), linear-gradient(90deg, ${A} 50%, ${B} 50%)` },
 };
 
 export function TransitionPanel({ aId }: { aId: string }) {
@@ -84,11 +86,11 @@ export function TransitionPanel({ aId }: { aId: string }) {
             <div className="field">
               <label>Direção</label>
               <div className="row">
-                {DIRECTIONS.map((d) => (
+                {(def.turns ? TURNS : DIRECTIONS).map((d) => (
                   <button
                     key={d.id}
                     className={`btn small ${(tr.direction ?? 'left') === d.id ? 'on' : ''}`}
-                    title={`A imagem anda ${d.label}`}
+                    title={def.turns ? `A imagem gira ${d.label}` : `A imagem anda ${d.label}`}
                     onClick={() => set({ type: tr.type, direction: d.id }, 'Direção da transição')}
                     data-testid={`tr-dir-${d.id}`}
                   >

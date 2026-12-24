@@ -2,6 +2,7 @@
 // legenda, com a prévia de cada um desenhada pelo mesmo renderFrame da prévia e da exportação (o karaokê anda de
 // verdade). Um clique aplica (um passo de desfazer); "Em todas" leva o visual da legenda escolhida para todas.
 
+import { createTileWatch } from './quietLoop';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { type CaptionClip, type CaptionPreset, type Clip, captionStyleForPreset, createProject, type Project, type TextStyle, type TitleClip } from '../core/model';
 import { CAPTION_TEMPLATES, captionWords, EMOJI_CHOICES, emphasisOf } from '../core/captions';
@@ -200,6 +201,7 @@ function useTileLoop(canvases: React.MutableRefObject<Map<string, HTMLCanvasElem
     let raf = 0;
     const t0 = performance.now();
     let last = 0;
+    const watch = createTileWatch();
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
       // 20 quadros por segundo bastam para a prévia (o painel fica leve).
@@ -207,6 +209,8 @@ function useTileLoop(canvases: React.MutableRefObject<Map<string, HTMLCanvasElem
       last = now;
       const t = ((now - t0) / 1000) % TILE_DUR;
       for (const [id, cv] of canvases.current) {
+        // Só os quadrinhos à vista, com ninguém mexendo e a prévia parada (quietLoop.ts).
+        if (!watch.ready(cv)) continue;
         const dpr = window.devicePixelRatio || 1;
         const w = cv.clientWidth || 100;
         const W = Math.round(w * dpr);
@@ -218,7 +222,10 @@ function useTileLoop(canvases: React.MutableRefObject<Map<string, HTMLCanvasElem
       }
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      watch.dispose();
+    };
   }, [canvases, key]);
 }
 

@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { FpsMeter, fpsGrade, isPreviewQuality, nextAutoLevel, previewScale, scaleLabel } from '../src/core/previewQuality';
+import { FpsMeter, fpsGrade, isPreviewQuality, nextAutoLevel, previewScale, quickScale, scaleLabel } from '../src/core/previewQuality';
 import { createProject } from '../src/core/model';
 import { renderFrame } from '../src/core/render';
+
+describe('quickScale', () => {
+  it('parada, mexendo: a menor escala que ainda enche a prévia na tela', () => {
+    // Projeto 9:16 (1080 de largura) numa prévia de 300 px com o monitor em 125%: 375 px de tela.
+    expect(quickScale(375, 1080)).toBe(0.5);
+    expect(quickScale(250, 1080)).toBe(0.25);
+    // 16:9 numa prévia larga: metade; em tela cheia ou com zoom dentro do quadro, o quadro inteiro.
+    expect(quickScale(900, 1920)).toBe(0.5);
+    expect(quickScale(1100, 1920)).toBe(1);
+    expect(quickScale(4000, 1080)).toBe(1);
+  });
+  it('sem tamanho na tela (prévia escondida), o quadro inteiro', () => {
+    expect(quickScale(0, 1080)).toBe(1);
+    expect(quickScale(NaN, 1080)).toBe(1);
+  });
+});
 
 describe('previewScale', () => {
   it('parada, sempre o quadro inteiro', () => {

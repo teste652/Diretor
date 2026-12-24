@@ -95,6 +95,28 @@ export function useMarks(): Marks {
   return useSyncExternalStore(marks.subscribe, marks.get);
 }
 
+// Repetir (botão ao lado dos de tocar): ao chegar no fim do trecho marcado com I e O (sem trecho, do vídeo), a prévia
+// volta para o começo dele e continua tocando. Vale só para a conferida; desligado a cada vez que o app abre.
+let loopOn = false;
+const loopListeners = new Set<() => void>();
+
+export const loopPlay = {
+  get: () => loopOn,
+  set(on: boolean) {
+    if (on === loopOn) return;
+    loopOn = on;
+    for (const fn of loopListeners) fn();
+  },
+  subscribe(fn: () => void) {
+    loopListeners.add(fn);
+    return () => loopListeners.delete(fn);
+  },
+};
+
+export function useLoopPlay(): boolean {
+  return useSyncExternalStore(loopPlay.subscribe, loopPlay.get);
+}
+
 // Outro projeto carregado (abrir ou novo): as marcas eram tempos do anterior e saem, como a seleção.
 let seenLoads = session.loads;
 session.subscribe(() => {

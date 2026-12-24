@@ -101,6 +101,19 @@ vec4 radialB(vec2 uv, float s, float k) {
   }
   return acc / 24.0;
 }
+// Espelhada para fora do quadro (o giro mostra os cantos: a imagem continua, sem moldura escura).
+vec2 mir(vec2 uv) { vec2 m = mod(uv, 2.0); return mix(m, 2.0 - m, step(1.0, m)); }
+vec4 Am(vec2 uv) { return texture2D(u_a, src(mir(uv))); }
+vec4 Bm(vec2 uv) { return texture2D(u_b, src(mir(uv))); }
+// O ponto da imagem que cai em uv com ela girada de a (rad, horário na tela) e ampliada s vezes, em volta do meio.
+vec2 turned(vec2 uv, float a, float s) {
+  float asp = u_res.x / u_res.y;
+  vec2 d = (uv - 0.5) * vec2(asp, 1.0);
+  float c = cos(a);
+  float n = sin(a);
+  d = vec2(c * d.x + n * d.y, c * d.y - n * d.x) / s;
+  return d / vec2(asp, 1.0) + 0.5;
+}
 vec4 pushAt(vec2 uv, float e) { return over(B(uv - u_dir * (e - 1.0)), A(uv - u_dir * e)); }
 
 void main() {
@@ -182,7 +195,7 @@ void main() {
     // Um véu quente bem leve na tela toda, como luz entrando pela lateral da câmera.
     light += vec3(0.35, 0.16, 0.05) * smoothstep(0.0, 1.0, 1.0 - uv.x);
     c = screen(base, light * env);
-  } else {
+  } else if (u_type < ${idx('spin')} - 0.5) {
     vec2 q = vec2(uv.x * asp, uv.y);
     float n = fbm(q * 2.2 + vec2(u_seed * 17.0, p * 0.9));
     vec2 origin = vec2(fract(u_seed * 3.7) > 0.5 ? asp : 0.0, fract(u_seed * 5.3));
@@ -193,6 +206,30 @@ void main() {
     vec4 base = mix(A(uv), B(uv), smoothstep(0.42, 0.58, p));
     vec3 burn = vec3(1.0, 0.32, 0.04) * smoothstep(0.0, 0.35, heat) + vec3(0.0, 0.45, 0.25) * smoothstep(0.3, 0.7, heat) + vec3(0.0, 0.2, 0.6) * smoothstep(0.65, 1.0, heat);
     c = screen(base, burn);
+  } else if (u_type < ${idx('speedRamp')} - 0.5) {
+    // Giro: a cena antiga gira cada vez mais rápido até um quarto de volta; a nova chega do outro quarto e freia.
+    float sgn = u_dir.x + u_dir.y < 0.0 ? -1.0 : 1.0;
+    float qa = clamp(p * 2.0, 0.0, 1.0);
+    float qb = clamp(2.0 - p * 2.0, 0.0, 1.0);
+    float quarter = 1.5707963;
+    float aA = sgn * quarter * qa * qa * qa;
+    float aB = -sgn * quarter * qb * qb * qb;
+    // Rastro em arco, do tamanho da velocidade do giro naquele instante.
+    float lenA = 0.5 * qa * qa;
+    float lenB = 0.5 * qb * qb;
+    float sA = 1.0 + 0.3 * qa * qa;
+    float sB = 1.0 + 0.3 * qb * qb;
+    float m = smoothstep(0.44, 0.56, p);
+    vec4 acc = vec4(0.0);
+    for (int i = 0; i < 24; i++) {
+      float o = float(i) / 23.0 - 0.5;
+      if (m < 1.0) acc += (1.0 - m) * Am(turned(uv, aA + sgn * o * lenA, sA));
+      if (m > 0.0) acc += m * Bm(turned(uv, aB + sgn * o * lenB, sB));
+    }
+    c = acc / 24.0;
+  } else {
+    // Rampa de velocidade: corte seco no meio (cada lado só anda mais rápido; o desenho normal nem passa por aqui).
+    c = p < 0.5 ? A(uv) : B(uv);
   }
   gl_FragColor = clamp(c, 0.0, 1.0);
 }`;

@@ -74,4 +74,23 @@ describe('seekExact', () => {
     await flush();
     expect(done).toBe(true);
   });
+  it('a busca mais nova vence a antiga que ainda esperava o arquivo abrir', async () => {
+    // Vídeo recém-importado: a busca do tempo 0 espera o loadedmetadata. O readyState sobe antes de o evento sair, e
+    // nessa janela entra a busca nova (um clique na linha do tempo), que põe o tempo na hora.
+    const v = new FakeVideo();
+    v.readyState = 0;
+    const old = seekExact(v as unknown as HTMLVideoElement, 0);
+    v.readyState = 1;
+    const fresh = seekExact(v as unknown as HTMLVideoElement, 31 / 30);
+    expect(v.currentTime).toBeCloseTo(31 / 30 + SHOWN_SLACK, 6);
+    // O evento acorda a busca antiga: ela não pode levar o vídeo de volta para o começo.
+    v.dispatchEvent(new Event('loadedmetadata'));
+    await flush();
+    expect(v.currentTime).toBeCloseTo(31 / 30 + SHOWN_SLACK, 6);
+    v.readyState = 4;
+    v.finishSeek()();
+    await Promise.all([old, fresh]);
+    expect(v.currentTime).toBeCloseTo(31 / 30 + SHOWN_SLACK, 6);
+    expect(v.seeking).toBe(false);
+  });
 });
