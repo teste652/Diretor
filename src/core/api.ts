@@ -11,6 +11,7 @@ import type { EditorSession, Proposal, ProposeInput } from './session';
 import { coverageWarnings } from './coverage';
 import { tagsForContext } from './tags';
 import { userFontList } from './fonts';
+import { layoutText } from './render';
 
 export type BridgeMethod = 'status' | 'get_context' | 'propose_edit' | 'get_proposal' | 'cancel_proposal';
 
@@ -62,6 +63,11 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
       out.preset = c.preset;
       if (c.emphasis?.length) out.emphasis = c.emphasis;
       if (c.emoji) out.emoji = c.emoji;
+    }
+    // A largura e a altura do texto em Tamanho 1 (px), com a fonte de verdade: para encaixar numa superfície ou num espaço.
+    if (c.kind === 'title' && p && !economy && typeof OffscreenCanvas !== 'undefined') {
+      const L = layoutText(new OffscreenCanvas(1, 1).getContext('2d')!, p, { ...c, textFx: undefined }, c.start);
+      out.textSize = [Math.round(L.width * 10) / 10, Math.round(L.height * 10) / 10];
     }
     if (c.kind === 'title' && c.solid) out.solid = c.solid;
     // Contador (o # do texto vira a prop count) e a âncora da Posição X.

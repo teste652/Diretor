@@ -509,7 +509,7 @@ let reviewed: { key: string; project: Project } | null = null;
 async function reviewForChat(params: unknown, signal: AbortSignal): Promise<unknown> {
   const input = reviewEditInput.safeParse(params ?? {});
   if (!input.success) return { error: 'invalid_param', message: input.error.message };
-  const { proposalId, reference: wanted, maxStillSeconds, times, mediaIds, singleShot } = input.data;
+  const { proposalId, reference: wanted, maxStillSeconds, times, mediaIds, singleShot, region } = input.data;
   const project = projectForReview(proposalId);
   if ('error' in project) return project;
   let reference: ReferenceTarget | undefined;
@@ -527,7 +527,7 @@ async function reviewForChat(params: unknown, signal: AbortSignal): Promise<unkn
   const out = { ...result, ...(reference ? { reference: reference.name } : {}), hint };
   const checkTimes = times ?? result.checkTimes;
   if (!checkTimes.length) return out;
-  return { ...out, ...await renderProjectSheet(project, checkTimes, signal, mediaIds) };
+  return { ...out, ...await renderProjectSheet(project, checkTimes, signal, mediaIds, region) };
 }
 
 /** Espera até `ms`, ou menos se quem chamou desistir. */

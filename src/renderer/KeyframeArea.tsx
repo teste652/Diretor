@@ -16,7 +16,8 @@ import { KeyframeGraph, ZoomBar, ZoomButtons, useWheelPan } from './KeyframeGrap
 import { type Win, clampWin, clusterByPx, fmtNum, fmtSec, fullWin, panWin, spreadWin, timeTicks, zoomWin } from './keyframeView';
 import { usePinchZoom } from './pinchZoom';
 import { playback, session, usePlayback, useSession } from './store';
-import { Icon, NumberField, run } from './ui';
+import { Icon, NumberField, run, showToast } from './ui';
+import { keysText, parseKeys } from '../core/keyText';
 
 type KfState = { open: boolean; graph: string | null };
 let state: KfState = { open: false, graph: null };
@@ -132,7 +133,12 @@ export function KeyframeArea() {
           onBack={() => kfArea.showGraph(null)}
           onClose={() => kfArea.set(false)}
           onSwitch={(p) => openGraph(c, p)}
-          extra={zoomButtons}
+          extra={
+            <>
+              <KeysClipboard clip={c} prop={graphProp} />
+              {zoomButtons}
+            </>
+          }
         />
       ) : (
         <>
@@ -516,5 +522,33 @@ function SelectedPoint({ clip: c, only, reveal }: { clip: Clip; only: string | n
         {Icon.trash}
       </button>
     </div>
+  );
+}
+
+/** Copiar e colar os pontos de uma propriedade como texto (segundos e valor): de uma planilha, de um CSV ou de outra camada. */
+function KeysClipboard({ clip: c, prop }: { clip: Clip; prop: string }) {
+  const keys = c.props[prop]?.keyframes ?? [];
+  const copy = async () => {
+    await navigator.clipboard.writeText(keysText(keys));
+    showToast(`${keys.length} pontos copiados (segundos e valor).`);
+  };
+  const paste = async () => {
+    const text = await (window.diretor?.readClipboardText() ?? navigator.clipboard.readText()).catch(() => '');
+    const list = parseKeys(text);
+    if (!list) return showToast('Copie antes uma lista de pontos: em cada linha, os segundos e o valor.');
+    const inside = list.filter(([t]) => t >= 0 && t <= c.duration + 1e-3).map(([t, v]): [number, number] => [Math.min(t, c.duration), v]);
+    if (!inside.length) return showToast(`Nenhum ponto cai dentro do clipe (0 a ${c.duration.toFixed(2)} s).`);
+    if (run([{ op: 'setKeyframes', clipId: c.id, prop, keys: inside }], 'Colar pontos'))
+      showToast(inside.length < list.length ? `${inside.length} pontos colados. Fora do clipe: ${list.length - inside.length}.` : `${inside.length} pontos colados.`);
+  };
+  return (
+    <>
+      <button className="btn small ghost" onClick={() => void copy()} disabled={!keys.length} title="Copia os pontos desta propriedade (dá para colar em outra camada ou numa planilha)" data-testid="kf-copy-keys">
+        Copiar pontos
+      </button>
+      <button className="btn small ghost" onClick={() => void paste()} title="Troca os pontos desta propriedade pelos copiados: uma linha por ponto, com os segundos e o valor" data-testid="kf-paste-keys">
+        Colar pontos
+      </button>
+    </>
   );
 }

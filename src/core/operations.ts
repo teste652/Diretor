@@ -190,6 +190,7 @@ import { type CutoutTune, mergeTune, normalizeTune, tuneError } from './cutoutTu
 import { edgeTrackStore, followEdgeOps } from './edgeFollow';
 import { solveStore } from './glue';
 import { followShapeOps } from './maskFollow';
+import { KEYS_MAX } from './keyText';
 import { toTimeline } from './speed';
 import { edgePlaceAt } from './render';
 import {
@@ -733,6 +734,13 @@ export type Op =
    */
   | { op: 'followEdge'; edgeTrackId: string; tolerance?: number }
   /** A máscara por pontos `index` anda, cresce e gira com o objeto (solveId do track_point); `time`: o quadro em que ela está certa. */
+  /**
+   * Muitos pontos de uma vez numa propriedade: [segundos do clipe, valor]. Com `replace` (o comum), os de antes saem.
+   * `ease`: a curva de todos (sem: linear, que é o certo para um movimento medido quadro a quadro).
+   */
+  | { op: 'setKeyframes'; clipId: string; prop: string; keys: [number, number][]; ease?: Easing; replace?: boolean; group?: string }
+  /** Troca o arquivo do clipe por outro da Mídia, do mesmo tipo: fica tudo o que foi feito nele (posição, keyframes, máscara, cor). */
+  | { op: 'swapMedia'; clipId: string; mediaId: string; in?: number }
   | { op: 'followShape'; clipId: string; index?: number; solveId: string; time?: number; tolerance?: number }
   /**
    * Macro do recorte por outra camada (track matte): `source` vira o molde do clipe (e some da imagem). `mode` alpha
@@ -1013,6 +1021,8 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   removeEdgeEdit: ['clipId', 'index', 'id', 'all'],
   densifyMask: ['clipId', 'index', 'spacing', 'from', 'to'],
   followEdge: ['edgeTrackId', 'tolerance'],
+  setKeyframes: ['clipId', 'prop', 'keys', 'ease', 'replace', 'group'],
+  swapMedia: ['clipId', 'mediaId', 'in'],
   followShape: ['clipId', 'index', 'solveId', 'time', 'tolerance'],
   setMatte: ['clipId', 'source', 'mode', 'invert', 'remove'],
   followTrack: ['trackId', 'clipId', 'target', 'size', 'tolerance'],
@@ -2238,6 +2248,34 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       break;
     }
+    case 'setKeyframes': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (!Array.isArray(o.keys) || !o.keys.length || o.keys.length > KEYS_MAX || !o.keys.every((k) => Array.isArray(k) && k.length === 2 && k.every(isNum))) {
+        push('invalid_param', `keys: de 1 a ${KEYS_MAX} pontos [segundos desde o começo do clipe, valor].`);
+        break;
+      }
+      if (o.replace !== undefined && typeof o.replace !== 'boolean') push('invalid_param', 'replace deve ser true ou false.');
+      if (isStr(o.prop) && isShapeProp(o.prop)) push('invalid_param', 'A forma da máscara não é um número: use setMaskShape em cada instante.');
+      if (e.length) break;
+      try {
+        applyOps(p, keysOps(p, o));
+      } catch (err) {
+        if (!(err instanceof OpValidationError)) throw err;
+        push(err.errors[0].code, err.errors[0].message);
+      }
+      break;
+    }
+    case 'swapMedia': {
+      const c = need(o.clipId);
+      if (!c) break;
+      const m = p.media.find((x) => x.id === o.mediaId);
+      if (c.kind !== 'video' && c.kind !== 'audio' && c.kind !== 'image') push('invalid_param', 'swapMedia vale para vídeo, imagem e áudio.');
+      else if (!m) push('target_not_found', `Mídia "${String(o.mediaId)}" não existe.`);
+      else if (!swapFits(c, m)) push('invalid_param', `Troque ${c.kind === 'image' ? 'uma imagem por outra imagem' : c.kind === 'video' ? 'um vídeo por outro vídeo' : 'um áudio por outro arquivo com som'}.`);
+      else if (o.in !== undefined && (!isNum(o.in) || o.in < 0 || o.in > m.duration - MIN_DURATION)) push('out_of_range', `in vai de 0 a ${(m.duration - MIN_DURATION).toFixed(2)} s neste arquivo.`);
+      break;
+    }
     case 'followShape': {
       const c = need(o.clipId);
       if (!c) break;
@@ -3060,6 +3098,23 @@ function retimeEdges(c: Clip, newDur: number, map: (t: number) => number | null)
   l.mask = fromMaskItems(items.map((it) => (it.edits?.length ? { ...it, edits: retimeEdgeEdits(it.edits, newDur, map) } : it)))!;
 }
 
+/** O arquivo serve no lugar do que o clipe usa? */
+export function swapFits(c: Clip, m: MediaItem): boolean {
+  if (c.kind === 'image') return !!m.still;
+  if (c.kind === 'video') return !m.still && m.width > 0;
+  return c.kind === 'audio' && !m.still && m.hasAudio;
+}
+
+/** Os pontos do setKeyframes, um por um. */
+function keysOps(p: Project, o: Extract<Op, { op: 'setKeyframes' }>): Op[] {
+  const c = findClip(p, o.clipId)!;
+  const clear = o.replace !== false && !!c.props[o.prop]?.keyframes.length;
+  return [
+    ...(clear ? [{ op: 'clearKeyframes' as const, clipId: c.id, prop: o.prop, ...(o.group !== undefined ? { group: o.group } : {}) }] : []),
+    ...o.keys.map(([t, v]): Op => ({ op: 'setKeyframe', clipId: c.id, prop: o.prop, t: round(t), v, ease: o.ease ?? 'linear', ...(o.group !== undefined ? { group: o.group } : {}) })),
+  ];
+}
+
 /** Os pontos de animação do followShape. */
 function shapeFollow(p: Project, o: Extract<Op, { op: 'followShape' }>): Op[] | { error: string } {
   const c = findClip(p, o.clipId);
@@ -3256,6 +3311,15 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'setMask') return setMaskOps(p, o);
   if (o.op === 'setMaskShape') return setMaskShapeOps(p, o);
   if (o.op === 'setEdgeEdit' || o.op === 'removeEdgeEdit') return edgeEditOps(p, o);
+  if (o.op === 'setKeyframes') return applyOps(p, keysOps(p, o)).applied;
+  if (o.op === 'swapMedia' && o.in === undefined) {
+    const c = findClip(p, o.clipId)!;
+    if (!isMediaClip(c)) return [{ ...o, in: 0 }];
+    // Arquivo mais curto: começa antes e, se nem assim couber, o clipe encurta.
+    const m = p.media.find((x) => x.id === o.mediaId)!;
+    const need = isFrozen(c) ? 0 : c.duration * speedOf(c);
+    return [{ ...o, in: round(Math.max(0, Math.min(c.in, m.duration - Math.max(need, MIN_DURATION)))) }];
+  }
   if (o.op === 'followShape') {
     const ops = shapeFollow(p, o);
     if ('error' in ops) throw new Error(ops.error);
@@ -3815,6 +3879,21 @@ function applyPrimitive(p: Project, o: Op): void {
         } satisfies CaptionClip;
       }
       p.clips.push(clip);
+      return;
+    }
+    case 'swapMedia': {
+      const c = findClip(p, o.clipId) as VideoClip | AudioClip | ImageClip;
+      const old = p.media.find((x) => x.id === c.mediaId);
+      const m = p.media.find((x) => x.id === o.mediaId)!;
+      if (!c.name || c.name === old?.name) c.name = m.name;
+      c.mediaId = m.id;
+      if (!isMediaClip(c)) return;
+      const inn = round(o.in ?? 0);
+      const fits = isFrozen(c) ? c.duration : Math.max(MIN_DURATION, Math.floor(((m.duration - inn) / speedOf(c)) * 1000) / 1000);
+      c.in = inn;
+      if (fits < c.duration) applyPrimitive(p, { op: 'updateClip', clipId: c.id, set: { duration: fits } });
+      // Os traços do pincel do recorte eram da imagem antiga.
+      if (c.kind === 'video') delete c.cutoutPaint;
       return;
     }
     case 'updateClip': {
@@ -4621,6 +4700,10 @@ export function describeOp(o: Op): string {
       return o.all ? 'Tirar os ajustes da borda' : 'Tirar ajuste da borda';
     case 'densifyMask':
       return 'Mais pontos na borda da máscara';
+    case 'setKeyframes':
+      return `${o.keys.length} pontos em ${propDef(o.prop)?.label ?? o.prop}`;
+    case 'swapMedia':
+      return 'Trocar a mídia';
     case 'followShape':
       return 'Máscara seguindo o objeto';
     case 'followEdge':

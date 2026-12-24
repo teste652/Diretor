@@ -35,7 +35,7 @@ import { canDetachAudio, detachAudio, setVideosFront } from './editActions';
 import { fontWeight } from '../core/fonts';
 import { NEON_COLORS, NEON_LIMITS, type NeonStyle } from '../core/neon';
 import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordChips } from './TextTemplates';
-import { type TrimEdge, clampTrimDelta, presetsFor } from '../core/operations';
+import { type TrimEdge, clampTrimDelta, presetsFor, swapFits } from '../core/operations';
 import { clipLocalTime, editorPropsForKind, keyframeGroups, type PropDef, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { isMaskKind } from '../core/mask';
 import { BehindPersonSection, MaskSection, MatteSection } from './MaskPanel';
@@ -160,6 +160,7 @@ export function Inspector() {
           <TextField multiline value={c.text} onCommit={(v) => set({ text: v }, 'Editar texto')} testId="clip-text" />
         </div>
       )}
+      <SwapMedia clip={c} />
       <div className="field">
         <label>Início (s)</label>
         <NumberField value={c.start} min={0} step={1 / 30} digits={3} onCommit={(v) => set({ start: v }, 'Mover clipe')} />
@@ -1288,6 +1289,26 @@ function PresetPicker({ clip: c }: { clip: Clip }) {
     <div className="section" data-testid="inspector-presets">
       <h4 title="Um clique anima (entrada, saída ou o tempo todo). Depois dá para ajustar o tempo em Animação à mão.">Animar</h4>
       <AnimationGallery clip={c} />
+    </div>
+  );
+}
+
+/** O arquivo do clipe, com a troca por outro da Mídia do mesmo tipo (fica tudo o que foi feito no clipe). */
+function SwapMedia({ clip: c }: { clip: Clip }) {
+  const s = useSession();
+  if (c.kind !== 'video' && c.kind !== 'image' && c.kind !== 'audio') return null;
+  const list = s.view.media.filter((m) => m.id === c.mediaId || swapFits(c, m));
+  if (list.length < 2) return null;
+  return (
+    <div className="field">
+      <label title="Troca o arquivo e mantém posição, keyframes, máscara, cor e efeitos">Arquivo</label>
+      <select className="input" value={c.mediaId} onChange={(e) => run([{ op: 'swapMedia', clipId: c.id, mediaId: e.target.value }], 'Trocar a mídia')} data-testid="swap-media">
+        {list.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.name}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }
