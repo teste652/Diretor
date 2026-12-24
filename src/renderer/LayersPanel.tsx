@@ -191,10 +191,16 @@ function ForgottenNote() {
   );
 }
 
+/**
+ * Todas as palavras da busca no nome (ou no texto que a lista mostra). O tipo e os recursos (título, máscara, 3D...) só
+ * contam como palavra inteira: "for" não traz todas as formas, nem "ponto" tudo o que tem animação.
+ */
 function matches(c: Clip, q: string): boolean {
   const f = layerFeatures(c);
-  const words = [clipLabel(c), KIND_WORD[c.kind], f.mask ? 'mascara' : '', f.matte ? 'recorte' : '', f.threeD ? '3d' : '', f.keyframes ? 'animacao pontos keyframe' : ''];
-  return fold(words.join(' ')).includes(q);
+  const own = fold(`${clipLabel(c)}\n${c.name}`);
+  if (own.includes(q)) return true;
+  const tags = [KIND_WORD[c.kind], f.mask ? 'máscara' : '', f.matte ? 'recorte' : '', f.threeD ? '3d' : '', f.keyframes ? 'animação keyframe' : ''].flatMap((w) => fold(w).split(' '));
+  return q.split(/\s+/).every((w) => own.includes(w) || tags.includes(w) || tags.includes(w.replace(/s$/, '')));
 }
 
 function GroupHead({ g, clips }: { g: LayerGroup; clips: Clip[] }) {

@@ -73,7 +73,7 @@ describe('separar áudio', () => {
     const old = JSON.parse(JSON.stringify(project()));
     old.tracks = old.tracks.filter((t: { kind: string }) => t.kind !== 'voice');
     const opened = parseProject(old);
-    expect(opened.tracks.map((t) => t.kind).slice(-2)).toEqual(['voice', 'audio']);
+    expect(opened.tracks.map((t) => t.kind).slice(-3)).toEqual(['voice', 'sounds', 'audio']);
     // O som do vídeo de um projeto antigo continua dentro do clipe, tocando igual.
     expect(level(opened, 1)).toBeCloseTo(level(project(), 1), 6);
   });
@@ -236,6 +236,31 @@ describe('música abaixada sem voz no projeto', () => {
     // O clipe já em +12 dB compensa a faixa: não oferece somar de novo.
     expect(quietMusicTrack(applyOps(mute, [{ op: 'setProperty', clipId: 'm1', prop: 'volume', value: 12 }]).project)).toBe(null);
     expect(quietMusicTrack(applyOps(mute, [{ op: 'updateTrack', trackId: 'trk_music', set: { gainDb: 0 } }]).project)).toBe(null);
+  });
+});
+
+describe('faixa Sons', () => {
+  const som = { op: 'addClip', clip: { kind: 'audio', id: 's1', mediaId: 'mu', start: 0, duration: 10, track: 'sounds' } } satisfies Op;
+  it('o efeito entra em 0 dB, tem o próprio fader e não abaixa na fala', () => {
+    const p = applyOps(project([som]), [{ op: 'updateClip', clipId: 'v1', set: { muted: true } }]).project;
+    expect(clip(p, 's1').trackId).toBe('trk_sounds');
+    expect(level(p, 1)).toBeCloseTo(3000 / 32768, 6);
+    expect(level(applyOps(p, [{ op: 'setAudio', set: { soundsDb: -6 } }]).project, 1)).toBeCloseTo((3000 / 32768) * LIN(-6), 6);
+    expect(compileAudioPlan(project([som])).segments.find((s) => s.clipId === 's1')?.duck).toBe(null);
+    expect(clip(parseProject(JSON.parse(JSON.stringify(p))), 's1').trackId).toBe('trk_sounds');
+  });
+
+  it('projeto antigo: ganha a faixa vazia, e o som que já estava na Música fica lá, no mesmo volume', () => {
+    const p = project([{ op: 'addClip', clip: { kind: 'audio', id: 'm1', mediaId: 'mu', start: 0, duration: 10 } }]);
+    const old = JSON.parse(JSON.stringify(p));
+    old.tracks = old.tracks.filter((t: { kind: string }) => t.kind !== 'sounds');
+    const opened = parseProject(old);
+    expect(clip(opened, 'm1').trackId).toBe('trk_music');
+    expect(level(opened, 1)).toBeCloseTo(level(p, 1), 6);
+  });
+
+  it('track só vale para áudio', () => {
+    expect(validateOp(project(), { op: 'addClip', clip: { kind: 'title', text: 'a', track: 'sounds' } })).not.toEqual([]);
   });
 });
 

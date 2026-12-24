@@ -121,8 +121,8 @@ export function drawNeon(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   const power = (neon.power ?? 100) / 100;
   // A caixa do texto na tela, com a folga dos halos e do que os efeitos de texto tiram do lugar.
   const pad = s.fontSize * (1.05 + (L.fx?.pad ?? 0) + neonReach(s));
-  const hw = (L.width / 2 + pad) * L.scale;
-  const hh = (L.height / 2 + pad) * L.scale;
+  const hw = (L.width / 2 + pad) * L.scale * (L.stretch?.[0] ?? 1);
+  const hh = (L.height / 2 + pad) * L.scale * (L.stretch?.[1] ?? 1);
   const a = ((L.turn ?? 0) * Math.PI) / 180;
   const ex = Math.abs(Math.cos(a)) * hw + Math.abs(Math.sin(a)) * hh;
   const ey = Math.abs(Math.sin(a)) * hw + Math.abs(Math.cos(a)) * hh;

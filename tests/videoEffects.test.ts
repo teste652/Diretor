@@ -106,10 +106,10 @@ describe('efeitos de vídeo (addEffect)', () => {
     // Projeto de quando a faixa Efeitos ficava entre Gráficos e Texto: ela sobe para depois das Legendas.
     const before = JSON.parse(JSON.stringify(p));
     const order = ['video', 'graphics', 'effects', 'text', 'captions', 'camera', 'voice', 'audio'];
-    before.tracks = before.tracks.filter((t: { kind: string }) => t.kind !== 'sfx');
+    before.tracks = before.tracks.filter((t: { kind: string }) => t.kind !== 'sfx' && t.kind !== 'sounds');
     before.tracks.sort((a: { kind: string }, b: { kind: string }) => order.indexOf(a.kind) - order.indexOf(b.kind));
     const moved = parseProject(before).tracks.map((t) => t.kind);
-    expect(moved).toEqual(['video', 'graphics', 'text', 'captions', 'effects', 'camera', 'sfx', 'voice', 'audio']);
+    expect(moved).toEqual(['video', 'graphics', 'text', 'captions', 'effects', 'camera', 'sfx', 'voice', 'sounds', 'audio']);
     expect(fx(parseProject(before), 'fx1')).toEqual(fx(p, 'fx1'));
   });
 

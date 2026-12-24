@@ -5,8 +5,9 @@
 
 import { groupMembers, isGroup, withMembers } from '../core/attach';
 import { groupBlock } from '../core/attachOps';
-import type { Clip } from '../core/model';
-import { clipsSpan, type KeyframeCopy, keyframesAt, snapshotClips } from '../core/clipboard';
+import type { Clip, MediaItem } from '../core/model';
+import { clipsSpan, type KeyframeCopy, keyframesAt, pasteProp, snapshotClips, snapshotMedia } from '../core/clipboard';
+import { hasLook } from '../core/look';
 import { type ClipMask, isMaskKind, maskCount, maskIndexOfProp, maskItems, maskPathIndex } from '../core/mask';
 import type { Op } from '../core/operations';
 import { isSpaceProp, propDef } from '../core/properties';
@@ -23,7 +24,7 @@ import { goToKeyStop } from './KeyframeNav';
 import { run, showToast } from './ui';
 
 /** Área de transferência da linha do tempo (só dentro do Diretor): clipes inteiros ou os valores de um ponto. */
-type Board = { kind: 'clips'; clips: Clip[] } | { kind: 'keyframe'; values: KeyframeCopy } | null;
+type Board = { kind: 'clips'; clips: Clip[]; media: MediaItem[] } | { kind: 'keyframe'; values: KeyframeCopy } | null;
 let board: Board = null;
 export const timelineClipboard = {
   get: () => board,
@@ -52,7 +53,7 @@ export function copySelection(): boolean {
     showToast('Escolha um clipe (ou um ponto) para copiar.');
     return false;
   }
-  board = { kind: 'clips', clips };
+  board = { kind: 'clips', clips, media: snapshotMedia(view(), clips) };
   showToast(clips.length === 1 ? 'Copiado. Ctrl+V cola na agulha.' : `${clips.length} clipes copiados. Ctrl+V cola na agulha.`);
   return true;
 }
@@ -82,9 +83,10 @@ export function cutSelection(): void {
   const ids = session.selection.clipIds;
   if (!ids.length) return void showToast('Escolha um clipe para recortar.');
   const clips = snapshotClips(view(), withMembers(view(), ids));
+  const media = snapshotMedia(view(), clips);
   const ops = deleteOps(view(), ids);
   if (!ops.length || !run(ops, 'Recortar')) return;
-  board = { kind: 'clips', clips };
+  board = { kind: 'clips', clips, media };
   session.setSelection({ clipIds: [] });
 }
 
@@ -95,7 +97,7 @@ export function pasteAtPlayhead(): void {
   const t = now();
   if (board.kind === 'keyframe') return pasteKeyframe(board.values, t);
   const before = new Set(view().clips.map((c) => c.id));
-  if (!run([{ op: 'pasteClips', clips: board.clips, at: t }], board.clips.length === 1 ? 'Colar' : `Colar ${board.clips.length} clipes`)) return;
+  if (!run([{ op: 'pasteClips', clips: board.clips, media: board.media, at: t }], board.clips.length === 1 ? 'Colar' : `Colar ${board.clips.length} clipes`)) return;
   // Os colados ficam escolhidos (prontos para mover, copiar de novo ou apagar). Eles entram no fim da lista de clipes;
   // o pedaço da direita de um vídeo dividido para abrir espaço entra logo depois do original.
   const fresh = view()
@@ -133,9 +135,16 @@ function pasteKeyframe(values: KeyframeCopy, t: number): void {
   const rel = Math.round((t - c.start) * 1000) / 1000;
   if (rel < -1e-6 || rel > c.duration + 1e-6) return void showToast('Ponha a agulha em cima do clipe para colar o ponto.');
   const ops: Op[] = [];
-  for (const [prop, k] of Object.entries(values)) {
-    const d = propDef(prop);
-    if (!d?.kinds.includes(c.kind)) continue;
+  const off: string[] = [];
+  for (const [from, k] of Object.entries(values)) {
+    const prop = pasteProp(c, from);
+    const d = prop ? propDef(prop) : undefined;
+    if (!prop || !d) continue;
+    // Uma parte do visual desligada aqui (o contorno, a sombra): o resto do ponto cola, e o aviso diz o que faltou.
+    if (d.look && !hasLook(c, prop)) {
+      off.push(d.label);
+      continue;
+    }
     if (isSpaceProp(prop) && c.kind !== 'camera' && !(c as { threeD?: boolean }).threeD) continue;
     if (d.group === 'mask' && !(isMaskKind(c.kind) && maskIndexOfProp(prop) < maskCount(c))) continue;
     // A forma da máscara por pontos só cola numa máscara por pontos com o mesmo número de pontos.
@@ -154,8 +163,9 @@ function pasteKeyframe(values: KeyframeCopy, t: number): void {
       ...(d.shape && k.pts ? { pts: k.pts } : {}),
     });
   }
-  if (!ops.length) return void showToast('Esse ponto não serve para este clipe.');
-  run(ops, 'Colar ponto');
+  const need = off.length ? `Ligue antes nesta camada: ${off.join(', ')}.` : '';
+  if (!ops.length) return void showToast(need || 'Esse ponto não serve para este clipe.');
+  if (run(ops, 'Colar ponto') && need) showToast(`Ponto colado. Ficou de fora: ${off.join(', ')} (desligado nesta camada).`);
 }
 
 /** Ctrl+Alt+V: os efeitos do primeiro clipe copiado (animação, máscara, 3D e cor) nos clipes escolhidos. */

@@ -1,12 +1,16 @@
 // Várias camadas de uma vez: alinhar, distribuir com o mesmo vão, começar ou acabar juntas e entrar uma depois da outra.
 // O que se move é a animação inteira (todos os keyframes da posição), então o movimento de cada uma continua igual.
 
-import { dragToOwn, groupMembers, settled } from './attach';
+import { dragToOwn, groupMembers, isGroup, settled } from './attach';
 import { moveAll } from './attachOps';
 import { beatsOnTimeline, wordsOnTimeline } from './beats';
-import { type Clip, type Project, findClip, isLayer3DKind } from './model';
+import { LEVEL_MAX, canHaveLevel } from './layerExtras';
+import { hasLook, lookNow } from './look';
+import { type Clip, type Layer3DFields, type Project, findClip, is3D, isLayer3DKind } from './model';
 import type { Op } from './operations';
+import { evalClipProp, propDef } from './properties';
 import { layerQuad } from './render';
+import { planeMatrix } from './scene3d';
 import { round } from './time';
 
 export type AlignSide = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom';
@@ -31,10 +35,35 @@ export type ArrangeSpec = {
   lead?: number;
   /** Todas acabam junto com a que acaba por último (a duração muda). */
   sameEnd?: boolean;
+  /**
+   * O mesmo número em todas: soma `by` ou põe `to` (com keyframes, a animação inteira anda até valer `to` no instante
+   * `at`). `prop`: uma propriedade ou "level" (Na frente). Quem não tem a propriedade fica como está.
+   */
+  value?: { prop: string; by?: number; to?: number };
   /** O instante em que o lugar é medido (s; sem: quando a última começa). */
   at?: number;
 };
-export const ARRANGE_KEYS = ['clipIds', 'align', 'to', 'distribute', 'gap', 'stagger', 'beats', 'words', 'lead', 'sameEnd', 'at'];
+export const ARRANGE_KEYS = ['clipIds', 'align', 'to', 'distribute', 'gap', 'stagger', 'beats', 'words', 'lead', 'sameEnd', 'value', 'at'];
+
+/** O que dá para mudar em várias camadas de uma vez, na ordem da lista da tela. */
+export const VALUE_PROPS = [
+  'x', 'y', 'z', 'scale', 'stretchX', 'stretchY', 'rotZ', 'rotX', 'rotY', 'opacity', 'level',
+  'shapeWidth', 'shapeHeight', 'shapeRadius', 'shapeStroke', 'shapeBlur', 'lineBend', 'letterSpacing', 'wordSpacing', 'textStroke', 'layerBlur', 'shadowPower', 'shadowBlur',
+];
+/** A camada tem esta propriedade (e a parte do visual dela está ligada)? */
+export function hasValue(c: Clip, prop: string): boolean {
+  if (prop === 'level') return canHaveLevel(c.kind) && !(c as { behind?: boolean }).behind;
+  const d = propDef(prop);
+  if (!d || d.rgb || !d.kinds.includes(c.kind)) return false;
+  if (d.look) return !isGroup(c) && hasLook(c, prop);
+  if (prop === 'z' || prop === 'rotX' || prop === 'rotY') return is3D(c);
+  return !(isGroup(c) && !is3D(c) && prop.startsWith('stretch'));
+}
+/** O valor da camada no instante. */
+export function valueNow(c: Clip, prop: string, t: number): number {
+  if (prop === 'level') return (c as Layer3DFields).level ?? 0;
+  return (propDef(prop)?.look ? lookNow(c, prop, t) : evalClipProp(c, prop, t)) ?? 0;
+}
 
 interface Box {
   c: Clip;
@@ -141,6 +170,15 @@ export function arrangeOps(p: Project, o: ArrangeSpec): Op[] {
       if (Object.keys(set).length) ops.push({ op: 'updateClip', clipId: c.id, set });
     });
   }
+  if (o.value) {
+    const { prop, by, to } = o.value;
+    for (const c of clips) {
+      if (!hasValue(c, prop)) continue;
+      const d = by ?? to! - valueNow(c, prop, Math.min(c.start + c.duration - 1e-3, Math.max(c.start, at)));
+      if (prop !== 'level') ops.push(...moveAll(c, prop, d));
+      else if (Math.round(d)) ops.push({ op: 'updateClip', clipId: c.id, set: { level: Math.min(LEVEL_MAX, Math.max(0, valueNow(c, prop, at) + Math.round(d))) } });
+    }
+  }
   if (o.sameEnd) {
     const end = Math.max(...clips.map((c) => starts.get(c.id)! + c.duration));
     for (const c of clips) {
@@ -168,6 +206,12 @@ export function arrangeErrors(p: Project, o: Record<string, unknown>): string[] 
   if (o.to !== undefined && o.to !== 'selection' && o.to !== 'frame') out.push('to: selection ou frame.');
   if (o.distribute !== undefined && o.distribute !== 'x' && o.distribute !== 'y') out.push('distribute: x ou y.');
   if (o.sameEnd !== undefined && typeof o.sameEnd !== 'boolean') out.push('sameEnd deve ser true ou false.');
+  if (o.value !== undefined) {
+    const v = o.value as { prop?: unknown; by?: unknown; to?: unknown } | null;
+    const fine = (x: unknown) => typeof x === 'number' && Number.isFinite(x);
+    if (!v || typeof v !== 'object' || typeof v.prop !== 'string' || fine(v.by) === fine(v.to)) out.push('value: {"prop","by"} (soma) ou {"prop","to"} (o mesmo valor em todas).');
+    else if (!ids.some((id) => findClip(p, id as string) && hasValue(findClip(p, id as string)!, v.prop as string))) out.push(`value.prop: nenhuma das camadas tem "${v.prop}" (por exemplo ${VALUE_PROPS.join(', ')}).`);
+  }
   const num = (k: string, a: number, b: number) => {
     const v = o[k];
     if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v) || v < a || v > b)) out.push(`${k} vai de ${a} a ${b}.`);
@@ -187,7 +231,28 @@ export function arrangeErrors(p: Project, o: Record<string, unknown>): string[] 
     else if (!beatStarts(p, ids.map((id) => findClip(p, id as string)!), o.beats)) out.push(beatsOnTimeline(p).length ? 'Faltam batidas da música para todas estas camadas a partir daqui.' : 'Nenhuma música com batidas marcadas na linha do tempo (clique em Achar batidas na música, ou use find_beats).');
   }
   num('at', 0, 36_000);
-  if (['align', 'distribute', 'stagger', 'beats', 'words', 'sameEnd'].every((k) => o[k] === undefined)) out.push('Diga o que arrumar: align, distribute, stagger, beats, words ou sameEnd.');
+  if (['align', 'distribute', 'stagger', 'beats', 'words', 'sameEnd', 'value'].every((k) => o[k] === undefined)) out.push('Diga o que arrumar: align, distribute, stagger, beats, words, sameEnd ou value.');
   if (ids.length < 2 && (o.distribute || o.stagger !== undefined || o.beats !== undefined || (o.align && o.to !== 'frame'))) out.push('Escolha duas camadas ou mais (uma só se alinha com to "frame").');
   return out;
+}
+
+/**
+ * De `p` para `next` (trocar o ponto preso), quanto a posição anda para a camada continuar onde estava na tela no
+ * instante `t`: a animação inteira vai junto.
+ */
+export function stayPut(p: Project, next: Project, clipId: string, t: number): Op[] {
+  const mid = (q: Project): [number, number] | null => {
+    const s = settled(q, findClip(q, clipId)!, t);
+    if (is3D(s.c)) {
+      const m = planeMatrix(s.p, s.c, t);
+      return [m[12], -m[13]];
+    }
+    const box = layerQuad(s.p, s.c, t);
+    return box && [(box[0][0] + box[2][0]) / 2, (box[0][1] + box[2][1]) / 2];
+  };
+  const [a, b] = [mid(p), mid(next)];
+  if (!a || !b) return [];
+  const c = findClip(p, clipId)!;
+  const own = is3D(c) ? { x: a[0] - b[0], y: a[1] - b[1] } : dragToOwn(p, c, t, a[0] - b[0], a[1] - b[1]);
+  return [...moveAll(c, 'x', own.x), ...moveAll(c, 'y', own.y)];
 }

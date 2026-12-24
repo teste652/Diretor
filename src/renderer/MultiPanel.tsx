@@ -3,12 +3,12 @@
 
 import { useState } from 'react';
 import { groupMembers } from '../core/attach';
-import type { AlignSide, ArrangeSpec } from '../core/arrange';
+import { type AlignSide, type ArrangeSpec, hasValue, VALUE_PROPS, valueNow } from '../core/arrange';
 import { beatsOnTimeline, wordsOnTimeline } from '../core/beats';
 import { frontLevel } from '../core/stack';
 import { type Clip, findClip, isLayer3DKind } from '../core/model';
 import { type Op, presetsFor } from '../core/operations';
-import { colorToNum, numToColor } from '../core/properties';
+import { colorToNum, numToColor, propDef } from '../core/properties';
 import { round } from '../core/time';
 import { groupSelection } from './editActions';
 import { playback, session, useSession } from './store';
@@ -45,6 +45,67 @@ const SIDES: [AlignSide, string, string][] = [
   ['bottom', 'Base', 'As bases ficam na mesma altura'],
 ];
 
+/** As propriedades que aparecem em % (guardadas de 0 a 1). */
+const PCT = new Set(['scale', 'stretchX', 'stretchY', 'opacity']);
+
+/** Somar ou pôr o mesmo número em todas as escolhidas, de uma vez. */
+function ValueRow({ list, arrange }: { list: Clip[]; arrange: (o: Partial<ArrangeSpec>, label: string) => void }) {
+  const [prop, setProp] = useState('x');
+  const [add, setAdd] = useState(true);
+  const [value, setValue] = useState(0);
+  const props = VALUE_PROPS.filter((k) => list.some((c) => hasValue(c, k)));
+  const at = props.includes(prop) ? prop : props[0];
+  if (!at) return null;
+  const name = (k: string) => (k === 'level' ? 'Na frente' : k === 'scale' ? 'Tamanho' : k === 'rotZ' ? 'Giro' : (propDef(k)?.label ?? k));
+  const k = PCT.has(at) ? 100 : 1;
+  const unit = PCT.has(at) ? '%' : at === 'level' ? '' : (propDef(at)?.unit ?? '');
+  const having = list.filter((c) => hasValue(c, at));
+  /** Trocando: começa do valor da primeira, para ajustar a partir dele. */
+  const start = (p: string, sum: boolean) => {
+    const first = list.find((c) => hasValue(c, p));
+    setValue(sum || !first ? 0 : Math.round(valueNow(first, p, playback.get().time) * (PCT.has(p) ? 100 : 1) * 100) / 100);
+  };
+  return (
+    <>
+      <div className="field">
+        <label title="Muda o mesmo número em todas de uma vez. Com keyframes, a animação inteira anda junto.">Mudar em todas</label>
+        <select className="input" value={at} onChange={(e) => (setProp(e.target.value), start(e.target.value, add))} data-testid="multi-value-prop">
+          {props.map((p) => (
+            <option key={p} value={p}>
+              {name(p)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="field">
+        <label />
+        <div className="row wrap">
+          <button className={`btn small ${add ? 'on' : ''}`} title="Cada uma fica com o valor dela mais este número (use menos para diminuir)" onClick={() => (setAdd(true), start(at, true))} data-testid="multi-value-add">
+            Somar
+          </button>
+          <button className={`btn small ${add ? '' : 'on'}`} title="Todas ficam com este número (com keyframes, no tempo da agulha)" onClick={() => (setAdd(false), start(at, false))} data-testid="multi-value-set">
+            Trocar por
+          </button>
+          <div className="row">
+            <div className="unit-field">
+              <NumberField value={value} step={1} digits={2} onCommit={setValue} testId="multi-value" />
+              <span>{unit}</span>
+            </div>
+            <button
+              className="btn small"
+              title={having.length < list.length ? `Vale em ${having.length} das ${list.length} escolhidas` : 'Aplica em todas as escolhidas'}
+              onClick={() => arrange({ value: { prop: at, ...(add ? { by: value / k } : { to: value / k }) } }, `${name(at)} em ${having.length} camadas`)}
+              data-testid="multi-value-apply"
+            >
+              Aplicar
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
 export function MultiPanel() {
   useSession();
   const [frame, setFrame] = useState(false);
@@ -71,6 +132,7 @@ export function MultiPanel() {
           Agrupar
         </button>
       </div>
+      <ValueRow list={list} arrange={arrange} />
       <div className="field">
         <label title="A referência do alinhamento: a caixa em volta das escolhidas ou o quadro">Alinhar por</label>
         <div className="row">

@@ -270,7 +270,7 @@ describe('operações da tela Motion 3D', () => {
     expect(back.media.find((m) => m.id === 'im')).toMatchObject({ still: true, duration: 0, hasAudio: false });
     const old = JSON.parse(JSON.stringify(createProject()));
     old.tracks = old.tracks.filter((t: { kind: string }) => t.kind !== 'graphics' && t.kind !== 'camera');
-    expect(parseProject(old).tracks.map((t) => t.kind)).toEqual(['video', 'graphics', 'text', 'captions', 'effects', 'camera', 'sfx', 'voice', 'audio']);
+    expect(parseProject(old).tracks.map((t) => t.kind)).toEqual(['video', 'graphics', 'text', 'captions', 'effects', 'camera', 'sfx', 'voice', 'sounds', 'audio']);
     // Ligação que fecha uma volta ou aponta para quem não existe sai ao abrir.
     const bad = JSON.parse(JSON.stringify(p));
     bad.clips.find((c: { id: string }) => c.id === 't1').parentId = 's1';

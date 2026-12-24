@@ -2,7 +2,7 @@
 // em cima de uma camada fica presa nela (e, arrastada para fora, solta).
 
 import { useRef, useState } from 'react';
-import { settled } from '../core/attach';
+import { settleClip, settled } from '../core/attach';
 import { sidePoint } from '../core/link';
 import { type Clip, type Project, type ShapeClip, findClip, in3D } from '../core/model';
 import type { ShapeChanges } from '../core/operations';
@@ -26,7 +26,8 @@ export function linePlace(p: Project, own: ShapeClip, t: number): { pts: P2[]; b
   };
   const f = frame(c);
   // Presa, o que está na tela é o desenho do instante; quem guarda os pontos é a linha do projeto.
-  const g = linked ? frame(own) : f;
+  // Com a curva animada, o meio da linha anda com a barriga dela: os pontos guardados contam do meio parado.
+  const g = linked ? frame(own) : own.props.lineBend ? frame(settleClip(p, { ...own, props: Object.fromEntries(Object.entries(own.props).filter(([k]) => k !== 'lineBend')) }, t)) : f;
   return {
     pts: pointsNow(c.shape).map(([x, y]): P2 => [f.x + (x * f.cos - y * f.sin) * f.k, f.y + (x * f.sin + y * f.cos) * f.k]),
     back: ([x, y]) => {
@@ -90,7 +91,7 @@ export function LineOverlay({ project: p, clip: c, time: t, k, offX, offY, width
   const shown = snap && drag ? pts.map((q, i): P2 => (i === drag.i ? snap : q)) : pts;
   return (
     <svg ref={svg} className="line-overlay" width={width} height={height} data-testid="line-overlay">
-      {drag && <path className="line-ghost" d={pointsPath(shown.map(S), c.shape.smooth, c.shape.bend)} />}
+      {drag && <path className="line-ghost" d={pointsPath(shown.map(S), settled(p, c, t).c.shape)} />}
       {quad && <polygon className="line-target" points={quad.map((q) => S(q).join(',')).join(' ')} data-testid="line-target" />}
       {pts.map((q, i) => {
         const [x, y] = S(q);

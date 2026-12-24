@@ -57,6 +57,12 @@ export function frontLevel(p: Project, ids: ReadonlySet<string>): number {
 }
 
 export function frontLevelAt(p: Project, start: number, end: number, except?: ReadonlySet<string>): number {
+  const top = topLevelAt(p, start, end, except);
+  return top < 0 ? 0 : Math.min(LEVEL_MAX, top + 1);
+}
+
+/** O maior nível do que aparece entre `start` e `end` (−1: não há camada ali). */
+export function topLevelAt(p: Project, start: number, end: number, except?: ReadonlySet<string>): number {
   const inside = (c: Clip): boolean => {
     let up = (c as Layer3DFields).parentId;
     for (let i = 0; up && i < 50; i++) {
@@ -73,5 +79,5 @@ export function frontLevelAt(p: Project, start: number, end: number, except?: Re
     if ((c as { behind?: boolean }).behind) continue;
     top = Math.max(top, root?.get(c.id)?.[0] ?? 0);
   }
-  return top < 0 ? 0 : Math.min(LEVEL_MAX, top + 1);
+  return top;
 }
