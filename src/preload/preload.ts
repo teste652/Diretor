@@ -74,8 +74,12 @@ const api = {
   /** Quadros de um vídeo em sequência (exportação): abre um ffmpeg do instante `from` em diante, no tamanho pedido. */
   framesOpen: (path: string, from: number, width: number, height: number): Promise<{ id: number } | { error: string }> =>
     ipcRenderer.invoke('frames:open', { path, from, width, height }),
-  /** O quadro (YUV 4:2:0) mostrado no instante `t` do arquivo; os instantes só crescem. */
-  framesGet: (id: number, t: number): Promise<{ data: Uint8Array; pts: number } | { error: string }> => ipcRenderer.invoke('frames:get', id, t),
+  /**
+   * O quadro (YUV 4:2:0) mostrado no instante `t` do arquivo; os instantes só crescem. `have`: o tempo do quadro que
+   * quem pede já tem; se o quadro de `t` é esse mesmo, a resposta é só `same` (sem os dados de novo).
+   */
+  framesGet: (id: number, t: number, have?: number): Promise<{ data: Uint8Array; pts: number } | { same: true; pts: number } | { error: string }> =>
+    ipcRenderer.invoke('frames:get', id, t, have),
   framesClose: (id: number): Promise<boolean> => ipcRenderer.invoke('frames:close', id),
   /** Uma linha no registro das exportações (<dados do app>/exportacao.log): o tempo de cada etapa. */
   exportLog: (line: string): Promise<boolean> => ipcRenderer.invoke('export:log', line),

@@ -34,6 +34,15 @@ const byPath = new Map<string, ProxyStatus>();
 /** Proxies que o Chromium não abriu: a prévia volta ao original desse vídeo. */
 const broken = new Set<string>();
 let version = 0;
+/**
+ * Muda só quando o arquivo que a prévia abre pode ter mudado (um proxy ficou pronto, quebrou, o original sumiu ou
+ * voltou, o proxy foi ligado ou desligado, a qualidade trocou). O andamento de um proxy sendo feito (um aviso por ponto
+ * percentual) não conta: antes, cada aviso refazia o quadro parado da prévia, e num projeto pesado o app travava a cada
+ * instante enquanto um vídeo comprido era preparado.
+ */
+let sourceVersion = 0;
+/** Muda quando o estado de algum proxy muda (na fila, sendo feito, pronto, falhou), sem contar o andamento. */
+let stateVersion = 0;
 const listeners = new Set<() => void>();
 const emit = () => {
   version++;
@@ -48,6 +57,8 @@ function apply(st: ProxyStatus, fromList: boolean): void {
   // O original voltou (baixado de novo, HD ligado): o proxy dele recomeça, mesmo que o antigo estivesse pronto.
   if (fromList && cur && RANK[cur.state] > RANK[st.state] && !cur.originalMissing) return;
   byPath.set(st.path, st);
+  if (usable(cur) !== usable(st) || !!cur?.originalMissing !== !!st.originalMissing) sourceVersion++;
+  if (!cur || cur.state !== st.state || cur.proxyPath !== st.proxyPath || !!cur.originalMissing !== !!st.originalMissing || cur.width !== st.width || cur.height !== st.height) stateVersion++;
   if (st.originalMissing) warnMissing(st.path);
 }
 
@@ -70,12 +81,17 @@ export const proxies = {
     return () => listeners.delete(fn);
   },
   version: () => version,
+  /** Muda quando o arquivo que a prévia abre pode ter mudado (não a cada passo do andamento de um proxy). */
+  sourceVersion: () => sourceVersion,
+  /** Muda quando o estado de um proxy muda ou a prévia troca de arquivo (não a cada passo do andamento). */
+  stateVersion: () => stateVersion + sourceVersion,
   /** A prévia usa os proxies prontos? */
   enabled: () => enabled,
   setEnabled(v: boolean): void {
     if (v === enabled) return;
     enabled = v;
     write(PROXY_KEY, v ? 'on' : 'off');
+    sourceVersion++;
     emit();
   },
   quality: () => quality,
@@ -83,6 +99,7 @@ export const proxies = {
     if (q === quality) return;
     quality = q;
     write(QUALITY_KEY, q);
+    sourceVersion++;
     emit();
   },
   status: (path: string): ProxyStatus | undefined => byPath.get(path),
@@ -111,6 +128,7 @@ export const proxies = {
   markBroken(proxyPath: string): void {
     if (broken.has(proxyPath)) return;
     broken.add(proxyPath);
+    sourceVersion++;
     emit();
   },
   /** Resumo dos vídeos do projeto, para o botão da prévia. */

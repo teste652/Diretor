@@ -33,6 +33,22 @@ const emit = () => {
   for (const fn of listeners) fn();
 };
 
+// O andamento de um pedaço sendo refeito muda só o painel. A IMAGEM só muda quando fica pronto algo que um desenho
+// pediu e não tinha: é disso que a prévia quer saber (antes, cada aviso refazia o quadro parado inteiro).
+let imageVersion = 0;
+const imageListeners = new Set<() => void>();
+/** O que um desenho pediu e ainda não estava pronto: o pedaço (`chave`) ou um quadro dele (`chave|n`). */
+const missed = new Set<string>();
+const miss = (key: string): void => {
+  if (missed.size >= 512) missed.clear();
+  missed.add(key);
+};
+function arrived(key: string): void {
+  if (!missed.delete(key)) return;
+  imageVersion++;
+  for (const fn of imageListeners) fn();
+}
+
 const keyOf = (path: string, e: EraseItem) => `${path}|${JSON.stringify([e.from, e.to, e.soft ?? null, e.area])}`;
 const pathOf = (p: Project, c: VideoClip) => p.media.find((m) => m.id === c.mediaId && !m.still)?.path;
 
@@ -88,6 +104,7 @@ async function make(path: string, item: EraseItem, key: string): Promise<void> {
     const open = [...entries].filter((x): x is [string, Extract<Entry, { phase: 'ready' }>] => x[1].phase === 'ready').sort((a, b) => a[1].used - b[1].used);
     for (const [k] of open.slice(0, Math.max(0, open.length - OPEN))) entries.delete(k);
     emit();
+    arrived(key);
   }
 }
 
@@ -138,6 +155,7 @@ function decode(key: string, e: Extract<Entry, { phase: 'ready' }>, index: numbe
     })().finally(() => {
       decoding.delete(id);
       emit();
+      arrived(id);
     });
     decoding.set(id, d);
   }
@@ -153,7 +171,11 @@ function at(p: Project, c: VideoClip, src: number): { key: string; entry: Extrac
     if (item.off) continue;
     const key = keyOf(path, item);
     const entry = entries.get(key);
-    if (entry?.phase !== 'ready') continue;
+    if (entry?.phase !== 'ready') {
+      // Ainda não foi feito (ou está sendo): quando ficar pronto, o quadro é desenhado de novo.
+      if (entry?.phase !== 'failed') miss(key);
+      continue;
+    }
     const index = gridFrame(src, entry.head) - entry.head.first;
     // Um pouco antes, já abre: tocando, o quadro chega com a imagem pronta.
     if (index >= -12 && index < 0) void decode(key, entry, 0);
@@ -178,7 +200,10 @@ function clean(p: Project, c: VideoClip, src: number, f: VideoFrame): VideoFrame
   if (!list.length) return f;
   const ready = list.flatMap((x) => {
     const img = images.get(`${x.key}|${x.index}`);
-    if (!img) void decode(x.key, x.entry, x.index);
+    if (!img) {
+      miss(`${x.key}|${x.index}`);
+      void decode(x.key, x.entry, x.index);
+    }
     return img ? [{ img, head: x.entry.head }] : [];
   });
   if (!ready.length) return f;
@@ -237,6 +262,12 @@ export const erases = {
     return () => listeners.delete(fn);
   },
   version: () => version,
+  /** Avisa só quando a imagem pode ter mudado (ficou pronto um pedaço que algum desenho pediu e não tinha). */
+  onImage(fn: () => void): () => void {
+    imageListeners.add(fn);
+    return () => imageListeners.delete(fn);
+  },
+  imageVersion: () => imageVersion,
   busy: () => busy > 0,
   /** Faz em segundo plano o que falta para o projeto aberto. */
   request(p: Project): void {
@@ -319,4 +350,9 @@ export function initErases(): () => void {
 
 export function useErases(): number {
   return useSyncExternalStore(erases.subscribe, erases.version);
+}
+
+/** Para quem desenha o quadro: só muda quando a imagem pode ter mudado (não a cada passo do andamento). */
+export function useEraseImages(): number {
+  return useSyncExternalStore(erases.onImage, erases.imageVersion);
 }

@@ -47,6 +47,29 @@ const emit = () => {
   for (const fn of listeners) fn();
 };
 
+// O andamento de um recorte (cada punhado de quadros, cada pedaço do download) muda só o que os painéis mostram. A
+// IMAGEM só muda quando chega um recorte que algum desenho pediu e não tinha: é disso que a prévia quer saber. Antes,
+// qualquer aviso refazia o quadro parado inteiro, e o app travava a cada instante enquanto a IA recortava um vídeo.
+let imageVersion = 0;
+const imageListeners = new Set<() => void>();
+/** O que um desenho pediu e ainda não estava pronto: o vídeo (sem os dados dele) ou `caminho|bloco`. */
+const missed = new Set<string>();
+const MISSED_MAX = 512;
+const miss = (key: string): void => {
+  if (missed.size >= MISSED_MAX) missed.clear();
+  missed.add(key);
+};
+/** Chegou algo: se um desenho esperava por isto, avisa quem desenha. */
+function arrived(keys: Iterable<string>): void {
+  let hit = false;
+  for (const k of keys) if (missed.delete(k)) hit = true;
+  if (!hit) return;
+  imageVersion++;
+  for (const fn of imageListeners) fn();
+}
+/** O vídeo ganhou (ou pode ter ganhado) blocos: tudo o que se esperava dele. */
+const arrivedFrom = (path: string): void => arrived([...missed].filter((k) => k === path || k.startsWith(`${path}|`)));
+
 /** O pedido em andamento. */
 let job: { path: string; blocks: string[]; frames: number; total: number; download: number | null; done: Promise<void> } | null = null;
 
@@ -62,6 +85,7 @@ function source(path: string): Promise<Source> {
       const src = { fps: r.fps, phase: r.phase, blocks: new Set(r.blocks) };
       sources.set(path, src);
       emit();
+      arrivedFrom(path);
       return src;
     })();
     infos.set(path, s);
@@ -112,6 +136,7 @@ async function runJob(path: string, blocks: string[]): Promise<void> {
     job = null;
     finish();
     emit();
+    arrivedFrom(path);
   }
 }
 
@@ -126,7 +151,10 @@ function listen(): void {
       job.download = null;
       job.frames += e.frames;
       // Um bloco pronto já aparece na prévia, sem esperar os outros.
-      if (e.block !== undefined) sources.get(e.path)?.blocks.add(e.block);
+      if (e.block !== undefined) {
+        sources.get(e.path)?.blocks.add(e.block);
+        arrived([`${e.path}|${e.block}`]);
+      }
     }
     emit();
   });
@@ -188,6 +216,7 @@ function load(path: string, block: string): Promise<boolean> {
     })().finally(() => {
       loading.delete(key);
       emit();
+      arrived([key]);
     });
     loading.set(key, l);
   }
@@ -199,7 +228,10 @@ function placeOf(p: Project, c: VideoClip, srcT: number): { path: string; block:
   const m = mediaOf(p, c);
   const src = m && sources.get(m.path);
   if (!m || !src) {
-    if (m && !m.still && !failed.has(m.path) && window.diretor?.cutoutInfo) void source(m.path).catch(() => undefined);
+    if (m && !m.still && !failed.has(m.path) && window.diretor?.cutoutInfo) {
+      miss(m.path);
+      void source(m.path).catch(() => undefined);
+    }
     return null;
   }
   const f = gridFrame(Math.min(srcT, Math.max(0, m.duration - 0.5 / src.fps)), src);
@@ -220,6 +252,8 @@ function frameAt(p: Project, c: VideoClip, srcT: number): VideoFrame | null {
   if (!at) return null;
   const has = sources.get(at.path)!.blocks;
   const use = has.has(at.id) ? at.id : standIn(has, at.block);
+  // O recorte certo ainda não existe (nenhum, ou só um de antes no lugar): quando chegar, o quadro é refeito.
+  if (use !== at.id) miss(`${at.path}|${at.id}`);
   if (!use) return null;
   const tag = parseCutoutId(use)!.tag;
   const key = `${at.path}|${use}`;
@@ -228,6 +262,7 @@ function frameAt(p: Project, c: VideoClip, srcT: number): VideoFrame | null {
   const next = cutoutId(at.block + 1, tag);
   if (at.index >= 24 && has.has(next) && !loaded.has(`${at.path}|${next}`)) void load(at.path, next);
   if (!hit) {
+    miss(key);
     void load(at.path, use);
     return null;
   }
@@ -272,6 +307,15 @@ export const cutouts = {
     return () => listeners.delete(fn);
   },
   version: () => version,
+  /**
+   * Avisa só quando a imagem pode ter mudado: chegou um recorte que algum desenho pediu e não tinha. O andamento do
+   * recorte (subscribe) não redesenha nada.
+   */
+  onImage(fn: () => void): () => void {
+    imageListeners.add(fn);
+    return () => imageListeners.delete(fn);
+  },
+  imageVersion: () => imageVersion,
   /** Há um recorte sendo feito (o preparo dos trechos pesados espera). */
   busy: () => job !== null,
   /** Faz em segundo plano o que falta para o projeto aberto. */
@@ -314,9 +358,13 @@ export const cutouts = {
   },
   /** Tentar de novo (depois de cancelar ou falhar). */
   retry(p: Project): void {
+    // Um vídeo que tinha falhado volta a ser pedido pelo desenho: o quadro parado é refeito agora.
+    const again = [...failed.keys()];
     failed.clear();
     cancelledPaths.clear();
     emit();
+    for (const path of again) miss(path);
+    arrived(again);
     cutouts.request(p);
   },
 };
@@ -344,4 +392,9 @@ export function initCutouts(): () => void {
 
 export function useCutouts(): number {
   return useSyncExternalStore(cutouts.subscribe, cutouts.version);
+}
+
+/** Para quem desenha o quadro: só muda quando a imagem do recorte pode ter mudado (não a cada passo do andamento). */
+export function useCutoutImages(): number {
+  return useSyncExternalStore(cutouts.onImage, cutouts.imageVersion);
 }

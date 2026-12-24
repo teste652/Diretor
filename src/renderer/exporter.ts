@@ -13,6 +13,7 @@ import { imageGetter, imagePool, previewImageGetter } from './images';
 import { fontsReady } from './fonts';
 import { ExportVideos } from './exportVideos';
 import { ExportTimer } from './exportTimer';
+import { framesAgree, hasPicture, isRealGpu } from '../core/exportSurface';
 import { missingOriginalNote } from './proxies';
 
 export interface ExportProgress {
@@ -230,6 +231,47 @@ async function encodeAudioOnly(
   }
 }
 
+/**
+ * Onde o quadro da exportação é montado. Na placa de vídeo, o resultado de cada passe (cor, efeito, transição, 3D) e
+ * cada camada montada à parte (máscara, neon, mistura) entram no quadro sem sair da placa, e o quadro pronto é lido
+ * uma vez só. No processador (como era sempre, e como continua num computador sem placa), cada um deles tinha de ser
+ * lido da placa antes de entrar no quadro: várias leituras por quadro, cada uma parando tudo até a placa terminar.
+ * `willReadFrequently: false` (escrito, não deixado em branco) segura o canvas na placa: em branco, o Chromium passa o
+ * canvas para o processador na segunda leitura.
+ */
+type ExportSurface = { canvas: OffscreenCanvas; ctx: OffscreenCanvasRenderingContext2D; gpu: boolean };
+function exportSurface(w: number, h: number, gpu: boolean): ExportSurface {
+  const canvas = new OffscreenCanvas(w, h);
+  return { canvas, ctx: canvas.getContext('2d', { willReadFrequently: !gpu })!, gpu };
+}
+
+let gpuName: string | null = null;
+/** O nome da placa de vídeo, como o WebGL informa ('' se não há WebGL). */
+function gpuRenderer(): string {
+  if (gpuName !== null) return gpuName;
+  gpuName = '';
+  try {
+    const gl = new OffscreenCanvas(1, 1).getContext('webgl');
+    if (gl) {
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      gpuName = String((dbg && gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER) || '');
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  } catch {
+    /* sem WebGL: fica no processador */
+  }
+  return gpuName;
+}
+
+function hasRealGpu(): boolean {
+  const forced = (window as { __diretorExportCanvas?: 'placa' | 'processador' }).__diretorExportCanvas;
+  if (forced) return forced === 'placa';
+  return isRealGpu(gpuRenderer());
+}
+
+/** Quadros em que a conferência da placa ainda procura um quadro com imagem (depois disso, fica como está). */
+const SURFACE_CHECK_FRAMES = 120;
+
 async function renderAndEncode(
   project: Project,
   pool: VideoPool,
@@ -258,8 +300,10 @@ async function renderAndEncode(
     await api.exportCancel(jobId);
     return cancelled;
   }
-  const canvas = new OffscreenCanvas(outW, outH);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  let surface = exportSurface(outW, outH, hasRealGpu());
+  /** O quadro na placa já foi conferido com o do processador (ou a exportação está no processador). */
+  let surfaceChecked = !surface.gpu;
+  let surfaceNote: string | undefined;
   // Outro tamanho: o quadro do projeto é escalado; outra proporção, ele fica no meio com faixas pretas.
   const fit = fitTransform(W, H, outW, outH);
   const fitted = outW !== W || outH !== H;
@@ -269,7 +313,7 @@ async function renderAndEncode(
   const images = cache && fitted ? previewImageGetter(project, fit.scale) : imageGetter(project);
   const t0 = performance.now();
   // Os vídeos em sequência pelo ffmpeg (cada clipe confere o 1º quadro com o <video>; o que não bate é posicionado como antes).
-  const videos = new ExportVideos(pool, cache?.resolve ?? ((m) => m.path), !(window as { __diretorSeekVideos?: boolean }).__diretorSeekVideos);
+  const videos = new ExportVideos(pool, cache?.resolve ?? ((m) => m.path), !(window as { __diretorSeekVideos?: boolean }).__diretorSeekVideos, surface.gpu);
   const timer = new ExportTimer(fps);
   // O quadro anterior ainda indo para o ffmpeg enquanto este é desenhado (no máximo um de cada vez).
   let sending: Promise<boolean> | null = null;
@@ -297,29 +341,52 @@ async function renderAndEncode(
       // Os pedaços do quadro não tomam o elemento um do outro.
       const protect = new Set(shown.map((x) => x.clip.id));
       await timer.timeAsync('video', async () => {
-        for (const { clip, src } of shown) await videos.prepare(clip, project, src, protect);
+        // Um clipe que entra agora abre sozinho (confere o primeiro quadro com o <video>); os que já estão abertos
+        // pedem o quadro seguinte todos juntos: com dois ou mais vídeos no quadro, a espera de um não soma à do outro.
+        const open = shown.filter((x) => videos.isOpen(x.clip.id));
+        for (const { clip, src } of shown) if (!videos.isOpen(clip.id)) await videos.prepare(clip, project, src, protect);
+        await Promise.all(open.map(({ clip, src }) => videos.prepare(clip, project, src, protect)));
         videos.release(protect);
       });
       if (pool.failed.size) return await stop(`Um vídeo parou de abrir durante a exportação: ${[...pool.failed.keys()].join(', ')}`);
       await cutouts.open(project, t);
       await erases.open(project, t);
-      await sure3d(
-        () =>
-          timer.time('render', () =>
-            renderFrame(ctx, project, t, {
-              getVideoFrame: (c) => videos.frame(c) ?? pool.frame(c),
-              getImage: images,
-              colorize,
-              transition,
-              scene3d: timed3d,
-              effect,
-              ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}),
-            }),
-          ),
-        () => signal.cancelled,
-      );
+      const paint = (on: ExportSurface) =>
+        sure3d(
+          () =>
+            timer.time('render', () =>
+              renderFrame(on.ctx, project, t, {
+                getVideoFrame: (c) => videos.frame(c) ?? pool.frame(c),
+                getImage: images,
+                colorize,
+                transition,
+                scene3d: timed3d,
+                effect,
+                ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}),
+              }),
+            ),
+          () => signal.cancelled,
+        );
+      const read = (on: ExportSurface) => timer.time('read', () => on.ctx.getImageData(0, 0, outW, outH).data);
+      await paint(surface);
       if (signal.cancelled) return await stop('Cancelado.');
-      const data = timer.time('read', () => ctx.getImageData(0, 0, outW, outH).data);
+      let data = read(surface);
+      if (surface.gpu && (surface.ctx.isContextLost?.() || !surfaceChecked)) {
+        // A placa reiniciou no meio (o quadro lido não vale), ou o quadro na placa ainda não foi conferido: o mesmo
+        // quadro montado no processador. Se a placa falhou ou os dois não batem, o resto sai pelo processador.
+        const lost = surface.ctx.isContextLost?.() ?? false;
+        const cpu = exportSurface(outW, outH, false);
+        await paint(cpu);
+        if (signal.cancelled) return await stop('Cancelado.');
+        const sure = read(cpu);
+        if (lost || !framesAgree(data, sure)) {
+          surfaceNote = lost ? 'a placa reiniciou' : 'o quadro da placa não bateu com o do processador';
+          surface = cpu;
+          videos.setGpu(false);
+          surfaceChecked = true;
+          data = sure;
+        } else if (hasPicture(sure) || f + 1 >= SURFACE_CHECK_FRAMES) surfaceChecked = true;
+      }
       if (sending) {
         const accepted = await timer.timeAsync('encode', () => sending!);
         sending = null;
@@ -339,7 +406,9 @@ async function renderAndEncode(
     const seconds = (performance.now() - t0) / 1000;
     if (signal.cancelled) return await stop('Cancelado.');
     const res = await api.exportFinish(jobId);
-    void api.exportLog?.(timer.report({ kind: cache ? 'trecho' : 'video', ok: res.ok, encoder, size: `${outW}x${outH}`, fps, frames: total, seconds, videos: videos.stats }));
+    void api.exportLog?.(
+      timer.report({ kind: cache ? 'trecho' : 'video', ok: res.ok, encoder, size: `${outW}x${outH}`, fps, frames: total, seconds, videos: videos.stats, quadro: surface.gpu ? 'placa' : 'processador', ...(surfaceNote ? { quadroNota: surfaceNote } : {}) }),
+    );
     if (res.ok) return { ok: true, outPath: res.outPath ?? outPath, warning: res.warning, encoder, frames: total, seconds };
     // Cancelar enquanto o ffmpeg finaliza é cancelamento, não "Falha na exportação".
     if (res.cancelled || signal.cancelled) return cancelled;
