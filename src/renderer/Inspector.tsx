@@ -11,6 +11,8 @@ import {
   type Clip,
   clipLabel,
   findClip,
+  GROUP_LOOK_KEYS,
+  GROUP_LOOK_LABEL,
   IMAGE_FIT_LABEL,
   IMAGE_FITS,
   type EffectClip,
@@ -29,6 +31,7 @@ import {
   type Project,
   sameAspect,
   type SfxClip,
+  type ShapeClip,
   type TextStyle,
   type VideoClip,
   type VideoFxClip,
@@ -152,7 +155,10 @@ function InspectorBody() {
         <PlacementSection clip={c} props={animProps} time={t} local={local} />
         <GroupSpace clip={c} time={t} />
         <StickSection clip={c} time={t} />
+        <GroupPieceSection clip={c as ShapeClip} time={t} />
         <ExtrasSection clip={c} time={t} />
+        <MaskSection clip={c} time={t} />
+        <MatteSection clip={c} />
         <ClickSection key={`click-${c.id}`} clip={c} time={t} />
         {(keyframeGroups(c).length > 0 || s.selection.keyframe?.clipId === c.id) && (
           <div className="section">
@@ -385,6 +391,68 @@ function InspectorBody() {
           <SelectedKeyframe clip={c} />
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * O grupo como uma peça só: o que vale para o desenho de todas as camadas dele juntas (a máscara, o molde, a sombra e o
+ * rastro ficam nas seções de sempre, logo abaixo). Num projeto de antes, o que estava guardado no grupo e nunca
+ * apareceu fica desligado até a pessoa escolher.
+ */
+function GroupPieceSection({ clip: c, time: t }: { clip: ShapeClip; time: number }) {
+  const g = c.group!;
+  const shapes = groupMembers(session.view, c.id).filter((m) => m.kind === 'shape' && !isGroup(m));
+  const kept = GROUP_LOOK_KEYS.filter((k) => g.unused?.[k] !== undefined).map((k) => GROUP_LOOK_LABEL[k]);
+  const look = (o: Partial<Extract<Op, { op: 'setGroupLook' }>>, label: string) => run([{ op: 'setGroupLook', clipId: c.id, ...o }], label);
+  return (
+    <div className="section" data-testid="group-piece">
+      <h4 title="Tudo aqui vale para o grupo inteiro, como se as camadas dele fossem um desenho só">Grupo como peça só</h4>
+      {kept.length > 0 && (
+        <div className="group-kept" data-testid="group-kept">
+          <p className="hint">
+            Este grupo veio de um projeto de antes com {kept.join(', ')} que nunca {kept.length > 1 ? 'apareceram' : 'apareceu'} no vídeo. Para o vídeo não mudar sozinho, {kept.length > 1 ? 'continuam desligados' : 'continua desligado'}.
+          </p>
+          <div className="row wrap">
+            <button className="btn small" title="Passa a valer no grupo inteiro (o vídeo muda)" onClick={() => look({ restore: 'on' }, 'Ligar o visual do grupo')} data-testid="group-kept-on">
+              Ligar
+            </button>
+            <button className="btn small" title="Joga fora o que estava guardado (o vídeo fica como está)" onClick={() => look({ restore: 'drop' }, 'Apagar o visual antigo do grupo')} data-testid="group-kept-drop">
+              Apagar
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="field">
+        <label title="Uma forma de dentro do grupo vira a janela dele: ela continua aparecendo, e as outras camadas só aparecem dentro dela. Mudar a largura, a altura ou os cantos da forma muda o recorte.">Recortar pela forma</label>
+        <select className="input" value={g.clipBy ?? ''} onChange={(e) => look({ clipBy: e.target.value || null }, e.target.value ? 'Recortar pela forma' : 'Tirar o recorte pela forma')} data-testid="group-clip-by">
+          <option value="">Nenhuma</option>
+          {shapes.map((m) => (
+            <option key={m.id} value={m.id}>
+              {(clipLabel(m) || m.id).slice(0, 40)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="field">
+        <label title="Como o grupo inteiro se junta ao que está embaixo. Clarear e Somar: o preto some e o claro acende. Multiplicar: o branco some.">Mistura</label>
+        <select
+          className="input"
+          value={c.blend ?? 'normal'}
+          title={BLEND_MODES.find((b) => b.id === (c.blend ?? 'normal'))?.hint}
+          onChange={(e) => run([{ op: 'updateClip', clipId: c.id, set: { blend: e.target.value as BlendMode } }], `Mistura: ${BLEND_MODES.find((b) => b.id === e.target.value)?.label}`)}
+          data-testid="group-blend"
+        >
+          {BLEND_MODES.map((b) => (
+            <option key={b.id} value={b.id} title={b.hint}>
+              {b.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <LookRow clip={c} prop="shapeBlur" time={t} label="Desfoque" help="Desfoca o grupo inteiro de uma vez (o desenho de todas as camadas juntas)." testId="group-blur" />
+      <SceneLightFields clip={c} />
+      <VideoFxField clip={c} />
     </div>
   );
 }
@@ -1335,6 +1403,10 @@ function ShapeExtras({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 's
         </div>
       )}
       {sh.color2 && !sh.radial && <LookRow clip={c} prop="shapeAngle" time={t} label="Direção (°)" testId="look-shapeAngle" />}
+      <LookRow clip={c} prop="shapeRadialX" time={t} label="Centro X" help="Onde fica o meio do degradê redondo, a partir do meio da forma (px). Pode ficar fora da forma." testId="look-shapeRadialX" />
+      <LookRow clip={c} prop="shapeRadialY" time={t} label="Centro Y" help="Para baixo é positivo (px a partir do meio da forma)." testId="look-shapeRadialY" />
+      <LookRow clip={c} prop="shapeRadialReach" time={t} label="Alcance" help="Até onde o degradê redondo chega na última cor (px). 0: sozinho, metade do lado maior da forma." testId="look-shapeRadialReach" />
+      <LookRow clip={c} prop="shapeColor3At" time={t} label="Lugar da cor do meio (%)" help="Em que ponto do caminho fica a cor do meio: 50 é bem no meio." testId="look-shapeColor3At" />
       <div className="field">
         <label title="Um desenho repetido por cima da cor: grid (quadrados), pontos, xadrez, listras...">Quadriculado</label>
         <select

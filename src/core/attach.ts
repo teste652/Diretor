@@ -238,6 +238,25 @@ function groupSim(p: Project, g: ShapeClip, t: number): Sim {
 }
 
 /**
+ * Onde o plano de um grupo plano (o quadro inteiro, onde vale a máscara dele) aparece na tela no instante `t`: o
+ * lugar, o tamanho e o giro do grupo e dos grupos de fora, em volta do meio do quadro. null: o grupo (ou um de fora)
+ * está no espaço 3D, e o plano dele é o da matriz 3D.
+ */
+export function groupPlaneSim(p: Project, g: ShapeClip, t: number, shown?: ShownTime): Sim | null {
+  let at = STILL;
+  const seen = new Set<string>();
+  for (let h: ShapeClip | undefined = g; h && !seen.has(h.id); h = groupOf(p, h)) {
+    if (is3D(h as Clip)) return null;
+    seen.add(h.id);
+    seen.add(h.id);
+    at = join(groupSim(p, h, t), at);
+    const held = h.pin && pinSim(p, h.pin, t, shown);
+    if (held) at = join(held, at);
+  }
+  return at;
+}
+
+/**
  * Tudo o que a camada recebe de fora (o vídeo em que está presa e os grupos) e a opacidade dos grupos. null: nada.
  * `only`: só até este (o id da própria camada: só o vídeo; o de um grupo: até ele).
  */

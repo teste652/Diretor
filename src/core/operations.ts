@@ -553,7 +553,8 @@ export function planePx(p: Project, c: Clip): { w: number; h: number } {
       return { w: m.width * k, h: m.height * k };
     }
   }
-  if (c.kind === 'shape') return { w: c.shape.width, h: c.shape.height };
+  // O plano do grupo é o quadro inteiro (a máscara dele vale para o desenho de todas as camadas juntas).
+  if (c.kind === 'shape' && !c.group) return { w: c.shape.width, h: c.shape.height };
   return { w: p.settings.width, h: p.settings.height };
 }
 
@@ -563,7 +564,7 @@ export function planeAspect(p: Project, c: Clip): number {
     if (m && m.width > 0 && m.height > 0) return m.width / m.height;
     return p.settings.width / p.settings.height;
   }
-  if (c.kind === 'shape') return c.shape.width / Math.max(1, c.shape.height);
+  if (c.kind === 'shape') return c.group ? p.settings.width / p.settings.height : c.shape.width / Math.max(1, c.shape.height);
   if (c.kind === 'title' || c.kind === 'caption') {
     const lines = c.text.split('\n');
     const fs = c.style.fontSize;
