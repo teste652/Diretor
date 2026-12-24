@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { isGroup, withMembers } from '../core/attach';
 import { type Clip, type Project, type Track, type MediaClip, type MediaItem, type TimelineTag, type VideoClip, VIDEO_ROW_MAX, canHaveVideoFx, clipLabel, in3D, isBehind, isMediaClip, isProjectFps, isSoundTrack, newId, projectDuration, videoRow } from '../core/model';
 import { liftedByPlan, plannedMove, plannedMoveOps, videoRowCount } from '../core/videoRows';
@@ -11,6 +11,9 @@ import { isActiveAt } from '../core/render';
 import { fmtFps } from '../core/exportSettings';
 import { snapToFrame } from '../core/time';
 import { transitionLabel, transitionSpans, videoSeams } from '../core/transitions';
+import { useSettled } from './settled';
+import { TimelineMap, type MapRect } from './TimelineMap';
+import { timelineView } from './timelineView';
 import { fmtTime, marks, playback, seamSelection, session, setCompare, useMarks, usePlayback, useSeamSelection, useSession } from './store';
 import {
   type FitKey,
@@ -53,7 +56,8 @@ import {
 import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
 import { chooseProjectFps } from './projectFps';
-import { canDetachAudio, captionToTitles, copySelection, cutSelection, detachAudio, freezeAtPlayhead, moveVideoRow, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard, trimHint, trimToPlayhead, groupSelection, ungroupSelection } from './editActions';
+import { canDetachAudio, captionToTitles, copySelection, cutSelection, detachAudio, duplicateSelection, freezeAtPlayhead, moveVideoRow, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard, trimHint, trimToPlayhead, groupSelection, ungroupSelection, zoomTimeline } from './editActions';
+import { areaSizes } from './areaSizes';
 import { shortcutsCard } from './shortcuts';
 import { timelineAt, timelineCursor } from './timelineCursor';
 import { fxDrag, type FxKind } from './fxDrag';
@@ -78,6 +82,7 @@ import { autoCaptions, useAutoCaptions } from './autoCaptions';
 import { useVoice } from './voice';
 import { cursorAnchoredScroll, usePinchZoom } from './pinchZoom';
 import './timeline-appearance.css';
+import './timeline-map.css';
 import { speedLabel, speedOf } from '../core/speed';
 import { COVERED_WHOLE, type CoveredVideo, coverageReport, noticeableCovered } from '../core/coverage';
 import { imagePool } from './images';
@@ -184,6 +189,11 @@ const OPTIONAL: Track['kind'][] = ['camera', 'graphics', 'effects', 'sfx', 'voic
  */
 const STACKED: Lane['kind'][] = ['camera', 'captions', 'text', 'effects', 'graphics', 'sfx', 'voice', 'audio'];
 const ROW_H = 42;
+/** Faixas baixas (timelineView.dense): as de texto, legenda, imagem, forma e efeito ficam com quase metade da altura. */
+const DENSE_ROW_H = 22;
+const DENSE_LANE_H = 26;
+/** Altura da régua dos tempos (px), igual à do CSS. */
+const RULER_H = 28;
 /** A faixa Vídeo é mais alta: o clipe leva a imagem em cima e as barrinhas do som embaixo. */
 const VIDEO_LANE_H = 58;
 /** Música e Áudio também: o nome em cima e as barrinhas embaixo (o bloco tem 40 px, ver timeline-appearance.css). */
@@ -466,16 +476,32 @@ export function Timeline() {
   const [drag, setDrag] = useState<DragState | null>(null);
   /** Rolagem e largura da área da linha do tempo (px): só o que está perto dela é desenhado. */
   const [area, setArea] = useState({ left: 0, width: 0 });
+  /** Rolagem para cima e para baixo (a área das faixas inteira): para a régua ficar à vista e para o mapa. */
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [vert, setVert] = useState({ top: 0, height: 0 });
+  const dense = useSyncExternalStore(timelineView.subscribe, timelineView.dense);
+  const tall = useSyncExternalStore(timelineView.subscribe, timelineView.tall);
+  // A divisória arrastada depois de aumentar: o botão volta a dizer "Aumentar".
+  useSyncExternalStore(areaSizes.subscribe, () => areaSizes.get().timeline);
   const total = Math.max(projectDuration(view), 5);
   const width = timelineWidth(total, pps, area.width, dragReach(view, drag));
   const zb = zoomBounds(total, area.width);
   const draft = s.draftInfo;
   const coverage = useCoverage(view);
+  /** O projeto depois de a pessoa parar de mexer: para as barras dos trechos pesados (a conta percorre o projeto todo). */
+  const settledView = useSettled(view);
 
   // A rolagem é lida uma vez por quadro; a largura, quando a área muda de tamanho.
   const readArea = useCallback(() => {
     const el = scrollRef.current;
     if (el) setArea((a) => (a.left === el.scrollLeft && a.width === el.clientWidth ? a : { left: el.scrollLeft, width: el.clientWidth }));
+    const body = bodyRef.current;
+    if (body) {
+      setVert((v) => (v.top === body.scrollTop && v.height === body.clientHeight ? v : { top: body.scrollTop, height: body.clientHeight }));
+      // Quanto dá para rolar para baixo: a régua (e o canto dela) desce junto com a rolagem e fica sempre à vista
+      // (timeline-map.css: a animação é ligada à rolagem, sem conta a cada quadro).
+      body.style.setProperty('--tl-max-y', `${Math.max(0, body.scrollHeight - body.clientHeight)}px`);
+    }
   }, []);
   useLayoutEffect(() => {
     const el = scrollRef.current!;
@@ -490,10 +516,14 @@ export function Timeline() {
     const ro = new ResizeObserver(readArea);
     ro.observe(el);
     el.addEventListener('scroll', onScroll, { passive: true });
+    const body = bodyRef.current;
+    if (body) ro.observe(body);
+    body?.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       cancelAnimationFrame(frame);
       ro.disconnect();
       el.removeEventListener('scroll', onScroll);
+      body?.removeEventListener('scroll', onScroll);
     };
   }, [readArea]);
   // Zoom pelo controle: a agulha fica no mesmo ponto da tela (fora da área, o meio da área). A rolagem nova é
@@ -1054,10 +1084,39 @@ export function Timeline() {
   laneLayout.current.videoRows = videoRows;
   /** Distância do alto da faixa Vídeo até a linha `row`. */
   const videoRowTop = (row: number) => (videoRows - 1 - row) * VIDEO_LANE_H;
-  const rowH = (l: Lane) => (isSoundTrack(l.kind) ? SOUND_ROW_H : ROW_H);
+  /** Faixas baixas: só nas faixas sem imagem nem onda dentro do bloco (a Vídeo e as de som continuam altas). */
+  const lowLane = (l: Lane) => dense && l.kind !== 'video' && !isSoundTrack(l.kind);
+  const rowH = (l: Lane) => (isSoundTrack(l.kind) ? SOUND_ROW_H : lowLane(l) ? DENSE_ROW_H : ROW_H);
   const laneH = (l: Lane) =>
-    l.kind === 'video' ? VIDEO_LANE_H * videoRows : (isSoundTrack(l.kind) ? SOUND_LANE_H : 48) + ((laneRows.get(l.label)?.count ?? 1) - 1) * rowH(l);
+    l.kind === 'video' ? VIDEO_LANE_H * videoRows : (isSoundTrack(l.kind) ? SOUND_LANE_H : lowLane(l) ? DENSE_LANE_H : 48) + ((laneRows.get(l.label)?.count ?? 1) - 1) * rowH(l);
   const rowTop = (l: Lane, clipId: string) => (l.kind === 'video' ? videoRowTop(videoRowsOf.get(clipId) ?? 0) : (laneRows.get(l.label)?.rows.get(clipId) ?? 0) * rowH(l));
+  // O mapa (TimelineMap): todas as faixas, de cima para baixo, e a parte delas que está à vista.
+  const lanesHeight = LANES.reduce((n, l) => n + laneH(l), 0);
+  const mapRects = useRef<() => MapRect[]>(() => []);
+  mapRects.current = () => {
+    const out: MapRect[] = [];
+    let top = 0;
+    for (const l of LANES) {
+      const h = l.kind === 'video' ? VIDEO_LANE_H : rowH(l);
+      for (const c of laneClips.get(l.label) ?? []) out.push({ start: c.start, end: c.start + c.duration, top: top + rowTop(l, c.id), height: h, kind: c.kind });
+      top += laneH(l);
+    }
+    return out;
+  };
+  const readMapRects = useCallback(() => mapRects.current(), []);
+  const mapGeom = useRef({ width, lanes: lanesHeight });
+  mapGeom.current = { width, lanes: lanesHeight };
+  const goMap = useCallback((fx: number, fy: number) => {
+    const el = scrollRef.current;
+    const body = bodyRef.current;
+    if (el) el.scrollLeft = fx * mapGeom.current.width - el.clientWidth / 2;
+    if (body) body.scrollTop = fy * mapGeom.current.lanes - (body.clientHeight - RULER_H) / 2;
+  }, []);
+  // Sempre à vista enquanto a pessoa não esconder: aparecer e sumir com o zoom faria a prévia mudar de tamanho toda hora.
+  // A altura da linha do tempo cresce o tamanho dele (EditorPanels.tsx), então ele não tira faixa.
+  const mapOn = useSyncExternalStore(timelineView.subscribe, timelineView.map);
+  /** Muda quando o desenho do mapa precisa ser refeito: o projeto parou de mudar, ou as faixas mudaram de altura. */
+  const mapStamp = useMemo(() => ({}), [settledView, dense, lanesHeight, videoRows]);
   // Dois cliques no vazio de uma faixa, entre dois clipes: o de depois (e os seguintes) anda para trás e gruda no de
   // antes (closeGapOps). Na faixa Vídeo vale a linha debaixo do ponteiro. A agulha vai para a emenda nova.
   emptyDouble.current = (clientX, clientY, el) => {
@@ -1236,11 +1295,44 @@ export function Timeline() {
             style={{ accentColor: 'var(--accent)', width: 120 }}
           />
         </span>
+        <button className="btn ghost icon" title="Ver tudo: o projeto inteiro na largura da linha do tempo (Shift+Z)" aria-label="Ver tudo" onClick={() => zoomTimeline('fit')} data-testid="timeline-fit">
+          {Icon.fitAll}
+        </button>
+        <button
+          className={`btn ghost icon${dense ? ' on' : ''}`}
+          title={dense ? 'Faixas na altura normal' : 'Faixas baixas: cabem quase o dobro de linhas de títulos, legendas, imagens e efeitos'}
+          aria-label="Faixas baixas"
+          aria-pressed={dense}
+          onClick={() => timelineView.toggleDense()}
+          data-testid="timeline-dense"
+        >
+          {Icon.rows}
+        </button>
+        <button
+          className={`btn ghost icon${tall ? ' on' : ''}`}
+          title={tall ? 'Linha do tempo na altura de antes' : 'Aumentar a linha do tempo: ela cresce para cima até o máximo'}
+          aria-label="Aumentar a linha do tempo"
+          aria-pressed={tall}
+          onClick={() => timelineView.toggleTall()}
+          data-testid="timeline-tall"
+        >
+          {Icon.tall}
+        </button>
+        <button
+          className={`btn ghost icon${mapOn ? ' on' : ''}`}
+          title={mapOn ? 'Esconder o mapa da linha do tempo' : 'Mostrar o mapa: o projeto inteiro numa tirinha embaixo, com um clique leva até o lugar'}
+          aria-label="Mapa da linha do tempo"
+          aria-pressed={mapOn}
+          onClick={() => timelineView.setMap(!mapOn)}
+          data-testid="timeline-map-toggle"
+        >
+          {Icon.map}
+        </button>
         <button className="btn ghost icon" title="Atalhos (?)" onClick={() => shortcutsCard.toggle()} data-testid="shortcuts">
           {Icon.keyboard}
         </button>
       </div>
-      <div className="tl-body">
+      <div className="tl-body" ref={bodyRef}>
         <div className="tl-heads">
           {/* No canto da régua, ao lado de onde as etiquetas aparecem (a barra de cima já está cheia). */}
           <div className="tl-corner">
@@ -1261,7 +1353,7 @@ export function Timeline() {
             const allMuted = videoClips.length > 0 && videoClips.every((c) => c.muted);
             const trackSilent = !!tr && (tr.hidden || tr.muted);
             return (
-              <div className={`tl-head${selectedLanes.has(l.label) ? ' has-selection' : ''}`} key={l.label} data-lane-head={laneKey(l)} style={{ height: laneH(l) }}>
+              <div className={`tl-head${selectedLanes.has(l.label) ? ' has-selection' : ''}${lowLane(l) ? ' low' : ''}${laneH(l) > 64 ? ' multi' : ''}`} key={l.label} data-lane-head={laneKey(l)} style={{ height: laneH(l) }}>
                 {sound ? (
                   <button
                     className={`mini ${trackSilent ? 'off' : ''}`}
@@ -1319,7 +1411,7 @@ export function Timeline() {
                   {t % 1 ? '' : fmtTime(t)}
                 </div>
               ))}
-              <CacheBars project={view} pps={pps} t0={t0} t1={t1} />
+              <CacheBars project={settledView} pps={pps} t0={t0} t1={t1} />
               <RulerTagPins tags={rulerTags} pps={pps} t0={t0} t1={t1} live={tagLive} selected={tagSel} onTagDown={onTagDown} />
             </div>
             {LANES.map((l) => {
@@ -1327,7 +1419,7 @@ export function Timeline() {
               const clips = inWindow(laneClips.get(l.label) ?? []);
               return (
                 <div
-                  className={`lane${selectedLanes.has(l.label) ? ' has-selection' : ''}`}
+                  className={`lane${selectedLanes.has(l.label) ? ' has-selection' : ''}${lowLane(l) ? ' low' : ''}`}
                   key={l.label}
                   data-lane={laneKey(l)}
                   style={{ height: laneH(l) }}
@@ -1468,6 +1560,16 @@ export function Timeline() {
           </div>
         </div>
       </div>
+      {mapOn && (
+        <TimelineMap
+          rects={readMapRects}
+          stamp={mapStamp}
+          seconds={width / pps}
+          contentHeight={lanesHeight}
+          view={{ x: area.left / width, w: area.width / width, y: vert.top / Math.max(1, lanesHeight), h: Math.max(0, vert.height - RULER_H) / Math.max(1, lanesHeight) }}
+          onGo={goMap}
+        />
+      )}
       {clipMenu && <ClipMenu menu={clipMenu} close={() => setClipMenu(null)} />}
       <TagMenu />
       {kfMenu && (
@@ -1904,8 +2006,9 @@ function CoveredZones({ clip: c, covered, pps }: { clip: Clip; covered: CoveredV
  * conta quando o projeto muda e quando uma imagem termina de carregar (a transparência dela passa a ser conhecida).
  */
 function useCoverage(view: Project): Map<string, CoveredVideo & { names: string }> {
-  // A conta (uns 15 ms num projeto de 10 min com centenas de clipes) roda depois de a edição aparecer na tela.
-  const p = useDeferredValue(view);
+  // A conta (uns 15 a 30 ms num projeto com centenas de clipes) só roda quando a pessoa para de mexer: arrastando um
+  // número ou um clipe, cada passo é um projeto novo.
+  const p = useSettled(view);
   const [loaded, setLoaded] = useState(0);
   useEffect(() => {
     const off = imagePool.onLoad(() => setLoaded((n) => n + 1));
@@ -1967,6 +2070,7 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
     <div ref={box} className="ctx-menu clip-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()} data-testid="clip-menu">
       {item('Copiar', 'Ctrl+C', () => void copySelection(), 'clip-menu-copy')}
       {item('Recortar', 'Ctrl+X', cutSelection, 'clip-menu-cut')}
+      {item('Duplicar', 'Ctrl+J', duplicateSelection, 'clip-menu-duplicate')}
       {item('Colar na agulha', 'Ctrl+V', pasteAtPlayhead, 'clip-menu-paste', !board)}
       {item('Colar efeitos', 'Ctrl+Alt+V', pasteEffects, 'clip-menu-effects', !canEffects)}
       <hr />

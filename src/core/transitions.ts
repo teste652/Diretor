@@ -28,7 +28,9 @@ export type TransitionType =
   | 'blurDissolve'
   | 'zoomBlur'
   | 'lightLeak'
-  | 'filmBurn';
+  | 'filmBurn'
+  | 'spin'
+  | 'speedRamp';
 
 /** Para onde a imagem anda (empurrar, deslizar, cortina, chicote): "left" = a imagem nova entra pela direita e anda para a esquerda. */
 export type TransitionDirection = 'left' | 'right' | 'up' | 'down';
@@ -50,6 +52,8 @@ export interface TransitionDef {
   duration: number;
   /** Aceita direção. */
   directional: boolean;
+  /** A direção é o sentido do giro: só "right" (horário) e "left" (anti-horário). */
+  turns?: boolean;
   /** Uma frase sobre o efeito (dica do botão e ajuda do Claude). */
   hint: string;
 }
@@ -68,6 +72,8 @@ export const TRANSITIONS: TransitionDef[] = [
   { id: 'zoomBlur', label: 'Zoom com desfoque', group: 'premium', duration: 0.5, directional: false, hint: 'zoom rápido com rastro do centro para fora' },
   { id: 'lightLeak', label: 'Vazamento de luz', group: 'luz', duration: 1.2, directional: false, hint: 'luz quente de filme passa pela tela na troca' },
   { id: 'filmBurn', label: 'Queima de filme', group: 'luz', duration: 1.2, directional: false, hint: 'a película queima em laranja e branco e revela a cena nova' },
+  { id: 'spin', label: 'Giro', group: 'premium', duration: 0.6, directional: true, turns: true, hint: 'a cena antiga sai girando cada vez mais rápido e a nova chega girando e freia, com rastro' },
+  { id: 'speedRamp', label: 'Rampa de velocidade', group: 'premium', duration: 0.8, directional: false, hint: 'o vídeo acelera até o corte e a cena nova chega rápida e freia; o som segue normal' },
 ];
 
 export const TRANSITION_GROUPS: { id: TransitionGroup; label: string }[] = [
@@ -81,6 +87,12 @@ export const DIRECTIONS: { id: TransitionDirection; label: string; arrow: string
   { id: 'right', label: 'para a direita', arrow: '→' },
   { id: 'up', label: 'para cima', arrow: '↑' },
   { id: 'down', label: 'para baixo', arrow: '↓' },
+];
+
+/** Os dois sentidos do giro (transição "Giro"). */
+export const TURNS: { id: TransitionDirection; label: string; arrow: string }[] = [
+  { id: 'left', label: 'no sentido anti-horário', arrow: '↺' },
+  { id: 'right', label: 'no sentido horário', arrow: '↻' },
 ];
 
 /** Menor e maior duração (s). */
@@ -150,6 +162,35 @@ function seedOf(a: VideoClip, b: VideoClip): number {
   return ((h >>> 0) % 1000) / 1000;
 }
 
+// ---------- rampa de velocidade ----------
+
+/** Quantas vezes mais rápido o vídeo anda no corte. */
+export const RAMP_PEAK = 4;
+/** Quanto de arquivo (em s da linha do tempo) cada lado da rampa gasta além do tempo que passa. */
+export const rampExtra = (duration: number): number => ((duration / 2) * (RAMP_PEAK - 1)) / 4;
+
+/**
+ * O instante que o vídeo mostra em `t` dentro da rampa e a velocidade dele ali. O de antes vai de 1× a RAMP_PEAK× até
+ * o corte (adianta); o de depois começa atrasado o mesmo tanto, a RAMP_PEAK×, e chega a 1× no fim da janela.
+ */
+export function rampTime(s: TransitionSpan, side: 'a' | 'b', t: number): { t: number; rate: number } {
+  const half = s.duration / 2;
+  const q = Math.min(1, Math.max(0, (side === 'a' ? t - s.t0 : s.t1 - t) / half));
+  const off = rampExtra(s.duration) * q ** 4;
+  return { t: side === 'a' ? t + off : t - off, rate: 1 + (RAMP_PEAK - 1) * q ** 3 };
+}
+
+/** A rampa de velocidade em que o vídeo `c` está no instante `t` (só o lado que aparece: antes do corte, o de antes). */
+export function rampAt(p: Project, c: Clip, t: number): { span: TransitionSpan; side: 'a' | 'b' } | undefined {
+  if (c.kind !== 'video') return undefined;
+  for (const s of transitionSpans(p)) {
+    if (s.type !== 'speedRamp' || t < s.t0 - 1e-9 || t >= s.t1 - 1e-9) continue;
+    if (s.a.id === c.id && t < s.cut - 1e-9) return { span: s, side: 'a' };
+    if (s.b.id === c.id && t >= s.cut - 1e-9) return { span: s, side: 'b' };
+  }
+  return undefined;
+}
+
 const spanCache = new WeakMap<Project, TransitionSpan[]>();
 
 /**
@@ -174,6 +215,8 @@ export function transitionSpans(p: Project): TransitionSpan[] {
     // Um quadro parado tem sobra sem fim (é o mesmo quadro antes e depois). A sobra conta no tempo da linha do tempo:
     // com velocidade, um segundo do arquivo dura 1/speed na tela.
     const tailA = a.freeze ? Infinity : mA ? (mA.duration - sourceEnd(a)) / speedOf(a) : Infinity;
+    // Na rampa de velocidade cada lado só aparece no próprio pedaço, mas gasta mais arquivo do que o tempo que passa.
+    const need = tr.type === 'speedRamp' ? rampExtra(duration) : half;
     out.push({
       a,
       b,
@@ -183,8 +226,8 @@ export function transitionSpans(p: Project): TransitionSpan[] {
       duration,
       t0: cut - half,
       t1: cut + half,
-      holdA: Math.max(0, half - Math.max(0, tailA)),
-      holdB: b.freeze ? 0 : Math.max(0, half - b.in / speedOf(b)),
+      holdA: Math.max(0, need - Math.max(0, tailA)),
+      holdB: b.freeze ? 0 : Math.max(0, need - b.in / speedOf(b)),
       seed: seedOf(a, b),
     });
   }
@@ -208,6 +251,8 @@ export function visualExtent(p: Project, c: Clip): [number, number] {
   let e = c.start + c.duration;
   if (c.kind === 'video') {
     for (const sp of transitionSpans(p)) {
+      // Na rampa de velocidade cada vídeo só aparece no próprio pedaço.
+      if (sp.type === 'speedRamp') continue;
       if (sp.a.id === c.id) e = Math.max(e, sp.t1);
       if (sp.b.id === c.id) s = Math.min(s, sp.t0);
     }
@@ -219,15 +264,18 @@ export function visualExtent(p: Project, c: Clip): [number, number] {
 const END_MARGIN = 1e-3;
 
 /** Tempo no arquivo do vídeo `c` no instante `t`, preso ao arquivo: fora dele, o primeiro ou o último quadro fica parado. */
-export function heldSourceTime(p: Project, c: VideoClip, t: number): { src: number; hold: boolean } {
+export function heldSourceTime(p: Project, c: VideoClip, t: number): { src: number; hold: boolean; rate?: number } {
   const m = p.media.find((x) => x.id === c.mediaId);
   const last = m ? Math.max(0, m.duration - END_MARGIN) : Infinity;
   // Quadro parado: o mesmo quadro o tempo todo (o elemento fica parado nele, como o lado sem sobra de uma transição).
   if (c.freeze) return { src: Math.min(c.in, last), hold: true };
-  const raw = toSource(c, t);
+  // Na rampa de velocidade o arquivo anda mais rápido que o relógio: o instante mostrado é outro.
+  const ramp = rampAt(p, c, t);
+  const warp = ramp ? rampTime(ramp.span, ramp.side, t) : null;
+  const raw = toSource(c, warp ? warp.t : t);
   if (raw < 0) return { src: 0, hold: true };
   if (raw > last) return { src: last, hold: true };
-  return { src: raw, hold: false };
+  return warp ? { src: raw, hold: false, rate: warp.rate } : { src: raw, hold: false };
 }
 
 /**
@@ -299,7 +347,8 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
         const dest = c.kind === 'video' && front ? front : out;
         if (c.kind === 'video' && spans.length) {
           const s = spanOf(spans, c, t);
-          if (s) {
+          // A rampa de velocidade não mistura os dois lados: cada vídeo aparece no próprio pedaço, só mais rápido.
+          if (s && s.type !== 'speedRamp') {
             if (!added.has(s)) {
               added.add(s);
               // Numa transição, os dois lados ficam juntos: na frente, se um deles está na frente.
@@ -321,8 +370,8 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
 }
 
 /** Cada vídeo que precisa de quadro no instante `t` e o ponto do arquivo dele (os da transição também). */
-export function videosAt(p: Project, t: number, isActive: (c: Clip, t: number) => boolean): { clip: VideoClip; src: number; hold: boolean }[] {
-  const out: { clip: VideoClip; src: number; hold: boolean }[] = [];
+export function videosAt(p: Project, t: number, isActive: (c: Clip, t: number) => boolean): { clip: VideoClip; src: number; hold: boolean; rate?: number }[] {
+  const out: { clip: VideoClip; src: number; hold: boolean; rate?: number }[] = [];
   for (const l of layersAt(p, t, isActive)) {
     if (l.kind === 'clip') {
       if (l.clip.kind === 'video') out.push({ clip: l.clip, ...heldSourceTime(p, l.clip, t) });
@@ -365,7 +414,7 @@ export function seamNear(p: Project, at: number, tol = 0.25): VideoClip | undefi
 /** Texto curto da transição (cartões, linha do tempo e resumo para o Claude). */
 export function transitionLabel(tr: Transition): string {
   const d = transitionDef(tr.type);
-  const dir = d?.directional ? ` ${DIRECTIONS.find((x) => x.id === (tr.direction ?? 'left'))?.arrow ?? ''}` : '';
+  const dir = d?.directional ? ` ${(d.turns ? TURNS : DIRECTIONS).find((x) => x.id === (tr.direction ?? 'left'))?.arrow ?? ''}` : '';
   return `${d?.label ?? tr.type}${dir} ${tr.duration.toFixed(1).replace('.', ',')} s`;
 }
 

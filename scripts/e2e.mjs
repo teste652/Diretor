@@ -150,6 +150,9 @@ const page = await app.firstWindow();
 await page.setViewportSize({ width: 1480, height: 920 }).catch(() => undefined);
 await page.waitForFunction(() => !!window.__diretor);
 const ev = (fn, arg) => page.evaluate(fn, arg);
+// O mapa da linha do tempo fica escondido quase o teste todo (os blocos de antes dele medem as faixas na altura de
+// sempre); o bloco "Linha do tempo grande" mostra, confere e esconde de novo.
+await ev(() => window.__diretor.timelineView.setMap(false));
 const shot = (name) => page.screenshot({ path: join(out, `${name}.png`) });
 const settled = () => page.evaluate(() => window.__diretor.previewSettled());
 check('ponte segura com o processo principal (preload em sandbox)', await ev(() => typeof window.diretor?.probeMedia === 'function' && typeof window.require === 'undefined'));
@@ -5283,6 +5286,115 @@ check('o Claude propõe a transição em rascunho (tracejada) e o projeto só mu
 await page.click('[data-testid=accept]').catch(() => undefined);
 const trAccepted = await trOf('trA');
 check('aceitar grava a Queima de filme', trAccepted?.type === 'filmBurn' && trAccepted.duration === 1.2, JSON.stringify(trAccepted));
+
+// Giro: a cena antiga sai girando e a nova chega girando; o sentido se escolhe no painel (horário por padrão).
+await page.locator('[data-testid=transition-bar]').first().click();
+await page.click('[data-testid=tr-spin]');
+const spinRight = await trOf('trA');
+const spinFrame = async () => {
+  await ev(() => window.__diretor.playback.seek(2.3));
+  await settled();
+  await page.waitForTimeout(150);
+  return previewSample();
+};
+const spinR = await spinFrame();
+await shot('transicao-4-giro');
+await page.click('[data-testid=tr-dir-left]');
+const spinLeft = await trOf('trA');
+const spinL = await spinFrame();
+const farFrom = (m, x) => diffMix(m, x, x, 0);
+check(
+  'Giro: entra no sentido horário, o painel troca para o anti-horário e a imagem gira (não é o vídeo parado nem igual nos dois sentidos)',
+  spinRight?.type === 'spin' && spinRight.direction === 'right' && spinLeft?.direction === 'left' && farFrom(spinR, onlyA) > 8 && farFrom(spinR, spinL) > 4,
+  JSON.stringify({ spinRight, spinLeft, doParado: farFrom(spinR, onlyA).toFixed(1), entreSentidos: farFrom(spinR, spinL).toFixed(1) }),
+);
+
+// Rampa de velocidade: o vídeo de antes acelera até o corte e o de depois chega rápido e freia. Com o vídeo de quadros
+// numerados: no último quadro antes do corte (59) aparece o quadro 65 do arquivo (0,21 s adiantado); no segundo depois
+// do corte (61), o 84 no lugar do 91. Na prévia parada e no MP4.
+{
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.session.load(p, null);
+  });
+  await ev((f) => window.__diretor.importPaths(f), [src]);
+  await ev(() => {
+    const s = window.__diretor.session;
+    const m = s.project.media[0].id;
+    s.dispatch([
+      ...s.project.clips.map((c) => ({ op: 'removeClip', clipId: c.id })),
+      { op: 'addClip', clip: { kind: 'video', id: 'rpA', mediaId: m, start: 0, in: 0, duration: 2 } },
+      { op: 'addClip', clip: { kind: 'video', id: 'rpB', mediaId: m, start: 2, in: 3, duration: 2 } },
+      { op: 'addClip', clip: { kind: 'video', id: 'rpC', mediaId: m, start: 4, in: 1, duration: 2 } },
+    ]);
+    s.setSelection({ clipIds: [] });
+  });
+  await page.locator('[data-testid=seam-add]').first().click();
+  await page.click('[data-testid=tr-speedRamp]');
+  const ramp = await trOf('rpA');
+  const refPng = (n) => {
+    const png = join(out, `rampa-arquivo-${n}.png`);
+    frameOf(src, n, png);
+    return png;
+  };
+  const prevAt = async (frame, name) => {
+    await ev((t) => window.__diretor.playback.seek(t), frame / 30);
+    await settled();
+    await page.waitForTimeout(150);
+    const png = join(out, `${name}.png`);
+    writeFileSync(png, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+    return png;
+  };
+  const p59 = await prevAt(59, 'rampa-previa-59');
+  const p61 = await prevAt(61, 'rampa-previa-61');
+  await shot('transicao-5-rampa');
+  const rampPrev = { a65: psnr(p59, refPng(65)), a59: psnr(p59, refPng(59)), b84: psnr(p61, refPng(84)), b91: psnr(p61, refPng(91)) };
+  check(
+    'Rampa de velocidade na prévia: antes do corte o arquivo está adiantado e depois dele ainda vem chegando',
+    ramp?.type === 'speedRamp' && ramp.duration === 0.8 && rampPrev.a65 > 22 && rampPrev.a65 > rampPrev.a59 + 5 && rampPrev.b84 > 22 && rampPrev.b84 > rampPrev.b91 + 5,
+    JSON.stringify({ ramp, ...rampPrev }),
+  );
+  const rampOut = join(out, 'rampa exportada.mp4');
+  const rampExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), rampOut);
+  const e59 = join(out, 'rampa-mp4-59.png');
+  const e61 = join(out, 'rampa-mp4-61.png');
+  if (rampExp?.ok !== false && existsSync(rampOut)) {
+    frameOf(rampOut, 59, e59);
+    frameOf(rampOut, 61, e61);
+  }
+  const rampMp4 = existsSync(e61) ? { a65: psnr(e59, refPng(65)), a59: psnr(e59, refPng(59)), b84: psnr(e61, refPng(84)), b91: psnr(e61, refPng(91)) } : null;
+  check(
+    'Rampa de velocidade no MP4: os mesmos quadros da prévia',
+    !!rampMp4 && rampMp4.a65 > 21 && rampMp4.a65 > rampMp4.a59 + 5 && rampMp4.b84 > 21 && rampMp4.b84 > rampMp4.b91 + 5,
+    JSON.stringify(rampMp4),
+  );
+
+  // Zoom que atravessa o corte em todos os cortes de uma vez, um aproximando e o seguinte afastando; um Ctrl+Z desfaz tudo.
+  await ev(() => window.__diretor.session.dispatch([{ op: 'setTransition', clipId: 'rpA', type: null }]));
+  await page.locator('[data-testid=seam-add]').first().click();
+  await page.click('[data-testid=cut-zoom-in]');
+  await page.click('[data-testid=cut-zoom-all-alt]');
+  const cutKeys = () =>
+    ev(() => {
+      const s = window.__diretor.session;
+      const of = (id, g) => (s.view.clips.find((c) => c.id === id).props.scale?.keyframes ?? []).filter((k) => k.group === g).map((k) => k.v);
+      return { a: of('rpA', 'zoom até o corte'), b: of('rpB', 'zoom até o corte'), bIn: of('rpB', 'zoom depois do corte'), c: of('rpC', 'zoom depois do corte'), label: s.past.at(-1)?.label };
+    });
+  const zoomAll = await cutKeys();
+  await ev(() => document.activeElement?.blur?.());
+  await page.keyboard.press('Control+z');
+  const zoomUndone = await cutKeys();
+  check(
+    'zoom em todos os cortes: os dois cortes ganham o zoom (um aproxima, o outro afasta) e um Ctrl+Z desfaz os dois',
+    zoomAll.a.length === 2 && zoomAll.b.length === 2 && zoomAll.bIn.length === 2 && zoomAll.c.length === 2 && zoomAll.a[1] > zoomAll.a[0] && zoomAll.label === 'Zoom em todos os cortes, alternando' && zoomUndone.b.length === 0 && zoomUndone.c.length === 0 && zoomUndone.a.length === 2,
+    JSON.stringify({ zoomAll, zoomUndone }),
+  );
+}
 await ev(() => {
   window.__diretor.session.dirty = false;
 });
@@ -8897,7 +9009,9 @@ dropIfOk(freezeMp4, results.slice(fzFrom).every((r) => r.ok));
   const playPng = join(out, 'velocidade-tocando.png');
   writeFileSync(playPng, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
   // Parada fora da borda de um quadro, a prévia mostra o quadro do arquivo que começa antes do tempo (2 × t), como o seekExact.
-  const nPlay = Math.floor((playT * 2 + 1e-4) * 30);
+  // A folga é a do seekExact (1 ms, SHOWN_SLACK): com 0,1 ms, parar a menos de 1 ms da borda de um quadro dava o
+  // quadro seguinte na prévia e o anterior na conta (falhava umas 3 vezes em 100).
+  const nPlay = Math.floor((playT * 2 + 1e-3) * 30);
   const pp = [nPlay - 1, nPlay, nPlay + 1].map((k) => psnr(playPng, srcPng(Math.min(179, k)), COUNTER));
   check('2×, depois de tocar e parar, a prévia mostra o quadro 2n do original', playT > 1.2 && playT < 3 && best(pp), `${playT.toFixed(2)} s · ${pp.map((v) => v.toFixed(0)).join('/')}`);
   // 0,5×: o mesmo trecho em 12 s; o quadro 60 mostra o 30 do original.
@@ -11991,6 +12105,308 @@ dropIfOk(pedacos, pedOk);
   }, keepApg);
 }
 
+// ---------- Linha do tempo grande: régua sempre à vista, mapa, faixas baixas, aumentar, Ver tudo; prévia rápida ----------
+// O Bruno edita com dezenas de títulos, imagens e legendas uns por cima dos outros: a linha do tempo fica bem mais alta
+// e mais comprida que a área dela. A régua não some ao rolar para baixo, o mapa leva a qualquer lugar e as faixas
+// baixas mostram quase o dobro de linhas. E a prévia parada desenha primeiro em menos pixels e depois o quadro inteiro.
+{
+  const keepNav = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty }));
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1920, height: 1080, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    const ops = [];
+    // 14 títulos uns por cima dos outros (14 linhas na faixa Texto) e mais títulos até 90 s.
+    for (let i = 0; i < 14; i++) ops.push({ op: 'addClip', clip: { kind: 'title', id: `nav-${i}`, text: `Linha ${i}`, start: i * 0.5, duration: 12 } });
+    for (let t = 20; t < 90; t += 5) ops.push({ op: 'addClip', clip: { kind: 'title', id: `nav-t${t}`, text: `Em ${t}`, start: t, duration: 4 } });
+    d.session.dispatch(ops, 'muitos títulos');
+    d.playback.seek(2);
+  });
+  await settled();
+  // O botão do mapa: ligado, a linha do tempo cresce a altura dele (as faixas ficam com o mesmo espaço de antes).
+  const bodyH = () => ev(() => document.querySelector('.tl-body').clientHeight);
+  const bodyNoMap = await bodyH();
+  await page.click('[data-testid=timeline-map-toggle]');
+  await page.waitForSelector('[data-testid=timeline-map]');
+  await ev(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const bodyWithMap = await bodyH();
+  check('mapa: ligar pelo botão não tira espaço das faixas (a linha do tempo cresce a altura dele)', Math.abs(bodyWithMap - bodyNoMap) <= 2, JSON.stringify({ semMapa: bodyNoMap, comMapa: bodyWithMap }));
+  const navState = () =>
+    ev(() => {
+      const body = document.querySelector('.tl-body');
+      const scroll = document.querySelector('.tl-scroll');
+      const lane = document.querySelector('.tl-scroll .lane[data-lane="text"]') ?? [...document.querySelectorAll('.tl-scroll .lane')].sort((a, b) => b.offsetHeight - a.offsetHeight)[0];
+      return {
+        map: !!document.querySelector('[data-testid=timeline-map]'),
+        rulerOff: Math.round(document.querySelector('.tl-scroll .ruler').getBoundingClientRect().top - body.getBoundingClientRect().top),
+        cornerOff: Math.round(document.querySelector('.tl-corner').getBoundingClientRect().top - body.getBoundingClientRect().top),
+        top: Math.round(body.scrollTop),
+        left: Math.round(scroll.scrollLeft),
+        laneH: lane.offsetHeight,
+        panelH: document.querySelector('.panel.timeline').offsetHeight,
+      };
+    });
+  const frames2 = () => ev(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  // Aproxima: o projeto não cabe mais na largura.
+  for (let i = 0; i < 4; i++) await ev(() => window.dispatchEvent(new CustomEvent('diretor:zoom', { detail: 'in' })));
+  await frames2();
+  const nav0 = await navState();
+  await ev(() => (document.querySelector('.tl-body').scrollTop = 200));
+  await frames2();
+  const navDown = await navState();
+  await shot('linha-grande-1-rolada');
+  check(
+    'linha do tempo grande: com o mapa à vista, rolando para baixo a régua e o canto dela continuam no alto',
+    nav0.map && navDown.top >= 150 && Math.abs(navDown.rulerOff) <= 2 && Math.abs(navDown.cornerOff) <= 2,
+    JSON.stringify({ nav0, navDown }),
+  );
+  // Um clique no fim do mapa, embaixo: a linha do tempo vai para o fim e para as últimas faixas.
+  const mapBox = await page.locator('[data-testid=timeline-map] .tl-map-area').boundingBox();
+  await ev(() => (document.querySelector('.tl-body').scrollTop = 0));
+  await page.mouse.click(mapBox.x + mapBox.width * 0.9, mapBox.y + mapBox.height - 3);
+  await frames2();
+  const navMap = await navState();
+  check('mapa: um clique leva a linha do tempo para aquele lugar, para o lado e para baixo', navMap.left > nav0.left + 200 && navMap.top > 50, JSON.stringify(navMap));
+  // Faixas baixas: a faixa dos títulos fica com perto da metade da altura; de novo, volta.
+  await page.click('[data-testid=timeline-dense]');
+  await frames2();
+  const navLow = await navState();
+  await shot('linha-grande-2-baixas');
+  await page.click('[data-testid=timeline-dense]');
+  await frames2();
+  const navNormal = await navState();
+  check(
+    'faixas baixas: os títulos empilhados ocupam perto da metade da altura, e o botão volta ao normal',
+    navLow.laneH < nav0.laneH * 0.6 && navLow.laneH > nav0.laneH * 0.4 && navNormal.laneH === nav0.laneH,
+    JSON.stringify({ antes: nav0.laneH, baixas: navLow.laneH, depois: navNormal.laneH }),
+  );
+  // Aumentar: a linha do tempo cresce até o máximo dela; de novo, volta para a altura de antes.
+  await page.click('[data-testid=timeline-tall]');
+  await frames2();
+  const navTall = await navState();
+  await shot('linha-grande-3-alta');
+  await page.click('[data-testid=timeline-tall]');
+  await frames2();
+  const navShort = await navState();
+  check('aumentar a linha do tempo: cresce para cima e o mesmo botão devolve a altura de antes', navTall.panelH > nav0.panelH + 60 && navShort.panelH === nav0.panelH, JSON.stringify({ antes: nav0.panelH, alta: navTall.panelH, depois: navShort.panelH }));
+  // Ver tudo: o projeto inteiro na largura.
+  await page.click('[data-testid=timeline-fit]');
+  await frames2();
+  const navFit = await navState();
+  const lastEdge = await ev(() => {
+    const el = document.querySelector('.tl-scroll .clip[data-clip="nav-t85"]');
+    return el ? Math.round(document.querySelector('.tl-scroll').getBoundingClientRect().right - el.getBoundingClientRect().right) : null;
+  });
+  check('Ver tudo: o projeto inteiro cabe na largura da linha do tempo', navFit.left === 0 && lastEdge !== null && lastEdge >= 0, JSON.stringify({ left: navFit.left, sobraDepoisDoUltimo: lastEdge }));
+
+  // Prévia parada: mexendo, o quadro sai em menos pixels (a prévia na tela é menor que o projeto); parou, sai inteiro.
+  await ev(() => window.__diretor.playback.seek(3));
+  await settled();
+  const exactBefore = await ev(() => ({ scale: window.__diretor.previewState.scale, w: document.querySelector('[data-testid=preview-canvas]').width }));
+  await ev(() => void window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 'nav-0', prop: 'x', value: 120 }]));
+  await frames2();
+  const quick = await ev(() => ({ scale: window.__diretor.previewState.scale, w: document.querySelector('[data-testid=preview-canvas]').width }));
+  // Sem ninguém mexer, o quadro inteiro vem sozinho (220 ms depois).
+  const exactAlone = await page.waitForFunction(() => window.__diretor.previewState.scale === 1 && document.querySelector('[data-testid=preview-canvas]').width === 1920, null, { timeout: 5000 }).then(() => true).catch(() => false);
+  // Com o botão do mouse apertado (no meio de um arrasto), ele espera soltar.
+  const stage = await page.locator('.preview .stage').boundingBox();
+  await page.mouse.move(stage.x + 12, stage.y + 12);
+  await page.mouse.down();
+  await ev(() => void window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 'nav-0', prop: 'x', value: 140 }]));
+  await page.waitForTimeout(700);
+  const held = await ev(() => window.__diretor.previewState.scale);
+  await page.mouse.up();
+  await settled();
+  const exactAfter = await ev(() => ({ scale: window.__diretor.previewState.scale, w: document.querySelector('[data-testid=preview-canvas]').width }));
+  check(
+    'prévia parada: mexendo, desenha em menos pixels; parou (ou soltou o mouse), refaz o quadro inteiro',
+    exactBefore.scale === 1 && exactBefore.w === 1920 && quick.scale < 1 && quick.w < 1920 && exactAlone && held < 1 && exactAfter.scale === 1 && exactAfter.w === 1920,
+    JSON.stringify({ exactBefore, quick, exactAlone, held, exactAfter }),
+  );
+  await page.click('[data-testid=timeline-map-toggle]');
+  await ev(({ project, path, dirty }) => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty;
+  }, keepNav);
+}
+
+// ---------- Para quem faz motion: ímã ao arrastar na prévia, Duplicar no lugar e Repetir o trecho ----------
+// Três coisas que um editor faz o tempo todo e o Diretor não deixava: pôr a camada bem no meio sem digitar número,
+// fazer outra igual por cima (com as mesmas animações) e ficar vendo um trecho tocar de novo enquanto acerta.
+{
+  const keepMo = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty }));
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1920, height: 1080, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.session.dispatch(
+      [
+        { op: 'addClip', clip: { kind: 'title', id: 'mo-1', text: 'MOTION', start: 0, duration: 6 } },
+        { op: 'setProperty', clipId: 'mo-1', prop: 'x', value: 300 },
+        { op: 'setKeyframe', clipId: 'mo-1', prop: 'opacity', t: 0, v: 0 },
+        { op: 'setKeyframe', clipId: 'mo-1', prop: 'opacity', t: 0.5, v: 1 },
+      ],
+      'título fora do meio',
+    );
+    d.playback.seek(1);
+    d.session.setSelection({ clipIds: ['mo-1'] });
+  });
+  await settled();
+  const moX = () => ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'mo-1').props.x?.value ?? 0);
+  const moY = () => ev(() => window.__diretor.session.view.clips.find((c) => c.id === 'mo-1').props.y?.value ?? 0);
+  const selMid = async () => {
+    const b = await page.locator('[data-testid=sel-box]').boundingBox();
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  };
+  const moCanvas = await page.locator('[data-testid=preview-canvas]').boundingBox();
+  const moK = moCanvas.width / 1920;
+  // Arrasta o título para a esquerda e solta 5 px (da tela) antes do meio: o ímã leva até o meio e mostra a linha guia.
+  const dragBy = async (dx, dy, mod) => {
+    const [mx, my] = await selMid();
+    if (mod) await page.keyboard.down(mod);
+    await page.mouse.move(mx, my);
+    await page.mouse.down();
+    await page.mouse.move(mx + dx / 2, my + dy / 2, { steps: 4 });
+    await page.mouse.move(mx + dx, my + dy, { steps: 4 });
+    const guide = { x: await page.locator('[data-testid=snap-guide-x]').count(), y: await page.locator('[data-testid=snap-guide-y]').count() };
+    if (!mod) await page.screenshot({ path: join(out, 'motion-1-ima.png') });
+    await page.mouse.up();
+    if (mod) await page.keyboard.up(mod);
+    await settled();
+    return guide;
+  };
+  const yStart = await moY();
+  const nearMid = -300 * moK + 5;
+  const gSnap = await dragBy(nearMid, 0);
+  const snapped = { x: await moX(), y: await moY(), label: await ev(() => window.__diretor.session.past.at(-1)?.label), guideLeft: await page.locator('[data-testid=snap-guide-x]').count() };
+  check(
+    'ímã na prévia: soltar a camada perto do meio do quadro leva ao meio certinho, com linha guia enquanto arrasta',
+    gSnap.x === 1 && gSnap.y === 0 && Math.abs(snapped.x) <= 1 && snapped.y === yStart && snapped.label === 'Mover na prévia' && snapped.guideLeft === 0,
+    JSON.stringify({ gSnap, snapped, yStart, k: moK }),
+  );
+  await ev(() => void window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 'mo-1', prop: 'x', value: 300 }]));
+  await settled();
+  const gAlt = await dragBy(nearMid, 0, 'Alt');
+  const free = await moX();
+  check('ímã na prévia: com Alt apertado a camada fica onde foi solta (sem ímã, sem linha)', gAlt.x === 0 && Math.abs(free - 5 / moK) <= 2, JSON.stringify({ gAlt, free, esperado: 5 / moK }));
+  // Shift: o mouse anda de lado e um pouco para baixo; a camada só anda de lado.
+  const xShift0 = await moX();
+  await dragBy(120, 30, 'Shift');
+  const shifted = { x: await moX(), y: await moY() };
+  check('arrastar com Shift na prévia: só na horizontal (ou só na vertical)', shifted.x - xShift0 > 100 && shifted.y === yStart, JSON.stringify({ xShift0, shifted, yStart }));
+
+  // Duplicar (Ctrl+J): outra igual por cima, no mesmo tempo e lugar, com as animações, e já escolhida.
+  await ev(() => {
+    document.activeElement?.blur?.();
+    window.__diretor.session.setSelection({ clipIds: ['mo-1'] });
+  });
+  await page.keyboard.press('Control+j');
+  const dup = await ev(() => {
+    const s = window.__diretor.session;
+    const titles = s.view.clips.filter((c) => c.kind === 'title');
+    const a = titles.find((c) => c.id === 'mo-1');
+    const b = titles.find((c) => c.id !== 'mo-1');
+    return {
+      n: titles.length,
+      same: !!b && b.start === a.start && b.duration === a.duration && b.text === a.text && (b.props.x?.value ?? 0) === (a.props.x?.value ?? 0),
+      keys: b?.props.opacity?.keyframes.length,
+      freshIds: !!b && b.props.opacity.keyframes.every((k) => !a.props.opacity.keyframes.some((o) => o.id === k.id)),
+      chosen: s.selection.clipIds.length === 1 && s.selection.clipIds[0] === b?.id,
+      label: s.past.at(-1)?.label,
+    };
+  });
+  check(
+    'Duplicar (Ctrl+J): outra camada igual por cima, no mesmo tempo e lugar, com as animações, já escolhida e num passo só',
+    dup.n === 2 && dup.same && dup.keys === 2 && dup.freshIds && dup.chosen && dup.label === 'Duplicar',
+    JSON.stringify(dup),
+  );
+  await page.locator('[data-clip=mo-1]').first().click({ button: 'right', position: { x: 12, y: 6 } });
+  const menuHas = await page.locator('[data-testid=clip-menu-duplicate]').count();
+  await page.keyboard.press('Escape');
+  check('Duplicar também está no botão direito do clipe', menuHas === 1, String(menuHas));
+
+  // Repetir: com o trecho marcado (I e O) de 1 a 2 s, tocar fica dando voltas nele.
+  await ev(() => {
+    document.activeElement?.blur?.();
+    window.__diretor.marks.set({ in: 1, out: 2 });
+    window.__diretor.playback.seek(4);
+  });
+  await page.click('[data-testid=preview-loop]');
+  await page.screenshot({ path: join(out, 'motion-2-repetir.png') });
+  await page.click('[data-testid=preview-play]');
+  const lap = [];
+  for (let i = 0; i < 28; i++) {
+    await page.waitForTimeout(100);
+    lap.push(await ev(() => Math.round(window.__diretor.playback.get().time * 100) / 100));
+  }
+  const stillPlaying = await ev(() => window.__diretor.playback.get().playing);
+  await page.click('[data-testid=preview-play]');
+  const wraps = lap.filter((t, i) => i > 0 && t < lap[i - 1] - 0.3).length;
+  check(
+    'Repetir: com um trecho marcado, tocar começa nele e volta ao começo dele ao chegar no fim, sem parar',
+    stillPlaying && wraps >= 1 && lap.every((t) => t >= 0.99 && t <= 2.1),
+    JSON.stringify({ wraps, stillPlaying, lap }),
+  );
+  // Desligado, toca até o fim do trecho e passa direto.
+  await page.click('[data-testid=preview-loop]');
+  await ev(() => window.__diretor.playback.seek(1.6));
+  await page.click('[data-testid=preview-play]');
+  await page.waitForTimeout(900);
+  const past = await ev(() => window.__diretor.playback.get().time);
+  await page.click('[data-testid=preview-play]');
+  check('Repetir desligado: a agulha passa do fim do trecho marcado', past > 2.05 && !(await ev(() => window.__diretor.loopPlay.get())), String(past));
+  // Seções do painel de Propriedades: clicar no nome fecha (o painel encurta), continua fechada em outro clipe e abre
+  // de novo com outro clique.
+  await ev(() => window.__diretor.session.setSelection({ clipIds: ['mo-1'] }));
+  await page.waitForSelector('.inspector .section > h4');
+  const fold = () =>
+    ev(() => {
+      const h = [...document.querySelectorAll('.inspector .section > h4:first-child')].find((x) => x.textContent.trim() === 'Estilo');
+      return { closed: h?.parentElement.hasAttribute('data-closed'), shown: h ? [...h.parentElement.children].filter((c) => c !== h && c.getClientRects().length).length : -1, height: document.querySelector('.inspector').scrollHeight };
+    });
+  const foldOpen = await fold();
+  await page.screenshot({ path: join(out, 'motion-3-secoes-abertas.png') });
+  await page.locator('.inspector .section > h4:first-child', { hasText: /^Estilo$/ }).click();
+  const foldShut = await fold();
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.setSelection({ clipIds: [s.view.clips.find((c) => c.kind === 'title' && c.id !== 'mo-1').id] });
+  });
+  await page.waitForTimeout(150);
+  const foldOther = await fold();
+  for (const name of ['Tamanho e posição', 'Efeitos de texto']) await page.locator('.inspector .section > h4:first-child', { hasText: name }).first().click();
+  await page.screenshot({ path: join(out, 'motion-4-secoes-fechadas.png') });
+  for (const name of ['Tamanho e posição', 'Efeitos de texto', 'Estilo']) await page.locator('.inspector .section > h4:first-child', { hasText: name }).first().click();
+  const foldBack = await fold();
+  check(
+    'Propriedades: clicar no nome da seção fecha (o painel encurta), fica fechada ao escolher outro clipe e abre de novo',
+    foldOpen.closed === false && foldOpen.shown > 0 && foldShut.closed === true && foldShut.shown === 0 && foldShut.height < foldOpen.height - 100 && foldOther.closed === true && foldBack.closed === false && foldBack.shown > 0,
+    JSON.stringify({ foldOpen, foldShut, foldOther, foldBack }),
+  );
+  await ev(({ project, path, dirty }) => {
+    const d = window.__diretor;
+    localStorage.removeItem('diretor.secoes');
+    d.marks.set({ in: null, out: null });
+    d.loopPlay.set(false);
+    const s = d.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty;
+  }, keepMo);
+}
+
 // ---------- Sons prontos, batidas, equalizador, neon escrito, palavras, desenho SVG, comparar vídeos e gravar a tela ----------
 // O que faltava para refazer dentro do app o que as threads de vídeo faziam por fora: som, letra e conferência.
 {
@@ -12019,8 +12435,26 @@ dropIfOk(pedacos, pedOk);
   await untilMs(async () => (await clipsB3('audio')).length === 1, 15_000);
   const sndB3 = await clipsB3('audio');
   await shot('sons-1-prontos');
-  await page.keyboard.press('Escape');
   check('Sons prontos: o + põe o som na linha do tempo, em volta da agulha', sndB3.length === 1 && sndB3[0].start <= 1.01 && sndB3[0].start + sndB3[0].duration > 1, JSON.stringify(sndB3));
+  // A busca acha sem acento e pelo que o som é ("dinheiro" acha a caixa registradora e a moeda); o achado entra na agulha.
+  await page.getByTestId('ready-sounds-search').fill('dinheiro');
+  const foundB3 = await ev(() => [...document.querySelectorAll('[data-testid=ready-sounds] .sfx-tile')].map((b) => b.getAttribute('data-testid')));
+  await page.getByTestId('ready-sounds-search').fill('notificacao');
+  const plainB3 = await ev(() => [...document.querySelectorAll('[data-testid=ready-sounds] .sfx-tile')].map((b) => b.getAttribute('data-testid')));
+  await page.getByTestId('ready-sounds-search').fill('caixa');
+  await ev(() => window.__diretor.playback.seek(3));
+  await page.getByTestId('snd-add-caixa').click();
+  await untilMs(async () => (await clipsB3('audio')).length === 2, 15_000);
+  const cashB3 = (await clipsB3('audio')).find((c) => c.name === 'Caixa registradora');
+  await shot('sons-2-busca');
+  await page.getByTestId('ready-sounds-search').fill('');
+  await page.keyboard.press('Escape');
+  check(
+    'Sons prontos: a busca acha pelo assunto e sem acento, e a caixa registradora entra com o sininho na agulha',
+    foundB3.includes('snd-caixa') && foundB3.includes('snd-moeda') && !foundB3.includes('snd-batida') && plainB3.length === 1 && plainB3[0] === 'snd-aviso' && !!cashB3 && Math.abs(cashB3.start + 0.2 - 3) < 0.02,
+    JSON.stringify({ foundB3, plainB3, cashB3 }),
+  );
+  await ev((id) => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: id }]), cashB3?.id ?? '');
 
   // Achar as batidas e pôr três textos, um em cada uma.
   await ev((f) => window.__diretor.importPaths([f], { timeline: 'never' }), musB3);

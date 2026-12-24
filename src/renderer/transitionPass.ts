@@ -276,6 +276,34 @@ class TransitionPass {
         light([[0, 'rgba(255,210,110,1)'], [1, 'rgba(0,0,0,0)']], cx - w * 0.25, h * 0.7, h * 0.6, env * 0.8);
         return;
       }
+      case 'spin': {
+        // Sem placa: gira e amplia até cobrir o quadro, sem rastro.
+        const sgn = dx + dy < 0 ? -1 : 1;
+        const qa = Math.min(1, u * 2);
+        const qb = Math.min(1, Math.max(0, 2 - u * 2));
+        const m = smooth(0.44, 0.56, u);
+        const long = Math.max(w / h, h / w);
+        const turn = (img: CanvasImageSource, a: number, zoom: number) => {
+          const cover = Math.abs(Math.cos(a)) + long * Math.abs(Math.sin(a));
+          o.save();
+          o.translate(w / 2, h / 2);
+          o.rotate(a);
+          o.scale(cover * zoom, cover * zoom);
+          o.drawImage(img, -w / 2, -h / 2);
+          o.restore();
+        };
+        o.globalAlpha = 1 - m;
+        turn(A, (sgn * Math.PI * qa ** 3) / 2, 1 + 0.3 * qa * qa);
+        o.globalCompositeOperation = 'lighter';
+        o.globalAlpha = m;
+        turn(B, (-sgn * Math.PI * qb ** 3) / 2, 1 + 0.3 * qb * qb);
+        o.globalCompositeOperation = 'source-over';
+        o.globalAlpha = 1;
+        return;
+      }
+      case 'speedRamp':
+        o.drawImage(u < 0.5 ? A : B, 0, 0);
+        return;
       case 'filmBurn': {
         mix(smooth(0.42, 0.58, u));
         const env = Math.sin(Math.PI * u);

@@ -3,6 +3,7 @@
 // quadrinho mostra o efeito de verdade, desenhado pelo mesmo renderFrame da prévia e da exportação a partir da mesma
 // operação textEffect que vai para o projeto. Um clique aplica (um passo de desfazer); "Nenhum" tira.
 
+import { createTileWatch } from './quietLoop';
 import { useEffect, useRef, useState } from 'react';
 import { backgroundOps } from '../core/backgrounds';
 import { type Clip, createProject, type Project } from '../core/model';
@@ -65,14 +66,17 @@ function usePreviewLoop(canvases: React.MutableRefObject<Map<string, HTMLCanvasE
   useEffect(() => {
     let raf = 0;
     let last = 0;
+    const watch = createTileWatch();
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
       if (now - last < 50) return;
       last = now;
       for (const [effect, cv] of canvases.current) {
         const demo = demoOf(slot, effect);
+        // Só os quadrinhos à vista, com ninguém mexendo e a prévia parada (quietLoop.ts).
+        if (!demo || !watch.ready(cv)) continue;
         const ctx = cv.getContext('2d');
-        if (!demo || !ctx) continue;
+        if (!ctx) continue;
         const dpr = window.devicePixelRatio || 1;
         const W = Math.round((cv.clientWidth || 90) * dpr);
         const H = Math.round((W * DEMO_H) / DEMO_W);
@@ -84,7 +88,10 @@ function usePreviewLoop(canvases: React.MutableRefObject<Map<string, HTMLCanvasE
       }
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      watch.dispose();
+    };
   }, [canvases, slot]);
 }
 

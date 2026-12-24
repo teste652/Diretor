@@ -12,6 +12,10 @@ import {
   layersAt,
   maxTransitionDuration,
   progressAt,
+  RAMP_PEAK,
+  rampAt,
+  rampExtra,
+  rampTime,
   seamNear,
   TRANSITIONS,
   transitionLabel,
@@ -178,6 +182,66 @@ describe('transições: o que aparece em cada instante', () => {
   });
 });
 
+describe('transições: giro e rampa de velocidade', () => {
+  it('o giro guarda o sentido (horário por padrão) e recusa para cima ou para baixo', () => {
+    const p = run(three(), [{ op: 'setTransition', clipId: 'a', type: 'spin' }]);
+    expect(tr(p, 'a')).toEqual({ type: 'spin', duration: 0.6, direction: 'right' });
+    expect(transitionLabel(tr(p, 'a')!)).toBe('Giro ↻ 0,6 s');
+    expect(tr(run(p, [{ op: 'setTransition', clipId: 'a', type: 'spin', direction: 'left' }]), 'a')?.direction).toBe('left');
+    expect(fails(p, [{ op: 'setTransition', clipId: 'a', type: 'spin', direction: 'up' }])).toMatch(/horário/);
+    // De uma transição que anda para uma que gira (e ao contrário), a direção antiga não serve.
+    const pushed = run(three(), [{ op: 'setTransition', clipId: 'a', type: 'push', direction: 'up' }]);
+    expect(tr(run(pushed, [{ op: 'setTransition', clipId: 'a', type: 'spin' }]), 'a')?.direction).toBe('right');
+    expect(tr(run(p, [{ op: 'setTransition', clipId: 'a', type: 'push' }]), 'a')?.direction).toBe('left');
+    // Na janela, os dois lados viram uma camada só, como nas outras.
+    expect(layersAt(p, 4.1, isActiveAt).map((l) => l.kind)).toEqual(['transition']);
+  });
+
+  it('na rampa, cada vídeo aparece só no próprio pedaço e o arquivo anda mais rápido perto do corte', () => {
+    const p = run(three(), [{ op: 'setTransition', clipId: 'a', type: 'speedRamp', duration: 0.8 }]);
+    const [a, b] = [clip(p, 'a') as VideoClip, clip(p, 'b') as VideoClip];
+    const sp = transitionSpans(p)[0];
+    const extra = rampExtra(0.8);
+    expect(extra).toBeCloseTo(0.3, 9);
+    // Nenhuma camada de transição: o vídeo de antes até o corte, o de depois a partir dele.
+    expect(layersAt(p, 3.9, isActiveAt)).toEqual([{ kind: 'clip', clip: a }]);
+    expect(layersAt(p, 4.1, isActiveAt)).toEqual([{ kind: 'clip', clip: b }]);
+    expect(videosToShow(p, 3.9).map((v) => v.clip.id)).toEqual(['a']);
+    expect(visualExtent(p, a)).toEqual([0, 4]);
+    // Fora da janela e no começo dela, o tempo normal e a velocidade normal.
+    expect(heldSourceTime(p, a, 3)).toEqual({ src: 5, hold: false });
+    expect(heldSourceTime(p, a, 3.6)).toEqual({ src: 5.6, hold: false, rate: 1 });
+    // Logo antes do corte: quase RAMP_PEAK vezes mais rápido e quase `extra` adiantado.
+    const late = heldSourceTime(p, a, 4 - 1e-6);
+    expect(late.rate).toBeCloseTo(RAMP_PEAK, 3);
+    expect(late.src).toBeCloseTo(6 + extra, 3);
+    // O de depois começa atrasado o mesmo tanto, rápido, e chega ao tempo normal no fim da janela.
+    const early = heldSourceTime(p, b, 4);
+    expect(early.rate).toBeCloseTo(RAMP_PEAK, 6);
+    expect(early.src).toBeCloseTo(10 - extra, 6);
+    expect(heldSourceTime(p, b, 4.4)).toEqual({ src: 10.4, hold: false });
+    // O arquivo nunca volta e a velocidade só sobe até o corte.
+    let last = -Infinity;
+    for (let i = 0; i < 24; i++) {
+      const now = heldSourceTime(p, a, 3.6 + i / 60).src;
+      expect(now).toBeGreaterThan(last);
+      last = now;
+    }
+    expect(rampTime(sp, 'a', 3.8).rate).toBeCloseTo(1 + (RAMP_PEAK - 1) / 8, 9);
+    expect(rampAt(p, a, 4.1)).toBeUndefined();
+    expect(rampAt(p, b, 4.1)?.side).toBe('b');
+  });
+
+  it('rampa sem sobra no arquivo: avisa quanto o quadro fica parado', () => {
+    // b [4, 8) vem depois de a; c começa no início do arquivo dele (sem sobra antes).
+    const p = run(three(), [{ op: 'setTransition', clipId: 'b', type: 'speedRamp', duration: 0.8 }]);
+    const sp = transitionSpans(p)[0];
+    expect(sp.holdA).toBe(0);
+    expect(sp.holdB).toBeCloseTo(0.3, 9);
+    expect(heldSourceTime(p, clip(p, 'c') as VideoClip, 8)).toEqual({ src: 0, hold: true });
+  });
+});
+
 describe('transições: som, cache de render, Claude e textos', () => {
   it('o som cruza na emenda com a mesma duração da transição (até onde há sobra)', () => {
     const p = run(three(), [
@@ -223,7 +287,7 @@ describe('transições: som, cache de render, Claude e textos', () => {
   });
 
   it('todos os tipos têm nome, grupo e duração dentro dos limites', () => {
-    expect(new Set(TRANSITIONS.map((d) => d.id)).size).toBe(13);
+    expect(new Set(TRANSITIONS.map((d) => d.id)).size).toBe(15);
     for (const d of TRANSITIONS) {
       expect(d.label.length).toBeGreaterThan(2);
       expect(d.duration).toBeGreaterThanOrEqual(0.1);

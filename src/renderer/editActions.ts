@@ -6,7 +6,7 @@
 import { groupMembers, isGroup, withMembers } from '../core/attach';
 import { groupBlock } from '../core/attachOps';
 import type { Clip } from '../core/model';
-import { type KeyframeCopy, keyframesAt, snapshotClips } from '../core/clipboard';
+import { clipsSpan, type KeyframeCopy, keyframesAt, snapshotClips } from '../core/clipboard';
 import { type ClipMask, isMaskKind, maskCount, maskIndexOfProp, maskItems, maskPathIndex } from '../core/mask';
 import type { Op } from '../core/operations';
 import { isSpaceProp, propDef } from '../core/properties';
@@ -102,6 +102,27 @@ export function pasteAtPlayhead(): void {
     .clips.filter((c) => !before.has(c.id))
     .map((c) => c.id);
   session.setSelection({ clipIds: fresh.slice(-board.clips.length) });
+}
+
+/**
+ * Ctrl+J: duplica o que está escolhido sem passar pelo copiar e colar (o que foi copiado antes continua guardado).
+ * Título, imagem, forma e desenho: a cópia fica por cima, no mesmo tempo e no mesmo lugar, com as mesmas animações.
+ * O resto (vídeo, som, legenda, efeito, câmera), onde dois no mesmo tempo não fazem sentido: a cópia entra logo
+ * depois (o vídeo abre espaço, como ao colar).
+ */
+export function duplicateSelection(): void {
+  const clips = snapshotClips(view(), withMembers(view(), session.selection.clipIds));
+  if (!clips.length) return void showToast('Escolha um clipe para duplicar.');
+  setCompare(false);
+  const { origin, span } = clipsSpan(clips);
+  const after = clips.some((c) => c.kind !== 'title' && c.kind !== 'image' && c.kind !== 'shape');
+  const before = new Set(view().clips.map((c) => c.id));
+  if (!run([{ op: 'pasteClips', clips, at: after ? origin + span : origin }], clips.length === 1 ? 'Duplicar' : `Duplicar ${clips.length} clipes`)) return;
+  const fresh = view()
+    .clips.filter((c) => !before.has(c.id))
+    .map((c) => c.id);
+  session.setSelection({ clipIds: fresh.slice(-clips.length) });
+  showToast(after ? 'Duplicado: a cópia entrou logo depois.' : 'Duplicado: a cópia está por cima, no mesmo lugar e já escolhida.');
 }
 
 /** Os valores do ponto copiado viram pontos no clipe escolhido (ou no de onde ele veio), no instante da agulha. */

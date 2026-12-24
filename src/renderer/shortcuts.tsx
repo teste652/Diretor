@@ -40,6 +40,7 @@ export const SHORTCUT_GROUPS: { title: string; items: Shortcut[] }[] = [
       { keys: ['Ctrl+C'], label: 'Copiar' },
       { keys: ['Ctrl+X'], label: 'Recortar' },
       { keys: ['Ctrl+V'], label: 'Colar na agulha' },
+      { keys: ['Ctrl+J'], label: 'Duplicar', tip: 'Título, imagem e forma: a cópia fica por cima, no mesmo lugar. Vídeo, som e legenda: logo depois.' },
       {
         keys: ['Ctrl+Alt+V'],
         label: 'Colar efeitos',
