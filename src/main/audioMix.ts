@@ -1,7 +1,7 @@
 // Som da exportação pelo motor de áudio: o mesmo plano e o mesmo mixer da prévia
 // (src/core/audio), lendo o PCM do cache de áudio, entregues ao ffmpeg em blocos
 // de um segundo pela entrada padrão. Serve para medir o volume (−14 LUFS) e para
-// gravar o som do vídeo num FLAC temporário que a exportação junta à imagem.
+// gravar o som do vídeo num WAV temporário que a exportação junta à imagem.
 
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
@@ -44,6 +44,12 @@ export function fileReader(files: Map<string, string>): { read: PcmReader; close
   };
 }
 
+/**
+ * O som mixado num arquivo temporário, em ponto flutuante: com os volumes altos no editor a soma passa de
+ * 0 dB, e um arquivo de inteiros (como o FLAC) cortaria os picos antes de o volume ser acertado.
+ */
+export const mixFileArgs = (out: string): string[] => ['-c:a', 'pcm_f32le', '-y', '-rf64', 'auto', '-f', 'wav', out];
+
 export interface MixRun {
   proc: ChildProcessWithoutNullStreams;
   /** Termina com o código do ffmpeg e o fim do stderr. */
@@ -53,9 +59,10 @@ export interface MixRun {
 
 /**
  * Mistura [frame0, frame0 + frames) e manda ao ffmpeg como f32le 48 kHz estéreo,
- * seguido de `outArgs` (o que fazer com o som). O ffmpeg roda com prioridade normal.
+ * seguido de `outArgs` (o que fazer com o som). `raw`: sem arredondar os picos da soma, para quando o volume
+ * ainda vai ser acertado depois (senão, volumes altos no editor deformam o som à toa). O ffmpeg roda com prioridade normal.
  */
-export function mixToFfmpeg(ffmpeg: string, plan: AudioPlan, files: Map<string, string>, frame0: number, frames: number, outArgs: string[]): MixRun {
+export function mixToFfmpeg(ffmpeg: string, plan: AudioPlan, files: Map<string, string>, frame0: number, frames: number, outArgs: string[], raw = false): MixRun {
   const args = ['-hide_banner', '-nostdin', '-nostats', '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', 'pipe:0', ...outArgs];
   const proc = spawn(ffmpeg, args, { windowsHide: true });
   let stderr = '';
@@ -72,7 +79,7 @@ export function mixToFfmpeg(ffmpeg: string, plan: AudioPlan, files: Map<string, 
     try {
       for (let f = 0; f < frames && !cancelled; f += BLOCK) {
         const n = Math.min(BLOCK, frames - f);
-        const [L, R] = mixInto(plan, frame0 + f, n, reader.read);
+        const [L, R] = mixInto(plan, frame0 + f, n, reader.read, raw);
         const data = interleave(L, R);
         const ok = proc.stdin.write(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
         if (!ok) {

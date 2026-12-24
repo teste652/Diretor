@@ -261,7 +261,7 @@ describe('servidor MCP', () => {
     await tool('export_video', { content: 'video', format: 'vertical' });
     expect(exportCalls.at(-1)).toEqual({ m: 'export_video', p: { content: 'video', format: 'vertical' } });
     const m = exportCalls.length;
-    for (const bad of [{ content: 'som' }, { audioFormat: 'flac' }, { volume: 'alto' }]) {
+    for (const bad of [{ content: 'som' }, { audioFormat: 'flac' }, { volume: 'muito alto' }]) {
       let no = false;
       try {
         no = !!((await client.callTool({ name: 'export_video', arguments: bad })) as { isError?: boolean }).isError;

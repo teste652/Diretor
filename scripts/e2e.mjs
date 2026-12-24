@@ -3694,6 +3694,18 @@ await page.waitForFunction(() => window.__diretor.exportQueue.items().length ===
 await page.waitForFunction(() => window.__diretor.exportQueue.items().every((it) => !['waiting', 'running'].includes(it.state)), null, { timeout: 240_000 });
 const soEnd = await ev(() => window.__diretor.exportQueue.items().map((it) => ({ state: it.state, out: it.outPath, label: it.label, error: it.result?.error ?? null, warning: it.result?.warning ?? null })));
 await shot('exportar-6-so-audio-e-so-video');
+// Alto: −9 LUFS, com os picos segurados.
+await page.click('[data-testid=export-content-audio]');
+await page.click('[data-testid=export-audio-wav]');
+await page.click('[data-testid=export-volume-alto]');
+await page.click('[data-testid=export-go]');
+await page.waitForFunction(() => window.__diretor.exportQueue.items().length === 4 && ['done', 'failed', 'cancelled'].includes(window.__diretor.exportQueue.items()[3].state), null, { timeout: 60_000 });
+const loudIt = await ev(() => {
+  const it = window.__diretor.exportQueue.items()[3];
+  return { state: it.state, out: it.outPath, error: it.result?.error ?? null };
+});
+const loudLufs = loudIt.state === 'done' ? lufsOf(loudIt.out) : null;
+check('volume Alto: leva o som a −9 LUFS', loudLufs !== null && Math.abs(loudLufs + 9) <= 1, `${loudLufs} LUFS ${loudIt.error ?? ''}`);
 // Volta ao padrão para o resto do roteiro.
 await page.click('[data-testid=export-content-both]');
 await ev(() => window.__diretor.exportQueue.setPrefs({ volume: 'redes', audioFormat: 'mp3' }));
@@ -3705,7 +3717,7 @@ const mp3Lufs = mp3It?.state === 'done' ? lufsOf(mp3It.out) : null;
 const wavLufs = wavIt?.state === 'done' ? lufsOf(wavIt.out) : null;
 check(
   'Só o áudio na tela: troca os formatos de vídeo por MP3 e WAV, some a prévia do celular e o Quick Sync, e o nome vira .mp3/.wav',
-  audioUi.ext === '.mp3' && audioUi.mp3 && !audioUi.phone && !audioUi.qsv && /MP3 · 320 kbps/.test(audioUi.summary) && /na metade/.test(audioUi.note) && wavUi.ext === '.wav' && /WAV · 16 bits/.test(wavUi.summary),
+  audioUi.ext === '.mp3' && audioUi.mp3 && !audioUi.phone && !audioUi.qsv && /MP3 · 320 kbps/.test(audioUi.summary) && /o mais baixo dos três/.test(audioUi.note) && wavUi.ext === '.wav' && /WAV · 16 bits/.test(wavUi.summary),
   JSON.stringify({ audioUi, wavUi }),
 );
 check(

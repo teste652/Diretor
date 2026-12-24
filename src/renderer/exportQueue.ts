@@ -57,17 +57,20 @@ export interface ExportPrefs extends ExportSettings {
   /** Pasta dos vídeos ("" = a padrão, Vídeos\Diretor). */
   dir: string;
   platform: Platform;
+  /** 2: o Alto já existia quando estes ajustes foram gravados. */
+  volumeRev: 2;
 }
 
 function loadPrefs(): ExportPrefs {
-  const base: ExportPrefs = { ...DEFAULT_EXPORT_SETTINGS, dir: '', platform: 'tiktok' };
+  const base: ExportPrefs = { ...DEFAULT_EXPORT_SETTINGS, dir: '', platform: 'tiktok', volumeRev: 2 };
   try {
     const saved = JSON.parse(read(SETTINGS_KEY) ?? '{}');
     if (saved && typeof saved === 'object') {
       if (['alta', 'media', 'leve'].includes(saved.quality)) base.quality = saved.quality;
       if (typeof saved.quickSync === 'boolean') base.quickSync = saved.quickSync;
-      if (VOLUME_MODES.includes(saved.volume)) base.volume = saved.volume;
-      // Antes era só ligado ou desligado (ligado era −14 LUFS e o padrão): desligado continua como está; ligado vira o Confortável.
+      // Ajustes de antes do Alto: Confortável e Redes saíam baixos no celular e viram Alto, uma vez só. Original continua.
+      if (VOLUME_MODES.includes(saved.volume)) base.volume = saved.volumeRev === 2 || saved.volume === 'original' ? saved.volume : 'alto';
+      // Mais antigo ainda, só ligado ou desligado: desligado continua como está; ligado vira o padrão.
       else if (saved.loudness === false) base.volume = 'original';
       if (['mp3', 'wav'].includes(saved.audioFormat)) base.audioFormat = saved.audioFormat;
       if (typeof saved.dir === 'string') base.dir = saved.dir;
