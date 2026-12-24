@@ -1,5 +1,5 @@
 // Tela Exportar: formatos, qualidade, estimativas, áreas seguras e os argumentos do ffmpeg (tamanho, Quick Sync, volume).
-import { exportWithAudio, scanLoudness } from './audioHelpers';
+import { exportWithAudio, mixFile, scanLoudness } from './audioHelpers';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,12 @@ import {
   buildFfmpegArgs,
   COMFORT_LUFS,
   COMFORT_MAX_BOOST_DB,
+  fitLimiter,
   frameCount,
+  limiterScanArgs,
+  LOUD_LUFS,
+  LOUD_MAX_EXTRA_DB,
+  LOUD_PEAK_DB,
   type LoudnessMeasure,
   loudnessScanArgs,
   LOUDNESS_TARGET,
@@ -241,10 +246,10 @@ describe('formatos da exportação', () => {
 });
 
 describe('o que exportar: vídeo e áudio, só o vídeo ou só o áudio', () => {
-  it('começa em Vídeo e áudio, com o volume Confortável', () => {
+  it('começa em Vídeo e áudio, com o volume Alto', () => {
     expect(DEFAULT_EXPORT_SETTINGS.content).toBe('both');
     expect(DEFAULT_EXPORT_SETTINGS.audioFormat).toBe('mp3');
-    expect(DEFAULT_EXPORT_SETTINGS.volume).toBe('confortavel');
+    expect(DEFAULT_EXPORT_SETTINGS.volume).toBe('alto');
   });
   it('extensão do arquivo', () => {
     expect(fileExtension('both', 'mp3')).toBe('mp4');
@@ -327,6 +332,8 @@ describe('volume ao exportar: Original, Confortável (−16, sobe no máximo 10 
     expect(loudnessVerdict(-34, 'confortavel')).toBe('18 dB abaixo do confortável: sobe 10 dB (o máximo)');
     expect(loudnessVerdict(-14.4, 'redes')).toBe('no volume das redes');
     expect(loudnessVerdict(-20, 'redes')).toBe('6 dB abaixo das redes');
+    expect(loudnessVerdict(-14, 'alto')).toBe('5 dB abaixo do alto: sobe ao exportar');
+    expect(loudnessVerdict(-9.4, 'alto')).toBe('no volume alto');
     expect(loudnessVerdict(-20, 'original')).toBe('sai como está');
     expect(loudnessVerdict(null, 'redes')).toBe('');
   });
@@ -438,6 +445,50 @@ describe('volume no padrão das redes (ffmpeg)', () => {
       expect(Math.abs(lufs(out) - COMFORT_LUFS)).toBeLessThan(1);
     }
   }, 60_000);
+
+  /** Som com batidas bem acima do resto (pico alto, volume médio baixo): um ganho só não chega ao alvo. */
+  const spiky = (name: string, amp: number) => {
+    const src = join(dir, name);
+    const tone = `${0.05 * amp}*sin(2*PI*330*t)*(1+0.5*sin(2*PI*3*t))+${0.4 * amp}*sin(2*PI*110*t)*exp(-14*mod(t,0.5))`;
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x64:rate=30:duration=6', '-f', 'lavfi', '-i', `aevalsrc='${tone}':d=6:s=48000`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '256k', '-ac', '2', src]);
+    return applyOps(proj(64, 64), [
+      { op: 'addMedia', media: { id: 'm1', path: src, name, duration: 6, width: 64, height: 64, hasAudio: true } },
+      { op: 'addClip', clip: { kind: 'video', id: 'v1', mediaId: 'm1', in: 0, duration: 6 } },
+    ]).project;
+  };
+  const truePeak = (file: string) =>
+    Number(/Peak:\s*(-?[\d.]+) dBFS/.exec(spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', file, '-map', '0:a', '-af', 'ebur128=peak=true:framelog=verbose', '-f', 'null', '-'], { encoding: 'utf8' }).stderr)?.[1]);
+
+  it('Alto de verdade: chega a −9 LUFS com os picos segurados', async () => {
+    const p = spiky('batidas.mp4', 1);
+    const first = parseLoudness(await scanLoudness(p, loudnessScanArgs(LOUD_LUFS)), LOUD_LUFS)!;
+    // Só com o ganho, os picos passariam do máximo.
+    expect(first.input_tp + LOUD_LUFS - first.input_i).toBeGreaterThan(1);
+    const m = await fitLimiter(first, LOUD_LUFS, async (g) => parseLoudness(await scanLoudness(p, limiterScanArgs(g))));
+    const out = join(dir, 'alto-final.mp4');
+    const r = await exportWithAudio(p, out, Buffer.alloc(64 * 64 * 4, 90), { loudness: loudnessToApply('alto', m), videoBitrate: 300_000 });
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    expect(Math.abs(lufs(out) - LOUD_LUFS)).toBeLessThan(1);
+    expect(truePeak(out)).toBeLessThan(0);
+  }, 60_000);
+
+  it('volume dos clipes no máximo: a soma passa de 0 dB e o arquivo do som guarda o pico inteiro', async () => {
+    const p = applyOps(spiky('estoura.mp4', 1.6), [{ op: 'setProperty', clipId: 'v1', prop: 'volume', value: 12 }]).project;
+    const file = join(dir, 'estoura.som');
+    await mixFile(p, file, undefined, undefined, true);
+    expect(truePeak(file)).toBeGreaterThan(3);
+  }, 60_000);
+
+  it('Alto: som que cabe no teto não mede de novo, e o ganho extra tem limite', async () => {
+    const m: LoudnessMeasure = { input_i: -20, input_tp: -15, input_lra: 1, input_thresh: -30, target_offset: 0 };
+    let scans = 0;
+    const same = async () => (scans++, { ...m, input_i: -14 });
+    expect(await fitLimiter(m, LOUD_LUFS, same)).toMatchObject({ limitGain: 11, target: LOUD_LUFS });
+    expect(scans).toBe(0);
+    expect((await fitLimiter({ ...m, input_tp: 0 }, LOUD_LUFS, same)).limitGain).toBe(11 + LOUD_MAX_EXTRA_DB);
+    expect(LOUD_PEAK_DB).toBeLessThan(-1);
+  });
 
   it('projeto sem som: nada a medir', () => {
     expect(hasAudio(proj(64, 64))).toBe(false);

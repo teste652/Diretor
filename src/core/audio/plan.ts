@@ -107,6 +107,20 @@ export function audibleClips(p: Project): MediaClip[] {
   });
 }
 
+/**
+ * A faixa Música abaixada (ela começa em −12 dB, para dar lugar à voz) num projeto sem nenhuma voz: a
+ * prévia e a exportação em Original ficam baixas sem motivo. Devolve a faixa, para a tela Áudio oferecer 0 dB.
+ */
+export function quietMusicTrack(p: Project): Track | null {
+  const t = p.tracks.find((x) => x.kind === 'audio');
+  if (!t || t.gainDb > -6) return null;
+  const heard = audibleClips(p);
+  const voice = heard.some((c) => ['video', 'voice'].includes(p.tracks.find((x) => x.id === c.trackId)?.kind ?? ''));
+  // Clipe já aumentado para compensar a faixa: subir a faixa também somaria duas vezes.
+  const clipDb = heard.filter((c) => c.trackId === t.id).map((c) => Math.max(c.props.volume?.value ?? 0, ...(c.props.volume?.keyframes ?? []).map((k) => k.v)));
+  return !voice && clipDb.length > 0 && t.gainDb + Math.max(...clipDb) <= -6 ? t : null;
+}
+
 /** Só a voz (o som dos vídeos, junto ou separado deles), que é o que se corta e o que faz a música abaixar. */
 export const voiceClips = (p: Project): MediaClip[] => audibleClips(p).filter((c) => isVoiceClip(p, c));
 

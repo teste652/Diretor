@@ -705,7 +705,7 @@ export type Op =
   | { op: 'overlapSeams'; seams: OverlapSeam[] }
   | { op: 'updateTrack'; trackId: string; set: { hidden?: boolean; locked?: boolean; gainDb?: number; muted?: boolean } }
   /** Som do projeto: fader Geral (dB) e o som cruzado nas emendas (ms). */
-  | { op: 'setAudio'; set: { masterDb?: number; crossfadeMs?: number; voice?: Partial<VoiceSettings>; duck?: { on?: boolean; depthDb?: number } } }
+  | { op: 'setAudio'; set: { masterDb?: number; musicDb?: number; voiceDb?: number; crossfadeMs?: number; voice?: Partial<VoiceSettings>; duck?: { on?: boolean; depthDb?: number } } }
   | { op: 'renameProject'; name: string }
   | { op: 'setCanvas'; width: number; height: number; fps?: number; /** O formato foi escolha da pessoa: o primeiro vídeo importado não o troca. */ chosen?: boolean }
   | { op: 'setTimelineFps'; fps: 30 | 60 }
@@ -2237,9 +2237,9 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       break;
     case 'setAudio':
       if (!isObj(o.set)) push('invalid_param', 'set deve ser um objeto.');
-      else if (Object.keys(o.set).some((k) => !['masterDb', 'crossfadeMs', 'voice', 'duck'].includes(k))) push('invalid_param', 'set do som aceita só masterDb, crossfadeMs, voice e duck.');
+      else if (Object.keys(o.set).some((k) => !['masterDb', 'musicDb', 'voiceDb', 'crossfadeMs', 'voice', 'duck'].includes(k))) push('invalid_param', 'set do som aceita só masterDb, musicDb, voiceDb, crossfadeMs, voice e duck.');
       else {
-        if (o.set.masterDb !== undefined && (!isNum(o.set.masterDb) || o.set.masterDb < GAIN_MIN_DB || o.set.masterDb > GAIN_MAX_DB)) push('out_of_range', 'masterDb vai de −60 a +12.');
+        for (const k of ['masterDb', 'musicDb', 'voiceDb'] as const) if (o.set[k] !== undefined && (!isNum(o.set[k]) || o.set[k] < GAIN_MIN_DB || o.set[k] > GAIN_MAX_DB)) push('out_of_range', `${k} vai de −60 a +12.`);
         if (o.set.crossfadeMs !== undefined && (!isNum(o.set.crossfadeMs) || o.set.crossfadeMs < 0 || o.set.crossfadeMs > CROSSFADE_MAX_MS)) push('out_of_range', 'crossfadeMs vai de 0 a 150.');
         if (o.set.voice !== undefined) for (const m of voiceErrors(o.set.voice)) push('invalid_param', m);
         const dk = o.set.duck as Record<string, unknown> | undefined;
@@ -4774,6 +4774,11 @@ function applyPrimitive(p: Project, o: Op): void {
     case 'setAudio':
       p.audio = { ...(p.audio ?? DEFAULT_AUDIO) };
       if (o.set.masterDb !== undefined) p.audio.masterDb = Math.round(o.set.masterDb * 10) / 10;
+      // Os faders Música e Voz do mixer moram nas faixas.
+      for (const [db, kind] of [[o.set.musicDb, 'audio'], [o.set.voiceDb, 'video']] as const) {
+        const t = db === undefined ? undefined : p.tracks.find((x) => x.kind === kind);
+        if (t) t.gainDb = Math.round(db! * 10) / 10;
+      }
       if (o.set.crossfadeMs !== undefined) p.audio.crossfadeMs = Math.round(o.set.crossfadeMs);
       if (o.set.voice) p.audio.voice = { ...(p.audio.voice ?? DEFAULT_VOICE), ...o.set.voice };
       if (o.set.duck) {
@@ -5084,7 +5089,7 @@ export function describeOp(o: Op): string {
     case 'updateTrack':
       return 'Editar faixa';
     case 'setAudio':
-      return o.set.duck ? (o.set.duck.on === false ? 'Música sem abaixar' : 'Abaixar a música na fala') : o.set.voice ? 'Voz recomendada' : o.set.crossfadeMs !== undefined ? `Som cruzado nas emendas: ${o.set.crossfadeMs} ms` : 'Volume geral';
+      return o.set.duck ? (o.set.duck.on === false ? 'Música sem abaixar' : 'Abaixar a música na fala') : o.set.voice ? 'Voz recomendada' : o.set.crossfadeMs !== undefined ? `Som cruzado nas emendas: ${o.set.crossfadeMs} ms` : o.set.musicDb !== undefined ? 'Volume da música' : o.set.voiceDb !== undefined ? 'Volume da voz' : 'Volume geral';
     case 'setColor':
     case 'setClipColor': {
       const look = o.look ? LOOKS.find((l) => l.id === o.look!.id) : undefined;

@@ -1,5 +1,5 @@
 // Tela "Áudio" (Shift+3): a forma de onda da voz (o som dos vídeos) na linha do
-// tempo inteira, o volume do projeto medido em LUFS (o Confortável é −16; o das redes, −14) e
+// tempo inteira, o volume do projeto medido em LUFS (o Confortável é −16; o das redes, −14; o Alto, −9) e
 // o mixer. As próximas partes desta etapa (motor de áudio, Voz recomendada,
 // cortar respirações, música) entram nesta mesma tela.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -9,12 +9,12 @@ import { type AnimProp, type AudioClip, DEFAULT_AUDIO, DEFAULT_DUCK, GAIN_MAX_DB
 const voicePieces = (p: Project) => p.clips.filter((c): c is VideoClip | AudioClip => (c.kind === 'video' && !c.freeze && !c.detachedAudio) || isVoiceAudio(p, c));
 import { evalProp, propDef, sortedKeyframes } from '../core/properties';
 import type { Op } from '../core/operations';
-import { speechOnTimeline } from '../core/audio/plan';
+import { quietMusicTrack, speechOnTimeline } from '../core/audio/plan';
 import { SAMPLE_RATE } from '../core/time';
 import { importPaths } from './MediaPanel';
 import { DENOISE, type Denoise, type VoiceSettings } from '../core/audio/voice';
 import { audioSources } from '../core/export';
-import { COMFORT_LUFS, COMFORT_MAX_BOOST_DB, LOUDNESS_TARGET, loudnessVerdict, VOLUME_MODES, type VolumeMode } from '../core/export';
+import { COMFORT_LUFS, COMFORT_MAX_BOOST_DB, LOUD_LUFS, LOUDNESS_TARGET, loudnessVerdict, VOLUME_MODES, volumeTarget, type VolumeMode } from '../core/export';
 import { lufsBar } from '../core/waveform';
 import { exportQueue, useExportQueue } from './exportQueue';
 import { Switch, VOLUME_CHOICES } from './ExportPage';
@@ -192,7 +192,7 @@ function PlayButton() {
 }
 
 function LoudnessMeter({ st, mode }: { st: Loudness; mode: VolumeMode }) {
-  const target = mode === 'confortavel' ? COMFORT_LUFS : mode === 'redes' ? LOUDNESS_TARGET.I : null;
+  const target = volumeTarget(mode);
   let text = 'medindo…';
   let lufs: number | null = null;
   if (st.state === 'done') {
@@ -203,7 +203,7 @@ function LoudnessMeter({ st, mode }: { st: Loudness; mode: VolumeMode }) {
   return (
     <div
       className={`lufs ${st.state === 'measuring' ? 'busy' : ''}`}
-      title={`Volume médio do vídeo inteiro (LUFS), medido no som que vai para a exportação. Confortável: ${COMFORT_LUFS} LUFS (som baixo sobe no máximo ${COMFORT_MAX_BOOST_DB} dB). Redes: ${LOUDNESS_TARGET.I} LUFS. A escolha fica em "Volume ao exportar", no mixer.${st.state === 'error' ? ` (${st.message})` : ''}`}
+      title={`Volume médio do vídeo inteiro (LUFS), medido no som que vai para a exportação. Confortável: ${COMFORT_LUFS} LUFS (som baixo sobe no máximo ${COMFORT_MAX_BOOST_DB} dB). Redes: ${LOUDNESS_TARGET.I} LUFS. Alto: ${LOUD_LUFS} LUFS. A escolha fica em "Volume ao exportar", no mixer.${st.state === 'error' ? ` (${st.message})` : ''}`}
       data-testid="lufs-meter"
     >
       <span className="lufs-text" data-testid="lufs-value">
@@ -266,6 +266,7 @@ function MixerPanel({ project, selected }: { project: Project; selected: string[
   const audio = project.audio ?? DEFAULT_AUDIO;
   const music = project.tracks.find((t) => t.kind === 'audio');
   const hasMusicClips = project.clips.some((c) => isMusicClip(project, c));
+  const quiet = quietMusicTrack(project);
   return (
     <section className="panel audio-mixer">
       <h3 title="Voz é o som de todos os vídeos; Música, a faixa de música; Geral, o vídeo inteiro. Para um pedaço só, clique nele (aparece o Volume do pedaço, aqui embaixo, e a linha amarela) ou use Volume em Propriedades, na tela Editar. A prévia toca exatamente o som que vai para o MP4.">Mixer</h3>
@@ -298,6 +299,17 @@ function MixerPanel({ project, selected }: { project: Project; selected: string[
           onMute={() => run([{ op: 'setAudio', set: { masterDb: audio.masterDb <= GAIN_MIN_DB ? 0 : GAIN_MIN_DB } }], 'Volume geral')}
         />
       </div>
+      {quiet && (
+        <button
+          className="btn"
+          style={{ width: '100%', marginBottom: 10 }}
+          title="A Música começa em −12 dB para dar lugar à voz. Aqui não há voz: em 0 dB, a prévia e a exportação em Original ficam no volume da gravação."
+          onClick={() => run([{ op: 'updateTrack', trackId: quiet.id, set: { gainDb: 0 } }], 'Volume da música')}
+          data-testid="music-full"
+        >
+          Música em {fmtDb(quiet.gainDb)}, sem voz: pôr em 0 dB
+        </button>
+      )}
       <PieceVolume project={project} selected={selected} />
       <label className="field-row" title="Em cada emenda, o som de antes continua um pouquinho e o de depois começa um pouquinho antes, cruzados: a fala não estala nem para seco.">
         <span>Som cruzado nas emendas</span>
@@ -334,7 +346,7 @@ function MixerPanel({ project, selected }: { project: Project; selected: string[
             </button>
           ))}
         </div>
-        <small className="hint">{VOLUME_CHOICES[q.prefs().volume].note} O medidor no alto mostra o que acontece.</small>
+        <small className="hint">{VOLUME_CHOICES[q.prefs().volume].note}{q.prefs().volume !== 'original' && ' O mixer muda só o equilíbrio entre os sons: o volume final é este.'}</small>
       </div>
     </section>
   );
