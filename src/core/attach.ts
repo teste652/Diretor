@@ -340,7 +340,8 @@ export function settleClip<C extends Clip>(p: Project, own: C, t: number, shown?
       rotZ: still(evalClipProp(c, 'rotZ', t) + (o.sim.a * 180) / Math.PI),
       // O texto que cresce para um lado (âncora) precisa saber para onde o lado dele virou.
       ...(c.kind === 'title' && c.anchor ? { outerSize: still(o.sim.k), outerTurn: still(o.sim.a) } : {}),
-      ...(o.opacity < 1 ? { opacity: still(evalClipProp(c, 'opacity', t) * o.opacity) } : {}),
+      // Com grupo que se desenha como uma peça só, a opacidade já sai parada no valor da hora (quem junta as camadas conta com isso).
+      ...(o.opacity < 1 || o.fades.length ? { opacity: still(evalClipProp(c, 'opacity', t) * o.opacity) } : {}),
     },
     ...(o.fades.length ? { fades: o.fades } : {}),
     ...(o.blur && isMaskKind(c.kind) && !isGroup(c) && !(c as Layer3DFields).motionBlur ? { motionBlur: o.blur } : {}),

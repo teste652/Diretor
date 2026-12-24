@@ -63,6 +63,14 @@ describe('pedido 1: o grupo como uma peça só', () => {
     expect(show(list)).toEqual([{ '*1': [['a', 'b']] }]);
     expect((list[0] as Extract<DrawItem, { kind: 'group' }>).wrap!.space).toBe(true);
   });
+  it('a opacidade animada de uma camada de dentro continua valendo no grupo que se desenha como peça só', () => {
+    const p = run(base, [upd('g', { shadow: {} }), { op: 'setKeyframe', clipId: 'a', prop: 'opacity', t: 0, v: 1 }, { op: 'setKeyframe', clipId: 'a', prop: 'opacity', t: 2, v: 0 }]);
+    for (const [t, v] of [[1, 0.5], [3, 0]] as const) {
+      const g = items(p, t)[1] as Extract<DrawItem, { kind: 'group' }>;
+      const a = g.items[0] as Extract<DrawItem, { kind: 'clip' }>;
+      expect(evalClipProp(a.clip, 'opacity', t)).toBeCloseTo(v, 5);
+    }
+  });
   it('o rastro do grupo vale para as camadas de dentro que não têm o delas', () => {
     const p = run(base, [upd('g', { motionBlur: 55 }), upd('b', { motionBlur: 20 })]);
     const q = settle(p, 1);

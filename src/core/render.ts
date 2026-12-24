@@ -304,7 +304,7 @@ export type DrawItem =
    * do grupo e, com `wrap`, a máscara, o molde, o desfoque, a sombra, a mistura e o efeito dele.
    */
   | GroupItem;
-export type GroupItem = { kind: 'group'; opacity: number; items: DrawItem[]; wrap?: GroupWrap };
+export type GroupItem = { kind: 'group'; /** O grupo (e qual das cópias dele). */ id: string; opacity: number; items: DrawItem[]; wrap?: GroupWrap };
 
 /** A camada tem sombra, luz da cena ou desfoque: desenhada à parte, inteira, e só então posta no quadro. */
 const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight) || ('shadow' in c && !!c.shadow?.power) || !!(c as Fogged).fog;
@@ -338,19 +338,25 @@ function hiddenAsMatte(p: Project): Set<string> {
 }
 
 /** As camadas de dentro do grupo `id` no instante, já juntas como se desenham (para o grupo que serve de molde). */
-function groupItemsAt(p: Project, t: number, id: string): DrawItem[] {
+function groupItemsAt(p: Project, t: number, id: string, copy?: string): DrawItem[] {
   const inside = new Set(groupMembers(p, id).map((m) => m.id));
   // Aqui o grupo é só o desenho dele: sem a opacidade e o visual dele mesmo (e dos de fora).
+  const place = (c: VisualClip): number => fadesOf(c).findIndex((x) => (copy ? x.id === copy : originalId(x.id) === id));
   const bare = (c: VisualClip): VisualClip => {
-    const f = fadesOf(c);
-    const at = f.findIndex((x) => originalId(x.id) === id);
+    const at = place(c);
     if (at < 0) return c;
     let out = c;
-    for (let i = f.length - 1; i >= at; i--) out = liftOuter(out);
+    for (let i = fadesOf(c).length - 1; i >= at; i--) out = liftOuter(out);
     return out;
   };
-  const layers = layersAt(p, t, isActiveAt).flatMap((l): Layer[] => (l.kind === 'clip' && inside.has(originalId(l.clip.id)) ? [{ kind: 'clip', clip: bare(l.clip) }] : []));
+  // `copy`: só as camadas desta cópia do grupo (o nome que a cópia leva na opacidade delas).
+  const layers = layersAt(p, t, isActiveAt).flatMap((l): Layer[] => (l.kind === 'clip' && inside.has(originalId(l.clip.id)) && (!copy || place(l.clip) >= 0) ? [{ kind: 'clip', clip: bare(l.clip) }] : []));
   return itemsOf(p, t, layers, lensAt(p, t));
+}
+
+/** Todas as camadas de dentro de uma lista de coisas a desenhar (as dos grupos e das cenas também). */
+function leafClips(items: readonly DrawItem[]): VisualClip[] {
+  return items.flatMap((l) => (l.kind === 'clip' ? [l.clip] : l.kind === 'scene' ? (l.clips as VisualClip[]) : l.kind === 'group' ? leafClips(l.items) : []));
 }
 
 /** O grupo de fora que some junto com a camada. undefined: nenhum, ou a camada precisa do que está atrás do grupo. */
@@ -399,7 +405,7 @@ function fadeGroups(p: Project, t: number, layers: Layer[], lens: Lens | null): 
   return out.flatMap<Layer | GroupItem>((x) => (x.fade && (x.layers.length > 1 || x.fade.wrap) ? [groupItem(x.fade, itemsOf(p, t, x.layers.map(lifted), lens))] : x.layers));
 }
 const lifted = (l: Layer): Layer => (l.kind === 'clip' ? { ...l, clip: liftOuter(l.clip) } : l);
-const groupItem = (f: GroupFade, items: DrawItem[]): GroupItem => ({ kind: 'group', opacity: f.opacity, items, ...(f.wrap ? { wrap: f.wrap } : {}) });
+const groupItem = (f: GroupFade, items: DrawItem[]): GroupItem => ({ kind: 'group', id: f.id, opacity: f.opacity, items, ...(f.wrap ? { wrap: f.wrap } : {}) });
 
 /**
  * Os quatro cantos de uma camada 3D no espaço (null: sem tamanho conhecido). Para a ordem de desenho entre as camadas
@@ -2505,6 +2511,11 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
   const still = (value: number) => ({ value, keyframes: [] });
   // Para o desenho à parte, o grupo é uma camada com desfoque, luz e sombra; a sombra cresce com o tamanho dele.
   const as = { kind: 'shape', id: g.id, props: { scale: still(w.sim?.k ?? 1) }, blur: g.shape.blur ?? 0, shadow: g.shadow, sceneLight: g.sceneLight } as unknown as VisualClip;
+  // O rastro do grupo que é uma peça só vale para o desenho inteiro (com a máscara e o recorte andando junto): o grupo
+  // é desenhado em cada instante de dentro do quadro e as camadas de dentro não fazem o rastro delas de novo.
+  const leaves = g.motionBlur ? leafClips(item.items) : [];
+  const shots = leaves.length ? motionSamples(p, leaves, t, k, opts) : null;
+  const inner = g.motionBlur ? { ...opts, trail: false } : opts;
   drawApart(
     to,
     p,
@@ -2512,16 +2523,20 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
     t,
     k,
     blendOp(g) ?? 'source-over',
-    null,
-    (lc) => {
-      drawItems(lc, p, item.items, t, opts, k, level);
+    shots,
+    (lc, s) => {
+      // Num instante de dentro do quadro: o grupo, as camadas e o plano da máscara daquele instante.
+      const then = s && fadesOf(s.p.clips.find((c) => c.id === leaves[0].id) ?? leaves[0]).find((f) => f.id === item.id)?.wrap;
+      if (s && !then) return;
+      const [q, at, wr, list] = s && then ? [s.p, s.t, then, groupItemsAt(s.p, s.t, originalId(g.id), item.id)] : [p, t, w, item.items];
+      drawItems(lc, q, list, at, inner, k, level);
       const cv = lc.canvas as OffscreenCanvas;
       lc.save();
       lc.globalAlpha = 1;
       lc.filter = 'none';
-      clipByShape(lc, cv, p, g, t, opts, k, level);
-      groupFx(lc, cv, p, g, t, opts, k);
-      groupMask(lc, p, w, t, opts, k, cw, ch);
+      clipByShape(lc, cv, q, wr.g, at, inner, k, level);
+      groupFx(lc, cv, q, wr.g, at, opts, k);
+      groupMask(lc, q, wr, at, opts, k, cw, ch);
       if (matte) {
         lc.setTransform(1, 0, 0, 1, 0, 0);
         lc.globalCompositeOperation = matte.invert ? 'destination-out' : 'destination-in';
