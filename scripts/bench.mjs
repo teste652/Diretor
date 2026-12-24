@@ -209,6 +209,22 @@ const built = await ev(([D, G]) => {
   }
   return { fails, clips: p().clips.length, kinds: p().clips.reduce((a, c) => ((a[c.kind] = (a[c.kind] ?? 0) + 1), a), {}) };
 }, [SECONDS, Number(process.env.BENCH_GRANDE ?? 0)]);
+// BENCH_PROJETO=<arquivo .diretor.json>: mede um projeto de verdade no lugar do de teste (sem os sons: a mídia deles
+// não vem junto, e o que se mede aqui é o desenho).
+if (process.env.BENCH_PROJETO) {
+  const real = JSON.parse(readFileSync(process.env.BENCH_PROJETO, 'utf8'));
+  real.clips = real.clips.filter((c) => c.kind !== 'audio');
+  real.media = [];
+  real.audio = undefined;
+  Object.assign(
+    built,
+    await ev((proj) => {
+      const s = window.__diretor.session;
+      s.load(proj, null);
+      return { fails: [], clips: s.project.clips.length, kinds: s.project.clips.reduce((a, c) => ((a[c.kind] = (a[c.kind] ?? 0) + 1), a), {}), real: proj.name };
+    }, real),
+  );
+}
 console.log('projeto:', JSON.stringify(built));
 
 // BENCH_QUADRO=placa|processador: onde a exportação monta o quadro (sem isto, o app escolhe pela placa que achou).

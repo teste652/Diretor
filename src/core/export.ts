@@ -47,8 +47,8 @@ export const COMFORT_MAX_BOOST_DB = 10;
  * máximo): sobe tudo e um limitador segura só os picos.
  */
 export const LOUD_LUFS = -9;
-/** Teto dos picos no Alto (dBTP): a folga cobre o que o AAC e o MP3 acrescentam ao comprimir. */
-export const LOUD_PEAK_DB = -1.5;
+/** Teto dos picos no Alto (dBTP): a folga cobre o que o AAC e o MP3 acrescentam ao comprimir (medido: até 2,2 dB em fala com música). */
+export const LOUD_PEAK_DB = -2.5;
 /** Quanto o Alto pode subir além da conta simples, para repor o que o limitador tirou (dB). Mais que isso, distorceria. */
 export const LOUD_MAX_EXTRA_DB = 6;
 

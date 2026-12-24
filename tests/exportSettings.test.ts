@@ -487,7 +487,7 @@ describe('volume no padrão das redes (ffmpeg)', () => {
     expect(await fitLimiter(m, LOUD_LUFS, same)).toMatchObject({ limitGain: 11, target: LOUD_LUFS });
     expect(scans).toBe(0);
     expect((await fitLimiter({ ...m, input_tp: 0 }, LOUD_LUFS, same)).limitGain).toBe(11 + LOUD_MAX_EXTRA_DB);
-    expect(LOUD_PEAK_DB).toBeLessThan(-1);
+    expect(LOUD_PEAK_DB).toBeLessThanOrEqual(-2.5); // o AAC passou de 0 dBTP com −1,5
   });
 
   it('projeto sem som: nada a medir', () => {
