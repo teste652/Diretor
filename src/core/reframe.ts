@@ -13,7 +13,7 @@ import type { ClipPin } from './attach';
 import { videoPlace } from './glue';
 import { normalizeLayerBlur, normalizeSceneLight } from './sceneLight';
 import { type AnimProp, type CaptionClip, type Clip, type ImageClip, type ImageFit, type MediaItem, type Project, type ShapeClip, type TitleClip, type VideoClip, findClip, STROKE_MAX, SHAPE_SIZE_MAX, PATTERN_SIZE_MAX, PATTERN_MOVE_MAX } from './model';
-import { normalizeRepeat, normalizeShadow } from './layerExtras';
+import { type LayerExtras, normalizeRepeat, normalizeShadow, SHADOW_KEYS } from './layerExtras';
 import { LOOK_PROPS } from './look';
 import { propDef } from './properties';
 import { toTimeline } from './speed';
@@ -134,7 +134,10 @@ function scaleLook(c: Clip, u: number): void {
 function scaleExtras(c: Clip, u: number): void {
   if (u === 1) return;
   scaleLook(c, u);
-  if ('shadow' in c && c.shadow) c.shadow = normalizeShadow({ x: c.shadow.x * u, y: c.shadow.y * u, blur: c.shadow.blur * u }, c.shadow)!;
+  for (const k of SHADOW_KEYS) {
+    const sh = (c as LayerExtras)[k];
+    if (sh) (c as LayerExtras)[k] = normalizeShadow({ x: sh.x * u, y: sh.y * u, blur: sh.blur * u, spread: sh.spread * u }, sh)!;
+  }
   if ('repeat' in c && c.repeat) c.repeat = normalizeRepeat({ x: c.repeat.x * u, y: c.repeat.y * u, radius: c.repeat.radius * u, scatter: c.repeat.scatter * u }, c.repeat)!;
 }
 

@@ -300,6 +300,9 @@ export type ClipChanges = {
   sceneLight?: Partial<SceneLight> | null;
   /** Sombra, cópias e desfoque de movimento (src/core/layerExtras.ts): muda só o que veio; null tira. */
   shadow?: Partial<LayerShadow> | null;
+  /** A segunda e a terceira sombra (ficam por baixo da primeira). */
+  shadow2?: Partial<LayerShadow> | null;
+  shadow3?: Partial<LayerShadow> | null;
   repeat?: Partial<LayerRepeat> | null;
   motionBlur?: number | null;
   /** Quanto maior, mais na frente das outras camadas (0 ou null: a ordem da faixa). */
@@ -620,6 +623,8 @@ export type NewClipSpec = {
   sceneLight?: Partial<SceneLight>;
   /** Sombra, cópias e desfoque de movimento (src/core/layerExtras.ts). */
   shadow?: Partial<LayerShadow>;
+  shadow2?: Partial<LayerShadow>;
+  shadow3?: Partial<LayerShadow>;
   repeat?: Partial<LayerRepeat>;
   motionBlur?: number;
   level?: number;
@@ -1087,12 +1092,12 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'wordSpacing', 'lineHeight', 'glow', 'neon'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 /** A faixa do clipe novo: a Sons, quando pedida, ou a do tipo dele. */
 const specTrack = (p: Project, s: Pick<NewClipSpec, 'kind' | 'track'>) => (s.track === 'sounds' ? p.tracks.find((t) => t.kind === 'sounds') : trackForKind(p, s.kind));
-const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
@@ -1523,7 +1528,7 @@ function validateBlend(kind: ClipKind, v: unknown, push: (code: OpError['code'],
 }
 
 /** Desfoque da camada e luz da cena. */
-function validateSoft(kind: ClipKind, ch: { blur?: unknown; sceneLight?: unknown; shadow?: unknown; repeat?: unknown; motionBlur?: unknown; level?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+function validateSoft(kind: ClipKind, ch: { blur?: unknown; sceneLight?: unknown; shadow?: unknown; shadow2?: unknown; shadow3?: unknown; repeat?: unknown; motionBlur?: unknown; level?: unknown }, push: (code: OpError['code'], m: string) => void): void {
   for (const e of extrasErrors(kind, ch)) push('invalid_param', e);
   if (ch.blur !== undefined && ch.blur !== null) {
     if (!canHaveLayerBlur(kind)) push('invalid_param', 'blur (desfoque da camada) vale para vídeo, título e imagem; na forma, use shape.blur.');

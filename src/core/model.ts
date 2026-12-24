@@ -614,9 +614,9 @@ export interface GroupSpec {
 }
 
 /** O que um grupo guardava e não aparecia antes de ele valer como uma peça só (`GroupSpec.unused`). */
-export const GROUP_LOOK_KEYS = ['mask', 'matte', 'shadow', 'blend', 'videoFx', 'sceneLight', 'motionBlur', 'blur'] as const;
+export const GROUP_LOOK_KEYS = ['mask', 'matte', 'shadow', 'shadow2', 'shadow3', 'blend', 'videoFx', 'sceneLight', 'motionBlur', 'blur'] as const;
 export type GroupLookKey = (typeof GROUP_LOOK_KEYS)[number];
-export const GROUP_LOOK_LABEL: Record<GroupLookKey, string> = { mask: 'máscara', matte: 'molde', shadow: 'sombra', blend: 'mistura', videoFx: 'efeito de vídeo', sceneLight: 'luz da cena', motionBlur: 'rastro ao andar', blur: 'desfoque' };
+export const GROUP_LOOK_LABEL: Record<GroupLookKey, string> = { mask: 'máscara', matte: 'molde', shadow: 'sombra', shadow2: 'segunda sombra', shadow3: 'terceira sombra', blend: 'mistura', videoFx: 'efeito de vídeo', sceneLight: 'luz da cena', motionBlur: 'rastro ao andar', blur: 'desfoque' };
 
 function normalizeGroup(raw: any): GroupSpec {
   const unused: Record<string, unknown> = {};

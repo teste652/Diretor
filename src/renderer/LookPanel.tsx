@@ -3,7 +3,7 @@
 
 import { type CSSProperties, useState } from 'react';
 import { isGroup as isGroupClip } from '../core/attach';
-import { DEFAULT_REPEAT, DEFAULT_SHADOW, LEVEL_MAX, type LayerRepeat, REPEAT_LIMITS, canHaveExtras, canHaveLevel, canRepeat } from '../core/layerExtras';
+import { DEFAULT_REPEAT, DEFAULT_SHADOW, LEVEL_MAX, type LayerRepeat, REPEAT_LIMITS, SHADOW_KEYS, canHaveExtras, canHaveLevel, canRepeat } from '../core/layerExtras';
 import { hasLook, lookNow, lookPatch, stillLook } from '../core/look';
 import { type Clip, type Layer3DClip, type LineTip, type LinkSide, type Project, type ShapeClip, clipLabel, isLayer3DKind } from '../core/model';
 import type { Op, ShapeChanges } from '../core/operations';
@@ -341,21 +341,43 @@ export function ExtrasSection({ clip: c, time: t }: { clip: Clip; time: number }
     <div className="section" data-testid="extras-section">
       <h4 title={group ? 'O que se soma ao desenho do grupo inteiro' : 'O que se soma ao desenho da camada'}>Ordem, sombra, cópias e rastro</h4>
       {canHaveLevel(c.kind) && !(c as { behind?: boolean }).behind && <OrderRow clip={l} />}
-      <div className="field">
-        <label title={group ? 'Uma sombra só, do contorno do grupo inteiro (as camadas de dentro não fazem sombra umas nas outras).' : 'Uma sombra embaixo da camada inteira. Ela cresce com a camada e cai sempre para o mesmo lado da tela.'}>Sombra</label>
-        <button className={`btn small ${l.shadow ? 'on' : ''}`} aria-pressed={!!l.shadow} onClick={() => set({ shadow: l.shadow ? null : { ...DEFAULT_SHADOW, y: Math.round(DEFAULT_SHADOW.y * u), blur: Math.round(DEFAULT_SHADOW.blur * u) } }, l.shadow ? 'Tirar a sombra' : 'Sombra')} data-testid="layer-shadow">
-          {l.shadow ? 'Ligada' : 'Desligada'}
-        </button>
-      </div>
-      {l.shadow && (
-        <>
-          <LookRow clip={c} prop="shadowColor" time={t} label="Cor" testId="look-shadowColor" />
-          <LookRow clip={c} prop="shadowPower" time={t} label="Força (%)" testId="look-shadowPower" />
-          <LookRow clip={c} prop="shadowBlur" time={t} label="Maciez" testId="look-shadowBlur" />
-          <LookRow clip={c} prop="shadowX" time={t} label="Para o lado" testId="look-shadowX" />
-          <LookRow clip={c} prop="shadowY" time={t} label="Para baixo" testId="look-shadowY" />
-        </>
-      )}
+      {SHADOW_KEYS.map((key, i) => {
+        const sh = l[key];
+        // A segunda e a terceira só aparecem quando a de antes está ligada.
+        if (i > 0 && !l[SHADOW_KEYS[i - 1]] && !sh) return null;
+        const name = ['Sombra', 'Segunda sombra', 'Terceira sombra'][i];
+        const help =
+          i > 0
+            ? 'Mais uma sombra, por baixo da de antes. Com Maciez 0 e Tamanho 3, vira um anel fino em volta (a borda de um celular); com Para baixo 14 e Maciez 0, a lateral de uma tecla.'
+            : group
+              ? 'Uma sombra só, do contorno do grupo inteiro (as camadas de dentro não fazem sombra umas nas outras).'
+              : 'Uma sombra embaixo da camada inteira. Ela cresce com a camada e cai sempre para o mesmo lado da tela.';
+        return (
+          <div key={key} style={{ display: 'contents' } as CSSProperties} data-testid={`shadow-block-${i + 1}`}>
+            <div className="field">
+              <label title={help}>{name}</label>
+              <button
+                className={`btn small ${sh ? 'on' : ''}`}
+                aria-pressed={!!sh}
+                onClick={() => set({ [key]: sh ? null : { ...DEFAULT_SHADOW, y: Math.round(DEFAULT_SHADOW.y * u), blur: Math.round(DEFAULT_SHADOW.blur * u) } }, sh ? `Tirar a ${name.toLowerCase()}` : name)}
+                data-testid={i ? `layer-${key}` : 'layer-shadow'}
+              >
+                {sh ? 'Ligada' : 'Desligada'}
+              </button>
+            </div>
+            {sh && (
+              <>
+                <LookRow clip={c} prop={`${key}Color`} time={t} label="Cor" testId={`look-${key}Color`} />
+                <LookRow clip={c} prop={`${key}Power`} time={t} label="Força (%)" testId={`look-${key}Power`} />
+                <LookRow clip={c} prop={`${key}Blur`} time={t} label="Maciez" testId={`look-${key}Blur`} />
+                <LookRow clip={c} prop={`${key}Spread`} time={t} label="Tamanho" help="Quanto a sombra é maior que a camada, para cada lado (px). Negativo: menor. Com Maciez 0, vira um contorno do lado de fora." testId={`look-${key}Spread`} />
+                <LookRow clip={c} prop={`${key}X`} time={t} label="Para o lado" testId={`look-${key}X`} />
+                <LookRow clip={c} prop={`${key}Y`} time={t} label="Para baixo" testId={`look-${key}Y`} />
+              </>
+            )}
+          </div>
+        );
+      })}
       <Slider
         label="Rastro ao andar"
         help={group ? 'Desfoque de movimento para as camadas do grupo: o que anda rápido deixa um rastro. A camada de dentro que tem o rastro dela fica com o dela.' : 'Desfoque de movimento: o que anda rápido deixa um rastro, como numa câmera. 50 é o de cinema. No 3D, vale para as camadas da mesma cena.'}

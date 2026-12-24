@@ -51,7 +51,7 @@ export function lookNow(c: Clip, prop: string, t: number): number | undefined {
 
 /** Como ligar a parte do visual a que a propriedade pertence (para o aviso de quem tenta animar sem ela). */
 export function lookHint(prop: string): string {
-  if (prop.startsWith('shadow')) return '{"shadow":{}}';
+  if (prop.startsWith('shadow')) return `{"${/^shadow[23]/.exec(prop)?.[0] ?? 'shadow'}":{}}`;
   if (prop.startsWith('neon')) return '{"style":{"neon":{}}}';
   if (prop === 'textStroke') return '{"style":{"stroke":"#000000"}}';
   if (prop === 'lineBend') return '{"shape":{"points":[[-200,0],[200,0]]}} (uma linha de 2 pontos)';

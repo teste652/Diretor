@@ -6,6 +6,7 @@ import { colorToNum, evalClipProp, evalProp, numToColor } from '../src/core/prop
 import { type DrawItem, drawItemsAt } from '../src/core/render';
 import { rangeSignature } from '../src/core/renderCache';
 import { lookClip } from '../src/core/look';
+import { shadowsOf } from '../src/core/layerExtras';
 
 const run = (p: Project, ops: Op[]) => applyOps(p, ops).project;
 const fails = (p: Project, op: Op) => {
@@ -254,5 +255,40 @@ describe('pedido 8: zoom constante junto com qualquer curva', () => {
     expect(rangeSignature(q, 0, 1)).not.toBe(rangeSignature(run(createProject(), [box('a'), ...keys({ curve })]), 0, 1));
     // Vai e volta no arquivo.
     expect(clip(parseProject(JSON.parse(JSON.stringify(q))), 'a').props.scale.keyframes[0].even).toBe(true);
+  });
+});
+
+describe('pedido 6: até três sombras, com tamanho', () => {
+  const base = run(createProject(), [box('a')]);
+  const sh = { color: '#3b3c46', x: 0, y: 0, blur: 0, spread: 3, power: 100 };
+
+  it('a segunda e a terceira sombra guardam os mesmos números da primeira, e o Tamanho vai de −100 a 200', () => {
+    const p = run(base, [upd('a', { shadow: sh, shadow2: { ...sh, color: '#17181e', spread: 7 }, shadow3: { color: '#000000', x: 0, y: 70, blur: 160, power: 60 } })]);
+    const a = clip(p, 'a');
+    expect(a.shadow).toEqual(sh);
+    expect(a.shadow2?.spread).toBe(7);
+    expect(a.shadow3).toEqual({ color: '#000000', x: 0, y: 70, blur: 160, spread: 0, power: 60 });
+    // Da de cima para a de baixo, só as que têm força.
+    expect(shadowsOf(clip(run(p, [upd('a', { shadow2: { power: 0 } })]), 'a')).map((s) => s.color)).toEqual(['#3b3c46', '#000000']);
+    expect(fails(base, upd('a', { shadow2: { spread: 201 } }))).toMatch(/shadow2\.spread vai de -100 a 200/);
+    expect(fails(base, upd('a', { shadow: { blur: 401 } }))).toMatch(/shadow\.blur vai de 0 a 400/);
+    expect(clip(run(p, [upd('a', { shadow2: null })]), 'a').shadow2).toBeUndefined();
+  });
+  it('cada sombra tem os pontos de animação dela, e a sombra desligada avisa como ligar', () => {
+    const p = run(base, [upd('a', { shadow: sh, shadow2: sh }), { op: 'setKeyframe', clipId: 'a', prop: 'shadow2Spread', t: 0, v: 0, ease: 'linear' }, { op: 'setKeyframe', clipId: 'a', prop: 'shadow2Spread', t: 2, v: 40 }]);
+    expect(lookClip(clip(p, 'a'), 1).shadow2?.spread).toBeCloseTo(20, 5);
+    expect(lookClip(clip(p, 'a'), 1).shadow?.spread).toBe(3);
+    expect(fails(base, { op: 'setKeyframe', clipId: 'a', prop: 'shadow3Blur', t: 0, v: 10 })).toMatch(/shadow3/);
+  });
+  it('projeto de antes: a sombra sem Tamanho abre com 0, e a imagem guardada do trecho muda quando uma sombra muda', () => {
+    const old = JSON.parse(JSON.stringify(run(base, [upd('a', { shadow: sh })])));
+    delete old.clips.find((c: { id: string }) => c.id === 'a').shadow.spread;
+    expect(clip(parseProject(old), 'a').shadow?.spread).toBe(0);
+    const p = run(base, [upd('a', { shadow: sh })]);
+    expect(rangeSignature(run(p, [upd('a', { shadow3: sh })]), 0, 1)).not.toBe(rangeSignature(p, 0, 1));
+  });
+  it('a sombra do grupo vale como peça só também na segunda e na terceira', () => {
+    const p = run(base, [box('b'), group(['a', 'b'], 'g'), upd('g', { shadow3: sh })]);
+    expect(show(items(p))).toEqual([{ '*1': ['a', 'b'] }]);
   });
 });

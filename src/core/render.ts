@@ -35,7 +35,7 @@ import { paintAt, paintOn } from './cutoutPaint';
 import type { TuneColor } from './cutoutTune';
 import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from './matteEdge';
 import { groupMembers, isGroup, rootProject, settle } from './attach';
-import { blurSamples, originalId } from './layerExtras';
+import { blurSamples, type LayerShadow, originalId, shadowsOf } from './layerExtras';
 import { setLinkQuad } from './link';
 import { fadesOf, type GroupFade, type GroupWrap, liftLike, liftOuter } from './groupFade';
 import { type Fogged, type Lens, lensAt, lensLook, type LensLook, throughLens } from './lens';
@@ -307,7 +307,7 @@ export type DrawItem =
 export type GroupItem = { kind: 'group'; /** O grupo (e qual das cópias dele). */ id: string; opacity: number; items: DrawItem[]; wrap?: GroupWrap };
 
 /** A camada tem sombra, luz da cena ou desfoque: desenhada à parte, inteira, e só então posta no quadro. */
-const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight) || ('shadow' in c && !!c.shadow?.power) || !!(c as Fogged).fog;
+const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight) || shadowsOf(c).length > 0 || !!(c as Fogged).fog;
 /** Numa cena 3D, a camada com mistura, sombra, luz da cena ou desfoque também entra sozinha. */
 const apartIn3D = (c: Clip): boolean => softClip(c) || !!blendOp(c);
 
@@ -772,7 +772,7 @@ export function blendOp(c: Clip): GlobalCompositeOperation | null {
  * de uma vez: com o modo de mistura (cada pedaço misturado sozinho, o contorno e a letra se misturariam entre si), o
  * desfoque e a luz da cena.
  */
-function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, t: number, k: number, op: GlobalCompositeOperation, shots: Shot[] | null, draw: (lc: Ctx2D, shot?: Shot) => void, alpha = 1): void {
+function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, t: number, k: number, op: GlobalCompositeOperation, shots: Shot[] | null, draw: (lc: Ctx2D, shot?: Shot) => void, alpha = 1, box?: Box | null): void {
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
@@ -805,19 +805,22 @@ function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, t: number, k: number, 
     }
     const light = 'sceneLight' in c ? c.sceneLight : undefined;
     if (light) span('luz da cena', () => lightLayer(ctx, layer.cv, layer.g, light, k));
+    const shadows = shadowsOf(c);
+    if (shadows.length) {
+      // A sombra cresce com a camada, mas cai sempre para o mesmo lado da tela (a luz não gira com ela).
+      const s = k * Math.max(0, evalClipProp(c, 'scale', t));
+      const from = layer.cv;
+      // Com rastro, a camada passa da caixa dela: a sombra é procurada no quadro todo.
+      const at = box !== undefined ? box : shots ? null : quadBox(p, c, t, k);
+      drawShadows(ctx, p, shadows, s, alpha, op, k, at, (24 + ('blur' in c ? (c.blur ?? 0) * 3 : 0)) * k, (g, lw, lh) => {
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(from, 0, 0, lw, lh);
+      });
+    }
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.filter = 'none';
     ctx.globalCompositeOperation = op;
-    const sh = 'shadow' in c ? c.shadow : undefined;
-    if (sh?.power) {
-      // A sombra cresce com a camada, mas cai sempre para o mesmo lado da tela (a luz não gira com ela).
-      const s = k * Math.max(0, evalClipProp(c, 'scale', t));
-      ctx.shadowColor = withAlpha(sh.color, sh.power / 100);
-      ctx.shadowBlur = sh.blur * s;
-      ctx.shadowOffsetX = sh.x * s;
-      ctx.shadowOffsetY = sh.y * s;
-    }
     ctx.drawImage(layer.cv, 0, 0, W, H);
     ctx.restore();
   } finally {
@@ -825,6 +828,103 @@ function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, t: number, k: number, 
   }
 }
 let apartLevel = 0;
+
+type Box = { x: number; y: number; w: number; h: number };
+
+/** A caixa reta em volta dos cantos da camada, em px do canvas. null: sem tamanho conhecido. */
+function quadBox(p: Project, c: Clip, t: number, k: number): Box | null {
+  const q = layerQuad(p, c, t);
+  if (!q) return null;
+  const { width: W, height: H } = p.settings;
+  const [xs, ys] = [q.map((v) => v[0]), q.map((v) => v[1])];
+  const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
+  return { x: (x0 + W / 2) * k, y: (y0 + H / 2) * k, w: (Math.max(...xs) - x0) * k, h: (Math.max(...ys) - y0) * k };
+}
+/** A caixa em volta de várias (null: nenhuma, ou alguma sem tamanho conhecido). */
+function unionBox(list: (Box | null)[]): Box | null {
+  if (!list.length || list.some((b) => !b)) return null;
+  const all = list as Box[];
+  const [x0, y0] = [Math.min(...all.map((b) => b.x)), Math.min(...all.map((b) => b.y))];
+  return { x: x0, y: y0, w: Math.max(...all.map((b) => b.x + b.w)) - x0, h: Math.max(...all.map((b) => b.y + b.h)) - y0 };
+}
+
+/**
+ * As sombras de uma camada (da de baixo para a de cima), postas no quadro antes dela. Cada uma é o formato da camada
+ * pintado na cor da sombra, aumentado pelo Tamanho, desfocado e posto no lugar. O desfoque é feito numa cópia pequena
+ * do quadro (quanto mais macia a sombra, menor a cópia: a conta fica leve e a imagem é a mesma) e só a região da camada
+ * vai para o quadro. `paint` desenha a camada num canvas do tamanho pedido (o quadro inteiro, encolhido).
+ * `s`: px do canvas por px da sombra (o Tamanho da camada vezes a escala do desenho). `box`: onde a camada está (px do
+ * canvas; null: procura no quadro todo, e o Tamanho da sombra não vale). `ink`: quanto a tinta pode passar da caixa.
+ */
+function drawShadows(ctx: Ctx2D, p: Project, list: readonly LayerShadow[], s: number, alpha: number, op: GlobalCompositeOperation, k: number, box: Box | null, ink: number, paint: (g: OffscreenCanvasRenderingContext2D, lw: number, lh: number) => void): void {
+  const { width: W, height: H } = p.settings;
+  const cw = Math.max(1, Math.round(W * k));
+  const ch = Math.max(1, Math.round(H * k));
+  span('sombra', () => {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const sh = list[i];
+      // No canvas, a maciez é o dobro do desvio do desfoque.
+      const sigma = (sh.blur * s) / 2;
+      const q = sigma >= 4 ? Math.max(1 / 16, 2 ** -Math.floor(Math.log2(sigma / 2))) : 1;
+      const lw = Math.max(1, Math.ceil(cw * q));
+      const lh = Math.max(1, Math.ceil(ch * q));
+      const [qx, qy] = [lw / cw, lh / ch];
+      const a = clean(lw, lh, 'shadow-a');
+      paint(a.g, lw, lh);
+      a.g.setTransform(1, 0, 0, 1, 0, 0);
+      a.g.globalAlpha = 1;
+      a.g.filter = 'none';
+      a.g.globalCompositeOperation = 'source-in';
+      a.g.fillStyle = sh.color;
+      a.g.fillRect(0, 0, lw, lh);
+      a.g.globalCompositeOperation = 'source-over';
+      const lb = box && { x: box.x * qx, y: box.y * qy, w: box.w * qx, h: box.h * qy };
+      const grow = sh.spread * s * q;
+      let [fx, fy] = [1, 1];
+      if (grow && lb && lb.w > 0 && lb.h > 0) {
+        fx = (lb.w + 2 * grow) / lb.w;
+        fy = (lb.h + 2 * grow) / lb.h;
+        // Uma sombra menor que nada: não aparece.
+        if (fx <= 0 || fy <= 0) continue;
+      }
+      const b = clean(lw, lh, 'shadow-b');
+      const soft = sigma * q;
+      b.g.filter = soft > 0.05 ? `blur(${soft.toFixed(3)}px)` : 'none';
+      if (lb && (fx !== 1 || fy !== 1)) b.g.setTransform(fx, 0, 0, fy, (lb.x + lb.w / 2) * (1 - fx), (lb.y + lb.h / 2) * (1 - fy));
+      b.g.drawImage(a.cv, 0, 0);
+      b.g.filter = 'none';
+      b.g.setTransform(1, 0, 0, 1, 0, 0);
+      // Só a região da sombra vai para o quadro.
+      const pad = Math.ceil(soft * 3 + Math.max(0, grow) + ink * q + 2);
+      const x0 = lb ? Math.max(0, Math.floor(lb.x - pad)) : 0;
+      const y0 = lb ? Math.max(0, Math.floor(lb.y - pad)) : 0;
+      const x1 = lb ? Math.min(lw, Math.ceil(lb.x + lb.w + pad)) : lw;
+      const y1 = lb ? Math.min(lh, Math.ceil(lb.y + lb.h + pad)) : lh;
+      if (x1 <= x0 || y1 <= y0) continue;
+      ctx.save();
+      ctx.globalAlpha = alpha * (sh.power / 100);
+      ctx.filter = 'none';
+      ctx.globalCompositeOperation = op;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(b.cv, x0, y0, x1 - x0, y1 - y0, x0 / qx / k + (sh.x * s) / k, y0 / qy / k + (sh.y * s) / k, (x1 - x0) / qx / k, (y1 - y0) / qy / k);
+      ctx.restore();
+    }
+  });
+}
+
+/**
+ * A camada só precisa do canvas à parte por causa da sombra, e a sombra é macia: dá para desenhar a sombra direto, a
+ * partir da camada pintada pequena, e a camada no quadro como qualquer outra (sem o canvas do tamanho do quadro).
+ */
+function lightShadow(c: VisualClip, k: number, t: number): boolean {
+  if (c.kind !== 'shape' && c.kind !== 'image' && c.kind !== 'title') return false;
+  const x = c as Layer3DClip & { mask?: unknown; matte?: unknown; blur?: number; sceneLight?: unknown; videoFx?: unknown; colorKey?: unknown };
+  if (x.mask || x.matte || x.blur || x.sceneLight || x.videoFx || x.colorKey || (c as Fogged).fog) return false;
+  if (c.kind === 'title' && (c.style.neon || c.textFx)) return false;
+  const list = shadowsOf(c);
+  const s = k * Math.max(0, evalClipProp(c, 'scale', t));
+  return list.length > 0 && list.every((sh) => (sh.blur * s) / 2 >= 4);
+}
 
 /** Um canvas de trabalho do tamanho do quadro, limpo. */
 function clean(cw: number, ch: number, tag: string): { cv: OffscreenCanvas; g: OffscreenCanvasRenderingContext2D } {
@@ -1030,6 +1130,16 @@ function lightLayer(ctx: Ctx2D, cv: OffscreenCanvas, g: OffscreenCanvasRendering
 export function drawFlat(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number): void {
   const op = blendOp(c);
   const shots = hasOffscreen() ? motionSamples(p, [c], t, k, opts) : null;
+  if (!op && !shots && hasOffscreen() && lightShadow(c, k, t)) {
+    const s = k * Math.max(0, evalClipProp(c, 'scale', t));
+    drawShadows(ctx, p, shadowsOf(c), s, 1, 'source-over', k, quadBox(p, c, t, k), 24 * k, (g, lw) => {
+      const low = lw / Math.max(1, Math.round(p.settings.width * k));
+      g.setTransform(k * low, 0, 0, k * low, 0, 0);
+      drawLayer(g, p, c, t, { ...opts, probe: undefined }, k * low, true);
+    });
+    drawFlatPlain(ctx, p, c, t, opts, k);
+    return;
+  }
   if ((op || shots || softClip(c)) && hasOffscreen()) {
     // O molde é o do quadro: só a camada anda dentro dele.
     const o = shots && matteAt(p, c, t) ? { ...opts, matte: matteImage(p, c, t, opts, k) ?? undefined } : opts;
@@ -2510,11 +2620,13 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
   const matte = matteAt(p, g, t) ? matteImage(p, g, t, opts, k) : null;
   const still = (value: number) => ({ value, keyframes: [] });
   // Para o desenho à parte, o grupo é uma camada com desfoque, luz e sombra; a sombra cresce com o tamanho dele.
-  const as = { kind: 'shape', id: g.id, props: { scale: still(w.sim?.k ?? 1) }, blur: g.shape.blur ?? 0, shadow: g.shadow, sceneLight: g.sceneLight } as unknown as VisualClip;
+  const as = { kind: 'shape', id: g.id, props: { scale: still(w.sim?.k ?? 1) }, blur: g.shape.blur ?? 0, shadow: g.shadow, shadow2: g.shadow2, shadow3: g.shadow3, sceneLight: g.sceneLight } as unknown as VisualClip;
   // O rastro do grupo que é uma peça só vale para o desenho inteiro (com a máscara e o recorte andando junto): o grupo
   // é desenhado em cada instante de dentro do quadro e as camadas de dentro não fazem o rastro delas de novo.
-  const leaves = g.motionBlur ? leafClips(item.items) : [];
-  const shots = leaves.length ? motionSamples(p, leaves, t, k, opts) : null;
+  const leaves = g.motionBlur || shadowsOf(g).length ? leafClips(item.items) : [];
+  const shots = g.motionBlur && leaves.length ? motionSamples(p, leaves, t, k, opts) : null;
+  // Onde o grupo está (para a sombra dele): a caixa em volta das camadas de dentro.
+  const box = shots || !leaves.length ? null : unionBox(leaves.map((c) => quadBox(p, c, t, k)));
   const inner = g.motionBlur ? { ...opts, trail: false } : opts;
   drawApart(
     to,
@@ -2545,6 +2657,7 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
       lc.restore();
     },
     item.opacity,
+    box,
   );
 }
 
@@ -2552,7 +2665,7 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
 function silhouette(c: ShapeClip): ShapeClip {
   const { color2: _2, color3: _3, stroke: _s, strokeWidth: _w, pattern: _p, lights: _l, ...shape } = c.shape;
   const out = { ...c, id: `${c.id}~forma`, shape: { ...shape, color: '#ffffff', hollow: false, blur: 0 }, props: { ...c.props, opacity: { value: 1, keyframes: [] } } } as ShapeClip & { fades?: unknown; lifted?: unknown };
-  for (const key of ['shadow', 'blend', 'matte', 'videoFx', 'sceneLight', 'motionBlur', 'solid', 'fades', 'lifted'] as const) delete (out as unknown as Record<string, unknown>)[key];
+  for (const key of ['shadow', 'shadow2', 'shadow3', 'blend', 'matte', 'videoFx', 'sceneLight', 'motionBlur', 'solid', 'fades', 'lifted'] as const) delete (out as unknown as Record<string, unknown>)[key];
   return out;
 }
 

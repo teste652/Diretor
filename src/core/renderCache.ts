@@ -380,6 +380,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       ...('colorKey' in c && c.colorKey ? { ck: c.colorKey } : {}),
       // Sombra, cópias e desfoque de movimento.
       ...('shadow' in c && c.shadow ? { sh: c.shadow } : {}),
+      ...('shadow2' in c && c.shadow2 ? { sh2: c.shadow2 } : {}),
+      ...('shadow3' in c && c.shadow3 ? { sh3: c.shadow3 } : {}),
       ...('repeat' in c && c.repeat ? { rp: c.repeat } : {}),
       ...('motionBlur' in c && c.motionBlur ? { mb: c.motionBlur } : {}),
       // Efeitos de texto (entrada, o tempo todo, saída e estilo).
