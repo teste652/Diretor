@@ -12122,6 +12122,30 @@ dropIfOk(pedacos, pedOk);
     ondaAnel[0][1] > 140 && near(ondaAnel[1], ondaBlue) && ondaSpec.close === true && ondaSpec.ring === false && near(ondaFecha[0], ondaRed) && near(ondaFecha[1], ondaBlue),
     JSON.stringify({ ondaAnel, ondaFecha, ondaSpec }),
   );
+  // Pontos que se afastam da onda (pedido 5): o fundo de pontos da cena que sai reage à onda escolhida no painel dele.
+  await ev((id) => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      { op: 'updateClip', clipId: id, set: { wave: { close: false } } },
+      { op: 'updateClip', clipId: 'on_a', set: { shape: { pattern: { type: 'dots', color: '#ffffff', size: 100, width: 20 } } } },
+    ]);
+    s.setSelection({ clipIds: ['on_a'] });
+  }, onda.id);
+  // Em 1,19 s o círculo tem 200 de raio. O ponto em (0, 300) está a 100 da borda: com a faixa de 300, anda 44 px para fora.
+  const pontosParado = await colorAt([[0, 300], [0, 344]], 1.19);
+  await page.getByTestId('dots-react').scrollIntoViewIfNeeded();
+  await page.selectOption('[data-testid=dots-react]', onda.id);
+  await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'on_a', set: { shape: { pattern: { react: { force: 60, grow: 0, glow: 0 } } } } }]));
+  const pontosReage = await colorAt([[0, 300], [0, 344]], 1.19);
+  await shot('onda-2-pontos');
+  const pontosSpec = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'on_a')?.shape.pattern?.react);
+  const pontosFora = await colorAt([[0, 300]], 0.5);
+  const ondaWhite3 = (c) => c[0] > 200 && c[1] > 200 && c[2] > 200;
+  check(
+    'Pontos que se afastam da onda: Reagir a liga no painel, o ponto perto da borda do círculo anda para fora (60 × 0,74 = 44 px) e fica no lugar fora da hora da onda',
+    ondaWhite3(pontosParado[0]) && near(pontosParado[1], ondaRed) && near(pontosReage[0], ondaRed) && ondaWhite3(pontosReage[1]) && pontosSpec?.band === 300 && ondaWhite3(pontosFora[0]),
+    JSON.stringify({ pontosParado, pontosReage, pontosSpec, pontosFora }),
+  );
   // Apagar uma das cenas leva a onda junto.
   const ondaFim = await ev(() => {
     const s = window.__diretor.session;

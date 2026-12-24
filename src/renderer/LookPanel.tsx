@@ -50,7 +50,7 @@ export function LookRow({ clip: c, prop, time: t, label, help, testId }: { clip:
   return (
     <div className="prop-row" data-testid={testId}>
       <label title={help}>{name}</label>
-      {d.rgb ? <ColorField value={shown} title={name} onCommit={put} /> : <NumberField value={now} min={d.min} max={d.max} step={d.step} digits={d.step < 1 ? 1 : 0} onCommit={put} />}
+      {d.rgb ? <ColorField value={shown} title={name} onCommit={put} /> : <NumberField value={now} min={d.min} max={d.max} step={d.step} digits={d.step < 0.1 ? 2 : d.step < 1 ? 1 : 0} onCommit={put} />}
       <KeyframeNav clip={c} props={[prop]} time={t} label={name} testId={testId ? `${testId}-kf` : undefined}>
         <button
           className={`kf-btn ${here ? 'has' : keys.length ? 'animated' : ''}`}

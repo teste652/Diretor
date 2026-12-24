@@ -107,6 +107,8 @@ import {
   PATTERN_SIZE_MAX,
   PATTERN_SIZE_MIN,
   PATTERN_MOVE_MAX,
+  REACT_LIMITS,
+  normalizeReact,
   SPIN_MAX,
   LIGHTS_MAX,
   type ShapePattern,
@@ -1108,7 +1110,7 @@ const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
-const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
+const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade', 'react'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
@@ -1464,6 +1466,7 @@ function validateShape(p: Project, id: string | undefined, v: unknown, push: (co
   if (sh.color3 !== undefined && (!isStr(sh.color3) || (sh.color3 !== '' && !COLOR_RE.test(sh.color3.trim())))) push('invalid_param', 'shape.color3 (a cor do meio do degradê) deve ser uma cor CSS ou "" (tira).');
   if (sh.spin !== undefined && (!isNum(sh.spin) || Math.abs(sh.spin) > SPIN_MAX)) push('out_of_range', `shape.spin (degradê girando, graus por segundo) vai de −${SPIN_MAX} a ${SPIN_MAX}.`);
   validatePattern(sh.pattern, push, !!cur?.pattern);
+  validateReact(p, id, sh.pattern, push, cur);
   if (sh.lights !== undefined && sh.lights !== null) {
     const l = sh.lights as Record<string, unknown>;
     if (!isObj(l) || Object.keys(l).some((k) => k !== 'colors' && k !== 'speed')) push('invalid_param', 'shape.lights deve ser {colors:[cores], speed?} ou null (tira).');
@@ -1511,10 +1514,37 @@ function validateLine(p: Project, id: string | undefined, sh: Partial<Record<key
   }
 }
 
+/**
+ * Os pontos que reagem a uma onda (shape.pattern.react; null tira): só no quadriculado de pontos, e `to` é uma Onda em
+ * círculo ou uma forma redonda (o círculo é o tamanho e a posição dela em cada instante).
+ */
+function validateReact(p: Project, id: string | undefined, pattern: unknown, push: (code: OpError['code'], m: string) => void, cur?: ShapeSpec): void {
+  if (!isObj(pattern) || pattern.react === undefined || pattern.react === null) return;
+  const v = pattern.react;
+  const keys = ['to', ...Object.keys(REACT_LIMITS)];
+  if (!isObj(v)) return push('invalid_param', 'shape.pattern.react deve ser {"to":<id da onda ou de uma forma redonda>, "band"?, "force"?, "grow"?, "glow"?} ou null (tira).');
+  for (const k of Object.keys(v)) if (!keys.includes(k)) push('invalid_param', `shape.pattern.react.${k} não existe (use ${keys.join(', ')}).`);
+  if ((pattern.type ?? cur?.pattern?.type) !== 'dots') push('invalid_param', 'shape.pattern.react (pontos que se afastam da onda) vale só no quadriculado de pontos: "type":"dots".');
+  const self = id ? findClip(p, id) : undefined;
+  if (self && is3D(self)) push('invalid_param', 'shape.pattern.react não vale numa forma 3D: os pontos que reagem ficam num fundo plano.');
+  const to = v.to ?? cur?.pattern?.react?.to;
+  if (!isStr(to) || !to) push('invalid_param', 'shape.pattern.react.to é o id da Onda em círculo (ou de uma forma redonda) que passa pelos pontos.');
+  else {
+    const src = findClip(p, to);
+    if (!src) push('target_not_found', `shape.pattern.react.to: a camada "${to}" não existe.`);
+    else if (to === id || src.kind !== 'shape' || !!src.group || is3D(src as Clip) || (!src.wave && src.shape.type !== 'ellipse')) push('invalid_param', 'shape.pattern.react.to tem de ser uma Onda em círculo ou uma forma redonda (ellipse) plana.');
+  }
+  const names = { band: 'largura da faixa, px', force: 'força, px', grow: 'aumento do ponto', glow: 'brilho a mais' } as const;
+  for (const k of Object.keys(REACT_LIMITS) as (keyof typeof REACT_LIMITS)[]) {
+    const n = v[k];
+    if (n !== undefined && (!isNum(n) || n < REACT_LIMITS[k][0] || n > REACT_LIMITS[k][1])) push('out_of_range', `shape.pattern.react.${k} (${names[k]}) vai de ${REACT_LIMITS[k][0]} a ${REACT_LIMITS[k][1]}.`);
+  }
+}
+
 /** O quadriculado de uma forma nova ou mudada (null tira). `has`: a forma já tem um (a mudança pode vir sem tipo e cor). */
 function validatePattern(v: unknown, push: (code: OpError['code'], m: string) => void, has: boolean): void {
   if (v === undefined || v === null) return;
-  if (!isObj(v)) return push('invalid_param', 'shape.pattern deve ser um objeto {type, color, size?, width?, moveX?, moveY?, fade?} ou null (tira).');
+  if (!isObj(v)) return push('invalid_param', 'shape.pattern deve ser um objeto {type, color, size?, width?, moveX?, moveY?, fade?, react?} ou null (tira).');
   for (const k of Object.keys(v)) if (!PATTERN_KEYS.includes(k)) push('invalid_param', `shape.pattern.${k} não existe (use ${PATTERN_KEYS.join(', ')}).`);
   const pt = v as Partial<Record<keyof ShapePattern, unknown>>;
   if (pt.type === undefined ? !has : !PATTERN_TYPES.includes(pt.type as ShapePattern['type'])) push('invalid_param', `shape.pattern.type: ${PATTERN_TYPES.join(', ')}.`);
@@ -1547,8 +1577,11 @@ function validateSoft(kind: ClipKind, ch: { blur?: unknown; sceneLight?: unknown
 }
 
 function dropBrokenWaves(p: Project): void {
-  if (!p.clips.some(isWave)) return;
+  const reacts = (c: Clip): c is ShapeClip => c.kind === 'shape' && !!c.shape.pattern?.react;
+  if (!p.clips.some((c) => isWave(c) || reacts(c))) return;
   const ids = new Set(p.clips.map((c) => c.id));
+  // Os pontos que reagiam a uma onda (ou forma) que saiu do projeto voltam a ficar parados.
+  for (const c of p.clips) if (reacts(c) && !ids.has(c.shape.pattern!.react!.to)) c.shape = { ...c.shape, pattern: (({ react: _r, ...rest }) => rest)(c.shape.pattern!) };
   p.clips = p.clips.filter((c) => !isWave(c) || (ids.has(c.wave.out) && ids.has(c.wave.in)));
   for (const c of p.clips) if (isWave(c) && c.wave.follow && !ids.has(c.wave.follow)) delete c.wave.follow;
 }
@@ -1938,6 +1971,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (c.shape !== undefined && c.kind !== 'shape') push('invalid_param', 'shape vale só para kind "shape".');
       if (c.group !== undefined && (c.kind !== 'shape' || !isObj(c.group) || !isNum(c.group.x) || !isNum(c.group.y))) push('invalid_param', 'group vale só para kind "shape", com {x, y} (use a operação group).');
       if (c.wave !== undefined) validateWave(p, c.kind === 'shape' && !c.group && !c.threeD && !c.behind, c.wave, true, isStr(c.id) ? c.id : '', c.duration, push);
+      if (c.kind === 'shape' && c.threeD && isObj(c.shape) && isObj(c.shape.pattern) && c.shape.pattern.react) push('invalid_param', 'shape.pattern.react não vale numa forma 3D: os pontos que reagem ficam num fundo plano.');
       if (c.effect !== undefined && c.kind !== 'effect') push('invalid_param', 'effect vale só para kind "effect".');
       if (c.kind === 'effect') {
         if (!isObj(c.effect) || !isEffectPreset(c.effect.preset)) push('invalid_param', `effect.preset: ${EFFECT_PRESET_IDS.join(', ')}.`);
@@ -2004,6 +2038,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       const ch = o.set;
       if (isGroup(c)) validateGroupChange(ch, push);
       if (ch.wave !== undefined) validateWave(p, isWave(c), ch.wave, false, c.id, ch.duration, push);
+      if (ch.threeD === true && c.kind === 'shape' && c.shape.pattern?.react && !(isObj(ch.shape) && isObj(ch.shape.pattern) && ch.shape.pattern.react === null))
+        push('invalid_param', 'Esta forma tem pontos que reagem a uma onda, e isso só vale num fundo plano: tire antes com {"shape":{"pattern":{"react":null}}}.');
       if (isWave(c)) {
         if (ch.duration !== undefined && isNum(ch.duration) && (ch.duration < WAVE_DURATION_LIMITS[0] || ch.duration > WAVE_DURATION_LIMITS[1])) push('out_of_range', `A Onda em círculo dura de ${WAVE_DURATION_LIMITS[0]} a ${WAVE_DURATION_LIMITS[1]} s.`);
         if (ch.threeD || ch.behind || ch.solid) push('invalid_param', 'A Onda em círculo é plana e fica por cima das duas cenas: threeD, behind e solid não valem nela.');
@@ -4269,7 +4305,12 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
   if (s.shape && c.kind === 'shape') {
     // O quadriculado e as luzes mudam só o que veio (null tira).
     const next: Record<string, unknown> = { ...c.shape, ...s.shape };
-    if (s.shape.pattern !== undefined) next.pattern = s.shape.pattern === null ? undefined : { ...(c.shape.pattern ?? {}), ...s.shape.pattern };
+    if (s.shape.pattern !== undefined) {
+      next.pattern = s.shape.pattern === null ? undefined : { ...(c.shape.pattern ?? {}), ...s.shape.pattern };
+      // Os pontos que reagem: muda só o que veio (null tira).
+      const react = s.shape.pattern?.react;
+      if (next.pattern && react !== undefined) (next.pattern as Record<string, unknown>).react = react === null ? undefined : (normalizeReact(react, c.shape.pattern?.react) ?? undefined);
+    }
     if (s.shape.lights !== undefined) next.lights = s.shape.lights === null ? undefined : { ...(c.shape.lights ?? { speed: 1 }), ...s.shape.lights };
     const [mx, my] = lineSpec(next, s.shape, c.shape);
     c.shape = roundShape(normalizeShape(next));

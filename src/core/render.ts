@@ -51,7 +51,7 @@ import { needsBackdrop, type TextFxFrame, textFxFrame } from './textFx';
 import { drawTextFx, type TextPart } from './textFxRender';
 import { textWords, type WordStyle } from './words';
 import { drawNeon, type NeonPass, neonReach } from './neon';
-import { paintLights, paintPattern } from './backgrounds';
+import { paintLights, paintPattern, type Reaction } from './backgrounds';
 import { drawCameraOsd, type EffectFrame, type EffectLook, effectLook, shineOf } from './effects';
 import { paintShine, shineArea, type ShineLook, type ShineResolved } from './shine';
 import { hexRgb, selectByColor } from './colorKey';
@@ -291,6 +291,8 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
       // Modo de mistura e Selecionar por cor: desenhados aqui como na exportação.
       if (blendOp(l.clip) || softClip(l.clip) || motionSamples(p, [l.clip], t)) return true;
       if ('colorKey' in l.clip && l.clip.colorKey) return true;
+      // Os pontos reagindo a uma onda são desenhados aqui (a placa guarda a forma pronta, sem o que passa por ela).
+      if (l.clip.kind === 'shape' && l.clip.shape.pattern?.react && reactionAt(p, l.clip, t)) return true;
     }
   }
   return false;
@@ -445,6 +447,22 @@ function cutCanvas(g: Ctx2D, p: Project, cuts: WaveCut[], t: number, opts: Rende
     g.fillRect(0, 0, W, H);
   }
   g.restore();
+}
+
+/**
+ * Os pontos do fundo que reagem: o círculo (px do projeto) da onda ou da forma redonda que eles acompanham, no
+ * instante. null: a forma não reage, ou não há nada passando agora.
+ */
+export function reactionAt(p: Project, c: ShapeClip, t: number, opts?: RenderOptions): Reaction | null {
+  const re = c.shape.pattern?.react;
+  if (!re || c.shape.pattern!.type !== 'dots') return null;
+  const src = findClip(p, re.to);
+  if (!src || src.kind !== 'shape' || src.id === c.id) return null;
+  const { to: _to, ...numbers } = re;
+  if (isWave(src)) return t >= src.start && t < src.start + src.duration ? { ...waveCircle(p, src, t, opts?.dragOffset), ...numbers } : null;
+  if (src.shape.type !== 'ellipse' || isGroup(src) || in3D(src) || !isActiveAt(src, t)) return null;
+  const o = shapeRect(p, src, t, opts?.dragOffset);
+  return { x: o.x + o.w / 2, y: o.y + o.h / 2, r: (o.w + o.h) / 4, ...numbers };
 }
 
 /** As paradas do anel da onda: onde (0 a 1, de dentro para fora), a cor (brilho ou miolo) e a opacidade. */
@@ -847,7 +865,7 @@ function strokeShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, 
  * canvas que as transformações não alcançam (o desfoque do filtro é em pixels do canvas); `local` é o tempo do clipe
  * (o degradê girando, as luzes e o quadriculado andando).
  */
-export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, k = 1, local = 0): void {
+export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, k = 1, local = 0, react?: Reaction | null): void {
   const sh = c.shape;
   const sc = w / Math.max(1e-6, sh.width);
   const blur = (sh.blur ?? 0) * sc * k;
@@ -882,7 +900,7 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
       ctx.save();
       ctx.clip(rule);
       if (sh.lights) paintLights(ctx, sh, x, y, w, h, local);
-      if (sh.pattern) paintPattern(ctx, sh.pattern, x, y, w, h, sc, local);
+      if (sh.pattern) paintPattern(ctx, sh.pattern, x, y, w, h, sc, local, react);
       ctx.restore();
       shapePath(ctx, c, x, y, w, h, k);
     }
@@ -900,13 +918,18 @@ function drawShape(ctx: Ctx2D, p: Project, c: ShapeClip, t: number, opts: Render
   turnAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
   ctx.globalAlpha = Math.min(1, r.opacity);
   const k = opts.scale ?? 1;
-  if (r.ex === 1 && r.ey === 1) paintShape(ctx, c, r.x, r.y, r.w, r.h, k, t - c.start);
+  // Os pontos que reagem a uma onda: o círculo dela visto de dentro desta forma (sem o giro e o esticado dela).
+  const re = reactionAt(p, c, t, opts);
+  const [mx, my] = [r.x + r.w / 2, r.y + r.h / 2];
+  const seen = re ? { ...re, ...unturn(re.x, re.y, mx, my, flatTurn(c, t)) } : null;
+  if (r.ex === 1 && r.ey === 1) paintShape(ctx, c, r.x, r.y, r.w, r.h, k, t - c.start, seen);
   else {
     // Esticada: o traço e os cantos esticam junto.
     const [w, h] = [r.w / r.ex, r.h / r.ey];
-    ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
+    ctx.translate(mx, my);
     ctx.scale(r.ex, r.ey);
-    paintShape(ctx, c, -w / 2, -h / 2, w, h, k * Math.max(1, r.ex, r.ey), t - c.start);
+    const inside = seen ? { ...seen, x: (seen.x - mx) / r.ex, y: (seen.y - my) / r.ey, r: seen.r / ((r.ex + r.ey) / 2) } : null;
+    paintShape(ctx, c, -w / 2, -h / 2, w, h, k * Math.max(1, r.ex, r.ey), t - c.start, inside);
   }
   ctx.restore();
 }

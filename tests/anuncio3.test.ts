@@ -3,7 +3,8 @@ import { settle } from '../src/core/attach';
 import { createProject, type Layer3DClip, parseProject, type Project, type ShapeClip } from '../src/core/model';
 import { applyOps, OpValidationError, type Op } from '../src/core/operations';
 import { colorToNum, evalClipProp, evalProp, numToColor } from '../src/core/properties';
-import { type DrawItem, drawItemsAt, waveCircle } from '../src/core/render';
+import { type DrawItem, drawItemsAt, reactionAt, waveCircle } from '../src/core/render';
+import { reactionAmount } from '../src/core/backgrounds';
 import { type WaveClip, waveState } from '../src/core/waves';
 import { rangeSignature } from '../src/core/renderCache';
 import { lookClip } from '../src/core/look';
@@ -388,5 +389,73 @@ describe('pedido 2: Onda em círculo', () => {
     expect(rangeSignature(base, 0, 0.5)).not.toBe(rangeSignature(plain, 0, 0.5));
     expect(rangeSignature(run(base, [upd('onda', { start: 2 })]), 0, 0.5)).not.toBe(rangeSignature(base, 0, 0.5));
     expect(rangeSignature(run(base, [upd('onda', { wave: { soft: 9 } })]), 1, 1.5)).not.toBe(rangeSignature(base, 1, 1.5));
+  });
+});
+
+describe('pedido 5: pontinhos que se afastam da onda', () => {
+  const dots = { type: 'dots', color: '#cdcbff26', size: 40, width: 4 };
+  const bg = (id: string, react?: object | null, extra: object = {}): Op => ({ op: 'addClip', clip: { kind: 'shape', id, start: 0, duration: 4, shape: { type: 'rect', width: 1280, height: 720, color: '#101020', pattern: { ...dots, ...(react ? { react } : {}) } }, ...extra } }) as Op;
+  const wave: Op = { op: 'addClip', clip: { kind: 'shape', id: 'onda', start: 1, wave: { out: 'a', in: 'b', radius: 1000, ease: 'linear' } } } as Op;
+  const base = run(createProject(), [box('a'), box('b'), wave, bg('fundo', { to: 'onda' })]);
+  const shape = (p: Project, id = 'fundo') => (clip(p, id) as unknown as ShapeClip).shape;
+
+  it('nasce com os números do pedido e muda só o que veio; null tira', () => {
+    expect(shape(base).pattern?.react).toEqual({ to: 'onda', band: 300, force: 64, grow: 1.5, glow: 0.55 });
+    const p = run(base, [upd('fundo', { shape: { pattern: { react: { force: -120 } } } })]);
+    expect(shape(p).pattern?.react).toEqual({ to: 'onda', band: 300, force: -120, grow: 1.5, glow: 0.55 });
+    expect(shape(run(p, [upd('fundo', { shape: { pattern: { react: null } } })])).pattern).toEqual(dots);
+    // Abre de novo igual.
+    expect(shape(parseProject(JSON.parse(JSON.stringify(p)))).pattern?.react?.force).toBe(-120);
+  });
+  it('recusa com aviso claro o que não vale', () => {
+    const p = run(createProject(), [box('a'), box('b'), wave, box('q')]);
+    expect(fails(p, bg('f', { to: 'nada' }))).toMatch(/"nada" não existe/);
+    expect(fails(p, bg('f', { to: 'q' }))).toMatch(/Onda em círculo ou uma forma redonda/);
+    expect(fails(p, bg('f', { to: 'onda', band: 10 }))).toMatch(/react\.band .* vai de 20 a 1000/);
+    expect(fails(p, bg('f', { to: 'onda', force: 301 }))).toMatch(/react\.force .* vai de -300 a 300/);
+    expect(fails(p, bg('f', { to: 'onda', cor: 1 }))).toMatch(/react\.cor não existe/);
+    expect(fails(p, bg('f', { to: 'onda' }, { threeD: true }))).toMatch(/não vale numa forma 3D/);
+    expect(fails(base, upd('fundo', { threeD: true }))).toMatch(/só vale num fundo plano/);
+    expect(fails(p, { op: 'addClip', clip: { kind: 'shape', id: 'f', start: 0, shape: { pattern: { type: 'grid', color: '#fff', react: { to: 'onda' } } } } } as Op)).toMatch(/vale só no quadriculado de pontos/);
+    expect(fails(p, { op: 'setKeyframe', clipId: 'q', prop: 'dotsForce', t: 0, v: 10 })).toMatch(/react/);
+  });
+  it('a conta do pedido: 1 em cima da borda do círculo, 0 a uma faixa dela, com a subida suave', () => {
+    const re = { x: 0, y: 0, r: 500, band: 300, force: 64, grow: 1.5, glow: 0.55 };
+    expect(reactionAmount(re, 500, 0)).toBe(1);
+    expect(reactionAmount(re, 0, 800)).toBe(0);
+    expect(reactionAmount(re, 199, 0)).toBe(0);
+    // A meia faixa: u = 0,5 e q = u²(3 − 2u) = 0,5. A um quarto dela: u = 0,75 e q = 0,84375.
+    expect(reactionAmount(re, 350, 0)).toBeCloseTo(0.5, 9);
+    expect(reactionAmount(re, 0, 575)).toBeCloseTo(0.84375, 9);
+  });
+  it('reage só enquanto a onda passa, com o círculo dela; e a uma forma redonda, pelo tamanho e pela posição dela', () => {
+    const at = (p: Project, t: number) => reactionAt(settle(p, t), clip(settle(p, t), 'fundo') as unknown as ShapeClip, t);
+    expect(at(base, 0.5)).toBeNull();
+    expect(at(base, 2.5)).toBeNull();
+    expect(at(base, 1.475)).toMatchObject({ x: 640, y: 360, band: 300, force: 64 });
+    expect(at(base, 1.475)!.r).toBeCloseTo(500, 3);
+    const p = run(createProject(), [
+      { op: 'addClip', clip: { kind: 'shape', id: 'bola', start: 1, duration: 2, shape: { type: 'ellipse', width: 200, height: 200, color: '#ffffff' } } } as Op,
+      set('bola', 'x', 100),
+      { op: 'setKeyframe', clipId: 'bola', prop: 'scale', t: 0, v: 1, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'bola', prop: 'scale', t: 2, v: 5, ease: 'linear' },
+      bg('fundo', { to: 'bola', band: 100 }),
+    ]);
+    expect(at(p, 0.5)).toBeNull();
+    expect(at(p, 2)).toMatchObject({ x: 740, y: 360, r: 300, band: 100 });
+  });
+  it('a largura, a força, o aumento e o brilho aceitam pontos de animação', () => {
+    const p = run(base, [
+      { op: 'setKeyframe', clipId: 'fundo', prop: 'dotsForce', t: 0, v: 0, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'fundo', prop: 'dotsForce', t: 2, v: 100, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'fundo', prop: 'dotsGlow', t: 0, v: 0, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'fundo', prop: 'dotsGlow', t: 2, v: 1, ease: 'linear' },
+    ]);
+    const now = lookClip(clip(p, 'fundo') as unknown as ShapeClip, 1).shape.pattern!.react!;
+    expect([now.force, now.glow, now.band]).toEqual([50, 0.5, 300]);
+  });
+  it('a onda que sai do projeto leva a reação junto, e a imagem guardada muda quando a reação muda', () => {
+    expect(shape(run(base, [{ op: 'removeClip', clipId: 'onda' }])).pattern).toEqual(dots);
+    expect(rangeSignature(run(base, [upd('fundo', { shape: { pattern: { react: { force: 10 } } } })]), 1, 1.5)).not.toBe(rangeSignature(base, 1, 1.5));
   });
 });

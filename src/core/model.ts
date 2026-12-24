@@ -573,6 +573,38 @@ export interface ShapePattern {
   moveY?: number;
   /** Some perto das bordas (0 a 1): grid com vinheta. */
   fade?: number;
+  /** Só nos pontos: eles se afastam de uma onda (ou de um círculo animado) que passa por eles. */
+  react?: PatternReact;
+}
+/**
+ * Pontos que reagem: perto da borda do círculo de `to` (uma Onda em círculo, ou uma forma redonda, que vale pelo
+ * tamanho e pela posição dela em cada instante), cada ponto é empurrado para longe do centro, cresce e fica mais forte.
+ */
+export interface PatternReact {
+  to: string;
+  /** Largura da faixa em volta da borda do círculo onde os pontos reagem (px). */
+  band: number;
+  /** Quanto o ponto anda para longe do centro, no máximo (px; negativo: puxa para o centro). */
+  force: number;
+  /** Quanto o ponto cresce, no máximo (1 = dobra de tamanho). */
+  grow: number;
+  /** Quanto de opacidade o ponto ganha, no máximo (0 a 1). */
+  glow: number;
+}
+export const DEFAULT_REACT: Omit<PatternReact, 'to'> = { band: 300, force: 64, grow: 1.5, glow: 0.55 };
+export const REACT_LIMITS = { band: [20, 1000], force: [-300, 300], grow: [0, 4], glow: [0, 1] } as const;
+/** A reação dos pontos lida do disco ou de uma mudança (por cima de `base`). null: não tem. */
+export function normalizeReact(raw: unknown, base?: PatternReact): PatternReact | null {
+  if (!raw || typeof raw !== 'object') return base ?? null;
+  const r = raw as Record<string, unknown>;
+  const out: PatternReact = { ...DEFAULT_REACT, to: '', ...base };
+  if (typeof r.to === 'string' && r.to) out.to = r.to;
+  if (!out.to) return null;
+  for (const k of Object.keys(REACT_LIMITS) as (keyof typeof REACT_LIMITS)[]) {
+    const v = r[k];
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.round(Math.min(REACT_LIMITS[k][1], Math.max(REACT_LIMITS[k][0], v)) * 1000) / 1000;
+  }
+  return out;
 }
 export const PATTERN_SIZE_MIN = 2;
 export const PATTERN_SIZE_MAX = 2000;
@@ -1617,6 +1649,7 @@ export function normalizePattern(raw: unknown): ShapePattern | null {
     ...(clampMove(r.moveX) ? { moveX: clampMove(r.moveX) } : {}),
     ...(clampMove(r.moveY) ? { moveY: clampMove(r.moveY) } : {}),
     ...(fade > 0 ? { fade } : {}),
+    ...(r.type === 'dots' && normalizeReact(r.react) ? { react: normalizeReact(r.react)! } : {}),
   };
 }
 

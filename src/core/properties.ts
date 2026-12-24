@@ -356,6 +356,11 @@ export const PROPS: PropDef[] = [
   look('shadow3Spread', 'Tamanho da sombra 3', LAYERS, 'shadow3.spread', { min: -100, max: 200 }),
   look('shadow3Power', 'Força da sombra 3', LAYERS, 'shadow3.power', { unit: '%', max: 100, default: 100 }),
   lookColor('shadow3Color', 'Cor da sombra 3', LAYERS, 'shadow3.color'),
+  // Pontos do fundo que reagem a uma onda.
+  look('dotsBand', 'Largura da faixa dos pontos', ['shape'], 'shape.pattern.react.band', { min: 20, max: 1000, default: 300 }),
+  look('dotsForce', 'Força nos pontos', ['shape'], 'shape.pattern.react.force', { min: -300, max: 300, default: 64 }),
+  look('dotsGrow', 'Aumento do ponto', ['shape'], 'shape.pattern.react.grow', { unit: '×', max: 4, default: 1.5, step: 0.1 }),
+  look('dotsGlow', 'Brilho a mais nos pontos', ['shape'], 'shape.pattern.react.glow', { unit: '', max: 1, default: 0.55, step: 0.05 }),
   // Onda em círculo (só na forma que é uma onda).
   look('waveRadius', 'Raio final da onda', ['shape'], 'wave.radius', { max: 10_000 }),
   look('waveSoft', 'Borda suave da onda', ['shape'], 'wave.soft', { max: 200 }),
