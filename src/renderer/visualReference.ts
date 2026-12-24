@@ -5,7 +5,7 @@ import { type RenderOptions, renderFrame, type VideoFrame } from '../core/render
 import type { VisualPreviewInput, SheetRegion, VisualReferenceFrame, VisualSheet } from '../shared/visualReference';
 import { colorize } from './colorPass';
 import { fontsReady } from './fonts';
-import { scene3d } from './scene3dPass';
+import { scene3d, sure3d } from './scene3dPass';
 import { cutouts } from './cutouts';
 import { erases } from './erases';
 import { transition } from './transitionPass';
@@ -156,7 +156,9 @@ export async function renderProjectFrames(
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(project.settings.width * scale));
       canvas.height = Math.max(1, Math.round(project.settings.height * scale));
-      renderFrame(canvas.getContext('2d', { willReadFrequently: !!extra.keyView })!, project, time, { getVideoFrame: getFrame, getImage: getFrame, colorize, scene3d, transition, effect, scale, ...extra });
+      const ctx = canvas.getContext('2d', { willReadFrequently: !!extra.keyView })!;
+      await sure3d(() => renderFrame(ctx, project, time, { getVideoFrame: getFrame, getImage: getFrame, colorize, scene3d, transition, effect, scale, ...extra }), () => signal.aborted);
+      signal.throwIfAborted();
       frames.push(canvas);
     }
     const summary = reader.summary();

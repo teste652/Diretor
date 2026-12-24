@@ -17,7 +17,8 @@ import { GLCompositor } from './glCompositor';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
-import { scene3d } from './scene3dPass';
+import { No3DNote } from './No3DNote';
+import { scene3d, scene3dPass } from './scene3dPass';
 import { pages, usePage } from './pages';
 import { glueVideo } from '../core/glue';
 import { GlueOverlay } from './GluePanel';
@@ -480,6 +481,15 @@ export function Preview() {
         if (!playback.get().playing) draw();
       }),
     [draw],
+  );
+
+  // O 3D parou ou voltou: o quadro parado é refeito.
+  useEffect(
+    () =>
+      scene3dPass.subscribe(() => {
+        if (!playback.get().playing) drawSoon();
+      }),
+    [drawSoon],
   );
 
   // O recorte automático da pessoa ficou pronto (ou abriu): redesenha parado.
@@ -1242,6 +1252,7 @@ export function Preview() {
             </button>
           </div>
         )}
+        {!source && <No3DNote project={view} style={{ left: ox + 8, right: ox + 8, top: oy + 8 }} />}
         {zoomed && (
           <ZoomControls zoom={pz.zoom} onIn={() => pz.by(ZOOM_STEP)} onOut={() => pz.by(1 / ZOOM_STEP)} onReset={pz.reset} className="pv-zoom-ctl" style={{ right: ox + 8, bottom: oy + 8 }} />
         )}

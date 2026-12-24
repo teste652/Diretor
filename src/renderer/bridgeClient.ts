@@ -515,7 +515,8 @@ export function projectForReview(proposalId: string | undefined, step?: number):
   // As etapas que esperam ganham ids novos a cada conta: o mesmo estado tem de devolver o mesmo projeto, senão a
   // conferência do rascunho diria sempre que o projeto mudou.
   const key = `${session.loads}:${session.project.revision}:${p.id}:${p.version}:${step ?? ''}`;
-  if (reviewed?.key === key) return reviewed.project;
+  const was = reviewed.get(key);
+  if (was) return was;
   // Uma etapa antes da que está na tela: só o que já foi aceito (a da tela fica de fora).
   let project = step !== undefined && step - 1 < p.current ? session.project : session.view;
   for (const [i, s] of p.steps.entries()) {
@@ -527,10 +528,12 @@ export function projectForReview(proposalId: string | undefined, step?: number):
       /* a etapa inválida aparece quando chegar a vez dela */
     }
   }
-  reviewed = { key, project };
+  // Mais de um: ver uma etapa no meio da conferência não pode fazer o rascunho inteiro parecer outro.
+  reviewed.set(key, project);
+  if (reviewed.size > 8) reviewed.delete(reviewed.keys().next().value!);
   return project;
 }
-let reviewed: { key: string; project: Project } | null = null;
+const reviewed = new Map<string, Project>();
 
 /** Autoavaliação: momentos, trechos parados, comparação com a referência e os quadros dos trechos ruins. */
 async function reviewForChat(params: unknown, signal: AbortSignal): Promise<unknown> {

@@ -1061,6 +1061,9 @@ button.link:hover { text-decoration: underline; }
 .gizmo .center { fill: #fff; stroke: none; }
 .motion-note { position: absolute; left: 10px; bottom: 10px; right: 10px; padding: 7px 10px; border-radius: 8px; background: rgba(15, 18, 22, 0.82); color: var(--muted); font-size: 12px; pointer-events: none; }
 .motion-note.warn { color: var(--warn); }
+.no3d-note { position: absolute; z-index: 6; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--warn); border-radius: 10px; background: rgba(27, 30, 35, 0.94); color: var(--text); font-size: 12.5px; }
+.no3d-note span { flex: 1; }
+.no3d-note b { color: var(--warn); }
 .motion-transport { display: flex; align-items: center; gap: 10px; }
 .motion-transport .scrub-wrap { flex: 1; position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .motion-transport .scrub { width: 100%; accent-color: var(--accent); margin: 0; }

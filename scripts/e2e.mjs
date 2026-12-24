@@ -5771,6 +5771,40 @@ if (has3d) {
   const db = psnr(flatPng, d3Png);
   const by = await ev(() => window.__diretor.scene3dPass.last);
   check('ligar o 3D (câmera padrão) não muda a imagem: o vídeo e o PNG ficam onde estavam', db > 34 && by === 'gl', `${db.toFixed(1)} dB, por ${by}`);
+  // A placa de vídeo cai e não abre de novo: aviso, letra presa escondida (não chapada), exportação esperando; depois volta.
+  await ev(() =>
+    window.__diretor.session.dispatch([
+      { op: 'addClip', clip: { kind: 'shape', id: 'guia3d', start: 0, duration: 2, threeD: true, shape: { type: 'rect', width: 60, height: 60, color: '#ff0000' } } },
+      { op: 'setProperty', clipId: 'guia3d', prop: 'z', value: -900 },
+      { op: 'addClip', clip: { kind: 'title', id: 'preso3d', text: 'PRESO', start: 0, duration: 2, threeD: true, parentId: 'guia3d', style: { fontSize: 200, color: '#ff00ff' } } },
+    ]),
+  );
+  const before3d = await framePng('3d antes de cair');
+  await ev(() => {
+    const P = OffscreenCanvas.prototype;
+    const get = P.getContext;
+    window.__placa = { fora: true, volta: () => (P.getContext = get) };
+    P.getContext = function (kind, ...a) {
+      return window.__placa.fora && /webgl/.test(kind) ? null : get.call(this, kind, ...a);
+    };
+    window.__diretor.scene3dPass.renderer.getContext().getExtension('WEBGL_lose_context').loseContext();
+  });
+  await page.waitForTimeout(100);
+  const down3d = await framePng('3d caiu', 1.1);
+  const note3d = await page.getByTestId('no3d-note').first().waitFor({ timeout: 5000 }).then(() => true, () => false);
+  await shot('3d parou aviso');
+  setTimeout(() => ev(() => (window.__placa.fora = false)).catch(() => {}), 1200);
+  const cut3d = await ev((p) => {
+    const d = window.__diretor;
+    const pr = structuredClone(d.session.project);
+    return d.exportProject(pr, { outPath: p, output: { width: 640, height: 360, fps: 10, videoBitrate: 0, audioBitrate: 128, quickSync: false } });
+  }, join(out, '3d voltou.mp4'));
+  const back3d = await page.getByTestId('no3d-note').waitFor({ state: 'detached', timeout: 25_000 }).then(() => true, () => false);
+  const after3d = await framePng('3d depois de voltar');
+  await ev(() => window.__placa.volta());
+  const same3d = psnr(before3d, after3d);
+  check('3D que para: a prévia avisa e esconde a letra presa, volta sozinho sem fechar o app, e a exportação espera ele voltar', note3d && back3d && cut3d.ok && same3d > 45 && psnr(before3d, down3d) < 40, JSON.stringify({ note3d, back3d, cut: cut3d.ok || cut3d.error, same3d, down: psnr(before3d, down3d) }));
+  await ev(() => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: 'preso3d' }, { op: 'removeClip', clipId: 'guia3d' }]));
   // Volume da imagem: de frente ela fica igual; virada quase de lado, aparece a lateral (não some como um cartão).
   const vol = (ops) => ev((o) => window.__diretor.session.dispatch(o), ops);
   await vol([{ op: 'updateClip', clipId: m3.img, set: { solid: { depth: 40 } } }]);
