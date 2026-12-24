@@ -1219,6 +1219,12 @@ const lastExportLog = () => {
     info && typeof info.placa === 'string' && info.amostra?.quadros >= 1 && info.amostra.porTipo?.length >= 1 && info.amostra.porTipo.every((x) => typeof x.tipo === 'string' && x.ms >= 0 && x.porQuadro > 0),
     JSON.stringify({ placa: info?.placa, amostra: info?.amostra }),
   );
+  // E as partes do desenho que prendem o processador (as chamadas do Chromium entram com o nome delas), mais a leitura do quadro pronto.
+  check(
+    'registro da exportação: as partes do desenho medidas uma a uma e a leitura do quadro pronto',
+    info?.amostra?.leitura >= 0 && info.amostra.partes?.some((x) => x.nome === 'drawImage' && x.ms >= 0 && x.vezes > 0) && info.amostra.porTipo.every((x) => x.placa >= 0 && x.placa <= x.ms + 0.2),
+    JSON.stringify(info?.amostra),
+  );
 }
 // Onde o quadro é montado: sem placa de vídeo de verdade (como aqui), no processador. Pedindo a placa, o Diretor
 // confere o primeiro quadro com o do processador antes de seguir, e o vídeo sai igual.

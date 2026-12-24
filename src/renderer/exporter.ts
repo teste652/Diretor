@@ -15,6 +15,7 @@ import { ExportVideos } from './exportVideos';
 import { ExportTimer } from './exportTimer';
 import { framesAgree, hasPicture, isRealGpu } from '../core/exportSurface';
 import { ExportProbe, isProbeFrame } from '../core/exportProbe';
+import { waitGpu, watchNatives } from './exportNatives';
 import { frameWork } from '../core/exportWork';
 import { missingOriginalNote } from './proxies';
 
@@ -380,26 +381,41 @@ async function renderAndEncode(
       await cutouts.open(project, t);
       await erases.open(project, t);
       const sample = isProbeFrame(f);
+      const draw = (on: ExportSurface, mark?: (kind: string, draws?: number) => void) =>
+        renderFrame(on.ctx, project, t, {
+          ...(mark ? { probe: mark } : {}),
+          getVideoFrame: (c) => videos.frame(c) ?? pool.frame(c),
+          getImage: images,
+          colorize,
+          transition,
+          scene3d: timed3d,
+          effect,
+          ...(out?.draft ? { trail: false } : {}),
+          ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}),
+        });
       const paint = (on: ExportSurface) =>
         sure3d(
           () =>
             timer.time('render', () =>
-              renderFrame(on.ctx, project, t, {
-                // Quadro de amostra: uma leitura de 1 ponto depois de cada coisa faz a placa terminar o que foi pedido.
-                ...(sample ? { probe: probe.frame(() => void on.ctx.getImageData(0, 0, 1, 1)) } : {}),
-                getVideoFrame: (c) => videos.frame(c) ?? pool.frame(c),
-                getImage: images,
-                colorize,
-                transition,
-                scene3d: timed3d,
-                effect,
-                ...(out?.draft ? { trail: false } : {}),
-                ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}),
-              }),
+              // Quadro de amostra: uma leitura de 1 ponto depois de cada coisa faz a placa terminar o que foi pedido, e
+              // as partes do desenho (e as chamadas do Chromium que prendem o processador) são medidas uma a uma.
+              sample
+                ? probe.sample(
+                    () => waitGpu(on.ctx),
+                    (mark) => watchNatives(() => draw(on, mark)),
+                  )
+                : draw(on),
             ),
           () => signal.cancelled,
         );
-      const read = (on: ExportSurface) => timer.time('read', () => on.ctx.getImageData(0, 0, outW, outH).data);
+      const read = (on: ExportSurface) =>
+        timer.time('read', () => {
+          const began = performance.now();
+          const px = on.ctx.getImageData(0, 0, outW, outH).data;
+          // No quadro de amostra a placa já terminou tudo: o que sobra aqui é só trazer o quadro.
+          if (sample) probe.read(performance.now() - began);
+          return px;
+        });
       await paint(surface);
       if (signal.cancelled) return await stop('Cancelado.');
       let data = read(surface);

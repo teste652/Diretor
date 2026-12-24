@@ -54,6 +54,7 @@ import { paintLights, paintPattern } from './backgrounds';
 import { drawCameraOsd, type EffectFrame, type EffectLook, effectLook, shineOf } from './effects';
 import { paintShine, shineArea, type ShineLook, type ShineResolved } from './shine';
 import { selectByColor } from './colorKey';
+import { firstInFrame, span } from './exportProbe';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -162,11 +163,17 @@ let shineBuf: Float32Array | null = null;
  */
 export function drawShine(ctx: Ctx2D, look: ShineLook, x: number, y: number, w: number, h: number, k: number, refArea: number): void {
   if (w < 1 || h < 1) return;
-  const img = ctx.getImageData(x, y, w, h);
-  const n = w * h;
-  if (!shineBuf || shineBuf.length < n) shineBuf = new Float32Array(n);
-  const area = shineArea(img.data, w, h, look.s, k, refArea, shineBuf);
-  if (paintShine(img.data, w, h, look, area, k)) ctx.putImageData(img, x, y);
+  span(
+    'brilho de metal',
+    () => {
+      const img = ctx.getImageData(x, y, w, h);
+      const n = w * h;
+      if (!shineBuf || shineBuf.length < n) shineBuf = new Float32Array(n);
+      const area = shineArea(img.data, w, h, look.s, k, refArea, shineBuf);
+      if (paintShine(img.data, w, h, look, area, k)) ctx.putImageData(img, x, y);
+    },
+    w * h,
+  );
 }
 
 /** O brilho de dentro do clipe, com todos os números (vale em qualquer instante: o Ver máscara não depende do trecho). */
@@ -708,7 +715,7 @@ function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, t: number, k: number, 
       layer = soft;
     }
     const light = 'sceneLight' in c ? c.sceneLight : undefined;
-    if (light) lightLayer(ctx, layer.cv, layer.g, light, k);
+    if (light) span('luz da cena', () => lightLayer(ctx, layer.cv, layer.g, light, k));
     ctx.save();
     ctx.globalAlpha = 1;
     ctx.filter = 'none';
@@ -1208,6 +1215,14 @@ class CanvasCache {
   }
 }
 
+/** Para a amostra da exportação: a forma e a borda da máscara que foi pintada (`pixel`: px do plano por px da imagem). */
+function maskSpanName(g: MaskGeom | MaskSet, pixel: number): string {
+  const items = 'items' in g ? g.items : [g];
+  const shape = items.length > 1 ? `${items.length} juntas` : items[0]?.shape === 'path' ? 'pontos' : (items[0]?.shape ?? 'vazia');
+  const feather = Math.max(0, ...items.map((it) => it.feather)) / Math.max(1e-6, pixel);
+  return `${shape}, ${feather < 2 ? 'borda dura' : feather < 64 ? 'borda suave' : 'borda larga'}`;
+}
+
 /** Imagens de máscara já pintadas (até 128 MB; as usadas há mais tempo saem primeiro). */
 const maskImages = new CanvasCache(128 * 2 ** 20, 16);
 
@@ -1238,9 +1253,15 @@ export function maskImage(g: MaskGeom | MaskSet, pw: number, ph: number, k: numb
   const rh = region ? region[3] - region[2] : h;
   const cv = new OffscreenCanvas(rw, rh);
   const mc = cv.getContext('2d')!;
-  const data = mc.createImageData(rw, rh);
-  fillMaskAlpha(data.data, w, h, g, pw, ph, region);
-  mc.putImageData(data, 0, 0);
+  span(
+    `pintar máscara (${maskSpanName(g, pw / w)})`,
+    () => {
+      const data = mc.createImageData(rw, rh);
+      fillMaskAlpha(data.data, w, h, g, pw, ph, region);
+      mc.putImageData(data, 0, 0);
+    },
+    rw * rh,
+  );
   maskImages.set(key, cv);
   return { image: cv, key };
 }
@@ -1411,20 +1432,26 @@ function edgedMatte(matte: CanvasImageSource, w: number, h: number, e: MatteEdge
     vc.globalCompositeOperation = 'copy';
     vc.drawImage(f.image, crop.x * fw, crop.y * fh, crop.w * fw, crop.h * fh, 0, 0, w, h);
   }
-  const done = matteEdgePass(matte, w, h, e, video);
+  const done = span('molde: borda do recorte na placa', () => matteEdgePass(matte, w, h, e, video), w * h);
   if (done) return done;
-  const cv = scratch(w, h, 'cutout');
-  const cc = cv.getContext('2d')!;
-  cc.setTransform(1, 0, 0, 1, 0, 0);
-  cc.globalCompositeOperation = 'copy';
-  cc.drawImage(matte, 0, 0, w, h);
-  const d = cc.getImageData(0, 0, w, h);
-  const alpha = new Uint8Array(w * h);
-  for (let i = 0; i < alpha.length; i++) alpha[i] = d.data[i * 4 + 3];
-  const out = matteEdgeCpu(alpha, w, h, e, video?.getContext('2d')!.getImageData(0, 0, w, h).data);
-  for (let i = 0; i < alpha.length; i++) d.data.set([255, 255, 255, out[i]], i * 4);
-  cc.putImageData(d, 0, 0);
-  return cv;
+  return span(
+    'molde: borda do recorte no processador',
+    () => {
+      const cv = scratch(w, h, 'cutout');
+      const cc = cv.getContext('2d')!;
+      cc.setTransform(1, 0, 0, 1, 0, 0);
+      cc.globalCompositeOperation = 'copy';
+      cc.drawImage(matte, 0, 0, w, h);
+      const d = cc.getImageData(0, 0, w, h);
+      const alpha = new Uint8Array(w * h);
+      for (let i = 0; i < alpha.length; i++) alpha[i] = d.data[i * 4 + 3];
+      const out = matteEdgeCpu(alpha, w, h, e, video?.getContext('2d')!.getImageData(0, 0, w, h).data);
+      for (let i = 0; i < alpha.length; i++) d.data.set([255, 255, 255, out[i]], i * 4);
+      cc.putImageData(d, 0, 0);
+      return cv;
+    },
+    w * h,
+  );
 }
 
 /**
@@ -1444,6 +1471,11 @@ const matteCanvases = new Map<string, OffscreenCanvas>();
 export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, k: number): MatteImage | null {
   const m = matteAt(p, c, t);
   if (!m || !hasOffscreen()) return null;
+  // Na amostra da exportação: o molde inteiro, e à parte quando a mesma fonte já foi montada neste quadro para outra camada.
+  return span(firstInFrame(`molde|${m.source.id}|${m.mode ?? ''}|${t}|${k}`) ? 'molde' : 'molde repetido (mesma fonte, outra camada)', () => matteImageOf(p, c, t, opts, k, m));
+}
+
+function matteImageOf(p: Project, c: Clip, t: number, opts: RenderOptions, k: number, m: NonNullable<ReturnType<typeof matteAt>>): MatteImage | null {
   const person = isPersonMatte(m);
   // No "Atrás da pessoa", o molde é o vídeo só com a pessoa (sem a cor: só o formato importa).
   const clip = m.source;
@@ -1451,7 +1483,7 @@ export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, 
   const found = person && clip.kind === 'video' && clip.cutout ? cutoutSource(p, clip, src) : null;
   // Recorte automático: o "vídeo" desenhado no molde é o próprio recorte. Enquanto ele não fica pronto, vale o
   // contorno à mão, se houver.
-  const auto = found && retouchedCutout(p, clip as VideoClip, t, src, found, opts);
+  const auto = found && span('molde: retoques do recorte da pessoa', () => retouchedCutout(p, clip as VideoClip, t, src, found, opts));
   const shape = !person ? clip : auto ? ({ ...clip, mask: undefined, videoFx: undefined, colorKey: undefined } as VisualClip) : personMatteClone(clip, t);
   // Só o formato da pessoa importa: um vídeo quase transparente (ou uma cópia escondida, só de molde) recorta igual.
   const drawn = person && shape?.props.opacity ? ({ ...shape, props: { ...shape.props, opacity: { value: 1, keyframes: [] } } } as VisualClip) : shape;
@@ -1485,12 +1517,17 @@ export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, 
       mc.setTransform(k, 0, 0, k, 0, 0);
       drawLayer(mc, p, drawn, t, o, k, false);
     }
-    if (m.mode === 'luma') {
-      mc.setTransform(1, 0, 0, 1, 0, 0);
-      const d = mc.getImageData(0, 0, cw, ch);
-      lumaToAlpha(d.data);
-      mc.putImageData(d, 0, 0);
-    }
+    if (m.mode === 'luma')
+      span(
+        'molde: luz virada transparência',
+        () => {
+          mc.setTransform(1, 0, 0, 1, 0, 0);
+          const d = mc.getImageData(0, 0, cw, ch);
+          lumaToAlpha(d.data);
+          mc.putImageData(d, 0, 0);
+        },
+        cw * ch,
+      );
   }
   // Atrás da pessoa: esconde onde a pessoa está, com o "Ver através" deixando um pouco da camada por cima dela.
   if (person) return { image: cv, invert: true, strength: 1 - Math.min(100, Math.max(0, evalClipProp(c, 'matteSee', t))) / 100 };
@@ -1539,7 +1576,7 @@ function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Rend
   if (ckey) {
     lc.setTransform(1, 0, 0, 1, 0, 0);
     const box = clipFxBox(p, c, t, opts, k, cw, ch);
-    if (box) applyColorKey(lc, ckey, view, box.x, box.y, box.w, box.h, k, cw, ch);
+    if (box) span('selecionar por cor', () => applyColorKey(lc, ckey, view, box.x, box.y, box.w, box.h, k, cw, ch), box.w * box.h);
     lc.setTransform(k, 0, 0, k, 0, 0);
   }
   const m = set && pr ? maskImage(set, pr.pw, pr.ph, k) : null;
