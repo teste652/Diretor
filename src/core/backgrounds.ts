@@ -152,7 +152,7 @@ const mod = (a: number, b: number) => ((a % b) + b) % b;
 
 /** O desenho muda com o tempo (quadriculado andando, degradê girando, luzes): a imagem guardada não serve. */
 export function shapeMoves(sh: ShapeSpec): boolean {
-  return !!(sh.spin || sh.lights?.colors.length || (sh.pattern && (sh.pattern.moveX || sh.pattern.moveY)));
+  return !!(sh.spin || sh.lights?.colors.length || (sh.pattern && (sh.pattern.moveX || sh.pattern.moveY)) || (sh.stroke && sh.dash && sh.dashMove));
 }
 
 /**

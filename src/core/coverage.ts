@@ -164,8 +164,8 @@ export function colorAlpha(color: string | undefined): number {
 /** Quanto a forma tampa em (u, v) do plano dela (0 a 1), sem a opacidade da camada. */
 function shapeContent(c: ShapeClip, pw: number, ph: number): (u: number, v: number) => number {
   const sh = c.shape;
-  // Só o contorno ou desfocada: não serve de fundo (a borda some no desfoque).
-  if (sh.hollow || (sh.blur ?? 0) > 0) return () => 0;
+  // Só o contorno, um desenho ou desfocada: não serve de fundo (a borda some no desfoque).
+  if (sh.hollow || (sh.blur ?? 0) > 0 || sh.type === 'path') return () => 0;
   const solid = sh.color2 ? Math.min(colorAlpha(sh.color), colorAlpha(sh.color2)) : colorAlpha(sh.color);
   if (solid <= 0) return () => 0;
   if (sh.type === 'ellipse')

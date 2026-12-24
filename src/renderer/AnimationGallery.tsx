@@ -30,7 +30,9 @@ function demoClip(pr: AnimationPresetDef): Clip | null {
     const clip: Op =
       pr.needs === 'camera'
         ? { op: 'addClip', clip: { kind: 'camera', id: 'demo', start: 0, duration: DEMO_DUR } }
-        : { op: 'addClip', clip: { kind: 'title', id: 'demo', text: 'Aa', start: 0, duration: DEMO_DUR, ...(pr.needs === '3d' ? { threeD: true } : {}) } };
+        : pr.needs === 'line'
+          ? { op: 'addClip', clip: { kind: 'shape', id: 'demo', start: 0, duration: DEMO_DUR, shape: { stroke: '#7cc4ff', strokeWidth: 8, hollow: true } } }
+          : { op: 'addClip', clip: { kind: 'title', id: 'demo', text: 'Aa', start: 0, duration: DEMO_DUR, ...(pr.needs === '3d' ? { threeD: true } : {}) } };
     // As da máscara: uma máscara do tamanho da camada inteira, que abre ou fecha.
     const mask: Op[] = pr.needs === 'mask' ? [{ op: 'setMask', clipId: 'demo', shape: 'rect', set: { maskW: 100, maskH: 100 } }] : [];
     const r = applyOps(p, [clip, ...mask, { op: 'animate', clipId: 'demo', preset: pr.name }]);
@@ -75,13 +77,13 @@ function drawBox(ctx: CanvasRenderingContext2D, w: number, h: number, pr: Animat
   const cam = pr.needs === 'camera';
   // A câmera: o quadro de mentira mostra a cena aproximando (zoom) e girando (anda para o lado).
   const zoom = cam ? val(c, 'zoom', t) / 100 : 1;
-  const camShift = cam ? -val(c, 'rotY', t) * w * 0.01 : 0;
-  const x = cam ? camShift : val(c, 'x', t) * k;
-  const y = cam ? 0 : val(c, 'y', t) * k;
-  const z = cam ? 0 : val(c, 'z', t);
+  const x = cam ? (-val(c, 'rotY', t) * 0.01 - val(c, 'rotZ', t) * 0.01) * w - val(c, 'x', t) * k : val(c, 'x', t) * k;
+  const y = cam ? -val(c, 'rotX', t) * 0.012 * h - val(c, 'y', t) * k : val(c, 'y', t) * k;
+  // A câmera indo para trás (Z maior) é o quadro ficando menor.
+  const z = cam ? -val(c, 'z', t) : val(c, 'z', t);
   const D = 1.389 * 1920;
   const persp = D / Math.max(200, D - z);
-  const s = (cam ? zoom : val(c, 'scale', t)) * persp;
+  const s = (cam ? zoom : pr.needs === 'line' ? 1 : val(c, 'scale', t)) * persp;
   const sx = Math.cos((val(c, 'rotY', t) * Math.PI) / 180);
   const sy = Math.cos((val(c, 'rotX', t) * Math.PI) / 180);
   const a = cam ? 1 : Math.min(1, Math.max(0, val(c, 'opacity', t)));
@@ -100,6 +102,20 @@ function drawBox(ctx: CanvasRenderingContext2D, w: number, h: number, pr: Animat
     ctx.beginPath();
     ctx.rect(-bw / 2 + (0.5 + m.cx - m.w / 2) * bw, -bh / 2 + (0.5 + m.cy - m.h / 2) * bh, m.w * bw, m.h * bh);
     ctx.clip();
+  }
+  if (pr.needs === 'line') {
+    // Só o traço, no pedaço que já foi desenhado.
+    if (alpha === 1) {
+      const len = 2 * (bw + bh);
+      const [from, to] = [val(c, 'drawFrom', t), c.props.drawTo?.keyframes.length ? val(c, 'drawTo', t) : 100];
+      ctx.strokeStyle = '#7cc4ff';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([(len * Math.max(0, to - from)) / 100, len]);
+      ctx.lineDashOffset = (-len * from) / 100;
+      ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
+    }
+    ctx.restore();
+    return;
   }
   ctx.fillStyle = '#7cc4ff';
   ctx.beginPath();

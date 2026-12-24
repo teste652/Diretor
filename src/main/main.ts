@@ -28,6 +28,7 @@ import { registerAudioCache } from './audioCache';
 import { registerProxies } from './proxies';
 import { registerCacheSpace } from './cacheSpace';
 import { registerCutouts } from './cutouts';
+import { registerErases } from './erases';
 import { registerFrameReaders } from './frameReader';
 import { registerReferenceAnalyzer, type ReferenceRequest } from './referenceAnalyzer';
 import { type SolveRequest, registerSolver } from './solver';
@@ -120,6 +121,15 @@ const cacheSpace = registerCacheSpace({
 const cutouts = registerCutouts({
   ffmpegPath: () => ffmpegPath() || null,
   getWindow: () => win,
+  dir: proxiesDir,
+  keyOf: proxies.owner.keyOf,
+  probe,
+  changed: () => cacheSpace.auto(),
+});
+
+// Apagar do vídeo (riscos e manchas refeitos com os quadros vizinhos): conta pesada, num processo à parte.
+const erases = registerErases({
+  ffmpegPath: () => ffmpegPath() || null,
   dir: proxiesDir,
   keyOf: proxies.owner.keyOf,
   probe,
@@ -1511,6 +1521,7 @@ app.on('will-quit', (event) => {
   tracker.stopAll();
   edgeTracker.stopAll();
   solver.stopAll();
+  erases.stopAll();
   cutouts.stopAll();
   if (!jobs.size && !downloader.active() && !proxies.active() && !audioCache.active()) return;
   event.preventDefault();

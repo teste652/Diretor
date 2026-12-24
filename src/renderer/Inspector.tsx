@@ -36,7 +36,7 @@ import { fontWeight } from '../core/fonts';
 import { NEON_COLORS, NEON_LIMITS, type NeonStyle } from '../core/neon';
 import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordChips } from './TextTemplates';
 import { type TrimEdge, clampTrimDelta, presetsFor, swapFits } from '../core/operations';
-import { clipLocalTime, editorPropsForKind, keyframeGroups, type PropDef, propAtPlayhead, propDef, propsForKind } from '../core/properties';
+import { clipLocalTime, colorToNum, editorPropsForKind, keyframeGroups, numToColor, type PropDef, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { isMaskKind } from '../core/mask';
 import { BehindPersonSection, MaskSection, MatteSection } from './MaskPanel';
 import { GlueSection } from './GluePanel';
@@ -44,7 +44,7 @@ import { StickSection } from './StickPanel';
 import { pages } from './pages';
 import { draftTime, maskEdit, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
 import { ColorField, NumberField, TextField, run, showToast } from './ui';
-import { DEFAULT_SCENE_LIGHT, LAYER_BLUR_MAX, SCENE_LIGHT_LIMITS, type SceneLight } from '../core/sceneLight';
+import { DEFAULT_SCENE_LIGHT, SCENE_LIGHT_LIMITS, type SceneLight } from '../core/sceneLight';
 import { ClipColorKeyField, ShineControls, Slider } from './ShinePanel';
 import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
@@ -57,6 +57,9 @@ import { ClipVolumeSlider } from './ClipVolume';
 import { KeyframeNav } from './KeyframeNav';
 import { cameraOf, EFFECT_PRESETS, effectName, effectPreset, effectTypeLabel, isEffectDate, isEffectTime } from '../core/effects';
 import { effectGallery } from './EffectGallery';
+import { ClickSection, ExtrasSection, LookRow, ShapeSection } from './LookPanel';
+import { EraseSection } from './ErasePanel';
+import { MultiPanel } from './MultiPanel';
 import { fxSummary, soundFxGallery } from './soundFx';
 import { liveProps } from './liveProps';
 
@@ -64,6 +67,15 @@ const KIND_LABEL: Record<Clip['kind'], string> = { video: 'Vídeo', audio: 'Mús
 
 
 export function Inspector() {
+  return (
+    <>
+      <MultiPanel />
+      <InspectorBody />
+    </>
+  );
+}
+
+function InspectorBody() {
   const s = useSession();
   const pb = usePlayback();
   useCompare();
@@ -129,6 +141,8 @@ export function Inspector() {
         </div>
         <PlacementSection clip={c} props={animProps} time={t} local={local} />
         <StickSection clip={c} time={t} />
+        <ExtrasSection clip={c} time={t} />
+        <ClickSection key={`click-${c.id}`} clip={c} time={t} />
         {(keyframeGroups(c).length > 0 || s.selection.keyframe?.clipId === c.id) && (
           <div className="section">
             <h4 title="As animações do grupo e o ponto ◆ escolhido na linha do tempo">Animação à mão</h4>
@@ -158,6 +172,12 @@ export function Inspector() {
       {(c.kind === 'title' || c.kind === 'caption') && (
         <div className="field" style={{ gridTemplateColumns: '1fr' }}>
           <TextField multiline value={c.text} onCommit={(v) => set({ text: v }, 'Editar texto')} testId="clip-text" />
+        </div>
+      )}
+      {isLayer3DKind(c.kind) && (
+        <div className="field">
+          <label title="O nome da camada na linha do tempo e na aba Camadas">Nome</label>
+          <TextField value={c.name || clipLabel(c)} onCommit={(v) => set({ name: v.trim() }, 'Nome da camada')} testId="clip-name" />
         </div>
       )}
       <SwapMedia clip={c} />
@@ -282,33 +302,12 @@ export function Inspector() {
         </div>
       )}
       {c.kind === 'title' && c.counter && <CounterSection clip={c} />}
-      {(c.kind === 'title' || c.kind === 'caption') && <StyleSection clip={c} set={set} />}
+      {(c.kind === 'title' || c.kind === 'caption') && <StyleSection clip={c} time={t} set={set} />}
       {(c.kind === 'title' || c.kind === 'caption') && <TextEffectsSection key={c.id} clip={c} />}
       {c.kind === 'shape' && (
         <>
-          <div className="field">
-            <label>Forma</label>
-            <div className="row">
-              <button className={`btn small ${c.shape.type === 'rect' ? 'on' : ''}`} onClick={() => set({ shape: { type: 'rect' } }, 'Retângulo')}>
-                Retângulo
-              </button>
-              <button className={`btn small ${c.shape.type === 'ellipse' ? 'on' : ''}`} onClick={() => set({ shape: { type: 'ellipse' } }, 'Círculo')}>
-                Círculo
-              </button>
-            </div>
-          </div>
-          <div className="field">
-            <label>Largura × altura</label>
-            <div className="row">
-              <NumberField value={c.shape.width} min={1} max={8000} step={1} digits={0} onCommit={(width) => set({ shape: { width } }, 'Largura da forma')} />
-              <NumberField value={c.shape.height} min={1} max={8000} step={1} digits={0} onCommit={(height) => set({ shape: { height } }, 'Altura da forma')} />
-            </div>
-          </div>
-          <div className="field">
-            <label>Cor</label>
-            <ColorField value={toHex(c.shape.color)} onCommit={(color) => set({ shape: { color: keepAlpha(c.shape.color, color) } }, 'Cor da forma')} />
-          </div>
-          <ShapeExtras clip={c} set={set} />
+          <ShapeSection clip={c} time={t} project={s.view} />
+          <ShapeExtras clip={c} time={t} set={set} />
         </>
       )}
       {c.kind === 'effect' && <EffectSection clip={c} time={t} />}
@@ -330,11 +329,13 @@ export function Inspector() {
           </select>
         </div>
       )}
+      <LookRow clip={c} prop="layerBlur" time={t} help="Deixa a borda macia como a do vídeo (perto de 1 px) ou a camada toda desfocada." testId="layer-blur" />
       {(c.kind === 'title' || c.kind === 'image' || c.kind === 'shape') && <SceneLightFields clip={c} />}
       {(c.kind === 'video' || c.kind === 'image') && (
         <ClipColorKeyField id={c.id} value={c.colorKey} onChange={(colorKey, label) => run([{ op: 'updateClip', clipId: c.id, set: { colorKey } }], label)} />
       )}
       {canHaveVideoFx(c) && <VideoFxField clip={c} />}
+      {c.kind === 'video' && <EraseSection clip={c} time={t} />}
       {c.kind === 'sfx' && <SfxBlockField clip={c} />}
       {(isLayer3DKind(c.kind) || c.kind === 'camera') && (
         <div className="field">
@@ -350,6 +351,8 @@ export function Inspector() {
         </div>
       )}
 
+      <ExtrasSection key={`extras-${c.id}`} clip={c} time={t} />
+      {(c.kind === 'shape' || c.kind === 'image') && !c.behind && <ClickSection key={`click-${c.id}`} clip={c} time={t} />}
       {c.kind !== 'audio' && presetsFor(c).length > 0 && <PresetPicker clip={c} />}
 
       {isMaskKind(c.kind) && <BehindPersonSection clip={c} time={t} />}
@@ -842,7 +845,7 @@ export function PropRow({ clip: c, def: d, time: t, label, testId }: { clip: Cli
   );
 }
 
-function StyleSection({ clip: c, set }: { clip: Extract<Clip, { kind: 'title' | 'caption' }>; set: (ch: Record<string, unknown>, l?: string) => void }) {
+function StyleSection({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 'title' | 'caption' }>; time: number; set: (ch: Record<string, unknown>, l?: string) => void }) {
   const [more, setMore] = useState(false);
   const st = c.style;
   const style = (patch: Partial<TextStyle>, label: string) => set({ style: patch }, label);
@@ -881,7 +884,7 @@ function StyleSection({ clip: c, set }: { clip: Extract<Clip, { kind: 'title' | 
       <div className="field">
         <label>Cor</label>
         <div className="row">
-          <ColorField value={toHex(st.color)} onCommit={(v) => style({ color: v }, 'Cor do texto')} />
+          {!c.props.textColor?.keyframes.length && <ColorField value={toHex(st.color)} onCommit={(v) => style({ color: v }, 'Cor do texto')} />}
           <button className={`btn ${st.caps ? 'on' : ''}`} title="CAIXA ALTA" onClick={() => style({ caps: !st.caps }, 'Caixa alta')} data-testid="text-caps">
             AA
           </button>
@@ -906,7 +909,8 @@ function StyleSection({ clip: c, set }: { clip: Extract<Clip, { kind: 'title' | 
           ))}
         </div>
       </div>
-      <NeonFields clip={c} style={style} set={set} />
+      {c.kind === 'title' && <LookRow clip={c} prop="textColor" time={t} label="Cor no tempo" help="A cor do texto mudando: ponha um ◆ em cada instante e escolha a cor dele." testId="look-textColor" />}
+      <NeonFields clip={c} time={t} style={style} set={set} />
       {accentOn && (
         <div className="field">
           <label>Destaque</label>
@@ -915,6 +919,28 @@ function StyleSection({ clip: c, set }: { clip: Extract<Clip, { kind: 'title' | 
       )}
       {more && (
         <>
+          {c.kind === 'title' ? (
+            <LookRow clip={c} prop="letterSpacing" time={t} help="Quanto as letras ficam afastadas (px)" testId="look-letterSpacing" />
+          ) : (
+            <div className="prop-row">
+              <label title="Quanto as letras ficam afastadas (px)">Espaço entre letras</label>
+              <NumberField value={st.letterSpacing ?? 0} min={-50} max={200} step={0.5} digits={1} onCommit={(letterSpacing) => style({ letterSpacing }, 'Espaço entre letras')} />
+            </div>
+          )}
+          <div className="prop-row">
+            <label title="Com o texto em mais de uma linha: 100% é o normal da fonte">Entre as linhas (%)</label>
+            <NumberField value={Math.round((st.lineHeight ?? 1.2) * 100)} min={60} max={300} step={1} digits={0} onCommit={(v) => style({ lineHeight: v / 100 }, 'Espaço entre as linhas')} />
+          </div>
+          {c.kind === 'title' && (
+            <div className="field">
+              <label title="Que ponto do texto fica na Posição X: quando o texto muda de tamanho, ele cresce para o outro lado">Ponto preso</label>
+              <select className="input" value={c.anchor ?? 'center'} onChange={(e) => set({ anchor: e.target.value === 'center' ? null : e.target.value }, 'Ponto preso do texto')} data-testid="title-anchor">
+                <option value="center">O meio</option>
+                <option value="left">A esquerda</option>
+                <option value="right">A direita</option>
+              </select>
+            </div>
+          )}
           <div className="field">
             <label>Fundo</label>
             <div className="row">
@@ -964,10 +990,12 @@ function StyleSection({ clip: c, set }: { clip: Extract<Clip, { kind: 'title' | 
 /** Neon do texto: um clique numa cor liga; ligado, aparecem o tubo, a força, o alcance e o acender piscando. */
 function NeonFields({
   clip: c,
+  time: t,
   style,
   set,
 }: {
   clip: Extract<Clip, { kind: 'title' | 'caption' }>;
+  time: number;
   style: (patch: Partial<TextStyle>, label: string) => void;
   set: (ch: Record<string, unknown>, l?: string) => void;
 }) {
@@ -1016,8 +1044,17 @@ function NeonFields({
               </button>
             </div>
           </div>
-          <Slider label="Força" help="Quanto a luz ilumina em volta das letras." value={n.power ?? 100} min={NEON_LIMITS.power[0]} max={NEON_LIMITS.power[1]} unit="%" onCommit={(v) => neon({ power: Math.round(v) }, 'Força do neon')} testId="neon-power" />
-          <Slider label="Alcance" help="Até onde a luz chega." value={n.size ?? 100} min={NEON_LIMITS.size[0]} max={NEON_LIMITS.size[1]} unit="%" onCommit={(v) => neon({ size: Math.round(v) }, 'Alcance do neon')} testId="neon-size" />
+          {c.kind === 'title' ? (
+            <>
+              <LookRow clip={c} prop="neonPower" time={t} label="Força (%)" help="Quanto a luz ilumina em volta das letras. Com o ◆, ela muda no tempo: o neon pulsando no ritmo." testId="look-neonPower" />
+              <LookRow clip={c} prop="neonSize" time={t} label="Alcance (%)" help="Até onde a luz chega." testId="look-neonSize" />
+            </>
+          ) : (
+            <>
+              <Slider label="Força" help="Quanto a luz ilumina em volta das letras." value={n.power ?? 100} min={NEON_LIMITS.power[0]} max={NEON_LIMITS.power[1]} unit="%" onCommit={(v) => neon({ power: Math.round(v) }, 'Força do neon')} testId="neon-power" />
+              <Slider label="Alcance" help="Até onde a luz chega." value={n.size ?? 100} min={NEON_LIMITS.size[0]} max={NEON_LIMITS.size[1]} unit="%" onCommit={(v) => neon({ size: Math.round(v) }, 'Alcance do neon')} testId="neon-size" />
+            </>
+          )}
           <div className="field">
             <label>Piscar</label>
             <div className="row wrap">
@@ -1099,7 +1136,7 @@ function keepAlpha(old: string, v: string): string {
  * O resto da forma (fundos prontos usam tudo isso): degradê, quadriculado (grid, pontos, xadrez...), andando ou parado,
  * e "atrás do vídeo" (embaixo de tudo, um fundo).
  */
-/** Desfoque da camada e Luz da cena: a camada pega a luz e a cor do que está atrás, como escrita num vidro. */
+/** Luz da cena: a camada pega a luz e a cor do que está atrás, como escrita num vidro. */
 function SceneLightFields({ clip: c }: { clip: Extract<Clip, { kind: 'title' | 'image' | 'shape' }> }) {
   const light = c.sceneLight;
   const set = (ch: Partial<SceneLight> | null, label: string) => run([{ op: 'updateClip', clipId: c.id, set: { sceneLight: ch } }], label);
@@ -1118,19 +1155,6 @@ function SceneLightFields({ clip: c }: { clip: Extract<Clip, { kind: 'title' | '
   );
   return (
     <>
-      {c.kind !== 'shape' && (
-        <Slider
-          label="Desfoque"
-          help="Deixa a borda macia como a do vídeo (perto de 1 px) ou a camada toda desfocada."
-          value={c.blur ?? 0}
-          min={0}
-          max={LAYER_BLUR_MAX}
-          step={0.1}
-          unit="px"
-          onCommit={(blur) => run([{ op: 'updateClip', clipId: c.id, set: { blur } }], 'Desfoque')}
-          testId="layer-blur"
-        />
-      )}
       <div className="field">
         <label title="A camada pega a luz e a cor do que está atrás dela, como tinta escrita num vidro, espelho ou parede.">Luz da cena</label>
         <button className={`btn small ${light ? 'on' : ''}`} aria-pressed={!!light} onClick={() => set(light ? null : {}, light ? 'Tirar a luz da cena' : 'Luz da cena')} data-testid="scene-light">
@@ -1149,11 +1173,13 @@ function SceneLightFields({ clip: c }: { clip: Extract<Clip, { kind: 'title' | '
   );
 }
 
-function ShapeExtras({ clip: c, set }: { clip: Extract<Clip, { kind: 'shape' }>; set: (ch: Record<string, unknown>, l?: string) => void }) {
+function ShapeExtras({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 'shape' }>; time: number; set: (ch: Record<string, unknown>, l?: string) => void }) {
   const sh = c.shape;
   const pt = sh.pattern;
   const u = Math.min(session.view.settings.width, session.view.settings.height) / 1080;
   const moving = !!(pt?.moveX || pt?.moveY);
+  // Uma linha não tem miolo para pintar.
+  if (sh.points) return null;
   return (
     <>
       <div className="field">
@@ -1163,8 +1189,25 @@ function ShapeExtras({ clip: c, set }: { clip: Extract<Clip, { kind: 'shape' }>;
           <button className={`btn small ${sh.color2 ? 'on' : ''}`} onClick={() => set({ shape: { color2: sh.color2 ? '' : '#ff4fa3' } }, sh.color2 ? 'Tirar degradê' : 'Degradê na forma')} data-testid="shape-gradient">
             {sh.color2 ? 'Tirar' : 'Pôr'}
           </button>
+          {sh.color2 && (
+            <button className={`btn small ${sh.radial ? 'on' : ''}`} aria-pressed={!!sh.radial} title="Do meio para fora, em vez de um lado para o outro" onClick={() => set({ shape: { radial: !sh.radial } }, sh.radial ? 'Degradê reto' : 'Degradê redondo')} data-testid="shape-radial">
+              Redondo
+            </button>
+          )}
         </div>
       </div>
+      {sh.color2 && (
+        <div className="field">
+          <label title="Uma terceira cor no meio do degradê">Cor do meio</label>
+          <div className="row">
+            {sh.color3 ? <ColorField value={toHex(sh.color3)} title="Cor do meio" onCommit={(color3) => set({ shape: { color3 } }, 'Cor do meio do degradê')} /> : null}
+            <button className={`btn small ${sh.color3 ? 'on' : ''}`} onClick={() => set({ shape: { color3: sh.color3 ? '' : '#ffffff' } }, sh.color3 ? 'Tirar a cor do meio' : 'Cor do meio do degradê')} data-testid="shape-color3">
+              {sh.color3 ? 'Tirar' : 'Pôr'}
+            </button>
+          </div>
+        </div>
+      )}
+      {sh.color2 && !sh.radial && <LookRow clip={c} prop="shapeAngle" time={t} label="Direção (°)" testId="look-shapeAngle" />}
       <div className="field">
         <label title="Um desenho repetido por cima da cor: grid (quadrados), pontos, xadrez, listras...">Quadriculado</label>
         <select
@@ -1270,8 +1313,8 @@ function SelectedKeyframe({ clip: c }: { clip: Clip }) {
         <NumberField value={k.t} min={0} max={c.duration} step={1 / 30} digits={3} onCommit={(t) => upd({ t })} />
       </div>
       <div className="field">
-        <label>Valor</label>
-        <NumberField value={k.v} min={d?.min} max={d?.max} step={d?.step ?? 0.1} onCommit={(v) => upd({ v })} />
+        <label>{d?.rgb ? 'Cor' : 'Valor'}</label>
+        {d?.rgb ? <ColorField value={numToColor(k.v)} onCommit={(v) => upd({ v: colorToNum(v) ?? k.v })} /> : <NumberField value={k.v} min={d?.min} max={d?.max} step={d?.step ?? 0.1} onCommit={(v) => upd({ v })} />}
       </div>
       <div className="field curve-field">
         <label>Curva</label>

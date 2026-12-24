@@ -11,6 +11,8 @@
 
 import { normalizeLayerBlur, normalizeSceneLight } from './sceneLight';
 import { type AnimProp, type CaptionClip, type Clip, type ImageClip, type ImageFit, type MediaItem, type Project, type ShapeClip, type TitleClip, type VideoClip, STROKE_MAX, SHAPE_SIZE_MAX, PATTERN_SIZE_MAX, PATTERN_MOVE_MAX } from './model';
+import { normalizeRepeat, normalizeShadow } from './layerExtras';
+import { LOOK_PROPS } from './look';
 import { propDef } from './properties';
 
 /** Como o vídeo e as fotos de tela cheia entram no formato novo: Preencher (cobre, corta as sobras) ou Ajustar (inteiros). */
@@ -120,6 +122,19 @@ function reframeMedia(c: VideoClip | ImageClip, m: MediaItem, W: number, H: numb
   mapProp(c, 'y', (v) => placeAxis(v, (m.height * k) / 2, H, H2, u));
 }
 
+/** Os keyframes do visual que são medidas em px crescem com o resto (cor, % e graus ficam). */
+function scaleLook(c: Clip, u: number): void {
+  for (const d of LOOK_PROPS) if (!d.rgb && d.unit === 'px') mapProp(c, d.name, (v) => Math.min(d.max, Math.max(d.min, v * u)));
+}
+
+/** Sombra e cópias: distâncias em px. */
+function scaleExtras(c: Clip, u: number): void {
+  if (u === 1) return;
+  scaleLook(c, u);
+  if ('shadow' in c && c.shadow) c.shadow = normalizeShadow({ x: c.shadow.x * u, y: c.shadow.y * u, blur: c.shadow.blur * u }, c.shadow)!;
+  if ('repeat' in c && c.repeat) c.repeat = normalizeRepeat({ x: c.repeat.x * u, y: c.repeat.y * u, radius: c.repeat.radius * u, scatter: c.repeat.scatter * u }, c.repeat)!;
+}
+
 function reframeShape(c: ShapeClip, W: number, H: number, W2: number, H2: number, u: number): void {
   const s = c.shape;
   const sRest = restOf(c.props.scale, 1);
@@ -133,6 +148,7 @@ function reframeShape(c: ShapeClip, W: number, H: number, W2: number, H2: number
   s.height = size(s.height * (spanY ? H2 / H : u));
   s.radius = Math.min(Math.round(s.radius * u), Math.floor(Math.min(s.width, s.height) / 2));
   if (s.strokeWidth) s.strokeWidth = Math.min(200, round1(s.strokeWidth * u));
+  for (const k of ['dash', 'gap', 'dashMove'] as const) if (s[k]) s[k] = round1(s[k]! * u);
   if (s.blur) s.blur = Math.min(400, round1(s.blur * u));
   if (s.pattern) {
     const pt = s.pattern;
@@ -205,6 +221,7 @@ export function reframeProject(p: Project, width: number, height: number, fit: R
     // O desfoque da camada e o da luz da cena são em px: crescem com o resto.
     if ('blur' in c && c.blur) c.blur = normalizeLayerBlur(c.blur * u);
     if ('sceneLight' in c && c.sceneLight) c.sceneLight = normalizeSceneLight({ radius: c.sceneLight.radius * u }, c.sceneLight)!;
+    scaleExtras(c, u);
     // Quem segue outra camada anda e cresce com ela: a posição dele é a partir dela.
     if ((c as { parentId?: string }).parentId) continue;
     if (c.kind === 'video' || c.kind === 'image') {

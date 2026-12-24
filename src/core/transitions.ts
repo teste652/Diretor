@@ -10,6 +10,7 @@
 // Puro (sem DOM): a prévia, a exportação, o compositor da placa de vídeo, o cache
 // de render e o plano de som leem as mesmas emendas daqui.
 
+import { byLevel, levelPath } from './stack';
 import { type Clip, type EffectClip, isOffImageTrack, type Project, type VideoClip, type VisualClip } from './model';
 import { SAME_T } from './time';
 import { sourceEnd, speedOf, toSource } from './speed';
@@ -270,7 +271,17 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
     if (front) out.push(...front);
     front = null;
   };
+  // Quem tem nível na frente (src/core/stack.ts) entra depois de todas as faixas, menos as legendas e os efeitos.
+  const pathOf = levelPath(p);
+  const raised: { path: number[]; layer: Layer }[] = [];
+  let raisedDone = false;
+  const raise = () => {
+    if (raised.length) out.push(...byLevel(raised).map((x) => x.layer));
+    raised.length = 0;
+    raisedDone = true;
+  };
   for (const tr of p.tracks) {
+    if (tr.kind === 'captions') raise();
     if (tr.kind === 'video') front = [];
     // Música, câmera e efeitos de som não aparecem na imagem.
     if (!tr.hidden && !isOffImageTrack(tr.kind)) {
@@ -278,6 +289,11 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
         if (c.trackId !== tr.id || (c.kind === 'shape' && c.group) || c.kind === 'audio' || c.kind === 'camera' || c.kind === 'sfx' || behind(c)) continue;
         if (c.kind === 'effect') {
           if (isActive(c, t)) out.push({ kind: 'effect', clip: c });
+          continue;
+        }
+        const path = raisedDone ? undefined : pathOf(c);
+        if (path && c.kind !== 'video') {
+          if (isActive(c, t)) raised.push({ path, layer: { kind: 'clip', clip: c } });
           continue;
         }
         const dest = c.kind === 'video' && front ? front : out;
@@ -300,6 +316,7 @@ export function layersAt(p: Project, t: number, isActive: (c: Clip, t: number) =
     if (tr.kind === 'graphics') graphicsDone = true;
   }
   flush();
+  raise();
   return out;
 }
 

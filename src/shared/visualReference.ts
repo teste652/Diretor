@@ -111,11 +111,11 @@ export interface ReferenceVideoSheet extends VisualSheet {
 }
 
 const visualOperations = new Set([
-  'addBackground', 'addEffect', 'addShine', 'addTemplate', 'cameraPass', 'animate', 'followTrack', 'glue3d', 'pin', 'group', 'ungroup', 'simplifyKeyframes', 'offsetProperty', 'setKeyframes', 'swapMedia', 'followShape', 'paintCutout', 'retimeGroup', 'setCanvas', 'setClipColor', 'setFormat',
+  'addBackground', 'addPiece', 'click', 'arrange', 'erase', 'addEffect', 'addShine', 'addTemplate', 'cameraPass', 'animate', 'followTrack', 'glue3d', 'pin', 'group', 'ungroup', 'simplifyKeyframes', 'offsetProperty', 'setKeyframes', 'swapMedia', 'followShape', 'paintCutout', 'retimeGroup', 'setCanvas', 'setClipColor', 'setFormat',
   'setColor', 'setMask', 'setMaskShape', 'addMaskPoint', 'removeMaskPoint', 'setEdgeEdit', 'removeEdgeEdit', 'densifyMask', 'followEdge', 'setMatte', 'setTransition', 'styleCaptions', 'captionToTitles', 'textEffect',
 ]);
 const visualClipChanges = new Set([
-  'anchor', 'behind', 'counter', 'effect', 'emoji', 'emphasis', 'mask', 'matte', 'parentId', 'preset', 'shape', 'solid', 'style', 'text', 'textFx', 'threeD', 'videoFx', 'blend', 'blur', 'sceneLight', 'colorKey',
+  'anchor', 'behind', 'counter', 'effect', 'emoji', 'emphasis', 'mask', 'matte', 'parentId', 'preset', 'shape', 'solid', 'style', 'text', 'textFx', 'threeD', 'videoFx', 'blend', 'blur', 'sceneLight', 'colorKey', 'shadow', 'repeat', 'motionBlur', 'level',
 ]);
 
 /** Distingue criação e composição visual de operações como corte, áudio ou exclusão. */

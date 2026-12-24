@@ -4,6 +4,21 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Apagar do vídeo** (Propriedades do vídeo): tira um risco, uma mancha ou uma linha que aparece por poucos quadros. Arraste em volta do defeito na prévia, ou clique em **Achar riscos que piscam** e o app acha e apaga cada um. O pedaço é refeito com os quadros limpos de antes e depois. O vídeo original não muda, e cada área dá para desligar, ajustar ou tirar.
+- **Botão Formas** (linha do tempo): formas, linhas, setas, desenhos e peças de aplicativo prontas (cursor, botão, janela do navegador, celular, balão de conversa, notificação, busca, pino de mapa, interruptor, barra de progresso, cartão). Cada peça é um grupo de camadas comuns: dois cliques nela abrem um pedaço para trocar o texto, a cor ou a animação.
+- **Clicar na agulha:** o cursor aperta, o botão escolhido desce junto e um anel abre no lugar.
+- **Linha** que se desenha sozinha, reta, em curva ou tracejada, com seta ou bolinha na ponta. Arraste os pontos na prévia. Solte a ponta em cima de uma camada e ela fica presa: a linha acompanha as duas.
+- **Mais coisas com keyframe (◆) nas Propriedades:** cor, largura, altura, cantos, contorno, desfoque, sombra, espaço entre letras, altura da linha, neon e o quanto da linha já foi desenhado. No painel de keyframes, a cor aparece como uma faixa colorida.
+- **Sombra** em qualquer camada, com cor, força, maciez e lado.
+- **Cópias:** a mesma camada em fila, coluna, grade, roda ou espalhada, com atraso entre uma e outra. Mudar a camada muda todas.
+- **Rastro ao andar** (desfoque de movimento), por camada ou em todas.
+- **Na frente:** traz uma forma, uma imagem ou um grupo para a frente dos textos.
+- **Várias camadas escolhidas:** alinhar, dar o mesmo vão, entrar uma depois da outra, acabar juntas, a mesma cor e a mesma entrada, num painel só.
+- **Câmera (Motion 3D):**
+  - **Foco:** a camada no foco fica nítida e as outras desfocam. Com keyframe, o foco passa de uma para a outra.
+  - **Neblina** com a cor que você escolher.
+  - Movimentos prontos novos: afastar, andar de lado, subir, descer, câmera na mão e vertigem.
+- **Texto que sai de trás de uma linha**, palavra por palavra ou letra por letra (entrada e saída). No **Subir letra a letra**, agora dá para escolher o tempo entre as letras e o de cada uma, e tirar o pulinho do fim.
 - **Prender no vídeo** (no lugar do Grudar na cena). Escolha um título, imagem, forma ou grupo e clique no lugar do vídeo em que ele deve ficar preso (o peito, a parede, o carro). Ele anda com o vídeo sem criar keyframes, então a posição, o tamanho e as animações dele continuam livres:
   - **Suavidade**, **Tamanho junto** e **Giro junto**, para mexer depois sem refazer nada.
   - **De** e **Até:** fica parado na tela e só depois passa a andar com o vídeo.

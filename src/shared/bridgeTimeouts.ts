@@ -10,7 +10,7 @@ const WAITS = new Set(['get_proposal', 'get_user_messages']);
 
 /** Trabalhos que a interface espera até ~40 s e, se não acabarem, devolvem "pending" para a IA chamar de novo. */
 const LONG = new Set([
-  'find_breaths', 'track_object', 'track_scene3d', 'track_point',
+  'find_breaths', 'find_flashes', 'track_object', 'track_scene3d', 'track_point',
   // Seguir a borda da máscara (o ffmpeg lê o trecho) e conferir quadro a quadro o "Atrás da pessoa".
   'track_mask_edge', 'check_behind_person',
   // Medir o vídeo de referência inteiro (o ffmpeg lê tudo) e montar os quadros da conferência.

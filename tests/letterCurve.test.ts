@@ -67,16 +67,42 @@ describe('Subir em curva (letterCurve)', () => {
       order: 'middle',
     });
     expect(normalizePick({ effect: 'letterCurve', overshoot: false, fade: true, order: 'left', each: 99 }, 'in')).toEqual({ effect: 'letterCurve', each: CURVE.EACH_MAX });
-    expect(normalizePick({ effect: 'letterRise', rise: 50 }, 'in')).toEqual({ effect: 'letterRise' });
+    expect(normalizePick({ effect: 'letterPop', rise: 50 }, 'in')).toEqual({ effect: 'letterPop' });
   });
 
   it('pela operação: põe e muda uma opção de cada vez; erros claros fora do Subir em curva ou do limite', () => {
     const p = run(base(), [{ op: 'textEffect', clipId: 't1', effect: 'letterCurve', rise: 95, side: 28, gap: 0.07, each: 0.38 }]);
     const q = run(p, [{ op: 'textEffect', clipId: 't1', effect: 'letterCurve', order: 'middle', overshoot: true }]);
     expect((clip(q, 't1') as TitleClip).textFx?.in).toEqual({ effect: 'letterCurve', rise: 95, side: 28, gap: 0.07, each: 0.38, order: 'middle', overshoot: true });
-    expect(fails(base(), [{ op: 'textEffect', clipId: 't1', effect: 'letterRise', rise: 50 }])).toMatch(/só no Subir em curva/);
+    expect(fails(base(), [{ op: 'textEffect', clipId: 't1', effect: 'letterPop', rise: 50 }])).toMatch(/só em letterCurve/);
     expect(fails(base(), [{ op: 'textEffect', clipId: 't1', effect: 'letterCurve', each: 0 }])).toMatch(/each/);
     expect(fails(base(), [{ op: 'textEffect', clipId: 't1', effect: 'letterCurve', order: 'top' as never }])).toMatch(/order/);
     expect(fails(base(), [{ op: 'updateClip', clipId: 't1', set: { textFx: { in: { effect: 'letterCurve', gap: 5 } } } }])).toMatch(/gap/);
+  });
+});
+
+describe('Sair de trás da linha e o tempo por letra no Subir letra a letra', () => {
+  const at = (fx: TextFx, local: number, text = 'um dois') => textFxFrame({ id: 'x', duration: 5, textFx: fx, text }, local, 6, 100)!;
+  const w = (word: number) => ({ i: word * 2, n: 6, word, words: 2, ch: 'a', x: 0, y: 0 });
+  it('sobe palavra por palavra, escondida embaixo da linha e sem ficar transparente', () => {
+    const fx: TextFx = { in: { effect: 'lineRise' } };
+    expect(fxDuration(fx.in!, 6, 2)).toBeCloseTo(0.7);
+    const f = at(fx, 0.05);
+    expect(f.glyph(w(1))).toBeNull();
+    expect(f.glyph(w(0))).toMatchObject({ cut: true, alpha: 1 });
+    expect(f.glyph(w(0))!.dy).toBeGreaterThan(60);
+    // Letra por letra e sem o corte.
+    const g = at({ in: { effect: 'lineRise', by: 'letter', cut: false } }, 0.05);
+    expect(g.glyph(w(0))!.cut).toBeUndefined();
+  });
+  it('a saída desce para trás da linha', () => {
+    const f = at({ out: { effect: 'lineFall' } }, 4.5);
+    expect(f.glyph(w(0))!.dy).toBeGreaterThan(f.glyph(w(1))?.dy ?? 0);
+    expect(f.glyph(w(0))!.cut).toBe(true);
+  });
+  it('Subir letra a letra: igual a antes sem opções; com elas, o tempo entre letras e o de cada uma', () => {
+    expect(fxDuration({ effect: 'letterRise' }, 6)).toBe(0.9);
+    expect(fxDuration({ effect: 'letterRise', gap: 0.2, each: 0.5 }, 6)).toBeCloseTo(1.5);
+    expect(normalizePick({ effect: 'letterRise', overshoot: false, by: 'letter' }, 'in')).toEqual({ effect: 'letterRise', overshoot: false });
   });
 });

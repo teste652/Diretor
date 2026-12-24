@@ -159,6 +159,12 @@ textarea.input.text-edit { position: absolute; z-index: 4; height: auto; resize:
 .sel-box::after { right: -5px; bottom: -5px; }
 /* Alças da camada plana escolhida: os cantos mudam o tamanho e a bolinha de cima gira (como a máscara, mas na cor da seleção). */
 .sel-box.with-handles::before, .sel-box.with-handles::after { display: none; }
+/* Os pontos da linha escolhida, em cima da prévia: só eles pegam o mouse. */
+.line-overlay { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.line-point { fill: var(--accent); stroke: #1a1d22; stroke-width: 1.5; pointer-events: auto; cursor: move; touch-action: none; }
+.line-point.held { fill: #1a1d22; stroke: var(--accent); stroke-width: 3; }
+.line-ghost { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.line-target { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
 .sel-handle, .sel-turn { position: absolute; background: var(--accent); border: 1.5px solid #1a1d22; pointer-events: auto; touch-action: none; }
 .sel-handle { width: 10px; height: 10px; border-radius: 3px; }
 /* Área de pegar maior que o desenho. */
@@ -344,6 +350,8 @@ button.step:disabled { cursor: default; }
 /* ---------- linha do tempo ---------- */
 .timeline { padding: 8px 10px 10px; }
 .tl-toolbar { display: flex; align-items: center; gap: 6px; padding-bottom: 6px; }
+/* Barra apertada: estes ficam só com o ícone (useSfxLabelTier mede e escolhe). */
+.tl-toolbar[data-tight='1'] .tl-tight1, .tl-toolbar[data-tight='2'] :is(.tl-tight1, .tl-tight2) { display: none; }
 .tl-sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
 .tl-fps { flex: none; width: auto; }
 .tl-zoom { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
@@ -467,6 +475,7 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .kf-prop:hover svg { opacity: 1; }
 .kf-prop-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A curva de leve atrás dos pontos (de baixo = menor valor a cima = maior). */
+.kf-colors { position: absolute; left: 0; right: 0; top: 35%; height: 30%; border-radius: 4px; pointer-events: none; }
 .kf-mini { position: absolute; left: 0; top: 3px; width: 100%; height: calc(100% - 6px); overflow: visible; pointer-events: none; }
 .kf-mini polyline { fill: none; stroke: rgba(124, 196, 255, 0.38); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 /* Pontos grudados: um losango com o número; clicar aproxima até separar. */
@@ -680,7 +689,9 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 /* Player: os botões de tocar no meio (com −10 s e +10 s), o tempo à esquerda e as ferramentas à direita. */
 .transport.transport-centered { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 8px; }
 .transport-left { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
-.transport-left .time { min-width: 0; white-space: nowrap; }
+.transport-left .time { flex: none; white-space: nowrap; }
+/* Sem espaço, o número do quadro encolhe e some antes do tempo (os dois não ficam um por cima do outro). */
+.transport-left .frame-no { flex: 0 9 auto; min-width: 0; overflow: hidden; }
 .transport-center { display: flex; align-items: center; justify-content: center; gap: 4px; }
 .transport-centered .transport-right { justify-self: end; margin-left: 0; min-width: 0; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
 .btn.icon.transport-play { width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); border: none; display: grid; place-items: center; }
@@ -1292,3 +1303,20 @@ button.link:hover { text-decoration: underline; }
 .group-members { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 .group-members .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-up { margin-bottom: 8px; }
+
+/* Várias camadas escolhidas: em cima das propriedades da primeira. */
+/* Apagar do vídeo: um cartão por área; o da agulha fica aceso e mostra os ajustes. */
+.erase-item { margin-top: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 6px; }
+.erase-item.here { border-color: var(--accent); }
+.erase-item.off { opacity: 0.6; }
+.erase-item .erase-go { flex: 1; justify-content: flex-start; }
+.erase-item .hint { margin: 0; }
+/* Três botões por linha sem quebrar nem passar da borda do painel. */
+.multi-panel .field .row { gap: 5px; }
+.multi-panel .field .row .btn.small { padding: 0 8px; }
+.multi-panel { padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+
+/* Foco e neblina da câmera (Motion 3D). */
+.lens-row { margin-bottom: 6px; }
+.lens-row > label { flex: 0 0 86px; font-size: 12px; color: var(--muted); }
+.lens-row > .unit-field { flex: 1 1 0; min-width: 0; }

@@ -174,6 +174,12 @@ export function areaOnVideo(p: Project, v: VideoClip, area: [number, number][], 
   });
 }
 
+/** O contrário: uma área em frações do quadro do vídeo, em px do projeto no instante `t`. */
+export function areaOnScreen(p: Project, v: VideoClip, area: readonly [number, number][], t: number): [number, number][] | null {
+  const q = videoPlace(p, v, t);
+  return q && area.map(([x, y]) => fromVideo(p, q, [x - 0.5, ((y - 0.5) * q.h) / q.w]));
+}
+
 /** O pedaço do vídeo em que o instante `src` do arquivo aparece, e quando (s da linha do tempo). null: foi cortado. */
 export function glueTime(p: Project, g: ClipGlue, src: number): { video: VideoClip; time: number } | null {
   const has = (c: Clip): c is VideoClip => c.kind === 'video' && c.mediaId === g.solve.mediaId && !c.freeze && !in3D(c) && src >= c.in - 1e-3 && src <= sourceEnd(c) + 1e-3;

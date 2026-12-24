@@ -7,6 +7,7 @@ import { colorize } from './colorPass';
 import { fontsReady } from './fonts';
 import { scene3d } from './scene3dPass';
 import { cutouts } from './cutouts';
+import { erases } from './erases';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { createVisualMediaReader } from './visualMedia';
@@ -135,10 +136,13 @@ export async function renderProjectFrames(
     // O recorte da pessoa pode levar mais que o tempo da ferramenta: ele continua em segundo plano, e o aviso vai junto.
     const cut = await Promise.race([cutouts.ready(project, signal), new Promise<null>((r) => setTimeout(() => r(null), CUTOUT_WAIT_MS))]);
     const cutError = cut === null ? 'O recorte da pessoa ainda está sendo feito: nesta imagem a camada aparece NA FRENTE dela. Confira de novo em um minuto.' : cut.join(' ');
+    const erased = await Promise.race([erases.ready(project, signal), new Promise<null>((r) => setTimeout(() => r(null), CUTOUT_WAIT_MS))]);
+    const eraseError = erased === null ? 'O que foi apagado do vídeo ainda está sendo refeito: nesta imagem o risco ainda aparece. Confira de novo em um minuto.' : erased.join(' ');
     const frames: HTMLCanvasElement[] = [];
     for (const time of times) {
       const samples = await reader.framesAt(time);
       if (!cutError) await cutouts.open(project, time);
+      if (!eraseError) await erases.open(project, time);
       signal.throwIfAborted();
       const getFrame = (clip: VideoClip | ImageClip) => {
         const frame = clip.kind === 'video' ? samples.videoClips.get(clip.id) : samples.images.get(clip.mediaId);
@@ -160,7 +164,15 @@ export async function renderProjectFrames(
       frames,
       ...(hasPlaceholder ? { mediaPlaceholders: true as const } : {}),
       ...summary,
-      ...(cutError ? { mediaErrors: [...summary.mediaErrors, { id: 'recorte-da-pessoa', message: cutError }] } : {}),
+      ...(cutError || eraseError
+        ? {
+            mediaErrors: [
+              ...summary.mediaErrors,
+              ...(cutError ? [{ id: 'recorte-da-pessoa', message: cutError }] : []),
+              ...(eraseError ? [{ id: 'apagar-do-video', message: eraseError }] : []),
+            ],
+          }
+        : {}),
     };
   } finally {
     reader.close();

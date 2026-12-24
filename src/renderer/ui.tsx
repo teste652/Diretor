@@ -207,6 +207,7 @@ export const Icon = {
   trimBefore: I(<><path d="M13 3v18" /><path d="m4 9 5 6M9 9l-5 6" /><rect x="16" y="7" width="5" height="10" rx="1.5" /></>),
   trimAfter: I(<><path d="M11 3v18" /><path d="m15 9 5 6M20 9l-5 6" /><rect x="3" y="7" width="5" height="10" rx="1.5" /></>),
   // Trecho entre duas marcas, com um X: apagar o trecho marcado.
+  shapes: I(<><circle cx="8" cy="8" r="5" /><path d="M12.5 12.5H21V21h-8.5z" /></>),
   cutRange: I(<><path d="M4 4v16M20 4v16" /><path d="m9 9 6 6M15 9l-6 6" /></>),
   // Etiqueta da linha do tempo: a plaquinha com o furo.
   tag: I(<><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" /><circle cx="7.5" cy="7.5" r="1.4" fill="currentColor" stroke="none" /></>),

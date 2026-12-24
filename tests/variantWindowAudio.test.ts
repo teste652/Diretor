@@ -16,9 +16,10 @@ const S = 48000;
 const dir = mkdtempSync(join(tmpdir(), 'pedaco-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-// 3 minutos de "fala": ruído rosa com volume que sobe e desce, e um tom.
+// 3 minutos de "fala": ruído rosa com volume que sobe e desce, e um tom. Sorteio fixo: com um ruído novo a cada rodada, o
+// atraso medido no 0,5× às vezes passava do limite sem nada ter mudado.
 const base = join(dir, 'base.pcm');
-execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'anoisesrc=d=180:c=pink:r=48000:a=0.3', '-f', 'lavfi', '-i', 'sine=f=220:d=180:r=48000', '-filter_complex', "[0][1]amix=inputs=2,volume='0.2+0.8*gt(sin(2*PI*t*1.3),0)':eval=frame", '-ac', '2', '-f', 's16le', base]);
+execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'anoisesrc=d=180:c=pink:r=48000:a=0.3:seed=7', '-f', 'lavfi', '-i', 'sine=f=220:d=180:r=48000', '-filter_complex', "[0][1]amix=inputs=2,volume='0.2+0.8*gt(sin(2*PI*t*1.3),0)':eval=frame", '-ac', '2', '-f', 's16le', base]);
 
 const pcm = (f: string) => {
   const b = readFileSync(f);

@@ -18,6 +18,7 @@ import { effect } from './effectPass';
 import { ExportVideos } from './exportVideos';
 import { fontsReady } from './fonts';
 import { cutouts } from './cutouts';
+import { erases } from './erases';
 import { settled } from '../core/attach';
 import { paintArea } from '../core/cutoutPaint';
 import { blobLine, FIX_PUSHES, type FixPlan, fixHelps, pickPush, planFix, planPaintFix, type Spot, spots } from '../core/edgeFix';
@@ -317,6 +318,9 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
     const badCuts = await cutouts.ready(p, signal);
     signal.throwIfAborted();
     if (badCuts.length) throw new Error(`Não consegui recortar a pessoa:\n${badCuts.join('\n')}`);
+    const badErases = await erases.ready(p, signal);
+    signal.throwIfAborted();
+    if (badErases.length) throw new Error(badErases.join('\n'));
     await fontsReady();
     const images = imageGetter(p);
     const opts = { getVideoFrame: (c: VideoClip) => videos.frame(c) ?? pool.frame(c), getImage: images as (c: ImageClip) => never, colorize, transition, scene3d, effect };
@@ -387,6 +391,7 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
         continue;
       }
       await cutouts.open(p, t);
+      await erases.open(p, t);
       if (v.kind === 'video') {
         const protect = new Set([v.id]);
         await videos.prepare(v as VideoClip, p, toSource(v as VideoClip, t), protect);
@@ -463,6 +468,7 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
       job.sheetTimes = worst.map((x) => x.f.t);
       job.png = await sheet(p, worst.map((x) => x.f), crop, async (t) => {
         await cutouts.open(p, t);
+        await erases.open(p, t);
         // Todos os vídeos que aparecem no quadro (dois clipes do mesmo arquivo não podem trocar de cena).
         const v = matteAt(p, layer, t)?.source;
         const shown = videosAt(p, t, isActiveAt).map((x) => ({ clip: x.clip, src: x.src }));

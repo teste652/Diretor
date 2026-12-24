@@ -12,6 +12,7 @@ import { type Clip, findClip, in3D, type Layer3DClip, type Project, type VideoCl
 import type { Op } from '../core/operations';
 import { isActiveAt, planeRect, visibleClipsAt } from '../core/render';
 import { toTimeline } from '../core/speed';
+import { eraseBoxAt } from './ErasePanel';
 import { imageGetter } from './images';
 import { Slider } from './ShinePanel';
 import { solvedSpan, solving, useSolving } from './solving';
@@ -256,6 +257,7 @@ export function ScenePickOverlay(props: { project: Project; time: number; k: num
     const a = toP(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
     const z = toP(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
     scenePick.set(null);
+    if (pick.erase) return eraseBoxAt(pick.videoId, pick.erase, props.time, a, z);
     startStick(pick.layerId, pick.videoId, props.time, { x0: a.x, y0: a.y, x1: z.x, y1: z.y });
   };
   return (
@@ -291,7 +293,7 @@ export function ScenePickOverlay(props: { project: Project; time: number; k: num
       )}
       {!box && (
         <text x={props.width / 2} y={24} textAnchor="middle" className="scene-pick-tip">
-          Clique no lugar ou arraste em volta dele
+          {pick.erase ? 'Arraste em volta do que apagar' : 'Clique no lugar ou arraste em volta dele'}
         </text>
       )}
     </svg>

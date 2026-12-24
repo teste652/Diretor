@@ -60,6 +60,7 @@ import { effectName } from '../core/effects';
 import { FX_SPAN_MIN, fxSpan } from '../core/clipFx';
 import { TitleGallery, titleGallery } from './TitleGallery';
 import { BackgroundGallery, backgroundGallery } from './BackgroundGallery';
+import { ShapeGallery, shapeGallery } from './ShapeGallery';
 import { EffectGallery, effectGallery } from './EffectGallery';
 import { SoundFxGallery } from './SoundFxGallery';
 import { hasSound, soundFxGallery } from './soundFx';
@@ -311,22 +312,29 @@ function useSfxLabelTier(bar: React.RefObject<HTMLDivElement | null>, btn: React
     if (!tb || !b) return;
     const ctx = document.createElement('canvas').getContext('2d');
     const fit = () => {
-      if (getComputedStyle(tb).flexWrap === 'wrap') return setTier(0);
+      if (getComputedStyle(tb).flexWrap === 'wrap') return (tb.dataset.tight = '0'), setTier(0);
       // Tamanho natural: ninguém encolhe e o espaço vazio do meio não cresce.
       const kids = [...tb.children] as HTMLElement[];
       const prev = kids.map((k) => k.style.flex);
       for (const k of kids) k.style.flex = '0 0 auto';
       const left = tb.getBoundingClientRect().left;
-      const natural = Math.max(0, ...kids.map((k) => k.getBoundingClientRect().right - left));
       const own = b.offsetWidth;
       const span = b.querySelector('span');
       if (span) bare.current = own - span.offsetWidth;
-      kids.forEach((k, i) => (k.style.flex = prev[i]));
       if (ctx) ctx.font = getComputedStyle(b).font;
       const width = (t: string) => (t && ctx ? bare.current + Math.ceil(ctx.measureText(t).width) : 32);
       const room = tb.clientWidth - parseFloat(getComputedStyle(tb).paddingRight || '0') + 1;
-      const next = SFX_LABELS.findIndex((t) => natural - own + width(t) <= room);
-      setTier(next < 0 ? SFX_LABELS.length - 1 : next);
+      // Ainda não coube com este botão só no ícone: os botões marcados (`tl-tight1`, depois `tl-tight2`) ficam só com o
+      // ícone deles, em vez de o texto de um botão qualquer sair cortado.
+      let next = -1;
+      for (let tight = 0; tight <= 2 && next < 0; tight++) {
+        tb.dataset.tight = String(tight);
+        const natural = Math.max(0, ...kids.map((k) => k.getBoundingClientRect().right - left));
+        next = SFX_LABELS.findIndex((t) => natural - own + width(t) <= room);
+        if (next < 0 && tight === 2) next = SFX_LABELS.length - 1;
+      }
+      kids.forEach((k, i) => (k.style.flex = prev[i]));
+      setTier(next);
     };
     fit();
     const ro = new ResizeObserver(fit);
@@ -429,6 +437,8 @@ export function Timeline() {
   const titleBtn = useRef<HTMLButtonElement>(null);
   const titlesOpen = useSyncExternalStore(titleGallery.subscribe, titleGallery.get);
   const bgBtn = useRef<HTMLButtonElement>(null);
+  const shapesOpen = useSyncExternalStore(shapeGallery.subscribe, shapeGallery.get);
+  const shapesBtn = useRef<HTMLButtonElement>(null);
   const bgOpen = useSyncExternalStore(backgroundGallery.subscribe, backgroundGallery.get);
   const fxBtn = useRef<HTMLButtonElement>(null);
   const fxOpen = useSyncExternalStore(effectGallery.subscribe, effectGallery.get);
@@ -441,6 +451,7 @@ export function Timeline() {
     () => () => {
       titleGallery.set(false);
       backgroundGallery.set(false);
+      shapeGallery.set(false);
       effectGallery.set(false);
       trimHint.set(null);
     },
@@ -1122,7 +1133,7 @@ export function Timeline() {
         <TrimButton side="start" />
         <TrimButton side="end" />
         <button className="btn" title="Congelar o quadro da agulha por 3 s (Shift+F)" onClick={freezeAtPlayhead} data-testid="freeze">
-          {Icon.freeze} Congelar
+          {Icon.freeze} <span className="tl-tight2">Congelar</span>
         </button>
         <button
           className={`btn ghost${selectedCount > 1 ? ' tl-delete-selection' : ' icon'}`}
@@ -1147,7 +1158,7 @@ export function Timeline() {
           onClick={deleteMarkedRange}
           data-testid="delete-range"
         >
-          {Icon.cutRange} Apagar trecho
+          {Icon.cutRange} <span className="tl-tight1">Apagar trecho</span>
         </button>
         <span className="tl-sep" />
         <button className="btn" title="Legenda na agulha" onClick={addCaptionAtPlayhead} data-testid="add-caption">
@@ -1158,8 +1169,12 @@ export function Timeline() {
           {Icon.text} Título
         </button>
         <TitleGallery anchor={titleBtn} onText={addTitleAtPlayhead} />
+        <button ref={shapesBtn} className={`btn ${shapesOpen ? 'on' : ''}`} title="Formas, setas, desenhos e peças prontas (cursor, botão, janela, celular...)" onClick={() => shapeGallery.toggle()} data-testid="add-shape">
+          {Icon.shapes} Formas
+        </button>
+        <ShapeGallery anchor={shapesBtn} />
         <button ref={bgBtn} className={`btn ${bgOpen ? 'on' : ''}`} title="Fundos prontos: cores, degradês, grids e fundos que se mexem" onClick={() => backgroundGallery.toggle()} data-testid="add-background">
-          {Icon.grid} Fundo
+          {Icon.grid} <span className="tl-tight2">Fundo</span>
         </button>
         <BackgroundGallery anchor={bgBtn} />
         <button ref={fxBtn} className={`btn ${fxOpen ? 'on' : ''}`} title="Efeitos de vídeo: VHS, anos 80, glitch, hacker, filme antigo, câmera e câmera atravessando" onClick={() => effectGallery.toggle()} data-testid="add-effect">

@@ -27,6 +27,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { bleedColors, type Loop, sideWalls, traceAlpha } from '../core/alphaOutline';
 import { shapeMoves } from '../core/backgrounds';
+import { shapePolys } from '../core/shapePath';
 import type { ImageClip, Layer3DClip, Material3D, ShapeClip, Solid3D, TitleClip, VideoClip } from '../core/model';
 import { type MaskSet, masksAt } from '../core/mask';
 import { contentStamp, drawText, imageFit, layoutText, maskImage, maskImageKey, paintShape, shapeBleed, textOutlineReach, type VideoFrame, videoFit } from '../core/render';
@@ -770,6 +771,13 @@ class Scene3DPass {
     return mesh;
   }
 
+  /** O desenho importado como formas com furos (no 3D, y cresce para cima). */
+  private pathOutlines(c: ShapeClip): THREE.Shape[] {
+    const all = new THREE.ShapePath();
+    for (const l of shapePolys(c.shape)) if (l.pts.length > 2) all.subPaths.push(new THREE.Path(l.pts.map(([x, y]) => new THREE.Vector2(x, -y))));
+    return all.toShapes();
+  }
+
   private shapeOutline(c: ShapeClip): THREE.Shape {
     const { width: w, height: h, radius, type } = c.shape;
     const s = new THREE.Shape();
@@ -813,9 +821,10 @@ class Scene3DPass {
       return front;
     }
     if (c.kind === 'shape') {
-      const solid = c.solid && c.solid.depth > 0 ? c.solid : null;
+      // Uma linha não tem volume: continua plana.
+      const solid = c.solid && c.solid.depth > 0 && !(c.shape.type === 'path' && c.shape.hollow) ? c.solid : null;
       const key = JSON.stringify(['s', c.shape, solid]);
-      if (solid) return this.extrude(e, key, [this.shapeOutline(c)], solid, c.shape.color, Math.min(c.shape.width, c.shape.height) / 4);
+      if (solid) return this.extrude(e, key, c.shape.type === 'path' ? this.pathOutlines(c) : [this.shapeOutline(c)], solid, c.shape.color, Math.min(c.shape.width, c.shape.height) / 4);
       const set = masksAt(c, scene.time);
       if (set || !plainShape(c.shape)) return this.shapeSprite(e, c, set, sceneSpriteScale(Math.max(0.05, layerMag(world, scene) * k), k), scene.time - c.start);
       if (e.mesh && e.key === key) return e.mesh;
@@ -1155,7 +1164,7 @@ function layerMag(world: number[], scene: Scene3D): number {
 
 /** A forma é só uma cor lisa (sem degradê, luzes, quadriculado, contorno, desfoque nem vazada): vai como malha. */
 function plainShape(sh: ShapeClip['shape']): boolean {
-  return !sh.color2 && !sh.lights && !sh.pattern && !sh.hollow && !(sh.blur && sh.blur > 0) && !(sh.stroke && (sh.strokeWidth ?? 0) > 0);
+  return sh.type !== 'path' && !sh.color2 && !sh.lights && !sh.pattern && !sh.hollow && !(sh.blur && sh.blur > 0) && !(sh.stroke && (sh.strokeWidth ?? 0) > 0);
 }
 
 /** O projeto da cena (o layoutText precisa do tamanho do quadro e das propriedades do clipe). */

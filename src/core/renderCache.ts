@@ -6,6 +6,7 @@
 //
 // Puro (sem DOM nem disco): a interface e o processo principal só executam.
 
+import { levelPath } from './stack';
 import { type Clip, type Keyframe, type MediaItem, type Project, is3D } from './model';
 import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, voiceClips } from './audio/plan';
 
@@ -15,8 +16,10 @@ import { type TransitionSpan, transitionSpans, visualExtent } from './transition
 import { shapeMoves } from './backgrounds';
 import { needsBackdrop } from './textFx';
 import { CUTOUT_VERSION } from './cutout';
+import { ERASE_VERSION } from './erase';
 import { glueKey } from './glue';
 import { pinKey } from './attach';
+import { isLinked, linkKey } from './link';
 import { type EffectSpec, shineOf } from './effects';
 
 /** Brilho de metal: os pixels do quadro são lidos, a cor é escolhida e a faixa pintada na CPU (bem mais pesado). */
@@ -212,6 +215,10 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
     // Luz da cena: o fundo desfocado e os pixels da camada, sem a placa de vídeo. O desfoque só passa por um quadro à parte.
     if ('sceneLight' in c && c.sceneLight) cost += 0.5;
     if ('blur' in c && c.blur) cost += 0.2;
+    if ('shadow' in c && c.shadow) cost += 0.2;
+    // Desfoque de movimento: a camada é desenhada várias vezes por quadro enquanto anda. As cópias, uma vez cada.
+    if ('motionBlur' in c && c.motionBlur && animated(c)) cost += 0.8;
+    if ('repeat' in c && c.repeat) cost += Math.min(1, c.repeat.count * 0.02);
     if ('matte' in c && c.matte) cost += c.matte.mode === 'luma' ? 0.3 : 0.15;
     // Espaço 3D: a cena é desenhada pela placa de vídeo à parte e volta como imagem; volume (texto, forma e imagem 3D) pesa mais.
     if (is3D(c)) {
@@ -328,6 +335,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
   const ix = indexOf(p);
   const { media, trackIndex, hiddenVideo, trOut } = ix;
   // Vídeo de faixa oculta não aparece, mas o som segue as regras da exportação: entra só se a faixa de vídeo está visível.
+  const pathOf = levelPath(p);
   const clips = clipsIn(ix, a, b).map((c) => {
     let fixed = ix.sig.get(c.id);
     if (!fixed) {
@@ -368,6 +376,10 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       ...('blur' in c && c.blur ? { bu: c.blur } : {}),
       ...('sceneLight' in c && c.sceneLight ? { sl: c.sceneLight } : {}),
       ...('colorKey' in c && c.colorKey ? { ck: c.colorKey } : {}),
+      // Sombra, cópias e desfoque de movimento.
+      ...('shadow' in c && c.shadow ? { sh: c.shadow } : {}),
+      ...('repeat' in c && c.repeat ? { rp: c.repeat } : {}),
+      ...('motionBlur' in c && c.motionBlur ? { mb: c.motionBlur } : {}),
       // Efeitos de texto (entrada, o tempo todo, saída e estilo).
       ...('textFx' in c && c.textFx ? { fx: c.textFx } : {}),
       // Efeito de vídeo dentro do clipe (o modelo, a força e o trecho).
@@ -378,8 +390,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       // O encaixe (Preencher, Ajustar) muda o tamanho da imagem no quadro.
       return { ...base, m: m ? [m.path, m.width, m.height] : null, ...(c.fit ? { fit: c.fit } : {}), ...(c.solid ? { solid: c.solid } : {}) };
     }
-    if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.solid ? { solid: c.solid } : {}) };
-    if (c.kind === 'camera') return base;
+    if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.solid ? { solid: c.solid } : {}), ...(isLinked(c) ? { lk: linkKey(p, c) } : {}) };
+    if (c.kind === 'camera') return { ...base, ...(c.fogColor ? { fc: c.fogColor } : {}) };
     // Efeito de vídeo: o modelo, a semente e os letreiros (a força está nas props). O desenho depende do tempo
     // dentro do bloco, que já entra pelo começo (s).
     if (c.kind === 'effect') return { ...base, ef: c.effect };
@@ -398,8 +410,14 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       if (c.kind === 'video' && c.front) Object.assign(col, { fr: 1 });
       // Recorte automático da pessoa: muda quem fica na frente das camadas "Atrás da pessoa".
       if (c.kind === 'video' && c.cutout) Object.assign(col, { ct: CUTOUT_VERSION, ...(c.cutoutTune ? { ctt: c.cutoutTune } : {}), ...(c.cutoutPaint ? { cpt: c.cutoutPaint } : {}) });
+      // Riscos e manchas apagados.
+      const er = c.kind === 'video' ? c.erase?.filter((x) => !x.off).map(({ from, to, area, soft }) => [from, to, area, soft ?? 0]) : undefined;
+      if (er?.length) Object.assign(col, { er: [ERASE_VERSION, er] });
       // A linha na faixa Vídeo (por cima ou por baixo de outro vídeo): muda a ordem de desenho.
       if (c.kind === 'video' && c.row) Object.assign(col, { rw: c.row });
+      // O nível na frente (o dela e o dos grupos em que está): muda a ordem de desenho.
+      const lv = pathOf(c);
+      if (lv) Object.assign(col, { lv });
       // A velocidade muda que quadro (e que som) aparece em cada instante do trecho.
       if (c.speed && c.speed !== 1) Object.assign(col, { sp: c.speed });
       // O efeito de som muda o som do trecho.
@@ -408,6 +426,8 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     }
     // O contador (o número está nas props) e a âncora mudam o desenho do título.
     const extra = c.kind === 'title' ? { ...(c.solid ? { solid: c.solid } : {}), ...(c.counter ? { ct: c.counter } : {}), ...(c.anchor ? { an: c.anchor } : {}) } : {};
+    // As palavras em destaque (cor e fundo delas).
+    if ('emphasis' in c && c.emphasis?.length) Object.assign(extra, { em: c.emphasis });
     return { ...base, text: c.text, style: c.style, ...extra };
   });
   // Música abaixando: depende da fala um pouco antes e depois do trecho.

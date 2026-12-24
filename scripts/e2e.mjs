@@ -7951,8 +7951,8 @@ await ev(() => {
   };
   await light(null);
   const sharp3d = soft(await pixels());
-  await page.fill('[data-testid=layer-blur]', '4');
-  await page.press('[data-testid=layer-blur]', 'Enter');
+  await page.fill('[data-testid=layer-blur] input', '4');
+  await page.press('[data-testid=layer-blur] input', 'Enter');
   const soft3d = soft(await pixels());
   await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'lzT', set: { threeD: false } }]));
   const soft2d = soft(await pixels());
@@ -11439,6 +11439,480 @@ dropIfOk(pedacos, pedOk);
     window.__diretor.session.load(project, path);
     window.__diretor.session.dirty = false;
   }, antes);
+}
+
+// ---------- Formas, peças prontas e visual com keyframe: botão Formas, clique, várias camadas juntas, linha, cor, câmera ----------
+// O Bruno quer montar do zero, na tela, o que os vídeos dele mostram: peças de aplicativo, um cursor que clica, uma linha
+// que se desenha, cor que muda no tempo e a câmera focando. Tudo aqui é feito pelos botões; o MP4 tem de sair igual.
+{
+  const antes2 = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty }));
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.playback.seek(0);
+    d.session.dispatch([{ op: 'addBackground', background: 'cor-preto', at: 0, duration: 4, id: 'pc_fundo', colors: ['#202830'] }]);
+  });
+  const pick = (ids) =>
+    ev((x) => {
+      window.__diretor.session.setSelection({ clipIds: x });
+    }, ids);
+  const at = (id) => page.locator(`[data-testid="${id}"]`);
+  const clipOf = (id) => ev((x) => window.__diretor.session.project.clips.find((c) => c.id === x) ?? null, id);
+  /** A cor (r, g, b) da prévia num ponto do projeto, a partir do meio do quadro. */
+  const colorAt = async (points, t) => {
+    if (t !== undefined) await ev((x) => window.__diretor.playback.seek(x), t);
+    await settled();
+    return ev((pts) => {
+      const cv = document.querySelector('[data-testid=preview-canvas]');
+      const img = document.createElement('canvas');
+      img.width = 1280;
+      img.height = 720;
+      const g = img.getContext('2d');
+      g.drawImage(cv, 0, 0, 1280, 720);
+      return pts.map(([x, y]) => [...g.getImageData(Math.round(640 + x), Math.round(360 + y), 1, 1).data.slice(0, 3)]);
+    }, points);
+  };
+  const near = (a, b, tol = 14) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
+  const addPiece = async (tab, id) => {
+    await page.click('[data-testid=add-shape]');
+    await page.click(`[data-testid=shape-tab-${tab}]`);
+    await page.click(`[data-testid=shape-${id}]`);
+    await page.waitForFunction(() => !document.querySelector('[data-testid=shape-gallery]'), null, { timeout: 5000 });
+    return ev(() => [...window.__diretor.session.selection.clipIds][0]);
+  };
+
+  // A galeria: cada quadradinho desenha a forma dele.
+  await page.click('[data-testid=add-shape]');
+  const tiles = {};
+  for (const tab of ['formas', 'desenhos', 'pecas']) {
+    await page.click(`[data-testid=shape-tab-${tab}]`);
+    await page.waitForTimeout(500);
+    tiles[tab] = await ev(() =>
+      [...document.querySelectorAll('[data-testid=shape-gallery] canvas')].map((c) => {
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        const seen = new Set();
+        for (let i = 0; i < d.length; i += 16) seen.add((d[i] >> 4) * 256 + (d[i + 1] >> 4) * 16 + (d[i + 2] >> 4));
+        return seen.size;
+      }),
+    );
+  }
+  await shot('formas-1-galeria');
+  await page.keyboard.press('Escape');
+  check(
+    'botão Formas: as três abas mostram as peças desenhadas (nenhum quadradinho vazio)',
+    tiles.formas.length >= 9 && tiles.desenhos.length >= 8 && tiles.pecas.length >= 11 && Object.values(tiles).flat().every((n) => n > 1),
+    JSON.stringify(tiles),
+  );
+
+  // Um botão, um cursor em cima dele e o clique na agulha.
+  const bt = await addPiece('pecas', 'botao');
+  const cur = await addPiece('pecas', 'cursor');
+  const parts = await ev((id) => window.__diretor.session.project.clips.filter((c) => c.parentId === id).map((c) => c.kind), bt);
+  await ev(() => window.__diretor.playback.seek(1));
+  await pick([cur]);
+  await page.selectOption('[data-testid=click-target]', bt);
+  const beforeClick = await ev(() => window.__diretor.session.project.clips.length);
+  await page.click('[data-testid=click-now]');
+  const clicked = await ev(
+    ([a, b]) => {
+      const cs = window.__diretor.session.project.clips;
+      const keys = (id) => cs.find((c) => c.id === id).props.scale?.keyframes.length ?? 0;
+      return { n: cs.length, cursor: keys(a), botao: keys(b) };
+    },
+    [cur, bt],
+  );
+  await ev(() => window.__diretor.playback.seek(1.15));
+  await settled();
+  await shot('formas-2-clique');
+  check(
+    'peças prontas: o botão entra como grupo (fundo e texto), e "Clicar na agulha" aperta o cursor e o botão e abre o anel, tudo em pontos editáveis',
+    parts.length >= 2 && parts.includes('title') && parts.includes('shape') && clicked.n === beforeClick + 1 && clicked.cursor >= 3 && clicked.botao >= 3,
+    JSON.stringify({ parts, beforeClick, clicked }),
+  );
+
+  // Três formas escolhidas: alinhar, mesmo vão e uma depois da outra.
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      ...s.project.clips.filter((c) => c.id !== 'pc_fundo' && !c.parentId).map((c) => ({ op: 'removeClip', clipId: c.id })),
+      ...[
+        ['a', -400, -200, '#e04040'],
+        ['b', -100, 40, '#40c060'],
+        ['c', 350, 180, '#4060e0'],
+      ].flatMap(([k, x, y, color]) => [
+        { op: 'addClip', clip: { kind: 'shape', id: `pc_${k}`, start: 0, duration: 4, shape: { type: 'rect', width: 120, height: 120, color } } },
+        { op: 'setProperty', clipId: `pc_${k}`, prop: 'x', value: x },
+        { op: 'setProperty', clipId: `pc_${k}`, prop: 'y', value: y },
+      ]),
+    ]);
+    window.__diretor.playback.seek(1);
+  });
+  await pick(['pc_a', 'pc_b', 'pc_c']);
+  await page.waitForSelector('[data-testid=multi-panel]');
+  await shot('formas-3-varias');
+  await page.click('[data-testid=multi-middle]');
+  await page.click('[data-testid=multi-dist-x]');
+  await page.locator('[data-testid=multi-panel] .field:has([data-testid=multi-stagger]) input').fill('0.5');
+  await page.keyboard.press('Tab');
+  await page.click('[data-testid=multi-stagger]');
+  await page.click('[data-testid=multi-end]');
+  const joint = await ev(() => ['a', 'b', 'c'].map((k) => window.__diretor.session.project.clips.find((c) => c.id === `pc_${k}`)).map((c) => ({ x: c.props.x?.value ?? 0, y: c.props.y?.value ?? 0, start: c.start, end: c.start + c.duration })));
+  check(
+    'várias camadas escolhidas: alinhar no meio, o mesmo vão, entrar uma depois da outra (0,5 s) e acabar juntas',
+    joint.every((c) => Math.abs(c.y - joint[0].y) < 0.6) &&
+      Math.abs(joint[1].x - joint[0].x - (joint[2].x - joint[1].x)) < 1 &&
+      Math.abs(joint[1].start - joint[0].start - 0.5) < 0.02 && Math.abs(joint[2].start - joint[0].start - 1) < 0.02 &&
+      Math.abs(joint[0].end - joint[2].end) < 0.02,
+    JSON.stringify(joint),
+  );
+
+  // Na frente: o texto fica por cima de toda forma, até alguém trazer a forma.
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      { op: 'removeClip', clipId: 'pc_b' },
+      { op: 'removeClip', clipId: 'pc_c' },
+      { op: 'updateClip', clipId: 'pc_a', set: { start: 0, duration: 4, shape: { width: 500, height: 300 } } },
+      { op: 'setProperty', clipId: 'pc_a', prop: 'x', value: 0 },
+      { op: 'setProperty', clipId: 'pc_a', prop: 'y', value: 0 },
+      { op: 'addClip', clip: { kind: 'title', id: 'pc_t', text: 'IIIIIIII', start: 0, duration: 4, style: { fontSize: 200, color: '#ffffff', shadow: false } } },
+    ]);
+  });
+  const whites = async () => {
+    const row = await colorAt(Array.from({ length: 80 }, (_, i) => [-160 + i * 4, 0]), 1);
+    return row.filter((c) => near(c, [255, 255, 255], 40)).length;
+  };
+  const textOver = await whites();
+  await pick(['pc_a']);
+  await at('layer-front').click();
+  const shapeOver = await whites();
+  await at('layer-front-off').click();
+  const textBack = await whites();
+  check('Na frente: a forma escolhida cobre o texto, e tirar devolve o texto por cima', textOver > 10 && shapeOver === 0 && textBack === textOver, JSON.stringify({ textOver, shapeOver, textBack }));
+
+  // Cor com keyframe, pelo ◆ de Propriedades: vermelho no começo, azul em 2 s, e o meio do caminho no meio do tempo.
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([{ op: 'removeClip', clipId: 'pc_t' }, { op: 'updateClip', clipId: 'pc_a', set: { shape: { color: '#ff0000' } } }]);
+    window.__diretor.playback.seek(0);
+  });
+  await pick(['pc_a']);
+  await page.click('button[data-testid=look-shapeColor-kf]');
+  await ev(() => window.__diretor.playback.seek(2));
+  await page.locator('[data-testid=look-shapeColor] input[type=color]').fill('#0000ff');
+  await page.waitForFunction(() => window.__diretor.session.project.clips.find((c) => c.id === 'pc_a').props.shapeColor?.keyframes.length === 2, null, { timeout: 5000 }).catch(() => null);
+  const [red] = await colorAt([[0, 0]], 0);
+  const [mix] = await colorAt([[0, 0]], 1);
+  const [blue] = await colorAt([[0, 0]], 2);
+  check('cor com keyframe pelo ◆: começa vermelha, acaba azul e no meio do tempo é a mistura', near(red, [255, 0, 0]) && near(blue, [0, 0, 255]) && mix[0] > 60 && mix[2] > 60 && mix[1] < 40, JSON.stringify({ red, mix, blue }));
+
+  // Linha: arrastar a ponta na prévia; soltar em cima de uma camada prende; a linha acompanha.
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      { op: 'updateClip', clipId: 'pc_a', set: { shape: { width: 160, height: 120 } } },
+      { op: 'setProperty', clipId: 'pc_a', prop: 'x', value: 380 },
+      { op: 'setProperty', clipId: 'pc_a', prop: 'y', value: 150 },
+    ]);
+    window.__diretor.playback.seek(1);
+  });
+  const ln = await addPiece('formas', 'linha');
+  await page.waitForSelector('[data-testid=line-point-1]');
+  const canvasBox = await page.locator('[data-testid=preview-canvas]').boundingBox();
+  const onScreen = (x, y) => [canvasBox.x + ((640 + x) / 1280) * canvasBox.width, canvasBox.y + ((360 + y) / 720) * canvasBox.height];
+  const dragPoint = async (i, x, y) => {
+    const b = await page.locator(`[data-testid=line-point-${i}]`).boundingBox();
+    const [tx, ty] = onScreen(x, y);
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move((b.x + tx) / 2, (b.y + ty) / 2, { steps: 4 });
+    await page.mouse.move(tx, ty, { steps: 6 });
+    await page.mouse.up();
+  };
+  await dragPoint(0, -420, -200);
+  const free = (await clipOf(ln)).shape;
+  await dragPoint(1, 380, 150);
+  const tied = (await clipOf(ln)).shape;
+  await settled();
+  await shot('formas-4-linha');
+  check(
+    'linha: arrastar a ponta na prévia muda o desenho, e soltar em cima de uma camada prende a ponta nela',
+    !free.linkA && !free.linkB && tied.linkB?.clipId === 'pc_a' && !tied.linkA,
+    JSON.stringify({ free: free.points, tied: { a: tied.linkA, b: tied.linkB } }),
+  );
+  /** Quantos pontos claros a linha tem num pedaço do quadro. */
+  const linePix = (x0, y0, w, h) =>
+    ev(
+      ([a, b, c, d]) => {
+        const img = document.createElement('canvas');
+        img.width = 1280;
+        img.height = 720;
+        const g = img.getContext('2d');
+        g.drawImage(document.querySelector('[data-testid=preview-canvas]'), 0, 0, 1280, 720);
+        const px = g.getImageData(640 + a, 360 + b, c, d).data;
+        let n = 0;
+        for (let i = 0; i < px.length; i += 4) if (Math.abs(px[i] - 0x20) + Math.abs(px[i + 1] - 0x28) + Math.abs(px[i + 2] - 0x30) > 90) n++;
+        return n;
+      },
+      [x0, y0, w, h],
+    );
+  await ev((id) => window.__diretor.session.dispatch([{ op: 'animate', clipId: id, preset: 'drawOn', start: 0, duration: 2, ease: 'linear' }]), ln);
+  await ev(() => window.__diretor.playback.seek(1.5)); // a linha entrou na agulha, em 1 s
+  await settled();
+  const half = [await linePix(-440, -230, 200, 160), await linePix(100, 20, 150, 130)];
+  await ev(() => window.__diretor.playback.seek(3));
+  await settled();
+  const full = [await linePix(-440, -230, 200, 160), await linePix(100, 20, 150, 130)];
+  check('linha: "Desenhar o contorno" faz ela se desenhar do começo ao fim', half[0] > 100 && half[1] === 0 && full[0] > 100 && full[1] > 100, JSON.stringify({ half, full }));
+
+  // Texto que sai de trás da linha: enquanto entra, nada aparece abaixo da linha (a do pé do g e do ç: até 0,3 da letra
+  // abaixo da base).
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      ...s.project.clips.filter((c) => c.id !== 'pc_fundo').map((c) => ({ op: 'removeClip', clipId: c.id })),
+      { op: 'addClip', clip: { kind: 'title', id: 'pc_l', text: 'SUBIR DAQUI', start: 0, duration: 4, style: { fontSize: 130, color: '#ffffff', shadow: false } } },
+      { op: 'textEffect', clipId: 'pc_l', effect: 'lineRise' },
+    ]);
+  });
+  const rows = async (t) => {
+    await ev((x) => window.__diretor.playback.seek(x), t);
+    await settled();
+    return ev(() => {
+      const img = document.createElement('canvas');
+      img.width = 1280;
+      img.height = 720;
+      const g = img.getContext('2d');
+      g.drawImage(document.querySelector('[data-testid=preview-canvas]'), 0, 0, 1280, 720);
+      const px = g.getImageData(0, 0, 1280, 720).data;
+      let [top, bottom, n] = [-1, -1, 0];
+      for (let y = 0; y < 720; y++)
+        for (let x = 0; x < 1280; x++)
+          if (px[(y * 1280 + x) * 4] > 200) {
+            if (top < 0) top = y;
+            bottom = y;
+            n++;
+          }
+      return { top, bottom, n };
+    });
+  };
+  const still = await rows(3);
+  const rising = await rows(0.2);
+  check('texto "Sair de trás da linha": subindo, nada passa para baixo da linha, e parado aparece inteiro', rising.n > 200 && rising.n < still.n * 0.9 && rising.top > still.top + 20 && rising.bottom <= still.bottom + 40, JSON.stringify({ rising, still }));
+
+  // Foco e neblina da câmera, pelos campos da tela Motion 3D.
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      { op: 'removeClip', clipId: 'pc_l' },
+      ...[
+        ['perto', -300, 0, '#ff3030'],
+        ['longe', 420, -1800, '#30ff30'],
+      ].flatMap(([k, x, z, color]) => [
+        { op: 'addClip', clip: { kind: 'shape', id: `pc_${k}`, start: 0, duration: 4, threeD: true, shape: { type: 'rect', width: 300, height: 300, color } } },
+        { op: 'setProperty', clipId: `pc_${k}`, prop: 'x', value: x },
+        { op: 'setProperty', clipId: `pc_${k}`, prop: 'z', value: z },
+      ]),
+      { op: 'addClip', clip: { kind: 'camera', id: 'pc_cam', start: 0, duration: 4 } },
+    ]);
+    window.__diretor.playback.seek(1);
+    window.__diretor.pages.set('motion');
+    s.setSelection({ clipIds: ['pc_cam'] });
+  });
+  await page.waitForSelector('[data-testid=lens-focusBlur]');
+  const setField = async (id, v) => {
+    const f = page.locator(`[data-testid=${id}]`);
+    await f.fill(String(v));
+    await f.press('Enter');
+  };
+  await setField('lens-focusBlur', 100);
+  await setField('lens-fog', 80);
+  await shot('formas-5-lente');
+  const lensNow = await ev(() => {
+    const c = window.__diretor.session.project.clips.find((x) => x.id === 'pc_cam');
+    return { blur: c.props.focusBlur?.value, fog: c.props.fog?.value };
+  });
+  await ev(() => window.__diretor.pages.set('editar'));
+  /** O quanto a cor muda de um pixel para o outro numa linha: borda nítida = salto grande. */
+  const edge = async () => {
+    const row = await colorAt(Array.from({ length: 1200 }, (_, i) => [-600 + i, 0]), 1);
+    const jump = (ch, a, b) => Math.max(...row.slice(a, b).map((c, i, l) => (i ? Math.abs(c[ch] - l[i - 1][ch]) : 0)));
+    return { perto: jump(0, 0, 500), longe: jump(1, 620, 1200), verde: Math.max(...row.slice(620).map((c) => c[1] - c[0])) };
+  };
+  const withLens = await edge();
+  await ev(() => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 'pc_cam', prop: 'focusBlur', value: 0 }, { op: 'setProperty', clipId: 'pc_cam', prop: 'fog', value: 0 }]));
+  const noLens = await edge();
+  check(
+    'câmera: com Foco e Neblina, a camada no foco continua nítida e a de longe desfoca e desbota; em zero, tudo volta',
+    lensNow.blur === 100 && lensNow.fog === 80 && withLens.perto > 80 && withLens.longe < noLens.longe / 3 && withLens.verde < noLens.verde * 0.8,
+    JSON.stringify({ lensNow, withLens, noLens }),
+  );
+
+  // Sombra, cópias, rastro, linha tracejada e grupo com clique: o MP4 sai igual à prévia.
+  await ev(() => {
+    const s = window.__diretor.session;
+    const shape = (id, sh, x, y, extra = {}) => [
+      { op: 'addClip', clip: { kind: 'shape', id, start: 0, duration: 2, shape: sh, ...extra } },
+      { op: 'setProperty', clipId: id, prop: 'x', value: x },
+      { op: 'setProperty', clipId: id, prop: 'y', value: y },
+    ];
+    s.dispatch([
+      ...s.project.clips.map((c) => ({ op: 'removeClip', clipId: c.id })),
+      { op: 'addBackground', background: 'cor-preto', at: 0, duration: 2, id: 'pc_fundo', colors: ['#dfe6ee'] },
+      ...shape('m_sombra', { type: 'rect', width: 220, height: 130, radius: 24, color: '#ffffff' }, -430, -220, { shadow: { color: '#102030', y: 18, blur: 40, power: 60 } }),
+      ...shape('m_copias', { type: 'ellipse', width: 44, height: 44, color: '#3355ff' }, -520, 60, { repeat: { count: 10, cols: 5, x: 70, y: 70, size: 96, fade: 92 } }),
+      ...shape('m_rastro', { type: 'rect', width: 120, height: 120, radius: 20, color: '#aa22cc' }, 0, 270, { motionBlur: 80 }),
+      { op: 'setKeyframes', clipId: 'm_rastro', prop: 'x', keys: [[0, -500], [2, 500]] },
+      ...shape('m_trac', { type: 'rect', width: 220, height: 130, radius: 24, color: '#000000', hollow: true, stroke: '#111111', strokeWidth: 6, dash: 24, gap: 16, dashMove: 60 }, 420, -220),
+      { op: 'addPiece', piece: 'botao', id: 'm_bt', at: 0, duration: 2, x: 0, y: -40 },
+      { op: 'addPiece', piece: 'cursor', id: 'm_cur', at: 0, duration: 2, x: 60, y: 0 },
+      { op: 'click', clipId: 'm_cur', at: 0.5, target: 'm_bt' },
+      { op: 'addClip', clip: { kind: 'shape', id: 'm_liga', start: 0, duration: 2, shape: { linkA: { clipId: 'm_sombra' }, linkB: { clipId: 'm_bt' }, bend: 25, stroke: '#ef4444', strokeWidth: 8, tip: 'arrow', tail: 'dot' } } },
+    ]);
+  });
+  const motionMp4 = join(out, 'formas.mp4');
+  const fromHere = results.length;
+  const motionExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), motionMp4);
+  check('formas: exporta o MP4', motionExp.ok, motionExp.error ?? '');
+  if (motionExp.ok)
+    for (const f of [18, 40]) {
+      await ev((x) => window.__diretor.playback.seek(x), f / 30);
+      await settled();
+      const png = join(out, `formas-previa-q${f}.png`);
+      writeFileSync(png, Buffer.from((await ev(() => document.querySelector('[data-testid=preview-canvas]').toDataURL('image/png'))).split(',')[1], 'base64'));
+      const expPng = join(out, `formas-export-q${f}.png`);
+      frameOf(motionMp4, f, expPng);
+      const db = psnr(png, expPng, null, '1280:720');
+      check(`sombra, cópias, rastro, tracejado, ligação e clique, quadro ${f}: a prévia sai igual no MP4`, db > 28, `${db.toFixed(1)} dB`);
+    }
+  dropIfOk(motionMp4, results.slice(fromHere).every((r) => r.ok));
+
+  await ev(({ project, path, dirty }) => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty;
+  }, antes2);
+}
+
+// ---------- Apagar do vídeo: achar os riscos que piscam, marcar um na prévia, ver como era e o MP4 sem eles ----------
+// Na abertura do vídeo do Bruno, duas linhas de luz atravessam a logo por 3 quadros cada. Isso foi tirado por fora, com
+// um programa: agora sai pela tela, com o pedaço refeito pelos quadros limpos de antes e depois.
+{
+  const keepApg = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty }));
+  const riscoMp4 = join(out, 'risco.mp4');
+  const limpoMp4 = join(out, 'risco-limpo.mp4');
+  // Uma cena que anda para o lado, com um risco branco nos quadros 30 a 32.
+  const cena = (extra, to) =>
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'mandelbrot=s=1480x720:rate=30:start_scale=0.4:end_scale=0.4', '-frames:v', '75', '-vf', `crop=1280:720:n*2:0${extra}`, '-c:v', 'libx264', '-crf', '14', '-pix_fmt', 'yuv420p', to]);
+  cena(",drawbox=x=0:y=400:w=1280:h=6:color=white:t=fill:enable='between(n,30,32)'", riscoMp4);
+  cena('', limpoMp4);
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.playback.seek(0);
+  });
+  await ev((f) => window.__diretor.importPaths([f]), riscoMp4);
+  await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.setSelection({ clipIds: [s.project.clips[0].id] });
+    window.__diretor.playback.seek(31 / 30);
+  });
+  /** Quanto da linha do risco (y 403) está branca na prévia, de 0 a 1. */
+  const white = async () => {
+    await settled();
+    return ev(() => {
+      const cv = document.createElement('canvas');
+      cv.width = 1280;
+      cv.height = 720;
+      const g = cv.getContext('2d');
+      g.drawImage(document.querySelector('[data-testid=preview-canvas]'), 0, 0, 1280, 720);
+      const px = g.getImageData(0, 403, 1280, 1).data;
+      let n = 0;
+      for (let i = 0; i < px.length; i += 4) if (px[i] > 225 && px[i + 1] > 225 && px[i + 2] > 225) n++;
+      return Math.round((n / 1280) * 100) / 100;
+    });
+  };
+  const doneErasing = () => page.waitForFunction(() => !window.__diretor.erases.busy(), null, { timeout: 60_000 }).then(() => page.waitForTimeout(700)).then(() => page.waitForFunction(() => !window.__diretor.erases.busy(), null, { timeout: 60_000 }));
+  const whiteBefore = await white();
+  await page.locator('[data-testid=erase-section]').scrollIntoViewIfNeeded();
+  await page.click('[data-testid=erase-find]');
+  await page.waitForSelector('[data-testid=erase-item]', { timeout: 60_000 });
+  const label = await page.textContent('[data-testid=erase-go]');
+  await doneErasing();
+  const whiteAfter = await white();
+  await shot('apagar-1-achado');
+  await page.click('[data-testid=erase-eye]');
+  const whiteAsWas = await white();
+  await page.click('[data-testid=erase-eye]');
+  const whiteAgain = await white();
+  check(
+    'Apagar do vídeo: "Achar riscos que piscam" acha a linha nos 3 quadros dela e refaz o pedaço; o olho mostra o vídeo como era',
+    whiteBefore > 0.9 && label === 'Quadros 30 a 32' && whiteAfter < 0.1 && whiteAsWas > 0.9 && whiteAgain < 0.1,
+    JSON.stringify({ whiteBefore, label, whiteAfter, whiteAsWas, whiteAgain }),
+  );
+  const semRisco = join(out, 'risco-exportado.mp4');
+  const apgFrom = results.length;
+  const apgExp = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), semRisco);
+  check('Apagar do vídeo: exporta o MP4', apgExp.ok, apgExp.error ?? '');
+  if (apgExp.ok) {
+    const dbs = [29, 30, 31, 32, 33].map((n) => {
+      const [a, b] = [join(out, `risco-exp-${n}.png`), join(out, `risco-ref-${n}.png`)];
+      frameOf(semRisco, n, a);
+      frameOf(limpoMp4, n, b);
+      return Math.round(psnr(a, b) * 10) / 10;
+    });
+    // Nos quadros do risco, o MP4 fica tão perto do vídeo que nunca teve risco quanto nos vizinhos dele.
+    check('Apagar do vídeo: no MP4, os quadros do risco ficam iguais aos do vídeo sem risco', dbs.slice(1, 4).every((v) => v > 24 && v > Math.min(dbs[0], dbs[4]) - 1), `${dbs.join(' / ')} dB (quadros 29 a 33)`);
+  }
+  dropIfOk(semRisco, results.slice(apgFrom).every((r) => r.ok));
+
+  // À mão: tira da lista (o risco volta), para no primeiro quadro, arrasta em volta e estica até o último.
+  await page.click('[data-testid=erase-remove]');
+  await ev(() => window.__diretor.playback.seek(30 / 30));
+  const whiteBack = await white();
+  await page.click('[data-testid=erase-pick]');
+  await page.waitForSelector('[data-testid=scene-pick]');
+  const cvBox = await page.locator('[data-testid=preview-canvas]').boundingBox();
+  const px = (x, y) => [cvBox.x + (x / 1280) * cvBox.width, cvBox.y + (y / 720) * cvBox.height];
+  await page.mouse.move(...px(4, 388));
+  await page.mouse.down();
+  await page.mouse.move(...px(600, 410), { steps: 5 });
+  await page.mouse.move(...px(1200, 420), { steps: 5 });
+  await page.mouse.up();
+  await page.waitForSelector('[data-testid=erase-item]');
+  await page.click('[data-testid=erase-wide]');
+  await page.click('[data-testid=erase-more]');
+  await page.click('[data-testid=erase-more]');
+  const byHand = await ev(() => window.__diretor.session.project.clips[0].erase);
+  const label2 = await page.textContent('[data-testid=erase-go]');
+  await doneErasing();
+  const whiteHand = await white();
+  await shot('apagar-2-marcado');
+  check(
+    'Apagar do vídeo à mão: arrastar em volta na prévia, "De lado a lado" e "+ 1 quadro" apagam o risco nos quadros dele',
+    whiteBack > 0.9 && byHand?.length === 1 && byHand[0].area[0][0] === 0 && byHand[0].area[1][0] === 1 && label2 === 'Quadros 30 a 32' && whiteHand < 0.1,
+    JSON.stringify({ whiteBack, byHand, label2, whiteHand }),
+  );
+  await ev(({ project, path, dirty }) => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty;
+  }, keepApg);
 }
 
 // ---------- Rolar sozinha na borda: segurando um clipe perto da borda, a linha do tempo corre para aquele lado ----------

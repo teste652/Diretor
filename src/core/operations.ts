@@ -5,6 +5,14 @@
 import { type ClipGlue, type GlueMark, normalizeGlue } from './glue';
 import { type ClipPin, groupMembers, isGroup, normalizePin } from './attach';
 import { groupBlock, groupOps, moveAll, pinBlock, pinOps, planPin, simplifyOps, SMOOTH_PROPS, ungroupOps } from './attachOps';
+import { ARRANGE_KEYS, type ArrangeSpec, arrangeErrors, arrangeOps } from './arrange';
+import { ADD_PIECE_KEYS, type AddPieceSpec, CLICK_KEYS, type ClickSpec, clickErrors, clickOps, pieceDef, pieceErrors, pieceOps } from './kit';
+import { changeExtras, extrasErrors, type LayerRepeat, type LayerShadow, readExtras } from './layerExtras';
+import { isLinked } from './link';
+import { cameraDistance } from './scene3d';
+import { hasLook, lookHint, lookNow, lookPatch } from './look';
+import { centerPoints, pointsNow } from './shapePath';
+import { flattenPath, polyBox } from './svgPath';
 import { canHaveLayerBlur, canHaveSceneLight, LAYER_BLUR_MAX, normalizeLayerBlur, normalizeSceneLight, type SceneLight, sceneLightErrors } from './sceneLight';
 import { glueOps, planGlueOp } from './glueOps';
 import {
@@ -59,6 +67,11 @@ import {
   type ShapeSpec,
   type Solid3D,
   DEFAULT_SHAPE,
+  LINE_POINTS_MAX,
+  LINE_TIPS,
+  LINK_SIDES,
+  type LineTip,
+  type LinkSide,
   DEFAULT_SOLID,
   MATERIALS_3D,
   SHAPE_SIZE_MAX,
@@ -112,6 +125,7 @@ import {
   FX_SOFT_MIN,
   CURVE,
   CURVE_KEYS,
+  LETTER_TIMED,
   type LetterOrder,
   LETTER_ORDERS,
   TEXT_FX_SLOTS,
@@ -186,6 +200,7 @@ import {
   finalPxPerPlanePx,
 } from './mask';
 import { type PaintOp, type PaintStroke, normalizePaint, planPaint } from './cutoutPaint';
+import { ERASE_POINTS_MAX, ERASE_SOFT_MAX, type EraseItem, type EraseOp, normalizeErase, planErase } from './erase';
 import { type CutoutTune, mergeTune, normalizeTune, tuneError } from './cutoutTune';
 import { edgeTrackStore, followEdgeOps } from './edgeFollow';
 import { solveStore } from './glue';
@@ -212,7 +227,7 @@ import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { type ClipSoundFx, isSoundFxPreset, mergeSoundFx, normalizeSoundFx, SOUND_FX_IDS, soundFxErrors, soundFxName, soundFxPreset } from './audio/soundFx';
 import { FOLLOW_TOLERANCE_MAX, FOLLOW_TOLERANCE_MIN, type FollowTarget, followOps, trackStore } from './tracking';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, retimeKeyframes, sameGroup } from './keyframes';
-import { defaultProps, evalProp, evalShape, isShapeProp, isSpaceProp, keyframeAt, keyframeGroups, propDef, readShapePts, shapeMark, sortedKeyframes } from './properties';
+import { colorToNum, defaultProps, ease, evalClipProp, evalProp, evalShape, isRgbProp, numToColor, isShapeProp, isSpaceProp, keyframeAt, keyframeGroups, propDef, readShapePts, shapeMark, sortedKeyframes } from './properties';
 import { OVERLAP_SEAMS_MAX, OVERLAP_TAIL_MAX, type OverlapSeam, overlapSeamOps } from './overlapSeams';
 import { MAX_RANGES, type RippleOptions, type TimeRange, planInsert, planRemoveRanges, speedRipple, trimRipple } from './ripple';
 import {
@@ -269,6 +284,14 @@ export type ClipChanges = {
   blur?: number | null;
   /** Título, imagem e forma: luz da cena (os números mudados entram por cima dos de agora; null tira). */
   sceneLight?: Partial<SceneLight> | null;
+  /** Sombra, cópias e desfoque de movimento (src/core/layerExtras.ts): muda só o que veio; null tira. */
+  shadow?: Partial<LayerShadow> | null;
+  repeat?: Partial<LayerRepeat> | null;
+  motionBlur?: number | null;
+  /** Quanto maior, mais na frente das outras camadas (0 ou null: a ordem da faixa). */
+  level?: number | null;
+  /** Câmera: a cor da neblina (null: a de fábrica). */
+  fogColor?: string | null;
   /**
    * Vídeo e imagem: Selecionar por cor (src/core/colorKey.ts: colors, tolerance, hue/sat/val, limpeza; invert tira as
    * cores). Os campos mudados entram por cima dos de agora; null tira.
@@ -327,7 +350,12 @@ export type VideoFxPatch = {
 };
 
 /** Mudança na forma: o quadriculado e as luzes mudam só o que vier (null tira). */
-export type ShapeChanges = Omit<Partial<ShapeSpec>, 'pattern' | 'lights'> & {
+export type ShapeChanges = Omit<Partial<ShapeSpec>, 'pattern' | 'lights' | 'tip' | 'tail' | 'linkA' | 'linkB'> & {
+  /** Linha: as pontas (null tira) e as camadas em que ela se prende (null solta). */
+  tip?: LineTip | null;
+  tail?: LineTip | null;
+  linkA?: { clipId: string; side?: LinkSide } | null;
+  linkB?: { clipId: string; side?: LinkSide } | null;
   pattern?: Partial<ShapePattern> | null;
   lights?: { colors?: string[]; speed?: number } | null;
 };
@@ -378,6 +406,15 @@ export type AnimationPreset =
   | 'turntable'
   | 'pushIn'
   | 'orbit'
+  | 'pullOut'
+  | 'truckLeft'
+  | 'truckRight'
+  | 'craneUp'
+  | 'craneDown'
+  | 'handheld'
+  | 'vertigo'
+  | 'drawOn'
+  | 'drawOff'
   | 'maskRevealRight'
   | 'maskRevealLeft'
   | 'maskRevealUp'
@@ -391,8 +428,8 @@ export interface AnimationPresetDef {
   name: AnimationPreset;
   label: string;
   kind: 'in' | 'out' | 'span';
-  /** Só para camada 3D ('3d'), só para câmera ('camera') ou só para camada com máscara ('mask'). */
-  needs?: '3d' | 'camera' | 'mask';
+  /** Só para camada 3D ('3d'), câmera ('camera'), camada com máscara ('mask') ou forma com contorno ('line'). */
+  needs?: '3d' | 'camera' | 'mask' | 'line';
   /** Duração padrão (s) de uma entrada ou saída (sem: 0,6). */
   dur?: number;
   /** Suavização padrão (sem: desacelerar na entrada, acelerar na saída). */
@@ -451,6 +488,15 @@ export const ANIMATION_PRESETS: AnimationPresetDef[] = [
   // Câmera.
   { name: 'pushIn', label: 'Câmera aproxima', kind: 'span', needs: 'camera', ease: 'easeInOut' },
   { name: 'orbit', label: 'Câmera gira em volta', kind: 'span', needs: 'camera', ease: 'easeInOut' },
+  { name: 'pullOut', label: 'Câmera afasta', kind: 'span', needs: 'camera', ease: 'easeInOut' },
+  { name: 'truckLeft', label: 'Passeio para a esquerda', kind: 'span', needs: 'camera', ease: 'easeInOut', hint: 'A câmera anda de lado: o que está perto passa mais rápido' },
+  { name: 'truckRight', label: 'Passeio para a direita', kind: 'span', needs: 'camera', ease: 'easeInOut', hint: 'A câmera anda de lado: o que está perto passa mais rápido' },
+  { name: 'craneUp', label: 'Câmera sobe', kind: 'span', needs: 'camera', ease: 'easeInOut', hint: 'Sobe olhando para o meio da cena' },
+  { name: 'craneDown', label: 'Câmera desce', kind: 'span', needs: 'camera', ease: 'easeInOut', hint: 'Desce olhando para o meio da cena' },
+  { name: 'handheld', label: 'Câmera na mão', kind: 'span', needs: 'camera', ease: 'easeInOut', hint: 'Um balanço leve, como uma câmera segurada' },
+  { name: 'vertigo', label: 'Vertigem', kind: 'span', needs: 'camera', ease: 'easeInOut', hint: 'Chega perto abrindo a lente: o fundo se afasta e o meio fica do mesmo tamanho' },
+  { name: 'drawOn', label: 'Desenhar o contorno', kind: 'in', needs: 'line', dur: 1, ease: 'easeInOut', hint: 'A linha (ou o contorno da forma) se desenha do começo ao fim' },
+  { name: 'drawOff', label: 'Apagar o contorno', kind: 'out', needs: 'line', dur: 0.8, ease: 'easeInOut', hint: 'A linha some do começo para o fim' },
   // Máscara (a camada aparece ou some pela máscara; a forma e o lugar dela não mudam no fim).
   { name: 'maskRevealRight', label: 'Revelar →', kind: 'in', needs: 'mask', dur: 0.8, ease: 'easeInOut', hint: 'A máscara abre da esquerda para a direita.' },
   { name: 'maskRevealLeft', label: 'Revelar ←', kind: 'in', needs: 'mask', dur: 0.8, ease: 'easeInOut', hint: 'A máscara abre da direita para a esquerda.' },
@@ -471,7 +517,7 @@ export function presetsFor(c: Clip): AnimationPresetDef[] {
   // O efeito de vídeo não anda nem cresce: só a Força anima (pontos à mão).
   if (c.kind === 'effect' || c.kind === 'sfx') return [];
   if (c.kind === 'caption') return ANIMATION_PRESETS.filter((p) => CAPTION_PRESETS.includes(p.name));
-  return ANIMATION_PRESETS.filter((p) => !p.needs || (p.needs === '3d' && is3D(c)));
+  return ANIMATION_PRESETS.filter((p) => !p.needs || (p.needs === '3d' && is3D(c)) || (p.needs === 'line' && hasLook(c, 'drawTo')));
 }
 
 /** As animações da máscara (só para camada com máscara). */
@@ -549,6 +595,12 @@ export type NewClipSpec = {
   /** Título e imagem: desfoque (px). Título, imagem e forma: luz da cena. */
   blur?: number;
   sceneLight?: Partial<SceneLight>;
+  /** Sombra, cópias e desfoque de movimento (src/core/layerExtras.ts). */
+  shadow?: Partial<LayerShadow>;
+  repeat?: Partial<LayerRepeat>;
+  motionBlur?: number;
+  level?: number;
+  fogColor?: string;
   /** Vídeo e imagem: Selecionar por cor. */
   colorKey?: Record<string, unknown>;
   /** Título e legenda: efeitos de texto (src/core/textFx.ts). */
@@ -819,6 +871,10 @@ export type Op =
   | PaintOp
   /** O resultado do paintCutout (só a interface e as macros usam). */
   | { op: 'setPaint'; clipId: string; strokes: PaintStroke[] | null }
+  /** Apagar do vídeo: um risco, uma mancha (src/core/erase.ts). */
+  | EraseOp
+  /** O resultado do erase (só a interface e as macros usam). */
+  | { op: 'setErase'; clipId: string; items: EraseItem[] | null }
   /**
    * Agrupar: as camadas passam a ter um dono invisível (`id`) com posição, tamanho, giro e opacidade próprios, em volta
    * do meio delas. Os keyframes do grupo valem para todas; cada uma guarda os seus. Desagrupar deixa tudo onde está.
@@ -868,6 +924,15 @@ export type Op =
    * grid, pontos, xadrez, listras, aurora, grade retrô...), num passo só.
    */
   | ({ op: 'addBackground' } & AddBackgroundSpec)
+  /**
+   * Forma ou peça pronta (as mesmas do botão Formas, src/core/kit.ts): seta, linha que liga duas camadas, cursor, botão,
+   * janela, celular, balão, notificação... Vira camadas comuns (uma peça é um grupo com os pedaços dentro).
+   */
+  | ({ op: 'addPiece' } & AddPieceSpec)
+  /** Clique na agulha: a camada (o cursor) aperta, o botão (`target`) desce junto e um anel abre no lugar. */
+  | ({ op: 'click' } & ClickSpec)
+  /** Várias camadas juntas (src/core/arrange.ts): alinhar, distribuir, entrar uma depois da outra, acabar juntas. */
+  | ({ op: 'arrange' } & ArrangeSpec)
   /**
    * Efeito de vídeo pronto (os mesmos do botão Efeitos: VHS, anos 80, glitch, hacker, filme antigo, câmera): um bloco
    * na faixa Efeitos que muda tudo o que está embaixo dele no trecho. Vira uma addClip (e a força, se pedida).
@@ -933,7 +998,7 @@ export const TAG_OPS: Op['op'][] = ['addTag', 'updateTag', 'removeTag'];
 export const isTagOnly = (ops: Op[]): boolean => ops.length > 0 && ops.every((o) => TAG_OPS.includes(o.op));
 
 /** Operações que só a interface usa (o Claude não importa arquivos, não trava/esconde faixas nem mexe nas etiquetas). */
-export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'addLut', 'setGlue', 'setPin', 'setPaint', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps', ...TAG_OPS];
+export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'addLut', 'setGlue', 'setPin', 'setPaint', 'setErase', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps', ...TAG_OPS];
 
 /**
  * O FPS do projeto é só da pessoa: a IA não o troca (nem num projeto antigo em "Auto"). Devolve a mensagem
@@ -974,14 +1039,14 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow', 'neon'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
-const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'colorKey'];
+const NULLABLE_KEYS = ['parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+const CLIP_SPEC_KEYS = ['kind', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
-const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights'];
+const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'd', 'evenodd', 'from', 'to', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn'];
@@ -1032,6 +1097,8 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setPin: ['clipId', 'pin'],
   paintCutout: ['clipId', 'id', 'mode', 'points', 'time', 'size', 'soft', 'from', 'to', 'solveId', 'remove'],
   setPaint: ['clipId', 'strokes'],
+  erase: ['clipId', 'id', 'at', 'to', 'area', 'soft', 'off', 'remove'],
+  setErase: ['clipId', 'items'],
   group: ['clipIds', 'id', 'name'],
   ungroup: ['clipId'],
   simplifyKeyframes: ['clipId', 'props', 'tolerance', 'smooth'],
@@ -1045,6 +1112,9 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   styleCaptions: ['clipIds', 'preset', 'style'],
   addTemplate: ['template', 'at', 'id', 'text', 'text2', 'from', 'to', 'decimals', 'accent', 'duration', 'vertical'],
   addBackground: ['background', 'at', 'duration', 'id', 'colors'],
+  addPiece: ADD_PIECE_KEYS,
+  click: CLICK_KEYS,
+  arrange: ARRANGE_KEYS,
   addEffect: ['effect', 'at', 'duration', 'id', 'amount', 'camera', 'seed', 'shine'],
   addShine: ADD_SHINE_KEYS,
   addSoundEffect: ['effect', 'at', 'duration', 'id', 'amount'],
@@ -1283,12 +1353,13 @@ function mergeVideoFx(c: Clip, cur: ClipVideoFx | undefined, patch: VideoFxPatch
   return normalizeClipVideoFx({ ...spec, amount, from, to }, dur);
 }
 
-function validateShape(v: unknown, push: (code: OpError['code'], m: string) => void, cur?: ShapeSpec): void {
+function validateShape(p: Project, id: string | undefined, v: unknown, push: (code: OpError['code'], m: string) => void, cur?: ShapeSpec): void {
   if (v === undefined) return;
   if (!isObj(v)) return push('invalid_param', 'shape deve ser um objeto {type?, width?, height?, radius?, color?}.');
   for (const k of Object.keys(v)) if (!SHAPE_KEYS.includes(k)) push('invalid_param', `shape.${k} não existe (use ${SHAPE_KEYS.join(', ')}).`);
   const sh = v as Partial<Record<keyof ShapeSpec, unknown>>;
-  if (sh.type !== undefined && !SHAPE_TYPES.includes(sh.type as ShapeSpec['type'])) push('invalid_param', 'shape.type: rect (retângulo) ou ellipse (círculo/elipse).');
+  if (sh.type !== undefined && !SHAPE_TYPES.includes(sh.type as ShapeSpec['type'])) push('invalid_param', 'shape.type: rect (retângulo), ellipse (círculo/elipse) ou path (linha por points, ou desenho por d).');
+  validateLine(p, id, sh, push, cur);
   for (const k of ['width', 'height'] as const)
     if (sh[k] !== undefined && (!isNum(sh[k]) || (sh[k] as number) < 1 || (sh[k] as number) > SHAPE_SIZE_MAX)) push('out_of_range', `shape.${k} vai de 1 a ${SHAPE_SIZE_MAX} px.`);
   if (sh.radius !== undefined && (!isNum(sh.radius) || sh.radius < 0 || sh.radius > SHAPE_SIZE_MAX / 2)) push('out_of_range', 'shape.radius (cantos) vai de 0 a metade do menor lado.');
@@ -1315,6 +1386,39 @@ function validateShape(v: unknown, push: (code: OpError['code'], m: string) => v
   }
 }
 
+/** Linha por pontos, desenho do SVG, o pedaço do contorno que aparece, pontas, tracejado e ligação com camadas. */
+function validateLine(p: Project, id: string | undefined, sh: Partial<Record<keyof ShapeSpec, unknown>>, push: (code: OpError['code'], m: string) => void, cur?: ShapeSpec): void {
+  const pts = sh.points as unknown[];
+  if (sh.points !== undefined && (!Array.isArray(pts) || pts.length < 2 || pts.length > LINE_POINTS_MAX || !pts.every((q) => Array.isArray(q) && q.length === 2 && q.every((n) => isNum(n) && Math.abs(n) <= SHAPE_SIZE_MAX))))
+    push('invalid_param', `shape.points: de 2 a ${LINE_POINTS_MAX} pontos [x, y], em px a partir do meio da camada.`);
+  if (sh.d !== undefined && (!isStr(sh.d) || !flattenPath(sh.d, 1e9).length)) push('invalid_param', 'shape.d deve ser um traçado do SVG, o que vai no atributo d de um <path> (ex.: "M0 0 L100 0 L50 80 Z").');
+  if (sh.points !== undefined && sh.d !== undefined) push('invalid_param', 'shape: use points (linha) ou d (desenho do SVG), não os dois.');
+  const links = [sh.linkA, sh.linkB].some((l) => l !== undefined && l !== null);
+  const n = Array.isArray(pts) ? pts.length : sh.d !== undefined ? 0 : (cur?.points?.length ?? (links && cur?.type !== 'path' ? 2 : 0));
+  if (sh.type === 'path' && !n && sh.d === undefined && !cur?.d && !links) push('invalid_param', 'shape.type path precisa de points (linha) ou d (desenho do SVG).');
+  for (const [k, max] of [['from', 100], ['to', 100], ['dash', 2000], ['gap', 2000]] as const)
+    if (sh[k] !== undefined && (!isNum(sh[k]) || (sh[k] as number) < 0 || (sh[k] as number) > max)) push('out_of_range', `shape.${k} vai de 0 a ${max}${max === 100 ? ' (% do contorno)' : ' px'}.`);
+  if (sh.dashMove !== undefined && (!isNum(sh.dashMove) || Math.abs(sh.dashMove) > 5000)) push('out_of_range', 'shape.dashMove (o tracejado andando) vai de −5000 a 5000 px por segundo.');
+  if (sh.bend !== undefined && (!isNum(sh.bend) || Math.abs(sh.bend) > 200)) push('out_of_range', 'shape.bend (curva da linha) vai de −200 a 200 (% do tamanho dela).');
+  if (sh.bend && n !== 2) push('invalid_param', 'shape.bend vale na linha de 2 pontos; com mais pontos, use smooth: true.');
+  for (const k of ['smooth', 'evenodd'] as const) if (sh[k] !== undefined && typeof sh[k] !== 'boolean') push('invalid_param', `shape.${k} deve ser true ou false.`);
+  for (const k of ['tip', 'tail'] as const) if (sh[k] !== undefined && sh[k] !== null && !LINE_TIPS.includes(sh[k] as LineTip)) push('invalid_param', `shape.${k}: ${LINE_TIPS.join(', ')} ou null (sem ponta).`);
+  for (const k of ['linkA', 'linkB'] as const) {
+    const l = sh[k] as Record<string, unknown> | null | undefined;
+    if (l === undefined || l === null) continue;
+    if (!isObj(l) || !isStr(l.clipId)) {
+      push('invalid_param', `shape.${k} deve ser {clipId, side?} ou null (solta).`);
+      continue;
+    }
+    const to = findClip(p, l.clipId);
+    if (!to) push('target_not_found', `shape.${k}: a camada "${l.clipId}" não foi encontrada.`);
+    else if (!isLayer3DKind(to.kind)) push('invalid_param', `shape.${k}: a linha se prende em vídeo, título, imagem, forma ou grupo.`);
+    else if (to.id === id || isLinked(to)) push('invalid_param', `shape.${k}: uma linha não se prende nela mesma nem em outra linha presa.`);
+    if (l.side !== undefined && !LINK_SIDES.includes(l.side as LinkSide)) push('invalid_param', `shape.${k}.side: ${LINK_SIDES.join(', ')}.`);
+    if (n !== 2) push('invalid_param', `shape.${k} vale na linha de 2 pontos.`);
+  }
+}
+
 /** O quadriculado de uma forma nova ou mudada (null tira). `has`: a forma já tem um (a mudança pode vir sem tipo e cor). */
 function validatePattern(v: unknown, push: (code: OpError['code'], m: string) => void, has: boolean): void {
   if (v === undefined || v === null) return;
@@ -1338,9 +1442,10 @@ function validateBlend(kind: ClipKind, v: unknown, push: (code: OpError['code'],
 }
 
 /** Desfoque da camada e luz da cena. */
-function validateSoft(kind: ClipKind, ch: { blur?: unknown; sceneLight?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+function validateSoft(kind: ClipKind, ch: { blur?: unknown; sceneLight?: unknown; shadow?: unknown; repeat?: unknown; motionBlur?: unknown; level?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+  for (const e of extrasErrors(kind, ch)) push('invalid_param', e);
   if (ch.blur !== undefined && ch.blur !== null) {
-    if (!canHaveLayerBlur(kind)) push('invalid_param', 'blur (desfoque da camada) vale para título e imagem; na forma, use shape.blur.');
+    if (!canHaveLayerBlur(kind)) push('invalid_param', 'blur (desfoque da camada) vale para vídeo, título e imagem; na forma, use shape.blur.');
     else if (!isNum(ch.blur) || ch.blur < 0 || ch.blur > LAYER_BLUR_MAX) push('out_of_range', `blur (desfoque) vai de 0 a ${LAYER_BLUR_MAX} px.`);
   }
   if (ch.sceneLight !== undefined && ch.sceneLight !== null) {
@@ -1357,6 +1462,13 @@ function validateColorKey(kind: ClipKind, v: unknown, push: (code: OpError['code
   const { invert, ...rest } = v;
   if (invert !== undefined && invert !== null && typeof invert !== 'boolean') push('invalid_param', 'colorKey.invert deve ser true ou false.');
   for (const m of colorKeyErrors(rest, 'colorKey', hasKey)) push('invalid_param', m);
+}
+
+/** A cor da neblina: só na câmera (a força e o Z dela são propriedades: fog, fogFrom, fogTo). */
+function validateFogColor(kind: ClipKind, v: unknown, push: (code: OpError['code'], m: string) => void): void {
+  if (v === undefined || v === null) return;
+  if (kind !== 'camera') push('invalid_param', 'fogColor (cor da neblina) vale só para a câmera.');
+  else if (!isStr(v) || !/^#[0-9a-f]{6}$/i.test(v)) push('invalid_param', 'fogColor deve ser uma cor #rrggbb.');
 }
 
 /** Fundo (atrás do vídeo): só imagem e forma. */
@@ -1382,18 +1494,19 @@ function validateFxPick(slot: TextFxSlot, v: unknown, push: (code: OpError['code
   validateCurve(isStr(f.effect) ? f.effect : undefined, f as Record<string, unknown>, push, `textFx.${slot}.`);
 }
 
-/** As opções do Subir em curva (letterCurve): só nele, cada uma no limite dela. `effect` sem: a mudança mantém o efeito. */
+/** As opções dos efeitos com o tempo de cada letra à mostra (LETTER_TIMED): só neles, cada uma no limite dela. `effect` sem: a mudança mantém o efeito. */
 function validateCurve(effect: string | undefined, f: Record<string, unknown>, push: (code: OpError['code'], m: string) => void, prefix = ''): void {
   const used = CURVE_KEYS.filter((k) => f[k] !== undefined);
   if (!used.length) return;
-  if (effect !== undefined && effect !== 'letterCurve') return push('invalid_param', `${prefix}${used.join(', ')} vale(m) só no Subir em curva (letterCurve).`);
+  if (effect !== undefined && !LETTER_TIMED[effect as TextFxPick['effect']]) return push('invalid_param', `${prefix}${used.join(', ')} vale(m) só em ${Object.keys(LETTER_TIMED).join(', ')}.`);
   const px = (k: 'rise' | 'side', lo: number) => {
     const v = f[k];
     if (v !== undefined && (!isNum(v) || v < lo || v > CURVE.RISE_MAX)) push('out_of_range', `${prefix}${k} vai de ${lo} a ${CURVE.RISE_MAX} px.`);
   };
   px('rise', 0);
   px('side', -CURVE.RISE_MAX);
-  for (const k of ['overshoot', 'fade'] as const) if (f[k] !== undefined && typeof f[k] !== 'boolean') push('invalid_param', `${prefix}${k} deve ser true ou false.`);
+  if (f.by !== undefined && f.by !== 'letter' && f.by !== 'word') push('invalid_param', `${prefix}by: letter ou word.`);
+  for (const k of ['overshoot', 'fade', 'cut'] as const) if (f[k] !== undefined && typeof f[k] !== 'boolean') push('invalid_param', `${prefix}${k} deve ser true ou false.`);
   if (f.gap !== undefined && (!isNum(f.gap) || f.gap < 0 || f.gap > CURVE.GAP_MAX)) push('out_of_range', `${prefix}gap (segundos entre uma letra e a próxima) vai de 0 a ${CURVE.GAP_MAX}.`);
   if (f.each !== undefined && (!isNum(f.each) || f.each < CURVE.EACH_MIN || f.each > CURVE.EACH_MAX)) push('out_of_range', `${prefix}each (segundos de cada letra) vai de ${CURVE.EACH_MIN} a ${CURVE.EACH_MAX}.`);
   if (f.order !== undefined && !LETTER_ORDERS.includes(f.order as LetterOrder)) push('invalid_param', `${prefix}order: ${LETTER_ORDERS.join(', ')}.`);
@@ -1588,7 +1701,18 @@ function validate3dFields(
 }
 
 /** Valida uma operação contra o estado atual. Lista vazia = ok. */
+/** Nas propriedades de cor, o valor pode vir como "#rrggbb": aqui ele vira o número que os pontos de animação guardam. */
+function readColors(o: Op): Op {
+  if (!isObj(o) || !isStr((o as { prop?: unknown }).prop) || !isRgbProp((o as { prop: string }).prop)) return o;
+  const n = (v: unknown) => (typeof v === 'string' ? (colorToNum(v) ?? v) : v) as number;
+  if (o.op === 'setProperty') return { ...o, value: n(o.value) };
+  if (o.op === 'setKeyframe') return { ...o, v: n(o.v) };
+  if (o.op === 'setKeyframes' && Array.isArray(o.keys)) return { ...o, keys: o.keys.map((k) => (Array.isArray(k) ? [k[0], n(k[1])] : k) as [number, number]) };
+  return o;
+}
+
 export function validateOp(p: Project, o: Op, index = 0): OpError[] {
+  o = readColors(o);
   const e: OpError[] = [];
   const name = isObj(o) && isStr((o as { op?: unknown }).op) ? (o as { op: string }).op : '?';
   const push = (code: OpError['code'], message: string) => e.push(err(index, name, code, message));
@@ -1655,6 +1779,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateMask(c.kind, c.mask, push);
       validateMatte(p, { kind: c.kind, ...(isStr(c.id) ? { id: c.id } : {}) }, c.matte, push);
       validateBehind(c.kind, c.behind, push);
+      validateFogColor(c.kind, c.fogColor, push);
       validateBlend(c.kind, c.blend, push);
       validateSoft(c.kind, c, push);
       validateColorKey(c.kind, c.colorKey, push);
@@ -1682,7 +1807,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           if (!m) push('target_not_found', `Mídia "${String(c.mediaId)}" não existe.`);
           else if (!m.still) push('invalid_param', `A mídia "${m.id}" não é uma imagem (vídeo usa kind "video").`);
         } else if (c.mediaId !== undefined) push('invalid_param', `mediaId não vale para ${c.kind}.`);
-        if (c.kind === 'shape') validateShape(c.shape, push);
+        if (c.kind === 'shape') validateShape(p, isStr(c.id) ? c.id : undefined, c.shape, push);
       } else if (c.kind === 'video' || c.kind === 'audio') {
         if (c.text !== undefined || c.style !== undefined || c.preset !== undefined) push('invalid_param', 'text, style e preset não valem para vídeo nem áudio.');
         const m = p.media.find((x) => x.id === c.mediaId);
@@ -1729,13 +1854,14 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateMask(c.kind, ch.mask, push, (c as Layer3DClip).mask);
       validateMatte(p, c, ch.matte, push);
       validateBehind(c.kind, ch.behind, push);
+      validateFogColor(c.kind, ch.fogColor, push);
       validateBlend(c.kind, ch.blend, push);
       validateSoft(c.kind, ch, push);
       validateColorKey(c.kind, ch.colorKey, push, 'colorKey' in c && !!c.colorKey);
       validateTextFx(c.kind, ch.textFx, push, (c as { textFx?: TextFx }).textFx);
       if (ch.shape !== undefined) {
         if (c.kind !== 'shape') push('invalid_param', 'shape vale só para forma.');
-        else validateShape(ch.shape, push, c.shape);
+        else validateShape(p, c.id, ch.shape, push, c.shape);
       }
       if (ch.effect !== undefined) {
         if (c.kind !== 'effect') push('invalid_param', 'effect vale só para um efeito de vídeo.');
@@ -1988,10 +2114,13 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         } else if (o.op === 'setKeyframe' && o.pts !== undefined) push('invalid_param', 'pts só vale na forma da máscara por pontos (maskPath, mask2Path...).');
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && isSpaceProp(d.name) && c.kind !== 'camera' && !(c as Layer3DClip).threeD)
           push('invalid_param', `${d.label} só vale com o 3D da camada ligado: mande antes {"op":"updateClip","clipId":"${c.id}","set":{"threeD":true}}.`);
+        if ((o.op === 'setProperty' || o.op === 'setKeyframe') && d.look && !hasLook(c, d.name))
+          push('invalid_param', `${d.label} só vale com essa parte ligada: mande antes {"op":"updateClip","clipId":"${c.id}","set":${lookHint(d.name)}}.`);
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && !d.shape) {
           const val = o.op === 'setProperty' ? o.value : o.v;
           const field = o.op === 'setProperty' ? 'value' : 'v';
-          if (!isNum(val)) push('invalid_param', `${field} deve ser um número.`);
+          if (d.rgb && (!isNum(val) || val < d.min)) push('invalid_param', `${field} deve ser uma cor "#rrggbb".`);
+          else if (!isNum(val)) push('invalid_param', `${field} deve ser um número.`);
           else if (val < d.min - EPS || val > d.max + EPS) push('out_of_range', `${d.label} vai de ${d.min} a ${d.max}.`);
         }
         if (o.op === 'setProperty' && c.props[d.name]?.keyframes.length)
@@ -2029,6 +2158,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         if (c.kind === 'camera' && pr.needs !== 'camera')
           push('invalid_param', `A câmera aceita ${ANIMATION_PRESETS.filter((x) => x.needs === 'camera').map((x) => x.name).join(', ')}.`);
         if (pr.needs === 'camera' && c.kind !== 'camera') push('invalid_param', `${o.preset} é da câmera (crie uma com addClip kind "camera").`);
+        if (pr.needs === 'line' && !hasLook(c, 'drawTo')) push('invalid_param', `${o.preset} vale para uma linha ou forma com contorno: ponha antes com {"op":"updateClip","clipId":"${c.id}","set":${lookHint('drawTo')}}.`);
         if (pr.needs === 'mask' && !(isMaskKind(c.kind) && (c as Layer3DClip).mask))
           push('invalid_param', `${o.preset} é uma animação da máscara: ponha antes uma máscara ({"op":"setMask","clipId":"${c.id}","shape":"rect"}).`);
         if (pr.needs === '3d' && c.kind !== 'camera' && !(c as Layer3DClip).threeD)
@@ -2251,7 +2381,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     case 'setKeyframes': {
       const c = need(o.clipId);
       if (!c) break;
-      if (!Array.isArray(o.keys) || !o.keys.length || o.keys.length > KEYS_MAX || !o.keys.every((k) => Array.isArray(k) && k.length === 2 && k.every(isNum))) {
+      if (!Array.isArray(o.keys) || !o.keys.length || o.keys.length > KEYS_MAX || !o.keys.every((k) => Array.isArray(k) && k.length === 2 && isNum(k[0]) && (isNum(k[1]) || (isStr(o.prop) && isRgbProp(o.prop))))) {
         push('invalid_param', `keys: de 1 a ${KEYS_MAX} pontos [segundos desde o começo do clipe, valor].`);
         break;
       }
@@ -2449,8 +2579,20 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       break;
     }
     case 'setPaint':
+    case 'setErase':
       need(o.clipId);
       break;
+    case 'erase': {
+      if (!need(o.clipId)) break;
+      for (const k of ['at', 'to'] as const) if (o[k] !== undefined && !isNum(o[k])) push('invalid_param', `${k} deve ser um número (segundos da linha do tempo).`);
+      if (o.soft !== undefined && (!isNum(o.soft) || o.soft < 0 || o.soft > ERASE_SOFT_MAX)) push('out_of_range', `soft (a emenda macia, em milésimos da altura do vídeo) vai de 0 a ${ERASE_SOFT_MAX}.`);
+      if (o.area !== undefined && (!Array.isArray(o.area) || o.area.length < 2 || o.area.length > ERASE_POINTS_MAX || !o.area.every((q) => Array.isArray(q) && q.length === 2 && q.every(isNum)))) push('invalid_param', `area deve ser [[x, y], [x, y]] (2 cantos) ou o contorno com 3 a ${ERASE_POINTS_MAX} pontos, em px do projeto.`);
+      for (const k of ['off', 'remove'] as const) if (o[k] !== undefined && typeof o[k] !== 'boolean') push('invalid_param', `${k} deve ser true ou false.`);
+      if (e.length) break;
+      const plan = planErase(p, o, 'novo');
+      if ('error' in plan) push('invalid_param', plan.error);
+      break;
+    }
     case 'paintCutout': {
       if (!need(o.clipId)) break;
       for (const k of ['time', 'from', 'to'] as const) if (o[k] !== undefined && !(o[k] === null && k !== 'time') && !isNum(o[k])) push('invalid_param', `${k} deve ser um número (segundos da linha do tempo).`);
@@ -2522,6 +2664,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       const d = propDef(o.prop);
       if (!d || !d.kinds.includes(c.kind)) push('invalid_param', `Propriedade "${String(o.prop)}" não existe nesta camada.`);
       if (!isNum(o.by)) push('invalid_param', 'by deve ser um número.');
+      if (d?.rgb) push('invalid_param', 'offsetProperty não vale para cor.');
+      if (d?.look && !hasLook(c, d.name)) push('invalid_param', `${d.label}: ligue antes com {"op":"updateClip","clipId":"${c.id}","set":${lookHint(d.name)}}.`);
       break;
     }
     case 'glue3d': {
@@ -2693,6 +2837,17 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       break;
     }
+    case 'addPiece':
+      for (const e of pieceErrors(p, o as unknown as Record<string, unknown>)) push('invalid_param', e);
+      if (o.id !== undefined && (!isStr(o.id) || findClip(p, o.id))) push('invalid_param', `id "${String(o.id)}" já existe ou não vale.`);
+      break;
+    case 'arrange':
+      for (const e of arrangeErrors(p, o as unknown as Record<string, unknown>)) push('invalid_param', e);
+      break;
+    case 'click':
+      for (const e of clickErrors(p, o as unknown as Record<string, unknown>)) push('invalid_param', e);
+      if (o.id !== undefined && (!isStr(o.id) || findClip(p, o.id))) push('invalid_param', `id "${String(o.id)}" já existe ou não vale.`);
+      break;
     case 'addBackground': {
       const def = isStr(o.background) ? backgroundDef(o.background) : undefined;
       if (!def) {
@@ -3209,6 +3364,9 @@ export function expandOp(p: Project, o: Op): Op[] {
     const kind = findClip(p, o.clipId)!.kind;
     return [{ ...o, newId: newId(ID_PREFIX[kind]) }];
   }
+  // O visual da camada mora no próprio clipe: fixar o valor é mudar o campo de sempre.
+  if (o.op === 'setProperty' && propDef(o.prop)?.look)
+    return [{ op: 'updateClip', clipId: o.clipId, set: lookPatch(o.prop, isRgbProp(o.prop) ? numToColor(o.value) : o.value) as ClipChanges }];
   if (o.op === 'setKeyframe' && !o.keyframeId) {
     // Edita o ponto que já está nesse instante (do mesmo grupo, se o grupo foi informado).
     const c = findClip(p, o.clipId);
@@ -3264,6 +3422,9 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'addTemplate') return applyOps(p, templateOps(p, o)).applied;
   if (o.op === 'captionToTitles') return applyOps(p, captionTitleOps(p, findClip(p, o.clipId) as CaptionClip, o.by, o.id)).applied;
   if (o.op === 'addBackground') return applyOps(p, backgroundOps(p, o)).applied;
+  if (o.op === 'addPiece') return applyOps(p, pieceOps(p, o)).applied;
+  if (o.op === 'arrange') return applyOps(p, arrangeOps(p, o)).applied;
+  if (o.op === 'click') return applyOps(p, clickOps(p, o)).applied;
   if (o.op === 'addEffect') return applyOps(p, effectOps(p, o)).applied;
   if (o.op === 'addSoundEffect') return applyOps(p, soundEffectOps(p, o)).applied;
   if (o.op === 'cameraPass') return applyOps(p, cameraPassOps(p, o)).applied;
@@ -3286,6 +3447,11 @@ export function expandOp(p: Project, o: Op): Op[] {
     const plan = planPaint(p, o, newId('trc'));
     if ('error' in plan) throw new Error(plan.error);
     return [{ op: 'setPaint', clipId: o.clipId, strokes: plan.strokes.length ? plan.strokes : null }];
+  }
+  if (o.op === 'erase') {
+    const plan = planErase(p, o, newId('apg'));
+    if ('error' in plan) throw new Error(plan.error);
+    return [{ op: 'setErase', clipId: o.clipId, items: plan.items.length ? plan.items : null }];
   }
   if (o.op === 'group') return applyOps(p, groupOps(p, o)).applied;
   if (o.op === 'ungroup') return applyOps(p, ungroupOps(p, o.clipId)).applied;
@@ -3397,7 +3563,7 @@ export function expandOp(p: Project, o: Op): Op[] {
   const base = (prop: string) => {
     const ap = c.props[prop];
     const d = propDef(prop)!;
-    if (!ap) return d.default;
+    if (!ap) return (d.look ? lookNow(c, prop, c.start) : undefined) ?? d.default;
     const others = ap.keyframes.filter((k) => (kind === 'span' ? k.group === undefined : k.group !== group));
     const at = kind === 'in' ? end : start;
     return others.length ? evalProp({ value: ap.value, keyframes: others }, at, d.default) : ap.value;
@@ -3639,6 +3805,54 @@ export function expandOp(p: Project, o: Op): Op[] {
       kf('rotY', start, base('rotY') - 20, easeIn);
       kf('rotY', end, base('rotY') + 20, 'linear');
       break;
+    case 'pullOut':
+      kf('zoom', start, base('zoom') * 1.25, easeIn);
+      kf('zoom', end, base('zoom'), 'linear');
+      break;
+    case 'truckLeft':
+    case 'truckRight': {
+      const go = (o.preset === 'truckRight' ? 1 : -1) * W * 0.18;
+      kf('x', start, bx - go, easeIn);
+      kf('x', end, bx + go, 'linear');
+      break;
+    }
+    case 'craneUp':
+    case 'craneDown': {
+      // O giro da câmera é em volta do ponto para onde ela olha: ela sobe e continua olhando para ele.
+      const go = o.preset === 'craneUp' ? 16 : -16;
+      const rx = base('rotX');
+      kf('rotX', start, rx + go * 0.4, easeIn);
+      kf('rotX', end, rx - go, 'linear');
+      break;
+    }
+    case 'handheld':
+      // Três balanços de tempos diferentes: não parece repetir.
+      wave('x', bx, [W * 0.006, -W * 0.004, W * 0.003, -W * 0.007], 4.2, 'easeInOut');
+      wave('y', by, [-H * 0.003, H * 0.004, -H * 0.005, H * 0.002], 3.1, 'easeInOut');
+      wave('rotZ', base('rotZ'), [0.35, -0.25, 0.2, -0.4], 5.3, 'easeInOut');
+      break;
+    case 'vertigo': {
+      // A distância cai e a lente abre na mesma proporção em cada instante: o que está no meio não muda de tamanho.
+      const D = cameraDistance(W, H);
+      const bz = base('z');
+      const zoom = base('zoom');
+      const steps = 12;
+      for (let i = 0; i <= steps; i++) {
+        const u = ease(easeIn, i / steps);
+        const near = D * 0.45 * u;
+        kf('z', start + ((end - start) * i) / steps, bz - near, 'linear');
+        kf('zoom', start + ((end - start) * i) / steps, zoom * ((D + bz - near) / (D + bz || 1)), 'linear');
+      }
+      break;
+    }
+    case 'drawOn':
+      kf('drawTo', start, base('drawFrom'), easeIn);
+      kf('drawTo', end, base('drawTo'), 'linear');
+      break;
+    case 'drawOff':
+      kf('drawFrom', start, base('drawFrom'), easeOut);
+      kf('drawFrom', end, base('drawTo'), 'linear');
+      break;
   }
   if (o.ease !== undefined || o.curve) {
     // Cada propriedade gera pontos em ordem de tempo. A curva pertence aos trechos
@@ -3655,6 +3869,62 @@ export function expandOp(p: Project, o: Op): Op[] {
     }
   }
   return ops;
+}
+
+/**
+ * Completa em `next` o traçado que veio em `ch` (linha por pontos ou desenho do SVG): os pontos em volta do meio, a caixa
+ * do tamanho deles e a linha pintada. Devolve quanto o meio da camada anda para a linha ficar onde os pontos dizem.
+ */
+function lineSpec(next: Record<string, unknown>, ch: ShapeChanges, cur?: ShapeSpec): [number, number] {
+  const links = !!ch.linkA || !!ch.linkB;
+  if (ch.d !== undefined) {
+    for (const k of ['points', 'smooth', 'bend', 'linkA', 'linkB']) delete next[k];
+    next.type = 'path';
+    const [, , w, h] = polyBox(flattenPath(ch.d, 1e9));
+    const big = Math.max(w, h, 1e-6);
+    // Sem tamanho pedido: na proporção do desenho, com 400 px no lado maior.
+    if (ch.width === undefined && ch.height === undefined) (next.width = (w / big) * 400), (next.height = (h / big) * 400);
+    else if (ch.height === undefined) next.height = w > 0 ? (ch.width! * h) / w : ch.width;
+    else if (ch.width === undefined) next.width = h > 0 ? (ch.height * w) / h : ch.height;
+    return [0, 0];
+  }
+  const isNew = (ch.points !== undefined || links) && !cur?.points;
+  if (isNew) {
+    delete next.d;
+    next.type = 'path';
+    next.points ??= [[-200, 0], [200, 0]];
+    // Uma linha é só o traço, na cor da forma, a não ser que peçam outra coisa.
+    if (ch.hollow === undefined) next.hollow = true;
+    if (!next.stroke) next.stroke = next.color ?? DEFAULT_SHAPE.color;
+    next.strokeWidth ??= 8;
+  }
+  if (next.type !== 'path' || !next.points || (!isNew && ch.points === undefined && ch.smooth === undefined && ch.bend === undefined)) return [0, 0];
+  const pts = ch.points ?? (cur?.points ? pointsNow(cur) : (next.points as [number, number][]));
+  const box = centerPoints(pts, next.smooth === true, pts.length === 2 ? ((next.bend as number | undefined) ?? 0) : 0);
+  next.points = box.points;
+  next.width = ch.width ?? box.width;
+  next.height = ch.height ?? box.height;
+  return [box.x, box.y];
+}
+
+/** O visual da camada para no valor `v` (o do último ponto de animação tirado). */
+function settleLook(p: Project, c: Clip, prop: string, v: number): void {
+  delete c.props[prop];
+  applyPrimitive(p, { op: 'updateClip', clipId: c.id, set: lookPatch(prop, isRgbProp(prop) ? numToColor(v) : v) as ClipChanges });
+}
+
+/** Anda com a camada (px no espaço dela, antes do giro e do tamanho), com os keyframes de posição juntos. */
+function moveOwn(c: Clip, dx: number, dy: number): void {
+  const k = evalClipProp(c, 'scale', c.start);
+  const a = (evalClipProp(c, 'rotZ', c.start) * Math.PI) / 180;
+  for (const [name, by] of [
+    ['x', (dx * Math.cos(a) - dy * Math.sin(a)) * k],
+    ['y', (dx * Math.sin(a) + dy * Math.cos(a)) * k],
+  ] as const) {
+    const ap = (c.props[name] ??= { value: 0, keyframes: [] });
+    ap.value = Math.round((ap.value + by) * 100) / 100;
+    for (const f of ap.keyframes) f.v = Math.round((f.v + by) * 100) / 100;
+  }
 }
 
 /** Os campos da tela Motion 3D de updateClip (3D, seguir, volume e forma). */
@@ -3682,7 +3952,13 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
     const next: Record<string, unknown> = { ...c.shape, ...s.shape };
     if (s.shape.pattern !== undefined) next.pattern = s.shape.pattern === null ? undefined : { ...(c.shape.pattern ?? {}), ...s.shape.pattern };
     if (s.shape.lights !== undefined) next.lights = s.shape.lights === null ? undefined : { ...(c.shape.lights ?? { speed: 1 }), ...s.shape.lights };
+    const [mx, my] = lineSpec(next, s.shape, c.shape);
     c.shape = roundShape(normalizeShape(next));
+    if (mx || my) moveOwn(c, mx, my);
+  }
+  if (s.fogColor !== undefined && c.kind === 'camera') {
+    if (s.fogColor) c.fogColor = s.fogColor;
+    else delete c.fogColor;
   }
   if (s.behind !== undefined && (c.kind === 'image' || c.kind === 'shape')) {
     if (s.behind) c.behind = true;
@@ -3714,6 +3990,7 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
     if (light) l.sceneLight = light;
     else delete l.sceneLight;
   }
+  changeExtras(c as Layer3DClip, s);
   if (s.mask !== undefined && isMaskKind(c.kind)) {
     const l = c as Layer3DClip;
     const merged = s.mask === null ? null : normalizeMask({ ...(l.mask ?? { shape: 'rect' }), ...s.mask });
@@ -3750,7 +4027,11 @@ function withStyle(base: TextStyle, patch: Partial<TextStyle> | undefined): Text
 const roundSolid = (v: Solid3D): Solid3D => ({ depth: Math.round(v.depth * 10) / 10, bevel: Math.round(v.bevel * 10) / 10, material: v.material, ...(v.side ? { side: v.side } : {}), ...(v.sideBack ? { sideBack: v.sideBack } : {}), ...(v.drawn ? { drawn: true } : {}) });
 /** Os tipos de clipe que ganham volume 3D. */
 const isSolidKind = (k: ClipKind) => k === 'title' || k === 'shape' || k === 'image';
-const roundShape = (v: ShapeSpec): ShapeSpec => ({ ...v, width: Math.round(v.width), height: Math.round(v.height), radius: Math.round(v.radius), color: v.color.trim() });
+const roundShape = (v: ShapeSpec): ShapeSpec => {
+  // O traçado guarda a medida certa: arredondada, a ponta da linha sairia do lugar.
+  const size = (n: number) => (v.type === 'path' ? Math.round(n * 100) / 100 : Math.round(n));
+  return { ...v, width: size(v.width), height: size(v.height), radius: Math.round(v.radius), color: v.color.trim() };
+};
 
 /** Duração padrão de uma camada nova sem duração: imagem e forma 5 s; câmera até o fim do projeto (pelo menos 5 s). */
 function defaultLayerDuration(p: Project, kind: ClipKind, start: number): number {
@@ -3783,6 +4064,7 @@ function applyPrimitive(p: Project, o: Op): void {
         ...(s.blend && s.blend !== 'normal' && isLayer3DKind(s.kind) ? { blend: s.blend } : {}),
         ...(canHaveLayerBlur(s.kind) && normalizeLayerBlur(s.blur) ? { blur: normalizeLayerBlur(s.blur) } : {}),
         ...(s.sceneLight && canHaveSceneLight(s.kind) ? { sceneLight: normalizeSceneLight(s.sceneLight)! } : {}),
+        ...readExtras(s.kind, s),
         ...(s.colorKey && canHaveColorKey(s.kind) && normalizeClipColorKey(s.colorKey) ? { colorKey: normalizeClipColorKey(s.colorKey)! } : {}),
       };
       const dur = () => round(s.duration ?? defaultLayerDuration(p, s.kind, base.start));
@@ -3802,17 +4084,20 @@ function applyPrimitive(p: Project, o: Op): void {
           ...(s.behind ? { behind: true } : {}),
         } satisfies ImageClip;
       } else if (s.kind === 'shape') {
+        const look: Record<string, unknown> = { ...DEFAULT_SHAPE, ...(s.shape ?? {}) };
+        const [mx, my] = s.shape ? lineSpec(look, s.shape as ShapeChanges) : [0, 0];
         clip = {
           ...base,
           kind: 'shape',
           name: s.name ?? '',
           duration: dur(),
-          shape: roundShape(normalizeShape({ ...DEFAULT_SHAPE, ...(s.shape ?? {}) })),
+          shape: roundShape(normalizeShape(look)),
           ...(s.group ? { group: { x: s.group.x, y: s.group.y } } : {}),
           ...l3d,
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
           ...(s.behind ? { behind: true } : {}),
         } satisfies ShapeClip;
+        if (mx || my) moveOwn(clip, mx, my);
       } else if (s.kind === 'effect') {
         const preset = s.effect!.preset!;
         const shine = nextShine(undefined, preset, s.effect?.shine as Record<string, unknown> | undefined);
@@ -3822,7 +4107,7 @@ function applyPrimitive(p: Project, o: Op): void {
         clip = { ...base, kind: 'sfx', name: s.name ?? soundFxName(fx.preset), duration: dur(), soundFx: fx } satisfies SfxClip;
       } else if (s.kind === 'camera') {
         const n = p.clips.filter((c) => c.kind === 'camera').length + 1;
-        clip = { ...base, kind: 'camera', name: s.name ?? `Câmera ${n}`, duration: dur(), ...(s.parentId ? { parentId: s.parentId } : {}) } satisfies CameraClip;
+        clip = { ...base, kind: 'camera', name: s.name ?? `Câmera ${n}`, duration: dur(), ...(s.parentId ? { parentId: s.parentId } : {}), ...(s.fogColor ? { fogColor: s.fogColor } : {}) } satisfies CameraClip;
       } else if (s.kind === 'video' || s.kind === 'audio') {
         const m = p.media.find((x) => x.id === s.mediaId)!;
         const inn = round(s.in ?? 0);
@@ -3892,8 +4177,11 @@ function applyPrimitive(p: Project, o: Op): void {
       const fits = isFrozen(c) ? c.duration : Math.max(MIN_DURATION, Math.floor(((m.duration - inn) / speedOf(c)) * 1000) / 1000);
       c.in = inn;
       if (fits < c.duration) applyPrimitive(p, { op: 'updateClip', clipId: c.id, set: { duration: fits } });
-      // Os traços do pincel do recorte eram da imagem antiga.
-      if (c.kind === 'video') delete c.cutoutPaint;
+      // Os traços do pincel do recorte e o que foi apagado eram da imagem antiga.
+      if (c.kind === 'video') {
+        delete c.cutoutPaint;
+        delete c.erase;
+      }
       return;
     }
     case 'updateClip': {
@@ -4221,7 +4509,7 @@ function applyPrimitive(p: Project, o: Op): void {
     }
     case 'setKeyframe': {
       const c = findClip(p, o.clipId)!;
-      const ap = (c.props[o.prop] ??= { value: propDef(o.prop)!.default, keyframes: [] });
+      const ap = (c.props[o.prop] ??= { value: (propDef(o.prop)!.look ? lookNow(c, o.prop, c.start) : undefined) ?? propDef(o.prop)!.default, keyframes: [] });
       const existing = ap.keyframes.find((k) => k.id === o.keyframeId);
       // A forma da máscara por pontos: o ponto guarda os pontos (os mandados, ou a forma de agora num ponto novo).
       const shape = isShapeProp(o.prop);
@@ -4266,7 +4554,10 @@ function applyPrimitive(p: Project, o: Op): void {
       if (ap.keyframes.length === 0 && removed?.pts) settleShape(findClip(p, o.clipId)!, o.prop, removed.pts);
       // Ponto feito à mão: o valor que ele tinha passa a ser o valor fixo. Pontos
       // de animação pronta (com grupo) não mexem no valor de repouso.
-      else if (ap.keyframes.length === 0 && removed && !removed.group) ap.value = removed.v;
+      else if (ap.keyframes.length === 0 && removed && !removed.group) {
+        ap.value = removed.v;
+        if (propDef(o.prop)?.look) settleLook(p, findClip(p, o.clipId)!, o.prop, removed.v);
+      }
       return;
     }
     case 'clearKeyframes': {
@@ -4278,6 +4569,8 @@ function applyPrimitive(p: Project, o: Op): void {
         ap.keyframes = sortedKeyframes(ap.keyframes.filter((k) => (o.group ? k.group !== o.group : false)));
         // A forma sem pontos de animação fica parada na forma do primeiro.
         if (!ap.keyframes.length && first?.pts) settleShape(c, name, first.pts);
+        // O visual sem animação volta ao valor parado, que mora no clipe.
+        if (!ap.keyframes.length && propDef(name)?.look) delete c.props[name];
       }
       return;
     }
@@ -4425,7 +4718,15 @@ function applyPrimitive(p: Project, o: Op): void {
       else delete c.cutoutPaint;
       return;
     }
+    case 'setErase': {
+      const c = findClip(p, o.clipId) as VideoClip;
+      const items = normalizeErase(o.items);
+      if (items) c.erase = items;
+      else delete c.erase;
+      return;
+    }
     case 'paintCutout':
+    case 'erase':
     case 'pin':
     case 'group':
     case 'ungroup':
@@ -4510,8 +4811,9 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
   const p: Project = structuredClone(project);
   const applied: Op[] = [];
   const errors: OpError[] = [];
-  ops.forEach((o, i) => {
+  ops.forEach((raw, i) => {
     if (errors.length) return;
+    const o = readColors(raw);
     const v = validateOp(p, o, i);
     if (v.length) {
       errors.push(...v);
@@ -4574,6 +4876,8 @@ export function touchedClipIds(ops: Op[]): string[] {
     if (o.op === 'addEffect' && isStr(o.id)) ids.add(o.id);
     if (o.op === 'addSoundEffect' && isStr(o.id)) ids.add(o.id);
     if (o.op === 'cameraPass' && isStr(o.id)) ids.add(o.id);
+    if (o.op === 'arrange' && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
+    if ((o.op === 'addPiece' || o.op === 'click') && isStr(o.id)) ids.add(o.id);
     if (o.op === 'addShine' && isStr(o.id) && o.clipId === undefined) ids.add(o.id);
   }
   return [...ids];
@@ -4605,6 +4909,10 @@ export function describeOp(o: Op): string {
       if (o.set.blend !== undefined && Object.keys(o.set).length === 1) return `Mistura: ${BLEND_MODES.find((b) => b.id === (o.set.blend ?? 'normal'))?.label ?? 'Normal'}`;
       if (o.set.sceneLight !== undefined && Object.keys(o.set).length === 1) return o.set.sceneLight === null ? 'Tirar a luz da cena' : 'Luz da cena';
       if (o.set.blur !== undefined && Object.keys(o.set).length === 1) return o.set.blur ? 'Desfoque' : 'Tirar o desfoque';
+      if (o.set.shadow !== undefined && Object.keys(o.set).length === 1) return o.set.shadow === null ? 'Tirar a sombra' : 'Sombra';
+      if (o.set.repeat !== undefined && Object.keys(o.set).length === 1) return o.set.repeat === null ? 'Tirar as cópias' : 'Repetir a camada';
+      if (o.set.level !== undefined && Object.keys(o.set).length === 1) return o.set.level ? 'Trazer para a frente' : 'Voltar para a ordem da faixa';
+      if (o.set.motionBlur !== undefined && Object.keys(o.set).length === 1) return o.set.motionBlur ? 'Desfoque de movimento' : 'Tirar o desfoque de movimento';
       if (o.set.behind !== undefined && Object.keys(o.set).length === 1) return o.set.behind ? 'Mandar para trás do vídeo' : 'Trazer para a frente do vídeo';
       if (o.set.shape !== undefined) return 'Editar forma';
       if (o.set.effect !== undefined) return o.set.effect.preset ? `Trocar efeito: ${effectName(o.set.effect.preset)}` : o.set.effect.camera !== undefined ? 'Letreiros da câmera' : 'Editar efeito';
@@ -4660,6 +4968,10 @@ export function describeOp(o: Op): string {
       return o.remove ? 'Tirar traço do recorte' : o.id && !o.points ? 'Ajuste do traço do recorte' : o.mode === 'back' ? 'Pincel do recorte: é fundo' : 'Pincel do recorte: é pessoa';
     case 'setPaint':
       return 'Pincel do recorte';
+    case 'erase':
+      return o.remove ? 'Voltar o que foi apagado' : o.id && !o.area ? 'Ajuste do que foi apagado' : 'Apagar do vídeo';
+    case 'setErase':
+      return 'Apagar do vídeo';
     case 'pin':
       return o.remove ? (o.keyframes ? 'Prender no vídeo: virar keyframes' : 'Soltar do vídeo') : o.fix ? 'Corrigir o lugar no vídeo' : 'Prender no vídeo';
     case 'setPin':
@@ -4732,6 +5044,12 @@ export function describeOp(o: Op): string {
       return o.by === 'whole' ? 'Legenda em título' : 'Legenda em títulos (por palavra)';
     case 'addBackground':
       return `Fundo: ${backgroundDef(o.background)?.label ?? o.background}`;
+    case 'addPiece':
+      return pieceDef(o.piece)?.label ?? 'Forma pronta';
+    case 'arrange':
+      return o.align ? 'Alinhar camadas' : o.distribute ? 'Distribuir camadas' : o.stagger !== undefined ? 'Uma depois da outra' : 'Acabar juntas';
+    case 'click':
+      return 'Clique';
     case 'addEffect':
       return effectName(o.effect);
     case 'addSoundEffect':

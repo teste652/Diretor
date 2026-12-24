@@ -8,6 +8,8 @@ import { compactItems, cutRanges, removeOps, savedSeconds, zigzagPlan } from '..
 import { findClip } from '../core/model';
 import { followCandidates } from '../core/tracking';
 import { playback } from './store';
+import { erases } from './erases';
+import { areaOnScreen } from '../core/glue';
 import { type SolveJob, solvedSpan, solving } from './solving';
 import { type TrackJob, coveredRange, tracking } from './tracking';
 import { colorKeyInput, referenceVideoInput, renderDraftInput, reviewEditInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
@@ -49,6 +51,7 @@ const LABEL: Record<string, string> = {
   export_video: 'pôs um vídeo na fila de exportação',
   export_status: 'conferiu a fila de exportação',
   find_breaths: 'analisou o áudio',
+  find_flashes: 'procurou riscos que piscam no vídeo',
   track_object: 'rastreou um objeto do vídeo',
   track_scene3d: 'achou o 3D de um objeto do vídeo',
   track_point: 'seguiu um ponto do vídeo',
@@ -218,6 +221,30 @@ async function loadCornersForChat(params: Record<string, unknown>): Promise<unkn
 }
 
 /** Respirações e pausas do projeto gravado, para o Claude propor os cortes (removeRanges). */
+/** Riscos que piscam para o Claude: a busca e as operações erase prontas (nada é apagado sem o propose_edit). */
+async function findFlashesForChat(params: Record<string, unknown>): Promise<unknown> {
+  const p = session.project;
+  const c = p.clips.find((x) => x.id === params.clipId);
+  if (c?.kind !== 'video') return { error: 'target_not_found', message: 'Mande clipId de um clipe de vídeo.' };
+  const r = await Promise.race([erases.findFlashes(p, c), new Promise<'wait'>((done) => setTimeout(() => done('wait'), 40_000))]);
+  if (r === 'wait') return { state: 'pending', retryAfterSeconds: 15, message: 'Ainda procurando; chame de novo em alguns segundos.' };
+  if (!r) return { state: 'cancelled' };
+  if ('error' in r) return { state: 'error', message: r.error };
+  const r1 = (n: number) => Math.round(n * 10) / 10;
+  const ops = r.flatMap((e) => {
+    const at = Math.max(c.start, toTimeline(c, e.from));
+    const area = areaOnScreen(p, c, e.area, at)?.map((q) => q.map(r1));
+    return area ? [{ op: 'erase', clipId: c.id, at: Math.round(at * 1e5) / 1e5, to: Math.round(Math.min(c.start + c.duration, toTimeline(c, e.to)) * 1e5) / 1e5, area }] : [];
+  });
+  return {
+    state: 'done',
+    revision: p.revision,
+    found: ops.length,
+    ops,
+    hint: ops.length ? 'Confira com preview_visual_edit se cada um é mesmo um defeito e proponha estas operações como estão.' : 'Nenhum risco que atravessa a imagem por poucos quadros (ou todos já estão apagados). Uma mancha ou um pedaço menor: marque a área com {"op":"erase"}.',
+  };
+}
+
 async function findBreathsForChat(params: Record<string, unknown>): Promise<unknown> {
   const p = session.project;
   // Vídeo longo na primeira vez: a análise continua em segundo plano e o Claude pergunta de novo.
@@ -792,6 +819,7 @@ export function connectBridge(): () => void {
       else if (method === 'export_video') result = await exportFromChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null);
       else if (method === 'export_status') result = exportStatusForChat();
       else if (method === 'find_breaths') result = await findBreathsForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'find_flashes') result = await findFlashesForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'search_photos') result = await searchPhotosForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'inspect_stock_photos') result = await inspectStockPhotosForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'inspect_image_media') result = await inspectImageForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);

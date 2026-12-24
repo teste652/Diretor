@@ -24,8 +24,8 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 
 /** Título, imagem e forma: as camadas que pegam a luz da cena. */
 export const canHaveSceneLight = (kind: string): boolean => kind === 'title' || kind === 'image' || kind === 'shape';
-/** Título e imagem: o Desfoque da camada (a forma já tem o dela, shape.blur). */
-export const canHaveLayerBlur = (kind: string): boolean => kind === 'title' || kind === 'image';
+/** Vídeo, título e imagem: o Desfoque da camada (a forma já tem o dela, shape.blur). */
+export const canHaveLayerBlur = (kind: string): boolean => kind === 'video' || kind === 'title' || kind === 'image';
 
 /** Os números que faltam vêm de `base` (os de agora) ou do padrão, dentro dos limites. null: não é uma luz. */
 export function normalizeSceneLight(raw: unknown, base: SceneLight = DEFAULT_SCENE_LIGHT): SceneLight | null {

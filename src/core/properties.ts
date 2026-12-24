@@ -20,7 +20,7 @@ export interface PropDef {
    * número do contador na seção Contador e o "Ver através" na seção Atrás da pessoa (não na lista de Animação da tela
    * Editar).
    */
-  group?: 'color' | '3d' | 'mask' | 'counter' | 'matte';
+  group?: 'color' | '3d' | 'mask' | 'counter' | 'matte' | 'look';
   /** Guardada só quando muda (sem ela, vale o padrão): o clipe não carrega dezenas de zeros. */
   sparse?: boolean;
   /**
@@ -33,6 +33,40 @@ export interface PropDef {
    * número. Os painéis de números (valor, gráfico da curva) não valem para ela.
    */
   shape?: boolean;
+  /**
+   * Do visual da camada (largura, cor, contorno, sombra...): onde fica o valor parado dentro do clipe. Ele continua lá;
+   * a propriedade só existe quando tem pontos de animação, e aí vale no lugar dele (src/core/look.ts).
+   */
+  look?: readonly string[];
+  /** O valor é uma cor (COLOR_BASE + 0xRRGGBB): entre dois pontos, as cores se misturam. */
+  rgb?: boolean;
+}
+
+/**
+ * Uma cor num ponto de animação é um número: esta base mais 0xRRGGBB. Nenhuma outra propriedade chega perto dela, então
+ * a conta entre dois pontos sabe, só pelo número, que tem de misturar canal por canal.
+ */
+export const COLOR_BASE = 2 ** 40;
+const HEX_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+/** "#rrggbb" (ou #rgb) no número de um ponto de animação. null: não é uma cor assim. */
+export function colorToNum(hex: unknown): number | null {
+  if (typeof hex !== 'string' || !HEX_RE.test(hex.trim())) return null;
+  const h = hex.trim().slice(1);
+  return COLOR_BASE + parseInt(h.length === 3 ? [...h].map((x) => x + x).join('') : h.slice(0, 6), 16);
+}
+export const numToColor = (v: number): string => `#${(Math.min(0xffffff, Math.max(0, Math.round(v - COLOR_BASE))) >>> 0).toString(16).padStart(6, '0')}`;
+export const isColorNum = (v: number): boolean => v >= COLOR_BASE;
+export const isRgbProp = (name: string): boolean => !!propDef(name)?.rgb;
+
+function mixColor(a: number, b: number, k: number): number {
+  const [x, y] = [a - COLOR_BASE, b - COLOR_BASE];
+  let out = 0;
+  for (const s of [16, 8, 0]) {
+    const [p, q] = [(x >> s) & 255, (y >> s) & 255];
+    out |= Math.min(255, Math.max(0, Math.round(p + (q - p) * k))) << s;
+  }
+  return COLOR_BASE + out;
 }
 
 /** A propriedade só é guardada no clipe desse tipo quando muda. */
@@ -86,6 +120,25 @@ const mask = (name: string, label: string, extra: Partial<PropDef> = {}): PropDe
   sparse: true,
   ...extra,
 });
+
+/** Do visual da camada: o valor parado mora no clipe (`path`), e a propriedade só guarda a animação dele. */
+const look = (name: string, label: string, kinds: ClipKind[], path: string, extra: Partial<PropDef> = {}): PropDef => ({
+  name,
+  label,
+  unit: 'px',
+  min: 0,
+  max: 400,
+  default: 0,
+  step: 1,
+  kinds,
+  group: 'look',
+  sparse: true,
+  look: path.split('.'),
+  ...extra,
+});
+const lookColor = (name: string, label: string, kinds: ClipKind[], path: string): PropDef =>
+  look(name, label, kinds, path, { unit: '', min: COLOR_BASE, max: COLOR_BASE + 0xffffff, default: COLOR_BASE, rgb: true });
+const LAYERS: ClipKind[] = ['video', 'title', 'image', 'shape'];
 
 /** Os números de uma máscara (`index` 0 = a 1ª: maskX...; 1 = a 2ª: mask2X...). */
 function maskSeries(index: number): PropDef[] {
@@ -214,6 +267,13 @@ export const PROPS: PropDef[] = [
   space('arc', 'Arco', { unit: 'px', min: -2000, max: 2000, kinds: ['title'] }),
   // Zoom da lente da câmera: 100 = normal, 200 = duas vezes mais perto (sem andar com a câmera).
   space('zoom', 'Zoom', { unit: '%', min: 10, max: 1000, default: 100, kinds: ['camera'] }),
+  // A lente da câmera (src/core/lens.ts): o Z que fica nítido, quanto o resto desfoca, e a neblina.
+  space('focus', 'Foco (Z)', { unit: 'px', min: -20000, max: 20000, kinds: ['camera'] }),
+  space('focusBlur', 'Desfoque fora do foco', { unit: '%', min: 0, max: 300, kinds: ['camera'] }),
+  space('fog', 'Neblina', { unit: '%', min: 0, max: 100, kinds: ['camera'] }),
+  space('fogFrom', 'Neblina começa (Z)', { unit: 'px', min: -20000, max: 20000, kinds: ['camera'] }),
+  space('fogTo', 'Neblina cheia (Z)', { unit: 'px', min: -20000, max: 20000, default: -3000, kinds: ['camera'] }),
+  lookColor('fogColor', 'Cor da neblina', ['camera'], 'fogColor'),
   // Máscara: centro (a partir do meio da camada) e tamanho em % da camada; cantos em % do lado menor (50 = pílula);
   // borda suave em px da camada.
   // A 1ª máscara usa maskX...; da 2ª em diante, mask2X, mask3X... (até MAX_MASKS, em src/core/mask.ts).
@@ -236,6 +296,29 @@ export const PROPS: PropDef[] = [
   { name: 'personEdgeRight', label: 'Lado direito', unit: 'px', min: -120, max: 120, default: 0, step: 0.25, kinds: ['video', 'image'], group: 'mask', sparse: true },
   // Contador (título com `counter`): o número que entra no lugar do # do texto.
   { name: 'count', label: 'Número', unit: '', min: -1e9, max: 1e9, default: 0, step: 1, kinds: ['title'], group: 'counter', sparse: true },
+  // O visual da camada, com o valor parado no próprio clipe (src/core/look.ts).
+  look('shapeWidth', 'Largura', ['shape'], 'shape.width', { min: 1, max: 8000 }),
+  look('shapeHeight', 'Altura', ['shape'], 'shape.height', { min: 1, max: 8000 }),
+  look('shapeRadius', 'Cantos', ['shape'], 'shape.radius', { max: 4000 }),
+  look('shapeStroke', 'Espessura do contorno', ['shape'], 'shape.strokeWidth', { max: 200, step: 0.5 }),
+  look('shapeBlur', 'Desfoque da forma', ['shape'], 'shape.blur', { step: 0.5 }),
+  look('shapeAngle', 'Direção do degradê', ['shape'], 'shape.angle', { unit: '°', min: -360, max: 360 }),
+  look('drawFrom', 'Desenhar de', ['shape'], 'shape.from', { unit: '%', max: 100, step: 0.5 }),
+  look('drawTo', 'Desenhar até', ['shape'], 'shape.to', { unit: '%', max: 100, default: 100, step: 0.5 }),
+  lookColor('shapeColor', 'Cor', ['shape'], 'shape.color'),
+  lookColor('shapeColor2', '2ª cor', ['shape'], 'shape.color2'),
+  lookColor('strokeColor', 'Cor do contorno', ['shape'], 'shape.stroke'),
+  look('letterSpacing', 'Espaço entre letras', ['title'], 'style.letterSpacing', { min: -50, max: 200, step: 0.5 }),
+  lookColor('textColor', 'Cor do texto', ['title'], 'style.color'),
+  look('textStroke', 'Contorno do texto', ['title'], 'style.strokeWidth', { max: 40, step: 0.5 }),
+  look('neonPower', 'Força do neon', ['title'], 'style.neon.power', { unit: '%', max: 200, default: 100 }),
+  look('neonSize', 'Alcance do neon', ['title'], 'style.neon.size', { unit: '%', min: 25, max: 300, default: 100 }),
+  look('layerBlur', 'Desfoque', ['video', 'title', 'image'], 'blur', { max: 100, step: 0.1 }),
+  look('shadowX', 'Sombra para o lado', LAYERS, 'shadow.x', { min: -500, max: 500 }),
+  look('shadowY', 'Sombra para baixo', LAYERS, 'shadow.y', { min: -500, max: 500 }),
+  look('shadowBlur', 'Maciez da sombra', LAYERS, 'shadow.blur', { max: 300 }),
+  look('shadowPower', 'Força da sombra', LAYERS, 'shadow.power', { unit: '%', max: 100, default: 100 }),
+  lookColor('shadowColor', 'Cor da sombra', LAYERS, 'shadow.color'),
   // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).
   { name: 'volume', label: 'Volume', unit: 'dB', min: -60, max: 12, default: 0, step: 0.1, kinds: ['video', 'audio'] },
   // Força do efeito de vídeo (VHS, filme...): 0 = sem efeito, 100 = como no modelo.
@@ -254,8 +337,9 @@ export const PROPS: PropDef[] = [
   ...wheel('Highs', 'Roda Luzes'),
 ];
 
+const BY_NAME = new Map(PROPS.map((d) => [d.name, d]));
 export function propDef(name: string): PropDef | undefined {
-  return PROPS.find((p) => p.name === name);
+  return BY_NAME.get(name);
 }
 
 export function propsForKind(kind: ClipKind): PropDef[] {
@@ -282,7 +366,7 @@ export function flatTurn(clip: Clip, timelineT: number): number {
 }
 
 /** Propriedades do espaço 3D (tela Motion 3D). */
-export const SPACE_PROPS = ['z', 'rotX', 'rotY', 'rotZ', 'arc', 'zoom'];
+export const SPACE_PROPS = ['z', 'rotX', 'rotY', 'rotZ', 'arc', 'zoom', 'focus', 'focusBlur', 'fog', 'fogFrom', 'fogTo'];
 export const isSpaceProp = (name: string): boolean => propDef(name)?.group === '3d';
 
 export function defaultProps(kind: ClipKind): Record<string, AnimProp> {
@@ -499,6 +583,7 @@ export function evalProp(p: AnimProp | undefined, t: number, fallback: number): 
   const b = s[j + 1];
   const span = b.t - a.t;
   const u = span <= 0 ? 1 : (t - a.t) / span;
+  if (a.v >= COLOR_BASE && b.v >= COLOR_BASE) return mixColor(a.v, b.v, ease(a.ease, u, a.curve));
   return a.v + (b.v - a.v) * ease(a.ease, u, a.curve);
 }
 
