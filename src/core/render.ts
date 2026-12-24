@@ -105,6 +105,11 @@ export interface RenderOptions {
   /** false: sem o Rastro ao andar (exportação de rascunho): cada camada é desenhada uma vez só. */
   trail?: boolean;
   /**
+   * Chamado depois de cada coisa desenhada no quadro, com o tipo dela e quantos desenhos de camada foram (o rastro
+   * repete). A exportação usa em alguns quadros de amostra para o registro dizer o que pesa (ver exportProbe.ts).
+   */
+  probe?: (kind: string, draws?: number) => void;
+  /**
    * Efeito de vídeo (src/core/effects.ts): recebe o quadro do efeito e o canvas já com tudo o que fica embaixo dele;
    * o quadro do projeto está em (`x`, `y`) com `width`×`height` pixels do canvas. Devolve a imagem com o efeito nesse
    * tamanho. Sem o gancho, ou se ele devolver null, a imagem fica como está (os letreiros da câmera entram igual).
@@ -1666,6 +1671,7 @@ function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts
   } else if (img && soft) drawApart(ctx, p, clips[0], t, k, blendOp(clips[0]) ?? 'source-over', null, (lc) => lc.drawImage(img, 0, 0, W, H));
   else if (img) ctx.drawImage(img, 0, 0, W, H);
   else for (const c of flatWithout3D(clips, opts)) drawFlat(ctx, p, c, t, opts, k);
+  opts.probe?.(shots ? 'cena 3D com rastro' : soft ? 'cena 3D à parte' : 'cena 3D', clips.length * (shots?.length ?? 1));
 }
 
 /**
@@ -2102,6 +2108,7 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
   ctx.fillRect(0, 0, W, H);
   // Um lado de transição no 3D: a cena só com ele (o vídeo continua onde a câmera o vê durante a troca).
   const side = (lc: Ctx2D, c: VideoClip) => (is3D(c) ? drawScene(lc, p, [c], t, opts, k) : drawVideo(lc, p, c, t, opts, k));
+  opts.probe?.('preparo', 0);
   for (const l of drawItemsAt(p, t)) {
     if (l.kind === 'scene') {
       drawScene(ctx, p, l.clips, t, opts, k);
@@ -2120,15 +2127,24 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
       const img = opts.transition?.(sp, l.u, paint, cw, ch) ?? null;
       if (img) ctx.drawImage(img, 0, 0, W, H);
       else side(ctx, t < sp.cut ? sp.a : sp.b);
+      opts.probe?.(`transição ${sp.type}`);
       continue;
     }
     if (l.kind === 'effect') {
       drawEffect(ctx, p, l.clip, t, opts, k, ox, oy);
+      opts.probe?.(`efeito ${l.clip.effect.preset}`);
       continue;
     }
     drawFlat(ctx, p, l.clip, t, opts, k);
+    opts.probe?.(probeKind(l.clip));
   }
   ctx.restore();
+}
+
+/** O tipo da camada plana para o registro da exportação: o que ela é e o que a faz custar mais. */
+function probeKind(c: Clip): string {
+  const extra = [softClip(c) || blendOp(c) ? 'à parte' : '', (c as { matte?: unknown }).matte ? 'com recorte' : '', (c as { mask?: unknown }).mask ? 'com máscara' : ''].filter(Boolean);
+  return [c.kind, ...extra].join(' ');
 }
 
 /**

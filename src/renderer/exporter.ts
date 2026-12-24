@@ -14,6 +14,7 @@ import { fontsReady } from './fonts';
 import { ExportVideos } from './exportVideos';
 import { ExportTimer } from './exportTimer';
 import { framesAgree, hasPicture, isRealGpu } from '../core/exportSurface';
+import { ExportProbe, isProbeFrame } from '../core/exportProbe';
 import { frameWork } from '../core/exportWork';
 import { missingOriginalNote } from './proxies';
 
@@ -335,6 +336,8 @@ async function renderAndEncode(
   // Os vídeos em sequência pelo ffmpeg (cada clipe confere o 1º quadro com o <video>; o que não bate é posicionado como antes).
   const videos = new ExportVideos(pool, cache?.resolve ?? ((m) => m.path), !(window as { __diretorSeekVideos?: boolean }).__diretorSeekVideos, surface.gpu);
   const timer = new ExportTimer(fps);
+  // Em alguns quadros de amostra, o tempo de cada tipo de camada, para o registro dizer o que pesa.
+  const probe = new ExportProbe();
   // O quadro anterior ainda indo para o ffmpeg enquanto este é desenhado (no máximo um de cada vez).
   let sending: Promise<boolean> | null = null;
   const stop = async (error: string): Promise<ExportResult> => {
@@ -376,11 +379,14 @@ async function renderAndEncode(
       if (pool.failed.size) return await stop(`Um vídeo parou de abrir durante a exportação: ${[...pool.failed.keys()].join(', ')}`);
       await cutouts.open(project, t);
       await erases.open(project, t);
+      const sample = isProbeFrame(f);
       const paint = (on: ExportSurface) =>
         sure3d(
           () =>
             timer.time('render', () =>
               renderFrame(on.ctx, project, t, {
+                // Quadro de amostra: uma leitura de 1 ponto depois de cada coisa faz a placa terminar o que foi pedido.
+                ...(sample ? { probe: probe.frame(() => void on.ctx.getImageData(0, 0, 1, 1)) } : {}),
                 getVideoFrame: (c) => videos.frame(c) ?? pool.frame(c),
                 getImage: images,
                 colorize,
@@ -434,7 +440,7 @@ async function renderAndEncode(
     if (signal.cancelled) return await stop('Cancelado.');
     const res = await api.exportFinish(jobId);
     void api.exportLog?.(
-      timer.report({ kind: cache ? 'trecho' : 'video', ok: res.ok, encoder, size: `${outW}x${outH}`, fps, frames: total, seconds, videos: videos.stats, quadro: surface.gpu ? 'placa' : 'processador', ...(surfaceNote ? { quadroNota: surfaceNote } : {}) }),
+      timer.report({ kind: cache ? 'trecho' : 'video', ok: res.ok, encoder, size: `${outW}x${outH}`, fps, frames: total, seconds, videos: videos.stats, quadro: surface.gpu ? 'placa' : 'processador', placa: gpuRenderer().slice(0, 80), amostra: probe.report(), ...(surfaceNote ? { quadroNota: surfaceNote } : {}) }),
     );
     if (res.ok) return { ok: true, outPath: res.outPath ?? outPath, warning: res.warning, encoder, frames: total, seconds };
     // Cancelar enquanto o ffmpeg finaliza é cancelamento, não "Falha na exportação".

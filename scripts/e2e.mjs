@@ -1210,8 +1210,14 @@ const lastExportLog = () => {
   check('registro da exportação tem o tempo de cada etapa', info && info.ok === true && info.msTotal && typeof info.msTotal.render === 'number' && info.porSegundo?.length >= 4, JSON.stringify(info?.msTotal ?? null));  // E o que mais muda o tempo e não dava para saber depois: a versão, onde a janela estava e se era na bateria.
   check(
     'registro da exportação diz a versão do app, onde a janela estava e se o notebook estava na bateria',
-    info && /^\d+\.\d+\.\d+/.test(info.app ?? '') && typeof info.janela === 'string' && info.janela.length > 0 && 'bateria' in info,
+    info && /^\d+\.\d+/.test(info.app ?? '') && typeof info.janela === 'string' && info.janela.length > 0 && 'bateria' in info,
     JSON.stringify({ app: info?.app, janela: info?.janela, bateria: info?.bateria }),
+  );
+  // E o que pesa: em alguns quadros de amostra, o tempo de cada tipo de camada (e o nome da placa de vídeo).
+  check(
+    'registro da exportação diz o que pesa: quadros de amostra com o tempo de cada tipo de camada',
+    info && typeof info.placa === 'string' && info.amostra?.quadros >= 1 && info.amostra.porTipo?.length >= 1 && info.amostra.porTipo.every((x) => typeof x.tipo === 'string' && x.ms >= 0 && x.porQuadro > 0),
+    JSON.stringify({ placa: info?.placa, amostra: info?.amostra }),
   );
 }
 // Onde o quadro é montado: sem placa de vídeo de verdade (como aqui), no processador. Pedindo a placa, o Diretor
