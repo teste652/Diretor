@@ -4,6 +4,19 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Copiar e colar entre projetos** leva tudo: o arquivo dos sons, vídeos e imagens, o recorte de uma camada pela outra e as pontas da linha presas nas camadas. Dá para colar até 5.000 camadas de uma vez.
+- **Copiar pontos ◆** funciona entre cores (da forma para o texto, por exemplo) e pula só o que está desligado na outra camada.
+- **Buscar camadas** procura no nome e no texto; o tipo (texto, forma, som) só vale com a palavra inteira.
+- **Título novo** nasce na frente do que já está na tela, também quando há formas com número em **Na frente**.
+- **Grupo:** a opacidade vale para ele como uma peça só (o texto não deixa mais ver o cartão por trás). **Em 3D** faz o grupo inteiro andar para perto e para longe e girar como uma placa. O atraso das cópias de um grupo vale para tudo o que está dentro dele.
+- **Ponto preso** vale também no 3D e nas formas (esquerda, direita, em cima, embaixo): uma barra presa embaixo cresce para cima. Trocar o ponto não tira a camada do lugar.
+- **Largura e altura separadas** (Propriedades, embaixo do Tamanho): estica só para um lado, com ◆ em cada uma.
+- **Linha em S** (Propriedades da linha, **Jeito**): sai e chega retinha, como num fluxograma. A curva da linha agora tem ◆, e **Números** mostra o lugar exato de cada ponto.
+- **Descer para trás da linha** e as entradas letra a letra: para cima ou para baixo, por letra ou palavra, com o tempo, a ordem e a curva de cada uma.
+- **Espaço entre palavras** (Propriedades do texto, **Mais**), com ◆.
+- **Zoom constante:** curva nova para o Tamanho e o zoom, que cresce sempre no mesmo ritmo e não parece frear no fim.
+- **Curva própria em números:** os quatro valores embaixo do desenho, para repetir a mesma curva em outro lugar.
+- **Mudar em todas** (com várias camadas escolhidas): soma ou troca um número de uma vez em posição, tamanho, giro, opacidade, **Na frente**, largura, contorno e outros. Com keyframes, a animação inteira anda junto.
 - **Exportar com a janela atrás de outra:** durante a exportação, o Diretor continua com a força toda mesmo minimizado ou atrás de outra janela (antes o Windows podia tratar o app como parado e a exportação ficava bem mais lenta). O registro da exportação passa a dizer a versão, onde a janela estava e se o notebook estava na bateria.
 - **Prévia no começo do vídeo depois de importar:** com um vídeo recém-colocado na linha do tempo, clicar logo em outro ponto às vezes deixava a prévia mostrando o começo do vídeo até o clique seguinte. Corrigido.
 - **Seções do painel de Propriedades que fecham:** clicar no nome de uma seção (Tamanho e posição, Estilo, Animar...) fecha e abre. O que você fecha continua fechado nos outros clipes, para chegar mais rápido no que usa.

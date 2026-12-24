@@ -6,8 +6,9 @@
 // lugar, giro e tamanho: `settle` devolve o projeto do instante já assim, e quem desenha (prévia, exportação, máscara,
 // recorte, clique na tela) não precisa saber de nada.
 
+import type { GroupFade } from './groupFade';
 import { type SceneSolve, frameIndex, glueVideo, videoPlace } from './glue';
-import { type AnimProp, type Clip, type Layer3DFields, type Project, type ShapeClip, type VideoClip, findClip, in3D } from './model';
+import { type AnimProp, type Clip, type Layer3DFields, type Project, type ShapeClip, type VideoClip, findClip, in3D, is3D } from './model';
 import { copyId, repeatCopies } from './layerExtras';
 import { isLinked, resolveLink } from './link';
 import { hasLookMotion, lookClip } from './look';
@@ -239,38 +240,56 @@ function groupSim(p: Project, g: ShapeClip, t: number): Sim {
  * Tudo o que a camada recebe de fora (o vídeo em que está presa e os grupos) e a opacidade dos grupos. null: nada.
  * `only`: só até este (o id da própria camada: só o vídeo; o de um grupo: até ele).
  */
-export function outerOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?: Drag, only?: string, copy?: CopySim): { sim: Sim; opacity: number } | null {
+export function outerOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?: Drag, only?: string, copy?: CopyAt): { sim: Sim; opacity: number; fades: GroupFade[] } | null {
   let sim: Sim | null = null;
   let opacity = 1;
-  if (copy) sim = copy(c.id, STILL);
+  const fades: GroupFade[] = [];
+  if (copy) sim = copy.join(c.id, STILL);
   const pin = (c as Layer3DFields).pin;
   const held = pin && pinSim(p, pin, t, shown);
   if (held) sim = sim ? join(held, sim) : held;
   const seen = new Set([c.id]);
+  let inner = c;
   for (let g = only === c.id ? undefined : groupOf(p, c); g && !seen.has(g.id); g = g.id === only ? undefined : groupOf(p, g)) {
     seen.add(g.id);
-    sim = join(groupSim(p, g, t), sim ?? STILL);
-    opacity *= clamp(evalClipProp(g, 'opacity', t), 0, 1);
+    const own = copy ? copy.time(g.id) : t;
+    // Num grupo 3D, o lugar dele entra pela corrente do espaço 3D (worldMatrix); daqui vai só a opacidade.
+    const space = is3D(inner) && is3D(g);
+    sim = space ? (sim ?? STILL) : join(groupSim(p, g, own), sim ?? STILL);
+    inner = g;
+    const fade = clamp(evalClipProp(g, 'opacity', own), 0, 1) * (copy?.fade(g.id) ?? 1);
+    opacity *= fade;
+    if (fade < 1) fades.push({ id: copy?.key(g.id) ?? g.id, opacity: fade });
     const held = g.pin && pinSim(p, g.pin, t, shown);
     if (held) sim = join(held, sim);
     // Arrastando o grupo na prévia: as camadas dele andam na hora.
-    if (drag && drag.clipId === g.id) sim = { ...sim, x: sim.x + drag.dx, y: sim.y + drag.dy };
-    if (copy) sim = copy(g.id, sim);
+    if (drag && drag.clipId === g.id && !space) sim = { ...sim, x: sim.x + drag.dx, y: sim.y + drag.dy };
+    if (copy) sim = copy.join(g.id, sim);
   }
-  return sim ? { sim, opacity } : null;
+  return sim ? { sim, opacity, fades } : null;
 }
 
-/** Junta o lugar de uma cópia (da camada ou do grupo `id`) ao que ela já recebe. */
-type CopySim = (id: string, sim: Sim) => Sim;
+/**
+ * Uma cópia: junta o lugar dela (na camada ou no grupo `id`) ao que ela já recebe, o instante em que cada um está, quanto
+ * a cópia do grupo some e o nome dela (as camadas da mesma cópia do grupo somem juntas).
+ */
+interface CopyAt {
+  fade: (id: string) => number;
+  key: (id: string) => string;
+  join: (id: string, sim: Sim) => Sim;
+  time: (id: string) => number;
+}
 
 type Drag = { clipId: string; dx: number; dy: number } | null;
 
 const still = (value: number): AnimProp => ({ value, keyframes: [] });
 
 /** A camada no instante `t` já com o que ela recebe de fora (a mesma, se não recebe nada). */
-export function settleClip<C extends Clip>(p: Project, own: C, t: number, shown?: ShownTime, drag?: Drag, only?: string, copy?: CopySim): C {
+export function settleClip<C extends Clip>(p: Project, own: C, t: number, shown?: ShownTime, drag?: Drag, only?: string, copy?: CopyAt): C {
+  const o = outerOf(p, own, t, shown, drag, only, copy);
+  // A cópia que começa depois: a camada no passado dela, e o que está em volta, agora.
+  if (copy) t = copy.time(own.id);
   const c = lookClip(own, t);
-  const o = outerOf(p, c, t, shown, drag, only, copy);
   if (!o) return c;
   const [x, y] = applySim(o.sim, evalClipProp(c, 'x', t), evalClipProp(c, 'y', t));
   return {
@@ -285,6 +304,7 @@ export function settleClip<C extends Clip>(p: Project, own: C, t: number, shown?
       ...(c.kind === 'title' && c.anchor ? { outerSize: still(o.sim.k), outerTurn: still(o.sim.a) } : {}),
       ...(o.opacity < 1 ? { opacity: still(evalClipProp(c, 'opacity', t) * o.opacity) } : {}),
     },
+    ...(o.fades.length ? { fades: o.fades } : {}),
   };
 }
 
@@ -316,6 +336,8 @@ function repeaters(p: Project, c: Clip): { id: string; sim: (i: number, t: numbe
       sim: (i, t) => {
         const q = list[i];
         const g = at.kind === 'shape' ? at.group : undefined;
+        // Num grupo 3D as cópias ficam no espaço dele, que o próprio grupo leva junto.
+        if (g && is3D(at) && is3D(c)) return about(g.x, g.y, g.x + q.x, g.y + q.y, q.scale, (q.turn * Math.PI) / 180);
         const [x0, y0] = [(g?.x ?? 0) + evalClipProp(at, 'x', t), (g?.y ?? 0) + evalClipProp(at, 'y', t)];
         const k = evalClipProp(at, 'scale', t);
         const [dx, dy] = applySim({ k, a: (evalClipProp(at, 'rotZ', t) * Math.PI) / 180, x: 0, y: 0 }, q.x, q.y);
@@ -330,6 +352,9 @@ function repeaters(p: Project, c: Clip): { id: string; sim: (i: number, t: numbe
 function copiesOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?: Drag): Clip[] {
   const reps = repeaters(p, c);
   if (!reps.length) return [settleClip(p, c, t, shown, drag)];
+  // De dentro para fora: a camada, o grupo dela, o de fora...
+  const chain = [c.id];
+  for (let g = groupOf(p, c); g && !chain.includes(g.id); g = groupOf(p, g)) chain.push(g.id);
   const out: Clip[] = [];
   const pick = (level: number, at: number[]): void => {
     if (level < reps.length) {
@@ -338,16 +363,21 @@ function copiesOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?: Drag
     }
     if (out.length >= COPIES_MAX) return;
     if (!at.some((i) => i > 0)) return void out.push(settleClip(p, c, t, shown, drag));
-    // A cópia que começa depois vive no passado da camada: o mesmo desenho de tantos segundos atrás. (Presa no vídeo,
-    // todas andam com ele agora.)
-    const late = (c as Layer3DFields).pin ? 0 : at.reduce((n, i, j) => n + i * reps[j].delay, 0);
-    const then = t - late;
-    if (late && then < c.start) return;
-    let q: Clip = settleClip(p, c, then, shown, drag, undefined, (id, sim) => {
-      const j = reps.findIndex((r) => r.id === id);
-      return j < 0 || !at[j] ? sim : join(reps[j].sim(at[j], then), sim);
+    // A cópia que começa depois vive no passado: o mesmo desenho de tantos segundos atrás. O atraso das cópias de um
+    // grupo vale para ele e para o que está dentro; o que está em volta (o grupo de fora, o vídeo) anda agora.
+    const lateFrom = (id: string) => at.reduce((n, i, j) => (chain.indexOf(reps[j].id) >= chain.indexOf(id) ? n + i * reps[j].delay : n), 0);
+    const late = lateFrom(c.id);
+    if (late && t - late < c.start) return;
+    let q: Clip = settleClip(p, c, t, shown, drag, undefined, {
+      time: (id) => t - lateFrom(id),
+      fade: (id) => reps.reduce((n, r, j) => (r.id === id ? n * r.fade(at[j]) : n), 1),
+      key: (id) => at.reduce((n, i, j) => (chain.indexOf(reps[j].id) >= chain.indexOf(id) ? `${n}~${i}` : n), id),
+      join: (id, sim) => {
+        const j = reps.findIndex((r) => r.id === id);
+        return j < 0 || !at[j] ? sim : join(reps[j].sim(at[j], t - lateFrom(id)), sim);
+      },
     });
-    const fade = at.reduce((n, i, j) => n * reps[j].fade(i), 1);
+    const fade = reps[0].id === c.id ? reps[0].fade(at[0]) : 1;
     // Os keyframes que sobraram na camada (e o efeito de entrada) contam o tempo a partir do começo dela.
     q = { ...q, id: at.reduce((id, i) => copyId(id, i), c.id), start: c.start + late, duration: Math.max(0.001, c.duration - late) };
     if (fade < 1) q.props = { ...q.props, opacity: still(evalClipProp(q, 'opacity', t) * fade) };

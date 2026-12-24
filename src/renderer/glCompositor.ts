@@ -271,7 +271,7 @@ export class GLCompositor {
     const ox = bw / 2 + fx / q;
     const oy = bh / 2 + fy / q;
     // A imagem sai sem giro: quem gira é o retângulo na placa.
-    drawText(g, c, { ...L, cx: ox, cy: oy, scale: 1, opacity: 1, turn: 0 }, k, neonPass);
+    drawText(g, c, { ...L, cx: ox, cy: oy, scale: 1, stretch: undefined, opacity: 1, turn: 0 }, k, neonPass);
     const gl = this.gl;
     const tex = this.newTexture();
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
@@ -581,8 +581,9 @@ export class GLCompositor {
     const gl = this.gl;
     const r = shapeRect(p, c, t, opts.dragOffset);
     if (r.opacity <= 0 || r.w <= 0 || r.h <= 0) return;
-    const sc = evalScale(r.w, c.shape.width);
-    const q = spriteScale(sc * k);
+    // A imagem é da forma sem esticar; o esticado entra só no tamanho em que ela vai para a tela.
+    const sc = evalScale(r.w / r.ex, c.shape.width);
+    const q = spriteScale(sc * k * Math.max(1, r.ex, r.ey));
     // Fundo que se mexe (degradê girando, luzes, grid andando): a imagem é refeita a cada quadro, na mesma textura.
     const moving = shapeMoves(c.shape);
     const key = moving ? JSON.stringify(['shape-live', c.id, c.shape, q]) : JSON.stringify(['shape', c.shape, q]);
@@ -618,7 +619,7 @@ export class GLCompositor {
     }
     gl.bindTexture(gl.TEXTURE_2D, sp.tex);
     const s = (sc * k) / q;
-    this.quad(r.x * k - (sp.ox - c.shape.width / 2) * sc * k, r.y * k - (sp.oy - c.shape.height / 2) * sc * k, sp.w * s, sp.h * s, r.opacity, turnOf(r, flatTurn(c, t), k));
+    this.quad(r.x * k - (sp.ox - c.shape.width / 2) * sc * k * r.ex, r.y * k - (sp.oy - c.shape.height / 2) * sc * k * r.ey, sp.w * s * r.ex, sp.h * s * r.ey, r.opacity, turnOf(r, flatTurn(c, t), k));
   }
 
   private remember(key: string, sp: Sprite): void {
@@ -635,14 +636,15 @@ export class GLCompositor {
     const L = layoutText(this.measure, p, c, t, opts.dragOffset);
     if (L.opacity <= 0 || L.scale <= 0) return;
     // A luz do neon é só desfoque: uma imagem menor dá no mesmo e pesa bem menos.
-    const q = spriteScale(L.scale * k * (opts.neonPass === 'light' ? 0.5 : 1));
+    const [ex, ey] = L.stretch ?? [1, 1];
+    const q = spriteScale(L.scale * k * Math.max(1, ex, ey) * (opts.neonPass === 'light' ? 0.5 : 1));
     const s = (L.scale * k) / q;
     // Sem esticar (o comum), a imagem cai em pixels inteiros da tela e o texto vai desenhado dentro dela no mesmo
     // meio-pixel em que o canvas comum o desenharia: nada de borrar a letra nem de pular um pixel (em quartos de pixel,
     // para o texto que anda não refazer a imagem a cada quadro).
     let fx = 0;
     let fy = 0;
-    if (Math.abs(s - 1) < 1e-6) {
+    if (Math.abs(s - 1) < 1e-6 && !L.stretch) {
       const { bw, bh } = spriteBox(c, L);
       fx = quarterFrac(L.cx * k - (bw / 2) * q);
       fy = quarterFrac(L.cy * k - (bh / 2) * q);
@@ -654,7 +656,7 @@ export class GLCompositor {
     this.addLight(opts.neonPass === 'light' && !this.inMask);
     // A imagem foi desenhada na escala q; na tela ela fica na escala do instante (L.scale × k).
     const turn = L.turn ? { x: L.cx * k, y: L.cy * k, a: (L.turn * Math.PI) / 180 } : undefined;
-    this.quad(L.cx * k - sp.ox * L.scale * k, L.cy * k - sp.oy * L.scale * k, sp.w * s, sp.h * s, L.opacity, turn);
+    this.quad(L.cx * k - sp.ox * L.scale * k * ex, L.cy * k - sp.oy * L.scale * k * ey, sp.w * s * ex, sp.h * s * ey, L.opacity, turn);
     this.addLight(false);
   }
 
@@ -833,6 +835,7 @@ export class GLCompositor {
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     for (const l of items) {
+      if (l.kind === 'group') return false;
       if (l.kind === 'scene') {
         if (!this.drawScene(p, l.clips, t, opts, k, width, height)) return false;
         continue;

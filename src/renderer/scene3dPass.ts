@@ -726,7 +726,7 @@ class Scene3DPass {
       g.setTransform(q, 0, 0, q, 0, 0);
       // No 3D o giro vem da matriz da camada: a imagem do texto sai sem giro.
       // No 3D não há o que está atrás do texto: o vazado sai como texto comum (sem o quadro).
-      drawText(g, c, { ...L, cx: bw / 2, cy: bh / 2, scale: 1, opacity: 1, turn: 0, frame: undefined, glide: false, whole }, k);
+      drawText(g, c, { ...L, cx: bw / 2, cy: bh / 2, scale: 1, stretch: undefined, opacity: 1, turn: 0, frame: undefined, glide: false, whole }, k);
       if (set) cutSprite(g, set, m, (bw - pw) / 2, (bh - ph) / 2, pw, ph);
     };
     paint(cv, false);

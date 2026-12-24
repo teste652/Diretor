@@ -8,7 +8,7 @@
 import { SMOOTH_PROPS } from '../core/attachOps';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { type AnimProp, type Clip, type Keyframe, findClip } from '../core/model';
-import { colorToNum, evalProp, numToColor, propDef, sortedKeyframes } from '../core/properties';
+import { colorToNum, evalProp, isColorNum, numToColor, propDef, sortedKeyframes } from '../core/properties';
 import { areaSizes, clampSize, keyframesLimits } from './areaSizes';
 import { SegmentCurvePicker } from './CurvePicker';
 import { keyStep, useDrag } from './EditorPanels';
@@ -550,6 +550,8 @@ function KeysClipboard({ clip: c, prop }: { clip: Clip; prop: string }) {
     const text = await (window.diretor?.readClipboardText() ?? navigator.clipboard.readText()).catch(() => '');
     const list = parseKeys(text);
     if (!list) return showToast('Copie antes uma lista de pontos: em cada linha, os segundos e o valor.');
+    const rgb = !!propDef(prop)?.rgb;
+    if (list.some(([, v]) => isColorNum(v) !== rgb)) return showToast(rgb ? 'Aqui o valor é uma cor, como #ff0000.' : 'Os pontos copiados são de cor: cole numa propriedade de cor.');
     const inside = list.filter(([t]) => t >= 0 && t <= c.duration + 1e-3).map(([t, v]): [number, number] => [Math.min(t, c.duration), v]);
     if (!inside.length) return showToast(`Nenhum ponto cai dentro do clipe (0 a ${c.duration.toFixed(2)} s).`);
     if (run([{ op: 'setKeyframes', clipId: c.id, prop, keys: inside }], 'Colar pontos'))

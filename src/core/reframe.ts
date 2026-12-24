@@ -172,6 +172,7 @@ function scaleStyle(c: TitleClip | CaptionClip, u: number): void {
   if (st.strokeWidth) st.strokeWidth = Math.min(STROKE_MAX, round1(st.strokeWidth * u));
   if (st.stroke2Width) st.stroke2Width = Math.min(STROKE_MAX, round1(st.stroke2Width * u));
   if (st.letterSpacing) st.letterSpacing = round1(st.letterSpacing * u);
+  if (st.wordSpacing) st.wordSpacing = round1(st.wordSpacing * u);
 }
 
 /**
@@ -185,7 +186,7 @@ export function roughTextBox(c: TitleClip, W: number): { w: number; h: number } 
   let w = 0;
   let lines = 0;
   for (const line of c.text.split('\n')) {
-    const lw = Math.max(fs * 0.3, Array.from(line).length * each);
+    const lw = Math.max(fs * 0.3, Array.from(line).length * each + (line.split(' ').length - 1) * (c.style.wordSpacing ?? 0));
     if (c.style.wrap === false) {
       w = Math.max(w, lw);
       lines += 1;
@@ -204,7 +205,7 @@ function reframeTitle(c: TitleClip, W: number, H: number, W2: number, H2: number
   const hh = (box.h * sRest) / 2;
   scaleStyle(c, u);
   // Com a âncora, a Posição X é a borda do texto: o meio dele fica meia largura para dentro.
-  const side = !(c as { threeD?: boolean }).threeD && c.anchor ? (c.anchor === 'left' ? 1 : -1) : 0;
+  const side = c.anchor ? (c.anchor === 'left' ? 1 : -1) : 0;
   mapProp(c, 'x', (v) => placeAxis(v + side * hw, hw, W, W2, u) - side * hw * u);
   mapProp(c, 'y', (v) => placeAxis(v, hh, H, H2, u));
 }

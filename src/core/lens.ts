@@ -50,6 +50,12 @@ function depthOf(p: Project, c: Layer3DClip, t: number, w: Mat4): number {
   return -((m[12] - w[12]) * w[8] + (m[13] - w[13]) * w[9] + (m[14] - w[14]) * w[10]) / n;
 }
 
+/** A distância de cada camada até a câmera do instante. */
+export function cameraDepth(p: Project, t: number): (c: Layer3DClip) => number {
+  const { world } = cameraAt(p, t);
+  return (c) => depthOf(p, c, t, world);
+}
+
 /** O Z da camada como o foco conta (o que pôr em `focus` para ela ficar nítida agora). */
 export function focusFor(p: Project, c: Layer3DClip, t: number): number {
   const { width, height } = p.settings;

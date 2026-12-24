@@ -2,7 +2,7 @@
 // transferência (uma cópia funda dos clipes, com animação, máscara, cor e 3D) e o que "colar efeitos" leva de
 // um clipe para outro. Puro: as operações pasteClips, insertClip e pasteEffects usam daqui.
 
-import { type Clip, type Keyframe, type Layer3DFields, type Project, canHaveVideoFx, isLayer3DKind, isMediaClip, newId } from './model';
+import { type Clip, type Keyframe, type Layer3DFields, type MediaItem, type Project, canHaveVideoFx, isLayer3DKind, isMediaClip, newId } from './model';
 import { isMaskKind } from './mask';
 import { isSparseFor, propDef } from './properties';
 import { round } from './time';
@@ -11,6 +11,54 @@ import { round } from './time';
 export function snapshotClips(p: Project, ids: readonly string[]): Clip[] {
   const want = new Set(ids);
   return p.clips.filter((c) => want.has(c.id)).map((c) => structuredClone(c));
+}
+
+/** As mídias que os clipes copiados usam: vão junto na cópia, para colar em outro projeto. */
+export function snapshotMedia(p: Project, clips: readonly Clip[]): MediaItem[] {
+  const want = new Set(clips.flatMap((c) => ('mediaId' in c ? [c.mediaId] : [])));
+  return p.media.filter((m) => want.has(m.id)).map((m) => structuredClone(m));
+}
+
+/**
+ * Os clipes colados com as ligações trocadas para os ids novos: a camada seguida, o recorte, as pontas da linha e o
+ * vídeo em que a camada está presa. O que aponta para um clipe que não foi copiado e não existe em `p` sai (a linha fica
+ * onde estava). `ids` e `media`: do id antigo para o novo.
+ */
+export function relinkClips(p: Project, clips: readonly Clip[], ids: ReadonlyMap<string, string>, media: ReadonlyMap<string, string>): Clip[] {
+  const here = new Set(p.clips.map((c) => c.id));
+  const to = (id: string) => ids.get(id) ?? (here.has(id) ? id : null);
+  /** O vídeo em que a camada está presa: sem ele, vale outro clipe do mesmo arquivo. */
+  const held = <T extends { videoId: string; solve: { mediaId: string } }>(g: T): T | undefined => {
+    const mediaId = media.get(g.solve.mediaId) ?? g.solve.mediaId;
+    const videoId = to(g.videoId);
+    if (!videoId && !p.media.some((m) => m.id === mediaId)) return undefined;
+    return { ...g, videoId: videoId ?? g.videoId, ...(mediaId !== g.solve.mediaId ? { solve: { ...g.solve, mediaId } } : {}) };
+  };
+  return clips.map((c) => {
+    const q = { ...c, id: ids.get(c.id) ?? c.id } as Clip & Layer3DFields & { mediaId?: string };
+    const put = <K extends keyof typeof q>(k: K, v: (typeof q)[K] | undefined) => {
+      if (v === undefined) delete q[k];
+      else q[k] = v;
+    };
+    if (q.mediaId) q.mediaId = media.get(q.mediaId) ?? q.mediaId;
+    if (q.parentId) put('parentId', to(q.parentId) ?? undefined);
+    if (q.matte) {
+      const src = to(q.matte.clipId);
+      put('matte', src ? { ...q.matte, clipId: src } : undefined);
+    }
+    if (q.pin) put('pin', held(q.pin));
+    if (q.glue) put('glue', held(q.glue));
+    if (q.kind === 'shape' && (q.shape.linkA || q.shape.linkB)) {
+      q.shape = { ...q.shape };
+      for (const k of ['linkA', 'linkB'] as const) {
+        const l = q.shape[k];
+        const end = l && to(l.clipId);
+        if (l && end) q.shape[k] = { ...l, clipId: end };
+        else delete q.shape[k];
+      }
+    }
+    return q;
+  });
 }
 
 /** Início do primeiro e fim do último clipe copiado (s). */
@@ -108,6 +156,15 @@ export function withEffects(target: Clip, source: Clip): Clip {
     else delete textOut.textFx;
   }
   return out;
+}
+
+/** A cor principal de cada tipo de camada: a cor copiada de uma forma cola num título, e o contrário. */
+const MAIN_COLOR: Partial<Record<Clip['kind'], string>> = { shape: 'shapeColor', title: 'textColor' };
+
+/** A propriedade em que o valor copiado de `prop` entra no clipe `c` (a mesma, ou a cor principal dele). null: não serve. */
+export function pasteProp(c: Clip, prop: string): string | null {
+  if (propDef(prop)?.kinds.includes(c.kind)) return prop;
+  return Object.values(MAIN_COLOR).includes(prop) ? (MAIN_COLOR[c.kind] ?? null) : null;
 }
 
 /** O que um ponto de animação copiado leva: o valor e a curva de cada propriedade naquele instante. */

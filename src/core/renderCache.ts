@@ -18,7 +18,7 @@ import { needsBackdrop } from './textFx';
 import { CUTOUT_VERSION } from './cutout';
 import { ERASE_VERSION } from './erase';
 import { glueKey } from './glue';
-import { pinKey } from './attach';
+import { isGroup, pinKey } from './attach';
 import { isLinked, linkKey } from './link';
 import { type EffectSpec, shineOf } from './effects';
 
@@ -386,12 +386,14 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       // Efeito de vídeo dentro do clipe (o modelo, a força e o trecho).
       ...('videoFx' in c && c.videoFx ? { vfx: c.videoFx } : {}),
     };
+    // O desenho destes mudou (dez/2026): o grupo some como uma peça só, e o ponto fixo do título vale no 3D.
+    if (isGroup(c) || (c.kind === 'title' && c.anchor && is3D(c))) Object.assign(base, { v2: 1 });
     if (c.kind === 'image') {
       const m = media.get(c.mediaId);
       // O encaixe (Preencher, Ajustar) muda o tamanho da imagem no quadro.
       return { ...base, m: m ? [m.path, m.width, m.height] : null, ...(c.fit ? { fit: c.fit } : {}), ...(c.solid ? { solid: c.solid } : {}) };
     }
-    if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.solid ? { solid: c.solid } : {}), ...(isLinked(c) ? { lk: linkKey(p, c) } : {}) };
+    if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.anchor ? { an: c.anchor } : {}), ...(c.solid ? { solid: c.solid } : {}), ...(isLinked(c) ? { lk: linkKey(p, c) } : {}) };
     if (c.kind === 'camera') return { ...base, ...(c.fogColor ? { fc: c.fogColor } : {}) };
     // Efeito de vídeo: o modelo, a semente e os letreiros (a força está nas props). O desenho depende do tempo
     // dentro do bloco, que já entra pelo começo (s).

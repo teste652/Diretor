@@ -43,9 +43,11 @@ export type Easing =
   | 'backOut'
   | 'backIn'
   | 'backInOut'
+  /** Zoom constante: cresce sempre na mesma proporção (de 1 para 2 no mesmo tempo que de 2 para 4), sem frear no fim. */
+  | 'zoomEven'
   | 'elastic'
   | 'custom';
-export const EASINGS: Easing[] = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'hold', 'spring', 'bounce', 'strongInOut', 'softLand', 'backOut', 'backIn', 'backInOut', 'elastic', 'custom'];
+export const EASINGS: Easing[] = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'hold', 'spring', 'bounce', 'strongInOut', 'softLand', 'backOut', 'backIn', 'backInOut', 'elastic', 'zoomEven', 'custom'];
 
 /**
  * Curva própria de um trecho, como o cubic-bezier do CSS: os dois pontos de controle (x1, y1) e (x2, y2) do
@@ -159,6 +161,8 @@ export interface TextStyle {
   wrap?: boolean;
   /** Espaço entre as letras (px do projeto; negativo aperta). */
   letterSpacing?: number;
+  /** Espaço a mais entre as palavras (px do projeto; negativo aperta). */
+  wordSpacing?: number;
   /** Altura da linha em relação à letra (padrão 1,2; 0,85 = linhas coladas, como em pôster). */
   lineHeight?: number;
   /** Brilho (neon) em volta das letras, nesta cor; vazio ou sem = sem brilho. */
@@ -393,6 +397,11 @@ export interface TitleCounter {
 }
 export const COUNTER_DECIMALS_MAX = 3;
 export type TextAnchor = 'left' | 'right';
+/** Que borda da forma fica parada quando ela muda de tamanho ou gira. */
+export type ShapeAnchor = TextAnchor | 'top' | 'bottom';
+export const SHAPE_ANCHORS: ShapeAnchor[] = ['left', 'right', 'top', 'bottom'];
+/** Do ponto preso até o meio da camada, em larguras e alturas dela (y para baixo). */
+export const ANCHOR_SIDE: Record<ShapeAnchor, readonly [number, number]> = { left: [0.5, 0], right: [-0.5, 0], top: [0, 0.5], bottom: [0, -0.5] };
 export const TEXT_ANCHORS: TextAnchor[] = ['left', 'right'];
 
 /** Um número como no Brasil: ponto nos milhares e vírgula nas casas (10.000, 1.234,5). Igual em qualquer computador. */
@@ -501,6 +510,10 @@ export interface ShapeSpec {
   smooth?: boolean;
   /** ... ou, com dois pontos, arqueados para um lado (% do tamanho da linha). */
   bend?: number;
+  /** Em S em vez de arco: a linha sai e chega retinha, e `bend` é o quanto ela faz a curva. */
+  sCurve?: boolean;
+  /** (Só no instante, nunca no arquivo.) Para onde a linha presa sai de cada camada, na curva em S. */
+  ends?: [[number, number] | undefined, [number, number] | undefined];
   /** Ou um desenho no formato do SVG, na unidade dele: ele é esticado até a largura e a altura da forma. */
   d?: string;
   /** O desenho tem furos pela regra par/ímpar do SVG (fill-rule="evenodd"). */
@@ -556,6 +569,8 @@ export const LIGHTS_MAX = 4;
 export interface ShapeClip extends ClipBase, Layer3DFields {
   kind: 'shape';
   shape: ShapeSpec;
+  /** A Posição é o meio desta borda, e a forma cresce, encolhe e gira a partir dela (sem isto, a partir do meio). */
+  anchor?: ShapeAnchor;
   solid?: Solid3D;
   /** Fundo: fica atrás de tudo, inclusive do vídeo (os fundos prontos do botão Fundo). */
   behind?: boolean;
@@ -984,6 +999,7 @@ function normalizeStyle(raw: unknown, base: TextStyle): TextStyle {
   // Tipografia de motion (linha só, espaço entre letras, altura da linha e brilho): só quando usados.
   if (s.wrap === false) out.wrap = false;
   if (has('letterSpacing')) out.letterSpacing = Math.min(200, Math.max(-50, num(s.letterSpacing, 0)));
+  if (has('wordSpacing')) out.wordSpacing = Math.min(500, Math.max(-100, num(s.wordSpacing, 0)));
   if (has('lineHeight')) out.lineHeight = Math.min(3, Math.max(0.6, num(s.lineHeight, 1.2)));
   if (has('glow')) out.glow = str(s.glow, '');
   const neon = normalizeNeon(s.neon);
@@ -1242,7 +1258,9 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
   }
   if (kind === 'shape') {
     const solid = normalizeSolid(c.solid);
-    return { ...base, kind, shape: normalizeShape(c.shape), ...(c.group && typeof c.group === 'object' ? { group: { x: num(c.group.x, 0), y: num(c.group.y, 0) } } : {}), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ShapeClip;
+    const shape = normalizeShape(c.shape);
+    const anchor = SHAPE_ANCHORS.includes(c.anchor) && shape.type !== 'path' && !c.group ? { anchor: c.anchor as ShapeAnchor } : {};
+    return { ...base, kind, shape, ...anchor, ...(c.group && typeof c.group === 'object' ? { group: { x: num(c.group.x, 0), y: num(c.group.y, 0) } } : {}), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ShapeClip;
   }
   if (kind === 'video' || kind === 'audio') {
     if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);
@@ -1462,6 +1480,7 @@ function normalizeLine(r: Record<string, unknown>): Partial<ShapeSpec> {
       if (r.smooth === true) out.smooth = true;
       if (points.length === 2) {
         if (num(r.bend, 0)) out.bend = Math.max(-200, Math.min(200, num(r.bend, 0)));
+        if (r.sCurve === true) out.sCurve = true;
         const [a, b] = [lineLink(r.linkA), lineLink(r.linkB)];
         if (a) out.linkA = a;
         if (b) out.linkB = b;

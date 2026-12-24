@@ -4,10 +4,11 @@
 import { type ClipPin, groupMembers, groupOf, isGroup, outerOf, pinSigma, settled, settleClip, smoothSeries } from './attach';
 import { type SceneSolve, type SolveData, frameIndex, fromVideo, glueVideo, solveStore, toVideo, videoPlace } from './glue';
 import { layerBox } from './glueOps';
-import { type Clip, type Layer3DClip, type Layer3DFields, type Project, type VideoClip, findClip, in3D, isLayer3DKind, newId, parentOf } from './model';
+import { type Clip, type Layer3DClip, type Layer3DFields, type Project, type VideoClip, findClip, in3D, is3D, isLayer3DKind, newId, parentOf } from './model';
 import { lookNow } from './look';
 import type { Op } from './operations';
 import { evalClipProp, evalProp, flatTurn, propDef } from './properties';
+import { type Mat4, localMatrix, multiply, translation } from './scene3d';
 import { framePin } from './sceneZoom';
 import { sourceEnd, toSource, toTimeline } from './speed';
 import { inv33, mul33 } from './surface';
@@ -354,7 +355,7 @@ export function groupOps(p: Project, o: GroupOp): Op[] {
   const parentId = (list[0] as Layer3DFields).parentId;
   const n = p.clips.filter(isGroup).length + 1;
   return [
-    { op: 'addClip', clip: { kind: 'shape', id, name: o.name ?? `Grupo ${n}`, start: round(start), duration: round(end - start), group: middleOf(p, list), ...(parentId ? { parentId } : {}) } },
+    { op: 'addClip', clip: { kind: 'shape', id, name: o.name ?? `Grupo ${n}`, start: round(start), duration: round(end - start), group: middleOf(p, list), ...(parentId ? { parentId } : {}), ...(list.every(is3D) ? { threeD: true } : {}) } },
     ...list.map((c): Op => ({ op: 'updateClip', clipId: c.id, set: { parentId: id } })),
   ];
 }
@@ -366,6 +367,10 @@ export function ungroupOps(p: Project, clipId: string): Op[] {
   const kids = p.clips.filter((c) => (c as Layer3DFields).parentId === g.id);
   const ops: Op[] = [];
   for (const c of kids) {
+    if (is3D(g) && is3D(c)) {
+      ops.push(...bake3D(p, c, g as Layer3DClip), { op: 'updateClip', clipId: c.id, set: { parentId: up } });
+      continue;
+    }
     const pinned = !!(c as Layer3DFields).pin;
     const moves = times5(c).some((t) => {
       const o = outerOf(p, c, t, undefined, undefined, g.id);
@@ -385,6 +390,53 @@ export function ungroupOps(p: Project, clipId: string): Op[] {
 
 /** Instantes espalhados pela camada, e os keyframes de um grupo ficam entre eles: basta para saber se ele mexe nela. */
 const times5 = (c: Clip) => Array.from({ length: 41 }, (_, i) => c.start + (c.duration * i) / 40);
+
+const DEG = Math.PI / 180;
+const BAKED_3D = ['x', 'y', 'z', 'rotX', 'rotY', 'rotZ', 'scale', 'stretchX', 'stretchY'] as const;
+
+/** Os números de uma camada 3D cuja matriz é `m` (o contrário de `compose`; o entortado de um giro esticado se perde). */
+function placeOf(m: Mat4): Record<(typeof BAKED_3D)[number], number> {
+  const [sx, sy, sz] = [0, 4, 8].map((i) => Math.max(1e-6, Math.hypot(m[i], m[i + 1], m[i + 2])));
+  const rotY = Math.asin(clamp(m[8] / sz, -1, 1));
+  const flat = Math.abs(m[8] / sz) > 0.999999;
+  const rotX = flat ? Math.atan2(m[6] / sy, m[5] / sy) : Math.atan2(-m[9], m[10]);
+  const rotZ = flat ? 0 : Math.atan2(-m[4] / sy, m[0] / sx);
+  return { x: m[12], y: -m[13], z: m[14], rotX: rotX / DEG, rotY: rotY / DEG, rotZ: -rotZ / DEG, scale: sz, stretchX: sx / sz, stretchY: sy / sz };
+}
+
+/** O movimento do grupo 3D `g` gravado na camada `c` (ou no grupo de dentro), que fica onde está. */
+function bake3D(p: Project, c: Clip, g: Layer3DClip): Op[] {
+  const n = Math.max(1, Math.ceil(c.duration * Math.max(1, p.settings.fps)));
+  const times = Array.from({ length: n + 1 }, (_, i) => Math.min(c.duration, i / Math.max(1, p.settings.fps)));
+  const own = (c as { group?: { x: number; y: number } }).group;
+  const fade = times.map((t) => clamp(evalClipProp(g, 'opacity', c.start + t), 0, 1));
+  const spots: ReturnType<typeof placeOf>[] = [];
+  let still = fade.every((v) => v === 1);
+  for (const t of times) {
+    const outer = localMatrix(p, g, c.start + t);
+    still &&= translation([0, 0, 0]).every((v, i) => Math.abs(v - outer[i]) < 1e-6);
+    const m = multiply(outer, localMatrix(p, c as Layer3DClip, c.start + t));
+    const q = placeOf(own ? multiply(m, translation([own.x, -own.y, 0])) : m);
+    if (own) (q.x -= own.x), (q.y += -own.y);
+    const last = spots[spots.length - 1];
+    // Sem pulo de uma volta inteira entre dois quadros.
+    if (last) for (const k of ['rotX', 'rotY', 'rotZ'] as const) q[k] += 360 * Math.round((last[k] - q[k]) / 360);
+    spots.push(q);
+  }
+  if (still) return [];
+  const ops: Op[] = [];
+  const write = (prop: string, v: number[], unit: number) => {
+    const same = v.every((x) => Math.abs(x - v[0]) < 1e-6);
+    if (same && !c.props[prop]?.keyframes.length && Math.abs(v[0] - (c.props[prop]?.value ?? propDef(prop)!.default)) < 1e-4) return;
+    if (c.props[prop]?.keyframes.length) ops.push({ op: 'clearKeyframes', clipId: c.id, prop });
+    if (same) return void ops.push({ op: 'setProperty', clipId: c.id, prop, value: fit(prop, v[0]) });
+    for (const q of reducePath(times.map((t, i) => ({ t, x: v[i] * unit, y: 0 })), BAKE_TOLERANCE)) ops.push({ op: 'setKeyframe', clipId: c.id, prop, t: round(q.t), v: fit(prop, q.x / unit), ease: 'linear', group: BAKED });
+  };
+  const half = p.settings.width / 2;
+  for (const k of BAKED_3D) write(k, spots.map((q) => q[k]), k.startsWith('rot') ? half * DEG : k === 'scale' || k.startsWith('stretch') ? half : 1);
+  if (fade.some((v) => v < 1)) write('opacity', times.map((t, i) => evalClipProp(c, 'opacity', c.start + t) * fade[i]), half / 4);
+  return ops;
+}
 
 /** Um grupo dentro do que está sendo desfeito: o lugar dele conta a partir do ponto do meio. */
 function bakeGroup(p: Project, c: Clip, only: string): Op[] {

@@ -11,12 +11,28 @@ const n = (v: number) => Math.round(v * 1e4) / 1e4;
 /** O ponto que puxa o arco de uma linha de dois pontos (`bend`, % do tamanho dela, para um lado). */
 export const bendPoint = (a: P2, b: P2, bend: number): P2 => [(a[0] + b[0]) / 2 - ((b[1] - a[1]) * bend) / 100, (a[1] + b[1]) / 2 + ((b[0] - a[0]) * bend) / 100];
 
-/** A linha que passa pelos pontos: reta, em curva suave, ou (com 2 pontos) arqueada para um lado (`bend`, % do tamanho). */
-export function pointsPath(pts: readonly P2[], smooth = false, bend = 0): string {
+/** Como a linha passa pelos pontos (os campos da forma). */
+export type LineHow = Pick<ShapeSpec, 'smooth' | 'bend' | 'sCurve' | 'ends'>;
+
+/** Os dois pontos que puxam a curva em S: a linha sai e chega retinha (por `ends`, ou no sentido em que ela é mais comprida). */
+export function swayPoints(a: P2, b: P2, how: LineHow): [P2, P2] {
+  const d: P2 = [b[0] - a[0], b[1] - a[1]];
+  const along: P2 = Math.abs(d[0]) >= Math.abs(d[1]) ? [Math.sign(d[0]) || 1, 0] : [0, Math.sign(d[1])];
+  const pull = (at: P2, u: P2): P2 => {
+    const len = (Math.max(Math.abs(d[0] * u[0] + d[1] * u[1]), Math.hypot(...d) / 2) * (how.bend ?? 0)) / 100;
+    return [at[0] + u[0] * len, at[1] + u[1] * len];
+  };
+  return [pull(a, how.ends?.[0] ?? along), pull(b, how.ends?.[1] ?? [-along[0], -along[1]])];
+}
+
+/** A linha que passa pelos pontos: reta, em curva suave, ou (com 2 pontos) arqueada para um lado ou em S (`bend`, % do tamanho). */
+export function pointsPath(pts: readonly P2[], how: LineHow = {}): string {
+  const { smooth, bend } = how;
   if (pts.length < 2) return '';
   const at = (p: P2) => `${n(p[0])} ${n(p[1])}`;
   if (pts.length === 2 && bend) {
     const [a, b] = pts;
+    if (how.sCurve) return `M${at(a)}C${swayPoints(a, b, how).map(at).join(' ')} ${at(b)}`;
     return `M${at(a)}Q${at(bendPoint(a, b, bend))} ${at(b)}`;
   }
   if (!smooth || pts.length < 3) return `M${pts.map(at).join('L')}`;
@@ -31,7 +47,7 @@ export function pointsPath(pts: readonly P2[], smooth = false, bend = 0): string
 /** O traçado da forma em px, com o meio dela em 0,0 (no desenho importado, na unidade dele). */
 export function shapeD(sh: ShapeSpec): string {
   const [w, h] = [sh.width / 2, sh.height / 2];
-  if (sh.type === 'path') return sh.points ? pointsPath(sh.points, sh.smooth, sh.bend) : (sh.d ?? '');
+  if (sh.type === 'path') return sh.points ? pointsPath(sh.points, sh) : (sh.d ?? '');
   // Os dois começam em cima, no meio, e seguem o relógio: é por ali que o contorno começa a se desenhar.
   if (sh.type === 'ellipse') return `M0 ${n(-h)}A${n(w)} ${n(h)} 0 0 1 0 ${n(h)}A${n(w)} ${n(h)} 0 0 1 0 ${n(-h)}Z`;
   const r = Math.max(0, Math.min(sh.radius, w, h));
@@ -111,8 +127,8 @@ export function drawnLine(sh: ShapeSpec, scale = 1): DrawnLine {
 export const lineReach = (sh: ShapeSpec): number => (sh.stroke ? Math.max((sh.strokeWidth ?? 0) / 2, tipSize(sh)) : 0);
 
 /** A linha por estes pontos: eles em volta do meio, onde fica esse meio e o tamanho da caixa. */
-export function centerPoints(pts: readonly P2[], smooth = false, bend = 0): { points: P2[]; x: number; y: number; width: number; height: number } {
-  const [x, y, w, h] = polyBox(flattenPath(pointsPath(pts, smooth, bend), 0.25));
+export function centerPoints(pts: readonly P2[], how: LineHow = {}): { points: P2[]; x: number; y: number; width: number; height: number } {
+  const [x, y, w, h] = polyBox(flattenPath(pointsPath(pts, how), 0.25));
   const [cx, cy] = [n(x + w / 2), n(y + h / 2)];
   return { points: pts.map(([a, b]): P2 => [n(a - cx), n(b - cy)]), x: cx, y: cy, width: Math.max(1, n(w)), height: Math.max(1, n(h)) };
 }

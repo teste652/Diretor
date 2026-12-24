@@ -15,10 +15,10 @@ import { clipBars, NO_BARS, zoomLimit } from './bars';
 import { forgottenLayers } from './forgotten';
 import { type Clip, type ImageClip, type MediaItem, type Project, type ShapeClip, type VideoClip, type VisualClip, in3D, type Layer3DClip } from './model';
 import { TRANSITION_MAX } from './transitions';
-import { evalClipProp, flatTurn } from './properties';
-import { imageFit, videoFit, visibleClipsAt } from './render';
+import { evalClipProp, flatTurn, stretchOf } from './properties';
+import { imageFit, shapeRect, videoFit, visibleClipsAt } from './render';
 import { maskSetAlpha, masksAt } from './mask';
-import { type Camera3D, cameraAt, projectedQuad, worldMatrix } from './scene3d';
+import { type Camera3D, cameraAt, planeMatrix, projectedQuad } from './scene3d';
 
 /**
  * Transparência de uma imagem numa grade de `cols`×`rows` pedaços (de cima para baixo, da esquerda para a direita):
@@ -236,11 +236,13 @@ export function layerCover(p: Project, c: VisualClip, t: number, opts: CoverageO
   const opacity = Math.min(1, Math.max(0, evalClipProp(c, 'opacity', t)));
   if (opacity <= 0 || !(pw > 0 && ph > 0)) return null;
   let quad: Pt[] | null;
-  if (in3D(c)) quad = projectedQuad((cam ?? (() => cameraAt(p, t)))(), W, H, worldMatrix(p, c as Layer3DClip, t), pw, ph);
+  if (in3D(c)) quad = projectedQuad((cam ?? (() => cameraAt(p, t)))(), W, H, planeMatrix(p, c as Layer3DClip, t), pw, ph);
   else {
     const sc = evalClipProp(c, 'scale', t);
     if (!(sc > 0)) return null;
-    quad = turnedQuad(W / 2 + evalClipProp(c, 'x', t), H / 2 + evalClipProp(c, 'y', t), pw * sc, ph * sc, flatTurn(c, t));
+    const r = c.kind === 'shape' ? shapeRect(p, c, t) : null;
+    const [ex, ey] = stretchOf(c, t) ?? [1, 1];
+    quad = r ? turnedQuad(r.x + r.w / 2, r.y + r.h / 2, r.w, r.h, flatTurn(c, t)) : turnedQuad(W / 2 + evalClipProp(c, 'x', t), H / 2 + evalClipProp(c, 'y', t), pw * sc * ex, ph * sc * ey, flatTurn(c, t));
   }
   if (!quad) return null;
   const map = quadMap(quad);

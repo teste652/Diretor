@@ -41,7 +41,7 @@ import { presetsFor } from '../core/operations';
 import { DEFAULT_FOG_COLOR, focusFor } from '../core/lens';
 import { evalClipProp, flatTurn, handlesOf, keyframeAt, keyframeSegment, numToColor, propAtPlayhead, propDef, sortedKeyframes } from '../core/properties';
 import { hitTest, imageRect, isActiveAt, layoutText, planeSize, renderFrame, sceneSource, shapeRect, type VideoFrame, videoRect, visibleClipsAt } from '../core/render';
-import { type Vec3, apply, cameraAt, insideQuad, sceneAt, worldMatrix } from '../core/scene3d';
+import { type Vec3, apply, cameraAt, insideQuad, planeMatrix, sceneAt, worldMatrix } from '../core/scene3d';
 import {
   type EditView,
   type Gizmo,
@@ -72,6 +72,7 @@ import { imageGetter, imagePool, isImagePath } from './images';
 import { importImage, importPaths } from './MediaPanel';
 import { onPreviewDrawn, previewPool, togglePlay, liveFrames } from './Preview';
 import { fmtTime, playback, session, usePlayback, useSession } from './store';
+import { AnchorField, StretchRows } from './Inspector';
 import { LookRow, ShapeSection } from './LookPanel';
 import { ColorField, Icon, NumberField, TextField, run, showToast } from './ui';
 import { CurvePicker, SegmentCurvePicker } from './CurvePicker';
@@ -129,7 +130,7 @@ function quadIn(p: Project, c: Layer3DClip, t: number, proj: Projector): { x: nu
   const sz = planeSize(measureCtx(), p, c, t, frames, images);
   if (!sz) return null;
   ({ p, c } = settled(p, c, t));
-  const w = worldMatrix(p, c, t);
+  const w = planeMatrix(p, c, t);
   const out = [];
   for (const [x, y] of [
     [-sz.w / 2, sz.h / 2],
@@ -159,8 +160,8 @@ function flatRect(p: Project, c: Clip, t: number): { x: number; y: number; w: nu
   if (c.kind === 'shape') return shapeRect(p, c, t);
   if (c.kind === 'title' || c.kind === 'caption') {
     const L = layoutText(measureCtx(), p, c, t);
-    const w = (L.width + c.style.fontSize * 0.9) * L.scale;
-    const h = (L.height + c.style.fontSize * 0.4) * L.scale;
+    const w = (L.width + c.style.fontSize * 0.9) * L.scale * (L.stretch?.[0] ?? 1);
+    const h = (L.height + c.style.fontSize * 0.4) * L.scale * (L.stretch?.[1] ?? 1);
     return { x: L.cx - w / 2, y: L.cy - h / 2, w, h };
   }
   return null;
@@ -419,7 +420,7 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
   const v = (prop: string) => propAtPlayhead(c, prop, t).value;
   const put = (values: Record<string, number>, label: string) => run(valueOps(c, values, t), label);
   const spatial = c.kind === 'camera' || in3D(c);
-  const solidKind = (c.kind === 'title' || c.kind === 'shape' || c.kind === 'image') && in3D(c);
+  const solidKind = (c.kind === 'title' || c.kind === 'shape' || c.kind === 'image') && in3D(c) && !isGroup(c);
   const solid = (c as TitleClip | ShapeClip | ImageClip).solid;
   const setSolid = (patch: Record<string, unknown>, label: string) => run([{ op: 'updateClip', clipId: c.id, set: { solid: { ...(solid ?? DEFAULT_SOLID), ...patch } } }], label);
   const presets = presetsFor(c);
@@ -498,6 +499,7 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                 <ResetButton clip={c} values={{ scale: 1 }} time={t} label="o tamanho" />
                 <GroupDiamond clip={c} props={['scale']} time={t} label="tamanho" />
               </div>
+              <StretchRows key={c.id} clip={c} time={t} />
             </>
           )}
           {solidKind && (
@@ -604,7 +606,8 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                   </div>
                 </>
               )}
-              {c.kind === 'shape' && <ShapeSection clip={c} time={t} project={session.view} />}
+              {c.kind === 'shape' && !isGroup(c) && <ShapeSection clip={c} time={t} project={session.view} />}
+              {(c.kind === 'shape' || c.kind === 'title') && <AnchorField clip={c} time={t} />}
               {spatial && (
                 <div className="field">
                   <label title="A camada anda e gira junto com a outra (como pendurada nela)">Seguir</label>

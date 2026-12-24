@@ -254,6 +254,10 @@ export const PROPS: PropDef[] = [
   { name: 'y', label: 'Posição Y', unit: 'px', min: -20000, max: 20000, default: 0, step: 1, kinds: ['video', 'title', 'caption', 'image', 'shape', 'camera'] },
   // O "Tamanho" da tela (em % nas Propriedades e no Motion 3D): 1 = o tamanho normal. A legenda cresce em volta do meio.
   { name: 'scale', label: 'Tamanho', unit: '×', min: 0, max: 10, default: 1, step: 0.01, kinds: ['video', 'title', 'caption', 'image', 'shape'], sparseIn: ['caption'] },
+  // Largura e altura separadas: multiplicam o Tamanho, no espaço da camada (antes do giro). Num grupo 3D, ou numa camada
+  // 3D que outras seguem, achatam também o caminho de quem está dentro.
+  { name: 'stretchX', label: 'Esticar na largura', unit: '×', min: 0, max: 10, default: 1, step: 0.01, kinds: ['title', 'image', 'shape'], sparse: true },
+  { name: 'stretchY', label: 'Esticar na altura', unit: '×', min: 0, max: 10, default: 1, step: 0.01, kinds: ['title', 'image', 'shape'], sparse: true },
   { name: 'opacity', label: 'Opacidade', unit: '', min: 0, max: 1, default: 1, step: 0.01, kinds: ['video', 'title', 'caption', 'image', 'shape'] },
   // Espaço 3D: Z positivo vem para perto da câmera (fica maior), negativo vai para longe. Giro em graus.
   space('z', 'Posição Z', { unit: 'px', min: -20000, max: 20000 }),
@@ -303,12 +307,14 @@ export const PROPS: PropDef[] = [
   look('shapeStroke', 'Espessura do contorno', ['shape'], 'shape.strokeWidth', { max: 200, step: 0.5 }),
   look('shapeBlur', 'Desfoque da forma', ['shape'], 'shape.blur', { step: 0.5 }),
   look('shapeAngle', 'Direção do degradê', ['shape'], 'shape.angle', { unit: '°', min: -360, max: 360 }),
+  look('lineBend', 'Curva da linha', ['shape'], 'shape.bend', { unit: '%', min: -200, max: 200 }),
   look('drawFrom', 'Desenhar de', ['shape'], 'shape.from', { unit: '%', max: 100, step: 0.5 }),
   look('drawTo', 'Desenhar até', ['shape'], 'shape.to', { unit: '%', max: 100, default: 100, step: 0.5 }),
   lookColor('shapeColor', 'Cor', ['shape'], 'shape.color'),
   lookColor('shapeColor2', '2ª cor', ['shape'], 'shape.color2'),
   lookColor('strokeColor', 'Cor do contorno', ['shape'], 'shape.stroke'),
   look('letterSpacing', 'Espaço entre letras', ['title'], 'style.letterSpacing', { min: -50, max: 200, step: 0.5 }),
+  look('wordSpacing', 'Espaço entre palavras', ['title'], 'style.wordSpacing', { min: -100, max: 500, step: 0.5 }),
   lookColor('textColor', 'Cor do texto', ['title'], 'style.color'),
   look('textStroke', 'Contorno do texto', ['title'], 'style.strokeWidth', { max: 40, step: 0.5 }),
   look('neonPower', 'Força do neon', ['title'], 'style.neon.power', { unit: '%', max: 200, default: 100 }),
@@ -352,7 +358,8 @@ export function propsForKind(kind: ClipKind): PropDef[] {
  * Escala: os dois mexem na camada como as alças da prévia.
  */
 export function editorPropsForKind(kind: ClipKind): PropDef[] {
-  const list = propsForKind(kind).filter((p) => !p.group && p.name !== 'volume');
+  // Esticar só na largura ou na altura fica recolhido embaixo do Tamanho.
+  const list = propsForKind(kind).filter((p) => !p.group && p.name !== 'volume' && p.name !== 'stretchX' && p.name !== 'stretchY');
   const turn = list.findIndex((p) => p.name === 'rotZ');
   const scale = list.findIndex((p) => p.name === 'scale');
   if (turn >= 0 && scale >= 0 && turn !== scale + 1) list.splice(scale + 1, 0, ...list.splice(turn, 1));
@@ -363,6 +370,13 @@ export function editorPropsForKind(kind: ClipKind): PropDef[] {
 export function flatTurn(clip: Clip, timelineT: number): number {
   if (!propDef('rotZ')!.kinds.includes(clip.kind)) return 0;
   return evalClipProp(clip, 'rotZ', timelineT);
+}
+
+/** O quanto a camada está esticada na largura e na altura (null: não está). */
+export function stretchOf(clip: Clip, timelineT: number): [number, number] | null {
+  if (!clip.props.stretchX && !clip.props.stretchY) return null;
+  const s: [number, number] = [Math.max(0, evalClipProp(clip, 'stretchX', timelineT)), Math.max(0, evalClipProp(clip, 'stretchY', timelineT))];
+  return s[0] === 1 && s[1] === 1 ? null : s;
 }
 
 /** Propriedades do espaço 3D (tela Motion 3D). */
@@ -588,6 +602,8 @@ export function evalProp(p: AnimProp | undefined, t: number, fallback: number): 
   const span = b.t - a.t;
   const u = span <= 0 ? 1 : (t - a.t) / span;
   if (a.v >= COLOR_BASE && b.v >= COLOR_BASE) return mixColor(a.v, b.v, ease(a.ease, u, a.curve));
+  // Zoom constante: a cada instante, a mesma porcentagem a mais (só faz sentido com os dois valores acima de zero).
+  if (a.ease === 'zoomEven' && a.v > 0 && b.v > 0) return a.v * Math.pow(b.v / a.v, Math.min(1, u));
   return a.v + (b.v - a.v) * ease(a.ease, u, a.curve);
 }
 
@@ -618,7 +634,7 @@ export function clipLocalTime(clip: Clip, timelineT: number): number {
 export function propAtPlayhead(clip: Clip, name: string, timelineT: number): { local: number; value: number; keyframe?: Keyframe } {
   const local = clipLocalTime(clip, timelineT);
   const ap = clip.props[name];
-  return { local, value: evalProp(ap, local, propDef(name)?.default ?? 0), keyframe: keyframeAt(ap, local) };
+  return { local, value: evalWith(clip, name, local), keyframe: keyframeAt(ap, local) };
 }
 
 /**
@@ -628,7 +644,26 @@ export function propAtPlayhead(clip: Clip, name: string, timelineT: number): { l
 export function evalClipProp(clip: Clip, name: string, timelineT: number): number {
   const ap = clip.props[name];
   const t = timelineT - clip.start;
-  return evalProp(ap, onKeyframe(ap, t), propDef(name)?.default ?? 0);
+  return evalWith(clip, name, onKeyframe(ap, t));
+}
+
+/**
+ * O valor no instante `t` do clipe. Na Posição, um trecho em Zoom constante anda junto do Tamanho (se ele tem o mesmo
+ * trecho, na mesma curva): o ponto para onde o zoom vai fica parado na tela.
+ */
+function evalWith(clip: Clip, name: string, t: number): number {
+  const ap = clip.props[name];
+  if ((name === 'x' || name === 'y') && ap?.keyframes.some((k) => k.ease === 'zoomEven')) {
+    const at = (p: AnimProp | undefined) => {
+      const s = sortedKeyframes(p?.keyframes ?? []);
+      const j = s.findIndex((k, i) => k.t <= t && t < (s[i + 1]?.t ?? -Infinity));
+      return j < 0 || s[j].ease !== 'zoomEven' ? null : [s[j], s[j + 1]];
+    };
+    const [own, size] = [at(ap), at(clip.props.scale)];
+    if (own && size && Math.abs(own[0].t - size[0].t) < 2e-3 && Math.abs(own[1].t - size[1].t) < 2e-3 && Math.abs(size[1].v - size[0].v) > 1e-6)
+      return own[0].v + ((own[1].v - own[0].v) * (evalProp(clip.props.scale, t, 1) - size[0].v)) / (size[1].v - size[0].v);
+  }
+  return evalProp(ap, t, propDef(name)?.default ?? 0);
 }
 
 /** `t`, ou o tempo do ponto de animação que está logo depois dele (dentro da folga do arredondamento). */

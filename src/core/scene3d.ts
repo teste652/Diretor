@@ -10,9 +10,10 @@
 // Câmera padrão: o plano z = 0 aparece pixel por pixel como na tela Editar. Ligar
 // o 3D de uma camada não muda nada na imagem até ela andar em Z ou girar.
 
-import { type CameraClip, type Clip, type Layer3DClip, type Project, type VideoClip, is3D, isSpatial, parentOf } from './model';
+import { textWidth } from './textWidth';
+import { ANCHOR_SIDE, type CameraClip, type Clip, type Layer3DClip, type Project, type VideoClip, is3D, isSpatial, parentOf } from './model';
 import { type ClipGlue, glueCameraMatrix, glueLine } from './glue';
-import { evalClipProp } from './properties';
+import { evalClipProp, stretchOf } from './properties';
 
 /** Matriz 4×4 em colunas (como Matrix4.elements do three.js). */
 export type Mat4 = number[];
@@ -156,13 +157,13 @@ function glueMatrix(p: Project, c: Layer3DClip, t: number, shown?: ShownTime): M
 }
 
 /** Matriz própria (sem a camada seguida) de uma camada 3D ou câmera no instante `t`. Presa no vídeo, a partir do ponto preso. */
-export function localMatrix(p: Project, c: Layer3DClip | CameraClip, t: number, shown?: ShownTime): Mat4 {
+export function localMatrix(p: Project, c: Layer3DClip | CameraClip, t: number, shown?: ShownTime, plane = false): Mat4 {
   const glued = c.kind !== 'camera' && glueMatrix(p, c, t, shown);
-  if (glued) return multiply(glued, freeMatrix(p, c, t));
-  return freeMatrix(p, c, t);
+  if (glued) return multiply(glued, freeMatrix(p, c, t, plane));
+  return freeMatrix(p, c, t, plane);
 }
 
-function freeMatrix(p: Project, c: Layer3DClip | CameraClip, t: number): Mat4 {
+function freeMatrix(p: Project, c: Layer3DClip | CameraClip, t: number, plane: boolean): Mat4 {
   const pos: Vec3 = [evalClipProp(c, 'x', t), -evalClipProp(c, 'y', t), evalClipProp(c, 'z', t)];
   if (c.kind === 'camera') {
     // A câmera gira em volta do ponto para onde olha (órbita), a uma distância fixa na frente dela.
@@ -170,12 +171,32 @@ function freeMatrix(p: Project, c: Layer3DClip | CameraClip, t: number): Mat4 {
     return multiply(compose(pos, rotationAt(c, t), [1, 1, 1]), translation([0, 0, D]));
   }
   const s = Math.max(1e-6, evalClipProp(c, 'scale', t));
-  return compose(pos, rotationAt(c, t), [s, s, s]);
+  const [ex, ey] = stretchOf(c, t) ?? [1, 1];
+  const size: Vec3 = [s * Math.max(1e-6, ex), s * Math.max(1e-6, ey), s];
+  // O grupo gira e cresce em volta do ponto central dele; as camadas de dentro continuam nos lugares do quadro.
+  if (c.kind === 'shape' && c.group) {
+    const { x, y } = c.group;
+    return multiply(compose([pos[0] + x, pos[1] - y, pos[2]], rotationAt(c, t), size), translation([-x, y, 0]));
+  }
+  if (plane && c.kind === 'title' && c.anchor) {
+    // Como na camada plana (layoutText): a borda fica na posição, e o giro e o Tamanho são em volta do meio do texto.
+    const off = ANCHOR_SIDE[c.anchor][0] * textWidth(p, c, t) * (c.props.outerSize?.value ?? 1);
+    const tilt = c.props.outerTurn?.value ?? 0;
+    pos[0] += off * Math.cos(tilt);
+    pos[1] -= off * Math.sin(tilt);
+  }
+  const m = compose(pos, rotationAt(c, t), size);
+  if (!plane || c.kind !== 'shape' || !c.anchor) return m;
+  const [ax, ay] = ANCHOR_SIDE[c.anchor];
+  return multiply(m, translation([ax * c.shape.width, -ay * c.shape.height, 0]));
 }
 
+/** Onde fica o meio do desenho da camada: a matriz dela, mais o que o ponto preso afasta (quem a segue não vai junto). */
+export const planeMatrix = (p: Project, c: Layer3DClip, t: number, shown?: ShownTime): Mat4 => worldMatrix(p, c, t, shown, true);
+
 /** Matriz no espaço 3D: a própria vezes a da camada seguida (e a dela, até o fim da corrente). */
-export function worldMatrix(p: Project, c: Layer3DClip | CameraClip, t: number, shown?: ShownTime): Mat4 {
-  let m = localMatrix(p, c, t, shown);
+export function worldMatrix(p: Project, c: Layer3DClip | CameraClip, t: number, shown?: ShownTime, plane = false): Mat4 {
+  let m = localMatrix(p, c, t, shown, plane);
   const seen = new Set([c.id]);
   let par = parentOf(p, c);
   while (par && !seen.has(par.id)) {
@@ -258,7 +279,7 @@ export function sceneAt(
     time: t,
     camera,
     nodes: clips.map((c) => {
-      const world = worldMatrix(p, c, t, shown);
+      const world = planeMatrix(p, c, t, shown);
       const g = c.glue;
       const arc = c.kind === 'title' ? evalClipProp(c, 'arc', t) : 0;
       const line = g && glueLine(p, g, t, shown);

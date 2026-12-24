@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CURVE_Y_MAX, CURVE_Y_MIN, type Clip, type Curve, type Easing } from '../core/model';
 import { ease as easeAt, handlesOf, keyframeSegment } from '../core/properties';
-import { run } from './ui';
+import { NumberField, run } from './ui';
 
 /** As curvas da galeria, na ordem em que aparecem. */
 export const CURVE_PRESETS: { ease: Easing; label: string; hint: string }[] = [
@@ -15,6 +15,7 @@ export const CURVE_PRESETS: { ease: Easing; label: string; hint: string }[] = [
   { ease: 'easeIn', label: 'Acelerar', hint: 'Sai devagar e chega rápido.' },
   { ease: 'easeOut', label: 'Desacelerar', hint: 'Sai rápido e chega devagar.' },
   { ease: 'softLand', label: 'Chegada longa', hint: 'Arranca logo e chega bem devagar, sem tranco. Boa para câmera e zoom.' },
+  { ease: 'zoomEven', label: 'Zoom constante', hint: 'Para o Tamanho e o zoom da câmera: cresce sempre no mesmo ritmo, sem parecer que freia no fim.' },
   { ease: 'backOut', label: 'Passa e volta', hint: 'Passa um pouco do ponto e volta para ele.' },
   { ease: 'backIn', label: 'Recua e vai', hint: 'Recua um pouco antes de ir.' },
   { ease: 'backInOut', label: 'Recua e passa', hint: 'Recua antes de ir e passa do ponto antes de chegar.' },
@@ -36,7 +37,7 @@ function samples(v: EaseValue, n = 48): [number, number][] {
   const out: [number, number][] = [];
   for (let i = 0; i <= n; i++) {
     const x = i / n;
-    out.push([x, i === n ? (v.ease === 'hold' ? 0 : 1) : easeAt(v.ease, x, v.curve)]);
+    out.push([x, i === n ? (v.ease === 'hold' ? 0 : 1) : v.ease === 'zoomEven' ? (Math.pow(5, x) - 1) / 4 : easeAt(v.ease, x, v.curve)]);
   }
   out.push([1, 1]);
   return out;
@@ -136,6 +137,26 @@ export function CurveEditor({ value, onCommit }: { value: EaseValue; onCommit: (
         {handle(0)}
         {handle(1)}
       </svg>
+      <div className="curve-numbers">
+        {(['Começo: tempo', 'Começo: valor', 'Fim: tempo', 'Fim: valor'] as const).map((label, i) => (
+          <label key={label} title={i % 2 ? `De ${CURVE_Y_MIN} a ${CURVE_Y_MAX}: 0 é o valor do começo e 1 o do fim` : 'De 0 (começo do trecho) a 1 (fim)'}>
+            {label}
+            <NumberField
+              value={c[i]}
+              min={i % 2 ? CURVE_Y_MIN : 0}
+              max={i % 2 ? CURVE_Y_MAX : 1}
+              step={0.01}
+              digits={2}
+              testId={`curve-number-${i}`}
+              onCommit={(v) => {
+                const n = [...c] as Curve;
+                n[i] = v;
+                onCommit(n);
+              }}
+            />
+          </label>
+        ))}
+      </div>
       <p className="hint">Arraste as bolinhas amarelas para ajustar o trecho. A da esquerda muda o começo e a da direita muda a chegada. Acima da linha de cima a animação passa do ponto. Abaixo da linha de baixo, recua.</p>
     </div>
   );

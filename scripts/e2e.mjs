@@ -6202,7 +6202,7 @@ const kfs = await ev((id) => {
   return { rotX: c.props.rotX?.keyframes.length, rotY: c.props.rotY?.keyframes.map((k) => `${k.t}:${k.ease}`), rows: document.querySelectorAll('[data-testid=key]').length };
 }, textId);
 check('o losango do Giro põe pontos em X, Y e Z, e Mola vale para os pontos da camada', kfs.rotX === 1 && kfs.rotY?.length === 2 && kfs.rotY.every((k) => k.endsWith('spring')) && kfs.rows >= 4, JSON.stringify(kfs));
-// Curvas: a galeria tem as 13 prontas; arrastar a bolinha do começo no editor grava uma curva própria em
+// Curvas: a galeria tem as 14 prontas; arrastar a bolinha do começo no editor grava uma curva própria em
 // todos os pontos da camada (um passo de desfazer), e Ctrl+Z volta para a Mola.
 const tiles = await page.locator('.curve-tile').count();
 const knob = await page.locator('[data-testid=curve-handle-start]').boundingBox().catch(() => null);
@@ -6220,8 +6220,8 @@ const custom = await ev((id) => {
 await ev(() => window.__diretor.session.undo());
 const curveUndone = await ev((id) => window.__diretor.session.view.clips.find((x) => x.id === id).props.rotY.keyframes.map((k) => k.ease), textId);
 check(
-  'curvas: 13 prontas na galeria e a bolinha do começo grava uma curva própria em todos os pontos (Ctrl+Z volta à Mola)',
-  tiles === 13 && custom.eases.every((e) => e === 'custom') && !!custom.curve && custom.curve[1] > 0.4 && custom.label === 'Curva de todos: personalizada' && curveUndone.every((e) => e === 'spring'),
+  'curvas: 14 prontas na galeria e a bolinha do começo grava uma curva própria em todos os pontos (Ctrl+Z volta à Mola)',
+  tiles === 14 && custom.eases.every((e) => e === 'custom') && !!custom.curve && custom.curve[1] > 0.4 && custom.label === 'Curva de todos: personalizada' && curveUndone.every((e) => e === 'spring'),
   `${tiles} curvas · ${JSON.stringify(custom)} · depois de desfazer ${curveUndone}`,
 );
 await page.keyboard.press('Escape');
@@ -11764,6 +11764,33 @@ dropIfOk(pedacos, pedOk);
       Math.abs(joint[0].end - joint[2].end) < 0.02,
     JSON.stringify(joint),
   );
+
+  // O mesmo número em todas: somar 40 em X e pôr 2 em Na frente.
+  await page.selectOption('[data-testid=multi-value-prop]', 'x');
+  await page.locator('[data-testid=multi-value]').fill('40');
+  await page.click('[data-testid=multi-value-apply]');
+  await page.selectOption('[data-testid=multi-value-prop]', 'level');
+  await page.click('[data-testid=multi-value-set]');
+  await page.locator('[data-testid=multi-value]').fill('2');
+  await page.click('[data-testid=multi-value-apply]');
+  const many = await ev(() => ['a', 'b', 'c'].map((k) => window.__diretor.session.project.clips.find((c) => c.id === `pc_${k}`)).map((c) => [c.props.x?.value ?? 0, c.level]));
+  check('Mudar em todas: soma 40 na posição de cada uma e põe o mesmo Na frente', many.every(([x, level], i) => Math.abs(x - joint[i].x - 40) < 0.01 && level === 2), JSON.stringify({ many, joint }));
+
+  // Grupo meio transparente: as camadas dele se juntam antes (o verde da frente não deixa ver o vermelho de trás).
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      ...['a', 'b'].map((k) => ({ op: 'updateClip', clipId: `pc_${k}`, set: { start: 0, duration: 4, level: 0 } })),
+      ...['a', 'b'].flatMap((k) => ['x', 'y'].map((prop) => ({ op: 'setProperty', clipId: `pc_${k}`, prop, value: 0 }))),
+      { op: 'updateClip', clipId: 'pc_a', set: { shape: { width: 300 } } },
+      { op: 'group', clipIds: ['pc_a', 'pc_b'], id: 'pc_g' },
+      { op: 'setProperty', clipId: 'pc_g', prop: 'opacity', value: 0.5 },
+    ]);
+  });
+  const [alone, over, bare] = await colorAt([[120, 0], [0, 0], [500, 0]], 1);
+  const halfOf = (c, full) => near(c, full.map((v, i) => (v + bare[i]) / 2), 24);
+  check('opacidade do grupo: ele some como uma peça só', halfOf(alone, [224, 64, 64]) && halfOf(over, [64, 192, 96]), JSON.stringify({ alone, over, bare }));
+  await ev(() => window.__diretor.session.dispatch([{ op: 'ungroup', clipId: 'pc_g' }, { op: 'setProperty', clipId: 'pc_a', prop: 'opacity', value: 1 }, { op: 'updateClip', clipId: 'pc_a', set: { shape: { width: 120 } } }]));
 
   // Na frente: o texto fica por cima de toda forma, até alguém trazer a forma.
   await ev(() => {
