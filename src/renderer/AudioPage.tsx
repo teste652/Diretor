@@ -314,12 +314,12 @@ function MixerPanel({ project, selected }: { project: Project; selected: string[
       {quiet && (
         <button
           className="btn"
-          style={{ width: '100%', marginBottom: 10 }}
+          style={{ width: '100%', flex: 'none', margin: '10px 0' }}
           title="A Música começa em −12 dB para dar lugar à voz. Aqui não há voz: em 0 dB, a prévia e a exportação em Original ficam no volume da gravação."
           onClick={() => run([{ op: 'updateTrack', trackId: quiet.id, set: { gainDb: 0 } }], 'Volume da música')}
           data-testid="music-full"
         >
-          Música em {fmtDb(quiet.gainDb)}, sem voz: pôr em 0 dB
+          Sem voz: pôr a música em 0 dB
         </button>
       )}
       <PieceVolume project={project} selected={selected} />

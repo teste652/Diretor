@@ -12425,7 +12425,7 @@ dropIfOk(pedacos, pedOk);
     d.pages.set('editar');
     d.playback.seek(0);
   });
-  const clipsB3 = (kind) => ev((k) => window.__diretor.session.project.clips.filter((c) => c.kind === k).map((c) => ({ id: c.id, name: c.name, start: c.start, duration: c.duration })), kind);
+  const clipsB3 = (kind) => ev((k) => window.__diretor.session.project.clips.filter((c) => c.kind === k).map((c) => ({ id: c.id, trackId: c.trackId, name: c.name, start: c.start, duration: c.duration })), kind);
 
   // Um som pronto: o + põe na faixa Música, na agulha.
   await ev(() => window.__diretor.playback.seek(1));
@@ -12435,7 +12435,7 @@ dropIfOk(pedacos, pedOk);
   await untilMs(async () => (await clipsB3('audio')).length === 1, 15_000);
   const sndB3 = await clipsB3('audio');
   await shot('sons-1-prontos');
-  check('Sons prontos: o + põe o som na linha do tempo, em volta da agulha', sndB3.length === 1 && sndB3[0].start <= 1.01 && sndB3[0].start + sndB3[0].duration > 1, JSON.stringify(sndB3));
+  check('Sons prontos: o + põe o som na faixa Sons, em volta da agulha', sndB3.length === 1 && sndB3[0].trackId === 'trk_sounds' && sndB3[0].start <= 1.01 && sndB3[0].start + sndB3[0].duration > 1, JSON.stringify(sndB3));
   // A busca acha sem acento e pelo que o som é ("dinheiro" acha a caixa registradora e a moeda); o achado entra na agulha.
   await page.getByTestId('ready-sounds-search').fill('dinheiro');
   const foundB3 = await ev(() => [...document.querySelectorAll('[data-testid=ready-sounds] .sfx-tile')].map((b) => b.getAttribute('data-testid')));
