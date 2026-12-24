@@ -6,7 +6,7 @@ import { VideoPool, preflight, seekExact } from './video';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
-import { scene3d } from './scene3dPass';
+import { scene3d, sure3d } from './scene3dPass';
 import { cutouts } from './cutouts';
 import { erases } from './erases';
 import { imageGetter, imagePool, previewImageGetter } from './images';
@@ -303,17 +303,22 @@ async function renderAndEncode(
       if (pool.failed.size) return await stop(`Um vídeo parou de abrir durante a exportação: ${[...pool.failed.keys()].join(', ')}`);
       await cutouts.open(project, t);
       await erases.open(project, t);
-      timer.time('render', () =>
-        renderFrame(ctx, project, t, {
-          getVideoFrame: (c) => videos.frame(c) ?? pool.frame(c),
-          getImage: images,
-          colorize,
-          transition,
-          scene3d: timed3d,
-          effect,
-          ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}),
-        }),
+      await sure3d(
+        () =>
+          timer.time('render', () =>
+            renderFrame(ctx, project, t, {
+              getVideoFrame: (c) => videos.frame(c) ?? pool.frame(c),
+              getImage: images,
+              colorize,
+              transition,
+              scene3d: timed3d,
+              effect,
+              ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}),
+            }),
+          ),
+        () => signal.cancelled,
       );
+      if (signal.cancelled) return await stop('Cancelado.');
       const data = timer.time('read', () => ctx.getImageData(0, 0, outW, outH).data);
       if (sending) {
         const accepted = await timer.timeAsync('encode', () => sending!);

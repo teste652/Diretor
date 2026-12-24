@@ -375,10 +375,19 @@ const MATERIAL: Record<Exclude<Material3D, 'cor'>, { roughness: number; metalnes
 /** As peças do volume, além da frente. */
 const bodyParts = (b: Body): THREE.Mesh[] => [b.walls, b.back, b.soft, b.veils?.face, b.veils?.walls, b.veils?.soft].filter((m): m is THREE.Mesh => !!m);
 
+/** Depois de falhar, quanto tempo até tentar abrir o 3D de novo (ms); a última espera se repete. */
+const RETRIES = [400, 1000, 2000, 5000, 10_000, 20_000];
+
 class Scene3DPass {
   private canvas: OffscreenCanvas | null = null;
   private renderer: THREE.WebGLRenderer | null = null;
-  private failed = false;
+  /** O 3D parou: o motivo e a próxima tentativa. A placa cheia ou reiniciando volta sozinha, sem fechar o Diretor. */
+  private broken: { why: string; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** Falhas seguidas, sem uma cena certa no meio: a espera cresce. */
+  private falls = 0;
+  private listeners = new Set<() => void>();
+  /** Quantas cenas não saíram (quem não pode errar um quadro compara antes e depois: ver sure3d). */
+  misses = 0;
   private scene = new THREE.Scene();
   private persp = new THREE.PerspectiveCamera();
   private ortho = new THREE.OrthographicCamera();
@@ -388,6 +397,7 @@ class Scene3DPass {
   private strips = new THREE.PlaneGeometry(1, 1, 128, 1);
   private measure = new OffscreenCanvas(1, 1).getContext('2d')!;
   private guides = new THREE.Group();
+  private light: THREE.DirectionalLight | null = null;
   private guideKey = '';
   private stamp = 0;
   /** Quantas vezes a cena já foi desenhada (para não limpar as camadas em uso). */
@@ -396,9 +406,14 @@ class Scene3DPass {
   last: 'gl' | null = null;
 
   private ensure(): boolean {
-    if (this.failed) return false;
+    if (this.broken) return false;
     const gl = this.renderer?.getContext();
     if (this.renderer && gl && !gl.isContextLost()) return true;
+    return this.open();
+  }
+
+  /** Abre a placa de vídeo para o 3D (de novo, se ela caiu). */
+  private open(): boolean {
     this.disposeRenderer();
     try {
       const cv = new OffscreenCanvas(16, 16);
@@ -416,18 +431,51 @@ class Scene3DPass {
       this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       this.scene.environmentIntensity = 0.9;
       pmrem.dispose();
-      const key = new THREE.DirectionalLight(0xffffff, 1.8);
-      key.position.set(-0.55, 0.9, 1);
-      this.scene.add(key, key.target);
+      if (!this.light) {
+        this.light = new THREE.DirectionalLight(0xffffff, 1.8);
+        this.light.position.set(-0.55, 0.9, 1);
+        this.scene.add(this.light, this.light.target);
+      }
       this.scene.add(this.guides);
+      if (r.getContext().isContextLost()) throw new Error('a placa de vídeo caiu ao abrir');
       this.canvas = cv;
       this.renderer = r;
       return true;
     } catch (e) {
       console.warn('3D sem placa de vídeo:', e);
-      this.failed = true;
+      this.fail(e);
       return false;
     }
+  }
+
+  private fail(e: unknown): void {
+    this.disposeRenderer();
+    clearTimeout(this.broken?.timer);
+    const wait = RETRIES[Math.min(this.falls++, RETRIES.length - 1)];
+    this.broken = { why: e instanceof Error ? e.message : String(e), timer: setTimeout(() => this.retry(), wait) };
+    this.tell();
+  }
+
+  /** Tenta agora (o botão do aviso, a exportação esperando). true: o 3D voltou. */
+  retry(): boolean {
+    if (!this.broken) return true;
+    clearTimeout(this.broken.timer);
+    if (!this.open()) return false;
+    this.broken = null;
+    this.tell();
+    return true;
+  }
+
+  /** O 3D parou? O motivo, para o aviso da prévia (null: tudo certo). */
+  problem = (): string | null => this.broken?.why ?? null;
+
+  subscribe = (fn: () => void): (() => void) => {
+    this.listeners.add(fn);
+    return () => void this.listeners.delete(fn);
+  };
+
+  private tell(): void {
+    for (const fn of this.listeners) fn();
   }
 
   private disposeRenderer(): void {
@@ -435,6 +483,8 @@ class Scene3DPass {
     this.entries.clear();
     try {
       this.renderer?.dispose();
+      // Devolve a memória da placa na hora (o contexto antigo ficaria até a limpeza do navegador).
+      this.renderer?.forceContextLoss();
     } catch {
       /* contexto perdido */
     }
@@ -1014,7 +1064,10 @@ class Scene3DPass {
    * desenhe-o logo, antes de pedir outra cena. null: sem placa de vídeo (a cena sai plana).
    */
   render(scene: Scene3D, width: number, height: number, source: (c: VideoClip | ImageClip) => VideoFrame | null, k: number, view?: View3D): OffscreenCanvas | null {
-    if (!this.ensure()) return null;
+    if (!this.ensure()) {
+      this.misses++;
+      return null;
+    }
     const r = this.renderer!;
     this.renders++;
     try {
@@ -1085,7 +1138,10 @@ class Scene3DPass {
       this.setGuides(scene, view);
       this.scene.background = view?.background !== undefined ? new THREE.Color(view.background) : null;
       r.render(this.scene, this.setCamera(cam, scene.width / scene.height, view?.orthoHeight));
+      // A placa caiu no meio do desenho: o canvas ficou vazio, e a cena sairia sem as letras.
+      if (r.getContext().isContextLost()) throw new Error('a placa de vídeo caiu no meio do desenho');
       this.last = 'gl';
+      this.falls = 0;
       // Limpa as camadas que não aparecem há mais tempo. Nunca as dos últimos desenhos: uma cena com mais camadas que o
       // teto (o logo partido em dezenas de faixas) refazia malha e textura de parte delas a cada quadro, e travava.
       if (this.entries.size > MAX_ENTRIES) {
@@ -1101,6 +1157,8 @@ class Scene3DPass {
       return this.canvas;
     } catch (e) {
       console.warn('Cena 3D não desenhou:', e);
+      this.misses++;
+      this.fail(e);
       return null;
     }
   }
@@ -1174,6 +1232,25 @@ function sceneProject(scene: Scene3D) {
 
 export const scene3dPass = new Scene3DPass();
 
-/** O gancho `scene3d` do renderFrame. */
+/** O gancho `scene3d` do renderFrame. null: o 3D parou (cada camada solta sai plana, ver flatWithout3D). */
 export const scene3d = (scene: Scene3D, width: number, height: number, source: (c: VideoClip | ImageClip) => VideoFrame | null, k: number) =>
   scene3dPass.render(scene, width, height, source, k);
+
+const WAITS = [0, 300, 800, 2000, 4000, 8000];
+const NO_3D = 'O 3D do Diretor parou (a placa de vídeo ficou sem memória ou reiniciou) e não voltou a tempo, então as letras em 3D sairiam fora do lugar. Feche outros programas pesados, ou feche e abra o Diretor, e tente de novo.';
+
+/**
+ * Um quadro que precisa sair certo (exportação, trecho pronto, rascunho da IA, imagem salva): se o 3D falhar no meio,
+ * espera ele voltar e desenha o mesmo quadro de novo. Não voltou: erro, nunca um quadro com as letras fora do lugar.
+ */
+export async function sure3d(draw: () => void, stopped: () => boolean = () => false): Promise<void> {
+  for (const ms of [...WAITS, -1]) {
+    const before = scene3dPass.misses;
+    draw();
+    if (scene3dPass.misses === before || stopped()) return;
+    if (ms < 0) break;
+    await new Promise((ok) => setTimeout(ok, ms));
+    scene3dPass.retry();
+  }
+  throw new Error(`${NO_3D}${scene3dPass.problem() ? ` (${scene3dPass.problem()})` : ''}`);
+}

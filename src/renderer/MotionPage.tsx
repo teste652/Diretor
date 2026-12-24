@@ -64,6 +64,7 @@ import {
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
+import { No3DNote, useNo3D } from './No3DNote';
 import { scene3d, scene3dPass } from './scene3dPass';
 import { useCutouts } from './cutouts';
 import { useErases } from './erases';
@@ -693,9 +694,9 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
   const view: EditView | null = kind === 'camera' ? { kind, camera: cameraAt(p, t) } : ortho && { ...ortho, orthoHeight: ortho.orthoHeight! / zoom };
   const proj = view ? projector(view, W, H, cw, ch) : null;
   const [tick, setTick] = useState(0);
-  const [no3d, setNo3d] = useState(false);
   useEffect(() => onPreviewDrawn(() => setTick((n) => n + 1)), []);
   useEffect(() => imagePool.onLoad(() => setTick((n) => n + 1)), []);
+  useNo3D();
   useCutouts();
   useErases();
   // Tocando: redesenha a cada quadro da tela (os vídeos andam pela prévia escondida).
@@ -725,7 +726,6 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
     if (view.kind === 'camera') {
       renderFrame(ctx, p, time, opts);
       close();
-      setNo3d(layers3D(p, time).length > 0 && !scene3dPass.available());
       return;
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -741,7 +741,6 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
     });
     if (img) ctx.drawImage(img, 0, 0);
     close();
-    setNo3d(!img);
   });
   void tick;
 
@@ -937,7 +936,7 @@ function Viewport({ project: p, base, selected, time: t, playing, setLive }: { p
             </div>
           )}
           {lookingThrough && <div className="motion-note">Você está olhando pela câmera: mexa nela em Frente, Topo ou Lado, ou pelos campos ao lado.</div>}
-          {no3d && <div className="motion-note warn">Este computador não abriu a placa de vídeo para o 3D: as camadas aparecem planas.</div>}
+          <No3DNote project={p} style={{ left: 10, right: 10, bottom: 10 }} />
         </div>
       </div>
       <Transport project={p} time={t} playing={playing} selected={selected} />

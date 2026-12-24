@@ -7,7 +7,7 @@ import { snapToFrame } from '../core/time';
 import { colorize } from './colorPass';
 import { fontsReady } from './fonts';
 import { imageGetter, imagePool } from './images';
-import { scene3d } from './scene3dPass';
+import { scene3d, sure3d } from './scene3dPass';
 import { frameAt, playback, shownProject } from './store';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
@@ -41,7 +41,8 @@ export async function renderStill(project: Project, t: number): Promise<Blob> {
     await fontsReady();
     const { width: W, height: H } = project.settings;
     const canvas = new OffscreenCanvas(W, H);
-    renderFrame(canvas.getContext('2d')!, project, t, { getVideoFrame: (c) => pool.frame(c), getImage: imageGetter(project), colorize, transition, scene3d, effect });
+    const ctx = canvas.getContext('2d')!;
+    await sure3d(() => renderFrame(ctx, project, t, { getVideoFrame: (c) => pool.frame(c), getImage: imageGetter(project), colorize, transition, scene3d, effect }));
     return await canvas.convertToBlob({ type: 'image/png' });
   } finally {
     pool.dispose();

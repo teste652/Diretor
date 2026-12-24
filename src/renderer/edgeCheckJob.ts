@@ -24,7 +24,7 @@ import { paintArea } from '../core/cutoutPaint';
 import { blobLine, FIX_PUSHES, type FixPlan, fixHelps, pickPush, planFix, planPaintFix, type Spot, spots } from '../core/edgeFix';
 import { solving } from './solving';
 import { imageGetter, imagePool } from './images';
-import { scene3d } from './scene3dPass';
+import { scene3d, sure3d } from './scene3dPass';
 import { transition } from './transitionPass';
 import { preflight, VideoPool } from './video';
 
@@ -477,7 +477,7 @@ async function run(job: EdgeCheckJob, p: Project, times: number[], variantsIn: V
         for (const { clip, src } of shown) await videos.prepare(clip, p, src, protect);
         videos.release(protect);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        renderFrame(ctx, p, t, { ...opts, offset: { x: -crop.x, y: -crop.y } });
+        await sure3d(() => renderFrame(ctx, p, t, { ...opts, offset: { x: -crop.x, y: -crop.y } }), () => signal.aborted);
         return cv;
       });
     }

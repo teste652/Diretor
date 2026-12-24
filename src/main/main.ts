@@ -42,6 +42,9 @@ import { ParakeetEngine, parakeetExe } from './parakeet';
 import { extractSpeechPcm } from './speechAudio';
 
 app.setName('Diretor');
+// A placa de vídeo que cai mais de uma vez fazia o Chromium negar o WebGL até o app fechar: as letras em 3D sumiam da
+// prévia e da exportação. A janela só abre o que é do próprio Diretor, então pode tentar de novo.
+app.disableDomainBlockingFor3DAPIs();
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'media', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, bypassCSP: true, corsEnabled: true } },

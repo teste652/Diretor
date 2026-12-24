@@ -15,7 +15,7 @@ import { imageGetter, imagePool } from './images';
 import { cutouts } from './cutouts';
 import { erases } from './erases';
 import { proxies } from './proxies';
-import { scene3d } from './scene3dPass';
+import { scene3d, sure3d } from './scene3dPass';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
 import { preflight, seekExact, VideoPool } from './video';
@@ -185,7 +185,8 @@ async function run(job: DraftJob, p: Project, times: number[]): Promise<DraftChe
       await erases.open(p, t);
       signal.throwIfAborted();
       if (pool.failed.size) throw new Error(`Um vídeo parou de abrir: ${[...pool.failed.keys()].join(', ')}`);
-      renderFrame(ctx, p, t, { getVideoFrame: (c) => pool.frame(c), getImage: images, colorize, transition, scene3d, effect, scale });
+      await sure3d(() => renderFrame(ctx, p, t, { getVideoFrame: (c) => pool.frame(c), getImage: images, colorize, transition, scene3d, effect, scale }), () => signal.aborted);
+      signal.throwIfAborted();
     };
 
     const a = sizeFor(p, ANALYSIS_LONG);

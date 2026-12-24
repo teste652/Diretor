@@ -98,7 +98,7 @@ export interface RenderOptions {
   /**
    * Espaço 3D (tela Motion 3D): desenha as camadas 3D da cena, vistas pela câmera, numa imagem transparente de
    * `width`×`height` pixels do canvas. `source` dá o quadro de um vídeo (com a cor) ou a imagem de um clipe. Sem o
-   * gancho, ou se ele devolver null, as camadas saem planas, como na tela Editar.
+   * gancho, as camadas saem planas, como na tela Editar; se ele devolver null (o 3D parou), só as soltas.
    */
   scene3d?: (scene: Scene3D, width: number, height: number, source: (clip: VideoClip | ImageClip) => VideoFrame | null, k: number) => CanvasImageSource | null;
   /**
@@ -1631,8 +1631,14 @@ function drawScene(ctx: Ctx2D, p: Project, clips: Layer3DClip[], t: number, opts
     });
   } else if (img && soft) drawApart(ctx, p, clips[0], t, k, blendOp(clips[0]) ?? 'source-over', null, (lc) => lc.drawImage(img, 0, 0, W, H));
   else if (img) ctx.drawImage(img, 0, 0, W, H);
-  else for (const c of clips) drawFlat(ctx, p, c, t, opts, k);
+  else for (const c of flatWithout3D(clips, opts)) drawFlat(ctx, p, c, t, opts, k);
 }
+
+/**
+ * A cena que não saiu em 3D: as camadas soltas vão planas, quase no lugar. Presa numa guia ou no 3D do vídeo, plana ela
+ * apareceria parada e gigante: com o 3D parado, fica escondida (a prévia avisa).
+ */
+export const flatWithout3D = (clips: Layer3DClip[], opts: RenderOptions): Layer3DClip[] => (opts.scene3d ? clips.filter((c) => !c.parentId && !c.glue) : clips);
 
 /**
  * Os contornos das letras, de fora para dentro: o de fora (stroke2, em volta do primeiro) e o de sempre. `width` é a

@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **O 3D não desliga mais até fechar o app.** Quando a placa de vídeo ficava sem memória ou reiniciava, as letras presas numa guia ou no 3D do vídeo apareciam paradas e chapadas na prévia, no rascunho da IA e na exportação. Agora o 3D tenta voltar sozinho, a prévia mostra um aviso com **Tentar agora** e esconde essas letras até ele voltar. A exportação espera o 3D; se ele não voltar, ela para e diz o motivo, em vez de gravar o vídeo errado. Os trechos com 3D já preparados são refeitos uma vez.
 - **Apagar do vídeo** (Propriedades do vídeo): tira um risco, uma mancha ou uma linha que aparece por poucos quadros. Arraste em volta do defeito na prévia, ou clique em **Achar riscos que piscam** e o app acha e apaga cada um. O pedaço é refeito com os quadros limpos de antes e depois. O vídeo original não muda, e cada área dá para desligar, ajustar ou tirar.
 - **Botão Formas** (linha do tempo): formas, linhas, setas, desenhos e peças de aplicativo prontas (cursor, botão, janela do navegador, celular, balão de conversa, notificação, busca, pino de mapa, interruptor, barra de progresso, cartão). Cada peça é um grupo de camadas comuns: dois cliques nela abrem um pedaço para trocar o texto, a cor ou a animação.
 - **Clicar na agulha:** o cursor aperta, o botão escolhido desce junto e um anel abre no lugar.

@@ -12,7 +12,7 @@
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type EffectClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
 import { settle } from '../core/attach';
-import { clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, drawText, effectAt, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, neonMatte, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, textOutlineReach, type TextLayout, videoRect, withErased } from '../core/render';
+import { clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, drawText, effectAt, flatWithout3D, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, neonMatte, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, textOutlineReach, type TextLayout, videoRect, withErased } from '../core/render';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
 import { masksAt } from '../core/mask';
@@ -671,7 +671,7 @@ export class GLCompositor {
     const gl = this.gl;
     const img = opts.scene3d?.(sceneWithMattes(p, t, clips, opts, k), width, height, sceneSource(p, t, opts, k), k) ?? null;
     if (!img) {
-      for (const c of clips) if (!this.drawFlat(p, c, t, opts, k, width, height)) return false;
+      for (const c of flatWithout3D(clips, opts)) if (!this.drawFlat(p, c, t, opts, k, width, height)) return false;
       return true;
     }
     gl.useProgram(this.prog);
