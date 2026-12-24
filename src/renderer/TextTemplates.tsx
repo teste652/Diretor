@@ -3,12 +3,13 @@
 // verdade). Um clique aplica (um passo de desfazer); "Em todas" leva o visual da legenda escolhida para todas.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { type CaptionClip, type CaptionPreset, type Clip, captionStyleForPreset, createProject, type Project, type TextStyle } from '../core/model';
+import { type CaptionClip, type CaptionPreset, type Clip, captionStyleForPreset, createProject, type Project, type TextStyle, type TitleClip } from '../core/model';
 import { CAPTION_TEMPLATES, captionWords, EMOJI_CHOICES, emphasisOf } from '../core/captions';
 import { FONTS, fontDef, fontWeight, userFontList } from '../core/fonts';
 import { renderFrame } from '../core/render';
 import { addUserFonts, fontsVersion, onFontsLoaded } from './fonts';
-import { run, showToast } from './ui';
+import { setWords, textWords } from '../core/words';
+import { ColorField, run, showToast, toHex } from './ui';
 
 /** Muda quando as fontes terminam de carregar (para a interface redesenhar os nomes e as prévias). */
 function useFontsVersion(): number {
@@ -284,6 +285,60 @@ export function WordChips({ clip: c }: { clip: CaptionClip }) {
         </button>
       ))}
     </div>
+  );
+}
+
+/** As palavras do título: escolher uma (ou mais) e dar a ela uma cor e um peso só dela. */
+export function WordStyles({ clip: c }: { clip: TitleClip }) {
+  const words = textWords(c.style.caps ? c.text.toLocaleUpperCase('pt-BR') : c.text);
+  const [picked, setPicked] = useState<number[]>([]);
+  const at = picked.filter((i) => i < words.length);
+  const cur = c.words?.find((w) => w.i === at[0]);
+  if (words.length < 2) return null;
+  const save = (patch: { color?: string; weight?: number } | null, label: string) => {
+    const next = setWords(c.words, at, patch);
+    run([{ op: 'updateClip', clipId: c.id, set: { words: next.length ? next : null } }], label);
+  };
+  return (
+    <>
+      <div className="field">
+        <label title="Clique numa palavra (ou em várias) para dar a ela uma cor e um peso só dela.">Palavras</label>
+        <div className="word-chips" data-testid="title-words">
+          {words.map((w, i) => {
+            const own = c.words?.find((x) => x.i === i);
+            return (
+              <button
+                key={i}
+                className={`chip-btn ${at.includes(i) ? 'on' : ''}`}
+                style={own ? { color: own.color, fontWeight: own.weight } : undefined}
+                onClick={() => setPicked(at.includes(i) ? at.filter((x) => x !== i) : [...at, i])}
+                data-testid={`title-word-${i}`}
+              >
+                {w}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {at.length > 0 && (
+        <div className="field">
+          <label>{at.length === 1 ? 'Esta palavra' : 'Estas palavras'}</label>
+          <div className="row" data-testid="title-word-style">
+            <ColorField value={toHex(cur?.color ?? c.style.color)} title="Cor da palavra" onCommit={(v) => save({ color: v }, 'Cor da palavra')} />
+            <select className="input" title="Peso da palavra" value={fontWeight(c.style.fontFamily, cur?.weight ?? c.style.fontWeight)} onChange={(e) => save({ weight: Number(e.target.value) }, 'Peso da palavra')} data-testid="title-word-weight">
+              {weightsFor(c.style.fontFamily).map((w) => (
+                <option key={w} value={w}>
+                  {w}
+                </option>
+              ))}
+            </select>
+            <button className="btn small icon" disabled={!at.some((i) => c.words?.some((w) => w.i === i))} title="A palavra volta a ser igual ao resto do texto" aria-label="Igual ao resto do texto" onClick={() => save(null, 'Palavra igual às outras')} data-testid="title-word-reset">
+              ↺
+            </button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 

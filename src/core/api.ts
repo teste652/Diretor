@@ -3,6 +3,7 @@
 
 import { glueSummary } from './glue';
 import { toTimeline } from './speed';
+import { tempoOf } from './beats';
 import { type Clip, type Project, findClip, isVoiceAudio, projectDuration } from './model';
 import { ANIMATION_PRESETS } from './operations';
 import { propDef, propsForKind } from './properties';
@@ -11,7 +12,8 @@ import type { EditorSession, Proposal, ProposeInput } from './session';
 import { coverageWarnings } from './coverage';
 import { tagsForContext } from './tags';
 import { userFontList } from './fonts';
-import { layoutText } from './render';
+import { layoutText, setTextFont } from './render';
+import { layoutGlyphs } from './textFxRender';
 
 export type BridgeMethod = 'status' | 'get_context' | 'propose_edit' | 'get_proposal' | 'cancel_proposal';
 
@@ -25,8 +27,8 @@ export function byteSize(v: unknown): number {
   return new TextEncoder().encode(JSON.stringify(v)).length;
 }
 
-/** Representação compacta de um clipe: só o que difere do padrão. */
-export function compactClip(c: Clip, economy: boolean, p?: Project): Record<string, unknown> {
+/** Representação compacta de um clipe: só o que difere do padrão. `letters`: também o lugar de cada letra dos títulos. */
+export function compactClip(c: Clip, economy: boolean, p?: Project, letters = false): Record<string, unknown> {
   const out: Record<string, unknown> = { id: c.id, kind: c.kind, start: r3(c.start), dur: r3(c.duration) };
   if (c.kind === 'video' || c.kind === 'audio') {
     out.media = c.mediaId;
@@ -38,6 +40,8 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
     if (c.speed && c.speed !== 1) out.speed = c.speed;
     // Efeito de som do pedaço (eco, robô...), a força e o trecho (from/to, segundos do começo do pedaço; sem: o pedaço inteiro).
     if (c.soundFx) out.soundFx = c.soundFx;
+    // Equalizador e tom do pedaço (só o que não é o normal).
+    if (c.tone) out.tone = c.tone;
     // Cor que não é propriedade: o look (pronto ou LUT) e as curvas.
     if (c.kind === 'video' && c.color) out.color = c.color;
     // Transição na emenda do fim (com o vídeo que começa onde este termina).
@@ -52,7 +56,7 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
     if (c.kind === 'video' && c.front) out.front = true;
     if (c.kind === 'video' && c.cutout) out.cutout = true;
     if (c.kind === 'video' && c.cutoutTune) out.cutoutTune = c.cutoutTune;
-    if (c.kind === 'video' && c.cutoutPaint) out.cutoutPaint = c.cutoutPaint.map((s) => ({ id: s.id, mode: s.mode, soft: s.soft, ...(s.from !== undefined ? { from: toTimeline(c, s.from) } : {}), ...(s.to !== undefined ? { to: toTimeline(c, s.to) } : {}), follows: !!s.path }));
+    if (c.kind === 'video' && c.cutoutPaint) out.cutoutPaint = c.cutoutPaint.map((s) => ({ id: s.id, mode: s.mode, soft: s.soft, ...(s.pick ? { pick: s.pick } : {}), ...(s.from !== undefined ? { from: toTimeline(c, s.from) } : {}), ...(s.to !== undefined ? { to: toTimeline(c, s.to) } : {}), follows: !!s.path }));
     if (c.kind === 'video' && c.erase) out.erase = c.erase.map((e) => ({ id: e.id, at: toTimeline(c, e.from), to: toTimeline(c, e.to), ...(e.off ? { off: true } : {}) }));
     // Linha na faixa Vídeo (vídeo por cima de vídeo): sem isto, a de baixo; cada linha acima fica por cima.
     if (c.kind === 'video' && c.row) out.row = c.row;
@@ -66,15 +70,24 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
       if (c.emoji) out.emoji = c.emoji;
     }
     // A largura e a altura do texto em Tamanho 1 (px), com a fonte de verdade: para encaixar numa superfície ou num espaço.
-    if (c.kind === 'title' && p && !economy && typeof OffscreenCanvas !== 'undefined') {
-      const L = layoutText(new OffscreenCanvas(1, 1).getContext('2d')!, p, { ...c, textFx: undefined }, c.start);
+    if (c.kind === 'title' && p && (letters || !economy) && typeof OffscreenCanvas !== 'undefined') {
+      const ctx = new OffscreenCanvas(1, 1).getContext('2d')!;
+      const L = layoutText(ctx, p, { ...c, textFx: undefined }, c.start);
       out.textSize = [Math.round(L.width * 10) / 10, Math.round(L.height * 10) / 10];
+      if (letters) {
+        setTextFont(ctx, c.style);
+        const r1 = (n: number) => Math.round(n * 10) / 10;
+        out.letters = layoutGlyphs(ctx, L.lines, c.style, L.textWidth ?? L.width, L.words)
+          .filter((g) => !g.space)
+          .map((g) => [g.ch, r1(g.x), r1(g.w), ...(L.lines.length > 1 ? [g.line] : [])]);
+      }
     }
     if (c.kind === 'title' && c.solid) out.solid = c.solid;
     // Contador (o # do texto vira a prop count) e a âncora da Posição X.
     if (c.kind === 'title' && c.counter) out.counter = c.counter;
     if (c.kind === 'title' && c.anchor) out.anchor = c.anchor;
     if (c.kind === 'title' && c.emphasis?.length) out.emphasis = c.emphasis;
+    if (c.kind === 'title' && c.words) out.words = c.words;
     // Efeitos de texto (in = entrada, loop = o tempo todo, out = saída, look = estilo).
     if (c.textFx) out.textFx = c.textFx;
   } else if (c.kind === 'image') {
@@ -159,7 +172,7 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
 
 export interface ContextParams {
   knownRevision?: number;
-  include?: ('timeline' | 'media')[];
+  include?: ('timeline' | 'media' | 'letters')[];
   range?: { start: number; end: number };
   allowLarger?: boolean;
 }
@@ -195,7 +208,7 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
     size: [p.settings.width, p.settings.height],
     duration: r3(projectDuration(p)),
     playhead: r3(s.playhead),
-    selection: selected.map((c) => compactClip(c, economy, p)),
+    selection: selected.map((c) => compactClip(c, economy, p, !!params.include?.includes('letters'))),
   };
   if (s.selection.keyframe) ctx.selectedKeyframe = s.selection.keyframe;
   // As etiquetas que o usuário pôs na linha do tempo: ele cita nos pedidos ("na etiqueta 2").
@@ -213,7 +226,7 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
     const rg = params.range;
     ctx.timeline = p.clips
       .filter((c) => !rg || (c.start < rg.end && c.start + c.duration > rg.start))
-      .map((c) => compactClip(c, economy, p));
+      .map((c) => compactClip(c, economy, p, inc.has('letters')));
   } else {
     ctx.counts = {
       video: p.clips.filter((c) => c.kind === 'video').length,
@@ -228,7 +241,7 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
     };
   }
   if (inc.has('media')) {
-    ctx.media = p.media.map((m) => (m.still ? { id: m.id, name: m.name, image: true, w: m.width, h: m.height } : { id: m.id, name: m.name, dur: r3(m.duration), audio: m.hasAudio }));
+    ctx.media = p.media.map((m) => (m.still ? { id: m.id, name: m.name, image: true, w: m.width, h: m.height } : { id: m.id, name: m.name, dur: r3(m.duration), audio: m.hasAudio, ...(m.beats ? { bpm: tempoOf(m.beats) } : {}), ...(m.credit ? { credit: m.credit } : {}) }));
     if (p.luts?.length) ctx.luts = p.luts.map((l) => ({ id: l.id, name: l.name }));
   }
   if (open) ctx.pendingProposal = open.status === 'stale' ? { id: open.id, status: open.status, redoRequested: open.redoRequested } : { id: open.id, status: open.status };

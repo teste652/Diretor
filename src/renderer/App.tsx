@@ -47,8 +47,11 @@ import { marks, playback, session, setCompare, useSeamSelection, useSession } fr
 import { addCaptionAtPlayhead, deleteMarkedRange, deleteSelectedKeyframeOrClip, splitAtCursor, Timeline } from './Timeline';
 import { isTextEntry, withIn, withOut } from './timelineLogic';
 import { mediaFileKind } from '../shared/mediaFiles';
+import { isDrawingPath } from './drawings';
 import { clearSelectionAndMarks, copySelection, cutSelection, freezeAtPlayhead, jumpEdit, jumpKeyframe, lastFrame, nudge, pasteAtPlayhead, pasteEffects, selectAll, trimAtCursor, zoomTimeline, groupSelection, ungroupSelection } from './editActions';
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
+import { ScreenRecorder } from './ScreenRecorder';
+import { CompareVideos } from './CompareVideos';
 import { FormatButton, NewProjectModal } from './FormatPicker';
 import { createNew, flush as flushProjects, initProjects, openProject, projects, refresh as refreshProjects, saveCopy, saveNow, showProjects, updateThumb, useProjects } from './projects';
 import { defaultFps } from './projectFps';
@@ -204,14 +207,15 @@ export function App() {
       const proj = all.find((p) => /\.json$/i.test(p));
       if (proj) return void openProject(proj);
       const paths = all.filter((p) => mediaFileKind(p) !== null);
-      if (!paths.length) return showToast('Arraste um vídeo, uma música, uma imagem ou um projeto do Diretor.', true);
+      if (!paths.length) return showToast('Arraste um vídeo, uma música, uma imagem, um desenho SVG ou um projeto do Diretor.', true);
       void (async () => {
         // Na tela Projetos, os arquivos arrastados começam um projeto novo (o tamanho segue o primeiro vídeo; o FPS é o último escolhido).
         if (projects.isHome() || !projects.isOpen()) {
           if (!(await createNew(null, defaultFps()))) return;
         } else if (pages.get() !== 'editar' && pages.get() !== 'midia') pages.set('editar');
         const ok = await importPaths(paths, { timeline: 'always' });
-        if (ok) showToast(paths.length > 1 ? `${paths.length} arquivos importados.` : 'Importado.');
+        // O desenho dá o aviso dele (quantos pedaços, o que não veio).
+        if (ok && !paths.every(isDrawingPath)) showToast(paths.length > 1 ? `${paths.length} arquivos importados.` : 'Importado.');
       })();
     };
     window.addEventListener('dragover', over);
@@ -446,6 +450,8 @@ export function App() {
       <Timeline />
       {page === 'editar' && <KeyframeArea />}
       <ShortcutsCard />
+      <ScreenRecorder />
+      <CompareVideos />
     </div>
     {home && <ProjectsPage version={version} />}
     {/* Fora do editor (que fica sem foco atrás da tela Projetos): a janela de formatos e os avisos valem nas duas. */}

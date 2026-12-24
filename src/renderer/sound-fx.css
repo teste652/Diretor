@@ -51,3 +51,32 @@
 .preview .shine-flag { position: absolute; z-index: 20; display: flex; gap: 6px; align-items: center; pointer-events: auto; }
 .preview .shine-flag .badge { background: #14181e; color: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
 .preview .shine-flag .btn.small { height: 24px; min-width: 24px; padding: 0 6px; }
+
+/* Equalizador e tom, em Propriedades. */
+.tone-panel { display: grid; gap: 6px; margin: 2px 0 10px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
+.tone-panel .tone-presets { flex-wrap: wrap; gap: 5px; }
+.tone-panel > .btn { justify-self: start; }
+
+/* Sons prontos e da internet (SoundLibrary.tsx). */
+.anim-tabs .tab-gap { width: 1px; align-self: stretch; margin: 4px 4px; background: var(--line); }
+.snd-scroll { max-height: 300px; overflow-y: auto; padding-right: 4px; }
+.snd-scroll h5 { margin: 8px 0 5px; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.snd-scroll section:first-child h5 { margin-top: 0; }
+.snd-tile { position: relative; min-width: 0; }
+.snd-tile .sfx-tile { width: 100%; height: 100%; }
+.snd-tile.on .sfx-tile { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.snd-tile .snd-add { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; min-width: 0; padding: 0; border-radius: 50%; opacity: 0; transition: opacity 120ms; }
+.snd-tile:hover .snd-add, .snd-tile .snd-add:focus-visible { opacity: 1; }
+.snd-web { display: grid; gap: 8px; }
+.snd-web form { gap: 6px; }
+.snd-web form .input { flex: 1; min-width: 0; }
+.snd-row { display: flex; align-items: center; gap: 8px; padding: 5px 4px; border-bottom: 1px solid var(--line); }
+.snd-row:last-child { border-bottom: 0; }
+.snd-row .snd-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.snd-row .snd-name small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.snd-row .snd-license { flex: none; color: var(--muted); font-size: 11px; }
+.snd-row .snd-license.ask { color: var(--warn); }
+
+/* Batidas, em Propriedades. */
+.beats-tools { display: grid; gap: 5px; min-width: 0; }
+.beats-tools .row { gap: 4px; }

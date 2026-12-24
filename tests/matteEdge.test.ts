@@ -53,6 +53,10 @@ describe('borda do recorte', () => {
     const hair = { rgb: [0.1, 0.08, 0.07] as [number, number, number], tol: 0.25 };
     expect(matteEdgeCpu(weak, W, H, { ...none, hair }, paint([26, 20, 18, 255]))[100]).toBeGreaterThan(240);
     expect(matteEdgeCpu(weak, W, H, { ...none, hair }, paint([220, 200, 60, 255]))[100]).toBe(60);
+    // Só uma cor: o que não é dela sai, mesmo no meio do traço.
+    const full = weak.map(() => 255);
+    expect(matteEdgeCpu(full, W, H, { ...none, only: hair }, paint([26, 20, 18, 255]))[100]).toBeGreaterThan(240);
+    expect(matteEdgeCpu(full, W, H, { ...none, only: hair }, paint([220, 200, 60, 255]))[100]).toBe(0);
     expect(matteEdgeCpu(weak, W, H, { ...none, skip: { rgb: [0.2, 0.6, 0.2], tol: 0.25 } }, paint([51, 153, 51, 255]))[100]).toBe(0);
     expect(matteEdgeIdle(none)).toBe(true);
   });

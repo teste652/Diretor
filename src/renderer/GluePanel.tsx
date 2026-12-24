@@ -144,6 +144,11 @@ export function GlueSection({ clip: c, time: t }: { clip: Clip; time: number }) 
           <Slider label="Virar junto" help="100: vira com o objeto, como se fosse parte dele. 0: sempre no ângulo do quadro marcado." value={g.turn} min={0} max={100} unit="%" onCommit={(turn) => change({ turn }, 'Virar junto')} onReset={() => change({ turn: 100 }, 'Virar junto')} testId="glue-turn" />
           <Slider label="Tamanho junto" help="100: cresce e encolhe com a distância. 0: sempre do mesmo tamanho." value={g.size} min={0} max={100} unit="%" onCommit={(size) => change({ size }, 'Tamanho junto')} onReset={() => change({ size: 100 }, 'Tamanho junto')} testId="glue-size" />
           {g.spots.length === 4 && (
+            <button className="btn small" style={{ marginTop: 6 }} title="A camada fica do maior tamanho que cabe nos 4 cantos marcados, no meio deles. Uma palavra por linha? Marque cada faixa com um texto." onClick={() => change({ fill: true }, 'Preencher a superfície')} data-testid="glue-fill">
+              Preencher a superfície
+            </button>
+          )}
+          {g.spots.length === 4 && (
             <label className="row" style={{ gap: 6, marginTop: 6, alignItems: 'center' }} title="A camada só aparece dentro dos quatro cantos marcados (o vidro do espelho, a tela da TV)">
               <input type="checkbox" checked={!!g.inside} onChange={(e) => change({ inside: e.target.checked ? {} : null }, e.target.checked ? 'Só dentro da superfície' : 'Aparecer inteira')} data-testid="glue-inside" />
               <span className="hint" style={{ margin: 0 }}>

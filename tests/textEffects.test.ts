@@ -20,6 +20,7 @@ import {
   type TextFx,
   textFxFrame,
 } from '../src/core/textFx';
+import { setWords } from '../src/core/words';
 import { base, clip, fails, run } from './fixtures';
 
 const TEXT = 'OLA MUNDO';
@@ -47,6 +48,50 @@ const visible = (fx: TextFx, local: number, duration = 4) => {
   if (!fr) return N;
   return glyphs().filter((g) => (fr.glyph(g)?.alpha ?? 0) > 0.01).length;
 };
+
+describe('escrever em luz, revelar na diagonal e o tempo apagado', () => {
+  const at = (fx: TextFx, local: number, i = 0) => textFxFrame(fxClip(fx, 20), local, N, 100)!.glyph(glyphs()[i]);
+  it('a linha dá a volta em cada letra na vez dela e, no fim, a letra acende', () => {
+    const fx: TextFx = { in: { effect: 'neonWrite', gap: 0.5, each: 1 } };
+    expect(fxDuration(fx.in!, N)).toBeCloseTo(1 + 0.5 * 7);
+    expect(at(fx, 0.4)).toMatchObject({ light: 0, trace: { a: 1 } });
+    expect(at(fx, 0.4)!.trace!.p).toBeCloseTo(0.5);
+    expect(at(fx, 0.95)!.light).toBeGreaterThan(0.9);
+    expect(at(fx, 1.2)!.trace).toBeUndefined();
+    // A segunda letra espera a vez dela.
+    expect(at(fx, 0.4, 1)).toMatchObject({ light: 0 });
+    expect(at(fx, 0.4, 1)!.trace).toBeUndefined();
+    expect(textFxFrame(fxClip(fx), 0.4, N, 100)).toMatchObject({ dims: true, trace: { thick: 4.5, dot: true } });
+  });
+  it('esperar: apagado antes, e o tempo do efeito não muda', () => {
+    const fx: TextFx = { in: { effect: 'neonOn', wait: 2 } };
+    expect(fxDuration(fx.in!, N)).toBeCloseTo(3.1);
+    expect(textFxFrame(fxClip(fx, 8), 1.9, N, 100)!.light).toBe(0);
+    expect(textFxFrame(fxClip(fx, 8), 2.14, N, 100)!.light).toBe(1);
+    expect(textFxFrame(fxClip(fx, 8), 3.2, N, 100)).toBeNull();
+    // Num clipe curto, a espera encolhe junto com a entrada.
+    expect(textFxFrame(fxClip(fx, 1.55), 0.95, N, 100)!.light).toBe(0);
+    expect(textFxFrame(fxClip(fx, 1.55), 1.07, N, 100)!.light).toBe(1);
+  });
+  it('surgir letra a letra: sem opção, a conta de sempre; com o tempo de cada letra, um por um', () => {
+    expect(fxDuration({ effect: 'letterFade' }, N)).toBe(1);
+    const fx: TextFx = { in: { effect: 'letterFade', gap: 0.5, each: 0.2 } };
+    expect(fxDuration(fx.in!, N)).toBeCloseTo(0.2 + 3.5);
+    expect(visible(fx, 1.1)).toBe(3);
+    expect(at(fx, 0.1)).toMatchObject({ dx: 0, dy: 0 });
+  });
+  it('revelar na diagonal: letras subindo e a borda atravessando; cada opção só no efeito dela', () => {
+    const fr = textFxFrame(fxClip({ in: { effect: 'diagonalReveal', angle: 45, edge: 80 } }), 0.4, N, 100)!;
+    expect(fr.sweep).toMatchObject({ angle: 45, edge: 80, back: false });
+    expect(fr.sweep!.p).toBeGreaterThan(0.2);
+    expect(normalizeTextFx({ in: { effect: 'diagonalReveal', angle: 200, wait: 3, dot: false } })).toEqual({ in: { effect: 'diagonalReveal', angle: 90 } });
+    expect(normalizeTextFx({ in: { effect: 'neonWrite', dot: false, thick: 6, angle: 3 } })).toEqual({ in: { effect: 'neonWrite', dot: false, thick: 6 } });
+    const p = base();
+    expect(fails(p, [{ op: 'textEffect', clipId: 't1', effect: 'neonOn', angle: 3 }])).toMatch(/angle vale só em diagonalReveal/);
+    expect(fails(p, [{ op: 'textEffect', clipId: 't1', effect: 'neonWrite', wait: 99 }])).toMatch(/wait vai de 0 a 20/);
+    expect(clip(run(p, [{ op: 'textEffect', clipId: 't1', effect: 'neonWrite', wait: 1, colors: ['#ff0000'] }]), 't1')).toMatchObject({ textFx: { in: { effect: 'neonWrite', wait: 1, colors: ['#ff0000'] } } });
+  });
+});
 
 describe('efeitos de texto: as contas de cada quadro', () => {
   it('digitando mostra uma letra de cada vez, com o cursor logo depois da última', () => {
@@ -304,5 +349,23 @@ describe('fundos prontos (addBackground)', () => {
     ];
     const r = applyOps(createProject(), ops);
     expect(clip(r.project, 't')).toMatchObject({ textFx: { in: { effect: 'decode' }, loop: { effect: 'flicker' }, out: { effect: 'glitchOut' } } });
+  });
+});
+
+describe('cor e peso de cada palavra do título', () => {
+  it('guarda em ordem, sem repetir, e tira com null', () => {
+    let p = run(base(), [{ op: 'updateClip', clipId: 't1', set: { text: 'um dois três', words: [{ i: 2, weight: 900 }, { i: 0, color: '#ff0000' }, { i: 1 }] } }]);
+    expect(clip(p, 't1')).toMatchObject({ words: [{ i: 0, color: '#ff0000' }, { i: 2, weight: 900 }] });
+    expect(clip(parseProject(JSON.parse(JSON.stringify(p))), 't1')).toMatchObject({ words: [{ i: 0, color: '#ff0000' }, { i: 2, weight: 900 }] });
+    expect(rangeKey(p, 0, 1)).not.toBe(rangeKey(run(p, [{ op: 'updateClip', clipId: 't1', set: { words: [{ i: 0, color: '#00ff00' }] } }]), 0, 1));
+    p = run(p, [{ op: 'updateClip', clipId: 't1', set: { words: null } }]);
+    expect('words' in clip(p, 't1')).toBe(false);
+    expect(fails(p, [{ op: 'updateClip', clipId: 't1', set: { words: [{ i: 0, weight: 5 }] } }])).toMatch(/weight vai de 100/);
+    expect(fails(p, [{ op: 'updateClip', clipId: 't1', set: { words: [{ i: -1, color: 'x y' }] } }])).toMatch(/posição da palavra/);
+  });
+  it('mudar algumas palavras mantém as outras; voltar ao igual tira da lista', () => {
+    const w = setWords([{ i: 0, color: '#fff' }], [0, 2], { weight: 900 });
+    expect(w).toEqual([{ i: 0, color: '#fff', weight: 900 }, { i: 2, weight: 900 }]);
+    expect(setWords(w, [0, 2], null)).toEqual([]);
   });
 });

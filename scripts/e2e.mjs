@@ -6057,7 +6057,7 @@ const kfs = await ev((id) => {
   return { rotX: c.props.rotX?.keyframes.length, rotY: c.props.rotY?.keyframes.map((k) => `${k.t}:${k.ease}`), rows: document.querySelectorAll('[data-testid=key]').length };
 }, textId);
 check('o losango do Giro põe pontos em X, Y e Z, e Mola vale para os pontos da camada', kfs.rotX === 1 && kfs.rotY?.length === 2 && kfs.rotY.every((k) => k.endsWith('spring')) && kfs.rows >= 4, JSON.stringify(kfs));
-// Curvas: a galeria tem as 12 prontas; arrastar a bolinha do começo no editor grava uma curva própria em
+// Curvas: a galeria tem as 13 prontas; arrastar a bolinha do começo no editor grava uma curva própria em
 // todos os pontos da camada (um passo de desfazer), e Ctrl+Z volta para a Mola.
 const tiles = await page.locator('.curve-tile').count();
 const knob = await page.locator('[data-testid=curve-handle-start]').boundingBox().catch(() => null);
@@ -6075,8 +6075,8 @@ const custom = await ev((id) => {
 await ev(() => window.__diretor.session.undo());
 const curveUndone = await ev((id) => window.__diretor.session.view.clips.find((x) => x.id === id).props.rotY.keyframes.map((k) => k.ease), textId);
 check(
-  'curvas: 12 prontas na galeria e a bolinha do começo grava uma curva própria em todos os pontos (Ctrl+Z volta à Mola)',
-  tiles === 12 && custom.eases.every((e) => e === 'custom') && !!custom.curve && custom.curve[1] > 0.4 && custom.label === 'Curva de todos: personalizada' && curveUndone.every((e) => e === 'spring'),
+  'curvas: 13 prontas na galeria e a bolinha do começo grava uma curva própria em todos os pontos (Ctrl+Z volta à Mola)',
+  tiles === 13 && custom.eases.every((e) => e === 'custom') && !!custom.curve && custom.curve[1] > 0.4 && custom.label === 'Curva de todos: personalizada' && curveUndone.every((e) => e === 'spring'),
   `${tiles} curvas · ${JSON.stringify(custom)} · depois de desfazer ${curveUndone}`,
 );
 await page.keyboard.press('Escape');
@@ -11947,6 +11947,201 @@ dropIfOk(pedacos, pedOk);
     s.load(project, path);
     s.dirty = dirty;
   }, keepApg);
+}
+
+// ---------- Sons prontos, batidas, equalizador, neon escrito, palavras, desenho SVG, comparar vídeos e gravar a tela ----------
+// O que faltava para refazer dentro do app o que as threads de vídeo faziam por fora: som, letra e conferência.
+{
+  const keepB3 = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty }));
+  const musB3 = join(out, 'musica com batida.wav');
+  // Um bumbo a cada 0,5 s (120 por minuto) com uma nota por baixo.
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', "aevalsrc='0.9*exp(-18*mod(t,0.5))*sin(2*PI*60*mod(t,0.5))+0.05*sin(2*PI*330*t)':s=44100:d=12", musB3]);
+  await ev(() => {
+    const d = window.__diretor;
+    const p = structuredClone(d.session.project);
+    p.clips = [];
+    p.media = [];
+    p.luts = [];
+    p.settings = { width: 1280, height: 720, fps: 30 };
+    d.session.load(p, null);
+    d.pages.set('editar');
+    d.playback.seek(0);
+  });
+  const clipsB3 = (kind) => ev((k) => window.__diretor.session.project.clips.filter((c) => c.kind === k).map((c) => ({ id: c.id, name: c.name, start: c.start, duration: c.duration })), kind);
+
+  // Um som pronto: o + põe na faixa Música, na agulha.
+  await ev(() => window.__diretor.playback.seek(1));
+  await page.getByTestId('tab-media').click();
+  await page.getByTestId('media-sounds').click();
+  await page.getByTestId('snd-add-batida').click();
+  await untilMs(async () => (await clipsB3('audio')).length === 1, 15_000);
+  const sndB3 = await clipsB3('audio');
+  await shot('sons-1-prontos');
+  await page.keyboard.press('Escape');
+  check('Sons prontos: o + põe o som na linha do tempo, em volta da agulha', sndB3.length === 1 && sndB3[0].start <= 1.01 && sndB3[0].start + sndB3[0].duration > 1, JSON.stringify(sndB3));
+
+  // Achar as batidas e pôr três textos, um em cada uma.
+  await ev((f) => window.__diretor.importPaths([f], { timeline: 'never' }), musB3);
+  await untilMs(() => ev(() => window.__diretor.session.project.media.some((m) => /batida\.wav/.test(m.path))), 15_000);
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([{ op: 'addClip', clip: { kind: 'audio', id: 'b3mus', mediaId: s.project.media.find((m) => /batida\.wav/.test(m.path)).id, start: 0 } }]);
+    s.setSelection({ clipIds: ['b3mus'] });
+  });
+  await page.getByTestId('tab-props').click();
+  await page.getByTestId('beats-find').scrollIntoViewIfNeeded();
+  await page.getByTestId('beats-find').click();
+  await page.getByTestId('beats-summary').waitFor({ timeout: 30_000 });
+  const beatsB3 = await ev(() => window.__diretor.session.project.media.find((m) => /batida\.wav/.test(m.path)).beats);
+  const gapsB3 = beatsB3.slice(1).map((t, i) => t - beatsB3[i]);
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([1, 2, 3].map((n) => ({ op: 'addClip', clip: { kind: 'title', id: `b3t${n}`, text: `T${n}`, start: 0.2, duration: 1 } })));
+    s.setSelection({ clipIds: ['b3t1', 'b3t2', 'b3t3'] });
+  });
+  await page.getByTestId('multi-beat-1').click();
+  const onBeatB3 = (await clipsB3('title')).map((c) => c.start).sort((a, b) => a - b);
+  await shot('sons-2-batidas');
+  check(
+    'Achar batidas: 120 por minuto, com a primeira no bumbo, e várias camadas entram uma em cada batida',
+    beatsB3.length >= 20 && beatsB3[0] < 0.04 && gapsB3.every((g) => Math.abs(g - 0.5) < 0.04) && onBeatB3.every((t) => beatsB3.some((b) => Math.abs(b - t) <= 1 / 30 + 1e-3)) && Math.abs(onBeatB3[2] - onBeatB3[0] - 1) < 0.08,
+    JSON.stringify({ n: beatsB3.length, first: beatsB3.slice(0, 3), onBeatB3 }),
+  );
+
+  // Equalizador: o ajuste pronto "telefone" tira os graves do MP4.
+  await ev(() => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: window.__diretor.session.project.clips.find((c) => c.kind === 'audio' && c.id !== 'b3mus').id }]));
+  /** O volume do MP4 (dB) depois de um filtro do ffmpeg. */
+  const bassB3 = async (name) => {
+    const to = join(out, name);
+    const r = await ev((o) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: o }), to);
+    const log = spawnSync(FFMPEG, ['-hide_banner', '-i', to, '-af', 'lowpass=f=90,volumedetect', '-vn', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+    return { ok: r.ok, db: Number(/mean_volume: ([-\d.]+)/.exec(log)?.[1]) };
+  };
+  await ev(() => window.__diretor.session.dispatch([{ op: 'splitClip', clipId: 'b3mus', at: 2 }]));
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch(s.project.clips.filter((c) => c.kind === 'audio' && c.id !== 'b3mus').map((c) => ({ op: 'removeClip', clipId: c.id })));
+    s.setSelection({ clipIds: ['b3mus'] });
+  });
+  const bass0 = await bassB3('tom-antes.mp4');
+  await page.getByTestId('tone-open').scrollIntoViewIfNeeded();
+  await page.getByTestId('tone-open').click();
+  await page.getByTestId('tone-chiado').click();
+  const toneB3 = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'b3mus').tone);
+  await shot('sons-3-equalizador');
+  const bass1 = await bassB3('tom-depois.mp4');
+  await page.getByTestId('tone-open').click();
+  check('Equalizador e tom: o ajuste pronto Só o chiado tira os graves daquele pedaço no MP4', bass0.ok && bass1.ok && !!toneB3 && bass1.db < bass0.db - 15, JSON.stringify({ toneB3, bass0, bass1 }));
+
+  // Neon escrito e apagado; uma palavra só com outra cor; onde está cada letra (para a IA).
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      ...s.project.clips.map((c) => ({ op: 'removeClip', clipId: c.id })),
+      { op: 'addBackground', background: 'cor-preto', at: 0, duration: 4, id: 'b3bg', colors: ['#101018'] },
+      { op: 'addClip', clip: { kind: 'title', id: 'b3n', text: 'WALK AWAY', start: 0, duration: 4, style: { fontFamily: 'Montserrat', fontSize: 130, color: '#ffffff', neon: { color: '#ff2bd6' } } } },
+    ]);
+    s.setSelection({ clipIds: ['b3n'] });
+  });
+  await page.getByTestId('neon-unlit').scrollIntoViewIfNeeded();
+  await page.getByTestId('neon-unlit').click();
+  await page.getByTestId('neon-write').click();
+  /** Pixels acesos (rosa forte) em cada metade do quadro. */
+  const litB3 = async (t) => {
+    await ev((x) => window.__diretor.playback.seek(x), t);
+    await settled();
+    return ev(() => {
+      const x = new OffscreenCanvas(640, 360).getContext('2d');
+      x.drawImage(document.querySelector('[data-testid=preview-canvas]'), 0, 0, 640, 360);
+      const d = x.getImageData(0, 0, 640, 360).data;
+      const n = [0, 0];
+      for (let i = 0; i < d.length; i += 4) if (d[i] > 230) n[(i / 4) % 640 < 320 ? 0 : 1]++;
+      return n;
+    });
+  };
+  const inB3 = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'b3n').textFx.in);
+  const writeB3 = [await litB3(0.02), await litB3(0.7), await litB3(3.5)];
+  await ev(() => window.__diretor.playback.seek(0.7));
+  await settled();
+  await shot('neon-escrito');
+  check(
+    'Escrever em neon: começa apagado, a luz percorre as letras da esquerda para a direita e no fim tudo está aceso',
+    writeB3[0][0] + writeB3[0][1] < writeB3[2][0] * 0.1 && writeB3[1][0] > writeB3[1][1] * 2 && writeB3[2][1] > writeB3[2][0] * 0.5,
+    JSON.stringify({ inB3, writeB3 }),
+  );
+  await page.getByTestId('title-word-1').scrollIntoViewIfNeeded();
+  await page.getByTestId('title-word-1').click();
+  await page.getByTestId('title-word-weight').selectOption('900');
+  const wordsB3 = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'b3n').words);
+  const lettersB3 = (await tool('get_context', { include: ['timeline', 'letters'] })).timeline.find((c) => c.id === 'b3n').letters;
+  check(
+    'Uma palavra só: outro peso só nela; a IA recebe onde está cada letra',
+    wordsB3?.length === 1 && wordsB3[0].i === 1 && wordsB3[0].weight === 900 && lettersB3.map((l) => l[0]).join('') === 'WALKAWAY' && lettersB3.every((l, i) => !i || l[1] > lettersB3[i - 1][1]),
+    JSON.stringify({ wordsB3, lettersB3 }),
+  );
+
+  // Desenho SVG: entra como formas editáveis, num grupo, e se desenha sozinho.
+  const svgB3 = join(out, 'desenho.svg');
+  writeFileSync(svgB3, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect x="10" y="10" width="60" height="80" fill="#ff0000"/><circle cx="140" cy="50" r="35" fill="#00c8ff"/><path d="M10 95 L190 95" stroke="#ffffff" stroke-width="4" fill="none"/></svg>');
+  await ev(() => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: 'b3n' }]));
+  await ev(() => window.__diretor.playback.seek(0));
+  await ev((f) => window.__diretor.importPaths([f]), svgB3);
+  await untilMs(() => ev(() => window.__diretor.session.project.clips.some((c) => c.group)), 10_000);
+  const partsB3 = await ev(() => {
+    const s = window.__diretor.session;
+    const g = s.project.clips.find((c) => c.group);
+    return { name: g?.name, parts: s.project.clips.filter((c) => c.parentId === g?.id).map((c) => [c.kind, c.shape?.type, c.shape?.color]) };
+  });
+  await ev(() => window.__diretor.playback.seek(1));
+  await settled();
+  await shot('desenho-svg');
+  check('Desenho SVG: cada parte vira uma forma editável, com a cor dela, dentro de um grupo', partsB3.parts.length === 3 && partsB3.parts.every((q) => q[0] === 'shape') && partsB3.parts.some((q) => q[2] === '#ff0000'), JSON.stringify(partsB3));
+
+  // Comparar dois vídeos: o mesmo não acusa nada; com um pedaço mudado, diz quando.
+  const cmpA = join(out, 'comparar-a.mp4');
+  const cmpB = join(out, 'comparar-b.mp4');
+  const madeB3 = await ev((o) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: o }), cmpA);
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', cmpA, '-vf', "drawbox=x=300:y=200:w=300:h=200:color=yellow:t=fill:enable='between(t,1,1.9)'", '-c:v', 'libx264', '-crf', '22', cmpB]);
+  const cmpSame = await tool('compare_videos', { video: cmpA, reference: cmpA });
+  const cmpDiff = await tool('compare_videos', { video: cmpA, reference: cmpB });
+  check(
+    'Comparar vídeos: iguais não acusam nada; um pedaço mudado aparece com o começo e o fim certos',
+    madeB3.ok && cmpSame.different === 0 && cmpDiff.segments?.length === 1 && Math.abs(cmpDiff.segments[0].start - 1) < 0.07 && Math.abs(cmpDiff.segments[0].end - 1.93) < 0.1,
+    JSON.stringify({ madeB3: madeB3.ok, same: cmpSame.different, cmpDiff }),
+  );
+
+  // Gravar a tela: escolher o monitor, contar, parar pelo quadradinho e o MP4 cair na Mídia. A imagem aqui é a de mentira
+  // do Chromium (o roteiro abre com --use-fake-device-for-media-stream), pequena: o tamanho não conta.
+  await page.getByTestId('tab-media').click();
+  await page.getByTestId('media-record').click();
+  if (!(await untilMs(async () => (await page.getByTestId('record-screen').count()) > 0, 20_000))) {
+    skipped.push('gravar a tela (o sistema não mostrou nenhum monitor)');
+    await page.keyboard.press('Escape');
+  } else {
+    await app.evaluate(({ app: a }, to) => a.setPath('videos', to), out);
+    await shot('gravar-1-escolher');
+    await page.getByTestId('record-start').click();
+    const stopB3 = await (async () => {
+      for (let i = 0; i < 60; i++) {
+        const w = app.windows().find((q) => q.url().startsWith('data:'));
+        if (w) return w;
+        await page.waitForTimeout(250);
+      }
+      return null;
+    })();
+    await page.waitForTimeout(2500);
+    await stopB3?.locator('button').click();
+    await untilMs(() => ev(() => window.__diretor.session.project.media.some((m) => /Grava/.test(m.path))), 40_000);
+    const recB3 = await ev(() => window.__diretor.session.project.media.find((m) => /Grava/.test(m.path)));
+    await shot('gravar-2-pronto');
+    check('Gravar a tela: contagem, quadradinho para parar e o vídeo pronto na Mídia', !!stopB3 && !!recB3 && recB3.duration > 1.2 && recB3.duration < 12 && existsSync(recB3.path), JSON.stringify({ stop: !!stopB3, recB3 }));
+  }
+  await ev(({ project, path, dirty }) => {
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty;
+  }, keepB3);
 }
 
 // ---------- Rolar sozinha na borda: segurando um clipe perto da borda, a linha do tempo corre para aquele lado ----------

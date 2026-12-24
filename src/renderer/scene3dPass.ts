@@ -711,7 +711,7 @@ class Scene3DPass {
     const ph = L.height + s.fontSize * 0.4;
     // A chave sem pintar a máscara: o texto que não mudou não precisa da imagem dela.
     const mk = set ? maskImageKey(set, pw, ph, q) : null;
-    const key = JSON.stringify(['t', L.lines, s, q, k, scene.width, fontsVersion(), L.fx?.key ?? null, mk ?? '', set?.cut ?? false]);
+    const key = JSON.stringify(['t', L.lines, L.emphasis ?? null, L.words ?? null, s, q, k, scene.width, fontsVersion(), L.fx?.key ?? null, mk ?? '', set?.cut ?? false]);
     if (e.key === key && e.mesh) {
       e.mesh.scale.set(w / q, h / q, 1);
       return e.mesh;

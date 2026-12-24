@@ -240,7 +240,7 @@ canvas.brushing { cursor: not-allowed; }
 .edge-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
 .edge-list .edge-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; padding: 4px 6px; border-radius: 6px; background: var(--panel-2); }
 .edge-list .edge-row.focus { outline: 1.5px solid #ffb347; }
-.edge-list .edge-row .what { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edge-list .edge-row .what { display: block; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Grudar na cena: marcando na prévia o pedaço do fundo a seguir. */
 .scene-pick { position: absolute; left: 0; top: 0; overflow: visible; z-index: 3; }
 .scene-pick .scene-pick-catcher { fill: rgba(0, 0, 0, 0.18); pointer-events: all; cursor: crosshair; }

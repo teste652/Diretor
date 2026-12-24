@@ -14,6 +14,7 @@ import type { Project } from '../core/model';
 import type { Effort } from '../shared/aiModels';
 import { editorTimeoutMs } from '../shared/bridgeTimeouts';
 import { bridgeFilePath } from '../shared/paths';
+import { AUDIO_EXTENSIONS, DRAWING_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from '../shared/mediaFiles';
 import { zoomKeyAction } from '../shared/zoomKeys';
 import { editorOwnsKey } from '../shared/menuKeys';
 import { type AiImage, type AiKind, claudeArgs, claudeInput, codexArgs, codexConfiguredModel, codexDefaultModel, codexRuntime, findChatCodex, findCli, forgetChatSessions, runAssistant, type TerminalAction, terminalScript } from './assistant';
@@ -21,6 +22,10 @@ import { startBridge } from './bridge';
 import { claudeConfigDirs, claudeDesktopRunning, connectClaude, type McpEntry, readClaudeConfigs, unpackedPath } from './claudeDesktop';
 import { registerDownloader } from './downloader';
 import { registerPhotos } from './photos';
+import { registerSounds } from './sounds';
+import { registerBeats } from './beats';
+import { registerCompareVideos } from './compareVideos';
+import { registerScreenRecord } from './screenRecord';
 import { checkImportFile, readNumbersFile } from './importFile';
 import { registerUserFonts } from './userFonts';
 import { detectQsv } from './encoders';
@@ -79,6 +84,7 @@ const downloader = registerDownloader({
 
 // Fotos da internet para o chat da IA (busca e download por id).
 registerPhotos();
+registerSounds();
 // Fontes do usuário (Documentos/Diretor/Fontes): carregadas junto com as embutidas; "+ Adicionar fonte" copia para lá.
 registerUserFonts(() => win);
 // Tela Projetos: lista, miniaturas e o salvar sozinho.
@@ -138,6 +144,11 @@ const erases = registerErases({
   probe,
   changed: () => cacheSpace.auto(),
 });
+
+// Batidas da música (andamento e onde cai cada uma).
+registerBeats({ ffmpegPath: () => ffmpegPath() || null, keyOf: proxies.owner.keyOf });
+registerCompareVideos({ ffmpegPath: () => ffmpegPath() || null });
+const screenRecord = registerScreenRecord({ ffmpegPath: () => ffmpegPath() || null, window: () => win });
 
 // Rastreio de objetos (máscara e camadas seguindo um objeto): tarefa em segundo plano, um quadro por vez.
 const tracker = registerTracker({
@@ -307,6 +318,8 @@ const MIME: Record<string, string> = {
   '.webp': 'image/webp',
   '.gif': 'image/gif',
   '.bmp': 'image/bmp',
+  // O desenho é lido como texto (vira camadas), nunca aberto como página.
+  '.svg': 'text/plain; charset=utf-8',
 };
 
 /** Caminho local a partir de media://local/<caminho codificado>. */
@@ -503,16 +516,23 @@ ipcMain.on('bridge:response', (_e, { id, result }: { id: number; result: unknown
 });
 
 // ---------- arquivos ----------
-ipcMain.handle('media:openDialog', async () => {
+ipcMain.handle('media:openDialog', async (_e, only?: 'drawing' | 'video') => {
+  const drawing = { name: 'Desenho (SVG)', extensions: DRAWING_EXTENSIONS };
   const r = await dialog.showOpenDialog(win!, {
-    title: 'Adicionar mídia',
-    properties: ['openFile', 'multiSelections'],
-    filters: [
-      { name: 'Vídeo, música ou imagem', extensions: ['mp4', 'm4v', 'mov', 'webm', 'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] },
-      { name: 'Vídeo MP4', extensions: ['mp4', 'm4v', 'mov', 'webm'] },
-      { name: 'Música', extensions: ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'] },
-      { name: 'Imagem', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] },
-    ],
+    title: only === 'drawing' ? 'Importar desenho' : only === 'video' ? 'Comparar com qual vídeo?' : 'Adicionar mídia',
+    properties: only === 'video' ? ['openFile'] : ['openFile', 'multiSelections'],
+    filters:
+      only === 'drawing'
+        ? [drawing]
+        : only === 'video'
+          ? [{ name: 'Vídeo', extensions: VIDEO_EXTENSIONS }]
+          : [
+            { name: 'Vídeo, música, imagem ou desenho', extensions: [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS, ...IMAGE_EXTENSIONS, ...DRAWING_EXTENSIONS] },
+            { name: 'Vídeo MP4', extensions: VIDEO_EXTENSIONS },
+            { name: 'Música', extensions: AUDIO_EXTENSIONS },
+            { name: 'Imagem', extensions: IMAGE_EXTENSIONS },
+            drawing,
+          ],
   });
   return r.canceled ? [] : r.filePaths;
 });
@@ -1490,6 +1510,7 @@ app.whenReady().then(async () => {
     // O que um reinício sozinho (para atualizar) interromperia, do lado do processo principal.
     ocupado: () => {
       if ([...jobs.values()].some((j) => !j.cache)) return 'Exportando um vídeo';
+      if (screenRecord.active()) return 'Gravando a tela';
       if (downloader.active()) return 'Baixando vídeos';
       if (aiRuns.size) return 'A IA está respondendo';
       if (pending.size) return 'O Claude está mexendo no projeto';
@@ -1518,6 +1539,7 @@ app.on('window-all-closed', () => {
 // Sair no meio de uma exportação, de um download ou de um proxy: espera o ffmpeg (e o yt-dlp) parar e os temporários sumirem.
 app.on('will-quit', (event) => {
   clearAiImages();
+  screenRecord.stop();
   // Uma medida de volume no meio: o ffmpeg dela não fica rodando sozinho.
   for (const scan of scans.values()) scan.cancel();
   scans.clear();

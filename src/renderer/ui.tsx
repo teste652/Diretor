@@ -100,6 +100,14 @@ export function TextField(props: { value: string; onCommit: (v: string) => void;
   return props.multiline ? <textarea {...common} title="Enter aplica o texto; Shift+Enter quebra a linha" /> : <input {...common} />;
 }
 
+/** Uma cor CSS como o seletor do navegador aceita: #rrggbb (a transparência fica de fora). */
+export function toHex(color: string): string {
+  if (/^#[0-9a-f]{3}$/i.test(color)) return `#${[...color.slice(1)].map((x) => x + x).join('')}`;
+  if (/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(color)) return color.slice(0, 7);
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(color);
+  return m ? '#' + [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, '0')).join('') : '#000000';
+}
+
 /** Cor: mostra ao arrastar no seletor, mas grava uma vez só, quando o seletor fecha. */
 export function ColorField(props: { value: string; onCommit: (v: string) => void; title?: string }) {
   const ref = useRef<HTMLInputElement>(null);
@@ -172,6 +180,13 @@ export const Icon = {
   redo: I(<><path d="m15 14 5-5-5-5" /><path d="M20 9H10a6 6 0 0 0 0 12h3" /></>),
   trash: I(<><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></>),
   plus: I(<path d="M12 5v14M5 12h14" />),
+  rec: I(
+    <>
+      <rect x="3" y="4" width="18" height="13" rx="2" />
+      <circle cx="12" cy="10.5" r="2.5" fill="currentColor" />
+      <path d="M9 21h6" />
+    </>,
+  ),
   export: I(<><path d="M12 15V3M7 8l5-5 5 5" /><path d="M5 13v7h14v-7" /></>),
   folder: I(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />),
   eye: I(<><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>),

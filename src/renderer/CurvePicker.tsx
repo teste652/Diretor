@@ -14,6 +14,7 @@ export const CURVE_PRESETS: { ease: Easing; label: string; hint: string }[] = [
   { ease: 'strongInOut', label: 'S forte', hint: 'Um S mais marcado: quase parado nas pontas e rápido no meio.' },
   { ease: 'easeIn', label: 'Acelerar', hint: 'Sai devagar e chega rápido.' },
   { ease: 'easeOut', label: 'Desacelerar', hint: 'Sai rápido e chega devagar.' },
+  { ease: 'softLand', label: 'Chegada longa', hint: 'Arranca logo e chega bem devagar, sem tranco. Boa para câmera e zoom.' },
   { ease: 'backOut', label: 'Passa e volta', hint: 'Passa um pouco do ponto e volta para ele.' },
   { ease: 'backIn', label: 'Recua e vai', hint: 'Recua um pouco antes de ir.' },
   { ease: 'backInOut', label: 'Recua e passa', hint: 'Recua antes de ir e passa do ponto antes de chegar.' },

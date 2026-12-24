@@ -20,12 +20,16 @@ describe('neon do texto (style.neon)', () => {
     expect(styleOf(p).neon).toEqual({ color: '#12e6ff', power: 150, tube: true });
     p = set(p, { tube: false, power: 100 });
     expect(styleOf(p).neon).toEqual({ color: '#12e6ff' });
+    p = set(p, { fill: 'text', unlit: true });
+    expect(styleOf(p).neon).toEqual({ color: '#12e6ff', fill: 'text', unlit: true });
+    p = set(p, { fill: 'white', unlit: false });
+    expect(styleOf(p).neon).toEqual({ color: '#12e6ff' });
     p = set(p, '');
     expect('neon' in styleOf(p)).toBe(false);
   });
 
   it('recusa cor, campo e número errados', () => {
-    for (const bad of [{ color: 'x y z' }, { power: 500 }, { size: 1 }, { tube: 'sim' }, { brilho: 1 }, 12, 'nada de cor!']) expect(fails(title(), op(bad))).toMatch(/neon/);
+    for (const bad of [{ color: 'x y z' }, { power: 500 }, { size: 1 }, { tube: 'sim' }, { fill: 'azul' }, { unlit: 1 }, { brilho: 1 }, 12, 'nada de cor!']) expect(fails(title(), op(bad))).toMatch(/neon/);
   });
 
   it('fica no arquivo e projeto sem neon não ganha o campo', () => {

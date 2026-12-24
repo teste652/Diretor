@@ -47,10 +47,12 @@ import { layoutText, renderFrame } from '../core/render';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
+import { compareWith } from './CompareVideos';
 import { scene3d } from './scene3dPass';
 import { imageGetter } from './images';
 import { exportQueue, type QueueItem, remainingSeconds, useExportQueue } from './exportQueue';
 import { previewPool, previewSettled } from './Preview';
+import { copyCredits, creditsOf } from './sounds';
 import { fmtTime, playback, session, useMarks, usePlayback, useSession } from './store';
 import { markedRange } from './timelineLogic';
 import { projectRange } from '../core/exportRange';
@@ -312,6 +314,7 @@ export function ExportPage() {
   // O formato pronto do projeto com a proporção desta saída (para trocar o projeto em vez de sair com faixas).
   const sameRatio = mismatch ? PROJECT_FORMATS.find((f) => Math.abs(f.width / f.height - fmt.width / fmt.height) < 0.01) : undefined;
   const empty = project.clips.length === 0;
+  const credits = creditsOf(project).length;
   const busy = q.busy();
   const tall = fmt.height > fmt.width;
   const net = PLATFORM_NAMES[prefs.platform];
@@ -551,6 +554,14 @@ export function ExportPage() {
                   Mover para a área livre
                 </button>
               )}
+            </div>
+          )}
+          {credits > 0 && (
+            <div className="ex-warn" data-testid="export-credits">
+              {credits === 1 ? 'Um arquivo da internet pede' : `${credits} arquivos da internet pedem`} crédito na descrição do vídeo.
+              <button className="btn small ex-fix" onClick={() => void copyCredits()} data-testid="export-copy-credits">
+                Copiar créditos
+              </button>
             </div>
           )}
         </div>
@@ -828,6 +839,14 @@ function QueueRow({ it }: { it: QueueItem }) {
               <button className="link" onClick={() => window.diretor?.showItem(it.outPath)}>
                 Abrir pasta
               </button>
+              {!it.outPath.match(/\.(mp3|wav)$/i) && (
+                <>
+                  {' · '}
+                  <button className="link" title="Escolha outro vídeo e veja em que trechos os dois são diferentes" onClick={() => void compareWith(it.outPath)} data-testid="export-compare">
+                    Comparar
+                  </button>
+                </>
+              )}
             </>
           )}
         </span>

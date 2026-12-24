@@ -4,6 +4,7 @@
 // os testes.
 
 import { groupMembers, isGroup, withMembers } from '../core/attach';
+import { beatsOnTimeline } from '../core/beats';
 import { type Clip, type Project, type VideoClip, isMusicClip, isVoiceAudio, videoRow } from '../core/model';
 import { type Op, type TrimEdge, trimLimits } from '../core/operations';
 import { MAX_RANGES, normalizeRanges, type TimeRange, tagShiftOps } from '../core/ripple';
@@ -412,6 +413,7 @@ export function snapNeedle(
   free = false,
   strong: readonly number[] = [],
   strongReach = reach,
+  beats: readonly number[] = [],
 ): { t: number; stuck: 'edge' | 'end' | null } {
   const at = Math.max(0, t);
   const frame = { t: Math.round(at * fps) / fps, stuck: null };
@@ -422,9 +424,35 @@ export function snapNeedle(
     const r = isStrong(p) ? strongReach : reach;
     if (Math.abs(p - at) <= r + EPS && (best === null || Math.abs(p - at) < Math.abs(best - at))) best = p;
   }
-  if (best === null) return frame;
+  // As batidas da música puxam quando nenhuma ponta está perto.
+  if (best === null) {
+    const b = nearest(beats, at, reach);
+    return b === null ? frame : { t: b, stuck: 'edge' };
+  }
   const end = points[points.length - 1];
   return best >= end - EPS && end > 0 ? { t: Math.max(0, end - 1 / fps), stuck: 'end' } : { t: best, stuck: 'edge' };
+}
+
+/** O mais perto de `t` numa lista em ordem, até `reach`; null: nenhum. */
+function nearest(list: readonly number[], t: number, reach: number): number | null {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid] < t) lo = mid + 1;
+    else hi = mid;
+  }
+  let best: number | null = null;
+  for (const v of [list[lo - 1], list[lo]]) if (v !== undefined && Math.abs(v - t) <= reach + EPS && (best === null || Math.abs(v - t) < Math.abs(best - t))) best = v;
+  return best;
+}
+
+/** As batidas que o ímã usa: as da linha do tempo, menos as dos clipes que andam junto (`moving`) e as grudadas demais na tela. */
+export function beatEdges(view: Project, moving: ReadonlySet<string>, pps: number): number[] {
+  const out: number[] = [];
+  for (const b of beatsOnTimeline(view)) if (!moving.has(b.clipId) && (!out.length || (b.t - out[out.length - 1]) * pps >= 1)) out.push(b.t);
+  const gap = out.length > 1 ? ((out[out.length - 1] - out[0]) / (out.length - 1)) * pps : Infinity;
+  return gap >= 20 ? out : [];
 }
 
 /**
@@ -486,6 +514,7 @@ export function groupMagnet(
   tol: number,
   free: boolean,
   strongTol = tol,
+  beats: readonly number[] = [],
 ): MagnetHit {
   let start = Infinity;
   let end = -Infinity;
@@ -498,6 +527,10 @@ export function groupMagnet(
   if (!Number.isFinite(start)) return loose;
   if (free) return { ...loose, dt: Math.max(-start, dt) };
   const { near, far } = magnetEdges(p, ids, playhead);
+  for (const e of [start + dt, end + dt]) {
+    const b = nearest(beats, e, tol);
+    if (b !== null) far.push(b);
+  }
   // A agulha primeiro na lista do forte: empatada com a ponta de um clipe, é ela que ganha.
   const strong = magnetMove(start, end - start, dt, near, strongTol);
   const light = magnetMove(start, end - start, dt, far, tol);
@@ -518,7 +551,7 @@ export function groupMagnet(
  * borda onde a ponta já estava (o arrasto começaria preso) nem uma que ela não alcança (o arquivo acaba antes, ou o
  * clipe ficaria curto demais). `dt` é quanto a ponta andou (s); devolve o quanto fica e a borda usada.
  */
-export function trimMagnet(p: Project, clipId: string, edge: TrimEdge, dt: number, playhead: number, tol: number, free: boolean, strongTol = tol): MagnetHit {
+export function trimMagnet(p: Project, clipId: string, edge: TrimEdge, dt: number, playhead: number, tol: number, free: boolean, strongTol = tol, beats: readonly number[] = []): MagnetHit {
   const loose: MagnetHit = { dt, at: null, needle: false };
   const c = p.clips.find((x) => x.id === clipId);
   if (!c || free) return loose;
@@ -540,6 +573,8 @@ export function trimMagnet(p: Project, clipId: string, edge: TrimEdge, dt: numbe
     for (const e of [x.start, x.start + x.duration]) if (stays(x, e)) (x.trackId === c.trackId ? near : far).push(e);
   }
   const at = from + dt;
+  const beat = nearest(beats, at, tol);
+  if (beat !== null) far.push(beat);
   const best = (edges: number[], reach: number): number | null => {
     let b: number | null = null;
     for (const e of edges) if (reachable(e) && Math.abs(e - at) <= reach + EPS && (b === null || Math.abs(e - at) < Math.abs(b - at) - 1e-9)) b = e;

@@ -64,6 +64,17 @@ describe('pincel do recorte automático', () => {
     expect(strokes(run(p, [{ op: 'paintCutout', clipId: 'v', id: s.id, solveId: null }]))[0].path).toBeUndefined();
   });
 
+  it('só uma cor debaixo do traço: guarda, muda, tira e recusa cor errada', () => {
+    let p = run(base(), [put({ pick: { color: '#1A2B3C' } })]);
+    const id = strokes(p)[0].id;
+    expect(strokes(p)[0].pick).toEqual({ color: '#1a2b3c', tol: 25 });
+    expect(normalizePaint(JSON.parse(JSON.stringify(strokes(p))))).toEqual(strokes(p));
+    p = run(p, [{ op: 'paintCutout', clipId: 'v', id, pick: { color: '#1a2b3c', tol: 60 } }]);
+    expect(strokes(p)[0].pick?.tol).toBe(60);
+    expect(() => run(p, [{ op: 'paintCutout', clipId: 'v', id, pick: { color: 'azul' } }])).toThrow(/pick deve ser/);
+    expect(strokes(run(p, [{ op: 'paintCutout', clipId: 'v', id, pick: null }]))[0].pick).toBeUndefined();
+  });
+
   it('o retoque por contorno vale em qualquer máscara, não só na primeira', () => {
     const pts = [{ x: -10, y: -10 }, { x: 10, y: -10 }, { x: 0, y: 10 }];
     let p = base();

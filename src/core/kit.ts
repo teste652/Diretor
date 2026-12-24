@@ -266,7 +266,7 @@ export function pieceDuration(p: Project, at: number): number {
 }
 
 /** "Botão", depois "Botão 2", "Botão 3"... para achar cada um na lista. */
-function freshName(p: Project, label: string): string {
+export function freshName(p: Project, label: string): string {
   const used = new Set(p.clips.map((c) => c.name));
   if (!used.has(label)) return label;
   let n = 2;

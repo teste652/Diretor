@@ -5,7 +5,10 @@ import { exportFromChat, exportStatusForChat } from './ExportPage';
 import { session } from './store';
 import { breaths } from './breaths';
 import { compactItems, cutRanges, removeOps, savedSeconds, zigzagPlan } from '../core/audio/breathCuts';
+import { readySound } from '../core/audio/sounds';
+import { beatsOnTimeline } from '../core/beats';
 import { findClip } from '../core/model';
+import { importSound, markBeats } from './sounds';
 import { followCandidates } from '../core/tracking';
 import { playback } from './store';
 import { erases } from './erases';
@@ -27,6 +30,9 @@ import { applyOps, type Op } from '../core/operations';
 import type { Project } from '../core/model';
 import { toTimeline } from '../core/speed';
 import { proposeStoryboardForChat } from './storyboardShots';
+import { importDrawing } from './drawings';
+import { bytesToBase64, compareFiles } from './CompareVideos';
+import { exportQueue } from './exportQueue';
 import { projects } from './projects';
 import { noProject } from '../core/projectList';
 import { eventsForAi, OUTSIDE_NEXT, type OutsideEvent } from '../core/outsideInbox';
@@ -69,6 +75,10 @@ const LABEL: Record<string, string> = {
   inspect_stock_photos: 'comparou candidatas da busca de fotos',
   inspect_image_media: 'conferiu a transparência de uma imagem da Mídia',
   add_photo: 'baixou uma foto para a Mídia',
+  search_sounds: 'procurou sons e músicas livres',
+  add_sound: 'trouxe um som para a Mídia',
+  find_beats: 'achou as batidas da música',
+  compare_videos: 'comparou dois vídeos quadro a quadro',
   import_media: 'conferiu um arquivo do computador para a Mídia',
   propose_storyboard: 'mostrou o roteiro em quadros',
   get_user_messages: 'leu as suas mensagens do Diretor',
@@ -347,7 +357,7 @@ async function addPhotoForChat(params: Record<string, unknown>): Promise<unknown
     };
   const info = await imagePool.probe(r.path);
   if ('error' in info) return { error: 'bad_image', message: `A foto baixada não abriu (${info.error}). Escolha outra foto.` };
-  const media: MediaItem = { id: newId('med'), path: r.path, name: r.name, duration: 0, width: info.width, height: info.height, hasAudio: false, still: true };
+  const media: MediaItem = { id: newId('med'), path: r.path, name: r.name, duration: 0, width: info.width, height: info.height, hasAudio: false, still: true, ...(typeof r.photo.credit === 'string' ? { credit: r.photo.credit } : {}) };
   const ok = session.dispatch([{ op: 'addMedia', media }], `Foto da internet: ${r.name}`);
   if (!ok.ok) return { error: 'import_failed', message: ok.message || 'Não consegui importar a foto.' };
   return {
@@ -357,6 +367,52 @@ async function addPhotoForChat(params: Record<string, unknown>): Promise<unknown
     h: media.height,
     photo: r.photo,
     hint: 'Foto na Mídia (o usuário desfaz com Ctrl+Z). Para pôr na linha do tempo: {"op":"addClip","clip":{"kind":"image","mediaId":"' + media.id + '","start":<segundos>,"duration":<segundos>}}.',
+  };
+}
+
+/** Sons e músicas livres da internet (Openverse), com a licença de cada um. */
+async function searchSoundsForChat(params: Record<string, unknown>): Promise<unknown> {
+  const api = window.diretor;
+  if (!api?.soundsSearch) return { error: 'unavailable', message: 'Esta versão do Diretor não busca sons.' };
+  const query = typeof params.query === 'string' ? params.query.trim() : '';
+  if (!query) return { error: 'invalid_param', message: 'Passe query: o que procurar (ex.: "rain on roof").' };
+  const kind = (['music', 'sound_effect'] as const).find((v) => v === params.kind);
+  const r = await api.soundsSearch({ query, ...(kind ? { kind } : {}) });
+  if ('error' in r) return r;
+  return {
+    sounds: r.sounds.map(({ id, ...s }) => ({ soundId: id, ...s })),
+    hint: r.sounds.length ? 'Traga o escolhido com add_sound. Você não ouve o som: escolha pelo título e pela duração e diga isso ao usuário. Se vier credit, informe o crédito.' : 'Nada encontrado. Tente outras palavras, em inglês (ex.: "rain on roof").',
+  };
+}
+
+/** Traz um som pronto ou da internet para a Mídia (sem pôr na linha do tempo: isso é do propose_edit). */
+async function addSoundForChat(params: Record<string, unknown>): Promise<unknown> {
+  if (typeof params.soundId !== 'string' || !params.soundId) return { error: 'invalid_param', message: 'Passe soundId: um som pronto ou um id da resposta do search_sounds.' };
+  const r = await importSound(params.soundId);
+  if ('error' in r) return { error: 'import_failed', message: r.error };
+  const hit = readySound(params.soundId)?.hit;
+  return {
+    ...r,
+    ...(hit ? { hit, hitHint: `O momento forte fica ${hit} s depois do começo: comece o clipe ${hit} s antes do corte.` } : {}),
+    hint: `Na Mídia (o usuário desfaz com Ctrl+Z). Para pôr na linha do tempo: {"op":"addClip","clip":{"kind":"audio","mediaId":"${r.mediaId}","start":<segundos>}}.`,
+  };
+}
+
+/** Acha e marca as batidas de uma música; devolve também onde elas caem na linha do tempo. */
+async function findBeatsForChat(params: Record<string, unknown>): Promise<unknown> {
+  const clip = typeof params.clipId === 'string' ? findClip(session.project, params.clipId) : undefined;
+  const id = clip && 'mediaId' in clip ? clip.mediaId : params.mediaId;
+  const media = session.project.media.find((m) => m.id === id);
+  if (!media?.hasAudio) return { error: 'target_not_found', message: 'Passe clipId (música ou vídeo com som) ou mediaId de uma mídia com som.' };
+  const r = await markBeats(media);
+  const onClips = new Set(session.project.clips.flatMap((c) => ('mediaId' in c && c.mediaId === media.id ? [c.id] : [])));
+  if ('error' in r) return { error: 'no_beats', message: r.error };
+  return {
+    mediaId: media.id,
+    bpm: r.bpm,
+    count: r.times.length,
+    timeline: beatsOnTimeline(session.project).filter((b) => onClips.has(b.clipId)).map((b) => r3(b.t)),
+    hint: 'Marcadas no projeto (o usuário vê os risquinhos e desfaz com Ctrl+Z). timeline: os tempos na linha do tempo. Para pôr camadas uma em cada batida: {"op":"arrange","clipIds":[...],"beats":1}.',
   };
 }
 
@@ -414,6 +470,8 @@ async function importMediaForChat(params: Record<string, unknown>, client: strin
   return Promise.race([job, new Promise((done) => setTimeout(() => done(pending), 40_000))]);
 }
 
+const whoIs = (client: string | undefined) => (client === 'codex' ? 'Codex' : client ? 'Claude' : 'Claude Desktop');
+
 async function importMedia(params: Record<string, unknown>, client: string | undefined): Promise<unknown> {
   const api = window.diretor;
   if (!api?.mediaCheckImport) return { error: 'unavailable', message: 'Esta versão do Diretor não importa arquivos pela IA.' };
@@ -423,6 +481,12 @@ async function importMedia(params: Record<string, unknown>, client: string | und
   const opened = session.loads;
   const file = await api.mediaCheckImport(params.path);
   if ('error' in file) return file;
+  if (file.kind === 'drawing') {
+    const r = await importDrawing(file.path, { name: typeof params.name === 'string' && params.name.trim() ? params.name.trim() : undefined });
+    if ('error' in r) return { error: 'import_failed', message: r.error };
+    session.log('info', `${whoIs(client)} pôs o desenho ${r.name} na linha do tempo (${r.parts} ${r.parts > 1 ? 'pedaços' : 'pedaço'})`, client === 'codex' || client === 'claude' ? { origin: client } : {});
+    return { clipId: r.id, kind: 'drawing', name: r.name, parts: r.parts, ...(r.left.length ? { notImported: r.left } : {}), hint: 'Já está na linha do tempo, na agulha (o usuário desfaz com Ctrl+Z). Cada pedaço é uma forma comum: veja os ids com get_context.' };
+  }
   const existing = session.project.media.find((m) => sameMediaPath(m.path, file.path));
   if (existing)
     return { ...mediaAnswer(existing), alreadyInMedia: true, hint: `Este arquivo já estava na Mídia (nada foi duplicado). Para pôr na linha do tempo, proponha com propose_edit: ${addClipHint(existing)}.` };
@@ -448,9 +512,47 @@ async function importMedia(params: Record<string, unknown>, client: string | und
   if (same) return { ...mediaAnswer(same), alreadyInMedia: true, hint: `Este arquivo já estava na Mídia (nada foi duplicado). Para pôr na linha do tempo, proponha com propose_edit: ${addClipHint(same)}.` };
   const ok = session.dispatch([{ op: 'addMedia', media }], `Importar ${media.name}`);
   if (!ok.ok) return { error: 'import_failed', message: ok.message || `Não consegui importar ${base}.` };
-  const who = client === 'codex' ? 'Codex' : client ? 'Claude' : 'Claude Desktop';
-  session.log('info', `${who} importou na Mídia: ${media.name} (${mediaSummary(media, fps)})`, client === 'codex' || client === 'claude' ? { origin: client } : {});
+  session.log('info', `${whoIs(client)} importou na Mídia: ${media.name} (${mediaSummary(media, fps)})`, client === 'codex' || client === 'claude' ? { origin: client } : {});
   return { ...mediaAnswer(media, fps), hint: `Na Mídia (o usuário desfaz com Ctrl+Z); ainda não está na linha do tempo. Para pôr, proponha com propose_edit: ${addClipHint(media)}.` };
+}
+
+/** A mesma comparação de novo (a IA chamando outra vez depois do "pending") espera a que já está andando. */
+let comparing: { key: string; job: ReturnType<typeof compareFiles> } | null = null;
+
+/** Compara um vídeo (sem ele, o último exportado) com a referência: caminhos do computador ou ids da Mídia. */
+async function compareForChat(params: Record<string, unknown>): Promise<unknown> {
+  const api = window.diretor;
+  const pathOf = async (v: unknown): Promise<{ path: string } | { error: string; message: string }> => {
+    if (typeof v !== 'string' || !v.trim()) return { error: 'invalid_param', message: 'Passe o caminho completo do vídeo ou o mediaId dele.' };
+    const m = session.project.media.find((x) => x.id === v.trim());
+    if (m) return { path: m.path };
+    return api!.mediaCheckImport(v);
+  };
+  const last = [...exportQueue.items()].reverse().find((it) => it.state === 'done' && /\.mp4$/i.test(it.outPath));
+  if (params.video === undefined && !last) return { error: 'invalid_param', message: 'Nenhum vídeo foi exportado desde que o Diretor abriu: passe video (caminho ou mediaId).' };
+  const a = params.video === undefined ? { path: last!.outPath } : await pathOf(params.video);
+  if ('error' in a) return a;
+  const b = await pathOf(params.reference);
+  if ('error' in b) return b;
+  const offset = typeof params.offset === 'number' && params.offset > 0 ? params.offset : 0;
+  const key = JSON.stringify([a.path, b.path, offset]);
+  if (comparing?.key !== key) {
+    const job = compareFiles(a.path, b.path, { offset });
+    comparing = { key, job };
+    void job.finally(() => setTimeout(() => comparing?.job === job && (comparing = null), 60_000));
+  }
+  const pending = { state: 'pending' as const, retryAfterSeconds: 5, message: 'Ainda comparando. Chame compare_videos de novo com os mesmos vídeos.' };
+  const r = await Promise.race([comparing!.job, new Promise<typeof pending>((ok) => setTimeout(() => ok(pending), 40_000))]);
+  if ('state' in r) return r;
+  if (r.error !== undefined) return { error: 'compare_failed', message: r.error };
+  const { percents: _p, sheet, ...rest } = r;
+  return {
+    video: a.path,
+    reference: b.path,
+    ...rest,
+    segments: rest.segments.slice(0, 60),
+    ...(sheet ? { png: bytesToBase64(sheet.png), sheet: { times: sheet.times, columns: ['video', 'reference', 'diferença'] } } : {}),
+  };
 }
 
 /** Receitas já medidas nesta sessão, por mídia. */
@@ -827,6 +929,10 @@ export function connectBridge(): () => void {
       else if (method === 'inspect_stock_photos') result = await inspectStockPhotosForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'inspect_image_media') result = await inspectImageForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);
       else if (method === 'add_photo') result = await addPhotoForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'search_sounds') result = await searchSoundsForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'add_sound') result = await addSoundForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'find_beats') result = await findBeatsForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'compare_videos') result = await compareForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'import_media') result = await importMediaForChat((params ?? {}) as Record<string, unknown>, client);
       else if (method === 'propose_storyboard') result = await proposeStoryboardForChat((params ?? {}) as Record<string, unknown>, client === 'claude' || client === 'codex' ? client : null, ctrl.signal);
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);

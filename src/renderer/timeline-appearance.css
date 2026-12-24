@@ -321,3 +321,8 @@ body.fx-dragging, body.fx-dragging * { cursor: grabbing !important; }
   background: #8fb4ff1c;
   pointer-events: none;
 }
+
+/* Batidas da música: risquinhos no alto do bloco. */
+.timeline .beat-marks { position: absolute; top: 0; height: var(--clip-height); pointer-events: none; z-index: 2; overflow: hidden; }
+.timeline .beat-marks i { position: absolute; bottom: 2px; width: 1px; height: 7px; margin-left: -0.5px; background: #ffd400; opacity: 0.75; }
+.timeline .beat-marks i.strong { height: 12px; opacity: 1; }

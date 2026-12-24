@@ -3,6 +3,7 @@
 
 import { dragToOwn, groupMembers, settled } from './attach';
 import { moveAll } from './attachOps';
+import { beatsOnTimeline } from './beats';
 import { type Clip, type Project, findClip, isLayer3DKind } from './model';
 import type { Op } from './operations';
 import { layerQuad } from './render';
@@ -22,12 +23,14 @@ export type ArrangeSpec = {
   gap?: number;
   /** Cada uma começa este tanto (s) depois da anterior, na ordem de clipIds; a primeira fica. 0 = todas juntas. */
   stagger?: number;
+  /** Uma em cada batida da música marcada (a cada `beats` batidas), a partir da batida mais perto do começo da primeira. */
+  beats?: number;
   /** Todas acabam junto com a que acaba por último (a duração muda). */
   sameEnd?: boolean;
   /** O instante em que o lugar é medido (s; sem: quando a última começa). */
   at?: number;
 };
-export const ARRANGE_KEYS = ['clipIds', 'align', 'to', 'distribute', 'gap', 'stagger', 'sameEnd', 'at'];
+export const ARRANGE_KEYS = ['clipIds', 'align', 'to', 'distribute', 'gap', 'stagger', 'beats', 'sameEnd', 'at'];
 
 interface Box {
   c: Clip;
@@ -45,6 +48,16 @@ function boxesOf(p: Project, clips: Clip[], at: number): Box[] {
     const [xs, ys] = [q.map((v) => v[0]), q.map((v) => v[1])];
     return [{ c, x: [Math.min(...xs), Math.max(...xs)] as [number, number], y: [Math.min(...ys), Math.max(...ys)] as [number, number] }];
   });
+}
+
+/** O começo de cada uma: a batida mais perto da primeira e, dali, uma a cada `every`. null: faltam batidas. */
+function beatStarts(p: Project, clips: Clip[], every: number): number[] | null {
+  const ts = [...new Set(beatsOnTimeline(p).map((b) => b.t))];
+  if (!ts.length) return null;
+  let k = 0;
+  for (let i = 1; i < ts.length; i++) if (Math.abs(ts[i] - clips[0].start) < Math.abs(ts[k] - clips[0].start)) k = i;
+  const out = clips.map((_, i) => ts[k + i * every]);
+  return out.every((t) => t !== undefined) ? out : null;
 }
 
 export function arrangeOps(p: Project, o: ArrangeSpec): Op[] {
@@ -84,9 +97,10 @@ export function arrangeOps(p: Project, o: ArrangeSpec): Op[] {
     ops.push(...moveAll(c, 'x', own.x), ...moveAll(c, 'y', own.y));
   }
   const starts = new Map(clips.map((c) => [c.id, c.start]));
-  if (o.stagger !== undefined)
+  const onBeat = o.beats ? beatStarts(p, clips, o.beats) : null;
+  if (o.stagger !== undefined || onBeat)
     clips.forEach((c, i) => {
-      const start = round(Math.max(0, clips[0].start + i * o.stagger!));
+      const start = onBeat ? onBeat[i] : round(Math.max(0, clips[0].start + i * o.stagger!));
       starts.set(c.id, start);
       if (Math.abs(start - c.start) > 1e-6) ops.push({ op: 'updateClip', clipId: c.id, set: { start } });
     });
@@ -123,8 +137,14 @@ export function arrangeErrors(p: Project, o: Record<string, unknown>): string[] 
   };
   num('gap', -4000, 4000);
   num('stagger', 0, 60);
+  num('beats', 1, 32);
+  if (o.beats !== undefined && o.stagger !== undefined) out.push('Use stagger ou beats, não os dois.');
+  if (typeof o.beats === 'number' && !out.length) {
+    if (!Number.isInteger(o.beats)) out.push('beats: de quantas em quantas batidas (número inteiro).');
+    else if (!beatStarts(p, ids.map((id) => findClip(p, id as string)!), o.beats)) out.push(beatsOnTimeline(p).length ? 'Faltam batidas da música para todas estas camadas a partir daqui.' : 'Nenhuma música com batidas marcadas na linha do tempo (clique em Achar batidas na música, ou use find_beats).');
+  }
   num('at', 0, 36_000);
-  if (['align', 'distribute', 'stagger', 'sameEnd'].every((k) => o[k] === undefined)) out.push('Diga o que arrumar: align, distribute, stagger ou sameEnd.');
-  if (ids.length < 2 && (o.distribute || o.stagger !== undefined || (o.align && o.to !== 'frame'))) out.push('Escolha duas camadas ou mais (uma só se alinha com to "frame").');
+  if (['align', 'distribute', 'stagger', 'beats', 'sameEnd'].every((k) => o[k] === undefined)) out.push('Diga o que arrumar: align, distribute, stagger, beats ou sameEnd.');
+  if (ids.length < 2 && (o.distribute || o.stagger !== undefined || o.beats !== undefined || (o.align && o.to !== 'frame'))) out.push('Escolha duas camadas ou mais (uma só se alinha com to "frame").');
   return out;
 }

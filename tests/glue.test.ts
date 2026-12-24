@@ -3,6 +3,7 @@ import { compactClip } from '../src/core/api';
 import { type SolveData, glueMarks, normalizeGlue, planGlue, solveStore } from '../src/core/glue';
 import { type Layer3DClip, type Project, type TitleClip, type VideoClip, createProject, parseProject } from '../src/core/model';
 import { applyOps, describeOp, validateOp } from '../src/core/operations';
+import { layerBox } from '../src/core/glueOps';
 import { evalClipProp } from '../src/core/properties';
 import { rangeSignature } from '../src/core/renderCache';
 import { apply, cameraAt, glueOnScreen, glueShift, project, sceneAt, worldMatrix } from '../src/core/scene3d';
@@ -221,6 +222,25 @@ describe('prender no 3D do vídeo', () => {
     expect(c.glue).toBeUndefined();
     expect(c.threeD).toBeUndefined();
     expect(dist([W / 2 + c.props.x.value, H / 2 + c.props.y.value], where)).toBeLessThan(0.5);
+  });
+
+  it('Preencher a superfície: o maior tamanho que cabe nos 4 cantos, no meio deles', () => {
+    const p0 = scene();
+    let p = applyOps(p0, [{ op: 'glue3d', clipId: 't1', solveId: 'solve1', marks: [mark(p0, ref, front), mark(p0, 30, front)], fill: true }]).project;
+    const c = clip(p, 't1') as TitleClip;
+    const g = c.glue!;
+    const side = (a: number, b: number) => Math.hypot(g.spots[a][0] - g.spots[b][0], g.spots[a][1] - g.spots[b][1]);
+    const [x0, y0, x1, y1] = layerBox(p, c);
+    const k = evalClipProp(c, 'scale', 0.8);
+    // Encosta num dos lados e não passa do outro.
+    const used = [((x1 - x0) * k) / side(0, 1), ((y1 - y0) * k) / side(1, 2)];
+    expect(Math.max(...used)).toBeCloseTo(1, 1);
+    expect(Math.min(...used)).toBeLessThanOrEqual(1.02);
+    expect(evalClipProp(c, 'x', 0.8) + ((x0 + x1) / 2) * k).toBeCloseTo(g.spots.reduce((q, w) => q + w[0], 0) / 4, 0);
+    // Um texto mais longo e o botão de novo: cabe outra vez.
+    p = applyOps(p, [{ op: 'updateClip', clipId: 't1', set: { text: 'MUITO MAIS LONGO' } }, { op: 'glue3d', clipId: 't1', fill: true }]).project;
+    expect(evalClipProp(clip(p, 't1')!, 'scale', 0.8)).toBeLessThan(k);
+    expect(validateOp(p, { op: 'glue3d', clipId: 't1', fill: true, scale: 2 }, 0).map((e) => e.message).join()).toMatch(/fill já dá/);
   });
 
   it('salva, abre, muda a chave do cache e não manda as matrizes para a IA', () => {
