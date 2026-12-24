@@ -28,7 +28,7 @@ export function rangeFrameCount(range: { start: number; end: number }, fps: numb
 export const LOUDNESS_TARGET = { I: -14, TP: -1, LRA: 20 };
 
 /**
- * Volume Confortável: −16 LUFS, bom de ouvir no celular com o volume na metade (o nível
+ * Volume Confortável: −16 LUFS (o nível
  * do Apple Music e o que a AES recomenda para streaming), 2 dB mais baixo que as redes.
  * Antes era −23 (o da TV): no celular, na metade do volume, ficava baixo demais.
  * Som alto abaixa até ele; som baixo sobe, mas no máximo COMFORT_MAX_BOOST_DB.
@@ -54,7 +54,7 @@ export const LOUD_MAX_EXTRA_DB = 6;
 
 /**
  * Como o volume sai na exportação: `original` (como está no projeto), `confortavel`
- * (−16 LUFS, bom no celular: abaixa o som alto e sobe o baixo até 10 dB, então um chiado
+ * (−16 LUFS: abaixa o som alto e sobe o baixo até 10 dB, então um chiado
  * de fundo não sobe muito) ou `redes` (−14 LUFS, o volume do TikTok, Reels e YouTube:
  * sobe ou abaixa o quanto precisar) ou `alto` (−9 LUFS, com os picos segurados por um limitador).
  */

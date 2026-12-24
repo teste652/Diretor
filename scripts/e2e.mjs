@@ -3717,7 +3717,7 @@ const mp3Lufs = mp3It?.state === 'done' ? lufsOf(mp3It.out) : null;
 const wavLufs = wavIt?.state === 'done' ? lufsOf(wavIt.out) : null;
 check(
   'Só o áudio na tela: troca os formatos de vídeo por MP3 e WAV, some a prévia do celular e o Quick Sync, e o nome vira .mp3/.wav',
-  audioUi.ext === '.mp3' && audioUi.mp3 && !audioUi.phone && !audioUi.qsv && /MP3 · 320 kbps/.test(audioUi.summary) && /na metade/.test(audioUi.note) && wavUi.ext === '.wav' && /WAV · 16 bits/.test(wavUi.summary),
+  audioUi.ext === '.mp3' && audioUi.mp3 && !audioUi.phone && !audioUi.qsv && /MP3 · 320 kbps/.test(audioUi.summary) && /o mais baixo dos três/.test(audioUi.note) && wavUi.ext === '.wav' && /WAV · 16 bits/.test(wavUi.summary),
   JSON.stringify({ audioUi, wavUi }),
 );
 check(

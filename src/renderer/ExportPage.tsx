@@ -78,7 +78,7 @@ export const VOLUME_CHOICES: Record<VolumeMode, { label: string; note: string }>
   original: { label: 'Original', note: 'O som sai como está no projeto, sem mexer no volume.' },
   confortavel: {
     label: 'Confortável',
-    note: `−${Math.abs(COMFORT_LUFS)} LUFS: bom de ouvir no celular com o volume na metade. Som baixo sobe no máximo ${COMFORT_MAX_BOOST_DB} dB, para o chiado de fundo não subir muito.`,
+    note: `−${Math.abs(COMFORT_LUFS)} LUFS, o mais baixo dos três: som alto abaixa. Som baixo sobe no máximo ${COMFORT_MAX_BOOST_DB} dB, para o chiado de fundo não subir muito.`,
   },
   redes: {
     label: 'Redes',

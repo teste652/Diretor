@@ -334,7 +334,7 @@ function MixerPanel({ project, selected }: { project: Project; selected: string[
             </button>
           ))}
         </div>
-        <small className="hint">{VOLUME_CHOICES[q.prefs().volume].note} O medidor no alto mostra o que acontece.</small>
+        <small className="hint">{VOLUME_CHOICES[q.prefs().volume].note}{q.prefs().volume !== 'original' && ' O mixer muda só o equilíbrio entre os sons: o volume final é este.'}</small>
       </div>
     </section>
   );
