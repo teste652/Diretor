@@ -233,8 +233,8 @@
 .timeline .clip .clip-wave.detached { opacity: 0.35; }
 
 /* Música e Áudio: o nome em cima, as barrinhas do som no chão do bloco (mais alto que os outros, como o do vídeo). */
-.timeline .lane:is([data-lane='audio'], [data-lane='voice']) { --clip-height: 40px; }
-.timeline .lane:is([data-lane='audio'], [data-lane='voice']) :is(.draft-zone, .clip.removed) { height: 40px; }
+.timeline .lane:is([data-lane='audio'], [data-lane='sounds'], [data-lane='voice']) { --clip-height: 40px; }
+.timeline .lane:is([data-lane='audio'], [data-lane='sounds'], [data-lane='voice']) :is(.draft-zone, .clip.removed) { height: 40px; }
 .timeline .clip.music[data-clip] .label { align-self: flex-start; margin-top: 2px; }
 .timeline .music-wave { height: var(--clip-height); border-radius: 0 0 6px 6px; }
 

@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Faixa Sons:** os sons prontos e os efeitos da internet entram numa faixa própria, em 0 dB, com fader no mixer, e não abaixam quando alguém fala. Antes iam para a faixa Música, que começa em −12 dB, e um vídeo só com eles saía quase mudo. Projetos já feitos ficam como estão.
 - **Rascunho rápido na exportação:** chave nova na tela Exportar, para conferir a montagem sem esperar a exportação cheia. O vídeo sai em 720p, com metade dos quadros por segundo (60 vira 30) e sem o Rastro ao andar, que é o que mais pesa em projeto com muitas camadas em movimento. O arquivo ganha "(rascunho)" no nome e a chave vale só para aquele clique, para um vídeo de publicar nunca sair em rascunho sem querer. A IA também pode pedir o rascunho.
 - **Previsão do tempo que falta na exportação:** agora conta o peso de cada parte do vídeo (quantas camadas e quanto rastro), em vez de tratar todos os quadros como iguais. Um projeto que começa leve e depois enche a tela não promete mais 10 minutos para levar horas.
 - **Preparo da prévia sem prender os botões:** em projeto pesado, o preparo agora para assim que o mouse anda (antes só parava depois de um clique, que demorava a ser atendido) e, quando cada quadro dele demora, espera você ficar parado por mais tempo antes de continuar.

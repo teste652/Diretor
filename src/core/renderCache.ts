@@ -122,8 +122,9 @@ function indexOf(p: Project): ProjectIndex {
   // número das outras, e as chaves de antes continuam valendo.
   const trackIndex = new Map<string, number>();
   let n = 0;
-  // A faixa Áudio (som separado dos vídeos) e a Efeitos de som também vieram depois: o mesmo meio número.
-  for (const t of p.tracks) trackIndex.set(t.id, t.kind === 'effects' || t.kind === 'voice' || t.kind === 'sfx' ? n - 0.5 : n++);
+  // A faixa Áudio (som separado dos vídeos) e a Efeitos de som também vieram depois: o mesmo meio número. A Sons, um
+  // número só dela: o mesmo som ali não abaixa na fala nem passa pela limpeza da voz.
+  for (const t of p.tracks) trackIndex.set(t.id, t.kind === 'effects' || t.kind === 'voice' || t.kind === 'sfx' ? n - 0.5 : t.kind === 'sounds' ? n - 0.25 : n++);
   const ix: ProjectIndex = {
     visible,
     media: new Map(p.media.map((m) => [m.id, m])),

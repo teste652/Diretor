@@ -396,7 +396,7 @@ async function addSoundForChat(params: Record<string, unknown>): Promise<unknown
   return {
     ...r,
     ...(hit ? { hit, hitHint: `O momento forte fica ${hit} s depois do começo: comece o clipe ${hit} s antes do corte.` } : {}),
-    hint: `Na Mídia (o usuário desfaz com Ctrl+Z). Para pôr na linha do tempo: {"op":"addClip","clip":{"kind":"audio","mediaId":"${r.mediaId}","start":<segundos>}}.`,
+    hint: `Na Mídia (o usuário desfaz com Ctrl+Z). Para pôr na linha do tempo: {"op":"addClip","clip":{"kind":"audio",${readySound(params.soundId) ? '"track":"sounds",' : ''}"mediaId":"${r.mediaId}","start":<segundos>}}.${readySound(params.soundId) ? '' : ' Se for efeito (e não música), acrescente "track":"sounds".'}`,
   };
 }
 
