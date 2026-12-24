@@ -356,6 +356,14 @@ export const PROPS: PropDef[] = [
   look('shadow3Spread', 'Tamanho da sombra 3', LAYERS, 'shadow3.spread', { min: -100, max: 200 }),
   look('shadow3Power', 'Força da sombra 3', LAYERS, 'shadow3.power', { unit: '%', max: 100, default: 100 }),
   lookColor('shadow3Color', 'Cor da sombra 3', LAYERS, 'shadow3.color'),
+  // Onda em círculo (só na forma que é uma onda).
+  look('waveRadius', 'Raio final da onda', ['shape'], 'wave.radius', { max: 10_000 }),
+  look('waveSoft', 'Borda suave da onda', ['shape'], 'wave.soft', { max: 200 }),
+  look('waveInner', 'Anel para dentro', ['shape'], 'wave.inner', { max: 400, default: 150 }),
+  look('waveOuter', 'Anel para fora', ['shape'], 'wave.outer', { max: 400, default: 110 }),
+  look('wavePower', 'Força do anel', ['shape'], 'wave.power', { unit: '%', max: 100, default: 100 }),
+  lookColor('waveGlow', 'Cor do brilho do anel', ['shape'], 'wave.glow'),
+  lookColor('waveCore', 'Cor do miolo do anel', ['shape'], 'wave.core'),
   // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).
   { name: 'volume', label: 'Volume', unit: 'dB', min: -60, max: 12, default: 0, step: 0.1, kinds: ['video', 'audio'] },
   // Força do efeito de vídeo (VHS, filme...): 0 = sem efeito, 100 = como no modelo.

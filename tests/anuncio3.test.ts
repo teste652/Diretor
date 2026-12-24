@@ -3,7 +3,8 @@ import { settle } from '../src/core/attach';
 import { createProject, type Layer3DClip, parseProject, type Project, type ShapeClip } from '../src/core/model';
 import { applyOps, OpValidationError, type Op } from '../src/core/operations';
 import { colorToNum, evalClipProp, evalProp, numToColor } from '../src/core/properties';
-import { type DrawItem, drawItemsAt } from '../src/core/render';
+import { type DrawItem, drawItemsAt, waveCircle } from '../src/core/render';
+import { type WaveClip, waveState } from '../src/core/waves';
 import { rangeSignature } from '../src/core/renderCache';
 import { lookClip } from '../src/core/look';
 import { shadowsOf } from '../src/core/layerExtras';
@@ -290,5 +291,102 @@ describe('pedido 6: até três sombras, com tamanho', () => {
   it('a sombra do grupo vale como peça só também na segunda e na terceira', () => {
     const p = run(base, [box('b'), group(['a', 'b'], 'g'), upd('g', { shadow3: sh })]);
     expect(show(items(p))).toEqual([{ '*1': ['a', 'b'] }]);
+  });
+});
+
+describe('pedido 2: Onda em círculo', () => {
+  const wave = (extra: object = {}, id = 'onda', start = 1): Op => ({ op: 'addClip', clip: { kind: 'shape', id, start, wave: { out: 'a', in: 'b', ...extra } } }) as Op;
+  const base = run(createProject(), [box('a'), box('b'), wave()]);
+  const w = (p: Project, id = 'onda') => clip(p, id) as unknown as WaveClip;
+  /** Como `show`, com as cenas cortadas pela onda marcadas: ~dentro e ~fora. */
+  const cut = (list: DrawItem[]): unknown[] =>
+    list.map((l) => (l.kind === 'group' ? (l.cuts ? { [`~${l.cuts.map((c) => (c.inside ? 'dentro' : 'fora')).join('+')}${l.op === 'lighter' ? '+' : ''}`]: cut(l.items) } : { [`${l.wrap ? '*' : ''}${l.opacity}`]: cut(l.items) }) : l.kind === 'clip' ? l.clip.id : l.kind === 'scene' ? l.clips.map((c) => c.id) : l.kind));
+
+  it('nasce com os números do pedido, 0,95 s, e por cima do que está na tela', () => {
+    const o = w(base);
+    expect(o.duration).toBe(0.95);
+    expect(o.name).toBe('Onda em círculo');
+    expect(o.wave).toEqual({ out: 'a', in: 'b', radius: 0, ease: 'custom', curve: [0.65, 0, 0.35, 1], soft: 0, ring: true, inner: 150, outer: 110, glow: '#8f88ff', core: '#ebe9ff', power: 100 });
+    expect((o as unknown as Layer3DClip).level).toBe(1);
+    // Abre de novo igual.
+    expect(w(parseProject(JSON.parse(JSON.stringify(base)))).wave).toEqual(o.wave);
+  });
+  it('recusa com aviso claro o que não vale', () => {
+    const empty = run(createProject(), [box('a'), box('b')]);
+    expect(fails(empty, wave({ in: 'a' }))).toMatch(/duas cenas diferentes/);
+    expect(fails(empty, wave({ in: 'nada' }))).toMatch(/"nada" não existe/);
+    expect(fails(empty, wave({ soft: 201 }))).toMatch(/wave\.soft vai de 0 a 200/);
+    expect(fails(empty, wave({ cor: 1 }))).toMatch(/wave\.cor não existe/);
+    expect(fails(empty, { op: 'addClip', clip: { kind: 'shape', id: 'o', start: 0, duration: 5, wave: { out: 'a', in: 'b' } } } as Op)).toMatch(/dura de 0.1 a 4 s/);
+    expect(fails(empty, { op: 'addClip', clip: { kind: 'shape', id: 'o', start: 0, threeD: true, wave: { out: 'a', in: 'b' } } } as Op)).toMatch(/forma comum/);
+    expect(fails(base, upd('onda', { duration: 9 }))).toMatch(/dura de 0.1 a 4 s/);
+    expect(fails(base, upd('onda', { threeD: true }))).toMatch(/é plana/);
+    expect(fails(base, upd('a', { wave: { soft: 3 } }))).toMatch(/não é uma Onda em círculo/);
+    expect(fails(base, wave({ out: 'onda' }, 'o2'))).toMatch(/não entra em outra onda/);
+    expect(fails(base, { op: 'setKeyframe', clipId: 'a', prop: 'wavePower', t: 0, v: 50 })).toMatch(/Onda em círculo/);
+  });
+  it('antes só a cena que sai, durante as duas cortadas pelo círculo, depois só a que entra', () => {
+    expect(cut(items(base, 0.5))).toEqual(['a']);
+    expect(cut(items(base, 1.4))).toEqual([{ '1': [{ '~fora': ['a'] }, { '~dentro+': ['b'] }] }, 'onda']);
+    expect(cut(items(base, 2.5))).toEqual(['b']);
+    expect(waveState(base, 'a', 1.4)).toHaveLength(1);
+    expect([waveState(base, 'a', 0.5), waveState(base, 'b', 0.5), waveState(base, 'a', 2.5), waveState(base, 'b', 2.5)]).toEqual(['whole', 'hidden', 'hidden', 'whole']);
+  });
+  it('fechar: a cena que sai fica dentro do círculo, que encolhe', () => {
+    const p = run(base, [upd('onda', { wave: { close: true } })]);
+    expect(cut(items(p, 1.4))).toEqual([{ '1': [{ '~dentro': ['a'] }, { '~fora+': ['b'] }] }, 'onda']);
+    const [r1, r2] = [1.2, 1.8].map((t) => waveCircle(settle(p, t), w(settle(p, t)), t).r);
+    expect(r1).toBeGreaterThan(r2);
+  });
+  it('uma cena entra por uma onda e sai pela seguinte', () => {
+    const p = run(base, [box('c'), wave({ out: 'b', in: 'c' }, 'onda2', 3)]);
+    expect([0.5, 2.5, 3.97].map((t) => cut(items(p, t)))).toEqual([['a'], ['b'], ['c']]);
+    expect(cut(items(p, 3.4))).toEqual([{ '1': [{ '~fora': ['b'] }, { '~dentro+': ['c'] }] }, 'onda2']);
+  });
+  it('um grupo como cena entra como uma peça só enquanto a onda passa, e as camadas dele somem junto', () => {
+    const p = run(createProject(), [box('a1'), box('a2'), group(['a1', 'a2'], 'a'), box('b1'), box('b2', { threeD: true }), group(['b1', 'b2'], 'b'), wave()]);
+    expect(cut(items(p, 0.5))).toEqual(['a1', 'a2']);
+    expect(cut(items(p, 1.4))).toEqual([{ '1': [{ '~fora': [{ '*1': ['a1', 'a2'] }] }, { '~dentro+': [{ '*1': ['b1', ['b2']] }] }] }, 'onda']);
+    expect(cut(items(p, 2.5))).toEqual(['b1', ['b2']]);
+  });
+  it('o raio segue a curva, vai até o raio final e o centro é a Posição da onda (com ◆)', () => {
+    const p = run(base, [upd('onda', { wave: { radius: 2150 } }), set('onda', 'x', 0), set('onda', 'y', -265)]);
+    const at = (t: number) => waveCircle(settle(p, t), w(settle(p, t)), t);
+    expect(at(1).r).toBe(0);
+    expect(at(1.475).r).toBeCloseTo(1075, 0);
+    expect(at(1.949).r).toBeGreaterThan(2140);
+    expect([at(1.4).x, at(1.4).y]).toEqual([640, 95]);
+    // Sozinho: passa do canto mais distante, com o anel inteiro para fora do quadro.
+    const auto = waveCircle(base, w(base), 1.4);
+    expect(auto.max).toBeCloseTo(Math.hypot(640, 360) + 150, 3);
+    // Seguindo uma camada: o meio dela, com a Posição da onda por cima.
+    const f = run(p, [set('a', 'x', 300), set('a', 'y', 100), upd('onda', { wave: { follow: 'a' } })]);
+    const o = waveCircle(settle(f, 1.4), w(settle(f, 1.4)), 1.4);
+    expect([o.x, o.y]).toEqual([940, 195]);
+  });
+  it('a força, a borda, as larguras e as cores do anel aceitam pontos de animação', () => {
+    const p = run(base, [
+      { op: 'setKeyframe', clipId: 'onda', prop: 'wavePower', t: 0, v: 100, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'onda', prop: 'wavePower', t: 0.5, v: 20, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'onda', prop: 'waveSoft', t: 0, v: 0, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'onda', prop: 'waveSoft', t: 0.5, v: 100, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'onda', prop: 'waveGlow', t: 0, v: colorToNum('#ff0000')!, ease: 'linear' },
+    ]);
+    const now = lookClip(w(p), 1.25).wave;
+    expect([now.power, now.soft, now.glow]).toEqual([60, 50, '#ff0000']);
+  });
+  it('mudar a onda muda só o que veio, e apagar uma cena leva a onda junto', () => {
+    const p = run(base, [upd('onda', { wave: { soft: 40, ease: 'easeOut', glow: '#fff' } })]);
+    expect(w(p).wave).toMatchObject({ out: 'a', in: 'b', soft: 40, ease: 'easeOut', glow: '#ffffff', inner: 150 });
+    expect(w(p).wave.curve).toBeUndefined();
+    expect(run(base, [{ op: 'removeClip', clipId: 'b' }]).clips.map((c) => c.id)).toEqual(['a']);
+    const f = run(base, [box('c'), upd('onda', { wave: { follow: 'c' } })]);
+    expect(w(run(f, [{ op: 'removeClip', clipId: 'c' }])).wave.follow).toBeUndefined();
+  });
+  it('a imagem guardada de um trecho muda quando a onda da cena muda, mesmo com a onda fora do trecho', () => {
+    const plain = run(createProject(), [box('a'), box('b')]);
+    expect(rangeSignature(base, 0, 0.5)).not.toBe(rangeSignature(plain, 0, 0.5));
+    expect(rangeSignature(run(base, [upd('onda', { start: 2 })]), 0, 0.5)).not.toBe(rangeSignature(base, 0, 0.5));
+    expect(rangeSignature(run(base, [upd('onda', { wave: { soft: 9 } })]), 1, 1.5)).not.toBe(rangeSignature(base, 1, 1.5));
   });
 });

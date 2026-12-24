@@ -57,6 +57,8 @@ import { ClipColorKeyField, ShineControls, Slider } from './ShinePanel';
 import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
 import { SegmentCurvePicker } from './CurvePicker';
+import { isWave } from '../core/waves';
+import { WavePanel } from './WavePanel';
 import { AnimationGallery } from './AnimationGallery';
 import { TextEffectsSection } from './TextEffects';
 import { normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedLabel, speedOf } from '../core/speed';
@@ -169,6 +171,7 @@ function InspectorBody() {
         )}
       </div>
     );
+  if (isWave(c)) return <WavePanel clip={c} time={t} />;
   const inGroup = groupOf(s.view, c);
   return (
     <div>

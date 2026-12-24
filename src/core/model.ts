@@ -5,6 +5,7 @@ import { normalizeWords, type WordStyle } from './words';
 import { type ClipGlue, normalizeGlue } from './glue';
 import { type ClipPin, normalizePin } from './attach';
 import { type LayerExtras, readExtras } from './layerExtras';
+import { normalizeWave, type WaveSpec } from './waveSpec';
 import { flattenPath } from './svgPath';
 import { canHaveLayerBlur, canHaveSceneLight, normalizeLayerBlur, normalizeSceneLight, type SceneLight } from './sceneLight';
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
@@ -594,6 +595,8 @@ export interface ShapeClip extends ClipBase, Layer3DFields {
    * com `parentId` dele, em volta deste ponto (px, a partir do meio do quadro).
    */
   group?: GroupSpec;
+  /** É uma Onda em círculo (src/core/waveSpec.ts): a transição entre duas cenas, com o anel de luz na borda. */
+  wave?: WaveSpec;
 }
 
 /** Um grupo: o ponto central e o que vale só para ele. */
@@ -1345,7 +1348,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     const solid = normalizeSolid(c.solid);
     const shape = normalizeShape(c.shape);
     const anchor = SHAPE_ANCHORS.includes(c.anchor) && shape.type !== 'path' && !c.group ? { anchor: c.anchor as ShapeAnchor } : {};
-    return { ...base, kind, shape, ...anchor, ...(c.group && typeof c.group === 'object' ? { group: normalizeGroup(c.group) } : {}), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ShapeClip;
+    return { ...base, kind, shape, ...anchor, ...(c.group && typeof c.group === 'object' ? { group: normalizeGroup(c.group) } : {}), ...(!c.group && normalizeWave(c.wave) ? { wave: normalizeWave(c.wave)! } : {}), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ShapeClip;
   }
   if (kind === 'video' || kind === 'audio') {
     if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);

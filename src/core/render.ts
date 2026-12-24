@@ -34,7 +34,8 @@ import {
 import { paintAt, paintOn } from './cutoutPaint';
 import type { TuneColor } from './cutoutTune';
 import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from './matteEdge';
-import { groupMembers, isGroup, rootProject, settle } from './attach';
+import { groupMembers, groupOf, isGroup, rootProject, settle } from './attach';
+import { hasWaves, isWave, type WaveClip, type WaveCut, waveProgress, waveState } from './waves';
 import { blurSamples, type LayerShadow, originalId, shadowsOf } from './layerExtras';
 import { setLinkQuad } from './link';
 import { fadesOf, type GroupFade, type GroupWrap, liftLike, liftOuter } from './groupFade';
@@ -53,7 +54,7 @@ import { drawNeon, type NeonPass, neonReach } from './neon';
 import { paintLights, paintPattern } from './backgrounds';
 import { drawCameraOsd, type EffectFrame, type EffectLook, effectLook, shineOf } from './effects';
 import { paintShine, shineArea, type ShineLook, type ShineResolved } from './shine';
-import { selectByColor } from './colorKey';
+import { hexRgb, selectByColor } from './colorKey';
 import { firstInFrame, span } from './exportProbe';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -304,7 +305,18 @@ export type DrawItem =
    * do grupo e, com `wrap`, a máscara, o molde, o desfoque, a sombra, a mistura e o efeito dele.
    */
   | GroupItem;
-export type GroupItem = { kind: 'group'; /** O grupo (e qual das cópias dele). */ id: string; opacity: number; items: DrawItem[]; wrap?: GroupWrap };
+export type GroupItem = {
+  kind: 'group';
+  /** O grupo (e qual das cópias dele). Vazio: não é um grupo, é uma cena cortada por uma Onda em círculo. */
+  id: string;
+  opacity: number;
+  items: DrawItem[];
+  wrap?: GroupWrap;
+  /** Onda em círculo passando: o que está aqui dentro aparece só dentro (ou só fora) do círculo de cada onda. */
+  cuts?: WaveCut[];
+  /** A mistura da camada cortada (ela é desenhada à parte, e a mistura vale na hora de entrar no quadro). */
+  op?: GlobalCompositeOperation;
+};
 
 /** A camada tem sombra, luz da cena ou desfoque: desenhada à parte, inteira, e só então posta no quadro. */
 const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight) || shadowsOf(c).length > 0 || !!(c as Fogged).fog;
@@ -318,12 +330,160 @@ const apartIn3D = (c: Clip): boolean => softClip(c) || !!blendOp(c);
 export function drawItemsAt(p: Project, t: number): DrawItem[] {
   // A camada que serve de recorte para outra não aparece sozinha (como no After Effects).
   const mattes = hiddenAsMatte(p);
-  return itemsOf(
+  const waves = hasWaves(p);
+  const items = itemsOf(
     p,
     t,
-    layersAt(p, t, isActiveAt).filter((l) => l.kind !== 'clip' || !mattes.has(originalId(l.clip.id))),
+    layersAt(p, t, isActiveAt).filter((l) => l.kind !== 'clip' || (!mattes.has(originalId(l.clip.id)) && !(waves && goneByWave(p, l.clip, t)))),
     lensAt(p, t),
   );
+  return waves ? cutByWaves(p, t, items) : items;
+}
+
+/** Onda em círculo: a cena que ainda não entrou, ou a que já saiu, não aparece (a camada, ou um grupo em que ela está). */
+function goneByWave(p: Project, c: Clip, t: number): boolean {
+  const seen = new Set<string>();
+  for (let x: Clip | undefined = findClip(p, originalId(c.id)); x && !seen.has(x.id); x = groupOf(p, x)) {
+    seen.add(x.id);
+    if (waveState(p, x.id, t) === 'hidden') return true;
+  }
+  return false;
+}
+
+/**
+ * Onda em círculo passando: cada cena dela (uma camada, ou um grupo, que nessa hora entra como uma peça só) fica
+ * dentro de um item à parte, que o desenho corta pelo círculo. Uma camada 3D cortada sai da cena das vizinhas.
+ */
+function cutByWaves(p: Project, t: number, items: DrawItem[]): DrawItem[] {
+  const cutsOf = (id: string): WaveCut[] | null => {
+    const s = id ? waveState(p, originalId(id), t) : 'whole';
+    return Array.isArray(s) ? s : null;
+  };
+  const piece = (item: DrawItem, cuts: WaveCut[], op?: GlobalCompositeOperation | null): GroupItem => ({ kind: 'group', id: '', opacity: 1, items: [item], cuts, ...(op ? { op } : {}) });
+  const out = items.flatMap<DrawItem>((l) => {
+    if (l.kind === 'clip') {
+      const cuts = cutsOf(l.clip.id);
+      if (!cuts) return [l];
+      const op = blendOp(l.clip);
+      return [piece(op ? { ...l, clip: { ...l.clip, blend: undefined } as VisualClip } : l, cuts, op)];
+    }
+    if (l.kind === 'scene') {
+      if (!l.clips.some((c) => cutsOf(c.id))) return [l];
+      const out: DrawItem[] = [];
+      let run: Layer3DClip[] = [];
+      const flush = () => {
+        if (run.length) out.push({ ...l, clips: run });
+        run = [];
+      };
+      for (const c of l.clips) {
+        const cuts = cutsOf(c.id);
+        if (!cuts) run.push(c);
+        else {
+          flush();
+          out.push(piece({ kind: 'scene', clips: [c], ...(l.soft ? { soft: true } : {}) }, cuts));
+        }
+      }
+      flush();
+      return out;
+    }
+    if (l.kind === 'group') {
+      const inner: GroupItem = { ...l, items: cutByWaves(p, t, l.items) };
+      const cuts = cutsOf(l.id);
+      return [cuts ? piece(inner, cuts) : inner];
+    }
+    return [l];
+  });
+  // As duas cenas da mesma onda, uma logo depois da outra: juntas à parte, somadas (uma só fora, a outra só dentro do
+  // círculo), e só então postas no quadro. Assim a borda não deixa passar o que está atrás (nem um fio escuro).
+  const one = (l: DrawItem | undefined): (GroupItem & { cuts: WaveCut[] }) | null => (l?.kind === 'group' && l.cuts?.length === 1 && !l.op ? (l as GroupItem & { cuts: WaveCut[] }) : null);
+  for (let i = 0; i + 1 < out.length; i++) {
+    const [a, b] = [one(out[i]), one(out[i + 1])];
+    if (a && b && a.cuts[0].wave.id === b.cuts[0].wave.id && a.cuts[0].inside !== b.cuts[0].inside) out.splice(i, 2, { kind: 'group', id: '', opacity: 1, items: [a, { ...b, op: 'lighter' }] });
+  }
+  return out;
+}
+
+/**
+ * O círculo de uma onda no instante (px do projeto, a partir do canto de cima à esquerda): o centro, o raio de agora
+ * e o raio final. O centro é a Posição da onda, somada ao meio da camada que ela segue.
+ */
+export function waveCircle(p: Project, w: WaveClip, t: number, drag?: RenderOptions['dragOffset']): { x: number; y: number; r: number; max: number } {
+  const { width: W, height: H } = p.settings;
+  const rect = shapeRect(p, w, t, drag);
+  let [x, y] = [rect.x + rect.w / 2, rect.y + rect.h / 2];
+  const f = w.wave.follow ? findClip(p, w.wave.follow) : undefined;
+  const q = f && isActiveAt(f, t) ? layerQuad(p, f, t) : null;
+  if (q) {
+    x += q.reduce((a, v) => a + v[0], 0) / q.length;
+    y += q.reduce((a, v) => a + v[1], 0) / q.length;
+  }
+  // Sozinho: até o anel inteiro (e a borda suave) passar do canto mais distante.
+  const far = Math.max(Math.hypot(x, y), Math.hypot(W - x, y), Math.hypot(x, H - y), Math.hypot(W - x, H - y));
+  const max = w.wave.radius > 0 ? w.wave.radius : far + (w.wave.ring ? w.wave.inner : 0) + w.wave.soft / 2;
+  const e = waveProgress(w, t);
+  return { x, y, max, r: Math.max(0, max * (w.wave.close ? 1 - e : e)) };
+}
+
+/** Corta o que está no canvas pelo círculo de cada onda (o canvas no tamanho do quadro, já na escala `k`). */
+function cutCanvas(g: Ctx2D, p: Project, cuts: WaveCut[], t: number, opts: RenderOptions, k: number): void {
+  const { width: W, height: H } = p.settings;
+  g.save();
+  g.setTransform(k, 0, 0, k, 0, 0);
+  g.globalAlpha = 1;
+  g.filter = 'none';
+  for (const cut of cuts) {
+    // A onda do instante (com o que está animado nela já no valor de agora).
+    const w = p.clips.find((c) => c.id === cut.wave.id);
+    if (!isWave(w)) continue;
+    const o = waveCircle(p, w, t, opts.dragOffset);
+    const soft = Math.max(1 / k, w.wave.soft);
+    const disc = g.createRadialGradient(o.x, o.y, Math.max(0, o.r - soft / 2), o.x, o.y, o.r + soft / 2);
+    disc.addColorStop(0, 'rgba(0,0,0,1)');
+    disc.addColorStop(1, 'rgba(0,0,0,0)');
+    g.globalCompositeOperation = cut.inside ? 'destination-in' : 'destination-out';
+    g.fillStyle = disc;
+    g.fillRect(0, 0, W, H);
+  }
+  g.restore();
+}
+
+/** As paradas do anel da onda: onde (0 a 1, de dentro para fora), a cor (brilho ou miolo) e a opacidade. */
+const RING_STOPS = (at: number): [number, 'glow' | 'core', number][] => [
+  [0, 'glow', 0],
+  [at * 0.9012, 'glow', 0.34],
+  [at, 'core', 0.95],
+  [at + (1 - at) * 0.1017, 'glow', 0.42],
+  [1, 'glow', 0],
+];
+
+/**
+ * O anel de luz da Onda em círculo: um degradê redondo em volta da borda do círculo (de `inner` px para dentro a
+ * `outer` px para fora), mais forte no miolo, que enfraquece conforme o círculo chega ao raio final.
+ */
+function drawWaveRing(ctx: Ctx2D, p: Project, c: WaveClip, t: number, opts: RenderOptions): void {
+  const w = c.wave;
+  if (!w.ring || t < c.start || t >= c.start + c.duration) return;
+  const o = waveCircle(p, c, t, opts.dragOffset);
+  const alpha = Math.min(1, Math.max(0, evalClipProp(c, 'opacity', t))) * (w.power / 100) * Math.min(1, Math.max(0, 1.15 - (1.1316 * o.r) / Math.max(1, o.max)));
+  const [from, to] = [o.r - w.inner, o.r + w.outer];
+  if (alpha <= 0 || to <= 0 || to - from <= 0) return;
+  const rgb = { glow: hexRgb(w.glow) ?? [143, 136, 255], core: hexRgb(w.core) ?? [235, 233, 255] };
+  // Em px a partir do centro; a parte que cairia antes do centro (raio negativo) é cortada no ponto certo do degradê.
+  let stops = RING_STOPS(w.inner / (w.inner + w.outer)).map(([at, tone, a]) => ({ r: from + at * (to - from), c: [...rgb[tone], a] }));
+  if (from < 0) {
+    const i = stops.findIndex((s) => s.r > 0);
+    const [a, b] = [stops[i - 1], stops[i]];
+    const u = (0 - a.r) / Math.max(1e-6, b.r - a.r);
+    stops = [{ r: 0, c: a.c.map((v, j) => v + (b.c[j] - v) * u) }, ...stops.slice(i)];
+  }
+  const r0 = Math.max(0, from);
+  const ring = ctx.createRadialGradient(o.x, o.y, r0, o.x, o.y, to);
+  for (const s of stops) ring.addColorStop(Math.min(1, Math.max(0, (s.r - r0) / (to - r0))), `rgba(${Math.round(s.c[0])},${Math.round(s.c[1])},${Math.round(s.c[2])},${s.c[3].toFixed(4)})`);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = ring;
+  ctx.fillRect(o.x - to, o.y - to, to * 2, to * 2);
+  ctx.restore();
 }
 
 /** As camadas que não aparecem sozinhas por serem o molde de outra: a própria e, se o molde é um grupo, as de dentro dele. */
@@ -732,6 +892,8 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
 }
 
 function drawShape(ctx: Ctx2D, p: Project, c: ShapeClip, t: number, opts: RenderOptions): void {
+  // A Onda em círculo não tem forma: o desenho dela é o anel.
+  if (isWave(c)) return drawWaveRing(ctx, p, c, t, opts);
   const r = shapeRect(p, c, t, opts.dragOffset);
   if (r.opacity <= 0 || r.w <= 0 || r.h <= 0) return;
   ctx.save();
@@ -2551,7 +2713,7 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
   for (const l of drawItemsAt(p, t)) {
     if (l.kind === 'group') {
       drawGroup(ctx, p, l, t, opts, k, 0);
-      opts.probe?.(l.wrap ? 'grupo como peça só' : 'grupo meio transparente', l.items.length);
+      opts.probe?.(l.cuts ? 'onda em círculo' : l.wrap ? 'grupo como peça só' : 'grupo meio transparente', l.items.length);
       continue;
     }
     if (l.kind === 'scene') {
@@ -2606,11 +2768,13 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
   const ch = Math.max(1, Math.round(H * k));
   const w = item.wrap;
   if (!w) {
-    const all = clean(cw, ch, `group${level}`);
+    const all = clean(cw, ch, `${item.cuts ? 'wave' : 'group'}${level}`);
     all.g.setTransform(k, 0, 0, k, 0, 0);
     drawItems(all.g, p, item.items, t, opts, k, level);
+    if (item.cuts) cutCanvas(all.g, p, item.cuts, t, opts, k);
     to.save();
     to.globalAlpha = item.opacity;
+    if (item.op) to.globalCompositeOperation = item.op;
     to.drawImage(all.cv, 0, 0, W, H);
     to.restore();
     return;

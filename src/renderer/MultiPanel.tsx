@@ -13,6 +13,7 @@ import { round } from '../core/time';
 import { groupSelection } from './editActions';
 import { playback, session, useSession } from './store';
 import { ColorField, NumberField, run } from './ui';
+import { WaveButton } from './WavePanel';
 
 /** As camadas de imagem escolhidas, na ordem em que foram escolhidas; as de dentro de um grupo escolhido vão com ele. */
 export function chosenLayers(): Clip[] {
@@ -132,6 +133,7 @@ export function MultiPanel() {
           Agrupar
         </button>
       </div>
+      <WaveButton list={list} />
       <ValueRow list={list} arrange={arrange} />
       <div className="field">
         <label title="A referência do alinhamento: a caixa em volta das escolhidas ou o quadro">Alinhar por</label>

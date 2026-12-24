@@ -18,7 +18,8 @@ import { needsBackdrop } from './textFx';
 import { CUTOUT_VERSION } from './cutout';
 import { ERASE_VERSION } from './erase';
 import { glueKey } from './glue';
-import { pinKey } from './attach';
+import { groupOf, pinKey } from './attach';
+import { hasWaves, waveRoles } from './waves';
 import { isLinked, linkKey } from './link';
 import { type EffectSpec, shineOf } from './effects';
 
@@ -337,6 +338,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
   const { media, trackIndex, hiddenVideo, trOut } = ix;
   // Vídeo de faixa oculta não aparece, mas o som segue as regras da exportação: entra só se a faixa de vídeo está visível.
   const pathOf = levelPath(p);
+  const waves = hasWaves(p);
   const clips = clipsIn(ix, a, b).map((c) => {
     let fixed = ix.sig.get(c.id);
     if (!fixed) {
@@ -393,6 +395,17 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     if (c.kind === 'title' && c.anchor && is3D(c)) Object.assign(base, { v2: 1 });
     // 2: o grupo vale como uma peça só também na máscara, na sombra e no resto do visual, e a ordem dele no 3D mudou.
     if (c.kind === 'shape' && c.group) Object.assign(base, { v2: 2, ...(c.group.clipBy ? { cb: c.group.clipBy } : {}) });
+    // Onda em círculo: a onda em si, e nas cenas dela (a camada ou os grupos em que está) quando cada onda passa.
+    if (c.kind === 'shape' && c.wave) Object.assign(base, { wv: c.wave });
+    if (waves) {
+      const wt: unknown[] = [];
+      const seen = new Set<string>();
+      for (let x: Clip | undefined = c; x && !seen.has(x.id); x = groupOf(p, x)) {
+        seen.add(x.id);
+        for (const r of waveRoles(p, x.id)) wt.push([r.role, r6(r.wave.start - a), r6(r.wave.duration), r.wave.wave.close ? 1 : 0]);
+      }
+      if (wt.length) Object.assign(base, { wt });
+    }
     if (c.kind === 'image') {
       const m = media.get(c.mediaId);
       // O encaixe (Preencher, Ajustar) muda o tamanho da imagem no quadro.

@@ -7,6 +7,7 @@
 // recorte, clique na tela) não precisa saber de nada.
 
 import { type GroupFade, type GroupWrap, wrapsGroup } from './groupFade';
+import { waveCutsNow } from './waves';
 import { type SceneSolve, frameIndex, glueVideo, videoPlace } from './glue';
 import { type AnimProp, type Clip, type Layer3DFields, type Project, type ShapeClip, type VideoClip, findClip, in3D, is3D } from './model';
 import { copyId, repeatCopies } from './layerExtras';
@@ -282,7 +283,7 @@ export function outerOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?
     const fade = clamp(evalClipProp(g, 'opacity', own), 0, 1) * (copy?.fade(g.id) ?? 1);
     opacity *= fade;
     // O grupo como uma peça só: o plano dele começa parado e recebe tudo o que o grupo (e os de fora) recebem.
-    const wrap: GroupWrap | undefined = wrapsGroup(g) ? { g: lookClip(g, own), t: own, ...(space ? { space: true } : { sim: STILL }) } : undefined;
+    const wrap: GroupWrap | undefined = wrapsGroup(g) || waveCutsNow(p, (g as Clip).id, own) ? { g: lookClip(g, own), t: own, ...(space ? { space: true } : { sim: STILL }) } : undefined;
     if (fade < 1 || wrap) fades.push({ id: copy?.key(g.id) ?? g.id, opacity: fade, ...(wrap ? { wrap } : {}) });
     if (blur === undefined && g.motionBlur) blur = g.motionBlur;
     const steps: Sim[] = space ? [] : [groupSim(p, g, own)];
