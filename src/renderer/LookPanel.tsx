@@ -232,7 +232,7 @@ export function ShapeSection({ clip: c, time: t, project: p }: { clip: ShapeClip
           )}
           <div className="field">
             <label title="Arraste os pontos na prévia. Mais pontos deixam a linha fazer curvas.">Pontos</label>
-            <div className="row">
+            <div className="row wrap">
               <span className="hint sum">{sh.points!.length}</span>
               <button className="btn small" title="Põe um ponto no meio do pedaço mais comprido" disabled={!!(sh.linkA || sh.linkB) || sh.points!.length >= 200} onClick={() => set({ points: withPoint(c), bend: 0 }, 'Mais um ponto na linha')} data-testid="line-add-point">
                 + Ponto

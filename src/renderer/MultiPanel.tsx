@@ -86,18 +86,20 @@ function ValueRow({ list, arrange }: { list: Clip[]; arrange: (o: Partial<Arrang
           <button className={`btn small ${add ? '' : 'on'}`} title="Todas ficam com este número (com keyframes, no tempo da agulha)" onClick={() => (setAdd(false), start(at, false))} data-testid="multi-value-set">
             Trocar por
           </button>
-          <div className="unit-field">
-            <NumberField value={value} step={1} digits={2} onCommit={setValue} testId="multi-value" />
-            <span>{unit}</span>
+          <div className="row">
+            <div className="unit-field">
+              <NumberField value={value} step={1} digits={2} onCommit={setValue} testId="multi-value" />
+              <span>{unit}</span>
+            </div>
+            <button
+              className="btn small"
+              title={having.length < list.length ? `Vale em ${having.length} das ${list.length} escolhidas` : 'Aplica em todas as escolhidas'}
+              onClick={() => arrange({ value: { prop: at, ...(add ? { by: value / k } : { to: value / k }) } }, `${name(at)} em ${having.length} camadas`)}
+              data-testid="multi-value-apply"
+            >
+              Aplicar
+            </button>
           </div>
-          <button
-            className="btn small"
-            title={having.length < list.length ? `Vale em ${having.length} das ${list.length} escolhidas` : 'Aplica em todas as escolhidas'}
-            onClick={() => arrange({ value: { prop: at, ...(add ? { by: value / k } : { to: value / k }) } }, `${name(at)} em ${having.length} camadas`)}
-            data-testid="multi-value-apply"
-          >
-            Aplicar
-          </button>
         </div>
       </div>
     </>
