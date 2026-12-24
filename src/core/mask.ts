@@ -1133,9 +1133,31 @@ function coverInto(buf: Float32Array, iw: number, ih: number, g: MaskGeom, pw: n
   const sy = ph / ih;
   const pixel = Math.max(sx, sy);
   if (g.shape !== 'path') {
+    // No retângulo, o miolo de cada linha está todo dentro (cobertura 1, sem conta): só a faixa da borda é calculada.
+    // Uma máscara que se mexe é pintada de novo a cada quadro, e o miolo é quase toda a imagem.
+    const hw = (g.w * pw) / 2;
+    const hh = (g.h * ph) / 2;
+    const mx = pw / 2 + g.cx * pw;
+    const my = ph / 2 + g.cy * ph;
+    const r = g.radius * 2 * Math.min(hw, hh);
+    // Distância (negativa: dentro) a partir da qual a cobertura já é 1, com uma folga mínima.
+    const full = (g.outerFeather ?? 0) / 2 + (g.edgeOffset ?? 0) - Math.max(g.feather, pixel) / 2 - 1e-6;
+    const lim = Math.min(0, full + r);
+    const core = g.shape === 'rect' && hw > 0 && hh > 0 ? hw - r + lim : -1;
     for (let j = y0; j < y1; j++) {
       const y = (j + 0.5) * sy;
-      for (let i = x0, o = (j - ry0) * rw + (x0 - rx0); i < x1; i++, o++) buf[o] = maskCoverage(g, (i + 0.5) * sx, y, pw, ph, pixel);
+      let i0 = x1;
+      let i1 = x1;
+      if (core > 0 && Math.abs(y - my) - hh + r <= lim) {
+        // Os pixels com o centro a até `core` do meio da máscara.
+        i0 = Math.max(x0, Math.ceil((mx - core) / sx - 0.5));
+        i1 = Math.min(x1, Math.floor((mx + core) / sx - 0.5) + 1);
+        if (i1 <= i0) i0 = i1 = x1;
+      }
+      let o = (j - ry0) * rw + (x0 - rx0);
+      for (let i = x0; i < i0; i++, o++) buf[o] = maskCoverage(g, (i + 0.5) * sx, y, pw, ph, pixel);
+      for (let i = i0; i < i1; i++, o++) buf[o] = 1;
+      for (let i = i1; i < x1; i++, o++) buf[o] = maskCoverage(g, (i + 0.5) * sx, y, pw, ph, pixel);
     }
     return;
   }
@@ -1201,6 +1223,8 @@ function coverInto(buf: Float32Array, iw: number, ih: number, g: MaskGeom, pw: n
   }
 }
 
+const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+
 /**
  * Pinta a imagem da máscara (RGBA, branco com o valor no alfa) de `iw`×`ih` pixels para um plano de `pw`×`ph`. Com
  * uma máscara só, é a cobertura da forma (sem o inverter: quem desenha inverte, com `destination-out`). Com várias,
@@ -1211,6 +1235,9 @@ export function fillMaskAlpha(out: Uint8ClampedArray, iw: number, ih: number, gs
   const set = toSet(gs);
   out.fill(0);
   if (!set.items.length) return;
+  // Um pixel por vez numa escrita só (branco com o valor no alfa), quando a memória deixa: a imagem de uma máscara
+  // que se mexe é pintada a cada quadro.
+  const words = LITTLE_ENDIAN && out.byteOffset % 4 === 0 ? new Uint32Array(out.buffer, out.byteOffset, out.length >> 2) : null;
   const put = (o: number, a: number) => {
     if (a <= 0) return;
     out[o * 4] = 255;
@@ -1221,7 +1248,12 @@ export function fillMaskAlpha(out: Uint8ClampedArray, iw: number, ih: number, gs
   const buf = new Float32Array((region[1] - region[0]) * (region[3] - region[2]));
   if (set.items.length === 1) {
     coverInto(buf, iw, ih, set.items[0], pw, ph, region);
-    for (let o = 0; o < buf.length; o++) put(o, buf[o]);
+    if (words) {
+      for (let o = 0; o < buf.length; o++) {
+        const a = buf[o];
+        if (a > 0) words[o] = a >= 1 ? 0xffffffff : ((Math.round(a * 255) << 24) | 0xffffff) >>> 0;
+      }
+    } else for (let o = 0; o < buf.length; o++) put(o, buf[o]);
     return;
   }
   const acc = new Float32Array(buf.length);
