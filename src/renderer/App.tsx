@@ -1,3 +1,6 @@
+import { settled } from '../core/attach';
+import { findClip } from '../core/model';
+import { evalClipProp } from '../core/properties';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { connectBridge } from './bridgeClient';
 import { ChatPanel } from './ChatPanel';
@@ -451,7 +454,13 @@ export function App() {
 }
 
 // Ganchos para o teste de ponta a ponta (scripts/e2e.mjs).
-window.__diretor = { session, playback, maskCropping, saveFrameImage, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
+/** Onde a camada está na tela no instante `t`, com o que ela recebe do vídeo e dos grupos (para os testes). */
+const placeOnScreen = (id: string, t: number) => {
+  const p = session.view;
+  const c = settled(p, findClip(p, id)!, t).c;
+  return { x: evalClipProp(c, 'x', t), y: evalClipProp(c, 'y', t), scale: evalClipProp(c, 'scale', t), rotZ: evalClipProp(c, 'rotZ', t) };
+};
+window.__diretor = { session, playback, placeOnScreen, maskCropping, saveFrameImage, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {

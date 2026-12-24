@@ -282,13 +282,8 @@ const roots = new WeakMap<Project, Project>();
 /** O projeto de verdade de um projeto do instante (para guardar contas que valem para o vídeo todo). */
 export const rootProject = (p: Project): Project => roots.get(p) ?? p;
 
-const moved = new WeakMap<Clip[], boolean>();
-/** O projeto tem camada presa ou grupo? */
-export function hasAttached(p: Project): boolean {
-  let v = moved.get(p.clips);
-  if (v === undefined) moved.set(p.clips, (v = p.clips.some((c) => !!(c as Layer3DFields).pin || isGroup(c))));
-  return v;
-}
+/** O projeto tem camada presa ou grupo? (Sem guardar: durante uma edição os clipes mudam no lugar.) */
+export const hasAttached = (p: Project): boolean => p.clips.some((c) => !!(c as Layer3DFields).pin || isGroup(c));
 
 /** O projeto no instante `t` com as camadas presas e agrupadas já no lugar delas. Sem nenhuma, o próprio projeto. */
 export function settle(p: Project, t: number, shown?: ShownTime, drag?: Drag): Project {

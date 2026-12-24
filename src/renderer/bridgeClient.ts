@@ -51,6 +51,7 @@ const LABEL: Record<string, string> = {
   find_breaths: 'analisou o áudio',
   track_object: 'rastreou um objeto do vídeo',
   track_scene3d: 'achou o 3D de um objeto do vídeo',
+  track_point: 'seguiu um ponto do vídeo',
   load_corners: 'leu os 4 cantos de um arquivo',
   track_mask_edge: 'seguiu a borda da máscara da pessoa',
   check_behind_person: 'conferiu quadro a quadro o texto atrás da pessoa',
@@ -120,14 +121,24 @@ async function trackForChat(params: Record<string, unknown>): Promise<unknown> {
 }
 
 /** O 3D de um objeto do vídeo para o Claude: começa (ou acompanha) a conta e, pronta, diz onde vale e como prender. */
-async function solveForChat(params: Record<string, unknown>): Promise<unknown> {
+async function solveForChat(params: Record<string, unknown>, point = false): Promise<unknown> {
   let job: SolveJob | undefined;
   if (typeof params.solveId === 'string') {
     job = solving.get(params.solveId);
     if (!job) return { error: 'not_found', message: `3D ${params.solveId} não encontrado: chame de novo com clipId, time e area.` };
   } else {
     if (typeof params.clipId !== 'string') return { error: 'invalid_param', message: 'Passe clipId (o vídeo), time e area; ou solveId (uma conta em andamento).' };
-    const raw = params.area;
+    let raw = params.area;
+    if (point && !raw && Array.isArray(params.point) && params.point.length === 2) {
+      // Um ponto só: um quadrado em volta dele.
+      const { width, height } = session.view.settings;
+      const [x, y] = params.point.map(Number);
+      const h = Math.min(width, height) * 0.07;
+      raw = [
+        [x - h, y - h],
+        [x + h, y + h],
+      ];
+    }
     const pts = Array.isArray(raw) && raw.every((q) => Array.isArray(q) && q.length === 2 && q.every((v) => typeof v === 'number' && Number.isFinite(v))) ? (raw as [number, number][]) : null;
     if (!pts || pts.length < 2) return { error: 'invalid_param', message: 'area: dois cantos opostos [[x0,y0],[x1,y1]] ou o contorno do objeto [[x,y],...] em px do projeto, do canto de cima à esquerda.' };
     const area: [number, number][] = pts.length > 2 ? pts : [pts[0], [pts[1][0], pts[0][1]], pts[1], [pts[0][0], pts[1][1]]];
@@ -135,7 +146,8 @@ async function solveForChat(params: Record<string, unknown>): Promise<unknown> {
     const c = findClip(p, params.clipId);
     const time = typeof params.time === 'number' ? params.time : playback.get().time;
     const span = c && (typeof params.from === 'number' || typeof params.to === 'number') ? { start: typeof params.from === 'number' ? params.from : c.start, end: typeof params.to === 'number' ? params.to : c.start + c.duration } : undefined;
-    const r = solving.start(p, params.clipId, time, area, params.kind === 'plane' ? 'plane' : 'object', span);
+    const model = (['move', 'turn', 'bend', 'plane'] as const).find((m) => m === params.model);
+    const r = solving.start(p, params.clipId, time, area, point ? 'surface' : params.kind === 'plane' ? 'plane' : 'object', span, model);
     if ('error' in r) return { error: 'invalid_param', message: r.error };
     job = r;
   }
@@ -145,6 +157,22 @@ async function solveForChat(params: Record<string, unknown>): Promise<unknown> {
   const v = findClip(session.view, job.clipId);
   if (!v || v.kind !== 'video') return { error: 'not_found', message: 'O vídeo saiu do projeto.' };
   const span = solvedSpan(v, job.solve);
+  if (job.solve.kind === 'surface') {
+    const s = job.solve;
+    const at = (src: number | undefined) => (src === undefined ? undefined : r2(toTimeline(v, src)));
+    return {
+      state: 'done',
+      solveId: job.id,
+      clipId: v.id,
+      followed: { start: r2(span.start), end: r2(span.end), frames: s.t.length },
+      ...(s.cutBefore !== undefined ? { sceneCutBefore: at(s.cutBefore) } : {}),
+      ...(s.cutAfter !== undefined ? { sceneCutAfter: at(s.cutAfter) } : {}),
+      ...(s.lostBefore !== undefined ? { lostBefore: at(s.lostBefore) } : {}),
+      ...(s.lostAfter !== undefined ? { lostAfter: at(s.lostAfter) } : {}),
+      worstMatch: r2(Math.min(...(s.like ?? [1]))),
+      hint: `Prenda com {"op":"pin","clipId":"<título, imagem, forma ou grupo>","solveId":"${job.id}","time":<s em que ela já está no lugar certo>} no propose_edit. Fora de "followed" a camada fica parada (num corte de cena, corte a camada ali ou siga a outra cena com outro track_point). Confira com preview_visual_edit no começo, no meio e no fim.`,
+    };
+  }
   return {
     state: 'done',
     solveId: job.id,
@@ -742,6 +770,7 @@ export function connectBridge(): () => void {
       else if (method === 'track_object') result = await trackForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'load_corners') result = await loadCornersForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'track_scene3d') result = await solveForChat((params ?? {}) as Record<string, unknown>);
+      else if (method === 'track_point') result = await solveForChat((params ?? {}) as Record<string, unknown>, true);
       else if (method === 'track_mask_edge') result = await trackMaskEdgeForChat((params ?? {}) as Record<string, unknown>);
       else if (method === 'check_behind_person') result = await checkBehindPersonForChat((params ?? {}) as Record<string, unknown>, projectForReview);
       else if (method === 'analyze_reference_video') result = await analyzeReferenceForChat((params ?? {}) as Record<string, unknown>, ctrl.signal);

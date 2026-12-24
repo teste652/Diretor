@@ -1,6 +1,6 @@
 // Prender no vídeo e grupos (src/core/attach.ts e attachOps.ts).
 import { afterEach, describe, expect, it } from 'vitest';
-import { groupMembers, outerOf, settleClip, smoothSeries } from '../src/core/attach';
+import { groupMembers, outerOf, settle, settleClip, smoothSeries } from '../src/core/attach';
 import { type SolveData, solveStore } from '../src/core/glue';
 import { type Clip, type Layer3DClip, type Project, parseProject } from '../src/core/model';
 import type { Op } from '../src/core/operations';
@@ -121,6 +121,16 @@ describe('prender no vídeo', () => {
       expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(0.3);
       expect(b.scale).toBeCloseTo(a.scale, 2);
     }
+  });
+
+  it('o projeto do instante (o que a prévia e a exportação desenham) já vem com a camada no lugar', () => {
+    solve('s1', { x: 0.1 });
+    const p = run(base(), [{ op: 'pin', clipId: 't1', solveId: 's1', smooth: 0 }]);
+    const q = settle(p, 1);
+    expect(q).not.toBe(p);
+    expect(q.clips.find((c) => c.id === 't1')!.props.x.value).toBeCloseTo(0.1 * W, 1);
+    expect(settle(q, 1)).toBe(q);
+    expect(settle(base(), 1).clips).toHaveLength(4);
   });
 
   it('soltar deixa a camada onde está no instante', () => {

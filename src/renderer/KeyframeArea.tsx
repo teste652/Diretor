@@ -5,6 +5,7 @@
 // zoom; pontos grudados viram um número: clicar aproxima até separar. Embaixo, o ponto escolhido com Tempo, Valor,
 // Curva, a lixeira e ◀ ▶ para ir ao ponto vizinho. Esc volta do gráfico para a lista e, na lista, fecha.
 
+import { SMOOTH_PROPS } from '../core/attachOps';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { type AnimProp, type Clip, type Keyframe, findClip } from '../core/model';
 import { evalProp, propDef, sortedKeyframes } from '../core/properties';
@@ -139,6 +140,16 @@ export function KeyframeArea() {
             <strong>Keyframes</strong>
             {c && <span className="hint">{labelOf(c)}</span>}
             <span style={{ flex: 1 }} />
+            {c && rows.some(([p, ap]) => ap.keyframes.length > 6 && (SMOOTH_PROPS as readonly string[]).includes(p)) && (
+              <button
+                className="btn small"
+                title="Deixa o mesmo movimento com menos pontos, para ficar fácil de ajustar (erro de até meio pixel)"
+                onClick={() => run([{ op: 'simplifyKeyframes', clipId: c.id }], 'Simplificar keyframes')}
+                data-testid="kf-simplify"
+              >
+                Simplificar
+              </button>
+            )}
             {zoomButtons}
             <span className="hint">{rows.length ? 'Clique no nome para ver a curva · Esc fecha' : 'Esc fecha'}</span>
             <button className="btn ghost icon" title="Fechar (Esc)" onClick={() => kfArea.set(false)}>
@@ -447,6 +458,8 @@ function Row({
  */
 function SelectedPoint({ clip: c, only, reveal }: { clip: Clip; only: string | null; reveal: (t: number) => void }) {
   const s = useSession();
+  // Mexer no valor muda a animação inteira (o caminho todo anda), não só este ponto.
+  const [all, setAll] = useState(false);
   const sel = s.selection.keyframe;
   const ok = sel && sel.clipId === c.id && (!only || sel.prop === only);
   const list = ok ? sortedKeyframes(c.props[sel.prop]?.keyframes ?? []) : [];
@@ -485,8 +498,13 @@ function SelectedPoint({ clip: c, only, reveal }: { clip: Clip; only: string | n
         </span>
       ) : (
         <label>
-          Valor <NumberField value={k.v} min={d?.min} max={d?.max} step={d?.step ?? 0.1} onCommit={(v) => upd({ v })} testId="kf-area-value" />
+          Valor <NumberField value={k.v} min={d?.min} max={d?.max} step={d?.step ?? 0.1} onCommit={(v) => (all ? run([{ op: 'offsetProperty', clipId: c.id, prop: sel.prop, by: v - k.v }], 'Mover toda a animação') : upd({ v }))} testId="kf-area-value" />
         </label>
+      )}
+      {!d?.shape && list.length > 1 && (
+        <button className={`btn small ${all ? 'on' : ''}`} title="Ligado: mudar o valor soma a diferença a todos os pontos desta propriedade. O movimento fica igual, em outro lugar." onClick={() => setAll(!all)} data-testid="kf-area-all">
+          Todos juntos
+        </button>
       )}
       <SegmentCurvePicker clip={c} prop={sel.prop} keyframeId={k.id} up />
       <button

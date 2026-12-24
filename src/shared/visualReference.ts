@@ -98,7 +98,7 @@ export interface ReferenceVideoSheet extends VisualSheet {
 }
 
 const visualOperations = new Set([
-  'addBackground', 'addEffect', 'addShine', 'addTemplate', 'cameraPass', 'animate', 'followTrack', 'glue3d', 'retimeGroup', 'setCanvas', 'setClipColor', 'setFormat',
+  'addBackground', 'addEffect', 'addShine', 'addTemplate', 'cameraPass', 'animate', 'followTrack', 'glue3d', 'pin', 'group', 'ungroup', 'simplifyKeyframes', 'offsetProperty', 'retimeGroup', 'setCanvas', 'setClipColor', 'setFormat',
   'setColor', 'setMask', 'setMaskShape', 'addMaskPoint', 'removeMaskPoint', 'setEdgeEdit', 'removeEdgeEdit', 'densifyMask', 'followEdge', 'setMatte', 'setTransition', 'styleCaptions', 'captionToTitles', 'textEffect',
 ]);
 const visualClipChanges = new Set([
