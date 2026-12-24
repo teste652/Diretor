@@ -103,7 +103,7 @@ type M34 = number[];
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 /** Índice do quadro na tela no instante `src` do arquivo: o último que começa até ele (a regra do <video>). */
-export function frameIndex(s: SceneSolve, src: number): number {
+export function frameIndex(s: Pick<SceneSolve, 't'>, src: number): number {
   let lo = 0;
   let hi = s.t.length - 1;
   while (lo < hi) {

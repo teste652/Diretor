@@ -576,6 +576,21 @@ export class EditorSession {
     }
   }
 
+  /**
+   * O resto de uma edição que ficou pronto depois (o caminho de um traço do pincel): se nada mudou desde o passo `step`
+   * do desfazer, entra nele, e um Ctrl+Z só desfaz os dois.
+   */
+  finishStep(step: string, ops: Op[], label?: string): { ok: true } | { ok: false; message: string } {
+    const same = this.past.at(-1)?.id === step && !this.openProposal;
+    const r = this.dispatch(ops, label);
+    const last = this.past.at(-1);
+    if (r.ok && same && last && this.past.at(-2)?.id === step) {
+      this.past.pop();
+      this.past[this.past.length - 1] = { ...this.past.at(-1)!, after: last.after };
+    }
+    return r;
+  }
+
   /** `keepOpen`: a proposta que segue (a etapa dela acabou de entrar e a próxima ainda vai abrir): não fica desatualizada. */
   private commit(ops: Op[], label: string, source: Source, meta: { proposalId?: string; stepId?: string; aiStep?: { title: string; label: string } } = {}, keepOpen?: string): void {
     const before = this.project;

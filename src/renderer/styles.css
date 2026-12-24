@@ -236,6 +236,12 @@ canvas.brushing { cursor: not-allowed; }
 /* Grudar na cena: marcando na prévia o pedaço do fundo a seguir. */
 .scene-pick { position: absolute; left: 0; top: 0; overflow: visible; z-index: 3; }
 .scene-pick .scene-pick-catcher { fill: rgba(0, 0, 0, 0.18); pointer-events: all; cursor: crosshair; }
+.scene-pick .scene-pick-catcher.clear { fill: transparent; cursor: none; }
+.cutout-stroke { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke: #6ef0c8; opacity: 0.28; pointer-events: none; }
+.cutout-stroke.back { stroke: #ff5a6a; }
+.cutout-stroke.now { opacity: 0.55; }
+.cutout-cursor { fill: none; stroke: #6ef0c8; stroke-width: 1.5; pointer-events: none; }
+.cutout-cursor.back { stroke: #ff5a6a; }
 .scene-pick .scene-pick-box { fill: rgba(110, 240, 200, 0.12); stroke: #6ef0c8; stroke-width: 1.5; stroke-dasharray: 6 4; pointer-events: none; }
 .scene-pick .scene-pick-tip { fill: #fff; font-size: 13px; paint-order: stroke; stroke: rgba(0, 0, 0, 0.7); stroke-width: 3px; pointer-events: none; }
 .glue-pick.adjust { pointer-events: none; }

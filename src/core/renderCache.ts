@@ -397,7 +397,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       // Na frente das imagens: muda a ordem de desenho.
       if (c.kind === 'video' && c.front) Object.assign(col, { fr: 1 });
       // Recorte automático da pessoa: muda quem fica na frente das camadas "Atrás da pessoa".
-      if (c.kind === 'video' && c.cutout) Object.assign(col, { ct: CUTOUT_VERSION, ...(c.cutoutTune ? { ctt: c.cutoutTune } : {}) });
+      if (c.kind === 'video' && c.cutout) Object.assign(col, { ct: CUTOUT_VERSION, ...(c.cutoutTune ? { ctt: c.cutoutTune } : {}), ...(c.cutoutPaint ? { cpt: c.cutoutPaint } : {}) });
       // A linha na faixa Vídeo (por cima ou por baixo de outro vídeo): muda a ordem de desenho.
       if (c.kind === 'video' && c.row) Object.assign(col, { rw: c.row });
       // A velocidade muda que quadro (e que som) aparece em cada instante do trecho.

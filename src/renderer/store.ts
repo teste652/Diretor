@@ -399,6 +399,28 @@ export const scenePick = {
 export function useScenePick(): ScenePick | null {
   return useSyncExternalStore(scenePick.subscribe, scenePick.get);
 }
+/** O pincel do recorte automático ligado no vídeo `clipId` (`layerId`: a camada escolhida quando ele foi ligado). */
+export type CutoutBrush = { clipId: string; layerId: string; mode: 'person' | 'back'; size: number; soft: number; when: 'frame' | 'near' | 'scene' };
+let cutoutBrushState: CutoutBrush | null = null;
+const cutoutBrushListeners = new Set<() => void>();
+export const cutoutBrush = {
+  get: () => cutoutBrushState,
+  set(v: CutoutBrush | null) {
+    if (v === cutoutBrushState) return;
+    cutoutBrushState = v;
+    if (v) {
+      scenePick.set(null);
+      gluePick.set(null);
+      maskDraw.set(null);
+    }
+    for (const fn of cutoutBrushListeners) fn();
+  },
+  subscribe(fn: () => void) {
+    cutoutBrushListeners.add(fn);
+    return () => cutoutBrushListeners.delete(fn);
+  },
+};
+export const useCutoutBrush = (): CutoutBrush | null => useSyncExternalStore(cutoutBrush.subscribe, cutoutBrush.get);
 /** Corrigir o lugar de uma camada presa no vídeo: arrastar ela na prévia muda o caminho neste quadro, não a posição. */
 let pinFixId: string | null = null;
 const pinFixListeners = new Set<() => void>();
@@ -445,6 +467,7 @@ session.subscribe(() => {
   const sel = session.selection.clipIds[0];
   if (gluePickState && sel !== gluePickState.layerId) gluePick.set(null);
   if (scenePickState && sel !== scenePickState.layerId) scenePick.set(null);
+  if (cutoutBrushState && (sel !== cutoutBrushState.layerId || !session.view.clips.some((c) => c.id === cutoutBrushState!.clipId && c.kind === 'video' && c.cutout))) cutoutBrush.set(null);
   if (pinFixId && (sel !== pinFixId || !session.view.clips.some((c) => c.id === pinFixId && 'pin' in c && c.pin))) pinFix.set(null);
   if (maskEditId && sel !== maskEditId) maskEdit.set(null);
   if (maskDrawState && sel !== maskDrawState.clipId) maskDraw.set(null);

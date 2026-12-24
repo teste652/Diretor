@@ -9,6 +9,7 @@ import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx
 import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
+import { type PaintStroke, normalizePaint } from './cutoutPaint';
 import { type CutoutTune, normalizeTune } from './cutoutTune';
 import { canHavePerson, type ClipMask, type ClipMatte, dropBrokenShapes, isMaskKind, isPersonMatte, matteSources, normalizeMask, normalizeMatte, personEdgeToFinalPx } from './mask';
 import { type ColorKey, normalizeColorKey } from './colorKey';
@@ -315,6 +316,8 @@ export interface VideoClip extends MediaClipBase, Layer3DFields {
   cutout?: boolean;
   /** Como a IA olha o vídeo e como a borda do recorte é tratada (src/core/cutoutTune.ts). */
   cutoutTune?: CutoutTune;
+  /** Os traços do pincel do recorte: "é pessoa" / "é fundo" (src/core/cutoutPaint.ts). */
+  cutoutPaint?: PaintStroke[];
   /**
    * Linha na faixa Vídeo (vídeo por cima de vídeo): sem o campo, a linha de baixo (a principal, a do ripple); cada
    * linha acima é desenhada POR CIMA das de baixo. Um vídeo numa linha de cima não empurra nada ao aparar ou mudar a
@@ -1199,6 +1202,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     const color = normalizeColor(c.color);
     const tr = normalizeTransition(c.transitionOut);
     const tune = normalizeTune(c.cutoutTune);
+    const paint = normalizePaint(c.cutoutPaint);
     return {
       ...mc,
       kind,
@@ -1208,6 +1212,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(c.front === true ? { front: true } : {}),
       ...(c.cutout === true ? { cutout: true } : {}),
       ...(tune ? { cutoutTune: tune } : {}),
+      ...(paint ? { cutoutPaint: paint } : {}),
       ...(isVideoRow(c.row) && c.row > 0 ? { row: c.row } : {}),
       ...(c.detachedAudio === true && c.freeze !== true ? { detachedAudio: true } : {}),
       ...l3d,

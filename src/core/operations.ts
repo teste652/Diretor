@@ -185,6 +185,7 @@ import {
   sidesBetween,
   finalPxPerPlanePx,
 } from './mask';
+import { type PaintOp, type PaintStroke, normalizePaint, planPaint } from './cutoutPaint';
 import { type CutoutTune, mergeTune, normalizeTune, tuneError } from './cutoutTune';
 import { edgeTrackStore, followEdgeOps } from './edgeFollow';
 import { edgePlaceAt } from './render';
@@ -801,6 +802,10 @@ export type Op =
       tolerance?: number;
     }
   | { op: 'setPin'; clipId: string; pin: ClipPin | null }
+  /** Pincel do recorte automático: "é pessoa" / "é fundo" (src/core/cutoutPaint.ts). */
+  | PaintOp
+  /** O resultado do paintCutout (só a interface e as macros usam). */
+  | { op: 'setPaint'; clipId: string; strokes: PaintStroke[] | null }
   /**
    * Agrupar: as camadas passam a ter um dono invisível (`id`) com posição, tamanho, giro e opacidade próprios, em volta
    * do meio delas. Os keyframes do grupo valem para todas; cada uma guarda os seus. Desagrupar deixa tudo onde está.
@@ -915,7 +920,7 @@ export const TAG_OPS: Op['op'][] = ['addTag', 'updateTag', 'removeTag'];
 export const isTagOnly = (ops: Op[]): boolean => ops.length > 0 && ops.every((o) => TAG_OPS.includes(o.op));
 
 /** Operações que só a interface usa (o Claude não importa arquivos, não trava/esconde faixas nem mexe nas etiquetas). */
-export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'addLut', 'setGlue', 'setPin', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps', ...TAG_OPS];
+export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'addLut', 'setGlue', 'setPin', 'setPaint', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps', ...TAG_OPS];
 
 /**
  * O FPS do projeto é só da pessoa: a IA não o troca (nem num projeto antigo em "Auto"). Devolve a mensagem
@@ -1009,6 +1014,8 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setGlue: ['clipId', 'glue'],
   pin: ['clipId', 'solveId', 'at', 'time', 'size', 'turn', 'smooth', 'from', 'to', 'fix', 'clear', 'remove', 'keyframes', 'tolerance'],
   setPin: ['clipId', 'pin'],
+  paintCutout: ['clipId', 'id', 'mode', 'points', 'time', 'size', 'soft', 'from', 'to', 'solveId', 'remove'],
+  setPaint: ['clipId', 'strokes'],
   group: ['clipIds', 'id', 'name'],
   ungroup: ['clipId'],
   simplifyKeyframes: ['clipId', 'props', 'tolerance', 'smooth'],
@@ -2387,6 +2394,22 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       else if (o.pin !== null && !normalizePin(o.pin)) push('invalid_param', 'pin inválido.');
       break;
     }
+    case 'setPaint':
+      need(o.clipId);
+      break;
+    case 'paintCutout': {
+      if (!need(o.clipId)) break;
+      for (const k of ['time', 'from', 'to'] as const) if (o[k] !== undefined && !(o[k] === null && k !== 'time') && !isNum(o[k])) push('invalid_param', `${k} deve ser um número (segundos da linha do tempo).`);
+      if (o.mode !== undefined && o.mode !== 'person' && o.mode !== 'back') push('invalid_param', 'mode deve ser "person" (é pessoa) ou "back" (é fundo).');
+      if (o.size !== undefined && (!isNum(o.size) || o.size < 1 || o.size > 600)) push('out_of_range', 'size (px do vídeo final) vai de 1 a 600.');
+      if (o.soft !== undefined && (!isNum(o.soft) || o.soft < 0 || o.soft > 100)) push('out_of_range', 'soft vai de 0 a 100.');
+      if (o.points !== undefined && (!Array.isArray(o.points) || !o.points.every((q) => Array.isArray(q) && q.length === 2 && q.every(isNum)))) push('invalid_param', 'points deve ser [[x, y], ...] em px do projeto.');
+      if (o.remove !== undefined && typeof o.remove !== 'boolean') push('invalid_param', 'remove deve ser true ou false.');
+      if (e.length) break;
+      const plan = planPaint(p, o, 'novo');
+      if ('error' in plan) push('invalid_param', plan.error);
+      break;
+    }
     case 'pin': {
       const c = need(o.clipId);
       if (!c) break;
@@ -3177,6 +3200,11 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target, { size: o.size, tolerance: o.tolerance });
   if (o.op === 'glue3d') return glueOps(p, o);
   if (o.op === 'pin') return applyOps(p, pinOps(p, o)).applied;
+  if (o.op === 'paintCutout') {
+    const plan = planPaint(p, o, newId('trc'));
+    if ('error' in plan) throw new Error(plan.error);
+    return [{ op: 'setPaint', clipId: o.clipId, strokes: plan.strokes.length ? plan.strokes : null }];
+  }
   if (o.op === 'group') return applyOps(p, groupOps(p, o)).applied;
   if (o.op === 'ungroup') return applyOps(p, ungroupOps(p, o.clipId)).applied;
   if (o.op === 'offsetProperty') return applyOps(p, moveAll(findClip(p, o.clipId)!, o.prop, o.by)).applied;
@@ -4279,6 +4307,14 @@ function applyPrimitive(p: Project, o: Op): void {
       else delete c.pin;
       return;
     }
+    case 'setPaint': {
+      const c = findClip(p, o.clipId) as VideoClip;
+      const strokes = normalizePaint(o.strokes);
+      if (strokes) c.cutoutPaint = strokes;
+      else delete c.cutoutPaint;
+      return;
+    }
+    case 'paintCutout':
     case 'pin':
     case 'group':
     case 'ungroup':
@@ -4509,6 +4545,10 @@ export function describeOp(o: Op): string {
       return `Importar LUT ${o.lut.name}`;
     case 'setTransition':
       return o.type === null ? 'Tirar transição' : `Transição ${o.duration !== undefined ? transitionLabel({ type: o.type, duration: o.duration, direction: o.direction }) : (transitionDef(o.type)?.label ?? o.type)}`;
+    case 'paintCutout':
+      return o.remove ? 'Tirar traço do recorte' : o.id && !o.points ? 'Ajuste do traço do recorte' : o.mode === 'back' ? 'Pincel do recorte: é fundo' : 'Pincel do recorte: é pessoa';
+    case 'setPaint':
+      return 'Pincel do recorte';
     case 'pin':
       return o.remove ? (o.keyframes ? 'Prender no vídeo: virar keyframes' : 'Soltar do vídeo') : o.fix ? 'Corrigir o lugar no vídeo' : 'Prender no vídeo';
     case 'setPin':

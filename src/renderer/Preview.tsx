@@ -21,6 +21,7 @@ import { scene3d } from './scene3dPass';
 import { pages, usePage } from './pages';
 import { glueVideo } from '../core/glue';
 import { GlueOverlay } from './GluePanel';
+import { CutoutBrushOverlay } from './CutoutBrush';
 import { ScenePickOverlay } from './StickPanel';
 import { EdgeCheckOverlay } from './EdgeTools';
 import { cutouts } from './cutouts';
@@ -1136,6 +1137,7 @@ export function Preview() {
         )}
         {!pb.playing && !before && <EdgeCheckOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} />}
         {!pb.playing && !before && <ScenePickOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} width={css.sw} height={css.sh} />}
+        {!pb.playing && !before && <CutoutBrushOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} width={css.sw} height={css.sh} />}
         {!pb.playing && !before && <GlueOverlay project={shownProject()} time={pb.time} k={zk} offX={zx} offY={zy} width={css.sw} height={css.sh} />}
         {brushOn && !before && (
           <div className={`brush-banner ${brushReady ? '' : 'warn'}`} data-testid="brush-banner">

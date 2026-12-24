@@ -35,6 +35,7 @@ import {
 } from '../core/mask';
 import { type Op, planeAspect } from '../core/operations';
 import { clipLocalTime, evalClipProp, keyframeAt, propDef } from '../core/properties';
+import { CutoutBrushBox } from './CutoutBrush';
 import { type CutoutTune, TUNE_FILL_MAX } from '../core/cutoutTune';
 import { keyView } from './keyView';
 import { Slider } from './ShinePanel';
@@ -673,9 +674,10 @@ function CutoutBox({ clip: c, time: t }: { clip: Clip & { kind: 'video' }; time:
       )}
       <PropRow clip={c} def={propDef('personEdgeOffset')!} time={t} label="Contorno" testId="cutout-offset" />
       <PropRow clip={c} def={propDef('personEdgeFeather')!} time={t} label="Borda suave" testId="cutout-feather" />
+      <CutoutBrushBox clip={c} time={t} />
       <TuneControls clip={c} />
       <div className="field">
-        <label title="Corrija só onde a IA errou, desenhando em volta na prévia">Retocar</label>
+        <label title="Para um pedaço grande: contorne com pontos na prévia">Contornar</label>
         <div className="row" style={{ flexWrap: 'wrap' }}>
           {items.length < MAX_MASKS &&
             RETOUCH.map((r) => {

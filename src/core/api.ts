@@ -2,6 +2,7 @@
 // mínimo e teto de tamanho: o "modo econômico".
 
 import { glueSummary } from './glue';
+import { toTimeline } from './speed';
 import { type Clip, type Project, findClip, isVoiceAudio, projectDuration } from './model';
 import { ANIMATION_PRESETS } from './operations';
 import { propDef, propsForKind } from './properties';
@@ -50,6 +51,7 @@ export function compactClip(c: Clip, economy: boolean, p?: Project): Record<stri
     if (c.kind === 'video' && c.front) out.front = true;
     if (c.kind === 'video' && c.cutout) out.cutout = true;
     if (c.kind === 'video' && c.cutoutTune) out.cutoutTune = c.cutoutTune;
+    if (c.kind === 'video' && c.cutoutPaint) out.cutoutPaint = c.cutoutPaint.map((s) => ({ id: s.id, mode: s.mode, soft: s.soft, ...(s.from !== undefined ? { from: toTimeline(c, s.from) } : {}), ...(s.to !== undefined ? { to: toTimeline(c, s.to) } : {}), follows: !!s.path }));
     // Linha na faixa Vídeo (vídeo por cima de vídeo): sem isto, a de baixo; cada linha acima fica por cima.
     if (c.kind === 'video' && c.row) out.row = c.row;
   } else if (c.kind === 'title' || c.kind === 'caption') {

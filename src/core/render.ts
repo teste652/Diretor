@@ -30,6 +30,7 @@ import {
   personMatteClone,
   placeNear,
 } from './mask';
+import { paintAt, paintOn } from './cutoutPaint';
 import type { TuneColor } from './cutoutTune';
 import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from './matteEdge';
 import { settle } from './attach';
@@ -941,7 +942,7 @@ const tuneColor = (c: TuneColor | undefined) => (c ? { rgb: [1, 3, 5].map((i) =>
 
 /** O recorte automático retocado: a borda (px do vídeo final) e as máscaras de pessoa. */
 const cutoutCanvases = new Map<string, OffscreenCanvas>();
-function retouchedCutout(p: Project, c: VideoClip, t: number, auto: VideoFrame, opts: RenderOptions): VideoFrame {
+function retouchedCutout(p: Project, c: VideoClip, t: number, src: number, auto: VideoFrame, opts: RenderOptions): VideoFrame {
   const hand = maskItems(c.mask).map((it, i) => ({ i, mode: it.person ? it.retouch : undefined })).filter((x) => x.mode);
   const plane = videoFit(p, auto);
   const iw = sourceWidth(auto.image, auto.width);
@@ -963,7 +964,8 @@ function retouchedCutout(p: Project, c: VideoClip, t: number, auto: VideoFrame, 
   };
   const feather = val('personEdgeFeather');
   const idle = matteEdgeIdle(edge);
-  if (!hand.length && feather <= 0 && idle) return auto;
+  const paint = (c.cutoutPaint ?? []).filter((s) => paintOn(s, src));
+  if (!hand.length && !paint.length && feather <= 0 && idle) return auto;
   let cv = cutoutCanvases.get(c.id);
   if (!cv || cv.width !== iw || cv.height !== ih) {
     if (cutoutCanvases.size > 4) cutoutCanvases.clear();
@@ -991,6 +993,26 @@ function retouchedCutout(p: Project, c: VideoClip, t: number, auto: VideoFrame, 
     g.drawImage(from, 0, 0);
     reset(g);
   }
+  // O pincel: "é pessoa" pinta, "é fundo" apaga, na ordem em que os traços foram feitos.
+  for (const s of paint) {
+    const { pts, k } = paintAt(s, src);
+    // Larguras do vídeo, a partir do meio, para px desta imagem.
+    const wide = iw / crop.w;
+    const at = ([x, y]: [number, number]): [number, number] => [(x + 0.5) * wide - (crop.x / crop.w) * iw, y * wide + ((0.5 - crop.y) / crop.h) * ih];
+    const size = Math.max(0.5, s.size * k * wide);
+    const blur = (s.soft / 100) * size * 0.25;
+    g.globalCompositeOperation = s.mode === 'person' ? 'source-over' : 'destination-out';
+    g.filter = blur > 0.2 ? `blur(${blur.toFixed(2)}px)` : 'none';
+    g.strokeStyle = '#fff';
+    g.lineCap = g.lineJoin = 'round';
+    g.lineWidth = Math.max(0.5, size - blur * 2);
+    g.beginPath();
+    pts.forEach((q, i) => (i ? g.lineTo(...at(q)) : g.moveTo(...at(q))));
+    // Um toque só: um ponto redondo.
+    if (pts.length === 1) g.lineTo(at(pts[0])[0] + 0.01, at(pts[0])[1]);
+    g.stroke();
+  }
+  reset(g);
   // Os retoques à mão: somam, tiram ou cercam (fora da cerca, nada é pessoa).
   for (const { i, mode } of hand) {
     const geom = { ...maskAt(c, t, i)! };
@@ -1052,14 +1074,15 @@ export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, 
   const person = isPersonMatte(m);
   // No "Atrás da pessoa", o molde é o vídeo só com a pessoa (sem a cor: só o formato importa).
   const clip = m.source;
-  const found = person && clip.kind === 'video' && clip.cutout ? cutoutSource(p, clip, opts.shownTime?.(clip) ?? sourceTime(clip, t)) : null;
+  const src = clip.kind === 'video' ? (opts.shownTime?.(clip) ?? sourceTime(clip, t)) : 0;
+  const found = person && clip.kind === 'video' && clip.cutout ? cutoutSource(p, clip, src) : null;
   // Recorte automático: o "vídeo" desenhado no molde é o próprio recorte. Enquanto ele não fica pronto, vale o
   // contorno à mão, se houver.
-  const auto = found && retouchedCutout(p, clip as VideoClip, t, found, opts);
+  const auto = found && retouchedCutout(p, clip as VideoClip, t, src, found, opts);
   const shape = !person ? clip : auto ? ({ ...clip, mask: undefined, videoFx: undefined, colorKey: undefined } as VisualClip) : personMatteClone(clip, t);
   // Só o formato da pessoa importa: um vídeo quase transparente (ou uma cópia escondida, só de molde) recorta igual.
-  const src = person && shape?.props.opacity ? ({ ...shape, props: { ...shape.props, opacity: { value: 1, keyframes: [] } } } as VisualClip) : shape;
-  if (!src) return null;
+  const drawn = person && shape?.props.opacity ? ({ ...shape, props: { ...shape.props, opacity: { value: 1, keyframes: [] } } } as VisualClip) : shape;
+  if (!drawn) return null;
   const o = person ? { ...opts, colorize: undefined, ...(auto ? { getVideoFrame: () => auto } : {}) } : opts;
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
@@ -1075,19 +1098,19 @@ export function matteImage(p: Project, c: Clip, t: number, opts: RenderOptions, 
   mc.globalCompositeOperation = 'source-over';
   mc.globalAlpha = 1;
   mc.clearRect(0, 0, cw, ch);
-  if (isActiveAt(src, t)) {
-    if (in3D(src)) {
+  if (isActiveAt(drawn, t)) {
+    if (in3D(drawn)) {
       // A cena do molde sozinho tem de ver o clone (com a pessoa como máscara), não o vídeo do projeto.
-      const q = person ? { ...p, clips: p.clips.map((x) => (x.id === src.id ? src : x)) } : p;
-      const img = o.scene3d?.(sceneAt(q, t, [src as Layer3DClip], undefined, o.dragOffset, o.shownTime), cw, ch, sceneSource(q, t, o, k), k) ?? null;
+      const q = person ? { ...p, clips: p.clips.map((x) => (x.id === drawn.id ? drawn : x)) } : p;
+      const img = o.scene3d?.(sceneAt(q, t, [drawn as Layer3DClip], undefined, o.dragOffset, o.shownTime), cw, ch, sceneSource(q, t, o, k), k) ?? null;
       if (img) mc.drawImage(img, 0, 0, cw, ch);
       else {
         mc.setTransform(k, 0, 0, k, 0, 0);
-        drawLayer(mc, p, src, t, o, k, false);
+        drawLayer(mc, p, drawn, t, o, k, false);
       }
     } else {
       mc.setTransform(k, 0, 0, k, 0, 0);
-      drawLayer(mc, p, src, t, o, k, false);
+      drawLayer(mc, p, drawn, t, o, k, false);
     }
     if (m.mode === 'luma') {
       mc.setTransform(1, 0, 0, 1, 0, 0);
