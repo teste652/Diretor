@@ -280,6 +280,31 @@ if (process.env.BENCH_RASTRO) console.log('rastro:', JSON.stringify(await ev(() 
 console.log('parada por 8 s:', JSON.stringify(result.parada8s));
 await page.screenshot({ path: join(out, `projeto${name ? '-' + name : ''}.png`), timeout: 20_000 }).catch((e) => console.log('sem foto:', String(e).split('\n')[0]));
 
+// BENCH_DESENHOS=1: conta cada drawImage do canvas comum por quem chamou e pelos tamanhos (de onde vem, para onde
+// vai), com o tempo somado. Com `npx vite build --minify false` antes, os nomes das funções saem legíveis.
+if (process.env.BENCH_DESENHOS)
+  await ev(() => {
+    const seen = (window.__desenhos = {});
+    for (const C of [OffscreenCanvasRenderingContext2D, CanvasRenderingContext2D]) {
+      const real = C.prototype.drawImage;
+      C.prototype.drawImage = function (src, ...rest) {
+        const s = performance.now();
+        const r = real.call(this, src, ...rest);
+        const ms = performance.now() - s;
+        const who = (new Error().stack ?? '')
+          .split('\n')
+          .slice(2, 6)
+          .map((l) => l.trim().replace(/^at /, '').replace(/ \(.*$/, ''))
+          .join(' < ');
+        const key = `${who} | ${src.width ?? src.videoWidth}x${src.height ?? src.videoHeight} → ${this.canvas.width}x${this.canvas.height}${rest.length > 4 ? ' (pedaço)' : ''}`;
+        const o = (seen[key] ??= { n: 0, ms: 0 });
+        o.n++;
+        o.ms += ms;
+        return r;
+      };
+    }
+  });
+
 // BENCH_PERFIL=1: grava o perfil de CPU da janela durante as medidas (abre no DevTools, aba Performance).
 const cdp = process.env.BENCH_PERFIL ? await page.context().newCDPSession(page) : null;
 // Na medida da linha do tempo, um perfil para cada gesto (perfil-linha-<gesto>.cpuprofile).
@@ -525,18 +550,42 @@ if (!only || only === 'export') {
     const mp4 = join(out, `saida${name ? '-' + name : ''}.mp4`);
     rmSync(mp4, { force: true });
     rmSync(log, { force: true });
-    const r = await ev(async (outPath) => {
-      const d = window.__diretor;
-      const s = performance.now();
-      const res = await d.exportProject(d.session.project, { outPath });
-      return { ...res, wall: (performance.now() - s) / 1000 };
-    }, mp4);
+    // BENCH_RASCUNHO=1: como a chave "Rascunho rápido" da tela Exportar (720p, metade dos quadros, sem rastro).
+    const r = await ev(
+      async ({ outPath, draft }) => {
+        const d = window.__diretor;
+        const st = d.session.project.settings;
+        const k = Math.min(1, 720 / Math.min(st.width, st.height));
+        const even = (n) => Math.round(n / 2) * 2;
+        const output = draft
+          ? { width: even(st.width * k), height: even(st.height * k), fps: st.fps > 30 ? st.fps / 2 : st.fps, videoBitrate: 4_000_000, audioBitrate: 160_000, quickSync: false, volume: 'original', draft: true }
+          : undefined;
+        // A previsão do tempo que falta em alguns pontos: pelo peso dos quadros e contando todos iguais.
+        const marks = [];
+        let since = 0;
+        const s = performance.now();
+        const onProgress = (p) => {
+          if (p.phase !== 'frames') return;
+          since ||= performance.now();
+          const share = p.frame / p.total;
+          const at = [0.02, 0.05, 0.1, 0.25, 0.5].find((x) => share >= x && !marks.some((m) => m.em === x));
+          if (!at) return;
+          const el = (performance.now() - since) / 1000;
+          marks.push({ em: at, passou: Math.round(el), faltaPeloPeso: p.work ? Math.round((el * (1 - p.work)) / p.work) : null, faltaIgual: Math.round((el * (1 - share)) / share) });
+        };
+        const res = await d.exportProject(d.session.project, { outPath, output, onProgress });
+        const end = (performance.now() - since) / 1000;
+        return { ...res, wall: (performance.now() - s) / 1000, previsao: marks.map((m) => ({ ...m, faltavaDeVerdade: Math.round(end - m.passou) })) };
+      },
+      { outPath: mp4, draft: !!process.env.BENCH_RASCUNHO },
+    );
     const line = await lastLine();
     result.exportacao = {
       ok: r.ok,
       erro: r.error,
       codificador: r.encoder,
       quadros: r.frames,
+      previsao: r.previsao,
       segundosTotais: Math.round(r.wall * 10) / 10,
       segundosDosQuadros: r.seconds ? Math.round(r.seconds * 10) / 10 : null,
       msPorQuadro: r.frames ? Math.round((r.seconds * 1000) / r.frames) : null,
@@ -600,6 +649,11 @@ if (!only || only === 'export') {
   }
 }
 
+if (process.env.BENCH_DESENHOS) {
+  const rows = Object.entries(await ev(() => window.__desenhos)).sort((a, b) => b[1].ms - a[1].ms);
+  console.log('drawImage:', rows.reduce((a, [, v]) => a + v.n, 0), 'chamadas,', Math.round(rows.reduce((a, [, v]) => a + v.ms, 0)), 'ms');
+  for (const [k, v] of rows.slice(0, 14)) console.log(`  ${String(v.n).padStart(6)} × ${String(Math.round(v.ms)).padStart(7)} ms  ${k}`);
+}
 if (cdp && only !== 'linha') writeFileSync(join(out, `perfil${name ? '-' + name : ''}.cpuprofile`), JSON.stringify((await cdp.send('Profiler.stop')).profile));
 if (errors.length) result.erros = errors.slice(0, 10);
 writeFileSync(join(out, `resultado${name ? '-' + name : ''}.json`), JSON.stringify(result, null, 2));

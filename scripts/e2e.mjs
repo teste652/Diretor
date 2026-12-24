@@ -3762,6 +3762,39 @@ check(
   JSON.stringify({ arquivo: mutedIt && `${basename(mutedIt.out)}: ${mutedIt.state} ${mutedIt.error ?? ''}`, video: /Video: .*/.exec(mutedProbe)?.[0] ?? 'sem vídeo', som: /Audio: .*/.exec(mutedProbe)?.[0] ?? 'sem som', ui: videoUi }),
 );
 for (const it of soEnd) dropIfOk(it.out, it.state === 'done');
+// Rascunho rápido: 720p, metade dos quadros por segundo acima de 30 e sem rastro; o nome diz que é rascunho, e a chave
+// vale só para aquele clique (não fica guardada).
+{
+  const before = await ev(() => document.querySelector('[data-testid=export-summary]')?.textContent ?? '');
+  const n = await ev(() => window.__diretor.exportQueue.items().length);
+  await page.click('[data-testid=export-draft]');
+  await page.waitForTimeout(80);
+  const summary = await ev(() => document.querySelector('[data-testid=export-summary]')?.textContent ?? '');
+  await page.click('[data-testid=export-go]');
+  await page.waitForFunction((n) => ['done', 'failed', 'cancelled'].includes(window.__diretor.exportQueue.items()[n]?.state), n, { timeout: 120_000 });
+  const it = await ev((n) => {
+    const d = window.__diretor;
+    const x = d.exportQueue.items()[n];
+    return { state: x.state, out: x.outPath, error: x.result?.error ?? null, draft: x.output.draft === true, w: x.output.width, h: x.output.height, fps: x.output.fps, projectFps: d.session.project.settings.fps, saved: d.exportQueue.prefs().draft ?? null };
+  }, n);
+  await page.click('[data-testid=export-draft]');
+  const probe = probeOf(it.out);
+  check(
+    'Rascunho rápido: sai em 720p com metade dos quadros por segundo (acima de 30), o nome diz "(rascunho)" e a chave não fica guardada',
+    it.state === 'done' &&
+      it.draft &&
+      Math.min(it.w, it.h) === 720 &&
+      it.fps === (it.projectFps > 30 ? it.projectFps / 2 : it.projectFps) &&
+      /\(rascunho\)/.test(basename(it.out)) &&
+      new RegExp(`Video: h264.* ${it.w}x${it.h}`).test(probe) &&
+      new RegExp(`${it.fps} fps`).test(probe) &&
+      summary !== before &&
+      summary.includes(`${it.w}×${it.h}`) &&
+      it.saved === null,
+    JSON.stringify({ it, summary, video: /Video: .*/.exec(probe)?.[0] ?? 'sem vídeo' }),
+  );
+  dropIfOk(it.out, it.state === 'done');
+}
 await ev(() => window.__diretor.exportQueue.clearFinished());
 
 // Quick Sync que falha (driver, placa ocupada, ou um computador sem ele, como o do CI): o vídeo sai pelo processador, sozinho.
