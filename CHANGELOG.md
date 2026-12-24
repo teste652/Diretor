@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Exportar com a janela atrás de outra:** durante a exportação, o Diretor continua com a força toda mesmo minimizado ou atrás de outra janela (antes o Windows podia tratar o app como parado e a exportação ficava bem mais lenta). O registro da exportação passa a dizer a versão, onde a janela estava e se o notebook estava na bateria.
 - **Prévia no começo do vídeo depois de importar:** com um vídeo recém-colocado na linha do tempo, clicar logo em outro ponto às vezes deixava a prévia mostrando o começo do vídeo até o clique seguinte. Corrigido.
 - **Seções do painel de Propriedades que fecham:** clicar no nome de uma seção (Tamanho e posição, Estilo, Animar...) fecha e abre. O que você fecha continua fechado nos outros clipes, para chegar mais rápido no que usa.
 - **Ímã ao arrastar na prévia:** arrastando um título, imagem ou forma, o meio dele gruda no meio do quadro e as bordas grudam nas bordas do quadro, com uma linha amarela mostrando onde encostou. Segurando **Alt** não gruda; segurando **Shift** a camada só anda de lado ou só para cima e para baixo.

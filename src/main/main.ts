@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, protocol, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, powerMonitor, powerSaveBlocker, protocol, screen, shell } from 'electron';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
@@ -650,7 +650,55 @@ type ExportJob = {
   /** Para o mixer junto com o ffmpeg (Só o áudio). */
   stop?: () => void;
 };
-const jobs = new Map<number, ExportJob>();
+/** Onde a janela está: entra no registro da exportação (uma exportação com a janela atrás de outra pode sair mais lenta). */
+function windowPlace(): string {
+  if (!win || win.isDestroyed()) return 'fechada';
+  if (win.isMinimized()) return 'minimizada';
+  if (!win.isVisible()) return 'escondida';
+  return win.isFocused() ? 'na frente' : 'atrás';
+}
+
+/** O bloqueio de suspensão ligado enquanto há exportação de verdade (null: nenhuma). */
+let fullPower: number | null = null;
+/** Onde a janela estava quando a exportação de agora começou. */
+let exportBeganAt = '';
+
+/**
+ * Exportando um vídeo (não o preparo da prévia, que roda enquanto a pessoa edita), o Diretor continua com a força
+ * toda mesmo com a janela minimizada ou atrás de outra: sem isto, o Chromium trata a janela como parada, segura os
+ * temporizadores e baixa a prioridade do processo que desenha os quadros (no Windows 11, vai para os núcleos de
+ * economia). É o caso de quem deixa exportando e vai fazer outra coisa, e de quando a IA exporta com a janela atrás.
+ */
+function exportPace(): void {
+  const busy = [...jobs.values()].some((j) => !j.cache);
+  if (busy === (fullPower !== null)) return;
+  try {
+    if (win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(!busy);
+  } catch {
+    /* janela fechando */
+  }
+  if (busy) {
+    exportBeganAt = windowPlace();
+    fullPower = powerSaveBlocker.start('prevent-app-suspension');
+  } else {
+    if (fullPower !== null) powerSaveBlocker.stop(fullPower);
+    fullPower = null;
+  }
+}
+
+class ExportJobs extends Map<number, ExportJob> {
+  override set(id: number, job: ExportJob): this {
+    super.set(id, job);
+    exportPace();
+    return this;
+  }
+  override delete(id: number): boolean {
+    const had = super.delete(id);
+    exportPace();
+    return had;
+  }
+}
+const jobs = new ExportJobs();
 let jobSeq = 0;
 
 const audioPathOf = (job: ExportJob) => job.audioPath ?? '';
@@ -961,7 +1009,19 @@ ipcMain.handle('export:log', (_e, line: string) => {
     } catch {
       /* primeiro registro */
     }
-    const text = `${old}${new Date().toISOString()} ${line.slice(0, 20_000)}\n`;
+    // Junto com os tempos: a versão do app, onde a janela estava (no começo e no fim) e se o notebook estava na
+    // bateria. Os três mudam muito o tempo e não dava para saber depois.
+    const place = windowPlace();
+    let onBattery: boolean | null = null;
+    try {
+      onBattery = powerMonitor.isOnBatteryPower();
+    } catch {
+      /* sem essa informação neste sistema */
+    }
+    const began = exportBeganAt || place;
+    const extra = JSON.stringify({ app: app.getVersion(), janela: began === place ? place : `${began} → ${place}`, bateria: onBattery }).slice(1, -1);
+    const full = line.startsWith('{') ? `{${extra},${line.slice(1)}` : line;
+    const text = `${old}${new Date().toISOString()} ${full.slice(0, 20_000)}\n`;
     writeFileSync(file, text.length > 256_000 ? text.slice(text.indexOf('\n', text.length - 192_000) + 1) : text);
     return true;
   } catch {
