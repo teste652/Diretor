@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Seções do painel de Propriedades que fecham:** clicar no nome de uma seção (Tamanho e posição, Estilo, Animar...) fecha e abre. O que você fecha continua fechado nos outros clipes, para chegar mais rápido no que usa.
 - **Ímã ao arrastar na prévia:** arrastando um título, imagem ou forma, o meio dele gruda no meio do quadro e as bordas grudam nas bordas do quadro, com uma linha amarela mostrando onde encostou. Segurando **Alt** não gruda; segurando **Shift** a camada só anda de lado ou só para cima e para baixo.
 - **Duplicar (Ctrl+J, ou botão direito no clipe):** faz outra camada igual, com as mesmas animações. Título, imagem e forma ficam por cima, no mesmo tempo e lugar, já escolhidos para mover; vídeo, som e legenda entram logo depois. O que estava copiado com Ctrl+C continua guardado.
 - **Repetir** (botão novo ao lado da prévia): ao chegar no fim, toca de novo. Com um trecho marcado (teclas I e O), fica repetindo só o trecho, bom para acertar uma animação olhando ela tocar.
