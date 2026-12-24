@@ -1225,6 +1225,18 @@ const lastExportLog = () => {
     info?.amostra?.leitura >= 0 && info.amostra.partes?.some((x) => x.nome === 'drawImage' && x.ms >= 0 && x.vezes > 0) && info.amostra.porTipo.every((x) => x.placa >= 0 && x.placa <= x.ms + 0.2),
     JSON.stringify(info?.amostra),
   );
+  // E o que pesa em cada segundo do vídeo, mais o tempo dos vídeos separado (abrir, esperar o ffmpeg, entregar) e o tamanho dos quadros lidos.
+  check(
+    'registro da exportação: a amostra por segundo do vídeo e o tempo dos vídeos em abrir, esperar e entregar',
+    info?.amostra?.porSegundo?.length >= 1 &&
+      info.amostra.porSegundo.every((x) => Number.isInteger(x.s) && x.tipos && Object.values(x.tipos).every((ms) => ms >= 2)) &&
+      info.videos?.ms?.open >= 0 &&
+      info.videos.ms.wait >= 0 &&
+      info.videos.ms.draw >= 0 &&
+      info.videos.frames >= 1 &&
+      Object.entries(info.videos.sizes ?? {}).some(([size, n]) => /^\d+x\d+$/.test(size) && n >= 1),
+    JSON.stringify({ porSegundo: info?.amostra?.porSegundo, videos: info?.videos }),
+  );
 }
 // Onde o quadro é montado: sem placa de vídeo de verdade (como aqui), no processador. Pedindo a placa, o Diretor
 // confere o primeiro quadro com o do processador antes de seguir, e o vídeo sai igual.
@@ -6910,6 +6922,75 @@ await ev(() => {
   s.dispatch([{ op: 'removeClip', clipId: 'mk-txt' }, { op: 'setMask', clipId: 'mk1', remove: true }]);
   s.setSelection({ clipIds: ['mk1'] });
 });
+// Dois textos recortados pela luz do mesmo vídeo: o molde é montado uma vez no quadro, a luz vira transparência na placa
+// de vídeo, e a imagem é a mesma de fazer a conta no processador, um molde para cada texto.
+{
+  const light = await ev(async () => {
+    const d = window.__diretor;
+    d.session.dispatch([
+      { op: 'addClip', clip: { kind: 'title', id: 'mk-luz', text: 'LUZ', start: 0, duration: 3, style: { fontSize: 200 } } },
+      { op: 'addClip', clip: { kind: 'title', id: 'mk-luz2', text: 'CLARO', start: 0, duration: 3, style: { fontSize: 90 } } },
+      { op: 'setProperty', clipId: 'mk-luz2', prop: 'y', value: 120 },
+      { op: 'setMatte', clipId: 'mk-luz', source: 'mk1', mode: 'luma' },
+      { op: 'setMatte', clipId: 'mk-luz2', source: 'mk1', mode: 'luma' },
+    ]);
+    const m = d.matteSharing;
+    const l = d.lumaMatte;
+    m.built = m.reused = l.onGpu = l.onCpu = 0;
+    // No teste a placa é simulada pelo processador: fora daqui o app só usa a de verdade.
+    l.emulated = true;
+    let together = null;
+    let counted = null;
+    let apart = null;
+    let flipped = null;
+    try {
+      together = d.colorActions.frame(1);
+      counted = { built: m.built, reused: m.reused, onGpu: l.onGpu, onCpu: l.onCpu };
+      m.enabled = false;
+      l.gpu = false;
+      apart = d.colorActions.frame(1);
+      // O mesmo molde serve aos dois textos, mas cada um decide se inverte: virando só o segundo, a imagem muda.
+      m.enabled = true;
+      l.gpu = true;
+      d.session.dispatch([{ op: 'setMatte', clipId: 'mk-luz2', source: 'mk1', mode: 'luma', invert: true }]);
+      flipped = d.colorActions.frame(1);
+    } finally {
+      m.enabled = true;
+      l.gpu = true;
+      l.emulated = false;
+    }
+    const cpu = { onGpu: l.onGpu - counted.onGpu, onCpu: l.onCpu - counted.onCpu };
+    cpu.onGpu -= 1; // o quadro com o segundo texto invertido, de novo na placa
+    d.session.dispatch([{ op: 'removeClip', clipId: 'mk-luz' }, { op: 'removeClip', clipId: 'mk-luz2' }]);
+    const pixels = async (url) => {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0);
+      return g.getImageData(0, 0, c.width, c.height).data;
+    };
+    if (!together || !apart || !flipped) return { ok: false, ...counted, cpu };
+    const a = await pixels(together);
+    const b = await pixels(apart);
+    const f = await pixels(flipped);
+    let worst = 0;
+    let turned = 0;
+    for (let i = 0; i < a.length; i++) {
+      worst = Math.max(worst, Math.abs(a[i] - b[i]));
+      if (Math.abs(a[i] - f[i]) > 40) turned++;
+    }
+    return { ok: a.length === b.length, worst, turned, ...counted, cpu };
+  });
+  check(
+    'dois textos recortados pela luz do mesmo vídeo: um molde por quadro, feito na placa, e a imagem igual à da conta no processador',
+    light.ok && light.worst <= 4 && light.turned > 200 && light.built === 1 && light.reused === 1 && light.onGpu === 1 && light.onCpu === 0 && light.cpu.onGpu === 0 && light.cpu.onCpu === 2,
+    JSON.stringify(light),
+  );
+}
 
 // ---- Borda da pessoa (pedido "ONLY atrás da Lucia"): conferir quadro a quadro, mais pontos, seguir a borda e o pincel.
 // A forma da pessoa fica 4 px maior que o quadrado em todo o clipe: o fundo aparece entre a letra e ele (o vão).

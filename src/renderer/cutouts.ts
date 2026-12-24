@@ -9,6 +9,7 @@ import { type FrameGrid, gridFrame } from '../core/frameGrid';
 import type { Project, VideoClip } from '../core/model';
 import { setCutoutSource, sourceTime, type VideoFrame } from '../core/render';
 import './matteEdgePass';
+import './lumaPass';
 import { session } from './store';
 
 export type CutoutState =

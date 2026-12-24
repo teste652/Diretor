@@ -4,6 +4,8 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Recorte pela luz mais leve:** quando um texto é recortado pela luz de outra camada (um vídeo preto e branco de molde, por exemplo), a conta que vira a luz em transparência agora é feita na placa de vídeo, sem trazer o quadro inteiro para o processador. E vários textos recortados pela mesma camada usam o mesmo molde, montado uma vez por quadro. No "principal", isso tomava perto de um quarto do tempo da exportação. Sem placa de vídeo de verdade, a conta continua no processador; a imagem não muda.
+- **Registro da exportação por segundo:** os quadros de amostra agora dizem também o que mais pesa em cada segundo do vídeo, e o tempo dos vídeos vem separado em abrir o clipe, esperar o quadro e entregar à placa, com o tamanho dos quadros lidos.
 - **Vários textos atrás da mesma pessoa:** o recorte da pessoa é montado uma vez por quadro e os outros textos reaproveitam (antes, cada texto montava o seu, igual). Vale na prévia e na exportação; a imagem não muda.
 - **Máscara que se mexe pesa menos:** a máscara em retângulo com posição ou tamanho animado é repintada a cada quadro; agora só a borda dela é calculada (o miolo é preenchido direto), e a imagem da máscara é gravada mais rápido. Aqui, pintar uma máscara grande caiu de 26 para 6 ms. A imagem não muda.
 - **Registro da exportação mais detalhado:** nos quadros de amostra, o registro agora separa o tempo em que o processador fica preso em cada parte do desenho (pintar máscara, montar o recorte da pessoa, ler e mandar pixels), quanto de cada tipo de camada é espera pela placa de vídeo e quanto custa trazer o quadro pronto.

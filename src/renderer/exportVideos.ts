@@ -51,13 +51,22 @@ export interface VideoStats {
   notes: string[];
   /** Quadros que repetiram o anterior e não precisaram vir de novo (30 fps numa linha de 60, câmera lenta). */
   repeated: number;
+  /** Quantos clipes o ffmpeg lê em cada tamanho de quadro ("3840x2160": 4): quadro grande demora a decodificar e a subir. */
+  sizes: Record<string, number>;
+  /**
+   * Para onde foi o tempo dos vídeos (ms): `open`, abrir um clipe que entra (posicionar o <video>, ligar o ffmpeg e
+   * conferir o primeiro quadro); `wait`, esperar o quadro seguinte do ffmpeg; `draw`, entregar o quadro ao canvas.
+   */
+  ms: { open: number; wait: number; draw: number };
+  /** Quadros que vieram do ffmpeg (fora os repetidos). */
+  frames: number;
 }
 
 export class ExportVideos {
   private clips = new Map<string, ClipState>();
   /** Leitores que estão fechando (o dispose espera os ffmpeg saírem). */
   private closing: Promise<boolean>[] = [];
-  readonly stats: VideoStats = { reader: 0, element: 0, notes: [], repeated: 0 };
+  readonly stats: VideoStats = { reader: 0, element: 0, notes: [], repeated: 0, sizes: {}, ms: { open: 0, wait: 0, draw: 0 }, frames: 0 };
   private probe: OffscreenCanvasRenderingContext2D | null = null;
   /** Arquivos já conferidos com o <video>: o tamanho e as cores (os outros pedaços do mesmo arquivo não conferem de novo). */
   private files = new Map<string, { w: number; h: number; width: number; height: number; cs: VideoColorSpaceInit }>();
@@ -79,6 +88,12 @@ export class ExportVideos {
     this.gpu = gpu;
   }
 
+  /** Para o registro: os tempos em ms inteiros. */
+  report(): VideoStats {
+    const { open, wait, draw } = this.stats.ms;
+    return { ...this.stats, ms: { open: Math.round(open), wait: Math.round(wait), draw: Math.round(draw) } };
+  }
+
   /** O clipe já foi aberto (o primeiro quadro dele já passou por aqui). */
   isOpen(clipId: string): boolean {
     return this.clips.has(clipId);
@@ -88,10 +103,15 @@ export class ExportVideos {
   async prepare(clip: VideoClip, project: Project, src: number, protect: ReadonlySet<string>): Promise<void> {
     let st = this.clips.get(clip.id);
     if (!st) {
+      const t0 = performance.now();
       st = await this.open(clip, project, src, protect);
+      this.stats.ms.open += performance.now() - t0;
       this.clips.set(clip.id, st);
-      if (st.mode === 'reader') this.stats.reader++;
-      else this.stats.element++;
+      if (st.mode === 'reader') {
+        this.stats.reader++;
+        const size = `${st.w}x${st.h}`;
+        this.stats.sizes[size] = (this.stats.sizes[size] ?? 0) + 1;
+      } else this.stats.element++;
       return;
     }
     if (st.mode === 'reader') {
@@ -159,7 +179,10 @@ export class ExportVideos {
       if (st.id === null) return false;
       // O canvas tem de ser do lugar certo (placa ou memória) para valer como "já tenho este quadro".
       const have = st.canvas && st.canvasGpu === this.gpu ? st.pts : null;
+      const t0 = performance.now();
       const r = await api.framesGet(st.id, src, have ?? undefined);
+      const t1 = performance.now();
+      this.stats.ms.wait += t1 - t0;
       if ('error' in r) return false;
       st.last = src;
       // O mesmo quadro de antes (30 fps numa linha de 60, câmera lenta): já está desenhado.
@@ -168,6 +191,8 @@ export class ExportVideos {
         return true;
       }
       this.draw(st, r.data);
+      this.stats.ms.draw += performance.now() - t1;
+      this.stats.frames++;
       st.pts = r.pts;
       return true;
     } catch {

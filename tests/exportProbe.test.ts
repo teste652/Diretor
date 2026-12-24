@@ -94,4 +94,34 @@ describe('quadros de amostra da exportação', () => {
       { nome: 'quebrou', ms: 0, vezes: 0.3 },
     ]);
   });
+  it('com o instante do quadro, diz também o que pesa em cada segundo do vídeo (só o que passa de 2 ms)', () => {
+    let clock = 0;
+    const probe = new ExportProbe(() => clock);
+    const draw = (t: number, kinds: [string, number][]) =>
+      probe.sample(
+        () => undefined,
+        (mark) => {
+          for (const [kind, ms] of kinds) {
+            clock += ms;
+            mark(kind);
+          }
+        },
+        t,
+      );
+    draw(0.1, [['video', 10], ['title', 1]]);
+    draw(0.5, [['video', 20], ['title', 2], ['cena 3D', 40]]);
+    draw(2.99999999999, [['title com recorte', 80], ['video', 6]]);
+    // Sem o instante: entra na conta geral, não na de um segundo.
+    probe.sample(() => undefined, (mark) => {
+      clock += 7;
+      mark('video');
+    });
+    const r = probe.report()!;
+    expect(r.quadros).toBe(4);
+    expect(r.porSegundo).toEqual([
+      { s: 0, tipos: { 'cena 3D': 20, video: 15, title: 2 } },
+      { s: 3, tipos: { 'title com recorte': 80, video: 6 } },
+    ]);
+    expect(Object.keys(r.porSegundo![0].tipos)).toEqual(['cena 3D', 'video', 'title']);
+  });
 });
