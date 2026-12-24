@@ -94,6 +94,8 @@ import {
   textScale,
   COUNTER_DECIMALS_MAX,
   normalizeCounter,
+  SHAPE_ANCHORS,
+  type ShapeAnchor,
   TEXT_ANCHORS,
   type TextAnchor,
   canBeBehind,
@@ -151,7 +153,8 @@ import { canonicalFamily } from './fonts';
 import { normalizeWords, wordErrors, type WordStyle } from './words';
 import { NEON_FILLS, NEON_KEYS, NEON_LIMITS, normalizeNeon } from './neon';
 import { FREEZE_DEFAULT, FREEZE_MAX, freezePlacement, freezeTarget, isFrozen } from './freeze';
-import { clipsSpan, freshKeyframeIds, withEffects } from './clipboard';
+import { clipsSpan, freshKeyframeIds, relinkClips, withEffects } from './clipboard';
+import { topLevelAt } from './stack';
 import { COLOR_PROPS, isColorProp } from './color/grade';
 import { isBuiltinLook, LOOKS } from './color/looks';
 import { latticeOk } from './color/cube';
@@ -321,7 +324,7 @@ export type ClipChanges = {
   /** Título: o contador (o # do texto vira o número da prop `count`); null tira o contador e o número. */
   counter?: { decimals?: number } | null;
   /** Título: a Posição X é a borda esquerda ou direita do texto (null: o meio). */
-  anchor?: TextAnchor | null;
+  anchor?: ShapeAnchor | null;
   /** Imagem: encaixe no quadro (Preencher, Ajustar ou Original). */
   fit?: ImageFit;
   /** Vídeo: na frente das imagens e formas (false volta para trás delas). */
@@ -604,7 +607,7 @@ export type NewClipSpec = {
   emoji?: string;
   /** Título: contador (o # do texto vira o número da prop `count`) e a âncora da Posição X. */
   counter?: { decimals?: number };
-  anchor?: TextAnchor;
+  anchor?: ShapeAnchor;
   /** Imagem e forma: fundo (atrás de tudo, inclusive do vídeo). */
   behind?: boolean;
   /** Modo de mistura (vídeo, título, imagem, forma): BLEND_MODES. */
@@ -923,7 +926,7 @@ export type Op =
   /** Primitiva do congelar: cópia parada do vídeo `clipId` (o quadro e os valores do instante `t`, relativo a ele), em `start`. */
   | { op: 'insertFreeze'; clipId: string; t: number; start: number; duration: number; newId: string }
   /** Macro do Ctrl+V: cola clipes copiados (cópias completas) a partir de `at`; com vídeo entre eles, abre espaço (inserir). */
-  | { op: 'pasteClips'; clips: unknown[]; at: number }
+  | { op: 'pasteClips'; clips: unknown[]; at: number; /** As mídias dos clipes copiados: as que faltam neste projeto entram junto. */ media?: MediaItem[] }
   /** Primitiva do colar: um clipe completo (com id novo), conferido como ao abrir um projeto. */
   | { op: 'insertClip'; clip: unknown }
   /**
@@ -1068,7 +1071,7 @@ const speedDuration = (c: Clip, sp: number): number => round((c.duration * speed
 const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
-const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'lineHeight', 'glow', 'neon'];
+const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'wordSpacing', 'lineHeight', 'glow', 'neon'];
 const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
@@ -1078,7 +1081,7 @@ const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'tex
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
-const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'd', 'evenodd', 'from', 'to', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
+const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn'];
@@ -1141,7 +1144,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   offsetProperty: ['clipId', 'prop', 'by'],
   freezeFrame: ['clipId', 'at', 'duration'],
   insertFreeze: ['clipId', 't', 'start', 'duration', 'newId'],
-  pasteClips: ['clips', 'at'],
+  pasteClips: ['clips', 'at', 'media'],
   insertClip: ['clip'],
   detachAudio: ['clipId', 'newId'],
   pasteEffects: ['clipId', 'from'],
@@ -1254,6 +1257,7 @@ function validateStyle(style: unknown, push: (code: OpError['code'], m: string) 
   if (s.accent !== undefined && (!isStr(s.accent) || (s.accent !== '' && !COLOR_RE.test(s.accent.trim())))) push('invalid_param', 'style.accent (cor de destaque) deve ser uma cor CSS ou "".');
   if (s.wrap !== undefined && typeof s.wrap !== 'boolean') push('invalid_param', 'style.wrap deve ser true ou false (false = uma linha só).');
   if (s.letterSpacing !== undefined && (!isNum(s.letterSpacing) || s.letterSpacing < -50 || s.letterSpacing > 200)) push('out_of_range', 'style.letterSpacing vai de −50 a 200 px.');
+  if (s.wordSpacing !== undefined && (!isNum(s.wordSpacing) || s.wordSpacing < -100 || s.wordSpacing > 500)) push('out_of_range', 'style.wordSpacing (espaço a mais entre as palavras) vai de −100 a 500 px.');
   if (s.lineHeight !== undefined && (!isNum(s.lineHeight) || s.lineHeight < 0.6 || s.lineHeight > 3)) push('out_of_range', 'style.lineHeight vai de 0,6 a 3.');
   if (s.glow !== undefined && (!isStr(s.glow) || (s.glow !== '' && !COLOR_RE.test(s.glow.trim())))) push('invalid_param', 'style.glow (brilho) deve ser uma cor CSS ou "".');
   if (s.neon !== undefined && s.neon !== null && s.neon !== '') {
@@ -1294,7 +1298,11 @@ function validateCaptionExtras(kind: ClipKind, f: { emphasis?: unknown; emoji?: 
 /** Contador e âncora de um título novo ou mudado (null tira). */
 function validateTitleExtras(kind: ClipKind, f: { counter?: unknown; anchor?: unknown }, push: (code: OpError['code'], m: string) => void): void {
   if (f.counter === undefined && f.anchor === undefined) return;
-  if (kind !== 'title') return push('invalid_param', 'counter e anchor valem só para título.');
+  if (kind === 'shape' && f.counter === undefined) {
+    if (f.anchor !== null && !SHAPE_ANCHORS.includes(f.anchor as ShapeAnchor)) push('invalid_param', `anchor da forma: ${SHAPE_ANCHORS.join(', ')} (a Posição é o meio dessa borda, que fica parada) ou null (o meio).`);
+    return;
+  }
+  if (kind !== 'title') return push('invalid_param', 'counter vale só para título, e anchor para título e forma.');
   if (f.counter !== undefined && f.counter !== null) {
     const c = f.counter as Record<string, unknown>;
     if (!isObj(c) || Object.keys(c).some((k) => k !== 'decimals')) push('invalid_param', 'counter deve ser {decimals?} (casas depois da vírgula) ou null.');
@@ -1443,7 +1451,8 @@ function validateLine(p: Project, id: string | undefined, sh: Partial<Record<key
   if (sh.dashMove !== undefined && (!isNum(sh.dashMove) || Math.abs(sh.dashMove) > 5000)) push('out_of_range', 'shape.dashMove (o tracejado andando) vai de −5000 a 5000 px por segundo.');
   if (sh.bend !== undefined && (!isNum(sh.bend) || Math.abs(sh.bend) > 200)) push('out_of_range', 'shape.bend (curva da linha) vai de −200 a 200 (% do tamanho dela).');
   if (sh.bend && n !== 2) push('invalid_param', 'shape.bend vale na linha de 2 pontos; com mais pontos, use smooth: true.');
-  for (const k of ['smooth', 'evenodd'] as const) if (sh[k] !== undefined && typeof sh[k] !== 'boolean') push('invalid_param', `shape.${k} deve ser true ou false.`);
+  if (sh.sCurve && n !== 2) push('invalid_param', 'shape.sCurve (curva em S) vale na linha de 2 pontos; com mais pontos, use smooth: true.');
+  for (const k of ['smooth', 'sCurve', 'evenodd'] as const) if (sh[k] !== undefined && typeof sh[k] !== 'boolean') push('invalid_param', `shape.${k} deve ser true ou false.`);
   for (const k of ['tip', 'tail'] as const) if (sh[k] !== undefined && sh[k] !== null && !LINE_TIPS.includes(sh[k] as LineTip)) push('invalid_param', `shape.${k}: ${LINE_TIPS.join(', ')} ou null (sem ponta).`);
   for (const k of ['linkA', 'linkB'] as const) {
     const l = sh[k] as Record<string, unknown> | null | undefined;
@@ -1556,6 +1565,10 @@ function validateCurve(effect: string | undefined, f: Record<string, unknown>, p
   px('rise', 0);
   px('side', -CURVE.RISE_MAX);
   if (f.by !== undefined && f.by !== 'letter' && f.by !== 'word') push('invalid_param', `${prefix}by: letter ou word.`);
+  if (f.dir !== undefined && f.dir !== 'up' && f.dir !== 'down') push('invalid_param', `${prefix}dir (para onde as letras andam): up ou down.`);
+  if (f.ease !== undefined && !EASINGS.includes(f.ease as Easing)) push('invalid_param', `${prefix}ease: ${EASINGS.join(', ')}.`);
+  if (f.curve !== undefined && !isCurve(f.curve)) push('invalid_param', `${prefix}curve: [x1, y1, x2, y2], com x de 0 a 1.`);
+  if (f.ease === 'custom' && f.curve === undefined) push('invalid_param', `${prefix}ease "custom" pede curve.`);
   for (const k of ['overshoot', 'fade', 'cut'] as const) if (f[k] !== undefined && typeof f[k] !== 'boolean') push('invalid_param', `${prefix}${k} deve ser true ou false.`);
   if (f.gap !== undefined && (!isNum(f.gap) || f.gap < 0 || f.gap > CURVE.GAP_MAX)) push('out_of_range', `${prefix}gap (segundos entre uma letra e a próxima) vai de 0 a ${CURVE.GAP_MAX}.`);
   if (f.each !== undefined && (!isNum(f.each) || f.each < CURVE.EACH_MIN || f.each > CURVE.EACH_MAX)) push('out_of_range', `${prefix}each (segundos de cada letra) vai de ${CURVE.EACH_MIN} a ${CURVE.EACH_MAX}.`);
@@ -2171,6 +2184,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         } else if (o.op === 'setKeyframe' && o.pts !== undefined) push('invalid_param', 'pts só vale na forma da máscara por pontos (maskPath, mask2Path...).');
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && isSpaceProp(d.name) && c.kind !== 'camera' && !(c as Layer3DClip).threeD)
           push('invalid_param', `${d.label} só vale com o 3D da camada ligado: mande antes {"op":"updateClip","clipId":"${c.id}","set":{"threeD":true}}.`);
+        if ((o.op === 'setProperty' || o.op === 'setKeyframe') && (d.name === 'stretchX' || d.name === 'stretchY') && isGroup(c) && !is3D(c))
+          push('invalid_param', `Um grupo plano muda de tamanho por igual (scale). Para a largura e a altura separadas, ligue antes o 3D dele: {"op":"updateClip","clipId":"${c.id}","set":{"threeD":true}}.`);
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && d.look && !hasLook(c, d.name))
           push('invalid_param', `${d.label} só vale com essa parte ligada: mande antes {"op":"updateClip","clipId":"${c.id}","set":${lookHint(d.name)}}.`);
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && !d.shape) {
@@ -2825,13 +2840,18 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       break;
     }
     case 'pasteClips': {
-      if (!Array.isArray(o.clips) || !o.clips.length || o.clips.length > 500) {
-        push('invalid_param', 'clips deve ser uma lista de 1 a 500 clipes copiados.');
+      if (!Array.isArray(o.clips) || !o.clips.length || o.clips.length > PASTE_MAX) {
+        push('invalid_param', `clips deve ser uma lista de 1 a ${PASTE_MAX} clipes copiados.`);
         break;
       }
+      if (o.media !== undefined && (!Array.isArray(o.media) || !o.media.every((m) => isObj(m) && isStr(m.id) && isStr(m.path) && isNum(m.duration)))) {
+        push('invalid_param', 'media deve ser a lista das mídias dos clipes copiados.');
+        break;
+      }
+      const full = withPastedMedia(p, o.media);
       if (!isNum(o.at) || o.at < 0) push('invalid_param', 'at deve ser um número ≥ 0.');
       for (const raw of o.clips) {
-        const why = pastedClipError(p, raw);
+        const why = pastedClipError(full, raw);
         if (why) {
           push('invalid_param', why);
           break;
@@ -3132,6 +3152,12 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
   }
   return e;
 }
+
+/** Quantos clipes entram numa colagem só. */
+const PASTE_MAX = 5000;
+
+/** O projeto com as mídias que vieram na colagem (só para conferir e ler os clipes copiados). */
+const withPastedMedia = (p: Project, media: MediaItem[] | undefined): Project => (media?.length ? { ...p, media: [...p.media, ...media.filter((m) => !p.media.some((x) => x.id === m.id))] } : p);
 
 /** Um clipe copiado (com todos os campos) que dá para colar neste projeto: o motivo, quando não dá. */
 function pastedClipError(p: Project, raw: unknown): string | null {
@@ -3458,8 +3484,13 @@ function withItemAt(c: Clip, i: number, it: MaskItem): ClipMask {
 
 /** Transforma macros (animate) em operações primitivas e preenche ids. */
 export function expandOp(p: Project, o: Op): Op[] {
-  if (o.op === 'addClip' && !o.clip.id) {
-    return [{ ...o, clip: { ...o.clip, id: newId(ID_PREFIX[o.clip.kind]) } }];
+  if (o.op === 'addClip') {
+    const s = o.clip;
+    // Um título novo nasce à vista: com camadas de número em "Na frente" por ali, ele entra na altura da maior delas
+    // (e, na mesma altura, os textos ficam por cima das formas).
+    const start = s.start ?? 0;
+    const level = s.kind === 'title' && s.level === undefined && !(s.parentId && isGroup(findClip(p, s.parentId)!)) ? topLevelAt(p, start, start + (s.duration ?? 3)) : 0;
+    if (!s.id || level > 0) return [{ ...o, clip: { ...s, id: s.id ?? newId(ID_PREFIX[s.kind]), ...(level > 0 ? { level } : {}) } }];
   }
   if (o.op === 'detachAudio' && !o.newId) return [{ ...o, newId: newId('aud') }];
   if (o.op === 'splitClip' && !o.newId) {
@@ -3525,7 +3556,12 @@ export function expandOp(p: Project, o: Op): Op[] {
     return ids.map((clipId) => ({ op: 'updateClip', clipId, set: { ...(o.preset !== undefined ? { preset: o.preset } : {}), ...(o.style !== undefined ? { style: o.style } : {}) } }));
   }
   // Modelo de título: as operações do modelo já aplicadas (ids, máscara e pontos prontos), num passo só.
-  if (o.op === 'addTemplate') return applyOps(p, templateOps(p, o)).applied;
+  if (o.op === 'addTemplate') {
+    // A faixa atrás do título fica na mesma altura que ele, na frente do que já está ali.
+    const ops = templateOps(p, o);
+    const level = Math.max(0, topLevelAt(p, o.at ?? 0, (o.at ?? 0) + (o.duration ?? titleTemplate(o.template)!.duration)));
+    return applyOps(p, level ? ops.map((x): Op => (x.op === 'addClip' ? { ...x, clip: { ...x.clip, level } } : x)) : ops).applied;
+  }
   if (o.op === 'captionToTitles') return applyOps(p, captionTitleOps(p, findClip(p, o.clipId) as CaptionClip, o.by, o.id)).applied;
   if (o.op === 'addBackground') return applyOps(p, backgroundOps(p, o)).applied;
   if (o.op === 'addPiece') return applyOps(p, pieceOps(p, o)).applied;
@@ -3577,11 +3613,16 @@ export function expandOp(p: Project, o: Op): Op[] {
     for (const id of o.clipIds) if (isGroup(findClip(p, id)!)) for (const m of groupMembers(p, id)) ids.add(m.id);
     return [ids.size === o.clipIds.length ? o : { ...o, clipIds: [...ids] }];
   }
-  if (o.op === 'updateClip' && o.set.start !== undefined && isGroup(findClip(p, o.clipId)!)) {
+  if (o.op === 'updateClip' && (o.set.start !== undefined || o.set.threeD !== undefined) && isGroup(findClip(p, o.clipId)!)) {
+    // O grupo leva as camadas dele: no tempo, e para o espaço 3D (ou de volta).
     const c = findClip(p, o.clipId)!;
-    const delta = round(o.set.start - c.start);
-    const inside = groupMembers(p, c.id).map((m) => m.id);
-    if (inside.length && Math.abs(delta) > EPS) return [o, { op: 'shiftClips', clipIds: inside, delta }];
+    const { start, threeD } = o.set;
+    const inside = groupMembers(p, c.id);
+    const ops: Op[] = [o];
+    const delta = start === undefined ? 0 : round(start - c.start);
+    if (inside.length && Math.abs(delta) > EPS) ops.push({ op: 'shiftClips', clipIds: inside.map((m) => m.id), delta });
+    if (threeD !== undefined) for (const m of inside) if (is3D(m) !== threeD) ops.push({ op: 'updateClip', clipId: m.id, set: { threeD } });
+    return ops;
   }
   if (o.op === 'setMask') return setMaskOps(p, o);
   if (o.op === 'setMaskShape') return setMaskShapeOps(p, o);
@@ -3625,23 +3666,29 @@ export function expandOp(p: Project, o: Op): Op[] {
     return [freeze, ...planInsert(p, at, d, pl.edge === 'middle' ? [c.id] : []).ops];
   }
   if (o.op === 'pasteClips') {
-    const clips = o.clips.map((raw) => pastedClip(p, raw));
+    const read = o.clips.map((raw) => pastedClip(withPastedMedia(p, o.media), raw));
+    // A mídia que falta neste projeto entra junto; a que já está nele (o mesmo arquivo) é a que vale.
+    const media = new Map<string, string>();
+    const added: MediaItem[] = [];
+    for (const m of o.media ?? []) {
+      const same = p.media.find((x) => x.path === m.path);
+      if (!same && !read.some((c) => 'mediaId' in c && c.mediaId === m.id)) continue;
+      const taken = !same && p.media.some((x) => x.id === m.id);
+      if (!same) added.push(taken ? { ...m, id: newId('med') } : m);
+      media.set(m.id, same?.id ?? added[added.length - 1].id);
+    }
+    const ids = new Map(read.map((c) => [c.id, newId(ID_PREFIX[c.kind])]));
+    const clips = relinkClips({ ...p, media: [...p.media, ...added] }, read, ids, media);
     const { origin, span } = clipsSpan(clips);
     let at = round(o.at);
-    const ops: Op[] = [];
+    const ops: Op[] = added.map((m): Op => ({ op: 'addMedia', media: m }));
     // Com vídeo entre os colados, abre espaço na agulha (inserir); sem vídeo, os textos e gráficos ficam por cima.
     if (clips.some((c) => c.kind === 'video')) {
       const ins = planInsert(p, at, span, 'all');
       at = ins.at;
       ops.push(...ins.ops);
     }
-    // Um grupo colado leva as camadas copiadas junto com ele.
-    const ids = new Map(clips.map((c) => [c.id, newId(ID_PREFIX[c.kind])]));
-    for (const c of clips) {
-      const par = (c as Layer3DClip).parentId;
-      const clip = { ...c, id: ids.get(c.id)!, ...(par && ids.has(par) ? { parentId: ids.get(par)! } : {}), start: round(at + (c.start - origin)), props: freshKeyframeIds(c.props) };
-      ops.push({ op: 'insertClip', clip });
-    }
+    for (const c of clips) ops.push({ op: 'insertClip', clip: { ...c, start: round(at + (c.start - origin)), props: freshKeyframeIds(c.props) } });
     return ops;
   }
   if (o.op === 'updateClip' && o.set.speed !== undefined && o.ripple !== false) {
@@ -3987,7 +4034,7 @@ export function expandOp(p: Project, o: Op): Op[] {
 function lineSpec(next: Record<string, unknown>, ch: ShapeChanges, cur?: ShapeSpec): [number, number] {
   const links = !!ch.linkA || !!ch.linkB;
   if (ch.d !== undefined) {
-    for (const k of ['points', 'smooth', 'bend', 'linkA', 'linkB']) delete next[k];
+    for (const k of ['points', 'smooth', 'bend', 'sCurve', 'linkA', 'linkB']) delete next[k];
     next.type = 'path';
     const [, , w, h] = polyBox(flattenPath(ch.d, 1e9));
     const big = Math.max(w, h, 1e-6);
@@ -4007,9 +4054,12 @@ function lineSpec(next: Record<string, unknown>, ch: ShapeChanges, cur?: ShapeSp
     if (!next.stroke) next.stroke = next.color ?? DEFAULT_SHAPE.color;
     next.strokeWidth ??= 8;
   }
-  if (next.type !== 'path' || !next.points || (!isNew && ch.points === undefined && ch.smooth === undefined && ch.bend === undefined)) return [0, 0];
+  if (next.type !== 'path' || !next.points || (!isNew && ch.points === undefined && ch.smooth === undefined && ch.bend === undefined && ch.sCurve === undefined)) return [0, 0];
   const pts = ch.points ?? (cur?.points ? pointsNow(cur) : (next.points as [number, number][]));
-  const box = centerPoints(pts, next.smooth === true, pts.length === 2 ? ((next.bend as number | undefined) ?? 0) : 0);
+  if (pts.length !== 2 || !next.sCurve) delete next.sCurve;
+  // Ligar o S numa linha reta já mostra a curva.
+  else if (!cur?.sCurve && ch.bend === undefined && !next.bend) next.bend = 50;
+  const box = centerPoints(pts, { smooth: next.smooth === true, bend: pts.length === 2 ? ((next.bend as number | undefined) ?? 0) : 0, sCurve: next.sCurve === true });
   next.points = box.points;
   next.width = ch.width ?? box.width;
   next.height = ch.height ?? box.height;
@@ -4056,6 +4106,10 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
     if (s.solid === null) delete c.solid;
     else c.solid = roundSolid(normalizeSolid({ ...(c.solid ?? DEFAULT_SOLID), ...s.solid })!);
   }
+  if (s.anchor !== undefined && c.kind === 'shape') {
+    if (s.anchor && !c.group) c.anchor = s.anchor;
+    else delete c.anchor;
+  }
   if (s.shape && c.kind === 'shape') {
     // O quadriculado e as luzes mudam só o que veio (null tira).
     const next: Record<string, unknown> = { ...c.shape, ...s.shape };
@@ -4063,6 +4117,8 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
     if (s.shape.lights !== undefined) next.lights = s.shape.lights === null ? undefined : { ...(c.shape.lights ?? { speed: 1 }), ...s.shape.lights };
     const [mx, my] = lineSpec(next, s.shape, c.shape);
     c.shape = roundShape(normalizeShape(next));
+    // Uma linha não tem borda para prender: as pontas dela já dizem o lugar.
+    if (c.shape.type === 'path') delete c.anchor;
     if (mx || my) moveOwn(c, mx, my);
   }
   if (s.fogColor !== undefined && c.kind === 'camera') {
@@ -4202,6 +4258,7 @@ function applyPrimitive(p: Project, o: Op): void {
           duration: dur(),
           shape: roundShape(normalizeShape(look)),
           ...(s.group ? { group: { x: s.group.x, y: s.group.y } } : {}),
+          ...(s.anchor && !s.group && look.type !== 'path' ? { anchor: s.anchor } : {}),
           ...l3d,
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
           ...(s.behind ? { behind: true } : {}),
@@ -4248,7 +4305,7 @@ function applyPrimitive(p: Project, o: Op): void {
           ...l3d,
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
           ...(s.counter ? { counter: normalizeCounter(s.counter)! } : {}),
-          ...(s.anchor ? { anchor: s.anchor } : {}),
+          ...(s.anchor ? { anchor: s.anchor as TextAnchor } : {}),
           ...(s.emphasis?.length ? { emphasis: [...new Set(s.emphasis)].sort((a, b) => a - b) } : {}),
           ...(normalizeWords(s.words) ? { words: normalizeWords(s.words)! } : {}),
           ...(s.textFx && mergeTextFx(undefined, s.textFx) ? { textFx: mergeTextFx(undefined, s.textFx)! } : {}),
@@ -4395,7 +4452,7 @@ function applyPrimitive(p: Project, o: Op): void {
             delete c.props.count;
           } else if (s.counter) c.counter = normalizeCounter({ ...(c.counter ?? {}), ...s.counter })!;
           if (s.anchor === null) delete c.anchor;
-          else if (s.anchor) c.anchor = s.anchor;
+          else if (s.anchor) c.anchor = s.anchor as TextAnchor;
           if (s.words !== undefined) {
             const words = normalizeWords(s.words);
             if (words) c.words = words;
@@ -5201,7 +5258,7 @@ export function describeOp(o: Op): string {
     case 'addDrawing':
       return o.name ? `Desenho: ${o.name}` : 'Desenho';
     case 'arrange':
-      return o.words !== undefined ? 'Acertar na voz' : o.beats ? 'Na batida da música' : o.align ? 'Alinhar camadas' : o.distribute ? 'Distribuir camadas' : o.stagger !== undefined ? 'Uma depois da outra' : 'Acabar juntas';
+      return o.value ? `Mudar em várias: ${o.value.prop === 'level' ? 'Na frente' : (propDef(o.value.prop)?.label ?? o.value.prop)}` : o.words !== undefined ? 'Acertar na voz' : o.beats ? 'Na batida da música' : o.align ? 'Alinhar camadas' : o.distribute ? 'Distribuir camadas' : o.stagger !== undefined ? 'Uma depois da outra' : 'Acabar juntas';
     case 'click':
       return 'Clique';
     case 'addEffect':

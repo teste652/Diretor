@@ -4,6 +4,7 @@ import { ungroupSelection } from './editActions';
 import { type CSSProperties, useDeferredValue, useEffect, useRef, useState } from 'react';
 import { useSectionFold } from './sectionFold';
 import {
+  is3D,
   BLEND_MODES,
   type BlendMode,
   canHaveVideoFx,
@@ -38,7 +39,8 @@ import { fontWeight } from '../core/fonts';
 import { FX_EXTRAS, hasExtra } from '../core/textFx';
 import { NEON_COLORS, NEON_LIMITS, type NeonStyle } from '../core/neon';
 import { CaptionGallery, EmojiChoices, FontPicker, fontChange, weightsFor, WordChips, WordStyles } from './TextTemplates';
-import { type TrimEdge, clampTrimDelta, presetsFor, swapFits } from '../core/operations';
+import { stayPut } from '../core/arrange';
+import { type Op, type TrimEdge, applyOps, clampTrimDelta, presetsFor, swapFits } from '../core/operations';
 import { clipLocalTime, colorToNum, editorPropsForKind, keyframeGroups, numToColor, type PropDef, propAtPlayhead, propDef, propsForKind } from '../core/properties';
 import { isMaskKind } from '../core/mask';
 import { BehindPersonSection, MaskSection, MatteSection } from './MaskPanel';
@@ -148,6 +150,7 @@ function InspectorBody() {
           ))}
         </div>
         <PlacementSection clip={c} props={animProps} time={t} local={local} />
+        <GroupSpace clip={c} time={t} />
         <StickSection clip={c} time={t} />
         <ExtrasSection clip={c} time={t} />
         <ClickSection key={`click-${c.id}`} clip={c} time={t} />
@@ -320,6 +323,7 @@ function InspectorBody() {
       {c.kind === 'shape' && (
         <>
           <ShapeSection clip={c} time={t} project={s.view} />
+          <AnchorField clip={c} time={t} />
           <ShapeExtras clip={c} time={t} set={set} />
         </>
       )}
@@ -700,6 +704,25 @@ function SpeedField({ clip: c }: { clip: Extract<Clip, { kind: 'video' | 'audio'
   );
 }
 
+/** O grupo no espaço 3D: as camadas de dentro ficam 3D com ele, e o conjunto anda para a frente e gira inteiro. */
+function GroupSpace({ clip: c, time: t }: { clip: Clip; time: number }) {
+  const on = is3D(c);
+  const row = (k: 'z' | 'rotX' | 'rotY', label: string) => <PropRow clip={c} def={propDef(k)!} time={t} label={label} testId={`prop-${k}`} />;
+  return (
+    <div className="section" data-testid="group-space">
+      <div className="field">
+        <label title="O grupo inteiro anda para perto e para longe da câmera e gira como uma peça só. As camadas de dentro ficam 3D também.">Em 3D</label>
+        <button className={`btn small ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => run([{ op: 'updateClip', clipId: c.id, set: { threeD: !on } }], on ? 'Grupo plano' : 'Grupo em 3D')} data-testid="group-3d">
+          {on ? 'Sim' : 'Não'}
+        </button>
+      </div>
+      {on && row('z', 'Perto e longe (Z)')}
+      {on && row('rotX', 'Giro X (°)')}
+      {on && row('rotY', 'Giro Y (°)')}
+    </div>
+  );
+}
+
 /** Deslizar o conteúdo: outro pedaço do arquivo no mesmo lugar da linha do tempo, sem mexer na animação do clipe. */
 function SlipField({ clip: c }: { clip: Extract<Clip, { kind: 'video' | 'audio' }> }) {
   const media = session.view.media.find((m) => m.id === c.mediaId);
@@ -733,6 +756,7 @@ function PlacementSection({ clip: c, props, time: t, local }: { clip: Clip; prop
         d.name === 'scale' ? (
           <div key={d.name}>
             <SizeRow clip={c} time={t} />
+            <StretchRows key={c.id} clip={c} time={t} />
             {(c.kind === 'video' || c.kind === 'image') && (
               <SizeLimit
                 clip={c}
@@ -753,6 +777,25 @@ function PlacementSection({ clip: c, props, time: t, local }: { clip: Clip; prop
         ◆ marca um keyframe aqui ({local.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} s do clipe)
       </p>
     </div>
+  );
+}
+
+/** Esticar só na largura ou só na altura, recolhido até alguém precisar. */
+export function StretchRows({ clip: c, time: t }: { clip: Clip; time: number }) {
+  const [open, setOpen] = useState(false);
+  if (!propDef('stretchX')!.kinds.includes(c.kind) || (isGroup(c) && !is3D(c)) || (c.kind === 'shape' && c.shape.points)) return null;
+  const used = !!(c.props.stretchX || c.props.stretchY);
+  if (!open && !used)
+    return (
+      <button className="btn ghost small stretch-open" title="Esticar a camada só na largura ou só na altura, com ◆ em cada uma" onClick={() => setOpen(true)} data-testid="stretch-open">
+        Largura e altura separadas
+      </button>
+    );
+  return (
+    <>
+      <PropRow clip={c} def={propDef('stretchX')!} time={t} label="Só a largura (%)" percent testId="prop-stretchX" />
+      <PropRow clip={c} def={propDef('stretchY')!} time={t} label="Só a altura (%)" percent testId="prop-stretchY" />
+    </>
   );
 }
 
@@ -846,7 +889,8 @@ export function SizeRow({ clip: c, time: t }: { clip: Clip; time: number }) {
  * Uma propriedade animável: o número no instante da agulha (com pontos, edita o ponto dali) e o losango que põe ou
  * tira um ponto nesse instante.
  */
-export function PropRow({ clip: c, def: d, time: t, label, testId }: { clip: Clip; def: PropDef; time: number; label?: string; testId?: string }) {
+export function PropRow({ clip: c, def: d, time: t, label, percent, testId }: { clip: Clip; def: PropDef; time: number; label?: string; /** Guardado de 0 a 1, mostrado em %. */ percent?: boolean; testId?: string }) {
+  const k = percent ? 100 : 1;
   const ap = c.props[d.name];
   const local = clipLocalTime(c, t);
   // Valor e ponto do mesmo instante (o que a prévia mostra; com dois grupos no mesmo tempo, o último).
@@ -855,17 +899,19 @@ export function PropRow({ clip: c, def: d, time: t, label, testId }: { clip: Cli
     <div className="prop-row" data-testid={testId}>
       <label>{label ?? d.label}</label>
       <NumberField
-        value={value}
-        min={d.min}
-        max={d.max}
-        step={d.step}
-        digits={d.step < 1 ? 2 : 0}
-        onCommit={(v) =>
+        value={value * k}
+        min={d.min * k}
+        max={d.max * k}
+        step={d.step * k}
+        digits={d.step * k < 1 ? 2 : 0}
+        testId={testId ? `${testId}-value` : undefined}
+        onCommit={(typed) => {
+          const v = typed / k;
           run(
             [ap?.keyframes.length ? { op: 'setKeyframe', clipId: c.id, prop: d.name, t: local, v, keyframeId: kfHere?.id } : { op: 'setProperty', clipId: c.id, prop: d.name, value: v }],
             d.label,
-          )
-        }
+          );
+        }}
       />
       <KeyframeNav clip={c} props={[d.name]} time={t} label={label ?? d.label} testId={testId ? `${testId}-kf` : undefined}>
         <button
@@ -962,11 +1008,20 @@ function StyleSection({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: '
       {more && (
         <>
           {c.kind === 'title' ? (
-            <LookRow clip={c} prop="letterSpacing" time={t} help="Quanto as letras ficam afastadas (px)" testId="look-letterSpacing" />
+            <>
+              <LookRow clip={c} prop="letterSpacing" time={t} help="Quanto as letras ficam afastadas (px)" testId="look-letterSpacing" />
+              <LookRow clip={c} prop="wordSpacing" time={t} help="Quanto as palavras ficam afastadas, além do espaço normal (px)" testId="look-wordSpacing" />
+            </>
           ) : (
             <div className="prop-row">
               <label title="Quanto as letras ficam afastadas (px)">Espaço entre letras</label>
               <NumberField value={st.letterSpacing ?? 0} min={-50} max={200} step={0.5} digits={1} onCommit={(letterSpacing) => style({ letterSpacing }, 'Espaço entre letras')} />
+            </div>
+          )}
+          {c.kind === 'caption' && (
+            <div className="prop-row">
+              <label title="Quanto as palavras ficam afastadas, além do espaço normal (px)">Espaço entre palavras</label>
+              <NumberField value={st.wordSpacing ?? 0} min={-100} max={500} step={0.5} digits={1} onCommit={(wordSpacing) => style({ wordSpacing }, 'Espaço entre palavras')} />
             </div>
           )}
           <div className="prop-row">
@@ -974,14 +1029,7 @@ function StyleSection({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: '
             <NumberField value={Math.round((st.lineHeight ?? 1.2) * 100)} min={60} max={300} step={1} digits={0} onCommit={(v) => style({ lineHeight: v / 100 }, 'Espaço entre as linhas')} />
           </div>
           {c.kind === 'title' && (
-            <div className="field">
-              <label title="Que ponto do texto fica na Posição X: quando o texto muda de tamanho, ele cresce para o outro lado">Ponto preso</label>
-              <select className="input" value={c.anchor ?? 'center'} onChange={(e) => set({ anchor: e.target.value === 'center' ? null : e.target.value }, 'Ponto preso do texto')} data-testid="title-anchor">
-                <option value="center">O meio</option>
-                <option value="left">A esquerda</option>
-                <option value="right">A direita</option>
-              </select>
-            </div>
+            <AnchorField clip={c} time={t} />
           )}
           <div className="field">
             <label>Fundo</label>
@@ -1025,6 +1073,30 @@ function StyleSection({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: '
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * O ponto da camada que fica parado quando ela cresce ou gira (no texto, quando ele muda de tamanho). Trocar o ponto não
+ * tira a camada do lugar: a posição anda junto.
+ */
+export function AnchorField({ clip: c, time: t }: { clip: Extract<Clip, { kind: 'title' | 'shape' }>; time: number }) {
+  if (c.kind === 'shape' && (c.shape.type === 'path' || c.group)) return null;
+  const pick = (v: string) => {
+    const set: Op = { op: 'updateClip', clipId: c.id, set: { anchor: v === 'center' ? null : v } as never };
+    run([set, ...stayPut(session.view, applyOps(session.view, [set]).project, c.id, Math.min(c.start + c.duration - 1e-3, Math.max(c.start, t)))], 'Ponto preso');
+  };
+  return (
+    <div className="field">
+      <label title={c.kind === 'title' ? 'Que ponto do texto fica na Posição X: quando o texto muda de tamanho, ele cresce para o outro lado' : 'Que lado da forma fica parado quando ela cresce ou gira: uma barra presa embaixo cresce para cima'}>Ponto preso</label>
+      <select className="input" value={c.anchor ?? 'center'} onChange={(e) => pick(e.target.value)} data-testid={`${c.kind}-anchor`}>
+        <option value="center">O meio</option>
+        <option value="left">A esquerda</option>
+        <option value="right">A direita</option>
+        {c.kind === 'shape' && <option value="top">Em cima</option>}
+        {c.kind === 'shape' && <option value="bottom">Embaixo</option>}
+      </select>
     </div>
   );
 }

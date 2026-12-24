@@ -9,6 +9,7 @@
 //
 // Aqui fica só a conta (pura, sem canvas): o que cada letra faz no instante. O desenho está em textFxRender.ts.
 
+import { type Curve, type Easing, EASINGS, isCurve } from './model';
 import { ease } from './properties';
 
 export type TextFxSlot = 'in' | 'loop' | 'out' | 'look';
@@ -418,6 +419,11 @@ export interface TextFxPick {
   cut?: boolean;
   /** Sobe letra por letra ou palavra por palavra. */
   by?: 'letter' | 'word';
+  /** Para onde as letras andam: na entrada, 'up' vem de baixo; na saída, 'up' vai para cima. */
+  dir?: 'up' | 'down';
+  /** A curva do movimento de cada letra (`curve`: os pontos da curva própria). Sem: a de fábrica do efeito. */
+  ease?: Easing;
+  curve?: Curve;
   /** Neon acendendo e Escrever em luz: segundos apagado antes de começar. */
   wait?: number;
   // Escrever em luz:
@@ -459,8 +465,8 @@ export type FxExtra = keyof typeof FX_EXTRAS;
 export const FX_EXTRA_KEYS = Object.keys(FX_EXTRAS) as FxExtra[];
 export const hasExtra = (effect: string | undefined, k: FxExtra): boolean => (FX_EXTRAS[k].in as readonly string[]).includes(effect ?? '');
 /** Os campos dos efeitos com o tempo de cada letra à mostra. */
-export const CURVE_KEYS = ['rise', 'side', 'overshoot', 'fade', 'gap', 'each', 'order', 'cut', 'by'] as const;
-type Timed = { rise: number; side: number; gap: number; each: number; overshoot: boolean; fade: boolean; cut: boolean; by: 'letter' | 'word' };
+export const CURVE_KEYS = ['rise', 'side', 'overshoot', 'fade', 'gap', 'each', 'order', 'cut', 'by', 'dir', 'ease', 'curve'] as const;
+type Timed = { dir?: 'down'; rise: number; side: number; gap: number; each: number; overshoot: boolean; fade: boolean; cut: boolean; by: 'letter' | 'word' };
 /** O de fábrica de cada um (`rise` e `side` × o tamanho da letra). */
 export const LETTER_TIMED: Partial<Record<TextEffectId, Timed>> = {
   letterCurve: { rise: CURVE.rise, side: CURVE.side, gap: CURVE.gap, each: CURVE.each, overshoot: false, fade: true, cut: false, by: 'letter' },
@@ -469,10 +475,11 @@ export const LETTER_TIMED: Partial<Record<TextEffectId, Timed>> = {
   letterFade: { rise: 0, side: 0, gap: 0.06, each: 0.4, overshoot: false, fade: true, cut: false, by: 'letter' },
   neonWrite: { rise: 0, side: 0, gap: 0.3, each: 1.1, overshoot: false, fade: true, cut: false, by: 'letter' },
   diagonalReveal: { rise: 0.55, side: 0, gap: 0.07, each: 0.55, overshoot: false, fade: true, cut: false, by: 'letter' },
+  lineFall: { rise: 1.15, side: 0, gap: 0.1, each: 0.42, overshoot: false, fade: false, cut: true, by: 'word', dir: 'down' },
 };
-/** Estes dois, sem nenhuma opção mexida, continuam com a conta de sempre (a duração deles é a do efeito todo). */
+/** Estes, sem nenhuma opção mexida, continuam com a conta de sempre (a duração deles é a do efeito todo). */
 const timedOf = (pick: TextFxPick): Timed | undefined =>
-  (pick.effect === 'letterRise' || pick.effect === 'letterFade') && !CURVE_KEYS.some((k) => pick[k] !== undefined) ? undefined : LETTER_TIMED[pick.effect];
+  (pick.effect === 'letterRise' || pick.effect === 'letterFade' || pick.effect === 'lineFall') && !CURVE_KEYS.some((k) => pick[k] !== undefined) ? undefined : LETTER_TIMED[pick.effect];
 export const wordsOf = (text: string): number => Math.max(1, text.trim().split(/\s+/).length);
 export type TextFx = Partial<Record<TextFxSlot, TextFxPick>>;
 
@@ -508,6 +515,9 @@ export function normalizePick(raw: unknown, slot: TextFxSlot): TextFxPick | null
     if (isNum(r.side)) out.side = px(r.side, -CURVE.RISE_MAX);
     for (const k of ['overshoot', 'fade', 'cut'] as const) if (typeof r[k] === 'boolean' && r[k] !== own[k]) out[k] = r[k] as boolean;
     if ((r.by === 'letter' || r.by === 'word') && r.by !== own.by) out.by = r.by;
+    if ((r.dir === 'up' || r.dir === 'down') && r.dir !== (own.dir ?? 'up')) out.dir = r.dir;
+    if (isCurve(r.curve) && (r.ease === undefined || r.ease === 'custom')) Object.assign(out, { ease: 'custom', curve: [...r.curve] });
+    else if (typeof r.ease === 'string' && r.ease !== 'custom' && EASINGS.includes(r.ease as Easing)) out.ease = r.ease as Easing;
     if (isNum(r.gap)) out.gap = r3(Math.min(CURVE.GAP_MAX, Math.max(0, r.gap)));
     if (isNum(r.each)) out.each = r3(Math.min(CURVE.EACH_MAX, Math.max(CURVE.EACH_MIN, r.each)));
     if (typeof r.order === 'string' && LETTER_ORDERS.includes(r.order as LetterOrder) && r.order !== 'left') out.order = r.order as LetterOrder;
@@ -554,7 +564,7 @@ export function mergeTextFx(cur: TextFx | undefined, patch: Partial<Record<TextF
     const prev = out[slot];
     const effect = v.effect ?? prev?.effect;
     const base = prev && prev.effect === effect ? prev : {};
-    const pick = normalizePick({ ...base, ...v, effect }, slot);
+    const pick = normalizePick({ ...base, ...v, ...(v.curve && !v.ease ? { ease: 'custom' } : {}), effect }, slot);
     if (pick) out[slot] = pick;
   }
   return Object.keys(out).length ? out : null;
@@ -623,8 +633,8 @@ export interface GlyphFx {
   ch?: string;
   /** Outra cor (arco-íris). */
   color?: string;
-  /** Só aparece acima da linha do texto (o que está embaixo dela fica escondido). */
-  cut?: boolean;
+  /** Só aparece acima da linha do texto (o que está embaixo dela fica escondido); 'top': só embaixo do topo dela. */
+  cut?: boolean | 'top';
   /** Quanto a letra está acesa (neon piscando, sendo escrita). Sem: 1. Apagada, some, ou mostra o tubo (neon.unlit). */
   light?: number;
   /** Sendo escrita: até onde a linha já andou no contorno (0 a 1) e a opacidade dela. */
@@ -725,7 +735,7 @@ function combine(a: GlyphFx, b: GlyphFx): GlyphFx {
     alpha: a.alpha * b.alpha,
     ...(a.ch ?? b.ch ? { ch: a.ch ?? b.ch } : {}),
     ...(a.color ?? b.color ? { color: a.color ?? b.color } : {}),
-    ...(a.cut || b.cut ? { cut: true } : {}),
+    ...(a.cut || b.cut ? { cut: a.cut || b.cut } : {}),
     ...(a.light !== undefined || b.light !== undefined ? { light: (a.light ?? 1) * (b.light ?? 1) } : {}),
     ...(a.trace ?? b.trace ? { trace: a.trace ?? b.trace } : {}),
   };
@@ -817,9 +827,10 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
    * Cada letra (ou palavra) na vez dela (gap), pelo tempo dela (each), com o andamento que desacelera no fim. Sobe em
    * linha (altura) e chega de lado mais cedo (o lado vai com o quadrado): o caminho vira uma curva.
    */
-  const riseTimed = (pk: TextFxPick, u: number) => {
+  const riseTimed = (pk: TextFxPick, u: number, inSpan: number, leaving = false) => {
     const own = LETTER_TIMED[pk.effect]!;
-    const rise = pk.rise ?? own.rise * fs;
+    const up = (pk.dir ?? own.dir ?? 'up') === 'up';
+    const rise = (pk.rise ?? own.rise * fs) * (up === leaving ? -1 : 1);
     const side = pk.side ?? own.side * fs;
     const natural = curveNatural(pk, chars, words);
     const k = natural > 0 ? inSpan / natural : 1;
@@ -827,8 +838,10 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
     const each = Math.max(1e-3, (pk.each ?? own.each) * k);
     const [over, fade, cut, by] = [pk.overshoot ?? own.overshoot, pk.fade ?? own.fade, pk.cut ?? own.cut, pk.by ?? own.by];
     const t = u * inSpan;
-    pad = Math.max(pad, (rise + Math.abs(side)) / Math.max(1, fs) + 0.3);
-    keys.push(`c:${rise}:${side}:${over ? 1 : 0}:${fade ? 1 : 0}:${cut ? 1 : 0}:${by}:${gap}:${each}:${pk.order ?? 'left'}`);
+    pad = Math.max(pad, (Math.abs(rise) + Math.abs(side)) / Math.max(1, fs) + 0.3);
+    keys.push(`c:${rise}:${side}:${over ? 1 : 0}:${fade ? 1 : 0}:${cut ? 1 : 0}:${by}:${gap}:${each}:${pk.order ?? 'left'}${pk.ease ? `:${pk.ease}:${pk.curve ?? ''}` : ''}`);
+    // De trás da linha de baixo (o texto sobe) ou da de cima (ele desce).
+    const hide = cut ? { cut: rise < 0 ? ('top' as const) : true } : {};
     fns.push((g) => {
       const [i, n] = by === 'word' ? [g.word, g.words] : [g.i, g.n];
       const lu = clamp01((t - curveRank(pk.order, i, n) * gap) / each);
@@ -836,11 +849,16 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
         // A linha dá a volta no contorno e, no fim dela, a letra acende e a linha se apaga.
         return { ...idle(), light: easeInOut(clamp01((lu - 0.66) / 0.34)), ...(lu > 0 && lu < 1 ? { trace: { p: easeInOut(clamp01(lu / 0.8)), a: 1 - clamp01((lu - 0.82) / 0.18) } } : {}) };
       }
+      if (leaving) {
+        if (lu >= 1) return null;
+        const e = pk.ease ? ease(pk.ease, lu, pk.curve) : over ? ease('backIn', lu) : easeIn(lu);
+        return { ...idle(), dx: side * e * Math.abs(e), dy: rise * e, alpha: fade ? 1 - clamp01((lu - 0.6) * 2.5) : 1, ...hide };
+      }
       if (lu <= 0) return null;
-      const e = over ? ease('backOut', lu) : easeOut(lu);
+      const e = pk.ease ? ease(pk.ease, lu, pk.curve) : over ? ease('backOut', lu) : easeOut(lu);
       const left = 1 - e;
       const shown = pk.effect === 'letterFade' && !rise && !side ? easeOut(lu) : clamp01(lu * 2.5);
-      return { ...idle(), dx: -side * left * Math.abs(left), dy: rise * left, alpha: fade ? shown : 1, ...(cut ? { cut: true } : {}) };
+      return { ...idle(), dx: -side * left * Math.abs(left), dy: rise * left, alpha: fade ? shown : 1, ...hide };
     });
   };
 
@@ -873,7 +891,7 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
       }
       case 'letterFade':
         if (timedOf(fx.in)) {
-          riseTimed(fx.in, u);
+          riseTimed(fx.in, u, inSpan);
           break;
         }
         fns.push((g) => {
@@ -891,7 +909,7 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
         break;
       case 'letterRise':
         if (timedOf(fx.in)) {
-          riseTimed(fx.in, u);
+          riseTimed(fx.in, u, inSpan);
           break;
         }
         pad = Math.max(pad, 1);
@@ -903,17 +921,17 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
         break;
       case 'letterCurve':
       case 'lineRise':
-        riseTimed(fx.in, u);
+        riseTimed(fx.in, u, inSpan);
         break;
       case 'neonWrite':
-        riseTimed(fx.in, u);
+        riseTimed(fx.in, u, inSpan);
         dims = true;
         trace = { thick: fx.in.thick ?? FX_EXTRAS.thick.def * fs, dot: fx.in.dot ?? true, ...(fx.in.colors?.[0] ? { color: fx.in.colors[0] } : {}) };
         pad = Math.max(pad, (trace.thick * 2) / Math.max(1, fs));
         keys.push(`t:${trace.thick}:${trace.dot ? 1 : 0}:${trace.color ?? ''}`);
         break;
       case 'diagonalReveal':
-        riseTimed(fx.in, u);
+        riseTimed(fx.in, u, inSpan);
         sweep = { p: u, angle: fx.in.angle ?? FX_EXTRAS.angle.def, edge: fx.in.edge ?? FX_EXTRAS.edge.def * fs, back: fx.in.order === 'right' };
         keys.push(`d:${sweep.angle}:${sweep.edge}`);
         break;
@@ -1019,6 +1037,10 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
         });
         break;
       case 'lineFall':
+        if (timedOf(fx.out)) {
+          riseTimed(fx.out, v, outDur, true);
+          break;
+        }
         pad = Math.max(pad, 1.5);
         fns.push((g) => {
           const lu = letterU(v, g.word, g.words, 0.4);

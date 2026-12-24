@@ -100,6 +100,7 @@ export function compactClip(c: Clip, economy: boolean, p?: Project, letters = fa
   } else if (c.kind === 'shape') {
     out.shape = c.shape;
     if (c.solid) out.solid = c.solid;
+    if (c.anchor) out.anchor = c.anchor;
   } else if (c.kind === 'effect') {
     // Efeito de vídeo: o modelo e, na câmera, os letreiros (a força é a prop amount).
     out.effect = c.effect.preset;

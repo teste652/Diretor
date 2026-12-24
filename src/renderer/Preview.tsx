@@ -11,7 +11,7 @@ import { type ClipMask, isMaskKind, isPersonMatte, maskCount } from '../core/mas
 import { layerPlaneMap } from '../core/maskView';
 import { type MaskLive, MaskOverlay } from './MaskOverlay';
 import { propDef } from '../core/properties';
-import { cameraAt, glueShift, projectedQuad, worldMatrix } from '../core/scene3d';
+import { cameraAt, glueShift, planeMatrix, projectedQuad } from '../core/scene3d';
 import { heldSourceTime, rampAt, transitionSpans } from '../core/transitions';
 import { snapToFrame } from '../core/time';
 import { GLCompositor } from './glCompositor';
@@ -1783,7 +1783,7 @@ function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasEl
   if (in3D(c)) {
     // No 3D, a caixa em volta dos quatro cantos que a câmera mostra.
     const sz = planeSize(ctx, p, c as Layer3DClip, time, (v) => frames(v) as never, images);
-    const q = sz && projectedQuad(cameraAt(p, time), p.settings.width, p.settings.height, worldMatrix(p, c as Layer3DClip, time), sz.w, sz.h);
+    const q = sz && projectedQuad(cameraAt(p, time), p.settings.width, p.settings.height, planeMatrix(p, c as Layer3DClip, time), sz.w, sz.h);
     if (!q) return null;
     const xs = q.map((v) => v.x);
     const ys = q.map((v) => v.y);
@@ -1800,8 +1800,8 @@ function selectionBox(p: Project, id: string, time: number, canvas: HTMLCanvasEl
   }
   if (c.kind === 'shape') return box(shapeRect(p, c, time), turn, true);
   const L = layoutText(ctx, p, c, time);
-  const w = (L.width + c.style.fontSize * 0.9) * L.scale;
-  const h = (L.height + c.style.fontSize * 0.4) * L.scale;
+  const w = (L.width + c.style.fontSize * 0.9) * L.scale * (L.stretch?.[0] ?? 1);
+  const h = (L.height + c.style.fontSize * 0.4) * L.scale * (L.stretch?.[1] ?? 1);
   // A legenda muda de tamanho pelos cantos, mas não gira.
   return box({ x: L.cx - w / 2, y: L.cy - h / 2, w, h }, L.turn ?? 0, true, c.kind === 'title');
 }

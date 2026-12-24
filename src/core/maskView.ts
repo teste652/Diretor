@@ -7,7 +7,7 @@ import { settled } from './attach';
 import { type Clip, type ImageClip, type Layer3DClip, type Project, type VideoClip, in3D } from './model';
 import { flatTurn } from './properties';
 import { planeRect, planeSize, type VideoFrame } from './render';
-import { apply, type Camera3D, cameraAt, invert, project, type Vec3, worldMatrix, type Mat4 } from './scene3d';
+import { apply, type Camera3D, cameraAt, invert, planeMatrix, project, type Vec3, type Mat4 } from './scene3d';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -53,7 +53,7 @@ export function layerPlaneMap(
   if (in3D(c)) {
     const sz = planeSize(ctx, p, c, t, frames, images);
     if (!sz || !(sz.w > 0) || !(sz.h > 0)) return null;
-    const world = worldMatrix(p, c as Layer3DClip, t);
+    const world = planeMatrix(p, c as Layer3DClip, t);
     const cam = cameraAt(p, t);
     const { w: pw, h: ph } = sz;
     return {

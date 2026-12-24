@@ -45,8 +45,8 @@ function layerBox(ctx: Ctx2D, p: Project, c: VisualClip, t: number): Box | null 
     if (L.opacity <= 0.05 || L.scale <= 0) return null;
     cx = L.cx;
     cy = L.cy;
-    hw = (L.width * L.scale) / 2;
-    hh = (L.height * L.scale) / 2;
+    hw = (L.width * L.scale * (L.stretch?.[0] ?? 1)) / 2;
+    hh = (L.height * L.scale * (L.stretch?.[1] ?? 1)) / 2;
   } else {
     let r: { x: number; y: number; w: number; h: number; opacity: number };
     if (c.kind === 'shape') r = shapeRect(p, c, t);

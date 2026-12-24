@@ -12,6 +12,7 @@ import { pointsNow } from '../core/shapePath';
 import { frontLevel } from '../core/stack';
 import { round } from '../core/time';
 import { KeyframeNav } from './KeyframeNav';
+import { linePlace } from './LineOverlay';
 import { Slider } from './ShinePanel';
 import { session } from './store';
 import { ColorField, NumberField, run, toHex } from './ui';
@@ -75,6 +76,7 @@ const SIDE_LABEL: Record<LinkSide, string> = { auto: 'o lado mais perto', center
 export function ShapeSection({ clip: c, time: t, project: p }: { clip: ShapeClip; time: number; project: Project }) {
   const sh = c.shape;
   const line = !!sh.points;
+  const [typing, setTyping] = useState(false);
   const set = (shape: ShapeChanges, label: string) => run([{ op: 'updateClip', clipId: c.id, set: { shape } }], label);
   const size = Math.max(sh.width, sh.height, 200);
   const toType = (type: 'rect' | 'ellipse' | 'line') => {
@@ -83,7 +85,9 @@ export function ShapeSection({ clip: c, time: t, project: p }: { clip: ShapeClip
     else set(sh.type === 'path' ? { type, hollow: false, width: Math.max(sh.width, 120), height: Math.max(sh.height, 120) } : { type }, type === 'rect' ? 'Retângulo' : 'Círculo');
   };
   const on = line ? 'line' : sh.type;
-  const others = p.clips.filter((x) => x.id !== c.id && isLayer3DKind(x.kind) && !(x.kind === 'shape' && (x.shape.linkA || x.shape.linkB)) && x.start < c.start + c.duration && x.start + x.duration > c.start);
+  const layers = p.clips.filter((x) => x.id !== c.id && isLayer3DKind(x.kind) && !(x.kind === 'shape' && (x.shape.linkA || x.shape.linkB)));
+  const others = layers.filter((x) => x.start < c.start + c.duration && x.start + x.duration > c.start);
+  const away = layers.length - others.length;
   const link = (k: 'linkA' | 'linkB', label: string) => {
     const cur = sh[k];
     return (
@@ -97,6 +101,7 @@ export function ShapeSection({ clip: c, time: t, project: p }: { clip: ShapeClip
                 {clipLabel(x) || 'Camada'}
               </option>
             ))}
+            {away > 0 && <option disabled>{away === 1 ? '1 camada está em outro tempo' : `${away} camadas estão em outro tempo`}</option>}
           </select>
           {cur && (
             <select className="input" value={cur.side} title="De que lado da camada a linha sai" onChange={(e) => set({ [k]: { clipId: cur.clipId, side: e.target.value as LinkSide } }, 'Lado da ligação')} data-testid={`line-${k}-side`}>
@@ -172,28 +177,51 @@ export function ShapeSection({ clip: c, time: t, project: p }: { clip: ShapeClip
             </div>
           </div>
           <div className="field">
-            <label title="A linha em pedacinhos">Tracejada</label>
+            <label title={line ? 'A linha em pedacinhos' : 'O contorno em pedacinhos'}>{line ? 'Tracejada' : 'Contorno tracejado'}</label>
             <div className="row">
               <button className={`btn small ${sh.dash ? 'on' : ''}`} aria-pressed={!!sh.dash} onClick={() => set(sh.dash ? { dash: 0 } : { dash: (sh.strokeWidth ?? 8) * 3, gap: (sh.strokeWidth ?? 8) * 2 }, 'Linha tracejada')} data-testid="line-dash">
                 {sh.dash ? 'Sim' : 'Não'}
               </button>
               {!!sh.dash && (
-                <>
-                  <NumberField value={sh.dash} min={0.5} max={2000} step={1} digits={0} title="Tamanho de cada traço (px)" onCommit={(dash) => set({ dash }, 'Tamanho do traço')} />
-                  <NumberField value={sh.gap ?? sh.dash} min={0.5} max={2000} step={1} digits={0} title="Vão entre os traços (px)" onCommit={(gap) => set({ gap }, 'Vão do tracejado')} />
-                  <button className={`btn small ${sh.dashMove ? 'on' : ''}`} title="O tracejado andando sem parar" onClick={() => set({ dashMove: sh.dashMove ? 0 : (sh.dash ?? 20) * 3 }, sh.dashMove ? 'Tracejado parado' : 'Tracejado andando')} data-testid="line-dash-move">
-                    Andando
-                  </button>
-                </>
+                <button className={`btn small ${sh.dashMove ? 'on' : ''}`} title="O tracejado andando sem parar" onClick={() => set({ dashMove: sh.dashMove ? 0 : (sh.dash ?? 20) * 3 }, sh.dashMove ? 'Tracejado parado' : 'Tracejado andando')} data-testid="line-dash-move">
+                  Andando
+                </button>
               )}
             </div>
           </div>
+          {!!sh.dash && (
+            <div className="field">
+              <label title="O tamanho de cada traço e o vão entre eles (px)">Traço e vão</label>
+              <div className="row">
+                <NumberField value={sh.dash} min={0.5} max={2000} step={1} digits={0} title="Tamanho de cada traço (px)" onCommit={(dash) => set({ dash }, 'Tamanho do traço')} />
+                <NumberField value={sh.gap ?? sh.dash} min={0.5} max={2000} step={1} digits={0} title="Vão entre os traços (px)" onCommit={(gap) => set({ gap }, 'Vão do tracejado')} />
+              </div>
+            </div>
+          )}
         </>
       )}
       {line && (
         <>
           {sh.points!.length === 2 ? (
-            <Slider label="Curva" help="Arqueia a linha para um lado ou para o outro." value={sh.bend ?? 0} min={-100} max={100} unit="%" onCommit={(bend) => set({ bend }, 'Curva da linha')} onReset={() => set({ bend: 0 }, 'Linha reta')} testId="line-bend" />
+            <>
+              <div className="field">
+                <label title="Reta, em arco para um lado, ou em S: sai e chega retinha, como num fluxograma">Jeito</label>
+                <div className="row">
+                  {(
+                    [
+                      ['straight', 'Reta', { bend: 0, sCurve: false }],
+                      ['arc', 'Arco', { bend: Math.abs(sh.bend ?? 0) > 1 ? sh.bend : 30, sCurve: false }],
+                      ['s', 'Em S', { sCurve: true, ...((sh.bend ?? 0) > 0 ? {} : { bend: 50 }) }],
+                    ] as const
+                  ).map(([k, label, ch]) => (
+                    <button key={k} className={`btn small ${k === (sh.sCurve ? 's' : sh.bend || c.props.lineBend?.keyframes.length ? 'arc' : 'straight') ? 'on' : ''}`} onClick={() => run([...(c.props.lineBend?.keyframes.length && k === 'straight' ? [{ op: 'clearKeyframes', clipId: c.id, prop: 'lineBend' } as Op] : []), { op: 'updateClip', clipId: c.id, set: { shape: ch } } as Op], `Linha: ${label.toLowerCase()}`)} data-testid={`line-${k}`}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {(!!sh.bend || sh.sCurve || !!c.props.lineBend) && <LookRow clip={c} prop="lineBend" time={t} label="Curva (%)" help={sh.sCurve ? 'O quanto o S se abre. Com o ◆, ele muda no tempo.' : 'O quanto a linha arqueia; negativo vai para o outro lado. Com o ◆, ela muda no tempo.'} testId="look-lineBend" />}
+            </>
           ) : (
             <div className="field">
               <label title="Passa pelos pontos em curva, sem quinas">Suave</label>
@@ -204,7 +232,7 @@ export function ShapeSection({ clip: c, time: t, project: p }: { clip: ShapeClip
           )}
           <div className="field">
             <label title="Arraste os pontos na prévia. Mais pontos deixam a linha fazer curvas.">Pontos</label>
-            <div className="row">
+            <div className="row wrap">
               <span className="hint sum">{sh.points!.length}</span>
               <button className="btn small" title="Põe um ponto no meio do pedaço mais comprido" disabled={!!(sh.linkA || sh.linkB) || sh.points!.length >= 200} onClick={() => set({ points: withPoint(c), bend: 0 }, 'Mais um ponto na linha')} data-testid="line-add-point">
                 + Ponto
@@ -214,14 +242,53 @@ export function ShapeSection({ clip: c, time: t, project: p }: { clip: ShapeClip
                   − Ponto
                 </button>
               )}
+              <button className={`btn small ${typing ? 'on' : ''}`} aria-pressed={typing} title="O lugar exato de cada ponto, em números" onClick={() => setTyping(!typing)} data-testid="line-numbers">
+                Números
+              </button>
             </div>
           </div>
+          {typing && <PointFields clip={c} time={t} project={p} />}
           {sh.points!.length === 2 && link('linkA', 'Começo preso em')}
           {sh.points!.length === 2 && link('linkB', 'Fim preso em')}
         </>
       )}
       {!line && <LookRow clip={c} prop="shapeBlur" time={t} label="Desfoque" testId="look-shapeBlur" />}
     </>
+  );
+}
+
+/** O lugar de cada ponto em números: px a partir do meio do quadro (numa linha 3D, a partir do meio dela). */
+function PointFields({ clip: c, time: t, project: p }: { clip: ShapeClip; time: number; project: Project }) {
+  const place = linePlace(p, c, t);
+  const [W, H] = place ? [p.settings.width / 2, p.settings.height / 2] : [0, 0];
+  const pts = place?.pts ?? pointsNow(c.shape);
+  const put = (i: number, axis: 0 | 1, v: number) => {
+    const next = pts.map((q, j): [number, number] => (j !== i ? [q[0], q[1]] : axis ? [q[0], v + H] : [v + W, q[1]]));
+    run([{ op: 'updateClip', clipId: c.id, set: { shape: { points: place ? next.map(place.back) : next } } }], `Ponto ${i + 1} da linha`);
+  };
+  return (
+    <div className="line-numbers" data-testid="line-points">
+      {pts.map((q, i) => {
+        const held = i === 0 ? !!c.shape.linkA : i === pts.length - 1 && !!c.shape.linkB;
+        return (
+          <div className="field" key={i}>
+            <label title={held ? 'Presa numa camada: solte a ponta para mudar o lugar dela' : place ? 'Px a partir do meio do quadro' : 'Px a partir do meio da linha'}>{pts.length === 2 ? (i ? 'Fim' : 'Começo') : `Ponto ${i + 1}`}</label>
+            {held ? (
+              <span className="hint">presa na camada</span>
+            ) : (
+              <div className="row">
+                {([0, 1] as const).map((axis) => (
+                  <div className="unit-field labeled" key={axis}>
+                    <span>{axis ? 'Y' : 'X'}</span>
+                    <NumberField value={q[axis] - (axis ? H : W)} step={1} digits={1} onCommit={(v) => put(i, axis, v)} testId={`line-point-${i}-${axis ? 'y' : 'x'}`} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

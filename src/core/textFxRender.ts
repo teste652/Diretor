@@ -41,7 +41,7 @@ interface Glyph {
 /** Larguras acumuladas de cada linha (a mesma letra, o mesmo espaço entre letras): medir uma vez por linha. */
 const prefixCache = new Map<string, number[]>();
 function prefixWidths(ctx: Ctx2D, chars: string[]): number[] {
-  const key = `${ctx.font}|${(ctx as { letterSpacing?: string }).letterSpacing ?? ''}|${chars.join('')}`;
+  const key = `${ctx.font}|${(ctx as { letterSpacing?: string }).letterSpacing ?? ''}|${(ctx as { wordSpacing?: string }).wordSpacing ?? ''}|${chars.join('')}`;
   const hit = prefixCache.get(key);
   if (hit) return hit;
   const out = [0];
@@ -332,11 +332,11 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
       if (mode === 'fill') g.fillStyle = paint ?? colorOf(gl, t);
       const moved = t.rot !== 0 || t.scale !== 1 || t.scaleY !== 1;
       if (t.cut) {
-        // Escondida embaixo da linha: o corte fica logo depois da perna das letras (g, p, q).
+        // Escondida embaixo da linha: o corte fica logo depois da perna das letras (g, p, q). Ou em cima, depois do acento.
         g.save();
         g.beginPath();
-        const foot = lineY(gl.line) + oy + fs * 0.6;
-        g.rect(cx - fs * 4, foot - fs * 8, fs * 8, fs * 8);
+        const edge = lineY(gl.line) + oy + fs * (t.cut === 'top' ? -0.66 : 0.6);
+        g.rect(cx - fs * 4, t.cut === 'top' ? edge : edge - fs * 8, fs * 8, fs * 8);
         g.clip();
       }
       if (moved) {
@@ -539,6 +539,7 @@ type GlyphPainter = (g: Ctx2D, mode: 'fill' | 'stroke', ox?: number, oy?: number
 function copyFont(from: Ctx2D, to: Ctx2D): void {
   to.font = from.font;
   (to as { letterSpacing?: string }).letterSpacing = (from as { letterSpacing?: string }).letterSpacing ?? '0px';
+  (to as { wordSpacing?: string }).wordSpacing = (from as { wordSpacing?: string }).wordSpacing ?? '0px';
 }
 
 /** A sombra do contexto (cor, desfoque e deslocamento) copiada para outro. */

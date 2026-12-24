@@ -1,12 +1,13 @@
 // Composição de um quadro. É o MESMO código na prévia e na exportação: o que
 // você vê é o que vai para o MP4 (enquadramento, tempo, legendas e animação).
 
-import { BLEND_MODES, type CaptionClip, type Clip, type ClipColorKey, canHaveVideoFx, counterText, type EffectClip, findClip, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
+import { setTextWidth } from './textWidth';
+import { ANCHOR_SIDE, BLEND_MODES, type CaptionClip, type Clip, type ClipColorKey, canHaveVideoFx, counterText, type EffectClip, findClip, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
 import { fxActiveAt, fxSpan } from './clipFx';
-import { evalClipProp, flatTurn } from './properties';
+import { evalClipProp, flatTurn, stretchOf } from './properties';
 import { hasColor } from './color/grade';
 import { heldSourceTime, type Layer, layersAt, rampAt, type TransitionSpan, transitionSpans, videosAt } from './transitions';
-import { cameraAt, insideQuad, projectedQuad, type Scene3D, sceneAt, type ShownTime, worldMatrix } from './scene3d';
+import { cameraAt, insideQuad, planeMatrix, projectedQuad, type Scene3D, sceneAt, type ShownTime } from './scene3d';
 import {
   canHavePerson,
   type ClipMatte,
@@ -36,7 +37,8 @@ import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from './matteEdge';
 import { groupMembers, isGroup, rootProject, settle } from './attach';
 import { blurSamples, originalId } from './layerExtras';
 import { setLinkQuad } from './link';
-import { type Fogged, lensAt, lensLook, type LensLook, throughLens } from './lens';
+import { fadesOf, type GroupFade, liftLike, liftOuter } from './groupFade';
+import { cameraDepth, type Fogged, type Lens, lensAt, lensLook, type LensLook, throughLens } from './lens';
 import { drawnLine, lineReach, polysD, shapePolys, tipD, tipSize } from './shapePath';
 import type { P2, Poly } from './svgPath';
 import { cssFont } from './fonts';
@@ -266,7 +268,8 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
   for (const l of items) {
     if (l.kind === 'effect') {
       if (effectAt(p, l.clip, t)?.shine) return true;
-    } else if (l.kind === 'scene') {
+    } else if (l.kind === 'group') return true;
+    else if (l.kind === 'scene') {
       if (l.soft || motionSamples(p, l.clips, t)) return true;
     } else if (l.kind === 'clip') {
       if (clipFxAt(p, l.clip, t)?.shine) return true;
@@ -279,7 +282,11 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
 }
 
 /** O que se desenha, do fundo para a frente: as camadas planas, as transições e cada grupo seguido de camadas 3D. */
-export type DrawItem = Layer | { kind: 'scene'; clips: Layer3DClip[]; /** Uma camada só, com mistura, luz da cena ou desfoque. */ soft?: boolean };
+export type DrawItem =
+  | Layer
+  | { kind: 'scene'; clips: Layer3DClip[]; /** Uma camada só, com mistura, luz da cena ou desfoque. */ soft?: boolean }
+  /** Um grupo meio transparente: as camadas dele se juntam à parte e entram no quadro de uma vez. */
+  | { kind: 'group'; opacity: number; items: DrawItem[] };
 
 /** A camada tem sombra, luz da cena ou desfoque: desenhada à parte, inteira, e só então posta no quadro. */
 const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight) || ('shadow' in c && !!c.shadow?.power) || !!(c as Fogged).fog;
@@ -291,10 +298,59 @@ const apartIn3D = (c: Clip): boolean => softClip(c) || !!blendOp(c);
  * mais perto da câmera fica na frente. Uma camada plana entre elas separa as cenas (como no After Effects).
  */
 export function drawItemsAt(p: Project, t: number): DrawItem[] {
-  const out: DrawItem[] = [];
   // A camada que serve de recorte para outra não aparece sozinha (como no After Effects).
   const mattes = matteSources(p);
-  const lens = lensAt(p, t);
+  return itemsOf(
+    p,
+    t,
+    layersAt(p, t, isActiveAt).filter((l) => l.kind !== 'clip' || !mattes.has(l.clip.id)),
+    lensAt(p, t),
+  );
+}
+
+/** O grupo de fora que some junto com a camada. undefined: nenhum, ou a camada precisa do que está atrás do grupo. */
+function fadeOf(c: Clip): GroupFade | undefined {
+  const f = fadesOf(c).at(-1);
+  if (!f || f.opacity <= 0 || blendOp(c) || ('sceneLight' in c && c.sceneLight)) return undefined;
+  return (c.kind === 'title' || c.kind === 'caption') && (c.style.neon || needsBackdrop(c.textFx)) ? undefined : f;
+}
+
+/** Junta as camadas de cada grupo meio transparente. Uma camada sozinha não precisa: a opacidade já está nela. */
+function fadeGroups(p: Project, t: number, layers: Layer[], lens: Lens | null): (Layer | (DrawItem & { kind: 'group' }))[] {
+  const clips = (id: string) => layers.flatMap((l) => (l.kind === 'clip' && fadeOf(l.clip)?.id === id ? [l.clip] : []));
+  const ids = new Set(layers.flatMap((l) => (l.kind === 'clip' && fadeOf(l.clip)?.id) || []));
+  // O grupo todo em 3D entra na cena pela distância até a câmera (`itemsOf`).
+  for (const id of ids) if (clips(id).length < 2 || clips(id).every(is3D)) ids.delete(id);
+  if (!ids.size) return layers;
+  const out: { id?: string; fade?: GroupFade; layers: Layer[] }[] = [];
+  const box = (l: Layer): { x: number; y: number; w: number; h: number } | null => {
+    const q = l.kind === 'clip' ? layerQuad(p, l.clip, t) : null;
+    if (!q) return null;
+    const [xs, ys] = [q.map((v) => v[0]), q.map((v) => v[1])];
+    return { x: Math.min(...xs) - 40, y: Math.min(...ys) - 40, w: Math.max(...xs) - Math.min(...xs) + 80, h: Math.max(...ys) - Math.min(...ys) + 80 };
+  };
+  const apart = (a: Layer, b: Layer): boolean => {
+    const [p1, p2] = [box(a), box(b)];
+    return !!p1 && !!p2 && (p1.x + p1.w < p2.x || p2.x + p2.w < p1.x || p1.y + p1.h < p2.y || p2.y + p2.h < p1.y);
+  };
+  for (const l of layers) {
+    const fade = l.kind === 'clip' ? fadeOf(l.clip) : undefined;
+    if (!fade || !ids.has(fade.id)) {
+      out.push({ layers: [l] });
+      continue;
+    }
+    // Com outras camadas no meio (o texto fica numa faixa acima da das formas), só desce até as dele se não passar por
+    // baixo de nenhuma: a ordem na tela não muda quando o grupo começa a sumir.
+    const at = out.map((x) => x.id).lastIndexOf(fade.id);
+    if (at >= 0 && out.slice(at + 1).every((x) => x.layers.every((o) => apart(o, l)))) out[at].layers.push(l);
+    else out.push({ id: fade.id, fade, layers: [l] });
+  }
+  return out.flatMap<Layer | (DrawItem & { kind: 'group' })>((x) => (x.fade && x.layers.length > 1 ? [{ kind: 'group' as const, opacity: x.fade.opacity, items: itemsOf(p, t, x.layers.map(lifted), lens) }] : x.layers));
+}
+const lifted = (l: Layer): Layer => (l.kind === 'clip' ? { ...l, clip: liftOuter(l.clip) } : l);
+
+function itemsOf(p: Project, t: number, layers: Layer[], lens: Lens | null): DrawItem[] {
+  const out: DrawItem[] = [];
   const put = (c: Layer3DClip) => {
     const last = out.at(-1);
     if (apartIn3D(c)) out.push({ kind: 'scene', clips: [c], soft: true });
@@ -308,17 +364,48 @@ export function drawItemsAt(p: Project, t: number): DrawItem[] {
     for (const r of run.sort((a, b) => b.look.depth - a.look.depth)) put(throughLens(r.c, r.look));
     run = [];
   };
-  for (const l of layersAt(p, t, isActiveAt)) {
-    if (l.kind === 'clip' && mattes.has(l.clip.id)) continue;
+  // Um grupo 3D meio transparente parte a cena: o que está mais longe do que ele, ele, e o que está mais perto.
+  const scene = (list: Layer3DClip[]) => {
+    const sets = new Map<string, Layer3DClip[]>();
+    for (const c of list) {
+      const id = fadeOf(c)?.id;
+      if (id) sets.set(id, [...(sets.get(id) ?? []), c]);
+    }
+    const together = (c: Layer3DClip) => {
+      const s = sets.get(fadeOf(c)?.id ?? '');
+      return s && s.length > 1 ? s : null;
+    };
+    if (!list.some(together)) {
+      for (const c of list) {
+        if (lens) run.push({ c, look: lensLook(p, c, t, lens) });
+        else put(c);
+      }
+      return flush();
+    }
+    const far = cameraDepth(p, t);
+    const units = list.filter((c) => !together(c) || together(c)![0] === c).map((c) => {
+      const of = together(c);
+      return { c, of, z: Math.round((of ?? [c]).reduce((n, x) => n + far(x), 0) / (of?.length ?? 1)) };
+    });
+    for (const u of units.sort((a, b) => b.z - a.z)) {
+      if (u.of) out.push({ kind: 'group', opacity: fadeOf(u.c)!.opacity, items: itemsOf(p, t, u.of.map((clip) => ({ kind: 'clip', clip: liftOuter(clip) })), lens) });
+      else put(lens ? throughLens(u.c, lensLook(p, u.c, t, lens)) : u.c);
+    }
+  };
+  let in3D: Layer3DClip[] = [];
+  const close = () => {
+    scene(in3D);
+    in3D = [];
+  };
+  for (const l of fadeGroups(p, t, layers, lens)) {
     if (l.kind === 'clip' && is3D(l.clip)) {
-      if (lens) run.push({ c: l.clip, look: lensLook(p, l.clip, t, lens) });
-      else put(l.clip);
+      in3D.push(l.clip);
     } else {
-      flush();
+      close();
       out.push(l);
     }
   }
-  flush();
+  close();
   return out;
 }
 
@@ -393,7 +480,16 @@ function boxRect(p: Project, c: ImageClip | ShapeClip, w: number, h: number, t: 
   let cx = p.settings.width / 2 + evalClipProp(c, 'x', t);
   let cy = p.settings.height / 2 + evalClipProp(c, 'y', t);
   if (drag && drag.clipId === c.id) (cx += drag.dx), (cy += drag.dy);
-  return { x: cx - (w * sc) / 2, y: cy - (h * sc) / 2, w: w * sc, h: h * sc, opacity: evalClipProp(c, 'opacity', t) };
+  const [ex, ey] = stretchOf(c, t) ?? [1, 1];
+  const [bw, bh] = [w * sc * ex, h * sc * ey];
+  if (c.kind === 'shape' && c.anchor) {
+    // O ponto preso: a posição é o meio da borda, e o meio da forma gira e se afasta em volta dela.
+    const [ax, ay] = [ANCHOR_SIDE[c.anchor][0] * bw, ANCHOR_SIDE[c.anchor][1] * bh];
+    const a = flatTurn(c, t) * DEG;
+    cx += ax * Math.cos(a) - ay * Math.sin(a);
+    cy += ax * Math.sin(a) + ay * Math.cos(a);
+  }
+  return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh, ex, ey, opacity: evalClipProp(c, 'opacity', t) };
 }
 
 const DEG = Math.PI / 180;
@@ -540,7 +636,15 @@ function drawShape(ctx: Ctx2D, p: Project, c: ShapeClip, t: number, opts: Render
   ctx.save();
   turnAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
   ctx.globalAlpha = Math.min(1, r.opacity);
-  paintShape(ctx, c, r.x, r.y, r.w, r.h, opts.scale ?? 1, t - c.start);
+  const k = opts.scale ?? 1;
+  if (r.ex === 1 && r.ey === 1) paintShape(ctx, c, r.x, r.y, r.w, r.h, k, t - c.start);
+  else {
+    // Esticada: o traço e os cantos esticam junto.
+    const [w, h] = [r.w / r.ex, r.h / r.ey];
+    ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
+    ctx.scale(r.ex, r.ey);
+    paintShape(ctx, c, -w / 2, -h / 2, w, h, k * Math.max(1, r.ex, r.ey), t - c.start);
+  }
   ctx.restore();
 }
 
@@ -668,7 +772,7 @@ export function layerQuad(p: Project, c: Clip, t: number): P2[] | null {
     if (g) {
       const L = layoutText(g, p, c, t);
       if (!in3D(c)) {
-        const [hw, hh] = [(L.width / 2 + c.style.fontSize * 0.45) * L.scale, (L.height / 2 + c.style.fontSize * 0.2) * L.scale];
+        const [hw, hh] = textHalf(c, L);
         return spin(L.cx - W / 2, L.cy - H / 2, hw, hh, flatTurn(c, t));
       }
       size = { w: L.width, h: L.height };
@@ -676,12 +780,18 @@ export function layerQuad(p: Project, c: Clip, t: number): P2[] | null {
   }
   if (!size) return null;
   if (in3D(c)) {
-    const q = projectedQuad(cameraAt(p, t), W, H, worldMatrix(p, c as Layer3DClip, t), size.w, size.h);
+    const q = projectedQuad(cameraAt(p, t), W, H, planeMatrix(p, c as Layer3DClip, t), size.w, size.h);
     return q && q.map((o): P2 => [o.x - W / 2, o.y - H / 2]);
+  }
+  if (c.kind === 'image' || c.kind === 'shape') {
+    const r = boxRect(p, c, size.w, size.h, t);
+    return spin(r.x + r.w / 2 - W / 2, r.y + r.h / 2 - H / 2, r.w / 2, r.h / 2, flatTurn(c, t));
   }
   const sc = evalClipProp(c, 'scale', t);
   return spin(evalClipProp(c, 'x', t), evalClipProp(c, 'y', t), (size.w * sc) / 2, (size.h * sc) / 2, flatTurn(c, t));
 }
+/** Meia largura e meia altura do texto na tela, com a folga da caixa dele. */
+const textHalf = (c: TitleClip | CaptionClip, L: TextLayout): [number, number] => [(L.width / 2 + c.style.fontSize * 0.45) * L.scale * (L.stretch?.[0] ?? 1), (L.height / 2 + c.style.fontSize * 0.2) * L.scale * (L.stretch?.[1] ?? 1)];
 function spin(cx: number, cy: number, hw: number, hh: number, deg: number): P2[] {
   const [c, n] = [Math.cos(deg * DEG), Math.sin(deg * DEG)];
   return ([[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]] as P2[]).map(([x, y]) => [cx + x * c - y * n, cy + x * n + y * c]);
@@ -689,6 +799,11 @@ function spin(cx: number, cy: number, hw: number, hh: number, deg: number): P2[]
 let measuring: OffscreenCanvasRenderingContext2D | null | undefined;
 const measureCtx = () => (measuring ??= typeof OffscreenCanvas === 'undefined' ? null : new OffscreenCanvas(8, 8).getContext('2d'));
 setLinkQuad(layerQuad);
+setTextWidth((p, c, t) => {
+  if (c.kind !== 'title') return 0;
+  const g = measureCtx();
+  return g ? layoutText(g, p, c, t).width : Math.max(...c.text.split('\n').map((x) => x.length)) * c.style.fontSize * 0.55;
+});
 
 /**
  * Os instantes em que desenhar as camadas `clips` para o rastro sair liso (null: nenhuma tem desfoque de movimento, ou
@@ -719,7 +834,10 @@ function trailSpan(p: Project, clips: readonly Clip[], t: number, k: number, opt
   const at = (time: number): Shot | null => {
     let q = cache!.get(time);
     if (!q) cache!.set(time, (q = settle(root, time, opts?.shownTime, opts?.dragOffset)));
-    const list = clips.map((c) => q!.clips.find((x) => x.id === c.id));
+    const list = clips.map((c) => {
+      const x = q!.clips.find((v) => v.id === c.id);
+      return x && liftLike(c, x);
+    });
     return list.every((c) => c && time >= c.start && time <= c.start + c.duration) ? { p: q, clips: list as VisualClip[], t: time } : null;
   };
   // Na entrada e na saída, só a parte do quadro em que a camada existe.
@@ -1005,7 +1123,8 @@ export function planeRect(
   const L = layoutText(ctx, p, c, t, opts.dragOffset);
   const pw = L.width + c.style.fontSize * 0.9;
   const ph = L.height + c.style.fontSize * 0.4;
-  return { x: L.cx - (pw * L.scale) / 2, y: L.cy - (ph * L.scale) / 2, w: pw * L.scale, h: ph * L.scale, pw, ph };
+  const [hw, hh] = textHalf(c, L);
+  return { x: L.cx - hw, y: L.cy - hh, w: hw * 2, h: hh * 2, pw, ph };
 }
 
 /**
@@ -1137,7 +1256,9 @@ export function matteOf(p: Project, c: Clip): (ClipMatte & { source: VisualClip 
  */
 export function matteAt(p: Project, c: Clip, t: number): (ClipMatte & { source: VisualClip }) | null {
   const m = matteOf(p, c);
-  if (!m || !isPersonMatte(m)) return m;
+  if (!m) return m;
+  // Num grupo meio transparente, o molde de dentro dele também fica sem a opacidade do grupo.
+  if (!isPersonMatte(m)) return { ...m, source: liftLike(c, m.source) };
   if (evalClipProp(c, 'matteSee', t) >= 100) return null;
   if (isActiveAt(m.source, t)) return hasPerson(m.source) ? m : null;
   // O vídeo cortado em pedaços: no pedaço de agora (o mesmo arquivo, com a pessoa marcada), a pessoa dele.
@@ -1694,10 +1815,11 @@ export function fontFor(style: TextStyle): string {
   return cssFont(style);
 }
 
-/** A fonte e o espaço entre letras do estilo no contexto (medir e desenhar usam os dois). */
+/** A fonte e os espaços (entre letras e entre palavras) do estilo no contexto (medir e desenhar usam os dois). */
 export function setTextFont(ctx: Ctx2D, style: TextStyle, k = 1): void {
   ctx.font = fontFor(style);
   (ctx as { letterSpacing?: string }).letterSpacing = style.letterSpacing ? `${Math.round(style.letterSpacing * k * 100) / 100}px` : '0px';
+  (ctx as { wordSpacing?: string }).wordSpacing = style.wordSpacing ? `${Math.round(style.wordSpacing * k * 100) / 100}px` : '0px';
 }
 
 /** Fontes de emoji de cada sistema (o emoji em cima da legenda). */
@@ -1715,6 +1837,8 @@ export interface TextLayout {
   cx: number;
   cy: number;
   scale: number;
+  /** Esticado na largura e na altura, além do `scale` (sem: não está). */
+  stretch?: [number, number];
   opacity: number;
   /** Giro na tela em volta do centro (graus, sentido horário). Sem: não gira (a legenda nunca gira). */
   turn?: number;
@@ -1868,6 +1992,8 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
   const turn = flatTurn(c, t);
   // Título de duas cores: as palavras escolhidas na cor de destaque.
   if (c.kind === 'title' && c.emphasis?.length) extra.emphasis = c.emphasis;
+  const stretch = stretchOf(c, t);
+  if (stretch) extra.stretch = stretch;
   return { lines, lineHeight, width, height, cx, cy, scale: evalClipProp(c, 'scale', t), opacity, ...(turn ? { turn } : {}), ...extra };
 }
 
@@ -1913,7 +2039,7 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   ctx.translate(L.cx, L.cy);
   const turn = (L.turn ?? 0) * DEG;
   if (turn) ctx.rotate(turn);
-  ctx.scale(L.scale, L.scale);
+  ctx.scale(L.scale * (L.stretch?.[0] ?? 1), L.scale * (L.stretch?.[1] ?? 1));
   if (L.glide) glideText(ctx);
   ctx.textBaseline = 'middle';
   const padX = s.fontSize * 0.45;
@@ -2102,7 +2228,27 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
   ctx.fillRect(0, 0, W, H);
   // Um lado de transição no 3D: a cena só com ele (o vídeo continua onde a câmera o vê durante a troca).
   const side = (lc: Ctx2D, c: VideoClip) => (is3D(c) ? drawScene(lc, p, [c], t, opts, k) : drawVideo(lc, p, c, t, opts, k));
+  // Um grupo meio transparente: as camadas dele num canvas à parte, que entra no quadro de uma vez.
+  const drawGroup = (to: Ctx2D, items: DrawItem[], opacity: number, level: number): void => {
+    const all = hasOffscreen() ? clean(Math.max(1, Math.round(W * k)), Math.max(1, Math.round(H * k)), `group${level}`) : null;
+    const g = all?.g ?? to;
+    if (all) g.setTransform(k, 0, 0, k, 0, 0);
+    for (const l of items) {
+      if (l.kind === 'group') drawGroup(g, l.items, l.opacity, level + 1);
+      else if (l.kind === 'scene') drawScene(g, p, l.clips, t, opts, k);
+      else if (l.kind === 'clip') drawFlat(g, p, l.clip, t, opts, k);
+    }
+    if (!all) return;
+    to.save();
+    to.globalAlpha = opacity;
+    to.drawImage(all.cv, 0, 0, W, H);
+    to.restore();
+  };
   for (const l of drawItemsAt(p, t)) {
+    if (l.kind === 'group') {
+      drawGroup(ctx, l.items, l.opacity, 0);
+      continue;
+    }
     if (l.kind === 'scene') {
       drawScene(ctx, p, l.clips, t, opts, k);
       continue;
@@ -2230,10 +2376,10 @@ export function planeSize(
 /** O ponto da tela está em cima do traço de uma linha (com folga: uma linha fina também se pega)? */
 function nearLine(p: Project, c: ShapeClip, t: number, x: number, y: number): boolean {
   const r = shapeRect(p, c, t);
-  const sc = r.w / Math.max(1e-6, c.shape.width);
+  const sc = Math.max(1e-6, r.w / r.ex / Math.max(1e-6, c.shape.width));
   const [cx, cy] = [r.x + r.w / 2, r.y + r.h / 2];
   const q = unturn(x, y, cx, cy, flatTurn(c, t));
-  const [px, py] = [(q.x - cx) / sc, (q.y - cy) / sc];
+  const [px, py] = [(q.x - cx) / sc / Math.max(1e-6, r.ex), (q.y - cy) / sc / Math.max(1e-6, r.ey)];
   const reach = (c.shape.strokeWidth ?? 0) / 2 + Math.max(10, p.settings.height / 120) / sc;
   return shapePolys(c.shape, sc).some((l) =>
     l.pts.some((b, i) => {
@@ -2286,7 +2432,7 @@ export function hitTestAll(
       const sz = planeSize(ctx, p, c, t, frames, images);
       if (!sz) continue;
       cam ??= cameraAt(p, t);
-      const q = projectedQuad(cam, W, H, worldMatrix(p, c as Layer3DClip, t), sz.w, sz.h);
+      const q = projectedQuad(cam, W, H, planeMatrix(p, c as Layer3DClip, t), sz.w, sz.h);
       if (q && insideQuad(q, x, y) && hit(c)) break;
       continue;
     }
@@ -2303,8 +2449,7 @@ export function hitTestAll(
       if ((c.shape.type === 'path' && c.shape.hollow ? nearLine(p, c, t, x, y) : inside(shapeRect(p, c, t))) && hit(c)) break;
     } else {
       const L = layoutText(ctx, p, c, t);
-      const hw = (L.width / 2 + c.style.fontSize * 0.45) * L.scale;
-      const hh = (L.height / 2 + c.style.fontSize * 0.2) * L.scale;
+      const [hw, hh] = textHalf(c, L);
       if (inside({ x: L.cx - hw, y: L.cy - hh, w: hw * 2, h: hh * 2 }) && hit(c)) break;
     }
   }

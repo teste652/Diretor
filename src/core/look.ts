@@ -3,8 +3,9 @@
 // propriedade vale no lugar dele: `lookClip` devolve o clipe do instante com os números já trocados, e quem desenha
 // (prévia, placa de vídeo, 3D, exportação) lê os campos de sempre.
 
-import type { Clip, Project } from './model';
+import type { AnimProp, Clip, Project } from './model';
 import { PROPS, colorToNum, evalClipProp, numToColor, propDef } from './properties';
+import { centerPoints, pointsNow } from './shapePath';
 
 export const LOOK_PROPS = PROPS.filter((d) => !!d.look);
 const NAMES = LOOK_PROPS.map((d) => d.name);
@@ -28,6 +29,7 @@ export function hasLook(c: Clip, prop: string): boolean {
   if (!d?.look || !d.kinds.includes(c.kind)) return false;
   if (d.look.length > 1 && !get(c, d.look.slice(0, -1))) return false;
   if (prop === 'shapeStroke' || prop === 'drawFrom' || prop === 'drawTo') return c.kind === 'shape' && !!c.shape.stroke;
+  if (prop === 'lineBend') return c.kind === 'shape' && c.shape.points?.length === 2;
   if (prop === 'shapeAngle') return c.kind === 'shape' && !!c.shape.color2;
   if (prop === 'textStroke') return c.kind === 'title' && !!c.style.stroke;
   return d.rgb ? !!get(c, d.look) : true;
@@ -50,6 +52,7 @@ export function lookHint(prop: string): string {
   if (prop.startsWith('shadow')) return '{"shadow":{}}';
   if (prop.startsWith('neon')) return '{"style":{"neon":{}}}';
   if (prop === 'textStroke') return '{"style":{"stroke":"#000000"}}';
+  if (prop === 'lineBend') return '{"shape":{"points":[[-200,0],[200,0]]}} (uma linha de 2 pontos)';
   if (prop === 'shapeAngle' || prop === 'shapeColor2') return '{"shape":{"color2":"#rrggbb"}}';
   return '{"shape":{"stroke":"#ffffff","strokeWidth":8}}';
 }
@@ -58,11 +61,29 @@ const moving = (c: Clip): string[] => NAMES.filter((n) => c.props[n]?.keyframes.
 
 export const hasLookMotion = (p: Project): boolean => p.clips.some((c) => NAMES.some((n) => c.props[n]?.keyframes.length));
 
+/**
+ * A curva da linha mudando com o tempo: as pontas ficam onde estão, e a caixa da forma (e com ela o meio da camada)
+ * acompanha a barriga da curva.
+ */
+function bent<C extends Clip>(c: C, t: number): C {
+  if (c.kind !== 'shape' || !c.props.lineBend?.keyframes.length || !hasLook(c, 'lineBend')) return c;
+  const bend = evalClipProp(c, 'lineBend', t);
+  const box = centerPoints(pointsNow(c.shape), { ...c.shape, bend });
+  const k = evalClipProp(c, 'scale', t);
+  const a = (evalClipProp(c, 'rotZ', t) * Math.PI) / 180;
+  const at = (v: number): AnimProp => ({ value: v, keyframes: [] });
+  return {
+    ...c,
+    shape: { ...c.shape, bend, points: box.points, width: box.width, height: box.height },
+    props: { ...c.props, x: at(evalClipProp(c, 'x', t) + (box.x * Math.cos(a) - box.y * Math.sin(a)) * k), y: at(evalClipProp(c, 'y', t) + (box.x * Math.sin(a) + box.y * Math.cos(a)) * k) },
+  };
+}
+
 /** O clipe no instante `t`, com o visual animado já no valor da hora (o mesmo clipe, se nada anima). */
 export function lookClip<C extends Clip>(c: C, t: number): C {
   const list = moving(c);
   if (!list.length) return c;
-  const out = { ...c } as C;
+  const out = { ...bent(c, t) } as C;
   const own = new Set<string>();
   for (const name of list) {
     const d = propDef(name)!;

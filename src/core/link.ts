@@ -58,15 +58,21 @@ export function resolveLink(p: Project, c: ShapeClip, t: number, drag?: { clipId
   const ca = qa ? sidePoint(qa, 'center', [0, 0]) : own[0];
   const cb = qb ? sidePoint(qb, 'center', [0, 0]) : own[1];
   // Em arco, a linha sai e chega pelo lado para onde ela curva (a seta entra de frente na camada, não raspando a borda).
-  const via = c.shape.bend ? bendPoint(ca, cb, c.shape.bend) : null;
+  const via = c.shape.bend && !c.shape.sCurve ? bendPoint(ca, cb, c.shape.bend) : null;
   const from = qa ? sidePoint(qa, linkA!.side, via ?? cb) : ca;
   const to = qb ? sidePoint(qb, linkB!.side, via ?? ca) : cb;
-  const box = centerPoints([from, to], false, c.shape.bend);
+  // Em S, ela sai de frente do lado da camada (o meio dela fica atrás).
+  const out = (q: P2[] | null, at: P2, mid: P2): P2 | undefined => {
+    const len = Math.hypot(at[0] - mid[0], at[1] - mid[1]);
+    return q && len > 0.5 ? [(at[0] - mid[0]) / len, (at[1] - mid[1]) / len] : undefined;
+  };
+  const how = { bend: c.shape.bend, sCurve: c.shape.sCurve, ends: c.shape.sCurve ? ([out(qa, from, ca), out(qb, to, cb)] as ShapeClip['shape']['ends']) : undefined };
+  const box = centerPoints([from, to], how);
   return {
     ...c,
     // As pontas já estão onde a câmera mostra as camadas: a linha é desenhada na tela, mesmo ligando camadas 3D.
     threeD: undefined,
-    shape: { ...c.shape, points: box.points, width: box.width, height: box.height, ...(c.shape.strokeWidth ? { strokeWidth: c.shape.strokeWidth * k } : {}) },
+    shape: { ...c.shape, ends: how.ends, points: box.points, width: box.width, height: box.height, ...(c.shape.strokeWidth ? { strokeWidth: c.shape.strokeWidth * k } : {}) },
     props: { ...c.props, x: still(box.x), y: still(box.y), scale: still(1), rotZ: still(0) },
   };
 }
