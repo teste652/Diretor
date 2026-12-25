@@ -15,6 +15,7 @@ const easeKey = (kf: Keyframe): string => (kf.ease === 'custom' && kf.curve ? `c
 import { type TransitionSpan, transitionSpans, visualExtent } from './transitions';
 import { shapeMoves } from './backgrounds';
 import { needsBackdrop } from './textFx';
+import { hasMorphs, morphStart } from './morph';
 import { CUTOUT_VERSION } from './cutout';
 import { ERASE_VERSION } from './erase';
 import { glueKey } from './glue';
@@ -328,6 +329,16 @@ export function pieceAt(list: readonly Piece[], t: number): Piece | undefined {
   return list.find((pc) => t >= pc.start - EPS && t < pc.end - EPS);
 }
 
+/** Os números de uma camada (o valor parado e os pontos de animação), para a chave do trecho. */
+const propsKey = (c: Clip) =>
+  Object.fromEntries(
+    Object.entries(c.props)
+      .sort(([x], [y]) => (x < y ? -1 : 1))
+      // A forma animada usa `pts` para desenhar. Arquivos antigos podem conservar `v` mesmo após um ajuste dos
+      // pontos; nesse caso o cache em MP4 ficava com a máscara velha enquanto o quadro parado mostrava a nova.
+      .map(([k, v]) => [k, [r6(v.value), v.keyframes.map((kf) => [r6(kf.t), kf.pts ?? r6(kf.v), easeKey(kf)])]]),
+  );
+
 /**
  * Tudo o que aparece e toca em [a, b), com os tempos contados a partir de `a`:
  * dois trechos iguais em lugares diferentes da linha do tempo têm a mesma chave
@@ -339,17 +350,12 @@ export function rangeSignature(p: Project, a: number, b: number): string {
   // Vídeo de faixa oculta não aparece, mas o som segue as regras da exportação: entra só se a faixa de vídeo está visível.
   const pathOf = levelPath(p);
   const waves = hasWaves(p);
+  const morphs = hasMorphs(p);
   const clips = clipsIn(ix, a, b).map((c) => {
     let fixed = ix.sig.get(c.id);
     if (!fixed) {
       fixed = {
-        props: Object.fromEntries(
-          Object.entries(c.props)
-            .sort(([x], [y]) => (x < y ? -1 : 1))
-            // A forma animada usa `pts` para desenhar. Arquivos antigos podem conservar `v` mesmo após um ajuste dos
-            // pontos; nesse caso o cache em MP4 ficava com a máscara velha enquanto o quadro parado mostrava a nova.
-            .map(([k, v]) => [k, [r6(v.value), v.keyframes.map((kf) => [r6(kf.t), kf.pts ?? r6(kf.v), easeKey(kf)])]]),
-        ),
+        props: propsKey(c),
         // Tela Motion 3D: o 3D ligado, a camada seguida (com as propriedades dela, que movem esta) e o volume.
         par: parentChain(p, c),
       };
@@ -405,6 +411,16 @@ export function rangeSignature(p: Project, a: number, b: number): string {
         for (const r of waveRoles(p, x.id)) wt.push([r.role, r6(r.wave.start - a), r6(r.wave.duration), r.wave.wave.close ? 1 : 0]);
       }
       if (wt.length) Object.assign(base, { wt });
+    }
+    // Uma frase virando a outra: a passagem e a frase de antes (o texto, a letra e o lugar dela) na frase que nasce; e na
+    // de antes, a hora em que ela some.
+    if (c.kind === 'title' && morphs) {
+      if (c.morph) {
+        const from = p.clips.find((x) => x.id === c.morph!.from);
+        Object.assign(base, { mf: [c.morph, from && from.kind === 'title' ? [from.text, from.style, from.words ?? 0, from.emphasis ?? 0, r6(from.start - a), r6(from.duration), propsKey(from), parentChain(p, from)] : 0] });
+      }
+      const gone = p.clips.flatMap((x) => (x.kind === 'title' && x.morph?.from === c.id ? [r6(morphStart(x) - a)] : []));
+      if (gone.length) Object.assign(base, { mg: gone });
     }
     if (c.kind === 'image') {
       const m = media.get(c.mediaId);

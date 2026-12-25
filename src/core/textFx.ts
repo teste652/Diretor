@@ -9,7 +9,7 @@
 //
 // Aqui fica só a conta (pura, sem canvas): o que cada letra faz no instante. O desenho está em textFxRender.ts.
 
-import { type Curve, type Easing, EASINGS, isCurve } from './model';
+import { type Curve, type Easing, EASINGS, isCurve, type TextStyle } from './model';
 import { ease } from './properties';
 
 export type TextFxSlot = 'in' | 'loop' | 'out' | 'look';
@@ -639,6 +639,25 @@ export interface GlyphFx {
   light?: number;
   /** Sendo escrita: até onde a linha já andou no contorno (0 a 1) e a opacidade dela. */
   trace?: { p: number; a: number };
+  /** Desfoque só desta letra (px do texto). */
+  blur?: number;
+}
+
+/** Uma letra de outro título desenhada junto (a frase de antes, saindo: src/core/morph.ts), no espaço deste texto. */
+export interface GhostGlyph {
+  ch: string;
+  /** O meio da letra (px do texto, a partir do meio dele), o tamanho (× a letra dela), o giro (graus) e a opacidade. */
+  x: number;
+  y: number;
+  scale: number;
+  rot: number;
+  alpha: number;
+  /** Desfoque (px do texto). */
+  blur: number;
+  color: string;
+  /** A letra dela (fonte, peso, tamanho) e se tem contorno. */
+  style: TextStyle;
+  stroke: boolean;
 }
 
 /** O que a conta de uma letra recebe: a posição dela entre as letras e as palavras, a letra e o meio dela. */
@@ -674,6 +693,8 @@ export interface TextFxFrame {
   blur: number;
   /** A conta de cada letra (null: a letra não aparece). */
   glyph: (g: GlyphInfo) => GlyphFx | null;
+  /** Letras da frase de antes, desenhadas por baixo das deste texto (uma frase virando a outra). */
+  ghosts?: GhostGlyph[];
   /** Cursor de digitação: depois da letra `after` (−1 = antes da primeira), aceso ou não. */
   cursor?: { after: number; on: boolean };
   /** Glitch: separação das cores (× letra) e faixas [início, fim (0 a 1 da altura), deslocamento (× letra)]. */

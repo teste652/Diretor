@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { settle } from '../src/core/attach';
-import { createProject, type Layer3DClip, parseProject, type Project, type ShapeClip } from '../src/core/model';
+import { createProject, type Layer3DClip, parseProject, type Project, type ShapeClip, type TitleClip } from '../src/core/model';
+import { DEFAULT_MORPH, matchLetters, mixHex, type MorphGlyph, morphPlan, morphSources, morphStart } from '../src/core/morph';
+import { relinkClips } from '../src/core/clipboard';
 import { applyOps, OpValidationError, type Op } from '../src/core/operations';
 import { colorToNum, evalClipProp, evalProp, numToColor } from '../src/core/properties';
 import { type DrawItem, drawItemsAt, reactionAt, waveCircle } from '../src/core/render';
@@ -457,5 +459,109 @@ describe('pedido 5: pontinhos que se afastam da onda', () => {
   it('a onda que sai do projeto leva a reação junto, e a imagem guardada muda quando a reação muda', () => {
     expect(shape(run(base, [{ op: 'removeClip', clipId: 'onda' }])).pattern).toEqual(dots);
     expect(rangeSignature(run(base, [upd('fundo', { shape: { pattern: { react: { force: 10 } } } })]), 1, 1.5)).not.toBe(rangeSignature(base, 1, 1.5));
+  });
+});
+
+describe('pedido 4: uma frase virando a outra', () => {
+  const title = (id: string, text: string, start: number, extra: object = {}): Op => ({ op: 'addClip', clip: { kind: 'title', id, text, start, duration: 2, ...extra } }) as Op;
+  const base = run(createProject(), [title('a', 'Digite o tema', 0), title('b', 'Escolha o estilo', 2, { morph: { from: 'a' } })]);
+  const morph = (p: Project, id = 'b') => (clip(p, id) as unknown as TitleClip).morph;
+  // Letras de 50 px lado a lado, na linha `line`, começando em `x0`.
+  const row = (text: string, x0 = 0, line = 0): MorphGlyph[] => [...text.replace(/\s/g, '')].map((ch, i) => ({ ch, line, x: x0 + i * 50, y: line * 100 }));
+
+  it('nasce com os números do anúncio e muda só o que veio; null tira', () => {
+    expect(morph(base)).toEqual({ ...DEFAULT_MORPH, from: 'a' });
+    const p = run(base, [upd('b', { morph: { reach: 400, enterEase: 'linear', leaveCurve: [0.3, 0, 0.7, 1] } })]);
+    expect(morph(p)).toMatchObject({ from: 'a', reach: 400, enterEase: 'linear', leaveEase: 'custom', leaveCurve: [0.3, 0, 0.7, 1], stayTime: 0.48 });
+    expect(morph(run(p, [upd('b', { morph: null })]))).toBeUndefined();
+    // Abre de novo igual.
+    expect(morph(parseProject(JSON.parse(JSON.stringify(p))))).toEqual(morph(p));
+  });
+  it('recusa com aviso claro o que não vale', () => {
+    expect(fails(base, title('c', 'x', 4, { morph: {} }))).toMatch(/morph\.from é o id do título de antes/);
+    expect(fails(base, title('c', 'x', 4, { morph: { from: 'nada' } }))).toMatch(/"nada" não existe/);
+    expect(fails(run(base, [box('q')]), title('c', 'x', 4, { morph: { from: 'q' } }))).toMatch(/tem de ser um título/);
+    expect(fails(base, upd('b', { morph: { from: 'b' } }))).toMatch(/escolha outro título/);
+    expect(fails(base, upd('a', { morph: { from: 'b' } }))).toMatch(/daria a volta/);
+    expect(fails(base, upd('b', { morph: { reach: 2001 } }))).toMatch(/morph\.reach vai de 0 a 2000/);
+    expect(fails(base, upd('b', { morph: { leaveTime: 0.01 } }))).toMatch(/morph\.leaveTime vai de 0.05 a 5/);
+    expect(fails(base, upd('b', { morph: { order: 'cima' } }))).toMatch(/morph\.order: left, right, middle/);
+    expect(fails(base, upd('b', { morph: { stayEase: 'hold' } }))).toMatch(/morph\.stayEase/);
+    expect(fails(base, upd('b', { morph: { cor: 1 } }))).toMatch(/morph\.cor não existe/);
+    expect(fails(run(base, [box('q')]), upd('q', { morph: { from: 'a' } }))).toMatch(/vale só entre dois títulos/);
+    // É a entrada do título: não vale junto com um efeito de Entrada, nem com um dos dois no 3D.
+    expect(fails(base, upd('b', { textFx: { in: { effect: 'typewriter' } } }))).toMatch(/tire a passagem/);
+    expect(fails(base, title('c', 'x', 4, { morph: { from: 'a' }, textFx: { in: { effect: 'typewriter' } } }))).toMatch(/não vale junto com um efeito de Entrada/);
+    expect(fails(base, upd('b', { threeD: true }))).toMatch(/ainda não vale com título no 3D/);
+    expect(fails(base, upd('a', { threeD: true }))).toMatch(/ainda não vale com título no 3D/);
+    expect(fails(run(base, [upd('b', { morph: null }), upd('a', { threeD: true })]), upd('b', { morph: { from: 'a' } }))).toMatch(/ainda não vale com título no 3D/);
+  });
+  it('tirar a frase de antes tira a passagem; a frase nova volta a entrar sozinha', () => {
+    const p = run(base, [{ op: 'removeClip', clipId: 'a' }]);
+    expect(morph(p)).toBeUndefined();
+    expect(p.clips.map((c) => c.id)).toEqual(['b']);
+  });
+  it('letras que ficam: linha com linha, na mesma ordem, maiúscula diferente de minúscula, e só até a distância máxima', () => {
+    const pairs = (a: MorphGlyph[], b: MorphGlyph[], reach = 260) => matchLetters(a, b, reach).map(([i, j]) => a[i].ch + b[j].ch + (j - i)).join(' ');
+    expect(pairs(row('abcd'), row('xbcd'))).toBe('bb0 cc0 dd0');
+    // A mesma ordem: "ab" e "ba" só ligam uma letra.
+    expect(matchLetters(row('ab'), row('ba'), 260)).toHaveLength(1);
+    expect(pairs(row('Aa'), row('aA'))).toMatch(/^(AA|aa)/);
+    expect(matchLetters(row('A'), row('a'), 260)).toEqual([]);
+    // Longe demais (300 px): não liga; no limite exato também não (a distância tem de ser menor).
+    expect(matchLetters(row('a'), row('a', 300), 260)).toEqual([]);
+    expect(matchLetters(row('a'), row('a', 260), 260)).toEqual([]);
+    expect(matchLetters(row('a'), row('a', 259), 260)).toEqual([[0, 0]]);
+    // Linhas diferentes não se ligam.
+    expect(matchLetters(row('abc'), row('abc', 0, 1), 260)).toEqual([]);
+    expect(matchLetters([...row('ab'), ...row('cd', 0, 1)], [...row('cd'), ...row('ab', 0, 1)], 260)).toEqual([]);
+  });
+  it('a hora de cada letra: as que ficam esperam, as que saem e entram vão em fila pela posição e pela linha', () => {
+    const m = { ...DEFAULT_MORPH, from: 'a' };
+    const a = row('abxy');
+    const b = [...row('abzw'), ...row('q', 100, 1)];
+    const plan = morphPlan(m, a, b, [0, 1000], [0, 1000]);
+    expect(plan.stay).toEqual([{ a: 0, b: 0, at: 0.02 }, { a: 1, b: 1, at: 0.02 }]);
+    // Saem: 0,10 s a cada 1000 px da borda esquerda.
+    expect(plan.leave.map((s) => [s.a, +s.at.toFixed(4)])).toEqual([[2, 0.01], [3, 0.015]]);
+    // Entram: 0,17 s de espera + 0,26 s a cada 1000 px + 0,07 s por linha.
+    expect(plan.enter.map((s) => [s.b, +s.at.toFixed(4)])).toEqual([[2, 0.196], [3, 0.209], [4, 0.266]]);
+    expect(plan.total).toBeCloseTo(0.266 + 0.46, 6);
+    // Da direita e do meio para as pontas.
+    expect(morphPlan({ ...m, order: 'right' }, a, b, [0, 1000], [0, 1000]).leave.map((s) => +s.at.toFixed(4))).toEqual([0.09, 0.085]);
+    expect(morphPlan({ ...m, order: 'middle' }, a, b, [0, 200], [0, 200]).leave.map((s) => +s.at.toFixed(4))).toEqual([0, 0.005]);
+    // Sem as letras que ficam, todas saem e todas entram.
+    const all = morphPlan({ ...m, keep: false }, a, b);
+    expect([all.stay.length, all.leave.length, all.enter.length]).toEqual([0, 4, 5]);
+  });
+  it('a frase de antes some quando a seguinte começa a nascer, e a seguinte não aparece antes disso', () => {
+    expect(morphSources(base).get('a')).toBe(2);
+    const late = run(base, [upd('a', { duration: 4 }), upd('b', { morph: { delay: 0.5 } })]);
+    expect(morphSources(late).get('a')).toBe(2.5);
+    expect(morphStart(clip(late, 'b') as unknown as TitleClip)).toBe(2.5);
+    // A lista guardada acompanha as operações (elas mudam as camadas no lugar).
+    expect(morphSources(run(late, [upd('b', { morph: null })])).size).toBe(0);
+  });
+  it('a mistura da cor vai da antiga para a nova', () => {
+    expect(mixHex('#000000', '#ffffff', 0.5)).toBe('#808080');
+    expect(mixHex('#23222b', '#4f46e5', 0)).toBe('#23222b');
+    expect(mixHex('#23222b', '#4F46E5', 1)).toBe('#4f46e5');
+    expect(mixHex('#fff', '#000', 1)).toBe('#000000');
+    expect(mixHex('red', '#000000', 0.5)).toBeNull();
+  });
+  it('o trecho preparado é refeito quando muda a passagem ou a frase de antes', () => {
+    const sig = (p: Project) => rangeSignature(p, 2, 3);
+    expect(sig(run(base, [upd('b', { morph: { reach: 100 } })]))).not.toBe(sig(base));
+    expect(sig(run(base, [upd('a', { text: 'Digite a prova' })]))).not.toBe(sig(base));
+    expect(sig(run(base, [set('a', 'x', 40)]))).not.toBe(sig(base));
+    // E o trecho da frase de antes, quando muda a hora em que ela some.
+    const long = run(base, [upd('a', { duration: 4 })]);
+    expect(rangeSignature(run(long, [upd('b', { morph: { delay: 0.5 } })]), 2, 3)).not.toBe(rangeSignature(long, 2, 3));
+  });
+  it('copiar e colar as duas frases leva a passagem junto', () => {
+    const [a, b] = relinkClips(createProject(), base.clips, new Map([['a', 'a2'], ['b', 'b2']]), new Map());
+    expect([a.id, b.id, (b as unknown as TitleClip).morph?.from]).toEqual(['a2', 'b2', 'a2']);
+    // Só a frase nova, num projeto sem a de antes: entra sozinha.
+    expect((relinkClips(createProject(), [base.clips[1]], new Map([['b', 'b2']]), new Map())[0] as unknown as TitleClip).morph).toBeUndefined();
   });
 });

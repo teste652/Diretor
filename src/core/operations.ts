@@ -11,6 +11,7 @@ import { ARRANGE_KEYS, type ArrangeSpec, arrangeErrors, arrangeOps } from './arr
 import { ADD_DRAWING_KEYS, type AddDrawingSpec, drawingErrors, drawingOps } from './svgImport';
 import { ADD_PIECE_KEYS, type AddPieceSpec, CLICK_KEYS, type ClickSpec, clickErrors, clickOps, pieceDef, pieceErrors, pieceOps } from './kit';
 import { changeExtras, extrasErrors, LEVEL_MAX, type LayerRepeat, type LayerShadow, readExtras } from './layerExtras';
+import { type MorphSpec, morphErrors, normalizeMorph } from './morph';
 import { DEFAULT_WAVE, normalizeWave, WAVE_DURATION, WAVE_DURATION_LIMITS, type WaveSpec, waveErrors } from './waveSpec';
 import { isLinked } from './link';
 import { cameraDistance } from './scene3d';
@@ -322,6 +323,8 @@ export type ClipChanges = {
   colorKey?: Record<string, unknown> | null;
   /** Título e legenda: efeitos de texto por lugar (in, loop, out, look); null num lugar tira, null no todo tira tudo. */
   textFx?: TextFxPatch | null;
+  /** Título: a frase de antes vira esta (src/core/morph.ts); muda só o que veio, null tira. */
+  morph?: Partial<MorphSpec> | null;
   /** Máscaras: a forma, os pontos, o inverter e as outras (`more`); null tira as máscaras e os números delas. */
   mask?: Partial<ClipMask> | null;
   /** Recorte por outra camada (null tira). */
@@ -641,6 +644,8 @@ export type NewClipSpec = {
   colorKey?: Record<string, unknown>;
   /** Título e legenda: efeitos de texto (src/core/textFx.ts). */
   textFx?: TextFx;
+  /** Título: a frase de antes (`from`) vira esta (src/core/morph.ts). */
+  morph?: Partial<MorphSpec>;
   /** Imagem: encaixe no quadro. Sem ele, Preencher quando a proporção bate com a do quadro; senão, Original. */
   fit?: ImageFit;
   /** Vídeo: na frente das imagens e formas. */
@@ -1100,12 +1105,12 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'wordSpacing', 'lineHeight', 'glow', 'neon'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'morph', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 /** A faixa do clipe novo: a Sons, quando pedida, ou a do tipo dele. */
 const specTrack = (p: Project, s: Pick<NewClipSpec, 'kind' | 'track'>) => (s.track === 'sounds' ? p.tracks.find((t) => t.kind === 'sounds') : trackForKind(p, s.kind));
-const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
@@ -1576,6 +1581,33 @@ function validateSoft(kind: ClipKind, ch: { blur?: unknown; sceneLight?: unknown
   }
 }
 
+/** As letras andam de um título ao outro no plano da tela: com um deles no 3D, o caminho não bate. */
+const MORPH_FLAT = 'morph (uma frase virando a outra) ainda não vale com título no 3D: desligue o 3D dos dois títulos (threeD: false).';
+
+/**
+ * Uma frase virando a outra: os dois são títulos diferentes, e a corrente não dá a volta (A vira B, B vira A).
+ * `whole`: passagem nova (traz o título de origem). `fxIn`: o título fica com efeito de Entrada.
+ */
+function validateMorph(p: Project, kind: ClipKind, self: string, raw: unknown, whole: boolean, fxIn: boolean, deep: boolean, push: (code: OpError['code'], m: string) => void): void {
+  if (kind !== 'title') return push('invalid_param', 'morph (uma frase virando a outra) vale só entre dois títulos.');
+  if (deep) push('invalid_param', MORPH_FLAT);
+  const errs = morphErrors(raw, whole);
+  for (const m of errs) push('invalid_param', m);
+  if (errs.length || !isObj(raw)) return;
+  if (fxIn) push('invalid_param', 'morph é a entrada do título (a frase de antes vira ele): não vale junto com um efeito de Entrada. Tire com {"textFx":{"in":null}}.');
+  if (!isStr(raw.from)) return;
+  const src = findClip(p, raw.from);
+  if (!src) return push('target_not_found', `morph.from: o título "${raw.from}" não existe.`);
+  if (src.kind !== 'title') return push('invalid_param', `morph.from: "${raw.from}" tem de ser um título.`);
+  if (src.id === self) return push('invalid_param', 'morph.from: escolha outro título (a frase de antes).');
+  if (is3D(src)) return push('invalid_param', MORPH_FLAT);
+  const seen = new Set([self]);
+  for (let x: Clip | undefined = src; x && x.kind === 'title' && x.morph; x = findClip(p, x.morph.from)) {
+    if (seen.has(x.morph.from)) return push('invalid_param', 'morph.from: essa frase já vem desta (a corrente daria a volta).');
+    seen.add(x.id);
+  }
+}
+
 function dropBrokenWaves(p: Project): void {
   const reacts = (c: Clip): c is ShapeClip => c.kind === 'shape' && !!c.shape.pattern?.react;
   if (!p.clips.some((c) => isWave(c) || reacts(c))) return;
@@ -1968,6 +2000,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateSoft(c.kind, c, push);
       validateColorKey(c.kind, c.colorKey, push);
       validateTextFx(c.kind, c.textFx, push);
+      if (c.morph !== undefined) validateMorph(p, c.kind, isStr(c.id) ? c.id : '', c.morph, true, !!(isObj(c.textFx) && c.textFx.in), c.threeD === true, push);
       if (c.shape !== undefined && c.kind !== 'shape') push('invalid_param', 'shape vale só para kind "shape".');
       if (c.group !== undefined && (c.kind !== 'shape' || !isObj(c.group) || !isNum(c.group.x) || !isNum(c.group.y))) push('invalid_param', 'group vale só para kind "shape", com {x, y} (use a operação group).');
       if (c.wave !== undefined) validateWave(p, c.kind === 'shape' && !c.group && !c.threeD && !c.behind, c.wave, true, isStr(c.id) ? c.id : '', c.duration, push);
@@ -2053,6 +2086,15 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateSoft(c.kind, ch, push);
       validateColorKey(c.kind, ch.colorKey, push, 'colorKey' in c && !!c.colorKey);
       validateTextFx(c.kind, ch.textFx, push, (c as { textFx?: TextFx }).textFx);
+      {
+        // A frase virando a outra é a entrada do título: não vale junto com um efeito de Entrada.
+        const had = c.kind === 'title' ? c.morph : undefined;
+        const fxIn = ch.textFx === null ? false : isObj(ch.textFx) && ch.textFx.in !== undefined ? ch.textFx.in !== null : !!(c as { textFx?: TextFx }).textFx?.in;
+        const deep = ch.threeD !== undefined ? ch.threeD === true : is3D(c);
+        if (ch.morph !== undefined && ch.morph !== null) validateMorph(p, c.kind, c.id, ch.morph, !had, fxIn, deep, push);
+        else if (ch.threeD === true && ((had && ch.morph === undefined) || p.clips.some((x) => x.kind === 'title' && x.morph?.from === c.id))) push('invalid_param', MORPH_FLAT);
+        else if (had && ch.morph === undefined && isObj(ch.textFx) && ch.textFx.in) push('invalid_param', 'Este título já entra com a frase de antes virando ele (morph): tire a passagem com {"morph":null} antes de pôr um efeito de Entrada.');
+      }
       if (ch.shape !== undefined) {
         if (c.kind !== 'shape') push('invalid_param', 'shape vale só para forma.');
         else validateShape(p, c.id, ch.shape, push, c.shape);
@@ -4510,6 +4552,7 @@ function applyPrimitive(p: Project, o: Op): void {
           ...(s.emphasis?.length ? { emphasis: [...new Set(s.emphasis)].sort((a, b) => a - b) } : {}),
           ...(normalizeWords(s.words) ? { words: normalizeWords(s.words)! } : {}),
           ...(s.textFx && mergeTextFx(undefined, s.textFx) ? { textFx: mergeTextFx(undefined, s.textFx)! } : {}),
+          ...(normalizeMorph(s.morph) ? { morph: normalizeMorph(s.morph)! } : {}),
         } satisfies TitleClip;
       } else {
         const preset = s.preset ?? 'caixa';
@@ -4680,6 +4723,11 @@ function applyPrimitive(p: Project, o: Op): void {
           const fx = s.textFx === null ? null : mergeTextFx(c.textFx, s.textFx);
           if (fx) c.textFx = fx;
           else delete c.textFx;
+        }
+        if (s.morph !== undefined && c.kind === 'title') {
+          const m = s.morph === null ? undefined : normalizeMorph(s.morph, c.morph);
+          if (m) c.morph = m;
+          else delete c.morph;
         }
       }
       if (c.kind === 'sfx' && s.soundFx) {
@@ -5273,6 +5321,8 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
   dropBrokenTags(p);
   // A Onda em círculo que ficou sem uma das duas cenas sai; a que seguia uma camada que saiu fica onde está.
   dropBrokenWaves(p);
+  // A frase que virava de um título que saiu do projeto volta a entrar sozinha.
+  for (const c of p.clips) if (c.kind === 'title' && c.morph && !p.clips.some((x) => x.id === c.morph!.from && x.kind === 'title')) delete c.morph;
   wavesChanged();
   return { project: p, applied };
 }
