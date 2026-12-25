@@ -11,6 +11,9 @@ import { dirname } from 'node:path';
 /** `client`: quem chamou ("claude" ou "codex" no chat do painel; vazio no Claude Desktop). */
 export type BridgeHandler = (method: string, params: unknown, signal: AbortSignal, client?: string) => Promise<unknown>;
 
+/** Tamanho máximo de um pedido (letras). Um anúncio inteiro numa proposta só (7 mil operações) tem perto de 2 MB. */
+export const MAX_BODY = 32_000_000;
+
 export interface BridgeInfo {
   port: number;
   token: string;
@@ -34,12 +37,22 @@ export async function startBridge(infoFile: string, handler: BridgeHandler): Pro
       if (!res.writableEnded) gone.abort();
     });
     let body = '';
+    let tooBig = false;
     req.setEncoding('utf8');
     req.on('data', (c) => {
+      if (tooBig) return;
       body += c;
-      if (body.length > 2_000_000) req.destroy();
+      if (body.length <= MAX_BODY) return;
+      // Continua lendo (e jogando fora) o resto: quem mandou recebe o motivo, e não uma conexão cortada.
+      tooBig = true;
+      body = '';
     });
     req.on('end', async () => {
+      if (tooBig) {
+        const message = `Pedido grande demais (mais de ${MAX_BODY / 1_000_000} MB). Divida em partes: mande as primeiras etapas com propose_edit e as outras com appendTo.`;
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ result: { error: 'too_large', message } }));
+        return;
+      }
       try {
         const { method, params, client } = JSON.parse(body || '{}');
         const result = await handler(String(method), params ?? {}, gone.signal, client === 'claude' || client === 'codex' ? client : undefined);

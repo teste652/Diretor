@@ -141,13 +141,14 @@ function metaFromJson(json: unknown, path: string): ProjectMeta {
   try {
     return projectMeta(parseProject(json));
   } catch {
-    const p = (json ?? {}) as { name?: unknown; settings?: { width?: unknown; height?: unknown }; clips?: unknown };
+    const p = (json ?? {}) as { name?: unknown; settings?: { width?: unknown; height?: unknown; fps?: unknown }; clips?: unknown };
     const clips = Array.isArray(p.clips) ? (p.clips as { start?: unknown; duration?: unknown }[]) : [];
     const end = clips.reduce((m, c) => Math.max(m, (Number(c.start) || 0) + (Number(c.duration) || 0)), 0);
     return {
       name: typeof p.name === 'string' && p.name ? p.name : basename(path).replace(/\.diretor\.json$|\.json$/i, ''),
       width: Number(p.settings?.width) || 0,
       height: Number(p.settings?.height) || 0,
+      fps: Number(p.settings?.fps) || 0,
       duration: end,
     };
   }
@@ -203,20 +204,22 @@ export function listProjects(): ProjectCard[] {
   for (const e of r.items) {
     if (e.hidden) continue;
     const mtime = mtimeOf(e.path);
-    if (mtime !== null && (e.mtime !== mtime || !e.meta)) {
+    // Sem o FPS: o resumo foi guardado por uma versão antiga.
+    if (mtime !== null && (e.mtime !== mtime || !e.meta || e.meta.fps === undefined)) {
       try {
         e.meta = metaFromJson(JSON.parse(readFileSync(e.path, 'utf8')), e.path);
       } catch {
-        e.meta = { name: basename(e.path).replace(/\.diretor\.json$|\.json$/i, ''), width: 0, height: 0, duration: 0 };
+        e.meta = { name: basename(e.path).replace(/\.diretor\.json$|\.json$/i, ''), width: 0, height: 0, fps: 0, duration: 0 };
       }
       e.mtime = mtime;
       changed = true;
     }
-    const meta = e.meta ?? { name: basename(e.path).replace(/\.diretor\.json$|\.json$/i, ''), width: 0, height: 0, duration: 0 };
+    const meta = e.meta ?? { name: basename(e.path).replace(/\.diretor\.json$|\.json$/i, ''), width: 0, height: 0, fps: 0, duration: 0 };
     const thumb = e.thumbAt && existsSync(thumbPath(e.id)) ? thumbPath(e.id) : null;
     cards.push({
       path: e.path,
       ...meta,
+      fps: meta.fps ?? 0,
       updatedAt: mtime ?? e.mtime ?? 0,
       thumb,
       thumbAt: thumb ? (e.thumbAt ?? 0) : 0,

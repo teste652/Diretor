@@ -231,6 +231,27 @@ export async function openProject(path?: string): Promise<boolean> {
   return true;
 }
 
+/**
+ * Abre um projeto da lista a pedido do Claude de fora, com o sim da pessoa. O de agora é gravado antes; se não der para
+ * gravar, nada é aberto (sem perguntar: ninguém perde mudança por um pedido da IA).
+ */
+export async function openSaved(path: string): Promise<{ ok: true } | { error: string }> {
+  if (state.open && !(await flush())) return { error: 'Não consegui salvar o projeto que está aberto, então não troquei de projeto.' };
+  return (await openProject(path)) ? { ok: true } : { error: 'O arquivo do projeto não abriu.' };
+}
+
+/**
+ * Cria um projeto na pasta dos projetos sem abrir (create_project): o que está na tela não muda. O arquivo nasce com um
+ * nome livre: nunca por cima de outro.
+ */
+export async function createClosed(spec: { name: string; width: number; height: number; fps: ProjectFps }): Promise<{ path: string } | { error: string }> {
+  const api = window.diretor;
+  if (!api) return { error: 'Só funciona no aplicativo.' };
+  const r = await enqueue(() => api.projectsSave({ ...createProject(spec.name, spec, spec.fps), startedByAi: true }, null));
+  await refresh();
+  return r;
+}
+
 /** Projeto novo (da janela de formatos): o arquivo nasce na hora, em Documentos/Diretor/Projetos, com o FPS travado. */
 export async function createNew(format: (typeof PROJECT_FORMATS)[number] | null, fps: ProjectFps): Promise<boolean> {
   if (!(await leaveCurrent('Criar um projeto novo'))) return false;

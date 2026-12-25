@@ -112,3 +112,15 @@ body:has(.projects-home) .toast { bottom: 28px; }
 .cs-limit .input { width: 130px; }
 .cs-done { color: var(--accent) !important; font-weight: 600; }
 .cs-actions { flex-wrap: wrap; }
+
+/* O Claude de fora pediu para abrir um projeto: um cartão no alto, por cima do editor e da tela Projetos, sem prender nada. */
+.open-request {
+  position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 70;
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 12px; width: min(460px, calc(100vw - 32px)); padding: 16px;
+  border: 1px solid var(--accent); border-radius: 14px; background: var(--panel); box-shadow: 0 14px 44px rgba(0, 0, 0, 0.55);
+}
+.open-request-icon { color: var(--accent); margin-top: 1px; }
+.open-request-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.open-request-text strong { overflow-wrap: anywhere; font-size: 14.5px; }
+.open-request-text p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.open-request-actions { display: flex; justify-content: flex-end; gap: 8px; width: 100%; margin-top: 6px; }

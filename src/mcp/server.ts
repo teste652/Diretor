@@ -24,6 +24,7 @@ import { bridgeFilePath } from '../shared/paths';
 import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
 import { OUTSIDE_INSTRUCTIONS } from '../core/outsideInbox';
 import { SHARED_CHAT_OUTSIDE } from '../core/chatShare';
+import { CANVAS_SIDE, PROJECT_NAME_MAX } from '../core/projectList';
 import { TAG_INSTRUCTIONS } from '../core/tags';
 import { ACCEPTED_MEDIA } from '../shared/mediaFiles';
 import {
@@ -382,6 +383,36 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       },
       async (args, extra) => text(await call('get_user_messages', args, extra.signal)),
     );
+
+  // Só para quem está fora: o chat do painel é do projeto aberto (trocar de projeto trocaria a conversa dele no meio).
+  if (!inPanel) {
+    server.tool(
+      'list_projects',
+      'Os projetos do Diretor (os da tela Projetos), do mexido por último para o mais antigo: name, duration (s), width, height (px), fps, edited (data e hora da última gravação, no relógio do computador da pessoa), open (o que está aberto agora) e missing (o arquivo sumiu). Nomes repetidos vêm com path. Só leitura; funciona também sem projeto aberto.',
+      {},
+      async (_args, extra) => text(await call('list_projects', {}, extra.signal)),
+    );
+    server.tool(
+      'create_project',
+      'Cria um projeto vazio, com o nome, o tamanho e o FPS, na pasta de projetos do Diretor. Não abre nem muda o que está na tela (para montar nele, chame open_project depois) e nunca escreve por cima de um projeto: se o nome já existe, volta name_taken. Use quando o usuário pedir um vídeo novo separado do que está aberto.',
+      {
+        name: z.string().min(1).max(PROJECT_NAME_MAX).describe('Nome do projeto, como vai aparecer na tela Projetos.'),
+        width: z.number().int().min(CANVAS_SIDE.min).max(CANVAS_SIDE.max).describe('Largura em px, número par (ex.: 1080 no vídeo em pé, 1920 no deitado).'),
+        height: z.number().int().min(CANVAS_SIDE.min).max(CANVAS_SIDE.max).describe('Altura em px, número par.'),
+        fps: z.union([z.literal(30), z.literal(60)]).describe('30 ou 60. Fica travado no projeto.'),
+      },
+      async (args, extra) => text(await call('create_project', args, extra.signal)),
+    );
+    server.tool(
+      'open_project',
+      'Abre um projeto pelo nome (como em list_projects). Como isso troca o que o usuário está vendo, um cartão no Diretor pergunta antes; com o sim dele, o projeto aberto é salvo e só então o outro abre. Responde state "opened" (com o tamanho, a duração e a revisão), "denied" (ele escolheu Agora não: não insista) ou "pending" (ainda sem resposta depois de 40 s: chame de novo com o mesmo name). Nome repetido: mande também path. Diga ao usuário no chat que o Diretor está esperando a confirmação dele.',
+      {
+        name: z.string().min(1).describe('Nome do projeto.'),
+        path: z.string().optional().describe('Só quando há mais de um projeto com o mesmo nome: o path que veio em list_projects ou no erro ambiguous.'),
+      },
+      async (args, extra) => text(await call('open_project', args, extra.signal)),
+    );
+  }
 
   // Os dois Claudes conversam com o usuário pelo mesmo chat do Diretor: cada um lê também a parte que não passou por ele.
   server.tool(

@@ -23,26 +23,28 @@ export function stepDescription(st: ProposalStep, max = 300): string {
 }
 
 /**
- * O projeto como a prévia mostraria com uma etapa que ainda está na fila: a view (gravado + rascunho aberto) e as
- * etapas da fila até ela, em ordem, como a IA mandou. null: a etapa não está na fila ou alguma não se aplica.
+ * O projeto como a prévia mostraria com cada etapa que ainda está na fila (pela posição dela): a view (gravado + rascunho
+ * aberto) e as etapas da fila até ela, em ordem, como a IA mandou. Uma que não se aplica (e as depois dela) fica de fora.
+ * Cada etapa é aplicada uma vez só: refazer a fila para cada uma prendia a janela por 10 s numa proposta de 60 etapas.
  */
-export function peekProject(view: Project, p: Proposal, index: number): Project | null {
-  const target = p.steps[index];
-  if (!target || target.status !== 'waiting' || p.status !== 'active') return null;
+export function peekProjects(view: Project, p: Proposal): Map<number, Project> {
+  const out = new Map<number, Project>();
+  if (p.status !== 'active') return out;
   let project = view;
-  for (let i = Math.max(0, p.current + 1); i <= index; i++) {
+  for (let i = Math.max(0, p.current + 1); i < p.steps.length; i++) {
     const st = p.steps[i];
     if (st.status !== 'waiting') continue;
     try {
       project = applyOps(project, st.requested).project;
     } catch {
-      return null;
+      break;
     }
+    out.set(i, project);
   }
-  return project;
+  return out;
 }
 
-/** Onde a etapa mexe, no projeto que a prévia mostra para ela (para uma etapa da fila, o `peekProject`). */
+/** Onde a etapa mexe, no projeto que a prévia mostra para ela (para uma etapa da fila, o de `peekProjects`). */
 export function stepWhere(st: ProposalStep, shown: Project, saved?: Project): StepFocus | null {
   if (st.status === 'discarded' || st.status === 'invalid') return null;
   return stepFocus(st.ops.length ? st.ops : st.requested, shown, saved);

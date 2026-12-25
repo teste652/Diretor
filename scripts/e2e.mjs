@@ -14620,6 +14620,146 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- Projetos pelo Claude de fora (pedido 10 do anúncio 3) ----------
+// O Claude lista, cria e abre projetos. Abrir troca o que está na tela: a pessoa confirma num cartão, e o de agora é salvo antes.
+{
+  const appP = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: appEnv,
+  });
+  const pageP = await appP.firstWindow();
+  await pageP.setViewportSize({ width: 1480, height: 920 }).catch(() => undefined);
+  await pageP.waitForFunction(() => !!window.__diretor);
+  // As etapas esperam o Aceitar (o "aplicar direto" desligado).
+  const direct = await pageP.evaluate(() => {
+    const was = window.__diretor.session.settings.autoApply;
+    window.__diretor.session.settings.autoApply = false;
+    return was;
+  });
+  const clientP = new Client({ name: 'teste-projetos', version: '1.0.0' });
+  await clientP.connect(new StdioClientTransport({ command: claudeEntry.command, args: claudeEntry.args, env: { ...process.env, ...claudeEntry.env, DIRETOR_BRIDGE_FILE: bridgeFile } }));
+  const ask = async (name, args = {}) => JSON.parse((await clientP.callTool({ name, arguments: args })).content[0].text);
+  const now = () => pageP.evaluate(() => {
+    const p = window.__diretor.session.project;
+    // O número da revisão sobe a cada projeto aberto: o que conta é o conteúdo.
+    return { name: p.name, w: p.settings.width, h: p.settings.height, fps: p.settings.fps, clips: p.clips.map((c) => c.text ?? c.name), rev: p.revision, file: window.__diretor.session.filePath };
+  });
+  const cardP = pageP.getByTestId('open-request');
+  const unique = `Vídeo do Claude ${Date.now()}`;
+
+  await pageP.evaluate(() => window.__diretor.createNew(null, 30));
+  await pageP.waitForFunction(() => !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
+  await pageP.evaluate(() => {
+    const r = window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'do_bruno', text: 'DO BRUNO', start: 0, duration: 2.5 } }]);
+    if (!r.ok) throw new Error(r.message);
+  });
+  const before = await now();
+  const listed = await ask('list_projects');
+  const mine = listed.projects.find((p) => p.open);
+  check(
+    'list_projects: nome, duração, formato, FPS e data de cada projeto, com o aberto marcado e já salvo',
+    listed.projects.filter((p) => p.open).length === 1 && mine.name === before.name && mine.duration === 2.5 && mine.width === before.w && mine.height === before.h && mine.fps === 30 && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(mine.edited),
+    JSON.stringify(mine),
+  );
+
+  const made = await ask('create_project', { name: unique, width: 1080, height: 1920, fps: 60 });
+  const repeated = await ask('create_project', { name: unique.toUpperCase(), width: 640, height: 360, fps: 30 });
+  const after = await now();
+  const inList = (await ask('list_projects')).projects.filter((p) => p.name === unique);
+  check(
+    'create_project: o projeto aparece na lista sem trocar a tela, e o mesmo nome de novo é recusado sem mexer no que existe',
+    made.created === true && repeated.error === 'name_taken' && JSON.stringify(after) === JSON.stringify(before) && inList.length === 1 && inList[0].width === 1080 && inList[0].height === 1920 && inList[0].fps === 60 && inList[0].duration === 0,
+    JSON.stringify({ made, repeated, inList }),
+  );
+
+  // O cartão: não troca nada sozinho, e "Agora não" responde ao Claude.
+  const nobody = await ask('open_project', { name: 'Não existe' });
+  const refused = ask('open_project', { name: unique });
+  await cardP.waitFor({ timeout: 10_000 });
+  const words = await cardP.innerText();
+  const still = await now();
+  await pageP.waitForTimeout(600);
+  await pageP.screenshot({ path: join(out, 'abrir-projeto-pedido.png') });
+  await pageP.getByTestId('open-request-deny').click();
+  const denied = await refused;
+  check(
+    'open_project: pergunta na tela antes de trocar, e o "Agora não" deixa tudo como está',
+    nobody.error === 'not_found' && words.includes(unique) && words.includes(before.name) && /salvo antes/.test(words) && denied.state === 'denied' && JSON.stringify(still) === JSON.stringify(before) && JSON.stringify(await now()) === JSON.stringify(before),
+    JSON.stringify({ nobody, words, denied }),
+  );
+
+  // Com o sim: salva o de agora (há uma mudança ainda não gravada), abre o outro, e "Aceitar tudo" vale nele.
+  await pageP.evaluate(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'do_bruno', set: { text: 'MUDANÇA DE AGORA' } }]));
+  const saving = await now();
+  const yes = ask('open_project', { name: unique });
+  await cardP.waitFor({ timeout: 10_000 });
+  await pageP.waitForTimeout(600);
+  await pageP.getByTestId('open-request-accept').click();
+  const openedP = await yes;
+  const inside = await now();
+  const saved = readFileSync(before.file, 'utf8');
+  check(
+    'open_project com o sim: o projeto de antes é salvo com a última mudança, e o novo abre em 1080x1920, 60 fps',
+    openedP.state === 'opened' && inside.name === unique && inside.w === 1080 && inside.h === 1920 && inside.fps === 60 && !inside.clips.length && saved.includes('MUDANÇA DE AGORA') && (await cardP.count()) === 0,
+    JSON.stringify({ openedP, inside }),
+  );
+  const ctxP = await ask('get_context');
+  const titles = ['UM', 'DOIS', 'TRÊS'].map((text, i) => ({ label: `Título ${text}`, ops: [{ op: 'addClip', clip: { kind: 'title', id: `ia_${i}`, text, start: i, duration: 1 } }] }));
+  const sent = await ask('propose_edit', { requestId: 'projetos-1', title: 'Montar o começo', baseRevision: ctxP.project?.revision ?? ctxP.revision, steps: titles });
+  await pageP.getByTestId('accept-all').waitFor({ timeout: 10_000 }).catch(() => undefined);
+  const label = await pageP.getByTestId('accept-all').innerText({ timeout: 1000 }).catch(() => '');
+  await pageP.waitForTimeout(500);
+  await pageP.screenshot({ path: join(out, 'aceitar-tudo.png') });
+  await pageP.getByTestId('accept-all').click({ timeout: 1000 }).catch(() => undefined);
+  const all = await now();
+  check('Aceitar tudo: num projeto criado pelo Claude, um clique põe todas as etapas no projeto', !sent.error && /3 etapas/.test(label) && all.clips.join('|') === 'UM|DOIS|TRÊS', JSON.stringify({ sent: sent.error ?? sent.status, label, all }));
+
+  // O volume do anúncio dele: 1.109 clipes e 7.155 operações numa proposta só, em 30 etapas.
+  const bulk = Array.from({ length: 1109 }, (_, i) => {
+    const id = `vol_${i}`;
+    const start = 3 + Math.floor(i / 12) * 0.5;
+    const clip = i % 3 ? { kind: 'shape', id, start, duration: 1.5, shape: { type: 'rect', width: 60, height: 40, color: '#3366ff' } } : { kind: 'title', id, start, duration: 1.5, text: `T${i}` };
+    const keys = ['x', 'y', 'scale', 'opacity', 'rotZ'].map((prop, k) => ({ op: 'setKeyframe', clipId: id, prop, t: 0.2 * k, v: 0.5, ease: 'easeInOut' }));
+    return [{ op: 'addClip', clip }, ...keys, ...(i < 501 ? [{ op: 'setKeyframe', clipId: id, prop: 'x', t: 1, v: 80, ease: 'easeOut' }] : [])];
+  });
+  const volume = Array.from({ length: 30 }, (_, i) => ({ label: `Parte ${i + 1}`, ops: bulk.slice(Math.floor((i * 1109) / 30), Math.floor(((i + 1) * 1109) / 30)).flat() }));
+  const amount = volume.reduce((n, st) => n + st.ops.length, 0);
+  const t0 = Date.now();
+  const big = await ask('propose_edit', { requestId: 'projetos-3', title: 'Anúncio inteiro', baseRevision: (await now()).rev, steps: volume });
+  const t1 = Date.now();
+  if (!big.error) {
+    await pageP.getByTestId('accept-all').click({ timeout: 20_000 }).catch(() => undefined);
+    await pageP.waitForFunction(() => window.__diretor.session.project.clips.length === 1112, null, { timeout: 30_000 }).catch(() => undefined);
+  }
+  const t2 = Date.now();
+  const count = (await now()).clips.length;
+  check('volume do anúncio (7.155 operações, 1.109 clipes) numa proposta só: entra inteiro, com Aceitar tudo', amount === 7155 && !big.error && count === 1112, JSON.stringify({ amount, error: big.message, count, propor: t1 - t0, aceitar: t2 - t1 }));
+
+  // De volta ao projeto de antes: igual ao que era.
+  const back = ask('open_project', { name: before.name, ...((await ask('list_projects')).projects.filter((p) => p.name === before.name).length > 1 ? { path: before.file } : {}) });
+  await cardP.waitFor({ timeout: 10_000 });
+  await pageP.waitForTimeout(600);
+  await pageP.getByTestId('open-request-accept').click();
+  const returned = await back;
+  const same = await now();
+  await pageP.evaluate(() => window.__diretor.flushProjects());
+  const openAgain = await ask('open_project', { name: before.name, path: before.file });
+  await pageP.evaluate(() => window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'x', text: 'X', start: 3, duration: 1 } }]));
+  const own = await ask('propose_edit', { requestId: 'projetos-2', title: 'No projeto do Bruno', baseRevision: (await now()).rev, steps: titles });
+  const offered = await pageP.getByTestId('accept-all').count();
+  check(
+    'de volta ao projeto anterior: nada mudou nele, e nele o Aceitar tudo não aparece',
+    returned.state === 'opened' && JSON.stringify({ ...same, rev: 0 }) === JSON.stringify({ ...saving, rev: 0 }) && readFileSync(before.file, 'utf8') === saved && openAgain.alreadyOpen === true && !own.error && offered === 0,
+    JSON.stringify({ returned, saving, same, openAgain, own: own.error, offered }),
+  );
+  await clientP.close();
+  await pageP.evaluate((v) => (window.__diretor.session.settings.autoApply = v), direct);
+  await pageP.evaluate(() => window.__diretor.flushProjects());
+  await appP.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} verificações passaram.${skipped.length ? ` ${skipped.length} pulada(s) neste sistema: ${skipped.join('; ')}.` : ''}`);
 process.exit(failed.length ? 1 : 0);

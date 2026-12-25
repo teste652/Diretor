@@ -68,6 +68,7 @@ import { titleGallery } from './TitleGallery';
 import { markWithTag } from './tags';
 import { saveFrameImage } from './frameImage';
 import { fileWatch, initFileWatch } from './fileWatch';
+import { OpenRequestCard } from './OpenRequest';
 import { Icon, TextField, ToastHost, run, showToast } from './ui';
 
 /**
@@ -461,6 +462,7 @@ export function App() {
     {home && <ProjectsPage version={version} />}
     {/* Fora do editor (que fica sem foco atrás da tela Projetos): a janela de formatos e os avisos valem nas duas. */}
     <NewProjectModal />
+    <OpenRequestCard />
     <ToastHost />
     </>
   );

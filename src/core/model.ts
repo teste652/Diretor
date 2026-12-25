@@ -840,6 +840,8 @@ export interface Project {
   settings: ProjectSettings;
   /** O formato foi escolhido pela pessoa (ao criar o projeto): o primeiro vídeo importado não o troca. */
   formatChosen?: boolean;
+  /** Criado pela IA (create_project) e ainda só com o que ela fez: a proposta oferece Aceitar tudo. A primeira edição da pessoa tira. */
+  startedByAi?: boolean;
   /**
    * O FPS foi escolhido pela pessoa (ao criar o projeto, na linha do tempo ou na tela Exportar): fica
    * travado, e importar vídeo ou a IA não o trocam. Sem ele (projeto antigo, "Auto"), o FPS segue o primeiro vídeo.
@@ -1220,6 +1222,7 @@ export function parseProject(json: unknown): Project {
     revision: Math.max(0, Math.floor(num(p.revision, 0))),
     settings,
     ...(p.formatChosen === true ? { formatChosen: true } : {}),
+    ...(p.startedByAi === true ? { startedByAi: true } : {}),
     ...(p.fpsChosen === true && (settings.fps === 30 || settings.fps === 60) ? { fpsChosen: true } : {}),
     edgePx: 'final',
     groupPiece: true,
