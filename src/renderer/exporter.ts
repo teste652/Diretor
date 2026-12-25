@@ -1,4 +1,5 @@
-import { type AudioFormat, frameCount, type LoudnessMeasure, loudnessToApply, rangeFrameCount, volumeTarget, type VolumeMode, volumeWarning } from '../core/export';
+import { type AudioFormat, exportDuration, frameCount, type LoudnessMeasure, loudnessToApply, rangeFrameCount, volumeTarget, type VolumeMode, volumeWarning } from '../core/export';
+import { type ExportLook, nearLook } from '../core/exportRange';
 import { type ExportContent, fitTransform } from '../core/exportSettings';
 import type { MediaItem, Project, VideoClip } from '../core/model';
 import { renderFrame, videosToShow } from '../core/render';
@@ -117,11 +118,12 @@ export async function cancelExport(): Promise<void> {
  * Exporta usando o mesmo renderFrame da prévia. Cada quadro: posiciona os
  * vídeos no tempo exato, compõe no canvas (no tamanho da saída, com faixas pretas
  * se a proporção for outra) e envia o RGBA para o ffmpeg. Com o Quick Sync, se ele
- * falhar, refaz uma vez pelo processador.
+ * falhar, refaz uma vez pelo processador. Só um trecho: `project` é a cópia cortada (som e duração) e `look`, de onde
+ * sai a imagem.
  */
 export async function exportProject(
   project: Project,
-  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; signal?: { cancelled: boolean }; output?: ExportOutput; cache?: CacheTarget } = {},
+  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; signal?: { cancelled: boolean }; output?: ExportOutput; cache?: CacheTarget; look?: ExportLook } = {},
 ): Promise<ExportResult> {
   const api = window.diretor;
   if (!api) return { ok: false, error: 'Exportação disponível apenas no aplicativo.' };
@@ -142,31 +144,34 @@ export async function exportProject(
   const progress = opts.onProgress;
   // Só o áudio: sem quadros (nem vídeos para abrir no Chromium, imagens ou fontes); o som sai direto no processo principal.
   const audioOnly = out?.content === 'audio' && !opts.cache;
+  let look = opts.look;
   try {
     if (!opts.cache) {
       // Um arquivo da Mídia trocado por outro com o mesmo nome entra no vídeo como está agora.
       progress?.({ frame: 0, total: 1, phase: 'checking' });
       project = await fileWatch.sync(project);
+      if (look) look = { ...look, project: await fileWatch.sync(look.project) };
       if (signal.cancelled) return cancelled;
     }
     if (!audioOnly) {
       // Antes de pedir o arquivo de saída: todos os vídeos abrem? (Cancelar aqui não abre a janela de salvar.)
       progress?.({ frame: 0, total: 1, phase: 'checking' });
-      const bad = await preflight(pool, project, me.abort.signal);
+      const seen = look ? nearLook(look, exportDuration(project)) : project;
+      const bad = await preflight(pool, seen, me.abort.signal);
       if (signal.cancelled) return cancelled;
-      if (bad.length) return { ok: false, error: `Não consegui abrir estes vídeos:\n${bad.join('\n')}${missingOriginalNote(project)}` };
-      const badImages = await imagePool.ready(project, me.abort.signal);
+      if (bad.length) return { ok: false, error: `Não consegui abrir estes vídeos:\n${bad.join('\n')}${missingOriginalNote(seen)}` };
+      const badImages = await imagePool.ready(seen, me.abort.signal);
       if (signal.cancelled) return cancelled;
       // As fontes embutidas prontas antes do primeiro quadro (o MP4 nunca sai com a fonte de reserva).
       await fontsReady();
       if (signal.cancelled) return cancelled;
       if (badImages.length) return { ok: false, error: `Não consegui abrir estas imagens:\n${badImages.join('\n')}` };
       // O recorte automático da pessoa pronto no projeto todo (o vídeo nunca sai com o texto na frente dela por engano).
-      const badCuts = await cutouts.ready(project, me.abort.signal);
+      const badCuts = await cutouts.ready(seen, me.abort.signal);
       if (signal.cancelled) return cancelled;
       if (badCuts.length) return { ok: false, error: `Não consegui recortar a pessoa:\n${badCuts.join('\n')}` };
       // Os riscos apagados refeitos (o vídeo nunca sai com eles de volta).
-      const badErases = await erases.ready(project, me.abort.signal);
+      const badErases = await erases.ready(seen, me.abort.signal);
       if (signal.cancelled) return cancelled;
       if (badErases.length) return { ok: false, error: badErases.join('\n') };
     }
@@ -195,7 +200,7 @@ export async function exportProject(
       if (res.ok && loudWarning) res.warning = [res.warning, loudWarning].filter(Boolean).join(' ');
       return res;
     }
-    const attempt = (quickSync: boolean) => renderAndEncode(project, pool, me, { ...opts, output: out ? { ...out, quickSync } : undefined }, loudness);
+    const attempt = (quickSync: boolean) => renderAndEncode(project, pool, me, { ...opts, look, output: out ? { ...out, quickSync } : undefined }, loudness);
     let res = await attempt(!!out?.quickSync);
     // O Quick Sync falhou (driver, placa ocupada): o vídeo sai pelo processador, sem a pessoa ter de fazer nada.
     if (!res.ok && !res.cancelled && res.encoder === 'qsv' && !signal.cancelled) {
@@ -303,13 +308,15 @@ async function renderAndEncode(
   project: Project,
   pool: VideoPool,
   me: { jobId: number | null; signal: { cancelled: boolean } },
-  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; output?: ExportOutput; cache?: CacheTarget },
+  opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; output?: ExportOutput; cache?: CacheTarget; look?: ExportLook },
   loudness: LoudnessMeasure | null,
 ): Promise<ExportResult> {
   const api = window.diretor!;
   const signal = me.signal;
   const cancelled: ExportResult = { ok: false, cancelled: true };
   const out = opts.output;
+  /** O projeto desenhado (só um trecho: o inteiro, do começo do trecho em diante). */
+  const view = opts.look?.project ?? project;
   const { width: W, height: H } = project.settings;
   const outW = out?.width ?? W;
   const outH = out?.height ?? H;
@@ -335,11 +342,11 @@ async function renderAndEncode(
   const fit = fitTransform(W, H, outW, outH);
   const fitted = outW !== W || outH !== H;
   const total = cache ? rangeFrameCount(cache.range, fps) : frameCount(project, fps);
-  const from = cache?.range.start ?? 0;
+  const from = cache?.range.start ?? opts.look?.start ?? 0;
   // Trecho renderizado (prévia leve): as imagens grandes vão como cópia leve, do tamanho do vídeo dele.
-  const images = cache && fitted ? previewImageGetter(project, fit.scale) : imageGetter(project);
+  const images = cache && fitted ? previewImageGetter(view, fit.scale) : imageGetter(view);
   // Quanto cada quadro pesa, para a previsão do tempo que falta (o preparo da prévia não mostra previsão).
-  const work = cache ? null : workOf(project, fps, total, from, fit.scale, !out?.draft);
+  const work = cache ? null : workOf(view, fps, total, from, fit.scale, !out?.draft);
   const t0 = performance.now();
   // Os vídeos em sequência pelo ffmpeg (cada clipe confere o 1º quadro com o <video>; o que não bate é posicionado como antes).
   const videos = new ExportVideos(pool, cache?.resolve ?? ((m) => m.path), !(window as { __diretorSeekVideos?: boolean }).__diretorSeekVideos, surface.gpu);
@@ -373,23 +380,23 @@ async function renderAndEncode(
       const t = from + f / fps;
       timer.frame(t);
       // Os vídeos do quadro (os dois lados de uma transição também), cada um no seu ponto do arquivo.
-      const shown = videosToShow(project, t);
+      const shown = videosToShow(view, t);
       // Os pedaços do quadro não tomam o elemento um do outro.
       const protect = new Set(shown.map((x) => x.clip.id));
       await timer.timeAsync('video', async () => {
         // Um clipe que entra agora abre sozinho (confere o primeiro quadro com o <video>); os que já estão abertos
         // pedem o quadro seguinte todos juntos: com dois ou mais vídeos no quadro, a espera de um não soma à do outro.
         const open = shown.filter((x) => videos.isOpen(x.clip.id));
-        for (const { clip, src } of shown) if (!videos.isOpen(clip.id)) await videos.prepare(clip, project, src, protect);
-        await Promise.all(open.map(({ clip, src }) => videos.prepare(clip, project, src, protect)));
+        for (const { clip, src } of shown) if (!videos.isOpen(clip.id)) await videos.prepare(clip, view, src, protect);
+        await Promise.all(open.map(({ clip, src }) => videos.prepare(clip, view, src, protect)));
         videos.release(protect);
       });
       if (pool.failed.size) return await stop(`Um vídeo parou de abrir durante a exportação: ${[...pool.failed.keys()].join(', ')}`);
-      await cutouts.open(project, t);
-      await erases.open(project, t);
+      await cutouts.open(view, t);
+      await erases.open(view, t);
       const sample = isProbeFrame(f);
       const draw = (on: ExportSurface, mark?: (kind: string, draws?: number) => void) =>
-        renderFrame(on.ctx, project, t, {
+        renderFrame(on.ctx, view, t, {
           ...(mark ? { probe: mark } : {}),
           getVideoFrame: (c) => videos.frame(c) ?? pool.frame(c),
           getImage: images,

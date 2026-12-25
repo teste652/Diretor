@@ -55,7 +55,7 @@ import { previewPool, previewSettled } from './Preview';
 import { copyCredits, creditsOf } from './sounds';
 import { fmtTime, playback, session, useMarks, usePlayback, useSession } from './store';
 import { markedRange } from './timelineLogic';
-import { projectRange } from '../core/exportRange';
+import { type ExportLook, projectRange, rangeLook } from '../core/exportRange';
 import { Icon, run, showToast } from './ui';
 import { chooseProjectFps } from './projectFps';
 
@@ -121,6 +121,8 @@ export function queueExport(opts: Parameters<typeof addToQueue>[0]): ReturnType<
 
 async function addToQueue(opts: {
   project: Project;
+  /** Só um trecho: de onde sai a imagem. */
+  look?: ExportLook;
   settings: ExportSettings;
   platform: Platform;
   name: string;
@@ -156,6 +158,7 @@ async function addToQueue(opts: {
     label: `${base} · ${format}${content === 'video' ? ' · sem som' : ''}`,
     outPath: free.path,
     project: structuredClone(p),
+    ...(opts.look ? { look: structuredClone(opts.look) } : {}),
     output: {
       ...fmt,
       videoBitrate: videoBitrate(fmt.width, fmt.height, fmt.fps, q),
@@ -349,6 +352,7 @@ export function ExportPage() {
     if (session.openProposal?.status === 'active' && !confirm('Há um rascunho pendente. A exportação usa só o que já foi aceito. Continuar?')) return;
     const r = await queueExport({
       project: useRange && range ? projectRange(session.project, range[0], range[1]) : session.project,
+      ...(useRange && range ? { look: rangeLook(session.project, range[0], range[1]) } : {}),
       settings,
       platform: prefs.platform,
       name: useRange ? `${name} (trecho)` : name,

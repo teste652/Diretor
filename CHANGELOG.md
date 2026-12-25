@@ -4,6 +4,9 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Exportar só o trecho marcado:** dava erro num projeto com um grupo de camadas que entram em horas diferentes. Agora sai, e a imagem é a mesma da prévia: um título cortado no meio não repete a entrada, e a frase que vira de outra ou a cena depois da onda saem certas.
+- **Apagar um trecho da linha do tempo com um grupo:** as camadas de dentro do grupo podiam ir parar fora da hora (andavam duas vezes). Agora andam junto com o grupo.
+- **Sombra de uma camada que passa da beirada do quadro:** aparecia cortada numa linha reta (defeito que entrou com a sombra mais leve). Voltou a ser macia até o fim, como era antes.
 - **O Claude Desktop lista, cria e abre projetos:** peça "faça num projeto novo" e ele cria o projeto com o nome, o tamanho e o FPS, sem mexer no que está aberto e sem nunca usar um nome que já existe. Para trocar o projeto da tela, o Diretor pergunta num cartão: **Salvar e abrir** grava o de agora antes de trocar, **Agora não** deixa tudo como está.
 - **Aceitar tudo:** num projeto criado pelo Claude e ainda sem edição sua, o rascunho com várias etapas ganha um botão que aceita todas de uma vez. Cada etapa continua separada no Ctrl+Z.
 - **Propostas muito grandes:** um anúncio inteiro (7 mil operações, mil camadas) entra numa proposta só. Aqui, com 60 etapas, o cartão da proposta caiu de 14 para 2,5 s para aparecer.

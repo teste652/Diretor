@@ -718,7 +718,8 @@ export type Op =
   /** Divide o clipe em `at` (segundos da linha do tempo): a parte da direita vira o clipe `newId`. */
   | { op: 'splitClip'; clipId: string; at: number; newId?: string }
   /** Move vários clipes de uma vez (`delta` em segundos); nenhum começa antes do zero. */
-  | { op: 'shiftClips'; clipIds: string[]; delta: number }
+  /** `alone`: só estes; as camadas de um grupo da lista não andam junto (o plano de corte já diz quanto cada uma anda). */
+  | { op: 'shiftClips'; clipIds: string[]; delta: number; alone?: boolean }
   /** Tira o trecho [t0, t1] (segundos relativos ao início do clipe) de um título ou legenda. */
   | { op: 'cutTextTime'; clipId: string; t0: number; t1: number }
   /**
@@ -1132,7 +1133,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   retimeGroup: ['clipId', 'group', 'start', 'duration'],
   trimClip: ['clipId', 'edge', 'delta', 'ripple'],
   splitClip: ['clipId', 'at', 'newId'],
-  shiftClips: ['clipIds', 'delta'],
+  shiftClips: ['clipIds', 'delta', 'alone'],
   cutTextTime: ['clipId', 't0', 't1'],
   removeRanges: ['ranges', 'shortenMusic', 'keepVoice'],
   overlapSeams: ['seams'],
@@ -2244,6 +2245,10 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       if (!isNum(o.delta)) {
         push('invalid_param', 'delta deve ser um número (segundos).');
+        break;
+      }
+      if (o.alone !== undefined && typeof o.alone !== 'boolean') {
+        push('invalid_param', 'alone deve ser true ou false.');
         break;
       }
       for (const id of ids) {
@@ -3810,6 +3815,7 @@ export function expandOp(p: Project, o: Op): Op[] {
   }
   if (o.op === 'shiftClips') {
     // Um grupo anda no tempo com as camadas dele.
+    if (o.alone) return [o];
     const ids = new Set(o.clipIds);
     for (const id of o.clipIds) if (isGroup(findClip(p, id)!)) for (const m of groupMembers(p, id)) ids.add(m.id);
     return [ids.size === o.clipIds.length ? o : { ...o, clipIds: [...ids] }];

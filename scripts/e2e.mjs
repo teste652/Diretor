@@ -12429,6 +12429,20 @@ dropIfOk(pedacos, pedOk);
       check(`sombra, cópias, rastro, tracejado, ligação e clique, quadro ${f}: a prévia sai igual no MP4`, db > 28, `${db.toFixed(1)} dB`);
     }
   dropIfOk(motionMp4, results.slice(fromHere).every((r) => r.ok));
+  // Sombra de uma camada que passa da beirada do quadro: macia até o fim, sem aparecer cortada numa linha reta.
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.load({ ...s.project, clips: [] }, s.filePath);
+    s.dispatch([
+      { op: 'addBackground', background: 'cor-preto', at: 0, duration: 2, id: 'pc_claro', colors: ['#ffffff'] },
+      { op: 'addClip', clip: { kind: 'shape', id: 'm_beira', start: 0, duration: 2, shape: { type: 'rect', width: 600, height: 400, color: '#ffffff' }, shadow: { color: '#000000', y: 60, blur: 120, power: 100 } } },
+      { op: 'setProperty', clipId: 'm_beira', prop: 'y', value: -360 },
+    ]);
+  });
+  // Uma coluna ao lado da camada, de cima para baixo: o tom muda aos poucos.
+  const beira = (await colorAt(Array.from({ length: 24 }, (_, i) => [330, -355 + i * 5]), 1)).map((c) => c[0]);
+  const salto = Math.max(...beira.slice(1).map((v, i) => Math.abs(v - beira[i])));
+  check('sombra na beirada do quadro: macia de ponta a ponta, sem linha reta', Math.min(...beira) < 200 && salto < 14, JSON.stringify({ salto, beira }));
 
   await ev(({ project, path, dirty }) => {
     const s = window.__diretor.session;
@@ -12436,6 +12450,80 @@ dropIfOk(pedacos, pedOk);
     s.load(project, path);
     s.dirty = dirty;
   }, antes2);
+}
+
+// ---------- Só um trecho na exportação: a imagem é a da prévia, mesmo cortando no meio de uma entrada, uma frase ou uma onda ----------
+{
+  const antesTr = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty, page: window.__diretor.pages.get(), dir: window.__diretor.exportQueue.prefs().dir }));
+  await ev(() => {
+    window.__diretor.pages.set('editar');
+    const s = window.__diretor.session;
+    const box = (id, color, start, w, h, extra = {}) => ({ op: 'addClip', clip: { kind: 'shape', id, start, duration: 4 - start, shape: { type: 'rect', width: w, height: h, color }, ...extra } });
+    s.load({ ...s.project, clips: [] }, s.filePath);
+    s.dispatch([
+      // A cena de antes fica por cima: sem a onda, ela voltaria a tapar a de depois.
+      box('tr_b', '#2a9d8f', 0, 1280, 720, { level: 1 }),
+      box('tr_a', '#c0392b', 0, 1280, 720, { level: 2 }),
+      { op: 'addClip', clip: { kind: 'shape', id: 'tr_onda', start: 0.1, duration: 0.5, level: 9, wave: { out: 'tr_a', in: 'tr_b' } } },
+      // Um grupo com uma camada que só entra depois: o corte dava erro.
+      box('tr_g1', '#ffffff', 0, 300, 160, { level: 4 }),
+      box('tr_g2', '#111111', 0.6, 120, 60, { level: 5 }),
+      { op: 'group', clipIds: ['tr_g1', 'tr_g2'], id: 'tr_g' },
+      { op: 'updateClip', clipId: 'tr_g', set: { level: 4 } },
+      { op: 'setProperty', clipId: 'tr_g', prop: 'y', value: -220 },
+      // Uma entrada que acaba antes do trecho e uma frase que vira de outra que já saiu.
+      { op: 'addClip', clip: { kind: 'title', id: 'tr_t', text: 'JÁ ENTROU', start: 0, duration: 4, level: 6, textFx: { in: { effect: 'typewriter', duration: 0.6 } } } },
+      { op: 'setProperty', clipId: 'tr_t', prop: 'y', value: 220 },
+      { op: 'addClip', clip: { kind: 'title', id: 'tr_f1', text: 'Digite o tema', start: 0, duration: 0.95, level: 7 } },
+      { op: 'addClip', clip: { kind: 'title', id: 'tr_f2', text: 'Escolha o mapa', start: 0.95, duration: 3.05, level: 7, morph: { from: 'tr_f1' } } },
+    ]);
+  });
+  await ev(() => window.__diretor.playback.seek(1));
+  await page.keyboard.press('i');
+  await ev(() => window.__diretor.playback.seek(1.5));
+  await page.keyboard.press('o');
+  const previas = [];
+  for (const f of [3, 12]) {
+    const png = join(out, `trecho-previa-q${f}.png`);
+    const r = await ev(({ path, t }) => { window.__diretor.playback.seek(t); return window.__diretor.saveFrameImage({ path }); }, { path: png, t: 1 + f / 30 });
+    if (r?.error) check(`exportar só um trecho: o quadro ${f} da prévia sai`, false, r.error);
+    previas.push([f, png]);
+  }
+  await ev((dir) => {
+    window.__diretor.exportQueue.setPrefs({ dir });
+    window.__diretor.pages.set('exportar');
+  }, out);
+  await page.waitForSelector('[data-testid=export-range]');
+  await page.click('[data-testid=export-range]');
+  const nTr = await ev(() => window.__diretor.exportQueue.items().length);
+  await page.click('[data-testid=export-go]');
+  await page.waitForFunction((n) => ['done', 'failed', 'cancelled'].includes(window.__diretor.exportQueue.items()[n]?.state), nTr, { timeout: 120_000 });
+  const tr = await ev((n) => {
+    const x = window.__diretor.exportQueue.items()[n];
+    return { state: x.state, out: x.outPath, error: x.result?.error ?? null, frames: x.result?.frames ?? 0, w: x.output.width, h: x.output.height };
+  }, nTr);
+  check('exportar só um trecho: com um grupo de camadas que entram em horas diferentes, o MP4 sai com 15 quadros', tr.state === 'done' && tr.frames === 15, JSON.stringify(tr));
+  if (tr.state === 'done') {
+    for (const [f, png] of previas) {
+      const sai = join(out, `trecho-export-q${f}.png`);
+      frameOf(tr.out, f, sai);
+      const db = psnr(png, sai, null, `${tr.w}:${tr.h}`);
+      check(`exportar só um trecho, quadro ${f}: a entrada já acabada, a frase virando a outra e a cena depois da onda saem como na prévia`, db > 28, `${db.toFixed(1)} dB`);
+    }
+    rmSync(tr.out, { force: true });
+  }
+  await page.click('[data-testid=export-range]');
+  await ev(() => window.__diretor.pages.set('editar'));
+  await page.keyboard.press('Escape');
+  await ev(({ project, path, dirty, page, dir }) => {
+    window.__diretor.exportQueue.clearFinished();
+    window.__diretor.exportQueue.setPrefs({ dir });
+    window.__diretor.pages.set(page);
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    s.dirty = dirty;
+  }, antesTr);
 }
 
 // ---------- Apagar do vídeo: achar os riscos que piscam, marcar um na prévia, ver como era e o MP4 sem eles ----------

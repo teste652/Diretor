@@ -1073,26 +1073,33 @@ function drawShadows(ctx: Ctx2D, p: Project, list: readonly LayerShadow[], s: nu
         // Uma sombra menor que nada: não aparece.
         if (fx <= 0 || fy <= 0) continue;
       }
-      const b = clean(lw, lh, 'shadow-b');
       const soft = sigma * q;
+      const pad = Math.ceil(soft * 3 + Math.max(0, grow) + ink * q + 2);
+      // A distância traz para dentro do quadro o desfoque que passou da beirada: ele precisa de lugar no canvas, senão
+      // a sombra de uma camada encostada na beirada aparece cortada numa linha reta. (De 8 em 8, para o canvas servir
+      // de novo no quadro seguinte.)
+      const room = (off: number): number => Math.ceil(Math.min(pad, Math.max(0, off)) / 8) * 8;
+      const [ox, oy] = [sh.x * s * qx, sh.y * s * qy];
+      const [ml, mt, mr, mb] = [room(ox), room(oy), room(-ox), room(-oy)];
+      const b = clean(lw + ml + mr, lh + mt + mb, 'shadow-b');
       b.g.filter = soft > 0.05 ? `blur(${soft.toFixed(3)}px)` : 'none';
-      if (lb && (fx !== 1 || fy !== 1)) b.g.setTransform(fx, 0, 0, fy, (lb.x + lb.w / 2) * (1 - fx), (lb.y + lb.h / 2) * (1 - fy));
+      if (lb) b.g.setTransform(fx, 0, 0, fy, ml + (lb.x + lb.w / 2) * (1 - fx), mt + (lb.y + lb.h / 2) * (1 - fy));
+      else b.g.setTransform(1, 0, 0, 1, ml, mt);
       b.g.drawImage(a.cv, 0, 0);
       b.g.filter = 'none';
       b.g.setTransform(1, 0, 0, 1, 0, 0);
       // Só a região da sombra vai para o quadro.
-      const pad = Math.ceil(soft * 3 + Math.max(0, grow) + ink * q + 2);
-      const x0 = lb ? Math.max(0, Math.floor(lb.x - pad)) : 0;
-      const y0 = lb ? Math.max(0, Math.floor(lb.y - pad)) : 0;
-      const x1 = lb ? Math.min(lw, Math.ceil(lb.x + lb.w + pad)) : lw;
-      const y1 = lb ? Math.min(lh, Math.ceil(lb.y + lb.h + pad)) : lh;
+      const x0 = lb ? Math.max(-ml, Math.floor(lb.x - pad)) : -ml;
+      const y0 = lb ? Math.max(-mt, Math.floor(lb.y - pad)) : -mt;
+      const x1 = lb ? Math.min(lw + mr, Math.ceil(lb.x + lb.w + pad)) : lw + mr;
+      const y1 = lb ? Math.min(lh + mb, Math.ceil(lb.y + lb.h + pad)) : lh + mb;
       if (x1 <= x0 || y1 <= y0) continue;
       ctx.save();
       ctx.globalAlpha = alpha * (sh.power / 100);
       ctx.filter = 'none';
       ctx.globalCompositeOperation = op;
       ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(b.cv, x0, y0, x1 - x0, y1 - y0, x0 / qx / k + (sh.x * s) / k, y0 / qy / k + (sh.y * s) / k, (x1 - x0) / qx / k, (y1 - y0) / qy / k);
+      ctx.drawImage(b.cv, x0 + ml, y0 + mt, x1 - x0, y1 - y0, x0 / qx / k + (sh.x * s) / k, y0 / qy / k + (sh.y * s) / k, (x1 - x0) / qx / k, (y1 - y0) / qy / k);
       ctx.restore();
     }
   });
