@@ -17,6 +17,8 @@ const MAX_RESTARTS = 3;
 /** Pular mais que isso para a frente recomeça o ffmpeg no ponto novo em vez de decodificar tudo até lá. */
 const MAX_SKIP = 4;
 
+type Got = { data: Uint8Array; pts: number } | { same: true; pts: number } | { error: string };
+
 /** As cores que o Chromium usa para o vídeo: BT.709 (HD) ou BT.601 (SD), em faixa limitada (o ffmpeg já entrega assim). */
 const COLOR_SPACES: VideoColorSpaceInit[] = [
   { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false },
@@ -41,6 +43,20 @@ interface ClipState {
   /** O tempo, no arquivo, do quadro que está no canvas (null: nenhum ainda, ou o canvas mudou). */
   pts: number | null;
   restarts: number;
+  /**
+   * O quadro seguinte, pedido assim que o deste quadro chegou: ele atravessa do processo principal para cá enquanto
+   * este quadro é desenhado, em vez de fazer a exportação esperar parada por ele.
+   */
+  ahead?: { id: number; src: number; got: Promise<Got> } | null;
+  /** O pedido adiantado não bateu com o que o quadro seguinte pediu: este clipe não adianta mais. */
+  noAhead?: boolean;
+}
+
+/** Um clipe que ainda vai entrar, com o ffmpeg já ligado no primeiro quadro dele. */
+interface Opening {
+  src: number;
+  st: ClipState;
+  got: Promise<Uint8Array | null>;
 }
 
 export interface VideoStats {
@@ -60,13 +76,18 @@ export interface VideoStats {
   ms: { open: number; wait: number; draw: number };
   /** Quadros que vieram do ffmpeg (fora os repetidos). */
   frames: number;
+  /** Quadros pedidos adiantado (enquanto o anterior era desenhado) e clipes abertos antes de entrar. */
+  ahead: number;
+  preopened: number;
 }
 
 export class ExportVideos {
   private clips = new Map<string, ClipState>();
   /** Leitores que estão fechando (o dispose espera os ffmpeg saírem). */
   private closing: Promise<boolean>[] = [];
-  readonly stats: VideoStats = { reader: 0, element: 0, notes: [], repeated: 0, sizes: {}, ms: { open: 0, wait: 0, draw: 0 }, frames: 0 };
+  readonly stats: VideoStats = { reader: 0, element: 0, notes: [], repeated: 0, sizes: {}, ms: { open: 0, wait: 0, draw: 0 }, frames: 0, ahead: 0, preopened: 0 };
+  /** Clipes que ainda vão entrar, já abrindo (ver `preopen`). */
+  private opening = new Map<string, Opening>();
   private probe: OffscreenCanvasRenderingContext2D | null = null;
   /** Arquivos já conferidos com o <video>: o tamanho e as cores (os outros pedaços do mesmo arquivo não conferem de novo). */
   private files = new Map<string, { w: number; h: number; width: number; height: number; cs: VideoColorSpaceInit }>();
@@ -99,27 +120,75 @@ export class ExportVideos {
     return this.clips.has(clipId);
   }
 
-  /** Deixa pronto o quadro do clipe no instante `src` do arquivo (pelo ffmpeg ou posicionando o <video>). */
-  async prepare(clip: VideoClip, project: Project, src: number, protect: ReadonlySet<string>): Promise<void> {
+  /**
+   * Deixa pronto o quadro do clipe no instante `src` do arquivo (pelo ffmpeg ou posicionando o <video>). `next`: o
+   * instante que o clipe vai pedir no quadro seguinte da exportação (se ele continua aparecendo): já fica pedido.
+   */
+  async prepare(clip: VideoClip, project: Project, src: number, protect: ReadonlySet<string>, next?: number): Promise<void> {
     let st = this.clips.get(clip.id);
     if (!st) {
       const t0 = performance.now();
-      st = await this.open(clip, project, src, protect);
+      st = (await this.claim(clip, src)) ?? (await this.open(clip, project, src, protect));
       this.stats.ms.open += performance.now() - t0;
       this.clips.set(clip.id, st);
       if (st.mode === 'reader') {
         this.stats.reader++;
         const size = `${st.w}x${st.h}`;
         this.stats.sizes[size] = (this.stats.sizes[size] ?? 0) + 1;
+        this.askAhead(st, src, next);
       } else this.stats.element++;
       return;
     }
     if (st.mode === 'reader') {
-      if (await this.next(st, src)) return;
+      if (await this.next(st, src)) {
+        this.askAhead(st, src, next);
+        return;
+      }
       this.fallback(st, clip, 'o ffmpeg parou no meio');
     }
     const el = this.pool.element(clip, project, protect);
     if (el) await seekExact(el, src);
+  }
+
+  /**
+   * Um clipe que vai entrar daqui a alguns quadros, no instante `src` do arquivo: liga o ffmpeg dele desde já (achar o
+   * ponto e decodificar até lá leva de meio a dois segundos, que assim correm enquanto os quadros de antes são feitos).
+   * Só para arquivo já conferido com o <video> nesta exportação; os outros abrem na hora, como sempre.
+   */
+  preopen(clip: VideoClip, project: Project, src: number): void {
+    if (!this.enabled || this.clips.has(clip.id) || this.opening.has(clip.id)) return;
+    const media = project.media.find((m) => m.id === clip.mediaId);
+    const path = media ? this.resolve(media) : '';
+    const known = path ? this.files.get(path) : undefined;
+    if (!known || !window.diretor?.framesOpen) return;
+    const st: ClipState = { mode: 'element', id: null, path, w: known.w, h: known.h, width: known.width, height: known.height, cs: known.cs, canvas: null, last: src, pts: null, restarts: 0 };
+    this.opening.set(clip.id, { src, st, got: this.start(st, src).catch(() => null) });
+  }
+
+  /** O clipe aberto antes da hora por `preopen`, com o primeiro quadro já desenhado. null: não foi (ou não deu). */
+  private async claim(clip: VideoClip, src: number): Promise<ClipState | null> {
+    const o = this.opening.get(clip.id);
+    if (!o) return null;
+    this.opening.delete(clip.id);
+    const got = await o.got;
+    if (!got || o.src !== src) {
+      this.closeReader(o.st);
+      return null;
+    }
+    o.st.mode = 'reader';
+    this.draw(o.st, got);
+    this.stats.preopened++;
+    return o.st;
+  }
+
+  /** Pede já o quadro seguinte do clipe (só para a frente e perto: o ffmpeg lê em sequência). */
+  private askAhead(st: ClipState, src: number, next: number | undefined): void {
+    if (next === undefined || st.noAhead || st.id === null || st.mode !== 'reader') return;
+    if (next < src - 1e-6 || next > src + MAX_SKIP) return;
+    // O quadro que está no canvas agora é o que o pedido pode responder com "o mesmo".
+    const have = st.canvas && st.canvasGpu === this.gpu ? st.pts : null;
+    const got: Promise<Got> = window.diretor!.framesGet(st.id, next, have ?? undefined).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }));
+    st.ahead = { id: st.id, src: next, got };
   }
 
   /** O quadro pronto do clipe, quando ele vem do ffmpeg (null: o do <video>). */
@@ -142,6 +211,13 @@ export class ExportVideos {
   async dispose(): Promise<void> {
     for (const st of this.clips.values()) this.closeReader(st);
     this.clips.clear();
+    // Os que estavam abrindo antes da hora: espera ligar para poder desligar.
+    const opening = [...this.opening.values()];
+    this.opening.clear();
+    for (const o of opening) {
+      await o.got;
+      this.closeReader(o.st);
+    }
     const closing = this.closing;
     this.closing = [];
     await Promise.allSettled(closing);
@@ -151,6 +227,7 @@ export class ExportVideos {
     const close = st.id !== null ? window.diretor?.framesClose(st.id) : undefined;
     if (close) this.closing.push(close);
     st.id = null;
+    st.ahead = null;
   }
 
   private fallback(st: ClipState, clip: VideoClip, why?: string): void {
@@ -169,18 +246,39 @@ export class ExportVideos {
   private async next(st: ClipState, src: number): Promise<boolean> {
     const api = window.diretor!;
     try {
-      if (src < st.last - 1e-6 || src > st.last + MAX_SKIP) {
-        if (++st.restarts > MAX_RESTARTS) return false;
-        this.closeReader(st);
-        const r = await api.framesOpen(st.path, src, st.w, st.h);
-        if ('error' in r) return false;
-        st.id = r.id;
-      }
-      if (st.id === null) return false;
       // O canvas tem de ser do lugar certo (placa ou memória) para valer como "já tenho este quadro".
-      const have = st.canvas && st.canvasGpu === this.gpu ? st.pts : null;
+      const valid = !!st.canvas && st.canvasGpu === this.gpu;
       const t0 = performance.now();
-      const r = await api.framesGet(st.id, src, have ?? undefined);
+      let r: Got | null = null;
+      const ahead = st.ahead;
+      st.ahead = null;
+      if (ahead && ahead.id === st.id) {
+        const got = await ahead.got;
+        if ('error' in got) {
+          this.stats.ms.wait += performance.now() - t0;
+          return false;
+        }
+        // Vale se é o instante pedido agora (e, se a resposta foi "o mesmo quadro", se o canvas ainda é o de antes).
+        if (ahead.src === src && (!('same' in got) || valid)) {
+          r = got;
+          this.stats.ahead++;
+        } else {
+          // O ffmpeg já andou para o instante adiantado: recomeça no instante certo, e este clipe não adianta mais.
+          st.noAhead = true;
+          st.last = Infinity;
+        }
+      }
+      if (!r) {
+        if (src < st.last - 1e-6 || src > st.last + MAX_SKIP) {
+          if (++st.restarts > MAX_RESTARTS) return false;
+          this.closeReader(st);
+          const o = await api.framesOpen(st.path, src, st.w, st.h);
+          if ('error' in o) return false;
+          st.id = o.id;
+        }
+        if (st.id === null) return false;
+        r = await api.framesGet(st.id, src, valid ? (st.pts ?? undefined) : undefined);
+      }
       const t1 = performance.now();
       this.stats.ms.wait += t1 - t0;
       if ('error' in r) return false;

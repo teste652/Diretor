@@ -1234,6 +1234,9 @@ const lastExportLog = () => {
       info.videos.ms.wait >= 0 &&
       info.videos.ms.draw >= 0 &&
       info.videos.frames >= 1 &&
+      // O quadro seguinte de cada vídeo é pedido enquanto o atual é desenhado: quase todos chegam assim.
+      info.videos.ahead >= info.videos.frames / 2 &&
+      info.videos.preopened >= 0 &&
       Object.entries(info.videos.sizes ?? {}).some(([size, n]) => /^\d+x\d+$/.test(size) && n >= 1),
     JSON.stringify({ porSegundo: info?.amostra?.porSegundo, videos: info?.videos }),
   );

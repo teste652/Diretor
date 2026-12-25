@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Exportação não fica mais parada esperando os vídeos:** cada quadro de vídeo leva um tempo para atravessar de uma parte do app para a outra (uns 10 ms aqui, 50 ms no notebook do Bruno na bateria), e a exportação ficava esperando. Agora o quadro seguinte já é pedido enquanto o atual é desenhado, e o vídeo que vai entrar na tela começa a abrir 20 quadros antes. O vídeo exportado sai idêntico, quadro a quadro.
 - **Recorte pela luz mais leve:** quando um texto é recortado pela luz de outra camada (um vídeo preto e branco de molde, por exemplo), a conta que vira a luz em transparência agora é feita na placa de vídeo, sem trazer o quadro inteiro para o processador. E vários textos recortados pela mesma camada usam o mesmo molde, montado uma vez por quadro. No "principal", isso tomava perto de um quarto do tempo da exportação. Sem placa de vídeo de verdade, a conta continua no processador; a imagem não muda.
 - **Registro da exportação por segundo:** os quadros de amostra agora dizem também o que mais pesa em cada segundo do vídeo, e o tempo dos vídeos vem separado em abrir o clipe, esperar o quadro e entregar à placa, com o tamanho dos quadros lidos.
 - **Vários textos atrás da mesma pessoa:** o recorte da pessoa é montado uma vez por quadro e os outros textos reaproveitam (antes, cada texto montava o seu, igual). Vale na prévia e na exportação; a imagem não muda.

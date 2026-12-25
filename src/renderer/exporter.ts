@@ -265,6 +265,9 @@ function exportSurface(w: number, h: number, gpu: boolean): ExportSurface {
   return { canvas, ctx: canvas.getContext('2d', { willReadFrequently: !gpu })!, gpu };
 }
 
+/** Quantos quadros antes de um vídeo entrar o ffmpeg dele é ligado (ver ExportVideos.preopen). */
+const OPEN_AHEAD = 20;
+
 let gpuName: string | null = null;
 /** O nome da placa de vídeo, como o WebGL informa ('' se não há WebGL). */
 function gpuRenderer(): string {
@@ -373,9 +376,13 @@ async function renderAndEncode(
         // Um clipe que entra agora abre sozinho (confere o primeiro quadro com o <video>); os que já estão abertos
         // pedem o quadro seguinte todos juntos: com dois ou mais vídeos no quadro, a espera de um não soma à do outro.
         const open = shown.filter((x) => videos.isOpen(x.clip.id));
-        for (const { clip, src } of shown) if (!videos.isOpen(clip.id)) await videos.prepare(clip, project, src, protect);
-        await Promise.all(open.map(({ clip, src }) => videos.prepare(clip, project, src, protect)));
+        // O instante que cada vídeo vai pedir no quadro seguinte: já fica pedido, e chega enquanto este é desenhado.
+        const next = new Map(f + 1 < total ? videosToShow(project, from + (f + 1) / fps).map((x) => [x.clip.id, x.src] as const) : []);
+        for (const { clip, src } of shown) if (!videos.isOpen(clip.id)) await videos.prepare(clip, project, src, protect, next.get(clip.id));
+        await Promise.all(open.map(({ clip, src }) => videos.prepare(clip, project, src, protect, next.get(clip.id))));
         videos.release(protect);
+        // E os vídeos que entram daqui a pouco começam a abrir agora.
+        if (f + OPEN_AHEAD < total) for (const { clip, src } of videosToShow(project, from + (f + OPEN_AHEAD) / fps)) videos.preopen(clip, project, src);
       });
       if (pool.failed.size) return await stop(`Um vídeo parou de abrir durante a exportação: ${[...pool.failed.keys()].join(', ')}`);
       await cutouts.open(project, t);
