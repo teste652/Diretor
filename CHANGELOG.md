@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Texto atrás de alguém, com a prévia tocando:** quando o recorte vem de outro vídeo, o vídeo e o recorte tocavam cada um por si, uns quadros fora um do outro, e aparecia um espaço entre a pessoa e o texto (parado e no vídeo exportado sempre ficou certo). Quanto mais pesada a prévia, maior o espaço. Agora o recorte segue o vídeo de perto, já entra tocando junto com ele, e a prévia só desenha os dois no mesmo quadro (ou, num computador muito ocupado, no vizinho). Vale também para a cópia escondida de um vídeo com **Recortar pessoa**.
 - **Prévia de projeto pesado no tempo certo:** num anúncio de mil camadas, a prévia tocando ficava congelada mais de um segundo de cada vez, sem dar para ver o tempo das animações. Eram três causas, todas corrigidas:
   - Quando a prévia não acompanhava, o Diretor refazia a lista dos trechos pesados no meio do play, e era isso que congelava a tela. Agora não refaz tocando, e a conta (também feita a cada edição) caiu de 1,3 s para 0,1 s nesse projeto.
   - Os trechos prontos eram cortados a cada camada que começa ou acaba: 615 arquivos, muitos com um quadro só, e a prévia passava o tempo trocando de arquivo. Agora são 37, de 1 a 4 segundos, e uma edição refaz só os que ela toca.

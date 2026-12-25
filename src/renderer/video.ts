@@ -1,7 +1,9 @@
 import { fileKey, fileRev } from '../core/fileRev';
 import { type MediaItem, type Project, type VideoClip, findClip } from '../core/model';
 import type { VideoFrame } from '../core/render';
+import { speedOf, toTimeline } from '../core/speed';
 import { SHOWN_SLACK } from '../core/time';
+import { StepMeter, pickTogether } from './matchedShots';
 import { type SlotState, pickSlot, slotsToRelease } from './videoSlots';
 
 /** O endereço do arquivo. Trocado por outro com o mesmo nome, o endereço muda junto: o Chromium não reaproveita o antigo. */
@@ -139,29 +141,31 @@ export class VideoPool {
   }
 
   /** Os últimos quadros mostrados por vídeo, com o tempo de cada um no arquivo (`matched`). */
-  private trails = new Map<string, { el: HTMLVideoElement; shots: { time: number; cv: OffscreenCanvas }[]; step: number }>();
+  private trails = new Map<string, { el: HTMLVideoElement; shots: { time: number; cv: OffscreenCanvas }[]; meter: StepMeter }>();
+  /** O meio do quadro mais novo de cada vídeo na última vez que `matched` olhou, na linha do tempo (s). */
+  private seen = { turn: 0, mid: new Map<string, number>() };
 
   /**
-   * Os quadros destes vídeos num MESMO instante da linha do tempo. Tocando, cada <video> anda por si e um pode estar
-   * uns quadros na frente do outro: o molde de um recorte escorregava em cima do vídeo. Quem está na frente volta para
-   * o quadro que o mais atrasado já mostrou. `time`: o tempo do quadro no arquivo.
+   * Os quadros destes vídeos num MESMO quadro do projeto (`fps`). Tocando, cada <video> anda por si e um pode estar uns
+   * quadros na frente do outro: o molde de um recorte escorregava em cima do vídeo. `time`: o tempo do quadro no arquivo.
+   * `together` falso: ainda não há um quadro em comum; olhar de novo no próximo quadro da tela costuma achar.
    */
-  matched(clips: VideoClip[], timeline: (c: VideoClip, src: number) => number): Map<string, { frame: VideoFrame; time: number }> {
+  matched(clips: VideoClip[], fps: number): { shots: Map<string, { frame: VideoFrame; time: number }>; together: boolean } {
     const out = new Map<string, { frame: VideoFrame; time: number }>();
-    const rows: { clip: VideoClip; live: VideoFrame; trail: { shots: { time: number; cv: OffscreenCanvas }[]; step: number } }[] = [];
+    const rows: { clip: VideoClip; live: VideoFrame; shots: { time: number; cv: OffscreenCanvas }[]; step: number }[] = [];
     for (const clip of clips) {
       const live = this.frame(clip);
       const el = live?.image as HTMLVideoElement | undefined;
       const shot = live && this.snapshot(clip);
       if (!live || !el || !shot) continue;
       let tr = this.trails.get(clip.id);
-      if (!tr || tr.el !== el) this.trails.set(clip.id, (tr = { el, shots: [], step: Infinity }));
+      if (!tr || tr.el !== el) this.trails.set(clip.id, (tr = { el, shots: [], meter: new StepMeter() }));
       const { shots } = tr;
       const last = shots.at(-1);
       if (!last || Math.abs(shot.time - last.time) > 1e-4) {
         // Voltou ou pulou: os de antes não servem mais.
         if (last && (shot.time < last.time || shot.time > last.time + 1)) shots.length = 0;
-        else if (last) tr.step = Math.min(tr.step, shot.time - last.time);
+        else if (last) tr.meter.add(shot.time - last.time);
         const w = el.videoWidth;
         const h = el.videoHeight;
         const old = shots.length >= TRAIL ? shots.shift()!.cv : null;
@@ -170,17 +174,33 @@ export class VideoPool {
         shots.push({ time: shot.time, cv });
       }
       shot.close();
-      rows.push({ clip, live, trail: tr });
+      rows.push({ clip, live, shots, step: tr.meter.step });
     }
     for (const id of this.trails.keys()) if (!clips.some((c) => c.id === id)) this.trails.delete(id);
-    if (!rows.length) return out;
-    // Um quadro vale do tempo dele até o do próximo: o instante é o fim do quadro do mais atrasado.
-    const at = Math.min(...rows.map(({ clip, trail: { shots, step } }) => timeline(clip, shots.at(-1)!.time + (Number.isFinite(step) ? step : 0)))) - 1e-3;
-    for (const { clip, live, trail } of rows) {
-      const shot = [...trail.shots].reverse().find((s) => timeline(clip, s.time) <= at + (Number.isFinite(trail.step) ? 0 : 2e-3)) ?? trail.shots[0];
+    this.seen = { turn: this.seen.turn + 1, mid: new Map(rows.map(({ clip, shots, step }) => [clip.id, toTimeline(clip, shots.at(-1)!.time + step / 2)])) };
+    if (!rows.length) return { shots: out, together: true };
+    const { pick, together } = pickTogether(
+      rows.map(({ clip, shots, step }) => ({ times: shots.map((s) => toTimeline(clip, s.time)), step: step / speedOf(clip) })),
+      fps,
+    );
+    rows.forEach(({ clip, live, shots }, i) => {
+      const shot = shots[pick[i]];
+      // Os de antes do escolhido não voltam a aparecer: a imagem não anda para trás. (Sem um quadro em comum, os antigos
+      // ainda podem formar par com o próximo que chegar.)
+      if (together) shots.splice(0, pick[i]);
       out.set(clip.id, { frame: { ...live, image: shot.cv }, time: shot.time });
-    }
-    return out;
+    });
+    return { shots: out, together };
+  }
+
+  /**
+   * Quanto o quadro mostrado de `a` está na frente do de `b` (s da linha do tempo), na última vez que os dois foram
+   * olhados juntos. Dois elementos com o mesmo currentTime podem mostrar quadros vizinhos: só o quadro diz a verdade.
+   * `turn` muda a cada olhada.
+   */
+  slip(a: VideoClip, b: VideoClip): { by: number; turn: number } | null {
+    const [x, y] = [this.seen.mid.get(a.id), this.seen.mid.get(b.id)];
+    return x === undefined || y === undefined ? null : { by: x - y, turn: this.seen.turn };
   }
 
   /** Largura e altura do vídeo da mídia do clipe, de qualquer elemento dela que já leu o arquivo (o pedaço pode ainda não ter elemento). */
