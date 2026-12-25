@@ -6995,6 +6995,60 @@ await ev(() => {
   );
 }
 
+// Máscara de borda bem larga (a faixa que revela um texto): a imagem dela é pintada menor e esticada, e o quadro sai
+// igual ao da imagem inteira (diferença de poucos tons, só na borda).
+{
+  const soft = await ev(async () => {
+    const d = window.__diretor;
+    d.session.dispatch([
+      { op: 'addClip', clip: { kind: 'title', id: 'mk-faixa', text: 'FAIXA LARGA', start: 0, duration: 3, style: { fontSize: 150 } } },
+      { op: 'setMask', clipId: 'mk-faixa', template: 'rect' },
+      { op: 'setMask', clipId: 'mk-faixa', set: { maskW: 50, maskH: 100, maskX: -10, maskFeather: 300 } },
+    ]);
+    const m = d.softMask;
+    m.reduced = 0;
+    const small = d.colorActions.frame(1);
+    const reduced = m.reduced;
+    m.enabled = false;
+    let full = null;
+    try {
+      full = d.colorActions.frame(1);
+    } finally {
+      m.enabled = true;
+    }
+    d.session.dispatch([{ op: 'setMask', clipId: 'mk-faixa', remove: true }]);
+    const plain = d.colorActions.frame(1);
+    d.session.dispatch([{ op: 'removeClip', clipId: 'mk-faixa' }]);
+    const pixels = async (url) => {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0);
+      return g.getImageData(0, 0, c.width, c.height).data;
+    };
+    if (!small || !full || !plain) return { ok: false, reduced };
+    const a = await pixels(small);
+    const b = await pixels(full);
+    const p = await pixels(plain);
+    let worst = 0;
+    let masked = 0;
+    for (let i = 0; i < a.length; i++) {
+      worst = Math.max(worst, Math.abs(a[i] - b[i]));
+      if (Math.abs(a[i] - p[i]) > 40) masked++;
+    }
+    return { ok: a.length === b.length, worst, masked, reduced };
+  });
+  check(
+    'máscara de borda bem larga: pintada numa imagem menor e esticada, o quadro sai igual ao da imagem inteira',
+    soft.ok && soft.reduced >= 1 && soft.worst <= 4 && soft.masked > 200,
+    JSON.stringify(soft),
+  );
+}
+
 // ---- Borda da pessoa (pedido "ONLY atrás da Lucia"): conferir quadro a quadro, mais pontos, seguir a borda e o pincel.
 // A forma da pessoa fica 4 px maior que o quadrado em todo o clipe: o fundo aparece entre a letra e ele (o vão).
 // Vídeo próprio: um quadrado laranja liso que anda 2 px por quadro (posição par: no yuv420p sai exata; o 1º quadro já

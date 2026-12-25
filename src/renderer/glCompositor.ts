@@ -15,7 +15,7 @@ import { settle } from '../core/attach';
 import { clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, drawText, effectAt, flatWithout3D, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, neonMatte, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, textOutlineReach, type TextLayout, videoRect, withErased, withRamp } from '../core/render';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
-import { masksAt } from '../core/mask';
+import { masksAt, softMaskScale } from '../core/mask';
 import type { TransitionSpan } from '../core/transitions';
 import { compileProgram, GradeProgram, QUAD_VERT, type Turn } from './colorShader';
 import { needsBackdrop } from '../core/textFx';
@@ -358,7 +358,9 @@ export class GLCompositor {
     const pr = set ? planeRect(this.measure, p, c, t, opts) : null;
     if (set && !pr) return true;
     // A chave da máscara sem pintá-la: a imagem só é pedida quando a textura na placa é de outra máscara.
-    const mk = set && pr ? maskImageKey(set, pr.pw, pr.ph, k) : null;
+    // A mesma imagem que o canvas comum usa (menor quando a borda é bem larga: ver softMaskScale).
+    const mq = set && pr ? softMaskScale(set, pr.pw, pr.ph, k) : k;
+    const mk = set && pr ? maskImageKey(set, pr.pw, pr.ph, mq) : null;
     // O molde sai do canvas comum (a outra camada desenhada como ela aparece), do tamanho deste quadro.
     const matte = hasMatte ? (opts.matte ?? matteImage(p, c, t, opts, k)) : null;
     const mp = this.maskProgram();
@@ -388,7 +390,7 @@ export class GLCompositor {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, mt.tex);
       if (mt.key !== mk) {
-        const m = maskImage(set, pr.pw, pr.ph, k);
+        const m = maskImage(set, pr.pw, pr.ph, mq);
         if (!m) return false;
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, m.image);
         mt.key = m.key;

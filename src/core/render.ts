@@ -25,6 +25,7 @@ import {
   maskAt,
   masksAt,
   maskImageSize,
+  softMaskScale,
   maskKey,
   maskShowBox,
   matteSources,
@@ -1745,7 +1746,8 @@ function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Rend
     if (box) span('selecionar por cor', () => applyColorKey(lc, ckey, view, box.x, box.y, box.w, box.h, k, cw, ch), box.w * box.h);
     lc.setTransform(k, 0, 0, k, 0, 0);
   }
-  const m = set && pr ? maskImage(set, pr.pw, pr.ph, k) : null;
+  // A imagem é esticada sobre o plano: com a borda bem larga, uma imagem menor dá o mesmo (ver softMaskScale).
+  const m = set && pr ? maskImage(set, pr.pw, pr.ph, softMaskScale(set, pr.pw, pr.ph, k)) : null;
   if (m && pr && set) {
     // A máscara gira junto com a camada (ela fica no espaço do próprio clipe).
     lc.save();

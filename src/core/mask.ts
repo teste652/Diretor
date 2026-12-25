@@ -1047,6 +1047,34 @@ export function maskImageSize(pw: number, ph: number, k: number): { w: number; h
   return { w: Math.max(1, Math.round(pw * s)), h: Math.max(1, Math.round(ph * s)) };
 }
 
+/** A borda suave ocupa pelo menos tantos pixels da imagem reduzida (ver softMaskScale). */
+const SOFT_MASK_RAMP = 64;
+/** A imagem da máscara de borda larga encolhe no máximo tantas vezes em cada lado. */
+const SOFT_MASK_MAX = 8;
+
+/** Para o teste de ponta a ponta comparar a imagem com e sem a imagem reduzida; `reduced` conta as vezes. */
+export const softMask = { enabled: true, reduced: 0 };
+
+/**
+ * A escala em que a imagem da máscara pode ser pintada quando quem desenha a estica sobre o plano com suavização (o
+ * canvas comum e a placa de vídeo): com a borda suave bem larga em todas as formas, a imagem não tem detalhe fino, e
+ * uma imagem até 8 vezes menor em cada lado, esticada, dá a mesma transparência (diferença de 1 ou 2 em 255, só onde
+ * a borda faz quina). Máscara animada é repintada e mandada à placa a cada quadro: com 16 a 64 vezes menos pixels,
+ * isso quase some. Sem borda larga, ou com ajuste local da borda (pincel), devolve `k`.
+ */
+export function softMaskScale(gs: MaskGeom | MaskSet, pw: number, ph: number, k: number): number {
+  const items = 'items' in gs ? gs.items : [gs];
+  if (!softMask.enabled || !items.length || items.some((g) => g.edits?.length)) return k;
+  const { w } = maskImageSize(pw, ph, k);
+  // Pixels da imagem por pixel do plano, como ela seria pintada inteira.
+  const s = w / Math.max(1, pw);
+  const ramp = Math.min(...items.map((g) => g.feather)) * s;
+  const by = Math.min(SOFT_MASK_MAX, Math.floor(ramp / SOFT_MASK_RAMP));
+  if (by < 2) return k;
+  softMask.reduced++;
+  return s / by;
+}
+
 /** A caixa (em pixels da imagem) que a forma pode cobrir, com a borda suave. */
 function coverBox(g: MaskGeom, iw: number, ih: number, pw: number, ph: number): [number, number, number, number] | null {
   const sx = pw / iw;
