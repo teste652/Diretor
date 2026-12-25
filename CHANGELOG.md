@@ -4,6 +4,8 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Camada escondida não pesa mais:** uma camada com Opacidade 0 era desenhada inteira (com máscara, recorte e Selecionar por cor) para no fim não aparecer. Agora a prévia e a exportação pulam a camada enquanto ela está em 0, e a exportação nem lê o arquivo do vídeo escondido que nada usa. A imagem não muda.
+- **Texto 3D com volume mais leve enquanto as letras entram:** a lateral das letras é refeita a cada quadro da entrada, e para isso a placa de vídeo precisava parar e devolver a imagem do texto. Agora o contorno sai de um desenho pequeno feito à parte. Aqui, a parte do 3D que prendia o app caiu de 31,6 para 3 s em 72 quadros com três textos. Vale na prévia e na exportação; a única diferença na imagem é a beirada da lateral, que anda no máximo cerca de 1 px.
 - **Exportar só o trecho marcado:** dava erro num projeto com um grupo de camadas que entram em horas diferentes. Agora sai, e a imagem é a mesma da prévia: um título cortado no meio não repete a entrada, e a frase que vira de outra ou a cena depois da onda saem certas.
 - **Apagar um trecho da linha do tempo com um grupo:** as camadas de dentro do grupo podiam ir parar fora da hora (andavam duas vezes). Agora andam junto com o grupo.
 - **Sombra de uma camada que passa da beirada do quadro:** aparecia cortada numa linha reta (defeito que entrou com a sombra mais leve). Voltou a ser macia até o fim, como era antes.

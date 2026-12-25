@@ -1294,6 +1294,37 @@ const lastExportLog = () => {
   );
   dropIfOk(mp4Lost, again > 45);
 }
+// Camadas esquecidas (Opacidade 0 e nada as usa): o vídeo sai igual, e o arquivo da escondida nem é lido.
+{
+  const before = lastExportLog()?.videos;
+  const mp4Hidden = join(out, 'exportado-com-escondidas.mp4');
+  const added = await ev(() => {
+    const d = window.__diretor;
+    const v = d.session.project.clips.find((c) => c.kind === 'video');
+    const hide = (clipId) => ({ op: 'setProperty', clipId, prop: 'opacity', value: 0 });
+    const r = d.session.dispatch([
+      { op: 'addClip', clip: { kind: 'video', id: 'escondido', mediaId: v.mediaId, start: 0, duration: 2, row: 1, colorKey: { hue: [340, 40], sat: [10, 100], val: [0, 100] } } },
+      { op: 'updateClip', clipId: 'escondido', set: { muted: true } },
+      hide('escondido'),
+      { op: 'addClip', clip: { kind: 'shape', id: 'escondida', start: 0, duration: 2, shape: { type: 'rect', width: 900, height: 500 } } },
+      { op: 'setMask', clipId: 'escondida', template: 'circle', set: { maskFeather: 40 } },
+      hide('escondida'),
+    ]);
+    return r.ok ? null : r.message;
+  });
+  await ev(() => (window.__diretorExportCanvas = 'placa'));
+  const expHidden = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), mp4Hidden);
+  await ev(() => delete window.__diretorExportCanvas);
+  const info = lastExportLog();
+  const same = expHidden.ok ? psnr(join(out, 'exportado-placa.mp4'), mp4Hidden) : 0;
+  check(
+    'camadas com Opacidade 0 que nada usa: o vídeo sai igual e a exportação não lê nem desenha nenhuma delas',
+    !added && expHidden.ok && same > 60 && info?.videos?.reader === before?.reader && info?.videos?.frames <= before?.frames && !info?.amostra?.partes?.some((x) => x.nome === 'selecionar por cor'),
+    JSON.stringify({ added, same, antes: [before?.reader, before?.frames], depois: [info?.videos?.reader, info?.videos?.frames], error: expHidden.error ?? null }),
+  );
+  dropIfOk(mp4Hidden, same > 60);
+  await ev(() => window.__diretor.session.undo());
+}
 const probe = spawnSync(FFMPEG, ['-hide_banner', '-i', mp4], { encoding: 'utf8' }).stderr;
 const dur = /Duration: (\d+):(\d+):([\d.]+)/.exec(probe);
 const seconds = dur ? Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]) : 0;

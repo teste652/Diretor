@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { CHECK_ROUNDS, CheckLedger, checksForAi, requiredChecks } from '../src/core/aiChecks';
 import { coverageWarnings } from '../src/core/coverage';
-import { forgottenLayers } from '../src/core/forgotten';
+import { forgottenLayers, unreadVideos } from '../src/core/forgotten';
 import type { Op } from '../src/core/operations';
+import { drawItemsAt, seenItems } from '../src/core/render';
 import { base, run } from './fixtures';
 
 const behindOps: Op[] = [
@@ -81,5 +82,35 @@ describe('camadas esquecidas', () => {
     const video = run(base(), [hide('v1')]);
     const heard = video.media.find((m) => m.id === (video.clips.find((c) => c.id === 'v1') as { mediaId: string }).mediaId)!.hasAudio;
     expect(forgottenLayers(video).some((c) => c.id === 'v1')).toBe(!heard);
+  });
+
+  it('a camada com opacidade 0 não é desenhada, mas continua separando as cenas 3D', () => {
+    const ids = (p: ReturnType<typeof base>, t = 0.5) => seenItems(drawItemsAt(p, t), t).map((l) => (l.kind === 'clip' ? l.clip.id : l.kind === 'scene' ? l.clips.map((c) => c.id) : l.kind));
+    expect(ids(base())).toEqual(['v1', 't1', 'c1']);
+    expect(ids(run(base(), [hide('t1')]))).toEqual(['v1', 'c1']);
+    // Com pontos, só some enquanto está em 0.
+    const fade = run(base(), [
+      { op: 'setKeyframe', clipId: 't1', prop: 'opacity', t: 0, v: 0, ease: 'hold' },
+      { op: 'setKeyframe', clipId: 't1', prop: 'opacity', t: 1, v: 1 },
+    ]);
+    expect([0.5, 1.2].map((t) => ids(fade, t).includes('t1'))).toEqual([false, true]);
+    // Com rastro ela pode aparecer noutro instante de dentro do quadro: segue o caminho de sempre.
+    expect(ids(run(fade, [{ op: 'updateClip', clipId: 't1', set: { motionBlur: 50 } } as Op]))).toContain('t1');
+    const title = (id: string, extra: object = {}): Op => ({ op: 'addClip', clip: { kind: 'title', id, text: 'A', start: 0, duration: 3, ...extra } }) as Op;
+    const p = run(base(), [title('a', { threeD: true }), title('meio'), title('b', { threeD: true }), hide('meio')]);
+    expect(ids(p).filter((x) => Array.isArray(x))).toEqual([['a'], ['b']]);
+    expect(ids(p)).not.toContain('meio');
+    // A cena em que tudo está escondido também sai.
+    expect(ids(run(p, [hide('b')])).filter((x) => Array.isArray(x))).toEqual([['a']]);
+  });
+
+  it('a exportação não lê o vídeo escondido que nada usa', () => {
+    const copy: Op[] = [{ op: 'addClip', clip: { kind: 'video', id: 'v9', mediaId: 'm1', start: 0, duration: 3, row: 1 } } as Op, { op: 'updateClip', clipId: 'v9', set: { muted: true } } as Op];
+    expect([...unreadVideos(run(base(), copy))]).toEqual([]);
+    const p = run(base(), [...copy, hide('v9')]);
+    expect([...unreadVideos(p)]).toEqual(['v9']);
+    // Citado por outra camada (como o vídeo em que um texto está preso), continua sendo lido.
+    const cited = { ...p, clips: p.clips.map((c) => (c.id === 't1' ? { ...c, glue: { videoId: 'v9' } } : c)) } as unknown as typeof p;
+    expect([...unreadVideos(cited)]).toEqual([]);
   });
 });

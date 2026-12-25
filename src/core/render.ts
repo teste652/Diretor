@@ -408,6 +408,27 @@ function cutByWaves(p: Project, t: number, items: DrawItem[]): DrawItem[] {
 }
 
 /**
+ * A camada não aparece neste instante: a Opacidade está em 0. Com Rastro ao andar ela pode aparecer noutro instante de
+ * dentro do quadro, e com efeito de vídeo os letreiros da câmera são desenhados à parte: essas seguem o caminho normal.
+ */
+const unseen = (c: VisualClip, t: number): boolean => evalClipProp(c, 'opacity', t) <= 0 && !('motionBlur' in c && c.motionBlur) && !('videoFx' in c && c.videoFx);
+
+/**
+ * O que vale a pena desenhar: sem as camadas com Opacidade 0. O quadro sai igual, mas uma camada escondida com máscara,
+ * recorte ou Selecionar por cor custava tanto quanto uma que aparece. É a última conta da lista: uma camada plana entre
+ * duas 3D separa as cenas mesmo escondida.
+ */
+export function seenItems(items: DrawItem[], t: number): DrawItem[] {
+  return items.flatMap<DrawItem>((l) => {
+    if (l.kind === 'clip') return unseen(l.clip, t) ? [] : [l];
+    if (l.kind === 'scene') return l.clips.every((c) => unseen(c, t)) ? [] : [l];
+    if (l.kind !== 'group' || l.wrap) return [l];
+    const inside = l.opacity > 0 ? seenItems(l.items, t) : [];
+    return inside.length ? [{ ...l, items: inside }] : [];
+  });
+}
+
+/**
  * O círculo de uma onda no instante (px do projeto, a partir do canto de cima à esquerda): o centro, o raio de agora
  * e o raio final. O centro é a Posição da onda, somada ao meio da camada que ela segue.
  */
@@ -2804,7 +2825,8 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
   // Um lado de transição no 3D: a cena só com ele (o vídeo continua onde a câmera o vê durante a troca).
   const side = (lc: Ctx2D, c: VideoClip) => (is3D(c) ? drawScene(lc, p, [c], t, opts, k) : drawVideo(lc, p, c, t, opts, k));
   opts.probe?.('preparo', 0);
-  for (const l of drawItemsAt(p, t)) {
+  // (No Ver máscara e no conta-gotas, a camada escondida também passa: o painel conta com o tamanho da área dela.)
+  for (const l of opts.keyView ? drawItemsAt(p, t) : seenItems(drawItemsAt(p, t), t)) {
     if (l.kind === 'group') {
       drawGroup(ctx, p, l, t, opts, k, 0);
       opts.probe?.(l.cuts ? 'onda em círculo' : l.wrap ? 'grupo como peça só' : 'grupo meio transparente', l.items.length);

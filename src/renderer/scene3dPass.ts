@@ -216,10 +216,16 @@ const fxOf = (m: THREE.Material): Fx | undefined => m.userData.fx as Fx | undefi
 /** O contorno da parte visível de uma imagem e a cor da beirada espalhada (a textura da lateral). */
 interface Outline {
   id: number;
+  /** O tamanho da imagem lida. */
+  w: number;
+  h: number;
   loops: Loop[];
-  side: OffscreenCanvas;
+  /** null: a lateral tem cor escolhida e não lê a da beirada. */
+  side: OffscreenCanvas | null;
   /** Impressão digital do alfa lido (imagem recortada pela máscara: refaz só quando muda). */
   hash: number;
+  /** A do formato só (sem a opacidade de cada letra): o mesmo formato tem os mesmos contornos. */
+  shape: number;
   /** Texto com letras entrando ou saindo: quanto falta para cada ponto dos contornos ficar opaco (0 a 1). */
   fades?: Float32Array[];
   /** Só no texto: onde a frente tapa a lateral (alfa: letra inteira 60%, letra meio transparente 100%). */
@@ -237,6 +243,16 @@ interface Body {
   veils?: { face: THREE.Mesh; walls: THREE.Mesh; soft?: THREE.Mesh };
   sideTex: THREE.Texture | null;
   outline: Outline;
+}
+
+/**
+ * Pinta o texto de novo, pequeno (`w`×`h`), para ler o contorno: trazer da placa de vídeo a imagem grande parava tudo até
+ * ela terminar o que estava desenhando, a cada quadro. `whole`: com todas as letras opacas. `faded`: há letras meio
+ * transparentes (sem elas, os dois desenhos são o mesmo).
+ */
+interface SmallText {
+  faded: boolean;
+  paint(g: OffscreenCanvasRenderingContext2D, w: number, h: number, whole: boolean): void;
 }
 
 interface Entry {
@@ -260,8 +276,8 @@ interface Entry {
   /** O contorno lido da imagem recortada pela máscara, com o carimbo dela (igual, não lê de novo). */
   outlineOf?: { image: object; stamp: number | string; outline: Outline | null };
   sprite: OffscreenCanvas | null;
-  /** O texto com volume e letras meio transparentes: o mesmo desenho com todas opacas (null: já estão). */
-  whole?: OffscreenCanvas | null;
+  /** O texto com volume: pinta o mesmo desenho no tamanho em que o contorno é lido (ver SmallText). */
+  small?: SmallText;
   used: number;
   /** O desenho (render) em que a camada apareceu pela última vez. */
   usedIn: number;
@@ -284,6 +300,8 @@ const OUTLINE_SIZE = 768;
 const OUTLINE_SIZE_MASKED = 256;
 /** O texto com volume e o próprio desenho: um pouco maior, que as letras têm quinas. */
 const OUTLINE_SIZE_TEXT = 1024;
+/** Até onde (px da imagem lida) a cor da beirada é espalhada no texto: a lateral lê bem em cima do contorno. */
+const BLEED_TEXT = 8;
 /** No texto, só a letra já opaca tem lateral: na que ainda está aparecendo, ela se veria por dentro, através da frente. */
 const SOLID_ALPHA = 245;
 /** Contornos já lidos, por arquivo de imagem. */
@@ -309,44 +327,55 @@ function veilOf(whole: Uint8Array, real: Uint8ClampedArray | null, w: number, h:
   const cv = new OffscreenCanvas(w, h);
   const g = cv.getContext('2d')!;
   const d = g.createImageData(w, h);
-  for (let i = 0; i < whole.length; i++) if (whole[i] >= 128) d.data[i * 4 + 3] = real && real[i * 4 + 3] < whole[i] * 0.98 ? 255 : 153;
+  // Preto com alfa (o alfa é o byte de cima).
+  const px = new Uint32Array(d.data.buffer);
+  for (let i = 0; i < whole.length; i++) if (whole[i] >= 128) px[i] = real && real[i * 4 + 3] < whole[i] * 0.98 ? 0xff000000 : 0x99000000;
   g.putImageData(d, 0, 0);
   return cv;
 }
 
-function readOutline(image: TexImageSource | OffscreenCanvas, w: number, h: number, maxSide: number, reuse?: Outline | null, text?: { whole?: OffscreenCanvas | null }): Outline | null {
+function readOutline(image: TexImageSource | OffscreenCanvas, w: number, h: number, maxSide: number, side: boolean, reuse?: Outline | null, text?: SmallText): Outline | null {
   const k = Math.min(1, maxSide / Math.max(w, h));
   const tw = Math.max(1, Math.round(w * k));
   const th = Math.max(1, Math.round(h * k));
   try {
     const cv = new OffscreenCanvas(tw, th);
     const g = cv.getContext('2d', { willReadFrequently: true })!;
-    const read = (src: CanvasImageSource) => {
+    const read = (whole: boolean) => {
+      g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, tw, th);
-      g.drawImage(src, 0, 0, tw, th);
+      if (text) text.paint(g, tw, th, whole);
+      else g.drawImage(image as CanvasImageSource, 0, 0, tw, th);
       return g.getImageData(0, 0, tw, th);
     };
     // Letras meio transparentes: o contorno sai do desenho com todas opacas, e a opacidade de cada uma, do de verdade.
-    const real = text?.whole ? read(image as CanvasImageSource).data : null;
-    const data = read((text?.whole ?? image) as CanvasImageSource);
+    const real = text?.faded ? read(false).data : null;
+    const data = read(!!text?.faded);
     const alpha = new Uint8Array(tw * th);
-    let hash = 2166136261 ^ tw ^ (th << 16);
+    let shape = 2166136261 ^ tw ^ (th << 16);
+    let hash = shape;
     for (let i = 0; i < alpha.length; i++) {
       alpha[i] = data.data[i * 4 + 3];
-      hash = Math.imul(hash ^ alpha[i], 16777619);
+      shape = Math.imul(shape ^ alpha[i], 16777619);
       if (real) hash = Math.imul(hash ^ real[i * 4 + 3], 16777619);
     }
-    if (reuse && reuse.hash === hash && reuse.side.width === tw && reuse.side.height === th) return reuse;
-    const loops = traceAlpha(alpha, tw, th, text ? { threshold: SOLID_ALPHA } : {});
+    hash = Math.imul(hash ^ shape, 16777619);
+    const same = reuse && reuse.w === tw && reuse.h === th && (reuse.side || !side) ? reuse : null;
+    if (same?.hash === hash) return same;
+    // Só a opacidade das letras mudou: os contornos são os mesmos.
+    const loops = same?.shape === shape ? same.loops : traceAlpha(alpha, tw, th, text ? { threshold: SOLID_ALPHA } : {});
     let fades: Float32Array[] | undefined;
     if (real) {
       const all = loops.map((l) => Float32Array.from({ length: l.length / 2 }, (_, i) => fadeAt(alpha, real, tw, th, l[i * 2] * tw, l[i * 2 + 1] * th)));
       if (all.some((f) => f.some((x) => x > 0))) fades = all;
     }
     const veil = text ? veilOf(alpha, real, tw, th) : undefined;
-    bleedColors(data.data, tw, th);
-    g.putImageData(data, 0, 0);
-    return { id: ++outlineSeq, loops, side: cv, hash, ...(fades ? { fades } : {}), ...(veil ? { veil } : {}) };
+    if (side) {
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      bleedColors(data.data, tw, th, undefined, text ? BLEED_TEXT : undefined);
+      g.putImageData(data, 0, 0);
+    }
+    return { id: ++outlineSeq, w: tw, h: th, loops, side: side ? cv : null, hash, shape, ...(fades ? { fades } : {}), ...(veil ? { veil } : {}) };
   } catch (e) {
     console.warn('Contorno da imagem 3D não saiu:', e);
     return null;
@@ -529,14 +558,15 @@ class Scene3DPass {
   }
 
   /** O contorno da imagem: o do arquivo é lido uma vez; o recortado pela máscara, de novo só quando o recorte muda. */
-  private outlineFor(e: Entry, image: TexImageSource | OffscreenCanvas, text?: string): Outline | null {
+  private outlineFor(e: Entry, image: TexImageSource | OffscreenCanvas, side: boolean, text?: string): Outline | null {
     const { w, h } = sourceSize(image);
     if (!w || !h) return null;
     if (typeof HTMLImageElement !== 'undefined' && image instanceof HTMLImageElement) {
       const key = `${image.src}|${w}x${h}`;
       let o = outlines.get(key);
       if (!o) {
-        const read = readOutline(image, w, h, OUTLINE_SIZE);
+        // (Lida uma vez para todas as camadas com esta imagem: a cor da beirada vem sempre junto.)
+        const read = readOutline(image, w, h, OUTLINE_SIZE, true);
         if (!read) return null;
         o = read;
         if (outlines.size >= 24) outlines.delete(outlines.keys().next().value!);
@@ -547,15 +577,15 @@ class Scene3DPass {
     // Recortada pela máscara: lida de novo só quando o recorte muda (o mesmo canvas com o mesmo carimbo é o mesmo desenho).
     const stamp = text ?? contentStamp(image);
     const was = e.outlineOf;
-    if (stamp !== null && was && was.image === image && was.stamp === stamp) return was.outline;
-    const o = readOutline(image, w, h, text ? OUTLINE_SIZE_TEXT : OUTLINE_SIZE_MASKED, e.body?.outline, text ? { whole: e.whole } : undefined);
+    if (stamp !== null && was && was.image === image && was.stamp === stamp && (was.outline?.side || !side)) return was.outline;
+    const o = readOutline(image, w, h, text ? OUTLINE_SIZE_TEXT : OUTLINE_SIZE_MASKED, side, e.body?.outline, text ? e.small : undefined);
     e.outlineOf = stamp === null ? undefined : { image, stamp, outline: o };
     return o;
   }
 
   /** O volume de uma imagem 3D de `fit.w`×`fit.h` px (null: a imagem não tem parte visível). `text`: a chave do desenho de um texto. */
   private imageBody(e: Entry, image: TexImageSource | OffscreenCanvas, fit: { w: number; h: number }, solid: Solid3D, text?: string): Body | null {
-    const outline = this.outlineFor(e, image, text);
+    const outline = this.outlineFor(e, image, !solid.side, text);
     if (!outline || !outline.loops.length) return null;
     const key = JSON.stringify([outline.id, fit.w, fit.h, solid.depth, solid.material, solid.side ?? '', solid.sideBack ?? '']);
     let b = e.body;
@@ -574,7 +604,7 @@ class Scene3DPass {
       };
       let sideTex: THREE.Texture | null = null;
       if (!solid.side) {
-        sideTex = new THREE.Texture(outline.side as never);
+        sideTex = new THREE.Texture(outline.side! as never);
         sideTex.colorSpace = THREE.SRGBColorSpace;
         sideTex.generateMipmaps = false;
         sideTex.minFilter = THREE.LinearFilter;
@@ -719,19 +749,18 @@ class Scene3DPass {
     const m = set ? maskImage(set, pw, ph, q) : null;
     const cv = e.sprite && e.sprite.width === w && e.sprite.height === h ? e.sprite : new OffscreenCanvas(w, h);
     e.sprite = cv;
-    const paint = (to: OffscreenCanvas, whole: boolean) => {
-      const g = to.getContext('2d')!;
+    // `tw`×`th`: o tamanho da imagem (a da textura, ou uma pequena para ler o contorno).
+    const paint = (g: OffscreenCanvasRenderingContext2D, tw: number, th: number, whole: boolean) => {
       g.setTransform(1, 0, 0, 1, 0, 0);
-      g.clearRect(0, 0, w, h);
-      g.setTransform(q, 0, 0, q, 0, 0);
+      g.clearRect(0, 0, tw, th);
+      g.setTransform((q * tw) / w, 0, 0, (q * th) / h, 0, 0);
       // No 3D o giro vem da matriz da camada: a imagem do texto sai sem giro.
       // No 3D não há o que está atrás do texto: o vazado sai como texto comum (sem o quadro).
-      drawText(g, c, { ...L, cx: bw / 2, cy: bh / 2, scale: 1, stretch: undefined, opacity: 1, turn: 0, frame: undefined, glide: false, whole }, k);
+      drawText(g, c, { ...L, cx: bw / 2, cy: bh / 2, scale: 1, stretch: undefined, opacity: 1, turn: 0, frame: undefined, glide: false, whole }, (k * tw) / w);
       if (set) cutSprite(g, set, m, (bw - pw) / 2, (bh - ph) / 2, pw, ph);
     };
-    paint(cv, false);
-    e.whole = null;
-    if (solid && L.fx?.faded) paint((e.whole = new OffscreenCanvas(w, h)), true);
+    paint(cv.getContext('2d')!, w, h, false);
+    e.small = solid ? { faded: !!L.fx?.faded, paint } : undefined;
     // A imagem é um canvas guardado: troca a chave antes de subir (o plano é refeito com a textura nova).
     e.key = '';
     return this.texturedPlane(e, key, cv, w / q, h / q);

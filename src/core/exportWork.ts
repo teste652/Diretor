@@ -2,7 +2,7 @@
 // projeto que começa leve e depois enche a tela (o anúncio do Map(IA) mostrava ~10 min e levou mais de 2 h).
 
 import type { Project } from './model';
-import { drawItemsAt, trailShots } from './render';
+import { drawItemsAt, seenItems, trailShots } from './render';
 
 /** O que um quadro vazio custa (ler o quadro pronto e mandar para o arquivo), em desenhos de camada. */
 export const WORK_BASE = 40;
@@ -16,7 +16,7 @@ export const WORK_STEP = 0.25;
 export function workAt(p: Project, t: number, k = 1, trail = true): number {
   const opts = { trail };
   let work = WORK_BASE;
-  for (const item of drawItemsAt(p, t)) {
+  for (const item of seenItems(drawItemsAt(p, t), t)) {
     if (item.kind === 'scene') work += item.clips.length * trailShots(p, item.clips, t, k, opts);
     else if (item.kind === 'clip') work += trailShots(p, [item.clip], t, k, opts);
     else work += 2;
