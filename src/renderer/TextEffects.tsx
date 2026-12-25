@@ -126,7 +126,7 @@ function CurveFields({ clip: c, pick, slot }: { clip: TextClip; pick: TextFxPick
       : [{ op: 'textEffect', clipId: c.id, effect: pick.effect, ...patch }];
     run(ops, `${textEffect(pick.effect)!.label}: ${label}`);
   };
-  const num = (label: string, value: number, unit: string, min: number, max: number, step: number, digits: number, key: 'rise' | 'side' | 'gap' | 'each' | 'wait' | 'thick' | 'angle' | 'edge', title: string) => (
+  const num = (label: string, value: number, unit: string, min: number, max: number, step: number, digits: number, key: 'rise' | 'side' | 'gap' | 'each' | 'wait' | 'thick' | 'angle' | 'edge' | 'blur', title: string) => (
     <div className="field" title={title}>
       <label>{label}</label>
       <div className="unit-field">
@@ -160,6 +160,7 @@ function CurveFields({ clip: c, pick, slot }: { clip: TextClip; pick: TextFxPick
       {extra('thick') && num('Espessura', px('thick'), 'px', FX_EXTRAS.thick.min, FX_EXTRAS.thick.max, 0.5, 1, 'thick', 'A grossura da linha que escreve.')}
       {extra('angle') && num('Inclinação', pick.angle ?? FX_EXTRAS.angle.def, '°', -90, 90, 1, 0, 'angle', '0 revela da esquerda para a direita; 90, de cima para baixo.')}
       {extra('edge') && num('Borda macia', px('edge'), 'px', 0, FX_EXTRAS.edge.max, 1, 0, 'edge', 'Quanto maior, mais suave o texto surge.')}
+      {extra('blur') && num('Desfoque', pick.blur ?? 0, 'px', 0, FX_EXTRAS.blur.max, 1, 0, 'blur', out ? 'Cada letra sai desfocando até este tanto. 0: sai nítida.' : 'Cada letra nasce desfocada e fica nítida ao chegar no lugar. 0: já nasce nítida.')}
       {id === 'neonWrite' && (
         <div className="field" title="A cor da linha que escreve. Sem mexer: a cor do neon ou do texto.">
           <label>Cor da linha</label>

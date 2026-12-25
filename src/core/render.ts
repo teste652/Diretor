@@ -428,6 +428,22 @@ export function waveCircle(p: Project, w: WaveClip, t: number, drag?: RenderOpti
   return { x, y, max, r: Math.max(0, max * (w.wave.close ? 1 - e : e)) };
 }
 
+/** Em quantos pontos o degradê do rastro da onda é medido. */
+const WAVE_STOPS = 96;
+
+/**
+ * O rastro da onda (`motionBlur`): os raios que o círculo tem enquanto o quadro fica "aberto", como nas outras camadas.
+ * Um raio só: a onda não tem rastro, ou o círculo mal anda neste quadro. O centro é o do instante.
+ */
+export function waveRadii(p: Project, w: WaveClip, o: { r: number; max: number }, t: number, opts: Pick<RenderOptions, 'trail'>, k: number): number[] {
+  if (!w.motionBlur || opts.trail === false) return [o.r];
+  const open = w.motionBlur / 100 / p.settings.fps;
+  const [from, to] = [Math.max(t - open / 2, w.start), Math.min(t + open / 2, w.start + w.duration)];
+  const at = (time: number) => Math.max(0, o.max * (w.wave.close ? 1 - waveProgress(w, time) : waveProgress(w, time)));
+  const n = to > from ? blurSamples(Math.abs(at(to) - at(from)) * k) : 1;
+  return n < 2 ? [o.r] : Array.from({ length: n }, (_, i) => at(from + ((to - from) * (i + 0.5)) / n));
+}
+
 /** Corta o que está no canvas pelo círculo de cada onda (o canvas no tamanho do quadro, já na escala `k`). */
 function cutCanvas(g: Ctx2D, p: Project, cuts: WaveCut[], t: number, opts: RenderOptions, k: number): void {
   const { width: W, height: H } = p.settings;
@@ -441,9 +457,20 @@ function cutCanvas(g: Ctx2D, p: Project, cuts: WaveCut[], t: number, opts: Rende
     if (!isWave(w)) continue;
     const o = waveCircle(p, w, t, opts.dragOffset);
     const soft = Math.max(1 / k, w.wave.soft);
-    const disc = g.createRadialGradient(o.x, o.y, Math.max(0, o.r - soft / 2), o.x, o.y, o.r + soft / 2);
-    disc.addColorStop(0, 'rgba(0,0,0,1)');
-    disc.addColorStop(1, 'rgba(0,0,0,0)');
+    const radii = waveRadii(p, w, o, t, opts, k);
+    const [near, far] = [Math.max(0, Math.min(...radii) - soft / 2), Math.max(...radii) + soft / 2];
+    const disc = g.createRadialGradient(o.x, o.y, near, o.x, o.y, far);
+    if (radii.length < 2) {
+      disc.addColorStop(0, 'rgba(0,0,0,1)');
+      disc.addColorStop(1, 'rgba(0,0,0,0)');
+    } else {
+      // Com rastro: em cada ponto, a parte do tempo do quadro em que ele esteve dentro do círculo.
+      for (let i = 0; i <= WAVE_STOPS; i++) {
+        const d = near + ((far - near) * i) / WAVE_STOPS;
+        const a = radii.reduce((sum, r) => sum + Math.min(1, Math.max(0, (r + soft / 2 - d) / soft)), 0) / radii.length;
+        disc.addColorStop(i / WAVE_STOPS, `rgba(0,0,0,${a.toFixed(4)})`);
+      }
+    }
     g.globalCompositeOperation = cut.inside ? 'destination-in' : 'destination-out';
     g.fillStyle = disc;
     g.fillRect(0, 0, W, H);
@@ -467,6 +494,15 @@ export function reactionAt(p: Project, c: ShapeClip, t: number, opts?: RenderOpt
   return { x: o.x + o.w / 2, y: o.y + o.h / 2, r: (o.w + o.h) / 4, ...numbers };
 }
 
+/** Quanto os pontos de um fundo que reage andam (px, no máximo) entre os instantes `a` e `b` do mesmo quadro. */
+function reactionTravel(a: Shot, b: Shot, ca: ShapeClip, cb: ShapeClip): number {
+  const [ra, rb] = [reactionAt(a.p, ca, a.t), reactionAt(b.p, cb, b.t)];
+  if (!ra || !rb) return 0;
+  const moved = Math.abs(ra.r - rb.r) + Math.hypot(ra.x - rb.x, ra.y - rb.y);
+  // A conta do afastamento (q = u²(3 − 2u)) sobe no máximo 1,5 por faixa.
+  return Math.max(Math.abs(ra.force), Math.abs(rb.force)) * Math.min(1, (1.5 * moved) / Math.max(1, Math.min(ra.band, rb.band)));
+}
+
 /** As paradas do anel da onda: onde (0 a 1, de dentro para fora), a cor (brilho ou miolo) e a opacidade. */
 const RING_STOPS = (at: number): [number, 'glow' | 'core', number][] => [
   [0, 'glow', 0],
@@ -480,21 +516,48 @@ const RING_STOPS = (at: number): [number, 'glow' | 'core', number][] => [
  * O anel de luz da Onda em círculo: um degradê redondo em volta da borda do círculo (de `inner` px para dentro a
  * `outer` px para fora), mais forte no miolo, que enfraquece conforme o círculo chega ao raio final.
  */
-function drawWaveRing(ctx: Ctx2D, p: Project, c: WaveClip, t: number, opts: RenderOptions): void {
+function drawWaveRing(ctx: Ctx2D, p: Project, c: WaveClip, t: number, opts: RenderOptions, k: number): void {
   const w = c.wave;
   if (!w.ring || t < c.start || t >= c.start + c.duration) return;
   const o = waveCircle(p, c, t, opts.dragOffset);
-  const alpha = Math.min(1, Math.max(0, evalClipProp(c, 'opacity', t))) * (w.power / 100) * Math.min(1, Math.max(0, 1.15 - (1.1316 * o.r) / Math.max(1, o.max)));
-  const [from, to] = [o.r - w.inner, o.r + w.outer];
-  if (alpha <= 0 || to <= 0 || to - from <= 0) return;
+  const power = Math.min(1, Math.max(0, evalClipProp(c, 'opacity', t))) * (w.power / 100);
+  const strength = (r: number) => power * Math.min(1, Math.max(0, 1.15 - (1.1316 * r) / Math.max(1, o.max)));
+  const wide = w.inner + w.outer;
   const rgb = { glow: hexRgb(w.glow) ?? [143, 136, 255], core: hexRgb(w.core) ?? [235, 233, 255] };
-  // Em px a partir do centro; a parte que cairia antes do centro (raio negativo) é cortada no ponto certo do degradê.
-  let stops = RING_STOPS(w.inner / (w.inner + w.outer)).map(([at, tone, a]) => ({ r: from + at * (to - from), c: [...rgb[tone], a] }));
-  if (from < 0) {
-    const i = stops.findIndex((s) => s.r > 0);
-    const [a, b] = [stops[i - 1], stops[i]];
-    const u = (0 - a.r) / Math.max(1e-6, b.r - a.r);
-    stops = [{ r: 0, c: a.c.map((v, j) => v + (b.c[j] - v) * u) }, ...stops.slice(i)];
+  const look = RING_STOPS(w.inner / wide).map(([at, tone, a]) => ({ at, c: [...rgb[tone], a] }));
+  const radii = waveRadii(p, c, o, t, opts, k);
+  const [from, to] = [Math.min(...radii) - w.inner, Math.max(...radii) + w.outer];
+  if (to <= 0 || wide <= 0 || Math.max(...radii.map(strength)) <= 0) return;
+  let alpha = strength(o.r);
+  let stops: { r: number; c: number[] }[];
+  if (radii.length < 2) {
+    // Em px a partir do centro; a parte que cairia antes do centro (raio negativo) é cortada no ponto certo do degradê.
+    stops = look.map((s) => ({ r: from + s.at * wide, c: s.c }));
+    if (from < 0) {
+      const i = stops.findIndex((s) => s.r > 0);
+      const [a, b] = [stops[i - 1], stops[i]];
+      const u = (0 - a.r) / Math.max(1e-6, b.r - a.r);
+      stops = [{ r: 0, c: a.c.map((v, j) => v + (b.c[j] - v) * u) }, ...stops.slice(i)];
+    }
+  } else {
+    // Com rastro: a média do anel em cada raio por onde ele passou neste quadro (cada cor pesa pela opacidade dela).
+    alpha = 1;
+    const r0 = Math.max(0, from);
+    stops = Array.from({ length: WAVE_STOPS + 1 }, (_, i) => {
+      const r = r0 + ((to - r0) * i) / WAVE_STOPS;
+      const sum = [0, 0, 0, 0];
+      for (const x of radii) {
+        const at = (r - (x - w.inner)) / wide;
+        if (at <= 0 || at >= 1) continue;
+        const n = look.findIndex((s) => s.at >= at);
+        const [a, b] = [look[n - 1], look[n]];
+        const mid = a.c.map((v, j) => v + ((b.c[j] - v) * (at - a.at)) / Math.max(1e-6, b.at - a.at));
+        const weight = (mid[3] * strength(x)) / radii.length;
+        for (let j = 0; j < 3; j++) sum[j] += mid[j] * weight;
+        sum[3] += weight;
+      }
+      return { r, c: sum[3] ? [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3], sum[3]] : [...rgb.glow, 0] };
+    });
   }
   const r0 = Math.max(0, from);
   const ring = ctx.createRadialGradient(o.x, o.y, r0, o.x, o.y, to);
@@ -913,7 +976,7 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
 
 function drawShape(ctx: Ctx2D, p: Project, c: ShapeClip, t: number, opts: RenderOptions): void {
   // A Onda em círculo não tem forma: o desenho dela é o anel.
-  if (isWave(c)) return drawWaveRing(ctx, p, c, t, opts);
+  if (isWave(c)) return drawWaveRing(ctx, p, c, t, opts, opts.scale ?? 1);
   const r = shapeRect(p, c, t, opts.dragOffset);
   if (r.opacity <= 0 || r.w <= 0 || r.h <= 0) return;
   ctx.save();
@@ -1242,7 +1305,10 @@ function trailSpan(p: Project, clips: readonly Clip[], t: number, k: number, opt
   if (!(to > from) || !a || !b) return null;
   let far = 0;
   clips.forEach((c, i) => {
-    if (!('motionBlur' in c && c.motionBlur)) return;
+    // A onda faz o rastro dela sozinha (waveRadii): o que anda nela é o raio, não a caixa.
+    if (!('motionBlur' in c && c.motionBlur) || isWave(c)) return;
+    // O fundo que reage a uma onda: ele fica parado, quem anda são os pontos.
+    if (c.kind === 'shape') far = Math.max(far, reactionTravel(a, b, a.clips[i] as ShapeClip, b.clips[i] as ShapeClip));
     const [qa, qb] = [layerQuad(a.p, a.clips[i], from), layerQuad(b.p, b.clips[i], to)];
     if (qa && qb) qa.forEach((v, j) => (far = Math.max(far, Math.hypot(v[0] - qb[j][0], v[1] - qb[j][1]))));
     // A frase que nasce de outra: o título fica parado, quem anda são as letras.

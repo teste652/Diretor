@@ -55,6 +55,24 @@ describe('Subir em curva (letterCurve)', () => {
     expect(slow.dy).toBeGreaterThan(0);
   });
 
+  it('Desfoque: a letra nasce desfocada e fica nítida no lugar; na saída, desfoca; sem ele, nada muda', () => {
+    const pick: TextFxPick = { effect: 'letterCurve', rise: 95, side: 0, gap: 0.07, each: 0.38, blur: 12 };
+    const g = frameAt(pick, 0.19).glyph(glyph(0))!;
+    expect(g.blur).toBeCloseTo(12 * (1 - ease('easeOut', 0.5)), 5);
+    expect(frameAt(pick, 0.4).glyph(glyph(0))!.blur).toBe(0);
+    expect(frameAt({ ...pick, blur: undefined }, 0.19).glyph(glyph(0))).not.toHaveProperty('blur');
+    // Passando do ponto, o desfoque para no 0 (nunca vira negativo).
+    expect(Math.min(...[0.2, 0.25, 0.3].map((t) => frameAt({ ...pick, overshoot: true }, t).glyph(glyph(0))!.blur!))).toBe(0);
+    // No Surgir letra a letra, só o Desfoque já basta para valer.
+    expect(frameAt({ effect: 'letterFade', blur: 10 }, 0.1).glyph(glyph(0))!.blur).toBeGreaterThan(0);
+    const out = textFxFrame({ id: 'ttl_a', duration: 4, textFx: { out: { effect: 'lineFall', blur: 8, by: 'letter' } } as TextFx }, 3.4, N, FS)!;
+    expect(out.glyph(glyph(0))!.blur).toBeGreaterThan(0);
+    expect(normalizePick({ effect: 'letterCurve', blur: 999 }, 'in')).toEqual({ effect: 'letterCurve', blur: 200 });
+    expect(normalizePick({ effect: 'letterCurve', blur: 0 }, 'in')).toEqual({ effect: 'letterCurve' });
+    expect(fails(base(), [{ op: 'textEffect', clipId: 't1', effect: 'letterCurve', blur: 300 }])).toMatch(/blur vai de 0 a 200/);
+    expect(fails(base(), [{ op: 'textEffect', clipId: 't1', effect: 'letterPop', blur: 5 }])).toMatch(/blur vale só em letterCurve/);
+  });
+
   it('as opções guardadas no limite; só as que mudam do padrão; somem trocando de efeito', () => {
     expect(normalizePick({ effect: 'letterCurve', rise: 95, side: -28, overshoot: true, fade: false, gap: 0.07, each: 0.38, order: 'middle' }, 'in')).toEqual({
       effect: 'letterCurve',
