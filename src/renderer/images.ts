@@ -28,7 +28,11 @@ class ImagePool {
 
   private slot(path: string): Slot {
     let s = this.byPath.get(path);
-    if (s) return s;
+    if (!s) this.byPath.set(path, (s = this.open(mediaUrl(path))));
+    return s;
+  }
+
+  private open(url: string): Slot {
     const img = new Image();
     // Sem isto o canvas da exportação ficaria "sujo" e não daria para ler os pixels.
     img.crossOrigin = 'anonymous';
@@ -54,9 +58,20 @@ class ImagePool {
         for (const fn of this.listeners) fn();
       };
     });
-    img.src = mediaUrl(path);
-    this.byPath.set(path, slot);
+    img.src = url;
     return slot;
+  }
+
+  /**
+   * O arquivo foi trocado no disco: lê o de agora e só então ele entra no lugar do antigo (até lá a prévia continua com
+   * a imagem de antes). Se o novo não abre, a de antes fica.
+   */
+  async reload(path: string, rev: string): Promise<{ width: number; height: number } | { error: string }> {
+    const s = this.open(mediaUrl(path, rev));
+    await s.done;
+    if (!s.ready) return { error: s.error ?? 'não abriu' };
+    this.byPath.set(path, s);
+    return { width: s.img.naturalWidth, height: s.img.naturalHeight };
   }
 
   /** A imagem do clipe, se já carregou (pede o arquivo na primeira vez). */

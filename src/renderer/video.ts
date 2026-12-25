@@ -1,11 +1,14 @@
+import { fileKey, fileRev } from '../core/fileRev';
 import { type MediaItem, type Project, type VideoClip, findClip } from '../core/model';
 import type { VideoFrame } from '../core/render';
 import { SHOWN_SLACK } from '../core/time';
 import { type SlotState, pickSlot, slotsToRelease } from './videoSlots';
 
-export const mediaUrl = (path: string) => `media://local/${encodeURIComponent(path)}`;
+/** O endereço do arquivo. Trocado por outro com o mesmo nome, o endereço muda junto: o Chromium não reaproveita o antigo. */
+export const mediaUrl = (path: string, rev = fileRev(path)) => `media://local/${encodeURIComponent(path)}${rev ? `?v=${encodeURIComponent(rev)}` : ''}`;
 
-type Slot = { el: HTMLVideoElement; path: string; state: SlotState };
+/** `key`: o arquivo e a marca do conteúdo dele quando o elemento abriu. */
+type Slot = { el: HTMLVideoElement; path: string; key: string; state: SlotState };
 
 const NOTHING_PROTECTED: ReadonlySet<string> = new Set();
 
@@ -198,11 +201,11 @@ export class VideoPool {
     this.sizes.clear();
   }
 
-  /** Elementos da mídia; se o arquivo dela mudou (outro original, ou proxy no lugar do original), os antigos fecham e a lista recomeça. */
+  /** Elementos da mídia; se o arquivo dela mudou (outro original, proxy no lugar do original, ou trocado no disco), os antigos fecham e a lista recomeça. */
   private slotsOf(media: MediaItem): Slot[] {
     const path = this.resolve(media);
     let slots = this.byMedia.get(media.id);
-    if (slots?.some((s) => s.path !== path)) {
+    if (slots?.some((s) => s.key !== fileKey(path))) {
       for (const s of slots) close(s.el);
       slots = undefined;
     }
@@ -233,7 +236,7 @@ export class VideoPool {
       });
     });
     el.addEventListener('loadedmetadata', () => this.failed.delete(path));
-    return { el, path, state: { clipId: null, used: 0 } };
+    return { el, path, key: fileKey(path), state: { clipId: null, used: 0 } };
   }
 }
 

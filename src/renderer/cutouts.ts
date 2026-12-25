@@ -6,6 +6,7 @@ import { cutoutBlock, type CutoutBlockData, cutoutId, cutoutSpans, decodeMatte, 
 import { cutoutTag, parseVariant, variantFrame } from '../core/cutoutVariant';
 import { span } from '../core/exportProbe';
 import { type FrameGrid, gridFrame } from '../core/frameGrid';
+import { onFileChanged } from '../core/fileRev';
 import type { Project, VideoClip } from '../core/model';
 import { setCutoutSource, sourceTime, type VideoFrame } from '../core/render';
 import './matteEdgePass';
@@ -378,6 +379,20 @@ export const cutouts = {
 
 // O mesmo recorte em tudo o que desenha o projeto: prévia, exportação, miniaturas e conferências.
 setCutoutSource(frameAt);
+
+// O vídeo foi trocado por outro com o mesmo nome: os recortes eram do antigo. Tudo dele é perguntado de novo.
+onFileChanged((path) => {
+  infos.delete(path);
+  sources.delete(path);
+  failed.delete(path);
+  cancelledPaths.delete(path);
+  const mine = (key: string) => key.startsWith(`${path}|`);
+  for (const [k, l] of loaded) if (mine(k)) (loaded.delete(k), (memory -= l.size));
+  for (const k of images.keys()) if (mine(k)) images.delete(k);
+  miss(path);
+  arrivedFrom(path);
+  emit();
+});
 
 /** Pede o que falta sempre que o projeto muda (depois de um instante parado). Devolve como desligar. */
 export function initCutouts(): () => void {

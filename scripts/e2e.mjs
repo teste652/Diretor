@@ -14449,6 +14449,177 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- Arquivo trocado por outro com o mesmo nome (pedido 9 do anúncio 3) ----------
+// O Bruno salvou a imagem de novo por cima, com o Diretor aberto, e a prévia e a exportação seguiam com a antiga.
+{
+  const files = { png: join(out, 'troca imagem.png'), mp4: join(out, 'troca vídeo.mp4'), bmp: join(out, 'troca igual.bmp') };
+  const paint = (file, color, size) => execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `color=${color}:size=${size}`, '-frames:v', '1', file]);
+  // Pesado (1080x1920): ganha cópia leve. Com som, para a forma de onda também contar.
+  const film = (color, seconds, tone) =>
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `color=${color}:size=1080x1920:rate=30:duration=${seconds}`, '-f', 'lavfi', '-i', `sine=frequency=${tone}:duration=${seconds}`, '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', files.mp4]);
+  paint(files.png, 'red', '200x200');
+  paint(files.bmp, 'red', '100x100');
+  film('red', 3, 440);
+  const appT = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: appEnv,
+  });
+  const pageT = await appT.firstWindow();
+  await pageT.setViewportSize({ width: 1480, height: 920 }).catch(() => undefined);
+  await pageT.waitForFunction(() => !!window.__diretor);
+  await pageT.evaluate(() => window.__diretor.createNew(null, 30));
+  await pageT.waitForFunction(() => !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
+  await pageT.evaluate((f) => window.__diretor.importPaths([f.png, f.mp4, f.bmp], { timeline: 'never' }), files);
+  await pageT.evaluate(() => {
+    const d = window.__diretor;
+    const [png, mp4, bmp] = d.session.project.media.map((m) => m.id);
+    const r = d.session.dispatch([
+      { op: 'setCanvas', width: 640, height: 360, fps: 30 },
+      { op: 'addClip', clip: { kind: 'video', id: 'tr_video', mediaId: mp4, start: 0 } },
+      { op: 'addClip', clip: { kind: 'image', id: 'tr_imagem', mediaId: png, start: 0, duration: 3 } },
+      { op: 'addClip', clip: { kind: 'image', id: 'tr_igual', mediaId: bmp, start: 0, duration: 3 } },
+      { op: 'setProperty', clipId: 'tr_imagem', prop: 'x', value: -220 },
+      { op: 'setProperty', clipId: 'tr_igual', prop: 'x', value: 220 },
+    ]);
+    if (!r.ok) throw new Error(r.message);
+    // Ao voltar para a janela: aqui, o aviso que o Chromium manda.
+    window.voltar = () => window.dispatchEvent(new Event('focus'));
+  });
+  /** A cor em três pontos: a imagem, o vídeo e a imagem de sempre o mesmo tamanho. */
+  const spots = [[100, 180], [320, 180], [540, 180]];
+  const nameOf = ([r, g, b]) => (r > 200 && g < 80 && b < 80 ? 'vermelho' : g > 90 && r < 80 && b < 80 ? 'verde' : b > 200 && r < 80 && g < 80 ? 'azul' : `${r},${g},${b}`);
+  const preview = async () => {
+    await pageT.evaluate(() => window.__diretor.previewSettled());
+    return (
+      await pageT.evaluate((pts) => {
+        const cv = document.createElement('canvas');
+        cv.width = 640;
+        cv.height = 360;
+        const g = cv.getContext('2d');
+        g.drawImage(document.querySelector('[data-testid=preview-canvas]'), 0, 0, 640, 360);
+        return pts.map(([x, y]) => [...g.getImageData(x, y, 1, 1).data.slice(0, 3)]);
+      }, spots)
+    ).map(nameOf).join(' ');
+  };
+  const until = async (want) => {
+    let got = '';
+    for (let i = 0; i < 50 && (got = await preview()) !== want; i++) await pageT.waitForTimeout(150);
+    return got;
+  };
+  /** As cores de um arquivo de imagem (ou do quadro `n` de um vídeo) de 640x360. */
+  const colorsOf = (file, n = 0) => {
+    const px = execFileSync(FFMPEG, ['-loglevel', 'error', '-i', file, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
+    return spots.map(([x, y]) => nameOf([...px.subarray((y * 640 + x) * 3, (y * 640 + x) * 3 + 3)])).join(' ');
+  };
+  const still = async (name) => {
+    const path = join(out, name);
+    const r = await pageT.evaluate((p) => window.__diretor.saveFrameImage({ path: p }), path);
+    return r && !r.error ? colorsOf(path) : JSON.stringify(r);
+  };
+  const exported = async (name, project) => {
+    const path = join(out, name);
+    const r = await pageT.evaluate(([o, p]) => window.__diretor.exportProject(p ?? window.__diretor.session.project, { outPath: o }), [path, project ?? null]);
+    return r.ok ? colorsOf(path, 5) : JSON.stringify(r);
+  };
+  const ready = (path) => pageT.waitForFunction((p) => window.__diretor.proxies.status(p)?.state === 'ready' && window.__diretor.waves.status(p)?.state === 'ready' && !!window.__diretor.waves.peaks(p), path, { timeout: 60_000 });
+  const toast = () => pageT.evaluate(() => document.querySelector('.toast')?.textContent ?? '');
+  await ready(files.mp4);
+  const first = { preview: await until('vermelho vermelho vermelho'), still: await still('troca-0.png'), proxy: await pageT.evaluate((p) => window.__diretor.proxies.status(p).proxyPath, files.mp4) };
+
+  // Os mesmos nomes, agora verdes: a imagem maior e o vídeo mais curto, com outro som.
+  paint(files.png, 'green', '300x260');
+  film('green', 2, 880);
+  await pageT.evaluate(() => window.voltar());
+  const green = { preview: await until('verde verde vermelho'), toast: await toast() };
+  await ready(files.mp4);
+  Object.assign(green, {
+    still: await still('troca-1.png'),
+    export: await exported('troca-1.mp4'),
+    after: await pageT.evaluate((p) => {
+      const d = window.__diretor;
+      const [png, mp4] = d.session.project.media;
+      return { png: [png.width, png.height], seconds: mp4.duration, clip: d.session.project.clips.find((c) => c.id === 'tr_video').duration, proxy: d.proxies.status(p).proxyPath, undo: d.session.past.at(-1)?.label };
+    }, files.mp4),
+  });
+  await pageT.screenshot({ path: join(out, 'troca-1-verde.png') });
+  // A conferência da IA (o quadro que o Claude vê).
+  const clientT = new Client({ name: 'e2e-troca', version: '1' });
+  await clientT.connect(new StdioClientTransport({ command: claudeEntry.command, args: claudeEntry.args, env: { ...process.env, ...claudeEntry.env, DIRETOR_BRIDGE_FILE: bridgeFile } }));
+  const seen = await clientT.callTool({ name: 'review_edit', arguments: { times: [0.5] } });
+  const sheet = seen.content.find((part) => part.type === 'image');
+  writeFileSync(join(out, 'troca-1-conferencia.png'), Buffer.from(sheet?.data ?? '', 'base64'));
+  // A folha tem moldura e legenda: conta as cores dela.
+  const count = (file) => {
+    const px = execFileSync(FFMPEG, ['-loglevel', 'error', '-i', file, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
+    const n = { vermelho: 0, verde: 0, azul: 0 };
+    for (let i = 0; i < px.length; i += 3) {
+      const c = nameOf([px[i], px[i + 1], px[i + 2]]);
+      if (c in n) n[c]++;
+    }
+    return n;
+  };
+  const inSheet = sheet ? count(join(out, 'troca-1-conferencia.png')) : null;
+  check(
+    'arquivo trocado por outro com o mesmo nome: voltando para o Diretor, a imagem e o vídeo novos aparecem na prévia, no quadro salvo, na conferência da IA e na exportação',
+    first.preview === 'vermelho vermelho vermelho' && first.still === first.preview && green.preview === 'verde verde vermelho' && green.still === green.preview && green.export === green.preview &&
+      inSheet?.verde > 10 * inSheet?.vermelho && inSheet.vermelho > 0,
+    JSON.stringify({ first, green, inSheet }),
+  );
+  check(
+    'arquivo trocado: o tamanho e a duração são os do novo, a cópia leve é refeita, o clipe que passava do fim fica do tamanho dele e um aviso conta',
+    green.after.png.join() === '300,260' && Math.abs(green.after.seconds - 2) < 0.1 && green.after.clip <= green.after.seconds + 0.001 && green.after.clip > 1.8 &&
+      !samePath(green.after.proxy, first.proxy) && green.after.undo === 'Encurtar para o arquivo novo' && /carregados de novo/.test(green.toast) && /mais curto/.test(green.toast),
+    JSON.stringify(green),
+  );
+
+  // Sem voltar para a janela: exportar confere antes, mesmo um projeto que já estava na fila com o tamanho antigo.
+  const queued = await pageT.evaluate(() => window.__diretor.session.project);
+  paint(files.png, 'blue', '220x220');
+  const late = { export: await exported('troca-2.mp4', queued), preview: await until('azul verde vermelho') };
+  check('arquivo trocado sem voltar para o Diretor: a exportação confere antes e já sai com o novo', late.export === 'azul verde vermelho' && late.preview === late.export, JSON.stringify(late));
+
+  // Data e tamanho iguais: a conferência não tem como saber. "Recarregar arquivo", no menu da Mídia, resolve.
+  const stamp = await pageT.evaluate((p) => window.diretor.mediaStamps([p]), files.bmp);
+  const at = new Date(Number(stamp[files.bmp].split('|')[1]));
+  paint(files.bmp, 'blue', '100x100');
+  utimesSync(files.bmp, at, at);
+  const same = (await pageT.evaluate((p) => window.diretor.mediaStamps([p]), files.bmp))[files.bmp] === stamp[files.bmp];
+  await pageT.evaluate(() => window.voltar());
+  await pageT.waitForTimeout(400);
+  const unseen = await preview();
+  const cardT = pageT.locator('[data-testid=media-image]').last();
+  await cardT.click({ button: 'right' });
+  await pageT.waitForSelector('[data-testid=media-menu]', { timeout: 5000 });
+  await pageT.screenshot({ path: join(out, 'troca-2-menu.png') });
+  const labels = await pageT.locator('[data-testid=media-menu] button').allTextContents();
+  await pageT.click('[data-testid=media-menu-reload]');
+  const forced = await until('azul verde azul');
+  const told = await toast();
+  // O ⋯ do cartão abre o mesmo menu.
+  await cardT.hover();
+  await cardT.locator('[data-testid=media-more]').click();
+  const more = await pageT.locator('[data-testid=media-menu]').count();
+  await pageT.keyboard.press('Escape');
+  check(
+    'Recarregar arquivo (botão direito ou ⋯ no cartão da Mídia): lê de novo mesmo com a data e o tamanho iguais',
+    same && unseen === 'azul verde vermelho' && forced === 'azul verde azul' && labels.join('|') === 'Recarregar arquivo|Mostrar na pasta|Tirar do projeto' && /carregado de novo/.test(told) && more === 1,
+    JSON.stringify({ same, unseen, forced, labels, told, more }),
+  );
+
+  // Trocado com o Diretor fechado: percebe ao abrir o projeto.
+  const fileT = await pageT.evaluate(async () => (await window.__diretor.flushProjects(), window.__diretor.session.filePath));
+  await clientT.close();
+  await pageT.evaluate(() => window.__diretor.showProjects());
+  paint(files.png, 'red', '240x240');
+  await pageT.evaluate((f) => window.__diretor.openProject(f), fileT);
+  const again = await until('vermelho verde azul');
+  check('arquivo trocado com o projeto fechado: ao abrir, ele entra como está agora', again === 'vermelho verde azul', again);
+  await pageT.evaluate(() => window.__diretor.flushProjects());
+  await appT.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} verificações passaram.${skipped.length ? ` ${skipped.length} pulada(s) neste sistema: ${skipped.join('; ')}.` : ''}`);
 process.exit(failed.length ? 1 : 0);

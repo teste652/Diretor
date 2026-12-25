@@ -9,6 +9,7 @@ import { effect } from './effectPass';
 import { scene3d, sure3d } from './scene3dPass';
 import { cutouts } from './cutouts';
 import { erases } from './erases';
+import { fileWatch } from './fileWatch';
 import { imageGetter, imagePool, previewImageGetter } from './images';
 import { fontsReady } from './fonts';
 import { ExportVideos } from './exportVideos';
@@ -142,6 +143,12 @@ export async function exportProject(
   // Só o áudio: sem quadros (nem vídeos para abrir no Chromium, imagens ou fontes); o som sai direto no processo principal.
   const audioOnly = out?.content === 'audio' && !opts.cache;
   try {
+    if (!opts.cache) {
+      // Um arquivo da Mídia trocado por outro com o mesmo nome entra no vídeo como está agora.
+      progress?.({ frame: 0, total: 1, phase: 'checking' });
+      project = await fileWatch.sync(project);
+      if (signal.cancelled) return cancelled;
+    }
     if (!audioOnly) {
       // Antes de pedir o arquivo de saída: todos os vídeos abrem? (Cancelar aqui não abre a janela de salvar.)
       progress?.({ frame: 0, total: 1, phase: 'checking' });

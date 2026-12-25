@@ -190,14 +190,26 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
     }
   };
 
+  /** Trocados no disco enquanto a cópia era feita: feitos de novo. */
+  const again = new Set<string>();
+
   function ensure(paths: string[]): ProxyStatus[] {
     const out: ProxyStatus[] = [];
     for (const path of paths) {
       if (typeof path !== 'string' || !path) continue;
       const cur = status.get(path);
       if (cur && cur.state !== 'ready' && cur.state !== 'failed') {
-        out.push(cur);
-        continue;
+        // Trocado por outro com o mesmo nome: o que era leve pode não ser mais; sendo feito, é feito de novo no fim.
+        const key = cur.state === 'queued' ? null : keyOf(path);
+        if (!key || key === keys.get(path)) {
+          out.push(cur);
+          continue;
+        }
+        if (cur.state === 'working') {
+          again.add(path);
+          out.push(cur);
+          continue;
+        }
       }
       if (cur?.state === 'ready' && stillReady(cur)) {
         touch(cur.proxyPath!);
@@ -243,7 +255,10 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
     void make(path).finally(() => {
       busy = false;
       running = null;
-      pump();
+      if (again.delete(path) && !stopped) {
+        status.delete(path);
+        for (const st of ensure([path])) send(st);
+      } else pump();
     });
   }
 

@@ -17,7 +17,7 @@ import {
   switchQuality,
   updateSettings as updateDownloadSettings,
 } from './downloads';
-import { cancelExport, exportProject, isExporting } from './exporter';
+import { cancelExport, exportProject, exporterBusy, isExporting } from './exporter';
 import { AudioPage } from './AudioPage';
 import { ColorPage, colorActions } from './ColorPage';
 import { MotionPage, motionActions, motionDelete } from './MotionPage';
@@ -67,6 +67,7 @@ import { loadStt } from './stt';
 import { titleGallery } from './TitleGallery';
 import { markWithTag } from './tags';
 import { saveFrameImage } from './frameImage';
+import { fileWatch, initFileWatch } from './fileWatch';
 import { Icon, TextField, ToastHost, run, showToast } from './ui';
 
 /**
@@ -165,6 +166,8 @@ export function App() {
   useEffect(() => initAppUpdate(), []);
   // Os downloads avisam o andamento em qualquer tela (a aba mostra quantos estão baixando).
   useEffect(() => initDownloads(), []);
+  // Arquivo da Mídia trocado por outro com o mesmo nome: conferido ao abrir o projeto e ao voltar para a janela.
+  useEffect(() => initFileWatch(() => exporterBusy() === 'export'), []);
   // Prévia leve: pede os proxies dos vídeos do projeto (e de cada vídeo que entrar).
   useEffect(() => initProxies(), []);
   // Trechos pesados: preparados sozinhos, com a pessoa parada (o play e a edição fazem o preparo esperar).
@@ -470,7 +473,7 @@ const placeOnScreen = (id: string, t: number) => {
   const c = settled(p, findClip(p, id)!, t).c;
   return { x: evalClipProp(c, 'x', t), y: evalClipProp(c, 'y', t), scale: evalClipProp(c, 'scale', t), rotZ: evalClipProp(c, 'rotZ', t) };
 };
-window.__diretor = { session, playback, placeOnScreen, maskCropping, matteSharing, lumaMatte, saveFrameImage, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, marks, loopPlay, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, placeOnScreen, maskCropping, matteSharing, lumaMatte, saveFrameImage, fileWatch, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, marks, loopPlay, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
 
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {

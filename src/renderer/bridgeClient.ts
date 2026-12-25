@@ -46,6 +46,7 @@ import { storyboards } from './storyboards';
 import { sameMediaPath } from '../shared/mediaFiles';
 import { checksForAi, requiredChecks } from '../core/aiChecks';
 import { aiChecks } from './aiChecks';
+import { fileWatch } from './fileWatch';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
 export const bridgeStats = { lastCallAt: 0, lastDesktopCallAt: 0, /** A última chamada de trabalho do Claude de fora (não as de escuta). */ lastDesktopWorkAt: 0 };
@@ -499,9 +500,12 @@ async function importMedia(params: Record<string, unknown>, client: string | und
     session.log('info', `${whoIs(client)} pôs o desenho ${r.name} na linha do tempo (${r.parts} ${r.parts > 1 ? 'pedaços' : 'pedaço'})`, client === 'codex' || client === 'claude' ? { origin: client } : {});
     return { clipId: r.id, kind: 'drawing', name: r.name, parts: r.parts, ...(r.left.length ? { notImported: r.left } : {}), hint: 'Já está na linha do tempo, na agulha (o usuário desfaz com Ctrl+Z). Cada pedaço é uma forma comum: veja os ids com get_context.' };
   }
-  const existing = session.project.media.find((m) => sameMediaPath(m.path, file.path));
+  const had = session.project.media.find((m) => sameMediaPath(m.path, file.path));
+  // Trocado por outro com o mesmo nome desde a última leitura: entra (ou fica) como está agora.
+  const reloaded = (await fileWatch.check([had?.path ?? file.path])).length > 0;
+  const existing = session.project.media.find((m) => m.id === had?.id);
   if (existing)
-    return { ...mediaAnswer(existing), alreadyInMedia: true, hint: `Este arquivo já estava na Mídia (nada foi duplicado). Para pôr na linha do tempo, proponha com propose_edit: ${addClipHint(existing)}.` };
+    return { ...mediaAnswer(existing), alreadyInMedia: true, ...(reloaded ? { reloaded: true } : {}), hint: `Este arquivo já estava na Mídia (nada foi duplicado${reloaded ? '; ele mudou no computador e foi carregado de novo' : ''}). Para pôr na linha do tempo, proponha com propose_edit: ${addClipHint(existing)}.` };
   const base = file.path.split(/[\\/]/).pop() ?? file.path;
   const name = typeof params.name === 'string' && params.name.trim() ? params.name.trim() : base;
   let media: MediaItem;
@@ -885,6 +889,9 @@ async function proposalForOutside(params: Record<string, unknown>, signal: Abort
   return handleBridge(session, 'get_proposal', { ...params, waitSeconds: 0 }, signal);
 }
 
+/** O que olha o vídeo ou os arquivos: antes, a Mídia é conferida (um arquivo trocado por outro com o mesmo nome entra como está agora). */
+const LOOKS = new Set(['get_context', 'create_visual_reference', 'preview_visual_edit', 'render_draft', 'review_edit', 'check_behind_person', 'inspect_color_key', 'inspect_image_media', 'find_beats', 'find_breaths', 'find_flashes', 'track_object', 'track_scene3d', 'track_point']);
+
 /** Respostas do Claude de fora que levam junto as mensagens que a pessoa mandou para ele no Diretor. */
 const CARRIES_MESSAGES = new Set(['status', 'get_context', 'get_proposal']);
 
@@ -926,6 +933,7 @@ export function connectBridge(): () => void {
     const after: (() => void)[] = [];
     let result: unknown;
     try {
+      if (LOOKS.has(method) && projects.isOpen()) await fileWatch.check();
       // A caixa do Claude de fora e a conversa do chat não dependem do projeto aberto.
       if (method === 'get_user_messages') result = client ? { error: 'not_available', message: 'Só para o Claude de fora do Diretor.' } : await userMessagesForChat(p, ctrl.signal, read, after);
       else if (method === 'get_chat_history') result = chatHistoryForAi(p, client);

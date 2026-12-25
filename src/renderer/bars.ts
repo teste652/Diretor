@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from 'react';
 import { type Bars, joinBars, setBarsSource } from '../core/bars';
 import { imageAlphaChanged } from '../core/coverage';
+import { fileKey } from '../core/fileRev';
 import type { MediaItem } from '../core/model';
 
 /** Um quadro a cada tantos segundos do arquivo, e no máximo tantos por trecho. */
@@ -26,11 +27,13 @@ function timesIn(from: number, to: number): number[] {
 
 function barsFor(m: MediaItem, from: number, to: number): Bars | undefined {
   if (m.still || !(m.width > 0) || !(to > from)) return undefined;
-  const id = `${m.path}|${from.toFixed(1)}|${to.toFixed(1)}`;
+  // Com a marca do conteúdo: um arquivo trocado no disco é conferido de novo.
+  const file = fileKey(m.path);
+  const id = `${file}|${from.toFixed(1)}|${to.toFixed(1)}`;
   const hit = joined.get(id);
   if (hit) return hit;
   const times = timesIn(from, to);
-  const at = (t: number) => `${m.path}|${t}`;
+  const at = (t: number) => `${file}|${t}`;
   const missing = times.filter((t) => !known.has(at(t)));
   if (!missing.length) {
     const b = joinBars(times.map((t) => known.get(at(t)) ?? null));

@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { fileKey } from '../core/fileRev';
 import type { MediaItem, VideoClip } from '../core/model';
 import { exporterBusy } from './exporter';
 import { proxies } from './proxies';
@@ -24,7 +25,7 @@ const listeners = new Set<() => void>();
 let version = 0;
 let scheduled = false;
 let active: { job: Job; controller: AbortController } | null = null;
-let decoder: { path: string; video: HTMLVideoElement } | null = null;
+let decoder: { key: string; video: HTMLVideoElement } | null = null;
 
 function subscribe(fn: () => void): () => void {
   listeners.add(fn);
@@ -39,25 +40,26 @@ function releaseDecoder(): void {
 }
 
 function decodePath(path: string): HTMLVideoElement {
-  if (decoder?.path === path) return decoder.video;
+  const key = fileKey(path);
+  if (decoder?.key === key) return decoder.video;
   releaseDecoder();
   const video = document.createElement('video');
   video.preload = 'auto';
   video.muted = true;
   video.crossOrigin = 'anonymous';
   video.src = mediaUrl(path);
-  decoder = { path, video };
+  decoder = { key, video };
   return video;
 }
 
 async function captureFrame(path: string, time: number, signal: AbortSignal): Promise<string | null> {
-  if (signal.aborted || (ignoredPaths.get(path) ?? 0) > Date.now()) return null;
+  if (signal.aborted || (ignoredPaths.get(fileKey(path)) ?? 0) > Date.now()) return null;
   try {
     const video = decodePath(path);
     await seekExact(video, time, signal);
     if (signal.aborted) return null;
     if (video.error || video.readyState < HTMLMediaElement.HAVE_METADATA) {
-      ignoredPaths.set(path, Date.now() + 30_000);
+      ignoredPaths.set(fileKey(path), Date.now() + 30_000);
       if (ignoredPaths.size > 32) ignoredPaths.delete(ignoredPaths.keys().next().value!);
       releaseDecoder();
       return null;
@@ -185,6 +187,8 @@ export const TimelineFilmstrip = memo(function TimelineFilmstrip({ clip, media, 
   const [visible, setVisible] = useState(false);
   const path = useSyncExternalStore(proxies.subscribe, () => proxies.readyPath(media));
   useSyncExternalStore(subscribe, () => version);
+  /** O arquivo com a marca do conteúdo: trocado no disco, as miniaturas são tiradas de novo. */
+  const file = fileKey(path);
   const tileWidth = Math.max(TILE_WIDTH, Math.ceil(viewportWidth / MAX_VIEWPORT_TILES));
   const first = Math.max(0, Math.floor((viewportLeft - left) / tileWidth));
   const last = Math.min(Math.ceil(width / tileWidth), Math.ceil((viewportLeft + viewportWidth - left) / tileWidth));
@@ -201,10 +205,10 @@ export const TimelineFilmstrip = memo(function TimelineFilmstrip({ clip, media, 
       const t = sourceIn + ((x + size / 2) / pps) * sp;
       // A grade de 1/8 s mantém a miniatura reaproveitável após alterações pequenas no zoom.
       const time = freeze ? sourceIn : Math.max(sourceIn, Math.min(sourceIn + duration * sp - 0.001, Math.round(t * 8) / 8));
-      tiles.push({ key: `${path}\0${time.toFixed(3)}`, time, x, width: size });
+      tiles.push({ key: `${file}\0${time.toFixed(3)}`, time, x, width: size });
     }
     return tiles;
-  }, [first, last, path, pps, freeze, sourceIn, duration, sp, showStrip, tileWidth, viewportWidth, width, visible]);
+  }, [first, last, file, pps, freeze, sourceIn, duration, sp, showStrip, tileWidth, viewportWidth, width, visible]);
 
   useEffect(() => {
     const el = strip.current;

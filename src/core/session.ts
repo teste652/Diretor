@@ -3,6 +3,7 @@
 // projeto, tanto pela interface quanto pelo MCP.
 
 import { type Op, OpValidationError, TAG_OPS, USER_ONLY_OPS, aiFpsChange, applyOps, describeOp, isTagOnly, touchedClipIds } from './operations';
+import { type MediaFacts, withMediaFacts } from './mediaFacts';
 import { type Project, type TimelineTag, createProject, findClip } from './model';
 import { type Seam, draftSeams, mapTagTime } from './pieces';
 import { EPS, SAME_T, round } from './time';
@@ -543,6 +544,29 @@ export class EditorSession {
     }
     for (const [clipId, r] of ranges) out.range.push({ clipId, ...r });
     return out;
+  }
+
+  /**
+   * Arquivos da Mídia trocados por outros com o mesmo nome: o tamanho, a duração e o som deles são lidos de novo
+   * (`facts`, por caminho). Não é uma edição: não entra no desfazer nem muda a revisão (o rascunho da IA segue aberto),
+   * e vale também para os passos do desfazer, senão um Ctrl+Z traria a duração do arquivo que não existe mais.
+   */
+  refreshMedia(facts: ReadonlyMap<string, MediaFacts>): void {
+    const seen = new Map<Project, Project>();
+    const fresh = (p: Project): Project => {
+      let next = seen.get(p);
+      if (!next) seen.set(p, (next = withMediaFacts(p, facts)));
+      return next;
+    };
+    const before = this.project;
+    this.project = fresh(before);
+    if (this.project === before) return;
+    const history = (list: HistoryEntry[]) => list.map((h) => ({ ...h, before: fresh(h.before), after: fresh(h.after) }));
+    this.past = history(this.past);
+    this.future = history(this.future);
+    if (JSON.stringify(this.project.media) !== JSON.stringify(before.media)) this.dirty = true;
+    this.viewCache = null;
+    this.emit();
   }
 
   // ---------- edição ----------

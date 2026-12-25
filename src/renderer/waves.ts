@@ -1,6 +1,7 @@
 // Formas de onda na interface: a situação de cada vídeo (na fila, lendo, pronta)
 // e os picos já carregados, para a faixa Áudio da tela Editar e a tela Áudio.
 import { useSyncExternalStore } from 'react';
+import { onFileChanged } from '../core/fileRev';
 import type { Project } from '../core/model';
 import type { WaveStatus } from '../main/audioCache';
 import { session } from './store';
@@ -85,4 +86,12 @@ export function initWaves(): void {
   });
   ensureFor(session.project);
   session.subscribe(() => ensureFor(session.project));
+  // O arquivo foi trocado por outro com o mesmo nome: a forma de onda era do antigo.
+  onFileChanged((path) => {
+    byPath.delete(path);
+    peaks.delete(path);
+    if (!requested.delete(path)) return;
+    ensureFor(session.project);
+    emit();
+  });
 }
