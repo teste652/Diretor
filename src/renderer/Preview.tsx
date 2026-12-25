@@ -40,6 +40,7 @@ import { useExportQueue } from './exportQueue';
 import { fmtTime, frameAt, loopPlay, marks, maskBrush, maskEdit, nearestFrameTime, parseClock, pinFix, playback, session, setCompare, shownProject, useCompare, useMaskBrush, useMaskDraw, useMaskEdit, useMaskIndex, useLoopPlay, usePeek, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { isTextEntry, loopRange } from './timelineLogic';
+import { catchUpRate, Trim } from './matchedShots';
 import { frameReadyAt, mediaUrl, VideoPool, seekExact } from './video';
 import { EmptyFormatChoices } from './FormatPicker';
 import { ZOOM_STEP, ZoomControls, useFrameZoom } from './frameZoom';
@@ -219,17 +220,56 @@ export function compareCompositors(k = 0.5): { gl: string; cpu: string; gpu: str
   return { gl: a.toDataURL('image/png'), cpu: b.toDataURL('image/png'), gpu: g.renderer };
 }
 
-/** A camada é recortada, neste instante, por outro vídeo (o molde pela luz ou pela transparência dele)? */
-function isMatteVideo(p: Project, c: Clip, t: number): boolean {
-  const m = matteAt(p, c, t);
-  return !!m && !isPersonMatte(m) && m.source.kind === 'video';
+/**
+ * Os vídeos que recortam outra camada no instante `t`: o molde pela luz ou pela transparência, e a cópia de onde sai a
+ * pessoa quando o vídeo que aparece é outro clipe do mesmo arquivo. Cada um toca no próprio elemento e tem de mostrar o
+ * mesmo quadro do vídeo de baixo, senão o recorte escorrega.
+ */
+function cutterVideos(p: Project, t: number): Set<string> {
+  const out = new Set<string>();
+  let shown: VideoClip[] | null = null;
+  for (const c of p.clips) {
+    if (!(c as { matte?: unknown }).matte || !isActiveAt(c, t)) continue;
+    const m = matteAt(p, c, t);
+    if (m?.source.kind !== 'video') continue;
+    const src = m.source;
+    if (isPersonMatte(m) && !(shown ??= activeVideos(p, t)).some((v) => v.id !== src.id && v.mediaId === src.mediaId)) continue;
+    out.add(src.id);
+  }
+  return out;
+}
+
+/**
+ * Com um recorte por outro vídeo à vista, os vídeos que têm de andar no mesmo quadro: `lead` (o primeiro que não é molde)
+ * e os que seguem ele. O que ainda toca o próprio som fica de fora: mudar a velocidade dele deixaria o som tremido.
+ */
+function videosInStep(pool: VideoPool, p: Project, shown: ReturnType<typeof videosToShow>, cutters: Set<string>): { lead: VideoClip; followers: VideoClip[] } | null {
+  if (!cutters.size) return null;
+  const moving = shown.filter((x) => !x.hold && !x.clip.freeze && x.rate === undefined).map((x) => x.clip);
+  const lead = moving.find((c) => !cutters.has(c.id));
+  if (!lead) return null;
+  const quiet = (c: VideoClip) => pool.peek(c)?.muted || !p.media.find((m) => m.id === c.mediaId)?.hasAudio;
+  return { lead, followers: moving.filter((c) => c.id !== lead.id && quiet(c)) };
+}
+
+/** O último acerto fino entre um molde e o vídeo dele (s). */
+let lastTrim = 0;
+
+/** Quanto antes (s) um molde começa a tocar: o elemento demora uns quadros para sair do lugar. */
+const CUTTER_AHEAD = 0.08;
+
+/** Os moldes que entram logo depois de `t`: já vão tocando, para entrar no mesmo quadro do vídeo que recortam. */
+function cuttersSoon(p: Project, t: number): VideoClip[] {
+  const ids = cutterVideos(p, t + CUTTER_AHEAD);
+  if (!ids.size) return [];
+  return p.clips.filter((c): c is VideoClip => c.kind === 'video' && ids.has(c.id) && c.start > t && !c.freeze && !isActiveAt(c, t));
 }
 
 /**
  * Os quadros da prévia tocando. O vídeo que segura uma camada presa nele, ou que tem uma camada atrás da pessoa, vai
  * congelado, com o tempo exato do quadro: a camada e o recorte seguem o quadro que está na tela, não o relógio (sem isso, ela treme). `close` depois de desenhar.
  */
-export function liveFrames(pool: VideoPool, p: Project, t: number): Pick<RenderOptions, 'getVideoFrame' | 'shownTime'> & { close: () => void } {
+export function liveFrames(pool: VideoPool, p: Project, t: number): Pick<RenderOptions, 'getVideoFrame' | 'shownTime'> & { together: boolean; close: () => void } {
   const holding = new Set<string>();
   for (const c of p.clips) {
     const g = 'glue' in c ? c.glue : undefined;
@@ -245,9 +285,10 @@ export function liveFrames(pool: VideoPool, p: Project, t: number): Pick<RenderO
     if (c.kind === 'video' && c.erase && isActiveAt(c, t) && erases.near(c, sourceTime(c, t))) holding.add(c.id);
   }
   // Recorte por outro vídeo (o molde): os dois no mesmo instante, senão o recorte escorrega tocando.
-  const cut = p.clips.some((c) => isActiveAt(c, t) && isMatteVideo(p, c, t));
-  const playing = cut ? videosToShow(p, t).filter((x) => !x.hold && !x.clip.freeze && pool.peek(x.clip)?.paused === false).map((x) => x.clip) : [];
-  const same = playing.length > 1 ? pool.matched(playing, toTimeline) : null;
+  const soon = cuttersSoon(p, t);
+  const step = videosInStep(pool, p, videosToShow(p, t), new Set([...cutterVideos(p, t), ...soon.map((c) => c.id)]));
+  const playing = step ? [...[step.lead, ...step.followers].filter((c) => pool.peek(c)?.paused === false), ...soon.filter((c) => pool.peek(c)?.seeking === false)] : [];
+  const same = playing.length > 1 ? pool.matched(playing, p.settings.fps) : null;
   const taken = new Map<string, ReturnType<VideoPool['snapshot']>>();
   const take = (c: VideoClip) => {
     if (!holding.has(c.id)) return null;
@@ -255,8 +296,10 @@ export function liveFrames(pool: VideoPool, p: Project, t: number): Pick<RenderO
     return taken.get(c.id)!;
   };
   return {
-    getVideoFrame: (c) => same?.get(c.id)?.frame ?? take(c)?.frame ?? pool.frame(c),
-    ...(holding.size ? { shownTime: (c: VideoClip) => same?.get(c.id)?.time ?? take(c)?.time ?? null } : {}),
+    getVideoFrame: (c) => same?.shots.get(c.id)?.frame ?? take(c)?.frame ?? pool.frame(c),
+    ...(holding.size ? { shownTime: (c: VideoClip) => same?.shots.get(c.id)?.time ?? take(c)?.time ?? null } : {}),
+    // O molde que ainda vai entrar não segura o desenho.
+    together: soon.length > 0 || (same?.together ?? true),
     close: () => taken.forEach((f) => f?.close()),
   };
 }
@@ -399,6 +442,8 @@ export function Preview() {
   const exact = useRef({ want: false, pending: false, timer: 0, held: false });
   /** Um redesenho pedido para o próximo quadro da tela (0: nenhum). */
   const drawReq = useRef(0);
+  /** Quantos quadros da tela seguidos a prévia tocando já esperou pelo vídeo e o molde no mesmo quadro. */
+  const apart = useRef(0);
   const draw = useCallback(() => {
     // Desenhando agora, o pedido para o próximo quadro já está atendido.
     if (drawReq.current) {
@@ -421,6 +466,17 @@ export function Preview() {
     // Na tela Áudio a prévia fica escondida e ninguém usa o quadro dela: desenhar o projeto inteiro a cada quadro (ou a
     // cada clique na onda) só tirava a vez do som. Ao voltar para a tela Editar, o quadro é desenhado de novo.
     if (pages.get() === 'audio') return;
+    const cache = playing && !keyView.forRender() ? cached.current : null;
+    const fromCache = !!cache && cache.el.readyState >= 2;
+    const live = playing && !fromCache ? liveFrames(pool, p, time) : null;
+    // O vídeo e o molde dele ainda sem um quadro em comum: espera o próximo quadro da tela (uns milissegundos, até 2
+    // vezes) em vez de mostrar o recorte fora do lugar.
+    if (live && !live.together && apart.current < 2) {
+      apart.current++;
+      live.close();
+      return;
+    }
+    apart.current = 0;
     previewState.draws++;
     // Tocando, desenha em menos pixels (qualidade da prévia). Parada, primeiro os pixels que cabem na tela e, parou
     // de mexer, o quadro inteiro (refine, logo abaixo).
@@ -439,9 +495,9 @@ export function Preview() {
       cv.height = ch;
     }
     const ctx = cv.getContext('2d')!;
-    const { close, ...frames } = playing ? liveFrames(pool, p, time) : { getVideoFrame: (c: VideoClip) => pool.frame(c), close: () => undefined };
     const opts = {
-      ...frames,
+      getVideoFrame: live?.getVideoFrame ?? ((c: VideoClip) => pool.frame(c)),
+      ...(live?.shownTime ? { shownTime: live.shownTime } : {}),
       // Tocando em Média ou Leve, as imagens grandes vão como cópia leve (como o proxy dos vídeos).
       getImage: previewImageGetter(p, k),
       dragOffset: drag.current ? { clipId: drag.current.clipId, dx: drag.current.dx, dy: drag.current.dy } : null,
@@ -456,8 +512,7 @@ export function Preview() {
       // Ver máscara do brilho (ou o conta-gotas: o clipe sem a luz).
       keyView: keyView.forRender(),
     };
-    const cache = playing && !opts.keyView ? cached.current : null;
-    if (cache && cache.el.readyState >= 2) {
+    if (cache && fromCache) {
       // Trecho renderizado: o quadro pronto, esticado para o tamanho da prévia.
       ctx.drawImage(cache.el, 0, 0, cw, ch);
       previewState.drawnBy = 'cache';
@@ -474,7 +529,7 @@ export function Preview() {
       }
       previewState.cacheKey = null;
     }
-    close();
+    live?.close();
     previewState.ms = performance.now() - began;
     if (!playing) {
       // O quadro inteiro fica para quando a pessoa parar: o tempo conta do fim deste desenho (num quadro pesado, contar
@@ -665,6 +720,9 @@ export function Preview() {
     // som vem dos próprios vídeos (o Chromium acelera sem mudar o tom); ao contrário, a prévia fica muda.
     let engineOn = rate === 1 && audioEngine.start(shownProject(), anchor.t);
     previewState.audio = engineOn ? 'motor' : reverse ? null : 'videos';
+    let lastSyncAt = performance.now();
+    // O acerto de cada molde; o próximo começa do último (a diferença é do computador, não do vídeo).
+    const trims = new Map<string, Trim>();
     // Toca os vídeos ativos, prepara o pedaço da próxima emenda e pausa o resto.
     const sync = (p: typeof view, t: number, hard: boolean) => {
       const videoTrack = p.tracks.find((tr) => tr.kind === 'video');
@@ -673,6 +731,12 @@ export function Preview() {
       const active = shown.map((x) => x.clip);
       const protect = new Set(active.map((c) => c.id));
       const playing = new Set<HTMLVideoElement>();
+      // Com um molde à vista, ele e os outros vídeos seguem de perto o de baixo, e não o relógio: a folga do relógio (0,03 s) já são
+      // 2 quadros de diferença entre os dois, e o recorte aparecia longe da pessoa.
+      const cutters = reverse ? new Set<string>() : cutterVideos(p, t);
+      const syncedAt = performance.now();
+      const dt = (syncedAt - lastSyncAt) / 1000;
+      lastSyncAt = syncedAt;
       for (const { clip: c, src, hold, rate: ramp } of shown) {
         const el = pool.element(c, p, protect);
         if (!el) continue;
@@ -700,11 +764,27 @@ export function Preview() {
         // O arquivo anda `speed` segundos por segundo da linha do tempo (velocidade do clipe), vezes a da prévia.
         // Numa rampa de velocidade, vezes a velocidade dela naquele instante.
         const base = elementRate(speedOf(c) * (ramp ?? 1), rate);
-        const want = src;
+        // (Visto aqui, e não antes do laço: só agora se sabe se este vídeo está calado.)
+        const step = cutters.size ? videosInStep(pool, p, shown, cutters) : null;
+        const leadEl = step?.followers.includes(c) ? pool.peek(step.lead) : null;
+        const locked = !!leadEl && !leadEl.paused && !leadEl.seeking && leadEl.readyState >= 2;
+        let want = src;
+        if (locked) {
+          let trim = trims.get(c.id);
+          if (!trim) trims.set(c.id, (trim = new Trim(lastTrim)));
+          const slip = pool.slip(c, step!.lead);
+          if (slip) trim.add(slip.by, slip.turn);
+          lastTrim = trim.by;
+          want = src + (toTimeline(step!.lead, leadEl.currentTime) - t - trim.by) * speedOf(c);
+        }
         const diff = want - el.currentTime;
         const off = Math.abs(diff);
         const k = Math.max(1, base);
         if ((hard && off > 1e-3) || off > 0.3 * k) el.currentTime = want;
+        else if (locked) {
+          const r = catchUpRate(base, diff, dt);
+          if (Math.abs(el.playbackRate - r) > 0.005 * base) el.playbackRate = r;
+        }
         // Com o som como relógio, o vídeo calado acompanha acelerando ou freando um pouquinho (sem pular quadro). O vídeo
         // que ainda toca o próprio som fica na velocidade certa: mexer nela a cada quadro deixava esse som tremido.
         else if (engineOn && el.muted) {
@@ -723,6 +803,18 @@ export function Preview() {
         if (at <= t || at > t + PREFETCH_SECONDS || protect.has(sp.b.id)) continue;
         pool.prefetch(sp.b, p, protect, heldSourceTime(p, sp.b, at).src);
       }
+      if (!reverse)
+        for (const c of cuttersSoon(p, t)) {
+          const el = pool.element(c, p, protect);
+          if (!el || playing.has(el) || el.error || el.readyState < 2 || el.seeking) continue;
+          playing.add(el);
+          if (!el.paused) continue;
+          // Ainda longe do começo do pedaço: entra como sempre, na hora dele.
+          if (Math.abs(el.currentTime - c.in) > 0.05) continue;
+          el.muted = true;
+          el.playbackRate = elementRate(speedOf(c), rate);
+          void el.play().catch(() => undefined);
+        }
       for (const el of pool.all()) if (!playing.has(el) && !el.paused) el.pause();
     };
     const masterTime = (p: typeof view, t: number): number | null => {
