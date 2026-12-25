@@ -260,4 +260,13 @@ describe('projeto com centenas de camadas', () => {
     expect(two(0.5).map((r) => [r.start, r.end])).toEqual([[0, 6.5]]);
     expect(two(2)).toHaveLength(2);
   });
+
+  it('um tropeço no trecho leve ao lado não muda as chaves do que já está pronto', () => {
+    const p = run(busy(), [{ op: 'addClip', clip: { kind: 'title', id: 'fim', text: 'Fim', start: 20, duration: 3 } }]);
+    const before = heavyRanges(p, fullHd);
+    const light = pieceAt(pieces(p, fullHd), 21)!;
+    const after = heavyRanges(p, fullHd, new Set([light.mark]));
+    expect(after.slice(0, before.length)).toEqual(before);
+    expect(after.slice(before.length)).toEqual([expect.objectContaining({ start: light.start, end: light.end })]);
+  });
 });

@@ -338,23 +338,42 @@ function projectEnd(p: Project): number {
 export function heavyRanges(p: Project, decode: DecodeSize, slow: ReadonlySet<string> = new Set()): HeavyRange[] {
   const runs: Piece[][] = [];
   const why = new Map<Piece, string[]>();
+  // Os trechos onde a prévia tropeçou ficam à parte: juntá-los ao pesado vizinho mudaria os cortes (e as chaves) dele, e
+  // um tropeço no meio do play jogaria fora o que já estava pronto adiante.
+  const tripped: Piece[][] = [];
   let run: Piece[] | null = null;
   // Pedaços leves depois de um pesado: entram no trecho se logo vier outro pesado.
   let gap: Piece[] = [];
+  const settleGap = () => {
+    let cur: Piece[] | null = null;
+    for (const pc of gap) {
+      // Sem tropeço medido, a marca de um pedaço leve nem é feita.
+      if (!slow.size || !slow.has(pc.mark)) cur = null;
+      else {
+        why.set(pc, pc.reasons.length ? pc.reasons : ['a prévia não acompanhou aqui']);
+        if (cur) cur.push(pc);
+        else tripped.push((cur = [pc]));
+      }
+    }
+    gap = [];
+  };
   for (const pc of pieces(p, decode)) {
-    // Sem tropeço medido, a marca de um pedaço leve nem é feita.
-    const measured = slow.size > 0 && pc.cost <= HEAVY_COST && slow.has(pc.mark);
-    if (pc.cost <= HEAVY_COST && !measured) {
+    if (pc.cost <= HEAVY_COST) {
       gap.push(pc);
-      if (run && pc.end - gap[0].start >= LIGHT_GAP - EPS) run = null;
       continue;
     }
-    if (measured && !pc.reasons.length) why.set(pc, ['a prévia não acompanhou aqui']);
-    else why.set(pc, pc.reasons);
-    if (run) run.push(...gap, pc);
-    else runs.push((run = [pc]));
-    gap = [];
+    why.set(pc, pc.reasons);
+    if (run && (!gap.length || pc.start - gap[0].start < LIGHT_GAP - EPS)) {
+      run.push(...gap, pc);
+      gap = [];
+    } else {
+      settleGap();
+      runs.push((run = [pc]));
+    }
   }
+  settleGap();
+  runs.push(...tripped);
+  runs.sort((x, y) => x[0].start - y[0].start);
   const marks = cutMarks(p);
   const ix = indexOf(p);
   const trails = ix.order.filter((o) => 'motionBlur' in o.c && o.c.motionBlur);
