@@ -424,6 +424,8 @@ export interface TextFxPick {
   /** A curva do movimento de cada letra (`curve`: os pontos da curva própria). Sem: a de fábrica do efeito. */
   ease?: Easing;
   curve?: Curve;
+  /** Desfoque (px do texto) com que a letra nasce, ou some na saída: vai a 0 no lugar dela, na mesma curva. */
+  blur?: number;
   /** Neon acendendo e Escrever em luz: segundos apagado antes de começar. */
   wait?: number;
   // Escrever em luz:
@@ -460,6 +462,7 @@ export const FX_EXTRAS = {
   dot: { in: ['neonWrite'], def: true },
   angle: { in: ['diagonalReveal'], def: 30, min: -90, max: 90 },
   edge: { in: ['diagonalReveal'], def: 0.65, fs: true, min: 0, max: 2000 },
+  blur: { in: ['letterCurve', 'letterRise', 'lineRise', 'letterFade', 'diagonalReveal', 'lineFall'], def: 0, min: 0, max: 200 },
 } as const;
 export type FxExtra = keyof typeof FX_EXTRAS;
 export const FX_EXTRA_KEYS = Object.keys(FX_EXTRAS) as FxExtra[];
@@ -479,7 +482,7 @@ export const LETTER_TIMED: Partial<Record<TextEffectId, Timed>> = {
 };
 /** Estes, sem nenhuma opção mexida, continuam com a conta de sempre (a duração deles é a do efeito todo). */
 const timedOf = (pick: TextFxPick): Timed | undefined =>
-  (pick.effect === 'letterRise' || pick.effect === 'letterFade' || pick.effect === 'lineFall') && !CURVE_KEYS.some((k) => pick[k] !== undefined) ? undefined : LETTER_TIMED[pick.effect];
+  (pick.effect === 'letterRise' || pick.effect === 'letterFade' || pick.effect === 'lineFall') && !pick.blur && !CURVE_KEYS.some((k) => pick[k] !== undefined) ? undefined : LETTER_TIMED[pick.effect];
 export const wordsOf = (text: string): number => Math.max(1, text.trim().split(/\s+/).length);
 export type TextFx = Partial<Record<TextFxSlot, TextFxPick>>;
 
@@ -759,6 +762,7 @@ function combine(a: GlyphFx, b: GlyphFx): GlyphFx {
     ...(a.cut || b.cut ? { cut: a.cut || b.cut } : {}),
     ...(a.light !== undefined || b.light !== undefined ? { light: (a.light ?? 1) * (b.light ?? 1) } : {}),
     ...(a.trace ?? b.trace ? { trace: a.trace ?? b.trace } : {}),
+    ...(a.blur !== undefined || b.blur !== undefined ? { blur: Math.max(a.blur ?? 0, b.blur ?? 0) } : {}),
   };
 }
 
@@ -859,7 +863,9 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
     const each = Math.max(1e-3, (pk.each ?? own.each) * k);
     const [over, fade, cut, by] = [pk.overshoot ?? own.overshoot, pk.fade ?? own.fade, pk.cut ?? own.cut, pk.by ?? own.by];
     const t = u * inSpan;
-    pad = Math.max(pad, (Math.abs(rise) + Math.abs(side)) / Math.max(1, fs) + 0.3);
+    const soft = pk.blur ?? 0;
+    pad = Math.max(pad, (Math.abs(rise) + Math.abs(side) + soft * 2) / Math.max(1, fs) + 0.3);
+    if (soft) keys.push(`b:${soft}`);
     keys.push(`c:${rise}:${side}:${over ? 1 : 0}:${fade ? 1 : 0}:${cut ? 1 : 0}:${by}:${gap}:${each}:${pk.order ?? 'left'}${pk.ease ? `:${pk.ease}:${pk.curve ?? ''}` : ''}`);
     // De trás da linha de baixo (o texto sobe) ou da de cima (ele desce).
     const hide = cut ? { cut: rise < 0 ? ('top' as const) : true } : {};
@@ -873,13 +879,13 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
       if (leaving) {
         if (lu >= 1) return null;
         const e = pk.ease ? ease(pk.ease, lu, pk.curve) : over ? ease('backIn', lu) : easeIn(lu);
-        return { ...idle(), dx: side * e * Math.abs(e), dy: rise * e, alpha: fade ? 1 - clamp01((lu - 0.6) * 2.5) : 1, ...hide };
+        return { ...idle(), dx: side * e * Math.abs(e), dy: rise * e, alpha: fade ? 1 - clamp01((lu - 0.6) * 2.5) : 1, ...(soft ? { blur: soft * clamp01(e) } : {}), ...hide };
       }
       if (lu <= 0) return null;
       const e = pk.ease ? ease(pk.ease, lu, pk.curve) : over ? ease('backOut', lu) : easeOut(lu);
       const left = 1 - e;
       const shown = pk.effect === 'letterFade' && !rise && !side ? easeOut(lu) : clamp01(lu * 2.5);
-      return { ...idle(), dx: -side * left * Math.abs(left), dy: rise * left, alpha: fade ? shown : 1, ...hide };
+      return { ...idle(), dx: -side * left * Math.abs(left), dy: rise * left, alpha: fade ? shown : 1, ...(soft ? { blur: soft * clamp01(left) } : {}), ...hide };
     });
   };
 

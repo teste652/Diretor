@@ -5,7 +5,7 @@ import { DEFAULT_MORPH, matchLetters, mixHex, type MorphGlyph, morphPlan, morphS
 import { relinkClips } from '../src/core/clipboard';
 import { applyOps, OpValidationError, type Op } from '../src/core/operations';
 import { colorToNum, evalClipProp, evalProp, numToColor } from '../src/core/properties';
-import { type DrawItem, drawItemsAt, reactionAt, waveCircle } from '../src/core/render';
+import { type DrawItem, drawItemsAt, motionSamples, reactionAt, waveCircle, waveRadii, waveRingStops } from '../src/core/render';
 import { reactionAmount } from '../src/core/backgrounds';
 import { type WaveClip, waveState } from '../src/core/waves';
 import { rangeSignature } from '../src/core/renderCache';
@@ -367,6 +367,39 @@ describe('pedido 2: Onda em círculo', () => {
     const o = waveCircle(settle(f, 1.4), w(settle(f, 1.4)), 1.4);
     expect([o.x, o.y]).toEqual([940, 195]);
   });
+  it('Rastro ao andar: os raios por onde o círculo passa no quadro; sem ele (ou com a onda quase parada), um só', () => {
+    const plain = run(base, [upd('onda', { wave: { radius: 2150 } })]);
+    const p = run(plain, [upd('onda', { motionBlur: 100 })]);
+    const radii = (q: Project, t: number, opts = {}) => waveRadii(q, w(q), waveCircle(q, w(q), t), t, opts, 1);
+    const r = waveCircle(p, w(p), 1.475).r;
+    expect(radii(plain, 1.475)).toEqual([r]);
+    const list = radii(p, 1.475);
+    expect(list.length).toBeGreaterThan(8);
+    // O obturador fica aberto o quadro inteiro, com o instante no meio.
+    const half = 0.5 / p.settings.fps;
+    expect(Math.min(...list)).toBeGreaterThan(waveCircle(p, w(p), 1.475 - half).r);
+    expect(Math.max(...list)).toBeLessThan(waveCircle(p, w(p), 1.475 + half).r);
+    expect(list.reduce((a, b) => a + b, 0) / list.length).toBeCloseTo(r, 0);
+    // Dentro de um grupo que já faz o rastro, e no primeiro instante da onda, não há o que borrar.
+    expect(radii(p, 1.475, { trail: false })).toEqual([r]);
+    expect(radii(p, 1)).toHaveLength(1);
+  });
+  it('o anel nasce aberto em volta do centro, encosta na borda quando o círculo cresce, e com rastro se espalha', () => {
+    const peak = (radii: number[]) => waveRingStops(w(base).wave, radii, () => 1)!.stops.reduce((a, b) => (b.c[3] > a.c[3] ? b : a));
+    // Círculo de 10 px: o miolo do anel fica a 57,7% de 0 a 120. A partir de 150 (a largura para dentro), na borda.
+    expect(peak([10]).r).toBeCloseTo((150 / 260) * 120, 5);
+    expect(peak([150]).r).toBeCloseTo(150, 5);
+    expect(peak([600]).r).toBeCloseTo(600, 5);
+    expect(peak([600]).c[3]).toBeCloseTo(0.95, 5);
+    // No começo de tudo não há anel, e ele acende nos primeiros px do raio.
+    expect(waveRingStops(w(base).wave, [0], () => 1)).toBeNull();
+    expect(peak([1]).c[3]).toBeCloseTo(0.475, 5);
+    // Com rastro, o pico baixa e a luz se espalha pelos raios por onde passou.
+    const spread = peak([560, 580, 600, 620, 640]);
+    expect(spread.c[3]).toBeLessThan(0.7);
+    expect(spread.r).toBeGreaterThan(550);
+    expect(spread.r).toBeLessThan(650);
+  });
   it('a força, a borda, as larguras e as cores do anel aceitam pontos de animação', () => {
     const p = run(base, [
       { op: 'setKeyframe', clipId: 'onda', prop: 'wavePower', t: 0, v: 100, ease: 'linear' },
@@ -455,6 +488,14 @@ describe('pedido 5: pontinhos que se afastam da onda', () => {
     ]);
     const now = lookClip(clip(p, 'fundo') as unknown as ShapeClip, 1).shape.pattern!.react!;
     expect([now.force, now.glow, now.band]).toEqual([50, 0.5, 300]);
+  });
+  it('com Rastro ao andar no fundo, ele é desenhado em vários instantes só enquanto a onda empurra os pontos', () => {
+    const p = run(base, [upd('fundo', { motionBlur: 55 })]);
+    const shots = (q: Project, t: number) => motionSamples(q, q.clips.filter((c) => c.id === 'fundo'), t)?.length ?? 1;
+    expect(shots(p, 1.4)).toBeGreaterThan(2);
+    expect(shots(p, 0.5)).toBe(1);
+    expect(shots(p, 3)).toBe(1);
+    expect(shots(base, 1.4)).toBe(1);
   });
   it('a onda que sai do projeto leva a reação junto, e a imagem guardada muda quando a reação muda', () => {
     expect(shape(run(base, [{ op: 'removeClip', clipId: 'onda' }])).pattern).toEqual(dots);

@@ -10,6 +10,7 @@ import { type WaveClip, isWave } from '../core/waves';
 import { CurvePicker } from './CurvePicker';
 import { PropRow } from './Inspector';
 import { LookRow } from './LookPanel';
+import { Slider } from './ShinePanel';
 import { playback, session } from './store';
 import { NumberField, TextField, run, showToast } from './ui';
 
@@ -139,6 +140,17 @@ export function WavePanel({ clip: c, time: t }: { clip: WaveClip; time: number }
           />
         </div>
         <LookRow clip={c} prop="waveSoft" time={t} label="Borda suave" help="0: a borda do círculo é um corte seco. Maior: uma cena se desmancha na outra numa faixa desta largura." testId="wave-soft" />
+        <Slider
+          label="Rastro ao andar"
+          help="Desfoque de movimento: enquanto o círculo cresce, a borda e o anel saem borrados no caminho que andaram, como numa câmera. 50 é o de cinema."
+          value={c.motionBlur ?? 0}
+          min={0}
+          max={100}
+          unit="%"
+          onCommit={(motionBlur) => run([{ op: 'updateClip', clipId: c.id, set: { motionBlur } }], motionBlur ? 'Rastro da onda' : 'Tirar o rastro da onda')}
+          onReset={() => run([{ op: 'updateClip', clipId: c.id, set: { motionBlur: 50 } }], 'Rastro da onda')}
+          testId="wave-motion-blur"
+        />
       </div>
       <div className="section">
         <h4 title="A luz que anda na borda do círculo">Anel</h4>

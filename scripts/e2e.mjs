@@ -10699,6 +10699,8 @@ await page.fill('[data-testid=text-fx-curve-side]', '28');
 await page.press('[data-testid=text-fx-curve-side]', 'Enter');
 await page.fill('[data-testid=text-fx-curve-each]', '0.6');
 await page.press('[data-testid=text-fx-curve-each]', 'Enter');
+await page.fill('[data-testid=text-fx-curve-blur]', '20');
+await page.press('[data-testid=text-fx-curve-blur]', 'Enter');
 await ev(() => document.activeElement?.blur());
 await page.selectOption('[data-testid=text-fx-curve-order]', 'middle');
 await page.click('[data-testid=text-fx-curve-overshoot]');
@@ -10722,13 +10724,14 @@ const gtaStart = await ev((id) => window.__diretor.session.project.clips.find((x
 const restY = await lowest(2);
 const midY = await lowest(gtaStart + 0.1);
 check(
-  'Subir em curva no painel: Altura, De lado, Cada letra, Ordem e Passar do ponto mudam a entrada; no meio dela as letras ainda estão mais embaixo',
+  'Subir em curva no painel: Altura, De lado, Cada letra, Desfoque, Ordem e Passar do ponto mudam a entrada; no meio dela as letras ainda estão mais embaixo',
   speedHidden &&
     Number(riseShown) > 0 &&
     curveSet?.effect === 'letterCurve' &&
     curveSet.rise === 95 &&
     curveSet.side === 28 &&
     curveSet.each === 0.6 &&
+    curveSet.blur === 20 &&
     curveSet.order === 'middle' &&
     curveSet.overshoot === true &&
     curveSet.duration === undefined &&
@@ -12292,6 +12295,23 @@ dropIfOk(pedacos, pedOk);
     ondaAnel[0][1] > 140 && near(ondaAnel[1], ondaBlue) && ondaSpec.close === true && ondaSpec.ring === false && near(ondaFecha[0], ondaRed) && near(ondaFecha[1], ondaBlue),
     JSON.stringify({ ondaAnel, ondaFecha, ondaSpec }),
   );
+  // Rastro ao andar na onda: em 1,475 s o círculo tem 500 de raio e a borda, um corte seco, vira uma faixa misturada.
+  await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { wave: { close: false } } }]), onda.id);
+  const ondaBorda = [[-494, 0], [-506, 0], [-400, 0], [-600, 0]];
+  const ondaSeca = await colorAt(ondaBorda, 1.475);
+  await page.getByTestId('wave-motion-blur').scrollIntoViewIfNeeded();
+  await page.fill('[data-testid=wave-motion-blur]', '100');
+  await page.press('[data-testid=wave-motion-blur]', 'Enter');
+  const ondaRastro = await colorAt(ondaBorda, 1.475);
+  const ondaBlur = await ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id)?.motionBlur, onda.id);
+  await shot('onda-1-rastro');
+  const ondaMix = (c) => c[0] > 90 && c[0] < 200 && c[2] > 90 && c[2] < 200;
+  check(
+    'Onda em círculo: Rastro ao andar no painel borra a borda no caminho que ela andou no quadro, e o resto fica igual',
+    ondaBlur === 100 && near(ondaSeca[0], ondaBlue) && near(ondaSeca[1], ondaRed) && ondaMix(ondaRastro[0]) && ondaMix(ondaRastro[1]) && near(ondaRastro[2], ondaBlue) && near(ondaRastro[3], ondaRed),
+    JSON.stringify({ ondaSeca, ondaRastro, ondaBlur }),
+  );
+  await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { motionBlur: 0 } }]), onda.id);
   // Pontos que se afastam da onda (pedido 5): o fundo de pontos da cena que sai reage à onda escolhida no painel dele.
   await ev((id) => {
     const s = window.__diretor.session;
