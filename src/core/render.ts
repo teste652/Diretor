@@ -25,6 +25,7 @@ import {
   maskAt,
   masksAt,
   maskImageSize,
+  softMaskScale,
   maskKey,
   maskShowBox,
   matteSources,
@@ -1417,9 +1418,14 @@ export function clipFxBox(
     const f = opts.getImage?.(c);
     r = f && f.width && f.height ? imageRect(p, c, f, t, opts.dragOffset) : null;
   } else if (c.kind === 'shape') r = shapeRect(p, c, t, opts.dragOffset);
-  if (!r) return null;
-  // Girado: a caixa em volta dos quatro cantos.
-  const deg = flatTurn(c, t);
+  return r && turnedBox(r, flatTurn(c, t), k, cw, ch);
+}
+
+/**
+ * A caixa (pixels do canvas `cw`×`ch`, inteiros) em volta do retângulo `r` (px do projeto) girado `deg` graus no centro
+ * dele, com `pad` pixels de folga. null: fica toda fora do canvas.
+ */
+export function turnedBox(r: { x: number; y: number; w: number; h: number }, deg: number, k: number, cw: number, ch: number, pad = 0): { x: number; y: number; w: number; h: number } | null {
   let x0 = r.x;
   let y0 = r.y;
   let x1 = r.x + r.w;
@@ -1435,10 +1441,10 @@ export function clipFxBox(
     y0 = cy - hh;
     y1 = cy + hh;
   }
-  const bx0 = Math.max(0, Math.floor(x0 * k));
-  const by0 = Math.max(0, Math.floor(y0 * k));
-  const bx1 = Math.min(cw, Math.ceil(x1 * k));
-  const by1 = Math.min(ch, Math.ceil(y1 * k));
+  const bx0 = Math.max(0, Math.floor(x0 * k) - pad);
+  const by0 = Math.max(0, Math.floor(y0 * k) - pad);
+  const bx1 = Math.min(cw, Math.ceil(x1 * k) + pad);
+  const by1 = Math.min(ch, Math.ceil(y1 * k) + pad);
   if (bx1 - bx0 < 1 || by1 - by0 < 1) return null;
   return { x: bx0, y: by0, w: bx1 - bx0, h: by1 - by0 };
 }
@@ -2053,26 +2059,39 @@ function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Rend
   if ((!set && !hasMatte && !ckey) || !hasOffscreen()) return false;
   const pr = set ? planeRect(ctx, p, c, t, opts) : null;
   if (set && !pr) return true;
+  const cw = Math.max(1, Math.round(p.settings.width * k));
+  const ch = Math.max(1, Math.round(p.settings.height * k));
+  // Máscara que mostra o lado de dentro: nada aparece fora do plano da camada, então desenhar, recortar pela máscara e
+  // pelo molde e pôr no quadro só precisa da caixa dele. Recortar no canvas inteiro custa à placa várias passadas no
+  // quadro todo por camada, e um título ocupa uma parte pequena dele.
+  const boxed = maskBoxing.enabled && !!set && !set.cut && !!pr && !view;
+  const box = boxed ? turnedBox(pr!, flatTurn(c, t), k, cw, ch, 2) : null;
+  if (boxed && !box) return true;
   // O molde primeiro: desenhar a outra camada usa os mesmos canvas de rascunho que esta vai usar.
   const matte = hasMatte ? (opts.matte ?? matteImage(p, c, t, opts, k)) : null;
   const { width: W, height: H } = p.settings;
-  const cw = Math.max(1, Math.round(W * k));
-  const ch = Math.max(1, Math.round(H * k));
   const layer = scratch(cw, ch, 'mask');
   const lc = layer.getContext('2d')!;
   lc.setTransform(1, 0, 0, 1, 0, 0);
   lc.globalCompositeOperation = 'source-over';
   lc.globalAlpha = 1;
   lc.clearRect(0, 0, cw, ch);
+  if (box) {
+    lc.save();
+    lc.beginPath();
+    lc.rect(box.x, box.y, box.w, box.h);
+    lc.clip();
+  }
   lc.setTransform(k, 0, 0, k, 0, 0);
   draw(lc);
   if (ckey) {
     lc.setTransform(1, 0, 0, 1, 0, 0);
-    const box = clipFxBox(p, c, t, opts, k, cw, ch);
-    if (box) span('selecionar por cor', () => applyColorKey(lc, ckey, view, box.x, box.y, box.w, box.h, k, cw, ch), box.w * box.h);
+    const key = clipFxBox(p, c, t, opts, k, cw, ch);
+    if (key) span('selecionar por cor', () => applyColorKey(lc, ckey, view, key.x, key.y, key.w, key.h, k, cw, ch), key.w * key.h);
     lc.setTransform(k, 0, 0, k, 0, 0);
   }
-  const m = set && pr ? maskImage(set, pr.pw, pr.ph, k) : null;
+  // A imagem é esticada sobre o plano: com a borda bem larga, uma imagem menor dá o mesmo (ver softMaskScale).
+  const m = set && pr ? maskImage(set, pr.pw, pr.ph, softMaskScale(set, pr.pw, pr.ph, k)) : null;
   if (m && pr && set) {
     // A máscara gira junto com a camada (ela fica no espaço do próprio clipe).
     lc.save();
@@ -2092,12 +2111,17 @@ function drawMasked(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Rend
     lc.restore();
     lc.globalCompositeOperation = 'source-over';
   }
+  if (box) lc.restore();
   ctx.save();
   ctx.globalAlpha = 1;
-  ctx.drawImage(layer, 0, 0, W, H);
+  if (box) ctx.drawImage(layer, box.x, box.y, box.w, box.h, (box.x * W) / cw, (box.y * H) / ch, (box.w * W) / cw, (box.h * H) / ch);
+  else ctx.drawImage(layer, 0, 0, W, H);
   ctx.restore();
   return true;
 }
+
+/** Para o teste de ponta a ponta comparar a imagem com e sem a caixa (desligado, a camada com máscara usa o quadro inteiro). */
+export const maskBoxing = { enabled: true };
 
 /**
  * Carimbo do conteúdo de uma imagem: o mesmo carimbo em dois quadros = o mesmo desenho, e quem já subiu essa imagem

@@ -17,8 +17,9 @@ import {
   MASK_TEMPLATES,
   matteSources,
   pointsForShape,
+  softMaskScale,
 } from '../src/core/mask';
-import { drawItemsAt, visibleClipsAt } from '../src/core/render';
+import { drawItemsAt, turnedBox, visibleClipsAt } from '../src/core/render';
 import { maskPresetsFor, presetsFor } from '../src/core/operations';
 import { evalProp, propDef } from '../src/core/properties';
 import { rangeKey } from '../src/core/renderCache';
@@ -559,5 +560,89 @@ describe('recorte por outra camada (track matte)', () => {
     lumaToAlpha(d);
     expect([d[3], d[7], d[11], d[15]]).toEqual([255, 0, 128, 54]);
     expect(d[4]).toBe(255);
+  });
+});
+describe('máscara de borda bem larga: imagem menor, esticada', () => {
+  /** A imagem pequena esticada para o tamanho cheio como o canvas faz (mistura dos 4 vizinhos, borda repetida). */
+  const stretched = (small: Uint8ClampedArray, sw: number, sh: number, w: number, h: number): Float32Array => {
+    const out = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const fy = Math.min(sh - 1, Math.max(0, ((y + 0.5) * sh) / h - 0.5));
+      const y0 = Math.floor(fy);
+      const y1 = Math.min(sh - 1, y0 + 1);
+      for (let x = 0; x < w; x++) {
+        const fx = Math.min(sw - 1, Math.max(0, ((x + 0.5) * sw) / w - 0.5));
+        const x0 = Math.floor(fx);
+        const x1 = Math.min(sw - 1, x0 + 1);
+        const a = (i: number, j: number) => small[(j * sw + i) * 4 + 3];
+        const top = a(x0, y0) + (a(x1, y0) - a(x0, y0)) * (fx - x0);
+        const bottom = a(x0, y1) + (a(x1, y1) - a(x0, y1)) * (fx - x0);
+        out[y * w + x] = top + (bottom - top) * (fy - y0);
+      }
+    }
+    return out;
+  };
+  const worst = (g: MaskGeom | { items: MaskGeom[]; cut: boolean }, pw: number, ph: number, k: number) => {
+    const full = maskImageSize(pw, ph, k);
+    const q = softMaskScale(g, pw, ph, k);
+    const small = maskImageSize(pw, ph, q);
+    const a = new Uint8ClampedArray(full.w * full.h * 4);
+    fillMaskAlpha(a, full.w, full.h, g, pw, ph);
+    const b = new Uint8ClampedArray(small.w * small.h * 4);
+    fillMaskAlpha(b, small.w, small.h, g, pw, ph);
+    const up = stretched(b, small.w, small.h, full.w, full.h);
+    let d = 0;
+    for (let i = 0; i < full.w * full.h; i++) d = Math.max(d, Math.abs(a[i * 4 + 3] - up[i]));
+    return { d, by: full.w / small.w };
+  };
+  // A faixa na diagonal que revela o texto: pontos, borda de 260 px, andando de um lado para o outro.
+  const band = (cx: number): MaskGeom =>
+    geom({ shape: 'path', cx, w: 0.6, h: 1.4, feather: 260, points: [{ x: 20, y: 0 }, { x: 100, y: 0 }, { x: 80, y: 100 }, { x: 0, y: 100 }].map((p) => ({ ...p })) as MaskGeom['points'] });
+
+  it('com borda de 260 px a imagem encolhe 4 vezes em cada lado e, esticada, difere no máximo 3 em 255', () => {
+    for (const cx of [-0.6, -0.2, 0, 0.35, 0.8]) {
+      const r = worst(band(cx), 1200, 420, 1);
+      expect(r.by).toBeCloseTo(4, 1);
+      expect(r.d).toBeLessThanOrEqual(3);
+    }
+    // Retângulo e elipse de borda larga, e duas máscaras juntas: a menor borda manda.
+    expect(worst(geom({ feather: 300, w: 0.7, h: 0.6 }), 900, 600, 1).d).toBeLessThanOrEqual(3);
+    expect(worst(geom({ shape: 'ellipse', feather: 520, w: 0.8, h: 0.8 }), 1000, 1000, 1).d).toBeLessThanOrEqual(3);
+    const two = { items: [band(0), geom({ feather: 140, w: 0.9, h: 0.5, mode: 'intersect' as const })], cut: false };
+    const r2 = worst(two, 1200, 420, 1);
+    expect(r2.by).toBeCloseTo(2, 1);
+    expect(r2.d).toBeLessThanOrEqual(3);
+  });
+
+  it('borda comum, borda dura e máscara com ajuste do pincel ficam no tamanho cheio', () => {
+    expect(softMaskScale(geom({ feather: 0 }), 1200, 420, 1)).toBe(1);
+    expect(softMaskScale(geom({ feather: 100 }), 1200, 420, 1)).toBe(1);
+    expect(softMaskScale({ items: [band(0), geom({ feather: 8 })], cut: false }, 1200, 420, 1)).toBe(1);
+    expect(softMaskScale({ ...band(0), edits: [{ soft: 4 } as never] }, 1200, 420, 1)).toBe(1);
+    // Na prévia pequena a borda tem menos pixels: encolhe menos (ou nada), na mesma proporção.
+    expect(softMaskScale(band(0), 1200, 420, 0.25)).toBe(0.25);
+    expect(softMaskScale(band(0), 1200, 420, 0.5)).toBeCloseTo(0.25, 5);
+    // Borda enorme: no máximo 8 vezes menor.
+    expect(softMaskScale(geom({ feather: 2000 }), 1000, 1000, 1)).toBeCloseTo(1 / 8, 5);
+  });
+});
+
+
+describe('a caixa da camada com máscara no canvas', () => {
+  const r = { x: 100, y: 200, w: 400, h: 100 };
+  it('sem giro: o retângulo em pixels inteiros do canvas, com a folga', () => {
+    expect(turnedBox(r, 0, 1, 1080, 1920)).toEqual({ x: 100, y: 200, w: 400, h: 100 });
+    expect(turnedBox(r, 0, 1, 1080, 1920, 2)).toEqual({ x: 98, y: 198, w: 404, h: 104 });
+    expect(turnedBox({ x: 10.4, y: 10.6, w: 10, h: 10 }, 0, 0.5, 540, 960)).toEqual({ x: 5, y: 5, w: 6, h: 6 });
+  });
+  it('girada: a caixa em volta dos quatro cantos', () => {
+    expect(turnedBox(r, 90, 1, 1080, 1920, 1)).toEqual({ x: 249, y: 49, w: 102, h: 402 });
+    const b = turnedBox(r, 45, 1, 1080, 1920)!;
+    expect(b.w).toBeCloseTo(500 * Math.SQRT1_2, -1);
+    expect(b.h).toBeCloseTo(500 * Math.SQRT1_2, -1);
+  });
+  it('cortada no canvas; toda fora: null', () => {
+    expect(turnedBox({ x: -300, y: -50, w: 400, h: 100 }, 0, 1, 1080, 1920, 2)).toEqual({ x: 0, y: 0, w: 102, h: 52 });
+    expect(turnedBox({ x: 2000, y: 0, w: 400, h: 100 }, 0, 1, 1080, 1920, 2)).toBeNull();
   });
 });
