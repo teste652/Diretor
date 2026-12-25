@@ -12,7 +12,7 @@
 import { resolveColor } from '../core/color/grade';
 import { type CaptionClip, type EffectClip, type ImageClip, type Layer3DClip, type Project, type ShapeClip, type TitleClip, type VideoClip, in3D } from '../core/model';
 import { settle } from '../core/attach';
-import { clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, drawText, effectAt, flatWithout3D, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, neonMatte, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, textOutlineReach, type TextLayout, videoRect, withErased, withRamp } from '../core/render';
+import { clipFxAt, clipFxBox, drawItemsAt, needsCanvasFrame, seenItems, drawText, effectAt, flatWithout3D, imageRect, layoutText, maskImage, maskImageKey, matteAt, matteImage, neonMatte, planeRect, type RenderOptions, sceneSource, sceneWithMattes, paintShape, shapeBleed, shapeRect, textOutlineReach, type TextLayout, videoRect, withErased, withRamp } from '../core/render';
 import { flatTurn } from '../core/properties';
 import { fontsVersion } from './fonts';
 import { masksAt, softMaskScale } from '../core/mask';
@@ -829,7 +829,7 @@ export class GLCompositor {
     gl.viewport(0, 0, width, height);
     gl.useProgram(this.prog);
     gl.uniform2f(this.loc.size, width, height);
-    const items = drawItemsAt(p, t);
+    const items = opts.keyView ? drawItemsAt(p, t) : seenItems(drawItemsAt(p, t), t);
     // Texto de vidro, vazado ou negativo precisa do que está atrás dele: este quadro fica com o canvas comum.
     if (items.some((l) => l.kind === 'clip' && (l.clip.kind === 'title' || l.clip.kind === 'caption') && needsBackdrop(l.clip.textFx))) return false;
     // Brilho de metal (pintado nos pixels): o canvas comum, o mesmo desenho da exportação.

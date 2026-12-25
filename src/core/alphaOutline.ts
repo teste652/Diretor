@@ -225,9 +225,10 @@ function simplifyLoop(l: number[], tol: number): number[] {
 /**
  * Espalha a cor da parte visível (alfa ≥ `threshold`) para os pixels transparentes, pelo vizinho visível mais perto
  * (busca em largura), e deixa tudo opaco. A lateral lê a cor bem na beirada: sem isto, pegaria o preto (ou o lixo) que
- * os PNG guardam embaixo do transparente. Sem nenhum pixel visível, tudo cinza.
+ * os PNG guardam embaixo do transparente. Sem nenhum pixel visível, tudo cinza. `reach`: até quantos pixels espalhar
+ * (a lateral só lê na beirada; num texto que muda a cada quadro, encher a imagem toda é tempo jogado fora).
  */
-export function bleedColors(rgba: Uint8ClampedArray, w: number, h: number, threshold = 160): void {
+export function bleedColors(rgba: Uint8ClampedArray, w: number, h: number, threshold = 160, reach = Infinity): void {
   const n = w * h;
   const known = new Uint8Array(n);
   const queue = new Int32Array(n);
@@ -242,7 +243,10 @@ export function bleedColors(rgba: Uint8ClampedArray, w: number, h: number, thres
     for (let i = 0; i < n; i++) rgba.set([128, 128, 128, 255], i * 4);
     return;
   }
-  while (head < tail) {
+  // `ring`: onde acaba a volta de agora na fila (cada volta anda um pixel para fora).
+  for (let step = 0, ring = tail; head < tail; ) {
+    if (head === ring) ((ring = tail), step++);
+    if (step >= reach) break;
     const p = queue[head++];
     const x = p % w;
     const y = (p - x) / w;

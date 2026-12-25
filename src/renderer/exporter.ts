@@ -2,6 +2,7 @@ import { type AudioFormat, exportDuration, frameCount, type LoudnessMeasure, lou
 import { type ExportLook, nearLook } from '../core/exportRange';
 import { type ExportContent, fitTransform } from '../core/exportSettings';
 import type { MediaItem, Project, VideoClip } from '../core/model';
+import { unreadVideos } from '../core/forgotten';
 import { renderFrame, videosToShow } from '../core/render';
 import { VideoPool, preflight, seekExact } from './video';
 import { colorize } from './colorPass';
@@ -322,6 +323,9 @@ async function renderAndEncode(
   const out = opts.output;
   /** O projeto desenhado (só um trecho: o inteiro, do começo do trecho em diante). */
   const view = opts.look?.project ?? project;
+  // Os vídeos de cada instante, sem os escondidos que nada usa: esperar o quadro deles só atrasava os que aparecem.
+  const unread = unreadVideos(view);
+  const videosFor = (at: number) => videosToShow(view, at).filter((x) => !unread.has(x.clip.id));
   const { width: W, height: H } = project.settings;
   const outW = out?.width ?? W;
   const outH = out?.height ?? H;
@@ -427,7 +431,7 @@ async function renderAndEncode(
       const t = from + f / fps;
       timer.frame(t);
       // Os vídeos do quadro (os dois lados de uma transição também), cada um no seu ponto do arquivo.
-      const shown = videosToShow(view, t);
+      const shown = videosFor(t);
       // Os pedaços do quadro não tomam o elemento um do outro.
       const protect = new Set(shown.map((x) => x.clip.id));
       await timer.timeAsync('video', async () => {
@@ -435,12 +439,12 @@ async function renderAndEncode(
         // pedem o quadro seguinte todos juntos: com dois ou mais vídeos no quadro, a espera de um não soma à do outro.
         const open = shown.filter((x) => videos.isOpen(x.clip.id));
         // O instante que cada vídeo vai pedir no quadro seguinte: já fica pedido, e chega enquanto este é desenhado.
-        const next = new Map(f + 1 < total ? videosToShow(view, from + (f + 1) / fps).map((x) => [x.clip.id, x.src] as const) : []);
+        const next = new Map(f + 1 < total ? videosFor(from + (f + 1) / fps).map((x) => [x.clip.id, x.src] as const) : []);
         for (const { clip, src } of shown) if (!videos.isOpen(clip.id)) await videos.prepare(clip, view, src, protect, next.get(clip.id));
         await Promise.all(open.map(({ clip, src }) => videos.prepare(clip, view, src, protect, next.get(clip.id))));
         videos.release(protect);
         // E os vídeos que entram daqui a pouco começam a abrir agora.
-        if (f + OPEN_AHEAD < total) for (const { clip, src } of videosToShow(view, from + (f + OPEN_AHEAD) / fps)) videos.preopen(clip, view, src);
+        if (f + OPEN_AHEAD < total) for (const { clip, src } of videosFor(from + (f + OPEN_AHEAD) / fps)) videos.preopen(clip, view, src);
       });
       if (pool.failed.size) return await stop(`Um vídeo parou de abrir durante a exportação: ${[...pool.failed.keys()].join(', ')}`);
       await cutouts.open(view, t);
