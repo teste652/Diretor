@@ -19,7 +19,7 @@ import {
   pointsForShape,
   softMaskScale,
 } from '../src/core/mask';
-import { drawItemsAt, visibleClipsAt } from '../src/core/render';
+import { drawItemsAt, turnedBox, visibleClipsAt } from '../src/core/render';
 import { maskPresetsFor, presetsFor } from '../src/core/operations';
 import { evalProp, propDef } from '../src/core/properties';
 import { rangeKey } from '../src/core/renderCache';
@@ -627,3 +627,22 @@ describe('máscara de borda bem larga: imagem menor, esticada', () => {
   });
 });
 
+
+describe('a caixa da camada com máscara no canvas', () => {
+  const r = { x: 100, y: 200, w: 400, h: 100 };
+  it('sem giro: o retângulo em pixels inteiros do canvas, com a folga', () => {
+    expect(turnedBox(r, 0, 1, 1080, 1920)).toEqual({ x: 100, y: 200, w: 400, h: 100 });
+    expect(turnedBox(r, 0, 1, 1080, 1920, 2)).toEqual({ x: 98, y: 198, w: 404, h: 104 });
+    expect(turnedBox({ x: 10.4, y: 10.6, w: 10, h: 10 }, 0, 0.5, 540, 960)).toEqual({ x: 5, y: 5, w: 6, h: 6 });
+  });
+  it('girada: a caixa em volta dos quatro cantos', () => {
+    expect(turnedBox(r, 90, 1, 1080, 1920, 1)).toEqual({ x: 249, y: 49, w: 102, h: 402 });
+    const b = turnedBox(r, 45, 1, 1080, 1920)!;
+    expect(b.w).toBeCloseTo(500 * Math.SQRT1_2, -1);
+    expect(b.h).toBeCloseTo(500 * Math.SQRT1_2, -1);
+  });
+  it('cortada no canvas; toda fora: null', () => {
+    expect(turnedBox({ x: -300, y: -50, w: 400, h: 100 }, 0, 1, 1080, 1920, 2)).toEqual({ x: 0, y: 0, w: 102, h: 52 });
+    expect(turnedBox({ x: 2000, y: 0, w: 400, h: 100 }, 0, 1, 1080, 1920, 2)).toBeNull();
+  });
+});

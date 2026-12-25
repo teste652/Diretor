@@ -7086,6 +7086,51 @@ await ev(() => {
   );
 }
 
+// Camada com máscara: desenhar e recortar só na caixa do plano dela dá o mesmo quadro que no canvas inteiro (texto girado,
+// texto que sai do quadro e vídeo, com máscara de dentro).
+{
+  const boxed = await ev(async () => {
+    const d = window.__diretor;
+    const ids = ['cx-giro', 'cx-fora'];
+    d.session.dispatch([
+      { op: 'addClip', clip: { kind: 'title', id: ids[0], text: 'NA CAIXA', start: 0, duration: 3, style: { fontSize: 150 } } },
+      { op: 'setMask', clipId: ids[0], template: 'circle', set: { maskFeather: 30 } },
+      { op: 'setProperty', clipId: ids[0], prop: 'rotZ', value: 33 },
+      { op: 'addClip', clip: { kind: 'title', id: ids[1], text: 'SAINDO', start: 0, duration: 3, style: { fontSize: 220 } } },
+      { op: 'setMask', clipId: ids[1], template: 'rect', set: { maskW: 80, maskFeather: 0 } },
+      { op: 'setProperty', clipId: ids[1], prop: 'x', value: -d.session.project.settings.width / 2 },
+    ]);
+    const pixels = async (url) => {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const g = new OffscreenCanvas(img.naturalWidth, img.naturalHeight).getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0);
+      return g.getImageData(0, 0, img.naturalWidth, img.naturalHeight).data;
+    };
+    const on = d.colorActions.frame(1);
+    d.maskBoxing.enabled = false;
+    let off = null;
+    try {
+      off = d.colorActions.frame(1);
+    } finally {
+      d.maskBoxing.enabled = true;
+    }
+    d.session.dispatch(ids.map((clipId) => ({ op: 'removeClip', clipId })));
+    const none = d.colorActions.frame(1);
+    if (!on || !off || !none) return { ok: false };
+    const [a, b, n] = [await pixels(on), await pixels(off), await pixels(none)];
+    let worst = 0;
+    let shown = 0;
+    for (let i = 0; i < a.length; i++) {
+      worst = Math.max(worst, Math.abs(a[i] - b[i]));
+      if (Math.abs(a[i] - n[i]) > 40) shown++;
+    }
+    return { ok: a.length === b.length, worst, shown };
+  });
+  check('camada com máscara: desenhada só na caixa dela, o quadro sai igual ao do canvas inteiro', boxed.ok && boxed.worst <= 2 && boxed.shown > 200, JSON.stringify(boxed));
+}
+
 // ---- Borda da pessoa (pedido "ONLY atrás da Lucia"): conferir quadro a quadro, mais pontos, seguir a borda e o pincel.
 // A forma da pessoa fica 4 px maior que o quadrado em todo o clipe: o fundo aparece entre a letra e ele (o vão).
 // Vídeo próprio: um quadrado laranja liso que anda 2 px por quadro (posição par: no yuv420p sai exata; o 1º quadro já
