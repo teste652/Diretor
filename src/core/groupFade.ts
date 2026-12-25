@@ -36,7 +36,7 @@ export interface GroupWrap {
 export function wrapsGroup(g: Clip): g is ShapeClip {
   if (g.kind !== 'shape' || !g.group) return false;
   const x = g as ShapeClip & { mask?: ClipMask; matte?: ClipMatte };
-  return !!(x.mask || x.matte || x.blend || x.videoFx || x.sceneLight || g.group.clipBy || x.shape.blur || x.props.shapeBlur?.keyframes.length || x.shadow);
+  return !!(x.mask || x.matte || x.blend || x.videoFx || x.sceneLight || g.group.clipBy || x.shape.blur || x.props.shapeBlur?.keyframes.length || x.shadow || x.shadow2 || x.shadow3);
 }
 /** Os grupos meio transparentes da camada, do de dentro para o de fora, e os que já saíram da opacidade dela. */
 type Faded = { fades?: GroupFade[]; lifted?: string[] };

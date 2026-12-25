@@ -57,6 +57,8 @@ import { ClipColorKeyField, ShineControls, Slider } from './ShinePanel';
 import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
 import { openSeam, TransitionPanel } from './TransitionPanel';
 import { SegmentCurvePicker } from './CurvePicker';
+import { isWave } from '../core/waves';
+import { WavePanel } from './WavePanel';
 import { AnimationGallery } from './AnimationGallery';
 import { TextEffectsSection } from './TextEffects';
 import { normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedLabel, speedOf } from '../core/speed';
@@ -169,6 +171,7 @@ function InspectorBody() {
         )}
       </div>
     );
+  if (isWave(c)) return <WavePanel clip={c} time={t} />;
   const inGroup = groupOf(s.view, c);
   return (
     <div>
@@ -1448,6 +1451,11 @@ function ShapeExtras({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 's
               </button>
             </div>
           </div>
+          <div className="field">
+            <label title={pt.type === 'dots' ? 'O tamanho de cada ponto (px)' : 'A espessura da linha (px)'}>{pt.type === 'dots' ? 'Ponto' : 'Espessura'}</label>
+            <NumberField value={pt.width} min={0.5} max={400} step={0.5} digits={1} onCommit={(width) => set({ shape: { pattern: { width } } }, 'Espessura do quadriculado')} testId="shape-pattern-width" />
+          </div>
+          {pt.type === 'dots' && !is3D(c) && <DotsReact clip={c} time={t} set={set} />}
         </>
       )}
       <div className="field">
@@ -1456,6 +1464,36 @@ function ShapeExtras({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: 's
           {c.behind ? 'Sim' : 'Não'}
         </button>
       </div>
+    </>
+  );
+}
+
+/** Pontos que se afastam de uma onda (ou de um círculo animado) que passa por eles. */
+function DotsReact({ clip: c, time: t, set }: { clip: ShapeClip; time: number; set: (ch: Record<string, unknown>, l?: string) => void }) {
+  const re = c.shape.pattern?.react;
+  const sources = session.view.clips.filter((x): x is ShapeClip => x.kind === 'shape' && x.id !== c.id && !x.group && !x.threeD && (!!x.wave || x.shape.type === 'ellipse'));
+  if (!re && !sources.length) return null;
+  return (
+    <>
+      <div className="field">
+        <label title="Os pontos perto da borda de uma Onda em círculo (ou de uma forma redonda que você anima) são empurrados para longe do centro, crescem e ficam mais fortes, enquanto ela passa">Reagir a</label>
+        <select className="input" value={re?.to ?? ''} onChange={(e) => set({ shape: { pattern: { react: e.target.value ? { to: e.target.value } : null } } }, e.target.value ? 'Pontos reagindo' : 'Pontos parados')} data-testid="dots-react">
+          <option value="">Nada</option>
+          {sources.map((x) => (
+            <option key={x.id} value={x.id}>
+              {(x.wave ? 'Onda: ' : 'Círculo: ') + (clipLabel(x) || x.id).slice(0, 32)}
+            </option>
+          ))}
+        </select>
+      </div>
+      {re && (
+        <>
+          <LookRow clip={c} prop="dotsBand" time={t} label="Largura da faixa" help="Até que distância da borda do círculo os pontos reagem (px)" testId="dots-band" />
+          <LookRow clip={c} prop="dotsForce" time={t} label="Força" help="Quanto o ponto anda para longe do centro, no máximo (px). Negativo: puxa para o centro." testId="dots-force" />
+          <LookRow clip={c} prop="dotsGrow" time={t} label="Aumento do ponto" help="Quanto o ponto cresce em cima da borda: 1 dobra o tamanho" testId="dots-grow" />
+          <LookRow clip={c} prop="dotsGlow" time={t} label="Brilho a mais" help="Quanto de opacidade o ponto ganha em cima da borda (0 a 1)" testId="dots-glow" />
+        </>
+      )}
     </>
   );
 }

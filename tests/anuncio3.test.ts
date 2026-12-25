@@ -3,9 +3,12 @@ import { settle } from '../src/core/attach';
 import { createProject, type Layer3DClip, parseProject, type Project, type ShapeClip } from '../src/core/model';
 import { applyOps, OpValidationError, type Op } from '../src/core/operations';
 import { colorToNum, evalClipProp, evalProp, numToColor } from '../src/core/properties';
-import { type DrawItem, drawItemsAt } from '../src/core/render';
+import { type DrawItem, drawItemsAt, reactionAt, waveCircle } from '../src/core/render';
+import { reactionAmount } from '../src/core/backgrounds';
+import { type WaveClip, waveState } from '../src/core/waves';
 import { rangeSignature } from '../src/core/renderCache';
 import { lookClip } from '../src/core/look';
+import { shadowsOf } from '../src/core/layerExtras';
 
 const run = (p: Project, ops: Op[]) => applyOps(p, ops).project;
 const fails = (p: Project, op: Op) => {
@@ -254,5 +257,205 @@ describe('pedido 8: zoom constante junto com qualquer curva', () => {
     expect(rangeSignature(q, 0, 1)).not.toBe(rangeSignature(run(createProject(), [box('a'), ...keys({ curve })]), 0, 1));
     // Vai e volta no arquivo.
     expect(clip(parseProject(JSON.parse(JSON.stringify(q))), 'a').props.scale.keyframes[0].even).toBe(true);
+  });
+});
+
+describe('pedido 6: até três sombras, com tamanho', () => {
+  const base = run(createProject(), [box('a')]);
+  const sh = { color: '#3b3c46', x: 0, y: 0, blur: 0, spread: 3, power: 100 };
+
+  it('a segunda e a terceira sombra guardam os mesmos números da primeira, e o Tamanho vai de −100 a 200', () => {
+    const p = run(base, [upd('a', { shadow: sh, shadow2: { ...sh, color: '#17181e', spread: 7 }, shadow3: { color: '#000000', x: 0, y: 70, blur: 160, power: 60 } })]);
+    const a = clip(p, 'a');
+    expect(a.shadow).toEqual(sh);
+    expect(a.shadow2?.spread).toBe(7);
+    expect(a.shadow3).toEqual({ color: '#000000', x: 0, y: 70, blur: 160, spread: 0, power: 60 });
+    // Da de cima para a de baixo, só as que têm força.
+    expect(shadowsOf(clip(run(p, [upd('a', { shadow2: { power: 0 } })]), 'a')).map((s) => s.color)).toEqual(['#3b3c46', '#000000']);
+    expect(fails(base, upd('a', { shadow2: { spread: 201 } }))).toMatch(/shadow2\.spread vai de -100 a 200/);
+    expect(fails(base, upd('a', { shadow: { blur: 401 } }))).toMatch(/shadow\.blur vai de 0 a 400/);
+    expect(clip(run(p, [upd('a', { shadow2: null })]), 'a').shadow2).toBeUndefined();
+  });
+  it('cada sombra tem os pontos de animação dela, e a sombra desligada avisa como ligar', () => {
+    const p = run(base, [upd('a', { shadow: sh, shadow2: sh }), { op: 'setKeyframe', clipId: 'a', prop: 'shadow2Spread', t: 0, v: 0, ease: 'linear' }, { op: 'setKeyframe', clipId: 'a', prop: 'shadow2Spread', t: 2, v: 40 }]);
+    expect(lookClip(clip(p, 'a'), 1).shadow2?.spread).toBeCloseTo(20, 5);
+    expect(lookClip(clip(p, 'a'), 1).shadow?.spread).toBe(3);
+    expect(fails(base, { op: 'setKeyframe', clipId: 'a', prop: 'shadow3Blur', t: 0, v: 10 })).toMatch(/shadow3/);
+  });
+  it('projeto de antes: a sombra sem Tamanho abre com 0, e a imagem guardada do trecho muda quando uma sombra muda', () => {
+    const old = JSON.parse(JSON.stringify(run(base, [upd('a', { shadow: sh })])));
+    delete old.clips.find((c: { id: string }) => c.id === 'a').shadow.spread;
+    expect(clip(parseProject(old), 'a').shadow?.spread).toBe(0);
+    const p = run(base, [upd('a', { shadow: sh })]);
+    expect(rangeSignature(run(p, [upd('a', { shadow3: sh })]), 0, 1)).not.toBe(rangeSignature(p, 0, 1));
+  });
+  it('a sombra do grupo vale como peça só também na segunda e na terceira', () => {
+    const p = run(base, [box('b'), group(['a', 'b'], 'g'), upd('g', { shadow3: sh })]);
+    expect(show(items(p))).toEqual([{ '*1': ['a', 'b'] }]);
+  });
+});
+
+describe('pedido 2: Onda em círculo', () => {
+  const wave = (extra: object = {}, id = 'onda', start = 1): Op => ({ op: 'addClip', clip: { kind: 'shape', id, start, wave: { out: 'a', in: 'b', ...extra } } }) as Op;
+  const base = run(createProject(), [box('a'), box('b'), wave()]);
+  const w = (p: Project, id = 'onda') => clip(p, id) as unknown as WaveClip;
+  /** Como `show`, com as cenas cortadas pela onda marcadas: ~dentro e ~fora. */
+  const cut = (list: DrawItem[]): unknown[] =>
+    list.map((l) => (l.kind === 'group' ? (l.cuts ? { [`~${l.cuts.map((c) => (c.inside ? 'dentro' : 'fora')).join('+')}${l.op === 'lighter' ? '+' : ''}`]: cut(l.items) } : { [`${l.wrap ? '*' : ''}${l.opacity}`]: cut(l.items) }) : l.kind === 'clip' ? l.clip.id : l.kind === 'scene' ? l.clips.map((c) => c.id) : l.kind));
+
+  it('nasce com os números do pedido, 0,95 s, e por cima do que está na tela', () => {
+    const o = w(base);
+    expect(o.duration).toBe(0.95);
+    expect(o.name).toBe('Onda em círculo');
+    expect(o.wave).toEqual({ out: 'a', in: 'b', radius: 0, ease: 'custom', curve: [0.65, 0, 0.35, 1], soft: 0, ring: true, inner: 150, outer: 110, glow: '#8f88ff', core: '#ebe9ff', power: 100 });
+    expect((o as unknown as Layer3DClip).level).toBe(1);
+    // Abre de novo igual.
+    expect(w(parseProject(JSON.parse(JSON.stringify(base)))).wave).toEqual(o.wave);
+  });
+  it('recusa com aviso claro o que não vale', () => {
+    const empty = run(createProject(), [box('a'), box('b')]);
+    expect(fails(empty, wave({ in: 'a' }))).toMatch(/duas cenas diferentes/);
+    expect(fails(empty, wave({ in: 'nada' }))).toMatch(/"nada" não existe/);
+    expect(fails(empty, wave({ soft: 201 }))).toMatch(/wave\.soft vai de 0 a 200/);
+    expect(fails(empty, wave({ cor: 1 }))).toMatch(/wave\.cor não existe/);
+    expect(fails(empty, { op: 'addClip', clip: { kind: 'shape', id: 'o', start: 0, duration: 5, wave: { out: 'a', in: 'b' } } } as Op)).toMatch(/dura de 0.1 a 4 s/);
+    expect(fails(empty, { op: 'addClip', clip: { kind: 'shape', id: 'o', start: 0, threeD: true, wave: { out: 'a', in: 'b' } } } as Op)).toMatch(/forma comum/);
+    expect(fails(base, upd('onda', { duration: 9 }))).toMatch(/dura de 0.1 a 4 s/);
+    expect(fails(base, upd('onda', { threeD: true }))).toMatch(/é plana/);
+    expect(fails(base, upd('a', { wave: { soft: 3 } }))).toMatch(/não é uma Onda em círculo/);
+    expect(fails(base, wave({ out: 'onda' }, 'o2'))).toMatch(/não entra em outra onda/);
+    expect(fails(base, { op: 'setKeyframe', clipId: 'a', prop: 'wavePower', t: 0, v: 50 })).toMatch(/Onda em círculo/);
+  });
+  it('antes só a cena que sai, durante as duas cortadas pelo círculo, depois só a que entra', () => {
+    expect(cut(items(base, 0.5))).toEqual(['a']);
+    expect(cut(items(base, 1.4))).toEqual([{ '1': [{ '~fora': ['a'] }, { '~dentro+': ['b'] }] }, 'onda']);
+    expect(cut(items(base, 2.5))).toEqual(['b']);
+    expect(waveState(base, 'a', 1.4)).toHaveLength(1);
+    expect([waveState(base, 'a', 0.5), waveState(base, 'b', 0.5), waveState(base, 'a', 2.5), waveState(base, 'b', 2.5)]).toEqual(['whole', 'hidden', 'hidden', 'whole']);
+  });
+  it('fechar: a cena que sai fica dentro do círculo, que encolhe', () => {
+    const p = run(base, [upd('onda', { wave: { close: true } })]);
+    expect(cut(items(p, 1.4))).toEqual([{ '1': [{ '~dentro': ['a'] }, { '~fora+': ['b'] }] }, 'onda']);
+    const [r1, r2] = [1.2, 1.8].map((t) => waveCircle(settle(p, t), w(settle(p, t)), t).r);
+    expect(r1).toBeGreaterThan(r2);
+  });
+  it('uma cena entra por uma onda e sai pela seguinte', () => {
+    const p = run(base, [box('c'), wave({ out: 'b', in: 'c' }, 'onda2', 3)]);
+    expect([0.5, 2.5, 3.97].map((t) => cut(items(p, t)))).toEqual([['a'], ['b'], ['c']]);
+    expect(cut(items(p, 3.4))).toEqual([{ '1': [{ '~fora': ['b'] }, { '~dentro+': ['c'] }] }, 'onda2']);
+  });
+  it('um grupo como cena entra como uma peça só enquanto a onda passa, e as camadas dele somem junto', () => {
+    const p = run(createProject(), [box('a1'), box('a2'), group(['a1', 'a2'], 'a'), box('b1'), box('b2', { threeD: true }), group(['b1', 'b2'], 'b'), wave()]);
+    expect(cut(items(p, 0.5))).toEqual(['a1', 'a2']);
+    expect(cut(items(p, 1.4))).toEqual([{ '1': [{ '~fora': [{ '*1': ['a1', 'a2'] }] }, { '~dentro+': [{ '*1': ['b1', ['b2']] }] }] }, 'onda']);
+    expect(cut(items(p, 2.5))).toEqual(['b1', ['b2']]);
+  });
+  it('o raio segue a curva, vai até o raio final e o centro é a Posição da onda (com ◆)', () => {
+    const p = run(base, [upd('onda', { wave: { radius: 2150 } }), set('onda', 'x', 0), set('onda', 'y', -265)]);
+    const at = (t: number) => waveCircle(settle(p, t), w(settle(p, t)), t);
+    expect(at(1).r).toBe(0);
+    expect(at(1.475).r).toBeCloseTo(1075, 0);
+    expect(at(1.949).r).toBeGreaterThan(2140);
+    expect([at(1.4).x, at(1.4).y]).toEqual([640, 95]);
+    // Sozinho: passa do canto mais distante, com o anel inteiro para fora do quadro.
+    const auto = waveCircle(base, w(base), 1.4);
+    expect(auto.max).toBeCloseTo(Math.hypot(640, 360) + 150, 3);
+    // Seguindo uma camada: o meio dela, com a Posição da onda por cima.
+    const f = run(p, [set('a', 'x', 300), set('a', 'y', 100), upd('onda', { wave: { follow: 'a' } })]);
+    const o = waveCircle(settle(f, 1.4), w(settle(f, 1.4)), 1.4);
+    expect([o.x, o.y]).toEqual([940, 195]);
+  });
+  it('a força, a borda, as larguras e as cores do anel aceitam pontos de animação', () => {
+    const p = run(base, [
+      { op: 'setKeyframe', clipId: 'onda', prop: 'wavePower', t: 0, v: 100, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'onda', prop: 'wavePower', t: 0.5, v: 20, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'onda', prop: 'waveSoft', t: 0, v: 0, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'onda', prop: 'waveSoft', t: 0.5, v: 100, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'onda', prop: 'waveGlow', t: 0, v: colorToNum('#ff0000')!, ease: 'linear' },
+    ]);
+    const now = lookClip(w(p), 1.25).wave;
+    expect([now.power, now.soft, now.glow]).toEqual([60, 50, '#ff0000']);
+  });
+  it('mudar a onda muda só o que veio, e apagar uma cena leva a onda junto', () => {
+    const p = run(base, [upd('onda', { wave: { soft: 40, ease: 'easeOut', glow: '#fff' } })]);
+    expect(w(p).wave).toMatchObject({ out: 'a', in: 'b', soft: 40, ease: 'easeOut', glow: '#ffffff', inner: 150 });
+    expect(w(p).wave.curve).toBeUndefined();
+    expect(run(base, [{ op: 'removeClip', clipId: 'b' }]).clips.map((c) => c.id)).toEqual(['a']);
+    const f = run(base, [box('c'), upd('onda', { wave: { follow: 'c' } })]);
+    expect(w(run(f, [{ op: 'removeClip', clipId: 'c' }])).wave.follow).toBeUndefined();
+  });
+  it('a imagem guardada de um trecho muda quando a onda da cena muda, mesmo com a onda fora do trecho', () => {
+    const plain = run(createProject(), [box('a'), box('b')]);
+    expect(rangeSignature(base, 0, 0.5)).not.toBe(rangeSignature(plain, 0, 0.5));
+    expect(rangeSignature(run(base, [upd('onda', { start: 2 })]), 0, 0.5)).not.toBe(rangeSignature(base, 0, 0.5));
+    expect(rangeSignature(run(base, [upd('onda', { wave: { soft: 9 } })]), 1, 1.5)).not.toBe(rangeSignature(base, 1, 1.5));
+  });
+});
+
+describe('pedido 5: pontinhos que se afastam da onda', () => {
+  const dots = { type: 'dots', color: '#cdcbff26', size: 40, width: 4 };
+  const bg = (id: string, react?: object | null, extra: object = {}): Op => ({ op: 'addClip', clip: { kind: 'shape', id, start: 0, duration: 4, shape: { type: 'rect', width: 1280, height: 720, color: '#101020', pattern: { ...dots, ...(react ? { react } : {}) } }, ...extra } }) as Op;
+  const wave: Op = { op: 'addClip', clip: { kind: 'shape', id: 'onda', start: 1, wave: { out: 'a', in: 'b', radius: 1000, ease: 'linear' } } } as Op;
+  const base = run(createProject(), [box('a'), box('b'), wave, bg('fundo', { to: 'onda' })]);
+  const shape = (p: Project, id = 'fundo') => (clip(p, id) as unknown as ShapeClip).shape;
+
+  it('nasce com os números do pedido e muda só o que veio; null tira', () => {
+    expect(shape(base).pattern?.react).toEqual({ to: 'onda', band: 300, force: 64, grow: 1.5, glow: 0.55 });
+    const p = run(base, [upd('fundo', { shape: { pattern: { react: { force: -120 } } } })]);
+    expect(shape(p).pattern?.react).toEqual({ to: 'onda', band: 300, force: -120, grow: 1.5, glow: 0.55 });
+    expect(shape(run(p, [upd('fundo', { shape: { pattern: { react: null } } })])).pattern).toEqual(dots);
+    // Abre de novo igual.
+    expect(shape(parseProject(JSON.parse(JSON.stringify(p)))).pattern?.react?.force).toBe(-120);
+  });
+  it('recusa com aviso claro o que não vale', () => {
+    const p = run(createProject(), [box('a'), box('b'), wave, box('q')]);
+    expect(fails(p, bg('f', { to: 'nada' }))).toMatch(/"nada" não existe/);
+    expect(fails(p, bg('f', { to: 'q' }))).toMatch(/Onda em círculo ou uma forma redonda/);
+    expect(fails(p, bg('f', { to: 'onda', band: 10 }))).toMatch(/react\.band .* vai de 20 a 1000/);
+    expect(fails(p, bg('f', { to: 'onda', force: 301 }))).toMatch(/react\.force .* vai de -300 a 300/);
+    expect(fails(p, bg('f', { to: 'onda', cor: 1 }))).toMatch(/react\.cor não existe/);
+    expect(fails(p, bg('f', { to: 'onda' }, { threeD: true }))).toMatch(/não vale numa forma 3D/);
+    expect(fails(base, upd('fundo', { threeD: true }))).toMatch(/só vale num fundo plano/);
+    expect(fails(p, { op: 'addClip', clip: { kind: 'shape', id: 'f', start: 0, shape: { pattern: { type: 'grid', color: '#fff', react: { to: 'onda' } } } } } as Op)).toMatch(/vale só no quadriculado de pontos/);
+    expect(fails(p, { op: 'setKeyframe', clipId: 'q', prop: 'dotsForce', t: 0, v: 10 })).toMatch(/react/);
+  });
+  it('a conta do pedido: 1 em cima da borda do círculo, 0 a uma faixa dela, com a subida suave', () => {
+    const re = { x: 0, y: 0, r: 500, band: 300, force: 64, grow: 1.5, glow: 0.55 };
+    expect(reactionAmount(re, 500, 0)).toBe(1);
+    expect(reactionAmount(re, 0, 800)).toBe(0);
+    expect(reactionAmount(re, 199, 0)).toBe(0);
+    // A meia faixa: u = 0,5 e q = u²(3 − 2u) = 0,5. A um quarto dela: u = 0,75 e q = 0,84375.
+    expect(reactionAmount(re, 350, 0)).toBeCloseTo(0.5, 9);
+    expect(reactionAmount(re, 0, 575)).toBeCloseTo(0.84375, 9);
+  });
+  it('reage só enquanto a onda passa, com o círculo dela; e a uma forma redonda, pelo tamanho e pela posição dela', () => {
+    const at = (p: Project, t: number) => reactionAt(settle(p, t), clip(settle(p, t), 'fundo') as unknown as ShapeClip, t);
+    expect(at(base, 0.5)).toBeNull();
+    expect(at(base, 2.5)).toBeNull();
+    expect(at(base, 1.475)).toMatchObject({ x: 640, y: 360, band: 300, force: 64 });
+    expect(at(base, 1.475)!.r).toBeCloseTo(500, 3);
+    const p = run(createProject(), [
+      { op: 'addClip', clip: { kind: 'shape', id: 'bola', start: 1, duration: 2, shape: { type: 'ellipse', width: 200, height: 200, color: '#ffffff' } } } as Op,
+      set('bola', 'x', 100),
+      { op: 'setKeyframe', clipId: 'bola', prop: 'scale', t: 0, v: 1, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'bola', prop: 'scale', t: 2, v: 5, ease: 'linear' },
+      bg('fundo', { to: 'bola', band: 100 }),
+    ]);
+    expect(at(p, 0.5)).toBeNull();
+    expect(at(p, 2)).toMatchObject({ x: 740, y: 360, r: 300, band: 100 });
+  });
+  it('a largura, a força, o aumento e o brilho aceitam pontos de animação', () => {
+    const p = run(base, [
+      { op: 'setKeyframe', clipId: 'fundo', prop: 'dotsForce', t: 0, v: 0, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'fundo', prop: 'dotsForce', t: 2, v: 100, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'fundo', prop: 'dotsGlow', t: 0, v: 0, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'fundo', prop: 'dotsGlow', t: 2, v: 1, ease: 'linear' },
+    ]);
+    const now = lookClip(clip(p, 'fundo') as unknown as ShapeClip, 1).shape.pattern!.react!;
+    expect([now.force, now.glow, now.band]).toEqual([50, 0.5, 300]);
+  });
+  it('a onda que sai do projeto leva a reação junto, e a imagem guardada muda quando a reação muda', () => {
+    expect(shape(run(base, [{ op: 'removeClip', clipId: 'onda' }])).pattern).toEqual(dots);
+    expect(rangeSignature(run(base, [upd('fundo', { shape: { pattern: { react: { force: 10 } } } })]), 1, 1.5)).not.toBe(rangeSignature(base, 1, 1.5));
   });
 });

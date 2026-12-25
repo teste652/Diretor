@@ -4,12 +4,14 @@
 
 import { type ClipGlue, type GlueMark, normalizeGlue } from './glue';
 import { type ClipPin, groupMembers, isGroup, normalizePin } from './attach';
+import { isWave, wavesChanged } from './waves';
 import { CUT_ZOOM_MAX, cutZoomOps, type CutZoomOp, planCutZoom, planSceneZoom, sceneZoomOps, type SceneZoomOp } from './sceneZoom';
 import { groupBlock, groupOps, moveAll, pinBlock, pinOps, planPin, simplifyOps, SMOOTH_PROPS, ungroupOps } from './attachOps';
 import { ARRANGE_KEYS, type ArrangeSpec, arrangeErrors, arrangeOps } from './arrange';
 import { ADD_DRAWING_KEYS, type AddDrawingSpec, drawingErrors, drawingOps } from './svgImport';
 import { ADD_PIECE_KEYS, type AddPieceSpec, CLICK_KEYS, type ClickSpec, clickErrors, clickOps, pieceDef, pieceErrors, pieceOps } from './kit';
-import { changeExtras, extrasErrors, type LayerRepeat, type LayerShadow, readExtras } from './layerExtras';
+import { changeExtras, extrasErrors, LEVEL_MAX, type LayerRepeat, type LayerShadow, readExtras } from './layerExtras';
+import { DEFAULT_WAVE, normalizeWave, WAVE_DURATION, WAVE_DURATION_LIMITS, type WaveSpec, waveErrors } from './waveSpec';
 import { isLinked } from './link';
 import { cameraDistance } from './scene3d';
 import { hasLook, lookHint, lookNow, lookPatch } from './look';
@@ -105,6 +107,8 @@ import {
   PATTERN_SIZE_MAX,
   PATTERN_SIZE_MIN,
   PATTERN_MOVE_MAX,
+  REACT_LIMITS,
+  normalizeReact,
   SPIN_MAX,
   LIGHTS_MAX,
   type ShapePattern,
@@ -299,7 +303,12 @@ export type ClipChanges = {
   /** Título, imagem e forma: luz da cena (os números mudados entram por cima dos de agora; null tira). */
   sceneLight?: Partial<SceneLight> | null;
   /** Sombra, cópias e desfoque de movimento (src/core/layerExtras.ts): muda só o que veio; null tira. */
+  /** Onda em círculo: muda só o que veio (a forma tem de ser uma onda). */
+  wave?: Omit<Partial<WaveSpec>, 'follow'> & { follow?: string | null };
   shadow?: Partial<LayerShadow> | null;
+  /** A segunda e a terceira sombra (ficam por baixo da primeira). */
+  shadow2?: Partial<LayerShadow> | null;
+  shadow3?: Partial<LayerShadow> | null;
   repeat?: Partial<LayerRepeat> | null;
   motionBlur?: number | null;
   /** Quanto maior, mais na frente das outras camadas (0 ou null: a ordem da faixa). */
@@ -601,6 +610,8 @@ export type NewClipSpec = {
   parentId?: string;
   /** Só na forma: é um grupo (invisível), com o ponto do meio (px, a partir do meio do quadro). Use a operação group. */
   group?: { x: number; y: number };
+  /** Só na forma: é uma Onda em círculo (src/core/waveSpec.ts), a transição entre duas camadas ou grupos. */
+  wave?: Partial<WaveSpec>;
   /** Volume (título, forma e imagem 3D). */
   solid?: Partial<Solid3D>;
   /** Legenda: palavras destacadas e o emoji em cima. */
@@ -620,6 +631,8 @@ export type NewClipSpec = {
   sceneLight?: Partial<SceneLight>;
   /** Sombra, cópias e desfoque de movimento (src/core/layerExtras.ts). */
   shadow?: Partial<LayerShadow>;
+  shadow2?: Partial<LayerShadow>;
+  shadow3?: Partial<LayerShadow>;
   repeat?: Partial<LayerRepeat>;
   motionBlur?: number;
   level?: number;
@@ -1087,17 +1100,17 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'wordSpacing', 'lineHeight', 'glow', 'neon'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 /** A faixa do clipe novo: a Sons, quando pedida, ou a do tipo dele. */
 const specTrack = (p: Project, s: Pick<NewClipSpec, 'kind' | 'track'>) => (s.track === 'sounds' ? p.tracks.find((t) => t.kind === 'sounds') : trackForKind(p, s.kind));
-const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'shadow', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
 const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
-const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade'];
+const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade', 'react'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
@@ -1453,6 +1466,7 @@ function validateShape(p: Project, id: string | undefined, v: unknown, push: (co
   if (sh.color3 !== undefined && (!isStr(sh.color3) || (sh.color3 !== '' && !COLOR_RE.test(sh.color3.trim())))) push('invalid_param', 'shape.color3 (a cor do meio do degradê) deve ser uma cor CSS ou "" (tira).');
   if (sh.spin !== undefined && (!isNum(sh.spin) || Math.abs(sh.spin) > SPIN_MAX)) push('out_of_range', `shape.spin (degradê girando, graus por segundo) vai de −${SPIN_MAX} a ${SPIN_MAX}.`);
   validatePattern(sh.pattern, push, !!cur?.pattern);
+  validateReact(p, id, sh.pattern, push, cur);
   if (sh.lights !== undefined && sh.lights !== null) {
     const l = sh.lights as Record<string, unknown>;
     if (!isObj(l) || Object.keys(l).some((k) => k !== 'colors' && k !== 'speed')) push('invalid_param', 'shape.lights deve ser {colors:[cores], speed?} ou null (tira).');
@@ -1500,10 +1514,37 @@ function validateLine(p: Project, id: string | undefined, sh: Partial<Record<key
   }
 }
 
+/**
+ * Os pontos que reagem a uma onda (shape.pattern.react; null tira): só no quadriculado de pontos, e `to` é uma Onda em
+ * círculo ou uma forma redonda (o círculo é o tamanho e a posição dela em cada instante).
+ */
+function validateReact(p: Project, id: string | undefined, pattern: unknown, push: (code: OpError['code'], m: string) => void, cur?: ShapeSpec): void {
+  if (!isObj(pattern) || pattern.react === undefined || pattern.react === null) return;
+  const v = pattern.react;
+  const keys = ['to', ...Object.keys(REACT_LIMITS)];
+  if (!isObj(v)) return push('invalid_param', 'shape.pattern.react deve ser {"to":<id da onda ou de uma forma redonda>, "band"?, "force"?, "grow"?, "glow"?} ou null (tira).');
+  for (const k of Object.keys(v)) if (!keys.includes(k)) push('invalid_param', `shape.pattern.react.${k} não existe (use ${keys.join(', ')}).`);
+  if ((pattern.type ?? cur?.pattern?.type) !== 'dots') push('invalid_param', 'shape.pattern.react (pontos que se afastam da onda) vale só no quadriculado de pontos: "type":"dots".');
+  const self = id ? findClip(p, id) : undefined;
+  if (self && is3D(self)) push('invalid_param', 'shape.pattern.react não vale numa forma 3D: os pontos que reagem ficam num fundo plano.');
+  const to = v.to ?? cur?.pattern?.react?.to;
+  if (!isStr(to) || !to) push('invalid_param', 'shape.pattern.react.to é o id da Onda em círculo (ou de uma forma redonda) que passa pelos pontos.');
+  else {
+    const src = findClip(p, to);
+    if (!src) push('target_not_found', `shape.pattern.react.to: a camada "${to}" não existe.`);
+    else if (to === id || src.kind !== 'shape' || !!src.group || is3D(src as Clip) || (!src.wave && src.shape.type !== 'ellipse')) push('invalid_param', 'shape.pattern.react.to tem de ser uma Onda em círculo ou uma forma redonda (ellipse) plana.');
+  }
+  const names = { band: 'largura da faixa, px', force: 'força, px', grow: 'aumento do ponto', glow: 'brilho a mais' } as const;
+  for (const k of Object.keys(REACT_LIMITS) as (keyof typeof REACT_LIMITS)[]) {
+    const n = v[k];
+    if (n !== undefined && (!isNum(n) || n < REACT_LIMITS[k][0] || n > REACT_LIMITS[k][1])) push('out_of_range', `shape.pattern.react.${k} (${names[k]}) vai de ${REACT_LIMITS[k][0]} a ${REACT_LIMITS[k][1]}.`);
+  }
+}
+
 /** O quadriculado de uma forma nova ou mudada (null tira). `has`: a forma já tem um (a mudança pode vir sem tipo e cor). */
 function validatePattern(v: unknown, push: (code: OpError['code'], m: string) => void, has: boolean): void {
   if (v === undefined || v === null) return;
-  if (!isObj(v)) return push('invalid_param', 'shape.pattern deve ser um objeto {type, color, size?, width?, moveX?, moveY?, fade?} ou null (tira).');
+  if (!isObj(v)) return push('invalid_param', 'shape.pattern deve ser um objeto {type, color, size?, width?, moveX?, moveY?, fade?, react?} ou null (tira).');
   for (const k of Object.keys(v)) if (!PATTERN_KEYS.includes(k)) push('invalid_param', `shape.pattern.${k} não existe (use ${PATTERN_KEYS.join(', ')}).`);
   const pt = v as Partial<Record<keyof ShapePattern, unknown>>;
   if (pt.type === undefined ? !has : !PATTERN_TYPES.includes(pt.type as ShapePattern['type'])) push('invalid_param', `shape.pattern.type: ${PATTERN_TYPES.join(', ')}.`);
@@ -1523,7 +1564,7 @@ function validateBlend(kind: ClipKind, v: unknown, push: (code: OpError['code'],
 }
 
 /** Desfoque da camada e luz da cena. */
-function validateSoft(kind: ClipKind, ch: { blur?: unknown; sceneLight?: unknown; shadow?: unknown; repeat?: unknown; motionBlur?: unknown; level?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+function validateSoft(kind: ClipKind, ch: { blur?: unknown; sceneLight?: unknown; shadow?: unknown; shadow2?: unknown; shadow3?: unknown; repeat?: unknown; motionBlur?: unknown; level?: unknown }, push: (code: OpError['code'], m: string) => void): void {
   for (const e of extrasErrors(kind, ch)) push('invalid_param', e);
   if (ch.blur !== undefined && ch.blur !== null) {
     if (!canHaveLayerBlur(kind)) push('invalid_param', 'blur (desfoque da camada) vale para vídeo, título e imagem; na forma, use shape.blur.');
@@ -1533,6 +1574,41 @@ function validateSoft(kind: ClipKind, ch: { blur?: unknown; sceneLight?: unknown
     if (!canHaveSceneLight(kind)) push('invalid_param', 'sceneLight (luz da cena) vale para título, imagem e forma.');
     else for (const e of sceneLightErrors(ch.sceneLight)) push('invalid_param', e);
   }
+}
+
+function dropBrokenWaves(p: Project): void {
+  const reacts = (c: Clip): c is ShapeClip => c.kind === 'shape' && !!c.shape.pattern?.react;
+  if (!p.clips.some((c) => isWave(c) || reacts(c))) return;
+  const ids = new Set(p.clips.map((c) => c.id));
+  // Os pontos que reagiam a uma onda (ou forma) que saiu do projeto voltam a ficar parados.
+  for (const c of p.clips) if (reacts(c) && !ids.has(c.shape.pattern!.react!.to)) c.shape = { ...c.shape, pattern: (({ react: _r, ...rest }) => rest)(c.shape.pattern!) };
+  p.clips = p.clips.filter((c) => !isWave(c) || (ids.has(c.wave.out) && ids.has(c.wave.in)));
+  for (const c of p.clips) if (isWave(c) && c.wave.follow && !ids.has(c.wave.follow)) delete c.wave.follow;
+}
+
+/**
+ * Onda em círculo: as duas cenas existem, são camadas de imagem (ou grupos) diferentes e nenhuma é uma onda. `ok`: a
+ * camada pode ser uma onda (uma forma comum, plana). `whole`: onda nova (traz as duas cenas).
+ */
+function validateWave(p: Project, ok: boolean, raw: unknown, whole: boolean, self: string, duration: unknown, push: (code: OpError['code'], m: string) => void): void {
+  if (!ok) return push('invalid_param', whole ? 'wave (Onda em círculo) vale numa forma comum: kind "shape", sem group, threeD nem behind.' : 'Esta camada não é uma Onda em círculo: crie uma com addClip kind "shape" e "wave":{"out","in"}.');
+  const errs = waveErrors(raw, whole);
+  for (const m of errs) push('invalid_param', m);
+  if (errs.length || !isObj(raw)) return;
+  for (const k of ['out', 'in', 'follow'] as const) {
+    const id = raw[k];
+    if (!isStr(id)) continue;
+    const c = findClip(p, id);
+    const what = k === 'follow' ? 'wave.follow' : `wave.${k}`;
+    if (!c) push('target_not_found', `${what}: a camada "${id}" não existe.`);
+    else if (!isMaskKind(c.kind)) push('invalid_param', `${what}: "${id}" tem de ser vídeo, título, imagem, forma ou grupo.`);
+    else if (isWave(c) || id === self) push('invalid_param', `${what}: uma Onda em círculo não entra em outra onda.`);
+    else if (k === 'follow' && isGroup(c)) push('invalid_param', 'wave.follow: escolha uma camada (não um grupo).');
+  }
+  const now = !whole && self ? (findClip(p, self) as ShapeClip | undefined)?.wave : undefined;
+  const [a, b] = [isStr(raw.out) ? raw.out : now?.out, isStr(raw.in) ? raw.in : now?.in];
+  if (a && a === b) push('invalid_param', 'wave.out e wave.in têm de ser duas cenas diferentes.');
+  if (whole && duration !== undefined && isNum(duration) && (duration < WAVE_DURATION_LIMITS[0] || duration > WAVE_DURATION_LIMITS[1])) push('out_of_range', `A Onda em círculo dura de ${WAVE_DURATION_LIMITS[0]} a ${WAVE_DURATION_LIMITS[1]} s (padrão ${WAVE_DURATION}).`);
 }
 
 /**
@@ -1894,6 +1970,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateTextFx(c.kind, c.textFx, push);
       if (c.shape !== undefined && c.kind !== 'shape') push('invalid_param', 'shape vale só para kind "shape".');
       if (c.group !== undefined && (c.kind !== 'shape' || !isObj(c.group) || !isNum(c.group.x) || !isNum(c.group.y))) push('invalid_param', 'group vale só para kind "shape", com {x, y} (use a operação group).');
+      if (c.wave !== undefined) validateWave(p, c.kind === 'shape' && !c.group && !c.threeD && !c.behind, c.wave, true, isStr(c.id) ? c.id : '', c.duration, push);
+      if (c.kind === 'shape' && c.threeD && isObj(c.shape) && isObj(c.shape.pattern) && c.shape.pattern.react) push('invalid_param', 'shape.pattern.react não vale numa forma 3D: os pontos que reagem ficam num fundo plano.');
       if (c.effect !== undefined && c.kind !== 'effect') push('invalid_param', 'effect vale só para kind "effect".');
       if (c.kind === 'effect') {
         if (!isObj(c.effect) || !isEffectPreset(c.effect.preset)) push('invalid_param', `effect.preset: ${EFFECT_PRESET_IDS.join(', ')}.`);
@@ -1959,6 +2037,13 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (e.length) break;
       const ch = o.set;
       if (isGroup(c)) validateGroupChange(ch, push);
+      if (ch.wave !== undefined) validateWave(p, isWave(c), ch.wave, false, c.id, ch.duration, push);
+      if (ch.threeD === true && c.kind === 'shape' && c.shape.pattern?.react && !(isObj(ch.shape) && isObj(ch.shape.pattern) && ch.shape.pattern.react === null))
+        push('invalid_param', 'Esta forma tem pontos que reagem a uma onda, e isso só vale num fundo plano: tire antes com {"shape":{"pattern":{"react":null}}}.');
+      if (isWave(c)) {
+        if (ch.duration !== undefined && isNum(ch.duration) && (ch.duration < WAVE_DURATION_LIMITS[0] || ch.duration > WAVE_DURATION_LIMITS[1])) push('out_of_range', `A Onda em círculo dura de ${WAVE_DURATION_LIMITS[0]} a ${WAVE_DURATION_LIMITS[1]} s.`);
+        if (ch.threeD || ch.behind || ch.solid) push('invalid_param', 'A Onda em círculo é plana e fica por cima das duas cenas: threeD, behind e solid não valem nela.');
+      }
       validate3dFields(p, c, ch, push);
       validateMask(c.kind, ch.mask, push, (c as Layer3DClip).mask);
       validateMatte(p, c, ch.matte, push);
@@ -3562,7 +3647,9 @@ export function expandOp(p: Project, o: Op): Op[] {
     // (e, na mesma altura, os textos ficam por cima das formas).
     const start = s.start ?? 0;
     const level = s.kind === 'title' && s.level === undefined && !(s.parentId && isGroup(findClip(p, s.parentId)!)) ? topLevelAt(p, start, start + (s.duration ?? 3)) : 0;
-    if (!s.id || level > 0) return [{ ...o, clip: { ...s, id: s.id ?? newId(ID_PREFIX[s.kind]), ...(level > 0 ? { level } : {}) } }];
+    // A Onda em círculo nasce por cima de tudo o que está na tela enquanto ela passa (o anel fica na frente das duas cenas).
+    const over = s.kind === 'shape' && s.wave && s.level === undefined ? Math.min(LEVEL_MAX, topLevelAt(p, start, start + (s.duration ?? WAVE_DURATION)) + 1) : 0;
+    if (!s.id || level > 0 || over > 0) return [{ ...o, clip: { ...s, id: s.id ?? newId(ID_PREFIX[s.kind]), ...(level > 0 ? { level } : {}), ...(over > 0 ? { level: over } : {}) } }];
   }
   if (o.op === 'detachAudio' && !o.newId) return [{ ...o, newId: newId('aud') }];
   if (o.op === 'splitClip' && !o.newId) {
@@ -4218,7 +4305,12 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
   if (s.shape && c.kind === 'shape') {
     // O quadriculado e as luzes mudam só o que veio (null tira).
     const next: Record<string, unknown> = { ...c.shape, ...s.shape };
-    if (s.shape.pattern !== undefined) next.pattern = s.shape.pattern === null ? undefined : { ...(c.shape.pattern ?? {}), ...s.shape.pattern };
+    if (s.shape.pattern !== undefined) {
+      next.pattern = s.shape.pattern === null ? undefined : { ...(c.shape.pattern ?? {}), ...s.shape.pattern };
+      // Os pontos que reagem: muda só o que veio (null tira).
+      const react = s.shape.pattern?.react;
+      if (next.pattern && react !== undefined) (next.pattern as Record<string, unknown>).react = react === null ? undefined : (normalizeReact(react, c.shape.pattern?.react) ?? undefined);
+    }
     if (s.shape.lights !== undefined) next.lights = s.shape.lights === null ? undefined : { ...(c.shape.lights ?? { speed: 1 }), ...s.shape.lights };
     const [mx, my] = lineSpec(next, s.shape, c.shape);
     c.shape = roundShape(normalizeShape(next));
@@ -4261,6 +4353,7 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
     else delete l.sceneLight;
   }
   changeExtras(c as Layer3DClip, s);
+  if (s.wave && c.kind === 'shape' && c.wave) c.wave = normalizeWave(s.wave, c.wave) ?? c.wave;
   if (s.mask !== undefined && isMaskKind(c.kind)) {
     const l = c as Layer3DClip;
     const merged = s.mask === null ? null : normalizeMask({ ...(l.mask ?? { shape: 'rect' }), ...s.mask });
@@ -4354,13 +4447,16 @@ function applyPrimitive(p: Project, o: Op): void {
           ...(s.behind ? { behind: true } : {}),
         } satisfies ImageClip;
       } else if (s.kind === 'shape') {
-        const look: Record<string, unknown> = { ...DEFAULT_SHAPE, ...(s.shape ?? {}) };
+        // A onda: uma bolinha pequena marca o centro (a alça na prévia); o desenho dela é o anel.
+        const wave = s.wave && !s.group ? normalizeWave(s.wave) : undefined;
+        const look: Record<string, unknown> = { ...DEFAULT_SHAPE, ...(wave ? { type: 'ellipse', width: 120, height: 120 } : {}), ...(s.shape ?? {}) };
         const [mx, my] = s.shape ? lineSpec(look, s.shape as ShapeChanges) : [0, 0];
         clip = {
           ...base,
           kind: 'shape',
-          name: s.name ?? '',
-          duration: dur(),
+          name: s.name ?? (wave ? 'Onda em círculo' : ''),
+          duration: wave && s.duration === undefined ? WAVE_DURATION : dur(),
+          ...(wave ? { wave } : {}),
           shape: roundShape(normalizeShape(look)),
           ...(s.group ? { group: { x: s.group.x, y: s.group.y } } : {}),
           ...(s.anchor && !s.group && look.type !== 'path' ? { anchor: s.anchor } : {}),
@@ -5160,6 +5256,7 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
         return;
       }
       applyPrimitive(p, prim);
+      wavesChanged();
       applied.push(prim);
     }
   });
@@ -5174,6 +5271,9 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
   for (const c of p.clips) if (isMaskKind(c.kind)) dropBrokenShapes(c);
   // A etiqueta presa num clipe que saiu do projeto sai junto; a que passou do fim do clipe fica no fim.
   dropBrokenTags(p);
+  // A Onda em círculo que ficou sem uma das duas cenas sai; a que seguia uma camada que saiu fica onde está.
+  dropBrokenWaves(p);
+  wavesChanged();
   return { project: p, applied };
 }
 
@@ -5229,12 +5329,13 @@ export function describeOp(o: Op): string {
         title: `Adicionar ${o.clip.threeD ? 'texto 3D' : 'título'} "${o.clip.text ?? ''}"`,
         caption: `Adicionar legenda "${o.clip.text ?? ''}"`,
         image: 'Adicionar imagem',
-        shape: 'Adicionar forma',
+        shape: o.clip.wave ? 'Onda em círculo' : 'Adicionar forma',
         camera: 'Adicionar câmera',
         effect: `Efeito: ${o.clip.effect?.preset ? effectName(o.clip.effect.preset) : 'efeito'}`,
         sfx: `Efeito de som: ${o.clip.soundFx?.preset ? soundFxName(o.clip.soundFx.preset) : 'efeito'}`,
       }[o.clip.kind];
     case 'updateClip':
+      if (o.set.wave !== undefined) return 'Mudar a Onda em círculo';
       if (o.set.threeD !== undefined && Object.keys(o.set).length === 1) return o.set.threeD ? 'Ligar o 3D' : 'Desligar o 3D';
       if (o.set.parentId !== undefined && Object.keys(o.set).length === 1) return o.set.parentId ? 'Seguir camada' : 'Soltar camada';
       if (o.set.solid !== undefined) return 'Volume 3D';
