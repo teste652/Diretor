@@ -7,6 +7,9 @@
 // Um arquivo que nunca mudou não tem marca: as chaves de antes continuam as mesmas.
 
 const revs = new Map<string, string>();
+let count = 0;
+/** Sobe a cada marca que muda: quem guarda uma conta feita com `fileKey` sabe que ela ficou velha. */
+export const fileRevs = (): number => count;
 const listeners = new Set<(path: string) => void>();
 
 /** A marca do conteúdo de agora ('' se o arquivo não mudou desde que o Diretor o conhece). */
@@ -21,6 +24,7 @@ export const fileKey = (path: string): string => {
 /** Põe a marca. `tell` avisa quem guarda algo deste arquivo (sem isso, só vale para o que ainda vai ser lido). */
 export function setFileRev(path: string, rev: string, tell = true): void {
   if (fileRev(path) === rev) return;
+  count++;
   if (rev) revs.set(path, rev);
   else revs.delete(path);
   if (tell) for (const fn of [...listeners]) fn(path);

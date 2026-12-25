@@ -27,6 +27,8 @@ describe('a frase embaixo da prévia', () => {
     expect(text({ prep: { ...prep, total: 5, done: 1, running: true, held: true } })).toBe('Vai preparar 4 trechos');
     expect(text({ prep: { ...prep, total: 2, waitingProxy: 2 }, proxies: 1, proxyProgress: 0.1 })).toBe('Cópia leve 10%');
     expect(text({ prep: { ...prep, total: 3, done: 3 } })).toBe('Prévia pronta');
+    // Falta só o rastro: já dá para tocar tudo.
+    expect(text({ prep: { ...prep, total: 3, done: 3, polishing: 2 } })).toBe('Prévia pronta');
     expect(text({ prep: { ...prep, total: 3, done: 1, given: 2 } })).toBe('2 trechos sem preparar');
     expect(text({ prep: { ...prep, total: 3 }, auto: false })).toBe('Preparo desligado');
     expect(text({})).toBe('');

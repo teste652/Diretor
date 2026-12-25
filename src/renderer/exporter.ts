@@ -307,6 +307,9 @@ function hasRealGpu(): boolean {
   return isRealGpu(gpuRenderer());
 }
 
+/** A placa já desenhou certo um trecho do preparo da prévia nesta sessão. */
+let cacheSurfaceSure = false;
+
 /** Quadros em que a conferência da placa ainda procura um quadro com imagem (depois disso, fica como está). */
 const SURFACE_CHECK_FRAMES = 120;
 
@@ -356,7 +359,8 @@ async function renderAndEncode(
   }
   let surface = exportSurface(outW, outH, onGpu);
   /** O quadro na placa já foi conferido com o do processador (ou a exportação está no processador). */
-  let surfaceChecked = !surface.gpu;
+  // O preparo da prévia confere uma vez por sessão: são muitos arquivos pequenos, e conferir desenha o quadro duas vezes.
+  let surfaceChecked = !surface.gpu || (!!cache && cacheSurfaceSure);
   let surfaceNote: string | undefined;
   // Outro tamanho: o quadro do projeto é escalado; outra proporção, ele fica no meio com faixas pretas.
   const fit = fitTransform(W, H, outW, outH);
@@ -455,6 +459,7 @@ async function renderAndEncode(
         if (surface.ctx.isContextLost?.()) {
           dropReader('a placa reiniciou');
           surfaceNote = 'a placa reiniciou';
+          cacheSurfaceSure = false;
           surface = exportSurface(outW, outH, false);
           surfaceChecked = true;
           videos.setGpu(false);
@@ -463,6 +468,7 @@ async function renderAndEncode(
           if (++readerLosses <= 2) reader = Nv12Reader.open(outW, outH);
           // O quadro na placa pode ter ido junto sem ela ter avisado ainda: o próximo é conferido de novo.
           surfaceChecked = false;
+          cacheSurfaceSure = false;
         }
         f = sent - 1;
       };
@@ -513,6 +519,7 @@ async function renderAndEncode(
       await paint(surface);
       if (signal.cancelled) return await stop('Cancelado.');
       const progressed = () => {
+        if (cache && surface.gpu && surfaceChecked && reader) cacheSurfaceSure = true;
         lastMs = performance.now() - began;
         opts.onProgress?.({ frame: f + 1, total, phase: f + 1 >= total ? 'finishing' : 'frames', ...(work ? { work: work[f + 1] / work[total] } : {}) });
       };
@@ -540,6 +547,7 @@ async function renderAndEncode(
         if (signal.cancelled) return await stop('Cancelado.');
         const sure = read(cpu);
         if (lost || !framesAgree(data, sure)) {
+          cacheSurfaceSure = false;
           surfaceNote = lost ? 'a placa reiniciou' : 'o quadro da placa não bateu com o do processador';
           surface = cpu;
           videos.setGpu(false);

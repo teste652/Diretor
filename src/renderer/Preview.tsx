@@ -450,6 +450,9 @@ export function Preview() {
       transition,
       scene3d,
       effect,
+      // Tocando ao vivo, sem o Rastro ao andar: ele desenha a cena até 32 vezes por quadro, e aqui o tempo certo vale
+      // mais. Com ele, só o trecho pronto, a prévia parada e a exportação.
+      ...(playing ? { trail: false } : {}),
       // Ver máscara do brilho (ou o conta-gotas: o clipe sem a luz).
       keyView: keyView.forRender(),
     };
@@ -787,7 +790,8 @@ export function Preview() {
         const want = t - cr.start;
         const off = Math.abs(el.currentTime - want);
         if ((entering && off > 1 / p.settings.fps) || off > 0.3) el.currentTime = want;
-        if (el.paused) void el.play().catch(() => undefined);
+        // O arquivo pode acabar um quadro antes do trecho: tocar de novo voltaria ao começo dele (fica no último quadro).
+        if (el.paused && !el.ended) void el.play().catch(() => undefined);
         if (!engineOn && !el.paused && !el.seeking && el.readyState >= 3) {
           const ct = cr.start + el.currentTime;
           if (Math.abs(ct - t) < 0.5) {

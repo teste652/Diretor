@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { exportAudioFrames, buildFfmpegArgs } from '../src/core/export';
 import { createProject } from '../src/core/model';
 import { type Op, applyOps } from '../src/core/operations';
-import { calmFor, HEAVY_COST, heavyRanges, nextPart, pieceAt, pieces, rangeBars, rangeKey, readyRangeAt, renderSize, costOf } from '../src/core/renderCache';
+import { calmFor, HEAVY_COST, heavyRanges, nextPart, pieceAt, pieces, quickFps, quickKey, rangeBars, rangeKey, readyRangeAt, renderSize, costOf } from '../src/core/renderCache';
 import { base, run, videos } from './fixtures';
 
 const fullHd = () => ({ width: 1920, height: 1080 });
@@ -57,7 +57,7 @@ describe('cache de render: trechos pesados', () => {
       [4, 8],
       [8, 12],
     ]);
-    const slow = new Set([pieceAt(list, 5)!.key]);
+    const slow = new Set([pieceAt(list, 5)!.mark]);
     const r = heavyRanges(p, proxy, slow);
     expect(r).toEqual([expect.objectContaining({ start: 4, end: 8, reasons: ['a prévia não acompanhou aqui'] })]);
   });
@@ -143,7 +143,7 @@ describe('cache de render: chave do trecho', () => {
     // A chave lida depois é a mesma do trecho, e um tropeço medido num pedaço leve ainda o marca.
     const pc = list[500];
     expect(pc.key).toBe(rangeKey(p, pc.start, pc.end));
-    const marked = heavyRanges(p, fullHd, new Set([pc.key]));
+    const marked = heavyRanges(p, fullHd, new Set([pc.mark]));
     expect(marked).toHaveLength(1);
     expect(marked[0]).toMatchObject({ start: pc.start, end: pc.end, pieces: [pc.key], reasons: ['a prévia não acompanhou aqui'] });
   });
@@ -207,5 +207,66 @@ describe('sossego para o preparo seguir', () => {
     expect(calmFor(200, 2000)).toBe(2000);
     expect(calmFor(1000, 2000)).toBe(8000);
     expect(calmFor(5000, 2000)).toBe(20_000);
+  });
+});
+
+describe('projeto com centenas de camadas', () => {
+  /** Vinte segundos de títulos com rastro que entram e saem a cada poucos quadros, em cima de um fundo 3D. */
+  function busy(extra: Op[] = []) {
+    const ops: Op[] = [{ op: 'addClip', clip: { kind: 'shape', id: 'fundo', start: 0, duration: 20, threeD: true } }];
+    for (let i = 0; i < 200; i++)
+      ops.push(
+        { op: 'addClip', clip: { kind: 'title', id: `t${i}`, text: `T${i}`, start: i * 0.09, duration: 1.7 } },
+        { op: 'setKeyframe', clipId: `t${i}`, prop: 'x', t: 0, v: 0 },
+        { op: 'setKeyframe', clipId: `t${i}`, prop: 'x', t: 1, v: 300 },
+        { op: 'updateClip', clipId: `t${i}`, set: { motionBlur: 50 } },
+      );
+    return applyOps(createProject(), [...ops, ...extra]).project;
+  }
+
+  it('vira poucos arquivos, sem buraco entre eles e sem pedaço de um quadro só', () => {
+    const p = busy();
+    expect(pieces(p, fullHd).length).toBeGreaterThan(300);
+    const parts = heavyRanges(p, fullHd).flatMap((r) => r.parts);
+    expect(parts.length).toBeLessThan(16);
+    parts.forEach((x, i) => {
+      expect(x.end - x.start).toBeLessThanOrEqual(4 + 1e-6);
+      expect(x.key).toBe(rangeKey(p, x.start, x.end));
+      if (i) expect(x.start).toBeCloseTo(parts[i - 1].end);
+      if (i + 1 < parts.length) expect(x.end - x.start).toBeGreaterThan(1);
+    });
+  });
+
+  it('uma camada nova no começo não joga fora o que já estava pronto adiante', () => {
+    const before = heavyRanges(busy(), fullHd).flatMap((r) => r.parts);
+    const after = heavyRanges(busy([{ op: 'addClip', clip: { kind: 'title', id: 'novo', text: 'Novo', start: 1.23, duration: 0.5 } }]), fullHd).flatMap((r) => r.parts);
+    const had = new Set(before.map((x) => x.key));
+    const redo = after.filter((x) => !had.has(x.key));
+    expect(redo.length).toBeGreaterThan(0);
+    expect(Math.max(...redo.map((x) => x.end))).toBeLessThan(10);
+  });
+
+  it('um pedaço com Rastro ao andar tem a versão rápida, com nome próprio', () => {
+    const [x] = heavyRanges(busy(), fullHd)[0].parts;
+    expect(x.trail).toBe(true);
+    expect(quickKey(x.key)).toMatch(/^[0-9a-f]{32}$/);
+    expect(quickKey(x.key)).not.toBe(x.key);
+    expect(heavyRanges(pip(), fullHd)[0].parts[0].trail).toBeUndefined();
+    expect([quickFps(60), quickFps(30), quickFps(24)]).toEqual([30, 30, 24]);
+  });
+
+  it('um respiro leve entre dois pesados entra no preparo; um intervalo comprido, não', () => {
+    const two = (gap: number) => heavyRanges(videos([['v1', 0, 3, 0], ['v2', 3 + gap, 3, 0]]), () => ({ width: 3840, height: 2160 }));
+    expect(two(0.5).map((r) => [r.start, r.end])).toEqual([[0, 6.5]]);
+    expect(two(2)).toHaveLength(2);
+  });
+
+  it('um tropeço no trecho leve ao lado não muda as chaves do que já está pronto', () => {
+    const p = run(busy(), [{ op: 'addClip', clip: { kind: 'title', id: 'fim', text: 'Fim', start: 20, duration: 3 } }]);
+    const before = heavyRanges(p, fullHd);
+    const light = pieceAt(pieces(p, fullHd), 21)!;
+    const after = heavyRanges(p, fullHd, new Set([light.mark]));
+    expect(after.slice(0, before.length)).toEqual(before);
+    expect(after.slice(before.length)).toEqual([expect.objectContaining({ start: light.start, end: light.end })]);
   });
 });

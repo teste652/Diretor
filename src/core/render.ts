@@ -280,18 +280,18 @@ function applyColorKey(lc: Ctx2D, key: ClipColorKey, view: KeyView | null, x: nu
  * O quadro precisa do canvas comum (pixels lidos e pintados aqui, não na placa de vídeo): o brilho de metal pinta nos
  * pixels do quadro. A prévia tocando usa isto para desenhar esse quadro igual à exportação.
  */
-export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = drawItemsAt(p, t), keyView?: KeyView | null): boolean {
+export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = drawItemsAt(p, t), keyView?: KeyView | null, trail?: boolean): boolean {
   if (keyView) return true;
   for (const l of items) {
     if (l.kind === 'effect') {
       if (effectAt(p, l.clip, t)?.shine) return true;
     } else if (l.kind === 'group') return true;
     else if (l.kind === 'scene') {
-      if (l.soft || motionSamples(p, l.clips, t)) return true;
+      if (l.soft || motionSamples(p, l.clips, t, 1, { trail })) return true;
     } else if (l.kind === 'clip') {
       if (clipFxAt(p, l.clip, t)?.shine) return true;
       // Modo de mistura e Selecionar por cor: desenhados aqui como na exportação.
-      if (blendOp(l.clip) || softClip(l.clip) || motionSamples(p, [l.clip], t)) return true;
+      if (blendOp(l.clip) || softClip(l.clip) || motionSamples(p, [l.clip], t, 1, { trail })) return true;
       if ('colorKey' in l.clip && l.clip.colorKey) return true;
       // Os pontos reagindo a uma onda são desenhados aqui (a placa guarda a forma pronta, sem o que passa por ela).
       if (l.clip.kind === 'shape' && l.clip.shape.pattern?.react && reactionAt(p, l.clip, t)) return true;
