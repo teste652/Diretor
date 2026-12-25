@@ -269,22 +269,18 @@ export const renderCache = {
     const now = Date.now();
     const parts = heavyOf(p).flatMap((r) => r.parts);
     ask(parts.flatMap(namesOf));
-    // Primeiro o que ainda não toca pronto; com tudo tocando, a versão completa de cada um.
-    const unready = parts.filter((x) => !fileOf(x));
-    const missing = unready.length ? unready : parts.filter((x) => !files.has(x.key));
-    first = first.filter((k) => missing.some((x) => x.key === k));
-    const wanted = missing.find((x) => x.key === first[0]);
+    const missing = parts.filter((x) => !files.has(x.key));
+    const unready = missing.filter((x) => !fileOf(x));
+    first = first.filter((k) => unready.some((x) => x.key === k));
+    const wanted = unready.find((x) => x.key === first[0]);
     if (!wanted && !auto) return;
     const later = heavyLater(p);
-    const next =
-      wanted ??
-      nextPart(
-        missing.filter((x) => {
-          const f = failed.get(x.key);
-          return later.has(x.key) && !skipped.has(x.key) && !(f && (f.times >= MAX_TRIES || now < f.at));
-        }),
-        time,
-      );
+    const can = (x: PiecePart) => {
+      const f = failed.get(x.key);
+      return later.has(x.key) && !skipped.has(x.key) && !(f && (f.times >= MAX_TRIES || now < f.at));
+    };
+    // Primeiro o que ainda não toca pronto; depois, a versão completa de cada um.
+    const next = wanted ?? nextPart(unready.filter(can), time) ?? nextPart(missing.filter((x) => fileOf(x) && can(x)), time);
     if (next) void renderPart(p, next, !!next.trail && !fileOf(next));
   },
 
