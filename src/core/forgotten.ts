@@ -28,3 +28,12 @@ export function forgottenLayers(p: Project): Clip[] {
     return !!o && !o.keyframes.length && o.value <= 0;
   });
 }
+
+/**
+ * Os vídeos esquecidos que nenhuma outra camada cita (presa a ele, seguindo ele): a exportação nem lê o arquivo deles, que
+ * nunca aparecem. Com efeito de vídeo não conta (ver `seenItems`, render.ts).
+ */
+export function unreadVideos(p: Project): Set<string> {
+  const lost = forgottenLayers(p).filter((c) => c.kind === 'video' && !c.videoFx);
+  return new Set(lost.map((c) => c.id).filter((id) => !p.clips.some((c) => c.id !== id && JSON.stringify(c).includes(`"${id}"`))));
+}

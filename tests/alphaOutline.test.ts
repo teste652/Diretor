@@ -110,4 +110,16 @@ describe('volume da imagem: a lateral', () => {
     bleedColors(none, 2, 1);
     expect([...none]).toEqual([128, 128, 128, 255, 128, 128, 128, 255]);
   });
+
+  it('a cor pode se espalhar só perto da beirada, igual até ali', () => {
+    const row = [200, 10, 20, 255, ...Array.from({ length: 5 }, () => [0, 0, 0, 0]).flat()];
+    const near = new Uint8ClampedArray(row);
+    bleedColors(near, 6, 1, undefined, 2);
+    const at = (i: number) => [...near.slice(i * 4, i * 4 + 4)];
+    expect([1, 2].map(at)).toEqual([
+      [200, 10, 20, 255],
+      [200, 10, 20, 255],
+    ]);
+    expect(at(3)).toEqual([0, 0, 0, 255]);
+  });
 });
