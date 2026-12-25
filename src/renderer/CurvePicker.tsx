@@ -174,7 +174,10 @@ export function CurvePicker({
   up = false,
   inline = false,
   disabled = false,
+  even,
 }: {
+  /** No Tamanho e no zoom da câmera: o zoom no mesmo ritmo junto com a curva escolhida (o botão embaixo da galeria). */
+  even?: { on: boolean; set: (on: boolean) => void };
   value: EaseValue;
   onPick: (e: Easing, label: string) => void;
   onCurve: (c: Curve) => void;
@@ -209,7 +212,10 @@ export function CurvePicker({
     <div className="curve-picker" ref={box}>
       <button className={`curve-btn ${open ? 'on' : ''}`} disabled={disabled} onClick={() => setOpen(!open)} data-testid="curve-picker" title={`Curva para ${scope}`}>
         <CurveIcon value={value} w={40} h={22} />
-        <span>{EASE_LABEL[value.ease]}</span>
+        <span>
+          {EASE_LABEL[value.ease]}
+          {even?.on && value.ease !== 'zoomEven' && value.ease !== 'hold' ? ' + zoom constante' : ''}
+        </span>
         <span className="caret">▾</span>
       </button>
       {open && (
@@ -232,6 +238,20 @@ export function CurvePicker({
             </div>
             <CurveEditor value={value} onCommit={onCurve} />
           </div>
+          {even && value.ease !== 'zoomEven' && value.ease !== 'hold' && (
+            <div className="curve-even">
+              <button
+                className={`btn small ${even.on ? 'on' : ''}`}
+                aria-pressed={even.on}
+                title="O zoom cresce na mesma proporção a cada instante, e a curva escolhida só diz quando ele anda mais depressa ou mais devagar. Sem isto, um zoom grande parece correr no começo e arrastar no fim. A Posição X e Y do mesmo trecho acompanham."
+                onClick={() => even.set(!even.on)}
+                data-testid="curve-even"
+              >
+                Zoom constante com esta curva
+              </button>
+              <span className="hint">{even.on ? 'ligado neste trecho' : 'para o Tamanho ir de 7 para 2 sem parecer que freia'}</span>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -243,8 +263,9 @@ export function SegmentCurvePicker({ clip, prop, keyframeId, up, inline }: { cli
   const segment = keyframeSegment(clip.props[prop]?.keyframes ?? [], keyframeId);
   if (!segment) return <span className="hint">Sem trecho de animação.</span>;
   const { from, direction } = segment;
-  const update = (change: { ease: Easing } | { curve: Curve }, label: string) =>
+  const update = (change: { ease: Easing } | { curve: Curve } | { even: boolean }, label: string) =>
     run([{ op: 'setKeyframe', clipId: clip.id, prop, keyframeId: from.id, t: from.t, v: from.v, ...change }], `Curva: ${label}`);
+  const canEven = (prop === 'scale' || prop === 'zoom') && from.v > 0 && segment.to.v > 0;
   return (
     <CurvePicker
       key={`${segment.from.id}:${segment.to.id}`}
@@ -254,6 +275,7 @@ export function SegmentCurvePicker({ clip, prop, keyframeId, up, inline }: { cli
       scope={direction === 'incoming' ? 'o trecho desde o ponto anterior' : 'o trecho até o próximo ponto'}
       onPick={(ease, label) => update({ ease }, label)}
       onCurve={(curve) => update({ curve }, 'personalizada')}
+      even={canEven ? { on: !!from.even, set: (on) => update({ even: on }, on ? 'zoom constante' : 'zoom comum') } : undefined}
     />
   );
 }

@@ -11,14 +11,14 @@ import { type Clip, type Keyframe, type MediaItem, type Project, is3D } from './
 import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, voiceClips } from './audio/plan';
 
 /** A suavização na chave: a curva própria entra com os números (as outras ficam como eram, sem invalidar o cache). */
-const easeKey = (kf: Keyframe): string => (kf.ease === 'custom' && kf.curve ? `custom:${kf.curve.map(r6).join(',')}` : kf.ease);
+const easeKey = (kf: Keyframe): string => (kf.ease === 'custom' && kf.curve ? `custom:${kf.curve.map(r6).join(',')}` : kf.ease) + (kf.even ? '+even' : '');
 import { type TransitionSpan, transitionSpans, visualExtent } from './transitions';
 import { shapeMoves } from './backgrounds';
 import { needsBackdrop } from './textFx';
 import { CUTOUT_VERSION } from './cutout';
 import { ERASE_VERSION } from './erase';
 import { glueKey } from './glue';
-import { isGroup, pinKey } from './attach';
+import { pinKey } from './attach';
 import { isLinked, linkKey } from './link';
 import { type EffectSpec, shineOf } from './effects';
 
@@ -388,7 +388,9 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       ...('videoFx' in c && c.videoFx ? { vfx: c.videoFx } : {}),
     };
     // O desenho destes mudou (dez/2026): o grupo some como uma peça só, e o ponto fixo do título vale no 3D.
-    if (isGroup(c) || (c.kind === 'title' && c.anchor && is3D(c))) Object.assign(base, { v2: 1 });
+    if (c.kind === 'title' && c.anchor && is3D(c)) Object.assign(base, { v2: 1 });
+    // 2: o grupo vale como uma peça só também na máscara, na sombra e no resto do visual, e a ordem dele no 3D mudou.
+    if (c.kind === 'shape' && c.group) Object.assign(base, { v2: 2, ...(c.group.clipBy ? { cb: c.group.clipBy } : {}) });
     if (c.kind === 'image') {
       const m = media.get(c.mediaId);
       // O encaixe (Preencher, Ajustar) muda o tamanho da imagem no quadro.

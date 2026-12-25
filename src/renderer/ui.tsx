@@ -111,19 +111,23 @@ export function toHex(color: string): string {
 /** Cor: mostra ao arrastar no seletor, mas grava uma vez só, quando o seletor fecha. */
 export function ColorField(props: { value: string; onCommit: (v: string) => void; title?: string }) {
   const ref = useRef<HTMLInputElement>(null);
-  const [local, setLocal] = useState(props.value);
+  // A caixa de cor do sistema não conhece transparência: mostra só a cor, e a transparência que a cor tinha
+  // ("#rrggbbaa") continua nela depois da troca.
+  const clear = /^#[0-9a-f]{8}$/i.test(props.value) ? props.value.slice(7) : '';
+  const shown = clear ? props.value.slice(0, 7) : props.value;
+  const [local, setLocal] = useState(shown);
   const commitRef = useRef(props.onCommit);
   commitRef.current = props.onCommit;
-  useEffect(() => setLocal(props.value), [props.value]);
+  useEffect(() => setLocal(shown), [shown]);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     const onChange = () => {
-      if (el.value.toLowerCase() !== props.value.toLowerCase()) commitRef.current(el.value);
+      if (el.value.toLowerCase() !== shown.toLowerCase()) commitRef.current(el.value + clear);
     };
     el.addEventListener('change', onChange);
     return () => el.removeEventListener('change', onChange);
-  }, [props.value]);
+  }, [shown, clear]);
   return <input ref={ref} className="input" type="color" title={props.title} value={local} onChange={(e) => setLocal(e.target.value)} />;
 }
 

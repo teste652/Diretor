@@ -11951,6 +11951,120 @@ dropIfOk(pedacos, pedOk);
   check('opacidade do grupo: ele some como uma peça só', halfOf(alone, [224, 64, 64]) && halfOf(over, [64, 192, 96]), JSON.stringify({ alone, over, bare }));
   await ev(() => window.__diretor.session.dispatch([{ op: 'ungroup', clipId: 'pc_g' }, { op: 'setProperty', clipId: 'pc_a', prop: 'opacity', value: 1 }, { op: 'updateClip', clipId: 'pc_a', set: { shape: { width: 120 } } }]));
 
+  // ---- Grupo como peça só, 3D e degradê (pedidos do anúncio 3) ----
+  // As formas de antes saem da imagem enquanto isto roda (voltam no fim).
+  const gpHide = (v) => ev((value) => window.__diretor.session.dispatch(['pc_a', 'pc_b', 'pc_c'].filter((id) => window.__diretor.session.project.clips.some((c) => c.id === id)).map((clipId) => ({ op: 'setProperty', clipId, prop: 'opacity', value }))), v);
+  await gpHide(0);
+  await ev(() => {
+    const s = window.__diretor.session;
+    const box = (id, x, w, color) => [
+      { op: 'addClip', clip: { kind: 'shape', id, start: 0, duration: 4, shape: { type: 'rect', width: w, height: 300, color } } },
+      { op: 'setProperty', clipId: id, prop: 'x', value: x },
+    ];
+    s.dispatch([...box('gp_a', -100, 400, '#e04040'), ...box('gp_b', 150, 200, '#40c060'), { op: 'group', clipIds: ['gp_a', 'gp_b'], id: 'gp_g', name: 'Peça' }]);
+  });
+  const gpAt = () => colorAt([[-200, 0], [75, 0], [220, 0], [-280, -130], [500, 0]], 1);
+  const [gpRed, gpGreen, , , gpBare] = await gpAt();
+  // Recortar pela forma, pelo painel do grupo: o verde só aparece dentro do vermelho.
+  await pick(['gp_g']);
+  await page.waitForSelector('[data-testid=group-piece]');
+  await page.selectOption('[data-testid=group-clip-by]', 'gp_a');
+  const gpClip = await gpAt();
+  check(
+    'grupo › Recortar pela forma: a forma continua aparecendo e as outras camadas só aparecem dentro dela',
+    (await clipOf('gp_g')).group.clipBy === 'gp_a' && near(gpClip[0], gpRed) && near(gpClip[1], gpGreen) && near(gpClip[2], gpBare) && !near(gpGreen, gpBare, 40),
+    JSON.stringify({ gpClip, gpRed, gpGreen, gpBare }),
+  );
+  await shot('grupo-peca-1-recortar-pela-forma');
+  // Máscara no grupo: vale para o desenho de todas as camadas juntas e anda com o grupo.
+  await page.selectOption('[data-testid=group-clip-by]', '');
+  await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'gp_g', set: { mask: { shape: 'ellipse' } } }, { op: 'setProperty', clipId: 'gp_g', prop: 'maskW', value: 30 }, { op: 'setProperty', clipId: 'gp_g', prop: 'maskH', value: 30 }]));
+  const gpMask = await gpAt();
+  await ev(() => window.__diretor.session.dispatch([{ op: 'setProperty', clipId: 'gp_g', prop: 'x', value: -200 }]));
+  const gpMoved = await colorAt([[-200, 0], [75, 0]], 1);
+  check(
+    'grupo › Máscara: corta o grupo inteiro (os cantos somem, o meio fica) e anda junto com ele',
+    near(gpMask[1], gpGreen) && near(gpMask[3], gpBare) && near(gpMask[2], gpBare) && near(gpMoved[0], gpRed) && near(gpMoved[1], gpBare),
+    JSON.stringify({ gpMask, gpMoved, gpRed, gpGreen, gpBare }),
+  );
+  await page.waitForSelector('[data-testid=mask-section]');
+  await shot('grupo-peca-2-mascara');
+  // Sombra e opacidade animada de dentro: o grupo com sombra continua mostrando a camada que some sozinha.
+  await ev(() =>
+    window.__diretor.session.dispatch([
+      { op: 'setProperty', clipId: 'gp_g', prop: 'x', value: 0 },
+      { op: 'setMask', clipId: 'gp_g', remove: true },
+      { op: 'updateClip', clipId: 'gp_g', set: { shadow: { x: 0, y: 60, blur: 0, power: 100, color: '#ffffff' } } },
+      { op: 'setKeyframe', clipId: 'gp_b', prop: 'opacity', t: 0, v: 1, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 'gp_b', prop: 'opacity', t: 2, v: 0 },
+    ]),
+  );
+  const gpShadow = await colorAt([[-200, 180], [75, 0], [200, 0]], 3);
+  check(
+    'grupo › Sombra: uma só, do contorno do conjunto, e a camada de dentro que some com ◆ some de verdade',
+    near(gpShadow[0], [255, 255, 255]) && near(gpShadow[1], gpRed) && near(gpShadow[2], gpBare),
+    JSON.stringify({ gpShadow, gpRed, gpBare }),
+  );
+  // 3D: camada nova dentro de um grupo 3D entra inclinada com ele; cor com transparência vale no 3D.
+  await ev(() =>
+    window.__diretor.session.dispatch([
+      { op: 'updateClip', clipId: 'gp_g', set: { shadow: null, threeD: true } },
+      { op: 'addClip', clip: { kind: 'shape', id: 'gp_c', start: 0, duration: 4, parentId: 'gp_g', shape: { type: 'rect', width: 200, height: 200, color: '#ffffff40' } } },
+      { op: 'setProperty', clipId: 'gp_c', prop: 'x', value: -200 },
+      { op: 'setProperty', clipId: 'gp_c', prop: 'z', value: 2 },
+    ]),
+  );
+  const gp3d = await colorAt([[-200, 0]], 1);
+  const gpMix = gpRed.map((v) => Math.round(v + (255 - v) * (0x40 / 255)));
+  check(
+    '3D › camada nova num grupo 3D entra no espaço dele, e a cor com transparência (#ffffff40) continua transparente',
+    (await clipOf('gp_c')).threeD === true && near(gp3d[0], gpMix, 12),
+    JSON.stringify({ gp3d, gpMix, threeD: (await clipOf('gp_c')).threeD }),
+  );
+  // Degradê redondo: Centro, Alcance e Lugar da cor do meio aparecem com o Redondo ligado.
+  await ev(() => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: 'gp_g' }, { op: 'addClip', clip: { kind: 'shape', id: 'gp_r', start: 0, duration: 4, shape: { type: 'rect', width: 600, height: 400, color: '#ffffff', color2: '#000000', radial: true } } }]));
+  await pick(['gp_r']);
+  await page.waitForSelector('[data-testid=look-shapeRadialX]');
+  const gpMid = await colorAt([[0, 0], [250, 0]], 1);
+  await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'gp_r', set: { shape: { radialX: 250, radialReach: 600 } } }]));
+  const gpOff = await colorAt([[0, 0], [250, 0]], 1);
+  check(
+    'degradê redondo › Centro X e Alcance: o claro vai para onde o centro está',
+    gpMid[0][0] > 240 && gpMid[1][0] < 80 && gpOff[1][0] > 240 && gpOff[0][0] > 120 && gpOff[0][0] < 180,
+    JSON.stringify({ gpMid, gpOff }),
+  );
+  await shot('grupo-peca-3-degrade-centro');
+  // Zoom constante com a curva: o botão na janela da curva do Tamanho.
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      { op: 'updateClip', clipId: 'gp_r', set: { shape: { color2: '' } } },
+      { op: 'setKeyframe', clipId: 'gp_r', prop: 'scale', t: 0, v: 4, ease: 'custom', curve: [0.83, 0, 0.17, 1] },
+      { op: 'setKeyframe', clipId: 'gp_r', prop: 'scale', t: 2, v: 1 },
+    ]);
+    const c = s.project.clips.find((x) => x.id === 'gp_r');
+    s.setSelection({ clipIds: ['gp_r'], keyframe: { clipId: 'gp_r', prop: 'scale', keyframeId: c.props.scale.keyframes[0].id } });
+  });
+  const gpCurve = page.getByTestId('inspector-keyframe').getByTestId('curve-picker');
+  await gpCurve.scrollIntoViewIfNeeded();
+  await gpCurve.click();
+  await page.getByTestId('inspector-keyframe').getByTestId('curve-even').click();
+  await shot('grupo-peca-4-zoom-constante');
+  const gpEven = await ev(() => {
+    const c = window.__diretor.session.project.clips.find((x) => x.id === 'gp_r');
+    return { even: c.props.scale.keyframes[0].even, ease: c.props.scale.keyframes[0].ease };
+  });
+  // No meio do trecho, a curva vale 0,5: o tamanho é a média geométrica (2), não a comum (2,5). A forma tem 600 de largura.
+  const gpZoom = await colorAt([[560, 0], [620, 0]], 1);
+  check(
+    'Zoom constante com esta curva: liga no trecho, guarda a curva própria e o tamanho do meio é o da proporção (4 → 1 passa por 2)',
+    gpEven.even === true && gpEven.ease === 'custom' && gpZoom[0][0] > 200 && gpZoom[1][0] < 80,
+    JSON.stringify({ gpEven, gpZoom }),
+  );
+  await ev(() => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: 'gp_r' }]));
+  await gpHide(1);
+
+
   // Na frente: o texto fica por cima de toda forma, até alguém trazer a forma.
   await ev(() => {
     const s = window.__diretor.session;

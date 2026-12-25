@@ -339,53 +339,49 @@ export function ExtrasSection({ clip: c, time: t }: { clip: Clip; time: number }
   const others = session.view.clips.filter((x) => isLayer3DKind(x.kind) && !isGroupClip(x)).length;
   return (
     <div className="section" data-testid="extras-section">
-      <h4 title="O que se soma ao desenho da camada">{group ? 'Ordem e cópias' : 'Ordem, sombra, cópias e rastro'}</h4>
+      <h4 title={group ? 'O que se soma ao desenho do grupo inteiro' : 'O que se soma ao desenho da camada'}>Ordem, sombra, cópias e rastro</h4>
       {canHaveLevel(c.kind) && !(c as { behind?: boolean }).behind && <OrderRow clip={l} />}
-      {!group && (
+      <div className="field">
+        <label title={group ? 'Uma sombra só, do contorno do grupo inteiro (as camadas de dentro não fazem sombra umas nas outras).' : 'Uma sombra embaixo da camada inteira. Ela cresce com a camada e cai sempre para o mesmo lado da tela.'}>Sombra</label>
+        <button className={`btn small ${l.shadow ? 'on' : ''}`} aria-pressed={!!l.shadow} onClick={() => set({ shadow: l.shadow ? null : { ...DEFAULT_SHADOW, y: Math.round(DEFAULT_SHADOW.y * u), blur: Math.round(DEFAULT_SHADOW.blur * u) } }, l.shadow ? 'Tirar a sombra' : 'Sombra')} data-testid="layer-shadow">
+          {l.shadow ? 'Ligada' : 'Desligada'}
+        </button>
+      </div>
+      {l.shadow && (
         <>
-          <div className="field">
-            <label title="Uma sombra embaixo da camada inteira. Ela cresce com a camada e cai sempre para o mesmo lado da tela.">Sombra</label>
-            <button className={`btn small ${l.shadow ? 'on' : ''}`} aria-pressed={!!l.shadow} onClick={() => set({ shadow: l.shadow ? null : { ...DEFAULT_SHADOW, y: Math.round(DEFAULT_SHADOW.y * u), blur: Math.round(DEFAULT_SHADOW.blur * u) } }, l.shadow ? 'Tirar a sombra' : 'Sombra')} data-testid="layer-shadow">
-              {l.shadow ? 'Ligada' : 'Desligada'}
-            </button>
-          </div>
-          {l.shadow && (
-            <>
-              <LookRow clip={c} prop="shadowColor" time={t} label="Cor" testId="look-shadowColor" />
-              <LookRow clip={c} prop="shadowPower" time={t} label="Força (%)" testId="look-shadowPower" />
-              <LookRow clip={c} prop="shadowBlur" time={t} label="Maciez" testId="look-shadowBlur" />
-              <LookRow clip={c} prop="shadowX" time={t} label="Para o lado" testId="look-shadowX" />
-              <LookRow clip={c} prop="shadowY" time={t} label="Para baixo" testId="look-shadowY" />
-            </>
-          )}
-          <Slider
-            label="Rastro ao andar"
-            help="Desfoque de movimento: o que anda rápido deixa um rastro, como numa câmera. 50 é o de cinema. No 3D, vale para as camadas da mesma cena."
-            value={l.motionBlur ?? 0}
-            min={0}
-            max={100}
-            unit="%"
-            onCommit={(motionBlur) => set({ motionBlur }, motionBlur ? 'Desfoque de movimento' : 'Tirar o desfoque de movimento')}
-            onReset={() => set({ motionBlur: 50 }, 'Desfoque de movimento')}
-            testId="motion-blur"
-          />
-          {!!l.motionBlur && others > 1 && (
-            <div className="field">
-              <label />
-              <button
-                className="btn small"
-                title="O mesmo rastro em todas as camadas do projeto (só aparece nas que andam)"
-                onClick={() => {
-                  run(session.view.clips.filter((x) => isLayer3DKind(x.kind) && !isGroupClip(x)).map((x) => ({ op: 'updateClip', clipId: x.id, set: { motionBlur: l.motionBlur } }) as Op), 'Desfoque de movimento em todas');
-                  setSure(true);
-                }}
-                data-testid="motion-blur-all"
-              >
-                {sure ? 'Pronto, em todas' : 'Pôr em todas as camadas'}
-              </button>
-            </div>
-          )}
+          <LookRow clip={c} prop="shadowColor" time={t} label="Cor" testId="look-shadowColor" />
+          <LookRow clip={c} prop="shadowPower" time={t} label="Força (%)" testId="look-shadowPower" />
+          <LookRow clip={c} prop="shadowBlur" time={t} label="Maciez" testId="look-shadowBlur" />
+          <LookRow clip={c} prop="shadowX" time={t} label="Para o lado" testId="look-shadowX" />
+          <LookRow clip={c} prop="shadowY" time={t} label="Para baixo" testId="look-shadowY" />
         </>
+      )}
+      <Slider
+        label="Rastro ao andar"
+        help={group ? 'Desfoque de movimento para as camadas do grupo: o que anda rápido deixa um rastro. A camada de dentro que tem o rastro dela fica com o dela.' : 'Desfoque de movimento: o que anda rápido deixa um rastro, como numa câmera. 50 é o de cinema. No 3D, vale para as camadas da mesma cena.'}
+        value={l.motionBlur ?? 0}
+        min={0}
+        max={100}
+        unit="%"
+        onCommit={(motionBlur) => set({ motionBlur }, motionBlur ? 'Desfoque de movimento' : 'Tirar o desfoque de movimento')}
+        onReset={() => set({ motionBlur: 50 }, 'Desfoque de movimento')}
+        testId="motion-blur"
+      />
+      {!group && !!l.motionBlur && others > 1 && (
+        <div className="field">
+          <label />
+          <button
+            className="btn small"
+            title="O mesmo rastro em todas as camadas do projeto (só aparece nas que andam)"
+            onClick={() => {
+              run(session.view.clips.filter((x) => isLayer3DKind(x.kind) && !isGroupClip(x)).map((x) => ({ op: 'updateClip', clipId: x.id, set: { motionBlur: l.motionBlur } }) as Op), 'Desfoque de movimento em todas');
+              setSure(true);
+            }}
+            data-testid="motion-blur-all"
+          >
+            {sure ? 'Pronto, em todas' : 'Pôr em todas as camadas'}
+          </button>
+        </div>
       )}
       {canRepeat(c.kind) && (
         <>

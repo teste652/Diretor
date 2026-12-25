@@ -794,7 +794,7 @@ class Scene3DPass {
 
   /** [frente, lateral] de um texto ou forma com volume: a lateral na cor escolhida ou na da frente, mais escura. */
   private solidMaterials(color: string, solid: Solid3D): THREE.Material[] {
-    const face = new THREE.Color(color);
+    const face = new THREE.Color(solidColor(color));
     // As laterais um pouco mais escuras: o volume aparece mesmo com a luz de frente.
     const { material } = solid;
     const side = solid.side ? new THREE.Color(solid.side) : face.clone().multiplyScalar(sideShade(material));
@@ -1222,8 +1222,18 @@ function layerMag(world: number[], scene: Scene3D): number {
 
 /** A forma é só uma cor lisa (sem degradê, luzes, quadriculado, contorno, desfoque nem vazada): vai como malha. */
 function plainShape(sh: ShapeClip['shape']): boolean {
+  // Cor com transparência ("#ff000040"): a malha de uma cor só não a entende (saía branca e opaca); vai como imagem.
+  if (seeThrough(sh.color)) return false;
   return sh.type !== 'path' && !sh.color2 && !sh.lights && !sh.pattern && !sh.hollow && !(sh.blur && sh.blur > 0) && !(sh.stroke && (sh.strokeWidth ?? 0) > 0);
 }
+
+/** A cor tem transparência própria ("#rrggbbaa", "#rgba", rgba(), hsla(), transparent)? */
+const seeThrough = (color: string): boolean => /^#(?:[0-9a-f]{4}|[0-9a-f]{8})$/i.test(color.trim()) || /^(rgba|hsla)\(/i.test(color.trim()) || color.trim().toLowerCase() === 'transparent';
+/** A cor sem a transparência dela, para o material do volume (que só entende a cor). */
+const solidColor = (color: string): string => {
+  const c = color.trim();
+  return /^#[0-9a-f]{8}$/i.test(c) ? c.slice(0, 7) : /^#[0-9a-f]{4}$/i.test(c) ? c.slice(0, 4) : c;
+};
 
 /** O projeto da cena (o layoutText precisa do tamanho do quadro e das propriedades do clipe). */
 function sceneProject(scene: Scene3D) {

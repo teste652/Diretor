@@ -5,6 +5,7 @@
 // camada 3D. E a seção do recorte por outra camada (track matte).
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { groupMembers, groupOf, isGroup } from '../core/attach';
 import { cutouts, useCutouts } from './cutouts';
 import { EdgeBrushBox, EdgeCheckBox, EdgeFollowBox } from './EdgeTools';
 import { type Clip, clipLabel, type Layer3DClip, in3D } from '../core/model';
@@ -474,7 +475,11 @@ export function MatteSection({ clip: c }: { clip: Clip }) {
       </div>
     );
   }
-  const candidates = view.clips.filter((x) => x.id !== c.id && isMaskKind(x.kind) && !(x as { matte?: ClipMatte }).matte);
+  // Um grupo inteiro também serve de molde; não o grupo em que a camada está, nem uma camada de dentro deste grupo.
+  const inside = new Set(isGroup(c) ? groupMembers(view, c.id).map((m) => m.id) : []);
+  const around = new Set<string>();
+  for (let g = groupOf(view, c); g && !around.has(g.id); g = groupOf(view, g)) around.add(g.id);
+  const candidates = view.clips.filter((x) => x.id !== c.id && isMaskKind(x.kind) && !(x as { matte?: ClipMatte }).matte && !inside.has(x.id) && !around.has(x.id));
   const set = (o: Partial<Extract<Op, { op: 'setMatte' }>>, label: string) => run([{ op: 'setMatte', clipId: c.id, ...o }], label);
   return (
     <div className="section" data-testid="matte-section">
@@ -490,7 +495,7 @@ export function MatteSection({ clip: c }: { clip: Clip }) {
           <option value="">Nenhum</option>
           {candidates.map((x) => (
             <option key={x.id} value={x.id}>
-              {KIND_LABEL[x.kind] ?? x.kind}: {(clipLabel(x) || x.id).slice(0, 40)}
+              {isGroup(x) ? 'Grupo' : (KIND_LABEL[x.kind] ?? x.kind)}: {(clipLabel(x) || x.id).slice(0, 40)}
             </option>
           ))}
         </select>

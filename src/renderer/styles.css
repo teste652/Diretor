@@ -1151,6 +1151,7 @@ button.link:hover { text-decoration: underline; }
 .key-curves .carm { stroke-width: 1.2; stroke-dasharray: 3 2; opacity: 0.85; }
 .key-curves .chandle { fill: #121519; stroke-width: 2; cursor: grab; }
 .field.curve-field .curve-picker { display: contents; }
+.curve-even { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px 10px; border-top: 1px solid var(--line, rgba(255,255,255,.08)); }
 .field.curve-field .curve-btn { justify-self: start; }
 .field.curve-field .curve-pop.inline { grid-column: 1 / -1; margin-top: 0; }
 .curve-pop.inline .curve-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
