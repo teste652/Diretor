@@ -4,7 +4,8 @@ import { mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildFfmpegArgs, exactFps, fpsArg, frameCount, parseFfmpegProbe } from '../src/core/export';
+import { buildFfmpegArgs, type EncodeOptions, exactFps, fpsArg, frameCount, parseFfmpegProbe } from '../src/core/export';
+import { rgbaToNv12 } from '../src/core/nv12';
 import { compileAudioPlan } from '../src/core/audio/plan';
 import { exportWithAudio } from './audioHelpers';
 import { type Project, createProject } from '../src/core/model';
@@ -33,8 +34,8 @@ function probe(path: string) {
   return null;
 }
 
-async function exportFrames(project: EditorSession['project'], out: string, frame: Buffer) {
-  const { code, err } = await exportWithAudio(project, out, frame);
+async function exportFrames(project: EditorSession['project'], out: string, frame: Buffer, enc: EncodeOptions = {}) {
+  const { code, err } = await exportWithAudio(project, out, frame, enc);
   expect(err).toBe('');
   expect(code).toBe(0);
 }
@@ -128,6 +129,30 @@ describe('exportação', () => {
     for (let i = 0; i < rgb.length; i += 3) g += rgb[i + 1];
     expect(g / (rgb.length / 3)).toBeGreaterThan(108);
     expect(g / (rgb.length / 3)).toBeLessThan(122);
+  }, 30_000);
+
+  it('quadro que já chega em NV12 (convertido pela placa) não é convertido de novo e sai com as mesmas cores', async () => {
+    const s = new EditorSession();
+    s.project.settings = { width: 64, height: 64, fps: 30 };
+    s.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 't', text: ' ', duration: 0.3 } }]);
+    const color = [200, 40, 90, 255];
+    const rgba = Buffer.alloc(64 * 64 * 4);
+    for (let i = 0; i < rgba.length; i++) rgba[i] = color[i % 4];
+    const { args, script } = buildFfmpegArgs(s.project, 'x', 'y', { pixels: 'nv12', encoder: 'qsv' });
+    expect(args[args.indexOf('-pix_fmt') + 1]).toBe('nv12');
+    expect(script).not.toMatch(/scale/);
+    expect(script).toMatch(/format=nv12\[vout\]/);
+    const files = { rgba: join(dir, 'cor-rgba.mp4'), nv12: join(dir, 'cor-nv12.mp4') };
+    await exportFrames(s.project, files.rgba, rgba);
+    await exportFrames(s.project, files.nv12, Buffer.from(rgbaToNv12(rgba, 64, 64)), { pixels: 'nv12' });
+    const yuv = (f: string) => execFileSync(FFMPEG, ['-v', 'error', '-i', f, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-']);
+    const [a, b] = [yuv(files.rgba), yuv(files.nv12)];
+    expect(b.length).toBe(a.length);
+    let worst = 0;
+    for (let i = 0; i < a.length; i++) worst = Math.max(worst, Math.abs(a[i] - b[i]));
+    expect(worst).toBeLessThanOrEqual(1);
+    const header = String(spawnSync(FFMPEG, ['-hide_banner', '-i', files.nv12]).stderr);
+    expect(header).toMatch(/yuv420p\(tv, bt709/);
   }, 30_000);
 
   it('grava MP4 mesmo num temporário sem extensão .mp4 (o formato vai explícito)', async () => {

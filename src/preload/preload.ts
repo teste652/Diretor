@@ -69,7 +69,9 @@ const api = {
     outPath?: string,
     encode?: EncodeRequest,
     cache?: { key: string; range: { start: number; end: number } },
-  ): Promise<{ jobId: number; outPath: string; encoder: 'x264' | 'qsv' } | { error: string } | null> => ipcRenderer.invoke('export:start', { project, outPath, encode, cache }),
+    /** Como os quadros vão chegar no exportFrame: RGBA (padrão) ou já em NV12 (convertidos pela placa de vídeo). */
+    pixels?: 'rgba' | 'nv12',
+  ): Promise<{ jobId: number; outPath: string; encoder: 'x264' | 'qsv' } | { error: string } | null> => ipcRenderer.invoke('export:start', { project, outPath, encode, cache, pixels }),
   /** Cache de render: o arquivo de cada trecho já renderizado (pelas chaves). */
   renderCacheHas: (keys: string[]): Promise<Record<string, string>> => ipcRenderer.invoke('renderCache:has', keys),
   exportFrame: (jobId: number, frame: Uint8Array): Promise<boolean> => ipcRenderer.invoke('export:frame', jobId, frame),

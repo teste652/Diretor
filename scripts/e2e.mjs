@@ -1234,6 +1234,9 @@ const lastExportLog = () => {
       info.videos.ms.wait >= 0 &&
       info.videos.ms.draw >= 0 &&
       info.videos.frames >= 1 &&
+      // O quadro seguinte de cada vídeo é pedido enquanto o atual é desenhado: quase todos chegam assim.
+      info.videos.ahead >= info.videos.frames / 2 &&
+      info.videos.preopened >= 0 &&
       Object.entries(info.videos.sizes ?? {}).some(([size, n]) => /^\d+x\d+$/.test(size) && n >= 1),
     JSON.stringify({ porSegundo: info?.amostra?.porSegundo, videos: info?.videos }),
   );
@@ -1253,6 +1256,43 @@ const lastExportLog = () => {
     onCpu === 'processador' && expGpu.ok && info?.quadro === 'placa' && !info?.quadroNota && same > 40,
     JSON.stringify({ onCpu, quadro: info?.quadro, nota: info?.quadroNota ?? null, same, error: expGpu.error ?? null }),
   );
+  // Na placa, ela mesma converte e lê o quadro pronto enquanto os seguintes são desenhados. Se essa leitura cai no meio
+  // (aqui, de propósito, com dois quadros ainda nela), a exportação volta ao primeiro que faltou: nenhum some nem repete.
+  const mp4Lost = join(out, 'exportado-placa-caiu.mp4');
+  await ev(() => {
+    window.__diretorExportCanvas = 'placa';
+    const real = OffscreenCanvas.prototype.getContext;
+    let once = true;
+    OffscreenCanvas.prototype.getContext = function (kind, ...a) {
+      const gl = real.call(this, kind, ...a);
+      if (kind === 'webgl2' && gl && once && this.width === 1) {
+        once = false;
+        const fence = gl.fenceSync.bind(gl);
+        let n = 0;
+        gl.fenceSync = (...x) => {
+          const s = fence(...x);
+          if (++n === 30) gl.getExtension('WEBGL_lose_context').loseContext();
+          return s;
+        };
+      }
+      return gl;
+    };
+    window.__leituraDeVolta = () => (OffscreenCanvas.prototype.getContext = real);
+  });
+  const expLost = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), mp4Lost);
+  await ev(() => {
+    window.__leituraDeVolta();
+    delete window.__leituraDeVolta;
+    delete window.__diretorExportCanvas;
+  });
+  const lost = lastExportLog();
+  const again = expLost.ok ? psnr(mp4Gpu, mp4Lost) : 0;
+  check(
+    'exportação pela placa: o quadro pronto é lido adiantado, e a leitura caindo no meio não perde nem repete quadro',
+    info?.leitura === 'adiantada' && !info?.leituraNota && expLost.ok && lost?.leituraNota === 'a leitura pela placa falhou' && lost?.leitura === 'adiantada' && again > 45,
+    JSON.stringify({ leitura: info?.leitura, nota: info?.leituraNota ?? null, caiu: lost?.leituraNota ?? null, depois: lost?.leitura, again, error: expLost.error ?? null }),
+  );
+  dropIfOk(mp4Lost, again > 45);
 }
 const probe = spawnSync(FFMPEG, ['-hide_banner', '-i', mp4], { encoding: 'utf8' }).stderr;
 const dur = /Duration: (\d+):(\d+):([\d.]+)/.exec(probe);
@@ -6990,6 +7030,105 @@ await ev(() => {
     light.ok && light.worst <= 4 && light.turned > 200 && light.built === 1 && light.reused === 1 && light.onGpu === 1 && light.onCpu === 0 && light.cpu.onGpu === 0 && light.cpu.onCpu === 2,
     JSON.stringify(light),
   );
+}
+
+// Máscara de borda bem larga (a faixa que revela um texto): a imagem dela é pintada menor e esticada, e o quadro sai
+// igual ao da imagem inteira (diferença de poucos tons, só na borda).
+{
+  const soft = await ev(async () => {
+    const d = window.__diretor;
+    d.session.dispatch([
+      { op: 'addClip', clip: { kind: 'title', id: 'mk-faixa', text: 'FAIXA LARGA', start: 0, duration: 3, style: { fontSize: 150 } } },
+      { op: 'setMask', clipId: 'mk-faixa', template: 'rect' },
+      { op: 'setMask', clipId: 'mk-faixa', set: { maskW: 50, maskH: 100, maskX: -10, maskFeather: 300 } },
+    ]);
+    const m = d.softMask;
+    m.reduced = 0;
+    const small = d.colorActions.frame(1);
+    const reduced = m.reduced;
+    m.enabled = false;
+    let full = null;
+    try {
+      full = d.colorActions.frame(1);
+    } finally {
+      m.enabled = true;
+    }
+    d.session.dispatch([{ op: 'setMask', clipId: 'mk-faixa', remove: true }]);
+    const plain = d.colorActions.frame(1);
+    d.session.dispatch([{ op: 'removeClip', clipId: 'mk-faixa' }]);
+    const pixels = async (url) => {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0);
+      return g.getImageData(0, 0, c.width, c.height).data;
+    };
+    if (!small || !full || !plain) return { ok: false, reduced };
+    const a = await pixels(small);
+    const b = await pixels(full);
+    const p = await pixels(plain);
+    let worst = 0;
+    let masked = 0;
+    for (let i = 0; i < a.length; i++) {
+      worst = Math.max(worst, Math.abs(a[i] - b[i]));
+      if (Math.abs(a[i] - p[i]) > 40) masked++;
+    }
+    return { ok: a.length === b.length, worst, masked, reduced };
+  });
+  check(
+    'máscara de borda bem larga: pintada numa imagem menor e esticada, o quadro sai igual ao da imagem inteira',
+    soft.ok && soft.reduced >= 1 && soft.worst <= 4 && soft.masked > 200,
+    JSON.stringify(soft),
+  );
+}
+
+// Camada com máscara: desenhar e recortar só na caixa do plano dela dá o mesmo quadro que no canvas inteiro (texto girado,
+// texto que sai do quadro e vídeo, com máscara de dentro).
+{
+  const boxed = await ev(async () => {
+    const d = window.__diretor;
+    const ids = ['cx-giro', 'cx-fora'];
+    d.session.dispatch([
+      { op: 'addClip', clip: { kind: 'title', id: ids[0], text: 'NA CAIXA', start: 0, duration: 3, style: { fontSize: 150 } } },
+      { op: 'setMask', clipId: ids[0], template: 'circle', set: { maskFeather: 30 } },
+      { op: 'setProperty', clipId: ids[0], prop: 'rotZ', value: 33 },
+      { op: 'addClip', clip: { kind: 'title', id: ids[1], text: 'SAINDO', start: 0, duration: 3, style: { fontSize: 220 } } },
+      { op: 'setMask', clipId: ids[1], template: 'rect', set: { maskW: 80, maskFeather: 0 } },
+      { op: 'setProperty', clipId: ids[1], prop: 'x', value: -d.session.project.settings.width / 2 },
+    ]);
+    const pixels = async (url) => {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const g = new OffscreenCanvas(img.naturalWidth, img.naturalHeight).getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0);
+      return g.getImageData(0, 0, img.naturalWidth, img.naturalHeight).data;
+    };
+    const on = d.colorActions.frame(1);
+    d.maskBoxing.enabled = false;
+    let off = null;
+    try {
+      off = d.colorActions.frame(1);
+    } finally {
+      d.maskBoxing.enabled = true;
+    }
+    d.session.dispatch(ids.map((clipId) => ({ op: 'removeClip', clipId })));
+    const none = d.colorActions.frame(1);
+    if (!on || !off || !none) return { ok: false };
+    const [a, b, n] = [await pixels(on), await pixels(off), await pixels(none)];
+    let worst = 0;
+    let shown = 0;
+    for (let i = 0; i < a.length; i++) {
+      worst = Math.max(worst, Math.abs(a[i] - b[i]));
+      if (Math.abs(a[i] - n[i]) > 40) shown++;
+    }
+    return { ok: a.length === b.length, worst, shown };
+  });
+  check('camada com máscara: desenhada só na caixa dela, o quadro sai igual ao do canvas inteiro', boxed.ok && boxed.worst <= 2 && boxed.shown > 200, JSON.stringify(boxed));
 }
 
 // ---- Borda da pessoa (pedido "ONLY atrás da Lucia"): conferir quadro a quadro, mais pontos, seguir a borda e o pincel.
