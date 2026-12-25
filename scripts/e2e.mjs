@@ -12059,6 +12059,102 @@ dropIfOk(pedacos, pedOk);
     JSON.stringify({ gpEven, gpZoom }),
   );
   await ev(() => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: 'gp_r' }]));
+
+  // Onda em círculo (pedido 2 do anúncio 3): duas cenas vivas, criada pela tela com dois cliques.
+  await ev(() => {
+    const s = window.__diretor.session;
+    const box = (id, color, start) => ({ op: 'addClip', clip: { kind: 'shape', id, start, duration: 3, shape: { type: 'rect', width: 1280, height: 720, color } } });
+    s.dispatch([
+      box('on_a', '#e04040', 0),
+      { op: 'addClip', clip: { kind: 'title', id: 'on_ta', text: 'IIIIIIII', start: 0, duration: 3, style: { fontSize: 200, color: '#ffffff', shadow: false } } },
+      { op: 'setProperty', clipId: 'on_ta', prop: 'x', value: 420 },
+      { op: 'group', clipIds: ['on_a', 'on_ta'], id: 'on_ga', name: 'Cena vermelha' },
+      box('on_b', '#4060e0', 1),
+    ]);
+    s.setSelection({ clipIds: ['on_ga', 'on_b'] });
+  });
+  await page.click('[data-testid=multi-wave]');
+  await page.waitForSelector('[data-testid=wave-panel]');
+  const onda = await ev(() => {
+    const s = window.__diretor.session;
+    const c = s.project.clips.find((x) => x.wave);
+    return c ? { id: c.id, start: c.start, duration: c.duration, out: c.wave.out, in: c.wave.in, level: c.level, chosen: s.selection.clipIds[0] === c.id } : null;
+  });
+  check(
+    'Onda em círculo: com duas camadas escolhidas, o botão cria a onda no começo da segunda (0,95 s), por cima das duas, e abre o painel dela',
+    !!onda && onda.out === 'on_ga' && onda.in === 'on_b' && onda.start === 1 && onda.duration === 0.95 && onda.level >= 1 && onda.chosen,
+    JSON.stringify(onda),
+  );
+  // Sem anel, curva reta e raio final 1000: na metade (1,475 s) o círculo tem 500 de raio.
+  await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { wave: { radius: 1000, ease: 'linear', ring: false } } }]), onda.id);
+  const ondaAntes = await colorAt([[0, 0], [600, 300]], 0.5);
+  const ondaMeio = await colorAt([[0, 0], [300, 250], [600, 300]], 1.475);
+  const ondaDepois = await colorAt([[0, 0], [600, 300]], 2.5);
+  const [ondaRed, ondaBlue] = [[224, 64, 64], [64, 96, 224]];
+  check(
+    'Onda em círculo: antes só a cena que sai, no meio a nova só dentro do círculo e a antiga só fora, depois só a que entra',
+    ondaAntes.every((c) => near(c, ondaRed)) && near(ondaMeio[0], ondaBlue) && near(ondaMeio[1], ondaBlue) && near(ondaMeio[2], ondaRed) && ondaDepois.every((c) => near(c, ondaBlue)),
+    JSON.stringify({ ondaAntes, ondaMeio, ondaDepois }),
+  );
+  // A cena que sai continua viva: mudar a cor do texto dela no meio da onda muda a imagem (só fora do círculo).
+  const ondaLetters = Array.from({ length: 60 }, (_, i) => [300 + i * 5, 0]);
+  const ondaCount = (list, test) => list.filter(test).length;
+  const ondaWhite = (c) => c[0] > 200 && c[1] > 200 && c[2] > 200;
+  const ondaGreen = (c) => c[1] > 200 && c[0] < 90 && c[2] < 90;
+  const ondaTxt1 = await colorAt(ondaLetters, 1.19);
+  await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'on_ta', set: { style: { color: '#00ff00' } } }]));
+  const ondaTxt2 = await colorAt(ondaLetters, 1.19);
+  check(
+    'Onda em círculo: mudar o texto da cena que sai muda a imagem durante a onda',
+    ondaCount(ondaTxt1, ondaWhite) > 5 && ondaCount(ondaTxt1, ondaGreen) === 0 && ondaCount(ondaTxt2, ondaGreen) > 5 && ondaCount(ondaTxt2, ondaWhite) === 0,
+    JSON.stringify({ antes: [ondaCount(ondaTxt1, ondaWhite), ondaCount(ondaTxt1, ondaGreen)], depois: [ondaCount(ondaTxt2, ondaWhite), ondaCount(ondaTxt2, ondaGreen)] }),
+  );
+  // Pelo painel: o anel de luz na borda do círculo e o sentido Fechar (a cena que sai fica dentro).
+  await page.click('[data-testid=wave-ring]');
+  const ondaAnel = await colorAt([[431, 249], [0, 0]], 1.475);
+  await shot('onda-1-painel');
+  await page.click('[data-testid=wave-ring]');
+  await page.click('[data-testid=wave-close]');
+  const ondaFecha = await colorAt([[0, 0], [600, 300]], 1.475);
+  const ondaSpec = await ev((id) => window.__diretor.session.project.clips.find((c) => c.id === id)?.wave, onda.id);
+  check(
+    'Onda em círculo: o anel acende a borda do círculo, e Fechar deixa a cena que sai dentro dele',
+    ondaAnel[0][1] > 140 && near(ondaAnel[1], ondaBlue) && ondaSpec.close === true && ondaSpec.ring === false && near(ondaFecha[0], ondaRed) && near(ondaFecha[1], ondaBlue),
+    JSON.stringify({ ondaAnel, ondaFecha, ondaSpec }),
+  );
+  // Pontos que se afastam da onda (pedido 5): o fundo de pontos da cena que sai reage à onda escolhida no painel dele.
+  await ev((id) => {
+    const s = window.__diretor.session;
+    s.dispatch([
+      { op: 'updateClip', clipId: id, set: { wave: { close: false } } },
+      { op: 'updateClip', clipId: 'on_a', set: { shape: { pattern: { type: 'dots', color: '#ffffff', size: 100, width: 20 } } } },
+    ]);
+    s.setSelection({ clipIds: ['on_a'] });
+  }, onda.id);
+  // Em 1,19 s o círculo tem 200 de raio. O ponto em (0, 300) está a 100 da borda: com a faixa de 300, anda 44 px para fora.
+  const pontosParado = await colorAt([[0, 300], [0, 344]], 1.19);
+  await page.getByTestId('dots-react').scrollIntoViewIfNeeded();
+  await page.selectOption('[data-testid=dots-react]', onda.id);
+  await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'on_a', set: { shape: { pattern: { react: { force: 60, grow: 0, glow: 0 } } } } }]));
+  const pontosReage = await colorAt([[0, 300], [0, 344]], 1.19);
+  await shot('onda-2-pontos');
+  const pontosSpec = await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'on_a')?.shape.pattern?.react);
+  const pontosFora = await colorAt([[0, 300]], 0.5);
+  const ondaWhite3 = (c) => c[0] > 200 && c[1] > 200 && c[2] > 200;
+  check(
+    'Pontos que se afastam da onda: Reagir a liga no painel, o ponto perto da borda do círculo anda para fora (60 × 0,74 = 44 px) e fica no lugar fora da hora da onda',
+    ondaWhite3(pontosParado[0]) && near(pontosParado[1], ondaRed) && near(pontosReage[0], ondaRed) && ondaWhite3(pontosReage[1]) && pontosSpec?.band === 300 && ondaWhite3(pontosFora[0]),
+    JSON.stringify({ pontosParado, pontosReage, pontosSpec, pontosFora }),
+  );
+  // Apagar uma das cenas leva a onda junto.
+  const ondaFim = await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([{ op: 'removeClip', clipId: 'on_b' }]);
+    const left = s.project.clips.some((c) => c.wave);
+    for (const id of ['on_ta', 'on_a', 'on_ga']) if (s.project.clips.some((c) => c.id === id)) s.dispatch([{ op: 'removeClip', clipId: id }]);
+    return { left, rest: s.project.clips.filter((c) => c.id.startsWith('on_')).length };
+  });
+  check('Onda em círculo: apagar uma das cenas apaga a onda', ondaFim.left === false && ondaFim.rest === 0, JSON.stringify(ondaFim));
   await gpHide(1);
 
 

@@ -123,6 +123,8 @@ export function compactClip(c: Clip, economy: boolean, p?: Project, letters = fa
   if ('sceneLight' in c && c.sceneLight) out.sceneLight = c.sceneLight;
   // Sombra, cópias e desfoque de movimento.
   if ('shadow' in c && c.shadow) out.shadow = c.shadow;
+  if ('shadow2' in c && c.shadow2) out.shadow2 = c.shadow2;
+  if ('shadow3' in c && c.shadow3) out.shadow3 = c.shadow3;
   if ('repeat' in c && c.repeat) out.repeat = c.repeat;
   if ('motionBlur' in c && c.motionBlur) out.motionBlur = c.motionBlur;
   if ('level' in c && c.level) out.level = c.level;

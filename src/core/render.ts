@@ -34,8 +34,9 @@ import {
 import { paintAt, paintOn } from './cutoutPaint';
 import type { TuneColor } from './cutoutTune';
 import { type MatteEdge, matteEdgeCpu, matteEdgeIdle } from './matteEdge';
-import { groupMembers, isGroup, rootProject, settle } from './attach';
-import { blurSamples, originalId } from './layerExtras';
+import { groupMembers, groupOf, isGroup, rootProject, settle } from './attach';
+import { hasWaves, isWave, type WaveClip, type WaveCut, waveProgress, waveState } from './waves';
+import { blurSamples, type LayerShadow, originalId, shadowsOf } from './layerExtras';
 import { setLinkQuad } from './link';
 import { fadesOf, type GroupFade, type GroupWrap, liftLike, liftOuter } from './groupFade';
 import { type Fogged, type Lens, lensAt, lensLook, type LensLook, throughLens } from './lens';
@@ -50,10 +51,10 @@ import { needsBackdrop, type TextFxFrame, textFxFrame } from './textFx';
 import { drawTextFx, type TextPart } from './textFxRender';
 import { textWords, type WordStyle } from './words';
 import { drawNeon, type NeonPass, neonReach } from './neon';
-import { paintLights, paintPattern } from './backgrounds';
+import { paintLights, paintPattern, type Reaction } from './backgrounds';
 import { drawCameraOsd, type EffectFrame, type EffectLook, effectLook, shineOf } from './effects';
 import { paintShine, shineArea, type ShineLook, type ShineResolved } from './shine';
-import { selectByColor } from './colorKey';
+import { hexRgb, selectByColor } from './colorKey';
 import { firstInFrame, span } from './exportProbe';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -290,6 +291,8 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
       // Modo de mistura e Selecionar por cor: desenhados aqui como na exportação.
       if (blendOp(l.clip) || softClip(l.clip) || motionSamples(p, [l.clip], t)) return true;
       if ('colorKey' in l.clip && l.clip.colorKey) return true;
+      // Os pontos reagindo a uma onda são desenhados aqui (a placa guarda a forma pronta, sem o que passa por ela).
+      if (l.clip.kind === 'shape' && l.clip.shape.pattern?.react && reactionAt(p, l.clip, t)) return true;
     }
   }
   return false;
@@ -304,10 +307,21 @@ export type DrawItem =
    * do grupo e, com `wrap`, a máscara, o molde, o desfoque, a sombra, a mistura e o efeito dele.
    */
   | GroupItem;
-export type GroupItem = { kind: 'group'; /** O grupo (e qual das cópias dele). */ id: string; opacity: number; items: DrawItem[]; wrap?: GroupWrap };
+export type GroupItem = {
+  kind: 'group';
+  /** O grupo (e qual das cópias dele). Vazio: não é um grupo, é uma cena cortada por uma Onda em círculo. */
+  id: string;
+  opacity: number;
+  items: DrawItem[];
+  wrap?: GroupWrap;
+  /** Onda em círculo passando: o que está aqui dentro aparece só dentro (ou só fora) do círculo de cada onda. */
+  cuts?: WaveCut[];
+  /** A mistura da camada cortada (ela é desenhada à parte, e a mistura vale na hora de entrar no quadro). */
+  op?: GlobalCompositeOperation;
+};
 
 /** A camada tem sombra, luz da cena ou desfoque: desenhada à parte, inteira, e só então posta no quadro. */
-const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight) || ('shadow' in c && !!c.shadow?.power) || !!(c as Fogged).fog;
+const softClip = (c: Clip): boolean => ('blur' in c && !!c.blur) || ('sceneLight' in c && !!c.sceneLight) || shadowsOf(c).length > 0 || !!(c as Fogged).fog;
 /** Numa cena 3D, a camada com mistura, sombra, luz da cena ou desfoque também entra sozinha. */
 const apartIn3D = (c: Clip): boolean => softClip(c) || !!blendOp(c);
 
@@ -318,12 +332,176 @@ const apartIn3D = (c: Clip): boolean => softClip(c) || !!blendOp(c);
 export function drawItemsAt(p: Project, t: number): DrawItem[] {
   // A camada que serve de recorte para outra não aparece sozinha (como no After Effects).
   const mattes = hiddenAsMatte(p);
-  return itemsOf(
+  const waves = hasWaves(p);
+  const items = itemsOf(
     p,
     t,
-    layersAt(p, t, isActiveAt).filter((l) => l.kind !== 'clip' || !mattes.has(originalId(l.clip.id))),
+    layersAt(p, t, isActiveAt).filter((l) => l.kind !== 'clip' || (!mattes.has(originalId(l.clip.id)) && !(waves && goneByWave(p, l.clip, t)))),
     lensAt(p, t),
   );
+  return waves ? cutByWaves(p, t, items) : items;
+}
+
+/** Onda em círculo: a cena que ainda não entrou, ou a que já saiu, não aparece (a camada, ou um grupo em que ela está). */
+function goneByWave(p: Project, c: Clip, t: number): boolean {
+  const seen = new Set<string>();
+  for (let x: Clip | undefined = findClip(p, originalId(c.id)); x && !seen.has(x.id); x = groupOf(p, x)) {
+    seen.add(x.id);
+    if (waveState(p, x.id, t) === 'hidden') return true;
+  }
+  return false;
+}
+
+/**
+ * Onda em círculo passando: cada cena dela (uma camada, ou um grupo, que nessa hora entra como uma peça só) fica
+ * dentro de um item à parte, que o desenho corta pelo círculo. Uma camada 3D cortada sai da cena das vizinhas.
+ */
+function cutByWaves(p: Project, t: number, items: DrawItem[]): DrawItem[] {
+  const cutsOf = (id: string): WaveCut[] | null => {
+    const s = id ? waveState(p, originalId(id), t) : 'whole';
+    return Array.isArray(s) ? s : null;
+  };
+  const piece = (item: DrawItem, cuts: WaveCut[], op?: GlobalCompositeOperation | null): GroupItem => ({ kind: 'group', id: '', opacity: 1, items: [item], cuts, ...(op ? { op } : {}) });
+  const out = items.flatMap<DrawItem>((l) => {
+    if (l.kind === 'clip') {
+      const cuts = cutsOf(l.clip.id);
+      if (!cuts) return [l];
+      const op = blendOp(l.clip);
+      return [piece(op ? { ...l, clip: { ...l.clip, blend: undefined } as VisualClip } : l, cuts, op)];
+    }
+    if (l.kind === 'scene') {
+      if (!l.clips.some((c) => cutsOf(c.id))) return [l];
+      const out: DrawItem[] = [];
+      let run: Layer3DClip[] = [];
+      const flush = () => {
+        if (run.length) out.push({ ...l, clips: run });
+        run = [];
+      };
+      for (const c of l.clips) {
+        const cuts = cutsOf(c.id);
+        if (!cuts) run.push(c);
+        else {
+          flush();
+          out.push(piece({ kind: 'scene', clips: [c], ...(l.soft ? { soft: true } : {}) }, cuts));
+        }
+      }
+      flush();
+      return out;
+    }
+    if (l.kind === 'group') {
+      const inner: GroupItem = { ...l, items: cutByWaves(p, t, l.items) };
+      const cuts = cutsOf(l.id);
+      return [cuts ? piece(inner, cuts) : inner];
+    }
+    return [l];
+  });
+  // As duas cenas da mesma onda, uma logo depois da outra: juntas à parte, somadas (uma só fora, a outra só dentro do
+  // círculo), e só então postas no quadro. Assim a borda não deixa passar o que está atrás (nem um fio escuro).
+  const one = (l: DrawItem | undefined): (GroupItem & { cuts: WaveCut[] }) | null => (l?.kind === 'group' && l.cuts?.length === 1 && !l.op ? (l as GroupItem & { cuts: WaveCut[] }) : null);
+  for (let i = 0; i + 1 < out.length; i++) {
+    const [a, b] = [one(out[i]), one(out[i + 1])];
+    if (a && b && a.cuts[0].wave.id === b.cuts[0].wave.id && a.cuts[0].inside !== b.cuts[0].inside) out.splice(i, 2, { kind: 'group', id: '', opacity: 1, items: [a, { ...b, op: 'lighter' }] });
+  }
+  return out;
+}
+
+/**
+ * O círculo de uma onda no instante (px do projeto, a partir do canto de cima à esquerda): o centro, o raio de agora
+ * e o raio final. O centro é a Posição da onda, somada ao meio da camada que ela segue.
+ */
+export function waveCircle(p: Project, w: WaveClip, t: number, drag?: RenderOptions['dragOffset']): { x: number; y: number; r: number; max: number } {
+  const { width: W, height: H } = p.settings;
+  const rect = shapeRect(p, w, t, drag);
+  let [x, y] = [rect.x + rect.w / 2, rect.y + rect.h / 2];
+  const f = w.wave.follow ? findClip(p, w.wave.follow) : undefined;
+  const q = f && isActiveAt(f, t) ? layerQuad(p, f, t) : null;
+  if (q) {
+    x += q.reduce((a, v) => a + v[0], 0) / q.length;
+    y += q.reduce((a, v) => a + v[1], 0) / q.length;
+  }
+  // Sozinho: até o anel inteiro (e a borda suave) passar do canto mais distante.
+  const far = Math.max(Math.hypot(x, y), Math.hypot(W - x, y), Math.hypot(x, H - y), Math.hypot(W - x, H - y));
+  const max = w.wave.radius > 0 ? w.wave.radius : far + (w.wave.ring ? w.wave.inner : 0) + w.wave.soft / 2;
+  const e = waveProgress(w, t);
+  return { x, y, max, r: Math.max(0, max * (w.wave.close ? 1 - e : e)) };
+}
+
+/** Corta o que está no canvas pelo círculo de cada onda (o canvas no tamanho do quadro, já na escala `k`). */
+function cutCanvas(g: Ctx2D, p: Project, cuts: WaveCut[], t: number, opts: RenderOptions, k: number): void {
+  const { width: W, height: H } = p.settings;
+  g.save();
+  g.setTransform(k, 0, 0, k, 0, 0);
+  g.globalAlpha = 1;
+  g.filter = 'none';
+  for (const cut of cuts) {
+    // A onda do instante (com o que está animado nela já no valor de agora).
+    const w = p.clips.find((c) => c.id === cut.wave.id);
+    if (!isWave(w)) continue;
+    const o = waveCircle(p, w, t, opts.dragOffset);
+    const soft = Math.max(1 / k, w.wave.soft);
+    const disc = g.createRadialGradient(o.x, o.y, Math.max(0, o.r - soft / 2), o.x, o.y, o.r + soft / 2);
+    disc.addColorStop(0, 'rgba(0,0,0,1)');
+    disc.addColorStop(1, 'rgba(0,0,0,0)');
+    g.globalCompositeOperation = cut.inside ? 'destination-in' : 'destination-out';
+    g.fillStyle = disc;
+    g.fillRect(0, 0, W, H);
+  }
+  g.restore();
+}
+
+/**
+ * Os pontos do fundo que reagem: o círculo (px do projeto) da onda ou da forma redonda que eles acompanham, no
+ * instante. null: a forma não reage, ou não há nada passando agora.
+ */
+export function reactionAt(p: Project, c: ShapeClip, t: number, opts?: RenderOptions): Reaction | null {
+  const re = c.shape.pattern?.react;
+  if (!re || c.shape.pattern!.type !== 'dots') return null;
+  const src = findClip(p, re.to);
+  if (!src || src.kind !== 'shape' || src.id === c.id) return null;
+  const { to: _to, ...numbers } = re;
+  if (isWave(src)) return t >= src.start && t < src.start + src.duration ? { ...waveCircle(p, src, t, opts?.dragOffset), ...numbers } : null;
+  if (src.shape.type !== 'ellipse' || isGroup(src) || in3D(src) || !isActiveAt(src, t)) return null;
+  const o = shapeRect(p, src, t, opts?.dragOffset);
+  return { x: o.x + o.w / 2, y: o.y + o.h / 2, r: (o.w + o.h) / 4, ...numbers };
+}
+
+/** As paradas do anel da onda: onde (0 a 1, de dentro para fora), a cor (brilho ou miolo) e a opacidade. */
+const RING_STOPS = (at: number): [number, 'glow' | 'core', number][] => [
+  [0, 'glow', 0],
+  [at * 0.9012, 'glow', 0.34],
+  [at, 'core', 0.95],
+  [at + (1 - at) * 0.1017, 'glow', 0.42],
+  [1, 'glow', 0],
+];
+
+/**
+ * O anel de luz da Onda em círculo: um degradê redondo em volta da borda do círculo (de `inner` px para dentro a
+ * `outer` px para fora), mais forte no miolo, que enfraquece conforme o círculo chega ao raio final.
+ */
+function drawWaveRing(ctx: Ctx2D, p: Project, c: WaveClip, t: number, opts: RenderOptions): void {
+  const w = c.wave;
+  if (!w.ring || t < c.start || t >= c.start + c.duration) return;
+  const o = waveCircle(p, c, t, opts.dragOffset);
+  const alpha = Math.min(1, Math.max(0, evalClipProp(c, 'opacity', t))) * (w.power / 100) * Math.min(1, Math.max(0, 1.15 - (1.1316 * o.r) / Math.max(1, o.max)));
+  const [from, to] = [o.r - w.inner, o.r + w.outer];
+  if (alpha <= 0 || to <= 0 || to - from <= 0) return;
+  const rgb = { glow: hexRgb(w.glow) ?? [143, 136, 255], core: hexRgb(w.core) ?? [235, 233, 255] };
+  // Em px a partir do centro; a parte que cairia antes do centro (raio negativo) é cortada no ponto certo do degradê.
+  let stops = RING_STOPS(w.inner / (w.inner + w.outer)).map(([at, tone, a]) => ({ r: from + at * (to - from), c: [...rgb[tone], a] }));
+  if (from < 0) {
+    const i = stops.findIndex((s) => s.r > 0);
+    const [a, b] = [stops[i - 1], stops[i]];
+    const u = (0 - a.r) / Math.max(1e-6, b.r - a.r);
+    stops = [{ r: 0, c: a.c.map((v, j) => v + (b.c[j] - v) * u) }, ...stops.slice(i)];
+  }
+  const r0 = Math.max(0, from);
+  const ring = ctx.createRadialGradient(o.x, o.y, r0, o.x, o.y, to);
+  for (const s of stops) ring.addColorStop(Math.min(1, Math.max(0, (s.r - r0) / (to - r0))), `rgba(${Math.round(s.c[0])},${Math.round(s.c[1])},${Math.round(s.c[2])},${s.c[3].toFixed(4)})`);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = ring;
+  ctx.fillRect(o.x - to, o.y - to, to * 2, to * 2);
+  ctx.restore();
 }
 
 /** As camadas que não aparecem sozinhas por serem o molde de outra: a própria e, se o molde é um grupo, as de dentro dele. */
@@ -687,7 +865,7 @@ function strokeShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, 
  * canvas que as transformações não alcançam (o desfoque do filtro é em pixels do canvas); `local` é o tempo do clipe
  * (o degradê girando, as luzes e o quadriculado andando).
  */
-export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, k = 1, local = 0): void {
+export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: number, h: number, k = 1, local = 0, react?: Reaction | null): void {
   const sh = c.shape;
   const sc = w / Math.max(1e-6, sh.width);
   const blur = (sh.blur ?? 0) * sc * k;
@@ -722,7 +900,7 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
       ctx.save();
       ctx.clip(rule);
       if (sh.lights) paintLights(ctx, sh, x, y, w, h, local);
-      if (sh.pattern) paintPattern(ctx, sh.pattern, x, y, w, h, sc, local);
+      if (sh.pattern) paintPattern(ctx, sh.pattern, x, y, w, h, sc, local, react);
       ctx.restore();
       shapePath(ctx, c, x, y, w, h, k);
     }
@@ -732,19 +910,26 @@ export function paintShape(ctx: Ctx2D, c: ShapeClip, x: number, y: number, w: nu
 }
 
 function drawShape(ctx: Ctx2D, p: Project, c: ShapeClip, t: number, opts: RenderOptions): void {
+  // A Onda em círculo não tem forma: o desenho dela é o anel.
+  if (isWave(c)) return drawWaveRing(ctx, p, c, t, opts);
   const r = shapeRect(p, c, t, opts.dragOffset);
   if (r.opacity <= 0 || r.w <= 0 || r.h <= 0) return;
   ctx.save();
   turnAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
   ctx.globalAlpha = Math.min(1, r.opacity);
   const k = opts.scale ?? 1;
-  if (r.ex === 1 && r.ey === 1) paintShape(ctx, c, r.x, r.y, r.w, r.h, k, t - c.start);
+  // Os pontos que reagem a uma onda: o círculo dela visto de dentro desta forma (sem o giro e o esticado dela).
+  const re = reactionAt(p, c, t, opts);
+  const [mx, my] = [r.x + r.w / 2, r.y + r.h / 2];
+  const seen = re ? { ...re, ...unturn(re.x, re.y, mx, my, flatTurn(c, t)) } : null;
+  if (r.ex === 1 && r.ey === 1) paintShape(ctx, c, r.x, r.y, r.w, r.h, k, t - c.start, seen);
   else {
     // Esticada: o traço e os cantos esticam junto.
     const [w, h] = [r.w / r.ex, r.h / r.ey];
-    ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
+    ctx.translate(mx, my);
     ctx.scale(r.ex, r.ey);
-    paintShape(ctx, c, -w / 2, -h / 2, w, h, k * Math.max(1, r.ex, r.ey), t - c.start);
+    const inside = seen ? { ...seen, x: (seen.x - mx) / r.ex, y: (seen.y - my) / r.ey, r: seen.r / ((r.ex + r.ey) / 2) } : null;
+    paintShape(ctx, c, -w / 2, -h / 2, w, h, k * Math.max(1, r.ex, r.ey), t - c.start, inside);
   }
   ctx.restore();
 }
@@ -772,7 +957,7 @@ export function blendOp(c: Clip): GlobalCompositeOperation | null {
  * de uma vez: com o modo de mistura (cada pedaço misturado sozinho, o contorno e a letra se misturariam entre si), o
  * desfoque e a luz da cena.
  */
-function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, t: number, k: number, op: GlobalCompositeOperation, shots: Shot[] | null, draw: (lc: Ctx2D, shot?: Shot) => void, alpha = 1): void {
+function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, t: number, k: number, op: GlobalCompositeOperation, shots: Shot[] | null, draw: (lc: Ctx2D, shot?: Shot) => void, alpha = 1, box?: Box | null): void {
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
@@ -805,19 +990,22 @@ function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, t: number, k: number, 
     }
     const light = 'sceneLight' in c ? c.sceneLight : undefined;
     if (light) span('luz da cena', () => lightLayer(ctx, layer.cv, layer.g, light, k));
+    const shadows = shadowsOf(c);
+    if (shadows.length) {
+      // A sombra cresce com a camada, mas cai sempre para o mesmo lado da tela (a luz não gira com ela).
+      const s = k * Math.max(0, evalClipProp(c, 'scale', t));
+      const from = layer.cv;
+      // Com rastro, a camada passa da caixa dela: a sombra é procurada no quadro todo.
+      const at = box !== undefined ? box : shots ? null : quadBox(p, c, t, k);
+      drawShadows(ctx, p, shadows, s, alpha, op, k, at, (24 + ('blur' in c ? (c.blur ?? 0) * 3 : 0)) * k, (g, lw, lh) => {
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(from, 0, 0, lw, lh);
+      });
+    }
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.filter = 'none';
     ctx.globalCompositeOperation = op;
-    const sh = 'shadow' in c ? c.shadow : undefined;
-    if (sh?.power) {
-      // A sombra cresce com a camada, mas cai sempre para o mesmo lado da tela (a luz não gira com ela).
-      const s = k * Math.max(0, evalClipProp(c, 'scale', t));
-      ctx.shadowColor = withAlpha(sh.color, sh.power / 100);
-      ctx.shadowBlur = sh.blur * s;
-      ctx.shadowOffsetX = sh.x * s;
-      ctx.shadowOffsetY = sh.y * s;
-    }
     ctx.drawImage(layer.cv, 0, 0, W, H);
     ctx.restore();
   } finally {
@@ -825,6 +1013,103 @@ function drawApart(ctx: Ctx2D, p: Project, c: VisualClip, t: number, k: number, 
   }
 }
 let apartLevel = 0;
+
+type Box = { x: number; y: number; w: number; h: number };
+
+/** A caixa reta em volta dos cantos da camada, em px do canvas. null: sem tamanho conhecido. */
+function quadBox(p: Project, c: Clip, t: number, k: number): Box | null {
+  const q = layerQuad(p, c, t);
+  if (!q) return null;
+  const { width: W, height: H } = p.settings;
+  const [xs, ys] = [q.map((v) => v[0]), q.map((v) => v[1])];
+  const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
+  return { x: (x0 + W / 2) * k, y: (y0 + H / 2) * k, w: (Math.max(...xs) - x0) * k, h: (Math.max(...ys) - y0) * k };
+}
+/** A caixa em volta de várias (null: nenhuma, ou alguma sem tamanho conhecido). */
+function unionBox(list: (Box | null)[]): Box | null {
+  if (!list.length || list.some((b) => !b)) return null;
+  const all = list as Box[];
+  const [x0, y0] = [Math.min(...all.map((b) => b.x)), Math.min(...all.map((b) => b.y))];
+  return { x: x0, y: y0, w: Math.max(...all.map((b) => b.x + b.w)) - x0, h: Math.max(...all.map((b) => b.y + b.h)) - y0 };
+}
+
+/**
+ * As sombras de uma camada (da de baixo para a de cima), postas no quadro antes dela. Cada uma é o formato da camada
+ * pintado na cor da sombra, aumentado pelo Tamanho, desfocado e posto no lugar. O desfoque é feito numa cópia pequena
+ * do quadro (quanto mais macia a sombra, menor a cópia: a conta fica leve e a imagem é a mesma) e só a região da camada
+ * vai para o quadro. `paint` desenha a camada num canvas do tamanho pedido (o quadro inteiro, encolhido).
+ * `s`: px do canvas por px da sombra (o Tamanho da camada vezes a escala do desenho). `box`: onde a camada está (px do
+ * canvas; null: procura no quadro todo, e o Tamanho da sombra não vale). `ink`: quanto a tinta pode passar da caixa.
+ */
+function drawShadows(ctx: Ctx2D, p: Project, list: readonly LayerShadow[], s: number, alpha: number, op: GlobalCompositeOperation, k: number, box: Box | null, ink: number, paint: (g: OffscreenCanvasRenderingContext2D, lw: number, lh: number) => void): void {
+  const { width: W, height: H } = p.settings;
+  const cw = Math.max(1, Math.round(W * k));
+  const ch = Math.max(1, Math.round(H * k));
+  span('sombra', () => {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const sh = list[i];
+      // No canvas, a maciez é o dobro do desvio do desfoque.
+      const sigma = (sh.blur * s) / 2;
+      const q = sigma >= 4 ? Math.max(1 / 16, 2 ** -Math.floor(Math.log2(sigma / 2))) : 1;
+      const lw = Math.max(1, Math.ceil(cw * q));
+      const lh = Math.max(1, Math.ceil(ch * q));
+      const [qx, qy] = [lw / cw, lh / ch];
+      const a = clean(lw, lh, 'shadow-a');
+      paint(a.g, lw, lh);
+      a.g.setTransform(1, 0, 0, 1, 0, 0);
+      a.g.globalAlpha = 1;
+      a.g.filter = 'none';
+      a.g.globalCompositeOperation = 'source-in';
+      a.g.fillStyle = sh.color;
+      a.g.fillRect(0, 0, lw, lh);
+      a.g.globalCompositeOperation = 'source-over';
+      const lb = box && { x: box.x * qx, y: box.y * qy, w: box.w * qx, h: box.h * qy };
+      const grow = sh.spread * s * q;
+      let [fx, fy] = [1, 1];
+      if (grow && lb && lb.w > 0 && lb.h > 0) {
+        fx = (lb.w + 2 * grow) / lb.w;
+        fy = (lb.h + 2 * grow) / lb.h;
+        // Uma sombra menor que nada: não aparece.
+        if (fx <= 0 || fy <= 0) continue;
+      }
+      const b = clean(lw, lh, 'shadow-b');
+      const soft = sigma * q;
+      b.g.filter = soft > 0.05 ? `blur(${soft.toFixed(3)}px)` : 'none';
+      if (lb && (fx !== 1 || fy !== 1)) b.g.setTransform(fx, 0, 0, fy, (lb.x + lb.w / 2) * (1 - fx), (lb.y + lb.h / 2) * (1 - fy));
+      b.g.drawImage(a.cv, 0, 0);
+      b.g.filter = 'none';
+      b.g.setTransform(1, 0, 0, 1, 0, 0);
+      // Só a região da sombra vai para o quadro.
+      const pad = Math.ceil(soft * 3 + Math.max(0, grow) + ink * q + 2);
+      const x0 = lb ? Math.max(0, Math.floor(lb.x - pad)) : 0;
+      const y0 = lb ? Math.max(0, Math.floor(lb.y - pad)) : 0;
+      const x1 = lb ? Math.min(lw, Math.ceil(lb.x + lb.w + pad)) : lw;
+      const y1 = lb ? Math.min(lh, Math.ceil(lb.y + lb.h + pad)) : lh;
+      if (x1 <= x0 || y1 <= y0) continue;
+      ctx.save();
+      ctx.globalAlpha = alpha * (sh.power / 100);
+      ctx.filter = 'none';
+      ctx.globalCompositeOperation = op;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(b.cv, x0, y0, x1 - x0, y1 - y0, x0 / qx / k + (sh.x * s) / k, y0 / qy / k + (sh.y * s) / k, (x1 - x0) / qx / k, (y1 - y0) / qy / k);
+      ctx.restore();
+    }
+  });
+}
+
+/**
+ * A camada só precisa do canvas à parte por causa da sombra, e a sombra é macia: dá para desenhar a sombra direto, a
+ * partir da camada pintada pequena, e a camada no quadro como qualquer outra (sem o canvas do tamanho do quadro).
+ */
+function lightShadow(c: VisualClip, k: number, t: number): boolean {
+  if (c.kind !== 'shape' && c.kind !== 'image' && c.kind !== 'title') return false;
+  const x = c as Layer3DClip & { mask?: unknown; matte?: unknown; blur?: number; sceneLight?: unknown; videoFx?: unknown; colorKey?: unknown };
+  if (x.mask || x.matte || x.blur || x.sceneLight || x.videoFx || x.colorKey || (c as Fogged).fog) return false;
+  if (c.kind === 'title' && (c.style.neon || c.textFx)) return false;
+  const list = shadowsOf(c);
+  const s = k * Math.max(0, evalClipProp(c, 'scale', t));
+  return list.length > 0 && list.every((sh) => (sh.blur * s) / 2 >= 4);
+}
 
 /** Um canvas de trabalho do tamanho do quadro, limpo. */
 function clean(cw: number, ch: number, tag: string): { cv: OffscreenCanvas; g: OffscreenCanvasRenderingContext2D } {
@@ -1030,6 +1315,16 @@ function lightLayer(ctx: Ctx2D, cv: OffscreenCanvas, g: OffscreenCanvasRendering
 export function drawFlat(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: RenderOptions, k: number): void {
   const op = blendOp(c);
   const shots = hasOffscreen() ? motionSamples(p, [c], t, k, opts) : null;
+  if (!op && !shots && hasOffscreen() && lightShadow(c, k, t)) {
+    const s = k * Math.max(0, evalClipProp(c, 'scale', t));
+    drawShadows(ctx, p, shadowsOf(c), s, 1, 'source-over', k, quadBox(p, c, t, k), 24 * k, (g, lw) => {
+      const low = lw / Math.max(1, Math.round(p.settings.width * k));
+      g.setTransform(k * low, 0, 0, k * low, 0, 0);
+      drawLayer(g, p, c, t, { ...opts, probe: undefined }, k * low, true);
+    });
+    drawFlatPlain(ctx, p, c, t, opts, k);
+    return;
+  }
   if ((op || shots || softClip(c)) && hasOffscreen()) {
     // O molde é o do quadro: só a camada anda dentro dele.
     const o = shots && matteAt(p, c, t) ? { ...opts, matte: matteImage(p, c, t, opts, k) ?? undefined } : opts;
@@ -2441,7 +2736,7 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
   for (const l of drawItemsAt(p, t)) {
     if (l.kind === 'group') {
       drawGroup(ctx, p, l, t, opts, k, 0);
-      opts.probe?.(l.wrap ? 'grupo como peça só' : 'grupo meio transparente', l.items.length);
+      opts.probe?.(l.cuts ? 'onda em círculo' : l.wrap ? 'grupo como peça só' : 'grupo meio transparente', l.items.length);
       continue;
     }
     if (l.kind === 'scene') {
@@ -2496,11 +2791,13 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
   const ch = Math.max(1, Math.round(H * k));
   const w = item.wrap;
   if (!w) {
-    const all = clean(cw, ch, `group${level}`);
+    const all = clean(cw, ch, `${item.cuts ? 'wave' : 'group'}${level}`);
     all.g.setTransform(k, 0, 0, k, 0, 0);
     drawItems(all.g, p, item.items, t, opts, k, level);
+    if (item.cuts) cutCanvas(all.g, p, item.cuts, t, opts, k);
     to.save();
     to.globalAlpha = item.opacity;
+    if (item.op) to.globalCompositeOperation = item.op;
     to.drawImage(all.cv, 0, 0, W, H);
     to.restore();
     return;
@@ -2510,11 +2807,13 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
   const matte = matteAt(p, g, t) ? matteImage(p, g, t, opts, k) : null;
   const still = (value: number) => ({ value, keyframes: [] });
   // Para o desenho à parte, o grupo é uma camada com desfoque, luz e sombra; a sombra cresce com o tamanho dele.
-  const as = { kind: 'shape', id: g.id, props: { scale: still(w.sim?.k ?? 1) }, blur: g.shape.blur ?? 0, shadow: g.shadow, sceneLight: g.sceneLight } as unknown as VisualClip;
+  const as = { kind: 'shape', id: g.id, props: { scale: still(w.sim?.k ?? 1) }, blur: g.shape.blur ?? 0, shadow: g.shadow, shadow2: g.shadow2, shadow3: g.shadow3, sceneLight: g.sceneLight } as unknown as VisualClip;
   // O rastro do grupo que é uma peça só vale para o desenho inteiro (com a máscara e o recorte andando junto): o grupo
   // é desenhado em cada instante de dentro do quadro e as camadas de dentro não fazem o rastro delas de novo.
-  const leaves = g.motionBlur ? leafClips(item.items) : [];
-  const shots = leaves.length ? motionSamples(p, leaves, t, k, opts) : null;
+  const leaves = g.motionBlur || shadowsOf(g).length ? leafClips(item.items) : [];
+  const shots = g.motionBlur && leaves.length ? motionSamples(p, leaves, t, k, opts) : null;
+  // Onde o grupo está (para a sombra dele): a caixa em volta das camadas de dentro.
+  const box = shots || !leaves.length ? null : unionBox(leaves.map((c) => quadBox(p, c, t, k)));
   const inner = g.motionBlur ? { ...opts, trail: false } : opts;
   drawApart(
     to,
@@ -2545,6 +2844,7 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
       lc.restore();
     },
     item.opacity,
+    box,
   );
 }
 
@@ -2552,7 +2852,7 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
 function silhouette(c: ShapeClip): ShapeClip {
   const { color2: _2, color3: _3, stroke: _s, strokeWidth: _w, pattern: _p, lights: _l, ...shape } = c.shape;
   const out = { ...c, id: `${c.id}~forma`, shape: { ...shape, color: '#ffffff', hollow: false, blur: 0 }, props: { ...c.props, opacity: { value: 1, keyframes: [] } } } as ShapeClip & { fades?: unknown; lifted?: unknown };
-  for (const key of ['shadow', 'blend', 'matte', 'videoFx', 'sceneLight', 'motionBlur', 'solid', 'fades', 'lifted'] as const) delete (out as unknown as Record<string, unknown>)[key];
+  for (const key of ['shadow', 'shadow2', 'shadow3', 'blend', 'matte', 'videoFx', 'sceneLight', 'motionBlur', 'solid', 'fades', 'lifted'] as const) delete (out as unknown as Record<string, unknown>)[key];
   return out;
 }
 

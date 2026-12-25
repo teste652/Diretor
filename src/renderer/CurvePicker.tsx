@@ -175,7 +175,10 @@ export function CurvePicker({
   inline = false,
   disabled = false,
   even,
+  only,
 }: {
+  /** Só estas curvas aparecem na galeria (a Onda em círculo não usa as que ficam paradas). */
+  only?: Easing[];
   /** No Tamanho e no zoom da câmera: o zoom no mesmo ritmo junto com a curva escolhida (o botão embaixo da galeria). */
   even?: { on: boolean; set: (on: boolean) => void };
   value: EaseValue;
@@ -229,7 +232,7 @@ export function CurvePicker({
           </div>
           <div className="curve-pop-body">
             <div className="curve-grid">
-              {CURVE_PRESETS.map((p) => (
+              {CURVE_PRESETS.filter((p) => !only || only.includes(p.ease)).map((p) => (
                 <button key={p.ease} className={`curve-tile ${value.ease === p.ease ? 'on' : ''}`} title={p.hint} onClick={() => onPick(p.ease, p.label)} data-testid={`ease-${p.ease}`}>
                   <CurveIcon value={{ ease: p.ease }} />
                   <span>{p.label}</span>

@@ -5,6 +5,7 @@ import { normalizeWords, type WordStyle } from './words';
 import { type ClipGlue, normalizeGlue } from './glue';
 import { type ClipPin, normalizePin } from './attach';
 import { type LayerExtras, readExtras } from './layerExtras';
+import { normalizeWave, type WaveSpec } from './waveSpec';
 import { flattenPath } from './svgPath';
 import { canHaveLayerBlur, canHaveSceneLight, normalizeLayerBlur, normalizeSceneLight, type SceneLight } from './sceneLight';
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
@@ -572,6 +573,38 @@ export interface ShapePattern {
   moveY?: number;
   /** Some perto das bordas (0 a 1): grid com vinheta. */
   fade?: number;
+  /** Só nos pontos: eles se afastam de uma onda (ou de um círculo animado) que passa por eles. */
+  react?: PatternReact;
+}
+/**
+ * Pontos que reagem: perto da borda do círculo de `to` (uma Onda em círculo, ou uma forma redonda, que vale pelo
+ * tamanho e pela posição dela em cada instante), cada ponto é empurrado para longe do centro, cresce e fica mais forte.
+ */
+export interface PatternReact {
+  to: string;
+  /** Largura da faixa em volta da borda do círculo onde os pontos reagem (px). */
+  band: number;
+  /** Quanto o ponto anda para longe do centro, no máximo (px; negativo: puxa para o centro). */
+  force: number;
+  /** Quanto o ponto cresce, no máximo (1 = dobra de tamanho). */
+  grow: number;
+  /** Quanto de opacidade o ponto ganha, no máximo (0 a 1). */
+  glow: number;
+}
+export const DEFAULT_REACT: Omit<PatternReact, 'to'> = { band: 300, force: 64, grow: 1.5, glow: 0.55 };
+export const REACT_LIMITS = { band: [20, 1000], force: [-300, 300], grow: [0, 4], glow: [0, 1] } as const;
+/** A reação dos pontos lida do disco ou de uma mudança (por cima de `base`). null: não tem. */
+export function normalizeReact(raw: unknown, base?: PatternReact): PatternReact | null {
+  if (!raw || typeof raw !== 'object') return base ?? null;
+  const r = raw as Record<string, unknown>;
+  const out: PatternReact = { ...DEFAULT_REACT, to: '', ...base };
+  if (typeof r.to === 'string' && r.to) out.to = r.to;
+  if (!out.to) return null;
+  for (const k of Object.keys(REACT_LIMITS) as (keyof typeof REACT_LIMITS)[]) {
+    const v = r[k];
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.round(Math.min(REACT_LIMITS[k][1], Math.max(REACT_LIMITS[k][0], v)) * 1000) / 1000;
+  }
+  return out;
 }
 export const PATTERN_SIZE_MIN = 2;
 export const PATTERN_SIZE_MAX = 2000;
@@ -594,6 +627,8 @@ export interface ShapeClip extends ClipBase, Layer3DFields {
    * com `parentId` dele, em volta deste ponto (px, a partir do meio do quadro).
    */
   group?: GroupSpec;
+  /** É uma Onda em círculo (src/core/waveSpec.ts): a transição entre duas cenas, com o anel de luz na borda. */
+  wave?: WaveSpec;
 }
 
 /** Um grupo: o ponto central e o que vale só para ele. */
@@ -614,9 +649,9 @@ export interface GroupSpec {
 }
 
 /** O que um grupo guardava e não aparecia antes de ele valer como uma peça só (`GroupSpec.unused`). */
-export const GROUP_LOOK_KEYS = ['mask', 'matte', 'shadow', 'blend', 'videoFx', 'sceneLight', 'motionBlur', 'blur'] as const;
+export const GROUP_LOOK_KEYS = ['mask', 'matte', 'shadow', 'shadow2', 'shadow3', 'blend', 'videoFx', 'sceneLight', 'motionBlur', 'blur'] as const;
 export type GroupLookKey = (typeof GROUP_LOOK_KEYS)[number];
-export const GROUP_LOOK_LABEL: Record<GroupLookKey, string> = { mask: 'máscara', matte: 'molde', shadow: 'sombra', blend: 'mistura', videoFx: 'efeito de vídeo', sceneLight: 'luz da cena', motionBlur: 'rastro ao andar', blur: 'desfoque' };
+export const GROUP_LOOK_LABEL: Record<GroupLookKey, string> = { mask: 'máscara', matte: 'molde', shadow: 'sombra', shadow2: 'segunda sombra', shadow3: 'terceira sombra', blend: 'mistura', videoFx: 'efeito de vídeo', sceneLight: 'luz da cena', motionBlur: 'rastro ao andar', blur: 'desfoque' };
 
 function normalizeGroup(raw: any): GroupSpec {
   const unused: Record<string, unknown> = {};
@@ -1345,7 +1380,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     const solid = normalizeSolid(c.solid);
     const shape = normalizeShape(c.shape);
     const anchor = SHAPE_ANCHORS.includes(c.anchor) && shape.type !== 'path' && !c.group ? { anchor: c.anchor as ShapeAnchor } : {};
-    return { ...base, kind, shape, ...anchor, ...(c.group && typeof c.group === 'object' ? { group: normalizeGroup(c.group) } : {}), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ShapeClip;
+    return { ...base, kind, shape, ...anchor, ...(c.group && typeof c.group === 'object' ? { group: normalizeGroup(c.group) } : {}), ...(!c.group && normalizeWave(c.wave) ? { wave: normalizeWave(c.wave)! } : {}), ...l3d, ...(solid ? { solid } : {}), ...(c.behind === true ? { behind: true } : {}), ...videoFx } satisfies ShapeClip;
   }
   if (kind === 'video' || kind === 'audio') {
     if (!media.some((m) => m.id === c.mediaId)) bad(`o ${kind === 'video' ? 'vídeo' : 'áudio'} "${c.id}" aponta para uma mídia que não está no projeto.`);
@@ -1614,6 +1649,7 @@ export function normalizePattern(raw: unknown): ShapePattern | null {
     ...(clampMove(r.moveX) ? { moveX: clampMove(r.moveX) } : {}),
     ...(clampMove(r.moveY) ? { moveY: clampMove(r.moveY) } : {}),
     ...(fade > 0 ? { fade } : {}),
+    ...(r.type === 'dots' && normalizeReact(r.react) ? { react: normalizeReact(r.react)! } : {}),
   };
 }
 

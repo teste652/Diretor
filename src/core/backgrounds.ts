@@ -160,7 +160,7 @@ export function shapeMoves(sh: ShapeSpec): boolean {
  * (x, y, w, h), já recortado pela forma por quem chama. `sc` é a escala da forma (px na tela ÷ px da forma) e `local`
  * o tempo do clipe (o movimento). As linhas passam pelo meio da forma: o quadro fica centrado.
  */
-export function paintPattern(ctx: Ctx2D, pt: ShapePattern, x: number, y: number, w: number, h: number, sc: number, local: number): void {
+export function paintPattern(ctx: Ctx2D, pt: ShapePattern, x: number, y: number, w: number, h: number, sc: number, local: number, react?: Reaction | null): void {
   const cell = Math.max(2, pt.size * sc);
   const lw = Math.max(0.5, pt.width * sc);
   const cx = x + w / 2;
@@ -201,15 +201,41 @@ export function paintPattern(ctx: Ctx2D, pt: ShapePattern, x: number, y: number,
     case 'lines':
       for (let Y = sy; Y <= ey; Y += cell) ctx.fillRect(x, Y - lw / 2, w, lw);
       break;
-    case 'dots':
+    case 'dots': {
+      // Os pontos que a onda alcança saem um a um (cada um com o lugar, o tamanho e a força dele); os outros, juntos.
+      const moved: { X: number; Y: number; q: number }[] = [];
       ctx.beginPath();
       for (let X = sx; X <= ex; X += cell)
         for (let Y = sy; Y <= ey; Y += cell) {
+          const q = react ? reactionAmount(react, X, Y) : 0;
+          if (q > 0) {
+            moved.push({ X, Y, q });
+            continue;
+          }
           ctx.moveTo(X + lw / 2, Y);
           ctx.arc(X, Y, lw / 2, 0, Math.PI * 2);
         }
       ctx.fill();
+      if (react && moved.length) {
+        const [r, g, b, a] = rgbaOf(ctx, pt.color);
+        const R = Math.hypot(w, h) / 2;
+        ctx.save();
+        ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+        for (const { X, Y, q } of moved) {
+          const D = Math.hypot(X - react.x, Y - react.y);
+          const push = D > 1e-6 ? (react.force * q) / D : 0;
+          const [px, py] = [X + (X - react.x) * push, Y + (Y - react.y) * push];
+          // Com "some perto das bordas", o ponto continua sumindo no lugar em que está.
+          const edge = pt.fade && pt.fade > 0 ? Math.min(1, Math.max(0, (1 - Math.hypot(px - cx, py - cy) / R) / pt.fade)) : 1;
+          ctx.globalAlpha = Math.min(1, a + react.glow * q) * edge;
+          ctx.beginPath();
+          ctx.arc(px, py, (lw / 2) * (1 + react.grow * q), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
       break;
+    }
     case 'cross': {
       const arm = cell * 0.16 + lw;
       for (let X = sx; X <= ex; X += cell)
@@ -239,6 +265,36 @@ export function paintPattern(ctx: Ctx2D, pt: ShapePattern, x: number, y: number,
     default:
       break;
   }
+}
+
+/** O círculo que passa pelos pontos (no mesmo espaço em que eles são desenhados) e os números da reação. */
+export interface Reaction {
+  x: number;
+  y: number;
+  r: number;
+  band: number;
+  force: number;
+  grow: number;
+  glow: number;
+}
+
+/** Quanto o ponto em (X, Y) reage (0 a 1): 1 em cima da borda do círculo, 0 a uma faixa de distância dela, com a subida suave. */
+export function reactionAmount(re: Reaction, X: number, Y: number): number {
+  const u = Math.max(0, 1 - Math.abs(Math.hypot(X - re.x, Y - re.y) - re.r) / Math.max(1e-6, re.band));
+  return u * u * (3 - 2 * u);
+}
+
+/** A cor em números (vermelho, verde, azul de 0 a 255 e a opacidade de 0 a 1), do jeito que o canvas entende. */
+function rgbaOf(ctx: Ctx2D, color: string): [number, number, number, number] {
+  const prev = ctx.fillStyle;
+  ctx.fillStyle = '#000000';
+  ctx.fillStyle = color;
+  const norm = String(ctx.fillStyle);
+  ctx.fillStyle = prev;
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(norm);
+  if (m) return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16), 1];
+  const r = /^rgba?\(([^,]+),([^,]+),([^,)]+)(?:,([^)]+))?\)$/i.exec(norm.replace(/\s+/g, ''));
+  return r ? [Number(r[1]), Number(r[2]), Number(r[3]), r[4] !== undefined ? Number(r[4]) : 1] : [255, 255, 255, 1];
 }
 
 /** Grade retrô: o chão quadriculado da metade de baixo, com as linhas fugindo para o horizonte e vindo para perto. */

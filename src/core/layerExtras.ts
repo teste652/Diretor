@@ -1,5 +1,5 @@
 // O que qualquer camada de imagem (vídeo, título, imagem, forma) pode ganhar por cima do desenho dela:
-// - sombra (`shadow`), com cor, distância, maciez e força;
+// - sombra (`shadow`, e mais duas: `shadow2` e `shadow3`), com cor, distância, maciez, tamanho e força;
 // - cópias (`repeat`), em fila, em grade, girando ou espalhadas, cada uma podendo entrar um pouco depois;
 // - desfoque de movimento (`motionBlur`), o rastro que uma câmera de verdade deixa no que anda rápido;
 // - o nível na frente (`level`, src/core/stack.ts), que passa por cima da ordem das faixas.
@@ -11,11 +11,18 @@ export interface LayerShadow {
   y: number;
   /** Maciez (px). */
   blur: number;
+  /** Tamanho: quanto a sombra é maior (ou menor, negativo) que a camada, para cada lado (px). Com maciez 0, vira um anel. */
+  spread: number;
   /** Força (0 a 100 %). */
   power: number;
 }
-export const DEFAULT_SHADOW: LayerShadow = { color: '#000000', x: 0, y: 16, blur: 32, power: 45 };
-export const SHADOW_LIMITS = { x: [-500, 500], y: [-500, 500], blur: [0, 300], power: [0, 100] } as const;
+export const DEFAULT_SHADOW: LayerShadow = { color: '#000000', x: 0, y: 16, blur: 32, spread: 0, power: 45 };
+export const SHADOW_LIMITS = { x: [-500, 500], y: [-500, 500], blur: [0, 400], spread: [-100, 200], power: [0, 100] } as const;
+/** As sombras da camada, da de cima para a de baixo (a 1ª aparece por cima das outras, como no CSS). */
+export const SHADOW_KEYS = ['shadow', 'shadow2', 'shadow3'] as const;
+export type ShadowKey = (typeof SHADOW_KEYS)[number];
+/** As sombras ligadas e com força, da de cima para a de baixo. */
+export const shadowsOf = (c: object): LayerShadow[] => SHADOW_KEYS.flatMap((k) => ((c as LayerExtras)[k]?.power ? [(c as LayerExtras)[k]!] : []));
 
 /** Cópias da camada: a 1ª é ela mesma, e cada uma soma mais um passo. */
 export interface LayerRepeat {
@@ -61,6 +68,8 @@ export const REPEAT_LIMITS: Record<keyof LayerRepeat, readonly [number, number]>
 
 export interface LayerExtras {
   shadow?: LayerShadow;
+  shadow2?: LayerShadow;
+  shadow3?: LayerShadow;
   repeat?: LayerRepeat;
   /** Desfoque de movimento (1 a 100): a parte do quadro em que a câmera fica aberta (50 = cinema). */
   motionBlur?: number;
@@ -85,7 +94,7 @@ export function normalizeShadow(raw: unknown, base: LayerShadow = DEFAULT_SHADOW
   if (!isObj(raw)) return undefined;
   const out = { ...base };
   if (typeof raw.color === 'string' && COLOR.test(raw.color.trim())) out.color = hex6(raw.color.trim());
-  for (const k of ['x', 'y', 'blur', 'power'] as const) if (isNum(raw[k])) out[k] = within(raw[k], SHADOW_LIMITS[k]);
+  for (const k of ['x', 'y', 'blur', 'spread', 'power'] as const) if (isNum(raw[k])) out[k] = within(raw[k], SHADOW_LIMITS[k]);
   return out;
 }
 
@@ -106,16 +115,18 @@ export const normalizeMotionBlur = (raw: unknown): number => (isNum(raw) && raw 
 /** Os campos que valem, lidos do projeto ou de uma camada nova. */
 export function readExtras(kind: string, raw: unknown): LayerExtras {
   if (!canHaveExtras(kind) || !isObj(raw)) return {};
-  const shadow = normalizeShadow(raw.shadow);
+  const shadows = Object.fromEntries(SHADOW_KEYS.flatMap((k) => (normalizeShadow(raw[k]) ? [[k, normalizeShadow(raw[k])!]] : []))) as Pick<LayerExtras, ShadowKey>;
   const repeat = canRepeat(kind) ? normalizeRepeat(raw.repeat) : undefined;
   const blur = normalizeMotionBlur(raw.motionBlur);
   const level = canHaveLevel(kind) ? normalizeLevel(raw.level) : 0;
-  return { ...(shadow ? { shadow } : {}), ...(repeat ? { repeat } : {}), ...(blur ? { motionBlur: blur } : {}), ...(level ? { level } : {}) };
+  return { ...shadows, ...(repeat ? { repeat } : {}), ...(blur ? { motionBlur: blur } : {}), ...(level ? { level } : {}) };
 }
 
 export interface ExtrasChange {
   /** Muda só o que veio; null tira. */
   shadow?: Partial<LayerShadow> | null;
+  shadow2?: Partial<LayerShadow> | null;
+  shadow3?: Partial<LayerShadow> | null;
   repeat?: Partial<LayerRepeat> | null;
   motionBlur?: number | null;
   level?: number | null;
@@ -124,8 +135,10 @@ export interface ExtrasChange {
 /** Aplica a mudança na camada (no lugar). */
 export function changeExtras(c: { kind: string } & LayerExtras, s: ExtrasChange): void {
   if (!canHaveExtras(c.kind)) return;
-  if (s.shadow === null) delete c.shadow;
-  else if (s.shadow) c.shadow = normalizeShadow(s.shadow, c.shadow);
+  for (const k of SHADOW_KEYS) {
+    if (s[k] === null) delete c[k];
+    else if (s[k]) c[k] = normalizeShadow(s[k], c[k]);
+  }
   if (s.repeat === null) delete c.repeat;
   else if (s.repeat && canRepeat(c.kind)) c.repeat = normalizeRepeat(s.repeat, c.repeat);
   if (s.motionBlur !== undefined) {
@@ -141,9 +154,9 @@ export function changeExtras(c: { kind: string } & LayerExtras, s: ExtrasChange)
 }
 
 /** O que está errado numa mudança (vazio: nada). */
-export function extrasErrors(kind: string, s: { shadow?: unknown; repeat?: unknown; motionBlur?: unknown; level?: unknown }): string[] {
+export function extrasErrors(kind: string, s: { shadow?: unknown; shadow2?: unknown; shadow3?: unknown; repeat?: unknown; motionBlur?: unknown; level?: unknown }): string[] {
   const out: string[] = [];
-  const given = (['shadow', 'repeat', 'motionBlur', 'level'] as const).filter((k) => s[k] !== undefined && s[k] !== null);
+  const given = (['shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level'] as const).filter((k) => s[k] !== undefined && s[k] !== null);
   if (given.length && !canHaveExtras(kind)) return [`${given.join(', ')} vale para vídeo, título, imagem e forma.`];
   const check = (name: string, v: unknown, limits: Record<string, readonly [number, number]>, color: boolean) => {
     if (!isObj(v)) return out.push(`${name} deve ser um objeto {${color ? 'color, ' : ''}${Object.keys(limits).join(', ')}} ou null (tira).`);
@@ -154,7 +167,7 @@ export function extrasErrors(kind: string, s: { shadow?: unknown; repeat?: unkno
       else if (!isNum(x) || x < limits[k][0] || x > limits[k][1]) out.push(`${name}.${k} vai de ${limits[k][0]} a ${limits[k][1]}.`);
     }
   };
-  if (given.includes('shadow')) check('shadow', s.shadow, SHADOW_LIMITS, true);
+  for (const k of SHADOW_KEYS) if (given.includes(k)) check(k, s[k], SHADOW_LIMITS, true);
   if (given.includes('repeat') && !canRepeat(kind)) out.push('repeat (cópias) vale para título, imagem, forma e grupo.');
   else if (given.includes('repeat')) check('repeat', s.repeat, REPEAT_LIMITS, false);
   if (given.includes('motionBlur') && (!isNum(s.motionBlur) || s.motionBlur < 0 || s.motionBlur > 100)) out.push('motionBlur (desfoque de movimento) vai de 0 a 100.');
