@@ -1,6 +1,7 @@
 // Onda em círculo (src/core/waveSpec.ts): quem são as cenas de cada onda e em que pé a onda está num instante.
 // O desenho (o recorte das cenas e o anel) fica em render.ts.
 
+import { clipsChanged, clipsEpoch } from './epoch';
 import { type Clip, type Project, type ShapeClip } from './model';
 import { ease } from './properties';
 import type { WaveSpec } from './waveSpec';
@@ -14,14 +15,13 @@ export const isWave = (c: Clip | undefined): c is WaveClip => !!c && c.kind === 
  * continuam nos mesmos lugares.
  */
 const found = new WeakMap<Project['clips'], { epoch: number; n: number; at: number[]; list: WaveClip[] }>();
-let epoch = 0;
 /** Uma operação mexeu nas camadas: as listas guardadas deixam de valer. */
-export const wavesChanged = (): void => void epoch++;
+export const wavesChanged = clipsChanged;
 
 /** As ondas do projeto. */
 export function wavesOf(p: Project): WaveClip[] {
   const had = found.get(p.clips);
-  if (had && had.epoch === epoch && had.n === p.clips.length && had.list.every((w, i) => p.clips[had.at[i]] === w && !!w.wave)) return had.list;
+  if (had && had.epoch === clipsEpoch() && had.n === p.clips.length && had.list.every((w, i) => p.clips[had.at[i]] === w && !!w.wave)) return had.list;
   const at: number[] = [];
   const list: WaveClip[] = [];
   p.clips.forEach((c, i) => {
@@ -29,7 +29,7 @@ export function wavesOf(p: Project): WaveClip[] {
     at.push(i);
     list.push(c);
   });
-  found.set(p.clips, { epoch, n: p.clips.length, at, list });
+  found.set(p.clips, { epoch: clipsEpoch(), n: p.clips.length, at, list });
   return list;
 }
 

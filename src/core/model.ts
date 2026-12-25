@@ -6,6 +6,7 @@ import { type ClipGlue, normalizeGlue } from './glue';
 import { type ClipPin, normalizePin } from './attach';
 import { type LayerExtras, readExtras } from './layerExtras';
 import { normalizeWave, type WaveSpec } from './waveSpec';
+import { type MorphSpec, normalizeMorph } from './morph';
 import { flattenPath } from './svgPath';
 import { canHaveLayerBlur, canHaveSceneLight, normalizeLayerBlur, normalizeSceneLight, type SceneLight } from './sceneLight';
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
@@ -397,6 +398,8 @@ export interface TitleClip extends ClipBase, Layer3DFields {
   words?: WordStyle[];
   /** Efeitos de texto (src/core/textFx.ts): entrada, o tempo todo, saída e estilo. */
   textFx?: TextFx;
+  /** A frase de antes vira esta (src/core/morph.ts): as letras iguais andam, as que sobram saem, as que faltam entram. */
+  morph?: MorphSpec;
 }
 
 /** Contador do título: casas depois da vírgula (0 a 3). */
@@ -1443,6 +1446,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
       ...(normalizeWords(c.words) ? { words: normalizeWords(c.words)! } : {}),
       ...(anchor ? { anchor } : {}),
       ...(textFx ? { textFx } : {}),
+      ...(normalizeMorph(c.morph) ? { morph: normalizeMorph(c.morph)! } : {}),
     } satisfies TitleClip;
   }
   const preset: CaptionPreset = CAPTION_PRESET_IDS.includes(c.preset) ? c.preset : 'caixa';

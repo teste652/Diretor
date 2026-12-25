@@ -3,6 +3,7 @@ import { groupMembers, groupOf, isGroup } from '../core/attach';
 import { ungroupSelection } from './editActions';
 import { type CSSProperties, useDeferredValue, useEffect, useRef, useState } from 'react';
 import { useSectionFold } from './sectionFold';
+import { MorphSection } from './MorphPanel';
 import {
   is3D,
   BLEND_MODES,
@@ -329,6 +330,7 @@ function InspectorBody() {
       {c.kind === 'title' && c.counter && <CounterSection clip={c} />}
       {(c.kind === 'title' || c.kind === 'caption') && <StyleSection clip={c} time={t} set={set} />}
       {(c.kind === 'title' || c.kind === 'caption') && <TextEffectsSection key={c.id} clip={c} />}
+      {c.kind === 'title' && <MorphSection clip={c} />}
       {c.kind === 'shape' && (
         <>
           <ShapeSection clip={c} time={t} project={s.view} />
