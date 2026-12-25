@@ -63,6 +63,9 @@
 .media-card .btn.media-remove-button:focus-visible { opacity: 1; }
 .media-card .btn.media-remove-button:hover { background: rgb(120 24 32 / 92%); border-color: #ff8a8a; }
 .media-card .btn.media-remove-button svg { width: 16px; height: 16px; }
+/* Mais opções (as mesmas do botão direito): ao lado da lixeira. */
+.media-card .btn.media-more-button { inset: 8px auto auto 46px; font-size: 18px; line-height: 1; }
+.media-card .btn.media-more-button:hover { background: rgb(16 21 34 / 94%); border-color: var(--accent); }
 /* Só o som do vídeo: embaixo do +. */
 .media-card .btn.media-sound-button { inset: 50px 10px auto auto; }
 .media-card .btn.media-sound-button:hover { background: rgb(16 21 34 / 94%); border-color: var(--accent); }

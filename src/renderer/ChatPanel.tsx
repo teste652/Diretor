@@ -7,7 +7,7 @@ import type { Proposal } from '../core/session';
 import { tagNotes, withTagNotes } from '../core/tags';
 import { type Project, projectDuration } from '../core/model';
 import { activityInTab, proposalInTab } from './chatScope';
-import { peekProject, stepsChangePrompt, stepWhere } from '../core/stepChange';
+import { peekProjects, stepsChangePrompt, stepWhere } from '../core/stepChange';
 import { PartViewer, type ViewerPart } from './PartViewer';
 import { bridgeStats } from './bridgeClient';
 import { chosenModelLabel, codexOptions, EFFORTS, type Effort, MODELS, type ModelOption, modelLabel } from '../shared/aiModels';
@@ -1359,9 +1359,10 @@ session.subscribe(() => {
 /** As partes do rascunho que dá para ver tocando: cada etapa no trecho dela (a da fila, como fica quando entrar). */
 function proposalParts(p: Proposal, view: Project, saved: Project): ViewerPart[] {
   const parts: ViewerPart[] = [];
+  const queued = peekProjects(view, p);
   p.steps.forEach((st, i) => {
     if (st.status === 'discarded' || st.status === 'invalid') return;
-    const shown = st.status === 'waiting' ? peekProject(view, p, i) : view;
+    const shown = st.status === 'waiting' ? queued.get(i) : view;
     if (!shown) return;
     const where = stepWhere(st, shown, saved);
     const dur = projectDuration(shown);
@@ -1433,6 +1434,11 @@ function ProposalCard({ p, kind }: { p: Proposal; kind: AiKind }) {
         `O usuário ${accept ? 'aceitou' : 'descartou'} ${stale ? 'a proposta desatualizada' : `a etapa "${label}"`} da proposta ${p.id} ("${p.title}") no Diretor.`,
         { proposalId: p.id },
       );
+  };
+  // Projeto que a IA começou e ainda é só dela: todas as etapas de uma vez.
+  const acceptAll = () => {
+    const n = s.acceptAll(p.id);
+    if (n && fromOutside) outside.tell('proposal_accepted', `O usuário aceitou tudo: ${n} etapas da proposta ${p.id} ("${p.title}") entraram no projeto no Diretor.`, { proposalId: p.id });
   };
   // As partes com ajuste escrito e o que foi escrito na caixa do cartão vão para a IA num pedido só: ela manda o
   // rascunho de novo, mudando só o que foi pedido.
@@ -1576,6 +1582,17 @@ function ProposalCard({ p, kind }: { p: Proposal; kind: AiKind }) {
             <button className="btn lg" disabled={locked} onClick={() => decide(false)} data-testid="discard">
               Descartar
             </button>
+            {s.canAcceptAll(p) && (
+              <button
+                className="btn accept-all"
+                disabled={locked}
+                onClick={acceptAll}
+                title="Este projeto foi criado pela IA e ainda só tem o que ela fez: aceita todas as etapas de uma vez (cada uma continua no Ctrl+Z)"
+                data-testid="accept-all"
+              >
+                Aceitar tudo ({p.steps.filter((x) => x.status === 'draft' || x.status === 'waiting').length} etapas)
+              </button>
+            )}
             {/* Mexer você mesmo: qualquer mudança na linha do tempo aceita o rascunho e vem por cima (Ctrl+Z desfaz). */}
             <p
               className="hint draft-edit-hint"

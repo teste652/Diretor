@@ -3,6 +3,7 @@
 // projeto, tanto pela interface quanto pelo MCP.
 
 import { type Op, OpValidationError, TAG_OPS, USER_ONLY_OPS, aiFpsChange, applyOps, describeOp, isTagOnly, touchedClipIds } from './operations';
+import { type MediaFacts, withMediaFacts } from './mediaFacts';
 import { type Project, type TimelineTag, createProject, findClip } from './model';
 import { type Seam, draftSeams, mapTagTime } from './pieces';
 import { EPS, SAME_T, round } from './time';
@@ -325,6 +326,7 @@ export class EditorSession {
   loads = 0;
 
   private listeners = new Set<() => void>();
+  private holding = false;
   private waiters: { id: string; since: number; resolve: (why?: WaitResult) => void }[] = [];
   private viewCache: { key: string; project: Project } | null = null;
   private draftCache: { project: Project; view: Project; step: ProposalStep; info: DraftInfo } | null = null;
@@ -351,7 +353,20 @@ export class EditorSession {
     return () => this.listeners.delete(fn);
   }
 
+  /** Várias mudanças seguidas contadas à tela uma vez só, no fim (Aceitar tudo). */
+  private together<T>(fn: () => T): T {
+    const outer = this.holding;
+    this.holding = true;
+    try {
+      return fn();
+    } finally {
+      this.holding = outer;
+      if (!outer) this.emit();
+    }
+  }
+
   private emit(): void {
+    if (this.holding) return;
     this.version++;
     for (const fn of this.listeners) fn();
     const ready = this.waiters.filter((w) => {
@@ -545,6 +560,29 @@ export class EditorSession {
     return out;
   }
 
+  /**
+   * Arquivos da Mídia trocados por outros com o mesmo nome: o tamanho, a duração e o som deles são lidos de novo
+   * (`facts`, por caminho). Não é uma edição: não entra no desfazer nem muda a revisão (o rascunho da IA segue aberto),
+   * e vale também para os passos do desfazer, senão um Ctrl+Z traria a duração do arquivo que não existe mais.
+   */
+  refreshMedia(facts: ReadonlyMap<string, MediaFacts>): void {
+    const seen = new Map<Project, Project>();
+    const fresh = (p: Project): Project => {
+      let next = seen.get(p);
+      if (!next) seen.set(p, (next = withMediaFacts(p, facts)));
+      return next;
+    };
+    const before = this.project;
+    this.project = fresh(before);
+    if (this.project === before) return;
+    const history = (list: HistoryEntry[]) => list.map((h) => ({ ...h, before: fresh(h.before), after: fresh(h.after) }));
+    this.past = history(this.past);
+    this.future = history(this.future);
+    if (JSON.stringify(this.project.media) !== JSON.stringify(before.media)) this.dirty = true;
+    this.viewCache = null;
+    this.emit();
+  }
+
   // ---------- edição ----------
   /**
    * Ponto de entrada das edições manuais. Com uma etapa da IA em rascunho, você edita o que vê na prévia e na linha do
@@ -603,6 +641,8 @@ export class EditorSession {
     // Etapa da IA: o projeto guarda o que ela criou ou mudou (aba Camadas). Ctrl+Z tira junto, porque volta o projeto.
     const { aiStep, ...where } = meta;
     if (aiStep && where.stepId) recordAiStep(project, { id: where.stepId, proposalId: where.proposalId ?? '', title: aiStep.title, label: aiStep.label, at: Date.now() }, ops);
+    // A pessoa mexeu no projeto que a IA começou: daqui em diante as etapas são decididas uma a uma.
+    if (source === 'user' && !keepsDraft(ops)) delete project.startedByAi;
     this.project = project;
     const tagOnly = isTagOnly(ops);
     this.past.push({ id: sid('h'), label, source, before, after: project, ...where, ...(tagOnly ? { tagOnly } : {}) });
@@ -1173,6 +1213,26 @@ export class EditorSession {
     if (!this.commitStep(p, s, auto ? 'auto' : 'user')) return false;
     this.advance(p);
     return true;
+  }
+
+  /**
+   * Aceitar tudo: só num projeto criado pela IA e ainda só com o que ela fez (não há trabalho da pessoa para estragar), e
+   * com mais de uma etapa esperando.
+   */
+  canAcceptAll(p: Proposal | undefined = this.openProposal): boolean {
+    return !!p && p.status === 'active' && this.project.startedByAi === true && p.steps.filter((s) => s.status === 'draft' || s.status === 'waiting').length > 1;
+  }
+
+  /** Aceita a etapa aberta e as que esperam, na ordem. Para na primeira que não se aplica mais. Devolve quantas entraram. */
+  acceptAll(proposalId?: string): number {
+    const p = proposalId ? this.proposals.find((x) => x.id === proposalId) : this.openProposal;
+    if (!p || !this.canAcceptAll(p)) return 0;
+    // A tela refaz tudo a cada mudança: num anúncio de mil camadas, etapa por etapa travava por 10 s.
+    return this.together(() => {
+      let n = 0;
+      while (this.acceptStep(p.id)) n++;
+      return n;
+    });
   }
 
   /**

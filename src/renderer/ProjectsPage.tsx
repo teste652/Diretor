@@ -9,6 +9,7 @@ import { useExportQueue } from './exportQueue';
 import { newProjectModal } from './FormatPicker';
 import { backToEditor, deleteCard, duplicateCard, isCurrent, openCard, openProject, projects, removeCard, renameCard, revealCard, saveCopy, saveNow, showProjects, useProjects } from './projects';
 import { useSession } from './store';
+import { ContextMenu } from './ContextMenu';
 import { Icon } from './ui';
 import { UpdateButton } from './UpdateButton';
 import { CacheSpaceButton } from './CacheSpace';
@@ -131,49 +132,25 @@ function Card(props: {
 }
 
 function CardMenu(props: { card: ProjectCard; x: number; y: number; onClose: () => void; onRename: () => void; onDelete: () => void }) {
-  const { card: c, onClose } = props;
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const away = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && onClose();
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && (e.stopPropagation(), onClose());
-    window.addEventListener('pointerdown', away, true);
-    window.addEventListener('keydown', key, true);
-    window.addEventListener('blur', onClose);
-    ref.current?.querySelector('button')?.focus();
-    return () => {
-      window.removeEventListener('pointerdown', away, true);
-      window.removeEventListener('keydown', key, true);
-      window.removeEventListener('blur', onClose);
-    };
-  }, [onClose]);
-  const item = (label: string, act: () => void, testId: string, disabled = false, className?: string) => (
-    <button
-      type="button"
-      role="menuitem"
-      className={className}
-      data-testid={testId}
-      disabled={disabled}
-      onClick={() => {
-        onClose();
-        act();
-      }}
-    >
-      {label}
-    </button>
-  );
-  // Não passa da borda da janela.
-  const x = Math.max(8, Math.min(props.x, window.innerWidth - 220));
-  const y = Math.max(8, Math.min(props.y, window.innerHeight - 264));
+  const { card: c } = props;
   return (
-    <div className="ctx-menu ph-menu" role="menu" aria-label={`Opções de ${c.name}`} style={{ left: x, top: y }} ref={ref} data-testid="project-menu">
-      {item('Abrir', () => void openCard(c), 'project-menu-open', c.missing)}
-      {item('Renomear', props.onRename, 'project-menu-rename', c.missing)}
-      {item('Duplicar', () => void duplicateCard(c), 'project-menu-duplicate', c.missing)}
-      {item('Mostrar na pasta', () => revealCard(c), 'project-menu-reveal', c.missing)}
-      <hr />
-      {item('Tirar da lista', () => void removeCard(c), 'project-menu-remove')}
-      {item('Excluir projeto', props.onDelete, 'project-menu-delete', c.missing, 'danger')}
-    </div>
+    <ContextMenu
+      x={props.x}
+      y={props.y}
+      height={264}
+      label={`Opções de ${c.name}`}
+      testId="project-menu"
+      onClose={props.onClose}
+      items={[
+        { label: 'Abrir', act: () => void openCard(c), testId: 'project-menu-open', disabled: c.missing },
+        { label: 'Renomear', act: props.onRename, testId: 'project-menu-rename', disabled: c.missing },
+        { label: 'Duplicar', act: () => void duplicateCard(c), testId: 'project-menu-duplicate', disabled: c.missing },
+        { label: 'Mostrar na pasta', act: () => revealCard(c), testId: 'project-menu-reveal', disabled: c.missing },
+        'line',
+        { label: 'Tirar da lista', act: () => void removeCard(c), testId: 'project-menu-remove' },
+        { label: 'Excluir projeto', act: props.onDelete, testId: 'project-menu-delete', disabled: c.missing, danger: true },
+      ]}
+    />
   );
 }
 

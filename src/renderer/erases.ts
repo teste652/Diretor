@@ -2,6 +2,7 @@
 // dele. O pedaço vale por quadro do arquivo: a prévia, a exportação e as conferências usam o mesmo.
 import { useSyncExternalStore } from 'react';
 import { type EraseHead, type EraseItem, flashItem, sameSpot, unpackErase } from '../core/erase';
+import { fileKey } from '../core/fileRev';
 import { gridFrame } from '../core/frameGrid';
 import { newId, type Project, type VideoClip } from '../core/model';
 import { setEraseSource, sourceTime, type VideoFrame } from '../core/render';
@@ -49,7 +50,8 @@ function arrived(key: string): void {
   for (const fn of imageListeners) fn();
 }
 
-const keyOf = (path: string, e: EraseItem) => `${path}|${JSON.stringify([e.from, e.to, e.soft ?? null, e.area])}`;
+/** O arquivo entra com a marca do conteúdo (fileRev.ts): trocado no disco, o pedaço é refeito. */
+const keyOf = (path: string, e: EraseItem) => `${fileKey(path)}|${JSON.stringify([e.from, e.to, e.soft ?? null, e.area])}`;
 const pathOf = (p: Project, c: VideoClip) => p.media.find((m) => m.id === c.mediaId && !m.still)?.path;
 
 /** As áreas ligadas que aparecem no pedaço do vídeo que o clipe usa. */

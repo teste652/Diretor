@@ -165,6 +165,11 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
     pump();
   }
 
+  /** A análise da fala e das respirações de cada arquivo (ver analyze). */
+  const analyses = new Map<string, Promise<AudioAnalysis | { error: string }>>();
+  /** Trocados no disco enquanto eram lidos: feitos de novo. */
+  const again = new Set<string>();
+
   function ensure(paths: string[]): WaveStatus[] {
     const out: WaveStatus[] = [];
     for (const path of paths) {
@@ -172,6 +177,11 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
       const cur = status.get(path);
       const key = keyOf(path);
       if (cur && (cur.state === 'queued' || cur.state === 'working')) {
+        // Trocado por outro com o mesmo nome no meio: na fila, vale o de agora; sendo lido, é lido de novo no fim.
+        if (key && key !== keys.get(path)) {
+          if (cur.state === 'queued') keys.set(path, key);
+          else again.add(path);
+        }
         out.push(cur);
         continue;
       }
@@ -190,6 +200,8 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
         out.push(st);
         continue;
       }
+      // As respirações e a fala eram do som de antes.
+      if (keys.get(path) !== key) analyses.delete(path);
       keys.set(path, key);
       let st: WaveStatus;
       if (existsSync(fileOf(key)) && existsSync(pcmOf(key))) st = { path, state: 'ready' };
@@ -217,7 +229,10 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
     void make(path).finally(() => {
       busy = false;
       running = null;
-      pump();
+      if (again.delete(path) && !stopped) {
+        status.delete(path);
+        for (const st of ensure([path])) send(st);
+      } else pump();
     });
   }
 
@@ -473,7 +488,6 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
   });
 
   /** Respirações e pausas de um vídeo (segundos do arquivo), analisadas uma vez e guardadas ao lado do som. */
-  const analyses = new Map<string, Promise<AudioAnalysis | { error: string }>>();
   function analyze(path: string): Promise<AudioAnalysis | { error: string }> {
     const cur = analyses.get(path);
     if (cur) return cur;
@@ -511,7 +525,7 @@ export function registerAudioCache(deps: Deps): AudioCacheApi {
       return result;
     })().catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
     analyses.set(path, job);
-    void job.then((r) => 'error' in r && analyses.delete(path));
+    void job.then((r) => 'error' in r && analyses.get(path) === job && analyses.delete(path));
     return job;
   }
   ipcMain.handle('audio:analyze', (_e, path: unknown) => (typeof path === 'string' ? analyze(path) : { error: 'caminho inválido' }));

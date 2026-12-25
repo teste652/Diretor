@@ -2,6 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, power
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { constants as osConstants, setPriority } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
@@ -559,6 +560,25 @@ ipcMain.handle('media:exists', (_e, path: string) => {
   } catch {
     return false;
   }
+});
+
+/**
+ * O tamanho e a data de cada arquivo da Mídia ("tamanho|data em ms"; null: não está lá), para a janela saber quando um
+ * foi trocado por outro com o mesmo nome. Só os que ela pede, e nunca o conteúdo.
+ */
+ipcMain.handle('media:stamps', async (_e, paths: unknown): Promise<Record<string, string | null>> => {
+  const list = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string' && !!p).slice(0, 5000) : [];
+  const all = await Promise.all(
+    list.map(async (path): Promise<[string, string | null]> => {
+      try {
+        const st = await stat(path);
+        return [path, st.isFile() ? `${st.size}|${Math.round(st.mtimeMs)}` : null];
+      } catch {
+        return [path, null];
+      }
+    }),
+  );
+  return Object.fromEntries(all);
 });
 
 /** O arquivo que a IA pediu para pôr na Mídia (import_media): caminho completo, tipo aceito, existe e abre. */

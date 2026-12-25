@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { type MediaItem, type Project, isMusicClip, newId } from '../core/model';
 import { freeVideoRow } from '../core/videoRows';
 import type { Op } from '../core/operations';
@@ -10,6 +10,8 @@ import { fmtTime, playback, session, setCompare, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { mediaUrl } from './video';
 import { imagePool, isImagePath } from './images';
+import { fileWatch } from './fileWatch';
+import { ContextMenu } from './ContextMenu';
 import { addDrawingFile, isDrawingPath } from './drawings';
 import { LayersPanel } from './LayersPanel';
 import { revealClip, scrollToShow } from './reveal';
@@ -48,6 +50,8 @@ export async function importPaths(paths: string[], opts: { timeline?: 'always' |
   const api = window.diretor;
   if (!api) return false;
   let all = true;
+  // Um arquivo que o Diretor já conhecia pode ter mudado: entra como está agora.
+  await fileWatch.check(paths);
   for (const path of paths) {
     // Um desenho não tem lugar na Mídia: entra na linha do tempo em camadas.
     if (isDrawingPath(path)) {
@@ -211,6 +215,54 @@ function RemoveMediaButton({ media }: { media: MediaItem }) {
   );
 }
 
+/** Abre as opções do arquivo perto do clique (ou embaixo do ⋯). */
+type OpenMediaMenu = (media: MediaItem, x: number, y: number) => void;
+
+/** O ⋯ do cartão da mídia: as mesmas opções do botão direito. */
+function MoreMediaButton({ media, onMenu }: { media: MediaItem; onMenu: OpenMediaMenu }) {
+  return (
+    <button
+      type="button"
+      className="btn icon media-remove-button media-more-button"
+      title="Mais opções: recarregar o arquivo, mostrar na pasta"
+      aria-label={`Mais opções de ${media.name}`}
+      data-testid="media-more"
+      onClick={(e) => {
+        e.stopPropagation();
+        const r = e.currentTarget.getBoundingClientRect();
+        onMenu(media, r.left, r.bottom + 4);
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      ⋯
+    </button>
+  );
+}
+
+function MediaMenu({ media, x, y, onClose }: { media: MediaItem; x: number; y: number; onClose: () => void }) {
+  return (
+    <ContextMenu
+      x={x}
+      y={y}
+      height={150}
+      label={`Opções de ${media.name}`}
+      testId="media-menu"
+      onClose={onClose}
+      items={[
+        {
+          label: 'Recarregar arquivo',
+          title: 'Lê o arquivo de novo do computador e refaz a prévia dele. O Diretor já faz isso sozinho quando a data ou o tamanho mudam.',
+          act: () => void fileWatch.reload(media.path),
+          testId: 'media-menu-reload',
+        },
+        { label: 'Mostrar na pasta', act: () => void window.diretor?.showItem(media.path), testId: 'media-menu-reveal' },
+        'line',
+        { label: 'Tirar do projeto', act: () => void removeMediaFromProject(media), testId: 'media-menu-remove', danger: true },
+      ]}
+    />
+  );
+}
+
 /** A galeria de sons abre no botão da linha do tempo: na tela Mídia, vai antes para o Editar. */
 function openSounds() {
   if (pages.get() === 'midia') pages.set('editar');
@@ -288,6 +340,9 @@ export function MediaList() {
   const shown = mixed && counts[kind] > 0 ? kind : 'all';
   // Com muita mídia, uma busca pelo nome (sem diferença de acento e maiúscula).
   const [query, setQuery] = useState('');
+  const [menu, setMenu] = useState<{ media: MediaItem; x: number; y: number } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const openMenu: OpenMediaMenu = (m, x, y) => setMenu({ media: m, x, y });
   const fold = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const q = fold(query.trim());
   const media = all.filter((m) => (shown === 'all' || mediaKind(m) === shown) && (!q || fold(m.name).includes(q)));
@@ -379,13 +434,14 @@ export function MediaList() {
       {media.map((m) => {
         const used = s.project.clips.some((c) => (c.kind === 'video' || c.kind === 'audio' || c.kind === 'image') && c.mediaId === m.id);
         const isNew = fresh.has(m.id);
-        if (m.still || m.width > 0) return <VisualMediaCard key={m.id} media={m} used={used} isNew={isNew} />;
+        if (m.still || m.width > 0) return <VisualMediaCard key={m.id} media={m} used={used} isNew={isNew} onMenu={openMenu} />;
         return (
           <div
             key={m.id}
             className={`media-card media-music ${used ? 'used' : ''} ${isNew ? 'just-added' : ''}`}
             title="O + (ou clique duplo) põe na faixa Música, depois da última música"
             onDoubleClick={() => addMusic(m)}
+            onContextMenu={(e) => (e.preventDefault(), openMenu(m, e.clientX, e.clientY))}
             data-testid="media-music"
             data-media-id={m.id}
           >
@@ -411,14 +467,16 @@ export function MediaList() {
             </div>
             <ProxyLine path={m.path} />
             <RemoveMediaButton media={m} />
+            <MoreMediaButton media={m} onMenu={openMenu} />
           </div>
         );
       })}
+      {menu && <MediaMenu {...menu} onClose={closeMenu} />}
     </>
   );
 }
 
-function VisualMediaCard({ media, used, isNew }: { media: MediaItem; used: boolean; isNew: boolean }) {
+function VisualMediaCard({ media, used, isNew, onMenu }: { media: MediaItem; used: boolean; isNew: boolean; onMenu: OpenMediaMenu }) {
   const [adding, setAdding] = useState(false);
   const previewing = useSourcePreview()?.id === media.id;
   const src = mediaUrl(media.still ? media.path : proxies.fallbackPath(media));
@@ -426,7 +484,7 @@ function VisualMediaCard({ media, used, isNew }: { media: MediaItem; used: boole
     if (e.code === 'Space') e.stopPropagation();
   };
   return (
-    <div className={`media-card media-visual ${used ? 'used' : ''} ${isNew ? 'just-added' : ''}`} data-testid={media.still ? 'media-image' : 'media-video'} data-media-id={media.id}>
+    <div className={`media-card media-visual ${used ? 'used' : ''} ${isNew ? 'just-added' : ''}`} data-testid={media.still ? 'media-image' : 'media-video'} data-media-id={media.id} onContextMenu={(e) => (e.preventDefault(), onMenu(media, e.clientX, e.clientY))}>
       <button
         type="button"
         className="media-preview-button"
@@ -484,6 +542,7 @@ function VisualMediaCard({ media, used, isNew }: { media: MediaItem; used: boole
         </button>
       )}
       <RemoveMediaButton media={media} />
+      <MoreMediaButton media={media} onMenu={onMenu} />
       {!media.still && <ProxyLine path={media.path} />}
     </div>
   );

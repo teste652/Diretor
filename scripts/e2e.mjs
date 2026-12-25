@@ -12568,6 +12568,20 @@ dropIfOk(pedacos, pedOk);
       check(`sombra, cópias, rastro, tracejado, ligação e clique, quadro ${f}: a prévia sai igual no MP4`, db > 28, `${db.toFixed(1)} dB`);
     }
   dropIfOk(motionMp4, results.slice(fromHere).every((r) => r.ok));
+  // Sombra de uma camada que passa da beirada do quadro: macia até o fim, sem aparecer cortada numa linha reta.
+  await ev(() => {
+    const s = window.__diretor.session;
+    s.load({ ...s.project, clips: [] }, s.filePath);
+    s.dispatch([
+      { op: 'addBackground', background: 'cor-preto', at: 0, duration: 2, id: 'pc_claro', colors: ['#ffffff'] },
+      { op: 'addClip', clip: { kind: 'shape', id: 'm_beira', start: 0, duration: 2, shape: { type: 'rect', width: 600, height: 400, color: '#ffffff' }, shadow: { color: '#000000', y: 60, blur: 120, power: 100 } } },
+      { op: 'setProperty', clipId: 'm_beira', prop: 'y', value: -360 },
+    ]);
+  });
+  // Uma coluna ao lado da camada, de cima para baixo: o tom muda aos poucos.
+  const beira = (await colorAt(Array.from({ length: 24 }, (_, i) => [330, -355 + i * 5]), 1)).map((c) => c[0]);
+  const salto = Math.max(...beira.slice(1).map((v, i) => Math.abs(v - beira[i])));
+  check('sombra na beirada do quadro: macia de ponta a ponta, sem linha reta', Math.min(...beira) < 200 && salto < 14, JSON.stringify({ salto, beira }));
 
   await ev(({ project, path, dirty }) => {
     const s = window.__diretor.session;
@@ -12575,6 +12589,81 @@ dropIfOk(pedacos, pedOk);
     s.load(project, path);
     s.dirty = dirty;
   }, antes2);
+}
+
+// ---------- Só um trecho na exportação: a imagem é a da prévia, mesmo cortando no meio de uma entrada, uma frase ou uma onda ----------
+{
+  const antesTr = await ev(() => ({ project: window.__diretor.session.project, path: window.__diretor.session.filePath, dirty: window.__diretor.session.dirty, page: window.__diretor.pages.get(), dir: window.__diretor.exportQueue.prefs().dir }));
+  await ev(() => {
+    window.__diretor.pages.set('editar');
+    const s = window.__diretor.session;
+    const box = (id, color, start, w, h, extra = {}) => ({ op: 'addClip', clip: { kind: 'shape', id, start, duration: 4 - start, shape: { type: 'rect', width: w, height: h, color }, ...extra } });
+    s.load({ ...s.project, clips: [] }, s.filePath);
+    s.dispatch([
+      // A cena de antes fica por cima: sem a onda, ela voltaria a tapar a de depois.
+      box('tr_b', '#2a9d8f', 0, 1280, 720, { level: 1 }),
+      box('tr_a', '#c0392b', 0, 1280, 720, { level: 2 }),
+      { op: 'addClip', clip: { kind: 'shape', id: 'tr_onda', start: 0.1, duration: 0.5, level: 9, wave: { out: 'tr_a', in: 'tr_b' } } },
+      // Um grupo com uma camada que só entra depois: o corte dava erro.
+      box('tr_g1', '#ffffff', 0, 300, 160, { level: 4 }),
+      box('tr_g2', '#111111', 0.6, 120, 60, { level: 5 }),
+      { op: 'group', clipIds: ['tr_g1', 'tr_g2'], id: 'tr_g' },
+      { op: 'updateClip', clipId: 'tr_g', set: { level: 4 } },
+      { op: 'setProperty', clipId: 'tr_g', prop: 'y', value: -220 },
+      // Uma entrada que acaba antes do trecho e uma frase que vira de outra que já saiu.
+      { op: 'addClip', clip: { kind: 'title', id: 'tr_t', text: 'JÁ ENTROU', start: 0, duration: 4, level: 6, textFx: { in: { effect: 'typewriter', duration: 0.6 } } } },
+      { op: 'setProperty', clipId: 'tr_t', prop: 'y', value: 220 },
+      { op: 'addClip', clip: { kind: 'title', id: 'tr_f1', text: 'Digite o tema', start: 0, duration: 0.95, level: 7 } },
+      { op: 'addClip', clip: { kind: 'title', id: 'tr_f2', text: 'Escolha o mapa', start: 0.95, duration: 3.05, level: 7, morph: { from: 'tr_f1' } } },
+    ]);
+  });
+  await ev(() => window.__diretor.playback.seek(1));
+  await page.keyboard.press('i');
+  await ev(() => window.__diretor.playback.seek(1.5));
+  await page.keyboard.press('o');
+  const previas = [];
+  for (const f of [3, 12]) {
+    const png = join(out, `trecho-previa-q${f}.png`);
+    const r = await ev(({ path, t }) => { window.__diretor.playback.seek(t); return window.__diretor.saveFrameImage({ path }); }, { path: png, t: 1 + f / 30 });
+    if (r?.error) check(`exportar só um trecho: o quadro ${f} da prévia sai`, false, r.error);
+    previas.push([f, png]);
+  }
+  await ev((dir) => {
+    window.__diretor.exportQueue.setPrefs({ dir });
+    window.__diretor.pages.set('exportar');
+  }, out);
+  await page.waitForSelector('[data-testid=export-range]');
+  await page.click('[data-testid=export-range]');
+  const nTr = await ev(() => window.__diretor.exportQueue.items().length);
+  await page.click('[data-testid=export-go]');
+  await page.waitForFunction((n) => ['done', 'failed', 'cancelled'].includes(window.__diretor.exportQueue.items()[n]?.state), nTr, { timeout: 120_000 });
+  const tr = await ev((n) => {
+    const x = window.__diretor.exportQueue.items()[n];
+    return { state: x.state, out: x.outPath, error: x.result?.error ?? null, frames: x.result?.frames ?? 0, w: x.output.width, h: x.output.height };
+  }, nTr);
+  check('exportar só um trecho: com um grupo de camadas que entram em horas diferentes, o MP4 sai com 15 quadros', tr.state === 'done' && tr.frames === 15, JSON.stringify(tr));
+  if (tr.state === 'done') {
+    for (const [f, png] of previas) {
+      const sai = join(out, `trecho-export-q${f}.png`);
+      frameOf(tr.out, f, sai);
+      const db = psnr(png, sai, null, `${tr.w}:${tr.h}`);
+      check(`exportar só um trecho, quadro ${f}: a entrada já acabada, a frase virando a outra e a cena depois da onda saem como na prévia`, db > 28, `${db.toFixed(1)} dB`);
+    }
+    rmSync(tr.out, { force: true });
+  }
+  await page.click('[data-testid=export-range]');
+  await ev(() => window.__diretor.pages.set('editar'));
+  await page.keyboard.press('Escape');
+  await ev(({ project, path, dirty, page, dir }) => {
+    window.__diretor.exportQueue.clearFinished();
+    window.__diretor.exportQueue.setPrefs({ dir });
+    window.__diretor.pages.set(page);
+    const s = window.__diretor.session;
+    s.dirty = false;
+    s.load(project, path);
+    // O salvar sozinho já pode ter gravado as camadas daqui no arquivo: ele tem de voltar a ser o de antes.
+    s.dirty = dirty || !!path;
+  }, antesTr);
 }
 
 // ---------- Apagar do vídeo: achar os riscos que piscam, marcar um na prévia, ver como era e o MP4 sem eles ----------
@@ -14585,6 +14674,317 @@ await app.close();
   check('o original voltou: voltando para o Diretor, a prévia sai do aviso e segue com o proxy dele', back, JSON.stringify(await pageB.evaluate((p) => window.__diretor.proxies.status(p), gone)));
   await pageB.evaluate(() => window.__diretor.flushProjects());
   await appB.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
+// ---------- Arquivo trocado por outro com o mesmo nome (pedido 9 do anúncio 3) ----------
+// O Bruno salvou a imagem de novo por cima, com o Diretor aberto, e a prévia e a exportação seguiam com a antiga.
+{
+  const files = { png: join(out, 'troca imagem.png'), mp4: join(out, 'troca vídeo.mp4'), bmp: join(out, 'troca igual.bmp') };
+  const paint = (file, color, size) => execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `color=${color}:size=${size}`, '-frames:v', '1', file]);
+  // Pesado (1080x1920): ganha cópia leve. Com som, para a forma de onda também contar.
+  const film = (color, seconds, tone) =>
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `color=${color}:size=1080x1920:rate=30:duration=${seconds}`, '-f', 'lavfi', '-i', `sine=frequency=${tone}:duration=${seconds}`, '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', files.mp4]);
+  paint(files.png, 'red', '200x200');
+  paint(files.bmp, 'red', '100x100');
+  film('red', 3, 440);
+  const appT = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: appEnv,
+  });
+  const pageT = await appT.firstWindow();
+  await pageT.setViewportSize({ width: 1480, height: 920 }).catch(() => undefined);
+  await pageT.waitForFunction(() => !!window.__diretor);
+  await pageT.evaluate(() => window.__diretor.createNew(null, 30));
+  await pageT.waitForFunction(() => !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
+  await pageT.evaluate((f) => window.__diretor.importPaths([f.png, f.mp4, f.bmp], { timeline: 'never' }), files);
+  await pageT.evaluate(() => {
+    const d = window.__diretor;
+    const [png, mp4, bmp] = d.session.project.media.map((m) => m.id);
+    const r = d.session.dispatch([
+      { op: 'setCanvas', width: 640, height: 360, fps: 30 },
+      { op: 'addClip', clip: { kind: 'video', id: 'tr_video', mediaId: mp4, start: 0 } },
+      { op: 'addClip', clip: { kind: 'image', id: 'tr_imagem', mediaId: png, start: 0, duration: 3 } },
+      { op: 'addClip', clip: { kind: 'image', id: 'tr_igual', mediaId: bmp, start: 0, duration: 3 } },
+      { op: 'setProperty', clipId: 'tr_imagem', prop: 'x', value: -220 },
+      { op: 'setProperty', clipId: 'tr_igual', prop: 'x', value: 220 },
+    ]);
+    if (!r.ok) throw new Error(r.message);
+    // Ao voltar para a janela: aqui, o aviso que o Chromium manda.
+    window.voltar = () => window.dispatchEvent(new Event('focus'));
+  });
+  /** A cor em três pontos: a imagem, o vídeo e a imagem de sempre o mesmo tamanho. */
+  const spots = [[100, 180], [320, 180], [540, 180]];
+  const nameOf = ([r, g, b]) => (r > 200 && g < 80 && b < 80 ? 'vermelho' : g > 90 && r < 80 && b < 80 ? 'verde' : b > 200 && r < 80 && g < 80 ? 'azul' : `${r},${g},${b}`);
+  const preview = async () => {
+    await pageT.evaluate(() => window.__diretor.previewSettled());
+    return (
+      await pageT.evaluate((pts) => {
+        const cv = document.createElement('canvas');
+        cv.width = 640;
+        cv.height = 360;
+        const g = cv.getContext('2d');
+        g.drawImage(document.querySelector('[data-testid=preview-canvas]'), 0, 0, 640, 360);
+        return pts.map(([x, y]) => [...g.getImageData(x, y, 1, 1).data.slice(0, 3)]);
+      }, spots)
+    ).map(nameOf).join(' ');
+  };
+  const until = async (want) => {
+    let got = '';
+    for (let i = 0; i < 50 && (got = await preview()) !== want; i++) await pageT.waitForTimeout(150);
+    return got;
+  };
+  /** As cores de um arquivo de imagem (ou do quadro `n` de um vídeo) de 640x360. */
+  const colorsOf = (file, n = 0) => {
+    const px = execFileSync(FFMPEG, ['-loglevel', 'error', '-i', file, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
+    return spots.map(([x, y]) => nameOf([...px.subarray((y * 640 + x) * 3, (y * 640 + x) * 3 + 3)])).join(' ');
+  };
+  const still = async (name) => {
+    const path = join(out, name);
+    const r = await pageT.evaluate((p) => window.__diretor.saveFrameImage({ path: p }), path);
+    return r && !r.error ? colorsOf(path) : JSON.stringify(r);
+  };
+  const exported = async (name, project) => {
+    const path = join(out, name);
+    const r = await pageT.evaluate(([o, p]) => window.__diretor.exportProject(p ?? window.__diretor.session.project, { outPath: o }), [path, project ?? null]);
+    return r.ok ? colorsOf(path, 5) : JSON.stringify(r);
+  };
+  const ready = (path) => pageT.waitForFunction((p) => window.__diretor.proxies.status(p)?.state === 'ready' && window.__diretor.waves.status(p)?.state === 'ready' && !!window.__diretor.waves.peaks(p), path, { timeout: 60_000 });
+  const toast = () => pageT.evaluate(() => document.querySelector('.toast')?.textContent ?? '');
+  await ready(files.mp4);
+  const first = { preview: await until('vermelho vermelho vermelho'), still: await still('troca-0.png'), proxy: await pageT.evaluate((p) => window.__diretor.proxies.status(p).proxyPath, files.mp4) };
+
+  // Os mesmos nomes, agora verdes: a imagem maior e o vídeo mais curto, com outro som.
+  paint(files.png, 'green', '300x260');
+  film('green', 2, 880);
+  await pageT.evaluate(() => window.voltar());
+  const green = { preview: await until('verde verde vermelho'), toast: await toast() };
+  await ready(files.mp4);
+  Object.assign(green, {
+    still: await still('troca-1.png'),
+    export: await exported('troca-1.mp4'),
+    after: await pageT.evaluate((p) => {
+      const d = window.__diretor;
+      const [png, mp4] = d.session.project.media;
+      return { png: [png.width, png.height], seconds: mp4.duration, clip: d.session.project.clips.find((c) => c.id === 'tr_video').duration, proxy: d.proxies.status(p).proxyPath, undo: d.session.past.at(-1)?.label };
+    }, files.mp4),
+  });
+  await pageT.screenshot({ path: join(out, 'troca-1-verde.png') });
+  // A conferência da IA (o quadro que o Claude vê).
+  const clientT = new Client({ name: 'e2e-troca', version: '1' });
+  await clientT.connect(new StdioClientTransport({ command: claudeEntry.command, args: claudeEntry.args, env: { ...process.env, ...claudeEntry.env, DIRETOR_BRIDGE_FILE: bridgeFile } }));
+  const seen = await clientT.callTool({ name: 'review_edit', arguments: { times: [0.5] } });
+  const sheet = seen.content.find((part) => part.type === 'image');
+  writeFileSync(join(out, 'troca-1-conferencia.png'), Buffer.from(sheet?.data ?? '', 'base64'));
+  // A folha tem moldura e legenda: conta as cores dela.
+  const count = (file) => {
+    const px = execFileSync(FFMPEG, ['-loglevel', 'error', '-i', file, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
+    const n = { vermelho: 0, verde: 0, azul: 0 };
+    for (let i = 0; i < px.length; i += 3) {
+      const c = nameOf([px[i], px[i + 1], px[i + 2]]);
+      if (c in n) n[c]++;
+    }
+    return n;
+  };
+  const inSheet = sheet ? count(join(out, 'troca-1-conferencia.png')) : null;
+  check(
+    'arquivo trocado por outro com o mesmo nome: voltando para o Diretor, a imagem e o vídeo novos aparecem na prévia, no quadro salvo, na conferência da IA e na exportação',
+    first.preview === 'vermelho vermelho vermelho' && first.still === first.preview && green.preview === 'verde verde vermelho' && green.still === green.preview && green.export === green.preview &&
+      inSheet?.verde > 10 * inSheet?.vermelho && inSheet.vermelho > 0,
+    JSON.stringify({ first, green, inSheet }),
+  );
+  check(
+    'arquivo trocado: o tamanho e a duração são os do novo, a cópia leve é refeita, o clipe que passava do fim fica do tamanho dele e um aviso conta',
+    green.after.png.join() === '300,260' && Math.abs(green.after.seconds - 2) < 0.1 && green.after.clip <= green.after.seconds + 0.001 && green.after.clip > 1.8 &&
+      !samePath(green.after.proxy, first.proxy) && green.after.undo === 'Encurtar para o arquivo novo' && /carregados de novo/.test(green.toast) && /mais curto/.test(green.toast),
+    JSON.stringify(green),
+  );
+
+  // Sem voltar para a janela: exportar confere antes, mesmo um projeto que já estava na fila com o tamanho antigo.
+  const queued = await pageT.evaluate(() => window.__diretor.session.project);
+  paint(files.png, 'blue', '220x220');
+  const late = { export: await exported('troca-2.mp4', queued), preview: await until('azul verde vermelho') };
+  check('arquivo trocado sem voltar para o Diretor: a exportação confere antes e já sai com o novo', late.export === 'azul verde vermelho' && late.preview === late.export, JSON.stringify(late));
+
+  // Data e tamanho iguais: a conferência não tem como saber. "Recarregar arquivo", no menu da Mídia, resolve.
+  const stamp = await pageT.evaluate((p) => window.diretor.mediaStamps([p]), files.bmp);
+  const at = new Date(Number(stamp[files.bmp].split('|')[1]));
+  paint(files.bmp, 'blue', '100x100');
+  utimesSync(files.bmp, at, at);
+  const same = (await pageT.evaluate((p) => window.diretor.mediaStamps([p]), files.bmp))[files.bmp] === stamp[files.bmp];
+  await pageT.evaluate(() => window.voltar());
+  await pageT.waitForTimeout(400);
+  const unseen = await preview();
+  const cardT = pageT.locator('[data-testid=media-image]').last();
+  await cardT.click({ button: 'right' });
+  await pageT.waitForSelector('[data-testid=media-menu]', { timeout: 5000 });
+  await pageT.screenshot({ path: join(out, 'troca-2-menu.png') });
+  const labels = await pageT.locator('[data-testid=media-menu] button').allTextContents();
+  await pageT.click('[data-testid=media-menu-reload]');
+  const forced = await until('azul verde azul');
+  const told = await toast();
+  // O ⋯ do cartão abre o mesmo menu.
+  await cardT.hover();
+  await cardT.locator('[data-testid=media-more]').click();
+  const more = await pageT.locator('[data-testid=media-menu]').count();
+  await pageT.keyboard.press('Escape');
+  check(
+    'Recarregar arquivo (botão direito ou ⋯ no cartão da Mídia): lê de novo mesmo com a data e o tamanho iguais',
+    same && unseen === 'azul verde vermelho' && forced === 'azul verde azul' && labels.join('|') === 'Recarregar arquivo|Mostrar na pasta|Tirar do projeto' && /carregado de novo/.test(told) && more === 1,
+    JSON.stringify({ same, unseen, forced, labels, told, more }),
+  );
+
+  // Trocado com o Diretor fechado: percebe ao abrir o projeto.
+  const fileT = await pageT.evaluate(async () => (await window.__diretor.flushProjects(), window.__diretor.session.filePath));
+  await clientT.close();
+  await pageT.evaluate(() => window.__diretor.showProjects());
+  paint(files.png, 'red', '240x240');
+  await pageT.evaluate((f) => window.__diretor.openProject(f), fileT);
+  const again = await until('vermelho verde azul');
+  check('arquivo trocado com o projeto fechado: ao abrir, ele entra como está agora', again === 'vermelho verde azul', again);
+  await pageT.evaluate(() => window.__diretor.flushProjects());
+  await appT.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
+// ---------- Projetos pelo Claude de fora (pedido 10 do anúncio 3) ----------
+// O Claude lista, cria e abre projetos. Abrir troca o que está na tela: a pessoa confirma num cartão, e o de agora é salvo antes.
+{
+  const appP = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: appEnv,
+  });
+  const pageP = await appP.firstWindow();
+  await pageP.setViewportSize({ width: 1480, height: 920 }).catch(() => undefined);
+  await pageP.waitForFunction(() => !!window.__diretor);
+  // As etapas esperam o Aceitar (o "aplicar direto" desligado).
+  const direct = await pageP.evaluate(() => {
+    const was = window.__diretor.session.settings.autoApply;
+    window.__diretor.session.settings.autoApply = false;
+    return was;
+  });
+  const clientP = new Client({ name: 'teste-projetos', version: '1.0.0' });
+  await clientP.connect(new StdioClientTransport({ command: claudeEntry.command, args: claudeEntry.args, env: { ...process.env, ...claudeEntry.env, DIRETOR_BRIDGE_FILE: bridgeFile } }));
+  const ask = async (name, args = {}) => JSON.parse((await clientP.callTool({ name, arguments: args })).content[0].text);
+  const now = () => pageP.evaluate(() => {
+    const p = window.__diretor.session.project;
+    // O número da revisão sobe a cada projeto aberto: o que conta é o conteúdo.
+    return { name: p.name, w: p.settings.width, h: p.settings.height, fps: p.settings.fps, clips: p.clips.map((c) => c.text ?? c.name), rev: p.revision, file: window.__diretor.session.filePath };
+  });
+  const cardP = pageP.getByTestId('open-request');
+  const unique = `Vídeo do Claude ${Date.now()}`;
+
+  await pageP.evaluate(() => window.__diretor.createNew(null, 30));
+  await pageP.waitForFunction(() => !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
+  await pageP.evaluate(() => {
+    const r = window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'do_bruno', text: 'DO BRUNO', start: 0, duration: 2.5 } }]);
+    if (!r.ok) throw new Error(r.message);
+  });
+  const before = await now();
+  const listed = await ask('list_projects');
+  const mine = listed.projects.find((p) => p.open);
+  check(
+    'list_projects: nome, duração, formato, FPS e data de cada projeto, com o aberto marcado e já salvo',
+    listed.projects.filter((p) => p.open).length === 1 && mine.name === before.name && mine.duration === 2.5 && mine.width === before.w && mine.height === before.h && mine.fps === 30 && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(mine.edited),
+    JSON.stringify(mine),
+  );
+
+  const made = await ask('create_project', { name: unique, width: 1080, height: 1920, fps: 60 });
+  const repeated = await ask('create_project', { name: unique.toUpperCase(), width: 640, height: 360, fps: 30 });
+  const after = await now();
+  const inList = (await ask('list_projects')).projects.filter((p) => p.name === unique);
+  check(
+    'create_project: o projeto aparece na lista sem trocar a tela, e o mesmo nome de novo é recusado sem mexer no que existe',
+    made.created === true && repeated.error === 'name_taken' && JSON.stringify(after) === JSON.stringify(before) && inList.length === 1 && inList[0].width === 1080 && inList[0].height === 1920 && inList[0].fps === 60 && inList[0].duration === 0,
+    JSON.stringify({ made, repeated, inList }),
+  );
+
+  // O cartão: não troca nada sozinho, e "Agora não" responde ao Claude.
+  const nobody = await ask('open_project', { name: 'Não existe' });
+  const refused = ask('open_project', { name: unique });
+  await cardP.waitFor({ timeout: 10_000 });
+  const words = await cardP.innerText();
+  const still = await now();
+  await pageP.waitForTimeout(600);
+  await pageP.screenshot({ path: join(out, 'abrir-projeto-pedido.png') });
+  await pageP.getByTestId('open-request-deny').click();
+  const denied = await refused;
+  check(
+    'open_project: pergunta na tela antes de trocar, e o "Agora não" deixa tudo como está',
+    nobody.error === 'not_found' && words.includes(unique) && words.includes(before.name) && /salvo antes/.test(words) && denied.state === 'denied' && JSON.stringify(still) === JSON.stringify(before) && JSON.stringify(await now()) === JSON.stringify(before),
+    JSON.stringify({ nobody, words, denied }),
+  );
+
+  // Com o sim: salva o de agora (há uma mudança ainda não gravada), abre o outro, e "Aceitar tudo" vale nele.
+  await pageP.evaluate(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'do_bruno', set: { text: 'MUDANÇA DE AGORA' } }]));
+  const saving = await now();
+  const yes = ask('open_project', { name: unique });
+  await cardP.waitFor({ timeout: 10_000 });
+  await pageP.waitForTimeout(600);
+  await pageP.getByTestId('open-request-accept').click();
+  const openedP = await yes;
+  const inside = await now();
+  const saved = readFileSync(before.file, 'utf8');
+  check(
+    'open_project com o sim: o projeto de antes é salvo com a última mudança, e o novo abre em 1080x1920, 60 fps',
+    openedP.state === 'opened' && inside.name === unique && inside.w === 1080 && inside.h === 1920 && inside.fps === 60 && !inside.clips.length && saved.includes('MUDANÇA DE AGORA') && (await cardP.count()) === 0,
+    JSON.stringify({ openedP, inside }),
+  );
+  const ctxP = await ask('get_context');
+  const titles = ['UM', 'DOIS', 'TRÊS'].map((text, i) => ({ label: `Título ${text}`, ops: [{ op: 'addClip', clip: { kind: 'title', id: `ia_${i}`, text, start: i, duration: 1 } }] }));
+  const sent = await ask('propose_edit', { requestId: 'projetos-1', title: 'Montar o começo', baseRevision: ctxP.project?.revision ?? ctxP.revision, steps: titles });
+  await pageP.getByTestId('accept-all').waitFor({ timeout: 10_000 }).catch(() => undefined);
+  const label = await pageP.getByTestId('accept-all').innerText({ timeout: 1000 }).catch(() => '');
+  await pageP.waitForTimeout(500);
+  await pageP.screenshot({ path: join(out, 'aceitar-tudo.png') });
+  await pageP.getByTestId('accept-all').click({ timeout: 1000 }).catch(() => undefined);
+  const all = await now();
+  check('Aceitar tudo: num projeto criado pelo Claude, um clique põe todas as etapas no projeto', !sent.error && /3 etapas/.test(label) && all.clips.join('|') === 'UM|DOIS|TRÊS', JSON.stringify({ sent: sent.error ?? sent.status, label, all }));
+
+  // O volume do anúncio dele: 1.109 clipes e 7.155 operações numa proposta só, em 30 etapas.
+  const bulk = Array.from({ length: 1109 }, (_, i) => {
+    const id = `vol_${i}`;
+    const start = 3 + Math.floor(i / 12) * 0.5;
+    const clip = i % 3 ? { kind: 'shape', id, start, duration: 1.5, shape: { type: 'rect', width: 60, height: 40, color: '#3366ff' } } : { kind: 'title', id, start, duration: 1.5, text: `T${i}` };
+    const keys = ['x', 'y', 'scale', 'opacity', 'rotZ'].map((prop, k) => ({ op: 'setKeyframe', clipId: id, prop, t: 0.2 * k, v: 0.5, ease: 'easeInOut' }));
+    return [{ op: 'addClip', clip }, ...keys, ...(i < 501 ? [{ op: 'setKeyframe', clipId: id, prop: 'x', t: 1, v: 80, ease: 'easeOut' }] : [])];
+  });
+  const volume = Array.from({ length: 30 }, (_, i) => ({ label: `Parte ${i + 1}`, ops: bulk.slice(Math.floor((i * 1109) / 30), Math.floor(((i + 1) * 1109) / 30)).flat() }));
+  const amount = volume.reduce((n, st) => n + st.ops.length, 0);
+  const t0 = Date.now();
+  const big = await ask('propose_edit', { requestId: 'projetos-3', title: 'Anúncio inteiro', baseRevision: (await now()).rev, steps: volume });
+  const t1 = Date.now();
+  if (!big.error) {
+    await pageP.getByTestId('accept-all').click({ timeout: 20_000 }).catch(() => undefined);
+    await pageP.waitForFunction(() => window.__diretor.session.project.clips.length === 1112, null, { timeout: 30_000 }).catch(() => undefined);
+  }
+  const t2 = Date.now();
+  const count = (await now()).clips.length;
+  check('volume do anúncio (7.155 operações, 1.109 clipes) numa proposta só: entra inteiro, com Aceitar tudo', amount === 7155 && !big.error && count === 1112, JSON.stringify({ amount, error: big.message, count, propor: t1 - t0, aceitar: t2 - t1 }));
+
+  // De volta ao projeto de antes: igual ao que era.
+  const back = ask('open_project', { name: before.name, ...((await ask('list_projects')).projects.filter((p) => p.name === before.name).length > 1 ? { path: before.file } : {}) });
+  await cardP.waitFor({ timeout: 10_000 });
+  await pageP.waitForTimeout(600);
+  await pageP.getByTestId('open-request-accept').click();
+  const returned = await back;
+  const same = await now();
+  await pageP.evaluate(() => window.__diretor.flushProjects());
+  const openAgain = await ask('open_project', { name: before.name, path: before.file });
+  await pageP.evaluate(() => window.__diretor.session.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 'x', text: 'X', start: 3, duration: 1 } }]));
+  const own = await ask('propose_edit', { requestId: 'projetos-2', title: 'No projeto do Bruno', baseRevision: (await now()).rev, steps: titles });
+  const offered = await pageP.getByTestId('accept-all').count();
+  check(
+    'de volta ao projeto anterior: nada mudou nele, e nele o Aceitar tudo não aparece',
+    returned.state === 'opened' && JSON.stringify({ ...same, rev: 0 }) === JSON.stringify({ ...saving, rev: 0 }) && readFileSync(before.file, 'utf8') === saved && openAgain.alreadyOpen === true && !own.error && offered === 0,
+    JSON.stringify({ returned, saving, same, openAgain, own: own.error, offered }),
+  );
+  await clientP.close();
+  await pageP.evaluate((v) => (window.__diretor.session.settings.autoApply = v), direct);
+  await pageP.evaluate(() => window.__diretor.flushProjects());
+  await appP.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 

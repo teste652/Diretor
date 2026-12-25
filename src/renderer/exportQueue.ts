@@ -6,6 +6,7 @@ import { VOLUME_MODES } from '../core/export';
 import { blendSpeed, DEFAULT_EXPORT_SETTINGS, type ExportSettings, type Platform } from '../core/exportSettings';
 import type { Project } from '../core/model';
 import { remainingByWork } from '../core/exportWork';
+import type { ExportLook } from '../core/exportRange';
 import { cancelExport, type ExportOutput, type ExportProgress, type ExportResult, exporterBusy, exportProject, isExporting } from './exporter';
 import { renderCache } from './renderCache';
 import { showToast } from './ui';
@@ -18,6 +19,8 @@ export interface QueueItem {
   label: string;
   outPath: string;
   project: Project;
+  /** Só um trecho: de onde sai a imagem (`project` é a cópia cortada, com o som e a duração). */
+  look?: ExportLook;
   output: ExportOutput;
   state: QueueState;
   phase?: ExportProgress['phase'];
@@ -158,7 +161,7 @@ export const exportQueue = {
     const it = items.find((x) => x.id === id);
     if (!it || (it.state !== 'failed' && it.state !== 'cancelled')) return;
     items = items.filter((x) => x.id !== id);
-    exportQueue.add({ label: it.label, outPath: it.outPath, project: it.project, output: { ...it.output, quickSync: it.result?.encoder === 'qsv' ? false : it.output.quickSync }, estimate: it.estimate, by: it.by });
+    exportQueue.add({ label: it.label, outPath: it.outPath, project: it.project, look: it.look, output: { ...it.output, quickSync: it.result?.encoder === 'qsv' ? false : it.output.quickSync }, estimate: it.estimate, by: it.by });
   },
 };
 
@@ -192,6 +195,7 @@ async function run(it: QueueItem): Promise<void> {
     r = await exportProject(it.project, {
       outPath: it.outPath,
       output: it.output,
+      look: it.look,
       signal,
       onProgress: (p) => {
         const cur = items.find((x) => x.id === it.id);

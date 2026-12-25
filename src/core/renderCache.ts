@@ -6,6 +6,7 @@
 //
 // Puro (sem DOM nem disco): a interface e o processo principal só executam.
 
+import { fileKey } from './fileRev';
 import { levelPath } from './stack';
 import { type Clip, type Keyframe, type MediaItem, type Project, is3D } from './model';
 import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, voiceClips } from './audio/plan';
@@ -425,7 +426,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     if (c.kind === 'image') {
       const m = media.get(c.mediaId);
       // O encaixe (Preencher, Ajustar) muda o tamanho da imagem no quadro.
-      return { ...base, m: m ? [m.path, m.width, m.height] : null, ...(c.fit ? { fit: c.fit } : {}), ...(c.solid ? { solid: c.solid } : {}) };
+      return { ...base, m: m ? [fileKey(m.path), m.width, m.height] : null, ...(c.fit ? { fit: c.fit } : {}), ...(c.solid ? { solid: c.solid } : {}) };
     }
     if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.anchor ? { an: c.anchor } : {}), ...(c.solid ? { solid: c.solid } : {}), ...(isLinked(c) ? { lk: linkKey(p, c) } : {}) };
     if (c.kind === 'camera') return { ...base, ...(c.fogColor ? { fc: c.fogColor } : {}) };
@@ -460,7 +461,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       // O efeito de som muda o som do trecho.
       if (c.soundFx) Object.assign(col, { sfx: c.soundFx });
       if (c.tone) Object.assign(col, { eq: c.tone });
-      return { ...base, in: r6(c.in), m: m ? [m.path, r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };
+      return { ...base, in: r6(c.in), m: m ? [fileKey(m.path), r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };
     }
     // O contador (o número está nas props) e a âncora mudam o desenho do título.
     const extra = c.kind === 'title' ? { ...(c.solid ? { solid: c.solid } : {}), ...(c.counter ? { ct: c.counter } : {}), ...(c.anchor ? { an: c.anchor } : {}), ...(c.words ? { wd: c.words } : {}) } : {};
@@ -477,7 +478,7 @@ export function rangeSignature(p: Project, a: number, b: number): string {
       r6(duck.depthDb),
       voiceClips(p)
         .filter((c) => c.start < b + pad && c.start + c.duration > a - pad)
-        .map((c) => [media.get(c.mediaId)?.path, r6(c.start - a), r6(c.in), r6(c.duration), c.speed ?? 1]),
+        .map((c) => [fileKey(media.get(c.mediaId)?.path ?? ''), r6(c.start - a), r6(c.in), r6(c.duration), c.speed ?? 1]),
     ];
   }
   const { width, height, fps } = p.settings;

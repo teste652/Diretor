@@ -6,6 +6,7 @@ import { renderFrame, videosToShow } from '../core/render';
 import { snapToFrame } from '../core/time';
 import { colorize } from './colorPass';
 import { fontsReady } from './fonts';
+import { fileWatch } from './fileWatch';
 import { imageGetter, imagePool } from './images';
 import { scene3d, sure3d } from './scene3dPass';
 import { frameAt, playback, shownProject } from './store';
@@ -65,13 +66,15 @@ export async function saveFrameImage(opts: { path?: string } = {}): Promise<{ pa
   const api = window.diretor;
   if (!api) return { error: 'Salvar imagem só funciona no aplicativo.' };
   if (saving) return { error: 'Já estou salvando um quadro.' };
-  const project = shownProject();
-  if (!project.clips.length) return { error: 'O projeto está vazio: não há quadro para salvar.' };
-  const fps = project.settings.fps;
-  // O quadro que a prévia mostra (nunca o preto depois do fim).
-  const t = Math.min(Math.max(0, projectDuration(project) - 1 / fps), Math.max(0, snapToFrame(playback.get().time, fps)));
+  if (!shownProject().clips.length) return { error: 'O projeto está vazio: não há quadro para salvar.' };
   saving = true;
   try {
+    // Um arquivo da Mídia trocado por outro com o mesmo nome sai como está agora.
+    await fileWatch.check();
+    const project = shownProject();
+    const fps = project.settings.fps;
+    // O quadro que a prévia mostra (nunca o preto depois do fim).
+    const t = Math.min(Math.max(0, projectDuration(project) - 1 / fps), Math.max(0, snapToFrame(playback.get().time, fps)));
     const path = opts.path ?? (await api.frameChoosePath(stillName(project, t)));
     if (!path) return null;
     const png = await renderStill(project, t);

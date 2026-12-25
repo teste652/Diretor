@@ -14,6 +14,7 @@
 import { type AudioPlan, compileAudioPlan } from '../core/audio/plan';
 import { mixInto, type PcmReader } from '../core/audio/mix';
 import { covers, rangesBySource, windowOfFile } from '../core/audio/variantWindow';
+import { onFileChanged } from '../core/fileRev';
 import type { Project } from '../core/model';
 import { SAMPLE_RATE } from '../core/time';
 import { mediaUrl } from './video';
@@ -64,6 +65,10 @@ class Engine {
     // Um vídeo ficou pronto: o arquivo dele passa a valer.
     waves.subscribe(() => {
       for (const [src, f] of this.files) if (f.file === null) this.files.delete(src);
+    });
+    // O arquivo foi trocado por outro com o mesmo nome: o som decodificado era do antigo (o puro e os processados).
+    onFileChanged((path) => {
+      for (const src of this.files.keys()) if (src === path || src.startsWith(`${path}#`)) this.files.delete(src);
     });
     // A Voz recomendada de um vídeo ficou pronta: pergunta de novo já, e até o processado chegar continua tocando o
     // original (apagar a entrada deixava a voz muda nos pedaços agendados até a resposta).

@@ -2,6 +2,7 @@
 // de cada clipe, tirado uma vez (do proxy, se houver) e guardado. Um vídeo por vez,
 // em segundo plano: a tela não espera por elas.
 import { useSyncExternalStore } from 'react';
+import { fileKey } from '../core/fileRev';
 import { mediaUrl } from './video';
 
 const WIDTH = 160;
@@ -18,7 +19,7 @@ const notify = () => {
 
 /** O quadro do arquivo `path` no instante `time` (null enquanto não fica pronto). */
 export function thumbFor(path: string, time: number): HTMLCanvasElement | null {
-  const key = `${path}@${time.toFixed(2)}`;
+  const key = `${fileKey(path)}@${time.toFixed(2)}`;
   const hit = cache.get(key);
   if (hit) return hit === 'erro' ? null : hit;
   if (!queue.some((q) => q.key === key)) {

@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react';
 import type { AudioAnalysis } from '../core/audio/breaths';
 import { type BreathItem, breathItems, cutRanges, defaultCut, removeOps, savedSeconds, zigzagPlan } from '../core/audio/breathCuts';
 import { type SpeechMap, duckPaths, voiceClips } from '../core/audio/plan';
+import { fileKey, onFileChanged } from '../core/fileRev';
 import type { Project } from '../core/model';
 import type { TimeRange } from '../core/ripple';
 import type { Op } from '../core/operations';
@@ -31,6 +32,11 @@ const emit = () => {
   version++;
   for (const fn of listeners) fn();
 };
+
+// O arquivo foi trocado por outro com o mesmo nome: as respirações e a fala eram do som antigo.
+onFileChanged((path) => {
+  if (byPath.delete(path)) emit();
+});
 
 function pathsOf(p: Project): string[] {
   const media = new Map(p.media.map((m) => [m.id, m.path]));
@@ -61,10 +67,13 @@ export const breaths = {
       const cur = byPath.get(path);
       if (cur === 'working' || (cur && 'marks' in cur)) continue;
       byPath.set(path, 'working');
+      const key = fileKey(path);
       jobs.push(
         (api?.audioAnalyze ? api.audioAnalyze(path) : Promise.resolve({ error: 'só no aplicativo' }))
-          .then((r) => void byPath.set(path, 'marks' in r && !Array.isArray(r.speech) ? { ...r, speech: [] } : r))
-          .catch((e) => void byPath.set(path, { error: e instanceof Error ? e.message : String(e) }))
+          .then((r): State => ('marks' in r && !Array.isArray(r.speech) ? { ...r, speech: [] } : r))
+          .catch((e): State => ({ error: e instanceof Error ? e.message : String(e) }))
+          // Trocado no meio da análise: ela era do som antigo.
+          .then((r) => void (fileKey(path) === key && byPath.set(path, r)))
           .finally(emit),
       );
     }

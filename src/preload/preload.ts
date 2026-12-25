@@ -42,6 +42,8 @@ const api = {
   openCube: (): Promise<{ name: string; text: string } | { error: string } | null> => ipcRenderer.invoke('color:openCube'),
   probeMedia: (path: string) => ipcRenderer.invoke('media:probe', path),
   mediaExists: (path: string): Promise<boolean> => ipcRenderer.invoke('media:exists', path),
+  /** O tamanho e a data de cada arquivo (null: não está lá): a janela sabe quando um foi trocado por outro com o mesmo nome. */
+  mediaStamps: (paths: string[]): Promise<Record<string, string | null>> => ipcRenderer.invoke('media:stamps', paths),
   /** import_media: confere o caminho que a IA mandou (completo, tipo aceito, existe e abre) e devolve como o Diretor guarda. */
   mediaCheckImport: (path: string): Promise<import('../main/importFile').ImportCheck> => ipcRenderer.invoke('media:checkImport', path),
   readNumbersFile: (path: string): Promise<{ text: string } | { error: string; message: string }> => ipcRenderer.invoke('media:readNumbers', path),

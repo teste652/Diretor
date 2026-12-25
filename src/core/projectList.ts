@@ -2,7 +2,7 @@
 // Os projetos se salvam sozinhos (como no CapCut) em Documentos/Diretor/Projetos; a lista e as miniaturas
 // ficam na pasta do app (userData). Cada projeto é um arquivo .diretor.json.
 
-import { type Project, projectDuration } from './model';
+import { isProjectFps, type Project, type ProjectFps, projectDuration } from './model';
 
 export const PROJECT_EXT = '.diretor.json';
 
@@ -12,6 +12,7 @@ export interface ProjectCard {
   name: string;
   width: number;
   height: number;
+  fps: number;
   /** Segundos. */
   duration: number;
   /** Última vez que o arquivo foi gravado (ms). */
@@ -31,11 +32,12 @@ export interface ProjectMeta {
   name: string;
   width: number;
   height: number;
+  fps: number;
   duration: number;
 }
 
 export function projectMeta(p: Project): ProjectMeta {
-  return { name: p.name || 'Sem título', width: p.settings.width, height: p.settings.height, duration: projectDuration(p) };
+  return { name: p.name || 'Sem título', width: p.settings.width, height: p.settings.height, fps: p.settings.fps, duration: projectDuration(p) };
 }
 
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
@@ -177,7 +179,56 @@ export function thumbTime(duration: number, fps: number): number {
   return Math.min(last, Math.min(1, duration * 0.25));
 }
 
-const NO_PROJECT = 'Nenhum projeto aberto no Diretor. Peça para a pessoa abrir um projeto (ou criar um novo) na tela Projetos e chame de novo.';
+// ---------- os projetos para o Claude de fora (list_projects, create_project, open_project) ----------
+const nameKey = (name: string) => name.normalize('NFC').trim().toLowerCase();
+
+/** Os projetos com este nome (sem diferença de maiúsculas). */
+export const cardsNamed = <T extends { name: string }>(cards: T[], name: string): T[] => cards.filter((c) => nameKey(c.name) === nameKey(name));
+
+/** Data e hora do computador da pessoa, para a IA: "2026-12-25 14:03". */
+export function localStamp(at: number): string {
+  const d = new Date(at);
+  const n = (v: number) => String(v).padStart(2, '0');
+  return `${d.getFullYear()}-${n(d.getMonth() + 1)}-${n(d.getDate())} ${n(d.getHours())}:${n(d.getMinutes())}`;
+}
+
+/** Um projeto da lista como a IA lê. `path` só quando o nome se repete (é o que separa um do outro). */
+export function projectForAi(c: ProjectCard, opts: { open?: boolean; path?: boolean } = {}): Record<string, unknown> {
+  return {
+    name: c.name,
+    duration: Math.round(c.duration * 1000) / 1000,
+    width: c.width,
+    height: c.height,
+    fps: Math.round(c.fps * 1000) / 1000,
+    edited: localStamp(c.updatedAt),
+    ...(opts.open ? { open: true } : {}),
+    ...(c.missing ? { missing: true } : {}),
+    ...(opts.path ? { path: c.path } : {}),
+  };
+}
+
+/** O nome mais comprido de um projeto criado pela IA. */
+export const PROJECT_NAME_MAX = 80;
+/** Os lados do quadro (px, pares): os mesmos limites da operação setCanvas. */
+export const CANVAS_SIDE = { min: 16, max: 3840 };
+
+/** Confere o pedido de um projeto novo: os mesmos limites da tela, e nunca um nome que já existe. */
+export function newProjectInput(
+  raw: { name?: unknown; width?: unknown; height?: unknown; fps?: unknown },
+  names: Iterable<string>,
+): { name: string; width: number; height: number; fps: ProjectFps } | { error: string; message: string } {
+  const bad = (message: string) => ({ error: 'invalid_param', message });
+  const name = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim() : '';
+  if (!name || name.length > PROJECT_NAME_MAX) return bad(`name: o nome do projeto, de 1 a ${PROJECT_NAME_MAX} letras.`);
+  const side = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v % 2 === 0 && v >= CANVAS_SIDE.min && v <= CANVAS_SIDE.max;
+  if (!side(raw.width) || !side(raw.height)) return bad(`width e height: a largura e a altura em px, números pares de ${CANVAS_SIDE.min} a ${CANVAS_SIDE.max} (ex.: 1080 e 1920).`);
+  if (!isProjectFps(raw.fps)) return bad('fps: 30 ou 60 (o Diretor trabalha nesses dois).');
+  if ([...names].some((n) => nameKey(n) === nameKey(name)))
+    return { error: 'name_taken', message: `Já existe um projeto chamado "${name}": nada foi criado nem mudado. Escolha outro nome, ou abra o que existe com open_project.` };
+  return { name, width: raw.width, height: raw.height, fps: raw.fps };
+}
+
+const NO_PROJECT = 'Nenhum projeto aberto no Diretor. Peça para a pessoa abrir um projeto (ou criar um novo) na tela Projetos, ou use list_projects e open_project (ela confirma na tela), e chame de novo.';
 
 /** A resposta do editor ao Claude (MCP) sem projeto aberto: o status diz que o editor está lá; o resto pede para abrir um. */
 export function noProject(method: string): Record<string, unknown> {

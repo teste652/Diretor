@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EditorSession } from '../src/core/session';
-import { openDraftNote, peekProject, stepsChangePrompt, stepWhere } from '../src/core/stepChange';
+import { openDraftNote, peekProjects, stepsChangePrompt, stepWhere } from '../src/core/stepChange';
 import { segmentsPrompt } from '../src/core/storyboard';
 import { handleBridge } from '../src/core/api';
 
@@ -37,11 +37,13 @@ describe('ajustar partes do rascunho', () => {
   it('a etapa da fila aparece na prévia como fica quando entrar, sem mudar a view', () => {
     const { s, p } = setup();
     expect(s.view.clips.some((c) => c.id === 'pt_a')).toBe(true);
-    expect(peekProject(s.view, p, 0)).toBeNull(); // o rascunho aberto já está na view
-    const shown = peekProject(s.view, p, 2)!;
+    const queued = peekProjects(s.view, p);
+    expect([...queued.keys()]).toEqual([1, 2]); // o rascunho aberto já está na view
+    const shown = queued.get(2)!;
+    expect(queued.get(1)!.clips.some((c) => c.id === 'pt_c')).toBe(false);
     expect(['pt_a', 'pt_b', 'pt_c'].every((id) => shown.clips.some((c) => c.id === id))).toBe(true);
     expect(s.view.clips.some((c) => c.id === 'pt_c')).toBe(false);
-    expect(stepWhere(p.steps[1], peekProject(s.view, p, 1)!, s.project)).toMatchObject({ start: 2.5, end: 4 });
+    expect(stepWhere(p.steps[1], queued.get(1)!, s.project)).toMatchObject({ start: 2.5, end: 4 });
   });
 
   it('o pedido diz a parte, o que ela faz hoje, replaces e as ops das outras para manter', () => {

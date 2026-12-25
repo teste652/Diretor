@@ -12,6 +12,7 @@
 // empurrar uns e outros não jogaria um por cima do outro). Só apagar trechos da linha do tempo inteira (Apagar trecho,
 // Cortar respirações, a IA) corta os dois juntos.
 
+import { groupMembers, isGroup } from './attach';
 import { type Clip, type Project, type VideoClip, isMusicClip, isVoiceAudio, newId } from './model';
 import type { Op, TrimEdge } from './operations';
 import { EPS, MIN_DURATION, SAME_T, round } from './time';
@@ -148,8 +149,16 @@ export function planRemoveRanges(p: Project, ranges: TimeRange[], opts: RippleOp
   const kept: { id: string; start: number; first: number }[] = [];
   const music = opts.music ?? 'keep';
   const voiceKept = opts.voice === 'keep';
+  /** O que sobra de um clipe que perde estes pedaços é curto demais: ele sai. */
+  const cutsOf = (c: Clip) => {
+    const [s, e] = bounds(c);
+    return R.slice(firstIndex(R, ([, b]) => b > s + EPS), firstIndex(R, ([a]) => a >= e - EPS)).map((r) => effectiveCut(r, s, e));
+  };
+  const leaves = (c: Clip, cuts = cutsOf(c)): boolean => cuts.length > 0 && short(c.duration - cuts.reduce((sum, [a, b]) => sum + (b - a), 0));
+  // As camadas de dentro de um grupo que sai saem com ele (o removeClip do grupo as leva): sem operação própria.
+  const gone = new Set(p.clips.filter((c) => isGroup(c) && c.id !== opts.exclude && leaves(c)).flatMap((c) => groupMembers(p, c.id).map((m) => m.id)));
   for (const c of p.clips) {
-    if (c.id === opts.exclude) continue;
+    if (c.id === opts.exclude || gone.has(c.id)) continue;
     // A música fica inteira e no lugar: nem cortada, nem encurtada, nem empurrada.
     const isMusic = isMusicClip(p, c);
     if (isMusic && music === 'keep') continue;
@@ -216,8 +225,8 @@ export function planRemoveRanges(p: Project, ranges: TimeRange[], opts: RippleOp
     }
     // Título, legenda e a música com "shorten": os cortes valem no clipe inteiro; um cutTextTime por trecho, da direita
     // para a esquerda (a música continua do mesmo ponto e só acaba antes).
-    const cuts = R.slice(i0, i1).map((r) => effectiveCut(r, s, e));
-    if (short(c.duration - cuts.reduce((sum, [a, b]) => sum + (b - a), 0))) {
+    const cuts = cutsOf(c);
+    if (leaves(c, cuts)) {
       ops.push({ op: 'removeClip', clipId: c.id });
       continue;
     }
@@ -232,7 +241,7 @@ export function planRemoveRanges(p: Project, ranges: TimeRange[], opts: RippleOp
     const key = delta.toFixed(3);
     const group = shifts.get(key);
     if (group) group.clipIds.push(k.id);
-    else shifts.set(key, { op: 'shiftClips', clipIds: [k.id], delta });
+    else shifts.set(key, { op: 'shiftClips', clipIds: [k.id], delta, alone: true });
   }
   // As etiquetas da régua seguem o vídeo (a que estava dentro de um trecho vai para o corte).
   return [...ops, ...shifts.values(), ...rulerTagOps(p, map)];

@@ -24,6 +24,7 @@ import { bridgeFilePath } from '../shared/paths';
 import { STORYBOARD_INSTRUCTIONS } from '../core/storyboard';
 import { OUTSIDE_INSTRUCTIONS } from '../core/outsideInbox';
 import { SHARED_CHAT_OUTSIDE } from '../core/chatShare';
+import { CANVAS_SIDE, PROJECT_NAME_MAX } from '../core/projectList';
 import { TAG_INSTRUCTIONS } from '../core/tags';
 import { ACCEPTED_MEDIA } from '../shared/mediaFiles';
 import {
@@ -383,6 +384,36 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
       async (args, extra) => text(await call('get_user_messages', args, extra.signal)),
     );
 
+  // Só para quem está fora: o chat do painel é do projeto aberto (trocar de projeto trocaria a conversa dele no meio).
+  if (!inPanel) {
+    server.tool(
+      'list_projects',
+      'Os projetos do Diretor (os da tela Projetos), do mexido por último para o mais antigo: name, duration (s), width, height (px), fps, edited (data e hora da última gravação, no relógio do computador da pessoa), open (o que está aberto agora) e missing (o arquivo sumiu). Nomes repetidos vêm com path. Só leitura; funciona também sem projeto aberto.',
+      {},
+      async (_args, extra) => text(await call('list_projects', {}, extra.signal)),
+    );
+    server.tool(
+      'create_project',
+      'Cria um projeto vazio, com o nome, o tamanho e o FPS, na pasta de projetos do Diretor. Não abre nem muda o que está na tela (para montar nele, chame open_project depois) e nunca escreve por cima de um projeto: se o nome já existe, volta name_taken. Use quando o usuário pedir um vídeo novo separado do que está aberto.',
+      {
+        name: z.string().min(1).max(PROJECT_NAME_MAX).describe('Nome do projeto, como vai aparecer na tela Projetos.'),
+        width: z.number().int().min(CANVAS_SIDE.min).max(CANVAS_SIDE.max).describe('Largura em px, número par (ex.: 1080 no vídeo em pé, 1920 no deitado).'),
+        height: z.number().int().min(CANVAS_SIDE.min).max(CANVAS_SIDE.max).describe('Altura em px, número par.'),
+        fps: z.union([z.literal(30), z.literal(60)]).describe('30 ou 60. Fica travado no projeto.'),
+      },
+      async (args, extra) => text(await call('create_project', args, extra.signal)),
+    );
+    server.tool(
+      'open_project',
+      'Abre um projeto pelo nome (como em list_projects). Como isso troca o que o usuário está vendo, um cartão no Diretor pergunta antes; com o sim dele, o projeto aberto é salvo e só então o outro abre. Responde state "opened" (com o tamanho, a duração e a revisão), "denied" (ele escolheu Agora não: não insista) ou "pending" (ainda sem resposta depois de 40 s: chame de novo com o mesmo name). Nome repetido: mande também path. Diga ao usuário no chat que o Diretor está esperando a confirmação dele.',
+      {
+        name: z.string().min(1).describe('Nome do projeto.'),
+        path: z.string().optional().describe('Só quando há mais de um projeto com o mesmo nome: o path que veio em list_projects ou no erro ambiguous.'),
+      },
+      async (args, extra) => text(await call('open_project', args, extra.signal)),
+    );
+  }
+
   // Os dois Claudes conversam com o usuário pelo mesmo chat do Diretor: cada um lê também a parte que não passou por ele.
   server.tool(
     'get_chat_history',
@@ -468,7 +499,7 @@ export function createServer(call: typeof callEditor = callEditor): McpServer {
 
   server.tool(
     'import_media',
-    `Importa para a Mídia do projeto aberto um arquivo que JÁ ESTÁ no computador do usuário, como o botão Adicionar mídia: ${ACCEPTED_MEDIA}. O original não é copiado nem alterado; a prévia leve e a miniatura saem sozinhas e o usuário desfaz com Ctrl+Z. Use com o arquivo que o usuário indicou. Um desenho (.svg) é a exceção: vira camadas na linha do tempo, na agulha, e devolve clipId (o grupo) e parts. O resto não vai para a linha do tempo: com o mediaId da resposta, proponha addClip (kind "video", "image" ou "audio") com propose_edit. Se o arquivo já estiver na Mídia, devolve o mediaId dele (alreadyInMedia) sem duplicar. Devolve mediaId, kind, duration (s), w e h (px), fps (vídeo) e hasAudio. Caminho que não existe, pasta, link ou tipo que o Diretor não abre voltam como erro com o motivo.`,
+    `Importa para a Mídia do projeto aberto um arquivo que JÁ ESTÁ no computador do usuário, como o botão Adicionar mídia: ${ACCEPTED_MEDIA}. O original não é copiado nem alterado; a prévia leve e a miniatura saem sozinhas e o usuário desfaz com Ctrl+Z. Use com o arquivo que o usuário indicou. Um desenho (.svg) é a exceção: vira camadas na linha do tempo, na agulha, e devolve clipId (o grupo) e parts. O resto não vai para a linha do tempo: com o mediaId da resposta, proponha addClip (kind "video", "image" ou "audio") com propose_edit. Se o arquivo já estiver na Mídia, devolve o mediaId dele (alreadyInMedia) sem duplicar; se ele foi trocado por outro com o mesmo nome, é carregado de novo (reloaded). O Diretor também confere sozinho a data e o tamanho dos arquivos ao abrir o projeto, ao voltar para a janela, antes de exportar e antes das ferramentas que olham o vídeo. Devolve mediaId, kind, duration (s), w e h (px), fps (vídeo) e hasAudio. Caminho que não existe, pasta, link ou tipo que o Diretor não abre voltam como erro com o motivo.`,
     {
       path: z.string().min(1).max(4096).describe('Caminho completo do arquivo no computador, ex.: C:\\Users\\Nome\\Downloads\\video.mp4 (no Windows também vale /c/Users/Nome/Downloads/video.mp4). Não é um link.'),
       name: z.string().min(1).max(120).optional().describe('Nome que aparece na Mídia (sem ele, o nome do arquivo).'),

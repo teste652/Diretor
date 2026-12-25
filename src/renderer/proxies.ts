@@ -1,6 +1,7 @@
 // Proxies na interface: a situação de cada vídeo do projeto (na fila, fazendo,
 // pronto) e a escolha "prévia com proxy" ou com o original, guardada neste computador.
 import { useSyncExternalStore } from 'react';
+import { onFileChanged } from '../core/fileRev';
 import type { MediaItem, Project } from '../core/model';
 import { isPreviewQuality, type PreviewQuality } from '../core/previewQuality';
 import type { ProxyStatus } from '../main/proxies';
@@ -200,6 +201,15 @@ export function initProxies(): void {
   });
   ensureFor(session.project);
   session.subscribe(() => ensureFor(session.project));
+  // O original foi trocado por outro com o mesmo nome: a cópia leve era do antigo. A prévia vai para o original até a nova ficar pronta.
+  onFileChanged((path) => {
+    byPath.delete(path);
+    if (!requested.delete(path)) return;
+    sourceVersion++;
+    stateVersion++;
+    ensureFor(session.project);
+    emit();
+  });
   // Voltando para o Diretor (depois de baixar de novo ou ligar o HD): confere se o original que sumiu voltou.
   window.addEventListener('focus', () => {
     let again = false;

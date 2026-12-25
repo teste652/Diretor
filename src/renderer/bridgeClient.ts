@@ -7,7 +7,7 @@ import { breaths } from './breaths';
 import { compactItems, cutRanges, removeOps, savedSeconds, zigzagPlan } from '../core/audio/breathCuts';
 import { readySound } from '../core/audio/sounds';
 import { beatsOnTimeline, wordsOnTimeline } from '../core/beats';
-import { findClip } from '../core/model';
+import { findClip, projectDuration } from '../core/model';
 import { importSound, markBeats, markWords } from './sounds';
 import { followCandidates } from '../core/tracking';
 import { playback } from './store';
@@ -35,8 +35,9 @@ import { bytesToBase64, compareFiles } from './CompareVideos';
 import { visualTurn } from './visualGate';
 import { isWorkCall } from '../shared/update';
 import { exportQueue } from './exportQueue';
-import { projects } from './projects';
-import { noProject } from '../core/projectList';
+import { createClosed, flush, isCurrent, projects, refresh as refreshProjects, samePath } from './projects';
+import { cardsNamed, newProjectInput, noProject, projectForAi } from '../core/projectList';
+import { openRequests } from './OpenRequest';
 import { eventsForAi, OUTSIDE_NEXT, type OutsideEvent } from '../core/outsideInbox';
 import { DIRETOR_TALK_NEXT, diretorTalkSince, historyForAi } from '../core/chatShare';
 import { fmtClock, momentTime } from '../core/storyboard';
@@ -46,6 +47,7 @@ import { storyboards } from './storyboards';
 import { sameMediaPath } from '../shared/mediaFiles';
 import { checksForAi, requiredChecks } from '../core/aiChecks';
 import { aiChecks } from './aiChecks';
+import { fileWatch } from './fileWatch';
 
 /** lastDesktopCallAt: só as chamadas do Claude Desktop (as do chat do painel vêm marcadas). */
 export const bridgeStats = { lastCallAt: 0, lastDesktopCallAt: 0, /** A última chamada de trabalho do Claude de fora (não as de escuta). */ lastDesktopWorkAt: 0 };
@@ -85,6 +87,9 @@ const LABEL: Record<string, string> = {
   propose_storyboard: 'mostrou o roteiro em quadros',
   get_user_messages: 'leu as suas mensagens do Diretor',
   get_chat_history: 'leu a conversa do chat',
+  list_projects: 'leu a lista de projetos',
+  create_project: 'criou um projeto',
+  open_project: 'pediu para abrir um projeto',
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -499,9 +504,12 @@ async function importMedia(params: Record<string, unknown>, client: string | und
     session.log('info', `${whoIs(client)} pôs o desenho ${r.name} na linha do tempo (${r.parts} ${r.parts > 1 ? 'pedaços' : 'pedaço'})`, client === 'codex' || client === 'claude' ? { origin: client } : {});
     return { clipId: r.id, kind: 'drawing', name: r.name, parts: r.parts, ...(r.left.length ? { notImported: r.left } : {}), hint: 'Já está na linha do tempo, na agulha (o usuário desfaz com Ctrl+Z). Cada pedaço é uma forma comum: veja os ids com get_context.' };
   }
-  const existing = session.project.media.find((m) => sameMediaPath(m.path, file.path));
+  const had = session.project.media.find((m) => sameMediaPath(m.path, file.path));
+  // Trocado por outro com o mesmo nome desde a última leitura: entra (ou fica) como está agora.
+  const reloaded = (await fileWatch.check([had?.path ?? file.path])).length > 0;
+  const existing = session.project.media.find((m) => m.id === had?.id);
   if (existing)
-    return { ...mediaAnswer(existing), alreadyInMedia: true, hint: `Este arquivo já estava na Mídia (nada foi duplicado). Para pôr na linha do tempo, proponha com propose_edit: ${addClipHint(existing)}.` };
+    return { ...mediaAnswer(existing), alreadyInMedia: true, ...(reloaded ? { reloaded: true } : {}), hint: `Este arquivo já estava na Mídia (nada foi duplicado${reloaded ? '; ele mudou no computador e foi carregado de novo' : ''}). Para pôr na linha do tempo, proponha com propose_edit: ${addClipHint(existing)}.` };
   const base = file.path.split(/[\\/]/).pop() ?? file.path;
   const name = typeof params.name === 'string' && params.name.trim() ? params.name.trim() : base;
   let media: MediaItem;
@@ -885,6 +893,9 @@ async function proposalForOutside(params: Record<string, unknown>, signal: Abort
   return handleBridge(session, 'get_proposal', { ...params, waitSeconds: 0 }, signal);
 }
 
+/** O que olha o vídeo ou os arquivos: antes, a Mídia é conferida (um arquivo trocado por outro com o mesmo nome entra como está agora). */
+const LOOKS = new Set(['get_context', 'create_visual_reference', 'preview_visual_edit', 'render_draft', 'review_edit', 'check_behind_person', 'inspect_color_key', 'inspect_image_media', 'find_beats', 'find_breaths', 'find_flashes', 'track_object', 'track_scene3d', 'track_point']);
+
 /** Respostas do Claude de fora que levam junto as mensagens que a pessoa mandou para ele no Diretor. */
 const CARRIES_MESSAGES = new Set(['status', 'get_context', 'get_proposal']);
 
@@ -909,6 +920,69 @@ function withChecks(method: string, params: unknown, client: string | null | und
   return result;
 }
 
+/** Os projetos da tela Projetos, com o aberto gravado antes (a data e a duração são as de agora). */
+async function freshCards() {
+  await flush();
+  await refreshProjects();
+  return projects.get().items;
+}
+
+async function listProjectsForAi(): Promise<unknown> {
+  const cards = await freshCards();
+  return {
+    projects: cards.map((c) => projectForAi(c, { open: isCurrent(c), path: cardsNamed(cards, c.name).length > 1 })),
+    hint: 'Do mexido por último para o mais antigo. Para trabalhar em outro, open_project (a pessoa confirma na tela).',
+  };
+}
+
+async function createProjectForAi(p: Record<string, unknown>): Promise<unknown> {
+  const cards = await freshCards();
+  const spec = newProjectInput(p, cards.map((c) => c.name));
+  if ('error' in spec) return spec;
+  const r = await createClosed(spec);
+  if ('error' in r) return { error: 'save_failed', message: r.error };
+  session.log('info', `O Claude criou o projeto “${spec.name}” (${spec.width}×${spec.height}, ${spec.fps} fps). Ele está na tela Projetos.`);
+  return {
+    created: true,
+    ...spec,
+    open: false,
+    hint: `O projeto está na lista, vazio, e o que está na tela não mudou. Para montar nele, chame open_project com name "${spec.name}" (a pessoa confirma). Enquanto ele só tiver o que você fez, a proposta tem o botão Aceitar tudo: num trabalho grande, mande as primeiras etapas com propose_edit e as outras com appendTo.`,
+  };
+}
+
+async function openProjectForAi(p: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  if (typeof p.name !== 'string' || !p.name.trim()) return { error: 'invalid_param', message: 'Passe name: o nome do projeto, como em list_projects.' };
+  const cards = await freshCards();
+  const same = cardsNamed(cards, p.name);
+  const found = typeof p.path === 'string' ? same.filter((c) => samePath(c.path, p.path as string)) : same;
+  if (!found.length) return { error: 'not_found', message: `Nenhum projeto chamado "${p.name.trim()}" na tela Projetos. Veja os nomes com list_projects.` };
+  if (found.length > 1) return { error: 'ambiguous', message: 'Há mais de um projeto com esse nome: mande também path (abaixo).', projects: found.map((c) => projectForAi(c, { path: true, open: isCurrent(c) })) };
+  const card = found[0];
+  const opened = () => ({
+    state: 'opened',
+    project: { name: session.project.name, ...session.project.settings, duration: r3(projectDuration(session.project)), clips: session.project.clips.length, media: session.project.media.length },
+    revision: session.project.revision,
+    hint: 'O projeto de antes foi salvo e continua na lista. Leia get_context antes de propor.',
+  });
+  if (isCurrent(card)) return { ...opened(), alreadyOpen: true, hint: 'Este projeto já é o que está aberto.' };
+  if (card.missing) return { error: 'missing_file', message: `O arquivo do projeto "${card.name}" não está mais no lugar dele no computador.` };
+  // A pessoa responde na tela; sem resposta em 40 s, a chamada termina e o cartão continua lá.
+  const answer = await Promise.race([
+    openRequests.request(card),
+    new Promise<null>((done) => {
+      const t = setTimeout(() => done(null), 40_000);
+      signal.addEventListener('abort', () => (clearTimeout(t), done(null)), { once: true });
+    }),
+  ]);
+  if (signal.aborted) return { error: 'cancelled' };
+  if (!answer) return { state: 'pending', retryAfterSeconds: 5, message: 'A pessoa ainda não respondeu o cartão no Diretor. Chame open_project de novo com o mesmo name para continuar esperando; nada mudou na tela.' };
+  openRequests.heard();
+  if (answer.state === 'opened') return opened();
+  if (answer.state === 'failed') return { error: 'open_failed', message: answer.message };
+  if (answer.state === 'replaced') return { state: 'replaced', message: 'Outro pedido de abrir projeto tomou o lugar deste.' };
+  return { state: 'denied', message: 'A pessoa escolheu "Agora não": o projeto de antes continua aberto. Só peça de novo se ela pedir.' };
+}
+
 /** Atende as chamadas do servidor MCP usando a mesma sessão da interface. */
 export function connectBridge(): () => void {
   const api = window.diretor;
@@ -926,9 +1000,13 @@ export function connectBridge(): () => void {
     const after: (() => void)[] = [];
     let result: unknown;
     try {
+      if (LOOKS.has(method) && projects.isOpen()) await fileWatch.check();
       // A caixa do Claude de fora e a conversa do chat não dependem do projeto aberto.
       if (method === 'get_user_messages') result = client ? { error: 'not_available', message: 'Só para o Claude de fora do Diretor.' } : await userMessagesForChat(p, ctrl.signal, read, after);
       else if (method === 'get_chat_history') result = chatHistoryForAi(p, client);
+      else if (method === 'list_projects') result = await listProjectsForAi();
+      else if (method === 'create_project') result = await createProjectForAi(p);
+      else if (method === 'open_project') result = await openProjectForAi(p, ctrl.signal);
       // Sem projeto aberto (o Diretor está na tela Projetos logo depois de abrir): nada quebra, a resposta
       // diz o que fazer. O status responde, para o Claude saber que o editor está lá.
       else if (!projects.isOpen()) result = noProject(method);

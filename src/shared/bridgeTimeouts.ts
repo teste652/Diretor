@@ -25,6 +25,8 @@ const LONG = new Set([
   'compare_videos',
   // Ler um vídeo grande de um disco externo ou da rede (import_media) pode passar dos 15 s.
   'import_media',
+  // Abrir outro projeto: espera a pessoa responder na tela.
+  'open_project',
 ]);
 
 function waitSeconds(params: unknown): number {
@@ -36,6 +38,8 @@ export function editorTimeoutMs(method: string, params: unknown): number {
   if (LONG.has(method)) return 50_000;
   // Lê todas as fotos e vídeos nos pixels reais (até 30 s) e monta a folha (no roteiro, os prints dos momentos).
   if (method === 'preview_visual_edit' || method === 'propose_storyboard' || method === 'inspect_color_key') return 40_000;
+  // Um anúncio inteiro numa proposta (7 mil operações) leva alguns segundos para conferir e mostrar num computador fraco.
+  if (method === 'propose_edit') return 40_000;
   if (WAITS.has(method)) return Math.min(55_000, (waitSeconds(params) + 8) * 1000);
   return 15_000;
 }
