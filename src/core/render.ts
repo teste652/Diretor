@@ -513,58 +513,52 @@ const RING_STOPS = (at: number): [number, 'glow' | 'core', number][] => [
 ];
 
 /**
- * O anel de luz da Onda em círculo: um degradê redondo em volta da borda do círculo (de `inner` px para dentro a
- * `outer` px para fora), mais forte no miolo, que enfraquece conforme o círculo chega ao raio final.
+ * O degradê do anel (px a partir do centro, com a opacidade já pronta) para o círculo nos raios `radii`: um raio, o anel
+ * daquele instante; vários (o rastro), a média deles, com cada cor pesando pela opacidade dela. O anel vai de `inner` px
+ * para dentro da borda até `outer` px para fora. Com o círculo ainda pequeno, a parte de dentro não cabe e o degradê é
+ * apertado do centro até a borda de fora: o anel nasce aberto em volta do centro, e não como um ponto de luz.
  */
+export function waveRingStops(w: WaveClip['wave'], radii: number[], strength: (r: number) => number): { from: number; to: number; stops: { r: number; c: number[] }[] } | null {
+  const rgb = { glow: hexRgb(w.glow) ?? [143, 136, 255], core: hexRgb(w.core) ?? [235, 233, 255] };
+  const wide = w.inner + w.outer;
+  if (wide <= 0) return null;
+  const look = RING_STOPS(w.inner / wide).map(([at, tone, a]) => ({ at, c: [...rgb[tone], a] }));
+  // Nos primeiros px do raio o anel ainda está acendendo.
+  const rings = radii.map((r) => ({ from: Math.max(0, r - w.inner), to: r + w.outer, a: strength(r) * Math.min(1, r / 2) })).filter((x) => x.a > 0 && x.to > x.from);
+  if (!rings.length) return null;
+  const [from, to] = [Math.min(...rings.map((x) => x.from)), Math.max(...rings.map((x) => x.to))];
+  if (radii.length < 2) return { from, to, stops: look.map((s) => ({ r: from + s.at * (to - from), c: [s.c[0], s.c[1], s.c[2], s.c[3] * rings[0].a] })) };
+  const stops = Array.from({ length: WAVE_STOPS + 1 }, (_, i) => {
+    const r = from + ((to - from) * i) / WAVE_STOPS;
+    const sum = [0, 0, 0, 0];
+    for (const x of rings) {
+      const at = (r - x.from) / (x.to - x.from);
+      if (at <= 0 || at >= 1) continue;
+      const n = look.findIndex((s) => s.at >= at);
+      const [a, b] = [look[n - 1], look[n]];
+      const mid = a.c.map((v, j) => v + ((b.c[j] - v) * (at - a.at)) / Math.max(1e-6, b.at - a.at));
+      const weight = (mid[3] * x.a) / radii.length;
+      for (let j = 0; j < 3; j++) sum[j] += mid[j] * weight;
+      sum[3] += weight;
+    }
+    return { r, c: sum[3] ? [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3], sum[3]] : [...rgb.glow, 0] };
+  });
+  return { from, to, stops };
+}
+
+/** O anel de luz da Onda em círculo, em volta da borda do círculo. Enfraquece conforme o círculo chega ao raio final. */
 function drawWaveRing(ctx: Ctx2D, p: Project, c: WaveClip, t: number, opts: RenderOptions, k: number): void {
   const w = c.wave;
   if (!w.ring || t < c.start || t >= c.start + c.duration) return;
   const o = waveCircle(p, c, t, opts.dragOffset);
   const power = Math.min(1, Math.max(0, evalClipProp(c, 'opacity', t))) * (w.power / 100);
-  const strength = (r: number) => power * Math.min(1, Math.max(0, 1.15 - (1.1316 * r) / Math.max(1, o.max)));
-  const wide = w.inner + w.outer;
-  const rgb = { glow: hexRgb(w.glow) ?? [143, 136, 255], core: hexRgb(w.core) ?? [235, 233, 255] };
-  const look = RING_STOPS(w.inner / wide).map(([at, tone, a]) => ({ at, c: [...rgb[tone], a] }));
-  const radii = waveRadii(p, c, o, t, opts, k);
-  const [from, to] = [Math.min(...radii) - w.inner, Math.max(...radii) + w.outer];
-  if (to <= 0 || wide <= 0 || Math.max(...radii.map(strength)) <= 0) return;
-  let alpha = strength(o.r);
-  let stops: { r: number; c: number[] }[];
-  if (radii.length < 2) {
-    // Em px a partir do centro; a parte que cairia antes do centro (raio negativo) é cortada no ponto certo do degradê.
-    stops = look.map((s) => ({ r: from + s.at * wide, c: s.c }));
-    if (from < 0) {
-      const i = stops.findIndex((s) => s.r > 0);
-      const [a, b] = [stops[i - 1], stops[i]];
-      const u = (0 - a.r) / Math.max(1e-6, b.r - a.r);
-      stops = [{ r: 0, c: a.c.map((v, j) => v + (b.c[j] - v) * u) }, ...stops.slice(i)];
-    }
-  } else {
-    // Com rastro: a média do anel em cada raio por onde ele passou neste quadro (cada cor pesa pela opacidade dela).
-    alpha = 1;
-    const r0 = Math.max(0, from);
-    stops = Array.from({ length: WAVE_STOPS + 1 }, (_, i) => {
-      const r = r0 + ((to - r0) * i) / WAVE_STOPS;
-      const sum = [0, 0, 0, 0];
-      for (const x of radii) {
-        const at = (r - (x - w.inner)) / wide;
-        if (at <= 0 || at >= 1) continue;
-        const n = look.findIndex((s) => s.at >= at);
-        const [a, b] = [look[n - 1], look[n]];
-        const mid = a.c.map((v, j) => v + ((b.c[j] - v) * (at - a.at)) / Math.max(1e-6, b.at - a.at));
-        const weight = (mid[3] * strength(x)) / radii.length;
-        for (let j = 0; j < 3; j++) sum[j] += mid[j] * weight;
-        sum[3] += weight;
-      }
-      return { r, c: sum[3] ? [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3], sum[3]] : [...rgb.glow, 0] };
-    });
-  }
-  const r0 = Math.max(0, from);
-  const ring = ctx.createRadialGradient(o.x, o.y, r0, o.x, o.y, to);
-  for (const s of stops) ring.addColorStop(Math.min(1, Math.max(0, (s.r - r0) / (to - r0))), `rgba(${Math.round(s.c[0])},${Math.round(s.c[1])},${Math.round(s.c[2])},${s.c[3].toFixed(4)})`);
+  const ring = waveRingStops(w, waveRadii(p, c, o, t, opts, k), (r) => power * Math.min(1, Math.max(0, 1.15 - (1.1316 * r) / Math.max(1, o.max))));
+  if (!ring) return;
+  const { from, to, stops } = ring;
+  const fill = ctx.createRadialGradient(o.x, o.y, from, o.x, o.y, to);
+  for (const s of stops) fill.addColorStop(Math.min(1, Math.max(0, (s.r - from) / (to - from))), `rgba(${Math.round(s.c[0])},${Math.round(s.c[1])},${Math.round(s.c[2])},${s.c[3].toFixed(4)})`);
   ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.fillStyle = ring;
+  ctx.fillStyle = fill;
   ctx.fillRect(o.x - to, o.y - to, to * 2, to * 2);
   ctx.restore();
 }

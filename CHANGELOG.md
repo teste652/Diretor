@@ -5,6 +5,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 ## Ainda não publicado
 
 - **Rastro na Onda em círculo:** o painel da onda tem **Rastro ao andar**: a borda do círculo e o anel saem borrados no caminho que andaram em cada quadro, como numa câmera (55 é o do anúncio). Antes, a opção era aceita pela IA e não mudava nada na onda. No fundo de pontos que reage à onda, o rastro do fundo agora vale para os pontos empurrados.
+- **Começo da Onda em círculo:** o anel de luz agora nasce já aberto em volta do centro, como no vídeo do anúncio. Antes, nos primeiros quadros, era um ponto de luz.
 - **Desfoque nas letras que entram e saem:** Subir em curva, Subir letra a letra, Sair de trás da linha, Surgir letra a letra, Revelar na diagonal e Descer para trás da linha têm **Desfoque**: cada letra nasce borrada e fica nítida ao chegar no lugar (na saída, o contrário).
 - **Exportar só o trecho marcado:** dava erro num projeto com um grupo de camadas que entram em horas diferentes. Agora sai, e a imagem é a mesma da prévia: um título cortado no meio não repete a entrada, e a frase que vira de outra ou a cena depois da onda saem certas.
 - **Apagar um trecho da linha do tempo com um grupo:** as camadas de dentro do grupo podiam ir parar fora da hora (andavam duas vezes). Agora andam junto com o grupo.

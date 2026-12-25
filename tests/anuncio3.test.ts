@@ -5,7 +5,7 @@ import { DEFAULT_MORPH, matchLetters, mixHex, type MorphGlyph, morphPlan, morphS
 import { relinkClips } from '../src/core/clipboard';
 import { applyOps, OpValidationError, type Op } from '../src/core/operations';
 import { colorToNum, evalClipProp, evalProp, numToColor } from '../src/core/properties';
-import { type DrawItem, drawItemsAt, motionSamples, reactionAt, waveCircle, waveRadii } from '../src/core/render';
+import { type DrawItem, drawItemsAt, motionSamples, reactionAt, waveCircle, waveRadii, waveRingStops } from '../src/core/render';
 import { reactionAmount } from '../src/core/backgrounds';
 import { type WaveClip, waveState } from '../src/core/waves';
 import { rangeSignature } from '../src/core/renderCache';
@@ -383,6 +383,22 @@ describe('pedido 2: Onda em círculo', () => {
     // Dentro de um grupo que já faz o rastro, e no primeiro instante da onda, não há o que borrar.
     expect(radii(p, 1.475, { trail: false })).toEqual([r]);
     expect(radii(p, 1)).toHaveLength(1);
+  });
+  it('o anel nasce aberto em volta do centro, encosta na borda quando o círculo cresce, e com rastro se espalha', () => {
+    const peak = (radii: number[]) => waveRingStops(w(base).wave, radii, () => 1)!.stops.reduce((a, b) => (b.c[3] > a.c[3] ? b : a));
+    // Círculo de 10 px: o miolo do anel fica a 57,7% de 0 a 120. A partir de 150 (a largura para dentro), na borda.
+    expect(peak([10]).r).toBeCloseTo((150 / 260) * 120, 5);
+    expect(peak([150]).r).toBeCloseTo(150, 5);
+    expect(peak([600]).r).toBeCloseTo(600, 5);
+    expect(peak([600]).c[3]).toBeCloseTo(0.95, 5);
+    // No começo de tudo não há anel, e ele acende nos primeiros px do raio.
+    expect(waveRingStops(w(base).wave, [0], () => 1)).toBeNull();
+    expect(peak([1]).c[3]).toBeCloseTo(0.475, 5);
+    // Com rastro, o pico baixa e a luz se espalha pelos raios por onde passou.
+    const spread = peak([560, 580, 600, 620, 640]);
+    expect(spread.c[3]).toBeLessThan(0.7);
+    expect(spread.r).toBeGreaterThan(550);
+    expect(spread.r).toBeLessThan(650);
   });
   it('a força, a borda, as larguras e as cores do anel aceitam pontos de animação', () => {
     const p = run(base, [
