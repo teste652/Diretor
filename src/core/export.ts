@@ -144,6 +144,8 @@ export interface EncodeOptions {
   range?: { start: number; end: number };
   /** O som já mixado (WAV em ponto flutuante do trecho exportado). Sem ele, o vídeo sai sem som (como em Só o vídeo). */
   audioFile?: string;
+  /** Como os quadros chegam: RGBA (padrão) ou NV12 já em BT.709 de faixa limitada (convertido pela placa de vídeo). */
+  pixels?: 'rgba' | 'nv12';
 }
 
 /** Amostras de som da exportação (do trecho, se houver), no fps de saída. */
@@ -238,7 +240,8 @@ export function buildFfmpegArgs(p: Project, outPath: string, scriptPath: string,
   const qsv = enc.encoder === 'qsv';
   const range = enc.range;
   const total = (range ? rangeFrameCount(range, fps) : frameCount(p, fps)) / fps;
-  const args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', fpsArg(fps), '-i', 'pipe:0'];
+  const nv12 = enc.pixels === 'nv12';
+  const args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', nv12 ? 'nv12' : 'rgba', '-s', `${W}x${H}`, '-r', fpsArg(fps), '-i', 'pipe:0'];
   if (enc.audioFile) args.push('-i', enc.audioFile);
   args.push('-filter_complex_script', scriptPath, '-map', '[vout]');
   const filters: string[] = [];
@@ -258,7 +261,9 @@ export function buildFfmpegArgs(p: Project, outPath: string, scriptPath: string,
   // RGB do canvas → YUV com a matriz BT.709 (a que o Chromium e os players usam
   // para HD) e marcado no arquivo: as cores do MP4 ficam iguais às da prévia.
   // O Quick Sync recebe NV12 (o mesmo 4:2:0, com outro arranjo na memória).
-  const script = [`[0:v]scale=out_color_matrix=bt709:out_range=tv,format=${qsv ? 'nv12' : 'yuv420p'}[vout]`, ...filters].join(';\n');
+  // Quadro que já chega em NV12 só ganha a marca das cores: nada é convertido de novo.
+  const colors = nv12 ? 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709' : 'scale=out_color_matrix=bt709:out_range=tv';
+  const script = [`[0:v]${colors},format=${qsv ? 'nv12' : 'yuv420p'}[vout]`, ...filters].join(';\n');
   return { args, script };
 }
 

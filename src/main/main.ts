@@ -784,7 +784,7 @@ interface CacheRequest {
   range: { start: number; end: number };
 }
 
-ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache }: { project: Project; outPath?: string; encode?: EncodeRequest; cache?: CacheRequest }) => {
+ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache, pixels }: { project: Project; outPath?: string; encode?: EncodeRequest; cache?: CacheRequest; pixels?: 'rgba' | 'nv12' }) => {
   let file = outPath;
   const content = cache ? 'both' : (encode?.content ?? 'both');
   const audioFormat = encode?.audioFormat === 'wav' ? 'wav' : 'mp3';
@@ -866,8 +866,8 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache }: {
   const encoder = encode?.quickSync && (await detectQsv(ffmpegPath())) ? 'qsv' : 'x264';
   try {
     // Projeto que abre arquivos demais para a linha de comando: o erro já vem em pt-BR.
-    const audioFile = withAudio ? { audioFile: audioPath } : {};
-    ({ args, script } = buildFfmpegArgs(project, tmpPath, scriptPath, encode ? { ...encode, encoder, ...(cache ? { range: cache.range } : {}), ...audioFile } : audioFile));
+    const input = { pixels: pixels === 'nv12' ? ('nv12' as const) : ('rgba' as const), ...(withAudio ? { audioFile: audioPath } : {}) };
+    ({ args, script } = buildFfmpegArgs(project, tmpPath, scriptPath, encode ? { ...encode, encoder, ...(cache ? { range: cache.range } : {}), ...input } : input));
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e));
   }

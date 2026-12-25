@@ -1256,6 +1256,43 @@ const lastExportLog = () => {
     onCpu === 'processador' && expGpu.ok && info?.quadro === 'placa' && !info?.quadroNota && same > 40,
     JSON.stringify({ onCpu, quadro: info?.quadro, nota: info?.quadroNota ?? null, same, error: expGpu.error ?? null }),
   );
+  // Na placa, ela mesma converte e lê o quadro pronto enquanto os seguintes são desenhados. Se essa leitura cai no meio
+  // (aqui, de propósito, com dois quadros ainda nela), a exportação volta ao primeiro que faltou: nenhum some nem repete.
+  const mp4Lost = join(out, 'exportado-placa-caiu.mp4');
+  await ev(() => {
+    window.__diretorExportCanvas = 'placa';
+    const real = OffscreenCanvas.prototype.getContext;
+    let once = true;
+    OffscreenCanvas.prototype.getContext = function (kind, ...a) {
+      const gl = real.call(this, kind, ...a);
+      if (kind === 'webgl2' && gl && once && this.width === 1) {
+        once = false;
+        const fence = gl.fenceSync.bind(gl);
+        let n = 0;
+        gl.fenceSync = (...x) => {
+          const s = fence(...x);
+          if (++n === 30) gl.getExtension('WEBGL_lose_context').loseContext();
+          return s;
+        };
+      }
+      return gl;
+    };
+    window.__leituraDeVolta = () => (OffscreenCanvas.prototype.getContext = real);
+  });
+  const expLost = await ev((p) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: p }), mp4Lost);
+  await ev(() => {
+    window.__leituraDeVolta();
+    delete window.__leituraDeVolta;
+    delete window.__diretorExportCanvas;
+  });
+  const lost = lastExportLog();
+  const again = expLost.ok ? psnr(mp4Gpu, mp4Lost) : 0;
+  check(
+    'exportação pela placa: o quadro pronto é lido adiantado, e a leitura caindo no meio não perde nem repete quadro',
+    info?.leitura === 'adiantada' && !info?.leituraNota && expLost.ok && lost?.leituraNota === 'a leitura pela placa falhou' && lost?.leitura === 'adiantada' && again > 45,
+    JSON.stringify({ leitura: info?.leitura, nota: info?.leituraNota ?? null, caiu: lost?.leituraNota ?? null, depois: lost?.leitura, again, error: expLost.error ?? null }),
+  );
+  dropIfOk(mp4Lost, again > 45);
 }
 const probe = spawnSync(FFMPEG, ['-hide_banner', '-i', mp4], { encoding: 'utf8' }).stderr;
 const dur = /Duration: (\d+):(\d+):([\d.]+)/.exec(probe);

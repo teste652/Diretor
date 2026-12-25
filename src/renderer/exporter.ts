@@ -13,7 +13,9 @@ import { imageGetter, imagePool, previewImageGetter } from './images';
 import { fontsReady } from './fonts';
 import { ExportVideos } from './exportVideos';
 import { ExportTimer } from './exportTimer';
-import { framesAgree, hasPicture, isRealGpu } from '../core/exportSurface';
+import { framesAgree, hasPicture, isRealGpu, READER_MATCH_LIMIT } from '../core/exportSurface';
+import { rgbaToNv12 } from '../core/nv12';
+import { FRAMES_AHEAD, Nv12Reader } from './nv12Pass';
 import { ExportProbe, isProbeFrame } from '../core/exportProbe';
 import { waitGpu, watchNatives } from './exportNatives';
 import { frameWork } from '../core/exportWork';
@@ -314,16 +316,27 @@ async function renderAndEncode(
     ? { width: outW, height: outH, fps, videoBitrate: out.videoBitrate, audioBitrate: out.audioBitrate, quickSync: out.quickSync, loudness, content: out.content === 'video' ? ('video' as const) : ('both' as const) }
     : undefined;
   const cache = opts.cache;
-  const started = await api.exportStart(project, opts.outPath, encode, cache ? { key: cache.key, range: cache.range } : undefined);
-  if (!started) return cancelled;
-  if ('error' in started) return { ok: false, error: started.error };
+  const onGpu = hasRealGpu();
+  // Na placa, ela mesma converte e lê o quadro pronto, enquanto os seguintes são desenhados. O ffmpeg é avisado de que
+  // os quadros chegam em NV12, e continua assim até o fim (se a leitura falhar no meio, o processador converte).
+  let reader = onGpu && !(window as { __diretorDirectRead?: boolean }).__diretorDirectRead ? Nv12Reader.open(outW, outH) : null;
+  const nv12 = !!reader;
+  const started = await api.exportStart(project, opts.outPath, encode, cache ? { key: cache.key, range: cache.range } : undefined, nv12 ? 'nv12' : 'rgba').catch((e: unknown) => {
+    reader?.dispose();
+    throw e;
+  });
+  if (!started || 'error' in started) {
+    reader?.dispose();
+    return started ? { ok: false, error: started.error } : cancelled;
+  }
   const { jobId, outPath, encoder } = started;
   me.jobId = jobId;
   if (signal.cancelled) {
+    reader?.dispose();
     await api.exportCancel(jobId);
     return cancelled;
   }
-  let surface = exportSurface(outW, outH, hasRealGpu());
+  let surface = exportSurface(outW, outH, onGpu);
   /** O quadro na placa já foi conferido com o do processador (ou a exportação está no processador). */
   let surfaceChecked = !surface.gpu;
   let surfaceNote: string | undefined;
@@ -344,6 +357,37 @@ async function renderAndEncode(
   const probe = new ExportProbe();
   // O quadro anterior ainda indo para o ffmpeg enquanto este é desenhado (no máximo um de cada vez).
   let sending: Promise<boolean> | null = null;
+  /** Quantos quadros já foram para o ffmpeg (o próximo a mandar é este). */
+  let sent = 0;
+  const send = async (bytes: Uint8Array): Promise<boolean> => {
+    if (sending) {
+      const accepted = await timer.timeAsync('encode', () => sending!);
+      sending = null;
+      // false = o ffmpeg parou (erro, falta de espaço...) ou o usuário cancelou.
+      if (!accepted) return false;
+    }
+    sending = api.exportFrame(jobId, bytes);
+    sent++;
+    return true;
+  };
+  let readerLosses = 0;
+  let readNote: string | undefined;
+  const dropReader = (why: string) => {
+    reader?.dispose();
+    reader = null;
+    readNote = why;
+  };
+  /** Busca os quadros que a placa já leu, na ordem, até sobrarem `keep` nela, e manda ao ffmpeg. */
+  const collect = async (keep: number): Promise<'ok' | 'parou' | 'perdido'> => {
+    while (reader && reader.pending > keep) {
+      const r = reader;
+      const bytes = await timer.timeAsync('read', () => r.pull());
+      if (!bytes) return 'perdido';
+      if (!(await send(bytes))) return 'parou';
+    }
+    return 'ok';
+  };
+  const FFMPEG_STOPPED = 'O ffmpeg parou antes do fim da exportação.';
   const stop = async (error: string): Promise<ExportResult> => {
     if (sending) await sending.catch(() => false);
     sending = null;
@@ -388,6 +432,30 @@ async function renderAndEncode(
       await cutouts.open(project, t);
       await erases.open(project, t);
       const sample = isProbeFrame(f);
+      // A placa falhou com quadros ainda nela: volta ao primeiro que não saiu (cada quadro é sempre desenhado igual).
+      const rewind = () => {
+        if (surface.ctx.isContextLost?.()) {
+          dropReader('a placa reiniciou');
+          surfaceNote = 'a placa reiniciou';
+          surface = exportSurface(outW, outH, false);
+          surfaceChecked = true;
+          videos.setGpu(false);
+        } else {
+          dropReader('a leitura pela placa falhou');
+          if (++readerLosses <= 2) reader = Nv12Reader.open(outW, outH);
+          // O quadro na placa pode ter ido junto sem ela ter avisado ainda: o próximo é conferido de novo.
+          surfaceChecked = false;
+        }
+        f = sent - 1;
+      };
+      // Busca o que a placa já leu antes de pedir o desenho deste quadro (depois, a busca esperaria a vez dele na placa).
+      // No quadro de amostra ela termina todos os anteriores, senão o tempo deles entraria na conta deste.
+      const before = await collect(sample ? 0 : FRAMES_AHEAD - 1);
+      if (before === 'parou') return await stop(FFMPEG_STOPPED);
+      if (before === 'perdido') {
+        rewind();
+        continue;
+      }
       const draw = (on: ExportSurface, mark?: (kind: string, draws?: number) => void) =>
         renderFrame(on.ctx, project, t, {
           ...(mark ? { probe: mark } : {}),
@@ -426,6 +494,24 @@ async function renderAndEncode(
         });
       await paint(surface);
       if (signal.cancelled) return await stop('Cancelado.');
+      const progressed = () => {
+        lastMs = performance.now() - began;
+        opts.onProgress?.({ frame: f + 1, total, phase: f + 1 >= total ? 'finishing' : 'frames', ...(work ? { work: work[f + 1] / work[total] } : {}) });
+      };
+      if (reader && surfaceChecked) {
+        const r0 = performance.now();
+        const pushed = timer.time('read', () => reader!.push(surface.canvas)) && !surface.ctx.isContextLost?.();
+        // Só no fim e no quadro de amostra há o que buscar já.
+        const got = pushed ? await collect(sample || f + 1 >= total ? 0 : FRAMES_AHEAD) : 'perdido';
+        if (got === 'parou') return await stop(FFMPEG_STOPPED);
+        if (got === 'perdido') {
+          rewind();
+          continue;
+        }
+        if (sample) probe.read(performance.now() - r0);
+        progressed();
+        continue;
+      }
       let data = read(surface);
       if (surface.gpu && (surface.ctx.isContextLost?.() || !surfaceChecked)) {
         // A placa reiniciou no meio (o quadro lido não vale), ou o quadro na placa ainda não foi conferido: o mesmo
@@ -441,22 +527,23 @@ async function renderAndEncode(
           videos.setGpu(false);
           surfaceChecked = true;
           data = sure;
-        } else if (hasPicture(sure) || f + 1 >= SURFACE_CHECK_FRAMES) surfaceChecked = true;
+          if (reader) dropReader(surfaceNote);
+        } else {
+          if (hasPicture(sure) || f + 1 >= SURFACE_CHECK_FRAMES) surfaceChecked = true;
+          // A leitura convertida pela placa tem de dar o mesmo que converter aqui o quadro lido do jeito comum.
+          if (reader) {
+            const quick = reader.push(surface.canvas) ? await reader.pull() : null;
+            if (!quick || !framesAgree(quick, rgbaToNv12(data, outW, outH), READER_MATCH_LIMIT)) dropReader('a leitura pela placa não bateu com a comum');
+          }
+        }
       }
-      if (sending) {
-        const accepted = await timer.timeAsync('encode', () => sending!);
-        sending = null;
-        // false = o ffmpeg parou (erro, falta de espaço...) ou o usuário cancelou.
-        if (!accepted) return await stop('O ffmpeg parou antes do fim da exportação.');
-      }
-      sending = api.exportFrame(jobId, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-      lastMs = performance.now() - began;
-      opts.onProgress?.({ frame: f + 1, total, phase: f + 1 >= total ? 'finishing' : 'frames', ...(work ? { work: work[f + 1] / work[total] } : {}) });
+      if (!(await send(nv12 ? rgbaToNv12(data, outW, outH) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength)))) return await stop(FFMPEG_STOPPED);
+      progressed();
     }
     if (sending) {
       const accepted = await timer.timeAsync('encode', () => sending!);
       sending = null;
-      if (!accepted) return await stop('O ffmpeg parou antes do fim da exportação.');
+      if (!accepted) return await stop(FFMPEG_STOPPED);
     }
     // Os leitores de vídeo (ffmpeg) já não servem: fecha antes de esperar o arquivo final.
     await videos.dispose();
@@ -464,7 +551,7 @@ async function renderAndEncode(
     if (signal.cancelled) return await stop('Cancelado.');
     const res = await api.exportFinish(jobId);
     void api.exportLog?.(
-      timer.report({ kind: cache ? 'trecho' : 'video', ok: res.ok, encoder, size: `${outW}x${outH}`, fps, frames: total, seconds, videos: videos.report(), quadro: surface.gpu ? 'placa' : 'processador', placa: gpuRenderer().slice(0, 80), amostra: probe.report(), ...(surfaceNote ? { quadroNota: surfaceNote } : {}) }),
+      timer.report({ kind: cache ? 'trecho' : 'video', ok: res.ok, encoder, size: `${outW}x${outH}`, fps, frames: total, seconds, videos: videos.report(), quadro: surface.gpu ? 'placa' : 'processador', placa: gpuRenderer().slice(0, 80), amostra: probe.report(), ...(surfaceNote ? { quadroNota: surfaceNote } : {}), leitura: reader ? 'adiantada' : 'direta', ...(readNote ? { leituraNota: readNote } : {}) }),
     );
     if (res.ok) return { ok: true, outPath: res.outPath ?? outPath, warning: res.warning, encoder, frames: total, seconds };
     // Cancelar enquanto o ffmpeg finaliza é cancelamento, não "Falha na exportação".
@@ -475,6 +562,7 @@ async function renderAndEncode(
     return { ok: false, encoder, error: e instanceof Error ? e.message : String(e) };
   } finally {
     me.jobId = null;
+    reader?.dispose();
     await videos.dispose();
   }
 }
