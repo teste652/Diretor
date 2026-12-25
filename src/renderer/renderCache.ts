@@ -4,6 +4,9 @@
 // do trecho, em tamanho de prévia e a partir dos proxies; o arquivo vai para a
 // pasta dos proxies (teto de espaço junto com eles). O vídeo exportado nunca usa o cache.
 //
+// Um pedaço com Rastro ao andar é feito duas vezes: primeiro a versão rápida (sem o rastro, que desenha a cena até 32
+// vezes por quadro, e com metade dos quadros), para o vídeo inteiro tocar no tempo certo logo; depois a completa.
+//
 // O preparo é automático: com a pessoa parada, um pedaço pesado de cada vez, do mais perto da agulha para a frente. Os
 // quadros são desenhados nesta janela, então ele espera (sem perder o que fez) quando alguém dá play ou mexe.
 import { useSyncExternalStore } from 'react';
@@ -19,6 +22,8 @@ import {
   pieceAt,
   pieces,
   type PiecePart,
+  quickFps,
+  quickKey,
   rangeBars,
   RENDER_BITRATE,
   readyRangeAt,
@@ -54,13 +59,15 @@ export interface Preparing {
   running: boolean;
   held: boolean;
   progress: number;
+  /** Pedaços que já tocam na versão rápida e ainda vão ganhar a completa, com o Rastro ao andar. */
+  polishing: number;
 }
 
 /** Chave → arquivo dos trechos que existem no disco. */
 const files = new Map<string, string>();
 /** Chaves já perguntadas ao processo principal (as que não existem também). */
 const asked = new Set<string>();
-/** Pedaços (chaves) em que a prévia tocando não acompanhou, nesta sessão. */
+/** Pedaços (marcas) em que a prévia tocando não acompanhou, nesta sessão. */
 const slow = new Set<string>();
 /** Pedaços que falharam: quantas vezes e quando tentar de novo. */
 const failed = new Map<string, { times: number; at: number }>();
@@ -70,7 +77,7 @@ const RETRY_MS = 30_000;
 const skipped = new Set<string>();
 /** Pedaços que a pessoa pediu primeiro (clicando no trecho). */
 let first: string[] = [];
-let job: { key: string; part: PiecePart; progress: number; held: boolean; signal: { cancelled: boolean }; done: Promise<void> } | null = null;
+let job: { key: string; part: PiecePart; quick: boolean; progress: number; held: boolean; signal: { cancelled: boolean }; done: Promise<void> } | null = null;
 
 const AUTO_KEY = 'diretor.prepararSozinho';
 let auto = readAuto();
@@ -127,6 +134,11 @@ function heavyOf(p: Project): HeavyRange[] {
   return list;
 }
 
+/** O arquivo com que a prévia toca este pedaço: o completo ou, enquanto ele não sai, a versão rápida. */
+const fileOf = (x: PiecePart): string | undefined => files.get(x.key) ?? (x.trail ? files.get(quickKey(x.key)) : undefined);
+/** Os arquivos que um pedaço pode ter. */
+const namesOf = (x: PiecePart): string[] => (x.trail ? [x.key, quickKey(x.key)] : [x.key]);
+
 /** Pergunta ao processo principal quais destas chaves já têm arquivo. */
 function ask(keys: string[]): void {
   const api = window.diretor;
@@ -163,14 +175,15 @@ export const renderCache = {
   ranges(p: Project): CacheRange[] {
     if (rangesMemo?.p === p && rangesMemo.v === version) return rangesMemo.list;
     const heavy = heavyOf(p);
-    ask(heavy.flatMap((r) => r.pieces));
-    const list = heavy.flatMap((r) =>
-      rangeBars(r.parts, (k) => files.has(k), job?.key ?? null).map((b): CacheRange => {
+    ask(heavy.flatMap((r) => r.parts.flatMap(namesOf)));
+    const list = heavy.flatMap((r) => {
+      const ready = new Set(r.parts.filter(fileOf).map((x) => x.key));
+      return rangeBars(r.parts, (k) => ready.has(k), job?.key ?? null).map((b): CacheRange => {
         const base = { start: b.start, end: b.end, cost: r.cost, reasons: r.reasons, key: b.parts[0].key, pieces: b.parts.map((x) => x.key), parts: b.parts, state: b.state };
-        if (b.state === 'ready') return { ...base, path: files.get(b.parts[0].key) };
+        if (b.state === 'ready') return { ...base, path: fileOf(b.parts[0]) };
         return b.state === 'rendering' ? { ...base, progress: (job?.progress ?? 0) / b.parts.length } : base;
-      }),
-    );
+      });
+    });
     rangesMemo = { p, v: version, list };
     return list;
   },
@@ -196,9 +209,11 @@ export const renderCache = {
 
   /** A prévia tocando não acompanhou no instante `t`: o pedaço vira trecho pesado. */
   markSlow(p: Project, t: number): void {
+    // Já é um trecho pesado: não há o que marcar (refazer a lista no meio do play travava justamente quem já ia devagar).
+    if (heavyOf(p).some((r) => t >= r.start && t < r.end)) return;
     const pc = pieceAt(pieces(p, decodeSize), t);
-    if (!pc || slow.has(pc.key)) return;
-    slow.add(pc.key);
+    if (!pc || slow.has(pc.mark)) return;
+    slow.add(pc.mark);
     slowVersion++;
     emit();
   },
@@ -230,15 +245,17 @@ export const renderCache = {
   preparing(p: Project): Preparing {
     const parts = heavyOf(p).flatMap((r) => r.parts);
     const later = heavyLater(p);
-    const missing = parts.filter((x) => !files.has(x.key));
+    const missing = parts.filter((x) => !fileOf(x));
+    const polish = job && !job.quick && !missing.some((x) => x.key === job!.key);
     return {
       total: parts.length,
       done: parts.length - missing.length,
       waitingProxy: missing.filter((x) => !later.has(x.key)).length,
       given: missing.filter((x) => skipped.has(x.key) || (failed.get(x.key)?.times ?? 0) >= MAX_TRIES).length,
-      running: !!job,
+      running: !!job && !polish,
       held: !!job?.held,
       progress: job?.progress ?? 0,
+      polishing: auto ? parts.filter((x) => fileOf(x) && !files.has(x.key) && !skipped.has(x.key) && (failed.get(x.key)?.times ?? 0) < MAX_TRIES).length : 0,
     };
   },
 
@@ -251,8 +268,10 @@ export const renderCache = {
     if (job || exporterBusy() || cutouts.busy() || erases.busy() || !activity.idle()) return;
     const now = Date.now();
     const parts = heavyOf(p).flatMap((r) => r.parts);
-    ask(parts.map((x) => x.key));
-    const missing = parts.filter((x) => !files.has(x.key));
+    ask(parts.flatMap(namesOf));
+    // Primeiro o que ainda não toca pronto; com tudo tocando, a versão completa de cada um.
+    const unready = parts.filter((x) => !fileOf(x));
+    const missing = unready.length ? unready : parts.filter((x) => !files.has(x.key));
     first = first.filter((k) => missing.some((x) => x.key === k));
     const wanted = missing.find((x) => x.key === first[0]);
     if (!wanted && !auto) return;
@@ -266,7 +285,7 @@ export const renderCache = {
         }),
         time,
       );
-    if (next) void renderPart(p, next);
+    if (next) void renderPart(p, next, !!next.trail && !fileOf(next));
   },
 
   /** A pessoa pediu este trecho (a chave de uma barra): os pedaços dele passam na frente. */
@@ -318,19 +337,20 @@ function hold(lastFrameMs = 0): Promise<void> | null {
 }
 
 /** Renderiza um pedaço. Devolve true se ficou pronto. */
-async function renderPart(p: Project, part: PiecePart): Promise<boolean> {
+async function renderPart(p: Project, part: PiecePart, quick: boolean): Promise<boolean> {
   const { key } = part;
+  const file = quick ? quickKey(key) : key;
   const signal = { cancelled: false };
   const size = renderSize(p.settings.width, p.settings.height);
   let resolveDone!: () => void;
   const done = new Promise<void>((res) => (resolveDone = res));
-  job = { key, part, progress: 0, held: false, signal, done };
+  job = { key, part, quick, progress: 0, held: false, signal, done };
   emit();
   try {
     const res = await exportProject(p, {
       signal,
-      output: { ...size, fps: p.settings.fps, videoBitrate: RENDER_BITRATE, audioBitrate: 160_000, quickSync: true, volume: 'original' },
-      cache: { key, range: { start: part.start, end: part.end }, resolve: (m) => proxies.readyPath(m), hold },
+      output: { ...size, fps: quick ? quickFps(p.settings.fps) : p.settings.fps, videoBitrate: RENDER_BITRATE, audioBitrate: 160_000, quickSync: true, volume: 'original', ...(quick ? { draft: true } : {}) },
+      cache: { key: file, range: { start: part.start, end: part.end }, resolve: (m) => proxies.readyPath(m), hold },
       onProgress: (pr) => {
         if (!job || pr.phase !== 'frames') return;
         const v = pr.total ? pr.frame / pr.total : 0;
@@ -341,8 +361,8 @@ async function renderPart(p: Project, part: PiecePart): Promise<boolean> {
       },
     });
     if (res.ok && res.outPath) {
-      files.set(key, res.outPath);
-      asked.add(key);
+      files.set(file, res.outPath);
+      asked.add(file);
       failed.delete(key);
       return true;
     }

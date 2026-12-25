@@ -20,7 +20,7 @@ export interface PreviewFacts {
   /** Andamento da exportação (null: nada exportando). */
   exporting: number | null;
   /** Pedaços pesados: total, prontos, esperando a cópia leve e desistidos (falharam ou foram cancelados). */
-  prep: { total: number; done: number; waitingProxy: number; given: number; running: boolean; held: boolean; progress: number };
+  prep: { total: number; done: number; waitingProxy: number; given: number; running: boolean; held: boolean; progress: number; polishing?: number };
   /** O preparo automático está ligado. */
   auto: boolean;
 }
@@ -72,6 +72,8 @@ export function previewStatus(f: PreviewFacts): PreviewStatus {
   }
   if (f.proxies) return { tone: 'work', text: `Cópia leve ${pct(f.proxyProgress)}`, hint: 'Fazendo a cópia leve dos vídeos, para a prévia tocar mais lisa.' };
   if (missing > 0) return { tone: 'warn', text: `${n(missing, 'trecho', 'trechos')} sem preparar`, hint: 'Foram cancelados ou falharam. Clique no trecho laranja da linha do tempo para tentar de novo.' };
+  if (f.prep.polishing)
+    return { tone: 'good', text: 'Prévia pronta', hint: `Dá para tocar tudo no tempo certo. Quando você para de mexer, o Diretor põe o Rastro ao andar (${n(f.prep.polishing, 'trecho falta', 'trechos faltam')}).` };
   if (f.prep.total > 0) return { tone: 'good', text: 'Prévia pronta', hint: 'Todos os trechos pesados já estão preparados.' };
   return { tone: 'idle', text: '', hint: '' };
 }

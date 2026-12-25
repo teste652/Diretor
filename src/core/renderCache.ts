@@ -6,9 +6,9 @@
 //
 // Puro (sem DOM nem disco): a interface e o processo principal só executam.
 
-import { fileKey } from './fileRev';
+import { fileKey, fileRevs } from './fileRev';
 import { levelPath } from './stack';
-import { type Clip, type Keyframe, type MediaItem, type Project, is3D } from './model';
+import { type Clip, type Keyframe, type MediaItem, type Project, type TitleClip, is3D } from './model';
 import { DUCK_ATTACK, DUCK_HOLD, DUCK_RELEASE, voiceClips } from './audio/plan';
 
 /** A suavização na chave: a curva própria entra com os números (as outras ficam como eram, sem invalidar o cache). */
@@ -35,6 +35,9 @@ export const RENDER_CACHE_VERSION = 2;
 /** Pedaço máximo (s) para julgar um trecho longo sem mudar de clipe (um tropeço não marca o vídeo inteiro). */
 export const PIECE_SECONDS = 4;
 
+/** Trecho leve mais curto que isto (s) entre dois pesados entra no preparo junto (trocar de um para o outro aparecia). */
+const LIGHT_GAP = 1;
+
 /**
  * Acima disto, o trecho é pesado. A unidade é "um vídeo 1080p a 30 fps" no
  * notebook de referência (Core i5-1235U, Iris Xe): até ~2 a prévia acompanha.
@@ -51,6 +54,8 @@ export interface Piece {
   /** Por que pesa (em português, para a dica do trecho). */
   reasons: string[];
   key: string;
+  /** Marca barata do pedaço (as camadas dele e onde cada uma está), para lembrar onde a prévia tropeçou. */
+  mark: string;
 }
 
 export interface HeavyRange {
@@ -72,14 +77,25 @@ export interface PiecePart {
   key: string;
   start: number;
   end: number;
+  /** Alguma camada tem Rastro ao andar: sai primeiro a versão rápida (sem ele, até 30 quadros por segundo). */
+  trail?: boolean;
 }
+
+/** O arquivo da versão rápida de um pedaço, ao lado do completo. */
+export const quickKey = (key: string): string => hash64(`rapida ${key}`);
+/** Quadros por segundo da versão rápida: metade dos do projeto acima de 30. */
+export const quickFps = (fps: number): number => (fps > 30 ? fps / 2 : fps);
 
 const EPS = 1e-6;
 const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
 const FULL_HD = 1920 * 1080;
 
+/** Guardado por clipe (cada edição gera um novo): os pedaços perguntam isto milhares de vezes. */
+const moving = new WeakMap<Clip, boolean>();
 function animated(c: Clip): boolean {
-  return Object.values(c.props).some((p) => p.keyframes.length > 0);
+  let v = moving.get(c);
+  if (v === undefined) moving.set(c, (v = Object.values(c.props).some((p) => p.keyframes.length > 0)));
+  return v;
 }
 
 /**
@@ -88,6 +104,8 @@ function animated(c: Clip): boolean {
  * legendas, a linha do tempo levava dezenas de milissegundos a cada mudança só para achar os trechos pesados.
  */
 interface ProjectIndex {
+  /** As marcas dos arquivos trocados no disco quando isto foi montado (elas entram nas chaves). */
+  revs: number;
   visible: Set<string>;
   media: Map<string, MediaItem>;
   trackIndex: Map<string, number>;
@@ -96,15 +114,20 @@ interface ProjectIndex {
   trOut: Map<string, unknown[]>;
   /** Clipes das faixas visíveis na ordem da chave (faixa por faixa, e na ordem do projeto), com onde aparecem. */
   order: { c: Clip; s: number; e: number }[];
-  /** Partes da chave de cada clipe que não dependem do trecho (feitas na primeira vez que o clipe aparece numa chave). */
-  sig: Map<string, { props: Record<string, unknown>; par: unknown[] }>;
+  /** O texto de cada clipe na chave, antes e depois do número que diz onde ele começa no trecho (null: depende mais do trecho; ver clipKey). */
+  sig: Map<string, readonly [string, string] | null>;
+  pathOf: ReturnType<typeof levelPath>;
+  waves: boolean;
+  morphs: boolean;
+  /** As frases que nascem de cada título (Virar a próxima frase). */
+  next: Map<string, TitleClip[]>;
 }
 
 const indexes = new WeakMap<Project, ProjectIndex>();
 
 function indexOf(p: Project): ProjectIndex {
   const hit = indexes.get(p);
-  if (hit) return hit;
+  if (hit?.revs === fileRevs()) return hit;
   const visible = new Set(p.tracks.filter((t) => !t.hidden).map((t) => t.id));
   const spans = transitionSpans(p);
   const byTrack = new Map<string, Clip[]>();
@@ -129,6 +152,7 @@ function indexOf(p: Project): ProjectIndex {
   // número só dela: o mesmo som ali não abaixa na fala nem passa pela limpeza da voz.
   for (const t of p.tracks) trackIndex.set(t.id, t.kind === 'effects' || t.kind === 'voice' || t.kind === 'sfx' ? n - 0.5 : t.kind === 'sounds' ? n - 0.25 : n++);
   const ix: ProjectIndex = {
+    revs: fileRevs(),
     visible,
     media: new Map(p.media.map((m) => [m.id, m])),
     trackIndex,
@@ -137,7 +161,18 @@ function indexOf(p: Project): ProjectIndex {
     trOut: new Map(spans.map((sp) => [sp.a.id, [sp.type, r6(sp.duration), sp.direction]])),
     order,
     sig: new Map(),
+    pathOf: levelPath(p),
+    waves: hasWaves(p),
+    morphs: hasMorphs(p),
+    next: new Map(),
   };
+  if (ix.morphs)
+    for (const x of p.clips) {
+      if (x.kind !== 'title' || !x.morph?.from) continue;
+      const list = ix.next.get(x.morph.from);
+      if (list) list.push(x);
+      else ix.next.set(x.morph.from, [x]);
+    }
   indexes.set(p, ix);
   return ix;
 }
@@ -276,18 +311,19 @@ export function pieces(p: Project, decode: DecodeSize, end = projectEnd(p)): Pie
     for (let k = 0; k < n; k++) {
       const s = r6(a + ((b - a) * k) / n);
       const e = r6(a + ((b - a) * (k + 1)) / n);
-      out.push(lazyKey({ start: s, end: e, cost, reasons }, p));
+      out.push(lazyKey({ start: s, end: e, cost, reasons }, p, clips));
     }
   }
   return out;
 }
 
-/** Um pedaço com a chave feita na primeira leitura (e guardada). */
-function lazyKey(pc: Omit<Piece, 'key'>, p: Project): Piece {
+/** Um pedaço com a chave e a marca feitas na primeira leitura (e guardadas). */
+function lazyKey(pc: Omit<Piece, 'key' | 'mark'>, p: Project, clips: readonly Clip[]): Piece {
   let key: string | undefined;
-  return Object.defineProperty(pc, 'key', {
-    enumerable: true,
-    get: () => (key ??= rangeKey(p, pc.start, pc.end)),
+  let mark: string | undefined;
+  return Object.defineProperties(pc, {
+    key: { enumerable: true, get: () => (key ??= rangeKey(p, pc.start, pc.end)) },
+    mark: { enumerable: false, get: () => (mark ??= hash64(clips.map((c) => `${c.id}@${r6(c.start - pc.start)}`).join('|') + `|${r6(pc.end - pc.start)}`)) },
   }) as Piece;
 }
 
@@ -297,31 +333,84 @@ function projectEnd(p: Project): number {
 
 /**
  * Trechos pesados: pedaços seguidos acima de HEAVY_COST ou em que a prévia
- * tocando não acompanhou (`slow`, chaves de pedaço medidas nesta sessão).
+ * tocando não acompanhou (`slow`, marcas de pedaço medidas nesta sessão).
  */
 export function heavyRanges(p: Project, decode: DecodeSize, slow: ReadonlySet<string> = new Set()): HeavyRange[] {
-  const out: HeavyRange[] = [];
-  let cur: HeavyRange | null = null;
+  const runs: Piece[][] = [];
+  const why = new Map<Piece, string[]>();
+  let run: Piece[] | null = null;
+  // Pedaços leves depois de um pesado: entram no trecho se logo vier outro pesado.
+  let gap: Piece[] = [];
   for (const pc of pieces(p, decode)) {
-    // Sem tropeço medido, a chave de um pedaço leve nem é feita.
-    const measured = slow.size > 0 && slow.has(pc.key);
+    // Sem tropeço medido, a marca de um pedaço leve nem é feita.
+    const measured = slow.size > 0 && pc.cost <= HEAVY_COST && slow.has(pc.mark);
     if (pc.cost <= HEAVY_COST && !measured) {
-      cur = null;
+      gap.push(pc);
+      if (run && pc.end - gap[0].start >= LIGHT_GAP - EPS) run = null;
       continue;
     }
-    const reasons = measured && !pc.reasons.length ? ['a prévia não acompanhou aqui'] : pc.reasons;
-    if (cur && Math.abs(cur.end - pc.start) < EPS) {
-      cur.end = pc.end;
-      cur.cost = Math.max(cur.cost, pc.cost);
-      for (const r of reasons) if (!cur.reasons.includes(r)) cur.reasons.push(r);
-      cur.pieces.push(pc.key);
-      cur.parts.push({ key: pc.key, start: pc.start, end: pc.end });
-    } else {
-      cur = { start: pc.start, end: pc.end, cost: pc.cost, reasons: [...reasons], key: '', pieces: [pc.key], parts: [{ key: pc.key, start: pc.start, end: pc.end }] };
-      out.push(cur);
-    }
+    if (measured && !pc.reasons.length) why.set(pc, ['a prévia não acompanhou aqui']);
+    else why.set(pc, pc.reasons);
+    if (run) run.push(...gap, pc);
+    else runs.push((run = [pc]));
+    gap = [];
   }
-  for (const r of out) r.key = rangeKey(p, r.start, r.end);
+  const marks = cutMarks(p);
+  const ix = indexOf(p);
+  const trails = ix.order.filter((o) => 'motionBlur' in o.c && o.c.motionBlur);
+  return runs.map((list) => {
+    const parts = joinPieces(list, marks).map((x): PiecePart => {
+      const only = x.length === 1 ? x[0] : null;
+      const [start, end] = [x[0].start, x[x.length - 1].end];
+      const trail = trails.some((o) => o.s < end - EPS && o.e > start + EPS);
+      return { start, end, key: only ? only.key : rangeKey(p, start, end), ...(trail ? { trail } : {}) };
+    });
+    const reasons: string[] = [];
+    for (const pc of list) for (const r of why.get(pc) ?? []) if (!reasons.includes(r)) reasons.push(r);
+    const [start, end] = [list[0].start, list[list.length - 1].end];
+    return { start, end, cost: list.reduce((m, x) => Math.max(m, x.cost), 0), reasons, key: hash64(parts.map((x) => x.key).join()), pieces: parts.map((x) => x.key), parts };
+  });
+}
+
+/** Uma marca para cada instante em que alguma camada começa ou acaba: sai das camadas, não da hora. */
+function cutMarks(p: Project): Map<number, string> {
+  const at = new Map<number, string>();
+  for (const c of p.clips)
+    for (const [t, side] of [[c.start, '<'], [c.start + c.duration, '>']] as const) at.set(r6(t), `${at.get(r6(t)) ?? ''}${side}${c.id}`);
+  return at;
+}
+
+/** Pedaço preparado mais curto que se aceita quando há onde cortar depois (s). */
+const JOIN_MIN = 1.5;
+
+/**
+ * Junta pedaços curtos num arquivo só, de até PIECE_SECONDS. Num projeto com centenas de camadas, algo começa ou acaba a
+ * cada poucos quadros: um arquivo para cada pedaço dava centenas deles, muitos com um quadro só, e a prévia passava o
+ * tempo abrindo arquivo em vez de tocar.
+ *
+ * O corte é escolhido pelas camadas que começam ou acabam nele (a menor marca entre os cortes possíveis), e não pela
+ * conta desde o começo do trecho: assim, uma edição no começo não muda de lugar todos os cortes seguintes, e o que já
+ * estava pronto adiante continua valendo.
+ */
+function joinPieces(list: readonly Piece[], marks: ReadonlyMap<number, string>): Piece[][] {
+  const out: Piece[][] = [];
+  for (let i = 0; i < list.length; ) {
+    const from = list[i].start;
+    let last = i;
+    while (last + 1 < list.length && list[last + 1].end - from <= PIECE_SECONDS + EPS) last++;
+    let cut = last;
+    if (last + 1 < list.length) {
+      let best: string | undefined;
+      for (let j = i; j <= last; j++) {
+        const mark = marks.get(r6(list[j].end));
+        if (!mark || list[j].end - from < JOIN_MIN) continue;
+        const h = hash64(mark);
+        if (best === undefined || h < best) (best = h), (cut = j);
+      }
+    }
+    out.push(list.slice(i, cut + 1));
+    i = cut + 1;
+  }
   return out;
 }
 
@@ -347,132 +436,13 @@ const propsKey = (c: Clip) =>
  */
 export function rangeSignature(p: Project, a: number, b: number): string {
   const ix = indexOf(p);
-  const { media, trackIndex, hiddenVideo, trOut } = ix;
-  // Vídeo de faixa oculta não aparece, mas o som segue as regras da exportação: entra só se a faixa de vídeo está visível.
-  const pathOf = levelPath(p);
-  const waves = hasWaves(p);
-  const morphs = hasMorphs(p);
-  const clips = clipsIn(ix, a, b).map((c) => {
-    let fixed = ix.sig.get(c.id);
-    if (!fixed) {
-      fixed = {
-        props: propsKey(c),
-        // Tela Motion 3D: o 3D ligado, a camada seguida (com as propriedades dela, que movem esta) e o volume.
-        par: parentChain(p, c),
-      };
-      ix.sig.set(c.id, fixed);
-    }
-    const { props, par } = fixed;
-    const base = {
-      k: c.kind,
-      tr: trackIndex.get(c.trackId),
-      s: r6(c.start - a),
-      d: r6(c.duration),
-      props,
-      // 2: um trecho preparado com o 3D parado (antes de 24/dez/2026) ficou com as letras chapadas, e precisa ser refeito.
-      ...('threeD' in c && c.threeD ? { d3: 2 } : {}),
-      ...(par.length ? { par } : {}),
-      // A máscara: a forma e o inverter (os números dela já estão nas props).
-      ...('mask' in c && c.mask ? { mk: c.mask } : {}),
-      // O recorte por outra camada (a outra entra no trecho como uma camada comum).
-      ...('matte' in c && c.matte ? { mt: c.matte } : {}),
-      // Presa no 3D do vídeo: o lugar dela em cada quadro.
-      ...('glue' in c && c.glue ? { gl: glueKey(c.glue) } : {}),
-      ...('pin' in c && c.pin ? { pn: pinKey(c.pin) } : {}),
-      // Fundo (atrás do vídeo): muda a ordem de desenho.
-      ...('behind' in c && c.behind ? { bh: 1 } : {}),
-      // Modo de mistura (Clarear, Somar...) e Selecionar por cor.
-      ...('blend' in c && c.blend ? { bl: c.blend } : {}),
-      // Desfoque da camada e luz da cena (o que está atrás já entra como camada).
-      ...('blur' in c && c.blur ? { bu: c.blur } : {}),
-      ...('sceneLight' in c && c.sceneLight ? { sl: c.sceneLight } : {}),
-      ...('colorKey' in c && c.colorKey ? { ck: c.colorKey } : {}),
-      // Sombra, cópias e desfoque de movimento.
-      ...('shadow' in c && c.shadow ? { sh: c.shadow } : {}),
-      ...('shadow2' in c && c.shadow2 ? { sh2: c.shadow2 } : {}),
-      ...('shadow3' in c && c.shadow3 ? { sh3: c.shadow3 } : {}),
-      ...('repeat' in c && c.repeat ? { rp: c.repeat } : {}),
-      ...('motionBlur' in c && c.motionBlur ? { mb: c.motionBlur } : {}),
-      // Efeitos de texto (entrada, o tempo todo, saída e estilo).
-      ...('textFx' in c && c.textFx ? { fx: c.textFx } : {}),
-      // Efeito de vídeo dentro do clipe (o modelo, a força e o trecho).
-      ...('videoFx' in c && c.videoFx ? { vfx: c.videoFx } : {}),
-    };
-    // O desenho destes mudou (dez/2026): o grupo some como uma peça só, e o ponto fixo do título vale no 3D.
-    if (c.kind === 'title' && c.anchor && is3D(c)) Object.assign(base, { v2: 1 });
-    // 2: o grupo vale como uma peça só também na máscara, na sombra e no resto do visual, e a ordem dele no 3D mudou.
-    if (c.kind === 'shape' && c.group) Object.assign(base, { v2: 2, ...(c.group.clipBy ? { cb: c.group.clipBy } : {}) });
-    // Onda em círculo: a onda em si, e nas cenas dela (a camada ou os grupos em que está) quando cada onda passa.
-    if (c.kind === 'shape' && c.wave) Object.assign(base, { wv: c.wave });
-    if (waves) {
-      const wt: unknown[] = [];
-      const seen = new Set<string>();
-      for (let x: Clip | undefined = c; x && !seen.has(x.id); x = groupOf(p, x)) {
-        seen.add(x.id);
-        for (const r of waveRoles(p, x.id)) wt.push([r.role, r6(r.wave.start - a), r6(r.wave.duration), r.wave.wave.close ? 1 : 0]);
-      }
-      if (wt.length) Object.assign(base, { wt });
-    }
-    // Uma frase virando a outra: a passagem e a frase de antes (o texto, a letra e o lugar dela) na frase que nasce; e na
-    // de antes, a hora em que ela some.
-    if (c.kind === 'title' && morphs) {
-      if (c.morph) {
-        const from = p.clips.find((x) => x.id === c.morph!.from);
-        Object.assign(base, { mf: [c.morph, from && from.kind === 'title' ? [from.text, from.style, from.words ?? 0, from.emphasis ?? 0, r6(from.start - a), r6(from.duration), propsKey(from), parentChain(p, from)] : 0] });
-      }
-      const gone = p.clips.flatMap((x) => (x.kind === 'title' && x.morph?.from === c.id ? [r6(morphStart(x) - a)] : []));
-      if (gone.length) Object.assign(base, { mg: gone });
-    }
-    if (c.kind === 'image') {
-      const m = media.get(c.mediaId);
-      // O encaixe (Preencher, Ajustar) muda o tamanho da imagem no quadro.
-      return { ...base, m: m ? [fileKey(m.path), m.width, m.height] : null, ...(c.fit ? { fit: c.fit } : {}), ...(c.solid ? { solid: c.solid } : {}) };
-    }
-    if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.anchor ? { an: c.anchor } : {}), ...(c.solid ? { solid: c.solid } : {}), ...(isLinked(c) ? { lk: linkKey(p, c) } : {}) };
-    if (c.kind === 'camera') return { ...base, ...(c.fogColor ? { fc: c.fogColor } : {}) };
-    // Efeito de vídeo: o modelo, a semente e os letreiros (a força está nas props). O desenho depende do tempo
-    // dentro do bloco, que já entra pelo começo (s).
-    if (c.kind === 'effect') return { ...base, ef: c.effect };
-    // Efeito de som por fora: muda o som de tudo o que toca no trecho.
-    if (c.kind === 'sfx') return { ...base, sfx: c.soundFx };
-    if (c.kind === 'video' || c.kind === 'audio') {
-      const m = media.get(c.mediaId);
-      // A cor que não é número animável (curvas e look) também muda o trecho; o id de uma LUT importada nunca muda de conteúdo.
-      const col = c.kind === 'video' && c.color ? { col: c.color } : {};
-      // A transição da emenda do fim (o tipo, a duração que vale e a direção) muda o trecho em volta do corte.
-      const tr = trOut.get(c.id);
-      if (tr) Object.assign(col, { tr });
-      // O quadro parado mostra sempre o mesmo quadro (e não tem som).
-      if (c.kind === 'video' && c.freeze) Object.assign(col, { fz: 1 });
-      // Na frente das imagens: muda a ordem de desenho.
-      if (c.kind === 'video' && c.front) Object.assign(col, { fr: 1 });
-      // Recorte automático da pessoa: muda quem fica na frente das camadas "Atrás da pessoa".
-      if (c.kind === 'video' && c.cutout) Object.assign(col, { ct: CUTOUT_VERSION, ...(c.cutoutTune ? { ctt: c.cutoutTune } : {}), ...(c.cutoutPaint ? { cpt: c.cutoutPaint } : {}) });
-      // Riscos e manchas apagados.
-      const er = c.kind === 'video' ? c.erase?.filter((x) => !x.off).map(({ from, to, area, soft }) => [from, to, area, soft ?? 0]) : undefined;
-      if (er?.length) Object.assign(col, { er: [ERASE_VERSION, er] });
-      // A linha na faixa Vídeo (por cima ou por baixo de outro vídeo): muda a ordem de desenho.
-      if (c.kind === 'video' && c.row) Object.assign(col, { rw: c.row });
-      // O nível na frente (o dela e o dos grupos em que está): muda a ordem de desenho.
-      const lv = pathOf(c);
-      if (lv) Object.assign(col, { lv });
-      // A velocidade muda que quadro (e que som) aparece em cada instante do trecho.
-      if (c.speed && c.speed !== 1) Object.assign(col, { sp: c.speed });
-      // O efeito de som muda o som do trecho.
-      if (c.soundFx) Object.assign(col, { sfx: c.soundFx });
-      if (c.tone) Object.assign(col, { eq: c.tone });
-      return { ...base, in: r6(c.in), m: m ? [fileKey(m.path), r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };
-    }
-    // O contador (o número está nas props) e a âncora mudam o desenho do título.
-    const extra = c.kind === 'title' ? { ...(c.solid ? { solid: c.solid } : {}), ...(c.counter ? { ct: c.counter } : {}), ...(c.anchor ? { an: c.anchor } : {}), ...(c.words ? { wd: c.words } : {}) } : {};
-    // As palavras em destaque (cor e fundo delas).
-    if ('emphasis' in c && c.emphasis?.length) Object.assign(extra, { em: c.emphasis });
-    return { ...base, text: c.text, style: c.style, ...extra };
-  });
+  const { media, trackIndex, hiddenVideo } = ix;
+  const shown = clipsIn(ix, a, b);
+  const clips = shown.map((c) => clipKey(p, ix, c, a));
   // Música abaixando: depende da fala um pouco antes e depois do trecho.
   let dk: unknown = null;
   const duck = p.audio?.duck;
-  if (duck?.on && clips.some((c) => c.k === 'audio' && c.tr !== trackIndex.get(p.tracks.find((t) => t.kind === 'voice')?.id ?? ''))) {
+  if (duck?.on && shown.some((c) => c.kind === 'audio' && trackIndex.get(c.trackId) !== trackIndex.get(p.tracks.find((t) => t.kind === 'voice')?.id ?? ''))) {
     const pad = DUCK_HOLD + DUCK_ATTACK + DUCK_RELEASE;
     dk = [
       r6(duck.depthDb),
@@ -482,7 +452,138 @@ export function rangeSignature(p: Project, a: number, b: number): string {
     ];
   }
   const { width, height, fps } = p.settings;
-  return JSON.stringify({ v: RENDER_CACHE_VERSION, w: width, h: height, fps: r6(fps), len: r6(b - a), hv: hiddenVideo, clips, ...(dk ? { dk } : {}) });
+  const head = JSON.stringify({ v: RENDER_CACHE_VERSION, w: width, h: height, fps: r6(fps), len: r6(b - a), hv: hiddenVideo });
+  return `${head.slice(0, -1)},"clips":[${clips.join(',')}]${dk ? `,"dk":${JSON.stringify(dk)}` : ''}}`;
+}
+
+/**
+ * O texto de um clipe na chave. Só o começo dele (`s`) e a passagem de uma onda ou de uma frase dependem do trecho: o
+ * resto é feito uma vez por projeto. Refazer tudo a cada trecho custava mais de um segundo num projeto de mil camadas, e
+ * isso acontecia no meio do play.
+ */
+function clipKey(p: Project, ix: ProjectIndex, c: Clip, a: number): string {
+  let hit = ix.sig.get(c.id);
+  if (hit === undefined) {
+    const { k, tr, s: _, ...rest } = clipSignature(p, ix, c, c.start);
+    const head = JSON.stringify({ k, tr });
+    // Com uma onda ou uma frase passando, o texto depende do trecho em mais lugares: é feito de novo em cada um.
+    hit = 'wt' in rest || 'mf' in rest || 'mg' in rest ? null : [`${head.slice(0, -1)},"s":`, `,${JSON.stringify(rest).slice(1)}`];
+    ix.sig.set(c.id, hit);
+  }
+  return hit ? hit[0] + JSON.stringify(r6(c.start - a)) + hit[1] : JSON.stringify(clipSignature(p, ix, c, a));
+}
+
+/** O que um clipe mostra e toca, com os tempos contados a partir de `a`. */
+function clipSignature(p: Project, ix: ProjectIndex, c: Clip, a: number): { k: string; tr: number | undefined; s: number } & Record<string, unknown> {
+  const { media, trackIndex, trOut, pathOf, waves, morphs } = ix;
+  const props = propsKey(c);
+  // Tela Motion 3D: o 3D ligado, a camada seguida (com as propriedades dela, que movem esta) e o volume.
+  const par = parentChain(p, c);
+  const base = {
+    k: c.kind,
+    tr: trackIndex.get(c.trackId),
+    s: r6(c.start - a),
+    d: r6(c.duration),
+    props,
+    // 2: um trecho preparado com o 3D parado (antes de 24/dez/2026) ficou com as letras chapadas, e precisa ser refeito.
+    ...('threeD' in c && c.threeD ? { d3: 2 } : {}),
+    ...(par.length ? { par } : {}),
+    // A máscara: a forma e o inverter (os números dela já estão nas props).
+    ...('mask' in c && c.mask ? { mk: c.mask } : {}),
+    // O recorte por outra camada (a outra entra no trecho como uma camada comum).
+    ...('matte' in c && c.matte ? { mt: c.matte } : {}),
+    // Presa no 3D do vídeo: o lugar dela em cada quadro.
+    ...('glue' in c && c.glue ? { gl: glueKey(c.glue) } : {}),
+    ...('pin' in c && c.pin ? { pn: pinKey(c.pin) } : {}),
+    // Fundo (atrás do vídeo): muda a ordem de desenho.
+    ...('behind' in c && c.behind ? { bh: 1 } : {}),
+    // Modo de mistura (Clarear, Somar...) e Selecionar por cor.
+    ...('blend' in c && c.blend ? { bl: c.blend } : {}),
+    // Desfoque da camada e luz da cena (o que está atrás já entra como camada).
+    ...('blur' in c && c.blur ? { bu: c.blur } : {}),
+    ...('sceneLight' in c && c.sceneLight ? { sl: c.sceneLight } : {}),
+    ...('colorKey' in c && c.colorKey ? { ck: c.colorKey } : {}),
+    // Sombra, cópias e desfoque de movimento.
+    ...('shadow' in c && c.shadow ? { sh: c.shadow } : {}),
+    ...('shadow2' in c && c.shadow2 ? { sh2: c.shadow2 } : {}),
+    ...('shadow3' in c && c.shadow3 ? { sh3: c.shadow3 } : {}),
+    ...('repeat' in c && c.repeat ? { rp: c.repeat } : {}),
+    ...('motionBlur' in c && c.motionBlur ? { mb: c.motionBlur } : {}),
+    // Efeitos de texto (entrada, o tempo todo, saída e estilo).
+    ...('textFx' in c && c.textFx ? { fx: c.textFx } : {}),
+    // Efeito de vídeo dentro do clipe (o modelo, a força e o trecho).
+    ...('videoFx' in c && c.videoFx ? { vfx: c.videoFx } : {}),
+  };
+  // O desenho destes mudou (dez/2026): o grupo some como uma peça só, e o ponto fixo do título vale no 3D.
+  if (c.kind === 'title' && c.anchor && is3D(c)) Object.assign(base, { v2: 1 });
+  // 2: o grupo vale como uma peça só também na máscara, na sombra e no resto do visual, e a ordem dele no 3D mudou.
+  if (c.kind === 'shape' && c.group) Object.assign(base, { v2: 2, ...(c.group.clipBy ? { cb: c.group.clipBy } : {}) });
+  // Onda em círculo: a onda em si, e nas cenas dela (a camada ou os grupos em que está) quando cada onda passa.
+  if (c.kind === 'shape' && c.wave) Object.assign(base, { wv: c.wave });
+  if (waves) {
+    const wt: unknown[] = [];
+    const seen = new Set<string>();
+    for (let x: Clip | undefined = c; x && !seen.has(x.id); x = groupOf(p, x)) {
+      seen.add(x.id);
+      for (const r of waveRoles(p, x.id)) wt.push([r.role, r6(r.wave.start - a), r6(r.wave.duration), r.wave.wave.close ? 1 : 0]);
+    }
+    if (wt.length) Object.assign(base, { wt });
+  }
+  // Uma frase virando a outra: a passagem e a frase de antes (o texto, a letra e o lugar dela) na frase que nasce; e na
+  // de antes, a hora em que ela some.
+  if (c.kind === 'title' && morphs) {
+    if (c.morph) {
+      const from = p.clips.find((x) => x.id === c.morph!.from);
+      Object.assign(base, { mf: [c.morph, from && from.kind === 'title' ? [from.text, from.style, from.words ?? 0, from.emphasis ?? 0, r6(from.start - a), r6(from.duration), propsKey(from), parentChain(p, from)] : 0] });
+    }
+    const gone = (ix.next.get(c.id) ?? []).map((x) => r6(morphStart(x) - a));
+    if (gone.length) Object.assign(base, { mg: gone });
+  }
+  if (c.kind === 'image') {
+    const m = media.get(c.mediaId);
+    // O encaixe (Preencher, Ajustar) muda o tamanho da imagem no quadro.
+    return { ...base, m: m ? [fileKey(m.path), m.width, m.height] : null, ...(c.fit ? { fit: c.fit } : {}), ...(c.solid ? { solid: c.solid } : {}) };
+  }
+  if (c.kind === 'shape') return { ...base, shape: c.shape, ...(c.anchor ? { an: c.anchor } : {}), ...(c.solid ? { solid: c.solid } : {}), ...(isLinked(c) ? { lk: linkKey(p, c) } : {}) };
+  if (c.kind === 'camera') return { ...base, ...(c.fogColor ? { fc: c.fogColor } : {}) };
+  // Efeito de vídeo: o modelo, a semente e os letreiros (a força está nas props). O desenho depende do tempo
+  // dentro do bloco, que já entra pelo começo (s).
+  if (c.kind === 'effect') return { ...base, ef: c.effect };
+  // Efeito de som por fora: muda o som de tudo o que toca no trecho.
+  if (c.kind === 'sfx') return { ...base, sfx: c.soundFx };
+  if (c.kind === 'video' || c.kind === 'audio') {
+    const m = media.get(c.mediaId);
+    // A cor que não é número animável (curvas e look) também muda o trecho; o id de uma LUT importada nunca muda de conteúdo.
+    const col = c.kind === 'video' && c.color ? { col: c.color } : {};
+    // A transição da emenda do fim (o tipo, a duração que vale e a direção) muda o trecho em volta do corte.
+    const tr = trOut.get(c.id);
+    if (tr) Object.assign(col, { tr });
+    // O quadro parado mostra sempre o mesmo quadro (e não tem som).
+    if (c.kind === 'video' && c.freeze) Object.assign(col, { fz: 1 });
+    // Na frente das imagens: muda a ordem de desenho.
+    if (c.kind === 'video' && c.front) Object.assign(col, { fr: 1 });
+    // Recorte automático da pessoa: muda quem fica na frente das camadas "Atrás da pessoa".
+    if (c.kind === 'video' && c.cutout) Object.assign(col, { ct: CUTOUT_VERSION, ...(c.cutoutTune ? { ctt: c.cutoutTune } : {}), ...(c.cutoutPaint ? { cpt: c.cutoutPaint } : {}) });
+    // Riscos e manchas apagados.
+    const er = c.kind === 'video' ? c.erase?.filter((x) => !x.off).map(({ from, to, area, soft }) => [from, to, area, soft ?? 0]) : undefined;
+    if (er?.length) Object.assign(col, { er: [ERASE_VERSION, er] });
+    // A linha na faixa Vídeo (por cima ou por baixo de outro vídeo): muda a ordem de desenho.
+    if (c.kind === 'video' && c.row) Object.assign(col, { rw: c.row });
+    // O nível na frente (o dela e o dos grupos em que está): muda a ordem de desenho.
+    const lv = pathOf(c);
+    if (lv) Object.assign(col, { lv });
+    // A velocidade muda que quadro (e que som) aparece em cada instante do trecho.
+    if (c.speed && c.speed !== 1) Object.assign(col, { sp: c.speed });
+    // O efeito de som muda o som do trecho.
+    if (c.soundFx) Object.assign(col, { sfx: c.soundFx });
+    if (c.tone) Object.assign(col, { eq: c.tone });
+    return { ...base, in: r6(c.in), m: m ? [fileKey(m.path), r6(m.duration), m.width, m.height, m.hasAudio] : null, fd: [r6(c.fadeIn), r6(c.fadeOut)], mute: c.muted, ...col };
+  }
+  // O contador (o número está nas props) e a âncora mudam o desenho do título.
+  const extra = c.kind === 'title' ? { ...(c.solid ? { solid: c.solid } : {}), ...(c.counter ? { ct: c.counter } : {}), ...(c.anchor ? { an: c.anchor } : {}), ...(c.words ? { wd: c.words } : {}) } : {};
+  // As palavras em destaque (cor e fundo delas).
+  if ('emphasis' in c && c.emphasis?.length) Object.assign(extra, { em: c.emphasis });
+  return { ...base, text: c.text, style: c.style, ...extra };
 }
 
 /** As propriedades das camadas que `c` segue (a corrente toda): mexer na seguida muda esta, mesmo fora do trecho. */
@@ -497,7 +598,8 @@ function parentChain(p: Project, c: Clip): unknown[] {
     out.push([
       par.kind,
       'threeD' in par && par.threeD ? 1 : 0,
-      r6(par.start),
+      // Contado a partir da camada: empurrar as duas juntas não muda o trecho.
+      r6(par.start - c.start),
       ...('glue' in par && par.glue ? [glueKey(par.glue)] : []),
       ...('pin' in par && par.pin ? [pinKey(par.pin)] : []),
       ...('group' in par && par.group ? [[par.group.x, par.group.y]] : []),

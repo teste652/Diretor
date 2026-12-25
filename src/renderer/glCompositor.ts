@@ -833,7 +833,7 @@ export class GLCompositor {
     // Texto de vidro, vazado ou negativo precisa do que está atrás dele: este quadro fica com o canvas comum.
     if (items.some((l) => l.kind === 'clip' && (l.clip.kind === 'title' || l.clip.kind === 'caption') && needsBackdrop(l.clip.textFx))) return false;
     // Brilho de metal (pintado nos pixels): o canvas comum, o mesmo desenho da exportação.
-    if (needsCanvasFrame(p, t, items, opts.keyView)) return false;
+    if (needsCanvasFrame(p, t, items, opts.keyView, opts.trail)) return false;
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     for (const l of items) {

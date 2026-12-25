@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Prévia de projeto pesado no tempo certo:** num anúncio de mil camadas, a prévia tocando ficava congelada mais de um segundo de cada vez, sem dar para ver o tempo das animações. Eram três causas, todas corrigidas:
+  - Quando a prévia não acompanhava, o Diretor refazia a lista dos trechos pesados no meio do play, e era isso que congelava a tela. Agora não refaz tocando, e a conta (também feita a cada edição) caiu de 1,3 s para 0,1 s nesse projeto.
+  - Os trechos prontos eram cortados a cada camada que começa ou acaba: 615 arquivos, muitos com um quadro só, e a prévia passava o tempo trocando de arquivo. Agora são 37, de 1 a 4 segundos, e uma edição refaz só os que ela toca.
+  - O **Rastro ao andar** desenha a cena até 32 vezes por quadro. Tocando ao vivo, a prévia mostra as animações sem ele; parada, no trecho pronto completo e no vídeo exportado, ele continua.
+- **Versão rápida primeiro:** nos trechos com Rastro ao andar, o preparo faz antes uma versão sem ele e com até 30 quadros por segundo, para o vídeo inteiro tocar no tempo certo logo. Depois, com você parado, troca cada trecho pela versão completa.
 - **Rastro na Onda em círculo:** o painel da onda tem **Rastro ao andar**: a borda do círculo e o anel saem borrados no caminho que andaram em cada quadro, como numa câmera (55 é o do anúncio). Antes, a opção era aceita pela IA e não mudava nada na onda. No fundo de pontos que reage à onda, o rastro do fundo agora vale para os pontos empurrados.
 - **Começo da Onda em círculo:** o anel de luz agora nasce já aberto em volta do centro, como no vídeo do anúncio. Antes, nos primeiros quadros, era um ponto de luz.
 - **Desfoque nas letras que entram e saem:** Subir em curva, Subir letra a letra, Sair de trás da linha, Surgir letra a letra, Revelar na diagonal e Descer para trás da linha têm **Desfoque**: cada letra nasce borrada e fica nítida ao chegar no lugar (na saída, o contrário).
