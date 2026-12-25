@@ -12155,6 +12155,57 @@ dropIfOk(pedacos, pedOk);
     return { left, rest: s.project.clips.filter((c) => c.id.startsWith('on_')).length };
   });
   check('Onda em círculo: apagar uma das cenas apaga a onda', ondaFim.left === false && ondaFim.rest === 0, JSON.stringify(ondaFim));
+  // Uma frase virando a outra (pedido 4 do anúncio 3): dois títulos comuns ligados pela tela.
+  await ev(() => {
+    const s = window.__diretor.session;
+    const t = (id, start, duration, x) => [
+      { op: 'addClip', clip: { kind: 'title', id, text: 'IIII', start, duration, style: { fontSize: 200, color: '#ffffff', shadow: false } } },
+      { op: 'setProperty', clipId: id, prop: 'x', value: x },
+    ];
+    s.dispatch([...t('fr_a', 0, 4, -300), ...t('fr_b', 2, 2, 300)]);
+    s.setSelection({ clipIds: ['fr_b', 'fr_a'] });
+  });
+  await page.click('[data-testid=multi-morph]');
+  await page.waitForSelector('[data-testid=morph-section]');
+  const frase = await ev(() => {
+    const s = window.__diretor.session;
+    return { from: s.project.clips.find((c) => c.id === 'fr_b')?.morph?.from, chosen: s.selection.clipIds.join() };
+  });
+  check('Uma frase virando a outra: com dois títulos escolhidos, o botão liga o que começa depois ao que começa antes e abre o painel dele', frase.from === 'fr_a' && frase.chosen === 'fr_b', JSON.stringify(frase));
+  // Brancos numa fileira de 240 px em volta de x (a linha do meio do texto).
+  const fraseRow = (x) => Array.from({ length: 60 }, (_, i) => [x - 120 + i * 4, 0]);
+  const fraseCount = async (x, t) => (await colorAt(fraseRow(x), t)).filter((c) => c[0] > 200 && c[1] > 200 && c[2] > 200).length;
+  const fraseAntes = [await fraseCount(-300, 1.5), await fraseCount(300, 1.5)];
+  const fraseComeco = [await fraseCount(-300, 2), await fraseCount(300, 2)];
+  const fraseDepois = [await fraseCount(-300, 3.5), await fraseCount(300, 3.5)];
+  check(
+    'Uma frase virando a outra: antes e no primeiro quadro só a frase de antes; depois só a nova (a de antes some, mesmo ainda na linha do tempo)',
+    fraseAntes[0] > 5 && fraseAntes[1] === 0 && fraseComeco[0] === fraseAntes[0] && fraseComeco[1] === 0 && fraseDepois[0] === 0 && fraseDepois[1] === fraseAntes[0],
+    JSON.stringify({ fraseAntes, fraseComeco, fraseDepois }),
+  );
+  // As letras iguais estão a 600 px: com a distância máxima de 260 elas saem e entram; com 2000, andam (no meio do caminho em 2,26 s).
+  const fraseLonge = await fraseCount(0, 2.2667);
+  await ev(() => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: 'fr_b', set: { morph: { reach: 2000 } } }]));
+  const frasePerto = await fraseCount(0, 2.2667);
+  await shot('frase-1-painel');
+  check('Uma frase virando a outra: dentro da distância máxima as letras iguais andam até o lugar novo', fraseLonge === 0 && frasePerto > 5, JSON.stringify({ fraseLonge, frasePerto }));
+  // Mudar o texto da frase nova refaz a passagem; o 3D é recusado com aviso; Tirar devolve os dois títulos comuns.
+  const fraseFim = await ev(() => {
+    const s = window.__diretor.session;
+    s.dispatch([{ op: 'updateClip', clipId: 'fr_b', set: { text: 'OOOO' } }]);
+    const r = s.dispatch([{ op: 'updateClip', clipId: 'fr_b', set: { threeD: true } }]);
+    return { refused: r.ok ? '' : r.message };
+  });
+  const fraseOutra = await fraseCount(0, 2.2667);
+  await page.getByTestId('morph-off').scrollIntoViewIfNeeded();
+  await page.click('[data-testid=morph-off]');
+  const fraseSolta = [await fraseCount(-300, 3.5), await ev(() => window.__diretor.session.project.clips.find((c) => c.id === 'fr_b')?.morph ?? null)];
+  check(
+    'Uma frase virando a outra: com outro texto as letras deixam de andar, o 3D é recusado com aviso, e Tirar devolve os dois títulos',
+    fraseOutra === 0 && /3D/.test(fraseFim.refused) && fraseSolta[0] === fraseAntes[0] && fraseSolta[1] === null,
+    JSON.stringify({ fraseOutra, fraseFim, fraseSolta }),
+  );
+  await ev(() => window.__diretor.session.dispatch([{ op: 'removeClip', clipId: 'fr_a' }, { op: 'removeClip', clipId: 'fr_b' }]));
   await gpHide(1);
 
 

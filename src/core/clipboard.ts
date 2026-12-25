@@ -48,6 +48,24 @@ export function relinkClips(p: Project, clips: readonly Clip[], ids: ReadonlyMap
     }
     if (q.pin) put('pin', held(q.pin));
     if (q.glue) put('glue', held(q.glue));
+    // Uma frase virando a outra: a frase de antes colada junto, ou a que já está no projeto; sem ela, a frase entra sozinha.
+    if (q.kind === 'title' && q.morph) {
+      const from = to(q.morph.from);
+      if (from) q.morph = { ...q.morph, from };
+      else delete q.morph;
+    }
+    // Onda em círculo: as duas cenas coladas junto (sem uma delas, a operação tira a onda). Pontos que reagem: a onda colada.
+    if (q.kind === 'shape' && q.wave) {
+      const follow = q.wave.follow && to(q.wave.follow);
+      q.wave = { ...q.wave, out: to(q.wave.out) ?? q.wave.out, in: to(q.wave.in) ?? q.wave.in };
+      if (follow) q.wave.follow = follow;
+      else delete q.wave.follow;
+    }
+    if (q.kind === 'shape' && q.shape.pattern?.react) {
+      const at = to(q.shape.pattern.react.to);
+      const { react, ...rest } = q.shape.pattern;
+      q.shape = { ...q.shape, pattern: at ? { ...rest, react: { ...react, to: at } } : rest };
+    }
     if (q.kind === 'shape' && (q.shape.linkA || q.shape.linkB)) {
       q.shape = { ...q.shape };
       for (const k of ['linkA', 'linkB'] as const) {

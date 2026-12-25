@@ -80,9 +80,10 @@ export function layoutGlyphs(ctx: Ctx2D, lines: string[], style: TextStyle, tw: 
   const out: Glyph[] = [];
   let vi = 0;
   let word = -1;
+  const heavy = !!words?.some((w) => w.weight);
   lines.forEach((line, li) => {
     const chars = Array.from(line);
-    const pre = words?.some((w) => w.weight) ? weightedWidths(ctx, chars, style, words, word) : prefixWidths(ctx, chars);
+    const pre = heavy ? weightedWidths(ctx, chars, style, words!, word) : prefixWidths(ctx, chars);
     const lw = pre[pre.length - 1];
     const x0 = align === 'left' ? -tw / 2 : align === 'right' ? tw / 2 - lw : -lw / 2;
     let prevSpace = true;
@@ -90,7 +91,10 @@ export function layoutGlyphs(ctx: Ctx2D, lines: string[], style: TextStyle, tw: 
       const space = /\s/.test(ch);
       if (!space && prevSpace) word++;
       prevSpace = space;
-      out.push({ ch, line: li, x: x0 + pre[j], w: pre[j + 1] - pre[j], space, i: space ? -1 : vi++, word: space ? -1 : word });
+      // A letra encosta na direita do espaço dela: o aperto entre duas letras (o "kerning") puxa a segunda para
+      // perto da primeira, e a letra desenhada sozinha tem de cair onde a linha inteira a põe.
+      const own = space ? pre[j + 1] - pre[j] : heavy ? inWord(ctx, style, words, word, () => prefixWidths(ctx, [ch])[1]) : prefixWidths(ctx, [ch])[1];
+      out.push({ ch, line: li, x: x0 + pre[j + 1] - own, w: own, space, i: space ? -1 : vi++, word: space ? -1 : word });
     });
   });
   return out;
@@ -321,11 +325,35 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
     const a0 = g.globalAlpha;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
+    // O desfoque de uma letra só: o filtro é em pixels do canvas, por cima do desfoque do texto inteiro.
+    const f0 = g.filter;
+    const blurOf = (px: number) => `blur(${Math.round(Math.hypot(px * devScale, blurPx) * 100) / 100}px)`;
+    // As letras da frase de antes (uma frase virando a outra), por baixo: com a letra, o tamanho e a cor delas.
+    if (fr.ghosts?.length && L.part !== 'trace') {
+      for (const gh of fr.ghosts) {
+        if (gh.alpha <= 0 || (mode === 'stroke' && !gh.stroke)) continue;
+        setTextFont(g, gh.style);
+        g.globalAlpha = a0 * (L.whole ? 1 : Math.min(1, gh.alpha)) * alphaMul;
+        if (mode === 'fill') g.fillStyle = paint ?? gh.color;
+        if (gh.blur * devScale > 0.05) g.filter = blurOf(gh.blur);
+        g.save();
+        g.translate(gh.x + ox, gh.y + oy);
+        if (gh.rot) g.rotate((gh.rot * Math.PI) / 180);
+        g.scale(gh.scale, gh.scale);
+        if (mode === 'fill') g.fillText(gh.ch, 0, 0);
+        else g.strokeText(gh.ch, 0, 0);
+        g.restore();
+        g.filter = f0;
+      }
+      setTextFont(g, s);
+    }
     glyphs.forEach((gl, idx) => {
       const t = tfs[idx];
       if (!t || t.alpha * lit(t) <= 0) return;
       const ch = t.ch ?? gl.ch;
       fontOf(g, gl);
+      const soft = !!t.blur && t.blur * devScale > 0.05;
+      if (soft) g.filter = blurOf(t.blur!);
       const cx = gl.x + gl.w / 2 + t.dx + ox;
       const cy = lineY(gl.line) + t.dy + oy;
       g.globalAlpha = a0 * (L.whole ? 1 : Math.min(1, t.alpha * lit(t))) * alphaMul;
@@ -350,6 +378,7 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
       } else if (mode === 'fill') g.fillText(ch, cx, cy);
       else g.strokeText(ch, cx, cy);
       if (t.cut) g.restore();
+      if (soft) g.filter = f0;
     });
     g.globalAlpha = a0;
   };

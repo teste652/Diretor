@@ -49,6 +49,7 @@ import { FRAME_SLACK } from './time';
 import { applySceneLight, type SceneLight } from './sceneLight';
 import { needsBackdrop, type TextFxFrame, textFxFrame } from './textFx';
 import { drawTextFx, type TextPart } from './textFxRender';
+import { hiddenByMorph, morphFrame, morphTravel } from './morphRender';
 import { textWords, type WordStyle } from './words';
 import { drawNeon, type NeonPass, neonReach } from './neon';
 import { paintLights, paintPattern, type Reaction } from './backgrounds';
@@ -1236,29 +1237,60 @@ function trailSpan(p: Project, clips: readonly Clip[], t: number, k: number, opt
     if (!('motionBlur' in c && c.motionBlur)) return;
     const [qa, qb] = [layerQuad(a.p, a.clips[i], from), layerQuad(b.p, b.clips[i], to)];
     if (qa && qb) qa.forEach((v, j) => (far = Math.max(far, Math.hypot(v[0] - qb[j][0], v[1] - qb[j][1]))));
+    // A frase que nasce de outra: o título fica parado, quem anda são as letras.
+    const g = c.kind === 'title' && c.morph ? measureCtx() : null;
+    if (g) far = Math.max(far, morphTravel(g, b.p, b.clips[i] as TitleClip, from, to, layoutText));
   });
   const n = blurSamples(far * k);
   return n < 2 ? null : { at, from, to, n };
 }
 
-/** A média dos instantes em `g`: cada um entra com 1/n do peso (com a transparência certa nas bordas do rastro). */
+/**
+ * A média dos instantes em `g`: cada um entra com 1/n do peso (com a transparência certa nas bordas do rastro). A conta
+ * é feita num canvas de números com vírgula quando o navegador tem: em 8 bits, cada soma arredonda, e numa borda macia
+ * (letra desfocada, sombra) os arredondamentos de vários instantes viravam um contorno fino em volta dela.
+ */
 function averageShots(g: OffscreenCanvasRenderingContext2D, shots: Shot[], cw: number, ch: number, k: number, level: number, draw: (lc: Ctx2D, shot: Shot) => void): void {
+  const sum = deepCanvas(cw, ch, `trail${level}`) ?? g;
   shots.forEach((shot, i) => {
     const one = clean(cw, ch, `shot${level}`);
     one.g.setTransform(k, 0, 0, k, 0, 0);
     draw(one.g, shot);
     const a = 1 / (i + 1);
-    g.globalAlpha = a;
+    sum.globalAlpha = a;
     if (i) {
-      g.globalCompositeOperation = 'destination-out';
-      g.fillStyle = '#000';
-      g.fillRect(0, 0, cw, ch);
-      g.globalCompositeOperation = 'lighter';
+      sum.globalCompositeOperation = 'destination-out';
+      sum.fillStyle = '#000';
+      sum.fillRect(0, 0, cw, ch);
+      sum.globalCompositeOperation = 'lighter';
     }
-    g.drawImage(one.cv, 0, 0);
+    sum.drawImage(one.cv, 0, 0);
   });
-  g.globalAlpha = 1;
+  sum.globalAlpha = 1;
+  sum.globalCompositeOperation = 'source-over';
+  if (sum !== g) g.drawImage(sum.canvas, 0, 0);
+}
+
+let deepOk: boolean | undefined;
+const deepPool = new Map<string, OffscreenCanvasRenderingContext2D>();
+/** Um canvas limpo que guarda cada cor com vírgula (float16), para somar muitas imagens sem arredondar. null: o navegador não tem. */
+function deepCanvas(w: number, h: number, tag: string): OffscreenCanvasRenderingContext2D | null {
+  if (deepOk === false) return null;
+  const key = `${tag}${w}x${h}`;
+  let g = deepPool.get(key);
+  if (!g) {
+    const made = new OffscreenCanvas(w, h).getContext('2d', { colorType: 'float16' } as CanvasRenderingContext2DSettings) as OffscreenCanvasRenderingContext2D | null;
+    deepOk = (made as unknown as { getContextAttributes?: () => { colorType?: string } } | null)?.getContextAttributes?.().colorType === 'float16';
+    if (!made || !deepOk) return null;
+    if (deepPool.size > 3) deepPool.clear();
+    deepPool.set(key, (g = made));
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalCompositeOperation = 'source-over';
+  g.globalAlpha = 1;
+  g.filter = 'none';
+  g.clearRect(0, 0, w, h);
+  return g;
 }
 
 /** Onde a camada tem algum pixel (px do canvas), com folga: lido numa cópia 8 vezes menor. null: vazia. */
@@ -2498,7 +2530,15 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
   if (c.kind === 'title' && c.emphasis?.length) extra.emphasis = c.emphasis;
   const stretch = stretchOf(c, t);
   if (stretch) extra.stretch = stretch;
-  return { lines, lineHeight, width, height, cx, cy, scale: evalClipProp(c, 'scale', t), opacity, ...(turn ? { turn } : {}), ...extra };
+  const L: TextLayout = { lines, lineHeight, width, height, cx, cy, scale: evalClipProp(c, 'scale', t), opacity, ...(turn ? { turn } : {}), ...extra };
+  if (c.kind !== 'title') return L;
+  // Uma frase virando a outra: a de antes some quando a seguinte nasce dela, e a seguinte sai letra a letra (morphRender.ts).
+  if (hiddenByMorph(p, c, t)) return { ...L, opacity: 0 };
+  if (c.morph) {
+    const fx = morphFrame(ctx, p, c, t, L, layoutText, L.fx);
+    if (fx && fx !== 'before') return { ...L, fx, frame: { w: W, h: H } };
+  }
+  return L;
 }
 
 function roundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number): void {
