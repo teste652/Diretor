@@ -12661,7 +12661,8 @@ dropIfOk(pedacos, pedOk);
     const s = window.__diretor.session;
     s.dirty = false;
     s.load(project, path);
-    s.dirty = dirty;
+    // O salvar sozinho já pode ter gravado as camadas daqui no arquivo: ele tem de voltar a ser o de antes.
+    s.dirty = dirty || !!path;
   }, antesTr);
 }
 
