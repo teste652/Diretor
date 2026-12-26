@@ -1,0 +1,30 @@
+/* A barra da linha do tempo: o botão Adicionar com o painel dele, e os menus Legendas e Ver. */
+.tl-toolbar .btn.tl-add { font-weight: 650; }
+.tl-toolbar .tl-down { margin: 0 -3px 0 -1px; opacity: 0.8; }
+
+.add-pop { position: fixed; z-index: 60; display: flex; width: 900px; max-width: calc(100vw - 16px); overflow: hidden; border-radius: 14px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); }
+.add-side { flex: none; width: 206px; display: flex; flex-direction: column; gap: 4px; padding: 10px; border-right: 1px solid var(--line); overflow-y: auto; }
+.add-side button { display: flex; align-items: center; gap: 11px; flex: none; min-height: 48px; padding: 4px 12px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; font-weight: 600; line-height: 1.2; text-align: left; cursor: pointer; }
+.add-side button:hover { background: var(--panel-3); }
+.add-side button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.add-side svg { flex: none; width: 18px; height: 18px; }
+.add-body { flex: 1; min-width: 0; padding: 12px; overflow-y: auto; }
+.add-tiles { display: flex; flex-direction: column; gap: 10px; }
+.add-tiles .anim-tabs .hint { margin: 0 0 0 auto; font-size: 11.5px; }
+.add-body .anim-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+.add-body .anim-grid.map-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.add-body .anim-tile span { min-height: 1.6em; font-size: 12.5px; }
+@media (max-width: 760px) {
+  .add-side { width: 132px; padding: 6px; }
+  .add-side button { gap: 7px; padding: 4px 7px; font-size: 12px; }
+  .add-body .anim-grid, .add-body .anim-grid.map-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.tl-menu { position: fixed; z-index: 60; width: 320px; max-width: calc(100vw - 16px); display: grid; gap: 4px; padding: 8px; border-radius: 14px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); }
+.tl-menu button { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 12px; border-radius: 10px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; font-weight: 600; text-align: left; cursor: pointer; }
+.tl-menu button:hover { background: var(--panel-3); }
+.tl-menu button > svg { flex: none; width: 18px; height: 18px; color: var(--accent); }
+.tl-menu button > span { flex: 1; min-width: 0; }
+.tl-menu small { display: block; margin-top: 1px; color: var(--muted); font-size: 11.5px; font-weight: 500; }
+.tl-menu .switch { pointer-events: none; }
+.tl-menu kbd { font: 600 11.5px var(--font); color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }

@@ -1,5 +1,5 @@
 // Desenho em SVG do computador (logo, ícone, ilustração): entra na linha do tempo já em camadas, uma por pedaço, dentro
-// de um grupo (src/core/svgImport.ts). Vale no Adicionar mídia, no arrastar para a janela, no botão Formas e para a IA.
+// de um grupo (src/core/svgImport.ts). Vale no Adicionar mídia, no arrastar para a janela, em Adicionar › Desenhos e para a IA.
 
 import { newId } from '../core/model';
 import { drawingLeft } from '../core/svgImport';

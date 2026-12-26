@@ -258,5 +258,12 @@ export const Icon = {
   paste: I(<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4V3h6v1M9 10h6M9 14h4" /></>),
   // Chat: "é a sua vez" (seta para o cartão) e editar um item do resumo (lápis).
   next: I(<path d="M5 12h13M13 6l6 6-6 6" />),
+  phone: I(<><rect x="7" y="3" width="10" height="18" rx="2.5" /><path d="M11 18h2" /></>),
+  /** A setinha de um botão que abre um menu. */
+  down: (
+    <svg className="tl-down" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  ),
   pencil: I(<><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="m13.5 6.5 4 4" /></>, 14),
 };

@@ -108,7 +108,7 @@ const getQsv = () => (qsvInfo ??= window.diretor?.exportEncoders().then((r) => r
 
 /**
  * Põe o projeto (o aceito, sem rascunho) na fila com estes ajustes. Usado pelo botão
- * da tela, pelo botão Exportar do alto e pela IA no chat. Devolve o item ou um erro.
+ * da tela e pela IA no chat. Devolve o item ou um erro.
  */
 let adding: Promise<unknown> = Promise.resolve();
 
@@ -361,15 +361,6 @@ export function ExportPage() {
     if ('error' in r) return showToast(r.error, true);
     if (r.renamed) showToast(`Já existe um vídeo com esse nome: este vai como ${r.item.outPath.split(/[\\/]/).pop()}.`);
   };
-  // O botão Exportar do alto, nesta tela, faz o mesmo que o daqui.
-  const goRef = useRef(go);
-  goRef.current = go;
-  useEffect(() => {
-    const h = () => void goRef.current();
-    window.addEventListener('diretor:export-now', h);
-    return () => window.removeEventListener('diretor:export-now', h);
-  }, []);
-
   const chooseDir = async () => {
     const d = await window.diretor?.exportChooseDir(dir);
     if (d) q.setPrefs({ dir: d });

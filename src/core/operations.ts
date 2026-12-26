@@ -997,13 +997,13 @@ export type Op =
    */
   | ({ op: 'addBackground' } & AddBackgroundSpec)
   /**
-   * Forma ou peça pronta (as mesmas do botão Formas, src/core/kit.ts): seta, linha que liga duas camadas, cursor, botão,
+   * Forma ou peça pronta (as mesmas de Adicionar › Formas, src/core/kit.ts): seta, linha que liga duas camadas, cursor, botão,
    * janela, celular, balão, notificação... Vira camadas comuns (uma peça é um grupo com os pedaços dentro).
    */
   | ({ op: 'addPiece' } & AddPieceSpec)
   | ({ op: 'addDrawing' } & AddDrawingSpec)
   /**
-   * Mapa (botão Mapa, src/core/maps.ts): o contorno de um país, estado ou cidade, com divisas, vizinhos, destaques, cartões
+   * Mapa (Adicionar › Mapas, src/core/maps.ts): o contorno de um país, estado ou cidade, com divisas, vizinhos, destaques, cartões
    * com número, rotas, scanner e o zoom do globo. Vira um grupo de camadas comuns. addToMap põe mais coisas num que já existe.
    */
   | ({ op: 'addMap' } & AddMapSpec)

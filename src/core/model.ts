@@ -623,7 +623,7 @@ export interface ShapeClip extends ClipBase, Layer3DFields {
   /** A Posição é o meio desta borda, e a forma cresce, encolhe e gira a partir dela (sem isto, a partir do meio). */
   anchor?: ShapeAnchor;
   solid?: Solid3D;
-  /** Fundo: fica atrás de tudo, inclusive do vídeo (os fundos prontos do botão Fundo). */
+  /** Fundo: fica atrás de tudo, inclusive do vídeo (os fundos prontos de Adicionar › Fundos). */
   behind?: boolean;
   /** Efeito de vídeo dentro da forma (só nela), num trecho dela. */
   videoFx?: ClipVideoFx;

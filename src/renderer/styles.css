@@ -1206,10 +1206,8 @@ button.link:hover { text-decoration: underline; }
 .emoji-btn:hover { border-color: var(--line); }
 .emoji-btn.on { border-color: var(--accent); background: var(--accent-soft); }
 
-/* Galeria de títulos prontos (botão Título da linha do tempo e tecla T): quadrinhos que se mexem, um clique põe na agulha. */
+/* Galeria de títulos prontos (Adicionar › Títulos e tecla T): quadrinhos que se mexem, um clique põe na agulha. */
 .title-pop { position: fixed; z-index: 60; width: 664px; max-width: calc(100vw - 16px); padding: 8px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); }
-.title-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.title-grid .anim-tile span { min-height: 1.6em; font-size: 11.5px; }
 /* Contador (título com número): os dois números largos e as casas estreitas. */
 .counter-row .input { flex: 1 1 0; min-width: 0; }
 
@@ -1309,11 +1307,9 @@ button.link:hover { text-decoration: underline; }
 .segment-scope { margin-left: auto; display: flex; align-items: center; gap: 4px; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .segment-intents { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 
-/* Fundos prontos (botão Fundo da linha do tempo): abas em cima e quadrinhos de 16:9 (os animados se mexem). */
+/* Fundos prontos (Adicionar › Fundos): abas em cima e quadrinhos de 16:9 (os animados se mexem). */
 .bg-pop { display: flex; flex-direction: column; gap: 8px; }
 .bg-pop .anim-tabs .hint { margin: 0 0 0 auto; font-size: 11.5px; }
-.bg-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); max-height: 60vh; overflow-y: auto; }
-.bg-grid .anim-tile span { min-height: 1.6em; font-size: 11px; }
 .fx-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .fx-grid .anim-tile span { min-height: 1.6em; font-size: 12px; }
 /* Efeitos de texto (painel do título e da legenda). */

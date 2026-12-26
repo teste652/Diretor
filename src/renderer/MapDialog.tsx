@@ -19,9 +19,15 @@ import './map-dialog.css';
 
 /** Aberta para um mapa novo ('novo') ou para pôr mais coisas no mapa deste id. */
 let opened: string | null = null;
+/** O jeito pronto em que a tela abre (pelos quadrinhos de Adicionar › Mapas). */
+let startAs = '';
 const listeners = new Set<() => void>();
 export const mapDialog = {
   get: () => opened,
+  openAs(show: string) {
+    startAs = show;
+    mapDialog.set('novo');
+  },
   set(v: string | null) {
     if (v === opened) return;
     opened = v;
@@ -114,6 +120,14 @@ const newMap = (c: Choice): AddMapSpec => ({
   ...(c.background ? {} : { background: false }),
   ...(c.size !== (c.place === 'mundo' ? 1 : 0.8) ? { size: c.size } : {}),
 });
+
+/** Os cinco jeitos prontos com o Brasil: os quadrinhos de Adicionar › Mapas (MapTiles.tsx). */
+export const mapShows = SHOWS.map(({ id, label, title, set }) => ({
+  id,
+  label,
+  title,
+  spec: newMap({ ...FIRST, ...set, ...(id === 'mundo' ? { place: 'mundo', focus: 'BR', marked: [{ place: 'BR', text: '' }], size: 1 } : {}) }),
+}));
 
 const PRESETS: [string, string][] = [
   ['BR', 'Brasil'],
@@ -250,6 +264,12 @@ function MapCard({ target }: { target: string }) {
   };
   const toggle = (p: Place) => (c.marked.some((m) => m.place === p.id) ? change({ marked: c.marked.filter((m) => m.place !== p.id) }) : tryChange({ marked: [...c.marked, { place: p.id, text: '' }] }));
   const edit = (id: string, m: Partial<Marked>) => change({ marked: c.marked.map((x) => (x.place === id ? { ...x, ...m } : x)) });
+
+  // Aberta por um quadrinho: já no jeito dele.
+  useEffect(() => {
+    if (fresh && startAs) showAs(startAs);
+    startAs = '';
+  }, []);
 
   // A prévia é refeita um instante depois da última mudança.
   useEffect(() => {

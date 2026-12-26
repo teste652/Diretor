@@ -36,7 +36,7 @@ import { CoverPage } from './CoverPage';
 import { studio } from './coverStudio';
 import { LeftPanel, type LeftTab, importPaths } from './MediaPanel';
 import { layersPick } from './LayersPanel';
-import { PAGES, pages, usePage } from './pages';
+import { PAGES, isEditing, pages, usePage } from './pages';
 import { compareCompositors, Preview, previewPool, previewSettled, previewState, shuttle, togglePlay } from './Preview';
 import { isPreviewFullscreen } from './FullscreenPreview';
 import { frameZoomKey } from './frameZoom';
@@ -68,7 +68,7 @@ import { KeyframeArea, kfArea } from './KeyframeArea';
 import { voice } from './voice';
 import { autoCaptions } from './autoCaptions';
 import { loadStt } from './stt';
-import { titleGallery } from './TitleGallery';
+import { addPanel } from './AddPanel';
 import { markWithTag } from './tags';
 import { saveFrameImage } from './frameImage';
 import { fileWatch, initFileWatch } from './fileWatch';
@@ -135,8 +135,8 @@ function editKey(e: KeyboardEvent, key: string, mod: boolean): boolean {
   // Q e W: como Ctrl+Q e Ctrl+P, na linha que segue o mouse (ou na agulha, com o mouse fora da linha do tempo).
   if (key === 'q') return trimAtCursor('start'), true;
   if (key === 'w') return trimAtCursor('end'), true;
-  // T: a galeria de títulos prontos (de novo fecha).
-  if (key === 't') return titleGallery.toggle(), true;
+  // T: os títulos prontos, no painel do Adicionar (de novo fecha).
+  if (key === 't') return addPanel.toggle('titulos'), true;
   // M (como no Premiere e no Resolve): marca com etiqueta o clipe escolhido, o pedaço marcado ou a agulha.
   if (key === 'm') return markWithTag(), true;
   // J, K e L (como no Premiere e no Resolve): L toca e, de novo, acelera a prévia (2×, 4×, 8×); J toca ao contrário
@@ -371,11 +371,6 @@ export function App() {
     window.diretor?.appInfo().then((i) => i.packaged && setVersion(i.version), () => undefined);
   }, []);
 
-  // O Exportar do alto leva à tela Exportar (formatos, fila); nela, exporta com os ajustes escolhidos.
-  const doExport = () => {
-    if (pages.get() === 'exportar') window.dispatchEvent(new Event('diretor:export-now'));
-    else pages.set('exportar');
-  };
   const dockLeft = async () => {
     try {
       if (await window.diretor?.dockWindowLeft()) return;
@@ -404,9 +399,7 @@ export function App() {
           <FormatButton />
           <SaveState />
           <span className="spacer" />
-          <button className="btn primary" onClick={doExport} disabled={!s.project.clips.length} data-testid="export-top">
-            {Icon.export} Exportar
-          </button>
+          <ExportButton />
         </div>
         <button
           type="button"
@@ -489,38 +482,64 @@ const placeOnScreen = (id: string, t: number) => {
 };
 window.__diretor = { session, playback, placeOnScreen, maskBoxing, maskCropping, matteSharing, lumaMatte, softMask, saveFrameImage, fileWatch, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, marks, loopPlay, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
 
-/** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
+/**
+ * As três áreas (Título e thumb, Mídia e Baixar e Editar). Dentro do Editar, ao lado dele, os modos: Áudio, Cor e Motion
+ * 3D. Exportar é o botão azul da direita. Cada uma tem um Shift+número, e a que tem download em andamento mostra quantos.
+ */
 function PageTabs() {
   const page = usePage();
   const cover = useSyncExternalStore(studio.subscribe, studio.get);
   const d = useSyncExternalStore(downloads.subscribe, downloads.get);
   const busy = d.items.filter((it) => it.status === 'starting' || it.status === 'downloading' || it.status === 'processing' || it.status === 'queued').length;
-  // Exportando: a aba mostra o andamento do vídeo que está saindo (de qualquer tela).
+  const editing = isEditing(page);
+  const tab = (p: (typeof PAGES)[number]) => (
+    <button
+      key={p.id}
+      className={`page-tab${p.inEdit ? ' mode' : ''}${page === p.id ? ' active' : ''}${p.id === 'editar' && editing ? ' inside' : ''}`}
+      data-testid={`page-${p.id}`}
+      title={`${p.hint} (Shift+${p.key})`}
+      aria-current={page === p.id ? 'page' : undefined}
+      onClick={() => pages.set(p.id)}
+    >
+      {p.id === 'capa' ? Icon.image : p.id === 'midia' ? Icon.download : p.id === 'editar' ? Icon.scissors : null}
+      {p.label}
+      {p.id === 'capa' && cover.job && page !== 'capa' && <span className="page-badge">…</span>}
+      {p.id === 'midia' && busy > 0 && <span className="page-badge">{busy}</span>}
+    </button>
+  );
+  return (
+    <nav className="pages nodrag" aria-label="Telas">
+      {PAGES.filter((p) => p.id === 'capa' || p.id === 'midia').map(tab)}
+      <div className={`page-edit${editing ? ' open' : ''}`}>{PAGES.filter((p) => p.id === 'editar' || (editing && p.inEdit)).map(tab)}</div>
+    </nav>
+  );
+}
+
+/** O Exportar do alto abre a tela Exportar (formatos e fila). Exportando, mostra o andamento em qualquer tela. */
+function ExportButton() {
+  const here = usePage() === 'exportar';
   const q = useExportQueue();
   const run = q.running();
   const exporting = run ? `${Math.floor((run.frame / Math.max(1, run.total)) * 100)}%` : q.busy() ? '…' : null;
   return (
-    <nav className="pages nodrag" aria-label="Telas">
-      {PAGES.map((p) => (
-        <button
-          key={p.id}
-          className={`page-tab ${page === p.id ? 'active' : ''}`}
-          data-testid={`page-${p.id}`}
-          title={`${p.hint} (Shift+${p.key})`}
-          onClick={() => pages.set(p.id)}
-        >
-          {p.id === 'capa' ? Icon.image : p.id === 'midia' ? Icon.download : p.id === 'exportar' ? Icon.export : p.id === 'audio' ? Icon.wave : p.id === 'cor' ? Icon.drop : p.id === 'motion' ? Icon.cube : Icon.scissors}
-          {p.label}
-          {p.id === 'capa' && cover.job && page !== 'capa' && <span className="page-badge">…</span>}
-          {p.id === 'midia' && busy > 0 && <span className="page-badge">{busy}</span>}
-          {p.id === 'exportar' && exporting && (
-            <span className="page-badge" data-testid="export-badge">
-              {exporting}
-            </span>
-          )}
-        </button>
-      ))}
-    </nav>
+    <button
+      className={`btn ${here ? 'on' : 'primary'}`}
+      title="Formatos para cada rede, fila e como fica no celular (Shift+6)"
+      aria-current={here ? 'page' : undefined}
+      onClick={() => {
+        // Já na tela: o botão que exporta é o grande, embaixo dos ajustes.
+        if (here) document.querySelector<HTMLElement>('[data-testid=export-go]')?.focus();
+        else pages.set('exportar');
+      }}
+      data-testid="export-top"
+    >
+      {Icon.export} Exportar
+      {exporting && (
+        <span className="page-badge" data-testid="export-badge">
+          {exporting}
+        </span>
+      )}
+    </button>
   );
 }
 

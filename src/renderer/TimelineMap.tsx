@@ -1,4 +1,4 @@
-// O mapa da linha do tempo: uma tira embaixo dela com o projeto inteiro em miniatura (todas as faixas, do começo ao
+// A visão geral (o mapa da linha do tempo): uma tira embaixo dela com o projeto inteiro em miniatura (todas as faixas, do começo ao
 // fim) e um quadro que mostra a parte que está à vista. Um clique ou arrasto leva a linha do tempo para lá, para os
 // lados e para cima e para baixo. Só aparece quando a linha do tempo não cabe inteira na área dela.
 import { memo, useEffect, useLayoutEffect, useRef } from 'react';
@@ -82,7 +82,7 @@ export const TimelineMap = memo(function TimelineMap(props: {
   const pct = (v: number) => `${Math.min(100, Math.max(0, v * 100))}%`;
   return (
     <div className="tl-map" data-testid="timeline-map">
-      <div className="tl-map-side">Mapa</div>
+      <div className="tl-map-side">Visão geral</div>
       <div
         ref={box}
         className="tl-map-area"

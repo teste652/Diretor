@@ -27,7 +27,7 @@
 
 /* O mapa: o projeto inteiro numa tira, embaixo das faixas. */
 .timeline .tl-map { display: grid; grid-template-columns: 150px 1fr; height: 26px; margin-top: 4px; flex: none; }
-.timeline .tl-map-side { display: flex; align-items: center; padding-left: 8px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #8e97ab; }
+.timeline .tl-map-side { display: flex; align-items: center; padding-left: 8px; font-size: 9.5px; white-space: nowrap; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #8e97ab; }
 .timeline .tl-map-area { position: relative; border: 1px solid #303443; border-radius: 6px; background: #12141a; overflow: hidden; cursor: pointer; touch-action: none; }
 .timeline .tl-map-area canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .timeline .tl-map-view { position: absolute; min-width: 6px; min-height: 5px; border: 1px solid #b4c9ff; border-radius: 3px; background: #b4c9ff26; pointer-events: none; box-sizing: border-box; }
