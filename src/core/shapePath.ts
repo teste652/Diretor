@@ -111,9 +111,49 @@ export interface DrawnLine {
   end: Tip | null;
 }
 
+const started = new WeakMap<Poly[], Map<string, Poly[]>>();
+/**
+ * As mesmas linhas com outro começo: cada volta fechada passa a começar em `start` (0 a 1 do comprimento dela) e, com
+ * `back`, todas andam ao contrário. É de onde "Desenhar de" e "Desenhar até" contam.
+ */
+export function startedAt(polys: Poly[], start: number, back: boolean): Poly[] {
+  let seen = started.get(polys);
+  if (!seen) started.set(polys, (seen = new Map()));
+  const key = `${start}|${back}`;
+  const hit = seen.get(key);
+  if (hit) return hit;
+  const out = polys.map((l): Poly => {
+    let pts = l.pts;
+    if (l.closed && start > 0 && start < 1 && pts.length > 1) {
+      const [first, last] = [pts[0], pts[pts.length - 1]];
+      // A volta com o ponto de fecho escrito (quem corta por comprimento anda de ponto em ponto).
+      const ring = first[0] === last[0] && first[1] === last[1] ? pts : [...pts, first];
+      let total = 0;
+      for (let i = 1; i < ring.length; i++) total += Math.hypot(ring[i][0] - ring[i - 1][0], ring[i][1] - ring[i - 1][1]);
+      let at = 0;
+      const want = start * total;
+      for (let i = 1; i < ring.length && total > 0; i++) {
+        const [p, q] = [ring[i - 1], ring[i]];
+        const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (at + d >= want || i === ring.length - 1) {
+          const k = d > 0 ? Math.min(1, Math.max(0, (want - at) / d)) : 0;
+          const cut: P2 = [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
+          pts = [cut, ...ring.slice(i), ...ring.slice(1, i), cut];
+          break;
+        }
+        at += d;
+      }
+    }
+    return back ? { closed: l.closed, pts: [...pts].reverse() } : pts === l.pts ? l : { closed: l.closed, pts };
+  });
+  if (seen.size > 8) seen.clear();
+  seen.set(key, out);
+  return out;
+}
+
 /** O contorno que aparece agora: de `from` a `to`, encurtado para a seta não passar do fim. */
 export function drawnLine(sh: ShapeSpec, scale = 1): DrawnLine {
-  const polys = shapePolys(sh, scale);
+  const polys = sh.drawStart || sh.drawBack ? startedAt(shapePolys(sh, scale), (sh.drawStart ?? 0) / 100, !!sh.drawBack) : shapePolys(sh, scale);
   const [a, b] = [(sh.from ?? 0) / 100, (sh.to ?? 100) / 100];
   const cut = cutPolys(polys, a, b, sh.type === 'path' && polys.length > 1 && !!sh.d);
   const total = polyLength(polys);

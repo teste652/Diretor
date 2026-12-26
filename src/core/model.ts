@@ -540,6 +540,12 @@ export interface ShapeSpec {
   /** O pedaço do contorno que aparece (0 a 100 %): de 0 a 100 animado, a linha se desenha sozinha. */
   from?: number;
   to?: number;
+  /**
+   * Onde o desenho do contorno começa numa forma fechada (0 a 100 % da volta, a partir do ponto de sempre: o meio do
+   * lado de cima, no sentido do relógio) e se ele anda ao contrário (`drawBack`; numa linha aberta, do fim para o começo).
+   */
+  drawStart?: number;
+  drawBack?: boolean;
   /** O que fica no fim e no começo da linha. */
   tip?: LineTip;
   tail?: LineTip;
@@ -1643,6 +1649,8 @@ function normalizeLine(r: Record<string, unknown>): Partial<ShapeSpec> {
   const pct = (v: unknown, d: number) => Math.max(0, Math.min(100, num(v, d)));
   if (pct(r.from, 0) > 0) out.from = pct(r.from, 0);
   if (pct(r.to, 100) < 100) out.to = pct(r.to, 100);
+  if (pct(r.drawStart, 0) > 0 && pct(r.drawStart, 0) < 100) out.drawStart = pct(r.drawStart, 0);
+  if (r.drawBack === true) out.drawBack = true;
   if (LINE_TIPS.includes(r.tip as LineTip)) out.tip = r.tip as LineTip;
   if (LINE_TIPS.includes(r.tail as LineTip)) out.tail = r.tail as LineTip;
   if (num(r.dash, 0) > 0) {

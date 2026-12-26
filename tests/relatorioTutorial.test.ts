@@ -4,6 +4,7 @@ import { canvasLoss, forgetOnCanvasLoss, onCanvasLoss, simulateCanvasLoss } from
 import { createProject, type MediaItem, type Project, type VideoClip } from '../src/core/model';
 import { applyOps, type Op } from '../src/core/operations';
 import { layerQuad } from '../src/core/render';
+import { drawnLine } from '../src/core/shapePath';
 import { ExportProbe } from '../src/core/exportProbe';
 import { notePace, type PaceSample, remainingByPace } from '../src/core/exportWork';
 import { ExportTimer } from '../src/renderer/exportTimer';
@@ -200,5 +201,30 @@ describe('congelar sem empurrar', () => {
     const q = p.clips.find((c) => c.id === 'q') as VideoClip;
     expect([q.freeze, q.in, q.duration, q.muted]).toEqual([true, 12.5, 40, true]);
     expect(() => applyOps(base(), [{ op: 'addClip', clip: { kind: 'title', text: 'x', start: 0, duration: 1, freeze: true } } as Op])).toThrow();
+  });
+});
+
+describe('começo e sentido do contorno que se desenha', () => {
+  const rect = (extra: object) =>
+    (run(createProject(), [{ op: 'addClip', clip: { kind: 'shape', id: 'r', start: 0, duration: 4, shape: { type: 'rect', width: 400, height: 200, radius: 0, color: '#000000', stroke: '#00aaff', strokeWidth: 8, to: 10, ...extra } } } as Op]).clips[0] as { shape: Parameters<typeof drawnLine>[0] }).shape;
+  const ends = (extra: object) => {
+    const l = drawnLine(rect(extra));
+    return [l.start!.at.map(Math.round), l.end!.at.map(Math.round)];
+  };
+  it('de fábrica, sai do meio do lado de cima no sentido do relógio', () => {
+    // 10% de uma volta de 1200 px: 120 px para a direita.
+    expect(ends({})).toEqual([[0, -100], [120, -100]]);
+  });
+  it('com drawStart, sai do canto; com drawBack, anda ao contrário', () => {
+    // O canto de cima à direita fica a 200 px do começo: 200 / 1200.
+    const corner = (200 / 1200) * 100;
+    expect(ends({ drawStart: corner })).toEqual([[200, -100], [200, 20]]);
+    expect(ends({ drawStart: corner, drawBack: true })).toEqual([[200, -100], [80, -100]]);
+    expect(ends({ drawBack: true })).toEqual([[0, -100], [-120, -100]]);
+  });
+  it('a volta inteira continua inteira', () => {
+    const whole = drawnLine(rect({ to: 100, drawStart: 37 }));
+    const len = whole.polys.reduce((a, l) => a + l.pts.slice(1).reduce((b, q, i) => b + Math.hypot(q[0] - l.pts[i][0], q[1] - l.pts[i][1]), 0), 0);
+    expect(len).toBeCloseTo(1200, 0);
   });
 });

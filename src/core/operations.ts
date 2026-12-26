@@ -1137,7 +1137,7 @@ const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'tex
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
-const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
+const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'drawStart', 'drawBack', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade', 'react'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn'];
@@ -1522,7 +1522,8 @@ function validateLine(p: Project, id: string | undefined, sh: Partial<Record<key
   const links = [sh.linkA, sh.linkB].some((l) => l !== undefined && l !== null);
   const n = Array.isArray(pts) ? pts.length : sh.d !== undefined ? 0 : (cur?.points?.length ?? (links && cur?.type !== 'path' ? 2 : 0));
   if (sh.type === 'path' && !n && sh.d === undefined && !cur?.d && !links) push('invalid_param', 'shape.type path precisa de points (linha) ou d (desenho do SVG).');
-  for (const [k, max] of [['from', 100], ['to', 100], ['dash', 2000], ['gap', 2000]] as const)
+  if (sh.drawBack !== undefined && typeof sh.drawBack !== 'boolean') push('invalid_param', 'shape.drawBack (o contorno se desenha ao contrário) deve ser true ou false.');
+  for (const [k, max] of [['from', 100], ['to', 100], ['drawStart', 100], ['dash', 2000], ['gap', 2000]] as const)
     if (sh[k] !== undefined && (!isNum(sh[k]) || (sh[k] as number) < 0 || (sh[k] as number) > max)) push('out_of_range', `shape.${k} vai de 0 a ${max}${max === 100 ? ' (% do contorno)' : ' px'}.`);
   if (sh.dashMove !== undefined && (!isNum(sh.dashMove) || Math.abs(sh.dashMove) > 5000)) push('out_of_range', 'shape.dashMove (o tracejado andando) vai de −5000 a 5000 px por segundo.');
   if (sh.bend !== undefined && (!isNum(sh.bend) || Math.abs(sh.bend) > 200)) push('out_of_range', 'shape.bend (curva da linha) vai de −200 a 200 (% do tamanho dela).');
