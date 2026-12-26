@@ -6,7 +6,8 @@
 // Tudo o que recebeu vai para DIRETOR_IA_LOG (uma linha JSON por mensagem).
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 const argv = process.argv.slice(2);
@@ -34,6 +35,53 @@ if (argv[0] === 'debug' && argv[1] === 'models') {
 let input = '';
 process.stdin.setEncoding('utf8');
 for await (const chunk of process.stdin) input += chunk;
+
+// Tela Título e thumb: uma pergunta só, sem o conector do Diretor. Títulos e ideias saem em JSON (com uma frase em volta,
+// como a IA de verdade às vezes faz); "$imagegen" grava a imagem onde o Codex grava, sem dizer o caminho.
+if (codex ? !argv.some((a) => a.startsWith('mcp_servers.')) : !valueOf('--mcp-config')) {
+  const session = randomUUID();
+  const ask = codex ? input : JSON.parse(input.trim().split('\n')[0]).message.content.find((c) => c.type === 'text').text;
+  const anexos = codex ? argv.filter((_, i) => argv[i - 1] === '-i').length : JSON.parse(input.trim().split('\n')[0]).message.content.filter((c) => c.type === 'image').length;
+  if (process.env.DIRETOR_IA_LOG) appendFileSync(process.env.DIRETOR_IA_LOG, JSON.stringify({ codex, capa: true, text: ask, images: anexos, args: argv }) + '\n');
+  if (codex) out({ type: 'thread.started', thread_id: session });
+  else out({ type: 'system', subtype: 'init', session_id: session, tools: [], mcp_servers: [] });
+  const end = (t, error) => {
+    if (codex) {
+      if (t) out({ type: 'item.completed', item: { id: randomUUID(), type: 'agent_message', text: t } });
+      out(error ? { type: 'turn.failed', error: { message: error } } : { type: 'turn.completed', usage: {} });
+    } else {
+      out({ type: 'assistant', message: { content: [{ type: 'text', text: t }] }, session_id: session });
+      out({ type: 'result', subtype: 'success', is_error: false, result: '', session_id: session });
+    }
+    process.exit(error ? 1 : 0);
+  };
+  if (/^\$imagegen/.test(ask)) {
+    if (/modelo-antigo/.test(ask)) end('', "The 'gpt-6-sol' model is not supported when using Codex with a ChatGPT account.");
+    if (/sem-limite/.test(ask)) end('Você chegou ao limite de imagens do seu plano.');
+    const from = /foto quadrada/.test(ask) ? process.env.DIRETOR_IA_PESSOA : process.env.DIRETOR_IA_CENA;
+    const dir = join(process.env.CODEX_HOME, 'generated_images', session);
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(from, join(dir, 'exec-1.png'));
+    end('pronto');
+  }
+  if (/"titles"/.test(ask)) {
+    const mais = /Já sugeridos/.test(ask);
+    const t = mais
+      ? ['Sobrou só um salgado nessa padaria', 'R$ 7 contra R$ 7.000 em salgados', 'Fechei a padaria por um dia', 'Comi de tudo nessa vitrine', 'A maior encomenda dessa padaria']
+      : ['Comprei todos os salgados dessa loja', 'Esvaziei uma padaria em 10 minutos', 'Quanto custa uma vitrine inteira de salgados', 'O dono não acreditou no meu pedido', 'Comprei tudo e dei para a rua inteira'];
+    end('Aqui estão:\n```json\n' + JSON.stringify({ titles: t.map((text) => ({ text, base: 'comida e dinheiro', hook: 'quanto deu a conta e o que ele faz com tudo' })) }) + '\n```');
+  }
+  const pessoa = /"person" é null em todas/.test(ask) ? null : { look: 'homem de uns 30 anos, camiseta vermelha, olhos arregalados e boca aberta', side: 'centro' };
+  end(
+    JSON.stringify({
+      ideas: [
+        { name: 'A loja vazia', why: 'A vitrine vazia prova que ele comprou tudo mesmo.', elements: 3, scene: 'Fundo azul liso. À esquerda, uma vitrine de padaria vazia, só com migalhas. À direita, uma pilha alta de caixas brancas com tampa vermelha, cheia de coxinhas em cima.', person: pessoa, texts: [], colors: ['#1e8fe0', '#d81f2e', '#ffffff'], opening: ['A vitrine vazia atrás de você, com as caixas do lado', 'Você olhando para a câmera com a mesma cara da thumb'] },
+        { name: 'R$ 7 contra R$ 7.000', why: 'Dois preços lado a lado fazem a pessoa querer ver a diferença.', elements: 3, scene: 'Metade esquerda cinza com uma coxinha sozinha num prato; metade direita vermelha com uma montanha de salgados.', person: pessoa, texts: [{ text: 'R$ 7', place: 'cima-esquerda', color: '#ffffff' }, { text: 'R$ 7.000', place: 'cima-direita', color: '#ffd628' }], colors: ['#4a5a6a', '#c01018', '#ffd628'], opening: ['Uma coxinha na mão e a montanha de salgados do lado'] },
+        { name: 'Sobrou só um', why: 'Um salgado sozinho numa vitrine enorme pede explicação.', elements: 1, scene: 'Vitrine de padaria inteira vazia e escura, com uma única coxinha iluminada no meio.', person: null, texts: [], colors: ['#101820', '#f2a33c', '#ffffff'], opening: ['A vitrine quase vazia, com um salgado só'] },
+      ],
+    }),
+  );
+}
 
 // Configuração do servidor do Diretor, como cada programa a recebe.
 let server;

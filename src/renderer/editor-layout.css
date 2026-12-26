@@ -117,6 +117,16 @@
   .transport input[type=range] { width: 56px; }
 }
 
+/* Sete telas numa linha só: no notebook os nomes ficam sem o ícone, para o Exportar não ir para baixo do botão ao lado. */
+@media (min-width: 1441px) and (max-width: 1720px) {
+  .titlebar .pages { gap: 5px; }
+  .titlebar .page-tab { padding-inline: 11px; }
+  .titlebar .page-tab > svg { display: none; }
+}
+@media (min-width: 1441px) and (max-width: 1500px) {
+  .titlebar .page-tab { padding-inline: 9px; }
+}
+
 @media (max-width: 1440px) {
   .app.page-editar { grid-template-rows: 92px minmax(0, 1fr) var(--timeline-h, clamp(196px, 26vh, 264px)); }
   .kf-area { --kf-top: 100px; }
