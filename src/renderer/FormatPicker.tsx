@@ -11,6 +11,7 @@ import { isTallFormat } from '../core/safeArea';
 import { changeFormat, copyInFormat } from './formatChange';
 import { defaultFps, rememberFps } from './projectFps';
 import { createNew } from './projects';
+import { pages } from './pages';
 import { session, useSession } from './store';
 import { Icon, run } from './ui';
 
@@ -75,14 +76,19 @@ export function NewProjectModal() {
   return <NewProjectDialog dialog={dialog} />;
 }
 
+/** A última escolha de "Começar pelo título e pela thumb". */
+const COVER_FIRST = 'diretor.novo.capa';
+
 /** O conteúdo da janela: o FPS (o último usado já vem marcado) e os formatos; clicar num formato cria o projeto. */
 function NewProjectDialog({ dialog }: { dialog: RefObject<HTMLDialogElement> }) {
   const [fps, setFps] = useState<ProjectFps>(defaultFps);
+  const [coverFirst, setCoverFirst] = useState(() => localStorage.getItem(COVER_FIRST) === '1');
   // O projeto novo nasce salvo em Documentos/Diretor/Projetos (o de agora é gravado antes).
   const create = (f: (typeof PROJECT_FORMATS)[number] | null) => {
     rememberFps(fps);
     newProjectModal.set(false);
-    void createNew(f, fps);
+    localStorage.setItem(COVER_FIRST, coverFirst ? '1' : '0');
+    void createNew(f, fps).then((ok) => ok && coverFirst && pages.set('capa'));
   };
   return (
     <dialog
@@ -115,6 +121,14 @@ function NewProjectDialog({ dialog }: { dialog: RefObject<HTMLDialogElement> }) 
           </div>
           <span className="hint">{fps === 60 ? 'Movimento mais liso' : 'O padrão das redes'}</span>
         </div>
+        <label className="fmt-cover">
+          <input type="checkbox" checked={coverFirst} onChange={(e) => setCoverFirst(e.target.checked)} data-testid="new-cover-first" />
+          <span>
+            <strong>Começar pelo título e pela thumb</strong>
+            <em>recomendado</em>
+            <span>É por eles que a pessoa decide clicar. Feitos antes, o vídeo já nasce mostrando o que prometem.</span>
+          </span>
+        </label>
         <FormatChoices onPick={create} />
       </div>
     </dialog>

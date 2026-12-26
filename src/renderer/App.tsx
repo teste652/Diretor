@@ -32,6 +32,8 @@ import { edgeChecks } from './edgeCheckJob';
 import { ExportPage, queueExport } from './ExportPage';
 import { exportQueue, useExportQueue } from './exportQueue';
 import { MediaPage } from './MediaPage';
+import { CoverPage } from './CoverPage';
+import { studio } from './coverStudio';
 import { LeftPanel, type LeftTab, importPaths } from './MediaPanel';
 import { layersPick } from './LayersPanel';
 import { PAGES, pages, usePage } from './pages';
@@ -285,6 +287,12 @@ export function App() {
         if (target) (e.preventDefault(), pages.set(target));
         return;
       }
+      // Na tela Título e thumb: desfazer e refazer (as setas e o Delete são da thumb).
+      if (pages.get() === 'capa') {
+        if (mod && key === 'z' && !e.shiftKey) (e.preventDefault(), session.undo());
+        else if (mod && (key === 'y' || (e.shiftKey && key === 'z'))) (e.preventDefault(), session.redo());
+        return;
+      }
       // Na tela Áudio: tocar, desfazer e refazer.
       if (pages.get() === 'audio') {
         if (e.code === 'Space') (e.preventDefault(), togglePlay());
@@ -440,6 +448,7 @@ export function App() {
             {Icon.chat} Chat
           </button>
         </div>
+        {page === 'capa' && <CoverPage />}
         {page === 'midia' && <MediaPage />}
         {page === 'exportar' && <ExportPage />}
         {page === 'audio' && <AudioPage />}
@@ -481,6 +490,7 @@ window.__diretor = { session, playback, placeOnScreen, maskBoxing, maskCropping,
 /** As telas (Shift+1, Shift+2...). Uma tela com download em andamento mostra quantos. */
 function PageTabs() {
   const page = usePage();
+  const cover = useSyncExternalStore(studio.subscribe, studio.get);
   const d = useSyncExternalStore(downloads.subscribe, downloads.get);
   const busy = d.items.filter((it) => it.status === 'starting' || it.status === 'downloading' || it.status === 'processing' || it.status === 'queued').length;
   // Exportando: a aba mostra o andamento do vídeo que está saindo (de qualquer tela).
@@ -497,8 +507,9 @@ function PageTabs() {
           title={`${p.hint} (Shift+${p.key})`}
           onClick={() => pages.set(p.id)}
         >
-          {p.id === 'midia' ? Icon.download : p.id === 'exportar' ? Icon.export : p.id === 'audio' ? Icon.wave : p.id === 'cor' ? Icon.drop : p.id === 'motion' ? Icon.cube : Icon.scissors}
+          {p.id === 'capa' ? Icon.image : p.id === 'midia' ? Icon.download : p.id === 'exportar' ? Icon.export : p.id === 'audio' ? Icon.wave : p.id === 'cor' ? Icon.drop : p.id === 'motion' ? Icon.cube : Icon.scissors}
           {p.label}
+          {p.id === 'capa' && cover.job && page !== 'capa' && <span className="page-badge">…</span>}
           {p.id === 'midia' && busy > 0 && <span className="page-badge">{busy}</span>}
           {p.id === 'exportar' && exporting && (
             <span className="page-badge" data-testid="export-badge">

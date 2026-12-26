@@ -10,6 +10,7 @@ import type { FrameGrid } from '../core/frameGrid';
 import { cutoutFileName, parseCutoutFile, parseCutoutId } from '../core/cutout';
 import { lightGain, parseVariant, variantFrame } from '../core/cutoutVariant';
 import type { CutoutGroup, CutoutJob } from './cutoutRun';
+import type { StillJob } from './cutoutStill';
 import { ensureModelFile } from './modelFile';
 import { filePhase } from './rawFrames';
 
@@ -41,6 +42,8 @@ interface Deps {
 export function registerCutouts(deps: Deps) {
   let child: UtilityProcess | null = null;
   let cancelled = false;
+  /** Fotos sendo recortadas (não esperam a fila dos vídeos). */
+  const stills = new Set<UtilityProcess>();
   const grids = new Map<string, FrameGrid>();
 
   const send = (e: CutoutEvent) => {
@@ -142,6 +145,29 @@ export function registerCutouts(deps: Deps) {
     return result;
   }
 
+  /** Recorta a pessoa de uma foto (thumb): grava um PNG com fundo transparente em `out`, só com a caixa da pessoa. */
+  async function still(path: string, out: string): Promise<{ ok: true } | { error: string }> {
+    const ffmpeg = deps.ffmpegPath();
+    if (!ffmpeg) return { error: 'O ffmpeg do Diretor não foi encontrado.' };
+    const m = await model(path);
+    if ('error' in m) return m;
+    return new Promise((resolve) => {
+      const c = utilityProcess.fork(join(__dirname, 'cutout-worker.cjs'), [], { serviceName: 'Recorte da foto', stdio: 'pipe' });
+      stills.add(c);
+      let end: { ok: true } | { error: string } | null = null;
+      c.stderr?.resume();
+      c.on('message', (msg: { done?: true; error?: string }) => {
+        end = msg.done ? { ok: true } : { error: msg.error ?? 'O recorte parou.' };
+        c.kill();
+      });
+      c.on('exit', () => {
+        stills.delete(c);
+        resolve(end ?? { error: 'O motor do recorte fechou sozinho.' });
+      });
+      c.postMessage({ still: true, ffmpeg, model: m.file, path, out } satisfies StillJob);
+    });
+  }
+
   function cancel(): void {
     cancelled = true;
     child?.kill();
@@ -152,5 +178,11 @@ export function registerCutouts(deps: Deps) {
   ipcMain.handle('cutout:run', (_e, path: unknown, blocks: unknown) => (Array.isArray(blocks) && blocks.length && blocks.every((b) => typeof b === 'string' && parseCutoutId(b)) ? run(String(path), blocks as string[]) : { error: 'Pedido de recorte inválido.' }));
   ipcMain.handle('cutout:cancel', () => cancel());
 
-  return { stopAll: cancel };
+  return {
+    still,
+    stopAll: () => {
+      cancel();
+      for (const c of stills) c.kill();
+    },
+  };
 }

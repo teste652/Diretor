@@ -335,6 +335,11 @@ export function codexSessionsDir(env: Env = process.env): string {
   return join(home, 'sessions');
 }
 
+/** Onde o Codex guarda as imagens que cria: uma pasta por conversa. */
+export function codexImagesDir(env: Env = process.env): string {
+  return join(env.CODEX_HOME || join(env.USERPROFILE || env.HOME || homedir(), '.codex'), 'generated_images');
+}
+
 /** Os arquivos "rollout-<data>-<id>.jsonl" destas conversas, procurados nas pastas de data. */
 export function codexRolloutFiles(dir: string, ids: string[]): string[] {
   const tails = ids.map((id) => `-${id.toLowerCase()}.jsonl`);
@@ -400,6 +405,11 @@ export function claudeArgs(o: { mcpConfigFile: string; sessionId?: string; model
     ...claudeModelArgs(o.model, o.effort),
     ...(o.sessionId ? ['--resume', o.sessionId] : []),
   ];
+}
+
+/** Uma pergunta só ao Claude Code (títulos e ideias de thumb): sem conector, sem ferramentas e sem retomar conversa. */
+export function claudeAskArgs(instructions: string): string[] {
+  return ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--tools', '', '--system-prompt', instructions];
 }
 
 /** A mensagem do usuário no formato que o Claude Code lê pela entrada (texto e imagens). */
@@ -476,27 +486,35 @@ export function codexDefaultModel(runtime: CodexRuntime | undefined, configured:
 
 /** Argumentos do Codex: `codex exec` com o conector do Diretor aprovado e sem poder mexer em arquivos. */
 export function codexArgs(o: {
-  mcp: McpEntry; cwd: string; sessionId?: string; imageFiles?: string[]; model?: string; effort?: Effort;
-  runtime?: CodexRuntime; configuredModel?: string | null;
+  /** Sem ele (títulos e thumb), o Codex só responde: não vê nem muda o projeto. */
+  mcp?: McpEntry; cwd: string; sessionId?: string; imageFiles?: string[]; model?: string; effort?: Effort;
+  runtime?: CodexRuntime; configuredModel?: string | null; instructions?: string;
 }): string[] {
-  const env = Object.entries(o.mcp.env ?? {})
+  const env = Object.entries(o.mcp?.env ?? {})
     .map(([k, v]) => `${k}=${toml(v)}`)
     .join(',');
-  const imageToolFlag = o.runtime?.imageToolFlag ?? true;
+  // Sem o conector (títulos e thumb): exatamente as travas com que a criação de imagem foi conferida no Codex 0.175
+  // (sandbox só de leitura e sem comandos). O perfil de permissões do chat não foi conferido com ela.
+  const ask = !o.mcp;
+  const imageToolFlag = ask || (o.runtime?.imageToolFlag ?? true);
   const models = o.runtime?.models;
   const requested = o.model && o.model !== 'default' ? o.model : undefined;
   const model = models
     ? (requested && models.includes(requested) ? requested : codexDefaultModel(o.runtime, o.configuredModel ?? null))
     : (isModel('codex', requested) ? requested : undefined);
   const cfg = [
-    `mcp_servers.diretor.command=${toml(o.mcp.command)}`,
-    `mcp_servers.diretor.args=${toml(o.mcp.args)}`,
-    `mcp_servers.diretor.env={${env}}`,
-    'mcp_servers.diretor.default_tools_approval_mode="approve"',
-    'mcp_servers.diretor.tool_timeout_sec=60',
+    ...(o.mcp
+      ? [
+          `mcp_servers.diretor.command=${toml(o.mcp.command)}`,
+          `mcp_servers.diretor.args=${toml(o.mcp.args)}`,
+          `mcp_servers.diretor.env={${env}}`,
+          'mcp_servers.diretor.default_tools_approval_mode="approve"',
+          'mcp_servers.diretor.tool_timeout_sec=60',
+        ]
+      : []),
     'approval_policy="never"',
     'project_doc_max_bytes=0',
-    `developer_instructions=${toml(INSTRUCTIONS)}`,
+    `developer_instructions=${toml(o.instructions ?? INSTRUCTIONS)}`,
     // Modelo e raciocínio como configuração (-c), que vale também ao retomar a conversa.
     ...(model ? [`model=${toml(model)}`] : []),
     ...(isEffort(o.effort) && o.effort !== 'auto' ? [`model_reasoning_effort=${toml(o.effort)}`] : []),
@@ -504,7 +522,7 @@ export function codexArgs(o: {
     // imagens do usuário. Os anexos explícitos, passados por -i, continuam válidos.
     ...(!imageToolFlag ? ['default_permissions="diretor-chat"', 'permissions.diretor-chat.filesystem={":minimal"="read"}'] : []),
   ].flatMap((c) => ['-c', c]);
-  const tools = ['shell_tool', 'unified_exec', ...(imageToolFlag ? ['view_image'] : [])].flatMap((f) => ['--disable', f]);
+  const tools = ['shell_tool', 'unified_exec', ...(imageToolFlag && !ask ? ['view_image'] : [])].flatMap((f) => ['--disable', f]);
   // --sandbox tem precedência sobre o perfil. Use-o apenas quando a flag protege as imagens.
   const sandbox = imageToolFlag ? ['--sandbox', 'read-only'] : [];
   const base = ['exec', '--json', '--skip-git-repo-check', ...sandbox, '--cd', o.cwd, ...tools, ...cfg];
@@ -514,7 +532,7 @@ export function codexArgs(o: {
 }
 
 const LOGIN = /log ?in|sign ?in|log ?out|api key|auth|unauthori[sz]ed|401|credential|subscription|refresh token|access token/i;
-const CODEX_MODEL_REJECTED = /\bmodel_not_(?:found|in_accessible_catalog)\b/i;
+const CODEX_MODEL_REJECTED = /\bmodel_not_(?:found|in_accessible_catalog)\b|model is not supported when using Codex/i;
 
 function codexError(message: string): AiEvent {
   if (CODEX_MODEL_REJECTED.test(message)) {
