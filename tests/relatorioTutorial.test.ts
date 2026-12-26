@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { settle } from '../src/core/attach';
 import { canvasLoss, forgetOnCanvasLoss, onCanvasLoss, simulateCanvasLoss } from '../src/core/lostCanvases';
-import { createProject, type Project } from '../src/core/model';
+import { createProject, type MediaItem, type Project, type VideoClip } from '../src/core/model';
 import { applyOps, type Op } from '../src/core/operations';
 import { layerQuad } from '../src/core/render';
 import { ExportProbe } from '../src/core/exportProbe';
@@ -164,5 +164,41 @@ describe('espelhar', () => {
     expect(() => applyOps(p, [{ op: 'updateClip', clipId: 'g', set: { flipX: true } }])).toThrow();
     // Espelhada, a camada continua no mesmo lugar e do mesmo tamanho.
     expect(span(p, 'a')).toEqual(span(run(p, [{ op: 'updateClip', clipId: 'a', set: { flipY: false } }]), 'a'));
+  });
+});
+
+describe('congelar sem empurrar', () => {
+  const filme: MediaItem = { id: 'med_v', path: '/v/tela.mp4', name: 'tela.mp4', duration: 20, width: 1080, height: 1920, hasAudio: true };
+  const base = () =>
+    run(createProject(), [
+      { op: 'addMedia', media: filme },
+      { op: 'addClip', clip: { kind: 'video', id: 'v', mediaId: 'med_v', start: 0, duration: 10 } } as Op,
+      { op: 'addClip', clip: { kind: 'title', id: 't', text: 'depois', start: 6, duration: 2 } } as Op,
+    ]);
+  const vids = (p: Project) => p.clips.filter((c): c is VideoClip => c.kind === 'video').sort((a, b) => a.start - b.start);
+  it('o quadro parado toma o lugar do vídeo e nada anda', () => {
+    const p = run(base(), [{ op: 'freezeFrame', at: 4, duration: 2, push: false }]);
+    const [a, f, b] = vids(p);
+    expect([a.start, a.duration, f.start, f.duration, b.start, b.duration]).toEqual([0, 4, 4, 2, 6, 4]);
+    expect([f.freeze, f.in, f.muted]).toEqual([true, 4, true]);
+    // O vídeo continua de onde estaria (6 s do arquivo) e o título de depois não saiu do lugar.
+    expect(b.in).toBe(6);
+    expect(p.clips.find((c) => c.id === 't')!.start).toBe(6);
+    // O jeito de sempre empurra o título.
+    expect(run(base(), [{ op: 'freezeFrame', at: 4, duration: 2 }]).clips.find((c) => c.id === 't')!.start).toBe(8);
+  });
+  it('até o fim do vídeo, e recusa o que não cabe', () => {
+    const p = run(base(), [{ op: 'freezeFrame', at: 8, duration: 2, push: false }]);
+    expect(vids(p).map((c) => [c.start, c.duration, !!c.freeze])).toEqual([
+      [0, 8, false],
+      [8, 2, true],
+    ]);
+    expect(() => applyOps(base(), [{ op: 'freezeFrame', at: 8, duration: 3, push: false }])).toThrow();
+  });
+  it('um quadro parado entra direto pelo addClip', () => {
+    const p = run(base(), [{ op: 'addClip', clip: { kind: 'video', id: 'q', mediaId: 'med_v', in: 12.5, start: 10, duration: 40, freeze: true } } as Op]);
+    const q = p.clips.find((c) => c.id === 'q') as VideoClip;
+    expect([q.freeze, q.in, q.duration, q.muted]).toEqual([true, 12.5, 40, true]);
+    expect(() => applyOps(base(), [{ op: 'addClip', clip: { kind: 'title', text: 'x', start: 0, duration: 1, freeze: true } } as Op])).toThrow();
   });
 });

@@ -632,6 +632,8 @@ export type NewClipSpec = {
   /** Título: contador (o # do texto vira o número da prop `count`) e a âncora da Posição X. */
   counter?: { decimals?: number };
   anchor?: ShapeAnchor;
+  /** Vídeo: um quadro parado (o do instante `in` do arquivo), sem som, pelo tempo de `duration` (padrão 3 s). */
+  freeze?: boolean;
   /** Imagem e forma: fundo (atrás de tudo, inclusive do vídeo). */
   behind?: boolean;
   /** Modo de mistura (vídeo, título, imagem, forma): BLEND_MODES. */
@@ -967,7 +969,8 @@ export type Op =
    * entra um pedaço parado de `duration` s (padrão 3) com o quadro daquele instante; o vídeo é dividido ali e o que
    * vem depois anda para a direita em todas as faixas. O pedaço parado mantém a cor, a posição, a máscara e o 3D.
    */
-  | { op: 'freezeFrame'; clipId?: string; at: number; duration?: number }
+  /** `push: false`: o quadro parado toma o lugar dos próximos `duration` s do vídeo e nada anda na linha do tempo. */
+  | { op: 'freezeFrame'; clipId?: string; at: number; duration?: number; push?: boolean }
   /** Primitiva do congelar: cópia parada do vídeo `clipId` (o quadro e os valores do instante `t`, relativo a ele), em `start`. */
   | { op: 'insertFreeze'; clipId: string; t: number; start: number; duration: number; newId: string }
   /** Macro do Ctrl+V: cola clipes copiados (cópias completas) a partir de `at`; com vídeo entre eles, abre espaço (inserir). */
@@ -1130,7 +1133,7 @@ const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style'
 const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'morph', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY'];
 /** A faixa do clipe novo: a Sons, quando pedida, ou a do tipo dele. */
 const specTrack = (p: Project, s: Pick<NewClipSpec, 'kind' | 'track'>) => (s.track === 'sounds' ? p.tracks.find((t) => t.kind === 'sounds') : trackForKind(p, s.kind));
-const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY'];
+const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'freeze'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
@@ -1197,7 +1200,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setGroupLook: ['clipId', 'clipBy', 'restore'],
   simplifyKeyframes: ['clipId', 'props', 'tolerance', 'smooth'],
   offsetProperty: ['clipId', 'prop', 'by'],
-  freezeFrame: ['clipId', 'at', 'duration'],
+  freezeFrame: ['clipId', 'at', 'duration', 'push'],
   insertFreeze: ['clipId', 't', 'start', 'duration', 'newId'],
   pasteClips: ['clips', 'at', 'media'],
   insertClip: ['clip'],
@@ -2019,6 +2022,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateMask(c.kind, c.mask, push);
       validateMatte(p, { kind: c.kind, ...(isStr(c.id) ? { id: c.id } : {}) }, c.matte, push);
       validateBehind(c.kind, c.behind, push);
+      if (c.freeze !== undefined && (typeof c.freeze !== 'boolean' || (c.freeze && c.kind !== 'video'))) push('invalid_param', 'freeze (quadro parado) deve ser true ou false e vale só para vídeo.');
       validateFogColor(c.kind, c.fogColor, push);
       validateBlend(c.kind, c.blend, push);
       validateSoft(c.kind, c, push);
@@ -2062,7 +2066,12 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           const sp = c.speed ?? 1;
           if (c.speed !== undefined && !speedOk(c.speed)) push('out_of_range', SPEED_RANGE_TEXT);
           else if (!isNum(inn) || inn < 0 || inn > m.duration - MIN_DURATION) push('out_of_range', `in deve ficar entre 0 e ${(m.duration - MIN_DURATION).toFixed(2)}s.`);
-          else {
+          else if (c.freeze === true) {
+            // Quadro parado: não anda no arquivo, então dura o que for pedido.
+            if (c.kind !== 'video') push('invalid_param', 'freeze (quadro parado) vale só para vídeo.');
+            else if (c.speed !== undefined && c.speed !== 1) push('invalid_param', 'Quadro parado não tem velocidade: mande freeze sem speed.');
+            else if (c.duration !== undefined && isNum(c.duration) && c.duration > FREEZE_MAX) push('out_of_range', `duration do quadro parado vai até ${FREEZE_MAX} s.`);
+          } else {
             const dur = c.duration ?? (m.duration - inn) / sp;
             if (inn + dur * sp > m.duration + 0.05) push('out_of_range', `Trecho além do arquivo (duração ${m.duration.toFixed(2)}s${sp !== 1 ? `; em ${speedLabel(sp)} cabem ${((m.duration - inn) / sp).toFixed(2)}s a partir de in` : ''}).`);
           }
@@ -3048,6 +3057,14 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         break;
       }
       if (o.duration !== undefined && (!isNum(o.duration) || o.duration < 0.1 || o.duration > FREEZE_MAX)) push('out_of_range', `duration vai de 0,1 a ${FREEZE_MAX} s.`);
+      if (o.push !== undefined && typeof o.push !== 'boolean') push('invalid_param', 'push deve ser true (o resto anda, o padrão) ou false (congela no lugar, sem empurrar nada).');
+      if (o.push === false) {
+        // No lugar: o quadro parado cobre o próprio vídeo, então tem de caber no que resta dele.
+        const c = freezeTarget(p, o.at, o.clipId);
+        const left = c ? round(c.start + c.duration - o.at) : 0;
+        if (c && left < MIN_DURATION) push('out_of_range', 'Sem empurrar, o quadro parado fica por cima do próprio vídeo: a agulha tem de estar antes do fim dele.');
+        else if (c && isNum(o.duration) && o.duration > left + EPS) push('out_of_range', `Sem empurrar, o quadro parado cabe em até ${left} s (o que resta do vídeo depois de ${o.at}s). Mande duration menor, ou push: true.`);
+      }
       if (o.clipId !== undefined) {
         const c = need(o.clipId);
         if (c && c.kind !== 'video') push('invalid_param', 'Só vídeo congela (clipId de um vídeo).');
@@ -3918,6 +3935,22 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'freezeFrame') {
     const c = freezeTarget(p, o.at, o.clipId)!;
     const pl = freezePlacement(c, round(o.at), p.settings.fps);
+    if (o.push === false) {
+      // No lugar: o quadro parado cobre os próximos segundos do próprio vídeo, que continua depois dele de onde estaria
+      // (esse trecho do vídeo não aparece, e o som dele fica mudo). Nada mais sai do lugar.
+      const at = round(Math.max(c.start, o.at));
+      const left = round(c.start + c.duration - at);
+      const d = round(Math.min(o.duration ?? FREEZE_DEFAULT, left));
+      const freeze: Op = { op: 'insertFreeze', clipId: c.id, t: round(at - c.start), start: at, duration: d, newId: newId('vid') };
+      const rest = round(left - d);
+      const starts = at - c.start < MIN_DURATION - EPS;
+      // O que sobra depois do quadro parado é curto demais para ser um pedaço: o vídeo acaba no quadro parado.
+      if (rest < MIN_DURATION - EPS) return starts ? [freeze, { op: 'removeClip', clipId: c.id }] : [freeze, { op: 'trimClip', clipId: c.id, edge: 'end', delta: -left, ripple: false }];
+      // Aparar o começo de um vídeo deixa-o no lugar: depois ele anda para o fim do quadro parado.
+      if (starts) return [freeze, { op: 'trimClip', clipId: c.id, edge: 'start', delta: d, ripple: false }, { op: 'shiftClips', clipIds: [c.id], delta: d }];
+      const after = newId('vid');
+      return [freeze, { op: 'splitClip', clipId: c.id, at, newId: after }, { op: 'trimClip', clipId: after, edge: 'start', delta: d, ripple: false }, { op: 'shiftClips', clipIds: [after], delta: d }];
+    }
     const d = round(o.duration ?? FREEZE_DEFAULT);
     const at = round(pl.at);
     // Primeiro o pedaço parado (cópia do vídeo inteiro, antes de dividir), depois a divisão e o empurrão do resto.
@@ -4580,16 +4613,18 @@ function applyPrimitive(p: Project, o: Op): void {
         const inn = round(s.in ?? 0);
         const sp = normalizeSpeed(s.speed ?? 1);
         const tune = s.cutoutTune ? normalizeTune(s.cutoutTune) : undefined;
+        const frozen = s.kind === 'video' && s.freeze === true;
         const mc = {
           ...base,
           name: s.name ?? m.name,
           mediaId: m.id,
           in: inn,
-          duration: round(s.duration ?? (m.duration - inn) / sp),
-          muted: false,
+          duration: round(s.duration ?? (frozen ? FREEZE_DEFAULT : (m.duration - inn) / sp)),
+          muted: frozen,
           fadeIn: 0,
           fadeOut: 0,
-          ...(sp !== 1 ? { speed: sp } : {}),
+          ...(sp !== 1 && !frozen ? { speed: sp } : {}),
+          ...(frozen ? { freeze: true } : {}),
         };
         clip =
           s.kind === 'video'
