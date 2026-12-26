@@ -9,8 +9,10 @@ import { backgroundOps } from '../core/backgrounds';
 import { type Clip, createProject, type Project } from '../core/model';
 import { applyOps, type Op } from '../core/operations';
 import { renderFrame } from '../core/render';
-import { CURVE, curveNatural, effectsFor, FX_COLORS_MAX, FX_EXTRAS, type FxExtra, fxDuration, hasExtra, LETTER_TIMED, type LetterOrder, LETTER_ORDER_LABEL, LETTER_ORDERS, type TextFxPick, type TextFxSlot, TEXT_FX_SLOT_LABEL, textEffect, wordsOf } from '../core/textFx';
+import { CURVE, curveNatural, effectsFor, FX_COLORS_MAX, FILL_PROPS, FX_EXTRAS, type FxExtra, fxDuration, hasExtra, LETTER_TIMED, type LetterOrder, LETTER_ORDER_LABEL, LETTER_ORDERS, type TextFxPick, type TextFxSlot, TEXT_FX_SLOT_LABEL, textEffect, wordsOf } from '../core/textFx';
+import { propDef } from '../core/properties';
 import { CurvePicker } from './CurvePicker';
+import { PropRow } from './Inspector';
 import { fmtTime, useMarks } from './store';
 import { ColorField, NumberField, run, toHex } from './ui';
 
@@ -46,7 +48,7 @@ function demoProject(slot: TextFxSlot, effect: string): { p: Project; cycle: num
     const [start, duration, cycle] = slot === 'in' ? [LEAD, d + 1, LEAD + d + 1] : slot === 'out' ? [0, d + 0.9, d + 1.3] : [0, 60, 4];
     const ops: Op[] = [
       ...backgroundOps(base, { background: slot === 'look' ? 'aurora' : 'grid-azul', at: 0, duration: 60, id: 'bg' }),
-      { op: 'addClip', clip: { kind: 'title', id: 'demo', text: DEMO_TEXT, start, duration, style: { fontSize: 290, fontWeight: 900 } } },
+      { op: 'addClip', clip: { kind: 'title', id: 'demo', text: DEMO_TEXT, start, duration, style: { fontSize: 290, fontWeight: 900, ...(effect === 'tint' ? { color: TINT_COLOR } : {}) } } },
       ...(effect === NONE ? [] : [{ op: 'textEffect' as const, clipId: 'demo', effect }]),
     ];
     return { p: applyOps(base, ops).project, cycle };
@@ -295,9 +297,51 @@ function GradientFields({ pick, save }: { pick: TextFxPick; save: (colors: strin
   );
 }
 
+const FILL_LABEL: Record<(typeof FILL_PROPS)[number], [string, string]> = {
+  fillZoom: ['Tamanho do vídeo', 'O tamanho do vídeo dentro das letras: 100% é o mesmo da cena; menos mostra mais da cena em cada letra.'],
+  fillX: ['Lugar ↔', 'De que lado da cena vem o pedaço. Com ◆ no começo e no fim, o vídeo passa por dentro das letras.'],
+  fillY: ['Lugar ↕', 'De que altura da cena vem o pedaço: para mais, vem de baixo.'],
+  fillSpread: ['Cada letra diferente', '0: uma imagem só passa por todas as letras. 100: cada letra mostra um pedaço bem diferente.'],
+  fillLight: ['Luz do vídeo', 'Clareia (+) ou escurece (−) o vídeo dentro das letras, para elas se destacarem.'],
+  fillShadow: ['Sombra', 'A sombra que separa as letras da cena.'],
+  fillGlow: ['Brilho em volta', 'As letras claras acendem um pouco o que está em volta, com a cor delas.'],
+};
+
+/** Vídeo na letra: os ajustes, cada um com pontos de animação. */
+function FillFields({ clip: c, time }: { clip: TextClip; time: number }) {
+  return (
+    <div data-testid="text-fx-fill">
+      {FILL_PROPS.map((name) => (
+        <div key={name} title={FILL_LABEL[name][1]}>
+          <PropRow clip={c} def={propDef(name)!} time={time} label={FILL_LABEL[name][0]} testId={`text-fx-${name}`} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Cor transparente: a cor da letra e quanto o fundo aparece nela. */
+function TintFields({ clip: c, time }: { clip: TextClip; time: number }) {
+  return (
+    <div data-testid="text-fx-tint-fields">
+      {!c.props.textColor?.keyframes.length && (
+        <div className="field" title="A cor das letras (a mesma Cor do Estilo).">
+          <label>Cor da letra</label>
+          <ColorField value={toHex(c.style.color)} title="Cor da letra" onCommit={(v) => run([{ op: 'updateClip', clipId: c.id, set: { style: { color: v } } }], 'Cor do texto')} />
+        </div>
+      )}
+      <div title="0: a cor cheia, sem mostrar o fundo. 100: as partes claras do vídeo ficam pretas dentro da letra.">
+        <PropRow clip={c} def={propDef('tintSee')!} time={time} label="Fundo aparecendo" testId="text-fx-tintSee" />
+      </div>
+    </div>
+  );
+}
+/** Texto branco vira cinza neste estilo: ao escolher, ele começa em vermelho (dá para trocar na hora). */
+const TINT_COLOR = '#d80000';
+
 const charsOf = (text: string) => [...text.replace(/\s+/g, '')].length;
 
-export function TextEffectsSection({ clip: c }: { clip: TextClip }) {
+export function TextEffectsSection({ clip: c, time }: { clip: TextClip; time: number }) {
   const fx = c.textFx ?? {};
   const [tab, setTab] = useState<TextFxSlot>(() => TABS.find((t) => fx[t]) ?? 'in');
   const [speed, setSpeed] = useState(1);
@@ -323,7 +367,8 @@ export function TextEffectsSection({ clip: c }: { clip: TextClip }) {
     } else op.amount = opts.amount ?? amount;
     if (opts.colors) op.colors = opts.colors;
     if (opts.soft !== undefined) op.soft = opts.soft;
-    run([op], `Efeito de texto: ${def.label}`);
+    const white = effect === 'tint' && cur?.effect !== effect && toHex(c.style.color).toLowerCase() === '#ffffff' && !c.props.textColor?.keyframes.length;
+    run([op, ...(white ? [{ op: 'updateClip' as const, clipId: c.id, set: { style: { color: TINT_COLOR } } }] : [])], `Efeito de texto: ${def.label}`);
   };
   const remove = (slot: TextFxSlot) => run([{ op: 'textEffect', clipId: c.id, effect: null, slot }], `Tirar efeito de texto (${TEXT_FX_SLOT_LABEL[slot]})`);
 
@@ -387,7 +432,7 @@ export function TextEffectsSection({ clip: c }: { clip: TextClip }) {
           {span ? `Formar de ${fmtTime(span[0])} a ${fmtTime(span[1])}` : 'Formar no trecho marcado (I e O)'}
         </button>
       )}
-      <div className="anim-speed" hidden={timed && !!active && !!LETTER_TIMED[active.effect]}>
+      <div className="anim-speed" style={lookDef?.id === 'videoFill' || lookDef?.id === 'tint' ? { display: 'none' } : undefined} hidden={timed && !!active && !!LETTER_TIMED[active.effect]}>
         <span className="hint">{timed ? 'Velocidade:' : 'Intensidade:'}</span>
         {(timed ? SPEEDS : AMOUNTS).map(([label, k]) => {
           const on = timed ? speed === k : (active ? (active.amount ?? 1) : amount) === k;
@@ -407,6 +452,8 @@ export function TextEffectsSection({ clip: c }: { clip: TextClip }) {
           );
         })}
       </div>
+      {lookDef?.id === 'tint' && <TintFields clip={c} time={time} />}
+      {lookDef?.id === 'videoFill' && <FillFields clip={c} time={time} />}
       {lookDef?.id === 'gradient' && active ? (
         <GradientFields pick={active} save={(colors, soft) => apply('gradient', { colors, soft, amount: active.amount ?? 1 })} />
       ) : lookDef?.colorSlots && (
@@ -432,7 +479,7 @@ export function TextEffectsSection({ clip: c }: { clip: TextClip }) {
       )}
       <p className="hint" data-testid="text-fx-hint">
         {shown ? `Para: ${shown.scenario}` : tab === 'in' ? 'Entra no começo do texto.' : tab === 'out' ? 'Sai no fim do texto.' : tab === 'loop' ? 'Fica o tempo todo enquanto o texto aparece.' : 'Muda o jeito das letras.'}
-        {lookDef?.backdrop ? ' Ponha um vídeo, uma foto ou um fundo atrás para ver o efeito.' : ''}
+        {lookDef?.backdrop ? ('threeD' in c && c.threeD ? ' No 3D, sai como texto comum: desligue o 3D deste texto.' : ' Ponha um vídeo, uma foto ou um fundo atrás para ver o efeito.') : ''}
       </p>
     </div>
   );

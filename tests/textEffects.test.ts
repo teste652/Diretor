@@ -192,6 +192,23 @@ describe('efeitos de texto: as contas de cada quadro', () => {
     expect(needsBackdrop({ in: { effect: 'typewriter' } })).toBe(false);
   });
 
+  it('vídeo na letra e cor transparente: ajustes com o padrão, guardados só quando mudam e animáveis', () => {
+    const p = run(base(), [{ op: 'textEffect', clipId: 't1', effect: 'videoFill' }]);
+    const at = (q: Project, local: number) => textFxFrame(clip(q, 't1') as Extract<Clip, { kind: 'title' }>, local, 4, 100)!.look!;
+    expect(needsBackdrop((clip(p, 't1') as Extract<Clip, { kind: 'title' }>).textFx)).toBe(true);
+    expect(at(p, 0).fill).toMatchObject({ zoom: 0.7, x: 0.2, y: 0.2, spread: 0.4, shadow: 0.75 });
+    expect(Object.keys(clip(p, 't1').props)).not.toContain('fillZoom');
+    const moved = run(p, [
+      { op: 'setKeyframe', clipId: 't1', prop: 'fillX', t: 0, v: 0, ease: 'linear' },
+      { op: 'setKeyframe', clipId: 't1', prop: 'fillX', t: 2, v: 100, ease: 'linear' },
+    ]);
+    expect(at(moved, 1).fill!.x).toBeCloseTo(0.5);
+    expect(rangeKey(moved, 0, 3)).not.toBe(rangeKey(p, 0, 3));
+    const tint = run(p, [{ op: 'textEffect', clipId: 't1', effect: 'tint' }, { op: 'setProperty', clipId: 't1', prop: 'tintSee', value: 40 }]);
+    expect(at(tint, 0)).toMatchObject({ id: 'tint', see: 0.4 });
+    expect(at(tint, 0).fill).toBeUndefined();
+  });
+
   it('cada efeito tem a simulação (a situação de edição) que deu origem a ele', () => {
     expect(TEXT_EFFECTS.length).toBeGreaterThanOrEqual(30);
     for (const d of TEXT_EFFECTS) {
@@ -334,9 +351,9 @@ describe('fundos prontos (addBackground)', () => {
     const before = costOf(p, p.clips, size);
     const after = costOf(q, q.clips, size);
     expect(after.cost).toBeGreaterThan(before.cost);
-    expect(after.reasons).toContain('texto de vidro, vazado ou negativo');
+    expect(after.reasons).toContain('texto que mostra o vídeo de trás');
     const neg = run(p, [{ op: 'textEffect', clipId: 't1', effect: 'invert' }]);
-    expect(costOf(neg, neg.clips, size).reasons).toContain('texto de vidro, vazado ou negativo');
+    expect(costOf(neg, neg.clips, size).reasons).toContain('texto que mostra o vídeo de trás');
   });
 
   it('a IA consegue montar uma edição só com fundo e texto numa etapa', () => {

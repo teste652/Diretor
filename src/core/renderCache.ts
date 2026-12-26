@@ -279,7 +279,7 @@ export function costOf(p: Project, clips: Clip[], decode: DecodeSize): { cost: n
   if (layers3d) reasons.push(layers3d > 1 ? `${layers3d} camadas 3D` : 'camada 3D');
   if (effects) reasons.push(effects > 1 ? `${effects} efeitos de vídeo` : 'efeito de vídeo');
   if (shines) reasons.push('brilho de metal');
-  if (backdrop) reasons.push(backdrop > 1 ? `${backdrop} textos de vidro, vazados ou negativos` : 'texto de vidro, vazado ou negativo');
+  if (backdrop) reasons.push(backdrop > 1 ? `${backdrop} textos que mostram o vídeo de trás` : 'texto que mostra o vídeo de trás');
   return { cost: r6(cost), reasons };
 }
 

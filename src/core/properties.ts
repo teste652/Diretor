@@ -261,6 +261,8 @@ export function shapeValueAt(p: AnimProp | undefined, t: number): { pts?: ShapeP
   return pts ? { pts: pts.map(([x, y]) => [r2(x), r2(y)] as [number, number]), v: shapeMark(pts) } : {};
 }
 
+const FILL = { kinds: ['title', 'caption'] as ClipKind[], group: 'look' as const, sparse: true };
+
 export const PROPS: PropDef[] = [
   // Na câmera, x e y andam com ela (a imagem anda para o outro lado).
   { name: 'x', label: 'Posição X', unit: 'px', min: -20000, max: 20000, default: 0, step: 1, kinds: ['video', 'title', 'image', 'shape', 'camera'] },
@@ -302,6 +304,16 @@ export const PROPS: PropDef[] = [
   // Atrás da pessoa (recorte do modo pessoa, `matte.mode === 'person'`): quanto da camada ainda aparece por cima da
   // pessoa. 0 = some toda atrás dela; 100 = como se não tivesse pessoa (fica por cima).
   { name: 'matteSee', label: 'Ver através', unit: '%', min: 0, max: 100, default: 0, step: 1, kinds: ['video', 'title', 'image', 'shape'], group: 'matte', sparse: true },
+  // Vídeo na letra (o estilo `videoFill` do texto): o vídeo de trás preenchendo as letras.
+  { name: 'fillZoom', label: 'Tamanho do vídeo na letra', unit: '%', min: 10, max: 500, default: 70, step: 1, ...FILL },
+  { name: 'fillX', label: 'Vídeo na letra ↔', unit: '%', min: -200, max: 200, default: 20, step: 1, ...FILL },
+  { name: 'fillY', label: 'Vídeo na letra ↕', unit: '%', min: -200, max: 200, default: 20, step: 1, ...FILL },
+  { name: 'fillSpread', label: 'Pedaço diferente em cada letra', unit: '%', min: 0, max: 100, default: 40, step: 1, ...FILL },
+  { name: 'fillLight', label: 'Luz do vídeo na letra', unit: '%', min: -100, max: 200, default: 15, step: 1, ...FILL },
+  { name: 'fillShadow', label: 'Sombra do vídeo na letra', unit: '%', min: 0, max: 100, default: 75, step: 1, ...FILL },
+  { name: 'fillGlow', label: 'Brilho em volta da letra', unit: '%', min: 0, max: 100, default: 25, step: 1, ...FILL },
+  // Cor transparente (o estilo `tint` do texto): quanto o vídeo de trás marca a cor das letras.
+  { name: 'tintSee', label: 'Fundo aparecendo na letra', unit: '%', min: 0, max: 100, default: 90, step: 1, ...FILL },
   // Soma suavidade apenas ao molde usado pelas camadas "Atrás da pessoa". O vídeo da pessoa mantém a própria borda.
   // Os cinco ajustes da borda estão em px do VÍDEO FINAL (o desenho divide pelo Tamanho do vídeo: com zoom 4,7×, 1,5 px
   // continua 1,5 px no MP4). Projeto antigo (em px da camada) é convertido ao abrir (personEdgeToFinalPx).

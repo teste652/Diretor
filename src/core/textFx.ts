@@ -9,8 +9,8 @@
 //
 // Aqui fica só a conta (pura, sem canvas): o que cada letra faz no instante. O desenho está em textFxRender.ts.
 
-import { type Curve, type Easing, EASINGS, isCurve, type TextStyle } from './model';
-import { ease } from './properties';
+import { type AnimProp, type Clip, type Curve, type Easing, EASINGS, isCurve, type TextStyle } from './model';
+import { ease, evalClipProp } from './properties';
 
 export type TextFxSlot = 'in' | 'loop' | 'out' | 'look';
 export const TEXT_FX_SLOTS: TextFxSlot[] = ['in', 'loop', 'out', 'look'];
@@ -58,6 +58,8 @@ export type TextEffectId =
   | 'glass'
   | 'cutout'
   | 'invert'
+  | 'videoFill'
+  | 'tint'
   | 'longShadow';
 
 export interface TextEffectDef {
@@ -76,7 +78,7 @@ export interface TextEffectDef {
   colors?: string[];
   /** Quantas cores o efeito usa (para a interface mostrar os seletores). */
   colorSlots?: string[];
-  /** Precisa ver o que está atrás do texto (vidro, vazado e negativo): a prévia tocando usa o canvas comum. */
+  /** Precisa ver o que está atrás do texto (vidro, vazado, negativo, vídeo na letra e cor transparente): a prévia tocando usa o canvas comum. */
   backdrop?: boolean;
 }
 
@@ -375,6 +377,22 @@ export const TEXT_EFFECTS: TextEffectDef[] = [
     backdrop: true,
   },
   {
+    id: 'videoFill',
+    slot: 'look',
+    label: 'Vídeo na letra',
+    hint: 'As letras ficam preenchidas com o próprio vídeo, mostrando outro pedaço dele, e uma sombra as separa da cena. Dá para mudar o tamanho e o lugar do vídeo dentro delas, a sombra e a luz.',
+    scenario: 'Edit de filme ou de música: a palavra tem que parecer feita da própria cena, com o vídeo passando dentro dela.',
+    backdrop: true,
+  },
+  {
+    id: 'tint',
+    slot: 'look',
+    label: 'Cor transparente',
+    hint: 'As letras com a cor que você escolher e o vídeo de trás marcado nelas: o que é escuro na cena fica na cor pura, e o que é claro (um farol, uma luz) aparece escuro dentro da letra.',
+    scenario: 'Edit de carro ou de música: a palavra tem que ser vermelha, mas deixar ver os detalhes da cena que passa atrás.',
+    backdrop: true,
+  },
+  {
     id: 'longShadow',
     slot: 'look',
     label: 'Sombra longa',
@@ -573,10 +591,29 @@ export function mergeTextFx(cur: TextFx | undefined, patch: Partial<Record<TextF
   return Object.keys(out).length ? out : null;
 }
 
+/** Vídeo na letra e Cor transparente: o desenho recebe uma cópia do quadro sem os textos. */
+export const needsBehind = (fx: TextFx | undefined): boolean => fx?.look?.effect === 'videoFill' || fx?.look?.effect === 'tint';
+
+/** Os ajustes do Vídeo na letra num instante (as propriedades `fill...` do clipe, com pontos de animação). */
+export interface VideoFill {
+  /** Tamanho do vídeo dentro das letras (1 = o mesmo da cena). */
+  zoom: number;
+  /** De que ponto da cena ele vem, em fração do quadro (+ = da direita, de baixo). */
+  x: number;
+  y: number;
+  /** 0: uma imagem só passando por todas as letras; 1: cada letra com um pedaço bem diferente. */
+  spread: number;
+  shadow: number;
+  glow: number;
+  /** Luz do vídeo dentro das letras (1 = a mesma da cena). */
+  light: number;
+}
+export const FILL_PROPS = ['fillZoom', 'fillX', 'fillY', 'fillSpread', 'fillLight', 'fillShadow', 'fillGlow'] as const;
+
 /** O lugar de um efeito pelo id (o que a operação textEffect usa para saber onde pôr). */
 export const slotOf = (id: string): TextFxSlot | undefined => textEffect(id)?.slot;
 
-/** O efeito precisa ver o que está atrás do texto (vidro, vazado, negativo). */
+/** O efeito precisa ver o que está atrás do texto (vidro, vazado, negativo, vídeo na letra, cor transparente). */
 export const needsBackdrop = (fx: TextFx | undefined): boolean => !!fx?.look && !!textEffect(fx.look.effect)?.backdrop;
 
 /** Duração padrão de uma entrada ou saída para um texto com `chars` letras. */
@@ -707,7 +744,7 @@ export interface TextFxFrame {
   /** Brilho passando: onde está o reflexo (−0,3 a 1,3 da largura). */
   shine?: number;
   /** Estilo das letras. */
-  look?: { id: TextEffectId; colors: string[]; phase: number; amount: number; soft?: number };
+  look?: { id: TextEffectId; colors: string[]; phase: number; amount: number; soft?: number; fill?: VideoFill; /** Cor transparente: quanto do fundo aparece (0 a 1). */ see?: number };
   /** Anotado ao desenhar: alguma letra está meio transparente (entrando ou saindo). */
   faded?: boolean;
 }
@@ -808,6 +845,8 @@ export interface TextFxClip {
   duration: number;
   textFx?: TextFx;
   text?: string;
+  /** Os ajustes do Vídeo na letra (`fill...`). */
+  props?: Record<string, AnimProp>;
 }
 
 /**
@@ -1183,6 +1222,12 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
     const animated = fx.look.effect === 'holo' || fx.look.effect === 'chrome';
     const phase = animated ? local * 0.35 * a : 0;
     look = { id: fx.look.effect, colors, phase, amount: a, ...(fx.look.soft !== undefined ? { soft: fx.look.soft } : {}) };
+    const at = (name: string) => evalClipProp({ start: 0, props: c.props ?? {} } as Clip, name, local) / 100;
+    if (fx.look.effect === 'tint') keys.push(String((look.see = at('tintSee'))));
+    if (fx.look.effect === 'videoFill') {
+      look.fill = { zoom: Math.max(0.1, at('fillZoom')), x: at('fillX'), y: at('fillY'), spread: at('fillSpread'), shadow: at('fillShadow'), glow: at('fillGlow'), light: 1 + at('fillLight') };
+      keys.push(Object.values(look.fill).join(','));
+    }
     if (fx.look.effect === 'longShadow') pad = Math.max(pad, 0.5 * a);
     keys.push(`l:${fx.look.effect}:${colors.join(',')}:${a}${fx.look.soft !== undefined ? `:s${fx.look.soft}` : ''}${animated ? `:${Math.round(local * 60)}` : ''}`);
   }
