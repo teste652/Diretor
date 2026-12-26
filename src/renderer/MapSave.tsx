@@ -74,8 +74,8 @@ async function saveImage(p: Project, id: string, name: string): Promise<void> {
   }
 }
 
-/** Os dois botões. `get` monta o projeto só com o mapa na hora do clique. */
-export function MapSave({ get, clear }: { get: () => { project: Project; id: string; name: string }; clear: boolean }) {
+/** Os dois botões (`inline`: no rodapé da tela, sem a frase embaixo). `get` monta o projeto só com o mapa na hora do clique. */
+export function MapSave({ get, clear, inline }: { get: () => { project: Project; id: string; name: string }; clear: boolean; inline?: boolean }) {
   const at = useSyncExternalStore(subscribe, () => done);
   const save = (how: typeof saveVideo) => {
     const { project, id, name } = get();
@@ -90,17 +90,18 @@ export function MapSave({ get, clear }: { get: () => { project: Project; id: str
         </button>
       </div>
     );
+  const how = clear ? 'Sai só o mapa, com o fundo transparente, para usar em outro programa.' : 'Sai só o mapa, com o fundo dele. Para sair transparente, desligue o fundo.';
   return (
     <>
       <div className="map-save">
-        <button className="btn small" title="A animação do mapa, sem som" onClick={() => save(saveVideo)} data-testid="map-save-video">
-          Vídeo ({clear ? '.mov' : '.mp4'})
+        <button className={`btn ${inline ? '' : 'small'}`} title={`O mapa pronto, parado. ${how}`} onClick={() => save(saveImage)} data-testid="map-save-image">
+          {inline ? 'Salvar imagem' : 'Imagem (.png)'}
         </button>
-        <button className="btn small" title="O mapa pronto, parado" onClick={() => save(saveImage)} data-testid="map-save-image">
-          Imagem (.png)
+        <button className={`btn ${inline ? '' : 'small'}`} title={`A animação do mapa, sem som (${clear ? '.mov' : '.mp4'}). ${how}`} onClick={() => save(saveVideo)} data-testid="map-save-video">
+          {inline ? 'Salvar vídeo' : `Vídeo (${clear ? '.mov' : '.mp4'})`}
         </button>
       </div>
-      <p className="hint">{clear ? 'Sai só o mapa, com o fundo transparente, para usar em outro programa.' : 'Sai só o mapa, com o fundo dele. Para sair transparente, desligue o fundo.'}</p>
+      {!inline && <p className="hint">{how}</p>}
     </>
   );
 }

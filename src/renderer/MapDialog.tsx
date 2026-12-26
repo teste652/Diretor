@@ -1,9 +1,10 @@
-// O botão Mapa: escolhe o lugar, marca estados e cidades (clicando no mapa ou pela busca), escreve o número de cada um e
+// A tela do Mapa (Adicionar › Mapas): escolhe o lugar, marca estados e cidades (clicando no mapa ou pela busca), escreve o número de cada um e
 // liga o scanner e o globo. A prévia é o mesmo desenho do vídeo, feito da mesma operação (addMap) que vai para o projeto.
 // Num mapa que já está no vídeo, a mesma tela põe mais coisas (addToMap), sem mexer no que a pessoa já ajustou.
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { type Place, childAt, geoReady, placeById, placeHint, searchPlaces } from '../core/geo/data';
+import { type Place, childrenOf, geoReady, placeById, placeHint, searchPlaces } from '../core/geo/data';
+import { isInside, pieceAt } from '../core/geo/explore';
 import { type MapView, toEarth } from '../core/geo/view';
 import { type MapInfo, mapInfo } from '../core/mapInfo';
 import { type AddMapSpec, type AddToMapSpec, MAP_LOOKS, MAP_SCANS, type MapItem, type MapScan, mapErrors, readFigure } from '../core/maps';
@@ -12,6 +13,7 @@ import { type Op, applyOps } from '../core/operations';
 import { renderFrame } from '../core/render';
 import { round } from '../core/time';
 import { MapSave, onlyMap } from './MapSave';
+import { MapExplorer } from './MapExplorer';
 import { loadGeo } from './geo';
 import { playback, session } from './store';
 import { ColorField, Icon, run, showToast } from './ui';
@@ -62,6 +64,8 @@ interface Marked {
   /** O que ela digitou: "32.000", "R$ 4,5 mi", "Maior porto". */
   text: string;
   color?: string;
+  /** Ficou fora do quadro quando ela aproximou o mapa: não aparece, mas volta se o quadro voltar. */
+  out?: boolean;
 }
 interface Choice {
   place: string;
@@ -78,32 +82,57 @@ interface Choice {
   around: boolean;
   borders: boolean;
   fill: boolean;
+  /** A linha de fora do lugar (sem ela e sem o resto, sobra só o que está marcado). */
+  edge: boolean;
+  /** O nome em cima do que está marcado. */
+  tags: boolean;
   background: boolean;
   size: number;
+  /** Para onde a pessoa arrastou o mapa no quadro (px do vídeo). */
+  x: number;
+  y: number;
 }
-const FIRST: Choice = { place: 'BR', look: 'escuro', marked: [], unit: '', routes: [], scan: 'down', zoom: false, names: true, around: true, borders: true, fill: true, background: true, size: 0.8 };
+const FIRST: Choice = { place: 'BR', look: 'escuro', marked: [], unit: '', routes: [], scan: 'down', zoom: false, names: true, around: true, borders: true, fill: true, edge: true, tags: true, background: true, size: 0.8, x: 0, y: 0 };
 
-/** Os jeitos prontos. Os dois primeiros não têm fundo: entram por cima do vídeo. */
-const SHOWS: { id: string; label: string; title: string; set: Partial<Choice> }[] = [
-  { id: 'linha', label: 'Só o contorno', title: 'A linha do contorno se desenhando, sem mais nada', set: { around: false, borders: false, fill: false, background: false, names: false, scan: '', zoom: false } },
-  { id: 'lugar', label: 'Só o lugar', title: 'O desenho pintado, sem fundo e sem vizinhos', set: { around: false, borders: true, fill: true, background: false, names: false, scan: '', zoom: false } },
-  { id: 'tudo', label: 'Com os vizinhos', title: 'O lugar, o que fica em volta e o fundo', set: { around: true, borders: true, fill: true, background: true, names: true, scan: 'down', zoom: false } },
-  { id: 'mundo', label: 'No mapa-múndi', title: 'O mundo inteiro, com o lugar aceso', set: { around: true, borders: true, fill: true, background: true, names: false, scan: '', zoom: false } },
-  { id: 'globo', label: 'Do globo até o lugar', title: 'A Terra aparece e a câmera desce até o lugar', set: { around: true, borders: true, fill: true, background: true, names: false, scan: '', zoom: true } },
+/** Os jeitos prontos. Os quatro primeiros não têm fundo: entram por cima do vídeo e saem transparentes no arquivo. */
+const CLEAR = { around: false, edge: true, tags: true, background: false, names: false, scan: '', zoom: false } as const;
+const FULL = { around: true, edge: true, tags: true, borders: true, fill: true, background: true } as const;
+const SHOWS: { id: string; label: (parts: string) => string; title: string; set: Partial<Choice>; parts?: boolean }[] = [
+  { id: 'linha', label: () => 'Só o contorno', title: 'A linha do contorno se desenhando, sem mais nada', set: { ...CLEAR, borders: false, fill: false } },
+  { id: 'divisas', label: (x) => `Contorno com ${x}`, title: 'As linhas de fora e as de dentro, sem cor', set: { ...CLEAR, borders: true, fill: false }, parts: true },
+  { id: 'silhueta', label: () => 'Silhueta', title: 'O desenho cheio, sem as divisas de dentro', set: { ...CLEAR, borders: false, fill: true } },
+  { id: 'lugar', label: (x) => `Silhueta com ${x}`, title: 'O desenho cheio, com as divisas de dentro', set: { ...CLEAR, borders: true, fill: true }, parts: true },
+  { id: 'marcados', label: () => 'Só os marcados', title: 'Só os pedaços que você marcou, sem o resto', set: { ...CLEAR, borders: false, fill: false, edge: false, tags: false } },
+  { id: 'tudo', label: () => 'Com os vizinhos', title: 'O lugar, o que fica em volta e o fundo', set: { ...FULL, names: true, scan: 'down', zoom: false } },
+  { id: 'mundo', label: () => 'No mapa-múndi', title: 'O mundo inteiro, com o lugar aceso', set: { ...FULL, names: false, scan: '', zoom: false } },
+  { id: 'globo', label: () => 'Do globo até o lugar', title: 'A Terra aparece e a câmera desce até o lugar', set: { ...FULL, names: false, scan: '', zoom: true } },
 ];
+/** O nome dos pedaços do lugar ('': ele não tem, como uma cidade). */
+const partsName = (p: Place): string => (p.kind === 'mundo' || p.kind === 'continente' ? 'os países' : childrenOf(p.id).length < 2 ? '' : p.kind === 'estado' ? 'os municípios' : 'os estados');
 /** O jeito que as escolhas de agora formam ('': uma mistura feita à mão). */
-const showOf = (c: Choice): string => (c.focus ? 'mundo' : c.zoom ? 'globo' : c.fill ? (c.around === c.background ? (c.around ? 'tudo' : 'lugar') : '') : c.around || c.background ? '' : 'linha');
+function showOf(c: Choice): string {
+  if (c.focus) return 'mundo';
+  if (c.zoom) return 'globo';
+  const parts = !!partsName(placeById(c.place)!);
+  return SHOWS.find((x) => x.id !== 'mundo' && x.id !== 'globo' && (parts || !x.parts) && x.set.around === c.around && x.set.background === c.background && x.set.fill === c.fill && x.set.edge === c.edge && (!parts || x.set.borders === c.borders))?.id ?? '';
+}
+/** O nome do arquivo salvo: "Japão - Silhueta"; em "Só os marcados", os nomes deles. */
+function fileName(c: Choice, parts: string): string {
+  const shown = c.marked.filter((m) => !m.out).map((m) => nameOf(m.place));
+  if (!c.edge) return shown.length > 3 ? `${nameOf(c.place)} - ${shown.length} lugares` : shown.join(', ');
+  return `${nameOf(c.focus ?? c.place)} - ${SHOWS.find((x) => x.id === showOf(c))?.label(parts) ?? 'mapa'}`;
+}
 /** O mapa novo guarda as escolhas: um Ctrl+Z e outra abertura continuam de onde estava. */
 let last: Choice = FIRST;
 
 const itemsOf = (c: Choice): MapItem[] =>
-  c.marked.map((m) => {
-    // No mapa-múndi, a cor do lugar é a do que está aceso, não a do mundo.
-    const color = m.color ?? (m.place === c.focus ? c.color : undefined);
-    return { place: m.place, ...readFigure(m.text, c.unit), ...(color ? { color } : {}) };
+  c.marked.filter((m) => !m.out).map((m) => {
+    // No mapa-múndi, a cor do lugar é a do que está aceso, não a do mundo; em "Só os marcados", a de todos eles.
+    const color = m.color ?? (m.place === c.focus || !c.edge ? c.color : undefined);
+    return { place: m.place, ...readFigure(m.text, c.unit), ...(c.tags || m.text.trim() ? {} : { name: '' }), ...(color ? { color } : {}) };
   });
 const partsOf = (c: Choice) => ({
-  ...(c.marked.length ? { places: itemsOf(c) } : {}),
+  ...(c.marked.some((m) => !m.out) ? { places: itemsOf(c) } : {}),
   ...(c.routes.length ? { routes: c.routes } : {}),
   ...(c.scan ? { scan: c.scan } : {}),
   ...(c.names ? { names: true } : {}),
@@ -117,14 +146,17 @@ const newMap = (c: Choice): AddMapSpec => ({
   ...(c.around ? {} : { around: false }),
   ...(c.borders ? {} : { borders: false }),
   ...(c.fill ? {} : { fill: false }),
+  ...(c.edge ? {} : { edge: false }),
   ...(c.background ? {} : { background: false }),
   ...(c.size !== (c.place === 'mundo' ? 1 : 0.8) ? { size: c.size } : {}),
+  ...(c.x ? { x: c.x } : {}),
+  ...(c.y ? { y: c.y } : {}),
 });
 
-/** Os cinco jeitos prontos com o Brasil: os quadrinhos de Adicionar › Mapas (MapTiles.tsx). */
-export const mapShows = SHOWS.map(({ id, label, title, set }) => ({
+/** Os jeitos prontos com o Brasil: os quadrinhos de Adicionar › Mapas (MapTiles.tsx). "Só os marcados" pede marcar antes. */
+export const mapShows = SHOWS.filter((x) => x.id !== 'divisas' && x.id !== 'marcados').map(({ id, label, title, set }) => ({
   id,
-  label,
+  label: label('os estados'),
   title,
   spec: newMap({ ...FIRST, ...set, ...(id === 'mundo' ? { place: 'mundo', focus: 'BR', marked: [{ place: 'BR', text: '' }], size: 1 } : {}) }),
 }));
@@ -207,6 +239,10 @@ function MapCard({ target }: { target: string }) {
   const [playing, setPlaying] = useState(false);
   const [scene, setScene] = useState<Scene | null>(null);
   const [route, setRoute] = useState<string | null>(null);
+  /** Qual dos dois está grande: o mapa de escolher, ou como fica no vídeo. O outro fica pequeno no canto. */
+  const [big, setBig] = useState<'mapa' | 'video'>('mapa');
+  /** Uma escolha feita pela busca ou pelos atalhos: o mapa de escolher vai até ela. */
+  const [visit, setVisit] = useState(0);
   const card = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -227,8 +263,12 @@ function MapCard({ target }: { target: string }) {
   const opFor = (x: Choice): Op | null => (fresh ? { op: 'addMap', id: 'mapa', ...newMap(x) } : x.marked.length || x.routes.length || x.scan || x.names ? { op: 'addToMap', mapId: target, at, ...partsOf(x) } : null);
   const errorsIn = (x: Choice) => (fresh ? mapErrors(base, { ...newMap(x) }, false) : mapErrors(base, { mapId: target, at, ...partsOf(x) }, true));
 
+  const latest = useRef(c);
+  latest.current = c;
   const change = (next: Partial<Choice>) => {
-    const x = { ...c, ...next };
+    let x = { ...c, ...next };
+    // Só os marcados, e o último saiu: volta o desenho do lugar (senão não sobra nada).
+    if (!x.edge && !x.marked.some((m) => placeById(m.place)?.kind !== 'cidade')) x = { ...x, ...SHOWS.find((s) => s.id === 'silhueta')!.set };
     setNote('');
     setPlaying(false);
     if (fresh) last = x;
@@ -240,25 +280,47 @@ function MapCard({ target }: { target: string }) {
     if (wrong.length) return setNote(wrong[0]);
     change(next);
   };
+  /** Outro tamanho ou lugar do mapa no quadro: o que saiu dele deixa de aparecer, com aviso, e volta quando couber. */
+  const reframe = (next: Pick<Choice, 'size' | 'x' | 'y'>) => {
+    const x = { ...latest.current, ...next };
+    const marked = x.marked.map((m): Marked => {
+      const { out: _, ...one } = m;
+      return errorsIn({ ...x, marked: [one], routes: [] }).length ? { ...m, out: true } : one;
+    });
+    const routes = x.routes.filter((r) => !errorsIn({ ...x, marked: [], routes: [r] }).length);
+    change({ ...next, marked, routes });
+    const lost = marked.filter((m) => m.out).map((m) => nameOf(m.place));
+    if (lost.length) setNote(`Fora do quadro, por isso não ${lost.length > 1 ? 'aparecem' : 'aparece'}: ${lost.join(', ')}.`);
+  };
   const goTo = (p: Place) => {
+    // De uma cidade de fora do Brasil só se sabe o lugar: ela entra como ponto no mapa do país.
+    if (p.kind === 'cidade') {
+      const home = isInside(p, place) ? place : placeById(p.country!)!;
+      const marked = [...(home === place ? c.marked.filter((m) => m.place !== p.id) : []), { place: p.id, text: '' }];
+      const x: Choice = home === place ? { ...c, marked } : { ...c, place: home.id, focus: undefined, size: 0.8, x: 0, y: 0, routes: [], marked };
+      const wrong = errorsIn(x);
+      if (wrong.length) return setNote(wrong[0]);
+      change(x);
+      return setNote(`Fora do Brasil não temos o contorno das cidades: ${p.name} entrou como um ponto no mapa (${home.name}).`);
+    }
     // No mapa-múndi, o lugar novo toma a vez do que estava aceso.
     if (c.focus && p.id !== 'mundo') {
       const marked = c.marked.filter((m) => m.place !== c.focus && m.place !== p.id);
       return tryChange({ focus: p.id, marked: [{ place: p.id, text: '' }, ...marked] });
     }
-    const x: Choice = { ...c, place: p.id, size: p.id === 'mundo' ? 1 : c.place === 'mundo' ? 0.8 : c.size, focus: undefined, marked: [], routes: [] };
+    const x: Choice = { ...c, place: p.id, size: p.id === 'mundo' ? 1 : c.place === 'mundo' ? 0.8 : c.size, focus: undefined, marked: [], routes: [], x: 0, y: 0 };
     const wrong = errorsIn(x);
     if (wrong.length) return setNote(wrong[0]);
     // O que ainda cabe no mapa novo continua marcado.
-    const marked = c.marked.filter((m) => !errorsIn({ ...x, marked: [m] }).length);
+    const marked = c.marked.filter((m) => isInside(placeById(m.place)!, p) && !errorsIn({ ...x, marked: [m] }).length);
     change({ ...x, marked });
   };
   /** Um dos jeitos prontos, no lugar escolhido. */
   const showAs = (id: string) => {
     const { set } = SHOWS.find((x) => x.id === id)!;
     const spot = c.focus ?? c.place;
-    if (id === 'mundo') return spot === 'mundo' ? setNote('Escolha antes o lugar que vai aparecer aceso no mundo.') : change({ ...set, place: 'mundo', focus: spot, marked: [{ place: spot, text: '' }], routes: [], size: 1 });
-    if (c.focus) return change({ ...set, place: c.focus, focus: undefined, marked: [], routes: [], size: 0.8 });
+    if (id === 'mundo') return spot === 'mundo' ? setNote('Escolha antes o lugar que vai aparecer aceso no mundo.') : change({ ...set, place: 'mundo', focus: spot, marked: [{ place: spot, text: '' }], routes: [], size: 1, x: 0, y: 0 });
+    if (c.focus) return change({ ...set, place: c.focus, focus: undefined, marked: [], routes: [], size: 0.8, x: 0, y: 0 });
     if (id === 'globo' && spot === 'mundo') return setNote('Escolha antes o lugar aonde o globo vai descer.');
     change(set);
   };
@@ -306,6 +368,8 @@ function MapCard({ target }: { target: string }) {
       if (cv.height !== h) cv.height = h;
       cv.style.width = `${W * fit}px`;
       cv.style.height = `${H * fit}px`;
+      // O mapa refeito já está no lugar para onde a mão levou.
+      if (!grab.current && move.current.times === 1) cv.style.transform = '';
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       renderFrame(ctx, scene.p, t, { getVideoFrame: () => null, scale: w / W, offset: { x: 0, y: 0 } });
     };
@@ -339,11 +403,59 @@ function MapCard({ target }: { target: string }) {
     return () => window.removeEventListener('keydown', key, true);
   }, []);
 
+  // Na prévia grande, a roda muda o tamanho do mapa no quadro e o arrasto muda o lugar dele. Enquanto a mão mexe, a imagem
+  // pronta anda e cresce; o mapa é refeito quando ela para.
+  const move = useRef({ x: 0, y: 0, times: 1 });
+  const grab = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const settle = useRef(0);
+  const preview = () => {
+    const m = move.current;
+    if (canvas.current) canvas.current.style.transform = m.x || m.y || m.times !== 1 ? `translate(${m.x}px, ${m.y}px) scale(${m.times})` : '';
+  };
+  const frameIt = () => {
+    const m = move.current;
+    const now = latest.current;
+    const r = settings.width / canvas.current!.clientWidth;
+    const size = Math.round(Math.max(0.2, Math.min(5, now.size * m.times)) * 100) / 100;
+    const grew = size / now.size;
+    const far = settings.width * 2;
+    const next = { size, x: Math.round(Math.max(-far, Math.min(far, now.x * grew + m.x * r))), y: Math.round(Math.max(-far, Math.min(far, now.y * grew + m.y * r))) };
+    move.current = { x: 0, y: 0, times: 1 };
+    reframe(next);
+  };
+  const frameRef = useRef(frameIt);
+  frameRef.current = frameIt;
+  useEffect(() => {
+    const cv = canvas.current!;
+    if (!fresh || big !== 'video') return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const turn = Math.max(-240, Math.min(240, e.deltaY * (e.deltaMode === 1 ? 30 : 1)));
+      const m = move.current;
+      const { size } = latest.current;
+      const times = Math.max(0.2 / size, Math.min(5 / size, m.times * Math.exp(-turn * (e.ctrlKey ? 0.01 : 0.0022))));
+      // O ponto debaixo do mouse fica parado.
+      const r = box.current!.getBoundingClientRect();
+      const [px, py] = [e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2];
+      m.x = px - ((px - m.x) * times) / m.times;
+      m.y = py - ((py - m.y) * times) / m.times;
+      m.times = times;
+      preview();
+      clearTimeout(settle.current);
+      settle.current = window.setTimeout(() => frameRef.current(), 260);
+    };
+    cv.addEventListener('wheel', wheel, { passive: false });
+    return () => {
+      cv.removeEventListener('wheel', wheel);
+      clearTimeout(settle.current);
+    };
+  }, [big]);
+
   const under = (e: React.PointerEvent | React.MouseEvent): Place | undefined => {
     const r = canvas.current!.getBoundingClientRect();
     if (!scene) return undefined;
     const earth = toEarth(scene.view, [((e.clientX - r.left) / r.width - 0.5) * settings.width, ((e.clientY - r.top) / r.height - 0.5) * settings.height]);
-    return earth && earth.every(Number.isFinite) ? childAt(c.place, earth) : undefined;
+    return earth && earth.every(Number.isFinite) ? pieceAt(c.place, earth)?.place : undefined;
   };
 
   const put = () => {
@@ -358,7 +470,16 @@ function MapCard({ target }: { target: string }) {
     }
     mapDialog.set(null);
   };
-  const town = place.kind === 'municipio' || place.kind === 'cidade';
+  const marks = useMemo(() => c.marked.map((m) => m.place), [c.marked]);
+  /** Marcar pelo mapa de escolher: num mapa que já está no vídeo, o que cai fora dele diz por quê. */
+  const mark = (p: Place) => (p.id === c.place || !isInside(p, place) ? setNote(p.id === c.place ? (parts ? '' : `${p.name} não tem pedaços para marcar.`) : `${p.name} fica fora deste mapa (${place.name}).`) : toggle(p));
+  const pickHere = (p: Place) => {
+    goTo(p);
+    setVisit((n) => n + 1);
+  };
+  /** Há um pedaço marcado com desenho próprio (um estado, um município): dá para mostrar só ele. */
+  const solid = c.marked.some((m) => m.place !== c.focus && placeById(m.place)?.kind !== 'cidade');
+  const parts = partsName(placeById(c.focus ?? c.place)!);
 
   return (
     // As teclas usadas aqui não chegam aos atalhos da linha do tempo.
@@ -372,42 +493,98 @@ function MapCard({ target }: { target: string }) {
         </div>
         <div className="map-body">
           <div className="map-stage">
-            <div className="map-view" ref={box}>
-              <canvas
-                ref={canvas}
-                onPointerMove={(e) => {
-                  const p = playing ? undefined : under(e);
-                  const r = box.current!.getBoundingClientRect();
-                  setTip(p ? { x: e.clientX - r.left + 14, y: e.clientY - r.top + 14, text: p.name } : null);
-                }}
-                onPointerLeave={() => setTip(null)}
-                onClick={(e) => {
-                  const p = under(e);
-                  if (p) toggle(p);
-                }}
-                data-testid="map-canvas"
-              />
-              {tip && (
-                <div className="map-tip" style={{ left: tip.x, top: tip.y }}>
-                  {tip.text}
-                </div>
-              )}
-            </div>
-            <div className="map-bar">
-              <button className="btn small" onClick={() => setPlaying(!playing)} data-testid="map-play">
+            <div className="map-tabs">
+              <div className="seg" role="radiogroup" aria-label="O que ver">
+                <button className={big === 'mapa' ? 'on' : ''} role="radio" aria-checked={big === 'mapa'} onClick={() => setBig('mapa')} data-testid="map-tab-mapa">
+                  Escolher no mapa
+                </button>
+                <button className={big === 'video' ? 'on' : ''} role="radio" aria-checked={big === 'video'} onClick={() => setBig('video')} data-testid="map-tab-video">
+                  Como fica no vídeo
+                </button>
+              </div>
+              <button className="btn small" onClick={() => (setBig('video'), setPlaying(!playing))} data-testid="map-play">
                 {playing ? Icon.pause : Icon.play} {playing ? 'Parar' : 'Ver a animação'}
               </button>
-              <span className="hint">{town ? 'Procure um lugar ao lado para marcar.' : 'Clique num pedaço do mapa para marcar. Clique de novo para tirar.'}</span>
+              {big === 'video' && fresh && (c.x !== 0 || c.y !== 0 || c.size !== (c.place === 'mundo' ? 1 : 0.8)) && (
+                <button className="btn small" onClick={() => reframe({ x: 0, y: 0, size: c.place === 'mundo' ? 1 : 0.8 })} data-testid="map-center">
+                  Voltar ao meio
+                </button>
+              )}
             </div>
+            <div className="map-both">
+              <div className={big === 'mapa' ? 'map-big' : 'map-small'}>
+                <MapExplorer chosen={placeById(c.focus ?? c.place)!} map={place} marked={marks} locked={!fresh} onPick={pickHere} onMark={mark} visit={visit} />
+                {big !== 'mapa' && <button className="map-swap" title="Voltar ao mapa de escolher" aria-label="Voltar ao mapa de escolher" onClick={() => setBig('mapa')} />}
+              </div>
+              <div className={`map-view ${big === 'video' ? 'map-big' : 'map-small'}`} ref={box}>
+                <canvas
+                  ref={canvas}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    grab.current = { x: e.clientX - move.current.x, y: e.clientY - move.current.y, moved: false };
+                  }}
+                  onPointerMove={(e) => {
+                    const g = grab.current;
+                    if (g && fresh && !playing) {
+                      const [dx, dy] = [e.clientX - g.x, e.clientY - g.y];
+                      if (!g.moved && Math.hypot(dx - move.current.x, dy - move.current.y) < 5) return;
+                      g.moved = true;
+                      clearTimeout(settle.current);
+                      setTip(null);
+                      move.current = { ...move.current, x: dx, y: dy };
+                      return preview();
+                    }
+                    const p = playing ? undefined : under(e);
+                    const r = box.current!.getBoundingClientRect();
+                    setTip(p ? { x: e.clientX - r.left + 14, y: e.clientY - r.top + 14, text: p.name } : null);
+                  }}
+                  onPointerUp={(e) => {
+                    const g = grab.current;
+                    grab.current = null;
+                    if (g?.moved) return frameIt();
+                    const p = g && under(e);
+                    if (p) toggle(p);
+                  }}
+                  onPointerCancel={() => {
+                    grab.current = null;
+                    move.current = { x: 0, y: 0, times: 1 };
+                    preview();
+                  }}
+                  onPointerLeave={() => setTip(null)}
+                  data-testid="map-canvas"
+                />
+                {tip && big === 'video' && (
+                  <div className="map-tip" style={{ left: tip.x, top: tip.y }}>
+                    {tip.text}
+                  </div>
+                )}
+                {big !== 'video' && (
+                  <button className="map-swap" title="Ver grande como fica no vídeo" onClick={() => setBig('video')} data-testid="map-swap">
+                    <span>No vídeo</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            <p className="hint map-how">
+              {big === 'mapa'
+                ? fresh
+                  ? 'Clique num país para escolher. Clique de novo dentro dele para escolher ou marcar estados e cidades. Roda do mouse: zoom. Arraste para andar.'
+                  : 'Clique num pedaço do mapa para marcar. Clique de novo para tirar. Roda do mouse: zoom. Arraste para andar.'
+                : `${fresh ? 'Roda do mouse: tamanho do mapa no vídeo. Arraste para mudar o lugar dele. ' : ''}${parts ? 'Clique num pedaço para marcar.' : ''}`}
+            </p>
           </div>
           <div className="map-side">
             {fresh && (
               <>
-                <h4>Lugar: {nameOf(c.focus ?? c.place)}</h4>
-                <PlaceSearch placeholder="Procurar país, estado ou cidade" inside="BR" onPick={goTo} testId="map-place" />
+                <h4>
+                  Lugar: {nameOf(c.focus ?? c.place)}
+                  {['estado', 'municipio'].includes(placeById(c.focus ?? c.place)!.kind) && <span className="map-kind"> ({placeById(c.focus ?? c.place)!.kind === 'estado' ? 'estado' : 'cidade'})</span>}
+                </h4>
+                <PlaceSearch placeholder="Procurar país, estado ou cidade" inside="BR" onPick={pickHere} testId="map-place" />
                 <div className="map-chips">
                   {PRESETS.map(([id, label]) => (
-                    <button key={id} className={`chip-btn ${(c.focus ?? c.place) === id ? 'on' : ''}`} onClick={() => goTo(placeById(id)!)}>
+                    <button key={id} className={`chip-btn ${(c.focus ?? c.place) === id ? 'on' : ''}`} onClick={() => pickHere(placeById(id)!)}>
                       {label}
                     </button>
                   ))}
@@ -418,9 +595,9 @@ function MapCard({ target }: { target: string }) {
               <>
                 <h4>O que mostrar</h4>
                 <div className="map-chips">
-                  {SHOWS.map((x) => (
+                  {SHOWS.filter((x) => (parts || !x.parts) && (x.id !== 'marcados' || solid || !c.edge)).map((x) => (
                     <button key={x.id} className={`chip-btn ${showOf(c) === x.id ? 'on' : ''}`} title={x.title} onClick={() => showAs(x.id)} data-testid={`map-show-${x.id}`}>
-                      {x.label}
+                      {x.label(parts)}
                     </button>
                   ))}
                 </div>
@@ -432,7 +609,7 @@ function MapCard({ target }: { target: string }) {
               <div className="map-item" key={m.place} data-testid="map-item">
                 <b title={nameOf(m.place)}>{nameOf(m.place)}</b>
                 <input className="input" value={m.text} maxLength={80} placeholder="Número ou texto" onChange={(e) => edit(m.place, { text: e.target.value })} data-testid="map-item-text" />
-                <ColorField title="Cor deste lugar" value={m.color ?? '#60a5fa'} onCommit={(v) => edit(m.place, { color: v })} />
+                <ColorField title="Cor deste lugar" value={m.color ?? (c.edge ? undefined : c.color) ?? '#60a5fa'} onCommit={(v) => edit(m.place, { color: v })} />
                 <button className="map-del" title="Tirar do mapa" aria-label={`Tirar ${nameOf(m.place)}`} onClick={() => change({ marked: c.marked.filter((x) => x !== m) })}>
                   ✕
                 </button>
@@ -486,7 +663,13 @@ function MapCard({ target }: { target: string }) {
                 Começar no globo e descer até o lugar
               </label>
             )}
-            {!town && (
+            {c.marked.length > 0 && (
+              <label className="map-check">
+                <input type="checkbox" checked={c.tags} onChange={(e) => change({ tags: e.target.checked })} data-testid="map-tags" />
+                Nome no que está marcado
+              </label>
+            )}
+            {!!parts && (
               <label className="map-check">
                 <input type="checkbox" checked={c.names} onChange={(e) => change({ names: e.target.checked })} data-testid="map-names" />
                 {place.country === 'BR' && place.kind !== 'estado' ? 'Siglas dos estados' : 'Nome de cada pedaço'}
@@ -520,7 +703,7 @@ function MapCard({ target }: { target: string }) {
                 <h4>Quadro</h4>
                 <div className="field">
                   <label>Tamanho</label>
-                  <input type="range" min={0.3} max={1.4} step={0.05} value={c.size} onChange={(e) => change({ size: Number(e.target.value) })} data-testid="map-size" />
+                  <input type="range" min={0.3} max={3} step={0.05} value={c.size} onChange={(e) => reframe({ size: Number(e.target.value), x: c.x, y: c.y })} data-testid="map-size" />
                 </div>
                 <label className="map-check">
                   <input type="checkbox" checked={c.around} onChange={(e) => change({ around: e.target.checked })} />
@@ -534,8 +717,6 @@ function MapCard({ target }: { target: string }) {
                   <input type="checkbox" checked={c.background} onChange={(e) => change({ background: e.target.checked })} data-testid="map-background" />
                   Fundo atrás do mapa
                 </label>
-                <h4>Salvar em arquivo</h4>
-                <MapSave clear={!c.background || !MAP_LOOKS.find((l) => l.id === c.look)!.sea} get={() => ({ project: applyOps({ ...createProject(), settings: { ...settings } }, [opFor(c)!]).project, id: 'mapa', name: `Mapa ${nameOf(c.focus ?? c.place)}` })} />
               </>
             )}
           </div>
@@ -544,6 +725,7 @@ function MapCard({ target }: { target: string }) {
           <span className="map-note" role="status" data-testid="map-note">
             {note}
           </span>
+          {fresh && <MapSave inline clear={!c.background || !MAP_LOOKS.find((l) => l.id === c.look)!.sea} get={() => ({ project: applyOps({ ...createProject(), settings: { ...settings } }, [opFor(c)!]).project, id: 'mapa', name: fileName(c, parts) })} />}
           <button className="btn" onClick={() => mapDialog.set(null)}>
             Cancelar
           </button>

@@ -15182,6 +15182,7 @@ await app.close();
   });
   // Fora do Editar, só as três áreas; dentro dele, os modos ao lado. Exportar é um botão só.
   const abas = () => pageK.evaluate(() => [...document.querySelectorAll('.page-tab')].map((b) => b.dataset.testid.replace('page-', '')).join(' '));
+  await pageK.getByTestId('page-midia').click();
   const fora = await abas();
   await pageK.getByTestId('page-editar').click();
   const dentro = await abas();
@@ -15248,25 +15249,80 @@ await app.close();
   await T('map-tile-tudo').click();
   await T('map-canvas').waitFor({ timeout: 20_000 });
 
+  // Escolher no mapa: a roda aproxima, o arrasto anda, e o clique escolhe o país, o estado e a cidade.
+  const caminho = async () => (await T('map-trail').innerText()).split('\n').map((x) => x.trim()).filter(Boolean).join(' > ');
+  const camera = async () => (await T('map-explore').getAttribute('data-camera')).split(' ').map(Number);
+  /** Onde este ponto da Terra está na tela agora. */
+  const naTela = async (lon, lat) => {
+    const b = await T('map-explore').boundingBox();
+    const [x, y, k] = await camera();
+    return [b.x + b.width / 2 + (lon - x) * k, b.y + b.height / 2 + ((-Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * 180) / Math.PI - y) * k];
+  };
+  const clica = async (lon, lat) => {
+    await pageM.mouse.click(...(await naTela(lon, lat)));
+    await pageM.waitForTimeout(900);
+  };
+  await pageM.waitForTimeout(800);
+  await foto('mundo-aberto');
+  const [, , longe] = await camera();
+  await pageM.mouse.move(...(await naTela(137, 37)));
+  for (let i = 0; i < 6; i++) await pageM.mouse.wheel(0, -120);
+  await pageM.waitForTimeout(300);
+  const [x0, , perto] = await camera();
+  const [px, py] = await naTela(137, 37);
+  await pageM.mouse.move(px, py);
+  await pageM.mouse.down();
+  await pageM.mouse.move(px - 120, py, { steps: 4 });
+  await pageM.mouse.up();
+  await pageM.waitForTimeout(200);
+  const [x1] = await camera();
+  check('Mapa: a roda do mouse aproxima e arrastar anda, sem escolher nada', perto > longe * 3 && x1 > x0 && (await caminho()) === 'Mundo > Brasil', JSON.stringify({ longe, perto, x0, x1 }));
+  await clica(138.5, 36.2);
+  const pais = await caminho();
+  await clica(142.8, 43.3);
+  await foto('estado-de-fora');
+  await T('map-ask-only').click();
+  await pageM.waitForTimeout(900);
+  const estado = await caminho();
+  await T('map-zoom-world').click();
+  await pageM.waitForTimeout(800);
+  await clica(-52, -10);
+  for (const [lon, lat] of [[-49, -22], [-42.6, -22.3]]) {
+    await clica(lon, lat);
+    await T('map-ask-mark').click();
+  }
+  await T('map-show-marcados').click();
+  await pageM.waitForTimeout(700);
+  await foto('so-os-marcados');
+  const marcados = await T('map-item').count();
+  await clica(-49, -22);
+  await T('map-ask-only').click();
+  await pageM.waitForTimeout(900);
+  await clica(-47.06, -22.9);
+  await T('map-ask-only').click();
+  await pageM.waitForTimeout(900);
+  const cidade = await caminho();
+  check('Mapa: clicar escolhe o país, o estado (de fora também) e a cidade, e marca estados soltos', pais === 'Mundo > Japão' && estado === 'Mundo > Japão > Hokkaido' && marcados === 2 && cidade === 'Mundo > Brasil > São Paulo > Campinas', JSON.stringify({ pais, estado, marcados, cidade }));
+
   // Os jeitos prontos: do contorno sozinho ao mapa que cobre o quadro.
   const parte = {};
   await acha('map-place', 'campinas');
-  for (const id of ['linha', 'lugar', 'mundo', 'globo']) {
+  for (const id of ['linha', 'silhueta', 'mundo', 'globo']) {
     await T(`map-show-${id}`).click();
     await pageM.waitForTimeout(700);
     parte[id] = Math.round((await pintado()) * 1000) / 1000;
     await foto(id);
   }
-  check('Mapa: só o contorno e só o lugar entram sem fundo; no mapa-múndi e do globo, o mapa cobre o quadro', parte.linha > 0.001 && parte.linha < 0.12 && parte.lugar > parte.linha && parte.lugar < 0.6 && parte.mundo > 0.95 && parte.globo > 0.95, JSON.stringify(parte));
+  check('Mapa: o contorno e a silhueta entram sem fundo; no mapa-múndi e do globo, o mapa cobre o quadro', parte.linha > 0.001 && parte.linha < 0.12 && parte.silhueta > parte.linha && parte.silhueta < 0.6 && parte.mundo > 0.95 && parte.globo > 0.95, JSON.stringify(parte));
 
   // Salvar em arquivo: o vídeo e a imagem do contorno, transparentes.
   await T('map-show-linha').click();
   await T('map-save-video').click();
-  const mov = join(pasta, 'Mapa Campinas.mov');
+  const mov = join(pasta, 'Campinas - Só o contorno.mov');
   await untilMs(() => existsSync(mov), 60_000);
   await T('map-save-image').waitFor({ timeout: 20_000 });
   await T('map-save-image').click();
-  const png = join(pasta, 'Mapa Campinas.png');
+  const png = join(pasta, 'Campinas - Só o contorno.png');
   await untilMs(() => existsSync(png), 20_000);
   /** A transparência de um quadro: a do canto e a mais forte. */
   const alfa = (file, ...onde) => {

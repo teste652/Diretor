@@ -1,4 +1,4 @@
-// A área Mapas do botão Adicionar (AddPanel.tsx): os cinco jeitos prontos, desenhados com o Brasil pelo mesmo renderFrame
+// A área Mapas do botão Adicionar (AddPanel.tsx): os jeitos prontos, desenhados com o Brasil pelo mesmo renderFrame
 // do vídeo. Um clique abre a tela do Mapa já naquele jeito, onde se escolhe o lugar.
 import { useEffect, useRef, useState } from 'react';
 import { geoReady } from '../core/geo/data';

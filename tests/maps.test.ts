@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { groupMembers } from '../src/core/attach';
-import { type GeoData, areaOf, childAt, childrenOf, inArea, placeById, readPlace, ringSize, searchPlaces, setGeo } from '../src/core/geo/data';
+import { type GeoData, areaOf, childrenOf, inArea, placeById, readPlace, ringSize, searchPlaces, setGeo } from '../src/core/geo/data';
+import { type Size, WORLD, boxOf, clampCamera, fitBox, isInside, offScreen, onScreen, pieceAt, placeUnder, toPlane, trail, zoomAt } from '../src/core/geo/explore';
 import { fitView, toEarth, toScreen } from '../src/core/geo/view';
 import { foldedAway } from '../src/core/groupFold';
 import { mapInfo } from '../src/core/mapInfo';
@@ -48,9 +49,9 @@ describe('lugares', () => {
     expect(childrenOf('BR-SP')).toHaveLength(645);
   });
   it('sabe em que estado e em que município cai um ponto', () => {
-    expect(childAt('BR', [-46.63, -23.55])?.id).toBe('BR-SP');
-    expect(childAt('BR', [-41, -12.5])?.id).toBe('BR-BA');
-    expect(childAt('BR-SP', [-47.06, -22.9])?.name).toBe('Campinas');
+    expect(pieceAt('BR', [-46.63, -23.55])?.place.id).toBe('BR-SP');
+    expect(pieceAt('BR', [-41, -12.5])?.place.id).toBe('BR-BA');
+    expect(pieceAt('BR-SP', [-47.06, -22.9])?.place.name).toBe('Campinas');
     expect(inArea(areaOf('BR'), [-58.4, -34.6])).toBe(false);
   });
   it('todo município tem o contorno inteiro: a sede cai dentro dele, e a área é a de verdade', () => {
@@ -73,6 +74,47 @@ describe('lugares', () => {
       expect(back[0]).toBeCloseTo(-46.6, 3);
       expect(back[1]).toBeCloseTo(-23.5, 3);
     }
+  });
+});
+
+describe('o mapa de escolher', () => {
+  const s: Size = { w: 1000, h: 640 };
+  const at = (id: string) => placeById(id)!;
+  /** O que o clique num ponto da Terra escolhe, com a câmera enquadrando `view`. */
+  const click = (view: string, chosen: string, earth: [number, number]) => {
+    const c = view === 'mundo' ? fitBox(WORLD, s, 1) : fitBox(boxOf(at(view)), s);
+    return placeUnder(c, s, onScreen(c, s, toPlane(earth)), at(chosen))?.id;
+  };
+  it('de longe escolhe o país; dentro dele, o estado; dentro do estado do Brasil, a cidade', () => {
+    expect(click('mundo', 'BR', [-46.6, -23.5])).toBe('BR');
+    expect(click('mundo', 'BR', [-100, 40])).toBe('US');
+    expect(click('BR', 'BR', [-46.6, -23.5])).toBe('BR-SP');
+    expect(click('BR-SP', 'BR-SP', [-47.06, -22.9])).toBe('3509502');
+    expect(click('US', 'US', [-117, 35])).toBe('US-CA');
+    expect(click('FR', 'FR', [2.35, 48.857])).toBe('cidade:Paris,FR');
+  });
+  it('o vizinho do escolhido continua sendo um país inteiro, e o mar não é nada', () => {
+    expect(click('BR', 'BR', [-64, -34])).toBe('AR');
+    expect(click('mundo', 'BR', [-30, 0])).toBeUndefined();
+  });
+  it('perto demais de um país, os estados abrem mesmo sem ele estar escolhido', () => {
+    expect(click('BR-SP', 'JP', [-47.06, -22.9])).toMatch(/^BR-SP|^35/);
+  });
+  it('o zoom deixa parado o ponto debaixo do mouse, e a câmera não sai do mapa', () => {
+    const c = fitBox(boxOf(at('BR')), s);
+    const before = offScreen(c, s, [300, 200]);
+    const after = offScreen(zoomAt(c, s, [300, 200], 2.5), s, [300, 200]);
+    before.forEach((v, i) => expect(after[i]).toBeCloseTo(v, 6));
+    const far = clampCamera({ x: 900, y: -900, k: 0.01 }, s);
+    expect(far.x).toBeLessThanOrEqual(180);
+    expect(far.k).toBeGreaterThan(1);
+  });
+  it('sabe o caminho até o lugar, e o que fica dentro do quê', () => {
+    expect(trail(at('3509502')).map((p) => p.name)).toEqual(['Mundo', 'Brasil', 'São Paulo', 'Campinas']);
+    expect(isInside(at('3509502'), at('BR'))).toBe(true);
+    expect(isInside(at('BR-BA'), at('regiao:BR-NE'))).toBe(true);
+    expect(isInside(at('BR-BA'), at('regiao:BR-S'))).toBe(false);
+    expect(isInside(at('BR'), at('BR'))).toBe(false);
   });
 });
 
@@ -154,6 +196,13 @@ describe('addMap', () => {
       const p = make([{ op: 'addMap', id: 'm', place: where, around: false, borders: false, fill: false, background: false }]);
       expect(p.clips.map((c) => c.id)).toEqual(['m', 'm_contorno']);
     }
+  });
+
+  it('só os marcados: dois estados soltos, sem o país, enquadrados por eles', () => {
+    const p = make([{ op: 'addMap', id: 'm', place: 'Brasil', around: false, borders: false, fill: false, edge: false, background: false, places: [{ place: 'BR-SP', name: '' }, { place: 'BR-RJ', name: '' }] }]);
+    expect(p.clips.map((c) => c.id)).toEqual(['m', 'm_area1', 'm_area2']);
+    const w = p.clips.slice(1).reduce((n, c) => n + (c as ShapeClip).shape.width, 0);
+    expect(w).toBeGreaterThan(p.settings.width * 0.6);
   });
 
   it('diz o que está errado em vez de montar pela metade', () => {
