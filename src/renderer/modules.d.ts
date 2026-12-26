@@ -6,6 +6,12 @@ declare module '*?base64' {
   export default b64;
 }
 
+// Arquivo como texto (Vite): os dados dos mapas.
+declare module '*?raw' {
+  const text: string;
+  export default text;
+}
+
 // opentype.js 2 não traz tipos: só o que o texto 3D usa.
 declare module 'opentype.js' {
   export interface PathCommand {

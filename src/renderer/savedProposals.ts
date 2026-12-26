@@ -63,6 +63,11 @@ export function initSavedProposals(): () => void {
   return session.subscribe(keep);
 }
 
+/** O rascunho guardado deste projeto põe um mapa: os dados dos mapas têm de abrir antes dele. */
+export function savedNeedsMaps(path: string): boolean {
+  return /"op":"add(To)?Map"/.test(JSON.stringify(read()[keyOf(path)] ?? null));
+}
+
 /** Logo depois de abrir um projeto do disco: os rascunhos dele voltam. */
 export function restoreSavedProposals(): number {
   const path = session.filePath;

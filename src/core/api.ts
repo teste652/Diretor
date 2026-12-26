@@ -22,6 +22,8 @@ export type BridgeMethod = 'status' | 'get_context' | 'propose_edit' | 'get_prop
 /** Espera máxima de get_proposal: abaixo do tempo limite de uma ferramenta no Claude Desktop (~60 s). */
 export const MAX_WAIT_SECONDS = 45;
 
+/** Até quantas letras de um desenho (shape.d) vão no get_context. */
+const PATH_SHOWN = 4000;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -99,7 +101,8 @@ export function compactClip(c: Clip, economy: boolean, p?: Project, letters = fa
     if (c.fit) out.fit = c.fit;
     if (c.solid) out.solid = c.solid;
   } else if (c.kind === 'shape') {
-    out.shape = c.shape;
+    // Um contorno de país tem 100 mil letras: a IA não edita um desenho desses ponto a ponto.
+    out.shape = (c.shape.d?.length ?? 0) > PATH_SHOWN ? { ...c.shape, d: `${c.shape.d!.slice(0, 60)}... (desenho de ${c.shape.d!.length} letras; para mudar cor, contorno e tamanho não precisa dele)` } : c.shape;
     if (c.solid) out.solid = c.solid;
     if (c.anchor) out.anchor = c.anchor;
   } else if (c.kind === 'effect') {
@@ -140,7 +143,7 @@ export function compactClip(c: Clip, economy: boolean, p?: Project, letters = fa
   if ('glue' in c && c.glue) out.glue = glueSummary(c.glue, p);
   if ('parentId' in c && c.parentId) out.parentId = c.parentId;
   if ('group' in c && c.group) {
-    out.group = c.group;
+    out.group = c.group.map ? { ...c.group, map: { place: c.group.map.place, look: c.group.map.look } } : c.group;
     delete out.shape;
   }
   if ('pin' in c && c.pin) {

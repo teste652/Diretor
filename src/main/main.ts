@@ -800,6 +800,8 @@ interface EncodeRequest {
   /** Vídeo e áudio (padrão), só o vídeo (sem som) ou só o áudio (MP3 ou WAV, sem quadros). */
   content?: 'both' | 'video' | 'audio';
   audioFormat?: 'mp3' | 'wav';
+  /** Fundo transparente: um .mov (ProRes 4444), sem som. */
+  alpha?: boolean;
 }
 
 /** Cache de render da prévia: um trecho da linha do tempo gravado como MP4 leve, na pasta dos proxies. */
@@ -810,6 +812,8 @@ interface CacheRequest {
 
 ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache, pixels }: { project: Project; outPath?: string; encode?: EncodeRequest; cache?: CacheRequest; pixels?: 'rgba' | 'nv12' }) => {
   let file = outPath;
+  /** A pessoa escolheu o nome agora (e o Windows já perguntou se pode trocar o que existe). */
+  let asked = false;
   const content = cache ? 'both' : (encode?.content ?? 'both');
   const audioFormat = encode?.audioFormat === 'wav' ? 'wav' : 'mp3';
   if (cache) {
@@ -822,10 +826,11 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache, pix
     file = join(proxiesDir(), renderFileName(cache.key));
   }
   if (!file) {
-    const ext = content === 'audio' ? audioFormat : 'mp4';
+    const ext = content === 'audio' ? audioFormat : encode?.alpha ? 'mov' : 'mp4';
     const r = await dialog.showSaveDialog(win!, { title: `Exportar ${ext.toUpperCase()}`, defaultPath: `${project.name || 'video'}.${ext}`, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
     if (r.canceled || !r.filePath) return null;
     file = r.filePath;
+    asked = true;
   }
   if (project.media.some((m) => samePath(m.path, file!))) return { error: 'O arquivo de saída não pode substituir um original.' };
   const id = ++jobSeq;
@@ -887,7 +892,7 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache, pix
   }
   let args: string[];
   let script: string;
-  const encoder = encode?.quickSync && (await detectQsv(ffmpegPath())) ? 'qsv' : 'x264';
+  const encoder = encode?.quickSync && !encode.alpha && (await detectQsv(ffmpegPath())) ? 'qsv' : 'x264';
   try {
     // Projeto que abre arquivos demais para a linha de comando: o erro já vem em pt-BR.
     const input = { pixels: pixels === 'nv12' ? ('nv12' as const) : ('rgba' as const), ...(withAudio ? { audioFile: audioPath } : {}) };
@@ -915,7 +920,7 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache, pix
     }
   }
   // Da tela Exportar (com ajustes de saída): o nome foi escolhido livre e nunca substitui nada.
-  const job: ExportJob = { proc, outPath: file, tmpPath, scriptPath, stderr: '', exited: false, done: Promise.resolve(-1), noReplace: !!encode && !cache, cache: !!cache, audioPath };
+  const job: ExportJob = { proc, outPath: file, tmpPath, scriptPath, stderr: '', exited: false, done: Promise.resolve(-1), noReplace: !!encode && !cache && !asked, cache: !!cache, audioPath };
   job.done = new Promise<number>((res) => {
     proc.on('close', (code) => {
       job.exited = true;

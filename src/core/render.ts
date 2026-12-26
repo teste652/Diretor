@@ -82,6 +82,8 @@ export interface RenderOptions {
    * em 1/2 ou 1/4 do tamanho, com o mesmo enquadramento.
    */
   scale?: number;
+  /** Sem o preto atrás de tudo: onde não há camada, o quadro sai transparente. */
+  clear?: boolean;
   /**
    * Onde o quadro do projeto começa no canvas, em pixels do canvas. Com
    * deslocamento (exportar em outra proporção), o resto do canvas fica preto e
@@ -2881,7 +2883,8 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
     ctx.rect(0, 0, W, H);
     ctx.clip();
   }
-  ctx.fillRect(0, 0, W, H);
+  if (opts.clear) ctx.clearRect(0, 0, W, H);
+  else ctx.fillRect(0, 0, W, H);
   // Um lado de transição no 3D: a cena só com ele (o vídeo continua onde a câmera o vê durante a troca).
   const side = (lc: Ctx2D, c: VideoClip) => (is3D(c) ? drawScene(lc, p, [c], t, opts, k) : drawVideo(lc, p, c, t, opts, k));
   opts.probe?.('preparo', 0);

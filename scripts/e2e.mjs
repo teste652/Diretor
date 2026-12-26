@@ -15191,6 +15191,105 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- Mapa: os jeitos prontos, os lugares marcados, a barra fechada na linha do tempo e o arquivo transparente ----------
+{
+  const pasta = join(out, 'mapa');
+  mkdirSync(pasta, { recursive: true });
+  const appM = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'mapa-ponte.json'), DIRETOR_USER_DATA: join(out, 'mapa-perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos') },
+  });
+  const pageM = await appM.firstWindow();
+  await appM.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageM.waitForFunction(() => !!window.__diretor);
+  await appM.evaluate(({ dialog }, dir) => (dialog.showSaveDialog = async (...a) => ({ canceled: false, filePath: dir + a.at(-1).defaultPath.split(/[\\/]/).pop() })), join(pasta, 'x').slice(0, -1));
+  const T = (id) => pageM.getByTestId(id);
+  const foto = (name) => pageM.screenshot({ path: join(out, `mapa-${name}.png`) });
+  const nomes = () => pageM.evaluate(() => window.__diretor.session.view.clips.map((c) => c.name));
+  /** Um lugar pela busca (o Enter pega o primeiro da lista). */
+  const acha = async (campo, texto) => {
+    await T(campo).fill(texto);
+    await T(campo).press('Enter');
+  };
+  /** Pontos do desenho da prévia do Mapa que não são o cinza do fundo dela. */
+  const pintado = () =>
+    T('map-canvas').evaluate((cv) => {
+      const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 0x59) + Math.abs(d[i + 1] - 0x61) + Math.abs(d[i + 2] - 0x6d) > 24) n++;
+      return n / (d.length / 4);
+    });
+  await pageM.evaluate(() => window.__diretor.createNew());
+  await T('add-map').click();
+  await T('map-canvas').waitFor({ timeout: 20_000 });
+
+  // Os jeitos prontos: do contorno sozinho ao mapa que cobre o quadro.
+  const parte = {};
+  await acha('map-place', 'campinas');
+  for (const id of ['linha', 'lugar', 'mundo', 'globo']) {
+    await T(`map-show-${id}`).click();
+    await pageM.waitForTimeout(700);
+    parte[id] = Math.round((await pintado()) * 1000) / 1000;
+    await foto(id);
+  }
+  check('Mapa: só o contorno e só o lugar entram sem fundo; no mapa-múndi e do globo, o mapa cobre o quadro', parte.linha > 0.001 && parte.linha < 0.12 && parte.lugar > parte.linha && parte.lugar < 0.6 && parte.mundo > 0.95 && parte.globo > 0.95, JSON.stringify(parte));
+
+  // Salvar em arquivo: o vídeo e a imagem do contorno, transparentes.
+  await T('map-show-linha').click();
+  await T('map-save-video').click();
+  const mov = join(pasta, 'Mapa Campinas.mov');
+  await untilMs(() => existsSync(mov), 60_000);
+  await T('map-save-image').waitFor({ timeout: 20_000 });
+  await T('map-save-image').click();
+  const png = join(pasta, 'Mapa Campinas.png');
+  await untilMs(() => existsSync(png), 20_000);
+  /** A transparência de um quadro: a do canto e a mais forte. */
+  const alfa = (file, ...onde) => {
+    const px = spawnSync(FFMPEG, ['-loglevel', 'error', ...onde, '-i', file, '-frames:v', '1', '-vf', 'format=rgba,alphaextract,format=gray', '-f', 'rawvideo', '-'], { maxBuffer: 1 << 28 }).stdout;
+    return px?.length ? { canto: px[0], maior: px.reduce((a, b) => Math.max(a, b), 0) } : null;
+  };
+  const [noMov, noPng] = [alfa(mov, '-ss', '3'), alfa(png)];
+  check('Mapa: o vídeo e a imagem do contorno saem com o fundo transparente', !!noMov && !!noPng && noMov.canto === 0 && noMov.maior > 240 && noPng.canto === 0 && noPng.maior > 240, JSON.stringify({ noMov, noPng }));
+
+  // O país com números: entra na linha do tempo como uma barra só, que abre.
+  await acha('map-place', 'brasil');
+  await T('map-show-tudo').click();
+  for (const nome of ['bahia', 'curitiba']) await acha('map-mark', nome);
+  await T('map-item-text').nth(0).fill('12.500');
+  await T('map-unit').fill('compradores');
+  await pageM.waitForTimeout(600);
+  await foto('brasil');
+  await T('map-put').click();
+  await T('map-dialog').waitFor({ state: 'detached' });
+  const postos = await nomes();
+  const barras = () => pageM.locator('.clip[data-clip]').count();
+  await T('group-fold').first().waitFor();
+  const fechado = await barras();
+  await T('group-fold').first().click();
+  await pageM.waitForTimeout(300);
+  const aberto = await barras();
+  await T('group-fold').first().click();
+  check('Mapa: vira um grupo de camadas comuns, fechado numa barra só, e a seta abre', postos.includes('Mapa: Brasil') && postos.includes('Cartão: Bahia') && postos.some((n) => n.startsWith('Scanner')) && fechado === 1 && aberto > 5, JSON.stringify({ fechado, aberto }));
+
+  // Pôr mais coisas: o que já estava não muda.
+  const antes = await pageM.evaluate(() => JSON.stringify(window.__diretor.session.view.clips));
+  await T('map-more').click();
+  await T('map-canvas').waitFor();
+  await acha('map-mark', 'goias');
+  await T('map-put').click();
+  await T('map-dialog').waitFor({ state: 'detached' });
+  const igual = await pageM.evaluate((a) => {
+    const now = new Map(window.__diretor.session.view.clips.map((c) => [c.id, JSON.stringify(c)]));
+    return JSON.parse(a).every((c) => now.get(c.id) === JSON.stringify(c));
+  }, antes);
+  check('Mapa: Pôr mais coisas acrescenta sem mexer no que já estava', igual && (await nomes()).includes('Goiás'), JSON.stringify((await nomes()).slice(-4)));
+  await foto('linha-do-tempo');
+  await pageM.evaluate(() => window.__diretor.flushProjects());
+  await appM.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} verificações passaram.${skipped.length ? ` ${skipped.length} pulada(s) neste sistema: ${skipped.join('; ')}.` : ''}`);
 process.exit(failed.length ? 1 : 0);

@@ -23,6 +23,8 @@ export interface EncodeRequest {
   /** Vídeo e áudio (padrão), só o vídeo (sem som) ou só o áudio (MP3 ou WAV, sem quadros). */
   content?: 'both' | 'video' | 'audio';
   audioFormat?: 'mp3' | 'wav';
+  /** Fundo transparente: um .mov (ProRes 4444), sem som. */
+  alpha?: boolean;
 }
 
 const api = {

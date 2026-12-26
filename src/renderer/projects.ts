@@ -11,7 +11,8 @@ import { renderStill } from './frameImage';
 import { pages } from './pages';
 import { playback, session } from './store';
 import { run, showToast } from './ui';
-import { initSavedProposals, restoreSavedProposals } from './savedProposals';
+import { loadGeo } from './geo';
+import { initSavedProposals, restoreSavedProposals, savedNeedsMaps } from './savedProposals';
 
 export interface ProjectsState {
   /** A tela Projetos está à vista. */
@@ -214,6 +215,7 @@ export async function openProject(path?: string): Promise<boolean> {
   }
   try {
     const opened = parseProject(r.json);
+    if (savedNeedsMaps(r.path)) await loadGeo();
     session.load(opened, r.path);
     // Projeto de antes: o que estava guardado nos grupos e nunca apareceu continua desligado, e a pessoa fica sabendo.
     const kept = opened.clips.filter((c) => c.kind === 'shape' && c.group?.unused).length;

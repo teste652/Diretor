@@ -18,8 +18,8 @@ import { erases } from './erases';
 import { missingOriginalNote } from './proxies';
 import { seekExact, VideoPool } from './video';
 
-/** O quadro do instante `t` na qualidade da exportação (vídeos originais, tamanho do projeto), em PNG. */
-export async function renderStill(project: Project, t: number): Promise<Blob> {
+/** O quadro do instante `t` na qualidade da exportação (vídeos originais, tamanho do projeto), em PNG. `clear`: sem fundo. */
+export async function renderStill(project: Project, t: number, clear = false): Promise<Blob> {
   const pool = new VideoPool(() => undefined, false);
   try {
     // Os vídeos do quadro (os dois lados de uma transição também), cada um no seu ponto do arquivo.
@@ -43,7 +43,7 @@ export async function renderStill(project: Project, t: number): Promise<Blob> {
     const { width: W, height: H } = project.settings;
     const canvas = new OffscreenCanvas(W, H);
     const ctx = canvas.getContext('2d')!;
-    await sure3d(() => renderFrame(ctx, project, t, { getVideoFrame: (c) => pool.frame(c), getImage: imageGetter(project), colorize, transition, scene3d, effect }));
+    await sure3d(() => renderFrame(ctx, project, t, { getVideoFrame: (c) => pool.frame(c), getImage: imageGetter(project), colorize, transition, scene3d, effect, clear }));
     return await canvas.convertToBlob({ type: 'image/png' });
   } finally {
     pool.dispose();

@@ -396,6 +396,9 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 /* Efeito de vídeo: muda tudo o que está embaixo dele no trecho. */
 .clip.effect { background: linear-gradient(180deg, #5a3470, #432653); color: #f6e6ff; }
 .clip.effect .fz { color: #e7b8ff; }
+/* Grupo: a seta mostra ou guarda as camadas de dentro. */
+.clip .grp-fold { margin: 0 6px 0 0; padding: 0 5px; border: 0; border-radius: 4px; background: rgba(255,255,255,0.18); color: inherit; font: 700 10.5px var(--font); line-height: 16px; cursor: pointer; pointer-events: auto; }
+.clip .grp-fold:hover { background: rgba(255,255,255,0.34); }
 .clip .d3 { display: inline-block; margin-right: 6px; padding: 0 4px; border-radius: 4px; background: rgba(255,255,255,0.18); font-size: 10.5px; font-weight: 700; }
 /* Quadro parado (congelar): listras finas e o floco de neve antes do nome. */
 .clip.video.freeze { background: repeating-linear-gradient(135deg, #2f4a63 0 8px, #2a4258 8px 16px); color: #e6f4ff; }
@@ -1317,7 +1320,7 @@ button.link:hover { text-decoration: underline; }
 .text-fx { display: flex; flex-direction: column; gap: 8px; }
 .text-fx > .hint { margin: 0; font-size: 11.5px; }
 .text-fx .anim-tile canvas { background: #0f1216; }
-.group-members { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.group-members { display: flex; flex-wrap: wrap; gap: 6px; max-height: 150px; margin: 0 0 10px; overflow-y: auto; }
 .group-members .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-up { margin-bottom: 8px; }
 

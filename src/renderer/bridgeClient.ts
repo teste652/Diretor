@@ -31,6 +31,7 @@ import type { Project } from '../core/model';
 import { toTimeline } from '../core/speed';
 import { proposeStoryboardForChat } from './storyboardShots';
 import { importDrawing } from './drawings';
+import { loadGeo } from './geo';
 import { bytesToBase64, compareFiles } from './CompareVideos';
 import { visualTurn } from './visualGate';
 import { isWorkCall } from '../shared/update';
@@ -897,6 +898,9 @@ async function proposalForOutside(params: Record<string, unknown>, signal: Abort
 /** O que olha o vídeo ou os arquivos: antes, a Mídia é conferida (um arquivo trocado por outro com o mesmo nome entra como está agora). */
 const LOOKS = new Set(['get_context', 'create_visual_reference', 'preview_visual_edit', 'render_draft', 'review_edit', 'check_behind_person', 'inspect_color_key', 'inspect_image_media', 'find_beats', 'find_breaths', 'find_flashes', 'track_object', 'track_scene3d', 'track_point']);
 
+/** Os que recebem operações de edição. */
+const TAKES_OPS = new Set(['propose_edit', 'propose_storyboard', 'preview_visual_edit', 'review_edit', 'render_draft', 'check_behind_person']);
+
 /** Respostas do Claude de fora que levam junto as mensagens que a pessoa mandou para ele no Diretor. */
 const CARRIES_MESSAGES = new Set(['status', 'get_context', 'get_proposal']);
 
@@ -1002,6 +1006,8 @@ export function connectBridge(): () => void {
     let result: unknown;
     try {
       if (LOOKS.has(method) && projects.isOpen()) await fileWatch.check();
+      // Um pedido que pode ter mapa (addMap) espera os dados deles.
+      if (TAKES_OPS.has(method)) await loadGeo();
       // A caixa do Claude de fora e a conversa do chat não dependem do projeto aberto.
       if (method === 'get_user_messages') result = client ? { error: 'not_available', message: 'Só para o Claude de fora do Diretor.' } : await userMessagesForChat(p, ctrl.signal, read, after);
       else if (method === 'get_chat_history') result = chatHistoryForAi(p, client);

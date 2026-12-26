@@ -175,6 +175,7 @@ const I = (d: ReactNode, size = 18) => (
 export const Icon = {
   play: I(<path d="M7 4.5v15l12-7.5z" fill="currentColor" />),
   pause: I(<><rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" /><rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" /></>),
+  world: I(<><path d="M9 4 3.5 6.2v13.6L9 17.6l6 2.4 5.5-2.2V4.2L15 6.4z" /><path d="M9 4v13.6M15 6.4V20" /></>),
   start: I(<><path d="M18 5v14L8 12z" fill="currentColor" /><path d="M6 5v14" /></>),
   end: I(<><path d="M6 5v14l10-7z" fill="currentColor" /><path d="M18 5v14" /></>),
   // Voltar e avançar 10 segundos: a seta em volta do número.
