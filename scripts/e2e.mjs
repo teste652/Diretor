@@ -1954,12 +1954,12 @@ await discardOpen();
 await pickEffort('auto');
 
 // Nova conversa: a antiga é apagada de verdade, também do computador. Codex: só os arquivos desta
-// conversa (a pasta dele tem conversas de outros lugares). Claude Code: a pasta das conversas do chat.
+// conversa (a pasta dele tem conversas de outros lugares). Claude Code: só as desta conversa (as dos outros projetos ficam na mesma pasta).
 const waitGone = async (files) => {
   for (let i = 0; i < 50 && files.some((f) => existsSync(f)); i++) await page.waitForTimeout(100);
   return files.every((f) => !existsSync(f));
 };
-const savedChat = (k) => ev((kk) => JSON.parse(localStorage.getItem('diretor.chat') ?? 'null')?.[kk] ?? null, k);
+const savedChat = (k) => ev((kk) => JSON.parse(localStorage.getItem(`diretor.chat.projeto:${window.__diretor.chatRooms.current().key}`) ?? 'null')?.[kk] ?? null, k);
 const cxIds = (await savedChat('codex'))?.sessionIds ?? [];
 const cxDay = join(codexHome, 'sessions', '2026', '12', '10');
 mkdirSync(cxDay, { recursive: true });
@@ -1971,7 +1971,7 @@ const cxGone = await waitGone(cxMine);
 const cxAfter = await savedChat('codex');
 check(
   'Nova conversa (Codex): apaga a conversa do painel e o arquivo dela no computador, sem tocar nas outras',
-  cxIds.length > 0 && cxGone && existsSync(cxOther) && cxAfter?.entries?.length === 0 && !cxAfter?.sessionId && (await page.isDisabled('[data-testid=ai-new]')),
+  cxIds.length > 0 && cxGone && existsSync(cxOther) && !cxAfter?.entries?.length && !cxAfter?.sessionId && (await page.isDisabled('[data-testid=ai-new]')),
   JSON.stringify({ ids: cxIds, apagou: cxGone, outra: existsSync(cxOther), depois: cxAfter }),
 );
 await page.click('[data-testid=ai-tab-claude]');
@@ -1982,12 +1982,13 @@ mkdirSync(clDir, { recursive: true });
 mkdirSync(clOtherDir, { recursive: true });
 for (const id of clIds) writeFileSync(join(clDir, `${id}.jsonl`), '{}\n');
 writeFileSync(join(clOtherDir, 'outra.jsonl'), '{}\n');
+writeFileSync(join(clDir, 'de-outro-projeto.jsonl'), '{}\n');
 await page.click('[data-testid=ai-new]');
-const clGone = await waitGone([clDir]);
+const clGone = await waitGone(clIds.map((id) => join(clDir, `${id}.jsonl`)));
 const clAfter = await savedChat('claude');
 check(
-  'Nova conversa (Claude): apaga a conversa do painel e as transcrições do chat no computador, sem tocar nas de outras pastas',
-  clIds.length > 0 && clGone && existsSync(join(clOtherDir, 'outra.jsonl')) && clAfter?.entries?.length === 0 && !clAfter?.sessionId,
+  'Nova conversa (Claude): apaga a conversa do painel e as transcrições dela no computador, sem tocar nas dos outros projetos nem nas de outras pastas',
+  clIds.length > 0 && clGone && existsSync(join(clOtherDir, 'outra.jsonl')) && existsSync(join(clDir, 'de-outro-projeto.jsonl')) && !clAfter?.entries?.length && !clAfter?.sessionId,
   JSON.stringify({ ids: clIds, apagou: clGone, depois: clAfter }),
 );
 const tabLabels = await ev(() => [...document.querySelectorAll('.assist-tabs .tab')].map((b) => b.textContent.trim()));
@@ -14366,6 +14367,87 @@ dropIfOk(pedacos, pedOk);
   const back = await ev(() => window.__diretor.session.project.clips.length);
   check('Esc volta para o projeto aberto, e o cartão de outro projeto troca para ele', escBack && back === keep.project.clips.length, JSON.stringify({ escBack, back }));
 
+  // Um chat para cada projeto: trocar troca a conversa, a IA que trabalhava no outro para, e excluir apaga a conversa.
+  {
+    const openLote = async (name) => {
+      if (!(await page.getByTestId('projects-home').isVisible())) await page.click('[data-testid=projects-btn]');
+      await page.getByTestId('projects-home').waitFor();
+      await cardNamed(name).click();
+      await page.waitForFunction((n) => !window.__diretor.projects.isHome() && window.__diretor.session.project.name === n, name, { timeout: 10_000 });
+      await page.waitForFunction(() => document.querySelector('[data-testid=chat-panel]')?.dataset.ai !== 'searching', null, { timeout: 15_000 });
+      await page.click('[data-testid=ai-tab-claude]');
+    };
+    const bubbles = () => ev(() => [...document.querySelectorAll('[data-testid=chat-panel] [data-testid^=ai-msg-]')].map((e) => e.textContent));
+    const say = async (t) => {
+      await page.fill('[data-testid=ai-input]', t);
+      await page.press('[data-testid=ai-input]', 'Enter');
+    };
+    const answered = () => page.waitForFunction(() => !window.__diretor.chatRooms.current().convos.claude.runId, null, { timeout: 30_000 });
+    const sidNow = () => ev(() => window.__diretor.chatRooms.current().convos.claude.sessionId ?? null);
+    await openLote('Lote 6');
+    const empty6 = await bubbles();
+    await ev(() => window.__diretor.session.setSelection({ clipIds: [] }));
+    await say('oi do lote seis');
+    await answered();
+    const sid6 = await sidNow();
+    await page.fill('[data-testid=ai-input]', 'ainda escrevendo no seis');
+    await shot('chat-por-projeto-1-um-projeto');
+    await openLote('Lote 7');
+    const in7 = { bubbles: await bubbles(), box: await page.inputValue('[data-testid=ai-input]'), sid: await sidNow() };
+    await shot('chat-por-projeto-2-outro-projeto-vazio');
+    await say('demorar no lote sete');
+    await page.waitForFunction(() => window.__diretor.chatRooms.current().convos.claude.entries.some((e) => e.text === 'Trabalhando nisso…'), null, { timeout: 20_000 });
+    const sid7 = await sidNow();
+    await openLote('Lote 6');
+    const toast = await page.textContent('.toast').catch(() => '');
+    const in6 = { bubbles: await bubbles(), box: await page.inputValue('[data-testid=ai-input]'), sid: await sidNow() };
+    // A mensagem seguinte continua a conversa deste projeto, sem nada do outro.
+    await say('de novo no seis');
+    await answered();
+    const call6 = iaCalls().at(-1);
+    await openLote('Lote 7');
+    const back7 = await bubbles();
+    check(
+      'um chat para cada projeto: o outro abre vazio, a conversa (e o que estava na caixa) volta com o projeto, e a IA retoma só a dele',
+      !empty6.some((t) => /lote|oi/.test(t)) && !in7.bubbles.length && in7.box === '' && !in7.sid &&
+        in6.bubbles.some((t) => /oi do lote seis/.test(t)) && !in6.bubbles.some((t) => /sete/.test(t)) && in6.box === 'ainda escrevendo no seis' &&
+        !!sid6 && in6.sid === sid6 && call6?.resume === sid6 && !/sete/.test(call6?.context ?? ''),
+      JSON.stringify({ empty6, in7, in6, sid6, call6: call6 && { text: call6.text, resume: call6.resume, context: call6.context } }),
+    );
+    check(
+      'trocar de projeto com a IA trabalhando: ela para, a tela avisa, e a conversa de lá diz por quê (uma vez só)',
+      /A IA parou/.test(toast ?? '') && back7.some((t) => /demorar no lote sete/.test(t)) && !(await ev(() => !!window.__diretor.chatRooms.current().convos.claude.runId)) &&
+        (await ev(() => window.__diretor.chatRooms.current().convos.claude.entries.filter((e) => /Parei aqui/.test(e.text)).length)) === 1,
+      JSON.stringify({ toast, back7 }),
+    );
+    // Excluir: a conversa some do app e do computador, e um projeto novo com o mesmo arquivo começa vazio.
+    const file7 = join(claudeConfigDir, 'projects', join(appEnv.DIRETOR_USER_DATA, 'ia').replace(/[^a-zA-Z0-9]/g, '-'), `${sid7}.jsonl`);
+    const file6 = join(dirname(file7), `${sid6}.jsonl`);
+    mkdirSync(dirname(file7), { recursive: true });
+    for (const f of [file6, file7]) writeFileSync(f, '{}\n');
+    const text7 = readFileSync(join(projectsDir, 'Lote 7.diretor.json'), 'utf8');
+    await page.click('[data-testid=projects-btn]');
+    await page.getByTestId('projects-home').waitFor();
+    await cardNamed('Lote 7').click({ button: 'right' });
+    await page.click('[data-testid=project-menu-delete]');
+    const said = (await page.getByTestId('project-delete').textContent()) ?? '';
+    await shot('chat-por-projeto-3-excluir-avisa');
+    await page.getByTestId('project-delete-ok').click();
+    await cardNamed('Lote 7').waitFor({ state: 'detached', timeout: 8000 });
+    for (let i = 0; i < 50 && existsSync(file7); i++) await page.waitForTimeout(100);
+    const left = await ev(() => Object.keys(localStorage).filter((k) => /^diretor\.chat\.(projeto|prints):.*lote [67]\./.test(k)));
+    writeFileSync(join(projectsDir, 'Lote 7.diretor.json'), text7);
+    await ev(() => window.__diretor.refreshProjects());
+    await cardNamed('Lote 7').waitFor({ timeout: 5000 });
+    await openLote('Lote 7');
+    const again7 = await bubbles();
+    check(
+      'excluir o projeto apaga a conversa dele (no app e no computador), avisa antes e não toca na dos outros',
+      /conversa com a IA deste projeto é apagada/.test(said) && !existsSync(file7) && existsSync(file6) && left.length === 1 && /lote 6/.test(left[0]) && !again7.length,
+      JSON.stringify({ said, f7: existsSync(file7), f6: existsSync(file6), left, again7 }),
+    );
+  }
+
   // Excluir projeto (⋯, botão direito ou Delete): pede confirmação e manda o arquivo para a Lixeira.
   // O aberto é fechado antes: o salvar sozinho não cria o arquivo de novo.
   const lote3 = join(projectsDir, 'Lote 3.diretor.json');
@@ -14607,7 +14689,7 @@ await app.close();
     window.__diretor.session.setSelection({ clipIds: [] });
   });
   const before4 = await askIn(page4, 'oi antes de reiniciar');
-  const sid4 = await page4.evaluate(() => JSON.parse(localStorage.getItem('diretor.chat') ?? 'null')?.claude?.sessionId ?? null);
+  const sid4 = await page4.evaluate(() => window.__diretor.chatRooms.current().convos.claude.sessionId ?? null);
   // O Claude Desktop manda uma proposta com duas etapas, e a pessoa ainda não aceitou.
   const ctx4 = await bridgeCall('get_context');
   const prop4 = await bridgeCall('propose_edit', {

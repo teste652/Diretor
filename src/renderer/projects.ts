@@ -6,13 +6,16 @@
 
 import { useSyncExternalStore } from 'react';
 import { type PROJECT_FORMATS, type ProjectFps, createProject, parseProject, projectDuration, type Project } from '../core/model';
-import { type ProjectCard, nextProjectName, thumbTime } from '../core/projectList';
+import { type ProjectCard, nextProjectName, pathKey, thumbTime } from '../core/projectList';
 import { renderStill } from './frameImage';
 import { pages } from './pages';
 import { playback, session } from './store';
 import { run, showToast } from './ui';
 import { loadGeo } from './geo';
-import { initSavedProposals, restoreSavedProposals, savedNeedsMaps } from './savedProposals';
+import { chat } from './chat';
+import { chatRooms } from './chatRooms';
+import { outside } from './outside';
+import { initSavedProposals, moveSavedProposals, restoreSavedProposals, savedNeedsMaps } from './savedProposals';
 
 export interface ProjectsState {
   /** A tela Projetos está à vista. */
@@ -39,7 +42,7 @@ function set(patch: Partial<ProjectsState>): void {
 
 /** Mesmo arquivo (no Windows o caminho não diferencia maiúsculas nem o tipo de barra). */
 export const samePath = (a: string | null | undefined, b: string | null | undefined) =>
-  !!a && !!b && a.replace(/\\/g, '/').toLowerCase() === b.replace(/\\/g, '/').toLowerCase();
+  !!a && !!b && pathKey(a) === pathKey(b);
 
 // ---------- salvar sozinho ----------
 /** Espera este tanto depois da última mudança... */
@@ -121,7 +124,10 @@ async function writeCurrent(): Promise<boolean> {
   failures = 0;
   errorShown = null;
   // Outro projeto foi carregado no meio da gravação: este não é mais o da sessão.
-  if (session.loads === loads) session.markSaved(r.path, project);
+  if (session.loads === loads) {
+    chatRooms.savedAs(r.path);
+    session.markSaved(r.path, project);
+  }
   set({ saving: false, saveError: null, savedAt: Date.now() });
   if (session.loads === loads && session.dirty) schedule();
   void updateThumb();
@@ -197,6 +203,14 @@ async function leaveCurrent(what: string): Promise<boolean> {
   return true;
 }
 
+/** A conversa com a IA do projeto que vai abrir (null: um novo). A do outro fica guardada com ele. */
+function enterChat(path: string | null): void {
+  const busy = chat.running('claude') || chat.running('codex');
+  const before = chatRooms.current();
+  chatRooms.enter(path, state.items.filter((i) => !i.missing).map((i) => i.path));
+  if (busy && chatRooms.current() !== before) showToast('A IA parou no projeto que você fechou. Para continuar lá, abra ele e peça de novo.', false, { ms: 7000 });
+}
+
 function enterEditor(page: 'editar' | null): void {
   set({ open: true, home: false });
   if (page) pages.set(page);
@@ -216,6 +230,8 @@ export async function openProject(path?: string): Promise<boolean> {
   try {
     const opened = parseProject(r.json);
     if (savedNeedsMaps(r.path)) await loadGeo();
+    if (chatRooms.hasOld() && !state.loaded) await refresh();
+    enterChat(r.path);
     session.load(opened, r.path);
     // Projeto de antes: o que estava guardado nos grupos e nunca apareceu continua desligado, e a pessoa fica sabendo.
     const kept = opened.clips.filter((c) => c.kind === 'shape' && c.group?.unused).length;
@@ -258,6 +274,7 @@ export async function createClosed(spec: { name: string; width: number; height: 
 export async function createNew(format: (typeof PROJECT_FORMATS)[number] | null, fps: ProjectFps): Promise<boolean> {
   if (!(await leaveCurrent('Criar um projeto novo'))) return false;
   if (!state.loaded) await refresh();
+  enterChat(null);
   session.load(createProject(nextProjectName(state.items.map((i) => i.name)), format ?? undefined, fps), null);
   playback.set({ playing: false });
   playback.seek(0);
@@ -274,6 +291,7 @@ export async function createNew(format: (typeof PROJECT_FORMATS)[number] | null,
 export async function openCopy(copy: Project): Promise<boolean> {
   const at = playback.get().time;
   if (!(await leaveCurrent('Fazer a cópia'))) return false;
+  enterChat(null);
   session.load(copy, null);
   playback.set({ playing: false });
   playback.seek(at);
@@ -328,6 +346,8 @@ export async function renameCard(card: ProjectCard, name: string): Promise<boole
   }
   const r = await window.diretor!.projectsRename(card.path, n);
   if ('error' in r) return showToast(r.error, true), false;
+  chatRooms.moved(card.path, r.path);
+  moveSavedProposals(card.path, r.path);
   await refresh();
   return true;
 }
@@ -352,6 +372,7 @@ export async function removeCard(card: ProjectCard): Promise<boolean> {
   if (isCurrent(card)) {
     if (!(await leaveCurrent('Tirar da lista'))) return false;
     set({ open: false });
+    chat.closed();
   }
   const r = await window.diretor!.projectsRemove(card.path);
   if ('error' in r) return showToast(r.error, true), false;
@@ -368,6 +389,7 @@ export async function deleteCard(card: ProjectCard): Promise<boolean> {
   if (isCurrent(card)) {
     await flush();
     set({ open: false });
+    chat.closed();
     clearTimeout(timer);
     timer = undefined;
     await chain;
@@ -377,6 +399,10 @@ export async function deleteCard(card: ProjectCard): Promise<boolean> {
     r = await window.diretor!.projectsDelete(card.path);
   } catch (e) {
     r = { error: e instanceof Error ? e.message : String(e) };
+  }
+  if (!('error' in r)) {
+    outside.inbox.forgetRoom(chat.deleteFor(card.path).id);
+    moveSavedProposals(card.path, null);
   }
   await refresh();
   if ('error' in r) return showToast(r.error, true, { ms: 7000 }), false;

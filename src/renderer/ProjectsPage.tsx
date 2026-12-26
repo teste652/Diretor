@@ -184,7 +184,7 @@ function DeleteDialog({ card: c, onClose }: { card: ProjectCard; onClose: () => 
           Excluir “{c.name}”?
         </strong>
         <p id="ph-del-text">
-          {open ? 'Ele está aberto e será fechado. ' : ''}O projeto vai para a Lixeira, de onde dá para restaurar. Os vídeos usados nele continuam no computador.
+          {open ? 'Ele está aberto e será fechado. ' : ''}O projeto vai para a Lixeira, de onde dá para restaurar. A conversa com a IA deste projeto é apagada de vez. Os vídeos usados nele continuam no computador.
         </p>
         <div className="ph-confirm-actions">
           <button type="button" className="btn lg" onClick={onClose} data-testid="project-delete-cancel">

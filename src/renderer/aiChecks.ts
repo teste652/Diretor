@@ -16,4 +16,8 @@ export const aiChecks = {
     lastCall[owner] = now;
     return ledgers[owner];
   },
+  /** Outro projeto na tela: o que faltava conferir era do anterior. */
+  reset(): void {
+    for (const l of Object.values(ledgers)) l.drop();
+  },
 };

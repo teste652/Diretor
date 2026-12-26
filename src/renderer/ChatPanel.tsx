@@ -12,6 +12,7 @@ import { PartViewer, type ViewerPart } from './PartViewer';
 import { bridgeStats } from './bridgeClient';
 import { chosenModelLabel, codexOptions, EFFORTS, type Effort, MODELS, type ModelOption, modelLabel } from '../shared/aiModels';
 import { AI_APP, AI_LABEL, type AiKind, chat, type ChatImage, readImage, useChat } from './chat';
+import { chatRooms } from './chatRooms';
 import { playback, session, useMarks, useSession } from './store';
 import { markedRange } from './timelineLogic';
 import { fmtClock } from '../core/storyboard';
@@ -26,12 +27,25 @@ const STEP_LABEL: Record<string, string> = { waiting: 'na fila', draft: 'em rasc
 
 type FeedRow = { key: string; time: number; node: ReactNode };
 
+/** Uma conversa por projeto: trocar de projeto troca o painel inteiro. */
 export function ChatPanel() {
+  return <ProjectChat key={useChat().room} />;
+}
+
+/** Como o useState, mas o valor fica com a conversa do projeto: o que estava escrito na caixa volta quando ele abre de novo. */
+function useKept<T>(name: string, initial: T) {
+  const [panel] = useState(() => chatRooms.current().panel);
+  const [value, set] = useState<T>(() => (name in panel ? (panel[name] as T) : initial));
+  panel[name] = value;
+  return [value, set] as const;
+}
+
+function ProjectChat() {
   const s = useSession();
   const ch = useChat();
-  const [tab, setTab] = useState<AiKind>('claude');
-  const [text, setText] = useState('');
-  const [images, setImages] = useState<ChatImage[]>([]);
+  const [tab, setTab] = useKept<AiKind>('tab', 'claude');
+  const [text, setText] = useKept('text', '');
+  const [images, setImages] = useKept<ChatImage[]>('images', []);
   const [showDesktop, setShowDesktop] = useState(false);
   const [dragging, setDragging] = useState(false);
   // Imagens ainda sendo lidas: Enviar espera, para a imagem não ficar para a próxima mensagem.
@@ -43,7 +57,7 @@ export function ChatPanel() {
   const sbs = useStoryboards();
   const out = useOutside();
   // Pedido de criar um vídeo com lacunas: o resumo aparece antes de ir para a IA.
-  const [pending, setPending] = useState<{ text: string; images: ChatImage[]; ctx: BriefContext; kind: AiKind } | null>(null);
+  const [pending, setPending] = useKept<{ text: string; images: ChatImage[]; ctx: BriefContext; kind: AiKind } | null>('pending', null);
   const [briefOn, setBriefOn] = useState(briefingEnabled);
   const [, force] = useState(0);
   const feedRef = useRef<HTMLDivElement>(null);
@@ -114,7 +128,7 @@ export function ChatPanel() {
   const req = s.contextRequest;
 
   // Pedido de vídeo novo em andamento (por conversa): guia as etapas e diz o que fazer agora.
-  const [flows, setFlows] = useState<Partial<Record<AiKind, Flow>>>({});
+  const [flows, setFlows] = useKept<Partial<Record<AiKind, Flow>>>('flows', {});
   const flow = flows[tab] ?? null;
   const startFlow = (kind: AiKind, brief: boolean, at = Date.now()) =>
     setFlows((f) => ({ ...f, [kind]: { steps: flowSteps({ brief, storyboard: storyboards.get().on, autoApply: session.settings.autoApply }), startedAt: at } }));

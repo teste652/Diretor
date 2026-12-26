@@ -16,6 +16,12 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Exportação sem disputa:** as cópias leves (proxies) esperam enquanto um vídeo é exportado e continuam sozinhas depois. Feitas ao mesmo tempo, a exportação ficava bem mais lenta.
   - **"Falta ~X min" mais certo:** a previsão media só o peso das camadas e mostrava 6 horas no começo de um vídeo que levou 53 minutos. Agora ela mede, no próprio vídeo, quanto do tempo é fixo por quadro e quanto depende do que há na tela, e começa pela estimativa da fila.
   - **Registro da exportação:** a linha de um vídeo longo saía cortada, sem o total de cada etapa. Agora cabe inteira.
+- **Um chat para cada projeto.** A conversa com a IA (Claude e Codex), o roteiro em quadros e o que estava escrito na caixa ficam no projeto: ao abrir outro, aparece a conversa dele, e um projeto novo começa vazio. A IA também só lembra da conversa daquele projeto.
+  - Trocar de projeto com a IA trabalhando para a resposta (ela só edita o projeto aberto), com um aviso; para continuar, é só voltar e pedir.
+  - **Excluir projeto** apaga a conversa dele de vez, também do computador. Tirar da lista e renomear não mexem nela. Uma cópia começa com o chat vazio.
+  - A conversa que já existia vai para o projeto em que a IA mexeu por último.
+  - O Claude Desktop continua com uma caixa só: cada mensagem diz de qual projeto veio.
+
 - **Dois estilos novos de texto** (escolha o texto › **Efeitos de texto** › **Estilo**), na prévia e no MP4:
   - **Vídeo na letra:** as letras ficam preenchidas com o próprio vídeo, mostrando outro pedaço da cena, com uma sombra que as separa do fundo. Dá para mudar o tamanho e o lugar do vídeo dentro delas, quanto cada letra é diferente da outra, a luz, a sombra e o brilho em volta. Todos têm ◆: com dois pontos no Lugar, o vídeo corre por dentro das letras.
   - **Cor transparente:** a letra na cor que você escolher, com o que está atrás marcado nela (um farol, uma luz ou uma roda aparecem escuros dentro da letra). **Fundo aparecendo** diz quanto.
