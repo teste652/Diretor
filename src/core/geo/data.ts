@@ -264,6 +264,12 @@ export function childrenOf(id: string): Place[] {
   return [];
 }
 
+const cities = new Map<string, Place[]>();
+/** As cidades de fora do Brasil que os dados trazem (só o ponto), da maior para a menor. */
+export function citiesOf(country: string): Place[] {
+  return keep(cities, country, () => [...need().places.values()].filter((p) => p.kind === 'cidade' && p.country === country).sort((a, b) => (b.people ?? 0) - (a.people ?? 0)));
+}
+
 /** O estado do município e o país do estado: o que aparece em volta. */
 export const ufPlace = (townId: string): string => `BR-${ufOfTown(townId)}`;
 
@@ -287,8 +293,3 @@ const inRing = (r: readonly LonLat[], [x, y]: LonLat): boolean => {
 };
 export const inArea = (a: Areas, at: LonLat): boolean => a.some((poly) => poly.reduce((n, r) => n !== inRing(r, at), false));
 
-/** O pedaço do mapa que está neste ponto (o estado do país, o município do estado, o país do continente). */
-export function childAt(id: string, at: LonLat): Place | undefined {
-  const p = need().places.get(id);
-  return childrenOf(id).find((c) => inArea(areaOf(c.id, p?.kind === 'estado'), at));
-}
