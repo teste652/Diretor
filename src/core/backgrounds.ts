@@ -1,4 +1,4 @@
-// Fundos prontos (botão Fundo da linha do tempo): cores lisas, degradês, grids (quadriculado sobre fundo colorido),
+// Fundos prontos (Adicionar › Fundos): cores lisas, degradês, grids (quadriculado sobre fundo colorido),
 // pontos, xadrez, listras e fundos que se mexem (degradê girando, luzes de aurora, grid andando, grade retrô). Cada
 // fundo vira uma forma comum do tamanho do quadro, marcada "atrás do vídeo" (fica embaixo de tudo, inclusive do
 // vídeo), editável à mão: as cores, o tamanho dos quadrados, o movimento.

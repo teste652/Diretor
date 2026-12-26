@@ -1,4 +1,4 @@
-// Mapas (botão Mapa): o contorno de um país, de um estado ou de uma cidade, com as divisas, os vizinhos, destaques,
+// Mapas (Adicionar › Mapas): o contorno de um país, de um estado ou de uma cidade, com as divisas, os vizinhos, destaques,
 // cartões com número, rotas, um scanner e o zoom do globo até o lugar. Tudo sai em camadas comuns (formas, títulos e
 // keyframes) dentro de um grupo: dá para abrir, mudar a cor, o texto, o tempo e a curva de cada pedaço.
 //

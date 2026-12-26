@@ -1,4 +1,4 @@
-/* Legendar pela fala: trabalhando, o botão fica aceso e a barra do andamento corre por trás do texto. */
+/* Legendas automáticas: trabalhando, o botão Legendas fica aceso e a barra do andamento corre por trás do texto. */
 .tl-toolbar .btn.auto-captions { position: relative; overflow: hidden; font-variant-numeric: tabular-nums; }
 .tl-toolbar .btn.auto-captions.busy { min-width: 168px; justify-content: flex-start; }
 .tl-toolbar .btn.auto-captions.busy::before {
@@ -22,13 +22,4 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .tl-toolbar .btn.auto-captions.busy.indeterminate::before { animation: none; width: 100%; opacity: 0.5; }
-}
-
-/* Janela média: a barra de ferramentas cabe numa linha só se este botão for só o ícone (o texto fica na dica). */
-.tl-toolbar .btn.auto-captions .ac-short { display: none; }
-@media (min-width: 1001px) and (max-width: 1279px) {
-  .tl-toolbar .btn.auto-captions .ac-label { display: none; }
-  .tl-toolbar .btn.auto-captions:not(.busy) { width: 32px; padding: 0; }
-  .tl-toolbar .btn.auto-captions.busy { min-width: 0; padding: 0 10px; }
-  .tl-toolbar .btn.auto-captions.busy .ac-short { display: inline; }
 }

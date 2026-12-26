@@ -1,9 +1,9 @@
-// Galeria de títulos prontos: abre pelo botão Título da linha do tempo (ou pela tecla T). Cada quadrinho mostra o
+// Títulos prontos: a área Títulos do botão Adicionar (AddPanel.tsx; a tecla T abre direto nela). Cada quadrinho mostra o
 // modelo se mexendo, desenhado pelo mesmo renderFrame da prévia e da exportação a partir da mesma operação
 // addTemplate que vai para o projeto. Um clique põe o modelo na agulha (um passo de desfazer) e escolhe a camada
 // principal; tudo vira camadas comuns, editáveis à mão (texto, cor, posição, pontos de animação).
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createProject, newId, type Project } from '../core/model';
 import { applyOps } from '../core/operations';
 import { renderFrame } from '../core/render';
@@ -12,23 +12,6 @@ import { TITLE_TEMPLATES, type TitleTemplateId } from '../core/titles';
 import { fontsVersion, onFontsLoaded } from './fonts';
 import { playback, session } from './store';
 import { run } from './ui';
-
-let open = false;
-const listeners = new Set<() => void>();
-/** Aberta ou fechada (o botão Título e a tecla T abrem; Esc, um clique fora ou escolher um modelo fecham). */
-export const titleGallery = {
-  get: () => open,
-  set(v: boolean) {
-    if (v === open) return;
-    open = v;
-    for (const fn of listeners) fn();
-  },
-  toggle: () => titleGallery.set(!open),
-  subscribe(fn: () => void) {
-    listeners.add(fn);
-    return () => listeners.delete(fn);
-  },
-};
 
 /** Põe o modelo na agulha e escolhe a camada principal (o nome, o número...). */
 export function addTemplateAtPlayhead(template: TitleTemplateId): boolean {
@@ -120,52 +103,11 @@ const TILES: { id: TileId; label: string; hint: string }[] = [
   ...TITLE_TEMPLATES.map((t) => ({ id: t.id, label: t.label, hint: t.hint })),
 ];
 
-type PopProps = { anchor: React.RefObject<HTMLElement | null>; /** O quadrinho Texto: o título simples de sempre. */ onText: () => void };
+type Props = { /** Depois de escolher. */ onDone: () => void; /** O quadrinho Texto: o título simples de sempre. */ onText: () => void };
 
-/** A galeria (abre em cima do botão Título, por cima da prévia). */
-export function TitleGallery(props: PopProps) {
-  const isOpen = useSyncExternalStore(titleGallery.subscribe, titleGallery.get);
-  if (!isOpen) return null;
-  return <TitlePop {...props} />;
-}
-
-function TitlePop({ anchor, onText }: PopProps) {
+export function TitleTiles({ onDone, onText }: Props) {
   useSyncExternalStore(onFontsLoaded, fontsVersion);
-  const box = useRef<HTMLDivElement>(null);
   const canvases = useRef(new Map<TileId, HTMLCanvasElement>());
-  const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
-  // Por cima da linha do tempo, alinhada com o botão (sem sair da janela).
-  useLayoutEffect(() => {
-    const place = () => {
-      const a = anchor.current?.getBoundingClientRect();
-      const w = box.current?.offsetWidth ?? 640;
-      if (!a) return;
-      setPos({ left: Math.max(8, Math.min(a.left, window.innerWidth - w - 8)), bottom: window.innerHeight - a.top + 6 });
-    };
-    place();
-    window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
-  }, [anchor]);
-  // Esc e um clique fora fecham (o próprio botão Título também, pelo toggle).
-  useEffect(() => {
-    const down = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (box.current?.contains(t) || anchor.current?.contains(t)) return;
-      titleGallery.set(false);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopImmediatePropagation();
-        titleGallery.set(false);
-      }
-    };
-    window.addEventListener('pointerdown', down, true);
-    window.addEventListener('keydown', key, true);
-    return () => {
-      window.removeEventListener('pointerdown', down, true);
-      window.removeEventListener('keydown', key, true);
-    };
-  }, [anchor]);
   // Um relógio só para todos os quadrinhos, a 20 quadros por segundo: cada um repete o próprio modelo.
   useEffect(() => {
     let raf = 0;
@@ -194,25 +136,23 @@ function TitlePop({ anchor, onText }: PopProps) {
     return () => cancelAnimationFrame(raf);
   }, []);
   const pick = (id: TileId) => {
-    titleGallery.set(false);
+    onDone();
     if (id === 'texto') onText();
     else addTemplateAtPlayhead(id);
   };
   return (
-    <div className="title-pop" ref={box} style={pos ? { left: pos.left, bottom: pos.bottom } : { visibility: 'hidden' }} data-testid="title-gallery">
-      <div className="anim-grid title-grid">
-        {TILES.map((tile) => (
-          <button key={tile.id} className="anim-tile" title={tile.hint} onClick={() => pick(tile.id)} data-testid={`title-tpl-${tile.id}`}>
-            <canvas
-              ref={(el) => {
-                if (el) canvases.current.set(tile.id, el);
-                else canvases.current.delete(tile.id);
-              }}
-            />
-            <span>{tile.label}</span>
-          </button>
-        ))}
-      </div>
+    <div className="anim-grid" data-testid="title-gallery">
+      {TILES.map((tile) => (
+        <button key={tile.id} className="anim-tile" title={tile.hint} onClick={() => pick(tile.id)} data-testid={`title-tpl-${tile.id}`}>
+          <canvas
+            ref={(el) => {
+              if (el) canvases.current.set(tile.id, el);
+              else canvases.current.delete(tile.id);
+            }}
+          />
+          <span>{tile.label}</span>
+        </button>
+      ))}
     </div>
   );
 }

@@ -117,14 +117,21 @@
   .transport input[type=range] { width: 56px; }
 }
 
-/* Sete telas numa linha só: no notebook os nomes ficam sem o ícone, para o Exportar não ir para baixo do botão ao lado. */
+/* O Editar e os modos dele (Áudio, Cor e Motion 3D) numa peça só; fora dele, só o Editar. */
+.page-edit { display: inline-flex; align-items: center; gap: 2px; border-radius: 11px; }
+.page-edit.open { background: var(--panel); box-shadow: 0 0 0 1px var(--line); padding-right: 3px; }
+.page-tab.mode { border-color: transparent; background: transparent; padding-inline: 12px; }
+.page-tab.mode:hover { background: var(--panel-3); }
+.page-tab.mode.active { background: var(--accent-soft); border-color: var(--accent); }
+.page-tab.inside:not(.active) { border-color: transparent; background: transparent; color: var(--accent); }
+.btn.primary .page-badge { background: var(--accent-ink); color: var(--accent); }
+
+/* No notebook, as áreas ficam mais juntas, para o Exportar não ir para baixo do botão ao lado. */
 @media (min-width: 1441px) and (max-width: 1720px) {
-  .titlebar .pages { gap: 5px; }
   .titlebar .page-tab { padding-inline: 11px; }
-  .titlebar .page-tab > svg { display: none; }
 }
 @media (min-width: 1441px) and (max-width: 1500px) {
-  .titlebar .page-tab { padding-inline: 9px; }
+  .titlebar .page-tab > svg { display: none; }
 }
 
 @media (max-width: 1440px) {

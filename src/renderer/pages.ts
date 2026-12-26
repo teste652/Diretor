@@ -4,15 +4,18 @@ import { useSyncExternalStore } from 'react';
 
 export type PageId = 'capa' | 'midia' | 'editar' | 'audio' | 'cor' | 'motion' | 'exportar';
 
-export const PAGES: { id: PageId; label: string; /** Shift + este número. */ key: number; hint: string }[] = [
+export const PAGES: { id: PageId; label: string; /** Shift + este número. */ key: number; hint: string; /** Aparece dentro do Editar, ao lado dele. */ inEdit?: true }[] = [
   { id: 'capa', label: 'Título e thumb', key: 7, hint: 'Criar o título e a thumb com a IA, antes de gravar o vídeo' },
   { id: 'midia', label: 'Mídia e Baixar', key: 1, hint: 'Baixar vídeos da internet e ver a mídia do projeto' },
   { id: 'editar', label: 'Editar', key: 2, hint: 'Prévia, linha do tempo e propriedades' },
-  { id: 'audio', label: 'Áudio', key: 3, hint: 'Forma de onda da voz, volume do projeto (LUFS) e mixer' },
-  { id: 'cor', label: 'Cor', key: 4, hint: 'Cor de cada clipe: filtros, básico, rodas, curvas e medidores' },
-  { id: 'motion', label: 'Motion 3D', key: 5, hint: 'Camadas no espaço 3D, câmera, giro, texto com volume e keyframes' },
+  { id: 'audio', label: 'Áudio', key: 3, hint: 'Forma de onda da voz, volume do projeto (LUFS) e mixer', inEdit: true },
+  { id: 'cor', label: 'Cor', key: 4, hint: 'Cor de cada clipe: filtros, básico, rodas, curvas e medidores', inEdit: true },
+  { id: 'motion', label: 'Motion 3D', key: 5, hint: 'Camadas no espaço 3D, câmera, giro, texto com volume e keyframes', inEdit: true },
   { id: 'exportar', label: 'Exportar', key: 6, hint: 'Formatos para cada rede, fila e como fica no celular' },
 ];
+
+/** O Editar e os modos dele (Áudio, Cor e Motion 3D): o mesmo vídeo, visto de outro jeito. */
+export const isEditing = (id: PageId): boolean => id === 'editar' || !!PAGES.find((p) => p.id === id)?.inEdit;
 
 let current: PageId = 'editar';
 const listeners = new Set<() => void>();

@@ -1,4 +1,4 @@
-// Formas e peças prontas (botão Formas): retângulo, círculo, linha, seta, ligação entre duas camadas e as peças de
+// Formas e peças prontas (Adicionar › Formas): retângulo, círculo, linha, seta, ligação entre duas camadas e as peças de
 // interface que aparecem em anúncio de aplicativo (cursor, botão, janela, celular, balão, notificação...).
 // Uma peça é um grupo de camadas comuns, com nome: dá para abrir, trocar o texto, a cor e a animação de cada pedaço.
 // Os tamanhos são os de um quadro com 1080 px no lado menor e crescem junto com o projeto.

@@ -155,6 +155,17 @@ const ev = (fn, arg) => page.evaluate(fn, arg);
 await ev(() => window.__diretor.timelineView.setMap(false));
 const shot = (name) => page.screenshot({ path: join(out, `${name}.png`) });
 const settled = () => page.evaluate(() => window.__diretor.previewSettled());
+/** Abre o painel do Adicionar (se estiver fechado) numa área: titulos, formas, desenhos, pecas, fundos ou mapas. */
+const openAdd = async (area, pg = page) => {
+  if (!(await pg.getByTestId('add-panel').count())) await pg.getByTestId('add-menu').click();
+  await pg.getByTestId(`add-area-${area}`).click();
+};
+/** Um item do menu Ver da linha do tempo (o menu fica aberto depois das chaves: aqui, fecha). */
+const viewMenu = async (id) => {
+  if (!(await page.getByTestId(id).count())) await page.getByTestId('timeline-view').click();
+  await page.getByTestId(id).click();
+  if (await page.getByTestId(id).count()) await page.getByTestId('timeline-view').click();
+};
 check('ponte segura com o processo principal (preload em sandbox)', await ev(() => typeof window.diretor?.probeMedia === 'function' && typeof window.require === 'undefined'));
 
 // O motor de voz real (parakeet-cli do whisper.cpp) logo no começo: as exportações do roteiro completo podem demorar.
@@ -717,6 +728,7 @@ check(
 
 // Legenda manual e título
 await ev(() => window.__diretor.playback.seek(0.5));
+await page.click('[data-testid=captions]');
 await page.click('[data-testid=add-caption]');
 const capCentered = await ev(() => {
   const p = window.__diretor.session.project;
@@ -9055,7 +9067,7 @@ await shot('atalhos-2-cartao');
 await page.keyboard.press('Escape');
 await page.waitForTimeout(60);
 const cardClosed = await ev(() => !document.querySelector('[data-testid=shortcuts-card]') && window.__diretor.session.selection.clipIds.length > 0);
-await page.click('[data-testid=shortcuts]');
+await viewMenu('shortcuts');
 const cardByButton = await ev(() => !!document.querySelector('[data-testid=shortcuts-card]'));
 await page.keyboard.press('Escape');
 check('Ctrl+A escolhe tudo; ? e o botão do teclado abrem os atalhos, e Esc fecha só o cartão', kAll && cardOpen && cardClosed && cardByButton, JSON.stringify({ kAll, cardOpen, cardClosed, cardByButton }));
@@ -10410,9 +10422,9 @@ await ev(() => {
 });
 await ev((f) => window.__diretor.importPaths([f]), ttlBg);
 await page.waitForFunction(() => window.__diretor.session.project.clips.length === 1);
-// O botão Título abre a galeria; cada quadrinho é desenhado e se mexe.
+// Adicionar › Títulos abre a galeria; cada quadrinho é desenhado e se mexe.
 await keyAt('Escape', 0.5);
-await page.click('[data-testid=add-title]');
+await openAdd('titulos');
 await page.waitForSelector('[data-testid=title-gallery]');
 await page.waitForTimeout(700);
 const tileSample = () =>
@@ -10436,7 +10448,7 @@ const openByT = await ev(() => !!document.querySelector('[data-testid=title-gall
 await keyAt('t');
 const closedByT = await ev(() => !document.querySelector('[data-testid=title-gallery]'));
 check(
-  'galeria de títulos: o botão Título abre Texto e os 9 modelos se mexendo; T abre e fecha, Esc fecha',
+  'galeria de títulos: Adicionar abre Texto e os 9 modelos se mexendo; T abre e fecha, Esc fecha',
   JSON.stringify(tileIds) === JSON.stringify(['texto', 'chamada', 'nomeCargo', 'contador', 'etiqueta', 'inscrevase', 'faixa', 'palavras', 'letreiro', 'logoGta']) &&
     sumA.every((x) => x > 0) &&
     sumA.filter((x, i) => x !== sumB[i]).length >= 4 &&
@@ -10447,7 +10459,7 @@ check(
 );
 // Um clique em Nome e cargo: as duas camadas na agulha, o nome escolhido; um Ctrl+Z tira tudo e Ctrl+Y volta.
 await keyAt('Escape', 0.5);
-await page.click('[data-testid=add-title]');
+await openAdd('titulos');
 await page.click('[data-testid=title-tpl-nomeCargo]');
 const ncInfo = await ev(() => {
   const s = window.__diretor.session;
@@ -10507,7 +10519,7 @@ await page.waitForTimeout(200);
 await shot('titulos-2-nome-e-cargo');
 // Contador: o número sobe na prévia e sai igual no MP4 no meio da contagem; a placa de vídeo desenha o mesmo.
 await keyAt('Escape', 2.5);
-await page.click('[data-testid=add-title]');
+await openAdd('titulos');
 await page.click('[data-testid=title-tpl-contador]');
 const ctId = await ev(() => window.__diretor.session.selection.clipIds[0]);
 await page.fill('[data-testid=counter-to]', '25000');
@@ -10588,7 +10600,7 @@ await ev(() => {
   d.playback.seek(0);
 });
 await keyAt('Escape', 0.2);
-await page.click('[data-testid=add-title]');
+await openAdd('titulos');
 await page.click('[data-testid=title-tpl-logoGta]');
 const gtaId = await ev(() => window.__diretor.session.selection.clipIds[0]);
 const gtaClip = await ev((id) => {
@@ -10870,7 +10882,7 @@ await ev(() => {
     window.__rafReal = window.requestAnimationFrame;
     window.requestAnimationFrame = (cb) => window.__rafReal.call(window, (ts) => cb(ts - 200));
   });
-  await page.click('[data-testid=add-background]');
+  await openAdd('fundos');
   await page.waitForSelector('[data-testid=background-gallery]');
   const bgSample = () =>
     ev(() =>
@@ -10938,7 +10950,7 @@ await ev(() => {
   check('o grid azul aparece em volta do vídeo menor (atrás dele, não por cima)', px.corner[2] > 150 && px.corner[2] > px.corner[0] + 60 && JSON.stringify(px.mid) !== JSON.stringify(px.corner), JSON.stringify(px));
   await shot('efeitos-2-grid-atras-do-video');
   // Com o fundo escolhido, a galeria troca ele (mesmo lugar e tempo); o painel mostra o quadriculado e "Atrás do vídeo".
-  await page.click('[data-testid=add-background]');
+  await openAdd('fundos');
   await page.click('[data-testid=bg-tab-animados]');
   await page.click('[data-testid=bg-aurora]');
   const swapped = await ev(() => {
@@ -10958,7 +10970,7 @@ await ev(() => {
 
   // Efeitos de texto: um título no meio, com digitando na entrada e holográfico no estilo.
   await keyAt('Escape', 0.3);
-  await page.click('[data-testid=add-title]');
+  await openAdd('titulos');
   await page.click('[data-testid=title-tpl-texto]');
   const fxTitle = await ev(() => window.__diretor.session.selection.clipIds[0]);
   await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { text: 'EFEITO TOP', style: { fontSize: 120, fontWeight: 900 } } }], 'Texto'), fxTitle);
@@ -11594,7 +11606,7 @@ dropIfOk(pedacos, pedOk);
   }, falaSrc);
   const capsNow = () =>
     ev(() => window.__diretor.session.project.clips.filter((c) => c.kind === 'caption').sort((a, b) => a.start - b.start).map((c) => ({ id: c.id, start: c.start, end: Math.round((c.start + c.duration) * 1000) / 1000, text: c.text, preset: c.preset })));
-  const idle = () => page.waitForFunction(() => document.querySelector('[data-testid=auto-captions]')?.dataset.phase === 'idle' && window.__diretor.autoCaptions.get().phase === 'idle', null, { timeout: 30_000 }).then(() => true).catch(() => false);
+  const idle = () => page.waitForFunction(() => document.querySelector('[data-testid=captions]')?.dataset.phase === 'idle' && window.__diretor.autoCaptions.get().phase === 'idle', null, { timeout: 30_000 }).then(() => true).catch(() => false);
 
   // Já há uma legenda: pergunta antes de trocar.
   let asked = '';
@@ -11602,10 +11614,11 @@ dropIfOk(pedacos, pedOk);
     asked = dl.message();
     void dl.accept();
   });
+  await page.click('[data-testid=captions]');
   await page.click('[data-testid=auto-captions]');
   // Trabalhando, o próprio botão mostra o andamento (e um clique nele cancelaria).
   const andamento = await page
-    .waitForFunction(() => /Legendando \d+%/.test(document.querySelector('[data-testid=auto-captions]')?.textContent ?? ''), null, { timeout: 10_000 })
+    .waitForFunction(() => /Legendando \d+%/.test(document.querySelector('[data-testid=captions]')?.textContent ?? ''), null, { timeout: 10_000 })
     .then(() => true)
     .catch(() => false);
   if (andamento) await shot('legendar-pela-fala-andamento');
@@ -11652,6 +11665,7 @@ dropIfOk(pedacos, pedOk);
   await page.keyboard.press('i');
   await ev(() => window.__diretor.playback.seek(9));
   await page.keyboard.press('o');
+  await page.click('[data-testid=captions]');
   const marcado = await ev(() => /trecho marcado/.test(document.querySelector('[data-testid=auto-captions]')?.title ?? ''));
   let asked2 = '';
   page.once('dialog', (dl) => {
@@ -12002,18 +12016,16 @@ dropIfOk(pedacos, pedOk);
   };
   const near = (a, b, tol = 14) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
   const addPiece = async (tab, id) => {
-    await page.click('[data-testid=add-shape]');
-    await page.click(`[data-testid=shape-tab-${tab}]`);
+    await openAdd(tab);
     await page.click(`[data-testid=shape-${id}]`);
     await page.waitForFunction(() => !document.querySelector('[data-testid=shape-gallery]'), null, { timeout: 5000 });
     return ev(() => [...window.__diretor.session.selection.clipIds][0]);
   };
 
   // A galeria: cada quadradinho desenha a forma dele.
-  await page.click('[data-testid=add-shape]');
   const tiles = {};
   for (const tab of ['formas', 'desenhos', 'pecas']) {
-    await page.click(`[data-testid=shape-tab-${tab}]`);
+    await openAdd(tab);
     await page.waitForTimeout(500);
     tiles[tab] = await ev(() =>
       [...document.querySelectorAll('[data-testid=shape-gallery] canvas')].map((c) => {
@@ -12027,7 +12039,7 @@ dropIfOk(pedacos, pedOk);
   await shot('formas-1-galeria');
   await page.keyboard.press('Escape');
   check(
-    'botão Formas: as três abas mostram as peças desenhadas (nenhum quadradinho vazio)',
+    'Adicionar: formas, desenhos e peças de aplicativo aparecem desenhados (nenhum quadradinho vazio)',
     tiles.formas.length >= 9 && tiles.desenhos.length >= 8 && tiles.pecas.length >= 11 && Object.values(tiles).flat().every((n) => n > 1),
     JSON.stringify(tiles),
   );
@@ -12859,7 +12871,7 @@ dropIfOk(pedacos, pedOk);
   // O botão do mapa: ligado, a linha do tempo cresce a altura dele (as faixas ficam com o mesmo espaço de antes).
   const bodyH = () => ev(() => document.querySelector('.tl-body').clientHeight);
   const bodyNoMap = await bodyH();
-  await page.click('[data-testid=timeline-map-toggle]');
+  await viewMenu('timeline-map-toggle');
   await page.waitForSelector('[data-testid=timeline-map]');
   await ev(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const bodyWithMap = await bodyH();
@@ -12901,11 +12913,11 @@ dropIfOk(pedacos, pedOk);
   const navMap = await navState();
   check('mapa: um clique leva a linha do tempo para aquele lugar, para o lado e para baixo', navMap.left > nav0.left + 200 && navMap.top > 50, JSON.stringify(navMap));
   // Faixas baixas: a faixa dos títulos fica com perto da metade da altura; de novo, volta.
-  await page.click('[data-testid=timeline-dense]');
+  await viewMenu('timeline-dense');
   await frames2();
   const navLow = await navState();
   await shot('linha-grande-2-baixas');
-  await page.click('[data-testid=timeline-dense]');
+  await viewMenu('timeline-dense');
   await frames2();
   const navNormal = await navState();
   check(
@@ -12914,11 +12926,11 @@ dropIfOk(pedacos, pedOk);
     JSON.stringify({ antes: nav0.laneH, baixas: navLow.laneH, depois: navNormal.laneH }),
   );
   // Aumentar: a linha do tempo cresce até o máximo dela; de novo, volta para a altura de antes.
-  await page.click('[data-testid=timeline-tall]');
+  await viewMenu('timeline-tall');
   await frames2();
   const navTall = await navState();
   await shot('linha-grande-3-alta');
-  await page.click('[data-testid=timeline-tall]');
+  await viewMenu('timeline-tall');
   await frames2();
   const navShort = await navState();
   check('aumentar a linha do tempo: cresce para cima e o mesmo botão devolve a altura de antes', navTall.panelH > nav0.panelH + 60 && navShort.panelH === nav0.panelH, JSON.stringify({ antes: nav0.panelH, alta: navTall.panelH, depois: navShort.panelH }));
@@ -12956,7 +12968,7 @@ dropIfOk(pedacos, pedOk);
     exactBefore.scale === 1 && exactBefore.w === 1920 && quick.scale < 1 && quick.w < 1920 && exactAlone && held < 1 && exactAfter.scale === 1 && exactAfter.w === 1920,
     JSON.stringify({ exactBefore, quick, exactAlone, held, exactAfter }),
   );
-  await page.click('[data-testid=timeline-map-toggle]');
+  await viewMenu('timeline-map-toggle');
   await ev(({ project, path, dirty }) => {
     const s = window.__diretor.session;
     s.dirty = false;
@@ -15160,7 +15172,7 @@ await app.close();
   const antes = JSON.stringify(await capa());
   await pageK.evaluate((f) => window.__diretor.openProject(f), file);
   check('o título e a thumb ficam gravados no projeto', JSON.stringify(await capa()) === antes);
-  // As sete telas cabem ao lado do Exportar no notebook.
+  // As três áreas e os modos do Editar cabem ao lado do Exportar no notebook.
   // (Só o app instalado traz a versão ao lado da marca: nos outros, um calço do tamanho dela e do botão de atualizar.)
   await pageK.evaluate(() => {
     if (document.querySelector('[data-testid=app-version]')) return;
@@ -15168,6 +15180,18 @@ await app.close();
     calco.style.cssText = 'flex:none;width:96px';
     document.querySelector('.titlebar-brand').append(calco);
   });
+  // Fora do Editar, só as três áreas; dentro dele, os modos ao lado. Exportar é um botão só.
+  const abas = () => pageK.evaluate(() => [...document.querySelectorAll('.page-tab')].map((b) => b.dataset.testid.replace('page-', '')).join(' '));
+  await pageK.getByTestId('page-midia').click();
+  const fora = await abas();
+  await pageK.getByTestId('page-editar').click();
+  const dentro = await abas();
+  await pageK.getByTestId('page-cor').click();
+  const naCor = await abas();
+  await pageK.getByTestId('export-top').click();
+  const noExportar = await pageK.evaluate(() => [window.__diretor.pages.get(), document.querySelector('[data-testid=export-top]').getAttribute('aria-current')].join(' '));
+  await pageK.getByTestId('page-editar').click();
+  check('no alto: três áreas, os modos só dentro do Editar e um Exportar que abre a tela', fora === 'capa midia editar' && dentro === 'capa midia editar audio cor motion' && naCor === dentro && noExportar === 'exportar page', JSON.stringify({ fora, dentro, naCor, noExportar }));
   const cabe = [];
   for (const w of [1441, 1536, 1600, 1721, 1920]) {
     await appK.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 820), w);
@@ -15177,7 +15201,7 @@ await app.close();
       return Math.round(right('[data-testid=dock-window-left]').left - right('[data-testid=export-top]').right);
     })]);
   }
-  check('as sete telas cabem na barra de cima, sem o Exportar entrar embaixo do botão ao lado', cabe.every(([, n]) => n >= 0), JSON.stringify(cabe));
+  check('as telas cabem na barra de cima, sem o Exportar entrar embaixo do botão ao lado', cabe.every(([, n]) => n >= 0), JSON.stringify(cabe));
   // Janela estreita (meia tela): nada sai para fora.
   await pageK.keyboard.press('Shift+Digit7');
   await pageK.getByTestId('cover-canvas').waitFor();
@@ -15221,7 +15245,8 @@ await app.close();
       return n / (d.length / 4);
     });
   await pageM.evaluate(() => window.__diretor.createNew());
-  await T('add-map').click();
+  await openAdd('mapas', pageM);
+  await T('map-tile-tudo').click();
   await T('map-canvas').waitFor({ timeout: 20_000 });
 
   // Escolher no mapa: a roda aproxima, o arrasto anda, e o clique escolhe o país, o estado e a cidade.

@@ -1,5 +1,5 @@
 // Atalhos do editor (inspirados no Premiere, no DaVinci Resolve e no CapCut) e o cartão que mostra todos eles
-// (tecla ? ou o botão do teclado na linha do tempo). Cada atalho em duas ou três palavras: sem texto demais.
+// (tecla ? ou Ver › Atalhos do teclado, na linha do tempo). Cada atalho em duas ou três palavras: sem texto demais.
 
 import { useEffect, useSyncExternalStore } from 'react';
 

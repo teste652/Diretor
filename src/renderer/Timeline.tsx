@@ -57,16 +57,12 @@ import { type CacheRange, renderCache, useRenderCache } from './renderCache';
 import { Icon, run, showToast } from './ui';
 import { chooseProjectFps } from './projectFps';
 import { canDetachAudio, captionToTitles, copySelection, cutSelection, detachAudio, duplicateSelection, freezeAtPlayhead, moveVideoRow, pasteAtPlayhead, pasteEffects, setVideosFront, timelineClipboard, trimHint, trimToPlayhead, groupSelection, ungroupSelection, zoomTimeline } from './editActions';
-import { areaSizes } from './areaSizes';
-import { shortcutsCard } from './shortcuts';
 import { timelineAt, timelineCursor } from './timelineCursor';
 import { fxDrag, type FxKind } from './fxDrag';
 import { effectName } from '../core/effects';
 import { FX_SPAN_MIN, fxSpan } from '../core/clipFx';
-import { TitleGallery, titleGallery } from './TitleGallery';
-import { BackgroundGallery, backgroundGallery } from './BackgroundGallery';
-import { ShapeGallery, shapeGallery } from './ShapeGallery';
-import { mapDialog } from './MapDialog';
+import { AddPanel, addPanel, useAddPanel } from './AddPanel';
+import { CaptionsButton, ViewButton } from './ToolbarMenus';
 import { groupFold } from './groupFold';
 import { foldedAway, foldsAlone } from '../core/groupFold';
 import { EffectGallery, effectGallery } from './EffectGallery';
@@ -81,8 +77,6 @@ import { useWaves } from './waves';
 import { useTimelinePointer } from './TimelinePointer';
 import { createEdgeScroller } from './edgeScroll';
 import { TimelineFilmstrip } from './TimelineFilmstrip';
-import { autoCaptions, useAutoCaptions } from './autoCaptions';
-import { useVoice } from './voice';
 import { cursorAnchoredScroll, usePinchZoom } from './pinchZoom';
 import './timeline-appearance.css';
 import './timeline-map.css';
@@ -240,47 +234,6 @@ export function addTitleAtPlayhead() {
   addAtPlayhead('title');
 }
 
-/**
- * Legendar pela fala: transcreve o som (o projeto ou o trecho marcado) e cria as legendas. Trabalhando, o próprio
- * botão mostra o andamento (com a barra por trás do texto) e um clique cancela.
- */
-function AutoCaptionButton({ marked }: { marked: boolean }) {
-  const a = useAutoCaptions();
-  const v = useVoice();
-  const busy = a.phase !== 'idle';
-  const dl = v.download;
-  let label = 'Legendar pela fala';
-  let pct: number | null = null;
-  if (a.phase === 'model') {
-    pct = dl?.totalBytes ? Math.floor(((dl.index - 1 + dl.gotBytes / dl.totalBytes) / dl.total) * 100) : null;
-    label = dl ? `Baixando a voz${pct !== null ? ` ${pct}%` : '…'}` : 'Preparando a voz…';
-  } else if (a.phase === 'audio') label = 'Lendo o som…';
-  else if (a.phase === 'listening') {
-    // Antes da primeira parte ficar pronta não há número honesto: a faixa clara corre enquanto ouve.
-    pct = a.done && a.total ? Math.floor((a.done / a.total) * 100) : null;
-    label = pct === null ? 'Ouvindo a fala…' : `Legendando ${pct}%`;
-  }
-  const title = busy
-    ? `${label} Clique para cancelar.`
-    : `Ouve a fala ${marked ? 'do trecho marcado' : 'do vídeo'} e cria as legendas com os tempos certos (as que já estavam ${marked ? 'no trecho' : 'no projeto'} dão lugar às novas). Roda no computador, nada é enviado; na primeira vez baixa o modelo de voz (uns 670 MB).`;
-  return (
-    <button
-      className={`btn auto-captions${busy ? ' on busy' : ''}${busy && pct === null ? ' indeterminate' : ''}`}
-      title={title}
-      aria-label={busy ? `${label}. Cancelar` : 'Legendar pela fala'}
-      onClick={() => autoCaptions.toggle()}
-      data-testid="auto-captions"
-      data-phase={a.phase}
-      style={pct !== null ? ({ '--auto-captions-progress': `${pct}%` } as CSSProperties) : undefined}
-    >
-      {busy ? Icon.stop : Icon.mic}
-      <span className="ac-label">{label}</span>
-      {/* Na janela média (entre 1001 e 1279 px), só o ícone e o número: a barra de ferramentas não ganha outra linha. */}
-      {busy && <span className="ac-short">{pct !== null ? `${pct}%` : '…'}</span>}
-    </button>
-  );
-}
-
 /** Delete: um pedaço de vídeo sai sem deixar buraco (e as legendas vêm junto); ver deleteOps. */
 export function deleteSelection() {
   const ids = session.selection.clipIds;
@@ -336,7 +289,8 @@ function useSfxLabelTier(bar: React.RefObject<HTMLDivElement | null>, btn: React
     const fit = () => {
       if (getComputedStyle(tb).flexWrap === 'wrap') return (tb.dataset.tight = '0'), setTier(0);
       // Tamanho natural: ninguém encolhe e o espaço vazio do meio não cresce.
-      const kids = [...tb.children] as HTMLElement[];
+      // (Um painel ou menu aberto, solto por cima, não conta.)
+      const kids = ([...tb.children] as HTMLElement[]).filter((k) => getComputedStyle(k).position !== 'fixed');
       const prev = kids.map((k) => k.style.flex);
       for (const k of kids) k.style.flex = '0 0 auto';
       const left = tb.getBoundingClientRect().left;
@@ -456,12 +410,8 @@ export function Timeline() {
   const view = s.view;
   const fps = view.settings.fps;
   const scrollRef = useRef<HTMLDivElement>(null);
-  const titleBtn = useRef<HTMLButtonElement>(null);
-  const titlesOpen = useSyncExternalStore(titleGallery.subscribe, titleGallery.get);
-  const bgBtn = useRef<HTMLButtonElement>(null);
-  const shapesOpen = useSyncExternalStore(shapeGallery.subscribe, shapeGallery.get);
-  const shapesBtn = useRef<HTMLButtonElement>(null);
-  const bgOpen = useSyncExternalStore(backgroundGallery.subscribe, backgroundGallery.get);
+  const addBtn = useRef<HTMLButtonElement>(null);
+  const addOpen = useAddPanel().open;
   const fxBtn = useRef<HTMLButtonElement>(null);
   const fxOpen = useSyncExternalStore(effectGallery.subscribe, effectGallery.get);
   const sfxOpen = useSyncExternalStore(soundFxGallery.subscribe, soundFxGallery.get);
@@ -471,9 +421,7 @@ export function Timeline() {
   // Saindo da tela Editar, as galerias fecham.
   useEffect(
     () => () => {
-      titleGallery.set(false);
-      backgroundGallery.set(false);
-      shapeGallery.set(false);
+      addPanel.close();
       effectGallery.set(false);
       trimHint.set(null);
     },
@@ -487,9 +435,6 @@ export function Timeline() {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [vert, setVert] = useState({ top: 0, height: 0 });
   const dense = useSyncExternalStore(timelineView.subscribe, timelineView.dense);
-  const tall = useSyncExternalStore(timelineView.subscribe, timelineView.tall);
-  // A divisória arrastada depois de aumentar: o botão volta a dizer "Aumentar".
-  useSyncExternalStore(areaSizes.subscribe, () => areaSizes.get().timeline);
   const total = Math.max(projectDuration(view), 5);
   const width = timelineWidth(total, pps, area.width, dragReach(view, drag));
   const zb = zoomBounds(total, area.width);
@@ -1240,25 +1185,11 @@ export function Timeline() {
           {Icon.cutRange} <span className="tl-tight1">Apagar trecho</span>
         </button>
         <span className="tl-sep" />
-        <button className="btn" title="Legenda na agulha" onClick={addCaptionAtPlayhead} data-testid="add-caption">
-          {Icon.plus} Legenda
+        <button ref={addBtn} className="btn primary tl-add" title="Pôr no vídeo: títulos (T), formas, desenhos, peças de aplicativo, fundos e mapas" aria-expanded={addOpen} onClick={() => addPanel.toggle()} data-testid="add-menu">
+          {Icon.plus} Adicionar
         </button>
-        <AutoCaptionButton marked={!!range} />
-        <button ref={titleBtn} className={`btn ${titlesOpen ? 'on' : ''}`} title="Títulos prontos (T)" onClick={() => titleGallery.toggle()} data-testid="add-title">
-          {Icon.text} Título
-        </button>
-        <TitleGallery anchor={titleBtn} onText={addTitleAtPlayhead} />
-        <button ref={shapesBtn} className={`btn ${shapesOpen ? 'on' : ''}`} title="Formas, setas, desenhos e peças prontas (cursor, botão, janela, celular...)" onClick={() => shapeGallery.toggle()} data-testid="add-shape">
-          {Icon.shapes} Formas
-        </button>
-        <ShapeGallery anchor={shapesBtn} />
-        <button className="btn" title="Mapa de um país, estado ou cidade: contorno, destaques com número, scanner, rotas e zoom do globo" onClick={() => mapDialog.set('novo')} data-testid="add-map">
-          {Icon.world} <span className="tl-tight2">Mapa</span>
-        </button>
-        <button ref={bgBtn} className={`btn ${bgOpen ? 'on' : ''}`} title="Fundos prontos: cores, degradês, grids e fundos que se mexem" onClick={() => backgroundGallery.toggle()} data-testid="add-background">
-          {Icon.grid} <span className="tl-tight2">Fundo</span>
-        </button>
-        <BackgroundGallery anchor={bgBtn} />
+        <AddPanel anchor={addBtn} onText={addTitleAtPlayhead} />
+        <CaptionsButton marked={!!range} onWrite={addCaptionAtPlayhead} />
         <button ref={fxBtn} className={`btn ${fxOpen ? 'on' : ''}`} title="Efeitos de vídeo: VHS, anos 80, glitch, hacker, filme antigo, câmera e câmera atravessando" onClick={() => effectGallery.toggle()} data-testid="add-effect">
           {Icon.fx} Efeitos
         </button>
@@ -1313,39 +1244,7 @@ export function Timeline() {
         <button className="btn ghost icon" title="Ver tudo: o projeto inteiro na largura da linha do tempo (Shift+Z)" aria-label="Ver tudo" onClick={() => zoomTimeline('fit')} data-testid="timeline-fit">
           {Icon.fitAll}
         </button>
-        <button
-          className={`btn ghost icon${dense ? ' on' : ''}`}
-          title={dense ? 'Faixas na altura normal' : 'Faixas baixas: cabem quase o dobro de linhas de títulos, legendas, imagens e efeitos'}
-          aria-label="Faixas baixas"
-          aria-pressed={dense}
-          onClick={() => timelineView.toggleDense()}
-          data-testid="timeline-dense"
-        >
-          {Icon.rows}
-        </button>
-        <button
-          className={`btn ghost icon${tall ? ' on' : ''}`}
-          title={tall ? 'Linha do tempo na altura de antes' : 'Aumentar a linha do tempo: ela cresce para cima até o máximo'}
-          aria-label="Aumentar a linha do tempo"
-          aria-pressed={tall}
-          onClick={() => timelineView.toggleTall()}
-          data-testid="timeline-tall"
-        >
-          {Icon.tall}
-        </button>
-        <button
-          className={`btn ghost icon${mapOn ? ' on' : ''}`}
-          title={mapOn ? 'Esconder o mapa da linha do tempo' : 'Mostrar o mapa: o projeto inteiro numa tirinha embaixo, com um clique leva até o lugar'}
-          aria-label="Mapa da linha do tempo"
-          aria-pressed={mapOn}
-          onClick={() => timelineView.setMap(!mapOn)}
-          data-testid="timeline-map-toggle"
-        >
-          {Icon.map}
-        </button>
-        <button className="btn ghost icon" title="Atalhos (?)" onClick={() => shortcutsCard.toggle()} data-testid="shortcuts">
-          {Icon.keyboard}
-        </button>
+        <ViewButton />
       </div>
       <div className="tl-body" ref={bodyRef}>
         <div className="tl-heads">

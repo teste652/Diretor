@@ -1,9 +1,9 @@
-// Galeria de fundos prontos: abre pelo botão Fundo da linha do tempo. Cores lisas, degradês, grids (quadriculado
+// Fundos prontos: a área Fundos do botão Adicionar (AddPanel.tsx). Cores lisas, degradês, grids (quadriculado
 // sobre fundo colorido) e fundos que se mexem. Cada quadrinho é desenhado pelo mesmo renderFrame da prévia e da
 // exportação, a partir da mesma operação addBackground que vai para o projeto. Um clique põe o fundo na agulha (até o
 // fim do vídeo, atrás de tudo) e escolhe ele; com um fundo escolhido, o clique troca esse fundo (mesmo lugar e tempo).
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BACKGROUND_GROUPS, BACKGROUNDS, type BackgroundGroup, backgroundOps, shapeMoves } from '../core/backgrounds';
 import { type Clip, createProject, findClip, newId, type Project } from '../core/model';
 import { applyOps, type Op } from '../core/operations';
@@ -11,23 +11,6 @@ import { renderFrame } from '../core/render';
 import { round } from '../core/time';
 import { playback, session } from './store';
 import { run } from './ui';
-
-let open = false;
-const listeners = new Set<() => void>();
-/** Aberta ou fechada (o botão Fundo abre e fecha; Esc ou um clique fora fecham). */
-export const backgroundGallery = {
-  get: () => open,
-  set(v: boolean) {
-    if (v === open) return;
-    open = v;
-    for (const fn of listeners) fn();
-  },
-  toggle: () => backgroundGallery.set(!open),
-  subscribe(fn: () => void) {
-    listeners.add(fn);
-    return () => listeners.delete(fn);
-  },
-};
 
 /** O fundo escolhido agora (uma forma atrás do vídeo), se houver: o clique na galeria troca ele em vez de pôr outro. */
 function selectedBackground(): Extract<Clip, { kind: 'shape' }> | null {
@@ -76,52 +59,12 @@ function demoOf(id: string): Project | null {
 }
 const MOVES = new Set(BACKGROUNDS.filter((b) => shapeMoves({ type: 'rect', width: 1, height: 1, radius: 0, color: '#000', ...b.shape(b.colors, 1) })).map((b) => b.id));
 
-type PopProps = { anchor: React.RefObject<HTMLElement | null> };
-
-export function BackgroundGallery(props: PopProps) {
-  const isOpen = useSyncExternalStore(backgroundGallery.subscribe, backgroundGallery.get);
-  if (!isOpen) return null;
-  return <BackgroundPop {...props} />;
-}
-
 let lastTab: BackgroundGroup = 'cores';
 
-function BackgroundPop({ anchor }: PopProps) {
-  const box = useRef<HTMLDivElement>(null);
+export function BackgroundTiles({ onDone }: { onDone: () => void }) {
   const canvases = useRef(new Map<string, HTMLCanvasElement>());
   const [tab, setTab] = useState<BackgroundGroup>(lastTab);
-  const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
   const replacing = !!selectedBackground();
-  useLayoutEffect(() => {
-    const place = () => {
-      const a = anchor.current?.getBoundingClientRect();
-      const w = box.current?.offsetWidth ?? 640;
-      if (!a) return;
-      setPos({ left: Math.max(8, Math.min(a.left, window.innerWidth - w - 8)), bottom: window.innerHeight - a.top + 6 });
-    };
-    place();
-    window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
-  }, [anchor]);
-  useEffect(() => {
-    const down = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (box.current?.contains(t) || anchor.current?.contains(t)) return;
-      backgroundGallery.set(false);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopImmediatePropagation();
-        backgroundGallery.set(false);
-      }
-    };
-    window.addEventListener('pointerdown', down, true);
-    window.addEventListener('keydown', key, true);
-    return () => {
-      window.removeEventListener('pointerdown', down, true);
-      window.removeEventListener('keydown', key, true);
-    };
-  }, [anchor]);
   // Os quadrinhos: os parados são desenhados uma vez (no tempo 0); os que se mexem, pelo relógio. O tempo nunca fica
   // antes do 0: o carimbo do quadro (rAF) pode vir de antes de a galeria abrir, e no tempo negativo o fundo ainda não
   // começou (o quadrinho saía preto e, parado, ficava preto).
@@ -162,11 +105,11 @@ function BackgroundPop({ anchor }: PopProps) {
   }, []);
   const list = BACKGROUNDS.filter((b) => b.group === tab);
   const pick = (id: string) => {
-    backgroundGallery.set(false);
+    onDone();
     addBackgroundAtPlayhead(id);
   };
   return (
-    <div className="title-pop bg-pop" ref={box} style={pos ? { left: pos.left, bottom: pos.bottom } : { visibility: 'hidden' }} data-testid="background-gallery">
+    <div className="add-tiles" data-testid="background-gallery">
       <div className="anim-tabs">
         {BACKGROUND_GROUPS.map((g) => (
           <button
@@ -181,9 +124,9 @@ function BackgroundPop({ anchor }: PopProps) {
             {g.label}
           </button>
         ))}
-        <span className="hint">{replacing ? 'Troca o fundo escolhido.' : 'Entra na agulha, atrás de tudo, até o fim do vídeo.'}</span>
+        {replacing && <span className="hint">Troca o fundo escolhido</span>}
       </div>
-      <div className="anim-grid bg-grid">
+      <div className="anim-grid">
         {list.map((b) => (
           <button key={b.id} className="anim-tile" title={b.label} onClick={() => pick(b.id)} data-testid={`bg-${b.id}`}>
             <canvas
