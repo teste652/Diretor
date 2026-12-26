@@ -58,6 +58,7 @@ import { drawCameraOsd, type EffectFrame, type EffectLook, effectLook, shineOf }
 import { paintShine, shineArea, type ShineLook, type ShineResolved } from './shine';
 import { hexRgb, selectByColor } from './colorKey';
 import { firstInFrame, span } from './exportProbe';
+import { checkCanvases, forgetOnCanvasLoss } from './lostCanvases';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -1364,6 +1365,7 @@ function averageShots(g: OffscreenCanvasRenderingContext2D, shots: Shot[], cw: n
 
 let deepOk: boolean | undefined;
 const deepPool = new Map<string, OffscreenCanvasRenderingContext2D>();
+forgetOnCanvasLoss(() => deepPool.clear());
 /** Um canvas limpo que guarda cada cor com vírgula (float16), para somar muitas imagens sem arredondar. null: o navegador não tem. */
 function deepCanvas(w: number, h: number, tag: string): OffscreenCanvasRenderingContext2D | null {
   if (deepOk === false) return null;
@@ -1677,6 +1679,7 @@ const hasOffscreen = () => typeof OffscreenCanvas !== 'undefined';
 
 /** Canvas de rascunho do tamanho pedido (um por tamanho; quem usa desenha e solta na hora). */
 const scratchPool = new Map<string, OffscreenCanvas>();
+forgetOnCanvasLoss(() => scratchPool.clear());
 function scratch(w: number, h: number, tag = ''): OffscreenCanvas {
   const key = `${tag}${w}x${h}`;
   let cv = scratchPool.get(key);
@@ -1722,6 +1725,10 @@ class CanvasCache {
       this.bytes -= c.width * c.height * 4;
     }
   }
+  clear(): void {
+    this.map.clear();
+    this.bytes = 0;
+  }
   get size(): number {
     return this.map.size;
   }
@@ -1737,6 +1744,7 @@ function maskSpanName(g: MaskGeom | MaskSet, pixel: number): string {
 
 /** Imagens de máscara já pintadas (até 128 MB; as usadas há mais tempo saem primeiro). */
 const maskImages = new CanvasCache(128 * 2 ** 20, 16);
+forgetOnCanvasLoss(() => maskImages.clear());
 
 /**
  * A chave da imagem que `maskImage` devolveria, sem pintar nada: quem já tem o recorte feito com essa chave (textura na
@@ -1832,6 +1840,7 @@ const tuneColor = (c: TuneColor | undefined) => (c ? { rgb: [1, 3, 5].map((i) =>
 
 /** O recorte automático retocado: a borda (px do vídeo final) e as máscaras de pessoa. */
 const cutoutCanvases = new Map<string, OffscreenCanvas>();
+forgetOnCanvasLoss(() => cutoutCanvases.clear());
 function retouchedCutout(p: Project, c: VideoClip, t: number, src: number, auto: VideoFrame, opts: RenderOptions): VideoFrame {
   const hand = maskItems(c.mask).map((it, i) => ({ i, mode: it.person ? it.retouch : undefined })).filter((x) => x.mode);
   const plane = videoFit(p, auto);
@@ -1976,6 +1985,7 @@ export const neonMatte = (m: MatteImage, pass: NeonPass | undefined): MatteImage
 
 /** Canvas do recorte de cada fonte (várias camadas 3D da mesma cena podem ter o seu ao mesmo tempo). */
 const matteCanvases = new Map<string, OffscreenCanvas>();
+forgetOnCanvasLoss(() => matteCanvases.clear());
 
 /**
  * Várias camadas recortadas pela mesma fonte no mesmo quadro (textos atrás da mesma pessoa, ou pelo mesmo vídeo preto e
@@ -2235,7 +2245,8 @@ export function contentStamp(img: unknown): number | null {
 }
 
 /** Cópias reduzidas das imagens paradas, por imagem e por lado maior (a prévia tocando em 1/4). */
-const reducedStills = new WeakMap<object, Map<number, OffscreenCanvas>>();
+let reducedStills = new WeakMap<object, Map<number, OffscreenCanvas>>();
+forgetOnCanvasLoss(() => (reducedStills = new WeakMap()));
 
 /**
  * A imagem parada (arquivo de imagem) com o lado maior em no máximo `maxSide` px (arredondado para cima, de 256 em
@@ -2277,6 +2288,7 @@ export function reducedStill(f: VideoFrame, maxSide: number): VideoFrame {
  * mais tempo saem primeiro): em Leve, dezenas de camadas recortadas do mesmo logo cabem com folga.
  */
 const maskedSources = new CanvasCache(512 * 2 ** 20, 16);
+forgetOnCanvasLoss(() => maskedSources.clear());
 /** O que está desenhado em cada canvas recortado (imagem, tamanho, máscara): igual, não redesenha. */
 const maskedKeys = new WeakMap<OffscreenCanvas, string>();
 
@@ -2863,6 +2875,7 @@ export function withRamp(p: Project, t: number, opts: RenderOptions): RenderOpti
 }
 
 export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptions): void {
+  checkCanvases();
   opts = { ...withErased(p, t, withRamp(p, t, opts)), frame: {} };
   p = settle(p, t, opts.shownTime, opts.dragOffset);
   const { width: W, height: H } = p.settings;

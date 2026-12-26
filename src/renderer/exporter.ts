@@ -4,6 +4,7 @@ import { type ExportContent, fitTransform } from '../core/exportSettings';
 import type { MediaItem, Project, VideoClip } from '../core/model';
 import { unreadVideos } from '../core/forgotten';
 import { renderFrame, videosToShow } from '../core/render';
+import { canvasLoss, checkCanvases } from '../core/lostCanvases';
 import { VideoPool, preflight, seekExact } from './video';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
@@ -520,8 +521,18 @@ async function renderAndEncode(
           if (sample) probe.read(performance.now() - began);
           return px;
         });
+      const lossesBefore = canvasLoss.count;
       await paint(surface);
       if (signal.cancelled) return await stop('Cancelado.');
+      checkCanvases();
+      if (!surface.gpu && canvasLoss.count !== lossesBefore) {
+        // A placa reiniciou enquanto este quadro era montado no processador: as imagens guardadas (máscaras, recortes)
+        // podem ter entrado vazias. Já foram esquecidas; o mesmo quadro é montado de novo.
+        if (surface.ctx.isContextLost?.()) surface = exportSurface(outW, outH, false);
+        surfaceNote ??= 'a placa reiniciou';
+        await paint(surface);
+        if (signal.cancelled) return await stop('Cancelado.');
+      }
       const progressed = () => {
         if (cache && surface.gpu && surfaceChecked && reader) cacheSurfaceSure = true;
         lastMs = performance.now() - began;

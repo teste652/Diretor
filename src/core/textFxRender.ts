@@ -8,6 +8,7 @@ import { inWord, setTextFont, textOutlines, type TextLayout } from './render';
 import type { GlyphFx, TextFxFrame } from './textFx';
 import type { WordStyle } from './words';
 import { HOLO_COLORS, type VideoFill } from './textFx';
+import { forgetOnCanvasLoss } from './lostCanvases';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -154,6 +155,7 @@ function roundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: nu
 
 const hasOffscreen = () => typeof OffscreenCanvas !== 'undefined';
 const scratchPool = new Map<string, OffscreenCanvas>();
+forgetOnCanvasLoss(() => scratchPool.clear());
 function scratch(w: number, h: number, tag: string): OffscreenCanvas | null {
   if (!hasOffscreen() || w < 1 || h < 1 || w > 8192 || h > 8192) return null;
   const key = `${tag}${w}x${h}`;

@@ -76,7 +76,10 @@ export type NeonPass = 'light' | 'tube';
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 /** Canvas de trabalho: crescem até o tamanho pedido e são reusados (o texto que anda não cria um por quadro). */
+import { forgetOnCanvasLoss } from './lostCanvases';
+
 const pool = new Map<string, OffscreenCanvas>();
+forgetOnCanvasLoss(() => pool.clear());
 function work(tag: string, w: number, h: number): OffscreenCanvasRenderingContext2D {
   let cv = pool.get(tag);
   if (!cv || cv.width < w || cv.height < h) {

@@ -55,6 +55,7 @@ import { saveFrameAndTell } from './frameImage';
 import { liveProps } from './liveProps';
 import { keyView } from './keyView';
 import { rgbHex } from '../core/colorKey';
+import { onCanvasLoss } from '../core/lostCanvases';
 
 export const previewPool: { current: VideoPool | null } = { current: null };
 
@@ -626,6 +627,9 @@ export function Preview() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [W, H]);
+
+  // A placa de vídeo reiniciou: o que estava na tela e nas imagens guardadas foi apagado; o quadro é refeito.
+  useEffect(() => onCanvasLoss(drawSoon), [drawSoon]);
 
   // As fontes embutidas ficaram prontas: o quadro parado desenhado antes (com a fonte de reserva) é refeito.
   useEffect(

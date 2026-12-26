@@ -1,6 +1,7 @@
 // Recorte automático da pessoa na interface: descobre que pedaços de que vídeos precisam do recorte (só onde uma camada
 // "Atrás da pessoa" aparece), pede um de cada vez ao processo principal e entrega o recorte de cada quadro para o
 // desenho. O recorte vale por quadro do arquivo: a prévia, a exportação e as conferências usam o mesmo.
+import { forgetOnCanvasLoss } from '../core/lostCanvases';
 import { useSyncExternalStore } from 'react';
 import { cutoutBlock, type CutoutBlockData, cutoutId, cutoutSpans, decodeMatte, matteBox, parseCutoutId, spanBlocks, unpackBlock } from '../core/cutout';
 import { cutoutTag, parseVariant, variantFrame } from '../core/cutoutVariant';
@@ -42,6 +43,8 @@ const cancelledPaths = new Set<string>();
 const loaded = new Map<string, Loaded>();
 const loading = new Map<string, Promise<boolean>>();
 const images = new Map<string, { canvas: OffscreenCanvas; frame: VideoFrame }>();
+// A placa reiniciou: os recortes abertos ficaram vazios; os dados continuam na memória e abrem de novo.
+forgetOnCanvasLoss(() => images.clear());
 let memory = 0;
 let version = 0;
 const listeners = new Set<() => void>();
