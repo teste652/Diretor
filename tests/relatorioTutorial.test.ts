@@ -151,3 +151,18 @@ describe('previsão do tempo que falta', () => {
     expect(remainingByPace(pace.slice(0, 100))).toBeCloseTo(2500 - pace[99].elapsed, 0);
   });
 });
+
+describe('espelhar', () => {
+  it('vale em vídeo, imagem e forma, some ao desligar e não vale em texto nem em grupo comum', () => {
+    let p = run(createProject(), [box('a', { flipX: true }), box('b'), { op: 'addClip', clip: { kind: 'title', id: 't', text: 'oi', start: 0, duration: 2 } } as Op]);
+    const a = () => p.clips.find((c) => c.id === 'a') as { flipX?: boolean; flipY?: boolean };
+    expect(a().flipX).toBe(true);
+    p = run(p, [{ op: 'updateClip', clipId: 'a', set: { flipX: false, flipY: true } }]);
+    expect([a().flipX, a().flipY]).toEqual([undefined, true]);
+    expect(() => applyOps(p, [{ op: 'updateClip', clipId: 't', set: { flipX: true } }])).toThrow();
+    p = run(p, [{ op: 'group', clipIds: ['a', 'b'], id: 'g' }]);
+    expect(() => applyOps(p, [{ op: 'updateClip', clipId: 'g', set: { flipX: true } }])).toThrow();
+    // Espelhada, a camada continua no mesmo lugar e do mesmo tamanho.
+    expect(span(p, 'a')).toEqual(span(run(p, [{ op: 'updateClip', clipId: 'a', set: { flipY: false } }]), 'a'));
+  });
+});

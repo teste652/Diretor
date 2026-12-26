@@ -55,6 +55,7 @@ import { GlueSection } from './GluePanel';
 import { StickSection, followTrim } from './StickPanel';
 import { pages } from './pages';
 import { draftTime, maskEdit, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
+import { canFlip } from '../core/layerExtras';
 import { ColorField, Icon, NumberField, TextField, run, showToast, toHex } from './ui';
 import { DEFAULT_SCENE_LIGHT, SCENE_LIGHT_LIMITS, type SceneLight } from '../core/sceneLight';
 import { ClipColorKeyField, ShineControls, Slider } from './ShinePanel';
@@ -907,6 +908,7 @@ function PlacementSection({ clip: c, props, time: t, local }: { clip: Clip; prop
           <div key={d.name}>
             <SizeRow clip={c} time={t} />
             <StretchRows key={c.id} clip={c} time={t} />
+            <FlipRow clip={c} />
             {(c.kind === 'video' || c.kind === 'image') && (
               <SizeLimit
                 clip={c}
@@ -926,6 +928,24 @@ function PlacementSection({ clip: c, props, time: t, local }: { clip: Clip; prop
       <p className="hint placement-hint" data-testid="placement-hint">
         ◆ marca um keyframe aqui ({local.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} s do clipe)
       </p>
+    </div>
+  );
+}
+
+/** Espelhar a camada no lugar: virada na horizontal ou de cabeça para baixo (vídeo, imagem e forma). */
+export function FlipRow({ clip: c }: { clip: Clip }) {
+  if (!canFlip(c.kind) || (isGroup(c) && !is3D(c))) return null;
+  const f = c as { flipX?: boolean; flipY?: boolean };
+  const flip = (k: 'flipX' | 'flipY') => run([{ op: 'updateClip', clipId: c.id, set: { [k]: !f[k] } }], 'Espelhar');
+  return (
+    <div className="row flip-row" data-testid="flip-row">
+      <label>Espelhar</label>
+      <button className={`btn small ${f.flipX ? 'on' : ''}`} title="Vira a camada na horizontal (a esquerda vai para a direita), no lugar dela" onClick={() => flip('flipX')} data-testid="flip-x">
+        ↔ Horizontal
+      </button>
+      <button className={`btn small ${f.flipY ? 'on' : ''}`} title="Vira a camada de cabeça para baixo, no lugar dela" onClick={() => flip('flipY')} data-testid="flip-y">
+        ↕ Vertical
+      </button>
     </div>
   );
 }

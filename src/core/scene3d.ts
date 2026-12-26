@@ -172,7 +172,9 @@ function freeMatrix(p: Project, c: Layer3DClip | CameraClip, t: number, plane: b
   }
   const s = Math.max(1e-6, evalClipProp(c, 'scale', t));
   const [ex, ey] = stretchOf(c, t) ?? [1, 1];
-  const size: Vec3 = [s * Math.max(1e-6, ex), s * Math.max(1e-6, ey), s];
+  // Espelhada: o plano dela vira no lugar (largura ou altura com o sinal trocado).
+  const flip = c as { flipX?: boolean; flipY?: boolean };
+  const size: Vec3 = [s * Math.max(1e-6, ex) * (flip.flipX ? -1 : 1), s * Math.max(1e-6, ey) * (flip.flipY ? -1 : 1), s];
   // O grupo gira e cresce em volta do ponto central dele; as camadas de dentro continuam nos lugares do quadro.
   if (c.kind === 'shape' && c.group) {
     const { x, y } = c.group;

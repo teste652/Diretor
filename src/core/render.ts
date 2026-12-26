@@ -296,6 +296,8 @@ export function needsCanvasFrame(p: Project, t: number, items: DrawItem[] = draw
       // Modo de mistura e Selecionar por cor: desenhados aqui como na exportação.
       if (blendOp(l.clip) || softClip(l.clip) || motionSamples(p, [l.clip], t, 1, { trail })) return true;
       if ('colorKey' in l.clip && l.clip.colorKey) return true;
+      // Espelhada: o desenho virado é feito aqui.
+      if ((l.clip as { flipX?: boolean }).flipX || (l.clip as { flipY?: boolean }).flipY) return true;
       // Os pontos reagindo a uma onda são desenhados aqui (a placa guarda a forma pronta, sem o que passa por ela).
       if (l.clip.kind === 'shape' && l.clip.shape.pattern?.react && reactionAt(p, l.clip, t)) return true;
     }
@@ -853,6 +855,14 @@ function boxRect(p: Project, c: ImageClip | ShapeClip, w: number, h: number, t: 
 const DEG = Math.PI / 180;
 
 /** Gira o contexto em volta do ponto (cx, cy), em graus no sentido horário (o giro da camada plana na tela). */
+/** Espelha em volta de (cx, cy) o que for desenhado depois (camada com Espelhar; depois do giro: ela vira no lugar). */
+export function flipAbout(ctx: Ctx2D, cx: number, cy: number, c: { flipX?: boolean; flipY?: boolean }): void {
+  if (!c.flipX && !c.flipY) return;
+  ctx.translate(cx, cy);
+  ctx.scale(c.flipX ? -1 : 1, c.flipY ? -1 : 1);
+  ctx.translate(-cx, -cy);
+}
+
 export function turnAbout(ctx: Ctx2D, cx: number, cy: number, deg: number): void {
   if (!deg) return;
   ctx.translate(cx, cy);
@@ -999,6 +1009,7 @@ function drawShape(ctx: Ctx2D, p: Project, c: ShapeClip, t: number, opts: Render
   if (r.opacity <= 0 || r.w <= 0 || r.h <= 0) return;
   ctx.save();
   turnAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
+  flipAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, c);
   ctx.globalAlpha = Math.min(1, r.opacity);
   const k = opts.scale ?? 1;
   // Os pontos que reagem a uma onda: o círculo dela visto de dentro desta forma (sem o giro e o esticado dela).
@@ -1024,6 +1035,7 @@ function drawImageClip(ctx: Ctx2D, p: Project, c: ImageClip, t: number, opts: Re
   if (r.opacity <= 0) return;
   ctx.save();
   turnAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
+  flipAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, c);
   ctx.globalAlpha = Math.min(1, r.opacity);
   ctx.drawImage(f.image, r.x, r.y, r.w, r.h);
   ctx.restore();
@@ -3224,6 +3236,7 @@ function drawVideoBare(ctx: Ctx2D, p: Project, c: VideoClip, t: number, opts: Re
   }
   ctx.save();
   turnAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, flatTurn(c, t));
+  flipAbout(ctx, r.x + r.w / 2, r.y + r.h / 2, c);
   ctx.globalAlpha = Math.min(1, r.opacity);
   const q = f.crop;
   if (q) ctx.drawImage(img, r.x + r.w * q.x, r.y + r.h * q.y, r.w * q.w, r.h * q.h);
