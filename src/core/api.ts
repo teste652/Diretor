@@ -1,6 +1,7 @@
 // API que o servidor MCP chama (via ponte local). Respostas curtas, contexto
 // mínimo e teto de tamanho: o "modo econômico".
 
+import { coverForContext } from './cover';
 import { glueSummary } from './glue';
 import { toTimeline } from './speed';
 import { tempoOf } from './beats';
@@ -228,6 +229,9 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
   // As etiquetas que o usuário pôs na linha do tempo: ele cita nos pedidos ("na etiqueta 2").
   const tags = tagsForContext(p);
   if (tags.length) ctx.etiquetas = tags;
+  // O título e a thumb que o vídeo tem de cumprir (tela Título e thumb).
+  const cover = coverForContext(p.cover);
+  if (cover) ctx.capa = cover;
   if (notes) ctx.userNotes = notes;
   // As fontes que o usuário adicionou (pasta Fontes dele): valem pelo nome, como as embutidas.
   const userFonts = userFontList();

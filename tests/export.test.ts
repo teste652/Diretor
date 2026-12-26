@@ -155,6 +155,24 @@ describe('exportação', () => {
     expect(header).toMatch(/yuv420p\(tv, bt709/);
   }, 30_000);
 
+  it('com fundo transparente, sai um .mov em que o vazio continua vazio', async () => {
+    const s = new EditorSession();
+    s.project.settings = { width: 64, height: 64, fps: 30 };
+    s.dispatch([{ op: 'addClip', clip: { kind: 'title', id: 't', text: ' ', duration: 0.2 } }]);
+    const file = join(dir, 'alfa.mov');
+    const { args, script } = buildFfmpegArgs(s.project, file, `${file}.filtro`, { alpha: true });
+    writeFileSync(`${file}.filtro`, script);
+    // A metade de cima cheia e vermelha; a de baixo, vazia.
+    const one = Buffer.alloc(64 * 64 * 4);
+    for (let i = 0; i < 64 * 32; i++) one.set([255, 0, 0, 255], i * 4);
+    execFileSync(FFMPEG, args, { input: Buffer.concat(Array.from({ length: 6 }, () => one)) });
+    const px = execFileSync(FFMPEG, ['-loglevel', 'error', '-i', file, '-frames:v', '1', '-pix_fmt', 'rgba', '-f', 'rawvideo', '-']);
+    const at = (x: number, y: number) => [...px.subarray((y * 64 + x) * 4, (y * 64 + x) * 4 + 4)];
+    expect(at(32, 60)[3]).toBe(0);
+    expect(at(32, 5)[3]).toBe(255);
+    expect(at(32, 5)[0]).toBeGreaterThan(245);
+  }, 30_000);
+
   it('grava MP4 mesmo num temporário sem extensão .mp4 (o formato vai explícito)', async () => {
     const s = new EditorSession();
     s.project.settings = { width: 64, height: 64, fps: 30 };

@@ -204,7 +204,7 @@ export function fmtFps(fps: number): string {
 /** Nome de arquivo válido no Windows (sem \ / : * ? " < > | e sem ponto ou espaço no fim). */
 export function safeFileName(name: string): string {
   const clean = name
-    .replace(/\.(mp4|mp3|wav)$/i, '')
+    .replace(/\.(mp4|mp3|wav|mov)$/i, '')
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()

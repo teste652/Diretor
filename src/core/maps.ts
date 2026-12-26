@@ -375,7 +375,9 @@ export function mapOps(p: Project, s: AddMapSpec): Op[] {
   const place = readPlace(s.place) as Place;
   const { width: W, height: H } = p.settings;
   const u = unit(p);
-  const look = lookOf(s.look, s.color);
+  const base = lookOf(s.look, s.color);
+  // O mundo com lugares acesos: o resto fica na cor de terra comum, para eles saltarem.
+  const look = place.kind === 'mundo' && s.places?.length && !s.color ? { ...base, fill: base.land, inner: base.line, ...(base.sea && !base.glow ? { hot: base.fill } : {}) } : base;
   const l = s.fill === false ? { ...look, fill: fade(look.fill, 0) } : look;
   const view = viewFor(p, s, place);
   const id = s.id ?? newId('grp');
@@ -426,7 +428,8 @@ export function mapOps(p: Project, s: AddMapSpec): Op[] {
     const inner = b.draw(`${id}_divisas`, 'Divisas', outline(view, { lines: [bordersOf(place.id)] }, { region }), { hollow: true, stroke: l.inner, strokeWidth: px((childrenOf(place.id).length > 80 ? 1 : 1.8) * u), evenodd: false }, parent, t1, { level: 1 });
     if (inner) b.keys(inner, 'opacity', [[drawTime * 0.5, 0, 'easeOut'], [drawTime * 1.1, 1]]);
   }
-  if (place.kind !== 'mundo') {
+  // No mundo, cada país já tem a borda dele; sem as terras pintadas, sobra o contorno delas.
+  if (place.kind !== 'mundo' || s.fill === false) {
     const edge = b.draw(`${id}_contorno`, 'Contorno', outline(view, { lines: [ringsOf(area)] }, { region, small: 5 * u }), { hollow: true, stroke: l.accent, strokeWidth: px(4 * u), evenodd: false }, parent, t1, { level: 1, ...soft });
     if (edge) b.keys(edge, s.draw === false ? 'opacity' : 'drawTo', s.draw === false ? [[0, 0, 'easeOut'], [drawTime, 1]] : [[0, 0, 'easeInOut'], [drawTime, 100]]);
   }

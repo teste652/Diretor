@@ -5,7 +5,7 @@ import { type GeoData, areaOf, childAt, childrenOf, inArea, placeById, readPlace
 import { fitView, toEarth, toScreen } from '../src/core/geo/view';
 import { foldedAway } from '../src/core/groupFold';
 import { mapInfo } from '../src/core/mapInfo';
-import { MAP_LOOK_IDS, readFigure } from '../src/core/maps';
+import { MAP_LOOKS, MAP_LOOK_IDS, readFigure } from '../src/core/maps';
 import { type Project, type ShapeClip, type TitleClip, createProject, findClip, parseProject } from '../src/core/model';
 import { type Op, applyOps } from '../src/core/operations';
 import { evalClipProp } from '../src/core/properties';
@@ -139,6 +139,14 @@ describe('addMap', () => {
 
   it('todo visual monta, com fundo ou sem', () => {
     for (const look of MAP_LOOK_IDS) expect(make([{ op: 'addMap', id: 'm', place: 'Portugal', look, color: '#ff8800', background: false }]).clips.some((c) => c.id === 'm_fundo')).toBe(false);
+  });
+
+  it('no mundo com lugares acesos, o resto fica na cor de terra; a cor pedida continua valendo', () => {
+    const cor = (o: object, id: string) => (make([{ op: 'addMap', id: 'm', place: 'Mundo', places: [{ place: 'Brasil' }], ...o } as Op]).clips.find((c) => c.id === id) as ShapeClip).shape.color;
+    const land = MAP_LOOKS[0].land;
+    expect(cor({}, 'm_lugar')).toBe(land);
+    expect(cor({}, 'm_area1')).not.toBe(land);
+    expect(cor({ color: '#ff8800' }, 'm_lugar')).not.toBe(land);
   });
 
   it('só a linha: o contorno, sem mais nada, de um país, de um estado ou de uma cidade', () => {

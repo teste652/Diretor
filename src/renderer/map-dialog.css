@@ -213,3 +213,10 @@
   color: var(--warn);
   font-size: 12.5px;
 }
+
+.map-save {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 6px;
+}

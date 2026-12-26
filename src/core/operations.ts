@@ -2,6 +2,7 @@
 // exatamente estas operações: o editor valida alvo, parâmetros e intervalo antes
 // de aplicar qualquer uma delas.
 
+import { type Cover, normalizeCover } from './cover';
 import { type ClipGlue, type GlueMark, normalizeGlue } from './glue';
 import { type ClipPin, groupMembers, isGroup, normalizePin } from './attach';
 import { isWave, wavesChanged } from './waves';
@@ -742,6 +743,8 @@ export type Op =
   /** Som do projeto: fader Geral (dB) e o som cruzado nas emendas (ms). */
   | { op: 'setAudio'; set: { masterDb?: number; musicDb?: number; voiceDb?: number; soundsDb?: number; crossfadeMs?: number; voice?: Partial<VoiceSettings>; duck?: { on?: boolean; depthDb?: number } } }
   | { op: 'renameProject'; name: string }
+  /** O título e a thumb do vídeo: os campos em `set` trocam os de agora (null tira). */
+  | { op: 'setCover'; set: { [K in keyof Cover]?: Cover[K] | null } }
   | { op: 'setCanvas'; width: number; height: number; fps?: number; /** O formato foi escolha da pessoa: o primeiro vídeo importado não o troca. */ chosen?: boolean }
   | { op: 'setTimelineFps'; fps: 30 | 60 }
   /**
@@ -1076,7 +1079,7 @@ export const TAG_OPS: Op['op'][] = ['addTag', 'updateTag', 'removeTag'];
 export const isTagOnly = (ops: Op[]): boolean => ops.length > 0 && ops.every((o) => TAG_OPS.includes(o.op));
 
 /** Operações que só a interface usa (o Claude não importa arquivos, não trava/esconde faixas nem mexe nas etiquetas). */
-export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'addLut', 'setGlue', 'setPin', 'setPaint', 'setErase', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps', ...TAG_OPS];
+export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'addLut', 'setGlue', 'setPin', 'setPaint', 'setErase', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps', 'setCover', ...TAG_OPS];
 
 /**
  * O FPS do projeto é só da pessoa: a IA não o troca (nem num projeto antigo em "Auto"). Devolve a mensagem
@@ -1151,6 +1154,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   updateTrack: ['trackId', 'set'],
   setAudio: ['set'],
   renameProject: ['name'],
+  setCover: ['set'],
   setCanvas: ['width', 'height', 'fps', 'chosen'],
   setTimelineFps: ['fps'],
   setFormat: ['width', 'height', 'fit'],
@@ -3369,6 +3373,9 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     case 'removeTag':
       if (!(p.tags ?? []).some((x) => x.id === o.tagId)) push('target_not_found', `Etiqueta "${o.tagId}" não existe nesta revisão.`);
       break;
+    case 'setCover':
+      if (!isObj(o.set) || !Object.keys(o.set).length) push('invalid_param', 'set deve ter algum campo.');
+      break;
     case 'renameProject':
       if (!isStr(o.name) || !o.name.trim() || o.name.length > 200) push('invalid_param', 'Nome vazio.');
       break;
@@ -5306,6 +5313,12 @@ function applyPrimitive(p: Project, o: Op): void {
       p.tags = (p.tags ?? []).filter((x) => x.id !== o.tagId);
       if (!p.tags.length) delete p.tags;
       return;
+    case 'setCover': {
+      const cover = normalizeCover({ ...p.cover, ...o.set });
+      if (cover) p.cover = cover;
+      else delete p.cover;
+      return;
+    }
     case 'renameProject':
       p.name = o.name.trim();
       return;
@@ -5627,6 +5640,8 @@ export function describeOp(o: Op): string {
       return o.set.at !== undefined ? 'Mover a etiqueta' : o.set.color !== undefined ? 'Cor da etiqueta' : 'Nome da etiqueta';
     case 'removeTag':
       return 'Tirar etiqueta';
+    case 'setCover':
+      return 'Título e thumb';
     case 'renameProject':
       return 'Renomear projeto';
     case 'setCanvas':

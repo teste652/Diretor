@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { CoverResult } from '../main/cover';
 import type { AiEvent, AiImage, AiKind, TerminalAction } from '../main/assistant';
 import type { Effort } from '../shared/aiModels';
 import type { UpdateStart, UpdateState } from '../shared/update';
@@ -22,6 +23,8 @@ export interface EncodeRequest {
   /** Vídeo e áudio (padrão), só o vídeo (sem som) ou só o áudio (MP3 ou WAV, sem quadros). */
   content?: 'both' | 'video' | 'audio';
   audioFormat?: 'mp3' | 'wav';
+  /** Fundo transparente: um .mov (ProRes 4444), sem som. */
+  alpha?: boolean;
 }
 
 const api = {
@@ -150,6 +153,15 @@ const api = {
     ipcRenderer.on('ai:event', h);
     return () => ipcRenderer.removeListener('ai:event', h);
   },
+  // Título e thumb: uma pergunta só à IA, a imagem pelo Codex, o recorte da pessoa e os arquivos (Documentos/Diretor/Thumbs).
+  coverAsk: (o: { id: string; kind: AiKind; instructions: string; text: string; reference?: string }): Promise<CoverResult<{ text: string }>> => ipcRenderer.invoke('cover:ask', o),
+  coverImage: (o: { id: string; prompt: string; name: string }): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:image', o),
+  coverCutout: (path: string): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:cutout', path),
+  coverStop: (id: string): Promise<void> => ipcRenderer.invoke('cover:stop', id),
+  coverPick: (title: string): Promise<string | null> => ipcRenderer.invoke('cover:pick', title),
+  coverKeep: (name: string, png: Uint8Array): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:keep', name, png),
+  /** Baixa a thumb de um vídeo do YouTube pelo link. */
+  coverFromLink: (link: string): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:fromLink', link),
   voiceDictate: (): Promise<{ ok?: boolean; error?: string }> => ipcRenderer.invoke('voice:dictate'),
   // Voz dentro do Diretor (Parakeet no whisper.cpp, local): configuração, descarga do modelo (uma vez) e andamento.
   voiceConfig: (): Promise<{ model: string; simulated: string | null }> => ipcRenderer.invoke('voice:config'),

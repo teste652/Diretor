@@ -2,6 +2,7 @@ import { colorSummary } from '../core/color/grade';
 import { groupMembers, groupOf, isGroup } from '../core/attach';
 import { mapInfo } from '../core/mapInfo';
 import { mapDialog } from './MapDialog';
+import { MapSave, mapIsClear, onlyMap } from './MapSave';
 import { ungroupSelection } from './editActions';
 import { type CSSProperties, useDeferredValue, useEffect, useRef, useState } from 'react';
 import { useSectionFold } from './sectionFold';
@@ -158,6 +159,8 @@ function InspectorBody() {
             <button className="btn small" title="Marca estados e cidades, escreve números, passa o scanner ou desenha rotas; o que já está no mapa não muda" onClick={() => mapDialog.set(c.id)} data-testid="map-more">
               {Icon.plus} Pôr mais coisas no mapa
             </button>
+            <h4>Salvar em arquivo</h4>
+            <MapSave clear={mapIsClear(s.view, c.id)} get={() => ({ project: onlyMap(s.view, c.id), id: c.id, name: c.name })} />
           </div>
         )}
         <div className="group-members" data-testid="group-members">

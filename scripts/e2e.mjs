@@ -15039,6 +15039,257 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- Tela Título e thumb (Shift+7): títulos, ideias, imagens pelo Codex, recorte e a thumb editável ----------
+{
+  // O cenário que o "Codex" entrega, e uma pessoa que o modelo de mentira reconhece (o que é vermelho é pessoa).
+  const cena = process.env.DIRETOR_TESTE_CENA ?? join(out, 'capa-cena.png');
+  const pessoa = process.env.DIRETOR_TESTE_PESSOA ?? join(out, 'capa-pessoa.png');
+  if (!process.env.DIRETOR_TESTE_CENA) execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=0x1e8fe0:size=1536x864', '-vf', 'drawbox=x=60:y=300:w=300:h=560:color=white:t=fill', '-frames:v', '1', cena]);
+  if (!process.env.DIRETOR_TESTE_PESSOA) execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=0xc8c8c8:size=800x800', '-vf', 'drawbox=x=200:y=150:w=400:h=650:color=red:t=fill', '-frames:v', '1', pessoa]);
+  const projetosK = join(out, 'capa', 'projetos');
+  const logK = join(out, 'capa-ia.jsonl');
+  const appK = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader', ...(process.env.DIRETOR_TESTE_FOTOS ? ['--force-device-scale-factor=2'] : [])],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'capa-ponte.json'), DIRETOR_USER_DATA: join(out, 'capa-perfil'), DIRETOR_PROJECTS_DIR: projetosK, DIRETOR_IA_LOG: logK, DIRETOR_IA_CENA: cena, DIRETOR_IA_PESSOA: pessoa, ...(process.env.DIRETOR_TESTE_RECORTE ? { DIRETOR_CUTOUT_MODEL: process.env.DIRETOR_TESTE_RECORTE } : {}) },
+  });
+  const pageK = await appK.firstWindow();
+  await appK.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageK.waitForFunction(() => !!window.__diretor);
+  const foto = (name) => pageK.screenshot({ path: join(out, `capa-${name}.png`) });
+  const capa = () => pageK.evaluate(() => window.__diretor.session.project.cover ?? {});
+  const livre = (ms = 20_000) => pageK.waitForFunction(() => !document.querySelector('[data-testid=cover-job]'), null, { timeout: ms });
+
+  // Novo projeto oferece começar por aqui, e abre a tela.
+  await pageK.getByTestId('projects-new').click();
+  await pageK.getByTestId('new-cover-first').check();
+  await foto('0-novo-projeto');
+  await pageK.getByTestId('new-project').getByTestId('format-16x9').click();
+  await pageK.getByTestId('cover-theme').waitFor({ timeout: 10_000 });
+  check('Novo projeto com "Começar pelo título e pela thumb" abre a tela Título e thumb', await pageK.evaluate(() => window.__diretor.pages.get() === 'capa'));
+  const semTema = await pageK.getByTestId('cover-titles').isDisabled();
+  await pageK.getByTestId('cover-theme').fill('vou comprar todos os salgados de uma padaria e ver quanto custa');
+  await pageK.getByTestId('cover-theme').press('Enter');
+  await foto('1-tema');
+  await pageK.getByTestId('cover-titles').click();
+  await pageK.getByTestId('cover-title-4').waitFor({ timeout: 20_000 });
+  const semTitulo = await pageK.getByTestId('cover-ideas').isDisabled();
+  await pageK.getByTestId('cover-title-0').click();
+  const t = await capa();
+  check('tema vira 5 títulos (com a base e a curiosidade), e a thumb só começa com o título escolhido', semTema && semTitulo && t.titles?.length === 5 && !!t.titles[0].base && t.title === t.titles[0].text, JSON.stringify(t.title));
+  await foto('2-titulos');
+
+  await pageK.getByTestId('cover-ideas').click();
+  await pageK.getByTestId('cover-idea-2').waitFor({ timeout: 20_000 });
+  await foto('3-ideias');
+  await pageK.getByTestId('cover-build-1').click();
+  await pageK.waitForFunction(() => window.__diretor.session.project.cover?.layers?.some((l) => l.id === 'pessoa'), null, { timeout: 60_000 }).catch(() => undefined);
+  await livre();
+  await pageK.waitForTimeout(400);
+  const m = await capa();
+  const pes = m.layers?.find((l) => l.id === 'pessoa');
+  await foto('4-thumb');
+  check(
+    'a ideia vira thumb em camadas: cenário no fundo, pessoa recortada (só a caixa dela) e os textos por cima',
+    m.pick === 1 && m.layers.map((l) => l.id).join() === 'cena,pessoa,texto1,texto2' && existsSync(pes.path) && pes.path.includes('Thumbs') && (!!process.env.DIRETOR_TESTE_PESSOA || Math.abs(pes.ar - 650 / 400) < 0.05),
+    JSON.stringify(m.layers?.map((l) => [l.id, l.x, l.y, l.w ?? l.size, l.ar])),
+  );
+  const pedidos = readFileSync(logK, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const imagens = pedidos.filter((p) => p.text.startsWith('$imagegen'));
+  check(
+    'os pedidos vão sem o conector do projeto e sem poder rodar comandos; os das imagens vão ao Codex',
+    pedidos.every((p) => p.capa) && imagens.length === 2 && imagens.every((p) => p.codex && p.args.includes('read-only') && p.args.includes('shell_tool')) && /não pareça ninguém famoso/.test(imagens[1].text),
+    JSON.stringify(pedidos.map((p) => p.text.slice(0, 40))),
+  );
+
+  // Arrastar o preço, mudar o tamanho pela alça, desfazer, apagar.
+  const quadro = await pageK.getByTestId('cover-canvas').boundingBox();
+  const px = (x, y) => [quadro.x + (x / 1920) * quadro.width, quadro.y + (y / 1080) * quadro.height];
+  const preco = m.layers.find((l) => l.id === 'texto1');
+  await pageK.mouse.move(...px(preco.x, preco.y));
+  await pageK.mouse.down();
+  await pageK.mouse.move(...px(preco.x + 100, preco.y + 120), { steps: 4 });
+  await pageK.mouse.up();
+  const movido = (await capa()).layers.find((l) => l.id === 'texto1');
+  const alca = await pageK.getByTestId('cover-corner-br').boundingBox();
+  await pageK.mouse.move(alca.x + 7, alca.y + 7);
+  await pageK.mouse.down();
+  await pageK.mouse.move(alca.x + 40, alca.y + 25, { steps: 4 });
+  await pageK.mouse.up();
+  const maior = (await capa()).layers.find((l) => l.id === 'texto1');
+  await foto('5-ajustes');
+  await pageK.getByTestId('cover-canvas').press('Control+z');
+  await pageK.getByTestId('cover-canvas').press('Control+z');
+  const voltou = (await capa()).layers.find((l) => l.id === 'texto1');
+  await pageK.getByTestId('cover-canvas').press('Delete');
+  const semPreco = (await capa()).layers.map((l) => l.id).join();
+  await pageK.getByTestId('cover-canvas').press('Control+z');
+  check(
+    'na thumb: arrastar move, a alça muda o tamanho, Delete tira e o Ctrl+Z volta cada passo',
+    Math.abs(movido.x - preco.x - 100) < 8 && Math.abs(movido.y - preco.y - 120) < 8 && maior.size > preco.size && voltou.x === preco.x && voltou.size === preco.size && semPreco === 'cena,pessoa,texto2',
+    JSON.stringify({ preco: [preco.x, preco.y, preco.size], movido: [movido.x, movido.y], maior: maior.size, voltou: [voltou.x, voltou.size], semPreco }),
+  );
+
+  // Salvar em JPG, na escolha de pasta do Windows.
+  const jpg = join(out, 'capa-thumb.jpg');
+  await appK.evaluate(({ dialog }, file) => (dialog.showSaveDialog = async () => ({ canceled: false, filePath: file })), jpg);
+  await pageK.getByTestId('cover-save').click();
+  for (let i = 0; i < 40 && !existsSync(jpg); i++) await pageK.waitForTimeout(250);
+  const medida = existsSync(jpg) ? spawnSync(FFMPEG, ['-hide_banner', '-i', jpg], { encoding: 'utf8' }).stderr : '';
+  check('Salvar thumb grava um JPG de 1920×1080 com menos de 2 MB', /1920x1080/.test(medida) && readFileSync(jpg).length < 2_000_000, existsSync(jpg) ? `${Math.round(readFileSync(jpg).length / 1024)} KB` : 'sem arquivo');
+
+  // O Codex antigo e o fim do limite: a tela diz o que houve, e a thumb de antes fica.
+  const quebra = async (palavra) => {
+    await pageK.evaluate((p) => {
+      const s = window.__diretor.session;
+      const c = s.project.cover;
+      s.dispatch([{ op: 'setCover', set: { ideas: c.ideas.map((i, n) => (n === c.pick ? { ...i, scene: p } : i)) } }]);
+    }, palavra);
+    await pageK.getByTestId('cover-make-scene').click();
+    await pageK.getByTestId('cover-error').waitFor({ timeout: 20_000 });
+    return { texto: await pageK.getByTestId('cover-error').innerText(), botao: await pageK.getByTestId('cover-fix').count() };
+  };
+  const limite = await quebra('sem-limite');
+  const antigo = await quebra('modelo-antigo');
+  await foto('6-codex-antigo');
+  check('Codex sem criar a imagem: mostra o que ele disse; Codex antigo: oferece atualizar; a thumb continua', /limite de imagens/.test(limite.texto) && antigo.botao === 1 && /Atualizar o Codex/.test(antigo.texto) && (await capa()).layers.length === 4, JSON.stringify({ limite, antigo }));
+
+  // Fica no projeto: gravar, abrir de novo; e a IA do chat sabe o que o vídeo tem de cumprir.
+  await pageK.evaluate(() => window.__diretor.flushProjects());
+  const file = await pageK.evaluate(() => window.__diretor.session.filePath);
+  const antes = JSON.stringify(await capa());
+  await pageK.evaluate((f) => window.__diretor.openProject(f), file);
+  check('o título e a thumb ficam gravados no projeto', JSON.stringify(await capa()) === antes);
+  // As sete telas cabem ao lado do Exportar no notebook.
+  // (Só o app instalado traz a versão ao lado da marca: nos outros, um calço do tamanho dela e do botão de atualizar.)
+  await pageK.evaluate(() => {
+    if (document.querySelector('[data-testid=app-version]')) return;
+    const calco = document.createElement('span');
+    calco.style.cssText = 'flex:none;width:96px';
+    document.querySelector('.titlebar-brand').append(calco);
+  });
+  const cabe = [];
+  for (const w of [1441, 1536, 1600, 1721, 1920]) {
+    await appK.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 820), w);
+    await pageK.waitForTimeout(250);
+    cabe.push([w, await pageK.evaluate(() => {
+      const right = (q) => document.querySelector(q).getBoundingClientRect();
+      return Math.round(right('[data-testid=dock-window-left]').left - right('[data-testid=export-top]').right);
+    })]);
+  }
+  check('as sete telas cabem na barra de cima, sem o Exportar entrar embaixo do botão ao lado', cabe.every(([, n]) => n >= 0), JSON.stringify(cabe));
+  // Janela estreita (meia tela): nada sai para fora.
+  await pageK.keyboard.press('Shift+Digit7');
+  await pageK.getByTestId('cover-canvas').waitFor();
+  await appK.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(960, 780));
+  await pageK.waitForTimeout(500);
+  await foto('7-estreita');
+  const sobra = await pageK.evaluate(() => [...document.querySelectorAll('.cover-page, .cover-page .scroll')].map((e) => e.scrollWidth - e.clientWidth));
+  check('Shift+7 abre a tela; em meia tela nada fica cortado para o lado', sobra.every((n) => n <= 1), JSON.stringify(sobra));
+  await pageK.evaluate(() => window.__diretor.flushProjects());
+  await appK.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
+// ---------- Mapa: os jeitos prontos, os lugares marcados, a barra fechada na linha do tempo e o arquivo transparente ----------
+{
+  const pasta = join(out, 'mapa');
+  mkdirSync(pasta, { recursive: true });
+  const appM = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'mapa-ponte.json'), DIRETOR_USER_DATA: join(out, 'mapa-perfil'), DIRETOR_PROJECTS_DIR: join(pasta, 'projetos') },
+  });
+  const pageM = await appM.firstWindow();
+  await appM.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageM.waitForFunction(() => !!window.__diretor);
+  await appM.evaluate(({ dialog }, dir) => (dialog.showSaveDialog = async (...a) => ({ canceled: false, filePath: dir + a.at(-1).defaultPath.split(/[\\/]/).pop() })), join(pasta, 'x').slice(0, -1));
+  const T = (id) => pageM.getByTestId(id);
+  const foto = (name) => pageM.screenshot({ path: join(out, `mapa-${name}.png`) });
+  const nomes = () => pageM.evaluate(() => window.__diretor.session.view.clips.map((c) => c.name));
+  /** Um lugar pela busca (o Enter pega o primeiro da lista). */
+  const acha = async (campo, texto) => {
+    await T(campo).fill(texto);
+    await T(campo).press('Enter');
+  };
+  /** Pontos do desenho da prévia do Mapa que não são o cinza do fundo dela. */
+  const pintado = () =>
+    T('map-canvas').evaluate((cv) => {
+      const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 0x59) + Math.abs(d[i + 1] - 0x61) + Math.abs(d[i + 2] - 0x6d) > 24) n++;
+      return n / (d.length / 4);
+    });
+  await pageM.evaluate(() => window.__diretor.createNew());
+  await T('add-map').click();
+  await T('map-canvas').waitFor({ timeout: 20_000 });
+
+  // Os jeitos prontos: do contorno sozinho ao mapa que cobre o quadro.
+  const parte = {};
+  await acha('map-place', 'campinas');
+  for (const id of ['linha', 'lugar', 'mundo', 'globo']) {
+    await T(`map-show-${id}`).click();
+    await pageM.waitForTimeout(700);
+    parte[id] = Math.round((await pintado()) * 1000) / 1000;
+    await foto(id);
+  }
+  check('Mapa: só o contorno e só o lugar entram sem fundo; no mapa-múndi e do globo, o mapa cobre o quadro', parte.linha > 0.001 && parte.linha < 0.12 && parte.lugar > parte.linha && parte.lugar < 0.6 && parte.mundo > 0.95 && parte.globo > 0.95, JSON.stringify(parte));
+
+  // Salvar em arquivo: o vídeo e a imagem do contorno, transparentes.
+  await T('map-show-linha').click();
+  await T('map-save-video').click();
+  const mov = join(pasta, 'Mapa Campinas.mov');
+  await untilMs(() => existsSync(mov), 60_000);
+  await T('map-save-image').waitFor({ timeout: 20_000 });
+  await T('map-save-image').click();
+  const png = join(pasta, 'Mapa Campinas.png');
+  await untilMs(() => existsSync(png), 20_000);
+  /** A transparência de um quadro: a do canto e a mais forte. */
+  const alfa = (file, ...onde) => {
+    const px = spawnSync(FFMPEG, ['-loglevel', 'error', ...onde, '-i', file, '-frames:v', '1', '-vf', 'format=rgba,alphaextract,format=gray', '-f', 'rawvideo', '-'], { maxBuffer: 1 << 28 }).stdout;
+    return px?.length ? { canto: px[0], maior: px.reduce((a, b) => Math.max(a, b), 0) } : null;
+  };
+  const [noMov, noPng] = [alfa(mov, '-ss', '3'), alfa(png)];
+  check('Mapa: o vídeo e a imagem do contorno saem com o fundo transparente', !!noMov && !!noPng && noMov.canto === 0 && noMov.maior > 240 && noPng.canto === 0 && noPng.maior > 240, JSON.stringify({ noMov, noPng }));
+
+  // O país com números: entra na linha do tempo como uma barra só, que abre.
+  await acha('map-place', 'brasil');
+  await T('map-show-tudo').click();
+  for (const nome of ['bahia', 'curitiba']) await acha('map-mark', nome);
+  await T('map-item-text').nth(0).fill('12.500');
+  await T('map-unit').fill('compradores');
+  await pageM.waitForTimeout(600);
+  await foto('brasil');
+  await T('map-put').click();
+  await T('map-dialog').waitFor({ state: 'detached' });
+  const postos = await nomes();
+  const barras = () => pageM.locator('.clip[data-clip]').count();
+  await T('group-fold').first().waitFor();
+  const fechado = await barras();
+  await T('group-fold').first().click();
+  await pageM.waitForTimeout(300);
+  const aberto = await barras();
+  await T('group-fold').first().click();
+  check('Mapa: vira um grupo de camadas comuns, fechado numa barra só, e a seta abre', postos.includes('Mapa: Brasil') && postos.includes('Cartão: Bahia') && postos.some((n) => n.startsWith('Scanner')) && fechado === 1 && aberto > 5, JSON.stringify({ fechado, aberto }));
+
+  // Pôr mais coisas: o que já estava não muda.
+  const antes = await pageM.evaluate(() => JSON.stringify(window.__diretor.session.view.clips));
+  await T('map-more').click();
+  await T('map-canvas').waitFor();
+  await acha('map-mark', 'goias');
+  await T('map-put').click();
+  await T('map-dialog').waitFor({ state: 'detached' });
+  const igual = await pageM.evaluate((a) => {
+    const now = new Map(window.__diretor.session.view.clips.map((c) => [c.id, JSON.stringify(c)]));
+    return JSON.parse(a).every((c) => now.get(c.id) === JSON.stringify(c));
+  }, antes);
+  check('Mapa: Pôr mais coisas acrescenta sem mexer no que já estava', igual && (await nomes()).includes('Goiás'), JSON.stringify((await nomes()).slice(-4)));
+  await foto('linha-do-tempo');
+  await pageM.evaluate(() => window.__diretor.flushProjects());
+  await appM.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} verificações passaram.${skipped.length ? ` ${skipped.length} pulada(s) neste sistema: ${skipped.join('; ')}.` : ''}`);
 process.exit(failed.length ? 1 : 0);

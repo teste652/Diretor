@@ -146,6 +146,8 @@ export interface EncodeOptions {
   audioFile?: string;
   /** Como os quadros chegam: RGBA (padrão) ou NV12 já em BT.709 de faixa limitada (convertido pela placa de vídeo). */
   pixels?: 'rgba' | 'nv12';
+  /** Fundo transparente: ProRes 4444 num .mov, sem som. */
+  alpha?: boolean;
 }
 
 /** Amostras de som da exportação (do trecho, se houver), no fps de saída. */
@@ -244,6 +246,11 @@ export function buildFfmpegArgs(p: Project, outPath: string, scriptPath: string,
   const args = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', nv12 ? 'nv12' : 'rgba', '-s', `${W}x${H}`, '-r', fpsArg(fps), '-i', 'pipe:0'];
   if (enc.audioFile) args.push('-i', enc.audioFile);
   args.push('-filter_complex_script', scriptPath, '-map', '[vout]');
+  if (enc.alpha) {
+    // Fundo transparente: ProRes 4444 em .mov, o que os editores de vídeo abrem com a transparência.
+    args.push('-c:v', 'prores_ks', '-profile:v', '4444', '-vendor', 'apl0', '-qscale:v', '11', '-alpha_bits', '8', '-pix_fmt', 'yuva444p10le', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-movflags', '+faststart', '-t', total.toFixed(3), '-f', 'mov', outPath);
+    return { args, script: '[0:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva444p10le[vout]' };
+  }
   const filters: string[] = [];
   if (enc.audioFile) {
     // apad + -t: o som cobre o vídeo inteiro, mesmo se o som mixado sair umas amostras mais curto.

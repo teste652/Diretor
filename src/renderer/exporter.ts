@@ -61,6 +61,8 @@ export interface ExportOutput {
   audioFormat?: AudioFormat;
   /** Rascunho rápido: sem o Rastro ao andar (o tamanho e o fps menores já vêm em width, height e fps). */
   draft?: boolean;
+  /** Fundo transparente (um .mov, sem som): onde não há camada, não sai preto. */
+  alpha?: boolean;
 }
 
 export type ExportResult = {
@@ -334,13 +336,14 @@ async function renderAndEncode(
   const outH = out?.height ?? H;
   const fps = out?.fps ?? project.settings.fps;
   const encode = out
-    ? { width: outW, height: outH, fps, videoBitrate: out.videoBitrate, audioBitrate: out.audioBitrate, quickSync: out.quickSync, loudness, content: out.content === 'video' ? ('video' as const) : ('both' as const) }
+    ? { width: outW, height: outH, fps, videoBitrate: out.videoBitrate, audioBitrate: out.audioBitrate, quickSync: out.quickSync, loudness, content: out.content === 'video' ? ('video' as const) : ('both' as const), ...(out.alpha ? { alpha: true } : {}) }
     : undefined;
   const cache = opts.cache;
   const onGpu = hasRealGpu();
   // Na placa, ela mesma converte e lê o quadro pronto, enquanto os seguintes são desenhados. O ffmpeg é avisado de que
   // os quadros chegam em NV12, e continua assim até o fim (se a leitura falhar no meio, o processador converte).
-  let reader = onGpu && !(window as { __diretorDirectRead?: boolean }).__diretorDirectRead ? Nv12Reader.open(outW, outH) : null;
+  // Com transparência, o quadro vai inteiro em RGBA (o NV12 não tem lugar para ela).
+  let reader = onGpu && !out?.alpha && !(window as { __diretorDirectRead?: boolean }).__diretorDirectRead ? Nv12Reader.open(outW, outH) : null;
   const nv12 = !!reader;
   const started = await api.exportStart(project, opts.outPath, encode, cache ? { key: cache.key, range: cache.range } : undefined, nv12 ? 'nv12' : 'rgba').catch((e: unknown) => {
     reader?.dispose();
@@ -490,6 +493,7 @@ async function renderAndEncode(
           scene3d: timed3d,
           effect,
           ...(out?.draft ? { trail: false } : {}),
+          ...(out?.alpha ? { clear: true } : {}),
           ...(fitted ? { scale: fit.scale, offset: { x: fit.x, y: fit.y } } : {}),
         });
       const paint = (on: ExportSurface) =>

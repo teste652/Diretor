@@ -11,6 +11,7 @@ import { type Project, createProject, findClip, newId } from '../core/model';
 import { type Op, applyOps } from '../core/operations';
 import { renderFrame } from '../core/render';
 import { round } from '../core/time';
+import { MapSave, onlyMap } from './MapSave';
 import { loadGeo } from './geo';
 import { playback, session } from './store';
 import { ColorField, Icon, run, showToast } from './ui';
@@ -58,6 +59,8 @@ interface Marked {
 }
 interface Choice {
   place: string;
+  /** No mapa-múndi: o lugar aceso nele (`place` é o mundo). */
+  focus?: string;
   look: string;
   color?: string;
   marked: Marked[];
@@ -74,16 +77,25 @@ interface Choice {
 }
 const FIRST: Choice = { place: 'BR', look: 'escuro', marked: [], unit: '', routes: [], scan: 'down', zoom: false, names: true, around: true, borders: true, fill: true, background: true, size: 0.8 };
 
-/** O que entra no vídeo: o mapa inteiro, só o lugar pintado ou só a linha do contorno (estes dois por cima do vídeo). */
+/** Os jeitos prontos. Os dois primeiros não têm fundo: entram por cima do vídeo. */
 const SHOWS: { id: string; label: string; title: string; set: Partial<Choice> }[] = [
-  { id: 'tudo', label: 'Mapa completo', title: 'O lugar, os vizinhos em volta e o fundo', set: { around: true, borders: true, fill: true, background: true, names: true, scan: 'down' } },
-  { id: 'lugar', label: 'Só o lugar', title: 'O desenho pintado, sem fundo, por cima do vídeo', set: { around: false, borders: true, fill: true, background: false, names: false, scan: '' } },
-  { id: 'linha', label: 'Só a linha', title: 'O contorno se desenhando, sem cor dentro, por cima do vídeo', set: { around: false, borders: false, fill: false, background: false, names: false, scan: '' } },
+  { id: 'linha', label: 'Só o contorno', title: 'A linha do contorno se desenhando, sem mais nada', set: { around: false, borders: false, fill: false, background: false, names: false, scan: '', zoom: false } },
+  { id: 'lugar', label: 'Só o lugar', title: 'O desenho pintado, sem fundo e sem vizinhos', set: { around: false, borders: true, fill: true, background: false, names: false, scan: '', zoom: false } },
+  { id: 'tudo', label: 'Com os vizinhos', title: 'O lugar, o que fica em volta e o fundo', set: { around: true, borders: true, fill: true, background: true, names: true, scan: 'down', zoom: false } },
+  { id: 'mundo', label: 'No mapa-múndi', title: 'O mundo inteiro, com o lugar aceso', set: { around: true, borders: true, fill: true, background: true, names: false, scan: '', zoom: false } },
+  { id: 'globo', label: 'Do globo até o lugar', title: 'A Terra aparece e a câmera desce até o lugar', set: { around: true, borders: true, fill: true, background: true, names: false, scan: '', zoom: true } },
 ];
+/** O jeito que as escolhas de agora formam ('': uma mistura feita à mão). */
+const showOf = (c: Choice): string => (c.focus ? 'mundo' : c.zoom ? 'globo' : c.fill ? (c.around === c.background ? (c.around ? 'tudo' : 'lugar') : '') : c.around || c.background ? '' : 'linha');
 /** O mapa novo guarda as escolhas: um Ctrl+Z e outra abertura continuam de onde estava. */
 let last: Choice = FIRST;
 
-const itemsOf = (c: Choice): MapItem[] => c.marked.map((m) => ({ place: m.place, ...readFigure(m.text, c.unit), ...(m.color ? { color: m.color } : {}) }));
+const itemsOf = (c: Choice): MapItem[] =>
+  c.marked.map((m) => {
+    // No mapa-múndi, a cor do lugar é a do que está aceso, não a do mundo.
+    const color = m.color ?? (m.place === c.focus ? c.color : undefined);
+    return { place: m.place, ...readFigure(m.text, c.unit), ...(color ? { color } : {}) };
+  });
 const partsOf = (c: Choice) => ({
   ...(c.marked.length ? { places: itemsOf(c) } : {}),
   ...(c.routes.length ? { routes: c.routes } : {}),
@@ -93,7 +105,7 @@ const partsOf = (c: Choice) => ({
 const newMap = (c: Choice): AddMapSpec => ({
   place: c.place,
   look: c.look,
-  ...(c.color ? { color: c.color } : {}),
+  ...(c.color && !c.focus ? { color: c.color } : {}),
   ...partsOf(c),
   ...(c.zoom && c.place !== 'mundo' ? { zoom: true } : {}),
   ...(c.around ? {} : { around: false }),
@@ -110,19 +122,6 @@ const PRESETS: [string, string][] = [
   ['PT', 'Portugal'],
   ['continente:SA', 'América do Sul'],
 ];
-
-/** O projeto só com este mapa (o que já está nele e o que ele usa). */
-function onlyMap(p: Project, id: string): Project {
-  const keep = new Set([id]);
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const c of p.clips) {
-      const up = (c as { parentId?: string }).parentId;
-      if (up && keep.has(up) && !keep.has(c.id)) grew = !!keep.add(c.id);
-    }
-  }
-  return { ...structuredClone({ ...p, clips: p.clips.filter((c) => keep.has(c.id)) }) };
-}
 
 interface Scene {
   p: Project;
@@ -228,12 +227,26 @@ function MapCard({ target }: { target: string }) {
     change(next);
   };
   const goTo = (p: Place) => {
-    const x: Choice = { ...c, place: p.id, size: p.id === 'mundo' ? 1 : c.place === 'mundo' ? 0.8 : c.size, marked: [], routes: [] };
+    // No mapa-múndi, o lugar novo toma a vez do que estava aceso.
+    if (c.focus && p.id !== 'mundo') {
+      const marked = c.marked.filter((m) => m.place !== c.focus && m.place !== p.id);
+      return tryChange({ focus: p.id, marked: [{ place: p.id, text: '' }, ...marked] });
+    }
+    const x: Choice = { ...c, place: p.id, size: p.id === 'mundo' ? 1 : c.place === 'mundo' ? 0.8 : c.size, focus: undefined, marked: [], routes: [] };
     const wrong = errorsIn(x);
     if (wrong.length) return setNote(wrong[0]);
     // O que ainda cabe no mapa novo continua marcado.
     const marked = c.marked.filter((m) => !errorsIn({ ...x, marked: [m] }).length);
     change({ ...x, marked });
+  };
+  /** Um dos jeitos prontos, no lugar escolhido. */
+  const showAs = (id: string) => {
+    const { set } = SHOWS.find((x) => x.id === id)!;
+    const spot = c.focus ?? c.place;
+    if (id === 'mundo') return spot === 'mundo' ? setNote('Escolha antes o lugar que vai aparecer aceso no mundo.') : change({ ...set, place: 'mundo', focus: spot, marked: [{ place: spot, text: '' }], routes: [], size: 1 });
+    if (c.focus) return change({ ...set, place: c.focus, focus: undefined, marked: [], routes: [], size: 0.8 });
+    if (id === 'globo' && spot === 'mundo') return setNote('Escolha antes o lugar aonde o globo vai descer.');
+    change(set);
   };
   const toggle = (p: Place) => (c.marked.some((m) => m.place === p.id) ? change({ marked: c.marked.filter((m) => m.place !== p.id) }) : tryChange({ marked: [...c.marked, { place: p.id, text: '' }] }));
   const edit = (id: string, m: Partial<Marked>) => change({ marked: c.marked.map((x) => (x.place === id ? { ...x, ...m } : x)) });
@@ -370,11 +383,11 @@ function MapCard({ target }: { target: string }) {
           <div className="map-side">
             {fresh && (
               <>
-                <h4>Lugar: {place.name}</h4>
+                <h4>Lugar: {nameOf(c.focus ?? c.place)}</h4>
                 <PlaceSearch placeholder="Procurar país, estado ou cidade" inside="BR" onPick={goTo} testId="map-place" />
                 <div className="map-chips">
                   {PRESETS.map(([id, label]) => (
-                    <button key={id} className={`chip-btn ${c.place === id ? 'on' : ''}`} onClick={() => goTo(placeById(id)!)}>
+                    <button key={id} className={`chip-btn ${(c.focus ?? c.place) === id ? 'on' : ''}`} onClick={() => goTo(placeById(id)!)}>
                       {label}
                     </button>
                   ))}
@@ -386,7 +399,7 @@ function MapCard({ target }: { target: string }) {
                 <h4>O que mostrar</h4>
                 <div className="map-chips">
                   {SHOWS.map((x) => (
-                    <button key={x.id} className={`chip-btn ${x.set.fill === c.fill && x.set.around === c.around && x.set.background === c.background ? 'on' : ''}`} title={x.title} onClick={() => change(x.set)} data-testid={`map-show-${x.id}`}>
+                    <button key={x.id} className={`chip-btn ${showOf(c) === x.id ? 'on' : ''}`} title={x.title} onClick={() => showAs(x.id)} data-testid={`map-show-${x.id}`}>
                       {x.label}
                     </button>
                   ))}
@@ -501,6 +514,8 @@ function MapCard({ target }: { target: string }) {
                   <input type="checkbox" checked={c.background} onChange={(e) => change({ background: e.target.checked })} data-testid="map-background" />
                   Fundo atrás do mapa
                 </label>
+                <h4>Salvar em arquivo</h4>
+                <MapSave clear={!c.background || !MAP_LOOKS.find((l) => l.id === c.look)!.sea} get={() => ({ project: applyOps({ ...createProject(), settings: { ...settings } }, [opFor(c)!]).project, id: 'mapa', name: `Mapa ${nameOf(c.focus ?? c.place)}` })} />
               </>
             )}
           </div>

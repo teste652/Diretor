@@ -1,6 +1,7 @@
 // Modelo de dados do projeto. Tudo aqui é JSON puro: é o que vai para o arquivo
 // .diretor.json, para o histórico de desfazer e (resumido) para o Claude.
 
+import { type Cover, normalizeCover } from './cover';
 import { normalizeWords, type WordStyle } from './words';
 import { type ClipGlue, normalizeGlue } from './glue';
 import { type ClipPin, normalizePin } from './attach';
@@ -875,6 +876,8 @@ export interface Project {
   aiSteps?: AiStepRecord[];
   /** Etiquetas (setinhas num quadro) que a pessoa pôs na linha do tempo ou num clipe, para citar nos pedidos à IA. */
   tags?: TimelineTag[];
+  /** O título e a thumb do vídeo (tela Título e thumb). */
+  cover?: Cover;
 }
 
 /**
@@ -1251,6 +1254,8 @@ export function parseProject(json: unknown): Project {
   if (aiSteps.length) project.aiSteps = aiSteps;
   const tags = normalizeTags(p.tags, project.clips);
   if (tags.length) project.tags = tags;
+  const cover = normalizeCover(p.cover);
+  if (cover) project.cover = cover;
   // Uma transição só existe numa emenda: a que ficou sem o vídeo do outro lado sai.
   dropOrphanTransitions(project);
   // Seguir só vale para uma camada 3D (ou câmera) que existe, sem voltas: o resto solta.
