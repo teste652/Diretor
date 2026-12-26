@@ -701,6 +701,8 @@ function exportPace(): void {
   } catch {
     /* janela fechando */
   }
+  // As cópias leves (proxies) esperam: feitas junto, a exportação levava bem mais (medido: 116 ms por quadro contra 81).
+  proxies.hold(busy);
   if (busy) {
     exportBeganAt = windowPlace();
     fullPower = powerSaveBlocker.start('prevent-app-suspension');
