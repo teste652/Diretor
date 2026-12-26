@@ -2,6 +2,7 @@
 // proposta que esperava o Aceitar sumia junto (o Claude de fora recebia not_found no get_proposal). Ficam
 // guardados por projeto e voltam quando o mesmo projeto abre de novo.
 import type { SavedProposals } from '../core/session';
+import { pathKey as keyOf } from '../core/projectList';
 import { session } from './store';
 
 const KEY = 'diretor.propostas';
@@ -9,9 +10,6 @@ const KEY = 'diretor.propostas';
 const MAX_PROJECTS = 8;
 
 type Store = Record<string, SavedProposals & { at: number }>;
-
-/** No Windows o mesmo arquivo pode vir com barras e maiúsculas diferentes. */
-const keyOf = (path: string) => path.replace(/\\/g, '/').toLowerCase();
 
 function read(): Store {
   try {
@@ -66,6 +64,16 @@ export function initSavedProposals(): () => void {
 /** O rascunho guardado deste projeto põe um mapa: os dados dos mapas têm de abrir antes dele. */
 export function savedNeedsMaps(path: string): boolean {
   return /"op":"add(To)?Map"/.test(JSON.stringify(read()[keyOf(path)] ?? null));
+}
+
+/** O projeto fechado mudou de nome (`to`) ou foi excluído (null): os rascunhos vão junto. */
+export function moveSavedProposals(from: string, to: string | null): void {
+  const store = read();
+  const kept = store[keyOf(from)];
+  if (!kept) return;
+  delete store[keyOf(from)];
+  if (to) store[keyOf(to)] = kept;
+  write(store);
 }
 
 /** Logo depois de abrir um projeto do disco: os rascunhos dele voltam. */

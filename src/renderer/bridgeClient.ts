@@ -1,6 +1,7 @@
 import { handleBridge } from '../core/api';
 import { checkBehindPersonForChat, trackMaskEdgeForChat } from './edgeChat';
 import { chat } from './chat';
+import { chatRooms } from './chatRooms';
 import { exportFromChat, exportStatusForChat } from './ExportPage';
 import { session } from './store';
 import { breaths } from './breaths';
@@ -775,8 +776,8 @@ function chatHistoryForAi(params: Record<string, unknown>, client: string | unde
   return {
     messages,
     next: messages.length
-      ? 'A conversa do chat do Diretor, da mais antiga para a mais nova. "who" diz quem falou com quem: o usuário fala com o Claude do Diretor (o Claude dentro do app) e com o Claude Desktop (o de fora) no mesmo chat.'
-      : 'O chat do Diretor ainda não tem conversa.',
+      ? 'A conversa do chat do Diretor neste projeto (cada projeto tem a sua), da mais antiga para a mais nova. "who" diz quem falou com quem: o usuário fala com o Claude do Diretor (o Claude dentro do app) e com o Claude Desktop (o de fora) no mesmo chat.'
+      : 'O chat deste projeto ainda não tem conversa (cada projeto tem a sua).',
   };
 }
 
@@ -785,11 +786,12 @@ function chatHistoryForAi(params: Record<string, unknown>, client: string | unde
  * `after` marca como recebido só quando a resposta sai.
  */
 function diretorTalkForOutside(after: (() => void)[]): Record<string, unknown> {
-  const entries = chat.get().convos.claude.entries;
-  const talk = diretorTalkSince(entries, outside.get().chatSeenAt);
+  const convo = chat.get().convos.claude;
+  const entries = convo.entries;
+  const talk = diretorTalkSince(entries, convo.desktopSeenAt ?? 0);
   if (!talk.length) return {};
   const until = entries.at(-1)?.time ?? Date.now();
-  after.push(() => outside.setChatSeen(until));
+  after.push(() => chat.desktopSaw(convo, until));
   return { chatWithDiretor: talk, chatWithDiretorNote: DIRETOR_TALK_NEXT };
 }
 
@@ -834,7 +836,7 @@ async function userMessagesForChat(params: Record<string, unknown>, signal: Abor
 async function storyboardForChat(params: Record<string, unknown>, client: string | undefined, signal: AbortSignal, read: OutsideEvent[]): Promise<unknown> {
   const id = String(params.proposalId);
   const find = () => Object.values(storyboards.get().boards).find((b) => b?.id === id);
-  if (!find()) return { error: 'not_found', message: `O roteiro ${id} não está mais no Diretor (um roteiro mais novo tomou o lugar dele, ou a conversa foi apagada).` };
+  if (!find()) return { error: 'not_found', message: `O roteiro ${id} não está mais no Diretor (um roteiro mais novo tomou o lugar dele, a conversa foi apagada, ou ele é de outro projeto).` };
   const wait = waitOf(params);
   if (!client && wait > 0 && !outside.inbox.unread().length && find()?.status === 'pending') {
     outside.setListening(1);
@@ -994,10 +996,16 @@ export function connectBridge(): () => void {
   if (!api) return () => undefined;
   // Chamadas em andamento: o Claude pode desistir de uma (botão parar, tempo esgotado).
   const inflight = new Map<number, AbortController>();
+  /** As do chat do painel: são do projeto em que começaram. */
+  const fromPanel = new Set<number>();
+  const offSwitch = chatRooms.onSwitch(() => {
+    for (const id of fromPanel) inflight.get(id)?.abort();
+  });
   const offCancel = api.onBridgeCancel((id) => inflight.get(id)?.abort());
   const offRequest = api.onBridgeRequest(async ({ id, method, params, client }) => {
     const ctrl = new AbortController();
     inflight.set(id, ctrl);
+    if (client) fromPanel.add(id);
     const p = (params ?? {}) as Record<string, unknown>;
     // As mensagens da caixa do Claude de fora que vão nesta resposta (marcadas como lidas só se ela sair).
     const read: OutsideEvent[] = [];
@@ -1005,6 +1013,10 @@ export function connectBridge(): () => void {
     const after: (() => void)[] = [];
     let result: unknown;
     try {
+      if ((client === 'claude' || client === 'codex') && chat.leftover(client)) {
+        api.bridgeRespond(id, { error: 'project_changed', message: 'O usuário trocou de projeto no Diretor: pare aqui, sem editar.' });
+        return;
+      }
       if (LOOKS.has(method) && projects.isOpen()) await fileWatch.check();
       // Um pedido que pode ter mapa (addMap) espera os dados deles.
       if (TAKES_OPS.has(method)) await loadGeo();
@@ -1054,6 +1066,7 @@ export function connectBridge(): () => void {
       result = { error: 'internal', message: e instanceof Error ? e.message : String(e) };
     } finally {
       inflight.delete(id);
+      fromPanel.delete(id);
     }
     result = withChecks(method, params, client, result);
     // Ninguém espera mais esta resposta (as mensagens do Claude de fora continuam esperando ele).
@@ -1091,6 +1104,7 @@ export function connectBridge(): () => void {
   return () => {
     offRequest();
     offCancel();
+    offSwitch();
     for (const c of inflight.values()) c.abort();
   };
 }

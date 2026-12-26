@@ -364,8 +364,8 @@ export function codexRolloutFiles(dir: string, ids: string[]): string[] {
 }
 
 /**
- * "Nova conversa": apaga do computador o que o programa guardou da conversa antiga.
- * Claude Code: todas as transcrições da pasta do chat (projects/...), que só o chat do Diretor usa.
+ * "Nova conversa" e excluir um projeto: apaga do computador o que o programa guardou da conversa antiga.
+ * Claude Code: a transcrição de cada id na pasta do chat (as conversas dos outros projetos ficam nela também).
  * Codex: só os rollouts com os ids desta conversa (a pasta dele tem conversas de outros lugares).
  * Devolve false quando algo não pôde ser apagado (ex.: arquivo ainda aberto no Windows).
  */
@@ -379,7 +379,11 @@ export function forgetChatSessions(kind: AiKind, ids: string[], cwd: string, env
     }
     if (existsSync(path)) ok = false;
   };
-  if (kind === 'claude') zap(claudeChatDir(cwd, env));
+  if (kind === 'claude') {
+    const dir = claudeChatDir(cwd, env);
+    // <id>.jsonl e, às vezes, a pasta <id> (saídas grandes das ferramentas).
+    for (const id of ids) for (const f of [`${id}.jsonl`, id]) if (id) zap(join(dir, f));
+  }
   else for (const f of codexRolloutFiles(codexSessionsDir(env), ids)) zap(f);
   return ok;
 }

@@ -6,6 +6,9 @@ import { isProjectFps, type Project, type ProjectFps, projectDuration } from './
 
 export const PROJECT_EXT = '.diretor.json';
 
+/** O caminho como chave: no Windows o mesmo arquivo pode vir com barras e maiúsculas diferentes. */
+export const pathKey = (path: string): string => path.replace(/\\/g, '/').toLowerCase();
+
 /** Um projeto da lista, como a tela Projetos mostra. */
 export interface ProjectCard {
   path: string;

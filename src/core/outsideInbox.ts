@@ -24,6 +24,10 @@ export interface OutsideEvent {
   text: string;
   storyboardId?: string;
   proposalId?: string;
+  /** O projeto que estava aberto (a caixa é uma só para todos). */
+  project?: string;
+  /** A conversa de onde saiu: excluir o projeto tira também estas. */
+  room?: string;
   /** Quando o Claude de fora leu (sem: ainda não leu). */
   readAt?: number;
 }
@@ -99,6 +103,14 @@ export class OutsideInbox {
     return this.events.slice(-n);
   }
 
+  /** O projeto foi excluído: as mensagens dele saem da caixa. */
+  forgetRoom(room: string): void {
+    const left = this.events.filter((e) => e.room !== room);
+    if (left.length === this.events.length) return;
+    this.events = left;
+    this.changed();
+  }
+
   get(id: number): OutsideEvent | undefined {
     return this.events.find((e) => e.id === id);
   }
@@ -132,6 +144,7 @@ export function eventsForAi(events: OutsideEvent[], now = Date.now()): Record<st
   return events.map((e) => ({
     kind: e.kind,
     minutesAgo: Math.max(0, Math.round((now - e.time) / 60_000)),
+    ...(e.project ? { project: e.project } : {}),
     text: e.text,
     ...(e.storyboardId ? { storyboardId: e.storyboardId } : {}),
     ...(e.proposalId ? { proposalId: e.proposalId } : {}),
@@ -140,7 +153,7 @@ export function eventsForAi(events: OutsideEvent[], now = Date.now()): Record<st
 
 /** O que fazer com as mensagens: são o próprio usuário falando com você, dentro do Diretor. */
 export const OUTSIDE_NEXT =
-  'São mensagens e decisões que o usuário fez no próprio Diretor para você, na ordem em que aconteceram: trate cada uma como se ele tivesse escrito aqui e siga o pedido (o texto traz tudo o que precisa). Se você conversa com ele por outro lugar, avise lá em uma frase o que recebeu.';
+  'São mensagens e decisões que o usuário fez no próprio Diretor para você, na ordem em que aconteceram: trate cada uma como se ele tivesse escrito aqui e siga o pedido (o texto traz tudo o que precisa). "project" é o projeto em que ele escreveu: se não for o que está aberto (list_projects diz qual é), abra com open_project antes de editar. Se você conversa com ele por outro lugar, avise lá em uma frase o que recebeu.';
 
 /** Instruções do servidor MCP para quem está fora do Diretor (Claude Desktop, Claude Code no computador). */
 export const OUTSIDE_INSTRUCTIONS =
