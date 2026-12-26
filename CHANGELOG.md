@@ -4,6 +4,9 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Dois estilos novos de texto** (escolha o texto › **Efeitos de texto** › **Estilo**), na prévia e no MP4:
+  - **Vídeo na letra:** as letras ficam preenchidas com o próprio vídeo, mostrando outro pedaço da cena, com uma sombra que as separa do fundo. Dá para mudar o tamanho e o lugar do vídeo dentro delas, quanto cada letra é diferente da outra, a luz, a sombra e o brilho em volta. Todos têm ◆: com dois pontos no Lugar, o vídeo corre por dentro das letras.
+  - **Cor transparente:** a letra na cor que você escolher, com o que está atrás marcado nela (um farol, uma luz ou uma roda aparecem escuros dentro da letra). **Fundo aparecendo** diz quanto.
 - **Tela mais organizada:** menos botões à vista, e todos os que põem alguma coisa no vídeo com nome.
   - **No alto, três áreas:** Título e thumb, Mídia e Baixar, e Editar. **Áudio**, **Cor** e **Motion 3D** aparecem ao lado do Editar, só dentro dele. **Exportar** ficou num botão só, o azul da direita, que também mostra a porcentagem do vídeo que está saindo. Os atalhos (Shift+1 a Shift+7) são os mesmos.
   - **Adicionar** (botão azul da linha do tempo): um painel grande com **Títulos**, **Formas e setas**, **Desenhos**, **Peças de aplicativo**, **Fundos** e **Mapas**. A lista fica ao lado, com os quadrinhos de cada área, e ele abre onde você parou. T continua abrindo os títulos.

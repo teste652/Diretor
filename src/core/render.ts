@@ -48,7 +48,7 @@ import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
 import { FRAME_SLACK } from './time';
 import { applySceneLight, type SceneLight } from './sceneLight';
-import { needsBackdrop, type TextFxFrame, textFxFrame } from './textFx';
+import { needsBehind, needsBackdrop, type TextFxFrame, textFxFrame } from './textFx';
 import { drawTextFx, type TextPart } from './textFxRender';
 import { hiddenByMorph, morphFrame, morphTravel } from './morphRender';
 import { textWords, type WordStyle } from './words';
@@ -135,7 +135,7 @@ export interface RenderOptions {
   neonPass?: NeonPass;
   matte?: MatteImage;
   /** O quadro que está sendo montado (posto pelo `renderFrame`): o que é igual para várias camadas do mesmo quadro é feito uma vez. */
-  frame?: object;
+  frame?: { behind?: OffscreenCanvas | null };
 }
 
 /** O id do Ver máscara do Selecionar por cor do clipe (o do brilho é o id do próprio clipe). */
@@ -1617,7 +1617,7 @@ function drawFlatBare(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts: Re
   if (c.kind === 'video') drawVideoBare(ctx, p, c, t, opts, k);
   else if (c.kind === 'image') drawImageClip(ctx, p, c, t, opts);
   else if (c.kind === 'shape') drawShape(ctx, p, c, t, opts);
-  else drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset), k, opts.neonPass);
+  else drawText(ctx, c, layoutText(ctx, p, c, t, opts.dragOffset), k, opts.neonPass, opts.frame?.behind);
 }
 
 // ---------- máscara (src/core/mask.ts) ----------
@@ -2684,7 +2684,7 @@ function wordBoxes(ctx: Ctx2D, L: TextLayout, style: TextStyle): { line: number;
   return out;
 }
 
-export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k = 1, neonPass?: NeonPass): void {
+export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k = 1, neonPass?: NeonPass, behind?: OffscreenCanvas | null): void {
   if (L.opacity <= 0 || L.scale <= 0) return;
   const s = c.style;
   // O vidro, o vazado e o negativo já são um acabamento da letra inteira: neles o neon não entra.
@@ -2750,7 +2750,7 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   };
   if (L.fx) {
     // Efeitos de texto: cada letra no lugar do instante (textFxRender.ts).
-    drawTextFx(ctx, c, L, k, { top, tw, th, lineY, shadow, noShadow, glow, base, ...(L.frame ? { frame: L.frame } : {}) });
+    drawTextFx(ctx, c, L, k, { top, tw, th, lineY, shadow, noShadow, glow, base, behind, ...(L.frame ? { frame: L.frame } : {}) });
     ctx.restore();
     return;
   }
@@ -2889,7 +2889,10 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
   const side = (lc: Ctx2D, c: VideoClip) => (is3D(c) ? drawScene(lc, p, [c], t, opts, k) : drawVideo(lc, p, c, t, opts, k));
   opts.probe?.('preparo', 0);
   // (No Ver máscara e no conta-gotas, a camada escondida também passa: o painel conta com o tamanho da área dela.)
-  for (const l of opts.keyView ? drawItemsAt(p, t) : seenItems(drawItemsAt(p, t), t)) {
+  const items = opts.keyView ? drawItemsAt(p, t) : seenItems(drawItemsAt(p, t), t);
+  const behind = behindTexts(ctx, items, opts, Math.max(1, Math.round(W * k)), Math.max(1, Math.round(H * k)), ox, oy);
+  for (const l of items) {
+    behind?.(l);
     if (l.kind === 'group') {
       drawGroup(ctx, p, l, t, opts, k, 0);
       opts.probe?.(l.cuts ? 'onda em círculo' : l.wrap ? 'grupo como peça só' : 'grupo meio transparente', l.items.length);
@@ -2924,6 +2927,32 @@ export function renderFrame(ctx: Ctx2D, p: Project, t: number, opts: RenderOptio
     opts.probe?.(probeKind(l.clip));
   }
   ctx.restore();
+}
+
+/**
+ * Vídeo na letra e Cor transparente: guarda o quadro como está antes do primeiro texto (um texto não aparece dentro do outro) para as letras
+ * mostrarem o que ele tem. Um vídeo, uma foto ou uma cena por cima vale de novo para os textos seguintes. null: nenhum
+ * texto deste quadro usa.
+ */
+function behindTexts(ctx: Ctx2D, items: DrawItem[], opts: RenderOptions, cw: number, ch: number, ox: number, oy: number): ((l: DrawItem) => void) | null {
+  const isText = (c: Clip) => c.kind === 'title' || c.kind === 'caption';
+  const fills = (l: DrawItem) => leafClips([l]).some((c) => (c.kind === 'title' || c.kind === 'caption') && needsBehind(c.textFx));
+  let left = hasOffscreen() ? items.filter(fills).length : 0;
+  if (!left) return null;
+  let fresh = false;
+  return (l) => {
+    if (!left) return;
+    const clips = leafClips([l]);
+    if (clips.some(isText)) {
+      if (!fresh) {
+        const { cv, g } = clean(cw, ch, 'behind');
+        g.drawImage(ctx.canvas, ox, oy, cw, ch, 0, 0, cw, ch);
+        opts.frame!.behind = cv;
+        fresh = true;
+      }
+      if (fills(l)) left--;
+    } else if (!clips.length || clips.some((c) => c.kind !== 'shape')) fresh = false;
+  };
 }
 
 /** O que está dentro de um grupo (ou de um molde que é um grupo), no contexto já na escala do projeto. */

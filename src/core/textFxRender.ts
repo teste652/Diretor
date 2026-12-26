@@ -7,7 +7,7 @@ import type { CaptionClip, TextStyle, TitleClip } from './model';
 import { inWord, setTextFont, textOutlines, type TextLayout } from './render';
 import type { GlyphFx, TextFxFrame } from './textFx';
 import type { WordStyle } from './words';
-import { HOLO_COLORS } from './textFx';
+import { HOLO_COLORS, type VideoFill } from './textFx';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -24,6 +24,8 @@ export interface FxKit {
   /** A transformação do contexto antes de ir para o meio do texto (o quadro do projeto) e o tamanho do quadro. */
   base: DOMMatrix | null;
   frame?: { w: number; h: number };
+  /** O quadro sem os textos, para o Vídeo na letra e a Cor transparente. */
+  behind?: OffscreenCanvas | null;
 }
 
 interface Glyph {
@@ -157,7 +159,7 @@ function scratch(w: number, h: number, tag: string): OffscreenCanvas | null {
   const key = `${tag}${w}x${h}`;
   let cv = scratchPool.get(key);
   if (!cv) {
-    if (scratchPool.size > 6) scratchPool.clear();
+    if (scratchPool.size > 10) scratchPool.clear();
     cv = new OffscreenCanvas(w, h);
     scratchPool.set(key, cv);
   }
@@ -174,6 +176,7 @@ export function drawTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout
   const fr = L.fx as TextFxFrame;
   const paint = (g: Ctx2D, gk: FxKit) => (fr.sweep && L.part !== 'solid' ? drawSwept(g, gk, fr.sweep, (h, hk) => paintTextFx(h, c, L, k, hk)) : paintTextFx(g, c, L, k, gk));
   if (fr.look?.id === 'invert') drawInverted(ctx, kit, paint);
+  else if (fr.look?.id === 'tint') drawTinted(ctx, kit, fr.look.see ?? 0, paint);
   else paint(ctx, kit);
 }
 
@@ -321,7 +324,7 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
   const weighted = !!L.words?.some((w) => w.weight);
   /** A fonte da letra `gl` em `g` (o peso próprio da palavra dela). */
   const fontOf = (g: Ctx2D, gl: Glyph) => weighted && setTextFont(g, { ...s, fontWeight: own.get(gl.word)?.weight ?? s.fontWeight });
-  const paintGlyphs = (g: Ctx2D, mode: 'fill' | 'stroke', ox = 0, oy = 0, paint?: Paint, alphaMul = 1) => {
+  const paintGlyphs = (g: Ctx2D, mode: 'fill' | 'stroke', ox = 0, oy = 0, paint?: Paint, alphaMul = 1, only?: number) => {
     const a0 = g.globalAlpha;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
@@ -329,7 +332,7 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
     const f0 = g.filter;
     const blurOf = (px: number) => `blur(${Math.round(Math.hypot(px * devScale, blurPx) * 100) / 100}px)`;
     // As letras da frase de antes (uma frase virando a outra), por baixo: com a letra, o tamanho e a cor delas.
-    if (fr.ghosts?.length && L.part !== 'trace') {
+    if (fr.ghosts?.length && L.part !== 'trace' && !only) {
       for (const gh of fr.ghosts) {
         if (gh.alpha <= 0 || (mode === 'stroke' && !gh.stroke)) continue;
         setTextFont(g, gh.style);
@@ -348,6 +351,7 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
       setTextFont(g, s);
     }
     glyphs.forEach((gl, idx) => {
+      if (only !== undefined && idx !== only) return;
       const t = tfs[idx];
       if (!t || t.alpha * lit(t) <= 0) return;
       const ch = t.ch ?? gl.ch;
@@ -459,6 +463,29 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
     }
   }
 
+  // Vídeo na letra: sem o quadro de trás (no 3D), sai o texto comum.
+  if (look?.fill && kit.behind && kit.base && kit.frame) {
+    const cells = glyphs.flatMap((g, idx) => {
+      const t = tfs[idx];
+      if (!t || t.alpha * lit(t) <= 0) return [];
+      const r = Math.max(g.w, fs) * 1.2 * Math.max(1, t.scale) + (t.blur ?? 0) * 3;
+      return [{ idx, i: g.i, x: g.x + g.w / 2 + t.dx, y: lineY(g.line) + t.dy, r }];
+    });
+    if (drawVideoFill(ctx, { ...kit, behind: kit.behind, base: kit.base, frame: kit.frame }, fs, look.fill, cells, paintGlyphs, () => {
+      for (const o of textOutlines(s)) {
+        ctx.strokeStyle = o.color;
+        ctx.lineWidth = o.width;
+        ctx.lineJoin = 'round';
+        ctx.miterLimit = 2;
+        paintGlyphs(ctx, 'stroke');
+      }
+    })) {
+      drawCursor();
+      ctx.filter = 'none';
+      return;
+    }
+  }
+
   // Sombra longa: cópias sólidas na diagonal, de longe para perto, atrás das letras.
   if (look?.id === 'longShadow') {
     kit.noShadow();
@@ -562,7 +589,7 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
   }
 }
 
-type GlyphPainter = (g: Ctx2D, mode: 'fill' | 'stroke', ox?: number, oy?: number, paint?: Paint, alphaMul?: number) => void;
+type GlyphPainter = (g: Ctx2D, mode: 'fill' | 'stroke', ox?: number, oy?: number, paint?: Paint, alphaMul?: number, only?: number) => void;
 
 /** Copia a fonte do contexto para outro (o canvas à parte desenha as mesmas letras). */
 function copyFont(from: Ctx2D, to: Ctx2D): void {
@@ -599,6 +626,51 @@ function drawInverted(ctx: Ctx2D, kit: FxKit, paint: (g: Ctx2D, kit: FxKit) => v
   kit.noShadow();
   ctx.globalCompositeOperation = 'difference';
   ctx.drawImage(layer, 0, 0);
+  ctx.restore();
+}
+
+/**
+ * Cor transparente: o texto inteiro à parte, na cor dele, escurecido pela luz do que está atrás (cor × (1 − luz)): o
+ * escuro da cena deixa a cor pura, e o claro aparece escuro dentro da letra. Sem o quadro de trás (no 3D), sai o texto comum.
+ */
+function drawTinted(ctx: Ctx2D, kit: FxKit, see: number, paint: (g: Ctx2D, kit: FxKit) => void): void {
+  const cv = ctx.canvas as { width: number; height: number };
+  const { behind, base, frame } = kit;
+  const layer = behind && base && frame ? paintApart(ctx, kit, 'tint', paint) : null;
+  const dark = layer && scratch(cv.width, cv.height, 'tint-dark');
+  if (!behind || !base || !frame || !layer || !dark) return paint(ctx, kit);
+  const g = dark.getContext('2d')!;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = 'source-over';
+  g.clearRect(0, 0, cv.width, cv.height);
+  // A cor passa um pixel da beirada (o recorte abaixo tira): sem isso, a borda da letra ganharia um fio claro.
+  for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [-1, 0], [1, 0], [0, -1], [0, 1], [0, 0]]) g.drawImage(layer, x!, y!);
+  if (see > 0) {
+    const inv = scratch(cv.width, cv.height, 'tint-light');
+    if (inv) {
+      const ig = inv.getContext('2d')!;
+      ig.setTransform(1, 0, 0, 1, 0, 0);
+      ig.globalAlpha = 1;
+      ig.fillStyle = '#fff';
+      ig.fillRect(0, 0, cv.width, cv.height);
+      ig.globalAlpha = Math.min(1, see);
+      ig.filter = 'grayscale(1) invert(1)';
+      ig.drawImage(behind, base.e, base.f, frame.w * base.a, frame.h * base.d);
+      ig.filter = 'none';
+      g.globalCompositeOperation = 'multiply';
+      g.drawImage(inv, 0, 0);
+    }
+  }
+  g.globalCompositeOperation = 'destination-in';
+  g.drawImage(layer, 0, 0);
+  g.globalCompositeOperation = 'source-over';
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.filter = 'none';
+  kit.noShadow();
+  ctx.drawImage(dark, 0, 0);
   ctx.restore();
 }
 
@@ -771,6 +843,141 @@ function drawGlass(ctx: Ctx2D, kit: FxKit, fs: number, amount: number, paintGlyp
   ctx.shadowOffsetX = 0;
   ctx.shadowOffsetY = fs * 0.06 * devScale;
   ctx.drawImage(layer, bx, by);
+  ctx.restore();
+  return true;
+}
+
+/** Pinta `src` em volta de `g` espelhado para os lados: fora do quadro o vídeo continua, sem borda nem buraco. */
+function mirrorTiles(g: Ctx2D, src: OffscreenCanvas, x: number, y: number, w: number, h: number, box: Box): void {
+  for (let i = Math.floor((box.x - x) / w); x + i * w < box.x + box.w; i++) {
+    for (let j = Math.floor((box.y - y) / h); y + j * h < box.y + box.h; j++) {
+      const [fx, fy] = [i % 2 ? -1 : 1, j % 2 ? -1 : 1];
+      g.setTransform(fx, 0, 0, fy, x + (i + (fx < 0 ? 1 : 0)) * w, y + (j + (fy < 0 ? 1 : 0)) * h);
+      g.drawImage(src, 0, 0, w, h);
+    }
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+}
+type Box = { x: number; y: number; w: number; h: number };
+
+/**
+ * Vídeo na letra: cada letra é uma janela para outro pedaço do quadro (com o tamanho, o lugar e a luz escolhidos), com
+ * uma sombra que a separa da cena e um brilho da cor do que está dentro dela. O vídeo de dentro fica sempre em pé, mesmo
+ * com o texto girado. false: sem canvas à parte (quem chamou desenha o texto comum).
+ */
+function drawVideoFill(
+  ctx: Ctx2D,
+  kit: FxKit & { behind: OffscreenCanvas; base: DOMMatrix; frame: { w: number; h: number } },
+  fs: number,
+  fill: VideoFill,
+  cells: { idx: number; i: number; x: number; y: number; r: number }[],
+  paintGlyphs: GlyphPainter,
+  outlines: () => void,
+): boolean {
+  const cv = ctx.canvas as { width: number; height: number };
+  const all = scratch(cv.width, cv.height, 'vfill');
+  const one = scratch(cv.width, cv.height, 'vfill1');
+  if (!all || !one) return false;
+  const T = ctx.getTransform();
+  const dev = Math.hypot(T.a, T.b) || 1;
+  /** A caixa de cada letra em pixels do canvas (redonda: vale com o texto girado). */
+  const boxOf = (c: { x: number; y: number; r: number }): Box | null => {
+    const r = c.r * Math.max(dev, Math.hypot(T.c, T.d));
+    const [cx, cy] = [T.a * c.x + T.c * c.y + T.e, T.b * c.x + T.d * c.y + T.f];
+    const [x0, y0] = [Math.max(0, Math.floor(cx - r)), Math.max(0, Math.floor(cy - r))];
+    const [x1, y1] = [Math.min(cv.width, Math.ceil(cx + r)), Math.min(cv.height, Math.ceil(cy + r))];
+    return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+  };
+  // O quadro do projeto em pixels deste canvas e o vídeo de dentro, crescendo em volta do meio do texto.
+  const fw = kit.frame.w * kit.base.a;
+  const fh = kit.frame.h * kit.base.d;
+  const { zoom } = fill;
+  const place = (i: number): [number, number] => {
+    // Os pedaços das letras vizinhas caem longe um do outro (sequência da razão áurea), sempre os mesmos.
+    const sx = fill.spread * (((i * 0.618034 + 0.5) % 1) - 0.5);
+    const sy = fill.spread * 0.7 * (((i * 0.754878 + 0.5) % 1) - 0.5);
+    return [T.e + (kit.base.e - T.e - (fill.x + sx) * fw) * zoom, T.f + (kit.base.f - T.f - (fill.y + sy) * fh) * zoom];
+  };
+  const clear = (g: Ctx2D, box?: Box) => {
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.filter = 'none';
+    if (box) g.clearRect(box.x, box.y, box.w, box.h);
+    else g.clearRect(0, 0, cv.width, cv.height);
+  };
+  /** As letras de `only` (ou todas) preenchidas, em `g`, dentro da caixa. */
+  const fillIn = (g: Ctx2D, box: Box, i: number, only?: number) => {
+    g.save();
+    g.beginPath();
+    g.rect(box.x, box.y, box.w, box.h);
+    g.clip();
+    g.setTransform(T);
+    copyFont(ctx, g);
+    g.filter = ctx.filter;
+    paintGlyphs(g, 'fill', 0, 0, '#000', 1, only);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.filter = fill.light !== 1 ? `brightness(${Math.max(0, fill.light).toFixed(3)})` : 'none';
+    g.globalCompositeOperation = 'source-atop';
+    const [x, y] = place(i);
+    mirrorTiles(g, kit.behind, x, y, fw * zoom, fh * zoom, box);
+    g.restore();
+  };
+  const boxes = cells.flatMap((c) => {
+    const box = boxOf(c);
+    return box ? [{ ...c, box }] : [];
+  });
+  if (!boxes.length) return true;
+  const x0 = Math.min(...boxes.map((b) => b.box.x));
+  const y0 = Math.min(...boxes.map((b) => b.box.y));
+  const whole: Box = { x: x0, y: y0, w: Math.max(...boxes.map((b) => b.box.x + b.box.w)) - x0, h: Math.max(...boxes.map((b) => b.box.y + b.box.h)) - y0 };
+  const ag = all.getContext('2d')!;
+  clear(ag);
+  if (fill.spread <= 0) fillIn(ag, whole, 0);
+  else {
+    const og = one.getContext('2d')!;
+    for (const c of boxes) {
+      clear(og, c.box);
+      fillIn(og, c.box, c.i, c.idx);
+      ag.drawImage(one, c.box.x, c.box.y, c.box.w, c.box.h, c.box.x, c.box.y, c.box.w, c.box.h);
+    }
+  }
+
+  const filter = ctx.filter;
+  const a0 = ctx.globalAlpha;
+  const put = () => ctx.drawImage(all, 0, 0);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.filter = 'none';
+  if (fill.shadow > 0) {
+    // Só a sombra: o desenho fica fora do quadro e ela cai no lugar. Uma justa, que recorta a letra, e uma larga e macia.
+    const far = cv.width * 2;
+    const drop = (blur: number, off: number, power: number) => {
+      ctx.shadowColor = `rgba(0,0,0,${(power * fill.shadow).toFixed(3)})`;
+      ctx.shadowBlur = fs * blur * dev;
+      ctx.shadowOffsetX = far + fs * off * dev;
+      ctx.shadowOffsetY = fs * off * dev;
+      ctx.drawImage(all, -far, 0);
+    };
+    drop(0.22, 0.05, 0.75);
+    drop(0.06, 0.025, 0.9);
+    kit.noShadow();
+  }
+  if (fill.glow > 0) {
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = a0 * fill.glow;
+    ctx.filter = `blur(${(fs * 0.16 * dev).toFixed(2)}px) saturate(1.4)`;
+    put();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = a0;
+    ctx.filter = 'none';
+  }
+  ctx.setTransform(T);
+  ctx.filter = filter;
+  outlines();
+  ctx.filter = 'none';
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  put();
   ctx.restore();
   return true;
 }

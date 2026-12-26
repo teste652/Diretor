@@ -11081,6 +11081,16 @@ await ev(() => {
   await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { style: { color: '#000000' } } }], 'Cor'), fxTitle);
   const negBehind = await framePx();
   await ev(([id, color]) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { style: { color } } }], 'Cor'), [fxTitle, fxColor]);
+  // Vídeo na letra e Cor transparente: as letras mudam, o resto do quadro não.
+  await page.click('[data-testid=text-fx-videoFill]');
+  await ev((id) => window.__diretor.session.dispatch(['fillShadow', 'fillGlow'].map((prop) => ({ op: 'setProperty', clipId: id, prop, value: 0 })), 'Sem sombra'), fxTitle);
+  const fillPx = await framePx();
+  await shot('efeitos-7-video-na-letra');
+  await ev((id) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { style: { color: '#ff0000' } } }], 'Cor'), fxTitle);
+  await page.click('[data-testid=text-fx-tint]');
+  const tintPx = await framePx();
+  await shot('efeitos-8-cor-transparente');
+  await ev(([id, color]) => window.__diretor.session.dispatch([{ op: 'updateClip', clipId: id, set: { style: { color } } }], 'Cor'), [fxTitle, fxColor]);
   await page.click('[data-testid=text-fx-none-look]');
   const negPlain = await framePx();
   await page.click('[data-testid=text-fx-cutout]');
@@ -11094,6 +11104,20 @@ await ev(() => {
     if ([0, 1, 2].every((ch) => Math.abs(negWhite[i + ch] - (255 - negBehind[i + ch])) <= 10)) negOk++;
   }
   check('negativo: as letras brancas mostram o que está atrás com a cor invertida', negN > 500 && negOk / negN > 0.9, `${negOk} de ${negN} pixels das letras invertidos`);
+  let inkN = 0;
+  let fillN = 0;
+  let tintN = 0;
+  for (let i = 0; i < negPlain.length; i += 4) {
+    if (!(negPlain[i] > 250 && negPlain[i + 1] > 250 && negPlain[i + 2] > 250)) continue;
+    if (negBehind[i] > 245 && negBehind[i + 1] > 245 && negBehind[i + 2] > 245) continue;
+    inkN++;
+    if (Math.min(fillPx[i], fillPx[i + 1], fillPx[i + 2]) < 240) fillN++;
+    // Vermelho × (1 − 90% da luz do que está atrás), sem verde nem azul.
+    const light = (0.2126 * negBehind[i] + 0.7152 * negBehind[i + 1] + 0.0722 * negBehind[i + 2]) / 255;
+    if (Math.abs(tintPx[i] - 255 * (1 - 0.9 * light)) <= 12 && tintPx[i + 1] <= 12 && tintPx[i + 2] <= 12) tintN++;
+  }
+  check('vídeo na letra: as letras ficam preenchidas com a cena, não com a cor', inkN > 500 && fillN / inkN > 0.8, `${fillN} de ${inkN}`);
+  check('cor transparente: a cor escolhida, mais escura onde o fundo é claro', inkN > 500 && tintN / inkN > 0.9, `${tintN} de ${inkN}`);
   // O MP4 sai igual à prévia (vazado no estilo, digitando na entrada).
   const fxMp4 = join(out, 'efeitos.mp4');
   const fxFrom = results.length;
