@@ -85,6 +85,8 @@ import './timeline-appearance.css';
 import './timeline-map.css';
 import { speedLabel, speedOf } from '../core/speed';
 import { beatsOnTimeline, strongBeats, type TimelineMark } from '../core/beats';
+import { breaths } from './breaths';
+import { pages } from './pages';
 import { COVERED_WHOLE, type CoveredVideo, coverageReport, noticeableCovered } from '../core/coverage';
 import { imagePool } from './images';
 import './auto-captions.css';
@@ -2002,6 +2004,12 @@ const BeatLines = memo(function BeatLines({ marks, pps, t0, t1 }: { marks: reado
   );
 });
 
+/** Do Editar para a revisão das respirações e pausas (fica na tela Áudio, onde a onda da voz é grande). */
+function openBreathReview(): void {
+  pages.set('audio');
+  breaths.open(session.view);
+}
+
 /** O que a dica do vídeo coberto diz: por quem e como resolver. */
 function coveredTitle(cv: { names: string }): string {
   return `Este vídeo fica escondido atrás de ${cv.names} (a faixa Gráficos é desenhada por cima da faixa Vídeo). Botão direito: “Trazer para a frente das imagens”.`;
@@ -2116,6 +2124,7 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
       {c.kind === 'video' && item('Pôr por cima (linha de cima)', '', () => moveVideoRow(c.id, 1), 'clip-menu-row-up', videoRow(c) >= VIDEO_ROW_MAX)}
       {c.kind === 'video' && videoRow(c) > 0 && item('Pôr por baixo (linha de baixo)', '', () => moveVideoRow(c.id, -1), 'clip-menu-row-down')}
       {canDetachAudio(c) && item('Separar áudio', '', () => detachAudio(c.id), 'clip-menu-detach')}
+      {c.kind === 'video' && !videoRow(c) && hasSound(session.view, c) && item('Cortar respirações e pausas…', '', openBreathReview, 'clip-menu-breaths')}
       {c.kind === 'caption' && item('Virar títulos (uma palavra por vez)', '', () => captionToTitles(c.id, 'word'), 'clip-menu-caption-words')}
       {c.kind === 'caption' && item('Virar um título', '', () => captionToTitles(c.id, 'whole'), 'clip-menu-caption-whole')}
       {canHaveVideoFx(c) && item(c.videoFx ? 'Trocar o efeito de vídeo…' : 'Efeito de vídeo (só neste clipe)…', '', () => effectGallery.openFor(c.id), 'clip-menu-videofx')}

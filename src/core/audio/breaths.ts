@@ -13,7 +13,7 @@ const SR = 16000;
 const HOP = 160; // 10 ms
 const WIN = 400; // 25 ms
 const NFFT = 512;
-export const ANALYSIS_VERSION = 2;
+export const ANALYSIS_VERSION = 3;
 
 export type MarkKind = 'breath' | 'pause';
 
@@ -33,6 +33,8 @@ interface Frame {
   db: number;
   per: number;
   cen: number;
+  /** O som acima de 4 kHz (dB): onde mora o chiado do "s", do "f" e do "ch". */
+  hi: number;
 }
 
 /** FFT radix-2 no lugar (re, im). */
@@ -70,6 +72,15 @@ function fft(re: Float64Array, im: Float64Array): void {
     }
   }
 }
+
+/** O primeiro pedaço do espectro que conta como chiado (4 kHz). */
+const HISS_BIN = Math.round((4000 * NFFT) / SR);
+/** O chiado conta como fala quando passa este tanto do chão dos agudos (dB), colado numa fala, até este tamanho. */
+const HISS_OVER = 12;
+/** ...e não fica mais que este tanto abaixo do agudo forte dali (dB), com o centro do espectro daqui para cima (Hz). */
+const HISS_UNDER = 18;
+const HISS_CENTER = 3500;
+const HISS_MAX = 30; // 300 ms
 
 const HANN = Float64Array.from({ length: WIN }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (WIN - 1)));
 
@@ -156,12 +167,14 @@ export class BreathAnalyzer {
     fft(this.re, this.im);
     let num = 0;
     let den = 0;
+    let high = 0;
     for (let k = 4; k < NFFT / 2; k++) {
       const p = this.re[k] ** 2 + this.im[k] ** 2;
       num += p * ((k * SR) / NFFT);
       den += p;
+      if (k >= HISS_BIN) high += p;
     }
-    this.frames.push({ db, per, cen: den > 0 ? num / den : 0 });
+    this.frames.push({ db, per, cen: den > 0 ? num / den : 0, hi: 10 * Math.log10(high / (WIN * WIN) + 1e-14) });
   }
 
   /** Os vãos entre falas, marcados. */
@@ -249,6 +262,39 @@ function speechMask(fr: Frame[]) {
     if (i > 0 && j < n && j - i <= 5) for (let k = i; k < j; k++) isSpeech[k] = 1;
     i = j;
   }
+  // O chiado colado na fala ("s", "f", "ch" no começo ou no fim da palavra) é fala: baixo e sem tom, passava por
+  // silêncio e o corte raspava a letra. Vale o agudo bem acima do chão dele e perto do agudo mais forte dali (o rabo
+  // de uma vogal numa gravação limpa não conta), com o espectro lá em cima; buraquinhos de até 20 ms.
+  const hiss = new Uint8Array(n);
+  const floor = new Float64Array(sec);
+  const top = new Float64Array(sec);
+  for (let k = 0; k < sec; k++) {
+    const his: number[] = [];
+    for (let i = Math.max(0, (k - 5) * 100); i < Math.min(n, (k + 6) * 100); i += 2) his.push(fr[i].hi);
+    floor[k] = percentile(his, 0.1);
+    top[k] = percentile(his, 0.9);
+  }
+  for (let i = 0; i < n; i++) {
+    const k = Math.floor(i / 100);
+    hiss[i] = fr[i].hi > floor[k] + HISS_OVER && fr[i].hi > top[k] - HISS_UNDER && fr[i].cen >= HISS_CENTER ? 1 : 0;
+  }
+  const grow = (from: number, step: 1 | -1) => {
+    let last = from;
+    for (let i = from + step, miss = 0; i >= 0 && i < n && !isSpeech[i] && Math.abs(i - from) <= HISS_MAX; i += step) {
+      if (hiss[i]) {
+        last = i;
+        miss = 0;
+      } else if (++miss > 2) break;
+    }
+    for (let i = from + step; i !== last + step; i += step) isSpeech[i] = 1;
+  };
+  const edges: [number, 1 | -1][] = [];
+  for (let i = 0; i < n; i++) {
+    if (!isSpeech[i]) continue;
+    if (i + 1 < n && !isSpeech[i + 1]) edges.push([i, 1]);
+    if (i > 0 && !isSpeech[i - 1]) edges.push([i, -1]);
+  }
+  for (const [i, step] of edges) grow(i, step);
   return { isSpeech, ref };
 }
 

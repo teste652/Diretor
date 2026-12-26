@@ -34,6 +34,21 @@ describe('respirações na linha do tempo', () => {
     expect(compactItems([b])).toBe('2.27-2.67:r:0.85');
   });
 
+  it('pausa que fica e corte mínimo: sobra mais silêncio entre as falas e o corte pequeno não é feito', () => {
+    const all = new Map([['/f.mp4', marks]]);
+    const [b, p] = breathItems(project(), all, { leave: 0.25 });
+    // A pausa de 0,8 s (3,7 a 4,5 na linha do tempo) fica com 0,25 s: sai perto de 0,55 s, mais do lado da fala que acaba.
+    expect(p.cut[1] - p.cut[0]).toBeGreaterThan(0.48);
+    expect(p.cut[1] - p.cut[0]).toBeLessThanOrEqual(0.551);
+    expect(p.cut[0] - 3.7).toBeGreaterThanOrEqual(0.14);
+    expect(4.5 - p.cut[1]).toBeGreaterThanOrEqual(0.1);
+    expect(b.cut[1] - b.cut[0]).toBeLessThan(0.3);
+    // Com corte mínimo de 0,3 s, a respiração (que agora tiraria só 0,2 s) fica de fora.
+    expect(breathItems(project(), all, { leave: 0.25, min: 0.3 }).map((i) => i.kind)).toEqual(['pause']);
+    // Menos que o fiozinho de sempre não vale: é o mesmo que não pedir.
+    expect(breathItems(project(), all, { leave: 0 })).toEqual(breathItems(project(), all));
+  });
+
   it('cortar faz as marcas sumirem (o vão não está mais inteiro num pedaço)', () => {
     const p0 = project();
     const items = breathItems(p0, new Map([['/f.mp4', marks]]));
