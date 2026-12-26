@@ -15161,8 +15161,9 @@ await app.close();
   await pageK.evaluate((f) => window.__diretor.openProject(f), file);
   check('o título e a thumb ficam gravados no projeto', JSON.stringify(await capa()) === antes);
   // As sete telas cabem ao lado do Exportar no notebook.
-  // (No app instalado a marca ainda traz a versão e o botão de atualizar: um calço do tamanho deles.)
+  // (Só o app instalado traz a versão ao lado da marca: nos outros, um calço do tamanho dela e do botão de atualizar.)
   await pageK.evaluate(() => {
+    if (document.querySelector('[data-testid=app-version]')) return;
     const calco = document.createElement('span');
     calco.style.cssText = 'flex:none;width:96px';
     document.querySelector('.titlebar-brand').append(calco);
