@@ -1024,7 +1024,8 @@ ipcMain.handle('export:finish', async (_e, jobId: number, abandon?: boolean) => 
 
 /**
  * Registro das exportações em <dados do app>/exportacao.log: quanto tempo cada etapa levou (vídeos, desenho, 3D,
- * leitura do quadro, codificação), para entender uma exportação lenta na máquina da pessoa. Guarda só o fim (~256 KB).
+ * leitura do quadro, codificação), para entender uma exportação lenta na máquina da pessoa. Guarda só o fim (~400 KB).
+ * Cada linha vai até 40 mil caracteres: com 20 mil, a de um vídeo de 9 minutos saía cortada antes do total das etapas.
  */
 ipcMain.handle('export:log', (_e, line: string) => {
   if (typeof line !== 'string') return false;
@@ -1050,8 +1051,8 @@ ipcMain.handle('export:log', (_e, line: string) => {
     const began = exportBeganAt || place;
     const extra = JSON.stringify({ app: app.getVersion(), janela: began === place ? place : `${began} → ${place}`, bateria: onBattery }).slice(1, -1);
     const full = line.startsWith('{') ? `{${extra},${line.slice(1)}` : line;
-    const text = `${old}${new Date().toISOString()} ${full.slice(0, 20_000)}\n`;
-    writeFileSync(file, text.length > 256_000 ? text.slice(text.indexOf('\n', text.length - 192_000) + 1) : text);
+    const text = `${old}${new Date().toISOString()} ${full.slice(0, 40_000)}\n`;
+    writeFileSync(file, text.length > 400_000 ? text.slice(text.indexOf('\n', text.length - 300_000) + 1) : text);
     return true;
   } catch {
     return false;

@@ -4,6 +4,8 @@ import { canvasLoss, forgetOnCanvasLoss, onCanvasLoss, simulateCanvasLoss } from
 import { createProject, type Project } from '../src/core/model';
 import { applyOps, type Op } from '../src/core/operations';
 import { layerQuad } from '../src/core/render';
+import { ExportProbe } from '../src/core/exportProbe';
+import { ExportTimer } from '../src/renderer/exportTimer';
 
 const run = (p: Project, ops: Op[]) => applyOps(p, ops).project;
 const box = (id: string, extra: object = {}): Op => ({ op: 'addClip', clip: { kind: 'shape', id, start: 0, duration: 4, shape: { type: 'rect', width: 400, height: 400, color: '#ff0000' }, ...extra } }) as Op;
@@ -52,5 +54,39 @@ describe('a placa de vídeo reiniciou', () => {
     stop();
     simulateCanvasLoss();
     expect([forgot, told]).toEqual([2, 1]);
+  });
+});
+
+describe('registro de uma exportação longa', () => {
+  it('a linha de um vídeo de 9 minutos cabe inteira, com o total das etapas antes das listas', () => {
+    let now = 0;
+    const timer = new ExportTimer(60, () => now);
+    const probe = new ExportProbe(() => now);
+    const kinds = ['grupo como peça só', 'shape', 'shape à parte', 'title com máscara', 'cena 3D', 'video'];
+    for (let s = 0; s < 533; s++) {
+      for (let f = 0; f < 2; f++) {
+        timer.frame(s + f / 60);
+        timer.time('render', () => (now += 9.3));
+        timer.time('read', () => (now += 58.1));
+        const mark = probe.frame(() => undefined, s + f / 60);
+        for (const k of kinds) {
+          now += 7.7;
+          mark(k);
+        }
+      }
+    }
+    const every = Math.ceil(533 / 90);
+    const line = timer.report({ kind: 'video', ok: true, frames: 31961, amostra: probe.report(every) }, every);
+    expect(line.length).toBeLessThan(40_000);
+    const o = JSON.parse(line);
+    expect(o.msTotal.read).toBe(Math.round(533 * 2 * 58.1));
+    expect(o.cadaSegundos).toBe(6);
+    expect(o.porSegundo).toHaveLength(89);
+    expect(o.porSegundo[0]).toMatchObject({ s: 0, render: 9.3, read: 58.1 });
+    expect(o.amostra.porSegundo).toHaveLength(89);
+    expect(o.amostra.porSegundo[1].s).toBe(6);
+    expect(line.indexOf('"msTotal"')).toBeLessThan(line.indexOf('"amostra"'));
+    // Vídeo curto: um por segundo, como sempre.
+    expect(JSON.parse(timer.report({ kind: 'video' })).porSegundo).toHaveLength(533);
   });
 });
