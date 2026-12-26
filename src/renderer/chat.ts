@@ -8,6 +8,7 @@ import { cleanPref, codexOptions, isCodexModelId, type ModelPref } from '../shar
 import { contextForDiretor, withContext } from '../core/chatShare';
 import { checkReminder } from '../core/aiChecks';
 import { aiChecks } from './aiChecks';
+import { type ChatRoom, chatRooms, nextEntryId } from './chatRooms';
 import { session } from './store';
 
 export type { AiKind };
@@ -33,7 +34,7 @@ export interface ChatEntry {
   outside?: number;
 }
 
-interface Convo {
+export interface Convo {
   entries: ChatEntry[];
   sessionId?: string;
   /** Todos os ids que esta conversa já teve: "Nova conversa" apaga cada transcrição do computador. */
@@ -47,6 +48,8 @@ interface Convo {
    * da próxima mensagem (ele não passa por aqui, e sem isso o Claude do Diretor parecia começar do zero).
    */
   seenAt?: number;
+  /** Até quando o Claude de fora já recebeu esta conversa (vai junto do get_user_messages). */
+  desktopSeenAt?: number;
   /** Para tentar de novo numa conversa nova se a antiga sumiu do computador. */
   last?: { text: string; images: ChatImage[]; resumed: boolean; entryId?: number };
 }
@@ -54,12 +57,13 @@ interface Convo {
 export const AI_LABEL: Record<AiKind, string> = { claude: 'Claude', codex: 'Codex' };
 export const AI_APP: Record<AiKind, string> = { claude: 'Claude Code', codex: 'Codex' };
 
-const STORE_KEY = 'diretor.chat';
-const MAX_SAVED = 120;
-
+const OWNERS_KEY = 'diretor.chat.donos';
 const PREFS_KEY = 'diretor.ia.modelo';
 
 const state: {
+  /** Qual conversa está na tela (muda quando a pessoa troca de projeto). */
+  room: number;
+  /** As do projeto aberto. */
   convos: Record<AiKind, Convo>;
   cli: Record<AiKind, string | null | undefined>;
   platform: string;
@@ -74,7 +78,8 @@ const state: {
   codexModels: string[] | null;
   version: number;
 } = {
-  convos: { claude: { entries: [] }, codex: { entries: [] } },
+  room: chatRooms.current().uid,
+  convos: chatRooms.current().convos,
   cli: { claude: undefined, codex: undefined },
   platform: '',
   prefs: { claude: cleanPref('claude', null), codex: cleanPref('codex', null) },
@@ -109,65 +114,37 @@ try {
   /* começa no padrão */
 }
 
-let seq = 0;
 /** Quem fez cada proposta pelo chat do painel (guardado: o rascunho também volta depois de reiniciar). */
 const owners = new Map<string, AiKind>();
 const MAX_OWNERS = 60;
 const listeners = new Set<() => void>();
-function changed(): void {
+function changed(room?: ChatRoom): void {
   state.version++;
-  save();
+  save(room);
   for (const fn of listeners) fn();
 }
 
-// A conversa continua quando o Diretor abre de novo (sem as imagens, que ficam pesadas).
-function save(): void {
+// A conversa continua quando o Diretor abre de novo (cada projeto com a sua: src/renderer/chatRooms.ts).
+function save(room = chatRooms.current()): void {
+  chatRooms.save(room);
   try {
-    const out: Record<string, unknown> = {};
-    for (const k of ['claude', 'codex'] as AiKind[]) {
-      const c = state.convos[k];
-      out[k] = {
-        sessionId: c.sessionId,
-        sessionIds: c.sessionIds,
-        seenAt: c.seenAt,
-        entries: c.entries.slice(-MAX_SAVED).map(({ images, ...e }) => ({ ...e, ...(images?.length ? { imageCount: images.length } : {}) })),
-      };
-    }
-    out.owners = [...owners].slice(-MAX_OWNERS);
-    localStorage.setItem(STORE_KEY, JSON.stringify(out));
+    localStorage.setItem(OWNERS_KEY, JSON.stringify([...owners].slice(-MAX_OWNERS)));
   } catch {
     /* sem armazenamento */
   }
 }
 try {
-  const saved = JSON.parse(localStorage.getItem(STORE_KEY) ?? 'null');
-  for (const k of ['claude', 'codex'] as AiKind[]) {
-    const c = saved?.[k];
-    if (!c || !Array.isArray(c.entries)) continue;
-    state.convos[k] = {
-      sessionId: typeof c.sessionId === 'string' ? c.sessionId : undefined,
-      sessionIds: Array.isArray(c.sessionIds) ? c.sessionIds.filter((s: unknown) => typeof s === 'string') : undefined,
-      seenAt: typeof c.seenAt === 'number' ? c.seenAt : undefined,
-      entries: c.entries
-        .filter((e: ChatEntry) => e && typeof e.text === 'string')
-        // A contagem vira texto uma vez só (sem o campo, ela não se repete a cada abertura).
-        .map(({ imageCount, ...e }: ChatEntry & { imageCount?: number }) => ({
-          ...e,
-          id: ++seq,
-          text: imageCount ? `${e.text}${e.text ? ' ' : ''}(${imageCount} ${imageCount > 1 ? 'imagens' : 'imagem'})` : e.text,
-        })),
-    };
-  }
-  if (Array.isArray(saved?.owners))
-    for (const o of saved.owners) if (Array.isArray(o) && typeof o[0] === 'string' && (o[1] === 'claude' || o[1] === 'codex')) owners.set(o[0], o[1]);
+  // 'diretor.chat': onde ficavam antes de cada projeto ter a sua conversa.
+  const saved = JSON.parse(localStorage.getItem(OWNERS_KEY) ?? 'null') ?? JSON.parse(localStorage.getItem('diretor.chat') ?? 'null')?.owners;
+  if (Array.isArray(saved)) for (const o of saved) if (Array.isArray(o) && typeof o[0] === 'string' && (o[1] === 'claude' || o[1] === 'codex')) owners.set(o[0], o[1]);
 } catch {
   /* começa vazio */
 }
 
-function push(kind: AiKind, e: Omit<ChatEntry, 'id' | 'time'>): number {
-  const id = ++seq;
-  state.convos[kind].entries.push({ ...e, id, time: Date.now() });
-  const list = state.convos[kind].entries;
+function push(kind: AiKind, e: Omit<ChatEntry, 'id' | 'time'>, convo = state.convos[kind]): number {
+  const id = nextEntryId();
+  convo.entries.push({ ...e, id, time: Date.now() });
+  const list = convo.entries;
   if (list.length > 400) list.splice(0, list.length - 400);
   return id;
 }
@@ -175,10 +152,17 @@ function push(kind: AiKind, e: Omit<ChatEntry, 'id' | 'time'>): number {
 /** A conversa antiga não existe mais (outro computador, apagada): começa outra, que recebe a conversa do chat até ali. */
 const LOST_SESSION = /no conversation found|no rollout found|session.*not found|não encontr/i;
 
+/** As mensagens sendo respondidas, com a conversa de cada uma: a resposta vai para o projeto que pediu, mesmo com outro na tela. */
+const runs = new Map<string, { kind: AiKind; room: ChatRoom; convo: Convo; stopping?: boolean }>();
+
 function onEvent(id: string, ev: AiEvent): void {
-  const kind = (['claude', 'codex'] as AiKind[]).find((k) => state.convos[k].runId === id);
-  if (!kind) return;
-  const c = state.convos[kind];
+  const run = runs.get(id);
+  if (!run) return;
+  const { kind, room, convo: c } = run;
+  if (ev.type === 'done') runs.delete(id);
+  // A conversa foi apagada ("Nova conversa") no meio da resposta.
+  if (c.runId !== id || room.convos[kind] !== c) return;
+  const here = room === chatRooms.current();
   switch (ev.type) {
     case 'session':
       c.sessionId = ev.id;
@@ -194,30 +178,31 @@ function onEvent(id: string, ev: AiEvent): void {
       break;
     }
     case 'text':
-      push(kind, { role: 'assistant', text: ev.text.trim() });
+      push(kind, { role: 'assistant', text: ev.text.trim() }, c);
       break;
     case 'tool':
       return;
     case 'error':
-      if (c.last?.resumed && LOST_SESSION.test(ev.message)) {
+      if (here && c.last?.resumed && LOST_SESSION.test(ev.message)) {
         c.sessionId = undefined;
         c.last.resumed = false;
         c.runId = undefined;
+        runs.delete(id);
         runPrefs.delete(id);
         const { text, images, entryId } = c.last;
         void start(kind, text, images, false, entryId);
         return;
       }
       c.quiet = true;
-      push(kind, { role: 'error', text: ev.message, login: ev.login, git: ev.fix === 'git', updateCodex: ev.fix === 'update_codex' });
+      push(kind, { role: 'error', text: ev.message, login: ev.login, git: ev.fix === 'git', updateCodex: ev.fix === 'update_codex' }, c);
       break;
     case 'done':
       c.runId = undefined;
       runPrefs.delete(id);
-      remindChecks(kind);
+      if (here) remindChecks(kind);
       break;
   }
-  changed();
+  changed(room);
 }
 
 /**
@@ -243,6 +228,30 @@ function wire(): void {
   window.diretor.onAiEvent(({ id, ev }) => onEvent(id, ev));
 }
 
+/** Outro projeto na tela: a conversa dele. A IA só mexe no projeto aberto, então a resposta em andamento no outro para. */
+chatRooms.onSwitch((from, to) => {
+  let stopped = false;
+  for (const kind of ['claude', 'codex'] as AiKind[]) if (stopRun(from, kind)) stopped = true;
+  if (stopped) chatRooms.save(from);
+  aiChecks.reset();
+  from.activity = session.activity;
+  session.activity = to.activity;
+  state.room = to.uid;
+  state.convos = to.convos;
+  changed();
+});
+
+function stopRun(room: ChatRoom, kind: AiKind): boolean {
+  const c = room.convos[kind];
+  const run = c.runId ? runs.get(c.runId) : undefined;
+  if (!c.runId || !run || run.stopping) return false;
+  run.stopping = true;
+  c.quiet = true;
+  push(kind, { role: 'info', text: 'Parei aqui porque este projeto foi fechado. Para continuar, é só pedir.' }, c);
+  void window.diretor?.aiStop(c.runId);
+  return true;
+}
+
 export const chat = {
   get: () => state,
   subscribe(fn: () => void) {
@@ -250,6 +259,20 @@ export const chat = {
     return () => listeners.delete(fn);
   },
   running: (kind: AiKind) => !!state.convos[kind].runId,
+  /** A IA de outro projeto ainda está parando: o que ela pedir agora não vale para o projeto na tela. */
+  leftover: (kind: AiKind): boolean => [...runs.values()].some((r) => r.kind === kind && r.room !== chatRooms.current()),
+  /** O projeto fechou sem abrir outro (excluído ou tirado da lista). */
+  closed(): void {
+    const room = chatRooms.current();
+    for (const kind of ['claude', 'codex'] as AiKind[]) stopRun(room, kind);
+    changed();
+  },
+  /** O projeto foi excluído: a conversa dele é apagada de verdade, também do computador. */
+  deleteFor(path: string): ChatRoom {
+    const room = chatRooms.drop(path);
+    for (const kind of ['claude', 'codex'] as AiKind[]) forgetSessions(kind, room.convos[kind]);
+    return room;
+  },
   /** Quem fez a proposta pelo chat do painel (undefined: Claude Desktop ou outra conversa). */
   ownerOf: (proposalId: string): AiKind | undefined => owners.get(proposalId),
   markProposal(proposalId: string, kind: AiKind): void {
@@ -296,9 +319,7 @@ export const chat = {
   /** Nova conversa: a antiga é apagada de verdade, também do computador (o projeto continua o mesmo). */
   reset(kind: AiKind): void {
     chat.stop(kind);
-    const c = state.convos[kind];
-    const ids = [...new Set([...(c.sessionIds ?? []), ...(c.sessionId ? [c.sessionId] : [])])];
-    void window.diretor?.aiForget({ kind, sessionIds: ids });
+    forgetSessions(kind, state.convos[kind]);
     state.convos[kind] = { entries: [] };
     changed();
   },
@@ -311,6 +332,11 @@ export const chat = {
     push(kind, { role: 'user', text, outside: outsideId });
     changed();
   },
+  /** O Claude de fora recebeu a conversa até `t`. */
+  desktopSaw(convo: Convo, t: number): void {
+    convo.desktopSeenAt = Math.max(t, convo.desktopSeenAt ?? 0);
+    save();
+  },
   /** Troca o modelo ou o raciocínio. Vale a partir da próxima mensagem (a que está em andamento continua como começou). */
   setPref(kind: AiKind, patch: Partial<ModelPref>): void {
     state.prefs[kind] = cleanPref(kind, { ...state.prefs[kind], ...patch }, kind === 'codex' ? codexOptions(state.codexModels) : undefined);
@@ -318,6 +344,11 @@ export const chat = {
     changed();
   },
 };
+
+function forgetSessions(kind: AiKind, c: Convo): void {
+  const ids = [...new Set([...(c.sessionIds ?? []), ...(c.sessionId ? [c.sessionId] : [])])];
+  if (ids.length) void window.diretor?.aiForget({ kind, sessionIds: ids });
+}
 
 /**
  * O que o programa recebe: a mensagem e, antes dela, a parte da conversa que não passou por ele (o que a pessoa
@@ -332,6 +363,7 @@ function messageFor(kind: AiKind, text: string, resumed: boolean, entryId?: numb
 async function start(kind: AiKind, text: string, images: ChatImage[], firstTry: boolean, entryId?: number): Promise<boolean> {
   wire();
   const api = window.diretor;
+  const room = chatRooms.current();
   const c = state.convos[kind];
   if (!api) {
     push(kind, { role: 'error', text: 'O chat só funciona no aplicativo Diretor.' });
@@ -344,6 +376,7 @@ async function start(kind: AiKind, text: string, images: ChatImage[], firstTry: 
   const message = messageFor(kind, text, resumed, entryId);
   const seenBefore = c.seenAt;
   c.runId = id;
+  runs.set(id, { kind, room, convo: c });
   c.last = { text, images, resumed, entryId };
   c.seenAt = Date.now();
   runPrefs.set(id, pref);
@@ -360,13 +393,14 @@ async function start(kind: AiKind, text: string, images: ChatImage[], firstTry: 
     });
     if (r.error) {
       if (c.runId === id) c.runId = undefined;
+      runs.delete(id);
       c.seenAt = seenBefore;
       runPrefs.delete(id);
       if (r.error === 'not_found') {
         state.cli[kind] = null;
-        push(kind, { role: 'error', text: `Não encontrei o ${AI_APP[kind]} neste computador. Use o botão Instalar acima.` });
-      } else push(kind, { role: 'error', text: r.error });
-      changed();
+        push(kind, { role: 'error', text: `Não encontrei o ${AI_APP[kind]} neste computador. Use o botão Instalar acima.` }, c);
+      } else push(kind, { role: 'error', text: r.error }, c);
+      changed(room);
       return false;
     }
     if (r.path && state.cli[kind] !== r.path) {
@@ -376,10 +410,11 @@ async function start(kind: AiKind, text: string, images: ChatImage[], firstTry: 
     return true;
   } catch (e) {
     if (c.runId === id) c.runId = undefined;
+    runs.delete(id);
     c.seenAt = seenBefore;
     runPrefs.delete(id);
-    push(kind, { role: 'error', text: `Não consegui enviar: ${(e as Error).message}` });
-    changed();
+    push(kind, { role: 'error', text: `Não consegui enviar: ${(e as Error).message}` }, c);
+    changed(room);
     return false;
   }
 }

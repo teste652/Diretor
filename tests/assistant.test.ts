@@ -469,7 +469,7 @@ describe('apagar a conversa antiga ("Nova conversa")', () => {
     }
   });
 
-  it('Claude: apaga a pasta inteira de transcrições do chat, sem tocar nas de outras pastas', () => {
+  it('Claude: apaga só as transcrições da conversa, sem tocar nas dos outros projetos nem nas de outras pastas', () => {
     const config = mkdtempSync(join(tmpdir(), 'diretor-claude-'));
     try {
       const cwd = '/dados/Diretor/ia';
@@ -477,10 +477,14 @@ describe('apagar a conversa antiga ("Nova conversa")', () => {
       const otherDir = join(config, 'projects', '-casa-meu-projeto');
       mkdirSync(chatDir, { recursive: true });
       mkdirSync(otherDir, { recursive: true });
-      writeFileSync(join(chatDir, 'a.jsonl'), '{}');
+      writeFileSync(join(chatDir, 'aaaa.jsonl'), '{}');
+      mkdirSync(join(chatDir, 'aaaa'));
+      writeFileSync(join(chatDir, 'outro-projeto.jsonl'), '{}');
       writeFileSync(join(otherDir, 'b.jsonl'), '{}');
-      expect(forgetChatSessions('claude', [], cwd, { CLAUDE_CONFIG_DIR: config })).toBe(true);
-      expect(existsSync(chatDir)).toBe(false);
+      expect(forgetChatSessions('claude', ['aaaa'], cwd, { CLAUDE_CONFIG_DIR: config })).toBe(true);
+      expect(existsSync(join(chatDir, 'aaaa.jsonl'))).toBe(false);
+      expect(existsSync(join(chatDir, 'aaaa'))).toBe(false);
+      expect(existsSync(join(chatDir, 'outro-projeto.jsonl'))).toBe(true);
       expect(existsSync(join(otherDir, 'b.jsonl'))).toBe(true);
       // Sem nada para apagar (conversa que nunca respondeu): continua dando certo.
       expect(forgetChatSessions('claude', [], cwd, { CLAUDE_CONFIG_DIR: config })).toBe(true);

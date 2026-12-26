@@ -3,11 +3,13 @@
 import { useSyncExternalStore } from 'react';
 import { type OutsideEvent, OutsideInbox, type OutsideKind } from '../core/outsideInbox';
 import { chat } from './chat';
+import { chatRooms } from './chatRooms';
+import { session } from './store';
 
 const KEY = 'diretor.chat.fora';
 type Route = 'here' | 'outside';
 
-function load(): { inbox?: unknown; route?: unknown; proposals?: unknown; chatSeenAt?: unknown } | null {
+function load(): { inbox?: unknown; route?: unknown; proposals?: unknown } | null {
   try {
     return JSON.parse(localStorage.getItem(KEY) ?? 'null');
   } catch {
@@ -31,8 +33,6 @@ const state = {
    * Guardadas: o rascunho volta depois de reiniciar, e continua sendo dele.
    */
   proposals: new Set<string>(Array.isArray(saved?.proposals) ? saved.proposals.filter((p): p is string => typeof p === 'string') : []),
-  /** Até quando ele já recebeu a conversa da pessoa com o Claude do Diretor (vai junto do get_user_messages). */
-  chatSeenAt: typeof saved?.chatSeenAt === 'number' ? saved.chatSeenAt : 0,
   version: 0,
 };
 const MAX_PROPOSALS = 60;
@@ -42,7 +42,7 @@ function changed(persist = true): void {
   state.version++;
   if (persist)
     try {
-      localStorage.setItem(KEY, JSON.stringify({ inbox: inbox.toJSON(), route: state.route, proposals: [...state.proposals], chatSeenAt: state.chatSeenAt }));
+      localStorage.setItem(KEY, JSON.stringify({ inbox: inbox.toJSON(), route: state.route, proposals: [...state.proposals] }));
     } catch {
       /* sem armazenamento */
     }
@@ -73,19 +73,13 @@ export const outside = {
     while (state.proposals.size > MAX_PROPOSALS) state.proposals.delete(state.proposals.values().next().value!);
     changed();
   },
-  /** Ele recebeu a conversa com o Claude do Diretor até `t`. */
-  setChatSeen(t: number): void {
-    if (t <= state.chatSeenAt) return;
-    state.chatSeenAt = t;
-    changed();
-  },
   owns: (proposalId: string): boolean => state.proposals.has(proposalId),
   /**
    * Manda para o Claude de fora. Com `shown`, a conversa da aba Claude ganha uma linha com o que foi pedido e,
    * embaixo dela, se ele já leu.
    */
   tell(kind: OutsideKind, text: string, extra: Pick<OutsideEvent, 'storyboardId' | 'proposalId'> = {}, shown?: string): OutsideEvent {
-    const ev = inbox.push({ kind, text, ...extra });
+    const ev = inbox.push({ kind, text, ...extra, project: session.project.name, room: chatRooms.current().id });
     if (shown) chat.outsideMessage('claude', shown, ev.id);
     return ev;
   },
