@@ -4,6 +4,12 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Consertos do relatório do tutorial** (o vídeo de 9 minutos refeito no Diretor):
+  - **Máscara que sumia:** quando a placa de vídeo reiniciava (o computador dormiu, o driver travou), tudo o que tinha máscara desaparecia da prévia, do Salvar quadro e da exportação, até mexer na máscara ou reabrir o Diretor. Agora o quadro é refeito sozinho, e a exportação monta de novo o quadro que pegou a queda.
+  - **Grupo dentro de grupo:** um grupo 3D dentro de um grupo comum recebia duas vezes o tamanho e o lugar do grupo de fora (em 50%, as camadas saíam com um quarto do tamanho). Agora vale uma vez só.
+  - **Exportação sem disputa:** as cópias leves (proxies) esperam enquanto um vídeo é exportado e continuam sozinhas depois. Feitas ao mesmo tempo, a exportação ficava bem mais lenta.
+  - **"Falta ~X min" mais certo:** a previsão media só o peso das camadas e mostrava 6 horas no começo de um vídeo que levou 53 minutos. Agora ela mede, no próprio vídeo, quanto do tempo é fixo por quadro e quanto depende do que há na tela, e começa pela estimativa da fila.
+  - **Registro da exportação:** a linha de um vídeo longo saía cortada, sem o total de cada etapa. Agora cabe inteira.
 - **Dois estilos novos de texto** (escolha o texto › **Efeitos de texto** › **Estilo**), na prévia e no MP4:
   - **Vídeo na letra:** as letras ficam preenchidas com o próprio vídeo, mostrando outro pedaço da cena, com uma sombra que as separa do fundo. Dá para mudar o tamanho e o lugar do vídeo dentro delas, quanto cada letra é diferente da outra, a luz, a sombra e o brilho em volta. Todos têm ◆: com dois pontos no Lugar, o vídeo corre por dentro das letras.
   - **Cor transparente:** a letra na cor que você escolher, com o que está atrás marcado nela (um farol, uma luz ou uma roda aparecem escuros dentro da letra). **Fundo aparecendo** diz quanto.

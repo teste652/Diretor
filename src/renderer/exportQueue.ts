@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react';
 import { VOLUME_MODES } from '../core/export';
 import { blendSpeed, DEFAULT_EXPORT_SETTINGS, type ExportSettings, type Platform } from '../core/exportSettings';
 import type { Project } from '../core/model';
-import { remainingByWork } from '../core/exportWork';
+import { notePace, type PaceSample, remainingByPace } from '../core/exportWork';
 import type { ExportLook } from '../core/exportRange';
 import { cancelExport, type ExportOutput, type ExportProgress, type ExportResult, exporterBusy, exportProject, isExporting } from './exporter';
 import { renderCache } from './renderCache';
@@ -30,6 +30,8 @@ export interface QueueItem {
   framesSince?: number;
   /** Parte do trabalho dos quadros já feita (0 a 1). */
   work?: number;
+  /** O andamento anotado a cada poucos segundos (para o "falta ~1 min" medir o que pesa neste vídeo). */
+  pace?: PaceSample[];
   /** Estimativa feita ao entrar na fila. */
   estimate: { seconds: number; bytes: number };
   result?: ExportResult;
@@ -201,6 +203,11 @@ async function run(it: QueueItem): Promise<void> {
         const cur = items.find((x) => x.id === it.id);
         const patch: Partial<QueueItem> = { frame: p.frame, total: p.total, phase: p.phase, work: p.work };
         if (p.phase === 'frames' && !cur?.framesSince) patch.framesSince = performance.now();
+        const since = cur?.framesSince;
+        if (cur && since && p.phase === 'frames' && p.frame >= 3) {
+          cur.pace ??= [];
+          notePace(cur.pace, { elapsed: (performance.now() - since) / 1000, frames: p.frame / p.total, work: p.work ?? p.frame / p.total });
+        }
         // Um aviso por quadro seria demais para a tela: só quando muda o ponto percentual ou a fase.
         if (!cur || cur.phase !== p.phase || Math.floor((p.frame / p.total) * 100) !== Math.floor((cur.frame / cur.total) * 100)) update(it.id, patch);
         else Object.assign(cur, patch);
@@ -235,6 +242,11 @@ export function remainingSeconds(it: QueueItem, now = performance.now()): number
   if (it.state !== 'running' || !it.framesSince || it.frame < 3) return null;
   const elapsed = (now - it.framesSince) / 1000;
   if (elapsed < 1) return null;
-  // Pelo trabalho de cada quadro quando a exportação diz (um trecho leve no começo não promete um fim rápido).
-  return (it.work ? remainingByWork(elapsed, it.work) : null) ?? ((it.total - it.frame) * elapsed) / it.frame;
+  // Pelo que este vídeo mostrou até aqui: a parte fixa de cada quadro e a que cresce com o que há para desenhar. Sem
+  // medida ainda (os primeiros segundos), pelos quadros.
+  const left = remainingByPace(it.pace ?? [], it.estimate.seconds);
+  if (left === null) return ((it.total - it.frame) * elapsed) / it.frame;
+  // O tempo que passou desde o último ponto anotado já foi gasto.
+  const noted = it.pace?.[it.pace.length - 1]?.elapsed ?? elapsed;
+  return Math.max(0, left - Math.max(0, elapsed - noted));
 }

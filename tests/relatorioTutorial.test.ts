@@ -5,6 +5,7 @@ import { createProject, type Project } from '../src/core/model';
 import { applyOps, type Op } from '../src/core/operations';
 import { layerQuad } from '../src/core/render';
 import { ExportProbe } from '../src/core/exportProbe';
+import { notePace, type PaceSample, remainingByPace } from '../src/core/exportWork';
 import { ExportTimer } from '../src/renderer/exportTimer';
 
 const run = (p: Project, ops: Op[]) => applyOps(p, ops).project;
@@ -88,5 +89,65 @@ describe('registro de uma exportação longa', () => {
     expect(line.indexOf('"msTotal"')).toBeLessThan(line.indexOf('"amostra"'));
     // Vídeo curto: um por segundo, como sempre.
     expect(JSON.parse(timer.report({ kind: 'video' })).porSegundo).toHaveLength(533);
+  });
+});
+
+describe('previsão do tempo que falta', () => {
+  /**
+   * Uma exportação de mentira: `cost(f)` segundos em cada quadro e `work(f)` de trabalho; o começo custa `warm`
+   * segundos a mais. Devolve, em cada parte pedida do vídeo, o que a previsão disse e o que faltava de verdade.
+   */
+  const forecast = (total: number, cost: (f: number) => number, work: (f: number) => number, prior: number | undefined, at: number[], warm = 0) => {
+    const allWork = Array.from({ length: total }, (_, f) => work(f)).reduce((a, b) => a + b, 0);
+    const allTime = Array.from({ length: total }, (_, f) => cost(f)).reduce((a, b) => a + b, 0) + warm;
+    const pace: PaceSample[] = [];
+    const out: { said: number; real: number }[] = [];
+    let elapsed = warm;
+    let done = 0;
+    let next = 0;
+    for (let f = 0; f < total; f++) {
+      elapsed += cost(f);
+      done += work(f);
+      if (f + 1 >= 3) notePace(pace, { elapsed, frames: (f + 1) / total, work: done / allWork });
+      if (next < at.length && (f + 1) / total >= at[next]) {
+        next++;
+        const noted = pace[pace.length - 1].elapsed;
+        out.push({ said: remainingByPace(pace, prior)! - (elapsed - noted), real: allTime - elapsed });
+      }
+    }
+    if (process.env.VER) console.log(out.map((x) => `${Math.round(x.said)} / ${Math.round(x.real)}`).join('  '));
+    return out;
+  };
+  const off = (x: { said: number; real: number }) => Math.abs(x.said - x.real) / x.real;
+
+  it('vídeo comprido em que todo quadro custa quase o mesmo: não exagera, nem no começo', () => {
+    // Como o tutorial: 32 mil quadros de ~0,1 s, o trabalho (camadas na tela) dobrando do começo para o fim, 20 s de
+    // preparo no começo e uma estimativa de 1 h 07 antes de começar (levou 53 min).
+    const total = 32_000;
+    const r = forecast(total, (f) => 0.09 + 0.01 * (f / total), (f) => 60 + 120 * (f / total), 4020, [0.002, 0.01, 0.05, 0.2, 0.5, 0.8], 20);
+    // Nos primeiros segundos vale a estimativa de antes (nada de 6 horas).
+    expect(r[0].said).toBeGreaterThan(40 * 60);
+    expect(r[0].said).toBeLessThan(70 * 60);
+    expect(off(r[1])).toBeLessThan(0.3);
+    for (const x of r.slice(2)) expect(off(x)).toBeLessThan(0.08);
+  });
+  it('projeto que enche a tela depois: um começo leve não promete um fim rápido', () => {
+    // O tempo de cada quadro acompanha o trabalho (rastro, 3D): a segunda metade custa 10 vezes mais.
+    const total = 6000;
+    const work = (f: number) => (f < total / 2 ? 50 : 500);
+    const r = forecast(total, (f) => 0.02 + work(f) * 0.001, work, undefined, [0.1, 0.3, 0.6, 0.9]);
+    // Com só um jeito de quadro visto, não há como separar as duas partes: vale o trabalho ou os quadros, o que a
+    // medida mostrar. Depois que o peso muda, a conta acerta.
+    for (const x of r.slice(2)) expect(off(x)).toBeLessThan(0.1);
+    expect(r[0].said).toBeGreaterThan(0);
+  });
+  it('anota um ponto a cada poucos segundos e não cresce sem fim', () => {
+    const pace: PaceSample[] = [];
+    for (let i = 1; i <= 5000; i++) notePace(pace, { elapsed: i * 0.5, frames: i / 5000, work: i / 5000 });
+    expect(pace.length).toBeLessThanOrEqual(240);
+    expect(pace[0].elapsed).toBe(0.5);
+    expect(pace[pace.length - 1].elapsed).toBeGreaterThan(2490);
+    // Andando igual nos quadros e no trabalho: a conta simples.
+    expect(remainingByPace(pace.slice(0, 100))).toBeCloseTo(2500 - pace[99].elapsed, 0);
   });
 });
