@@ -369,6 +369,9 @@ export const PROPS: PropDef[] = [
   look('wavePower', 'Força do anel', ['shape'], 'wave.power', { unit: '%', max: 100, default: 100 }),
   lookColor('waveGlow', 'Cor do brilho do anel', ['shape'], 'wave.glow'),
   lookColor('waveCore', 'Cor do miolo do anel', ['shape'], 'wave.core'),
+  // Curva de velocidade do vídeo (src/core/speed.ts): só existe com pontos de animação; a velocidade parada mora em
+  // `speed` do clipe, que com a curva passa a ser a média dela.
+  { name: 'speed', label: 'Velocidade', unit: '×', min: 0.1, max: 10, default: 1, step: 0.05, kinds: ['video'], sparse: true },
   // Volume do som em dB: 0 = como foi gravado, −60 = sem som, até +12 (o motor de áudio suaviza os picos).
   { name: 'volume', label: 'Volume', unit: 'dB', min: -60, max: 12, default: 0, step: 0.1, kinds: ['video', 'audio'] },
   // Força do efeito de vídeo (VHS, filme...): 0 = sem efeito, 100 = como no modelo.
@@ -403,7 +406,7 @@ export function propsForKind(kind: ClipKind): PropDef[] {
  */
 export function editorPropsForKind(kind: ClipKind): PropDef[] {
   // Esticar só na largura ou na altura fica recolhido embaixo do Tamanho.
-  const list = propsForKind(kind).filter((p) => !p.group && p.name !== 'volume' && p.name !== 'stretchX' && p.name !== 'stretchY');
+  const list = propsForKind(kind).filter((p) => !p.group && p.name !== 'volume' && p.name !== 'speed' && p.name !== 'stretchX' && p.name !== 'stretchY');
   const turn = list.findIndex((p) => p.name === 'rotZ');
   const scale = list.findIndex((p) => p.name === 'scale');
   if (turn >= 0 && scale >= 0 && turn !== scale + 1) list.splice(scale + 1, 0, ...list.splice(turn, 1));

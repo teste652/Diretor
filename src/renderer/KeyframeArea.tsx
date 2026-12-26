@@ -57,9 +57,14 @@ export const kfArea = {
   },
 };
 
-/** Altura do gráfico ao abrir (a pessoa pode mudar pela borda de cima). */
-const GRAPH_H = 380;
+/**
+ * O gráfico fica no lugar da linha do tempo (como nos editores de vídeo) e sobe só até a borda de baixo da imagem da
+ * prévia: quem acerta uma curva precisa ver o resultado. Altura ao abrir: o espaço livre, até GRAPH_H; a pessoa muda
+ * pela borda de cima, sem passar da imagem. Numa janela baixa demais, fica com GRAPH_MIN.
+ */
+const GRAPH_H = 440;
 const GRAPH_MIN = 260;
+const GRAPH_GAP = 8;
 /** Pontos a menos disto (px) um do outro viram um amontoado com o número. */
 const STACK_GAP = 16;
 
@@ -85,6 +90,24 @@ export function KeyframeArea() {
   // Altura escolhida arrastando a borda de cima (guardada); sem ela, a janela tem a altura dos pontos.
   const chosen = useSyncExternalStore(areaSizes.subscribe, () => areaSizes.get().keyframes);
   const box = useRef<HTMLDivElement>(null);
+  // Quanto cabe embaixo da imagem da prévia (px), medido na tela: muda com a janela, o formato e a altura das áreas.
+  const [free, setFree] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!isOpen || !graph) return;
+    const measure = () => {
+      const r = document.querySelector('.preview canvas')?.getBoundingClientRect();
+      setFree(r && r.height > 0 ? Math.floor(window.innerHeight - r.bottom - 2 * GRAPH_GAP) : null);
+    };
+    measure();
+    const panel = document.querySelector('.preview');
+    const ro = panel ? new ResizeObserver(measure) : null;
+    if (panel) ro!.observe(panel);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [isOpen, graph]);
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -118,7 +141,8 @@ export function KeyframeArea() {
   const graphProp = graph && c?.props[graph]?.keyframes.length && !propDef(graph)?.shape && !propDef(graph)?.rgb ? graph : null;
   const needle = c ? pb.time - c.start : 0;
   const zoomButtons = c && rows.length > 0 ? <ZoomButtons win={win} span={span} setWin={setWin} needle={needle} /> : null;
-  const height = graphProp ? Math.max(chosen ?? GRAPH_H, GRAPH_MIN) : chosen;
+  const room = Math.max(GRAPH_MIN, free ?? GRAPH_H);
+  const height = graphProp ? Math.min(room, Math.max(chosen ?? Math.min(room, GRAPH_H), GRAPH_MIN)) : chosen;
   return (
     <div className={`kf-area${height ? ' sized' : ''}${graphProp ? ' graph' : ''}`} data-testid="kf-area" ref={box} style={height ? { height } : undefined}>
       <KeyframesGrip box={box} />
@@ -135,6 +159,10 @@ export function KeyframeArea() {
           onSwitch={(p) => openGraph(c, p)}
           extra={
             <>
+              {/* O gráfico cobre os botões de tocar da prévia: este faz o mesmo que o Espaço. */}
+              <button className="btn ghost icon" title={pb.playing ? 'Parar (Espaço)' : 'Tocar (Espaço)'} aria-label={pb.playing ? 'Parar' : 'Tocar'} onClick={() => playback.set({ playing: !pb.playing })} data-testid="kf-graph-play">
+                {pb.playing ? Icon.pause : Icon.play}
+              </button>
               <KeysClipboard clip={c} prop={graphProp} />
               {zoomButtons}
             </>

@@ -10,7 +10,8 @@ import { MAX_RANGES, type TimeRange, normalizeRanges } from '../ripple';
 import { type OverlapSeam, overlapSeamPlan } from '../overlapSeams';
 import { type AudioMark, KEEP_AFTER, KEEP_BEFORE, type MarkKind } from './breaths';
 import { voiceClips } from './plan';
-import { sourceEnd, toTimeline } from '../speed';
+// As marcas vêm do som, que não segue a curva de velocidade: anda igual o tempo todo.
+import { sourceEnd, toTimelineEven as toTimeline } from '../speed';
 
 export interface BreathItem {
   /** Estável entre análises: o arquivo e o começo do vão nele. */
@@ -33,8 +34,21 @@ export const AUTO_CUT_CONF = 0.7;
 
 export const markId = (path: string, m: AudioMark) => `${path}|${m.s.toFixed(3)}`;
 
+/** Como cortar: quanto silêncio fica entre as duas falas e o menor corte que vale a pena (s). */
+export interface BreathCutOptions {
+  /** O silêncio que sobra entre uma fala e a outra depois do corte. Padrão: o fiozinho de sempre (0,07 s). */
+  leave?: number;
+  /** Corte menor que isto não é feito: tira quase nada e deixa um pulinho na imagem. Padrão: 2 quadros. */
+  min?: number;
+}
+export const LEAVE_MIN = KEEP_AFTER + KEEP_BEFORE;
+export const LEAVE_MAX = 1;
+
 /** As marcas na linha do tempo, em ordem; só as que cabem inteiras num pedaço que soa. */
-export function breathItems(p: Project, marks: Map<string, AudioMark[]>): BreathItem[] {
+export function breathItems(p: Project, marks: Map<string, AudioMark[]>, opts: BreathCutOptions = {}): BreathItem[] {
+  // O que fica vai dividido como o fiozinho de sempre: um pouco mais depois da fala que acaba.
+  const leave = Math.min(LEAVE_MAX, Math.max(LEAVE_MIN, opts.leave ?? LEAVE_MIN));
+  const [after, before] = [(leave * KEEP_AFTER) / LEAVE_MIN, (leave * KEEP_BEFORE) / LEAVE_MIN];
   const fps = p.settings.fps;
   const media = new Map(p.media.map((m) => [m.id, m]));
   const out: BreathItem[] = [];
@@ -46,9 +60,9 @@ export function breathItems(p: Project, marks: Map<string, AudioMark[]>): Breath
     const end = sourceEnd(c);
     for (const m of list) {
       if (m.s < c.in - 1e-6 || m.e > end + 1e-6) continue;
-      const a = Math.ceil((tl(m.s + KEEP_AFTER) - 1e-6) * fps) / fps;
-      const b = Math.floor((tl(m.e - KEEP_BEFORE) + 1e-6) * fps) / fps;
-      if (b - a < 2 / fps - 1e-6) continue;
+      const a = Math.ceil((tl(m.s + after) - 1e-6) * fps) / fps;
+      const b = Math.floor((tl(m.e - before) + 1e-6) * fps) / fps;
+      if (b - a < Math.max(2 / fps, opts.min ?? 0) - 1e-6) continue;
       out.push({
         id: markId(path, m),
         kind: m.kind,

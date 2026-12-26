@@ -510,7 +510,9 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 7px; border-radius: 6
 .kf-step .hint { min-width: 118px; text-align: center; white-space: nowrap; }
 .kf-area-none { margin: 8px 2px 2px; }
 /* O gráfico de uma propriedade, por cima da lista (mais alto e mais largo). */
-.kf-area.graph { width: min(1040px, 94vw); box-shadow: 0 18px 60px rgba(0,0,0,0.6); }
+/* O gráfico fica no lugar da linha do tempo (embaixo), para a imagem da prévia continuar à vista. */
+.kf-area.graph { width: min(1040px, 94vw); bottom: 8px; box-shadow: 0 18px 60px rgba(0,0,0,0.6); }
+.kf-area.graph.sized { max-height: calc(100vh - 8px - var(--kf-top, 60px)); }
 .kf-graph-head { min-width: 0; }
 .kf-graph-head strong { white-space: nowrap; }
 .kf-graph-now { font-variant-numeric: tabular-nums; flex: none; }

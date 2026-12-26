@@ -4,7 +4,7 @@
 import { type Clip, type Project, type VideoClip, projectDuration } from './model';
 import { ACTIVE_EPS, isActiveAt } from './render';
 import { EPS, SAME_T, SAMPLE, round } from './time';
-import { sourceEnd, speedOf, toTimeline } from './speed';
+import { hasSpeedCurve, sourceEnd, speedOf, toSource, toTimeline } from './speed';
 
 /**
  * `b` continua `a` sem emenda: os dois são vídeo da mesma mídia e encostam na
@@ -18,6 +18,9 @@ export function isContiguous(a: Clip, b: Clip): boolean {
     !b.freeze &&
     a.mediaId === b.mediaId &&
     Math.abs(speedOf(a) - speedOf(b)) < 1e-9 &&
+    // Com curva de velocidade cada pedaço anda no ritmo dele: não é o mesmo vídeo corrido.
+    !hasSpeedCurve(a) &&
+    !hasSpeedCurve(b) &&
     Math.abs(a.start + a.duration - b.start) <= SAMPLE &&
     Math.abs(sourceEnd(a) - b.in) <= SAMPLE
   );
@@ -201,8 +204,8 @@ export function mapPlayhead(from: Project, to: Project, t: number): number {
    */
   const search = (v: VideoClip, uLo: number, uHi: number, mode: 'exact' | 'latest' | 'earliest', best?: Hit): Hit | undefined => {
     const latest = mode !== 'earliest';
-    const lo = v.in + (uLo - v.start) * speedOf(v);
-    const hi = v.in + (uHi - v.start) * speedOf(v);
+    const lo = toSource(v, uLo);
+    const hi = toSource(v, uHi);
     for (const { c: q } of touching(v.mediaId, lo, hi)) {
       if (!admitted(q, v)) continue;
       const qEnd = sourceEnd(q);

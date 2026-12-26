@@ -23,9 +23,9 @@ import { fmtTime, playback, session, usePlayback, useSession } from './store';
 import { Icon, run, showToast } from './ui';
 import { clipWaveGain, WaveCanvas, type WavePiece } from './Wave';
 import { useWaves } from './waves';
-import { breaths, useBreaths } from './breaths';
+import { LEAVE_CHOICES, MIN_CHOICES, breaths, useBreaths } from './breaths';
 import { type BreathItem, zigzagCut, zigzagTail } from '../core/audio/breathCuts';
-import { toSource } from '../core/speed';
+import { toSourceEven as toSource } from '../core/speed';
 import { clampVolume, fmtVolume } from '../core/audio/clipVolume';
 import { ClipVolumeSlider } from './ClipVolume';
 import { liveVolume, type LiveVolume, useAnyLiveVolume, useLiveVolume } from './liveVolume';
@@ -921,6 +921,26 @@ function BreathReview({ project }: { project: Project }) {
                       {v} ms
                     </option>
                   ))}
+              </select>
+            </label>
+            <label className="field-row inline" title="Quanto silêncio sobra entre uma fala e a outra em cada corte. Quase nada: a fala emenda direto (ritmo rápido). Natural: fica um respiro curto, sem parecer picotado.">
+              <span>Pausa que fica</span>
+              <select value={b.leave()} onChange={(e) => b.setLeave(Number(e.target.value))} data-testid="breath-leave">
+                {LEAVE_CHOICES.map(([v, name]) => (
+                  <option key={v} value={v}>
+                    {name} ({v.toFixed(2).replace('.', ',')} s)
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field-row inline" title="Corte menor que isto não é feito: tira quase nada do vídeo e deixa um pulinho na imagem.">
+              <span>Não cortar menos de</span>
+              <select value={b.minCut()} onChange={(e) => b.setMinCut(Number(e.target.value))} data-testid="breath-min">
+                {MIN_CHOICES.map((v) => (
+                  <option key={v} value={v}>
+                    {v.toFixed(2).replace('.', ',')} s
+                  </option>
+                ))}
               </select>
             </label>
             <button

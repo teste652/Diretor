@@ -429,7 +429,8 @@ async function findBeatsForChat(params: Record<string, unknown>): Promise<unknow
     bpm: r.bpm,
     count: r.times.length,
     timeline: beatsOnTimeline(session.project).filter((b) => onClips.has(b.clipId)).map((b) => r3(b.t)),
-    hint: 'Marcadas no projeto (o usuário vê os risquinhos e desfaz com Ctrl+Z). timeline: os tempos na linha do tempo. Para pôr camadas uma em cada batida: {"op":"arrange","clipIds":[...],"beats":1}.',
+    strong: beatsOnTimeline(session.project).filter((b) => onClips.has(b.clipId) && b.strong).map((b) => r3(b.t)),
+    hint: 'Marcadas no projeto (o usuário vê os risquinhos e desfaz com Ctrl+Z). timeline: os tempos na linha do tempo. strong: as batidas fortes (onde o grave bate mais; vazio = todas soam parecidas): bom lugar para corte, zoom e efeito. Para cortar os vídeos na batida, um atrás do outro: {"op":"beatCut","clipIds":[...],"every":4} (ou "every":"strong"). Para pôr camadas uma em cada batida: {"op":"arrange","clipIds":[...],"beats":1}.',
   };
 }
 

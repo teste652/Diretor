@@ -83,7 +83,10 @@ import { useVoice } from './voice';
 import { cursorAnchoredScroll, usePinchZoom } from './pinchZoom';
 import './timeline-appearance.css';
 import './timeline-map.css';
-import { speedLabel, speedOf } from '../core/speed';
+import { hasSpeedCurve, speedLabel, speedOf } from '../core/speed';
+import { beatsOnTimeline, strongBeats, type TimelineMark } from '../core/beats';
+import { breaths } from './breaths';
+import { pages } from './pages';
 import { COVERED_WHOLE, type CoveredVideo, coverageReport, noticeableCovered } from '../core/coverage';
 import { imagePool } from './images';
 import './auto-captions.css';
@@ -913,6 +916,7 @@ export function Timeline() {
     };
   }, [drag, fps, pps, view]);
 
+  const beatLines = useMemo(() => beatsOnTimeline(view), [view]);
   // A janela desenhada (s): a área visível e mais 300 px de cada lado, para a rolagem não mostrar buraco.
   const t0 = (area.left - 300) / pps;
   const t1 = (area.left + area.width + 300) / pps;
@@ -1447,7 +1451,7 @@ export function Timeline() {
                         {musicPath && c.kind === 'audio' && (
                           <AudioClipWave clip={c} path={musicPath} left={g.left} width={g.width} top={top} pps={pps} t0={t0} t1={t1} voice={l.kind === 'voice'} />
                         )}
-                        {isMediaClip(c) && !(c.kind === 'video' && c.freeze) && <BeatMarks clip={c} beats={view.media.find((m) => m.id === c.mediaId)?.beats} left={g.left} width={g.width} top={top} pps={pps} t0={t0} t1={t1} />}
+                        {isMediaClip(c) && !(c.kind === 'video' && c.freeze) && <BeatMarks clip={c} beats={view.media.find((m) => m.id === c.mediaId)?.beats} force={view.media.find((m) => m.id === c.mediaId)?.beatForce} left={g.left} width={g.width} top={top} pps={pps} t0={t0} t1={t1} />}
                         {isMediaClip(c) && !(c.kind === 'video' && c.freeze) && <BeatMarks clip={c} beats={view.media.find((m) => m.id === c.mediaId)?.wordStarts} words left={g.left} width={g.width} top={top} pps={pps} t0={t0} t1={t1} />}
                         {/* Arrastando: o bloco segue o ponteiro e aqui fica o contorno de onde ele vai cair. */}
                         {moving0 && moving.has(c.id) && (
@@ -1551,6 +1555,7 @@ export function Timeline() {
             {snapped && !snapped.needle && (
               <div key={snapped.at} className="tl-snap" style={{ left: snapped.at * pps }} data-testid="snap-line" aria-hidden="true" />
             )}
+            <BeatLines marks={beatLines} pps={pps} t0={t0} t1={t1} />
             <Playhead
               pps={pps}
               scrollRef={scrollRef}
@@ -1781,8 +1786,9 @@ const ClipBlock = memo(function ClipBlock(props: {
               coberto
             </i>
           )}
-          {speedOf(c) !== 1 && (
-            <i className="d3 sp" title={speedOf(c) < 1 ? 'Câmera lenta' : 'Acelerado'} data-testid="clip-speed-tag">
+          {(speedOf(c) !== 1 || hasSpeedCurve(c)) && (
+            <i className="d3 sp" title={hasSpeedCurve(c) ? 'A velocidade muda no meio do clipe (curva); o número é a média' : speedOf(c) < 1 ? 'Câmera lenta' : 'Acelerado'} data-testid="clip-speed-tag">
+              {hasSpeedCurve(c) ? '~' : ''}
               {speedLabel(speedOf(c))}
             </i>
           )}
@@ -1952,19 +1958,23 @@ const AudioClipWave = memo(function AudioClipWave({ clip: c, path, left, width, 
   );
 });
 
-/** As batidas da música (src/core/beats.ts) em risquinhos no alto do bloco, só na parte à vista; longe demais, uma a cada 2, 4... */
-const BeatMarks = memo(function BeatMarks({ clip: c, beats, words, left, width, top, pps, t0, t1 }: { clip: MediaClip; beats?: number[]; words?: boolean; left: number; width: number; top: number; pps: number; t0: number; t1: number }) {
+/**
+ * As batidas da música (src/core/beats.ts) em risquinhos no bloco, só na parte à vista. As fortes (pelo som: onde o
+ * grave bate mais) saem mais altas e ficam sempre; longe demais, das outras fica uma a cada 2, 4...
+ */
+const BeatMarks = memo(function BeatMarks({ clip: c, beats, force, words, left, width, top, pps, t0, t1 }: { clip: MediaClip; beats?: number[]; force?: number[]; words?: boolean; left: number; width: number; top: number; pps: number; t0: number; t1: number }) {
   if (!beats?.length) return null;
   const sp = speedOf(c);
   const gap = beats.length > 1 ? ((beats[beats.length - 1] - beats[0]) / (beats.length - 1) / sp) * pps : Infinity;
   let every = 1;
   while (gap * every < 5 && every < 64) every *= 2;
+  const strong = words ? null : strongBeats(force, beats.length);
   const shown: { x: number; strong: boolean }[] = [];
   beats.forEach((b, i) => {
-    if (i % every) return;
+    if (i % every && !strong?.[i]) return;
     const t = c.start + (b - c.in) / sp;
     if (t < Math.max(c.start, t0) || t > Math.min(c.start + c.duration, t1)) return;
-    shown.push({ x: (t - c.start) * pps, strong: !words && i % (every * 4) === 0 });
+    shown.push({ x: (t - c.start) * pps, strong: !!strong?.[i] });
   });
   return (
     <div className={`beat-marks ${words ? 'words' : ''}`} style={{ left, width, marginTop: top }} data-testid={words ? 'word-marks' : 'beat-marks'} aria-hidden="true">
@@ -1974,6 +1984,32 @@ const BeatMarks = memo(function BeatMarks({ clip: c, beats, words, left, width, 
     </div>
   );
 });
+
+/**
+ * As batidas como linhas de cima a baixo, por cima de todas as faixas: dá para ver se o corte do vídeo, o título ou o
+ * efeito caem na batida sem descer o olho até a música. As fortes são mais claras; muito perto uma da outra (menos de
+ * 7 px), ficam só as fortes e uma a cada 2, 4... das outras.
+ */
+const BeatLines = memo(function BeatLines({ marks, pps, t0, t1 }: { marks: readonly TimelineMark[]; pps: number; t0: number; t1: number }) {
+  if (!marks.length) return null;
+  const gap = marks.length > 1 ? ((marks[marks.length - 1].t - marks[0].t) / (marks.length - 1)) * pps : Infinity;
+  let every = 1;
+  while (gap * every < 7 && every < 64) every *= 2;
+  const shown = marks.filter((m, i) => m.t >= t0 && m.t <= t1 && (m.strong || i % every === 0));
+  return (
+    <div className="beat-lines" data-testid="beat-lines" aria-hidden="true">
+      {shown.map((m) => (
+        <i key={`${m.clipId}:${m.t}`} className={m.strong ? 'strong' : ''} style={{ left: m.t * pps }} />
+      ))}
+    </div>
+  );
+});
+
+/** Do Editar para a revisão das respirações e pausas (fica na tela Áudio, onde a onda da voz é grande). */
+function openBreathReview(): void {
+  pages.set('audio');
+  breaths.open(session.view);
+}
 
 /** O que a dica do vídeo coberto diz: por quem e como resolver. */
 function coveredTitle(cv: { names: string }): string {
@@ -2089,6 +2125,7 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
       {c.kind === 'video' && item('Pôr por cima (linha de cima)', '', () => moveVideoRow(c.id, 1), 'clip-menu-row-up', videoRow(c) >= VIDEO_ROW_MAX)}
       {c.kind === 'video' && videoRow(c) > 0 && item('Pôr por baixo (linha de baixo)', '', () => moveVideoRow(c.id, -1), 'clip-menu-row-down')}
       {canDetachAudio(c) && item('Separar áudio', '', () => detachAudio(c.id), 'clip-menu-detach')}
+      {c.kind === 'video' && !videoRow(c) && hasSound(session.view, c) && item('Cortar respirações e pausas…', '', openBreathReview, 'clip-menu-breaths')}
       {c.kind === 'caption' && item('Virar títulos (uma palavra por vez)', '', () => captionToTitles(c.id, 'word'), 'clip-menu-caption-words')}
       {c.kind === 'caption' && item('Virar um título', '', () => captionToTitles(c.id, 'whole'), 'clip-menu-caption-whole')}
       {canHaveVideoFx(c) && item(c.videoFx ? 'Trocar o efeito de vídeo…' : 'Efeito de vídeo (só neste clipe)…', '', () => effectGallery.openFor(c.id), 'clip-menu-videofx')}

@@ -4,7 +4,7 @@
 
 import { useSyncExternalStore } from 'react';
 import type { AudioAnalysis } from '../core/audio/breaths';
-import { type BreathItem, breathItems, cutRanges, defaultCut, removeOps, savedSeconds, zigzagPlan } from '../core/audio/breathCuts';
+import { type BreathItem, LEAVE_MIN, breathItems, cutRanges, defaultCut, removeOps, savedSeconds, zigzagPlan } from '../core/audio/breathCuts';
 import { type SpeechMap, duckPaths, voiceClips } from '../core/audio/plan';
 import { fileKey, onFileChanged } from '../core/fileRev';
 import type { Project } from '../core/model';
@@ -26,6 +26,34 @@ let zigzag = (() => {
     return false;
   }
 })();
+/** Quanto silêncio fica entre as falas em cada corte, e o menor corte que vale a pena (s): guardados no computador. */
+const LEAVE_KEY = 'diretor.breathLeave';
+const MIN_KEY = 'diretor.breathMin';
+export const LEAVE_CHOICES: [number, string][] = [
+  [LEAVE_MIN, 'Quase nada'],
+  [0.15, 'Curta'],
+  [0.25, 'Natural'],
+  [0.4, 'Longa'],
+];
+export const MIN_CHOICES = [0.07, 0.15, 0.3, 0.5];
+const DEFAULT_MIN = 0.15;
+const saved = (key: string, choices: number[], fallback: number): number => {
+  try {
+    const v = Number(localStorage.getItem(key));
+    return choices.includes(v) ? v : fallback;
+  } catch {
+    return fallback;
+  }
+};
+let leave = saved(LEAVE_KEY, LEAVE_CHOICES.map((c) => c[0]), LEAVE_MIN);
+let minCut = saved(MIN_KEY, MIN_CHOICES, DEFAULT_MIN);
+const keep = (key: string, v: number) => {
+  try {
+    localStorage.setItem(key, String(v));
+  } catch {
+    /* sem onde guardar: vale só agora */
+  }
+};
 let version = 0;
 const listeners = new Set<() => void>();
 const emit = () => {
@@ -105,7 +133,7 @@ export const breaths = {
   items(p: Project): BreathItem[] {
     const marks = new Map<string, AudioAnalysis['marks']>();
     for (const [path, s] of byPath) if (typeof s === 'object' && 'marks' in s) marks.set(path, s.marks);
-    return breathItems(p, marks);
+    return breathItems(p, marks, { leave, min: minCut });
   },
   isCut: (it: BreathItem) => (decisions.get(it.id) ?? (defaultCut(it) ? 'cut' : 'keep')) === 'cut',
   set(it: BreathItem, d: 'cut' | 'keep'): void {
@@ -117,6 +145,20 @@ export const breaths = {
       if (d) decisions.set(it.id, d);
       else decisions.delete(it.id);
     }
+    emit();
+  },
+  /** O silêncio que fica entre as falas em cada corte (s). */
+  leave: () => leave,
+  setLeave(v: number): void {
+    leave = v;
+    keep(LEAVE_KEY, v);
+    emit();
+  },
+  /** Corte menor que isto não é feito (s). */
+  minCut: () => minCut,
+  setMinCut(v: number): void {
+    minCut = v;
+    keep(MIN_KEY, v);
     emit();
   },
   zigzag: () => zigzag,

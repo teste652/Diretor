@@ -11,7 +11,7 @@ import { evalProp } from '../properties';
 import { sourceOf, voiceChain } from './voice';
 import { type ClipSoundFx, soundFxChain, soundFxChains } from './soundFx';
 import { toneChain, toneThenFx } from './tone';
-import { sourceEnd, speedOf, tempoFilter, toTimeline } from '../speed';
+import { sourceEnd, speedOf, tempoFilter, toTimelineEven as toTimeline } from '../speed';
 
 /** Borda sem vizinho (começo ou fim de som ao lado do silêncio): rampa curtinha contra estalo. */
 export const EDGE_FADE_FRAMES = Math.round(0.003 * SAMPLE_RATE);

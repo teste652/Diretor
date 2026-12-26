@@ -8,6 +8,7 @@ import { isWave, wavesChanged } from './waves';
 import { CUT_ZOOM_MAX, cutZoomOps, type CutZoomOp, planCutZoom, planSceneZoom, sceneZoomOps, type SceneZoomOp } from './sceneZoom';
 import { groupBlock, groupOps, moveAll, pinBlock, pinOps, planPin, simplifyOps, SMOOTH_PROPS, ungroupOps } from './attachOps';
 import { ARRANGE_KEYS, type ArrangeSpec, arrangeErrors, arrangeOps } from './arrange';
+import { planBeatCuts } from './beatCuts';
 import { ADD_DRAWING_KEYS, type AddDrawingSpec, drawingErrors, drawingOps } from './svgImport';
 import { ADD_PIECE_KEYS, type AddPieceSpec, CLICK_KEYS, type ClickSpec, clickErrors, clickOps, pieceDef, pieceErrors, pieceOps } from './kit';
 import { changeExtras, extrasErrors, LEVEL_MAX, type LayerRepeat, type LayerShadow, readExtras } from './layerExtras';
@@ -223,7 +224,7 @@ import { edgeTrackStore, followEdgeOps } from './edgeFollow';
 import { solveStore } from './glue';
 import { followShapeOps } from './maskFollow';
 import { KEYS_MAX } from './keyText';
-import { toTimeline } from './speed';
+import { speedAt, speedCurve, syncSpeed, toTimeline } from './speed';
 import { edgePlaceAt } from './render';
 import {
   type EdgeEdit,
@@ -243,7 +244,7 @@ import {
 import { DEFAULT_VOICE, type VoiceSettings, voiceErrors } from './audio/voice';
 import { type ClipSoundFx, isSoundFxPreset, mergeSoundFx, normalizeSoundFx, SOUND_FX_IDS, soundFxErrors, soundFxName, soundFxPreset } from './audio/soundFx';
 import { mergeTone, toneErrors, type ToneKey } from './audio/tone';
-import { normalizeBeats } from './beats';
+import { normalizeBeats, normalizeForce } from './beats';
 import { FOLLOW_TOLERANCE_MAX, FOLLOW_TOLERANCE_MIN, type FollowTarget, followOps, trackStore } from './tracking';
 import { cutKeyframes, partitionKeyframes, remapKeyframes, retimeKeyframes, sameGroup } from './keyframes';
 import { colorToNum, defaultProps, ease, evalClipProp, evalProp, evalShape, isRgbProp, numToColor, isShapeProp, isSpaceProp, keyframeAt, keyframeGroups, propDef, readShapePts, shapeMark, sortedKeyframes } from './properties';
@@ -931,7 +932,7 @@ export type Op =
   /** O resultado do erase (só a interface e as macros usam). */
   | { op: 'setErase'; clipId: string; items: EraseItem[] | null }
   /** Batidas de um arquivo da Mídia (s do arquivo): marcam a música na linha do tempo e puxam o ímã. null tira. */
-  | { op: 'setBeats'; mediaId: string; beats: number[] | null }
+  | { op: 'setBeats'; mediaId: string; beats: number[] | null; /** A força de cada batida (0 a 1), uma para cada tempo. */ force?: number[] }
   /** O começo de cada palavra (s do arquivo), achado pelo som: marca o clipe e acerta os títulos na voz. null tira. */
   | { op: 'setWordStarts'; mediaId: string; words: number[] | null }
   /**
@@ -1000,6 +1001,8 @@ export type Op =
   | ({ op: 'click' } & ClickSpec)
   /** Várias camadas juntas (src/core/arrange.ts): alinhar, distribuir, entrar uma depois da outra, acabar juntas. */
   | ({ op: 'arrange' } & ArrangeSpec)
+  /** Cortar na batida: cada vídeo de `clipIds` (fileira principal) passa a durar `every` batidas, um atrás do outro; "strong": até a próxima batida forte. */
+  | { op: 'beatCut'; clipIds: string[]; every: number | 'strong' }
   /**
    * Efeito de vídeo pronto (os mesmos do botão Efeitos: VHS, anos 80, glitch, hacker, filme antigo, câmera): um bloco
    * na faixa Efeitos que muda tudo o que está embaixo dele no trecho. Vira uma addClip (e a força, se pedida).
@@ -1170,7 +1173,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setPaint: ['clipId', 'strokes'],
   erase: ['clipId', 'id', 'at', 'to', 'area', 'soft', 'off', 'remove'],
   setErase: ['clipId', 'items'],
-  setBeats: ['mediaId', 'beats'],
+  setBeats: ['mediaId', 'beats', 'force'],
   setWordStarts: ['mediaId', 'words'],
   group: ['clipIds', 'id', 'name'],
   ungroup: ['clipId'],
@@ -1190,6 +1193,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addDrawing: ADD_DRAWING_KEYS,
   click: CLICK_KEYS,
   arrange: ARRANGE_KEYS,
+  beatCut: ['clipIds', 'every'],
   addEffect: ['effect', 'at', 'duration', 'id', 'amount', 'camera', 'seed', 'shine'],
   addShine: ADD_SHINE_KEYS,
   addSoundEffect: ['effect', 'at', 'duration', 'id', 'amount'],
@@ -2363,6 +2367,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           push('invalid_param', `${d.label} só vale com o 3D da camada ligado: mande antes {"op":"updateClip","clipId":"${c.id}","set":{"threeD":true}}.`);
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && (d.name === 'stretchX' || d.name === 'stretchY') && isGroup(c) && !is3D(c))
           push('invalid_param', `Um grupo plano muda de tamanho por igual (scale). Para a largura e a altura separadas, ligue antes o 3D dele: {"op":"updateClip","clipId":"${c.id}","set":{"threeD":true}}.`);
+        if (o.op === 'setProperty' && d.name === 'speed') push('invalid_param', `A velocidade parada é do clipe: {"op":"updateClip","clipId":"${c.id}","set":{"speed":2}}. Para ela mudar ao longo do clipe (curva de velocidade), use setKeyframe com prop "speed".`);
+        if (o.op === 'setKeyframe' && d.name === 'speed' && isFrozen(c)) push('invalid_param', 'O quadro parado não anda no arquivo: não tem curva de velocidade.');
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && d.look && !hasLook(c, d.name))
           push('invalid_param', `${d.label} só vale com essa parte ligada: mande antes {"op":"updateClip","clipId":"${c.id}","set":${lookHint(d.name)}}.`);
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && !d.shape) {
@@ -2844,6 +2850,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       const m = p.media.find((x) => x.id === o.mediaId);
       if (!m || !m.hasAudio) push('target_not_found', `A mídia "${String(o.mediaId)}" não existe ou não tem som.`);
       else if (o.beats !== null && !normalizeBeats(o.beats, m.duration)) push('invalid_param', 'beats: a lista dos tempos das batidas (segundos do arquivo), ou null para tirar.');
+      else if (o.force !== undefined && (!Array.isArray(o.force) || o.force.some((v) => !isNum(v) || v < 0 || v > 1))) push('invalid_param', 'force: a força de cada batida, de 0 a 1, uma para cada tempo de beats.');
       break;
     }
     case 'setPaint':
@@ -3170,6 +3177,17 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     case 'arrange':
       for (const e of arrangeErrors(p, o as unknown as Record<string, unknown>)) push('invalid_param', e);
       break;
+    case 'beatCut': {
+      if (!Array.isArray(o.clipIds) || !o.clipIds.every(isStr)) {
+        push('invalid_param', 'clipIds: a lista dos vídeos a cortar na batida.');
+        break;
+      }
+      const plan = planBeatCuts(p, o.clipIds, o.every);
+      if (plan.error) push('invalid_param', plan.error);
+      else if (!plan.cut) push('invalid_param', 'Nenhum destes vídeos chega a uma batida: o arquivo acaba antes, ou a música termina antes deles.');
+      // Faixa travada no caminho: quem recusa é cada trimClip, na hora de expandir.
+      break;
+    }
     case 'click':
       for (const e of clickErrors(p, o as unknown as Record<string, unknown>)) push('invalid_param', e);
       if (o.id !== undefined && (!isStr(o.id) || findClip(p, o.id))) push('invalid_param', `id "${String(o.id)}" já existe ou não vale.`);
@@ -3430,8 +3448,9 @@ export function trimLimits(p: Project, c: Clip, edge: TrimEdge): { min: number; 
     // As bordas andam na linha do tempo; com velocidade, um segundo da tela gasta `speed` segundos do arquivo.
     const sp = speedOf(c);
     const mediaDur = m?.duration ?? sourceEnd(c);
-    if (edge === 'start') return { min: -c.in / sp, max: room };
-    return { min: -room, max: Math.max(0, (mediaDur - sourceEnd(c)) / sp) };
+    // Com curva de velocidade, o que entra a mais anda na velocidade da ponta (o primeiro ou o último ponto da curva).
+    if (edge === 'start') return { min: -c.in / (speedCurve(c) ? speedAt(c, c.start) : sp), max: room };
+    return { min: -room, max: Math.max(0, (mediaDur - sourceEnd(c)) / (speedCurve(c) ? speedAt(c, c.start + c.duration) : sp)) };
   }
   if (edge === 'start') return { min: -c.start, max: room };
   return { min: -room, max: 3600 };
@@ -3773,6 +3792,7 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'addPiece') return applyOps(p, pieceOps(p, o)).applied;
   if (o.op === 'addDrawing') return applyOps(p, drawingOps(p, o)).applied;
   if (o.op === 'arrange') return applyOps(p, arrangeOps(p, o)).applied;
+  if (o.op === 'beatCut') return applyOps(p, planBeatCuts(p, o.clipIds, o.every).ops).applied;
   if (o.op === 'click') return applyOps(p, clickOps(p, o)).applied;
   if (o.op === 'addEffect') return applyOps(p, effectOps(p, o)).applied;
   if (o.op === 'addSoundEffect') return applyOps(p, soundEffectOps(p, o)).applied;
@@ -4613,6 +4633,9 @@ function applyPrimitive(p: Project, o: Op): void {
         const ratio = speedOf(c) / sp;
         const scaled = Math.max(MIN_DURATION, round(c.duration * ratio));
         retimeKeyframes(c, scaled, ratio);
+        // A curva de velocidade inteira sobe ou desce junto: a forma dela fica, a média vira a velocidade pedida.
+        const curve = speedCurve(c);
+        if (curve) curve.keyframes = curve.keyframes.map((k) => ({ ...k, v: Math.min(SPEED_MAX, Math.max(SPEED_MIN, k.v / ratio)) }));
         retimeClipTags(p, c.id, (at) => at * ratio);
         eachInnerFx(c, (fx) => retimeFx(fx, c.duration, scaled, (t) => t * ratio));
         retimeEdges(c, scaled, (t) => t * ratio);
@@ -4767,6 +4790,8 @@ function applyPrimitive(p: Project, o: Op): void {
       // Início: o conteúdo anda -d dentro do clipe. O vídeo fica no lugar (sem
       // buraco no começo); o texto mantém o fim no lugar.
       const nd = round(c.duration - d);
+      // Com curva de velocidade, o arquivo no corte novo é o quadro que a imagem mostrava ali (antes de os pontos andarem).
+      const cutSrc = isMediaClip(c) && speedCurve(c) ? toSource(c, c.start + d) : null;
       remapKeyframes(c, nd, -d);
       retimeClipTags(p, c.id, (at) => at - d);
       eachInnerFx(c, (fx) => retimeFx(fx, c.duration, nd, (t) => t - d));
@@ -4775,7 +4800,7 @@ function applyPrimitive(p: Project, o: Op): void {
       // O quadro parado não anda no arquivo: o mesmo quadro continua.
       if (isFrozen(c)) return;
       // Com velocidade, cada segundo da tela é `speed` segundos do arquivo.
-      if (isMediaClip(c)) c.in = Math.max(0, round(c.in + d * speedOf(c)));
+      if (isMediaClip(c)) c.in = Math.max(0, cutSrc ?? round(c.in + d * speedOf(c)));
       else c.start = round(c.start + d);
       return;
     }
@@ -4793,7 +4818,8 @@ function applyPrimitive(p: Project, o: Op): void {
       piece.props = right;
       // in = c.in + L × velocidade, sem arredondar: o arquivo continua exatamente onde o original para. O quadro parado
       // fica no mesmo quadro.
-      if (isMediaClip(piece) && !isFrozen(piece)) piece.in += L * speedOf(piece);
+      // Com curva de velocidade, é o quadro que a imagem mostra no corte (cada pedaço fica com a média da parte dele).
+      if (isMediaClip(piece) && !isFrozen(piece)) piece.in = isMediaClip(c) && speedCurve(c) ? toSource(c, c.start + L) : piece.in + L * speedOf(piece);
       // O som entra aos poucos no começo do primeiro pedaço e sai aos poucos no fim do último.
       if (isMediaClip(piece) && isMediaClip(c)) {
         piece.fadeIn = 0;
@@ -5198,6 +5224,10 @@ function applyPrimitive(p: Project, o: Op): void {
       const beats = normalizeBeats(o.beats, m.duration);
       if (beats) m.beats = beats;
       else delete m.beats;
+      // A força só vale junto com as batidas dela (a lista que veio, sem nenhuma tirada na arrumação).
+      const force = Array.isArray(o.beats) && beats?.length === o.beats.length ? normalizeForce(o.force, beats) : null;
+      if (force) m.beatForce = force;
+      else delete m.beatForce;
       return;
     }
     case 'setErase': {
@@ -5310,6 +5340,8 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
         return;
       }
       applyPrimitive(p, prim);
+      // Curva de velocidade: a média (speed do clipe) acompanha os pontos e a duração de agora.
+      for (const c of p.clips) if (c.kind === 'video' && c.props.speed) syncSpeed(c, p.media.find((m) => m.id === c.mediaId)?.duration);
       wavesChanged();
       applied.push(prim);
     }
@@ -5366,7 +5398,7 @@ export function touchedClipIds(ops: Op[]): string[] {
     if (o.op === 'addEffect' && isStr(o.id)) ids.add(o.id);
     if (o.op === 'addSoundEffect' && isStr(o.id)) ids.add(o.id);
     if (o.op === 'cameraPass' && isStr(o.id)) ids.add(o.id);
-    if (o.op === 'arrange' && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
+    if ((o.op === 'arrange' || o.op === 'beatCut') && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
     if ((o.op === 'addPiece' || o.op === 'addDrawing' || o.op === 'click') && isStr(o.id)) ids.add(o.id);
     if (o.op === 'addShine' && isStr(o.id) && o.clipId === undefined) ids.add(o.id);
   }
@@ -5552,6 +5584,8 @@ export function describeOp(o: Op): string {
       return o.name ? `Desenho: ${o.name}` : 'Desenho';
     case 'arrange':
       return o.value ? `Mudar em várias: ${o.value.prop === 'level' ? 'Na frente' : (propDef(o.value.prop)?.label ?? o.value.prop)}` : o.words !== undefined ? 'Acertar na voz' : o.beats ? 'Na batida da música' : o.align ? 'Alinhar camadas' : o.distribute ? 'Distribuir camadas' : o.stagger !== undefined ? 'Uma depois da outra' : 'Acabar juntas';
+    case 'beatCut':
+      return 'Cortar na batida';
     case 'click':
       return 'Clique';
     case 'addEffect':
