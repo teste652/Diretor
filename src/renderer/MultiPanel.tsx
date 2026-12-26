@@ -181,6 +181,8 @@ export function MultiPanel() {
           Agrupar
         </button>
       </div>
+      {/* Com vídeos escolhidos, é o que um editor mais procura aqui: fica em cima. */}
+      <BeatCutField />
       <WaveButton list={list} />
       <MorphButton list={list} />
       <ValueRow list={list} arrange={arrange} />
@@ -225,7 +227,6 @@ export function MultiPanel() {
           </button>
         </div>
       </div>
-      <BeatCutField />
       {beatsOnTimeline(session.view).length > 0 && videos.length < list.length && (
         <div className="field">
           <label title="Cada camada começa numa batida da música, na ordem em que você escolheu, a partir da batida mais perto da primeira.">Na batida</label>
