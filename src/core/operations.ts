@@ -293,6 +293,8 @@ export type ClipChanges = {
   speed?: number;
   /** Tela Motion 3D: liga ou desliga o 3D da camada (vídeo, título, imagem, forma). */
   threeD?: boolean;
+  /** Camada 3D: aparece como se estivesse no meio do quadro, onde quer que esteja (false ou null: a perspectiva da câmera). */
+  ownPerspective?: boolean | null;
   /** Seguir outra camada 3D ou câmera (null solta). */
   parentId?: string | null;
   /** Volume do texto, da forma ou da imagem 3D (null tira: fica plano). */
@@ -616,6 +618,8 @@ export type NewClipSpec = {
   matte?: ClipMatte;
   /** Já no espaço 3D (vídeo, título, imagem, forma). */
   threeD?: boolean;
+  /** Camada 3D: aparece como se estivesse no meio do quadro, onde quer que esteja (false ou null: a perspectiva da câmera). */
+  ownPerspective?: boolean | null;
   /** Segue esta camada 3D ou câmera. */
   parentId?: string;
   /** Só na forma: é um grupo (invisível), com o ponto do meio (px, a partir do meio do quadro). Use a operação group. */
@@ -1128,12 +1132,12 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'wordSpacing', 'lineHeight', 'glow', 'neon'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'morph', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY'];
+const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'morph', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective'];
 /** A faixa do clipe novo: a Sons, quando pedida, ou a do tipo dele. */
 const specTrack = (p: Project, s: Pick<NewClipSpec, 'kind' | 'track'>) => (s.track === 'sounds' ? p.tracks.find((t) => t.kind === 'sounds') : trackForKind(p, s.kind));
-const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'freeze'];
+const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective', 'freeze'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
@@ -1922,9 +1926,13 @@ function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown;
 function validate3dFields(
   p: Project,
   c: { id?: string; kind: ClipKind },
-  f: { threeD?: unknown; parentId?: unknown; solid?: unknown },
+  f: { threeD?: unknown; parentId?: unknown; solid?: unknown; ownPerspective?: unknown },
   push: (code: OpError['code'], m: string) => void,
 ): void {
+  if (f.ownPerspective !== undefined && f.ownPerspective !== null) {
+    if (typeof f.ownPerspective !== 'boolean') push('invalid_param', 'ownPerspective deve ser true ou false.');
+    else if (!isLayer3DKind(c.kind)) push('invalid_param', 'ownPerspective (perspectiva própria) vale para vídeo, título, imagem e forma no 3D.');
+  }
   if (f.threeD !== undefined) {
     if (typeof f.threeD !== 'boolean') push('invalid_param', 'threeD deve ser true ou false.');
     else if (!isLayer3DKind(c.kind)) push('invalid_param', c.kind === 'camera' ? 'A câmera já está sempre no 3D.' : `${c.kind} não vai para o espaço 3D (só vídeo, título, imagem e forma).`);
@@ -4416,6 +4424,10 @@ function follow3dGroup(p: Project, c: Clip, s: Pick<ClipChanges, 'threeD' | 'par
 }
 
 function apply3dChanges(c: Clip, s: ClipChanges): void {
+  if (s.ownPerspective !== undefined && isLayer3DKind(c.kind)) {
+    if (s.ownPerspective) (c as Layer3DClip).ownPerspective = true;
+    else delete (c as Layer3DClip).ownPerspective;
+  }
   if (s.threeD !== undefined && isLayer3DKind(c.kind)) {
     const l = c as Layer3DClip;
     if (s.threeD) l.threeD = true;
@@ -4557,6 +4569,7 @@ function applyPrimitive(p: Project, o: Op): void {
       let clip: Clip;
       const l3d = {
         ...(s.threeD ? { threeD: true } : {}),
+        ...(s.ownPerspective && isLayer3DKind(s.kind) ? { ownPerspective: true } : {}),
         ...(s.parentId ? { parentId: s.parentId } : {}),
         ...(s.mask && isMaskKind(s.kind) && normalizeMask(s.mask) ? { mask: normalizeMask(s.mask) as ClipMask } : {}),
         ...(s.matte && isMaskKind(s.kind) && normalizeMatte(s.matte) ? { matte: normalizeMatte(s.matte) as ClipMatte } : {}),

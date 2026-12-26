@@ -256,3 +256,22 @@ describe('surgimento de cada palavra, separado do movimento', () => {
     expect(() => applyOps(p, [{ op: 'textEffect', clipId: 't', effect: 'letterCurve', fadeTime: 80, fadeEase: 'easeInOut' } as Op])).not.toThrow();
   });
 });
+
+describe('perspectiva própria', () => {
+  const turned = (x: number, own: boolean) => run(createProject(), [box('q', { threeD: true, ...(own ? { ownPerspective: true } : {}) }), set('q', 'rotY', 50), set('q', 'x', x)]);
+  it('sem ela, a mesma camada virada muda de largura longe do meio; com ela, fica igual e no mesmo lugar', () => {
+    const [mid, far] = [span(turned(0, false), 'q'), span(turned(400, false), 'q')];
+    expect(Math.abs(mid.width - far.width)).toBeGreaterThan(30);
+    const [mid2, far2] = [span(turned(0, true), 'q'), span(turned(400, true), 'q')];
+    expect(mid2.width).toBeCloseTo(mid.width, 3);
+    expect(far2.width).toBeCloseTo(mid.width, 3);
+    // O desenho inteiro andou 400 px, como andaria uma camada plana.
+    expect(far2.mid - mid2.mid).toBeCloseTo(400, 3);
+  });
+  it('quem segue uma camada com ela vai junto, como uma peça só', () => {
+    const p = run(createProject(), [box('pai', { threeD: true, ownPerspective: true }), box('f', { threeD: true, parentId: 'pai' }), set('pai', 'rotY', 50), set('f', 'y', 300)]);
+    const at = (x: number) => span(run(p, [set('pai', 'x', x)]), 'f');
+    expect(at(400).width).toBeCloseTo(at(0).width, 3);
+    expect(at(400).mid - at(0).mid).toBeCloseTo(400, 3);
+  });
+});

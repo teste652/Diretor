@@ -305,6 +305,8 @@ export interface Layer3DFields extends LayerExtras {
   threeD?: boolean;
   /** Ficou 3D por estar num grupo 3D: ao sair dele, volta a ser plana. */
   flatOutside?: boolean;
+  /** No 3D: a camada aparece como se estivesse no meio do quadro, onde quer que esteja (src/core/scene3d.ts, ownView). */
+  ownPerspective?: boolean;
   /** Segue outra camada 3D (ou uma câmera): a posição, o giro e o tamanho dela somam aos desta. */
   parentId?: string;
   /** Máscaras (src/core/mask.ts): a forma, os pontos e o inverter; os números são as propriedades mask* do clipe. */
@@ -1369,6 +1371,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     ? {
         ...(c.threeD === true ? { threeD: true } : {}),
         ...(c.threeD === true && c.flatOutside === true && typeof c.parentId === 'string' && c.parentId ? { flatOutside: true } : {}),
+        ...(c.ownPerspective === true ? { ownPerspective: true } : {}),
         ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}),
         ...(mask ? { mask } : {}),
         ...(matte ? { matte } : {}),

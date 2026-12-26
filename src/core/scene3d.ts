@@ -208,6 +208,44 @@ export function worldMatrix(p: Project, c: Layer3DClip | CameraClip, t: number, 
     m = multiply(pm, m);
     par = parentOf(p, par);
   }
+  return c.kind === 'camera' ? m : ownView(p, c, t, shown, m);
+}
+
+/**
+ * Perspectiva própria (`ownPerspective`): a camada aparece como se estivesse no meio do quadro, onde quer que esteja.
+ * Sem isto, a mesma camada virada 50° no canto sai mais estreita ou mais larga que no meio, porque a câmera a vê de
+ * lado. A conta: no espaço da câmera, a camada vai para o eixo dela e volta para o lugar inclinando junto com a
+ * profundidade (o mesmo que deslocar a lente só para ela); o meio dela fica no mesmo ponto da tela e na mesma
+ * distância. Vale a de quem está mais para fora na corrente (o grupo, ou a camada seguida): os de dentro vão juntos,
+ * como uma peça só.
+ */
+function ownView(p: Project, c: Layer3DClip, t: number, shown: ShownTime | undefined, m: Mat4): Mat4 {
+  let owner: Layer3DClip | null = c.ownPerspective ? c : null;
+  const seen = new Set([c.id]);
+  for (let par = parentOf(p, c); par && !seen.has(par.id); par = parentOf(p, par)) {
+    seen.add(par.id);
+    if (par.kind !== 'camera' && par.ownPerspective) owner = par;
+  }
+  if (!owner) return m;
+  const cam = cameraAt(p, t).world;
+  const view = invert(cam);
+  // O meio de quem manda, sem a própria correção (senão um chamaria o outro sem fim).
+  const center = owner === c ? apply(m, [0, 0, 0]) : apply(rawWorld(p, owner, t, shown), [0, 0, 0]);
+  const [cx, cy, cz] = apply(view, center);
+  if (!(cz < -1e-6) || (Math.abs(cx) < 1e-9 && Math.abs(cy) < 1e-9)) return m;
+  // prettier-ignore
+  const lens: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, cx / cz, cy / cz, 1, 0, -cx, -cy, 0, 1];
+  return multiply(cam, multiply(lens, multiply(view, m)));
+}
+
+/** A matriz da corrente sem a perspectiva própria. */
+function rawWorld(p: Project, c: Layer3DClip, t: number, shown?: ShownTime): Mat4 {
+  let m = localMatrix(p, c, t, shown);
+  const seen = new Set([c.id]);
+  for (let par = parentOf(p, c); par && !seen.has(par.id); par = parentOf(p, par)) {
+    seen.add(par.id);
+    m = multiply(par.kind === 'camera' ? multiply(localMatrix(p, par, t), translation([0, 0, -cameraDistance(p.settings.width, p.settings.height)])) : localMatrix(p, par, t, shown), m);
+  }
   return m;
 }
 
