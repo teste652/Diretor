@@ -112,7 +112,7 @@ export type AddMapSpec = MapParts & {
   duration?: number;
   look?: string;
   color?: string;
-  /** Quanto do quadro o lugar ocupa (0,2 a 1,5) e onde fica o meio dele (px, a partir do meio do quadro). */
+  /** Quanto do quadro o lugar ocupa (0,2 a 5; acima de 1, só um pedaço dele aparece) e onde fica o meio dele (px, a partir do meio do quadro). */
   size?: number;
   x?: number;
   y?: number;
@@ -121,6 +121,8 @@ export type AddMapSpec = MapParts & {
   borders?: boolean;
   /** false: sem a cor de dentro (só a linha do contorno). */
   fill?: boolean;
+  /** false: sem a linha de fora do lugar. */
+  edge?: boolean;
   /** false: sem o fundo do visual (o mapa por cima do vídeo). */
   background?: boolean;
   /** Começa no globo e desce até o lugar; em segundos ou true (3 s). */
@@ -132,7 +134,7 @@ export type AddMapSpec = MapParts & {
 };
 export type AddToMapSpec = MapParts & { mapId: string; at?: number; names?: boolean };
 const PART_KEYS = ['places', 'routes', 'scan', 'scanTime', 'names'];
-export const ADD_MAP_KEYS = ['place', 'id', 'at', 'duration', 'look', 'color', 'size', 'x', 'y', 'around', 'borders', 'fill', 'background', 'zoom', 'draw', ...PART_KEYS];
+export const ADD_MAP_KEYS = ['place', 'id', 'at', 'duration', 'look', 'color', 'size', 'x', 'y', 'around', 'borders', 'fill', 'edge', 'background', 'zoom', 'draw', ...PART_KEYS];
 export const ADD_TO_MAP_KEYS = ['mapId', 'at', ...PART_KEYS];
 const ITEM_KEYS = ['place', 'lat', 'lon', 'name', 'color', 'value', 'text', 'as'];
 export const MAP_ITEMS_MAX = 60;
@@ -192,11 +194,11 @@ export function mapErrors(p: Project, s: Record<string, unknown>, adding: boolea
     if (s.look !== undefined && !MAP_LOOK_IDS.includes(s.look as string)) out.push(`look: ${MAP_LOOK_IDS.join(', ')}.`);
     if (s.color !== undefined && colorToNum(String(s.color)) === null) out.push('color deve ser uma cor #rrggbb.');
     num('duration', 1, 36_000);
-    num('size', 0.2, 1.5);
+    num('size', 0.2, 5);
     num('x', -10_000, 10_000);
     num('y', -10_000, 10_000);
     if (s.zoom !== undefined && typeof s.zoom !== 'boolean') num('zoom', 1, 20);
-    for (const k of ['around', 'borders', 'fill', 'background', 'draw'] as const) if (s[k] !== undefined && typeof s[k] !== 'boolean') out.push(`${k} deve ser true ou false.`);
+    for (const k of ['around', 'borders', 'fill', 'edge', 'background', 'draw'] as const) if (s[k] !== undefined && typeof s[k] !== 'boolean') out.push(`${k} deve ser true ou false.`);
   }
   num('at', 0, 36_000);
   num('scanTime', 0.5, 30);
@@ -236,18 +238,25 @@ export function mapErrors(p: Project, s: Record<string, unknown>, adding: boolea
     const { width: W, height: H } = p.settings;
     for (const it of [...((items as MapItem[] | undefined) ?? []), ...((s.routes as [string, string][] | undefined) ?? []).flat().map((place): MapItem => ({ place, as: 'ponto' }))]) {
       const spot = spotOf(it, map!, view);
-      if (!spot || Math.abs(spot.at[0]) > W / 2 || Math.abs(spot.at[1]) > H / 2) out.push(`${it.place ?? 'O ponto'} fica fora deste mapa (${map!.name}). Use um mapa maior (o país, o continente ou o mundo) ou um size menor.`);
+      if (!spot || Math.abs(spot.at[0]) > W / 2 || Math.abs(spot.at[1]) > H / 2) out.push(`${it.place === undefined ? 'O ponto' : (itemPlace(it, map!) as Place).name} fica fora deste mapa (${map!.name}). Use um mapa maior (o país, o continente ou o mundo) ou um size menor.`);
     }
   }
   return out;
 }
 
 /** O enquadramento do mapa novo. */
-export function viewFor(p: Project, s: Pick<AddMapSpec, 'size' | 'x' | 'y' | 'zoom'>, place: Place): MapView {
+export function viewFor(p: Project, s: Pick<AddMapSpec, 'size' | 'x' | 'y' | 'zoom' | 'places' | 'fill' | 'edge' | 'borders' | 'around'>, place: Place): MapView {
   const { width: W, height: H } = p.settings;
   const size = s.size ?? (place.kind === 'mundo' ? 1 : 0.8);
-  const area = placeArea(place);
+  const area = onlyMarked(s, place) ?? placeArea(place);
   return fitView(area, place.kind === 'mundo' ? 'mundo' : s.zoom ? 'globo' : 'plano', W * size * (W > H ? 0.94 : 1.1), H * size * (W > H ? 1.08 : 0.94), s.x ?? 0, s.y ?? 0);
+}
+
+/** Sem nada do lugar além do que está marcado (alguns estados soltos), o quadro é o deles. */
+function onlyMarked(s: Pick<AddMapSpec, 'places' | 'fill' | 'edge' | 'borders' | 'around'>, map: Place): Areas | null {
+  if (s.fill !== false || s.edge !== false || s.borders !== false || s.around !== false) return null;
+  const list = (s.places ?? []).filter((it) => it.place !== undefined && it.as !== 'ponto').map((it) => itemPlace(it, map) as Place).filter((x) => x.kind !== 'cidade' && x.kind !== 'mundo');
+  return list.length ? list.flatMap(placeArea) : null;
 }
 
 /** O contorno do lugar do mapa (uma cidade do mundo, que só tem o ponto, vale um círculo de uns 60 km). */
@@ -429,7 +438,7 @@ export function mapOps(p: Project, s: AddMapSpec): Op[] {
     if (inner) b.keys(inner, 'opacity', [[drawTime * 0.5, 0, 'easeOut'], [drawTime * 1.1, 1]]);
   }
   // No mundo, cada país já tem a borda dele; sem as terras pintadas, sobra o contorno delas.
-  if (place.kind !== 'mundo' || s.fill === false) {
+  if (s.edge !== false && (place.kind !== 'mundo' || s.fill === false)) {
     const edge = b.draw(`${id}_contorno`, 'Contorno', outline(view, { lines: [ringsOf(area)] }, { region, small: 5 * u }), { hollow: true, stroke: l.accent, strokeWidth: px(4 * u), evenodd: false }, parent, t1, { level: 1, ...soft });
     if (edge) b.keys(edge, s.draw === false ? 'opacity' : 'drawTo', s.draw === false ? [[0, 0, 'easeOut'], [drawTime, 1]] : [[0, 0, 'easeInOut'], [drawTime, 100]]);
   }

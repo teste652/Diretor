@@ -4,6 +4,12 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Mapa: escolher clicando.** A tela do Mapa abre com o mundo inteiro. A **roda do mouse** (ou a pinça, ou os botões + e −) aproxima, **arrastar** anda, e o clique escolhe: primeiro o país, depois o estado, depois a cidade. O caminho no alto ("Mundo › Brasil › São Paulo") volta um nível.
+  - Clicar num pedaço de dentro pergunta o que fazer: **Usar só este lugar** ou **Marcar no mapa**.
+  - Jeitos novos: **Silhueta**, **Contorno com os estados**, **Silhueta com os estados** e **Só os marcados** (só os estados ou as cidades que você marcou, soltos, sem o resto do país).
+  - **Como fica no vídeo** mostra o quadro de verdade: ali a roda muda o tamanho do mapa e arrastar muda o lugar dele. O que sair do quadro deixa de aparecer, com aviso, e volta se couber de novo.
+  - **Salvar imagem** e **Salvar vídeo** ficam no rodapé, ao lado de **Pôr no vídeo**. O arquivo sai com o nome do lugar e do jeito ("Japão - Silhueta").
+  - Uma cidade de fora do Brasil entra como ponto no mapa do país, com o aviso de que não há contorno dela. Pela IA: `edge: false` com `fill`, `borders` e `around` desligados mostra só os marcados; `size` vai até 5.
 - **Mapa** (botão novo na linha do tempo, ao lado de Formas): o contorno e as fronteiras de verdade de qualquer país, dos estados e províncias do mundo e dos 5.570 municípios do Brasil. Escolha o lugar, clique nos estados para marcar (ou procure uma cidade), escreva o número de cada um e clique em **Pôr no vídeo**.
   - **Cinco jeitos prontos, num clique:** **Só o contorno** (a linha se desenhando), **Só o lugar** (o desenho pintado), **Com os vizinhos**, **No mapa-múndi** (o mundo inteiro com o lugar aceso) e **Do globo até o lugar**. Os dois primeiros entram por cima do vídeo.
   - **Salvar em arquivo:** o mapa ou o contorno sozinho, para usar em outro programa: o **vídeo** da animação ou a **imagem**. Sem fundo, saem transparentes (`.mov` ProRes 4444 e `.png`). Também nas Propriedades de um mapa que já está no vídeo, com os seus ajustes.
