@@ -66,6 +66,9 @@ import { FX_SPAN_MIN, fxSpan } from '../core/clipFx';
 import { TitleGallery, titleGallery } from './TitleGallery';
 import { BackgroundGallery, backgroundGallery } from './BackgroundGallery';
 import { ShapeGallery, shapeGallery } from './ShapeGallery';
+import { mapDialog } from './MapDialog';
+import { groupFold } from './groupFold';
+import { foldedAway, foldsAlone } from '../core/groupFold';
 import { EffectGallery, effectGallery } from './EffectGallery';
 import { SoundFxGallery } from './SoundFxGallery';
 import { followTrim } from './StickPanel';
@@ -1071,12 +1074,16 @@ export function Timeline() {
   const showLanes: Track['kind'][] = [];
   if (fxOpen || fxDragging === 'video') showLanes.push('effects');
   if (sfxOpen || fxDragging === 'sound') showLanes.push('sfx');
-  const LANES = lanesFor(drawn, behindOf, showLanes);
+  // Grupo fechado (um mapa nasce assim): uma barra só, com a seta que abre.
+  const foldChosen = useSyncExternalStore(groupFold.subscribe, groupFold.get);
+  const away = useMemo(() => foldedAway(drawn, foldChosen, new Set(s.selection.clipIds)), [drawn, foldChosen, s.selection.clipIds]);
+  const onView = away.size ? { ...drawn, clips: drawn.clips.filter((c) => !away.has(c.id)) } : drawn;
+  const LANES = lanesFor(onView, behindOf, showLanes);
   /** Os clipes de cada faixa (pelo nome dela): a Gráficos e a Fundo dividem os clipes da faixa Gráficos do projeto. */
   const laneClips = new Map<string, Clip[]>();
   for (const l of LANES) {
     const id = trackOf(l.kind)?.id;
-    laneClips.set(l.label, drawn.clips.filter((c) => inLane(l, c, id, behindOf)));
+    laneClips.set(l.label, onView.clips.filter((c) => inLane(l, c, id, behindOf)));
   }
   const laneRows = new Map<string, ReturnType<typeof clipRows>>();
   for (const l of LANES) if (STACKED.includes(l.kind)) laneRows.set(l.label, clipRows(laneClips.get(l.label) ?? []));
@@ -1130,7 +1137,7 @@ export function Timeline() {
     const row =
       l.kind === 'video' ? Math.max(0, Math.min(videoRows - 1, videoRows - 1 - Math.floor((clientY - el.getBoundingClientRect().top) / VIDEO_LANE_H))) : undefined;
     const id = trackOf(l.kind)?.id;
-    const r = closeGapOps(view, view.clips.filter((c) => inLane(l, c, id, behindOf)), timeAt(clientX), row);
+    const r = closeGapOps(view, view.clips.filter((c) => !away.has(c.id) && inLane(l, c, id, behindOf)), timeAt(clientX), row);
     if (!r) return showToast('Dois cliques num espaço vazio entre dois clipes puxam o de depois para grudar no de antes.');
     if ('error' in r) return showToast(r.error, true);
     if (run(r.ops, 'Fechar espaço vazio')) playback.seek(r.gap[0]);
@@ -1245,6 +1252,9 @@ export function Timeline() {
           {Icon.shapes} Formas
         </button>
         <ShapeGallery anchor={shapesBtn} />
+        <button className="btn" title="Mapa de um país, estado ou cidade: contorno, destaques com número, scanner, rotas e zoom do globo" onClick={() => mapDialog.set('novo')} data-testid="add-map">
+          {Icon.world} <span className="tl-tight2">Mapa</span>
+        </button>
         <button ref={bgBtn} className={`btn ${bgOpen ? 'on' : ''}`} title="Fundos prontos: cores, degradês, grids e fundos que se mexem" onClick={() => backgroundGallery.toggle()} data-testid="add-background">
           {Icon.grid} <span className="tl-tight2">Fundo</span>
         </button>
@@ -1468,6 +1478,7 @@ export function Timeline() {
                         viewportLeft={videoMedia ? area.left : 0}
                         viewportWidth={videoMedia ? area.width : 0}
                         selected={selectedIds.has(c.id)}
+                        folded={isGroup(c) ? (foldChosen.get(c.id) ?? foldsAlone(drawn, c)) : undefined}
                         covered={coverage.get(c.id)}
                         isNewDraft={draft.addedClipIds.has(c.id)}
                         draftKfs={draft.keyframeIds}
@@ -1695,6 +1706,8 @@ const ClipBlock = memo(function ClipBlock(props: {
   viewportLeft: number;
   viewportWidth: number;
   selected: boolean;
+  /** Grupo: fechado (só a barra dele) ou com as camadas de dentro à vista. */
+  folded?: boolean;
   isNewDraft: boolean;
   draftKfs: ReadonlySet<string>;
   /** O ponto selecionado, só quando é deste clipe. */
@@ -1777,7 +1790,18 @@ const ClipBlock = memo(function ClipBlock(props: {
         <span className="label">
           {props.isNewDraft ? 'Rascunho da IA · ' : ''}
           {in3D(c) && <i className="d3">3D</i>}
-          {isGroup(c) && <i className="d3">grupo</i>}
+          {props.folded !== undefined && (
+            <button
+              className="grp-fold"
+              title={props.folded ? 'Mostrar as camadas de dentro deste grupo' : 'Guardar as camadas de dentro numa barra só (o vídeo não muda)'}
+              aria-expanded={!props.folded}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => groupFold.toggle(c.id, !props.folded)}
+              data-testid="group-fold"
+            >
+              {props.folded ? '▸' : '▾'} grupo
+            </button>
+          )}
           {c.kind === 'video' && c.freeze && <i className="fz">{Icon.freeze}</i>}
           {c.kind === 'effect' && <i className="fz">{Icon.fx}</i>}
           {c.kind === 'sfx' && <i className="fz sfx-ico-tl">{soundFxPreset(c.soundFx.preset)?.icon}</i>}

@@ -4,6 +4,15 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Mapa** (botão novo na linha do tempo, ao lado de Formas): o contorno e as fronteiras de verdade de qualquer país, dos estados e províncias do mundo e dos 5.570 municípios do Brasil. Escolha o lugar, clique nos estados para marcar (ou procure uma cidade), escreva o número de cada um e clique em **Pôr no vídeo**.
+  - **Mapa completo, Só o lugar ou Só a linha:** o mapa com os vizinhos e o fundo, só o desenho pintado, ou só o contorno se desenhando. Os dois últimos entram por cima do vídeo.
+  - **Scanner:** uma luz passa pelo mapa e cada informação aparece quando ela chega no lugar. Nas quatro direções.
+  - **Cartões com número:** o número conta até o valor ("32.000 compradores", "R$ 4,5 mi"), ligado ao lugar por uma linha. Quem tem mais fica com a cor mais forte.
+  - **Começar no globo:** o globo aproxima até o lugar, do mundo a uma cidade.
+  - **Rotas** entre cidades, siglas dos estados, sete visuais (Escuro, Neon, Radar, Claro, Papel antigo, Dourado e Transparente, que entra por cima do vídeo) e a cor que você quiser.
+  - Tudo vira camadas comuns dentro de um grupo: cor, texto, tempo e curva de cada pedaço continuam editáveis, e **Pôr mais coisas no mapa** (nas Propriedades) acrescenta sem mexer no que já está lá. Pela IA: `addMap` e `addToMap`.
+  - Os dados são livres para uso comercial: Natural Earth (domínio público), a malha de municípios do IBGE (dado aberto, com crédito ao IBGE) e a lista de sedes (MIT). Os créditos ficam em `licencas-dos-mapas.txt`.
+- **Grupo fechado na linha do tempo:** a barra de um grupo tem uma seta que guarda as camadas de dentro numa linha só. Um mapa já nasce fechado; a camada escolhida aparece mesmo assim, para mexer nos pontos dela.
 - **Cortar na batida:** com dois ou mais vídeos da faixa de vídeo escolhidos, o painel tem **Cortar na batida** (1, 2, 4 ou 8 batidas, ou **Nas fortes**): cada vídeo passa a durar esse tanto de batidas da música, um atrás do outro, com o corte em cima da batida. Só o fim de cada vídeo muda; o que vem depois acompanha e a música fica no lugar. Se o arquivo acaba antes, o vídeo fica com as batidas que cabem. Antes, **Na batida** com vídeos só mudava o começo de cada um e eles ficavam empilhados. Para a IA: `{"op":"beatCut","clipIds":[...],"every":4}`.
 - **Batida forte medida pelo som:** ao **Achar batidas**, o Diretor agora mede a força de cada uma (o quanto o grave bate ali). As fortes ganham o risco alto no clipe da música, e o painel diz quantas são. Antes, o risco alto era só "uma a cada quatro, contando da primeira", e caía na pancada em 3 de 15 músicas testadas. Numa música em que todas as batidas soam parecidas, nenhuma é marcada como forte. Músicas com batidas já marcadas: use **Achar batidas** de novo para ganhar as fortes.
 - **Batidas em todas as faixas:** cada batida desce como uma linha fina por todas as faixas da linha do tempo (as fortes, mais claras). Dá para ver se o corte, o título ou o efeito caem na batida sem olhar para a faixa da música.

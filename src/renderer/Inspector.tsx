@@ -1,5 +1,7 @@
 import { colorSummary } from '../core/color/grade';
 import { groupMembers, groupOf, isGroup } from '../core/attach';
+import { mapInfo } from '../core/mapInfo';
+import { mapDialog } from './MapDialog';
 import { ungroupSelection } from './editActions';
 import { type CSSProperties, useDeferredValue, useEffect, useRef, useState } from 'react';
 import { useSectionFold } from './sectionFold';
@@ -52,7 +54,7 @@ import { GlueSection } from './GluePanel';
 import { StickSection, followTrim } from './StickPanel';
 import { pages } from './pages';
 import { draftTime, maskEdit, session, useCompare, usePlayback, useSeamSelection, useSession } from './store';
-import { ColorField, NumberField, TextField, run, showToast, toHex } from './ui';
+import { ColorField, Icon, NumberField, TextField, run, showToast, toHex } from './ui';
 import { DEFAULT_SCENE_LIGHT, SCENE_LIGHT_LIMITS, type SceneLight } from '../core/sceneLight';
 import { ClipColorKeyField, ShineControls, Slider } from './ShinePanel';
 import { partnerOf, seamAfter, transitionLabel } from '../core/transitions';
@@ -150,6 +152,14 @@ function InspectorBody() {
           <label>Nome</label>
           <TextField value={c.name} onCommit={(v) => v.trim() && set({ name: v.trim() }, 'Nome do grupo')} testId="group-name" />
         </div>
+        {mapInfo(c) && (
+          <div className="section" data-testid="map-section">
+            <h4>Mapa</h4>
+            <button className="btn small" title="Marca estados e cidades, escreve números, passa o scanner ou desenha rotas; o que já está no mapa não muda" onClick={() => mapDialog.set(c.id)} data-testid="map-more">
+              {Icon.plus} Pôr mais coisas no mapa
+            </button>
+          </div>
+        )}
         <div className="group-members" data-testid="group-members">
           {groupMembers(s.view, c.id).map((m) => (
             <button key={m.id} className="btn small" title="Escolher só esta camada" onClick={() => session.setSelection({ clipIds: [m.id] })}>
