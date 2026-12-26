@@ -4,6 +4,12 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Funções novas pedidas no relatório do tutorial:**
+  - **Espelhar** (Propriedades › Tamanho e posição): **↔ Horizontal** e **↕ Vertical** viram o vídeo, a imagem ou a forma no lugar. Pela IA: `flipX` e `flipY`.
+  - **Congelar no lugar (sem empurrar):** botão direito no vídeo. O quadro parado fica por cima dos próximos 3 segundos do próprio vídeo e nada anda na linha do tempo. O **Congelar** de sempre (Shift+F) continua empurrando. Pela IA: `freezeFrame` com `push: false`, e um quadro parado direto pelo `addClip` com `freeze: true`.
+  - **Onde o contorno começa a se desenhar** (Propriedades da forma, com contorno): **Começa em (%)**, os quatro cantos do retângulo e **Desenhar ao contrário**. Vale para o Desenhar até e o Desenhar de.
+  - **Surgimento das letras separado do movimento** (Efeitos de texto que sobem, com Surgir aos poucos): **Surge em (%)** diz quanto do tempo de cada letra ela leva para aparecer, e **Curva do surgimento** escolhe a curva. A curva do movimento continua a mesma.
+  - **Perspectiva própria** (Motion 3D › Propriedades): ligada, a camada 3D aparece como se estivesse no meio do quadro, onde quer que esteja. Virada 50°, ela fica igual no canto e no centro.
 - **Consertos do relatório do tutorial** (o vídeo de 9 minutos refeito no Diretor):
   - **Máscara que sumia:** quando a placa de vídeo reiniciava (o computador dormiu, o driver travou), tudo o que tinha máscara desaparecia da prévia, do Salvar quadro e da exportação, até mexer na máscara ou reabrir o Diretor. Agora o quadro é refeito sozinho, e a exportação monta de novo o quadro que pegou a queda.
   - **Grupo dentro de grupo:** um grupo 3D dentro de um grupo comum recebia duas vezes o tamanho e o lugar do grupo de fora (em 50%, as camadas saíam com um quarto do tamanho). Agora vale uma vez só.
