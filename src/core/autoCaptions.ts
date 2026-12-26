@@ -7,7 +7,7 @@ import { audibleClips } from './audio/plan';
 import { captionWords, tallCaptionY, wordWeights } from './captions';
 import { type CaptionClip, type MediaClip, type Project, type TextStyle, isVoiceClip, projectDuration } from './model';
 import type { Op } from './operations';
-import { speedOf, toSource } from './speed';
+import { speedOf, toSourceEven as toSource } from './speed';
 import { MIN_DURATION, round, snapToFrame } from './time';
 
 /** Taxa que o Whisper lê (mono). */

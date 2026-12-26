@@ -83,7 +83,7 @@ import { useVoice } from './voice';
 import { cursorAnchoredScroll, usePinchZoom } from './pinchZoom';
 import './timeline-appearance.css';
 import './timeline-map.css';
-import { speedLabel, speedOf } from '../core/speed';
+import { hasSpeedCurve, speedLabel, speedOf } from '../core/speed';
 import { beatsOnTimeline, strongBeats, type TimelineMark } from '../core/beats';
 import { breaths } from './breaths';
 import { pages } from './pages';
@@ -1786,8 +1786,9 @@ const ClipBlock = memo(function ClipBlock(props: {
               coberto
             </i>
           )}
-          {speedOf(c) !== 1 && (
-            <i className="d3 sp" title={speedOf(c) < 1 ? 'Câmera lenta' : 'Acelerado'} data-testid="clip-speed-tag">
+          {(speedOf(c) !== 1 || hasSpeedCurve(c)) && (
+            <i className="d3 sp" title={hasSpeedCurve(c) ? 'A velocidade muda no meio do clipe (curva); o número é a média' : speedOf(c) < 1 ? 'Câmera lenta' : 'Acelerado'} data-testid="clip-speed-tag">
+              {hasSpeedCurve(c) ? '~' : ''}
               {speedLabel(speedOf(c))}
             </i>
           )}

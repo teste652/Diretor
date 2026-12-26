@@ -25,7 +25,7 @@ import { clipWaveGain, WaveCanvas, type WavePiece } from './Wave';
 import { useWaves } from './waves';
 import { LEAVE_CHOICES, MIN_CHOICES, breaths, useBreaths } from './breaths';
 import { type BreathItem, zigzagCut, zigzagTail } from '../core/audio/breathCuts';
-import { toSource } from '../core/speed';
+import { toSourceEven as toSource } from '../core/speed';
 import { clampVolume, fmtVolume } from '../core/audio/clipVolume';
 import { ClipVolumeSlider } from './ClipVolume';
 import { liveVolume, type LiveVolume, useAnyLiveVolume, useLiveVolume } from './liveVolume';

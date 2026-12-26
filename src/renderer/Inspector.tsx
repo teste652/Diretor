@@ -62,7 +62,9 @@ import { isWave } from '../core/waves';
 import { WavePanel } from './WavePanel';
 import { AnimationGallery } from './AnimationGallery';
 import { TextEffectsSection } from './TextEffects';
-import { normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedLabel, speedOf } from '../core/speed';
+import { hasSpeedCurve, normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedAt, speedCurveFit, speedLabel, speedOf, toTimeline } from '../core/speed';
+import { SPEED_SHAPES, speedShapeOps } from '../core/speedCurves';
+import { kfArea } from './KeyframeArea';
 import { tipOnce } from './tips';
 import { ClipVolumeSlider } from './ClipVolume';
 import { KeyframeNav } from './KeyframeNav';
@@ -231,7 +233,7 @@ function InspectorBody() {
             step={1 / 30}
             digits={3}
             title="Ponto de entrada no arquivo original (o clipe fica no lugar e o fim acompanha)"
-            onCommit={(v) => trim('start', (v - c.in) / speedOf(c), 'Aparar início')}
+            onCommit={(v) => trim('start', toTimeline(c, v) - c.start, 'Aparar início')}
           />
         </div>
       )}
@@ -771,6 +773,68 @@ function SpeedField({ clip: c }: { clip: Extract<Clip, { kind: 'video' | 'audio'
       {audible && soundOdd(sp) && (
         <p className="hint warn speed-warn" data-testid="clip-speed-warn">
           Em {speedLabel(sp)} o som fica estranho ({sp < 1 ? 'arrastado, com eco' : 'picotado'}). Se não precisar dele, ligue o Mudo.
+        </p>
+      )}
+      {c.kind === 'video' && !c.freeze && <SpeedCurveField clip={c} audible={audible} />}
+    </>
+  );
+}
+
+/**
+ * Curva de velocidade: a velocidade muda no meio do vídeo (corre, fica em câmera lenta, corre de novo) e o clipe
+ * continua do mesmo tamanho na linha do tempo. As prontas põem os pontos; "Ajustar" abre o gráfico deles (o mesmo dos
+ * keyframes), onde cada ponto sobe, desce e anda. O som do vídeo não segue a curva (fica na velocidade média).
+ */
+function SpeedCurveField({ clip: c, audible }: { clip: Extract<Clip, { kind: 'video' }>; audible: boolean }) {
+  const pb = usePlayback();
+  const on = hasSpeedCurve(c);
+  const fit = speedCurveFit(c);
+  const inside = pb.time >= c.start && pb.time <= c.start + c.duration;
+  return (
+    <>
+      <div className="field">
+        <label title="A velocidade muda no meio do vídeo: corre, fica em câmera lenta, corre de novo. O clipe continua do mesmo tamanho na linha do tempo; com mais velocidade, ele mostra mais do arquivo.">
+          Mudar no meio
+        </label>
+        <div className="row wrap" data-testid="speed-curve">
+          {SPEED_SHAPES.map((sh) => (
+            <button key={sh.id} className="btn small" title={sh.hint} onClick={() => run(speedShapeOps(c, sh), `Velocidade: ${sh.label.toLowerCase()}`)} data-testid={`speed-curve-${sh.id}`}>
+              {sh.label}
+            </button>
+          ))}
+          {on && (
+            <button
+              className="btn small"
+              title="Abre o gráfico da velocidade: arraste cada ponto para cima (mais rápido), para baixo (mais lento) ou para os lados (quando muda)"
+              onClick={() => {
+                kfArea.set(true);
+                kfArea.showGraph('speed');
+              }}
+              data-testid="speed-curve-edit"
+            >
+              Ajustar a curva
+            </button>
+          )}
+          {on && (
+            <button className="btn small" title="Volta à velocidade igual o tempo todo (fica a média de agora)" onClick={() => run([{ op: 'clearKeyframes', clipId: c.id, prop: 'speed' }], 'Tirar a curva de velocidade')} data-testid="speed-curve-off">
+              Tirar a curva
+            </button>
+          )}
+        </div>
+      </div>
+      {on && (
+        <p className="hint speed-warn" data-testid="speed-curve-now">
+          {inside ? `Na agulha: ${speedLabel(speedAt(c, pb.time))}. ` : ''}Média do clipe: {speedLabel(speedOf(c))}.
+        </p>
+      )}
+      {on && fit < 0.995 && (
+        <p className="hint warn speed-warn" data-testid="speed-curve-fit">
+          O arquivo acaba antes do que a curva pede: ela inteira ficou {Math.round((1 - fit) * 100)}% mais lenta para caber. Encurte o clipe ou baixe os pontos.
+        </p>
+      )}
+      {on && audible && (
+        <p className="hint warn speed-warn" data-testid="speed-curve-sound">
+          O som deste vídeo não acompanha a curva (toca na velocidade média). Se não precisar dele, ligue o Mudo.
         </p>
       )}
     </>

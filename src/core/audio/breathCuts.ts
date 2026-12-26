@@ -10,7 +10,8 @@ import { MAX_RANGES, type TimeRange, normalizeRanges } from '../ripple';
 import { type OverlapSeam, overlapSeamPlan } from '../overlapSeams';
 import { type AudioMark, KEEP_AFTER, KEEP_BEFORE, type MarkKind } from './breaths';
 import { voiceClips } from './plan';
-import { sourceEnd, toTimeline } from '../speed';
+// As marcas vêm do som, que não segue a curva de velocidade: anda igual o tempo todo.
+import { sourceEnd, toTimelineEven as toTimeline } from '../speed';
 
 export interface BreathItem {
   /** Estável entre análises: o arquivo e o começo do vão nele. */

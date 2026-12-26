@@ -49,7 +49,7 @@ import { type SourcePlayback, seekSourceVideo, shuttleSourceVideo, SourceVideoPr
 import { sourcePreview, useSourcePreview } from './sourcePreview';
 import { FullscreenButton, FullscreenTransport, PlayerButtons, isPreviewFullscreen, usePreviewFullscreen } from './FullscreenPreview';
 import { nextToPrefetch, PREFETCH_SECONDS } from './videoSlots';
-import { speedOf, toTimeline } from '../core/speed';
+import { speedAt, speedOf, toTimeline } from '../core/speed';
 import { elementRate, nextShuttleRate, shuttleLabel } from './shuttle';
 import { saveFrameAndTell } from './frameImage';
 import { liveProps } from './liveProps';
@@ -763,7 +763,8 @@ export function Preview() {
         }
         // O arquivo anda `speed` segundos por segundo da linha do tempo (velocidade do clipe), vezes a da prévia.
         // Numa rampa de velocidade, vezes a velocidade dela naquele instante.
-        const base = elementRate(speedOf(c) * (ramp ?? 1), rate);
+        // Com curva de velocidade, a do instante.
+        const base = elementRate(speedAt(c, t) * (ramp ?? 1), rate);
         // (Visto aqui, e não antes do laço: só agora se sabe se este vídeo está calado.)
         const step = cutters.size ? videosInStep(pool, p, shown, cutters) : null;
         const leadEl = step?.followers.includes(c) ? pool.peek(step.lead) : null;
@@ -775,7 +776,7 @@ export function Preview() {
           const slip = pool.slip(c, step!.lead);
           if (slip) trim.add(slip.by, slip.turn);
           lastTrim = trim.by;
-          want = src + (toTimeline(step!.lead, leadEl.currentTime) - t - trim.by) * speedOf(c);
+          want = src + (toTimeline(step!.lead, leadEl.currentTime) - t - trim.by) * speedAt(c, t);
         }
         const diff = want - el.currentTime;
         const off = Math.abs(diff);
@@ -812,7 +813,7 @@ export function Preview() {
           // Ainda longe do começo do pedaço: entra como sempre, na hora dele.
           if (Math.abs(el.currentTime - c.in) > 0.05) continue;
           el.muted = true;
-          el.playbackRate = elementRate(speedOf(c), rate);
+          el.playbackRate = elementRate(speedAt(c, c.start), rate);
           void el.play().catch(() => undefined);
         }
       for (const el of pool.all()) if (!playing.has(el) && !el.paused) el.pause();

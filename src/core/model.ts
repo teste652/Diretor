@@ -23,7 +23,7 @@ import { canHavePerson, type ClipMask, type ClipMatte, dropBrokenShapes, isMaskK
 import { type ColorKey, normalizeColorKey } from './colorKey';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { type NeonStyle, normalizeNeon } from './neon';
-import { normalizeSpeed } from './speed';
+import { normalizeSpeed, syncSpeed } from './speed';
 import { normalizeTextFx, type TextFx } from './textFx';
 import { type ClipVideoFx, type EffectSpec, effectName, normalizeClipVideoFx, normalizeEffect } from './effects';
 
@@ -1255,6 +1255,8 @@ export function parseProject(json: unknown): Project {
   dropBrokenMattes(project);
   // A forma animada da máscara por pontos que não confere com a máscara (outro número de pontos) sai.
   for (const c of project.clips) if (isMaskKind(c.kind)) dropBrokenShapes(c);
+  // Curva de velocidade: a média (speed do clipe) sai dos pontos.
+  for (const c of project.clips) if (c.kind === 'video' && c.props.speed) syncSpeed(c, project.media.find((m) => m.id === c.mediaId)?.duration);
   if (p.edgePx !== 'final') for (const c of project.clips) personEdgeToFinalPx(c);
   if (p.groupPiece !== true) stashGroupLook(project);
   return project;

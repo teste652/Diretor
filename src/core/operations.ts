@@ -224,7 +224,7 @@ import { edgeTrackStore, followEdgeOps } from './edgeFollow';
 import { solveStore } from './glue';
 import { followShapeOps } from './maskFollow';
 import { KEYS_MAX } from './keyText';
-import { toTimeline } from './speed';
+import { speedAt, speedCurve, syncSpeed, toTimeline } from './speed';
 import { edgePlaceAt } from './render';
 import {
   type EdgeEdit,
@@ -2367,6 +2367,8 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           push('invalid_param', `${d.label} só vale com o 3D da camada ligado: mande antes {"op":"updateClip","clipId":"${c.id}","set":{"threeD":true}}.`);
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && (d.name === 'stretchX' || d.name === 'stretchY') && isGroup(c) && !is3D(c))
           push('invalid_param', `Um grupo plano muda de tamanho por igual (scale). Para a largura e a altura separadas, ligue antes o 3D dele: {"op":"updateClip","clipId":"${c.id}","set":{"threeD":true}}.`);
+        if (o.op === 'setProperty' && d.name === 'speed') push('invalid_param', `A velocidade parada é do clipe: {"op":"updateClip","clipId":"${c.id}","set":{"speed":2}}. Para ela mudar ao longo do clipe (curva de velocidade), use setKeyframe com prop "speed".`);
+        if (o.op === 'setKeyframe' && d.name === 'speed' && isFrozen(c)) push('invalid_param', 'O quadro parado não anda no arquivo: não tem curva de velocidade.');
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && d.look && !hasLook(c, d.name))
           push('invalid_param', `${d.label} só vale com essa parte ligada: mande antes {"op":"updateClip","clipId":"${c.id}","set":${lookHint(d.name)}}.`);
         if ((o.op === 'setProperty' || o.op === 'setKeyframe') && !d.shape) {
@@ -3446,8 +3448,9 @@ export function trimLimits(p: Project, c: Clip, edge: TrimEdge): { min: number; 
     // As bordas andam na linha do tempo; com velocidade, um segundo da tela gasta `speed` segundos do arquivo.
     const sp = speedOf(c);
     const mediaDur = m?.duration ?? sourceEnd(c);
-    if (edge === 'start') return { min: -c.in / sp, max: room };
-    return { min: -room, max: Math.max(0, (mediaDur - sourceEnd(c)) / sp) };
+    // Com curva de velocidade, o que entra a mais anda na velocidade da ponta (o primeiro ou o último ponto da curva).
+    if (edge === 'start') return { min: -c.in / (speedCurve(c) ? speedAt(c, c.start) : sp), max: room };
+    return { min: -room, max: Math.max(0, (mediaDur - sourceEnd(c)) / (speedCurve(c) ? speedAt(c, c.start + c.duration) : sp)) };
   }
   if (edge === 'start') return { min: -c.start, max: room };
   return { min: -room, max: 3600 };
@@ -4630,6 +4633,9 @@ function applyPrimitive(p: Project, o: Op): void {
         const ratio = speedOf(c) / sp;
         const scaled = Math.max(MIN_DURATION, round(c.duration * ratio));
         retimeKeyframes(c, scaled, ratio);
+        // A curva de velocidade inteira sobe ou desce junto: a forma dela fica, a média vira a velocidade pedida.
+        const curve = speedCurve(c);
+        if (curve) curve.keyframes = curve.keyframes.map((k) => ({ ...k, v: Math.min(SPEED_MAX, Math.max(SPEED_MIN, k.v / ratio)) }));
         retimeClipTags(p, c.id, (at) => at * ratio);
         eachInnerFx(c, (fx) => retimeFx(fx, c.duration, scaled, (t) => t * ratio));
         retimeEdges(c, scaled, (t) => t * ratio);
@@ -4784,6 +4790,8 @@ function applyPrimitive(p: Project, o: Op): void {
       // Início: o conteúdo anda -d dentro do clipe. O vídeo fica no lugar (sem
       // buraco no começo); o texto mantém o fim no lugar.
       const nd = round(c.duration - d);
+      // Com curva de velocidade, o arquivo no corte novo é o quadro que a imagem mostrava ali (antes de os pontos andarem).
+      const cutSrc = isMediaClip(c) && speedCurve(c) ? toSource(c, c.start + d) : null;
       remapKeyframes(c, nd, -d);
       retimeClipTags(p, c.id, (at) => at - d);
       eachInnerFx(c, (fx) => retimeFx(fx, c.duration, nd, (t) => t - d));
@@ -4792,7 +4800,7 @@ function applyPrimitive(p: Project, o: Op): void {
       // O quadro parado não anda no arquivo: o mesmo quadro continua.
       if (isFrozen(c)) return;
       // Com velocidade, cada segundo da tela é `speed` segundos do arquivo.
-      if (isMediaClip(c)) c.in = Math.max(0, round(c.in + d * speedOf(c)));
+      if (isMediaClip(c)) c.in = Math.max(0, cutSrc ?? round(c.in + d * speedOf(c)));
       else c.start = round(c.start + d);
       return;
     }
@@ -4810,7 +4818,8 @@ function applyPrimitive(p: Project, o: Op): void {
       piece.props = right;
       // in = c.in + L × velocidade, sem arredondar: o arquivo continua exatamente onde o original para. O quadro parado
       // fica no mesmo quadro.
-      if (isMediaClip(piece) && !isFrozen(piece)) piece.in += L * speedOf(piece);
+      // Com curva de velocidade, é o quadro que a imagem mostra no corte (cada pedaço fica com a média da parte dele).
+      if (isMediaClip(piece) && !isFrozen(piece)) piece.in = isMediaClip(c) && speedCurve(c) ? toSource(c, c.start + L) : piece.in + L * speedOf(piece);
       // O som entra aos poucos no começo do primeiro pedaço e sai aos poucos no fim do último.
       if (isMediaClip(piece) && isMediaClip(c)) {
         piece.fadeIn = 0;
@@ -5331,6 +5340,8 @@ export function applyOps(project: Project, ops: Op[]): ApplyResult {
         return;
       }
       applyPrimitive(p, prim);
+      // Curva de velocidade: a média (speed do clipe) acompanha os pontos e a duração de agora.
+      for (const c of p.clips) if (c.kind === 'video' && c.props.speed) syncSpeed(c, p.media.find((m) => m.id === c.mediaId)?.duration);
       wavesChanged();
       applied.push(prim);
     }
