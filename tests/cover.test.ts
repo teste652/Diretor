@@ -15,10 +15,11 @@ import { clearFlatBackground, runStill } from '../src/main/cutoutStill';
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() }, dialog: {}, ipcMain: { handle: () => undefined }, shell: {} }));
 const FFMPEG: string = process.env.DIRETOR_FFMPEG ?? require('ffmpeg-static') ?? 'ffmpeg';
 
+const TEXTS = [{ text: 'R$ 7', place: 'cima-esquerda', color: '#FFFFFF' }, { text: 'R$ 7.000', place: 'baixo-direita', color: '#ffd21f' }];
 const idea = (o: Partial<Record<keyof CoverIdea, unknown>> = {}) => ({
   name: 'A loja vazia', why: 'prova que comprou tudo', elements: 3, scene: 'vitrine vazia à esquerda',
   person: { look: 'homem de camiseta vermelha', side: 'centro' },
-  texts: [{ text: 'R$ 7', place: 'cima-esquerda', color: '#FFFFFF' }, { text: 'R$ 7.000', place: 'baixo-direita', color: '#ffd21f' }],
+  texts: TEXTS,
   colors: ['#1E8FE0', '#e01e2b', '#ffffff'], opening: ['a vitrine vazia'], ...o,
 });
 
@@ -30,7 +31,7 @@ describe('resposta da IA', () => {
     expect(parseTitles('{ quebrado }')).toEqual([]);
   });
   it('ideias: no máximo 2 textos, nunca embaixo da duração do vídeo; "Ninguém" tira a pessoa', () => {
-    const reply = JSON.stringify({ ideas: [idea({ texts: [...idea().texts, { text: 'extra', place: 'cima' }], elements: 9 }), { name: 'sem cena' }] });
+    const reply = JSON.stringify({ ideas: [idea({ texts: [...TEXTS, { text: 'extra', place: 'cima' }], elements: 9 }), { name: 'sem cena' }] });
     const [i, ...rest] = parseIdeas(reply);
     expect(rest).toEqual([]);
     expect(i.texts.map((t) => t.place)).toEqual(['cima-esquerda', 'cima-direita']);
