@@ -1750,6 +1750,8 @@ function validateCurve(effect: string | undefined, f: Record<string, unknown>, p
   if (f.curve !== undefined && !isCurve(f.curve)) push('invalid_param', `${prefix}curve: [x1, y1, x2, y2], com x de 0 a 1.`);
   if (f.ease === 'custom' && f.curve === undefined) push('invalid_param', `${prefix}ease "custom" pede curve.`);
   for (const k of ['overshoot', 'fade', 'cut'] as const) if (f[k] !== undefined && typeof f[k] !== 'boolean') push('invalid_param', `${prefix}${k} deve ser true ou false.`);
+  if (f.fadeTime !== undefined && (!isNum(f.fadeTime) || f.fadeTime < 5 || f.fadeTime > 100)) push('out_of_range', `${prefix}fadeTime (quanto do tempo de cada letra o surgimento leva) vai de 5 a 100 %.`);
+  if (f.fadeEase !== undefined && (f.fadeEase === 'custom' || !EASINGS.includes(f.fadeEase as Easing))) push('invalid_param', `${prefix}fadeEase (curva do surgimento): ${EASINGS.filter((e) => e !== 'custom').join(', ')}.`);
   if (f.gap !== undefined && (!isNum(f.gap) || f.gap < 0 || f.gap > CURVE.GAP_MAX)) push('out_of_range', `${prefix}gap (segundos entre uma letra e a próxima) vai de 0 a ${CURVE.GAP_MAX}.`);
   if (f.each !== undefined && (!isNum(f.each) || f.each < CURVE.EACH_MIN || f.each > CURVE.EACH_MAX)) push('out_of_range', `${prefix}each (segundos de cada letra) vai de ${CURVE.EACH_MIN} a ${CURVE.EACH_MAX}.`);
   if (f.order !== undefined && !LETTER_ORDERS.includes(f.order as LetterOrder)) push('invalid_param', `${prefix}order: ${LETTER_ORDERS.join(', ')}.`);

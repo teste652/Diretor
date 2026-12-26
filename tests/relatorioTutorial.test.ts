@@ -5,6 +5,7 @@ import { createProject, type MediaItem, type Project, type VideoClip } from '../
 import { applyOps, type Op } from '../src/core/operations';
 import { layerQuad } from '../src/core/render';
 import { drawnLine } from '../src/core/shapePath';
+import { type GlyphInfo, normalizePick, type TextFx, type TextFxPick, textFxFrame } from '../src/core/textFx';
 import { ExportProbe } from '../src/core/exportProbe';
 import { notePace, type PaceSample, remainingByPace } from '../src/core/exportWork';
 import { ExportTimer } from '../src/renderer/exportTimer';
@@ -226,5 +227,32 @@ describe('começo e sentido do contorno que se desenha', () => {
     const whole = drawnLine(rect({ to: 100, drawStart: 37 }));
     const len = whole.polys.reduce((a, l) => a + l.pts.slice(1).reduce((b, q, i) => b + Math.hypot(q[0] - l.pts[i][0], q[1] - l.pts[i][1]), 0), 0);
     expect(len).toBeCloseTo(1200, 0);
+  });
+});
+
+describe('surgimento de cada palavra, separado do movimento', () => {
+  const g: GlyphInfo = { i: 0, n: 5, word: 0, words: 1, ch: 'A', x: 0, y: 0 };
+  const alpha = (pick: TextFxPick, t: number) => textFxFrame({ id: 'ttl_a', duration: 4, textFx: { in: pick } as TextFx }, t, 5, 200)!.glyph(g)!.alpha;
+  const base: TextFxPick = { effect: 'letterCurve', rise: 90, gap: 0, each: 1 };
+  it('de fábrica, surge reto nos primeiros 40% do tempo da letra', () => {
+    expect(alpha(base, 0.2)).toBeCloseTo(0.5, 5);
+    expect(alpha(base, 0.4)).toBeCloseTo(1, 5);
+  });
+  it('fadeTime muda quanto do tempo ele leva e fadeEase a curva, sem mexer no movimento', () => {
+    const slow: TextFxPick = { ...base, fadeTime: 100 };
+    expect(alpha(slow, 0.2)).toBeCloseTo(0.2, 5);
+    expect(alpha(slow, 0.8)).toBeCloseTo(0.8, 5);
+    const soft: TextFxPick = { ...base, fadeTime: 100, fadeEase: 'easeInOut' };
+    expect(alpha(soft, 0.2)).toBeLessThan(0.15);
+    expect(alpha(soft, 0.5)).toBeCloseTo(0.5, 2);
+    const at = (pick: TextFxPick) => textFxFrame({ id: 'ttl_a', duration: 4, textFx: { in: pick } as TextFx }, 0.3, 5, 200)!.glyph(g)!.dy;
+    expect(at(soft)).toBe(at(base));
+  });
+  it('o valor de fábrica não fica guardado', () => {
+    expect(normalizePick({ effect: 'letterCurve', fadeTime: 40, fadeEase: 'linear' }, 'in')).toEqual({ effect: 'letterCurve' });
+    expect(normalizePick({ effect: 'letterCurve', fadeTime: 70, fadeEase: 'easeOut' }, 'in')).toEqual({ effect: 'letterCurve', fadeTime: 70, fadeEase: 'easeOut' });
+    const p = run(createProject(), [{ op: 'addClip', clip: { kind: 'title', id: 't', text: 'um dois', start: 0, duration: 4 } } as Op]);
+    expect(() => applyOps(p, [{ op: 'textEffect', clipId: 't', effect: 'letterCurve', fadeTime: 2 } as Op])).toThrow();
+    expect(() => applyOps(p, [{ op: 'textEffect', clipId: 't', effect: 'letterCurve', fadeTime: 80, fadeEase: 'easeInOut' } as Op])).not.toThrow();
   });
 });
