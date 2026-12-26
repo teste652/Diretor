@@ -13,6 +13,8 @@ const BANDS = 32;
 const FPS = BEAT_RATE / HOP;
 /** Do meio da janela até o ataque aparecer na diferença entre janelas (medido com estalos em tempos conhecidos). */
 const LEAD = 0.024;
+/** Até onde vai o grave (bumbo e baixo), em casas da FFT: uns 180 Hz. */
+const LOW_BIN = (180 * FFT) / BEAT_RATE;
 export const BEATS_MAX = 4000;
 
 export interface Beats {
@@ -20,6 +22,8 @@ export interface Beats {
   bpm: number;
   /** Onde cai cada batida (s do arquivo). */
   times: number[];
+  /** A força de cada batida, de 0 a 1, pelo som dela (a pancada do grave pesa mais). Uma para cada tempo. */
+  force?: number[];
 }
 
 export class BeatFinder {
@@ -27,6 +31,10 @@ export class BeatFinder {
   private fill = FFT / 2;
   private prev = new Float32Array(BANDS);
   private readonly env: number[] = [];
+  /** Quanto grave (bumbo e baixo) há em cada quadro: é ele que faz a batida "forte". */
+  private readonly low: number[] = [];
+  /** Quanto som há em cada quadro, na faixa toda (sem o log, para comparar uma batida com a outra). */
+  private readonly loudness: number[] = [];
   /** Quanto som há na faixa, por quadro (log). */
   private readonly level: number[] = [];
   private readonly win = new Float32Array(FFT);
@@ -95,6 +103,7 @@ export class BeatFinder {
         }
     }
     let flux = 0;
+    let lowPower = 0;
     let level = 0;
     let power = 0;
     for (let b = 0; b < BANDS; b++) {
@@ -105,10 +114,13 @@ export class BeatFinder {
       power += p;
       const v = Math.log10(1e-4 + p / (hi - lo));
       if (!this.first) flux += Math.max(0, v - this.prev[b]);
+      if (this.edge[b + 1] <= LOW_BIN) lowPower += p;
       this.prev[b] = v;
       level += v / BANDS;
     }
     this.env.push(this.first ? 0 : flux / BANDS);
+    this.low.push(Math.sqrt(lowPower));
+    this.loudness.push(Math.sqrt(power));
     this.level.push(Math.log10(1e-3 + power));
     if (this.first) this.loud = level > -3.5;
     this.first = false;
@@ -134,11 +146,49 @@ export class BeatFinder {
       const off = d < 0 ? Math.max(-0.5, Math.min(0.5, (a - c) / (2 * d))) : 0;
       return Math.max(0, round((i + off) / FPS + LEAD));
     });
+    const force = beatForce(path, this.loudness, this.low);
     // A música que começa em cima da batida: não há nada antes do 1º ataque para ele aparecer na diferença.
     const lead = times[0] - (times[1] - times[0]);
-    if (this.loud && Math.abs(lead) <= 0.04) times.unshift(Math.max(0, round(lead)));
-    return { bpm: tempoOf(times), times: times.filter((t, i) => i === 0 || t > times[i - 1]).slice(0, BEATS_MAX) };
+    if (this.loud && Math.abs(lead) <= 0.04) {
+      times.unshift(Math.max(0, round(lead)));
+      force.unshift(force[0]);
+    }
+    const keep = times.map((t, i) => i === 0 || t > times[i - 1]);
+    return { bpm: tempoOf(times), times: times.filter((_, i) => keep[i]).slice(0, BEATS_MAX), force: force.filter((_, i) => keep[i]).slice(0, BEATS_MAX) };
   }
+}
+
+/**
+ * A força de cada batida, de 0 a 1: quanto som há logo depois dela (a pancada leva uns centésimos para encher), com o
+ * grave pesando mais que o resto. 1 é a pancada mais forte da música (a dos 5% do alto, para um estalo sozinho não mandar).
+ */
+function beatForce(path: readonly number[], env: readonly number[], low: readonly number[]): number[] {
+  const near = (a: readonly number[], i: number) => {
+    let v = 0;
+    for (let j = Math.max(0, i - 2); j <= Math.min(a.length - 1, i + 7); j++) v = Math.max(v, a[j]);
+    return v;
+  };
+  const scale = (v: number[]) => {
+    const top = [...v].sort((a, b) => a - b)[Math.floor((v.length - 1) * 0.95)] || 1;
+    return v.map((x) => Math.min(1, x / top));
+  };
+  const all = scale(path.map((i) => near(env, i)));
+  const bass = scale(path.map((i) => near(low, i)));
+  return all.map((a, i) => Math.round((0.35 * a + 0.65 * bass[i]) * 100) / 100);
+}
+
+/**
+ * Quais batidas são as fortes: as que passam bem do normal da música. Numa música em que todas batem igual, nenhuma
+ * (marcar todas não diria nada).
+ */
+export function strongBeats(force: readonly number[] | undefined, count: number): boolean[] {
+  if (!force || force.length !== count || count < 4) return new Array<boolean>(count).fill(false);
+  const s = [...force].sort((a, b) => a - b);
+  const mid = s[s.length >> 1];
+  const top = s[Math.floor((s.length - 1) * 0.9)];
+  if (top - mid < 0.12) return force.map(() => false);
+  const line = mid + (top - mid) * 0.5;
+  return force.map((f) => f >= line);
 }
 
 /** Onde mora a voz: o bumbo e o baixo ficam embaixo, os pratos em cima. */
@@ -297,9 +347,11 @@ export function tempoOf(times: readonly number[]): number {
 }
 
 /** Só uma a cada duas (o app contou o dobro). `odd`: fica com as outras. */
-export const halveBeats = (times: readonly number[], odd = false): number[] => times.filter((_, i) => i % 2 === (odd ? 1 : 0));
+export const halveBeats = <T,>(times: readonly T[], odd = false): T[] => times.filter((_, i) => i % 2 === (odd ? 1 : 0));
 /** Mais uma no meio de cada duas (o app contou a metade). */
 export const doubleBeats = (times: readonly number[]): number[] => times.flatMap((t, i) => (i + 1 < times.length ? [t, round((t + times[i + 1]) / 2)] : [t]));
+/** A força das batidas em dobro: a do meio é fraca (ninguém ouviu uma pancada ali). */
+export const doubleForce = (force: readonly number[]): number[] => force.flatMap((f, i) => (i + 1 < force.length ? [f, 0] : [f]));
 
 /** As batidas guardadas num arquivo da Mídia: em ordem, dentro dele, sem repetir. null: nenhuma. */
 export function normalizeBeats(raw: unknown, duration = Infinity): number[] | null {
@@ -309,23 +361,42 @@ export function normalizeBeats(raw: unknown, duration = Infinity): number[] | nu
   return out.length ? out : null;
 }
 
-/** As batidas na linha do tempo (s), com o clipe de onde vêm: as que caem dentro dos clipes que têm som. */
-export const beatsOnTimeline = (p: Project): { t: number; clipId: string }[] => marksOnTimeline(p, 'beats');
-/** O começo de cada palavra na linha do tempo. */
-export const wordsOnTimeline = (p: Project): { t: number; clipId: string }[] => marksOnTimeline(p, 'wordStarts');
+/**
+ * A força de cada batida guardada (0 a 1), uma para cada tempo de `beats`. null: não há, ou a lista não bate com as
+ * batidas (um projeto antigo, ou batidas escritas à mão).
+ */
+export function normalizeForce(raw: unknown, beats: readonly number[] | null): number[] | null {
+  if (!beats || !Array.isArray(raw) || raw.length !== beats.length) return null;
+  if (!raw.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
+  return (raw as number[]).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 100) / 100);
+}
 
-function marksOnTimeline(p: Project, key: 'beats' | 'wordStarts'): { t: number; clipId: string }[] {
+/** Uma marca na linha do tempo: o tempo, o clipe de onde vem e, nas batidas, se é uma das fortes. */
+export interface TimelineMark {
+  t: number;
+  clipId: string;
+  strong?: boolean;
+}
+
+/** As batidas na linha do tempo (s), com o clipe de onde vêm: as que caem dentro dos clipes que têm som. */
+export const beatsOnTimeline = (p: Project): TimelineMark[] => findMarks(p, 'beats');
+/** O começo de cada palavra na linha do tempo. */
+export const wordsOnTimeline = (p: Project): TimelineMark[] => findMarks(p, 'wordStarts');
+
+function findMarks(p: Project, key: 'beats' | 'wordStarts'): TimelineMark[] {
   const hidden = new Set(p.tracks.filter((t) => t.hidden || t.muted).map((t) => t.id));
-  const out: { t: number; clipId: string }[] = [];
+  const out: TimelineMark[] = [];
   for (const c of p.clips) {
     if ((c.kind !== 'audio' && c.kind !== 'video') || c.muted || hidden.has(c.trackId) || (c.kind === 'video' && c.freeze)) continue;
-    const beats = p.media.find((m) => m.id === c.mediaId)?.[key];
+    const m = p.media.find((x) => x.id === c.mediaId);
+    const beats = m?.[key];
     if (!beats) continue;
+    const strong = key === 'beats' ? strongBeats(m.beatForce, beats.length) : null;
     const sp = c.speed ?? 1;
-    for (const b of beats) {
+    beats.forEach((b, i) => {
       const t = c.start + (b - c.in) / sp;
-      if (t >= c.start - 1e-6 && t <= c.start + c.duration + 1e-6) out.push({ t: round(t), clipId: c.id });
-    }
+      if (t >= c.start - 1e-6 && t <= c.start + c.duration + 1e-6) out.push({ t: round(t), clipId: c.id, ...(strong?.[i] ? { strong: true } : {}) });
+    });
   }
   return out.sort((a, b) => a.t - b.t);
 }

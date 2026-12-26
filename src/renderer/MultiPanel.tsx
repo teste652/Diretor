@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { groupMembers } from '../core/attach';
 import { type AlignSide, type ArrangeSpec, hasValue, VALUE_PROPS, valueNow } from '../core/arrange';
+import { beatCutClips, planBeatCuts, type BeatCutEvery } from '../core/beatCuts';
 import { beatsOnTimeline, wordsOnTimeline } from '../core/beats';
 import { frontLevel } from '../core/stack';
 import { type Clip, findClip, isLayer3DKind } from '../core/model';
@@ -12,7 +13,7 @@ import { colorToNum, numToColor, propDef } from '../core/properties';
 import { round } from '../core/time';
 import { groupSelection } from './editActions';
 import { playback, session, useSession } from './store';
-import { ColorField, NumberField, run } from './ui';
+import { ColorField, NumberField, run, showToast } from './ui';
 import { MorphButton } from './MorphPanel';
 import { WaveButton } from './WavePanel';
 
@@ -108,6 +109,50 @@ function ValueRow({ list, arrange }: { list: Clip[]; arrange: (o: Partial<Arrang
   );
 }
 
+/**
+ * Cortar na batida: cada vídeo escolhido da faixa de vídeo passa a durar 1, 2, 4 ou 8 batidas da música (ou vai até
+ * a próxima batida forte), um atrás do outro. Só aparece com vídeos escolhidos e batidas marcadas.
+ */
+export function BeatCutField() {
+  const p = session.view;
+  const ids = beatCutClips(p, session.selection.clipIds).map((c) => c.id);
+  if (!ids.length) return null;
+  const strong = !planBeatCuts(p, ids, 'strong').error;
+  if (planBeatCuts(p, ids, 1).error) return null;
+  const cut = (every: BeatCutEvery) => {
+    const plan = planBeatCuts(p, ids, every);
+    if (plan.error || !plan.cut) return showToast(plan.error ?? 'Nenhum destes vídeos chega a uma batida: o arquivo acaba antes.', true);
+    if (plan.ops.length && !run([{ op: 'beatCut', clipIds: ids, every }], 'Cortar na batida')) return;
+    const left = plan.short.length + plan.skipped.length;
+    showToast(
+      left
+        ? `${plan.cut - plan.short.length} de ${ids.length} no tamanho pedido. ${plan.short.length ? `${plan.short.length} ficou mais curto porque o arquivo acaba antes. ` : ''}${plan.skipped.length ? `${plan.skipped.length} não mudou.` : ''}`
+        : ids.length > 1
+          ? `${plan.cut} vídeos cortados na batida.`
+          : 'Vídeo cortado na batida.',
+    );
+  };
+  return (
+    <div className="field" data-testid="beat-cut">
+      <label title="Cada vídeo escolhido passa a durar este tanto de batidas da música, um atrás do outro. Só o fim de cada um muda; o que vem depois acompanha e a música fica no lugar.">
+        Cortar na batida
+      </label>
+      <div className="row wrap">
+        {[1, 2, 4, 8].map((n) => (
+          <button key={n} className="btn small" title={n === 1 ? 'Um corte em cada batida' : `Cada vídeo dura ${n} batidas`} onClick={() => cut(n)} data-testid={`beat-cut-${n}`}>
+            {n === 1 ? '1 batida' : `${n} batidas`}
+          </button>
+        ))}
+        {strong && (
+          <button className="btn small" title="Cada vídeo vai até a próxima batida forte (onde o grave bate mais): o corte cai na pancada" onClick={() => cut('strong')} data-testid="beat-cut-strong">
+            Nas fortes
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function MultiPanel() {
   useSession();
   const [frame, setFrame] = useState(false);
@@ -116,6 +161,8 @@ export function MultiPanel() {
   const list = chosenLayers();
   if (list.length < 2) return null;
   const clipIds = list.map((c) => c.id);
+  // Vídeos da faixa de vídeo têm o "Cortar na batida"; pôr o começo de cada um numa batida só os empilharia.
+  const videos = beatCutClips(session.view, clipIds);
   const arrange = (o: Partial<ArrangeSpec>, label: string) => run([{ op: 'arrange', clipIds, at: round(playback.get().time), ...o }], label);
   const colored = list.filter((c) => colorOf(c));
   const hex = colored.length ? numToColor(colorToNum(colorOf(colored[0])!) ?? 0) : null;
@@ -178,7 +225,8 @@ export function MultiPanel() {
           </button>
         </div>
       </div>
-      {beatsOnTimeline(session.view).length > 0 && (
+      <BeatCutField />
+      {beatsOnTimeline(session.view).length > 0 && videos.length < list.length && (
         <div className="field">
           <label title="Cada camada começa numa batida da música, na ordem em que você escolheu, a partir da batida mais perto da primeira.">Na batida</label>
           <div className="row wrap">

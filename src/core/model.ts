@@ -12,7 +12,7 @@ import { canHaveLayerBlur, canHaveSceneLight, normalizeLayerBlur, normalizeScene
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from './audio/voice';
 import { type ClipSoundFx, normalizeSoundFx, soundFxName } from './audio/soundFx';
 import { normalizeTone, type SoundTone } from './audio/tone';
-import { normalizeBeats } from './beats';
+import { normalizeBeats, normalizeForce } from './beats';
 import { evalProp, isShapeProp, isSparseFor, PROPS, readPts, sortedKeyframes } from './properties';
 import { latticeOk } from './color/cube';
 import { dropOrphanTransitions, normalizeTransition, type Transition } from './transitions';
@@ -780,6 +780,8 @@ export interface MediaItem {
   credit?: string;
   /** Onde cai cada batida da música (s do arquivo, src/core/beats.ts). */
   beats?: number[];
+  /** A força de cada batida (0 a 1), pelo som dela: uma para cada tempo de `beats`. Sem isto, todas valem igual. */
+  beatForce?: number[];
   /** Onde começa cada palavra falada ou cantada, pelo som (s do arquivo, src/core/beats.ts). */
   wordStarts?: number[];
 }
@@ -1155,6 +1157,7 @@ export function parseProject(json: unknown): Project {
     if (still && !(num(m.width, 0) > 0 && num(m.height, 0) > 0)) bad(`a imagem ${i + 1} não tem tamanho.`);
     const beats = still ? null : normalizeBeats(m.beats, m.duration);
     const wordStarts = still ? null : normalizeBeats(m.wordStarts, m.duration);
+    const beatForce = normalizeForce(m.beatForce, beats);
     return {
       id: m.id,
       path: m.path,
@@ -1166,6 +1169,7 @@ export function parseProject(json: unknown): Project {
       ...(still ? { still: true } : {}),
       ...(typeof m.credit === 'string' && m.credit.trim() ? { credit: m.credit.trim().slice(0, 500) } : {}),
       ...(beats ? { beats } : {}),
+      ...(beatForce ? { beatForce } : {}),
       ...(wordStarts ? { wordStarts } : {}),
     };
   });

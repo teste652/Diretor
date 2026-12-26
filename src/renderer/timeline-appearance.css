@@ -325,6 +325,10 @@ body.fx-dragging, body.fx-dragging * { cursor: grabbing !important; }
 /* Batidas da música: risquinhos no alto do bloco. */
 .timeline .beat-marks { position: absolute; top: 0; height: var(--clip-height); pointer-events: none; z-index: 2; overflow: hidden; }
 .timeline .beat-marks i { position: absolute; bottom: 2px; width: 1px; height: 7px; margin-left: -0.5px; background: #ffd400; opacity: 0.75; }
-.timeline .beat-marks i.strong { height: 12px; opacity: 1; }
+.timeline .beat-marks i.strong { height: 14px; width: 2px; margin-left: -1px; opacity: 1; }
+/* As batidas de cima a baixo, por cima das faixas: fracas, para não brigar com os clipes; as fortes, mais claras. */
+.timeline .beat-lines { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.timeline .beat-lines i { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -0.5px; background: #ffd400; opacity: 0.1; }
+.timeline .beat-lines i.strong { opacity: 0.34; }
 /* Começo das palavras: em cima, para não se misturar com as batidas. */
 .timeline .beat-marks.words i { bottom: auto; top: 2px; height: 9px; background: #7de3ff; opacity: 0.95; }

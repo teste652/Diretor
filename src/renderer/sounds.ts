@@ -150,7 +150,7 @@ export async function markBeats(m: MediaItem): Promise<{ bpm: number; times: num
   if (r === undefined) return { error: 'Esta versão do Diretor não acha batidas.' };
   if (r && 'error' in r) return r;
   if (!r?.times.length) return { error: 'Não achei uma batida clara neste som.' };
-  return run([{ op: 'setBeats', mediaId: m.id, beats: r.times }], 'Achar batidas') ? r : { error: 'O projeto não aceitou as batidas.' };
+  return run([{ op: 'setBeats', mediaId: m.id, beats: r.times, ...(r.force?.length === r.times.length ? { force: r.force } : {}) }], 'Achar batidas') ? r : { error: 'O projeto não aceitou as batidas.' };
 }
 
 export async function findBeatsOf(clipId: string): Promise<void> {
