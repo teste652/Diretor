@@ -18,6 +18,7 @@ import { GLCompositor } from './glCompositor';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
 import { effect } from './effectPass';
+import { MissingNote } from './MissingFiles';
 import { No3DNote } from './No3DNote';
 import { scene3d, scene3dPass } from './scene3dPass';
 import { pages, usePage } from './pages';
@@ -41,7 +42,8 @@ import { fmtTime, frameAt, loopPlay, marks, maskBrush, maskEdit, nearestFrameTim
 import { Icon, run, showToast } from './ui';
 import { isTextEntry, loopRange } from './timelineLogic';
 import { catchUpRate, Trim } from './matchedShots';
-import { frameReadyAt, mediaUrl, VideoPool, seekExact } from './video';
+import { frameReadyAt, mediaUrl, MISSING_FILE_TEXT, VideoPool, seekExact } from './video';
+import { fileWatch } from './fileWatch';
 import { EmptyFormatChoices } from './FormatPicker';
 import { ZOOM_STEP, ZoomControls, useFrameZoom } from './frameZoom';
 import { SafeGuide, SafeGuideButton } from './SafeGuide';
@@ -611,6 +613,8 @@ export function Preview() {
       (path, msg) => {
         // Proxy que não abriu: a prévia volta ao original, sem alarde (o vídeo continua editável).
         if (proxies.isProxyFile(path)) return proxies.markBroken(path);
+        // Não está mais no computador: quem avisa são os avisos de arquivo apagado (MissingFiles.tsx).
+        if (msg === MISSING_FILE_TEXT) return void fileWatch.check([path]);
         showToast(`Não consegui abrir ${path.split(/[\\/]/).pop()}: ${msg}`, true);
       },
       (m) => proxies.pathFor(m),
@@ -1500,6 +1504,7 @@ export function Preview() {
           </div>
         )}
         {!source && <No3DNote project={view} style={{ left: ox + 8, right: ox + 8, top: oy + 8 }} />}
+        {!source && <MissingNote project={view} style={{ left: ox + 8, right: ox + 8, bottom: oy + 8 }} />}
         {zoomed && (
           <ZoomControls zoom={pz.zoom} onIn={() => pz.by(ZOOM_STEP)} onOut={() => pz.by(1 / ZOOM_STEP)} onReset={pz.reset} className="pv-zoom-ctl" style={{ right: ox + 8, bottom: oy + 8 }} />
         )}

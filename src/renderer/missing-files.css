@@ -1,0 +1,23 @@
+/* Arquivos da Mídia que não estão mais no computador: o aviso do alto, a janela, o cartão, o clipe e a prévia. */
+.missing-pill { gap: 6px; flex: none; height: 30px; padding: 0 11px; border-color: rgba(255, 212, 138, 0.55); background: rgba(255, 212, 138, 0.12); color: var(--warn); font-weight: 650; white-space: nowrap; }
+.missing-pill:hover { background: rgba(255, 212, 138, 0.22); border-color: var(--warn); }
+@media (max-width: 1360px) { .missing-pill .missing-long { display: none; } }
+
+dialog.missing-dialog { width: min(620px, calc(100vw - 24px)); }
+.missing-list { display: flex; flex-direction: column; gap: 8px; max-height: min(46vh, 420px); margin: 6px 0 0; padding: 0; overflow: auto; list-style: none; }
+.missing-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+.missing-row b, .missing-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.missing-row small { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.missing-row small.missing-used { color: var(--warn); }
+.missing-dialog .missing-tip { font-size: 12.5px; }
+.missing-dialog .ph-confirm-actions .missing-drop { margin-right: auto; }
+
+.media-card.file-gone { border-color: rgba(255, 212, 138, 0.55); }
+.media-card.file-gone .media-preview-button video, .media-card.file-gone .media-preview-button img, .media-card.file-gone .music-thumb { opacity: 0.35; filter: grayscale(1); }
+.missing-card { display: flex; flex-direction: column; gap: 8px; padding: 0 10px 10px; color: var(--warn); font-size: 12px; font-weight: 650; }
+.missing-card div { display: flex; gap: 6px; }
+.missing-card .btn { flex: 1; min-width: 0; }
+
+.clip.file-gone { border: 1.5px dashed var(--warn); }
+.clip.file-gone::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: repeating-linear-gradient(135deg, rgba(255, 212, 138, 0.2) 0 6px, transparent 6px 14px); pointer-events: none; }
+.clip .label i.d3.gone { background: var(--warn); color: #2b1d00; font-style: normal; }

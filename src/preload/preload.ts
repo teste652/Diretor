@@ -44,6 +44,8 @@ const api = {
   /** Tela Cor: escolher um .cube. */
   openCube: (): Promise<{ name: string; text: string } | { error: string } | null> => ipcRenderer.invoke('color:openCube'),
   probeMedia: (path: string) => ipcRenderer.invoke('media:probe', path),
+  /** Escolher onde está agora um arquivo da Mídia que saiu do lugar (`was`: o caminho de antes). */
+  locateMediaDialog: (name: string, kind: 'video' | 'audio' | 'image', was: string): Promise<string | null> => ipcRenderer.invoke('media:locateDialog', name, kind, was),
   mediaExists: (path: string): Promise<boolean> => ipcRenderer.invoke('media:exists', path),
   /** O tamanho e a data de cada arquivo (null: não está lá): a janela sabe quando um foi trocado por outro com o mesmo nome. */
   mediaStamps: (paths: string[]): Promise<Record<string, string | null>> => ipcRenderer.invoke('media:stamps', paths),

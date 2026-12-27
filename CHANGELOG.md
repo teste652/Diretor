@@ -4,6 +4,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Aviso quando um arquivo da Mídia foi apagado ou mudou de pasta no computador.** Antes, a mídia continuava com cara de normal (a prévia seguia pela cópia leve) e só a exportação reclamava; imagem, música e vídeo leve não avisavam nada.
+  - Ao abrir o projeto, uma janela lista o que falta e se está no vídeo. **Continuar assim** faz ela não abrir mais por esses arquivos; o aviso amarelo no alto fica até resolver.
+  - O cartão da Mídia fica apagado, o clipe fica listrado com "arquivo apagado", e a prévia diz qual arquivo falta em vez de ficar preta. Exportar para antes de entrar na fila.
+  - **Localizar** aponta o arquivo no lugar novo sem perder cortes, animações e efeitos, e acha sozinho os outros que mudaram para a mesma pasta. **Tirar** remove do projeto (Ctrl+Z desfaz).
+  - Tirou da Lixeira ou ligou o HD: ao voltar para o Diretor, o aviso some sozinho. Nada sai do projeto sem a pessoa pedir.
 - **Exportação mais rápida em vídeo com grupo e sombra** (medido no tutorial de 9 minutos: de cada 95 milésimos por quadro, 68 eram a placa de vídeo desenhando; o codificador segurava só 4):
   - **Grupo com máscara** (um celular com a tela recortada, por exemplo): quando o grupo só tem uma máscara retangular ou oval de borda dura, as camadas dele são desenhadas direto no quadro, dentro do recorte. Antes eram quatro passadas no quadro inteiro por grupo. A imagem é a mesma; só a linha de 1 pixel da borda da máscara pode mudar de leve.
   - **Sombra de forma parada:** a sombra macia de uma forma que não mudou desde o quadro anterior é reaproveitada, em vez de pintada e desfocada de novo. Imagem idêntica.

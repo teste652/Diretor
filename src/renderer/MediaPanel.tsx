@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { type MediaItem, type Project, isMusicClip, newId } from '../core/model';
 import { freeVideoRow } from '../core/videoRows';
+import { missingFiles } from '../core/missing';
 import type { Op } from '../core/operations';
 import { Inspector } from './Inspector';
 import { pages } from './pages';
@@ -11,6 +12,7 @@ import { Icon, run, showToast } from './ui';
 import { mediaUrl } from './video';
 import { imagePool, isImagePath } from './images';
 import { fileWatch } from './fileWatch';
+import { locateMedia, MissingCard, useMissing } from './MissingFiles';
 import { ContextMenu } from './ContextMenu';
 import { addDrawingFile, isDrawingPath } from './drawings';
 import { LayersPanel } from './LayersPanel';
@@ -188,10 +190,11 @@ function addMusic(media: MediaItem) {
 export function removeMediaFromProject(media: MediaItem): boolean {
   const p = session.project;
   const n = p.clips.filter((c) => 'mediaId' in c && c.mediaId === media.id).length;
-  if (n > 0 && !confirm(`Tirar “${media.name}” do projeto?\n\n${n === 1 ? 'O clipe dele na linha do tempo também sai.' : `Os ${n} clipes dele na linha do tempo também saem.`} O arquivo continua no seu computador, e Ctrl+Z desfaz.`)) return false;
+  const gone = missingFiles.has(media.path);
+  if (n > 0 && !confirm(`Tirar “${media.name}” do projeto?\n\n${n === 1 ? 'O clipe dele na linha do tempo também sai.' : `Os ${n} clipes dele na linha do tempo também saem.`} ${gone ? 'Ctrl+Z desfaz.' : 'O arquivo continua no seu computador, e Ctrl+Z desfaz.'}`)) return false;
   if (sourcePreview.get()?.id === media.id) sourcePreview.close();
   const ok = run([{ op: 'removeMedia', mediaId: media.id }], `Tirar ${media.name} da mídia`);
-  if (ok) showToast(`“${media.name}” saiu do projeto. O arquivo continua no computador (Ctrl+Z desfaz).`);
+  if (ok) showToast(`“${media.name}” saiu do projeto${gone ? ' (Ctrl+Z desfaz).' : '. O arquivo continua no computador (Ctrl+Z desfaz).'}`);
   return ok;
 }
 
@@ -249,6 +252,7 @@ function MediaMenu({ media, x, y, onClose }: { media: MediaItem; x: number; y: n
       testId="media-menu"
       onClose={onClose}
       items={[
+        ...(missingFiles.has(media.path) ? [{ label: 'Localizar arquivo…', title: 'Mostre onde ele está agora. Cortes, animações e efeitos continuam.', act: () => void locateMedia(media), testId: 'media-menu-locate' }] : []),
         {
           label: 'Recarregar arquivo',
           title: 'Lê o arquivo de novo do computador e refaz a prévia dele. O Diretor já faz isso sozinho quando a data ou o tamanho mudam.',
@@ -331,6 +335,7 @@ const kindFilter = {
 export function MediaList() {
   const s = useSession();
   useProxies();
+  const missing = useMissing();
   const all = s.project.media;
   const kind = useSyncExternalStore(kindFilter.subscribe, kindFilter.get);
   const counts = { all: all.length, video: 0, audio: 0, image: 0 };
@@ -434,11 +439,11 @@ export function MediaList() {
       {media.map((m) => {
         const used = s.project.clips.some((c) => (c.kind === 'video' || c.kind === 'audio' || c.kind === 'image') && c.mediaId === m.id);
         const isNew = fresh.has(m.id);
-        if (m.still || m.width > 0) return <VisualMediaCard key={m.id} media={m} used={used} isNew={isNew} onMenu={openMenu} />;
+        if (m.still || m.width > 0) return <VisualMediaCard key={m.id} media={m} used={used} isNew={isNew} gone={missing.has(m.path)} onMenu={openMenu} />;
         return (
           <div
             key={m.id}
-            className={`media-card media-music ${used ? 'used' : ''} ${isNew ? 'just-added' : ''}`}
+            className={`media-card media-music ${used ? 'used' : ''} ${isNew ? 'just-added' : ''} ${missing.has(m.path) ? 'file-gone' : ''}`}
             title="O + (ou clique duplo) põe na faixa Música, depois da última música"
             onDoubleClick={() => addMusic(m)}
             onContextMenu={(e) => (e.preventDefault(), openMenu(m, e.clientX, e.clientY))}
@@ -466,6 +471,7 @@ export function MediaList() {
               <span>{fmtTime(m.duration)}</span>
             </div>
             <ProxyLine path={m.path} />
+            <MissingCard media={m} onRemove={removeMediaFromProject} />
             <RemoveMediaButton media={m} />
             <MoreMediaButton media={m} onMenu={openMenu} />
           </div>
@@ -476,7 +482,7 @@ export function MediaList() {
   );
 }
 
-function VisualMediaCard({ media, used, isNew, onMenu }: { media: MediaItem; used: boolean; isNew: boolean; onMenu: OpenMediaMenu }) {
+function VisualMediaCard({ media, used, isNew, gone, onMenu }: { media: MediaItem; used: boolean; isNew: boolean; gone: boolean; onMenu: OpenMediaMenu }) {
   const [adding, setAdding] = useState(false);
   const previewing = useSourcePreview()?.id === media.id;
   const src = mediaUrl(media.still ? media.path : proxies.fallbackPath(media));
@@ -484,7 +490,7 @@ function VisualMediaCard({ media, used, isNew, onMenu }: { media: MediaItem; use
     if (e.code === 'Space') e.stopPropagation();
   };
   return (
-    <div className={`media-card media-visual ${used ? 'used' : ''} ${isNew ? 'just-added' : ''}`} data-testid={media.still ? 'media-image' : 'media-video'} data-media-id={media.id} onContextMenu={(e) => (e.preventDefault(), onMenu(media, e.clientX, e.clientY))}>
+    <div className={`media-card media-visual ${used ? 'used' : ''} ${isNew ? 'just-added' : ''} ${gone ? 'file-gone' : ''}`} data-testid={media.still ? 'media-image' : 'media-video'} data-media-id={media.id} onContextMenu={(e) => (e.preventDefault(), onMenu(media, e.clientX, e.clientY))}>
       <button
         type="button"
         className="media-preview-button"
@@ -544,6 +550,7 @@ function VisualMediaCard({ media, used, isNew, onMenu }: { media: MediaItem; use
       <RemoveMediaButton media={media} />
       <MoreMediaButton media={media} onMenu={onMenu} />
       {!media.still && <ProxyLine path={media.path} />}
+      <MissingCard media={media} onRemove={removeMediaFromProject} />
     </div>
   );
 }
@@ -551,17 +558,8 @@ function VisualMediaCard({ media, used, isNew, onMenu }: { media: MediaItem; use
 /** Situação da cópia leve (proxy) do vídeo: na fila, preparando, pronta ou sem proxy. Vídeo leve: nada. */
 function ProxyLine({ path }: { path: string }) {
   const st = proxies.status(path);
-  if (!st || st.state === 'none') return null;
-  if (st.state === 'ready' && st.originalMissing)
-    return (
-      <div
-        className="proxy-line missing"
-        title={`O arquivo original não está mais no computador (foi apagado ou movido): ${path}\nA prévia e as conferências da IA usam a cópia leve (540p). Para exportar o vídeo, ponha o arquivo de volta nesse lugar (ou baixe de novo com o mesmo nome).`}
-        data-testid="proxy-original-missing"
-      >
-        ⚠ Original apagado: prévia pela cópia leve
-      </div>
-    );
+  // O arquivo sumiu: quem diz é o MissingCard.
+  if (!st || st.state === 'none' || missingFiles.has(path)) return null;
   if (st.state === 'ready')
     return (
       <div

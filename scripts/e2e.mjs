@@ -14780,10 +14780,10 @@ await app.close();
   await pageB.evaluate((f) => window.__diretor.openProject(f), before.file);
   await pageB.waitForFunction((f) => !window.__diretor.projects.isHome() && window.__diretor.session.filePath === f, before.file, { timeout: 15_000 });
   await pageB.waitForFunction((p) => window.__diretor.proxies.status(p) && window.__diretor.waves.status(p) && !['queued', 'working'].includes(window.__diretor.waves.status(p).state), gone, { timeout: 15_000 }).catch(() => undefined);
-  const toastB = await pageB
-    .waitForFunction(() => /não está mais no computador/.test(document.querySelector('.toast')?.textContent ?? '') && document.querySelector('.toast').textContent, null, { timeout: 5000 })
-    .then((h) => h.jsonValue())
-    .catch(() => '');
+  // A janela de arquivos apagados abre sozinha; "Continuar assim" fecha, e o aviso do alto fica.
+  const dialogB = await pageB.waitForSelector('[data-testid=missing-dialog]', { timeout: 5000 }).then((el) => el.textContent()).catch(() => '');
+  if (dialogB) await pageB.click('[data-testid=missing-leave]');
+  const pillB = await pageB.textContent('[data-testid=missing-pill]', { timeout: 3000 }).catch(() => '');
   await pageB.evaluate((t) => window.__diretor.playback.seek(t), 1);
   await pageB.evaluate(() => window.__diretor.previewSettled());
   const after = await pageB.evaluate(async (p) => {
@@ -14805,16 +14805,16 @@ await app.close();
     return { proxy: d.proxies.status(p), opened: d.previewPool.current.openedPath(media.id), light: sum / (px.length / 4), wave: d.waves.status(p)?.state, peaks: !!d.waves.peaks(p) };
   }, gone);
   await pageB.click('[data-testid=page-midia]');
-  const lineB = await pageB.waitForSelector('[data-testid=proxy-original-missing]', { timeout: 5000 }).then((el) => el.textContent()).catch(() => null);
+  const lineB = await pageB.waitForSelector('[data-testid=media-missing]', { timeout: 5000 }).then((el) => el.textContent()).catch(() => null);
   await pageB.screenshot({ path: join(out, 'original-apagado-1-midia.png') });
   await pageB.click('[data-testid=page-editar]');
   check(
-    'original apagado e o Diretor reiniciado: a prévia abre a cópia leve feita antes (não fica preta), com o som guardado, e a Mídia e um aviso dizem que o original sumiu',
+    'original apagado e o Diretor reiniciado: a prévia abre a cópia leve feita antes (não fica preta), com o som guardado, e a Mídia, uma janela e o aviso do alto dizem que o arquivo sumiu',
     before.proxy?.state === 'ready' && before.wave === 'ready' && !existsSync(gone) &&
       after.proxy?.state === 'ready' && after.proxy.originalMissing === true && samePath(after.proxy.proxyPath ?? '', before.proxy.proxyPath ?? '') &&
       samePath(after.opened ?? '', before.proxy.proxyPath ?? '') && after.light > 30 && after.wave === 'ready' && after.peaks &&
-      /Original apagado/.test(lineB ?? '') && /não está mais no computador/.test(toastB ?? ''),
-    JSON.stringify({ before: { proxy: before.proxy?.state, wave: before.wave }, after: { ...after, proxy: after.proxy && { state: after.proxy.state, missing: after.proxy.originalMissing, error: after.proxy.error } }, lineB, toastB }),
+      /Arquivo apagado: prévia pela cópia leve/.test(lineB ?? '') && /não está mais no computador/.test(dialogB ?? '') && /1/.test(pillB ?? ''),
+    JSON.stringify({ before: { proxy: before.proxy?.state, wave: before.wave }, after: { ...after, proxy: after.proxy && { state: after.proxy.state, missing: after.proxy.originalMissing, error: after.proxy.error } }, lineB, dialogB, pillB }),
   );
 
   // O rascunho da IA (render_draft) também sai da cópia leve; a exportação final pede o original e diz por quê.
@@ -14843,6 +14843,136 @@ await app.close();
   check('o original voltou: voltando para o Diretor, a prévia sai do aviso e segue com o proxy dele', back, JSON.stringify(await pageB.evaluate((p) => window.__diretor.proxies.status(p), gone)));
   await pageB.evaluate(() => window.__diretor.flushProjects());
   await appB.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
+// ---------- Arquivo da Mídia apagado do computador: avisar até resolver ----------
+// O Bruno apagou um arquivo no Windows e o Diretor seguiu mostrando a mídia como se nada fosse: vídeo leve, imagem e música
+// não tinham aviso nenhum. Agora o aviso fica (alto, Mídia, linha do tempo, prévia, Exportar), com Localizar e Tirar.
+{
+  const launchM = () =>
+    _electron.launch({
+      executablePath: installed ?? electronPath,
+      args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+      env: appEnv,
+    });
+  const from = join(out, 'apagados');
+  const moved = join(out, 'apagados noutra pasta');
+  for (const d of [from, moved]) (rmSync(d, { recursive: true, force: true }), mkdirSync(d, { recursive: true }));
+  const names = { film: 'filme leve.mp4', photo: 'foto.png', song: 'música.wav', loose: 'fora do vídeo.png' };
+  const at = (d, k) => join(d, names[k]);
+  // Leve (sem cópia leve): se some, a prévia não tem o que mostrar.
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30:duration=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', at(from, 'film')]);
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', at(from, 'song')]);
+  for (const k of ['photo', 'loose']) execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `color=${k === 'photo' ? 'red' : 'blue'}:size=200x120`, '-frames:v', '1', at(from, k)]);
+  const openM = async (file) => {
+    const a = await launchM();
+    const pg = await a.firstWindow();
+    await pg.setViewportSize({ width: 1480, height: 920 }).catch(() => undefined);
+    await pg.waitForFunction(() => !!window.__diretor);
+    if (file) {
+      await pg.evaluate((f) => window.__diretor.openProject(f), file);
+      await pg.waitForFunction((f) => !window.__diretor.projects.isHome() && window.__diretor.session.filePath === f, file, { timeout: 15_000 });
+      await pg.waitForFunction(() => window.__diretor.missingFiles.checked(window.__diretor.session.loads), null, { timeout: 15_000 });
+    }
+    return [a, pg];
+  };
+  const rowsOf = (pg) => pg.$$eval('[data-testid=missing-row]', (l) => l.map((x) => x.querySelector('b').textContent));
+  const ui = (pg) =>
+    pg.evaluate(() => ({
+      dialog: !!document.querySelector('[data-testid=missing-dialog]'),
+      pill: document.querySelector('[data-testid=missing-pill]')?.textContent ?? null,
+      clips: document.querySelectorAll('.clip.file-gone').length,
+      cards: document.querySelectorAll('.media-card.file-gone').length,
+      note: document.querySelector('[data-testid=missing-note]')?.textContent ?? null,
+    }));
+
+  let [appM, pg] = await openM();
+  await pg.evaluate(() => window.__diretor.createNew(null, 30));
+  await pg.waitForFunction(() => !window.__diretor.projects.isHome() && !!window.__diretor.session.filePath, null, { timeout: 10_000 });
+  await pg.evaluate((f) => window.__diretor.importPaths(f), [at(from, 'film'), at(from, 'photo'), at(from, 'song')]);
+  await pg.evaluate((f) => window.__diretor.importPaths([f], { timeline: 'never' }), at(from, 'loose'));
+  await pg.waitForFunction(() => window.__diretor.session.project.media.length === 4 && window.__diretor.missingFiles.checked(window.__diretor.session.loads), null, { timeout: 10_000 });
+  const fine = await ui(pg);
+  const fileM = await pg.evaluate(() => window.__diretor.session.filePath);
+
+  // Apagado com o Diretor aberto: ao voltar para a janela, os avisos aparecem sem reabrir.
+  renameSync(at(from, 'photo'), at(moved, 'photo'));
+  await pg.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await pg.waitForSelector('[data-testid=missing-pill]', { timeout: 5000 }).catch(() => undefined);
+  const live = await ui(pg);
+  const liveToast = await pg.evaluate(() => document.querySelector('.toast')?.textContent ?? '');
+  check(
+    'arquivo apagado com o Diretor aberto: ao voltar para a janela, o aviso aparece no alto, no cartão e no clipe, sem abrir janela',
+    !fine.pill && !fine.cards && !fine.dialog && /1/.test(live.pill ?? '') && live.cards === 1 && live.clips === 1 && !live.dialog && /foto\.png.*não está mais no computador/.test(liveToast),
+    JSON.stringify({ fine, live, liveToast }),
+  );
+  await pg.evaluate(() => window.__diretor.flushProjects());
+  await appM.close();
+
+  // Os outros somem com ele fechado; ao abrir, a janela lista todos.
+  for (const k of ['film', 'song', 'loose']) renameSync(at(from, k), at(moved, k));
+  [appM, pg] = await openM(fileM);
+  await pg.waitForSelector('[data-testid=missing-dialog]', { timeout: 8000 }).catch(() => undefined);
+  const rows = await rowsOf(pg);
+  await pg.screenshot({ path: join(out, 'apagados-1-janela.png') });
+  await pg.click('[data-testid=missing-leave]').catch(() => undefined);
+  await pg.evaluate(() => window.__diretor.playback.seek(1));
+  await pg.waitForSelector('[data-testid=missing-note]', { timeout: 5000 }).catch(() => undefined);
+  const after = await ui(pg);
+  await pg.screenshot({ path: join(out, 'apagados-2-editor.png') });
+  check(
+    'arquivos apagados com o Diretor fechado: ao abrir o projeto, a janela lista todos (o que está fora do vídeo por último), e Mídia, linha do tempo e prévia mostram o que falta',
+    rows.length === 4 && rows[3] === names.loose && !after.dialog && /4/.test(after.pill ?? '') && after.cards === 4 && after.clips === 3 && /Falta o arquivo “(filme leve\.mp4|foto\.png)”/.test(after.note ?? ''),
+    JSON.stringify({ rows, after }),
+  );
+
+  // Exportar para antes de entrar na fila e leva à janela.
+  await pg.click('[data-testid=page-editar]').catch(() => undefined);
+  await pg.evaluate(() => window.__diretor.pages.set('exportar'));
+  await pg.waitForSelector('[data-testid=export-missing]', { timeout: 5000 }).catch(() => undefined);
+  await pg.screenshot({ path: join(out, 'apagados-3-exportar.png') });
+  await pg.click('[data-testid=export-go]');
+  await pg.waitForSelector('[data-testid=missing-dialog]', { timeout: 5000 }).catch(() => undefined);
+  const stop = await pg.evaluate(() => ({ dialog: !!document.querySelector('[data-testid=missing-dialog]'), queue: window.__diretor.exportQueue.items().length }));
+  check('exportar com arquivo apagado no vídeo: não entra na fila e abre a janela para resolver', stop.dialog && stop.queue === 0, JSON.stringify(stop));
+
+  // Localizar um acha os outros que mudaram para a mesma pasta; cortes e clipes continuam.
+  const clipsBefore = await pg.evaluate(() => window.__diretor.session.project.clips.map((c) => [c.id, c.start, c.duration]));
+  await appM.evaluate(({ dialog }, p) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [p] });
+  }, at(moved, 'film'));
+  await pg.click(`[data-testid=missing-row]:has(b:text-is("${names.film}")) [data-testid=missing-locate]`);
+  await pg.waitForFunction(() => !document.querySelector('[data-testid=missing-pill]') && !document.querySelector('[data-testid=missing-dialog]'), null, { timeout: 15_000 }).catch(() => undefined);
+  await pg.evaluate(() => window.__diretor.pages.set('editar'));
+  await pg.evaluate(() => window.__diretor.previewSettled());
+  const found = await pg.evaluate(() => ({ paths: window.__diretor.session.project.media.map((m) => m.path), clips: window.__diretor.session.project.clips.map((c) => [c.id, c.start, c.duration]) }));
+  const foundUi = await ui(pg);
+  const expM = join(out, 'apagados-exportado.mp4');
+  const expOk = await pg.evaluate((o) => window.__diretor.exportProject(window.__diretor.session.project, { outPath: o }), expM);
+  await pg.screenshot({ path: join(out, 'apagados-4-resolvido.png') });
+  check(
+    'Localizar um arquivo acha os outros na mesma pasta, os clipes continuam iguais, os avisos somem e o vídeo exporta',
+    Object.keys(names).every((k) => found.paths.some((p) => samePath(p, at(moved, k)))) && JSON.stringify(found.clips) === JSON.stringify(clipsBefore) && !foundUi.pill && !foundUi.clips && !foundUi.cards && expOk.ok,
+    JSON.stringify({ found, foundUi, expOk }),
+  );
+
+  // Sumiu e voltou para o mesmo lugar (Lixeira, HD): reconhece sozinho. E o que foi tirado do projeto não volta ao abrir de novo.
+  renameSync(at(moved, 'photo'), at(from, 'photo'));
+  await pg.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const lostAgain = await pg.waitForSelector('[data-testid=missing-pill]', { timeout: 5000 }).then(() => true, () => false);
+  renameSync(at(from, 'photo'), at(moved, 'photo'));
+  await pg.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const backAgain = await pg.waitForFunction(() => !document.querySelector('[data-testid=missing-pill]'), null, { timeout: 5000 }).then(() => true, () => false);
+  await pg.evaluate(() => {
+    const d = window.__diretor;
+    d.session.dispatch([{ op: 'removeMedia', mediaId: d.session.project.media.find((m) => m.name === 'fora do vídeo.png').id }]);
+  });
+  await appM.close();
+  [appM, pg] = await openM(fileM);
+  const kept = await pg.evaluate(() => window.__diretor.session.project.media.map((m) => m.name));
+  check('o arquivo voltou para o lugar: o aviso some sozinho; e a mídia tirada do projeto continua fora depois de fechar e abrir', lostAgain && backAgain && kept.length === 3 && !kept.includes(names.loose), JSON.stringify({ lostAgain, backAgain, kept }));
+  await appM.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
