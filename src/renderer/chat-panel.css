@@ -136,12 +136,12 @@
 .sb-moment .sb-edit { margin: 0; }
 
 /* O print grande, por cima de tudo (clique fora, Esc ou Fechar). */
-.sb-zoom { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; background: rgba(5, 7, 10, 0.82); padding: 24px; }
-.sb-zoom figure { margin: 0; display: flex; flex-direction: column; gap: 8px; max-width: min(1100px, 92vw); max-height: 92vh; }
+.sb-zoom { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; background: rgba(5, 7, 10, 0.82); padding: calc(var(--titlebar) + 8px) 24px 24px; }
+.sb-zoom figure { margin: 0; display: flex; flex-direction: column; gap: 8px; max-width: min(1100px, 92vw); max-height: calc(100vh - var(--titlebar) - 32px); }
 .sb-zoom figure.sb-zoom-print { min-width: min(560px, 92vw); align-items: center; }
 .sb-zoom-print figcaption, .sb-zoom-note { align-self: stretch; }
 /* O print grande: o mesmo tamanho do vídeo das partes (o formato do projeto, cabendo na tela). */
-.sb-zoom-frame { width: min(1100px, 92vw, calc((92vh - 100px) * var(--ar))); aspect-ratio: var(--ar); border-radius: 8px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); background: #000; cursor: zoom-in; }
+.sb-zoom-frame { width: min(1100px, 92vw, calc((100vh - var(--titlebar) - 132px) * var(--ar))); aspect-ratio: var(--ar); border-radius: 8px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); background: #000; cursor: zoom-in; }
 .sb-zoom-frame img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; user-select: none; }
 .sb-zoom figcaption { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; }
 .sb-zoom figcaption > span { flex: 1; min-width: 0; text-align: center; }
@@ -234,7 +234,7 @@
 /* Ver as partes (rascunho e roteiro montado): o vídeo da parte tocando grande, com o ajuste embaixo. */
 .part-view figure { max-width: 92vw; min-width: min(560px, 92vw); align-items: center; }
 .part-view figcaption, .part-view .part-note { align-self: stretch; }
-.part-screen { position: relative; width: min(1100px, 92vw, calc((92vh - 100px) * var(--ar))); background: #000; border-radius: 8px; overflow: hidden; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); cursor: pointer; }
+.part-screen { position: relative; width: min(1100px, 92vw, calc((100vh - var(--titlebar) - 132px) * var(--ar))); background: #000; border-radius: 8px; overflow: hidden; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); cursor: pointer; }
 .part-screen video, .part-screen canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
 
 /* Zoom dentro do quadro (print grande e vídeo das partes): o quadro não cresce, só o que está dentro aproxima. */

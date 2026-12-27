@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **O ✕ do Mapa ficava escondido** atrás dos botões de minimizar, aumentar e fechar da janela. Agora a tela do Mapa abre abaixo deles. As outras janelinhas (Atalhos, Comparar vídeos, Gravar a tela, Novo projeto, confirmações e o print grande) seguem a mesma regra e também não entram mais nessa faixa.
 - **Exportação mais rápida em vídeo com grupo e sombra** (medido no tutorial de 9 minutos: de cada 95 milésimos por quadro, 68 eram a placa de vídeo desenhando; o codificador segurava só 4):
   - **Grupo com máscara** (um celular com a tela recortada, por exemplo): quando o grupo só tem uma máscara retangular ou oval de borda dura, as camadas dele são desenhadas direto no quadro, dentro do recorte. Antes eram quatro passadas no quadro inteiro por grupo. A imagem é a mesma; só a linha de 1 pixel da borda da máscara pode mudar de leve.
   - **Sombra de forma parada:** a sombra macia de uma forma que não mudou desde o quadro anterior é reaproveitada, em vez de pintada e desfocada de novo. Imagem idêntica.

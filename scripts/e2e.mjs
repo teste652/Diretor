@@ -15355,6 +15355,12 @@ await app.close();
   await T('map-tile-tudo').click();
   await T('map-canvas').waitFor({ timeout: 20_000 });
 
+  // O Windows desenha minimizar, aumentar e fechar por cima dos 52 px do alto: o ✕ do Mapa fica abaixo deles.
+  const xDoMapa = await T('map-close').boundingBox();
+  const cartao = await pageM.locator('.map-card').boundingBox();
+  const altura = await pageM.evaluate(() => window.innerHeight);
+  check('Mapa: o ✕ fica abaixo dos botões da janela, e a tela do Mapa cabe inteira', cartao.y >= 52 && xDoMapa.y >= 52 && cartao.y + cartao.height <= altura, JSON.stringify({ x: xDoMapa, cartao, altura }));
+
   // Escolher no mapa: a roda aproxima, o arrasto anda, e o clique escolhe o país, o estado e a cidade.
   const caminho = async () => (await T('map-trail').innerText()).split('\n').map((x) => x.trim()).filter(Boolean).join(' > ');
   const camera = async () => (await T('map-explore').getAttribute('data-camera')).split(' ').map(Number);
@@ -15371,8 +15377,12 @@ await app.close();
   await pageM.waitForTimeout(800);
   await foto('mundo-aberto');
   const [, , longe] = await camera();
-  await pageM.mouse.move(...(await naTela(137, 37)));
-  for (let i = 0; i < 6; i++) await pageM.mouse.wheel(0, -120);
+  // Enquanto o mundo cabe na largura ele fica no meio, e o Japão anda para a direita ao aproximar: o mouse vai atrás dele.
+  for (let i = 0; i < 6; i++) {
+    await pageM.mouse.move(...(await naTela(137, 37)));
+    await pageM.mouse.wheel(0, -120);
+    await pageM.waitForTimeout(100);
+  }
   await pageM.waitForTimeout(300);
   const [x0, , perto] = await camera();
   const [px, py] = await naTela(137, 37);
