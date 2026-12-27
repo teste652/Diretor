@@ -4,6 +4,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **O ✕ do Mapa ficava escondido** atrás dos botões de minimizar, aumentar e fechar da janela. Agora a tela do Mapa abre abaixo deles. As outras janelinhas (Atalhos, Comparar vídeos, Gravar a tela, Novo projeto, confirmações e o print grande) seguem a mesma regra e também não entram mais nessa faixa.
 - **Aviso quando um arquivo da Mídia foi apagado ou mudou de pasta no computador.** Antes, a mídia continuava com cara de normal (a prévia seguia pela cópia leve) e só a exportação reclamava; imagem, música e vídeo leve não avisavam nada.
   - Ao abrir o projeto, uma janela lista o que falta e se está no vídeo. **Continuar assim** faz ela não abrir mais por esses arquivos; o aviso amarelo no alto fica até resolver.
   - O cartão da Mídia fica apagado, o clipe fica listrado com "arquivo apagado", e a prévia diz qual arquivo falta em vez de ficar preta. Exportar para antes de entrar na fila.

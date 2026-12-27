@@ -2,7 +2,7 @@
  * mantém o botão de fechar à vista enquanto os cartões rolam. */
 .fmt-modal {
   width: min(640px, calc(100vw - 24px));
-  max-height: calc(100vh - 24px);
+  max-height: calc(100vh - var(--titlebar) - 16px);
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--line);

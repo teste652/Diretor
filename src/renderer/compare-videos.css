@@ -1,6 +1,6 @@
 .cmp-card {
   width: min(1000px, calc(100vw - 40px));
-  max-height: calc(100vh - 60px);
+  max-height: calc(100vh - var(--titlebar) - 24px);
   overflow: auto;
   padding: 18px;
   border: 1px solid var(--line);
