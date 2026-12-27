@@ -75,7 +75,7 @@ interface Running {
 
 const PART = '.parte.mp4';
 
-export function registerProxies(deps: Deps): { active: () => number; stopAll: () => Promise<void>; evict: () => void; owner: CacheOwner } {
+export function registerProxies(deps: Deps): { active: () => number; stopAll: () => Promise<void>; evict: () => void; hold: (on: boolean) => void; owner: CacheOwner } {
   const status = new Map<string, ProxyStatus>();
   /** Chave do original com que cada proxy pronto foi feito (o original mudou: refaz). */
   const keys = new Map<string, string>();
@@ -84,6 +84,8 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
   /** Um proxy sendo feito (da leitura do vídeo até o fim do ffmpeg). */
   let busy = false;
   let stopped = false;
+  /** Exportando um vídeo: nenhuma cópia leve é feita (as duas coisas disputam o processador, a placa e o disco). */
+  let held = false;
 
   const send = (st: ProxyStatus) => {
     status.set(st.path, st);
@@ -248,7 +250,7 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
   }
 
   function pump(): void {
-    if (busy || stopped) return;
+    if (busy || stopped || held) return;
     const path = queue.shift();
     if (!path) return;
     busy = true;
@@ -349,6 +351,11 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
     const audio = proxyAudio(src);
     const enc = await pickEncoder(ff);
     if (stopped) return;
+    // Uma exportação começou enquanto o vídeo era lido: volta para a fila.
+    if (held) {
+      again.add(path);
+      return;
+    }
     send({ path, state: 'working', progress: 0 });
     let code = await encode(ff, path, proxyArgs({ src: path, out: part, ...size, audio, encoder: enc }), part, info.duration);
     // O Quick Sync falhou neste vídeo: tenta pelo processador.
@@ -466,6 +473,20 @@ export function registerProxies(deps: Deps): { active: () => number; stopAll: ()
     evict: () => evict(),
     owner,
     active: () => (stopped ? 0 : (busy ? 1 : 0) + queue.length),
+    /**
+     * Liga ao começar uma exportação de verdade e desliga no fim. A cópia leve que estava sendo feita para e volta para
+     * a fila (recomeça depois); as outras esperam. A prévia continua com o original enquanto isso.
+     */
+    hold: (on: boolean) => {
+      if (held === on) return;
+      held = on;
+      if (!on) return pump();
+      const r = running;
+      if (!r || r.cancelled) return;
+      again.add(r.path);
+      r.cancelled = true;
+      r.proc.kill();
+    },
     stopAll: async () => {
       stopped = true;
       queue.length = 0;

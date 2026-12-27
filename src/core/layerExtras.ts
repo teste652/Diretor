@@ -75,6 +75,9 @@ export interface LayerExtras {
   motionBlur?: number;
   /** Quanto maior, mais na frente (0 ou sem: a ordem da faixa). Num grupo, leva as camadas dele. */
   level?: number;
+  /** Espelhada: o desenho da camada virado na horizontal (`flipX`) ou de cabeça para baixo (`flipY`), no lugar dela. */
+  flipX?: boolean;
+  flipY?: boolean;
 }
 export const LEVEL_MAX = 50;
 
@@ -108,6 +111,8 @@ export function normalizeRepeat(raw: unknown, base: LayerRepeat = DEFAULT_REPEAT
 
 /** A ordem por nível não vale para vídeo (ele tem as linhas dele e "na frente das imagens"). */
 export const canHaveLevel = canRepeat;
+/** Espelhar vale para vídeo, imagem e forma (num texto, as letras sairiam ao contrário). */
+export const canFlip = (kind: string): boolean => kind === 'video' || kind === 'image' || kind === 'shape';
 const normalizeLevel = (raw: unknown): number => (isNum(raw) ? Math.min(LEVEL_MAX, Math.max(0, Math.round(raw))) : 0);
 
 export const normalizeMotionBlur = (raw: unknown): number => (isNum(raw) && raw > 0 ? Math.max(1, Math.round(Math.min(100, raw))) : 0);
@@ -119,7 +124,8 @@ export function readExtras(kind: string, raw: unknown): LayerExtras {
   const repeat = canRepeat(kind) ? normalizeRepeat(raw.repeat) : undefined;
   const blur = normalizeMotionBlur(raw.motionBlur);
   const level = canHaveLevel(kind) ? normalizeLevel(raw.level) : 0;
-  return { ...shadows, ...(repeat ? { repeat } : {}), ...(blur ? { motionBlur: blur } : {}), ...(level ? { level } : {}) };
+  const flip = canFlip(kind) ? { ...(raw.flipX === true ? { flipX: true } : {}), ...(raw.flipY === true ? { flipY: true } : {}) } : {};
+  return { ...shadows, ...(repeat ? { repeat } : {}), ...(blur ? { motionBlur: blur } : {}), ...(level ? { level } : {}), ...flip };
 }
 
 export interface ExtrasChange {
@@ -130,6 +136,8 @@ export interface ExtrasChange {
   repeat?: Partial<LayerRepeat> | null;
   motionBlur?: number | null;
   level?: number | null;
+  flipX?: boolean | null;
+  flipY?: boolean | null;
 }
 
 /** Aplica a mudança na camada (no lugar). */
@@ -151,10 +159,15 @@ export function changeExtras(c: { kind: string } & LayerExtras, s: ExtrasChange)
     if (n) c.level = n;
     else delete c.level;
   }
+  for (const k of ['flipX', 'flipY'] as const) {
+    if (s[k] === undefined || !canFlip(c.kind)) continue;
+    if (s[k]) c[k] = true;
+    else delete c[k];
+  }
 }
 
 /** O que está errado numa mudança (vazio: nada). */
-export function extrasErrors(kind: string, s: { shadow?: unknown; shadow2?: unknown; shadow3?: unknown; repeat?: unknown; motionBlur?: unknown; level?: unknown }): string[] {
+export function extrasErrors(kind: string, s: { shadow?: unknown; shadow2?: unknown; shadow3?: unknown; repeat?: unknown; motionBlur?: unknown; level?: unknown; flipX?: unknown; flipY?: unknown }): string[] {
   const out: string[] = [];
   const given = (['shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level'] as const).filter((k) => s[k] !== undefined && s[k] !== null);
   if (given.length && !canHaveExtras(kind)) return [`${given.join(', ')} vale para vídeo, título, imagem e forma.`];
@@ -174,6 +187,11 @@ export function extrasErrors(kind: string, s: { shadow?: unknown; shadow2?: unkn
   if (given.includes('level')) {
     if (!canHaveLevel(kind)) out.push('level (nível na frente) vale para título, imagem, forma e grupo.');
     else if (!Number.isInteger(s.level) || (s.level as number) < 0 || (s.level as number) > LEVEL_MAX) out.push(`level deve ser um inteiro de 0 (a ordem da faixa) a ${LEVEL_MAX} (o maior fica na frente).`);
+  }
+  for (const k of ['flipX', 'flipY'] as const) {
+    if (s[k] === undefined || s[k] === null) continue;
+    if (typeof s[k] !== 'boolean') out.push(`${k} (espelhar) deve ser true ou false.`);
+    else if (!canFlip(kind)) out.push(`${k} (espelhar) vale para vídeo, imagem e forma.`);
   }
   return out;
 }

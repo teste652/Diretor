@@ -1,5 +1,6 @@
 // Apagar do vídeo na interface: pede ao processo principal o pedaço refeito de cada área e põe cada um por cima do quadro
 // dele. O pedaço vale por quadro do arquivo: a prévia, a exportação e as conferências usam o mesmo.
+import { forgetOnCanvasLoss } from '../core/lostCanvases';
 import { useSyncExternalStore } from 'react';
 import { type EraseHead, type EraseItem, flashItem, sameSpot, unpackErase } from '../core/erase';
 import { fileKey } from '../core/fileRev';
@@ -26,6 +27,11 @@ const images = new Map<string, OffscreenCanvas>();
 const decoding = new Map<string, Promise<void>>();
 /** A imagem do quadro já limpo, uma por clipe (a mesma memória a cada quadro). */
 const composed = new Map<string, OffscreenCanvas>();
+// A placa reiniciou: as imagens abertas ficaram vazias; os pedaços compactados continuam na memória e abrem de novo.
+forgetOnCanvasLoss(() => {
+  images.clear();
+  composed.clear();
+});
 let stamp = 0;
 let version = 0;
 const listeners = new Set<() => void>();

@@ -1156,7 +1156,7 @@ export function Timeline() {
         </button>
         <TrimButton side="start" />
         <TrimButton side="end" />
-        <button className="btn" title="Congelar o quadro da agulha por 3 s (Shift+F)" onClick={freezeAtPlayhead} data-testid="freeze">
+        <button className="btn" title="Congelar o quadro da agulha por 3 s (Shift+F)" onClick={() => freezeAtPlayhead()} data-testid="freeze">
           {Icon.freeze} <span className="tl-tight2">Congelar</span>
         </button>
         <button
@@ -2037,7 +2037,8 @@ function ClipMenu({ menu, close }: { menu: { x: number; y: number; clipId: strin
       {item('Cortar na agulha', 'Ctrl+D', splitAtPlayhead, 'clip-menu-split', !atPlayhead)}
       {item('Apagar antes da agulha', 'Ctrl+Q', () => trimToPlayhead('start', c.id), 'clip-menu-trim-before', !canTrim('start'), 'start')}
       {item('Apagar depois da agulha', 'Ctrl+P', () => trimToPlayhead('end', c.id), 'clip-menu-trim-after', !canTrim('end'), 'end')}
-      {c.kind === 'video' && item('Congelar quadro', 'Shift+F', freezeAtPlayhead, 'clip-menu-freeze', !atPlayhead)}
+      {c.kind === 'video' && item('Congelar quadro', 'Shift+F', () => freezeAtPlayhead(), 'clip-menu-freeze', !atPlayhead)}
+      {c.kind === 'video' && item('Congelar no lugar (sem empurrar)', '', () => freezeAtPlayhead(false), 'clip-menu-freeze-inplace', !atPlayhead)}
       {c.kind === 'video' &&
         item(
           c.front ? 'Mandar para trás das imagens' : 'Trazer para a frente das imagens',

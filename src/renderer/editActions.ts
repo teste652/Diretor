@@ -253,15 +253,22 @@ function trimAt(side: 'start' | 'end', cursor: number | null, lane: string | nul
   if (side === 'start' && !mouse && plan.seek !== null) playback.seek(plan.seek);
 }
 
-/** F e o botão Congelar: 3 s do quadro da agulha, no vídeo escolhido ou no de cima. */
-export function freezeAtPlayhead(): void {
+/**
+ * F e o botão Congelar: 3 s do quadro da agulha, no vídeo escolhido ou no de cima. `push` falso: no lugar, por cima
+ * do próprio vídeo (até 3 s, ou o que resta dele), sem empurrar nada na linha do tempo.
+ */
+export function freezeAtPlayhead(push = true): void {
   setCompare(false);
   const t = now();
   const v = view();
   const c = clipAtPlayhead(v, session.selection.clipIds, t, true) ?? v.clips.find((x) => x.kind === 'video' && Math.abs(x.start + x.duration - t) < 0.5 / fps());
   if (!c) return void showToast('Ponha a agulha em cima de um vídeo para congelar o quadro.');
   const before = new Set(v.clips.map((x) => x.id));
-  if (!run([{ op: 'freezeFrame', clipId: c.id, at: t, duration: FREEZE_DEFAULT }], 'Congelar quadro')) return;
+  if (!push) {
+    const left = Math.round((c.start + c.duration - t) * 1000) / 1000;
+    if (left < 0.1) return void showToast('Sem empurrar, o quadro parado fica por cima do vídeo: ponha a agulha antes do fim dele.');
+    if (!run([{ op: 'freezeFrame', clipId: c.id, at: t, duration: Math.min(FREEZE_DEFAULT, left), push: false }], 'Congelar quadro no lugar')) return;
+  } else if (!run([{ op: 'freezeFrame', clipId: c.id, at: t, duration: FREEZE_DEFAULT }], 'Congelar quadro')) return;
   const f = view().clips.find((x) => !before.has(x.id) && x.kind === 'video' && x.freeze);
   if (f) {
     session.setSelection({ clipIds: [f.id] });

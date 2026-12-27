@@ -4,6 +4,7 @@ import { type ExportContent, fitTransform } from '../core/exportSettings';
 import type { MediaItem, Project, VideoClip } from '../core/model';
 import { unreadVideos } from '../core/forgotten';
 import { renderFrame, videosToShow } from '../core/render';
+import { canvasLoss, checkCanvases } from '../core/lostCanvases';
 import { VideoPool, preflight, seekExact } from './video';
 import { colorize } from './colorPass';
 import { transition } from './transitionPass';
@@ -26,6 +27,8 @@ import { missingOriginalNote } from './proxies';
 
 /** Quadro do preparo da prévia que passa disto prende a tela a ponto de se notar. */
 const SLOW_FRAME_MS = 100;
+/** No registro, os tempos por segundo do vídeo viram no máximo tantos trechos (a linha de um vídeo longo tem de caber). */
+const LOG_SPANS = 90;
 
 /** O trabalho acumulado dos quadros (ver frameWork). null: não deu para contar, e a previsão conta os quadros iguais. */
 function workOf(project: Project, fps: number, total: number, from: number, k: number, trail: boolean): Float64Array | null {
@@ -520,8 +523,18 @@ async function renderAndEncode(
           if (sample) probe.read(performance.now() - began);
           return px;
         });
+      const lossesBefore = canvasLoss.count;
       await paint(surface);
       if (signal.cancelled) return await stop('Cancelado.');
+      checkCanvases();
+      if (!surface.gpu && canvasLoss.count !== lossesBefore) {
+        // A placa reiniciou enquanto este quadro era montado no processador: as imagens guardadas (máscaras, recortes)
+        // podem ter entrado vazias. Já foram esquecidas; o mesmo quadro é montado de novo.
+        if (surface.ctx.isContextLost?.()) surface = exportSurface(outW, outH, false);
+        surfaceNote ??= 'a placa reiniciou';
+        await paint(surface);
+        if (signal.cancelled) return await stop('Cancelado.');
+      }
       const progressed = () => {
         if (cache && surface.gpu && surfaceChecked && reader) cacheSurfaceSure = true;
         lastMs = performance.now() - began;
@@ -580,8 +593,10 @@ async function renderAndEncode(
     const seconds = (performance.now() - t0) / 1000;
     if (signal.cancelled) return await stop('Cancelado.');
     const res = await api.exportFinish(jobId);
+    // Vídeo longo: os tempos por segundo vão juntados (no máximo ~90 trechos), para a linha caber inteira no registro.
+    const every = Math.ceil(total / fps / LOG_SPANS);
     void api.exportLog?.(
-      timer.report({ kind: cache ? 'trecho' : 'video', ok: res.ok, encoder, size: `${outW}x${outH}`, fps, frames: total, seconds, videos: videos.report(), quadro: surface.gpu ? 'placa' : 'processador', placa: gpuRenderer().slice(0, 80), amostra: probe.report(), ...(surfaceNote ? { quadroNota: surfaceNote } : {}), leitura: reader ? 'adiantada' : 'direta', ...(readNote ? { leituraNota: readNote } : {}) }),
+      timer.report({ kind: cache ? 'trecho' : 'video', ok: res.ok, encoder, size: `${outW}x${outH}`, fps, frames: total, seconds, videos: videos.report(), quadro: surface.gpu ? 'placa' : 'processador', placa: gpuRenderer().slice(0, 80), amostra: probe.report(every), ...(surfaceNote ? { quadroNota: surfaceNote } : {}), leitura: reader ? 'adiantada' : 'direta', ...(readNote ? { leituraNota: readNote } : {}) }, every),
     );
     if (res.ok) return { ok: true, outPath: res.outPath ?? outPath, warning: res.warning, encoder, frames: total, seconds };
     // Cancelar enquanto o ffmpeg finaliza é cancelamento, não "Falha na exportação".

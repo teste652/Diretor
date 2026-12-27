@@ -61,8 +61,12 @@ export class ExportTimer {
     }
   }
 
-  /** Uma linha JSON: os dados da exportação, o total de cada etapa e os segundos mais lentos (ms por quadro). */
-  report(meta: Record<string, unknown>): string {
+  /**
+   * Uma linha JSON: os dados da exportação, o total de cada etapa e os tempos por segundo do vídeo (ms por quadro).
+   * `every`: junta os segundos de tantos em tantos (vídeo longo: a linha tem de caber no registro). O total das etapas
+   * vai antes das listas compridas: se a linha for cortada mesmo assim, ele não se perde.
+   */
+  report(meta: Record<string, unknown>, every = 1): string {
     if (this.current) {
       this.current.wall += this.now() - this.started;
       this.current = null;
@@ -73,9 +77,22 @@ export class ExportTimer {
       for (const p of PHASES) o[p] = r1(b.ms[p] / b.frames);
       return o;
     };
-    const seconds = [...this.buckets.entries()].sort((a, b) => a[0] - b[0]).map(([s, b]) => ({ s, ...perFrame(b) }));
+    const step = Math.max(1, Math.round(every));
+    const groups = new Map<number, Bucket>();
+    for (const [s, b] of this.buckets) {
+      const at = Math.floor(s / step) * step;
+      let g = groups.get(at);
+      if (!g) groups.set(at, (g = { frames: 0, wall: 0, ms: zero() }));
+      g.frames += b.frames;
+      g.wall += b.wall;
+      for (const p of PHASES) g.ms[p] += b.ms[p];
+    }
+    const seconds = [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([s, b]) => ({ s, ...perFrame(b) }));
     const total: Record<string, number> = {};
     for (const p of PHASES) total[p] = Math.round(this.totals[p]);
-    return JSON.stringify({ ...meta, fpsLinha: this.fps, quadrosMedidos: frames, msTotal: total, porSegundo: seconds });
+    // Primeiro o que é curto (os dados e os totais); as listas (a amostra, os segundos) ficam para o fim.
+    const short = Object.fromEntries(Object.entries(meta).filter(([, v]) => v === null || typeof v !== 'object'));
+    const long = Object.fromEntries(Object.entries(meta).filter(([, v]) => v !== null && typeof v === 'object'));
+    return JSON.stringify({ ...short, fpsLinha: this.fps, quadrosMedidos: frames, msTotal: total, ...(step > 1 ? { cadaSegundos: step } : {}), ...long, porSegundo: seconds });
   }
 }

@@ -72,7 +72,7 @@ import { imageGetter, imagePool, isImagePath } from './images';
 import { importImage, importPaths } from './MediaPanel';
 import { onPreviewDrawn, previewPool, togglePlay, liveFrames } from './Preview';
 import { fmtTime, playback, session, usePlayback, useSession } from './store';
-import { AnchorField, StretchRows } from './Inspector';
+import { AnchorField, FlipRow, StretchRows } from './Inspector';
 import { LookRow, ShapeSection } from './LookPanel';
 import { ColorField, Icon, NumberField, TextField, run, showToast } from './ui';
 import { CurvePicker, SegmentCurvePicker } from './CurvePicker';
@@ -500,6 +500,7 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                 <GroupDiamond clip={c} props={['scale']} time={t} label="tamanho" />
               </div>
               <StretchRows key={c.id} clip={c} time={t} />
+              <FlipRow clip={c} />
             </>
           )}
           {solidKind && (
@@ -624,6 +625,19 @@ function PropsPanel({ project: p, clip: c, time: t }: { project: Project; clip: 
                       </option>
                     ))}
                   </select>
+                </div>
+              )}
+              {in3D(c) && c.kind !== 'camera' && (
+                <div className="field" title="Ligada, a camada aparece como se estivesse no meio do quadro, onde quer que esteja: virada 50°, ela fica igual no canto e no centro. Desligada, a câmera a vê de lado quando ela está longe do meio.">
+                  <label>Perspectiva própria</label>
+                  <button
+                    className={`btn small ${(c as Layer3DClip).ownPerspective ? 'on' : ''}`}
+                    aria-pressed={!!(c as Layer3DClip).ownPerspective}
+                    onClick={() => run([{ op: 'updateClip', clipId: c.id, set: { ownPerspective: !(c as Layer3DClip).ownPerspective } }], 'Perspectiva própria')}
+                    data-testid="own-perspective"
+                  >
+                    {(c as Layer3DClip).ownPerspective ? 'Sim' : 'Não'}
+                  </button>
                 </div>
               )}
               {in3D(c) && (

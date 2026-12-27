@@ -9,9 +9,10 @@ import { backgroundOps } from '../core/backgrounds';
 import { type Clip, createProject, type Project } from '../core/model';
 import { applyOps, type Op } from '../core/operations';
 import { renderFrame } from '../core/render';
-import { CURVE, curveNatural, effectsFor, FX_COLORS_MAX, FILL_PROPS, FX_EXTRAS, type FxExtra, fxDuration, hasExtra, LETTER_TIMED, type LetterOrder, LETTER_ORDER_LABEL, LETTER_ORDERS, type TextFxPick, type TextFxSlot, TEXT_FX_SLOT_LABEL, textEffect, wordsOf } from '../core/textFx';
+import { CURVE, curveNatural, FADE_TIME, effectsFor, FX_COLORS_MAX, FILL_PROPS, FX_EXTRAS, type FxExtra, fxDuration, hasExtra, LETTER_TIMED, type LetterOrder, LETTER_ORDER_LABEL, LETTER_ORDERS, type TextFxPick, type TextFxSlot, TEXT_FX_SLOT_LABEL, textEffect, wordsOf } from '../core/textFx';
 import { propDef } from '../core/properties';
-import { CurvePicker } from './CurvePicker';
+import { CurvePicker, EASE_LABEL } from './CurvePicker';
+import type { Easing } from '../core/model';
 import { PropRow } from './Inspector';
 import { fmtTime, useMarks } from './store';
 import { ColorField, NumberField, run, toHex } from './ui';
@@ -128,7 +129,7 @@ function CurveFields({ clip: c, pick, slot }: { clip: TextClip; pick: TextFxPick
       : [{ op: 'textEffect', clipId: c.id, effect: pick.effect, ...patch }];
     run(ops, `${textEffect(pick.effect)!.label}: ${label}`);
   };
-  const num = (label: string, value: number, unit: string, min: number, max: number, step: number, digits: number, key: 'rise' | 'side' | 'gap' | 'each' | 'wait' | 'thick' | 'angle' | 'edge' | 'blur', title: string) => (
+  const num = (label: string, value: number, unit: string, min: number, max: number, step: number, digits: number, key: 'rise' | 'side' | 'gap' | 'each' | 'wait' | 'thick' | 'angle' | 'edge' | 'blur' | 'fadeTime', title: string) => (
     <div className="field" title={title}>
       <label>{label}</label>
       <div className="unit-field">
@@ -203,6 +204,21 @@ function CurveFields({ clip: c, pick, slot }: { clip: TextClip; pick: TextFxPick
             onCurve={(curve) => save({ ease: 'custom', curve }, 'Curva')}
           />
         </div>
+      )}
+      {moves && (pick.fade ?? own.fade) && (
+        <>
+          {num(out ? 'Some em' : 'Surge em', pick.fadeTime ?? FADE_TIME, '%', 5, 100, 5, 0, 'fadeTime', out ? 'Quanto do tempo de cada letra ela leva para sumir (100: some durante a saída toda).' : 'Quanto do tempo de cada letra ela leva para aparecer inteira (100: aparece durante a subida toda).')}
+          <div className="field" title="A curva do surgimento, separada da curva do movimento.">
+            <label>{out ? 'Curva do sumiço' : 'Curva do surgimento'}</label>
+            <select className="input" value={pick.fadeEase ?? 'linear'} onChange={(e) => save({ fadeEase: e.target.value as Easing }, 'Curva do surgimento')} data-testid="text-fx-curve-fadeEase">
+              {(['linear', 'easeIn', 'easeOut', 'easeInOut'] as const).map((e) => (
+                <option key={e} value={e}>
+                  {EASE_LABEL[e]}
+                </option>
+              ))}
+            </select>
+          </div>
+        </>
       )}
       <div className="row wrap" style={{ gap: 14, margin: '4px 0 6px' }}>
         {extra('dot') && check('Ponto aceso na ponta', pick.dot ?? true, 'dot', 'Um ponto de luz anda na frente da linha.')}

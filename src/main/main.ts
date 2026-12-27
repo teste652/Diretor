@@ -701,6 +701,8 @@ function exportPace(): void {
   } catch {
     /* janela fechando */
   }
+  // As cópias leves (proxies) esperam: feitas junto, a exportação levava bem mais (medido: 116 ms por quadro contra 81).
+  proxies.hold(busy);
   if (busy) {
     exportBeganAt = windowPlace();
     fullPower = powerSaveBlocker.start('prevent-app-suspension');
@@ -941,12 +943,21 @@ ipcMain.handle('export:start', async (_e, { project, outPath, encode, cache, pix
   return { jobId: id, outPath: file, encoder };
 });
 
+/**
+ * Quanto a exportação esperou o ffmpeg aceitar quadros (a entrada dele cheia: o codificador é quem está segurando).
+ * Vai para o registro: separa a espera do codificador do custo de mandar o quadro de um processo para o outro.
+ */
+const ffmpegWait = { ms: 0, waits: 0, frames: 0 };
+
 ipcMain.handle('export:frame', async (_e, jobId: number, frame: Uint8Array) => {
   const job = jobs.get(jobId);
   const stdin = job?.proc.stdin;
   if (!job || !stdin || job.exited || stdin.destroyed || !stdin.writable) return false;
   const ok = stdin.write(Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength));
+  ffmpegWait.frames++;
   if (!ok) {
+    const waited = performance.now();
+    ffmpegWait.waits++;
     // Espera o ffmpeg consumir, mas desiste se ele fechar ou der erro (sem travar a exportação).
     await new Promise<void>((resolve) => {
       const done = () => {
@@ -960,6 +971,7 @@ ipcMain.handle('export:frame', async (_e, jobId: number, frame: Uint8Array) => {
       stdin.on('close', done);
       void job.done.then(done);
     });
+    ffmpegWait.ms += performance.now() - waited;
   }
   return !job.exited && !stdin.destroyed && stdin.writable;
 });
@@ -1024,7 +1036,8 @@ ipcMain.handle('export:finish', async (_e, jobId: number, abandon?: boolean) => 
 
 /**
  * Registro das exportações em <dados do app>/exportacao.log: quanto tempo cada etapa levou (vídeos, desenho, 3D,
- * leitura do quadro, codificação), para entender uma exportação lenta na máquina da pessoa. Guarda só o fim (~256 KB).
+ * leitura do quadro, codificação), para entender uma exportação lenta na máquina da pessoa. Guarda só o fim (~400 KB).
+ * Cada linha vai até 40 mil caracteres: com 20 mil, a de um vídeo de 9 minutos saía cortada antes do total das etapas.
  */
 ipcMain.handle('export:log', (_e, line: string) => {
   if (typeof line !== 'string') return false;
@@ -1048,10 +1061,11 @@ ipcMain.handle('export:log', (_e, line: string) => {
       /* sem essa informação neste sistema */
     }
     const began = exportBeganAt || place;
-    const extra = JSON.stringify({ app: app.getVersion(), janela: began === place ? place : `${began} → ${place}`, bateria: onBattery }).slice(1, -1);
+    const extra = JSON.stringify({ app: app.getVersion(), janela: began === place ? place : `${began} → ${place}`, bateria: onBattery, ffmpegCheio: { ms: Math.round(ffmpegWait.ms), vezes: ffmpegWait.waits, quadros: ffmpegWait.frames } }).slice(1, -1);
+    ffmpegWait.ms = ffmpegWait.waits = ffmpegWait.frames = 0;
     const full = line.startsWith('{') ? `{${extra},${line.slice(1)}` : line;
-    const text = `${old}${new Date().toISOString()} ${full.slice(0, 20_000)}\n`;
-    writeFileSync(file, text.length > 256_000 ? text.slice(text.indexOf('\n', text.length - 192_000) + 1) : text);
+    const text = `${old}${new Date().toISOString()} ${full.slice(0, 40_000)}\n`;
+    writeFileSync(file, text.length > 400_000 ? text.slice(text.indexOf('\n', text.length - 300_000) + 1) : text);
     return true;
   } catch {
     return false;

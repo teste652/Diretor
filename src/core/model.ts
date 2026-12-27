@@ -305,6 +305,8 @@ export interface Layer3DFields extends LayerExtras {
   threeD?: boolean;
   /** Ficou 3D por estar num grupo 3D: ao sair dele, volta a ser plana. */
   flatOutside?: boolean;
+  /** No 3D: a camada aparece como se estivesse no meio do quadro, onde quer que esteja (src/core/scene3d.ts, ownView). */
+  ownPerspective?: boolean;
   /** Segue outra camada 3D (ou uma câmera): a posição, o giro e o tamanho dela somam aos desta. */
   parentId?: string;
   /** Máscaras (src/core/mask.ts): a forma, os pontos e o inverter; os números são as propriedades mask* do clipe. */
@@ -540,6 +542,12 @@ export interface ShapeSpec {
   /** O pedaço do contorno que aparece (0 a 100 %): de 0 a 100 animado, a linha se desenha sozinha. */
   from?: number;
   to?: number;
+  /**
+   * Onde o desenho do contorno começa numa forma fechada (0 a 100 % da volta, a partir do ponto de sempre: o meio do
+   * lado de cima, no sentido do relógio) e se ele anda ao contrário (`drawBack`; numa linha aberta, do fim para o começo).
+   */
+  drawStart?: number;
+  drawBack?: boolean;
   /** O que fica no fim e no começo da linha. */
   tip?: LineTip;
   tail?: LineTip;
@@ -1363,6 +1371,7 @@ export function normalizeClip(c: any, tracks: Track[], media: MediaItem[], bad: 
     ? {
         ...(c.threeD === true ? { threeD: true } : {}),
         ...(c.threeD === true && c.flatOutside === true && typeof c.parentId === 'string' && c.parentId ? { flatOutside: true } : {}),
+        ...(c.ownPerspective === true ? { ownPerspective: true } : {}),
         ...(typeof c.parentId === 'string' && c.parentId ? { parentId: c.parentId } : {}),
         ...(mask ? { mask } : {}),
         ...(matte ? { matte } : {}),
@@ -1643,6 +1652,8 @@ function normalizeLine(r: Record<string, unknown>): Partial<ShapeSpec> {
   const pct = (v: unknown, d: number) => Math.max(0, Math.min(100, num(v, d)));
   if (pct(r.from, 0) > 0) out.from = pct(r.from, 0);
   if (pct(r.to, 100) < 100) out.to = pct(r.to, 100);
+  if (pct(r.drawStart, 0) > 0 && pct(r.drawStart, 0) < 100) out.drawStart = pct(r.drawStart, 0);
+  if (r.drawBack === true) out.drawBack = true;
   if (LINE_TIPS.includes(r.tip as LineTip)) out.tip = r.tip as LineTip;
   if (LINE_TIPS.includes(r.tail as LineTip)) out.tail = r.tail as LineTip;
   if (num(r.dash, 0) > 0) {

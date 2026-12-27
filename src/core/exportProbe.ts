@@ -119,9 +119,10 @@ export class ExportProbe {
    * esperando a placa terminar (`placa`), quantas dessas coisas há por quadro e quantos desenhos de camada elas dão.
    * `partes`: o tempo do processador em cada parte medida (`vezes` por quadro; `milPx`: tamanho médio de cada vez).
    * `leitura`: trazer o quadro pronto da placa. `porSegundo`: em cada segundo do vídeo, os tipos que mais pesam (ms por
-   * quadro de amostra daquele segundo; só os de 2 ms para cima, no máximo 5). null: nenhum quadro de amostra.
+   * quadro de amostra daquele segundo; só os de 2 ms para cima, no máximo 5). `every`: junta os segundos de tantos em
+   * tantos (vídeo longo: a linha tem de caber no registro). null: nenhum quadro de amostra.
    */
-  report(): {
+  report(every = 1): {
     quadros: number;
     porTipo: { tipo: string; ms: number; placa: number; porQuadro: number; desenhos: number }[];
     partes: { nome: string; ms: number; vezes: number; milPx?: number }[];
@@ -138,7 +139,16 @@ export class ExportProbe {
       .map(([nome, x]) => ({ nome, ms: r1(x.ms / this.frames), vezes: r1(x.n / this.frames), ...(x.px ? { milPx: Math.round(x.px / x.n / 1000) } : {}) }))
       .sort((a, b) => b.ms - a.ms)
       .slice(0, 24);
-    const porSegundo = [...this.seconds.entries()]
+    const step = Math.max(1, Math.round(every));
+    const groups = new Map<number, { frames: number; kinds: Map<string, number> }>();
+    for (const [s, x] of this.seconds) {
+      const at = Math.floor(s / step) * step;
+      let g = groups.get(at);
+      if (!g) groups.set(at, (g = { frames: 0, kinds: new Map() }));
+      g.frames += x.frames;
+      for (const [kind, ms] of x.kinds) g.kinds.set(kind, (g.kinds.get(kind) ?? 0) + ms);
+    }
+    const porSegundo = [...groups.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([s, x]) => ({
         s,

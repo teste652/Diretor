@@ -273,12 +273,18 @@ export function outerOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?
   if (held) sim = sim ? join(held, sim) : held;
   const seen = new Set([c.id]);
   let inner = c;
+  /**
+   * A camada 3D já passou por um grupo 3D: daí para fora, o lugar, o tamanho e o giro dos grupos comuns chegam a ela
+   * pelo grupo 3D (que os recebe e é o pai dela na worldMatrix). Somar aqui também valia duas vezes: a camada saía com
+   * metade do tamanho num grupo de fora em 50%, e andava o dobro.
+   */
+  let carried = false;
   for (let g = only === c.id ? undefined : groupOf(p, c); g && !seen.has(g.id); g = g.id === only ? undefined : groupOf(p, g)) {
     seen.add(g.id);
     const own = copy ? copy.time(g.id) : t;
     // Num grupo 3D, o lugar dele entra pela corrente do espaço 3D (worldMatrix); daqui vai só a opacidade.
     const space = is3D(inner) && is3D(g);
-    sim = space ? (sim ?? STILL) : join(groupSim(p, g, own), sim ?? STILL);
+    sim = space || carried ? (sim ?? STILL) : join(groupSim(p, g, own), sim ?? STILL);
     inner = g;
     const fade = clamp(evalClipProp(g, 'opacity', own), 0, 1) * (copy?.fade(g.id) ?? 1);
     opacity *= fade;
@@ -289,12 +295,12 @@ export function outerOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?
     const steps: Sim[] = space ? [] : [groupSim(p, g, own)];
     const held = g.pin && pinSim(p, g.pin, t, shown);
     if (held) {
-      sim = join(held, sim);
+      if (!carried) sim = join(held, sim);
       steps.push(held);
     }
     // Arrastando o grupo na prévia: as camadas dele andam na hora.
     if (drag && drag.clipId === g.id && !space) {
-      sim = { ...sim, x: sim.x + drag.dx, y: sim.y + drag.dy };
+      if (!carried) sim = { ...sim, x: sim.x + drag.dx, y: sim.y + drag.dy };
       steps.push({ k: 1, a: 0, x: drag.dx, y: drag.dy });
     }
     if (copy) sim = copy.join(g.id, sim);
@@ -304,6 +310,7 @@ export function outerOf(p: Project, c: Clip, t: number, shown?: ShownTime, drag?
       for (const s of steps) at = join(s, at);
       f.wrap.sim = copy ? copy.join(g.id, at) : at;
     }
+    if (space) carried = true;
   }
   return sim ? { sim, opacity, fades, ...(blur ? { blur } : {}) } : null;
 }

@@ -29,6 +29,18 @@ function keepAlpha(old: string, v: string): string {
  * Um campo do visual com o ◆: sem keyframes, muda o valor da camada; com eles, o keyframe da agulha. Some quando a parte
  * a que ele pertence está desligada (a espessura de um contorno que não existe).
  */
+/** Os quatro cantos de um retângulo em % da volta do contorno (que sai do meio do lado de cima, no sentido do relógio). */
+function rectCorners(w: number, h: number): [string, string, number][] {
+  const all = 2 * (w + h) || 1;
+  const at = (d: number) => Math.round((d / all) * 10000) / 100;
+  return [
+    ['↖', 'no canto de cima à esquerda', at(1.5 * w + 2 * h)],
+    ['↗', 'no canto de cima à direita', at(w / 2)],
+    ['↘', 'no canto de baixo à direita', at(w / 2 + h)],
+    ['↙', 'no canto de baixo à esquerda', at(1.5 * w + h)],
+  ];
+}
+
 export function LookRow({ clip: c, prop, time: t, label, help, testId }: { clip: Clip; prop: string; time: number; label?: string; help?: string; testId?: string }) {
   const d = propDef(prop)!;
   if (!hasLook(c, prop)) return null;
@@ -169,6 +181,30 @@ export function ShapeSection({ clip: c, time: t, project: p }: { clip: ShapeClip
         <>
           <LookRow clip={c} prop="drawTo" time={t} help="Quanto do contorno já apareceu. Com um ◆ em 0 e outro em 100, a linha se desenha sozinha." testId="look-drawTo" />
           <LookRow clip={c} prop="drawFrom" time={t} help="De onde o contorno começa. Com um ◆ em 0 e outro em 100, a linha se apaga." testId="look-drawFrom" />
+          {!line && (
+            <div className="field" data-testid="draw-start">
+              <label title="Por onde o desenho do contorno começa, em % da volta (0 = o meio do lado de cima). Vale para o Desenhar até e o Desenhar de.">Começa em (%)</label>
+              <NumberField value={sh.drawStart ?? 0} min={0} max={99.99} step={0.5} digits={1} onCommit={(drawStart) => set({ drawStart }, 'Começo do desenho')} testId="draw-start-value" />
+            </div>
+          )}
+          {!line && sh.type === 'rect' && (
+            <div className="field">
+              <label title="Começar o desenho num dos cantos">Começa no canto</label>
+              <div className="row">
+                {rectCorners(sh.width, sh.height).map(([name, label, at]) => (
+                  <button key={name} className={`btn small ${Math.abs((sh.drawStart ?? 0) - at) < 0.02 ? 'on' : ''}`} title={`Começar ${label}`} onClick={() => set({ drawStart: at }, 'Começo do desenho')} data-testid={`draw-start-${name}`}>
+                    {name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="field">
+            <label title={line ? 'A linha se desenha do fim para o começo' : 'O contorno se desenha no sentido contrário ao do relógio'}>Desenhar ao contrário</label>
+            <button className={`btn small ${sh.drawBack ? 'on' : ''}`} aria-pressed={!!sh.drawBack} onClick={() => set({ drawBack: !sh.drawBack }, 'Sentido do desenho')} data-testid="draw-back">
+              {sh.drawBack ? 'Sim' : 'Não'}
+            </button>
+          </div>
           <div className="field">
             <label title="O que fica no começo e no fim da linha">Pontas</label>
             <div className="row">

@@ -15476,6 +15476,86 @@ await app.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
 }
 
+// ---------- Relatório do tutorial: Espelhar, o começo do contorno que se desenha e a perspectiva própria ----------
+{
+  const appR = await _electron.launch({
+    executablePath: installed ?? electronPath,
+    args: [...(installed ? [] : ['dist/main/main.cjs']), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--disable-gpu', '--enable-unsafe-swiftshader'],
+    env: { ...appEnv, DIRETOR_BRIDGE_FILE: join(out, 'relatorio-ponte.json'), DIRETOR_USER_DATA: join(out, 'relatorio-perfil'), DIRETOR_PROJECTS_DIR: join(out, 'relatorio-projetos') },
+  });
+  const pageR = await appR.firstWindow();
+  await appR.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1536, 820));
+  await pageR.waitForFunction(() => !!window.__diretor);
+  await pageR.evaluate(() => window.__diretor.createNew({ id: '16x9', label: 'x', hint: '', width: 1280, height: 720 }, 30));
+  await pageR.waitForFunction(() => window.__diretor.projects.isOpen() && !window.__diretor.projects.isHome());
+  const T = (id) => pageR.getByTestId(id);
+  const ops = (list, label) => pageR.evaluate(([list, label]) => window.__diretor.session.dispatch(list, label).ok, [list, label]);
+  const clipR = (id) => pageR.evaluate((id) => window.__diretor.session.project.clips.find((c) => c.id === id), id);
+  /** Há azul do contorno perto de cada ponto (px do projeto, a partir do meio do quadro)? */
+  const blueAt = async (pts) => {
+    await pageR.evaluate(() => window.__diretor.playback.set({ time: 1, playing: false }));
+    await pageR.waitForTimeout(500);
+    return pageR.evaluate((pts) => {
+      const c = document.querySelector('[data-testid=preview-canvas]');
+      const t = document.createElement('canvas');
+      t.width = c.width;
+      t.height = c.height;
+      const g = t.getContext('2d');
+      g.drawImage(c, 0, 0);
+      const k = c.width / 1280;
+      return pts.map(([x, y]) => {
+        const d = g.getImageData(Math.round((640 + x) * k) - 2, Math.round((360 + y) * k) - 2, 5, 5).data;
+        for (let i = 0; i < d.length; i += 4) if (d[i] < 60 && d[i + 1] > 120 && d[i + 2] > 200) return true;
+        return false;
+      });
+    }, pts);
+  };
+  // Um retângulo de 400x200 com 20% do contorno desenhado: do meio do lado de cima para a direita.
+  await ops([{ op: 'addClip', clip: { kind: 'shape', id: 'ret', start: 0, duration: 4, shape: { type: 'rect', width: 400, height: 200, radius: 0, color: '#202020', stroke: '#00aaff', strokeWidth: 12, to: 20 } } }], 'forma');
+  await pageR.evaluate(() => window.__diretor.session.setSelection({ clipIds: ['ret'] }));
+  // Pontos: o lado de cima à direita, o de cima à esquerda, o lado esquerdo embaixo, o de baixo à esquerda.
+  const spots = [[100, -100], [-100, -100], [-200, 50], [-150, 100]];
+  const plain = await blueAt(spots);
+  await T('flip-x').click();
+  const flipped = await blueAt(spots);
+  check('Espelhar: o botão vira a forma na horizontal, no lugar, e desligar volta', plain.join() === 'true,false,false,false' && flipped.join() === 'false,true,false,false' && (await clipR('ret')).flipX === true, JSON.stringify({ plain, flipped }));
+  await T('flip-x').click();
+  await T('draw-start-↙').click();
+  const corner = await blueAt(spots);
+  await T('draw-back').click();
+  const back = await blueAt(spots);
+  check(
+    'Contorno que se desenha: começa no canto escolhido (sobe pelo lado esquerdo) e, ao contrário, anda pelo lado de baixo',
+    corner.join() === 'false,false,true,false' && back.join() === 'false,false,false,true' && (await clipR('ret')).flipX === undefined,
+    JSON.stringify({ corner, back, shape: (await clipR('ret')).shape }),
+  );
+  await pageR.screenshot({ path: join(out, 'relatorio-1-contorno.png') });
+  // Perspectiva própria: a mesma forma 3D virada 55° no canto fica com a largura que tem no meio.
+  const wide = async (own, x) => {
+    await ops([{ op: 'updateClip', clipId: 'ret', set: { threeD: true, ownPerspective: own, shape: { to: 100, color: '#00aaff' } } }, { op: 'setProperty', clipId: 'ret', prop: 'rotY', value: 55 }, { op: 'setProperty', clipId: 'ret', prop: 'x', value: x }], 'perspectiva');
+    await pageR.evaluate(() => window.__diretor.playback.set({ time: 1, playing: false }));
+    await pageR.waitForTimeout(700);
+    return pageR.evaluate(() => {
+      const c = document.querySelector('[data-testid=preview-canvas]');
+      const t = document.createElement('canvas');
+      t.width = c.width;
+      t.height = c.height;
+      const g = t.getContext('2d');
+      g.drawImage(c, 0, 0);
+      const d = g.getImageData(0, Math.round(c.height / 2), c.width, 1).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] < 60 && d[i + 1] > 120 && d[i + 2] > 200) n++;
+      return Math.round((n * 1280) / c.width);
+    });
+  };
+  const [mid, far, farOwn] = [await wide(false, 0), await wide(false, 380), await wide(true, 380)];
+  check('Perspectiva própria: virada no canto, a camada 3D fica com a largura que tem no meio do quadro', mid > 100 && Math.abs(mid - far) > 20 && Math.abs(mid - farOwn) <= 4, JSON.stringify({ mid, far, farOwn }));
+  await pageR.screenshot({ path: join(out, 'relatorio-2-perspectiva.png') });
+  await pageR.evaluate(() => window.__diretor.flushProjects());
+  await appR.close();
+  writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} verificações passaram.${skipped.length ? ` ${skipped.length} pulada(s) neste sistema: ${skipped.join('; ')}.` : ''}`);
 process.exit(failed.length ? 1 : 0);

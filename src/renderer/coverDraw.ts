@@ -2,6 +2,7 @@
 import { COVER_H, COVER_W, type Cover, type CoverImage, type CoverLayer, type CoverText } from '../core/cover';
 import { cssFont } from '../core/fonts';
 import { mediaUrl } from './video';
+import { forgetOnCanvasLoss } from '../core/lostCanvases';
 
 type Slot = { img: HTMLImageElement; ready: boolean; failed: boolean; done: Promise<void> };
 const slots = new Map<string, Slot>();
@@ -59,6 +60,7 @@ export function layerBox(l: CoverLayer): { w: number; h: number } {
 
 /** A silhueta da imagem numa cor só, para o contorno (guardada enquanto nada muda). */
 const shapes = new Map<string, OffscreenCanvas>();
+forgetOnCanvasLoss(() => shapes.clear());
 function silhouette(l: CoverImage, img: HTMLImageElement): OffscreenCanvas {
   const w = Math.max(1, Math.round(l.w));
   const key = `${l.path}|${w}|${l.outlineColor}`;

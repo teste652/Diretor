@@ -293,6 +293,8 @@ export type ClipChanges = {
   speed?: number;
   /** Tela Motion 3D: liga ou desliga o 3D da camada (vídeo, título, imagem, forma). */
   threeD?: boolean;
+  /** Camada 3D: aparece como se estivesse no meio do quadro, onde quer que esteja (false ou null: a perspectiva da câmera). */
+  ownPerspective?: boolean | null;
   /** Seguir outra camada 3D ou câmera (null solta). */
   parentId?: string | null;
   /** Volume do texto, da forma ou da imagem 3D (null tira: fica plano). */
@@ -318,6 +320,9 @@ export type ClipChanges = {
   motionBlur?: number | null;
   /** Quanto maior, mais na frente das outras camadas (0 ou null: a ordem da faixa). */
   level?: number | null;
+  /** Vídeo, imagem e forma: espelhada na horizontal / de cabeça para baixo (false ou null: normal). */
+  flipX?: boolean | null;
+  flipY?: boolean | null;
   /** Câmera: a cor da neblina (null: a de fábrica). */
   fogColor?: string | null;
   /**
@@ -613,6 +618,8 @@ export type NewClipSpec = {
   matte?: ClipMatte;
   /** Já no espaço 3D (vídeo, título, imagem, forma). */
   threeD?: boolean;
+  /** Camada 3D: aparece como se estivesse no meio do quadro, onde quer que esteja (false ou null: a perspectiva da câmera). */
+  ownPerspective?: boolean | null;
   /** Segue esta camada 3D ou câmera. */
   parentId?: string;
   /** Só na forma: é um grupo (invisível), com o ponto do meio (px, a partir do meio do quadro). Use a operação group. */
@@ -629,6 +636,8 @@ export type NewClipSpec = {
   /** Título: contador (o # do texto vira o número da prop `count`) e a âncora da Posição X. */
   counter?: { decimals?: number };
   anchor?: ShapeAnchor;
+  /** Vídeo: um quadro parado (o do instante `in` do arquivo), sem som, pelo tempo de `duration` (padrão 3 s). */
+  freeze?: boolean;
   /** Imagem e forma: fundo (atrás de tudo, inclusive do vídeo). */
   behind?: boolean;
   /** Modo de mistura (vídeo, título, imagem, forma): BLEND_MODES. */
@@ -643,6 +652,8 @@ export type NewClipSpec = {
   repeat?: Partial<LayerRepeat>;
   motionBlur?: number;
   level?: number;
+  flipX?: boolean;
+  flipY?: boolean;
   fogColor?: string;
   /** Vídeo e imagem: Selecionar por cor. */
   colorKey?: Record<string, unknown>;
@@ -962,7 +973,8 @@ export type Op =
    * entra um pedaço parado de `duration` s (padrão 3) com o quadro daquele instante; o vídeo é dividido ali e o que
    * vem depois anda para a direita em todas as faixas. O pedaço parado mantém a cor, a posição, a máscara e o 3D.
    */
-  | { op: 'freezeFrame'; clipId?: string; at: number; duration?: number }
+  /** `push: false`: o quadro parado toma o lugar dos próximos `duration` s do vídeo e nada anda na linha do tempo. */
+  | { op: 'freezeFrame'; clipId?: string; at: number; duration?: number; push?: boolean }
   /** Primitiva do congelar: cópia parada do vídeo `clipId` (o quadro e os valores do instante `t`, relativo a ele), em `start`. */
   | { op: 'insertFreeze'; clipId: string; t: number; start: number; duration: number; newId: string }
   /** Macro do Ctrl+V: cola clipes copiados (cópias completas) a partir de `at`; com vídeo entre eles, abre espaço (inserir). */
@@ -1120,16 +1132,16 @@ const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
 const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'wordSpacing', 'lineHeight', 'glow', 'neon'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective'];
 /** Campos de updateClip que aceitam null (tirar). */
-const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'morph', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'morph', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective'];
 /** A faixa do clipe novo: a Sons, quando pedida, ou a do tipo dele. */
 const specTrack = (p: Project, s: Pick<NewClipSpec, 'kind' | 'track'>) => (s.track === 'sounds' ? p.tracks.find((t) => t.kind === 'sounds') : trackForKind(p, s.kind));
-const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey'];
+const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective', 'freeze'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
-const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
+const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'drawStart', 'drawBack', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade', 'react'];
 const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn'];
@@ -1192,7 +1204,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setGroupLook: ['clipId', 'clipBy', 'restore'],
   simplifyKeyframes: ['clipId', 'props', 'tolerance', 'smooth'],
   offsetProperty: ['clipId', 'prop', 'by'],
-  freezeFrame: ['clipId', 'at', 'duration'],
+  freezeFrame: ['clipId', 'at', 'duration', 'push'],
   insertFreeze: ['clipId', 't', 'start', 'duration', 'newId'],
   pasteClips: ['clips', 'at', 'media'],
   insertClip: ['clip'],
@@ -1514,7 +1526,8 @@ function validateLine(p: Project, id: string | undefined, sh: Partial<Record<key
   const links = [sh.linkA, sh.linkB].some((l) => l !== undefined && l !== null);
   const n = Array.isArray(pts) ? pts.length : sh.d !== undefined ? 0 : (cur?.points?.length ?? (links && cur?.type !== 'path' ? 2 : 0));
   if (sh.type === 'path' && !n && sh.d === undefined && !cur?.d && !links) push('invalid_param', 'shape.type path precisa de points (linha) ou d (desenho do SVG).');
-  for (const [k, max] of [['from', 100], ['to', 100], ['dash', 2000], ['gap', 2000]] as const)
+  if (sh.drawBack !== undefined && typeof sh.drawBack !== 'boolean') push('invalid_param', 'shape.drawBack (o contorno se desenha ao contrário) deve ser true ou false.');
+  for (const [k, max] of [['from', 100], ['to', 100], ['drawStart', 100], ['dash', 2000], ['gap', 2000]] as const)
     if (sh[k] !== undefined && (!isNum(sh[k]) || (sh[k] as number) < 0 || (sh[k] as number) > max)) push('out_of_range', `shape.${k} vai de 0 a ${max}${max === 100 ? ' (% do contorno)' : ' px'}.`);
   if (sh.dashMove !== undefined && (!isNum(sh.dashMove) || Math.abs(sh.dashMove) > 5000)) push('out_of_range', 'shape.dashMove (o tracejado andando) vai de −5000 a 5000 px por segundo.');
   if (sh.bend !== undefined && (!isNum(sh.bend) || Math.abs(sh.bend) > 200)) push('out_of_range', 'shape.bend (curva da linha) vai de −200 a 200 (% do tamanho dela).');
@@ -1588,7 +1601,7 @@ function validateBlend(kind: ClipKind, v: unknown, push: (code: OpError['code'],
 }
 
 /** Desfoque da camada e luz da cena. */
-function validateSoft(kind: ClipKind, ch: { blur?: unknown; sceneLight?: unknown; shadow?: unknown; shadow2?: unknown; shadow3?: unknown; repeat?: unknown; motionBlur?: unknown; level?: unknown }, push: (code: OpError['code'], m: string) => void): void {
+function validateSoft(kind: ClipKind, ch: { blur?: unknown; sceneLight?: unknown; shadow?: unknown; shadow2?: unknown; shadow3?: unknown; repeat?: unknown; motionBlur?: unknown; level?: unknown; flipX?: unknown; flipY?: unknown }, push: (code: OpError['code'], m: string) => void): void {
   for (const e of extrasErrors(kind, ch)) push('invalid_param', e);
   if (ch.blur !== undefined && ch.blur !== null) {
     if (!canHaveLayerBlur(kind)) push('invalid_param', 'blur (desfoque da camada) vale para vídeo, título e imagem; na forma, use shape.blur.');
@@ -1741,6 +1754,8 @@ function validateCurve(effect: string | undefined, f: Record<string, unknown>, p
   if (f.curve !== undefined && !isCurve(f.curve)) push('invalid_param', `${prefix}curve: [x1, y1, x2, y2], com x de 0 a 1.`);
   if (f.ease === 'custom' && f.curve === undefined) push('invalid_param', `${prefix}ease "custom" pede curve.`);
   for (const k of ['overshoot', 'fade', 'cut'] as const) if (f[k] !== undefined && typeof f[k] !== 'boolean') push('invalid_param', `${prefix}${k} deve ser true ou false.`);
+  if (f.fadeTime !== undefined && (!isNum(f.fadeTime) || f.fadeTime < 5 || f.fadeTime > 100)) push('out_of_range', `${prefix}fadeTime (quanto do tempo de cada letra o surgimento leva) vai de 5 a 100 %.`);
+  if (f.fadeEase !== undefined && (f.fadeEase === 'custom' || !EASINGS.includes(f.fadeEase as Easing))) push('invalid_param', `${prefix}fadeEase (curva do surgimento): ${EASINGS.filter((e) => e !== 'custom').join(', ')}.`);
   if (f.gap !== undefined && (!isNum(f.gap) || f.gap < 0 || f.gap > CURVE.GAP_MAX)) push('out_of_range', `${prefix}gap (segundos entre uma letra e a próxima) vai de 0 a ${CURVE.GAP_MAX}.`);
   if (f.each !== undefined && (!isNum(f.each) || f.each < CURVE.EACH_MIN || f.each > CURVE.EACH_MAX)) push('out_of_range', `${prefix}each (segundos de cada letra) vai de ${CURVE.EACH_MIN} a ${CURVE.EACH_MAX}.`);
   if (f.order !== undefined && !LETTER_ORDERS.includes(f.order as LetterOrder)) push('invalid_param', `${prefix}order: ${LETTER_ORDERS.join(', ')}.`);
@@ -1911,9 +1926,13 @@ function validateLayerOrder(kind: ClipKind, f: { fit?: unknown; front?: unknown;
 function validate3dFields(
   p: Project,
   c: { id?: string; kind: ClipKind },
-  f: { threeD?: unknown; parentId?: unknown; solid?: unknown },
+  f: { threeD?: unknown; parentId?: unknown; solid?: unknown; ownPerspective?: unknown },
   push: (code: OpError['code'], m: string) => void,
 ): void {
+  if (f.ownPerspective !== undefined && f.ownPerspective !== null) {
+    if (typeof f.ownPerspective !== 'boolean') push('invalid_param', 'ownPerspective deve ser true ou false.');
+    else if (!isLayer3DKind(c.kind)) push('invalid_param', 'ownPerspective (perspectiva própria) vale para vídeo, título, imagem e forma no 3D.');
+  }
   if (f.threeD !== undefined) {
     if (typeof f.threeD !== 'boolean') push('invalid_param', 'threeD deve ser true ou false.');
     else if (!isLayer3DKind(c.kind)) push('invalid_param', c.kind === 'camera' ? 'A câmera já está sempre no 3D.' : `${c.kind} não vai para o espaço 3D (só vídeo, título, imagem e forma).`);
@@ -2014,6 +2033,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateMask(c.kind, c.mask, push);
       validateMatte(p, { kind: c.kind, ...(isStr(c.id) ? { id: c.id } : {}) }, c.matte, push);
       validateBehind(c.kind, c.behind, push);
+      if (c.freeze !== undefined && (typeof c.freeze !== 'boolean' || (c.freeze && c.kind !== 'video'))) push('invalid_param', 'freeze (quadro parado) deve ser true ou false e vale só para vídeo.');
       validateFogColor(c.kind, c.fogColor, push);
       validateBlend(c.kind, c.blend, push);
       validateSoft(c.kind, c, push);
@@ -2057,7 +2077,12 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
           const sp = c.speed ?? 1;
           if (c.speed !== undefined && !speedOk(c.speed)) push('out_of_range', SPEED_RANGE_TEXT);
           else if (!isNum(inn) || inn < 0 || inn > m.duration - MIN_DURATION) push('out_of_range', `in deve ficar entre 0 e ${(m.duration - MIN_DURATION).toFixed(2)}s.`);
-          else {
+          else if (c.freeze === true) {
+            // Quadro parado: não anda no arquivo, então dura o que for pedido.
+            if (c.kind !== 'video') push('invalid_param', 'freeze (quadro parado) vale só para vídeo.');
+            else if (c.speed !== undefined && c.speed !== 1) push('invalid_param', 'Quadro parado não tem velocidade: mande freeze sem speed.');
+            else if (c.duration !== undefined && isNum(c.duration) && c.duration > FREEZE_MAX) push('out_of_range', `duration do quadro parado vai até ${FREEZE_MAX} s.`);
+          } else {
             const dur = c.duration ?? (m.duration - inn) / sp;
             if (inn + dur * sp > m.duration + 0.05) push('out_of_range', `Trecho além do arquivo (duração ${m.duration.toFixed(2)}s${sp !== 1 ? `; em ${speedLabel(sp)} cabem ${((m.duration - inn) / sp).toFixed(2)}s a partir de in` : ''}).`);
           }
@@ -2103,6 +2128,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       validateFogColor(c.kind, ch.fogColor, push);
       validateBlend(c.kind, ch.blend, push);
       validateSoft(c.kind, ch, push);
+      if ((ch.flipX || ch.flipY) && isGroup(c) && !is3D(c)) push('invalid_param', 'Espelhar não vale num grupo comum: espelhe as camadas dele, ou ligue o 3D do grupo.');
       validateColorKey(c.kind, ch.colorKey, push, 'colorKey' in c && !!c.colorKey);
       validateTextFx(c.kind, ch.textFx, push, (c as { textFx?: TextFx }).textFx);
       {
@@ -3042,6 +3068,14 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         break;
       }
       if (o.duration !== undefined && (!isNum(o.duration) || o.duration < 0.1 || o.duration > FREEZE_MAX)) push('out_of_range', `duration vai de 0,1 a ${FREEZE_MAX} s.`);
+      if (o.push !== undefined && typeof o.push !== 'boolean') push('invalid_param', 'push deve ser true (o resto anda, o padrão) ou false (congela no lugar, sem empurrar nada).');
+      if (o.push === false) {
+        // No lugar: o quadro parado cobre o próprio vídeo, então tem de caber no que resta dele.
+        const c = freezeTarget(p, o.at, o.clipId);
+        const left = c ? round(c.start + c.duration - o.at) : 0;
+        if (c && left < MIN_DURATION) push('out_of_range', 'Sem empurrar, o quadro parado fica por cima do próprio vídeo: a agulha tem de estar antes do fim dele.');
+        else if (c && isNum(o.duration) && o.duration > left + EPS) push('out_of_range', `Sem empurrar, o quadro parado cabe em até ${left} s (o que resta do vídeo depois de ${o.at}s). Mande duration menor, ou push: true.`);
+      }
       if (o.clipId !== undefined) {
         const c = need(o.clipId);
         if (c && c.kind !== 'video') push('invalid_param', 'Só vídeo congela (clipId de um vídeo).');
@@ -3912,6 +3946,22 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'freezeFrame') {
     const c = freezeTarget(p, o.at, o.clipId)!;
     const pl = freezePlacement(c, round(o.at), p.settings.fps);
+    if (o.push === false) {
+      // No lugar: o quadro parado cobre os próximos segundos do próprio vídeo, que continua depois dele de onde estaria
+      // (esse trecho do vídeo não aparece, e o som dele fica mudo). Nada mais sai do lugar.
+      const at = round(Math.max(c.start, o.at));
+      const left = round(c.start + c.duration - at);
+      const d = round(Math.min(o.duration ?? FREEZE_DEFAULT, left));
+      const freeze: Op = { op: 'insertFreeze', clipId: c.id, t: round(at - c.start), start: at, duration: d, newId: newId('vid') };
+      const rest = round(left - d);
+      const starts = at - c.start < MIN_DURATION - EPS;
+      // O que sobra depois do quadro parado é curto demais para ser um pedaço: o vídeo acaba no quadro parado.
+      if (rest < MIN_DURATION - EPS) return starts ? [freeze, { op: 'removeClip', clipId: c.id }] : [freeze, { op: 'trimClip', clipId: c.id, edge: 'end', delta: -left, ripple: false }];
+      // Aparar o começo de um vídeo deixa-o no lugar: depois ele anda para o fim do quadro parado.
+      if (starts) return [freeze, { op: 'trimClip', clipId: c.id, edge: 'start', delta: d, ripple: false }, { op: 'shiftClips', clipIds: [c.id], delta: d }];
+      const after = newId('vid');
+      return [freeze, { op: 'splitClip', clipId: c.id, at, newId: after }, { op: 'trimClip', clipId: after, edge: 'start', delta: d, ripple: false }, { op: 'shiftClips', clipIds: [after], delta: d }];
+    }
     const d = round(o.duration ?? FREEZE_DEFAULT);
     const at = round(pl.at);
     // Primeiro o pedaço parado (cópia do vídeo inteiro, antes de dividir), depois a divisão e o empurrão do resto.
@@ -4374,6 +4424,10 @@ function follow3dGroup(p: Project, c: Clip, s: Pick<ClipChanges, 'threeD' | 'par
 }
 
 function apply3dChanges(c: Clip, s: ClipChanges): void {
+  if (s.ownPerspective !== undefined && isLayer3DKind(c.kind)) {
+    if (s.ownPerspective) (c as Layer3DClip).ownPerspective = true;
+    else delete (c as Layer3DClip).ownPerspective;
+  }
   if (s.threeD !== undefined && isLayer3DKind(c.kind)) {
     const l = c as Layer3DClip;
     if (s.threeD) l.threeD = true;
@@ -4515,6 +4569,7 @@ function applyPrimitive(p: Project, o: Op): void {
       let clip: Clip;
       const l3d = {
         ...(s.threeD ? { threeD: true } : {}),
+        ...(s.ownPerspective && isLayer3DKind(s.kind) ? { ownPerspective: true } : {}),
         ...(s.parentId ? { parentId: s.parentId } : {}),
         ...(s.mask && isMaskKind(s.kind) && normalizeMask(s.mask) ? { mask: normalizeMask(s.mask) as ClipMask } : {}),
         ...(s.matte && isMaskKind(s.kind) && normalizeMatte(s.matte) ? { matte: normalizeMatte(s.matte) as ClipMatte } : {}),
@@ -4574,16 +4629,18 @@ function applyPrimitive(p: Project, o: Op): void {
         const inn = round(s.in ?? 0);
         const sp = normalizeSpeed(s.speed ?? 1);
         const tune = s.cutoutTune ? normalizeTune(s.cutoutTune) : undefined;
+        const frozen = s.kind === 'video' && s.freeze === true;
         const mc = {
           ...base,
           name: s.name ?? m.name,
           mediaId: m.id,
           in: inn,
-          duration: round(s.duration ?? (m.duration - inn) / sp),
-          muted: false,
+          duration: round(s.duration ?? (frozen ? FREEZE_DEFAULT : (m.duration - inn) / sp)),
+          muted: frozen,
           fadeIn: 0,
           fadeOut: 0,
-          ...(sp !== 1 ? { speed: sp } : {}),
+          ...(sp !== 1 && !frozen ? { speed: sp } : {}),
+          ...(frozen ? { freeze: true } : {}),
         };
         clip =
           s.kind === 'video'
@@ -5466,6 +5523,7 @@ export function describeOp(o: Op): string {
       if (o.set.blur !== undefined && Object.keys(o.set).length === 1) return o.set.blur ? 'Desfoque' : 'Tirar o desfoque';
       if (o.set.shadow !== undefined && Object.keys(o.set).length === 1) return o.set.shadow === null ? 'Tirar a sombra' : 'Sombra';
       if (o.set.repeat !== undefined && Object.keys(o.set).length === 1) return o.set.repeat === null ? 'Tirar as cópias' : 'Repetir a camada';
+      if ((o.set.flipX !== undefined || o.set.flipY !== undefined) && Object.keys(o.set).every((k) => k === 'flipX' || k === 'flipY')) return 'Espelhar';
       if (o.set.level !== undefined && Object.keys(o.set).length === 1) return o.set.level ? 'Trazer para a frente' : 'Voltar para a ordem da faixa';
       if (o.set.motionBlur !== undefined && Object.keys(o.set).length === 1) return o.set.motionBlur ? 'Desfoque de movimento' : 'Tirar o desfoque de movimento';
       if (o.set.behind !== undefined && Object.keys(o.set).length === 1) return o.set.behind ? 'Mandar para trás do vídeo' : 'Trazer para a frente do vídeo';

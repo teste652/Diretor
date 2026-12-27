@@ -427,6 +427,12 @@ export interface TextFxPick {
   overshoot?: boolean;
   /** A letra surge aos poucos enquanto sobe. */
   fade?: boolean;
+  /**
+   * O surgimento (com `fade`): quanto do tempo de cada letra ele leva (5 a 100 %; sem: 40, como sempre foi) e a curva
+   * dele (sem: reta). Separados da curva do movimento: a letra pode chegar devagar e aparecer logo, ou o contrário.
+   */
+  fadeTime?: number;
+  fadeEase?: Easing;
   /** Segundos entre uma letra (ou palavra) e a próxima. */
   gap?: number;
   /** Segundos de cada uma. */
@@ -486,7 +492,9 @@ export type FxExtra = keyof typeof FX_EXTRAS;
 export const FX_EXTRA_KEYS = Object.keys(FX_EXTRAS) as FxExtra[];
 export const hasExtra = (effect: string | undefined, k: FxExtra): boolean => (FX_EXTRAS[k].in as readonly string[]).includes(effect ?? '');
 /** Os campos dos efeitos com o tempo de cada letra à mostra. */
-export const CURVE_KEYS = ['rise', 'side', 'overshoot', 'fade', 'gap', 'each', 'order', 'cut', 'by', 'dir', 'ease', 'curve'] as const;
+export const CURVE_KEYS = ['rise', 'side', 'overshoot', 'fade', 'fadeTime', 'fadeEase', 'gap', 'each', 'order', 'cut', 'by', 'dir', 'ease', 'curve'] as const;
+/** O surgimento de cada letra leva esta parte do tempo dela (%), se ninguém disser outra. */
+export const FADE_TIME = 40;
 type Timed = { dir?: 'down'; rise: number; side: number; gap: number; each: number; overshoot: boolean; fade: boolean; cut: boolean; by: 'letter' | 'word' };
 /** O de fábrica de cada um (`rise` e `side` × o tamanho da letra). */
 export const LETTER_TIMED: Partial<Record<TextEffectId, Timed>> = {
@@ -539,6 +547,8 @@ export function normalizePick(raw: unknown, slot: TextFxSlot): TextFxPick | null
     if ((r.dir === 'up' || r.dir === 'down') && r.dir !== (own.dir ?? 'up')) out.dir = r.dir;
     if (isCurve(r.curve) && (r.ease === undefined || r.ease === 'custom')) Object.assign(out, { ease: 'custom', curve: [...r.curve] });
     else if (typeof r.ease === 'string' && r.ease !== 'custom' && EASINGS.includes(r.ease as Easing)) out.ease = r.ease as Easing;
+    if (isNum(r.fadeTime) && Math.round(r.fadeTime) !== FADE_TIME) out.fadeTime = Math.round(Math.min(100, Math.max(5, r.fadeTime)));
+    if (typeof r.fadeEase === 'string' && r.fadeEase !== 'custom' && r.fadeEase !== 'linear' && EASINGS.includes(r.fadeEase as Easing)) out.fadeEase = r.fadeEase as Easing;
     if (isNum(r.gap)) out.gap = r3(Math.min(CURVE.GAP_MAX, Math.max(0, r.gap)));
     if (isNum(r.each)) out.each = r3(Math.min(CURVE.EACH_MAX, Math.max(CURVE.EACH_MIN, r.each)));
     if (typeof r.order === 'string' && LETTER_ORDERS.includes(r.order as LetterOrder) && r.order !== 'left') out.order = r.order as LetterOrder;
@@ -905,7 +915,10 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
     const soft = pk.blur ?? 0;
     pad = Math.max(pad, (Math.abs(rise) + Math.abs(side) + soft * 2) / Math.max(1, fs) + 0.3);
     if (soft) keys.push(`b:${soft}`);
-    keys.push(`c:${rise}:${side}:${over ? 1 : 0}:${fade ? 1 : 0}:${cut ? 1 : 0}:${by}:${gap}:${each}:${pk.order ?? 'left'}${pk.ease ? `:${pk.ease}:${pk.curve ?? ''}` : ''}`);
+    // O surgimento: a parte do tempo da letra que ele leva e a curva dele.
+    const fadeSpan = Math.min(1, Math.max(0.05, (pk.fadeTime ?? FADE_TIME) / 100));
+    const fadeCurve = (x: number) => (pk.fadeEase ? clamp01(ease(pk.fadeEase, x)) : x);
+    keys.push(`c:${rise}:${side}:${over ? 1 : 0}:${fade ? 1 : 0}:${cut ? 1 : 0}:${by}:${gap}:${each}:${pk.order ?? 'left'}${pk.ease ? `:${pk.ease}:${pk.curve ?? ''}` : ''}${fade && (pk.fadeTime || pk.fadeEase) ? `:f${pk.fadeTime ?? ''}${pk.fadeEase ?? ''}` : ''}`);
     // De trás da linha de baixo (o texto sobe) ou da de cima (ele desce).
     const hide = cut ? { cut: rise < 0 ? ('top' as const) : true } : {};
     fns.push((g) => {
@@ -918,12 +931,12 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
       if (leaving) {
         if (lu >= 1) return null;
         const e = pk.ease ? ease(pk.ease, lu, pk.curve) : over ? ease('backIn', lu) : easeIn(lu);
-        return { ...idle(), dx: side * e * Math.abs(e), dy: rise * e, alpha: fade ? 1 - clamp01((lu - 0.6) * 2.5) : 1, ...(soft ? { blur: soft * clamp01(e) } : {}), ...hide };
+        return { ...idle(), dx: side * e * Math.abs(e), dy: rise * e, alpha: fade ? 1 - fadeCurve(clamp01((lu - (1 - fadeSpan)) / fadeSpan)) : 1, ...(soft ? { blur: soft * clamp01(e) } : {}), ...hide };
       }
       if (lu <= 0) return null;
       const e = pk.ease ? ease(pk.ease, lu, pk.curve) : over ? ease('backOut', lu) : easeOut(lu);
       const left = 1 - e;
-      const shown = pk.effect === 'letterFade' && !rise && !side ? easeOut(lu) : clamp01(lu * 2.5);
+      const shown = pk.effect === 'letterFade' && !rise && !side && !pk.fadeTime && !pk.fadeEase ? easeOut(lu) : fadeCurve(clamp01(lu / fadeSpan));
       return { ...idle(), dx: -side * left * Math.abs(left), dy: rise * left, alpha: fade ? shown : 1, ...(soft ? { blur: soft * clamp01(left) } : {}), ...hide };
     });
   };
