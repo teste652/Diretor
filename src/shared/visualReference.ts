@@ -39,8 +39,13 @@ export const visualReferenceInput = z.object({
 
 /** Um pedaço do quadro, em pixels do vídeo (0,0 = canto de cima à esquerda): sai no tamanho real ou ampliado. */
 export type SheetRegion = readonly [number, number, number, number];
+// Lista simples de 4 números, e não .tuple(): a tupla vira uma lista de formatos em `items` no JSON Schema, e o Claude
+// de fora recusa a ferramenta inteira.
 const region = z
-  .tuple([z.number(), z.number(), z.number().min(16), z.number().min(16)])
+  .array(z.number())
+  .length(4)
+  .refine((r) => r[2] >= 16 && r[3] >= 16, 'A largura e a altura do pedaço vão de 16 px para cima.')
+  .transform((r) => r as unknown as SheetRegion)
   .optional()
   .describe('[x, y, largura, altura] em px do vídeo, 0,0 = canto de cima à esquerda: mostra só esse pedaço, no tamanho real (ou ampliado até 4x), para conferir borda, encaixe e poucos pixels. O quadro inteiro, ex. [0,0,1080,1920], sai em tamanho grande. Sem: o quadro inteiro em miniatura.');
 

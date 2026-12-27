@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Clip, type Project, createProject, findClip, parseProject } from '../src/core/model';
 import { compileAudioPlan } from '../src/core/audio/plan';
-import { type Op, OpValidationError, applyOps, clampTrimDelta } from '../src/core/operations';
+import { type Op, OpValidationError, applyOps, clampTrimDelta, repeatedKeyframes } from '../src/core/operations';
 import { isContiguous } from '../src/core/pieces';
 import { evalClipProp, keyframeAt, keyframeGroups, propAtPlayhead } from '../src/core/properties';
 import { visibleClipsAt } from '../src/core/render';
@@ -238,6 +238,19 @@ describe('pontos de animação', () => {
     let p = run(base(), [{ op: 'setKeyframe', clipId: 't1', prop: 'opacity', t: 1, v: 0.4, keyframeId: 'k' }]);
     p = run(p, [{ op: 'removeKeyframe', clipId: 't1', prop: 'opacity', keyframeId: 'k' }]);
     expect(at(p, 't1', 'opacity', 2)).toBeCloseTo(0.4, 5);
+  });
+});
+
+describe('setKeyframes repetido na mesma etapa', () => {
+  const k = (clipId: string, prop: string, more: object = {}): Op => ({ op: 'setKeyframes', clipId, prop, keys: [[0, 0], [1, 1]], ...more }) as Op;
+  it('avisa quando o segundo apaga o primeiro, uma vez por propriedade', () => {
+    expect(repeatedKeyframes([{ ops: [k('a', 'x'), k('a', 'x'), k('a', 'x')] }])).toHaveLength(1);
+    expect(repeatedKeyframes([{ ops: [k('a', 'x', { group: 'entrada' }), k('a', 'x')] }])[0]).toMatch(/Etapa 1.*"x".*"a"/);
+  });
+  it('não avisa em camadas, propriedades, grupos ou etapas diferentes, nem com replace: false', () => {
+    expect(repeatedKeyframes([{ ops: [k('a', 'x'), k('a', 'y'), k('b', 'x')] }, { ops: [k('a', 'x')] }])).toEqual([]);
+    expect(repeatedKeyframes([{ ops: [k('a', 'x', { group: 'entrada' }), k('a', 'x', { group: 'saida' })] }])).toEqual([]);
+    expect(repeatedKeyframes([{ ops: [k('a', 'x'), k('a', 'x', { replace: false })] }])).toEqual([]);
   });
 });
 

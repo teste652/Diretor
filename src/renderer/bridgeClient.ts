@@ -17,7 +17,7 @@ import { areaOnScreen } from '../core/glue';
 import { type SolveJob, solvedSpan, solving } from './solving';
 import { type TrackJob, coveredRange, tracking } from './tracking';
 import { colorKeyInput, referenceVideoInput, renderDraftInput, reviewEditInput, visualPreviewInput, visualReferenceInput } from '../shared/visualReference';
-import { draftJob, draftPlan, projectKey, startDraftCheck } from './draftRender';
+import { type DraftJob, draftJob, draftPlan, draftsAhead, projectKey, startDraftCheck } from './draftRender';
 import { type MediaItem, newId, type VideoClip } from '../core/model';
 import { parseCorners } from '../core/cornerTrack';
 import { imagePool } from './images';
@@ -700,6 +700,25 @@ function waitFor(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** Quanto uma chamada do render_draft espera antes de devolver "pending": bem abaixo dos 50 s em que o editor desiste. */
+const DRAFT_WAIT_MS = 30_000;
+
+/** Espera a conferência acabar ou o tempo passar. O tempo também é visto a cada quadro: num trecho pesado o relógio atrasa. */
+async function draftOrTime(job: DraftJob, ms: number, signal: AbortSignal): Promise<void> {
+  const until = performance.now() + ms;
+  let late!: () => void;
+  const passed = new Promise<void>((ok) => (late = ok));
+  const tick = () => {
+    if (performance.now() >= until) late();
+  };
+  job.ticks.add(tick);
+  try {
+    await Promise.race([job.finished, passed, waitFor(ms, signal)]);
+  } finally {
+    job.ticks.delete(tick);
+  }
+}
+
 /** Render de rascunho: o vídeo como vai ficar, quadro a quadro, com a conferência de continuidade. */
 async function renderDraftForChat(params: unknown, signal: AbortSignal): Promise<unknown> {
   const input = renderDraftInput.safeParse(params ?? {});
@@ -716,16 +735,19 @@ async function renderDraftForChat(params: unknown, signal: AbortSignal): Promise
     job = startDraftCheck(project, { revision: session.project.revision, ...(open ? { proposalId: open } : {}) }, plan);
   }
   const current = job;
-  await Promise.race([current.finished, waitFor(40_000, signal)]);
-  if (current.state === 'running')
+  await draftOrTime(current, DRAFT_WAIT_MS, signal);
+  if (current.state === 'running' || current.state === 'waiting') {
+    const ahead = draftsAhead(current);
     return {
       state: 'pending',
       checkId: current.id,
       progress: Math.round((current.done / Math.max(1, current.total)) * 100),
       frames: current.total,
+      ...(ahead ? { ahead } : {}),
       retryAfterSeconds: 5,
-      message: 'Ainda renderizando o rascunho quadro a quadro: chame render_draft de novo com este checkId.',
+      message: `${ahead ? `Na fila, atrás de ${ahead === 1 ? 'outra conferência' : `outras ${ahead} conferências`}` : 'Ainda renderizando o rascunho quadro a quadro'}: chame render_draft de novo com este checkId.`,
     };
+  }
   if (current.state !== 'done' || !current.result) return { error: 'check_failed', checkId: current.id, message: current.error ?? 'A conferência não terminou.' };
   const now = projectForReview(current.proposalId);
   const stale = 'error' in now || projectKey(now, current) !== current.key;

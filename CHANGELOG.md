@@ -4,6 +4,12 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Consertos para a IA que edita pelo Diretor:**
+  - **Prévia e conferência voltam a funcionar no Claude de fora:** `preview_visual_edit` e `review_edit` eram recusadas inteiras pelo formato de um campo (`region`).
+  - **Conferências na fila:** dois `render_draft` pedidos juntos se cancelavam. Agora um espera o outro; só sai da fila o de uma versão do projeto que já mudou.
+  - **Trecho longo não dá mais "não respondeu a tempo":** a resposta volta em até 30 segundos como "em andamento", com o `checkId`, mesmo com o Diretor atrás de outra janela.
+  - **Aviso de pontos apagados:** dois `setKeyframes` na mesma propriedade e etapa (o segundo apaga o primeiro) voltam com um aviso.
+  - A ajuda diz que o retângulo nasce com cantos arredondados de 36 px.
 - **O ✕ do Mapa ficava escondido** atrás dos botões de minimizar, aumentar e fechar da janela. Agora a tela do Mapa abre abaixo deles. As outras janelinhas (Atalhos, Comparar vídeos, Gravar a tela, Novo projeto, confirmações e o print grande) seguem a mesma regra e também não entram mais nessa faixa.
 - **Aviso quando um arquivo da Mídia foi apagado ou mudou de pasta no computador.** Antes, a mídia continuava com cara de normal (a prévia seguia pela cópia leve) e só a exportação reclamava; imagem, música e vídeo leve não avisavam nada.
   - Ao abrir o projeto, uma janela lista o que falta e se está no vídeo. **Continuar assim** faz ela não abrir mais por esses arquivos; o aviso amarelo no alto fica até resolver.

@@ -6,7 +6,7 @@ import { glueSummary } from './glue';
 import { toTimeline } from './speed';
 import { tempoOf } from './beats';
 import { type Clip, type Project, findClip, isSoundClip, isVoiceAudio, projectDuration } from './model';
-import { ANIMATION_PRESETS } from './operations';
+import { ANIMATION_PRESETS, repeatedKeyframes } from './operations';
 import { propDef, propsForKind } from './properties';
 import { LOOKS } from './color/looks';
 import type { EditorSession, Proposal, ProposeInput } from './session';
@@ -392,7 +392,8 @@ export async function handleBridge(s: EditorSession, method: string, params: any
     case 'propose_edit': {
       const r = s.propose(params as ProposeInput);
       if (!r.ok) return { error: r.code, message: r.message, details: r.details };
-      return { reused: r.reused || undefined, ...compactProposal(r.proposal, s.project.revision) };
+      const warnings = repeatedKeyframes((params as ProposeInput).steps);
+      return { reused: r.reused || undefined, ...compactProposal(r.proposal, s.project.revision), ...(warnings.length ? { warnings } : {}) };
     }
     case 'get_proposal': {
       const id = String(params.proposalId ?? s.openProposal?.id ?? '');
