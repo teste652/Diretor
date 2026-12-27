@@ -684,6 +684,9 @@ export type ColorCurvesPatch = { [K in keyof ColorCurves]?: ColorCurves[K] | nul
 /** Look: um pronto (cinema, quente, frio, pb, vintage, vivo, natural) ou o id de uma LUT do projeto; intensidade de 0 a 100. */
 export type LookSpec = { id: string; amount?: number };
 
+/** O que o relinkMedia guarda do arquivo que entra no lugar. */
+export type RelinkFile = Pick<MediaItem, 'path' | 'name' | 'duration' | 'width' | 'height' | 'hasAudio'>;
+
 export type Op =
   | { op: 'addMedia'; media: MediaItem }
   | { op: 'addClip'; clip: NewClipSpec }
@@ -693,6 +696,8 @@ export type Op =
   | { op: 'removeClip'; clipId: string }
   /** Tira um arquivo da Mídia do projeto e os clipes que usam ele (o arquivo no computador continua lá). */
   | { op: 'removeMedia'; mediaId: string }
+  /** O arquivo mudou de lugar (ou outro entra no lugar dele): os clipes, cortes e efeitos continuam. */
+  | { op: 'relinkMedia'; mediaId: string; file: RelinkFile }
   | { op: 'setProperty'; clipId: string; prop: string; value: number }
   | {
       op: 'setKeyframe';
@@ -1091,7 +1096,7 @@ export const TAG_OPS: Op['op'][] = ['addTag', 'updateTag', 'removeTag'];
 export const isTagOnly = (ops: Op[]): boolean => ops.length > 0 && ops.every((o) => TAG_OPS.includes(o.op));
 
 /** Operações que só a interface usa (o Claude não importa arquivos, não trava/esconde faixas nem mexe nas etiquetas). */
-export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'updateTrack', 'addLut', 'setGlue', 'setPin', 'setPaint', 'setErase', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps', 'setCover', ...TAG_OPS];
+export const USER_ONLY_OPS: Op['op'][] = ['addMedia', 'removeMedia', 'relinkMedia', 'updateTrack', 'addLut', 'setGlue', 'setPin', 'setPaint', 'setErase', 'insertFreeze', 'pasteClips', 'insertClip', 'pasteEffects', 'setTimelineFps', 'setCover', ...TAG_OPS];
 
 /**
  * O FPS do projeto é só da pessoa: a IA não o troca (nem num projeto antigo em "Auto"). Devolve a mensagem
@@ -1152,6 +1157,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   updateClip: ['clipId', 'set', 'ripple', 'slip'],
   removeClip: ['clipId'],
   removeMedia: ['mediaId'],
+  relinkMedia: ['mediaId', 'file'],
   setProperty: ['clipId', 'prop', 'value'],
   setKeyframe: ['clipId', 'prop', 't', 'v', 'ease', 'curve', 'even', 'group', 'keyframeId', 'pts'],
   removeKeyframe: ['clipId', 'prop', 'keyframeId'],
@@ -2227,6 +2233,14 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     case 'removeClip':
       need(o.clipId);
       break;
+    case 'relinkMedia': {
+      const m = p.media.find((x) => x.id === o.mediaId);
+      const f = o.file as RelinkFile | undefined;
+      if (!m) push('target_not_found', `Mídia "${String(o.mediaId)}" não encontrada.`);
+      else if (!isObj(f) || !isStr(f.path) || !f.path || !isStr(f.name) || !f.name || !isNum(f.duration) || !isNum(f.width) || !isNum(f.height)) push('invalid_param', 'O arquivo precisa de caminho, nome, duração e tamanho.');
+      else if (m.still ? !(f.width > 0 && f.height > 0) : !(f.duration > 0) || f.width > 0 !== m.width > 0) push('invalid_param', `Escolha ${m.still ? 'uma imagem' : m.width > 0 ? 'um vídeo' : 'um arquivo de som'}: “${m.name}” era ${m.still ? 'uma imagem' : m.width > 0 ? 'um vídeo' : 'um som'}.`);
+      break;
+    }
     case 'removeMedia': {
       if (!isStr(o.mediaId) || !p.media.some((m) => m.id === o.mediaId)) {
         push('target_not_found', `Mídia "${String(o.mediaId)}" não encontrada.`);
@@ -5036,6 +5050,23 @@ function applyPrimitive(p: Project, o: Op): void {
       p.clips = p.clips.filter((c) => c.id !== o.clipId);
       return;
     }
+    case 'relinkMedia': {
+      const m = p.media.find((x) => x.id === o.mediaId)!;
+      const { path, name, duration, width, height, hasAudio } = o.file;
+      // O nome que a pessoa (ou a IA) deu continua; o que era o nome do arquivo acompanha o arquivo.
+      if (m.name === m.path.split(/[\\/]/).pop()) {
+        for (const c of p.clips) if ('mediaId' in c && c.mediaId === m.id && c.name === m.name) c.name = name;
+        m.name = name;
+      }
+      // As batidas e o começo das palavras são do som: outra duração, outro som.
+      if (!m.still && Math.abs(duration - m.duration) > 0.05) {
+        delete m.beats;
+        delete m.beatForce;
+        delete m.wordStarts;
+      }
+      Object.assign(m, { path, width, height }, m.still ? {} : { duration, hasAudio });
+      return;
+    }
     case 'removeMedia': {
       // Cada clipe do arquivo sai como num removeClip (com a transição que dependia dele); depois, o arquivo sai da lista.
       for (const c of p.clips.filter((x) => 'mediaId' in x && x.mediaId === o.mediaId)) applyPrimitive(p, { op: 'removeClip', clipId: c.id });
@@ -5551,6 +5582,8 @@ export function describeOp(o: Op): string {
       return 'Remover clipe';
     case 'removeMedia':
       return 'Tirar da mídia';
+    case 'relinkMedia':
+      return `Localizar ${o.file.name}`;
     case 'setProperty':
       return `Definir ${propDef(o.prop)?.label ?? o.prop}`;
     case 'setKeyframe':

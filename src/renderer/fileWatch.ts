@@ -3,7 +3,8 @@
 // exportar e antes de a IA olhar o vídeo. O que mudou é lido de novo, e a prévia, as miniaturas, a onda e os trechos
 // preparados dele são refeitos (cada um escuta `onFileChanged`, src/core/fileRev.ts). "Recarregar arquivo", no menu da
 // Mídia, faz o mesmo na hora, mesmo com a data igual.
-import { setFileRev } from '../core/fileRev';
+import { fileRev, reread, setFileRev } from '../core/fileRev';
+import { missingFiles, missingIn } from '../core/missing';
 import { type MediaFacts, pastTheEnd, withMediaFacts } from '../core/mediaFacts';
 import type { Op } from '../core/operations';
 import type { Project } from '../core/model';
@@ -85,7 +86,7 @@ async function read(path: string, rev: string): Promise<MediaFacts | null> {
 }
 
 /** O vídeo ou a música que entrou no lugar é mais curto: os clipes que passavam do fim ficam no tamanho que cabe. */
-function fitClips(paths: ReadonlySet<string>): string | null {
+export function fitClips(paths: ReadonlySet<string>): string | null {
   const over = pastTheEnd(session.project, paths);
   if (!over.length) return null;
   const which = over.length === 1 ? `o clipe “${over[0].name}”` : `${over.length} clipes`;
@@ -103,6 +104,10 @@ async function look(paths: string[], force: boolean): Promise<string[]> {
   if (!api?.mediaStamps || !paths.length) return [];
   const list = [...new Set(paths)];
   const stamps = await api.mediaStamps(list);
+  const opened = session.loads;
+  const first = !missingFiles.checked(opened);
+  const all = pathsOf(session.project).every((path) => path in stamps);
+  const { lost, back } = missingFiles.note(list.map((path) => [path, !!stamps[path]] as const), all ? opened : undefined);
   const changed: string[] = [];
   const failed: string[] = [];
   let news = false;
@@ -136,17 +141,25 @@ async function look(paths: string[], force: boolean): Promise<string[]> {
       setFileRev(path, rev);
     }),
   );
+  // Voltou para o lugar (saiu da Lixeira, o HD foi ligado): o que não abria é lido de novo.
+  for (const path of back) {
+    if (changed.includes(path)) continue;
+    if (isImagePath(path)) await imagePool.reload(path, fileRev(path));
+    reread(path);
+  }
   if (news) save();
   if (changed.length) session.refreshMedia(new Map(changed.map((path) => [path, facts.get(path)!])));
   const used = new Set(pathsOf(session.project));
   const mine = changed.filter((path) => used.has(path));
   const bad = failed.filter((path) => used.has(path));
+  // Sumiu agora, com o projeto aberto (ao abrir, quem avisa é a janela de arquivos apagados: MissingFiles.tsx).
+  const left = first ? [] : missingIn(session.project).filter((x) => lost.includes(x.media.path));
   const short = mine.length ? fitClips(new Set(mine)) : null;
   if (bad.length) showToast(`“${nameOf(bad[0])}” mudou no computador, mas o arquivo novo não abre. A prévia continua com o de antes.`, true, { ms: 7000 });
   else if (mine.length) {
     const what = mine.length === 1 ? `“${nameOf(mine[0])}” ${force ? 'foi carregado de novo.' : 'mudou no computador e foi carregado de novo.'}` : `${mine.length} arquivos mudaram no computador e foram carregados de novo.`;
     showToast(short ? `${what} ${short}` : what, false, { ms: short ? 8000 : 4500 });
-  }
+  } else if (left.length) showToast(`${left.length === 1 ? `“${left[0].media.name}” não está` : `${left.length} arquivos do projeto não estão`} mais no computador. Veja no aviso amarelo, no alto.`, true, { ms: 7000 });
   return changed;
 }
 
@@ -164,6 +177,8 @@ function queue(paths: () => string[], force = false): Promise<string[]> {
 }
 
 export const fileWatch = {
+  /** O tamanho (bytes) que o arquivo tinha na última vez que o Diretor o viu, mesmo que ele não esteja mais lá. */
+  sizeOf: (path: string): number | null => (known.has(path) ? Number(known.get(path)!.s.split('|')[0]) : null),
   /** Confere os arquivos do projeto aberto (ou só estes) e carrega de novo os que mudaram. Devolve os caminhos deles. */
   check(paths?: string[]): Promise<string[]> {
     if (exporting()) {

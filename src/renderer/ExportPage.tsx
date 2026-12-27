@@ -56,6 +56,8 @@ import { copyCredits, creditsOf } from './sounds';
 import { fmtTime, playback, session, useMarks, usePlayback, useSession } from './store';
 import { markedRange } from './timelineLogic';
 import { type ExportLook, projectRange, rangeLook } from '../core/exportRange';
+import { blocksExport, missingDialog, useMissing } from './MissingFiles';
+import { fileWatch } from './fileWatch';
 import { Icon, run, showToast } from './ui';
 import { chooseProjectFps } from './projectFps';
 
@@ -346,9 +348,15 @@ export function ExportPage() {
       showToast(`${fixable.length === 1 ? 'O texto foi' : `${fixable.length} textos foram`} para a área livre do ${net}. Ctrl+Z desfaz.`);
   };
 
+  // Falta um arquivo que está no vídeo: ele não sai sem ele (melhor saber aqui do que no meio da fila).
+  useMissing();
+  const lost = blocksExport(toExport, audioOnly);
+
   const go = async () => {
     if (empty) return showToast('O projeto está vazio: importe um vídeo antes de exportar.', true);
     if (noSound) return showToast('O projeto não tem som: não há áudio para exportar.', true);
+    await fileWatch.check();
+    if (blocksExport(toExport, audioOnly).length) return missingDialog.set(true);
     if (session.openProposal?.status === 'active' && !confirm('Há um rascunho pendente. A exportação usa só o que já foi aceito. Continuar?')) return;
     const r = await queueExport({
       project: useRange && range ? projectRange(session.project, range[0], range[1]) : session.project,
@@ -543,6 +551,14 @@ export function ExportPage() {
               </>
             )}
           </div>
+          {lost.length > 0 && (
+            <div className="ex-warn" data-testid="export-missing">
+              {lost.length === 1 ? `“${lost[0].media.name}” foi apagado ou mudou de pasta no computador: o vídeo não sai sem ele.` : `${lost.length} arquivos do vídeo foram apagados ou mudaram de pasta no computador: ele não sai sem eles.`}
+              <button className="btn small ex-fix" onClick={() => missingDialog.set(true)} data-testid="export-missing-fix">
+                Resolver
+              </button>
+            </div>
+          )}
           {noSound && (
             <div className="ex-warn" data-testid="export-no-sound">
               O projeto não tem som: não há áudio para exportar. Escolha Vídeo e áudio ou Só o vídeo.

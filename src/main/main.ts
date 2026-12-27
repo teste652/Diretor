@@ -544,6 +544,19 @@ ipcMain.handle('media:openDialog', async (_e, only?: 'drawing' | 'video') => {
   return r.canceled ? [] : r.filePaths;
 });
 
+/** Um arquivo da Mídia que saiu do lugar: a pessoa aponta onde ele está agora (abre na pasta em que ele estava, se ela ainda existe). */
+ipcMain.handle('media:locateDialog', async (_e, name: unknown, kind: unknown, was: unknown): Promise<string | null> => {
+  const type = kind === 'image' ? { name: 'Imagem', extensions: IMAGE_EXTENSIONS } : kind === 'audio' ? { name: 'Música ou som', extensions: AUDIO_EXTENSIONS } : { name: 'Vídeo', extensions: VIDEO_EXTENSIONS };
+  const dir = dirname(String(was ?? ''));
+  const r = await dialog.showOpenDialog(win!, {
+    title: `Onde está ${String(name ?? 'o arquivo')}?`,
+    properties: ['openFile'],
+    filters: [type],
+    ...(existsSync(dir) ? { defaultPath: dir } : {}),
+  });
+  return r.canceled ? null : (r.filePaths[0] ?? null);
+});
+
 /** Tela Cor: escolher um .cube (LUT 3D). Devolve o nome e o texto (a conversão é feita na interface). */
 ipcMain.handle('color:openCube', async () => {
   const r = await dialog.showOpenDialog(win!, { title: 'Importar LUT (.cube)', properties: ['openFile'], filters: [{ name: 'LUT 3D (.cube)', extensions: ['cube'] }] });

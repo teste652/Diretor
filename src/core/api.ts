@@ -11,6 +11,7 @@ import { propDef, propsForKind } from './properties';
 import { LOOKS } from './color/looks';
 import type { EditorSession, Proposal, ProposeInput } from './session';
 import { coverageWarnings } from './coverage';
+import { missingIn } from './missing';
 import { tagsForContext } from './tags';
 import { userFontList } from './fonts';
 import { pathGaps } from './attachOps';
@@ -239,6 +240,9 @@ export function buildContext(s: EditorSession, params: ContextParams = {}): Reco
   // Vídeo escondido atrás de imagens e faixa preta na borda: o que a IA precisa saber antes de mexer.
   const warnings = coverageWarnings(p);
   if (warnings.length) ctx.warnings = warnings;
+  // Apagados ou movidos no computador: a prévia pode seguir pela cópia leve, mas o vídeo final não sai sem eles.
+  const lost = missingIn(p);
+  if (lost.length) ctx.missingFiles = lost.slice(0, 20).map((x) => ({ mediaId: x.media.id, name: x.media.name, clips: x.clips }));
   const inc = new Set(params.include ?? []);
   if (inc.has('timeline')) {
     const rg = params.range;
