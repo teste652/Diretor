@@ -11,7 +11,7 @@ import { type Clip, type Project, type VisualClip } from './model';
 import { matteSources } from './mask';
 import type { Op } from './operations';
 import { evalClipProp, propDef } from './properties';
-import { imageRect, layoutText, shapeRect, videoRect } from './render';
+import { imageRect, layoutText, shapeRect, shownSize, videoRect } from './render';
 
 export { SAFE_ZONE_ALL };
 
@@ -45,8 +45,9 @@ function layerBox(ctx: Ctx2D, p: Project, c: VisualClip, t: number): Box | null 
     if (L.opacity <= 0.05 || L.scale <= 0) return null;
     cx = L.cx;
     cy = L.cy;
-    hw = (L.width * L.scale * (L.stretch?.[0] ?? 1)) / 2;
-    hh = (L.height * L.scale * (L.stretch?.[1] ?? 1)) / 2;
+    const [w, h] = shownSize(L);
+    hw = (w * L.scale * (L.stretch?.[0] ?? 1)) / 2;
+    hh = (h * L.scale * (L.stretch?.[1] ?? 1)) / 2;
   } else {
     let r: { x: number; y: number; w: number; h: number; opacity: number };
     if (c.kind === 'shape') r = shapeRect(p, c, t);

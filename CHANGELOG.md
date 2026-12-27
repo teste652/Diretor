@@ -4,6 +4,15 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
 
 ## Ainda não publicado
 
+- **Virar outra camada** (Propriedades da imagem, do vídeo e da forma): **Abrir em tela cheia** e **Ir até outra camada** montam a animação inteira num clique. A camada anda, cresce, gira e muda os cantos até encaixar na outra, e as duas trocam no mesmo quadro.
+  - O destino se escolhe clicando na prévia, na linha do tempo ou pelo nome. **Sair de lá** faz o caminho contrário.
+  - Funciona com a foto dentro de um grupo (sai do cartão e o cartão fica). Tudo vira keyframes comuns, que dá para mexer um por um.
+  - Pela IA: `matchLayer`. Camada em perspectiva no 3D é recusada com o motivo.
+- **Caixa do texto que cresce com a frase** (Propriedades do título › Caixa do texto): folga, cantos (juntos ou separados), largura máxima com a quebra de linha sozinha, para que lado cresce, rabicho de balão, contorno, sombra e tamanho mínimo.
+  - **Acompanhar a digitação:** com o Digitando ou o Apagando, a caixa cresce junto com as letras.
+  - O **Fundo** saiu de "Mais" e foi para essa seção. Títulos antigos com fundo ficam idênticos.
+  - A peça **Balão de conversa** agora é um título só, sem retângulo separado. Pela IA: `style.box`.
+- **Proposta que muda o começo de um grupo:** as camadas de dentro andavam duas vezes. Agora andam junto com o grupo.
 - **Consertos para a IA que edita pelo Diretor:**
   - **Prévia e conferência voltam a funcionar no Claude de fora:** `preview_visual_edit` e `review_edit` eram recusadas inteiras pelo formato de um campo (`region`).
   - **Conferências na fila:** dois `render_draft` pedidos juntos se cancelavam. Agora um espera o outro; só sai da fila o de uma versão do projeto que já mudou.

@@ -55,7 +55,7 @@ describe('formas e peças prontas', () => {
       const made = p.clips.filter((c) => c.id === 'k' || c.id.startsWith('k_'));
       expect(made.length, d.id).toBeGreaterThan(0);
       expect(made.every((c) => c.start === 1 && c.duration === 4), d.id).toBe(true);
-      if (d.group === 'pecas') {
+      if (d.group === 'pecas' && d.id !== 'balao') {
         expect((findClip(p, 'k') as ShapeClip).group, d.id).toBeTruthy();
         expect(made.slice(1).every((c) => (c as ShapeClip).parentId === 'k'), d.id).toBe(true);
       } else expect(made).toHaveLength(1);

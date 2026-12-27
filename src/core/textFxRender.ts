@@ -273,8 +273,8 @@ function paintTextFx(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, k: n
   const fs = s.fontSize;
   const { top, tw, th, lineY } = kit;
   const glyphs = layoutGlyphs(ctx, L.lines, s, tw, L.words);
-  const n = glyphs.reduce((m, g) => (g.space ? m : m + 1), 0);
-  const words = glyphs.reduce((m, g) => Math.max(m, g.word + 1), 0);
+  const n = L.typed?.n ?? glyphs.reduce((m, g) => (g.space ? m : m + 1), 0);
+  const words = L.typed?.words ?? glyphs.reduce((m, g) => Math.max(m, g.word + 1), 0);
   const tfs: (GlyphFx | null)[] = glyphs.map((g) =>
     g.space ? null : fr.glyph({ i: g.i, n, word: g.word, words, ch: g.ch, x: g.x + g.w / 2, y: lineY(g.line) }),
   );

@@ -32,6 +32,9 @@ interface Side {
   sy: number;
   cos: number;
   sin: number;
+  /** O meio das linhas dentro da caixa própria (style.box), a partir do meio do título. */
+  ox: number;
+  oy: number;
   /** As letras visíveis: a letra, a linha, a palavra e o meio dela (px do texto). */
   glyphs: { ch: string; line: number; word: number; x: number; y: number }[];
 }
@@ -39,7 +42,7 @@ interface Side {
 function sideOf(ctx: Ctx2D, c: TitleClip, L: TextLayout): Side {
   setTextFont(ctx, c.style);
   const a = (L.turn ?? 0) * DEG;
-  const top = -L.height / 2;
+  const top = -(L.textHeight ?? L.height) / 2;
   return {
     L,
     style: c.style,
@@ -47,15 +50,20 @@ function sideOf(ctx: Ctx2D, c: TitleClip, L: TextLayout): Side {
     sy: L.scale * (L.stretch?.[1] ?? 1) || 1,
     cos: Math.cos(a),
     sin: Math.sin(a),
+    ox: L.box?.tx ?? 0,
+    oy: L.box?.ty ?? 0,
     glyphs: layoutGlyphs(ctx, L.lines, c.style, L.textWidth ?? L.width, L.words)
       .filter((g) => !g.space)
       .map((g) => ({ ch: g.ch, line: g.line, word: g.word, x: g.x + g.w / 2, y: top + L.lineHeight * (g.line + 0.5) })),
   };
 }
-const toFrame = (s: Side, x: number, y: number): [number, number] => [s.L.cx + x * s.sx * s.cos - y * s.sy * s.sin, s.L.cy + x * s.sx * s.sin + y * s.sy * s.cos];
+const toFrame = (s: Side, tx: number, ty: number): [number, number] => {
+  const [x, y] = [tx + s.ox, ty + s.oy];
+  return [s.L.cx + x * s.sx * s.cos - y * s.sy * s.sin, s.L.cy + x * s.sx * s.sin + y * s.sy * s.cos];
+};
 const toText = (s: Side, X: number, Y: number): [number, number] => {
   const [dx, dy] = [X - s.L.cx, Y - s.L.cy];
-  return [(dx * s.cos + dy * s.sin) / s.sx, (-dx * s.sin + dy * s.cos) / s.sy];
+  return [(dx * s.cos + dy * s.sin) / s.sx - s.ox, (-dx * s.sin + dy * s.cos) / s.sy - s.oy];
 };
 const onFrame = (s: Side): MorphGlyph[] => s.glyphs.map((g) => ({ ch: g.ch, line: g.line, x: toFrame(s, g.x, g.y)[0], y: toFrame(s, g.x, g.y)[1] }));
 const spanOf = (s: Side): [number, number] => {
@@ -184,7 +192,7 @@ export function morphFrame(ctx: Ctx2D, p: Project, c: TitleClip, t: number, L: T
     return { ...b, dy: b.dy + (m.enterRise / 100) * fs * (1 - e), alpha: b.alpha * e, blur: (m.enterBlur * (1 - e)) / dst.sy };
   };
   // A folga da imagem do texto: até onde uma letra de antes pode estar, com a subida e o desfoque dela.
-  const [hw, hh] = [(L.textWidth ?? L.width) / 2, L.height / 2];
+  const [hw, hh] = [(L.textWidth ?? L.width) / 2, (L.textHeight ?? L.height) / 2];
   const out = Math.max(0, ...at.map(([x, y]) => Math.max(Math.abs(x) - hw, Math.abs(y) - hh)));
   const reach = out + Math.max(fsFrom * size * (1 + Math.abs(m.leaveRise) / 100) + (3 * m.leaveBlur) / dst.sy, fs * (Math.abs(m.enterRise) / 100) + (3 * m.enterBlur) / dst.sy);
   const where = toText(dst, src.L.cx, src.L.cy);

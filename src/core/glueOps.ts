@@ -30,6 +30,8 @@ export function layerFoot(p: Project, c: Layer3DClip, t: number): number {
   if (typeof OffscreenCanvas === 'undefined') return ((c.text.split('\n').length - 1) * lh) / 2 + s.fontSize * 0.36;
   const ctx = new OffscreenCanvas(1, 1).getContext('2d')!;
   const L = layoutText(ctx, p, c, t);
+  // Com a caixa própria, o pé é o dela.
+  if (L.box) return L.box.h / 2;
   ctx.textBaseline = 'middle';
   const foot = Math.max(...L.lines.map((line, i) => (i - (L.lines.length - 1) / 2) * lh + (line.trim() ? ctx.measureText(line).actualBoundingBoxDescent : 0)));
   return foot + textOutlineReach(s);
@@ -57,6 +59,7 @@ export function layerBox(p: Project, c: Layer3DClip): [number, number, number, n
   }
   const ctx = new OffscreenCanvas(1, 1).getContext('2d')!;
   const L = layoutText(ctx, p, still, c.start);
+  if (L.box) return [-L.box.w / 2, -L.box.h / 2, L.box.w / 2, L.box.h / 2];
   ctx.textBaseline = 'middle';
   const rows = L.lines.flatMap((line, i) => {
     const y = (i - (L.lines.length - 1) / 2) * lh;

@@ -9,7 +9,7 @@
 import { type GroupFade, type GroupWrap, wrapsGroup } from './groupFade';
 import { waveCutsNow } from './waves';
 import { type SceneSolve, frameIndex, glueVideo, videoPlace } from './glue';
-import { type AnimProp, type Clip, type Layer3DFields, type Project, type ShapeClip, type VideoClip, findClip, in3D, is3D } from './model';
+import { type AnimProp, type Clip, type Layer3DFields, type Project, type ShapeClip, type VideoClip, findClip, growSide, in3D, is3D } from './model';
 import { copyId, repeatCopies } from './layerExtras';
 import { isLinked, resolveLink } from './link';
 import { isMaskKind } from './mask';
@@ -347,7 +347,7 @@ export function settleClip<C extends Clip>(p: Project, own: C, t: number, shown?
       scale: still(evalClipProp(c, 'scale', t) * o.sim.k),
       rotZ: still(evalClipProp(c, 'rotZ', t) + (o.sim.a * 180) / Math.PI),
       // O texto que cresce para um lado (âncora) precisa saber para onde o lado dele virou.
-      ...(c.kind === 'title' && c.anchor ? { outerSize: still(o.sim.k), outerTurn: still(o.sim.a) } : {}),
+      ...(c.kind === 'title' && growSide(c) ? { outerSize: still(o.sim.k), outerTurn: still(o.sim.a) } : {}),
       // Com grupo que se desenha como uma peça só, a opacidade já sai parada no valor da hora (quem junta as camadas conta com isso).
       ...(o.opacity < 1 || o.fades.length ? { opacity: still(evalClipProp(c, 'opacity', t) * o.opacity) } : {}),
     },

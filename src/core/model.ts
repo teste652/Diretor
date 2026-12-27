@@ -26,6 +26,7 @@ import { type ColorKey, normalizeColorKey } from './colorKey';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { type NeonStyle, normalizeNeon } from './neon';
 import { normalizeSpeed, syncSpeed } from './speed';
+import { normalizeBox, type TextBox } from './textBox';
 import { normalizeTextFx, type TextFx } from './textFx';
 import { type ClipVideoFx, type EffectSpec, effectName, normalizeClipVideoFx, normalizeEffect } from './effects';
 
@@ -178,6 +179,8 @@ export interface TextStyle {
   glow?: string;
   /** Neon: a letra vira um tubo de luz que ilumina o vídeo em volta (src/core/neon.ts). Sem = desligado. */
   neon?: NeonStyle;
+  /** A caixa do texto: folga, cantos, rabicho, largura máxima e para onde ela cresce (src/core/textBox.ts). Sem = a de sempre. */
+  box?: TextBox;
 }
 
 /**
@@ -416,6 +419,16 @@ export type TextAnchor = 'left' | 'right';
 export type ShapeAnchor = TextAnchor | 'top' | 'bottom';
 export const SHAPE_ANCHORS: ShapeAnchor[] = ['left', 'right', 'top', 'bottom'];
 /** Do ponto preso até o meio da camada, em larguras e alturas dela (y para baixo). */
+/**
+ * Para onde um título cresce (o ponto preso na horizontal e o "Cresce para" da caixa na vertical), em partes da largura e
+ * da altura dele. null: do meio.
+ */
+export function growSide(c: TitleClip): [number, number] | null {
+  const up = hasTextBox(c) ? c.style.box?.grow : undefined;
+  return c.anchor || up ? [c.anchor === 'left' ? 0.5 : c.anchor === 'right' ? -0.5 : 0, up === 'down' ? 0.5 : up === 'up' ? -0.5 : 0] : null;
+}
+/** O texto tem a caixa própria (style.box). O título com volume não tem: as letras são de verdade, sem fundo. */
+export const hasTextBox = (c: TitleClip | CaptionClip): boolean => !!c.style.box && !(c.kind === 'title' && c.solid && !c.solid.drawn && c.threeD);
 export const ANCHOR_SIDE: Record<ShapeAnchor, readonly [number, number]> = { left: [0.5, 0], right: [-0.5, 0], top: [0, 0.5], bottom: [0, -0.5] };
 export const TEXT_ANCHORS: TextAnchor[] = ['left', 'right'];
 
@@ -1141,6 +1154,8 @@ function normalizeStyle(raw: unknown, base: TextStyle): TextStyle {
   if (has('glow')) out.glow = str(s.glow, '');
   const neon = normalizeNeon(s.neon);
   if (neon) out.neon = neon;
+  const box = normalizeBox(s.box);
+  if (box) out.box = box;
   return out;
 }
 

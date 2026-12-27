@@ -1,8 +1,9 @@
 // Composição de um quadro. É o MESMO código na prévia e na exportação: o que
 // você vê é o que vai para o MP4 (enquadramento, tempo, legendas e animação).
 
-import { setTextWidth } from './textWidth';
-import { ANCHOR_SIDE, BLEND_MODES, type CaptionClip, type Clip, type ClipColorKey, canHaveVideoFx, counterText, type EffectClip, findClip, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, in3D, is3D } from './model';
+import { setTextSize } from './textWidth';
+import { boxContent, boxPad, GROW_TIME, growingSize, paintBox, typedLines } from './textBox';
+import { ANCHOR_SIDE, BLEND_MODES, type CaptionClip, type Clip, type ClipColorKey, canHaveVideoFx, counterText, type EffectClip, findClip, type ImageClip, type ImageFit, type Layer3DClip, type Project, type ShapeClip, type TextStyle, type TitleClip, type VideoClip, type VisualClip, growSide, hasTextBox, in3D, is3D } from './model';
 import { fxActiveAt, fxSpan } from './clipFx';
 import { evalClipProp, flatTurn, stretchOf } from './properties';
 import { hasColor } from './color/grade';
@@ -48,7 +49,7 @@ import { emphasisOf, karaokeWord } from './captions';
 import { toSource } from './speed';
 import { FRAME_SLACK } from './time';
 import { applySceneLight, type SceneLight } from './sceneLight';
-import { needsBehind, needsBackdrop, type TextFxFrame, textFxFrame } from './textFx';
+import { needsBehind, needsBackdrop, type TextFxFrame, textFxFrame, typedAt } from './textFx';
 import { drawTextFx, type TextPart } from './textFxRender';
 import { hiddenByMorph, morphFrame, morphTravel } from './morphRender';
 import { textWords, type WordStyle } from './words';
@@ -683,8 +684,8 @@ function spaceQuad(p: Project, c: Layer3DClip, t: number): [Vec3, Vec3, Vec3, Ve
   else {
     const g = measureCtx();
     if (g) {
-      const L = layoutText(g, p, c, t);
-      size = { w: L.width, h: L.height };
+      const [w, h] = shownSize(layoutText(g, p, c, t));
+      size = { w, h };
     } else size = { w: Math.max(...c.text.split('\n').map((x) => x.length)) * c.style.fontSize * 0.55, h: c.text.split('\n').length * c.style.fontSize * 1.2 };
   }
   if (!size) return null;
@@ -1310,7 +1311,8 @@ export function layerQuad(p: Project, c: Clip, t: number): P2[] | null {
         const [hw, hh] = textHalf(c, L);
         return spin(L.cx - W / 2, L.cy - H / 2, hw, hh, flatTurn(c, t));
       }
-      size = { w: L.width, h: L.height };
+      const [w, h] = shownSize(L);
+      size = { w, h };
     } else size = { w: Math.max(...c.text.split('\n').map((x) => x.length)) * c.style.fontSize * 0.55, h: c.text.split('\n').length * c.style.fontSize * 1.2 };
   }
   if (!size) return null;
@@ -1326,6 +1328,8 @@ export function layerQuad(p: Project, c: Clip, t: number): P2[] | null {
   return spin(evalClipProp(c, 'x', t), evalClipProp(c, 'y', t), (size.w * sc) / 2, (size.h * sc) / 2, flatTurn(c, t));
 }
 /** Meia largura e meia altura do texto na tela, com a folga da caixa dele. */
+/** O tamanho do texto (Tamanho 100%): só o das linhas ou, com a caixa própria (style.box), o dela inteira. */
+export const shownSize = (L: TextLayout): [number, number] => (L.box ? [L.box.w, L.box.all] : [L.width, L.height]);
 const textHalf = (c: TitleClip | CaptionClip, L: TextLayout): [number, number] => [(L.width / 2 + c.style.fontSize * 0.45) * L.scale * (L.stretch?.[0] ?? 1), (L.height / 2 + c.style.fontSize * 0.2) * L.scale * (L.stretch?.[1] ?? 1)];
 function spin(cx: number, cy: number, hw: number, hh: number, deg: number): P2[] {
   const [c, n] = [Math.cos(deg * DEG), Math.sin(deg * DEG)];
@@ -1334,10 +1338,12 @@ function spin(cx: number, cy: number, hw: number, hh: number, deg: number): P2[]
 let measuring: OffscreenCanvasRenderingContext2D | null | undefined;
 const measureCtx = () => (measuring ??= typeof OffscreenCanvas === 'undefined' ? null : new OffscreenCanvas(8, 8).getContext('2d'));
 setLinkQuad(layerQuad);
-setTextWidth((p, c, t) => {
-  if (c.kind !== 'title') return 0;
+setTextSize((p, c, t) => {
+  if (c.kind !== 'title') return [0, 0];
   const g = measureCtx();
-  return g ? layoutText(g, p, c, t).width : Math.max(...c.text.split('\n').map((x) => x.length)) * c.style.fontSize * 0.55;
+  if (g) return shownSize(layoutText(g, p, c, t));
+  const rows = c.text.split('\n');
+  return [Math.max(...rows.map((x) => x.length)) * c.style.fontSize * 0.55, rows.length * c.style.fontSize * 1.2];
 });
 
 /**
@@ -2582,6 +2588,14 @@ export interface TextLayout {
   part?: TextPart;
   /** Tamanho do quadro do projeto (o vazado cobre o quadro inteiro). */
   frame?: { w: number; h: number };
+  /**
+   * A caixa própria (style.box): o tamanho dela, o da camada inteira na vertical (com o emoji em cima), onde fica o meio
+   * da caixa e o meio das linhas (px, a partir do meio da camada). `width` e `height` saem dela sem a folga de sempre
+   * (0,45 e 0,2 da letra), que quem usa soma: assim a seleção, a máscara e as linhas presas pegam a caixa certa.
+   */
+  box?: { w: number; h: number; all: number; y: number; tx: number; ty: number };
+  /** `lines` só tem o que já foi digitado (a caixa acompanha): quantas letras e palavras o texto inteiro tem. */
+  typed?: { n: number; words: number };
   /** O texto anda ou cresce na tela: anda em fração de pixel também na vertical (`glideText`). */
   glide?: boolean;
 }
@@ -2669,23 +2683,53 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
   const maxW =
     c.kind !== 'caption' ? W * 0.9 : H / W >= 1.6 ? 2 * CAPTION_TALL_HALF * W - (c.style.background ? 0.9 * c.style.fontSize : 0) : W * 0.8;
   const own = c.kind === 'title' ? c.words : undefined;
+  const boxed = hasTextBox(c) ? c.style.box : undefined;
+  const [padX, padY] = boxPad(c.style);
+  // A largura máxima da caixa: o texto quebra dentro dela (até o letreiro de uma linha só).
+  const room = boxed?.maxWidth ? Math.max(1, boxed.maxWidth - padX * 2) : Infinity;
+  const oneLine = c.style.wrap === false && c.kind === 'title';
   // Linha só (letreiro): quebra apenas onde o texto tem Enter.
-  const lines = c.style.wrap === false && c.kind === 'title' ? shownText(c, t).split('\n') : wrap(ctx, shownText(c, t), maxW, (s, first) => measureWords(ctx, c.style, own, s, first));
+  let lines = oneLine && room === Infinity ? shownText(c, t).split('\n') : wrap(ctx, shownText(c, t), oneLine ? room : Math.min(maxW, room), (s, first) => measureWords(ctx, c.style, own, s, first));
   const lineHeight = c.style.fontSize * (c.style.lineHeight ?? 1.2);
-  let seen = 0;
-  const textWidth = Math.max(1, ...lines.map((l) => measureWords(ctx, c.style, own, l, (seen += textWords(l).length) - textWords(l).length)));
-  const textHeight = lineHeight * lines.length;
+  const widthsOf = (list: string[]) => {
+    let seen = 0;
+    return list.map((l) => measureWords(ctx, c.style, own, l, (seen += textWords(l).length) - textWords(l).length));
+  };
+  let textWidth = Math.max(1, ...widthsOf(lines));
+  let textHeight = lineHeight * lines.length;
   const opacity = evalClipProp(c, 'opacity', t);
   const extra: Partial<TextLayout> = {};
   if (moves(c)) extra.glide = true;
   if (own) extra.words = own;
+  const letters = c.textFx ? Array.from(lines.join('')).filter((ch) => !/\s/.test(ch)).length : 0;
   if (c.textFx) {
-    const chars = Array.from(lines.join('')).filter((ch) => !/\s/.test(ch)).length;
-    const fx = textFxFrame(c, t - c.start, chars, c.style.fontSize);
+    const fx = textFxFrame(c, t - c.start, letters, c.style.fontSize);
     if (fx) Object.assign(extra, { fx, frame: { w: W, h: H } });
   }
-  let width = textWidth;
-  let height = textHeight;
+  if (boxed) {
+    const all = lines;
+    const contentOf = (list: string[]) => boxContent(widthsOf(list), lineHeight, c.style.align, boxed.corner, Math.min(oneLine ? Infinity : maxW, room));
+    const clock = boxed.typing ? typedAt(c, t - c.start, letters) : null;
+    let size: [number, number];
+    if (clock) {
+      size = growingSize((n) => contentOf(typedLines(all, n)), clock, t - c.start, boxed.growTime ?? GROW_TIME);
+      if (clock.shown < clock.total) {
+        lines = typedLines(all, clock.shown);
+        textWidth = Math.max(1, ...widthsOf(lines));
+        textHeight = lineHeight * lines.length;
+        extra.typed = { n: clock.total, words: textWords(all.join(' ')).length };
+      }
+      if (boxed.grow || (c.kind === 'title' && c.anchor)) extra.glide = true;
+    } else size = contentOf(lines);
+    const w = Math.max(boxed.minWidth ?? 0, size[0] + padX * 2);
+    const h = Math.max(boxed.minHeight ?? 0, size[1] + padY * 2);
+    const side = w / 2 - padX - textWidth / 2;
+    // As linhas ficam no alto do espaço delas: a caixa crescendo abre lugar embaixo para a linha que vem.
+    extra.box = { w, h, all: h, y: 0, tx: c.style.align === 'left' ? -side : c.style.align === 'right' ? side : 0, ty: (textHeight - size[1]) / 2 };
+    Object.assign(extra, { textWidth, textHeight });
+  }
+  let width = extra.box ? extra.box.w - c.style.fontSize * 0.9 : textWidth;
+  let height = extra.box ? extra.box.h - c.style.fontSize * 0.4 : textHeight;
   if (c.kind === 'caption') {
     const em = emphasisOf(c);
     if (em.length && c.style.accent) extra.emphasis = em;
@@ -2695,6 +2739,10 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
       extra.emoji = { char: c.emoji, size };
       height += size * EMOJI_BLOCK;
       width = Math.max(width, size * 1.2);
+      if (extra.box) {
+        const y = (size * EMOJI_BLOCK) / 2;
+        extra.box = { ...extra.box, all: extra.box.h + size * EMOJI_BLOCK, y, ty: extra.box.ty + y };
+      }
     }
     if (extra.emoji || width !== textWidth) Object.assign(extra, { textWidth, textHeight });
     // Legenda: centralizada, com a base a 90% da altura; a Posição Y sobe ou desce a partir daí.
@@ -2702,13 +2750,15 @@ export function layoutText(ctx: Ctx2D, p: Project, c: TitleClip | CaptionClip, t
     if (drag && drag.clipId === c.id) cy += drag.dy;
     return { lines, lineHeight, width, height, cx: W / 2, cy, scale: evalClipProp(c, 'scale', t), opacity, ...extra };
   }
-  // Com a âncora, a Posição X é a borda do texto (ele cresce para um lado só).
-  const anchor = c.kind === 'title' && c.anchor ? (c.anchor === 'left' ? width / 2 : -width / 2) : 0;
+  // Com a âncora, a Posição X é a borda do texto (ele cresce para um lado só); com a caixa, também para cima ou para baixo.
+  const grow = growSide(c);
   // Dentro de um grupo que gira ou cresce, o texto sai da borda dele já virado (src/core/attach.ts).
-  const out = anchor ? anchor * (c.props.outerSize?.value ?? 1) : 0;
+  const size = c.props.outerSize?.value ?? 1;
+  const out = grow ? grow[0] * (extra.box?.w ?? width) * size : 0;
+  const down = grow ? grow[1] * (extra.box?.h ?? height) * size : 0;
   const tilt = c.props.outerTurn?.value ?? 0;
-  let cx = W / 2 + evalClipProp(c, 'x', t) + out * Math.cos(tilt);
-  let cy = H / 2 + evalClipProp(c, 'y', t) + out * Math.sin(tilt);
+  let cx = W / 2 + evalClipProp(c, 'x', t) + out * Math.cos(tilt) - down * Math.sin(tilt);
+  let cy = H / 2 + evalClipProp(c, 'y', t) + out * Math.sin(tilt) + down * Math.cos(tilt);
   if (drag && drag.clipId === c.id) (cx += drag.dx), (cy += drag.dy);
   const turn = flatTurn(c, t);
   // Título de duas cores: as palavras escolhidas na cor de destaque.
@@ -2775,8 +2825,8 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   const padY = s.fontSize * 0.2;
   const tw = L.textWidth ?? L.width;
   const th = L.textHeight ?? L.height;
-  // O emoji fica em cima, e as linhas logo abaixo dele.
-  const top = -L.height / 2 + (L.height - th);
+  // O emoji fica em cima, e as linhas logo abaixo dele. Com a caixa própria, o contexto vai para o meio das linhas.
+  const top = L.box ? -th / 2 : -L.height / 2 + (L.height - th);
   if (L.emoji) {
     ctx.font = `${L.emoji.size}px ${EMOJI_FONT}`;
     ctx.textAlign = 'center';
@@ -2784,7 +2834,10 @@ export function drawText(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
     ctx.fillText(L.emoji.char, 0, -L.height / 2 + (L.emoji.size * EMOJI_BLOCK) / 2);
   }
   setTextFont(ctx, s);
-  if (s.background) {
+  if (L.box) {
+    paintBox(ctx, s, L.box.w, L.box.h, L.box.y);
+    ctx.translate(L.box.tx, L.box.ty);
+  } else if (s.background) {
     ctx.fillStyle = s.background;
     roundRect(ctx, -tw / 2 - padX, top - padY, tw + padX * 2, th + padY * 2, s.fontSize * 0.3);
     ctx.fill();

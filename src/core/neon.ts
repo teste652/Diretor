@@ -10,6 +10,7 @@
 
 import type { CaptionClip, TextStyle, TitleClip } from './model';
 import { drawText, type TextLayout } from './render';
+import { boxReach } from './textBox';
 
 export interface NeonStyle {
   /** A cor da luz. */
@@ -103,6 +104,7 @@ const letterStyle = (s: TextStyle, color: string, ring = 0): TextStyle => ({
   glow: '',
   shadow: false,
   background: '',
+  box: undefined,
   stroke: ring ? color : '',
   strokeWidth: ring,
   stroke2: '',
@@ -123,7 +125,7 @@ export function drawNeon(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
   const size = (neon.size ?? 100) / 100;
   const power = (neon.power ?? 100) / 100;
   // A caixa do texto na tela, com a folga dos halos e do que os efeitos de texto tiram do lugar.
-  const pad = s.fontSize * (1.05 + (L.fx?.pad ?? 0) + neonReach(s));
+  const pad = s.fontSize * (1.05 + (L.fx?.pad ?? 0) + neonReach(s)) + boxReach(s);
   const hw = (L.width / 2 + pad) * L.scale * (L.stretch?.[0] ?? 1);
   const hh = (L.height / 2 + pad) * L.scale * (L.stretch?.[1] ?? 1);
   const a = ((L.turn ?? 0) * Math.PI) / 180;
@@ -221,9 +223,9 @@ export function drawNeon(ctx: Ctx2D, c: TitleClip | CaptionClip, L: TextLayout, 
 
   if (pass !== 'light') {
     // A caixa de fundo e o emoji ficam atrás da luz do tubo.
-    if (s.background || L.emoji) {
+    if (s.background || s.box?.stroke || L.emoji) {
       ctx.restore();
-      drawText(ctx, { ...c, style: { ...letterStyle(s, 'rgba(0,0,0,0)'), background: s.background } }, { ...L, active: undefined, emphasis: undefined }, k);
+      drawText(ctx, { ...c, style: { ...letterStyle(s, 'rgba(0,0,0,0)'), background: s.background, box: s.box } }, { ...L, active: undefined, emphasis: undefined }, k);
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }

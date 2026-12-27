@@ -12,11 +12,12 @@
 import type { ClipPin } from './attach';
 import { videoPlace } from './glue';
 import { normalizeLayerBlur, normalizeSceneLight } from './sceneLight';
-import { type AnimProp, type CaptionClip, type Clip, type ImageClip, type ImageFit, type MediaItem, type Project, type ShapeClip, type TitleClip, type VideoClip, findClip, STROKE_MAX, SHAPE_SIZE_MAX, PATTERN_SIZE_MAX, PATTERN_MOVE_MAX } from './model';
+import { type AnimProp, type CaptionClip, type Clip, type ImageClip, type ImageFit, type MediaItem, type Project, type ShapeClip, type TitleClip, type VideoClip, findClip, growSide, STROKE_MAX, SHAPE_SIZE_MAX, PATTERN_SIZE_MAX, PATTERN_MOVE_MAX } from './model';
 import { type LayerExtras, normalizeRepeat, normalizeShadow, SHADOW_KEYS } from './layerExtras';
 import { LOOK_PROPS } from './look';
 import { propDef } from './properties';
 import { toTimeline } from './speed';
+import { boxPad, scaleBox } from './textBox';
 
 /** Como o vídeo e as fotos de tela cheia entram no formato novo: Preencher (cobre, corta as sobras) ou Ajustar (inteiros). */
 export type ReframeFit = 'fill' | 'fit';
@@ -176,6 +177,7 @@ function scaleStyle(c: TitleClip | CaptionClip, u: number): void {
   if (st.stroke2Width) st.stroke2Width = Math.min(STROKE_MAX, round1(st.stroke2Width * u));
   if (st.letterSpacing) st.letterSpacing = round1(st.letterSpacing * u);
   if (st.wordSpacing) st.wordSpacing = round1(st.wordSpacing * u);
+  if (st.box) st.box = scaleBox(st.box, u);
 }
 
 /**
@@ -185,12 +187,16 @@ function scaleStyle(c: TitleClip | CaptionClip, u: number): void {
 export function roughTextBox(c: TitleClip, W: number): { w: number; h: number } {
   const fs = c.style.fontSize;
   const each = fs * 0.55 + (c.style.letterSpacing ?? 0);
-  const maxW = W * 0.9;
+  const b = c.style.box;
+  const [padX, padY] = boxPad(c.style);
+  // Na linha só, a largura máxima da caixa ainda quebra o texto.
+  const oneLine = c.style.wrap === false && !b?.maxWidth;
+  const maxW = Math.max(fs, Math.min(c.style.wrap === false ? Infinity : W * 0.9, b?.maxWidth ? b.maxWidth - padX * 2 : Infinity));
   let w = 0;
   let lines = 0;
   for (const line of c.text.split('\n')) {
     const lw = Math.max(fs * 0.3, Array.from(line).length * each + (line.split(' ').length - 1) * (c.style.wordSpacing ?? 0));
-    if (c.style.wrap === false) {
+    if (oneLine) {
       w = Math.max(w, lw);
       lines += 1;
     } else {
@@ -198,7 +204,8 @@ export function roughTextBox(c: TitleClip, W: number): { w: number; h: number } 
       lines += Math.max(1, Math.ceil(lw / maxW));
     }
   }
-  return { w, h: lines * fs * (c.style.lineHeight ?? 1.2) };
+  const h = lines * fs * (c.style.lineHeight ?? 1.2);
+  return b ? { w: Math.max(b.minWidth ?? 0, w + padX * 2), h: Math.max(b.minHeight ?? 0, h + padY * 2) } : { w, h };
 }
 
 function reframeTitle(c: TitleClip, W: number, H: number, W2: number, H2: number, u: number): void {
@@ -208,9 +215,9 @@ function reframeTitle(c: TitleClip, W: number, H: number, W2: number, H2: number
   const hh = (box.h * sRest) / 2;
   scaleStyle(c, u);
   // Com a âncora, a Posição X é a borda do texto: o meio dele fica meia largura para dentro.
-  const side = c.anchor ? (c.anchor === 'left' ? 1 : -1) : 0;
+  const [side, rise] = (growSide(c) ?? [0, 0]).map((v) => v * 2);
   mapProp(c, 'x', (v) => placeAxis(v + side * hw, hw, W, W2, u) - side * hw * u);
-  mapProp(c, 'y', (v) => placeAxis(v, hh, H, H2, u));
+  mapProp(c, 'y', (v) => placeAxis(v + rise * hh, hh, H, H2, u) - rise * hh * u);
 }
 
 /**

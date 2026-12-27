@@ -31,6 +31,7 @@ import { shapePolys } from '../core/shapePath';
 import type { ImageClip, Layer3DClip, Material3D, ShapeClip, Solid3D, TitleClip, VideoClip } from '../core/model';
 import { type MaskSet, masksAt } from '../core/mask';
 import { contentStamp, drawText, imageFit, layoutText, maskImage, maskImageKey, paintShape, shapeBleed, textOutlineReach, type VideoFrame, videoFit } from '../core/render';
+import { boxReach } from '../core/textBox';
 import { type Camera3D, type Node3D, type Vec3, project, type Scene3D, apply, multiply, paintOrder } from '../core/scene3d';
 import { textShapes } from './fonts3d';
 import { fontsVersion } from './fonts';
@@ -729,7 +730,7 @@ class Scene3DPass {
   private titleSprite(e: Entry, c: TitleClip, scene: Scene3D, q: number, k: number, solid = false): THREE.Mesh | null {
     const L = layoutText(this.measure, sceneProject(scene), c, scene.time);
     const s = c.style;
-    const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + textOutlineReach(s) + (L.fx?.pad ?? 0) * s.fontSize;
+    const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + textOutlineReach(s) + (L.fx?.pad ?? 0) * s.fontSize + boxReach(s);
     const bw = L.width + margin * 2;
     const bh = L.height + margin * 2;
     const w = Math.max(1, Math.ceil(bw * q));
@@ -741,7 +742,7 @@ class Scene3DPass {
     const ph = L.height + s.fontSize * 0.4;
     // A chave sem pintar a máscara: o texto que não mudou não precisa da imagem dela.
     const mk = set ? maskImageKey(set, pw, ph, q) : null;
-    const key = JSON.stringify(['t', L.lines, L.emphasis ?? null, L.words ?? null, s, q, k, scene.width, fontsVersion(), L.fx?.key ?? null, mk ?? '', set?.cut ?? false]);
+    const key = JSON.stringify(['t', L.lines, L.emphasis ?? null, L.words ?? null, s, q, k, scene.width, fontsVersion(), L.fx?.key ?? null, mk ?? '', set?.cut ?? false, ...(L.box ? [L.box] : [])]);
     if (e.key === key && e.mesh) {
       e.mesh.scale.set(w / q, h / q, 1);
       return e.mesh;

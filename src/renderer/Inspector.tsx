@@ -66,6 +66,8 @@ import { isWave } from '../core/waves';
 import { WavePanel } from './WavePanel';
 import { AnimationGallery } from './AnimationGallery';
 import { TextEffectsSection } from './TextEffects';
+import { TextBoxSection } from './TextBoxPanel';
+import { MatchSection } from './MatchPanel';
 import { hasSpeedCurve, normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedAt, speedCurveFit, speedLabel, speedOf, toTimeline } from '../core/speed';
 import { SPEED_SHAPES, speedShapeOps } from '../core/speedCurves';
 import { kfArea } from './KeyframeArea';
@@ -345,6 +347,7 @@ function InspectorBody() {
       )}
       {c.kind === 'title' && c.counter && <CounterSection clip={c} />}
       {(c.kind === 'title' || c.kind === 'caption') && <StyleSection clip={c} time={t} set={set} />}
+      {(c.kind === 'title' || c.kind === 'caption') && <TextBoxSection key={`box-${c.id}`} clip={c} time={t} />}
       {(c.kind === 'title' || c.kind === 'caption') && <TextEffectsSection key={c.id} clip={c} time={t} />}
       {c.kind === 'title' && <MorphSection clip={c} />}
       {c.kind === 'shape' && (
@@ -395,6 +398,7 @@ function InspectorBody() {
         </div>
       )}
 
+      <MatchSection key={`match-${c.id}`} clip={c} time={t} />
       <ExtrasSection key={`extras-${c.id}`} clip={c} time={t} />
       {(c.kind === 'shape' || c.kind === 'image') && !c.behind && <ClickSection key={`click-${c.id}`} clip={c} time={t} />}
       {c.kind !== 'audio' && presetsFor(c).length > 0 && <PresetPicker clip={c} />}
@@ -1202,14 +1206,10 @@ function StyleSection({ clip: c, time: t, set }: { clip: Extract<Clip, { kind: '
             <AnchorField clip={c} time={t} />
           )}
           <div className="field">
-            <label>Fundo</label>
+            <label>Sombra das letras</label>
             <div className="row">
-              <ColorField value={toHex(st.background || '#000000')} onCommit={(v) => style({ background: v }, 'Fundo do texto')} />
-              <button className={`btn ${st.background ? 'on' : ''}`} onClick={() => style({ background: st.background ? '' : 'rgba(0,0,0,0.55)' }, 'Fundo do texto')}>
-                {st.background ? 'Com' : 'Sem'}
-              </button>
-              <button className={`btn ${st.shadow ? 'on' : ''}`} onClick={() => style({ shadow: !st.shadow }, 'Sombra')}>
-                Sombra
+              <button className={`btn ${st.shadow ? 'on' : ''}`} aria-pressed={st.shadow} onClick={() => style({ shadow: !st.shadow }, 'Sombra')}>
+                {st.shadow ? 'Com' : 'Sem'}
               </button>
             </div>
           </div>
