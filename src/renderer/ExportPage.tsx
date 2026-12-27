@@ -504,7 +504,7 @@ export function ExportPage() {
               disabled={qsv === false}
               onChange={(v) => q.setPrefs({ quickSync: v })}
               label="Quick Sync (bem mais rápido)"
-              note={qsv === false ? 'O Quick Sync do processador Intel não funciona neste computador: o vídeo sai pelo processador.' : 'Usa o Quick Sync do processador Intel. Se falhar, o vídeo sai pelo processador sozinho.'}
+              note={qsv === false ? 'O Quick Sync do processador Intel não funciona neste computador: o vídeo sai pelo processador.' : 'Usa o Quick Sync do processador Intel. Se falhar, ou se a placa de vídeo já estiver ocupada desenhando (vídeo com muitos grupos e formas), o Diretor troca sozinho para o processador.'}
               testId="export-qsv"
             />
           )}

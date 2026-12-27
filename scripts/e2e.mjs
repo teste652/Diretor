@@ -15612,6 +15612,32 @@ await app.close();
     return out;
   });
   check('Exportação mais leve: grupo com máscara dura direto no quadro e sombra parada guardada dão a mesma imagem', light.ok && light.groups > 0 && light.shadows > 0 && light.edge < 1500 && light.moved > 2000, JSON.stringify(light));
+  // A placa ocupada demais para o Quick Sync: a exportação para no meio, recomeça com o codificador no processador e
+  // o vídeo sai inteiro (aqui a troca é forçada no quadro 20; no computador de verdade, ela olha a espera pela placa).
+  const mp4Swap = join(out, 'relatorio-troca.mp4');
+  await ops([{ op: 'addClip', clip: { kind: 'shape', id: 'tr_fundo', start: 0, duration: 3, shape: { type: 'rect', width: 1280, height: 720, color: '#204060' } } }], 'troca');
+  const swap = await pageR.evaluate(async (p) => {
+    const d = window.__diretor;
+    d.gpuBusyCheck.test = 20;
+    try {
+      return await d.exportProject(d.session.project, { outPath: p });
+    } finally {
+      d.gpuBusyCheck.test = null;
+    }
+  }, mp4Swap);
+  await pageR.waitForTimeout(500);
+  const swapLine = (() => {
+    try {
+      return JSON.parse(readFileSync(join(out, 'relatorio-perfil', 'exportacao.log'), 'utf8').trim().split('\n').at(-1).replace(/^\S+ /, ''));
+    } catch {
+      return null;
+    }
+  })();
+  check(
+    'Placa ocupada: a exportação recomeça com o codificador no processador e o vídeo sai inteiro',
+    swap?.ok === true && swap.encoder === 'x264' && existsSync(mp4Swap) && readFileSync(mp4Swap).length > 2000 && swapLine?.trocouCodificador?.frames === 20 && swapLine.ok === true,
+    JSON.stringify({ swap, troca: swapLine?.trocouCodificador, ok: swapLine?.ok }),
+  );
   await pageR.evaluate(() => window.__diretor.flushProjects());
   await appR.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));

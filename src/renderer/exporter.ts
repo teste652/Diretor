@@ -68,6 +68,13 @@ export interface ExportOutput {
   alpha?: boolean;
 }
 
+/** Em que quadros a exportação confere se a placa está ocupada demais para o Quick Sync (depois de 5 e de 25 s a 60 fps). */
+const GPU_BUSY_CHECKS = [300, 1500];
+/** Espera média pela placa, por quadro, a partir da qual o codificador vai para o processador. */
+const GPU_BUSY_READ_MS = 35;
+/** Para os testes: desliga a troca, ou (`test`) faz a troca acontecer nesse quadro da primeira tentativa, com qualquer codificador. */
+export const gpuBusyCheck: { off: boolean; test: number | null } = { off: false, test: null };
+
 export type ExportResult = {
   ok: boolean;
   outPath?: string;
@@ -78,6 +85,8 @@ export type ExportResult = {
   encoder?: 'x264' | 'qsv';
   /** O Quick Sync falhou e o vídeo foi refeito pelo x264. */
   fellBack?: boolean;
+  /** A placa de vídeo estava ocupada com o desenho: a exportação recomeça com o codificador no processador. */
+  gpuBusy?: { frames: number; readMs: number };
   /** Quadros e segundos gastos neles (para estimar a próxima exportação). */
   frames?: number;
   seconds?: number;
@@ -208,8 +217,10 @@ export async function exportProject(
       if (res.ok && loudWarning) res.warning = [res.warning, loudWarning].filter(Boolean).join(' ');
       return res;
     }
-    const attempt = (quickSync: boolean) => renderAndEncode(project, pool, me, { ...opts, look, output: out ? { ...out, quickSync } : undefined }, loudness);
+    const attempt = (quickSync: boolean, swapped?: { frames: number; readMs: number }) => renderAndEncode(project, pool, me, { ...opts, look, output: out ? { ...out, quickSync } : undefined }, loudness, swapped);
     let res = await attempt(!!out?.quickSync);
+    // A placa não dava conta do desenho e do Quick Sync juntos: recomeça com o codificador no processador.
+    if (!res.ok && res.gpuBusy && !signal.cancelled) res = await attempt(false, res.gpuBusy);
     // O Quick Sync falhou (driver, placa ocupada): o vídeo sai pelo processador, sem a pessoa ter de fazer nada.
     if (!res.ok && !res.cancelled && res.encoder === 'qsv' && !signal.cancelled) {
       const first = res.error;
@@ -236,6 +247,7 @@ async function encodeAudioOnly(
   me: { jobId: number | null; signal: { cancelled: boolean } },
   opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; output?: ExportOutput },
   loudness: LoudnessMeasure | null,
+  swapped?: { frames: number; readMs: number },
 ): Promise<ExportResult> {
   const api = window.diretor!;
   const signal = me.signal;
@@ -324,6 +336,7 @@ async function renderAndEncode(
   me: { jobId: number | null; signal: { cancelled: boolean } },
   opts: { outPath?: string; onProgress?: (p: ExportProgress) => void; output?: ExportOutput; cache?: CacheTarget; look?: ExportLook },
   loudness: LoudnessMeasure | null,
+  swapped?: { frames: number; readMs: number },
 ): Promise<ExportResult> {
   const api = window.diretor!;
   const signal = me.signal;
@@ -438,6 +451,17 @@ async function renderAndEncode(
       for (let wait = cache?.hold?.(lastMs); wait && !signal.cancelled; wait = cache?.hold?.(lastMs)) await wait;
       const began = performance.now();
       if (signal.cancelled) return await stop('Cancelado.');
+      // O Quick Sync usa a mesma placa que desenha o quadro. Se a espera pela placa já é grande, os dois disputam e o
+      // vídeo todo sai mais devagar: melhor recomeçar agora com o codificador no processador (medido num notebook com
+      // Iris Xe, num vídeo de 9 minutos: 41 min 44 s com o Quick Sync, 28 min 46 s sem).
+      const forced = gpuBusyCheck.test === f && !swapped && !cache;
+      if (forced || (encoder === 'qsv' && !cache && surface.gpu && GPU_BUSY_CHECKS.includes(f) && total >= f * 4 && !gpuBusyCheck.off)) {
+        const readMs = timer.total('read') / Math.max(1, f);
+        if (forced || readMs >= GPU_BUSY_READ_MS) {
+          const res = await stop('A placa de vídeo está ocupada com o desenho.');
+          return res.cancelled ? res : { ...res, gpuBusy: { frames: f, readMs: Math.round(readMs * 10) / 10 } };
+        }
+      }
       const t = from + f / fps;
       timer.frame(t);
       // Os vídeos do quadro (os dois lados de uma transição também), cada um no seu ponto do arquivo.
@@ -596,7 +620,7 @@ async function renderAndEncode(
     // Vídeo longo: os tempos por segundo vão juntados (no máximo ~90 trechos), para a linha caber inteira no registro.
     const every = Math.ceil(total / fps / LOG_SPANS);
     void api.exportLog?.(
-      timer.report({ kind: cache ? 'trecho' : 'video', ok: res.ok, encoder, size: `${outW}x${outH}`, fps, frames: total, seconds, videos: videos.report(), quadro: surface.gpu ? 'placa' : 'processador', placa: gpuRenderer().slice(0, 80), amostra: probe.report(every), ...(surfaceNote ? { quadroNota: surfaceNote } : {}), leitura: reader ? 'adiantada' : 'direta', ...(readNote ? { leituraNota: readNote } : {}) }, every),
+      timer.report({ ...(swapped ? { trocouCodificador: swapped } : {}), kind: cache ? 'trecho' : 'video', ok: res.ok, encoder, size: `${outW}x${outH}`, fps, frames: total, seconds, videos: videos.report(), quadro: surface.gpu ? 'placa' : 'processador', placa: gpuRenderer().slice(0, 80), amostra: probe.report(every), ...(surfaceNote ? { quadroNota: surfaceNote } : {}), leitura: reader ? 'adiantada' : 'direta', ...(readNote ? { leituraNota: readNote } : {}) }, every),
     );
     if (res.ok) return { ok: true, outPath: res.outPath ?? outPath, warning: res.warning, encoder, frames: total, seconds };
     // Cancelar enquanto o ffmpeg finaliza é cancelamento, não "Falha na exportação".

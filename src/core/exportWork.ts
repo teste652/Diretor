@@ -59,6 +59,8 @@ export const PACE_MAX = 240;
 
 /** Anota o andamento de agora na lista (no lugar): no máximo um ponto a cada `PACE_EVERY` segundos. */
 export function notePace(list: PaceSample[], s: PaceSample): void {
+  // A exportação recomeçou (o codificador foi trocado): o andamento de antes não vale.
+  if (list.length && s.frames < list[list.length - 1].frames) list.length = 0;
   const last = list[list.length - 1];
   if (last && (s.elapsed - last.elapsed < PACE_EVERY || s.frames <= last.frames)) return;
   list.push(s);
