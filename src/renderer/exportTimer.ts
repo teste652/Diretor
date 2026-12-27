@@ -38,6 +38,11 @@ export class ExportTimer {
     this.started = n;
   }
 
+  /** Quanto já foi gasto numa etapa, em ms. */
+  total(phase: ExportPhase): number {
+    return this.totals[phase];
+  }
+
   private add(phase: ExportPhase, ms: number): void {
     this.totals[phase] += ms;
     if (this.current) this.current.ms[phase] += ms;

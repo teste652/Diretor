@@ -18,7 +18,7 @@ import {
   switchQuality,
   updateSettings as updateDownloadSettings,
 } from './downloads';
-import { cancelExport, exportProject, exporterBusy, isExporting } from './exporter';
+import { cancelExport, exportProject, exporterBusy, gpuBusyCheck, isExporting } from './exporter';
 import { AudioPage } from './AudioPage';
 import { ColorPage, colorActions } from './ColorPage';
 import { MotionPage, motionActions, motionDelete } from './MotionPage';
@@ -481,7 +481,7 @@ const placeOnScreen = (id: string, t: number) => {
   const c = settled(p, findClip(p, id)!, t).c;
   return { x: evalClipProp(c, 'x', t), y: evalClipProp(c, 'y', t), scale: evalClipProp(c, 'scale', t), rotZ: evalClipProp(c, 'rotZ', t) };
 };
-window.__diretor = { session, playback, placeOnScreen, maskBoxing, groupClipping, shadowKeeping, maskCropping, matteSharing, lumaMatte, softMask, saveFrameImage, fileWatch, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, chatRooms, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, marks, loopPlay, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, placeOnScreen, maskBoxing, groupClipping, shadowKeeping, gpuBusyCheck, maskCropping, matteSharing, lumaMatte, softMask, saveFrameImage, fileWatch, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, chatRooms, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, marks, loopPlay, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
 
 /**
  * As três áreas (Título e thumb, Mídia e Baixar e Editar). Dentro do Editar, ao lado dele, os modos: Áudio, Cor e Motion

@@ -8,6 +8,7 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Grupo com máscara** (um celular com a tela recortada, por exemplo): quando o grupo só tem uma máscara retangular ou oval de borda dura, as camadas dele são desenhadas direto no quadro, dentro do recorte. Antes eram quatro passadas no quadro inteiro por grupo. A imagem é a mesma; só a linha de 1 pixel da borda da máscara pode mudar de leve.
   - **Sombra de forma parada:** a sombra macia de uma forma que não mudou desde o quadro anterior é reaproveitada, em vez de pintada e desfocada de novo. Imagem idêntica.
   - Também valem na prévia.
+  - **Quick Sync só quando ajuda:** o Quick Sync usa a mesma placa de vídeo que desenha o quadro. Quando a placa já está ocupada com o desenho (a exportação confere depois de 5 e de 25 segundos de vídeo), ela recomeça sozinha com o codificador no processador. No tutorial de 9 minutos: 41 min 44 s com o Quick Sync, 28 min 46 s sem. O registro anota a troca (`trocouCodificador`).
 - **Funções novas pedidas no relatório do tutorial:**
   - **Espelhar** (Propriedades › Tamanho e posição): **↔ Horizontal** e **↕ Vertical** viram o vídeo, a imagem ou a forma no lugar. Pela IA: `flipX` e `flipY`.
   - **Congelar no lugar (sem empurrar):** botão direito no vídeo. O quadro parado fica por cima dos próximos 3 segundos do próprio vídeo e nada anda na linha do tempo. O **Congelar** de sempre (Shift+F) continua empurrando. Pela IA: `freezeFrame` com `push: false`, e um quadro parado direto pelo `addClip` com `freeze: true`.

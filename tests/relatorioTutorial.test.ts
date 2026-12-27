@@ -274,4 +274,11 @@ describe('perspectiva própria', () => {
     expect(at(400).width).toBeCloseTo(at(0).width, 3);
     expect(at(400).mid - at(0).mid).toBeCloseTo(400, 3);
   });
+  it('a exportação que recomeça (codificador trocado) esquece o andamento de antes', () => {
+    const pace: PaceSample[] = [];
+    for (let i = 1; i <= 6; i++) notePace(pace, { elapsed: i * 5, frames: i / 100, work: i / 100 });
+    expect(pace.length).toBe(6);
+    notePace(pace, { elapsed: 36, frames: 0.001, work: 0.001 });
+    expect(pace).toEqual([{ elapsed: 36, frames: 0.001, work: 0.001 }]);
+  });
 });
