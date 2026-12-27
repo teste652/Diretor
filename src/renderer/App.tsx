@@ -35,7 +35,7 @@ import { exportQueue, useExportQueue } from './exportQueue';
 import { MediaPage } from './MediaPage';
 import { CoverPage } from './CoverPage';
 import { studio } from './coverStudio';
-import { LeftPanel, type LeftTab, importPaths } from './MediaPanel';
+import { LeftPanel, type LeftTab, importPaths, removeMediaFromProject } from './MediaPanel';
 import { layersPick } from './LayersPanel';
 import { PAGES, isEditing, pages, usePage } from './pages';
 import { compareCompositors, Preview, previewPool, previewSettled, previewState, shuttle, togglePlay } from './Preview';
@@ -73,6 +73,8 @@ import { addPanel } from './AddPanel';
 import { markWithTag } from './tags';
 import { saveFrameImage } from './frameImage';
 import { fileWatch, initFileWatch } from './fileWatch';
+import { missingFiles } from '../core/missing';
+import { MissingFilesHost, MissingPill, relinkMedia } from './MissingFiles';
 import { OpenRequestCard } from './OpenRequest';
 import { Icon, TextField, ToastHost, run, showToast } from './ui';
 
@@ -400,6 +402,7 @@ export function App() {
           <FormatButton />
           <SaveState />
           <span className="spacer" />
+          <MissingPill />
           <ExportButton />
         </div>
         <button
@@ -469,6 +472,7 @@ export function App() {
     {/* Fora do editor (que fica sem foco atrás da tela Projetos): a janela de formatos e os avisos valem nas duas. */}
     <NewProjectModal />
     <OpenRequestCard />
+    <MissingFilesHost onRemove={removeMediaFromProject} />
     <ToastHost />
     </>
   );
@@ -481,7 +485,7 @@ const placeOnScreen = (id: string, t: number) => {
   const c = settled(p, findClip(p, id)!, t).c;
   return { x: evalClipProp(c, 'x', t), y: evalClipProp(c, 'y', t), scale: evalClipProp(c, 'scale', t), rotZ: evalClipProp(c, 'rotZ', t) };
 };
-window.__diretor = { session, playback, placeOnScreen, maskBoxing, groupClipping, shadowKeeping, gpuBusyCheck, maskCropping, matteSharing, lumaMatte, softMask, saveFrameImage, fileWatch, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, chatRooms, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, marks, loopPlay, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
+window.__diretor = { session, playback, placeOnScreen, maskBoxing, groupClipping, shadowKeeping, gpuBusyCheck, maskCropping, matteSharing, lumaMatte, softMask, saveFrameImage, fileWatch, missingFiles, relinkMedia, voice, autoCaptions, loadStt, importPaths, exportProject, cancelExport, exportQueue, queueExport, saveNow, saveCopy, openProject, projects, chatRooms, createNew, showProjects, flushProjects, refreshProjects, updateThumb, addCaptionAtPlayhead, previewSettled, pages, proxies, previewPool, renderCache, previewState, compareCompositors, waves, colorActions, transitionPass, effectPass, motionActions, scene3dPass, imagePool, tracking, solving, edgeTracking, edgeChecks, cutouts, erases, timelineView, marks, loopPlay, downloads, downloadsActions: { analyze: analyzeLink, enqueueCurrent, cancel: cancelDownload, retry: retryDownload, switchQuality, updateSettings: updateDownloadSettings } };
 
 /**
  * As três áreas (Título e thumb, Mídia e Baixar e Editar). Dentro do Editar, ao lado dele, os modos: Áudio, Cor e Motion

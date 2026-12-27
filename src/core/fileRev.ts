@@ -27,7 +27,12 @@ export function setFileRev(path: string, rev: string, tell = true): void {
   count++;
   if (rev) revs.set(path, rev);
   else revs.delete(path);
-  if (tell) for (const fn of [...listeners]) fn(path);
+  if (tell) reread(path);
+}
+
+/** Avisa quem guarda algo deste arquivo para ler de novo, com a mesma marca: ele tinha sumido do disco e voltou. */
+export function reread(path: string): void {
+  for (const fn of [...listeners]) fn(path);
 }
 
 /** Chamado com o caminho de cada arquivo que mudou no disco. Devolve como parar de escutar. */

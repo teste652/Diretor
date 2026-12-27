@@ -74,6 +74,8 @@ import { kfArea } from './KeyframeArea';
 import { barGrid, BarsCanvas, clipWaveGain } from './Wave';
 import { useLiveVolume } from './liveVolume';
 import { useWaves } from './waves';
+import { missingIn } from '../core/missing';
+import { useMissing } from './MissingFiles';
 import { useTimelinePointer } from './TimelinePointer';
 import { createEdgeScroller } from './edgeScroll';
 import { TimelineFilmstrip } from './TimelineFilmstrip';
@@ -405,10 +407,12 @@ function TrimButton({ side }: { side: 'start' | 'end' }) {
 
 export function Timeline() {
   const s = useSession();
+  useMissing();
   const mk = useMarks();
   const range = markedRange(mk);
   const view = s.view;
   const fps = view.settings.fps;
+  const goneMedia = new Set(missingIn(view).map((x) => x.media.id));
   const scrollRef = useRef<HTMLDivElement>(null);
   const addBtn = useRef<HTMLButtonElement>(null);
   const addOpen = useAddPanel().open;
@@ -1374,6 +1378,7 @@ export function Timeline() {
                         voice={l.kind === 'voice'}
                         pps={pps}
                         videoMedia={videoMedia}
+                        gone={'mediaId' in c && goneMedia.has(c.mediaId)}
                         viewportLeft={videoMedia ? area.left : 0}
                         viewportWidth={videoMedia ? area.width : 0}
                         selected={selectedIds.has(c.id)}
@@ -1600,6 +1605,8 @@ const ClipBlock = memo(function ClipBlock(props: {
   voice?: boolean;
   pps: number;
   videoMedia?: MediaItem;
+  /** O arquivo do clipe não está mais no computador. */
+  gone?: boolean;
   /** Vídeo escondido atrás de imagens ou formas (trechos, quanto e por quem): a faixa listrada no clipe. */
   covered?: CoveredVideo & { names: string };
   viewportLeft: number;
@@ -1653,8 +1660,8 @@ const ClipBlock = memo(function ClipBlock(props: {
   return (
     <>
       <div
-        className={`clip ${c.kind === 'audio' ? (props.voice ? 'music voice-audio' : 'music') : c.kind} ${c.kind === 'video' && c.freeze ? 'freeze' : ''} ${c.kind === 'video' && hasClipWave(c, props.videoMedia) ? 'with-wave' : ''} ${props.selected ? 'selected' : ''} ${isGroup(c) ? 'group' : ''} ${props.isNewDraft ? 'draft-new' : ''}`}
-        title={c.kind === 'video' && c.freeze
+        className={`clip ${c.kind === 'audio' ? (props.voice ? 'music voice-audio' : 'music') : c.kind} ${c.kind === 'video' && c.freeze ? 'freeze' : ''} ${c.kind === 'video' && hasClipWave(c, props.videoMedia) ? 'with-wave' : ''} ${props.selected ? 'selected' : ''} ${isGroup(c) ? 'group' : ''} ${props.isNewDraft ? 'draft-new' : ''} ${props.gone ? 'file-gone' : ''}`}
+        title={props.gone ? 'O arquivo deste clipe foi apagado ou mudou de pasta no computador. Botão amarelo, no alto: Localizar.' : c.kind === 'video' && c.freeze
           ? 'Quadro parado. Estique a borda para durar mais. Ctrl ou Shift + clique seleciona vários clipes.'
           : 'Ctrl ou Shift + clique seleciona vários clipes.'}
         style={{ left: props.left + inset, width: props.width - 2 * inset, marginTop: props.top }}
@@ -1688,6 +1695,7 @@ const ClipBlock = memo(function ClipBlock(props: {
         <div className="handle l" onPointerDown={(e) => props.onDown(c.id, 'trimL', e)} />
         <span className="label">
           {props.isNewDraft ? 'Rascunho da IA · ' : ''}
+          {props.gone && <i className="d3 gone" data-testid="clip-gone">arquivo apagado</i>}
           {in3D(c) && <i className="d3">3D</i>}
           {props.folded !== undefined && (
             <button
