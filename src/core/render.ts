@@ -1136,7 +1136,7 @@ function unionBox(list: (Box | null)[]): Box | null {
  * `s`: px do canvas por px da sombra (o Tamanho da camada vezes a escala do desenho). `box`: onde a camada está (px do
  * canvas; null: procura no quadro todo, e o Tamanho da sombra não vale). `ink`: quanto a tinta pode passar da caixa.
  */
-function drawShadows(ctx: Ctx2D, p: Project, list: readonly LayerShadow[], s: number, alpha: number, op: GlobalCompositeOperation, k: number, box: Box | null, ink: number, paint: (g: OffscreenCanvasRenderingContext2D, lw: number, lh: number) => void): void {
+function drawShadows(ctx: Ctx2D, p: Project, list: readonly LayerShadow[], s: number, alpha: number, op: GlobalCompositeOperation, k: number, box: Box | null, ink: number, paint: (g: OffscreenCanvasRenderingContext2D, lw: number, lh: number) => void, memo?: string): void {
   const { width: W, height: H } = p.settings;
   const cw = Math.max(1, Math.round(W * k));
   const ch = Math.max(1, Math.round(H * k));
@@ -1149,15 +1149,6 @@ function drawShadows(ctx: Ctx2D, p: Project, list: readonly LayerShadow[], s: nu
       const lw = Math.max(1, Math.ceil(cw * q));
       const lh = Math.max(1, Math.ceil(ch * q));
       const [qx, qy] = [lw / cw, lh / ch];
-      const a = clean(lw, lh, 'shadow-a');
-      paint(a.g, lw, lh);
-      a.g.setTransform(1, 0, 0, 1, 0, 0);
-      a.g.globalAlpha = 1;
-      a.g.filter = 'none';
-      a.g.globalCompositeOperation = 'source-in';
-      a.g.fillStyle = sh.color;
-      a.g.fillRect(0, 0, lw, lh);
-      a.g.globalCompositeOperation = 'source-over';
       const lb = box && { x: box.x * qx, y: box.y * qy, w: box.w * qx, h: box.h * qy };
       const grow = sh.spread * s * q;
       let [fx, fy] = [1, 1];
@@ -1175,13 +1166,44 @@ function drawShadows(ctx: Ctx2D, p: Project, list: readonly LayerShadow[], s: nu
       const room = (off: number): number => Math.ceil(Math.min(pad, Math.max(0, off)) / 8) * 8;
       const [ox, oy] = [sh.x * s * qx, sh.y * s * qy];
       const [ml, mt, mr, mb] = [room(ox), room(oy), room(-ox), room(-oy)];
-      const b = clean(lw + ml + mr, lh + mt + mb, 'shadow-b');
-      b.g.filter = soft > 0.05 ? `blur(${soft.toFixed(3)}px)` : 'none';
-      if (lb) b.g.setTransform(fx, 0, 0, fy, ml + (lb.x + lb.w / 2) * (1 - fx), mt + (lb.y + lb.h / 2) * (1 - fy));
-      else b.g.setTransform(1, 0, 0, 1, ml, mt);
-      b.g.drawImage(a.cv, 0, 0);
-      b.g.filter = 'none';
-      b.g.setTransform(1, 0, 0, 1, 0, 0);
+      // A sombra de uma camada que não mudou desde o quadro anterior é a mesma imagem: guardada na 2ª vez seguida, ela
+      // entra direto no quadro nas seguintes (a placa não pinta nem desfoca de novo).
+      const slot = memo === undefined ? null : `${memo.slice(0, memo.indexOf('|'))}#${i}`;
+      const key = slot && `${memo}|${JSON.stringify(sh)}|${s}|${k}|${cw}x${ch}|${lb ? [lb.x, lb.y, lb.w, lb.h].join(',') : ''}|${ink}`;
+      const kept = slot ? shadowMemo.get(slot) : undefined;
+      let image: OffscreenCanvas;
+      if (kept && kept.key === key && kept.cv) {
+        image = kept.cv;
+        shadowKeeping.hits++;
+      } else {
+        const a = clean(lw, lh, 'shadow-a');
+        paint(a.g, lw, lh);
+        a.g.setTransform(1, 0, 0, 1, 0, 0);
+        a.g.globalAlpha = 1;
+        a.g.filter = 'none';
+        a.g.globalCompositeOperation = 'source-in';
+        a.g.fillStyle = sh.color;
+        a.g.fillRect(0, 0, lw, lh);
+        a.g.globalCompositeOperation = 'source-over';
+        const b = clean(lw + ml + mr, lh + mt + mb, 'shadow-b');
+        b.g.filter = soft > 0.05 ? `blur(${soft.toFixed(3)}px)` : 'none';
+        if (lb) b.g.setTransform(fx, 0, 0, fy, ml + (lb.x + lb.w / 2) * (1 - fx), mt + (lb.y + lb.h / 2) * (1 - fy));
+        else b.g.setTransform(1, 0, 0, 1, ml, mt);
+        b.g.drawImage(a.cv, 0, 0);
+        b.g.filter = 'none';
+        b.g.setTransform(1, 0, 0, 1, 0, 0);
+        image = b.cv;
+        if (slot && key) {
+          if (kept && kept.key === key) {
+            const cv = new OffscreenCanvas(b.cv.width, b.cv.height);
+            cv.getContext('2d')!.drawImage(b.cv, 0, 0);
+            kept.cv = cv;
+          } else {
+            if (shadowMemo.size > 24 && !kept) shadowMemo.clear();
+            shadowMemo.set(slot, { key, cv: null });
+          }
+        }
+      }
       // Só a região da sombra vai para o quadro.
       const x0 = lb ? Math.max(-ml, Math.floor(lb.x - pad)) : -ml;
       const y0 = lb ? Math.max(-mt, Math.floor(lb.y - pad)) : -mt;
@@ -1193,10 +1215,35 @@ function drawShadows(ctx: Ctx2D, p: Project, list: readonly LayerShadow[], s: nu
       ctx.filter = 'none';
       ctx.globalCompositeOperation = op;
       ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(b.cv, x0 + ml, y0 + mt, x1 - x0, y1 - y0, x0 / qx / k + (sh.x * s) / k, y0 / qy / k + (sh.y * s) / k, (x1 - x0) / qx / k, (y1 - y0) / qy / k);
+      ctx.drawImage(image, x0 + ml, y0 + mt, x1 - x0, y1 - y0, x0 / qx / k + (sh.x * s) / k, y0 / qy / k + (sh.y * s) / k, (x1 - x0) / qx / k, (y1 - y0) / qy / k);
       ctx.restore();
     }
   });
+}
+
+/** A sombra já desfocada de cada camada parada (`drawShadows`): a chave diz de que desenho ela é. */
+const shadowMemo = new Map<string, { key: string; cv: OffscreenCanvas | null }>();
+forgetOnCanvasLoss(() => shadowMemo.clear());
+/** Para o teste de ponta a ponta comparar a imagem com e sem a sombra guardada. */
+export const shadowKeeping = { enabled: true, hits: 0 };
+
+/**
+ * O que identifica o desenho de uma forma para a sombra dela: a forma inteira com os valores do instante, quando nada
+ * nela depende de outra camada (sem pontos que reagem, sem luzes, sem máscara). undefined: não dá para saber se a sombra
+ * é a mesma do quadro anterior.
+ */
+function shadowMemoKey(c: VisualClip, t: number, opts: RenderOptions): string | undefined {
+  if (!shadowKeeping.enabled || c.kind !== 'shape' || opts.dragOffset || opts.keyView) return undefined;
+  if (c.shape.pattern || c.shape.lights || (c as { mask?: unknown }).mask) return undefined;
+  // O que anima entra pelo valor do instante; uma forma animada por pontos fica de fora.
+  const now: (string | number)[] = [];
+  for (const [name, ap] of Object.entries(c.props)) {
+    if (!ap?.keyframes.length) continue;
+    if (ap.keyframes.some((kf) => typeof kf.v !== 'number' || 'pts' in kf)) return undefined;
+    now.push(name, evalClipProp(c, name, t));
+  }
+  const still = now.length ? { ...c, props: Object.fromEntries(Object.entries(c.props).filter(([, ap]) => !ap?.keyframes.length)) } : c;
+  return `${c.id}|${JSON.stringify(still)}|${now.join(',')}`;
 }
 
 /**
@@ -1458,7 +1505,7 @@ export function drawFlat(ctx: Ctx2D, p: Project, c: VisualClip, t: number, opts:
       const low = lw / Math.max(1, Math.round(p.settings.width * k));
       g.setTransform(k * low, 0, 0, k * low, 0, 0);
       drawLayer(g, p, c, t, { ...opts, probe: undefined }, k * low, true);
-    });
+    }, shadowMemoKey(c, t, opts));
     drawFlatPlain(ctx, p, c, t, opts, k);
     return;
   }
@@ -3013,6 +3060,16 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
     return;
   }
   const g = w.g;
+  // Só uma máscara de borda dura: o recorte vai direto no quadro e as camadas são desenhadas nele, sem canvas à parte.
+  const hard = hardGroupClip(p, item, w, t);
+  if (hard) {
+    groupClipping.hits++;
+    to.save();
+    to.clip(hard);
+    drawItems(to, p, item.items, t, opts, k, level);
+    to.restore();
+    return;
+  }
   // O molde primeiro: desenhar a outra camada usa canvas de rascunho que o grupo também usa.
   const matte = matteAt(p, g, t) ? matteImage(p, g, t, opts, k) : null;
   const still = (value: number) => ({ value, keyframes: [] });
@@ -3056,6 +3113,47 @@ function drawGroup(to: Ctx2D, p: Project, item: GroupItem, t: number, opts: Rend
     item.opacity,
     box,
   );
+}
+
+/** Para o teste de ponta a ponta comparar a imagem com e sem o recorte direto do grupo (desligado, o grupo usa o canvas à parte). */
+export const groupClipping = { enabled: true, hits: 0 };
+
+/** A camada só pinta por cima do que já está no quadro (nada nela mistura com o fundo nem lê o que está atrás). */
+const paintsOver = (c: VisualClip): boolean => !blendOp(c) && !('sceneLight' in c && c.sceneLight) && !((c.kind === 'title' || c.kind === 'caption') && (c.style.neon || needsBackdrop(c.textFx) || needsBehind(c.textFx)));
+
+/**
+ * O contorno da máscara do grupo no quadro (px do projeto), quando o grupo inteiro pode ser desenhado direto no quadro
+ * com esse contorno como recorte: a única coisa do visual dele é UMA máscara retangular ou oval, de borda dura, que
+ * mostra o lado de dentro; a opacidade é 100%; o plano é o do quadro (não o do espaço 3D); e as camadas de dentro só
+ * pintam por cima. O desenho é o mesmo do canvas à parte, a menos da linha de 1 px da borda da máscara (onde duas
+ * camadas se cruzam em cima dela), e a placa de vídeo deixa de fazer quatro passadas no quadro todo por grupo.
+ * null: o grupo precisa do canvas à parte.
+ */
+function hardGroupClip(p: Project, item: GroupItem, w: GroupWrap, t: number): Path2D | null {
+  if (!groupClipping.enabled || typeof Path2D === 'undefined' || typeof DOMMatrix === 'undefined') return null;
+  const g = w.g;
+  if (item.opacity < 0.999 || item.op || item.cuts || w.space) return null;
+  if (blendOp(g) || shadowsOf(g).length || (g.shape.blur ?? 0) > 0 || g.sceneLight || g.motionBlur || (g as Fogged).fog || g.group?.clipBy) return null;
+  if (matteAt(p, g, t) || clipFxAt(p, g, t)) return null;
+  const set = masksAt(g, w.t);
+  if (!set || set.cut || set.items.length !== 1) return null;
+  const m = set.items[0];
+  if (m.invert || (m.shape !== 'rect' && m.shape !== 'ellipse') || m.feather > 0.5 || m.outerFeather || m.edgeOffset || m.edgeLeft || m.edgeTop || m.edgeRight) return null;
+  const plain = (items: readonly DrawItem[]): boolean => items.every((l) => (l.kind === 'clip' ? paintsOver(l.clip) : l.kind === 'group' ? !l.op && plain(l.items) : false));
+  if (!plain(item.items)) return null;
+  const { width: W, height: H } = p.settings;
+  const [hw, hh] = [(m.w * W) / 2, (m.h * H) / 2];
+  if (!(hw > 0) || !(hh > 0)) return null;
+  const [cx, cy] = [m.cx * W, m.cy * H];
+  const shape = new Path2D();
+  if (m.shape === 'ellipse') shape.ellipse(cx, cy, hw, hh, 0, 0, Math.PI * 2);
+  else shape.roundRect(cx - hw, cy - hh, hw * 2, hh * 2, m.radius * 2 * Math.min(hw, hh));
+  // O plano da máscara é o quadro inteiro com o grupo parado: anda, cresce e gira com ele (como em `groupMask`).
+  const s = w.sim ?? { k: 1, a: 0, x: 0, y: 0 };
+  const [c, n] = [Math.cos(s.a) * s.k, Math.sin(s.a) * s.k];
+  const out = new Path2D();
+  out.addPath(shape, new DOMMatrix([c, n, -n, c, W / 2 + s.x, H / 2 + s.y]));
+  return out;
 }
 
 /** A forma `c` como um molde cheio: branca, sem contorno, sem sombra e sem transparência (só o formato dela conta). */

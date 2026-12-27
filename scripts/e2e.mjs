@@ -15551,6 +15551,67 @@ await app.close();
   const [mid, far, farOwn] = [await wide(false, 0), await wide(false, 380), await wide(true, 380)];
   check('Perspectiva própria: virada no canto, a camada 3D fica com a largura que tem no meio do quadro', mid > 100 && Math.abs(mid - far) > 20 && Math.abs(mid - farOwn) <= 4, JSON.stringify({ mid, far, farOwn }));
   await pageR.screenshot({ path: join(out, 'relatorio-2-perspectiva.png') });
+  // Exportação mais leve: o grupo que só tem uma máscara de borda dura é desenhado direto no quadro, e a sombra de uma
+  // forma parada é reaproveitada. A imagem tem de sair igual à do caminho antigo (no grupo, a menos da linha da borda).
+  const light = await pageR.evaluate(async () => {
+    const d = window.__diretor;
+    const r = d.session.dispatch(
+      [
+        { op: 'addClip', clip: { kind: 'shape', id: 'lv_bg', start: 0, duration: 4, shape: { type: 'rect', width: 1280, height: 720, color: '#c0c8d8' } } },
+        { op: 'addClip', clip: { kind: 'shape', id: 'lv_a', start: 0, duration: 4, shape: { type: 'rect', width: 500, height: 420, radius: 40, color: '#102040' }, shadow: { color: '#000000', x: 0, y: 40, blur: 90, spread: 0, power: 70 } } },
+        { op: 'addClip', clip: { kind: 'shape', id: 'lv_b', start: 0, duration: 4, shape: { type: 'ellipse', width: 300, height: 300, color: '#ff5030' } } },
+        { op: 'setProperty', clipId: 'lv_b', prop: 'x', value: 260 },
+        { op: 'addClip', clip: { kind: 'title', id: 'lv_t', text: 'DENTRO', start: 0, duration: 4, style: { fontSize: 150 } } },
+        { op: 'group', clipIds: ['lv_b', 'lv_t'], id: 'lv_g' },
+        { op: 'setMask', clipId: 'lv_g', template: 'rect', set: { maskW: 40, maskH: 50, maskRadius: 12, maskFeather: 0 } },
+        { op: 'setProperty', clipId: 'lv_g', prop: 'rotZ', value: 9 },
+        { op: 'setKeyframe', clipId: 'lv_a', prop: 'x', t: 2, v: 0 },
+        { op: 'setKeyframe', clipId: 'lv_a', prop: 'x', t: 3, v: -300 },
+      ],
+      'leve',
+    );
+    if (!r.ok) return { ok: false, message: r.message };
+    const pixels = async (url) => {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const g = new OffscreenCanvas(img.naturalWidth, img.naturalHeight).getContext('2d', { willReadFrequently: true });
+      g.drawImage(img, 0, 0);
+      return g.getImageData(0, 0, img.naturalWidth, img.naturalHeight).data;
+    };
+    const shot = async (t, on) => {
+      d.playback.set({ time: t, playing: false });
+      await new Promise((ok) => setTimeout(ok, 300));
+      d.groupClipping.enabled = d.shadowKeeping.enabled = on;
+      try {
+        let url = null;
+        // Três vezes: a sombra é guardada na 2ª vez seguida e usada na 3ª.
+        for (let i = 0; i < 3; i++) url = d.colorActions.frame(1);
+        return await pixels(url);
+      } finally {
+        d.groupClipping.enabled = d.shadowKeeping.enabled = true;
+      }
+    };
+    const [g0, s0] = [d.groupClipping.hits, d.shadowKeeping.hits];
+    const out = { ok: true, edge: 0, moved: 0 };
+    for (const t of [1, 2.5, 3.5]) {
+      const [a, b] = [await shot(t, true), await shot(t, false)];
+      let edge = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        const e = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
+        if (e > 2) edge++;
+      }
+      out.edge = Math.max(out.edge, edge);
+    }
+    // A sombra anda com a forma: o quadro de 3,5 s não é o de 1 s.
+    const [x, y] = [await shot(1, true), await shot(3.5, true)];
+    for (let i = 0; i < x.length; i += 4) if (Math.abs(x[i] - y[i]) > 30) out.moved++;
+    out.groups = d.groupClipping.hits - g0;
+    out.shadows = d.shadowKeeping.hits - s0;
+    d.session.dispatch(['lv_bg', 'lv_a', 'lv_g'].map((clipId) => ({ op: 'removeClip', clipId })), 'limpa');
+    return out;
+  });
+  check('Exportação mais leve: grupo com máscara dura direto no quadro e sombra parada guardada dão a mesma imagem', light.ok && light.groups > 0 && light.shadows > 0 && light.edge < 1500 && light.moved > 2000, JSON.stringify(light));
   await pageR.evaluate(() => window.__diretor.flushProjects());
   await appR.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));
