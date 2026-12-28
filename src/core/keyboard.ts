@@ -37,7 +37,7 @@ export interface KeyboardNow {
 }
 export type KeyLayer = 'abc' | '123' | 'mais';
 
-export const KEYBOARD_KEYS = ['from', 'look', 'theme', 'colors', 'press', 'hold', 'bar', 'slide'];
+export const KEYBOARD_KEYS = ['from', 'look', 'theme', 'colors', 'press', 'hold', 'bar', 'slide', 'only'];
 export const KEYBOARD_LOOKS: { id: KeyboardLook; label: string }[] = [
   { id: 'iphone', label: 'iPhone' },
   { id: 'android', label: 'Android' },
@@ -127,6 +127,7 @@ export function keyboardErrors(p: Project, v: Record<string, unknown>): string[]
   }
   for (const [k, list] of [['look', KEYBOARD_LOOKS], ['theme', KEYBOARD_THEMES], ['press', KEY_PRESSES]] as const)
     if (v[k] !== undefined && v[k] !== null && !has(list as { id: string }[], v[k])) out.push(`${at(k)}: ${list.map((x) => x.id).join(', ')}.`);
+  if (v.only !== undefined && v.only !== null && v.only !== 'in' && v.only !== 'out' && v.only !== 'none') out.push(`${at('only')}: in (só sobe), out (só desce), none ou null (sobe e desce).`);
   for (const [k, [lo, hi]] of [['hold', KEYBOARD_HOLD], ['slide', KEYBOARD_SLIDE]] as const) {
     const n = v[k];
     if (n !== undefined && n !== null && (!isNum(n) || n < lo || n > hi)) out.push(`${at(k)} vai de ${lo} a ${hi} s.`);
@@ -212,7 +213,7 @@ export function splitKeyboard(k: KeyboardSpec): [KeyboardSpec, KeyboardSpec] {
 /** O que muda as teclas (para saber se um trecho já renderizado ainda vale). */
 export const keyboardKey = (p: Project, c: ShapeClip): unknown => {
   const from = c.shape.keyboard?.from ? findClip(p, c.shape.keyboard.from) : undefined;
-  return from?.kind === 'title' ? [from.id, from.text, from.textFx ?? 0, from.start - c.start, from.duration] : 0;
+  return from?.kind === 'title' ? [from.text, from.textFx ?? 0, from.start - c.start, from.duration] : 0;
 };
 
 // ---------- o desenho ----------

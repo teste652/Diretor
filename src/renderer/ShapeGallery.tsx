@@ -58,7 +58,7 @@ function demoOf(def: PieceDef): Project | null {
       const ops: Op[] = [
         { op: 'addBackground', background: 'cor-preto', at: 0, duration: 60, id: 'fundo', colors: ['#2a3240'] },
         ...(def.link ? [...card('a', -560, -230), ...card('b', 560, 230)] : []),
-        { op: 'addPiece', piece: def.id, at: 0, duration: 60, id: 'demo', ...(def.link ? { between: ['a', 'b'] as [string, string] } : { scale, ...(def.typed ? { y: 0 } : {}) }) },
+        ...(def.chat ? [{ op: 'addChat', id: 'demo', at: 0, duration: 60, sounds: false, scale: 0.95 } as Op] : [{ op: 'addPiece', piece: def.id, at: 0, duration: 60, id: 'demo', ...(def.link ? { between: ['a', 'b'] as [string, string] } : { scale, ...(def.typed ? { y: 0 } : {}) }) } as Op]),
         ...(def.link ? [{ op: 'updateClip', clipId: 'demo', set: { shape: { strokeWidth: 26 } } } as Op] : []),
       ];
       p = applyOps(base, ops).project;
@@ -69,6 +69,8 @@ function demoOf(def: PieceDef): Project | null {
   }
   return demos.get(def.id)!;
 }
+/** Parada, a conversa mostra as mensagens dela já na tela. */
+const restOf = (id: string) => (pieceDef(id)?.chat ? 6 : LOOP);
 /** As que se mexem: as com pontos de animação, texto que se escreve ou tracejado que anda. */
 const MOVES = new Set(PIECES.filter((d) => d.parts({ color: '#ffffff', text: d.text ?? '', text2: '' }).some((q) => q.keys || q.extra?.textFx || q.shape?.dashMove)).map((d) => d.id));
 
@@ -125,7 +127,7 @@ export function ShapeTiles({ group, onDone }: { group: PieceGroup; onDone: () =>
       if (cv.width !== cw) cv.width = cw;
       if (cv.height !== ch) cv.height = ch;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      const t = moves && moving ? (Math.max(0, now - t0.current) / 1000) % LOOP : LOOP;
+      const t = moves && moving ? (Math.max(0, now - t0.current) / 1000) % LOOP : restOf(id);
       renderFrame(ctx, p, t, { getVideoFrame: () => null, scale: cw / W, offset: { x: 0, y: 0 } });
       drawn.current.set(cv, cw);
     }

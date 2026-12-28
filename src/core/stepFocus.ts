@@ -60,6 +60,7 @@ export function stepFocus(ops: Op[], project: Project, fallback?: Project): Step
       case 'addPiece':
       case 'addDrawing':
       case 'addMap':
+      case 'addChat':
       case 'addToMap':
       case 'click':
         if (num(o.at)) add(o.at);

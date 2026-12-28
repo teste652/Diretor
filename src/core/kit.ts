@@ -59,6 +59,8 @@ export interface PieceDef {
   link?: boolean;
   /** O teclado: fica embaixo do quadro e segue um título digitado (campo `from`). */
   typed?: boolean;
+  /** A conversa: quem monta é src/core/chat.ts, pela lista de mensagens (addChat). */
+  chat?: boolean;
 }
 
 const card = { y: 14, blur: 40, power: 28 };
@@ -169,6 +171,7 @@ export const PIECES: PieceDef[] = [
       },
     ],
   },
+  { id: 'conversa', label: 'Conversa', group: 'pecas', chat: true, parts: () => [] },
   {
     id: 'teclado',
     label: 'Teclado de celular',
@@ -295,6 +298,7 @@ const px = (v: number) => Math.round(v * 10) / 10 || 0;
 /** As camadas de uma peça, num passo só: uma forma sozinha, ou um grupo com os pedaços dentro. */
 export function pieceOps(p: Project, s: AddPieceSpec): Op[] {
   const def = pieceDef(s.piece)!;
+  if (def.chat) return [{ op: 'addChat', ...Object.fromEntries((['at', 'duration', 'x', 'y', 'scale', 'id'] as const).flatMap((k) => (s[k] === undefined ? [] : [[k, s[k]]]))) }];
   const { width: W, height: H } = p.settings;
   const u = Math.min(W, H) / 1080;
   const pair = def.link ? s.between!.map((x) => findClip(p, x)!) : [];

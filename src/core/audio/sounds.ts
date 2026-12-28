@@ -923,6 +923,22 @@ export function keyTake(kind: KeySoundKind, take: number): Int16Array {
 }
 export const KEY_FRAMES = Math.round(KEY_SECS * SOUND_RATE);
 
+const readyPcms = new Map<string, Int16Array>();
+/** Um som pronto em estéreo de 16 bits (amostras intercaladas), feito uma vez e guardado. */
+export function readyPcm(id: string): Int16Array {
+  let hit = readyPcms.get(id);
+  if (!hit) {
+    const s = renderSound(id);
+    hit = new Int16Array((s?.left.length ?? 0) * 2);
+    for (let i = 0; s && i < s.left.length; i++) {
+      hit[i * 2] = Math.round(Math.max(-1, Math.min(1, s.left[i])) * 32767);
+      hit[i * 2 + 1] = Math.round(Math.max(-1, Math.min(1, s.right[i])) * 32767);
+    }
+    readyPcms.set(id, hit);
+  }
+  return hit;
+}
+
 /** O som num WAV de 16 bits, estéreo. */
 export function soundWav(id: string): Uint8Array | null {
   const s = renderSound(id);

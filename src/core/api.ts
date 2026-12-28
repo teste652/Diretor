@@ -145,7 +145,9 @@ export function compactClip(c: Clip, economy: boolean, p?: Project, letters = fa
   if ('glue' in c && c.glue) out.glue = glueSummary(c.glue, p);
   if ('parentId' in c && c.parentId) out.parentId = c.parentId;
   if ('group' in c && c.group) {
-    out.group = c.group.map ? { ...c.group, map: { place: c.group.map.place, look: c.group.map.look } } : c.group;
+    const { map, chat, ...own } = c.group;
+    const list = chat && (({ place: _p, parts: _q, ...x }) => x)(chat);
+    out.group = { ...own, ...(map ? { map: { place: map.place, look: map.look } } : {}), ...(list ? { chat: list } : {}) };
     delete out.shape;
   }
   if ('pin' in c && c.pin) {

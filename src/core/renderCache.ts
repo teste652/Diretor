@@ -531,8 +531,6 @@ function clipSignature(p: Project, ix: ProjectIndex, c: Clip, a: number): { k: s
     ...('motionBlur' in c && c.motionBlur ? { mb: c.motionBlur } : {}),
     // Efeitos de texto (entrada, o tempo todo, saída e estilo).
     ...('textFx' in c && c.textFx ? { fx: c.textFx } : {}),
-    // O ritmo de gente sai do id da camada.
-    ...('textFx' in c && c.textFx?.in?.rhythm ? { id: c.id } : {}),
     // Efeito de vídeo dentro do clipe (o modelo, a força e o trecho).
     ...('videoFx' in c && c.videoFx ? { vfx: c.videoFx } : {}),
   };

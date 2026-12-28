@@ -68,6 +68,10 @@ import { AnimationGallery } from './AnimationGallery';
 import { TextEffectsSection } from './TextEffects';
 import { TextBoxSection } from './TextBoxPanel';
 import { isKeyboard } from '../core/keyboard';
+import { chatHome } from '../core/chat';
+import { isChat } from '../core/chatInfo';
+import { READY_SOUNDS } from '../core/audio/sounds';
+import { ConversationSection } from './ConversationPanel';
 import { KeyboardSection } from './KeyboardPanel';
 import { MatchSection } from './MatchPanel';
 import { hasSpeedCurve, normalizeSpeed, soundOdd, SPEED_MAX, SPEED_MIN, SPEED_PRESETS, speedAt, speedCurveFit, speedLabel, speedOf, toTimeline } from '../core/speed';
@@ -168,13 +172,15 @@ function InspectorBody() {
             <MapSave clear={mapIsClear(s.view, c.id)} get={() => ({ project: onlyMap(s.view, c.id), id: c.id, name: c.name })} />
           </div>
         )}
-        <div className="group-members" data-testid="group-members">
-          {groupMembers(s.view, c.id).map((m) => (
-            <button key={m.id} className="btn small" title="Escolher só esta camada" onClick={() => session.setSelection({ clipIds: [m.id] })}>
-              {clipLabel(m) || KIND_LABEL[m.kind]}
-            </button>
-          ))}
-        </div>
+        {isChat(c) && <ConversationSection key={`chat-${c.id}`} clip={c} />}
+        {isChat(c) ? (
+          <details className="chat-layers">
+            <summary>As {groupMembers(s.view, c.id).length} camadas da conversa</summary>
+            <GroupMembers clip={c} />
+          </details>
+        ) : (
+          <GroupMembers clip={c} />
+        )}
         <PlacementSection clip={c} props={animProps} time={t} local={local} />
         <GroupSpace clip={c} time={t} />
         <StickSection clip={c} time={t} />
@@ -194,11 +200,17 @@ function InspectorBody() {
     );
   if (isWave(c)) return <WavePanel clip={c} time={t} />;
   const inGroup = groupOf(s.view, c);
+  const inChat = chatHome(s.view, c);
   return (
     <div>
       {inGroup && (
         <button className="btn small group-up" title="Escolher o grupo inteiro" onClick={() => session.setSelection({ clipIds: [inGroup.id] })} data-testid="group-up">
           ↑ {clipLabel(inGroup)}
+        </button>
+      )}
+      {inChat && inChat.id !== inGroup?.id && (
+        <button className="btn small group-up" title="Abrir a lista das mensagens" onClick={() => session.setSelection({ clipIds: [inChat.id] })} data-testid="chat-up">
+          ↑ {clipLabel(inChat)}
         </button>
       )}
       <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -423,6 +435,19 @@ function InspectorBody() {
   );
 }
 
+/** As camadas do grupo, para escolher uma com um clique. */
+function GroupMembers({ clip: c }: { clip: Clip }) {
+  return (
+    <div className="group-members" data-testid="group-members">
+      {groupMembers(session.view, c.id).map((m) => (
+        <button key={m.id} className="btn small" title="Escolher só esta camada" onClick={() => session.setSelection({ clipIds: [m.id] })}>
+          {clipLabel(m) || KIND_LABEL[m.kind]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /**
  * O grupo como uma peça só: o que vale para o desenho de todas as camadas dele juntas (a máscara, o molde, a sombra e o
  * rastro ficam nas seções de sempre, logo abaixo). Num projeto de antes, o que estava guardado no grupo e nunca
@@ -461,6 +486,25 @@ function GroupPieceSection({ clip: c, time: t }: { clip: ShapeClip; time: number
             </option>
           ))}
         </select>
+      </div>
+      <div className="field">
+        <label title="Toca no quadro em que o grupo aparece, pela faixa Sons">Som ao aparecer</label>
+        <div className="row">
+          <select className="input" value={g.sound?.id ?? ''} onChange={(e) => look({ sound: e.target.value ? { ...g.sound, id: e.target.value } : null }, 'Som do grupo')} data-testid="group-sound">
+            <option value="">Nenhum</option>
+            {READY_SOUNDS.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.label}
+              </option>
+            ))}
+          </select>
+          {g.sound && (
+            <div className="unit-field" title="0 dB é o volume normal">
+              <NumberField value={g.sound.volume ?? 0} min={-40} max={12} step={1} digits={0} onCommit={(volume) => look({ sound: { ...g.sound!, volume } }, 'Volume do som do grupo')} testId="group-sound-volume" />
+              <span>dB</span>
+            </div>
+          )}
+        </div>
       </div>
       <div className="field">
         <label title="Como o grupo inteiro se junta ao que está embaixo. Clarear e Somar: o preto some e o claro acende. Multiplicar: o branco some.">Mistura</label>

@@ -1351,8 +1351,14 @@ setTextSize((p, c, t) => {
   if (c.kind !== 'title') return [0, 0];
   const g = measureCtx();
   if (g) return shownSize(layoutText(g, p, c, t));
-  const rows = c.text.split('\n');
-  return [Math.max(...rows.map((x) => x.length)) * c.style.fontSize * 0.55, rows.length * c.style.fontSize * 1.2];
+  // Sem quem meça (os testes sem tela): uma letra média, com a quebra de linha da caixa.
+  const each = c.style.fontSize * 0.55;
+  const box = c.style.box;
+  const [px, py] = box ? boxPad(c.style) : [0, 0];
+  const room = box?.maxWidth ? Math.max(each, box.maxWidth - px * 2) : Infinity;
+  const rows = c.text.split('\n').flatMap((row) => row.split(' ').reduce<string[]>((a, w) => (a.length && (a[a.length - 1].length + 1 + w.length) * each <= room ? [...a.slice(0, -1), `${a[a.length - 1]} ${w}`] : [...a, w]), []));
+  const [w, h] = [Math.max(...rows.map((x) => x.length)) * each, rows.length * c.style.fontSize * (c.style.lineHeight ?? 1.2)];
+  return box ? [Math.max(box.minWidth ?? 0, w + px * 2), Math.max(box.minHeight ?? 0, h + py * 2)] : [w, h];
 });
 
 /**
@@ -3195,13 +3201,14 @@ function hardGroupClip(p: Project, item: GroupItem, w: GroupWrap, t: number): Pa
   if (!groupClipping.enabled || typeof Path2D === 'undefined' || typeof DOMMatrix === 'undefined') return null;
   const g = w.g;
   if (item.opacity < 0.999 || item.op || item.cuts || w.space) return null;
-  if (blendOp(g) || shadowsOf(g).length || (g.shape.blur ?? 0) > 0 || g.sceneLight || g.motionBlur || (g as Fogged).fog || g.group?.clipBy) return null;
+  if (blendOp(g) || shadowsOf(g).length || (g.shape.blur ?? 0) > 0 || g.sceneLight || g.motionBlur || (g as Fogged).fog) return null;
   if (matteAt(p, g, t) || clipFxAt(p, g, t)) return null;
+  const plain = (items: readonly DrawItem[]): boolean => items.every((l) => (l.kind === 'clip' ? paintsOver(l.clip) : l.kind === 'group' ? !l.op && plain(l.items) : false));
+  if (g.group?.clipBy) return !g.mask && plain(item.items) ? chatScreen(p, g, t) : null;
   const set = masksAt(g, w.t);
   if (!set || set.cut || set.items.length !== 1) return null;
   const m = set.items[0];
   if (m.invert || (m.shape !== 'rect' && m.shape !== 'ellipse') || m.feather > 0.5 || m.outerFeather || m.edgeOffset || m.edgeLeft || m.edgeTop || m.edgeRight) return null;
-  const plain = (items: readonly DrawItem[]): boolean => items.every((l) => (l.kind === 'clip' ? paintsOver(l.clip) : l.kind === 'group' ? !l.op && plain(l.items) : false));
   if (!plain(item.items)) return null;
   const { width: W, height: H } = p.settings;
   const [hw, hh] = [(m.w * W) / 2, (m.h * H) / 2];
@@ -3215,6 +3222,30 @@ function hardGroupClip(p: Project, item: GroupItem, w: GroupWrap, t: number): Pa
   const [c, n] = [Math.cos(s.a) * s.k, Math.sin(s.a) * s.k];
   const out = new Path2D();
   out.addPath(shape, new DOMMatrix([c, n, -n, c, W / 2 + s.x, H / 2 + s.y]));
+  return out;
+}
+
+/**
+ * A tela da Conversa (src/core/chat.ts), que recorta pela forma do fundo dela: um retângulo liso, sem nada fora dele, é
+ * o mesmo recorte direto. Os outros grupos com "Recortar pela forma" continuam pelo canvas à parte, iguais aos de antes.
+ */
+function chatScreen(p: Project, g: ShapeClip, t: number): Path2D | null {
+  const home = p.clips.find((c) => c.id === g.parentId);
+  const by = p.clips.find((c) => c.id === g.group!.clipBy);
+  if (home?.kind !== 'shape' || !home.group?.chat || by?.kind !== 'shape' || isGroup(by) || !isActiveAt(by, t)) return null;
+  const sh = by.shape;
+  if (sh.type !== 'rect' || sh.stroke || sh.hollow || sh.blur || sh.color.length > 7 || by.anchor || by.mask || by.solid || in3D(by) || shadowsOf(by).length || matteAt(p, by, t) || by.repeat || by.motionBlur) return null;
+  if (Object.entries(by.props).some(([name, a]) => (/^shape/.test(name) && a.keyframes.length > 0) || (/^stretch/.test(name) && (a.keyframes.length > 0 || a.value !== 1)))) return null;
+  if (Object.entries(by.props).some(([name, a]) => name === 'opacity' && a.keyframes.some((k) => k.v !== 1))) return null;
+  const { width: W, height: H } = p.settings;
+  const k = evalClipProp(by, 'scale', t);
+  const [w, h] = [sh.width * k, sh.height * k];
+  const shape = new Path2D();
+  shape.roundRect(-w / 2, -h / 2, w, h, Math.min(sh.radius * k, w / 2, h / 2));
+  const a = (evalClipProp(by, 'rotZ', t) * Math.PI) / 180;
+  const [c, n] = [Math.cos(a), Math.sin(a)];
+  const out = new Path2D();
+  out.addPath(shape, new DOMMatrix([c, n, -n, c, W / 2 + evalClipProp(by, 'x', t), H / 2 + evalClipProp(by, 'y', t)]));
   return out;
 }
 

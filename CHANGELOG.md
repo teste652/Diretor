@@ -17,6 +17,10 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - Emoji de família e bandeira contam como uma letra só. Títulos antigos com Digitando ficam idênticos.
 - **Teclado de celular** (Adicionar › Peças de aplicativo): aperta sozinho a tecla de cada letra do texto ligado, com acento, maiúscula, números, apagar e enter. Trocar a frase troca as teclas.
   - iPhone ou Android, claro ou escuro, cores próprias, três jeitos de apertar, barra de sugestões e subida. É uma camada só. Pela IA: peça `teclado` com `from`.
+- **Conversa** (Adicionar › Peças de aplicativo): escreva as mensagens numa lista e o app monta o celular, o topo, os balões, a hora, os vistos, os pontinhos, a digitação com teclado e os sons.
+  - Trocar um texto, no painel ou direto no balão, arruma os balões de baixo. O que foi ajustado à mão fica; se a mudança cair no mesmo lugar, o app pergunta.
+  - Texto ou foto, verde, azul ou cinza, claro ou escuro, cores próprias, com ou sem o celular em volta. Cada balão continua uma camada comum. Pela IA: `addChat` e `setChat`.
+- **Som ao aparecer** (Propriedades do grupo): um dos sons prontos toca no quadro em que o grupo entra.
 - **Proposta que muda o começo de um grupo:** as camadas de dentro andavam duas vezes. Agora andam junto com o grupo.
 - **Consertos para a IA que edita pelo Diretor:**
   - **Prévia e conferência voltam a funcionar no Claude de fora:** `preview_visual_edit` e `review_edit` eram recusadas inteiras pelo formato de um campo (`region`).

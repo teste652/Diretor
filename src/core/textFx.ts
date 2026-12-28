@@ -684,14 +684,15 @@ export function typedAt(c: TextFxClip, local: number, chars: number): TypingCloc
   const fx = c.textFx;
   if (!fx || (fx.in?.effect !== 'typewriter' && fx.out?.effect !== 'backspace')) return null;
   const text = c.text ?? '';
-  const key = `${c.id}|${c.duration}|${chars}|${text}`;
+  const key = `${c.duration}|${chars}|${text}`;
   let hit = typed.get(fx);
   if (hit?.key !== key) {
     const words = wordsOf(text);
     const { inDur, outDur } = fxSpans(fx, c.duration, chars, words, text);
     const from = fx.in?.wait ? (fx.in.wait / fxDuration(fx.in, chars, words, text)) * inDur : 0;
     const outStart = fx.out?.effect === 'backspace' ? c.duration - outDur : Infinity;
-    const seed = seedOf(c.id);
+    // O ritmo sai da frase: a cópia de um texto digita igual a ele.
+    const seed = seedOf(text);
     hit = { key, outStart, k: strokesOf(fx, chars, text, { from, span: inDur - from, outStart, outDur }, (i, salt) => rnd(seed, i, salt)) };
     typed.set(fx, hit);
   }

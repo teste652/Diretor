@@ -7,6 +7,8 @@ import { type ClipGlue, normalizeGlue } from './glue';
 import { type ClipPin, normalizePin } from './attach';
 import { type LayerExtras, readExtras } from './layerExtras';
 import { normalizeWave, type WaveSpec } from './waveSpec';
+import { type ChatInfo, readChatInfo } from './chatInfo';
+import { readySound } from './audio/sounds';
 import { type MapInfo, readMapInfo } from './mapInfo';
 import { type MorphSpec, normalizeMorph } from './morph';
 import { flattenPath } from './svgPath';
@@ -677,6 +679,21 @@ export interface GroupSpec {
   unused?: Record<string, unknown>;
   /** É um mapa (src/core/maps.ts): o lugar e o enquadramento, para pôr mais coisas nele depois. */
   map?: MapInfo;
+  /** É uma conversa de celular (src/core/chat.ts): a lista das mensagens, para mudar depois. */
+  chat?: ChatInfo;
+  /** O som que toca quando o grupo aparece (um dos prontos), com o volume em dB. */
+  sound?: GroupSound;
+}
+export interface GroupSound {
+  id: string;
+  volume?: number;
+}
+/** O som do grupo, arrumado (null: não é um dos prontos). */
+export function readGroupSound(raw: unknown): GroupSound | null {
+  const r = raw as GroupSound | undefined;
+  if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !readySound(r.id)) return null;
+  const volume = typeof r.volume === 'number' && Number.isFinite(r.volume) ? Math.min(12, Math.max(-40, r.volume)) : 0;
+  return { id: r.id, ...(volume ? { volume } : {}) };
 }
 
 /** O que um grupo guardava e não aparecia antes de ele valer como uma peça só (`GroupSpec.unused`). */
@@ -687,7 +704,7 @@ export const GROUP_LOOK_LABEL: Record<GroupLookKey, string> = { mask: 'máscara'
 function normalizeGroup(raw: any): GroupSpec {
   const unused: Record<string, unknown> = {};
   if (raw.unused && typeof raw.unused === 'object') for (const k of GROUP_LOOK_KEYS) if (raw.unused[k] !== undefined && raw.unused[k] !== null) unused[k] = raw.unused[k];
-  return { x: num(raw.x, 0), y: num(raw.y, 0), ...(typeof raw.clipBy === 'string' && raw.clipBy ? { clipBy: raw.clipBy } : {}), ...(Object.keys(unused).length ? { unused } : {}), ...(raw.map && readMapInfo(raw.map) ? { map: readMapInfo(raw.map)! } : {}) };
+  return { x: num(raw.x, 0), y: num(raw.y, 0), ...(typeof raw.clipBy === 'string' && raw.clipBy ? { clipBy: raw.clipBy } : {}), ...(Object.keys(unused).length ? { unused } : {}), ...(raw.map && readMapInfo(raw.map) ? { map: readMapInfo(raw.map)! } : {}), ...(raw.chat && readChatInfo(raw.chat) ? { chat: readChatInfo(raw.chat)! } : {}), ...(readGroupSound(raw.sound) ? { sound: readGroupSound(raw.sound)! } : {}) };
 }
 
 /**
