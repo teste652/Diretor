@@ -5986,6 +5986,9 @@ if (tvCheckBad.images[1]) writeFileSync(join(out, 'quadro-a-quadro-2-avisos.png'
 // O mesmo estado de novo: reaproveita a conferência pronta, sem renderizar outra vez.
 const tvCheckAgain = await renderDraft({ proposalId: tvBad.id });
 check('a mesma conferência pedida de novo volta na hora, com o mesmo checkId', tvCheckAgain.meta.checkId === tvCheckBad.meta.checkId && tvCheckAgain.meta.state === 'done', tvCheckAgain.meta.checkId);
+// Dois trechos pedidos juntos: um espera o outro na fila (antes, o segundo cancelava o primeiro).
+const tvTwo = await Promise.all([renderDraft({ proposalId: tvBad.id, start: 0, end: 1 }), renderDraft({ proposalId: tvBad.id, start: 2.5, end: 3.5 })]);
+check('dois render_draft juntos: os dois terminam, um de cada vez', tvTwo.every((r) => r.meta.state === 'done' && r.meta.frames === 30 && r.images.length >= 1), JSON.stringify(tvTwo.map((r) => [r.meta.state, r.meta.frames, r.meta.error, r.meta.message])));
 // O conserto: uma imagem só para a TV e a tela acesa como uma forma por cima; os títulos emendados.
 await tool('cancel_proposal', { proposalId: tvBad.id });
 const tvGood = await tool('propose_edit', {

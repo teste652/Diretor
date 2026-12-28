@@ -3683,6 +3683,30 @@ export function swapFits(c: Clip, m: MediaItem): boolean {
   return c.kind === 'audio' && !m.still && m.hasAudio;
 }
 
+/**
+ * Dois setKeyframes na mesma camada e propriedade, na mesma etapa: o segundo apaga os pontos do primeiro (a menos que
+ * mande "replace": false). Um aviso por propriedade, para quem mandou juntar as listas.
+ */
+export function repeatedKeyframes(steps: { label?: string; ops: Op[] }[]): string[] {
+  const out: string[] = [];
+  steps.forEach((s, i) => {
+    /** Por camada e propriedade: os grupos já escritos ('' = sem grupo). Sem grupo, o de agora apaga todos. */
+    const seen = new Map<string, Set<string>>();
+    const told = new Set<string>();
+    for (const o of Array.isArray(s?.ops) ? s.ops : []) {
+      if (!isObj(o) || o.op !== 'setKeyframes') continue;
+      const key = JSON.stringify([o.clipId, o.prop]);
+      const groups = seen.get(key) ?? new Set<string>();
+      if ((o.group === undefined ? groups.size > 0 : groups.has(o.group)) && o.replace !== false && !told.has(key)) {
+        told.add(key);
+        out.push(`Etapa ${i + 1}: há mais de um setKeyframes em "${o.prop}" da camada "${o.clipId}", e o último apagou os pontos dos anteriores. Para ficar com todos, junte as listas num só ou mande "replace": false nos seguintes.`);
+      }
+      seen.set(key, groups.add(o.group ?? ''));
+    }
+  });
+  return out;
+}
+
 /** Os pontos do setKeyframes, um por um. */
 function keysOps(p: Project, o: Extract<Op, { op: 'setKeyframes' }>): Op[] {
   const c = findClip(p, o.clipId)!;

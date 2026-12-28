@@ -119,6 +119,28 @@ describe('servidor MCP', () => {
     ]);
   });
 
+  it('nenhuma ferramenta usa lista de formatos em items (o Claude de fora recusa a ferramenta inteira)', async () => {
+    const bad: string[] = [];
+    const walk = (v: unknown, where: string) => {
+      if (!v || typeof v !== 'object') return;
+      for (const [k, x] of Object.entries(v)) {
+        if ((k === 'items' && Array.isArray(x)) || k === 'prefixItems') bad.push(`${where}.${k}`);
+        walk(x, `${where}.${k}`);
+      }
+    };
+    const { tools } = await client.listTools();
+    for (const t of tools) walk(t.inputSchema, t.name);
+    expect(bad).toEqual([]);
+    const region = (tools.find((t) => t.name === 'review_edit')!.inputSchema.properties as Record<string, unknown>).region;
+    expect(region).toMatchObject({ type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4 });
+  });
+
+  it('preview_visual_edit e review_edit recebem o pedaço do quadro (region) e recusam um pedaço pequeno demais', async () => {
+    expect(await tool('review_edit', { region: [0, 0, 1080, 1920] })).toMatchObject({ echo: { region: [0, 0, 1080, 1920] } });
+    const small = (await client.callTool({ name: 'review_edit', arguments: { region: [0, 0, 4, 1920] } })) as { isError?: boolean };
+    expect(small.isError).toBe(true);
+  });
+
   it('Claude de fora: lê o que o usuário fez no Diretor para ele (get_user_messages), e as instruções ensinam a esperar por ali', async () => {
     expect(client.getInstructions()).toMatch(/get_user_messages/);
     expect(await tool('get_user_messages', { waitSeconds: 30 })).toEqual({

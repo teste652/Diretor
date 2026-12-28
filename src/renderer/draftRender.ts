@@ -77,7 +77,11 @@ export interface DraftJob {
   end: number;
   total: number;
   done: number;
-  state: 'running' | 'done' | 'failed' | 'cancelled';
+  state: 'waiting' | 'running' | 'done' | 'failed' | 'cancelled';
+  /** O estado do projeto (sem o trecho nem o fps): outro estado da mesma proposta cancela esta conferência. */
+  project: string;
+  /** Avisados a cada quadro pronto: quem espera não depende só do relógio, que atrasa com a janela atrás de outra. */
+  ticks: Set<() => void>;
   result?: DraftCheckOutput;
   error?: string;
   finished: Promise<void>;
@@ -85,10 +89,16 @@ export interface DraftJob {
 }
 
 const jobs: DraftJob[] = [];
+/** A fila: uma conferência só começa quando a de antes termina. */
+let line: Promise<void> = Promise.resolve();
+const active = (j: DraftJob): boolean => j.state === 'waiting' || j.state === 'running';
 
-/** Impressão digital do projeto (FNV-1a do JSON): o mesmo estado reaproveita a conferência já feita. */
-export function projectKey(p: Project, opts: { fps: number; start: number; end: number }): string {
-  const text = JSON.stringify([p, opts.fps, opts.start, opts.end], (k, v) => (k === 'revision' ? undefined : v));
+/** Impressão digital do projeto e do trecho: o mesmo estado reaproveita a conferência já feita. */
+export const projectKey = (p: Project, opts: { fps: number; start: number; end: number }): string => print([p, opts.fps, opts.start, opts.end]);
+
+/** FNV-1a do JSON, sem o número da revisão. */
+function print(value: unknown): string {
+  const text = JSON.stringify(value, (k, v) => (k === 'revision' ? undefined : v));
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     h ^= text.charCodeAt(i);
@@ -101,7 +111,10 @@ export function draftJob(id: string): DraftJob | undefined {
   return jobs.find((j) => j.id === id);
 }
 
-export const draftRunning = (): boolean => jobs.some((j) => j.state === 'running');
+export const draftRunning = (): boolean => jobs.some(active);
+
+/** Quantas conferências ainda passam antes desta (0: é a vez dela). */
+export const draftsAhead = (job: DraftJob): number => (job.state === 'waiting' ? jobs.slice(0, jobs.indexOf(job)).filter(active).length : 0);
 
 /** Trecho e fps da conferência (o vídeo inteiro, no fps do projeto até 900 quadros). */
 export function draftPlan(p: Project, opts: DraftCheckOptions): { fps: number; start: number; end: number } | { error: string } {
@@ -115,12 +128,16 @@ export function draftPlan(p: Project, opts: DraftCheckOptions): { fps: number; s
   return { fps: checkFps(p.settings.fps, end - start, opts.fps, MAX_FRAMES), start, end };
 }
 
-/** Começa a conferência deste estado do projeto (ou devolve a que já existe para ele). Só uma roda por vez. */
+/**
+ * Começa a conferência deste estado do projeto (ou devolve a que já existe para ele). Só uma roda por vez: as outras
+ * esperam na fila. Só sai antes da hora a de um estado que já mudou.
+ */
 export function startDraftCheck(p: Project, meta: { revision: number; proposalId?: string }, plan: { fps: number; start: number; end: number }): DraftJob {
   const key = projectKey(p, plan);
-  const existing = jobs.find((j) => j.key === key && (j.state === 'running' || j.state === 'done'));
+  const existing = jobs.find((j) => j.key === key && (active(j) || j.state === 'done'));
   if (existing) return existing;
-  for (const j of jobs) if (j.state === 'running') j.abort.abort();
+  const project = print(p);
+  for (const j of jobs) if (active(j) && j.proposalId === meta.proposalId && j.project !== project) j.abort.abort();
   const times = sampleTimes(plan.start, plan.end, plan.fps, MAX_FRAMES);
   const job: DraftJob = {
     id: newId('chk'),
@@ -130,11 +147,17 @@ export function startDraftCheck(p: Project, meta: { revision: number; proposalId
     ...plan,
     total: times.length,
     done: 0,
-    state: 'running',
+    state: 'waiting',
+    project,
+    ticks: new Set(),
     finished: Promise.resolve(),
     abort: new AbortController(),
   };
-  job.finished = run(job, p, times).then(
+  job.finished = line.then(() => {
+    job.abort.signal.throwIfAborted();
+    job.state = 'running';
+    return run(job, p, times);
+  }).then(
     (result) => {
       job.result = result;
       job.state = 'done';
@@ -144,12 +167,20 @@ export function startDraftCheck(p: Project, meta: { revision: number; proposalId
       job.error = job.state === 'cancelled' ? 'Conferência cancelada: o projeto mudou e outra começou.' : error instanceof Error ? error.message : String(error);
     },
   );
+  line = job.finished;
   jobs.push(job);
-  while (jobs.length > 4) jobs.shift();
+  // As últimas ficam para o checkId; quem ainda está na fila nunca sai.
+  for (let i = 0; jobs.length > 6 && i < jobs.length; ) if (active(jobs[i])) i++; else jobs.splice(i, 1);
   return job;
 }
 
-const yieldToUi = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+/** Devolve a vez à interface. Por mensagem, e não por setTimeout: com a janela atrás de outra, o relógio anda de 1 em 1 s. */
+const yieldToUi = () =>
+  new Promise<void>((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => (port1.close(), resolve());
+    port2.postMessage(0);
+  });
 const fmt = (t: number) => `${String(Math.round(t * 100) / 100).replace('.', ',')} s`;
 const sizeFor = (p: Project, long: number) => {
   const k = long / Math.max(p.settings.width, p.settings.height);
@@ -204,6 +235,7 @@ async function run(job: DraftJob, p: Project, times: number[]): Promise<DraftChe
       samples.push({ t: times[i], sig: frameSignature(ctx.getImageData(0, 0, a.w, a.h).data, a.w, a.h) });
       contact.offer(i, canvas);
       job.done = i + 1;
+      for (const tick of job.ticks) tick();
       // Projeto só de imagens não espera nada: devolve a vez à interface de tempos em tempos.
       if (i % 6 === 5) await yieldToUi();
     }
