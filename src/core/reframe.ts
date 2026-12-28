@@ -20,6 +20,7 @@ import { LOOK_PROPS } from './look';
 import { propDef } from './properties';
 import { toTimeline } from './speed';
 import { boxPad, scaleBox } from './textBox';
+import { FONT_SIZE_MAX, normalizeFit } from './textFit';
 
 /** Como o vídeo e as fotos de tela cheia entram no formato novo: Preencher (cobre, corta as sobras) ou Ajustar (inteiros). */
 export type ReframeFit = 'fill' | 'fit';
@@ -191,7 +192,8 @@ function reframeChat(c: ShapeClip, W: number, H: number, W2: number, H2: number)
 function scaleStyle(c: TitleClip | CaptionClip, u: number): void {
   if (u === 1) return;
   const st = c.style;
-  st.fontSize = Math.min(400, Math.max(6, round1(st.fontSize * u)));
+  st.fontSize = Math.min(FONT_SIZE_MAX, Math.max(6, round1(st.fontSize * u)));
+  if (st.fit) st.fit = normalizeFit({ ...st.fit, ...(st.fit.px ? { w: st.fit.w * u } : {}), ...(st.fit.h ? { h: st.fit.h * u } : {}) });
   if (st.strokeWidth) st.strokeWidth = Math.min(STROKE_MAX, round1(st.strokeWidth * u));
   if (st.stroke2Width) st.stroke2Width = Math.min(STROKE_MAX, round1(st.stroke2Width * u));
   if (st.letterSpacing) st.letterSpacing = round1(st.letterSpacing * u);

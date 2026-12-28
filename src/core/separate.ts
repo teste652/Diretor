@@ -125,9 +125,8 @@ export function behindText(p: Project, c: ImageClip, frontId: string, text: stri
   const id = newId('txt');
   const parent = groupOf(p, c)?.id;
   const level = Math.max(c.level ?? 0, 0);
-  const size = Math.max(40, Math.min(400, Math.round((p.settings.width * 0.86) / (Math.max(3, [...text].length) * 0.62))));
   return [
-    { op: 'addClip', clip: { kind: 'title', id, text, start: c.start, duration: c.duration, style: { fontSize: size, fontWeight: 800, color: '#ffffff', background: '' }, ...(level ? { level } : {}), ...(parent ? { parentId: parent } : {}) } },
+    { op: 'addClip', clip: { kind: 'title', id, text, start: c.start, duration: c.duration, style: { fit: { w: 86 }, fontWeight: 800, color: '#ffffff', background: '' }, ...(level ? { level } : {}), ...(parent ? { parentId: parent } : {}) } },
     { op: 'setProperty', clipId: id, prop: 'y', value: -Math.round(p.settings.height * 0.22) },
     { op: 'updateClip', clipId: frontId, set: { level: Math.max(level + 1, parent ? 0 : frontLevelAt(p, c.start, c.start + c.duration, new Set([c.id]))) } },
   ];

@@ -15891,6 +15891,57 @@ await app.close();
   const cut1 = await cutNow();
   check('Separar do fundo: a foto trocada refaz o recorte nas mesmas camadas', redone && cut1.length === 2 && cut1.every((c, i) => c.id === cut0[i].id && c.src.includes('separar-b') && c.strokes === 1), JSON.stringify({ redone, cut1 }));
   await ops([...cut1.map((c) => c.id), behind?.id].filter(Boolean).map((clipId) => ({ op: 'removeClip', clipId })), 'limpa');
+  // Ajustar ao espaço e a voz em arquivo, pela tela.
+  await ops([{ op: 'addClip', clip: { kind: 'title', id: 'fit_t', text: 'ROMA', start: 0, duration: 3, style: { fontFamily: 'Bebas Neue' } } }], 'nome');
+  await pickClip('fit_t');
+  await pageR.locator('[data-testid=fit-on]').click();
+  await pageR.locator('[data-testid=fit-h]').fill('300');
+  await pageR.locator('[data-testid=fit-h]').press('Enter');
+  const inkOf = () =>
+    pageR.evaluate(() => {
+      const c = window.__diretor.session.project.clips.find((x) => x.id === 'fit_t');
+      const g = new OffscreenCanvas(8, 8).getContext('2d');
+      g.font = `400 ${c.style.fontSize}px "Bebas Neue"`;
+      const m = g.measureText(c.text);
+      return { w: Math.round(m.actualBoundingBoxLeft + m.actualBoundingBoxRight), h: Math.round(g.measureText('H').actualBoundingBoxAscent * c.props.stretchY.value) };
+    });
+  const ink0 = await inkOf();
+  await ops([{ op: 'updateClip', clipId: 'fit_t', set: { text: 'SANTORINI' } }], 'texto');
+  const ink1 = await inkOf();
+  check('Ajustar ao espaço pela tela: trocar o texto mantém a largura e a altura', [ink0, ink1].every((i) => Math.abs(i.w - 1280 * 0.9) <= 6 && Math.abs(i.h - 300) <= 3), JSON.stringify({ ink0, ink1 }));
+  await ops([{ op: 'removeClip', clipId: 'fit_t' }], 'limpa');
+  const voices = [['fala-um', 1.5], ['fala-dois', 2.3], ['trilha', 8]].map(([name, d]) => {
+    const file = join(out, `${name}.wav`);
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `sine=frequency=300:duration=${d}`, file]);
+    return file;
+  });
+  await pageR.evaluate((f) => window.__diretor.importPaths(f, { timeline: 'never' }), voices);
+  await pageR.locator('[data-testid=tab-media]').click();
+  await pageR.evaluate(() => window.__diretor.playback.set({ time: 1, playing: false }));
+  await pageR.locator('[data-testid=media-music]').filter({ hasText: 'fala-um' }).locator('[data-testid=media-more]').click();
+  await pageR.locator('[data-testid=media-menu-put-voice]').click();
+  await ops([{ op: 'addClip', clip: { kind: 'title', id: 'voz_t', text: 'Depois', start: 3, duration: 1 } }], 'depois');
+  const voiceNow = () =>
+    pageR.evaluate(() => {
+      const p = window.__diretor.session.project;
+      const c = p.clips.find((x) => x.kind === 'audio' && p.media.find((m) => m.id === x.mediaId)?.name.startsWith('fala'));
+      return { id: c.id, lane: p.tracks.find((t) => t.id === c.trackId).kind, start: c.start, duration: c.duration, next: p.clips.find((x) => x.id === 'voz_t').start };
+    });
+  const voice0 = await voiceNow();
+  await pickClip(voice0.id);
+  await pageR.locator('[data-testid=tab-props]').click();
+  await pageR.locator('[data-testid=swap-media]').selectOption({ label: 'fala-dois.wav' });
+  await pageR.locator('[data-testid=swap-sound-push]').click();
+  await pageR.waitForTimeout(200);
+  const voice1 = await voiceNow();
+  await pageR.locator('[data-testid=sound-lane-sounds]').click();
+  const voice2 = await voiceNow();
+  check(
+    'Voz em arquivo pela tela: entra na faixa de voz, a troca empurra o que vem depois e muda de faixa',
+    voice0.lane === 'voice' && voice0.start === 1 && voice1.start === 1 && Math.abs(voice1.duration - 2.3) < 0.02 && Math.abs(voice1.next - 3.8) < 0.02 && voice2.lane === 'sounds',
+    JSON.stringify({ voice0, voice1, voice2 }),
+  );
+  await ops([{ op: 'removeClip', clipId: voice0.id }, { op: 'removeClip', clipId: 'voz_t' }], 'limpa');
   await pageR.evaluate(() => window.__diretor.flushProjects());
   await appR.close();
   writeFileSync(join(out, 'resultado.json'), JSON.stringify(results, null, 2));

@@ -56,6 +56,10 @@ import {
   GAIN_MIN_DB,
   newId,
   isMediaClip,
+  SOUND_LANES,
+  type SoundLane,
+  type MediaClip,
+  soundLaneTrack,
   isVideoRow,
   VIDEO_ROW_MAX,
   videoRow,
@@ -171,6 +175,7 @@ import { CAPTION_SPLITS, type CaptionSplit, captionTitleId, captionTitleOps } fr
 import { canonicalFamily } from './fonts';
 import { normalizeWords, wordErrors, type WordStyle } from './words';
 import { boxErrors, normalizeBox } from './textBox';
+import { FONT_SIZE_MAX, fitErrors, normalizeFit, refitTitle, stretchTo } from './textFit';
 import { NEON_FILLS, NEON_KEYS, NEON_LIMITS, normalizeNeon } from './neon';
 import { FREEZE_DEFAULT, FREEZE_MAX, freezePlacement, freezeTarget, isFrozen } from './freeze';
 import { clipsSpan, freshKeyframeIds, relinkClips, withEffects } from './clipboard';
@@ -263,7 +268,7 @@ import { FOLLOW_TOLERANCE_MAX, FOLLOW_TOLERANCE_MIN, type FollowTarget, followOp
 import { cutKeyframes, partitionKeyframes, remapKeyframes, retimeKeyframes, sameGroup } from './keyframes';
 import { colorToNum, defaultProps, ease, evalClipProp, evalProp, evalShape, isRgbProp, numToColor, isShapeProp, isSpaceProp, keyframeAt, keyframeGroups, propDef, readShapePts, shapeMark, sortedKeyframes } from './properties';
 import { OVERLAP_SEAMS_MAX, OVERLAP_TAIL_MAX, type OverlapSeam, overlapSeamOps } from './overlapSeams';
-import { MAX_RANGES, type RippleOptions, type TimeRange, planInsert, planRemoveRanges, speedRipple, trimRipple } from './ripple';
+import { MAX_RANGES, type RippleOptions, type TimeRange, planInsert, planRemoveRanges, pushAfter, speedRipple, trimRipple } from './ripple';
 import {
   DIRECTIONS,
   TRANSITION_MAX,
@@ -287,6 +292,8 @@ import { formatLabel } from './projectList';
 
 export type ClipChanges = {
   name?: string;
+  /** Áudio: muda de faixa (voz, som ou música), com o volume e os efeitos dele. */
+  track?: SoundLane;
   start?: number;
   duration?: number;
   in?: number;
@@ -608,8 +615,8 @@ export function planeAspect(p: Project, c: Clip): number {
 }
 
 export type NewClipSpec = {
-  /** Áudio: "sounds" põe na faixa Sons (efeitos, em 0 dB); sem ele, na Música. */
-  track?: 'sounds';
+  /** Áudio: "voice" põe como voz (faixa Áudio, abaixa a música), "sounds" na faixa Sons (efeitos, em 0 dB); sem ele, na Música. */
+  track?: SoundLane;
   kind: ClipKind;
   id?: string;
   name?: string;
@@ -876,7 +883,7 @@ export type Op =
    */
   | { op: 'setKeyframes'; clipId: string; prop: string; keys: [number, number][]; ease?: Easing; replace?: boolean; group?: string; even?: boolean }
   /** Troca o arquivo do clipe por outro da Mídia, do mesmo tipo: fica tudo o que foi feito nele (posição, keyframes, máscara, cor). */
-  | { op: 'swapMedia'; clipId: string; mediaId: string; in?: number }
+  | { op: 'swapMedia'; clipId: string; mediaId: string; in?: number; /** O clipe passa a durar o arquivo novo inteiro. */ whole?: boolean; /** Com whole: o que vem depois anda a diferença. */ push?: boolean }
   | { op: 'followShape'; clipId: string; index?: number; solveId: string; time?: number; tolerance?: number }
   /**
    * Macro do recorte por outra camada (track matte): `source` vira o molde do clipe (e some da imagem). `mode` alpha
@@ -1159,12 +1166,13 @@ const speedDuration = (c: Clip, sp: number): number => round((c.duration * speed
 const CAPTION_PRESET_NAMES: CaptionPreset[] = CAPTION_PRESET_IDS;
 const PRESET_LIST = CAPTION_PRESET_IDS.join(', ');
 const COLOR_RE = /^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|(rgb|rgba|hsl|hsla)\([\d\s.,%+-]+\)|[a-z]{3,24})$/i;
-const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'wordSpacing', 'lineHeight', 'glow', 'neon', 'box'];
-const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective'];
+const STYLE_KEYS = ['fontFamily', 'fontSize', 'fontWeight', 'color', 'background', 'align', 'shadow', 'stroke', 'strokeWidth', 'stroke2', 'stroke2Width', 'caps', 'accent', 'wrap', 'letterSpacing', 'wordSpacing', 'lineHeight', 'glow', 'neon', 'box', 'fit'];
+const CHANGE_KEYS = ['name', 'start', 'duration', 'in', 'speed', 'text', 'style', 'preset', 'muted', 'fadeIn', 'fadeOut', 'threeD', 'parentId', 'solid', 'shape', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective', 'track'];
+const TRACK_HELP = 'track vale só para áudio: "voice" (voz, abaixa a música), "sounds" (som) ou "music" (música).';
 /** Campos de updateClip que aceitam null (tirar). */
 const NULLABLE_KEYS = ['words', 'parentId', 'solid', 'mask', 'matte', 'counter', 'anchor', 'textFx', 'morph', 'soundFx', 'tone', 'videoFx', 'blend', 'blur', 'sceneLight', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective'];
 /** A faixa do clipe novo: a Sons, quando pedida, ou a do tipo dele. */
-const specTrack = (p: Project, s: Pick<NewClipSpec, 'kind' | 'track'>) => (s.track === 'sounds' ? p.tracks.find((t) => t.kind === 'sounds') : trackForKind(p, s.kind));
+const specTrack = (p: Project, s: Pick<NewClipSpec, 'kind' | 'track'>) => (s.track ? soundLaneTrack(p, s.track) : trackForKind(p, s.kind));
 const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'text', 'mediaId', 'in', 'speed', 'style', 'preset', 'shape', 'threeD', 'parentId', 'group', 'solid', 'mask', 'matte', 'emphasis', 'words', 'emoji', 'counter', 'anchor', 'fit', 'front', 'cutoutTune', 'cutout', 'row', 'behind', 'textFx', 'morph', 'effect', 'soundFx', 'blend', 'blur', 'sceneLight', 'wave', 'shadow', 'shadow2', 'shadow3', 'repeat', 'motionBlur', 'level', 'fogColor', 'colorKey', 'flipX', 'flipY', 'ownPerspective', 'freeze'];
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
@@ -1213,7 +1221,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   followEdge: ['edgeTrackId', 'tolerance'],
   separateImage: SEPARATE_IMAGE_KEYS,
   setKeyframes: ['clipId', 'prop', 'keys', 'ease', 'replace', 'group', 'even'],
-  swapMedia: ['clipId', 'mediaId', 'in'],
+  swapMedia: ['clipId', 'mediaId', 'in', 'whole', 'push'],
   followShape: ['clipId', 'index', 'solveId', 'time', 'tolerance'],
   setMatte: ['clipId', 'source', 'mode', 'invert', 'remove'],
   followTrack: ['trackId', 'clipId', 'target', 'size', 'tolerance'],
@@ -1339,7 +1347,7 @@ function validateStyle(style: unknown, push: (code: OpError['code'], m: string) 
   for (const k of Object.keys(style)) if (!STYLE_KEYS.includes(k)) push('invalid_param', `style.${k} não existe (use ${STYLE_KEYS.join(', ')}).`);
   const s = style as Partial<Record<keyof TextStyle, unknown>>;
   if (s.fontFamily !== undefined && (!isStr(s.fontFamily) || !s.fontFamily.trim() || s.fontFamily.length > 200)) push('invalid_param', 'style.fontFamily deve ser um nome de fonte.');
-  if (s.fontSize !== undefined && (!isNum(s.fontSize) || s.fontSize < 6 || s.fontSize > 400)) push('out_of_range', 'style.fontSize vai de 6 a 400.');
+  if (s.fontSize !== undefined && (!isNum(s.fontSize) || s.fontSize < 6 || s.fontSize > FONT_SIZE_MAX)) push('out_of_range', `style.fontSize vai de 6 a ${FONT_SIZE_MAX}.`);
   if (s.fontWeight !== undefined && (!isNum(s.fontWeight) || s.fontWeight < 100 || s.fontWeight > 1000)) push('out_of_range', 'style.fontWeight vai de 100 a 1000.');
   if (s.color !== undefined && (!isStr(s.color) || !COLOR_RE.test(s.color.trim()))) push('invalid_param', 'style.color deve ser uma cor CSS (ex.: #ffffff).');
   if (s.background !== undefined && (!isStr(s.background) || (s.background !== '' && !COLOR_RE.test(s.background.trim()))))
@@ -1359,6 +1367,7 @@ function validateStyle(style: unknown, push: (code: OpError['code'], m: string) 
   if (s.wordSpacing !== undefined && (!isNum(s.wordSpacing) || s.wordSpacing < -100 || s.wordSpacing > 500)) push('out_of_range', 'style.wordSpacing (espaço a mais entre as palavras) vai de −100 a 500 px.');
   if (s.lineHeight !== undefined && (!isNum(s.lineHeight) || s.lineHeight < 0.6 || s.lineHeight > 3)) push('out_of_range', 'style.lineHeight vai de 0,6 a 3.');
   if (s.glow !== undefined && (!isStr(s.glow) || (s.glow !== '' && !COLOR_RE.test(s.glow.trim())))) push('invalid_param', 'style.glow (brilho) deve ser uma cor CSS ou "".');
+  if (s.fit !== undefined) for (const e of fitErrors(s.fit)) push('invalid_param', e);
   if (s.box !== undefined) for (const e of boxErrors(s.box, (v) => COLOR_RE.test(v))) push('invalid_param', e);
   if (s.neon !== undefined && s.neon !== null && s.neon !== '') {
     if (isStr(s.neon)) {
@@ -2070,7 +2079,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (c.name !== undefined && (!isStr(c.name) || c.name.length > 200)) push('invalid_param', 'name deve ser um texto.');
       if (c.start !== undefined && (!isNum(c.start) || c.start < 0)) push('out_of_range', 'start deve ser um número ≥ 0.');
       if (c.duration !== undefined && (!isNum(c.duration) || c.duration < MIN_DURATION)) push('out_of_range', `duration deve ser ≥ ${MIN_DURATION}s.`);
-      if (c.track !== undefined && (c.kind !== 'audio' || c.track !== 'sounds')) push('invalid_param', 'track vale só para kind "audio", com "sounds" (a faixa Sons).');
+      if (c.track !== undefined && (c.kind !== 'audio' || !SOUND_LANES.includes(c.track as SoundLane))) push('invalid_param', TRACK_HELP);
       const tr = specTrack(p, c as NewClipSpec);
       if (!tr) push('target_not_found', 'Não há faixa para esse tipo de clipe.');
       else if (tr.locked) push('locked', `A faixa "${tr.name}" está travada.`);
@@ -2196,6 +2205,12 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         else validateEffectChange(ch.effect.preset ?? c.effect.preset, ch.effect, push, c.effect);
       }
       if (ch.name !== undefined && (!isStr(ch.name) || ch.name.length > 200)) push('invalid_param', 'name deve ser um texto.');
+      if (ch.track !== undefined) {
+        const to = SOUND_LANES.includes(ch.track) ? soundLaneTrack(p, ch.track) : undefined;
+        if (c.kind !== 'audio' || !SOUND_LANES.includes(ch.track)) push('invalid_param', TRACK_HELP);
+        else if (!to) push('target_not_found', 'Não há essa faixa neste projeto.');
+        else if (to.locked) push('locked', `A faixa "${to.name}" está travada.`);
+      }
       const start = ch.start ?? c.start;
       // Velocidade sem duração: o mesmo trecho do arquivo, então a duração muda junto.
       const sp = ch.speed !== undefined && isNum(ch.speed) ? normalizeSpeed(ch.speed) : speedOf(c);
@@ -2759,6 +2774,9 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       else if (!m) push('target_not_found', `Mídia "${String(o.mediaId)}" não existe.`);
       else if (!swapFits(c, m)) push('invalid_param', `Troque ${c.kind === 'image' ? 'uma imagem por outra imagem' : c.kind === 'video' ? 'um vídeo por outro vídeo' : 'um áudio por outro arquivo com som'}.`);
       else if (o.in !== undefined && (!isNum(o.in) || o.in < 0 || (c.kind !== 'image' && o.in > m.duration - MIN_DURATION))) push('out_of_range', `in vai de 0 a ${(m.duration - MIN_DURATION).toFixed(2)} s neste arquivo.`);
+      for (const k of ['whole', 'push'] as const) if (o[k] !== undefined && typeof o[k] !== 'boolean') push('invalid_param', `${k} deve ser true ou false.`);
+      if (o.whole && (c.kind === 'image' || isFrozen(c))) push('invalid_param', 'whole vale para vídeo e áudio.');
+      else if (o.push && !o.whole) push('invalid_param', 'push vale junto com whole:true (o clipe com a duração do arquivo novo).');
       break;
     }
     case 'followShape': {
@@ -3771,6 +3789,12 @@ function retimeEdges(c: Clip, newDur: number, map: (t: number) => number | null)
 }
 
 /** O arquivo serve no lugar do que o clipe usa? */
+/** Quanto dura na linha do tempo o arquivo inteiro (a partir de `inn`) posto neste clipe, na velocidade dele. */
+export function swapDuration(p: Project, c: MediaClip, mediaId: string, inn = 0): number {
+  const m = p.media.find((x) => x.id === mediaId)!;
+  return Math.max(MIN_DURATION, Math.floor(((m.duration - inn) / speedOf(c)) * 1000) / 1000);
+}
+
 export function swapFits(c: Clip, m: MediaItem): boolean {
   if (c.kind === 'image') return !!m.still;
   if (c.kind === 'video') return !m.still && m.width > 0;
@@ -4072,6 +4096,14 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'setMaskShape') return setMaskShapeOps(p, o);
   if (o.op === 'setEdgeEdit' || o.op === 'removeEdgeEdit') return edgeEditOps(p, o);
   if (o.op === 'setKeyframes') return applyOps(p, keysOps(p, o)).applied;
+  if (o.op === 'swapMedia' && o.whole) {
+    const c = findClip(p, o.clipId) as MediaClip;
+    const duration = swapDuration(p, c, o.mediaId, o.in);
+    const ops: Op[] = [{ op: 'swapMedia', clipId: c.id, mediaId: o.mediaId, in: o.in ?? 0 }];
+    if (duration > c.duration) ops.push({ op: 'updateClip', clipId: c.id, set: { duration } });
+    if (o.push) ops.push(...pushAfter(p, c.start + c.duration, duration - c.duration, c.id));
+    return ops;
+  }
   if (o.op === 'swapMedia' && o.in === undefined) {
     const c = findClip(p, o.clipId)!;
     // Uma imagem não tem começo nem duração de arquivo.
@@ -4678,6 +4710,9 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
   }
 }
 
+/** O quadro mudou de tamanho: os títulos ajustados ao espaço seguem a largura nova. */
+const refitAll = (p: Project) => p.clips.forEach((c) => c.kind === 'title' && refitTitle(p, c));
+
 /** O estilo com as mudanças por cima (o nome da fonte como está na lista; a espessura do contorno arredondada). */
 function withStyle(base: TextStyle, patch: Partial<TextStyle> | undefined): TextStyle {
   const out: TextStyle = { ...base, ...(patch ?? {}) };
@@ -4692,6 +4727,11 @@ function withStyle(base: TextStyle, patch: Partial<TextStyle> | undefined): Text
     const box = normalizeBox(patch.box, base.box);
     if (box) out.box = box;
     else delete out.box;
+  }
+  if (patch && 'fit' in patch) {
+    const fit = normalizeFit(patch.fit, base.fit);
+    if (fit) out.fit = fit;
+    else delete out.fit;
   }
   // Contorno sem espessura: uma espessura boa para o tamanho da letra.
   if (out.stroke && out.strokeWidth === undefined) out.strokeWidth = Math.max(2, Math.round(out.fontSize * 0.08));
@@ -4849,6 +4889,7 @@ function applyPrimitive(p: Project, o: Op): void {
           ...(s.textFx && mergeTextFx(undefined, s.textFx) ? { textFx: mergeTextFx(undefined, s.textFx)! } : {}),
         } satisfies CaptionClip;
       }
+      if (clip.kind === 'title') refitTitle(p, clip);
       p.clips.push(clip);
       // Criada dentro de um grupo 3D sem dizer se é 3D: entra no espaço dele.
       if (s.threeD === undefined && s.parentId) follow3dGroup(p, clip, { parentId: s.parentId }, true);
@@ -4908,6 +4949,8 @@ function applyPrimitive(p: Project, o: Op): void {
         retimeEdges(c, newDur, (t) => (t + shift < -EPS || t + shift > newDur + EPS ? null : t + shift));
       }
       if (s.name !== undefined) c.name = s.name;
+      // Outra faixa: o volume, os pontos e os efeitos são do clipe e vão com ele.
+      if (s.track !== undefined) c.trackId = soundLaneTrack(p, s.track)!.id;
       if (s.start !== undefined) c.start = round(s.start);
       c.duration = newDur;
       if (c.kind === 'image' && s.fit !== undefined) {
@@ -4968,7 +5011,12 @@ function applyPrimitive(p: Project, o: Op): void {
           if (s.preset === 'emoji' && !c.emoji && s.emoji === undefined) c.emoji = emojiFor(c.text);
           if (s.preset !== 'emoji' && s.emoji === undefined) delete c.emoji;
         }
+        const fitted = c.style.fit;
         if (s.style) c.style = withStyle(c.style, s.style);
+        // Mexer na letra à mão desliga o Ajustar ao espaço; tirar a altura dele tira a esticada.
+        if (s.style?.fontSize !== undefined && !s.style.fit) delete c.style.fit;
+        if (c.kind === 'caption') delete c.style.fit;
+        else if (fitted?.h && !c.style.fit?.h && !(s.style?.fontSize !== undefined)) stretchTo(c, 1);
         if (c.kind === 'title') {
           if (s.counter === null) {
             // Sem contador, o número também sai (não fica um ponto de animação órfão).
@@ -4997,6 +5045,7 @@ function applyPrimitive(p: Project, o: Op): void {
             else delete c.emoji;
           }
         }
+        if (c.kind === 'title' && c.style.fit && (s.style?.fit || (!c.style.fit.once && (s.text !== undefined || s.style || s.words !== undefined || s.counter !== undefined)))) refitTitle(p, c);
         if (s.textFx !== undefined) {
           const fx = s.textFx === null ? null : mergeTextFx(c.textFx, s.textFx);
           if (fx) c.textFx = fx;
@@ -5584,6 +5633,7 @@ function applyPrimitive(p: Project, o: Op): void {
     case 'setCanvas':
       p.settings = { width: o.width, height: o.height, fps: p.fpsChosen ? p.settings.fps : o.fps ?? p.settings.fps };
       if (o.chosen) p.formatChosen = true;
+      refitAll(p);
       return;
     case 'setTimelineFps':
       p.settings.fps = o.fps;
@@ -5591,6 +5641,7 @@ function applyPrimitive(p: Project, o: Op): void {
       return;
     case 'setFormat':
       reframeProject(p, o.width, o.height, o.fit);
+      refitAll(p);
       return;
     case 'animate':
       throw new Error('animate deve ser expandida antes de aplicar');

@@ -30,8 +30,7 @@ import { shapeMoves } from '../core/backgrounds';
 import { shapePolys } from '../core/shapePath';
 import type { ImageClip, Layer3DClip, Material3D, ShapeClip, Solid3D, TitleClip, VideoClip } from '../core/model';
 import { type MaskSet, masksAt } from '../core/mask';
-import { contentStamp, drawText, imageFit, layoutText, maskImage, maskImageKey, paintShape, shapeBleed, textOutlineReach, type VideoFrame, videoFit } from '../core/render';
-import { boxReach } from '../core/textBox';
+import { contentStamp, drawText, imageFit, layoutText, maskImage, maskImageKey, paintShape, shapeBleed, textMargin, type VideoFrame, videoFit } from '../core/render';
 import { type Camera3D, type Node3D, type Vec3, project, type Scene3D, apply, multiply, paintOrder } from '../core/scene3d';
 import { textShapes } from './fonts3d';
 import { fontsVersion } from './fonts';
@@ -730,7 +729,7 @@ class Scene3DPass {
   private titleSprite(e: Entry, c: TitleClip, scene: Scene3D, q: number, k: number, solid = false): THREE.Mesh | null {
     const L = layoutText(this.measure, sceneProject(scene), c, scene.time);
     const s = c.style;
-    const margin = s.fontSize * 0.45 + s.fontSize * 0.6 + textOutlineReach(s) + (L.fx?.pad ?? 0) * s.fontSize + boxReach(s);
+    const margin = textMargin(s, L);
     const bw = L.width + margin * 2;
     const bh = L.height + margin * 2;
     const w = Math.max(1, Math.ceil(bw * q));

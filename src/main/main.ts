@@ -527,16 +527,18 @@ ipcMain.on('bridge:response', (_e, { id, result }: { id: number; result: unknown
 });
 
 // ---------- arquivos ----------
-ipcMain.handle('media:openDialog', async (_e, only?: 'drawing' | 'video') => {
+ipcMain.handle('media:openDialog', async (_e, only?: 'drawing' | 'video' | 'audio') => {
   const drawing = { name: 'Desenho (SVG)', extensions: DRAWING_EXTENSIONS };
   const r = await dialog.showOpenDialog(win!, {
-    title: only === 'drawing' ? 'Importar desenho' : only === 'video' ? 'Comparar com qual vídeo?' : 'Adicionar mídia',
-    properties: only === 'video' ? ['openFile'] : ['openFile', 'multiSelections'],
+    title: only === 'drawing' ? 'Importar desenho' : only === 'video' ? 'Comparar com qual vídeo?' : only === 'audio' ? 'Trocar por qual áudio?' : 'Adicionar mídia',
+    properties: only === 'video' || only === 'audio' ? ['openFile'] : ['openFile', 'multiSelections'],
     filters:
       only === 'drawing'
         ? [drawing]
         : only === 'video'
           ? [{ name: 'Vídeo', extensions: VIDEO_EXTENSIONS }]
+          : only === 'audio'
+          ? [{ name: 'Áudio', extensions: AUDIO_EXTENSIONS }]
           : [
             { name: 'Vídeo, música, imagem ou desenho', extensions: [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS, ...IMAGE_EXTENSIONS, ...DRAWING_EXTENSIONS] },
             { name: 'Vídeo MP4', extensions: VIDEO_EXTENSIONS },

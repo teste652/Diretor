@@ -13,7 +13,7 @@
 // Cortar respirações, a IA) corta os dois juntos.
 
 import { groupMembers, isGroup } from './attach';
-import { type Clip, type Project, type VideoClip, isMusicClip, isVoiceAudio, newId } from './model';
+import { type Clip, type Project, type VideoClip, isMusicClip, isSoundClip, isVoiceAudio, newId } from './model';
 import type { Op, TrimEdge } from './operations';
 import { EPS, MIN_DURATION, SAME_T, round } from './time';
 
@@ -282,6 +282,18 @@ export function trimRipple(p: Project, c: VideoClip, edge: TrimEdge, delta: numb
   const clipIds = p.clips.filter((x) => x.id !== c.id && x.start >= at - SAME_T && !soundStays(p, x)).map((x) => x.id);
   return [...(clipIds.length ? [{ op: 'shiftClips', clipIds, delta: round(Math.abs(delta)) } as Op] : []), ...tagShiftOps(p, at, round(Math.abs(delta)))];
 }
+
+/**
+ * O que vem depois de `at` anda `delta` (a voz trocada ficou mais longa ou mais curta), em todas as faixas menos a
+ * Música. As outras vozes andam junto. Um grupo anda inteiro; o de dentro de um grupo que começou antes fica com ele.
+ */
+export function pushAfter(p: Project, at: number, delta: number, except: string): Op[] {
+  if (Math.abs(delta) <= EPS) return [];
+  const early = new Set(p.clips.filter((c) => isGroup(c) && c.start < at - SAME_T).flatMap((g) => groupMembers(p, g.id).map((m) => m.id)));
+  const clipIds = p.clips.filter((c) => c.id !== except && c.start >= at - SAME_T && !isMusicOnly(p, c) && !early.has(c.id)).map((c) => c.id);
+  return clipIds.length ? [{ op: 'shiftClips', clipIds, delta: round(delta) }, ...tagShiftOps(p, at, round(delta))] : [];
+}
+const isMusicOnly = (p: Project, c: Clip) => isMusicClip(p, c) && !isSoundClip(p, c);
 
 /**
  * Abre `d` segundos em `at`, em todas as faixas menos a Música e o áudio separado: os vídeos de `split` ("all" =

@@ -25,6 +25,11 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Texto atrás** põe um título entre o objeto e o fundo. **Profundidade** faz o objeto andar mais que o fundo.
   - **Ajustar** muda o recorte depois, sem mexer no que foi animado. Se a foto for trocada, o recorte se refaz.
   - A IA roda no computador, uma foto por vez. Na primeira vez ela é baixada: 45 MB, e mais 179 MB só se a foto não tiver céu. Pela IA que edita: `separate_photo` e `separateImage`.
+- **Voz em arquivo:** na Mídia, os três pontinhos (ou o botão direito) de um áudio têm **Pôr como voz**, **Pôr como música** e **Pôr como som**. A voz faz a música abaixar sozinha.
+  - No clipe, **Vale como** muda de faixa sem perder volume nem efeitos.
+  - **Trocar o arquivo** põe outra gravação no mesmo começo. Se ela for mais longa ou mais curta, o app diz quanto e oferece empurrar o que vem depois. Pela IA: `track` no áudio e `swapMedia` com `whole` e `push`.
+- **Ajustar ao espaço** (Propriedades do título): a letra se acerta para a frase ocupar a largura pedida (% do quadro ou px) e, se quiser, uma altura. Trocar ROMA por SANTORINI mantém a mesma largura.
+  - A letra agora vai até 1200. Pela IA: `style.fit`.
 - **Som ao aparecer** (Propriedades do grupo): um dos sons prontos toca no quadro em que o grupo entra.
 - **Proposta que muda o começo de um grupo:** as camadas de dentro andavam duas vezes. Agora andam junto com o grupo.
 - **Consertos para a IA que edita pelo Diretor:**
