@@ -66,6 +66,27 @@ export function relinkClips(p: Project, clips: readonly Clip[], ids: ReadonlyMap
       const { react, ...rest } = q.shape.pattern;
       q.shape = { ...q.shape, pattern: at ? { ...rest, react: { ...react, to: at } } : rest };
     }
+    // O teclado segue o texto colado junto, ou o de antes, se ele estiver neste projeto.
+    if (q.kind === 'shape' && q.shape.keyboard?.from) {
+      const from = to(q.shape.keyboard.from);
+      const { from: _f, ...rest } = q.shape.keyboard;
+      q.shape = { ...q.shape, keyboard: from ? { ...rest, from } : rest };
+    }
+    // Uma conversa colada: cada pedaço dela com o id novo, e as fotos da Mídia deste projeto.
+    const chat = c.kind === 'shape' ? c.group?.chat : undefined;
+    if (q.kind === 'shape' && chat) {
+      const parts: Record<string, string> = {};
+      for (const [key, id] of Object.entries(chat.parts ?? {})) parts[key] = ids.get(id) ?? id;
+      for (const [a, b] of ids) if (a.startsWith(`${c.id}_`) && b !== `${q.id}_${a.slice(c.id.length + 1)}`) parts[a.slice(c.id.length + 1)] ??= b;
+      const pic = <T extends { photo?: string }>(x: T): T => (x.photo ? { ...x, photo: media.get(x.photo) ?? x.photo } : x);
+      const { parts: _p, ...rest } = pic(chat);
+      q.group = { ...q.group!, chat: { ...rest, messages: chat.messages.map(pic), ...(Object.keys(parts).length ? { parts } : {}) } };
+    }
+    if (q.kind === 'shape' && q.group?.clipBy) {
+      const by = to(q.group.clipBy);
+      const { clipBy: _b, ...rest } = q.group;
+      q.group = by ? { ...rest, clipBy: by } : rest;
+    }
     if (q.kind === 'shape' && (q.shape.linkA || q.shape.linkB)) {
       q.shape = { ...q.shape };
       for (const k of ['linkA', 'linkB'] as const) {

@@ -11,7 +11,7 @@
 
 import { type AnimProp, type Clip, type Curve, type Easing, EASINGS, isCurve, type TextStyle } from './model';
 import { ease, evalClipProp } from './properties';
-import type { TypingClock } from './textBox';
+import { clockAt, CURSOR_END, mergeTyping, normalizeTyping, strokesOf, type TypingClock, type TypingOptions, typingTime } from './typing';
 
 export type TextFxSlot = 'in' | 'loop' | 'out' | 'look';
 export const TEXT_FX_SLOTS: TextFxSlot[] = ['in', 'loop', 'out', 'look'];
@@ -409,7 +409,7 @@ export const textEffect = (id: string): TextEffectDef | undefined => TEXT_EFFECT
 export const effectsFor = (slot: TextFxSlot): TextEffectDef[] => TEXT_EFFECTS.filter((d) => d.slot === slot);
 
 /** Uma escolha: o efeito e, opcionais, a duração (entrada e saída), a intensidade e as cores (estilo). */
-export interface TextFxPick {
+export interface TextFxPick extends TypingOptions {
   effect: TextEffectId;
   /** Entrada e saída: segundos (sem: o padrão do efeito). */
   duration?: number;
@@ -451,7 +451,7 @@ export interface TextFxPick {
   curve?: Curve;
   /** Desfoque (px do texto) com que a letra nasce, ou some na saída: vai a 0 no lugar dela, na mesma curva. */
   blur?: number;
-  /** Neon acendendo e Escrever em luz: segundos apagado antes de começar. */
+  /** Neon acendendo e Escrever em luz: segundos apagado antes de começar. No Digitando, com o cursor piscando. */
   wait?: number;
   // Escrever em luz:
   /** Espessura da linha (px do projeto; sem: acompanha o tamanho da letra). */
@@ -482,7 +482,7 @@ export const CURVE = {
 } as const;
 /** As opções que só alguns efeitos têm: em quais valem, o de fábrica (`fs`: × o tamanho da letra) e os limites. */
 export const FX_EXTRAS = {
-  wait: { in: ['neonOn', 'neonWrite'], def: 0, min: 0, max: 20 },
+  wait: { in: ['neonOn', 'neonWrite', 'typewriter'], def: 0, min: 0, max: 20 },
   thick: { in: ['neonWrite'], def: 0.045, fs: true, min: 0.5, max: 60 },
   dot: { in: ['neonWrite'], def: true },
   angle: { in: ['diagonalReveal'], def: 30, min: -90, max: 90 },
@@ -565,6 +565,10 @@ export function normalizePick(raw: unknown, slot: TextFxSlot): TextFxPick | null
     if (!isNum(v) || !('min' in x) || (v === x.def && !('fs' in x))) continue;
     out[k] = Math.round(Math.min(x.max, Math.max(x.min, v)) * (k === 'wait' ? 1000 : 10)) / (k === 'wait' ? 1000 : 10);
   }
+  if (def.id === 'typewriter') {
+    Object.assign(out, normalizeTyping(r));
+    if (out.rate) delete out.duration;
+  }
   return out;
 }
 
@@ -596,7 +600,7 @@ export function mergeTextFx(cur: TextFx | undefined, patch: Partial<Record<TextF
     const prev = out[slot];
     const effect = v.effect ?? prev?.effect;
     const base = prev && prev.effect === effect ? prev : {};
-    const pick = normalizePick({ ...base, ...v, ...(v.curve && !v.ease ? { ease: 'custom' } : {}), effect }, slot);
+    const pick = normalizePick({ ...(effect === 'typewriter' ? mergeTyping(base, v) : { ...base, ...v }), ...(v.curve && !v.ease ? { ease: 'custom' } : {}), effect }, slot);
     if (pick) out[slot] = pick;
   }
   return Object.keys(out).length ? out : null;
@@ -627,16 +631,17 @@ export const slotOf = (id: string): TextFxSlot | undefined => textEffect(id)?.sl
 /** O efeito precisa ver o que está atrás do texto (vidro, vazado, negativo, vídeo na letra, cor transparente). */
 export const needsBackdrop = (fx: TextFx | undefined): boolean => !!fx?.look && !!textEffect(fx.look.effect)?.backdrop;
 
-/** Duração padrão de uma entrada ou saída para um texto com `chars` letras. */
-export function fxDuration(pick: TextFxPick, chars: number, words = 1): number {
+/** Duração padrão de uma entrada ou saída para um texto com `chars` letras (`text`: para os espaços e o erro da digitação). */
+export function fxDuration(pick: TextFxPick, chars: number, words = 1, text?: string): number {
   // O tempo apagado antes de acender não conta na velocidade do efeito: soma na frente.
-  if (pick.wait) return r3(pick.wait + fxDuration({ ...pick, wait: undefined }, chars, words));
+  if (pick.wait) return r3(pick.wait + fxDuration({ ...pick, wait: undefined }, chars, words, text));
   if (pick.duration !== undefined) return pick.duration;
   if (timedOf(pick)) return r3(curveNatural(pick, chars, words));
   const def = textEffect(pick.effect);
   if (def?.perChar) {
     const [each, min, max] = def.perChar;
-    return r3(Math.min(max, Math.max(min, each * Math.max(1, chars))));
+    const auto = (n: number) => Math.min(max, Math.max(min, each * Math.max(1, n)));
+    return r3(pick.effect === 'typewriter' ? typingTime(pick, chars, text, auto) : auto(chars));
   }
   return def?.dur ?? 0.8;
 }
@@ -657,9 +662,9 @@ export function curveNatural(pick: TextFxPick, chars: number, words = 1): number
 }
 
 /** Entrada e saída dividem o clipe quando as duas não cabem (cada uma encolhe na proporção). */
-export function fxSpans(fx: TextFx, clipDuration: number, chars: number, words = 1): { inDur: number; outDur: number } {
-  let inDur = fx.in ? fxDuration(fx.in, chars, words) : 0;
-  let outDur = fx.out ? fxDuration(fx.out, chars, words) : 0;
+export function fxSpans(fx: TextFx, clipDuration: number, chars: number, words = 1, text?: string): { inDur: number; outDur: number } {
+  let inDur = fx.in ? fxDuration(fx.in, chars, words, text) : 0;
+  let outDur = fx.out ? fxDuration(fx.out, chars, words, text) : 0;
   const room = Math.max(0.05, clipDuration);
   if (inDur + outDur > room) {
     const k = room / (inDur + outDur);
@@ -669,26 +674,29 @@ export function fxSpans(fx: TextFx, clipDuration: number, chars: number, words =
   return { inDur, outDur };
 }
 
+const typed = new WeakMap<TextFx, { key: string; k: ReturnType<typeof strokesOf>; outStart: number }>();
 /**
- * O relógio da digitação de um texto com `chars` letras no instante `local`: quantas aparecem e quando cada uma aparece
- * (Digitando) ou some (Apagando). null: o texto não é digitado. O desenho e a caixa que cresce usam a mesma conta.
+ * O relógio da digitação de um texto com `chars` letras no instante `local`: quantas aparecem, o que está escrito errado
+ * e todas as teclas, cada uma no tempo dela (Digitando e Apagando). null: o texto não é digitado. O desenho, a caixa que
+ * cresce, o teclado e o som das teclas usam a mesma conta.
  */
 export function typedAt(c: TextFxClip, local: number, chars: number): TypingClock | null {
   const fx = c.textFx;
-  const typing = fx?.in?.effect === 'typewriter';
-  const back = fx?.out?.effect === 'backspace';
-  if (!fx || (!typing && !back)) return null;
-  const { inDur, outDur } = fxSpans(fx, c.duration, chars, wordsOf(c.text ?? ''));
-  const outStart = c.duration - outDur;
-  const on = (i: number) => (typing ? (inDur * i) / chars : -Infinity);
-  const off = (i: number) => (back ? outStart + outDur * (1 - (i - 1) / chars) : Infinity);
-  const erasing = back && outDur > 0 && local >= outStart;
-  const shown = erasing
-    ? Math.ceil((1 - clamp01((local - outStart) / outDur)) * chars - 1e-6)
-    : typing && inDur > 0 && local < inDur
-      ? Math.floor(clamp01(local / inDur) * chars + 1e-6)
-      : chars;
-  return { total: chars, shown, erasing, on, off };
+  if (!fx || (fx.in?.effect !== 'typewriter' && fx.out?.effect !== 'backspace')) return null;
+  const text = c.text ?? '';
+  const key = `${c.duration}|${chars}|${text}`;
+  let hit = typed.get(fx);
+  if (hit?.key !== key) {
+    const words = wordsOf(text);
+    const { inDur, outDur } = fxSpans(fx, c.duration, chars, words, text);
+    const from = fx.in?.wait ? (fx.in.wait / fxDuration(fx.in, chars, words, text)) * inDur : 0;
+    const outStart = fx.out?.effect === 'backspace' ? c.duration - outDur : Infinity;
+    // O ritmo sai da frase: a cópia de um texto digita igual a ele.
+    const seed = seedOf(text);
+    hit = { key, outStart, k: strokesOf(fx, chars, text, { from, span: inDur - from, outStart, outDur }, (i, salt) => rnd(seed, i, salt)) };
+    typed.set(fx, hit);
+  }
+  return clockAt(hit!.k, chars, local, hit!.outStart);
 }
 
 // ---------- o quadro: o que cada letra faz no instante ----------
@@ -769,7 +777,9 @@ export interface TextFxFrame {
   /** Letras da frase de antes, desenhadas por baixo das deste texto (uma frase virando a outra). */
   ghosts?: GhostGlyph[];
   /** Cursor de digitação: depois da letra `after` (−1 = antes da primeira), aceso ou não. */
-  cursor?: { after: number; on: boolean };
+  cursor?: { after: number; on: boolean; color?: string; width?: number };
+  /** Digitando, a palavra errada antes de corrigir: as letras dela, no lugar da letra `after` (ou grudada na de antes). */
+  typo?: { after: number; text: string; glue: boolean };
   /** Glitch: separação das cores (× letra) e faixas [início, fim (0 a 1 da altura), deslocamento (× letra)]. */
   glitch?: { split: number; slices: [number, number, number][] };
   /** Eco: cópias do contorno, a distância entre elas (× letra). */
@@ -856,6 +866,8 @@ function glitchSlices(seed: number, bucket: number, s: number): [number, number,
   return out;
 }
 
+const caretLook = (c: TypingOptions['cursor']) => ({ ...(c?.color ? { color: c.color } : {}), ...(c?.width ? { width: c.width } : {}) });
+
 /** O neon ligando: aceso ou apagado no andamento `u` (pisca algumas vezes e fica). */
 const NEON_STEPS: [number, number][] = [
   [0, 0],
@@ -893,15 +905,17 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
   const seed = seedOf(c.id);
   const D = c.duration;
   const words = wordsOf(c.text ?? '');
-  const { inDur, outDur } = fxSpans(fx, D, chars, words);
+  const { inDur, outDur } = fxSpans(fx, D, chars, words, c.text);
   // O tempo apagado antes de começar encolhe junto quando a entrada não cabe no clipe.
-  const wait = fx.in?.wait ? (fx.in.wait / fxDuration(fx.in, chars, words)) * inDur : 0;
+  const wait = fx.in?.wait ? (fx.in.wait / fxDuration(fx.in, chars, words, c.text)) * inDur : 0;
   const inSpan = inDur - wait;
   const inU = fx.in && inDur > 0 && local < inDur ? clamp01((local - wait) / inSpan) : null;
   const outStart = D - outDur;
   const outU = fx.out && outDur > 0 && local >= outStart ? clamp01((local - outStart) / outDur) : null;
   // Digitando: o cursor ainda pisca um pouco depois da última letra.
-  const caretAfterIn = fx.in?.effect === 'typewriter' && inU === null && local < inDur + 0.8 && (outU === null || fx.out?.effect !== 'backspace');
+  const typing = typedAt(c, local, chars);
+  const caret = fx.in?.effect === 'typewriter' ? fx.in.cursor : undefined;
+  const caretAfterIn = fx.in?.effect === 'typewriter' && caret?.on !== false && inU === null && local < inDur + (caret?.end ?? CURSOR_END) && (outU === null || fx.out?.effect !== 'backspace');
   if (inU === null && outU === null && !fx.loop && !fx.look && !caretAfterIn) return null;
 
   const fns: ((g: GlyphInfo) => GlyphFx | null)[] = [];
@@ -914,6 +928,7 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
   let sweep: TextFxFrame['sweep'];
   let blur = 0;
   let cursor: TextFxFrame['cursor'];
+  let typo: TextFxFrame['typo'];
   let glitch: TextFxFrame['glitch'];
   let echo: TextFxFrame['echo'];
   let shine: number | undefined;
@@ -972,10 +987,13 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
     switch (id) {
       case 'typewriter': {
         // Letra por letra; o cursor fica logo depois da última que apareceu.
-        const shown = typedAt(c, local, chars)!.shown;
+        const { shown, wrong, glue } = typing!;
         fns.push((g) => (g.i < shown ? idle() : null));
-        cursor = { after: shown - 1, on: true };
-        keys.push(`c${shown}`);
+        // Esperando para começar, o cursor pisca; digitando, fica aceso.
+        const on = local >= wait || Math.floor(local * 4) % 2 === 0;
+        if (caret?.on !== false) cursor = { after: shown - 1, on, ...caretLook(caret) };
+        if (wrong) typo = { after: shown, text: wrong, glue };
+        keys.push(`c${shown}:${wrong}:${on ? 1 : 0}`);
         break;
       }
       case 'decode': {
@@ -1093,7 +1111,7 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
   } else if (caretAfterIn) {
     // Depois de digitar: o cursor pisca (duas vezes por segundo) mais um pouco.
     const on = Math.floor((local - inDur) * 4) % 2 === 0;
-    cursor = { after: chars - 1, on };
+    cursor = { after: chars - 1, on, ...caretLook(caret) };
     keys.push(`k${on ? 1 : 0}`);
   }
 
@@ -1104,9 +1122,9 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
     keys.push(`o:${id}:${Math.round(v * 1000)}`);
     switch (id) {
       case 'backspace': {
-        const left = typedAt(c, local, chars)!.shown;
+        const left = typing!.shown;
         fns.push((g) => (g.i < left ? idle() : null));
-        cursor = { after: left - 1, on: true };
+        if (caret?.on !== false) cursor = { after: left - 1, on: true, ...caretLook(caret) };
         keys.push(`c${left}`);
         break;
       }
@@ -1288,6 +1306,7 @@ export function textFxFrame(c: TextFxClip, local: number, chars: number, fs: num
     ...(trace ? { trace } : {}),
     ...(sweep ? { sweep } : {}),
     ...(cursor ? { cursor } : {}),
+    ...(typo ? { typo } : {}),
     ...(glitch ? { glitch } : {}),
     ...(echo ? { echo } : {}),
     ...(shine !== undefined ? { shine } : {}),

@@ -9,7 +9,9 @@
 // - A legenda acompanha a altura. Levar textos para a área livre do celular é com a tela (src/renderer/formatChange.ts),
 //   que mede o texto de verdade.
 
-import type { ClipPin } from './attach';
+import { type ClipPin, groupOf } from './attach';
+import { chatHalf } from './chat';
+import { chatInfo } from './chatInfo';
 import { videoPlace } from './glue';
 import { normalizeLayerBlur, normalizeSceneLight } from './sceneLight';
 import { type AnimProp, type CaptionClip, type Clip, type ImageClip, type ImageFit, type MediaItem, type Project, type ShapeClip, type TitleClip, type VideoClip, findClip, growSide, STROKE_MAX, SHAPE_SIZE_MAX, PATTERN_SIZE_MAX, PATTERN_MOVE_MAX } from './model';
@@ -146,7 +148,8 @@ function reframeShape(c: ShapeClip, W: number, H: number, W2: number, H2: number
   const s = c.shape;
   const sRest = restOf(c.props.scale, 1);
   // Um lado que atravessa o quadro (o fundo, uma faixa de lado a lado) estica com ele; o outro segue o lado menor.
-  const spanX = s.width * sRest >= W * FULL;
+  // O teclado de celular cresce inteiro, sem esticar as teclas.
+  const spanX = !s.keyboard && s.width * sRest >= W * FULL;
   const spanY = s.height * sRest >= H * FULL;
   const hw = (s.width * sRest) / 2;
   const hh = (s.height * sRest) / 2;
@@ -168,6 +171,22 @@ function reframeShape(c: ShapeClip, W: number, H: number, W2: number, H2: number
   mapProp(c, 'y', (v) => (spanY ? v * (H2 / H) : placeAxis(v, hh, H, H2, u)));
 }
 
+/**
+ * Uma conversa cresce ou encolhe inteira, pelo grupo dela, para ocupar no quadro novo o que ocupava no de antes: o que
+ * está dentro fica como foi montado, e mudar uma mensagem depois continua batendo com o resto.
+ */
+function reframeChat(c: ShapeClip, W: number, H: number, W2: number, H2: number): void {
+  const chat = chatInfo(c)!;
+  const half = (w: number, h: number) => chatHalf({ ...chat, place: { ...chat.place, w, h } });
+  const grow = half(W2, H2).w / half(W, H).w;
+  const own = chatHalf(chat);
+  const sRest = restOf(c.props.scale, 1);
+  const { x, y } = c.group!;
+  mapProp(c, 'scale', (v) => v * grow, round4);
+  mapProp(c, 'x', (v) => placeAxis(v + x, own.w * sRest, W, W2, grow) - x);
+  mapProp(c, 'y', (v) => placeAxis(v + y, own.h * sRest, H, H2, grow) - y);
+}
+
 /** Letra, contorno e espaço entre letras do tamanho novo. */
 function scaleStyle(c: TitleClip | CaptionClip, u: number): void {
   if (u === 1) return;
@@ -178,6 +197,8 @@ function scaleStyle(c: TitleClip | CaptionClip, u: number): void {
   if (st.letterSpacing) st.letterSpacing = round1(st.letterSpacing * u);
   if (st.wordSpacing) st.wordSpacing = round1(st.wordSpacing * u);
   if (st.box) st.box = scaleBox(st.box, u);
+  const caret = c.textFx?.in?.cursor;
+  if (caret?.width) c.textFx = { ...c.textFx, in: { ...c.textFx!.in!, cursor: { ...caret, width: round1(caret.width * u) } } };
 }
 
 /**
@@ -232,7 +253,21 @@ export function reframeProject(p: Project, width: number, height: number, fit: R
   const u = Math.min(width, height) / Math.min(W, H);
   const media = new Map(p.media.map((m) => [m.id, m]));
   const pins = pinnedHomes({ ...p, settings: { ...p.settings, width: W, height: H } });
+  const inChat = (c: Clip): boolean => {
+    for (let g = groupOf(p, c), n = 0; g && n < 50; g = groupOf(p, g), n++) if (chatInfo(g)) return true;
+    return false;
+  };
   for (const c of p.clips) {
+    // Foto ou vídeo preso a outra camada: o encaixe no quadro muda com o formato, o tamanho dele junto dela não.
+    if ((c as { parentId?: string }).parentId && (c.kind === 'video' || c.kind === 'image')) {
+      const m = media.get(c.mediaId);
+      if (m && m.width > 0 && m.height > 0) {
+        const kind = c.kind === 'video' ? 'video' : (c.fit ?? 'original');
+        const by = mediaK(W, H, m, kind).base / mediaK(width, height, m, kind).base;
+        if (by !== 1) mapProp(c, 'scale', (v) => v * by, round4);
+      }
+    }
+    if (inChat(c)) continue;
     // O desfoque da camada e o da luz da cena são em px: crescem com o resto.
     if ('blur' in c && c.blur) c.blur = normalizeLayerBlur(c.blur * u);
     if ('sceneLight' in c && c.sceneLight) c.sceneLight = normalizeSceneLight({ radius: c.sceneLight.radius * u }, c.sceneLight)!;
@@ -242,7 +277,8 @@ export function reframeProject(p: Project, width: number, height: number, fit: R
     if (c.kind === 'video' || c.kind === 'image') {
       const m = media.get(c.mediaId);
       if (m && m.width > 0 && m.height > 0) reframeMedia(c, m, W, H, width, height, u, fit);
-    } else if (c.kind === 'shape') reframeShape(c, W, H, width, height, u);
+    } else if (c.kind === 'shape' && chatInfo(c)) reframeChat(c, W, H, width, height);
+    else if (c.kind === 'shape') reframeShape(c, W, H, width, height, u);
     else if (c.kind === 'title') reframeTitle(c, W, H, width, height, u);
     else if (c.kind === 'caption') {
       // A legenda fica presa embaixo: a Posição Y (a partir da posição normal dela) acompanha a altura.

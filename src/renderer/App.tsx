@@ -56,6 +56,7 @@ import { clearSelectionAndMarks, copySelection, cutSelection, duplicateSelection
 import { ShortcutsCard, shortcutsCard } from './shortcuts';
 import { ScreenRecorder } from './ScreenRecorder';
 import { CompareVideos } from './CompareVideos';
+import { SeparateDialog } from './SeparateDialog';
 import { MapDialog } from './MapDialog';
 import { FormatButton, NewProjectModal } from './FormatPicker';
 import { createNew, flush as flushProjects, initProjects, openProject, projects, refresh as refreshProjects, saveCopy, saveNow, showProjects, updateThumb, useProjects } from './projects';
@@ -467,6 +468,7 @@ export function App() {
       <ScreenRecorder />
       <CompareVideos />
       <MapDialog />
+      <SeparateDialog />
     </div>
     {home && <ProjectsPage version={version} />}
     {/* Fora do editor (que fica sem foco atrás da tela Projetos): a janela de formatos e os avisos valem nas duas. */}

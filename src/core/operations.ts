@@ -12,6 +12,8 @@ import { groupBlock, groupOps, moveAll, pinBlock, pinOps, planPin, simplifyOps, 
 import { ARRANGE_KEYS, type ArrangeSpec, arrangeErrors, arrangeOps } from './arrange';
 import { planBeatCuts } from './beatCuts';
 import { ADD_DRAWING_KEYS, type AddDrawingSpec, drawingErrors, drawingOps } from './svgImport';
+import { ADD_CHAT_KEYS, type AddChatSpec, chatClips, chatMessageOf, planChat, SET_CHAT_KEYS, type SetChatSpec } from './chat';
+import { chatErrors, type ChatInfo, isChat, readChatInfo } from './chatInfo';
 import { type MapInfo, readMapInfo } from './mapInfo';
 import { ADD_MAP_KEYS, ADD_TO_MAP_KEYS, type AddMapSpec, type AddToMapSpec, addToMapOps, mapErrors, mapOps } from './maps';
 import { ADD_PIECE_KEYS, type AddPieceSpec, CLICK_KEYS, type ClickSpec, clickErrors, clickOps, pieceDef, pieceErrors, pieceOps } from './kit';
@@ -19,6 +21,7 @@ import { changeExtras, extrasErrors, LEVEL_MAX, type LayerRepeat, type LayerShad
 import { type MorphSpec, morphErrors, normalizeMorph } from './morph';
 import { DEFAULT_WAVE, normalizeWave, WAVE_DURATION, WAVE_DURATION_LIMITS, type WaveSpec, waveErrors } from './waveSpec';
 import { isLinked } from './link';
+import { isKeyboard, KEYBOARD_KEYS, keyboardErrors, type KeyboardSpec, mergeKeyboard, newKeyboard, splitKeyboard } from './keyboard';
 import { cameraDistance } from './scene3d';
 import { hasLook, lookHint, lookNow, lookPatch } from './look';
 import { centerPoints, pointsNow } from './shapePath';
@@ -122,7 +125,10 @@ import {
   type TimelineTag,
   isTagColor,
   TAG_NAME_MAX,
+  type GroupSound,
+  readGroupSound,
 } from './model';
+import { READY_SOUNDS } from './audio/sounds';
 import { nextTagNumber, tagColorFor } from './tags';
 import { type AddBackgroundSpec, BACKGROUND_IDS, backgroundDef, backgroundOps } from './backgrounds';
 import { CAMERA_PASS_LABEL, CAMERA_PASS_MAX, CAMERA_PASS_MIN, type CameraPassSpec, cameraPassLayers, cameraPassOps, canLeadCameraPass } from './cameraPass';
@@ -158,6 +164,7 @@ import {
   splitTextFx,
   textEffect,
 } from './textFx';
+import { TYPING_KEYS, typingErrors, type TypingOptions } from './typing';
 import { type AddTemplateSpec, TEMPLATE_MAX_DURATION, TEMPLATE_MIN_DURATION, TITLE_TEMPLATE_IDS, templateIds, templateOps, titleTemplate } from './titles';
 import { captionTemplate, captionWords, emojiError, emojiFor, tallCaptionY } from './captions';
 import { CAPTION_SPLITS, type CaptionSplit, captionTitleId, captionTitleOps } from './captionTitles';
@@ -226,6 +233,8 @@ import { type PaintOp, type PaintStroke, normalizePaint, planPaint } from './cut
 import { ERASE_POINTS_MAX, ERASE_SOFT_MAX, type EraseItem, type EraseOp, normalizeErase, planErase } from './erase';
 import { type CutoutTune, mergeTune, normalizeTune, tuneError } from './cutoutTune';
 import { edgeTrackStore, followEdgeOps } from './edgeFollow';
+import { DEPTH_MAX, SEPARATE_IMAGE_KEYS, type SeparateImageOp, separateOps, separateProblem } from './separate';
+import type { MediaCut } from './separateSpec';
 import { solveStore } from './glue';
 import { followShapeOps } from './maskFollow';
 import { KEYS_MAX } from './keyText';
@@ -391,12 +400,13 @@ export type VideoFxPatch = {
 };
 
 /** Mudança na forma: o quadriculado e as luzes mudam só o que vier (null tira). */
-export type ShapeChanges = Omit<Partial<ShapeSpec>, 'pattern' | 'lights' | 'tip' | 'tail' | 'linkA' | 'linkB'> & {
+export type ShapeChanges = Omit<Partial<ShapeSpec>, 'keyboard' | 'pattern' | 'lights' | 'tip' | 'tail' | 'linkA' | 'linkB'> & {
   /** Linha: as pontas (null tira) e as camadas em que ela se prende (null solta). */
   tip?: LineTip | null;
   tail?: LineTip | null;
   linkA?: { clipId: string; side?: LinkSide } | null;
   linkB?: { clipId: string; side?: LinkSide } | null;
+  keyboard?: { [K in keyof KeyboardSpec]?: KeyboardSpec[K] | null } | null;
   pattern?: Partial<ShapePattern> | null;
   lights?: { colors?: string[]; speed?: number } | null;
 };
@@ -625,7 +635,7 @@ export type NewClipSpec = {
   /** Segue esta camada 3D ou câmera. */
   parentId?: string;
   /** Só na forma: é um grupo (invisível), com o ponto do meio (px, a partir do meio do quadro). Use a operação group. */
-  group?: { x: number; y: number; map?: MapInfo };
+  group?: { x: number; y: number; map?: MapInfo; chat?: ChatInfo };
   /** Só na forma: é uma Onda em círculo (src/core/waveSpec.ts), a transição entre duas camadas ou grupos. */
   wave?: Partial<WaveSpec>;
   /** Volume (título, forma e imagem 3D). */
@@ -699,7 +709,7 @@ export type Op =
   /** Tira um arquivo da Mídia do projeto e os clipes que usam ele (o arquivo no computador continua lá). */
   | { op: 'removeMedia'; mediaId: string }
   /** O arquivo mudou de lugar (ou outro entra no lugar dele): os clipes, cortes e efeitos continuam. */
-  | { op: 'relinkMedia'; mediaId: string; file: RelinkFile }
+  | { op: 'relinkMedia'; mediaId: string; file: RelinkFile; cut?: MediaCut }
   | { op: 'setProperty'; clipId: string; prop: string; value: number }
   | {
       op: 'setKeyframe';
@@ -857,6 +867,8 @@ export type Op =
    * saem e entram os quadros que bastam (erro de até `tolerance` px, padrão 0,35).
    */
   | { op: 'followEdge'; edgeTrackId: string; tolerance?: number }
+  /** Macro: põe no projeto o recorte pronto de uma foto (separate_photo ou o botão Separar do fundo): objeto e fundo. */
+  | ({ op: 'separateImage' } & SeparateImageOp)
   /** A máscara por pontos `index` anda, cresce e gira com o objeto (solveId do track_point); `time`: o quadro em que ela está certa. */
   /**
    * Muitos pontos de uma vez numa propriedade: [segundos do clipe, valor]. Com `replace` (o comum), os de antes saem.
@@ -971,7 +983,7 @@ export type Op =
    * no grupo e não aparecia ("on" liga, "drop" apaga). Máscara, molde, sombra, desfoque (shape.blur), mistura, efeito
    * de vídeo e rastro do grupo são os mesmos campos de qualquer camada (updateClip, setMatte...).
    */
-  | { op: 'setGroupLook'; clipId: string; clipBy?: string | null; restore?: 'on' | 'drop' }
+  | { op: 'setGroupLook'; clipId: string; clipBy?: string | null; restore?: 'on' | 'drop'; sound?: GroupSound | null }
   /** Menos keyframes para o mesmo movimento (erro até `tolerance` px, padrão 0,5) e, com `smooth` (0 a 100), mais macio. */
   | { op: 'simplifyKeyframes'; clipId: string; props?: string[]; tolerance?: number; smooth?: number }
   /** Soma `by` ao valor fixo ou a todos os keyframes da propriedade, sem mudar as curvas (o caminho inteiro anda). */
@@ -988,7 +1000,7 @@ export type Op =
   /** Macro do Ctrl+V: cola clipes copiados (cópias completas) a partir de `at`; com vídeo entre eles, abre espaço (inserir). */
   | { op: 'pasteClips'; clips: unknown[]; at: number; /** As mídias dos clipes copiados: as que faltam neste projeto entram junto. */ media?: MediaItem[] }
   /** Primitiva do colar: um clipe completo (com id novo), conferido como ao abrir um projeto. */
-  | { op: 'insertClip'; clip: unknown }
+  | { op: 'insertClip'; clip: unknown; after?: string }
   /**
    * Separar o áudio de um vídeo: o som vira um clipe de áudio na faixa Áudio (`newId`), no mesmo lugar e com o mesmo
    * trecho, volume, entrada/saída do som, velocidade e efeito de som; o vídeo fica mudo. Depois, cada um se edita sozinho.
@@ -1028,6 +1040,14 @@ export type Op =
    */
   | ({ op: 'addMap' } & AddMapSpec)
   | ({ op: 'addToMap' } & AddToMapSpec)
+  /**
+   * Uma conversa de celular pronta (src/core/chat.ts) a partir da lista das mensagens: celular, topo, balões, hora,
+   * vistos, pontinhos, digitação com teclado e sons. Vira um grupo de camadas comuns. setChat muda uma que já existe.
+   */
+  | ({ op: 'addChat' } & AddChatSpec)
+  | ({ op: 'setChat' } & SetChatSpec)
+  /** Interna: troca uma camada inteira pela mesma, mudada (a conversa se arrumando). */
+  | { op: 'writeClip'; clip: Clip }
   /** Clique na agulha: a camada (o cursor) aperta, o botão (`target`) desce junto e um anel abre no lugar. */
   | ({ op: 'click' } & ClickSpec)
   /** Várias camadas juntas (src/core/arrange.ts): alinhar, distribuir, entrar uma depois da outra, acabar juntas. */
@@ -1062,7 +1082,7 @@ export type Op =
    * estilo) de um título ou legenda. `effect` null tira o efeito do lugar `slot` (sem slot: tira todos). Vira uma
    * updateClip com textFx.
    */
-  | ({ op: 'textEffect'; clipId: string; effect: string | null; slot?: TextFxSlot; duration?: number; amount?: number; colors?: string[]; soft?: number } & Pick<TextFxPick, (typeof CURVE_KEYS)[number] | FxExtra>)
+  | ({ op: 'textEffect'; clipId: string; effect: string | null; slot?: TextFxSlot; duration?: number; amount?: number; colors?: string[]; soft?: number } & Pick<TextFxPick, (typeof CURVE_KEYS)[number] | FxExtra> & { [K in keyof TypingOptions]?: TypingOptions[K] | null })
   /**
    * Etiquetas (src/core/tags.ts): setinhas num quadro, na régua (`at` da linha do tempo) ou presas num clipe (`clipId`
    * e `at` dentro dele). São só da pessoa (USER_ONLY_OPS); apagar um trecho (removeRanges) leva as da régua junto com
@@ -1149,9 +1169,9 @@ const CLIP_SPEC_KEYS = ['kind', 'track', 'id', 'name', 'start', 'duration', 'tex
 const MASK_FIELDS = ['shape', 'invert', 'points', 'person', 'retouch', 'edits', 'more'];
 const MASK_ITEM_FIELDS = ['retouch', 'shape', 'invert', 'points', 'mode', 'person', 'edits'];
 const MATTE_FIELDS = ['clipId', 'mode', 'invert'];
-const SHAPE_KEYS = ['type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'drawStart', 'drawBack', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
+const SHAPE_KEYS = ['keyboard', 'type', 'width', 'height', 'radius', 'color', 'color2', 'angle', 'radial', 'radialX', 'radialY', 'radialReach', 'color3At', 'stroke', 'strokeWidth', 'hollow', 'blur', 'color3', 'spin', 'pattern', 'lights', 'points', 'smooth', 'bend', 'sCurve', 'd', 'evenodd', 'from', 'to', 'drawStart', 'drawBack', 'tip', 'tail', 'dash', 'gap', 'dashMove', 'linkA', 'linkB'];
 const PATTERN_KEYS = ['type', 'color', 'size', 'width', 'moveX', 'moveY', 'fade', 'react'];
-const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS];
+const FX_PICK_KEYS = ['effect', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS, ...TYPING_KEYS];
 const SOLID_KEYS = ['depth', 'bevel', 'material', 'side', 'sideBack', 'drawn'];
 /** Campos aceitos em cada operação (além de "op"): um campo com nome errado é recusado, não ignorado. */
 const OP_KEYS: Record<Op['op'], string[]> = {
@@ -1160,7 +1180,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   updateClip: ['clipId', 'set', 'ripple', 'slip'],
   removeClip: ['clipId'],
   removeMedia: ['mediaId'],
-  relinkMedia: ['mediaId', 'file'],
+  relinkMedia: ['mediaId', 'file', 'cut'],
   setProperty: ['clipId', 'prop', 'value'],
   setKeyframe: ['clipId', 'prop', 't', 'v', 'ease', 'curve', 'even', 'group', 'keyframeId', 'pts'],
   removeKeyframe: ['clipId', 'prop', 'keyframeId'],
@@ -1191,6 +1211,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   removeEdgeEdit: ['clipId', 'index', 'id', 'all'],
   densifyMask: ['clipId', 'index', 'spacing', 'from', 'to'],
   followEdge: ['edgeTrackId', 'tolerance'],
+  separateImage: SEPARATE_IMAGE_KEYS,
   setKeyframes: ['clipId', 'prop', 'keys', 'ease', 'replace', 'group', 'even'],
   swapMedia: ['clipId', 'mediaId', 'in'],
   followShape: ['clipId', 'index', 'solveId', 'time', 'tolerance'],
@@ -1211,13 +1232,13 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   setWordStarts: ['mediaId', 'words'],
   group: ['clipIds', 'id', 'name'],
   ungroup: ['clipId'],
-  setGroupLook: ['clipId', 'clipBy', 'restore'],
+  setGroupLook: ['clipId', 'clipBy', 'restore', 'sound'],
   simplifyKeyframes: ['clipId', 'props', 'tolerance', 'smooth'],
   offsetProperty: ['clipId', 'prop', 'by'],
   freezeFrame: ['clipId', 'at', 'duration', 'push'],
   insertFreeze: ['clipId', 't', 'start', 'duration', 'newId'],
   pasteClips: ['clips', 'at', 'media'],
-  insertClip: ['clip'],
+  insertClip: ['clip', 'after'],
   detachAudio: ['clipId', 'newId'],
   pasteEffects: ['clipId', 'from'],
   styleCaptions: ['clipIds', 'preset', 'style'],
@@ -1227,6 +1248,9 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addDrawing: ADD_DRAWING_KEYS,
   addMap: ADD_MAP_KEYS,
   addToMap: ADD_TO_MAP_KEYS,
+  addChat: ADD_CHAT_KEYS,
+  setChat: SET_CHAT_KEYS,
+  writeClip: ['clip'],
   click: CLICK_KEYS,
   arrange: ARRANGE_KEYS,
   beatCut: ['clipIds', 'every'],
@@ -1234,7 +1258,7 @@ const OP_KEYS: Record<Op['op'], string[]> = {
   addShine: ADD_SHINE_KEYS,
   addSoundEffect: ['effect', 'at', 'duration', 'id', 'amount'],
   cameraPass: ['clipId', 'at', 'duration', 'x', 'y', 'id'],
-  textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS],
+  textEffect: ['clipId', 'effect', 'slot', 'duration', 'amount', 'colors', 'soft', ...CURVE_KEYS, ...FX_EXTRA_KEYS, ...TYPING_KEYS],
   captionToTitles: ['clipId', 'by', 'id'],
   animate: ['clipId', 'preset', 'start', 'duration', 'ease', 'curve', 'group'],
   addTag: ['tag'],
@@ -1514,6 +1538,11 @@ function validateShape(p: Project, id: string | undefined, v: unknown, push: (co
   if (sh.spin !== undefined && (!isNum(sh.spin) || Math.abs(sh.spin) > SPIN_MAX)) push('out_of_range', `shape.spin (degradê girando, graus por segundo) vai de −${SPIN_MAX} a ${SPIN_MAX}.`);
   validatePattern(sh.pattern, push, !!cur?.pattern);
   validateReact(p, id, sh.pattern, push, cur);
+  if (sh.keyboard !== undefined && sh.keyboard !== null) {
+    if (!isObj(sh.keyboard)) push('invalid_param', `shape.keyboard deve ser um objeto {${KEYBOARD_KEYS.map((k) => `${k}?`).join(', ')}} ou null (tira).`);
+    else for (const m of keyboardErrors(p, sh.keyboard)) push('invalid_param', m);
+    if ((sh.type ?? cur?.type ?? 'rect') !== 'rect') push('invalid_param', 'shape.keyboard (teclado de celular) vale num retângulo.');
+  }
   if (sh.lights !== undefined && sh.lights !== null) {
     const l = sh.lights as Record<string, unknown>;
     if (!isObj(l) || Object.keys(l).some((k) => k !== 'colors' && k !== 'speed')) push('invalid_param', 'shape.lights deve ser {colors:[cores], speed?} ou null (tira).');
@@ -1652,6 +1681,8 @@ function validateMorph(p: Project, kind: ClipKind, self: string, raw: unknown, w
 }
 
 function dropBrokenWaves(p: Project): void {
+  // O teclado cujo texto saiu do projeto fica parado.
+  for (const c of p.clips) if (isKeyboard(c) && c.shape.keyboard!.from && !findClip(p, c.shape.keyboard!.from)) c.shape = { ...c.shape, keyboard: (({ from: _f, ...rest }) => rest)(c.shape.keyboard!) };
   const reacts = (c: Clip): c is ShapeClip => c.kind === 'shape' && !!c.shape.pattern?.react;
   if (!p.clips.some((c) => isWave(c) || reacts(c))) return;
   const ids = new Set(p.clips.map((c) => c.id));
@@ -1750,6 +1781,9 @@ function validateCurve(effect: string | undefined, f: Record<string, unknown>, p
     else if (!('min' in x)) typeof v !== 'boolean' && push('invalid_param', `${prefix}${k} deve ser true ou false.`);
     else if (!isNum(v) || v < x.min || v > x.max) push('out_of_range', `${prefix}${k} vai de ${x.min} a ${x.max}.`);
   }
+  const typing = TYPING_KEYS.filter((k) => f[k] !== undefined);
+  if (typing.length && effect !== undefined && effect !== 'typewriter') push('invalid_param', `${prefix}${typing.join(', ')} vale(m) só no Digitando (typewriter).`);
+  else if (typing.length) for (const m of typingErrors(f, prefix)) push('invalid_param', m);
   const used = CURVE_KEYS.filter((k) => f[k] !== undefined);
   if (!used.length) return;
   if (effect !== undefined && !LETTER_TIMED[effect as TextFxPick['effect']]) return push('invalid_param', `${prefix}${used.join(', ')} vale(m) só em ${Object.keys(LETTER_TIMED).join(', ')}.`);
@@ -2724,7 +2758,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       if (c.kind !== 'video' && c.kind !== 'audio' && c.kind !== 'image') push('invalid_param', 'swapMedia vale para vídeo, imagem e áudio.');
       else if (!m) push('target_not_found', `Mídia "${String(o.mediaId)}" não existe.`);
       else if (!swapFits(c, m)) push('invalid_param', `Troque ${c.kind === 'image' ? 'uma imagem por outra imagem' : c.kind === 'video' ? 'um vídeo por outro vídeo' : 'um áudio por outro arquivo com som'}.`);
-      else if (o.in !== undefined && (!isNum(o.in) || o.in < 0 || o.in > m.duration - MIN_DURATION)) push('out_of_range', `in vai de 0 a ${(m.duration - MIN_DURATION).toFixed(2)} s neste arquivo.`);
+      else if (o.in !== undefined && (!isNum(o.in) || o.in < 0 || (c.kind !== 'image' && o.in > m.duration - MIN_DURATION))) push('out_of_range', `in vai de 0 a ${(m.duration - MIN_DURATION).toFixed(2)} s neste arquivo.`);
       break;
     }
     case 'followShape': {
@@ -3031,8 +3065,9 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
         push('invalid_param', 'Esta camada não é um grupo.');
         break;
       }
-      for (const k of Object.keys(o)) if (!['op', 'clipId', 'clipBy', 'restore'].includes(k)) push('invalid_param', `Campo desconhecido: ${k} (use clipBy e restore).`);
-      if (o.clipBy === undefined && o.restore === undefined) push('invalid_param', 'Diga o que mudar: clipBy (o id de uma forma de dentro do grupo, ou null) ou restore ("on" ou "drop").');
+      for (const k of Object.keys(o)) if (!['op', 'clipId', 'clipBy', 'restore', 'sound'].includes(k)) push('invalid_param', `Campo desconhecido: ${k} (use clipBy, sound e restore).`);
+      if (o.sound !== undefined && o.sound !== null && !readGroupSound(o.sound)) push('invalid_param', `sound: {"id","volume"?(dB)} com um dos sons prontos (${READY_SOUNDS.map((x) => x.id).join(', ')}), ou null.`);
+      if (o.clipBy === undefined && o.restore === undefined && o.sound === undefined) push('invalid_param', 'Diga o que mudar: clipBy (o id de uma forma de dentro do grupo, ou null), sound ou restore ("on" ou "drop").');
       if (o.clipBy !== undefined && o.clipBy !== null) {
         const by = isStr(o.clipBy) ? findClip(p, o.clipBy) : undefined;
         if (!by) push('target_not_found', `Camada "${String(o.clipBy)}" não existe.`);
@@ -3263,6 +3298,45 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
     case 'addToMap':
       for (const e of mapErrors(p, o as unknown as Record<string, unknown>, true)) push('invalid_param', e);
       break;
+    case 'separateImage': {
+      const c = need(o.clipId);
+      if (!c) break;
+      const why = separateProblem(p, o as unknown as SeparateImageOp);
+      if (why) push('invalid_param', why);
+      if (o.layers !== undefined && o.layers !== 'both' && o.layers !== 'object') push('invalid_param', 'layers: "both" (objeto e fundo) ou "object" (só o objeto).');
+      if (o.text !== undefined && !isStr(o.text)) push('invalid_param', 'text deve ser um texto (o título entre o objeto e o fundo).');
+      if (o.depth !== undefined && (!isNum(o.depth) || o.depth < 0 || o.depth > DEPTH_MAX)) push('out_of_range', `depth vai de 0 a ${DEPTH_MAX} (%).`);
+      if (o.layers === 'object' && (o.text || o.depth)) push('invalid_param', 'text e depth precisam das duas camadas (layers "both").');
+      break;
+    }
+    case 'addChat': {
+      const chat = o as unknown as Record<string, unknown>;
+      for (const e of chatErrors(chat, (id) => p.media.some((m) => m.id === id && !!m.still))) push('invalid_param', e);
+      for (const [k, a, b] of [['at', 0, 36_000], ['x', -10_000, 10_000], ['y', -10_000, 10_000], ['scale', 0.05, 5]] as const) if (chat[k] !== undefined && (!isNum(chat[k]) || (chat[k] as number) < a || (chat[k] as number) > b)) push('out_of_range', `${k} vai de ${a} a ${b}.`);
+      if (o.id !== undefined && (!isStr(o.id) || !o.id || findClip(p, o.id))) push('invalid_param', `id "${String(o.id)}" já existe ou não vale.`);
+      break;
+    }
+    case 'setChat': {
+      const c = need(o.clipId);
+      if (!c) break;
+      if (!isChat(c)) {
+        push('invalid_param', 'Esta camada não é uma Conversa: use o id do grupo que o addChat criou.');
+        break;
+      }
+      for (const e of chatErrors(o as unknown as Record<string, unknown>, (id) => p.media.some((m) => m.id === id && !!m.still))) push('invalid_param', e);
+      const ids = new Set(c.group!.chat!.messages.map((m) => m.id));
+      if (Array.isArray(o.messages)) for (const m of o.messages) if (isObj(m) && m.id !== undefined && !ids.has(String(m.id)) && (m.at === undefined || (!m.text && !m.photo))) push('invalid_param', `A mensagem "${String(m.id)}" não existe nesta conversa (tem ${[...ids].join(', ')}). Uma nova vai sem id, com who, text e at.`);
+      if (o.hand !== undefined && o.hand !== 'keep' && o.hand !== 'replace') push('invalid_param', 'hand: "keep" (deixa o que foi ajustado à mão) ou "replace".');
+      break;
+    }
+    case 'writeClip': {
+      const why = pastedClipError(p, o.clip);
+      const c = why ? undefined : findClip(p, o.clip.id);
+      if (why) push('invalid_param', why);
+      else if (!c) push('target_not_found', `Clipe "${o.clip.id}" não existe.`);
+      else if (trackLocked(p, c)) push('locked', 'A faixa desta camada está travada.');
+      break;
+    }
     case 'arrange':
       for (const e of arrangeErrors(p, o as unknown as Record<string, unknown>)) push('invalid_param', e);
       break;
@@ -3391,7 +3465,7 @@ export function validateOp(p: Project, o: Op, index = 0): OpError[] {
       }
       if (o.slot !== undefined && !TEXT_FX_SLOTS.includes(o.slot)) push('invalid_param', 'slot: in (entrada), loop (o tempo todo), out (saída) ou look (estilo).');
       if (o.effect === null) {
-        if (o.duration !== undefined || o.amount !== undefined || o.colors !== undefined || o.soft !== undefined || [...CURVE_KEYS, ...FX_EXTRA_KEYS].some((k) => o[k] !== undefined))
+        if (o.duration !== undefined || o.amount !== undefined || o.colors !== undefined || o.soft !== undefined || [...CURVE_KEYS, ...FX_EXTRA_KEYS, ...TYPING_KEYS].some((k) => o[k] !== undefined))
           push('invalid_param', 'Para tirar (effect null), mande só o slot (sem slot: tira todos).');
         break;
       }
@@ -3822,6 +3896,9 @@ function withItemAt(c: Clip, i: number, it: MaskItem): ClipMask {
 }
 
 /** Transforma macros (animate) em operações primitivas e preenche ids. */
+/** Aplica e devolve só o projeto (para quem monta camadas num projeto de rascunho). */
+const plainApply = (p: Project, ops: Op[]): Project => applyOps(p, ops).project;
+
 export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'addClip') {
     const s = o.clip;
@@ -3909,6 +3986,8 @@ export function expandOp(p: Project, o: Op): Op[] {
   if (o.op === 'addDrawing') return applyOps(p, drawingOps(p, o)).applied;
   if (o.op === 'addMap') return applyOps(p, mapOps(p, o)).applied;
   if (o.op === 'addToMap') return applyOps(p, addToMapOps(p, o)).applied;
+  if (o.op === 'addChat') return applyOps(p, chatClips(p, o, plainApply).map((clip): Op => ({ op: 'insertClip', clip }))).applied;
+  if (o.op === 'setChat') return applyOps(p, planChat(p, o, plainApply).ops).applied;
   if (o.op === 'arrange') return applyOps(p, arrangeOps(p, o)).applied;
   if (o.op === 'beatCut') return applyOps(p, planBeatCuts(p, o.clipIds, o.every).ops).applied;
   if (o.op === 'click') return applyOps(p, clickOps(p, o)).applied;
@@ -3924,7 +4003,7 @@ export function expandOp(p: Project, o: Op): Op[] {
     if (o.amount !== undefined) pick.amount = o.amount;
     if (o.colors !== undefined) pick.colors = o.colors.map((c) => c.trim());
     if (o.soft !== undefined) pick.soft = o.soft;
-    for (const k of [...CURVE_KEYS, ...FX_EXTRA_KEYS]) if (o[k] !== undefined) (pick as Record<string, unknown>)[k] = o[k];
+    for (const k of [...CURVE_KEYS, ...FX_EXTRA_KEYS, ...TYPING_KEYS]) if (o[k] !== undefined) (pick as Record<string, unknown>)[k] = o[k];
     return [{ op: 'updateClip', clipId: o.clipId, set: { textFx: { [slot]: pick } } }];
   }
   if (o.op === 'followTrack') return followOps(p, findClip(p, o.clipId) as VideoClip, trackStore.get(o.trackId)!, o.target, { size: o.size, tolerance: o.tolerance });
@@ -3978,13 +4057,25 @@ export function expandOp(p: Project, o: Op): Op[] {
     if (threeD !== undefined) for (const m of inside) if (is3D(m) !== threeD) ops.push({ op: 'updateClip', clipId: m.id, set: { threeD } });
     return ops;
   }
+  if (o.op === 'updateClip' && o.set.text !== undefined) {
+    // O texto de um balão da Conversa: a lista dela muda junto, e as mensagens de baixo se arrumam.
+    const hit = chatMessageOf(p, o.clipId);
+    if (hit && hit.message.text !== o.set.text && o.set.text.trim()) {
+      const { text, ...set } = o.set;
+      const messages = hit.home.group!.chat!.messages.map(({ id }) => (id === hit.message.id ? { id, text } : { id }));
+      const ops: Op[] = [{ op: 'setChat', clipId: hit.home.id, messages }];
+      if (Object.keys(set).length) ops.push({ ...o, set });
+      return applyOps(p, ops).applied;
+    }
+  }
   if (o.op === 'setMask') return setMaskOps(p, o);
   if (o.op === 'setMaskShape') return setMaskShapeOps(p, o);
   if (o.op === 'setEdgeEdit' || o.op === 'removeEdgeEdit') return edgeEditOps(p, o);
   if (o.op === 'setKeyframes') return applyOps(p, keysOps(p, o)).applied;
   if (o.op === 'swapMedia' && o.in === undefined) {
     const c = findClip(p, o.clipId)!;
-    if (!isMediaClip(c)) return [{ ...o, in: 0 }];
+    // Uma imagem não tem começo nem duração de arquivo.
+    if (!isMediaClip(c)) return [o];
     // Arquivo mais curto: começa antes e, se nem assim couber, o clipe encurta.
     const m = p.media.find((x) => x.id === o.mediaId)!;
     const need = isFrozen(c) ? 0 : c.duration * speedOf(c);
@@ -3995,6 +4086,7 @@ export function expandOp(p: Project, o: Op): Op[] {
     if ('error' in ops) throw new Error(ops.error);
     return applyOps(p, ops).applied;
   }
+  if (o.op === 'separateImage') return applyOps(p, separateOps(p, o)).applied;
   if (o.op === 'followEdge') {
     const tr = edgeTrackStore.get(o.edgeTrackId)!;
     const c = findClip(p, tr.clipId)!;
@@ -4527,6 +4619,7 @@ function apply3dChanges(c: Clip, s: ClipChanges): void {
       if (next.pattern && react !== undefined) (next.pattern as Record<string, unknown>).react = react === null ? undefined : (normalizeReact(react, c.shape.pattern?.react) ?? undefined);
     }
     if (s.shape.lights !== undefined) next.lights = s.shape.lights === null ? undefined : { ...(c.shape.lights ?? { speed: 1 }), ...s.shape.lights };
+    if (s.shape.keyboard !== undefined) Object.assign(next, mergeKeyboard(c.shape, s.shape.keyboard as Record<string, unknown> | null, s.shape.color));
     const [mx, my] = lineSpec(next, s.shape, c.shape);
     c.shape = roundShape(normalizeShape(next));
     // Uma linha não tem borda para prender: as pontas dela já dizem o lugar.
@@ -4671,7 +4764,7 @@ function applyPrimitive(p: Project, o: Op): void {
       } else if (s.kind === 'shape') {
         // A onda: uma bolinha pequena marca o centro (a alça na prévia); o desenho dela é o anel.
         const wave = s.wave && !s.group ? normalizeWave(s.wave) : undefined;
-        const look: Record<string, unknown> = { ...DEFAULT_SHAPE, ...(wave ? { type: 'ellipse', width: 120, height: 120 } : {}), ...(s.shape ?? {}) };
+        const look: Record<string, unknown> = { ...DEFAULT_SHAPE, ...(wave ? { type: 'ellipse', width: 120, height: 120 } : {}), ...(s.shape ?? {}), ...(s.shape?.keyboard ? newKeyboard(p, s.shape) : {}) };
         const [mx, my] = s.shape ? lineSpec(look, s.shape as ShapeChanges) : [0, 0];
         clip = {
           ...base,
@@ -4680,7 +4773,7 @@ function applyPrimitive(p: Project, o: Op): void {
           duration: wave && s.duration === undefined ? WAVE_DURATION : dur(),
           ...(wave ? { wave } : {}),
           shape: roundShape(normalizeShape(look)),
-          ...(s.group ? { group: { x: s.group.x, y: s.group.y, ...(readMapInfo(s.group.map) ? { map: readMapInfo(s.group.map)! } : {}) } } : {}),
+          ...(s.group ? { group: { x: s.group.x, y: s.group.y, ...(readMapInfo(s.group.map) ? { map: readMapInfo(s.group.map)! } : {}), ...(readChatInfo(s.group.chat) ? { chat: readChatInfo(s.group.chat)! } : {}) } } : {}),
           ...(s.anchor && !s.group && look.type !== 'path' ? { anchor: s.anchor } : {}),
           ...l3d,
           ...(s.solid ? { solid: roundSolid(normalizeSolid({ ...DEFAULT_SOLID, ...s.solid })!) } : {}),
@@ -4997,6 +5090,12 @@ function applyPrimitive(p: Project, o: Op): void {
         if (fx.right) piece.textFx = fx.right;
         else delete piece.textFx;
       }
+      // O teclado de celular sobe no primeiro pedaço e desce no último.
+      if (isKeyboard(c) && isKeyboard(piece)) {
+        const [a, b] = splitKeyboard(c.shape.keyboard!);
+        c.shape = { ...c.shape, keyboard: a };
+        piece.shape = { ...piece.shape, keyboard: b };
+      }
       // A transição fica na emenda do fim: vai com o pedaço da direita.
       if (c.kind === 'video') delete c.transitionOut;
       p.clips.splice(i + 1, 0, piece);
@@ -5059,7 +5158,9 @@ function applyPrimitive(p: Project, o: Op): void {
     }
     case 'insertClip': {
       const c = pastedClip(p, o.clip);
-      p.clips.push(c);
+      const at = o.after ? p.clips.findIndex((x) => x.id === o.after) : -1;
+      if (at >= 0) p.clips.splice(at + 1, 0, c);
+      else p.clips.push(c);
       return;
     }
     case 'detachAudio': {
@@ -5095,6 +5196,11 @@ function applyPrimitive(p: Project, o: Op): void {
       p.clips.splice(i + 1, 0, audio);
       return;
     }
+    case 'writeClip': {
+      const i = p.clips.findIndex((x) => x.id === o.clip.id);
+      p.clips[i] = pastedClip(p, o.clip);
+      return;
+    }
     case 'pasteEffects': {
       const i = p.clips.findIndex((x) => x.id === o.clipId);
       const next = withEffects(p.clips[i], pastedClip(p, o.from));
@@ -5123,7 +5229,7 @@ function applyPrimitive(p: Project, o: Op): void {
         delete m.beatForce;
         delete m.wordStarts;
       }
-      Object.assign(m, { path, width, height }, m.still ? {} : { duration, hasAudio });
+      Object.assign(m, { path, width, height }, m.still ? {} : { duration, hasAudio }, o.cut ? { cut: o.cut } : {});
       return;
     }
     case 'removeMedia': {
@@ -5360,6 +5466,11 @@ function applyPrimitive(p: Project, o: Op): void {
         if (o.clipBy) g.clipBy = o.clipBy;
         else delete g.clipBy;
       }
+      if (o.sound !== undefined) {
+        const sound = o.sound && readGroupSound(o.sound);
+        if (sound) g.sound = sound;
+        else delete g.sound;
+      }
       const kept = o.restore ? g.unused : undefined;
       if (o.restore) delete g.unused;
       c.group = g;
@@ -5579,7 +5690,8 @@ export function touchedClipIds(ops: Op[]): string[] {
     if (o.op === 'addSoundEffect' && isStr(o.id)) ids.add(o.id);
     if (o.op === 'cameraPass' && isStr(o.id)) ids.add(o.id);
     if ((o.op === 'arrange' || o.op === 'beatCut') && Array.isArray(o.clipIds)) for (const id of o.clipIds) ids.add(id);
-    if ((o.op === 'addPiece' || o.op === 'addDrawing' || o.op === 'addMap' || o.op === 'click') && isStr(o.id)) ids.add(o.id);
+    if ((o.op === 'addPiece' || o.op === 'addDrawing' || o.op === 'addMap' || o.op === 'addChat' || o.op === 'click') && isStr(o.id)) ids.add(o.id);
+    if (o.op === 'writeClip') ids.add(o.clip.id);
     if (o.op === 'addShine' && isStr(o.id) && o.clipId === undefined) ids.add(o.id);
   }
   return [...ids];
@@ -5737,6 +5849,8 @@ export function describeOp(o: Op): string {
       return 'Trocar a mídia';
     case 'followShape':
       return 'Máscara seguindo o objeto';
+    case 'separateImage':
+      return 'Separar do fundo';
     case 'followEdge':
       return 'Máscara seguindo a borda';
     case 'setMatte':
@@ -5771,6 +5885,12 @@ export function describeOp(o: Op): string {
       return `Mapa: ${o.place}`;
     case 'addToMap':
       return 'Pôr no mapa';
+    case 'addChat':
+      return 'Conversa';
+    case 'setChat':
+      return 'Mudar a conversa';
+    case 'writeClip':
+      return `Arrumar ${o.clip.name || 'camada'}`;
     case 'arrange':
       return o.value ? `Mudar em várias: ${o.value.prop === 'level' ? 'Na frente' : (propDef(o.value.prop)?.label ?? o.value.prop)}` : o.words !== undefined ? 'Acertar na voz' : o.beats ? 'Na batida da música' : o.align ? 'Alinhar camadas' : o.distribute ? 'Distribuir camadas' : o.stagger !== undefined ? 'Uma depois da outra' : 'Acabar juntas';
     case 'beatCut':

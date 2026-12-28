@@ -116,7 +116,7 @@ describe('caixa do texto', () => {
     expect(typedLines(['ab'], 0)).toEqual(['']);
     const k = typedAt({ id: 't', duration: 5, textFx: { in: { effect: 'typewriter', duration: 1 } }, text: 'abcd' }, 0.5, 4)!;
     expect(k.shown).toBe(2);
-    expect(growingSize((n) => [n, 0], k, 0.5, 0)).toEqual([2, 0]);
+    expect(growingSize((s) => [s.n, 0], k, 0.5, 0)).toEqual([2, 0]);
   });
   it('o rabicho sai da caixa só do lado dele', () => {
     const xs: number[] = [];

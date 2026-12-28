@@ -7,7 +7,10 @@ import { type ClipGlue, normalizeGlue } from './glue';
 import { type ClipPin, normalizePin } from './attach';
 import { type LayerExtras, readExtras } from './layerExtras';
 import { normalizeWave, type WaveSpec } from './waveSpec';
+import { type ChatInfo, readChatInfo } from './chatInfo';
+import { readySound } from './audio/sounds';
 import { type MapInfo, readMapInfo } from './mapInfo';
+import { type MediaCut, readCut } from './separateSpec';
 import { type MorphSpec, normalizeMorph } from './morph';
 import { flattenPath } from './svgPath';
 import { canHaveLayerBlur, canHaveSceneLight, normalizeLayerBlur, normalizeSceneLight, type SceneLight } from './sceneLight';
@@ -26,6 +29,7 @@ import { type ColorKey, normalizeColorKey } from './colorKey';
 import { canonicalFamily, DEFAULT_FONT } from './fonts';
 import { type NeonStyle, normalizeNeon } from './neon';
 import { normalizeSpeed, syncSpeed } from './speed';
+import { type KeyboardSpec, normalizeKeyboard } from './keyboard';
 import { normalizeBox, type TextBox } from './textBox';
 import { normalizeTextFx, type TextFx } from './textFx';
 import { type ClipVideoFx, type EffectSpec, effectName, normalizeClipVideoFx, normalizeEffect } from './effects';
@@ -534,6 +538,8 @@ export interface ShapeSpec {
   color3?: string;
   /** Degradê girando sem parar (graus por segundo): fundo animado. */
   spin?: number;
+  /** Teclado de celular que aperta as teclas de um texto digitado (src/core/keyboard.ts). */
+  keyboard?: KeyboardSpec;
   /** Quadriculado por cima da cor: grid, pontos, xadrez, listras... (src/core/backgrounds.ts). */
   pattern?: ShapePattern;
   /** Luzes suaves de cor passeando dentro da forma (fundo aurora), na velocidade `speed` (1 = normal). */
@@ -674,6 +680,21 @@ export interface GroupSpec {
   unused?: Record<string, unknown>;
   /** É um mapa (src/core/maps.ts): o lugar e o enquadramento, para pôr mais coisas nele depois. */
   map?: MapInfo;
+  /** É uma conversa de celular (src/core/chat.ts): a lista das mensagens, para mudar depois. */
+  chat?: ChatInfo;
+  /** O som que toca quando o grupo aparece (um dos prontos), com o volume em dB. */
+  sound?: GroupSound;
+}
+export interface GroupSound {
+  id: string;
+  volume?: number;
+}
+/** O som do grupo, arrumado (null: não é um dos prontos). */
+export function readGroupSound(raw: unknown): GroupSound | null {
+  const r = raw as GroupSound | undefined;
+  if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !readySound(r.id)) return null;
+  const volume = typeof r.volume === 'number' && Number.isFinite(r.volume) ? Math.min(12, Math.max(-40, r.volume)) : 0;
+  return { id: r.id, ...(volume ? { volume } : {}) };
 }
 
 /** O que um grupo guardava e não aparecia antes de ele valer como uma peça só (`GroupSpec.unused`). */
@@ -684,7 +705,7 @@ export const GROUP_LOOK_LABEL: Record<GroupLookKey, string> = { mask: 'máscara'
 function normalizeGroup(raw: any): GroupSpec {
   const unused: Record<string, unknown> = {};
   if (raw.unused && typeof raw.unused === 'object') for (const k of GROUP_LOOK_KEYS) if (raw.unused[k] !== undefined && raw.unused[k] !== null) unused[k] = raw.unused[k];
-  return { x: num(raw.x, 0), y: num(raw.y, 0), ...(typeof raw.clipBy === 'string' && raw.clipBy ? { clipBy: raw.clipBy } : {}), ...(Object.keys(unused).length ? { unused } : {}), ...(raw.map && readMapInfo(raw.map) ? { map: readMapInfo(raw.map)! } : {}) };
+  return { x: num(raw.x, 0), y: num(raw.y, 0), ...(typeof raw.clipBy === 'string' && raw.clipBy ? { clipBy: raw.clipBy } : {}), ...(Object.keys(unused).length ? { unused } : {}), ...(raw.map && readMapInfo(raw.map) ? { map: readMapInfo(raw.map)! } : {}), ...(raw.chat && readChatInfo(raw.chat) ? { chat: readChatInfo(raw.chat)! } : {}), ...(readGroupSound(raw.sound) ? { sound: readGroupSound(raw.sound)! } : {}) };
 }
 
 /**
@@ -801,6 +822,8 @@ export interface MediaItem {
   hasAudio: boolean;
   /** Imagem parada (PNG, JPG, WebP): vira camada de imagem, sem duração própria. */
   still?: boolean;
+  /** Feita pelo Separar do fundo: de qual foto saiu e com que ajustes (src/core/separate.ts). */
+  cut?: MediaCut;
   /** Crédito que a licença pede (som ou foto baixados da internet): vai na descrição do vídeo. */
   credit?: string;
   /** Onde cai cada batida da música (s do arquivo, src/core/beats.ts). */
@@ -1196,6 +1219,7 @@ export function parseProject(json: unknown): Project {
       height: num(m.height, 0),
       hasAudio: !still && m.hasAudio === true,
       ...(still ? { still: true } : {}),
+      ...(still && readCut(m.cut) ? { cut: readCut(m.cut)! } : {}),
       ...(typeof m.credit === 'string' && m.credit.trim() ? { credit: m.credit.trim().slice(0, 500) } : {}),
       ...(beats ? { beats } : {}),
       ...(beatForce ? { beatForce } : {}),
@@ -1631,6 +1655,7 @@ export function normalizeShape(raw: unknown): ShapeSpec {
     ...(str(r.color2, '') && num(r.spin, 0) !== 0 ? { spin: Math.max(-SPIN_MAX, Math.min(SPIN_MAX, num(r.spin, 0))) } : {}),
     ...(normalizePattern(r.pattern) ? { pattern: normalizePattern(r.pattern)! } : {}),
     ...(normalizeLights(r.lights) ? { lights: normalizeLights(r.lights)! } : {}),
+    ...(normalizeKeyboard(r.keyboard) ? { keyboard: normalizeKeyboard(r.keyboard)! } : {}),
     ...normalizeLine(r),
   };
 }

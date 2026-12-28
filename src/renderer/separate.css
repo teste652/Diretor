@@ -1,0 +1,136 @@
+.sep-card {
+  display: flex;
+  flex-direction: column;
+  width: min(1240px, calc(100vw - 32px));
+  height: min(880px, calc(100vh - var(--titlebar) - 16px));
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  outline: none;
+}
+.sep-head,
+.sep-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+}
+.sep-foot {
+  justify-content: flex-end;
+}
+.sep-head h3 {
+  margin: 0;
+}
+.sep-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 14px;
+  min-height: 0;
+  padding: 0 16px;
+}
+.sep-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+.sep-stage > .seg {
+  align-self: flex-start;
+}
+.sep-stage > .hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin: 0;
+}
+.sep-stage > .hint.bad {
+  color: var(--warn);
+}
+.sep-room {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  place-items: center;
+  container-type: size;
+}
+.sep-photo {
+  position: relative;
+  width: min(100cqw, calc(100cqh * var(--ratio)));
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--bg);
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+/* No recorte, o que saiu fica apagado sobre um rosa que não existe na foto: um pedaço esquecido aparece na hora. */
+.sep-photo.cut {
+  background: #d6278f;
+}
+.sep-photo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.sep-photo img.ghost {
+  opacity: 0.22;
+}
+.sep-photo svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.sep-photo circle {
+  stroke: #fff;
+  stroke-width: 0.3;
+}
+.sep-photo circle.object {
+  fill: #22c55e;
+}
+.sep-photo circle.back {
+  fill: #ef4444;
+}
+.sep-photo polyline {
+  fill: none;
+  opacity: 0.35;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sep-photo polyline.object {
+  stroke: #22c55e;
+}
+.sep-photo polyline.back {
+  stroke: #ef4444;
+}
+.sep-busy {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  left: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  text-align: center;
+}
+.sep-side {
+  min-height: 0;
+  overflow: auto;
+}
+.sep-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+.sep-row .seg button {
+  padding: 0 12px;
+  white-space: nowrap;
+}

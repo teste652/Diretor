@@ -4,6 +4,8 @@
 //
 // Aqui só a conta (48 kHz, estéreo). Quem grava o WAV na pasta Música/Diretor é o processo principal (src/main/sounds.ts).
 
+import type { KeySoundKind } from '../typing';
+
 export const SOUND_RATE = 48000;
 /** Muda quando um som muda: o arquivo é feito de novo com outro nome. */
 export const SOUNDS_VERSION = 1;
@@ -871,6 +873,70 @@ export function renderSound(id: string): { left: Float32Array; right: Float32Arr
   const tail = lap ? 0 : Math.min(Math.round(0.012 * SOUND_RATE), n >> 2);
   for (const ch of [left, right]) for (let i = 0; i < n; i++) ch[i] = limit(ch[i] * g) * (i >= n - tail && tail ? (n - i) / tail : 1);
   return { left, right };
+}
+
+// ---------- o som de uma tecla ----------
+
+/** Os toques diferentes de cada tipo: quatro de letra e um da tecla larga (espaço, apagar e pular linha). */
+export const KEY_TAKES = 5;
+const KEY_SECS = 0.12;
+const KEY_MAKE: Record<KeySoundKind, (s: Studio, wide: boolean) => void> = {
+  // Um dedo no vidro: abafado e curtinho.
+  celular: (s, wide) => {
+    tick(s, 0, (wide ? 1100 : 1700) + 500 * s.rnd(), 0.011, 0.9);
+    tick(s, 0, (wide ? 260 : 420) + 90 * s.rnd(), 0.02, 0.8);
+  },
+  teclado: (s, wide) => {
+    const k = wide ? 0.7 : 1;
+    tick(s, 0, (2300 + 1500 * s.rnd()) * k, 0.012, 0.9);
+    tick(s, 0, (420 + 160 * s.rnd()) * k, 0.02, 0.7);
+    tick(s, 0.055 + 0.02 * s.rnd(), (3300 + 900 * s.rnd()) * k, 0.007, 0.35);
+  },
+  maquina: (s, wide) => {
+    const k = wide ? 0.6 : 1;
+    tick(s, 0, 3200 * k + 700 * s.rnd(), 0.009, 1.3);
+    tick(s, 0.004, 900 * k + 200 * s.rnd(), 0.028, 1.1);
+    tick(s, 0.06 + 0.01 * s.rnd(), 1900 * k, 0.014, 0.5);
+  },
+};
+const keyTakes = new Map<string, Int16Array>();
+/** Um toque de tecla (estéreo de 16 bits, amostras intercaladas), feito na hora e guardado. */
+export function keyTake(kind: KeySoundKind, take: number): Int16Array {
+  const id = `${kind}:${take}`;
+  let hit = keyTakes.get(id);
+  if (!hit) {
+    const s = new Studio(KEY_SECS, seedOf(`tecla:${id}`));
+    KEY_MAKE[kind](s, take === KEY_TAKES - 1);
+    const energy = s.L.reduce((a, x, i) => a + x * x + s.R[i] * s.R[i], 0) / 2;
+    // Medido em 0,1 s, como os outros toques, e um pouco mais baixo: são muitos seguidos.
+    const g = energy > 0 ? Math.pow(10, -23 / 20) / Math.sqrt(energy / (0.1 * SOUND_RATE)) : 0;
+    const tail = Math.round(0.012 * SOUND_RATE);
+    hit = new Int16Array(s.n * 2);
+    for (let i = 0; i < s.n; i++) {
+      const end = Math.min(1, (s.n - i) / tail);
+      hit[i * 2] = Math.round(limit(s.L[i] * g) * end * 32767);
+      hit[i * 2 + 1] = Math.round(limit(s.R[i] * g) * end * 32767);
+    }
+    keyTakes.set(id, hit);
+  }
+  return hit;
+}
+export const KEY_FRAMES = Math.round(KEY_SECS * SOUND_RATE);
+
+const readyPcms = new Map<string, Int16Array>();
+/** Um som pronto em estéreo de 16 bits (amostras intercaladas), feito uma vez e guardado. */
+export function readyPcm(id: string): Int16Array {
+  let hit = readyPcms.get(id);
+  if (!hit) {
+    const s = renderSound(id);
+    hit = new Int16Array((s?.left.length ?? 0) * 2);
+    for (let i = 0; s && i < s.left.length; i++) {
+      hit[i * 2] = Math.round(Math.max(-1, Math.min(1, s.left[i])) * 32767);
+      hit[i * 2 + 1] = Math.round(Math.max(-1, Math.min(1, s.right[i])) * 32767);
+    }
+    readyPcms.set(id, hit);
+  }
+  return hit;
 }
 
 /** O som num WAV de 16 bits, estéreo. */

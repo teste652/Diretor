@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { CoverResult } from '../main/cover';
+import type { SeparateEvent, SeparateReply } from '../main/separate';
+import type { SeparateSpec } from '../core/separateSpec';
 import type { AiEvent, AiImage, AiKind, TerminalAction } from '../main/assistant';
 import type { Effort } from '../shared/aiModels';
 import type { UpdateStart, UpdateState } from '../shared/update';
@@ -164,6 +166,15 @@ const api = {
   coverKeep: (name: string, png: Uint8Array): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:keep', name, png),
   /** Baixa a thumb de um vídeo do YouTube pelo link. */
   coverFromLink: (link: string): Promise<CoverResult<{ path: string }>> => ipcRenderer.invoke('cover:fromLink', link),
+  // ---------- Separar do fundo (src/main/separate.ts) ----------
+  separateRun: (path: string, spec: SeparateSpec): Promise<SeparateReply> => ipcRenderer.invoke('separate:run', path, spec),
+  separateKeep: (files: { object: string; back: string | null }, name: string): Promise<{ object: string; back: string | null } | { error: string }> => ipcRenderer.invoke('separate:keep', files, name),
+  separateCancel: (): Promise<void> => ipcRenderer.invoke('separate:cancel'),
+  onSeparate: (fn: (e: SeparateEvent) => void) => {
+    const h = (_e: unknown, e: SeparateEvent) => fn(e);
+    ipcRenderer.on('separate:event', h);
+    return () => ipcRenderer.removeListener('separate:event', h);
+  },
   voiceDictate: (): Promise<{ ok?: boolean; error?: string }> => ipcRenderer.invoke('voice:dictate'),
   // Voz dentro do Diretor (Parakeet no whisper.cpp, local): configuração, descarga do modelo (uma vez) e andamento.
   voiceConfig: (): Promise<{ model: string; simulated: string | null }> => ipcRenderer.invoke('voice:config'),

@@ -12,12 +12,27 @@ Este arquivo registra mudanças para quem usa o Diretor e para continuar o traba
   - **Acompanhar a digitação:** com o Digitando ou o Apagando, a caixa cresce junto com as letras.
   - O **Fundo** saiu de "Mais" e foi para essa seção. Títulos antigos com fundo ficam idênticos.
   - A peça **Balão de conversa** agora é um título só, sem retângulo separado. Pela IA: `style.box`.
+- **Digitando completo** (Efeitos de texto › Entrada › Digitando): esperar com o cursor piscando, começar com letras já escritas, letras por segundo, ritmo de gente, cor e espessura do cursor, **Errar e corrigir** uma palavra e **Som em cada tecla** (celular, teclado ou máquina).
+  - O som cai no mesmo quadro da letra e acompanha a frase: não é um clipe solto. O volume e o mudo da faixa Sons valem para ele.
+  - Emoji de família e bandeira contam como uma letra só. Títulos antigos com Digitando ficam idênticos.
+- **Teclado de celular** (Adicionar › Peças de aplicativo): aperta sozinho a tecla de cada letra do texto ligado, com acento, maiúscula, números, apagar e enter. Trocar a frase troca as teclas.
+  - iPhone ou Android, claro ou escuro, cores próprias, três jeitos de apertar, barra de sugestões e subida. É uma camada só. Pela IA: peça `teclado` com `from`.
+- **Conversa** (Adicionar › Peças de aplicativo): escreva as mensagens numa lista e o app monta o celular, o topo, os balões, a hora, os vistos, os pontinhos, a digitação com teclado e os sons.
+  - Trocar um texto, no painel ou direto no balão, arruma os balões de baixo. O que foi ajustado à mão fica; se a mudança cair no mesmo lugar, o app pergunta.
+  - Texto ou foto, verde, azul ou cinza, claro ou escuro, cores próprias, com ou sem o celular em volta. Cada balão continua uma camada comum. Pela IA: `addChat` e `setChat`.
+- **Separar do fundo** (Propriedades da imagem): tira a torre, a ponte ou a casa do fundo e deixa as duas em camadas, com o céu completado atrás. A foto original não muda.
+  - Automático, tudo menos o céu, objeto principal ou clicando no que você quer. Pincel para corrigir, suavidade, encolher ou crescer, **Tirar franja** e **Abrir os vãos** (os ferros da torre).
+  - **Texto atrás** põe um título entre o objeto e o fundo. **Profundidade** faz o objeto andar mais que o fundo.
+  - **Ajustar** muda o recorte depois, sem mexer no que foi animado. Se a foto for trocada, o recorte se refaz.
+  - A IA roda no computador, uma foto por vez. Na primeira vez ela é baixada: 45 MB, e mais 179 MB só se a foto não tiver céu. Pela IA que edita: `separate_photo` e `separateImage`.
+- **Som ao aparecer** (Propriedades do grupo): um dos sons prontos toca no quadro em que o grupo entra.
 - **Proposta que muda o começo de um grupo:** as camadas de dentro andavam duas vezes. Agora andam junto com o grupo.
 - **Consertos para a IA que edita pelo Diretor:**
   - **Prévia e conferência voltam a funcionar no Claude de fora:** `preview_visual_edit` e `review_edit` eram recusadas inteiras pelo formato de um campo (`region`).
   - **Conferências na fila:** dois `render_draft` pedidos juntos se cancelavam. Agora um espera o outro; só sai da fila o de uma versão do projeto que já mudou.
   - **Trecho longo não dá mais "não respondeu a tempo":** a resposta volta em até 30 segundos como "em andamento", com o `checkId`, mesmo com o Diretor atrás de outra janela.
   - **Aviso de pontos apagados:** dois `setKeyframes` na mesma propriedade e etapa (o segundo apaga o primeiro) voltam com um aviso.
+  - **Trocar uma imagem por outra numa proposta** (`swapMedia`) não falha mais com o aviso do `in`.
   - A ajuda diz que o retângulo nasce com cantos arredondados de 36 px.
 - **O ✕ do Mapa ficava escondido** atrás dos botões de minimizar, aumentar e fechar da janela. Agora a tela do Mapa abre abaixo deles. As outras janelinhas (Atalhos, Comparar vídeos, Gravar a tela, Novo projeto, confirmações e o print grande) seguem a mesma regra e também não entram mais nessa faixa.
 - **Aviso quando um arquivo da Mídia foi apagado ou mudou de pasta no computador.** Antes, a mídia continuava com cara de normal (a prévia seguia pela cópia leve) e só a exportação reclamava; imagem, música e vídeo leve não avisavam nada.

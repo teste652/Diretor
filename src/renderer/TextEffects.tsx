@@ -13,7 +13,9 @@ import { CURVE, curveNatural, FADE_TIME, effectsFor, FX_COLORS_MAX, FILL_PROPS, 
 import { propDef } from '../core/properties';
 import { CurvePicker, EASE_LABEL } from './CurvePicker';
 import type { Easing } from '../core/model';
+import { letterCount as charsOf } from '../core/typing';
 import { PropRow } from './Inspector';
+import { TypingFields } from './TypingPanel';
 import { fmtTime, useMarks } from './store';
 import { ColorField, NumberField, run, toHex } from './ui';
 
@@ -355,8 +357,6 @@ function TintFields({ clip: c, time }: { clip: TextClip; time: number }) {
 /** Texto branco vira cinza neste estilo: ao escolher, ele começa em vermelho (dá para trocar na hora). */
 const TINT_COLOR = '#d80000';
 
-const charsOf = (text: string) => [...text.replace(/\s+/g, '')].length;
-
 export function TextEffectsSection({ clip: c, time }: { clip: TextClip; time: number }) {
   const fx = c.textFx ?? {};
   const [tab, setTab] = useState<TextFxSlot>(() => TABS.find((t) => fx[t]) ?? 'in');
@@ -379,7 +379,7 @@ export function TextEffectsSection({ clip: c, time }: { clip: TextClip; time: nu
     // Subir em curva: o tempo vem de Entre letras e Cada letra (sem duração guardada).
     if (timed && !LETTER_TIMED[def.id]) {
       // Normal sem duração guardada: o padrão do efeito (o digitando acompanha o tamanho do texto).
-      if (sp !== 1 || cur?.effect === effect) op.duration = Math.round(fxDuration({ effect: def.id }, charsOf(c.text)) * sp * 100) / 100;
+      if (sp !== 1 || cur?.effect === effect) op.duration = Math.round(fxDuration({ ...(def.id === 'typewriter' && cur?.effect === effect ? { ...cur, duration: undefined, rate: undefined, wait: undefined } : {}), effect: def.id }, charsOf(c.text), wordsOf(c.text), c.text) * sp * 100) / 100;
     } else op.amount = opts.amount ?? amount;
     if (opts.colors) op.colors = opts.colors;
     if (opts.soft !== undefined) op.soft = opts.soft;
@@ -436,7 +436,8 @@ export function TextEffectsSection({ clip: c, time }: { clip: TextClip; time: nu
           );
         })}
       </div>
-      {timed && active && (LETTER_TIMED[active.effect] || hasExtra(active.effect, 'wait')) && <CurveFields key={active.effect} clip={c} pick={active} slot={tab as 'in' | 'out'} />}
+      {tab === 'in' && active?.effect === 'typewriter' && <TypingFields clip={c} pick={active} />}
+      {timed && active && active.effect !== 'typewriter' && (LETTER_TIMED[active.effect] || hasExtra(active.effect, 'wait')) && <CurveFields key={active.effect} clip={c} pick={active} slot={tab as 'in' | 'out'} />}
       {tab === 'in' && active && c.kind === 'title' && (
         <button
           className="btn small text-fx-span"

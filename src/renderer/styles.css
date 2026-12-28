@@ -1340,3 +1340,18 @@ button.link:hover { text-decoration: underline; }
 .lens-row { margin-bottom: 6px; }
 .lens-row > label { flex: 0 0 86px; font-size: 12px; color: var(--muted); }
 .lens-row > .unit-field { flex: 1 1 0; min-width: 0; }
+
+/* Conversa: uma caixinha por mensagem. */
+.chat-row { display: grid; gap: 6px; margin: 0 0 8px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
+.chat-row .field { margin: 2px 0; }
+.chat-row .row { gap: 6px; }
+.chat-row .grow { flex: 1; }
+.chat-row + .btn { margin-bottom: 14px; }
+.chat-row .btn.icon { padding: 0 6px; }
+.chat-row .btn.icon svg { width: 15px; height: 15px; }
+.chat-row textarea.input { min-height: 44px; }
+.chat-photo { min-width: 0; }
+.chat-photo img { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 6px; object-fit: cover; }
+.chat-photo .input { flex: 1; min-width: 0; }
+.chat-layers { margin: 0 0 10px; }
+.chat-layers summary { margin-bottom: 6px; color: var(--muted); font-size: 12px; cursor: pointer; }

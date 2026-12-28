@@ -5,9 +5,12 @@
 
 import { evalClipProp, colorToNum } from './properties';
 import { isGroup, settled } from './attach';
-import { type Clip, type Easing, type Layer3DClip, type Layer3DFields, type Project, type ShapeSpec, type TextStyle, findClip, isLayer3DKind, newId, projectDuration } from './model';
+import { type Clip, type Easing, type Layer3DClip, type Layer3DFields, type Project, type ShapeSpec, type TextStyle, type TitleClip, findClip, isLayer3DKind, newId, projectDuration } from './model';
 import type { NewClipSpec, Op } from './operations';
+import { DEFAULT_KEYBOARD, keyboardHeight } from './keyboard';
 import { scaleBox } from './textBox';
+import { typedAt } from './textFx';
+import { letterCount } from './typing';
 import { frontLevelAt } from './stack';
 import { round } from './time';
 
@@ -54,6 +57,10 @@ export interface PieceDef {
   pivot?: [number, number];
   /** Liga duas camadas: precisa do campo `between`. */
   link?: boolean;
+  /** O teclado: fica embaixo do quadro e segue um título digitado (campo `from`). */
+  typed?: boolean;
+  /** A conversa: quem monta é src/core/chat.ts, pela lista de mensagens (addChat). */
+  chat?: boolean;
 }
 
 const card = { y: 14, blur: 40, power: 28 };
@@ -164,6 +171,14 @@ export const PIECES: PieceDef[] = [
       },
     ],
   },
+  { id: 'conversa', label: 'Conversa', group: 'pecas', chat: true, parts: () => [] },
+  {
+    id: 'teclado',
+    label: 'Teclado de celular',
+    group: 'pecas',
+    typed: true,
+    parts: () => [{ key: '', name: 'Teclado', shape: { type: 'rect', width: 1080, height: keyboardHeight(1080, 'iphone', false), radius: 0, keyboard: { ...DEFAULT_KEYBOARD } } }],
+  },
   {
     id: 'notificacao',
     label: 'Notificação',
@@ -259,8 +274,10 @@ export type AddPieceSpec = {
   id?: string;
   /** Só na ligação: as duas camadas. */
   between?: [string, string];
+  /** Só no teclado: o título digitado (sem: o que estiver sendo digitado nessa hora). */
+  from?: string;
 };
-export const ADD_PIECE_KEYS = ['piece', 'at', 'duration', 'x', 'y', 'scale', 'text', 'text2', 'color', 'id', 'between'];
+export const ADD_PIECE_KEYS = ['piece', 'at', 'duration', 'x', 'y', 'scale', 'text', 'text2', 'color', 'id', 'between', 'from'];
 
 export function pieceDuration(p: Project, at: number): number {
   const left = projectDuration(p) - at;
@@ -281,15 +298,22 @@ const px = (v: number) => Math.round(v * 10) / 10 || 0;
 /** As camadas de uma peça, num passo só: uma forma sozinha, ou um grupo com os pedaços dentro. */
 export function pieceOps(p: Project, s: AddPieceSpec): Op[] {
   const def = pieceDef(s.piece)!;
+  if (def.chat) return [{ op: 'addChat', ...Object.fromEntries((['at', 'duration', 'x', 'y', 'scale', 'id'] as const).flatMap((k) => (s[k] === undefined ? [] : [[k, s[k]]]))) }];
   const { width: W, height: H } = p.settings;
   const u = Math.min(W, H) / 1080;
   const pair = def.link ? s.between!.map((x) => findClip(p, x)!) : [];
+  const typed = def.typed ? typedTitle(p, s) : undefined;
+  if (typed && s.at === undefined) return pieceOps(p, { ...s, from: typed.id, at: typed.start, duration: s.duration ?? typedUntil(typed) });
   const from = pair.length ? Math.max(...pair.map((c) => c.start)) : 0;
   const to = pair.length ? Math.min(...pair.map((c) => c.start + c.duration)) : 0;
   const at = round(s.at ?? from);
   const duration = s.duration ?? (to - at >= 0.1 ? round(to - at) : pieceDuration(p, at));
-  const [x, y, k] = [s.x ?? 0, s.y ?? 0, (s.scale ?? 1) * u];
+  const k = (s.scale ?? 1) * u;
   const parts = def.parts({ color: s.color ?? def.color ?? '#ffffff', text: s.text ?? def.text ?? '', text2: s.text2 ?? def.text2 ?? '' });
+  const kb = def.typed ? parts[0].shape! : null;
+  // O teclado encosta embaixo do quadro.
+  const [x, y] = [s.x ?? 0, s.y ?? (kb ? px((H - kb.height! * k) / 2) : 0)];
+  if (kb && typed) kb.keyboard = { ...kb.keyboard!, from: typed.id };
   // Uma camada só (as formas, o balão): entra sem grupo.
   const alone = def.group !== 'pecas' || (parts.length === 1 && !parts[0].key);
   const id = s.id ?? newId(!alone ? 'grp' : parts[0].shape ? 'shp' : 'ttl');
@@ -315,6 +339,20 @@ export function pieceOps(p: Project, s: AddPieceSpec): Op[] {
       for (const [t, v, ease] of keys) if (t < duration) ops.push({ op: 'setKeyframe', clipId: pid, prop, t, v: prop === 'x' ? px(x + v * k) : prop === 'y' ? px(y + v * k) : v, ease: ease ?? 'linear' });
   }
   return ops;
+}
+
+/** O título digitado que o teclado segue: o pedido, ou o que está sendo digitado em `at` (o último a entrar). */
+function typedTitle(p: Project, s: AddPieceSpec): TitleClip | undefined {
+  const titles = p.clips.filter((c): c is TitleClip => c.kind === 'title');
+  if (s.from) return titles.find((c) => c.id === s.from);
+  const at = s.at ?? 0;
+  return titles.filter((c) => c.textFx?.in?.effect === 'typewriter' && at >= c.start - 1 && at < c.start + c.duration).sort((a, b) => b.start - a.start)[0];
+}
+
+/** Até um instante depois da última tecla, com o tempo de o teclado descer. */
+function typedUntil(c: TitleClip): number {
+  const last = typedAt(c, 0, letterCount(c.text))?.strokes.filter((k) => k.t < c.duration).at(-1)?.t;
+  return round(Math.min(c.duration, last === undefined ? c.duration : Math.max(1.2, last + 0.4 + DEFAULT_KEYBOARD.slide)));
 }
 
 /** A forma no tamanho do projeto; na ligação, com as pontas nas duas camadas. */
@@ -344,6 +382,10 @@ export function pieceErrors(p: Project, s: Record<string, unknown>): string[] {
   if (s.text !== undefined && def.text === undefined) out.push(`A peça "${def.id}" não tem texto.`);
   if (s.text2 !== undefined && def.text2 === undefined) out.push(`A peça "${def.id}" não tem segunda linha.`);
   if (s.color !== undefined && colorToNum(String(s.color)) === null) out.push('color deve ser uma cor #rrggbb.');
+  if (s.from !== undefined) {
+    if (!def.typed) out.push('from vale só para a peça "teclado".');
+    else if (typeof s.from !== 'string' || findClip(p, s.from)?.kind !== 'title') out.push('from: o id do título com o efeito Digitando.');
+  }
   if (def.link) {
     const ids = s.between;
     if (!Array.isArray(ids) || ids.length !== 2 || ids[0] === ids[1]) out.push('between: os ids das 2 camadas que a linha liga.');
